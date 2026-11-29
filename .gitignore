@@ -64,3 +64,5 @@ __pycache__/
 # Local AI-client directory junctions; canonical skills are in AI_instructions/skills.
 .agents/skills/
 .claude/skills/
+AI_instructions/.agents/
+AI_instructions/.claude/

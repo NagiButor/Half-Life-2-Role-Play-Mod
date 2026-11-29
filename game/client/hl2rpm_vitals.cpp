@@ -663,9 +663,12 @@ bool CHL2RPMVitals::EnsureMaterials()
 
 void CHL2RPMVitals::DrawScreenEffect( int x, int y, int w, int h )
 {
-	if ( !cl_vitals_screen.GetBool() || w < 8 || h < 8 )
+	extern float RPMMainMenu_GetPauseFade();
+	const float flPause = RPMMainMenu_GetPauseFade();
+	if ( w < 8 || h < 8 )
 		return;
-	if ( m_flStrength < 0.002f && m_flDim < 0.002f && m_flCloud < 0.002f )
+	const bool bVitals = cl_vitals_screen.GetBool() && ( m_flStrength >= 0.002f || m_flDim >= 0.002f || m_flCloud >= 0.002f );
+	if ( !bVitals && flPause < 0.002f )
 		return;
 	if ( !EnsureMaterials() )
 		return;
@@ -675,9 +678,17 @@ void CHL2RPMVitals::DrawScreenEffect( int x, int y, int w, int h )
 		return;
 	const int fbw = pFrame->GetActualWidth(), fbh = pFrame->GetActualHeight();
 
-	// clouding: a quarter size copy of the frame (the engine's bloom target - its bloom is done by now)
+	const float flStrength = bVitals ? m_flStrength * ( 1.0f - flPause ) : 0.0f;
+	const float flPulse = bVitals ? m_flPulse * ( 1.0f - flPause ) : 0.0f;
+	const float flDim = MAX( bVitals ? m_flDim : 0.0f, 0.24f * flPause );
+	// cloud = 1.85 gives full uniform screen-wide smooth Portal 2 blur (saturate(1.85 * 0.55) = 1.0 at center too)
+	const float flCloud = MAX( bVitals ? m_flCloud : 0.0f, 1.85f * flPause );
+	const float flDesat = MAX( bVitals ? m_flDesat : 0.0f, 0.98f * flPause );
+	const float flSwell = bVitals ? m_flSwell * ( 1.0f - flPause ) : 0.0f;
+
+	// clouding / pause blur: a quarter size copy of the frame (the engine's bloom target - its bloom is done by now)
 	ITexture *pSmall = NULL;
-	if ( m_flCloud > 0.002f )
+	if ( flCloud > 0.002f )
 	{
 		pSmall = materials->FindTexture( "_rt_SmallFB0", TEXTURE_GROUP_RENDER_TARGET );
 		if ( pSmall && pSmall->IsError() )
@@ -709,8 +720,8 @@ void CHL2RPMVitals::DrawScreenEffect( int x, int y, int w, int h )
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
-	SetMaterialVec( m_pMatEffect, "$effectparams", m_flStrength, m_flPulse, m_flDim, pSmall ? m_flCloud : 0.0f );
-	SetMaterialVec( m_pMatEffect, "$effectparams2", m_flDesat, m_flSwell, 0.0f, 0.0f );
+	SetMaterialVec( m_pMatEffect, "$effectparams", flStrength, flPulse, flDim, pSmall ? flCloud : 0.0f );
+	SetMaterialVec( m_pMatEffect, "$effectparams2", flDesat, flSwell, 0.0f, 0.0f );
 	SetMaterialVec( m_pMatEffect, "$viewrect", (float)x / fbw, (float)y / fbh, (float)w / fbw, (float)h / fbh );
 	SetMaterialVec( m_pMatEffect, "$texelsize", 1.0f / fbw, 1.0f / fbh, 1.0f / sw, 1.0f / sh );
 	SetMaterialVec( m_pMatEffect, "$blurrect", 0.0f, 0.0f, (float)qw / sw, (float)qh / sh );

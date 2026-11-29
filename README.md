@@ -1,98 +1,75 @@
-# Half-Life 2: Role-Playing Mod (HL2RPM)
+# Half-Life 2: RELOCλTION — Role-Playing Mod (HL2RPM)
 
-Однопользовательский RPG-мод для Half-Life 2 на **Source SDK 2013 / Mapbase v8.0**
-(конфигурация `episodic`, Win32). В репозитории — исходники игровых DLL и шейдеров
-(`sp/src` оригинального SDK) плюс служебные файлы мода: FGD для Hammer, локализация,
-инструменты и документация.
+A singleplayer Half-Life 2 RPG modification built on **Source SDK 2013 / Mapbase v8.0** (`episodic`, Win32). This repository contains the game DLL and shader source code (`sp/src`), along with Hammer++ FGDs, localization, authoring tools, and documentation.
 
-> Собранные DLL, карты, модели и прочие ресурсы в git не хранятся — они публикуются
-> архивами в [Releases](../../releases).
+> Compiled binaries (`client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).
 
-## Скриншоты
+## Screenshots
 
 <p align="center">
-  <img src="hl2rpm_extras/art/readme/day_clouds.jpg" width="49%" alt="День, процедурное небо и объёмные облака">
-  <img src="hl2rpm_extras/art/readme/sunset_citadel.jpg" width="49%" alt="Золотой закат, Цитадель и мягкие тени">
-  <img src="hl2rpm_extras/art/readme/rain_wet.jpg" width="49%" alt="Дождь и мокрая брусчатка">
-  <img src="hl2rpm_extras/art/readme/night_lights.jpg" width="49%" alt="Ночь, облака и динамический свет фонаря">
-  <img src="hl2rpm_extras/art/readme/water_deferred.jpg" width="49%" alt="Deferred-вода с flowmap-рябью, отражениями и преломлением">
-  <img src="hl2rpm_extras/art/readme/firstperson_beretta.jpg" width="49%" alt="Вид от первого лица: PBR-материалы и гладкие тени на оружии">
+  <img src="hl2rpm_extras/art/readme/main_menu.jpg" width="49%" alt="RELOCλTION: City 27 — Archival Seven Hour War Broadcast Main Menu">
+  <img src="hl2rpm_extras/art/readme/pause_menu.jpg" width="49%" alt="Portal 2-style Desaturated Blurred In-Game Pause Menu">
+  <img src="hl2rpm_extras/art/readme/day_clouds.jpg" width="49%" alt="Daytime procedural atmosphere and volumetric clouds">
+  <img src="hl2rpm_extras/art/readme/sunset_citadel.jpg" width="49%" alt="Golden-hour sunset, Citadel, and soft cascaded shadows">
+  <img src="hl2rpm_extras/art/readme/rain_wet.jpg" width="49%" alt="Dynamic rain, wet cobblestones, and screen-space reflections">
+  <img src="hl2rpm_extras/art/readme/night_lights.jpg" width="49%" alt="Night sky, volumetric clouds, and dynamic deferred flashlight">
+  <img src="hl2rpm_extras/art/readme/water_deferred.jpg" width="49%" alt="Deferred flowmap water with reflections and refraction">
+  <img src="hl2rpm_extras/art/readme/firstperson_beretta.jpg" width="49%" alt="First-person PBR weapon materials and smooth viewmodel shadows">
 </p>
 
-## Что есть в моде
+## Key Features
 
-### RPG-системы и Creation Kit
+### Main Menu, Pause & Loading Experience
+- **Seven Hour War Archival Broadcast Main Menu** — native looped Bink 1 (`media/hl2rpm_menu_bg.bik`) skyline of burning City 27, live archival TV HUD (`REC / CH-04 INTL-FEED`, `T+06:57:12:00 → 07:00:00:00`, EM interference flashes), and a 168-second multi-layered emergency broadcast featuring a radio-filtered news anchor, distant Combine Overwatch announcements, HL2 Strider calls & warp-cannon blasts synced to skyline flashes, sirens, and EAS alerts.
+- **Portal 2-Style Pause Menu** — unified `RELOCλTION / CITY 27` branding and button styling over a smoothly blurred, desaturated greyscale view of the live 3D game world.
+- **Global Rotating Orange Lambda Loading Spinner** — replaces stock `"Loading..."` overlays across the entire game (startup after the extended Valve intro, map loads, save loads, and level transitions) with a real-time 32-frame segmented ring spinner.
 
-- **Диалоги с NPC** — текстовые файлы `scripts/dialogs/*.txt` с ветвлением реплик,
-  запуск по USE, триггером `trigger_dialog_start` или из консоли; озвучка и липсинк.
-- **Квесты, репутация, фракции** — квестовые действия прямо из реплик, варианты ответа
-  с условиями (например, по репутации), маркеры целей на HUD.
-- **Инвентарь, торговля, терминалы и лут** — предметы, оружие, 3D-карточки в интерфейсе,
-  обыск трупов NPC, контейнеры `func_loot_container`, замки и взлом терминалов.
-- **Слой мира и распорядок NPC** — размещение NPC и маркеров, суточные пакеты ИИ.
-- **Переходы между картами** с переносом времени суток, погоды, инвентаря и квестов.
-- **HL2RPM Creation Kit** (`hl2rpm_extras/tools/dialog_editor`) — внешний редактор диалогов,
-  квестов, предметов, фракций и слоя мира на Python / PySide6 / OpenGL.
+### RPG Systems & Creation Kit
+- **Branching NPC Dialogs** — text-driven `scripts/dialogs/*.txt` with skill checks, USE / trigger activation, voice lines, and lip-sync.
+- **Quests, Reputation & Factions** — quest state changes triggered directly from dialog options, conditional choices, and HUD objective markers.
+- **Inventory, Trading, Terminals & Looting** — item management with 3D preview cards, corpse looting, `func_loot_container`, lockpicking, and hackable terminals.
+- **World Layer & NPC Schedules** — daily AI behavior packages, map-to-map continuity for time of day, weather, inventory, and quests.
+- **HL2RPM Creation Kit** (`hl2rpm_extras/tools/dialog_editor`) — external Python / PySide6 / OpenGL editor for dialogs, quests, items, factions, voice generation, and world placement.
 
-Код: `game/server/dialog*`, `quest_system.*`, `inventory_system.*`, `loot_*`;
-интерфейс — `game/client/hl2rpm_*`, `vgui_dialogpanel.*`, `vgui_inventorypanel.*`.
+Code: `game/server/dialog*`, `quest_system.*`, `inventory_system.*`, `loot_*`; UI: `game/client/hl2rpm_*`, `vgui_dialogpanel.*`, `vgui_inventorypanel.*`.
 
-### Deferred-рендер
+### Custom Deferred PBR Renderer
+Built on top of Mapbase (light pre-pass architecture based on Biohazard90's deferred renderer), with live **Deferred / Forward** switching directly from Video Options:
 
-Поверх Mapbase встроен deferred-рендер (light pre-pass, порт Biohazard90 deferred) с
-возможностью переключения в классический **Forward** прямо в настройках графики:
+- **Cascaded Sun Shadows (CSM)** — 2–4 frustum-fitted cascades, 24-bit hardware depth, 3×3 / 4×4 cubic B-spline filtering, PCSS soft penumbras, gap-free shadow AA pre-screening, smart sun-angle quantization to eliminate shadow crawling, and screen-space contact shadows.
+- **Deferred Dynamic Lights** — shadowed point and spot lights with distance-based shadow budgets, point/NPC shadow caching, light bounce, and automatic conversion of classic `light` / `light_spot` entities and muzzle-flash / explosion dlights.
+- **SSAO & Sky Visibility** — ambient occlusion and rain/sky occlusion under roofs and overhangs.
+- **Water & Reflective Glass** — planar reflections and refraction, depth transparency, foam, caustics, flowmap water (Portal 2 shaders/textures), and `func_reflective_glass`.
+- **PBR & Parallax Occlusion Mapping (POM)** — physically based materials for world brushes, props, and weapons (including ported CS:GO MP7 & HK USP Match and Beretta 92 with suit-aware `c_arms`).
+- **Anti-Aliasing & Post-Processing** — single-pass fused FXAA + edge-protected ring-free CAS, render scaling (`r_hl2rpm_renderscale`), eye adaptation, bloom with lens dirt, sun flare, color grading, depth of field (aiming & dialogs), atmospheric aerial perspective, and soft particles.
 
-- **Тени солнца** — 2–4 каскада (CSM) с подгонкой под фрустум, 24-битная глубина, фильтр
-  кубическим B-сплайном, мягкая полутень PCSS, контактные экранные тени.
-- **Лампы** — точечные и прожекторные с тенями, бюджет теней по расстоянию, отражённый свет
-  ламп, карта досягаемости света (Light Reach); классические `light`/`light_spot`
-  конвертируются в deferred при загрузке карты; вспышки выстрелов и взрывы (dlight) тоже
-  попадают в deferred.
-- **SSAO и видимость неба** — затенение амбиента в углах и под навесами.
-- **Вода и зеркала** — отражение и преломление, прозрачность по глубине, пена, каустика,
-  текучая вода (flowmap), отражающее стекло `func_reflective_glass`.
-- **PBR и рельеф (POM)** — материалы моделей и мира с параллакс-окклюзией.
-- **Сглаживание** — FXAA и масштабирование рендера (`r_hl2rpm_renderscale`).
-- **Пост-обработка** — адаптация экспозиции, блум с грязью объектива, блик солнца,
-  цветокоррекция, виньетка, зерно, хроматическая аберрация, резкость, глубина резкости
-  (при прицеливании и в диалогах).
-- **Частицы** — мягкие частицы (дым и пар без жёсткой линии у пола), пылинки в лучах света.
+### Dynamic Weather, Sky & Time of Day
+- **Procedural Atmosphere** — Hillaire LUT sky model with dynamic sun, moon, stars, and full day/night cycle.
+- **Volumetric Clouds** — raymarched clouds with temporal accumulation and ground cloud shadows.
+- **14 Weather Presets** — from clear skies to thunderstorms, fog, drizzle, snow, and ash with smooth automatic transitions.
+- **GPU Precipitation & Wetness** — rain, snow, and ash with roof-occlusion maps, impact splashes, wet surfaces, SSR puddles, and 3-tier distance lightning/thunder.
 
-### Погода, небо, время суток
+### Developer & Debugging Tools
+- **In-Game Graphics / Effects Options** — quality presets and granular toggles.
+- **F1 Time & Weather Editor** and interactive deferred light editor (`r_deferred_light_editor_toggle`).
+- **Automated Crash Debugger** — minidumps, logs, and `cdb` stack analysis (`hl2rpm/crashes`, `rpm_crash_*`).
+- **Automated Playtest & Perf Tours** — scripted camera/weather sweeps with frame-time and GPU pass profiling (`r_hl2rpm_gpuprof 1`).
 
-- **Процедурное небо** — атмосфера по LUT (Hillaire), солнце, луна и звёзды, смена дня и ночи.
-- **Объёмные облака** — raymarch с временным накоплением, тени облаков на земле.
-- **14 пресетов погоды** — от ясной до грозы, туман, морось, снег, пепел; плавные переходы
-  и автоматическая смена погоды с учётом времени суток.
-- **Осадки** — GPU-дождь, снег и пепел с картой крыш (под навесом сухо), брызги в точках удара.
-- **Мокрые поверхности и лужи** с отражениями (SSR), высотный туман, лучи солнца.
-- **Гроза** — молнии трёх дистанций, гром с задержкой по расстоянию.
+## Repository Structure
 
-### Инструменты
-
-- **Меню «Настройки → Графика / Эффекты»** — пресеты качества и отдельные переключатели.
-- **F1-редактор** — время суток и погода; редактор ламп (`r_deferred_light_editor_toggle`).
-- **Отладчик крашей** — минидамп, текстовый отчёт и автоматический разбор через `cdb`
-  (`hl2rpm\crashes`, команды `rpm_crash_*`).
-- **Фото-тур** — автоматический прогон карты по пресетам погоды со скриншотами и FPS.
-
-## Структура репозитория
-
-| Путь | Что там |
+| Path | Contents |
 |---|---|
-| `game/client`, `game/server`, `game/shared` | игровой код (client.dll / server.dll) |
-| `game/client/deferred`, `game/client/weather` | deferred-рендер и погода (клиент) |
-| `game/shared/weather` | пресеты погоды, `env_weather` |
-| `materialsystem/stdshaders` | шейдеры: `.fxc`, C++ обёртки, `game_shader_dx9.dll` |
-| `game/ShaderCompile235` | компилятор шейдеров (без perl и DirectX SDK) |
-| `hl2rpm_extras/` | копии FGD, crashtools, локализации и инструменты — см. [справочник](AI_instructions/references/hl2rpm-extras.md) |
-| `AI_instructions/` | общие инструкции для любых AI-моделей: [проект и сборка](AI_instructions/PROJECT.md), [текущий статус](AI_instructions/CURRENT_STATUS.md), темы, skills и история |
-| `AGENTS.md` | основной вход AI-агента; `CLAUDE.md`, `GEMINI.md` и Copilot-вход ведут к тем же знаниям |
+| `game/client`, `game/server`, `game/shared` | Gameplay code (`client.dll` / `server.dll`) |
+| `game/client/deferred`, `game/client/weather` | Client-side deferred renderer and weather system |
+| `game/shared/weather` | Weather presets and `env_weather` |
+| `materialsystem/stdshaders` | HLSL shaders (`.fxc`), C++ wrappers, `game_shader_dx9.dll` |
+| `game/ShaderCompile235` | Standalone shader compiler (no Perl or DirectX SDK required) |
+| `hl2rpm_extras/` | FGD copies, crash tools, localization, and authoring tools |
+| `AI_instructions/` | Project guidelines, architecture topics, skills, and status logs |
 
-## Сборка
+## Building from Source
 
-Нужна Visual Studio 2022 (тулсет v143, платформа Win32). Проекты `.vcxproj` правятся вручную —
-**VPC не запускать** (`create*projects.bat` затрёт правки).
+Requires **Visual Studio 2022** (`v143` toolset, Win32). Project files (`.vcxproj`) are maintained directly — **do not run VPC** (`create*projects.bat`).
 
 ```powershell
 $msb = "<VS2022>\MSBuild\Current\Bin\MSBuild.exe"
@@ -101,62 +78,54 @@ $msb = "<VS2022>\MSBuild\Current\Bin\MSBuild.exe"
 & $msb "materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj" /p:Configuration=Release /p:Platform=Win32 /m
 ```
 
-PostBuild копирует DLL и PDB в `<Steam>\steamapps\sourcemods\hl2rpm\bin`.
+PostBuild automatically copies compiled DLLs and PDBs into `<Steam>\steamapps\sourcemods\hl2rpm\bin`.
 
-Шейдеры собираются **только** `ShaderCompile235` и только нужные (списки —
-`materialsystem/stdshaders/hl2rpm_custom.txt`, `deferred_shaders.txt`):
+Shaders are compiled individually using `ShaderCompile235`:
 
 ```powershell
 cd materialsystem\stdshaders
 ..\..\game\ShaderCompile235\bin\ShaderCompile.exe -ver 30 -shaderpath . lightingpass_global_ps30.fxc
-python check_shader_combos.py   # .vcs и C++ должны совпадать: 0 mismatched
+python check_shader_combos.py   # Must report: 0 mismatched
 ```
 
-Готовые `.vcs` из `stdshaders\shaders\fxc` копируются в `hl2rpm\shaders\fxc`.
+Copy compiled `.vcs` files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`.
 
-## Установка мода
+## Installing the Mod
 
-1. Steam: **Source SDK Base 2013 Singleplayer** (appid 243730), Half-Life 2, Episode One, Episode Two.
-2. В `steamapps\sourcemods` — папки Mapbase (`mapbase_shared`, `mapbase_hl2`, `mapbase_episodic`).
-3. Распаковать архив `hl2rpm-vX.Y.zip` из Releases в `steamapps\sourcemods` (в архиве уже лежит
-   папка `hl2rpm`), перезапустить Steam.
+1. Install **Source SDK Base 2013 Singleplayer** (AppID `243730`), Half-Life 2, Episode One, and Episode Two on Steam.
+2. Ensure **Mapbase** folders (`mapbase_shared`, `mapbase_hl2`, `mapbase_episodic`) are present in `steamapps\sourcemods\`.
+3. Download `hl2rpm-vX.Y.zip` from [Releases](../../releases), extract the `hl2rpm` folder into `steamapps\sourcemods\`, and restart Steam.
 
-Исходники карт (`.vmf`) и FGD для Hammer++ — архивы `hl2rpm-mapsrc-*.zip` и `hl2rpm-fgds-*.zip`
-там же; порядок загрузки FGD описан в `AI_instructions/topics/mapping.md`.
+Map sources (`.vmf`) and Hammer++ FGDs are provided in `hl2rpm-mapsrc-vX.Y.zip` and `hl2rpm-fgds-vX.Y.zip`.
 
-## Основные консольные переменные
+## Key Console Variables
 
-| Переменная | Назначение |
+| ConVar | Purpose |
 |---|---|
-| `r_deferred` 0 / 1 | режим рендера: Forward / Deferred (после перезапуска) |
-| `r_csm_quality` 0..5 | качество каскадных теней солнца |
-| `r_csm_pcss` | мягкие тени солнца |
-| `r_deferred_aa` 0 / 1 | сглаживание: нет / FXAA |
-| `r_deferred_ssao`, `r_deferred_skyvis` | SSAO и видимость неба |
-| `r_deferred_contact_shadows` | контактные тени |
-| `r_deferred_water_views` | отражения и преломление воды |
-| `r_hl2rpm_post`, `r_hl2rpm_bloom`, `r_hl2rpm_dof`, `r_hl2rpm_flare` | пост-обработка |
-| `r_hl2rpm_renderscale` | масштаб разрешения рендера (0.5–1.0) |
-| `cl_rpm_fps` 0 / 1 | счётчик FPS и времени кадра в правом верхнем углу |
-| `r_deferred_soft_particles`, `r_weather_motes` | мягкие частицы, пылинки |
-| `sv_weather <имя> [сек]`, `sv_weather_auto`, `sv_weather_list` | погода |
-| `sv_timecycle_speed_scale` | скорость игрового времени |
-| `r_deferred_timecycle_editor` | редактор времени суток и погоды (F1) |
+| `r_deferred` `0 / 1` | Renderer mode: Forward / Deferred (requires restart) |
+| `r_csm_quality` `0..5` | Cascaded sun shadow quality |
+| `r_csm_pcss` | Soft sun shadow penumbras |
+| `r_csm_sun_snap_deg` | Sun angle quantization step to prevent shadow crawling |
+| `r_deferred_aa` `0 / 1` | Anti-aliasing: Off / Fused FXAA |
+| `r_deferred_ssao`, `r_deferred_skyvis` | SSAO and sky visibility |
+| `r_deferred_contact_shadows` | Screen-space contact shadows |
+| `r_deferred_water_views` | Planar water reflections and refraction |
+| `r_weather_fog_aerial` | Atmospheric aerial perspective haze |
+| `r_hl2rpm_post`, `r_hl2rpm_bloom`, `r_hl2rpm_dof`, `r_hl2rpm_flare` | Post-processing pipeline |
+| `r_hl2rpm_renderscale` | Internal render resolution scale (`0.5–1.0`) |
+| `cl_rpm_mainmenu` `0 / 1` | Custom `RELOCλTION` main/pause menu (`-stockmenu` disables) |
+| `cl_rpm_fps` `0 / 1` | Top-right FPS & frame-time overlay |
+| `sv_weather <name> [sec]`, `sv_weather_auto`, `sv_weather_list` | Dynamic weather controls |
+| `r_deferred_timecycle_editor` | Toggle F1 time-of-day & weather editor |
 
-Запуск без deferred (сток Mapbase): параметр `-nodeferred`.
+Launch with `-nodeferred` to force the stock Mapbase Forward renderer.
 
-## Производительность
+## Credits
 
-Ориентир — ноутбук с GTX 960M, 1600×900: открытая карта со всеми эффектами ~55–60 FPS.
-Стоимость отдельных эффектов и способы измерения — в `AI_instructions/topics/renderer-gi-post.md`
-и `AI_instructions/skills/hl2rpm-playtest/SKILL.md`.
+- **Valve** — Source SDK 2013
+- **[Mapbase](https://github.com/mapbase-source/source-sdk-2013)** — Mod foundation
+- **Biohazard90** — Alien Swarm Deferred renderer foundation
+- **Sébastien Hillaire** — Production-ready sky & atmosphere LUT model
+- **Timothy Lottes** — FXAA 3.11
 
-## Благодарности
-
-- Valve — Source SDK 2013
-- [Mapbase](https://github.com/mapbase-source/source-sdk-2013) — база мода
-- Biohazard90 — Alien Swarm Deferred, на котором основан deferred-рендер мода
-- Sébastien Hillaire — модель атмосферы для процедурного неба
-- Timothy Lottes — FXAA 3.11
-
-Код SDK распространяется по лицензии Source 1 SDK; ресурсы Half-Life 2 принадлежат Valve.
+Source SDK code is licensed under the Source 1 SDK License; Half-Life 2 assets belong to Valve Corporation.

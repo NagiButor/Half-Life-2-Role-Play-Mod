@@ -1,5 +1,21 @@
 # HL2RPM — текущее состояние и передача работы
 
+## Порт нового главного меню «RELOCλTION / CITY 27», паузы в стиле Portal 2 и глобального спиннера загрузки — 2026-11-28 (собрано, проверено в игре, не закоммичено)
+
+- **Главное меню (`game/client/hl2rpm_mainmenu.cpp`)**:
+  - Нативное воспроизведение зацикленного Bink 1 видео (`media/hl2rpm_menu_bg.bik`, `BIKi`, 1920×1080 @ 30 fps, 12 с бесшовный цикл горящего City 27 / здания ООН в стиле архивной ТВ-записи конца 7-часовой войны) через `IVideoServices` (`g_pVideo->CreateVideoMaterial`, рендер `CMeshBuilder` в `DrawWall`, автопауза вне `ST_MAIN`/`ST_LOADING`, чистое освобождение в деструкторе).
+  - Аудиомикс `sound/music/hl2rpm/menu/hl2rpm_menu_theme.mp3` (168.0 с, 44100 Hz stereo 192 kbps, без OST-музыки): испуганный ведущий ТВ с радиофильтром (15 %), 8 объявлений Надзора ИИ с каньонным эхом (70 %), страйдеры HL2 и выстрел пушки страйдера в такт 12-секундной вспышке (65 %), сирены Чикаго (4 %), сигнал EAS каждые 56 с (35 %), ТВ-эмбиент (100 %). (Ловушка: Source 2013 отвергает 48000 Hz MP3 — перекодировано в 44100 Hz.)
+  - Новый логотип `materials/vgui/hl2rpm/menu/title.vtf`: `R E L O C λ T I O N` (Bahnschrift + глиф лямбды `halflife2.ttf` вместо `A`) над `———— C I T Y  2 7 ————`; фолбэк-фон `bg.vtf` и `materials/console/background01(_widescreen).vtf` заменены на ключевой кадр City 27.
+  - Оставлен только правый верхний архивный ТВ-HUD (`■ REC CH-04 INTL-FEED`, живой таймкод `T+06:57:12:00 → 07:00:00:00`, `ARCHIVE TAPE 27-A` / `EM INTERFERENCE` в такт вспышкам); нижний правый баннер убран.
+  - Единая стилистика кнопок (левая колонка, полупрозрачная серая полоса наведения + оранжевая `#e27834` полоска слева, тонкий разделитель над `OPTIONS`).
+- **Меню паузы (`ST_PAUSE`, `hl2rpm_mainmenu.cpp` + `hl2rpm_vitals.cpp`)**:
+  - Идентичный стиль кнопок и логотип `RELOCλTION / CITY 27` поверх живой сцены, которая плавно размывается и обесцвечивается до чистого серого в стиле Portal 2 через существующий шейдер `HL2RPM_LOWHEALTH` (`RPMMainMenu_GetPauseFade()`, `flCloud = 1.85`, `flDesat = 0.98`, `flDim = 0.24`, без перекомпиляции шейдеров и `0 mismatched`).
+- **Глобальный вращающийся спиннер загрузки с оранжевой лямбдой (везде в игре, без надписи «Загрузка...»)**:
+  - `materials/vgui/hl2rpm/menu/loading_lambda.vtf` (32 кадра 8×4) + `materials/console/startup_loading.{vtf,vmt}` и `materials/console/loading.{vtf,vmt}` (256×128, 32 кадра; `$frame` обновляется по `Plat_FloatTime()`, поэтому вращается даже при остановленном `gpGlobals->curtime`).
+  - `resource/LoadingDiscPanel.res` скрывает стоковую табличку «Загрузка...», а глобальный оверлей `CRPMLoadingOverlay` (`PANEL_TOOLS`) + `CRPMMainMenu::DrawLoadingWheel` рисуют вращающуюся оранжевую лямбду в правом нижнем углу на всех экранах загрузки (старт после интро, загрузка карты, загрузки сохранений, переходы `changelevel`).
+- **Лор и бэкап**: вводная лора 7-часовой войны / Сити-27 записана в `AI_instructions/story/RPGRULES.md`; прежние файлы меню сохранены в `backups/old_menu_backup_2026-11-28/`.
+- **Сборка и проверка**: `client_episodic.vcxproj` (`Release|Win32`) — 0 ошибок (`client.dll` опубликован в `hl2rpm/bin`); в живых прогонах подтверждены: открытие Bink-видео (`1920x1080`), отсутствие ошибок аудио/текстур, главное меню с ТВ-HUD, пауза на `test_deferred` с серым размытием Portal 2 (`77.2 fps`, `exit 0x00000000`, `config.cfg restored`).
+
 ## Перенос маппинга в `Mapping/` и удаление XBLAH's Modding Tool — 2026-11-27 (выполнено, не закоммичено)
 
 - Исходники карт (`mapsrc`, 594 файла: `Exterior`, `Interior`, `test`) и активные FGD (`base_vizzys.fgd`, `commentary.fgd`, `deferred.fgd`, `halflife2_vizzys.fgd`, `hl2rpm.fgd` + бэкапы) перенесены в `E:\SourceModding\HL2RPMSOURCE\Mapping\mapsrc` и `E:\SourceModding\HL2RPMSOURCE\Mapping\fgd`.

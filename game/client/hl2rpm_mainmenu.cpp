@@ -30,6 +30,11 @@
 #include "hl2rpm_items.h"
 #include "GameUI/IGameUI.h"
 #include "tier0/icommandline.h"
+#include "cdll_client_int.h"
+#include "video/ivideoservices.h"
+#include "materialsystem/imaterial.h"
+#include "materialsystem/imaterialvar.h"
+#include "materialsystem/imesh.h"
 #include <time.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -38,15 +43,16 @@
 using namespace vgui;
 
 static ConVar cl_rpm_mainmenu( "cl_rpm_mainmenu", "1", FCVAR_ARCHIVE, "HL2RPM: the new main / pause menu (0 = the stock GameUI menu)" );
-static ConVar snd_rpm_menu_music( "snd_rpm_menu_music", "1", FCVAR_ARCHIVE, "HL2RPM: music in the main menu" );
-static ConVar snd_rpm_menu_music_volume( "snd_rpm_menu_music_volume", "0.9", FCVAR_ARCHIVE, "HL2RPM: the volume of the menu music (x snd_musicvolume)" );
+static ConVar snd_rpm_menu_music( "snd_rpm_menu_music", "1", FCVAR_ARCHIVE, "HL2RPM: broadcast audio in the main menu" );
+static ConVar snd_rpm_menu_music_volume( "snd_rpm_menu_music_volume", "0.9", FCVAR_ARCHIVE, "HL2RPM: the volume of the menu broadcast audio" );
 static ConVar cl_rpm_mainmenu_debug( "cl_rpm_mainmenu_debug", "0", 0, "HL2RPM: the main menu prints its state and the GameUI panels it hides" );
 static ConVar cl_rpm_mainmenu_loading( "cl_rpm_mainmenu_loading", "1", FCVAR_ARCHIVE, "HL2RPM: our loading screen instead of GameUI's loading dialog" );
 
 static ConVar cl_rpm_mainmenu_grain( "cl_rpm_mainmenu_grain", "4", 0, "HL2RPM: the strength of the film grain of the menu (0..255)" );
-static ConVar cl_rpm_mainmenu_spinner_speed( "cl_rpm_mainmenu_spinner_speed", "0.6", 0, "HL2RPM: the turns per second of the valve wheel of the loading screen" );
+static ConVar cl_rpm_mainmenu_spinner_speed( "cl_rpm_mainmenu_spinner_speed", "0.75", 0, "HL2RPM: the turns per second of the loading lambda ring" );
 
 #define MENU_MUSIC		"music/hl2rpm/menu/hl2rpm_menu_theme.mp3"
+#define MENU_VIDEO		"media/hl2rpm_menu_bg.bik"
 static bool IsRussian() { return !Q_stricmp( RPMItems::Language(), "russian" ); }
 #define TR( en, ru ) ( IsRussian() ? ( ru ) : ( en ) )
 
@@ -102,6 +108,8 @@ public:
 	virtual void OnMouseWheeled( int delta ) {}
 
 	void RestoreStockMenu();
+	float PauseFade() const { return m_flPauseFade; }
+	bool IsDrawingLoadingWheel() { return IsVisible() && ( m_eState == ST_LOADING || engine->IsDrawingLoadingImage() ); }
 
 private:
 	enum State_t { ST_HIDDEN, ST_MAIN, ST_PAUSE, ST_LOADING };
@@ -110,6 +118,7 @@ private:
 	void GoPage( int page );
 	void Activate( int index );
 	void Back();
+	float ItemY( int index, int sh ) const;
 	int ItemAt( int x, int y );
 	void Command( const char *cmd );
 	void FindNewestSave();
@@ -119,8 +128,13 @@ private:
 	void UpdateMusic( float dt );
 	float LoadingProgress( bool bHideDialog );
 
+	void EnsureVideo();
+	void ShutdownVideo();
+	void EnsureHudFonts( int h );
+
 	int Tex( int &id, const char *name );
 	void DrawWall( int w, int h, float t );
+	void DrawBroadcastHUD( int w, int h, float t );
 	void DrawPause( int w, int h );
 	void DrawItems( int w, int h, float t );
 	void DrawFooter( int w, int h, float t );
@@ -136,6 +150,7 @@ private:
 	float m_flShowTime;		// the menu came up (fade in)
 	float m_flPageTime;		// the page changed (items come in)
 	float m_flLastThink;
+	float m_flPauseFade;	// 0..1 smooth blur/desat intensity when ST_PAUSE is active
 	int m_iPage;
 	int m_iHover;			// item under the mouse / chosen with the keys, -1 none
 	bool m_bKeyNav;			// the keys moved the selection: the mouse doesn't take it back until it moves
@@ -155,7 +170,14 @@ private:
 	// flicker of the emblem
 	float m_flNextFlicker, m_flFlickerEnd;
 
-	// music
+	// background Bink 1 video (native IVideoServices)
+	IVideoMaterial *m_pBgVideo;
+	IMaterial *m_pBgVideoMat;
+	float m_flVideoU, m_flVideoV;
+	int m_iVideoW, m_iVideoH;
+	bool m_bVideoTried;
+
+	// broadcast audio
 	float m_flMusicVol;
 	float m_flMusicStarted;
 	float m_flMusicLength;
@@ -169,7 +191,9 @@ private:
 	Mote_t m_Motes[NUM_MOTES];
 
 	HFont m_hFontItem, m_hFontSmall, m_hFontHeader, m_hFontLoading;
-	int m_iTexBg, m_iTexEmblem, m_iTexValve, m_iTexTitle, m_iTexGrain, m_iTexVignette, m_iTexMote, m_iTexIcon, m_iTexWhite;
+	HFont m_hFontHudLg, m_hFontHudSm;
+	int m_iHudFontScreenH;
+	int m_iTexBg, m_iTexEmblem, m_iTexValve, m_iTexLambda, m_iTexTitle, m_iTexGrain, m_iTexVignette, m_iTexMote, m_iTexIcon, m_iTexWhite;
 };
 
 static CRPMMainMenu *s_pMainMenu = NULL;
@@ -191,7 +215,7 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	m_bWasVisible = false;
 	m_bDialogOpen = false;
 	m_bStockHidden = false;
-	m_flShowTime = m_flPageTime = m_flLastThink = 0.0f;
+	m_flShowTime = m_flPageTime = m_flLastThink = m_flPauseFade = 0.0f;
 	m_iPage = PAGE_ROOT;
 	m_iHover = -1;
 	m_bKeyNav = false;
@@ -203,6 +227,12 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	m_szNewestSave[0] = m_szNewestHint[0] = 0;
 	m_flNextFlicker = 8.0f;
 	m_flFlickerEnd = 0.0f;
+	m_pBgVideo = NULL;
+	m_pBgVideoMat = NULL;
+	m_flVideoU = m_flVideoV = 1.0f;
+	m_iVideoW = 1920;
+	m_iVideoH = 1080;
+	m_bVideoTried = false;
 	m_flMusicVol = 0.0f;
 	m_flMusicStarted = 0.0f;
 	m_flMusicLength = 0.0f;
@@ -211,7 +241,9 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	m_flLoadProgress = 0.0f;
 	m_iTip = 0;
 	m_hFontItem = m_hFontSmall = m_hFontHeader = m_hFontLoading = INVALID_FONT;
-	m_iTexBg = m_iTexEmblem = m_iTexValve = m_iTexTitle = m_iTexGrain = m_iTexVignette = m_iTexMote = m_iTexIcon = m_iTexWhite = -1;
+	m_hFontHudLg = m_hFontHudSm = INVALID_FONT;
+	m_iHudFontScreenH = 0;
+	m_iTexBg = m_iTexEmblem = m_iTexValve = m_iTexLambda = m_iTexTitle = m_iTexGrain = m_iTexVignette = m_iTexMote = m_iTexIcon = m_iTexWhite = -1;
 
 	for ( int i = 0; i < NUM_MOTES; i++ )
 	{
@@ -230,8 +262,64 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 
 CRPMMainMenu::~CRPMMainMenu()
 {
+	ShutdownVideo();
 	if ( m_bMusicOn )
 		enginesound->EmitAmbientSound( "#" MENU_MUSIC, 0.0f, PITCH_NORM, SND_STOP );
+}
+
+void CRPMMainMenu::EnsureVideo()
+{
+	if ( m_pBgVideo || m_bVideoTried || !g_pVideo )
+		return;
+	m_bVideoTried = true;
+	if ( !g_pFullFileSystem->FileExists( MENU_VIDEO, "GAME" ) )
+		return;
+	m_pBgVideo = g_pVideo->CreateVideoMaterial(
+		"RPMMenuBgVideo", MENU_VIDEO, "GAME",
+		VideoPlaybackFlags::LOOP_VIDEO | VideoPlaybackFlags::NO_AUDIO,
+		VideoSystem::BINK, false );
+	if ( m_pBgVideo )
+	{
+		m_pBgVideo->SetLooping( true );
+		m_pBgVideo->SetMuted( true );
+		m_pBgVideo->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
+		m_pBgVideo->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
+		m_pBgVideoMat = m_pBgVideo->GetMaterial();
+		if ( m_pBgVideoMat )
+			m_pBgVideoMat->AddRef();
+		m_pBgVideo->StartVideo();
+		if ( cl_rpm_mainmenu_debug.GetBool() )
+			Msg( "[mainmenu] Bink video opened: %s (%dx%d, uv %.3f %.3f)\n", MENU_VIDEO, m_iVideoW, m_iVideoH, m_flVideoU, m_flVideoV );
+	}
+}
+
+void CRPMMainMenu::ShutdownVideo()
+{
+	if ( m_pBgVideoMat )
+	{
+		m_pBgVideoMat->Release();
+		m_pBgVideoMat = NULL;
+	}
+	if ( m_pBgVideo && g_pVideo )
+	{
+		g_pVideo->DestroyVideoMaterial( m_pBgVideo );
+		m_pBgVideo = NULL;
+	}
+	m_bVideoTried = false;
+}
+
+void CRPMMainMenu::EnsureHudFonts( int h )
+{
+	if ( m_iHudFontScreenH == h && m_hFontHudLg != INVALID_FONT && m_hFontHudSm != INVALID_FONT )
+		return;
+	m_iHudFontScreenH = h;
+	const float sc = h / 1080.0f;
+	if ( m_hFontHudLg == INVALID_FONT )
+		m_hFontHudLg = surface()->CreateFont();
+	if ( m_hFontHudSm == INVALID_FONT )
+		m_hFontHudSm = surface()->CreateFont();
+	surface()->SetFontGlyphSet( m_hFontHudLg, "Consolas", MAX( 14, (int)( 27.0f * sc ) ), 700, 0, 0, ISurface::FONTFLAG_ANTIALIAS | ISurface::FONTFLAG_DROPSHADOW );
+	surface()->SetFontGlyphSet( m_hFontHudSm, "Consolas", MAX( 12, (int)( 19.0f * sc ) ), 500, 0, 0, ISurface::FONTFLAG_ANTIALIAS | ISurface::FONTFLAG_DROPSHADOW );
 }
 
 void CRPMMainMenu::ApplySchemeSettings( IScheme *pScheme )
@@ -744,20 +832,45 @@ void CRPMMainMenu::OnTick()
 			m_flNextFlicker = now + RandomFloat( 7.0f, 16.0f );
 		}
 	}
+	const bool bPause = ( st == ST_PAUSE && bShow );
+	m_flPauseFade = MenuApproach( m_flPauseFade, bPause ? 1.0f : 0.0f, dt / ( bPause ? 0.28f : 0.18f ) );
+	if ( m_pBgVideo )
+		m_pBgVideo->SetPaused( !( bShow && ( st == ST_MAIN || st == ST_LOADING ) ) );
+
 	UpdateMusic( dt );
 	m_bWasVisible = bShow;
+}
+
+float CRPMMainMenu::ItemY( int index, int sh ) const
+{
+	const float top = sh * 0.378f;
+	const float pitch = sh * 0.0545f;
+	float y = top + index * pitch;
+	// Subtle visual divider gap before OPTIONS on root page (matches Relocation HTML menu)
+	if ( m_iPage == PAGE_ROOT )
+	{
+		for ( int k = 0; k <= index && k < m_Items.Count(); k++ )
+		{
+			if ( m_Items[k].action == ACT_OPTIONS )
+			{
+				y += sh * 0.018f;
+				break;
+			}
+		}
+	}
+	return y;
 }
 
 int CRPMMainMenu::ItemAt( int x, int y )
 {
 	const int sw = GetWide(), sh = GetTall();
-	const int barX = (int)( sw * 0.078f ), barW = (int)( sw * 0.37f );
-	const float top = sh * 0.374f, pitch = sh * 0.0575f, barH = sh * 0.055f;
+	const int barX = (int)( sw * 0.062f ), barW = (int)( sw * 0.28f );
+	const float barH = sh * 0.049f;
 	if ( x < barX || x >= barX + barW || m_eState == ST_LOADING || m_bDialogOpen )
 		return -1;
 	for ( int i = 0; i < m_Items.Count(); i++ )
 	{
-		const float y0 = top + i * pitch;
+		const float y0 = ItemY( i, sh );
 		if ( y >= y0 && y < y0 + barH )
 			return i;
 	}
@@ -804,168 +917,262 @@ void CRPMMainMenu::OnMousePressed( MouseCode code )
 //-----------------------------------------------------------------------------
 void CRPMMainMenu::DrawWall( int w, int h, float t )
 {
-	// the wall: "cover" the screen with the 16:9 picture, a little bigger for the parallax
-	const float aspect = 16.0f / 9.0f;
-	float bw = w * 1.03f, bh = bw / aspect;
-	if ( bh < h * 1.03f ) { bh = h * 1.03f; bw = bh * aspect; }
-	float bx = ( w - bw ) * 0.5f - m_flParX * w * 0.006f, by = ( h - bh ) * 0.5f - m_flParY * h * 0.006f;
-	surface()->DrawSetColor( 255, 255, 255, 255 );
-	surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/bg" ) );
-	surface()->DrawTexturedRect( (int)bx, (int)by, (int)( bx + bw ), (int)( by + bh ) );
+	EnsureVideo();
+	const float aspect = ( m_iVideoH > 0 ) ? ( (float)m_iVideoW / (float)m_iVideoH ) : ( 16.0f / 9.0f );
+	float bw = (float)w, bh = bw / aspect;
+	if ( bh < h ) { bh = (float)h; bw = bh * aspect; }
+	float bx = ( w - bw ) * 0.5f, by = ( h - bh ) * 0.5f;
 
-	// the lines on the wall
-	const int lw = MAX( 1, h / 900 );
-	const float gx = -m_flParX * w * 0.004f, gy = -m_flParY * h * 0.004f;
-	for ( int i = 0; i < ARRAYSIZE( s_GridLines ); i++ )
+	if ( m_pBgVideo && m_pBgVideoMat )
 	{
-		const GridLine_t &g = s_GridLines[i];
-		surface()->DrawSetColor( 255, 255, 255, g.alpha );
-		int x0 = (int)( g.x0 * w + gx ), y0 = (int)( g.y0 * h + gy ), x1 = (int)( g.x1 * w + gx ), y1 = (int)( g.y1 * h + gy );
-		if ( x0 == x1 )
-			surface()->DrawFilledRect( x0, y0, x0 + lw, y1 );
-		else
-			surface()->DrawFilledRect( x0, y0, x1, y0 + lw );
+		m_pBgVideo->Update();
+
+		CMatRenderContextPtr pRenderContext( materials );
+		pRenderContext->MatrixMode( MATERIAL_VIEW );
+		pRenderContext->PushMatrix();
+		pRenderContext->LoadIdentity();
+
+		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+		pRenderContext->PushMatrix();
+		pRenderContext->LoadIdentity();
+
+		pRenderContext->Bind( m_pBgVideoMat, NULL );
+
+		int vx, vy, vw, vh;
+		pRenderContext->GetViewport( vx, vy, vw, vh );
+		const float flLeftX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx );
+		const float flRightX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx + bw );
+		const float flTopY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by );
+		const float flBottomY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by + bh );
+		const float flRightU = m_flVideoU - ( 1.0f / MAX( 1.0f, (float)m_iVideoW ) );
+		const float flBottomV = m_flVideoV - ( 1.0f / MAX( 1.0f, (float)m_iVideoH ) );
+
+		CMeshBuilder meshBuilder;
+		IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
+		meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+		for ( int corner = 0; corner < 4; corner++ )
+		{
+			const bool bLeft = ( corner == 0 ) || ( corner == 3 );
+			meshBuilder.Position3f( bLeft ? flLeftX : flRightX, ( corner & 2 ) ? flBottomY : flTopY, 0.0f );
+			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+			meshBuilder.TexCoord2f( 0, bLeft ? 0.0f : flRightU, ( corner & 2 ) ? flBottomV : 0.0f );
+			meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+			meshBuilder.TangentT3f( 0.0f, 0.0f, 1.0f );
+			meshBuilder.Color4f( 1.0f, 1.0f, 1.0f, 1.0f );
+			meshBuilder.AdvanceVertex();
+		}
+		meshBuilder.End();
+		pMesh->Draw();
+
+		pRenderContext->MatrixMode( MATERIAL_VIEW );
+		pRenderContext->PopMatrix();
+		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+		pRenderContext->PopMatrix();
 	}
-	const int cs = (int)( h * 0.011f );
-	for ( int i = 0; i < ARRAYSIZE( s_GridCrosses ); i++ )
+	else
 	{
-		int cx = (int)( s_GridCrosses[i][0] * w + gx ), cy = (int)( s_GridCrosses[i][1] * h + gy );
-		surface()->DrawSetColor( 210, 210, 210, 70 );
-		surface()->DrawFilledRect( cx - cs, cy, cx + cs + lw, cy + lw );
-		surface()->DrawFilledRect( cx, cy - cs, cx + lw, cy + cs + lw );
+		// Instant fallback before Bink opens: identical City 27 keyframe
+		surface()->DrawSetColor( 255, 255, 255, 255 );
+		surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/bg" ) );
+		surface()->DrawTexturedRect( (int)bx, (int)by, (int)( bx + bw ), (int)( by + bh ) );
 	}
 
-	// the emblem: breathes, flickers now and then like a bad lamp on it
-	const float es = h * 0.86f;
-	const float ecx = w - h * ( aspect * 0.275f ) - m_flParX * w * 0.014f, ecy = h * 0.47f - m_flParY * h * 0.014f;
-	float breathe = 0.5f + 0.5f * sinf( t * 0.55f );
-	float flick = 1.0f;
-	if ( t < m_flFlickerEnd )
-		flick = 0.82f + 0.18f * ( sinf( t * 90.0f ) > 0.0f ? 1.0f : 0.0f );
-	const float fade = EaseOut( ( t - m_flShowTime ) / 1.6f );
-	const int ex0 = (int)( ecx - es * 0.5f ), ey0 = (int)( ecy - es * 0.47f );
-	// (the sprayed graffiti of the user: no glow around it - an additive halo read as a stray ring)
-	surface()->DrawSetColor( 255, 255, 255, (int)( ( 222 + 18 * breathe ) * flick * fade ) );
-	surface()->DrawSetTexture( Tex( m_iTexEmblem, "vgui/hl2rpm/menu/emblem" ) );
-	surface()->DrawTexturedRect( ex0, ey0, (int)( ex0 + es ), (int)( ey0 + es ) );
+	// Clean left-side dark gradient scrim for razor-sharp RELOCλTION title & menu readability
+	surface()->DrawSetColor( 6, 8, 10, 255 );
+	surface()->DrawFilledRectFade( 0, 0, (int)( w * 0.58f ), h, 190, 0, true );
 
-	// dust in the air, in front of the wall
-	surface()->DrawSetTexture( Tex( m_iTexMote, "vgui/hl2rpm/menu/mote" ) );
-	for ( int i = 0; i < NUM_MOTES; i++ )
+	if ( m_eState == ST_MAIN )
+		DrawBroadcastHUD( w, h, t );
+}
+
+// Top-right archival TV broadcast block ONLY (bottom-right banner removed per user request)
+void CRPMMainMenu::DrawBroadcastHUD( int w, int h, float t )
+{
+	EnsureHudFonts( h );
+	const float sc = h / 1080.0f;
+	const float fade = EaseOut( ( t - m_flShowTime ) / 0.55f ) * ( m_bDialogOpen ? 0.30f : 1.0f );
+	if ( fade <= 0.01f )
+		return;
+
+	const int pw = (int)( 456.0f * sc );
+	const int ph = (int)( 142.0f * sc );
+	const int rx = w - pw - (int)( 44.0f * sc );
+	const int ty = (int)( 42.0f * sc );
+
+	// Translucent dark CRT backing box
+	surface()->DrawSetColor( 8, 10, 12, (int)( 108 * fade ) );
+	surface()->DrawFilledRect( rx, ty, rx + pw, ty + ph );
+
+	// Subtle corner brackets (all four corners)
+	const int br = MAX( 8, (int)( 16.0f * sc ) );
+	const int bw = MAX( 1, (int)( 2.0f * sc ) );
+	surface()->DrawSetColor( 185, 192, 188, (int)( 130 * fade ) );
+	surface()->DrawFilledRect( rx, ty, rx + br, ty + bw );
+	surface()->DrawFilledRect( rx, ty, rx + bw, ty + br );
+	surface()->DrawFilledRect( rx + pw - br, ty, rx + pw, ty + bw );
+	surface()->DrawFilledRect( rx + pw - bw, ty, rx + pw, ty + br );
+	surface()->DrawFilledRect( rx, ty + ph - bw, rx + br, ty + ph );
+	surface()->DrawFilledRect( rx, ty + ph - br, rx + bw, ty + ph );
+	surface()->DrawFilledRect( rx + pw - br, ty + ph - bw, rx + pw, ty + ph );
+	surface()->DrawFilledRect( rx + pw - bw, ty + ph - br, rx + pw, ty + ph );
+
+	// Sync tape counter to broadcast audio clock (168.0s loop: T+06:57:12:00 -> 07:00:00:00)
+	const float elapsed = ( m_bMusicOn && m_flMusicStarted > 0.0f ) ? fmodf( MAX( 0.0f, t - m_flMusicStarted ), 168.0f ) : fmodf( t, 168.0f );
+	const int startSec = 7 * 3600 - 168;
+	const int curTotalSec = startSec + (int)elapsed;
+	const int hh = curTotalSec / 3600;
+	const int mm = ( curTotalSec % 3600 ) / 60;
+	const int ss = curTotalSec % 60;
+	const int ff = ( (int)( elapsed * 30.0f ) ) % 30;
+
+	// Blinking red REC indicator (1 Hz)
+	const bool bRecOn = sinf( t * 6.283185f ) > -0.15f;
+	const int dotSz = MAX( 8, (int)( 18.0f * sc ) );
+	const int dotX = rx + (int)( 22.0f * sc );
+	const int dotY = ty + (int)( 20.0f * sc );
+	if ( bRecOn )
 	{
-		const Mote_t &m = m_Motes[i];
-		const float px = m.x * w - m_flParX * w * 0.03f * m.depth, py = m.y * h - m_flParY * h * 0.03f * m.depth;
-		const float r = h * 0.0022f * m.size * ( 0.6f + m.depth );
-		const float tw = 0.55f + 0.45f * sinf( t * 0.7f + m.phase * 3.0f );
-		int a = (int)( ( m.size > 3.0f ? 18 : 55 ) * m.depth * tw * fade );
-		surface()->DrawSetColor( 255, 250, 240, a );
-		surface()->DrawTexturedRect( (int)( px - r ), (int)( py - r ), (int)( px + r + 1 ), (int)( py + r + 1 ) );
+		surface()->DrawSetColor( 222, 52, 42, (int)( 235 * fade ) );
+		surface()->DrawFilledRect( dotX, dotY, dotX + dotSz, dotY + dotSz );
+	}
+	else
+	{
+		surface()->DrawSetColor( 185, 50, 42, (int)( 120 * fade ) );
+		surface()->DrawOutlinedRect( dotX, dotY, dotX + dotSz, dotY + dotSz );
+	}
+
+	DrawText( m_hFontHudLg, rx + (int)( 52.0f * sc ), ty + (int)( 14.0f * sc ), Color( 232, 234, 226, (int)( 225 * fade ) ), "REC" );
+	DrawText( m_hFontHudLg, rx + (int)( 138.0f * sc ), ty + (int)( 14.0f * sc ), Color( 214, 220, 214, (int)( 210 * fade ) ), "CH-04  INTL-FEED" );
+
+	char szTime[64];
+	Q_snprintf( szTime, sizeof( szTime ), "T+%02d:%02d:%02d:%02d", hh, mm, ss, ff );
+	DrawText( m_hFontHudLg, rx + (int)( 22.0f * sc ), ty + (int)( 56.0f * sc ), Color( 238, 234, 216, (int)( 228 * fade ) ), szTime );
+
+	// EM interference flicker synced to the 12s portal storm flashes (3.15s & 8.65s)
+	const float t12 = fmodf( elapsed, 12.0f );
+	const bool bEm = ( t12 > 3.05f && t12 < 3.60f ) || ( t12 > 8.55f && t12 < 9.15f );
+	if ( bEm )
+	{
+		DrawText( m_hFontHudSm, rx + (int)( 22.0f * sc ), ty + (int)( 100.0f * sc ), Color( 138, 228, 245, (int)( 230 * fade ) ), "SIG: [.    ] EM INTERFERENCE" );
+	}
+	else
+	{
+		const char *sig = ( ( (int)( t * 4.0f ) ) % 3 == 0 ) ? "SIG: [||   ] ARCHIVE TAPE 27-A" : "SIG: [|||  ] ARCHIVE TAPE 27-A";
+		DrawText( m_hFontHudSm, rx + (int)( 22.0f * sc ), ty + (int)( 100.0f * sc ), Color( 190, 198, 192, (int)( 195 * fade ) ), sig );
 	}
 }
 
 void CRPMMainMenu::DrawPause( int w, int h )
 {
-	// the game stays behind: darkened, darker on the left under the menu
-	const float fade = EaseOut( ( Now() - m_flShowTime ) / 0.35f );
-	surface()->DrawSetColor( 0, 0, 0, (int)( 178 * fade ) );		// (linear blending: needs more than it seems)
+	// Live game world behind is smoothly blurred & desaturated grey by HL2RPM_LOWHEALTH (Portal 2 style).
+	// Add only a clean cool-grey wash + soft left scrim under the RELOCλTION logo and buttons.
+	const float fade = m_flPauseFade;
+	surface()->DrawSetColor( 14, 16, 18, (int)( 86 * fade ) );
 	surface()->DrawFilledRect( 0, 0, w, h );
-	surface()->DrawSetColor( 0, 0, 0, 255 );
-	surface()->DrawFilledRectFade( 0, 0, (int)( w * 0.66f ), h, (unsigned)( 235 * fade ), 0, true );
-	// a line along the column, as on the wall
-	surface()->DrawSetColor( 255, 255, 255, (int)( 22 * fade ) );
-	surface()->DrawFilledRect( (int)( w * 0.057f ), (int)( h * 0.035f ), (int)( w * 0.057f ) + MAX( 1, h / 900 ), (int)( h * 0.965f ) );
+	surface()->DrawSetColor( 6, 8, 10, 255 );
+	surface()->DrawFilledRectFade( 0, 0, (int)( w * 0.56f ), h, (unsigned)( 172 * fade ), 0, true );
 }
 
 void CRPMMainMenu::DrawItems( int w, int h, float t )
 {
-	const float show = EaseOut( ( t - m_flShowTime ) / 0.45f );
-	const float dim = m_bDialogOpen ? 0.2f : 1.0f;		// (blending is linear: a low alpha still reads bright)
+	const float show = EaseOut( ( t - m_flShowTime ) / 0.40f );
+	const float dim = m_bDialogOpen ? 0.22f : 1.0f;
 
-	// the title
-	const int tw = (int)( w * 0.50f ), th = tw / 4;
-	const int tx = (int)( w * 0.045f - m_flParX * w * 0.003f ), ty = (int)( h * 0.13f - m_flParY * h * 0.003f ) - (int)( ( 1.0f - show ) * h * 0.01f );
-	surface()->DrawSetColor( 255, 255, 255, (int)( 255 * show * ( m_bDialogOpen ? 0.4f : 1.0f ) ) );
+	// Mod logo: RELOCλTION / —— CITY 27 —— (identical in Main Menu AND Pause Menu!)
+	const int tw = (int)( w * 0.35f ), th = tw / 4;
+	const int tx = (int)( w * 0.056f ), ty = (int)( h * 0.145f ) - (int)( ( 1.0f - show ) * h * 0.008f );
+	surface()->DrawSetColor( 255, 255, 255, (int)( 255 * show * ( m_bDialogOpen ? 0.38f : 1.0f ) ) );
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
 	surface()->DrawTexturedRect( tx, ty, tx + tw, ty + th );
 
-	const int barX = (int)( w * 0.078f ), barW = (int)( w * 0.37f );
-	const float top = h * 0.374f, pitch = h * 0.0575f, barH = h * 0.055f;
-	const int textX = barX + (int)( w * 0.0145f );
+	const int barX = (int)( w * 0.062f ), barW = (int)( w * 0.28f );
+	const float barH = h * 0.049f;
+	const int textX = barX + (int)( w * 0.011f );
 	const int fontTall = surface()->GetFontTall( m_hFontItem );
+	const int accentW = MAX( 2, (int)( h * 0.0032f ) );
 
-	// the header of a nested page
+	// Nested page header
 	if ( m_szHeader[0] )
 	{
-		const float a = EaseOut( ( t - m_flPageTime ) / 0.3f ) * show * dim;
-		const int hy = (int)( top - h * 0.052f );
-		DrawText( m_hFontHeader, textX, hy, Color( 150, 150, 150, (int)( 255 * a ) ), m_szHeader, (int)( h * 0.0035f ) );
+		const float a = EaseOut( ( t - m_flPageTime ) / 0.28f ) * show * dim;
+		const int hy = (int)( ItemY( 0, h ) - h * 0.048f );
+		DrawText( m_hFontHeader, textX, hy, Color( 226, 132, 66, (int)( 230 * a ) ), m_szHeader, (int)( h * 0.0032f ) );
 	}
 
 	for ( int i = 0; i < m_Items.Count(); i++ )
 	{
 		const MenuItem_t &it = m_Items[i];
-		const float in = EaseOut( ( t - m_flPageTime - i * 0.045f ) / 0.32f );
+		const float in = EaseOut( ( t - m_flPageTime - i * 0.04f ) / 0.28f );
 		const float a = in * show * dim;
 		if ( a <= 0.0f )
 			continue;
-		const int y0 = (int)( top + i * pitch );
-		const int slide = (int)( ( 1.0f - in ) * w * -0.018f );
+		const int y0 = (int)ItemY( i, h );
+
+		// Subtle horizontal divider above OPTIONS on root page
+		if ( m_iPage == PAGE_ROOT && it.action == ACT_OPTIONS )
+		{
+			const int dy = y0 - (int)( h * 0.011f );
+			surface()->DrawSetColor( 255, 255, 255, (int)( 34 * a ) );
+			surface()->DrawFilledRect( barX, dy, barX + (int)( barW * 0.85f ), dy + 1 );
+		}
+
+		const int slide = (int)( ( 1.0f - in ) * w * -0.014f );
 		const float hv = EaseOut( it.hover );
 		if ( hv > 0.001f )
 		{
-			// the bar grows from the left, a lighter edge at its left end
-			const int bw = (int)( barW * ( 0.35f + 0.65f * hv ) );
-			surface()->DrawSetColor( 92, 92, 92, (int)( 205 * hv * a ) );
-			surface()->DrawFilledRect( barX + slide, y0, barX + slide + bw, y0 + (int)barH );
-			surface()->DrawSetColor( 255, 255, 255, (int)( 18 * hv * a ) );
-			surface()->DrawFilledRectFade( barX + slide, y0, barX + slide + bw, y0 + (int)barH, 255, 0, true );
-			surface()->DrawSetColor( 230, 230, 230, (int)( 200 * hv * a ) );
-			surface()->DrawFilledRect( barX + slide, y0, barX + slide + MAX( 2, h / 450 ), y0 + (int)barH );
+			// New menu style: translucent cool-grey fade bar + HL2 Orange (#e27834) left accent stripe
+			const int bw = (int)( barW * ( 0.45f + 0.55f * hv ) );
+			surface()->DrawSetColor( 210, 214, 218, 255 );
+			surface()->DrawFilledRectFade( barX + slide, y0, barX + slide + bw, y0 + (int)barH, (unsigned)( 54 * hv * a ), (unsigned)( 6 * hv * a ), true );
+			surface()->DrawSetColor( 226, 120, 52, (int)( 245 * hv * a ) );
+			surface()->DrawFilledRect( barX + slide, y0, barX + slide + accentW, y0 + (int)barH );
 		}
-		const int c = (int)( 196 + 59 * hv );
+		const int r = (int)( 210 + 36 * hv );
+		const int g = (int)( 212 + 32 * hv );
+		const int b = (int)( 206 + 30 * hv );
 		const int ty0 = y0 + (int)( ( barH - fontTall ) * 0.5f );
-		DrawText( m_hFontItem, textX + slide + (int)( hv * w * 0.003f ), ty0, Color( c, c, c, (int)( 255 * a ) ), it.label );
+		const int txItem = textX + slide + (int)( hv * w * 0.0045f );
+		// Subtle drop shadow for crisp readability over smoke/video or grey blur
+		DrawText( m_hFontItem, txItem + 1, ty0 + 1, Color( 0, 0, 0, (int)( 195 * a ) ), it.label );
+		DrawText( m_hFontItem, txItem, ty0, Color( r, g, b, (int)( 255 * a ) ), it.label );
 	}
 }
 
 void CRPMMainMenu::DrawFooter( int w, int h, float t )
 {
-	const float show = EaseOut( ( t - m_flShowTime - 0.3f ) / 0.6f ) * ( m_bDialogOpen ? 0.2f : 1.0f );
-	const int is = (int)( h * 0.034f );
-	const int ix = (int)( w * 0.083f ), iy = (int)( MAX( h * 0.757f, h * ( 0.374f + 0.0575f * m_Items.Count() + 0.03f ) ) ) - is / 2;
-	surface()->DrawSetColor( 200, 200, 200, (int)( 210 * show ) );
+	const float show = EaseOut( ( t - m_flShowTime - 0.25f ) / 0.5f ) * ( m_bDialogOpen ? 0.2f : 1.0f );
+	const int is = (int)( h * 0.030f );
+	const float lastY = m_Items.Count() > 0 ? ItemY( m_Items.Count() - 1, h ) + h * 0.085f : h * 0.76f;
+	const int ix = (int)( w * 0.062f ), iy = (int)MAX( h * 0.80f, lastY );
+	surface()->DrawSetColor( 226, 120, 52, (int)( 210 * show ) );
 	surface()->DrawSetTexture( Tex( m_iTexIcon, "vgui/hl2rpm/menu/icon" ) );
 	surface()->DrawTexturedRect( ix, iy, ix + is, iy + is );
-	const char *hint = ( m_iHover >= 0 && m_iHover < m_Items.Count() && m_Items[m_iHover].hint[0] ) ? m_Items[m_iHover].hint : "Half-Life 2: Role-Playing Mod";
+	const char *hint = ( m_iHover >= 0 && m_iHover < m_Items.Count() && m_Items[m_iHover].hint[0] ) ? m_Items[m_iHover].hint : "RELOCATION // CITY 27";
 	const int th = surface()->GetFontTall( m_hFontSmall );
-	DrawText( m_hFontSmall, ix + is + (int)( w * 0.009f ), iy + ( is - th ) / 2, Color( 175, 175, 175, (int)( 255 * show ) ), hint );
+	DrawText( m_hFontSmall, ix + is + (int)( w * 0.008f ), iy + ( is - th ) / 2, Color( 185, 188, 184, (int)( 235 * show ) ), hint );
 }
 
 void CRPMMainMenu::DrawLoading( int w, int h, float t )
 {
-	const float a = EaseOut( ( t - m_flLoadShown ) / 0.4f );
-	// the title stays, the menu gives way to the progress bar and a tip
-	const int tw = (int)( w * 0.50f ), th = tw / 4;
+	const float a = EaseOut( ( t - m_flLoadShown ) / 0.35f );
+	// RELOCλTION / CITY 27 logo stays on top-left; sleek orange-accented progress bar & gameplay tip below
+	const int tw = (int)( w * 0.35f ), th = tw / 4;
 	surface()->DrawSetColor( 255, 255, 255, 255 );
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
-	surface()->DrawTexturedRect( (int)( w * 0.045f ), (int)( h * 0.13f ), (int)( w * 0.045f ) + tw, (int)( h * 0.13f ) + th );
+	surface()->DrawTexturedRect( (int)( w * 0.056f ), (int)( h * 0.145f ), (int)( w * 0.056f ) + tw, (int)( h * 0.145f ) + th );
 
-	// the bar
-	const int x = (int)( w * 0.092f ), y = (int)( h * 0.62f );
-	const int by = y + surface()->GetFontTall( m_hFontLoading ) + (int)( h * 0.018f );
-	const int bw = (int)( w * 0.36f ), bh = MAX( 3, (int)( h * 0.005f ) );
-	surface()->DrawSetColor( 255, 255, 255, (int)( 28 * a ) );
+	const int x = (int)( w * 0.062f ), by = (int)( h * 0.74f );
+	const int bw = (int)( w * 0.34f ), bh = MAX( 3, (int)( h * 0.0045f ) );
+	surface()->DrawSetColor( 255, 255, 255, (int)( 32 * a ) );
 	surface()->DrawFilledRect( x, by, x + bw, by + bh );
 	const float p = MenuClamp01( m_flLoadProgress );
-	surface()->DrawSetColor( 205, 205, 205, (int)( 230 * a ) );
+	surface()->DrawSetColor( 226, 120, 52, (int)( 235 * a ) );
 	surface()->DrawFilledRect( x, by, x + (int)( bw * p ), by + bh );
-	// a light running along the bar: something is happening even when the progress waits
 	const float run = fmodf( t * 0.45f, 1.0f );
 	const int rx = x + (int)( bw * run );
-	surface()->DrawSetColor( 255, 255, 255, (int)( 60 * a ) );
+	surface()->DrawSetColor( 255, 220, 185, (int)( 95 * a ) );
 	surface()->DrawFilledRectFade( MAX( x, rx - (int)( w * 0.04f ) ), by, rx, by + bh, 0, 255, true );
 
-	// a tip about the game
 	static const char *s_Tips[][2] =
 	{
 		{ "Hold R or press H to put your weapon away. Citizens talk more readily to an unarmed man.", "Удерживайте R или нажмите H, чтобы убрать оружие. С безоружным горожане говорят охотнее." },
@@ -979,43 +1186,51 @@ void CRPMMainMenu::DrawLoading( int w, int h, float t )
 	};
 	const int tip = m_iTip % ARRAYSIZE( s_Tips );
 	const char *s = IsRussian() ? s_Tips[tip][1] : s_Tips[tip][0];
-	DrawText( m_hFontSmall, x, by + (int)( h * 0.03f ), Color( 160, 160, 160, (int)( 255 * a ) ), s );
+	DrawText( m_hFontSmall, x + 1, by + (int)( h * 0.024f ) + 1, Color( 0, 0, 0, (int)( 200 * a ) ), s );
+	DrawText( m_hFontSmall, x, by + (int)( h * 0.024f ), Color( 195, 198, 192, (int)( 245 * a ) ), s );
 }
 
-// bottom right: the red valve wheel turning (the user's reference: the wheel of Valve's logo) and
-// LOADING - drawn last, over the vignette (its dark corner would hide them). The screen is repainted
-// only when the engine reports progress: no fade-in (it would stay half way), and the frame of the
-// wheel comes from the clock, not from a counter.
+// Bottom-right global rotating Orange Lambda segmented ring spinner (matches startup_loading.vtf across the entire game)
+static void DrawLoadingLambdaSpinner( int &texId, int w, int h, float t )
+{
+	if ( texId == -1 )
+	{
+		texId = surface()->CreateNewTextureID();
+		surface()->DrawSetTextureFile( texId, "vgui/hl2rpm/menu/loading_lambda", true, false );
+	}
+	const int vs = (int)( h * 0.092f );
+	const int vx = w - (int)( h * 0.042f ) - vs;
+	const int vy = h - (int)( h * 0.042f ) - vs;
+	const float turns = t * cl_rpm_mainmenu_spinner_speed.GetFloat();
+	const int frame = ( (int)( ( turns - floorf( turns ) ) * 32.0f ) ) & 31;
+	const float u0 = ( frame % 8 ) / 8.0f, v0 = ( frame / 8 ) / 4.0f;
+	surface()->DrawSetColor( 255, 255, 255, 255 );
+	surface()->DrawSetTexture( texId );
+	surface()->DrawTexturedSubRect( vx, vy, vx + vs, vy + vs, u0, v0, u0 + 1.0f / 8.0f, v0 + 1.0f / 4.0f );
+}
+
+// Drive console/startup_loading and console/loading animated VTF frames using wall-clock Plat_FloatTime()
+// so they spin smoothly even when gpGlobals->curtime is frozen during startup, map loads, or changelevel transitions.
+static void UpdateEngineLoadingTextures( float t )
+{
+	const float turns = t * cl_rpm_mainmenu_spinner_speed.GetFloat();
+	const int frame = ( (int)( ( turns - floorf( turns ) ) * 32.0f ) ) & 31;
+	static const char *s_pszMats[] = { "console/startup_loading", "console/loading" };
+	for ( int i = 0; i < ARRAYSIZE( s_pszMats ); i++ )
+	{
+		IMaterial *pMat = materials->FindMaterial( s_pszMats[i], TEXTURE_GROUP_VGUI, false );
+		if ( !pMat || pMat->IsErrorMaterial() )
+			continue;
+		bool bFound = false;
+		IMaterialVar *pVar = pMat->FindVar( "$frame", &bFound, false );
+		if ( bFound && pVar )
+			pVar->SetIntValue( frame );
+	}
+}
+
 void CRPMMainMenu::DrawLoadingWheel( int w, int h, float t )
 {
-	const float a = 1.0f;
-	// the red valve wheel turning (the user's reference: the wheel of Valve's logo)
-	// and LOADING. The wheel is a sheet of 32 frames rendered in Blender (make_loading_valve.py):
-	// a sixth of a turn - its six lobes make the loop seamless. The screen is repainted only
-	// when the engine reports progress, so the frame comes from the clock, not from a counter.
-	{
-		const int vs = (int)( h * 0.1f );
-		const int vx = w - (int)( h * 0.05f ) - vs, vy = h - (int)( h * 0.045f ) - vs;
-		const float turns = t * cl_rpm_mainmenu_spinner_speed.GetFloat() * 6.0f;		// sixths of a turn
-		const int frame = ( (int)( ( turns - floorf( turns ) ) * 32.0f ) ) & 31;
-		const float u0 = ( frame % 8 ) / 8.0f, v0 = ( frame / 8 ) / 4.0f;
-		surface()->DrawSetColor( 255, 255, 255, (int)( 255 * a ) );
-		surface()->DrawSetTexture( Tex( m_iTexValve, "vgui/hl2rpm/menu/loading_valve" ) );
-		surface()->DrawTexturedSubRect( vx, vy, vx + vs, vy + vs, u0, v0, u0 + 1.0f / 8.0f, v0 + 1.0f / 4.0f );
-
-		// the word ends where the dots begin: the dots (0..3) do not move it
-		char dots[4] = "...";
-		dots[ ( (int)( t * 2.5f ) ) % 4 ] = 0;
-		const char *word = TR( "LOADING", "ЗАГРУЗКА" );
-		const int spacing = (int)( h * 0.004f );
-		const int dotsW = TextWide( m_hFontLoading, "...", spacing );
-		const int lw = TextWide( m_hFontLoading, word, spacing );
-		const int lh = surface()->GetFontTall( m_hFontLoading );
-		const int lx = vx - (int)( h * 0.02f ) - dotsW - lw, ly = vy + ( vs - lh ) / 2;
-		DrawText( m_hFontLoading, lx, ly, Color( 215, 215, 215, (int)( 255 * a ) ), word, spacing );
-		DrawText( m_hFontLoading, lx + lw + spacing, ly, Color( 215, 215, 215, (int)( 255 * a ) ), dots, spacing );
-	}
-
+	DrawLoadingLambdaSpinner( m_iTexLambda, w, h, t );
 }
 
 void CRPMMainMenu::Paint()
@@ -1038,20 +1253,76 @@ void CRPMMainMenu::Paint()
 		DrawFooter( w, h, t );
 	}
 
-	// the dark corners and a film grain over everything
-	if ( m_eState != ST_PAUSE )
-	{
-		surface()->DrawSetColor( 255, 255, 255, 255 );
-		surface()->DrawSetTexture( Tex( m_iTexVignette, "vgui/hl2rpm/menu/vignette" ) );
-		surface()->DrawTexturedRect( 0, 0, w, h );
-	}
-	const float gs = h / 300.0f;		// grain texels per screen pixel
-	const float ox = RandomFloat( 0, 1 ), oy = RandomFloat( 0, 1 );
-	surface()->DrawSetColor( 255, 255, 255, (int)( cl_rpm_mainmenu_grain.GetFloat() * ( m_eState == ST_PAUSE ? 0.65f : 1.0f ) ) );
-	surface()->DrawSetTexture( Tex( m_iTexGrain, "vgui/hl2rpm/menu/grain" ) );
-	surface()->DrawTexturedSubRect( 0, 0, w, h, ox, oy, ox + w / ( 256.0f * gs ), oy + h / ( 256.0f * gs ) );
-	if ( m_eState == ST_LOADING )
+	if ( m_eState == ST_LOADING || engine->IsDrawingLoadingImage() )
 		DrawLoadingWheel( w, h, t );
+}
+
+// Global overlay on PANEL_TOOLS so the bottom-right rotating Orange Lambda appears on EVERY loading
+// screen in the game (including in-game changelevel transitions and quickloads when GameUI is hidden).
+class CRPMLoadingOverlay : public Panel
+{
+	DECLARE_CLASS_SIMPLE( CRPMLoadingOverlay, Panel );
+public:
+	CRPMLoadingOverlay( VPANEL parent ) : BaseClass( NULL, "HL2RPMLoadingOverlay" ), m_iTexLambda( -1 )
+	{
+		SetParent( parent );
+		SetProportional( false );
+		SetZPos( 999 );
+		SetPaintBackgroundEnabled( false );
+		SetPaintBorderEnabled( false );
+		SetKeyBoardInputEnabled( false );
+		SetMouseInputEnabled( false );
+		SetVisible( false );
+		ivgui()->AddTickSignal( GetVPanel(), 0 );
+	}
+
+	virtual void OnTick()
+	{
+		const float t = Now();
+		UpdateEngineLoadingTextures( t );
+
+		int sw, sh;
+		surface()->GetScreenSize( sw, sh );
+		SetBounds( 0, 0, sw, sh );
+
+		bool bLoadingDisc = false;
+		static const VGuiPanel_t s_Roots[] = { PANEL_ROOT, PANEL_INGAMESCREENS, PANEL_GAMEUIDLL };
+		for ( int r = 0; r < ARRAYSIZE( s_Roots ); r++ )
+		{
+			VPANEL pRoot = enginevgui->GetPanel( s_Roots[r] );
+			if ( !pRoot )
+				continue;
+			VPANEL disc = FindChild( pRoot, "CLoadingDiscPanel" );
+			if ( !disc )
+				disc = FindChild( pRoot, "LoadingDiscPanel" );
+			if ( disc && ipanel()->IsVisible( disc ) )
+			{
+				bLoadingDisc = true;
+				break;
+			}
+		}
+
+		const bool bEngineLoading = engine->IsDrawingLoadingImage() || bLoadingDisc;
+		const bool bMenuAlreadyDraws = s_pMainMenu && s_pMainMenu->IsDrawingLoadingWheel();
+		const bool bWant = bEngineLoading && !bMenuAlreadyDraws;
+		if ( bWant != IsVisible() )
+			SetVisible( bWant );
+	}
+
+	virtual void Paint()
+	{
+		DrawLoadingLambdaSpinner( m_iTexLambda, GetWide(), GetTall(), Now() );
+	}
+
+private:
+	int m_iTexLambda;
+};
+
+static CRPMLoadingOverlay *s_pLoadingOverlay = NULL;
+
+float RPMMainMenu_GetPauseFade()
+{
+	return ( s_pMainMenu && cl_rpm_mainmenu.GetBool() ) ? s_pMainMenu->PauseFade() : 0.0f;
 }
 
 //-----------------------------------------------------------------------------
@@ -1059,6 +1330,12 @@ void CRPMMainMenu::Paint()
 //-----------------------------------------------------------------------------
 void RPMMainMenu_Create()
 {
+	if ( !s_pLoadingOverlay )
+	{
+		VPANEL tools = enginevgui->GetPanel( PANEL_TOOLS );
+		if ( tools )
+			s_pLoadingOverlay = new CRPMLoadingOverlay( tools );
+	}
 	if ( s_pMainMenu )
 		return;
 	VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
@@ -1081,6 +1358,12 @@ void RPMMainMenu_Create()
 
 void RPMMainMenu_Destroy()
 {
+	if ( s_pLoadingOverlay )
+	{
+		s_pLoadingOverlay->SetParent( (VPANEL)NULL );
+		delete s_pLoadingOverlay;
+		s_pLoadingOverlay = NULL;
+	}
 	if ( !s_pMainMenu )
 		return;
 	// GameUI outlives client.dll: it must forget our panel, or it calls into it at exit (EIP 0)
