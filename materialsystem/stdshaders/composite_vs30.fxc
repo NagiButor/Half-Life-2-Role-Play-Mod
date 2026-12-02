@@ -163,7 +163,10 @@ VS_OUTPUT main( const VS_INPUT In )
 	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect,
 		In.vVertexID, In.vTexCoord2, vPos.xyz, vNormal );
 #else
-	ApplyMorph( In.vPosFlex, In.vNormalFlex, vPos.xyz, vNormal );
+	// HL2RPM: NaN/Inf and runaway-spike guard (real facial flex deltas are <= 2.5 units)
+	float3 vSafePosFlex = ( abs( In.vPosFlex.xyz ) < 6.0f ) ? In.vPosFlex.xyz : 0.0f;
+	float3 vSafeNormFlex = ( abs( In.vNormalFlex.xyz ) < 6.0f ) ? In.vNormalFlex.xyz : 0.0f;
+	ApplyMorph( vSafePosFlex, vSafeNormFlex, vPos.xyz, vNormal );
 #endif
 
 #if TREESWAY

@@ -21,6 +21,29 @@ $msb = "E:\Programs\Microsoft Visual Studio\Community 2022\MSBuild\Current\Bin\M
 - Используются только проекты `*_episodic` (не `*_hl2`). Выходные каталоги: `Release_mod_episodic` / `Release_dx9_mod_episodic`.
 - В сообщениях компилятора кириллица из‑за локали MSVC может выводиться кракозябрами — ориентироваться на коды ошибок (C2065 и т.п.).
 
+## Сборка x64 (Source SDK 2025, `sdk-2025-x64\src`)
+
+Основной рантайм мода с 2026-11-29 — 64-битный `E:\Steam\steamapps\common\Source SDK Base 2013 Multiplayer\hl2_win64.exe` (`AppID 243750`). Исходники x64-порта лежат отдельно в `E:\SourceModding\HL2RPMSOURCE\sdk-2025-x64\src` (решение `hl2rpm_x64.sln`, тулсет `v143`, платформа `x64`), тогда как `sp\src` и `hl2rpm\bin\*.dll` сохранены для 32-битного Hammer++.
+
+```powershell
+$msb = "E:\Programs\Microsoft Visual Studio\Community 2022\MSBuild\Current\Bin\MSBuild.exe"
+$src = "E:\SourceModding\HL2RPMSOURCE\sdk-2025-x64\src"
+# При необходимости пересобрать 7 статических x64-библиотек (-> lib\public\x64\*.lib):
+# tier1, mathlib, raytrace, responserules\runtime\responserules, vscript, vgui2\vgui_controls, vgui2\matsys_controls
+# Игровые и шейдерные DLL (/p:BuildProjectReferences=false позволяет собирать параллельно без блокировки .lib):
+& $msb "$src\game\client\client_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /p:BuildProjectReferences=false /m
+& $msb "$src\game\server\server_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /p:BuildProjectReferences=false /m
+& $msb "$src\materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /p:BuildProjectReferences=false /m
+```
+
+- Выходные каталоги: `Release_mod_episodic_x64` и `Release_dx9_mod_episodic_x64`; PostBuild копирует `.dll` и `.pdb` в `E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64\` (закрытый `bin\x64\engine.dll` сам подставляет `\x64` к `gamebin "|gameinfo_path|bin"`). VPC в `sdk-2025-x64\src` не запускать.
+- **Инварианты ABI x64 (не ломать при мержах с 2025 SDK):**
+  - `public/vgui_controls/Panel.h`: `bool CanAnimate() const` обязан оставаться **невиртуальным** (`vgui::Panel` = ровно 212 виртуальных слотов, как в закрытых `bin\x64\GameUI.dll` и `engine.dll`), а обходы `GetChild(i)` в `vgui_controls` должны проверять указатель на `NULL` (кросс-модульные панели `CGameUIVisible`).
+  - `public/shaderlib/cshader.h`: сохранять `ShaderIndexFactory::MakeStatic` / `MakeDynamic` для `.inc`-заголовков `ShaderCompile235`.
+  - `materialsystem/stdshaders/commandbuilder.h`: `ShaderAPITextureHandle_t` (`intp`) на x64 равен **8 байтам** — сериализовать только через `m_Storage.Put( hTexture )` (не `PutInt`) при `alignas(8)` буфере.
+  - `public/materialsystem/imaterialsystem.h`: кастомные поля `FlashlightState_t` (`ASW_PROJECTED_TEXTURES`, `m_bAlwaysDraw`) должны располагаться строго **после** `m_bScissor..m_nBottom`, чтобы не сдвигать поля `CShadowMgr` в `engine.dll`.
+  - `public/datamap.h`: `FIELD_EDICT` должен иметь `sizeof(edict_t *)` (8 байт, в стоке 2025 ошибочно оставлен `sizeof(int)`).
+
 ## Компиляция шейдеров (ShaderCompile235)
 
 Исходники `.fxc` лежат в `sp\src\materialsystem\stdshaders`. Компилятор: `sp\src\game\ShaderCompile235\bin\ShaderCompile.exe` (standalone, без perl/DXSDK). Штатные `buildshaders.bat`/`buildepisodicshaders.bat` не использовать — они собирают всё.

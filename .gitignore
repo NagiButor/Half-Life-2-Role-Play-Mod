@@ -18,6 +18,7 @@ ipch
 *.opensdf
 *.idb
 *.sln
+!hl2rpm_x64.sln
 
 # OSX/Linux build products
 *.mak

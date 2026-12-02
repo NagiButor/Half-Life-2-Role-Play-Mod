@@ -65,13 +65,16 @@ struct JiggleData
 	Vector boingVelDir;		// current estimation of jiggle bone unit velocity vector for boing effect
 	float boingSpeed;		// current estimation of jiggle bone speed for boing effect
 	float boingTime;
+	
+	int useGoalMatrixCount;	// Count of times we need to fast draw using goal matrix.
+	int useJiggleBoneCount; // Count of times we need to draw using real jiggly bones.
 };
 
 class CJiggleBones
 {
 public:
 	JiggleData * GetJiggleData( int bone, float currenttime, const Vector &initBasePos, const Vector &initTipPos );
-	void BuildJiggleTransformations( int boneIndex, float currentime, const mstudiojigglebone_t *jiggleParams, const matrix3x4_t &goalMX, matrix3x4_t &boneMX );
+	void BuildJiggleTransformations( int boneIndex, float currentime, const mstudiojigglebone_t *jiggleParams, const matrix3x4_t &goalMX, matrix3x4_t &boneMX, bool coordSystemIsFlipped = false );
 
 	CUtlLinkedList< JiggleData >	m_jiggleBoneState;
 };

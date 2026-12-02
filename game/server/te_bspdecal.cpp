@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "basetempentity.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -116,6 +117,9 @@ static CTEBSPDecal g_TEBSPDecal( "BSP Decal" );
 void TE_BSPDecal( IRecipientFilter& filter, float delay,
 	const Vector* pos, int entity, int index )
 {
+	if ( pos )
+		HL2RPMSaveSystem()->RecordEntityOrStaticPropDecal( *pos, *pos, entity, 0, index, HL2RPM_DECAL_FLAG_PERMANENT );
+
 	g_TEBSPDecal.m_vecOrigin	= *pos;
 	g_TEBSPDecal.m_nEntity		= entity;	
 	g_TEBSPDecal.m_nIndex		= index;

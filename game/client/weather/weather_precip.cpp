@@ -49,7 +49,7 @@ static CInterlockedInt s_nOpCalls;
 
 static void SkyCache_Clear()
 {
-	AUTO_LOCK_FM( s_SkyCacheMutex );
+	AUTO_LOCK( s_SkyCacheMutex );
 	for ( int i = 0; i < SKYCACHE_SIZE; i++ )
 	{
 		s_SkyCache[i].x = s_SkyCache[i].y = s_SkyCache[i].z = INT_MAX;
@@ -102,7 +102,7 @@ bool WeatherPrecip_IsOpenSky( const Vector &vecPos )
 	const float flNow = gpGlobals->curtime;
 
 	{
-		AUTO_LOCK_FM( s_SkyCacheMutex );
+		AUTO_LOCK( s_SkyCacheMutex );
 		const SkyCacheEntry_t &e = s_SkyCache[h];
 		if ( e.x == x && e.y == y && e.z == z && e.flTime <= flNow && flNow - e.flTime < SKYCACHE_LIFETIME )
 			return e.bOpen;
@@ -113,7 +113,7 @@ bool WeatherPrecip_IsOpenSky( const Vector &vecPos )
 	const bool bOpen = WeatherPrecip_TraceOpenSky( vecCenter );
 
 	{
-		AUTO_LOCK_FM( s_SkyCacheMutex );
+		AUTO_LOCK( s_SkyCacheMutex );
 		SkyCacheEntry_t &e = s_SkyCache[h];
 		e.x = x;
 		e.y = y;
@@ -394,7 +394,7 @@ static CThreadFastMutex s_ImpactMutex;
 
 static void ImpactRings_Clear()
 {
-	AUTO_LOCK_FM( s_ImpactMutex );
+	AUTO_LOCK( s_ImpactMutex );
 	for ( int i = 0; i < IMPACT_RINGS; i++ )
 	{
 		s_ImpactRings[i].pOwner = NULL;
@@ -428,7 +428,7 @@ static ImpactRing_t *ImpactRing_Find( const void *pOwner, bool bCreate )
 
 static void Impact_Push( const void *pOwner, const Vector &vecPos )
 {
-	AUTO_LOCK_FM( s_ImpactMutex );
+	AUTO_LOCK( s_ImpactMutex );
 	ImpactRing_t *r = ImpactRing_Find( pOwner, true );
 	r->flLastUse = gpGlobals->curtime;
 	const int iSlot = ( r->nHead + r->nCount ) % IMPACT_RING_SIZE;
@@ -441,7 +441,7 @@ static void Impact_Push( const void *pOwner, const Vector &vecPos )
 
 static bool Impact_Pop( const void *pOwner, Vector &vecPos )
 {
-	AUTO_LOCK_FM( s_ImpactMutex );
+	AUTO_LOCK( s_ImpactMutex );
 	ImpactRing_t *r = ImpactRing_Find( pOwner, false );
 	if ( !r || r->nCount <= 0 )
 		return false;

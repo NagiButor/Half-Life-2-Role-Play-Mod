@@ -1215,7 +1215,7 @@ class CScriptVGUIScriptInstanceHelper : public IScriptInstanceHelper
 {
 	void *BindOnRead( HSCRIPT hInstance, void *pOld, const char *pszId )
 	{
-		DebugMsg( "BindOnRead (0x%p)   (%s)   (count %d)\n", (uint)hInstance, pszId, g_ScriptPanels.Count() );
+		DebugMsg( "BindOnRead (0x%p)   (%s)   (count %d)\n", (void *)hInstance, pszId, g_ScriptPanels.Count() );
 
 		FOR_EACH_LL( g_ScriptPanels, i )
 		{

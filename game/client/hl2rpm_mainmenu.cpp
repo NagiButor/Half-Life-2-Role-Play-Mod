@@ -35,6 +35,7 @@
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/imesh.h"
+#include "hl2rpm_save_client.h"
 #include <time.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -52,7 +53,11 @@ static ConVar cl_rpm_mainmenu_grain( "cl_rpm_mainmenu_grain", "4", 0, "HL2RPM: t
 static ConVar cl_rpm_mainmenu_spinner_speed( "cl_rpm_mainmenu_spinner_speed", "0.75", 0, "HL2RPM: the turns per second of the loading lambda ring" );
 
 #define MENU_MUSIC		"music/hl2rpm/menu/hl2rpm_menu_theme.mp3"
+#ifdef PLATFORM_64BITS
+#define MENU_VIDEO		"media/hl2rpm_menu_bg.webm"
+#else
 #define MENU_VIDEO		"media/hl2rpm_menu_bg.bik"
+#endif
 static bool IsRussian() { return !Q_stricmp( RPMItems::Language(), "russian" ); }
 #define TR( en, ru ) ( IsRussian() ? ( ru ) : ( en ) )
 
@@ -61,7 +66,7 @@ static float MenuClamp01( float x ) { return x < 0.0f ? 0.0f : ( x > 1.0f ? 1.0f
 static float EaseOut( float t ) { t = MenuClamp01( t ); return 1.0f - ( 1.0f - t ) * ( 1.0f - t ) * ( 1.0f - t ); }
 static float MenuApproach( float cur, float target, float speed ) { return cur < target ? MIN( target, cur + speed ) : MAX( target, cur - speed ); }
 
-enum MenuPage_t { PAGE_ROOT, PAGE_NEWGAME, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_MENU, PAGE_CONFIRM_NEW };
+enum MenuPage_t { PAGE_ROOT, PAGE_NEWGAME, PAGE_CONFIRM_QUIT, PAGE_CONFIRM_MENU, PAGE_CONFIRM_NEW, PAGE_LOAD, PAGE_SAVE };
 enum MenuAction_t
 {
 	ACT_CONTINUE, ACT_RESUME, ACT_NEWGAME, ACT_LOAD, ACT_SAVE, ACT_OPTIONS, ACT_MAINMENU, ACT_QUIT,
@@ -105,7 +110,11 @@ public:
 	virtual void Paint();
 	virtual void OnCursorMoved( int x, int y );
 	virtual void OnMousePressed( MouseCode code );
-	virtual void OnMouseWheeled( int delta ) {}
+	virtual void OnMouseWheeled( int delta )
+	{
+		if ( !m_bDialogOpen && m_eState != ST_LOADING && ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE ) )
+			HL2RPMSaveClient_GetMenuView()->OnMouseWheeled( delta );
+	}
 
 	void RestoreStockMenu();
 	float PauseFade() const { return m_flPauseFade; }
@@ -129,6 +138,9 @@ private:
 	float LoadingProgress( bool bHideDialog );
 
 	void EnsureVideo();
+	IVideoMaterial *OpenVideoSlot( int slot, IMaterial **ppMat );
+	void SwapToNextVideo( float now );
+	void DestroyRetiringVideo();
 	void ShutdownVideo();
 	void EnsureHudFonts( int h );
 
@@ -170,9 +182,22 @@ private:
 	// flicker of the emblem
 	float m_flNextFlicker, m_flFlickerEnd;
 
-	// background Bink 1 video (native IVideoServices)
+	// background video (native IVideoServices; 3-slot crossfading ring with deferred retirement on x64)
 	IVideoMaterial *m_pBgVideo;
 	IMaterial *m_pBgVideoMat;
+	IVideoMaterial *m_pBgVideoNext;
+	IMaterial *m_pBgVideoNextMat;
+	IVideoMaterial *m_pBgVideoRetiring;
+	IMaterial *m_pBgVideoRetiringMat;
+	int m_iBgVideoSlot;
+	bool m_bBgVideoHasFrame;
+	int m_nBgVideoFrames;
+	bool m_bBgVideoNextHasFrame;
+	int m_nBgVideoNextFrames;
+	float m_flBgVideoNextSpawnTime;
+	float m_flBgVideoCrossfadeStart;
+	float m_flBgVideoCrossfadeAlpha;
+	float m_flBgVideoRetireTime;
 	float m_flVideoU, m_flVideoV;
 	int m_iVideoW, m_iVideoH;
 	bool m_bVideoTried;
@@ -229,6 +254,19 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	m_flFlickerEnd = 0.0f;
 	m_pBgVideo = NULL;
 	m_pBgVideoMat = NULL;
+	m_pBgVideoNext = NULL;
+	m_pBgVideoNextMat = NULL;
+	m_pBgVideoRetiring = NULL;
+	m_pBgVideoRetiringMat = NULL;
+	m_iBgVideoSlot = 0;
+	m_bBgVideoHasFrame = false;
+	m_nBgVideoFrames = 0;
+	m_bBgVideoNextHasFrame = false;
+	m_nBgVideoNextFrames = 0;
+	m_flBgVideoNextSpawnTime = 0.0f;
+	m_flBgVideoCrossfadeStart = 0.0f;
+	m_flBgVideoCrossfadeAlpha = 0.0f;
+	m_flBgVideoRetireTime = 0.0f;
 	m_flVideoU = m_flVideoV = 1.0f;
 	m_iVideoW = 1920;
 	m_iVideoH = 1080;
@@ -267,36 +305,146 @@ CRPMMainMenu::~CRPMMainMenu()
 		enginesound->EmitAmbientSound( "#" MENU_MUSIC, 0.0f, PITCH_NORM, SND_STOP );
 }
 
+IVideoMaterial *CRPMMainMenu::OpenVideoSlot( int slot, IMaterial **ppMat )
+{
+	*ppMat = NULL;
+	if ( !g_pVideo || !g_pFullFileSystem->FileExists( MENU_VIDEO, "GAME" ) )
+		return NULL;
+
+	static const char *s_pszSlotNames[3] = { "RPMMenuBgVideo0", "RPMMenuBgVideo1", "RPMMenuBgVideo2" };
+	const int slotIdx = ( slot >= 0 ? slot : 0 ) % 3;
+	const char *pszMatName = s_pszSlotNames[slotIdx];
+	IVideoMaterial *pVid = g_pVideo->CreateVideoMaterial(
+		pszMatName, MENU_VIDEO, "GAME",
+		VideoPlaybackFlags::LOOP_VIDEO | VideoPlaybackFlags::NO_AUDIO,
+#ifdef PLATFORM_64BITS
+		VideoSystem::DETERMINE_FROM_FILE_EXTENSION,
+#else
+		VideoSystem::BINK,
+#endif
+		false );
+	if ( pVid )
+	{
+		pVid->SetLooping( true );
+		pVid->SetMuted( true );
+		pVid->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
+		pVid->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
+		*ppMat = pVid->GetMaterial();
+		if ( *ppMat )
+		{
+			( *ppMat )->AddRef();
+			( *ppMat )->AlphaModulate( 1.0f );
+		}
+		pVid->StartVideo();
+		if ( cl_rpm_mainmenu_debug.GetBool() )
+			Msg( "[mainmenu] Video slot %d opened: %s (%dx%d, dur=%.2fs, uv %.3f %.3f, shader=%s, translucent=%d)\n",
+				slotIdx, MENU_VIDEO, m_iVideoW, m_iVideoH, pVid->GetVideoDuration(), m_flVideoU, m_flVideoV,
+				( *ppMat ) ? ( *ppMat )->GetShaderName() : "null",
+				( *ppMat ) ? ( ( *ppMat )->IsTranslucent() ? 1 : 0 ) : 0 );
+	}
+	return pVid;
+}
+
+void CRPMMainMenu::DestroyRetiringVideo()
+{
+	if ( m_pBgVideoRetiringMat )
+	{
+		m_pBgVideoRetiringMat->AlphaModulate( 1.0f );
+		m_pBgVideoRetiringMat->Release();
+		m_pBgVideoRetiringMat = NULL;
+	}
+	if ( m_pBgVideoRetiring && g_pVideo )
+	{
+		g_pVideo->DestroyVideoMaterial( m_pBgVideoRetiring );
+		m_pBgVideoRetiring = NULL;
+	}
+	m_flBgVideoRetireTime = 0.0f;
+}
+
+void CRPMMainMenu::SwapToNextVideo( float now )
+{
+	if ( !m_pBgVideoNext )
+		return;
+
+	// Defer synchronous DestroyVideoMaterial(old) off the transition frame so FFmpeg worker-thread
+	// teardown never hitches the render loop on the 12s boundary.
+	DestroyRetiringVideo();
+	if ( m_pBgVideo )
+	{
+		if ( !m_pBgVideo->IsFinishedPlaying() && m_pBgVideo->IsVideoPlaying() )
+			m_pBgVideo->SetPaused( true );
+		m_pBgVideoRetiring = m_pBgVideo;
+		m_pBgVideoRetiringMat = m_pBgVideoMat;
+		m_flBgVideoRetireTime = now + 0.65f;
+		m_pBgVideo = NULL;
+		m_pBgVideoMat = NULL;
+	}
+	else if ( m_pBgVideoMat )
+	{
+		m_pBgVideoMat->Release();
+		m_pBgVideoMat = NULL;
+	}
+
+	m_pBgVideo = m_pBgVideoNext;
+	m_pBgVideoMat = m_pBgVideoNextMat;
+	if ( m_pBgVideoMat )
+		m_pBgVideoMat->AlphaModulate( 1.0f );
+	m_bBgVideoHasFrame = m_bBgVideoNextHasFrame;
+	m_nBgVideoFrames = m_nBgVideoNextFrames;
+	m_pBgVideoNext = NULL;
+	m_pBgVideoNextMat = NULL;
+	m_bBgVideoNextHasFrame = false;
+	m_nBgVideoNextFrames = 0;
+	m_flBgVideoNextSpawnTime = 0.0f;
+	m_flBgVideoCrossfadeStart = 0.0f;
+	m_flBgVideoCrossfadeAlpha = 0.0f;
+	m_iBgVideoSlot = ( m_iBgVideoSlot + 1 ) % 3;
+
+	const bool bShouldPlay = IsVisible() && ( m_eState == ST_MAIN || m_eState == ST_LOADING );
+	m_pBgVideo->SetPaused( !bShouldPlay );
+	m_pBgVideo->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
+	m_pBgVideo->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
+	if ( bShouldPlay )
+		m_pBgVideo->Update();
+}
+
 void CRPMMainMenu::EnsureVideo()
 {
 	if ( m_pBgVideo || m_bVideoTried || !g_pVideo )
 		return;
 	m_bVideoTried = true;
-	if ( !g_pFullFileSystem->FileExists( MENU_VIDEO, "GAME" ) )
-		return;
-	m_pBgVideo = g_pVideo->CreateVideoMaterial(
-		"RPMMenuBgVideo", MENU_VIDEO, "GAME",
-		VideoPlaybackFlags::LOOP_VIDEO | VideoPlaybackFlags::NO_AUDIO,
-		VideoSystem::BINK, false );
-	if ( m_pBgVideo )
-	{
-		m_pBgVideo->SetLooping( true );
-		m_pBgVideo->SetMuted( true );
-		m_pBgVideo->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
-		m_pBgVideo->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
-		m_pBgVideoMat = m_pBgVideo->GetMaterial();
-		if ( m_pBgVideoMat )
-			m_pBgVideoMat->AddRef();
-		m_pBgVideo->StartVideo();
-		if ( cl_rpm_mainmenu_debug.GetBool() )
-			Msg( "[mainmenu] Bink video opened: %s (%dx%d, uv %.3f %.3f)\n", MENU_VIDEO, m_iVideoW, m_iVideoH, m_flVideoU, m_flVideoV );
-	}
+	m_iBgVideoSlot = 0;
+	m_bBgVideoHasFrame = false;
+	m_nBgVideoFrames = 0;
+	m_flBgVideoCrossfadeStart = 0.0f;
+	m_flBgVideoCrossfadeAlpha = 0.0f;
+	m_pBgVideo = OpenVideoSlot( m_iBgVideoSlot, &m_pBgVideoMat );
 }
 
 void CRPMMainMenu::ShutdownVideo()
 {
+	DestroyRetiringVideo();
+
+	if ( m_pBgVideoNextMat )
+	{
+		m_pBgVideoNextMat->AlphaModulate( 1.0f );
+		m_pBgVideoNextMat->Release();
+		m_pBgVideoNextMat = NULL;
+	}
+	if ( m_pBgVideoNext && g_pVideo )
+	{
+		g_pVideo->DestroyVideoMaterial( m_pBgVideoNext );
+		m_pBgVideoNext = NULL;
+	}
+	m_bBgVideoNextHasFrame = false;
+	m_nBgVideoNextFrames = 0;
+	m_flBgVideoNextSpawnTime = 0.0f;
+	m_flBgVideoCrossfadeStart = 0.0f;
+	m_flBgVideoCrossfadeAlpha = 0.0f;
+
 	if ( m_pBgVideoMat )
 	{
+		m_pBgVideoMat->AlphaModulate( 1.0f );
 		m_pBgVideoMat->Release();
 		m_pBgVideoMat = NULL;
 	}
@@ -305,6 +453,8 @@ void CRPMMainMenu::ShutdownVideo()
 		g_pVideo->DestroyVideoMaterial( m_pBgVideo );
 		m_pBgVideo = NULL;
 	}
+	m_bBgVideoHasFrame = false;
+	m_nBgVideoFrames = 0;
 	m_bVideoTried = false;
 }
 
@@ -484,10 +634,12 @@ void CRPMMainMenu::Activate( int index )
 		GoPage( m_eState == ST_PAUSE ? PAGE_CONFIRM_NEW : PAGE_NEWGAME );
 		break;
 	case ACT_LOAD:
-		Command( "gamemenucommand OpenLoadGameDialog\n" );
+		HL2RPMSaveClient_GetMenuView()->Open( CRPMMainMenuSaveLoadView::MODE_LOAD, Now() );
+		GoPage( PAGE_LOAD );
 		break;
 	case ACT_SAVE:
-		Command( "gamemenucommand OpenSaveGameDialog\n" );
+		HL2RPMSaveClient_GetMenuView()->Open( CRPMMainMenuSaveLoadView::MODE_SAVE, Now() );
+		GoPage( PAGE_SAVE );
 		break;
 	case ACT_OPTIONS:
 		Command( "gamemenucommand OpenOptionsDialog\n" );
@@ -500,7 +652,7 @@ void CRPMMainMenu::Activate( int index )
 		break;
 	case ACT_SKILL:
 		// as GameUI's new game dialog: the map of the first chapter (the CK writes cfg/chapter1.cfg)
-		Command( CFmtStr( "disconnect\ndeathmatch 0\nskill %d\nprogress_enable\nexec chapter1\n", it.arg ) );
+		Command( CFmtStr( "disconnect\nrpm_save_newgame_reset\ndeathmatch 0\nmaxplayers 1\nskill %d\nprogress_enable\nexec chapter1\n", it.arg ) );
 		GoPage( PAGE_ROOT );
 		break;
 	case ACT_BACK:
@@ -526,28 +678,7 @@ void CRPMMainMenu::Activate( int index )
 //-----------------------------------------------------------------------------
 void CRPMMainMenu::FindNewestSave()
 {
-	m_szNewestSave[0] = m_szNewestHint[0] = 0;
-	long newest = 0;
-	FileFindHandle_t h;
-	for ( const char *f = g_pFullFileSystem->FindFirstEx( "save/*.sav", "MOD", &h ); f; f = g_pFullFileSystem->FindNext( h ) )
-	{
-		long t = g_pFullFileSystem->GetFileTime( CFmtStr( "save/%s", f ), "MOD" );
-		if ( t > newest )
-		{
-			newest = t;
-			Q_StripExtension( f, m_szNewestSave, sizeof( m_szNewestSave ) );
-		}
-	}
-	g_pFullFileSystem->FindClose( h );
-	if ( m_szNewestSave[0] )
-	{
-		time_t tt = (time_t)newest;
-		struct tm *lt = localtime( &tt );
-		char when[64] = "";
-		if ( lt )
-			strftime( when, sizeof( when ), "%d.%m.%Y  %H:%M", lt );
-		Q_snprintf( m_szNewestHint, sizeof( m_szNewestHint ), "%s  %s  -  %s", TR( "The last save:", "Последнее сохранение:" ), m_szNewestSave, when );
-	}
+	HL2RPMSaveClient_FindNewestSave( m_szNewestSave, sizeof( m_szNewestSave ), m_szNewestHint, sizeof( m_szNewestHint ), IsRussian() );
 }
 
 //-----------------------------------------------------------------------------
@@ -624,6 +755,18 @@ void CRPMMainMenu::UpdateDialogs()
 //-----------------------------------------------------------------------------
 void CRPMMainMenu::UpdateKeys()
 {
+	if ( !m_bDialogOpen && m_eState != ST_LOADING && ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE ) )
+	{
+		bool bWantsBack = false;
+		HL2RPMSaveClient_GetMenuView()->UpdateKeys( Now(), bWantsBack );
+		if ( bWantsBack )
+		{
+			FindNewestSave();
+			Back();
+		}
+		return;
+	}
+
 	static const ButtonCode_t s_Keys[6] = { KEY_UP, KEY_DOWN, KEY_ENTER, KEY_PAD_ENTER, KEY_BACKSPACE, KEY_SPACE };
 	bool down[6];
 	for ( int i = 0; i < 6; i++ )
@@ -777,6 +920,8 @@ void CRPMMainMenu::OnTick()
 			Msg( "[mainmenu] state %d -> %d\n", old, st );
 		if ( st == ST_MAIN || st == ST_PAUSE )
 		{
+			if ( st == ST_PAUSE && old != ST_PAUSE )
+				HL2RPMSaveClient_OnEnterPauseMenu();
 			if ( old == ST_HIDDEN || old == ST_LOADING || ( old == ST_PAUSE ) != ( st == ST_PAUSE ) )
 				m_flShowTime = now;
 			FindNewestSave();
@@ -797,6 +942,8 @@ void CRPMMainMenu::OnTick()
 		s_bRussian = IsRussian();
 		FindNewestSave();
 		BuildPage( m_iPage );
+		if ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE )
+			HL2RPMSaveClient_GetMenuView()->RefreshSlots();
 	}
 
 	if ( bShow )
@@ -834,8 +981,13 @@ void CRPMMainMenu::OnTick()
 	}
 	const bool bPause = ( st == ST_PAUSE && bShow );
 	m_flPauseFade = MenuApproach( m_flPauseFade, bPause ? 1.0f : 0.0f, dt / ( bPause ? 0.28f : 0.18f ) );
-	if ( m_pBgVideo )
-		m_pBgVideo->SetPaused( !( bShow && ( st == ST_MAIN || st == ST_LOADING ) ) );
+	const bool bPlayVideo = bShow && ( st == ST_MAIN || st == ST_LOADING );
+	if ( m_pBgVideo && !m_pBgVideo->IsFinishedPlaying() && m_pBgVideo->IsVideoPlaying() )
+		m_pBgVideo->SetPaused( !bPlayVideo && m_bBgVideoHasFrame );
+	if ( m_pBgVideoNext && !m_pBgVideoNext->IsFinishedPlaying() && m_pBgVideoNext->IsVideoPlaying() )
+		m_pBgVideoNext->SetPaused( !bPlayVideo && m_bBgVideoNextHasFrame );
+	if ( m_pBgVideoRetiring && now >= m_flBgVideoRetireTime )
+		DestroyRetiringVideo();
 
 	UpdateMusic( dt );
 	m_bWasVisible = bShow;
@@ -882,6 +1034,11 @@ void CRPMMainMenu::OnCursorMoved( int x, int y )
 	const bool bMoved = abs( x - m_iMouseX ) + abs( y - m_iMouseY ) > 2;
 	m_iMouseX = x;
 	m_iMouseY = y;
+	if ( !m_bDialogOpen && m_eState != ST_LOADING && ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE ) )
+	{
+		HL2RPMSaveClient_GetMenuView()->OnCursorMoved( x, y, GetWide(), GetTall() );
+		return;
+	}
 	if ( m_bKeyNav && !bMoved )
 		return;
 	m_bKeyNav = false;
@@ -895,6 +1052,20 @@ void CRPMMainMenu::OnMousePressed( MouseCode code )
 {
 	if ( m_bDialogOpen || m_eState == ST_LOADING )
 		return;
+	if ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE )
+	{
+		int x, y;
+		input()->GetCursorPosition( x, y );
+		ScreenToLocal( x, y );
+		bool bWantsBack = false;
+		HL2RPMSaveClient_GetMenuView()->OnMousePressed( code, x, y, GetWide(), GetTall(), bWantsBack );
+		if ( bWantsBack )
+		{
+			FindNewestSave();
+			Back();
+		}
+		return;
+	}
 	if ( code == MOUSE_LEFT )
 	{
 		// (a click without a move before it - the item under the cursor now)
@@ -915,9 +1086,38 @@ void CRPMMainMenu::OnMousePressed( MouseCode code )
 //-----------------------------------------------------------------------------
 // painting
 //-----------------------------------------------------------------------------
+static void DrawVideoMaterialQuad( IMatRenderContext *pRenderContext, IMaterial *pMat, float flLeftX, float flTopY, float flRightX, float flBottomY, float flRightU, float flBottomV, float flAlpha )
+{
+	if ( !pRenderContext || !pMat || flAlpha <= 0.0f )
+		return;
+
+	pMat->AlphaModulate( MenuClamp01( flAlpha ) );
+	pRenderContext->Bind( pMat, NULL );
+
+	CMeshBuilder meshBuilder;
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
+	meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
+	for ( int corner = 0; corner < 4; corner++ )
+	{
+		const bool bLeft = ( corner == 0 ) || ( corner == 3 );
+		meshBuilder.Position3f( bLeft ? flLeftX : flRightX, ( corner & 2 ) ? flBottomY : flTopY, 0.0f );
+		meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
+		meshBuilder.TexCoord2f( 0, bLeft ? 0.0f : flRightU, ( corner & 2 ) ? flBottomV : 0.0f );
+		meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
+		meshBuilder.TangentT3f( 0.0f, 0.0f, 1.0f );
+		meshBuilder.Color4f( 1.0f, 1.0f, 1.0f, 1.0f );
+		meshBuilder.AdvanceVertex();
+	}
+	meshBuilder.End();
+	pMesh->Draw();
+}
+
 void CRPMMainMenu::DrawWall( int w, int h, float t )
 {
 	EnsureVideo();
+	if ( m_pBgVideoRetiring && t >= m_flBgVideoRetireTime )
+		DestroyRetiringVideo();
+
 	const float aspect = ( m_iVideoH > 0 ) ? ( (float)m_iVideoW / (float)m_iVideoH ) : ( 16.0f / 9.0f );
 	float bw = (float)w, bh = bw / aspect;
 	if ( bh < h ) { bh = (float)h; bw = bh * aspect; }
@@ -925,49 +1125,121 @@ void CRPMMainMenu::DrawWall( int w, int h, float t )
 
 	if ( m_pBgVideo && m_pBgVideoMat )
 	{
-		m_pBgVideo->Update();
-
-		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->MatrixMode( MATERIAL_VIEW );
-		pRenderContext->PushMatrix();
-		pRenderContext->LoadIdentity();
-
-		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-		pRenderContext->PushMatrix();
-		pRenderContext->LoadIdentity();
-
-		pRenderContext->Bind( m_pBgVideoMat, NULL );
-
-		int vx, vy, vw, vh;
-		pRenderContext->GetViewport( vx, vy, vw, vh );
-		const float flLeftX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx );
-		const float flRightX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx + bw );
-		const float flTopY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by );
-		const float flBottomY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by + bh );
-		const float flRightU = m_flVideoU - ( 1.0f / MAX( 1.0f, (float)m_iVideoW ) );
-		const float flBottomV = m_flVideoV - ( 1.0f / MAX( 1.0f, (float)m_iVideoH ) );
-
-		CMeshBuilder meshBuilder;
-		IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
-		meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
-		for ( int corner = 0; corner < 4; corner++ )
+#ifdef PLATFORM_64BITS
+		// Seamless WebM loop on 2025 x64:
+		// The 61.0s menu WebM packs 5 full 12.0s loops + a 1.0s exact duplicate overlap tail (60.0s..61.0s == 0.0s..1.0s).
+		// 1) Open m_pBgVideoNext right before the 60.0s overlap tail so its playback starts in phase with the tail.
+		// 2) Once >= 2 live frames have decoded on the overlap tail, run a smooth 0.30s smoothstep alpha crossfade
+		//    over pixel-identical in-phase frames (60.08s..60.38s vs ~0.08s..0.38s), finishing well before EOF.
+		// 3) Promote m_pBgVideoNext -> m_pBgVideo and defer DestroyVideoMaterial(old) off the transition frame.
+		if ( !m_bBgVideoHasFrame )
 		{
-			const bool bLeft = ( corner == 0 ) || ( corner == 3 );
-			meshBuilder.Position3f( bLeft ? flLeftX : flRightX, ( corner & 2 ) ? flBottomY : flTopY, 0.0f );
-			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
-			meshBuilder.TexCoord2f( 0, bLeft ? 0.0f : flRightU, ( corner & 2 ) ? flBottomV : 0.0f );
-			meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
-			meshBuilder.TangentT3f( 0.0f, 0.0f, 1.0f );
-			meshBuilder.Color4f( 1.0f, 1.0f, 1.0f, 1.0f );
-			meshBuilder.AdvanceVertex();
+			m_pBgVideo->SetPaused( false );
+			if ( m_pBgVideo->IsNewFrameReady() )
+				m_nBgVideoFrames++;
+			m_pBgVideo->Update();
+			if ( m_nBgVideoFrames >= 2 && m_pBgVideo->GetCurrentVideoTime() > 0.0f )
+				m_bBgVideoHasFrame = true;
 		}
-		meshBuilder.End();
-		pMesh->Draw();
 
-		pRenderContext->MatrixMode( MATERIAL_VIEW );
-		pRenderContext->PopMatrix();
-		pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-		pRenderContext->PopMatrix();
+		const bool bShouldAdvance = IsVisible() && ( m_eState == ST_MAIN || m_eState == ST_LOADING );
+		const bool bCurEnded = m_pBgVideo->IsFinishedPlaying() || !m_pBgVideo->IsVideoPlaying();
+		const float flDur = m_pBgVideo->GetVideoDuration();
+		const float flCur = m_pBgVideo->GetCurrentVideoTime();
+		const bool bHasOverlapTail = ( flDur >= 20.0f );
+		const float flLoopPeriod = bHasOverlapTail ? ( flDur - 1.0f ) : flDur;
+		const float flPrewarmAt = bHasOverlapTail ? ( flLoopPeriod - 0.23f ) : ( flDur - 0.55f );
+		const float flFadeAt = bHasOverlapTail ? ( flLoopPeriod + 0.08f ) : ( flDur - 0.42f );
+		const float flFadeDur = bHasOverlapTail ? 0.30f : 0.36f;
+		const bool bPrewarmWindow = ( flDur > 1.0f && flCur >= flPrewarmAt );
+
+		if ( bShouldAdvance && !m_pBgVideoNext && ( bPrewarmWindow || bCurEnded ) )
+		{
+			m_pBgVideoNext = OpenVideoSlot( ( m_iBgVideoSlot + 1 ) % 3, &m_pBgVideoNextMat );
+			m_bBgVideoNextHasFrame = false;
+			m_nBgVideoNextFrames = 0;
+			m_flBgVideoNextSpawnTime = t;
+			m_flBgVideoCrossfadeStart = 0.0f;
+			m_flBgVideoCrossfadeAlpha = 0.0f;
+		}
+
+		if ( m_pBgVideoNext && bShouldAdvance )
+		{
+			m_pBgVideoNext->SetPaused( false );
+			if ( m_pBgVideoNext->IsNewFrameReady() )
+				m_nBgVideoNextFrames++;
+			m_pBgVideoNext->Update();
+			if ( !m_bBgVideoNextHasFrame && m_nBgVideoNextFrames >= 2 && m_pBgVideoNext->GetCurrentVideoTime() >= 0.03f )
+				m_bBgVideoNextHasFrame = true;
+		}
+
+		if ( !bCurEnded )
+			m_pBgVideo->Update();
+
+		if ( m_pBgVideoNext && m_bBgVideoNextHasFrame && ( ( flDur > 1.0f && flCur >= flFadeAt ) || bCurEnded ) )
+		{
+			if ( m_flBgVideoCrossfadeStart <= 0.0f )
+			{
+				m_flBgVideoCrossfadeStart = t;
+				if ( cl_rpm_mainmenu_debug.GetBool() )
+					Msg( "[mainmenu] Crossfade start: cur=%.3fs (tail=%.3fs) next=%.3fs phaseErr=%.3fs\n",
+						flCur, flCur - flLoopPeriod, m_pBgVideoNext->GetCurrentVideoTime(),
+						( flCur - flLoopPeriod ) - m_pBgVideoNext->GetCurrentVideoTime() );
+			}
+			const float flRaw = bCurEnded ? 1.0f : MenuClamp01( ( t - m_flBgVideoCrossfadeStart ) / flFadeDur );
+			m_flBgVideoCrossfadeAlpha = flRaw * flRaw * ( 3.0f - 2.0f * flRaw );
+			if ( flRaw >= 1.0f )
+				SwapToNextVideo( t );
+		}
+		else if ( m_pBgVideoNext && bCurEnded && ( t - m_flBgVideoNextSpawnTime ) > 2.0f )
+		{
+			SwapToNextVideo( t );
+		}
+#else
+		m_bBgVideoHasFrame = true;
+		m_pBgVideo->Update();
+#endif
+
+		if ( !m_bBgVideoHasFrame )
+		{
+			// Instant City 27 keyframe while async decoder produces frame 1 on initial menu open
+			surface()->DrawSetColor( 255, 255, 255, 255 );
+			surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/bg" ) );
+			surface()->DrawTexturedRect( (int)bx, (int)by, (int)( bx + bw ), (int)( by + bh ) );
+		}
+		else
+		{
+			CMatRenderContextPtr pRenderContext( materials );
+			pRenderContext->MatrixMode( MATERIAL_VIEW );
+			pRenderContext->PushMatrix();
+			pRenderContext->LoadIdentity();
+
+			pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+			pRenderContext->PushMatrix();
+			pRenderContext->LoadIdentity();
+
+			int vx, vy, vw, vh;
+			pRenderContext->GetViewport( vx, vy, vw, vh );
+			const float flLeftX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx );
+			const float flRightX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx + bw );
+			const float flTopY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by );
+			const float flBottomY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by + bh );
+			const float flRightU = m_flVideoU - ( 1.0f / MAX( 1.0f, (float)m_iVideoW ) );
+			const float flBottomV = m_flVideoV - ( 1.0f / MAX( 1.0f, (float)m_iVideoH ) );
+
+			DrawVideoMaterialQuad( pRenderContext, m_pBgVideoMat, flLeftX, flTopY, flRightX, flBottomY, flRightU, flBottomV, 1.0f );
+#ifdef PLATFORM_64BITS
+			if ( m_pBgVideoNext && m_pBgVideoNextMat && m_bBgVideoNextHasFrame && m_flBgVideoCrossfadeAlpha > 0.001f )
+			{
+				DrawVideoMaterialQuad( pRenderContext, m_pBgVideoNextMat, flLeftX, flTopY, flRightX, flBottomY, flRightU, flBottomV, m_flBgVideoCrossfadeAlpha );
+			}
+#endif
+
+			pRenderContext->MatrixMode( MATERIAL_VIEW );
+			pRenderContext->PopMatrix();
+			pRenderContext->MatrixMode( MATERIAL_PROJECTION );
+			pRenderContext->PopMatrix();
+		}
 	}
 	else
 	{
@@ -1085,6 +1357,13 @@ void CRPMMainMenu::DrawItems( int w, int h, float t )
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
 	surface()->DrawTexturedRect( tx, ty, tx + tw, ty + th );
 
+	if ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE )
+	{
+		const float pageAlpha = EaseOut( ( t - m_flPageTime ) / 0.25f ) * show * dim;
+		HL2RPMSaveClient_GetMenuView()->Paint( w, h, t, pageAlpha, m_hFontHeader, m_hFontItem, m_hFontSmall );
+		return;
+	}
+
 	const int barX = (int)( w * 0.062f ), barW = (int)( w * 0.28f );
 	const float barH = h * 0.049f;
 	const int textX = barX + (int)( w * 0.011f );
@@ -1142,12 +1421,17 @@ void CRPMMainMenu::DrawFooter( int w, int h, float t )
 {
 	const float show = EaseOut( ( t - m_flShowTime - 0.25f ) / 0.5f ) * ( m_bDialogOpen ? 0.2f : 1.0f );
 	const int is = (int)( h * 0.030f );
-	const float lastY = m_Items.Count() > 0 ? ItemY( m_Items.Count() - 1, h ) + h * 0.085f : h * 0.76f;
+	const bool bSaveLoadPage = ( m_iPage == PAGE_LOAD || m_iPage == PAGE_SAVE );
+	const float lastY = bSaveLoadPage
+		? ( h * 0.875f )
+		: ( m_Items.Count() > 0 ? ItemY( m_Items.Count() - 1, h ) + h * 0.085f : h * 0.76f );
 	const int ix = (int)( w * 0.062f ), iy = (int)MAX( h * 0.80f, lastY );
 	surface()->DrawSetColor( 226, 120, 52, (int)( 210 * show ) );
 	surface()->DrawSetTexture( Tex( m_iTexIcon, "vgui/hl2rpm/menu/icon" ) );
 	surface()->DrawTexturedRect( ix, iy, ix + is, iy + is );
-	const char *hint = ( m_iHover >= 0 && m_iHover < m_Items.Count() && m_Items[m_iHover].hint[0] ) ? m_Items[m_iHover].hint : "RELOCATION // CITY 27";
+	const char *hint = bSaveLoadPage
+		? HL2RPMSaveClient_GetMenuView()->GetFooterHint( IsRussian() )
+		: ( ( m_iHover >= 0 && m_iHover < m_Items.Count() && m_Items[m_iHover].hint[0] ) ? m_Items[m_iHover].hint : "RELOCATION // CITY 27" );
 	const int th = surface()->GetFontTall( m_hFontSmall );
 	DrawText( m_hFontSmall, ix + is + (int)( w * 0.008f ), iy + ( is - th ) / 2, Color( 185, 188, 184, (int)( 235 * show ) ), hint );
 }

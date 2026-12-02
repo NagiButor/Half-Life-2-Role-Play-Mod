@@ -22,11 +22,24 @@ param(
     [int]$MaxSec = 400,
     [string]$Start = "CAPSTART",
     [string]$Stop = "CAPEND",
-    [long]$Quality = 92
+    [long]$Quality = 92,
+    [switch]$X64,
+    [switch]$X86
 )
+if ($X64 -and $X86) { throw "Specify at most one of -X64 or -X86" }
 . "$PSScriptRoot\capture_lib.ps1"
 New-Item -ItemType Directory -Force $OutDir | Out-Null
-$log = "E:\Steam\steamapps\sourcemods\hl2rpm\console.log"
+$mod = "E:\Steam\steamapps\sourcemods\hl2rpm"
+$log = "$mod\console.log"
+if ($X64) {
+    $procNames = @("hl2_win64")
+} elseif ($X86) {
+    $procNames = @("hl2")
+} elseif ((Test-Path "$mod\gameinfo.txt") -and ((Get-Content "$mod\gameinfo.txt" -Raw) -match '(?im)^\s*steamappid\s+"?243750"?\b')) {
+    $procNames = @("hl2_win64", "hl2")
+} else {
+    $procNames = @("hl2", "hl2_win64")
+}
 $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
 $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
 $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), $Quality
@@ -39,13 +52,13 @@ $n = 0
 $iter = 0
 $t0 = 0
 while ($sw.Elapsed.TotalSeconds -lt $MaxSec) {
-    $p = Get-Process hl2 -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    $p = Get-Process $procNames -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $p) { if ($sawGame) { break }; Start-Sleep -Milliseconds 200; continue }
     $sawGame = $true
-    if ($pos -lt 0) { $pos = (Get-Item $log).Length }
+    if ($pos -lt 0) { $pos = if (Test-Path $log) { (Get-Item $log).Length } else { 0 } }
     $iter++
     # (the log is read every 4th capture while capturing: reading it costs a frame)
-    if (-not $capturing -or ($iter % 4) -eq 0) {
+    if ((-not $capturing -or ($iter % 4) -eq 0) -and (Test-Path $log)) {
         $len = (Get-Item $log).Length
         if ($len -gt $pos) {
             $fs = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
@@ -60,7 +73,8 @@ while ($sw.Elapsed.TotalSeconds -lt $MaxSec) {
         }
     }
     if ($capturing) {
-        $h = $p.MainWindowHandle
+        $h = Get-ProcessGameWindow -ProcessId $p.Id -ProcessNames $procNames
+        if ($h -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 40; continue }
         $r = New-Object HL2RPMWinCap+RECT
         [HL2RPMWinCap]::GetWindowRect($h, [ref]$r) | Out-Null
         $w = $r.Right - $r.Left; $hh = $r.Bottom - $r.Top
@@ -69,8 +83,20 @@ while ($sw.Elapsed.TotalSeconds -lt $MaxSec) {
         $hdc = $g.GetHdc()
         [HL2RPMWinCap]::PrintWindow($h, $hdc, 2) | Out-Null
         $g.ReleaseHdc($hdc); $g.Dispose()
+        $msStream = $null
+        if ([HL2RPMWgcCap]::IsBitmapAllBlack($bmp) -and $Global:HL2RPMWgcDllPath -and (Test-Path $Global:HL2RPMWgcDllPath)) {
+            $tmpPng = "$env:TEMP\hl2rpm_wgc_rt_$PID.png"
+            $cw = 0; $ch = 0
+            if ([HL2RPMWgcCap]::CaptureWindowToPng($Global:HL2RPMWgcDllPath, $h, $tmpPng, [ref]$cw, [ref]$ch) -eq 0 -and (Test-Path $tmpPng)) {
+                $bmp.Dispose()
+                $msStream = New-Object System.IO.MemoryStream (,[System.IO.File]::ReadAllBytes($tmpPng))
+                $bmp = New-Object System.Drawing.Bitmap $msStream
+                Remove-Item $tmpPng -Force -ErrorAction SilentlyContinue
+            }
+        }
         $ms = [int]($sw.Elapsed.TotalMilliseconds - $t0)
         $bmp.Save(("{0}\f{1:D4}_{2:D6}.jpg" -f $OutDir, $n, $ms), $enc, $ep); $bmp.Dispose()
+        if ($msStream) { $msStream.Dispose() }
         $n++
     } else {
         Start-Sleep -Milliseconds 40

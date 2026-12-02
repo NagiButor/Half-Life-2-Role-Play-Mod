@@ -83,6 +83,7 @@ public:
 		m_Data.RemoveAll();
 	}
 
+	// If bExpectMissing is set, don't complain if this causes synchronous disk I/O to build the cache.
 	T* Get( char const *filename );
 	const T* Get( char const *filename ) const;
 
@@ -461,7 +462,7 @@ void CUtlCachedFileData<T>::InitSmallBuffer( FileHandle_t& fh, int fileSize, boo
 
 					// Read the element name
 					char elementFileName[ 512 ];
-					buf.GetString( elementFileName, sizeof( elementFileName ) );
+					buf.GetString( elementFileName );
 
 					// Now read the element
 					int slot = GetIndex( elementFileName );
@@ -561,7 +562,7 @@ void CUtlCachedFileData<T>::InitLargeBuffer( FileHandle_t& fh, bool& deleteFile 
 
 					// Read the element name
 					char elementFileName[ 512 ];
-					buf.GetString( elementFileName, sizeof( elementFileName ) );
+					buf.GetString( elementFileName );
 
 					// Now read the element
 					int slot = GetIndex( elementFileName );
@@ -682,7 +683,7 @@ void CUtlCachedFileData<T>::Save()
 	fh = g_pFullFileSystem->Open( m_sRepositoryFileName, "wb" );
 	if ( FILESYSTEM_INVALID_HANDLE == fh )
 	{
-		Warning( "Unable to persist cache '%s', check file permissions\n", m_sRepositoryFileName.String() );
+		ExecuteNTimes( 25, Warning( "Unable to persist cache '%s', check file permissions\n", m_sRepositoryFileName.String() ) );
 	}
 	else
 	{
@@ -917,7 +918,7 @@ void	CUtlCachedFileData<T>::CheckDiskInfo( bool forcerebuild, long cacheFileTime
 		{
 			ElementType_t& element = m_Elements[ i ];
 			g_pFullFileSystem->String( element.handle, fn, sizeof( fn ) );
-			Get(fn);
+			Get( fn );
 		}
 		return;
 	}

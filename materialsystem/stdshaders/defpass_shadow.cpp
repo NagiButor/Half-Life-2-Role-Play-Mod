@@ -7,7 +7,7 @@
 
 #include "tier0/memdbgon.h"
 
-static CCommandBufferBuilder< CFixedCommandStorageBuffer< 512 > > tmpBuf;
+static CCommandBufferBuilder< CFixedCommandStorageBuffer< 1024 > > tmpBuf;
 
 void InitParmsShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IMaterialVar **params )
 {
@@ -37,7 +37,7 @@ void DrawPassShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IM
 {
 	const bool bModel = info.bModel;
 	const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
-	const bool bFastVTex = g_pHardwareConfig->HasFastVertexTextures();
+	const bool bFastVTex = false;
 
 	const bool bAlbedo = PARM_TEX( info.iAlbedo );
 	const bool bAlbedo2 = PARM_TEX( info.iAlbedo2 );
@@ -154,7 +154,7 @@ void DrawPassShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IM
 		DECLARE_DYNAMIC_VERTEX_SHADER( shadowpass_vs30 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (bModel && (int)vertexCompression) ? 1 : 0 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, (bModel && pShaderAPI->GetCurrentNumBones() > 0) ? 1 : 0 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, (bModel && pShaderAPI->IsHWMorphingEnabled()) ? 1 : 0 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( SHADOW_MODE, shadowMode );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( RADIOSITY, radiosityOutput );
 		SET_DYNAMIC_VERTEX_SHADER( shadowpass_vs30 );

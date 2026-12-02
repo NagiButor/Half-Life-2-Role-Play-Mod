@@ -97,6 +97,7 @@
 
 #include "vscript/ivscript.h"
 #include "vscript_server.h"
+#include "hl2rpm_save_system.h"
 
 
 #ifdef TF_DLL
@@ -571,11 +572,11 @@ void DrawAllDebugOverlays( void )
 
 CServerGameDLL g_ServerGameDLL;
 // INTERFACEVERSION_SERVERGAMEDLL_VERSION_8 is compatible with the latest since we're only adding things to the end, so expose that as well.
-EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL008, INTERFACEVERSION_SERVERGAMEDLL_VERSION_8, g_ServerGameDLL );
+//EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL008, INTERFACEVERSION_SERVERGAMEDLL_VERSION_8, g_ServerGameDLL );
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameDLL, IServerGameDLL, INTERFACEVERSION_SERVERGAMEDLL, g_ServerGameDLL);
 
 // When bumping the version to this interface, check that our assumption is still valid and expose the older version in the same way
-COMPILE_TIME_ASSERT( INTERFACEVERSION_SERVERGAMEDLL_INT == 9 );
+COMPILE_TIME_ASSERT( INTERFACEVERSION_SERVERGAMEDLL_INT == 12 );
 
 // HL2RPM: quests / inventory in the save game
 extern ISaveRestoreBlockHandler *GetQuestSaveRestoreBlockHandler();
@@ -612,7 +613,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 		return false;
 	if ( (enginesound = (IEngineSound *)appSystemFactory(IENGINESOUND_SERVER_INTERFACE_VERSION, NULL)) == NULL )
 		return false;
-	if ( (partition = (ISpatialPartition *)appSystemFactory(INTERFACEVERSION_SPATIALPARTITION, NULL)) == NULL )
+	if ( (::partition = (ISpatialPartition *)appSystemFactory(INTERFACEVERSION_SPATIALPARTITION, NULL)) == NULL )
 		return false;
 	if ( (modelinfo = (IVModelInfo *)appSystemFactory(VMODELINFO_SERVER_INTERFACE_VERSION, NULL)) == NULL )
 		return false;
@@ -643,12 +644,7 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 
 	if (!CommandLine()->CheckParm("-noscripting"))
 	{
-		scriptmanager = (IScriptManager*)appSystemFactory(VSCRIPT_INTERFACE_VERSION, NULL);
-
-		if (scriptmanager == nullptr)
-		{
-			scriptmanager = (IScriptManager*)Sys_GetFactoryThis()(VSCRIPT_INTERFACE_VERSION, NULL);
-		}
+		scriptmanager = (IScriptManager*)Sys_GetFactoryThis()(VSCRIPT_INTERFACE_VERSION, NULL);
 	}
 
 	// If not running dedicated, grab the engine vgui interface
@@ -800,6 +796,7 @@ void CServerGameDLL::DLLShutdown( void )
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetInventorySaveRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetRPMStateSaveRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetQuestSaveRestoreBlockHandler() );
+	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetDialogSaveRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetVScriptSaveRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetAchievementSaveRestoreBlockHandler() );
 	g_pGameSaveRestoreBlockSet->RemoveBlockHandler( GetCommentarySaveRestoreBlockHandler() );
@@ -1000,6 +997,29 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 {
 	VPROF("CServerGameDLL::LevelInit");
 
+	if ( gpGlobals && gpGlobals->maxClients == 1 && g_pCVar )
+	{
+		static const struct { const char *pszName; int nValue; } s_SinglePlayerLoopbackCVars[] =
+		{
+			{ "sv_pausable", 1 },
+			{ "sv_minupdaterate", 67 },
+			{ "sv_maxupdaterate", 100 },
+			{ "sv_mincmdrate", 67 },
+			{ "sv_maxcmdrate", 100 },
+			{ "sv_client_min_interp_ratio", 0 },
+			{ "sv_client_max_interp_ratio", 1 },
+			{ "net_splitpacket_maxrate", 1048576 },
+		};
+		for ( int i = 0; i < ARRAYSIZE( s_SinglePlayerLoopbackCVars ); ++i )
+		{
+			ConVar *pVar = g_pCVar->FindVar( s_SinglePlayerLoopbackCVars[i].pszName );
+			if ( pVar )
+			{
+				pVar->SetValue( s_SinglePlayerLoopbackCVars[i].nValue );
+			}
+		}
+	}
+
 #ifdef USES_ECON_ITEMS
 	GameItemSchema_t *pItemSchema = ItemSystem()->GetItemSchema();
 	if ( pItemSchema )
@@ -1087,12 +1107,17 @@ bool CServerGameDLL::LevelInit( const char *pMapName, char const *pMapEntities, 
 		else
 		{
 			gpGlobals->eLoadType = MapLoad_NewGame;
+			HL2RPMSaveSystem()->OnLevelInitBegin( pMapName, loadGame );
 		}
 
 		// Clear out entity references, and parse the entities into it.
 		g_MapEntityRefs.Purge();
 		CMapLoadEntityFilter filter;
 		MapEntity_ParseAllEntities( pMapEntities, &filter );
+		if ( !background )
+		{
+			HL2RPMSaveSystem()->OnPostParseMapEntities();
+		}
 
 		g_pServerBenchmark->StartBenchmark();
 
@@ -1172,6 +1197,7 @@ void CServerGameDLL::ServerActivate( edict_t *pEdictList, int edictCount, int cl
 	}
 
 	IGameSystem::LevelInitPostEntityAllSystems();
+	HL2RPMSaveSystem()->OnServerActivatePost();
 	// No more precaching after PostEntityAllSystems!!!
 	CBaseEntity::SetAllowPrecache( false );
 
@@ -1446,7 +1472,7 @@ void CServerGameDLL::Think( bool finalTick )
 			if( pPlayer->GetHealth() >= m_fAutoSaveDangerousMinHealthToCommit )
 			{
 				// The player isn't dead, so make the dangerous auto save safe
-				engine->ServerCommand( "autosavedangerousissafe\n" );
+				HL2RPMSaveSystem()->CommitDangerousAutoSave();
 			}
 		}
 
@@ -2094,6 +2120,49 @@ const char *CServerGameDLL::GetServerBrowserGameData()
 	static char rchResult[2048];
 	V_strcpy_safe( rchResult, sResult );
 	return rchResult;
+}
+
+//-----------------------------------------------------------------------------
+//-----------------------------------------------------------------------------
+void CServerGameDLL::Status( void (*print) (const char *fmt, ...) )
+{
+}
+
+//-----------------------------------------------------------------------------
+void CServerGameDLL::PrepareLevelResources( /* in/out */ char *pszMapName, size_t nMapNameSize,
+                                            /* in/out */ char *pszMapFile, size_t nMapFileSize )
+{
+}
+
+//-----------------------------------------------------------------------------
+IServerGameDLL::ePrepareLevelResourcesResult
+CServerGameDLL::AsyncPrepareLevelResources( /* in/out */ char *pszMapName, size_t nMapNameSize,
+                                            /* in/out */ char *pszMapFile, size_t nMapFileSize,
+                                            float *flProgress /* = NULL */ )
+{
+	if ( flProgress )
+	{
+		*flProgress = 1.f;
+	}
+	return IServerGameDLL::ePrepareLevelResources_Prepared;
+}
+
+//-----------------------------------------------------------------------------
+IServerGameDLL::eCanProvideLevelResult CServerGameDLL::CanProvideLevel( /* in/out */ char *pMapName, int nMapNameMax )
+{
+	return IServerGameDLL::eCanProvideLevel_CannotProvide;
+}
+
+//-----------------------------------------------------------------------------
+bool CServerGameDLL::IsManualMapChangeOkay( const char **pszReason )
+{
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+bool CServerGameDLL::GetWorkshopMap( uint32 uIndex, WorkshopMapDesc_t *pDesc )
+{
+	return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -2820,6 +2889,7 @@ void CServerGameEnts::CheckTransmit( CCheckTransmitInfo *pInfo, const unsigned s
 CServerGameClients g_ServerGameClients;
 // INTERFACEVERSION_SERVERGAMECLIENTS_VERSION_3 is compatible with the latest since we're only adding things to the end, so expose that as well.
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameClients, IServerGameClients003, INTERFACEVERSION_SERVERGAMECLIENTS_VERSION_3, g_ServerGameClients );
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameClients, IServerGameClients004, INTERFACEVERSION_SERVERGAMECLIENTS_VERSION_4, g_ServerGameClients );
 EXPOSE_SINGLE_INTERFACE_GLOBALVAR(CServerGameClients, IServerGameClients, INTERFACEVERSION_SERVERGAMECLIENTS, g_ServerGameClients );
 
 
@@ -2867,6 +2937,10 @@ void CServerGameClients::ClientActive( edict_t *pEdict, bool bLoadGame )
 	CBasePlayer *pPlayer = ( CBasePlayer * )CBaseEntity::Instance( pEdict );
 	CSoundEnvelopeController::GetController().CheckLoopingSoundsForPlayer( pPlayer );
 	SceneManager_ClientActive( pPlayer );
+
+	// HL2RPM x64: restore saved/transitioned player state & NPC-player relations AFTER
+	// ::ClientActive -> FinishClientPutInServer -> pPlayer->Spawn() has completed!
+	HL2RPMSaveSystem()->OnClientActivePost( pPlayer );
 
 	#if defined( TF_DLL )
 		Assert( pPlayer );
@@ -3392,6 +3466,13 @@ void CServerGameClients::GetBugReportInfo( char *buf, int buflen )
 			Q_snprintf( buf, buflen, "%sCurrent time: %6.3f\n", buf, gpGlobals->curtime );
 		}
 	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: A player sent a voice packet
+//-----------------------------------------------------------------------------
+void CServerGameClients::ClientVoice( edict_t *pEdict )
+{
 }
 
 //-----------------------------------------------------------------------------

@@ -1,0 +1,90 @@
+﻿Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "tier1", "tier1\tier1.vcxproj", "{F73F71FD-7C61-5160-B9D4-CE50872ECF97}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "mathlib", "mathlib\mathlib.vcxproj", "{80CBEF2B-02EB-5EFF-824C-B33294DDB429}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vgui_controls", "vgui2\vgui_controls\vgui_controls.vcxproj", "{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "matsys_controls", "vgui2\matsys_controls\matsys_controls.vcxproj", "{D458F6FC-C5A8-50E5-961C-3A936A9A793F}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "raytrace", "raytrace\raytrace.vcxproj", "{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "responserules", "responserules\runtime\responserules.vcxproj", "{3BBB183F-0173-51BC-AD34-8B60C42102AD}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "vscript", "vscript\vscript.vcxproj", "{392D4A3E-780F-51D8-933C-6886AAFFF475}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Client (Episodic)", "game\client\client_episodic.vcxproj", "{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}"
+	ProjectSection(ProjectDependencies) = postProject
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97} = {F73F71FD-7C61-5160-B9D4-CE50872ECF97}
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429} = {80CBEF2B-02EB-5EFF-824C-B33294DDB429}
+		{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4} = {2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}
+		{D458F6FC-C5A8-50E5-961C-3A936A9A793F} = {D458F6FC-C5A8-50E5-961C-3A936A9A793F}
+		{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE} = {BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}
+		{392D4A3E-780F-51D8-933C-6886AAFFF475} = {392D4A3E-780F-51D8-933C-6886AAFFF475}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Server (Episodic)", "game\server\server_episodic.vcxproj", "{5D7D9948-FEC0-585A-9C9A-F919E60BF240}"
+	ProjectSection(ProjectDependencies) = postProject
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97} = {F73F71FD-7C61-5160-B9D4-CE50872ECF97}
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429} = {80CBEF2B-02EB-5EFF-824C-B33294DDB429}
+		{3BBB183F-0173-51BC-AD34-8B60C42102AD} = {3BBB183F-0173-51BC-AD34-8B60C42102AD}
+		{392D4A3E-780F-51D8-933C-6886AAFFF475} = {392D4A3E-780F-51D8-933C-6886AAFFF475}
+	EndProjectSection
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Shaders (Episodic)", "materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj", "{4DA28252-5420-57B3-96FC-C5FB90C85F45}"
+	ProjectSection(ProjectDependencies) = postProject
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97} = {F73F71FD-7C61-5160-B9D4-CE50872ECF97}
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429} = {80CBEF2B-02EB-5EFF-824C-B33294DDB429}
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97}.Debug|x64.ActiveCfg = Debug|x64
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97}.Debug|x64.Build.0 = Debug|x64
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97}.Release|x64.ActiveCfg = Release|x64
+		{F73F71FD-7C61-5160-B9D4-CE50872ECF97}.Release|x64.Build.0 = Release|x64
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429}.Debug|x64.ActiveCfg = Debug|x64
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429}.Debug|x64.Build.0 = Debug|x64
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429}.Release|x64.ActiveCfg = Release|x64
+		{80CBEF2B-02EB-5EFF-824C-B33294DDB429}.Release|x64.Build.0 = Release|x64
+		{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}.Debug|x64.ActiveCfg = Debug|x64
+		{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}.Debug|x64.Build.0 = Debug|x64
+		{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}.Release|x64.ActiveCfg = Release|x64
+		{2838ED97-58BE-5A04-B1FC-F4D966A5FAD4}.Release|x64.Build.0 = Release|x64
+		{D458F6FC-C5A8-50E5-961C-3A936A9A793F}.Debug|x64.ActiveCfg = Debug|x64
+		{D458F6FC-C5A8-50E5-961C-3A936A9A793F}.Debug|x64.Build.0 = Debug|x64
+		{D458F6FC-C5A8-50E5-961C-3A936A9A793F}.Release|x64.ActiveCfg = Release|x64
+		{D458F6FC-C5A8-50E5-961C-3A936A9A793F}.Release|x64.Build.0 = Release|x64
+		{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}.Debug|x64.ActiveCfg = Debug|x64
+		{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}.Debug|x64.Build.0 = Debug|x64
+		{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}.Release|x64.ActiveCfg = Release|x64
+		{BB732B99-6D3E-5055-BD9C-EBD419B7F7FE}.Release|x64.Build.0 = Release|x64
+		{3BBB183F-0173-51BC-AD34-8B60C42102AD}.Debug|x64.ActiveCfg = Debug|x64
+		{3BBB183F-0173-51BC-AD34-8B60C42102AD}.Debug|x64.Build.0 = Debug|x64
+		{3BBB183F-0173-51BC-AD34-8B60C42102AD}.Release|x64.ActiveCfg = Release|x64
+		{3BBB183F-0173-51BC-AD34-8B60C42102AD}.Release|x64.Build.0 = Release|x64
+		{392D4A3E-780F-51D8-933C-6886AAFFF475}.Debug|x64.ActiveCfg = Debug|x64
+		{392D4A3E-780F-51D8-933C-6886AAFFF475}.Debug|x64.Build.0 = Debug|x64
+		{392D4A3E-780F-51D8-933C-6886AAFFF475}.Release|x64.ActiveCfg = Release|x64
+		{392D4A3E-780F-51D8-933C-6886AAFFF475}.Release|x64.Build.0 = Release|x64
+		{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}.Debug|x64.ActiveCfg = Debug|x64
+		{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}.Debug|x64.Build.0 = Debug|x64
+		{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}.Release|x64.ActiveCfg = Release|x64
+		{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}.Release|x64.Build.0 = Release|x64
+		{5D7D9948-FEC0-585A-9C9A-F919E60BF240}.Debug|x64.ActiveCfg = Debug|x64
+		{5D7D9948-FEC0-585A-9C9A-F919E60BF240}.Debug|x64.Build.0 = Debug|x64
+		{5D7D9948-FEC0-585A-9C9A-F919E60BF240}.Release|x64.ActiveCfg = Release|x64
+		{5D7D9948-FEC0-585A-9C9A-F919E60BF240}.Release|x64.Build.0 = Release|x64
+		{4DA28252-5420-57B3-96FC-C5FB90C85F45}.Debug|x64.ActiveCfg = Debug|x64
+		{4DA28252-5420-57B3-96FC-C5FB90C85F45}.Debug|x64.Build.0 = Debug|x64
+		{4DA28252-5420-57B3-96FC-C5FB90C85F45}.Release|x64.ActiveCfg = Release|x64
+		{4DA28252-5420-57B3-96FC-C5FB90C85F45}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+EndGlobal

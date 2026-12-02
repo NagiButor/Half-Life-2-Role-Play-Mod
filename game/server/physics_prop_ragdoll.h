@@ -118,6 +118,8 @@ public:
 	virtual int		OnTakeDamage( const CTakeDamageInfo &info );
 	virtual void OnSave( IEntitySaveUtils *pUtils );
 	virtual void OnRestore();
+	void SyncFromRestoredPhysics( bool bAnyAwake );
+	void DestroyRagdollPhysicsOnRestore();
 
 	// Purpose: CDefaultPlayerPickupVPhysics
 	virtual void VPhysicsCollision( int index, gamevcollisionevent_t *pEvent );

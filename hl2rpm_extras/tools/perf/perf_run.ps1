@@ -16,7 +16,9 @@ param(
     [int]$Height = 1080,
     [int]$TimeoutSec = 600,
     [string]$Out = "",
-    [int]$Skip = 2
+    [int]$Skip = 2,
+    [switch]$X64,
+    [switch]$X86
 )
 
 $rg = "E:\SourceModding\HL2RPMSOURCE\AI_instructions\skills\hl2rpm-playtest\scripts\run_game.ps1"
@@ -26,7 +28,11 @@ if (-not (Test-Path $StepsFile)) { $StepsFile = Join-Path $PSScriptRoot $StepsFi
 $len = 0
 if (Test-Path $log) { $len = (Get-Item $log).Length }
 
-$res = & $rg -Map $Map -StepsFile $StepsFile -Steps $Steps -Extra $Extra -Width $Width -Height $Height -TimeoutSec $TimeoutSec -LogFilter "(?i)\[gpuprof\] (D3D9|GPU timing)|error|crash|\[tour\] \d+ steps"
+$modeFlags = @{}
+if ($X64) { $modeFlags['X64'] = $true }
+elseif ($X86) { $modeFlags['X86'] = $true }
+
+$res = & $rg -Map $Map -StepsFile $StepsFile -Steps $Steps -Extra $Extra -Width $Width -Height $Height -TimeoutSec $TimeoutSec -LogFilter "(?i)\[gpuprof\] (D3D9|GPU timing)|error|crash|\[tour\] \d+ steps" @modeFlags
 $res | Where-Object { $_ -notmatch '\.jpg' }
 
 if ($Out -eq "") { $Out = Join-Path $env:TEMP ("perf_" + $Map + "_" + (Get-Date -Format "HHmmss") + ".log") }

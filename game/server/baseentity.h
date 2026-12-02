@@ -1281,40 +1281,45 @@ public:
 
 	// Ugly code to lookup all functions to make sure they are in the table when set.
 #ifdef _DEBUG
+
+#if defined( PLATFORM_64BITS )
+	#if defined( COMPILER_GCC ) || defined( GNUC ) 
+		#define ENTITYFUNCPTR_SIZE	16
+	#else
+		#define ENTITYFUNCPTR_SIZE	8
+	#endif
+#else // PLATFORM_64BITS
+	#define ENTITYFUNCPTR_SIZE	4
+#endif // !PLATFORM_64BITS
+
 	void FunctionCheck( void *pFunction, const char *name );
 
 	ENTITYFUNCPTR TouchSet( ENTITYFUNCPTR func, const char *name ) 
 	{ 
-#ifdef GNUC
-		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
-#else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
-#endif
+		COMPILE_TIME_ASSERT( sizeof(func) == ENTITYFUNCPTR_SIZE );
 		m_pfnTouch = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnTouch)), name ); 
 		return func;
 	}
 	USEPTR	UseSet( USEPTR func, const char *name ) 
 	{ 
-#ifdef GNUC
-		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
-#else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
-#endif
+		COMPILE_TIME_ASSERT( sizeof(func) == ENTITYFUNCPTR_SIZE );
 		m_pfnUse = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnUse)), name ); 
 		return func;
 	}
 	ENTITYFUNCPTR	BlockedSet( ENTITYFUNCPTR func, const char *name ) 
 	{ 
-#ifdef GNUC
-		COMPILE_TIME_ASSERT( sizeof(func) == 8 );
-#else
-		COMPILE_TIME_ASSERT( sizeof(func) == 4 );
-#endif
+		COMPILE_TIME_ASSERT( sizeof(func) == ENTITYFUNCPTR_SIZE );
 		m_pfnBlocked = func; 
 		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnBlocked)), name ); 
 		return func;
+	}
+	template <typename T>
+	void			SetMoveDone( T func )
+	{
+		m_pfnMoveDone = static_cast<BASEPTR>(func);
+		FunctionCheck( *(reinterpret_cast<void **>(&m_pfnMoveDone)), "BaseMoveFunc" );
 	}
 
 #endif
@@ -2333,7 +2338,7 @@ inline const char *CBaseEntity::GetPreTemplateName()
 	if ( !pszDelimiter )
 		return STRING( m_iName.Get() );
 	static char szStrippedName[128];
-	V_strncpy( szStrippedName, STRING( m_iName.Get() ), MIN( ARRAYSIZE(szStrippedName), pszDelimiter - STRING( m_iName.Get() ) + 1 ) );
+	V_strncpy( szStrippedName, STRING( m_iName.Get() ), MIN( (intp)(ARRAYSIZE(szStrippedName)), (intp)(pszDelimiter - STRING( m_iName.Get() ) + 1 ) ) );
 	return szStrippedName;
 }
 
@@ -3066,14 +3071,7 @@ inline const char* CBaseEntity::ScriptGetModelName(void) const
 #define SetThink( a ) ThinkSet( static_cast <void (CBaseEntity::*)(void)> (a), 0, NULL )
 #define SetContextThink( a, b, context ) ThinkSet( static_cast <void (CBaseEntity::*)(void)> (a), (b), context )
 
-#ifdef _DEBUG
-#define SetMoveDone( a ) \
-	do \
-	{ \
-		m_pfnMoveDone = static_cast <void (CBaseEntity::*)(void)> (a); \
-		FunctionCheck( (void *)*((int *)((char *)this + ( offsetof(CBaseEntity,m_pfnMoveDone)))), "BaseMoveFunc" ); \
-	} while ( 0 )
-#else
+#ifndef _DEBUG
 #define SetMoveDone( a ) \
 		(void)(m_pfnMoveDone = static_cast <void (CBaseEntity::*)(void)> (a))
 #endif

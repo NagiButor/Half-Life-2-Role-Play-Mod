@@ -1515,6 +1515,12 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 	UpdateZoneSoundscapes();
 }
 
+void RPMWorld::ReapplyPlayerRelationsOnRestore()
+{
+	g_RPMWorld.ApplyRelations( true );
+	g_RPMWorld.m_nPlayerRelAI = g_AI_Manager.NumAIs();
+}
+
 //-----------------------------------------------------------------------------
 // Confidence (New Vegas): an NPC of a definition with confidence 0..2 drops the
 // fight below its share of health (cowardly - at once) and runs from its enemy;

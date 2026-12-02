@@ -38,7 +38,11 @@ static SQInteger math_abs(HSQUIRRELVM v)
 {
     SQInteger n;
     sq_getinteger(v,2,&n);
+#ifdef _SQ64
+    sq_pushinteger(v,(SQInteger)llabs(n));
+#else
     sq_pushinteger(v,(SQInteger)abs((int)n));
+#endif
     return 1;
 }
 

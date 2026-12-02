@@ -949,8 +949,15 @@ void CFire::Update( float simTime )
 	if ( m_flHeatLevel != m_flLastHeatLevel )
 	{
 		m_flLastHeatLevel = m_flHeatLevel;
-		// Make the effect the appropriate size given the heat level
-		m_hEffect->Scale( strength, 0.5f );		
+		// Recreate flame effect if missing after restore/transition, and guard against NULL
+		if ( m_hEffect == NULL && IsBurning() )
+		{
+			SpawnEffect( (fireType_e)m_nFireType, FIRE_SCALE_FROM_SIZE( m_flFireSize ) );
+		}
+		if ( m_hEffect != NULL )
+		{
+			m_hEffect->Scale( strength, 0.5f );
+		}
 	}
 	// add heat to myself (grow)
 	float addedHeat = (m_flAttackTime > 0) ? m_flMaxHeat / m_flAttackTime : m_flMaxHeat;

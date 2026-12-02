@@ -420,7 +420,7 @@ public:
 	void RenderSpriteShadowCasters( const Vector &vecEye, float flMaxDist );
 
 	// Method of ISpatialLeafEnumerator
-	bool EnumerateLeaf( int leaf, int context );
+	bool EnumerateLeaf( int leaf, intp context );
 
 	DetailPropLightstylesLump_t& DetailLighting( int i ) { return m_DetailLighting[i]; }
 	DetailPropSpriteDict_t& DetailSpriteDict( int i ) { return m_DetailSpriteDict[i]; }
@@ -2279,11 +2279,26 @@ int CDetailObjectSystem::BuildOutSortedSprites( CFastDetailLeafSpriteList *pData
 			vecPos0 += vecDy;
 			pQuadBufferOut->m_Coords[3] = vecPos0;
 
+#ifdef PLATFORM_64BITS
+			pQuadBufferOut->m_pSpriteDefs[0] = pSprites->m_pSpriteDefs[0];
+			pQuadBufferOut->m_pSpriteDefs[1] = pSprites->m_pSpriteDefs[1];
+			pQuadBufferOut->m_pSpriteDefs[2] = pSprites->m_pSpriteDefs[2];
+			pQuadBufferOut->m_pSpriteDefs[3] = pSprites->m_pSpriteDefs[3];
+
+			for ( int k = 0; k < 4; k++ )
+			{
+				pQuadBufferOut->m_RGBColor[k][0] = pSprites->m_RGBColor[k][0];
+				pQuadBufferOut->m_RGBColor[k][1] = pSprites->m_RGBColor[k][1];
+				pQuadBufferOut->m_RGBColor[k][2] = pSprites->m_RGBColor[k][2];
+				pQuadBufferOut->m_RGBColor[k][3] = pSprites->m_RGBColor[k][3];
+			}
+#else
 			fltx4 fetch4 = *( ( fltx4 *) ( &pSprites->m_pSpriteDefs[0] ) );
 			*( (fltx4 *) ( & ( pQuadBufferOut->m_pSpriteDefs[0] ) ) ) = fetch4;
 
 			fetch4 = *( ( fltx4 *) ( &pSprites->m_RGBColor[0][0] ) );
 			*( (fltx4 *) ( & ( pQuadBufferOut->m_RGBColor[0][0] ) ) ) = fetch4;
+#endif
 
 			//!! bug!! store distance
 			// !! speed!! simd?
@@ -2449,41 +2464,47 @@ void CDetailObjectSystem::RenderFastSprites( const Vector &viewOrigin, const Vec
 
 					FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 
+#if PLATFORM_64BITS
+					int nIndex = nSubIdx;
+					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *>( &pquad->m_Alpha[nIndex] );
+#else
+					const int nIndex = 0;
 					// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+					pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
 					uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+#endif
 
 					uint8 color[4];
-					color[0] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][0] * flLightScale );
-					color[1] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][1] * flLightScale );
-					color[2] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][2] * flLightScale );
+					color[0] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][0] * flLightScale );
+					color[1] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][1] * flLightScale );
+					color[2] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][2] * flLightScale );
 					color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
 
-					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+					DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nIndex];
 
 					// HL2RPM: the top edge (vertices 1 and 2) moves in the wind
-					const Vector vecSway = DetailWindSway( pquad->m_flX0[0], pquad->m_flY0[0],
-						fabsf( pquad->m_flZ1[0] - pquad->m_flZ0[0] ) );
+					const Vector vecSway = DetailWindSway( pquad->m_flX0[nIndex], pquad->m_flY0[nIndex],
+						fabsf( pquad->m_flZ1[nIndex] - pquad->m_flZ0[nIndex] ) );
 
-					meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+					meshBuilder.Position3f( pquad->m_flX0[nIndex], pquad->m_flY0[nIndex], pquad->m_flZ0[nIndex] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
 					meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 					meshBuilder.AdvanceVertex();
 
-					meshBuilder.Position3f( pquad->m_flX1[0] + vecSway.x, pquad->m_flY1[0] + vecSway.y, pquad->m_flZ1[0] );
+					meshBuilder.Position3f( pquad->m_flX1[nIndex] + vecSway.x, pquad->m_flY1[nIndex] + vecSway.y, pquad->m_flZ1[nIndex] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
 					meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 					meshBuilder.AdvanceVertex();
 
-					meshBuilder.Position3f( pquad->m_flX2[0] + vecSway.x, pquad->m_flY2[0] + vecSway.y, pquad->m_flZ2[0] );
+					meshBuilder.Position3f( pquad->m_flX2[nIndex] + vecSway.x, pquad->m_flY2[nIndex] + vecSway.y, pquad->m_flZ2[nIndex] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
 					meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 					meshBuilder.AdvanceVertex();
 
-					meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+					meshBuilder.Position3f( pquad->m_flX3[nIndex], pquad->m_flY3[nIndex], pquad->m_flZ3[nIndex] );
 					meshBuilder.Color4ubv( color );
 					meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 					meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
@@ -2737,37 +2758,43 @@ void CDetailObjectSystem::RenderFastTranslucentDetailObjectsInLeaf( const Vector
 
 			FastSpriteQuadBuildoutBufferNonSIMDView_t const *pquad = pQuadBuffer+nSIMDIdx;
 
+#if PLATFORM_64BITS
+			int nIndex = nSubIdx;
+			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *>( &pquad->m_Alpha[nIndex] );
+#else
+			const int nIndex = 0;
 			// voodoo - since everything is in 4s, offset structure pointer by a couple of floats to handle sub-index
-			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (int) ( pquad ) )+ ( nSubIdx << 2 ) );
+			pquad = (FastSpriteQuadBuildoutBufferNonSIMDView_t const *) ( ( (intp) ( pquad ) )+ ( nSubIdx << 2 ) );
 			uint8 const *pColorsCasted = reinterpret_cast<uint8 const *> ( pquad->m_Alpha );
+#endif
 
 			uint8 color[4];
-			color[0] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][0] * flLightScale );
-			color[1] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][1] * flLightScale );
-			color[2] = (uint8)Min( 255.0f, pquad->m_RGBColor[0][2] * flLightScale );
+			color[0] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][0] * flLightScale );
+			color[1] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][1] * flLightScale );
+			color[2] = (uint8)Min( 255.0f, pquad->m_RGBColor[nIndex][2] * flLightScale );
 			color[3] = pColorsCasted[MANTISSA_LSB_OFFSET];
 
-			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[0];
+			DetailPropSpriteDict_t *pDict = pquad->m_pSpriteDefs[nIndex];
 
-			meshBuilder.Position3f( pquad->m_flX0[0], pquad->m_flY0[0], pquad->m_flZ0[0] );
+			meshBuilder.Position3f( pquad->m_flX0[nIndex], pquad->m_flY0[nIndex], pquad->m_flZ0[nIndex] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 			meshBuilder.AdvanceVertex();
 
-			meshBuilder.Position3f( pquad->m_flX1[0], pquad->m_flY1[0], pquad->m_flZ1[0] );
+			meshBuilder.Position3f( pquad->m_flX1[nIndex], pquad->m_flY1[nIndex], pquad->m_flZ1[nIndex] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexLR.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 			meshBuilder.AdvanceVertex();
 
-			meshBuilder.Position3f( pquad->m_flX2[0], pquad->m_flY2[0], pquad->m_flZ2[0] );
+			meshBuilder.Position3f( pquad->m_flX2[nIndex], pquad->m_flY2[nIndex], pquad->m_flZ2[nIndex] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexUL.y );
 			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
 			meshBuilder.AdvanceVertex();
 
-			meshBuilder.Position3f( pquad->m_flX3[0], pquad->m_flY3[0], pquad->m_flZ3[0] );
+			meshBuilder.Position3f( pquad->m_flX3[nIndex], pquad->m_flY3[nIndex], pquad->m_flZ3[nIndex] );
 			meshBuilder.Color4ubv( color );
 			meshBuilder.TexCoord2f( 0, pDict->m_TexUL.x, pDict->m_TexLR.y );
 			meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );	// HL2RPM: deferred (G-buffer) sprites are lit like the ground
@@ -2898,7 +2925,7 @@ void CDetailObjectSystem::RenderTranslucentDetailObjectsInLeaf( const Vector &vi
 //-----------------------------------------------------------------------------
 // Gets called each view
 //-----------------------------------------------------------------------------
-bool CDetailObjectSystem::EnumerateLeaf( int leaf, int context )
+bool CDetailObjectSystem::EnumerateLeaf( int leaf, intp context )
 {
 	VPROF_BUDGET( "CDetailObjectSystem::EnumerateLeaf", VPROF_BUDGETGROUP_DETAILPROP_RENDERING );
 	Vector v;
@@ -2997,6 +3024,6 @@ void CDetailObjectSystem::BuildDetailObjectRenderLists( const Vector &vViewOrigi
 
 	ISpatialQuery* pQuery = engine->GetBSPTreeQuery();
 	pQuery->EnumerateLeavesInSphere( CurrentViewOrigin(), 
-									 cl_detaildist.GetFloat(), this, (int)&ctx );
+									 cl_detaildist.GetFloat(), this, (intp)&ctx );
 }
 

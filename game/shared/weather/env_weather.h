@@ -79,4 +79,9 @@ private:
 
 CEnvWeather *GetWeatherEntity();
 
+#ifdef GAME_DLL
+void WorldWeather_GetSnapshot( bool &bValid, int &iPreset, bool &bAutomatic, float &flWindYaw, float &flSecondsToNextChange );
+void WorldWeather_SetSnapshot( bool bValid, int iPreset, bool bAutomatic, float flWindYaw, float flSecondsToNextChange );
+#endif
+
 #endif // ENV_WEATHER_H

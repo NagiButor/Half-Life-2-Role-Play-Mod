@@ -8,7 +8,7 @@
 
 #include "tier0/memdbgon.h"
 
-static CCommandBufferBuilder< CFixedCommandStorageBuffer< 512 > > tmpBuf;
+static CCommandBufferBuilder< CFixedCommandStorageBuffer< 2048 > > tmpBuf;
 
 // HL2RPM: see the skybox mark in DrawPassGBuffer
 static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0,
@@ -79,7 +79,9 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 	const bool bModel = info.bModel;
 	const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
-	const bool bFastVTex = g_pHardwareConfig->HasFastVertexTextures();
+	// HL2RPM: force software Stream 2 delta flexes (R_StudioFlexMeshGroup) in deferred passes,
+	// matching 32-bit Source 2013 where HW vertex-texture morphing is off.
+	const bool bFastVTex = false;
 	const bool bNoCull = IS_FLAG_SET( MATERIAL_VAR_NOCULL );
 
 	const bool bAlbedo = PARM_TEX( info.iAlbedo );
@@ -381,7 +383,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		DECLARE_DYNAMIC_VERTEX_SHADER( gbuffer_vs30 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (bModel && (int)vertexCompression) ? 1 : 0 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, (bModel && pShaderAPI->GetCurrentNumBones() > 0) ? 1 : 0 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, (bModel && pShaderAPI->IsHWMorphingEnabled()) ? 1 : 0 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 		SET_DYNAMIC_VERTEX_SHADER( gbuffer_vs30 );
 
 #if DEFCFG_DEFERRED_SHADING == 1

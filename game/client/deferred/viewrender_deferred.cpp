@@ -2038,6 +2038,17 @@ void CGBufferView::PopView()
 
 void CGBufferView::PushGBuffer( bool bInitial, float zScale, bool bClearDepth )
 {
+	static ConVarRef r_mat_disablehwmorph( "mat_disablehwmorph" );
+	if ( r_mat_disablehwmorph.IsValid() && !r_mat_disablehwmorph.GetBool() )
+		r_mat_disablehwmorph.SetValue( 1 );
+
+	// shaderapidx9 caches mat_disablehwmorph before client.dll loads; studiorender reads r_hwmorph every frame.
+	static ConVar *s_pR_HWMorph = g_pCVar ? g_pCVar->FindVar( "r_hwmorph" ) : NULL;
+	if ( !s_pR_HWMorph && g_pCVar )
+		s_pR_HWMorph = g_pCVar->FindVar( "r_hwmorph" );
+	if ( s_pR_HWMorph && s_pR_HWMorph->GetInt() != 0 )
+		s_pR_HWMorph->SetValue( 0 );
+
 	ITexture *pNormals = GetDefRT_Normals();
 	ITexture *pDepth = GetDefRT_Depth();
 
@@ -3003,6 +3014,32 @@ void CDeferredViewRender::ResetCascadeDelay()
 	}
 }
 
+static bool HasVisibleNPCInCascade( int iCascade, const cascade_t &cascade, const CViewSetup &view,
+	const Vector &vecViewFwd )
+{
+	// Refresh all staggered cascades every frame while any visible NPC is inside them:
+	// walking, turning, crouching, or gesturing NPCs move 4-8u across 2-3 skipped stagger frames
+	// and otherwise self-shadow against their own stale caster silhouette.
+	if ( iCascade <= 0 || iCascade >= SHADOW_NUM_CASCADES || !cl_entitylist )
+		return false;
+
+	const float flMinDist = Max( 0.0f, cascade.flSplitNear - 96.0f );
+	const float flMaxDist = cascade.flSplitFar + 96.0f;
+	const int nHighest = cl_entitylist->GetHighestEntityIndex();
+	for ( int i = 1; i <= nHighest; ++i )
+	{
+		C_BaseEntity *pEnt = cl_entitylist->GetEnt( i );
+		if ( !pEnt || pEnt->IsDormant() || !pEnt->IsNPC() )
+			continue;
+
+		const Vector delta = pEnt->GetAbsOrigin() - view.origin;
+		const float flFwd = DotProduct( delta, vecViewFwd );
+		if ( flFwd >= flMinDist && flFwd <= flMaxDist )
+			return true;
+	}
+	return false;
+}
+
 static bool ShouldUpdateCascade( int iCascade, const cascade_t &cascade, const CViewSetup &view,
 	const Vector &vecViewFwd, const Vector &vecLightDir )
 {
@@ -3011,6 +3048,11 @@ static bool ShouldUpdateCascade( int iCascade, const cascade_t &cascade, const C
 		return true;
 
 	if ( gpGlobals->framecount - st.iLastFrame >= cascade.iUpdateInterval )
+		return true;
+
+	// If any visible NPC is inside cascade 1 or 2, refresh every frame so walking/animating
+	// characters never intersect their own stale shadow caster from 2-3 frames ago.
+	if ( HasVisibleNPCInCascade( iCascade, cascade, view, vecViewFwd ) )
 		return true;
 
 	// camera moved far enough that the stale tile may not cover the slice anymore
@@ -3037,6 +3079,15 @@ static bool ShouldUpdateCascade( int iCascade, const cascade_t &cascade, const C
 void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nClearFlags, view_id_t viewID, bool bDrawViewModel )
 {
 	VPROF( "CViewRender::ViewDrawScene" );
+
+	// Ensure GPU HW morphing stays off before G-buffer/shadow studio draw setup on every frame
+	{
+		static ConVar *s_pR_HWMorphTop = NULL;
+		if ( !s_pR_HWMorphTop && g_pCVar )
+			s_pR_HWMorphTop = g_pCVar->FindVar( "r_hwmorph" );
+		if ( s_pR_HWMorphTop && s_pR_HWMorphTop->GetInt() != 0 )
+			s_pR_HWMorphTop->SetValue( 0 );
+	}
 
 	bool bDrew3dSkybox = false;
 	SkyboxVisibility_t nSkyboxVisible = SKYBOX_NOT_VISIBLE;

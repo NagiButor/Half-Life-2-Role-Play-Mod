@@ -160,7 +160,7 @@ inline IHandleEntity* CBaseEntityList::LookupEntityByNetworkIndex( int edictInde
 inline CBaseHandle CBaseEntityList::FirstHandle() const
 {
 	if ( !m_activeList.Head() )
-		return INVALID_EHANDLE_INDEX;
+		return INVALID_EHANDLE;
 
 	int index = GetEntInfoIndex( m_activeList.Head() );
 	return CBaseHandle( index, m_EntPtrArray[index].m_SerialNumber );
@@ -171,7 +171,7 @@ inline CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
 	int iSlot = hEnt.GetEntryIndex();
 	CEntInfo *pNext = m_EntPtrArray[iSlot].m_pNext;
 	if ( !pNext )
-		return INVALID_EHANDLE_INDEX;
+		return INVALID_EHANDLE;
 
 	int index = GetEntInfoIndex( pNext );
 
@@ -180,7 +180,7 @@ inline CBaseHandle CBaseEntityList::NextHandle( CBaseHandle hEnt ) const
 	
 inline CBaseHandle CBaseEntityList::InvalidHandle()
 {
-	return INVALID_EHANDLE_INDEX;
+	return INVALID_EHANDLE;
 }
 
 inline const CEntInfo *CBaseEntityList::FirstEntInfo() const

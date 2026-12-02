@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "hl2rpm_audio.h"
+#include "hl2rpm_stock_vo_filter.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_rpg.h"
 #include "hl2rpm_world.h"
@@ -32,7 +33,7 @@
 
 extern void RPMTalkGesture_OnLine( CBaseEntity *pSpeaker, const char *pszText, float flDuration, const char *pszScene );
 
-ConVar rpm_stock_speech( "rpm_stock_speech", "0", FCVAR_GAMEDLL, "HL2RPM: HL2 speech of NPCs without a Creation Kit definition: 0 - all lines, 1 - combat only, 2 - none (lines about Freeman are never said)" );
+ConVar rpm_stock_speech( "rpm_stock_speech", "2", FCVAR_GAMEDLL, "HL2RPM: HL2 speech of NPCs without a Creation Kit definition: 0 - all lines, 1 - combat only, 2 - none (lines about Freeman are never said)" );
 ConVar rpm_audio_debug( "rpm_audio_debug", "0", FCVAR_GAMEDLL, "HL2RPM: print barks, blocked HL2 lines and music changes" );
 ConVar rpm_barks( "rpm_barks", "1", FCVAR_GAMEDLL, "HL2RPM: NPC barks of the Creation Kit" );
 ConVar rpm_music( "rpm_music", "1", FCVAR_GAMEDLL, "HL2RPM: music of the Creation Kit (scripts/rpg/music.txt)" );
@@ -132,12 +133,18 @@ bool RPMSpeech::Allow( CBaseEntity *pSpeaker, const char *pszConcept, const char
 {
 	if ( !pSpeaker || pSpeaker->IsPlayer() )
 		return true;
+	if ( rpm_mute_stock_vo.GetBool() )
+	{
+		if ( rpm_audio_debug.GetBool() )
+			Msg( "[audio] %s: '%s' (%s) not said - stock VO muted\n", pSpeaker->GetDebugName(), pszResponse ? pszResponse : "", pszConcept ? pszConcept : "" );
+		return false;
+	}
 	if ( !s_bBlockLoaded )
 		LoadSpeechBlock();
 	const char *why = NULL;
-	// the NPC's own setting (Creation Kit NPCs: combat lines only by default), else the convar
+	// the NPC's own setting, else the convar (default 2 = none)
 	const RPMNPCDef_t *pDef = RPMWorld::FindNPCDef( pSpeaker->GetEntityName().ToCStr() );
-	int policy = pDef ? ( pDef->stockSpeech >= 0 ? pDef->stockSpeech : 1 ) : rpm_stock_speech.GetInt();
+	int policy = pDef ? ( pDef->stockSpeech >= 0 ? pDef->stockSpeech : rpm_stock_speech.GetInt() ) : rpm_stock_speech.GetInt();
 	if ( policy >= 2 )
 		why = "stock speech off";
 	else if ( policy == 1 && pszConcept && IsSocialConcept( pszConcept ) )
@@ -161,6 +168,17 @@ bool RPMSpeech::Allow( CBaseEntity *pSpeaker, const char *pszConcept, const char
 	if ( why && rpm_audio_debug.GetBool() )
 		Msg( "[audio] %s: '%s' (%s) not said - %s\n", pSpeaker->GetDebugName(), pszResponse ? pszResponse : "", pszConcept ? pszConcept : "", why );
 	return why == NULL;
+}
+
+bool RPMSpeech::AllowSentence( CBaseEntity *pSpeaker, const char *pszSentence )
+{
+	if ( RPM_IsBlockedStockSentence( pszSentence ) )
+	{
+		if ( rpm_audio_debug.GetBool() && pSpeaker )
+			Msg( "[audio] %s: sentence '%s' not said - stock VO muted\n", pSpeaker->GetDebugName(), pszSentence ? pszSentence : "" );
+		return false;
+	}
+	return true;
 }
 
 CON_COMMAND( rpm_speech_check, "HL2RPM: rpm_speech_check <npc targetname> <concept> <response> - would the NPC say this HL2 line" )
@@ -368,7 +386,7 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 	{
 		// the scene of the Creation Kit (lip sync, gestures) like a dialog line
 		CFmtStr scene( "%s%s", choreo, Q_stristr( choreo, ".vcd" ) ? "" : ".vcd" );
-		dur = InstancedScriptedScene( pFlexActor, scene, NULL, 0.0f, false, NULL, true );
+		dur = InstancedScriptedScene( pFlexActor, scene, NULL, 0.0f, false, NULL, false );
 		if ( dur > 0.0f )
 			snd = "";
 	}

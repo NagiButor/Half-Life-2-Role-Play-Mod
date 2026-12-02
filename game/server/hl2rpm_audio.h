@@ -15,8 +15,9 @@ class CBaseEntity;
 namespace RPMSpeech
 {
 	// a response of the HL2 response system the NPC is about to say: false - it stays silent
-	// (a line about Freeman of scripts/hl2rpm_speech_block.txt, or the NPC's "stock_speech" says no)
+	// (muted by rpm_mute_stock_vo, a line about Freeman of scripts/hl2rpm_speech_block.txt, or "stock_speech")
 	bool Allow( CBaseEntity *pSpeaker, const char *pszConcept, const char *pszResponse );
+	bool AllowSentence( CBaseEntity *pSpeaker, const char *pszSentence );
 }
 
 namespace RPMAudio

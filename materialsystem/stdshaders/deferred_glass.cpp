@@ -50,11 +50,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 		if ( params[ GLASS_MODEL ]->IsDefined() && params[ GLASS_MODEL ]->GetIntValue() != 0 )
 			SET_FLAGS( MATERIAL_VAR_MODEL );
-		if ( g_pHardwareConfig->HasFastVertexTextures() )
-		{
-			SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
-			SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
-		}
+		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 		if ( !params[ GLASS_ROUGHNESS ]->IsDefined() )
 			params[ GLASS_ROUGHNESS ]->SetFloatValue( -1.0f );
 		if ( !params[ GLASS_F0 ]->IsDefined() )
@@ -139,24 +135,15 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		{
 			pShaderAPI->SetDefaultState();
 
-			if ( g_pHardwareConfig->HasFastVertexTextures() )
-				SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
-
 			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 ? 1 : 0 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() ? 1 : 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
-
-			if ( g_pHardwareConfig->HasFastVertexTextures() )
-			{
-				bool bUnusedTexCoords[3] = { false, false, !pShaderAPI->IsHWMorphingEnabled() };
-				pShaderAPI->MarkUnusedVertexFields( 0, 3, bUnusedTexCoords );
-			}
 
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
 			const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();

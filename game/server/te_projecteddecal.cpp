@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "basetempentity.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -112,6 +113,9 @@ static CTEProjectedDecal g_TEProjectedDecal( "Projected Decal" );
 void TE_ProjectDecal( IRecipientFilter& filter, float delay,
 	const Vector* pos, const QAngle *angles, float distance, int index )
 {
+	if ( pos && angles )
+		HL2RPMSaveSystem()->RecordProjectedDecal( *pos, *angles, distance, index );
+
 	g_TEProjectedDecal.m_vecOrigin		= *pos;
 	g_TEProjectedDecal.m_angRotation	= *angles;
 	g_TEProjectedDecal.m_flDistance		= distance;	

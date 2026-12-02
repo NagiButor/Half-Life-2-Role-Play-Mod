@@ -35,6 +35,7 @@
 #include "gameinterface.h"
 #include "dialogsystem_server.h"
 #include "dialog_debug.h"
+#include "hl2rpm_save_system.h"
 
 #ifdef HL2_DLL
 #include "hl2_player.h"
@@ -1838,7 +1839,7 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	// If we're debugging, don't actually change level
 	if ( g_debug_transitions.GetInt() == 0 )
 	{
-		engine->ChangeLevel( st_szNextMap, st_szNextSpot );
+		HL2RPMSaveSystem()->BeginLevelTransition( st_szNextMap, st_szNextSpot, this );
 	}
 	else
 	{
@@ -2769,7 +2770,7 @@ void CTriggerToggleSave::Touch( CBaseEntity *pOther )
 	// Can be re-enabled
 	m_bDisabled = true;
 
-	engine->ServerCommand( "autosave\n" );
+	HL2RPMSaveSystem()->PerformAutoSave( false );
 }
 
 //-----------------------------------------------------------------------------
@@ -2832,10 +2833,10 @@ void CTriggerSave::Touch( CBaseEntity *pOther )
 			// A previous dangerous auto save was waiting to become safe
 			CBasePlayer *pPlayer = UTIL_PlayerByIndex( 1 );
 
-			if ( pPlayer->GetDeathTime() == 0.0f || pPlayer->GetDeathTime() > gpGlobals->curtime )
+			if ( pPlayer && ( pPlayer->GetDeathTime() == 0.0f || pPlayer->GetDeathTime() > gpGlobals->curtime ) )
 			{
 				// The player isn't dead, so make the dangerous auto save safe
-				engine->ServerCommand( "autosavedangerousissafe\n" );
+				HL2RPMSaveSystem()->CommitDangerousAutoSave();
 			}
 		}
 	}
@@ -2854,13 +2855,13 @@ void CTriggerSave::Touch( CBaseEntity *pOther )
 
 		if (pPlayer && pPlayer->GetHealth() >= m_minHitPoints)
 		{
-			engine->ServerCommand( "autosavedangerous\n" );
+			HL2RPMSaveSystem()->PerformAutoSave( true );
 			g_ServerGameDLL.m_fAutoSaveDangerousTime = gpGlobals->curtime + m_fDangerousTimer;
 		}
 	}
 	else
 	{
-		engine->ServerCommand( "autosave\n" );
+		HL2RPMSaveSystem()->PerformAutoSave( false );
 	}
 }
 
@@ -4217,7 +4218,7 @@ public:
 			return IMotionEvent::SIM_NOTHING;
 
 		// Get a cosine modulated noise between 5 and 20 that is object specific
-		int nNoiseMod = 5+(int)pObject%15; // 
+		int nNoiseMod = 5+(int)(intp)pObject%15; // 
 
 		// Turn wind yaw direction into a vector and add noise
 		QAngle vWindAngle = vec3_angle;	

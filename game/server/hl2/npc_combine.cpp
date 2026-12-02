@@ -3199,6 +3199,10 @@ void CNPC_Combine::LostEnemySound( void)
 	{
 		m_flNextLostSoundTime = gpGlobals->curtime + random->RandomFloat(5.0,15.0);
 	}
+	else
+	{
+		m_flNextLostSoundTime = gpGlobals->curtime + random->RandomFloat(5.0,15.0);
+	}
 #endif
 }
 

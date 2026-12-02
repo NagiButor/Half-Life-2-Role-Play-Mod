@@ -509,7 +509,7 @@ CAI_BaseNPC *CAI_Squad::GetFirstMember( AISquadIter_t *pIter, bool bIgnoreSilent
 	}
 
 	if ( pIter )
-		*pIter = (AISquadIter_t)i;
+		*pIter = (AISquadIter_t)(intp)i;
 	if ( i >= m_SquadMembers.Count() )
 		return NULL;
 
@@ -520,7 +520,7 @@ CAI_BaseNPC *CAI_Squad::GetFirstMember( AISquadIter_t *pIter, bool bIgnoreSilent
 
 CAI_BaseNPC *CAI_Squad::GetNextMember( AISquadIter_t *pIter, bool bIgnoreSilentMembers )
 {
-	int &i = (int &)*pIter;
+	intp &i = (intp &)*pIter;
 	i++;
 	if ( bIgnoreSilentMembers )
 	{

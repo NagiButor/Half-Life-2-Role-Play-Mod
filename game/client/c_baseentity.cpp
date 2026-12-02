@@ -82,7 +82,7 @@ void cc_cl_interp_all_changed( IConVar *pConVar, const char *pOldString, float f
 
 
 static ConVar  cl_extrapolate( "cl_extrapolate", "1", FCVAR_CHEAT, "Enable/disable extrapolation if interpolation history runs out." );
-static ConVar  cl_interp_npcs( "cl_interp_npcs", "0.0", FCVAR_USERINFO, "Interpolate NPC positions starting this many seconds in past (or cl_interp, if greater)" );  
+static ConVar  cl_interp_npcs( "cl_interp_npcs", "0.1", FCVAR_USERINFO, "Interpolate NPC positions starting this many seconds in past (or cl_interp, if greater)" );  
 static ConVar  cl_interp_all( "cl_interp_all", "0", 0, "Disable interpolation list optimizations.", 0, 0, 0, 0, cc_cl_interp_all_changed );
 ConVar  r_drawmodeldecals( "r_drawmodeldecals", "1" );
 extern ConVar	cl_showerror;
@@ -2619,6 +2619,14 @@ void C_BaseEntity::SetParent( C_BaseEntity *pParentEntity, int iParentAttachment
 	SetAbsAngles(angAbsRotation);
 	SetAbsVelocity(vecAbsVelocity);
 
+}
+
+void C_BaseEntity::OnDataUnchangedInPVS()
+{
+	Assert( m_hNetworkMoveParent.Get() || !m_hNetworkMoveParent.IsValid() );
+	HierarchySetParent( m_hNetworkMoveParent );
+
+	MarkMessageReceived();
 }
 
 
@@ -6056,9 +6064,14 @@ void C_BaseEntity::ResetLatched()
 
 static float AdjustInterpolationAmount( C_BaseEntity *pEntity, float baseInterpolation )
 {
-	if ( cl_interp_npcs.GetFloat() > 0 )
+	// HL2RPM x64: CAI_BaseNPC thinks at 10 Hz (0.100s = 6-7 ticks at 66.67 Hz) while cl_interp is 0.015s
+	// under cl_localnetworkbackdoor 0. Enforce at least 0.1s NPC interpolation in singleplayer so NPC
+	// origin, angles, cycle, pose parameters, and anim overlays never stall for 85ms between thinks.
+	const float minNPCInterpolationTime = ( gpGlobals && gpGlobals->maxClients == 1 )
+		? MAX( cl_interp_npcs.GetFloat(), 0.1f )
+		: cl_interp_npcs.GetFloat();
+	if ( minNPCInterpolationTime > 0.0f )
 	{
-		const float minNPCInterpolationTime = cl_interp_npcs.GetFloat();
 		const float minNPCInterpolation = TICK_INTERVAL * ( TIME_TO_TICKS( minNPCInterpolationTime ) + 1 );
 
 		if ( minNPCInterpolation > baseInterpolation )

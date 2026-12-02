@@ -13,6 +13,8 @@
 #endif
 
 #include "utldict.h"
+#include "tier1/stringpool.h"
+#include "tier1/utllinkedlist.h"
 
 namespace ResponseRules
 {

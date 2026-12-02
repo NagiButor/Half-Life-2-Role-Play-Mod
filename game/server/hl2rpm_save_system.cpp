@@ -1,0 +1,3402 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Implementation of CHL2RPMSaveSystem — standalone deterministic x64
+//          Save/Load & Level-Transition Engine for HL2RPM.
+//
+//=============================================================================//
+#include "cbase.h"
+#include "hl2rpm_save_system.h"
+#include "hl2rpm_save_physics.h"
+#include "world.h"
+#include "physconstraint.h"
+#include "filesystem.h"
+#include "checksum_crc.h"
+#include "tier1/fmtstr.h"
+#include "KeyValues.h"
+#include "globalstate.h"
+#include "eventqueue.h"
+#include "TemplateEntities.h"
+#include "ai_saverestore.h"
+#include "ai_basenpc.h"
+#include "hl2/ai_behavior_rpmroutine.h"
+#include "ai_responsesystem.h"
+#include "achievement_saverestore.h"
+#include "vscript_shared.h"
+#include "player.h"
+#include "hl2_player.h"
+#include "basecombatweapon.h"
+#include "ammodef.h"
+#include "vehicle_base.h"
+#include "iservervehicle.h"
+#include "triggers.h"
+#include "saverestore_utlvector.h"
+#include "hl2rpm_rpg.h"
+#include "hl2rpm_char.h"
+#include "hl2rpm_world.h"
+#include "hl2rpm_logic.h"
+#include "hl2rpm_weapons.h"
+#include "quest_system.h"
+#include "inventory_system.h"
+#include "dialog_definitions.h"
+#include "loot_container.h"
+#include "timecycle/env_timecycle.h"
+#include "weather/env_weather.h"
+#include "deferred/deferred_shared_common.h"
+#include "decals.h"
+#include <time.h>
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+extern bool g_bHL2RPMRestoringLevel;
+extern ISaveRestoreBlockHandler *GetRPMStateSaveRestoreBlockHandler();
+extern ISaveRestoreBlockHandler *GetCommentarySaveRestoreBlockHandler();
+extern ISaveRestoreBlockHandler *GetEventQueueSaveRestoreBlockHandler();
+
+static ConVar sv_rpm_save_debug( "sv_rpm_save_debug", "0", FCVAR_GAMEDLL, "HL2RPM: verbose logging for x64 custom save/load & transitions" );
+
+static CHL2RPMSaveSystem g_HL2RPMSaveSystem;
+
+CHL2RPMSaveSystem *HL2RPMSaveSystem()
+{
+	return &g_HL2RPMSaveSystem;
+}
+
+//-----------------------------------------------------------------------------
+// Path / Name sanitization helpers
+//-----------------------------------------------------------------------------
+static void SanitizeSaveSlotName( const char *pszIn, char *pszOut, int maxLen )
+{
+	if ( !pszIn || !pszIn[0] )
+	{
+		Q_strncpy( pszOut, "quick", maxLen );
+		return;
+	}
+
+	char temp[MAX_PATH];
+	Q_FileBase( pszIn, temp, sizeof( temp ) );
+	int outIdx = 0;
+	for ( int i = 0; temp[i] && outIdx < maxLen - 1; ++i )
+	{
+		const char c = temp[i];
+		if ( ( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) ||
+			 ( c >= '0' && c <= '9' ) || c == '_' || c == '-' )
+		{
+			pszOut[outIdx++] = c;
+		}
+		else if ( c == ' ' )
+		{
+			pszOut[outIdx++] = '_';
+		}
+	}
+	pszOut[outIdx] = '\0';
+	if ( !pszOut[0] )
+		Q_strncpy( pszOut, "save01", maxLen );
+}
+
+static void NormalizeBareMapName( const char *pszIn, char *pszOut, int maxLen )
+{
+	if ( !pszIn || !pszIn[0] )
+	{
+		pszOut[0] = '\0';
+		return;
+	}
+	Q_FileBase( pszIn, pszOut, maxLen );
+	Q_strlower( pszOut );
+}
+
+static void EnsureSaveDirectories()
+{
+	filesystem->CreateDirHierarchy( HL2RPM_SAVE_DIR, "MOD" );
+	filesystem->CreateDirHierarchy( HL2RPM_SAVE_SESSION_DIR, "MOD" );
+}
+
+//-----------------------------------------------------------------------------
+// Console command callbacks (intercepting engine save/load/reload/autosave/changelevel2)
+//-----------------------------------------------------------------------------
+static void CC_RPMSaveOverride( const CCommand &args )
+{
+	const char *pszSlot = ( args.ArgC() >= 2 ) ? args[1] : "quick";
+	uint32 flags = ( !Q_stricmp( pszSlot, "quick" ) ) ? RPMSAVE_FLAG_QUICKSAVE : RPMSAVE_FLAG_NONE;
+	const char *pszTitle = ( args.ArgC() >= 3 ) ? args[2] : NULL;
+	HL2RPMSaveSystem()->SaveGameToSlot( pszSlot, flags, pszTitle );
+}
+
+static void CC_RPMLoadOverride( const CCommand &args )
+{
+	const char *pszSlot = ( args.ArgC() >= 2 ) ? args[1] : "quick";
+	HL2RPMSaveSystem()->BeginLoadGameFromSlot( pszSlot );
+}
+
+static void CC_RPMReloadOverride( const CCommand &args )
+{
+	HL2RPMSaveSystem()->ReloadMostRecentSaveOrRestart();
+}
+
+static void CC_RPMAutoSaveOverride( const CCommand &args )
+{
+	HL2RPMSaveSystem()->PerformAutoSave( false );
+}
+
+static void CC_RPMAutoSaveDangerousOverride( const CCommand &args )
+{
+	HL2RPMSaveSystem()->PerformAutoSave( true );
+}
+
+static void CC_RPMAutoSaveDangerousSafeOverride( const CCommand &args )
+{
+	HL2RPMSaveSystem()->CommitDangerousAutoSave();
+}
+
+static void CC_RPMChangeLevel2Override( const CCommand &args )
+{
+	if ( args.ArgC() < 2 )
+		return;
+	const char *pszNextMap = args[1];
+	const char *pszLandmark = ( args.ArgC() >= 3 ) ? args[2] : "";
+	HL2RPMSaveSystem()->BeginLevelTransition( pszNextMap, pszLandmark, NULL );
+}
+
+CON_COMMAND_F( rpm_save, "HL2RPM x64: save game to SAVE/<slot>.rpmsav", FCVAR_GAMEDLL )
+{
+	CC_RPMSaveOverride( args );
+}
+
+CON_COMMAND_F( rpm_load, "HL2RPM x64: load game from SAVE/<slot>.rpmsav", FCVAR_GAMEDLL )
+{
+	CC_RPMLoadOverride( args );
+}
+
+CON_COMMAND( rpm_save_delete, "HL2RPM x64: delete SAVE/<slot>.rpmsav and .tga" )
+{
+	if ( args.ArgC() >= 2 )
+		HL2RPMSaveSystem()->DeleteSaveSlot( args[1] );
+}
+
+CON_COMMAND( rpm_save_newgame_reset, "HL2RPM x64: clear session map cache before starting a new game" )
+{
+	HL2RPMSaveSystem()->ResetSessionForNewGame();
+}
+
+CON_COMMAND( rpm_save_list, "HL2RPM x64: list all .rpmsav slots in SAVE/" )
+{
+	FileFindHandle_t hFind = FILESYSTEM_INVALID_FIND_HANDLE;
+	int count = 0;
+	for ( const char *pszFile = filesystem->FindFirstEx( "SAVE/*.rpmsav", "MOD", &hFind );
+		  pszFile != NULL;
+		  pszFile = filesystem->FindNext( hFind ) )
+	{
+		char relPath[MAX_PATH];
+		Q_snprintf( relPath, sizeof( relPath ), "SAVE/%s", pszFile );
+		FileHandle_t fh = filesystem->Open( relPath, "rb", "MOD" );
+		if ( fh != FILESYSTEM_INVALID_HANDLE )
+		{
+			RPMSaveFileHeader_t hdr;
+			memset( &hdr, 0, sizeof( hdr ) );
+			if ( filesystem->Read( &hdr, sizeof( hdr ), fh ) == (int)sizeof( hdr ) &&
+				 memcmp( hdr.magic, HL2RPM_SAVE_MAGIC_STR, 8 ) == 0 )
+			{
+				Msg( "  [%2d] %-24s map=%-22s lvl=%d hp=%d/%d day=%d %.1fh title='%s'\n",
+					++count, pszFile, hdr.mapName, hdr.playerLevel, hdr.playerHealth, hdr.playerMaxHealth,
+					hdr.worldDay, hdr.worldHours, hdr.saveTitle );
+			}
+			filesystem->Close( fh );
+		}
+	}
+	if ( hFind != FILESYSTEM_INVALID_FIND_HANDLE )
+		filesystem->FindClose( hFind );
+	Msg( "[hl2rpm_save] %d save slot(s) found.\n", count );
+}
+
+CON_COMMAND_F( rpm_save_test, "HL2RPM x64: run 64-bit datamap & roundtrip save serialization self-check", FCVAR_GAMEDLL )
+{
+	int nChecked = 0, nMismatches = 0;
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt != NULL; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		if ( datamap_t *dmap = pEnt->GetDataDescMap() )
+		{
+			nMismatches += HL2RPMSave_ValidateDataMapChain64( dmap, true );
+			++nChecked;
+		}
+	}
+	const char *pszTestSlot = ( args.ArgC() >= 2 ) ? args[1] : "_autotest";
+	const bool bSaved = HL2RPMSaveSystem()->SaveGameToSlot( pszTestSlot, RPMSAVE_FLAG_NONE, "Autotest" );
+	Msg( "[hl2rpm_save] Self-test: %d live entities validated (%d datamap size warnings), save '%s' = %s\n",
+		nChecked, nMismatches, pszTestSlot, bSaved ? "OK" : "FAILED" );
+}
+
+//=============================================================================
+// CHL2RPMSaveSystem implementation
+//=============================================================================
+CHL2RPMSaveSystem::CHL2RPMSaveSystem()
+	: CAutoGameSystemPerFrame( "CHL2RPMSaveSystem" ),
+	  m_SessionMapCache( k_eDictCompareTypeCaseInsensitive ),
+	  m_flAccumulatedPlaytimeSec( 0.0f ),
+	  m_flLastPlaytimeStamp( 0.0 ),
+	  m_bCapturedBSPEntitiesThisLevel( false ),
+	  m_ePendingMode( PENDING_NONE ),
+	  m_eActiveRestore( RESTORE_NONE ),
+	  m_bTransitionTargetWasVisited( false ),
+	  m_bAwaitingPlayerSpawn( false ),
+	  m_bAIDisabledWaitingForPlayer( false ),
+	  m_nPostTransitionAutoSaveTicks( -1 )
+{
+	memset( &m_PendingPlayerState, 0, sizeof( m_PendingPlayerState ) );
+}
+
+CHL2RPMSaveSystem::~CHL2RPMSaveSystem()
+{
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+		delete m_SessionMapCache[i];
+	m_SessionMapCache.RemoveAll();
+}
+
+bool CHL2RPMSaveSystem::Init()
+{
+	EnsureSaveDirectories();
+	InstallCommandOverrides();
+	RegisterExtraMapSaveRestoreCallbacks(
+		"RPMPlayerRels",
+		&CHL2RPMSaveSystem::SaveNPCPlayerRelationsCallback,
+		&CHL2RPMSaveSystem::RestoreNPCPlayerRelationsCallback );
+	RegisterExtraMapSaveRestoreCallbacks(
+		"RPMDecals",
+		&CHL2RPMSaveSystem::SaveMapDecalsCallback,
+		&CHL2RPMSaveSystem::RestoreMapDecalsCallback );
+	return true;
+}
+
+void CHL2RPMSaveSystem::SaveNPCPlayerRelationsCallback( ISave *pSave )
+{
+	if ( !pSave )
+		return;
+
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	struct Entry_t
+	{
+		EHANDLE hNPC;
+		int disp;
+		int prio;
+	};
+	CUtlVector<Entry_t> entries;
+
+	if ( pPlayer )
+	{
+		CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
+		const int nAIs = g_AI_Manager.NumAIs();
+		for ( int i = 0; i < nAIs; ++i )
+		{
+			CAI_BaseNPC *pNPC = ppAIs[i];
+			if ( !pNPC || !pNPC->IsAlive() )
+				continue;
+
+			const Disposition_t curDisp = pNPC->IRelationType( pPlayer );
+			const int curPrio = pNPC->IRelationPriority( pPlayer );
+			const Disposition_t defDisp = CBaseCombatCharacter::GetDefaultRelationshipDisposition( pNPC->Classify(), pPlayer->Classify() );
+			const int defPrio = CBaseCombatCharacter::GetDefaultRelationshipPriority( pNPC->Classify(), pPlayer->Classify() );
+
+			if ( pNPC->HasRPMPlayerRelation() || curDisp != defDisp || curPrio != defPrio )
+			{
+				Entry_t &e = entries[entries.AddToTail()];
+				e.hNPC = pNPC;
+				e.disp = (int)curDisp;
+				e.prio = curPrio;
+			}
+		}
+	}
+
+	int count = entries.Count();
+	pSave->WriteInt( &count );
+	for ( int i = 0; i < count; ++i )
+	{
+		pSave->WriteEHandle( &entries[i].hNPC );
+		pSave->WriteInt( &entries[i].disp );
+		pSave->WriteInt( &entries[i].prio );
+	}
+}
+
+void CHL2RPMSaveSystem::RestoreNPCPlayerRelationsCallback( IRestore *pRestore )
+{
+	g_HL2RPMSaveSystem.m_PendingPlayerRelations.RemoveAll();
+	if ( !pRestore )
+		return;
+
+	const int count = clamp( pRestore->ReadInt(), 0, 4096 );
+	for ( int i = 0; i < count; ++i )
+	{
+		PendingPlayerRelation_t rel;
+		pRestore->ReadEHandle( &rel.hNPC );
+		rel.disposition = pRestore->ReadInt();
+		rel.priority = pRestore->ReadInt();
+		if ( rel.hNPC.Get() != NULL )
+			g_HL2RPMSaveSystem.m_PendingPlayerRelations.AddToTail( rel );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Runtime Gameplay Decal Recording & Map Persistence ('RPMDecals')
+//-----------------------------------------------------------------------------
+static const int kMaxSavedDecalsPerMap = 2048;
+
+bool CHL2RPMSaveSystem::CanRecordRuntimeDecal() const
+{
+	if ( !m_bCapturedBSPEntitiesThisLevel || g_bHL2RPMRestoringLevel )
+		return false;
+	if ( !decalsystem || !gpGlobals || gpGlobals->maxClients > 1 )
+		return false;
+	return true;
+}
+
+void CHL2RPMSaveSystem::AppendRecordedDecal( const ActiveMapDecal_t &entry )
+{
+	if ( entry.decalMaterial.IsEmpty() )
+		return;
+
+	// Deduplicate identical sub-half-unit decal hits in recent window
+	const int count = m_ActiveMapDecals.Count();
+	const int checkFrom = Max( 0, count - 8 );
+	for ( int i = count - 1; i >= checkFrom; --i )
+	{
+		const ActiveMapDecal_t &prev = m_ActiveMapDecals[i];
+		if ( prev.kind == entry.kind &&
+			 prev.hEntity == entry.hEntity &&
+			 prev.hitbox == entry.hitbox &&
+			 !Q_stricmp( prev.decalMaterial.Get(), entry.decalMaterial.Get() ) &&
+			 prev.vecPos.DistToSqr( entry.vecPos ) <= ( 0.25f * 0.25f ) )
+		{
+			return;
+		}
+	}
+
+	if ( m_ActiveMapDecals.Count() >= kMaxSavedDecalsPerMap )
+	{
+		int evictIdx = 0;
+		for ( int i = 0; i < m_ActiveMapDecals.Count(); ++i )
+		{
+			if ( !( m_ActiveMapDecals[i].flags & HL2RPM_DECAL_FLAG_PERMANENT ) )
+			{
+				evictIdx = i;
+				break;
+			}
+		}
+		m_ActiveMapDecals.Remove( evictIdx );
+	}
+
+	m_ActiveMapDecals.AddToTail( entry );
+}
+
+void CHL2RPMSaveSystem::RecordWorldDecal( const Vector &vecPos, int decalIndex, int flags )
+{
+	if ( !CanRecordRuntimeDecal() || decalIndex < 0 )
+		return;
+
+	const char *pszMat = decalsystem->GetDecalNameForIndex( decalIndex );
+	if ( !pszMat || !pszMat[0] )
+		return;
+
+	ActiveMapDecal_t d;
+	d.kind = RPM_DECAL_WORLD;
+	d.hEntity = NULL;
+	d.vecPos = vecPos;
+	d.vecStart = vecPos;
+	d.angRotation = vec3_angle;
+	d.flDistance = 0.0f;
+	d.hitbox = 0;
+	d.flags = flags;
+	d.decalMaterial = pszMat;
+	AppendRecordedDecal( d );
+}
+
+void CHL2RPMSaveSystem::RecordEntityOrStaticPropDecal(
+	const Vector &vecPos,
+	const Vector &vecStart,
+	int entIndex,
+	int hitbox,
+	int decalIndex,
+	int flags )
+{
+	if ( !CanRecordRuntimeDecal() || decalIndex < 0 )
+		return;
+
+	const char *pszMat = decalsystem->GetDecalNameForIndex( decalIndex );
+	if ( !pszMat || !pszMat[0] )
+		return;
+
+	if ( entIndex <= 0 )
+	{
+		ActiveMapDecal_t d;
+		d.kind = ( hitbox > 0 ) ? RPM_DECAL_STATICPROP : RPM_DECAL_WORLD;
+		d.hEntity = NULL;
+		d.vecPos = vecPos;
+		d.vecStart = vecStart;
+		d.angRotation = vec3_angle;
+		d.flDistance = 0.0f;
+		d.hitbox = ( hitbox > 0 ) ? hitbox : 0;
+		d.flags = flags;
+		d.decalMaterial = pszMat;
+		AppendRecordedDecal( d );
+		return;
+	}
+
+	CBaseEntity *pEnt = UTIL_EntityByIndex( entIndex );
+	if ( !pEnt || pEnt->IsMarkedForDeletion() || pEnt->IsPlayer() )
+		return;
+
+	if ( pEnt->IsWorld() )
+	{
+		RecordEntityOrStaticPropDecal( vecPos, vecStart, 0, hitbox, decalIndex, flags );
+		return;
+	}
+
+	pEnt->CalcAbsolutePosition();
+	Vector localPos, localStart;
+	VectorITransform( vecPos, pEnt->EntityToWorldTransform(), localPos );
+	VectorITransform( vecStart, pEnt->EntityToWorldTransform(), localStart );
+
+	ActiveMapDecal_t d;
+	d.kind = RPM_DECAL_ENTITY;
+	d.hEntity = pEnt;
+	d.vecPos = localPos;
+	d.vecStart = localStart;
+	d.angRotation = vec3_angle;
+	d.flDistance = 0.0f;
+	d.hitbox = hitbox;
+	d.flags = flags;
+	d.decalMaterial = pszMat;
+	AppendRecordedDecal( d );
+}
+
+void CHL2RPMSaveSystem::RecordProjectedDecal( const Vector &vecPos, const QAngle &angles, float flDistance, int decalIndex )
+{
+	if ( !CanRecordRuntimeDecal() || decalIndex < 0 )
+		return;
+
+	const char *pszMat = decalsystem->GetDecalNameForIndex( decalIndex );
+	if ( !pszMat || !pszMat[0] )
+		return;
+
+	ActiveMapDecal_t d;
+	d.kind = RPM_DECAL_PROJECTED;
+	d.hEntity = NULL;
+	d.vecPos = vecPos;
+	d.vecStart = vecPos;
+	d.angRotation = angles;
+	d.flDistance = flDistance;
+	d.hitbox = 0;
+	d.flags = 0;
+	d.decalMaterial = pszMat;
+	AppendRecordedDecal( d );
+}
+
+void CHL2RPMSaveSystem::RecordImpactDecal( trace_t *pTrace, int iDamageType, const char *pCustomImpactName )
+{
+	if ( !CanRecordRuntimeDecal() || !pTrace || pTrace->fraction >= 1.0f )
+		return;
+	if ( pTrace->surface.flags & SURF_SKY )
+		return;
+
+	// Only record custom impact effects that actually place a surface decal via Impact()
+	if ( pCustomImpactName && pCustomImpactName[0] )
+	{
+		const bool bPlacesImpactDecal =
+			!Q_stricmp( pCustomImpactName, "Impact" ) ||
+			!Q_stricmp( pCustomImpactName, "ImpactJeep" ) ||
+			!Q_stricmp( pCustomImpactName, "ImpactGauss" ) ||
+			!Q_stricmp( pCustomImpactName, "AirboatGunImpact" ) ||
+			!Q_stricmp( pCustomImpactName, "HelicopterImpact" ) ||
+			!Q_stricmp( pCustomImpactName, "ImpactGunship" ) ||
+			!Q_stricmp( pCustomImpactName, "GunshipImpact" );
+		if ( !bPlacesImpactDecal )
+			return;
+	}
+
+	CBaseEntity *pEntity = pTrace->m_pEnt;
+	if ( !pEntity || !UTIL_IsValidEntity( pEntity ) || pEntity->IsPlayer() )
+		return;
+
+	const surfacedata_t *pSurf = physprops ? physprops->GetSurfaceData( pTrace->surface.surfaceProps ) : NULL;
+	const int iMaterial = pSurf ? pSurf->game.material : CHAR_TEX_CONCRETE;
+
+	const char *pszDecalGroup = pEntity->DamageDecal( iDamageType, iMaterial );
+	if ( !pszDecalGroup || !pszDecalGroup[0] )
+		return;
+
+	pszDecalGroup = decalsystem->TranslateDecalForGameMaterial( pszDecalGroup, (unsigned char)iMaterial );
+	if ( !pszDecalGroup || !pszDecalGroup[0] )
+		return;
+
+	const int decalIndex = decalsystem->GetDecalIndexForName( pszDecalGroup );
+	if ( decalIndex < 0 )
+		return;
+
+	RecordEntityOrStaticPropDecal( pTrace->endpos, pTrace->startpos, pEntity->entindex(), pTrace->hitbox, decalIndex, 0 );
+}
+
+void CHL2RPMSaveSystem::SaveMapDecalsCallback( ISave *pSave )
+{
+	if ( !pSave )
+		return;
+
+	CUtlVector<int> validIndices;
+	const CUtlVector<ActiveMapDecal_t> &list = g_HL2RPMSaveSystem.m_ActiveMapDecals;
+	validIndices.EnsureCapacity( list.Count() );
+
+	for ( int i = 0; i < list.Count(); ++i )
+	{
+		const ActiveMapDecal_t &d = list[i];
+		if ( d.decalMaterial.IsEmpty() )
+			continue;
+		if ( d.kind == RPM_DECAL_ENTITY )
+		{
+			CBaseEntity *pEnt = d.hEntity.Get();
+			if ( !pEnt || pEnt->IsMarkedForDeletion() )
+				continue;
+			if ( g_HL2RPMSaveSystem.m_LastWorldRemap.GetPersistIdForEntity( pEnt ) == RPM_PERSIST_ID_INVALID )
+				continue;
+		}
+		validIndices.AddToTail( i );
+	}
+
+	int version = 1;
+	int count = validIndices.Count();
+	pSave->WriteInt( &version );
+	pSave->WriteInt( &count );
+
+	for ( int k = 0; k < count; ++k )
+	{
+		const ActiveMapDecal_t &d = list[validIndices[k]];
+		int kindInt = (int)d.kind;
+		EHANDLE hEnt = d.hEntity;
+		Vector angVec( d.angRotation.x, d.angRotation.y, d.angRotation.z );
+		float flDist = d.flDistance;
+		int hitbox = d.hitbox;
+		int flags = d.flags;
+
+		pSave->WriteInt( &kindInt );
+		pSave->WriteEHandle( &hEnt );
+		pSave->WriteVector( d.vecPos );
+		pSave->WriteVector( d.vecStart );
+		pSave->WriteVector( angVec );
+		pSave->WriteFloat( &flDist );
+		pSave->WriteInt( &hitbox );
+		pSave->WriteInt( &flags );
+		pSave->WriteString( d.decalMaterial.Get() );
+	}
+}
+
+void CHL2RPMSaveSystem::RestoreMapDecalsCallback( IRestore *pRestore )
+{
+	g_HL2RPMSaveSystem.m_ActiveMapDecals.RemoveAll();
+	if ( !pRestore )
+		return;
+
+	const int version = pRestore->ReadInt();
+	if ( version != 1 )
+		return;
+
+	const int count = clamp( pRestore->ReadInt(), 0, kMaxSavedDecalsPerMap * 2 );
+	for ( int i = 0; i < count; ++i )
+	{
+		ActiveMapDecal_t d;
+		const int kindInt = pRestore->ReadInt();
+		d.kind = (RPMSavedDecalKind_t)clamp( kindInt, (int)RPM_DECAL_WORLD, (int)RPM_DECAL_PROJECTED );
+		pRestore->ReadEHandle( &d.hEntity );
+		pRestore->ReadVector( &d.vecPos, 1 );
+		pRestore->ReadVector( &d.vecStart, 1 );
+		Vector angVec = vec3_origin;
+		pRestore->ReadVector( &angVec, 1 );
+		d.angRotation.Init( angVec.x, angVec.y, angVec.z );
+		d.flDistance = 0.0f;
+		pRestore->ReadFloat( &d.flDistance, 1 );
+		d.hitbox = pRestore->ReadInt();
+		d.flags = pRestore->ReadInt();
+
+		char szMat[96];
+		szMat[0] = '\0';
+		pRestore->ReadString( szMat, sizeof( szMat ), 0 );
+		d.decalMaterial = szMat;
+
+		if ( d.decalMaterial.IsEmpty() )
+			continue;
+		if ( d.kind == RPM_DECAL_ENTITY && d.hEntity.Get() == NULL )
+			continue;
+		if ( g_HL2RPMSaveSystem.m_ActiveMapDecals.Count() < kMaxSavedDecalsPerMap )
+			g_HL2RPMSaveSystem.m_ActiveMapDecals.AddToTail( d );
+	}
+}
+
+void CHL2RPMSaveSystem::StageResolvedDecalsForClient()
+{
+	EnsureSaveDirectories();
+	if ( filesystem->FileExists( HL2RPM_RESTORE_DECALS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_DECALS_REL, "MOD" );
+	if ( filesystem->FileExists( HL2RPM_RESTORE_SHELLS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_SHELLS_REL, "MOD" );
+
+	// Stage saved spent shell casings from the loaded slot for client replay
+	if ( m_eActiveRestore == RESTORE_SAVE_GAME && !m_PendingLoadSlot.IsEmpty() )
+	{
+		CFmtStr shellsSrc( "SAVE/%s%s", m_PendingLoadSlot.Get(), HL2RPM_SHELLS_EXT );
+		CUtlBuffer shellsBuf;
+		if ( filesystem->ReadFile( shellsSrc.Access(), "MOD", shellsBuf ) && shellsBuf.TellMaxPut() > 0 )
+		{
+			filesystem->WriteFile( HL2RPM_RESTORE_SHELLS_REL, "MOD", shellsBuf );
+			if ( sv_rpm_save_debug.GetBool() )
+			{
+				Msg( "[hl2rpm_save] Staged saved shell casings from '%s' (%d bytes).\n",
+					shellsSrc.Access(), shellsBuf.TellMaxPut() );
+			}
+		}
+		m_PendingLoadSlot.Clear();
+	}
+
+	if ( m_ActiveMapDecals.Count() <= 0 )
+		return;
+
+	CUtlVector<RPMClientReplayDecal_t> outRecords;
+	outRecords.EnsureCapacity( m_ActiveMapDecals.Count() );
+
+	for ( int i = 0; i < m_ActiveMapDecals.Count(); ++i )
+	{
+		const ActiveMapDecal_t &d = m_ActiveMapDecals[i];
+		if ( d.decalMaterial.IsEmpty() )
+			continue;
+
+		RPMClientReplayDecal_t rec;
+		memset( &rec, 0, sizeof( rec ) );
+		rec.kind = (uint8)d.kind;
+		rec.hitbox = d.hitbox;
+		rec.flags = d.flags;
+		rec.vecPos[0] = d.vecPos.x;
+		rec.vecPos[1] = d.vecPos.y;
+		rec.vecPos[2] = d.vecPos.z;
+		rec.vecStart[0] = d.vecStart.x;
+		rec.vecStart[1] = d.vecStart.y;
+		rec.vecStart[2] = d.vecStart.z;
+		rec.angRotation[0] = d.angRotation.x;
+		rec.angRotation[1] = d.angRotation.y;
+		rec.angRotation[2] = d.angRotation.z;
+		rec.flDistance = d.flDistance;
+		Q_strncpy( rec.material, d.decalMaterial.Get(), sizeof( rec.material ) );
+
+		if ( d.kind == RPM_DECAL_ENTITY )
+		{
+			CBaseEntity *pEnt = d.hEntity.Get();
+			if ( !pEnt || pEnt->IsMarkedForDeletion() || pEnt->entindex() <= 0 )
+				continue;
+			rec.entIndex = pEnt->entindex();
+		}
+		else
+		{
+			rec.entIndex = 0;
+		}
+
+		outRecords.AddToTail( rec );
+	}
+
+	if ( outRecords.Count() <= 0 )
+		return;
+
+	CUtlBuffer outBuf;
+	outBuf.PutUnsignedInt( HL2RPM_DECALS_REPLAY_MAGIC );
+	outBuf.PutUnsignedInt( 1u );
+	outBuf.PutUnsignedInt( (uint32)outRecords.Count() );
+	outBuf.Put( outRecords.Base(), outRecords.Count() * (int)sizeof( RPMClientReplayDecal_t ) );
+
+	filesystem->WriteFile( HL2RPM_RESTORE_DECALS_REL, "MOD", outBuf );
+
+	if ( sv_rpm_save_debug.GetBool() )
+	{
+		Msg( "[hl2rpm_save] Staged %d saved decal(s) for client replay.\n", outRecords.Count() );
+	}
+}
+
+void CHL2RPMSaveSystem::Shutdown()
+{
+	RemoveCommandOverrides();
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+		delete m_SessionMapCache[i];
+	m_SessionMapCache.RemoveAll();
+}
+
+void CHL2RPMSaveSystem::InstallCommandOverrides()
+{
+	if ( !g_pCVar || m_CmdOverrides.Count() > 0 )
+		return;
+
+	struct OverrideSpec_t
+	{
+		const char *pszName;
+		FnCommandCallback_t fn;
+		const char *pszHelp;
+	};
+	static const OverrideSpec_t s_Specs[] =
+	{
+		{ "save",						&CC_RPMSaveOverride,					"HL2RPM x64: save current game state" },
+		{ "load",						&CC_RPMLoadOverride,					"HL2RPM x64: load saved game state" },
+		{ "reload",						&CC_RPMReloadOverride,					"HL2RPM x64: reload most recent save" },
+		{ "autosave",					&CC_RPMAutoSaveOverride,				"HL2RPM x64: perform autosave" },
+		{ "autosavedangerous",			&CC_RPMAutoSaveDangerousOverride,		"HL2RPM x64: perform dangerous autosave" },
+		{ "autosavedangerousissafe",	&CC_RPMAutoSaveDangerousSafeOverride,	"HL2RPM x64: commit dangerous autosave" },
+		{ "changelevel2",				&CC_RPMChangeLevel2Override,			"HL2RPM x64: transition to another level preserving world state" },
+	};
+
+	for ( int i = 0; i < ARRAYSIZE( s_Specs ); ++i )
+	{
+		CmdOverride_t ov;
+		ov.pOldEngineCmd = g_pCVar->FindCommand( s_Specs[i].pszName );
+		if ( ov.pOldEngineCmd )
+			g_pCVar->UnregisterConCommand( ov.pOldEngineCmd );
+
+		ov.pOurCmd = new ConCommand( s_Specs[i].pszName, s_Specs[i].fn, s_Specs[i].pszHelp, FCVAR_SERVER_CAN_EXECUTE );
+		if ( !ov.pOurCmd->IsRegistered() )
+			g_pCVar->RegisterConCommand( ov.pOurCmd );
+
+		m_CmdOverrides.AddToTail( ov );
+	}
+}
+
+void CHL2RPMSaveSystem::RemoveCommandOverrides()
+{
+	if ( !g_pCVar )
+		return;
+
+	for ( int i = m_CmdOverrides.Count() - 1; i >= 0; --i )
+	{
+		CmdOverride_t &ov = m_CmdOverrides[i];
+		if ( ov.pOurCmd )
+		{
+			g_pCVar->UnregisterConCommand( ov.pOurCmd );
+			delete ov.pOurCmd;
+		}
+		if ( ov.pOldEngineCmd )
+			g_pCVar->RegisterConCommand( ov.pOldEngineCmd );
+	}
+	m_CmdOverrides.RemoveAll();
+}
+
+void CHL2RPMSaveSystem::RegisterExtraMapSaveRestoreCallbacks(
+	const char *pszTag,
+	FnExtraSaveCallback_t fnSave,
+	FnExtraRestoreCallback_t fnRestore )
+{
+	if ( !pszTag || !pszTag[0] )
+		return;
+	for ( int i = 0; i < m_ExtraMapCallbacks.Count(); ++i )
+	{
+		if ( !Q_stricmp( m_ExtraMapCallbacks[i].tag.Get(), pszTag ) )
+		{
+			m_ExtraMapCallbacks[i].fnSave = fnSave;
+			m_ExtraMapCallbacks[i].fnRestore = fnRestore;
+			return;
+		}
+	}
+	ExtraCallbackEntry_t &e = m_ExtraMapCallbacks[m_ExtraMapCallbacks.AddToTail()];
+	e.tag = pszTag;
+	e.fnSave = fnSave;
+	e.fnRestore = fnRestore;
+}
+
+void CHL2RPMSaveSystem::EnforceSingleplayerServerConVars()
+{
+	if ( !gpGlobals || gpGlobals->maxClients > 1 || !g_pCVar )
+		return;
+
+	static const struct { const char *name; float val; } s_SPServerVars[] =
+	{
+		{ "sv_pausable",				1.0f },
+		{ "sv_minupdaterate",			67.0f },
+		{ "sv_maxupdaterate",			100.0f },
+		{ "sv_mincmdrate",				67.0f },
+		{ "sv_maxcmdrate",				100.0f },
+		{ "sv_client_min_interp_ratio",	0.0f },
+		{ "sv_client_max_interp_ratio",	1.0f },
+	};
+	for ( int i = 0; i < ARRAYSIZE( s_SPServerVars ); ++i )
+	{
+		if ( ConVar *pVar = g_pCVar->FindVar( s_SPServerVars[i].name ) )
+			pVar->SetValue( s_SPServerVars[i].val );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Level lifecycle & hooks
+//-----------------------------------------------------------------------------
+void CHL2RPMSaveSystem::OnLevelInitBegin( const char *pszMapName, bool &bInOutLoadGame )
+{
+	EnforceSingleplayerServerConVars();
+	m_PreParseEntityPtrs.RemoveAll();
+	m_InitialBSPEntities.RemoveAll();
+	m_ActiveMapDecals.RemoveAll();
+	if ( filesystem && filesystem->FileExists( HL2RPM_RESTORE_DECALS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_DECALS_REL, "MOD" );
+	if ( filesystem && filesystem->FileExists( HL2RPM_RESTORE_SHELLS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_SHELLS_REL, "MOD" );
+	m_bCapturedBSPEntitiesThisLevel = false;
+	m_eActiveRestore = RESTORE_NONE;
+	m_bAwaitingPlayerSpawn = false;
+	m_nPostTransitionAutoSaveTicks = -1;
+
+	char szBareMap[64];
+	NormalizeBareMapName( pszMapName, szBareMap, sizeof( szBareMap ) );
+
+	if ( m_ePendingMode == PENDING_LOAD_SAVE )
+	{
+		char szExpectedMap[64];
+		NormalizeBareMapName( m_PendingTargetMap.Get(), szExpectedMap, sizeof( szExpectedMap ) );
+		if ( !szExpectedMap[0] || !Q_stricmp( szBareMap, szExpectedMap ) )
+		{
+			m_eActiveRestore = RESTORE_SAVE_GAME;
+			// Keep bInOutLoadGame = false so CServerGameDLL::LevelInit parses fresh BSP entities
+			// via MapEntity_ParseAllEntities() and NEVER calls broken engine->LoadGameState()!
+			gpGlobals->eLoadType = MapLoad_LoadGame;
+			g_bHL2RPMRestoringLevel = true;
+		}
+		else
+		{
+			m_ePendingMode = PENDING_NONE;
+		}
+	}
+	else if ( m_ePendingMode == PENDING_TRANSITION )
+	{
+		char szExpectedMap[64];
+		NormalizeBareMapName( m_PendingTargetMap.Get(), szExpectedMap, sizeof( szExpectedMap ) );
+		if ( !szExpectedMap[0] || !Q_stricmp( szBareMap, szExpectedMap ) )
+		{
+			m_eActiveRestore = RESTORE_TRANSITION;
+			gpGlobals->eLoadType = MapLoad_Transition;
+
+			// Check if target map was previously visited in this playthrough
+			m_PendingWorldChunk.Purge();
+			int cacheIdx = m_SessionMapCache.Find( szBareMap );
+			if ( cacheIdx != m_SessionMapCache.InvalidIndex() && m_SessionMapCache[cacheIdx] && m_SessionMapCache[cacheIdx]->TellMaxPut() > 0 )
+			{
+				CUtlBuffer *pCached = m_SessionMapCache[cacheIdx];
+				m_PendingWorldChunk.Put( pCached->Base(), pCached->TellMaxPut() );
+				m_bTransitionTargetWasVisited = true;
+			}
+			else if ( LoadMapBlobFromSessionDisk( szBareMap, m_PendingWorldChunk ) )
+			{
+				m_bTransitionTargetWasVisited = true;
+			}
+			else
+			{
+				m_bTransitionTargetWasVisited = false;
+			}
+
+			g_bHL2RPMRestoringLevel = m_bTransitionTargetWasVisited;
+		}
+		else
+		{
+			m_ePendingMode = PENDING_NONE;
+		}
+	}
+	else if ( gpGlobals->eLoadType == MapLoad_NewGame )
+	{
+		// Fresh New Game clears session map cache
+		ResetSessionForNewGame();
+	}
+}
+
+void CHL2RPMSaveSystem::LevelInitPreEntity()
+{
+	EnforceSingleplayerServerConVars();
+
+	// Fallback if OnLevelInitBegin wasn't wired yet: enforce eLoadType & g_bHL2RPMRestoringLevel here
+	if ( m_ePendingMode == PENDING_LOAD_SAVE && m_eActiveRestore == RESTORE_NONE )
+	{
+		bool bDummy = false;
+		OnLevelInitBegin( STRING( gpGlobals->mapname ), bDummy );
+	}
+	else if ( m_ePendingMode == PENDING_TRANSITION && m_eActiveRestore == RESTORE_NONE )
+	{
+		bool bDummy = false;
+		OnLevelInitBegin( STRING( gpGlobals->mapname ), bDummy );
+	}
+}
+
+void CHL2RPMSaveSystem::OnPreParseMapEntities()
+{
+	m_PreParseEntityPtrs.RemoveAll();
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt != NULL; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		m_PreParseEntityPtrs.AddToTail( reinterpret_cast<uintptr_t>( pEnt ) );
+	}
+}
+
+void CHL2RPMSaveSystem::OnPostParseMapEntities()
+{
+	m_InitialBSPEntities.RemoveAll();
+	int orderIdx = 0;
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt != NULL; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		if ( pEnt->IsWorld() || pEnt->IsPlayer() )
+			continue;
+		if ( pEnt->ObjectCaps() & FCAP_DONT_SAVE )
+			continue;
+		if ( HL2RPMSaveSystem()->m_PreParseEntityPtrs.HasElement( reinterpret_cast<uintptr_t>( pEnt ) ) )
+			continue;
+
+		InitialBSPEntry_t entry;
+		entry.hammerId = pEnt->m_iHammerID;
+		entry.spawnOrderIndex = orderIdx++;
+		const Vector &orig = pEnt->GetAbsOrigin();
+		entry.qOriginX = RPMQuantizeCoordHalfUnit( orig.x );
+		entry.qOriginY = RPMQuantizeCoordHalfUnit( orig.y );
+		entry.qOriginZ = RPMQuantizeCoordHalfUnit( orig.z );
+		entry.classname = pEnt->GetClassname();
+		entry.initialModel = ( pEnt->GetModelName() != NULL_STRING ) ? STRING( pEnt->GetModelName() ) : "";
+		entry.hEntity = pEnt;
+		m_InitialBSPEntities.AddToTail( entry );
+	}
+	m_bCapturedBSPEntitiesThisLevel = true;
+
+	// Spawn CK transition landmarks early on unvisited maps so landmark lookup succeeds
+	if ( m_eActiveRestore == RESTORE_TRANSITION && !m_bTransitionTargetWasVisited )
+	{
+		RPMWorld::SpawnTransitionsEarly();
+	}
+}
+
+void CHL2RPMSaveSystem::LevelInitPostEntity()
+{
+	if ( !m_bCapturedBSPEntitiesThisLevel )
+		OnPostParseMapEntities();
+	m_flLastPlaytimeStamp = Plat_FloatTime();
+}
+
+void CHL2RPMSaveSystem::LevelShutdownPostEntity()
+{
+	if ( m_bAIDisabledWaitingForPlayer )
+	{
+		if ( ConVar *pAIDisabled = g_pCVar ? g_pCVar->FindVar( "ai_disabled" ) : NULL )
+			pAIDisabled->SetValue( 0 );
+		m_bAIDisabledWaitingForPlayer = false;
+	}
+	m_PreParseEntityPtrs.RemoveAll();
+	m_InitialBSPEntities.RemoveAll();
+	m_bCapturedBSPEntitiesThisLevel = false;
+}
+
+void CHL2RPMSaveSystem::OnServerActivatePost()
+{
+	if ( m_eActiveRestore == RESTORE_NONE )
+		return;
+
+	const double tStart = Plat_FloatTime();
+	const bool bOldAllowPrecache = CBaseEntity::IsPrecacheAllowed();
+	CBaseEntity::SetAllowPrecache( true );
+
+	if ( m_eActiveRestore == RESTORE_SAVE_GAME )
+	{
+		// Stage 1: Restore Global & RPG state ('GLOB')
+		m_PendingGlobalChunk.SeekGet( CUtlBuffer::SEEK_HEAD, 0 );
+		if ( !RestoreGlobalChunk( m_PendingGlobalChunk ) )
+			Warning( "[hl2rpm_save] Warning: global RPG chunk restore reported an error.\n" );
+
+		// Stages 2..7: Restore full World, Entities, Physics, Constraints, AI, EventQueue, VScript ('WRLD')
+		m_PendingWorldChunk.SeekGet( CUtlBuffer::SEEK_HEAD, 0 );
+		if ( !RestoreMapState( m_PendingWorldChunk ) )
+			Warning( "[hl2rpm_save] Warning: world map chunk restore reported an error.\n" );
+
+		m_bAwaitingPlayerSpawn = true;
+	}
+	else if ( m_eActiveRestore == RESTORE_TRANSITION )
+	{
+		if ( m_bTransitionTargetWasVisited && m_PendingWorldChunk.TellMaxPut() > 0 )
+		{
+			m_PendingWorldChunk.SeekGet( CUtlBuffer::SEEK_HEAD, 0 );
+			RestoreMapState( m_PendingWorldChunk );
+
+			// Ensure world clock & weather on revisited map advance to the current cross-map time/weather
+			if ( CEnvTimecycle *pTC = GetTimecycle() )
+				pTC->OnRestore();
+			if ( CEnvWeather *pW = GetWeatherEntity() )
+				pW->OnRestore();
+		}
+
+		// Find target landmark on incoming map & merge FCAP_ACROSS_TRANSITION carried entities
+		Vector vecNewLandmark = vec3_origin;
+		bool bFoundLandmark = false;
+		if ( !m_PendingLandmarkName.IsEmpty() )
+		{
+			for ( CBaseEntity *pLM = gEntList.FindEntityByName( NULL, m_PendingLandmarkName.Get() );
+				  pLM != NULL;
+				  pLM = gEntList.FindEntityByName( pLM, m_PendingLandmarkName.Get() ) )
+			{
+				if ( FClassnameIs( pLM, "info_landmark" ) || FClassnameIs( pLM, "info_target" ) )
+				{
+					vecNewLandmark = pLM->GetAbsOrigin();
+					bFoundLandmark = true;
+					break;
+				}
+			}
+			// Check CK rpmlm_<landmark> fallback
+			if ( !bFoundLandmark )
+			{
+				CFmtStr ckLandmark( "rpmlm_%s", m_PendingLandmarkName.Get() );
+				if ( CBaseEntity *pCKLM = gEntList.FindEntityByName( NULL, ckLandmark.Access() ) )
+				{
+					vecNewLandmark = pCKLM->GetAbsOrigin();
+					bFoundLandmark = true;
+				}
+			}
+		}
+
+		if ( bFoundLandmark && m_PendingTransitionCarried.Count() > 0 )
+		{
+			SpawnTransitionCarriedEntities( vecNewLandmark, m_PendingTransitionSymbols );
+		}
+
+		if ( bFoundLandmark )
+		{
+			m_PendingPlayerState.origin += vecNewLandmark;
+		}
+
+		m_bAwaitingPlayerSpawn = true;
+	}
+
+	g_bHL2RPMRestoringLevel = false;
+	m_ePendingMode = PENDING_NONE;
+
+	// Hold AI frozen during loopback client connect until CServerGameClients::ClientActive
+	// finishes pPlayer->Spawn() and OnClientActivePost() restores player + NPC relationships!
+	CBasePlayer *pReadyPlayer = UTIL_GetLocalPlayer();
+	if ( pReadyPlayer && pReadyPlayer->GetMoveType() != MOVETYPE_NONE )
+	{
+		OnClientActivePost( pReadyPlayer );
+	}
+	else if ( ConVar *pAIDisabled = g_pCVar ? g_pCVar->FindVar( "ai_disabled" ) : NULL )
+	{
+		if ( !pAIDisabled->GetBool() )
+		{
+			pAIDisabled->SetValue( 1 );
+			m_bAIDisabledWaitingForPlayer = true;
+		}
+	}
+
+	if ( sv_rpm_save_debug.GetBool() )
+	{
+		Msg( "[hl2rpm_save] World restore completed in %.1f ms (awaitingPlayer=%d)\n",
+			( Plat_FloatTime() - tStart ) * 1000.0, m_bAwaitingPlayerSpawn ? 1 : 0 );
+	}
+
+	CBaseEntity::SetAllowPrecache( bOldAllowPrecache );
+}
+
+void CHL2RPMSaveSystem::OnClientActivePost( CBasePlayer *pPlayer )
+{
+	if ( !m_bAwaitingPlayerSpawn || !pPlayer )
+		return;
+
+	m_bAwaitingPlayerSpawn = false;
+
+	const bool bOldAllowPrecache = CBaseEntity::IsPrecacheAllowed();
+	CBaseEntity::SetAllowPrecache( true );
+
+	// Stage restored map decals BEFORE ApplyPlayerStructToLivePlayer sends rpm_save_client_restored!
+	StageResolvedDecalsForClient();
+
+	// 1. Restore exact saved player position, angles, health, suit, weapons, and ammo
+	//    AFTER ::ClientActive -> pPlayer->Spawn() (EntSelectSpawnPoint) has completed!
+	ApplyPlayerStructToLivePlayer( pPlayer, m_PendingPlayerState );
+
+	// 2. Rebind NPC -> Player dispositions while AI is still frozen!
+	//    During RestoreMapState() in ServerActivate, UTIL_GetLocalPlayer() was NULL so
+	//    EHANDLE(pPlayer) inside m_Relationship resolved to NULL while m_bRPMPlayerRelation
+	//    remained true, causing Combine/CP to fall back to class D_HT and attack on load.
+	{
+		CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
+		const int nAIs = g_AI_Manager.NumAIs();
+		for ( int i = 0; i < nAIs; ++i )
+		{
+			CAI_BaseNPC *pNPC = ppAIs[i];
+			if ( !pNPC || !pNPC->IsAlive() )
+				continue;
+
+			pNPC->RemoveEntityRelationship( pPlayer );
+			pNPC->ClearRPMPlayerRelation();
+		}
+
+		// Re-apply Creation Kit NPC / faction dispositions toward the live player
+		RPMWorld::ReapplyPlayerRelationsOnRestore();
+
+		// Re-apply any per-NPC player relationship overrides saved in 'RPMPlayerRels'
+		// (e.g. if the player had previously provoked or befriended a specific NPC)
+		for ( int i = 0; i < m_PendingPlayerRelations.Count(); ++i )
+		{
+			const PendingPlayerRelation_t &pr = m_PendingPlayerRelations[i];
+			CAI_BaseNPC *pNPC = dynamic_cast<CAI_BaseNPC *>( pr.hNPC.Get() );
+			if ( pNPC && pNPC->IsAlive() )
+			{
+				pNPC->AddEntityRelationship( pPlayer, (Disposition_t)pr.disposition, pr.priority );
+				pNPC->SetRPMPlayerRelation();
+			}
+		}
+
+		// Ensure non-hostile NPCs do not retain a stale combat target on the player
+		for ( int i = 0; i < nAIs; ++i )
+		{
+			CAI_BaseNPC *pNPC = ppAIs[i];
+			if ( !pNPC || !pNPC->IsAlive() )
+				continue;
+			const Disposition_t disp = pNPC->IRelationType( pPlayer );
+			if ( disp != D_HT && disp != D_FR && pNPC->GetEnemy() == pPlayer )
+			{
+				pNPC->SetEnemy( NULL );
+			}
+		}
+	}
+
+	CBaseEntity::SetAllowPrecache( bOldAllowPrecache );
+
+	// 3. Now that player state and NPC dispositions are 100% bound, unfreeze AI!
+	if ( m_bAIDisabledWaitingForPlayer )
+	{
+		if ( ConVar *pAIDisabled = g_pCVar ? g_pCVar->FindVar( "ai_disabled" ) : NULL )
+			pAIDisabled->SetValue( 0 );
+		m_bAIDisabledWaitingForPlayer = false;
+	}
+
+	if ( m_eActiveRestore == RESTORE_TRANSITION )
+	{
+		if ( !m_PendingLandmarkName.IsEmpty() )
+			RPMWorld::NoteArrival( m_PendingLandmarkName.Get() );
+		m_nPostTransitionAutoSaveTicks = 12; // ~180 ms after arrival so client renders 1 frame for thumbnail
+	}
+
+	m_eActiveRestore = RESTORE_NONE;
+	m_PendingGlobalChunk.Purge();
+	m_PendingWorldChunk.Purge();
+	m_PendingTransitionCarried.RemoveAll();
+	m_PendingPlayerRelations.RemoveAll();
+}
+
+void CHL2RPMSaveSystem::FrameUpdatePostEntityThink()
+{
+	const double now = Plat_FloatTime();
+	if ( m_flLastPlaytimeStamp > 0.0 && engine && !engine->IsPaused() )
+	{
+		const double dt = clamp( now - m_flLastPlaytimeStamp, 0.0, 0.25 );
+		m_flAccumulatedPlaytimeSec += (float)dt;
+	}
+	m_flLastPlaytimeStamp = now;
+
+	// Fallback if player became active without ClientActive firing first
+	if ( m_bAwaitingPlayerSpawn )
+	{
+		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+		if ( pPlayer && pPlayer->GetMoveType() != MOVETYPE_NONE )
+			OnClientActivePost( pPlayer );
+	}
+
+	// Post-transition automatic save
+	if ( m_nPostTransitionAutoSaveTicks >= 0 )
+	{
+		if ( --m_nPostTransitionAutoSaveTicks < 0 )
+		{
+			if ( CBasePlayer *pPlayer = UTIL_GetLocalPlayer() )
+			{
+				if ( pPlayer->IsAlive() )
+					PerformAutoSave( false );
+			}
+		}
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Global & RPG State Serialization ('GLOB')
+//-----------------------------------------------------------------------------
+bool CHL2RPMSaveSystem::WriteGlobalChunk( CUtlBuffer &outBuf )
+{
+	CRPMStringSymbolTable syms;
+	CUtlBuffer payload;
+	CHL2RPMSaveAdapter save( &payload, &syms, &m_LastWorldRemap );
+
+	// 1. Playtime & GlobalEntity list
+	payload.PutFloat( m_flAccumulatedPlaytimeSec );
+	const int nGlobals = GlobalEntity_GetNumGlobals();
+	payload.PutInt( nGlobals );
+	for ( int i = 0; i < nGlobals; ++i )
+	{
+		save.WriteString( GlobalEntity_GetName( i ) );
+		save.WriteString( GlobalEntity_GetMap( i ) );
+		const int st = (int)GlobalEntity_GetState( i );
+		const int ctr = GlobalEntity_GetCounter( i );
+		payload.PutInt( st );
+		payload.PutInt( ctr );
+	}
+
+	// 2. Cross-level World Clock & Weather (persists even when saved inside an interior map!)
+	bool bClockValid = false;
+	float flHours = 12.0f, flScale = 10.0f, flDayLen = 8640.0f;
+	WorldClock_GetSnapshot( bClockValid, flHours, flScale, flDayLen );
+	payload.PutUnsignedChar( bClockValid ? 1u : 0u );
+	payload.PutFloat( flHours );
+	payload.PutFloat( flScale );
+	payload.PutFloat( flDayLen );
+
+	bool bWeatherValid = false, bWeatherAuto = true;
+	int iWeatherPreset = 0;
+	float flWindYaw = 0.0f, flSecToNext = 0.0f;
+	WorldWeather_GetSnapshot( bWeatherValid, iWeatherPreset, bWeatherAuto, flWindYaw, flSecToNext );
+	payload.PutUnsignedChar( bWeatherValid ? 1u : 0u );
+	payload.PutInt( iWeatherPreset );
+	payload.PutUnsignedChar( bWeatherAuto ? 1u : 0u );
+	payload.PutFloat( flWindYaw );
+	payload.PutFloat( flSecToNext );
+
+	// 3. RPMState (KeyValues master RPG tree), Quests, Inventory, Dialog, ResponseSystem, Achievements
+	ISaveRestoreBlockHandler *pHandlers[] =
+	{
+		GetRPMStateSaveRestoreBlockHandler(),
+		GetDialogSaveRestoreBlockHandler(),
+		GetDefaultResponseSystemSaveRestoreBlockHandler(),
+		GetAchievementSaveRestoreBlockHandler(),
+	};
+
+	for ( int i = 0; i < ARRAYSIZE( pHandlers ); ++i )
+	{
+		ISaveRestoreBlockHandler *pH = pHandlers[i];
+		save.StartBlock( pH ? pH->GetBlockName() : "Empty" );
+		if ( pH )
+		{
+			pH->PreSave( NULL );
+			pH->WriteSaveHeaders( &save );
+			pH->Save( &save );
+			pH->PostSave();
+		}
+		save.EndBlock();
+	}
+
+	save.StartBlock( "HL2RPMQuests" );
+	QuestSystem().SaveState( &save );
+	save.EndBlock();
+
+	save.StartBlock( "HL2RPMInventory" );
+	InventorySystem::SaveInventoryState( &save );
+	save.EndBlock();
+
+	// Write symbol table + payload into outBuf
+	syms.Serialize( outBuf );
+	const uint32 payloadLen = (uint32)payload.TellMaxPut();
+	outBuf.PutUnsignedInt( payloadLen );
+	if ( payloadLen > 0 )
+		outBuf.Put( payload.Base(), (int)payloadLen );
+	return true;
+}
+
+bool CHL2RPMSaveSystem::RestoreGlobalChunk( CUtlBuffer &inBuf )
+{
+	CRPMStringSymbolTable syms;
+	if ( !syms.Deserialize( inBuf ) )
+		return false;
+
+	if ( inBuf.GetBytesRemaining() < (int)sizeof( uint32 ) )
+		return false;
+	const uint32 payloadLen = inBuf.GetUnsignedInt();
+	if ( payloadLen > (uint32)inBuf.GetBytesRemaining() )
+		return false;
+
+	CUtlBuffer payload( inBuf.PeekGet(), (int)payloadLen, CUtlBuffer::READ_ONLY );
+	inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)payloadLen );
+
+	CHL2RPMRestoreAdapter restore( &payload, &syms, &m_LastWorldRemap );
+	restore.SetTimeRebase( gpGlobals->curtime, gpGlobals->curtime, gpGlobals->tickcount, gpGlobals->tickcount );
+
+	m_flAccumulatedPlaytimeSec = payload.GetFloat();
+
+	ResetGlobalState();
+	const int nGlobals = payload.GetInt();
+	for ( int i = 0; i < nGlobals; ++i )
+	{
+		char szName[128], szMap[64];
+		restore.ReadString( szName, sizeof( szName ), 0 );
+		restore.ReadString( szMap, sizeof( szMap ), 0 );
+		const int st = payload.GetInt();
+		const int ctr = payload.GetInt();
+		const int idx = GlobalEntity_Add( szName, szMap, (GLOBALESTATE)st );
+		GlobalEntity_SetCounter( idx, ctr );
+	}
+
+	const bool bClockValid = payload.GetUnsignedChar() != 0;
+	const float flHours = payload.GetFloat();
+	const float flScale = payload.GetFloat();
+	const float flDayLen = payload.GetFloat();
+	WorldClock_SetSnapshot( bClockValid, flHours, flScale, flDayLen );
+
+	const bool bWeatherValid = payload.GetUnsignedChar() != 0;
+	const int iWeatherPreset = payload.GetInt();
+	const bool bWeatherAuto = payload.GetUnsignedChar() != 0;
+	const float flWindYaw = payload.GetFloat();
+	const float flSecToNext = payload.GetFloat();
+	WorldWeather_SetSnapshot( bWeatherValid, iWeatherPreset, bWeatherAuto, flWindYaw, flSecToNext );
+
+	ISaveRestoreBlockHandler *pHandlers[] =
+	{
+		GetRPMStateSaveRestoreBlockHandler(),
+		GetDialogSaveRestoreBlockHandler(),
+		GetDefaultResponseSystemSaveRestoreBlockHandler(),
+		GetAchievementSaveRestoreBlockHandler(),
+	};
+
+	for ( int i = 0; i < ARRAYSIZE( pHandlers ); ++i )
+	{
+		ISaveRestoreBlockHandler *pH = pHandlers[i];
+		restore.StartBlock();
+		if ( pH )
+		{
+			pH->PreRestore();
+			pH->ReadRestoreHeaders( &restore );
+			pH->Restore( &restore, false );
+			pH->PostRestore();
+		}
+		restore.EndBlock();
+	}
+
+	restore.StartBlock();
+	QuestSystem().RestoreState( &restore );
+	restore.EndBlock();
+
+	restore.StartBlock();
+	InventorySystem::RestoreInventoryState( &restore );
+	restore.EndBlock();
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Entity classification & filtering for map snapshots
+//-----------------------------------------------------------------------------
+bool CHL2RPMSaveSystem::ShouldSkipMapEntityOnSave( CBaseEntity *pEnt )
+{
+	if ( !pEnt || pEnt->IsMarkedForDeletion() )
+		return true;
+	if ( pEnt->IsWorld() || pEnt->IsPlayer() )
+		return true;
+	if ( pEnt->ObjectCaps() & FCAP_DONT_SAVE )
+		return true;
+	if ( dynamic_cast<CGameRulesProxy *>( pEnt ) != NULL )
+		return true;
+
+	const char *pszClass = pEnt->GetClassname();
+	if ( !pszClass || !pszClass[0] )
+		return true;
+
+	// Skip transient client/player/helper/singleton entities recreated automatically on every CWorld::Precache or parent Activate()
+	if ( !Q_stricmp( pszClass, "predicted_viewmodel" ) ||
+		 !Q_stricmp( pszClass, "viewmodel" ) ||
+		 !Q_stricmp( pszClass, "hand_viewmodel" ) ||
+		 !Q_stricmp( pszClass, "entity_blocker" ) ||
+		 !Q_stricmp( pszClass, "spotlight_end" ) ||
+		 !Q_stricmp( pszClass, "info_node_link" ) ||
+		 !Q_stricmp( pszClass, "player_manager" ) ||
+		 !Q_stricmp( pszClass, "team_manager" ) ||
+		 !Q_stricmp( pszClass, "vote_controller" ) ||
+		 !Q_stricmp( pszClass, "bodyque" ) ||
+		 !Q_stricmp( pszClass, "hl2_gamerules" ) ||
+		 !Q_stricmp( pszClass, "singleplay_gamerules" ) ||
+		 !Q_stricmp( pszClass, "multiplay_gamerules" ) ||
+		 !Q_stricmp( pszClass, "soundent" ) ||
+		 !Q_stricmp( pszClass, "ai_network" ) ||
+		 !Q_stricmp( pszClass, "event_queue_saveload_proxy" ) ||
+		 !Q_stricmp( pszClass, "deferred_light_container" ) ||
+		 !Q_stricmp( pszClass, "rpm_seat_actor" ) ||
+		 !Q_stricmp( pszClass, "scene_manager" ) )
+	{
+		return true;
+	}
+
+	// Among pre-BSP entities spawned during CWorld::Precache, ONLY CDeferredManagerServer's
+	// auto-converted lights/sky/weather (skipped on restore via g_bHL2RPMRestoringLevel)
+	// should be saved as dynamic entities; all other pre-BSP singletons recreate themselves.
+	if ( HL2RPMSaveSystem()->m_PreParseEntityPtrs.HasElement( reinterpret_cast<uintptr_t>( pEnt ) ) )
+	{
+		if ( Q_stricmp( pszClass, "light_deferred" ) != 0 &&
+			 Q_stricmp( pszClass, "light_deferred_global" ) != 0 &&
+			 Q_stricmp( pszClass, "env_timecycle" ) != 0 &&
+			 Q_stricmp( pszClass, "env_weather" ) != 0 )
+		{
+			return true;
+		}
+	}
+
+	// Skip weapons/wearables currently owned by the local player (saved in 'PLYR' chunk!)
+	if ( CBaseEntity *pOwner = pEnt->GetOwnerEntity() )
+	{
+		if ( pOwner->IsPlayer() && ( dynamic_cast<CBaseCombatWeapon *>( pEnt ) != NULL ) )
+			return true;
+	}
+	if ( CBaseCombatWeapon *pWep = dynamic_cast<CBaseCombatWeapon *>( pEnt ) )
+	{
+		if ( pWep->GetOwner() && pWep->GetOwner()->IsPlayer() )
+			return true;
+	}
+
+	return false;
+}
+
+RPMDynamicSpawnTier_t CHL2RPMSaveSystem::ClassifyDynamicSpawnTier( CBaseEntity *pEnt )
+{
+	if ( dynamic_cast<CPhysConstraint *>( pEnt ) != NULL ||
+		 Q_strnicmp( pEnt->GetClassname(), "phys_", 5 ) == 0 )
+	{
+		return RPM_SPAWNTIER_CONSTRAINTS;
+	}
+	if ( pEnt->MyNPCPointer() != NULL || !Q_stricmp( pEnt->GetClassname(), "rpm_spawner" ) )
+	{
+		return RPM_SPAWNTIER_NPCS;
+	}
+	if ( dynamic_cast<CBaseCombatWeapon *>( pEnt ) != NULL )
+	{
+		return RPM_SPAWNTIER_WEAPONS;
+	}
+	if ( !Q_strnicmp( pEnt->GetClassname(), "prop_", 5 ) ||
+		 !Q_stricmp( pEnt->GetClassname(), "physics_prop_ragdoll" ) ||
+		 !Q_stricmp( pEnt->GetClassname(), "loot_container" ) ||
+		 !Q_stricmp( pEnt->GetClassname(), "rpm_item" ) ||
+		 !Q_stricmp( pEnt->GetClassname(), "rpm_terminal" ) )
+	{
+		return RPM_SPAWNTIER_PROPS_ITEMS;
+	}
+	return RPM_SPAWNTIER_ANCHOR_ENV;
+}
+
+CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
+	const RPMEntityMatchKey_t &key,
+	const CRPMStringSymbolTable &syms,
+	CUtlVector<bool> &usedMask )
+{
+	const char *pszClass = syms.GetString( key.classnameSym );
+	const char *pszModel = syms.GetString( key.initialModelSym );
+
+	// Pass 1: Exact HammerID + classname match
+	if ( key.hammerId != 0 )
+	{
+		for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
+		{
+			if ( usedMask[i] )
+				continue;
+			const InitialBSPEntry_t &cand = m_InitialBSPEntities[i];
+			if ( cand.hammerId == key.hammerId && cand.hEntity.Get() != NULL &&
+				 !Q_stricmp( cand.classname.Get(), pszClass ) )
+			{
+				usedMask[i] = true;
+				return cand.hEntity.Get();
+			}
+		}
+	}
+
+	// Pass 2: Exact spawnOrderIndex + classname + initialModel + quantized origin
+	if ( key.spawnOrderIndex >= 0 && key.spawnOrderIndex < m_InitialBSPEntities.Count() && !usedMask[key.spawnOrderIndex] )
+	{
+		const InitialBSPEntry_t &cand = m_InitialBSPEntities[key.spawnOrderIndex];
+		if ( cand.hEntity.Get() != NULL &&
+			 !Q_stricmp( cand.classname.Get(), pszClass ) &&
+			 !Q_stricmp( cand.initialModel.Get(), pszModel ) &&
+			 abs( cand.qOriginX - key.qOriginX ) <= 2 &&
+			 abs( cand.qOriginY - key.qOriginY ) <= 2 &&
+			 abs( cand.qOriginZ - key.qOriginZ ) <= 2 )
+		{
+			usedMask[key.spawnOrderIndex] = true;
+			return cand.hEntity.Get();
+		}
+	}
+
+	// Pass 3: Scan all unused initial BSP entities by classname + model + quantized initial origin
+	for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
+	{
+		if ( usedMask[i] )
+			continue;
+		const InitialBSPEntry_t &cand = m_InitialBSPEntities[i];
+		if ( cand.hEntity.Get() != NULL &&
+			 !Q_stricmp( cand.classname.Get(), pszClass ) &&
+			 !Q_stricmp( cand.initialModel.Get(), pszModel ) &&
+			 abs( cand.qOriginX - key.qOriginX ) <= 2 &&
+			 abs( cand.qOriginY - key.qOriginY ) <= 2 &&
+			 abs( cand.qOriginZ - key.qOriginZ ) <= 2 )
+		{
+			usedMask[i] = true;
+			return cand.hEntity.Get();
+		}
+	}
+
+	return NULL;
+}
+
+//-----------------------------------------------------------------------------
+// Full Per-Map World State Serialization ('WRLD' / .rpmhl1)
+//-----------------------------------------------------------------------------
+bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVector<EHANDLE> *pExcludeCarried )
+{
+	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
+
+	CRPMStringSymbolTable syms;
+	m_LastWorldRemap.Reset();
+
+	// Map InitialBSPEntities by live CBaseEntity* for O(1) lookup, and collect tombstones
+	CUtlMap<uintptr_t, int> liveBSPMap( DefLessFunc( uintptr_t ) );
+	CUtlVector<RPMEntityMatchKey_t> tombstones;
+
+	for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
+	{
+		const InitialBSPEntry_t &bsp = m_InitialBSPEntities[i];
+		CBaseEntity *pLive = bsp.hEntity.Get();
+		bool bExcludedForTransition = false;
+		if ( pLive && pExcludeCarried )
+		{
+			for ( int e = 0; e < pExcludeCarried->Count(); ++e )
+			{
+				if ( ( *pExcludeCarried )[e].Get() == pLive )
+				{
+					bExcludedForTransition = true;
+					break;
+				}
+			}
+		}
+
+		if ( !pLive || pLive->IsMarkedForDeletion() || bExcludedForTransition )
+		{
+			RPMEntityMatchKey_t tk;
+			tk.hammerId = bsp.hammerId;
+			tk.spawnOrderIndex = bsp.spawnOrderIndex;
+			tk.qOriginX = bsp.qOriginX;
+			tk.qOriginY = bsp.qOriginY;
+			tk.qOriginZ = bsp.qOriginZ;
+			tk.classnameSym = syms.FindOrAdd( bsp.classname.Get() );
+			tk.initialModelSym = syms.FindOrAdd( bsp.initialModel.Get() );
+			tombstones.AddToTail( tk );
+		}
+		else
+		{
+			liveBSPMap.InsertOrReplace( reinterpret_cast<uintptr_t>( pLive ), i );
+		}
+	}
+
+	struct PendingEntSave_t
+	{
+		uint32					persistId;
+		CBaseEntity				*pEnt;
+		RPMEntityKind_t			kind;
+		RPMDynamicSpawnTier_t	tier;
+		int						bspIndex;
+	};
+
+	CUtlVector<PendingEntSave_t> saveList;
+	CUtlVector<PendingEntSave_t> tierBuckets[RPM_SPAWNTIER_COUNT];
+
+	// PersistId 0: worldspawn
+	if ( CBaseEntity *pWorld = GetWorldEntity() )
+	{
+		PendingEntSave_t ws = { RPM_PERSIST_ID_WORLD, pWorld, RPM_ENTKIND_WORLDSPAWN, RPM_SPAWNTIER_ANCHOR_ENV, -1 };
+		saveList.AddToTail( ws );
+		m_LastWorldRemap.RegisterSaveEntity( pWorld, RPM_PERSIST_ID_WORLD );
+	}
+
+	// Partition surviving BSP entities vs dynamically spawned entities (sorted into 5 dependency tiers)
+	uint32 nextPersistId = 1u;
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt != NULL; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		if ( ShouldSkipMapEntityOnSave( pEnt ) )
+			continue;
+
+		if ( pExcludeCarried )
+		{
+			bool bSkip = false;
+			for ( int e = 0; e < pExcludeCarried->Count(); ++e )
+			{
+				if ( ( *pExcludeCarried )[e].Get() == pEnt )
+				{
+					bSkip = true;
+					break;
+				}
+			}
+			if ( bSkip )
+				continue;
+		}
+
+		unsigned short bspMapIdx = liveBSPMap.Find( reinterpret_cast<uintptr_t>( pEnt ) );
+		if ( bspMapIdx != liveBSPMap.InvalidIndex() )
+		{
+			PendingEntSave_t item;
+			item.persistId = nextPersistId++;
+			item.pEnt = pEnt;
+			item.kind = RPM_ENTKIND_BSP_ORIGINAL;
+			item.tier = RPM_SPAWNTIER_ANCHOR_ENV;
+			item.bspIndex = liveBSPMap.Element( bspMapIdx );
+			saveList.AddToTail( item );
+			m_LastWorldRemap.RegisterSaveEntity( pEnt, item.persistId );
+		}
+		else
+		{
+			PendingEntSave_t item;
+			item.persistId = 0; // assigned in tier order below
+			item.pEnt = pEnt;
+			item.kind = RPM_ENTKIND_DYNAMIC_SPAWNED;
+			item.tier = ClassifyDynamicSpawnTier( pEnt );
+			item.bspIndex = -1;
+			tierBuckets[item.tier].AddToTail( item );
+		}
+	}
+
+	for ( int t = 0; t < RPM_SPAWNTIER_COUNT; ++t )
+	{
+		for ( int k = 0; k < tierBuckets[t].Count(); ++k )
+		{
+			PendingEntSave_t item = tierBuckets[t][k];
+			item.persistId = nextPersistId++;
+			saveList.AddToTail( item );
+			m_LastWorldRemap.RegisterSaveEntity( item.pEnt, item.persistId );
+		}
+	}
+
+	// Serialize entity records into entBuf
+	CUtlBuffer entBuf;
+	CUtlVector<RPMSavePhysicsTarget_t> physTargets;
+	physTargets.EnsureCapacity( saveList.Count() );
+
+	for ( int i = 0; i < saveList.Count(); ++i )
+	{
+		const PendingEntSave_t &item = saveList[i];
+		CBaseEntity *pEnt = item.pEnt;
+
+		pEnt->CalcAbsolutePosition();
+		(void)pEnt->GetAbsVelocity();
+
+		entBuf.PutUnsignedInt( item.persistId );
+		entBuf.PutUnsignedChar( (uint8)item.kind );
+		entBuf.PutUnsignedChar( (uint8)item.tier );
+
+		if ( item.kind == RPM_ENTKIND_BSP_ORIGINAL )
+		{
+			const InitialBSPEntry_t &bsp = m_InitialBSPEntities[item.bspIndex];
+			RPMEntityMatchKey_t mk;
+			mk.hammerId = bsp.hammerId;
+			mk.spawnOrderIndex = bsp.spawnOrderIndex;
+			mk.qOriginX = bsp.qOriginX;
+			mk.qOriginY = bsp.qOriginY;
+			mk.qOriginZ = bsp.qOriginZ;
+			mk.classnameSym = syms.FindOrAdd( bsp.classname.Get() );
+			mk.initialModelSym = syms.FindOrAdd( bsp.initialModel.Get() );
+			entBuf.Put( &mk, sizeof( mk ) );
+		}
+		else if ( item.kind == RPM_ENTKIND_DYNAMIC_SPAWNED )
+		{
+			// Essential spawn header so DispatchSpawn() creates the exact model, ragdoll, physics & keys
+			entBuf.PutUnsignedInt( syms.FindOrAdd( pEnt->GetClassname() ) );
+			entBuf.PutUnsignedInt( syms.FindOrAdd( pEnt->GetModelName() != NULL_STRING ? STRING( pEnt->GetModelName() ) : "" ) );
+			entBuf.PutUnsignedInt( syms.FindOrAdd( pEnt->GetEntityName() != NULL_STRING ? STRING( pEnt->GetEntityName() ) : "" ) );
+			entBuf.PutInt( pEnt->GetSpawnFlags() );
+			const Vector &orig = pEnt->GetAbsOrigin();
+			const QAngle &ang = pEnt->GetAbsAngles();
+			entBuf.Put( &orig, sizeof( Vector ) );
+			entBuf.Put( &ang, sizeof( QAngle ) );
+
+			int skin = 0, body = 0;
+			if ( CBaseAnimating *pAnim = pEnt->GetBaseAnimating() )
+			{
+				skin = pAnim->m_nSkin;
+				body = pAnim->m_nBody;
+			}
+			entBuf.PutInt( skin );
+			entBuf.PutInt( body );
+		}
+
+		// Serialize entity datamap via virtual pEnt->Save(entSave)
+		CUtlBuffer singleEntBlob;
+		CHL2RPMSaveAdapter entSave( &singleEntBlob, &syms, &m_LastWorldRemap );
+		entSave.SetSavedTimeBase( gpGlobals->curtime, gpGlobals->tickcount );
+		pEnt->Save( entSave );
+
+		const uint32 blobLen = (uint32)singleEntBlob.TellMaxPut();
+		entBuf.PutUnsignedInt( blobLen );
+		if ( blobLen > 0 )
+			entBuf.Put( singleEntBlob.Base(), (int)blobLen );
+
+		if ( item.kind != RPM_ENTKIND_WORLDSPAWN )
+		{
+			RPMSavePhysicsTarget_t pt = { item.persistId, pEnt, item.kind == RPM_ENTKIND_DYNAMIC_SPAWNED };
+			physTargets.AddToTail( pt );
+		}
+	}
+
+	// Physics & Constraints block
+	CUtlBuffer physBuf;
+	HL2RPMSavePhysics::WritePhysicsBlock( physBuf, physTargets, false, vec3_origin );
+
+	// AI block (Squads + Enemies + Templates)
+	CUtlBuffer aiBuf;
+	{
+		CHL2RPMSaveAdapter aiSave( &aiBuf, &syms, &m_LastWorldRemap );
+		ISaveRestoreBlockHandler *pAI = GetAISaveRestoreBlockHandler();
+		aiSave.StartBlock( "AI" );
+		if ( pAI )
+		{
+			pAI->PreSave( NULL );
+			pAI->WriteSaveHeaders( &aiSave );
+			pAI->Save( &aiSave );
+			pAI->PostSave();
+		}
+		aiSave.EndBlock();
+
+		ISaveRestoreBlockHandler *pTemplates = GetTemplateSaveRestoreBlockHandler();
+		aiSave.StartBlock( "Templates" );
+		if ( pTemplates )
+		{
+			pTemplates->PreSave( NULL );
+			pTemplates->WriteSaveHeaders( &aiSave );
+			pTemplates->Save( &aiSave );
+			pTemplates->PostSave();
+		}
+		aiSave.EndBlock();
+	}
+
+	// EventQueue block
+	CUtlBuffer evBuf;
+	{
+		CHL2RPMSaveAdapter evSave( &evBuf, &syms, &m_LastWorldRemap );
+		evSave.SetSavedTimeBase( gpGlobals->curtime, gpGlobals->tickcount );
+		ISaveRestoreBlockHandler *pEV = GetEventQueueSaveRestoreBlockHandler();
+		evSave.StartBlock( "EventQueue" );
+		if ( pEV )
+		{
+			pEV->PreSave( NULL );
+			pEV->WriteSaveHeaders( &evSave );
+			pEV->Save( &evSave );
+			pEV->PostSave();
+		}
+		evSave.EndBlock();
+
+		// Optional Phase 2C registered map callbacks (e.g. RPMLogic::s_Pending, g_DroppedAmmoMap)
+		const uint32 nExtra = (uint32)m_ExtraMapCallbacks.Count();
+		evBuf.PutUnsignedInt( nExtra );
+		for ( uint32 x = 0; x < nExtra; ++x )
+		{
+			evSave.StartBlock( m_ExtraMapCallbacks[(int)x].tag.Get() );
+			if ( m_ExtraMapCallbacks[(int)x].fnSave )
+				m_ExtraMapCallbacks[(int)x].fnSave( &evSave );
+			evSave.EndBlock();
+		}
+	}
+
+	// VScript block
+	CUtlBuffer vsBuf;
+	{
+		CHL2RPMSaveAdapter vsSave( &vsBuf, &syms, &m_LastWorldRemap );
+		ISaveRestoreBlockHandler *pVS = GetVScriptSaveRestoreBlockHandler();
+		vsSave.StartBlock( "VScriptServer" );
+		if ( pVS )
+		{
+			pVS->PreSave( NULL );
+			pVS->WriteSaveHeaders( &vsSave );
+			pVS->Save( &vsSave );
+			pVS->PostSave();
+		}
+		vsSave.EndBlock();
+	}
+
+	// Symbol table buffer
+	CUtlBuffer symBuf;
+	syms.Serialize( symBuf );
+
+	// Assemble RPMMapStateHeader_t + sections
+	RPMMapStateHeader_t hdr;
+	memset( &hdr, 0, sizeof( hdr ) );
+	memcpy( hdr.magic, HL2RPM_MAPSTATE_MAGIC_STR, 8 );
+	hdr.version = HL2RPM_MAPSTATE_VERSION;
+	NormalizeBareMapName( STRING( gpGlobals->mapname ), hdr.mapName, sizeof( hdr.mapName ) );
+	hdr.savedCurtime = gpGlobals->curtime;
+	hdr.savedTickCount = gpGlobals->tickcount;
+	hdr.tombstoneCount = (uint32)tombstones.Count();
+	hdr.entityCount = (uint32)saveList.Count();
+
+	const int baseOffset = outBuf.TellPut();
+	outBuf.Put( &hdr, sizeof( hdr ) );
+
+	// Tombstones immediately follow header
+	if ( tombstones.Count() > 0 )
+		outBuf.Put( tombstones.Base(), tombstones.Count() * (int)sizeof( RPMEntityMatchKey_t ) );
+
+	hdr.symbolTableOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	hdr.symbolTableBytes = (uint32)symBuf.TellMaxPut();
+	if ( hdr.symbolTableBytes > 0 )
+		outBuf.Put( symBuf.Base(), (int)hdr.symbolTableBytes );
+
+	hdr.entityTableOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	if ( entBuf.TellMaxPut() > 0 )
+		outBuf.Put( entBuf.Base(), entBuf.TellMaxPut() );
+
+	hdr.physicsBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	if ( physBuf.TellMaxPut() > 0 )
+		outBuf.Put( physBuf.Base(), physBuf.TellMaxPut() );
+
+	hdr.aiBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	if ( aiBuf.TellMaxPut() > 0 )
+		outBuf.Put( aiBuf.Base(), aiBuf.TellMaxPut() );
+
+	hdr.eventQueueOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	if ( evBuf.TellMaxPut() > 0 )
+		outBuf.Put( evBuf.Base(), evBuf.TellMaxPut() );
+
+	hdr.vscriptBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	if ( vsBuf.TellMaxPut() > 0 )
+		outBuf.Put( vsBuf.Base(), vsBuf.TellMaxPut() );
+
+	const int endOffset = outBuf.TellPut();
+	outBuf.SeekPut( CUtlBuffer::SEEK_HEAD, baseOffset );
+	outBuf.Put( &hdr, sizeof( hdr ) );
+	outBuf.SeekPut( CUtlBuffer::SEEK_HEAD, endOffset );
+
+	return true;
+}
+
+bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
+{
+	const int baseOffset = inBuf.TellGet();
+	if ( inBuf.GetBytesRemaining() < (int)sizeof( RPMMapStateHeader_t ) )
+		return false;
+
+	RPMMapStateHeader_t hdr;
+	inBuf.Get( &hdr, sizeof( hdr ) );
+	if ( memcmp( hdr.magic, HL2RPM_MAPSTATE_MAGIC_STR, 8 ) != 0 || hdr.version != HL2RPM_MAPSTATE_VERSION )
+	{
+		Warning( "[hl2rpm_save] Invalid map state header.\n" );
+		return false;
+	}
+
+	// Read tombstones
+	CUtlVector<RPMEntityMatchKey_t> tombstones;
+	if ( hdr.tombstoneCount > 0 )
+	{
+		tombstones.SetCount( (int)hdr.tombstoneCount );
+		inBuf.Get( tombstones.Base(), (int)( hdr.tombstoneCount * sizeof( RPMEntityMatchKey_t ) ) );
+	}
+
+	// Read symbol table
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.symbolTableOffset );
+	CRPMStringSymbolTable syms;
+	if ( !syms.Deserialize( inBuf ) )
+	{
+		Warning( "[hl2rpm_save] Failed to deserialize map symbol table.\n" );
+		return false;
+	}
+
+	m_LastWorldRemap.Reset();
+	m_PendingPlayerRelations.RemoveAll();
+	m_ActiveMapDecals.RemoveAll();
+	CUtlVector<bool> usedBSP;
+	usedBSP.SetCount( m_InitialBSPEntities.Count() );
+	for ( int i = 0; i < usedBSP.Count(); ++i )
+		usedBSP[i] = false;
+
+	// Stage 2: Apply BSP Tombstones (remove dead NPCs, looted items, broken props, fired triggers)
+	for ( int t = 0; t < tombstones.Count(); ++t )
+	{
+		if ( CBaseEntity *pDeadBSP = MatchInitialBSPEntity( tombstones[t], syms, usedBSP ) )
+		{
+			if ( CPhysConstraint *pC = dynamic_cast<CPhysConstraint *>( pDeadBSP ) )
+				pC->Deactivate();
+			UTIL_RemoveImmediate( pDeadBSP );
+		}
+	}
+
+	// Stage 3: Parse entity records, match surviving BSP entities, and instantiate dynamic entities in 5 tiers!
+	struct RestoredEntRecord_t
+	{
+		uint32					persistId;
+		RPMEntityKind_t			kind;
+		RPMDynamicSpawnTier_t	tier;
+		bool					bSkippedDispatchSpawn;
+		CBaseEntity				*pEnt;
+		const void				*pBlobPtr;
+		uint32					blobLen;
+	};
+	CUtlVector<RestoredEntRecord_t> records;
+	records.EnsureCapacity( (int)hdr.entityCount );
+
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.entityTableOffset );
+	for ( uint32 i = 0; i < hdr.entityCount; ++i )
+	{
+		RestoredEntRecord_t rec;
+		rec.persistId = inBuf.GetUnsignedInt();
+		rec.kind = (RPMEntityKind_t)inBuf.GetUnsignedChar();
+		rec.tier = (RPMDynamicSpawnTier_t)inBuf.GetUnsignedChar();
+		rec.bSkippedDispatchSpawn = false;
+		rec.pEnt = NULL;
+
+		if ( rec.kind == RPM_ENTKIND_WORLDSPAWN )
+		{
+			rec.pEnt = GetWorldEntity();
+		}
+		else if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
+		{
+			RPMEntityMatchKey_t mk;
+			inBuf.Get( &mk, sizeof( mk ) );
+			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP );
+		}
+		else if ( rec.kind == RPM_ENTKIND_DYNAMIC_SPAWNED )
+		{
+			const uint32 classSym = inBuf.GetUnsignedInt();
+			const uint32 modelSym = inBuf.GetUnsignedInt();
+			const uint32 nameSym = inBuf.GetUnsignedInt();
+			const int spawnFlags = inBuf.GetInt();
+			Vector orig;
+			QAngle ang;
+			inBuf.Get( &orig, sizeof( Vector ) );
+			inBuf.Get( &ang, sizeof( QAngle ) );
+			const int skin = inBuf.GetInt();
+			const int body = inBuf.GetInt();
+
+			const char *pszClass = syms.GetString( classSym );
+			const char *pszModel = syms.GetString( modelSym );
+			const char *pszName = syms.GetString( nameSym );
+
+			auto InitDynamicEntityProps = [&]( CBaseEntity *pTarget )
+			{
+				pTarget->SetAbsOrigin( orig );
+				pTarget->SetAbsAngles( ang );
+				pTarget->AddSpawnFlags( spawnFlags );
+				if ( pszName && pszName[0] )
+					pTarget->SetName( AllocPooledString( pszName ) );
+				if ( pszModel && pszModel[0] )
+				{
+					CBaseEntity::PrecacheModel( pszModel );
+					pTarget->SetModelName( AllocPooledString( pszModel ) );
+					// CNPC_Citizen::Spawn() -> SelectModel() randomizes m_ModelName unless citizentype == 4 (CT_UNIQUE),
+					// which previously locked m_pStudioHdr to the wrong gender/model before CAI_BaseNPC::Restore()!
+					if ( FClassnameIs( pTarget, "npc_citizen" ) )
+					{
+						pTarget->KeyValue( "citizentype", "4" );
+						pTarget->KeyValue( "model", pszModel );
+					}
+				}
+				if ( CBaseAnimating *pAnim = pTarget->GetBaseAnimating() )
+				{
+					pAnim->m_nSkin = skin;
+					pAnim->m_nBody = body;
+				}
+			};
+
+			CBaseEntity *pCreated = CreateEntityByName( pszClass );
+			if ( pCreated )
+			{
+				InitDynamicEntityProps( pCreated );
+
+				// Logical entities (logic_*, CBaseFilter, CPhysConstraint, etc.), ai_relationship,
+				// and ambient_generic do not create VPhysics objects in Spawn(), and several
+				// self-remove via UTIL_Remove(this) if Spawn() runs before datamap keyfields are restored!
+				const bool bDeferSpawnInit =
+					( dynamic_cast<CLogicalEntity *>( pCreated ) != NULL ) ||
+					FClassnameIs( pCreated, "ambient_generic" ) ||
+					FClassnameIs( pCreated, "ai_relationship" ) ||
+					FClassnameIs( pCreated, "ai_class_relationship" );
+
+				if ( bDeferSpawnInit )
+				{
+					rec.bSkippedDispatchSpawn = true;
+					rec.pEnt = pCreated;
+				}
+				else
+				{
+					DispatchSpawn( pCreated );
+					if ( pCreated->IsMarkedForDeletion() )
+					{
+						// Universal safety net: if Spawn() called UTIL_Remove(this) due to unpopulated
+						// keyfields, leave the doomed shell untouched on g_DeleteList and create a clean
+						// unspawned instance that will initialize via Restore() -> Precache() -> Activate() -> OnRestore()!
+						CBaseEntity *pFallback = CreateEntityByName( pszClass );
+						if ( pFallback )
+						{
+							InitDynamicEntityProps( pFallback );
+							rec.bSkippedDispatchSpawn = true;
+							rec.pEnt = pFallback;
+						}
+					}
+					else
+					{
+						rec.pEnt = pCreated;
+					}
+				}
+			}
+		}
+
+		rec.blobLen = inBuf.GetUnsignedInt();
+		rec.pBlobPtr = ( rec.blobLen > 0 ) ? inBuf.PeekGet() : NULL;
+		inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)rec.blobLen );
+
+		if ( rec.pEnt && !rec.pEnt->IsMarkedForDeletion() )
+			m_LastWorldRemap.RegisterRestoreEntity( rec.persistId, rec.pEnt );
+
+		records.AddToTail( rec );
+	}
+
+	// Stage 4: Restore all entity datamaps (all EHANDLEs resolve cleanly via m_LastWorldRemap!)
+	for ( int i = 0; i < records.Count(); ++i )
+	{
+		RestoredEntRecord_t &rec = records[i];
+		if ( !rec.pEnt || rec.pEnt->IsMarkedForDeletion() || !rec.pBlobPtr || rec.blobLen == 0 )
+			continue;
+
+		// Detach any Spawn()-assigned ground link before Restore() re-applies saved m_hGroundEntity
+		if ( rec.kind != RPM_ENTKIND_WORLDSPAWN )
+			rec.pEnt->SetGroundEntity( NULL );
+
+		CUtlBuffer entBlob( rec.pBlobPtr, (int)rec.blobLen, CUtlBuffer::READ_ONLY );
+		CHL2RPMRestoreAdapter entRestore( &entBlob, &syms, &m_LastWorldRemap );
+		entRestore.SetTimeRebase( hdr.savedCurtime, gpGlobals->curtime, hdr.savedTickCount, gpGlobals->tickcount );
+		rec.pEnt->Restore( entRestore );
+
+		// Ensure restored m_iEFlags never carries a stale EFL_KILLME bit without g_DeleteList
+		rec.pEnt->RemoveEFlags( EFL_KILLME );
+
+		// Refresh gEntList's targetname hash table & deterministic m_nModelIndex after Restore()
+		if ( rec.kind != RPM_ENTKIND_WORLDSPAWN )
+		{
+			string_t restoredName = rec.pEnt->GetEntityName();
+			rec.pEnt->SetName( restoredName );
+
+			if ( rec.pEnt->GetModelName() != NULL_STRING )
+			{
+				const char *pszRestoredModel = STRING( rec.pEnt->GetModelName() );
+				if ( pszRestoredModel && pszRestoredModel[0] )
+				{
+					const int resolvedModelIdx = ( pszRestoredModel[0] == '*' )
+						? modelinfo->GetModelIndex( pszRestoredModel )
+						: CBaseEntity::PrecacheModel( pszRestoredModel );
+					if ( resolvedModelIdx > 0 && rec.pEnt->GetModelIndex() != resolvedModelIdx )
+					{
+						rec.pEnt->SetModelIndex( resolvedModelIdx );
+					}
+				}
+			}
+		}
+	}
+
+	// Stage 5a: Activate dynamic non-constraint entities & call OnRestore() across restored entities
+	for ( int i = 0; i < records.Count(); ++i )
+	{
+		RestoredEntRecord_t &rec = records[i];
+		if ( !rec.pEnt || rec.pEnt->IsMarkedForDeletion() || rec.kind == RPM_ENTKIND_WORLDSPAWN )
+			continue;
+
+		if ( rec.bSkippedDispatchSpawn && !FClassnameIs( rec.pEnt, "ambient_generic" ) )
+		{
+			rec.pEnt->Precache();
+		}
+
+		if ( rec.kind == RPM_ENTKIND_DYNAMIC_SPAWNED && dynamic_cast<CPhysConstraint *>( rec.pEnt ) == NULL )
+		{
+			rec.pEnt->Activate();
+		}
+		else if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
+		{
+			// If a Hammer-placed CDeferredLight was switched on/off, refresh its networked flags
+			if ( dynamic_cast<CDeferredLight *>( rec.pEnt ) != NULL )
+				rec.pEnt->Activate();
+		}
+
+		rec.pEnt->OnRestore();
+	}
+
+	// Stage 5b & 5c: Restore rigid bodies, ragdolls, vehicles, shadow pushers & reconcile CPhysConstraints
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.physicsBlockOffset );
+	HL2RPMSavePhysics::RestorePhysicsBlock( inBuf, m_LastWorldRemap, false, vec3_origin );
+
+	// Stage 6: Restore AI Squads, Enemy Memories & Point Templates
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.aiBlockOffset );
+	{
+		CHL2RPMRestoreAdapter aiRestore( &inBuf, &syms, &m_LastWorldRemap );
+		aiRestore.SetTimeRebase( hdr.savedCurtime, gpGlobals->curtime, hdr.savedTickCount, gpGlobals->tickcount );
+
+		ISaveRestoreBlockHandler *pAI = GetAISaveRestoreBlockHandler();
+		aiRestore.StartBlock();
+		if ( pAI )
+		{
+			pAI->PreRestore();
+			pAI->ReadRestoreHeaders( &aiRestore );
+			pAI->Restore( &aiRestore, false );
+			pAI->PostRestore();
+		}
+		aiRestore.EndBlock();
+
+		ISaveRestoreBlockHandler *pTemplates = GetTemplateSaveRestoreBlockHandler();
+		aiRestore.StartBlock();
+		if ( pTemplates )
+		{
+			pTemplates->PreRestore();
+			pTemplates->ReadRestoreHeaders( &aiRestore );
+			pTemplates->Restore( &aiRestore, false );
+			pTemplates->PostRestore();
+		}
+		aiRestore.EndBlock();
+	}
+
+	// Stage 6b: Resynchronize NPC studio sequences, ground-speed playback & daily routines
+	// so restored NPCs never glide in sequence 0 ("ragdoll" reference pose) after load.
+	{
+		CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
+		const int nAIs = g_AI_Manager.NumAIs();
+		for ( int i = 0; i < nAIs; ++i )
+		{
+			CAI_BaseNPC *pNPC = ppAIs[i];
+			if ( !pNPC || pNPC->IsMarkedForDeletion() || !pNPC->IsAlive() || !pNPC->GetModelPtr() )
+				continue;
+
+			int seq = pNPC->GetSequence();
+			const char *pszSeqName = ( seq >= 0 && pNPC->IsValidSequence( seq ) ) ? pNPC->GetSequenceName( seq ) : "";
+			const bool bInRagdollRefPose = ( seq == 0 && pszSeqName && !Q_stricmp( pszSeqName, "ragdoll" ) );
+
+			if ( seq < 0 || !pNPC->IsValidSequence( seq ) || bInRagdollRefPose )
+			{
+				Activity targetAct = pNPC->GetActivity();
+				if ( targetAct <= ACT_RESET )
+					targetAct = ACT_IDLE;
+
+				int newSeq = pNPC->SelectWeightedSequence( targetAct );
+				if ( newSeq <= 0 && targetAct != ACT_IDLE )
+					newSeq = pNPC->SelectWeightedSequence( ACT_IDLE );
+				if ( newSeq <= 0 )
+					newSeq = pNPC->LookupSequence( "idle_subtle" );
+				if ( newSeq <= 0 )
+					newSeq = pNPC->LookupSequence( "Idle01" );
+
+				if ( newSeq > 0 && pNPC->IsValidSequence( newSeq ) )
+				{
+					pNPC->SetSequence( newSeq );
+					pNPC->ResetSequenceInfo();
+				}
+			}
+			else
+			{
+				const float flSavedCycle = pNPC->GetCycle();
+				const float flSavedRate = pNPC->GetPlaybackRate();
+				pNPC->ResetSequenceInfo();
+				pNPC->SetCycle( flSavedCycle );
+				if ( flSavedRate > 0.0f )
+					pNPC->SetPlaybackRate( flSavedRate );
+			}
+
+			// Strip stale transient animation overlay gestures whose m_flLayerAnimtime (FIELD_FLOAT)
+			// was not rebased across load, preventing random stray gestures/poses on restored citizens.
+			pNPC->RemoveAllGestures();
+
+			CAI_RPMRoutineBehavior *pRoutine = NULL;
+			if ( pNPC->GetBehavior( &pRoutine ) && pRoutine )
+			{
+				pRoutine->OnSaveSystemRestore();
+			}
+		}
+	}
+
+	// Restore EventQueue (rebased pending I/O events)
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.eventQueueOffset );
+	{
+		CHL2RPMRestoreAdapter evRestore( &inBuf, &syms, &m_LastWorldRemap );
+		evRestore.SetTimeRebase( hdr.savedCurtime, gpGlobals->curtime, hdr.savedTickCount, gpGlobals->tickcount );
+
+		g_EventQueue.Clear();
+		ISaveRestoreBlockHandler *pEV = GetEventQueueSaveRestoreBlockHandler();
+		evRestore.StartBlock();
+		if ( pEV )
+		{
+			pEV->PreRestore();
+			pEV->ReadRestoreHeaders( &evRestore );
+			pEV->Restore( &evRestore, false );
+			pEV->PostRestore();
+		}
+		evRestore.EndBlock();
+
+		if ( inBuf.GetBytesRemaining() >= (int)sizeof( uint32 ) &&
+			 inBuf.TellGet() < baseOffset + (int)hdr.vscriptBlockOffset )
+		{
+			const uint32 nExtra = inBuf.GetUnsignedInt();
+			for ( uint32 x = 0; x < nExtra; ++x )
+			{
+				char szTag[SIZE_BLOCK_NAME_BUF];
+				evRestore.StartBlock( szTag );
+				for ( int k = 0; k < m_ExtraMapCallbacks.Count(); ++k )
+				{
+					if ( !Q_stricmp( m_ExtraMapCallbacks[k].tag.Get(), szTag ) && m_ExtraMapCallbacks[k].fnRestore )
+					{
+						m_ExtraMapCallbacks[k].fnRestore( &evRestore );
+						break;
+					}
+				}
+				evRestore.EndBlock();
+			}
+		}
+	}
+
+	// Stage 7: Restore VScript scopes
+	inBuf.SeekGet( CUtlBuffer::SEEK_HEAD, baseOffset + (int)hdr.vscriptBlockOffset );
+	{
+		CHL2RPMRestoreAdapter vsRestore( &inBuf, &syms, &m_LastWorldRemap );
+		vsRestore.SetTimeRebase( hdr.savedCurtime, gpGlobals->curtime, hdr.savedTickCount, gpGlobals->tickcount );
+
+		ISaveRestoreBlockHandler *pVS = GetVScriptSaveRestoreBlockHandler();
+		vsRestore.StartBlock();
+		if ( pVS )
+		{
+			pVS->PreRestore();
+			pVS->ReadRestoreHeaders( &vsRestore );
+			pVS->Restore( &vsRestore, false );
+			pVS->PostRestore();
+		}
+		vsRestore.EndBlock();
+	}
+
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Player State Serialization & Restoration ('PLYR')
+//-----------------------------------------------------------------------------
+bool CHL2RPMSaveSystem::WritePlayerStateToStruct( CBasePlayer *pPlayer, SavedPlayerBlob_t &outPlayer, const CRPMEntityRemapTable *pMapRemap )
+{
+	if ( !pPlayer )
+		return false;
+
+	outPlayer.weapons.RemoveAll();
+	outPlayer.origin = pPlayer->GetAbsOrigin();
+	outPlayer.absAngles = pPlayer->GetAbsAngles();
+	outPlayer.eyeAngles = pPlayer->EyeAngles();
+	outPlayer.velocity = pPlayer->GetAbsVelocity();
+	outPlayer.punchAngle = pPlayer->GetPunchAngle();
+	outPlayer.punchAngleVel = pPlayer->m_Local.m_vecPunchAngleVel;
+	outPlayer.health = pPlayer->GetHealth();
+	outPlayer.maxHealth = pPlayer->GetMaxHealth();
+	outPlayer.armorValue = pPlayer->ArmorValue();
+	outPlayer.bWearingSuit = pPlayer->IsSuitEquipped();
+	outPlayer.suitTheme = pPlayer->m_Local.m_iSuitTheme;
+	outPlayer.bDucked = ( pPlayer->GetFlags() & FL_DUCKING ) != 0;
+	outPlayer.bWeaponHolstered = RPMWeapons::IsAway( pPlayer );
+	outPlayer.flags = pPlayer->GetFlags();
+	outPlayer.fov = pPlayer->GetFOV();
+
+	CHL2_Player *pHL2 = dynamic_cast<CHL2_Player *>( pPlayer );
+	outPlayer.suitPower = pHL2 ? pHL2->SuitPower_GetCurrentPercentage() : 100.0f;
+	outPlayer.bFlashlightOn = pHL2 ? ( pHL2->FlashlightIsOn() != 0 ) : pPlayer->IsEffectActive( EF_DIMLIGHT );
+
+	outPlayer.vehiclePersistId = RPM_PERSIST_ID_INVALID;
+	outPlayer.vehicleRole = VEHICLE_ROLE_DRIVER;
+	if ( pPlayer->IsInAVehicle() && pPlayer->GetVehicleEntity() && pMapRemap )
+	{
+		outPlayer.vehiclePersistId = pMapRemap->GetPersistIdForEntity( pPlayer->GetVehicleEntity() );
+	}
+
+	for ( int a = 0; a < MAX_AMMO_TYPES; ++a )
+		outPlayer.ammo[a] = pPlayer->GetAmmoCount( a );
+
+	CBaseCombatWeapon *pActive = pPlayer->GetActiveWeapon();
+	CBaseCombatWeapon *pLast = pPlayer->Weapon_GetLast();
+
+	CRPMStringSymbolTable wepSyms;
+	for ( int w = 0; w < pPlayer->WeaponCount(); ++w )
+	{
+		CBaseCombatWeapon *pWep = pPlayer->GetWeapon( w );
+		if ( !pWep )
+			continue;
+
+		SavedWeaponEntry_t &we = outPlayer.weapons[outPlayer.weapons.AddToTail()];
+		we.classname = pWep->GetClassname();
+		we.subType = pWep->GetSubType();
+		we.clip1 = pWep->m_iClip1;
+		we.clip2 = pWep->m_iClip2;
+		we.primaryAmmoType = pWep->GetPrimaryAmmoType();
+		we.secondaryAmmoType = pWep->GetSecondaryAmmoType();
+		we.bIsActive = ( pWep == pActive );
+		we.bIsLast = ( pWep == pLast );
+
+		wepSyms.Reset();
+		CUtlBuffer rawWep;
+		CHL2RPMSaveAdapter wepSave( &rawWep, &wepSyms, pMapRemap );
+		wepSave.SetSavedTimeBase( gpGlobals->curtime, gpGlobals->tickcount );
+		pWep->Save( wepSave );
+
+		wepSyms.Serialize( we.datamapBlob );
+		we.datamapBlob.PutFloat( gpGlobals->curtime );
+		we.datamapBlob.PutInt( gpGlobals->tickcount );
+		we.datamapBlob.PutUnsignedInt( (uint32)rawWep.TellMaxPut() );
+		if ( rawWep.TellMaxPut() > 0 )
+			we.datamapBlob.Put( rawWep.Base(), rawWep.TellMaxPut() );
+	}
+	return true;
+}
+
+void CHL2RPMSaveSystem::SerializePlayerStruct( const SavedPlayerBlob_t &inPlayer, CUtlBuffer &outBuf )
+{
+	outBuf.Put( &inPlayer.origin, sizeof( Vector ) );
+	outBuf.Put( &inPlayer.absAngles, sizeof( QAngle ) );
+	outBuf.Put( &inPlayer.eyeAngles, sizeof( QAngle ) );
+	outBuf.Put( &inPlayer.velocity, sizeof( Vector ) );
+	outBuf.Put( &inPlayer.punchAngle, sizeof( QAngle ) );
+	outBuf.Put( &inPlayer.punchAngleVel, sizeof( QAngle ) );
+	outBuf.PutInt( inPlayer.health );
+	outBuf.PutInt( inPlayer.maxHealth );
+	outBuf.PutInt( inPlayer.armorValue );
+	outBuf.PutFloat( inPlayer.suitPower );
+	outBuf.PutUnsignedChar( inPlayer.bWearingSuit ? 1u : 0u );
+	outBuf.PutInt( inPlayer.suitTheme );
+	outBuf.PutUnsignedChar( inPlayer.bFlashlightOn ? 1u : 0u );
+	outBuf.PutUnsignedChar( inPlayer.bDucked ? 1u : 0u );
+	outBuf.PutUnsignedChar( inPlayer.bWeaponHolstered ? 1u : 0u );
+	outBuf.PutInt( inPlayer.flags );
+	outBuf.PutInt( inPlayer.fov );
+	outBuf.PutUnsignedInt( inPlayer.vehiclePersistId );
+	outBuf.PutInt( inPlayer.vehicleRole );
+	outBuf.Put( inPlayer.ammo, sizeof( inPlayer.ammo ) );
+
+	const uint32 wepCount = (uint32)inPlayer.weapons.Count();
+	outBuf.PutUnsignedInt( wepCount );
+	for ( uint32 i = 0; i < wepCount; ++i )
+	{
+		const SavedWeaponEntry_t &we = inPlayer.weapons[(int)i];
+		const char *pszCls = we.classname.Get();
+		const uint32 clsLen = (uint32)Q_strlen( pszCls );
+		outBuf.PutUnsignedInt( clsLen );
+		if ( clsLen > 0 )
+			outBuf.Put( pszCls, (int)clsLen );
+
+		outBuf.PutInt( we.subType );
+		outBuf.PutInt( we.clip1 );
+		outBuf.PutInt( we.clip2 );
+		outBuf.PutInt( we.primaryAmmoType );
+		outBuf.PutInt( we.secondaryAmmoType );
+		outBuf.PutUnsignedChar( we.bIsActive ? 1u : 0u );
+		outBuf.PutUnsignedChar( we.bIsLast ? 1u : 0u );
+
+		const uint32 blobLen = (uint32)we.datamapBlob.TellMaxPut();
+		outBuf.PutUnsignedInt( blobLen );
+		if ( blobLen > 0 )
+			outBuf.Put( we.datamapBlob.Base(), (int)blobLen );
+	}
+}
+
+bool CHL2RPMSaveSystem::DeserializePlayerStruct( CUtlBuffer &inBuf, SavedPlayerBlob_t &outPlayer )
+{
+	outPlayer.weapons.RemoveAll();
+	if ( inBuf.GetBytesRemaining() < 64 )
+		return false;
+
+	inBuf.Get( &outPlayer.origin, sizeof( Vector ) );
+	inBuf.Get( &outPlayer.absAngles, sizeof( QAngle ) );
+	inBuf.Get( &outPlayer.eyeAngles, sizeof( QAngle ) );
+	inBuf.Get( &outPlayer.velocity, sizeof( Vector ) );
+	inBuf.Get( &outPlayer.punchAngle, sizeof( QAngle ) );
+	inBuf.Get( &outPlayer.punchAngleVel, sizeof( QAngle ) );
+	outPlayer.health = inBuf.GetInt();
+	outPlayer.maxHealth = inBuf.GetInt();
+	outPlayer.armorValue = inBuf.GetInt();
+	outPlayer.suitPower = inBuf.GetFloat();
+	outPlayer.bWearingSuit = inBuf.GetUnsignedChar() != 0;
+	outPlayer.suitTheme = inBuf.GetInt();
+	outPlayer.bFlashlightOn = inBuf.GetUnsignedChar() != 0;
+	outPlayer.bDucked = inBuf.GetUnsignedChar() != 0;
+	outPlayer.bWeaponHolstered = inBuf.GetUnsignedChar() != 0;
+	outPlayer.flags = inBuf.GetInt();
+	outPlayer.fov = inBuf.GetInt();
+	outPlayer.vehiclePersistId = inBuf.GetUnsignedInt();
+	outPlayer.vehicleRole = inBuf.GetInt();
+	inBuf.Get( outPlayer.ammo, sizeof( outPlayer.ammo ) );
+
+	const uint32 wepCount = inBuf.GetUnsignedInt();
+	if ( wepCount > 128u )
+		return false;
+
+	for ( uint32 i = 0; i < wepCount; ++i )
+	{
+		SavedWeaponEntry_t &we = outPlayer.weapons[outPlayer.weapons.AddToTail()];
+		const uint32 clsLen = inBuf.GetUnsignedInt();
+		if ( clsLen > 256u || clsLen > (uint32)inBuf.GetBytesRemaining() )
+			return false;
+		char szCls[260];
+		if ( clsLen > 0 )
+			inBuf.Get( szCls, (int)clsLen );
+		szCls[clsLen] = '\0';
+		we.classname = szCls;
+
+		we.subType = inBuf.GetInt();
+		we.clip1 = inBuf.GetInt();
+		we.clip2 = inBuf.GetInt();
+		we.primaryAmmoType = inBuf.GetInt();
+		we.secondaryAmmoType = inBuf.GetInt();
+		we.bIsActive = inBuf.GetUnsignedChar() != 0;
+		we.bIsLast = inBuf.GetUnsignedChar() != 0;
+
+		const uint32 blobLen = inBuf.GetUnsignedInt();
+		if ( blobLen > (uint32)inBuf.GetBytesRemaining() )
+			return false;
+		if ( blobLen > 0 )
+		{
+			we.datamapBlob.Put( inBuf.PeekGet(), (int)blobLen );
+			inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)blobLen );
+		}
+	}
+	return true;
+}
+
+void CHL2RPMSaveSystem::ApplyPlayerStructToLivePlayer( CBasePlayer *pPlayer, const SavedPlayerBlob_t &inPlayer )
+{
+	if ( !pPlayer )
+		return;
+
+	// If game was saved while seated on CRPMSeatActor, ensure normal walk state
+	pPlayer->RemoveEffects( EF_NODRAW );
+	pPlayer->RemoveSolidFlags( FSOLID_NOT_SOLID );
+	pPlayer->SetMoveType( MOVETYPE_WALK );
+	engine->ClientCommand( pPlayer->edict(), "rpm_seat_cam 0\n" );
+
+	// Restore suit, vitals, and armor
+	if ( inPlayer.bWearingSuit )
+		pPlayer->EquipSuit( false );
+	else
+		pPlayer->RemoveSuit();
+
+	pPlayer->m_Local.m_iSuitTheme = inPlayer.suitTheme;
+	pPlayer->SetMaxHealth( Max( 1, inPlayer.maxHealth ) );
+	pPlayer->SetHealth( Max( 1, inPlayer.health ) );
+	pPlayer->SetArmorValue( Max( 0, inPlayer.armorValue ) );
+	pPlayer->pl.deadflag = false;
+
+	if ( CHL2_Player *pHL2 = dynamic_cast<CHL2_Player *>( pPlayer ) )
+	{
+		pHL2->SuitPower_SetCharge( inPlayer.suitPower );
+		if ( inPlayer.bFlashlightOn && !pHL2->FlashlightIsOn() )
+			pHL2->FlashlightTurnOn();
+		else if ( !inPlayer.bFlashlightOn && pHL2->FlashlightIsOn() )
+			pHL2->FlashlightTurnOff();
+	}
+
+	// Restore crouch hull state before teleporting so ducked spaces don't clip ceiling
+	if ( inPlayer.bDucked )
+	{
+		pPlayer->AddFlag( FL_DUCKING );
+		pPlayer->m_Local.m_bDucked = true;
+		pPlayer->m_Local.m_bDucking = false;
+		pPlayer->SetCollisionBounds( VEC_DUCK_HULL_MIN, VEC_DUCK_HULL_MAX );
+		pPlayer->SetViewOffset( VEC_DUCK_VIEW );
+	}
+	else
+	{
+		pPlayer->RemoveFlag( FL_DUCKING );
+		pPlayer->m_Local.m_bDucked = false;
+		pPlayer->m_Local.m_bDucking = false;
+		pPlayer->SetCollisionBounds( VEC_HULL_MIN, VEC_HULL_MAX );
+		pPlayer->SetViewOffset( VEC_VIEW );
+	}
+
+	// Strip default spawn items & rebuild saved weapons + ammo
+	RPMWeapons::SetBusy( true );
+	pPlayer->RemoveAllItems( false );
+	for ( int a = 0; a < MAX_AMMO_TYPES; ++a )
+		pPlayer->SetAmmoCount( inPlayer.ammo[a], a );
+
+	CBaseCombatWeapon *pActiveWep = NULL;
+	CBaseCombatWeapon *pLastWep = NULL;
+
+	for ( int i = 0; i < inPlayer.weapons.Count(); ++i )
+	{
+		const SavedWeaponEntry_t &we = inPlayer.weapons[i];
+		CBaseEntity *pCreated = CreateEntityByName( we.classname.Get() );
+		CBaseCombatWeapon *pWep = dynamic_cast<CBaseCombatWeapon *>( pCreated );
+		if ( !pWep )
+		{
+			if ( pCreated )
+				UTIL_RemoveImmediate( pCreated );
+			continue;
+		}
+
+		pWep->SetAbsOrigin( inPlayer.origin );
+		DispatchSpawn( pWep );
+
+		// Restore weapon custom fields (e.g. firemode, attachments, reload state)
+		if ( we.datamapBlob.TellMaxPut() > 0 )
+		{
+			CUtlBuffer wb( we.datamapBlob.Base(), we.datamapBlob.TellMaxPut(), CUtlBuffer::READ_ONLY );
+			CRPMStringSymbolTable wepSyms;
+			if ( wepSyms.Deserialize( wb ) && wb.GetBytesRemaining() >= (int)( sizeof( float ) + sizeof( int ) + sizeof( uint32 ) ) )
+			{
+				const float savedWepTime = wb.GetFloat();
+				const int savedWepTick = wb.GetInt();
+				const uint32 rawLen = wb.GetUnsignedInt();
+				if ( rawLen > 0 && rawLen <= (uint32)wb.GetBytesRemaining() )
+				{
+					CUtlBuffer rawBuf( wb.PeekGet(), (int)rawLen, CUtlBuffer::READ_ONLY );
+					CHL2RPMRestoreAdapter wepRestore( &rawBuf, &wepSyms, &m_LastWorldRemap );
+					wepRestore.SetTimeRebase( savedWepTime, gpGlobals->curtime, savedWepTick, gpGlobals->tickcount );
+					pWep->Restore( wepRestore );
+				}
+			}
+		}
+
+		pWep->SetSubType( we.subType );
+		pWep->m_iClip1 = we.clip1;
+		pWep->m_iClip2 = we.clip2;
+		pPlayer->Weapon_Equip( pWep );
+		pWep->OnRestore();
+
+		if ( we.bIsActive )
+			pActiveWep = pWep;
+		if ( we.bIsLast )
+			pLastWep = pWep;
+	}
+
+	// Re-apply exact ammo counts (Weapon_Equip may add default pickup ammo)
+	for ( int a = 0; a < MAX_AMMO_TYPES; ++a )
+		pPlayer->SetAmmoCount( inPlayer.ammo[a], a );
+
+	if ( pLastWep )
+		pPlayer->Weapon_SetLast( pLastWep );
+	if ( pActiveWep )
+		pPlayer->Weapon_Switch( pActiveWep );
+	RPMWeapons::SetBusy( false );
+
+	if ( inPlayer.bWeaponHolstered )
+		RPMWeapons::PutAway( pPlayer );
+
+	// Position, velocity & client viewangles (SnapEyeAngles sets pl.fixangle = FIXANGLE_ABSOLUTE)
+	pPlayer->Teleport( &inPlayer.origin, &inPlayer.absAngles, &inPlayer.velocity );
+	pPlayer->SnapEyeAngles( inPlayer.eyeAngles );
+	pPlayer->SetPunchAngle( inPlayer.punchAngle );
+	pPlayer->m_Local.m_vecPunchAngleVel = inPlayer.punchAngleVel;
+
+	// Re-enter vehicle if saved while driving
+	if ( inPlayer.vehiclePersistId != RPM_PERSIST_ID_INVALID )
+	{
+		if ( CBaseEntity *pVehEnt = m_LastWorldRemap.ResolveEntity( inPlayer.vehiclePersistId ) )
+		{
+			if ( IServerVehicle *pServerVeh = pVehEnt->GetServerVehicle() )
+				pPlayer->GetInVehicle( pServerVeh, inPlayer.vehicleRole );
+		}
+	}
+
+	// Re-bind any NPC enemy/target pointers & sync full RPG HUD to client
+	QuestSystem().SendQuestLogToPlayer( pPlayer );
+	QuestSystem().ForceMarkers();
+	InventorySystem::SyncPlayerAmmoWithInventory( pPlayer );
+	engine->ClientCommand( pPlayer->edict(), "rpm_save_client_restored\n" );
+}
+
+//-----------------------------------------------------------------------------
+// Visited-Maps History Archive ('HIST') & Session Disk Mirror
+//-----------------------------------------------------------------------------
+void CHL2RPMSaveSystem::SaveMapBlobToSessionDisk( const char *pszMapName, const CUtlBuffer &blob )
+{
+	EnsureSaveDirectories();
+	char szBare[64];
+	NormalizeBareMapName( pszMapName, szBare, sizeof( szBare ) );
+	if ( !szBare[0] )
+		return;
+
+	char szPath[MAX_PATH];
+	Q_snprintf( szPath, sizeof( szPath ), "%s/%s%s", HL2RPM_SAVE_SESSION_DIR, szBare, HL2RPM_MAPSTATE_EXT );
+	FileHandle_t fh = filesystem->Open( szPath, "wb", "MOD" );
+	if ( fh != FILESYSTEM_INVALID_HANDLE )
+	{
+		if ( blob.TellMaxPut() > 0 )
+			filesystem->Write( blob.Base(), blob.TellMaxPut(), fh );
+		filesystem->Close( fh );
+	}
+}
+
+bool CHL2RPMSaveSystem::LoadMapBlobFromSessionDisk( const char *pszMapName, CUtlBuffer &outBlob )
+{
+	char szBare[64];
+	NormalizeBareMapName( pszMapName, szBare, sizeof( szBare ) );
+	if ( !szBare[0] )
+		return false;
+
+	char szPath[MAX_PATH];
+	Q_snprintf( szPath, sizeof( szPath ), "%s/%s%s", HL2RPM_SAVE_SESSION_DIR, szBare, HL2RPM_MAPSTATE_EXT );
+	return filesystem->ReadFile( szPath, "MOD", outBlob );
+}
+
+void CHL2RPMSaveSystem::ClearSessionDiskCache()
+{
+	FileFindHandle_t hFind = FILESYSTEM_INVALID_FIND_HANDLE;
+	CUtlVector<CUtlString> toDelete;
+	for ( const char *f = filesystem->FindFirstEx( "SAVE/_session/*.rpmhl1", "MOD", &hFind );
+		  f != NULL;
+		  f = filesystem->FindNext( hFind ) )
+	{
+		toDelete.AddToTail( CUtlString( CFmtStr( "%s/%s", HL2RPM_SAVE_SESSION_DIR, f ).Access() ) );
+	}
+	if ( hFind != FILESYSTEM_INVALID_FIND_HANDLE )
+		filesystem->FindClose( hFind );
+
+	for ( int i = 0; i < toDelete.Count(); ++i )
+		filesystem->RemoveFile( toDelete[i].Get(), "MOD" );
+
+	if ( filesystem->FileExists( HL2RPM_RESTORE_DECALS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_DECALS_REL, "MOD" );
+	if ( filesystem->FileExists( HL2RPM_RESTORE_SHELLS_REL, "MOD" ) )
+		filesystem->RemoveFile( HL2RPM_RESTORE_SHELLS_REL, "MOD" );
+}
+
+void CHL2RPMSaveSystem::ResetSessionForNewGame()
+{
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+		delete m_SessionMapCache[i];
+	m_SessionMapCache.RemoveAll();
+	m_ActiveMapDecals.RemoveAll();
+	m_PendingLoadSlot.Clear();
+	ClearSessionDiskCache();
+	m_flAccumulatedPlaytimeSec = 0.0f;
+	m_ePendingMode = PENDING_NONE;
+	m_PendingGlobalChunk.Purge();
+	m_PendingWorldChunk.Purge();
+	m_PendingTransitionCarried.RemoveAll();
+}
+
+void CHL2RPMSaveSystem::WriteHistoryChunk( CUtlBuffer &outBuf, const char *pszExcludeCurrentMap )
+{
+	char szCurBare[64];
+	NormalizeBareMapName( pszExcludeCurrentMap, szCurBare, sizeof( szCurBare ) );
+
+	uint32 count = 0;
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+	{
+		if ( Q_stricmp( m_SessionMapCache.GetElementName( i ), szCurBare ) != 0 &&
+			 m_SessionMapCache[i] && m_SessionMapCache[i]->TellMaxPut() > 0 )
+		{
+			++count;
+		}
+	}
+
+	outBuf.PutUnsignedInt( count );
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+	{
+		const char *pszMap = m_SessionMapCache.GetElementName( i );
+		CUtlBuffer *pBlob = m_SessionMapCache[i];
+		if ( !pBlob || pBlob->TellMaxPut() <= 0 || !Q_stricmp( pszMap, szCurBare ) )
+			continue;
+
+		char fixedName[64];
+		memset( fixedName, 0, sizeof( fixedName ) );
+		Q_strncpy( fixedName, pszMap, sizeof( fixedName ) );
+		outBuf.Put( fixedName, sizeof( fixedName ) );
+
+		const uint32 blobBytes = (uint32)pBlob->TellMaxPut();
+		outBuf.PutUnsignedInt( blobBytes );
+		outBuf.Put( pBlob->Base(), (int)blobBytes );
+	}
+}
+
+bool CHL2RPMSaveSystem::ReadHistoryChunk( CUtlBuffer &inBuf )
+{
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+		delete m_SessionMapCache[i];
+	m_SessionMapCache.RemoveAll();
+	ClearSessionDiskCache();
+
+	if ( inBuf.GetBytesRemaining() < (int)sizeof( uint32 ) )
+		return false;
+
+	const uint32 count = inBuf.GetUnsignedInt();
+	if ( count > 1024u )
+		return false;
+
+	for ( uint32 i = 0; i < count; ++i )
+	{
+		if ( inBuf.GetBytesRemaining() < 64 + (int)sizeof( uint32 ) )
+			return false;
+
+		char fixedName[64];
+		inBuf.Get( fixedName, sizeof( fixedName ) );
+		fixedName[sizeof( fixedName ) - 1] = '\0';
+
+		const uint32 blobBytes = inBuf.GetUnsignedInt();
+		if ( blobBytes > (uint32)inBuf.GetBytesRemaining() )
+			return false;
+
+		CUtlBuffer *pBuf = new CUtlBuffer( 0, (int)blobBytes, 0 );
+		if ( blobBytes > 0 )
+		{
+			pBuf->Put( inBuf.PeekGet(), (int)blobBytes );
+			inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)blobBytes );
+		}
+
+		char szBare[64];
+		NormalizeBareMapName( fixedName, szBare, sizeof( szBare ) );
+		if ( szBare[0] )
+		{
+			m_SessionMapCache.Insert( szBare, pBuf );
+			SaveMapBlobToSessionDisk( szBare, *pBuf );
+		}
+		else
+		{
+			delete pBuf;
+		}
+	}
+	return true;
+}
+
+//-----------------------------------------------------------------------------
+// Save / Load / Reload / Autosave Entry Points
+//-----------------------------------------------------------------------------
+bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlags, const char *pszCustomTitle )
+{
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	if ( !pPlayer || !pPlayer->IsAlive() || pPlayer->pl.deadflag )
+	{
+		DevMsg( "[hl2rpm_save] Cannot save while dead or before player spawns.\n" );
+		return false;
+	}
+
+	EnsureSaveDirectories();
+
+	char szSlot[128];
+	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
+
+	// Rotate backup slot for quick & autosave
+	if ( !Q_stricmp( szSlot, "quick" ) || !Q_stricmp( szSlot, "autosave" ) )
+	{
+		CFmtStr curSav( "SAVE/%s.rpmsav", szSlot );
+		CFmtStr bakSav( "SAVE/%s01.rpmsav", szSlot );
+		CFmtStr curTga( "SAVE/%s.tga", szSlot );
+		CFmtStr bakTga( "SAVE/%s01.tga", szSlot );
+		CFmtStr curShl( "SAVE/%s%s", szSlot, HL2RPM_SHELLS_EXT );
+		CFmtStr bakShl( "SAVE/%s01%s", szSlot, HL2RPM_SHELLS_EXT );
+
+		CUtlBuffer tmp;
+		if ( filesystem->ReadFile( curSav.Access(), "MOD", tmp ) )
+			filesystem->WriteFile( bakSav.Access(), "MOD", tmp );
+		tmp.Purge();
+		if ( filesystem->ReadFile( curTga.Access(), "MOD", tmp ) )
+			filesystem->WriteFile( bakTga.Access(), "MOD", tmp );
+		tmp.Purge();
+		if ( filesystem->ReadFile( curShl.Access(), "MOD", tmp ) )
+			filesystem->WriteFile( bakShl.Access(), "MOD", tmp );
+		else if ( filesystem->FileExists( bakShl.Access(), "MOD" ) )
+			filesystem->RemoveFile( bakShl.Access(), "MOD" );
+	}
+
+	// Build chunks in deterministic order: WRLD first (populates m_LastWorldRemap), then GLOB, PLYR, HIST
+	CUtlBuffer chunkWrld, chunkGlob, chunkPlyr, chunkHist, chunkSymb;
+	CRPMStringSymbolTable headerSyms;
+	headerSyms.Serialize( chunkSymb );
+
+	if ( !WriteCurrentMapState( chunkWrld, NULL ) )
+		return false;
+	if ( !WriteGlobalChunk( chunkGlob ) )
+		return false;
+
+	SavedPlayerBlob_t playerState;
+	if ( !WritePlayerStateToStruct( pPlayer, playerState, &m_LastWorldRemap ) )
+		return false;
+	SerializePlayerStruct( playerState, chunkPlyr );
+
+	char szBareMap[64];
+	NormalizeBareMapName( STRING( gpGlobals->mapname ), szBareMap, sizeof( szBareMap ) );
+	WriteHistoryChunk( chunkHist, szBareMap );
+
+	// Populate rich 384-byte RPMSaveFileHeader_t for instant UI browsing
+	RPMSaveFileHeader_t hdr;
+	memset( &hdr, 0, sizeof( hdr ) );
+	memcpy( hdr.magic, HL2RPM_SAVE_MAGIC_STR, 8 );
+	hdr.formatVersion = HL2RPM_SAVE_FORMAT_VERSION;
+	hdr.flags = saveFlags;
+	hdr.saveTimestampUTC = (uint64)time( NULL );
+	hdr.totalPlaytimeSec = m_flAccumulatedPlaytimeSec;
+	hdr.worldDay = Max( 1, RPMState::Section( "clock" )->GetInt( "day", 1 ) );
+	hdr.worldHours = RPMWorld::GetHours();
+	hdr.playerLevel = Max( 1, RPMChar::Level() );
+	hdr.playerHealth = pPlayer->GetHealth();
+	hdr.playerMaxHealth = pPlayer->GetMaxHealth();
+	hdr.playerArmor = pPlayer->ArmorValue();
+	hdr.suitTheme = pPlayer->m_Local.m_iSuitTheme;
+	Q_strncpy( hdr.mapName, szBareMap, sizeof( hdr.mapName ) );
+
+	// Resolve current CK location zone name if inside one
+	hdr.locationName[0] = '\0';
+	for ( int z = 0; z < RPMWorld::ZoneCount(); ++z )
+	{
+		if ( RPMWorld::IsInZone( z, pPlayer->GetAbsOrigin() ) )
+		{
+			if ( KeyValues *pZK = RPMWorld::ZoneKeys( z ) )
+			{
+				const char *pszLoc = RPMLogic::Localized( pZK, "display_name" );
+				if ( pszLoc && pszLoc[0] )
+				{
+					Q_strncpy( hdr.locationName, pszLoc, sizeof( hdr.locationName ) );
+					break;
+				}
+			}
+		}
+	}
+	if ( !hdr.locationName[0] )
+		Q_strncpy( hdr.locationName, szBareMap, sizeof( hdr.locationName ) );
+
+	// Resolve tracked quest title
+	const char *pszTrackedId = RPMState::Section( "player" )->GetString( "tracked", "" );
+	if ( pszTrackedId && pszTrackedId[0] )
+	{
+		if ( const QuestDef *pQ = QuestSystem().FindQuestDef( pszTrackedId ) )
+			Q_strncpy( hdr.activeQuest, pQ->title.Get(), sizeof( hdr.activeQuest ) );
+	}
+	Q_strncpy( hdr.playerName, RPMState::Section( "player" )->GetString( "name", "Citizen" ), sizeof( hdr.playerName ) );
+
+	if ( pszCustomTitle && pszCustomTitle[0] )
+		Q_strncpy( hdr.saveTitle, pszCustomTitle, sizeof( hdr.saveTitle ) );
+	else if ( saveFlags & RPMSAVE_FLAG_QUICKSAVE )
+		Q_strncpy( hdr.saveTitle, RPMLogic::IsRussian() ? "Быстрое сохранение" : "Quicksave", sizeof( hdr.saveTitle ) );
+	else if ( saveFlags & RPMSAVE_FLAG_AUTOSAVE )
+		Q_strncpy( hdr.saveTitle, RPMLogic::IsRussian() ? "Автосохранение" : "Autosave", sizeof( hdr.saveTitle ) );
+	else
+		Q_strncpy( hdr.saveTitle, hdr.locationName, sizeof( hdr.saveTitle ) );
+
+	// Assemble directory + chunks
+	const CUtlBuffer *pChunks[5] = { &chunkSymb, &chunkGlob, &chunkWrld, &chunkPlyr, &chunkHist };
+	const uint32 chunkIDs[5] = { RPMSAVE_CHUNK_SYMB, RPMSAVE_CHUNK_GLOB, RPMSAVE_CHUNK_WRLD, RPMSAVE_CHUNK_PLYR, RPMSAVE_CHUNK_HIST };
+	hdr.chunkCount = 5u;
+
+	RPMSaveChunkDesc_t dir[5];
+	uint64 runningOffset = sizeof( RPMSaveFileHeader_t ) + sizeof( dir );
+	for ( int c = 0; c < 5; ++c )
+	{
+		dir[c].fourCC = chunkIDs[c];
+		dir[c].version = 1u;
+		dir[c].offset = runningOffset;
+		dir[c].byteSize = (uint64)pChunks[c]->TellMaxPut();
+		runningOffset += dir[c].byteSize;
+	}
+
+	CUtlBuffer payloadBuf;
+	payloadBuf.Put( dir, sizeof( dir ) );
+	for ( int c = 0; c < 5; ++c )
+	{
+		if ( pChunks[c]->TellMaxPut() > 0 )
+			payloadBuf.Put( pChunks[c]->Base(), pChunks[c]->TellMaxPut() );
+	}
+
+	hdr.payloadBytes = (uint64)payloadBuf.TellMaxPut();
+	hdr.payloadCRC32 = CRC32_ProcessSingleBuffer( payloadBuf.Base(), payloadBuf.TellMaxPut() );
+
+	char szFileRel[MAX_PATH];
+	Q_snprintf( szFileRel, sizeof( szFileRel ), "%s/%s%s", HL2RPM_SAVE_DIR, szSlot, HL2RPM_SAVE_EXT );
+	FileHandle_t fh = filesystem->Open( szFileRel, "wb", "MOD" );
+	if ( fh == FILESYSTEM_INVALID_HANDLE )
+	{
+		Warning( "[hl2rpm_save] Failed to open '%s' for writing!\n", szFileRel );
+		return false;
+	}
+	filesystem->Write( &hdr, sizeof( hdr ), fh );
+	filesystem->Write( payloadBuf.Base(), payloadBuf.TellMaxPut(), fh );
+	filesystem->Close( fh );
+
+	// Request client to capture or copy clean .tga thumbnail & show localized toast if quicksave
+	engine->ClientCommand( pPlayer->edict(), "rpm_save_capture_thumb \"%s\" %u\n", szSlot, saveFlags );
+
+	if ( sv_rpm_save_debug.GetBool() )
+	{
+		Msg( "[hl2rpm_save] Saved '%s' (%llu KB, map='%s', ents=%u)\n",
+			szFileRel, (unsigned long long)( ( sizeof( hdr ) + hdr.payloadBytes ) / 1024 ),
+			hdr.mapName, (uint32)m_InitialBSPEntities.Count() );
+	}
+	return true;
+}
+
+bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
+{
+	char szSlot[128];
+	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
+
+	char szFileRel[MAX_PATH];
+	Q_snprintf( szFileRel, sizeof( szFileRel ), "%s/%s%s", HL2RPM_SAVE_DIR, szSlot, HL2RPM_SAVE_EXT );
+
+	CUtlBuffer fileBuf;
+	if ( !filesystem->ReadFile( szFileRel, "MOD", fileBuf ) )
+	{
+		Warning( "[hl2rpm_save] Save file '%s' not found.\n", szFileRel );
+		return false;
+	}
+
+	if ( fileBuf.TellMaxPut() < (int)sizeof( RPMSaveFileHeader_t ) )
+	{
+		Warning( "[hl2rpm_save] Save file '%s' is truncated.\n", szFileRel );
+		return false;
+	}
+
+	RPMSaveFileHeader_t hdr;
+	fileBuf.Get( &hdr, sizeof( hdr ) );
+	if ( memcmp( hdr.magic, HL2RPM_SAVE_MAGIC_STR, 8 ) != 0 || hdr.formatVersion != HL2RPM_SAVE_FORMAT_VERSION )
+	{
+		Warning( "[hl2rpm_save] Save file '%s' has unsupported magic/version.\n", szFileRel );
+		return false;
+	}
+
+	const int remainingBytes = fileBuf.GetBytesRemaining();
+	if ( (uint64)remainingBytes < hdr.payloadBytes || hdr.chunkCount > 32u )
+	{
+		Warning( "[hl2rpm_save] Save file '%s' payload size mismatch.\n", szFileRel );
+		return false;
+	}
+
+	const CRC32_t actualCRC = CRC32_ProcessSingleBuffer( fileBuf.PeekGet(), (int)hdr.payloadBytes );
+	if ( actualCRC != hdr.payloadCRC32 )
+	{
+		Warning( "[hl2rpm_save] Save file '%s' failed CRC32 integrity check!\n", szFileRel );
+		return false;
+	}
+
+	CUtlVector<RPMSaveChunkDesc_t> dir;
+	dir.SetCount( (int)hdr.chunkCount );
+	fileBuf.Get( dir.Base(), (int)( hdr.chunkCount * sizeof( RPMSaveChunkDesc_t ) ) );
+
+	m_PendingGlobalChunk.Purge();
+	m_PendingWorldChunk.Purge();
+
+	const uint8 *pRawFile = (const uint8 *)fileBuf.Base();
+	const uint64 totalFileBytes = (uint64)fileBuf.TellMaxPut();
+
+	for ( uint32 c = 0; c < hdr.chunkCount; ++c )
+	{
+		const RPMSaveChunkDesc_t &cd = dir[(int)c];
+		if ( cd.offset + cd.byteSize > totalFileBytes )
+			return false;
+
+		const void *pChunkData = pRawFile + cd.offset;
+		if ( cd.fourCC == RPMSAVE_CHUNK_GLOB )
+		{
+			m_PendingGlobalChunk.Put( pChunkData, (int)cd.byteSize );
+		}
+		else if ( cd.fourCC == RPMSAVE_CHUNK_WRLD )
+		{
+			m_PendingWorldChunk.Put( pChunkData, (int)cd.byteSize );
+		}
+		else if ( cd.fourCC == RPMSAVE_CHUNK_PLYR )
+		{
+			CUtlBuffer plyrBuf( pChunkData, (int)cd.byteSize, CUtlBuffer::READ_ONLY );
+			if ( !DeserializePlayerStruct( plyrBuf, m_PendingPlayerState ) )
+				return false;
+		}
+		else if ( cd.fourCC == RPMSAVE_CHUNK_HIST )
+		{
+			CUtlBuffer histBuf( pChunkData, (int)cd.byteSize, CUtlBuffer::READ_ONLY );
+			ReadHistoryChunk( histBuf );
+		}
+	}
+
+	m_ePendingMode = PENDING_LOAD_SAVE;
+	m_PendingLoadSlot = szSlot;
+	m_PendingTargetMap = hdr.mapName;
+
+	// Ensure server is unpaused and issue clean 'map <mapName>'
+	engine->SetPausedForced( false, -1.0f );
+	engine->ServerCommand( CFmtStr( "unpause nomsg\ndeathmatch 0\nmaxplayers 1\nmap %s\n", hdr.mapName ).Access() );
+	return true;
+}
+
+bool CHL2RPMSaveSystem::ReloadMostRecentSaveOrRestart()
+{
+	FileFindHandle_t hFind = FILESYSTEM_INVALID_FIND_HANDLE;
+	uint64 bestTimestamp = 0;
+	char szBestSlot[128] = "";
+
+	for ( const char *pszFile = filesystem->FindFirstEx( "SAVE/*.rpmsav", "MOD", &hFind );
+		  pszFile != NULL;
+		  pszFile = filesystem->FindNext( hFind ) )
+	{
+		// Skip unvalidated dangerous autosaves
+		if ( !Q_stricmp( pszFile, "autosavedangerous.rpmsav" ) )
+			continue;
+
+		char szRel[MAX_PATH];
+		Q_snprintf( szRel, sizeof( szRel ), "SAVE/%s", pszFile );
+		FileHandle_t fh = filesystem->Open( szRel, "rb", "MOD" );
+		if ( fh != FILESYSTEM_INVALID_HANDLE )
+		{
+			RPMSaveFileHeader_t hdr;
+			if ( filesystem->Read( &hdr, sizeof( hdr ), fh ) == (int)sizeof( hdr ) &&
+				 memcmp( hdr.magic, HL2RPM_SAVE_MAGIC_STR, 8 ) == 0 &&
+				 hdr.saveTimestampUTC >= bestTimestamp )
+			{
+				bestTimestamp = hdr.saveTimestampUTC;
+				Q_StripExtension( pszFile, szBestSlot, sizeof( szBestSlot ) );
+			}
+			filesystem->Close( fh );
+		}
+	}
+	if ( hFind != FILESYSTEM_INVALID_FIND_HANDLE )
+		filesystem->FindClose( hFind );
+
+	if ( szBestSlot[0] )
+		return BeginLoadGameFromSlot( szBestSlot );
+
+	// No saves exist yet in this playthrough: cleanly restart the current map
+	const char *pszCurMap = STRING( gpGlobals->mapname );
+	if ( pszCurMap && pszCurMap[0] )
+	{
+		engine->SetPausedForced( false, -1.0f );
+		engine->ServerCommand( CFmtStr( "map %s\n", pszCurMap ).Access() );
+		return true;
+	}
+	return false;
+}
+
+bool CHL2RPMSaveSystem::PerformAutoSave( bool bDangerous )
+{
+	if ( bDangerous )
+		return SaveGameToSlot( "autosavedangerous", RPMSAVE_FLAG_AUTOSAVE | RPMSAVE_FLAG_DANGEROUS, NULL );
+	return SaveGameToSlot( "autosave", RPMSAVE_FLAG_AUTOSAVE, NULL );
+}
+
+bool CHL2RPMSaveSystem::CommitDangerousAutoSave()
+{
+	CUtlBuffer buf;
+	if ( !filesystem->ReadFile( "SAVE/autosavedangerous.rpmsav", "MOD", buf ) )
+		return false;
+
+	if ( buf.TellMaxPut() >= (int)sizeof( RPMSaveFileHeader_t ) )
+	{
+		RPMSaveFileHeader_t *pHdr = (RPMSaveFileHeader_t *)buf.Base();
+		pHdr->flags &= ~RPMSAVE_FLAG_DANGEROUS;
+	}
+
+	CUtlBuffer prev;
+	if ( filesystem->ReadFile( "SAVE/autosave.rpmsav", "MOD", prev ) )
+		filesystem->WriteFile( "SAVE/autosave01.rpmsav", "MOD", prev );
+
+	const bool bOk = filesystem->WriteFile( "SAVE/autosave.rpmsav", "MOD", buf );
+	filesystem->RemoveFile( "SAVE/autosavedangerous.rpmsav", "MOD" );
+
+	CUtlBuffer thumb;
+	if ( filesystem->ReadFile( "SAVE/autosavedangerous.tga", "MOD", thumb ) )
+	{
+		filesystem->WriteFile( "SAVE/autosave.tga", "MOD", thumb );
+		filesystem->RemoveFile( "SAVE/autosavedangerous.tga", "MOD" );
+	}
+
+	CFmtStr autoShl( "SAVE/autosave%s", HL2RPM_SHELLS_EXT );
+	CFmtStr autoBakShl( "SAVE/autosave01%s", HL2RPM_SHELLS_EXT );
+	CFmtStr dangerShl( "SAVE/autosavedangerous%s", HL2RPM_SHELLS_EXT );
+	CUtlBuffer prevShl;
+	if ( filesystem->ReadFile( autoShl.Access(), "MOD", prevShl ) )
+		filesystem->WriteFile( autoBakShl.Access(), "MOD", prevShl );
+	else if ( filesystem->FileExists( autoBakShl.Access(), "MOD" ) )
+		filesystem->RemoveFile( autoBakShl.Access(), "MOD" );
+
+	CUtlBuffer shl;
+	if ( filesystem->ReadFile( dangerShl.Access(), "MOD", shl ) )
+	{
+		filesystem->WriteFile( autoShl.Access(), "MOD", shl );
+		filesystem->RemoveFile( dangerShl.Access(), "MOD" );
+	}
+	else if ( filesystem->FileExists( autoShl.Access(), "MOD" ) )
+	{
+		filesystem->RemoveFile( autoShl.Access(), "MOD" );
+	}
+	return bOk;
+}
+
+bool CHL2RPMSaveSystem::DeleteSaveSlot( const char *pszSlotName )
+{
+	char szSlot[128];
+	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
+	CFmtStr savPath( "SAVE/%s.rpmsav", szSlot );
+	CFmtStr tgaPath( "SAVE/%s.tga", szSlot );
+	CFmtStr shlPath( "SAVE/%s%s", szSlot, HL2RPM_SHELLS_EXT );
+	const bool bExists = filesystem->FileExists( savPath.Access(), "MOD" );
+	if ( bExists )
+		filesystem->RemoveFile( savPath.Access(), "MOD" );
+	if ( filesystem->FileExists( tgaPath.Access(), "MOD" ) )
+		filesystem->RemoveFile( tgaPath.Access(), "MOD" );
+	if ( filesystem->FileExists( shlPath.Access(), "MOD" ) )
+		filesystem->RemoveFile( shlPath.Access(), "MOD" );
+	return bExists;
+}
+
+//-----------------------------------------------------------------------------
+// Deterministic Level Transition (replaces changelevel2 / .HL1)
+//-----------------------------------------------------------------------------
+void CHL2RPMSaveSystem::CollectTransitionCarriedEntities(
+	const char *pszLandmarkName,
+	const Vector &vecLandmarkOrigin,
+	CUtlVector<EHANDLE> &outHandles,
+	CUtlVector<TransitionCarriedEnt_t> &outCarried,
+	CRPMStringSymbolTable &transitionSyms )
+{
+	outHandles.RemoveAll();
+	outCarried.RemoveAll();
+	transitionSyms.Reset();
+
+	if ( !pszLandmarkName || !pszLandmarkName[0] )
+		return;
+
+	// Collect all trigger_transition brush volumes sharing the landmark's targetname
+	CUtlVector<CBaseTrigger *> transitionVolumes;
+	for ( CBaseEntity *pTrig = gEntList.FindEntityByName( NULL, pszLandmarkName );
+		  pTrig != NULL;
+		  pTrig = gEntList.FindEntityByName( pTrig, pszLandmarkName ) )
+	{
+		if ( FClassnameIs( pTrig, "trigger_transition" ) )
+		{
+			if ( CBaseTrigger *pBT = dynamic_cast<CBaseTrigger *>( pTrig ) )
+				transitionVolumes.AddToTail( pBT );
+		}
+	}
+
+	for ( CBaseEntity *pEnt = gEntList.FirstEnt(); pEnt != NULL; pEnt = gEntList.NextEnt( pEnt ) )
+	{
+		if ( ShouldSkipMapEntityOnSave( pEnt ) )
+			continue;
+
+		const int caps = pEnt->ObjectCaps();
+		if ( !( caps & FCAP_ACROSS_TRANSITION ) || ( caps & FCAP_DONT_SAVE ) )
+			continue;
+
+		const char *pszClass = pEnt->GetClassname();
+		if ( !pszClass || !pszClass[0] )
+			continue;
+
+		// Never carry world brushes, triggers, logical entities, or fixed map fixtures
+		if ( pEnt->IsBSPModel() ||
+			 dynamic_cast<CBaseTrigger *>( pEnt ) != NULL ||
+			 dynamic_cast<CLogicalEntity *>( pEnt ) != NULL )
+		{
+			continue;
+		}
+
+		// Restrict cross-level carrying to genuinely portable dynamic entities
+		// (NPCs, loose weapons/items, vehicles, ragdolls, movable VPhysics props),
+		// never static overlap fixtures (env_*, light_*, info_*, ambient_generic, doors, terminals, etc.)!
+		const bool bIsPortable =
+			( pEnt->MyNPCPointer() != NULL ) ||
+			( dynamic_cast<CBaseCombatWeapon *>( pEnt ) != NULL ) ||
+			( pEnt->GetServerVehicle() != NULL ) ||
+			( Q_strnicmp( pszClass, "prop_physics", 12 ) == 0 ) ||
+			( !Q_stricmp( pszClass, "prop_ragdoll" ) ) ||
+			( !Q_stricmp( pszClass, "physics_prop_ragdoll" ) ) ||
+			( Q_strnicmp( pszClass, "item_", 5 ) == 0 ) ||
+			( !Q_stricmp( pszClass, "rpm_item" ) ) ||
+			( !Q_stricmp( pszClass, "weapon_striderbuster" ) ) ||
+			( Q_strnicmp( pszClass, "grenade_", 8 ) == 0 ) ||
+			( pEnt->GetMoveType() == MOVETYPE_VPHYSICS &&
+			  Q_strnicmp( pszClass, "prop_door", 9 ) != 0 &&
+			  Q_strnicmp( pszClass, "prop_dynamic", 12 ) != 0 &&
+			  Q_stricmp( pszClass, "rpm_terminal" ) != 0 &&
+			  Q_stricmp( pszClass, "loot_container" ) != 0 );
+
+		if ( !bIsPortable )
+			continue;
+
+		// Must be inside at least one trigger_transition volume (or within 512u of landmark if mapper placed none)
+		bool bInside = false;
+		const Vector center = pEnt->WorldSpaceCenter();
+		if ( transitionVolumes.Count() > 0 )
+		{
+			for ( int v = 0; v < transitionVolumes.Count(); ++v )
+			{
+				if ( transitionVolumes[v]->PointIsWithin( center ) )
+				{
+					bInside = true;
+					break;
+				}
+			}
+		}
+		else
+		{
+			bInside = ( center.DistToSqr( vecLandmarkOrigin ) <= ( 384.0f * 384.0f ) );
+		}
+
+		if ( !bInside )
+			continue;
+
+		outHandles.AddToTail( pEnt );
+
+		TransitionCarriedEnt_t &ce = outCarried[outCarried.AddToTail()];
+		ce.classname = pEnt->GetClassname();
+		ce.modelName = ( pEnt->GetModelName() != NULL_STRING ) ? STRING( pEnt->GetModelName() ) : "";
+		ce.targetName = ( pEnt->GetEntityName() != NULL_STRING ) ? STRING( pEnt->GetEntityName() ) : "";
+		ce.spawnFlags = pEnt->GetSpawnFlags();
+		ce.skin = pEnt->GetBaseAnimating() ? pEnt->GetBaseAnimating()->m_nSkin : 0;
+		ce.body = pEnt->GetBaseAnimating() ? pEnt->GetBaseAnimating()->m_nBody : 0;
+		ce.offsetFromLandmark = pEnt->GetAbsOrigin() - vecLandmarkOrigin;
+		ce.angles = pEnt->GetAbsAngles();
+
+		CHL2RPMSaveAdapter entSave( &ce.entityDataBlob, &transitionSyms, NULL );
+		entSave.SetLandmarkOffset( true, vecLandmarkOrigin );
+		entSave.SetSavedTimeBase( gpGlobals->curtime, gpGlobals->tickcount );
+		ce.entityDataBlob.PutFloat( gpGlobals->curtime );
+		ce.entityDataBlob.PutInt( gpGlobals->tickcount );
+		pEnt->Save( entSave );
+
+		CUtlVector<RPMSavePhysicsTarget_t> singlePhys;
+		RPMSavePhysicsTarget_t pt = { 1u, pEnt, true };
+		singlePhys.AddToTail( pt );
+		HL2RPMSavePhysics::WritePhysicsBlock( ce.physicsBlob, singlePhys, true, vecLandmarkOrigin );
+	}
+}
+
+void CHL2RPMSaveSystem::SpawnTransitionCarriedEntities( const Vector &vecNewLandmarkOrigin, const CRPMStringSymbolTable &transitionSyms )
+{
+	for ( int i = 0; i < m_PendingTransitionCarried.Count(); ++i )
+	{
+		TransitionCarriedEnt_t &ce = m_PendingTransitionCarried[i];
+		const Vector targetPos = vecNewLandmarkOrigin + ce.offsetFromLandmark;
+
+		// On an unvisited target map, if the mapper placed an identical overlap-corridor prop
+		// at the exact same landmark-relative spot, remove the untouched BSP twin before spawning the carried one.
+		if ( !m_bTransitionTargetWasVisited )
+		{
+			for ( int b = 0; b < m_InitialBSPEntities.Count(); ++b )
+			{
+				CBaseEntity *pBspEnt = m_InitialBSPEntities[b].hEntity.Get();
+				if ( !pBspEnt || pBspEnt->IsMarkedForDeletion() )
+					continue;
+				if ( Q_stricmp( m_InitialBSPEntities[b].classname.Get(), ce.classname.Get() ) != 0 )
+					continue;
+				if ( !ce.modelName.IsEmpty() && Q_stricmp( m_InitialBSPEntities[b].initialModel.Get(), ce.modelName.Get() ) != 0 )
+					continue;
+				if ( pBspEnt->GetAbsOrigin().DistToSqr( targetPos ) <= ( 4.0f * 4.0f ) )
+				{
+					UTIL_RemoveImmediate( pBspEnt );
+					break;
+				}
+			}
+		}
+
+		CBaseEntity *pCreated = CreateEntityByName( ce.classname.Get() );
+		if ( !pCreated )
+			continue;
+
+		pCreated->SetAbsOrigin( targetPos );
+		pCreated->SetAbsAngles( ce.angles );
+		pCreated->AddSpawnFlags( ce.spawnFlags );
+		if ( !ce.targetName.IsEmpty() )
+			pCreated->SetName( AllocPooledString( ce.targetName.Get() ) );
+		if ( !ce.modelName.IsEmpty() )
+		{
+			CBaseEntity::PrecacheModel( ce.modelName.Get() );
+			pCreated->SetModelName( AllocPooledString( ce.modelName.Get() ) );
+			if ( FClassnameIs( pCreated, "npc_citizen" ) )
+			{
+				pCreated->KeyValue( "citizentype", "4" );
+				pCreated->KeyValue( "model", ce.modelName.Get() );
+			}
+		}
+		if ( CBaseAnimating *pAnim = pCreated->GetBaseAnimating() )
+		{
+			pAnim->m_nSkin = ce.skin;
+			pAnim->m_nBody = ce.body;
+		}
+		const bool bDeferCarriedSpawn =
+			( dynamic_cast<CLogicalEntity *>( pCreated ) != NULL ) ||
+			FClassnameIs( pCreated, "ambient_generic" );
+		if ( !bDeferCarriedSpawn )
+		{
+			DispatchSpawn( pCreated );
+			if ( pCreated->IsMarkedForDeletion() )
+				continue;
+		}
+
+		if ( ce.entityDataBlob.TellMaxPut() > (int)( sizeof( float ) + sizeof( int ) ) )
+		{
+			CUtlBuffer rb( ce.entityDataBlob.Base(), ce.entityDataBlob.TellMaxPut(), CUtlBuffer::READ_ONLY );
+			const float savedTime = rb.GetFloat();
+			const int savedTick = rb.GetInt();
+			CHL2RPMRestoreAdapter restore( &rb, &transitionSyms, NULL );
+			restore.SetTimeRebase( savedTime, gpGlobals->curtime, savedTick, gpGlobals->tickcount );
+			restore.SetLandmarkOffset( true, vecNewLandmarkOrigin );
+			pCreated->Restore( restore );
+		}
+
+		pCreated->Activate();
+		pCreated->OnRestore();
+		if ( pCreated->GetModelName() != NULL_STRING )
+		{
+			const char *pszMdl = STRING( pCreated->GetModelName() );
+			if ( pszMdl && pszMdl[0] && pszMdl[0] != '*' )
+			{
+				const int idx = CBaseEntity::PrecacheModel( pszMdl );
+				if ( idx > 0 && pCreated->GetModelIndex() != idx )
+					pCreated->SetModelIndex( idx );
+			}
+		}
+
+		if ( ce.physicsBlob.TellMaxPut() > 0 )
+		{
+			CRPMEntityRemapTable singleRemap;
+			singleRemap.RegisterRestoreEntity( 1u, pCreated );
+			CUtlBuffer pb( ce.physicsBlob.Base(), ce.physicsBlob.TellMaxPut(), CUtlBuffer::READ_ONLY );
+			HL2RPMSavePhysics::RestorePhysicsBlock( pb, singleRemap, true, vecNewLandmarkOrigin );
+		}
+	}
+}
+
+bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger )
+{
+	if ( !pszNextMap || !pszNextMap[0] )
+		return false;
+
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	if ( !pPlayer || !pPlayer->IsAlive() )
+		return false;
+
+	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
+
+	// Sync world clock & weather into cross-level static snapshots before leaving
+	if ( CEnvWeather *pW = GetWeatherEntity() )
+		pW->StoreWorldWeather();
+
+	// Locate outgoing landmark on current map
+	Vector vecOldLandmark = pPlayer->GetAbsOrigin();
+	if ( pszLandmarkName && pszLandmarkName[0] )
+	{
+		for ( CBaseEntity *pLM = gEntList.FindEntityByName( NULL, pszLandmarkName );
+			  pLM != NULL;
+			  pLM = gEntList.FindEntityByName( pLM, pszLandmarkName ) )
+		{
+			if ( FClassnameIs( pLM, "info_landmark" ) || FClassnameIs( pLM, "info_target" ) )
+			{
+				vecOldLandmark = pLM->GetAbsOrigin();
+				break;
+			}
+		}
+	}
+
+	// Capture FCAP_ACROSS_TRANSITION entities (and exclude them from outgoing map snapshot so they don't duplicate!)
+	CUtlVector<EHANDLE> carriedHandles;
+	CollectTransitionCarriedEntities( pszLandmarkName, vecOldLandmark, carriedHandles, m_PendingTransitionCarried, m_PendingTransitionSymbols );
+
+	// Save outgoing map snapshot into m_SessionMapCache + SAVE/_session/<curMap>.rpmhl1
+	char szCurBare[64];
+	NormalizeBareMapName( STRING( gpGlobals->mapname ), szCurBare, sizeof( szCurBare ) );
+
+	CUtlBuffer *pOutgoingBlob = new CUtlBuffer();
+	WriteCurrentMapState( *pOutgoingBlob, &carriedHandles );
+
+	int existingIdx = m_SessionMapCache.Find( szCurBare );
+	if ( existingIdx != m_SessionMapCache.InvalidIndex() )
+	{
+		delete m_SessionMapCache[existingIdx];
+		m_SessionMapCache[existingIdx] = pOutgoingBlob;
+	}
+	else
+	{
+		m_SessionMapCache.Insert( szCurBare, pOutgoingBlob );
+	}
+	SaveMapBlobToSessionDisk( szCurBare, *pOutgoingBlob );
+
+	// Capture player state with origin stored relative to vecOldLandmark
+	WritePlayerStateToStruct( pPlayer, m_PendingPlayerState, NULL );
+	m_PendingPlayerState.origin -= vecOldLandmark;
+	m_PendingPlayerState.vehiclePersistId = RPM_PERSIST_ID_INVALID; // Unless vehicle transition is explicitly wired
+
+	char szNextBare[64];
+	NormalizeBareMapName( pszNextMap, szNextBare, sizeof( szNextBare ) );
+
+	m_ePendingMode = PENDING_TRANSITION;
+	m_PendingTargetMap = szNextBare;
+	m_PendingLandmarkName = pszLandmarkName ? pszLandmarkName : "";
+
+	if ( sv_rpm_save_debug.GetBool() )
+	{
+		Msg( "[hl2rpm_save] Transition '%s' -> '%s' via landmark '%s' (carried=%d)\n",
+			szCurBare, szNextBare, m_PendingLandmarkName.Get(), m_PendingTransitionCarried.Count() );
+	}
+
+	// Use standard MP-clean 'changelevel <nextMap>' (keeps loopback client connected, bypasses broken .HL1!)
+	engine->ServerCommand( CFmtStr( "changelevel %s\n", szNextBare ).Access() );
+	return true;
+}

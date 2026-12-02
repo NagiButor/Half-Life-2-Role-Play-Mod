@@ -136,15 +136,11 @@ VS_OUTPUT main( const VS_INPUT In )
 
 	DecompressVertex_Normal( In.vNormal, vNormal );
 
-// HL2RPM: flexes (blinking, expressions, lip sync) as in the stock shaders: the flex
-// stream (filled by studiorender) unless the GPU morphs from the morph texture. They
-// were applied only with HW morphing (off in Source 2013): faces never moved in the
-// deferred passes, eyelids didn't close and parted from the (flexed) eyeballs.
+// HL2RPM: shadow maps never need sub-inch facial flex morphs; skipping Stream 1 ApplyMorph
+// avoids any uninitialized/stale flex stream from casting corrupted shadow spikes or blotches.
 #if MORPHING && MORPHING_VTEX
 	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect,
 		In.vVertexID, In.vTexCoord2, vPos.xyz, vNormal );
-#else
-	ApplyMorph( In.vPosFlex, In.vNormalFlex, vPos.xyz, vNormal );
 #endif
 
 #if TREESWAY

@@ -18,6 +18,7 @@
 #include "tier0/memdbgon.h"
 
 static ConVar cl_weather_tour_map( "cl_weather_tour_map", "", 0, "Dev: load this map at startup, run the weather photo tour, then quit" );
+static ConVar cl_weather_tour_load( "cl_weather_tour_load", "", 0, "Dev: load this .rpmsav save slot at startup, run the tour/script, then quit" );
 static ConVar cl_weather_tour_angles( "cl_weather_tour_angles", "-14 40 0", 0, "Dev: camera angles used by the weather photo tour" );
 static ConVar cl_weather_tour_step( "cl_weather_tour_step", "6", 0, "Dev: seconds between weather photo tour steps" );
 static ConVar cl_weather_tour_first( "cl_weather_tour_first", "0", 0, "Dev: first step of the weather photo tour" );
@@ -163,14 +164,17 @@ public:
 
 	virtual void Update( float frametime )
 	{
-		// startup mode: load the map once the menu is up
-		if ( !m_bStartupDone && cl_weather_tour_map.GetString()[0] )
+		// startup mode: load the map or save slot once the menu is up
+		if ( !m_bStartupDone && ( cl_weather_tour_map.GetString()[0] || cl_weather_tour_load.GetString()[0] ) )
 		{
 			if ( !engine->IsInGame() && gpGlobals->realtime > cl_weather_tour_delay.GetFloat() )
 			{
 				m_bStartupDone = true;
 				m_bPendingStart = true;
-				engine->ClientCmd_Unrestricted( VarArgs( "map %s", cl_weather_tour_map.GetString() ) );
+				if ( cl_weather_tour_load.GetString()[0] )
+					engine->ClientCmd_Unrestricted( VarArgs( "load %s", cl_weather_tour_load.GetString() ) );
+				else
+					engine->ClientCmd_Unrestricted( VarArgs( "map %s", cl_weather_tour_map.GetString() ) );
 			}
 			return;
 		}

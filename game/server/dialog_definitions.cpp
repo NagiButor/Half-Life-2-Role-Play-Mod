@@ -72,6 +72,20 @@ namespace DialogDefinitions
         const char *lang = dialog_language.GetString();
         if ( !lang[0] )
         {
+            // HL2RPM: honor cl_rpm_language (1 = russian, 2 = english) directly even before
+            // LanguageChanged fires on the client so server barks/names/dialogs never drift.
+            ConVarRef cl_rpm_language( "cl_rpm_language" );
+            if ( cl_rpm_language.IsValid() )
+            {
+                const int setting = cl_rpm_language.GetInt();
+                if ( setting == 1 )
+                    lang = "russian";
+                else if ( setting == 2 )
+                    lang = "english";
+            }
+        }
+        if ( !lang[0] )
+        {
             // single player: the client's language convar lives in the same process
             ConVarRef cl_language( "cl_language" );
             if ( cl_language.IsValid() )

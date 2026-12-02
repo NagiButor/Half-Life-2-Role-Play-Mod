@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "basetempentity.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -120,6 +121,9 @@ void TE_Decal( IRecipientFilter& filter, float delay,
 	const Vector* pos, const Vector* start, int entity, int hitbox, int index )
 {
 	Assert( pos && start );
+	if ( pos && start )
+		HL2RPMSaveSystem()->RecordEntityOrStaticPropDecal( *pos, *start, entity, hitbox, index, 0 );
+
 	g_TEDecal.m_vecOrigin	= *pos;
 	g_TEDecal.m_vecStart	= *start;
 	g_TEDecal.m_nEntity		= entity;	

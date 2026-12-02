@@ -828,6 +828,8 @@ C_BaseAnimating::C_BaseAnimating() :
 
 	m_nPrevSequence = -1;
 	m_nRestoreSequence = -1;
+	m_nMainViewLOD = -1;
+	m_nMainViewLODFrame = -1;
 	m_pRagdoll		= NULL;
 	m_pClientsideRagdoll = NULL;
 #ifdef MAPBASE
@@ -1083,7 +1085,7 @@ void C_BaseAnimating::LockStudioHdr()
 	
 	if ( pNewWrapper->GetVirtualModel() )
 	{
-		MDLHandle_t hVirtualModel = (MDLHandle_t)(int)(pStudioHdr->virtualModel)&0xffff;
+		MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 		mdlcache->LockStudioHdr( hVirtualModel );
 	}
 
@@ -1104,7 +1106,7 @@ void C_BaseAnimating::UnlockStudioHdr()
 			// Parallel rendering: don't unlock model data until end of rendering
 			if ( pStudioHdr->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = (MDLHandle_t)(int)pStudioHdr->virtualModel&0xffff;
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 				pCallQueue->QueueCall( mdlcache, &IMDLCache::UnlockStudioHdr, hVirtualModel );
 			}
 			pCallQueue->QueueCall( mdlcache, &IMDLCache::UnlockStudioHdr, m_hStudioHdr );
@@ -1115,7 +1117,7 @@ void C_BaseAnimating::UnlockStudioHdr()
 			// Immediate-mode rendering, can unlock immediately
 			if ( pStudioHdr->GetVirtualModel() )
 			{
-				MDLHandle_t hVirtualModel = (MDLHandle_t)(int)pStudioHdr->virtualModel&0xffff;
+				MDLHandle_t hVirtualModel = VoidPtrToMDLHandle( pStudioHdr->VirtualModel() );
 				mdlcache->UnlockStudioHdr( hVirtualModel );
 			}
 			mdlcache->UnlockStudioHdr( m_hStudioHdr );
@@ -3110,6 +3112,14 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 		g_PreviousBoneSetups.AddToTail( this );
 	}
 
+	// HL2RPM: for NPCs always compute LOD0 vertex + attachment bones so every bone in
+	// m_CachedBoneData / pBoneToWorld is freshly populated across all LODs and shadow passes
+	// (prevents uninitialized or stale LOD0 bones from stretching vertices or corrupting shadows).
+	if ( IsNPC() )
+	{
+		boneMask |= BONE_USED_BY_VERTEX_LOD0 | BONE_USED_BY_ATTACHMENT;
+	}
+
 	// Keep track of everthing asked for over the entire frame
 	m_iAccumulatedBoneMask |= boneMask;
 
@@ -3208,7 +3218,48 @@ bool C_BaseAnimating::SetupBones( matrix3x4_t *pBoneToWorldOut, int nMaxBones, i
 			}
 
 			BuildTransformations( hdr, pos, q, parentTransform, bonesMaskNeedRecalc, boneComputed );
-			
+
+			// HL2RPM: guard NPC bone matrices against NaN/Inf, degenerate/runaway 3x3 scale, or runaway offsets (vertex spikes)
+			if ( IsNPC() )
+			{
+				const Vector vecRefOrigin = GetRenderOrigin();
+				const int nCached = m_CachedBoneData.Count();
+				for ( int bi = 0; bi < nCached; ++bi )
+				{
+					matrix3x4_t &m = m_CachedBoneData[bi];
+					bool bBad = false;
+					for ( int r = 0; r < 3 && !bBad; ++r )
+					{
+						for ( int c = 0; c < 4; ++c )
+						{
+							if ( !IsFinite( m[r][c] ) )
+							{
+								bBad = true;
+								break;
+							}
+						}
+						if ( !bBad )
+						{
+							const float rowLenSqr = m[r][0] * m[r][0] + m[r][1] * m[r][1] + m[r][2] * m[r][2];
+							if ( rowLenSqr < 1e-6f || rowLenSqr > 16.0f )
+								bBad = true;
+						}
+					}
+					if ( !bBad )
+					{
+						const float dx = m[0][3] - vecRefOrigin.x;
+						const float dy = m[1][3] - vecRefOrigin.y;
+						const float dz = m[2][3] - vecRefOrigin.z;
+						if ( ( dx * dx + dy * dy + dz * dz ) > ( 256.0f * 256.0f ) )
+							bBad = true;
+					}
+					if ( bBad )
+					{
+						MatrixCopy( parentTransform, m );
+					}
+				}
+			}
+
 			RemoveFlag( EFL_SETTING_UP_BONES );
 			ControlMouth( hdr );
 		}
@@ -3595,6 +3646,53 @@ int C_BaseAnimating::InternalDrawModel( int flags )
 	DrawModelState_t state;
 	matrix3x4_t *pBoneToWorld = NULL;
 	bool bMarkAsDrawn = modelrender->DrawModelSetup( *pInfo, &state, NULL, &pBoneToWorld );
+
+	// HL2RPM: keep orthographic deferred shadow passes on the same model LOD as the main G-buffer
+	// pass on the same frame, and cap auto-LOD on NPCs to <= 2 (citizen LOD 3-5 meshes pinch the
+	// lower-back jacket hem sharply inward and self-shadow darkly at medium yard distances).
+	// Also always sync pBoneToWorld whenever state.m_lod is raised to a finer LOD.
+	if ( bMarkAsDrawn && state.m_pStudioHWData )
+	{
+		static ConVarRef r_lod_ref( "r_lod" );
+		const bool bAutoLOD = !r_lod_ref.IsValid() || r_lod_ref.GetInt() < 0;
+		const view_id_t nCurView = CurrentViewID();
+
+		int nDesiredLOD = state.m_lod;
+		if ( bAutoLOD && IsNPC() && nDesiredLOD > 2 )
+		{
+			nDesiredLOD = Min( 2, state.m_pStudioHWData->m_NumLODs - 1 );
+		}
+
+		if ( nCurView == VIEW_MAIN )
+		{
+			m_nMainViewLOD = nDesiredLOD;
+			m_nMainViewLODFrame = gpGlobals->framecount;
+		}
+		else if ( nCurView == VIEW_DEFERRED_SHADOW &&
+				  ( gpGlobals->framecount - m_nMainViewLODFrame ) <= 1 &&
+				  m_nMainViewLOD >= 0 &&
+				  m_nMainViewLOD < state.m_pStudioHWData->m_NumLODs )
+		{
+			nDesiredLOD = m_nMainViewLOD;
+		}
+
+		if ( nDesiredLOD != state.m_lod &&
+			 nDesiredLOD >= 0 &&
+			 nDesiredLOD < state.m_pStudioHWData->m_NumLODs )
+		{
+			const int nWantedMask = BONE_USED_BY_VERTEX_AT_LOD( nDesiredLOD );
+			if ( ( m_BoneAccessor.GetReadableBones() & nWantedMask ) != nWantedMask )
+			{
+				CStudioHdr *pHdr = GetModelPtr();
+				const int nMaxOut = ( pBoneToWorld && pHdr ) ? pHdr->numbones() : -1;
+				SetupBones( pBoneToWorld, nMaxOut, nWantedMask, gpGlobals->curtime );
+			}
+			if ( ( m_BoneAccessor.GetReadableBones() & nWantedMask ) == nWantedMask )
+			{
+				state.m_lod = nDesiredLOD;
+			}
+		}
+	}
 	
 	// Scale the base transform if we don't have a bone hierarchy
 	if ( IsModelScaled() )

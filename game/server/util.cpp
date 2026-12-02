@@ -36,6 +36,7 @@
 #include "datacache/imdlcache.h"
 #include "util.h"
 #include "cdll_int.h"
+#include "hl2rpm_save_system.h"
 #ifdef MAPBASE
 #include "fmtstr.h"
 #endif
@@ -1390,7 +1391,7 @@ void UTIL_SetOrigin( CBaseEntity *entity, const Vector &vecOrigin, bool bFireTri
 }
 
 
-void UTIL_ParticleEffect( const Vector &vecOrigin, const Vector &vecDirection, ULONG ulColor, ULONG ulCount )
+void UTIL_ParticleEffect( const Vector &vecOrigin, const Vector &vecDirection, uint32 ulColor, uint32 ulCount )
 {
 	Msg( "UTIL_ParticleEffect:  Disabled\n" );
 }
@@ -1555,6 +1556,7 @@ void UTIL_ImpactTrace( trace_t *pTrace, int iDamageType, const char *pCustomImpa
 	}
 
 	pEntity->ImpactTrace( pTrace, iDamageType, pCustomImpactName );
+	HL2RPMSaveSystem()->RecordImpactDecal( pTrace, iDamageType, pCustomImpactName );
 }
 
 /*

@@ -63,9 +63,6 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
 
-		if ( g_pHardwareConfig->HasFastVertexTextures() )
-			SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
-
 		if ( !params[DILATION]->IsDefined() )
 			params[DILATION]->SetFloatValue( 0.0f );
 
@@ -208,6 +205,8 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		}
 		DYNAMIC_STATE
 		{
+			pShaderAPI->SetDefaultState();
+
 			// Bind textures
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
 			BindTexture( SHADER_SAMPLER1, IRIS, IRISFRAME );
@@ -223,21 +222,15 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, GLINTU );
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, GLINTV );
 
-			// Vertex shader dynamic combos
+			// Vertex shader dynamic combos (software Stream 2 flexes; HW morph disabled in deferred pipeline)
 			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DYNAMIC_LIGHT, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, 0 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
-
-			if ( pShaderAPI->IsHWMorphingEnabled() )
-			{
-				SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_7,
-					VERTEX_SHADER_SHADER_SPECIFIC_CONST_8, SHADER_VERTEXTEXTURE_SAMPLER0 );
-			}
 
 			// Pixel shader constants
 

@@ -1194,7 +1194,13 @@ bool C_BaseFlex::SetupGlobalWeights( const matrix3x4_t *pBoneToWorld, int nFlexW
 {
 	CStudioHdr *hdr = GetModelPtr();
 	if ( !hdr )
+	{
+		if ( pFlexWeights && nFlexWeightCount > 0 )
+			memset( pFlexWeights, 0, sizeof( float ) * nFlexWeightCount );
+		if ( pFlexDelayedWeights && nFlexWeightCount > 0 )
+			memset( pFlexDelayedWeights, 0, sizeof( float ) * nFlexWeightCount );
 		return false;
+	}
 
 	memset( g_flexweight, 0, sizeof(g_flexweight) );
 
@@ -1298,11 +1304,27 @@ void C_BaseFlex::SetupLocalWeights( const matrix3x4_t *pBoneToWorld, int nFlexWe
 	AssertMsg( nFlexWeightCount == m_cFlexDelayedWeight, "Disagreement between the number of flex weights. Do the studio headers match?" );
 	if ( nFlexWeightCount != m_cFlexDelayedWeight )
 	{
+		if ( pFlexWeights && nFlexWeightCount > 0 )
+			memset( pFlexWeights, 0, sizeof( float ) * nFlexWeightCount );
+		if ( pFlexDelayedWeights && nFlexWeightCount > 0 )
+			memset( pFlexDelayedWeights, 0, sizeof( float ) * nFlexWeightCount );
 		return;
 	}
 
 	// convert the flex controllers into actual flex values
 	RunFlexRules( hdr, pFlexWeights );
+
+	// HL2RPM: guard against NaN/Inf or runaway flex controller outputs causing face vertex spikes
+	for ( int i = 0; i < nFlexWeightCount; ++i )
+	{
+		float w = pFlexWeights[i];
+		if ( !IsFinite( w ) )
+			pFlexWeights[i] = 0.0f;
+		else if ( w < -2.0f )
+			pFlexWeights[i] = -2.0f;
+		else if ( w > 2.0f )
+			pFlexWeights[i] = 2.0f;
+	}
 
 	// aim the eyes
 	SetViewTarget( hdr );
@@ -1312,6 +1334,16 @@ void C_BaseFlex::SetupLocalWeights( const matrix3x4_t *pBoneToWorld, int nFlexWe
 	if ( pFlexDelayedWeights )
 	{
 		RunFlexDelay( nFlexWeightCount, pFlexWeights, m_flFlexDelayedWeight, m_flFlexDelayTime );
+		for ( int i = 0; i < nFlexWeightCount; ++i )
+		{
+			float w = m_flFlexDelayedWeight[i];
+			if ( !IsFinite( w ) )
+				m_flFlexDelayedWeight[i] = 0.0f;
+			else if ( w < -2.0f )
+				m_flFlexDelayedWeight[i] = -2.0f;
+			else if ( w > 2.0f )
+				m_flFlexDelayedWeight[i] = 2.0f;
+		}
 		memcpy( pFlexDelayedWeights, m_flFlexDelayedWeight, sizeof( float ) * nFlexWeightCount );
 	}
 

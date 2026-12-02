@@ -23,8 +23,11 @@ param(
     [string]$Extra = "",
     [string]$OutDir = "$env:TEMP\hl2rpm_ui",
     [int]$Width = 1600,
-    [int]$Height = 900
+    [int]$Height = 900,
+    [switch]$X64,
+    [switch]$X86
 )
+if ($X64 -and $X86) { throw "Specify at most one of -X64 or -X86" }
 . "$PSScriptRoot\capture_lib.ps1"
 if (-not ("HL2RPMInput" -as [type])) {
 Add-Type @"
@@ -40,31 +43,76 @@ public class HL2RPMInput {
 "@
 }
 $mod = "E:\Steam\steamapps\sourcemods\hl2rpm"
-$game = "E:\Steam\steamapps\common\Source SDK Base 2013 Singleplayer\hl2.exe"
-if (Get-Process hl2 -ErrorAction SilentlyContinue) { throw "hl2.exe is already running" }
+$useX64 = $false
+if ($X64) {
+    $useX64 = $true
+} elseif ($X86) {
+    $useX64 = $false
+} elseif (Test-Path "$mod\gameinfo.txt") {
+    $gi = Get-Content "$mod\gameinfo.txt" -Raw
+    if ($gi -match '(?im)^\s*steamappid\s+"?243750"?\b') { $useX64 = $true }
+}
+
+$running = Get-Process hl2, hl2_win64 -ErrorAction SilentlyContinue
+if ($running) {
+    $names = ($running | Select-Object -ExpandProperty ProcessName -Unique) -join ", "
+    throw "Game is already running ($names)"
+}
+
+if ($useX64) {
+    $game = "E:\Steam\steamapps\common\Source SDK Base 2013 Multiplayer\hl2_win64.exe"
+    $exeName = "hl2_win64.exe"
+    $procName = "hl2_win64"
+    if (-not (Test-Path "$mod\cfg\valve.rc")) {
+        throw "Missing $mod\cfg\valve.rc (required in x64 MP-base mode so stuffcmds and +commands execute)"
+    }
+    $modeArgs = "-nojoy +m_rawinput 1 +cl_cloud_settings 0 +cl_localnetworkbackdoor 0"
+} else {
+    $game = "E:\Steam\steamapps\common\Source SDK Base 2013 Singleplayer\hl2.exe"
+    $exeName = "hl2.exe"
+    $procName = "hl2"
+    $modeArgs = ""
+}
+if (-not (Test-Path $game)) { throw "Game executable not found: $game" }
+
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $cfgBackup = "$env:TEMP\hl2rpm_ui_config_backup.cfg"
-Copy-Item "$mod\cfg\config.cfg" $cfgBackup -Force
+if (Test-Path "$mod\cfg\config.cfg") { Copy-Item "$mod\cfg\config.cfg" $cfgBackup -Force }
 
 $mapArg = ""
 if ($Map -ne "") { $mapArg = "+map $Map" }
-$p = Start-Process $game -ArgumentList "-game `"$mod`" -window -w $Width -h $Height -novid -condebug $mapArg $Extra" -PassThru
+$startTime = Get-Date
+$p = Start-Process $game -ArgumentList "-game `"$mod`" -window -w $Width -h $Height -novid -condebug $modeArgs $mapArg $Extra" -PassThru
 Start-Sleep -Seconds 3
 
-$vk = @{ F1 = 0x70; F2 = 0x71; F5 = 0x74; ESCAPE = 0x1B; RETURN = 0x0D; TAB = 0x09; SPACE = 0x20; OEM_3 = 0xC0;
+$vk = @{ F1 = 0x70; F2 = 0x71; F5 = 0x74; F9 = 0x78; ESCAPE = 0x1B; RETURN = 0x0D; TAB = 0x09; SPACE = 0x20; OEM_3 = 0xC0;
          LEFT = 0x25; UP = 0x26; RIGHT = 0x27; DOWN = 0x28; SHIFT = 0x10; CONTROL = 0x11 }
 $n = 0
-function Shot {
+function Get-GameWindowHandle {
     $p.Refresh()
+    if (-not $p.HasExited) {
+        $h = Get-ProcessGameWindow -ProcessId $p.Id -ProcessNames @($procName)
+        if ($h -ne [IntPtr]::Zero) { return $h }
+    }
+    return (Get-ProcessGameWindow -ProcessNames @($procName))
+}
+function Shot {
+    $hwnd = Get-GameWindowHandle
     $path = Join-Path $OutDir ("ui_{0}.png" -f $script:n)
-    Save-WindowCapture $p.MainWindowHandle $path
+    if ($hwnd -ne [IntPtr]::Zero) {
+        Save-WindowCapture $hwnd $path
+    } else {
+        Write-Warning "Window handle is 0 for $exeName - skipped capture $path"
+    }
     $script:n++
 }
 function WinOrigin {
-    $p.Refresh()
+    $hwnd = Get-GameWindowHandle
     $r = New-Object HL2RPMWinCap+RECT
-    [HL2RPMWinCap]::GetWindowRect($p.MainWindowHandle, [ref]$r) | Out-Null
-    [HL2RPMInput]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+    if ($hwnd -ne [IntPtr]::Zero) {
+        [HL2RPMWinCap]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+        [HL2RPMInput]::SetForegroundWindow($hwnd) | Out-Null
+    }
     Start-Sleep -Milliseconds 200
     return $r
 }
@@ -131,5 +179,24 @@ foreach ($a in $Actions) {
     }
 }
 if (-not $p.HasExited) { Shot; Stop-Process -Id $p.Id -Force; Start-Sleep -Seconds 2 }
-Copy-Item $cfgBackup "$mod\cfg\config.cfg" -Force
+if (Test-Path $cfgBackup) {
+    Copy-Item $cfgBackup "$mod\cfg\config.cfg" -Force
+    Remove-Item $cfgBackup -ErrorAction SilentlyContinue
+}
+# Report newly written crash logs/dumps strictly by timestamp (read-only; NEVER delete/move E:\Steam\dumps\*)
+$newCrashes = @()
+if (Test-Path "$mod\crashes") {
+    $newCrashes += Get-ChildItem "$mod\crashes" -Filter "crash_*" -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $startTime }
+}
+if (Test-Path "$env:LOCALAPPDATA\CrashDumps") {
+    $newCrashes += Get-ChildItem "$env:LOCALAPPDATA\CrashDumps" -Filter "$exeName.*.dmp" -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $startTime }
+}
+if (Test-Path "E:\Steam\dumps") {
+    $steamFilter = if ($useX64) { "crash_hl2_win64*.dmp" } else { "crash_hl2*.dmp" }
+    $newCrashes += Get-ChildItem "E:\Steam\dumps" -Filter $steamFilter -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $startTime -and ($useX64 -or $_.Name -notlike "crash_hl2_win64*") }
+}
+foreach ($c in ($newCrashes | Sort-Object LastWriteTime)) {
+    "CRASH ARTIFACT: {0}  {1,8}  ({2:yyyy-MM-dd HH:mm:ss})" -f $c.FullName, $c.Length, $c.LastWriteTime
+}
 "captures in $OutDir"

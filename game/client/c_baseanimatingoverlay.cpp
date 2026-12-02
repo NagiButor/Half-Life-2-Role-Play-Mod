@@ -189,7 +189,7 @@ void C_BaseAnimatingOverlay::GetRenderBounds( Vector& theMins, Vector& theMaxs )
 		{
 			if (m_AnimOverlay[i].m_flWeight > 0.0)
 			{
-				if ( m_AnimOverlay[i].m_nSequence >= nSequences )
+				if ( m_AnimOverlay[i].m_nSequence < 0 || m_AnimOverlay[i].m_nSequence >= nSequences )
 				{
 					continue;
 				}
@@ -231,6 +231,9 @@ void C_BaseAnimatingOverlay::CheckForLayerChanges( CStudioHdr *hdr, float curren
 
 		if ( pHead && pPrev1 && pHead->m_nSequence != pPrev1->m_nSequence )
 		{
+			if ( pHead->m_nSequence < 0 || pHead->m_nSequence >= hdr->GetNumSeq() )
+				continue;
+
 			bLayersChanged = true;
 	#if 1 // _DEBUG
 			if (/* Q_stristr( hdr->pszName(), r_sequence_debug.GetString()) != NULL || */ r_sequence_debug.GetInt() == entindex())
@@ -335,7 +338,7 @@ void C_BaseAnimatingOverlay::AccumulateLayers( IBoneSetup &boneSetup, Vector pos
 		i = layer[ j ];
 		if (i < m_AnimOverlay.Count())
 		{
-			if ( m_AnimOverlay[i].m_nSequence >= nSequences )
+			if ( m_AnimOverlay[i].m_nSequence < 0 || m_AnimOverlay[i].m_nSequence >= nSequences )
 			{
 				continue;
 			}
@@ -445,7 +448,7 @@ void C_BaseAnimatingOverlay::DoAnimationEvents( CStudioHdr *pStudioHdr )
 	int j;
 	for (j = 0; j < m_AnimOverlay.Count(); j++)
 	{
-		if ( m_AnimOverlay[j].m_nSequence >= nSequences )
+		if ( m_AnimOverlay[j].m_nSequence < 0 || m_AnimOverlay[j].m_nSequence >= nSequences )
 		{
 			continue;
 		}

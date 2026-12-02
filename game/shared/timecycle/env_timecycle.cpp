@@ -119,6 +119,35 @@ bool WorldClock_GetHours( float &flHours )
 	return s_WorldClock.bValid;
 }
 
+void WorldClock_GetSnapshot( bool &bValid, float &flHours, float &flScale, float &flDayLength )
+{
+	if ( CEnvTimecycle *pTC = GetTimecycle() )
+	{
+		bValid = true;
+		flHours = pTC->GetTimeOfDayHours();
+		flScale = pTC->GetTimeScale();
+		flDayLength = s_WorldClock.bValid ? s_WorldClock.flDayLength : 8640.0f;
+		return;
+	}
+	bValid = s_WorldClock.bValid;
+	flHours = s_WorldClock.flHours;
+	flScale = s_WorldClock.flScale;
+	flDayLength = s_WorldClock.flDayLength;
+}
+
+void WorldClock_SetSnapshot( bool bValid, float flHours, float flScale, float flDayLength )
+{
+	s_WorldClock.bValid = bValid;
+	s_WorldClock.flHours = flHours;
+	s_WorldClock.flScale = flScale;
+	s_WorldClock.flDayLength = ( flDayLength > 0.0f ) ? flDayLength : 8640.0f;
+	if ( bValid && GetTimecycle() )
+	{
+		GetTimecycle()->SetTimeScale( flScale );
+		GetTimecycle()->SetTimeOfDayHours( flHours );
+	}
+}
+
 class CWorldClockSystem : public CAutoGameSystemPerFrame
 {
 public:

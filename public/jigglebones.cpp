@@ -23,7 +23,7 @@ ConVar cl_jiggle_bone_debug_yaw_constraints( "cl_jiggle_bone_debug_yaw_constrain
 ConVar cl_jiggle_bone_debug_pitch_constraints( "cl_jiggle_bone_debug_pitch_constraints", "0", FCVAR_CHEAT, "Display physics-based 'jiggle bone' debugging information" );
 #endif // CLIENT_DLL
 
-ConVar cl_jiggle_bone_framerate_cutoff( "cl_jiggle_bone_framerate_cutoff", "45", 0, "Skip jiggle bone simulation if framerate drops below this value (frames/second)" );
+ConVar cl_jiggle_bone_framerate_cutoff( "cl_jiggle_bone_framerate_cutoff", "20", 0, "Skip jiggle bone simulation if framerate drops below this value (frames/second)" );
 
 
 //-----------------------------------------------------------------------------
@@ -40,6 +40,10 @@ JiggleData * CJiggleBones::GetJiggleData( int bone, float currenttime, const Vec
 	JiggleData data;
 	data.Init( bone, currenttime, initBasePos, initTipPos );
 
+	// Start out using jiggle bones for at least 16 frames.
+	data.useGoalMatrixCount = 0;
+	data.useJiggleBoneCount = 16;
+
 	int idx = m_jiggleBoneState.AddToHead( data );
 	if ( idx == m_jiggleBoneState.InvalidIndex() )
 		return NULL;
@@ -53,7 +57,7 @@ JiggleData * CJiggleBones::GetJiggleData( int bone, float currenttime, const Vec
  * Do spring physics calculations and update "jiggle bone" matrix
  * (Michael Booth, Turtle Rock Studios)
  */
-void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime, const mstudiojigglebone_t *jiggleInfo, const matrix3x4_t &goalMX, matrix3x4_t &boneMX )
+void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime, const mstudiojigglebone_t *jiggleInfo, const matrix3x4_t &goalMX, matrix3x4_t &boneMX, bool coordSystemIsFlipped )
 {
 	Vector goalBasePosition;
 	MatrixPosition( goalMX, goalBasePosition );
@@ -74,11 +78,7 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 
 	// if frames have been skipped since our last update, we were likely
 	// disabled and re-enabled, so re-init
-#if defined(CLIENT_DLL) || defined(GAME_DLL)
-	float timeTolerance = 1.2f * gpGlobals->frametime;
-#else
 	float timeTolerance = 0.5f;
-#endif
 
 	if ( currenttime - data->lastUpdate > timeTolerance )
 	{
@@ -96,11 +96,40 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 	float deltaT = currenttime - data->lastUpdate;
 
 	const float thousandHZ = 0.001f;
-	if ( deltaT < thousandHZ )
+	bool bMaxDeltaT = deltaT < thousandHZ;
+	bool bUseGoalMatrix = cl_jiggle_bone_framerate_cutoff.GetFloat() <= 0.0f || deltaT > ( 1.0f / cl_jiggle_bone_framerate_cutoff.GetFloat() );
+
+	if ( bUseGoalMatrix )
+	{
+		// We hit the jiggle bone framerate cutoff. Reset the useGoalMatrixCount so we
+		//  use the goal matrix at least 32 frames and don't flash back and forth.
+		data->useGoalMatrixCount = 32;
+	}
+	else if ( data->useGoalMatrixCount > 0 )
+	{
+		// Below the cutoff, but still need to use the goal matrix a few more times.
+		bUseGoalMatrix = true;
+		data->useGoalMatrixCount--;
+	}
+	else
+	{
+		// Use real jiggle bones. Woot!
+		data->useJiggleBoneCount = 32;
+	}
+
+	if ( data->useJiggleBoneCount > 0 )
+	{
+		// Make sure we draw at least runs of 32 frames with real jiggle bones.
+		data->useJiggleBoneCount--;
+		data->useGoalMatrixCount = 0;
+		bUseGoalMatrix = false;
+	}
+
+	if ( bMaxDeltaT )
 	{
 		deltaT = thousandHZ;
 	}
-	else if ( cl_jiggle_bone_framerate_cutoff.GetFloat() <= 0.0f || deltaT > ( 1.0f / cl_jiggle_bone_framerate_cutoff.GetFloat() ) )
+	else if ( bUseGoalMatrix )
 	{
 		// disable jigglebone - just use goal matrix
 		boneMX = goalMX;
@@ -247,9 +276,12 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 					{
 						float dT = 0.01f;
 						const float axisSize = 10.0f;
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitLeft, 0, 255, 255, true, dT );
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitUp, 255, 255, 0, true, dT );
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitForward, 255, 0, 255, true, dT );
+						if ( debugoverlay )
+						{
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitLeft, 0, 255, 255, true, dT );
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitUp, 255, 255, 0, true, dT );
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitForward, 255, 0, 255, true, dT );
+						}
 					}
 #endif // CLIENT_DLL
 
@@ -342,9 +374,12 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 					{
 						float dT = 0.01f;
 						const float axisSize = 10.0f;
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitLeft, 0, 255, 255, true, dT );
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitUp, 255, 255, 0, true, dT );
-						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitForward, 255, 0, 255, true, dT );
+						if ( debugoverlay )
+						{
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitLeft, 0, 255, 255, true, dT );
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitUp, 255, 255, 0, true, dT );
+							debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * limitForward, 255, 0, 255, true, dT );
+						}
 					}
 #endif // CLIENT_DLL
 
@@ -368,7 +403,6 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 		if ( jiggleInfo->flags & JIGGLE_HAS_ANGLE_CONSTRAINT )
 		{
 			// enforce max angular error
-			Vector error = goalTip - data->tipPos;
 			float dot = DotProduct( forward, goalForward );
 			float angleBetween = acos( dot );
 			if ( dot < 0.0f )
@@ -403,26 +437,30 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 		//
 		// Build bone matrix to align along current tip direction
 		//
-		Vector left = CrossProduct( goalUp, forward );
-		left.NormalizeInPlace();
-
-		if ( DotProduct( left, data->lastLeft ) < 0.0f )
+		Vector left, up;
+		if ( coordSystemIsFlipped )											  
 		{
-			// The bone has rotated so far its on the other side of the up vector
-			// resulting in the cross product result flipping 180 degrees around the up
-			// vector.  Flip it back.
-			left = -left;
+			// If the coordinate system is flipped, use left handed rules.
+			left = CrossProduct( forward, goalUp );
+			left.NormalizeInPlace();
+			up = CrossProduct( left, forward );
 		}
-		data->lastLeft = left;
+		else									   
+		{
+			left = CrossProduct( goalUp, forward );
+			left.NormalizeInPlace();
+			up = CrossProduct( forward, left );
+		}
 
 #ifdef CLIENT_DLL
 		if ( cl_jiggle_bone_debug.GetBool() )
 		{
-			debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 10.0f * data->lastLeft, 255, 0, 255, true, 0.01f );
+			if ( debugoverlay )
+			{
+				debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 10.0f * data->lastLeft, 255, 0, 255, true, 0.01f );
+			}
 		}
 #endif
-
-		Vector up = CrossProduct( forward, left );
 
 		boneMX[0][0] = left.x;
 		boneMX[1][0] = left.y;
@@ -541,20 +579,24 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 #ifdef CLIENT_DLL
 		if ( cl_jiggle_bone_debug.GetBool() )
 		{
-			debugoverlay->AddLineOverlay( data->lastBoingPos, goalBasePosition, 0, 128, ( gpGlobals->framecount & 0x1 ) ? 0 : 200, true, 999.9f );
+			if ( debugoverlay )
+			{
+				debugoverlay->AddLineOverlay( data->lastBoingPos, goalBasePosition, 0, 128, ( gpGlobals->framecount & 0x1 ) ? 0 : 200, true, 999.9f );
+			}
 		}
 #endif
 
 		data->lastBoingPos = goalBasePosition;
 
-		float speed = vel.NormalizeInPlace();
-		if ( speed < 0.00001f )
+				float speed;
+		if ( vel.IsZero() )
 		{
 			vel = Vector( 0, 0, 1.0f );
 			speed = 0.0f;
 		}
 		else
 		{
+			speed = vel.NormalizeInPlace();
 			speed /= deltaT;
 		}
 
@@ -573,10 +615,13 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 #ifdef CLIENT_DLL
 				if ( cl_jiggle_bone_debug.GetBool() )
 				{
-					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 5.0f * data->boingDir, 255, 255, 0, true, 999.9f );
-					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0.1, 0, 0 ), 128, 128, 0, true, 999.9f );
-					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0, 0.1, 0 ), 128, 128, 0, true, 999.9f );
-					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0, 0, 0.1 ), 128, 128, 0, true, 999.9f );
+					if ( debugoverlay )
+					{
+						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 5.0f * data->boingDir, 255, 255, 0, true, 999.9f );
+						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0.1, 0, 0 ), 128, 128, 0, true, 999.9f );
+						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0, 0.1, 0 ), 128, 128, 0, true, 999.9f );
+						debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + Vector( 0, 0, 0.1 ), 128, 128, 0, true, 999.9f );
+					}
 				}
 #endif
 			}
@@ -630,7 +675,7 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 				boingSide = CrossProduct( data->boingDir, Vector( 0, 0, 1.0f ) );
 			}
 			boingSide.NormalizeInPlace();
-
+			
 			Vector boingOtherSide = CrossProduct( data->boingDir, boingSide );
 
 			matrix3x4_t xfrmToBoingCoordsMX;
@@ -698,9 +743,12 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 			if ( cl_jiggle_bone_debug.GetBool() )
 			{
 				float dT = 0.01f;
-				debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * data->boingDir, 255, 255, 0, true, dT );
-				debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * boingSide, 255, 0, 255, true, dT );
-				debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * boingOtherSide, 0, 255, 255, true, dT );
+				if ( debugoverlay )
+				{
+					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * data->boingDir, 255, 255, 0, true, dT );
+					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * boingSide, 255, 0, 255, true, dT );
+					debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + 50.0f * boingOtherSide, 0, 255, 255, true, dT );
+				}
 			}
 #endif
 
@@ -721,9 +769,12 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 	{
 		float dT = 0.01f;
 		const float axisSize = 5.0f;
-		debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalLeft, 255, 0, 0, true, dT );
-		debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalUp, 0, 255, 0, true, dT );
-		debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalForward, 0, 0, 255, true, dT );
+		if ( debugoverlay )
+		{
+			debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalLeft, 255, 0, 0, true, dT );
+			debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalUp, 0, 255, 0, true, dT );
+			debugoverlay->AddLineOverlay( goalBasePosition, goalBasePosition + axisSize * goalForward, 0, 0, 255, true, dT );
+		}
 
 		if ( cl_jiggle_bone_debug.GetInt() > 1 )
 		{
@@ -740,25 +791,31 @@ void CJiggleBones::BuildJiggleTransformations( int boneIndex, float currenttime,
 
 		if ( jiggleInfo->flags & ( JIGGLE_IS_FLEXIBLE | JIGGLE_IS_RIGID ) )
 		{
-			debugoverlay->AddLineOverlay( goalBasePosition, 
-				data->tipPos, 255, 255, 0, true, dT );
+			if ( debugoverlay )
+			{
+				debugoverlay->AddLineOverlay( goalBasePosition, 
+					data->tipPos, 255, 255, 0, true, dT );
 
-			debugoverlay->AddLineOverlay( data->tipPos + Vector( -sz, 0, 0 ), 
-				data->tipPos + Vector( sz, 0, 0 ), 0, 255, 255, true, dT );
-			debugoverlay->AddLineOverlay( data->tipPos + Vector( 0, -sz, 0 ), 
-				data->tipPos + Vector( 0, sz, 0 ), 0, 255, 255, true, dT );
-			debugoverlay->AddLineOverlay( data->tipPos + Vector( 0, 0, -sz ), 
-				data->tipPos + Vector( 0, 0, sz ), 0, 255, 255, true, dT );
+				debugoverlay->AddLineOverlay( data->tipPos + Vector( -sz, 0, 0 ), 
+					data->tipPos + Vector( sz, 0, 0 ), 0, 255, 255, true, dT );
+				debugoverlay->AddLineOverlay( data->tipPos + Vector( 0, -sz, 0 ), 
+					data->tipPos + Vector( 0, sz, 0 ), 0, 255, 255, true, dT );
+				debugoverlay->AddLineOverlay( data->tipPos + Vector( 0, 0, -sz ), 
+					data->tipPos + Vector( 0, 0, sz ), 0, 255, 255, true, dT );
+			}
 		}
 
 		if ( jiggleInfo->flags & JIGGLE_HAS_BASE_SPRING )
 		{
-			debugoverlay->AddLineOverlay( data->basePos + Vector( -sz, 0, 0 ), 
-				data->basePos + Vector( sz, 0, 0 ), 255, 0, 255, true, dT );
-			debugoverlay->AddLineOverlay( data->basePos + Vector( 0, -sz, 0 ), 
-				data->basePos + Vector( 0, sz, 0 ), 255, 0, 255, true, dT );
-			debugoverlay->AddLineOverlay( data->basePos + Vector( 0, 0, -sz ), 
-				data->basePos + Vector( 0, 0, sz ), 255, 0, 255, true, dT );
+			if ( debugoverlay )
+			{
+				debugoverlay->AddLineOverlay( data->basePos + Vector( -sz, 0, 0 ), 
+					data->basePos + Vector( sz, 0, 0 ), 255, 0, 255, true, dT );
+				debugoverlay->AddLineOverlay( data->basePos + Vector( 0, -sz, 0 ), 
+					data->basePos + Vector( 0, sz, 0 ), 255, 0, 255, true, dT );
+				debugoverlay->AddLineOverlay( data->basePos + Vector( 0, 0, -sz ), 
+					data->basePos + Vector( 0, 0, sz ), 255, 0, 255, true, dT );
+			}
 		}
 
 

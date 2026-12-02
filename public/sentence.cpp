@@ -185,7 +185,7 @@ void CWordTag::SetWord( const char *word )
 	if ( !word || !word[ 0 ] )
 		return;
 
-	int len = strlen( word ) + 1;
+	int len = V_strlen( word ) + 1;
 	m_pszWord = new char[ len ];
 	Assert( m_pszWord );
 	Q_strncpy( m_pszWord, word, len );
@@ -508,7 +508,6 @@ void CSentence::ParseWords( CUtlBuffer& buf )
 			// Parse phoneme
 			int code;
 			char phonemename[ 256 ];
-			float startLocl, endLocl;
 			float volume;
 
 			code = atoi( token );
@@ -516,9 +515,9 @@ void CSentence::ParseWords( CUtlBuffer& buf )
 			buf.GetString( token );
 			Q_strncpy( phonemename, token, sizeof( phonemename ) );
 			buf.GetString( token );
-			startLocl = atof( token );
+			start = atof( token );
 			buf.GetString( token );
-			endLocl = atof( token );
+			end = atof( token );
 			buf.GetString( token );
 			volume = atof( token );
 
@@ -526,8 +525,8 @@ void CSentence::ParseWords( CUtlBuffer& buf )
 			assert( pt );
 			pt->SetPhonemeCode( code );
 			pt->SetTag( phonemename );
-			pt->SetStartTime( startLocl );
-			pt->SetEndTime( endLocl );
+			pt->SetStartTime( start );
+			pt->SetEndTime( end );
 
 			AddPhonemeTag( wt, pt );
 		}
@@ -561,13 +560,14 @@ void CSentence::ParseEmphasis( CUtlBuffer& buf )
 	}
 }
 
-// This is obsolete, so it doesn't do anything with the data which is parsed.
+// This is obsolete, so it doesn't do anything with the data which is parsed, but is needed to advance the correct
+// amount in the stream.
 void CSentence::ParseCloseCaption( CUtlBuffer& buf )
 {
 	char token[ 4096 ];
 	while ( 1 )
 	{
-		// Format is 
+		// Format is
 		// language_name
 		// {
 		//   PHRASE char streamlength "streambytes" starttime endtime
@@ -611,12 +611,19 @@ void CSentence::ParseCloseCaption( CUtlBuffer& buf )
 
 			buf.GetString( token );
 			cc_length = atoi( token );
-			Assert( cc_length >= 0 && cc_length < sizeof( cc_stream ) );
+
+			if ( cc_length < 0 || (unsigned int)cc_length >= ARRAYSIZE( cc_stream ) )
+			{
+				Warning( "Invalid CloseCaption data - segment length %d is out of bounds\n", cc_length );
+				AssertMsg( false, "Invalid CloseCaption data" );
+				break;
+			}
+
 			// Skip space
 			buf.GetChar();
 			buf.Get( cc_stream, cc_length );
 			cc_stream[ cc_length ] = 0;
-			
+
 			// Skip space
 			buf.GetChar();
 			buf.GetString( token );
@@ -670,6 +677,10 @@ void CSentence::ParseDataVersionOnePointZero( CUtlBuffer& buf )
 	{
 		buf.GetString( token );
 		if ( strlen( token ) <= 0 )
+			break;
+		
+		// end of block, return
+		if ( !V_strcmp( token, "}" ) )
 			break;
 
 		char section[ 256 ];
@@ -1678,7 +1689,7 @@ bool CSentence::ShouldSplitWord( char in )
 	if ( in <= 32 )
 		return true;
 
-	if ( in >= 128 )
+	if ( (unsigned char)in > SCHAR_MAX )
 		return true;
 
 	if ( ispunct( in ) )

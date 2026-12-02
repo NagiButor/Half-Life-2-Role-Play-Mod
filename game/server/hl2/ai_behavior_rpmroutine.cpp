@@ -775,6 +775,23 @@ void CAI_RPMRoutineBehavior::GetDebugText( char *psz, int n )
 		m_bDelegated ? " actbusy" : "", pszHint[0] ? " @" : "", pszHint, BlockedByOtherAI() ? CFmtStr( " (blocked: %s)", BlockedReason() ).Access() : "" );
 }
 
+void CAI_RPMRoutineBehavior::OnSaveSystemRestore()
+{
+	m_flNextEval = 0.0f;
+	if ( !m_bDelegated )
+	{
+		CAI_BaseNPC *pOuter = GetOuter();
+		if ( m_nState == RS_MOVING || !pOuter || pOuter->GetCurSchedule() == NULL || pOuter->GetActivity() <= ACT_RESET )
+		{
+			// Reset moving/unscheduled state to RS_START (preserving m_iPathPoint for patrols)
+			// so tick 1 cleanly starts SCHED_RPM_MOVE (ACT_WALK/ACT_RUN) or SCHED_RPM_STAND (ACT_IDLE).
+			m_nState = RS_START;
+			if ( pOuter )
+				pOuter->ClearSchedule( "Save restore routine resync" );
+		}
+	}
+}
+
 void RPMRoutine_DumpNPC( CAI_BaseNPC *pNPC )
 {
 	CAI_RPMRoutineBehavior *pRoutine = NULL;

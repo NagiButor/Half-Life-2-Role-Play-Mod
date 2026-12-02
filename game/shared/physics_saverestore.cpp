@@ -42,8 +42,8 @@ struct PhysBlockHeader_t
 };
 BEGIN_SIMPLE_DATADESC( PhysBlockHeader_t )
 	DEFINE_FIELD( nSaved,	FIELD_INTEGER ),
-	// NOTE: We want to save the actual address here for remapping, so use an integer
-	DEFINE_FIELD( pWorldObject, FIELD_INTEGER ),	
+	// NOTE: Save full pointer width on both x86 and x64 without datamap size mismatch
+	DEFINE_ARRAY( pWorldObject, FIELD_CHARACTER, sizeof( IPhysicsObject * ) ),
 END_DATADESC()
 
 #if defined(_STATIC_LINKED) && defined(CLIENT_DLL)

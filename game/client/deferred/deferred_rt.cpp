@@ -12,6 +12,8 @@
 #include "deferred/deferred_postfx.h"
 #include "hl2rpm_itempreview.h"
 
+extern void InitTerminalScreenRT();
+
 #include "tier0/memdbgon.h"
 
 static CTextureReference g_tex_Normals;
@@ -523,6 +525,7 @@ const ImageFormat fmt_gbuffer0 =
 		InitLightReachRTs();
 		InitPostFXRTs();
 		InitItemPreviewRT();
+		InitTerminalScreenRT();
 
 #if DEFCFG_ENABLE_RADIOSITY
 		for ( int i = 0; i < 2; i++ )

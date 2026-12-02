@@ -33,6 +33,8 @@
 #include "xbox\xbox_win32stubs.h"
 #endif
 
+#include "steam/steam_api.h"
+
 // memdbgon must be the last include file in a .cpp file!!!
 #include <tier0/memdbgon.h>
 
@@ -57,6 +59,8 @@ void FileSystem_UseVProjectBinDir( bool bEnable )
 {
 	s_bUseVProjectBinDir = bEnable;
 }
+
+bool FileSystem_AllowedSearchPath( const char *pchPath );
 
 // This class lets you modify environment variables, and it restores the original value
 // when it goes out of scope.
@@ -86,7 +90,7 @@ public:
 		if ( pValue )
 		{
 			m_bExisted = true;
-			m_OriginalValue.SetSize( strlen( pValue ) + 1 );
+			m_OriginalValue.SetSize( Q_strlen( pValue ) + 1 );
 			memcpy( m_OriginalValue.Base(), pValue, m_OriginalValue.Count() );
 		}
 		else
@@ -284,6 +288,29 @@ KeyValues* ReadKeyValuesFile( const char *pFilename )
 	return kv;
 }
 
+
+static char szSDKExecDir[4096];
+const char* GetSDKExecDir()
+{
+#if defined( _WIN32 )
+	// misyl: In Windows, getenv doesn't update after the application has already launched.
+	if ( GetEnvironmentVariableA( "SDK_EXEC_DIR", szSDKExecDir, sizeof( szSDKExecDir ) ) )
+	{
+		if ( *szSDKExecDir )
+			return szSDKExecDir;
+	}
+#else
+	const char* pszEnv = getenv( "SDK_EXEC_DIR" );
+	if ( pszEnv && *pszEnv )
+	{
+		V_strncpy( szSDKExecDir, pszEnv, sizeof( szSDKExecDir ) );
+		return szSDKExecDir;
+	}
+#endif
+
+	return nullptr;
+}
+
 static bool Sys_GetExecutableName( char *out, int len )
 {
 #if defined( _WIN32 )
@@ -319,7 +346,13 @@ bool FileSystem_GetExecutableDir( char *exedir, int exeDirLen )
 		}
 		if ( pProject )
 		{
+
+			// Only used by external code, i.e. maya but needed so app system loads the correct game DLLs
+			#ifdef WIN64
+			Q_snprintf( exedir, exeDirLen, "%s%c..%cbin%cx64", pProject, CORRECT_PATH_SEPARATOR, CORRECT_PATH_SEPARATOR, CORRECT_PATH_SEPARATOR );
+			#else
 			Q_snprintf( exedir, exeDirLen, "%s%c..%cbin", pProject, CORRECT_PATH_SEPARATOR, CORRECT_PATH_SEPARATOR );
+			#endif //
 			return true;
 		}
 		return false;
@@ -339,16 +372,24 @@ bool FileSystem_GetExecutableDir( char *exedir, int exeDirLen )
 		}
 	}
 
+	{
+		const char* pszSDKExecDir = GetSDKExecDir();
+		if ( pszSDKExecDir )
+		{
+			V_strncpy( exedir, pszSDKExecDir, exeDirLen );
+		}
+	}
+
 	Q_FixSlashes( exedir );
 
 	// Return the bin directory as the executable dir if it's not in there
 	// because that's really where we're running from...
 	char ext[MAX_PATH];
-	Q_StrRight( exedir, 4, ext, sizeof( ext ) );
-	if ( ext[0] != CORRECT_PATH_SEPARATOR || Q_stricmp( ext+1, "bin" ) != 0 )
+	Q_StrRight( exedir, V_strlen( PLATFORM_BIN_DIR ) + 1, ext, sizeof(ext));
+	if ( ext[0] != CORRECT_PATH_SEPARATOR || Q_stricmp( ext+1, PLATFORM_BIN_DIR ) != 0 )
 	{
 		Q_strncat( exedir, CORRECT_PATH_SEPARATOR_S, exeDirLen, COPY_ALL_CHARACTERS );
-		Q_strncat( exedir, "bin", exeDirLen, COPY_ALL_CHARACTERS );
+		Q_strncat( exedir, PLATFORM_BIN_DIR, exeDirLen, COPY_ALL_CHARACTERS );
 		Q_FixSlashes( exedir );
 	}
 	
@@ -360,6 +401,8 @@ static bool FileSystem_GetBaseDir( char *baseDir, int baseDirLen )
 	if ( FileSystem_GetExecutableDir( baseDir, baseDirLen ) )
 	{
 		Q_StripFilename( baseDir );
+		if ( PLATFORM_DIR[0] != '\0' )
+			Q_StripFilename( baseDir );
 		return true;
 	}
 	
@@ -528,6 +571,75 @@ static int SortStricmp( char * const * sz1, char * const * sz2 )
 	return V_stricmp( *sz1, *sz2 );
 }
 
+#ifdef _WIN32
+static void Plat_OpenURL( const char *pchURL )
+{
+	ShellExecuteA(0, 0, pchURL, 0, 0 , SW_SHOW );
+}
+#elif defined( LINUX )
+static void Plat_OpenURL( const char *pchURL )
+{
+	// from SteamVR
+	if( !pchURL || !*pchURL )
+		return;
+
+	char szFullCommand[4096];
+
+	V_sprintf_safe( szFullCommand, "xdg-open '%s' &", pchURL );
+
+    int nResult = system( szFullCommand );
+    if ( nResult == -1 )
+    {
+        Warning( "Plat_OpenURL: Failed to execute '%s'\n", szFullCommand );
+    }
+}
+#endif
+
+struct Source1AppidInfo_t
+{
+	uint32 nAppId;
+	const char *pszName;
+} g_Source1Appids[]
+{
+	{ 220, "Half-Life 2" },
+	{ 320, "Half-Life 2: Deathmatch" },
+	{ 340, "Half-Life 2: Lost Coast" },
+	// Deprecated.
+	//{ 380, "Half-Life 2: Episode One" },
+	//{ 420, "Half-Life 2: Episode Two" },
+
+	{ 240, "Counter-Strike: Source" },
+	{ 300, "Day of Defeat: Source" },
+
+	{ 280, "Half-Life: Source" },
+	{ 360, "Half-Life Deathmatch: Source" },
+
+	{ 440, "Team Fortress 2" },
+
+	{ 400, "Portal" },
+	{ 620, "Portal 2" },
+	{ 500, "Left 4 Dead" },
+	{ 550, "Left 4 Dead 2" },
+	{ 630, "Alien Swarm" },
+
+	{ 243750, "Source SDK Base 2013 Multiplayer" },
+	{ 243730, "Source SDK Base 2013 Singleplayer" },
+	{ 218, "Source SDK Base 2007" },
+	{ 215, "Source SDK Base 2006" },
+	{ 211, "Source SDK (Legacy)" },
+};
+
+const Source1AppidInfo_t *GetKnownAppidInfo( uint32 nAppid )
+{
+	for ( int i = 0; i < ARRAYSIZE( g_Source1Appids ); i++ )
+	{
+		if ( nAppid == g_Source1Appids[i].nAppId )
+			return &g_Source1Appids[i];
+	}
+
+	return nullptr;
+}
+
 FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 {
 	if ( !initInfo.m_pFileSystem || !initInfo.m_pDirectoryName )
@@ -548,6 +660,7 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 
 	#define GAMEINFOPATH_TOKEN		"|gameinfo_path|"
 	#define BASESOURCEPATHS_TOKEN	"|all_source_engine_paths|"
+	#define APPID_PREFIX_TOKEN		"|appid_"
 
 	const char *pszExtraSearchPath = CommandLine()->ParmValue( "-insert_search_path" );
 	if ( pszExtraSearchPath )
@@ -571,10 +684,72 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 	bool bLowViolence = initInfo.m_bLowViolence;
 	for ( KeyValues *pCur=pSearchPaths->GetFirstValue(); pCur; pCur=pCur->GetNextValue() )
 	{
+		const char *pszPathID = pCur->GetName();
 		const char *pLocation = pCur->GetString();
 		const char *pszBaseDir = baseDir;
+#ifdef ENGINE_DLL
+		char szAppInstallDir[ 1024 ];
+#endif
 
-		if ( Q_stristr( pLocation, GAMEINFOPATH_TOKEN ) == pLocation )
+		if ( !FileSystem_AllowedSearchPath( pLocation ) )
+			continue;
+
+		if ( Q_stristr( pLocation, APPID_PREFIX_TOKEN ) == pLocation )
+		{
+#ifdef ENGINE_DLL
+			pLocation += strlen( APPID_PREFIX_TOKEN );
+			const char *pNumberLoc = pLocation;
+			int nAppId = V_atoi( pNumberLoc );
+			pLocation = Q_stristr( pLocation, "|" );
+			if ( !pLocation )
+			{
+				Error( "Malformed gameinfo.txt" );
+			}
+			pLocation += strlen( "|" );
+
+			if ( !nAppId )
+			{
+				Error( "Can't mount content from invalid appid." );
+			}
+
+			if ( !SteamApps() )
+			{
+				Error( "No SteamApps connection." );
+			}
+
+			const Source1AppidInfo_t *pKnownAppid = GetKnownAppidInfo( nAppId );
+
+			const char *pszAppName = pKnownAppid ? pKnownAppid->pszName : "Unknown";
+
+			if ( !SteamApps()->BIsSubscribedApp( nAppId ) )
+			{
+				char szStoreCommand[4096];
+				V_sprintf_safe( szStoreCommand, "steam://store/%d", nAppId );
+				Plat_OpenURL( szStoreCommand );
+
+				Error( "This mod requires that you own %s (%d). Please purchase it, and install it to play this mod.", pszAppName, nAppId );
+			}
+
+			if ( !SteamApps()->BIsAppInstalled( nAppId ) )
+			{
+				char szInstallCommand[4096];
+				V_sprintf_safe( szInstallCommand, "steam://install/%d", nAppId );
+				Plat_OpenURL( szInstallCommand );
+
+				Error( "This mod requires %s (%d) to be installed. Please install it to play this mod.", pszAppName, nAppId );
+			}
+
+			uint32 unLength = SteamApps()->GetAppInstallDir( nAppId, szAppInstallDir, sizeof( szAppInstallDir ) );
+			if ( !unLength )
+			{
+				Error( "Couldn't get install dir for appid: %d", nAppId );
+			}
+			pszBaseDir = szAppInstallDir;
+#else
+			Error( "Appid based mounting is not supported on non-engine DLL projects." );
+#endif
+		}
+		else if ( Q_stristr( pLocation, GAMEINFOPATH_TOKEN ) == pLocation )
 		{
 			pLocation += strlen( GAMEINFOPATH_TOKEN );
 			pszBaseDir = initInfo.m_pDirectoryName;
@@ -590,6 +765,13 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
 			// In the case of a game or a Steam-launched dedicated server, all the necessary prior engine content is mapped in with the Steam depots,
 			// so we can just use the path as-is.
 			pLocation += strlen( BASESOURCEPATHS_TOKEN );
+		}
+
+		char szBinLocation[MAX_PATH];
+		if ( Q_stricmp( pszPathID, "GAMEBIN" ) == 0 )
+		{
+			V_sprintf_safe( szBinLocation, "%s" PLATFORM_DIR, pLocation );
+			pLocation = szBinLocation;
 		}
 
 		CUtlStringList vecFullLocationPaths;
@@ -944,7 +1126,7 @@ FSReturnCode_t LocateGameInfoFile( const CFSSteamSetupInfo &fsInfo, char *pOutDi
 ShowError:
 	return SetupFileSystemError( true, FS_MISSING_GAMEINFO_FILE, 
 		"Unable to find %s. Solutions:\n\n"
-		"1. Read http://www.valve-erc.com/srcsdk/faq.html#NoGameDir\n"
+		"1. Read https://developer.valvesoftware.com/wiki/Gameinfo.txt\n"
 		"2. Run vconfig to specify which game you're working on.\n"
 		"3. Add -game <path> on the command line where <path> is the directory that %s is in.\n",
 		GAMEINFO_FILENAME, GAMEINFO_FILENAME );
@@ -982,77 +1164,6 @@ bool DoesPathExistAlready( const char *pPathEnvVar, const char *pTestPath )
 	}
 }
 
-FSReturnCode_t SetSteamInstallPath( char *steamInstallPath, int steamInstallPathLen, CSteamEnvVars &steamEnvVars, bool bErrorsAsWarnings )
-{
-	if ( IsConsole() )
-	{
-		// consoles don't use steam
-		return FS_MISSING_STEAM_DLL;
-	}
-
-	if ( IsPosix() )
-		return FS_OK; // under posix the content does not live with steam.dll up the path, rely on the environment already being set by steam
-	
-	// Start at our bin directory and move up until we find a directory with steam.dll in it.
-	char executablePath[MAX_PATH];
-	if ( !FileSystem_GetExecutableDir( executablePath, sizeof( executablePath ) )	)
-	{
-		if ( bErrorsAsWarnings )
-		{
-			Warning( "SetSteamInstallPath: FileSystem_GetExecutableDir failed.\n" );
-			return FS_INVALID_PARAMETERS;
-		}
-		else
-		{
-			return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetExecutableDir failed." );
-		}
-	}
-
-	Q_strncpy( steamInstallPath, executablePath, steamInstallPathLen );
-#ifdef WIN32
-	const char *pchSteamDLL = "steam" DLL_EXT_STRING;
-#elif defined(POSIX)
-	// under osx the bin lives in the bin/ folder, so step back one
-	Q_StripLastDir( steamInstallPath, steamInstallPathLen );
-	const char *pchSteamDLL = "libsteam" DLL_EXT_STRING;	
-#else
-	#error
-#endif
-	while ( 1 )
-	{
-		// Ignore steamapp.cfg here in case they're debugging. We still need to know the real steam path so we can find their username.
-		// find 
-		if ( DoesFileExistIn( steamInstallPath, pchSteamDLL ) && !DoesFileExistIn( steamInstallPath, "steamapp.cfg" ) )
-			break;
-	
-		if ( !Q_StripLastDir( steamInstallPath, steamInstallPathLen ) )
-		{
-			if ( bErrorsAsWarnings )
-			{
-				Warning( "Can't find %s relative to executable path: %s.\n", pchSteamDLL, executablePath );
-				return FS_MISSING_STEAM_DLL;
-			}
-			else
-			{
-				return SetupFileSystemError( false, FS_MISSING_STEAM_DLL, "Can't find %s relative to executable path: %s.", pchSteamDLL, executablePath );
-			}
-		}			
-	}
-
-	// Also, add the install path to their PATH environment variable, so filesystem_steam.dll can get to steam.dll.
-	char szPath[ 8192 ];
-	steamEnvVars.m_Path.GetValue( szPath, sizeof( szPath ) );
-	if ( !DoesPathExistAlready( szPath, steamInstallPath ) )
-	{
-#ifdef WIN32
-#define PATH_SEP ";"
-#else
-#define PATH_SEP ":"
-#endif	
-		steamEnvVars.m_Path.SetValue( "%s%s%s", szPath, PATH_SEP, steamInstallPath );
-	}
-	return FS_OK;
-}
 
 FSReturnCode_t GetSteamCfgPath( char *steamCfgPath, int steamCfgPathLen )
 {
@@ -1132,29 +1243,6 @@ void SetSteamUserPassphrase( KeyValues *pSteamInfo, CSteamEnvVars &steamEnvVars 
 	}
 }
 
-FSReturnCode_t SetupSteamStartupEnvironment( KeyValues *pFileSystemInfo, const char *pGameInfoDirectory, CSteamEnvVars &steamEnvVars )
-{
-	// Ok, we're going to run Steam. See if they have SteamInfo.txt. If not, we'll try to deduce what we can.
-	char steamInfoFile[MAX_PATH];
-	Q_strncpy( steamInfoFile, pGameInfoDirectory, sizeof( steamInfoFile ) );
-	Q_AppendSlash( steamInfoFile, sizeof( steamInfoFile ) );
-	Q_strncat( steamInfoFile, "steaminfo.txt", sizeof( steamInfoFile ), COPY_ALL_CHARACTERS );
-	KeyValues *pSteamInfo = ReadKeyValuesFile( steamInfoFile );
-
-	char steamInstallPath[MAX_PATH];
-	FSReturnCode_t ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, false );
-	if ( ret != FS_OK )
-		return ret;
-
-	SetSteamAppUser( pSteamInfo, steamInstallPath, steamEnvVars );
-	SetSteamUserPassphrase( pSteamInfo, steamEnvVars );
-
-	if ( pSteamInfo )
-		pSteamInfo->deleteThis();
-
-	return FS_OK;
-}
-
 FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 {
 	pFileSystem->RemoveSearchPaths( "EXECUTABLE_PATH" );
@@ -1164,6 +1252,13 @@ FSReturnCode_t FileSystem_SetBasePaths( IFileSystem *pFileSystem )
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetExecutableDir failed." );
 
 	pFileSystem->AddSearchPath( executablePath, "EXECUTABLE_PATH" );
+	if ( *PLATFORM_DIR )
+	{
+		char baseBinFolder[MAX_PATH];
+		Q_strncpy( baseBinFolder, executablePath, MAX_PATH );
+		baseBinFolder[ V_strlen( baseBinFolder ) - V_strlen( PLATFORM_DIR ) ] = '\0';
+		pFileSystem->AddSearchPath( baseBinFolder, "EXECUTABLE_PATH" );
+	}
 
 	if ( !FileSystem_GetBaseDir( executablePath, sizeof( executablePath ) )  )
 		return SetupFileSystemError( false, FS_INVALID_PARAMETERS, "FileSystem_GetBaseDir failed." );
@@ -1210,18 +1305,6 @@ FSReturnCode_t FileSystem_GetFileSystemDLLName( char *pFileSystemDLL, int nMaxLe
 	return FS_OK;
 }
 
-//-----------------------------------------------------------------------------
-// Sets up the steam.dll install path in our PATH env var (so you can then just 
-// LoadLibrary() on filesystem_steam.dll without having to copy steam.dll anywhere special )
-//-----------------------------------------------------------------------------
-FSReturnCode_t FileSystem_SetupSteamInstallPath()
-{
-	CSteamEnvVars steamEnvVars;
-	char steamInstallPath[MAX_PATH];
-	FSReturnCode_t ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, true );
-	steamEnvVars.m_Path.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
-	return ret;
-}
 
 //-----------------------------------------------------------------------------
 // Sets up the steam environment + gets back the gameinfo.txt path
@@ -1241,42 +1324,6 @@ FSReturnCode_t FileSystem_SetupSteamEnvironment( CFSSteamSetupInfo &fsInfo )
 #else
 	setenv( GAMEDIR_TOKEN, fsInfo.m_GameInfoPath, 1 );
 #endif
-	
-	CSteamEnvVars steamEnvVars;
-	if ( fsInfo.m_bSteam )
-	{
-		if ( fsInfo.m_bToolsMode )
-		{
-			// Now, load gameinfo.txt (to make sure it's there)
-			KeyValues *pMainFile, *pFileSystemInfo, *pSearchPaths;
-			ret = LoadGameInfoFile( fsInfo.m_GameInfoPath, pMainFile, pFileSystemInfo, pSearchPaths );
-			if ( ret != FS_OK )
-				return ret;
-
-			// If filesystem_stdio.dll is missing or -steam is specified, then load filesystem_steam.dll.
-			// There are two command line parameters for Steam:
-			//		1) -steam (runs Steam in remote filesystem mode; requires Steam backend)
-			//		2) -steamlocal (runs Steam in local filesystem mode (all content off HDD)
-
-			// Setup all the environment variables related to Steam so filesystem_steam.dll knows how to initialize Steam.
-			ret = SetupSteamStartupEnvironment( pFileSystemInfo, fsInfo.m_GameInfoPath, steamEnvVars );
-			if ( ret != FS_OK )
-				return ret;
-
-			steamEnvVars.m_SteamAppId.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
-
-			// We're done with main file
-			pMainFile->deleteThis();
-		}
-		else if ( fsInfo.m_bSetSteamDLLPath )
-		{
-			// This is used by the engine to automatically set the path to their steam.dll when running the engine,
-			// so they can debug it without having to copy steam.dll up into their hl2.exe folder.
-			char steamInstallPath[MAX_PATH];
-			ret = SetSteamInstallPath( steamInstallPath, sizeof( steamInstallPath ), steamEnvVars, true );
-			steamEnvVars.m_Path.SetRestoreOriginalValue( false ); // We want to keep the change to the path going forward.
-		}
-	}
 
 	return FS_OK;
 }
@@ -1380,4 +1427,15 @@ void FileSystem_AddSearchPath_Platform( IFileSystem *pFileSystem, const char *sz
 	Q_strncat( platform, "/../platform", MAX_PATH, MAX_PATH );
 
 	pFileSystem->AddSearchPath( platform, "PLATFORM" );
+}
+
+bool FileSystem_AllowedSearchPath( const char *pchPath )
+{
+	if ( V_stristr( pchPath, "WebDavRedirector" ) )
+	{
+		Assert( !"Removing possibly malicious search path!" );
+		return false;
+	}
+
+	return true;
 }

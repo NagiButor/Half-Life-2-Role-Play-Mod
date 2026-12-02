@@ -23,6 +23,7 @@
 #include "game.h"
 #include "player_resource.h"
 #include "engine/IEngineSound.h"
+#include "hl2rpm_save_system.h"
 
 #include "tier0/vprof.h"
 
@@ -179,8 +180,8 @@ void respawn( CBaseEntity *pEdict, bool fCopyCorpse )
 	}
 #endif
 	else
-	{       // restart the entire server
-		engine->ServerCommand("reload\n");
+	{       // restart the entire server / reload most recent save
+		HL2RPMSaveSystem()->ReloadMostRecentSaveOrRestart();
 	}
 }
 

@@ -163,14 +163,16 @@ static unsigned int CastersSignature( const CClientRenderablesList *pList, const
 			if ( iExcludeEntIndex >= 0 && pEntity && pEntity->entindex() == iExcludeEntIndex )
 				continue;
 
-			h = Mix( h, (unsigned int)(uintp)pRenderable );
+			const uint64 uRenderable = (uint64)(uintp)pRenderable;
+			h = Mix( h, (unsigned int)( uRenderable ^ ( uRenderable >> 32 ) ) );
 			h = Mix( h, (unsigned int)g );
 			const Vector &vecOrigin = pRenderable->GetRenderOrigin();
 			const QAngle &angles = pRenderable->GetRenderAngles();
 			h = MixFloat( h, vecOrigin.x ); h = MixFloat( h, vecOrigin.y ); h = MixFloat( h, vecOrigin.z );
 			h = MixFloat( h, angles.x ); h = MixFloat( h, angles.y ); h = MixFloat( h, angles.z );
 			const model_t *pModel = pRenderable->GetModel();
-			h = Mix( h, (unsigned int)(uintp)pModel );
+			const uint64 uModel = (uint64)(uintp)pModel;
+			h = Mix( h, (unsigned int)( uModel ^ ( uModel >> 32 ) ) );
 			h = Mix( h, (unsigned int)pRenderable->GetFxBlend() );
 
 			if ( bSway && ModelSways( pModel ) )

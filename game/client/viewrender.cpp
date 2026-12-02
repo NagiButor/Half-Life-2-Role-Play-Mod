@@ -4033,7 +4033,7 @@ class CShadowLeafCollector : public ISpatialLeafEnumerator
 {
 public:
 	CShadowLeafCollector( CUtlVector< LeafIndex_t > &leaves ) : m_Leaves( leaves ) {}
-	virtual bool EnumerateLeaf( int leaf, int context )
+	virtual bool EnumerateLeaf( int leaf, intp context )
 	{
 		Vector vecMins, vecMaxs;
 		bool bSolid = false;

@@ -6,6 +6,8 @@
 
 #include "cbase.h"
 #include "hl2rpm_char.h"
+#include "hl2rpm_audio.h"
+#include "hl2rpm_stock_vo_filter.h"
 #include "globalstate.h"
 #include "isaverestore.h"
 #include "client.h"
@@ -1341,7 +1343,7 @@ void CBaseEntity::ValidateEntityConnections()
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset[0]);
+				CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)this + (intp)dataDesc->fieldOffset[0]);
 				if ( pOutput->NumberOfElements() )
 					return;
 			}
@@ -1412,7 +1414,7 @@ CBaseEntityOutput *CBaseEntity::FindNamedOutput( const char *pszOutput )
 			typedescription_t *dataDesc = &dmap->dataDesc[i];
 			if ( ( dataDesc->fieldType == FIELD_CUSTOM ) && ( dataDesc->flags & FTYPEDESC_OUTPUT ) )
 			{
-				CBaseEntityOutput *pOutput = ( CBaseEntityOutput * )( ( int )this + ( int )dataDesc->fieldOffset[0] );
+				CBaseEntityOutput *pOutput = ( CBaseEntityOutput * )( ( intp )this + ( intp )dataDesc->fieldOffset[0] );
 				if ( !Q_stricmp( dataDesc->externalName, pszOutput ) )
 				{
 					return pOutput;
@@ -4137,7 +4139,7 @@ void CBaseEntity::FunctionCheck( void *pFunction, const char *name )
 	// class in your list of ancestors, which it must be.
 	if (pFunction && !UTIL_FunctionToName( GetDataDescMap(), (inputfunc_t *)pFunction ) )
 	{
-		Warning( "FUNCTION NOT IN TABLE!: %s:%s (%08lx)\n", STRING(m_iClassname), name, (unsigned long)pFunction );
+		Warning( "FUNCTION NOT IN TABLE!: %s:%s (%p)\n", STRING(m_iClassname), name, pFunction );
 		Assert(0);
 	}
 #endif
@@ -4569,7 +4571,7 @@ void CBaseEntity::OnEntityEvent( EntityEvent_t event, void *pEventData )
 	{
 	case ENTITY_EVENT_WATER_TOUCH:
 		{
-			int nContents = (int)pEventData;
+			int nContents = size_cast<int>( (intp)pEventData );
 			if ( !nContents || (nContents & CONTENTS_WATER) )
 			{
 				++m_nWaterTouch;
@@ -4583,7 +4585,7 @@ void CBaseEntity::OnEntityEvent( EntityEvent_t event, void *pEventData )
 
 	case ENTITY_EVENT_WATER_UNTOUCH:
 		{
-			int nContents = (int)pEventData;
+			int nContents = size_cast<int>( (intp)pEventData );
 			if ( !nContents || (nContents & CONTENTS_WATER) )
 			{
 				--m_nWaterTouch;
@@ -5960,11 +5962,6 @@ void ConsoleFireTargets( CBasePlayer *pPlayer, const char *name)
 }
 
 #ifdef MAPBASE
-inline bool UtlStringLessFunc( const CUtlString &lhs, const CUtlString &rhs )
-{
-	return Q_stricmp( lhs.String(), rhs.String() ) < 0;
-}
-
 //------------------------------------------------------------------------------
 // Purpose : More concommands needed access to entities, so this has been moved to its own function.
 // Input   : cmdname - The name of the command.
@@ -8206,7 +8203,7 @@ void CBaseEntity::InputRemoveOutput( inputdata_t& inputdata )
 				// If our names match, remove
 				if (Matcher_NamesMatch(szOutput, dataDesc->externalName))
 				{
-					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset[0]);
+					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)this + (intp)dataDesc->fieldOffset[0]);
 					pOutput->DeleteAllElements();
 				}
 			}
@@ -8268,7 +8265,7 @@ void CBaseEntity::InputReplaceOutput( inputdata_t& inputdata )
 				// If our names match, replace
 				if (Matcher_NamesMatch(szOutput, dataDesc->externalName))
 				{
-					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((int)this + (int)dataDesc->fieldOffset[0]);
+					CBaseEntityOutput *pOutput = (CBaseEntityOutput *)((intp)this + (intp)dataDesc->fieldOffset[0]);
 					const char *szTarget;
 					const char *szInputName;
 					const char *szParam;
@@ -8904,7 +8901,7 @@ void CBaseEntity::ScriptSetThinkFunction( const char *szFunc, float flTime )
 	else
 	{
 		m_iszScriptThinkFunction = AllocPooledString(szFunc);
-		flTime = max( 0, flTime );
+		flTime = MAX( 0.0f, flTime );
 		SetContextThink( &CBaseEntity::ScriptThink, gpGlobals->curtime + flTime, "ScriptThink" );
 	}
 }
@@ -9278,6 +9275,16 @@ void CBaseEntity::DispatchResponse( const char *conceptName )
 	char response[ 256 ];
 	result.GetResponse( response, sizeof( response ) );
 #ifdef NEW_RESPONSE_SYSTEM
+	if ( result.GetType() != ResponseRules::RESPONSE_PRINT &&
+		 result.GetType() != ResponseRules::RESPONSE_ENTITYIO &&
+#ifdef MAPBASE_VSCRIPT
+		 result.GetType() != ResponseRules::RESPONSE_VSCRIPT &&
+		 result.GetType() != ResponseRules::RESPONSE_VSCRIPT_FILE &&
+#endif
+		 !RPMSpeech::Allow( this, conceptName, response ) )
+	{
+		return;
+	}
 	switch (result.GetType())
 	{
 	case ResponseRules::RESPONSE_SPEAK:
@@ -9772,6 +9779,8 @@ void CBaseEntity::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, 
 	const Vector *pOrigin /*=NULL*/, const Vector *pDirection /*=NULL*/, 
 	bool bUpdatePositions /*=true*/, float soundtime /*=0.0f*/ )
 {
+	if ( RPM_IsBlockedStockSentence( engine->SentenceNameFromIndex( iSentenceIndex ) ) )
+		return;
 	CUtlVector< Vector > dummy;
 	enginesound->EmitSentenceByIndex( filter, iEntIndex, iChannel, iSentenceIndex, 
 		flVolume, iSoundlevel, iFlags, iPitch, 0, pOrigin, pDirection, &dummy, bUpdatePositions, soundtime );

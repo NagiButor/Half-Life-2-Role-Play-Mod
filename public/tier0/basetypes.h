@@ -42,10 +42,7 @@
 #define NULL 0
 #endif
 
-
-#ifdef POSIX
 #include <stdint.h>
-#endif
 
 #define ExecuteNTimes( nTimes, x )	\
 	{								\
@@ -126,89 +123,43 @@ T Max( T const &val1, T const &val2 )
 
 #endif
 
+#ifndef USE_DXVK_NATIVE
+#ifndef DONT_DEFINE_BOOL // Needed for Cocoa stuff to compile.
+typedef int BOOL;
+#endif
+typedef unsigned char BYTE;
+#else
+#include <windows.h>
+#endif
+typedef int qboolean;
+typedef unsigned char byte;
+typedef unsigned short word;
+
+#ifdef _WIN32
+typedef wchar_t ucs2; // under windows wchar_t is ucs2
+#else
+typedef unsigned short ucs2;
+#endif
+
 #ifndef FALSE
 #define FALSE 0
 #define TRUE (!FALSE)
 #endif
 
-//-----------------------------------------------------------------------------
-// fsel
-//-----------------------------------------------------------------------------
 #ifndef _X360
-
-#define fsel(c,x,y) ( (c) >= 0 ? (x) : (y) )
-
-// integer conditional move
-// if a >= 0, return x, else y
+#ifndef isel
 #define isel(a,x,y) ( ((a) >= 0) ? (x) : (y) )
-
-// if x = y, return a, else b
+#endif
+#ifndef ieqsel
 #define ieqsel(x,y,a,b) (( (x) == (y) ) ? (a) : (b))
-
-// if the nth bit of a is set (counting with 0 = LSB),
-// return x, else y
-// this is fast if nbit is a compile-time immediate 
+#endif
+#ifndef ibitsel
 #define ibitsel(a, nbit, x, y) ( ( ((a) & (1 << (nbit))) != 0 ) ? (x) : (y) )
-
-#else
-
-// __fsel(double fComparand, double fValGE, double fLT) == fComparand >= 0 ? fValGE : fLT
-// this is much faster than if ( aFloat > 0 ) { x = .. }
-// the XDK defines two intrinsics, one for floats and one for doubles -- it's the same
-// opcode, but the __fself version tells the compiler not to do a wasteful unnecessary
-// rounding op after each sel.
-// #define fsel __fsel
-FORCEINLINE double fsel(double fComparand, double fValGE, double fLT) { return __fsel( fComparand, fValGE, fLT ); }
-FORCEINLINE float fsel(float fComparand, float fValGE, float fLT) { return __fself( fComparand, fValGE, fLT ); }
-
-// if a >= 0, return x, else y
-FORCEINLINE int isel( int a, int x, int y )
-{
-	int mask = a >> 31; // arithmetic shift right, splat out the sign bit
-	return x + ((y - x) & mask);
-};
-
-// if a >= 0, return x, else y
-FORCEINLINE unsigned isel( int a, unsigned x, unsigned y )
-{
-	int mask = a >> 31; // arithmetic shift right, splat out the sign bit
-	return x + ((y - x) & mask);
-};
-
-// ( x == y ) ? a : b
-FORCEINLINE unsigned ieqsel( unsigned x, unsigned y, unsigned a, unsigned b )
-{
-	unsigned mask = (x == y) ? 0 : -1;
-	return a + ((b - a) & mask);
-};
-
-// ( x == y ) ? a : b
-FORCEINLINE int ieqsel( int x, int y, int a, int b )
-{
-	int mask = (x == y) ? 0 : -1;
-	return a + ((b - a) & mask);
-};
-
-// if the nth bit of a is set (counting with 0 = LSB),
-// return x, else y
-// this is fast if nbit is a compile-time immediate 
-#define ibitsel(a, nbit, x, y) ( (x) + (((y) - (x)) & (((a) & (1 << (nbit))) ? 0 : -1)) )
-
+#endif
 #endif
 
-#ifndef DONT_DEFINE_BOOL // Needed for Cocoa stuff to compile.
-typedef int BOOL;
-#endif
-
-typedef int qboolean;
-typedef unsigned long ULONG;
-typedef unsigned char BYTE;
-typedef unsigned char byte;
-typedef unsigned short word;
-#ifdef _WIN32
-typedef wchar_t ucs2; // under windows wchar_t is ucs2
-#else
-typedef unsigned short ucs2;
+#ifdef POSIX
+#include <stdint.h>
 #endif
 
 #ifdef MAPBASE
@@ -228,8 +179,15 @@ typedef float vec_t;
 #define fpmin __builtin_fminf
 #define fpmax __builtin_fmaxf
 #elif !defined(_X360)
-#define fpmin min
-#define fpmax max
+static inline float fpmin( float a, float b )
+{
+	return a > b  ? b : a;
+}
+
+static inline float fpmax( float a, float b )
+{
+	return a >= b ? a : b;
+}
 #endif
 
 
@@ -238,17 +196,17 @@ typedef float vec_t;
 // This assumes the ANSI/IEEE 754-1985 standard
 //-----------------------------------------------------------------------------
 
-inline unsigned long& FloatBits( vec_t& f )
+inline unsigned int& FloatBits( vec_t& f )
 {
-	return *reinterpret_cast<unsigned long*>(&f);
+	return *reinterpret_cast<unsigned int*>(&f);
 }
 
-inline unsigned long const& FloatBits( vec_t const& f )
+inline unsigned int const& FloatBits( vec_t const& f )
 {
-	return *reinterpret_cast<unsigned long const*>(&f);
+	return *reinterpret_cast<unsigned int const*>(&f);
 }
 
-inline vec_t BitsToFloat( unsigned long i )
+inline vec_t BitsToFloat( unsigned int i )
 {
 	return *reinterpret_cast<vec_t*>(&i);
 }
@@ -258,7 +216,7 @@ inline bool IsFinite( vec_t f )
 	return ((FloatBits(f) & 0x7F800000) != 0x7F800000);
 }
 
-inline unsigned long FloatAbsBits( vec_t f )
+inline unsigned int FloatAbsBits( vec_t f )
 {
 	return FloatBits(f) & 0x7FFFFFFF;
 }
@@ -269,7 +227,7 @@ inline unsigned long FloatAbsBits( vec_t f )
 #ifndef _In_
 #define _In_
 #endif
-extern "C" float fabsf(_In_ float);
+extern "C" _Check_return_ __inline float __CRTDECL fabsf(_In_ float _X);
 #else
 #include <math.h>
 #endif

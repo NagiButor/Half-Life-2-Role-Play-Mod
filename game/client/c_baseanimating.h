@@ -609,6 +609,8 @@ private:
 
 	int								m_nPrevSequence;
 	int								m_nRestoreSequence;
+	int								m_nMainViewLOD;
+	int								m_nMainViewLODFrame;
 
 	// Ropes that got spawned when the model was created.
 	CUtlLinkedList<C_RopeKeyframe*,unsigned short> m_Ropes;

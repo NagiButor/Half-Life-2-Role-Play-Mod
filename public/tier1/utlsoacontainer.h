@@ -29,17 +29,17 @@
 template<class T> class CStridedPtr
 {
 protected:
-	T *m_pData;
-	size_t m_nStride;
+	T *m_pData = nullptr;
+	size_t m_nStride = 0;
 	
 public:
-	FORCEINLINE CStridedPtr<T>( void *pData, size_t nByteStride )
+	FORCEINLINE CStridedPtr( void *pData, size_t nByteStride )
 	{
 		m_pData = reinterpret_cast<T *>( pData );
 		m_nStride = nByteStride / sizeof( T );
 	}
 
-	FORCEINLINE CStridedPtr<T>( void ) {}
+	FORCEINLINE CStridedPtr( void ) {}
 	T *operator->(void) const
 	{
 		return m_pData;
@@ -75,13 +75,13 @@ protected:
 	size_t m_nStride;
 
 public:
-	FORCEINLINE CStridedConstPtr<T>( void const *pData, size_t nByteStride )
+	FORCEINLINE CStridedConstPtr( void const *pData, size_t nByteStride )
 	{
 		m_pData = reinterpret_cast<T const *>( pData );
 		m_nStride = nByteStride / sizeof( T );
 	}
 
-	FORCEINLINE CStridedConstPtr<T>( void ) {}
+	FORCEINLINE CStridedConstPtr( void ) {}
 
 	const T *operator->(void) const
 	{
@@ -99,95 +99,6 @@ public:
 	}
 
 	FORCEINLINE CStridedConstPtr<T> &operator++(void)
-	{
-		m_pData += m_nStride;
-		return *this;
-	}
-	FORCEINLINE void operator+=( size_t nNumElements )
-	{
-		m_pData += nNumElements*m_nStride;
-	}
-};
-
-class CFltx4StridedPtr
-{
-private:
-	typedef __m128 T;
-
-protected:
-	T *m_pData;
-	size_t m_nStride;
-	
-public:
-	FORCEINLINE CFltx4StridedPtr( void *pData, size_t nByteStride )
-	{
-		m_pData = reinterpret_cast<T *>( pData );
-		m_nStride = nByteStride / sizeof( T );
-	}
-
-	FORCEINLINE CFltx4StridedPtr( void ) {}
-	T *operator->(void) const
-	{
-		return m_pData;
-	}
-	
-	T & operator*(void) const
-	{
-		return *m_pData;
-	}
-	
-	FORCEINLINE operator T *(void)
-	{
-		return m_pData;
-	}
-
-	FORCEINLINE CFltx4StridedPtr& operator++(void)
-	{
-		m_pData += m_nStride;
-		return *this;
-	}
-
-	FORCEINLINE void operator+=( size_t nNumElements )
-	{
-		m_pData += nNumElements * m_nStride;
-	}
-
-};
-
-class CFltx4StridedConstPtr
-{
-private:
-	typedef __m128 T;
-
-protected:
-	const T *m_pData;
-	size_t m_nStride;
-
-public:
-	FORCEINLINE CFltx4StridedConstPtr( void const *pData, size_t nByteStride )
-	{
-		m_pData = reinterpret_cast<T const *>( pData );
-		m_nStride = nByteStride / sizeof( T );
-	}
-
-	FORCEINLINE CFltx4StridedConstPtr( void ) {}
-
-	const T *operator->(void) const
-	{
-		return m_pData;
-	}
-
-	const T & operator*(void) const
-	{
-		return *m_pData;
-	}
-
-	FORCEINLINE operator const T *(void) const
-	{
-		return m_pData;
-	}
-
-	FORCEINLINE CFltx4StridedConstPtr &operator++(void)
 	{
 		m_pData += m_nStride;
 		return *this;
@@ -400,19 +311,19 @@ public:
 
 };
 
-class CFltX4AttributeIterator : public CFltx4StridedConstPtr
+class CFltX4AttributeIterator : public CStridedConstPtr<fltx4>
 {
 	FORCEINLINE CFltX4AttributeIterator( CSOAContainer const *pContainer, int nAttribute, int nRowNumber = 0 )
-		: CFltx4StridedConstPtr( pContainer->ConstRowPtr( nAttribute, nRowNumber),
+		: CStridedConstPtr<fltx4>( pContainer->ConstRowPtr( nAttribute, nRowNumber), 
 								   pContainer->ItemByteStride( nAttribute ) )
 	{
 	}
 };
 
-class CFltX4AttributeWriteIterator : public CFltx4StridedPtr
+class CFltX4AttributeWriteIterator : public CStridedPtr<fltx4>
 {
 	FORCEINLINE CFltX4AttributeWriteIterator( CSOAContainer const *pContainer, int nAttribute, int nRowNumber = 0 )
-		: CFltx4StridedPtr( pContainer->RowPtr( nAttribute, nRowNumber),
+		: CStridedPtr<fltx4>( pContainer->RowPtr( nAttribute, nRowNumber), 
 							  pContainer->ItemByteStride( nAttribute ) )
 	{
 	}

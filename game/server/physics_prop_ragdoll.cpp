@@ -308,6 +308,8 @@ void CRagdollProp::OnSave( IEntitySaveUtils *pUtils )
 	BaseClass::OnSave( pUtils );
 }
 
+extern bool g_bHL2RPMRestoringLevel;
+
 void CRagdollProp::OnRestore()
 {
 	// rebuild element 0 since it isn't saved
@@ -322,7 +324,123 @@ void CRagdollProp::OnRestore()
 
 	// JAY: Reset collision relationships
 	RagdollSetupCollisions( m_ragdoll, modelinfo->GetVCollide( GetModelIndex() ), GetModelIndex() );
-	VPhysicsUpdate( VPhysicsGetObject() );
+
+	// During HL2RPM x64 save/transition restore, Stage 5a OnRestore() runs before Stage 5b
+	// RestorePhysicsBlock() applies the saved bone worldMatrices. Skip premature VPhysicsUpdate()
+	// here so Stage 3 Spawn()'s standing T-pose neither overwrites m_ragPos/m_ragAngles nor stamps
+	// m_lastUpdateTickCount = gpGlobals->tickcount before SyncFromRestoredPhysics() runs!
+	if ( !g_bHL2RPMRestoringLevel )
+	{
+		VPhysicsUpdate( VPhysicsGetObject() );
+	}
+}
+
+void CRagdollProp::DestroyRagdollPhysicsOnRestore()
+{
+	for ( int i = 0; i < m_ragdoll.listCount; ++i )
+	{
+		if ( m_ragdoll.list[i].pObject )
+		{
+			g_pPhysSaveRestoreManager->ForgetModel( m_ragdoll.list[i].pObject );
+		}
+	}
+	VPhysicsSetObject( NULL );
+	RagdollDestroy( m_ragdoll );
+}
+
+void CRagdollProp::SyncFromRestoredPhysics( bool bAnyAwake )
+{
+	if ( m_ragdoll.listCount <= 0 || !m_ragdoll.list[0].pObject )
+		return;
+
+	m_ragdoll.list[0].parentIndex = -1;
+	m_ragdoll.list[0].originParentSpace.Init();
+	if ( VPhysicsGetObject() != m_ragdoll.list[0].pObject )
+	{
+		VPhysicsSetObject( NULL );
+		VPhysicsSetObject( m_ragdoll.list[0].pObject );
+	}
+
+	for ( int i = 0; i < m_ragdoll.listCount; ++i )
+	{
+		if ( m_ragdoll.list[i].pObject )
+		{
+			physcollision->CollideGetAABB(
+				&m_ragdollMins[i],
+				&m_ragdollMaxs[i],
+				m_ragdoll.list[i].pObject->GetCollide(),
+				vec3_origin,
+				vec3_angle );
+		}
+	}
+
+#ifdef MAPBASE
+	// If this ragdoll uses fixed statue constraints, rebuild them around the restored bone poses
+	// instead of the initial T-pose from CRagdollProp::Spawn().
+	if ( HasSpawnFlags( SF_RAGDOLLPROP_FIXED_CONSTRAINTS ) )
+	{
+		for ( int i = 1; i < m_ragdoll.listCount; ++i )
+		{
+			const int parentIdx = m_ragdoll.list[i].parentIndex;
+			if ( parentIdx >= 0 && parentIdx < m_ragdoll.listCount &&
+				 m_ragdoll.list[i].pObject && m_ragdoll.list[parentIdx].pObject )
+			{
+				if ( m_ragdoll.list[i].pConstraint )
+				{
+					physenv->DestroyConstraint( m_ragdoll.list[i].pConstraint );
+					m_ragdoll.list[i].pConstraint = NULL;
+				}
+				constraint_fixedparams_t fixed;
+				fixed.Defaults();
+				fixed.InitWithCurrentObjectState( m_ragdoll.list[i].pObject, m_ragdoll.list[parentIdx].pObject );
+				fixed.constraint.Defaults();
+				m_ragdoll.list[i].pConstraint = physenv->CreateFixedConstraint(
+					m_ragdoll.list[i].pObject,
+					m_ragdoll.list[parentIdx].pObject,
+					m_ragdoll.pGroup,
+					fixed );
+			}
+		}
+	}
+#endif
+
+	RagdollSetupCollisions( m_ragdoll, modelinfo->GetVCollide( GetModelIndex() ), GetModelIndex() );
+	RecheckCollisionFilter();
+
+	if ( m_ragdoll.pGroup )
+	{
+		// Activate constraint group (wakes objects internally; settled ragdolls are put back to sleep below)
+		m_ragdoll.pGroup->Activate();
+	}
+
+	if ( !bAnyAwake )
+	{
+		for ( int i = 0; i < m_ragdoll.listCount; ++i )
+		{
+			if ( m_ragdoll.list[i].pObject )
+				m_ragdoll.list[i].pObject->Sleep();
+		}
+	}
+	else
+	{
+		for ( int i = 0; i < m_ragdoll.listCount; ++i )
+		{
+			if ( m_ragdoll.list[i].pObject )
+				m_ragdoll.list[i].pObject->Wake();
+		}
+	}
+
+	// Reset m_lastUpdateTickCount so VPhysicsUpdate() is guaranteed NOT to early-return even if
+	// OnRestore() or Spawn() already ran on this exact gpGlobals->tickcount!
+	m_lastUpdateTickCount = (unsigned int)( gpGlobals->tickcount - 1 );
+	VPhysicsUpdate( m_ragdoll.list[0].pObject );
+	m_allAsleep = !bAnyAwake;
+	NetworkStateChanged();
+
+	if ( HasSpawnFlags( SF_RAGDOLLPROP_USE_LRU_RETIREMENT ) )
+	{
+		s_RagdollLRU.MoveToTopOfLRU( this );
+	}
 }
 
 void CRagdollProp::CalcRagdollSize( void )

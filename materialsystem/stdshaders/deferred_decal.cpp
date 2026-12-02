@@ -52,11 +52,7 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 	SHADER_INIT_PARAMS()
 	{
 		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
-		if ( g_pHardwareConfig->HasFastVertexTextures() )
-		{
-			SET_FLAGS2( MATERIAL_VAR2_USES_VERTEXID );
-			SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
-		}
+		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 		if ( !params[ DECAL_GLOSS ]->IsDefined() )
 			params[ DECAL_GLOSS ]->SetFloatValue( 0.3f );
 		if ( !params[ DECAL_F0 ]->IsDefined() )
@@ -156,24 +152,15 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 		{
 			pShaderAPI->SetDefaultState();
 
-			if ( g_pHardwareConfig->HasFastVertexTextures() )
-				SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
-
 			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 ? 1 : 0 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() ? 1 : 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_decal_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_decal_ps30 );
-
-			if ( g_pHardwareConfig->HasFastVertexTextures() )
-			{
-				bool bUnusedTexCoords[3] = { false, false, !pShaderAPI->IsHWMorphingEnabled() };
-				pShaderAPI->MarkUnusedVertexFields( 0, 3, bUnusedTexCoords );
-			}
 
 			if ( params[ HDTEXTURE ]->IsTexture() )
 				BindTexture( SHADER_SAMPLER0, HDTEXTURE );

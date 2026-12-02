@@ -75,6 +75,8 @@
 #include "vote_controller.h"
 #include "ai_speech.h"
 #include "dialogsystem_server.h"
+#include "hl2rpm_save_system.h"
+#include "hl2rpm_stock_vo_filter.h"
 
 #if defined USES_ECON_ITEMS
 #include "econ_wearable.h"
@@ -4551,6 +4553,9 @@ void CBasePlayer::SetSuitUpdate(const char *name, int fgroup, int iNoRepeatTime)
 		return;
 #endif
 
+	if ( name && RPM_IsBlockedStockSentence( name ) )
+		return;
+
 	// if name == NULL, then clear out the queue
 
 	if (!name)
@@ -8487,7 +8492,7 @@ void CRevertSaved::LoadThink( void )
 {
 	if ( !gpGlobals->deathmatch )
 	{
-		engine->ServerCommand("reload\n");
+		HL2RPMSaveSystem()->ReloadMostRecentSaveOrRestart();
 	}
 }
 
@@ -8874,7 +8879,7 @@ void CLogicPlayerInfo::GetPlayerInfo( CBasePlayer *pPlayer )
 
 void SendProxy_CropFlagsToPlayerFlagBitsLength( const SendProp *pProp, const void *pStruct, const void *pVarData, DVariant *pOut, int iElement, int objectID)
 {
-	int mask = (1<<PLAYER_FLAG_BITS) - 1;
+	int mask = ( PLAYER_FLAG_BITS >= 32 ) ? -1 : ( ( 1 << PLAYER_FLAG_BITS ) - 1 );
 	int data = *(int *)pVarData;
 
 	pOut->m_Int = ( data & mask );
@@ -8984,7 +8989,7 @@ void SendProxy_ShiftPlayerSpawnflags( const SendProp *pProp, const void *pStruct
 		SendPropFloat	(SENDINFO(m_flMaxspeed), 12, SPROP_ROUNDDOWN, 0.0f, 2048.0f ),  // CL
 		// HL2RPM: the client shows health as a share of the maximum (hl2rpm_vitals.cpp)
 		SendPropInt		(SENDINFO(m_iMaxHealth), -1, SPROP_VARINT | SPROP_UNSIGNED ),
-		SendPropInt		(SENDINFO(m_fFlags), PLAYER_FLAG_BITS, SPROP_UNSIGNED|SPROP_CHANGES_OFTEN, SendProxy_CropFlagsToPlayerFlagBitsLength ),
+		SendPropInt		(SENDINFO(m_fFlags), 0, SPROP_UNSIGNED|SPROP_CHANGES_OFTEN ),
 		SendPropInt		(SENDINFO(m_iObserverMode), 3, SPROP_UNSIGNED ),
 		SendPropEHandle	(SENDINFO(m_hObserverTarget) ),
 		SendPropInt		(SENDINFO(m_iFOV), 8, SPROP_UNSIGNED ),

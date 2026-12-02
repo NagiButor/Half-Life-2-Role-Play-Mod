@@ -59,8 +59,8 @@ CON_COMMAND( rpm_subtitle, "HL2RPM (server -> client): rpm_subtitle \"<name>\" \
 	if ( args.ArgC() < 3 )
 		return;
 	wchar_t name[64], text[512];
-	g_pVGuiLocalize->ConvertANSIToUnicode( args[1], name, sizeof( name ) );
-	g_pVGuiLocalize->ConvertANSIToUnicode( args[2], text, sizeof( text ) );
+	V_UTF8ToUnicode( args[1], name, sizeof( name ) );
+	V_UTF8ToUnicode( args[2], text, sizeof( text ) );
 	AddSubtitle( name, text, args.ArgC() > 3 ? (float)atof( args[3] ) : 4.0f );
 }
 
@@ -70,6 +70,13 @@ class CHudRPMSubtitles : public CHudElement, public Panel
 public:
 	CHudRPMSubtitles( const char *pElementName );
 	virtual void ApplySchemeSettings( IScheme *pScheme );
+	virtual void OnScreenSizeChanged( int nOldWide, int nOldTall )
+	{
+		BaseClass::OnScreenSizeChanged( nOldWide, nOldTall );
+		int w, h;
+		surface()->GetScreenSize( w, h );
+		SetBounds( 0, 0, w, h );
+	}
 	virtual bool ShouldDraw();
 	virtual void LevelInit() { s_Subtitles.RemoveAll(); }
 	virtual void Paint();
@@ -86,6 +93,7 @@ DECLARE_HUDELEMENT( CHudRPMSubtitles );
 CHudRPMSubtitles::CHudRPMSubtitles( const char *pElementName ) : CHudElement( pElementName ), BaseClass( NULL, "HudRPMSubtitles" )
 {
 	SetParent( g_pClientMode->GetViewport() );
+	SetProportional( false );
 	SetHiddenBits( HIDEHUD_PLAYERDEAD );
 	m_hName = m_hText = INVALID_FONT;
 }
@@ -99,9 +107,21 @@ void CHudRPMSubtitles::ApplySchemeSettings( IScheme *pScheme )
 	int w, h;
 	surface()->GetScreenSize( w, h );
 	SetBounds( 0, 0, w, h );
-	// Tahoma of the close captions: has Cyrillic (the Latin-only fonts show nothing)
-	m_hName = pScheme->GetFont( "CloseCaption_Bold", false );
-	m_hText = pScheme->GetFont( "CloseCaption_Normal", false );
+	// Tahoma has full Cyrillic coverage. Note: ClientScheme.res defines CloseCaption_Normal with
+	// weight 500, which Win32 GDI mapped to regular tahoma.ttf (400) in 32-bit SP, whereas 2025 x64
+	// FreeType vguimatsurface maps weight > 400 to bold tahomabd.ttf. Create explicit regular (400)
+	// and bold (700) antialiased Tahoma fonts at CloseCaption's 26px height so bark lines are crisp
+	// and never over-bolded.
+	if ( m_hName == INVALID_FONT )
+		m_hName = surface()->CreateFont();
+	if ( m_hText == INVALID_FONT )
+		m_hText = surface()->CreateFont();
+	surface()->SetFontGlyphSet( m_hName, "Tahoma", 26, 700, 0, 0, ISurface::FONTFLAG_ANTIALIAS );
+	surface()->SetFontGlyphSet( m_hText, "Tahoma", 26, 400, 0, 0, ISurface::FONTFLAG_ANTIALIAS );
+	if ( surface()->GetFontTall( m_hName ) <= 0 )
+		m_hName = pScheme->GetFont( "CloseCaption_Bold", false );
+	if ( surface()->GetFontTall( m_hText ) <= 0 )
+		m_hText = pScheme->GetFont( "CloseCaption_Normal", false );
 }
 
 bool CHudRPMSubtitles::ShouldDraw()
@@ -159,7 +179,8 @@ void CHudRPMSubtitles::WrapLines( const wchar_t *text, int maxWidth, CUtlVector<
 void CHudRPMSubtitles::Paint()
 {
 	int sw, sh;
-	GetSize( sw, sh );
+	surface()->GetScreenSize( sw, sh );
+	SetBounds( 0, 0, sw, sh );
 	const float now = gpGlobals->realtime;
 	const int maxW = (int)( sw * 0.56f );
 	const int lineH = surface()->GetFontTall( m_hText ) + 2;

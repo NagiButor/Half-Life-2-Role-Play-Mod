@@ -25,6 +25,10 @@
 #include "engine/IEngineSound.h"
 #include "engine/ivdebugoverlay.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
+#include "materialsystem/itexture.h"
+#include "materialsystem/imaterial.h"
+#include "materialsystem/imesh.h"
+#include "materialsystem/MaterialSystemUtil.h"
 #include "mathlib/vmatrix.h"
 #include <vgui/ISurface.h>
 #include <vgui/IInput.h>
@@ -1057,6 +1061,126 @@ public:
 
 static CRPMTermScreenPanel *s_pScreenPanel = NULL;
 
+// HL2RPM: offscreen render target + curved CRT mesh so monitor01a.mdl renders recessed inside
+// the monitor bezel conforming to the convex glass bulge (no detached floating flat layer).
+static const int kTermScreenRTSize = 1024;
+static CTextureReference s_texTermScreen;
+static IMaterial *s_pTermScreenMat = NULL;
+
+void InitTerminalScreenRT()
+{
+	s_texTermScreen.Init( materials->CreateNamedRenderTargetTextureEx2(
+		"_rt_RPMTerminal", kTermScreenRTSize, kTermScreenRTSize,
+		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_NONE,
+		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_SRGB, 0 ) );
+}
+
+static IMaterial *GetTermScreenMaterial()
+{
+	if ( !s_pTermScreenMat && materials )
+	{
+		KeyValues *pKV = new KeyValues( "UnlitGeneric" );
+		pKV->SetString( "$basetexture", "_rt_RPMTerminal" );
+		pKV->SetInt( "$ignorez", 0 );
+		pKV->SetInt( "$nocull", 1 );
+		pKV->SetInt( "$vertexcolor", 1 );
+		pKV->SetInt( "$vertexalpha", 0 );
+		s_pTermScreenMat = materials->CreateMaterial( "__rpm_terminal_screen_rt", pKV );
+	}
+	return s_pTermScreenMat;
+}
+
+static bool DrawMonitor01aCurvedScreen( C_RPMTerminal *pTerm, int pw, int ph, float w, float h )
+{
+	ITexture *pRT = s_texTermScreen;
+	IMaterial *pMat = GetTermScreenMaterial();
+	if ( !pRT || !pMat || !materials || !s_pScreenPanel )
+		return false;
+
+	CMatRenderContextPtr pRenderContext( materials );
+
+	// 1. Render VGUI panel offscreen into _rt_RPMTerminal using a real engine ortho 3D view
+	//    so DrawPanelIn3DSpace uses identical projection, culling, and font glyph state as 3D world space.
+	CViewSetup orthoView;
+	orthoView.x = 0;
+	orthoView.y = 0;
+	orthoView.width = kTermScreenRTSize;
+	orthoView.height = kTermScreenRTSize;
+	orthoView.m_bOrtho = true;
+	orthoView.m_OrthoLeft = -w * 0.5f;
+	orthoView.m_OrthoRight = w * 0.5f;
+	orthoView.m_OrthoTop = -h * 0.5f;
+	orthoView.m_OrthoBottom = h * 0.5f;
+	orthoView.zNear = 1.0f;
+	orthoView.zFar = 64.0f;
+	orthoView.origin.Init( -16.0f, 0.0f, 0.0f );
+	orthoView.angles.Init( 0.0f, 0.0f, 0.0f );
+
+	Frustum orthoFrustum;
+	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+	render->Push3DView( orthoView, VIEW_CLEAR_COLOR, pRT, orthoFrustum );
+
+	// Camera at (-16,0,0) looks +X (right=-Y, up=+Z); place panel at X=0 facing -X
+	VMatrix panelMat;
+	const Vector pr( 0.0f, -1.0f, 0.0f );
+	const Vector pu( 0.0f,  0.0f, 1.0f );
+	const Vector pn( -1.0f, 0.0f, 0.0f );
+	const Vector ul = -pr * ( w * 0.5f ) + pu * ( h * 0.5f );
+	panelMat.SetBasisVectors( pr, pu, pn );
+	panelMat.SetTranslation( ul );
+	g_pMatSystemSurface->DrawPanelIn3DSpace( s_pScreenPanel->GetVPanel(), panelMat, pw, ph, w, h );
+
+	render->PopView( orthoFrustum );
+
+	// 2. Draw 4-triangle convex CRT mesh matching monitor01a.mdl .vvd glass + 0.035u along normal,
+	//    recessed 0.31..0.41u inside the plastic bezel so it never floats past the frame at any angle.
+	static const Vector s_vLocal[5] =
+	{
+		Vector( 11.47f, -9.06f, 11.24f ),	// 0: top-left glass corner
+		Vector( 11.47f,  9.05f, 11.24f ),	// 1: top-right glass corner
+		Vector( 12.65f,  9.05f, -3.64f ),	// 2: bottom-right glass corner
+		Vector( 12.65f, -9.06f, -3.64f ),	// 3: bottom-left glass corner
+		Vector( 12.36f,  0.00f,  3.82f ),	// 4: convex center bulge
+	};
+	static const float s_uv[5][2] =
+	{
+		{ 0.0f, 0.0f },
+		{ 1.0f, 0.0f },
+		{ 1.0f, 1.0f },
+		{ 0.0f, 1.0f },
+		{ 0.5f, 0.5f },
+	};
+	static const unsigned short s_idx[12] =
+	{
+		4, 0, 1,
+		4, 1, 2,
+		4, 2, 3,
+		4, 3, 0,
+	};
+
+	const matrix3x4_t &xform = pTerm->EntityToWorldTransform();
+	Vector vWorld[5];
+	for ( int i = 0; i < 5; ++i )
+		VectorTransform( s_vLocal[i], xform, vWorld[i] );
+
+	pRenderContext->Bind( pMat );
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
+	CMeshBuilder mb;
+	mb.Begin( pMesh, MATERIAL_TRIANGLES, 5, 12 );
+	for ( int i = 0; i < 5; ++i )
+	{
+		mb.Position3fv( vWorld[i].Base() );
+		mb.TexCoord2f( 0, s_uv[i][0], s_uv[i][1] );
+		mb.Color4ub( 255, 255, 255, 255 );
+		mb.AdvanceVertex();
+	}
+	for ( int i = 0; i < 12; ++i )
+		mb.FastIndex( s_idx[i] );
+	mb.End();
+	pMesh->Draw();
+	return true;
+}
+
 // pixel size of the panel for a screen: a grid of 24 text rows (32 on a narrow one)
 static void PanelSize( float w, float h, int &pw, int &ph )
 {
@@ -1126,12 +1250,18 @@ public:
 		s_pScreenPanel->m_pTerm = m_pTerm;
 		s_pScreenPanel->m_bActive = bActive;
 		s_pScreenPanel->SetBounds( 0, 0, pw, ph );
-		// panel space: x right, y up, z out of the screen; the origin is the upper left corner
-		Vector ul = c - r * ( w * 0.5f ) + u * ( h * 0.5f ) + n * 0.25f;
-		VMatrix m;
-		m.SetBasisVectors( r, u, n );
-		m.SetTranslation( ul );
-		g_pMatSystemSurface->DrawPanelIn3DSpace( s_pScreenPanel->GetVPanel(), m, pw, ph, w, h );
+
+		const char *pszModel = ( m_pTerm->GetModel() && modelinfo ) ? modelinfo->GetModelName( m_pTerm->GetModel() ) : NULL;
+		const bool bCurvedMonitor01a = pszModel && Q_stristr( pszModel, "monitor01a" ) != NULL;
+		if ( !bCurvedMonitor01a || !DrawMonitor01aCurvedScreen( m_pTerm, pw, ph, w, h ) )
+		{
+			// panel space: x right, y up, z out of the screen; the origin is the upper left corner
+			Vector ul = c - r * ( w * 0.5f ) + u * ( h * 0.5f ) + n * 0.05f;
+			VMatrix m;
+			m.SetBasisVectors( r, u, n );
+			m.SetTranslation( ul );
+			g_pMatSystemSurface->DrawPanelIn3DSpace( s_pScreenPanel->GetVPanel(), m, pw, ph, w, h );
+		}
 		if ( cl_rpm_terminal_debug.GetBool() )
 		{
 			debugoverlay->AddBoxOverlay( c, Vector( -0.2f, -w * 0.5f, -h * 0.5f ), Vector( 0.2f, w * 0.5f, h * 0.5f ), GetAbsAngles(), 255, 0, 255, 20, 0.0f );
@@ -1601,6 +1731,17 @@ public:
 	virtual void LevelShutdownPreEntity()
 	{
 		TermEndAll();
+	}
+
+	virtual void Shutdown()
+	{
+		TermEndAll();
+		if ( s_pTermScreenMat )
+		{
+			s_pTermScreenMat->DecrementReferenceCount();
+			s_pTermScreenMat = NULL;
+		}
+		s_texTermScreen.Shutdown();
 	}
 
 	virtual void Update( float frametime )

@@ -2597,12 +2597,12 @@ END_SCRIPTDESC();
 
 // Define to use the older code that loads all events manually independent from the game event manager.
 // Otherwise access event descriptors directly from engine.
-//#define USE_OLD_EVENT_DESCRIPTORS 1
+#define USE_OLD_EVENT_DESCRIPTORS 1
 
 class CScriptGameEventListener : public IGameEventListener2, public CAutoGameSystem
 {
 public:
-	CScriptGameEventListener() : m_bActive(false)
+	CScriptGameEventListener() : m_index(++g_nIndexCounter), m_bActive(false)
 	{
 #ifdef _DEBUG
 		m_nEventTick = 0;
@@ -2626,7 +2626,7 @@ public:
 	void LevelShutdownPreEntity();
 
 private:
-	//int m_index;
+	int m_index;
 	HSCRIPT m_hCallback;
 	unsigned int m_iContextHash;
 	bool m_bActive;
@@ -2637,10 +2637,9 @@ private:
 	static StringHashFunctor Hash;
 	static inline unsigned int HashContext( const char* c ) { return c ? Hash(c) : 0; }
 
-	inline int GetIndex()
+	inline int GetIndex() const
 	{
-		Assert( sizeof(CScriptGameEventListener*) == sizeof(int) );
-		return reinterpret_cast<intptr_t>(this);
+		return m_index;
 	}
 
 public:
@@ -2664,7 +2663,7 @@ public:
 #endif
 
 public:
-	//static int g_nIndexCounter;
+	static int g_nIndexCounter;
 	static CUtlVectorAutoPurge< CScriptGameEventListener* > s_Listeners;
 #if _DEBUG
 	static void DumpEventListeners();
@@ -2672,6 +2671,7 @@ public:
 
 };
 
+int CScriptGameEventListener::g_nIndexCounter = 0;
 CUtlVectorAutoPurge< CScriptGameEventListener* > CScriptGameEventListener::s_Listeners;
 StringHashFunctor CScriptGameEventListener::Hash;
 
@@ -2979,15 +2979,21 @@ void CScriptGameEventListener::StopListeningForEvent()
 //-----------------------------------------------------------------------------
 bool CScriptGameEventListener::StopListeningToGameEvent( int listener )
 {
-	CScriptGameEventListener *p = reinterpret_cast<CScriptGameEventListener*>(listener); // INT_TO_POINTER	
+	if ( listener <= 0 )
+		return false;
 
-	bool bRemoved = s_Listeners.FindAndFastRemove(p);
-	if ( bRemoved )
+	for ( int i = s_Listeners.Count(); i--; )
 	{
-		delete p;
+		CScriptGameEventListener *p = s_Listeners[i];
+		if ( p->GetIndex() == listener )
+		{
+			s_Listeners.FastRemove( i );
+			delete p;
+			return true;
+		}
 	}
 
-	return bRemoved;
+	return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -4615,13 +4621,18 @@ public:
 	}
 
 	CScriptConCommand( const char *name, HSCRIPT fn, const char *helpString, int flags, ConCommand *pLinked = NULL )
-		: BaseClass( name, this, helpString, flags, 0 ),
+		: BaseClass( name, this, helpString, flags, this ),
 		m_pLinked(pLinked),
 		m_hCompletionCallback(NULL)
 	{
 		m_hCallback = g_pScriptVM->CopyObject( fn );
 		m_nCmdNameLen = V_strlen(name) + 1;
 		Assert( m_nCmdNameLen - 1 <= 128 );
+	}
+
+	virtual bool CanAutoComplete( void ) OVERRIDE
+	{
+		return m_hCompletionCallback != NULL;
 	}
 
 	void CommandCallback( const CCommand &command )
@@ -4646,7 +4657,8 @@ public:
 	int CommandCompletionCallback( const char *partial, CUtlVector< CUtlString > &commands )
 	{
 		Assert( g_pScriptVM );
-		Assert( m_hCompletionCallback );
+		if ( !m_hCompletionCallback )
+			return 0;
 
 		ScriptVariant_t hArray;
 		g_pScriptVM->CreateArray( hArray );
@@ -4705,16 +4717,15 @@ public:
 		if (fn)
 		{
 			if ( !BaseClass::IsRegistered() )
+			{
+				m_hCompletionCallback = NULL;
 				return;
+			}
 
-			BaseClass::m_pCommandCompletionCallback = this;
-			BaseClass::m_bHasCompletionCallback = true;
 			m_hCompletionCallback = g_pScriptVM->CopyObject( fn );
 		}
 		else
 		{
-			BaseClass::m_pCommandCompletionCallback = NULL;
-			BaseClass::m_bHasCompletionCallback = false;
 			m_hCompletionCallback = NULL;
 		}
 	}

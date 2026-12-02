@@ -126,14 +126,14 @@ namespace
 	struct Line_t { const char *cls; const char *what; const char *snd; const char *en; const char *ru; };
 	const Line_t s_Lines[] =
 	{
-		{ "npc_metropolice", "warn", "npc/metropolice/vo/holdit.wav", "Hold it! Put that weapon away!", "Стоять! Убрать оружие!" },
-		{ "npc_metropolice", "final", "npc/metropolice/vo/finalwarning.wav", "Final warning!", "Последнее предупреждение!" },
-		{ "npc_metropolice", "attack", "npc/metropolice/vo/prepareforjudgement.wav", "Prepare for judgement!", "Готовься к приговору!" },
-		{ "npc_metropolice", "comply", "npc/metropolice/vo/allrightyoucango.wav", "All right. You can go.", "Ладно. Проходи." },
-		{ "npc_combine_s", "warn", "npc/combine_soldier/vo/alert1.wav", "Citizen! Weapon down!", "Гражданин! Оружие убрать!" },
-		{ "npc_combine_s", "final", "npc/combine_soldier/vo/weaponsoffsafeprepforcontact.wav", "Last warning!", "Последнее предупреждение!" },
-		{ "npc_combine_s", "attack", "npc/combine_soldier/vo/contactconfirmprosecuting.wav", "Contact! Prosecuting!", "Нарушитель! Открыть огонь!" },
-		{ "npc_combine_s", "comply", "npc/combine_soldier/vo/affirmative.wav", "Affirmative. Move along.", "Принято. Проходи." },
+		{ "npc_metropolice", "warn", "", "Hold it! Put that weapon away!", "Стоять! Убрать оружие!" },
+		{ "npc_metropolice", "final", "", "Final warning!", "Последнее предупреждение!" },
+		{ "npc_metropolice", "attack", "", "Prepare for judgement!", "Готовься к приговору!" },
+		{ "npc_metropolice", "comply", "", "All right. You can go.", "Ладно. Проходи." },
+		{ "npc_combine_s", "warn", "", "Citizen! Weapon down!", "Гражданин! Оружие убрать!" },
+		{ "npc_combine_s", "final", "", "Last warning!", "Последнее предупреждение!" },
+		{ "npc_combine_s", "attack", "", "Contact! Prosecuting!", "Нарушитель! Открыть огонь!" },
+		{ "npc_combine_s", "comply", "", "Affirmative. Move along.", "Принято. Проходи." },
 		{ "", "warn", "", "Put that weapon away!", "Убери оружие!" },
 		{ "", "final", "", "Last warning!", "Последнее предупреждение!" },
 		{ "", "attack", "", "You asked for it!", "Сам напросился!" },

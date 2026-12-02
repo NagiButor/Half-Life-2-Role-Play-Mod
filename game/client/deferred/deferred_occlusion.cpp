@@ -506,12 +506,19 @@ bool DeferredOcclusion_IsBoxHidden( const Vector &vecMins, const Vector &vecMaxs
 // The leaves of the map
 //-----------------------------------------------------------------------------
 
-// mleaf_t of the engine (gl_model_private.h; the same in the 2013 engine - checked leaf by leaf
-// against the .bsp before use): 64 bytes, the visibility mark at +4
+// mleaf_t of the engine (gl_model_private.h; checked leaf by leaf against the .bsp before use):
+// 80 bytes on x64 (parent pointer + 16-byte VectorAligned padding, cluster at +64), 64 bytes on x86
+#ifdef PLATFORM_64BITS
+#define ENGINE_LEAF_SIZE		80
+#define ENGINE_LEAF_CONTENTS	0
+#define ENGINE_LEAF_VISFRAME	4
+#define ENGINE_LEAF_CLUSTER		64
+#else
 #define ENGINE_LEAF_SIZE		64
 #define ENGINE_LEAF_CONTENTS	0
 #define ENGINE_LEAF_VISFRAME	4
 #define ENGINE_LEAF_CLUSTER		48
+#endif
 // (how far into model_t the pointer to the world's brush data is looked for)
 #define ENGINE_MODEL_SCAN		1024
 
@@ -548,7 +555,7 @@ static bool ReadOccLump( FileHandle_t hFile, const dheader_t &header, int iLump,
 {
 	const lump_t &lump = header.lumps[ iLump ];
 	// (these four bytes hold the uncompressed size of an LZMA-compressed lump)
-	const bool bCompressed = lump.fourCC[0] || lump.fourCC[1] || lump.fourCC[2] || lump.fourCC[3];
+	const bool bCompressed = ( lump.uncompressedSize != 0 );
 	if ( bCompressed || lump.filelen < 0 || ( lump.filelen % sizeof( T ) ) != 0 )
 		return false;
 	out.SetCount( lump.filelen / sizeof( T ) );
@@ -753,6 +760,20 @@ static bool FindEngineLeaves()
 	const unsigned char *pModel = (const unsigned char *)modelinfo->GetModel( 1 );
 	if ( pModel && RPMCrash_IsReadable( pModel, ENGINE_MODEL_SCAN ) )
 	{
+#ifdef PLATFORM_64BITS
+		for ( int nOffset = 0; nOffset + (int)sizeof( void * ) <= ENGINE_MODEL_SCAN; nOffset += sizeof( void * ) )
+		{
+			// 2025 x64 worldbrushdata_t (measured in live memory): numsubmodels (+0x00), numplanes (+0x04),
+			// numleafs (+0x10), leafs (+0x18), numnodes (+0x90)
+			const unsigned char *pShared = *(const unsigned char * const *)( pModel + nOffset );
+			if ( (uintp)pShared < 0x10000 || !RPMCrash_IsReadable( pShared, 0x20 ) )
+				continue;
+			if ( *(const int *)( pShared + 0x00 ) != nModels ||
+				 *(const int *)( pShared + 0x04 ) != nPlanes ||
+				 *(const int *)( pShared + 0x10 ) != nLeaves )
+				continue;
+			unsigned char *pLeaves = *(unsigned char * const *)( pShared + 0x18 );
+#else
 		for ( int nOffset = 0; nOffset + 4 <= ENGINE_MODEL_SCAN; nOffset += 4 )
 		{
 			// worldbrushdata_t: numsubmodels, numplanes, planes, numleafs, leafs
@@ -762,7 +783,8 @@ static bool FindEngineLeaves()
 			if ( pShared[0] != nModels || pShared[1] != nPlanes || pShared[3] != nLeaves )
 				continue;
 			unsigned char *pLeaves = (unsigned char *)(intp)pShared[4];
-			if ( !RPMCrash_IsReadable( pLeaves, nLeaves * ENGINE_LEAF_SIZE ) )
+#endif
+			if ( (uintp)pLeaves < 0x10000 || !RPMCrash_IsReadable( pLeaves, nLeaves * ENGINE_LEAF_SIZE ) )
 				continue;
 			int i;
 			for ( i = 0; i < nLeaves; i++ )

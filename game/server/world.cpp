@@ -31,6 +31,7 @@
 #include "engine/IStaticPropMgr.h"
 #include "particle_parse.h"
 #include "globalstate.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -648,6 +649,7 @@ void CWorld::Precache( void )
 	RegisterSharedEvents();
 
 	InitBodyQue();
+	HL2RPMSaveSystem()->OnPreParseMapEntities();
 // init sentence group playback stuff from sentences.txt.
 // ok to call this multiple times, calls after first are ignored.
 

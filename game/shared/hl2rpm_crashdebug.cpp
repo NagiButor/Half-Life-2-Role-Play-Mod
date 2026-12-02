@@ -356,7 +356,11 @@ static void WriteStack( FILE *fp, const CONTEXT *pContext, DWORD nThreadId )
 		char szModule[MAX_PATH + 32], szSymbol[1024];
 		DescribeAddress( frame.AddrPC.Offset, szModule, sizeof( szModule ) );
 		DescribeSymbol( frame.AddrPC.Offset, szSymbol, sizeof( szSymbol ) );
+#ifdef _WIN64
+		fprintf( fp, "  #%02d  %016llx  %-32s %s\n", i, frame.AddrPC.Offset, szModule, szSymbol );
+#else
 		fprintf( fp, "  #%02d  %08llx  %-32s %s\n", i, frame.AddrPC.Offset, szModule, szSymbol );
+#endif
 	}
 	if ( hThread )
 		CloseHandle( hThread );
@@ -448,8 +452,8 @@ static void WriteReport( EXCEPTION_POINTERS *pExc, DWORD nThreadId, bool bManual
 	if ( s_Dbg.SymSetOptions && s_Dbg.SymInitialize )
 	{
 		s_Dbg.SymSetOptions( SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_NO_PROMPTS );
-		char szSymPath[MAX_PATH * 2];
-		_snprintf( szSymPath, sizeof( szSymPath ), "%s\\bin", s_szModDir );
+		char szSymPath[MAX_PATH * 3];
+		_snprintf( szSymPath, sizeof( szSymPath ), "%s\\bin\\x64;%s\\bin", s_szModDir, s_szModDir );
 		szSymPath[sizeof( szSymPath ) - 1] = 0;
 		s_Dbg.SymInitialize( GetCurrentProcess(), szSymPath, TRUE );
 	}
@@ -463,10 +467,19 @@ static void WriteReport( EXCEPTION_POINTERS *pExc, DWORD nThreadId, bool bManual
 	if ( pRec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && pRec->NumberParameters >= 2 )
 	{
 		const char *pOp = pRec->ExceptionInformation[0] == 0 ? "READING" : ( pRec->ExceptionInformation[0] == 1 ? "WRITING" : "EXECUTING" );
+#ifdef _WIN64
+		fprintf( fp, "             %s address 0x%016llx%s\n", pOp, (DWORD64)pRec->ExceptionInformation[1],
+			pRec->ExceptionInformation[1] < 0x10000 ? "  <-- NULL pointer (+offset)" : "" );
+#else
 		fprintf( fp, "             %s address 0x%08llx%s\n", pOp, (DWORD64)pRec->ExceptionInformation[1],
 			pRec->ExceptionInformation[1] < 0x10000 ? "  <-- NULL pointer (+offset)" : "" );
+#endif
 	}
+#ifdef _WIN64
+	fprintf( fp, "Address:     %016llx  %s\n", nAddr, szWhere );
+#else
 	fprintf( fp, "Address:     %08llx  %s\n", nAddr, szWhere );
+#endif
 	fprintf( fp, "Function:    %s\n", szSym[0] ? szSym : "(no symbols - engine/driver module or missing .pdb)" );
 	fprintf( fp, "Thread:      %lu%s\n", nThreadId, nThreadId == GetCurrentThreadId() ? "" : "" );
 	fprintf( fp, "Minidump:    %s%s\n", szDump, bDumpOk ? "" : "  (FAILED to write)" );
@@ -475,6 +488,13 @@ static void WriteReport( EXCEPTION_POINTERS *pExc, DWORD nThreadId, bool bManual
 	fprintf( fp, "\n---- Registers ----\n" );
 	fprintf( fp, "  EAX=%08lx EBX=%08lx ECX=%08lx EDX=%08lx ESI=%08lx EDI=%08lx\n", pCtx->Eax, pCtx->Ebx, pCtx->Ecx, pCtx->Edx, pCtx->Esi, pCtx->Edi );
 	fprintf( fp, "  EIP=%08lx ESP=%08lx EBP=%08lx EFL=%08lx\n", pCtx->Eip, pCtx->Esp, pCtx->Ebp, pCtx->EFlags );
+#elif defined( _M_X64 )
+	fprintf( fp, "\n---- Registers (x64) ----\n" );
+	fprintf( fp, "  RAX=%016llx RBX=%016llx RCX=%016llx RDX=%016llx\n", pCtx->Rax, pCtx->Rbx, pCtx->Rcx, pCtx->Rdx );
+	fprintf( fp, "  RSI=%016llx RDI=%016llx RBP=%016llx RSP=%016llx\n", pCtx->Rsi, pCtx->Rdi, pCtx->Rbp, pCtx->Rsp );
+	fprintf( fp, "  R8 =%016llx R9 =%016llx R10=%016llx R11=%016llx\n", pCtx->R8, pCtx->R9, pCtx->R10, pCtx->R11 );
+	fprintf( fp, "  R12=%016llx R13=%016llx R14=%016llx R15=%016llx\n", pCtx->R12, pCtx->R13, pCtx->R14, pCtx->R15 );
+	fprintf( fp, "  RIP=%016llx EFL=%08lx\n", pCtx->Rip, pCtx->EFlags );
 #endif
 
 	fprintf( fp, "\n---- Call stack (crashing thread, most recent call first) ----\n" );

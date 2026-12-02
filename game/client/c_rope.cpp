@@ -520,7 +520,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 
 	// UNDONE: needs to use the queued data
 	{
-		AUTO_LOCK_FM( *pRopeDataMutex );
+		AUTO_LOCK( *pRopeDataMutex );
 		int defaultSubdiv = rope_subdiv.GetInt();
 		for ( int iRenderCache = 0; iRenderCache < nRenderCacheCount; ++iRenderCache )
 		{
@@ -1187,7 +1187,7 @@ void CRopeManager::RemoveRopeFromQueuedRenderCaches( C_RopeKeyframe *pRope )
 {
 	//remove this rope from queued render caches	
 #ifdef MAPBASE
-	AUTO_LOCK_FM( m_RopeQueuedRenderCaches_Mutex );
+	AUTO_LOCK( m_RopeQueuedRenderCaches_Mutex );
 #else
 	AUTO_LOCK( m_RenderCacheMutex );
 #endif
@@ -2252,7 +2252,7 @@ void C_RopeKeyframe::BuildRope( RopeSegData_t *pSegmentData, const Vector &vCurr
 
 		if ( !bQueued && RopeManager()->IsHolidayLightMode() && r_rope_holiday_light_scale.GetFloat() > 0.0f )
 		{
-			data.m_nMaterial = reinterpret_cast< int >( this );
+			data.m_nMaterial = (int)(intp)this;
 			data.m_nHitBox = ( iNode << 8 );
 			data.m_flScale = r_rope_holiday_light_scale.GetFloat();
 			data.m_vOrigin = pSegmentData->m_Segments[nSegmentCount].m_vPos;

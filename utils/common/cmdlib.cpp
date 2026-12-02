@@ -42,6 +42,8 @@
 #include "xbox/xbox_win32stubs.h"
 #endif
 
+#include "tier0/memdbgon.h"
+
 // set these before calling CheckParm
 int myargc;
 char **myargv;
@@ -254,10 +256,7 @@ SpewRetval_t CmdLib_SpewOutputFunc( SpewType_t type, char const *pMsg )
 		else if( type == SPEW_ASSERT )
 		{
 			old = SetConsoleTextColor( 1, 0, 0, 1 );
-			// HL2RPM: the libraries the tools link (mathlib.lib) are built with their asserts in:
-			// without a debugger an assert used to stop the compile with a modal "Assertion Failed"
-			// window (vrad, a light brighter than the lightmap format holds). It goes to the log.
-			retVal = Plat_IsInDebugSession() ? SPEW_DEBUGGER : SPEW_CONTINUE;
+			retVal = SPEW_DEBUGGER;
 
 #ifdef MPI
 			// VMPI workers don't want to bring up dialogs and suchlike.
@@ -295,45 +294,26 @@ SpewRetval_t CmdLib_SpewOutputFunc( SpewType_t type, char const *pMsg )
 			retVal = SPEW_CONTINUE;
 		}
 
-		// HL2RPM: an assert that went to the log once is not repeated (vrad hit the same one
-		// hundreds of times a compile)
-		bool bRepeat = false;
-		if ( type == SPEW_ASSERT && retVal != SPEW_DEBUGGER )
+		if ( !g_bSuppressPrintfOutput || type == SPEW_ERROR )
+			printf( "%s", pMsg );
+
+		OutputDebugString( pMsg );
+		
+		if ( type == SPEW_ERROR )
 		{
-			static unsigned int s_AssertHashes[256];
-			static int s_nAssertHashes = 0;
-			unsigned int nHash = 2166136261u;
-			for ( const char *p = pMsg; *p; p++ )
-				nHash = ( nHash ^ (unsigned char)*p ) * 16777619u;
-			for ( int i = 0; i < s_nAssertHashes && !bRepeat; i++ )
-				bRepeat = ( s_AssertHashes[i] == nHash );
-			if ( !bRepeat && s_nAssertHashes < 256 )
-				s_AssertHashes[ s_nAssertHashes++ ] = nHash;
+			printf( "\n" );
+			OutputDebugString( "\n" );
 		}
 
-		if ( !bRepeat )
+		if( g_pLogFile )
 		{
-			if ( !g_bSuppressPrintfOutput || type == SPEW_ERROR )
-				printf( "%s", pMsg );
-
-			OutputDebugString( pMsg );
-
-			if ( type == SPEW_ERROR )
-			{
-				printf( "\n" );
-				OutputDebugString( "\n" );
-			}
-
-			if( g_pLogFile )
-			{
-				CmdLib_FPrintf( g_pLogFile, "%s", pMsg );
-				g_pFileSystem->Flush( g_pLogFile );
-			}
-
-			// Dispatch to other spew hooks.
-			FOR_EACH_LL( g_ExtraSpewHooks, i )
-				g_ExtraSpewHooks[i]( pMsg );
+			CmdLib_FPrintf( g_pLogFile, "%s", pMsg );
+			g_pFileSystem->Flush( g_pLogFile );
 		}
+
+		// Dispatch to other spew hooks.
+		FOR_EACH_LL( g_ExtraSpewHooks, i )
+			g_ExtraSpewHooks[i]( pMsg );
 
 		RestoreConsoleTextColor( old );
 	}
@@ -740,7 +720,7 @@ void CmdLib_AddBasePath( const char *pPath )
 
 bool CmdLib_HasBasePath( const char *pFileName_, int &pathLength )
 {
-	char *pFileName = ( char * )_alloca( strlen( pFileName_ ) + 1 );
+	char *pFileName = ( char * )_alloca( V_strlen( pFileName_ ) + 1 );
 	strcpy( pFileName, pFileName_ );
 	Q_FixSlashes( pFileName );
 	pathLength = 0;
@@ -748,9 +728,9 @@ bool CmdLib_HasBasePath( const char *pFileName_, int &pathLength )
 	for( i = 0; i < g_NumBasePaths; i++ )
 	{
 		// see if we can rip the base off of the filename.
-		if( Q_strncasecmp( g_pBasePaths[i], pFileName, strlen( g_pBasePaths[i] ) ) == 0 )
+		if( Q_strncasecmp( g_pBasePaths[i], pFileName, V_strlen( g_pBasePaths[i] ) ) == 0 )
 		{
-			pathLength = strlen( g_pBasePaths[i] );
+			pathLength = V_strlen( g_pBasePaths[i] );
 			return true;
 		}
 	}
@@ -978,7 +958,7 @@ void CreatePath (char *path)
 }
 
 //-----------------------------------------------------------------------------
-// Creates a path, path may already exist
+// Creates a path, path may already exist. This is kinda janky, avoid.
 //-----------------------------------------------------------------------------
 #if defined( _WIN32 ) || defined( WIN32 )
 void SafeCreatePath( char *path )
@@ -1002,6 +982,24 @@ void SafeCreatePath( char *path )
 			*ptr = '\0';
 			_mkdir( path );
 			*ptr = '\\';
+		}
+	}
+}
+#elif defined( POSIX )
+void SafeCreatePath( char *path )
+{
+	char *ptr = path;
+	// Ignore leading slashes (don't mkdir /)
+	while ( *ptr == '/' ) { ptr++; };
+
+	while ( ptr && *ptr )
+	{
+		ptr = strchr( ptr+1, '/' );
+		if ( ptr )
+		{
+			*ptr = '\0';
+			_mkdir( path );
+			*ptr = '/';
 		}
 	}
 }

@@ -19,6 +19,7 @@
 #include "icvar.h"
 #include "tier0/dbg.h"
 #include "Color.h"
+#include "cdll_int.h"
 #if defined( _X360 )
 #include "xbox/xbox_console.h"
 #endif
@@ -116,7 +117,7 @@ ConCommandBase::ConCommandBase( void )
 //-----------------------------------------------------------------------------
 ConCommandBase::ConCommandBase( const char *pName, const char *pHelpString /*=0*/, int flags /*= 0*/ )
 {
-	Create( pName, pHelpString, flags );
+	CreateBase( pName, pHelpString, flags );
 }
 
 //-----------------------------------------------------------------------------
@@ -153,16 +154,14 @@ CVarDLLIdentifier_t ConCommandBase::GetDLLIdentifier() const
 //			*pHelpString - 
 //			flags - 
 //-----------------------------------------------------------------------------
-void ConCommandBase::Create( const char *pName, const char *pHelpString /*= 0*/, int flags /*= 0*/ )
+void ConCommandBase::CreateBase( const char *pName, const char *pHelpString /*= 0*/, int flags /*= 0*/ )
 {
-	static char *empty_string = "";
-
 	m_bRegistered = false;
 
 	// Name should be static data
 	Assert( pName );
 	m_pszName = pName;
-	m_pszHelpString = pHelpString ? pHelpString : empty_string;
+	m_pszHelpString = pHelpString ? pHelpString : "";
 
 	m_nFlags = flags;
 
@@ -416,6 +415,12 @@ bool CCommand::Tokenize( const char *pCommand, characterset_t *pBreakSet )
 	int nArgvBufferSize = 0;
 	while ( bufParse.IsValid() && ( m_nArgc < COMMAND_MAX_ARGC ) )
 	{
+		if ( nArgvBufferSize >= COMMAND_MAX_LENGTH )
+		{
+			Reset();
+			return false;
+		}
+
 		char *pArgvBuf = &m_pArgvBuffer[nArgvBufferSize];
 		int nMaxLen = COMMAND_MAX_LENGTH - nArgvBufferSize;
 		int nStartGet = bufParse.TellGet();
@@ -424,7 +429,7 @@ bool CCommand::Tokenize( const char *pCommand, characterset_t *pBreakSet )
 			break;
 
 		// Check for overflow condition
-		if ( nMaxLen == nSize )
+		if ( nSize >= nMaxLen )
 		{
 			Reset();
 			return false;
@@ -459,7 +464,14 @@ bool CCommand::Tokenize( const char *pCommand, characterset_t *pBreakSet )
 		}
 
 		nArgvBufferSize += nSize + 1;
+
 		Assert( nArgvBufferSize <= COMMAND_MAX_LENGTH );
+
+		if ( nArgvBufferSize > COMMAND_MAX_LENGTH )
+		{
+			Reset();
+			return false;
+		}
 	}
 
 	return true;
@@ -517,7 +529,7 @@ ConCommand::ConCommand( const char *pName, FnCommandCallbackVoid_t callback, con
 	m_bHasCompletionCallback = completionFunc != 0 ? true : false;
 
 	// Setup the rest
-	BaseClass::Create( pName, pHelpString, flags );
+	BaseClass::CreateBase( pName, pHelpString, flags );
 }
 
 ConCommand::ConCommand( const char *pName, FnCommandCallback_t callback, const char *pHelpString /*= 0*/, int flags /*= 0*/, FnCommandCompletionCallback completionFunc /*= 0*/ )
@@ -530,7 +542,7 @@ ConCommand::ConCommand( const char *pName, FnCommandCallback_t callback, const c
 	m_bUsingCommandCallbackInterface = false;
 
 	// Setup the rest
-	BaseClass::Create( pName, pHelpString, flags );
+	BaseClass::CreateBase( pName, pHelpString, flags );
 }
 
 ConCommand::ConCommand( const char *pName, ICommandCallback *pCallback, const char *pHelpString /*= 0*/, int flags /*= 0*/, ICommandCompletionCallback *pCompletionCallback /*= 0*/ )
@@ -543,7 +555,7 @@ ConCommand::ConCommand( const char *pName, ICommandCallback *pCallback, const ch
 	m_bUsingCommandCallbackInterface = true;
 
 	// Setup the rest
-	BaseClass::Create( pName, pHelpString, flags );
+	BaseClass::CreateBase( pName, pHelpString, flags );
 }
 
 //-----------------------------------------------------------------------------
@@ -661,12 +673,17 @@ ConVar::ConVar( const char *pName, const char *pDefaultValue, int flags, const c
 
 ConVar::ConVar( const char *pName, const char *pDefaultValue, int flags, const char *pHelpString, FnChangeCallback_t callback )
 {
-	Create( pName, pDefaultValue, flags, pHelpString, false, 0.0, false, 0.0, callback );
+	Create( pName, pDefaultValue, flags, pHelpString, false, 0.0, false, 0.0, false, 0.0, false, 0.0, callback );
 }
 
 ConVar::ConVar( const char *pName, const char *pDefaultValue, int flags, const char *pHelpString, bool bMin, float fMin, bool bMax, float fMax, FnChangeCallback_t callback )
 {
-	Create( pName, pDefaultValue, flags, pHelpString, bMin, fMin, bMax, fMax, callback );
+	Create( pName, pDefaultValue, flags, pHelpString, bMin, fMin, bMax, fMax, false, 0.0, false, 0.0, callback );
+}
+
+ConVar::ConVar( const char *pName, const char *pDefaultValue, int flags, const char *pHelpString, bool bMin, float fMin, bool bMax, float fMax, bool bCompMin, float fCompMin, bool bCompMax, float fCompMax, FnChangeCallback_t callback )
+{
+	Create( pName, pDefaultValue, flags, pHelpString, bMin, fMin, bMax, fMax, bCompMin, fCompMin, bCompMax, fCompMax, callback );
 }
 
 
@@ -688,10 +705,7 @@ ConVar::~ConVar( void )
 //-----------------------------------------------------------------------------
 void ConVar::InstallChangeCallback( FnChangeCallback_t callback )
 {
-#ifndef MAPBASE_VSCRIPT
 	Assert( !m_pParent->m_fnChangeCallback || !callback );
-#endif
-
 	m_pParent->m_fnChangeCallback = callback;
 
 	if ( m_pParent->m_fnChangeCallback )
@@ -782,10 +796,10 @@ void ConVar::InternalSetValue( const char *value )
 		Q_snprintf( tempVal,sizeof(tempVal), "%f", fNewValue );
 		val = tempVal;
 	}
-	
+
 	// Redetermine value
 	m_fValue		= fNewValue;
-	m_nValue		= ( int )( m_fValue );
+	m_nValue		= ( int )( fNewValue );
 
 	if ( !( m_nFlags & FCVAR_NEVER_AS_STRING ) )
 	{
@@ -826,13 +840,17 @@ void ConVar::ChangeStringValue( const char *tempVal, float flOldValue )
 		*m_pszString = 0;
 	}
 
-	// Invoke any necessary callback function
-	if ( m_fnChangeCallback )
+	// If nothing has changed, don't do the callbacks.
+	if (V_strcmp(pszOldValue, m_pszString) != 0)
 	{
-		m_fnChangeCallback( this, pszOldValue, flOldValue );
-	}
+		// Invoke any necessary callback function
+		if ( m_fnChangeCallback )
+		{
+			m_fnChangeCallback( this, pszOldValue, flOldValue );
+		}
 
-	g_pCVar->CallGlobalChangeCallbacks( this, pszOldValue, flOldValue );
+		g_pCVar->CallGlobalChangeCallbacks( this, pszOldValue, flOldValue );
+	}
 
 	stackfree( pszOldValue );
 }
@@ -844,12 +862,38 @@ void ConVar::ChangeStringValue( const char *tempVal, float flOldValue )
 //-----------------------------------------------------------------------------
 bool ConVar::ClampValue( float& value )
 {
+	// Competitive /should/ be more restrictive, so do it first.
+	if ( m_bCompetitiveRestrictions )
+	{
+		if ( m_bHasCompMin && ( value < m_fCompMinVal ) )
+		{
+			value = m_fCompMinVal;
+			return true;
+		}
+
+		if ( m_bHasCompMax && ( value > m_fCompMaxVal ) )
+		{
+			value = m_fCompMaxVal;
+			return true;
+		}
+
+		if ( !m_bHasCompMin && !m_bHasCompMax )
+		{
+			float fDefaultAsFloat = V_atof( m_pszDefaultValue );
+			if ( fabs( value - fDefaultAsFloat ) > 0.0001f )
+			{
+				value = fDefaultAsFloat;
+				return true;
+			}
+		}
+	}
+
 	if ( m_bHasMin && ( value < m_fMinVal ) )
 	{
 		value = m_fMinVal;
 		return true;
 	}
-	
+
 	if ( m_bHasMax && ( value > m_fMaxVal ) )
 	{
 		value = m_fMaxVal;
@@ -859,13 +903,18 @@ bool ConVar::ClampValue( float& value )
 	return false;
 }
 
+void ConVar::InternalSetFloatValue( float fNewValue )
+{
+	InternalSetFloatValue2( fNewValue );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *value - 
 //-----------------------------------------------------------------------------
-void ConVar::InternalSetFloatValue( float fNewValue )
+void ConVar::InternalSetFloatValue2( float fNewValue, bool bForce /*= false */ )
 {
-	if ( fNewValue == m_fValue )
+	if ( fNewValue == m_fValue && !bForce )
 		return;
 
 	if ( IsFlagSet( FCVAR_MATERIAL_THREAD_MASK ) )
@@ -942,12 +991,21 @@ void ConVar::InternalSetIntValue( int nValue )
 	}
 }
 
+void ConVar::Create_Vtbl( const char *pName, const char *pDefaultValue, int flags /* = 0 */,
+							const char *pHelpString /* = 0 */, bool bMin /* = false */, float fMin /* = 0.0 */,
+							bool bMax /* = false */, float fMax /* = false */, FnChangeCallback_t callback /* = 0 */ )
+{
+	Create( pName, pDefaultValue, flags, pHelpString, bMin, fMin, bMax, fMax, false, 0.0, false, 0.0, callback );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Private creation
 //-----------------------------------------------------------------------------
 void ConVar::Create( const char *pName, const char *pDefaultValue, int flags /*= 0*/,
 	const char *pHelpString /*= NULL*/, bool bMin /*= false*/, float fMin /*= 0.0*/,
-	bool bMax /*= false*/, float fMax /*= false*/, FnChangeCallback_t callback /*= NULL*/ )
+	bool bMax /*= false*/, float fMax /*= false*/, bool bCompMin /*= false */, 
+	float fCompMin /*= 0.0*/, bool bCompMax /*= false*/, float fCompMax /*= 0.0*/,
+	FnChangeCallback_t callback /*= NULL*/ )
 {
 	m_pParent = this;
 
@@ -962,6 +1020,13 @@ void ConVar::Create( const char *pName, const char *pDefaultValue, int flags /*=
 	m_fMinVal = fMin;
 	m_bHasMax = bMax;
 	m_fMaxVal = fMax;
+
+	m_bHasCompMin = bCompMin;
+	m_fCompMinVal = fCompMin;
+	m_bHasCompMax = bCompMax;
+	m_fCompMaxVal = fCompMax;
+
+	m_bCompetitiveRestrictions = false;
 	
 	m_fnChangeCallback = callback;
 
@@ -969,17 +1034,10 @@ void ConVar::Create( const char *pName, const char *pDefaultValue, int flags /*=
 	m_nValue = atoi( m_pszString ); // dont convert from float to int and lose bits
 
 	// Bounds Check, should never happen, if it does, no big deal
-	if ( m_bHasMin && ( m_fValue < m_fMinVal ) )
-	{
-		Assert( 0 );
-	}
+	Assert( !m_bHasMin || m_fValue >= m_fMinVal );
+	Assert( !m_bHasMax || m_fValue <= m_fMaxVal );
 
-	if ( m_bHasMax && ( m_fValue > m_fMaxVal ) )
-	{
-		Assert( 0 );
-	}
-
-	BaseClass::Create( pName, pHelpString, flags );
+	BaseClass::CreateBase( pName, pHelpString, flags );
 }
 
 //-----------------------------------------------------------------------------
@@ -999,7 +1057,7 @@ void ConVar::SetValue(const char *value)
 void ConVar::SetValue( float value )
 {
 	ConVar *var = ( ConVar * )m_pParent;
-	var->InternalSetFloatValue( value );
+	var->InternalSetFloatValue2( value );
 }
 
 //-----------------------------------------------------------------------------
@@ -1045,6 +1103,66 @@ bool ConVar::GetMax( float& maxVal ) const
 
 //-----------------------------------------------------------------------------
 // Purpose: 
+// Input  : minVal - 
+// Output : true if there is a min set
+//-----------------------------------------------------------------------------
+bool ConVar::GetCompMin( float& minVal ) const
+{
+	minVal = m_pParent->m_fCompMinVal;
+	return m_pParent->m_bHasCompMin;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: 
+// Input  : maxVal - 
+//-----------------------------------------------------------------------------
+bool ConVar::GetCompMax( float& maxVal ) const
+{
+	maxVal = m_pParent->m_fCompMaxVal;
+	return m_pParent->m_bHasCompMax;
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: Sets that competitive mode is enabled for this var, and then 
+// attempts to clamp to competitive values. 
+// Input  : maxVal - 
+// Output : true if the value was successfully updated, otherwise false.
+//-----------------------------------------------------------------------------
+bool ConVar::SetCompetitiveMode( bool bCompetitive )
+{
+	// Should only do this for competitive restricted things.
+	Assert( IsCompetitiveRestricted() );
+
+	ConVar* var = m_pParent;
+
+	var->m_bCompetitiveRestrictions = true;
+	float fDefaultAsFloat = 0.0f;
+
+	bool bRequiresClamp = ( var->m_bHasCompMin && var->m_fCompMinVal > var->m_fValue )
+					   || ( var->m_bHasCompMax && var->m_fCompMaxVal < var->m_fValue );
+	bool bForceToDefault = !var->m_bHasCompMin && !var->m_bHasCompMax 
+		               && ( fabs( var->m_fValue - ( fDefaultAsFloat = V_atof( var->m_pszDefaultValue ) ) ) > 0.00001f );
+
+	if ( bRequiresClamp )
+		var->InternalSetFloatValue( var->m_fValue, true );
+	else if ( bForceToDefault )
+	{
+		STAGING_ONLY_EXEC( Msg( "Changing Convar: %s ( cur: %.2f ) to %.2f -> ", GetName(), var->m_fValue, fDefaultAsFloat ) );
+		var->InternalSetFloatValue( fDefaultAsFloat, true );
+		STAGING_ONLY_EXEC( Msg( "%.2f\n", var->m_fValue ) );
+	}
+
+	// The clamping should've worked, so if it didn't--need to understand why.
+	Assert( !bRequiresClamp || IsFlagSet( FCVAR_MATERIAL_THREAD_MASK ) || ( ( !var->m_bHasCompMin || var->m_fCompMinVal <= var->m_fValue ) 
+							  && ( !var->m_bHasCompMax || var->m_fCompMaxVal >= var->m_fValue ) ) );
+	Assert( !bForceToDefault || IsFlagSet( FCVAR_MATERIAL_THREAD_MASK ) || ( var->m_fValue == fDefaultAsFloat ) );
+	return true;
+}
+
+
+
+//-----------------------------------------------------------------------------
+// Purpose: 
 // Output : const char
 //-----------------------------------------------------------------------------
 const char *ConVar::GetDefault( void ) const
@@ -1054,10 +1172,69 @@ const char *ConVar::GetDefault( void ) const
 
 void ConVar::SetDefault( const char *pszDefault ) 
 { 
-	static char *empty_string = "";
-	m_pszDefaultValue = pszDefault ? pszDefault : empty_string;
+	m_pszDefaultValue = pszDefault ? pszDefault : "";
 	Assert( m_pszDefaultValue );
 }
+
+// Josh:
+// See comments in convar.h about UIConVarRef
+// and it's purpose/implementation.
+UIConVarRef::UIConVarRef( IVEngineClient *pEngine, const char *pName, bool bIgnoreMissing )
+	: ConVarRef( pName, bIgnoreMissing )
+	, m_pEngine( pEngine )
+{
+}
+
+void UIConVarRef::Init( IVEngineClient *pEngine, const char *pName, bool bIgnoreMissing )
+{
+	ConVarRef::Init( pName, bIgnoreMissing );
+	m_pEngine = pEngine;
+}
+
+void UIConVarRef::SetValue( float flValue )
+{
+	if ( !IsValid() )
+		return;
+
+	if ( m_pEngine )
+	{
+		char szEngineCommand[ 256 ];
+		V_sprintf_safe( szEngineCommand, "%s %f\n", GetName(), flValue );
+		m_pEngine->ExecuteClientCmd( szEngineCommand );
+	}
+	else if ( CanSetWithoutEngine() )
+	{
+		ConVarRef::SetValue( flValue );
+	}
+}
+
+void UIConVarRef::SetValue( int nValue )
+{
+	if ( !IsValid() )
+		return;
+
+	if ( m_pEngine )
+	{
+		char szEngineCommand[256];
+		V_sprintf_safe( szEngineCommand, "%s %d\n", GetName(), nValue );
+		m_pEngine->ExecuteClientCmd( szEngineCommand );
+	}
+	else if ( CanSetWithoutEngine() )
+	{
+		ConVarRef::SetValue( nValue );
+	}
+}
+
+void UIConVarRef::SetValue( bool bValue )
+{
+	SetValue( bValue ? 1 : 0 );
+}
+
+bool UIConVarRef::CanSetWithoutEngine()
+{
+	return !IsFlagSet( FCVAR_UNREGISTERED | FCVAR_DEVELOPMENTONLY | FCVAR_REPLICATED | FCVAR_CHEAT | FCVAR_SPONLY );
+}
+
 
 //-----------------------------------------------------------------------------
 // This version is simply used to make reading convars simpler.

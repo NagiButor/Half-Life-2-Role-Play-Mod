@@ -161,6 +161,26 @@ void CEnvWeather::StoreWorldWeather()
 	s_WorldWeather.flSecondsToNextChange = Max( 0.0f, m_flNextChangeTime - gpGlobals->curtime );
 }
 
+void WorldWeather_GetSnapshot( bool &bValid, int &iPreset, bool &bAutomatic, float &flWindYaw, float &flSecondsToNextChange )
+{
+	if ( CEnvWeather *pWeather = GetWeatherEntity() )
+		pWeather->StoreWorldWeather();
+	bValid = s_WorldWeather.bValid;
+	iPreset = s_WorldWeather.iPreset;
+	bAutomatic = s_WorldWeather.bAutomatic;
+	flWindYaw = s_WorldWeather.flWindYaw;
+	flSecondsToNextChange = s_WorldWeather.flSecondsToNextChange;
+}
+
+void WorldWeather_SetSnapshot( bool bValid, int iPreset, bool bAutomatic, float flWindYaw, float flSecondsToNextChange )
+{
+	s_WorldWeather.bValid = bValid;
+	s_WorldWeather.iPreset = clamp( iPreset, 0, WEATHER_PRESET_COUNT - 1 );
+	s_WorldWeather.bAutomatic = bAutomatic;
+	s_WorldWeather.flWindYaw = flWindYaw;
+	s_WorldWeather.flSecondsToNextChange = Max( 0.0f, flSecondsToNextChange );
+}
+
 bool CEnvWeather::ApplyWorldWeather()
 {
 	if ( gpGlobals->eLoadType != MapLoad_Transition || !s_WorldWeather.bValid )

@@ -38,6 +38,7 @@ public:
 	virtual int		SelectFailSchedule( int failedSchedule, int failedTask, AI_TaskFailureCode_t taskFailCode );
 
 	void			GetDebugText( char *psz, int n );
+	void			OnSaveSystemRestore();
 
 	enum
 	{

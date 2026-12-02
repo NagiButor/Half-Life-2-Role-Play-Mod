@@ -210,7 +210,7 @@ public:
 		}
 		else
 		{
-			requiredChunks = ( size + sizeof(int) - 1 ) / MEM_CACHE_CHUNKSIZE + 1;
+			requiredChunks = ( size + (int)sizeof(size_t) - 1 ) / MEM_CACHE_CHUNKSIZE + 1;
 			msgIdx = 0;
 			chunkIdx = 0;
 		}
@@ -255,7 +255,7 @@ public:
 						Assert( !index );
 						ptr = &chunk->ptr[ msgIdx * MEM_CACHE_CHUNKSIZE ];
 						*(int*)ptr = size;
-						return ptr + sizeof(int);
+						return ptr + sizeof(size_t);
 					}
 				}
 				else
@@ -263,7 +263,7 @@ public:
 					matchedChunks = 0;
 				}
 
-				msgIdx += ( *(int*)ptr + sizeof(int) - 1 ) / MEM_CACHE_CHUNKSIZE + 1;
+				msgIdx += ( *(int*)ptr + (int)sizeof(size_t) - 1 ) / MEM_CACHE_CHUNKSIZE + 1;
 
 				Assert( msgIdx < 0x0000ffff );
 
@@ -310,7 +310,7 @@ public:
 		Assert( m_Memory );
 		Assert( ptr );
 
-		*(char**)&ptr -= sizeof(int);
+		*(char**)&ptr -= sizeof(size_t);
 
 #ifdef _DEBUG
 		bool found = false;
@@ -322,7 +322,7 @@ public:
 			if ( chunk->count && ptr >= chunk->ptr && ptr < chunk->ptr + chunk->count * MEM_CACHE_CHUNKSIZE )
 			{
 				Assert( *(int*)ptr >= 0 );
-				Assert( (char*)ptr + sizeof(int) + *(int*)ptr <= chunk->ptr + chunk->count * MEM_CACHE_CHUNKSIZE );
+				Assert( (char*)ptr + sizeof(size_t) + *(int*)ptr <= chunk->ptr + chunk->count * MEM_CACHE_CHUNKSIZE );
 				found = true;
 				break;
 			}
@@ -331,10 +331,10 @@ public:
 		Assert( found );
 
 		if ( *(int*)ptr )
-			(*(unsigned char**)&ptr)[ *(int*)ptr + sizeof(int) - 1 ] = 0xdd;
+			(*(unsigned char**)&ptr)[ *(int*)ptr + sizeof(size_t) - 1 ] = 0xdd;
 #endif
 
-		memset( (char*)ptr, 0, *(int*)ptr + sizeof(int) );
+		memset( (char*)ptr, 0, *(int*)ptr + sizeof(size_t) );
 	}
 
 	void Free()

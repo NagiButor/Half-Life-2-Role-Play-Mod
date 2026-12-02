@@ -985,6 +985,7 @@ public:
 	bool				IsRPMEssential() const { return m_bRPMEssential; }
 	bool				HasRPMPlayerRelation() const { return m_bRPMPlayerRelation; }
 	void				SetRPMPlayerRelation() { m_bRPMPlayerRelation = true; }
+	void				ClearRPMPlayerRelation() { m_bRPMPlayerRelation = false; }
 	void				AddSleepFlags( int flags ) { m_SleepFlags |= flags; }
 	void				RemoveSleepFlags( int flags ) { m_SleepFlags &= ~flags; }
 	bool				HasSleepFlags( int flags ) { return (m_SleepFlags & flags) == flags; }

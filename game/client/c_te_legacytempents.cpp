@@ -35,6 +35,7 @@
 #include "c_te_effect_dispatch.h"
 #include "c_props.h"
 #include "c_basedoor.h"
+#include "hl2rpm_save_format.h"
 
 // NOTE: Always include this last!
 #include "tier0/memdbgon.h"
@@ -3446,3 +3447,117 @@ void CTempEnts::CSEjectBrass( const Vector &vecPosition, const QAngle &angVeloci
 	
 }
 
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2RPM - Collect active spent shell casings for save/load persistence
+//-----------------------------------------------------------------------------
+void CTempEnts::CollectActiveShells( CUtlVector<RPMSavedShell_t> &outShells )
+{
+	outShells.RemoveAll();
+	if ( !modelinfo || !gpGlobals )
+		return;
+
+	FOR_EACH_LL( m_TempEnts, i )
+	{
+		if ( outShells.Count() >= MAX_TEMP_ENTITIES )
+			break;
+
+		C_LocalTempEntity *pTemp = m_TempEnts[ i ];
+		if ( !pTemp || !pTemp->GetModel() )
+			continue;
+
+		if ( pTemp->hitSound != BOUNCE_SHELL && pTemp->hitSound != BOUNCE_SHOTSHELL )
+			continue;
+
+		const float flRem = pTemp->die - gpGlobals->curtime;
+		if ( flRem <= 0.1f )
+			continue;
+
+		const char *pszModel = modelinfo->GetModelName( pTemp->GetModel() );
+		if ( !pszModel || !pszModel[0] )
+			continue;
+
+		const Vector &org = pTemp->GetAbsOrigin();
+		const QAngle &ang = pTemp->GetAbsAngles();
+		const Vector &vel = pTemp->GetVelocity();
+
+		RPMSavedShell_t rec;
+		memset( &rec, 0, sizeof( rec ) );
+		rec.vecOrigin[0] = org.x;
+		rec.vecOrigin[1] = org.y;
+		rec.vecOrigin[2] = org.z;
+		rec.angAngles[0] = ang.x;
+		rec.angAngles[1] = ang.y;
+		rec.angAngles[2] = ang.z;
+		rec.vecVelocity[0] = vel.x;
+		rec.vecVelocity[1] = vel.y;
+		rec.vecVelocity[2] = vel.z;
+		rec.vecAngVelocity[0] = pTemp->m_vecTempEntAngVelocity.x;
+		rec.vecAngVelocity[1] = pTemp->m_vecTempEntAngVelocity.y;
+		rec.vecAngVelocity[2] = pTemp->m_vecTempEntAngVelocity.z;
+		rec.flRemainingLife = flRem;
+		rec.flags = pTemp->flags & ~FTENT_CHANGERENDERONCOLLIDE;
+		rec.hitSound = pTemp->hitSound;
+		rec.skin = pTemp->m_nSkin;
+		rec.body = pTemp->m_nBody;
+		rec.renderAmt = (float)clamp( pTemp->tempent_renderamt, 1, 255 );
+		Q_strncpy( rec.modelName, pszModel, sizeof( rec.modelName ) );
+		outShells.AddToTail( rec );
+	}
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2RPM - Restore saved spent shell casings after loading a save
+//-----------------------------------------------------------------------------
+void CTempEnts::RestoreSavedShells( const RPMSavedShell_t *pShells, int count )
+{
+	if ( !pShells || count <= 0 || !engine || !gpGlobals )
+		return;
+
+	const int nMax = Min( count, (int)MAX_TEMP_ENTITIES );
+	for ( int i = 0; i < nMax; ++i )
+	{
+		const RPMSavedShell_t &s = pShells[ i ];
+
+		const model_t *pModel = NULL;
+		if ( s.modelName[0] )
+		{
+			pModel = (const model_t *)engine->LoadModel( s.modelName );
+		}
+		if ( !pModel )
+		{
+			if ( s.hitSound == BOUNCE_SHOTSHELL || ( s.modelName[0] && Q_stristr( s.modelName, "shotgun" ) ) )
+				pModel = m_pShells[2];
+			else if ( s.modelName[0] && Q_stristr( s.modelName, "rifle" ) )
+				pModel = m_pShells[1];
+			else
+				pModel = m_pShells[0];
+		}
+		if ( !pModel )
+			continue;
+
+		const Vector vecOrg( s.vecOrigin[0], s.vecOrigin[1], s.vecOrigin[2] );
+		if ( !IsFinite( vecOrg.x ) || !IsFinite( vecOrg.y ) || !IsFinite( vecOrg.z ) )
+			continue;
+
+		C_LocalTempEntity *pTemp = TempEntAlloc( vecOrg, pModel );
+		if ( !pTemp )
+			break;
+
+		const QAngle ang( s.angAngles[0], s.angAngles[1], s.angAngles[2] );
+		const Vector vel( s.vecVelocity[0], s.vecVelocity[1], s.vecVelocity[2] );
+
+		pTemp->SetAbsAngles( ang );
+		pTemp->SetVelocity( vel );
+		pTemp->m_vecTempEntAngVelocity.Init( s.vecAngVelocity[0], s.vecAngVelocity[1], s.vecAngVelocity[2] );
+		pTemp->flags = s.flags & ~FTENT_CHANGERENDERONCOLLIDE;
+		pTemp->hitSound = ( s.hitSound == BOUNCE_SHOTSHELL ) ? BOUNCE_SHOTSHELL : BOUNCE_SHELL;
+		pTemp->m_nSkin = s.skin;
+		pTemp->m_nBody = s.body;
+		pTemp->SetRenderMode( kRenderNormal );
+		pTemp->tempent_renderamt = (int)clamp( s.renderAmt, 1.0f, 255.0f );
+		pTemp->SetRenderColorA( pTemp->tempent_renderamt );
+		pTemp->bounceFactor = 1.0f;
+		pTemp->die = gpGlobals->curtime + Max( 1.0f, s.flRemainingLife );
+	}
+}

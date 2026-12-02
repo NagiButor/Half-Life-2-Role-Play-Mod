@@ -116,7 +116,7 @@ void FX_RicochetSound( const Vector& pos )
 bool FX_GetAttachmentTransform( ClientEntityHandle_t hEntity, int attachmentIndex, Vector *origin, QAngle *angles )
 {
 	// Validate our input
-	if ( ( hEntity == INVALID_EHANDLE_INDEX ) || ( attachmentIndex < 1 ) )
+	if ( ( hEntity == INVALID_EHANDLE ) || ( attachmentIndex < 1 ) )
 	{
 		if ( origin != NULL )
 		{

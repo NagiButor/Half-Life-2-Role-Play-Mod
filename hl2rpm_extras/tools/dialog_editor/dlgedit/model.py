@@ -753,7 +753,7 @@ class Settings:
         self.languages = ["english", "russian"]
         self.base_language = "english"
         self.missing_voice = "silent"   # silent: a language without voice is text only; base: play the base language voice
-        self.hl2_exe = r"E:\Steam\steamapps\common\Source SDK Base 2013 Singleplayer\hl2.exe"
+        self.hl2_exe = r"E:\Steam\steamapps\common\Source SDK Base 2013 Multiplayer\hl2_win64.exe"
         self.ffmpeg = ""
         self.test_map = ""
         self.nav_spacing = 128

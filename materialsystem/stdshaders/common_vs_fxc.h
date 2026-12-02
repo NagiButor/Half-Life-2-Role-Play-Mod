@@ -356,17 +356,20 @@ void SampleMorphDelta2( sampler2D vt, const float3 vMorphTargetTextureDim, const
 //-----------------------------------------------------------------------------
 bool ApplyMorph( float3 vPosFlex, inout float3 vPosition )
 {
-	// Flexes coming in from a separate stream
+	// Flexes coming in from a separate stream (HL2RPM: NaN/Inf and runaway-spike guard)
 	float3 vPosDelta = vPosFlex.xyz * cFlexScale.x;
+	vPosDelta = ( abs( vPosDelta ) < 6.0f ) ? vPosDelta : 0.0f;
 	vPosition.xyz += vPosDelta;
 	return true;
 }
 
 bool ApplyMorph( float3 vPosFlex, float3 vNormalFlex, inout float3 vPosition, inout float3 vNormal )
 {
-	// Flexes coming in from a separate stream
+	// Flexes coming in from a separate stream (HL2RPM: NaN/Inf and runaway-spike guard)
 	float3 vPosDelta = vPosFlex.xyz * cFlexScale.x;
 	float3 vNormalDelta = vNormalFlex.xyz * cFlexScale.x;
+	vPosDelta = ( abs( vPosDelta ) < 6.0f ) ? vPosDelta : 0.0f;
+	vNormalDelta = ( abs( vNormalDelta ) < 6.0f ) ? vNormalDelta : 0.0f;
 	vPosition.xyz += vPosDelta;
 	vNormal       += vNormalDelta;
 	return true;
@@ -375,9 +378,11 @@ bool ApplyMorph( float3 vPosFlex, float3 vNormalFlex, inout float3 vPosition, in
 bool ApplyMorph( float3 vPosFlex, float3 vNormalFlex, 
 	inout float3 vPosition, inout float3 vNormal, inout float3 vTangent )
 {
-	// Flexes coming in from a separate stream
+	// Flexes coming in from a separate stream (HL2RPM: NaN/Inf and runaway-spike guard)
 	float3 vPosDelta = vPosFlex.xyz * cFlexScale.x;
 	float3 vNormalDelta = vNormalFlex.xyz * cFlexScale.x;
+	vPosDelta = ( abs( vPosDelta ) < 6.0f ) ? vPosDelta : 0.0f;
+	vNormalDelta = ( abs( vNormalDelta ) < 6.0f ) ? vNormalDelta : 0.0f;
 	vPosition.xyz += vPosDelta;
 	vNormal       += vNormalDelta;
 	vTangent.xyz  += vNormalDelta;
@@ -387,10 +392,13 @@ bool ApplyMorph( float3 vPosFlex, float3 vNormalFlex,
 bool ApplyMorph( float4 vPosFlex, float3 vNormalFlex, 
 	inout float3 vPosition, inout float3 vNormal, inout float3 vTangent, out float flWrinkle )
 {
-	// Flexes coming in from a separate stream
+	// Flexes coming in from a separate stream (HL2RPM: NaN/Inf and runaway-spike guard)
 	float3 vPosDelta = vPosFlex.xyz * cFlexScale.x;
 	float3 vNormalDelta = vNormalFlex.xyz * cFlexScale.x;
-	flWrinkle = vPosFlex.w * cFlexScale.y;
+	vPosDelta = ( abs( vPosDelta ) < 6.0f ) ? vPosDelta : 0.0f;
+	vNormalDelta = ( abs( vNormalDelta ) < 6.0f ) ? vNormalDelta : 0.0f;
+	float flW = vPosFlex.w * cFlexScale.y;
+	flWrinkle = ( abs( flW ) < 6.0f ) ? flW : 0.0f;
 	vPosition.xyz += vPosDelta;
 	vNormal       += vNormalDelta;
 	vTangent.xyz  += vNormalDelta;

@@ -65,6 +65,8 @@ CEnvTimecycle *GetTimecycle();
 #ifdef GAME_DLL
 // HL2RPM: time of day of the world, also on maps without an env_timecycle
 bool WorldClock_GetHours( float &flHours );
+void WorldClock_GetSnapshot( bool &bValid, float &flHours, float &flScale, float &flDayLength );
+void WorldClock_SetSnapshot( bool bValid, float flHours, float flScale, float flDayLength );
 #endif
 
 #endif

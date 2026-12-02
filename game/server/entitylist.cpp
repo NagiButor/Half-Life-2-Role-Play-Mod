@@ -330,7 +330,7 @@ static bool g_fInCleanupDelete;
 // mark an entity as deleted
 void CGlobalEntityList::AddToDeleteList( IServerNetworkable *ent )
 {
-	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != INVALID_EHANDLE_INDEX )
+	if ( ent && ent->GetEntityHandle()->GetRefEHandle() != INVALID_EHANDLE )
 	{
 		g_DeleteList.AddToTail( ent );
 	}

@@ -112,7 +112,7 @@ namespace
 			for ( int nOffset = nPage; nOffset < nPage + 0x1000 && nFound < 3; nOffset += sizeof( void * ) )
 			{
 				const Vector4D *pArray = *(const Vector4D * const *)( pObject + nOffset );
-				if ( (uintp)pArray < 0x10000 || ( (uintp)pArray & 3 ) != 0 ||
+				if ( (uintp)pArray < 0x10000 || ( (uintp)pArray & ( sizeof( void * ) - 1 ) ) != 0 ||
 					!HL2RPM_IsReadableMemory( pArray, nArraySize ) )
 					continue;
 

@@ -309,13 +309,16 @@ BEGIN_VS_SHADER( SDK_DecalModulate_dx9,
 #ifndef _X360
 			else
 			{
-				SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
+				extern bool IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+				if ( bUseHWMorph )
+					SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
 				DECLARE_DYNAMIC_VERTEX_SHADER( sdk_decalmodulate_vs30 );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
 				SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
-				SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, pShaderAPI->IsHWMorphingEnabled() );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, bUseHWMorph );
 //				SET_DYNAMIC_VERTEX_SHADER_COMBO( TESSELLATION, 0 );             // JasonM TODO: set this appropriately when we care about decals on subds				
 				SET_DYNAMIC_VERTEX_SHADER( sdk_decalmodulate_vs30 );
 
@@ -326,7 +329,7 @@ BEGIN_VS_SHADER( SDK_DecalModulate_dx9,
 #endif
 				SET_DYNAMIC_PIXEL_SHADER( sdk_decalmodulate_ps30 );
 
-				bool bUnusedTexCoords[3] = { false, false, !pShaderAPI->IsHWMorphingEnabled() };
+				bool bUnusedTexCoords[3] = { false, false, !bUseHWMorph };
 				pShaderAPI->MarkUnusedVertexFields( 0, 3, bUnusedTexCoords );
 			}
 #endif

@@ -15,6 +15,7 @@
 #include "isaverestore.h"
 #include "hl2rpm_items.h"
 #include "hl2rpm_weapons.h"
+#include "hl2rpm_save_system.h"
 
 extern ConVar quest_reward_debug;
 CBaseEntity *RPMItem_SpawnInWorld( const char *id, int count, const Vector &pos, const QAngle &ang );
@@ -99,6 +100,7 @@ LINK_ENTITY_TO_CLASS( item_inventory_dropped_ammo, CInventoryDroppedAmmo );
 BEGIN_DATADESC( CInventoryDroppedAmmo )
     DEFINE_FIELD( m_iBullets, FIELD_INTEGER ),
     DEFINE_FIELD( m_iAmmoIndex, FIELD_INTEGER ),
+    DEFINE_AUTO_ARRAY( m_szClassname, FIELD_CHARACTER ),
     // model is not persisted via datadesc here
 END_DATADESC()
 
@@ -210,6 +212,59 @@ namespace InventorySystem
         int reserveAmmoCount;
     };
     static CUtlVector<DroppedEntityInfo> g_DroppedAmmoMap;
+
+    void ClearDroppedAmmoState()
+    {
+        g_DroppedAmmoMap.RemoveAll();
+    }
+
+    void SaveDroppedAmmoState(ISave *pSave)
+    {
+        int validCount = 0;
+        for (int i = 0; i < g_DroppedAmmoMap.Count(); ++i)
+        {
+            if (g_DroppedAmmoMap[i].pEnt && !g_DroppedAmmoMap[i].pEnt->IsMarkedForDeletion())
+                ++validCount;
+        }
+        pSave->WriteInt(&validCount);
+        for (int i = 0; i < g_DroppedAmmoMap.Count(); ++i)
+        {
+            const DroppedEntityInfo &e = g_DroppedAmmoMap[i];
+            if (!e.pEnt || e.pEnt->IsMarkedForDeletion())
+                continue;
+            CBaseEntity *pEnt = e.pEnt;
+            pSave->WriteEntityPtr(&pEnt);
+            pSave->WriteInt(&e.bullets);
+            pSave->WriteBool(&e.isWeapon);
+            pSave->WriteInt(&e.weaponClip1);
+            pSave->WriteInt(&e.weaponClip2);
+            pSave->WriteInt(&e.reserveAmmoIndex);
+            pSave->WriteInt(&e.reserveAmmoCount);
+        }
+    }
+
+    void RestoreDroppedAmmoState(IRestore *pRestore)
+    {
+        g_DroppedAmmoMap.RemoveAll();
+        int count = 0;
+        pRestore->ReadInt(&count);
+        if (count <= 0 || count > 4096)
+            return;
+        for (int i = 0; i < count; ++i)
+        {
+            DroppedEntityInfo e;
+            e.pEnt = NULL;
+            pRestore->ReadEntityPtr(&e.pEnt);
+            pRestore->ReadInt(&e.bullets);
+            pRestore->ReadBool(&e.isWeapon);
+            pRestore->ReadInt(&e.weaponClip1);
+            pRestore->ReadInt(&e.weaponClip2);
+            pRestore->ReadInt(&e.reserveAmmoIndex);
+            pRestore->ReadInt(&e.reserveAmmoCount);
+            if (e.pEnt)
+                g_DroppedAmmoMap.AddToTail(e);
+        }
+    }
 
     // Forward-declare helper used below
     static PlayerInv *FindOrCreateInventory(CBasePlayer *pPlayer);
@@ -2175,8 +2230,17 @@ class CInventoryNewGameReset : public CAutoGameSystem
 {
 public:
     CInventoryNewGameReset() : CAutoGameSystem("CInventoryNewGameReset") {}
+    virtual bool Init() OVERRIDE
+    {
+        HL2RPMSaveSystem()->RegisterExtraMapSaveRestoreCallbacks(
+            "RPMDroppedAmmo",
+            &InventorySystem::SaveDroppedAmmoState,
+            &InventorySystem::RestoreDroppedAmmoState );
+        return true;
+    }
     virtual void LevelInitPreEntity() OVERRIDE
     {
+        InventorySystem::ClearDroppedAmmoState();
         if (gpGlobals->eLoadType == MapLoad_NewGame || gpGlobals->eLoadType == MapLoad_Background)
             InventorySystem::ClearInventoryState();
     }

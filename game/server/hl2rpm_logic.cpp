@@ -25,6 +25,8 @@
 #include "filesystem.h"
 #include "KeyValues.h"
 #include "tier1/fmtstr.h"
+#include "tier1/utlbuffer.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -856,6 +858,91 @@ namespace RPMLogic
 		}
 	}
 
+	static void SavePendingActions( ISave *pSave )
+	{
+		int count = s_Pending.Count();
+		pSave->WriteInt( &count );
+		for ( int i = 0; i < count; ++i )
+		{
+			const Pending_t &p = s_Pending[i];
+			CUtlBuffer textBuf( 0, 256, CUtlBuffer::TEXT_BUFFER );
+			if ( p.pAction )
+				p.pAction->RecursiveSaveToFile( textBuf, 0 );
+			int textLen = textBuf.TellMaxPut();
+			pSave->WriteInt( &textLen );
+			if ( textLen > 0 )
+				pSave->WriteData( (const char *)textBuf.Base(), textLen );
+
+			EHANDLE hPl = p.hPlayer.Get();
+			pSave->WriteEHandle( &hPl );
+			pSave->WriteEHandle( &p.hSelf );
+			pSave->WriteEHandle( &p.hOther );
+			pSave->WriteString( p.quest.Get() );
+			pSave->WriteTime( &p.flTime );
+			pSave->WriteBool( &p.bAfterDialog );
+		}
+	}
+
+	static void RestorePendingActions( IRestore *pRestore )
+	{
+		for ( int i = 0; i < s_Pending.Count(); ++i )
+		{
+			if ( s_Pending[i].pAction )
+				s_Pending[i].pAction->deleteThis();
+		}
+		s_Pending.RemoveAll();
+
+		int count = 0;
+		pRestore->ReadInt( &count );
+		if ( count <= 0 || count > 4096 )
+			return;
+
+		for ( int i = 0; i < count; ++i )
+		{
+			int textLen = 0;
+			pRestore->ReadInt( &textLen );
+			CUtlVector<char> rawText;
+			if ( textLen > 0 && textLen < 262144 )
+			{
+				rawText.SetCount( textLen + 1 );
+				pRestore->ReadData( rawText.Base(), textLen, 0 );
+				rawText[textLen] = '\0';
+			}
+
+			EHANDLE hPl, hSelf, hOther;
+			pRestore->ReadEHandle( &hPl );
+			pRestore->ReadEHandle( &hSelf );
+			pRestore->ReadEHandle( &hOther );
+			char szQuest[256] = "";
+			pRestore->ReadString( szQuest, sizeof( szQuest ), 0 );
+			float flTime = 0.0f;
+			pRestore->ReadTime( &flTime );
+			bool bAfterDialog = false;
+			pRestore->ReadBool( &bAfterDialog );
+
+			if ( rawText.Count() > 1 )
+			{
+				KeyValues *pKV = new KeyValues( "act" );
+				if ( pKV->LoadFromBuffer( "RPMLogicPending", rawText.Base() ) )
+				{
+					Pending_t p;
+					p.pAction = pKV;
+					p.hPlayer = ToBasePlayer( hPl.Get() );
+					p.hSelf = hSelf;
+					p.hOther = hOther;
+					p.quest = szQuest;
+					p.flTime = flTime;
+					p.bAfterDialog = bAfterDialog;
+					s_Pending.AddToTail( p );
+				}
+				else
+				{
+					pKV->deleteThis();
+				}
+			}
+		}
+	}
+
 	static EHANDLE s_hDialogNPC;
 
 	void DialogClosed( CBasePlayer *pPlayer )
@@ -987,6 +1074,12 @@ class CRPMLogicSystem : public CAutoGameSystemPerFrame
 {
 public:
 	CRPMLogicSystem() : CAutoGameSystemPerFrame( "CRPMLogicSystem" ) {}
+
+	virtual bool Init()
+	{
+		HL2RPMSaveSystem()->RegisterExtraMapSaveRestoreCallbacks( "RPMLogicPending", &SavePendingActions, &RestorePendingActions );
+		return true;
+	}
 
 	virtual void LevelInitPreEntity()
 	{

@@ -97,8 +97,8 @@ static KeyValues *FindEntry( KeyValues *pDef, const char *path )
 struct TermScreen_t { const char *model; float x, y, z, pitch, yaw, w, h; int style; };
 static const TermScreen_t s_TermScreens[] =
 {
-	{ "models/props_lab/monitor01a.mdl", 12.6f, 0.0f, 3.4f, -6.0f, 0.0f, 16.0f, 12.4f, TSTYLE_PC },
-	{ "models/props_combine/combine_intmonitor001.mdl", -3.9f, -1.55f, 30.25f, 0.0f, 0.0f, 24.6f, 42.5f, TSTYLE_COMBINE },
+	{ "models/props_lab/monitor01a.mdl", 12.06f, 0.0f, 3.80f, -4.5f, 0.0f, 18.1f, 14.9f, TSTYLE_PC },
+	{ "models/props_combine/combine_intmonitor001.mdl", -3.9f, -1.55f, 28.25f, 0.0f, 0.0f, 24.6f, 46.5f, TSTYLE_COMBINE },
 	{ "models/props_combine/combine_smallmonitor001.mdl", 4.1f, 0.15f, 13.75f, 0.0f, 11.0f, 11.8f, 15.0f, TSTYLE_COMBINE },
 	{ "models/props_combine/combine_interface001.mdl", 0.6f, -2.05f, 45.4f, -48.0f, 0.0f, 15.4f, 7.6f, TSTYLE_COMBINE },
 };

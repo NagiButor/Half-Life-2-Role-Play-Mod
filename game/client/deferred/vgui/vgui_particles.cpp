@@ -92,7 +92,7 @@ void CVGUIParticles::OnThink()
 {
 	FOR_EACH_VEC( m_hParticles, i )
 	{
-		m_hParticles[ i ]->Simulate( gpGlobals->frametime );
+		m_hParticles[ i ]->Simulate( gpGlobals->frametime, false );
 
 		if ( m_hParticles[ i ]->IsFinished() )
 		{

@@ -162,7 +162,7 @@ static bool ReadLump( FileHandle_t hFile, const dheader_t &header, int iLump, CU
 	const lump_t &lump = header.lumps[ iLump ];
 	// (LZMA: console maps, "bspzip -repack -compress")
 	// (these four bytes hold the uncompressed size of a compressed lump)
-	const bool bCompressed = lump.fourCC[0] || lump.fourCC[1] || lump.fourCC[2] || lump.fourCC[3];
+	const bool bCompressed = ( lump.uncompressedSize != 0 );
 	if ( bCompressed || lump.filelen < 0 || ( lump.filelen % sizeof( T ) ) != 0 )
 		return false;
 	out.SetCount( lump.filelen / sizeof( T ) );

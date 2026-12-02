@@ -181,6 +181,7 @@ extern vgui::IInputInternal *g_InputInternal;
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "deferred/deferred_dlight_bridge.h"
+#include "hl2rpm_save_client.h"
 
 #include "tier0/memdbgon.h"
 
@@ -562,6 +563,11 @@ public:
 	{
 		return UTIL_GetActiveHolidayString();
 	}
+
+	const char *GetOperationString()
+	{
+		return "";
+	}
 };
 
 EXPOSE_SINGLE_INTERFACE( CGameClientExports, IGameClientExports, GAMECLIENTEXPORTS_INTERFACE_VERSION );
@@ -860,6 +866,10 @@ public:
 
 	virtual bool IsConnectedUserInfoChangeAllowed( IConVar *pCvar );
 
+	virtual bool BHaveChatSuspensionInCurrentMatch();
+
+	virtual void DisplayVoiceUnavailableMessage();
+
 private:
 	void UncacheAllMaterials( );
 	void ResetStringTablePointers();
@@ -1015,6 +1025,9 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 	// HL2RPM: crash debugger, as early as possible (needs only the engine interface)
 	RPMCrash_ClientInit();
 
+	// HL2RPM x64: disable broken MP CLocalNetworkBackdoor::EntState (-1 SendProxy crash) before any CLI +map runs
+	HL2RPMSaveClient_EnforceSingleplayerNetConfig( true );
+
 	if ( (modelrender = (IVModelRender *)appSystemFactory( VENGINE_HUDMODEL_INTERFACE_VERSION, NULL )) == NULL )
 		return false;
 	if ( (effects = (IVEfx *)appSystemFactory( VENGINE_EFFECTS_INTERFACE_VERSION, NULL )) == NULL )
@@ -1089,11 +1102,10 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 
 	if ( !CommandLine()->CheckParm( "-noscripting") )
 	{
-		scriptmanager = (IScriptManager *)appSystemFactory( VSCRIPT_INTERFACE_VERSION, NULL );
-
-		if (scriptmanager == nullptr)
+		scriptmanager = (IScriptManager*)Sys_GetFactoryThis()(VSCRIPT_INTERFACE_VERSION, NULL);
+		if ( scriptmanager == nullptr )
 		{
-			scriptmanager = (IScriptManager*)Sys_GetFactoryThis()(VSCRIPT_INTERFACE_VERSION, NULL);
+			scriptmanager = (IScriptManager *)appSystemFactory( VSCRIPT_INTERFACE_VERSION, NULL );
 		}
 	}
 
@@ -1136,6 +1148,31 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 
 	// Initialize the console variables.
 	ConVar_Register( FCVAR_CLIENTDLL );
+
+	// HL2RPM: disable GPU HW morphing when deferred rendering is active — CMorph::EndMorphAccumulation
+	// binds 32x2048 _rt_MorphAccumulator on RT0 during CGBufferView::Draw(), causing D3D9 render-target
+	// conflicts and corrupted morph texture vertex spikes on flexed meshes (mouth/eyes/face).
+	// Note: shaderapidx9 only reads mat_disablehwmorph once at device creation before client.dll loads,
+	// whereas studiorender checks r_hwmorph every frame in CStudioRenderContext::UpdateConfig().
+	// Setting r_hwmorph = 0 directly via ConVar::SetValue(0) switches studiorender to the clean CPU
+	// Stream 2 delta flex path (R_StudioFlexMeshGroup), matching 32-bit Source 2013 behavior.
+	if ( g_pCVar && ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 ) )
+	{
+		if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
+			pDisableHWMorph->SetValue( 1 );
+		if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
+			pHWMorph->SetValue( 0 );
+	}
+
+	// HL2RPM: fix Valve's 64-bit studiorender.dll SWSKIN 4-vertex memcpy pointer-arithmetic
+	// bug (m_pCurrPosition + k*stride scaled by sizeof(float)=4), which corrupts 3/4 vertices
+	// of flexed software-skinned mouth/face strip groups (e.g. group02/male_02.mdl).
+	extern int HL2RPM_FixStudioRenderX64SWSkin();
+	int nStudioSWSkinFixed = HL2RPM_FixStudioRenderX64SWSkin();
+	if ( nStudioSWSkinFixed > 0 )
+	{
+		Msg( "[HL2RPM] fixed studiorender.dll x64 SWSKIN 4-vert stride bug (%d sites)\n", nStudioSWSkinFixed );
+	}
 
 	g_pcv_ThreadMode = g_pCVar->FindVar( "host_thread_mode" );
 
@@ -1814,6 +1851,24 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 		{
 			engine->ClientCmd( "cl_predict 0" );
 		}
+
+		// HL2RPM x64 SP loopback: zero-bottleneck 67 Hz snapshot rates under cl_localnetworkbackdoor 0
+		HL2RPMSaveClient_EnforceSingleplayerNetConfig( false );
+		if ( g_pCVar )
+		{
+			if ( ConVar *pInterpNPCs = g_pCVar->FindVar( "cl_interp_npcs" ) )
+			{
+				if ( pInterpNPCs->GetFloat() < 0.1f )
+					pInterpNPCs->SetValue( 0.1f );
+			}
+			if ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 )
+			{
+				if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
+					pDisableHWMorph->SetValue( 1 );
+				if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
+					pHWMorph->SetValue( 0 );
+			}
+		}
 	}
 #endif
 
@@ -1844,6 +1899,13 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 //-----------------------------------------------------------------------------
 void CHLClient::LevelInitPostEntity( )
 {
+	if ( g_pCVar && ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 ) )
+	{
+		if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
+			pDisableHWMorph->SetValue( 1 );
+		if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
+			pHWMorph->SetValue( 0 );
+	}
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
 	internalCenterPrint->Clear();
@@ -2827,6 +2889,15 @@ bool CHLClient::DisconnectAttempt( void )
 bool CHLClient::IsConnectedUserInfoChangeAllowed( IConVar *pCvar )
 {
 	return GameRules() ? GameRules()->IsConnectedUserInfoChangeAllowed( NULL ) : true;
+}
+
+bool CHLClient::BHaveChatSuspensionInCurrentMatch()
+{
+	return false;
+}
+
+void CHLClient::DisplayVoiceUnavailableMessage()
+{
 }
 
 #ifndef NO_STEAM

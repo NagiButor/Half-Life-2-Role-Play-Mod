@@ -336,27 +336,52 @@ public:
 
 	virtual char*				GetDisplayDeviceName() const { return m_pBaseMaterialsPassThru->GetDisplayDeviceName(); }
 
-	//virtual ITexture*			CreateTextureFromBits( int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits )
-	//{
-	//	return m_pBaseMaterialsPassThru->CreateTextureFromBits( w, h, mips, fmt, srcBufferSize, srcBits );
-	//}
+	virtual ITexture*			CreateTextureFromBits( int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits ) OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->CreateTextureFromBits( w, h, mips, fmt, srcBufferSize, srcBits );
+	}
 
-	//virtual void				OverrideRenderTargetAllocation( bool rtAlloc ) { m_pBaseMaterialsPassThru->OverrideRenderTargetAllocation( rtAlloc ); }
+	virtual void				OverrideRenderTargetAllocation( bool rtAlloc ) OVERRIDE { m_pBaseMaterialsPassThru->OverrideRenderTargetAllocation( rtAlloc ); }
 
-	//virtual ITextureCompositor*	NewTextureCompositor( int w, int h, const char* pCompositeName, int nTeamNum, uint64 randomSeed, KeyValues* stageDesc, uint32 texCompositeCreateFlags = 0 )
-	//{
-	//	return m_pBaseMaterialsPassThru->NewTextureCompositor( w, h, pCompositeName, nTeamNum, randomSeed, stageDesc, texCompositeCreateFlags );
-	//}
+	virtual ITextureCompositor*	NewTextureCompositor( int w, int h, const char* pCompositeName, int nTeamNum, uint64 randomSeed, KeyValues* stageDesc, uint32 texCompositeCreateFlags = 0 ) OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->NewTextureCompositor( w, h, pCompositeName, nTeamNum, randomSeed, stageDesc, texCompositeCreateFlags );
+	}
 
-	//virtual void				AsyncFindTexture( const char* pFilename, const char *pTextureGroupName, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs, bool bComplain = true, int nAdditionalCreationFlags = 0 )
-	//{
-	//	m_pBaseMaterialsPassThru->AsyncFindTexture( pFilename, pTextureGroupName, pRecipient, pExtraArgs, bComplain, nAdditionalCreationFlags );
-	//}
+	virtual void				AsyncFindTexture( const char* pFilename, const char *pTextureGroupName, IAsyncTextureOperationReceiver* pRecipient, void* pExtraArgs, bool bComplain = true, int nAdditionalCreationFlags = 0 ) OVERRIDE
+	{
+		m_pBaseMaterialsPassThru->AsyncFindTexture( pFilename, pTextureGroupName, pRecipient, pExtraArgs, bComplain, nAdditionalCreationFlags );
+	}
 
-	//virtual ITexture*			CreateNamedTextureFromBitsEx( const char* pName, const char *pTextureGroupName, int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits, int nFlags )
-	//{
-	//	return m_pBaseMaterialsPassThru->CreateNamedTextureFromBitsEx( pName, pTextureGroupName, w, h, mips, fmt, srcBufferSize, srcBits, nFlags );
-	//}
+	virtual ITexture*			CreateNamedTextureFromBitsEx( const char* pName, const char *pTextureGroupName, int w, int h, int mips, ImageFormat fmt, int srcBufferSize, byte* srcBits, int nFlags ) OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->CreateNamedTextureFromBitsEx( pName, pTextureGroupName, w, h, mips, fmt, srcBufferSize, srcBits, nFlags );
+	}
+
+	virtual bool				AddTextureCompositorTemplate( const char* pName, KeyValues* pTmplDesc, int nTexCompositeTemplateFlags = 0 ) OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->AddTextureCompositorTemplate( pName, pTmplDesc, nTexCompositeTemplateFlags );
+	}
+
+	virtual bool				VerifyTextureCompositorTemplates() OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->VerifyTextureCompositorTemplates();
+	}
+
+	virtual RenderBackend_t		GetRenderBackend() const OVERRIDE
+	{
+		return m_pBaseMaterialsPassThru->GetRenderBackend();
+	}
+
+	virtual void				SuspendTextureStreaming() OVERRIDE
+	{
+		m_pBaseMaterialsPassThru->SuspendTextureStreaming();
+	}
+
+	virtual void				ResumeTextureStreaming() OVERRIDE
+	{
+		m_pBaseMaterialsPassThru->ResumeTextureStreaming();
+	}
 
 protected:
 	IMaterialSystem * m_pBaseMaterialsPassThru;

@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "basetempentity.h"
+#include "hl2rpm_save_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -113,6 +114,9 @@ static CTEWorldDecal g_TEWorldDecal( "World Decal" );
 void TE_WorldDecal( IRecipientFilter& filter, float delay,
 	const Vector* pos, int index )
 {
+	if ( pos )
+		HL2RPMSaveSystem()->RecordWorldDecal( *pos, index, 0 );
+
 	g_TEWorldDecal.m_vecOrigin	= *pos;
 	g_TEWorldDecal.m_nIndex		= index;
 

@@ -1926,7 +1926,7 @@ void CLocatorPanel::DrawTargetCaption( CLocatorTarget *pTarget, int x, int y, bo
 		if ( bDrawGlow )
 		{
 			vgui::surface()->DrawSetTextFont( m_hCaptionGlowFont );
-			Color glowColor = locator_text_glow_color.GetColor();
+			int gr = 255, gg = 255, gb = 255, ga = 255; sscanf( locator_text_glow_color.GetString(), "%d %d %d %d", &gr, &gg, &gb, &ga ); Color glowColor( gr, gg, gb, ga );
 			vgui::surface()->DrawSetTextColor( glowColor.r(), glowColor.g(), glowColor.b(), ( glowColor.a() / 255.0f ) * pTarget->m_alpha );
 			vgui::surface()->DrawSetTextPos( x - 1, y - (fontTall >>1) - 1 );
 			vgui::surface()->DrawUnicodeString( pTarget->GetCaptionText() );
@@ -1956,7 +1956,7 @@ void CLocatorPanel::DrawTargetCaption( CLocatorTarget *pTarget, int x, int y, bo
 		const wchar_t *pString = pTarget->GetCaptionText();
 		int len = Q_wcslen( pString );
 
-		Color glowColor = locator_text_glow_color.GetColor();
+		int gr = 255, gg = 255, gb = 255, ga = 255; sscanf( locator_text_glow_color.GetString(), "%d %d %d %d", &gr, &gg, &gb, &ga ); Color glowColor( gr, gg, gb, ga );
 		for ( int iChar = 0; iChar < len; ++ iChar )
 		{
 			int charW = vgui::surface()->GetCharacterWidth( m_hCaptionFont, pString[ iChar ] );

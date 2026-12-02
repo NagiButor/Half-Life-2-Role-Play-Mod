@@ -7,7 +7,7 @@
 
 #include "tier0/memdbgon.h"
 
-static CCommandBufferBuilder< CFixedCommandStorageBuffer< 512 > > tmpBuf;
+static CCommandBufferBuilder< CFixedCommandStorageBuffer< 2048 > > tmpBuf;
 
 ConVar building_cubemaps( "building_cubemaps", "0" );
 
@@ -149,7 +149,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 {
 	const bool bModel = info.bModel;
 	const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
-	const bool bFastVTex = g_pHardwareConfig->HasFastVertexTextures();
+	const bool bFastVTex = false;
 
 	const bool bAlbedo = PARM_TEX( info.iAlbedo );
 	const bool bAlbedo2 = !bModel && bAlbedo && PARM_TEX( info.iAlbedo2 );
@@ -542,7 +542,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		DECLARE_DYNAMIC_VERTEX_SHADER( composite_vs30 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (bModel && (int)vertexCompression) ? 1 : 0 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, (bModel && pShaderAPI->GetCurrentNumBones() > 0) ? 1 : 0 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, (bModel && pShaderAPI->IsHWMorphingEnabled()) ? 1 : 0 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 		SET_DYNAMIC_VERTEX_SHADER( composite_vs30 );
 
 		// HL2RPM: planar reflection views (water, glass) reproject into the main view's light buffer

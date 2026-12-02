@@ -260,6 +260,14 @@ void CAI_Relationship::OnRestore()
 	if ( m_bIsActive )
 	{
 		gEntList.AddListenerEntity( this );
+		// On x64 listen-server save/load, OnRestore() runs during ServerActivate before
+		// UTIL_GetLocalPlayer() connects; schedule ApplyRelationshipThink so "!player"
+		// relationships (e.g. ck_turret_rel) re-bind as soon as the player spawns.
+		if ( !UTIL_GetLocalPlayer() )
+		{
+			SetThink( &CAI_Relationship::ApplyRelationshipThink );
+			SetNextThink( gpGlobals->curtime );
+		}
 	}
 }
 

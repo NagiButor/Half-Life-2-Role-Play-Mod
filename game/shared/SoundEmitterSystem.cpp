@@ -15,6 +15,7 @@
 #include "tier0/vprof.h"
 #include "checksum_crc.h"
 #include "tier0/icommandline.h"
+#include "hl2rpm_stock_vo_filter.h"
 
 #if defined( TF_CLIENT_DLL ) || defined( TF_DLL )
 #include "tf_shareddefs.h"
@@ -38,6 +39,122 @@
 #include "tier0/memdbgon.h"
 
 static ConVar sv_soundemitter_trace( "sv_soundemitter_trace", "0", FCVAR_REPLICATED, "Show all EmitSound calls including their symbolic name and the actual wave file they resolved to\n" );
+ConVar rpm_mute_stock_vo( "rpm_mute_stock_vo", "1", FCVAR_REPLICATED, "HL2RPM: suppress all built-in Valve HL2/Ep1/Ep2 stock NPC voiceovers, vocal pain/death reactions, and stock sentences" );
+
+static bool RPM_HasWavePathPrefix( const char *pszPath, const char *pszPrefix )
+{
+	while ( *pszPrefix )
+	{
+		char cPath = *pszPath++;
+		char cPref = *pszPrefix++;
+		if ( cPath == '\\' )
+			cPath = '/';
+		if ( cPref == '\\' )
+			cPref = '/';
+		if ( cPath >= 'A' && cPath <= 'Z' )
+			cPath = (char)( cPath - 'A' + 'a' );
+		if ( cPref >= 'A' && cPref <= 'Z' )
+			cPref = (char)( cPref - 'A' + 'a' );
+		if ( cPath != cPref )
+			return false;
+	}
+	return true;
+}
+
+bool RPM_IsBlockedStockVoiceWave( const char *pszWave )
+{
+	if ( !rpm_mute_stock_vo.GetBool() || !pszWave || !pszWave[0] )
+		return false;
+
+	const char *p = PSkipSoundChars( pszWave );
+	while ( *p == '/' || *p == '\\' || *p == ' ' )
+		++p;
+	if ( RPM_HasWavePathPrefix( p, "sound/" ) )
+		p += 6;
+	while ( *p == '/' || *p == '\\' )
+		++p;
+	if ( !*p )
+		return false;
+
+	// Always preserve HL2RPM custom Creation Kit dialogs, barks, music, and mod audio
+	if ( RPM_HasWavePathPrefix( p, "dialogs/" ) ||
+		 RPM_HasWavePathPrefix( p, "test_npc/" ) ||
+		 RPM_HasWavePathPrefix( p, "music/" ) ||
+		 RPM_HasWavePathPrefix( p, "hl2rpm/" ) )
+	{
+		return false;
+	}
+
+	static const char *const s_pszBlockedPrefixes[] =
+	{
+		"vo/",
+		"lostcoast/vo/",
+		"combined/",
+		"commentary/",
+		"npc/metropolice/vo/",
+		"npc/metropolice/pain",
+		"npc/metropolice/die",
+		"npc/metropolice/hiding",
+		"npc/metropolice/takedown",
+		"npc/metropolice/knockout",
+		"npc/combine_soldier/vo/",
+		"npc/combine_soldier/pain",
+		"npc/combine_soldier/die",
+		"npc/overwatch/",
+		"npc/sniper/sn_",
+		"npc/vort/vort_pain",
+	};
+
+	for ( int i = 0; i < ARRAYSIZE( s_pszBlockedPrefixes ); ++i )
+	{
+		if ( RPM_HasWavePathPrefix( p, s_pszBlockedPrefixes[i] ) )
+			return true;
+	}
+
+	// Block all spoken HL1/HL2 HEV suit voice lines under hl1/fvox/, keeping only pure UI beeps/tones
+	if ( RPM_HasWavePathPrefix( p, "hl1/fvox/" ) )
+	{
+		const char *pszFile = p + 9;
+		static const char *const s_pszAllowedFvoxTones[] =
+		{
+			"beep",
+			"bell",
+			"blip",
+			"boop",
+			"buzz",
+			"flatline",
+			"fuzz",
+			"hiss",
+			"_comma",
+			"_period",
+		};
+		for ( int i = 0; i < ARRAYSIZE( s_pszAllowedFvoxTones ); ++i )
+		{
+			if ( RPM_HasWavePathPrefix( pszFile, s_pszAllowedFvoxTones[i] ) )
+				return false;
+		}
+		return true;
+	}
+	return false;
+}
+
+bool RPM_IsBlockedStockSentence( const char *pszSentenceOrGroup )
+{
+	if ( !rpm_mute_stock_vo.GetBool() )
+		return false;
+	if ( !pszSentenceOrGroup || !pszSentenceOrGroup[0] )
+		return true;
+	const char *p = pszSentenceOrGroup;
+	while ( *p == '!' || *p == ' ' )
+		++p;
+	if ( !*p )
+		return true;
+	// Every entry in HL2 scripts/sentences.txt belongs to COMBINE_*, METROPOLICE_*, HEV_*, or V_*
+	return !Q_strnicmp( p, "COMBINE_", 8 ) ||
+		   !Q_strnicmp( p, "METROPOLICE_", 12 ) ||
+		   !Q_strnicmp( p, "HEV_", 4 ) ||
+		   !Q_strnicmp( p, "V_", 2 );
+}
 #ifdef STAGING_ONLY
 static ConVar sv_snd_filter( "sv_snd_filter", "", FCVAR_REPLICATED, "Filters out all sounds not containing the specified string before being emitted\n" );
 #endif // STAGING_ONLY
@@ -483,6 +600,13 @@ public:
 		if ( !params.soundname[0] )
 			return;
 
+		if ( RPM_IsBlockedStockVoiceWave( params.soundname ) )
+		{
+			if ( ep.m_pflSoundDuration )
+				*ep.m_pflSoundDuration = 0.0f;
+			return;
+		}
+
 #ifdef STAGING_ONLY
 		if ( sv_snd_filter.GetString()[ 0 ] && !V_stristr( params.soundname, sv_snd_filter.GetString() ))
 		{
@@ -596,6 +720,13 @@ public:
 			  Q_stristr( ep.m_pSoundName, ".mp3" ) || 
 			  ep.m_pSoundName[0] == '!' ) )
 		{
+			if ( ( ep.m_pSoundName[0] == '!' && RPM_IsBlockedStockSentence( ep.m_pSoundName ) ) ||
+				 ( ep.m_pSoundName[0] != '!' && RPM_IsBlockedStockVoiceWave( ep.m_pSoundName ) ) )
+			{
+				if ( ep.m_pflSoundDuration )
+					*ep.m_pflSoundDuration = 0.0f;
+				return;
+			}
 #if !defined( CLIENT_DLL )
 			bool bSwallowed = CEnvMicrophone::OnSoundPlayed( 
 				entindex, 
@@ -837,6 +968,13 @@ public:
 
 		if ( !soundemitterbase->GetParametersForSound( soundname, params, GENDER_NONE ) )
 		{
+			return;
+		}
+
+		if ( !params.soundname[0] || RPM_IsBlockedStockVoiceWave( params.soundname ) )
+		{
+			if ( duration )
+				*duration = 0.0f;
 			return;
 		}
 
@@ -1446,6 +1584,9 @@ void CBaseEntity::EmitSentenceByIndex( IRecipientFilter& filter, int iEntIndex, 
 	const Vector *pOrigin /*=NULL*/, const Vector *pDirection /*=NULL*/, 
 	bool bUpdatePositions /*=true*/, float soundtime /*=0.0f*/, int iSpecialDSP /*= 0*/, int iSpeakerIndex /*= 0*/ )
 {
+	if ( RPM_IsBlockedStockSentence( engine->SentenceNameFromIndex( iSentenceIndex ) ) )
+		return;
+
 	CUtlVector< Vector > soundOrigins;
 
 	bool bSwallowed = CEnvMicrophone::OnSentencePlayed( 
@@ -1484,6 +1625,12 @@ void UTIL_EmitAmbientSound( int entindex, const Vector &vecOrigin, const char *s
 
 	if (samp && *samp == '!')
 	{
+		if ( RPM_IsBlockedStockSentence( samp ) )
+		{
+			if ( duration )
+				*duration = 0.0f;
+			return;
+		}
 		int sentenceIndex = SENTENCEG_Lookup(samp);
 		if (sentenceIndex >= 0)
 		{
@@ -1583,7 +1730,10 @@ void CBaseEntity::PrefetchScriptSound( const char *soundname )
 //-----------------------------------------------------------------------------
 float CBaseEntity::GetSoundDuration( const char *soundname, char const *actormodel )
 {
-	return enginesound->GetSoundDuration( PSkipSoundChars( UTIL_TranslateSoundName( soundname, actormodel ) ) );
+	const char *pszTranslated = PSkipSoundChars( UTIL_TranslateSoundName( soundname, actormodel ) );
+	if ( RPM_IsBlockedStockVoiceWave( pszTranslated ) )
+		return 1.5f;
+	return enginesound->GetSoundDuration( pszTranslated );
 }
 
 //-----------------------------------------------------------------------------
@@ -1618,6 +1768,9 @@ void CBaseEntity::EmitCloseCaption( IRecipientFilter& filter, int entindex, char
 //-----------------------------------------------------------------------------
 bool CBaseEntity::PrecacheSound( const char *name )
 {
+	if ( RPM_IsBlockedStockVoiceWave( name ) )
+		return true;
+
 	if ( IsPC() && !g_bPermitDirectSoundPrecache )
 	{
 		Warning( "Direct precache of %s\n", name );
@@ -1644,6 +1797,8 @@ bool CBaseEntity::PrecacheSound( const char *name )
 //-----------------------------------------------------------------------------
 void CBaseEntity::PrefetchSound( const char *name )
 {
+	if ( RPM_IsBlockedStockVoiceWave( name ) )
+		return;
 	 enginesound->PrefetchSound( name );
 }
 

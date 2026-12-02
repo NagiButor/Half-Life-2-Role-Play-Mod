@@ -1,8 +1,9 @@
 # Half-Life 2: RELOCλTION — Role-Playing Mod (HL2RPM)
 
-A singleplayer Half-Life 2 RPG modification built on **Source SDK 2013 / Mapbase v8.0** (`episodic`, Win32). This repository contains the game DLL and shader source code (`sp/src`), along with Hammer++ FGDs, localization, authoring tools, and documentation.
+A singleplayer Half-Life 2 RPG modification built on **Source SDK 2025 (TF2 Branch / Source SDK Base 2013 Multiplayer, x64, AppID `243750`)** + **Mapbase v8.0** (`episodic`, 64-bit `hl2_win64.exe`). This repository contains the 64-bit game DLL and shader source code (`sdk-2025-x64/src`), along with Hammer++ FGDs, localization, authoring tools, and documentation.
 
-> Compiled binaries (`client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).
+> The legacy 32-bit Source SDK 2013 Singleplayer snapshot is preserved at tag [`pre-tf2-x64-win32`](../../tree/pre-tf2-x64-win32).  
+> Compiled binaries (`bin/x64/client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).
 
 ## Screenshots
 
@@ -20,9 +21,13 @@ A singleplayer Half-Life 2 RPG modification built on **Source SDK 2013 / Mapbase
 ## Key Features
 
 ### Main Menu, Pause & Loading Experience
-- **Seven Hour War Archival Broadcast Main Menu** — native looped Bink 1 (`media/hl2rpm_menu_bg.bik`) skyline of burning City 27, live archival TV HUD (`REC / CH-04 INTL-FEED`, `T+06:57:12:00 → 07:00:00:00`, EM interference flashes), and a 168-second multi-layered emergency broadcast featuring a radio-filtered news anchor, distant Combine Overwatch announcements, HL2 Strider calls & warp-cannon blasts synced to skyline flashes, sirens, and EAS alerts.
-- **Portal 2-Style Pause Menu** — unified `RELOCλTION / CITY 27` branding and button styling over a smoothly blurred, desaturated greyscale view of the live 3D game world.
+- **Seven Hour War Archival Broadcast Main Menu** — native seamlessly looped 61s VP9 WebM (`media/hl2rpm_menu_bg.webm`, via `video_source2wrapper.dll` + 2-slot crossfade) skyline of burning City 27, live archival TV HUD (`REC / CH-04 INTL-FEED`, `T+06:57:12:00 → 07:00:00:00`, EM interference flashes), and a 168-second multi-layered emergency broadcast featuring a radio-filtered news anchor, distant Combine Overwatch announcements, HL2 Strider calls & warp-cannon blasts synced to skyline flashes, sirens, and EAS alerts.
+- **Portal 2-Style Pause Menu** — unified `RELOCλTION / CITY 27` branding and button styling over a smoothly blurred, desaturated greyscale view of the live 3D game world, with native `CONTINUE` / `SAVE` / `LOAD` screens backed by the custom 64-bit save system.
 - **Global Rotating Orange Lambda Loading Spinner** — replaces stock `"Loading..."` overlays across the entire game (startup after the extended Valve intro, map loads, save loads, and level transitions) with a real-time 32-frame segmented ring spinner.
+
+### 64-Bit TF2 Branch Architecture & Custom Save System
+- **Native 64-Bit Engine Runtime (`hl2_win64.exe`, AppID `243750`)** — ported from 32-bit Source SDK 2013 SP to Source SDK 2025 TF2 Branch x64 (`VMaterialSystem082`, `ServerGameDLL012`, `VClient017`, `_SQ64` VScript, 64-bit `shaderapidx9` PS constant expansion `32 -> 224`, 64-bit deferred occlusion/worldlist hooks, and runtime fix for Valve's x64 `studiorender.dll` SWSKIN 4-vertex stride bug).
+- **Custom 64-Bit Save & Level-Transition System (`hl2rpm_save_system`)** — full container-based saves (`SAVE/*.rpmsav` + per-level `SAVE/_session/*.rpmhl1`) replacing the broken MP-base save stream: recursive 64-bit `datamap_t` serialization, direct VPhysics / ragdoll / vehicle / constraint capture, two-way `trigger_changelevel` with `info_landmark`, persistent decals (`'RPMDecals'`), persistent spent shell casings (`*.rpmshells`), RPG/quest/inventory/dialog/weather/schedule continuity, and clean 3D `.tga` save thumbnails.
 
 ### RPG Systems & Creation Kit
 - **Branching NPC Dialogs** — text-driven `scripts/dialogs/*.txt` with skill checks, USE / trigger activation, voice lines, and lip-sync.
@@ -69,16 +74,16 @@ Built on top of Mapbase (light pre-pass architecture based on Biohazard90's defe
 
 ## Building from Source
 
-Requires **Visual Studio 2022** (`v143` toolset, Win32). Project files (`.vcxproj`) are maintained directly — **do not run VPC** (`create*projects.bat`).
+Requires **Visual Studio 2022** (`v143` toolset, **x64**). Solution `hl2rpm_x64.sln` and project files (`.vcxproj`) are maintained directly — **do not run VPC** (`create*projects.bat`).
 
 ```powershell
 $msb = "<VS2022>\MSBuild\Current\Bin\MSBuild.exe"
-& $msb "game\client\client_episodic.vcxproj" /p:Configuration=Release /p:Platform=Win32 /m
-& $msb "game\server\server_episodic.vcxproj" /p:Configuration=Release /p:Platform=Win32 /m
-& $msb "materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj" /p:Configuration=Release /p:Platform=Win32 /m
+& $msb "game\client\client_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /m
+& $msb "game\server\server_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /m
+& $msb "materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /m
 ```
 
-PostBuild automatically copies compiled DLLs and PDBs into `<Steam>\steamapps\sourcemods\hl2rpm\bin`.
+PostBuild automatically copies compiled x64 DLLs and PDBs into `<Steam>\steamapps\sourcemods\hl2rpm\bin\x64`.
 
 Shaders are compiled individually using `ShaderCompile235`:
 
@@ -92,7 +97,7 @@ Copy compiled `.vcs` files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`
 
 ## Installing the Mod
 
-1. Install **Source SDK Base 2013 Singleplayer** (AppID `243730`), Half-Life 2, Episode One, and Episode Two on Steam.
+1. Install **Source SDK Base 2013 Multiplayer** (AppID `243750`, TF2 64-bit branch), Half-Life 2, Episode One, and Episode Two on Steam.
 2. Ensure **Mapbase** folders (`mapbase_shared`, `mapbase_hl2`, `mapbase_episodic`) are present in `steamapps\sourcemods\`.
 3. Download `hl2rpm-vX.Y.zip` from [Releases](../../releases), extract the `hl2rpm` folder into `steamapps\sourcemods\`, and restart Steam.
 

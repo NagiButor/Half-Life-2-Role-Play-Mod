@@ -172,6 +172,7 @@ namespace RPMWorld
 	// engine looks for the landmark; the player arriving through one faces its arrival direction
 	void	SpawnTransitionsEarly();
 	void	NoteArrival( const char *pszLandmark );
+	void	ReapplyPlayerRelationsOnRestore();
 
 	// world clock (env_timecycle or the world clock of maps without it)
 	float	GetHours();

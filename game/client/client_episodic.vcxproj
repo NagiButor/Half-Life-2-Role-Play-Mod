@@ -1,253 +1,800 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Project DefaultTargets="Build" ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project DefaultTargets="Build" ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
-    <ProjectConfiguration Include="Debug|Win32">
+    <ProjectConfiguration Include="Debug|x64">
       <Configuration>Debug</Configuration>
-      <Platform>Win32</Platform>
+      <Platform>x64</Platform>
     </ProjectConfiguration>
-    <ProjectConfiguration Include="Release|Win32">
+    <ProjectConfiguration Include="Release|x64">
       <Configuration>Release</Configuration>
-      <Platform>Win32</Platform>
+      <Platform>x64</Platform>
     </ProjectConfiguration>
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectName>Client (Episodic)</ProjectName>
-    <ProjectGuid>{353A799F-E73F-7A69-07AD-B2AD57F3B775}</ProjectGuid>
+    <ProjectGuid>{C35E8CA5-7A10-56AB-AA96-4A45F07C8358}</ProjectGuid>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
-    <CharacterSet>MultiByte</CharacterSet>
-    <TargetName>client</TargetName>
     <PlatformToolset>v143</PlatformToolset>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <CharacterSet>MultiByte</CharacterSet>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
-    <CharacterSet>MultiByte</CharacterSet>
-    <TargetName>client</TargetName>
     <PlatformToolset>v143</PlatformToolset>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+    <CharacterSet>MultiByte</CharacterSet>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
-  <ImportGroup Label="ExtensionSettings">
-  </ImportGroup>
-  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="PropertySheets">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="PropertySheets">
-    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-  </ImportGroup>
-  <PropertyGroup Label="UserMacros" />
-  <PropertyGroup>
-    <_ProjectFileVersion>10.0.30319.1</_ProjectFileVersion>
-    <OutDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">.\Debug_mod_episodic\</OutDir>
-    <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">.\Debug_mod_episodic\</IntDir>
-    <TargetExt Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">.dll</TargetExt>
-    <ExecutablePath Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">..\..\devtools\vstools;$(ExecutablePath);$(Path)</ExecutablePath>
-    <PreBuildEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</PreBuildEventUseInBuild>
-    <PreLinkEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</PreLinkEventUseInBuild>
-    <IgnoreImportLibrary Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</IgnoreImportLibrary>
-    <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</LinkIncremental>
-    <GenerateManifest Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</GenerateManifest>
-    <PostBuildEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">true</PostBuildEventUseInBuild>
-    <OutDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">.\Release_mod_episodic\</OutDir>
-    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">.\Release_mod_episodic\</IntDir>
-    <TargetExt Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">.dll</TargetExt>
-    <ExecutablePath Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">..\..\devtools\vstools;$(ExecutablePath);$(Path)</ExecutablePath>
-    <PreBuildEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</PreBuildEventUseInBuild>
-    <PreLinkEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</PreLinkEventUseInBuild>
-    <IgnoreImportLibrary Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</IgnoreImportLibrary>
-    <LinkIncremental Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</LinkIncremental>
-    <GenerateManifest Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</GenerateManifest>
-    <PostBuildEventUseInBuild Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">true</PostBuildEventUseInBuild>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <OutDir>.\Release_mod_episodic_x64\</OutDir>
+    <IntDir>.\Release_mod_episodic_x64\</IntDir>
+    <TargetName>client</TargetName>
+    <IgnoreImportLibrary>true</IgnoreImportLibrary>
+    <LinkIncremental>false</LinkIncremental>
+    <GenerateManifest>false</GenerateManifest>
   </PropertyGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <PreBuildEvent>
-      <Command>if EXIST ..\..\..\game\mod_episodic\bin\.\$(TargetFileName) for /f "delims=" %%A in ('attrib "..\..\..\game\mod_episodic\bin\.\$(TargetFileName)"') do set valveTmpIsReadOnly="%%A"
-set valveTmpIsReadOnlyLetter=%valveTmpIsReadOnly:~6,1%
-if "%valveTmpIsReadOnlyLetter%"=="R" del /q "$(TargetDir)"$(TargetFileName)
-if ERRORLEVEL 1 exit /b 1
-</Command>
-    </PreBuildEvent>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <OutDir>.\Debug_mod_episodic_x64\</OutDir>
+    <IntDir>.\Debug_mod_episodic_x64\</IntDir>
+    <TargetName>client</TargetName>
+    <IgnoreImportLibrary>true</IgnoreImportLibrary>
+    <LinkIncremental>true</LinkIncremental>
+    <GenerateManifest>false</GenerateManifest>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <AdditionalOptions>/Zm200 /Gw</AdditionalOptions>
-      <Optimization>Disabled</Optimization>
-      <AdditionalIncludeDirectories>.\hl2;.\hl2\elements;..\..\game\shared\hl2;..\..\game\shared\episodic;..\..\public;.\;..\..\common;..\..\public;..\..\public\tier0;..\..\public\tier1;..\..\game\client\generated_proto_mod_episodic;..\..\thirdparty\protobuf-2.3.0\src;..\..\vgui2\include;..\..\vgui2\controls;..\..\game\shared;.\game_controls;..\..\thirdparty\sixensesdk\include</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>VPC;RAD_TELEMETRY_DISABLED;MAPBASE;_HAS_ITERATOR_DEBUGGING=0;WIN32;_WIN32;_DEBUG;DEBUG;_WINDOWS;_USRDLL;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;_ALLOW_RUNTIME_LIBRARY_MISMATCH;_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH;_ALLOW_MSC_VER_MISMATCH;%(PreprocessorDefinitions);COMPILER_MSVC32;COMPILER_MSVC32;COMPILER_MSVC;_DLL_EXT=.dll;DLLNAME=client;BINK_VIDEO;AVI_VIDEO;WMV_VIDEO;DEV_BUILD;FRAME_POINTER_OMISSION_DISABLED;ASW_PROJECTED_TEXTURES;DYNAMIC_RTT_SHADOWS;GLOWS_ENABLE;MAPBASE_VSCRIPT;NEW_RESPONSE_SYSTEM;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead;ENABLE_CHROMEHTMLWINDOW;fopen=dont_use_fopen;HL2_CLIENT_DLL;HL2_EPISODIC;_EXTERNAL_DLL_EXT=.dll;VPCGAMECAPS=VALVE;PROJECTDIR=E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client;_DLL_EXT=.dll;VPCGAME=valve;SOURCE1=1</PreprocessorDefinitions>
-      <StringPooling>true</StringPooling>
-      <ExceptionHandling>false</ExceptionHandling>
-      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
-      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
-      <BufferSecurityCheck>true</BufferSecurityCheck>
-      <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
-      <FloatingPointModel>Fast</FloatingPointModel>
-      <ForceConformanceInForLoopScope>true</ForceConformanceInForLoopScope>
-      <RuntimeTypeInfo>true</RuntimeTypeInfo>
-      <PrecompiledHeader>Use</PrecompiledHeader>
-      <PrecompiledHeaderFile>cbase.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderOutputFile>$(IntDir)/client.pch</PrecompiledHeaderOutputFile>
-      <AssemblerListingLocation>$(IntDir)/</AssemblerListingLocation>
-      <ObjectFileName>$(IntDir)/</ObjectFileName>
-      <ProgramDataBaseFileName>$(IntDir)/</ProgramDataBaseFileName>
-      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
-      <BrowseInformation>false</BrowseInformation>
-      <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
-      <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
-      <CompileAs>CompileAsCpp</CompileAs>
-      <UseFullPaths>true</UseFullPaths>
-      <DisableSpecificWarnings>;4316;4316;4838;4456;4457;4458;4459</DisableSpecificWarnings>
-      <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <BrowseInformationFile>$(IntDir)/</BrowseInformationFile>
-      <ErrorReporting>Prompt</ErrorReporting>
-    </ClCompile>
-    <ResourceCompile>
-      <PreprocessorDefinitions>;_DEBUG;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <Culture>1033</Culture>
-    </ResourceCompile>
-    <PreLinkEvent>
-    </PreLinkEvent>
-    <Link>
-      <AdditionalOptions> /ignore:4221</AdditionalOptions>
-      <AdditionalDependencies>;shell32.lib;user32.lib;advapi32.lib;gdi32.lib;comdlg32.lib;ole32.lib;legacy_stdio_definitions.lib;winmm.lib</AdditionalDependencies>
-      <ShowProgress>NotSet</ShowProgress>
-      <OutputFile>$(OutDir)\client.dll</OutputFile>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-      <AdditionalLibraryDirectories>..\..\lib\common\.;..\..\lib\public\.</AdditionalLibraryDirectories>
-      <IgnoreSpecificDefaultLibraries>libc;libcd;libcmt</IgnoreSpecificDefaultLibraries>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <ProgramDatabaseFile>$(IntDir)/$(TargetName).pdb</ProgramDatabaseFile>
-      <SubSystem>Windows</SubSystem>
-      <OptimizeReferences>false</OptimizeReferences>
-      <BaseAddress>
-      </BaseAddress>
-      <TargetMachine>MachineX86</TargetMachine>
-      <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
-      <RandomizedBaseAddress>false</RandomizedBaseAddress>
-      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
-    </Link>
-    <Manifest>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-    </Manifest>
-    <Xdcmake>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-    </Xdcmake>
-    <Bscmake>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-      <OutputFile>$(OutDir)/client.bsc</OutputFile>
-    </Bscmake>
-    <PostBuildEvent>
-      <Message>Publishing to E:\Steam\steamapps\sourcemods\hl2rpm\bin\.</Message>
-      <Command>copy "$(TargetDir)$(TargetFileName)" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\.\$(TargetFileName)"&#x0D;&#x0A;if exist "$(TargetDir)$(TargetName).pdb" copy "$(TargetDir)$(TargetName).pdb" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\.\$(TargetName).pdb"</Command>
-    </PostBuildEvent>
-    <CustomBuildStep>
-    </CustomBuildStep>
-  </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <PreBuildEvent>
-      <Command>if EXIST ..\..\..\game\mod_episodic\bin\.\$(TargetFileName) for /f "delims=" %%A in ('attrib "..\..\..\game\mod_episodic\bin\.\$(TargetFileName)"') do set valveTmpIsReadOnly="%%A"
-set valveTmpIsReadOnlyLetter=%valveTmpIsReadOnly:~6,1%
-if "%valveTmpIsReadOnlyLetter%"=="R" del /q "$(TargetDir)"$(TargetFileName)
-if ERRORLEVEL 1 exit /b 1
-</Command>
-    </PreBuildEvent>
-    <ClCompile>
-      <AdditionalOptions>/Zm200 /d2Zi+ /Gw</AdditionalOptions>
+      <AdditionalIncludeDirectories>.\hl2;.\hl2\elements;..\..\game\shared\hl2;..\..\game\shared\episodic;..\..\public;.\;..\..\common;..\..\public\tier0;..\..\public\tier1;..\..\thirdparty\protobuf-2.6.1\src;..\..\vgui2\include;..\..\vgui2\controls;..\..\game\shared;.\game_controls;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>VPC;SOURCESDK;SOURCE_HAS_FREETYPE;RAD_TELEMETRY_DISABLED;MAPBASE;WIN32;_WIN32;PLATFORM_64BITS;WIN64;_WIN64;COMPILER_MSVC64;COMPILER_MSVC;NDEBUG;_WINDOWS;_USRDLL;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;_ALLOW_RUNTIME_LIBRARY_MISMATCH;_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH;_ALLOW_MSC_VER_MISMATCH;_DLL_EXT=.dll;_EXTERNAL_DLL_EXT=.dll;DLLNAME=client;DEV_BUILD;FRAME_POINTER_OMISSION_DISABLED;ASW_PROJECTED_TEXTURES;DYNAMIC_RTT_SHADOWS;GLOWS_ENABLE;MAPBASE_VSCRIPT;NEW_RESPONSE_SYSTEM;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;INCLUDED_STEAM2_USERID_STRUCTS;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead;HL2_CLIENT_DLL;HL2_EPISODIC;VPCGAMECAPS=VALVE;VPCGAME=valve;SOURCE1=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>MaxSpeed</Optimization>
       <InlineFunctionExpansion>AnySuitable</InlineFunctionExpansion>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
-      <AdditionalIncludeDirectories>.\hl2;.\hl2\elements;..\..\game\shared\hl2;..\..\game\shared\episodic;..\..\public;.\;..\..\common;..\..\public;..\..\public\tier0;..\..\public\tier1;..\..\game\client\generated_proto_mod_episodic;..\..\thirdparty\protobuf-2.3.0\src;..\..\vgui2\include;..\..\vgui2\controls;..\..\game\shared;.\game_controls;..\..\thirdparty\sixensesdk\include</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>VPC;RAD_TELEMETRY_DISABLED;MAPBASE;WIN32;_WIN32;NDEBUG;_WINDOWS;_USRDLL;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;_ALLOW_RUNTIME_LIBRARY_MISMATCH;_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH;_ALLOW_MSC_VER_MISMATCH;%(PreprocessorDefinitions);COMPILER_MSVC32;COMPILER_MSVC32;COMPILER_MSVC;_DLL_EXT=.dll;DLLNAME=client;BINK_VIDEO;AVI_VIDEO;WMV_VIDEO;DEV_BUILD;FRAME_POINTER_OMISSION_DISABLED;ASW_PROJECTED_TEXTURES;DYNAMIC_RTT_SHADOWS;GLOWS_ENABLE;MAPBASE_VSCRIPT;NEW_RESPONSE_SYSTEM;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead;ENABLE_CHROMEHTMLWINDOW;fopen=dont_use_fopen;HL2_CLIENT_DLL;HL2_EPISODIC;_EXTERNAL_DLL_EXT=.dll;VPCGAMECAPS=VALVE;PROJECTDIR=E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client;_DLL_EXT=.dll;VPCGAME=valve;SOURCE1=1</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <ExceptionHandling>false</ExceptionHandling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <BufferSecurityCheck>true</BufferSecurityCheck>
       <FunctionLevelLinking>true</FunctionLevelLinking>
-      <EnableEnhancedInstructionSet>StreamingSIMDExtensions2</EnableEnhancedInstructionSet>
       <FloatingPointModel>Fast</FloatingPointModel>
       <ForceConformanceInForLoopScope>true</ForceConformanceInForLoopScope>
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <TreatWChar_tAsBuiltInType>true</TreatWChar_tAsBuiltInType>
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>cbase.h</PrecompiledHeaderFile>
-      <PrecompiledHeaderOutputFile>$(IntDir)/client.pch</PrecompiledHeaderOutputFile>
-      <AssemblerListingLocation>$(IntDir)/</AssemblerListingLocation>
-      <ObjectFileName>$(IntDir)/</ObjectFileName>
-      <ProgramDataBaseFileName>$(IntDir)/</ProgramDataBaseFileName>
-      <GenerateXMLDocumentationFiles>false</GenerateXMLDocumentationFiles>
-      <BrowseInformation>false</BrowseInformation>
+      <PrecompiledHeaderOutputFile>$(IntDir)client.pch</PrecompiledHeaderOutputFile>
       <WarningLevel>Level4</WarningLevel>
-      <TreatWarningAsError>true</TreatWarningAsError>
+      <TreatWarningAsError>false</TreatWarningAsError>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <CompileAs>CompileAsCpp</CompileAs>
       <UseFullPaths>true</UseFullPaths>
-      <DisableSpecificWarnings>;4316;4316;4838;4456;4457;4458;4459</DisableSpecificWarnings>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <BrowseInformationFile>$(IntDir)/</BrowseInformationFile>
-      <ErrorReporting>Prompt</ErrorReporting>
+      <DisableSpecificWarnings>4316;4267;4244;4101;5033;5054;5055;4577;4091;4355;4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <AdditionalOptions>/Gw /Zc:inline /Zc:threadSafeInit- /Wv:18 /Zc:__cplusplus /Zm200 /Zo /FS %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
-    <ResourceCompile>
-      <PreprocessorDefinitions>;NDEBUG;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <Culture>1033</Culture>
-    </ResourceCompile>
-    <PreLinkEvent>
-    </PreLinkEvent>
     <Link>
-      <AdditionalOptions> /ignore:4221 /EDITANDCONTINUE:NO</AdditionalOptions>
-      <AdditionalDependencies>;shell32.lib;user32.lib;advapi32.lib;gdi32.lib;comdlg32.lib;ole32.lib;legacy_stdio_definitions.lib;winmm.lib</AdditionalDependencies>
-      <ShowProgress>NotSet</ShowProgress>
-      <OutputFile>$(OutDir)\client.dll</OutputFile>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-      <AdditionalLibraryDirectories>..\..\lib\common\.;..\..\lib\public\.</AdditionalLibraryDirectories>
-      <IgnoreSpecificDefaultLibraries>libc;libcd;libcmtd</IgnoreSpecificDefaultLibraries>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <ProgramDatabaseFile>$(IntDir)/$(TargetName).pdb</ProgramDatabaseFile>
+      <OutputFile>$(OutDir)client.dll</OutputFile>
+      <AdditionalLibraryDirectories>..\..\lib\common\x64\2015\release;..\..\lib\public\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>shell32.lib;user32.lib;advapi32.lib;gdi32.lib;comdlg32.lib;ole32.lib;legacy_stdio_definitions.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>libc;libcd;libcmtd;libcpmtd;libcpmtd0;libcpmtd1;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+      <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
       <SubSystem>Windows</SubSystem>
-      <OptimizeReferences>false</OptimizeReferences>
+      <OptimizeReferences>true</OptimizeReferences>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
-      <BaseAddress>
-      </BaseAddress>
-      <TargetMachine>MachineX86</TargetMachine>
-      <LinkErrorReporting>PromptImmediately</LinkErrorReporting>
       <RandomizedBaseAddress>false</RandomizedBaseAddress>
-      <ImageHasSafeExceptionHandlers>false</ImageHasSafeExceptionHandlers>
+      <TargetMachine>MachineX64</TargetMachine>
+      <AdditionalOptions>/ignore:4221 %(AdditionalOptions)</AdditionalOptions>
     </Link>
-    <Manifest>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-    </Manifest>
-    <Xdcmake>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-    </Xdcmake>
-    <Bscmake>
-      <SuppressStartupBanner>true</SuppressStartupBanner>
-      <OutputFile>$(OutDir)/client.bsc</OutputFile>
-    </Bscmake>
     <PostBuildEvent>
-      <Message>Publishing to E:\Steam\steamapps\sourcemods\hl2rpm\bin\.</Message>
-      <Command>copy "$(TargetDir)$(TargetFileName)" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\.\$(TargetFileName)"&#x0D;&#x0A;if exist "$(TargetDir)$(TargetName).pdb" copy "$(TargetDir)$(TargetName).pdb" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\.\$(TargetName).pdb"</Command>
+      <Command>if not exist "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64" mkdir "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64"
+copy /Y "$(TargetDir)$(TargetFileName)" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64\$(TargetFileName)"
+if ERRORLEVEL 1 exit /b 1
+if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64\$(TargetName).pdb"</Command>
+      <Message>Publishing x64 $(TargetFileName) to E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64</Message>
     </PostBuildEvent>
-    <CustomBuildStep>
-    </CustomBuildStep>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <AdditionalIncludeDirectories>.\hl2;.\hl2\elements;..\..\game\shared\hl2;..\..\game\shared\episodic;..\..\public;.\;..\..\common;..\..\public\tier0;..\..\public\tier1;..\..\thirdparty\protobuf-2.6.1\src;..\..\vgui2\include;..\..\vgui2\controls;..\..\game\shared;.\game_controls;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>VPC;SOURCESDK;SOURCE_HAS_FREETYPE;RAD_TELEMETRY_DISABLED;MAPBASE;WIN32;_WIN32;PLATFORM_64BITS;WIN64;_WIN64;COMPILER_MSVC64;COMPILER_MSVC;_DEBUG;DEBUG;_HAS_ITERATOR_DEBUGGING=0;_WINDOWS;_USRDLL;_CRT_SECURE_NO_DEPRECATE;_CRT_NONSTDC_NO_DEPRECATE;_ALLOW_RUNTIME_LIBRARY_MISMATCH;_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH;_ALLOW_MSC_VER_MISMATCH;_DLL_EXT=.dll;_EXTERNAL_DLL_EXT=.dll;DLLNAME=client;DEV_BUILD;FRAME_POINTER_OMISSION_DISABLED;ASW_PROJECTED_TEXTURES;DYNAMIC_RTT_SHADOWS;GLOWS_ENABLE;MAPBASE_VSCRIPT;NEW_RESPONSE_SYSTEM;NO_STRING_T;CLIENT_DLL;VECTOR;VERSION_SAFE_STEAM_API_INTERFACES;PROTECTED_THINGS_ENABLE;INCLUDED_STEAM2_USERID_STRUCTS;strncpy=use_Q_strncpy_instead;_snprintf=use_Q_snprintf_instead;HL2_CLIENT_DLL;HL2_EPISODIC;VPCGAMECAPS=VALVE;VPCGAME=valve;SOURCE1=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization>Disabled</Optimization>
+      <StringPooling>true</StringPooling>
+      <ExceptionHandling>false</ExceptionHandling>
+      <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <FloatingPointModel>Fast</FloatingPointModel>
+      <ForceConformanceInForLoopScope>true</ForceConformanceInForLoopScope>
+      <RuntimeTypeInfo>true</RuntimeTypeInfo>
+      <TreatWChar_tAsBuiltInType>true</TreatWChar_tAsBuiltInType>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>cbase.h</PrecompiledHeaderFile>
+      <PrecompiledHeaderOutputFile>$(IntDir)client.pch</PrecompiledHeaderOutputFile>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>false</TreatWarningAsError>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+      <CompileAs>CompileAsCpp</CompileAs>
+      <UseFullPaths>true</UseFullPaths>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <DisableSpecificWarnings>4316;4267;4244;4101;5033;5054;5055;4577;4091;4355;4996;%(DisableSpecificWarnings)</DisableSpecificWarnings>
+      <AdditionalOptions>/Gw /Zc:inline /Zc:threadSafeInit- /Wv:18 /Zc:__cplusplus /Zm200 /Zo /FS %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <OutputFile>$(OutDir)client.dll</OutputFile>
+      <AdditionalLibraryDirectories>..\..\lib\common\x64\2015\release;..\..\lib\public\x64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>shell32.lib;user32.lib;advapi32.lib;gdi32.lib;comdlg32.lib;ole32.lib;legacy_stdio_definitions.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <IgnoreSpecificDefaultLibraries>libc;libcd;libcmt;libcpmt;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+      <ProgramDatabaseFile>$(IntDir)$(TargetName).pdb</ProgramDatabaseFile>
+      <SubSystem>Windows</SubSystem>
+      <RandomizedBaseAddress>false</RandomizedBaseAddress>
+      <TargetMachine>MachineX64</TargetMachine>
+      <AdditionalOptions>/ignore:4221 %(AdditionalOptions)</AdditionalOptions>
+    </Link>
+    <PostBuildEvent>
+      <Command>if not exist "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64" mkdir "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64"
+copy /Y "$(TargetDir)$(TargetFileName)" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64\$(TargetFileName)"
+if ERRORLEVEL 1 exit /b 1
+if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb" "E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64\$(TargetName).pdb"</Command>
+      <Message>Publishing x64 $(TargetFileName) to E:\Steam\steamapps\sourcemods\hl2rpm\bin\x64</Message>
+    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <Library Include="..\..\lib\public\bitmap.lib" />
-    <Library Include="..\..\lib\public\choreoobjects.lib" />
-    <Library Include="..\..\lib\public\dmxloader.lib" />
-    <Library Include="..\..\lib\common\libcurl.lib" />
-    <Library Include="..\..\lib\public\libprotobuf.lib" />
-    <Library Include="..\..\lib\public\libz.lib" />
-    <Library Include="..\..\lib\public\mathlib.lib" />
-    <Library Include="..\..\lib\public\matsys_controls.lib" />
-    <Library Include="..\..\lib\public\particles.lib" />
-    <Library Include="..\..\lib\public\raytrace.lib" />
-    <Library Include="..\..\lib\public\steam_api.lib" />
-    <Library Include="..\..\lib\public\tier0.lib" />
-    <Library Include="..\..\lib\public\tier1.lib" />
-    <Library Include="..\..\lib\public\tier2.lib" />
-    <Library Include="..\..\lib\public\tier3.lib" />
-    <Library Include="..\..\lib\public\vgui_controls.lib" />
-    <Library Include="..\..\lib\public\vscript.lib" />
-    <Library Include="..\..\lib\public\vstdlib.lib" />
-    <Library Include="..\..\lib\public\vtf.lib" />
+    <ClCompile Include="hl2\c_weapon_stunstick.cpp" />
+    <ClCompile Include="mp3player.cpp" />
+    <ClCompile Include="replay\cdll_replay.cpp" />
+    <ClCompile Include="replay\replaycamera.cpp" />
+    <ClCompile Include="achievement_notification_panel.cpp" />
+    <ClCompile Include="..\..\game\shared\achievement_saverestore.cpp" />
+    <ClCompile Include="..\..\game\shared\achievementmgr.cpp" />
+    <ClCompile Include="..\..\game\shared\achievements_hlx.cpp" />
+    <ClCompile Include="..\..\game\shared\activitylist.cpp" />
+    <ClCompile Include="alphamaterialproxy.cpp" />
+    <ClCompile Include="..\..\game\shared\ammodef.cpp" />
+    <ClCompile Include="animatedentitytextureproxy.cpp" />
+    <ClCompile Include="animatedoffsettextureproxy.cpp" />
+    <ClCompile Include="animatedtextureproxy.cpp" />
+    <ClCompile Include="AnimateSpecificTextureProxy.cpp" />
+    <ClCompile Include="..\..\game\shared\animation.cpp" />
+    <ClCompile Include="..\..\game\shared\base_playeranimstate.cpp" />
+    <ClCompile Include="..\..\game\shared\baseachievement.cpp" />
+    <ClCompile Include="baseanimatedtextureproxy.cpp" />
+    <ClCompile Include="baseclientrendertargets.cpp" />
+    <ClCompile Include="clientrendertargets_deferred.cpp" />
+    <ClCompile Include="..\..\game\shared\basecombatcharacter_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\basecombatweapon_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\baseentity_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\basegrenade_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\baseparticleentity.cpp" />
+    <ClCompile Include="..\..\game\shared\baseplayer_shared.cpp" />
+    <ClCompile Include="basepresence.cpp" />
+    <ClCompile Include="..\..\game\shared\baseprojectile.cpp" />
+    <ClCompile Include="..\..\game\shared\baseviewmodel_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\beam_shared.cpp" />
+    <ClCompile Include="beamdraw.cpp" />
+    <ClCompile Include="..\..\public\bone_accessor.cpp" />
+    <ClCompile Include="bone_merge_cache.cpp" />
+    <ClCompile Include="..\..\public\bone_setup.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="c_ai_basehumanoid.cpp" />
+    <ClCompile Include="c_ai_basenpc.cpp" />
+    <ClCompile Include="c_baseanimating.cpp" />
+    <ClCompile Include="c_baseanimatingoverlay.cpp" />
+    <ClCompile Include="c_basecombatcharacter.cpp" />
+    <ClCompile Include="c_basecombatweapon.cpp" />
+    <ClCompile Include="c_basedoor.cpp" />
+    <ClCompile Include="c_baseentity.cpp" />
+    <ClCompile Include="c_baseflex.cpp" />
+    <ClCompile Include="c_baselesson.cpp" />
+    <ClCompile Include="c_baseplayer.cpp" />
+    <ClCompile Include="c_baseviewmodel.cpp" />
+    <ClCompile Include="c_breakableprop.cpp" />
+    <ClCompile Include="c_colorcorrection.cpp" />
+    <ClCompile Include="c_colorcorrectionvolume.cpp" />
+    <ClCompile Include="c_dynamiclight.cpp" />
+    <ClCompile Include="c_entitydissolve.cpp" />
+    <ClCompile Include="c_entityparticletrail.cpp" />
+    <ClCompile Include="c_env_dof_controller.cpp" />
+    <ClCompile Include="c_env_fog_controller.cpp" />
+    <ClCompile Include="c_env_global_light.cpp" />
+    <ClCompile Include="c_env_particlescript.cpp" />
+    <ClCompile Include="c_env_projectedtexture.cpp" />
+    <ClCompile Include="c_env_screenoverlay.cpp" />
+    <ClCompile Include="c_env_tonemap_controller.cpp" />
+    <ClCompile Include="c_fire_smoke.cpp" />
+    <ClCompile Include="c_fish.cpp" />
+    <ClCompile Include="c_func_areaportalwindow.cpp" />
+    <ClCompile Include="c_func_breakablesurf.cpp" />
+    <ClCompile Include="c_func_conveyor.cpp" />
+    <ClCompile Include="c_func_dust.cpp" />
+    <ClCompile Include="c_func_lod.cpp" />
+    <ClCompile Include="hl2\C_Func_Monitor.cpp" />
+    <ClCompile Include="c_func_occluder.cpp" />
+    <ClCompile Include="c_func_reflective_glass.cpp" />
+    <ClCompile Include="c_func_rotating.cpp" />
+    <ClCompile Include="c_func_smokevolume.cpp" />
+    <ClCompile Include="c_func_tracktrain.cpp" />
+    <ClCompile Include="c_gameinstructor.cpp" />
+    <ClCompile Include="c_gib.cpp" />
+    <ClCompile Include="c_hairball.cpp" />
+    <ClCompile Include="c_info_overlay_accessor.cpp" />
+    <ClCompile Include="c_lightglow.cpp" />
+    <ClCompile Include="C_MaterialModifyControl.cpp" />
+    <ClCompile Include="c_movie_display.cpp" />
+    <ClCompile Include="c_particle_system.cpp" />
+    <ClCompile Include="c_physbox.cpp" />
+    <ClCompile Include="c_physicsprop.cpp" />
+    <ClCompile Include="c_physmagnet.cpp" />
+    <ClCompile Include="c_pixel_visibility.cpp" />
+    <ClCompile Include="c_plasma.cpp" />
+    <ClCompile Include="c_playerresource.cpp" />
+    <ClCompile Include="c_point_camera.cpp" />
+    <ClCompile Include="c_point_commentary_node.cpp" />
+    <ClCompile Include="c_postprocesscontroller.cpp" />
+    <ClCompile Include="c_props.cpp" />
+    <ClCompile Include="c_ragdoll_manager.cpp" />
+    <ClCompile Include="c_rope.cpp" />
+    <ClCompile Include="c_rumble.cpp" />
+    <ClCompile Include="c_sceneentity.cpp" />
+    <ClCompile Include="c_shadowcontrol.cpp" />
+    <ClCompile Include="c_slideshow_display.cpp" />
+    <ClCompile Include="c_soundscape.cpp" />
+    <ClCompile Include="c_spotlight_end.cpp" />
+    <ClCompile Include="c_sprite.cpp" />
+    <ClCompile Include="c_sprite_perfmonitor.cpp" />
+    <ClCompile Include="c_sun.cpp" />
+    <ClCompile Include="c_team.cpp" />
+    <ClCompile Include="c_team_objectiveresource.cpp" />
+    <ClCompile Include="c_tesla.cpp" />
+    <ClCompile Include="c_test_proxytoggle.cpp" />
+    <ClCompile Include="c_user_message_register.cpp" />
+    <ClCompile Include="c_vehicle_choreo_generic.cpp" />
+    <ClCompile Include="c_vehicle_jeep.cpp" />
+    <ClCompile Include="c_vguiscreen.cpp" />
+    <ClCompile Include="..\..\game\client\c_vote_controller.cpp" />
+    <ClCompile Include="hl2\c_waterbullet.cpp" />
+    <ClCompile Include="C_WaterLODControl.cpp" />
+    <ClCompile Include="c_world.cpp" />
+    <ClCompile Include="..\..\game\shared\cam_thirdperson.cpp" />
+    <ClCompile Include="camomaterialproxy.cpp" />
+    <ClCompile Include="cdll_bounded_cvars.cpp" />
+    <ClCompile Include="cdll_client_int.cpp" />
+    <ClCompile Include="cdll_util.cpp" />
+    <ClCompile Include="cl_mat_stub.cpp" />
+    <ClCompile Include="classmap.cpp" />
+    <ClCompile Include="..\..\public\client_class.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="client_factorylist.cpp" />
+    <ClCompile Include="client_thinklist.cpp" />
+    <ClCompile Include="client_virtualreality.cpp" />
+    <ClCompile Include="clienteffectprecachesystem.cpp" />
+    <ClCompile Include="cliententitylist.cpp" />
+    <ClCompile Include="clientleafsystem.cpp" />
+    <ClCompile Include="clientmode_shared.cpp" />
+    <ClCompile Include="clientshadowmgr.cpp" />
+    <ClCompile Include="clientsideeffects.cpp" />
+    <ClCompile Include="clientsideeffects_test.cpp" />
+    <ClCompile Include="clientsteamcontext.cpp" />
+    <ClCompile Include="..\..\game\shared\collisionproperty.cpp" />
+    <ClCompile Include="..\..\public\collisionutils.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="colorcorrectionmgr.cpp" />
+    <ClCompile Include="commentary_modelviewer.cpp" />
+    <ClCompile Include="..\..\common\compiledcaptionswap.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="convarproxy.cpp" />
+    <ClCompile Include="..\..\public\crtmemdebug.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\death_pose.cpp" />
+    <ClCompile Include="..\..\game\shared\debugoverlay_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\decals.cpp" />
+    <ClCompile Include="detailobjectsystem.cpp" />
+    <ClCompile Include="..\..\public\dt_recv.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\public\dt_utlvector_common.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\public\dt_utlvector_recv.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="dummyproxy.cpp" />
+    <ClCompile Include="..\..\game\shared\effect_dispatch_data.cpp" />
+    <ClCompile Include="EffectsClient.cpp" />
+    <ClCompile Include="..\..\game\shared\ehandle.cpp" />
+    <ClCompile Include="..\..\game\shared\entitylist_base.cpp" />
+    <ClCompile Include="entityoriginmaterialproxy.cpp" />
+    <ClCompile Include="..\..\game\shared\EntityParticleTrail_Shared.cpp" />
+    <ClCompile Include="..\..\game\shared\env_detail_controller.cpp" />
+    <ClCompile Include="..\..\game\shared\env_wind_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\eventlist.cpp" />
+    <ClCompile Include="..\..\public\filesystem_helpers.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="flashlighteffect.cpp" />
+    <ClCompile Include="..\..\game\shared\func_ladder.cpp" />
+    <ClCompile Include="functionproxy.cpp" />
+    <ClCompile Include="fx_blood.cpp" />
+    <ClCompile Include="fx_cube.cpp" />
+    <ClCompile Include="fx_explosion.cpp" />
+    <ClCompile Include="fx_fleck.cpp" />
+    <ClCompile Include="fx_impact.cpp" />
+    <ClCompile Include="fx_interpvalue.cpp" />
+    <ClCompile Include="fx_quad.cpp" />
+    <ClCompile Include="fx_shelleject.cpp" />
+    <ClCompile Include="fx_staticline.cpp" />
+    <ClCompile Include="fx_tracer.cpp" />
+    <ClCompile Include="fx_trail.cpp" />
+    <ClCompile Include="fx_water.cpp" />
+    <ClCompile Include="..\..\game\shared\gamemovement.cpp" />
+    <ClCompile Include="..\..\game\shared\gamerules.cpp" />
+    <ClCompile Include="..\..\game\shared\gamerules_register.cpp" />
+    <ClCompile Include="..\..\game\shared\GameStats.cpp" />
+    <ClCompile Include="..\..\game\shared\gamestringpool.cpp" />
+    <ClCompile Include="gametrace_client.cpp" />
+    <ClCompile Include="..\..\game\shared\gamevars_shared.cpp" />
+    <ClCompile Include="geiger.cpp" />
+    <ClCompile Include="glow_outline_effect.cpp" />
+    <ClCompile Include="glow_overlay.cpp" />
+    <ClCompile Include="..\..\public\haptics\haptic_msgs.cpp" />
+    <ClCompile Include="..\..\public\haptics\haptic_utils.cpp" />
+    <ClCompile Include="..\..\game\shared\hintmessage.cpp" />
+    <ClCompile Include="..\..\game\shared\hintsystem.cpp" />
+    <ClCompile Include="history_resource.cpp" />
+    <ClCompile Include="hltvcamera.cpp" />
+    <ClCompile Include="hud.cpp" />
+    <ClCompile Include="hud_animationinfo.cpp" />
+    <ClCompile Include="hl2\hud_autoaim.cpp" />
+    <ClCompile Include="hud_basechat.cpp" />
+    <ClCompile Include="hud_basetimer.cpp" />
+    <ClCompile Include="hud_bitmapnumericdisplay.cpp" />
+    <ClCompile Include="hud_chat.cpp" />
+    <ClCompile Include="hud_closecaption.cpp" />
+    <ClCompile Include="hud_crosshair.cpp" />
+    <ClCompile Include="hud_element_helper.cpp" />
+    <ClCompile Include="hl2\hud_filmdemo.cpp" />
+    <ClCompile Include="hl2\hud_hdrdemo.cpp" />
+    <ClCompile Include="hud_hintdisplay.cpp" />
+    <ClCompile Include="hud_lcd.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="hud_locator_target.cpp" />
+    <ClCompile Include="hud_msg.cpp" />
+    <ClCompile Include="hud_numericdisplay.cpp" />
+    <ClCompile Include="hud_pdump.cpp" />
+    <ClCompile Include="hud_redraw.cpp" />
+    <ClCompile Include="hud_vehicle.cpp" />
+    <ClCompile Include="hud_weapon.cpp" />
+    <ClCompile Include="..\..\game\shared\igamesystem.cpp" />
+    <ClCompile Include="in_camera.cpp" />
+    <ClCompile Include="in_joystick.cpp" />
+    <ClCompile Include="in_main.cpp" />
+    <ClCompile Include="in_mouse.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="initializer.cpp" />
+    <ClCompile Include="interpolatedvar.cpp" />
+    <ClCompile Include="..\..\public\interpolatortypes.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="IsNPCProxy.cpp" />
+    <ClCompile Include="..\..\public\jigglebones.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="lampbeamproxy.cpp" />
+    <ClCompile Include="lamphaloproxy.cpp" />
+    <ClCompile Include="..\..\common\language.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\mapentities_shared.cpp" />
+    <ClCompile Include="mathproxy.cpp" />
+    <ClCompile Include="matrixproxy.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2rpm_crashdebug.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="hl2rpm_gpuprof_d3d.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="hl2rpm_crashhandler_client.cpp" />
+    <ClCompile Include="hl2rpm_options_graphics.cpp" />
+    <ClCompile Include="hl2rpm_vitals.cpp" />
+    <ClCompile Include="hl2rpm_note_panel.cpp" />
+    <ClCompile Include="hl2rpm_markers.cpp" />
+    <ClCompile Include="hl2rpm_music.cpp" />
+    <ClCompile Include="hl2rpm_subtitles.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2rpm_items.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2rpm_animdebug.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2rpm_rpgdefs.cpp" />
+    <ClCompile Include="hl2rpm_charpanel.cpp" />
+    <ClCompile Include="hl2rpm_ui.cpp" />
+    <ClCompile Include="hl2rpm_menu.cpp" />
+    <ClCompile Include="hl2rpm_itempreview.cpp" />
+    <ClCompile Include="hl2rpm_keys.cpp" />
+    <ClCompile Include="hl2rpm_language.cpp" />
+    <ClCompile Include="hl2rpm_suithud.cpp" />
+    <ClCompile Include="hl2rpm_fps.cpp" />
+    <ClCompile Include="hl2rpm_vmhands.cpp" />
+    <ClCompile Include="hl2rpm_mainmenu.cpp" />
+    <ClCompile Include="hl2rpm_lootwin.cpp" />
+    <ClCompile Include="hl2rpm_prompthud.cpp" />
+    <ClCompile Include="hl2rpm_suitboot.cpp" />
+    <ClCompile Include="hl2rpm_lockpick_ui.cpp" />
+    <ClCompile Include="hl2rpm_terminal_ui.cpp" />
+    <ClCompile Include="hl2rpm_seat_cam.cpp" />
+    <ClCompile Include="hl2rpm_tpcam.cpp" />
+    <ClCompile Include="..\..\public\tier0\memoverride.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="menu.cpp" />
+    <ClCompile Include="message.cpp" />
+    <ClCompile Include="movehelper_client.cpp" />
+    <ClCompile Include="..\..\game\shared\movevars_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\mp_shareddefs.cpp" />
+    <ClCompile Include="..\..\game\shared\multiplay_gamerules.cpp" />
+    <ClCompile Include="mumble.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\public\networkvar.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\obstacle_pushaway.cpp" />
+    <ClCompile Include="panelmetaclassmgr.cpp" />
+    <ClCompile Include="particle_collision.cpp" />
+    <ClCompile Include="particle_litsmokeemitter.cpp" />
+    <ClCompile Include="..\..\game\shared\particle_parse.cpp" />
+    <ClCompile Include="..\..\game\shared\particle_property.cpp" />
+    <ClCompile Include="particle_proxies.cpp" />
+    <ClCompile Include="particle_simple3d.cpp" />
+    <ClCompile Include="particlemgr.cpp" />
+    <ClCompile Include="particles_attractor.cpp" />
+    <ClCompile Include="particles_ez.cpp" />
+    <ClCompile Include="particles_localspace.cpp" />
+    <ClCompile Include="particles_new.cpp" />
+    <ClCompile Include="particles_simple.cpp" />
+    <ClCompile Include="..\..\game\shared\particlesystemquery.cpp" />
+    <ClCompile Include="perfvisualbenchmark.cpp" />
+    <ClCompile Include="physics.cpp" />
+    <ClCompile Include="physics_main_client.cpp" />
+    <ClCompile Include="..\..\game\shared\physics_main_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\physics_saverestore.cpp" />
+    <ClCompile Include="..\..\game\shared\physics_shared.cpp" />
+    <ClCompile Include="physpropclientside.cpp" />
+    <ClCompile Include="playerandobjectenumerator.cpp" />
+    <ClCompile Include="playerspawncache.cpp" />
+    <ClCompile Include="..\..\game\shared\point_bonusmaps_accessor.cpp" />
+    <ClCompile Include="..\..\game\shared\point_posecontroller.cpp" />
+    <ClCompile Include="..\..\public\posedebugger.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\precache_register.cpp" />
+    <ClCompile Include="..\..\game\shared\predictableid.cpp" />
+    <ClCompile Include="prediction.cpp" />
+    <ClCompile Include="..\..\game\shared\predictioncopy.cpp" />
+    <ClCompile Include="..\..\game\shared\props_shared.cpp" />
+    <ClCompile Include="proxyentity.cpp" />
+    <ClCompile Include="ProxyHealth.cpp" />
+    <ClCompile Include="proxyplayer.cpp" />
+    <ClCompile Include="proxypupil.cpp" />
+    <ClCompile Include="ragdoll.cpp" />
+    <ClCompile Include="..\..\game\shared\ragdoll_shared.cpp" />
+    <ClCompile Include="..\..\common\randoverride.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="recvproxy.cpp" />
+    <ClCompile Include="..\..\public\renamed_recvtable_compat.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="rendertexture.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\rope_helpers.cpp" />
+    <ClCompile Include="..\..\public\rope_physics.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\saverestore.cpp" />
+    <ClCompile Include="..\..\game\shared\sceneentity_shared.cpp" />
+    <ClCompile Include="..\..\public\scratchpad3d.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\public\ScratchPadUtils.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="ScreenSpaceEffects.cpp" />
+    <ClCompile Include="..\..\public\sentence.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\sequence_Transitioner.cpp" />
+    <ClCompile Include="..\..\game\shared\sheetsimulator.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="simple_keys.cpp" />
+    <ClCompile Include="..\..\public\simple_physics.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\simtimer.cpp" />
+    <ClCompile Include="..\..\game\shared\singleplay_gamerules.cpp" />
+    <ClCompile Include="..\..\game\shared\SoundEmitterSystem.cpp" />
+    <ClCompile Include="..\..\game\shared\soundenvelope.cpp" />
+    <ClCompile Include="..\..\public\SoundParametersInternal.cpp" />
+    <ClCompile Include="splinepatch.cpp" />
+    <ClCompile Include="..\..\game\shared\Sprite.cpp" />
+    <ClCompile Include="spritemodel.cpp" />
+    <ClCompile Include="..\..\game\shared\SpriteTrail.cpp" />
+    <ClCompile Include="..\..\public\stringregistry.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\public\studio.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\studio_shared.cpp" />
+    <ClCompile Include="studio_stats.cpp" />
+    <ClCompile Include="..\..\game\shared\takedamageinfo.cpp" />
+    <ClCompile Include="..\..\game\shared\teamplay_gamerules.cpp" />
+    <ClCompile Include="..\..\game\shared\teamplayroundbased_gamerules.cpp" />
+    <ClCompile Include="..\..\game\shared\test_ehandle.cpp" />
+    <ClCompile Include="text_message.cpp" />
+    <ClCompile Include="texturescrollmaterialproxy.cpp" />
+    <ClCompile Include="timematerialproxy.cpp" />
+    <ClCompile Include="toggletextureproxy.cpp" />
+    <ClCompile Include="train.cpp" />
+    <ClCompile Include="..\..\game\shared\usercmd.cpp" />
+    <ClCompile Include="..\..\game\shared\usermessages.cpp" />
+    <ClCompile Include="..\..\game\shared\util_shared.cpp" />
+    <ClCompile Include="..\..\public\vallocator.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="..\..\game\shared\vehicle_viewblend_shared.cpp" />
+    <ClCompile Include="vgui_avatarimage.cpp" />
+    <ClCompile Include="vgui_basepanel.cpp" />
+    <ClCompile Include="vgui_bitmapbutton.cpp" />
+    <ClCompile Include="vgui_bitmapimage.cpp" />
+    <ClCompile Include="vgui_bitmappanel.cpp" />
+    <ClCompile Include="vgui_centerstringpanel.cpp" />
+    <ClCompile Include="vgui_consolepanel.cpp" />
+    <ClCompile Include="..\..\public\vgui_controls\vgui_controls.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="vgui_debugoverlaypanel.cpp" />
+    <ClCompile Include="vgui_dialogpanel.cpp" />
+    <ClCompile Include="vgui_fpspanel.cpp" />
+    <ClCompile Include="vgui_game_viewport.cpp" />
+    <ClCompile Include="vgui_grid.cpp" />
+    <ClCompile Include="vgui_int.cpp" />
+    <ClCompile Include="vgui_inventorypanel.cpp" />
+    <ClCompile Include="vgui_loadingdiscpanel.cpp" />
+    <ClCompile Include="vgui_lootpanel.cpp" />
+    <ClCompile Include="vgui_messagechars.cpp" />
+    <ClCompile Include="vgui_movie_display.cpp" />
+    <ClCompile Include="vgui_netgraphpanel.cpp" />
+    <ClCompile Include="vgui_schemevisualizer.cpp" />
+    <ClCompile Include="vgui_slideshow_display_screen.cpp" />
+    <ClCompile Include="vgui_video.cpp" />
+    <ClCompile Include="vgui_video_player.cpp" />
+    <ClCompile Include="view.cpp" />
+    <ClCompile Include="view_beams.cpp" />
+    <ClCompile Include="view_effects.cpp" />
+    <ClCompile Include="view_scene.cpp" />
+    <ClCompile Include="viewangleanim.cpp" />
+    <ClCompile Include="ViewConeImage.cpp" />
+    <ClCompile Include="viewdebug.cpp" />
+    <ClCompile Include="viewpostprocess.cpp" />
+    <ClCompile Include="viewrender.cpp" />
+    <ClCompile Include="..\..\game\shared\voice_banmgr.cpp" />
+    <ClCompile Include="..\..\game\shared\voice_status.cpp" />
+    <ClCompile Include="vscript_client.cpp" />
+    <ClCompile Include="..\..\game\shared\vscript_shared.cpp" />
+    <ClCompile Include="warp_overlay.cpp" />
+    <ClCompile Include="WaterLODMaterialProxy.cpp" />
+    <ClCompile Include="..\..\game\shared\weapon_parse.cpp" />
+    <ClCompile Include="..\..\game\shared\weapon_parse_default.cpp" />
+    <ClCompile Include="weapon_selection.cpp" />
+    <ClCompile Include="weapons_resource.cpp" />
+    <ClCompile Include="WorldDimsProxy.cpp" />
+    <ClCompile Include="worldlight.cpp" />
+    <ClCompile Include="game_controls\basemodel_panel.cpp" />
+    <ClCompile Include="game_controls\basemodelpanel.cpp" />
+    <ClCompile Include="game_controls\baseviewport.cpp" />
+    <ClCompile Include="game_controls\ClientScoreBoardDialog.cpp" />
+    <ClCompile Include="game_controls\commandmenu.cpp" />
+    <ClCompile Include="game_controls\IconPanel.cpp" />
+    <ClCompile Include="game_controls\intromenu.cpp" />
+    <ClCompile Include="game_controls\MapOverview.cpp" />
+    <ClCompile Include="game_controls\NavProgress.cpp" />
+    <ClCompile Include="game_controls\SpectatorGUI.cpp" />
+    <ClCompile Include="game_controls\teammenu.cpp" />
+    <ClCompile Include="game_controls\vguitextwindow.cpp" />
+    <ClCompile Include="..\..\game\shared\episodic\achievements_ep1.cpp" />
+    <ClCompile Include="..\..\game\shared\episodic\achievements_ep2.cpp" />
+    <ClCompile Include="..\..\game\shared\episodic\achievements_epx.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\basehlcombatweapon_shared.cpp" />
+    <ClCompile Include="hl2\c_antlion_dust.cpp" />
+    <ClCompile Include="hl2\c_ar2_explosion.cpp" />
+    <ClCompile Include="hl2\c_barnacle.cpp" />
+    <ClCompile Include="hl2\c_barney.cpp" />
+    <ClCompile Include="hl2\c_basehelicopter.cpp" />
+    <ClCompile Include="hl2\c_basehlcombatweapon.cpp" />
+    <ClCompile Include="hl2\c_basehlplayer.cpp" />
+    <ClCompile Include="hl2\c_citadel_effects.cpp" />
+    <ClCompile Include="hl2\c_corpse.cpp" />
+    <ClCompile Include="hl2\c_env_alyxtemp.cpp" />
+    <ClCompile Include="hl2\c_env_headcrabcanister.cpp" />
+    <ClCompile Include="hl2\c_env_starfield.cpp" />
+    <ClCompile Include="hl2\c_func_tankmortar.cpp" />
+    <ClCompile Include="hl2\c_hl2_playerlocaldata.cpp" />
+    <ClCompile Include="hl2\c_info_teleporter_countdown.cpp" />
+    <ClCompile Include="episodic\c_npc_advisor.cpp" />
+    <ClCompile Include="hl2\c_npc_antlionguard.cpp" />
+    <ClCompile Include="hl2\c_npc_combinegunship.cpp" />
+    <ClCompile Include="hl2\c_npc_manhack.cpp" />
+    <ClCompile Include="episodic\c_npc_puppet.cpp" />
+    <ClCompile Include="hl2\c_npc_rollermine.cpp" />
+    <ClCompile Include="hl2\c_plasma_beam_node.cpp" />
+    <ClCompile Include="hl2\c_prop_combine_ball.cpp" />
+    <ClCompile Include="episodic\c_prop_scalable.cpp" />
+    <ClCompile Include="hl2\c_rotorwash.cpp" />
+    <ClCompile Include="hl2\c_script_intro.cpp" />
+    <ClCompile Include="hl2\c_strider.cpp" />
+    <ClCompile Include="hl2\c_te_concussiveexplosion.cpp" />
+    <ClCompile Include="hl2\c_te_flare.cpp" />
+    <ClCompile Include="hl2\c_thumper_dust.cpp" />
+    <ClCompile Include="hl2\c_vehicle_airboat.cpp" />
+    <ClCompile Include="hl2\c_vehicle_cannon.cpp" />
+    <ClCompile Include="hl2\c_vehicle_crane.cpp" />
+    <ClCompile Include="episodic\c_vehicle_jeep_episodic.cpp" />
+    <ClCompile Include="hl2\c_vehicle_prisoner_pod.cpp" />
+    <ClCompile Include="episodic\c_vort_charge_token.cpp" />
+    <ClCompile Include="hl2\c_weapon__stubs_hl2.cpp" />
+    <ClCompile Include="hl2\c_weapon_crossbow.cpp" />
+    <ClCompile Include="episodic\c_weapon_hopwire.cpp" />
+    <ClCompile Include="hl2\c_weapon_physcannon.cpp" />
+    <ClCompile Include="hl2\clientmode_hlnormal.cpp" />
+    <ClCompile Include="death.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\env_headcrabcanister_shared.cpp" />
+    <ClCompile Include="episodic\episodic_screenspaceeffects.cpp" />
+    <ClCompile Include="episodic\flesh_internal_material_proxy.cpp" />
+    <ClCompile Include="hl2\fx_antlion.cpp" />
+    <ClCompile Include="hl2\fx_bugbait.cpp" />
+    <ClCompile Include="hl2\fx_hl2_impacts.cpp" />
+    <ClCompile Include="hl2\fx_hl2_tracers.cpp" />
+    <ClCompile Include="hl2\hl2_clientmode.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\hl2_gamerules.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\hl2_usermessages.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\hl_gamemovement.cpp" />
+    <ClCompile Include="hl2\hl_in_main.cpp" />
+    <ClCompile Include="hl2\hl_prediction.cpp" />
+    <ClCompile Include="hl2\hud_ammo.cpp" />
+    <ClCompile Include="hl2\hud_battery.cpp" />
+    <ClCompile Include="hl2\hud_blood.cpp" />
+    <ClCompile Include="hl2\hud_credits.cpp" />
+    <ClCompile Include="hl2\hud_damageindicator.cpp" />
+    <ClCompile Include="hl2\hud_flashlight.cpp" />
+    <ClCompile Include="hl2\hud_health.cpp" />
+    <ClCompile Include="hl2\hud_vitals.cpp" />
+    <ClCompile Include="hl2\hud_locator.cpp" />
+    <ClCompile Include="hl2\hud_poisondamageindicator.cpp" />
+    <ClCompile Include="hud_posture.cpp" />
+    <ClCompile Include="hl2\hud_quickinfo.cpp" />
+    <ClCompile Include="hl2\hud_radar.cpp" />
+    <ClCompile Include="hud_squadstatus.cpp" />
+    <ClCompile Include="hl2\hud_suitpower.cpp" />
+    <ClCompile Include="hl2\hud_weaponselection.cpp" />
+    <ClCompile Include="hl2\hud_zoom.cpp" />
+    <ClCompile Include="..\..\game\shared\script_intro_shared.cpp" />
+    <ClCompile Include="hl2\shieldproxy.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2\survival_gamerules.cpp" />
+    <ClCompile Include="hl2\vgui_rootpanel_hl2.cpp" />
+    <ClCompile Include="..\..\game\shared\hl2mp\weapon_slam.cpp" />
+    <ClCompile Include="mapbase\c_func_clientclip.cpp" />
+    <ClCompile Include="mapbase\c_func_fake_worldportal.cpp" />
+    <ClCompile Include="mapbase\c_point_glow.cpp" />
+    <ClCompile Include="mapbase\c_vgui_text_display.cpp" />
+    <ClCompile Include="mapbase\c_weapon_custom_hl2.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\game_timer.cpp" />
+    <ClCompile Include="mapbase\hud_generic_timer.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\logic_script_client.cpp" />
+    <ClCompile Include="mapbase\mapbase_autocubemap.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\mapbase_game_log.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\mapbase_playeranimstate.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\mapbase_rpc.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\mapbase_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\mapbase_usermessages.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\MapEdit.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\matchers.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\protagonist_system.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\vscript_consts_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\vscript_consts_weapons.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\vscript_funcs_hl2.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\vscript_funcs_shared.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\vscript_singletons.cpp" />
+    <ClCompile Include="mapbase\vscript_vgui.cpp" />
+    <ClCompile Include="..\..\game\shared\mapbase\weapon_custom_scripted.cpp" />
+    <ClCompile Include="stdafx.cpp">
+      <PrecompiledHeader>Create</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="sixense\in_sixense.cpp" />
+    <ClCompile Include="sixense\in_sixense_gesture_bindings.cpp" />
+    <ClCompile Include="..\..\game\shared\sixense\sixense_convars.cpp" />
+    <ClCompile Include="c_basetempentity.cpp" />
+    <ClCompile Include="c_effects.cpp" />
+    <ClCompile Include="c_impact_effects.cpp" />
+    <ClCompile Include="c_movie_explosion.cpp" />
+    <ClCompile Include="c_particle_fire.cpp" />
+    <ClCompile Include="c_particle_smokegrenade.cpp" />
+    <ClCompile Include="c_prop_vehicle.cpp" />
+    <ClCompile Include="c_vehicle_apc.cpp" />
+    <ClCompile Include="c_recipientfilter.cpp" />
+    <ClCompile Include="c_smoke_trail.cpp" />
+    <ClCompile Include="c_smokestack.cpp" />
+    <ClCompile Include="c_steamjet.cpp" />
+    <ClCompile Include="c_stickybolt.cpp" />
+    <ClCompile Include="c_te.cpp" />
+    <ClCompile Include="c_te_armorricochet.cpp" />
+    <ClCompile Include="c_te_basebeam.cpp" />
+    <ClCompile Include="c_te_beamentpoint.cpp" />
+    <ClCompile Include="c_te_beaments.cpp" />
+    <ClCompile Include="c_te_beamfollow.cpp" />
+    <ClCompile Include="c_te_beamlaser.cpp" />
+    <ClCompile Include="c_te_beampoints.cpp" />
+    <ClCompile Include="c_te_beamring.cpp" />
+    <ClCompile Include="c_te_beamringpoint.cpp" />
+    <ClCompile Include="c_te_beamspline.cpp" />
+    <ClCompile Include="c_te_bloodsprite.cpp" />
+    <ClCompile Include="c_te_bloodstream.cpp" />
+    <ClCompile Include="c_te_breakmodel.cpp" />
+    <ClCompile Include="c_te_bspdecal.cpp" />
+    <ClCompile Include="c_te_bubbles.cpp" />
+    <ClCompile Include="c_te_bubbletrail.cpp" />
+    <ClCompile Include="c_te_clientprojectile.cpp" />
+    <ClCompile Include="c_te_decal.cpp" />
+    <ClCompile Include="c_te_dynamiclight.cpp" />
+    <ClCompile Include="c_te_effect_dispatch.cpp" />
+    <ClCompile Include="c_te_energysplash.cpp" />
+    <ClCompile Include="c_te_explosion.cpp" />
+    <ClCompile Include="c_te_fizz.cpp" />
+    <ClCompile Include="c_te_footprint.cpp" />
+    <ClCompile Include="c_te_glassshatter.cpp" />
+    <ClCompile Include="c_te_glowsprite.cpp" />
+    <ClCompile Include="c_te_impact.cpp" />
+    <ClCompile Include="c_te_killplayerattachments.cpp" />
+    <ClCompile Include="c_te_largefunnel.cpp" />
+    <ClCompile Include="c_te_legacytempents.cpp" />
+    <ClCompile Include="c_te_muzzleflash.cpp" />
+    <ClCompile Include="c_te_particlesystem.cpp" />
+    <ClCompile Include="c_te_physicsprop.cpp" />
+    <ClCompile Include="c_te_playerdecal.cpp" />
+    <ClCompile Include="c_te_projecteddecal.cpp" />
+    <ClCompile Include="c_te_showline.cpp" />
+    <ClCompile Include="c_te_smoke.cpp" />
+    <ClCompile Include="c_te_sparks.cpp" />
+    <ClCompile Include="c_te_sprite.cpp" />
+    <ClCompile Include="c_te_spritespray.cpp" />
+    <ClCompile Include="c_te_worlddecal.cpp" />
+    <ClCompile Include="c_testtraceline.cpp" />
+    <ClCompile Include="c_tracer.cpp" />
+    <ClCompile Include="fx.cpp" />
+    <ClCompile Include="fx_discreetline.cpp" />
+    <ClCompile Include="fx_envelope.cpp" />
+    <ClCompile Include="fx_line.cpp" />
+    <ClCompile Include="fx_sparks.cpp" />
+    <ClCompile Include="particlesphererenderer.cpp" />
+    <ClCompile Include="smoke_fog_overlay.cpp" />
+    <ClCompile Include="..\..\public\tools\bonelist.cpp" />
+    <ClCompile Include="entity_client_tools.cpp" />
+    <ClCompile Include="toolframework_client.cpp" />
+    <ClCompile Include="hl2rpm_save_client.cpp" />
+    <ClCompile Include="deferred\**\*.cpp" />
+    <ClCompile Include="..\shared\deferred\**\*.cpp" />
+    <ClCompile Include="..\shared\timecycle\**\*.cpp" />
+    <ClCompile Include="..\shared\weather\**\*.cpp" />
+    <ClCompile Include="weather\**\*.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\game\shared\activitylist.h" />
@@ -870,745 +1417,38 @@ if ERRORLEVEL 1 exit /b 1
     <ClInclude Include="..\..\game\shared\sixense\sixense_convars_extern.h" />
     <ClInclude Include="..\..\public\tools\bonelist.h" />
     <ClInclude Include="toolframework_client.h" />
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="hl2\c_weapon_stunstick.cpp" />
-    <ClCompile Include="mp3player.cpp" />
-    <ClCompile Include="replay\cdll_replay.cpp" />
-    <ClCompile Include="replay\replaycamera.cpp" />
-    <ClCompile Include="achievement_notification_panel.cpp" />
-    <ClCompile Include="..\..\game\shared\achievement_saverestore.cpp" />
-    <ClCompile Include="..\..\game\shared\achievementmgr.cpp" />
-    <ClCompile Include="..\..\game\shared\achievements_hlx.cpp" />
-    <ClCompile Include="..\..\game\shared\activitylist.cpp" />
-    <ClCompile Include="alphamaterialproxy.cpp" />
-    <ClCompile Include="..\..\game\shared\ammodef.cpp" />
-    <ClCompile Include="animatedentitytextureproxy.cpp" />
-    <ClCompile Include="animatedoffsettextureproxy.cpp" />
-    <ClCompile Include="animatedtextureproxy.cpp" />
-    <ClCompile Include="AnimateSpecificTextureProxy.cpp" />
-    <ClCompile Include="..\..\game\shared\animation.cpp" />
-    <ClCompile Include="..\..\game\shared\base_playeranimstate.cpp" />
-    <ClCompile Include="..\..\game\shared\baseachievement.cpp" />
-    <ClCompile Include="baseanimatedtextureproxy.cpp" />
-    <ClCompile Include="baseclientrendertargets.cpp" />
-    <ClCompile Include="clientrendertargets_deferred.cpp" />
-    <ClCompile Include="..\..\game\shared\basecombatcharacter_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\basecombatweapon_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\baseentity_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\basegrenade_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\baseparticleentity.cpp" />
-    <ClCompile Include="..\..\game\shared\baseplayer_shared.cpp" />
-    <ClCompile Include="basepresence.cpp" />
-    <ClCompile Include="..\..\game\shared\baseprojectile.cpp" />
-    <ClCompile Include="..\..\game\shared\baseviewmodel_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\beam_shared.cpp" />
-    <ClCompile Include="beamdraw.cpp" />
-    <ClCompile Include="..\..\public\bone_accessor.cpp" />
-    <ClCompile Include="bone_merge_cache.cpp" />
-    <ClCompile Include="..\..\public\bone_setup.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="c_ai_basehumanoid.cpp" />
-    <ClCompile Include="c_ai_basenpc.cpp" />
-    <ClCompile Include="c_baseanimating.cpp" />
-    <ClCompile Include="c_baseanimatingoverlay.cpp" />
-    <ClCompile Include="c_basecombatcharacter.cpp" />
-    <ClCompile Include="c_basecombatweapon.cpp" />
-    <ClCompile Include="c_basedoor.cpp" />
-    <ClCompile Include="c_baseentity.cpp" />
-    <ClCompile Include="c_baseflex.cpp" />
-    <ClCompile Include="c_baselesson.cpp" />
-    <ClCompile Include="c_baseplayer.cpp" />
-    <ClCompile Include="c_baseviewmodel.cpp" />
-    <ClCompile Include="c_breakableprop.cpp" />
-    <ClCompile Include="c_colorcorrection.cpp" />
-    <ClCompile Include="c_colorcorrectionvolume.cpp" />
-    <ClCompile Include="c_dynamiclight.cpp" />
-    <ClCompile Include="c_entitydissolve.cpp" />
-    <ClCompile Include="c_entityparticletrail.cpp" />
-    <ClCompile Include="c_env_dof_controller.cpp" />
-    <ClCompile Include="c_env_fog_controller.cpp" />
-    <ClCompile Include="c_env_global_light.cpp" />
-    <ClCompile Include="c_env_particlescript.cpp" />
-    <ClCompile Include="c_env_projectedtexture.cpp" />
-    <ClCompile Include="c_env_screenoverlay.cpp" />
-    <ClCompile Include="c_env_tonemap_controller.cpp" />
-    <ClCompile Include="c_fire_smoke.cpp" />
-    <ClCompile Include="c_fish.cpp" />
-    <ClCompile Include="c_func_areaportalwindow.cpp" />
-    <ClCompile Include="c_func_breakablesurf.cpp" />
-    <ClCompile Include="c_func_conveyor.cpp" />
-    <ClCompile Include="c_func_dust.cpp" />
-    <ClCompile Include="c_func_lod.cpp" />
-    <ClCompile Include="hl2\C_Func_Monitor.cpp" />
-    <ClCompile Include="c_func_occluder.cpp" />
-    <ClCompile Include="c_func_reflective_glass.cpp" />
-    <ClCompile Include="c_func_rotating.cpp" />
-    <ClCompile Include="c_func_smokevolume.cpp" />
-    <ClCompile Include="c_func_tracktrain.cpp" />
-    <ClCompile Include="c_gameinstructor.cpp" />
-    <ClCompile Include="c_gib.cpp" />
-    <ClCompile Include="c_hairball.cpp" />
-    <ClCompile Include="c_info_overlay_accessor.cpp" />
-    <ClCompile Include="c_lightglow.cpp" />
-    <ClCompile Include="C_MaterialModifyControl.cpp" />
-    <ClCompile Include="c_movie_display.cpp" />
-    <ClCompile Include="c_particle_system.cpp" />
-    <ClCompile Include="c_physbox.cpp" />
-    <ClCompile Include="c_physicsprop.cpp" />
-    <ClCompile Include="c_physmagnet.cpp" />
-    <ClCompile Include="c_pixel_visibility.cpp" />
-    <ClCompile Include="c_plasma.cpp" />
-    <ClCompile Include="c_playerresource.cpp" />
-    <ClCompile Include="c_point_camera.cpp" />
-    <ClCompile Include="c_point_commentary_node.cpp" />
-    <ClCompile Include="c_postprocesscontroller.cpp" />
-    <ClCompile Include="c_props.cpp" />
-    <ClCompile Include="c_ragdoll_manager.cpp" />
-    <ClCompile Include="c_rope.cpp" />
-    <ClCompile Include="c_rumble.cpp" />
-    <ClCompile Include="c_sceneentity.cpp" />
-    <ClCompile Include="c_shadowcontrol.cpp" />
-    <ClCompile Include="c_slideshow_display.cpp" />
-    <ClCompile Include="c_soundscape.cpp" />
-    <ClCompile Include="c_spotlight_end.cpp" />
-    <ClCompile Include="c_sprite.cpp" />
-    <ClCompile Include="c_sprite_perfmonitor.cpp" />
-    <ClCompile Include="c_sun.cpp" />
-    <ClCompile Include="c_team.cpp" />
-    <ClCompile Include="c_team_objectiveresource.cpp" />
-    <ClCompile Include="c_tesla.cpp" />
-    <ClCompile Include="c_test_proxytoggle.cpp" />
-    <ClCompile Include="c_user_message_register.cpp" />
-    <ClCompile Include="c_vehicle_choreo_generic.cpp" />
-    <ClCompile Include="c_vehicle_jeep.cpp" />
-    <ClCompile Include="c_vguiscreen.cpp" />
-    <ClCompile Include="..\..\game\client\c_vote_controller.cpp" />
-    <ClCompile Include="hl2\c_waterbullet.cpp" />
-    <ClCompile Include="C_WaterLODControl.cpp" />
-    <ClCompile Include="c_world.cpp" />
-    <ClCompile Include="..\..\game\shared\cam_thirdperson.cpp" />
-    <ClCompile Include="camomaterialproxy.cpp" />
-    <ClCompile Include="cdll_bounded_cvars.cpp" />
-    <ClCompile Include="cdll_client_int.cpp" />
-    <ClCompile Include="cdll_util.cpp" />
-    <ClCompile Include="cl_mat_stub.cpp" />
-    <ClCompile Include="classmap.cpp" />
-    <ClCompile Include="..\..\public\client_class.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="client_factorylist.cpp" />
-    <ClCompile Include="client_thinklist.cpp" />
-    <ClCompile Include="client_virtualreality.cpp" />
-    <ClCompile Include="clienteffectprecachesystem.cpp" />
-    <ClCompile Include="cliententitylist.cpp" />
-    <ClCompile Include="clientleafsystem.cpp" />
-    <ClCompile Include="clientmode_shared.cpp" />
-    <ClCompile Include="clientshadowmgr.cpp" />
-    <ClCompile Include="clientsideeffects.cpp" />
-    <ClCompile Include="clientsideeffects_test.cpp" />
-    <ClCompile Include="clientsteamcontext.cpp" />
-    <ClCompile Include="..\..\game\shared\collisionproperty.cpp" />
-    <ClCompile Include="..\..\public\collisionutils.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="colorcorrectionmgr.cpp" />
-    <ClCompile Include="commentary_modelviewer.cpp" />
-    <ClCompile Include="..\..\common\compiledcaptionswap.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="convarproxy.cpp" />
-    <ClCompile Include="..\..\public\crtmemdebug.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\death_pose.cpp" />
-    <ClCompile Include="..\..\game\shared\debugoverlay_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\decals.cpp" />
-    <ClCompile Include="detailobjectsystem.cpp" />
-    <ClCompile Include="..\..\public\dt_recv.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\public\dt_utlvector_common.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\public\dt_utlvector_recv.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="dummyproxy.cpp" />
-    <ClCompile Include="..\..\game\shared\effect_dispatch_data.cpp" />
-    <ClCompile Include="EffectsClient.cpp" />
-    <ClCompile Include="..\..\game\shared\ehandle.cpp" />
-    <ClCompile Include="..\..\game\shared\entitylist_base.cpp" />
-    <ClCompile Include="entityoriginmaterialproxy.cpp" />
-    <ClCompile Include="..\..\game\shared\EntityParticleTrail_Shared.cpp" />
-    <ClCompile Include="..\..\game\shared\env_detail_controller.cpp" />
-    <ClCompile Include="..\..\game\shared\env_wind_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\eventlist.cpp" />
-    <ClCompile Include="..\..\public\filesystem_helpers.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="flashlighteffect.cpp" />
-    <ClCompile Include="..\..\game\shared\func_ladder.cpp" />
-    <ClCompile Include="functionproxy.cpp" />
-    <ClCompile Include="fx_blood.cpp" />
-    <ClCompile Include="fx_cube.cpp" />
-    <ClCompile Include="fx_explosion.cpp" />
-    <ClCompile Include="fx_fleck.cpp" />
-    <ClCompile Include="fx_impact.cpp" />
-    <ClCompile Include="fx_interpvalue.cpp" />
-    <ClCompile Include="fx_quad.cpp" />
-    <ClCompile Include="fx_shelleject.cpp" />
-    <ClCompile Include="fx_staticline.cpp" />
-    <ClCompile Include="fx_tracer.cpp" />
-    <ClCompile Include="fx_trail.cpp" />
-    <ClCompile Include="fx_water.cpp" />
-    <ClCompile Include="..\..\game\shared\gamemovement.cpp" />
-    <ClCompile Include="..\..\game\shared\gamerules.cpp" />
-    <ClCompile Include="..\..\game\shared\gamerules_register.cpp" />
-    <ClCompile Include="..\..\game\shared\GameStats.cpp" />
-    <ClCompile Include="..\..\game\shared\gamestringpool.cpp" />
-    <ClCompile Include="gametrace_client.cpp" />
-    <ClCompile Include="..\..\game\shared\gamevars_shared.cpp" />
-    <ClCompile Include="geiger.cpp" />
-    <ClCompile Include="glow_outline_effect.cpp" />
-    <ClCompile Include="glow_overlay.cpp" />
-    <ClCompile Include="..\..\public\haptics\haptic_msgs.cpp" />
-    <ClCompile Include="..\..\public\haptics\haptic_utils.cpp" />
-    <ClCompile Include="..\..\game\shared\hintmessage.cpp" />
-    <ClCompile Include="..\..\game\shared\hintsystem.cpp" />
-    <ClCompile Include="history_resource.cpp" />
-    <ClCompile Include="hltvcamera.cpp" />
-    <ClCompile Include="hud.cpp" />
-    <ClCompile Include="hud_animationinfo.cpp" />
-    <ClCompile Include="hl2\hud_autoaim.cpp" />
-    <ClCompile Include="hud_basechat.cpp" />
-    <ClCompile Include="hud_basetimer.cpp" />
-    <ClCompile Include="hud_bitmapnumericdisplay.cpp" />
-    <ClCompile Include="hud_chat.cpp" />
-    <ClCompile Include="hud_closecaption.cpp" />
-    <ClCompile Include="hud_crosshair.cpp" />
-    <ClCompile Include="hud_element_helper.cpp" />
-    <ClCompile Include="hl2\hud_filmdemo.cpp" />
-    <ClCompile Include="hl2\hud_hdrdemo.cpp" />
-    <ClCompile Include="hud_hintdisplay.cpp" />
-    <ClCompile Include="hud_lcd.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="hud_locator_target.cpp" />
-    <ClCompile Include="hud_msg.cpp" />
-    <ClCompile Include="hud_numericdisplay.cpp" />
-    <ClCompile Include="hud_pdump.cpp" />
-    <ClCompile Include="hud_redraw.cpp" />
-    <ClCompile Include="hud_vehicle.cpp" />
-    <ClCompile Include="hud_weapon.cpp" />
-    <ClCompile Include="..\..\game\shared\igamesystem.cpp" />
-    <ClCompile Include="in_camera.cpp" />
-    <ClCompile Include="in_joystick.cpp" />
-    <ClCompile Include="in_main.cpp" />
-    <ClCompile Include="in_mouse.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="initializer.cpp" />
-    <ClCompile Include="interpolatedvar.cpp" />
-    <ClCompile Include="..\..\public\interpolatortypes.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="IsNPCProxy.cpp" />
-    <ClCompile Include="..\..\public\jigglebones.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="lampbeamproxy.cpp" />
-    <ClCompile Include="lamphaloproxy.cpp" />
-    <ClCompile Include="..\..\common\language.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\mapentities_shared.cpp" />
-    <ClCompile Include="mathproxy.cpp" />
-    <ClCompile Include="matrixproxy.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2rpm_crashdebug.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="hl2rpm_gpuprof_d3d.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="hl2rpm_crashhandler_client.cpp" />
-    <ClCompile Include="hl2rpm_options_graphics.cpp" />
-    <ClCompile Include="hl2rpm_vitals.cpp" />
-    <ClCompile Include="hl2rpm_note_panel.cpp" />
-    <ClCompile Include="hl2rpm_markers.cpp" />
-    <ClCompile Include="hl2rpm_music.cpp" />
-    <ClCompile Include="hl2rpm_subtitles.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2rpm_items.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2rpm_animdebug.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2rpm_rpgdefs.cpp" />
-    <ClCompile Include="hl2rpm_charpanel.cpp" />
-    <ClCompile Include="hl2rpm_ui.cpp" />
-    <ClCompile Include="hl2rpm_menu.cpp" />
-    <ClCompile Include="hl2rpm_itempreview.cpp" />
-    <ClCompile Include="hl2rpm_keys.cpp" />
-    <ClCompile Include="hl2rpm_language.cpp" />
-    <ClCompile Include="hl2rpm_suithud.cpp" />
-    <ClCompile Include="hl2rpm_fps.cpp" />
-    <ClCompile Include="hl2rpm_vmhands.cpp" />
-    <ClCompile Include="hl2rpm_mainmenu.cpp" />
-    <ClCompile Include="hl2rpm_lootwin.cpp" />
-    <ClCompile Include="hl2rpm_prompthud.cpp" />
-    <ClCompile Include="hl2rpm_suitboot.cpp" />
-    <ClCompile Include="hl2rpm_lockpick_ui.cpp" />
-    <ClCompile Include="hl2rpm_terminal_ui.cpp" />
-    <ClCompile Include="hl2rpm_seat_cam.cpp" />
-    <ClCompile Include="hl2rpm_tpcam.cpp" />
-    <ClCompile Include="..\..\public\tier0\memoverride.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="menu.cpp" />
-    <ClCompile Include="message.cpp" />
-    <ClCompile Include="movehelper_client.cpp" />
-    <ClCompile Include="..\..\game\shared\movevars_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\mp_shareddefs.cpp" />
-    <ClCompile Include="..\..\game\shared\multiplay_gamerules.cpp" />
-    <ClCompile Include="mumble.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\public\networkvar.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\obstacle_pushaway.cpp" />
-    <ClCompile Include="panelmetaclassmgr.cpp" />
-    <ClCompile Include="particle_collision.cpp" />
-    <ClCompile Include="particle_litsmokeemitter.cpp" />
-    <ClCompile Include="..\..\game\shared\particle_parse.cpp" />
-    <ClCompile Include="..\..\game\shared\particle_property.cpp" />
-    <ClCompile Include="particle_proxies.cpp" />
-    <ClCompile Include="particle_simple3d.cpp" />
-    <ClCompile Include="particlemgr.cpp" />
-    <ClCompile Include="particles_attractor.cpp" />
-    <ClCompile Include="particles_ez.cpp" />
-    <ClCompile Include="particles_localspace.cpp" />
-    <ClCompile Include="particles_new.cpp" />
-    <ClCompile Include="particles_simple.cpp" />
-    <ClCompile Include="..\..\game\shared\particlesystemquery.cpp" />
-    <ClCompile Include="perfvisualbenchmark.cpp" />
-    <ClCompile Include="physics.cpp" />
-    <ClCompile Include="physics_main_client.cpp" />
-    <ClCompile Include="..\..\game\shared\physics_main_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\physics_saverestore.cpp" />
-    <ClCompile Include="..\..\game\shared\physics_shared.cpp" />
-    <ClCompile Include="physpropclientside.cpp" />
-    <ClCompile Include="playerandobjectenumerator.cpp" />
-    <ClCompile Include="playerspawncache.cpp" />
-    <ClCompile Include="..\..\game\shared\point_bonusmaps_accessor.cpp" />
-    <ClCompile Include="..\..\game\shared\point_posecontroller.cpp" />
-    <ClCompile Include="..\..\public\posedebugger.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\precache_register.cpp" />
-    <ClCompile Include="..\..\game\shared\predictableid.cpp" />
-    <ClCompile Include="prediction.cpp" />
-    <ClCompile Include="..\..\game\shared\predictioncopy.cpp" />
-    <ClCompile Include="..\..\game\shared\props_shared.cpp" />
-    <ClCompile Include="proxyentity.cpp" />
-    <ClCompile Include="ProxyHealth.cpp" />
-    <ClCompile Include="proxyplayer.cpp" />
-    <ClCompile Include="proxypupil.cpp" />
-    <ClCompile Include="ragdoll.cpp" />
-    <ClCompile Include="..\..\game\shared\ragdoll_shared.cpp" />
-    <ClCompile Include="..\..\common\randoverride.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="recvproxy.cpp" />
-    <ClCompile Include="..\..\public\renamed_recvtable_compat.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="rendertexture.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\rope_helpers.cpp" />
-    <ClCompile Include="..\..\public\rope_physics.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\saverestore.cpp" />
-    <ClCompile Include="..\..\game\shared\sceneentity_shared.cpp" />
-    <ClCompile Include="..\..\public\scratchpad3d.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\public\ScratchPadUtils.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="ScreenSpaceEffects.cpp" />
-    <ClCompile Include="..\..\public\sentence.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\sequence_Transitioner.cpp" />
-    <ClCompile Include="..\..\game\shared\sheetsimulator.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="simple_keys.cpp" />
-    <ClCompile Include="..\..\public\simple_physics.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\simtimer.cpp" />
-    <ClCompile Include="..\..\game\shared\singleplay_gamerules.cpp" />
-    <ClCompile Include="..\..\game\shared\SoundEmitterSystem.cpp" />
-    <ClCompile Include="..\..\game\shared\soundenvelope.cpp" />
-    <ClCompile Include="..\..\public\SoundParametersInternal.cpp" />
-    <ClCompile Include="splinepatch.cpp" />
-    <ClCompile Include="..\..\game\shared\Sprite.cpp" />
-    <ClCompile Include="spritemodel.cpp" />
-    <ClCompile Include="..\..\game\shared\SpriteTrail.cpp" />
-    <ClCompile Include="..\..\public\stringregistry.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\public\studio.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\studio_shared.cpp" />
-    <ClCompile Include="studio_stats.cpp" />
-    <ClCompile Include="..\..\game\shared\takedamageinfo.cpp" />
-    <ClCompile Include="..\..\game\shared\teamplay_gamerules.cpp" />
-    <ClCompile Include="..\..\game\shared\teamplayroundbased_gamerules.cpp" />
-    <ClCompile Include="..\..\game\shared\test_ehandle.cpp" />
-    <ClCompile Include="text_message.cpp" />
-    <ClCompile Include="texturescrollmaterialproxy.cpp" />
-    <ClCompile Include="timematerialproxy.cpp" />
-    <ClCompile Include="toggletextureproxy.cpp" />
-    <ClCompile Include="train.cpp" />
-    <ClCompile Include="..\..\game\shared\usercmd.cpp" />
-    <ClCompile Include="..\..\game\shared\usermessages.cpp" />
-    <ClCompile Include="..\..\game\shared\util_shared.cpp" />
-    <ClCompile Include="..\..\public\vallocator.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="..\..\game\shared\vehicle_viewblend_shared.cpp" />
-    <ClCompile Include="vgui_avatarimage.cpp" />
-    <ClCompile Include="vgui_basepanel.cpp" />
-    <ClCompile Include="vgui_bitmapbutton.cpp" />
-    <ClCompile Include="vgui_bitmapimage.cpp" />
-    <ClCompile Include="vgui_bitmappanel.cpp" />
-    <ClCompile Include="vgui_centerstringpanel.cpp" />
-    <ClCompile Include="vgui_consolepanel.cpp" />
-    <ClCompile Include="..\..\public\vgui_controls\vgui_controls.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">NotUsing</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">NotUsing</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="vgui_debugoverlaypanel.cpp" />
-    <ClCompile Include="vgui_dialogpanel.cpp" />
-    <ClCompile Include="vgui_fpspanel.cpp" />
-    <ClCompile Include="vgui_game_viewport.cpp" />
-    <ClCompile Include="vgui_grid.cpp" />
-    <ClCompile Include="vgui_int.cpp" />
-    <ClCompile Include="vgui_inventorypanel.cpp" />
-    <ClCompile Include="vgui_loadingdiscpanel.cpp" />
-    <ClCompile Include="vgui_lootpanel.cpp" />
-    <ClCompile Include="vgui_messagechars.cpp" />
-    <ClCompile Include="vgui_movie_display.cpp" />
-    <ClCompile Include="vgui_netgraphpanel.cpp" />
-    <ClCompile Include="vgui_schemevisualizer.cpp" />
-    <ClCompile Include="vgui_slideshow_display_screen.cpp" />
-    <ClCompile Include="vgui_video.cpp" />
-    <ClCompile Include="vgui_video_player.cpp" />
-    <ClCompile Include="view.cpp" />
-    <ClCompile Include="view_beams.cpp" />
-    <ClCompile Include="view_effects.cpp" />
-    <ClCompile Include="view_scene.cpp" />
-    <ClCompile Include="viewangleanim.cpp" />
-    <ClCompile Include="ViewConeImage.cpp" />
-    <ClCompile Include="viewdebug.cpp" />
-    <ClCompile Include="viewpostprocess.cpp" />
-    <ClCompile Include="viewrender.cpp" />
-    <ClCompile Include="..\..\game\shared\voice_banmgr.cpp" />
-    <ClCompile Include="..\..\game\shared\voice_status.cpp" />
-    <ClCompile Include="vscript_client.cpp" />
-    <ClCompile Include="..\..\game\shared\vscript_shared.cpp" />
-    <ClCompile Include="warp_overlay.cpp" />
-    <ClCompile Include="WaterLODMaterialProxy.cpp" />
-    <ClCompile Include="..\..\game\shared\weapon_parse.cpp" />
-    <ClCompile Include="..\..\game\shared\weapon_parse_default.cpp" />
-    <ClCompile Include="weapon_selection.cpp" />
-    <ClCompile Include="weapons_resource.cpp" />
-    <ClCompile Include="WorldDimsProxy.cpp" />
-    <ClCompile Include="worldlight.cpp" />
-    <ClCompile Include="game_controls\basemodel_panel.cpp" />
-    <ClCompile Include="game_controls\basemodelpanel.cpp" />
-    <ClCompile Include="game_controls\baseviewport.cpp" />
-    <ClCompile Include="game_controls\ClientScoreBoardDialog.cpp" />
-    <ClCompile Include="game_controls\commandmenu.cpp" />
-    <ClCompile Include="game_controls\IconPanel.cpp" />
-    <ClCompile Include="game_controls\intromenu.cpp" />
-    <ClCompile Include="game_controls\MapOverview.cpp" />
-    <ClCompile Include="game_controls\NavProgress.cpp" />
-    <ClCompile Include="game_controls\SpectatorGUI.cpp" />
-    <ClCompile Include="game_controls\teammenu.cpp" />
-    <ClCompile Include="game_controls\vguitextwindow.cpp" />
-    <ClCompile Include="..\..\game\shared\episodic\achievements_ep1.cpp" />
-    <ClCompile Include="..\..\game\shared\episodic\achievements_ep2.cpp" />
-    <ClCompile Include="..\..\game\shared\episodic\achievements_epx.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\basehlcombatweapon_shared.cpp" />
-    <ClCompile Include="hl2\c_antlion_dust.cpp" />
-    <ClCompile Include="hl2\c_ar2_explosion.cpp" />
-    <ClCompile Include="hl2\c_barnacle.cpp" />
-    <ClCompile Include="hl2\c_barney.cpp" />
-    <ClCompile Include="hl2\c_basehelicopter.cpp" />
-    <ClCompile Include="hl2\c_basehlcombatweapon.cpp" />
-    <ClCompile Include="hl2\c_basehlplayer.cpp" />
-    <ClCompile Include="hl2\c_citadel_effects.cpp" />
-    <ClCompile Include="hl2\c_corpse.cpp" />
-    <ClCompile Include="hl2\c_env_alyxtemp.cpp" />
-    <ClCompile Include="hl2\c_env_headcrabcanister.cpp" />
-    <ClCompile Include="hl2\c_env_starfield.cpp" />
-    <ClCompile Include="hl2\c_func_tankmortar.cpp" />
-    <ClCompile Include="hl2\c_hl2_playerlocaldata.cpp" />
-    <ClCompile Include="hl2\c_info_teleporter_countdown.cpp" />
-    <ClCompile Include="episodic\c_npc_advisor.cpp" />
-    <ClCompile Include="hl2\c_npc_antlionguard.cpp" />
-    <ClCompile Include="hl2\c_npc_combinegunship.cpp" />
-    <ClCompile Include="hl2\c_npc_manhack.cpp" />
-    <ClCompile Include="episodic\c_npc_puppet.cpp" />
-    <ClCompile Include="hl2\c_npc_rollermine.cpp" />
-    <ClCompile Include="hl2\c_plasma_beam_node.cpp" />
-    <ClCompile Include="hl2\c_prop_combine_ball.cpp" />
-    <ClCompile Include="episodic\c_prop_scalable.cpp" />
-    <ClCompile Include="hl2\c_rotorwash.cpp" />
-    <ClCompile Include="hl2\c_script_intro.cpp" />
-    <ClCompile Include="hl2\c_strider.cpp" />
-    <ClCompile Include="hl2\c_te_concussiveexplosion.cpp" />
-    <ClCompile Include="hl2\c_te_flare.cpp" />
-    <ClCompile Include="hl2\c_thumper_dust.cpp" />
-    <ClCompile Include="hl2\c_vehicle_airboat.cpp" />
-    <ClCompile Include="hl2\c_vehicle_cannon.cpp" />
-    <ClCompile Include="hl2\c_vehicle_crane.cpp" />
-    <ClCompile Include="episodic\c_vehicle_jeep_episodic.cpp" />
-    <ClCompile Include="hl2\c_vehicle_prisoner_pod.cpp" />
-    <ClCompile Include="episodic\c_vort_charge_token.cpp" />
-    <ClCompile Include="hl2\c_weapon__stubs_hl2.cpp" />
-    <ClCompile Include="hl2\c_weapon_crossbow.cpp" />
-    <ClCompile Include="episodic\c_weapon_hopwire.cpp" />
-    <ClCompile Include="hl2\c_weapon_physcannon.cpp" />
-    <ClCompile Include="hl2\clientmode_hlnormal.cpp" />
-    <ClCompile Include="death.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\env_headcrabcanister_shared.cpp" />
-    <ClCompile Include="episodic\episodic_screenspaceeffects.cpp" />
-    <ClCompile Include="episodic\flesh_internal_material_proxy.cpp" />
-    <ClCompile Include="hl2\fx_antlion.cpp" />
-    <ClCompile Include="hl2\fx_bugbait.cpp" />
-    <ClCompile Include="hl2\fx_hl2_impacts.cpp" />
-    <ClCompile Include="hl2\fx_hl2_tracers.cpp" />
-    <ClCompile Include="hl2\hl2_clientmode.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\hl2_gamerules.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\hl2_usermessages.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\hl_gamemovement.cpp" />
-    <ClCompile Include="hl2\hl_in_main.cpp" />
-    <ClCompile Include="hl2\hl_prediction.cpp" />
-    <ClCompile Include="hl2\hud_ammo.cpp" />
-    <ClCompile Include="hl2\hud_battery.cpp" />
-    <ClCompile Include="hl2\hud_blood.cpp" />
-    <ClCompile Include="hl2\hud_credits.cpp" />
-    <ClCompile Include="hl2\hud_damageindicator.cpp" />
-    <ClCompile Include="hl2\hud_flashlight.cpp" />
-    <ClCompile Include="hl2\hud_health.cpp" />
-    <ClCompile Include="hl2\hud_vitals.cpp" />
-    <ClCompile Include="hl2\hud_locator.cpp" />
-    <ClCompile Include="hl2\hud_poisondamageindicator.cpp" />
-    <ClCompile Include="hud_posture.cpp" />
-    <ClCompile Include="hl2\hud_quickinfo.cpp" />
-    <ClCompile Include="hl2\hud_radar.cpp" />
-    <ClCompile Include="hud_squadstatus.cpp" />
-    <ClCompile Include="hl2\hud_suitpower.cpp" />
-    <ClCompile Include="hl2\hud_weaponselection.cpp" />
-    <ClCompile Include="hl2\hud_zoom.cpp" />
-    <ClCompile Include="..\..\game\shared\script_intro_shared.cpp" />
-    <ClCompile Include="hl2\shieldproxy.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2\survival_gamerules.cpp" />
-    <ClCompile Include="hl2\vgui_rootpanel_hl2.cpp" />
-    <ClCompile Include="..\..\game\shared\hl2mp\weapon_slam.cpp" />
-    <ClCompile Include="mapbase\c_func_clientclip.cpp" />
-    <ClCompile Include="mapbase\c_func_fake_worldportal.cpp" />
-    <ClCompile Include="mapbase\c_point_glow.cpp" />
-    <ClCompile Include="mapbase\c_vgui_text_display.cpp" />
-    <ClCompile Include="mapbase\c_weapon_custom_hl2.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\game_timer.cpp" />
-    <ClCompile Include="mapbase\hud_generic_timer.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\logic_script_client.cpp" />
-    <ClCompile Include="mapbase\mapbase_autocubemap.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\mapbase_game_log.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\mapbase_playeranimstate.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\mapbase_rpc.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\mapbase_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\mapbase_usermessages.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\MapEdit.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\matchers.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\protagonist_system.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\vscript_consts_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\vscript_consts_weapons.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\vscript_funcs_hl2.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\vscript_funcs_shared.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\vscript_singletons.cpp" />
-    <ClCompile Include="mapbase\vscript_vgui.cpp" />
-    <ClCompile Include="..\..\game\shared\mapbase\weapon_custom_scripted.cpp" />
-    <ClCompile Include="stdafx.cpp">
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Create</PrecompiledHeader>
-      <PrecompiledHeader Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Create</PrecompiledHeader>
-    </ClCompile>
-    <ClCompile Include="sixense\in_sixense.cpp" />
-    <ClCompile Include="sixense\in_sixense_gesture_bindings.cpp" />
-    <ClCompile Include="..\..\game\shared\sixense\sixense_convars.cpp" />
-    <ClCompile Include="c_basetempentity.cpp" />
-    <ClCompile Include="c_effects.cpp" />
-    <ClCompile Include="c_impact_effects.cpp" />
-    <ClCompile Include="c_movie_explosion.cpp" />
-    <ClCompile Include="c_particle_fire.cpp" />
-    <ClCompile Include="c_particle_smokegrenade.cpp" />
-    <ClCompile Include="c_prop_vehicle.cpp" />
-    <ClCompile Include="c_vehicle_apc.cpp" />
-    <ClCompile Include="c_recipientfilter.cpp" />
-    <ClCompile Include="c_smoke_trail.cpp" />
-    <ClCompile Include="c_smokestack.cpp" />
-    <ClCompile Include="c_steamjet.cpp" />
-    <ClCompile Include="c_stickybolt.cpp" />
-    <ClCompile Include="c_te.cpp" />
-    <ClCompile Include="c_te_armorricochet.cpp" />
-    <ClCompile Include="c_te_basebeam.cpp" />
-    <ClCompile Include="c_te_beamentpoint.cpp" />
-    <ClCompile Include="c_te_beaments.cpp" />
-    <ClCompile Include="c_te_beamfollow.cpp" />
-    <ClCompile Include="c_te_beamlaser.cpp" />
-    <ClCompile Include="c_te_beampoints.cpp" />
-    <ClCompile Include="c_te_beamring.cpp" />
-    <ClCompile Include="c_te_beamringpoint.cpp" />
-    <ClCompile Include="c_te_beamspline.cpp" />
-    <ClCompile Include="c_te_bloodsprite.cpp" />
-    <ClCompile Include="c_te_bloodstream.cpp" />
-    <ClCompile Include="c_te_breakmodel.cpp" />
-    <ClCompile Include="c_te_bspdecal.cpp" />
-    <ClCompile Include="c_te_bubbles.cpp" />
-    <ClCompile Include="c_te_bubbletrail.cpp" />
-    <ClCompile Include="c_te_clientprojectile.cpp" />
-    <ClCompile Include="c_te_decal.cpp" />
-    <ClCompile Include="c_te_dynamiclight.cpp" />
-    <ClCompile Include="c_te_effect_dispatch.cpp" />
-    <ClCompile Include="c_te_energysplash.cpp" />
-    <ClCompile Include="c_te_explosion.cpp" />
-    <ClCompile Include="c_te_fizz.cpp" />
-    <ClCompile Include="c_te_footprint.cpp" />
-    <ClCompile Include="c_te_glassshatter.cpp" />
-    <ClCompile Include="c_te_glowsprite.cpp" />
-    <ClCompile Include="c_te_impact.cpp" />
-    <ClCompile Include="c_te_killplayerattachments.cpp" />
-    <ClCompile Include="c_te_largefunnel.cpp" />
-    <ClCompile Include="c_te_legacytempents.cpp" />
-    <ClCompile Include="c_te_muzzleflash.cpp" />
-    <ClCompile Include="c_te_particlesystem.cpp" />
-    <ClCompile Include="c_te_physicsprop.cpp" />
-    <ClCompile Include="c_te_playerdecal.cpp" />
-    <ClCompile Include="c_te_projecteddecal.cpp" />
-    <ClCompile Include="c_te_showline.cpp" />
-    <ClCompile Include="c_te_smoke.cpp" />
-    <ClCompile Include="c_te_sparks.cpp" />
-    <ClCompile Include="c_te_sprite.cpp" />
-    <ClCompile Include="c_te_spritespray.cpp" />
-    <ClCompile Include="c_te_worlddecal.cpp" />
-    <ClCompile Include="c_testtraceline.cpp" />
-    <ClCompile Include="c_tracer.cpp" />
-    <ClCompile Include="fx.cpp" />
-    <ClCompile Include="fx_discreetline.cpp" />
-    <ClCompile Include="fx_envelope.cpp" />
-    <ClCompile Include="fx_line.cpp" />
-    <ClCompile Include="fx_sparks.cpp" />
-    <ClCompile Include="particlesphererenderer.cpp" />
-    <ClCompile Include="smoke_fog_overlay.cpp" />
-    <ClCompile Include="..\..\public\tools\bonelist.cpp" />
-    <ClCompile Include="entity_client_tools.cpp" />
-    <ClCompile Include="toolframework_client.cpp" />
-  </ItemGroup>
-  <ItemGroup>
-  </ItemGroup>
-  <ItemGroup>
-    <CustomBuild Include="..\..\public\tier0\pointeroverride.asm">
-      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Compiling pointeroverride.asm</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">"$(VC_ExecutablePath_x64_x86)\ml.exe" /safeseh /c /Cp /Zi /Fo"$(IntDir)\%(Filename).obj" "%(FullPath)"</Command>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">$(IntDir)\%(Filename).obj</Outputs>
-      <Message Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Compiling pointeroverride.asm</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">"$(VC_ExecutablePath_x64_x86)\ml.exe" /safeseh /c /Cp /Zi /Fo"$(IntDir)\%(Filename).obj" "%(FullPath)"</Command>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">$(IntDir)\%(Filename).obj</Outputs>
-    </CustomBuild>
-    <CustomBuild Include="client_episodic.vpc">
-      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Running VPC CRC Check - client_episodic.vpc</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">if exist "..\..\devtools\bin\vpc.exe" "..\..\devtools\bin\vpc.exe" -crc2 "client_episodic.vcxproj"
-if ERRORLEVEL 1 exit /b 1
-echo crc_complete &gt; E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client\client_episodic.vpc.sentinel</Command>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client\client_episodic.vpc.sentinel</Outputs>
-      <Message Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Running VPC CRC Check - client_episodic.vpc</Message>
-      <Command Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">if exist "..\..\devtools\bin\vpc.exe" "..\..\devtools\bin\vpc.exe" -crc2 "client_episodic.vcxproj"
-if ERRORLEVEL 1 exit /b 1
-echo crc_complete &gt; E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client\client_episodic.vpc.sentinel</Command>
-      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">E:\SourceModding\HL2RPMSOURCE\source-sdk-2013-mapbase-v8.0\sp\src\game\client\client_episodic.vpc.sentinel</Outputs>
-    </CustomBuild>
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="vscript_client.nut" />
-    <None Include="mapbase\vscript_vgui.nut" />
-    <None Include="..\..\game\client\client_base.vpc" />
-    <None Include="..\..\game\client\client_mapbase.vpc" />
-    <None Include="..\..\vpc_scripts\loadaddress.vpc" />
-    <None Include="..\..\vpc_scripts\newer_vs_toolsets.vpc" />
-    <None Include="..\..\vpc_scripts\platform_dirs.vpc" />
-    <None Include="..\..\vpc_scripts\protobuf_builder.vpc" />
-    <None Include="..\..\game\protobuf_include.vpc" />
-    <None Include="..\..\vpc_scripts\source_base.vpc" />
-    <None Include="..\..\vpc_scripts\source_dll_base.vpc" />
-    <None Include="..\..\vpc_scripts\source_dll_win32_base.vpc" />
-    <None Include="..\..\vpc_scripts\source_dll_win32_debug.vpc" />
-    <None Include="..\..\vpc_scripts\source_dll_win32_release.vpc" />
-    <None Include="..\..\vpc_scripts\source_video_base.vpc" />
-    <None Include="..\..\vpc_scripts\source_win32_base.vpc" />
-    <None Include="..\..\vpc_scripts\version.vpc" />
-  </ItemGroup>
-  <ItemGroup>
-    <ClCompile Include="deferred\**\*.cpp" />
+    <ClInclude Include="hl2rpm_save_client.h" />
+    <ClInclude Include="..\shared\hl2rpm_save_format.h" />
     <ClInclude Include="deferred\**\*.h" />
-    <ClCompile Include="..\shared\deferred\**\*.cpp" />
     <ClInclude Include="..\shared\deferred\**\*.h" />
-    <ClCompile Include="..\shared\timecycle\**\*.cpp" />
-    <ClCompile Include="..\shared\weather\**\*.cpp" />
     <ClInclude Include="..\shared\weather\**\*.h" />
-    <ClCompile Include="weather\**\*.cpp" />
     <ClInclude Include="weather\**\*.h" />
     <ClInclude Include="..\shared\timecycle\**\*.h" />
   </ItemGroup>
+  <ItemGroup>
+    <Library Include="..\..\lib\public\x64\bitmap.lib" />
+    <Library Include="..\..\lib\public\x64\choreoobjects.lib" />
+    <Library Include="..\..\lib\public\x64\dmxloader.lib" />
+    <Library Include="..\..\lib\public\x64\libz.lib" />
+    <Library Include="..\..\lib\public\x64\mathlib.lib" />
+    <Library Include="..\..\lib\public\x64\matsys_controls.lib" />
+    <Library Include="..\..\lib\public\x64\particles.lib" />
+    <Library Include="..\..\lib\public\x64\raytrace.lib" />
+    <Library Include="..\..\lib\public\x64\steam_api64.lib" />
+    <Library Include="..\..\lib\public\x64\tier0.lib" />
+    <Library Include="..\..\lib\public\x64\tier1.lib" />
+    <Library Include="..\..\lib\public\x64\tier2.lib" />
+    <Library Include="..\..\lib\public\x64\tier3.lib" />
+    <Library Include="..\..\lib\public\x64\vgui_controls.lib" />
+    <Library Include="..\..\lib\public\x64\vscript.lib" />
+    <Library Include="..\..\lib\public\x64\vstdlib.lib" />
+    <Library Include="..\..\lib\public\x64\vtf.lib" />
+    <Library Include="..\..\thirdparty\protobuf-2.6.1\bin\win64\2015\staticcrt\release\libprotobuf.lib">
+      <ExcludedFromBuild Condition="'$(Configuration)|'=='Debug|'">true</ExcludedFromBuild>
+    </Library>
+    <Library Include="..\..\thirdparty\protobuf-2.6.1\bin\win64\2015\staticcrt\debug\libprotobuf.lib">
+      <ExcludedFromBuild Condition="'$(Configuration)|'=='Release|'">true</ExcludedFromBuild>
+    </Library>
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
-  <ImportGroup Label="ExtensionTargets">
-  </ImportGroup>
 </Project>

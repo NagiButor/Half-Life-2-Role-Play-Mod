@@ -119,6 +119,7 @@ public: // IViewPortPanel interface:
 	virtual bool NeedsUpdate( void );
 	virtual bool HasInputElements( void ) { return false; }
 	virtual void ShowPanel( bool bShow );
+	virtual GameActionSet_t GetPreferredActionSet() { return GAME_ACTION_SET_NONE; }
 	virtual void Init( void );
 
 	// both vgui::Frame and IViewPortPanel define these, so explicitly define them here as passthroughs to vgui

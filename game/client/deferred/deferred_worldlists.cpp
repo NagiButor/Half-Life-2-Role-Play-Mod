@@ -81,9 +81,15 @@ struct EngineSortList_t
 	int groupOffset[ MAX_MAT_SORT_GROUPS ];
 };
 
+#ifdef PLATFORM_64BITS
+COMPILE_TIME_ASSERT( sizeof( EngineUtlVector_t ) == 32 );
+COMPILE_TIME_ASSERT( sizeof( EngineSortGroup_t ) == 16 );
+COMPILE_TIME_ASSERT( sizeof( EngineSortList_t ) == 264 );
+#else
 COMPILE_TIME_ASSERT( sizeof( EngineUtlVector_t ) == 20 );
 COMPILE_TIME_ASSERT( sizeof( EngineSortGroup_t ) == 16 );
 COMPILE_TIME_ASSERT( sizeof( EngineSortList_t ) == 176 );
+#endif
 
 // The opaque sort list is the first member of the engine's world list, after its vtables and
 // reference count
@@ -134,7 +140,7 @@ static EngineSortList_t *GetSortList( IWorldRenderList *pList )
 	if ( s_nSortListOffset == -1 )
 	{
 		s_nSortListOffset = -2;
-		for ( int nOffset = 0; nOffset <= WORLDLIST_SCAN; nOffset += 4 )
+		for ( int nOffset = 0; nOffset <= WORLDLIST_SCAN; nOffset += sizeof( void * ) )
 		{
 			if ( IsSortListHeader( (const EngineSortList_t *)( pObject + nOffset ) ) )
 			{
@@ -177,7 +183,7 @@ static void FindWorldMeshes( int nSortIDs )
 	int nFound = 0, nMeshes = 0;
 	for ( int r = 0; r < nRegions; r++ )
 	{
-		for ( unsigned int nOffset = 0; nOffset + sizeof( EngineUtlVector_t ) <= nSizes[r]; nOffset += 4 )
+		for ( unsigned int nOffset = 0; nOffset + sizeof( EngineUtlVector_t ) <= nSizes[r]; nOffset += sizeof( void * ) )
 		{
 			const EngineUtlVector_t *v = (const EngineUtlVector_t *)( pStarts[r] + nOffset );
 			if ( v->nSize != nSortIDs || v->pMemory != v->pElements || !v->pMemory ||

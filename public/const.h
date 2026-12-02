@@ -46,7 +46,15 @@
 #define MAX_PLAYERS_PER_CLIENT		1	// One player per PC
 #endif
 
-#define MAX_MAP_NAME				32	
+// Max decorated map name, with things like workshop/cp_foo.ugc123456
+#define MAX_MAP_NAME				96
+
+// Max name used in save files. Needs to be left at 32 for SourceSDK compatibility.
+#define MAX_MAP_NAME_SAVE			32
+
+// Max non-decorated map name for e.g. server browser (just cp_foo)
+#define MAX_DISPLAY_MAP_NAME		32
+
 #define	MAX_NETWORKID_LENGTH		64  // num chars for a network (i.e steam) ID
 
 // BUGBUG: Reconcile with or derive this from the engine's internal definition!
@@ -66,12 +74,13 @@
 #define SIGNED_GUID_LEN 32 // Hashed CD Key (32 hex alphabetic chars + 0 terminator )
 
 // Used for networking ehandles.
-#define NUM_ENT_ENTRY_BITS		(MAX_EDICT_BITS + 1)
+#define NUM_ENT_ENTRY_BITS		(MAX_EDICT_BITS + 2)
 #define NUM_ENT_ENTRIES			(1 << NUM_ENT_ENTRY_BITS)
-#define ENT_ENTRY_MASK			(NUM_ENT_ENTRIES - 1)
 #define INVALID_EHANDLE_INDEX	0xFFFFFFFF
 
-#define NUM_SERIAL_NUM_BITS		(32 - NUM_ENT_ENTRY_BITS)
+#define NUM_SERIAL_NUM_BITS		16 // (32 - NUM_ENT_ENTRY_BITS)
+#define NUM_SERIAL_NUM_SHIFT_BITS (32 - NUM_SERIAL_NUM_BITS)
+#define ENT_ENTRY_MASK			(( 1 << NUM_SERIAL_NUM_BITS) - 1)
 
 
 // Networked ehandles use less bits to encode the serial number.
@@ -112,7 +121,7 @@
 #define	FL_INWATER				(1<<9)	// In water
 
 // NOTE if you move things up, make sure to change this value
-#define PLAYER_FLAG_BITS		10
+#define PLAYER_FLAG_BITS		32
 
 #define	FL_FLY					(1<<10)	// Changes the SV_Movestep() behavior to not need to be on ground
 #define	FL_SWIM					(1<<11)	// Changes the SV_Movestep() behavior to not need to be on ground (but stay in water)
@@ -154,7 +163,7 @@
 #define	FL_INWATER				(1<<10)	// In water
 
 // NOTE if you move things up, make sure to change this value
-#define PLAYER_FLAG_BITS		11
+#define PLAYER_FLAG_BITS		32
 
 #define	FL_FLY					(1<<11)	// Changes the SV_Movestep() behavior to not need to be on ground
 #define	FL_SWIM					(1<<12)	// Changes the SV_Movestep() behavior to not need to be on ground (but stay in water)
@@ -249,13 +258,12 @@ enum SolidFlags_t
 	FSOLID_USE_TRIGGER_BOUNDS	= 0x0080,	// Uses a special trigger bounds separate from the normal OBB
 	FSOLID_ROOT_PARENT_ALIGNED	= 0x0100,	// Collisions are defined in root parent's local coordinate space
 	FSOLID_TRIGGER_TOUCH_DEBRIS	= 0x0200,	// This trigger will touch debris objects
-
 #ifdef MAPBASE
-	// From https://developer.valvesoftware.com/wiki/Owner
-	FSOLID_COLLIDE_WITH_OWNER	= 0X0400,
+	FSOLID_COLLIDE_WITH_OWNER	= 0x0400,
+	FSOLID_MAX_BITS	= 11
+#else
+	FSOLID_MAX_BITS	= 10
 #endif
-
-	FSOLID_MAX_BITS = 11
 };
 
 //-----------------------------------------------------------------------------
@@ -439,18 +447,6 @@ typedef CThreadMutex CSourceMutex;
 class CThreadNullMutex;
 typedef CThreadNullMutex CSourceMutex;
 #endif
-
-//Tony; added for IPlayerInfo V3.
-//Putting all standard possible stances, but GetStance in CBasePlayer will only return standing or ducking by default -
-//up to the mod to specify the others, or override what GetStance returns.
-enum player_Stance
-{
-	PINFO_STANCE_STANDING = 0,
-	PINFO_STANCE_DUCKING,
-
-	PINFO_STANCE_SPRINTING,
-	PINFO_STANCE_PRONE,
-};
 
 #endif
 

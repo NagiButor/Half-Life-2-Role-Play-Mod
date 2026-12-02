@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "ai_sentence.h"
 #include "ai_squad.h"
+#include "hl2rpm_audio.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -73,6 +74,12 @@ void CAI_SentenceBase::UpdateSentenceQueue()
 {
 	if ( m_nQueuedSentenceIndex == -1 )
 		return;
+
+	if ( !RPMSpeech::AllowSentence( GetOuter(), engine->SentenceNameFromIndex( m_nQueuedSentenceIndex ) ) )
+	{
+		ClearQueue();
+		return;
+	}
 
 	// Check for timeout
 	if ( m_flQueueTimeout < gpGlobals->curtime )
@@ -149,6 +156,12 @@ int CAI_SentenceBase::PlaySentence( const char *pSentence )
 //-----------------------------------------------------------------------------
 int CAI_SentenceBase::Speak( const char *pSentence, SentencePriority_t nSoundPriority, SentenceCriteria_t nCriteria )
 {
+	if ( !RPMSpeech::AllowSentence( GetOuter(), pSentence ) )
+	{
+		ClearQueue();
+		return -1;
+	}
+
 	if ( !MatchesCriteria(nCriteria) )
 		return -1;
 
@@ -183,6 +196,12 @@ int CAI_SentenceBase::Speak( const char *pSentence, SentencePriority_t nSoundPri
 //-----------------------------------------------------------------------------
 int CAI_SentenceBase::SpeakQueued( const char *pSentence, SentencePriority_t nSoundPriority, SentenceCriteria_t nCriteria )
 {
+	if ( !RPMSpeech::AllowSentence( GetOuter(), pSentence ) )
+	{
+		ClearQueue();
+		return -1;
+	}
+
 	if ( !MatchesCriteria(nCriteria) )
 		return -1;
 

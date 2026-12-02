@@ -60,7 +60,7 @@
 #define	MAX_MAP_MODELS					1024
 #define	MAX_MAP_BRUSHES					8192
 #ifdef MAPBASE
-#define	MAX_MAP_ENTITIES				65536 // According to ficool2, this limit is bogus/not enforced by the engine and can be "safely" raised.
+#define	MAX_MAP_ENTITIES				65536
 #else
 #define	MAX_MAP_ENTITIES				8192
 #endif
@@ -95,13 +95,13 @@
 #define	MAX_MAP_VISIBILITY				0x1000000			// increased BSPVERSION 7
 #define	MAX_MAP_TEXTURES				1024
 #ifdef MAPBASE
-#define MAX_MAP_WORLDLIGHTS				65536 // According to ficool2, this limit is bogus/not enforced by the engine and can be "safely" raised.
+#define MAX_MAP_WORLDLIGHTS				65536
 #else
 #define MAX_MAP_WORLDLIGHTS				8192
 #endif
 #define MAX_MAP_CUBEMAPSAMPLES			1024
 #ifdef MAPBASE
-#define MAX_MAP_OVERLAYS				8192 // According to ficool2, this limit is bogus/not enforced by the engine and can be "safely" raised.
+#define MAX_MAP_OVERLAYS				8192
 #else
 #define MAX_MAP_OVERLAYS				512 
 #endif
@@ -388,7 +388,9 @@ struct lump_t
 	DECLARE_BYTESWAP_DATADESC();
 	int		fileofs, filelen;
 	int		version;		// default to zero
-	char	fourCC[4];		// default to ( char )0, ( char )0, ( char )0, ( char )0
+	// this field was char fourCC[4] previously, but was unused, favoring the LUMP IDs above instead. It has been
+	// repurposed for compression.  0 implies the lump is not compressed.
+	int		uncompressedSize; // default to zero
 };
 
 
@@ -396,7 +398,7 @@ struct dheader_t
 {
 	DECLARE_BYTESWAP_DATADESC();
 	int			ident;
-	int			version;	
+	int			version;
 	lump_t		lumps[HEADER_LUMPS];
 	int			mapRevision;				// the map's revision (iteration, version) number (added BSPVERSION 6)
 };
@@ -431,7 +433,7 @@ struct dgamelumpheader_t
 // This is expected to be a four-CC code ('lump')
 typedef int GameLumpId_t;
 
-// 360 only: game lump is compressed, filelen reflects original size
+// game lump is compressed, filelen reflects original size
 // use next entry fileofs to determine actual disk lump compressed size
 // compression stage ensures a terminal null dictionary entry
 #define GAMELUMPFLAG_COMPRESSED	0x0001
@@ -673,7 +675,7 @@ public:
 	CDispCornerNeighbors	m_CornerNeighbors[4];	// Indexed by CORNER_ defines.
 
 	enum unnamed { ALLOWEDVERTS_SIZE = PAD_NUMBER( MAX_DISPVERTS, 32 ) / 32 };
-	unsigned long	m_AllowedVerts[ALLOWEDVERTS_SIZE];	// This is built based on the layout and sizes of our neighbors
+	uint32	m_AllowedVerts[ALLOWEDVERTS_SIZE];	// This is built based on the layout and sizes of our neighbors
 														// and tells us which vertices are allowed to be active.
 };
 
@@ -794,6 +796,7 @@ struct dfaceid_t
 	DECLARE_BYTESWAP_DATADESC();
 	unsigned short	hammerfaceid;
 };
+
 
 
 // NOTE: Only 7-bits stored!!!

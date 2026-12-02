@@ -14,6 +14,7 @@
 #include "saverestore_utlvector.h"
 #include "vstdlib/random.h"
 #include "gameinterface.h"
+#include "hl2rpm_save_system.h"
 #ifdef MAPBASE
 #include "mapbase/variant_tools.h"
 #include "mapbase/matchers.h"
@@ -3295,7 +3296,7 @@ void CLogicAutosave::InputSave( inputdata_t &inputdata )
 		engine->ClearSaveDir();
 	}
 
-	engine->ServerCommand( "autosave\n" );
+	HL2RPMSaveSystem()->PerformAutoSave( false );
 }
 
 //-----------------------------------------------------------------------------
@@ -3311,6 +3312,8 @@ void CLogicAutosave::InputSaveDangerous( inputdata_t &inputdata )
 #endif
 
 	CBasePlayer *pPlayer = UTIL_PlayerByIndex( 1 );
+	if ( !pPlayer )
+		return;
 
 	if ( g_ServerGameDLL.m_fAutoSaveDangerousTime != 0.0f && g_ServerGameDLL.m_fAutoSaveDangerousTime >= gpGlobals->curtime )
 	{
@@ -3319,7 +3322,7 @@ void CLogicAutosave::InputSaveDangerous( inputdata_t &inputdata )
 		if ( pPlayer->GetDeathTime() == 0.0f || pPlayer->GetDeathTime() > gpGlobals->curtime )
 		{
 			// The player isn't dead, so make the dangerous auto save safe
-			engine->ServerCommand( "autosavedangerousissafe\n" );
+			HL2RPMSaveSystem()->CommitDangerousAutoSave();
 		}
 	}
 
@@ -3330,7 +3333,7 @@ void CLogicAutosave::InputSaveDangerous( inputdata_t &inputdata )
 
 	if ( pPlayer->GetHealth() >= m_minHitPoints )
 	{
-		engine->ServerCommand( "autosavedangerous\n" );
+		HL2RPMSaveSystem()->PerformAutoSave( true );
 		g_ServerGameDLL.m_fAutoSaveDangerousTime = gpGlobals->curtime + inputdata.value.Float();
 
 		// Player must have this much health when we go to commit, or we don't commit.

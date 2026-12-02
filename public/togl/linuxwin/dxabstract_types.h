@@ -1,4 +1,26 @@
 //========= Copyright Valve Corporation, All rights reserved. ============//
+//                       TOGL CODE LICENSE
+//
+//  Copyright 2011-2014 Valve Corporation
+//  All Rights Reserved.
+//
+//  Permission is hereby granted, free of charge, to any person obtaining a copy
+//  of this software and associated documentation files (the "Software"), to deal
+//  in the Software without restriction, including without limitation the rights
+//  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//  copies of the Software, and to permit persons to whom the Software is
+//  furnished to do so, subject to the following conditions:
+//
+//  The above copyright notice and this permission notice shall be included in
+//  all copies or substantial portions of the Software.
+//
+//  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+//  THE SOFTWARE.
 //
 // dxabstract_types.h
 //
@@ -50,14 +72,8 @@ class CGLMFBO;
 	#define TOGL_GLOBAL		DLL_GLOBAL_IMPORT
 #endif
 
-#ifdef OSX
-#error "Do not use this header's types on OSX until togo is ported to Mac!"
-#endif
-
 #define TOGLMETHODCALLTYPE       __stdcall
 //#define TOGLMETHODCALLTYPE
-
-#define DXABSTRACT_BREAK_ON_ERROR() DebuggerBreak()
 
 typedef void* VD3DHWND;
 typedef void* VD3DHANDLE;
@@ -71,25 +87,21 @@ typedef void* VD3DHANDLE;
 //
 #if !defined(_WINNT_)
 
-	typedef int INT;
-	typedef unsigned long ULONG;
-	typedef long LONG;
+    typedef uint32_t UINT;
+	typedef int32_t INT;
+	typedef uint32_t ULONG;
+	typedef int32_t LONG;
 	typedef float FLOAT;
-	typedef unsigned int DWORD;
-	typedef unsigned short WORD;
-	typedef long long LONGLONG;
-	typedef unsigned int UINT;
-	typedef long HRESULT;
-	typedef unsigned char BYTE;
+	typedef uint32_t DWORD;
+	typedef uint16_t WORD;
+	typedef int64_t LONGLONG;
+	typedef int32_t HRESULT;
+	typedef uint8_t BYTE;
 	#define CONST const
 		
-	#if defined(POSIX)
-		typedef size_t ULONG_PTR;
-	#else
-		typedef unsigned long ULONG_PTR;
-	#endif
+    typedef uintptr_t ULONG_PTR;
 
-	typedef ULONG_PTR SIZE_T;
+	typedef size_t SIZE_T;
 
 	typedef const char* LPCSTR;
 	typedef char* LPSTR;
@@ -176,6 +188,25 @@ typedef enum _D3DFORMAT D3DFORMAT;
 #define D3DSP_OPCODESPECIFICCONTROL_MASK 0x00ff0000
 #define D3DSP_OPCODESPECIFICCONTROL_SHIFT 16
 
+// Comparison for dynamic conditional instruction opcodes (i.e. if, breakc)
+typedef enum _D3DSHADER_COMPARISON
+{
+	// < = >
+	D3DSPC_RESERVED0= 0, // 0 0 0
+	D3DSPC_GT       = 1, // 0 0 1
+	D3DSPC_EQ       = 2, // 0 1 0
+	D3DSPC_GE       = 3, // 0 1 1
+	D3DSPC_LT       = 4, // 1 0 0
+	D3DSPC_NE       = 5, // 1 0 1
+	D3DSPC_LE       = 6, // 1 1 0
+	D3DSPC_RESERVED1= 7  // 1 1 1
+} D3DSHADER_COMPARISON;
+
+
+// Comparison is part of instruction opcode token:
+#define D3DSHADER_COMPARISON_SHIFT D3DSP_OPCODESPECIFICCONTROL_SHIFT
+#define D3DSHADER_COMPARISON_MASK  (0x7<<D3DSHADER_COMPARISON_SHIFT)
+
 
 /* Flags to construct D3DRS_COLORWRITEENABLE */
 #define D3DCOLORWRITEENABLE_RED     (1L<<0)
@@ -184,8 +215,6 @@ typedef enum _D3DFORMAT D3DFORMAT;
 #define D3DCOLORWRITEENABLE_ALPHA   (1L<<3)
 
 #define D3DSGR_NO_CALIBRATION 0x00000000L
-	
-#define D3DXINLINE inline
 
 #define D3D_SDK_VERSION   32
 
@@ -364,10 +393,6 @@ typedef enum _D3DFORMAT D3DFORMAT;
                                                                 //      using multisample "centroid" location.
                                                                 //      "Centroid" is some location within the covered
                                                                 //      region of the pixel.
-
-#define D3DXSHADER_DEBUG                    (1 << 0)
-#define D3DXSHADER_AVOID_FLOW_CONTROL       (1 << 9)
-
 
 #define D3DLOCK_READONLY           0x00000010L
 #define D3DLOCK_DISCARD            0x00002000L
@@ -1004,12 +1029,7 @@ typedef enum _D3DSHADER_PARAM_REGISTER_TYPE
     D3DSPR_FORCE_DWORD  = 0x7fffffff,         // force 32-bit size enum
 } D3DSHADER_PARAM_REGISTER_TYPE;
 
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable:4201) // warning C4201: nonstandard extension used : nameless struct/union
-#endif
-
-typedef struct _D3DMATRIX 
+struct D3DMATRIX 
 {
     union 
 	{
@@ -1021,12 +1041,15 @@ typedef struct _D3DMATRIX
             float        _41, _42, _43, _44;
         };
         float m[4][4];
-    };
-} D3DMATRIX;
 
-#ifdef _MSC_VER
-#pragma warning(pop)
+    };
+
+#if defined( WIN32 )
+	operator void* ();
+	bool operator == ( CONST D3DMATRIX& src ) const;
 #endif
+};
+
 
 typedef struct _D3DVERTEXBUFFER_DESC
 {
@@ -1039,15 +1062,6 @@ typedef struct _D3DVERTEXBUFFER_DESC
     DWORD               FVF;
 
 } D3DVERTEXBUFFER_DESC;
-
-class TOGL_CLASS D3DXMATRIX : public D3DMATRIX
-{
-public:
-	D3DXMATRIX operator*( const D3DXMATRIX &o ) const;
-	operator FLOAT* ();
-	float& operator()( int row, int column );
-	const float& operator()( int row, int column ) const;
-};
 
 typedef DWORD D3DCOLOR;
 
@@ -1138,17 +1152,6 @@ typedef enum _D3DPRIMITIVETYPE
 // ------------------------------------------------------------------------------------------------------------------------------ //
 // STRUCTURES
 // ------------------------------------------------------------------------------------------------------------------------------ //
-
-typedef struct TOGL_CLASS D3DXPLANE
-{
-	float& operator[]( int i );
-	bool operator==( const D3DXPLANE &o );
-	bool operator!=( const D3DXPLANE &o );
-	operator float*();
-	operator const float*() const;
-
-	float a, b, c, d;
-} D3DXPLANE;
 
 typedef enum _D3DVERTEXBLENDFLAGS
 {
@@ -1411,33 +1414,6 @@ typedef struct TOGL_CLASS _D3DVECTOR
     float z;
 } D3DVECTOR;
 
-class TOGL_CLASS D3DXVECTOR2
-{
-public:
-    operator FLOAT* ();
-    operator CONST FLOAT* () const;
-
-	float x,y;
-};
-
-class TOGL_CLASS D3DXVECTOR3 : public D3DVECTOR
-{
-public:
-	D3DXVECTOR3() {}
-	D3DXVECTOR3( float a, float b, float c );
-    operator FLOAT* ();
-    operator CONST FLOAT* () const;
-};
-
-typedef enum _D3DXINCLUDE_TYPE
-{
-    D3DXINC_LOCAL,
-
-    // force 32-bit size enum
-    D3DXINC_FORCE_DWORD = 0x7fffffff
-
-} D3DXINCLUDE_TYPE;
-
 typedef struct _D3DLIGHT9 
 {
     D3DLIGHTTYPE    Type;            /* Type of light source */
@@ -1454,30 +1430,6 @@ typedef struct _D3DLIGHT9
     float           Theta;            /* Inner angle of spotlight cone */
     float           Phi;              /* Outer angle of spotlight cone */
 } D3DLIGHT9;
-
-class TOGL_CLASS D3DXVECTOR4
-{
-public:
-	D3DXVECTOR4() {}
-	D3DXVECTOR4( float a, float b, float c, float d );
-
-	float x,y,z,w;
-};
-
-//----------------------------------------------------------------------------
-// D3DXMACRO:
-// ----------
-// Preprocessor macro definition.  The application pass in a NULL-terminated
-// array of this structure to various D3DX APIs.  This enables the application
-// to #define tokens at runtime, before the file is parsed.
-//----------------------------------------------------------------------------
-
-typedef struct _D3DXMACRO
-{
-    LPCSTR Name;
-    LPCSTR Definition;
-
-} D3DXMACRO, *LPD3DXMACRO;
 
 // ------------------------------------------------------------------------------------------------------------------------------ //
 // ------------------------------------------------------------------------------------------------------------------------------ //
@@ -1681,7 +1633,7 @@ struct IDirect3DDevice9Params
 	D3DPRESENT_PARAMETERS	m_presentationParameters;
 };
 
-#define	D3D_MAX_STREAMS	4
+#define	D3D_MAX_STREAMS	5 //9
 struct D3DStreamDesc
 {
 	IDirect3DVertexBuffer9	*m_vtxBuffer;
