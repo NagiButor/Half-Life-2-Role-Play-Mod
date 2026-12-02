@@ -382,7 +382,7 @@ namespace RPMTheft
 			return;
 		s_hLast = pContainer;
 		s_flLast = gpGlobals->curtime;
-		RPMLogic::Toast( pPlayer, "rep", !Q_stricmp( RPMItems::Language(), "russian" ) ? "Кражу заметили!" : "Your theft was seen!", "buttons/button10.wav" );
+		RPMLogic::Toast( pPlayer, "rep", !Q_stricmp( RPMItems::Language(), "russian" ) ? "Кражу заметили!" : "Your theft was seen!", "hl2rpm/ui/relations_ruined_or_bad_karma.wav" );
 		if ( pszFaction && pszFaction[0] && RPMWorld::FactionName( pszFaction )[0] )
 			RPMChar::AddFactionRep( pPlayer, pszFaction, -(int)RPMRPG::Rule( "rep_theft" ) );
 	}

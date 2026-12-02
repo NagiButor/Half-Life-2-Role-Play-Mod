@@ -381,10 +381,10 @@ void CQuestSystem::FireGameEvent( IGameEvent *event )
 		if ( killMatch && killCount > 0 )
 		{
 			st.progress++;
-			SendToastToPlayer( attacker, "quest", UTIL_VarArgs( "Quest progress: %s", GetQuestTitleForStage( *def, st.stage ) ), "friends/friend_join.wav" );
+			SendToastToPlayer( attacker, "quest", UTIL_VarArgs( "Quest progress: %s", GetQuestTitleForStage( *def, st.stage ) ), "" );
 			if ( st.progress >= killCount )
 			{
-				SendToastToPlayer( attacker, "quest", UTIL_VarArgs( "Objective complete: %s", GetQuestTitleForStage( *def, st.stage ) ), "friends/friend_online.wav" );
+				SendToastToPlayer( attacker, "quest", UTIL_VarArgs( "Objective complete: %s", GetQuestTitleForStage( *def, st.stage ) ), "" );
 				st.stage++;
 				st.progress = 0;
 			}
@@ -569,14 +569,14 @@ bool CQuestSystem::CompleteQuest( CBasePlayer *player, const char *questId )
 	}
 	if ( quest_reward_debug.GetBool() )
 	{
-		SendToastToPlayer( player, "quest", UTIL_VarArgs( "Quest completed: %s", questId ? questId : "" ), "friends/friend_online.wav" );
+		SendToastToPlayer( player, "quest", UTIL_VarArgs( "Quest completed: %s", questId ? questId : "" ), "hl2rpm/ui/quest_completed_or_good_karma.wav" );
 		DevMsg( "QuestSystem: CompleteQuest id='%s' def=%p\n", questId ? questId : "", def );
 	}
 	if ( def )
 	{
 		if ( quest_reward_debug.GetBool() )
 		{
-			SendToastToPlayer( player, "quest", UTIL_VarArgs( "Rewards configured: %d", def->rewards.Count() ), "friends/friend_join.wav" );
+			SendToastToPlayer( player, "quest", UTIL_VarArgs( "Rewards configured: %d", def->rewards.Count() ), "" );
 			DevMsg( "QuestSystem: rewards.Count=%d\n", def->rewards.Count() );
 		}
 		for ( int i = 0; i < def->rewards.Count(); ++i )
@@ -712,9 +712,9 @@ void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &de
 	bool ru = RPMLogic::IsRussian();
 	const char *text = obj.text.IsEmpty() ? def.title.Get() : obj.text.Get();
 	if ( progress >= need )
-		SendToastToPlayer( player, "quest", CFmtStr( ru ? "Цель выполнена: %s" : "Objective complete: %s", text ), "friends/friend_online.wav" );
+		SendToastToPlayer( player, "quest", CFmtStr( ru ? "Цель выполнена: %s" : "Objective complete: %s", text ), "" );
 	else if ( need > 1 && progress > was )
-		SendToastToPlayer( player, "quest", CFmtStr( "%s (%d/%d)", text, progress, need ), "friends/friend_join.wav" );
+		SendToastToPlayer( player, "quest", CFmtStr( "%s (%d/%d)", text, progress, need ), "" );
 	SendQuestLogToPlayer( player );
 }
 
@@ -777,7 +777,7 @@ void CQuestSystem::EnterStage( CBasePlayer *player, const char *questId, int sta
 	{
 		const char *text = st->objectives.Count() && !st->objectives[0].text.IsEmpty() ? st->objectives[0].text.Get() : st->title.Get();
 		if ( text && text[0] )
-			SendToastToPlayer( player, "quest", CFmtStr( ru ? "Новая цель: %s" : "New objective: %s", text ), "friends/friend_join.wav" );
+			SendToastToPlayer( player, "quest", CFmtStr( ru ? "Новая цель: %s" : "New objective: %s", text ), "" );
 	}
 	m_LastMarkers = "-";		// the markers of the new objectives at once
 	m_flNextMarkers = 0.0f;
@@ -1113,17 +1113,17 @@ void CQuestSystem::NotifyQuestStateChanged( CBasePlayer *player, const char *que
 	if ( newState == kQuestState_Active )
 	{
 		prefix = ru ? "Новое задание: " : "Quest started: ";
-		sound = "friends/friend_join.wav";
+		sound = "hl2rpm/ui/quest_completed_or_good_karma.wav";
 	}
 	else if ( newState == kQuestState_Completed )
 	{
 		prefix = ru ? "Задание выполнено: " : "Quest completed: ";
-		sound = "friends/friend_online.wav";
+		sound = "hl2rpm/ui/quest_completed_or_good_karma.wav";
 	}
 	else if ( newState == kQuestState_Failed )
 	{
 		prefix = ru ? "Задание провалено: " : "Quest failed: ";
-		sound = "friends/friend_online.wav";
+		sound = "hl2rpm/ui/relations_ruined_or_bad_karma.wav";
 	}
 
 	char msg[512];

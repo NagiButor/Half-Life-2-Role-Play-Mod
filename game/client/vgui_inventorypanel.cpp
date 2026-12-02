@@ -2378,7 +2378,17 @@ public:
             m_Entries.Remove(0);
 
         if (soundName && soundName[0])
-            surface()->PlaySound(soundName);
+        {
+            // Deduplicate identical toast sounds triggered on the same tick/second
+            // (e.g. quest complete + positive rep, or theft + negative rep + enemy).
+            const float flNow = gpGlobals->realtime;
+            if (Q_stricmp(m_LastSound.Get(), soundName) != 0 || (flNow - m_flLastSoundTime) >= 1.5f)
+            {
+                surface()->PlaySound(soundName);
+                m_LastSound = soundName;
+                m_flLastSoundTime = flNow;
+            }
+        }
 
         int sx, sy;
         surface()->GetScreenSize(sx, sy);
@@ -2445,6 +2455,8 @@ private:
         float duration;
     };
     CUtlVector<ToastEntry> m_Entries;
+    CUtlString m_LastSound;
+    float m_flLastSoundTime = -10.0f;
 };
 
 static CToastNotificationPanel *s_pToastNotification = nullptr;

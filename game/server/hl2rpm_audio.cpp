@@ -774,7 +774,7 @@ void RPMAudio::ZoneEnter( int iZone )
 	if ( pFound->GetInt( key, 0 ) )
 		return;
 	pFound->SetInt( key, 1 );
-	RPMLogic::Toast( pPlayer, "location", CFmtStr( IsRussian() ? "Новая локация: %s" : "Location discovered: %s", name ), "friends/friend_online.wav" );
+	RPMLogic::Toast( pPlayer, "location", CFmtStr( IsRussian() ? "Новая локация: %s" : "Location discovered: %s", name ), "hl2rpm/ui/area_discovered.wav" );
 	RPMLogic::AddXP( pPlayer, pZ->GetInt( "discover_xp", 0 ) );
 	RPMAudio::StingerEvent( "location" );
 }

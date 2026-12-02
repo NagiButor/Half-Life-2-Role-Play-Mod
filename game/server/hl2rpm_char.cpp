@@ -331,13 +331,16 @@ namespace RPMChar
 		int after = clamp( before + delta, -100, 100 );
 		r->SetInt( faction, after );
 		const char *name = RPMWorld::FactionName( faction );
-		RPMLogic::Toast( pPlayer, "rep", CFmtStr( IsRussian() ? "Репутация: %s %+d" : "Reputation: %s %+d", name, after - before ), "" );
+		const int applied = after - before;
+		const char *repSound = ( applied > 0 ) ? "hl2rpm/ui/quest_completed_or_good_karma.wav"
+			: ( applied < 0 ) ? "hl2rpm/ui/relations_ruined_or_bad_karma.wav" : "";
+		RPMLogic::Toast( pPlayer, "rep", CFmtStr( IsRussian() ? "Репутация: %s %+d" : "Reputation: %s %+d", name, applied ), repSound );
 		const int hostile = (int)RPMRPG::Rule( "rep_hostile" );
 		if ( before > hostile && after <= hostile && pPlayer )
 		{
 			RPMState::Section( "rep_hostile" )->SetInt( faction, 1 );
 			FactionHatesPlayer( pPlayer, faction );
-			RPMLogic::Toast( pPlayer, "rep", CFmtStr( IsRussian() ? "%s: вы враг" : "%s: you are an enemy", name ), "" );
+			RPMLogic::Toast( pPlayer, "rep", CFmtStr( IsRussian() ? "%s: вы враг" : "%s: you are an enemy", name ), "hl2rpm/ui/relations_ruined_or_bad_karma.wav" );
 		}
 		Dirty();
 	}

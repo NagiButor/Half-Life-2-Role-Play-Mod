@@ -1,5 +1,18 @@
 # HL2RPM — текущее состояние и передача работы
 
+## Новые UI/RPG-звуки, отключение стартовой HL2-музыки на `ck_test` и WebM-интро — 2026-12-02 (собрано в `sdk-2025-x64\src`, проверено в игре, не закоммичено)
+
+1. **Новые звуки событий (`hl2rpm/sound/hl2rpm/ui/*.wav`, `hl2rpm_audio.cpp`, `quest_system.cpp`, `hl2rpm_char.cpp`, `hl2rpm_rpg.cpp`, `vgui_inventorypanel.cpp`)**:
+   - Сконвертированы из `48000 Hz` в нативный формат Source (`44100 Hz`, 16-bit PCM stereo) с чистым подъёмом громкости через мягкий лимитер (`max -0.4 dB`, без клиппинга) и установлены в `hl2rpm/sound/hl2rpm/ui/`:
+     - `area_discovered.wav` (15.0 с, `mean -15.0 dB`) — открытие новой локации (`RPMAudio::ZoneEnter` в `hl2rpm_audio.cpp`).
+     - `quest_completed_or_good_karma.wav` (12.0 с, `mean -11.7 dB`, буст `+7.5 dB` + soft limiter) — старт и завершение квеста (`quest_system.cpp`, убраны все оставшиеся `friends/friend_join.wav` / `friends/friend_online.wav` на прогрессе/целях) и повышение репутации/кармы (`RPMChar::AddFactionRep`, `hl2rpm_char.cpp`).
+     - `relations_ruined_or_bad_karma.wav` (15.0 с, `mean -13.6 dB`) — провал квеста (`quest_system.cpp`), снижение репутации / статус врага фракции (`hl2rpm_char.cpp`) и обнаруженная кража (`hl2rpm_rpg.cpp`).
+   - В `CToastNotificationPanel::ShowToastMessage` (`vgui_inventorypanel.cpp`) добавлен 1.5-секундный дедупликатор одинакового звука, чтобы связанные тосты в одном тике (например, кража + падение репутации + «вы враг») не накладывали длинный звук дважды.
+2. **Убрана стартовая HL2-музыка на `ck_test` (`testmaps/scripts/rpg/music.txt`)**:
+   - Удалены треки `ck_day` (`hl2_song26_trainstation1.mp3`), `ck_night` (`hl2_song27_trainstation2.mp3`), `ck_st_loc` (`hl2_song25_teleporter.mp3`) и `ck_st_quest` (`hl2_song23_suitsong3.mp3`), игравшие при старте `ck_test` и поверх новых звуков событий.
+3. **Расширенное 64-битное WebM-интро (`hl2rpm/media/valve.webm`)**:
+   - Перекодировано из 4K @ 60 fps (`valve_intro_extended_a120e\64 Bit (webm)\media\valve.webm`, перегружавшего CPU-декодер `video64.dll`) в плавный `1920×1080 @ 30 fps` VP9 (`824 kbps`, `yuv420p`, `tile-columns 2`, `1.93 МБ`) + `44100 Hz` stereo Vorbis (`19.68 с`); пересобраны `client.dll` + `server.dll` (`Release|x64`, 0 ошибок).
+
 ## Пост-релизные фиксы x64-порта (проход 6: коренное устранение бага x64 `studiorender.dll` SWSKIN и нормализации `STUDIO_PROC_QUATINTERP` на `group02/male_02.mdl`) — 2026-12-02 (собрано в `sdk-2025-x64\src`, проверено в игре, не закоммичено)
 
 1. **Коренной фикс бага адресной арифметики в закрытой 64-битной `studiorender.dll` Valve (`game/client/hl2rpm_gpuprof_d3d.cpp`, `game/client/cdll_client_int.cpp`)**:
