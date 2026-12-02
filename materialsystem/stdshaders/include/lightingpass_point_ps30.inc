@@ -51,7 +51,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bUSEWORLDTRANSFORM );
-		return ( 528 * m_nUSEWORLDTRANSFORM ) + 0;
+		return ( 126 * m_nUSEWORLDTRANSFORM ) + 0;
 	}
 };
 
@@ -61,9 +61,9 @@ public:
 class lightingpass_point_ps30_Dynamic_Index
 {
 	unsigned int m_nNUM_SHADOWED_COOKIE : 2;
-	unsigned int m_nNUM_SHADOWED : 3;
-	unsigned int m_nNUM_COOKIE : 3;
-	unsigned int m_nNUM_SIMPLE : 4;
+	unsigned int m_nNUM_SHADOWED : 2;
+	unsigned int m_nNUM_COOKIE : 2;
+	unsigned int m_nNUM_SIMPLE : 3;
 #ifdef _DEBUG
 	bool m_bNUM_SHADOWED_COOKIE : 1;
 	bool m_bNUM_SHADOWED : 1;
@@ -73,7 +73,7 @@ class lightingpass_point_ps30_Dynamic_Index
 public:
 	void SetNUM_SHADOWED_COOKIE( int i )
 	{
-		Assert( i >= 0 && i <= 2 );
+		Assert( i >= 0 && i <= 1 );
 		m_nNUM_SHADOWED_COOKIE = i;
 #ifdef _DEBUG
 		m_bNUM_SHADOWED_COOKIE = true;
@@ -82,7 +82,7 @@ public:
 
 	void SetNUM_SHADOWED( int i )
 	{
-		Assert( i >= 0 && i <= 3 );
+		Assert( i >= 0 && i <= 2 );
 		m_nNUM_SHADOWED = i;
 #ifdef _DEBUG
 		m_bNUM_SHADOWED = true;
@@ -91,7 +91,7 @@ public:
 
 	void SetNUM_COOKIE( int i )
 	{
-		Assert( i >= 0 && i <= 3 );
+		Assert( i >= 0 && i <= 2 );
 		m_nNUM_COOKIE = i;
 #ifdef _DEBUG
 		m_bNUM_COOKIE = true;
@@ -100,7 +100,7 @@ public:
 
 	void SetNUM_SIMPLE( int i )
 	{
-		Assert( i >= 0 && i <= 10 );
+		Assert( i >= 0 && i <= 6 );
 		m_nNUM_SIMPLE = i;
 #ifdef _DEBUG
 		m_bNUM_SIMPLE = true;
@@ -125,7 +125,7 @@ public:
 	{
 		Assert( m_bNUM_SHADOWED_COOKIE && m_bNUM_SHADOWED && m_bNUM_COOKIE && m_bNUM_SIMPLE );
 		AssertMsg( !( !m_nNUM_SHADOWED_COOKIE && ( !m_nNUM_SHADOWED && ( !m_nNUM_COOKIE && !m_nNUM_SIMPLE ) ) ), "Invalid combo combination ( !NUM_SHADOWED_COOKIE && ( !NUM_SHADOWED && ( !NUM_COOKIE && !NUM_SIMPLE ) ) )" );
-		return ( 1 * m_nNUM_SHADOWED_COOKIE ) + ( 3 * m_nNUM_SHADOWED ) + ( 12 * m_nNUM_COOKIE ) + ( 48 * m_nNUM_SIMPLE ) + 0;
+		return ( 1 * m_nNUM_SHADOWED_COOKIE ) + ( 2 * m_nNUM_SHADOWED ) + ( 6 * m_nNUM_COOKIE ) + ( 18 * m_nNUM_SIMPLE ) + 0;
 	}
 };
 

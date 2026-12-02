@@ -40,14 +40,18 @@
 #include "tier0/memdbgon.h"
 
 static ConVar r_hl2rpm_post( "r_hl2rpm_post", "1", FCVAR_ARCHIVE,
-	"Post-processing of the frame (deferred renderer): eye adaptation, bloom, color grading, lens effects" );
+	"Post-processing of the frame (deferred renderer): eye adaptation, bloom, filmic tonemapping, grading, lens effects" );
+static ConVar r_hl2rpm_tonemap( "r_hl2rpm_tonemap", "1", FCVAR_ARCHIVE,
+	"Filmic HDR tonemapper: 0 = Legacy Soft-Shoulder, 1 = AgX Punchy (default), 2 = ACES Filmic, 3 = Khronos PBR Neutral", true, 0.0f, true, 3.0f );
+static ConVar r_hl2rpm_exposure_bias( "r_hl2rpm_exposure_bias", "1.0", FCVAR_ARCHIVE,
+	"Manual exposure multiplier before filmic tonemapping", true, 0.25f, true, 4.0f );
 static ConVar r_hl2rpm_exposure( "r_hl2rpm_exposure", "1", FCVAR_ARCHIVE,
 	"Eye adaptation: dark places brighten up after a moment, bright ones dim down" );
-static ConVar r_hl2rpm_exposure_key( "r_hl2rpm_exposure_key", "0.15", 0,
-	"Eye adaptation: average luminance of the frame that keeps the exposure at 1", true, 0.001f, true, 1.0f );
+static ConVar r_hl2rpm_exposure_key( "r_hl2rpm_exposure_key", "0.18", 0,
+	"Eye adaptation: average linear luminance of the frame that keeps the exposure at 1", true, 0.001f, true, 1.0f );
 static ConVar r_hl2rpm_exposure_adapt( "r_hl2rpm_exposure_adapt", "0.65", 0,
 	"Eye adaptation: how far the eye adapts (0 = not at all, 1 = every scene to the same brightness)", true, 0.0f, true, 1.0f );
-static ConVar r_hl2rpm_exposure_min( "r_hl2rpm_exposure_min", "0.8", 0,
+static ConVar r_hl2rpm_exposure_min( "r_hl2rpm_exposure_min", "0.55", 0,
 	"Eye adaptation: lowest exposure (bright scenes)", true, 0.1f, true, 1.0f );
 static ConVar r_hl2rpm_exposure_max( "r_hl2rpm_exposure_max", "3.5", 0,
 	"Eye adaptation: highest exposure (dark rooms by day)", true, 1.0f, true, 16.0f );
@@ -61,14 +65,14 @@ static ConVar r_hl2rpm_exposure_debug( "r_hl2rpm_exposure_debug", "0", 0,
 	"Eye adaptation: print the measured / adapted luminance and the exposure twice a second" );
 
 static ConVar r_hl2rpm_bloom( "r_hl2rpm_bloom", "1", FCVAR_ARCHIVE, "Bloom: the glow around bright light" );
-static ConVar r_hl2rpm_bloom_strength( "r_hl2rpm_bloom_strength", "0.05", 0, "Bloom strength", true, 0.0f, true, 2.0f );
-static ConVar r_hl2rpm_bloom_threshold( "r_hl2rpm_bloom_threshold", "0.95", 0, "Bloom: brightness (after the exposure) it starts at", true, 0.0f, true, 8.0f );
+static ConVar r_hl2rpm_bloom_strength( "r_hl2rpm_bloom_strength", "0.045", 0, "Bloom strength", true, 0.0f, true, 2.0f );
+static ConVar r_hl2rpm_bloom_threshold( "r_hl2rpm_bloom_threshold", "1.55", 0, "Bloom: linear HDR brightness (after exposure) it starts at", true, 0.0f, true, 8.0f );
 static ConVar r_hl2rpm_bloom_knee( "r_hl2rpm_bloom_knee", "0.5", 0, "Bloom: softness of the threshold", true, 0.01f, true, 4.0f );
-static ConVar r_hl2rpm_lensdirt( "r_hl2rpm_lensdirt", "0.25", 0, "Bloom: lens dirt lit by bright light", true, 0.0f, true, 4.0f );
+static ConVar r_hl2rpm_lensdirt( "r_hl2rpm_lensdirt", "0.20", 0, "Bloom: lens dirt lit by bright light", true, 0.0f, true, 4.0f );
 
 static ConVar r_hl2rpm_grade( "r_hl2rpm_grade", "1", FCVAR_ARCHIVE, "Color grading: contrast, saturation, soft highlights" );
-static ConVar r_hl2rpm_contrast( "r_hl2rpm_contrast", "0.1", 0, "Color grading: S-curve of contrast (0..1)", true, 0.0f, true, 1.0f );
-static ConVar r_hl2rpm_saturation( "r_hl2rpm_saturation", "1.05", 0, "Color grading: saturation", true, 0.0f, true, 2.0f );
+static ConVar r_hl2rpm_contrast( "r_hl2rpm_contrast", "0.0", 0, "Color grading: extra S-curve of contrast (0..1; AgX/ACES already provide filmic contrast)", true, 0.0f, true, 1.0f );
+static ConVar r_hl2rpm_saturation( "r_hl2rpm_saturation", "1.04", 0, "Color grading: saturation", true, 0.0f, true, 2.0f );
 static ConVar r_hl2rpm_shoulder( "r_hl2rpm_shoulder", "0.7", 0, "Color grading: where the highlights start to roll off (0.5..1)", true, 0.3f, true, 1.0f );
 static ConVar r_hl2rpm_tint( "r_hl2rpm_tint", "1 1 1", 0, "Color grading: color balance (r g b)" );
 
@@ -112,6 +116,7 @@ static IMaterial *g_pMatBloomDown[ POSTFX_LEVELS ];
 static IMaterial *g_pMatBloomUp[ POSTFX_LEVELS ];
 static IMaterial *g_pMatFinal = NULL;
 static IMaterial *g_pMatDoF = NULL;
+static IMaterial *g_pMatHDRBlit = NULL;
 static bool g_bMaterialsTried = false;
 
 static bool s_bResetAdaptation = true;
@@ -338,6 +343,7 @@ static bool EnsureMaterials()
 		}
 
 		g_pMatDoF = MakeMaterial( "__hl2rpm_dof", new KeyValues( "HL2RPM_DOF" ) );
+		g_pMatHDRBlit = MakeMaterial( "__hl2rpm_hdrblit", new KeyValues( "HL2RPM_HDRBLIT" ) );
 	}
 
 	bool bOk = IsOk( g_pMatLum[0] ) && IsOk( g_pMatLum[1] ) && IsOk( g_pMatLum[2] ) && IsOk( g_pMatBloomPre ) && IsOk( g_pMatFinal );
@@ -365,6 +371,7 @@ void DeferredPostFX_Shutdown()
 	}
 	if ( g_pMatFinal ) { g_pMatFinal->DecrementReferenceCount(); g_pMatFinal = NULL; }
 	if ( g_pMatDoF ) { g_pMatDoF->DecrementReferenceCount(); g_pMatDoF = NULL; }
+	if ( g_pMatHDRBlit ) { g_pMatHDRBlit->DecrementReferenceCount(); g_pMatHDRBlit = NULL; }
 	g_bMaterialsTried = false;
 
 	// (the material system outlives the client DLL: a texture still pointing at a regenerator
@@ -440,7 +447,7 @@ static void PrintAdaptation( const postfxData_t &data )
 //-----------------------------------------------------------------------------
 extern bool HL2RPM_IsDialogOpen();	// vgui_dialogpanel.cpp
 
-void DeferredPostFX_DrawDoF( const CViewSetup &view )
+void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 {
 	static float s_flFocus = 512.0f;
 	static float s_flDialog = 0.0f;
@@ -501,13 +508,11 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view )
 	const float flFocal = 12.0f / Max( flTanV, 0.01f );
 	const float flScale = 0.5f * vh * ( flFocal * flFocal / ( 2.8f * 24.0f ) ) / 19.05f * flFactor;
 
-	static int s_iFrame = 0;
-	s_iFrame = ( s_iFrame + 1 ) & 1023;
-
 	postfxData_t data;
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)fbw, (float)fbh );
 	data.vecDoF.Init( flScale, 1.0f / s_flFocus, r_hl2rpm_dof_max.GetFloat() * vh / 900.0f, bDebug ? 1.0f : 0.0f );
-	data.vecLens.Init( 0.0f, 0.0f, 0.0f, (float)s_iFrame );
+	data.vecLens.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+	data.vecHDR.Init( bHDRScene ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), 0.0f );
 	QUEUE_FIRE( CommitPostFXData, data );
 
 	if ( bDebug )
@@ -540,10 +545,56 @@ bool DeferredPostFX_IsActive()
 	return IsPostFXActive() && EnsureMaterials();
 }
 
+bool DeferredPostFX_WantsSharpen()
+{
+	return IsPostFXActive() && r_hl2rpm_sharpen.GetFloat() > 0.001f;
+}
+
+bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect )
+{
+	if ( !pRenderContext || !pDestTex || pDestTex->IsError() )
+		return false;
+	ITexture *pSceneCopy = GetDefRT_SceneCopy();
+	if ( !pSceneCopy || pSceneCopy->IsError() || !EnsureMaterials() || !IsOk( g_pMatHDRBlit ) )
+		return false;
+
+	int rtW = 0, rtH = 0;
+	pRenderContext->GetRenderTargetDimensions( rtW, rtH );
+	Rect_t src;
+	if ( pSrcRect )
+		src = *pSrcRect;
+	else
+	{
+		src.x = 0; src.y = 0;
+		src.width = rtW; src.height = rtH;
+	}
+	src.width = Clamp( src.width, 1, pSceneCopy->GetActualWidth() - src.x );
+	src.height = Clamp( src.height, 1, pSceneCopy->GetActualHeight() - src.y );
+
+	// Same-format RGBA16F -> RGBA16F copy first (always legal in D3D9)
+	pRenderContext->CopyRenderTargetToTextureEx( pSceneCopy, 0, &src, &src );
+
+	const int dstW = pDstRect ? pDstRect->width : pDestTex->GetActualWidth();
+	const int dstH = pDstRect ? pDstRect->height : pDestTex->GetActualHeight();
+	const int dstX = pDstRect ? pDstRect->x : 0;
+	const int dstY = pDstRect ? pDstRect->y : 0;
+
+	ITexture *pSavedCopy = pRenderContext->GetFrameBufferCopyTexture( 0 );
+	pRenderContext->SetFrameBufferCopyTexture( pSceneCopy, 0 );
+	pRenderContext->PushRenderTargetAndViewport( pDestTex, dstX, dstY, dstW, dstH );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatHDRBlit, 0, 0, dstW, dstH,
+		src.x, src.y, src.x + src.width - 1, src.y + src.height - 1,
+		pSceneCopy->GetActualWidth(), pSceneCopy->GetActualHeight() );
+	pRenderContext->PopRenderTargetAndViewport();
+	pRenderContext->SetFrameBufferCopyTexture( pSavedCopy, 0 );
+	return true;
+}
+
 //-----------------------------------------------------------------------------
 // Frame
 //-----------------------------------------------------------------------------
-void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH, bool bFusedFXAA )
+void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
+	bool bHDRInput, bool bPostPassHandlesGrain )
 {
 	if ( !IsPostFXActive() || !EnsureMaterials() )
 		return;
@@ -687,9 +738,9 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)vw, (float)vh );
 	const float flBx = (float)lw[1] / sw / aw, flBy = (float)lh[1] / sh / ah;
 	data.vecFrameToBloom.Init( fbw * flBx, fbh * flBy, -sx * flBx, -sy * flBy );
+	data.vecHDR.Init( bHDRInput ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), bPostPassHandlesGrain ? 1.0f : 0.0f );
 
-	// vecLevelTexel[0].z carries the fused FXAA flag for hl2rpm_postfx_ps30 (unused by bloom pass 0)
-	data.vecLevelTexel[0].Init( 1.0f / fbw, 1.0f / fbh, ( bFusedFXAA && !bUseSource ) ? 1.0f : 0.0f, 1.0f );
+	data.vecLevelTexel[0].Init( 1.0f / fbw, 1.0f / fbh, 1.0f, 1.0f );
 	data.vecLevelRect[0].Init( ( sx + 0.5f ) / fbw, ( sy + 0.5f ) / fbh, ( sx + sw - 0.5f ) / fbw, ( sy + sh - 0.5f ) / fbh );
 	for ( int k = 1; k < POSTFX_LEVELS; k++ )
 	{

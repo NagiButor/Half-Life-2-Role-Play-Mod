@@ -157,32 +157,35 @@ namespace
 					{
 						const float fx = WrapI( i - 1, INNER ) / (float)INNER;
 
-						// 4-octave Perlin fbm (grand fronts + low-frequency billows)
-						const float p2  = PerlinPeriodic( fx * 2,  fy * 2,  fz * 2,  2,  0x1233u );
-						const float p4  = PerlinPeriodic( fx * 4,  fy * 4,  fz * 4,  4,  0x1234u );
-						const float p8  = PerlinPeriodic( fx * 8,  fy * 8,  fz * 8,  8,  0x1235u );
-						const float p16 = PerlinPeriodic( fx * 16, fy * 16, fz * 16, 16, 0x1236u );
-						float flPerlin = ( p2 + 0.65f * p4 + 0.35f * p8 + 0.18f * p16 ) / 2.18f;
-						flPerlin = clamp( flPerlin * 1.15f + 0.5f, 0.0f, 1.0f );
+						// Phase 6 (Iter 4): Compact Worley-dominant cauliflower domes (zero Perlin worm-streaks!)
+						// All octaves <= 12 cells in 62 voxels (>5 voxels/cell = 100% Nyquist-clean under trilinear).
+						const float p4  = PerlinPeriodic( fx * 4,  fy * 4,  fz * 4,  4,  0x1233u );
+						const float p8  = PerlinPeriodic( fx * 8,  fy * 8,  fz * 8,  8,  0x1234u );
+						const float p12 = PerlinPeriodic( fx * 12, fy * 12, fz * 12, 12, 0x1235u );
+						float flPerlin = ( p4 * 0.55f + p8 * 0.30f + p12 * 0.15f );
+						flPerlin = clamp( flPerlin * 1.38f + 0.5f, 0.0f, 1.0f );
 
 						const float w4  = WorleyPeriodic( fx * 4,  fy * 4,  fz * 4,  4,  0xA11u );
+						const float w6  = WorleyPeriodic( fx * 6,  fy * 6,  fz * 6,  6,  0xA66u );
 						const float w8  = WorleyPeriodic( fx * 8,  fy * 8,  fz * 8,  8,  0xB22u );
-						const float w16 = WorleyPeriodic( fx * 16, fy * 16, fz * 16, 16, 0xC33u );
-						const float w24 = WorleyPeriodic( fx * 24, fy * 24, fz * 24, 24, 0xD44u );
+						const float w12 = WorleyPeriodic( fx * 12, fy * 12, fz * 12, 12, 0xB88u );
 
-						// Convex Perlin-Worley base shape normalized to [0..1] (bright inside puffs, eroded at cracks)
-						const float flWorleyFbm = w4 * 0.625f + w8 * 0.25f + w16 * 0.125f;
-						const float flPwErode  = clamp( Remap( flPerlin, ( 1.0f - flWorleyFbm ) * 0.50f, 1.0f, 0.0f, 1.0f ), 0.0f, 1.0f );
-						const float flPwDilate = clamp( Remap( flPerlin, -flWorleyFbm * 0.45f, 1.0f, 0.0f, 1.0f ), 0.0f, 1.0f );
-						const float flShapeRaw = 0.55f * flPwErode + 0.45f * flPwDilate;
-						const float flShape    = clamp( ( flShapeRaw - 0.10f ) / ( 0.78f - 0.10f ), 0.0f, 1.0f );
+						// Billowing round Worley domes modulated by Perlin -> compact cauliflower cumulus clusters!
+						const float flWorleyBase = w4 * 0.48f + w6 * 0.32f + w8 * 0.20f;
+						const float flPwCleft    = clamp( Remap( flPerlin, ( 1.0f - flWorleyBase ) * 0.58f, 1.0f, 0.0f, 1.0f ), 0.0f, 1.0f );
+						const float flShapeRaw   = flWorleyBase * 0.58f + flPwCleft * 0.42f;
+						const float flShape      = clamp( ( flShapeRaw - 0.18f ) / ( 0.84f - 0.18f ), 0.0f, 1.0f );
 
-						// Pre-packed octaves so the pixel shader gets mid, fine & wispy detail in one Noise3D fetch
-						const float flDetailMid  = clamp( w4 * 0.55f + w8 * 0.30f + w16 * 0.15f, 0.0f, 1.0f );
-						const float flDetailFine = clamp( w8 * 0.50f + w16 * 0.35f + w24 * 0.15f, 0.0f, 1.0f );
-						const float flWispP = PerlinPeriodic( fx * 6, fy * 6, fz * 6, 6, 0xE55u ) * 0.65f
-							+ PerlinPeriodic( fx * 12, fy * 12, fz * 12, 12, 0xE56u ) * 0.35f;
-						const float flDetailWisp = clamp( flWispP * 1.1f + 0.5f, 0.0f, 1.0f );
+						// High-contrast cellular cauliflower lobes (full 0..1 dynamic range for crisp carving!)
+						const float flMidRaw    = w4 * 0.52f + w8 * 0.48f;
+						const float flFineRaw   = w8 * 0.45f + w12 * 0.55f;
+						const float flDetailMid  = clamp( ( flMidRaw  - 0.22f ) / 0.62f, 0.0f, 1.0f );
+						const float flDetailFine = clamp( ( flFineRaw - 0.24f ) / 0.60f, 0.0f, 1.0f );
+
+						// Crisp wispy laced edges (Perlin + Worley mix for photographic frayed fringes)
+						const float flWispP = PerlinPeriodic( fx * 6, fy * 6, fz * 6, 6, 0xE54u ) * 0.58f
+							+ PerlinPeriodic( fx * 12, fy * 12, fz * 12, 12, 0xE56u ) * 0.42f;
+						const float flDetailWisp = clamp( ( flWispP * 1.35f + 0.5f ) * 0.65f + w6 * 0.35f, 0.0f, 1.0f );
 
 						pixelWriter.WritePixel( ToByte( flShape ), ToByte( flDetailMid ), ToByte( flDetailFine ), ToByte( flDetailWisp ) );
 					}
@@ -220,16 +223,19 @@ namespace
 				{
 					const float fx = x / (float)SIZE;
 
-					// big blobs of more / less cloud
+					// High-contrast cellular + Perlin cloud clusters (isolated fair cumulus domes & dramatic storm crevices!)
 					float flCov = 0.0f, flAmp = 1.0f, flNorm = 0.0f;
 					for ( int o = 0; o < 4; o++ )
 					{
-						const int p = 3 << o;
+						const int p = 4 << o;
 						flCov += flAmp * PerlinPeriodic( fx * p, fy * p, 0.37f, p, 0x51u + o );
 						flNorm += flAmp;
-						flAmp *= 0.55f;
+						flAmp *= 0.52f;
 					}
-					flCov = clamp( flCov / flNorm * 0.9f + 0.5f, 0.0f, 1.0f );
+					const float flCovW = WorleyPeriodic( fx * 5, fy * 5, 0.23f, 5, 0x61u ) * 0.65f
+						+ WorleyPeriodic( fx * 10, fy * 10, 0.61f, 10, 0x62u ) * 0.35f;
+					const float flCovP = clamp( flCov / flNorm * 1.15f + 0.5f, 0.0f, 1.0f );
+					flCov = clamp( ( flCovP * 0.58f + flCovW * 0.42f - 0.14f ) / 0.72f, 0.0f, 1.0f );
 
 					// cloud type variation (very low frequency)
 					float flType = PerlinPeriodic( fx * 2, fy * 2, 0.71f, 2, 0x77u ) * 0.5f

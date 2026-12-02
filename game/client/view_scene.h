@@ -37,6 +37,9 @@ extern int g_viewscene_refractUpdateFrame;
 extern bool g_bAllowMultipleRefractUpdatesPerScenePerFrame;
 bool DrawingShadowDepthView( void );
 bool DrawingMainView();
+bool DeferredHDRScene_IsActive();
+ITexture *GetDefRT_Scene();
+bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect );
 
 inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate = false )
 {
@@ -55,7 +58,10 @@ inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate 
 		rect.y = y;
 		rect.width = w;
 		rect.height = h;
-		pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
+		if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
+			DeferredPostFX_BlitHDRToLDR( pRenderContext, pTexture, &rect, NULL );
+		else
+			pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
 
 		g_viewscene_refractUpdateFrame = gpGlobals->framecount;
 	}

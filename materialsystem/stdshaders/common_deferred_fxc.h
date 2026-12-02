@@ -10,6 +10,7 @@
 
 #include "common_fxc.h"
 #include "deferred_global_common.h"
+#include "common_pbr_fxc.h"
 #include "common_lighting_fxc.h"
 #include "common_shadowmapping_fxc.h"
 

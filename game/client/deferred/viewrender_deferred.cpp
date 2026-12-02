@@ -51,6 +51,7 @@
 #include "vgui/IPanel.h"
 #include "vgui_controls/Controls.h"
 #include "debugoverlay_shared.h"
+#include "engine/IStaticPropMgr.h"
 
 //#include "viewrender_deferred_helper.h" // doesn't seem to be working, let's not hook into the engine dll
 
@@ -58,6 +59,10 @@
 
 // HL2RPM: see CBaseWorldViewDeferred::DrawExecute (viewrender.cpp draws the ropes)
 extern bool g_bDeferredHoldRopes;
+
+// HL2RPM (Phase 2): tracks whether any static prop or dynamic entity received a bullet/blood decal on this map
+bool g_bDeferredStaticPropDecalsDirty = false;
+bool g_bDeferredEntityDecalsDirty = false;
 
 extern ConVar r_drawopaquerenderables;
 extern ConVar r_entityclips;
@@ -119,6 +124,7 @@ CON_COMMAND( r_deferred_skyatmo_lut_rebuild, "Rebuild all atmosphere LUTs" )
 void DeferredSkyLUT_ForceRebuild()
 {
 	s_bForceSkyAtmoLUT = true;
+	DeferredUpdateSkyIBL( true );
 }
 
 // the global light as committed to the shaders this frame (after the temporal smoothing,
@@ -129,6 +135,7 @@ static lightData_Global_t s_csmLightState;
 static bool s_bCsmLightStateValid = false;
 static bool s_bGlobalLightSmoothed = false;
 static bool s_bMainViewSkySkipActive = false;
+static bool s_bHDRSceneActive = false;
 
 // HL2RPM: smart sun-angle quantization for CSM stability (eliminates crawling shadow-edge
 // stairs while the timecycle continuously rotates the sun; sky/atmosphere stay continuous).
@@ -530,6 +537,7 @@ protected:
 	virtual bool	IsMainCompositeView() const { return false; }
 	virtual bool	IsEyeInFogVolume() const { return false; }
 	void			DrawTranslucentModelsOpaqueParts( bool bComposite, bool bSkybox = false );
+	void			MarkTranslucentModelsOpaquePartsDrawn( bool bSkybox = false );
 	bool			DrawDetailSpritesOpaque();
 	// HL2RPM: the grass (detail sprites) into a shadow map - the nearest sun cascades
 	virtual bool	WantsDetailSpriteShadows() const { return false; }
@@ -631,12 +639,18 @@ public:
 
 	static void PushGBuffer( bool bInitial, float zScale = 1.0f, bool bClearDepth = true );
 	static void PopGBuffer();
+	static void PushGBufferDecals();
+	static void PopGBufferDecals();
 
 	virtual bool	IsMainGBufferView() const { return true; }
 
 private:
+	void			CollectDecalCandidateEntities();
+	void			DrawGBufferDecals();
+
 	VisibleFogVolumeInfo_t m_fogInfo;
 	bool m_bDrewSkybox;
+	CUtlVector< IClientRenderable * > m_hDecalEntities;
 };
 
 class CSkyboxViewDeferred : public CGBufferView
@@ -666,28 +680,39 @@ protected:
 	bool		m_bGBufferPass;
 };
 
-class CPostLightingView : public CBaseWorldViewDeferred
+// HL2RPM (Phase 2): draws ONLY the 2D skybox into the active 3D scene RT before LIGHTING_GLOBAL
+class C2DSkyboxViewDeferred : public CBaseWorldViewDeferred
 {
-	DECLARE_CLASS( CPostLightingView, CBaseWorldViewDeferred );
+	DECLARE_CLASS( C2DSkyboxViewDeferred, CBaseWorldViewDeferred );
 public:
-	CPostLightingView(CViewRender *pMainView) : CBaseWorldViewDeferred( pMainView )
-	{
-	}
+	C2DSkyboxViewDeferred( CViewRender *pMainView ) : CBaseWorldViewDeferred( pMainView ) {}
+
+	virtual bool	ShouldCacheLists() { return r_deferred_gbuffer_listcache.GetBool(); }
 
 	void			Setup( const CViewSetup &view );
 	void			Draw();
+};
 
-	virtual void	PushView( float waterHeight );
-	virtual void	PopView();
+// HL2RPM (Phase 2): Full Deferred PBR main forward pass (DEFERRED_RENDER_STAGE_FORWARD_ONLY).
+// Opaque DEFERRED_BRUSH/MODEL/EYES/TEETH/DECAL skip via Draw(false) while water surfaces,
+// func_reflective_glass mirrors, UnlitGeneric lights/screens, DEFERRED_GLASS, $deferredtranslucent
+// models and particles draw with exact HW Z-test and zero opaque world/prop shading cost.
+class CMainForwardViewDeferred : public CBaseWorldViewDeferred
+{
+	DECLARE_CLASS( CMainForwardViewDeferred, CBaseWorldViewDeferred );
+public:
+	CMainForwardViewDeferred( CViewRender *pMainView ) : CBaseWorldViewDeferred( pMainView ) {}
 
-	virtual void	DrawWorldDeferred( float waterZAdjust );
-	virtual void	DrawOpaqueRenderablesDeferred(bool);
+	virtual bool	ShouldCacheLists() { return true; }
+	virtual bool	IsEyeInFogVolume() const { return m_fogInfo.m_bEyeInFogVolume; }
 
-	static void		PushDeferredShadingFrameBuffer();
-	static void		PopDeferredShadingFrameBuffer();
+	void			Setup( const CViewSetup &view, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t &waterInfo );
+	void			Draw();
+	void			DrawHeldRopes();
 
 private:
 	VisibleFogVolumeInfo_t m_fogInfo;
+	WaterRenderInfo_t m_waterInfo;
 };
 
 class CBaseShadowView : public CBaseWorldViewDeferred
@@ -1069,6 +1094,7 @@ public:
 
 	void Setup(  const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& waterInfo );
 	void			Draw();
+	void			DrawWaterSubViewsOnly( bool &bSubViewsRan );
 
 	virtual bool	ShouldCacheLists() { return true; }
 
@@ -1145,6 +1171,7 @@ public:
 
 	void			Setup( const CViewSetup &view, bool bDrawSkybox, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t& info );
 	void			Draw();
+	void			DrawWaterSubViewsOnly( bool &bSubViewsRan );
 
 	class CRefractionView : public CBaseWorldViewDeferred
 	{
@@ -1712,6 +1739,38 @@ void CBaseWorldViewDeferred::DrawTranslucentModelsOpaqueParts( bool bComposite, 
 	}
 }
 
+void CBaseWorldViewDeferred::MarkTranslucentModelsOpaquePartsDrawn( bool bSkybox )
+{
+	if ( !m_pRenderablesList || !( bSkybox || ( m_DrawFlags & DF_DRAW_ENTITITES ) ) || !r_deferred_gbuffer_translucent_models.GetBool() )
+		return;
+
+	CClientRenderablesList::CEntry *pEntities = m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+	const int nEntities = m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+	for ( int i = 0; i < nEntities; i++ )
+	{
+		IClientRenderable *pRenderable = pEntities[i].m_pRenderable;
+		if ( !pRenderable || ( pEntities[i].m_TwoPass & CClientRenderablesList::ENTRY_TWOPASS ) )
+			continue;
+		const model_t *pModel = pRenderable->GetModel();
+		if ( !pModel || modelinfo->GetModelType( pModel ) != mod_studio )
+			continue;
+		if ( pRenderable->IgnoresZBuffer() )
+			continue;
+
+		if ( pRenderable->GetFxBlend() < 255 )
+		{
+			if ( !r_deferred_solid_fading_props.GetBool() )
+				continue;
+			C_BaseEntity *pEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
+			if ( pEntity && ( pEntity->GetRenderMode() != kRenderNormal || pEntity->GetRenderColor().a != 255
+				|| pEntity->m_nRenderFX != kRenderFxNone ) )
+				continue;
+		}
+
+		pEntities[i].m_TwoPass |= CClientRenderablesList::ENTRY_OPAQUE_PARTS_DRAWN;
+	}
+}
+
 // HL2RPM: the detail sprites (grass tufts) are drawn with the translucents, after the
 // G-buffer: lit by the light buffer of whatever was behind them, or with their stock
 // material by a color baked per sprite - grass in the shade of a wall was as bright as in the
@@ -1952,10 +2011,23 @@ void CGlassViewDeferred::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bSavedHDRScene = s_bHDRSceneActive;
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = false;
+		const bool bHDROff = false;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROff );
+	}
 
 	EnableWorldFog();
 	DrawExecute( 0.0f, nViewID, 0.0f );
 
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = true;
+		const bool bHDROn = true;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
+	}
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;
@@ -1990,13 +2062,112 @@ void CGBufferView::Setup( const CViewSetup &view, bool bDrewSkybox )
 	BaseClass::Setup( view );
 
 	m_ClearFlags = 0;
-	m_DrawFlags = DF_DRAW_ENTITITES;
+	m_DrawFlags = DF_DRAW_ENTITITES | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER;
+	// HL2RPM (Phase 2): NEVER draw 2D skybox into the G-buffer; 2D skybox renders directly into
+	// _rt_hl2rpm_scene right before LIGHTING_GLOBAL (which clips sky pixels depth < 0.1).
+}
 
-	m_DrawFlags |= DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER;
+void CGBufferView::CollectDecalCandidateEntities()
+{
+	m_hDecalEntities.RemoveAll();
+	if ( !m_bRenderablesListBuilt || !m_pRenderablesList )
+		return;
 
-#if DEFCFG_DEFERRED_SHADING
-	if ( !bDrewSkybox )
-		m_DrawFlags |= DF_DRAWSKYBOX;
+	// Save brush entities (doors, func_brush) and dynamic opaque entities (NPCs, ragdolls, props)
+	// BEFORE DrawOpaqueRenderables mutates m_pRenderablesList by nulling NPC entries.
+	{
+		CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_OPAQUE_BRUSH ];
+		const int nCount = m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_OPAQUE_BRUSH ];
+		for ( int i = 0; i < nCount; i++ )
+		{
+			if ( pBegin[i].m_pRenderable )
+				m_hDecalEntities.AddToTail( pBegin[i].m_pRenderable );
+		}
+	}
+
+	for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+	{
+		const int group = RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket;
+		CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[ group ];
+		const int nCount = m_pRenderablesList->m_RenderGroupCounts[ group ];
+		for ( int i = 0; i < nCount; i++ )
+		{
+			if ( pBegin[i].m_pRenderable )
+				m_hDecalEntities.AddToTail( pBegin[i].m_pRenderable );
+		}
+	}
+}
+
+void CGBufferView::DrawGBufferDecals()
+{
+#if DEFCFG_DEFERRED_SHADING == 1
+	static ConVarRef r_drawdecals( "r_drawdecals" );
+	static ConVarRef r_renderoverlayfragment( "r_renderoverlayfragment" );
+	static ConVarRef r_drawmodeldecals( "r_drawmodeldecals" );
+
+	const bool bWorldDecals = !r_drawdecals.IsValid() || r_drawdecals.GetBool();
+	const bool bOverlays = !r_renderoverlayfragment.IsValid() || r_renderoverlayfragment.GetBool();
+	const bool bModelDecals = !r_drawmodeldecals.IsValid() || r_drawmodeldecals.GetBool();
+	if ( !bWorldDecals && !bOverlays && !bModelDecals )
+		return;
+
+	GPUPROF_SCOPE( "gbuf_decals" );
+	PushGBufferDecals();
+
+	if ( ( bWorldDecals || bOverlays ) && m_pWorldRenderList )
+	{
+		DrawWorldDeferred( 0.0f );
+	}
+
+	if ( bModelDecals && ( g_bDeferredEntityDecalsDirty || g_bDeferredStaticPropDecalsDirty ) )
+	{
+		if ( g_bDeferredEntityDecalsDirty )
+		{
+			render->SetBlend( 1.0f );
+			const int nDecalEnts = m_hDecalEntities.Count();
+			for ( int i = 0; i < nDecalEnts; i++ )
+			{
+				IClientRenderable *pEnt = m_hDecalEntities[ i ];
+				if ( !pEnt )
+					continue;
+				float color[3];
+				pEnt->GetColorModulation( color );
+				render->SetColorModulation( color );
+				pEnt->DrawModel( STUDIO_RENDER );
+			}
+		}
+
+		// Static prop bullet holes/blood: 0 CPU cost until a static prop actually receives a decal!
+		if ( g_bDeferredStaticPropDecalsDirty && m_bRenderablesListBuilt && m_pRenderablesList )
+		{
+			float one[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			render->SetColorModulation( one );
+			render->SetBlend( 1.0f );
+			IClientRenderable *pBatch[ 512 ];
+			for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+			{
+				const int group = RENDER_GROUP_OPAQUE_STATIC_HUGE + 2 * bucket;
+				CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[ group ];
+				const int nCount = m_pRenderablesList->m_RenderGroupCounts[ group ];
+				int nNum = 0;
+				for ( int i = 0; i < nCount; i++ )
+				{
+					if ( !pBegin[i].m_pRenderable )
+						continue;
+					pBatch[ nNum++ ] = pBegin[i].m_pRenderable;
+					if ( nNum == 512 )
+					{
+						staticpropmgr->DrawStaticProps( pBatch, nNum, DEPTH_MODE_NORMAL, false );
+						nNum = 0;
+					}
+				}
+				if ( nNum > 0 )
+					staticpropmgr->DrawStaticProps( pBatch, nNum, DEPTH_MODE_NORMAL, false );
+			}
+		}
+	}
+
+	PopGBufferDecals();
 #endif
 }
 
@@ -2005,18 +2176,36 @@ void CGBufferView::Draw()
 	VPROF( "CViewRender::ViewDrawScene_NoWater" );
 
 	CMatRenderContextPtr pRenderContext( materials );
-	PIXEVENT( pRenderContext, "CSimpleWorldViewDeferred::Draw" );
+	PIXEVENT( pRenderContext, "CGBufferView::Draw" );
 
 #if defined( _X360 )
 	pRenderContext->PushVertexShaderGPRAllocation( 32 ); //lean toward pixel shader threads
 #endif
 
+	pRenderContext.SafeRelease();
+
 	SetupCurrentView( origin, angles, VIEW_MAIN );
 
 	DrawSetup( 0, m_DrawFlags, 0 );
 
-	const bool bOptimizedGbuffer = DEFCFG_DEFERRED_SHADING == 0;
-	DrawExecute( 0, CurrentViewID(), 0, bOptimizedGbuffer );
+#if DEFCFG_DEFERRED_SHADING == 1
+	CollectDecalCandidateEntities();
+	static ConVarRef r_renderoverlayfragment( "r_renderoverlayfragment" );
+	const int iOldOverlay = r_renderoverlayfragment.IsValid() ? r_renderoverlayfragment.GetInt() : -1;
+	if ( r_renderoverlayfragment.IsValid() )
+		r_renderoverlayfragment.SetValue( 0 );
+#endif
+
+	// Pass bShadowDepth=true ("depth-like opaque pass": disables r_drawdecals & skips OnPostOpaque/translucents)
+	DrawExecute( 0, CurrentViewID(), 0, true );
+
+#if DEFCFG_DEFERRED_SHADING == 1
+	if ( iOldOverlay >= 0 )
+		r_renderoverlayfragment.SetValue( iOldOverlay );
+
+	// Stage 1b: 1-Pass Alpha-Blended PBR Decals into 3x RGBA8888 G-Buffer (Albedo, Normals, Material)
+	DrawGBufferDecals();
+#endif
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
@@ -2076,7 +2265,7 @@ void CGBufferView::PushGBuffer( bool bInitial, float zScale, bool bClearDepth )
 
 #if DEFCFG_DEFERRED_SHADING == 1
 	pRenderContext->SetRenderTargetEx( 2, pNormals );
-	pRenderContext->SetRenderTargetEx( 3, GetDefRT_Specular() );
+	pRenderContext->SetRenderTargetEx( 3, GetDefRT_Material() );
 #elif !DEFCFG_LIGHTCTRL_PACKING
 	pRenderContext->SetRenderTargetEx( 2, GetDefRT_LightCtrl() );
 #endif
@@ -2107,6 +2296,29 @@ void CGBufferView::PopGBuffer()
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
 		DEFERRED_RENDER_STAGE_INVALID );
 
+	pRenderContext->PopRenderTargetAndViewport();
+}
+
+void CGBufferView::PushGBufferDecals()
+{
+	// 3x RGBA8888 MRT (NO R32F bound -> hardware SeparateAlpha blending is 100% D3D9 compliant!)
+	// RT0 = _rt_defAlbedo (has MATERIAL_RT_DEPTH_SHARED -> preserves exact HW Z-buffer from Stage 1a!)
+	// RT1 = _rt_defNormals
+	// RT2 = _rt_defMaterial
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->PushRenderTargetAndViewport( GetDefRT_Albedo() );
+	pRenderContext->SetRenderTargetEx( 1, GetDefRT_Normals() );
+	pRenderContext->SetRenderTargetEx( 2, GetDefRT_Material() );
+	pRenderContext->SetRenderTargetEx( 3, NULL );
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
+		DEFERRED_RENDER_STAGE_GBUFFER_DECALS );
+}
+
+void CGBufferView::PopGBufferDecals()
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
+		DEFERRED_RENDER_STAGE_INVALID );
 	pRenderContext->PopRenderTargetAndViewport();
 }
 
@@ -2201,13 +2413,6 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 {
 	const bool bInvokePreAndPostRender = !m_bGBufferPass;
 
-	if ( m_bGBufferPass )
-	{
-#if DEFCFG_DEFERRED_SHADING
-		m_DrawFlags |= DF_DRAWSKYBOX;
-#endif
-	}
-
 	unsigned char **areabits = render->GetAreaBits();
 	unsigned char *savebits;
 	unsigned char tmpbits[ 32 ];
@@ -2249,7 +2454,14 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 	if ( m_bGBufferPass )
 		PushGBuffer( true, skyScale );
 	else
+	{
+#if DEFCFG_DEFERRED_SHADING == 1
+		CMatRenderContextPtr pRC( materials );
+		pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_FORWARD_ONLY );
+#else
 		PushComposite();
+#endif
+	}
 
 	// Store off view origin and angles
 	SetupCurrentView( origin, angles, iSkyBoxViewID );
@@ -2285,7 +2497,14 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 	g_bDeferredHoldRopes = false;
 
 	// HL2RPM: the opaque meshes of the skybox's translucent models, as in the map
+#if DEFCFG_DEFERRED_SHADING == 1
+	if ( m_bGBufferPass )
+		DrawTranslucentModelsOpaqueParts( false, true );
+	else
+		MarkTranslucentModelsOpaquePartsDrawn( true );
+#else
 	DrawTranslucentModelsOpaqueParts( !m_bGBufferPass, true );
+#endif
 
 	if ( !m_bGBufferPass )
 	{
@@ -2340,18 +2559,20 @@ bool CSkyboxViewDeferred::Setup( const CViewSetup &view, bool bGBuffer, SkyboxVi
 	}
 
 	m_bGBufferPass = bGBuffer;
-	// At this point, we've cleared everything we need to clear
-	// The next path will need to clear depth, though.
-	m_ClearFlags = VIEW_CLEAR_DEPTH; //*pClearFlags;
-	//*pClearFlags &= ~( VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH | VIEW_CLEAR_STENCIL | VIEW_CLEAR_FULL_TARGET );
-	//*pClearFlags |= VIEW_CLEAR_DEPTH; // Need to clear depth after rednering the skybox
-
+#if DEFCFG_DEFERRED_SHADING == 1
+	// In Full Deferred PBR, the post-lighting 3D skybox pass draws ONLY beacons/translucents
+	// and MUST keep the main world HW Z-buffer intact so main geometry occludes skybox sprites!
+	m_ClearFlags = m_bGBufferPass ? VIEW_CLEAR_DEPTH : 0;
+	m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER;
+#else
+	m_ClearFlags = VIEW_CLEAR_DEPTH;
 	m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER;
 	static ConVarRef r_skybox( "r_skybox" );
 	if( !m_bGBufferPass && r_skybox.IsValid() && r_skybox.GetBool() )
 	{
 		m_DrawFlags |= DF_DRAWSKYBOX;
 	}
+#endif
 
 	return true;
 }
@@ -2371,92 +2592,138 @@ void CSkyboxViewDeferred::Draw()
 	DrawInternal(VIEW_3DSKY, pRTColor, pRTDepth);
 }
 
-void CPostLightingView::Setup( const CViewSetup &view )
+void C2DSkyboxViewDeferred::Setup( const CViewSetup &view )
 {
-	m_fogInfo.m_bEyeInFogVolume = false;
-
 	BaseClass::Setup( view );
-
 	m_ClearFlags = 0;
-
-	m_DrawFlags = DF_DRAW_ENTITITES;
-	m_DrawFlags |= DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER;
+	m_DrawFlags = DF_DRAWSKYBOX;
 }
 
-void CPostLightingView::Draw()
+void C2DSkyboxViewDeferred::Draw()
 {
-	VPROF( "CViewRender::ViewDrawScene_NoWater" );
-
-	CMatRenderContextPtr pRenderContext( materials );
-	PIXEVENT( pRenderContext, "CSimpleWorldViewDeferred::Draw" );
-
-#if defined( _X360 )
-	pRenderContext->PushVertexShaderGPRAllocation( 32 ); //lean toward pixel shader threads
-#endif
-
-	ITexture *pTexAlbedo = GetDefRT_Albedo();
-	pRenderContext->CopyRenderTargetToTexture( pTexAlbedo );
-	pRenderContext->PushRenderTargetAndViewport( pTexAlbedo );
-	pRenderContext.SafeRelease();
-	PushComposite();
-
+	VPROF( "C2DSkyboxViewDeferred::Draw" );
 	SetupCurrentView( origin, angles, VIEW_MAIN );
+	DrawSetup( 0, m_DrawFlags, 0 );
+	if ( m_pWorldRenderList )
+	{
+		render->DrawWorldLists( m_pWorldRenderList, DRAWWORLDLISTS_DRAW_SKYBOX, 0.0f );
+	}
+}
 
+void CMainForwardViewDeferred::Setup( const CViewSetup &view, const VisibleFogVolumeInfo_t &fogInfo, const WaterRenderInfo_t &waterInfo )
+{
+	BaseClass::Setup( view );
+	m_ClearFlags = 0;
+	m_DrawFlags = DF_DRAW_ENTITITES | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER;
+	if ( waterInfo.m_bDrawWaterSurface )
+		m_DrawFlags |= DF_RENDER_WATER;
+	m_fogInfo = fogInfo;
+	m_waterInfo = waterInfo;
+}
+
+void CMainForwardViewDeferred::DrawHeldRopes()
+{
+	const bool bEyeUnderWater = m_fogInfo.m_bEyeInFogVolume;
+	bool bWeatherFog = false;
+	if ( bEyeUnderWater )
+	{
+		SetFogVolumeState( m_fogInfo, false );
+	}
+	else
+	{
+		EnableWorldFog();
+		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && EnableWorldFogWithWeather();
+	}
+
+	RopeManager()->DrawRenderCache( false );
+
+	if ( bWeatherFog )
+		EnableWorldFog();
+}
+
+void CMainForwardViewDeferred::Draw()
+{
+	VPROF( "CMainForwardViewDeferred::Draw" );
+	GPUPROF_SCOPE( "forward_only" );
+
+	const view_id_t savedViewID = CurrentViewID();
+	const Vector savedOrigin = CurrentViewOrigin();
+	const QAngle savedAngles = CurrentViewAngles();
+
+	SetupCurrentView( origin, angles, savedViewID );
 	DrawSetup( 0, m_DrawFlags, 0 );
 
-	DrawExecute( 0, CurrentViewID(), 0, false );
+	CMatRenderContextPtr pRenderContext( materials );
+	ITexture *pSaveFrameBufferCopyTexture = pRenderContext->GetFrameBufferCopyTexture( 0 );
+	if ( engine->GetDXSupportLevel() >= 80 )
+		pRenderContext->SetFrameBufferCopyTexture( GetPowerOfTwoFrameBufferTexture() );
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_FORWARD_ONLY );
+	pRenderContext.SafeRelease();
 
-	PopComposite();
+	const bool bEyeUnderWater = m_fogInfo.m_bEyeInFogVolume;
+	bool bWeatherFog = false;
+	if ( bEyeUnderWater )
+	{
+		SetFogVolumeState( m_fogInfo, false );
+	}
+	else
+	{
+		EnableWorldFog();
+		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && EnableWorldFogWithWeather();
+	}
+
+	// Mark translucent models' opaque parts as already drawn in G-Buffer (do NOT redraw them!)
+	MarkTranslucentModelsOpaquePartsDrawn( false );
+
+	// Grass detail sprites were already drawn into G-Buffer & lit -> suppress translucent redraw
+	bool bSuppressDetail = false;
+	{
+		IMaterial *pMat = DetailObjectSystem()->GetDetailSpriteMaterial();
+		const char *pszShader = pMat ? pMat->GetShaderName() : NULL;
+		if ( pszShader && V_strnicmp( pszShader, "DEFERRED_", 9 ) == 0 )
+		{
+			DetailObjectSystem()->SuppressTranslucentSprites( true );
+			bSuppressDetail = true;
+		}
+	}
+
+	// Draw world (water surfaces + any UnlitGeneric / LightmappedReflective brushes; all DEFERRED_BRUSH skip via Draw(false))
+	if ( m_pWorldRenderList )
+	{
+		DrawWorldDeferred( 0.0f );
+	}
+
+	// Draw non-deferred opaque entities (func_reflective_glass mirrors, UnlitGeneric light bulbs/screens, MonitorScreen;
+	// all DEFERRED_MODEL / EYES / TEETH / DECAL skip via Draw(false)). Ropes were already drawn before water/glass views!
+	g_bDeferredHoldRopes = true;
+	if ( m_bRenderablesListBuilt && m_pRenderablesList )
+	{
+		DrawOpaqueRenderablesDeferred( false );
+	}
+	g_bDeferredHoldRopes = false;
+
+	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals
+	if ( m_DrawFlags & DF_DRAW_ENTITITES )
+	{
+		DrawTranslucentRenderables( false, false );
+		DrawNoZBufferTranslucentRenderables();
+	}
+	else
+	{
+		DrawTranslucentWorldInLeaves( false );
+	}
+
+	if ( bSuppressDetail )
+		DetailObjectSystem()->SuppressTranslucentSprites( false );
+	if ( bWeatherFog )
+		EnableWorldFog();
 
 	pRenderContext.GetFrom( materials );
-	pRenderContext->PopRenderTargetAndViewport();
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
+	pRenderContext->SetFrameBufferCopyTexture( pSaveFrameBufferCopyTexture );
+	pRenderContext.SafeRelease();
 
-#if defined( _X360 )
-	pRenderContext->PopVertexShaderGPRAllocation();
-#endif
-}
-
-void CPostLightingView::PushView( float waterHeight )
-{
-	//PushGBuffer( !m_bDrewSkybox );
-	BaseClass::PushView( waterHeight );
-}
-
-void CPostLightingView::PopView()
-{
-	BaseClass::PopView();
-}
-
-void CPostLightingView::DrawWorldDeferred( float waterZAdjust )
-{
-#if 0
-	int iOldDrawFlags = m_DrawFlags;
-
-	m_DrawFlags &= ~DF_DRAW_ENTITITES;
-	m_DrawFlags &= ~DF_RENDER_UNDERWATER;
-	m_DrawFlags &= ~DF_RENDER_ABOVEWATER;
-	m_DrawFlags &= ~DF_DRAW_ENTITITES;
-
-	BaseClass::DrawWorldDeferred( waterZAdjust );
-
-	m_DrawFlags = iOldDrawFlags;
-#endif
-}
-
-void CPostLightingView::DrawOpaqueRenderablesDeferred(bool)
-{
-}
-
-void CPostLightingView::PushDeferredShadingFrameBuffer()
-{
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->PushRenderTargetAndViewport( GetDefRT_Albedo() );
-}
-
-void CPostLightingView::PopDeferredShadingFrameBuffer()
-{
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->PopRenderTargetAndViewport();
+	SetupCurrentView( savedOrigin, savedAngles, savedViewID );
 }
 
 void CBaseShadowView::Setup( const CViewSetup &view, ITexture *pDepthTexture, ITexture *pDummyTexture )
@@ -2978,6 +3245,8 @@ void CDeferredViewRender::LevelInit()
 	s_bCsmSunSnapValid = false;
 	s_bSunSnapCamValid = false;
 	m_bMainViewVisDirty = true;
+	g_bDeferredStaticPropDecalsDirty = false;
+	g_bDeferredEntityDecalsDirty = false;
 	ResetCascadeDelay();
 	DeferredWaterTargets_Invalidate();
 	DeferredShadowCache_InvalidateAll();
@@ -3100,18 +3369,21 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 
 	{
 		CPUPROF_SCOPE( "lighting" );
-		PerformLighting( view );
+		PerformLighting( view, bDrew3dSkybox, nSkyboxVisible );
 	}
 
+#if DEFCFG_DEFERRED_SHADING == 1
+	{
+		CPUPROF_SCOPE( "forward" );
+		ViewDrawForwardDeferred( view, bDrew3dSkybox, nSkyboxVisible, viewID, bDrawViewModel );
+	}
+#else
 	// HL2RPM: volumetric clouds, read by the sky shader during the composite
 	{
 		GPUPROF_SCOPE( "clouds" );
 		WeatherRender_Clouds( view );
 	}
 
-#if DEFCFG_DEFERRED_SHADING
-	ViewCombineDeferredShading( view, viewID );
-#else
 	{
 		CPUPROF_SCOPE( "composite" );
 		ViewDrawComposite( view, bDrew3dSkybox, nSkyboxVisible, nClearFlags, viewID, bDrawViewModel );
@@ -3121,10 +3393,6 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 #if DEFCFG_ENABLE_RADIOSITY
 	if ( r_deferred_radiosity_nodes.GetBool() )
 		DebugRadiosity( view );
-#endif
-
-#if DEFCFG_DEFERRED_SHADING == 1
-	CPostLightingView::PushDeferredShadingFrameBuffer();
 #endif
 
 	#ifdef SHADEREDITOR
@@ -3178,16 +3446,6 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 	// Invoke post-render methods
 	IGameSystem::PostRenderAllSystems();
 
-#if DEFCFG_DEFERRED_SHADING == 1
-	CPostLightingView::PopDeferredShadingFrameBuffer();
-
-	ViewOutputDeferredShading( view );
-
-	// Forward translucent after deferred composite so glass/particles render
-	DrawTranslucentRenderables( true, false );
-	DrawNoZBufferTranslucentRenderables();
-#endif
-
 	FinishCurrentView();
 
 	// Set int rendering parameters back to defaults
@@ -3227,6 +3485,20 @@ void CDeferredViewRender::ViewDrawGBuffer( const CViewSetup &view, bool &bDrew3d
 	AddViewToScene( pGBufferView );
 
 	DrawViewModels( view, bDrawViewModel, true );
+
+	// HL2RPM (Phase 3): Capture active local env_cubemap for indoor Specular IBL (ignore defaultcubemap!)
+	{
+		static ConVarRef mat_hl2rpm_map_cubemaps( "mat_hl2rpm_map_cubemaps" );
+		ITexture *pLocalCube = NULL;
+		if ( !mat_hl2rpm_map_cubemaps.IsValid() || mat_hl2rpm_map_cubemaps.GetBool() )
+		{
+			CMatRenderContextPtr pRC( materials );
+			ITexture *pCand = pRC->GetLocalCubemap();
+			if ( pCand && !pCand->IsError() && V_stristr( pCand->GetName(), "defaultcubemap" ) == NULL )
+				pLocalCube = pCand;
+		}
+		QUEUE_FIRE( CommitTexture_LocalCubemap, pLocalCube );
+	}
 
 	SetupCurrentView( oldOrigin, oldAngles, oldViewID );
 }
@@ -3313,43 +3585,41 @@ void CDeferredViewRender::ViewDrawComposite( const CViewSetup &view, bool &bDrew
 	DrawViewModels( view, bDrawViewModel, false );
 }
 
-void CDeferredViewRender::ViewCombineDeferredShading( const CViewSetup &view, view_id_t viewID )
+void CDeferredViewRender::Draw2DSkyboxDeferred( const CViewSetup &view, SkyboxVisibility_t nSkyboxVisible )
 {
-#if DEFCFG_DEFERRED_SHADING == 1
+	if ( nSkyboxVisible == SKYBOX_NOT_VISIBLE )
+		return;
 
-	DrawLightPassFullscreen( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_SCREENSPACE_SHADING ),
-		view.width, view.height );
+	static ConVarRef r_skybox( "r_skybox" );
+	if ( r_skybox.IsValid() && !r_skybox.GetBool() )
+		return;
 
-	g_viewscene_refractUpdateFrame = gpGlobals->framecount - 1;
+	if ( m_bMainViewVisDirty )
+	{
+		unsigned int visFlags;
+		SetupVis( view, visFlags, NULL );
+		m_bMainViewVisDirty = false;
+	}
 
-	m_BaseDrawFlags = 0;
+	// Enable sky-skip so procsky_atmo clips covered geometry pixels (depth >= 0.1)
+	s_bMainViewSkySkipActive = true;
+	{
+		const bool bSkipOn = true;
+		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOn );
+	}
 
-	SetupCurrentView( view.origin, view.angles, viewID );
+	{
+		GPUPROF_SCOPE( "sky2d" );
+		CRefPtr<C2DSkyboxViewDeferred> pSky2D = new C2DSkyboxViewDeferred( this );
+		pSky2D->Setup( view );
+		AddViewToScene( pSky2D );
+	}
 
-	IGameSystem::PreRenderAllSystems();
-
-	ParticleMgr()->IncrementFrameCode();
-
-	MDLCACHE_CRITICAL_SECTION();
-
-	CRefPtr<CPostLightingView> pPostLightingView = new CPostLightingView( this );
-	pPostLightingView->Setup( view );
-	AddViewToScene( pPostLightingView );
-
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->ClearBuffers( false, true );
-
-#else
-
-#endif
-}
-
-void CDeferredViewRender::ViewOutputDeferredShading( const CViewSetup &view )
-{
-#if DEFCFG_DEFERRED_SHADING
-	DrawLightPassFullscreen( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_SCREENSPACE_COMBINE ),
-		view.width, view.height );
-#endif
+	s_bMainViewSkySkipActive = false;
+	{
+		const bool bSkipOff = false;
+		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
+	}
 }
 
 void CDeferredViewRender::DrawSkyboxComposite( const CViewSetup &view, const bool &bDrew3dSkybox )
@@ -3524,6 +3794,65 @@ static void DeferredSoftParticleDepth( const CViewSetup &view )
 		pDepth->GetActualWidth(), pDepth->GetActualHeight() );
 }
 
+// HL2RPM (Phase 2): restores the shared HW Z-buffer from _rt_defProjDepth (0.05 ms)
+// ONLY when planar water or reflective glass sub-views ran and may have cleared shared depth.
+static void DeferredRestoreHWDepthFromGBuffer( const CViewSetup &view )
+{
+	static IMaterial *s_pMatRestoreDepth = NULL;
+	if ( !s_pMatRestoreDepth )
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_DEPTHALPHA" );
+		pKV->SetInt( "$mode", 1 );
+		s_pMatRestoreDepth = materials->CreateMaterial( "__hl2rpm_restore_hwdepth", pKV );
+		if ( !s_pMatRestoreDepth )
+			return;
+		s_pMatRestoreDepth->IncrementReferenceCount();
+	}
+	if ( s_pMatRestoreDepth->IsErrorMaterial() )
+		return;
+
+	GPUPROF_SCOPE( "restore_z" );
+	DrawLightPassFullscreen( s_pMatRestoreDepth, view.width, view.height );
+}
+
+// HL2RPM (Phase 2): applies Source linear underwater fog to opaque underwater pixels in Full Deferred PBR
+static void DeferredUnderwaterFog( const CViewSetup &view, const VisibleFogVolumeInfo_t &fogInfo )
+{
+	static IMaterial *s_pMatUnderwaterFog = NULL;
+	if ( !s_pMatUnderwaterFog )
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_DEPTHALPHA" );
+		pKV->SetInt( "$mode", 2 );
+		s_pMatUnderwaterFog = materials->CreateMaterial( "__hl2rpm_underwater_fog", pKV );
+		if ( !s_pMatUnderwaterFog )
+			return;
+		s_pMatUnderwaterFog->IncrementReferenceCount();
+	}
+	if ( s_pMatUnderwaterFog->IsErrorMaterial() )
+		return;
+
+	render->SetFogVolumeState( fogInfo.m_nVisibleFogVolume, false );
+	GPUPROF_SCOPE( "underwater_fog" );
+	DrawLightPassFullscreen( s_pMatUnderwaterFog, view.width, view.height );
+}
+
+static void CopySceneToSceneCopy( const CViewSetup &view )
+{
+	ITexture *pSceneCopy = GetDefRT_SceneCopy();
+	if ( !pSceneCopy || pSceneCopy->IsError() )
+		pSceneCopy = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	if ( !pSceneCopy || pSceneCopy->IsError() )
+		return;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	Rect_t rect;
+	rect.x = view.x;
+	rect.y = view.y;
+	rect.width = view.width;
+	rect.height = view.height;
+	pRenderContext->CopyRenderTargetToTextureEx( pSceneCopy, 0, &rect, &rect );
+}
+
 // HL2RPM: the deferred renderer has no working MSAA - the composite reads one lit surface
 // per pixel, whatever mat_antialias says. Thin geometry (the ribs of corrugated metal, roof
 // trims, railings, wires) became dotted lines that crawled while the player walked (turning
@@ -3562,9 +3891,8 @@ static void DrawDeferredFXAA( const CViewSetup &view, ITexture *pSourceTex = NUL
 		return;
 	}
 
-	ITexture *pFrame = GetDefRT_SceneCopy();
-	if ( !pFrame || pFrame->IsError() )
-		pFrame = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+	// Post-tonemap FXAA + CAS runs on the sRGB backbuffer -> always copy to _rt_FullFrameFB (matching backbuffer format & size).
+	ITexture *pFrame = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	if ( !pFrame || pFrame->IsError() )
 		return;
 
@@ -3725,7 +4053,160 @@ void CDeferredViewRender::DrawWorldComposite( const CViewSetup &view, int nClear
 	AddViewToScene( pNoWaterView );
 }
 
-void CDeferredViewRender::PerformLighting( const CViewSetup &view )
+void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
+	view_id_t viewID, bool bDrawViewModel )
+{
+	g_viewscene_refractUpdateFrame = gpGlobals->framecount - 1;
+	m_BaseDrawFlags = 0;
+
+	SetupCurrentView( view.origin, view.angles, viewID );
+	IGameSystem::PreRenderAllSystems();
+
+	if ( m_bMainViewVisDirty )
+	{
+		unsigned int visFlags;
+		SetupVis( view, visFlags, NULL );
+		m_bMainViewVisDirty = false;
+	}
+
+	ParticleMgr()->IncrementFrameCode();
+
+	MDLCACHE_CRITICAL_SECTION();
+
+	VisibleFogVolumeInfo_t fogVolumeInfo;
+	render->GetVisibleFogVolume( view.origin, &fogVolumeInfo );
+
+	WaterRenderInfo_t waterInfo;
+	DetermineWaterRenderInfo( fogVolumeInfo, waterInfo );
+
+	if ( r_deferred_water_views.GetBool() && r_deferred_water_all_targets.GetBool()
+		&& fogVolumeInfo.m_nVisibleFogVolume != -1 && fogVolumeInfo.m_pFogVolumeMaterial
+		&& waterInfo.m_bDrawWaterSurface && engine->GetDXSupportLevel() >= 90 )
+	{
+		bool bAnyReflect, bAnyRefract;
+		GetMapWaterTargets( bAnyReflect, bAnyRefract );
+		waterInfo.m_bReflect = waterInfo.m_bReflect || bAnyReflect;
+		waterInfo.m_bRefract = waterInfo.m_bRefract || bAnyRefract;
+		if ( waterInfo.m_bRefract )
+			waterInfo.m_bOpaqueWater = false;
+		waterInfo.m_bCheapWater = !waterInfo.m_bReflect && !waterInfo.m_bRefract;
+	}
+
+	if ( fogVolumeInfo.m_bEyeInFogVolume )
+		SetUnderwaterOverlay( this, fogVolumeInfo.m_pFogVolumeMaterial );
+
+	// 1) Post-opaque screen-space passes on lit _rt_hl2rpm_scene (HW Z-buffer intact from G-Buffer!)
+	{
+		GPUPROF_SCOPE( "postopaque" );
+		// HL2RPM (Phase 3): Unified Specular IBL + Local Cubemap + 2-Tier Depth-Pyramid SSR ALWAYS resolves first!
+		DeferredRenderIBLSSR( view );
+		if ( !fogVolumeInfo.m_bEyeInFogVolume )
+		{
+			WeatherRender_PostOpaque( view );
+		}
+		else
+		{
+			DeferredUnderwaterFog( view, fogVolumeInfo );
+		}
+		DeferredSoftParticleDepth( view );
+		DeferredWorldMesh_DebugDraw();
+	}
+
+	// Prepare main forward view (reused for held ropes right before planar sub-views and forward draw after)
+	CRefPtr<CMainForwardViewDeferred> pForwardView = new CMainForwardViewDeferred( this );
+	pForwardView->Setup( view, fogVolumeInfo, waterInfo );
+
+	// 2) Draw held ropes BEFORE planar water/glass sub-views (sub-views reset RopeManager's cache!)
+	pForwardView->DrawHeldRopes();
+
+	// 3) Copy fresh lit + mirror-reflected + fogged scene -> _rt_hl2rpm_scenecopy for planar reflections & water
+	CopySceneToSceneCopy( view );
+
+	// 4) Planar Glass & Water sub-views (render into their own 8-bit RTs via composite_ps30)
+	bool bSubViewsRan = false;
+	static ConVarRef r_skybox( "r_skybox" );
+	const bool bSubViewSkybox = ( !r_skybox.IsValid() || r_skybox.GetBool() ) && ( nSkyboxVisible != SKYBOX_NOT_VISIBLE );
+
+	if ( r_deferred_water_views.GetBool() && r_deferred_glass_views.GetBool() )
+	{
+		cplane_t glassPlane;
+		Frustum_t frustum;
+		GeneratePerspectiveFrustum( view.origin, view.angles, view.zNear, view.zFar, view.fov, view.m_flAspectRatio, frustum );
+
+		ITexture *pTargets[2] = { NULL, NULL };
+		C_BaseEntity *pGlass = NextReflectiveGlass( NULL, view, glassPlane, frustum, pTargets );
+		while ( pGlass != NULL )
+		{
+			if ( pTargets[0] )
+			{
+				CRefPtr<CGlassViewDeferred> pReflectionView = new CGlassViewDeferred( this, true );
+				pReflectionView->Setup( view, bSubViewSkybox, glassPlane, pTargets[0] );
+				AddViewToScene( pReflectionView );
+				bSubViewsRan = true;
+			}
+			if ( pTargets[1] )
+			{
+				CRefPtr<CGlassViewDeferred> pRefractionView = new CGlassViewDeferred( this, false );
+				pRefractionView->Setup( view, bSubViewSkybox, glassPlane, pTargets[1] );
+				AddViewToScene( pRefractionView );
+				bSubViewsRan = true;
+			}
+			pGlass = NextReflectiveGlass( pGlass, view, glassPlane, frustum, pTargets );
+		}
+	}
+
+	if ( r_deferred_water_views.GetBool() && !waterInfo.m_bCheapWater )
+	{
+		VisibleFogVolumeInfo_t waterFogInfo = fogVolumeInfo;
+		static ConVarRef r_ForceWaterLeaf( "r_ForceWaterLeaf" );
+		if ( !r_ForceWaterLeaf.IsValid() || !r_ForceWaterLeaf.GetBool() )
+			waterFogInfo.m_nVisibleFogVolumeLeaf = -1;
+
+		if ( !waterFogInfo.m_bEyeInFogVolume )
+		{
+			CRefPtr<CAboveWaterViewDeferred> pAboveWaterView = new CAboveWaterViewDeferred( this );
+			pAboveWaterView->Setup( view, bSubViewSkybox, waterFogInfo, waterInfo );
+			pAboveWaterView->DrawWaterSubViewsOnly( bSubViewsRan );
+		}
+		else
+		{
+			CRefPtr<CUnderWaterViewDeferred> pUnderWaterView = new CUnderWaterViewDeferred( this );
+			pUnderWaterView->Setup( view, bSubViewSkybox, waterFogInfo, waterInfo );
+			pUnderWaterView->DrawWaterSubViewsOnly( bSubViewsRan );
+		}
+	}
+
+	// If any planar sub-view ran, restore main view vis AND exact HW Z-buffer from _rt_defProjDepth (0.05 ms)
+	if ( bSubViewsRan )
+	{
+		unsigned int visFlags;
+		SetupVis( view, visFlags, NULL );
+		m_bMainViewVisDirty = false;
+		DeferredRestoreHWDepthFromGBuffer( view );
+	}
+
+	// 5) 3D Skybox beacons & translucents (opaque 3D skybox is already lit in _rt_hl2rpm_scene; HW Z intact!)
+	if ( bDrew3dSkybox )
+	{
+		GPUPROF_SCOPE( "sky3d_fwd" );
+		DrawSkyboxComposite( view, bDrew3dSkybox );
+		unsigned int visFlags;
+		SetupVis( view, visFlags, NULL );
+		m_bMainViewVisDirty = false;
+	}
+
+	// 6) Main view Forward-Only pass (water surface, mirrors, UnlitGeneric lights/screens, DEFERRED_GLASS,
+	//    $deferredtranslucent models, particles; all opaque DEFERRED_* shaders skip via Draw(false)!)
+	AddViewToScene( pForwardView );
+
+	// 7) Translucent & effect ViewModels (opaque weapon already lit in _rt_hl2rpm_scene!)
+	{
+		GPUPROF_SCOPE( "viewmodel" );
+		DrawViewModels( view, bDrawViewModel, false );
+	}
+}
+
+void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible )
 {
 	bool bResetLightAccum = false;
 	const bool bRadiosityEnabled = DEFCFG_ENABLE_RADIOSITY != 0 && r_deferred_radiosity.GetBool() && AreRadiosityRTsAvailable();
@@ -3918,6 +4399,13 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view )
 			DeferredSSAO_UpdateSkyVisibility();
 		}
 
+		// HL2RPM (Phase 2): Pre-lighting G-Buffer Rain Wetness & Puddles modifier (0 MB extra VRAM;
+		// modifies _rt_defNormals.rgb & _rt_defAlbedo.rgb BEFORE direct sun & lamp shading!)
+		{
+			GPUPROF_SCOPE( "wet_gbuf" );
+			WeatherRender_WetGBuffer( view );
+		}
+
 		if ( lightDataState.bEnabled )
 		{
 			if ( lightDataState.bShadow )
@@ -3946,6 +4434,12 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view )
 	if ( building_cubemaps.GetBool() )
 		engine->GetScreenSize( lightingView.width, lightingView.height );
 
+	// HL2RPM (Phase 3): Build shared Half-Res Depth Pyramid Atlas on EVERY map (SSR, Glass, GTAO, SSGI, Volumetrics)
+	{
+		GPUPROF_SCOPE( "depth_mip" );
+		DeferredBuildDepthPyramid( lightingView );
+	}
+
 	// HL2RPM: camera sky visibility for indoor dust motes / sunshaft dust, plus ambient
 	// occlusion & sky visibility (SSAO + SkyVis), read by the global light pass.
 	DeferredGI_UpdateCameraSky( lightingView.origin );
@@ -3954,6 +4448,64 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view )
 		DeferredSSAO_Render( lightingView );
 	}
 
+#if DEFCFG_DEFERRED_SHADING == 1
+	// Update sky LUT, Dynamic Prefiltered Sky IBL & volumetric clouds BEFORE drawing the 2D skybox!
+	{
+		GPUPROF_SCOPE( "skylut" );
+		UpdateSkyAtmoLUT();
+		DeferredUpdateSkyIBL();
+	}
+	{
+		GPUPROF_SCOPE( "clouds" );
+		WeatherRender_Clouds( lightingView );
+	}
+
+	// HL2RPM (Phase 2): Shade DIRECTLY into the active 3D scene RT (_rt_hl2rpm_scene RGBA16F
+	// or backbuffer fallback) with HW Z-buffer intact from G-Buffer! _rt_LightAccum is deleted.
+	// Always clear color (preserving HW Z-buffer!) so WeatherRender_WetGBuffer Pass 0's pink/magenta
+	// octahedral scratch can NEVER leak through any skybox seam or unshaded pixel!
+	{
+		CMatRenderContextPtr pRC( materials );
+		if ( !bResetLightAccum )
+			SetClearColorToFogColor();
+		else
+			pRC->ClearColor4ub( 0, 0, 0, 255 );
+		pRC->ClearBuffers( true, false ); // COLOR ONLY - preserve HW Z-buffer!
+		pRC->ClearColor4ub( 0, 0, 0, 255 );
+	}
+
+	// 1) 2D Skybox ONLY (procsky_atmo clips covered geometry d >= 0.1; legacy 2D skybox is cleanly
+	//    overwritten on geometry pixels by LIGHTING_GLOBAL right below!)
+	Draw2DSkyboxDeferred( lightingView, nSkyboxVisible );
+
+	// 2) Full Deferred PBR Direct Sun + Hemisphere Sky Ambient + Split-Sum EnvSpec + Emissive
+	if ( !bResetLightAccum )
+	{
+		GPUPROF_SCOPE( "sun_pbr" );
+		DrawLightPassFullscreen(
+			GetDeferredManager()->GetDeferredMaterial( bDrawDebugShadow ? DEF_MAT_DEBUG_SHADOW_ORTHO : DEF_MAT_LIGHT_GLOBAL ),
+			lightingView.width, lightingView.height );
+	}
+
+	// 3) Full Deferred PBR Additive Point & Spot Lights (ONE, ONE directly into _rt_hl2rpm_scene!)
+	{
+		GPUPROF_SCOPE( "lamps_pbr" );
+		CPUPROF_SCOPE( "lamps" );
+		GetLightingManager()->RenderLights( lightingView, this );
+	}
+
+	// 4) HL2RPM (Phase 4): Half-Res Temporal Multi-Bounce SSGI (reads current-frame direct lit scene
+	//    + previous-frame denoised GI multi-bounce, adds energy-conserving diffuse GI onto _rt_hl2rpm_scene!)
+	if ( !building_cubemaps.GetBool() && CurrentViewID() == VIEW_MAIN )
+	{
+		GPUPROF_SCOPE( "ssgi" );
+		CopySceneToSceneCopy( lightingView );
+		DeferredGI_Render( lightingView );
+	}
+
+	if ( bRadiosityEnabled )
+		EndRadiosity( view );
+#else
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PushRenderTargetAndViewport( GetDefRT_Lightaccum() );
 
@@ -3983,6 +4535,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view )
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->PopRenderTargetAndViewport();
+#endif
 }
 
 static int GetSourceRadBufferIndex( const int index )
@@ -4469,8 +5022,8 @@ static bool IsPointCubeFaceVisible( const Vector &vecLightPos, float flRadius, i
 		Vector( -1, 0, 0 ), Vector( 1, 0, 0 ),
 	};
 
-	// 92 deg FOV -> tan(46 deg) = 1.036; pad 1.06x for guard band + receiver normal bias
-	const float flR = Max( flRadius, 1.0f ) * 1.06f;
+	// 92 deg FOV -> tan(46 deg) = 1.036; generous 1.20x guard margin for PCF filter radius & receiver normal offset
+	const float flR = Max( flRadius, 1.0f ) * 1.20f;
 	const Vector vecCenter = vecLightPos + s_faceFwd[ iFace ] * flR;
 	const Vector vecR = s_faceRight[ iFace ] * flR;
 	const Vector vecU = s_faceUp[ iFace ] * flR;
@@ -4551,7 +5104,9 @@ void CDeferredViewRender::DrawLightShadowView( const CViewSetup &view, int iDesi
 				ITexture *pDummy = GetShadowColorRT_DP( iDesiredShadowmap );
 
 				Frustum_t mainFrustum;
-				const bool bCullFaces = r_deferred_point_face_cull.GetBool() && !view.m_bOrtho;
+				// HL2RPM: only frustum-cull individual faces when using a dedicated cached cube atlas;
+				// on shared uncached fallback RTs (iCache < 0), skipping a face leaves stale depth from another lamp!
+				const bool bCullFaces = ( iCache >= 0 ) && r_deferred_point_face_cull.GetBool() && !view.m_bOrtho;
 				if ( bCullFaces )
 				{
 					const float flAspect = ( view.m_flAspectRatio > 0.0f ) ? view.m_flAspectRatio
@@ -4640,7 +5195,12 @@ void CDeferredViewRender::DrawViewModels( const CViewSetup &view, bool drawViewm
 	else
 	{
 		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
-			DEFERRED_RENDER_STAGE_COMPOSITION );
+#if DEFCFG_DEFERRED_SHADING == 1
+			DEFERRED_RENDER_STAGE_FORWARD_ONLY
+#else
+			DEFERRED_RENDER_STAGE_COMPOSITION
+#endif
+		);
 	}
 
 #ifdef PORTAL //the depth range hack doesn't work well enough for the portal mod (and messing with the depth hack values makes some models draw incorrectly)
@@ -4754,21 +5314,39 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	static int s_nRenderViewDepth = 0;
 	const bool bProfFrame = ( s_nRenderViewDepth++ == 0 );
 
-	// HL2RPM: render scale - the 3D view is drawn into the smaller frame _rt_hl2rpm_scene (all the
-	// deferred targets have its size), then stretched up to the screen;
-	// the post-processing, the fades and the HUD after it are drawn at the size of the screen
+	// HL2RPM: Linear FP16 HDR scene target (_rt_hl2rpm_scene, RGBA16F) for both 1.0x native and
+	// <1.0x render scale; resolves via AgX/ACES tonemapping to the sRGB backbuffer before FXAA & HUD.
 	ITexture *pSceneRT = NULL;
-	if ( bProfFrame && DeferredRenderScale_IsActive() && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
+	bool bHDRScene = false;
+	if ( bProfFrame && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
 	{
-		int iFrameW, iFrameH;
-		DeferredRenderScale_GetFrameSize( iFrameW, iFrameH );
-		if ( iFrameW < view.width || iFrameH < view.height )
+		if ( DeferredHDRScene_IsActive() && DeferredPostFX_IsActive() )
 		{
-			pSceneRT = GetDefRT_Scene();
-			worldView.x = 0;
-			worldView.y = 0;
-			worldView.width = iFrameW;
-			worldView.height = iFrameH;
+			int iFrameW, iFrameH;
+			DeferredRenderScale_GetFrameSize( iFrameW, iFrameH );
+			ITexture *pCandidate = GetDefRT_Scene();
+			if ( pCandidate && !pCandidate->IsError() && iFrameW >= 2 && iFrameH >= 2 )
+			{
+				pSceneRT = pCandidate;
+				bHDRScene = true;
+				worldView.x = 0;
+				worldView.y = 0;
+				worldView.width = iFrameW;
+				worldView.height = iFrameH;
+			}
+		}
+		else if ( DeferredRenderScale_IsActive() )
+		{
+			int iFrameW, iFrameH;
+			DeferredRenderScale_GetFrameSize( iFrameW, iFrameH );
+			if ( iFrameW < view.width || iFrameH < view.height )
+			{
+				pSceneRT = GetDefRT_Scene();
+				worldView.x = 0;
+				worldView.y = 0;
+				worldView.width = iFrameW;
+				worldView.height = iFrameH;
+			}
 		}
 	}
 
@@ -4849,6 +5427,11 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		pRC->SetToneMappingScaleLinear( Vector( 1.0f, 1.0f, 1.0f ) );
 	}
 
+	// Commit Linear FP16 HDR scene state so sky, aerial haze, mirrors and glass output linear HDR
+	// into _rt_hl2rpm_scene (sub-views targeting 8-bit RTs temporarily toggle this off).
+	s_bHDRSceneActive = bHDRScene;
+	QUEUE_FIRE( CommitHDRSceneActive, bHDRScene );
+
 	// Render world and all entities, particles, etc.
 	ViewDrawSceneDeferred( worldView, nClearFlags, VIEW_MAIN, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
 
@@ -4872,8 +5455,84 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 
 	RenderPlayerSprites();
 
-	// Image-space motion blur
-	if ( !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping ) // We probably should use a different view. variable here
+	PixelVisibility_EndScene();
+
+	// Prevent sound stutter if going slow
+	engine->Sound_ExtraUpdate();
+
+	#ifdef SHADEREDITOR
+	g_ShaderEditorSystem->CustomPostRender();
+	#endif
+
+	// 1) Flicker-free Linear FP16 HDR Bokeh Depth of Field (runs on pSceneRT BEFORE tonemapping)
+	if ( !building_cubemaps.GetBool() )
+	{
+		GPUPROF_SCOPE( "dof" );
+		DeferredPostFX_DrawDoF( worldView, bHDRScene );
+	}
+
+	if ( s_bHDRSceneActive )
+	{
+		s_bHDRSceneActive = false;
+		const bool bHDROff = false;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROff );
+	}
+
+	// 2) Transition from pSceneRT (Linear FP16 HDR or scaled LDR) -> sRGB Backbuffer via
+	//    Eye Adaptation + Karis HDR Bloom + Filmic Tonemapping (AgX / ACES / PBR Neutral)
+	CViewSetup postView = worldView;
+	if ( pSceneRT )
+	{
+		postView.x = view.x;
+		postView.y = view.y;
+		postView.width = view.width;
+		postView.height = view.height;
+	}
+
+	const bool bFXAA = !building_cubemaps.GetBool() && ( r_deferred_aa.GetInt() >= 1 );
+	const bool bPostFX = !building_cubemaps.GetBool() && DeferredPostFX_IsActive();
+	const bool bDoPostFXAAOrCAS = !building_cubemaps.GetBool() && ( bFXAA || ( bPostFX && DeferredPostFX_WantsSharpen() ) );
+
+	bool bUpscalePushed = false;
+	if ( pSceneRT )
+	{
+		const int sw = Max( 2, worldView.width ), sh = Max( 2, worldView.height );
+		const int W = Max( 2, view.width ), H = Max( 2, view.height );
+		CMatRenderContextPtr pRC( materials );
+		pRC->PushRenderTargetAndViewport( NULL, view.x, view.y, W, H );
+		bUpscalePushed = true;
+
+		if ( bPostFX )
+		{
+			GPUPROF_SCOPE( "postfx" );
+			CPUPROF_SCOPE( "postfx" );
+			DeferredPostFX_Draw( postView, pSceneRT, sw, sh, bHDRScene, bDoPostFXAAOrCAS );
+		}
+		else
+		{
+			Rect_t src = { 0, 0, sw, sh };
+			Rect_t dst = { view.x, view.y, W, H };
+			pRC->CopyTextureToRenderTargetEx( 0, pSceneRT, &src, &dst );
+		}
+	}
+	else if ( bPostFX )
+	{
+		GPUPROF_SCOPE( "postfx" );
+		CPUPROF_SCOPE( "postfx" );
+		DeferredPostFX_Draw( postView, NULL, 0, 0, false, bDoPostFXAAOrCAS );
+	}
+
+	// 3) Post-Tonemap Perceptual sRGB FXAA 3.11 + Edge-Protected Ring-Free AMD CAS + Film Grain
+	//    Runs at full native backbuffer resolution AFTER AgX/ACES tonemapping & sRGB encoding.
+	if ( bDoPostFXAAOrCAS )
+	{
+		GPUPROF_SCOPE( "aa" );
+		DrawDeferredFXAA( postView );
+	}
+
+	// 4) Engine LDR screen-space effects on the sRGB backbuffer (motion blur, underwater warp,
+	//    smoke overlay, color correction) - safe from D3D9 FP16->RGBA8 StretchRect mismatches.
+	if ( !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping )
 	{
 		if ( ( mat_motion_blur_enabled.GetInt() ) && ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 ) )
 		{
@@ -4881,13 +5540,13 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 			pRenderContext.GetFrom( materials );
 			{
 				PIXEVENT( pRenderContext, "DoImageSpaceMotionBlur" );
-				DoImageSpaceMotionBlur( worldView );
+				DoImageSpaceMotionBlur( postView );
 			}
 			pRenderContext.SafeRelease();
 		}
 	}
 
-	GetClientModeNormal()->DoPostScreenSpaceEffects( &worldView );
+	GetClientModeNormal()->DoPostScreenSpaceEffects( &postView );
 
 	if ( r_deferred_water_debug.GetBool() && m_UnderWaterOverlayMaterial.IsValid() )
 	{
@@ -4900,19 +5559,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	}
 
 	DrawUnderwaterOverlay();
-
-	PixelVisibility_EndScene();
-
-	// Draw an overlay to make it even harder to see inside smoke particle systems.
 	DrawSmokeFogOverlay();
-
-	// HL2RPM: the screen fade and the screen overlay go on top of the finished frame, after the
-	// post-processing below (as the stock tone mapping of LDR, which changed nothing, left them):
-	// put under the eye adaptation and bloom, the gravity gun's 12 % white flash at night was
-	// a grey veil over half the screen.
-
-	// Prevent sound stutter if going slow
-	engine->Sound_ExtraUpdate();
 
 	if ( !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping )
 	{
@@ -4927,109 +5574,9 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 			{
 				bFlashlightIsOn = pLocal->IsEffectActive( EF_DIMLIGHT );
 			}
-			DoEnginePostProcessing( worldView.x, worldView.y, worldView.width, worldView.height, bFlashlightIsOn );
+			DoEnginePostProcessing( postView.x, postView.y, postView.width, postView.height, bFlashlightIsOn );
 		}
 		pRenderContext.SafeRelease();
-	}
-
-	#ifdef SHADEREDITOR
-	g_ShaderEditorSystem->CustomPostRender();
-	#endif
-
-	// HL2RPM: anti-aliasing of the final frame (the viewmodel included, the HUD not): FXAA,
-	// fused directly into PostFX at native 1.0x render scale (zero extra fullscreen RT pass!),
-	// or chained pSceneRT -> pSceneCopy -> PostFX when renderscale < 1.0.
-	bool bUpscalePushed = false;
-	bool bFusedFXAA = false;
-	ITexture *pPostFXSource = NULL;
-	int nPostFXSrcW = 0, nPostFXSrcH = 0;
-	if ( !building_cubemaps.GetBool() )
-	{
-		{
-			GPUPROF_SCOPE( "dof" );
-			DeferredPostFX_DrawDoF( worldView );
-		}
-
-		const bool bFXAA = ( r_deferred_aa.GetInt() >= 1 );
-		const bool bPostFX = DeferredPostFX_IsActive();
-
-		if ( pSceneRT )
-		{
-			// renderscale < 1.0: pSceneRT already holds the 3D frame (0, 0, sw, sh).
-			// Chain FXAA directly pSceneRT -> pSceneCopy (0 copies), then feed straight to PostFX.
-			const int sw = Max( 2, worldView.width ), sh = Max( 2, worldView.height );
-			const int W = Max( 2, view.width ), H = Max( 2, view.height );
-			ITexture *pFinalScene = pSceneRT;
-
-			if ( bFXAA )
-			{
-				GPUPROF_SCOPE( "aa" );
-				ITexture *pSceneCopy = GetDefRT_SceneCopy();
-				if ( pSceneCopy && !pSceneCopy->IsError()
-					&& pSceneCopy->GetActualWidth() >= sw && pSceneCopy->GetActualHeight() >= sh )
-				{
-					DrawDeferredFXAA( worldView, pSceneRT, pSceneCopy );
-					pFinalScene = pSceneCopy;
-				}
-				else
-				{
-					DrawDeferredFXAA( worldView );
-				}
-			}
-
-			CMatRenderContextPtr pRC( materials );
-			pRC->PushRenderTargetAndViewport( NULL, view.x, view.y, W, H );
-			if ( bPostFX && pFinalScene->GetActualWidth() == sw && pFinalScene->GetActualHeight() == sh )
-			{
-				pPostFXSource = pFinalScene;
-				nPostFXSrcW = sw;
-				nPostFXSrcH = sh;
-			}
-			else
-			{
-				Rect_t src = { 0, 0, sw, sh };
-				Rect_t dst = { view.x, view.y, W, H };
-				pRC->CopyTextureToRenderTargetEx( 0, pFinalScene, &src, &dst );
-			}
-			bUpscalePushed = true;
-		}
-		else if ( bFXAA )
-		{
-			// renderscale == 1.0: when PostFX is active, fuse FXAA directly into the single
-			// hl2rpm_postfx_ps30 combine pass (eliminating the entire _rt_FullFrameFB1 RT pass
-			// and sharing the 5-tap cross with edge-protected CAS). Fallback to standalone FXAA
-			// only when PostFX is disabled.
-			if ( bPostFX )
-			{
-				bFusedFXAA = true;
-			}
-			else
-			{
-				GPUPROF_SCOPE( "aa" );
-				DrawDeferredFXAA( worldView );
-			}
-		}
-	}
-
-	// (from here on the screen: the frame was brought up to it)
-	CViewSetup postView = worldView;
-	if ( pSceneRT )
-	{
-		postView.x = view.x;
-		postView.y = view.y;
-		postView.width = view.width;
-		postView.height = view.height;
-	}
-
-	// HL2RPM: eye adaptation, bloom, grading, lens effects (plus fused FXAA at 1.0x; HUD comes after)
-	if ( !building_cubemaps.GetBool() )
-	{
-		GPUPROF_SCOPE( "postfx" );
-		CPUPROF_SCOPE( "postfx" );
-		if ( pPostFXSource )
-			DeferredPostFX_Draw( postView, pPostFXSource, nPostFXSrcW, nPostFXSrcH, false );
-		else
-			DeferredPostFX_Draw( postView, NULL, 0, 0, bFusedFXAA );
 	}
 
 	// HL2RPM: the view of a wounded man without the suit - red edges, vessels, clouding
@@ -5371,6 +5918,7 @@ void CDeferredViewRender::ProcessDeferredGlobals( const CViewSetup &view )
 		VMatrix matWorldToScreenTex;
 		MatrixMultiply( matScaleBias, matViewProj, matWorldToScreenTex );
 		QUEUE_FIRE( CommitMainViewToScreenTex, matWorldToScreenTex );
+		DeferredGI_SetMainViewMatrix( view.origin, fwd, matWorldToScreenTex );
 	}
 
 #if DEFCFG_BILATERAL_DEPTH_TEST
@@ -5602,6 +6150,22 @@ void CAboveWaterViewDeferred::Setup( const CViewSetup &view, bool bDrawSkybox, c
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
+void CAboveWaterViewDeferred::DrawWaterSubViewsOnly( bool &bSubViewsRan )
+{
+	if ( m_waterInfo.m_bReflect )
+	{
+		m_ReflectionView.Setup( m_waterInfo.m_bReflectEntities );
+		m_pMainView->AddViewToScene( &m_ReflectionView );
+		bSubViewsRan = true;
+	}
+	if ( m_waterInfo.m_bRefract )
+	{
+		m_RefractionView.Setup();
+		m_pMainView->AddViewToScene( &m_RefractionView );
+		bSubViewsRan = true;
+	}
+}
+
 void CAboveWaterViewDeferred::Draw()
 {
 	VPROF( "CViewRender::ViewDrawScene_EyeAboveWater" );
@@ -5739,10 +6303,23 @@ void CAboveWaterViewDeferred::CReflectionView::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bSavedHDRScene = s_bHDRSceneActive;
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = false;
+		const bool bHDROff = false;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROff );
+	}
 
 	EnableWorldFog();
 	DrawExecute( GetOuter()->m_fogInfo.m_flWaterHeight, VIEW_REFLECTION, 0.0f );
 
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = true;
+		const bool bHDROn = true;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
+	}
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;
@@ -5815,7 +6392,20 @@ void CAboveWaterViewDeferred::CRefractionView::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bSavedHDRScene = s_bHDRSceneActive;
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = false;
+		const bool bHDROff = false;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROff );
+	}
 	DrawExecute( GetOuter()->m_waterHeight, VIEW_REFRACTION, GetOuter()->m_waterZAdjust );
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = true;
+		const bool bHDROn = true;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
+	}
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;
@@ -5911,6 +6501,16 @@ void CUnderWaterViewDeferred::Setup( const CViewSetup &view, bool bDrawSkybox, c
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
+void CUnderWaterViewDeferred::DrawWaterSubViewsOnly( bool &bSubViewsRan )
+{
+	if ( m_waterInfo.m_bRefract )
+	{
+		m_RefractionView.Setup();
+		m_pMainView->AddViewToScene( &m_RefractionView );
+		bSubViewsRan = true;
+	}
+}
+
 void CUnderWaterViewDeferred::Draw()
 {
 	// FIXME: The 3d skybox shouldn't be drawn when the eye is under water
@@ -5960,17 +6560,15 @@ void CUnderWaterViewDeferred::Draw()
 void CUnderWaterViewDeferred::CRefractionView::Setup()
 {
 	BaseClass::Setup( *GetOuter() );
-	// NOTE: Refraction renders into the back buffer, over the top of the 3D skybox
-	// It is then blitted out into the refraction target. This is so that
-	// we only have to set up 3d sky vis once, and only render it once also!
-	m_DrawFlags = DF_CLIP_Z |
+	// HL2RPM (Phase 2): render directly into _rt_WaterRefraction (DF_RENDER_REFRACTION)
+	// instead of clearing and overwriting the active 3D scene RT (_rt_hl2rpm_scene)!
+	m_DrawFlags = DF_RENDER_REFRACTION | DF_CLIP_Z |
 		DF_CLIP_BELOW | DF_RENDER_ABOVEWATER |
 		DF_DRAW_ENTITITES;
 
-	m_ClearFlags = VIEW_CLEAR_DEPTH;
+	m_ClearFlags = VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH;
 	if ( GetOuter()->m_bDrawSkybox )
 	{
-		m_ClearFlags |= VIEW_CLEAR_COLOR;
 		m_DrawFlags |= DF_DRAWSKYBOX | DF_CLIP_SKYBOX;
 	}
 }
@@ -5982,11 +6580,17 @@ void CUnderWaterViewDeferred::CRefractionView::Setup()
 void CUnderWaterViewDeferred::CRefractionView::Draw()
 {
 	GPUPROF_SCOPE( "waterrefr" );
+	const view_id_t nSaveViewID = CurrentViewID();
+	const Vector vecSaveOrigin = CurrentViewOrigin();
+	const QAngle angSaveAngles = CurrentViewAngles();
+	SetupCurrentView( origin, angles, VIEW_REFRACTION );
+
 	CMatRenderContextPtr pRenderContext( materials );
 	SetFogVolumeState( GetOuter()->m_fogInfo, true );
 	unsigned char ucFogColor[3];
 	pRenderContext->GetFogColor( ucFogColor );
 	pRenderContext->ClearColor4ub( ucFogColor[0], ucFogColor[1], ucFogColor[2], 255 );
+	pRenderContext.SafeRelease();
 
 	PushComposite();
 
@@ -6000,7 +6604,20 @@ void CUnderWaterViewDeferred::CRefractionView::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bSavedHDRScene = s_bHDRSceneActive;
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = false;
+		const bool bHDROff = false;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROff );
+	}
 	DrawExecute( GetOuter()->m_waterHeight, VIEW_REFRACTION, GetOuter()->m_waterZAdjust );
+	if ( bSavedHDRScene )
+	{
+		s_bHDRSceneActive = true;
+		const bool bHDROn = true;
+		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
+	}
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;
@@ -6010,12 +6627,9 @@ void CUnderWaterViewDeferred::CRefractionView::Draw()
 
 	PopComposite();
 
-	Rect_t srcRect;
-	srcRect.x = x;
-	srcRect.y = y;
-	srcRect.width = width;
-	srcRect.height = height;
+	SetupCurrentView( vecSaveOrigin, angSaveAngles, nSaveViewID );
 
-	ITexture *pTexture = GetWaterRefractionTexture();
-	pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &srcRect, NULL );
+	pRenderContext.GetFrom( materials );
+	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+	pRenderContext->Flush();
 }

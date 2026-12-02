@@ -103,8 +103,13 @@ enum
 {
 	DEFERRED_RENDER_STAGE_INVALID = 0,
 	DEFERRED_RENDER_STAGE_GBUFFER,
+	DEFERRED_RENDER_STAGE_GBUFFER_DECALS,
 	DEFERRED_RENDER_STAGE_SHADOWPASS,
 	DEFERRED_RENDER_STAGE_COMPOSITION,
+	// HL2RPM (Phase 2): main view forward pass after full deferred PBR shading:
+	// opaque DEFERRED_BRUSH/MODEL/EYES/TEETH/DECAL skip via Draw(false) while water, mirrors,
+	// UnlitGeneric lights/screens, DEFERRED_GLASS, $deferredtranslucent and particles draw normally.
+	DEFERRED_RENDER_STAGE_FORWARD_ONLY,
 	// HL2RPM: a model on its own in a render target, without a scene (the card of an item):
 	// DEFERRED_MODEL lights itself (hl2rpm_itempreview_ps30), eyes, teeth, glass and decals skip it
 	DEFERRED_RENDER_STAGE_PREVIEW,

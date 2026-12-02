@@ -23,13 +23,13 @@ static ConVar r_deferred_msaa_light( "r_deferred_msaa_light", "0", 0,
 // HL2RPM (PBR): the mirror reflection of the opaque deferred materials (composite_ps30, hl2rpm_pbr.h)
 ConVar r_deferred_pbr( "r_deferred_pbr", "1", FCVAR_ARCHIVE,
 	"Physically based materials: surfaces mirror the sun, the lamps and the light around them by their roughness and metalness (0 = the matte materials of before)" );
-static ConVar r_deferred_pbr_specular( "r_deferred_pbr_specular", "1.0", FCVAR_ARCHIVE,
+ConVar r_deferred_pbr_specular( "r_deferred_pbr_specular", "1.0", FCVAR_ARCHIVE,
 	"PBR: scale of everything the surfaces mirror", true, 0.0f, true, 4.0f );
-static ConVar r_deferred_pbr_cavity( "r_deferred_pbr_cavity", "0.7", 0,
+ConVar r_deferred_pbr_cavity( "r_deferred_pbr_cavity", "0.7", 0,
 	"PBR: how much the dark texels of a texture (cracks, dirt, seams) mirror less", true, 0.0f, true, 1.0f );
-static ConVar r_deferred_pbr_cavity_white( "r_deferred_pbr_cavity_white", "0.3", 0,
+ConVar r_deferred_pbr_cavity_white( "r_deferred_pbr_cavity_white", "0.3", 0,
 	"PBR: the albedo brightness (linear) from which a texel mirrors fully", true, 0.02f, true, 1.0f );
-static ConVar r_deferred_pbr_debug( "r_deferred_pbr_debug", "0", FCVAR_CHEAT, "PBR: 1 = only what the surfaces mirror, 2 = only what they scatter" );
+ConVar r_deferred_pbr_debug( "r_deferred_pbr_debug", "0", FCVAR_CHEAT, "PBR: 1 = only what the surfaces mirror, 2 = only what they scatter" );
 static ConVar r_deferred_pbr_metal_diffuse( "r_deferred_pbr_metal_diffuse", "0.7", 0,
 	"PBR: how much of its diffuse color a full metal loses", true, 0.0f, true, 1.0f );
 
@@ -51,22 +51,22 @@ ConVar r_deferred_glass_facades( "r_deferred_glass_facades", "1", 0,
 
 // HL2RPM: the detail textures of the stock materials ($detail - the grain of concrete, plaster, brick
 // and metal up close; the deferred composite had none)
-static ConVar r_deferred_detail( "r_deferred_detail", "1", FCVAR_ARCHIVE, "Detail textures of the materials ($detail): the fine grain up close" );
-static ConVar r_deferred_detail_scale( "r_deferred_detail_scale", "1.0", 0, "Detail textures: scale of their strength", true, 0.0f, true, 2.0f );
+ConVar r_deferred_detail( "r_deferred_detail", "1", FCVAR_ARCHIVE, "Detail textures of the materials ($detail): the fine grain up close" );
+ConVar r_deferred_detail_scale( "r_deferred_detail_scale", "1.0", 0, "Detail textures: scale of their strength", true, 0.0f, true, 2.0f );
 
 // HL2RPM: the rim light of the stock character materials ($rimlight): by the light at the pixel
 static ConVar r_deferred_rimlight( "r_deferred_rimlight", "0.25", 0,
 	"$rimlight: how strong, of the light at the pixel times $rimlightboost (the stock shaders take the ambient light only)", true, 0.0f, true, 4.0f );
 
-// HL2RPM: the light right at a lamp (composite_ps30)
-static ConVar r_deferred_light_limit( "r_deferred_light_limit", "2.5", FCVAR_ARCHIVE,
-	"The most light a surface takes, in units of the daylight (a soft limit: the ground under a strong lamp is bright, not a white patch)", true, 0.5f, true, 64.0f );
-static ConVar r_deferred_light_limit_specular( "r_deferred_light_limit_specular", "48", 0,
+// HL2RPM: safety cap for extreme lights (in Linear FP16 HDR, AgX rolls off bright highlights naturally)
+static ConVar r_deferred_light_limit( "r_deferred_light_limit", "64.0", FCVAR_ARCHIVE,
+	"The most light a surface takes, in units of the daylight (soft safety cap; AgX tonemapper handles HDR roll-off)", true, 0.5f, true, 128.0f );
+static ConVar r_deferred_light_limit_specular( "r_deferred_light_limit_specular", "64", 0,
 	"The most a surface mirrors of the lamps and the sun (for a full mirror)", true, 1.0f, true, 1024.0f );
 
 static ConVar r_deferred_reflect_debug( "r_deferred_reflect_debug", "0", FCVAR_CHEAT,
 	"Dev: planar reflection views (water, glass) show where they find their light in the main view (red = found, green = depth mismatch, blue = on its screen)" );
-static ConVar r_deferred_debug_lighting_only( "r_deferred_debug_lighting_only", "0", FCVAR_CHEAT, "Dev: draw the deferred composite with a white albedo (lighting only)" );
+ConVar r_deferred_debug_lighting_only( "r_deferred_debug_lighting_only", "0", FCVAR_CHEAT, "Dev: draw the deferred composite with a white albedo (lighting only)" );
 // HL2RPM: caustics on what lies under the water (the refraction views, composite_ps30)
 static ConVar r_deferred_water_caustics( "r_deferred_water_caustics", "0.9", FCVAR_ARCHIVE, "Caustics under the water: strength (0 = off)", true, 0.0f, true, 4.0f );
 
@@ -362,21 +362,10 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		DECLARE_STATIC_PIXEL_SHADER( composite_ps30 );
 		SET_STATIC_PIXEL_SHADER_COMBO( ALPHATEST, bAlphatest );
 		SET_STATIC_PIXEL_SHADER_COMBO( TRANSLUCENT, bTranslucent );
-		SET_STATIC_PIXEL_SHADER_COMBO( READNORMAL, bGBufferNormal );
-		SET_STATIC_PIXEL_SHADER_COMBO( NOCULL, bNoCull );
-		SET_STATIC_PIXEL_SHADER_COMBO( ENVMAP, bEnvmap );
-		SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPMASK, bEnvmapMask );
-		SET_STATIC_PIXEL_SHADER_COMBO( ENVMAPFRESNEL, bEnvmapFresnel );
-		SET_STATIC_PIXEL_SHADER_COMBO( PHONGFRESNEL, bPhongFresnel );
-		SET_STATIC_PIXEL_SHADER_COMBO( RIMLIGHT, bRimLight );
-		SET_STATIC_PIXEL_SHADER_COMBO( RIMLIGHTMODULATELIGHT, bRimLightModLight );
 		SET_STATIC_PIXEL_SHADER_COMBO( BASETEXTURE2, bAlbedo2 && !bMultiBlend );
 		SET_STATIC_PIXEL_SHADER_COMBO( BLENDMODULATE, bBlendmodulate );
 		SET_STATIC_PIXEL_SHADER_COMBO( MULTIBLEND, bMultiBlend );
 		SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM, bSelfIllum );
-		SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_MASK, bSelfIllumMask );
-		SET_STATIC_PIXEL_SHADER_COMBO( SELFILLUM_ENVMAP_ALPHA, bSelfIllumMaskInEnvmapMask );
-		SET_STATIC_PIXEL_SHADER_COMBO( PARALLAXCORRECT, bEnvmapCorrection );
 		SET_STATIC_PIXEL_SHADER( composite_ps30 );
 	}
 	DYNAMIC_STATE
@@ -581,7 +570,13 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		if ( bGBufferNormal )
 			pShader->BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
 
-		pShader->BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_LightAccum() );
+		// HL2RPM (Phase 2): _rt_LightAccum is deleted; bind Linear FP16 HDR SceneCopy for
+		// planar water/glass reflection & refraction reprojection (with Forward Sun+Sky fallback).
+		ITexture *pSceneCopy = GetDeferredExt()->GetTexture_SceneCopy();
+		if ( pSceneCopy )
+			pShader->BindTexture( SHADER_SAMPLER2, pSceneCopy );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_BLACK );
 
 		// the G-buffer depth: forward and scale of WriteDepth (MSAA light lookup and the
 		// reflection views); w 0 turns the MSAA lookup off
@@ -663,29 +658,30 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		if ( iTreeSway > 0 )
 			PBR_SetTreeSwayConstants( pShaderAPI, iTreeSway );
 
-		if ( bReflectView )
+		// Always commit Forward Sun+Sky fallback constants (used for off-screen pixels in planar
+		// reflection/refraction views AND for $deferredtranslucent models in the main view).
 		{
-			pShaderAPI->SetPixelShaderConstant( 16, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, false );
-			pShaderAPI->SetPixelShaderConstant( 20, GetDeferredExt()->GetOriginBase(), 1, false );
-
-			// what the main view doesn't see gets the sky's light (as strong as the global light
-			// pass makes it, see GetGISkyBoost) plus the sun's by the facing of the surface - a part
-			// of it: whether the point lies in a shadow isn't known
 			const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
 			const float flSunUp = light.bEnabled ? clamp( ( light.vecLight.z + 0.02f ) / 0.08f, 0.0f, 1.0f ) : 0.0f;
 			const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), GetDeferredExt()->GetWeatherData() );
 			float flFallback[4], flFallbackSun[4];
 			for ( int i = 0; i < 3; i++ )
 			{
-				flFallback[i] = ( light.ambh[i] * 0.75f + light.ambl[i] * 0.25f ) * flSkyBoost;
-				flFallbackSun[i] = light.diff[i] * 0.6f * flSunUp;
+				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.70f + light.ambl[i] * 0.30f ) * flSkyBoost ) : 0.25f;
+				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * 0.75f * flSunUp ) : 0.0f;
 			}
-			flFallback[3] = r_deferred_reflect_debug.GetBool() ? 1.0f : 0.0f;
-			flFallbackSun[3] = 0.0f;
+			flFallback[3] = ( bReflectView && r_deferred_reflect_debug.GetBool() ) ? 1.0f : 0.0f;
+			flFallbackSun[3] = ( pSceneCopy != NULL ) ? 1.0f : 0.0f;
 			const float flFallbackDir[4] = { light.vecLight.x, light.vecLight.y, light.vecLight.z, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 22, flFallback, 1, false );
 			pShaderAPI->SetPixelShaderConstant( 24, flFallbackDir, 1, false );
 			pShaderAPI->SetPixelShaderConstant( 25, flFallbackSun, 1, false );
+		}
+
+		if ( bReflectView )
+		{
+			pShaderAPI->SetPixelShaderConstant( 16, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, false );
+			pShaderAPI->SetPixelShaderConstant( 20, GetDeferredExt()->GetOriginBase(), 1, false );
 		}
 
 		// HL2RPM: the fog distance is measured from the camera of the view being drawn.

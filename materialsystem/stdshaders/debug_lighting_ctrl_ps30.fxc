@@ -26,15 +26,14 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	if ( tex2D( sDepth, In.vTexCoord ).r )
 	{
-		float flCompressedLightingctrl = tex2D( sNormals, In.vTexCoord ).a;
+		float4 gbufN = tex2D( sNormals, In.vTexCoord );
+		int iModel;
+		bool half_lambert, bBody, bSkybox;
+		UnpackGBufferMeta( gbufN.a, iModel, half_lambert, bBody, bSkybox );
 
-		float phong_scale, phong_exp, half_lambert, litface;
-
-		UnpackLightingControls( flCompressedLightingctrl, phong_exp, half_lambert, litface );
-
-		Out.vColor_0.x = phong_exp;
-		Out.vColor_0.y = half_lambert;
-		Out.vColor_0.z = litface;
+		Out.vColor_0.x = gbufN.b;
+		Out.vColor_0.y = iModel * ( 1.0f / 7.0f );
+		Out.vColor_0.z = bSkybox ? 1.0f : ( half_lambert ? 0.5f : 0.0f );
 		Out.vColor_0.w = 1;
 	}
 

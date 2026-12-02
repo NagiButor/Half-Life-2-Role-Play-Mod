@@ -141,6 +141,7 @@ enum GfxSetting_e
 	GFX_WETNESS,			// r_weather_wetness 0/1
 	GFX_SSAO,				// r_deferred_ssao 0/1
 	GFX_SOFT_SHADOWS,		// r_csm_pcss 0/1
+	GFX_GI,					// r_deferred_gi_quality 0..3
 	GFX_BOUNCE,				// r_deferred_bounce 0/1
 	GFX_WATER,				// r_deferred_water_views 0/1
 	GFX_AA,					// r_deferred_aa 0 none / 1 FXAA
@@ -168,6 +169,7 @@ static const char *s_pszGfxConVars[GFX_SETTING_COUNT] =
 	"r_weather_wetness",
 	"r_deferred_ssao",
 	"r_csm_pcss",
+	"r_deferred_gi_quality",
 	"r_deferred_bounce",
 	"r_deferred_water_views",
 	"r_deferred_aa",
@@ -191,6 +193,7 @@ static const char *s_pszGfxLabels[GFX_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Wetness",
 	"#HL2RPM_Gfx_SSAO",
 	"#HL2RPM_Gfx_SoftShadows",
+	"#HL2RPM_Gfx_GI",
 	"#HL2RPM_Gfx_Bounce",
 	"#HL2RPM_Gfx_WaterReflect",
 	"#HL2RPM_Gfx_AA",
@@ -214,6 +217,7 @@ static const char *s_pszGfxDescs[GFX_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_Wetness",
 	"#HL2RPM_Gfx_Desc_SSAO",
 	"#HL2RPM_Gfx_Desc_SoftShadows",
+	"#HL2RPM_Gfx_Desc_GI",
 	"#HL2RPM_Gfx_Desc_Bounce",
 	"#HL2RPM_Gfx_Desc_WaterReflect",
 	"#HL2RPM_Gfx_Desc_AA",
@@ -237,6 +241,7 @@ static const GfxChoiceList_t s_GfxChoices[GFX_SETTING_COUNT] =
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
+	CHOICES( s_EffectChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_AAChoices ),
@@ -254,12 +259,12 @@ static const GfxChoiceList_t s_GfxChoices[GFX_SETTING_COUNT] =
 // and the cloud raymarch resolution.
 static const float s_flGfxPresets[GFX_PRESET_COUNT][GFX_PRESET_SETTINGS] =
 {
-	//	sun	lamp clouds shafts rain wet	ssao soft bounce water aa	pbr	scale	tex	mdl	filt
-	{	0,	1,	1,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
-	{	1,	2,	1,	1,	0.5f,	1,	0,	0,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
-	{	2,	3,	2,	1,	1.0f,	1,	1,	1,	1,	1,	1,	1,	0.75f,	0,	0,	4	},	// medium
-	{	3,	4,	2,	2,	1.0f,	1,	1,	1,	1,	1,	1,	1,	0.75f,	0,	0,	8	},	// high
-	{	5,	5,	3,	3,	1.5f,	1,	1,	1,	1,	1,	1,	1,	0.75f,	-1,	0,	16	},	// ultra
+	//	sun	lamp clouds shafts rain wet	ssao soft gi bounce water aa	pbr	scale	tex	mdl	filt
+	{	0,	1,	1,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
+	{	1,	2,	1,	1,	0.5f,	1,	0,	0,	1,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
+	{	2,	3,	2,	1,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	4	},	// medium
+	{	3,	4,	2,	2,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	8	},	// high
+	{	5,	5,	3,	3,	1.5f,	1,	1,	1,	3,	1,	1,	1,	1,	0.75f,	-1,	0,	16	},	// ultra
 };
 
 // ---------------------------------------------------------------------------

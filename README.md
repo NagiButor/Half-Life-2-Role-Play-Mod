@@ -10,12 +10,16 @@ A singleplayer Half-Life 2 RPG modification built on **Source SDK 2025 (TF2 Bran
 <p align="center">
   <img src="hl2rpm_extras/art/readme/main_menu.jpg" width="49%" alt="RELOCλTION: City 27 — Archival Seven Hour War Broadcast Main Menu">
   <img src="hl2rpm_extras/art/readme/pause_menu.jpg" width="49%" alt="Portal 2-style Desaturated Blurred In-Game Pause Menu">
-  <img src="hl2rpm_extras/art/readme/day_clouds.jpg" width="49%" alt="Daytime procedural atmosphere and volumetric clouds">
-  <img src="hl2rpm_extras/art/readme/sunset_citadel.jpg" width="49%" alt="Golden-hour sunset, Citadel, and soft cascaded shadows">
-  <img src="hl2rpm_extras/art/readme/rain_wet.jpg" width="49%" alt="Dynamic rain, wet cobblestones, and screen-space reflections">
-  <img src="hl2rpm_extras/art/readme/night_lights.jpg" width="49%" alt="Night sky, volumetric clouds, and dynamic deferred flashlight">
-  <img src="hl2rpm_extras/art/readme/water_deferred.jpg" width="49%" alt="Deferred flowmap water with reflections and refraction">
-  <img src="hl2rpm_extras/art/readme/firstperson_beretta.jpg" width="49%" alt="First-person PBR weapon materials and smooth viewmodel shadows">
+  <img src="hl2rpm_extras/art/readme/rain_wet.jpg" width="49%" alt="Dynamic rain, wet cobblestones, and mirror-sharp 2-tier SSR puddles">
+  <img src="hl2rpm_extras/art/readme/lightning_hdr.jpg" width="49%" alt="3-layer HDR branching lightning bolt against storm clouds">
+  <img src="hl2rpm_extras/art/readme/sunset_citadel.jpg" width="49%" alt="Volumetric golden sun shafts cutting across rooftops">
+  <img src="hl2rpm_extras/art/readme/night_lights.jpg" width="49%" alt="Silvery volumetric moonlight shafts over buildings at night">
+  <img src="hl2rpm_extras/art/readme/day_clouds.jpg" width="49%" alt="HL2-style Broken Overcast volumetric clouds and crepuscular rays">
+  <img src="hl2rpm_extras/art/readme/overcast_coastal.jpg" width="49%" alt="HL2-style Coastal Haze overcast weather preset">
+  <img src="hl2rpm_extras/art/readme/pbr_apc.jpg" width="49%" alt="Stock HL2 Combine APC with full metallic/roughness/normal PBR">
+  <img src="hl2rpm_extras/art/readme/pbr_dynamic_light.jpg" width="49%" alt="Combine APC under dynamic deferred spotlight and night moonbeams">
+  <img src="hl2rpm_extras/art/readme/pbr_jalopy.jpg" width="49%" alt="Stock HL2 EP2 Muscle Car V8 engine and Airboat PBR materials">
+  <img src="hl2rpm_extras/art/readme/pbr_materials_lamp.jpg" width="49%" alt="Rough wood vs metallic Combine steel PBR response in one spotlight">
 </p>
 
 ## Key Features
@@ -41,22 +45,22 @@ Code: `game/server/dialog*`, `quest_system.*`, `inventory_system.*`, `loot_*`; U
 ### Custom Deferred PBR Renderer
 Built on top of Mapbase (light pre-pass architecture based on Biohazard90's deferred renderer), with live **Deferred / Forward** switching directly from Video Options:
 
-- **Cascaded Sun Shadows (CSM)** — 2–4 frustum-fitted cascades, 24-bit hardware depth, 3×3 / 4×4 cubic B-spline filtering, PCSS soft penumbras, gap-free shadow AA pre-screening, smart sun-angle quantization to eliminate shadow crawling, and screen-space contact shadows.
-- **Deferred Dynamic Lights** — shadowed point and spot lights with distance-based shadow budgets, point/NPC shadow caching, light bounce, and automatic conversion of classic `light` / `light_spot` entities and muzzle-flash / explosion dlights.
-- **SSAO & Sky Visibility** — ambient occlusion and rain/sky occlusion under roofs and overhangs.
+- **Cascaded Sun Shadows (CSM)** — 2–4 frustum-fitted cascades, 24-bit hardware depth, clean isotropic Gaussian HW PCF filtering (zero checkerboard/dither blocks), PCSS soft penumbras, smart sun-angle quantization to eliminate shadow crawling, and screen-space contact shadows.
+- **Deferred Dynamic Lights** — rock-steady shadowed point and spot lights (scalar SAT frustum culling and deterministic sorting, zero flickering) with distance-based shadow budgets, point/NPC shadow caching, light bounce, and automatic conversion of classic `light` / `light_spot` entities and muzzle-flash / explosion dlights.
+- **SSAO & Sky Visibility** — ambient occlusion and corner-safe sky/rain occlusion under roofs and overhangs (zero interior corner light leaks).
 - **Water & Reflective Glass** — planar reflections and refraction, depth transparency, foam, caustics, flowmap water (Portal 2 shaders/textures), and `func_reflective_glass`.
-- **PBR & Parallax Occlusion Mapping (POM)** — physically based materials for world brushes, props, and weapons (including ported CS:GO MP7 & HK USP Match and Beretta 92 with suit-aware `c_arms`).
-- **Anti-Aliasing & Post-Processing** — single-pass fused FXAA + edge-protected ring-free CAS, render scaling (`r_hl2rpm_renderscale`), eye adaptation, bloom with lens dirt, sun flare, color grading, depth of field (aiming & dialogs), atmospheric aerial perspective, and soft particles.
+- **Full PBR & Parallax Occlusion Mapping (POM)** — physically based Cook-Torrance GGX shading with dynamic prefiltered Sky IBL, automatic `_delit` / `_mrao` / DirectX `_normal` loading for 2,324+ converted stock Half-Life 2 / Episode 2 models and brush textures (characters, Combine units, APC, vehicles, weapons, props, masonry, wood, metal), plus automatic POM relief on masonry/tile/concrete surfaces.
+- **Anti-Aliasing & Post-Processing** — single-pass fused FXAA + edge-protected ring-free CAS, AgX filmic tonemapping, render scaling (`r_hl2rpm_renderscale`), eye adaptation, bloom with lens dirt, sun flare, color grading, depth of field (aiming & dialogs), atmospheric aerial perspective, and soft particles.
 
 ### Dynamic Weather, Sky & Time of Day
-- **Procedural Atmosphere** — Hillaire LUT sky model with dynamic sun, moon, stars, and full day/night cycle.
-- **Volumetric Clouds** — raymarched clouds with temporal accumulation and ground cloud shadows.
-- **14 Weather Presets** — from clear skies to thunderstorms, fog, drizzle, snow, and ash with smooth automatic transitions.
-- **GPU Precipitation & Wetness** — rain, snow, and ash with roof-occlusion maps, impact splashes, wet surfaces, SSR puddles, and 3-tier distance lightning/thunder.
+- **Procedural Atmosphere** — Hillaire LUT sky model with dynamic sun, moon, stars, and full 24-hour day/night cycle.
+- **Volumetric Clouds & Sun/Moon Light Shafts** — raymarched 3D clouds with temporal accumulation and ground cloud shadows, plus unified volumetric sunbeams and silvery night moonbeams across streets, rooftops, trees, and interiors.
+- **19 Weather Presets** — from clear skies to thunderstorms, fog, drizzle, snow, ash, and 5 classic Half-Life 2-style overcast variants (`overcast_c17`, `overcast_heavy`, `overcast_amber`, `overcast_coastal`, `overcast_broken`) with smooth automatic transitions.
+- **GPU Precipitation, Wetness & HDR Lightning** — rain, snow, and ash with roof-occlusion maps, impact splashes, wet porous surfaces, mirror-sharp 2-tier depth-pyramid SSR puddles, and 3-layer HDR branching lightning channels with 3-tier distance thunder.
 
 ### Developer & Debugging Tools
 - **In-Game Graphics / Effects Options** — quality presets and granular toggles.
-- **F1 Time & Weather Editor** and interactive deferred light editor (`r_deferred_light_editor_toggle`).
+- **F1 Time & Weather Editor** with one-click **`Light editor`** launcher (`r_deferred_light_editor` — interactive spawn/select/translate/rotate/properties editor for deferred lights with Escape / close-button exit).
 - **Automated Crash Debugger** — minidumps, logs, and `cdb` stack analysis (`hl2rpm/crashes`, `rpm_crash_*`).
 - **Automated Playtest & Perf Tours** — scripted camera/weather sweeps with frame-time and GPU pass profiling (`r_hl2rpm_gpuprof 1`).
 
@@ -99,7 +103,7 @@ Copy compiled `.vcs` files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`
 
 1. Install **Source SDK Base 2013 Multiplayer** (AppID `243750`, TF2 64-bit branch), Half-Life 2, Episode One, and Episode Two on Steam.
 2. Ensure **Mapbase** folders (`mapbase_shared`, `mapbase_hl2`, `mapbase_episodic`) are present in `steamapps\sourcemods\`.
-3. Download `hl2rpm-vX.Y.zip` from [Releases](../../releases), extract the `hl2rpm` folder into `steamapps\sourcemods\`, and restart Steam.
+3. Download `hl2rpm-vX.Y.zip` (and `hl2rpm-pbr-pack-vX.Y.zip` for the full 2,324+ stock HL2/EP2 PBR material pack) from [Releases](../../releases), extract into `steamapps\sourcemods\` so both merge into `steamapps\sourcemods\hl2rpm\`, and restart Steam.
 
 Map sources (`.vmf`) and Hammer++ FGDs are provided in `hl2rpm-mapsrc-vX.Y.zip` and `hl2rpm-fgds-vX.Y.zip`.
 

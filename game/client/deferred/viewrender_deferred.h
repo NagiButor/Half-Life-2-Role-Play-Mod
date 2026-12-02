@@ -28,10 +28,10 @@ public:
 									 bool bDrawViewModel );
 	void			ViewDrawComposite( const CViewSetup &view, bool &bDrew3dSkybox, SkyboxVisibility_t &nSkyboxVisible,
 									   int nClearFlags, view_id_t viewID, bool bDrawViewModel );
+	void			ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
+											 view_id_t viewID, bool bDrawViewModel );
 
-	void			ViewCombineDeferredShading( const CViewSetup &view, view_id_t viewID );
-	void			ViewOutputDeferredShading( const CViewSetup &view );
-
+	void			Draw2DSkyboxDeferred( const CViewSetup &view, SkyboxVisibility_t nSkyboxVisible );
 	void			DrawSkyboxComposite( const CViewSetup &view, const bool &bDrew3dSkybox );
 	void			DrawWorldComposite( const CViewSetup &view, int nClearFlags, bool bDrawSkybox );
 
@@ -43,7 +43,7 @@ private:
 
 	void ProcessDeferredGlobals( const CViewSetup &view );
 
-	void PerformLighting( const CViewSetup &view );
+	void PerformLighting( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible );
 
 	void BeginRadiosity( const CViewSetup &view );
 	void UpdateRadiosityPosition();

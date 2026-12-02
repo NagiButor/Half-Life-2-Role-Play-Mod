@@ -80,6 +80,7 @@ private:
 	vgui::CheckButton *m_pCheckAutoWeather;
 	vgui::Button *m_pButtonNextWeather;
 	vgui::Button *m_pButtonLightning;
+	vgui::Button *m_pButtonLightEditor;
 	vgui::Button *m_pButtonClose;
 };
 

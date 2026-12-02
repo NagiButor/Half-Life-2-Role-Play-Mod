@@ -1,0 +1,27 @@
+//========= HL2RPM ============================================================//
+//
+// Fast FP16 Linear HDR -> 8-bit sRGB + raw Alpha blit helper (HL2RPM_HDRBLIT):
+// Used when engine refract (_rt_PowerOfTwoFB) or soft-particle depth
+// (_rt_FullFrameDepth) requests a copy while the active scene RT is RGBA16F.
+// Hardware EnableSRGBWrite(true) converts RGB linear->sRGB while preserving
+// linear Alpha (scene depth for soft particles).
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+sampler sSrc : register( s0 );
+
+struct PS_INPUT
+{
+	float2 vTexCoord : TEXCOORD0;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float4 c = tex2D( sSrc, In.vTexCoord );
+	// Soft-shoulder extreme HDR values cleanly into [0, 1] for 8-bit refract targets
+	// while leaving alpha (dest-alpha scene depth) untouched.
+	const float3 mapped = c.rgb / ( 1.0 + max( c.rgb, 0.0 ) * 0.25 );
+	return float4( saturate( mapped ), c.a );
+}

@@ -272,7 +272,7 @@ void CLightingEditor::OnRender()
 	case EDITOR_DBG_OFF:
 		break;
 	case EDITOR_DBG_LIGHTING:
-		pTex = GetDefRT_Lightaccum();
+		pTex = GetDefRT_SceneCopy();
 		pMatRef = &m_matDebugLightaccum;
 		break;
 	case EDITOR_DBG_DEPTH:
@@ -999,6 +999,21 @@ void CLightingEditor::SyncEditorLightsToWorld()
 		pW->iVisible_Range = pEditor->iVisible_Range;
 		pW->iShadow_Dist = pEditor->iShadow_Dist;
 		pW->iShadow_Range = pEditor->iShadow_Range;
+		pW->iCookieIndex = pEditor->iCookieIndex;
+		pW->iStyleSeed = pEditor->iStyleSeed;
+		pW->flStyle_Amount = pEditor->flStyle_Amount;
+		pW->flStyle_Smooth = pEditor->flStyle_Smooth;
+		pW->flStyle_Random = pEditor->flStyle_Random;
+		pW->flStyle_Speed = pEditor->flStyle_Speed;
+#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
+		pW->flVolumeLOD0Dist = pEditor->flVolumeLOD0Dist;
+		pW->flVolumeLOD1Dist = pEditor->flVolumeLOD1Dist;
+		pW->flVolumeLOD2Dist = pEditor->flVolumeLOD2Dist;
+		pW->flVolumeLOD3Dist = pEditor->flVolumeLOD3Dist;
+#endif
+#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
+		pW->iVolumeSamples = pEditor->iVolumeSamples;
+#endif
 
 		const uint8 kConfigMask = ( DEFLIGHT_ENABLED | DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED );
 		pW->iFlags = ( pEditor->iFlags & kConfigMask );
@@ -1602,66 +1617,112 @@ void CLightingEditor::AddLightFromScreen( int x, int y, KeyValues *pData )
 
 	UTIL_TraceRay( ray, MASK_SOLID, C_BasePlayer::GetLocalPlayer(), COLLISION_GROUP_NONE, &tr );
 
-	if ( !tr.DidHit() )
-		return;
-
-	Vector lightPos = tr.endpos;
+	Vector lightPos;
+	if ( tr.DidHit() && !( tr.surface.flags & SURF_SKY ) )
+		lightPos = tr.endpos + tr.plane.normal * 16.0f;
+	else
+		lightPos = origin + picker * 128.0f;
 
 	def_light_t *pLight = new def_light_editor_t();
 
 	pLight->ApplyKeyValueProperties( pData );
 	pLight->pos = lightPos;
+	pLight->MakeDirtyAll();
 
 	AddEditorLight( pLight );
+
+	ClearSelection();
+	AddLightToSelection( pLight );
 }
 
 bool CLightingEditor::SelectLight( int x, int y, bool bGroup, bool bToggle )
 {
 	Vector picker = GetPickingRay( x, y );
-
 	Vector origin = GetViewOrigin();
+
+	// Project every light into screen space so clicking a light sprite works reliably at any
+	// resolution/aspect ratio, even against the skybox or when a light sits inside a lamp fixture.
+	const float flMaxPickPx = 32.0f;
+	def_light_t *pBestUnobstructed = NULL;
+	float flBestUnobstructedScore = FLT_MAX;
+	def_light_t *pBestFallback = NULL;
+	float flBestFallbackScore = FLT_MAX;
 
 	trace_t tr;
 	CTraceFilterWorldOnly filter;
 
-	UTIL_TraceLine( origin, origin + picker * MAX_TRACE_LENGTH,
-		MASK_SOLID, &filter, &tr );
-
-	bool bSelectionChanged = false;
-
-	if ( tr.DidHit() )
+	FOR_EACH_VEC( m_hEditorLights, i )
 	{
-		bool bFound = false;
-		BoxTraceInfo_t boxtr;
-		FOR_EACH_VEC( m_hEditorLights, i )
+		def_light_t *l = m_hEditorLights[ i ];
+		if ( !l )
+			continue;
+
+		Vector toLight = l->pos - origin;
+		float flAlong = DotProduct( toLight, picker );
+		if ( flAlong <= 0.5f )
+			continue;
+
+		int sx = 0, sy = 0;
+		bool bOnScreen = GetVectorInScreenSpace( l->pos, sx, sy );
+		float flPxDist = FLT_MAX;
+		if ( bOnScreen )
 		{
-			def_light_t *l = m_hEditorLights[ i ];
-
-			if ( IntersectRayWithBox( tr.startpos, tr.endpos - tr.startpos,
-				-LIGHT_BOX_VEC + l->pos, LIGHT_BOX_VEC + l->pos, 0.1f, &boxtr ) )
-			{
-				if ( !bGroup && !bToggle )
-					ClearSelection();
-
-				if ( bToggle && IsLightSelected( l ) )
-					RemoveLightFromSelection( l );
-				else
-					AddLightToSelection( l );
-
-				bFound = true;
-				bSelectionChanged = true;
-				break;
-			}
+			float dx = (float)( sx - x );
+			float dy = (float)( sy - y );
+			flPxDist = sqrtf( dx * dx + dy * dy );
 		}
 
-		if ( !bFound && !bGroup )
+		Vector vecClosest = origin + picker * flAlong;
+		float flWorldPerp = ( l->pos - vecClosest ).Length();
+
+		if ( flPxDist > flMaxPickPx && flWorldPerp > 18.0f )
+			continue;
+
+		// Prefer closer screen hit, breaking close ties by 3D distance to camera
+		float flScore = Min( flPxDist, flMaxPickPx ) + flAlong * 0.002f;
+
+		UTIL_TraceLine( origin, l->pos, MASK_SOLID, &filter, &tr );
+		bool bClear = ( tr.fraction >= 0.90f ) || ( ( tr.endpos - l->pos ).LengthSqr() <= 28.0f * 28.0f );
+
+		if ( bClear )
 		{
-			ClearSelection();
-			bSelectionChanged = true;
+			if ( flScore < flBestUnobstructedScore )
+			{
+				flBestUnobstructedScore = flScore;
+				pBestUnobstructed = l;
+			}
+		}
+		else
+		{
+			if ( flScore < flBestFallbackScore )
+			{
+				flBestFallbackScore = flScore;
+				pBestFallback = l;
+			}
 		}
 	}
 
-	return bSelectionChanged;
+	def_light_t *pHit = pBestUnobstructed ? pBestUnobstructed : pBestFallback;
+	if ( pHit != NULL )
+	{
+		if ( !bGroup && !bToggle )
+			ClearSelection();
+
+		if ( bToggle && IsLightSelected( pHit ) )
+			RemoveLightFromSelection( pHit );
+		else
+			AddLightToSelection( pHit );
+
+		return true;
+	}
+
+	if ( !bGroup && !bToggle && m_hSelectedLights.Count() > 0 )
+	{
+		ClearSelection();
+		return true;
+	}
+
+	return false;
 }
 
 bool CLightingEditor::SelectLights( int *pi2_BoundsMin, int *pi2_BoundsMax,
@@ -1702,7 +1763,7 @@ bool CLightingEditor::SelectLights( int *pi2_BoundsMin, int *pi2_BoundsMax,
 			continue;
 
 		UTIL_TraceLine( m_vecEditorView_Origin, pos, MASK_SOLID, &filter, &tr );
-		if ( tr.fraction != 1.0f )
+		if ( tr.fraction < 0.90f && ( tr.endpos - pos ).LengthSqr() > 28.0f * 28.0f )
 			continue;
 
 		if ( bSelected )
@@ -1761,14 +1822,22 @@ void CLightingEditor::ApplyKVToSelection( KeyValues *pKVChanges )
 
 Vector CLightingEditor::GetPickingRay( int x, int y )
 {
-	Vector ray_out;
-
 	const CViewSetup *setup = view->GetViewSetup();
-	float ratio = (4.0f/3.0f/(setup->width/(float)setup->height));
-	float flFov = ScaleFOVByWidthRatio( setup->fov, ratio );
+	const int w = Max( setup ? setup->width : ScreenWidth(), 1 );
+	const int h = Max( setup ? setup->height : ScreenHeight(), 1 );
+	const float flAspect = (float)w / (float)h;
+	const float flFovX = setup ? setup->fov : 75.0f;
+	const float flTanHalfX = tanf( DEG2RAD( flFovX * 0.5f ) );
+	const float flTanHalfY = flTanHalfX / Max( flAspect, 0.01f );
 
-	ScreenToWorld( x, y, flFov, setup->origin, setup->angles, ray_out );
+	const float ndcX = ( (float)x / (float)w ) * 2.0f - 1.0f;
+	const float ndcY = 1.0f - ( (float)y / (float)h ) * 2.0f;
 
+	Vector fwd, right, up;
+	AngleVectors( setup ? setup->angles : m_angEditorView_Angles, &fwd, &right, &up );
+
+	Vector ray_out = fwd + right * ( ndcX * flTanHalfX ) + up * ( ndcY * flTanHalfY );
+	ray_out.NormalizeInPlace();
 	return ray_out;
 }
 

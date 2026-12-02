@@ -199,7 +199,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_wSkipCovered.x > 0.5 )
 	{
 		if ( tex2Dlod( sGBufferDepth, float4( ( In.vScreenPos + 0.5 ) * g_wSkipCovered.zw, 0, 0 ) ).x >= 0.1 )
-			return float4( 0, 0, 0, 1 );
+			clip( -1 );
 	}
 
 	float exposure = max( g_procParams0.y, 0.0 );
@@ -353,22 +353,41 @@ float4 main( const PS_INPUT In ) : COLOR
 			}
 		}
 
-		// ---- lightning lights up the sky
+		// ---- lightning lights up the sky (focused electric indigo flash so the HDR bolt silhouette pops sharply!)
 		float flash = g_wLightning.w;
 		if ( flash > 0.001 )
 		{
 			float flashCos = saturate( dot( rayDir, normalize( g_wLightning.xyz ) ) );
-			float aim = pow( flashCos, 10.0 );
-			lum += float3( 0.55, 0.60, 0.72 ) * flash * ( 0.005 + 0.004 * flashCos + 0.06 * aim );
+			float aim = pow( flashCos, 18.0 );
+			lum += float3( 0.42, 0.52, 0.78 ) * flash * ( 0.0015 + 0.002 * flashCos + 0.018 * aim );
 		}
 	}
 
-	lum += sunLum + stars + moon;
-	lum = jodieReinhardTonemap( lum * exposure );
+	const bool bHDRScene = ( g_procParams1.w > 0.5 );
+	if ( bHDRScene )
+	{
+		// Phase 6: Photographic Linear FP16 HDR Sky & Clouds calibration:
+		//   - Deep cobalt clear-sky zenith (rich Rayleigh saturation, crisp pale horizon)
+		//   - Sculpted cumulus domes retain shadow-to-highlight modeling (never clip flat white!)
+		//   - Backlit silver-lining rims exceed 2.0 linear for natural subtle HDR bloom
+		//   - Sun disk keeps full HDR (15..45) for crisp bloom & crepuscular glow
+		float3 skyHDR = max( lum * ( exposure * 0.42 ), 0.0 );
+		// Gentle Rayleigh cobalt enrichment on clear/fair blue sky (fades out on clouds, overcast & night)
+		float skyZenith = saturate( rayDir.z * 2.4 );
+		float skySatBoost = ( 1.0 - saturate( g_wAtmo.y * 1.4 ) ) * ( 1.0 - saturate( g_wMoon.w ) ) * skyZenith * 0.28;
+		float skyL = dot( skyHDR, float3( 0.2126, 0.7152, 0.0722 ) );
+		skyHDR = max( lerp( skyL.xxx, skyHDR, 1.0 + skySatBoost ), 0.0 );
+		// Gentle high-end shoulder keeps clouds cleanly modeled while letting silver-lining exceed 2.2
+		skyHDR = ( skyHDR * ( 1.0 + skyHDR * 0.05 ) ) / ( 1.0 + skyHDR * 0.20 );
+		float3 sunHDR = min( max( ( sunLum + stars + moon ) * exposure, 0.0 ), 48.0 );
+		lum = skyHDR + sunHDR;
+	}
+	else
+	{
+		lum = jodieReinhardTonemap( ( lum + sunLum + stars + moon ) * exposure );
+	}
 
-	// ---- unified atmospheric aerial haze & weather height fog (matches weather_post_ps30)
-	// Applies BOTH height fog (tauSkyHeight) and aerial perspective (tauSkyAerial) to the 2D skybox
-	// and distant low-elevation clouds using the exact same luminous directional fogColor as 3D mountains.
+	// ---- unified atmospheric aerial haze & weather height fog (exact parity with weather_post_ps30)
 	if ( bWeather && ( g_wFog.x > 0.0 || aerialDens > 0.0 ) )
 	{
 		float zUp = max( rayDir.z, 0.0 );
@@ -376,18 +395,19 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tauSkyHeight = 0.0;
 		if ( g_wFog.x > 0.0 )
 		{
+			// Ground height fog hugs the horizon (0..10 deg) and cleanly clears overhead storm clouds!
 			float kH = max( g_wFog.y, 0.05 );
 			float camAtten = exp( -0.096 * kH );
-			float pathH = 1.0 / max( kH * zUp, 0.008 );
+			float pathH = ( 1.0 / max( kH * zUp, 0.015 ) ) * exp( -zUp * 11.0 );
 			tauSkyHeight = g_wFog.x * camAtten * pathH;
 		}
 
 		float tauSkyAerial = 0.0;
 		if ( aerialDens > 0.0 )
 		{
-			// Dense near the horizon (veiling low distant clouds & matching fogged 3D mountains),
-			// tapering cleanly above ~15 deg so overhead clouds stay crisp and sculpted.
-			float pathA = ( 1.15 / ( zUp + 0.018 ) ) * exp( -zUp * 4.5 );
+			// Crisp horizon aerial veil fusing distant 3D skybox geometry cleanly into the sky
+			// while keeping overhead clouds dramatic & razor-sharp above ~10 deg elevation.
+			float pathA = ( 0.90 / ( zUp + 0.025 ) ) * exp( -zUp * 6.5 );
 			tauSkyAerial = aerialDens * pathA;
 		}
 
@@ -396,18 +416,23 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			float fogSky = ( 1.0 - exp( -tauTotal ) ) * g_wFogColor.a;
 
-			// Exact same aerialColor & heightColor formula as weather_post_ps30
-			float3 skyFogTM = jodieReinhardTonemap( clearSkyRaw * g_wFlags.w * exposure );
+			// Exact same HDR scale as weather_post_ps30 so horizon seam is 100% invisible!
+			float3 skyFogRaw = clearSkyRaw * g_wFlags.w * exposure;
+			float3 skyFogHDR = max( skyFogRaw * 0.36, 0.0 );
+			skyFogHDR = ( skyFogHDR * ( 1.0 + skyFogHDR * 0.04 ) ) / ( 1.0 + skyFogHDR * 0.24 );
+			float3 skyFogTM = bHDRScene ? skyFogHDR : jodieReinhardTonemap( skyFogRaw );
 			float3 aerialColor = lerp( g_wFogColor.rgb, skyFogTM, g_wFlags.z );
 
-			float aerialLum = dot( aerialColor, float3( 0.2126, 0.7152, 0.0722 ) );
-			float3 mistBase = lerp( aerialColor, aerialLum * float3( 0.96, 0.98, 1.02 ), 0.25 );
-			float3 heightBase = lerp( g_wFogColor.rgb, mistBase, lerp( 0.35, 0.92, g_wSkipCovered.y ) );
-
 			float cosTheta = dot( lutDir, lightDir );
-			float g = 0.50;
-			float phase = ( 1.0 - g * g ) / pow( max( 1.0 + g * g - 2.0 * g * cosTheta, 1e-3 ), 1.5 ) * 0.25;
-			float3 heightColor = heightBase + g_light_diffuse * phase * 0.14 * ( 1.0 - g_wMoon.w );
+			float gMie = 0.62;
+			float phaseMie = ( 1.0 - gMie * gMie ) / pow( max( 1.0 + gMie * gMie - 2.0 * gMie * cosTheta, 1e-3 ), 1.5 ) * 0.20;
+			float3 mieGlow = g_light_diffuse * ( phaseMie * 0.12 * ( 1.0 - g_wMoon.w ) * g_wFlags.w );
+			aerialColor += mieGlow * 0.55;
+
+			float aerialLum = dot( aerialColor, float3( 0.2126, 0.7152, 0.0722 ) );
+			float3 mistBase = lerp( aerialColor, aerialLum * float3( 0.95, 0.98, 1.03 ), 0.25 );
+			float3 heightBase = lerp( g_wFogColor.rgb, mistBase, lerp( 0.35, 0.90, g_wSkipCovered.y ) );
+			float3 heightColor = heightBase + mieGlow;
 
 			float wAerial = tauSkyAerial / tauTotal;
 			float3 fogCol = lerp( heightColor, aerialColor, wAerial );

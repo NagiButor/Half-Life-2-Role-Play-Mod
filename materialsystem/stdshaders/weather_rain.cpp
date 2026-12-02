@@ -10,7 +10,7 @@
 #include "weather_rain_ps30.inc"
 
 static ConVar r_weather_rain_box( "r_weather_rain_box", "1500", 0, "Width of the rain volume around the camera (units)" );
-static ConVar r_weather_rain_alpha( "r_weather_rain_alpha", "0.32", 0, "Rain streak opacity" );
+static ConVar r_weather_rain_alpha( "r_weather_rain_alpha", "0.22", 0, "Rain streak opacity" );
 
 BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 	BEGIN_SHADER_PARAMS
@@ -78,7 +78,7 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			float vCamera[4] = { w.vecCameraParams.x, w.vecCameraParams.y, w.vecCameraParams.z, w.vecRainParams.w };
 			// vecRainMapParams.w = fraction of the drops to draw (rain intensity x density setting)
 			float vRain[4] = { clamp( w.vecRainMapParams.w, 0.0f, 1.0f ), flBox, flBox * 0.75f, 360.0f };
-			float vWind[4] = { w.vecWind.z, w.vecWind.w, 0.032f, 0.55f };
+			float vWind[4] = { w.vecWind.z, w.vecWind.w, 0.020f, 0.62f };
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vCamera, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, vRain, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, vWind, 1, true );

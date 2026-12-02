@@ -1,47 +1,161 @@
-//========= HL2RPM ============================================================//
+//========= HL2RPM (Phase 4) ==================================================//
 //
-// Purpose: Camera sky visibility (for indoor sunshafts and dust motes) and
-//          compatibility stubs for removed GI ConVars.
-//          (All GI passes, render targets, and shaders have been removed.)
+// Purpose: Half-Res Temporal Multi-Bounce Screen-Space Global Illumination (SSGI)
+//          + Camera Sky Visibility (for indoor sunshafts and dust motes).
+//
+// Pipeline (runs in PerformLighting right after direct Sun + Point/Spot lamps):
+//   Pass 0: Half-Res Cosine-Weighted Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
+//   Pass 1: Half-Res Temporal Reprojection + 3x3 Variance Clamp -> _rt_hl2rpm_ssgi_hist[cur]
+//   Copy:   Save Half-Res Mip 1 Depth -> _rt_hl2rpm_ssgi_depth_prev (for next frame)
+//   Pass 2: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 1) -> _rt_hl2rpm_ssgi_raw
+//   Pass 3: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 2) -> _rt_hl2rpm_ssr (temp scratch)
+//   Pass 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE onto _rt_hl2rpm_scene)
 //
 //=============================================================================//
 
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_gi.h"
+#include "deferred/deferred_rt.h"
 
+#include "materialsystem/itexture.h"
+#include "tier1/KeyValues.h"
 #include "tier1/callqueue.h"
 #include "engine/IEngineTrace.h"
+#include "view_shared.h"
+#include "viewrender.h"
 
 #include "tier0/memdbgon.h"
 
-// Hidden compatibility stubs so existing config.cfg files never print "Unknown command"
-static ConVar r_deferred_gi_stub( "r_deferred_gi", "0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_quality_stub( "r_deferred_gi_quality", "1", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_sky_open_stub( "r_deferred_gi_sky_open", "1.5", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_sky_desat_stub( "r_deferred_gi_sky_desat", "0.25", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_intensity_stub( "r_deferred_gi_intensity", "1.45", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_ao_stub( "r_deferred_gi_ao", "0.75", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_ray_length_stub( "r_deferred_gi_ray_length", "1.0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_fadeout_stub( "r_deferred_gi_fadeout", "100.0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_multibounce_stub( "r_deferred_gi_multibounce", "0.0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_budget_ms_stub( "r_deferred_gi_budget_ms", "1.0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_bounce_stub( "r_deferred_gi_bounce", "1.0", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_min_stub( "r_deferred_gi_min", "0.07", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_sky_gamma_stub( "r_deferred_gi_sky_gamma", "0.5", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_rays_stub( "r_deferred_gi_rays", "192", FCVAR_HIDDEN, "Removed (GI deleted)" );
-static ConVar r_deferred_gi_sky_boost_stub( "r_deferred_gi_sky_boost", "4", FCVAR_HIDDEN, "Removed (GI deleted)" );
+// Real Phase 4 SSGI ConVars
+static ConVar r_deferred_gi( "r_deferred_gi", "1", FCVAR_ARCHIVE,
+	"Real-time GPU Screen-Space Global Illumination (Temporal Multi-Bounce SSGI)" );
+static ConVar r_deferred_gi_quality( "r_deferred_gi_quality", "2", FCVAR_ARCHIVE,
+	"SSGI quality: 0 = Off, 1 = Low (2 rays), 2 = Medium (3 rays), 3 = High (5 rays)", true, 0, true, 3 );
+static ConVar r_deferred_gi_intensity( "r_deferred_gi_intensity", "1.45", FCVAR_ARCHIVE,
+	"SSGI diffuse bounce intensity multiplier", true, 0.0f, true, 4.0f );
+static ConVar r_deferred_gi_multibounce( "r_deferred_gi_multibounce", "0.60", FCVAR_ARCHIVE,
+	"Multi-bounce feedback strength (feeds previous frame denoised GI back into bounce rays)", true, 0.0f, true, 0.85f );
+static ConVar r_deferred_gi_sky_open( "r_deferred_gi_sky_open", "1.10", FCVAR_ARCHIVE,
+	"Indoor skylight fill when SSGI rays exit through open windows/skylights", true, 0.0f, true, 3.0f );
+static ConVar r_deferred_gi_ray_length( "r_deferred_gi_ray_length", "1.0", FCVAR_ARCHIVE,
+	"SSGI maximum world trace distance scale (1.0 = 420 units)", true, 0.25f, true, 2.5f );
+static ConVar r_deferred_gi_temporal_alpha( "r_deferred_gi_temporal_alpha", "0.10", 0,
+	"Minimum temporal blend weight for SSGI convergence (lower = smoother, higher = faster response)", true, 0.03f, true, 0.5f );
+static ConVar r_deferred_gi_debug( "r_deferred_gi_debug", "0", FCVAR_CHEAT,
+	"SSGI debug mode (0 = off)" );
 
+// Hidden compatibility stubs so legacy config.cfg files never print "Unknown command"
+static ConVar r_deferred_gi_sky_desat_stub( "r_deferred_gi_sky_desat", "0.25", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_ao_stub( "r_deferred_gi_ao", "0.75", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_fadeout_stub( "r_deferred_gi_fadeout", "100.0", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_budget_ms_stub( "r_deferred_gi_budget_ms", "1.0", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_bounce_stub( "r_deferred_gi_bounce", "1.0", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_min_stub( "r_deferred_gi_min", "0.07", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_sky_gamma_stub( "r_deferred_gi_sky_gamma", "0.5", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_rays_stub( "r_deferred_gi_rays", "192", FCVAR_HIDDEN, "Legacy GI stub" );
+static ConVar r_deferred_gi_sky_boost_stub( "r_deferred_gi_sky_boost", "4", FCVAR_HIDDEN, "Legacy GI stub" );
+
+// Camera sky visibility state
 static float s_flCameraSky = 1.0f;
 static float s_flSkySamples[9] = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 static int s_iSkyRayIdx = 0;
 
+// Half-Res SSGI render targets (total ~14.3 MB at 1080p; denoised output reuses _rt_hl2rpm_ssr!)
+static CTextureReference g_tex_SSGIRaw;
+static CTextureReference g_tex_SSGIHist[2];
+static CTextureReference g_tex_SSGIDepthPrev;
+
+// Materials
+static IMaterial *g_pMatSSGI[5] = { NULL, NULL, NULL, NULL, NULL };
+static IMaterial *g_pMatSSGIDepthCopy = NULL;
+static bool g_bSSGIMatsInit = false;
+
+// Temporal reprojection state
+static int g_iSSGIHistCur = 0;
+static bool g_bSSGIHistoryValid = false;
+static int g_iLastSSGIFrame = -100;
+static Vector g_vecCurCamPos( 0, 0, 0 );
+static Vector g_vecCurCamFwd( 1, 0, 0 );
+static VMatrix g_matCurW2S;
+static Vector g_vecPrevCamPos( 0, 0, 0 );
+static Vector g_vecPrevCamFwd( 1, 0, 0 );
+static VMatrix g_matPrevW2S;
+static bool g_bHavePrevMatrix = false;
+
 void InitGIRTs()
 {
+	const unsigned int fp16Flags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
+	const unsigned int depthFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_POINTSAMPLE;
+
+	g_tex_SSGIRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_raw", 2,
+		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
+	g_tex_SSGIHist[0].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist0", 2,
+		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
+	g_tex_SSGIHist[1].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist1", 2,
+		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
+	g_tex_SSGIDepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_depth_prev", 2,
+		IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE, depthFlags ) );
+
+	g_bSSGIHistoryValid = false;
+	g_bHavePrevMatrix = false;
+}
+
+static bool EnsureSSGIMaterials()
+{
+	if ( !g_bSSGIMatsInit )
+	{
+		g_bSSGIMatsInit = true;
+		for ( int i = 0; i < 5; i++ )
+		{
+			KeyValues *pKV = new KeyValues( "DEFERRED_SSGI" );
+			pKV->SetInt( "$pass", i );
+			g_pMatSSGI[i] = materials->CreateMaterial( VarArgs( "__hl2rpm_ssgi_%d", i ), pKV );
+			if ( g_pMatSSGI[i] )
+			{
+				g_pMatSSGI[i]->IncrementReferenceCount();
+				g_pMatSSGI[i]->Refresh();
+			}
+		}
+
+		// Reuses HL2RPM_DEPTH_MIP (MODE 1 = point copy, SRC 1 = DepthMip Atlas Mip 1) to save prev half-res depth!
+		KeyValues *pKVCopy = new KeyValues( "HL2RPM_DEPTH_MIP" );
+		pKVCopy->SetInt( "$mode", 1 );
+		pKVCopy->SetInt( "$src", 1 );
+		g_pMatSSGIDepthCopy = materials->CreateMaterial( "__hl2rpm_ssgi_depth_copy", pKVCopy );
+		if ( g_pMatSSGIDepthCopy )
+		{
+			g_pMatSSGIDepthCopy->IncrementReferenceCount();
+			g_pMatSSGIDepthCopy->Refresh();
+		}
+	}
+
+	for ( int i = 0; i < 5; i++ )
+	{
+		if ( !g_pMatSSGI[i] || g_pMatSSGI[i]->IsErrorMaterial() )
+			return false;
+	}
+	return g_pMatSSGIDepthCopy && !g_pMatSSGIDepthCopy->IsErrorMaterial();
 }
 
 void ShutdownGI()
 {
+	for ( int i = 0; i < 5; i++ )
+	{
+		if ( g_pMatSSGI[i] )
+		{
+			g_pMatSSGI[i]->DecrementReferenceCount();
+			g_pMatSSGI[i] = NULL;
+		}
+	}
+	if ( g_pMatSSGIDepthCopy )
+	{
+		g_pMatSSGIDepthCopy->DecrementReferenceCount();
+		g_pMatSSGIDepthCopy = NULL;
+	}
+	g_bSSGIMatsInit = false;
+	g_bSSGIHistoryValid = false;
+	g_bHavePrevMatrix = false;
 }
 
 void DeferredGI_Reset()
@@ -50,10 +164,21 @@ void DeferredGI_Reset()
 	for ( int i = 0; i < 9; i++ )
 		s_flSkySamples[i] = 1.0f;
 	s_iSkyRayIdx = 0;
+	g_bSSGIHistoryValid = false;
+	g_bHavePrevMatrix = false;
 }
 
 void DeferredGI_OnRTContentLost()
 {
+	g_bSSGIHistoryValid = false;
+	g_bHavePrevMatrix = false;
+}
+
+void DeferredGI_SetMainViewMatrix( const Vector &origin, const Vector &fwd, const VMatrix &matWorldToScreenTex )
+{
+	g_vecCurCamPos = origin;
+	g_vecCurCamFwd = fwd;
+	g_matCurW2S = matWorldToScreenTex;
 }
 
 void DeferredGI_UpdateCameraSky( const Vector &origin )
@@ -91,11 +216,118 @@ void DeferredGI_UpdateCameraSky( const Vector &origin )
 
 	giData_t gi;
 	gi.bEnabled = false;
-	gi.vecParams2.Init( s_flCameraSky, 1.0f, 0.0f, 0.0f );
+	gi.vecParams2.Init( s_flCameraSky, 1.0f, 0.0f, r_deferred_gi_temporal_alpha.GetFloat() );
 	QUEUE_FIRE( CommitGIData, gi );
 }
 
 float DeferredGI_GetCameraSky()
 {
 	return s_flCameraSky;
+}
+
+void DeferredGI_Render( const CViewSetup &view )
+{
+	const int iQuality = r_deferred_gi.GetBool() ? clamp( r_deferred_gi_quality.GetInt(), 0, 3 ) : 0;
+	if ( iQuality <= 0 || r_deferred_gi_intensity.GetFloat() <= 0.001f )
+	{
+		g_bSSGIHistoryValid = false;
+		return;
+	}
+
+	if ( !g_tex_SSGIRaw.IsValid() || !g_tex_SSGIHist[0].IsValid() || !g_tex_SSGIHist[1].IsValid() || !g_tex_SSGIDepthPrev.IsValid() )
+		return;
+
+	ITexture *pDenoised = GetDefRT_SSR(); // Safely unused until DeferredRenderIBLSSR runs after GI!
+	ITexture *pDepthMip = GetDefRT_DepthMip();
+	if ( !pDenoised || pDenoised->IsError() || !pDepthMip || pDepthMip->IsError() )
+		return;
+
+	if ( !EnsureSSGIMaterials() )
+		return;
+
+	int wHalf = 0, hHalf = 0, atlasW = 0, atlasH = 0;
+	GetDefRT_DepthMipLayout( wHalf, hHalf, atlasW, atlasH );
+	if ( wHalf < 4 || hHalf < 4 )
+		return;
+
+	// Detect teleport / cut (> 256 units jump in one frame) or non-consecutive frame to drop stale history cleanly
+	const bool bConsecutive = ( gpGlobals->framecount - g_iLastSSGIFrame ) <= 2;
+	const bool bTeleported = g_bHavePrevMatrix && ( ( g_vecCurCamPos - g_vecPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
+	const bool bHistValid = g_bSSGIHistoryValid && g_bHavePrevMatrix && bConsecutive && !bTeleported;
+
+	// Quality presets: Low = 2 rays / 8 steps, Med = 3 rays / 10 steps (48 eff temporal rays), High = 5 rays / 12 steps
+	static const float s_flRays[4]  = { 0.0f, 2.0f,  3.0f,  5.0f };
+	static const float s_flSteps[4] = { 0.0f, 8.0f, 10.0f, 12.0f };
+
+	// Ping-pong temporal history
+	g_iSSGIHistCur = 1 - g_iSSGIHistCur;
+	ITexture *pRaw = g_tex_SSGIRaw;
+	ITexture *pHistCur = g_tex_SSGIHist[ g_iSSGIHistCur ];
+	ITexture *pHistPrev = g_tex_SSGIHist[ 1 - g_iSSGIHistCur ];
+	ITexture *pDepthPrev = g_tex_SSGIDepthPrev;
+
+	giData_t gi;
+	gi.bEnabled = true;
+	gi.vecParams0.Init(
+		r_deferred_gi_intensity.GetFloat(),
+		r_deferred_gi_multibounce.GetFloat(),
+		r_deferred_gi_sky_open.GetFloat(),
+		s_flRays[ iQuality ] );
+	gi.vecParams1.Init(
+		420.0f * r_deferred_gi_ray_length.GetFloat(),
+		s_flSteps[ iQuality ],
+		(float)( gpGlobals->framecount & 1023 ),
+		bHistValid ? 1.0f : 0.0f );
+	gi.vecParams2.Init(
+		s_flCameraSky,
+		1.0f, // sky boost stays 1.0 (never artificially inflate sky ambient!)
+		(float)r_deferred_gi_debug.GetInt(),
+		r_deferred_gi_temporal_alpha.GetFloat() );
+	gi.vecPrevCamPos.Init( g_vecPrevCamPos.x, g_vecPrevCamPos.y, g_vecPrevCamPos.z, 0.0f );
+	gi.vecPrevCamFwd.Init( g_vecPrevCamFwd.x, g_vecPrevCamFwd.y, g_vecPrevCamFwd.z, 0.0f );
+	gi.matPrevViewToScreenTex = bHistValid ? g_matPrevW2S : g_matCurW2S;
+
+	QUEUE_FIRE( CommitGIData, gi );
+	QUEUE_FIRE( CommitTexture_SSGI, pRaw, pHistPrev, pHistCur, pDepthPrev, pDenoised );
+
+	CMatRenderContextPtr pRenderContext( materials );
+
+	// Pass 0: Half-Res Cosine-Weighted Depth-Pyramid SSGI Raymarch -> _rt_hl2rpm_ssgi_raw
+	pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wHalf, hHalf );
+	DrawLightPassFullscreen( g_pMatSSGI[0], wHalf, hHalf );
+	pRenderContext->PopRenderTargetAndViewport();
+
+	// Pass 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping -> _rt_hl2rpm_ssgi_hist[cur]
+	pRenderContext->PushRenderTargetAndViewport( pHistCur, 0, 0, wHalf, hHalf );
+	DrawLightPassFullscreen( g_pMatSSGI[1], wHalf, hHalf );
+	pRenderContext->PopRenderTargetAndViewport();
+
+	// Save current frame's Half-Res Mip 1 depth -> _rt_hl2rpm_ssgi_depth_prev for NEXT frame's disocclusion check!
+	pRenderContext->PushRenderTargetAndViewport( pDepthPrev, 0, 0, wHalf, hHalf );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSGIDepthCopy,
+		0, 0, wHalf, hHalf,
+		0, 0, wHalf - 1, hHalf - 1,
+		atlasW, atlasH );
+	pRenderContext->PopRenderTargetAndViewport();
+
+	// Pass 2: Edge-Avoiding A-Trous Wavelet Denoise (stride 1): pHistCur -> pRaw
+	pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wHalf, hHalf );
+	DrawLightPassFullscreen( g_pMatSSGI[2], wHalf, hHalf );
+	pRenderContext->PopRenderTargetAndViewport();
+
+	// Pass 3: Edge-Avoiding A-Trous Wavelet Denoise (stride 2): pRaw -> pDenoised (_rt_hl2rpm_ssr temp scratch)
+	pRenderContext->PushRenderTargetAndViewport( pDenoised, 0, 0, wHalf, hHalf );
+	DrawLightPassFullscreen( g_pMatSSGI[3], wHalf, hHalf );
+	pRenderContext->PopRenderTargetAndViewport();
+
+	// Pass 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE directly onto _rt_hl2rpm_scene!)
+	DrawLightPassFullscreen( g_pMatSSGI[4], view.width, view.height );
+
+	// Record current view state for next frame's reprojection
+	g_vecPrevCamPos = g_vecCurCamPos;
+	g_vecPrevCamFwd = g_vecCurCamFwd;
+	g_matPrevW2S = g_matCurW2S;
+	g_bHavePrevMatrix = true;
+	g_bSSGIHistoryValid = true;
+	g_iLastSSGIFrame = gpGlobals->framecount;
 }

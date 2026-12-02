@@ -1,3 +1,10 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Purpose: VOLUME_BLEND - Full-Res Depth-Aware 4-Tap Bilateral Volumetric Upsample
+//          Upsamples Quarter-Res FP16 _rt_VolumAccum_0 onto Full-Res _rt_hl2rpm_scene
+//          with exact Full-Res vs Quarter-Res Mip 2 depth edge stopping!
+//
+//=============================================================================//
 
 #include "deferred_includes.h"
 
@@ -6,7 +13,6 @@
 
 BEGIN_VS_SHADER( VOLUME_BLEND, "" )
 	BEGIN_SHADER_PARAMS
-
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -31,12 +37,18 @@ BEGIN_VS_SHADER( VOLUME_BLEND, "" )
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
-
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableSRGBWrite( true ); // Linear on FP16 _rt_hl2rpm_scene; sRGB on LDR fallback
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // Quarter-Res FP16 volumetric buffer
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // Full-Res G-Buffer depth
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+
 			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
@@ -58,10 +70,21 @@ BEGIN_VS_SHADER( VOLUME_BLEND, "" )
 			SET_DYNAMIC_PIXEL_SHADER( volume_blend_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE );
+			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			if ( pDepthMip && !pDepthMip->IsError() )
+				BindTexture( SHADER_SAMPLER2, pDepthMip );
+			else
+				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Depth() );
 
-			// HL2RPM: GAMMA_LIGHT_SCALE is cLightScale (c30), which the engine does not restore
-			// per draw. The passes before this one (sun shafts: cascade UV transforms c26-c33)
-			// leave junk there, which zeroed all volumetric light. Same fix as the composite.
+			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
+			const float invQW = ( atlasInfo.x > 2.0f ) ? ( 2.0f / atlasInfo.x ) : ( 1.0f / 320.0f );
+			const float invQH = ( atlasInfo.y > 2.0f ) ? ( 2.0f / atlasInfo.y ) : ( 1.0f / 180.0f );
+			const float c0[4] = { invQW, invQH, 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, atlasInfo.Base(), 1, true );
+
+			// Neutralize GAMMA_LIGHT_SCALE (c30) just in case
 			float flNeutralLightScale[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 			pShaderAPI->SetPixelShaderConstant( 30, flNeutralLightScale );
 		}

@@ -51,7 +51,7 @@ namespace
 	};
 
 	const int FRAME_WIDE = 360;
-	const int FRAME_TALL = 450;
+	const int FRAME_TALL = 486;
 
 	// the time slider works in quarter hours
 	const int TIME_STEPS = 24 * 4;
@@ -95,12 +95,13 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pSliderTime->AddActionSignalTarget( this );
 
 	m_pComboTimeScale = new ComboBox( this, "combo_time_scale", ARRAYSIZE( s_pszTimeScales ), false );
-	m_pComboWeatherPreset = new ComboBox( this, "combo_weather_preset", WEATHER_PRESET_COUNT, false );
+	m_pComboWeatherPreset = new ComboBox( this, "combo_weather_preset", Min( (int)WEATHER_PRESET_COUNT, 12 ), false );
 	m_pComboWeatherTransition = new ComboBox( this, "combo_weather_transition", ARRAYSIZE( s_WeatherTransitions ), false );
 
 	m_pCheckAutoWeather = new CheckButton( this, "check_auto_weather", "#HL2RPM_TCE_AutoWeather" );
 	m_pButtonNextWeather = new Button( this, "button_next_weather", "#HL2RPM_TCE_NextWeather", this, "NextWeather" );
 	m_pButtonLightning = new Button( this, "button_lightning", "#HL2RPM_TCE_Lightning", this, "Lightning" );
+	m_pButtonLightEditor = new Button( this, "button_light_editor", "#HL2RPM_TCE_LightEditor", this, "OpenLightEditor" );
 	m_pButtonClose = new Button( this, "button_close", "#HL2RPM_TCE_Close", this, "CloseWindow" );
 
 	PopulateCombos();
@@ -206,6 +207,9 @@ void CVGUILightEditor_Timecycle::PerformLayout()
 	const int iButtonWide = ( iLabelWide - 8 ) / 2;
 	m_pButtonNextWeather->SetBounds( iMarginX, yy, iButtonWide, 26 );
 	m_pButtonLightning->SetBounds( iMarginX + iButtonWide + 8, yy, iButtonWide, 26 );
+	yy += 34;
+
+	m_pButtonLightEditor->SetBounds( iMarginX, yy, iLabelWide, 26 );
 
 	m_pButtonClose->SetBounds( FRAME_WIDE - iMarginX - 110, FRAME_TALL - 38, 110, 26 );
 }
@@ -272,6 +276,12 @@ void CVGUILightEditor_Timecycle::OnCommand( const char *pszCommand )
 	if ( !Q_stricmp( pszCommand, "Lightning" ) )
 	{
 		engine->ClientCmd_Unrestricted( "cl_weather_lightning\n" );
+		return;
+	}
+	if ( !Q_stricmp( pszCommand, "OpenLightEditor" ) )
+	{
+		Close();
+		engine->ClientCmd_Unrestricted( "r_deferred_light_editor_toggle\n" );
 		return;
 	}
 	if ( !Q_stricmp( pszCommand, "CloseWindow" ) )
@@ -515,10 +525,13 @@ void TimeWeatherPanel_Open()
 	if ( !s_hTimeWeatherPanel.Get() )
 	{
 		CVGUILightEditor_Timecycle *pPanel = new CVGUILightEditor_Timecycle( NULL );
-		if ( g_pClientMode && g_pClientMode->GetViewport() )
+		VPANEL hParent = enginevgui->GetPanel( PANEL_INGAMESCREENS );
+		if ( !hParent )
+			hParent = enginevgui->GetPanel( PANEL_CLIENTDLL );
+		if ( hParent )
+			pPanel->SetParent( hParent );
+		else if ( g_pClientMode && g_pClientMode->GetViewport() )
 			pPanel->SetParent( g_pClientMode->GetViewport() );
-		else
-			pPanel->SetParent( enginevgui->GetPanel( PANEL_CLIENTDLL ) );
 		s_hTimeWeatherPanel = pPanel;
 	}
 

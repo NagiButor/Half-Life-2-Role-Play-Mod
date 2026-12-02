@@ -50,10 +50,11 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableAlphaWrites( false );
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );	// HL2RPM: raw rain map depth (indoor dust)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_hl2rpm_depth_mip (Quarter-Res Mip 2!)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // CSM shadow depth
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // weather map
+			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // rain map depth (indoor dust)
+			pShaderShadow->EnableSRGBWrite( false ); // Linear FP16 into _rt_VolumAccum_0
 
 			// adds to whatever point/spot volumetrics are already in the buffer
 			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
@@ -81,7 +82,11 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			DECLARE_DYNAMIC_PIXEL_SHADER( volumpass_sun_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER( volumpass_sun_ps30 );
 
-			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			if ( pDepthMip && !pDepthMip->IsError() )
+				BindTexture( SHADER_SAMPLER0, pDepthMip );
+			else
+				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
 			if ( GetDeferredExt()->GetTexture_WeatherMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_WeatherMap() );
@@ -99,18 +104,18 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderAPI->SetPixelShaderConstant( 61, w.vecCloudParams1.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 62, w.vecWind.Base(), 1, true );
 
-			static const float s_flSteps[4] = { 0.0f, 12.0f, 16.0f, 24.0f };
+			static const float s_flSteps[4] = { 0.0f, 12.0f, 18.0f, 28.0f };
 			static ConVarRef r_weather_sunshafts( "r_weather_sunshafts" );
 			const int iQuality = r_weather_sunshafts.IsValid() ? clamp( r_weather_sunshafts.GetInt(), 0, 3 ) : 2;
 			float flParams[4] = { s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
 				w.vecScreenParams.w, w.vecSunColor.w };
 			pShaderAPI->SetPixelShaderConstant( 63, flParams, 1, true );
-			float flCloudSpace[4] = { w.vecCloudParams3.z, 0.0f, 0.0f, 0.0f };
+			float flCloudSpace[4] = { w.vecCloudParams3.z, (float)pShaderAPI->CurrentTime(), 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 64, flCloudSpace, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 69, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
 
-			// HL2RPM: indoor dust - under a roof of the rain map. Its hardware depth (compare), not the
-			// raw R32F color target: the world is drawn into the shadow views without the shadow
-			// pass' pixel shader (depth only), the raw target holds only props and brush entities
+			// HL2RPM: gentle indoor dust under roofs (rain map depth) — active smoothly even when standing
+			// in a doorway or looking into an archway/window from outside, while deeper rooms get a subtle boost.
 			ITexture *pRainDepth = GetDeferredExt()->GetTexture_RainMap();
 			const bool bRainMap = w.bRainMapValid && pRainDepth != NULL;
 			if ( bRainMap )
@@ -118,14 +123,11 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_WHITE );
 			pShaderAPI->SetPixelShaderConstant( 65, w.matRainMap.Base(), 3, true );
-			// HL2RPM: ...and only where the camera itself is indoors (the sky in sight at the camera,
-			// from the GI probes: 1 in the open, 0 in a closed room). "Under something" alone made
-			// dust under every tree and overhang outdoors: lit by the sun it was a glowing shape
-			// with sharp borders around the tree, a whiteout in a gap between walls.
 			const float flCameraSky = GetDeferredExt()->GetGIData().vecParams2.x;
-			const float flIndoors = clamp( ( 0.4f - flCameraSky ) / 0.3f, 0.0f, 1.0f );
+			const float flIndoors = clamp( ( 0.65f - flCameraSky ) / 0.55f, 0.0f, 1.0f );
+			const float flDustScale = 0.18f + 0.42f * flIndoors;
 			// (covered = something more than 24 units above the point, in the map's depth units)
-			float flDust[4] = { 24.0f / GetRainMapDepthRangeSun( w ) + w.vecRainMapParams.x, r_weather_sunshafts_dust.GetFloat() * 0.5f * flIndoors,
+			float flDust[4] = { 24.0f / GetRainMapDepthRangeSun( w ) + w.vecRainMapParams.x, r_weather_sunshafts_dust.GetFloat() * flDustScale,
 				bRainMap ? 1.0f : 0.0f, (float)r_weather_sunshafts_debug.GetInt() };
 			pShaderAPI->SetPixelShaderConstant( 68, flDust, 1, true );
 		}

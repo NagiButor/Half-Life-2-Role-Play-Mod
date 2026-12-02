@@ -1,16 +1,26 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Physically-Based Spot Light Volumetrics (volumpass_spot_ps30.fxc):
+//   - Exact analytical ray-sphere + forward-nappe ray-cone intersection
+//     (eliminates _rt_VolumPrepass completely and works from ANY angle!)
+//   - Real physical step length dt + Beer-Lambert extinction + Henyey-Greenstein Mie
+//     (fixes the legacy "/ flValidSamples" plastic cone shell bug!)
+//   - IGN jitter (zero banding slices) + animated 3D drifting mist/dust
+//   - Only 6 shader combos total (killed 1,500-combo VOLUME_SAMPLES/VOLUME_LOD explosion!)
+//
+//=============================================================================//
 
 // STATIC:		"USEWORLDTRANSFORM"			"0..1"
 
 // DYNAMIC:		"NUM_SHADOWED_COOKIE"		"0..1"
 // DYNAMIC:		"NUM_SHADOWED"				"0..1"
-// DYNAMIC:		"VOLUME_LOD"				"0..4"
-// DYNAMIC:		"VOLUME_SAMPLES"			"1..100"
 
 // SKIP:		$NUM_SHADOWED_COOKIE && $NUM_SHADOWED
 
 #include "common_ps_fxc.h"
 #include "deferred_global_common.h"
 #include "common_lighting_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
 #undef SHADOWMAPPING_METHOD
 
@@ -22,42 +32,22 @@
 
 #include "common_shadowmapping_fxc.h"
 
-/*
-	Spot lights:
-
-	position			x y z	radius			w
-	color diffuse		x y z	falloffpower	w
-	color ambient		x y z	cone outer		w
-	backward			x y z	cone inner		w
-
-	** shadowed or cookied **
-	shadowscale			x		cone radius		y
-
-	world2texture		x y z w
-						x y z w
-						x y z w
-						x y z w
-*/
-
-sampler sVolumeprepass						: register( s0 );
-sampler sDepth								: register( s1 );
+sampler sDepthMip							: register( s0 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+sampler sDepthFull							: register( s1 );
 
 const float3 g_vecViewOrigin				: register( c0 );
-//const float4 g_vecShadowMappingTweaks_0		: register( c1 );
-//const float4 g_vecShadowMappingTweaks_1		: register( c2 );
+const float4 g_vecDepthMipInfo				: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecVolParams					: register( c2 ); // x steps, y time, z intensity*weatherBoost, w mistStrength
 
 #if USEWORLDTRANSFORM
-const float3 g_vecFrustumCenter		: register( c3 );
-const float3 g_vecFrustumRight		: register( c4 );
-const float3 g_vecFrustumUp			: register( c5 );
-const float2 g_vecHalfScreenTexel		: register( c6 );
+const float3 g_vecFrustumCenter				: register( c3 );
+const float3 g_vecFrustumRight				: register( c4 );
+const float3 g_vecFrustumUp					: register( c5 );
+const float2 g_vecHalfScreenTexel			: register( c6 );
 #endif
-
-static const bool g_bDoSpotFalloff = true;
 
 sampler sMixedSampler[FREE_LIGHT_SAMPLERS]						: register( FIRST_LIGHT_SAMPLER_FXC );
 const float4 g_flMixedData[MAX_LIGHTDATA_CONSTANT_ROWS]			: register( FIRST_SHARED_LIGHTDATA_CONSTANT_FXC );
-
 
 struct PS_INPUT
 {
@@ -68,38 +58,48 @@ struct PS_INPUT
 	float2 vTexCoord				: TEXCOORD0;
 	float3 vecWorldRay				: TEXCOORD1;
 #endif
-
+	float2 vScreenPos				: VPOS;
 };
 
 struct PS_OUTPUT
 {
-	float4 vColor_0				:	COLOR0;
+	float4 vColor_0					: COLOR0;
 };
 
-float DoSpotLightVolum( const int index,
-	float3 vecWorld, const bool bDoSpotAttn )
+float VolumPhaseHG( float g, float cosTheta )
 {
-	float3 normalizedLightVec = g_flMixedData[ index ].xyz - vecWorld;
-	float lightToWorldDist = length( normalizedLightVec );
-	normalizedLightVec = normalizedLightVec / lightToWorldDist;
-
-	float fade = DeferredLightFalloff( lightToWorldDist, g_flMixedData[ index ].w, g_flMixedData[ index + 1 ].w );
-
-	if ( bDoSpotAttn )
-	{
-		float spotDot = dot( g_flMixedData[ index + 3 ].xyz, normalizedLightVec );
-		fade *= smoothstep( g_flMixedData[ index + 2 ].w, 1, spotDot );
-	}
-
-	return fade;
+	const float g2 = g * g;
+	const float denom = max( 1.0f + g2 - 2.0f * g * cosTheta, 0.04f );
+	return ( 1.0f - g2 ) / ( denom * sqrt( denom ) );
 }
 
+float VolumMist3D( float3 p, float t )
+{
+	const float3 q = p * 0.019f + float3( t * 0.14f, -t * 0.09f, t * 0.11f );
+	const float w1 = sin( q.x + cos( q.y * 1.4f + q.z * 0.8f ) );
+	const float w2 = sin( q.y * 2.1f - sin( q.z * 1.6f - q.x * 1.2f ) + t * 0.23f );
+	return 1.0f + ( w1 * 0.55f + w2 * 0.45f ) * 0.28f * g_vecVolParams.w;
+}
+
+// Analytical interval clip against half-space dot(O + rd*t - A, D) >= 0 (forward cone hemisphere)
+bool ClipToForwardHemisphere( float3 co, float3 rd, float3 D, inout float tMin, inout float tMax )
+{
+	const float dD = dot( rd, D );
+	const float coD = dot( co, D );
+	if ( abs( dD ) < 1e-5f )
+		return ( coD >= 0.0f );
+	const float tPlane = -coD / dD;
+	if ( dD > 0.0f )
+		tMin = max( tMin, tPlane );
+	else
+		tMax = min( tMax, tPlane );
+	return ( tMax > tMin + 0.5f );
+}
 
 PS_OUTPUT main( const PS_INPUT In )
 {
 	float2 vecTexcoords;
 	float3 vecWorldRay;
-	float3 vecWorld;
 
 #if USEWORLDTRANSFORM
 	vecTexcoords = In.vecProjXYW.xy / In.vecProjXYW.z;
@@ -108,115 +108,163 @@ PS_OUTPUT main( const PS_INPUT In )
 		vecTexcoords.y * g_vecFrustumUp;
 	vecTexcoords = vecTexcoords * float2( 0.5f, -0.5f ) + 0.5f;
 	vecTexcoords += g_vecHalfScreenTexel;
-	vecWorld = In.vecWorld;
 #else
 	vecTexcoords = In.vTexCoord;
 	vecWorldRay = In.vecWorldRay;
-	vecWorld = g_vecViewOrigin + In.vecWorldRay;
 #endif
 
-	float flDepth = tex2D( sDepth, vecTexcoords ).x;
+	const float rayLen = length( vecWorldRay );
+	const float3 rd = vecWorldRay / max( rayLen, 1e-5f );
 
-#if USEWORLDTRANSFORM
-	flDepth = min( DEPTH_RECONSTRUCTION_LIMIT, flDepth );
-	flDepth = lerp( DEPTH_RECONSTRUCTION_LIMIT, flDepth, any( flDepth ) );
-#else
-	flDepth = min( DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN, flDepth );
-	flDepth = lerp( DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN, flDepth, any( flDepth ) );
-#endif
+	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample!)
+	float flDepth = ( g_vecDepthMipInfo.z > 4.0f )
+		? SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo )
+		: tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
 
-	flDepth = min( flDepth, tex2D( sVolumeprepass, vecTexcoords ).x );
+	const float flSceneDist = ( flDepth <= 0.1f ) ? 8192.0f : ( flDepth * rayLen );
 
-	// definitive end of ray
-	float3 worldPosProjected = g_vecViewOrigin + vecWorldRay * flDepth;
+	const float3 lightPos = g_flMixedData[ 0 ].xyz;
+	const float lightRadius = max( g_flMixedData[ 0 ].w, 1.0f );
+	const float3 spotBack = normalize( g_flMixedData[ 3 ].xyz );
+	const float3 spotFwd = -spotBack;
+	const float cosOuter = clamp( g_flMixedData[ 2 ].w, 0.05f, 0.999f );
+	const float cosInner = max( g_flMixedData[ 3 ].w, cosOuter + 0.01f );
 
-	vecWorldRay = normalize( vecWorldRay );
+	// Step 1: Analytical Ray-Sphere Intersection (bounding sphere of spotlight cone)
+	const float3 co = g_vecViewOrigin - lightPos;
+	const float sb = dot( co, rd );
+	const float sc = dot( co, co ) - lightRadius * lightRadius;
+	const float sDisc = sb * sb - sc;
+	clip( sDisc - 1e-4f );
 
-	float4 flLight = 0;
+	const float sSqrt = sqrt( sDisc );
+	float tStart = max( 0.0f, -sb - sSqrt );
+	float tEnd = min( flSceneDist, -sb + sSqrt );
+	clip( ( tEnd - tStart ) - 0.5f );
 
-	float4x4 spotWorldToTexture = float4x4( g_flMixedData[ 5 ],
-		g_flMixedData[ 6 ],
-		g_flMixedData[ 7 ],
-		g_flMixedData[ 8 ] );
+	// Step 2: Clip to forward hemisphere of cone apex (cuts entire back half immediately)
+	if ( !ClipToForwardHemisphere( co, rd, spotFwd, tStart, tEnd ) )
+		discard;
 
-	float3 vecMarchingRay = worldPosProjected - vecWorld;
-	float3 vecMarchingNormal = normalize( vecMarchingRay );
-	float flProjectedDot = step( 0.0001f, dot( vecMarchingNormal, vecWorldRay ) );
+	// Step 3: Tighten [tStart, tEnd] analytically against the exact cone wall dot(P-A,D)^2 = cos^2 * |P-A|^2
+	// Slightly expand cosOuter by 2% margin so outer smoothstep feathering never clips harshly
+	const float cosBound = max( cosOuter - 0.02f, 0.02f );
+	const float cos2 = cosBound * cosBound;
+	const float dD = dot( rd, spotFwd );
+	const float coD = dot( co, spotFwd );
+	const float qa = dD * dD - cos2;
+	const float qb = dD * coD - dot( rd, co ) * cos2;
+	const float qc = coD * coD - dot( co, co ) * cos2;
+	const float qDisc = qb * qb - qa * qc;
 
-	clip( flProjectedDot - 0.5f );
-#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
-#	if VOLUME_LOD == 0
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD0;
-#	elif VOLUME_LOD == 1
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD1;
-#	elif VOLUME_LOD == 2
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD2;
-#	elif VOLUME_LOD == 3
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD3;
-#	else
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD4;
-#	endif
-#elif DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-	float iNumSamples = VOLUME_SAMPLES;
-#else
-	float iNumSamples = VOLUMQUALITY_POINT_SAMPLES;
-#endif
-
-#if NUM_SHADOWED
-	float flValidSamples = 0.1f;
-#endif
-
-	vecMarchingRay /= iNumSamples;
-	float3 vecPosition = vecWorld;
-
-	float4 depthPos;
-	float3 flShadowPeeling = 0;
-
-	for ( int itr = iNumSamples; itr > 0; itr-- )
+	if ( abs( qa ) > 1e-4f && qDisc > 0.0f )
 	{
-		depthPos = mul( float4( vecPosition, 1 ), spotWorldToTexture );
-		depthPos.xyz /= depthPos.w;
+		const float sq = sqrt( qDisc );
+		float r0 = ( -qb - sq ) / qa;
+		float r1 = ( -qb + sq ) / qa;
+		if ( r0 > r1 ) { float tmp = r0; r0 = r1; r1 = tmp; }
 
-		float2 dist2D = abs( float2( 0.5f, 0.5f ) - depthPos.xy );
-		float flFalloff = DoSpotLightVolum( 0, vecPosition, g_bDoSpotFalloff );
+		// Evaluate inside-cone sign at midpoint between roots: f(t) = (coD + t*dD)^2 - cos2*|co + t*rd|^2
+		// qa < 0 -> cone interior is [r0, r1]; qa > 0 -> cone interior is (-inf, r0] U [r1, +inf)
+		if ( qa < 0.0f )
+		{
+			tStart = max( tStart, r0 );
+			tEnd = min( tEnd, r1 );
+		}
+		else
+		{
+			// Pick whichever valid branch lies in the forward hemisphere!
+			const float h0 = coD + r0 * dD;
+			const float h1 = coD + r1 * dD;
+			if ( h0 >= 0.0f && h1 < 0.0f )
+				tEnd = min( tEnd, r0 );
+			else if ( h1 >= 0.0f && h0 < 0.0f )
+				tStart = max( tStart, r1 );
+		}
+	}
 
-#if NUM_SHADOWED_COOKIE
-		flFalloff *= ( 0.5f - max( dist2D.x, dist2D.y ) ) * 2.0f;
-#elif NUM_SHADOWED
-		flValidSamples += any( flFalloff );
-#endif
+	const float pathLen = tEnd - tStart;
+	clip( pathLen - 0.5f );
 
-		float3 sample = flFalloff;
+	const int iSteps = clamp( (int)g_vecVolParams.x, 12, 48 );
+	const float dt = pathLen / (float)iSteps;
+	const float flJitter = SSR_IGN( In.vScreenPos );
 
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-		sample *= PerformProjectedShadow( sMixedSampler[ 0 ],
-			depthPos.xyz, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
-			g_flMixedData[ 4 ].x );
+	const float4x4 spotWorldToTexture = float4x4(
+		g_flMixedData[ 5 ], g_flMixedData[ 6 ], g_flMixedData[ 7 ], g_flMixedData[ 8 ] );
+	const float flShadowMin = g_flMixedData[ 4 ].x;
 #endif
 
+	const float flFalloffPow = g_flMixedData[ 1 ].w;
+	const float sigmaS = 0.00042f * g_vecVolParams.z;
+	const float sigmaT = 0.00038f * g_vecVolParams.z;
+	const float flTime = g_vecVolParams.y;
+
+	float3 inscatter = 0.0f;
+	float transmittance = 1.0f;
+	float t = tStart + dt * flJitter;
+
+	[loop]
+	for ( int i = 0; i < 48; i++ )
+	{
+		if ( i >= iSteps )
+			break;
+
+		const float3 worldPos = g_vecViewOrigin + rd * t;
+		const float3 toLight = lightPos - worldPos;
+		const float dist = length( toLight );
+
+		if ( dist > 1.0f && dist < lightRadius )
+		{
+			const float3 L = toLight / dist;
+			const float spotDot = dot( spotBack, L );
+			if ( spotDot > cosOuter )
+			{
+				const float coneMask = smoothstep( cosOuter, lerp( cosOuter, cosInner, 0.85f ), spotDot );
+				const float effDist = max( dist, lightRadius * 0.06f );
+				const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow ) * coneMask;
+
+				// Physical Mie forward-vs-back scattering: delicate see-through beam from behind (FP flashlight),
+				// sculpted cone from the side, dramatic glowing halo when looking toward an oncoming spotlight!
+				const float cosTheta = dot( L, rd );
+				const float phase = 0.14f + 0.86f * min( VolumPhaseHG( 0.58f, cosTheta ), 4.0f );
+
+				float3 vis = 1.0f;
+#if NUM_SHADOWED || NUM_SHADOWED_COOKIE
+				float4 depthPos = mul( float4( worldPos, 1.0f ), spotWorldToTexture );
+				depthPos.xyz /= max( depthPos.w, 1e-4f );
+				if ( all( depthPos.xy >= 0.002f ) && all( depthPos.xy <= 0.998f ) && depthPos.z > 0.0f && depthPos.z < 1.0f )
+				{
+					vis = PerformProjectedShadow( sMixedSampler[ 0 ],
+						depthPos.xyz, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
+						flShadowMin );
 #if NUM_SHADOWED_COOKIE
-		sample *= DoStandardCookie( sMixedSampler[ 1 ], depthPos.xy );
+					vis *= tex2Dlod( sMixedSampler[ 1 ], float4( depthPos.xy, 0.0f, 0.0f ) ).rgb;
 #endif
+				}
+				else
+				{
+					vis = 0.0f;
+				}
+#endif
+			const float mist = VolumMist3D( worldPos, flTime );
+			const float nearFade = smoothstep( 24.0f, 110.0f, t );
+			const float stepSigma = sigmaS * mist * nearFade;
+			inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
+			transmittance *= exp( -sigmaT * mist * dt );
+			}
+		}
 
-		flShadowPeeling += sample;
-		vecPosition += vecMarchingRay;
+		t += dt;
 	}
 
 	PS_OUTPUT Out;
-
-	Out.vColor_0.a = 1;
-
-#if NUM_SHADOWED
-	Out.vColor_0.xyz = flShadowPeeling / flValidSamples;
-#else
-	Out.vColor_0.xyz = flShadowPeeling / iNumSamples;
-#endif
-
-	Out.vColor_0.xyz *= g_flMixedData[ 1 ].rgb *		// diffuse color
+	Out.vColor_0.a = 1.0f;
+	Out.vColor_0.rgb = inscatter * g_flMixedData[ 1 ].rgb * VOLUMTWEAK_INTENSITY_SPOT * 1.35f;
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-		(1 - g_flMixedData[ 4 ].x) *					// shadow min
+	Out.vColor_0.rgb *= saturate( 1.0f - flShadowMin );
 #endif
-		VOLUMTWEAK_INTENSITY_SPOT;
-
+	Out.vColor_0.rgb = min( max( Out.vColor_0.rgb, 0.0f ), 4.0f );
 	return Out;
 }

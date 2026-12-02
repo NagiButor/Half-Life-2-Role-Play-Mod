@@ -15,6 +15,9 @@ VS_OUTPUT main( const VS_INPUT v )
 {
 	VS_OUTPUT o = (VS_OUTPUT)0;
 	o.projPos = mul( v.vPos, cModelViewProj );
+	// HL2RPM: Prevent skybox cube 3-axis corners (distance sqrt(3) * halfSize) from clipping past zFar
+	// and exposing an empty triangle hole in the sky! (SkyAtmoProc disables depth test.)
+	o.projPos.z = min( o.projPos.z, o.projPos.w * 0.9995f );
 	o.dir = v.vPos.xyz - cEyePos;
 	return o;
 }

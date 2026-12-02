@@ -70,6 +70,10 @@ const float4 g_FlowColorParams1		: register( c16 );	// x color uv per unit, y 1 
 const float4 g_FlowColorParams2		: register( c17 );	// x color weight exponent, y color brightness, z color opacity, w unused
 const float4 g_FlowColorTint		: register( c18 );	// rgb linear tint for $flow_colortexture
 #endif
+#if !defined(SHADER_MODEL_PS_2_0)
+const float4 g_SunLightDir			: register( c19 );	// HL2RPM (Phase 6): xyz world light dir, w sparkle enable
+const float4 g_SunLightCol			: register( c20 );	// HL2RPM (Phase 6): rgb linear sun/moon color
+#endif
 
 #define g_WaterFogStart			g_WaterFogParams.x
 #define g_WaterFogEndMinusStart	g_WaterFogParams.y
@@ -133,6 +137,10 @@ float4 main( PS_INPUT i ) : COLOR
 	params.vFlowColorParams1 = g_FlowColorParams1;
 	params.vFlowColorParams2 = g_FlowColorParams2;
 	params.vFlowColorTint = g_FlowColorTint.rgb;
+#endif
+#if !defined(SHADER_MODEL_PS_2_0)
+	params.vSunLightDir = g_SunLightDir;
+	params.vSunLightCol = g_SunLightCol;
 #endif
 
 	float4 result;

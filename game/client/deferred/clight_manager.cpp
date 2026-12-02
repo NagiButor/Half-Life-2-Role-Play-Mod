@@ -713,105 +713,37 @@ void CLightingManager::SortLights()
 
 	m_bDrawVolumetrics = false;
 
-	const float zNear = m_flzNear + 2;
-
+	// HL2RPM: Generous near-plane margin + exact scalar box/frustum test (eliminates MSVC /fp:fast IS_NAN
+	// miscompilation in the old SSE path that randomly misclassified spotlights as world-mesh when camera was near/inside!)
+	const float zNear = m_flzNear + 6.0f;
 	const Vector vecBloat( zNear, zNear, zNear );
-
 	const Vector camMins( m_vecViewOrigin - vecBloat );
 	const Vector camMaxs( m_vecViewOrigin + vecBloat );
 
-#if DEFCFG_USE_SSE
-	const fltx4& zNearX4 = ReplicateX4( zNear );
-
-	for ( uint i = 0; i < m_uiSortDataCount; i++ )
-	{
-		def_light_presortdatax4_t& s = m_pSortDataX4[i];
-
-		fltx4 adjustedMins[3] = {
-			SubSIMD( s.bounds_min_naive[0], zNearX4 ),
-			SubSIMD( s.bounds_min_naive[1], zNearX4 ),
-			SubSIMD( s.bounds_min_naive[2], zNearX4 )
-		};
-
-		fltx4 adjustedMaxs[3] = {
-			AddSIMD( s.bounds_max_naive[0], zNearX4 ),
-			AddSIMD( s.bounds_max_naive[1], zNearX4 ),
-			AddSIMD( s.bounds_max_naive[2], zNearX4 )
-		};
-
-		fltx4 needsFullscreen = IsPointInBoundsX4( m_vecViewOrigin,
-		                                           adjustedMins, adjustedMaxs );
-
-		//Jack: this is terrible I know
-		for ( uint j = 0; j < s.count; j++ )
-		{
-			if ( s.lights[j]->IsSpot() )
-			{
-				if ( IS_NAN( SubFloat( needsFullscreen, j ) ) )
-				{
-					if ( !R_CullBox( camMins, camMaxs, s.lights[j]->spotFrustum ) )
-					{
-						m_hPreSortedLights[LSORT_SPOT_FULLSCREEN].AddToTail( s.lights[j] );
-					}
-					else
-					{
-						m_hPreSortedLights[LSORT_SPOT_WORLD].AddToTail( s.lights[j] );
-					}
-				}
-				else
-				{
-					m_hPreSortedLights[LSORT_SPOT_WORLD].AddToTail( s.lights[j] );
-				}
-			}
-			else
-			{
-				// HL2RPM: the sphere it is drawn with (def_light_t::BuildSphere) is 1.05 x the radius at its
-				// vertices, up to 5 % out of the box: just outside the box the camera was inside the mesh,
-				// its front faces behind the camera or cut by the near plane - the light went out, or a
-				// round hole was cut in it, for the moment the player crossed that shell (walking along a
-				// street, at the radius of each lamp). The box grows by that much for points.
-				const def_light_t *pl = s.lights[j];
-				const float flBloat = zNear + pl->flRadius * 0.06f;
-				const Vector vecLightBloat( flBloat, flBloat, flBloat );
-				if ( IS_NAN( SubFloat( needsFullscreen, j ) ) ||
-					IsPointInBox( m_vecViewOrigin, pl->bounds_min_naive - vecLightBloat, pl->bounds_max_naive + vecLightBloat ) )
-				{
-					m_hPreSortedLights[LSORT_POINT_FULLSCREEN].AddToTail( s.lights[j] );
-				}
-				else
-				{
-					m_hPreSortedLights[LSORT_POINT_WORLD].AddToTail( s.lights[j] );
-				}
-			}
-		}
-
-		const fltx4& volume = AndSIMD( s.hasVolumetrics, s.hasVolumetrics );
-
-		m_bDrawVolumetrics = m_bDrawVolumetrics || !IsAllZeros( volume );
-	}
-#else
 	FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
 	{
-		// (HL2RPM: points - the sphere mesh is up to 5 % bigger than the box, see the SSE path)
-		const Vector vecBloatLight = l->IsPoint() ? vecBloat + Vector( 1, 1, 1 ) * ( l->flRadius * 0.06f ) : vecBloat;
+		// Point sphere mesh is 1.05x radius at vertices; spot cone mesh also gets a small margin so camera crossing
+		// the shell never cuts a hole or turns the lamp off for a frame!
+		const float flExtraBloat = l->IsPoint() ? ( l->flRadius * 0.08f + 4.0f ) : ( l->flRadius * 0.04f + 4.0f );
+		const Vector vecBloatLight = vecBloat + Vector( flExtraBloat, flExtraBloat, flExtraBloat );
 		bool bNeedsFullscreen = IsPointInBox( m_vecViewOrigin,
 			l->bounds_min_naive - vecBloatLight,
 			l->bounds_max_naive + vecBloatLight );
 
 		if ( bNeedsFullscreen && l->IsSpot() )
 		{
-			bNeedsFullscreen = !l->spotFrustum.CullBox( camMins, camMaxs );
+			bNeedsFullscreen = !R_CullBox( camMins, camMaxs, l->spotFrustum );
 		}
 
 		const bool bVolume = ( l->HasShadow() && l->HasVolumetrics() );
-
 		m_bDrawVolumetrics = m_bDrawVolumetrics || bVolume;
 
-		Assert( l->iLighttype * 2 + 1 < LSORT_COUNT );
-		m_hPreSortedLights[ l->iLighttype * 2 + (int)bNeedsFullscreen ].AddToTail( l );
+		if ( l->IsSpot() )
+			m_hPreSortedLights[ bNeedsFullscreen ? LSORT_SPOT_FULLSCREEN : LSORT_SPOT_WORLD ].AddToTail( l );
+		else
+			m_hPreSortedLights[ bNeedsFullscreen ? LSORT_POINT_FULLSCREEN : LSORT_POINT_WORLD ].AddToTail( l );
 	}
 	FOR_EACH_VEC_FAST_END
-#endif
 
 	static CUtlVector<def_light_t*> hBatchFullscreen;
 
@@ -861,20 +793,29 @@ FORCEINLINE float CLightingManager::DoLightStyle( def_light_t* l )
 	if ( !l->HasLightstyle() )
 		return 1.0f;
 
-	if ( gpGlobals->curtime > l->flLastRandomTime )
-	{
-		l->flLastRandomTime = gpGlobals->curtime + 1.0f - Min( 1.f, l->flStyle_Speed );
+	const float flAmt = clamp( l->flStyle_Amount, 0.0f, 1.0f );
+	const float flSpeed = Max( l->flStyle_Speed, 0.0f );
+	if ( flAmt <= 1e-4f || flSpeed <= 1e-4f )
+		return 1.0f;
 
-		random->SetSeed( l->iStyleSeed );
-		l->flLastRandomValue = 1.0f - random->RandomFloat( 0, Min( 1.f, l->flStyle_Amount ) );
+	// HL2RPM: Deterministic per-tick hash for random flicker (never clobbers global RNG or strobes at framerate!)
+	const float flStepTime = clamp( 1.0f / Max( flSpeed, 0.25f ), 0.04f, 2.0f );
+	if ( gpGlobals->curtime > l->flLastRandomTime || l->flLastRandomTime > gpGlobals->curtime + 4.0f )
+	{
+		l->flLastRandomTime = gpGlobals->curtime + flStepTime;
+		const unsigned int uTick = (unsigned int)Max( 0, (int)( gpGlobals->curtime / flStepTime ) );
+		unsigned int h = ( (unsigned int)l->iStyleSeed * 747796405u ) ^ ( uTick * 2891336453u ) ^ 0x9E3779B9u;
+		h = ( ( h >> 16 ) ^ h ) * 0x45D9F3Bu;
+		h = ( h >> 16 ) ^ h;
+		const float flRand01 = (float)( h & 0xFFFFu ) * ( 1.0f / 65535.0f );
+		l->flLastRandomValue = 1.0f - flRand01 * flAmt;
 	}
 
-	const float ran = l->flLastRandomValue;
+	const float ran = clamp( l->flLastRandomValue, 0.0f, 1.0f );
+	float sine = FastCos( gpGlobals->curtime * flSpeed + l->iStyleSeed ) * 0.5f + 0.5f;
+	sine = Bias( clamp( sine, 0.0f, 1.0f ), clamp( l->flStyle_Smooth, 0.01f, 0.99f ) );
 
-	float sine = FastCos( gpGlobals->curtime * l->flStyle_Speed + l->iStyleSeed ) * 0.5f + 0.5f;
-	sine       = Bias( sine, l->flStyle_Smooth );
-
-	return Lerp( l->flStyle_Random, Lerp( l->flStyle_Amount, 1.0f, sine ), ran );
+	return clamp( Lerp( clamp( l->flStyle_Random, 0.0f, 1.0f ), Lerp( flAmt, 1.0f, sine ), ran ), 0.0f, 1.0f );
 }
 
 /* Which data to commit and how:
@@ -1074,33 +1015,11 @@ FORCEINLINE bool SortLightsByComboType( const CUtlVector<def_light_t*>& hLights,
 
 FORCEINLINE void CLightingManager::DrawVolumePrepass( bool bDoModelTransform, const CViewSetup& view, def_light_t* l )
 {
-	if ( !l->IsSpot() )
-		return;
-
-	Assert( l->pMesh_VolumPrepass != NULL );
-
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->PushRenderTargetAndViewport( GetDefRT_VolumePrepass(), 0, 0, view.width / 4, view.height / 4 );
-	pRenderContext->ClearColor3ub( 0, 0, 0 );
-	pRenderContext->ClearBuffers( true, false );
-
-	if ( bDoModelTransform )
-	{
-		pRenderContext->MatrixMode( MATERIAL_MODEL );
-		pRenderContext->PushMatrix();
-		pRenderContext->LoadMatrix( l->worldTransform );
-	}
-
-	pRenderContext->Bind( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_PREPASS ) );
-	l->pMesh_VolumPrepass->Draw();
-
-	if ( bDoModelTransform )
-	{
-		pRenderContext->MatrixMode( MATERIAL_MODEL );
-		pRenderContext->PopMatrix();
-	}
-
-	pRenderContext->PopRenderTargetAndViewport();
+	// HL2RPM (Phase 5): Analytical ray-cone & ray-sphere intersection in volumpass_spot/point_ps30
+	// eliminates _rt_VolumPrepass completely (0 extra draw calls & 0 extra VRAM!).
+	NOTE_UNUSED( bDoModelTransform );
+	NOTE_UNUSED( view );
+	NOTE_UNUSED( l );
 }
 
 void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender* pCaller )
@@ -1779,13 +1698,13 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		}
 	}
 
-	// HL2RPM: raymarched sun shafts through the weather fog (see weather_render)
+	// HL2RPM: raymarched sun/moon volumetric shafts through the atmosphere everywhere (see weather_render)
 	bool bSunShafts = false;
-	if ( WeatherRender_GetSunShaftQuality() > 0 && GetWeatherSystem()->IsActive() &&
-		GetWeatherSystem()->GetParams().flVolumetricDensity > 0.001f && GetGlobalLight() )
+	if ( WeatherRender_GetSunShaftQuality() > 0 && GetWeatherSystem()->IsActive() && GetGlobalLight() )
 	{
 		const lightData_Global_t globalState = GetGlobalLight()->GetState();
-		bSunShafts = globalState.bEnabled && globalState.bShadow;
+		const bool bHasDensity = GetWeatherSystem()->GetParams().flVolumetricDensity > 0.001f || GetWeatherSystem()->GetNightFactor() > 0.05f;
+		bSunShafts = bHasDensity && globalState.bEnabled && globalState.bShadow;
 	}
 
 	static ConVarRef cl_weather_debug( "cl_weather_debug" );

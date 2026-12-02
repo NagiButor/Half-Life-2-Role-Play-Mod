@@ -59,3 +59,10 @@ deferred_decal_ps30.fxc
 deferred_glass_ps30.fxc
 hl2rpm_mirror_ps30.fxc
 hl2rpm_itempreview_ps30.fxc
+hl2rpm_hdrblit_ps30.fxc
+deferred_eyes_gbuffer_ps30.fxc
+deferred_teeth_gbuffer_ps30.fxc
+weather_wet_gbuf_ps30.fxc
+hl2rpm_depth_mip_ps30.fxc
+hl2rpm_sky_ibl_ps30.fxc
+deferred_ssgi_ps30.fxc

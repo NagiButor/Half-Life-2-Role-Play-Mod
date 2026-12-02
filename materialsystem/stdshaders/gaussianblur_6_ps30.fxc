@@ -1,21 +1,22 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Depth-Aware Quarter-Res Bilateral Volumetric Blur (gaussianblur_6_ps30.fxc):
+// Smooths IGN-jittered volumetric rays while strictly stopping at depth edges
+// and sky/geometry silhouettes (eliminates foreground halo bleed!).
+//
+//=============================================================================//
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
-static const float gauss6[6] =
-{
-	0.034702,
-	0.150834,
-	0.314465,
-	0.314465,
-	0.150834,
-	0.034702,
-};
+static const float gauss7[4] = { 0.2500f, 0.2050f, 0.1150f, 0.0550f };
 
-sampler sTex							: register( s0 );
+sampler sTex					: register( s0 ); // Quarter-Res FP16 volumetric buffer
+sampler sDepthMip				: register( s1 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
 
-const float2 g_vecTexelSize				: register( c0 );
-
+const float4 g_vecTexelSize		: register( c0 ); // xy = 1/wQ or 0, 1/hQ or 0
+const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
 
 struct PS_INPUT
 {
@@ -24,22 +25,49 @@ struct PS_INPUT
 
 struct PS_OUTPUT
 {
-	float4 vColor_0				:	COLOR0;
+	float4 vColor_0				: COLOR0;
 };
+
+float BilateralVolWeight( float d0, float dTap, bool bSky0, float invTol )
+{
+	const bool bSkyTap = ( dTap <= 0.1f );
+	if ( bSky0 != bSkyTap )
+		return 0.0f;
+	if ( bSky0 )
+		return 1.0f;
+	return exp( -abs( dTap - d0 ) * invTol );
+}
 
 PS_OUTPUT main( const PS_INPUT In )
 {
-	float3 col = 0;
-	float2 uv = In.vTexCoord - g_vecTexelSize * 2.5f;
+	const float2 uv = In.vTexCoord;
+	const float3 c0 = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+	const float d0 = SampleDepthPyramid( sDepthMip, uv, 2, g_vecDepthMipInfo );
+	const bool bSky0 = ( d0 <= 0.1f );
+	const float invTol = 1.0f / max( d0 * 0.14f, 24.0f );
 
-	for ( int i = 0; i < 6; i++ )
+	float3 colSum = c0 * gauss7[0];
+	float wSum = gauss7[0];
+
+	[unroll]
+	for ( int i = 1; i < 4; i++ )
 	{
-		col += tex2D( sTex, uv ).rgb * gauss6[ i ];
+		const float2 off = g_vecTexelSize.xy * (float)i;
 
-		uv += g_vecTexelSize;
+		const float2 uvA = saturate( uv + off );
+		const float dA = SampleDepthPyramid( sDepthMip, uvA, 2, g_vecDepthMipInfo );
+		const float wA = gauss7[i] * BilateralVolWeight( d0, dA, bSky0, invTol );
+		colSum += tex2Dlod( sTex, float4( uvA, 0.0f, 0.0f ) ).rgb * wA;
+		wSum += wA;
+
+		const float2 uvB = saturate( uv - off );
+		const float dB = SampleDepthPyramid( sDepthMip, uvB, 2, g_vecDepthMipInfo );
+		const float wB = gauss7[i] * BilateralVolWeight( d0, dB, bSky0, invTol );
+		colSum += tex2Dlod( sTex, float4( uvB, 0.0f, 0.0f ) ).rgb * wB;
+		wSum += wB;
 	}
 
 	PS_OUTPUT Out;
-	Out.vColor_0 = float4( col, 1 );
+	Out.vColor_0 = float4( colSum / max( wSum, 1e-4f ), 1.0f );
 	return Out;
 }

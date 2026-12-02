@@ -1,0 +1,179 @@
+//========= HL2RPM (Phase 3) ==================================================//
+//
+// Dynamic Prefiltered Sky IBL Generator (hl2rpm_sky_ibl_ps30.fxc)
+// Builds the 256x128 RGBA16F 5-level octahedral IBL atlas directly from live
+// Hillaire SkyView LUT + weather cloud tint + physical ground bounce hemisphere:
+//   LEVEL 0: Sharp octahedral Sky+Clouds+Ground -> _rt_hl2rpm_sky_ibl_src (128x128) & Tile 0
+//   LEVEL 1: GGX Prefilter rough = 0.25 (24 Hammersley samples) -> Tile 1 (64x64)
+//   LEVEL 2: GGX Prefilter rough = 0.50 (32 Hammersley samples) -> Tile 2 (64x64)
+//   LEVEL 3: GGX Prefilter rough = 0.75 (32 Hammersley samples) -> Tile 3 (64x64)
+//   LEVEL 4: Cosine-Weighted Diffuse Irradiance (36 samples)    -> Tile 4 (64x64)
+//
+//=============================================================================//
+
+// STATIC:		"LEVEL"					"0..4"
+
+#include "common_ps_fxc.h"
+#include "common_pbr_fxc.h"
+#include "hl2rpm_sky_fxc.h"
+
+sampler sSkyView				: register( s0 ); // LEVEL 0: SkyView LUT; LEVEL 1..4: _rt_hl2rpm_sky_ibl_src (128x128)
+
+const float4 g_vecSunDir		: register( c0 ); // xyz sun/moon direction, w sun elevation factor (0 night .. 1 day)
+const float4 g_vecSkySeen		: register( c1 ); // x sky exposure, y cloud coverage, z cloud hide scale, w LUT valid (>1.5 linear HDR)
+const float4 g_vecSkyZenith		: register( c2 ); // rgb sky zenith ambient fallback, w overcast darkness
+const float4 g_vecSkyHorizon	: register( c3 ); // rgb horizon fog/haze color, w fog density tint
+const float4 g_vecGroundColor	: register( c4 ); // rgb lower hemisphere ground bounce (linear HDR), w tile size px
+const float4 g_vecSunColor		: register( c5 ); // rgb subtle sun glow tint in sky IBL (clamped so it complements direct sun)
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+};
+
+// Van der Corput radical inverse (SM 3.0 friendly, no bit ops required!)
+float RadicalInverse_VdC( int idx )
+{
+	float invBase = 0.5f;
+	float result = 0.0f;
+	float f = (float)idx;
+	[unroll]
+	for ( int b = 0; b < 6; b++ )
+	{
+		float halfF = floor( f * 0.5f );
+		float bit = f - halfF * 2.0f;
+		result += bit * invBase;
+		invBase *= 0.5f;
+		f = halfF;
+	}
+	return result;
+}
+
+float2 Hammersley2D( int i, int N )
+{
+	return float2( ( (float)i + 0.5f ) / (float)N, RadicalInverse_VdC( i ) );
+}
+
+void BuildOrthonormalBasis( float3 N, out float3 T, out float3 B )
+{
+	const float3 up = ( abs( N.z ) < 0.999f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
+	T = normalize( cross( up, N ) );
+	B = cross( N, T );
+}
+
+// Karis 2013 GGX Importance Sampling
+float3 ImportanceSampleGGX( float2 Xi, float3 N, float3 T, float3 B, float roughness )
+{
+	const float a = roughness * roughness;
+	const float phi = 6.2831853f * Xi.x;
+	const float cosTheta = sqrt( max( ( 1.0f - Xi.y ) / ( 1.0f + ( a * a - 1.0f ) * Xi.y ), 1e-6f ) );
+	const float sinTheta = sqrt( max( 1.0f - cosTheta * cosTheta, 1e-6f ) );
+	const float3 H = float3( cos( phi ) * sinTheta, sin( phi ) * sinTheta, cosTheta );
+	return normalize( T * H.x + B * H.y + N * H.z );
+}
+
+float3 SampleOctSrc( float3 dir )
+{
+	const float2 octUV = EncodeOctNormal( normalize( dir ) );
+	// Inset half texel of 128x128 source RT
+	const float2 uv = ( 0.5f + saturate( octUV ) * 127.0f ) * ( 1.0f / 128.0f );
+	return tex2Dlod( sSkyView, float4( uv, 0.0f, 0.0f ) ).rgb;
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	// Exact pixel-center octahedral direction for tile of size g_vecGroundColor.w (128 or 64)
+	const float S = max( g_vecGroundColor.w, 16.0f );
+	const float2 octUV = saturate( ( In.vTexCoord * S - 0.5f ) / ( S - 1.0f ) );
+	const float3 N = DecodeOctNormal( octUV );
+
+#if LEVEL == 0
+	// Live Hillaire SkyView LUT + weather cloud tint + soft sun halo + physical ground hemisphere
+	float3 skyCol;
+	if ( g_vecSkySeen.w > 0.5f )
+	{
+		// Evaluate physical sky radiance (matches procsky_atmo linear HDR scale!)
+		const float3 dirUp = normalize( float3( N.xy, max( N.z, 0.015f ) ) );
+		const float3 rawSky = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( dirUp, g_vecSunDir.xyz ), 0.0f, 0.0f ) ).rgb * g_vecSkySeen.x;
+		const float3 rawHor = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( normalize( float3( dirUp.xy, 0.12f ) ), g_vecSunDir.xyz ), 0.0f, 0.0f ) ).rgb * g_vecSkySeen.x;
+
+		// Soft HDR sky compression matching procsky_atmo (keeps sky reflections 1:1 with visible cobalt sky!)
+		float3 skyHDR = max( rawSky * 0.42f, 0.0f );
+		float skyZenith = saturate( dirUp.z * 2.4f );
+		float skySatBoost = ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) ) * saturate( g_vecSunDir.w ) * skyZenith * 0.28f;
+		float skyL = dot( skyHDR, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		skyHDR = max( lerp( skyL.xxx, skyHDR, 1.0f + skySatBoost ), 0.0f );
+		skyHDR = ( skyHDR * ( 1.0f + skyHDR * 0.05f ) ) / ( 1.0f + skyHDR * 0.20f );
+		float3 horHDR = max( rawHor * 0.42f, 0.0f );
+		horHDR = ( horHDR * ( 1.0f + horHDR * 0.05f ) ) / ( 1.0f + horHDR * 0.20f );
+
+		// Blend overcast cloud luminance & horizon fog tint into upper hemisphere
+		const float flHorLum = dot( horHDR, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		const float3 cloudDeck = lerp( horHDR, flHorLum.xxx * ( 0.92f - g_vecSkyZenith.w * 0.35f ), 0.65f );
+		const float flCloudMask = saturate( g_vecSkySeen.y * g_vecSkySeen.z ) * smoothstep( 0.02f, 0.35f, max( N.z, 0.0f ) );
+		skyCol = lerp( skyHDR, cloudDeck, flCloudMask );
+
+		// Soft Mie sun-region aureole in IBL (clamped so it adds warm glow without fighting direct sun GGX)
+		const float flSunCos = saturate( dot( N, g_vecSunDir.xyz ) );
+		const float flAureole = ( pow( flSunCos, 12.0f ) * 0.35f + pow( flSunCos, 96.0f ) * 0.85f )
+			* ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) );
+		skyCol += g_vecSunColor.rgb * flAureole;
+
+		// Blend weather fog color near horizon
+		const float flHorFog = exp( -max( N.z, 0.0f ) * 8.0f ) * saturate( g_vecSkyHorizon.w );
+		skyCol = lerp( skyCol, g_vecSkyHorizon.rgb, flHorFog );
+	}
+	else
+	{
+		skyCol = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( N.z ) ) );
+	}
+
+	// Ground hemisphere: smoothly transitions from horizon haze into grounded bounce color (prevents bright blue floor bounce!)
+	const float3 groundCol = lerp( g_vecGroundColor.rgb * 1.15f, g_vecGroundColor.rgb * 0.45f, saturate( -N.z * 1.3f ) );
+	const float flUpMask = smoothstep( -0.06f, 0.06f, N.z );
+	const float3 finalEnv = lerp( groundCol, skyCol, flUpMask );
+	return float4( min( max( finalEnv, 0.0f ), 8.0f ), 1.0f );
+
+#elif LEVEL == 4
+	// Cosine-weighted hemisphere diffuse irradiance (36 Fibonacci hemisphere samples)
+	float3 T, B;
+	BuildOrthonormalBasis( N, T, B );
+	float3 accum = 0.0f;
+	const int SAMPLES = 36;
+	[loop]
+	for ( int i = 0; i < SAMPLES; i++ )
+	{
+		const float2 Xi = Hammersley2D( i, SAMPLES );
+		const float phi = 6.2831853f * Xi.x;
+		const float sinTheta = sqrt( max( Xi.y, 1e-6f ) );
+		const float cosTheta = sqrt( max( 1.0f - Xi.y, 1e-6f ) );
+		const float3 L = T * ( cos( phi ) * sinTheta ) + B * ( sin( phi ) * sinTheta ) + N * cosTheta;
+		accum += SampleOctSrc( L );
+	}
+	return float4( accum * ( 1.0f / (float)SAMPLES ), 1.0f );
+
+#else
+	// Karis GGX Importance-Sampled Specular Prefilter for Levels 1 (0.25), 2 (0.50), 3 (0.75)
+	const float flRough = ( LEVEL == 1 ) ? 0.25f : ( ( LEVEL == 2 ) ? 0.50f : 0.75f );
+	const int SAMPLES = ( LEVEL == 1 ) ? 24 : 32;
+
+	float3 T, B;
+	BuildOrthonormalBasis( N, T, B );
+	float3 prefiltered = 0.0f;
+	float totalWeight = 0.0f;
+	[loop]
+	for ( int i = 0; i < SAMPLES; i++ )
+	{
+		const float2 Xi = Hammersley2D( i, SAMPLES );
+		const float3 H = ImportanceSampleGGX( Xi, N, T, B, flRough );
+		const float3 L = normalize( 2.0f * dot( N, H ) * H - N );
+		const float NdotL = saturate( dot( N, L ) );
+		if ( NdotL > 0.0f )
+		{
+			prefiltered += SampleOctSrc( L ) * NdotL;
+			totalWeight += NdotL;
+		}
+	}
+	return float4( prefiltered / max( totalWeight, 1e-4f ), 1.0f );
+#endif
+}

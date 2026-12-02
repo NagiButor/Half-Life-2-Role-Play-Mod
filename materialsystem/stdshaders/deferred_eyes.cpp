@@ -1,25 +1,21 @@
-// DEFERRED_EYES shader
-// Wraps the SDK_Eyes shader to participate in the deferred lighting pipeline.
-// GBuffer pass: outputs normals and depth
-// Shadow pass: outputs depth for shadow casting
-// Composite pass: renders eye effect with deferred lighting from _rt_LightAccum
+// DEFERRED_EYES shader (HL2RPM Phase 2: Full 4-RT Deferred PBR G-Buffer)
+// GBuffer pass: writes sclera+iris albedo, exact linear depth, smooth spherical cornea normal,
+//               wet roughness 0.08, SHADINGMODEL_EYE, and gentle HDR glint emissive.
+// Shadow pass: outputs depth for shadow casting.
+// Composite pass: forward Sun+Sky fallback used only in planar water/glass reflection sub-views.
 
 #include "deferred_includes.h"
-
-#include "gbuffer_vs30.inc"
-#include "gbuffer_ps30.inc"
 
 #include "shadowpass_vs30.inc"
 #include "shadowpass_ps30.inc"
 
-// Reuse the existing Eyes vertex shader for composite pass
 #include "SDK_eyes_vs30.inc"
-// New deferred composite pixel shader
+#include "deferred_eyes_gbuffer_ps30.inc"
 #include "deferred_eyes_composite_ps30.inc"
 
 #include "tier0/memdbgon.h"
 
-BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
+BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( IRIS, SHADER_PARAM_TYPE_TEXTURE, "shadertest/BaseTexture", "iris texture" )
@@ -40,16 +36,6 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		SHADER_PARAM( PHONG_EXP, SHADER_PARAM_TYPE_FLOAT, "", "" )
 	END_SHADER_PARAMS
 
-	void SetupParmsGBuffer( defParms_gBuffer &p )
-	{
-		p.bModel = true;
-		// HL2RPM: no depth bias (see DrawCompositeEyes)
-		p.bDepthBias = false;
-		p.iAlbedo = BASETEXTURE;
-		p.iAlphatestRef = ALPHATESTREFERENCE;
-		p.iPhongExp = PHONG_EXP;
-	}
-
 	void SetupParmsShadow( defParms_shadow &p )
 	{
 		p.bModel = true;
@@ -65,13 +51,8 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 
 		if ( !params[DILATION]->IsDefined() )
 			params[DILATION]->SetFloatValue( 0.0f );
-
 		if ( !params[INTRO]->IsDefined() )
 			params[INTRO]->SetIntValue( 0 );
-
-		defParms_gBuffer parms_gbuffer;
-		SetupParmsGBuffer( parms_gbuffer );
-		InitParmsGBuffer( parms_gbuffer, this, params );
 
 		defParms_shadow parms_shadow;
 		SetupParmsShadow( parms_shadow );
@@ -83,10 +64,6 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
 		LoadTexture( IRIS, TEXTUREFLAGS_SRGB );
 		LoadTexture( GLINT );
-
-		defParms_gBuffer parms_gbuffer;
-		SetupParmsGBuffer( parms_gbuffer );
-		InitPassGBuffer( parms_gbuffer, this, params );
 
 		defParms_shadow parms_shadow;
 		SetupParmsShadow( parms_shadow );
@@ -115,14 +92,11 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		Assert( pShaderAPI == NULL ||
 			iDeferredRenderStage != DEFERRED_RENDER_STAGE_INVALID );
 
-		// --- Pass 1: GBuffer ---
+		// --- Pass 1: 4-RT PBR G-Buffer ---
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER )
 		{
-			defParms_gBuffer parms_gbuffer;
-			SetupParmsGBuffer( parms_gbuffer );
-			DrawPassGBuffer( parms_gbuffer, this, params, pShaderShadow, pShaderAPI,
-				vertexCompression, pDefContext );
+			DrawGBufferEyes( params, pShaderAPI, pShaderShadow, vertexCompression );
 		}
 		else
 			Draw( false );
@@ -139,81 +113,56 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 		else
 			Draw( false );
 
-		// --- Pass 3: Composite (deferred lighting) ---
-#if ( DEFCFG_DEFERRED_SHADING == 0 )
+		// --- Pass 3: Forward fallback for planar water/glass reflection sub-views ---
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
 		{
-			DrawCompositeEyes( params, pShaderAPI, pShaderShadow, vertexCompression, pDefContext );
+			DrawCompositeEyes( params, pShaderAPI, pShaderShadow, vertexCompression );
 		}
 		else
 			Draw( false );
-#endif
 
 		if ( pShaderAPI != NULL && pDefContext->m_bMaterialVarsChanged )
 			pDefContext->m_bMaterialVarsChanged = false;
 	}
 
-	void DrawCompositeEyes( IMaterialVar **params,
+	void DrawGBufferEyes( IMaterialVar **params,
 		IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow,
-		VertexCompressionType_t vertexCompression,
-		CDeferredPerMaterialContextData *pDefContext )
+		VertexCompressionType_t vertexCompression )
 	{
-		const bool bUseSRGB = DEFCFG_USE_SRGB_CONVERSION != 0;
-
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
-			pShaderShadow->EnableSRGBWrite( bUseSRGB );
+			pShaderShadow->EnableSRGBWrite( false );
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableDepthWrites( true );
 
-			// Samplers: s0=Base, s1=Iris, s2=Glint, s3=LightAccum
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
 
-			// Vertex format: position + normal + compressed + 1 texcoord
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
-			int nTexCoordCount = 1;
-			int userDataSize = 0;
-			pShaderShadow->VertexShaderVertexFormat( flags, nTexCoordCount, NULL, userDataSize );
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
 
-			pShaderShadow->EnableAlphaWrites( true );
-			pShaderShadow->EnableDepthWrites( true );
-
-			// HL2RPM: no SHADER_POLYOFFSET_SHADOW_BIAS here (nor in the G-buffer pass): it is the
-			// *slope-scaled* bias of the shadow maps (2..4 x the depth slope, whatever the last
-			// shadow view set). Where the eyeball curves away from the camera the slope is huge
-			// and its pixels went behind the whole scene - the wall behind the head showed
-			// through a gap under the eyelids. The stock Eyes shader has no offset either.
-
-			DefaultFog();
-
-			// Vertex shader: reuse Eyes VS
 			DECLARE_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT, IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) );
 			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
 
-			// Pixel shader: deferred composite
-			DECLARE_STATIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
-			SET_STATIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
+			DECLARE_STATIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
+			SET_STATIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
 		}
 		DYNAMIC_STATE
 		{
 			pShaderAPI->SetDefaultState();
 
-			// Bind textures
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
 			BindTexture( SHADER_SAMPLER1, IRIS, IRISFRAME );
 			BindTexture( SHADER_SAMPLER2, GLINT );
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_LightAccum() );
 
-			// Set eye-specific vertex shader constants
 			SetAmbientCubeDynamicStateVertexShader();
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, EYEORIGIN );
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, EYEUP );
@@ -222,7 +171,109 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, GLINTU );
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, GLINTV );
 
-			// Vertex shader dynamic combos (software Stream 2 flexes; HW morph disabled in deferred pipeline)
+			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DYNAMIC_LIGHT, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+			SET_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
+
+			float fGlintDamping = max( 0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
+			const float fDimGlint = 0.01f;
+			if ( fGlintDamping > fDimGlint )
+				fGlintDamping = 1.0f;
+			else
+				fGlintDamping *= SimpleSplineRemapVal( fGlintDamping, 0.0f, fDimGlint, 0.0f, 1.0f );
+
+			const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
+			const float c0[4] = {
+				params[DILATION]->GetFloatValue(),
+				fGlintDamping,
+				( iLocalBody == 1 ) ? 1.0f : 0.0f,
+				( iLocalBody == 2 ) ? 1.0f : 0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 0, c0, 1 );
+
+			float vCamPos[4] = { 0, 0, 0, 0 };
+			pShaderAPI->GetWorldSpaceCameraPosition( vCamPos );
+			pShaderAPI->SetPixelShaderConstant( 1, vCamPos, 1 );
+
+			const float *pFwd = GetDeferredExt()->GetForwardBase();
+			const float c2[4] = { pFwd[0], pFwd[1], pFwd[2], GetDeferredExt()->GetZScale() };
+			pShaderAPI->SetPixelShaderConstant( 2, c2, 1 );
+
+			float vEyeOrig[4] = { 0, 0, 0, 0 };
+			params[EYEORIGIN]->GetVecValue( vEyeOrig, 3 );
+			pShaderAPI->SetPixelShaderConstant( 3, vEyeOrig, 1 );
+
+			if ( params[INTRO]->GetIntValue() )
+			{
+				float curTime = params[WARPPARAM]->GetFloatValue();
+				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
+				if ( params[ENTITYORIGIN]->IsDefined() )
+					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+			}
+		}
+
+		Draw();
+	}
+
+	void DrawCompositeEyes( IMaterialVar **params,
+		IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow,
+		VertexCompressionType_t vertexCompression )
+	{
+		const bool bUseSRGB = DEFCFG_USE_SRGB_CONVERSION != 0;
+
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableSRGBWrite( bUseSRGB );
+
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+
+			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
+
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableDepthWrites( true );
+
+			DefaultFog();
+
+			DECLARE_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT, IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) );
+			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
+
+			DECLARE_STATIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
+			SET_STATIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+
+			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			BindTexture( SHADER_SAMPLER1, IRIS, IRISFRAME );
+			BindTexture( SHADER_SAMPLER2, GLINT );
+
+			SetAmbientCubeDynamicStateVertexShader();
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, EYEORIGIN );
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, EYEUP );
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, IRISU );
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, IRISV );
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, GLINTU );
+			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, GLINTV );
+
 			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
@@ -232,9 +283,6 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
 
-			// Pixel shader constants
-
-			// c0: { Dilation, glintDamping, 0, 0 }
 			float fGlintDamping = max( 0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
 			const float fDimGlint = 0.01f;
 			if ( fGlintDamping > fDimGlint )
@@ -245,13 +293,19 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 			float vPSConst0[4] = { params[DILATION]->GetFloatValue(), fGlintDamping, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 0, vPSConst0, 1 );
 
-			// c1: fullscreen texel size for sampling light accum
-			ShaderViewport_t viewport;
-			pShaderAPI->GetViewports( &viewport, 1 );
-			float fl1[4] = { 1.0f / viewport.m_nWidth, 1.0f / viewport.m_nHeight, 0, 0 };
-			pShaderAPI->SetPixelShaderConstant( 1, fl1, 1 );
+			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			float c1[4] = { g.vecLight.x, g.vecLight.y, g.vecLight.z, 0.0f };
+			float c2[4] = { g.bEnabled ? g.diff.x : 0.0f, g.bEnabled ? g.diff.y : 0.0f, g.bEnabled ? g.diff.z : 0.0f, 0.0f };
+			float c3[4] = {
+				g.bEnabled ? ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) : 0.25f,
+				g.bEnabled ? ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) : 0.25f,
+				g.bEnabled ? ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) : 0.25f,
+				0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 1, c1, 1 );
+			pShaderAPI->SetPixelShaderConstant( 2, c2, 1 );
+			pShaderAPI->SetPixelShaderConstant( 3, c3, 1 );
 
-			// Fog
 			pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
 			float vEyePos_SpecExponent[4];
@@ -259,13 +313,11 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred lighting version of SDK_Eyes" )
 			vEyePos_SpecExponent[3] = 0.0f;
 			pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
-			// Pixel shader dynamic combos
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, pShaderAPI->ShouldWriteDepthToDestAlpha() );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_eyes_composite_ps30 );
 
-			// Handle intro warp
 			if ( params[INTRO]->GetIntValue() )
 			{
 				float curTime = params[WARPPARAM]->GetFloatValue();

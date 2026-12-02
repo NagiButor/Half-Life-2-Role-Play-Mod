@@ -81,7 +81,10 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		// only where the scene gets its colors: nothing of a pane in the G-buffer or the shadow maps
 		const int iStage = pShaderAPI ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE )
 			: DEFERRED_RENDER_STAGE_INVALID;
-		if ( pShaderShadow == NULL && iStage != DEFERRED_RENDER_STAGE_COMPOSITION && iStage != DEFERRED_RENDER_STAGE_INVALID )
+		if ( pShaderShadow == NULL &&
+			iStage != DEFERRED_RENDER_STAGE_COMPOSITION &&
+			iStage != DEFERRED_RENDER_STAGE_FORWARD_ONLY &&
+			iStage != DEFERRED_RENDER_STAGE_INVALID )
 		{
 			Draw( false );
 			return;
@@ -109,11 +112,13 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
-			// (the frame copy: gamma colors, read linear like the rest of this light)
+			// (the frame copy: linear on FP16 HDR, HW sRGB->linear on 8-bit LDR fallback)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, DEFCFG_USE_SRGB_CONVERSION != 0 );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_sky_ibl (FP16)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
 
 			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
 			if ( bVertexAlpha )
@@ -214,30 +219,41 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			const float c68[4] = { r_deferred_glass_glint.GetFloat(), r_deferred_glass_frame.GetFloat(), 1.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 68, c68, 1, true );
 
-			// the scene around, mirrored: the main view's depth and its opaque scene, which the engine
-			// copies into the full frame "depth" texture as the translucent pass starts (its rgb is the frame)
-			const bool bSSR = r_deferred_glass_ssr.GetBool() && !bSkybox && !GetDeferredExt()->IsReflectionView();
+			// HL2RPM (Phase 3): Unified Depth-Pyramid SSR + Dynamic Prefiltered Sky IBL
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
+			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && !bSkybox && !GetDeferredExt()->IsReflectionView();
 			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
-			if ( bSSR )
+			ITexture *pSceneCopy = GetDeferredExt()->IsHDRSceneActive() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
+			if ( bSSR && pSceneCopy && !pSceneCopy->IsError() )
+				BindTexture( SHADER_SAMPLER4, pSceneCopy );
+			else if ( bSSR )
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_FRAME_BUFFER_FULL_DEPTH );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+
+			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
+			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
+			if ( bSkyIBL )
+				BindTexture( SHADER_SAMPLER5, pSkyIBL );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
+
+			if ( bHaveDepthMip )
+				BindTexture( SHADER_SAMPLER6, pDepthMip );
+			else
+				BindTexture( SHADER_SAMPLER6, GetDeferredExt()->GetTexture_Depth() );
+
 			pShaderAPI->SetPixelShaderConstant( 69, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, true );
 			const float *pFwd = GetDeferredExt()->GetForwardBase();
 			const float c73[4] = { pFwd[0], pFwd[1], pFwd[2], bSSR ? 1.0f : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 73, c73, 1, true );
-			const float c74[4] = { (float)r_deferred_glass_ssr_steps.GetInt(), 1.0f, r_deferred_glass_ssr_thickness.GetFloat(), 4.0f };
+			const float c74[4] = { (float)r_deferred_glass_ssr_steps.GetInt(), 1.0f, r_deferred_glass_ssr_thickness.GetFloat() / 24.0f, 4.0f };
 			pShaderAPI->SetPixelShaderConstant( 74, c74, 1, true );
 
-			// the sky as it is seen (hl2rpm_sky_fxc.h)
-			float c75[4], c76[4];
-			const bool bSkyView = HL2RPM_GetSkySeenConstants( c75, c76 ) && params[ SKYVIEWLUT ]->IsTexture();
-			if ( bSkyView )
-				BindTexture( SHADER_SAMPLER5, SKYVIEWLUT );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
-			c76[3] = bSkyView ? 1.0f : 0.0f;
-			pShaderAPI->SetPixelShaderConstant( 75, c75, 1, true );
+			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
+			pShaderAPI->SetPixelShaderConstant( 75, atlasInfo.Base(), 1, true );
+			const float c76[4] = { bSkyIBL ? 1.0f : 0.0f, bHaveDepthMip ? 1.0f : 0.0f, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 76, c76, 1, true );
 		}
 		Draw();

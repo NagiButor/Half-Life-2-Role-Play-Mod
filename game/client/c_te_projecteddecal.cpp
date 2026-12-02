@@ -140,12 +140,16 @@ void TE_ProjectDecal( IRecipientFilter& filter, float delay,
 	if ( tr.hitbox != 0 )
 	{
 		staticpropmgr->AddDecalToStaticProp( *pos, endpos, hitbox - 1, index, false, tr );
+		extern bool g_bDeferredStaticPropDecalsDirty;
+		g_bDeferredStaticPropDecalsDirty = true;
 	}
 	else
 	{
 		// Only decal the world + brush models
 		ent->AddDecal( *pos, endpos, endpos, hitbox, 
 			index, false, tr );
+		extern bool g_bDeferredEntityDecalsDirty;
+		g_bDeferredEntityDecalsDirty = true;
 	}
 }
 

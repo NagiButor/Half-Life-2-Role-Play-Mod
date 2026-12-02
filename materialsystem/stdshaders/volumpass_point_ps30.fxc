@@ -1,16 +1,25 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Physically-Based Point Light Volumetrics (volumpass_point_ps30.fxc):
+//   - Exact analytical ray-sphere intersection (works seamlessly outside AND inside!)
+//   - Real physical step length dt + Beer-Lambert extinction + Henyey-Greenstein Mie
+//   - IGN jitter (zero banding slices) + animated 3D drifting mist/dust
+//   - Reads Quarter-Res Mip 2 from _rt_hl2rpm_depth_mip (exact parity with bilateral blur/upsample)
+//   - Only 6 shader combos total (killed 1,500-combo VOLUME_SAMPLES/VOLUME_LOD explosion!)
+//
+//=============================================================================//
 
 // STATIC:		"USEWORLDTRANSFORM"			"0..1"
 
 // DYNAMIC:		"NUM_SHADOWED_COOKIE"		"0..1"
 // DYNAMIC:		"NUM_SHADOWED"				"0..1"
-// DYNAMIC:		"VOLUME_LOD"				"0..4"
-// DYNAMIC:		"VOLUME_SAMPLES"			"1..100"
 
 // SKIP:		$NUM_SHADOWED_COOKIE && $NUM_SHADOWED
 
 #include "common_ps_fxc.h"
 #include "deferred_global_common.h"
 #include "common_lighting_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
 #undef SHADOWMAPPING_METHOD
 
@@ -22,35 +31,18 @@
 
 #include "common_shadowmapping_fxc.h"
 
-/*
-
-	Point lights:
-
-	position		x y z	radius			w
-	color diffuse	x y z	falloffpower	w
-	color ambient	x y z
-
-	** shadowed or cookied **
-							shadowscale		w
-
-	rotationmatrix	x y z
-					x y z
-					x y z
-
-*/
-
-
-sampler sDepth								: register( s1 );
+sampler sDepthMip							: register( s0 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+sampler sDepthFull							: register( s1 );
 
 const float3 g_vecViewOrigin				: register( c0 );
-//const float4 g_vecShadowMappingTweaks_0		: register( c1 );
-//const float4 g_vecShadowMappingTweaks_1		: register( c2 );
+const float4 g_vecDepthMipInfo				: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecVolParams					: register( c2 ); // x steps, y time, z intensity*weatherBoost, w mistStrength
 
 #if USEWORLDTRANSFORM
-const float3 g_vecFrustumCenter		: register( c3 );
-const float3 g_vecFrustumRight		: register( c4 );
-const float3 g_vecFrustumUp			: register( c5 );
-const float2 g_vecHalfScreenTexel		: register( c6 );
+const float3 g_vecFrustumCenter				: register( c3 );
+const float3 g_vecFrustumRight				: register( c4 );
+const float3 g_vecFrustumUp					: register( c5 );
+const float2 g_vecHalfScreenTexel			: register( c6 );
 #endif
 
 sampler sMixedSampler[FREE_LIGHT_SAMPLERS]						: register( FIRST_LIGHT_SAMPLER_FXC );
@@ -65,19 +57,35 @@ struct PS_INPUT
 	float2 vTexCoord				: TEXCOORD0;
 	float3 vecWorldRay				: TEXCOORD1;
 #endif
-
+	float2 vScreenPos				: VPOS;
 };
 
 struct PS_OUTPUT
 {
-	float4 vColor_0				:	COLOR0;
+	float4 vColor_0					: COLOR0;
 };
+
+// Normalized Henyey-Greenstein phase (4*PI * HG so isotropic = 1.0)
+float VolumPhaseHG( float g, float cosTheta )
+{
+	const float g2 = g * g;
+	const float denom = max( 1.0f + g2 - 2.0f * g * cosTheta, 0.04f );
+	return ( 1.0f - g2 ) / ( denom * sqrt( denom ) );
+}
+
+// Fast animated 3D volumetric dust/mist swirl (0.76 .. 1.24 modulation)
+float VolumMist3D( float3 p, float t )
+{
+	const float3 q = p * 0.017f + float3( t * 0.12f, t * 0.08f, -t * 0.09f );
+	const float w1 = sin( q.x + cos( q.y * 1.3f + q.z * 0.7f ) );
+	const float w2 = sin( q.y * 1.9f - sin( q.z * 1.7f - q.x * 1.1f ) + t * 0.21f );
+	return 1.0f + ( w1 * 0.55f + w2 * 0.45f ) * 0.24f * g_vecVolParams.w;
+}
 
 PS_OUTPUT main( const PS_INPUT In )
 {
 	float2 vecTexcoords;
 	float3 vecWorldRay;
-	float3 vecWorld;
 
 #if USEWORLDTRANSFORM
 	vecTexcoords = In.vecProjXYW.xy / In.vecProjXYW.z;
@@ -86,142 +94,103 @@ PS_OUTPUT main( const PS_INPUT In )
 		vecTexcoords.y * g_vecFrustumUp;
 	vecTexcoords = vecTexcoords * float2( 0.5f, -0.5f ) + 0.5f;
 	vecTexcoords += g_vecHalfScreenTexel;
-	vecWorld = In.vecWorld;
 #else
 	vecTexcoords = In.vTexCoord;
 	vecWorldRay = In.vecWorldRay;
-	vecWorld = g_vecViewOrigin + In.vecWorldRay; // * 7.0f;
 #endif
 
-	float flDepth = tex2D( sDepth, vecTexcoords ).x;
+	const float rayLen = length( vecWorldRay );
+	const float3 rd = vecWorldRay / max( rayLen, 1e-5f );
 
-#if USEWORLDTRANSFORM
-	flDepth = min( DEPTH_RECONSTRUCTION_LIMIT, flDepth );
-	flDepth = lerp( DEPTH_RECONSTRUCTION_LIMIT, flDepth, any( flDepth ) );
-#else
-	flDepth = min( DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN, flDepth );
-	flDepth = lerp( DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN, flDepth, any( flDepth ) );
-#endif
+	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample!)
+	float flDepth = ( g_vecDepthMipInfo.z > 4.0f )
+		? SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo )
+		: tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
 
-	float3 worldPosProjected = g_vecViewOrigin + vecWorldRay * flDepth;
+	const float flSceneDist = ( flDepth <= 0.1f ) ? 8192.0f : ( flDepth * rayLen );
 
-	vecWorldRay = normalize( vecWorldRay );
+	// Exact Analytical Ray-Sphere Intersection (camera inside OR outside light sphere!)
+	const float3 lightPos = g_flMixedData[ 0 ].xyz;
+	const float lightRadius = max( g_flMixedData[ 0 ].w, 1.0f );
+	const float3 oc = g_vecViewOrigin - lightPos;
+	const float b = dot( oc, rd );
+	const float c = dot( oc, oc ) - lightRadius * lightRadius;
+	const float disc = b * b - c;
+	clip( disc - 1e-4f );
 
-	float4 flLight = 0;
+	const float sqrtDisc = sqrt( disc );
+	const float tStart = max( 0.0f, -b - sqrtDisc );
+	const float tEnd = min( flSceneDist, -b + sqrtDisc );
+	const float pathLen = tEnd - tStart;
+	clip( pathLen - 0.5f );
 
-	float3 vecApproxSphereDelta = g_flMixedData[ 0 ].xyz - vecWorld;
-	float flDeltaLength = length( vecApproxSphereDelta );
-	float3 vecApproxSphereDeltaNormalized = vecApproxSphereDelta / flDeltaLength;
+	const int iSteps = clamp( (int)g_vecVolParams.x, 12, 48 );
+	const float dt = pathLen / (float)iSteps;
+	const float flJitter = SSR_IGN( In.vScreenPos );
 
-#if USEWORLDTRANSFORM
-	// HACK: physically nonsense..
-	//vecWorld = g_flMixedData[ 0 ].xyz - vecApproxSphereDeltaNormalized * g_flMixedData[ 0 ].w;
-#endif
-
-	float3 vecMarchingRay = worldPosProjected - vecWorld;
-	float flApproxActualDiameter = length( vecMarchingRay );
-	float3 vecMarchingNormal = vecMarchingRay / flApproxActualDiameter;
-
-	float flProjectedDot = step( 0.0001f, dot( vecMarchingNormal, vecWorldRay ) );
-
-	clip( flProjectedDot - 0.5f );
-
-	float flDotAdjust = dot( vecApproxSphereDeltaNormalized, vecWorldRay );
-
-#if USEWORLDTRANSFORM
-	float flExpectedMaxDiameter = g_flMixedData[ 0 ].w + g_flMixedData[ 0 ].w * flDotAdjust;
-#else
-	float flMoveToPlane = dot( vecApproxSphereDelta, vecMarchingNormal );
-	float3 vecOnPlaneDelta = g_flMixedData[ 0 ].xyz - ( vecWorld + vecMarchingNormal * flMoveToPlane );
-
-	float flApproxRadius = sqrt( sin( ( 1.0f - ( length( vecOnPlaneDelta ) / g_flMixedData[ 0 ].w ) ) * 1.570796f ) );
-	float flExpectedMaxDiameter = flApproxRadius * g_flMixedData[ 0 ].w + flMoveToPlane;
-#endif
-
-	float flCurrentRayLength = min( flApproxActualDiameter, flExpectedMaxDiameter );
-	float flDiameterIntensityAdjust = flCurrentRayLength / flExpectedMaxDiameter;
-
-#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
-#	if VOLUME_LOD == 0
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD0;
-#	elif VOLUME_LOD == 1
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD1;
-#	elif VOLUME_LOD == 2
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD2;
-#	elif VOLUME_LOD == 3
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD3;
-#	else
-		float iNumSamples = VOLUMQUALITY_SPOT_SAMPLES_LOD4;
-#	endif
-#elif DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-	float iNumSamples = VOLUME_SAMPLES;
-#else
-	float iNumSamples = VOLUMQUALITY_POINT_SAMPLES;
-#endif
-
-
-#if USEWORLDTRANSFORM
-	vecMarchingRay = vecMarchingNormal * flCurrentRayLength;
-#else
-	vecMarchingRay = vecWorldRay * flCurrentRayLength;
-#endif
-
-	float3 flShadowPeeling = 0;
-
-	float3x3 matRotation = float3x3( g_flMixedData[ 3 ].xyz,
-			g_flMixedData[ 4 ].xyz,
-			g_flMixedData[ 5 ].xyz );
-
-	float3 vecStartWorld = vecWorld - g_flMixedData[ 0 ].xyz;
-	float3 vecEndWorld = vecWorld + vecMarchingRay - g_flMixedData[ 0 ].xyz;
-
-	float3 vecStartRot = mul3x3( vecStartWorld, matRotation );
-	float3 vecEndRot = mul3x3( vecEndWorld, matRotation );
-
-	bool bLegacyShadow = g_flMixedData[ 2 ].w < 0.0f;
-
-	float3 vecStartShadow = bLegacyShadow ? vecStartRot : vecStartWorld;
-	float3 vecEndShadow = bLegacyShadow ? vecEndRot : vecEndWorld;
-	float3 vecMarchingShadow = ( vecEndShadow - vecStartShadow ) / iNumSamples;
-
-	float3 vecStartCookie = vecStartRot;
-	float3 vecMarchingCookie = ( vecEndRot - vecStartRot ) / iNumSamples;
-
-	for ( int itr = iNumSamples; itr > 0; itr-- )
-	{
-		float dist = length( vecStartShadow );
-
-		float flRadiusFalloff = DeferredLightFalloff( dist, g_flMixedData[ 0 ].w, g_flMixedData[ 1 ].w );
-
-		float3 sample = 1.0f.xxx;
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-		sample = PerformDualParaboloidShadow( sMixedSampler[ 0 ],
-				vecStartShadow, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
-				dist, g_flMixedData[ 0 ].w, g_flMixedData[ 2 ].w, 1.0f );
+	const float3x3 matRotation = float3x3( g_flMixedData[ 3 ].xyz, g_flMixedData[ 4 ].xyz, g_flMixedData[ 5 ].xyz );
+	const bool bLegacyShadow = ( g_flMixedData[ 2 ].w < 0.0f );
+	const float flShadowMin = abs( g_flMixedData[ 2 ].w );
 #endif
 
+	const float flFalloffPow = g_flMixedData[ 1 ].w;
+	const float sigmaS = 0.00058f * g_vecVolParams.z;
+	const float sigmaT = 0.00042f * g_vecVolParams.z;
+	const float flTime = g_vecVolParams.y;
+
+	float3 inscatter = 0.0f;
+	float transmittance = 1.0f;
+	float t = tStart + dt * flJitter;
+
+	[loop]
+	for ( int i = 0; i < 48; i++ )
+	{
+		if ( i >= iSteps )
+			break;
+
+		const float3 worldPos = g_vecViewOrigin + rd * t;
+		const float3 lightToPos = worldPos - lightPos;
+		const float dist = length( lightToPos );
+
+		if ( dist < lightRadius )
+		{
+			// Smooth soft core clamp prevents harsh pinpoint spikes right on the bulb
+			const float effDist = max( dist, lightRadius * 0.08f );
+			const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow );
+
+			// Forward Mie scattering + isotropic base (soft glowing halo when looking toward the bulb)
+			const float cosTheta = dot( -lightToPos / max( dist, 1e-3f ), rd );
+			const float phase = 0.45f + 0.55f * VolumPhaseHG( 0.48f, cosTheta );
+
+			float3 vis = 1.0f;
+#if NUM_SHADOWED || NUM_SHADOWED_COOKIE
+			const float3 vecRot = mul3x3( lightToPos, matRotation );
+			const float3 vecShadow = bLegacyShadow ? vecRot : lightToPos;
+			vis = PerformDualParaboloidShadow( sMixedSampler[ 0 ],
+				vecShadow, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
+				dist, lightRadius, g_flMixedData[ 2 ].w, 1.0f );
 #if NUM_SHADOWED_COOKIE
-		sample *= DoCubemapCookie( sMixedSampler[ 1 ], vecStartCookie );
+			vis *= texCUBElod( sMixedSampler[ 1 ], float4( vecRot, 0.0f ) ).rgb;
 #endif
+#endif
+			const float mist = VolumMist3D( worldPos, flTime );
+			const float nearFade = smoothstep( 12.0f, 40.0f, t );
+			const float stepSigma = sigmaS * mist * nearFade;
+			inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
+			transmittance *= exp( -sigmaT * mist * dt );
+		}
 
-		flShadowPeeling += sample * step( dist, g_flMixedData[ 0 ].w ) * flRadiusFalloff;
-
-		vecStartShadow += vecMarchingShadow;
-		vecStartCookie += vecMarchingCookie;
+		t += dt;
 	}
 
-	flLight.xyz = flShadowPeeling / iNumSamples * flDiameterIntensityAdjust;
-
 	PS_OUTPUT Out;
-
-	Out.vColor_0.a = 1;
-
-	Out.vColor_0.xyz = flLight *
-		g_flMixedData[ 1 ].xyz *			// diffuse color
+	Out.vColor_0.a = 1.0f;
+	Out.vColor_0.rgb = inscatter * g_flMixedData[ 1 ].rgb * VOLUMTWEAK_INTENSITY_POINT * 1.45f;
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-		(1 - g_flMixedData[ 2 ].w) *		// shadow min
+	Out.vColor_0.rgb *= saturate( 1.0f - flShadowMin );
 #endif
-		VOLUMTWEAK_INTENSITY_POINT;
-
+	// Soft firefly clamp in FP16 HDR
+	Out.vColor_0.rgb = min( max( Out.vColor_0.rgb, 0.0f ), 4.0f );
 	return Out;
 }

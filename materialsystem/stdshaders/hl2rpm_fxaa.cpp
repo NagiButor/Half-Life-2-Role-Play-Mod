@@ -1,7 +1,8 @@
 //========= HL2RPM ============================================================//
 //
-// Purpose: HL2RPM_FXAA - FXAA on the final frame (hl2rpm_fxaa_ps30). The client copies
-//          the frame into _rt_FullFrameFB and draws this over the whole screen.
+// Purpose: HL2RPM_FXAA - Post-tonemap perceptual sRGB FXAA 3.11 + Edge-Protected
+//          Ring-Free AMD CAS + Film Grain (hl2rpm_fxaa_ps30).
+//          Runs on the backbuffer AFTER AgX/ACES tonemapping & sRGB encoding.
 //
 //=============================================================================//
 
@@ -18,7 +19,6 @@ static ConVar r_deferred_fxaa_edge_min( "r_deferred_fxaa_edge_min", "0.0625", FC
 	"FXAA: contrast below which dark areas are left alone", true, 0.0f, true, 0.25f );
 static ConVar r_deferred_fxaa_debug( "r_deferred_fxaa_debug", "0", 0, "FXAA: show the edges it smooths in red" );
 
-// Shared with hl2rpm_postfx.cpp for the single-pass fused FXAA + PostFX path at native render scale.
 void HL2RPM_GetFXAAParams( float out4[4] )
 {
 	out4[0] = r_deferred_fxaa_subpix.GetFloat();
@@ -53,7 +53,7 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableAlphaWrites( false );
 
-			// the gamma space frame as it is (no sRGB conversion in or out)
+			// Tonemapped sRGB backbuffer copy (no sRGB conversion in or out)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
 			pShaderShadow->EnableSRGBWrite( false );
@@ -72,21 +72,32 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 		{
 			pShaderAPI->SetDefaultState();
 
+			static ConVarRef r_deferred_aa( "r_deferred_aa" );
+			const bool bDoFXAA = !r_deferred_aa.IsValid() || ( r_deferred_aa.GetInt() >= 1 );
+			const postfxData_t &post = GetDeferredExt()->GetPostFXData();
+
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_fxaa_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( FXAA, bDoFXAA ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_fxaa_ps30 );
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 
 			int w = 1, h = 1;
 			pShaderAPI->GetStandardTextureDimensions( &w, &h, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
-			float flC0[4] = { 1.0f / Max( w, 1 ), 1.0f / Max( h, 1 ),
+			const float flSharpen = ( post.vecHDR.w > 0.5f ) ? post.vecGrade.w : 0.0f;
+			const float flGrain = ( post.vecHDR.w > 0.5f ) ? post.vecLens.y : 0.0f;
+
+			const float flC0[4] = { 1.0f / Max( w, 1 ), 1.0f / Max( h, 1 ),
 				r_deferred_fxaa_subpix.GetFloat(), r_deferred_fxaa_edge.GetFloat() };
-			float flC1[4] = { r_deferred_fxaa_edge_min.GetFloat(), r_deferred_fxaa_debug.GetBool() ? 1.0f : 0.0f, 0, 0 };
+			const float flC1[4] = { r_deferred_fxaa_edge_min.GetFloat(), r_deferred_fxaa_debug.GetBool() ? 1.0f : 0.0f,
+				flSharpen, flGrain };
+			const float flC2[4] = { post.vecFrameTexel.z, post.vecFrameTexel.w, post.vecLens.w, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 0, flC0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, flC1, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 2, flC2, 1, true );
 		}
 
 		Draw();

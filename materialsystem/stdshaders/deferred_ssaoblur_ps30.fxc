@@ -1,16 +1,20 @@
-//========= HL2RPM ============================================================//
+//========= HL2RPM (Phase 4) ==================================================//
 //
-// Depth-aware (bilateral) separable blur of the half resolution SSAO (r) and
-// sky visibility (g).
+// Depth-aware (bilateral) separable blur of Half-Res GTAO (r), SkyVis (g),
+// and 16-bit Octahedral Bent Normals (ba). Reads exact R32F depth directly
+// from the Depth Pyramid Mip 1 (zero byte-packing precision loss!).
 //
 //=============================================================================//
 
 #include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
-sampler sAO				: register( s0 );	// half resolution AO (top left of a full size RT)
-sampler sDepth			: register( s1 );	// G-buffer linear depth
+sampler sAO						: register( s0 ); // Half-Res GTAO (r), SkyVis (g), OctBentNormal (ba)
+sampler sDepthMip				: register( s1 ); // Depth Pyramid Atlas (R32F, Mip 1 = Half-Res)
 
-const float4 g_vecBlur	: register( c0 );	// xy step (screen uv), z depth tolerance (fraction), w AO uv scale
+const float4 g_vecBlur			: register( c0 ); // xy step (uv), z depth tolerance (fraction), w AO uv scale
+const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
 
 struct PS_INPUT
 {
@@ -18,50 +22,49 @@ struct PS_INPUT
 	float3 vecWorldRay			: TEXCOORD1;
 };
 
-float UnpackSSAODepth( float2 ba )
-{
-	if ( ba.x < 0.005 )
-		return 0.0;
-	return ( ba.x < 0.96 ) ? ( ba.x * 520.0 - 8.0 ) : ( 400.0 + ba.y * ba.y * 11600.0 );
-}
-
 float4 main( const PS_INPUT In ) : COLOR
 {
-	float2 uv = In.vTexCoord;
-	// (reads of the half resolution source stay half a texel inside its drawn area;
-	// works for both legacy full-size RT (w = 0.5) and tight half-res RT (w = 1.0))
-	const float2 uvMax = 1.0 - 0.5 * float2( abs( ddx( uv.x ) ), abs( ddy( uv.y ) ) );
-	const float4 c0 = tex2Dlod( sAO, float4( clamp( uv, 0.0, uvMax ) * g_vecBlur.w, 0, 0 ) );
-	const float d0 = UnpackSSAODepth( c0.ba );
-	if ( d0 < 0.1 )
-		return float4( 1, 1, 0, 0 );
+	const float2 uv = In.vTexCoord;
+	const float2 uvMax = 1.0f - 0.5f * float2( abs( ddx( uv.x ) ), abs( ddy( uv.y ) ) );
+	const float2 uvC = clamp( uv, 0.0f, uvMax );
 
-	// 7-tap renormalized Gaussian (dropped the 1.6% outer tap; depth is packed in sAO.ba -> 0 sDepth fetches)
-	static const float w[4] = { 0.2346368, 0.2011173, 0.1256983, 0.0558659 };
+	const float4 c0 = tex2Dlod( sAO, float4( uvC * g_vecBlur.w, 0.0f, 0.0f ) );
+	const float d0 = SampleDepthPyramid( sDepthMip, uvC, 1, g_vecDepthMipInfo );
+	if ( d0 < 0.1f )
+		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
-	// r: SSAO, g: sky visibility, ba: packed depth (passed through for vertical pass)
-	float2 sum = c0.rg * w[0];
+	static const float w[4] = { 0.2346368f, 0.2011173f, 0.1256983f, 0.0558659f };
+
+	const float3 n0 = DecodeOctNormal( c0.ba );
+	float2 sumRG = c0.rg * w[0];
+	float3 sumBent = n0 * w[0];
 	float wsum = w[0];
-	float invTol = 1.0 / max( d0 * g_vecBlur.z, 1.0 );
+	const float invTol = 1.0f / max( d0 * g_vecBlur.z, 2.5f );
 
 	[unroll]
 	for ( int i = 1; i < 4; i++ )
 	{
-		float2 off = g_vecBlur.xy * i;
+		const float2 off = g_vecBlur.xy * (float)i;
 
-		float4 sA = tex2Dlod( sAO, float4( clamp( uv + off, 0.0, uvMax ) * g_vecBlur.w, 0, 0 ) );
-		float dA = UnpackSSAODepth( sA.ba );
-		float wA = w[i] * saturate( 1.0 - abs( dA - d0 ) * invTol );
-		sum += sA.rg * wA;
+		const float2 uvA = clamp( uv + off, 0.0f, uvMax );
+		const float4 sA = tex2Dlod( sAO, float4( uvA * g_vecBlur.w, 0.0f, 0.0f ) );
+		const float dA = SampleDepthPyramid( sDepthMip, uvA, 1, g_vecDepthMipInfo );
+		const float wA = ( dA > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dA - d0 ) * invTol ) ) : 0.0f;
+		sumRG += sA.rg * wA;
+		sumBent += DecodeOctNormal( sA.ba ) * wA;
 		wsum += wA;
 
-		float4 sB = tex2Dlod( sAO, float4( clamp( uv - off, 0.0, uvMax ) * g_vecBlur.w, 0, 0 ) );
-		float dB = UnpackSSAODepth( sB.ba );
-		float wB = w[i] * saturate( 1.0 - abs( dB - d0 ) * invTol );
-		sum += sB.rg * wB;
+		const float2 uvB = clamp( uv - off, 0.0f, uvMax );
+		const float4 sB = tex2Dlod( sAO, float4( uvB * g_vecBlur.w, 0.0f, 0.0f ) );
+		const float dB = SampleDepthPyramid( sDepthMip, uvB, 1, g_vecDepthMipInfo );
+		const float wB = ( dB > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dB - d0 ) * invTol ) ) : 0.0f;
+		sumRG += sB.rg * wB;
+		sumBent += DecodeOctNormal( sB.ba ) * wB;
 		wsum += wB;
 	}
 
-	float2 ao = sum / max( wsum, 1e-4 );
-	return float4( ao.x, ao.y, c0.b, c0.a );
+	const float2 aoSky = sumRG / max( wsum, 1e-4f );
+	const float bLen = length( sumBent );
+	const float3 bentN = ( bLen > 1e-4f ) ? ( sumBent / bLen ) : n0;
+	return float4( aoSky.x, aoSky.y, EncodeOctNormal( bentN ) );
 }

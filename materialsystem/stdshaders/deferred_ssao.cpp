@@ -76,11 +76,12 @@ BEGIN_VS_SHADER( DEFERRED_SSAO, "" )
 			// HL2RPM: write packed depth into B/A channels so deferred_ssaoblur reads depth without full-res sDepth fetches
 			pShaderShadow->EnableAlphaWrites( true );
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );	// HL2RPM: sky visibility map
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );	// HL2RPM: raw top-down depth of the rain map
-			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );	// HL2RPM: sky visibility map, wide disk
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defProjDepth (center exact depth)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defNormals
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // sky visibility map
+			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // raw top-down depth of the rain map
+			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // sky visibility map, wide disk
+			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_depth_mip (Depth Pyramid for GTAO!)
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -106,12 +107,18 @@ BEGIN_VS_SHADER( DEFERRED_SSAO, "" )
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			if ( pDepthMip && !pDepthMip->IsError() )
+				BindTexture( SHADER_SAMPLER5, pDepthMip );
+			else
+				BindTexture( SHADER_SAMPLER5, GetDeferredExt()->GetTexture_Depth() );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 			CommitBaseDeferredConstants_Origin( pShaderAPI, 2 );
 
 			pShaderAPI->SetPixelShaderConstant( 0, data.vecParams0.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecParams1.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 8, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
 
 			// HL2RPM: sky visibility (g) from the map DEFERRED_SKYVIS made out of the rain occlusion map
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
@@ -199,11 +206,16 @@ BEGIN_VS_SHADER( DEFERRED_SSAOBLUR, "" )
 				BindTexture( SHADER_SAMPLER0, pSource );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_WHITE );
-			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			if ( pDepthMip && !pDepthMip->IsError() )
+				BindTexture( SHADER_SAMPLER1, pDepthMip );
+			else
+				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
 			pShaderAPI->SetPixelShaderConstant( 0, bVertical ? data.vecBlurV.Base() : data.vecBlurH.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
 		}
 
 		Draw();

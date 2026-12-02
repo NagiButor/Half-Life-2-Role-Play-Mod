@@ -30,11 +30,16 @@ enum WeatherPreset_e
 	WEATHER_CUMULUS,		// big fair-weather cumulus, towers building in the afternoon
 	WEATHER_STRATOCUMULUS,	// low lumpy grey sheet with gaps (broken clouds)
 	WEATHER_HIGHCLOUDS,		// cirrus and altocumulus veils high above, sun through them
+	WEATHER_OVERCAST_C17,	// HL2 sky_day01_01/06: pale cold steel-grey City 17 lid, clean air
+	WEATHER_OVERCAST_HEAVY,	// HL2 sky_day03_06: dark brooding low leaden clouds, oppressive gloom
+	WEATHER_OVERCAST_AMBER,	// HL2 sky_wasteland02/day01_04: dusty warm ochre haze under thin stratus
+	WEATHER_OVERCAST_COASTAL,// HL2 sky_day02_06/09: Highway 17 slate-blue layered clouds + sea mist
+	WEATHER_OVERCAST_BROKEN,// HL2 sky_day01_09: dramatic dark clouds parting for bright sunbeams
 
 	WEATHER_PRESET_COUNT
 };
 
-#define WEATHER_PRESET_BITS 4
+#define WEATHER_PRESET_BITS 5
 
 // Every field is blended linearly between presets.
 struct WeatherParams_t

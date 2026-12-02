@@ -22,9 +22,13 @@ public:
 	CVGUILightEditor_Controls( vgui::Panel *pParent );
 	~CVGUILightEditor_Controls();
 
+	void SyncEditorState( bool bActive );
+
 protected:
 
 	void PerformLayout();
+	void OnClose();
+	void OnKeyCodeTyped( vgui::KeyCode code );
 
 	MESSAGE_FUNC( OnLevelSpawn, "LevelSpawn" );
 
@@ -46,10 +50,13 @@ private:
 	void OpenVmfFileDialog();
 	void OpenVmfFileDialogForSave();
 	bool m_bFileDialogForSave;
+	bool m_bSyncingState;
+	bool m_bPositioned;
 	vgui::FileOpenDialog *m_pFileVmf;
 	vgui::DirectorySelectDialog *m_pDirVmf;
 	vgui::ComboBox *m_pCBoxDbg;
 	vgui::Button *m_pButtonTimecycleWeather;
+	vgui::Button *m_pButtonCloseEditor;
 };
 
 #endif

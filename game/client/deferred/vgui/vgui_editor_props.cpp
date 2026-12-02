@@ -307,6 +307,8 @@ public:
 		return CheckButton::GetFgColor();
 	};
 
+	int GetFlag() const { return m_iFlag; }
+
 private:
 	int m_iFlag;
 	bool m_bWasChecked;
@@ -804,6 +806,8 @@ CVGUILightEditor_Properties::CVGUILightEditor_Properties( Panel *pParent )
 
 	LoadControlSettings( "resource/deferred/lighteditor_properties.res" );
 
+	SetDeleteSelfOnClose( false );
+	SetCloseButtonVisible( true );
 	SetTitle( "Properties", false );
 
 	CreateProperties();
@@ -818,6 +822,7 @@ CVGUILightEditor_Properties::CVGUILightEditor_Properties( Panel *pParent )
 	h = sh  * 0.8f;
 	SetSize( w, h );
 	SetPos( sw - w - 5, sh / 2 - h / 2 );
+	SetVisible( false );
 }
 
 CVGUILightEditor_Properties::~CVGUILightEditor_Properties()
@@ -892,13 +897,32 @@ void CVGUILightEditor_Properties::OnPropertyChanged( Panel *panel )
 
 	KeyValues *pChangeValues = new KeyValues("");
 
+	// Merge all PropertyCheckButton controls sharing "spawnflags" via bitwise OR so
+	// toggling Shadows / Volumetrics / Cookie / Lightstyle never overwrites sibling flags.
+	bool bHasSpawnflags = false;
+	int iMergedSpawnflags = ( GetPropertyMode() == PROPERTYMODE_LIGHT ) ? DEFLIGHT_ENABLED : 0;
+
 	for ( int i = 0; i < m_hProperties.Count(); i++ )
 	{
-		if ( panel == m_hProperties[i] )
-			continue;
-
 		PropertyClient *pClient = dynamic_cast< PropertyClient* >( m_hProperties[i] );
 		Assert( pClient != NULL );
+
+		PropertyCheckButton *pCheck = dynamic_cast< PropertyCheckButton* >( m_hProperties[i] );
+		if ( pCheck != NULL && !Q_stricmp( pClient->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+		{
+			if ( !pClient->IsMultiSelected() || panel == m_hProperties[i] )
+			{
+				bHasSpawnflags = true;
+				if ( pCheck->IsSelected() )
+					iMergedSpawnflags |= pCheck->GetFlag();
+				else
+					iMergedSpawnflags &= ~pCheck->GetFlag();
+			}
+			continue;
+		}
+
+		if ( panel == m_hProperties[i] )
+			continue;
 
 		if ( pClient->IsMultiSelected() )
 			continue;
@@ -907,8 +931,23 @@ void CVGUILightEditor_Properties::OnPropertyChanged( Panel *panel )
 			pClient->GetValue()->GetString() );
 	}
 
-	pChangeValues->SetString( pActivator->GetValue()->GetName(),
+	PropertyCheckButton *pActCheck = dynamic_cast< PropertyCheckButton* >( panel );
+	if ( pActCheck != NULL && !Q_stricmp( pActivator->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+	{
+		bHasSpawnflags = true;
+		if ( pActCheck->IsSelected() )
+			iMergedSpawnflags |= pActCheck->GetFlag();
+		else
+			iMergedSpawnflags &= ~pActCheck->GetFlag();
+	}
+	else
+	{
+		pChangeValues->SetString( pActivator->GetValue()->GetName(),
 			pActivator->GetValue()->GetString() );
+	}
+
+	if ( bHasSpawnflags )
+		pChangeValues->SetInt( GetLightParamName( LPARAM_SPAWNFLAGS ), iMergedSpawnflags );
 
 	CLightingEditor *pEditor = GetLightingEditor();
 
@@ -936,6 +975,9 @@ void CVGUILightEditor_Properties::OnPropertyChanged( Panel *panel )
 	UpdatePropertyVisibility();
 
 	SendPropertiesToRoot();
+
+	if ( !IsVisible() )
+		Activate();
 }
 
 void CVGUILightEditor_Properties::OnFileLoaded()
@@ -985,6 +1027,9 @@ void CVGUILightEditor_Properties::OnLightSelectionChanged()
 	UpdatePropertyVisibility();
 
 	SendPropertiesToRoot();
+
+	if ( !IsVisible() )
+		Activate();
 }
 
 void CVGUILightEditor_Properties::SendPropertiesToRoot()
@@ -1186,7 +1231,7 @@ void CVGUILightEditor_Properties::CreateProperties_LightEntity()
 	m_hProperties.AddToTail( pSlider );
 
 	pTextEntry = new PropertyTextEntry(
-		MakeKey( GetLightParamName( LPARAM_STYLE_SPEED ), "10" ),
+		MakeKey( GetLightParamName( LPARAM_STYLE_SPEED ), "2.0" ),
 		PropertyTextEntry::PTENTRY_FLOAT );
 	pTextEntry->SetLabelName( "Speed" );
 	pTextEntry->CopyVisiblityRule( &vis_style );
@@ -1194,7 +1239,7 @@ void CVGUILightEditor_Properties::CreateProperties_LightEntity()
 	m_hProperties.AddToTail( pTextEntry );
 
 	pSlider = new PropertySlider(
-		MakeKey( GetLightParamName( LPARAM_STYLE_SPEED ), "10" ),
+		MakeKey( GetLightParamName( LPARAM_STYLE_SPEED ), "2.0" ),
 		100 );
 	pSlider->SetRange( 0, 5000 );
 	pSlider->SetNumTicks( 10 );
@@ -1410,6 +1455,9 @@ KeyValues *CVGUILightEditor_Properties::AllocKVFromVisible()
 {
 	KeyValues *pRet = new KeyValues("");
 
+	bool bHasSpawnflags = false;
+	int iMergedSpawnflags = ( GetPropertyMode() == PROPERTYMODE_LIGHT ) ? DEFLIGHT_ENABLED : 0;
+
 	for ( int i = 0; i < m_hProperties.Count(); i++ )
 	{
 		if ( !m_hProperties[i]->IsVisible() )
@@ -1418,9 +1466,23 @@ KeyValues *CVGUILightEditor_Properties::AllocKVFromVisible()
 		PropertyClient *pClient = dynamic_cast< PropertyClient* >( m_hProperties[ i ] );
 		Assert( pClient != NULL );
 
+		PropertyCheckButton *pCheck = dynamic_cast< PropertyCheckButton* >( m_hProperties[ i ] );
+		if ( pCheck != NULL && !Q_stricmp( pClient->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+		{
+			bHasSpawnflags = true;
+			if ( pCheck->IsSelected() )
+				iMergedSpawnflags |= pCheck->GetFlag();
+			else
+				iMergedSpawnflags &= ~pCheck->GetFlag();
+			continue;
+		}
+
 		pRet->SetString( pClient->GetValue()->GetName(),
 			pClient->GetValue()->GetString() );
 	}
+
+	if ( bHasSpawnflags )
+		pRet->SetInt( GetLightParamName( LPARAM_SPAWNFLAGS ), iMergedSpawnflags );
 
 	return pRet;
 }

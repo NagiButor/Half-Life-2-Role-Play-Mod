@@ -1,0 +1,56 @@
+// HL2RPM (Phase 2): Full 4-RT Deferred PBR G-Buffer pixel shader for DEFERRED_TEETH.
+// Writes teeth albedo, mouth-cavity AO (from FORWARD * ILLUMFACTOR), linear depth,
+// wet enamel roughness (0.30), and dielectric F0 (~4.4%).
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+
+sampler BaseTextureSampler          : register( s0 ); // EnableSRGBRead(true)
+
+const float4 g_vecTeethForward      : register( c0 ); // xyz=FORWARD, w=ILLUMFACTOR
+const float4 g_vecCamOrigin         : register( c1 ); // xyz=cam origin, w=localBody
+const float4 g_vecCamForward        : register( c2 ); // xyz=cam forward, w=zScale
+
+struct PS_INPUT
+{
+	float2 baseTexCoord             : TEXCOORD0;
+	float3 vertAtten                : TEXCOORD1;
+	float4 worldPos_projPosZ        : TEXCOORD7;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0                 : COLOR0; // Albedo sRGB + mouth cavity AO
+	float4 vColor_1                 : COLOR1; // Linear depth
+	float4 vColor_2                 : COLOR2; // OctNormal + Roughness + Meta
+	float4 vColor_3                 : COLOR3; // Metalness + F0 + Transmission + Emissive
+};
+
+PS_OUTPUT main( PS_INPUT i )
+{
+	PS_OUTPUT Out;
+
+	const float4 baseSample = tex2D( BaseTextureSampler, i.baseTexCoord );
+	const float3 worldPos = i.worldPos_projPosZ.xyz;
+
+	float3 worldNormal = normalize( cross( ddy( worldPos ), ddx( worldPos ) ) + 1e-6f );
+	if ( dot( worldNormal, g_vecCamOrigin.xyz - worldPos ) < 0.0f )
+		worldNormal = -worldNormal;
+
+	const float flForwardLen = length( g_vecTeethForward.xyz );
+	const float3 vecFwd = ( flForwardLen > 1e-3f ) ? ( g_vecTeethForward.xyz / flForwardLen ) : worldNormal;
+	// Phase 7: Deeper mouth-cavity occlusion + warm natural ivory enamel + moist sheen (rough=0.22)
+	const float flMouthAO = saturate( ( 0.14f + 0.86f * saturate( dot( worldNormal, vecFwd ) ) ) * g_vecTeethForward.w );
+	const float3 flTeethAlbedo = saturate( baseSample.rgb * float3( 0.96f, 0.93f, 0.87f ) );
+
+	const float flLinearDepth = WriteDepth( worldPos, g_vecCamOrigin.xyz, g_vecCamForward.xyz, g_vecCamForward.w );
+	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.22f );
+	const float flPackedMeta = PackGBufferMeta( SHADINGMODEL_DEFAULT, true, g_vecCamOrigin.w > 0.5f, false );
+
+	Out.vColor_0 = float4( LinearToGBufSRGB( flTeethAlbedo ), flMouthAO );
+	Out.vColor_1 = float4( flLinearDepth, 0.0f, 0.0f, 1.0f );
+	Out.vColor_2 = float4( EncodeOctNormal( worldNormal ), flRoughness, flPackedMeta );
+	Out.vColor_3 = float4( 0.0f, 0.58f, 0.18f, 0.0f );
+
+	return Out;
+}

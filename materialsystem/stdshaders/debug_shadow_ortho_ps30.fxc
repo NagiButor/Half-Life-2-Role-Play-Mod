@@ -40,7 +40,7 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	if ( flDepth )
 	{
-		float3 flNormal = tex2D( sNormals, In.vTexCoord ).xyz * 2.0f - 1.0f;
+		float3 flNormal = DecodeOctNormal( tex2D( sNormals, In.vTexCoord ).rg );
 
 		float viewFwdDot = dot( g_vecWorldToLight.xyz, flNormal );
 		float3 worldPos = g_vecViewOrigin + In.vecWorldRay * flDepth;

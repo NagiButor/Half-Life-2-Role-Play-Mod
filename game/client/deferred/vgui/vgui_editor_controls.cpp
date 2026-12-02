@@ -34,7 +34,10 @@ CVGUILightEditor_Controls::CVGUILightEditor_Controls( Panel *pParent )
 {
 	m_pFileVmf = NULL;
 	m_bFileDialogForSave = false;
+	m_bSyncingState = false;
+	m_bPositioned = false;
 	m_pButtonTimecycleWeather = NULL;
+	m_pButtonCloseEditor = NULL;
 
 	m_pCBoxDbg = new ComboBox( this, "cboxdbg", 6, false );
 	m_pCBoxDbg->AddItem( "None", NULL );
@@ -45,10 +48,13 @@ CVGUILightEditor_Controls::CVGUILightEditor_Controls( Panel *pParent )
 	LoadControlSettings( "resource/deferred/lighteditor_controls.res" );
 
 	m_pButtonTimecycleWeather = new Button( this, "button_timecycle_weather", "Timecycle and weather editor", this, "edittimecycleweather" );
+	m_pButtonCloseEditor = new Button( this, "button_close_editor", "Close editor (Esc)", this, "closeeditor" );
 
-	SetSize( 220, 446 );
-	SetCloseButtonVisible( false );
+	SetDeleteSelfOnClose( false );
+	SetSize( 220, 476 );
+	SetCloseButtonVisible( true );
 	SetSizeable( false );
+	SetMoveable( true );
 	SetTitle( "Main controls", false );
 
 	OnLevelSpawn();
@@ -58,64 +64,101 @@ CVGUILightEditor_Controls::~CVGUILightEditor_Controls()
 {
 }
 
+void CVGUILightEditor_Controls::SyncEditorState( bool bActive )
+{
+	m_bSyncingState = true;
+	CheckButton *pCheckEnabled = dynamic_cast<CheckButton*>( FindChildByName( "check_editor_enable" ) );
+	if ( pCheckEnabled != NULL )
+		pCheckEnabled->SetSelected( bActive );
+
+	CheckButton *pCheckDebugStats = dynamic_cast<CheckButton*>( FindChildByName( "check_def_stats" ) );
+	if ( pCheckDebugStats != NULL )
+		pCheckDebugStats->SetSelected( r_deferred_light_stats.GetBool() );
+	m_bSyncingState = false;
+}
+
+void CVGUILightEditor_Controls::OnClose()
+{
+	PostActionSignal( new KeyValues( "CloseEditor" ) );
+}
+
+void CVGUILightEditor_Controls::OnKeyCodeTyped( KeyCode code )
+{
+	if ( code == KEY_ESCAPE )
+	{
+		PostActionSignal( new KeyValues( "CloseEditor" ) );
+		return;
+	}
+	BaseClass::OnKeyCodeTyped( code );
+}
+
 void CVGUILightEditor_Controls::OnLevelSpawn()
 {
+	m_bSyncingState = true;
 	m_pCBoxDbg->ActivateItem( 0 );
 
-	CheckButton *pCheckEnabled = assert_cast<CheckButton*>( FindChildByName( "check_editor_enable" ) );
+	CheckButton *pCheckEnabled = dynamic_cast<CheckButton*>( FindChildByName( "check_editor_enable" ) );
 	if ( pCheckEnabled != NULL )
-		pCheckEnabled->SetSelected( false );
+		pCheckEnabled->SetSelected( true );
 
-	RadioButton *pSelectLight = assert_cast<RadioButton*>( FindChildByName( "action_select" ) );
+	RadioButton *pSelectLight = dynamic_cast<RadioButton*>( FindChildByName( "action_select" ) );
 	if ( pSelectLight != NULL )
 		pSelectLight->SetSelected( true );
 
-	CheckButton *pCheckDebugStats = assert_cast<CheckButton*>( FindChildByName( "check_def_stats" ) );
+	CheckButton *pCheckDebugStats = dynamic_cast<CheckButton*>( FindChildByName( "check_def_stats" ) );
 	if ( pCheckDebugStats != NULL )
 		pCheckDebugStats->SetSelected( r_deferred_light_stats.GetBool() );
+	m_bSyncingState = false;
 }
 
 void CVGUILightEditor_Controls::PerformLayout()
 {
 	const int iFrameWide = 220;
-	const int iFrameTall = 446;
+	const int iFrameTall = 476;
 	const int iControlX = 10;
 	const int iControlWide = iFrameWide - iControlX * 2;
-	const int iControlTall = 24;
+	const int iControlTall = 22;
 
 	if ( GetWide() != iFrameWide || GetTall() != iFrameTall )
 		SetSize( iFrameWide, iFrameTall );
 
 	BaseClass::PerformLayout();
 
-	SetChildBoundsIfFound( this, "check_editor_enable", iControlX, 25, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Label1", iControlX, 45, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "action_select", iControlX, 65, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "action_add", iControlX, 85, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "action_translate", iControlX, 105, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "action_rotate", iControlX, 125, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Button3", iControlX, 165, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Button4", iControlX, 195, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "check_editor_enable", iControlX, 26, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "Label1", iControlX, 50, iControlWide, 18 );
+	SetChildBoundsIfFound( this, "action_select", iControlX, 68, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "action_add", iControlX, 90, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "action_translate", iControlX, 112, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "action_rotate", iControlX, 134, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "Button3", iControlX, 164, iControlWide, 24 );
+	SetChildBoundsIfFound( this, "Button4", iControlX, 192, iControlWide, 24 );
 
 	if ( m_pButtonTimecycleWeather != NULL )
-		m_pButtonTimecycleWeather->SetBounds( iControlX, 225, iControlWide, iControlTall );
+		m_pButtonTimecycleWeather->SetBounds( iControlX, 220, iControlWide, 24 );
 
-	SetChildBoundsIfFound( this, "Label2", iControlX, 265, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Button1", iControlX, 295, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Button2", iControlX, 325, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "Label3", iControlX, 360, iControlWide, iControlTall );
-	SetChildBoundsIfFound( this, "check_def_stats", iControlX, 385, iControlWide, iControlTall );
-	m_pCBoxDbg->SetBounds( iControlX, 410, iControlWide, iControlTall );
+	SetChildBoundsIfFound( this, "Label2", iControlX, 252, iControlWide, 18 );
+	SetChildBoundsIfFound( this, "Button1", iControlX, 272, iControlWide, 24 );
+	SetChildBoundsIfFound( this, "Button2", iControlX, 300, iControlWide, 24 );
+	SetChildBoundsIfFound( this, "Label3", iControlX, 332, iControlWide, 18 );
+	SetChildBoundsIfFound( this, "check_def_stats", iControlX, 352, iControlWide, iControlTall );
+	m_pCBoxDbg->SetBounds( iControlX, 378, iControlWide, 24 );
+
+	if ( m_pButtonCloseEditor != NULL )
+		m_pButtonCloseEditor->SetBounds( iControlX, 438, iControlWide, 26 );
 
 	int sw, sh;
 	engine->GetScreenSize( sw, sh );
-
-	int w, h;
-	GetSize( w, h );
-
-	DevMsg(1, "CVGUILightEditor_Controls::PerformLayout: %dx%d %dx%d\n", sw, sh, w, h );
-
-	SetPos( 5, sh / 2 - h / 2 );
+	int x, y;
+	GetPos( x, y );
+	if ( !m_bPositioned )
+	{
+		m_bPositioned = true;
+		SetPos( 8, Max( 16, sh / 2 - iFrameTall / 2 ) );
+	}
+	else if ( y + iFrameTall > sh - 8 )
+	{
+		SetPos( x, Max( 8, sh - iFrameTall - 8 ) );
+	}
 }
 
 void CVGUILightEditor_Controls::OnRadioButtonChecked( Panel *panel )
@@ -143,11 +186,13 @@ void CVGUILightEditor_Controls::OnRadioButtonChecked( Panel *panel )
 
 void CVGUILightEditor_Controls::OnCheckButtonChecked( Panel *panel )
 {
-	if ( !panel )
+	if ( !panel || m_bSyncingState )
 		return;
 
 	const char *pszName = panel->GetName();
-	CheckButton *pCheck = assert_cast< CheckButton* >( panel );
+	CheckButton *pCheck = dynamic_cast< CheckButton* >( panel );
+	if ( !pCheck )
+		return;
 	bool bChecked = pCheck->IsSelected();
 
 	if ( !Q_stricmp( pszName, "check_editor_enable" ) )
@@ -245,6 +290,10 @@ void CVGUILightEditor_Controls::OnCommand( const char *pCmd )
 	else if ( !Q_stricmp( pCmd, "edittimecycleweather" ) )
 	{
 		PostActionSignal( new KeyValues( "EditTimecycleWeather" ) );
+	}
+	else if ( !Q_stricmp( pCmd, "closeeditor" ) )
+	{
+		PostActionSignal( new KeyValues( "CloseEditor" ) );
 	}
 	else if ( !Q_stricmp( pCmd, "select" ) ||
 		!Q_stricmp( pCmd, "add" ) ||

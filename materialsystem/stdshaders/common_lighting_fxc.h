@@ -45,7 +45,9 @@ float DeferredLightFalloff( float flDist, float flRadius, float flPower )
 // the limit and the light fell from "full" to nothing in the last degree of it - a hard ellipse on
 // the floor, a circle on the wall. The same soft limit, on the light's own strength before its
 // cone and edge, keeps the penumbra the author gave it. Returns the factor for the falloff.
-#define DEFERRED_LIGHT_PEAK 2.5f
+// HL2RPM (Phase 2 Linear FP16 HDR): raised from 2.5 to 16.0 so bright lamps keep real HDR energy
+// for AgX roll-off and Bloom while still taming extreme legacy map point lights (brightness 3000+).
+#define DEFERRED_LIGHT_PEAK 16.0f
 float DeferredLightPeak( float3 vecColor, float flFalloff )
 {
 	const float x = dot( vecColor, float3( 0.3f, 0.59f, 0.11f ) ) * flFalloff * ( 1.0f / DEFERRED_LIGHT_PEAK );

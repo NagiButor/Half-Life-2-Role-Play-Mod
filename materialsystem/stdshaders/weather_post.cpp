@@ -95,7 +95,6 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
 			const giData_t &gi = GetDeferredExt()->GetGIData();
 
-			const bool bWet = w.vecRainParams.y > 0.001f;
 			const bool bDebug = w.vecDebug.x > 0.5f;
 			const float flAerialDensity = Max( w.vecSkyHorizon.w, 0.0f );
 			const float flFogSkyColor = WPClamp01( w.vecSkyLight.w );
@@ -104,19 +103,17 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( weather_post_ps30 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( WET, ( bWet || bDebug ) ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUGVIEW, bDebug ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( weather_post_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
-			if ( ( bWet || bDebug ) && GetDeferredExt()->GetTexture_RainMap() )
+			if ( bDebug && GetDeferredExt()->GetTexture_RainMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_RainMap() );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_WHITE );
-			if ( bWet && GetDeferredExt()->GetTexture_WeatherMap() )
-				BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_WeatherMap() );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_GREY );
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_GREY );
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 			CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
@@ -127,7 +124,6 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 
 			float c4[4] = { w.vecSkyZenith.x, w.vecSkyZenith.y, w.vecSkyZenith.z, flFogSkyColor };
 			float c5[4] = { w.vecSkyHorizon.x, w.vecSkyHorizon.y, w.vecSkyHorizon.z, flOvercastDim };
-			pShaderAPI->SetPixelShaderConstant( 1, w.vecRainParams.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 2, w.vecFogParams.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 3, w.vecFogColor.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
@@ -140,22 +136,8 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			pShaderAPI->SetPixelShaderConstant( 11, flRainMap, 1, true );
 
 			const bool bFogOn = ( w.vecFogParams.x > 0.0f ) || ( flAerialDensity > 0.0f );
-			float flFlags[4] = { bFogOn ? 1.0f : 0.0f, bWet ? 1.0f : 0.0f, w.vecSunColor.w, w.vecDebug.x };
+			float flFlags[4] = { bFogOn ? 1.0f : 0.0f, 0.0f, w.vecSunColor.w, w.vecDebug.x };
 			pShaderAPI->SetPixelShaderConstant( 12, flFlags, 1, true );
-
-			// HL2RPM: screen space reflections in puddles / on wet surfaces - only in the main view,
-			// which copies its scene to _rt_FullFrameFB right before this pass (render parm = steps)
-			const int iSSRSteps = bWet ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_HL2RPM_SSR ) : 0;
-			if ( iSSRSteps > 0 )
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
-			pShaderAPI->SetPixelShaderConstant( 13, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, true );
-			static ConVarRef r_weather_ssr_puddles( "r_weather_ssr_puddles" );
-			static ConVarRef r_weather_ssr_wet( "r_weather_ssr_wet" );
-			float flSSR[4] = { (float)iSSRSteps, r_weather_ssr_puddles.IsValid() ? r_weather_ssr_puddles.GetFloat() : 1.0f,
-				r_weather_ssr_wet.IsValid() ? r_weather_ssr_wet.GetFloat() : 0.6f, 1.0f };
-			pShaderAPI->SetPixelShaderConstant( 17, flSSR, 1, true );
 
 			// HL2RPM: atmospheric aerial perspective constants (c18..c24, strictly below reserved c28..c31)
 			const bool bSkyView = light.bEnabled && params[SKYVIEWLUT]->IsTexture();
@@ -176,12 +158,12 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			static ConVarRef r_weather_fog_aerial_indoor( "r_weather_fog_aerial_indoor" );
 			static ConVarRef r_deferred_reflections_sky_exposure( "r_deferred_reflections_sky_exposure" );
 
-			const float flAerialStart = r_weather_fog_aerial_start.IsValid() ? Max( r_weather_fog_aerial_start.GetFloat(), 0.0f ) : 150.0f;
-			const float flAerialFalloff = r_weather_fog_aerial_falloff.IsValid() ? Max( r_weather_fog_aerial_falloff.GetFloat(), 0.0f ) : 0.12f;
-			const float flIndoorFloor = r_weather_fog_aerial_indoor.IsValid() ? WPClamp01( r_weather_fog_aerial_indoor.GetFloat() ) : 0.12f;
+			const float flAerialStart = r_weather_fog_aerial_start.IsValid() ? Max( r_weather_fog_aerial_start.GetFloat(), 0.0f ) : 650.0f;
+			const float flAerialFalloff = r_weather_fog_aerial_falloff.IsValid() ? Max( r_weather_fog_aerial_falloff.GetFloat(), 0.0f ) : 0.14f;
+			const float flIndoorFloor = r_weather_fog_aerial_indoor.IsValid() ? WPClamp01( r_weather_fog_aerial_indoor.GetFloat() ) : 0.0f;
 			const float flSkyExposure = r_deferred_reflections_sky_exposure.IsValid() ? Max( r_deferred_reflections_sky_exposure.GetFloat(), 0.0f ) : 20.0f;
 
-			float c18[4] = { flAerialDensity, flAerialFalloff, flAerialStart, 1.0f / 600.0f };
+			float c18[4] = { flAerialDensity, flAerialFalloff, flAerialStart, 1.0f / 1500.0f };
 			pShaderAPI->SetPixelShaderConstant( 18, c18, 1, true );
 
 			const float flCamSky = WPClamp01( gi.vecParams2.x );
@@ -326,7 +308,7 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 				vecVenusTint.x * ( flNautical * 0.030f ),
 				vecVenusTint.y * ( flNautical * 0.030f ),
 				vecVenusTint.z * ( flNautical * 0.030f ),
-				0.0f
+				( GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView() ) ? 1.0f : 0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 27, c27, 1, true );
 		}

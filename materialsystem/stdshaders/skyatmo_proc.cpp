@@ -123,6 +123,8 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 			procParams1[1] = ( params[AEROSOL]->IsDefined() ) ? params[AEROSOL]->GetFloatValue() : 1.0f;
 			const float starSpeed = ( params[STARROTATIONSPEED]->IsDefined() ) ? params[STARROTATIONSPEED]->GetFloatValue() : 0.00001157f;
 			procParams1[2] = pShaderAPI->CurrentTime() * starSpeed;
+			// w = 1 when rendering into Linear FP16 HDR scene target (skip per-shader Reinhard tonemap)
+			procParams1[3] = ( GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView() ) ? 1.0f : 0.0f;
 			pShaderAPI->SetPixelShaderConstant( 3, procParams1, 1, true );
 
 			const Vector4D vecHalfAmb = MakeHalfAmbient( data.ambl, data.ambh );

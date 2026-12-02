@@ -14,6 +14,15 @@ static CCommandBufferBuilder< CFixedCommandStorageBuffer< 2048 > > tmpBuf;
 static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0,
 	"1 = the 3D skybox looks up the sun's shadow maps like the map (they hold the map's casters, not the skybox's)" );
 
+extern ConVar r_deferred_pbr;
+extern ConVar r_deferred_pbr_specular;
+extern ConVar r_deferred_pbr_cavity;
+extern ConVar r_deferred_pbr_cavity_white;
+extern ConVar r_deferred_glass_facades;
+extern ConVar r_deferred_detail;
+extern ConVar r_deferred_detail_scale;
+extern ConVar r_deferred_debug_lighting_only;
+
 void InitParmsGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMaterialVar **params )
 {
 	if ( PARM_NO_DEFAULT( info.iAlphatestRef ) ||
@@ -50,10 +59,16 @@ void InitPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 	if ( PARM_DEFINED( info.iAlbedo ) )
 		pShader->LoadTexture( info.iAlbedo );
 
+	if ( PARM_VALID( info.iAlbedoHD ) && PARM_DEFINED( info.iAlbedoHD ) )
+		pShader->LoadTexture( info.iAlbedoHD );
+
+	if ( PARM_VALID( info.iAlbedo2HD ) && PARM_DEFINED( info.iAlbedo2HD ) )
+		pShader->LoadTexture( info.iAlbedo2HD );
+
 	if ( PARM_DEFINED( info.iPomHeightmap ) )
 		pShader->LoadTexture( info.iPomHeightmap );
 
-	if ( PARM_DEFINED( info.iPomHeightmap2 ) )
+	if ( PARM_VALID( info.iPomHeightmap2 ) && PARM_DEFINED( info.iPomHeightmap2 ) )
 		pShader->LoadTexture( info.iPomHeightmap2 );
 
 #if DEFCFG_DEFERRED_SHADING == 1
@@ -65,10 +80,25 @@ void InitPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 	if ( PARM_DEFINED( info.iAlbedo4 ) )
 		pShader->LoadTexture( info.iAlbedo4 );
+
+	if ( PARM_VALID( info.iMRAO ) && PARM_DEFINED( info.iMRAO ) )
+		pShader->LoadTexture( info.iMRAO );
+
+	if ( PARM_VALID( info.iDetail ) && PARM_DEFINED( info.iDetail ) )
+		pShader->LoadTexture( info.iDetail );
+
+	if ( PARM_VALID( info.iSelfIllumMask ) && PARM_DEFINED( info.iSelfIllumMask ) )
+		pShader->LoadTexture( info.iSelfIllumMask );
+
+	if ( PARM_VALID( info.iEnvmapMask ) && PARM_DEFINED( info.iEnvmapMask ) )
+		pShader->LoadTexture( info.iEnvmapMask );
 #endif
 
 	if ( PARM_DEFINED( info.iPhongmap ) )
 		pShader->LoadTexture( info.iPhongmap );
+
+	if ( PARM_VALID( info.iPhongExpTex ) && PARM_DEFINED( info.iPhongExpTex ) )
+		pShader->LoadTexture( info.iPhongExpTex );
 }
 
 void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMaterialVar **params,
@@ -85,49 +115,70 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 	const bool bNoCull = IS_FLAG_SET( MATERIAL_VAR_NOCULL );
 
 	const bool bAlbedo = PARM_TEX( info.iAlbedo );
-	const bool bAlbedo2 = bDeferredShading && PARM_TEX( info.iAlbedo2 );
-	const bool bAlbedo3 = bDeferredShading && PARM_TEX( info.iAlbedo3 );
-	const bool bAlbedo4 = bDeferredShading && PARM_TEX( info.iAlbedo4 );
+	const bool bAlbedo2 = bDeferredShading && !bModel && PARM_TEX( info.iAlbedo2 );
+	const bool bAlbedo3 = bDeferredShading && !bModel && PARM_TEX( info.iAlbedo3 );
+	const bool bAlbedo4 = bDeferredShading && !bModel && PARM_TEX( info.iAlbedo4 );
 	const bool bBumpmap = PARM_TEX( info.iBumpmap );
-	const bool bBumpmap2 = bBumpmap && PARM_TEX( info.iBumpmap2 );
-	const bool bBumpmap3 = bBumpmap && PARM_TEX( info.iBumpmap3 );
-	const bool bBumpmap4 = bBumpmap && PARM_TEX( info.iBumpmap4 );
+	const bool bBumpmap2 = bBumpmap && !bModel && PARM_TEX( info.iBumpmap2 );
+	const bool bBumpmap3 = bBumpmap && !bModel && PARM_TEX( info.iBumpmap3 );
+	const bool bBumpmap4 = bBumpmap && !bModel && PARM_TEX( info.iBumpmap4 );
 	const bool bPhongmap = PARM_TEX( info.iPhongmap );
-
-	const bool bMultiBlend = PARM_SET( info.iMultiblend );
-	const bool bMultiBlendBump = bMultiBlend && bBumpmap;
-
-	const bool bBlendmodulate = ( bAlbedo2 || bBumpmap2 || bMultiBlendBump ) && PARM_TEX( info.iBlendmodulate );
-	const bool bBlendmodulate2 = bBlendmodulate && PARM_TEX( info.iBlendmodulate2 );
-	const bool bBlendmodulate3 = bBlendmodulate && PARM_TEX( info.iBlendmodulate3 );
+	const bool bPhongExpTex = !bPhongmap && PARM_VALID( info.iPhongExpTex ) && PARM_TEX( info.iPhongExpTex );
 
 	const bool bAlphatest = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) && bAlbedo;
-	const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) && bAlbedo && bIsDecal;
 	const bool bSSBump = bBumpmap && PARM_SET( info.iSSBump );
 
-	// HL2RPM: the relief - bumped brush materials with a height map, and blends of two with one for
-	// each layer (the client gives a blend a second bump map then); the wind
-	const bool bPOM = !bModel && !bIsDecal && bBumpmap && !bMultiBlend && PARM_TEX( info.iPomHeightmap )
+	const bool bMultiBlendRaw = !bModel && PARM_SET( info.iMultiblend );
+	const bool bDetailRaw = PARM_VALID( info.iDetail ) && PARM_TEX( info.iDetail )
+		&& ( !PARM_VALID( info.iDetailBlendMode ) || !PARM_DEFINED( info.iDetailBlendMode ) || PARM_INT( info.iDetailBlendMode ) == 0 );
+
+	// Enforce exact SKIP invariants of gbuffer_defshading_ps30 so runtime combo misses are impossible
+	const bool bMultiBlendPass = bMultiBlendRaw && !bIsDecal && !bAlphatest && !bNoCull;
+	const bool bTwoTexturePass = !bModel && ( bAlbedo2 || bBumpmap2 ) && !bMultiBlendPass && !bIsDecal && !bAlphatest && !bNoCull;
+	const bool bNoCullPass = bNoCull && !bMultiBlendPass && !bTwoTexturePass && !bIsDecal;
+	const bool bPOMPass = !bModel && !bIsDecal && bBumpmap && !bMultiBlendPass && !bAlphatest && !bNoCullPass
+		&& PARM_VALID( info.iPomHeightmap ) && PARM_TEX( info.iPomHeightmap )
 		&& ( !bBumpmap2 || ( PARM_VALID( info.iPomHeightmap2 ) && PARM_TEX( info.iPomHeightmap2 ) ) );
+	const bool bMRAOPass = bDeferredShading && PARM_VALID( info.iMRAO ) && PARM_TEX( info.iMRAO ) && !bMultiBlendPass;
+	const bool bPhongmapPass = ( bPhongmap || bPhongExpTex ) && !bMRAOPass && !bMultiBlendPass && !bIsDecal;
+	const bool bDetailPass = bDeferredShading && bDetailRaw && !bMultiBlendPass && !bIsDecal;
+	const bool bBlendmodulatePass = ( bTwoTexturePass || bMultiBlendPass ) && PARM_TEX( info.iBlendmodulate );
+	const bool bBlendmodulate2 = bBlendmodulatePass && bMultiBlendPass && PARM_TEX( info.iBlendmodulate2 );
+	const bool bBlendmodulate3 = bBlendmodulatePass && bMultiBlendPass && PARM_TEX( info.iBlendmodulate3 );
+
 	const int iTreeSway = ( bModel && PARM_VALID( info.iTreeSway ) && PARM_DEFINED( info.iTreeSway ) ) ? PARM_INT( info.iTreeSway ) : 0;
 
-	Assert( !bIsDecal || bDeferredShading );
-	Assert( !bTranslucent || bDeferredShading );
+	const bool bSelfIllum = bDeferredShading && !bTwoTexturePass && !bMultiBlendPass && !bIsDecal && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM );
+	const bool bEnvmapMaskTex = PARM_VALID( info.iEnvmapMask ) && PARM_TEX( info.iEnvmapMask );
+	const bool bSelfIllumMaskInEnvmap = bSelfIllum && bEnvmapMaskTex && PARM_VALID( info.iSelfIllumMaskInEnvmapAlpha ) && PARM_SET( info.iSelfIllumMaskInEnvmapAlpha );
+	const bool bSelfIllumMaskTex = bSelfIllum && !bSelfIllumMaskInEnvmap && PARM_VALID( info.iSelfIllumMask ) && PARM_TEX( info.iSelfIllumMask );
 
 	SHADOW_STATE
 	{
 		pShaderShadow->SetDefaultState();
-
 		pShaderShadow->EnableSRGBWrite( false );
 
-		if ( info.bDepthBias )
+		if ( bIsDecal )
 		{
-			pShaderShadow->EnablePolyOffset( SHADER_POLYOFFSET_SHADOW_BIAS );
+			// 1-Pass Alpha-Blended PBR Decal (DEFERRED_RENDER_STAGE_GBUFFER_DECALS):
+			// Bound RTs are 3x RGBA8888 (RT0=Normals, RT1=Albedo, RT2=Material; NO R32F!).
+			// SeparateAlpha ZERO/ONE preserves ShadingModel+Flags (RT0.a), Material AO (RT1.a), and Emissive (RT2.a)!
+			pShaderShadow->EnablePolyOffset( SHADER_POLYOFFSET_DECAL );
+			pShaderShadow->EnableDepthTest( true );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableBlending( true );
+			pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			pShaderShadow->EnableBlendingSeparateAlpha( true );
+			pShaderShadow->BlendFuncSeparateAlpha( SHADER_BLEND_ZERO, SHADER_BLEND_ONE );
+			pShaderShadow->EnableAlphaWrites( false );
 		}
-
-		if ( bNoCull )
+		else
 		{
-			pShaderShadow->EnableCulling( false );
+			if ( info.bDepthBias )
+				pShaderShadow->EnablePolyOffset( SHADER_POLYOFFSET_SHADOW_BIAS );
+			if ( bNoCullPass )
+				pShaderShadow->EnableCulling( false );
+			pShaderShadow->EnableAlphaWrites( true );
 		}
 
 		int iVFmtFlags = VERTEX_POSITION | VERTEX_NORMAL;
@@ -135,7 +186,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 		int *pTexCoordDim;
 		int iTexCoordNum;
-		GetTexcoordSettings( ( bModel && bIsDecal && bFastVTex ), bMultiBlend,
+		GetTexcoordSettings( ( bModel && bIsDecal && bFastVTex ), bMultiBlendPass,
 			iTexCoordNum, &pTexCoordDim );
 
 		if ( bModel )
@@ -144,15 +195,13 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		}
 		else
 		{
-			if ( bBumpmap2 || bAlbedo2 )
+			if ( bTwoTexturePass )
 				iVFmtFlags |= VERTEX_COLOR;
 		}
 
-		if ( bAlphatest || bDeferredShading )
-		{
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
-		}
+		// s0: Albedo (HW sRGB->linear decode)
+		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, bDeferredShading );
 
 		if ( bBumpmap )
 		{
@@ -162,93 +211,122 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			if ( bModel )
 				iUserDataSize = 4;
 			else
-			{
 				iVFmtFlags |= VERTEX_TANGENT_SPACE;
-			}
 		}
 
-		if ( bPhongmap )
+		if ( bPhongmapPass )
 		{
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 		}
 
-		if ( bPOM )
+		if ( bPOMPass )
 		{
 			pShaderShadow->EnableTexture( SHADER_SAMPLER7, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
-			if ( bBumpmap2 )
+			if ( bTwoTexturePass )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
 			}
 		}
 
-		if ( bAlbedo2 || bBumpmap2 || bMultiBlendBump )
+		if ( bTwoTexturePass || bMultiBlendPass )
 		{
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-			if ( bAlbedo2 )
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
+			if ( bDeferredShading )
+			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER9, true );
-
-			if ( bBlendmodulate )
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, true );
+			}
+			if ( bBlendmodulatePass )
+			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+			}
 		}
 
-		if ( bMultiBlendBump )
+		if ( bMultiBlendPass )
 		{
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
 
 			if ( bDeferredShading )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, true );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER11, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, true );
 			}
 
-			if ( bBlendmodulate )
+			if ( bBlendmodulatePass )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER7, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
 			}
 		}
 
-		pShaderShadow->EnableAlphaWrites( true );
+		if ( bDetailPass )
+		{
+			pShaderShadow->EnableTexture( SHADER_SAMPLER12, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER12, false );
+		}
+
+		if ( bMRAOPass )
+		{
+			pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
+		}
+
+		if ( bDeferredShading && !bIsDecal )
+		{
+			pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
+		}
 
 		pShaderShadow->VertexShaderVertexFormat( iVFmtFlags, iTexCoordNum, pTexCoordDim, iUserDataSize );
-
-		if ( bTranslucent )
-		{
-			pShader->EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-		}
 
 		DECLARE_STATIC_VERTEX_SHADER( gbuffer_vs30 );
 		SET_STATIC_VERTEX_SHADER_COMBO( MODEL, bModel );
 		SET_STATIC_VERTEX_SHADER_COMBO( MORPHING_VTEX, bModel && bFastVTex );
 		SET_STATIC_VERTEX_SHADER_COMBO( TANGENTSPACE, bBumpmap );
-		SET_STATIC_VERTEX_SHADER_COMBO( BUMPMAP2, bBumpmap2 && !bMultiBlend );
-		SET_STATIC_VERTEX_SHADER_COMBO( BLENDMODULATE, bBlendmodulate );
-		SET_STATIC_VERTEX_SHADER_COMBO( MULTIBLEND, bMultiBlendBump );
+		SET_STATIC_VERTEX_SHADER_COMBO( BUMPMAP2, bTwoTexturePass );
+		SET_STATIC_VERTEX_SHADER_COMBO( BLENDMODULATE, bBlendmodulatePass );
+		SET_STATIC_VERTEX_SHADER_COMBO( MULTIBLEND, bMultiBlendPass );
 		SET_STATIC_VERTEX_SHADER_COMBO( TREESWAY, iTreeSway > 0 );
 		SET_STATIC_VERTEX_SHADER( gbuffer_vs30 );
 
 #if DEFCFG_DEFERRED_SHADING == 1
 		DECLARE_STATIC_PIXEL_SHADER( gbuffer_defshading_ps30 );
-#else
-		DECLARE_STATIC_PIXEL_SHADER( gbuffer_ps30 );
-		SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP2, bBumpmap2 && !bMultiBlend );
-#endif
 		SET_STATIC_PIXEL_SHADER_COMBO( ALPHATEST, bAlphatest );
-		SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP, bBumpmap ? bSSBump ? 2 : 1 : 0 );
-		SET_STATIC_PIXEL_SHADER_COMBO( NOCULL, bNoCull );
-		SET_STATIC_PIXEL_SHADER_COMBO( PHONGMAP, bPhongmap );
-		SET_STATIC_PIXEL_SHADER_COMBO( BLENDMODULATE, bBlendmodulate );
-		SET_STATIC_PIXEL_SHADER_COMBO( MULTIBLEND, bMultiBlendBump );
-#if DEFCFG_DEFERRED_SHADING == 1
-		SET_STATIC_PIXEL_SHADER_COMBO( TWOTEXTURE, (bAlbedo2 || bBumpmap2) && !bMultiBlend );
+		SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP, bBumpmap ? ( bSSBump ? 2 : 1 ) : 0 );
+		SET_STATIC_PIXEL_SHADER_COMBO( NOCULL, bNoCullPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( PHONGMAP, bPhongmapPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( TWOTEXTURE, bTwoTexturePass );
+		SET_STATIC_PIXEL_SHADER_COMBO( BLENDMODULATE, bBlendmodulatePass );
+		SET_STATIC_PIXEL_SHADER_COMBO( MULTIBLEND, bMultiBlendPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( POM, bPOMPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( DETAIL, bDetailPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( MRAO, bMRAOPass );
 		SET_STATIC_PIXEL_SHADER_COMBO( DECAL, bIsDecal );
 		SET_STATIC_PIXEL_SHADER( gbuffer_defshading_ps30 );
 #else
-		SET_STATIC_PIXEL_SHADER_COMBO( POM, bPOM );
+		DECLARE_STATIC_PIXEL_SHADER( gbuffer_ps30 );
+		SET_STATIC_PIXEL_SHADER_COMBO( ALPHATEST, bAlphatest );
+		SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP, bBumpmap ? ( bSSBump ? 2 : 1 ) : 0 );
+		SET_STATIC_PIXEL_SHADER_COMBO( NOCULL, bNoCullPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( PHONGMAP, bPhongmapPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP2, bBumpmap2 && !bMultiBlendPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( BLENDMODULATE, bBlendmodulatePass );
+		SET_STATIC_PIXEL_SHADER_COMBO( MULTIBLEND, bMultiBlendPass );
+		SET_STATIC_PIXEL_SHADER_COMBO( POM, bPOMPass );
 		SET_STATIC_PIXEL_SHADER( gbuffer_ps30 );
 #endif
 	}
@@ -263,52 +341,39 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			if ( bAlphatest )
 			{
 				PARM_VALIDATE( info.iAlphatestRef );
-
 				tmpBuf.SetPixelShaderConstant1( 0, PARM_FLOAT( info.iAlphatestRef ) );
 			}
 
-			if ( bAlphatest || bDeferredShading )
+			// s0: HD albedo if provided, else $basetexture
+			if ( bAlbedo )
 			{
-				if ( bAlbedo )
-					tmpBuf.BindTexture( pShader, SHADER_SAMPLER0, info.iAlbedo );
-				else
-					tmpBuf.BindStandardTexture( SHADER_SAMPLER0, TEXTURE_GREY );
+				const int iAlbTex = ( PARM_VALID( info.iAlbedoHD ) && PARM_TEX( info.iAlbedoHD ) ) ? info.iAlbedoHD : info.iAlbedo;
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER0, iAlbTex );
+			}
+			else
+			{
+				tmpBuf.BindStandardTexture( SHADER_SAMPLER0, TEXTURE_GREY );
 			}
 
 			if ( bBumpmap )
 				tmpBuf.BindTexture( pShader, SHADER_SAMPLER1, info.iBumpmap );
 
-			if ( bPhongmap )
-				tmpBuf.BindTexture( pShader, SHADER_SAMPLER2, info.iPhongmap );
+			if ( bPhongmapPass )
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER2, bPhongmap ? info.iPhongmap : info.iPhongExpTex );
 
-			if ( bPOM )
+			if ( bPOMPass )
 			{
 				tmpBuf.BindTexture( pShader, SHADER_SAMPLER7, info.iPomHeightmap );
-				if ( bBumpmap2 )
+				if ( bTwoTexturePass )
 				{
-					tmpBuf.BindTexture( pShader, SHADER_SAMPLER8, info.iPomHeightmap2 );
-					// the coordinates of the second layer's relief and bump map (gbuffer_ps30 c5, c6)
-					const bool bLayer2Base = PARM_VALID( info.iPomTextureRelief2 ) && PARM_SET( info.iPomTextureRelief2 );
-					float flRows[8];
-					PBR_GetTextureTransformRows( params, bLayer2Base ? info.iBaseTransform2 : -1, flRows );
-					tmpBuf.SetPixelShaderConstant( 5, flRows, 2 );
+					if ( PARM_VALID( info.iPomHeightmap2 ) && PARM_TEX( info.iPomHeightmap2 ) )
+						tmpBuf.BindTexture( pShader, SHADER_SAMPLER8, info.iPomHeightmap2 );
+					else
+						tmpBuf.BindStandardTexture( SHADER_SAMPLER8, TEXTURE_WHITE );
 				}
 			}
 
-			// HL2RPM (PBR): the gloss of the surface, 0 .. 62 (63 is reserved for the marks of
-			// the pass), of the second texture of a blend, and whether the alpha of the bump
-			// map scales it (the specular mask of the stock materials)
-			{
-				float flGloss[4] = { 0, 0, 0, 0 };
-				flGloss[0] = clamp( PARM_FLOAT( info.iPhongExp ), 0, 1 ) * 62.0f;
-				flGloss[1] = flGloss[0];
-				if ( ( bBumpmap2 || bAlbedo2 ) && info.iPhongExp2 != -1 )
-					flGloss[1] = clamp( PARM_FLOAT( info.iPhongExp2 ), 0, 1 ) * 62.0f;
-				flGloss[2] = ( bBumpmap && !bSSBump && info.iGlossMask != -1 && PARM_SET( info.iGlossMask ) ) ? 1.0f : 0.0f;
-				tmpBuf.SetPixelShaderConstant4( 2, flGloss[0], flGloss[1], flGloss[2], flGloss[3] );
-			}
-
-			if ( bAlbedo2 || bBumpmap2 || bMultiBlendBump )
+			if ( bTwoTexturePass || bMultiBlendPass )
 			{
 				if ( bBumpmap2 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER3, info.iBumpmap2 );
@@ -316,18 +381,35 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					tmpBuf.BindStandardTexture( SHADER_SAMPLER3, TEXTURE_NORMALMAP_FLAT );
 
 				if ( bAlbedo2 )
-					tmpBuf.BindTexture( pShader, SHADER_SAMPLER9, info.iAlbedo2 );
+				{
+					const int iAlb2Tex = ( PARM_VALID( info.iAlbedo2HD ) && PARM_TEX( info.iAlbedo2HD ) ) ? info.iAlbedo2HD : info.iAlbedo2;
+					tmpBuf.BindTexture( pShader, SHADER_SAMPLER9, iAlb2Tex );
+				}
 				else
+				{
 					tmpBuf.BindStandardTexture( SHADER_SAMPLER9, TEXTURE_GREY );
+				}
 
-				if ( bBlendmodulate )
+				if ( bTwoTexturePass )
+				{
+					float flAlbedo2Rows[8];
+					PBR_GetTextureTransformRows( params, info.iBaseTransform2, flAlbedo2Rows );
+					tmpBuf.SetPixelShaderConstant( 5, flAlbedo2Rows, 2 );
+
+					const bool bLayer2Base = PARM_VALID( info.iPomTextureRelief2 ) && PARM_SET( info.iPomTextureRelief2 );
+					float flBump2Rows[8];
+					PBR_GetTextureTransformRows( params, bLayer2Base ? info.iBaseTransform2 : -1, flBump2Rows );
+					tmpBuf.SetPixelShaderConstant( 7, flBump2Rows, 2 );
+				}
+
+				if ( bBlendmodulatePass )
 				{
 					tmpBuf.SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, info.iBlendmodulateTransform );
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER4, info.iBlendmodulate );
 				}
 			}
 
-			if ( bMultiBlendBump )
+			if ( bMultiBlendPass )
 			{
 				if ( bBumpmap3 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER5, info.iBumpmap3 );
@@ -349,7 +431,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				else
 					tmpBuf.BindStandardTexture( SHADER_SAMPLER11, TEXTURE_GREY );
 
-				if ( bBlendmodulate )
+				if ( bBlendmodulatePass )
 				{
 					tmpBuf.SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, info.iBlendmodulateTransform2 );
 					tmpBuf.SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, info.iBlendmodulateTransform3 );
@@ -366,9 +448,81 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				}
 			}
 
-			tmpBuf.SetPixelShaderConstant2( 1,
-				IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) ? 1.0f : 0.0f,
-				PARM_SET( info.iLitface ) ? 1.0f : 0.0f );
+			if ( bDetailPass )
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER12, info.iDetail );
+
+			if ( bMRAOPass )
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER13, info.iMRAO );
+
+			if ( bDeferredShading && !bIsDecal )
+			{
+				if ( bSelfIllumMaskTex )
+					tmpBuf.BindTexture( pShader, SHADER_SAMPLER14, info.iSelfIllumMask );
+				else
+					tmpBuf.BindStandardTexture( SHADER_SAMPLER14, TEXTURE_WHITE );
+
+				if ( bSelfIllumMaskInEnvmap )
+					tmpBuf.BindTexture( pShader, SHADER_SAMPLER15, info.iEnvmapMask );
+				else
+					tmpBuf.BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
+			}
+
+			// c1: surfaceFlags (x=halfLambert, y=shadingModel, z=glassMask, w=transmission)
+			{
+				const float flHalfLambert = IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) ? 1.0f : 0.0f;
+				const float flShadingModel = ( PARM_VALID( info.iShadingModel ) && PARM_DEFINED( info.iShadingModel ) )
+					? (float)clamp( PARM_INT( info.iShadingModel ), 0, 7 ) : 0.0f;
+				const float flGlassMask = ( PARM_VALID( info.iGlassMask ) && PARM_SET( info.iGlassMask ) ) ? 1.0f : 0.0f;
+				const float flTransmission = ( PARM_VALID( info.iTransmission ) && PARM_DEFINED( info.iTransmission ) )
+					? clamp( PARM_FLOAT( info.iTransmission ), 0.0f, 1.0f ) : 0.0f;
+				tmpBuf.SetPixelShaderConstant4( 1, flHalfLambert, flShadingModel, flGlassMask, flTransmission );
+			}
+
+			// c2: roughParams (x=roughness1, y=roughness2, z=bumpAlphaGlossMask, w=baseAlphaRoughMask)
+			{
+				const float flRough1 = clamp( 1.0f - clamp( PARM_FLOAT( info.iPhongExp ), 0.0f, 1.0f ), 0.04f, 1.0f );
+				float flRough2 = flRough1;
+				if ( bTwoTexturePass && info.iPhongExp2 != -1 )
+					flRough2 = clamp( 1.0f - clamp( PARM_FLOAT( info.iPhongExp2 ), 0.0f, 1.0f ), 0.04f, 1.0f );
+				else if ( bPhongmapPass && bPhongExpTex )
+					flRough2 = -1.0f; // signal gbuffer_defshading_ps30: sPhongmap is Source $phongexponenttexture (n/150)
+				const float flBumpMask = ( bBumpmap && !bSSBump && info.iGlossMask != -1 && PARM_SET( info.iGlossMask ) ) ? 1.0f : 0.0f;
+
+				// Base-alpha roughness mask (only when alpha is NOT used by selfillum/alphatest/decal)
+				float flBaseAlphaMaskMode = 0.0f;
+				const bool bAlphaBusy = bAlphatest || bIsDecal || ( bSelfIllum && !bSelfIllumMaskTex && !bSelfIllumMaskInEnvmap );
+				if ( !bAlphaBusy && !bMRAOPass && !bPhongmapPass && flBumpMask < 0.5f )
+				{
+					const bool bBaseAlphaPhong = PARM_VALID( info.iBaseAlphaPhongMask ) && PARM_SET( info.iBaseAlphaPhongMask );
+					const bool bBaseAlphaEnvmap = IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK )
+						|| ( PARM_VALID( info.iBaseAlphaEnvmapMask ) && PARM_SET( info.iBaseAlphaEnvmapMask ) );
+					if ( bBaseAlphaPhong )
+						flBaseAlphaMaskMode = 2.0f;
+					else if ( bBaseAlphaEnvmap )
+						flBaseAlphaMaskMode = 1.0f;
+				}
+				tmpBuf.SetPixelShaderConstant4( 2, flRough1, flRough2, flBumpMask, flBaseAlphaMaskMode );
+			}
+
+			// c10: selfIllum (rgb = tint, w = mode: 0=off, 1=baseAlpha, 2=sSelfIllumMask.r, 3=sEnvmapMask.a)
+			{
+				float flEmit[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				if ( bSelfIllum )
+				{
+					if ( PARM_VALID( info.iSelfIllumTint ) && PARM_DEFINED( info.iSelfIllumTint ) )
+						params[ info.iSelfIllumTint ]->GetVecValue( flEmit, 3 );
+					else
+						flEmit[0] = flEmit[1] = flEmit[2] = 1.0f;
+
+					if ( bSelfIllumMaskInEnvmap )
+						flEmit[3] = 3.0f;
+					else if ( bSelfIllumMaskTex )
+						flEmit[3] = 2.0f;
+					else
+						flEmit[3] = 1.0f;
+				}
+				tmpBuf.SetPixelShaderConstant4( 10, flEmit[0], flEmit[1], flEmit[2], flEmit[3] );
+			}
 
 			tmpBuf.End();
 
@@ -381,8 +535,8 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
 		DECLARE_DYNAMIC_VERTEX_SHADER( gbuffer_vs30 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (bModel && (int)vertexCompression) ? 1 : 0 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, (bModel && pShaderAPI->GetCurrentNumBones() > 0) ? 1 : 0 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, ( bModel && (int)vertexCompression ) ? 1 : 0 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, ( bModel && pShaderAPI->GetCurrentNumBones() > 0 ) ? 1 : 0 );
 		SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 		SET_DYNAMIC_VERTEX_SHADER( gbuffer_vs30 );
 
@@ -400,7 +554,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			pShaderAPI->MarkUnusedVertexFields( 0, 3, bUnusedTexCoords );
 		}
 
-		float vPos[4] = {0,0,0,0};
+		float vPos[4] = { 0, 0, 0, 0 };
 		pShaderAPI->GetWorldSpaceCameraPosition( vPos );
 		const float flZScale = GetDeferredExt()->GetZScale();
 		const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
@@ -412,19 +566,48 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, zScale );
 
-		// HL2RPM: the 3D skybox (its depth is scaled by the skybox scale, the main view's and
-		// the view model's by ~1) marks its pixels - see gbuffer_ps30 / lightingpass_global_ps30.
-		// So does the local player's first person body (the client sets the render parameter
-		// while it draws it): the sun pass ignores the body's own casters there.
+		// c3: passMarks (x=3D skybox, y=local first-person body, z=debug white albedo, w=decalUseAlpha)
 		{
-			float flSkybox[4] = { bMark ? 1.0f : 0.0f, bBody ? 1.0f : 0.0f, 0, 0 };
-			pShaderAPI->SetPixelShaderConstant( 3, flSkybox, 1, true );
+			const bool bDecalUseAlpha = bIsDecal && ( IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) || bAlphatest );
+			const float flPassMarks[4] = {
+				bMark ? 1.0f : 0.0f,
+				bBody ? 1.0f : 0.0f,
+				r_deferred_debug_lighting_only.GetBool() ? 1.0f : 0.0f,
+				bDecalUseAlpha ? 1.0f : 0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 3, flPassMarks, 1, true );
+		}
+
+		// c9: PBR material params (x=metalness, y=dielectricF0Encoded [0.5=4%], z=cavityStrength, w=cavityWhite)
+		{
+			const bool bPBROn = r_deferred_pbr.GetBool();
+			const bool bGlassMask = PARM_VALID( info.iGlassMask ) && PARM_SET( info.iGlassMask ) && r_deferred_glass_facades.GetBool();
+			const float flMetal = ( bPBROn && PARM_VALID( info.iMetalness ) && PARM_DEFINED( info.iMetalness ) )
+				? clamp( PARM_FLOAT( info.iMetalness ), 0.0f, 1.0f ) : 0.0f;
+			const float flSpec = ( bPBROn && PARM_VALID( info.iSpecular ) && PARM_DEFINED( info.iSpecular ) )
+				? clamp( PARM_FLOAT( info.iSpecular ), 0.0f, 4.0f ) : ( bPBROn ? 1.0f : 0.0f );
+			const float flF0Enc = clamp( flSpec * 0.5f * r_deferred_pbr_specular.GetFloat(), 0.0f, 1.0f );
+			const float flCavity = ( bPBROn && !bGlassMask ) ? r_deferred_pbr_cavity.GetFloat() : 0.0f;
+			const float flCavityWhite = r_deferred_pbr_cavity_white.GetFloat();
+			const float flPBRMat[4] = { flMetal, flF0Enc, flCavity, flCavityWhite };
+			pShaderAPI->SetPixelShaderConstant( 9, flPBRMat, 1, true );
+		}
+
+		// c11: detail & layer2 presence flags
+		{
+			float flDetail[4] = { 1.0f, 0.0f, bBumpmap2 ? 1.0f : 0.0f, bAlbedo2 ? 1.0f : 0.0f };
+			if ( bDetailPass && r_deferred_detail.GetBool() && !r_deferred_debug_lighting_only.GetBool() )
+			{
+				flDetail[0] = ( PARM_VALID( info.iDetailScale ) && PARM_DEFINED( info.iDetailScale ) ) ? PARM_FLOAT( info.iDetailScale ) : 4.0f;
+				flDetail[1] = ( ( PARM_VALID( info.iDetailBlendFactor ) && PARM_DEFINED( info.iDetailBlendFactor ) ) ? PARM_FLOAT( info.iDetailBlendFactor ) : 1.0f )
+					* r_deferred_detail_scale.GetFloat();
+			}
+			pShaderAPI->SetPixelShaderConstant( 11, flDetail, 1, true );
 		}
 
 		pShader->LoadViewMatrixIntoVertexShaderConstant( VERTEX_SHADER_AMBIENT_LIGHT );
 
-		// HL2RPM: the relief (per draw: the convars, the view - the composite pass sets the same)
-		if ( bPOM )
+		if ( bPOMPass )
 		{
 			float flPOM[4];
 			PBR_GetReliefConstants( PARM_VALID( info.iPomScale ) ? PARM_FLOAT( info.iPomScale ) : 0.0f,
@@ -439,56 +622,3 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 	pShader->Draw();
 }
-
-
-#if DEBUG
-
-// testing my crappy math
-float PackLightingControls( int phong_exp, int half_lambert, int litface )
-{
-	return ( litface +
-		half_lambert * 2 +
-		phong_exp * 4 ) / 255.0f;
-}
-
-void UnpackLightingControls( float mixed,
-	float &phong_exp, float &half_lambert, float &litface )
-{
-	mixed *= 255.0f;
-
-	litface = fmod( mixed, 2.0f );
-	half_lambert = fmod( mixed -= litface, 4.0f );
-	phong_exp = fmod( mixed -= half_lambert, 256.0f );
-
-	half_lambert /= 2.0f;
-	phong_exp /= 252.0f;
-}
-
-static uint8 packed;
-
-CON_COMMAND( test_packing, "" )
-{
-	if ( args.ArgC() < 4 )
-		return;
-
-	float res = PackLightingControls( atoi( args[1] ),
-		atoi( args[2] ),
-		atoi( args[3] ) );
-
-	res *= 255.0f;
-
-	packed = res;
-
-	Msg( "packed to: %u\n", packed );
-}
-
-CON_COMMAND( test_unpacking, "" )
-{
-	float o0,o1,o2;
-
-	UnpackLightingControls( packed / 255.0f, o0, o1, o2 );
-
-	Msg( "unpacked to: exp %f, halfl %f, litface %f\n", o0, o1, o2 );
-}
-
-#endif

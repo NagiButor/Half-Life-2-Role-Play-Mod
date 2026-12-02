@@ -4,12 +4,13 @@
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
 
 sampler sNormals							: register( s0 );
 sampler sDepth								: register( s1 );
-#if !DEFCFG_LIGHTCTRL_PACKING
-sampler sLightCtrl							: register( s3 );
-#endif
+sampler sAlbedo								: register( s3 ); // EnableSRGBRead(true) -> Linear Albedo + Material AO
+sampler sMaterial							: register( s7 ); // Metalness, Dielectric F0, Transmission, Emissive
+sampler sSkyIBL								: register( s9 ); // Phase 3 256x128 FP16 Dynamic Prefiltered Sky IBL
 
 #if HAS_SHADOW
 sampler sShadowDepth						: register( s2 );
@@ -78,31 +79,33 @@ float CloudShadow( float3 worldPos, float3 lightDir )
 	float tMid = ( midH - pm.z ) / max( lightDir.z, 0.1 );
 	float2 cxy = pm.xy + lightDir.xy * tMid + g_vecWind.xy;
 
-	float4 wm = tex2Dlod( sWeatherMap, float4( cxy / 40000.0, 0, 0 ) );
-	float coverage = saturate( g_vecCloud0.x + ( wm.x - 0.5 ) * 0.5 * ( 1.0 - g_vecCloud0.x * 0.6 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 6.0 ) );
-	float type = saturate( g_vecCloud0.z + ( wm.y - 0.5 ) * 0.7 );
+	// Phase 6 parity: exact same weather (20km) and shape (6.4km) periods as weather_clouds_ps30!
+	float4 wm = tex2Dlod( sWeatherMap, float4( cxy * ( 1.0 / 20000.0 ), 0, 0 ) );
+	float coverage = saturate( g_vecCloud0.x + ( wm.x - 0.5 ) * 0.68 * ( 1.0 - g_vecCloud0.x * 0.55 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 7.0 ) );
+	float type = saturate( g_vecCloud0.z + ( wm.y - 0.5 ) * 0.65 );
 
 	// one slice of the convex Perlin-Worley shape noise matching weather_clouds_ps30
 	float hs = lerp( 0.18, 0.35, type );
-	float3 p = float3( cxy, hs * g_vecCloud1.y * 1.6 + g_vecCloud1.w * 3.0 ) * ( 1.0 / 16000.0 );
-	p.xy += ( wm.ba - 0.5 ) * 0.55;
+	float zSpan = clamp( max( g_vecCloud1.y, 100.0 ) * ( 1.0 / 2400.0 ), 0.45, 0.90 );
+	float3 p = float3( cxy * ( 1.0 / 6400.0 ), hs * zSpan + g_vecCloud1.w * 0.00022 );
+	p.xy += ( wm.ba - 0.5 ) * 0.35;
 	p = frac( p );
 	float zs = p.z * 64.0 - 0.5;
 	float z0 = floor( zs );
 	z0 = ( z0 < 0.0 ) ? 63.0 : z0;
-	float2 inTile = ( 1.0 + p.xy * 62.0 ) / 512.0;
-	float2 t0 = float2( fmod( z0, 8.0 ), floor( z0 / 8.0 ) ) * 0.125;
+	float2 inTile = ( 1.0 + p.xy * 62.0 ) * ( 1.0 / 512.0 );
+	float2 t0 = float2( fmod( z0, 8.0 ), floor( z0 * 0.125 ) ) * 0.125;
 	float shape = tex2Dlod( sCloudNoise, float4( t0 + inTile, 0, 0 ) ).r;
 
 	// same coverage cut as weather_clouds_ps30 (CoverageThreshold)
-	float cu = ( ( -1.2207 * coverage + 1.6196 ) * coverage - 1.4986 ) * coverage + 1.0431;
-	float st = ( ( -0.6585 * coverage + 1.3479 ) * coverage - 1.7223 ) * coverage + 0.9918;
-	float threshold = max( lerp( st, cu, type ), 0.0 ) * saturate( ( 1.0 - coverage ) * 20.0 );
-	float edgeWidth = lerp( 0.55, 0.42, type );
-	float density = smoothstep( 0.0, 1.0, saturate( ( shape - threshold ) / max( ( 1.0 - threshold ) * edgeWidth, 0.05 ) ) ) * ( 0.55 + 0.45 * coverage );
-	float deck = saturate( ( coverage - 0.92 ) / 0.08 );
-	density = max( density, deck * ( 0.035 + 0.22 * shape * ( 0.55 + 0.90 * wm.r ) ) );
-	float opticalDepth = density * g_vecCloud0.y * 6.0;
+	float cu = ( ( -1.15 * coverage + 1.55 ) * coverage - 1.48 ) * coverage + 1.02;
+	float st = ( ( -0.62 * coverage + 1.28 ) * coverage - 1.66 ) * coverage + 0.96;
+	float threshold = max( lerp( st, cu, type ), 0.0 ) * saturate( ( 1.0 - coverage ) * 16.0 );
+	float edgeWidth = lerp( 0.72, 0.62, type );
+	float density = smoothstep( 0.0, 1.0, saturate( ( shape - threshold ) / max( ( 1.0 - threshold ) * edgeWidth, 0.10 ) ) ) * ( 0.68 + 0.32 * coverage );
+	float deck = saturate( ( g_vecCloud0.x - 0.88 ) * 8.3333 );
+	density = max( density, deck * ( 0.12 + 0.38 * shape * ( 0.45 + 0.85 * wm.r ) ) );
+	float opticalDepth = density * g_vecCloud0.y * 5.2;
 	return 1.0 - g_vecWeatherFlags.x * ( 1.0 - exp( -opticalDepth ) );
 }
 
@@ -532,79 +535,36 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float3 vecRayDy = ddy( In.vecWorldRay );
 #endif
 
-	// HL2RPM: no geometry (sky). Translucent surfaces in front of the sky - windows, the glass
-	// of vehicles - take this pixel's light, and it kept whatever an earlier frame had left
-	// there (the pass used to clip): glass glowed at night. The light of the open sky instead.
-	if ( flDepth < 0.1f )
-	{
-		float3 skyAmbientLow = max( 2.0 * g_light_ambient_low_half - g_light_ambient_high, 0.0 );
-		float skySunUp = saturate( ( g_vecLightVec_Forward.z + 0.02 ) / 0.08 ) * saturate( g_vecLightVec_Forward.z );
-		Out.vColor_0 = WriteLighting( float4( g_light_ambient_high * 0.75 + skyAmbientLow * 0.25
-			+ g_light_diffuse * 0.45 * skySunUp, 0 ) );
-		return Out;
-	}
+	// HL2RPM (Phase 2 Full Deferred PBR): clip sky pixels (<0.1) so 2D skybox underneath stays intact!
+	clip( flDepth - 0.1f );
 
-	// ---- the sun: how much of it reaches the pixel ----
-	float lightAmount;
+	// ---- BLOCK 1: Sun Visibility (CSM PCSS + Contact Shadows + Cloud Shadows) ----
+	// Register hygiene for ps_3_0 (32 GPRs): only sunVis and flDepth survive into Block 2!
+	float sunVis = saturate( ( g_vecLightVec_Forward.z + 0.02f ) / 0.08f );
 	{
-		float phong_exp;
-		bool half_lambert, litface;
-
 		float4 flNormalCtrl = tex2D( sNormals, In.vTexCoord );
-		float3 flNormal = normalize( flNormalCtrl.xyz * 2.0f - 1.0f );
-	
-	#if !DEFCFG_LIGHTCTRL_PACKING
-		{
-			float4 flLightCtrl = tex2D( sLightCtrl, In.vTexCoord );
-			phong_exp = flLightCtrl.x;
-			half_lambert = flLightCtrl.y;
-			litface = flLightCtrl.z;
-		}
-	#else
-		UnpackLightingControls( flNormalCtrl.a, phong_exp, half_lambert, litface );
-	#endif
+		float3 flNormal = DecodeOctNormal( flNormalCtrl.rg );
 
-		// HL2RPM: lighting controls 1.0 = a pixel of the 3D skybox (gbuffer_ps30). Its position is
-		// reconstructed x skybox scale, where the sun's shadow maps hold the map's own casters (a
-		// tree near the edge of the map threw sparkling shadows on the skybox city): plain Lambert,
-		// no shadow map lookups.
-		const bool bSkybox = flNormalCtrl.a > ( 254.5f / 255.0f );
+		int iShadingModel;
+		bool half_lambert, bBody, bSkybox;
+		UnpackGBufferMeta( flNormalCtrl.a, iShadingModel, half_lambert, bBody, bSkybox );
+		const bool bFoliage = ( !bSkybox && iShadingModel == SHADINGMODEL_FOLIAGE );
 		const bool bViewmodel = ( flDepth < 2.5f );
-		if ( bSkybox )
-		{
-			half_lambert = false;
-			litface = false;
-		}
 
 	#if HAS_SHADOW
-		// r_csm_pcss 8: what the G-buffer holds - red the 3D skybox, green the map, blue the body, cyan the viewmodel
+		// r_csm_pcss 8: G-Buffer flags debug (red=3D skybox, green=world, blue=body, cyan=viewmodel)
 		if ( g_vecPCSS.w > 7.5f )
 		{
-			const bool bBody = abs( flNormalCtrl.a * 255.0f - 254.0f ) < 0.5f;
-			Out.vColor_0 = WriteLighting( float4( bSkybox ? 1 : 0, ( bSkybox || bBody ) ? 0 : 1, ( bBody || bViewmodel ) ? 1 : 0, 0 ) );
+			Out.vColor_0 = float4( bSkybox ? 1 : 0, ( bSkybox || bBody ) ? 0 : 1, ( bBody || bViewmodel ) ? 1 : 0, 1 );
 			return Out;
 		}
 	#endif
 
-		float3 flLitNormal = lerp( 1, dot( flNormal, g_vecLightVec_Forward ), litface ) * flNormal;
-
-		float viewFwdDot = dot( g_vecLightVec_Forward.xyz, flLitNormal );
-		float hlWrap = saturate( viewFwdDot );
-		hlWrap = hlWrap * ( 1.55f - 0.55f * hlWrap );
-		float litDot = lerp( saturate( viewFwdDot ), hlWrap, half_lambert );
-
-		lightAmount = litDot;
-
-		float sunVis = saturate( ( g_vecLightVec_Forward.z + 0.02 ) / 0.08 );
-		lightAmount *= sunVis;
-
-		// (The sun's shadows come first and the sky light after them: the shadow filter is what
-		// fills the temporary registers of ps_3_0 - with the ambient light, the AO and the GI
-		// computed ahead of it and kept through it nothing could be added to this shader at all.)
+		float viewFwdDot = dot( g_vecLightVec_Forward.xyz, flNormal );
+		float needsSun = bFoliage ? 1.0f : ( ( iShadingModel == SHADINGMODEL_SKIN || half_lambert ) ? saturate( viewFwdDot + 0.35f ) : saturate( viewFwdDot ) );
 
 	#if HAS_SHADOW
-		// (surfaces turned away from the sun need no shadow lookup; the cascade view needs it)
-		if ( !bSkybox && flDepth < DEPTH_RECONSTRUCTION_LIMIT && ( lightAmount > 0.0f || g_flCSMColorize > 0.5f ) )
+		if ( !bSkybox && flDepth < DEPTH_RECONSTRUCTION_LIMIT && ( ( sunVis * needsSun ) > 0.0f || g_flCSMColorize > 0.5f ) )
 		{
 			float3 worldPos = g_vecViewOrigin + ( bViewmodel ? normalize( In.vecWorldRay ) * 12.0f : vecRayPos );
 
@@ -612,11 +572,8 @@ PS_OUTPUT main( const PS_INPUT In )
 			float3 footX = vecPosDx;
 			float3 footY = vecPosDy;
 			[branch]
-			if ( g_vecShadowExtra.y > 1.5f && !bViewmodel && !half_lambert )
+			if ( g_vecShadowExtra.y > 1.5f && !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN )
 			{
-				// HL2RPM: adaptive 4-tap planarity fast path. On a planar surface 1/z is exact
-				// linear in screen space, so |1/dL1 + 1/dR1 - 2/d0| ~= 0; fetch the 2nd-order
-				// taps (dL2/dR2, dU2/dD2) only on creases and silhouettes (~5% of pixels).
 				const float2 uv = In.vTexCoord;
 				const float iz0 = 1.0f / flDepth;
 				const float eps = iz0 * 0.002f + 1e-6f;
@@ -662,69 +619,44 @@ PS_OUTPUT main( const PS_INPUT In )
 			}
 			float3 shadowNormal = geoCross * rsqrt( max( dot( geoCross, geoCross ), 1e-30f ) );
 			shadowNormal *= ( dot( shadowNormal, In.vecWorldRay ) > 0.0f ) ? -1.0f : 1.0f;
-			// Skip geometric normal on halflambert characters & viewmodels; smooth near curved terminators otherwise.
-			shadowNormal = ( !bViewmodel && !half_lambert && dot( shadowNormal, flNormal ) > 0.3f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
+			shadowNormal = ( !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && dot( shadowNormal, flNormal ) > 0.3f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
 			float gNdotL = dot( shadowNormal, g_vecLightVec_Forward );
 			if ( !bViewmodel && !half_lambert && gNdotL < 0.25f && viewFwdDot > gNdotL )
 				shadowNormal = normalize( lerp( flNormal, shadowNormal, saturate( gNdotL * 4.0f ) ) );
 			float shadowNdotL = dot( shadowNormal, g_vecLightVec_Forward );
-			// (foliage lit from both sides: the face toward the sun)
-			if ( litface && shadowNdotL < 0.0f )
+			if ( bFoliage && shadowNdotL < 0.0f )
 			{
 				shadowNormal = -shadowNormal;
 				shadowNdotL = -shadowNdotL;
 			}
 
-			// (r_csm_pcss 0: the same filter, always the sharpest kernel - no blocker search)
-			// the local player's first person body (lighting controls 254, gbuffer_ps30) or viewmodel
-			const float bodyBias = ( bViewmodel || abs( flNormalCtrl.a * 255.0f - 254.0f ) < 0.5f ) ? g_vecShadowExtra.x : 0.0f;
+			const float bodyBias = ( bViewmodel || bBody ) ? g_vecShadowExtra.x : 0.0f;
 
 			int csmCascadeIndex = 0;
-			float shadowMult = SunShadowPCSS( worldPos, shadowNormal, shadowNdotL, bodyBias, footX, footY, csmCascadeIndex, litface ? 1.0f : 0.0f, bViewmodel ? 2.0f : 0.0f );
+			float shadowMult = SunShadowPCSS( worldPos, shadowNormal, shadowNdotL, bodyBias, footX, footY, csmCascadeIndex, bFoliage ? 1.0f : 0.0f, bViewmodel ? 2.0f : 0.0f );
 			if ( g_flCSMColorize > 0.5f )
 			{
 				float3 cascadeColor = float3( 1, 0, 1 );
-				if ( csmCascadeIndex == 0 ) cascadeColor = float3( 1, 0, 0 );       // red
-				if ( csmCascadeIndex == 1 ) cascadeColor = float3( 0, 1, 0 );       // green
-				if ( csmCascadeIndex == 2 ) cascadeColor = float3( 0, 0, 1 );       // blue
-				if ( csmCascadeIndex == 3 ) cascadeColor = float3( 1, 1, 0 );       // yellow
-				if ( csmCascadeIndex == 4 ) cascadeColor = float3( 1, 0.5, 0 );     // orange
-				if ( csmCascadeIndex == 5 ) cascadeColor = float3( 0, 1, 1 );       // cyan
-				if ( csmCascadeIndex == 6 ) cascadeColor = float3( 0.5, 0, 1 );     // purple
-				if ( csmCascadeIndex == 7 ) cascadeColor = float3( 0.5, 0.5, 0.5 ); // gray
-				Out.vColor_0 = WriteLighting( float4( cascadeColor, 0 ) );
+				if ( csmCascadeIndex == 0 ) cascadeColor = float3( 1, 0, 0 );
+				if ( csmCascadeIndex == 1 ) cascadeColor = float3( 0, 1, 0 );
+				if ( csmCascadeIndex == 2 ) cascadeColor = float3( 0, 0, 1 );
+				if ( csmCascadeIndex == 3 ) cascadeColor = float3( 1, 1, 0 );
+				Out.vColor_0 = float4( cascadeColor, 1 );
 				return Out;
 			}
 
-	#if 0
-			// fixes self shadowing for half lambertian, but, i don't like it!
-			lightAmount *= max( shadowMult, (1.0f - saturate( viewFwdDot )) * half_lambert );
-	#else
-			lightAmount *= shadowMult;
+			sunVis *= shadowMult;
 
-			// HL2RPM: contact shadows. The cascades miss what is smaller than a few texels: the
-			// shadow a foot, a can, a pipe or the lip of a step throws right next to itself. A short
-			// march toward the sun through the depth buffer: a sample that lands behind the visible
-			// surface (and not far behind - a thin object, not a wall far in front) shadows the point.
-			//
-			// The march is as long as the cascade at the point is coarse: g_vecWeatherFlags.z of its texels
-			// (r_deferred_contact_shadows_texels), up to the full length. Up close the first cascade
-			// (texels of 0.1 - 0.2 units) shadows a foot or a can as it is, and a march of 24 units there
-			// only added what a depth buffer can't know: whatever passes within the assumed thickness
-			// behind a silhouette counts as hit - a halo of false shadow around the real one, with a
-			// ragged rim, around every object and under the player's feet. Far away, where a texel is
-			// units wide, the march is what draws the small shadows at all.
+			// Contact shadows (screen-space short march toward sun)
 			float contactTexel = 1000.0f;
 			if ( csmCascadeIndex == 0 ) contactTexel = g_vecSlopeData[0].z;
 			if ( csmCascadeIndex == 1 ) contactTexel = g_vecSlopeData[1].z;
 			if ( csmCascadeIndex == 2 ) contactTexel = g_vecSlopeData[2].z;
 			if ( csmCascadeIndex == 3 ) contactTexel = g_vecSlopeData[3].z;
-			// (g_vecSlopeData z: half a texel in world units)
-			// Skip micro-march in sharp Cascade 0 where contactLen <= 1.5u (2048^2 shadow map is already sub-quarter-inch sharp)
 			const float contactLen = min( g_vecContact.x, 2.0f * contactTexel * g_vecWeatherFlags.z );
 			const float contactStrength = g_vecContact.w * saturate( ( contactLen - 1.5f ) * 0.25f );
 			[branch]
-			if ( !bViewmodel && contactStrength > 0.01f && lightAmount > 0.001f && shadowMult > 0.01f && viewFwdDot > 0.04f && flDepth < g_vecContact.z )
+			if ( !bViewmodel && contactStrength > 0.01f && sunVis > 0.001f && shadowMult > 0.01f && viewFwdDot > 0.04f && flDepth < g_vecContact.z )
 			{
 				const float rayLen = length( In.vecWorldRay );
 				[branch]
@@ -734,8 +666,6 @@ PS_OUTPUT main( const PS_INPUT In )
 					const float4 p0 = float4( worldPos + shadowNormal * biasStep, 1.0f );
 					const float dither = ( g_vecShadowExtra.w < 0.0f ) ? 0.5f
 						: frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) + g_vecShadowExtra.w );
-					// HL2RPM: hoist world->screen projection out of the march loop and compare linear
-					// view-forward depth (clip.z == w_clip) directly instead of reconstructing rayQ + 2 sqrts per step.
 					const float3 clip0 = float3( dot( g_matWorldToScreen[0], p0 ), dot( g_matWorldToScreen[1], p0 ), dot( g_matWorldToScreen[3], p0 ) );
 					const float3 clipDir = float3( dot( g_matWorldToScreen[0].xyz, g_vecLightVec_Forward ), dot( g_matWorldToScreen[1].xyz, g_vecLightVec_Forward ), dot( g_matWorldToScreen[3].xyz, g_vecLightVec_Forward ) );
 					const int nSteps = ( contactLen < 4.0f ) ? 6 : 8;
@@ -762,142 +692,212 @@ PS_OUTPUT main( const PS_INPUT In )
 						}
 						clip += dClip;
 					}
-					lightAmount *= 1.0f - occ * contactStrength;
+					sunVis *= 1.0f - occ * contactStrength;
 
-					// r_deferred_contact_shadows_debug: red = occlusion found, green = strength
 					if ( g_vecGIApply.z > 0.5f )
 					{
-						Out.vColor_0 = WriteLighting( float4( occ, contactStrength, 0.25f, 0 ) );
+						Out.vColor_0 = float4( occ, contactStrength, 0.25f, 1 );
 						return Out;
 					}
 				}
 				else if ( g_vecGIApply.z > 0.5f )
 				{
-					Out.vColor_0 = WriteLighting( float4( 0, g_vecContact.w, ( lightAmount > 0.001f ) ? 1.0f : 0.0f, 0 ) );
+					Out.vColor_0 = float4( 0, g_vecContact.w, ( sunVis > 0.001f ) ? 1.0f : 0.0f, 1 );
 					return Out;
 				}
 			}
 			else if ( g_vecGIApply.z > 0.5f )
 			{
-				Out.vColor_0 = WriteLighting( float4( 0, g_vecContact.w, ( lightAmount > 0.001f ) ? 1.0f : 0.0f, 0 ) );
+				Out.vColor_0 = float4( 0, g_vecContact.w, ( sunVis > 0.001f ) ? 1.0f : 0.0f, 1 );
 				return Out;
 			}
 
-			// r_csm_pcss 5: the sun shadow term alone (white lit, black shadowed)
 			if ( g_vecPCSS.w > 4.5f && g_vecPCSS.w < 5.5f )
 			{
-				Out.vColor_0 = WriteLighting( float4( shadowMult.xxx, 0 ) );
+				Out.vColor_0 = float4( shadowMult.xxx, 1 );
 				return Out;
 			}
-	#endif
 		}
 	#endif
 
-		// Deferred after CSM + contact shadows so already-shadowed pixels skip cloud evaluation
 		[branch]
-		if ( g_vecWeatherFlags.x > 0.0 && lightAmount > 0.001f && flDepth < DEPTH_RECONSTRUCTION_LIMIT )
-			lightAmount *= CloudShadow( g_vecViewOrigin + In.vecWorldRay * flDepth, g_vecLightVec_Forward );
+		if ( g_vecWeatherFlags.x > 0.0f && sunVis > 0.001f && flDepth < DEPTH_RECONSTRUCTION_LIMIT )
+			sunVis *= CloudShadow( g_vecViewOrigin + In.vecWorldRay * flDepth, g_vecLightVec_Forward );
 	}
 
-	// ---- the sky light and the specular highlight ----
-	// Everything they need is read again here rather than kept through the shadow filter above (a
-	// tex2Dlod the compiler can't merge with the tex2D of the first part): see the note there.
+	// ---- BLOCK 2: Full Deferred PBR Shading (Direct Sun + Sky Ambient + Split-Sum Env + Emissive) ----
 	const float4 flNormalCtrl2 = tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) );
-	const float3 flNormal = normalize( flNormalCtrl2.xyz * 2.0f - 1.0f );
-	float phong_exp;
-	bool half_lambert, litface;
-	UnpackLightingControls( flNormalCtrl2.a, phong_exp, half_lambert, litface );
-	const bool bSkybox = flNormalCtrl2.a > ( 254.5f / 255.0f );
-	if ( bSkybox )
-		litface = false;
-	const float3 flLitNormal = lerp( 1, dot( flNormal, g_vecLightVec_Forward ), litface ) * flNormal;
-	const float viewFwdDot = dot( g_vecLightVec_Forward.xyz, flLitNormal );
+	const float3 flNormal = DecodeOctNormal( flNormalCtrl2.rg );
+	const float flRoughness = clamp( flNormalCtrl2.b, 0.04f, 1.0f );
+	int iShadingModel;
+	bool half_lambert, bBody2, bSkybox;
+	UnpackGBufferMeta( flNormalCtrl2.a, iShadingModel, half_lambert, bBody2, bSkybox );
+	const bool bFoliage = ( !bSkybox && iShadingModel == SHADINGMODEL_FOLIAGE );
 
-	// HL2RPM: the half resolution buffers (AO, GI) fill the top left of full size targets: at the
-	// right and bottom edge the bilinear lookup reached the texel next to the drawn area (a ragged
-	// dark border) - kept half a texel inside (a full resolution pixel from the edge)
+	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0, 0 ) ); // Linear via HW sRGB read!
+	const float3 flAlbedo = gbufA.rgb;
+	const float flMaterialAO = gbufA.a;
+
+	const float4 gbufM = tex2Dlod( sMaterial, float4( In.vTexCoord, 0, 0 ) );
+	const float flMetalness = gbufM.r;
+	const float flDielectricF0 = gbufM.g * 0.08f;
+	const float flTransmission = gbufM.b;
+	const float flEmissive = DecodeGBufferEmissive( gbufM.a );
+
 	const float2 uvHalfRes = min( In.vTexCoord, 1.0f - float2( abs( ddx( In.vTexCoord.x ) ), abs( ddy( In.vTexCoord.y ) ) ) );
 
-	// HL2RPM: sky light comes from above and bounce light from below (it used to be
-	// oriented along the sun direction, which made overcast lighting wrong).
-	float3 ambientLow = max( 2.0 * g_light_ambient_low_half - g_light_ambient_high, 0.0 );
-	float skyFacing = saturate( flNormal.z * 0.5 + 0.5 ) * 0.75 + saturate( viewFwdDot * 0.5 + 0.5 ) * 0.25;
-	float3 ambient = lerp( ambientLow, g_light_ambient_high, skyFacing );
+	// Hemisphere sky ambient + Bent-Normal Dynamic Prefiltered Sky IBL + Multi-Bounce GTAO + SkyVisibility
+	float3 ambientLow = max( 2.0f * g_light_ambient_low_half - g_light_ambient_high, 0.0f );
+	const float3 sunDir = g_vecLightVec_Forward.xyz;
+	const float rawNdotL = dot( flNormal, sunDir );
 
-	// HL2RPM: the sky light is occluded - by the geometry right around the point (SSAO)
-	// and by roofs (indoors it drops to a dim bounce level)
-	float2 aoSky = float2( 1.0, 1.0 );
-	if ( g_vecAmbientCtrl.w > 0.0 )
+	float2 aoSky = float2( 1.0f, 1.0f );
+	float3 bentNormal = flNormal;
+	if ( g_vecAmbientCtrl.w > 0.0f )
 	{
-		aoSky = tex2D( sSSAO, uvHalfRes * g_vecAmbientCtrl.w ).rg;
-		// (the rain map behind the sky visibility holds the map's roofs, not the skybox's)
+		const float4 ssaoTex = tex2D( sSSAO, uvHalfRes * g_vecAmbientCtrl.w );
+		aoSky = ssaoTex.rg;
+		if ( !bSkybox && flDepth >= 2.5f )
+		{
+			const float3 rawBent = DecodeOctNormal( ssaoTex.ba );
+			// Preserve full-res normal-map micro-detail while tilting broad cavity normal toward open sky/window!
+			bentNormal = normalize( lerp( flNormal, rawBent, 0.65f ) );
+		}
 		if ( bSkybox )
-			aoSky.y = 1.0;
-		ambient *= lerp( g_vecAmbientCtrl.y, 1.0, aoSky.y );
+			aoSky.y = 1.0f;
 
 #if HAS_SHADOW
-		// r_csm_pcss 6 / 7: the sky visibility / the SSAO alone
 		if ( g_vecPCSS.w > 5.5f )
 		{
-			Out.vColor_0 = WriteLighting( float4( ( ( g_vecPCSS.w > 6.5f ) ? aoSky.x : aoSky.y ).xxx, 0 ) );
+			Out.vColor_0 = float4( ( ( g_vecPCSS.w > 6.5f ) ? aoSky.x : aoSky.y ).xxx, 1 );
 			return Out;
 		}
 #endif
 	}
 
-	ambient *= aoSky.x;
+	float skyFacing = saturate( bentNormal.z * 0.5f + 0.5f ) * 0.78f + saturate( dot( bentNormal, sunDir ) * 0.5f + 0.5f ) * 0.22f;
+	float3 ambientIrr = lerp( ambientLow, g_light_ambient_high, skyFacing );
 
-	// HL2RPM (PBR): the specular term of the light buffer is a luminance - what the surface
-	// mirrors, for a reflectance of 1 from the front (the composite pass, which knows the
-	// material, multiplies by its own and gives it the color of the light at the pixel; the
-	// growth of the reflection toward glancing angles is in SpecularGGX and EnvFresnel, see
-	// common_deferred_fxc.h). The sun: its GGX reflection by the roughness of
-	// the G-buffer (phong_exp holds it). And the light around the point: the indirect light there
-	// stands for it - it knows the sky, how much of it is in sight and what the sun bounces
-	// in - more of it where the mirrored direction looks up at the sky than down at the ground.
-	// (The old term was a Blinn-Phong highlight no stock material ever showed: their scale was 0.)
-	// Rain: what lies under the open sky (the sky visibility of the rain map) and faces up is
-	// covered by a film of water - smooth whatever is under it: wet cobbles and asphalt mirror
-	// the sky at a glancing angle, the sun and the lamps in a narrow streak.
-	const float flWet = bSkybox ? 0.0f : g_vecPBRWet.x * aoSky.y * saturate( flNormal.z * 1.1f + 0.35f );
-	const float flRoughness = lerp( phong_exp, min( phong_exp, g_vecPBRWet.y ), flWet );
+	// Calibrated Bent-Normal directional sky+ground irradiance from live Sky IBL atlas (Tile 4)
+	if ( g_vecPBRWet.y > 0.5f )
+	{
+		const float3 iblDiff = SampleSkyIBL_Diffuse( sSkyIBL, bentNormal );
+		const float3 iblUp = tex2Dlod( sSkyIBL, float4( SkyIBL_TileUV( float2( 0.5f, 0.5f ), float2( 192.0f, 64.0f ), 64.0f ), 0.0f, 0.0f ) ).rgb;
+		const float flIblUpLum = dot( iblUp, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		if ( flIblUpLum > 1e-4f )
+		{
+			const float flAmbHiLum = max( dot( g_light_ambient_high, float3( 0.2126f, 0.7152f, 0.0722f ) ), 1e-4f );
+			const float3 iblCalibrated = iblDiff * ( flAmbHiLum / flIblUpLum );
+			ambientIrr = lerp( ambientIrr, iblCalibrated, 0.70f );
+		}
+	}
 
+	if ( g_vecAmbientCtrl.w > 0.0f )
+		ambientIrr *= lerp( g_vecAmbientCtrl.y, 1.0f, aoSky.y );
+
+	const float flTotalAO = saturate( aoSky.x * flMaterialAO );
+	const float3 vecMultiBounceAO = MultiBounceAO( flTotalAO, flAlbedo );
 	const float3 vecV = normalize( -In.vecWorldRay );
-	float flSpecular = 0.0f;
+	const float NdotV = max( dot( flNormal, vecV ), 1e-3f );
+	const float2 dfg = EnvBRDFApprox( NdotV, flRoughness );
+
+	// Match double-pane F0 for SHADINGMODEL_GLASS_FACADE so kD_env stays 100% energy-conserving with HL2RPM_MIRROR Pass 2!
+	const float flEffDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : flDielectricF0;
+	const float3 F0 = lerp( flEffDielectricF0.xxx, flAlbedo, flMetalness );
+	const float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) );
+	const float Ess = max( dfg.x + dfg.y, 1e-3f );
+	const float3 energyComp = 1.0f + F0 * ( ( 1.0f - Ess ) / Ess );
+
+	// 1. Direct Sun (Multi-Scattering GGX + Phase 7 Pre-Integrated Skin BRDF & Dual-Lobe Specular)
+	float3 directDiffuse = 0.0f;
+	float3 directSpec = 0.0f;
+	const float NdotL = saturate( rawNdotL );
+	const float3 sunLight = g_light_diffuse.rgb * sunVis;
+	// Compute screen-space curvature unconditionally outside [branch] (SM 3.0 gradient rule)
+	const float skinCurv = EstimateSkinCurvature( flNormal, g_vecViewOrigin + In.vecWorldRay * flDepth );
+
 	[branch]
-	if ( lightAmount > 0.001f )
+	if ( sunVis > 0.001f )
 	{
-		flSpecular = SpecularGGX( flNormal, vecV, g_vecLightVec_Forward.xyz, max( flRoughness, g_vecPBR.w ) )
-			* dot( g_light_diffuse.rgb, float3( 0.3f, 0.59f, 0.11f ) ) * g_vecPBR.x;
-	}
-	const float flMirrorUp = reflect( -vecV, flNormal ).z;
-	const float flEnv = dot( ambient, float3( 0.3f, 0.59f, 0.11f ) )
-		* lerp( g_vecPBR.y, g_vecPBR.z, saturate( flMirrorUp * 0.5f + 0.5f ) )
-		* EnvFresnel( flNormal, vecV, flRoughness );
+		if ( iShadingModel == SHADINGMODEL_SKIN )
+		{
+			const float3 skinDiff = EvaluateSkinDiffuse( rawNdotL, skinCurv );
+			// Gentle warm rim back-scatter on thin features (ears/nose edges) when strictly backlit by sun
+			const float earBack = saturate( -rawNdotL ) * pow( saturate( dot( -vecV, sunDir ) ), 4.0f );
+			directDiffuse = flAlbedo * sunLight * ( skinDiff * 0.972f + float3( 0.14f, 0.03f, 0.01f ) * ( earBack * skinCurv ) );
+			if ( NdotL > 0.0f )
+			{
+				const float flSunRough = max( flRoughness, g_vecPBR.w );
+				directSpec = EvaluateSkinDualLobeSpec( flSunRough, flNormal, vecV, sunDir, NdotL, 0.0f, 0.0f ) * sunLight * g_vecPBR.x;
+			}
+		}
+		else
+		{
+			if ( NdotL > 0.0f )
+			{
+				const float flSunRough = max( flRoughness, g_vecPBR.w );
+				const float2 dfgSun = EnvBRDFApprox( NdotV, flSunRough );
+				const float3 vecFull = EvaluatePBRDirect( flAlbedo, flSunRough, flMetalness, flDielectricF0,
+					flNormal, vecV, sunDir, sunLight, NdotL, dfgSun );
+				// Split into diffuse/spec for PBR debug mode and r_deferred_pbr_sun scaling
+				const float3 H = normalize( vecV + sunDir );
+				const float fc = pow( 1.0f - saturate( dot( vecV, H ) ), 5.0f );
+				const float3 F = F0 + ( F90 - F0 ) * fc;
+				const float3 kD = ( 1.0f - F ) * ( 1.0f - flMetalness );
+				directDiffuse = kD * flAlbedo * sunLight * NdotL;
+				directSpec = max( vecFull - directDiffuse, 0.0f ) * g_vecPBR.x;
+			}
 
-	// HL2RPM: the light through a thin thing - a leaf, a blade of grass, a curtain ($litface) - seen
-	// against the sun: it glows, in its own color (the composite multiplies by the albedo), as
-	// bright as the sun light that reaches it - that is, as lit as the shadow maps leave it (through
-	// the rest of the crown: c80 x, y) - and the more the closer the view is to the sun (a broad
-	// lobe and a narrow one). Lit from the front its light is the light of the sun as on anything.
-	float transmit = 0.0f;
-	[branch]
-	if ( litface && g_vecFoliage.z > 0.0f )
+			if ( half_lambert && !bFoliage && NdotL > 0.0f )
+			{
+				const float wrapBonus = max( NdotL * ( 1.12f - 0.12f * NdotL ) - NdotL, 0.0f );
+				directDiffuse += ( 1.0f - flMetalness ) * flAlbedo * sunLight * wrapBonus;
+			}
+		}
+
+		// Backlit foliage / thin-cloth transmission
+		if ( ( bFoliage || flTransmission > 0.02f ) && g_vecFoliage.z > 0.0f )
+		{
+			const float backL = saturate( -rawNdotL * 0.65f + 0.35f );
+			const float toSun = saturate( dot( -vecV, sunDir ) );
+			const float transStr = max( flTransmission, bFoliage ? 0.55f : 0.0f );
+			const float lobe = 0.28f * backL + pow( toSun, g_vecFoliage.w ) + 1.6f * pow( toSun, g_vecFoliage.w * 6.0f );
+			// Richer saturated leaf tint on backlit transmission
+			const float3 leafColor = flAlbedo * lerp( float3( 1, 1, 1 ), flAlbedo * 1.65f + 0.15f, 0.55f );
+			directDiffuse += leafColor * sunLight * ( transStr * g_vecFoliage.z * 0.42f * lobe );
+		}
+	}
+
+	// 2. Indirect Sky Ambient Diffuse; Specular IBL for 3D skybox ONLY!
+	// Main-world Specular IBL + Local Cubemap + 2-Tier Depth-Pyramid SSR resolves ONCE in HL2RPM_MIRROR Pass 2
+	// (eliminates double-counting on puddles, metals, glass facades, and rough dielectrics!).
+	const float3 F_env = F0 * dfg.x + F90 * dfg.y;
+	const float3 kD_env = saturate( 1.0f - F_env ) * ( 1.0f - flMetalness );
+	const float3 ambDiffuse = kD_env * flAlbedo * ambientIrr * vecMultiBounceAO;
+
+	float3 ambSpec = 0.0f;
+	if ( bSkybox )
 	{
-		float hlFront = saturate( viewFwdDot );
-		hlFront = hlFront * ( 1.55f - 0.55f * hlFront );
-		const float litFront = max( lerp( saturate( viewFwdDot ), hlFront, half_lambert ), 0.05f );
-		const float reach = saturate( lightAmount / litFront );
-		const float toSun = saturate( dot( -vecV, g_vecLightVec_Forward.xyz ) );
-		transmit = reach * g_vecFoliage.z * ( pow( toSun, g_vecFoliage.w ) + 2.0f * pow( toSun, g_vecFoliage.w * 6.0f ) );
+		const float3 vecR = reflect( -vecV, flNormal );
+		const float flSpecOcc = ComputeSpecularOcclusion( NdotV, flTotalAO, flRoughness );
+		float3 envSpec;
+		if ( g_vecPBRWet.y > 0.5f )
+			envSpec = SampleSkyIBL_Spec( sSkyIBL, vecR, flRoughness ) * g_vecPBR.z * 0.55f;
+		else
+			envSpec = lerp( ambientLow * g_vecPBR.y, g_light_ambient_high * g_vecPBR.z, saturate( vecR.z * 0.5f + 0.5f ) );
+		ambSpec = envSpec * F_env * energyComp * flSpecOcc;
 	}
 
-	// HL2RPM: sky light + direct light (the old lerp *replaced* the sky light with the
-	// sun wherever it was lit, so lit areas under a weak overcast sun got darker than shadow)
-	// (lightAmount already contains saturate( litDot ) * sun visibility * shadows)
-	float4 lighting = float4( ambient + g_light_diffuse * ( lightAmount + transmit ), flSpecular * lightAmount + flEnv );
+	// 3. Emissive ($selfillum)
+	const float3 vecEmissive = flAlbedo * flEmissive;
 
-	Out.vColor_0 = WriteLighting( lighting );
+	float3 finalColor = directDiffuse + ambDiffuse + directSpec + ambSpec + vecEmissive;
+	if ( g_vecPBRWet.x > 1.5f )
+		finalColor = directDiffuse + ambDiffuse + vecEmissive;
+	else if ( g_vecPBRWet.x > 0.5f )
+		finalColor = directSpec + ambSpec;
+
+	Out.vColor_0 = float4( max( finalColor, 0.0f ), 1.0f );
 
 	return Out;
 }

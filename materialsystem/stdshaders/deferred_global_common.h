@@ -9,10 +9,10 @@
 #ifndef DEFERRED_GLOBAL_COMMON_H
 #define DEFERRED_GLOBAL_COMMON_H
 
-/* Run with deferred shading instead of deferred lighting,
- * Light accumulation is used for both.
+/* Run with true 4-RT Full Deferred PBR Shading directly into Linear FP16 HDR scene RT.
+ * Legacy _rt_LightAccum and redundant opaque Composite geometry pass are eliminated.
  */
-#define DEFCFG_DEFERRED_SHADING 0
+#define DEFCFG_DEFERRED_SHADING 1
 
 /* Toggles packing mode of lighting controls (phong, halflambert, litface)
  * 0 - DISABLE packing, gbuffer 0 at 3 bytes, gbuffer 2 at 4 bytes, less expensive math
@@ -81,7 +81,7 @@
 #endif
 #if DEFCFG_DEFERRED_SHADING
 #	define DEFRTNAME_GBUFFER2 "_rt_defAlbedo"
-#	define DEFRTNAME_GBUFFER3 "_rt_defSpecular"
+#	define DEFRTNAME_GBUFFER3 "_rt_defMaterial"
 #endif
 #define DEFRTNAME_LIGHTACCUM "_rt_LightAccum"
 
@@ -129,9 +129,9 @@
 #endif
 
 
-/* Radiosity stuff
+/* Radiosity stuff (HL2RPM: disabled — legacy voxel radiosity replaced by GPU GTAO + SSGI + VPL)
  */
-#define DEFCFG_ENABLE_RADIOSITY 1
+#define DEFCFG_ENABLE_RADIOSITY 0
 
 #ifdef DEFCFG_ENABLE_RADIOSITY
 #	define RADIOSITY_SMOOTH_TRANSITION 1
@@ -171,12 +171,12 @@
 #define MAX_DEFLIGHTTYPE_BITS 1
 
 
-/* Max Amount of lights per pass
+/* Max Amount of lights per pass (sized for full PBR Multi-Scattering GGX + Karis Sphere Area Lights within SM 3.0 budget)
  */
-#define MAX_LIGHTS_SHADOWEDCOOKIE	2
-#define MAX_LIGHTS_SHADOWED			3
-#define MAX_LIGHTS_COOKIE			3
-#define MAX_LIGHTS_SIMPLE			10
+#define MAX_LIGHTS_SHADOWEDCOOKIE	1
+#define MAX_LIGHTS_SHADOWED			2
+#define MAX_LIGHTS_COOKIE			2
+#define MAX_LIGHTS_SIMPLE			6
 
 /* Num consts per light type
 */
@@ -267,8 +267,14 @@
 
 
 /* How many samplers are used for shadows/cookies per pass?
+ * Full Deferred Shading uses s0=Albedo, s1=Depth, s2=Normals, s3=Material;
+ * s4..s14 (11 samplers) hold shadow/cookie maps; s15 holds LightReach atlas.
  */
-#if DEFCFG_LIGHTCTRL_PACKING
+#if DEFCFG_DEFERRED_SHADING
+#	define FREE_LIGHT_SAMPLERS			11
+#	define FIRST_LIGHT_SAMPLER			4
+#	define FIRST_LIGHT_SAMPLER_FXC		s4
+#elif DEFCFG_LIGHTCTRL_PACKING
 #	define FREE_LIGHT_SAMPLERS			13 //14
 #	define FIRST_LIGHT_SAMPLER			2
 #	define FIRST_LIGHT_SAMPLER_FXC		s2

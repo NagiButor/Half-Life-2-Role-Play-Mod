@@ -87,7 +87,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float hg90 = ( 1.0 - g * g ) / pow( 1.0 + g * g, 1.5 );
 	const float phase = hg / hg90;
 
-	float3 col = g_vecLightColor.rgb * ( lit * place * phase * g_vecMoteLight.y * In.vFade.y );
+	float3 col = min( g_vecLightColor.rgb * ( lit * place * phase * g_vecMoteLight.y * In.vFade.y ), 4.0 );
 
 	// debug: every mote white (where they are), red = indoors
 	if ( g_vecMoteParams.y > 0.5 )

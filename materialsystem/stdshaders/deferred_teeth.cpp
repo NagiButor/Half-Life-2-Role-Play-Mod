@@ -1,25 +1,20 @@
-// DEFERRED_TEETH shader
-// Wraps the SDK_Teeth shader to participate in the deferred lighting pipeline.
-// GBuffer pass: outputs normals and depth
-// Shadow pass: outputs depth for shadow casting
-// Composite pass: renders teeth with deferred lighting from _rt_LightAccum
+// DEFERRED_TEETH shader (HL2RPM Phase 2: Full 4-RT Deferred PBR G-Buffer)
+// GBuffer pass: writes teeth albedo, mouth-cavity AO, exact linear depth, wet enamel roughness 0.30.
+// Shadow pass: outputs depth for shadow casting.
+// Composite pass: forward Sun+Sky fallback used only in planar water/glass reflection sub-views.
 
 #include "deferred_includes.h"
-
-#include "gbuffer_vs30.inc"
-#include "gbuffer_ps30.inc"
 
 #include "shadowpass_vs30.inc"
 #include "shadowpass_ps30.inc"
 
-// Reuse the existing Teeth vertex shader for composite pass
 #include "SDK_teeth_vs30.inc"
-// New deferred composite pixel shader
+#include "deferred_teeth_gbuffer_ps30.inc"
 #include "deferred_teeth_composite_ps30.inc"
 
 #include "tier0/memdbgon.h"
 
-BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
+BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( ILLUMFACTOR, SHADER_PARAM_TYPE_FLOAT, "1", "Amount to darken or brighten the teeth" )
@@ -34,14 +29,6 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 		SHADER_PARAM( PHONG_EXP, SHADER_PARAM_TYPE_FLOAT, "", "" )
 	END_SHADER_PARAMS
 
-	void SetupParmsGBuffer( defParms_gBuffer &p )
-	{
-		p.bModel = true;
-		p.iAlbedo = BASETEXTURE;
-		p.iAlphatestRef = ALPHATESTREFERENCE;
-		p.iPhongExp = PHONG_EXP;
-	}
-
 	void SetupParmsShadow( defParms_shadow &p )
 	{
 		p.bModel = true;
@@ -55,19 +42,13 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 
 		if ( !params[INTRO]->IsDefined() )
 			params[INTRO]->SetIntValue( 0 );
-
 		if ( !params[ILLUMFACTOR]->IsDefined() )
 			params[ILLUMFACTOR]->SetFloatValue( 1.0f );
-
 		if ( !params[FORWARD]->IsDefined() )
 		{
 			float vForward[3] = { 1.0f, 0.0f, 0.0f };
 			params[FORWARD]->SetVecValue( vForward, 3 );
 		}
-
-		defParms_gBuffer parms_gbuffer;
-		SetupParmsGBuffer( parms_gbuffer );
-		InitParmsGBuffer( parms_gbuffer, this, params );
 
 		defParms_shadow parms_shadow;
 		SetupParmsShadow( parms_shadow );
@@ -77,10 +58,6 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 	SHADER_INIT
 	{
 		LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
-
-		defParms_gBuffer parms_gbuffer;
-		SetupParmsGBuffer( parms_gbuffer );
-		InitPassGBuffer( parms_gbuffer, this, params );
 
 		defParms_shadow parms_shadow;
 		SetupParmsShadow( parms_shadow );
@@ -109,14 +86,11 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 		Assert( pShaderAPI == NULL ||
 			iDeferredRenderStage != DEFERRED_RENDER_STAGE_INVALID );
 
-		// --- Pass 1: GBuffer ---
+		// --- Pass 1: 4-RT PBR G-Buffer ---
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER )
 		{
-			defParms_gBuffer parms_gbuffer;
-			SetupParmsGBuffer( parms_gbuffer );
-			DrawPassGBuffer( parms_gbuffer, this, params, pShaderShadow, pShaderAPI,
-				vertexCompression, pDefContext );
+			DrawGBufferTeeth( params, pShaderAPI, pShaderShadow, vertexCompression );
 		}
 		else
 			Draw( false );
@@ -133,25 +107,95 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 		else
 			Draw( false );
 
-		// --- Pass 3: Composite (deferred lighting) ---
-#if ( DEFCFG_DEFERRED_SHADING == 0 )
+		// --- Pass 3: Forward fallback for planar water/glass reflection sub-views ---
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
 		{
-			DrawCompositeTeeth( params, pShaderAPI, pShaderShadow, vertexCompression, pDefContext );
+			DrawCompositeTeeth( params, pShaderAPI, pShaderShadow, vertexCompression );
 		}
 		else
 			Draw( false );
-#endif
 
 		if ( pShaderAPI != NULL && pDefContext->m_bMaterialVarsChanged )
 			pDefContext->m_bMaterialVarsChanged = false;
 	}
 
+	void DrawGBufferTeeth( IMaterialVar **params,
+		IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow,
+		VertexCompressionType_t vertexCompression )
+	{
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableSRGBWrite( false );
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableDepthWrites( true );
+
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+
+			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
+
+			DECLARE_STATIC_VERTEX_SHADER( sdk_teeth_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER( sdk_teeth_vs30 );
+
+			DECLARE_STATIC_PIXEL_SHADER( deferred_teeth_gbuffer_ps30 );
+			SET_STATIC_PIXEL_SHADER( deferred_teeth_gbuffer_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+
+			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+
+			Vector4D lighting;
+			params[FORWARD]->GetVecValue( lighting.Base(), 3 );
+			lighting[3] = params[ILLUMFACTOR]->GetFloatValue();
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, lighting.Base() );
+			SetAmbientCubeDynamicStateVertexShader();
+
+			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_teeth_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DYNAMIC_LIGHT, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+			SET_DYNAMIC_VERTEX_SHADER( sdk_teeth_vs30 );
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_teeth_gbuffer_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( deferred_teeth_gbuffer_ps30 );
+
+			pShaderAPI->SetPixelShaderConstant( 0, lighting.Base(), 1 );
+
+			const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
+			float vCamPos[4] = { 0, 0, 0, 0 };
+			pShaderAPI->GetWorldSpaceCameraPosition( vCamPos );
+			vCamPos[3] = ( iLocalBody == 1 ) ? 1.0f : 0.0f;
+			pShaderAPI->SetPixelShaderConstant( 1, vCamPos, 1 );
+
+			const float *pFwd = GetDeferredExt()->GetForwardBase();
+			const float c2[4] = { pFwd[0], pFwd[1], pFwd[2], GetDeferredExt()->GetZScale() };
+			pShaderAPI->SetPixelShaderConstant( 2, c2, 1 );
+
+			if ( params[INTRO]->GetIntValue() )
+			{
+				float curTime = params[WARPPARAM]->GetFloatValue();
+				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
+				if ( params[ENTITYORIGIN]->IsDefined() )
+					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+			}
+		}
+
+		Draw();
+	}
+
 	void DrawCompositeTeeth( IMaterialVar **params,
 		IShaderDynamicAPI *pShaderAPI, IShaderShadow *pShaderShadow,
-		VertexCompressionType_t vertexCompression,
-		CDeferredPerMaterialContextData *pDefContext )
+		VertexCompressionType_t vertexCompression )
 	{
 		const bool bUseSRGB = DEFCFG_USE_SRGB_CONVERSION != 0;
 
@@ -160,29 +204,21 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 			pShaderShadow->SetDefaultState();
 			pShaderShadow->EnableSRGBWrite( bUseSRGB );
 
-			// Samplers: s0=Base, s3=LightAccum
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
 
-			// Vertex format: position + normal + compressed + 1 texcoord
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
-			int nTexCoordCount = 1;
-			int userDataSize = 0;
-			pShaderShadow->VertexShaderVertexFormat( flags, nTexCoordCount, NULL, userDataSize );
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
 
 			pShaderShadow->EnableAlphaWrites( true );
 			pShaderShadow->EnableDepthWrites( true );
 
 			DefaultFog();
 
-			// Vertex shader: reuse Teeth VS
 			DECLARE_STATIC_VERTEX_SHADER( sdk_teeth_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER( sdk_teeth_vs30 );
 
-			// Pixel shader: deferred composite
 			DECLARE_STATIC_PIXEL_SHADER( deferred_teeth_composite_ps30 );
 			SET_STATIC_PIXEL_SHADER( deferred_teeth_composite_ps30 );
 		}
@@ -190,20 +226,14 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 		{
 			pShaderAPI->SetDefaultState();
 
-			// Bind textures
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_LightAccum() );
 
-			// Set teeth-specific vertex shader constants
-			// VERTEX_SHADER_SHADER_SPECIFIC_CONST_0: forward direction (xyz) + illumfactor (w)
 			Vector4D lighting;
 			params[FORWARD]->GetVecValue( lighting.Base(), 3 );
 			lighting[3] = params[ILLUMFACTOR]->GetFloatValue();
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, lighting.Base() );
-
 			SetAmbientCubeDynamicStateVertexShader();
 
-			// Vertex shader dynamic combos (software Stream 2 flexes; HW morph disabled in deferred pipeline)
 			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_teeth_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
@@ -213,15 +243,19 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_teeth_vs30 );
 
-			// Pixel shader constants
+			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			float c0[4] = { g.vecLight.x, g.vecLight.y, g.vecLight.z, params[ILLUMFACTOR]->GetFloatValue() };
+			float c1[4] = { g.bEnabled ? g.diff.x : 0.0f, g.bEnabled ? g.diff.y : 0.0f, g.bEnabled ? g.diff.z : 0.0f, 0.0f };
+			float c2[4] = {
+				g.bEnabled ? ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) : 0.25f,
+				g.bEnabled ? ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) : 0.25f,
+				g.bEnabled ? ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) : 0.25f,
+				0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 0, c0, 1 );
+			pShaderAPI->SetPixelShaderConstant( 1, c1, 1 );
+			pShaderAPI->SetPixelShaderConstant( 2, c2, 1 );
 
-			// c0: fullscreen texel size for sampling light accum
-			ShaderViewport_t viewport;
-			pShaderAPI->GetViewports( &viewport, 1 );
-			float fl0[4] = { 1.0f / viewport.m_nWidth, 1.0f / viewport.m_nHeight, 0, 0 };
-			pShaderAPI->SetPixelShaderConstant( 0, fl0, 1 );
-
-			// Fog
 			pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
 			float vEyePos_SpecExponent[4];
@@ -229,13 +263,11 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred lighting version of SDK_Teeth" )
 			vEyePos_SpecExponent[3] = 0.0f;
 			pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
-			// Pixel shader dynamic combos
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_teeth_composite_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, pShaderAPI->ShouldWriteDepthToDestAlpha() );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_teeth_composite_ps30 );
 
-			// Handle intro warp
 			if ( params[INTRO]->GetIntValue() )
 			{
 				float curTime = params[WARPPARAM]->GetFloatValue();

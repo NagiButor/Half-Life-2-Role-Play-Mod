@@ -71,6 +71,15 @@ static CTextureReference g_tex_SkyAtmoTransmittanceLUT;
 static CTextureReference g_tex_SkyAtmoMultiScatteringLUT;
 static CTextureReference g_tex_SkyAtmoSkyViewLUT;
 
+// HL2RPM (Phase 3): Half-Res Depth Pyramid atlas, Dynamic Prefiltered Sky IBL (256x128 FP16), Half-Res Glossy SSR
+static CTextureReference g_tex_DepthMip;
+static CTextureReference g_tex_DepthQuarter;
+static CTextureReference g_tex_SkyIBLSrc;
+static CTextureReference g_tex_SkyIBL;
+static CTextureReference g_tex_SSR;
+static CTextureReference g_tex_SSRBlur;
+static int g_iDepthMipHalfW = 1, g_iDepthMipHalfH = 1, g_iDepthMipAtlasW = 1, g_iDepthMipAtlasH = 1;
+
 static bool g_bRadiosityRTsFullSize = false;
 bool AreRadiosityRTsAvailable() { return g_bRadiosityRTsFullSize; }
 
@@ -85,7 +94,7 @@ static float g_flDepthScalar = 65536.0f;
 static bool g_bDeferredRTRefreshPending = false;
 static bool g_bInDeferredRTInit = false;
 
-// HL2RPM: render scale (see deferred_rt.h)
+// HL2RPM: render scale & Linear FP16 HDR scene target (see deferred_rt.h)
 static void OnRenderScaleChanged( IConVar *var, const char *pOldValue, float flOldValue )
 {
 	RequestDeferredRTRefresh();
@@ -94,8 +103,13 @@ static ConVar r_hl2rpm_renderscale( "r_hl2rpm_renderscale", "0.75", FCVAR_ARCHIV
 	"HL2RPM: the 3D view is drawn at this part of the screen resolution and stretched to the screen "
 	"(1 = native). Takes effect with the render targets (outside a map / the next start)",
 	true, 0.5f, true, 1.0f, OnRenderScaleChanged );
+static ConVar r_hl2rpm_hdr_scene( "r_hl2rpm_hdr_scene", "1", FCVAR_ARCHIVE,
+	"HL2RPM: render the 3D scene into a Linear FP16 HDR render target (RGBA16F) before filmic tonemapping (0 = legacy 8-bit LDR)",
+	true, 0.0f, true, 1.0f, OnRenderScaleChanged );
 static bool g_bRenderScaled = false;
+static bool g_bHDRScene = false;
 static bool g_bScreenRTsScaled = false;
+static bool g_bScreenRTsHDR = false;
 static int g_iFrameW = 0, g_iFrameH = 0;
 static int g_iScreenRTsW = -2, g_iScreenRTsH = -2;	// the frame the screen-sized targets were made for
 static int g_iScreenRTsBackW = -2, g_iScreenRTsBackH = -2;	// backbuffer size (for literal backbuffer-sized RTs like Bloom)
@@ -105,6 +119,11 @@ static CTextureReference g_tex_SceneCopy;
 bool DeferredRenderScale_IsActive()
 {
 	return g_bRenderScaled && g_tex_Scene.IsValid();
+}
+
+bool DeferredHDRScene_IsActive()
+{
+	return g_bHDRScene && g_tex_Scene.IsValid();
 }
 
 void DeferredRenderScale_GetFrameSize( int &w, int &h )
@@ -129,19 +148,19 @@ float DeferredRenderScale_GetScale()
 
 ITexture *GetDefRT_Scene()
 {
-	return DeferredRenderScale_IsActive() ? (ITexture *)g_tex_Scene : NULL;
+	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_Scene.IsValid() ) ? (ITexture *)g_tex_Scene : NULL;
 }
 
 ITexture *GetDefRT_SceneCopy()
 {
-	return DeferredRenderScale_IsActive() ? (ITexture *)g_tex_SceneCopy : NULL;
+	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_SceneCopy.IsValid() ) ? (ITexture *)g_tex_SceneCopy : NULL;
 }
 
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags )
 {
 	// HL2RPM: Source has no RT_SIZE_HALF_FRAME_BUFFER, so iDivisor == 2 uses an exact literal half-res RT
 	// both when render-scaled and at native 1.0 resolution (rebuilt cleanly on mode changes in InitDeferredRTs).
-	if ( g_bRenderScaled || ( iDivisor == 2 && g_iFrameW > 0 && g_iFrameH > 0 ) )
+	if ( g_bRenderScaled || ( ( iDivisor == 2 || g_bHDRScene ) && g_iFrameW > 0 && g_iFrameH > 0 && iDivisor <= 2 ) )
 		return materials->CreateNamedRenderTargetTextureEx2( pszName,
 			Max( 1, g_iFrameW / iDivisor ), Max( 1, g_iFrameH / iDivisor ), RT_SIZE_LITERAL,
 			(ImageFormat)iFormat, (MaterialRenderTargetDepth_t)iDepth, nFlags, 0 );
@@ -150,15 +169,17 @@ ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, in
 		(ImageFormat)iFormat, (MaterialRenderTargetDepth_t)iDepth, nFlags, 0 );
 }
 
-// the size of the 3D frame for the render targets about to be made
+// the size and format mode of the 3D frame for the render targets about to be made
 static void LatchRenderScale()
 {
 	int bw = 0, bh = 0;
 	materials->GetBackBufferDimensions( bw, bh );
 	const float s = r_hl2rpm_renderscale.GetFloat();
-	g_bRenderScaled = s < 0.995f && bw > 0 && bh > 0
-		&& g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT
+	const bool bNotEngineFloatHDR = ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT );
+	g_bRenderScaled = s < 0.995f && bw > 0 && bh > 0 && bNotEngineFloatHDR
 		&& !CommandLine()->FindParm( "-norenderscale" );
+	g_bHDRScene = r_hl2rpm_hdr_scene.GetBool() && bw > 0 && bh > 0 && bNotEngineFloatHDR
+		&& !CommandLine()->FindParm( "-nohdrscene" );
 	g_iFrameW = g_bRenderScaled ? Max( 64, (int)( bw * s + 0.5f ) & ~1 ) : bw;
 	g_iFrameH = g_bRenderScaled ? Max( 64, (int)( bh * s + 0.5f ) & ~1 ) : bh;
 }
@@ -246,10 +267,11 @@ void InitDeferredRTs( bool bInitial )
 	int iBackW = 0, iBackH = 0;
 	materials->GetBackBufferDimensions( iBackW, iBackH );
 	const bool bScreenRTs = bInitial || g_iFrameW != g_iScreenRTsW || g_iFrameH != g_iScreenRTsH
-		|| g_bRenderScaled != g_bScreenRTsScaled || iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH;
+		|| g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR
+		|| iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH;
 	if ( !bInitial && bScreenRTs )
-		DevMsg( "[deferred] screen render targets rebuilt for %d x %d (backbuffer %d x %d, scaled %d)\n",
-			g_iFrameW, g_iFrameH, iBackW, iBackH, g_bRenderScaled ? 1 : 0 );
+		DevMsg( "[deferred] screen render targets rebuilt for %d x %d (backbuffer %d x %d, scaled %d, hdr %d)\n",
+			g_iFrameW, g_iFrameH, iBackW, iBackH, g_bRenderScaled ? 1 : 0, g_bHDRScene ? 1 : 0 );
 	EnsurePointSpotShadowQualityInitialized();
 	LatchShadowResolutionsFromConVars();
 
@@ -271,8 +293,12 @@ const ImageFormat fmt_gbuffer0 =
 #endif
 
 #if DEFCFG_DEFERRED_SHADING == 1
+	// HL2RPM (Phase 2): 4x 32-bit MRT Full Deferred PBR G-Buffer (100% D3D9 compliant bit-depths):
+	// RT0 = Albedo sRGB + AO (RGBA8888), RT1 = Linear Depth (R32F),
+	// RT2 = OctNormal.rg + Roughness.b + Meta.a (RGBA8888),
+	// RT3 = Metalness.r + F0.g + Transmission.b + Emissive.a (RGBA8888).
 	const ImageFormat fmt_gbuffer2 = IMAGE_FORMAT_RGBA8888;
-	const ImageFormat fmt_gbuffer3 = IMAGE_FORMAT_RGB888;
+	const ImageFormat fmt_gbuffer3 = IMAGE_FORMAT_RGBA8888;
 #endif
 	const ImageFormat fmt_gbuffer1 = IMAGE_FORMAT_R32F;
 	const ImageFormat fmt_lightAccum =
@@ -344,17 +370,19 @@ const ImageFormat fmt_gbuffer0 =
 		g_iScreenRTsW = g_iFrameW;
 		g_iScreenRTsH = g_iFrameH;
 		g_bScreenRTsScaled = g_bRenderScaled;
+		g_bScreenRTsHDR = g_bHDRScene;
 		g_iScreenRTsBackW = iBackW;
 		g_iScreenRTsBackH = iBackH;
 
-		// HL2RPM: the 3D frame itself when scaled (the depth-stencil of the screen is shared: it is
-		// bigger, the frame uses its top left) and a copy of it for the passes that look at the frame
-		// (SSR, mirrors)
-		if ( g_bRenderScaled )
+		// HL2RPM: the 3D scene target & copy - Linear FP16 HDR (RGBA16F) when HDR scene is enabled
+		// (both at native 1.0x and <1.0x render scale), or backbuffer format when only render-scaled.
+		// Shares the backbuffer's depth-stencil surface (zero extra depth VRAM).
+		if ( g_bHDRScene || g_bRenderScaled )
 		{
+			const ImageFormat fmtScene = g_bHDRScene ? IMAGE_FORMAT_RGBA16161616F : materials->GetBackBufferFormat();
 			const unsigned int sceneFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
-			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, materials->GetBackBufferFormat(), MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
-			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, materials->GetBackBufferFormat(), MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
+			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 		}
 		else
 		{
@@ -362,13 +390,11 @@ const ImageFormat fmt_gbuffer0 =
 			g_tex_SceneCopy.Shutdown();
 		}
 
+		// Both Normals and Albedo share the backbuffer HW depth surface (0 extra VRAM):
+		// G-Buffer pass binds RT0=Albedo, 1-Pass PBR Decal pass binds RT0=Normals.
 		g_tex_Normals.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER0, 1,
 			fmt_gbuffer0,
-#if DEFCFG_DEFERRED_SHADING == 1
-			MATERIAL_RT_DEPTH_NONE,
-#else
 			MATERIAL_RT_DEPTH_SHARED,
-#endif
 			gbufferFlags ) );
 
 		g_tex_Depth.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER1, 1,
@@ -377,33 +403,34 @@ const ImageFormat fmt_gbuffer0 =
 			gbufferFlags ) );
 
 #if ( DEFCFG_LIGHTCTRL_PACKING == 0 )
-	g_tex_LightCtrl.Init( materials->CreateNamedRenderTargetTextureEx2( DEFRTNAME_GBUFFER2,
-		dummy, dummy,
-		RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP,
-		fmt_gbuffer2,
-		MATERIAL_RT_DEPTH_NONE,
-		gbufferFlags, 0 ) );
-
+		g_tex_LightCtrl.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER2, 1,
+			fmt_gbuffer2,
+			MATERIAL_RT_DEPTH_NONE,
+			gbufferFlags ) );
 #elif DEFCFG_DEFERRED_SHADING == 1
-	g_tex_Albedo.Init( materials->CreateNamedRenderTargetTextureEx2( DEFRTNAME_GBUFFER2,
-		dummy, dummy,
-		RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP,
-		fmt_gbuffer2,
-		MATERIAL_RT_DEPTH_SHARED,
-		gbufferFlags, 0 ) );
+		g_tex_Albedo.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER2, 1,
+			fmt_gbuffer2,
+			MATERIAL_RT_DEPTH_SHARED,
+			gbufferFlags ) );
 
-	g_tex_Specular.Init( materials->CreateNamedRenderTargetTextureEx2( DEFRTNAME_GBUFFER3,
-		dummy, dummy,
-		RT_SIZE_FULL_FRAME_BUFFER_ROUNDED_UP,
-		fmt_gbuffer3,
-		MATERIAL_RT_DEPTH_NONE,
-		gbufferFlags, 0 ) );
+		g_tex_Specular.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER3, 1,
+			fmt_gbuffer3,
+			MATERIAL_RT_DEPTH_NONE,
+			gbufferFlags ) );
 #endif
 
+#if ( DEFCFG_DEFERRED_SHADING == 0 )
 		g_tex_Lightaccum.Init( CreateFrameSizedRT( DEFRTNAME_LIGHTACCUM, 1,
 			fmt_lightAccum,
 			MATERIAL_RT_DEPTH_NONE,
 			lightAccumFlags ) );
+#else
+		// HL2RPM (Phase 2): Full Deferred PBR shades directly into _rt_hl2rpm_scene (RGBA16F);
+		// _rt_LightAccum is deleted (-16.6 MB VRAM at 1080p!).
+		g_tex_Lightaccum.Shutdown();
+		NOTE_UNUSED( fmt_lightAccum );
+		NOTE_UNUSED( lightAccumFlags );
+#endif
 
 		for ( int i = 0; i < 2; i++ )
 			g_tex_VolumetricsBuffer[ i ].Init( CreateFrameSizedRT(
@@ -412,11 +439,8 @@ const ImageFormat fmt_gbuffer0 =
 				MATERIAL_RT_DEPTH_NONE,
 				volumAccumFlags ) );
 
-		g_tex_VolumePrepass.Init( CreateFrameSizedRT(
-			DEFRTNAME_VOLUMPREPASS, 4,
-			fmt_gbuffer1,
-			MATERIAL_RT_DEPTH_NONE,
-			gbufferFlags ) );
+		// HL2RPM (Phase 5): _rt_VolumPrepass deleted (replaced by exact analytical ray-sphere/cone intersection!)
+		g_tex_VolumePrepass.Shutdown();
 
 		g_tex_SkyAtmoTransmittanceLUT.Init( materials->CreateNamedRenderTargetTextureEx2(
 			"_rt_SkyAtmoTransmittanceLUT",
@@ -444,6 +468,72 @@ const ImageFormat fmt_gbuffer0 =
 			MATERIAL_RT_DEPTH_NONE,
 			TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,	// HL2RPM: bilinear, point sampling made steps in the sky
 			0 ) );
+
+		// HL2RPM (Phase 3): Shared Half-Res Depth Pyramid atlas (Mip 1 W/2xH/2 + Mip 2 W/4xH/4 + Mip 3 W/8xH/8 + Mip 4 W/16xH/16)
+		// Used by Unified 2-Tier SSR (Phase 3), Multi-Bounce GTAO & Temporal SSGI (Phase 4), and Bilateral Volumetrics (Phase 5).
+		{
+			const int iBaseW = ( g_iFrameW > 0 ) ? g_iFrameW : Max( iBackW, 128 );
+			const int iBaseH = ( g_iFrameH > 0 ) ? g_iFrameH : Max( iBackH, 128 );
+			const int wHalf = Max( 16, iBaseW / 2 );
+			const int hHalf = Max( 16, iBaseH / 2 );
+			const int wQuarter = Max( 8, wHalf / 2 );
+			const int hQuarter = Max( 8, hHalf / 2 );
+			const int atlasW = wHalf + wQuarter;
+			const int atlasH = hHalf;
+			g_iDepthMipHalfW = wHalf;
+			g_iDepthMipHalfH = hHalf;
+			g_iDepthMipAtlasW = atlasW;
+			g_iDepthMipAtlasH = atlasH;
+
+			g_tex_DepthMip.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_depth_mip",
+				atlasW, atlasH,
+				RT_SIZE_LITERAL,
+				IMAGE_FORMAT_R32F,
+				MATERIAL_RT_DEPTH_NONE,
+				gbufferFlags,
+				0 ) );
+
+			g_tex_DepthQuarter.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_depth_q",
+				wQuarter, hQuarter,
+				RT_SIZE_LITERAL,
+				IMAGE_FORMAT_R32F,
+				MATERIAL_RT_DEPTH_NONE,
+				gbufferFlags,
+				0 ) );
+
+			// Dynamic Prefiltered Sky IBL (128x128 sharp source + 256x128 5-level octahedral FP16 atlas = 0.37 MB)
+			const unsigned int iblFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
+			g_tex_SkyIBLSrc.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_sky_ibl_src",
+				128, 128,
+				RT_SIZE_NO_CHANGE,
+				IMAGE_FORMAT_RGBA16161616F,
+				MATERIAL_RT_DEPTH_NONE,
+				iblFlags,
+				0 ) );
+			g_tex_SkyIBL.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_sky_ibl",
+				256, 128,
+				RT_SIZE_NO_CHANGE,
+				IMAGE_FORMAT_RGBA16161616F,
+				MATERIAL_RT_DEPTH_NONE,
+				iblFlags,
+				0 ) );
+
+			// Half-Res Glossy SSR & Bilateral Blur targets (RGBA16F)
+			g_tex_SSR.Init( CreateFrameSizedRT(
+				"_rt_hl2rpm_ssr", 2,
+				IMAGE_FORMAT_RGBA16161616F,
+				MATERIAL_RT_DEPTH_NONE,
+				iblFlags ) );
+			g_tex_SSRBlur.Init( CreateFrameSizedRT(
+				"_rt_hl2rpm_ssr_blur", 2,
+				IMAGE_FORMAT_RGBA16161616F,
+				MATERIAL_RT_DEPTH_NONE,
+				iblFlags ) );
+		}
 
 		for ( int i = 0; i < MAX_SHADOW_ORTHO; i++ )
 		{
@@ -741,7 +831,12 @@ const ImageFormat fmt_gbuffer0 =
 		g_tex_Albedo,
 		g_tex_Specular,
 #endif
-		g_tex_Lightaccum );
+#if DEFCFG_DEFERRED_SHADING == 1
+		g_tex_SceneCopy.IsValid() ? (ITexture *)g_tex_SceneCopy : NULL
+#else
+		g_tex_Lightaccum
+#endif
+	);
 
 	for ( int i = 0; i < MAX_SHADOW_ORTHO; i++ )
 	{
@@ -761,7 +856,12 @@ const ImageFormat fmt_gbuffer0 =
 			bShadowUseColor ? g_tex_ShadowColor_Proj[i] : g_tex_ShadowDepth_Proj[i]
 		);
 
-	GetDeferredExt()->CommitTexture_VolumePrePass( g_tex_VolumePrepass );
+	GetDeferredExt()->CommitTexture_VolumePrePass( g_tex_VolumePrepass.IsValid() ? (ITexture *)g_tex_VolumePrepass : NULL );
+	GetDeferredExt()->CommitTexture_SceneCopy( g_tex_SceneCopy.IsValid() ? (ITexture *)g_tex_SceneCopy : NULL );
+	GetDeferredExt()->CommitTexture_DepthPyramid( g_tex_DepthMip, g_tex_DepthQuarter );
+	GetDeferredExt()->CommitDepthMipAtlasInfo( Vector4D( (float)g_iDepthMipHalfW, (float)g_iDepthMipHalfH, (float)g_iDepthMipAtlasW, (float)g_iDepthMipAtlasH ) );
+	GetDeferredExt()->CommitTexture_SkyIBL( g_tex_SkyIBLSrc, g_tex_SkyIBL );
+	GetDeferredExt()->CommitTexture_SSR( g_tex_SSR, g_tex_SSRBlur );
 
 	GetDeferredExt()->CommitShadowData_General( generalShadowData );
 
@@ -833,6 +933,12 @@ ITexture *GetDefRT_Specular()
 	return g_tex_Specular;
 }
 
+ITexture *GetDefRT_Material()
+{
+	Assert( g_tex_Specular.IsValid() );
+	return g_tex_Specular;
+}
+
 #if ( DEFCFG_LIGHTCTRL_PACKING == 0 )
 ITexture *GetDefRT_LightCtrl()
 {
@@ -842,14 +948,17 @@ ITexture *GetDefRT_LightCtrl()
 
 ITexture *GetDefRT_Lightaccum()
 {
+#if DEFCFG_DEFERRED_SHADING == 1
+	return GetDefRT_SceneCopy();
+#else
 	Assert( g_tex_Lightaccum.IsValid() );
 	return g_tex_Lightaccum;
+#endif
 }
 
 ITexture *GetDefRT_VolumePrepass()
 {
-	Assert( g_tex_VolumePrepass.IsValid() );
-	return g_tex_VolumePrepass;
+	return g_tex_VolumePrepass.IsValid() ? (ITexture *)g_tex_VolumePrepass : NULL;
 }
 
 ITexture *GetDefRT_VolumetricsBuffer( int index )
@@ -879,6 +988,44 @@ ITexture *GetDefRT_SkyAtmoSkyViewLUT()
 {
 	Assert( g_tex_SkyAtmoSkyViewLUT.IsValid() );
 	return g_tex_SkyAtmoSkyViewLUT;
+}
+
+ITexture *GetDefRT_DepthMip()
+{
+	return g_tex_DepthMip.IsValid() ? (ITexture *)g_tex_DepthMip : NULL;
+}
+
+ITexture *GetDefRT_DepthQuarter()
+{
+	return g_tex_DepthQuarter.IsValid() ? (ITexture *)g_tex_DepthQuarter : NULL;
+}
+
+ITexture *GetDefRT_SkyIBLSrc()
+{
+	return g_tex_SkyIBLSrc.IsValid() ? (ITexture *)g_tex_SkyIBLSrc : NULL;
+}
+
+ITexture *GetDefRT_SkyIBL()
+{
+	return g_tex_SkyIBL.IsValid() ? (ITexture *)g_tex_SkyIBL : NULL;
+}
+
+ITexture *GetDefRT_SSR()
+{
+	return g_tex_SSR.IsValid() ? (ITexture *)g_tex_SSR : NULL;
+}
+
+ITexture *GetDefRT_SSRBlur()
+{
+	return g_tex_SSRBlur.IsValid() ? (ITexture *)g_tex_SSRBlur : NULL;
+}
+
+void GetDefRT_DepthMipLayout( int &wHalf, int &hHalf, int &atlasW, int &atlasH )
+{
+	wHalf = g_iDepthMipHalfW;
+	hHalf = g_iDepthMipHalfH;
+	atlasW = g_iDepthMipAtlasW;
+	atlasH = g_iDepthMipAtlasH;
 }
 
 ITexture *GetDefRT_RadiosityBuffer( int index )

@@ -52,6 +52,21 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexSSAOBlur = NULL;
 
 	m_pTexLightReach = NULL;
+	m_bHDRSceneActive = false;
+	m_pTexSceneCopy = NULL;
+	m_pTexDepthMip = NULL;
+	m_pTexDepthQuarter = NULL;
+	m_vecDepthMipAtlasInfo.Init( 1, 1, 1, 1 );
+	m_pTexSkyIBLSrc = NULL;
+	m_pTexSkyIBL = NULL;
+	m_pTexSSR = NULL;
+	m_pTexSSRBlur = NULL;
+	m_pTexLocalCubemap = NULL;
+	m_pTexSSGIRaw = NULL;
+	m_pTexSSGIHistPrev = NULL;
+	m_pTexSSGIHistCur = NULL;
+	m_pTexSSGIDepthPrev = NULL;
+	m_pTexSSGIDenoised = NULL;
 
 	m_pflCommonLightData = NULL;
 	m_iCommon_NumRows = 0;
@@ -303,4 +318,51 @@ void CDeferredExtension::CommitTexture_LightReach( ITexture *pReach )
 void CDeferredExtension::CommitPostFXData( const postfxData_t &data )
 {
 	m_dataPostFX = data;
+}
+
+void CDeferredExtension::CommitHDRSceneActive( const bool &bHDRScene )
+{
+	m_bHDRSceneActive = bHDRScene;
+}
+
+void CDeferredExtension::CommitTexture_SceneCopy( ITexture *pSceneCopy )
+{
+	m_pTexSceneCopy = pSceneCopy;
+}
+
+void CDeferredExtension::CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter )
+{
+	m_pTexDepthMip = pDepthMip;
+	m_pTexDepthQuarter = pDepthQuarter;
+}
+
+void CDeferredExtension::CommitDepthMipAtlasInfo( const Vector4D &vecInfo )
+{
+	m_vecDepthMipAtlasInfo = vecInfo;
+}
+
+void CDeferredExtension::CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL )
+{
+	m_pTexSkyIBLSrc = pSkyIBLSrc;
+	m_pTexSkyIBL = pSkyIBL;
+}
+
+void CDeferredExtension::CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur )
+{
+	m_pTexSSR = pSSR;
+	m_pTexSSRBlur = pSSRBlur;
+}
+
+void CDeferredExtension::CommitTexture_LocalCubemap( ITexture *pLocalCube )
+{
+	m_pTexLocalCubemap = pLocalCube;
+}
+
+void CDeferredExtension::CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised )
+{
+	m_pTexSSGIRaw = pRaw;
+	m_pTexSSGIHistPrev = pHistPrev;
+	m_pTexSSGIHistCur = pHistCur;
+	m_pTexSSGIDepthPrev = pDepthPrev;
+	m_pTexSSGIDenoised = pDenoised;
 }

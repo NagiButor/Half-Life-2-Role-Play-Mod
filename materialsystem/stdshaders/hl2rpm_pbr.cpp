@@ -33,15 +33,15 @@ struct pbrKeyword_t
 
 // Metals of the stock games are painted, rusty, dusty: half a metal. What is left bare
 // (chrome, pipes, weapons) is said by name.
-#define PBR_METAL_PAINTED	{ 0.45f, 0.50f, 1.0f }
-#define PBR_METAL_BARE		{ 0.40f, 0.75f, 1.0f }
-#define PBR_METAL_RUSTY		{ 0.70f, 0.30f, 1.0f }
-#define PBR_GLASS			{ 0.12f, 0.00f, 1.3f }
-#define PBR_TILE			{ 0.35f, 0.00f, 1.3f }
+#define PBR_METAL_PAINTED	{ 0.36f, 0.42f, 1.0f }
+#define PBR_METAL_BARE		{ 0.28f, 0.88f, 1.0f }
+#define PBR_METAL_RUSTY		{ 0.72f, 0.22f, 1.0f }
+#define PBR_GLASS			{ 0.10f, 0.00f, 1.3f }
+#define PBR_TILE			{ 0.24f, 0.00f, 1.3f }
 #define PBR_WOOD			{ 0.66f, 0.00f, 0.9f }
-#define PBR_WOOD_FINISHED	{ 0.42f, 0.00f, 1.1f }
+#define PBR_WOOD_FINISHED	{ 0.38f, 0.00f, 1.1f }
 // (masonry: matte - with 0.8 and the full reflectance of 4 % brick and plaster looked like glazed clay)
-#define PBR_MASONRY			{ 0.88f, 0.00f, 0.75f }
+#define PBR_MASONRY			{ 0.86f, 0.00f, 0.78f }
 #define PBR_ASPHALT			{ 0.80f, 0.00f, 0.9f }
 #define PBR_GROUND			{ 0.90f, 0.00f, 0.45f }
 #define PBR_MUD				{ 0.62f, 0.00f, 1.1f }
@@ -63,16 +63,16 @@ static const pbrKeyword_t s_SurfaceProps[] =
 	{ "tile",				PBR_TILE },
 	{ "porcelain",			{ 0.25f, 0.0f, 1.3f } },
 	{ "pottery",			{ 0.40f, 0.0f, 1.1f } },
-	{ "combine_metal",		{ 0.40f, 0.65f, 1.0f } },
-	{ "slipperymetal",		{ 0.30f, 0.80f, 1.0f } },
-	{ "solidmetal",			{ 0.45f, 0.60f, 1.0f } },
-	{ "metalvehicle",		{ 0.42f, 0.45f, 1.0f } },
+	{ "combine_metal",		{ 0.34f, 0.60f, 1.0f } },
+	{ "slipperymetal",		{ 0.26f, 0.85f, 1.0f } },
+	{ "solidmetal",			{ 0.36f, 0.68f, 1.0f } },
+	{ "metalvehicle",		{ 0.34f, 0.50f, 1.0f } },
 	{ "metalgrate",			PBR_METAL_BARE },
-	{ "metalvent",			{ 0.45f, 0.60f, 1.0f } },
+	{ "metalvent",			{ 0.36f, 0.65f, 1.0f } },
 	{ "chainlink",			PBR_METAL_BARE },
 	{ "chain",				PBR_METAL_BARE },
 	{ "crowbar",			PBR_METAL_BARE },
-	{ "weapon",				{ 0.45f, 0.35f, 1.0f } },
+	{ "weapon",				{ 0.34f, 0.55f, 1.0f } },
 	{ "popcan",				{ 0.35f, 0.80f, 1.0f } },
 	{ "metal",				PBR_METAL_PAINTED },
 	{ "canister",			PBR_METAL_PAINTED },
@@ -116,8 +116,8 @@ static const pbrKeyword_t s_SurfaceProps[] =
 // the folder and the name of the material (without "maps/<map>/" of the cubemap patches)
 static const pbrKeyword_t s_Names[] =
 {
-	// (blued steel and polymer: with 0.6 the view models in a shade were black - half their diffuse light gone)
-	{ "models/weapons",		{ 0.45f, 0.30f, 1.0f } },
+	// (blued steel and polymer: with fixed Linear FP16 SSR + brighter room IBL, true gunmetal reads crisply in shade!)
+	{ "models/weapons",		{ 0.34f, 0.55f, 1.0f } },
 	// (leaves: thin cards with rough normals - a sharp reflection would sparkle)
 	{ "foliage",			PBR_LEAVES },
 	{ "detail/",			PBR_LEAVES },
@@ -141,7 +141,7 @@ static const pbrKeyword_t s_Names[] =
 	{ "alumin",				PBR_METAL_BARE },
 	{ "pipe",				PBR_METAL_PAINTED },
 	{ "girder",				PBR_METAL_PAINTED },
-	{ "combine",			{ 0.40f, 0.65f, 1.0f } },
+	{ "combine",			{ 0.34f, 0.58f, 1.0f } },
 	{ "marble",				{ 0.25f, 0.0f, 1.3f } },
 	{ "ceramic",			PBR_TILE },
 	{ "lino",				{ 0.40f, 0.0f, 1.2f } },
@@ -190,25 +190,27 @@ static const pbrKeyword_t s_Names[] =
 // HL2RPM: the characters - one surface of PBR_FLESH (0.58) for the face and the clothes and a
 // metal of "combine" for the soldiers made every person look like a plastic figure. Their
 // materials are a face (skin), hair and a sheet of clothes; by the name, in their own folders.
-#define PBR_SKIN			{ 0.55f, 0.00f, 0.70f }
-#define PBR_HAIR			{ 0.62f, 0.00f, 0.80f }
-#define PBR_CLOTHES			{ 0.90f, 0.00f, 0.50f }
+#define PBR_SKIN			{ 0.48f, 0.00f, 0.78f }
+#define PBR_HAIR			{ 0.64f, 0.00f, 0.72f }
+#define PBR_CLOTHES			{ 0.88f, 0.00f, 0.52f }
 static const char *const s_pszCharacterFolders[] =
 {
-	"models/humans/", "models/alyx", "models/police/", "models/combine_soldier", "models/combine_super_soldier",
+	"models/humans/", "models/citizens", "models/rebels", "models/alyx", "models/police", "models/metrocop",
+	"models/combine_soldier", "models/combine_super_soldier", "models/combine_guard", "models/conceptbine",
 	"models/kleiner", "models/eli", "models/mossman", "models/breen", "models/magnusson", "models/monk", "models/gman",
 	"models/odessa", "models/barney", "models/vortigaunt", "models/zombie", "models/headcrab", "models/stalker",
 	"models/charple", "models/lostcoast/fisherman", "models/player", "models/characters/", "models/hunter",
 	"models/antlion", "models/dog", "models/advisor", "models/synth", "models/soldier_stripped",
+	"models/weapons/c_arms", "models/weapons/v_hand",
 };
 static const pbrKeyword_t s_Characters[] =
 {
 	// (lenses: Kleiner's glasses)
 	{ "glass",			PBR_GLASS },
-	{ "eyeball",		{ 0.10f, 0.0f, 1.0f } },
-	{ "teeth",			{ 0.35f, 0.0f, 1.0f } },
-	{ "mouth",			{ 0.40f, 0.0f, 1.0f } },
-	{ "tongue",			{ 0.40f, 0.0f, 1.0f } },
+	{ "eyeball",		{ 0.05f, 0.0f, 1.0f } },
+	{ "teeth",			{ 0.24f, 0.0f, 1.0f } },
+	{ "mouth",			{ 0.38f, 0.0f, 0.9f } },
+	{ "tongue",			{ 0.38f, 0.0f, 0.9f } },
 	// (wet, slimy - before "head")
 	{ "headcrab",		{ 0.45f, 0.0f, 0.9f } },
 	{ "blackcrab",		{ 0.40f, 0.0f, 0.9f } },
@@ -216,14 +218,17 @@ static const pbrKeyword_t s_Characters[] =
 	{ "faceandhair",	PBR_SKIN },
 	{ "hair",			PBR_HAIR },
 	{ "face",			PBR_SKIN },
+	{ "cylmap",			PBR_SKIN },
 	{ "head",			PBR_SKIN },
 	{ "skin",			PBR_SKIN },
 	{ "eli_tex",		PBR_SKIN },
+	{ "hand",			PBR_SKIN },
 	{ "labcoat",		PBR_CLOTHES },
-	// (the armor of the soldiers is painted, mostly not metal at all; the metrocops' masks and belts)
-	{ "combine_elite",	{ 0.50f, 0.10f, 1.0f } },
-	{ "combinesoldier",	{ 0.62f, 0.08f, 0.9f } },
-	{ "metrocop",		{ 0.68f, 0.05f, 0.8f } },
+	// Phase 7: Matte ceramic-composite tactical armor for Combine Elite / Conceptbine & Soldiers (zero plastic chrome!)
+	{ "conceptbine",	{ 0.56f, 0.14f, 0.88f } },
+	{ "combine_elite",	{ 0.54f, 0.14f, 0.90f } },
+	{ "combinesoldier",	{ 0.64f, 0.08f, 0.85f } },
+	{ "metrocop",		{ 0.68f, 0.05f, 0.80f } },
 	{ "manhack",		PBR_METAL_PAINTED },
 	{ "briefcase",		{ 0.45f, 0.0f, 1.0f } },
 	{ "clipboard",		PBR_PAPER },
@@ -293,12 +298,18 @@ static bool BoolParm( IMaterialVar **params, int i )
 
 static pbrSurface_t Classify( const char *pszSurfaceProp, const char *pszName, bool bModel )
 {
-	pbrSurface_t s = { bModel ? 0.60f : 0.78f, 0.0f, 1.0f };
+	// Phase 7: Matte realistic defaults (0.76 models / 0.84 brushes) kill 2004 glossy-plastic look on unannotated props!
+	pbrSurface_t s = { bModel ? 0.76f : 0.84f, 0.0f, 0.85f };
 	// the hands of the view models: gloves and sleeves, whatever the folder (models/weapons) says
-	if ( pszName && ( V_stristr( pszName, "v_hand" ) || V_stristr( pszName, "glove" ) || V_stristr( pszName, "sleeve" ) ) )
+	if ( pszName && ( V_stristr( pszName, "glove" ) || V_stristr( pszName, "sleeve" ) ) )
 	{
-		const pbrSurface_t glove = { 0.72f, 0.0f, 0.6f };
+		const pbrSurface_t glove = { 0.74f, 0.0f, 0.55f };
 		return glove;
+	}
+	if ( pszName && ( V_stristr( pszName, "v_hand" ) || V_stristr( pszName, "c_arms" ) ) )
+	{
+		const pbrSurface_t skinHand = PBR_SKIN;
+		return skinHand;
 	}
 	// a character: by the name of the material file alone (its folder - "headcrab_classic",
 	// "combine_soldier" - says whose it is, not what)
@@ -572,10 +583,13 @@ void InitParmsPBR( const pbrParms_t &info, IMaterialVar **params, const char *ps
 		if ( flExp <= 0.0f )
 			flExp = 20.0f;
 		// (Blinn-Phong n -> GGX: alpha^2 = 2 / ( n + 2 ), roughness = sqrt( alpha )); skin and the
-		// clothes of characters never below 0.45 - their phong was a sheen tuned by a Fresnel warp
-		s.flRoughness = MIN( s.flRoughness, clamp( powf( 2.0f / ( flExp + 2.0f ), 0.25f ), bCharacter ? 0.45f : 0.25f, 0.8f ) );
+		// clothes of characters never below 0.48 - their phong was a sheen tuned by a Fresnel warp
+		s.flRoughness = MIN( s.flRoughness, clamp( powf( 2.0f / ( flExp + 2.0f ), 0.25f ), bCharacter ? 0.48f : 0.28f, 0.82f ) );
 		const float flBoost = ( info.iPhongBoost >= 0 && params[ info.iPhongBoost ]->IsDefined() ) ? params[ info.iPhongBoost ]->GetFloatValue() : 1.0f;
-		s.flSpecular = MAX( s.flSpecular, clamp( 0.8f + 0.2f * flBoost, 0.8f, bCharacter ? 1.0f : 1.4f ) );
+		s.flSpecular = MAX( s.flSpecular, clamp( 0.75f + 0.18f * flBoost, 0.75f, bCharacter ? 0.95f : 1.30f ) );
+		// Phase 7: Honor $phongalbedotint on metallic props/weapons (tinted specular = conductor!)
+		if ( !bCharacter && BoolParm( params, info.iPhongAlbedoTint ) )
+			s.flMetalness = MAX( s.flMetalness, 0.68f );
 		if ( bBump && !BoolParm( params, info.iBaseAlphaPhongMask ) )
 			bGlossMask = true;
 	}
@@ -621,6 +635,68 @@ void InitParmsPBR( const pbrParms_t &info, IMaterialVar **params, const char *ps
 		}
 		if ( !params[ info.iGloss2 ]->IsDefined() )
 			params[ info.iGloss2 ]->SetFloatValue( 1.0f - flRoughness2 );
+	}
+
+	// HL2RPM (Phase 2): auto-classify ShadingModel ID for 4-RT Full Deferred G-Buffer
+	// (0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade) unless explicitly authored.
+	if ( info.iShadingModel >= 0 )
+	{
+		int iModel = -1;
+		if ( params[ info.iShadingModel ]->IsDefined() )
+			iModel = params[ info.iShadingModel ]->GetIntValue();
+
+		if ( iModel < 0 || iModel > 7 )
+		{
+			iModel = 0; // SHADINGMODEL_DEFAULT
+			const float flTransmit = ( info.iTransmission >= 0 && params[ info.iTransmission ]->IsDefined() )
+				? params[ info.iTransmission ]->GetFloatValue() : 0.0f;
+			const bool bGlassFacade = info.iGlassMask >= 0 && BoolParm( params, info.iGlassMask );
+			const char *pszClean = StripMapPrefix( pszMaterialName );
+
+			if ( bGlassFacade )
+			{
+				iModel = 5; // SHADINGMODEL_GLASS_FACADE
+			}
+			else if ( flTransmit > 0.05f ||
+				( pszSurfaceProp && V_stristr( pszSurfaceProp, "foliage" ) ) ||
+				( pszClean && ( V_stristr( pszClean, "foliage" ) || V_stristr( pszClean, "detail/" ) ||
+					V_stristr( pszClean, "leaf" ) || V_stristr( pszClean, "leaves" ) ||
+					V_stristr( pszClean, "bush" ) || V_stristr( pszClean, "shrub" ) ||
+					V_stristr( pszClean, "ivy" ) || V_stristr( pszClean, "fern" ) || V_stristr( pszClean, "weed" ) ) ) )
+			{
+				iModel = 1; // SHADINGMODEL_FOLIAGE
+			}
+			else if ( bCharacter && pszMaterialName )
+			{
+				const char *pszFile = V_strrchr( pszMaterialName, '/' );
+				const char *pszLeaf = pszFile ? pszFile + 1 : pszMaterialName;
+				// Phase 7 fix: alyx_faceandhair contains "hair" -> check faceandhair explicitly BEFORE excluding hair!
+				const bool bFaceAndHair = V_stristr( pszLeaf, "faceandhair" ) != NULL;
+				const bool bBareHand = ( V_stristr( pszLeaf, "hand" ) || V_stristr( pszMaterialName, "c_arms" ) )
+					&& !V_stristr( pszLeaf, "glove" ) && !V_stristr( pszLeaf, "sleeve" );
+				if ( bFaceAndHair || bBareHand ||
+					( ( V_stristr( pszLeaf, "face" ) || V_stristr( pszLeaf, "cylmap" ) ||
+					V_stristr( pszLeaf, "head" ) || V_stristr( pszLeaf, "skin" ) ||
+					V_stristr( pszLeaf, "eli_tex" ) ) &&
+					!V_stristr( pszLeaf, "headcrab" ) && !V_stristr( pszLeaf, "hair" ) &&
+					!V_stristr( pszLeaf, "glass" ) && !V_stristr( pszLeaf, "eyeball" ) ) )
+				{
+					iModel = 2; // SHADINGMODEL_SKIN
+				}
+				else if ( s.flRoughness >= 0.82f && s.flMetalness < 0.05f )
+				{
+					iModel = 3; // SHADINGMODEL_CLOTH
+				}
+			}
+			else if ( s.flRoughness >= 0.88f && s.flMetalness < 0.05f &&
+				( ( pszSurfaceProp && V_stristr( pszSurfaceProp, "carpet" ) ) ||
+				  ( pszClean && ( V_stristr( pszClean, "cloth" ) || V_stristr( pszClean, "fabric" ) ||
+					V_stristr( pszClean, "curtain" ) || V_stristr( pszClean, "carpet" ) || V_stristr( pszClean, "mattress" ) ) ) ) )
+			{
+				iModel = 3; // SHADINGMODEL_CLOTH
+			}
+			params[ info.iShadingModel ]->SetIntValue( iModel );
+		}
 	}
 
 	if ( PBR_ShouldReport( pszMaterialName ) )

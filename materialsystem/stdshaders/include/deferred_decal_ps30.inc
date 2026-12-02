@@ -26,7 +26,7 @@ class deferred_decal_ps30_Static_Index
 public:
 	void SetPASS( int i )
 	{
-		Assert( i >= 0 && i <= 2 );
+		Assert( i >= 0 && i <= 1 );
 		m_nPASS = i;
 #ifdef _DEBUG
 		m_bPASS = true;
@@ -66,7 +66,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bPASS && m_bBUMPMAP && m_bVERTEXALPHA );
-		return ( 2 * m_nPASS ) + ( 6 * m_nBUMPMAP ) + ( 12 * m_nVERTEXALPHA ) + 0;
+		return ( 2 * m_nPASS ) + ( 4 * m_nBUMPMAP ) + ( 8 * m_nVERTEXALPHA ) + 0;
 	}
 };
 

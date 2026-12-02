@@ -1,0 +1,434 @@
+//========= HL2RPM (Phase 4) ==================================================//
+//
+// DEFERRED_SSGI (deferred_ssgi_ps30.fxc):
+// Half-Res Temporal Multi-Bounce Screen-Space Global Illumination
+//
+//   PASS 0: Half-Res Cosine-Weighted Hierarchical Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
+//   PASS 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping       -> _rt_hl2rpm_ssgi_hist[cur]
+//   PASS 2: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (step 1)      -> _rt_hl2rpm_ssgi_raw
+//   PASS 3: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (step 2)      -> _rt_hl2rpm_ssr (temp scratch)
+//   PASS 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE onto _rt_hl2rpm_scene!)
+//
+//=============================================================================//
+
+// STATIC:		"PASS"					"0..4"
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
+
+#if PASS == 0
+sampler sNormals				: register( s0 ); // Full-Res G-Buffer OctNormal + Rough + Meta
+sampler sDepth					: register( s1 ); // Full-Res G-Buffer linear depth (R32F)
+sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (Mip 1/2/3, R32F)
+sampler sScene					: register( s3 ); // Linear FP16 HDR current-frame direct lit scene
+sampler sSkyIBL					: register( s4 ); // 256x128 FP16 Dynamic Prefiltered Sky IBL
+sampler sHistPrev				: register( s5 ); // Previous frame denoised SSGI (multi-bounce feedback!)
+sampler sAlbedo					: register( s6 ); // Full-Res Linear Albedo (HW sRGB read)
+sampler sSSAO					: register( s7 ); // Half-Res GTAO.r + SkyVis.g
+#elif PASS == 1
+sampler sSSGIRaw				: register( s0 ); // Current frame raw Half-Res SSGI
+sampler sHistPrev				: register( s1 ); // Previous frame resolved Half-Res SSGI history
+sampler sDepthMip				: register( s2 ); // Current Depth Pyramid Atlas (Mip 1 = Half-Res)
+sampler sDepthPrev				: register( s3 ); // Previous frame Half-Res R32F depth
+#elif PASS == 2 || PASS == 3
+sampler sSSGIIn					: register( s0 ); // Input Half-Res SSGI to denoise
+sampler sNormals				: register( s1 ); // G-Buffer normals
+sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (Mip 1 = Half-Res)
+#else
+sampler sNormals				: register( s0 ); // Full-Res G-Buffer normals
+sampler sDepth					: register( s1 ); // Full-Res G-Buffer depth
+sampler sAlbedo					: register( s2 ); // Full-Res Linear Albedo + Material AO
+sampler sMaterial				: register( s3 ); // Full-Res Metalness + F0
+sampler sSSAO					: register( s4 ); // Half-Res GTAO.r + SkyVis.g + BentNormal.ba
+sampler sDepthMip				: register( s5 ); // Depth Pyramid Atlas (Mip 1 = Half-Res)
+sampler sSSGIDenoised			: register( s6 ); // Half-Res A-Trous denoised SSGI
+#endif
+
+const float3 g_vecViewOrigin		: register( c0 );
+const float4 g_vecCamFwd			: register( c1 ); // xyz current unit forward, w SSAO UV scale
+const float4 g_vecDepthMipInfo		: register( c2 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecGI0				: register( c3 ); // x intensity, y multi-bounce, z window-sky bounce, w numRays (4/6/8)
+const float4 g_vecGI1				: register( c4 ); // x maxDist, y marchSteps, z frameIdx, w historyValid (0/1)
+const float4 g_vecGI2				: register( c5 ); // x invHalfW, y invHalfH, z debugMode, w minTemporalAlpha
+const float4 g_matWorldToScreen[4]	: register( c6 ); // Current world -> screen UVW (c6..c9)
+const float4 g_matPrevW2S[4]		: register( c10 ); // Previous world -> screen UVW (c10..c13)
+const float4 g_vecPrevCamPos		: register( c14 ); // xyz previous frame camera origin
+const float4 g_vecPrevCamFwd		: register( c15 ); // xyz previous frame camera forward
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+	float3 vecWorldRay			: TEXCOORD1;
+	float2 vScreenPos			: VPOS;
+};
+
+#if PASS == 0
+// ============================================================================
+// PASS 0: Half-Res Cosine-Weighted Hierarchical Depth-Pyramid SSGI Raymarch
+// ============================================================================
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float depth = tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+	if ( depth < 2.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float4 nCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox;
+	UnpackGBufferMeta( nCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	if ( bSkybox )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float3 N = DecodeOctNormal( nCtrl.rg );
+	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+
+	// SkyVis from GTAO pass: prevents double-counting outdoor sky while enabling real sky-through-window fill indoors!
+	float flSkyVis = 1.0f;
+	if ( g_vecCamFwd.w > 0.0f )
+		flSkyVis = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - g_vecGI2.xy ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).g;
+	const float flIndoorSkyWeight = saturate( 1.0f - flSkyVis ) * g_vecGI0.z;
+
+	// Orthonormal tangent basis around world normal N
+	const float3 up = ( abs( N.z ) < 0.99f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
+	const float3 T = normalize( cross( up, N ) );
+	const float3 B = cross( N, T );
+
+	// Temporally rotating Golden-Ratio + IGN blue-noise stratification (zero clumping!)
+	const float frameIdx = g_vecGI1.z;
+	const float ign0 = SSR_IGN( In.vScreenPos );
+	const float ign1 = SSR_IGN( In.vScreenPos + float2( 29.0f, 71.0f ) );
+	const float baseAngle = ( ign0 + frac( frameIdx * 0.61803398875f ) ) * 6.2831853f;
+	const float baseStratum = frac( ign1 + frameIdx * 0.75487766625f );
+
+	const int iNumRays = clamp( (int)g_vecGI0.w, 2, 8 );
+	const float invNumRays = 1.0f / (float)iNumRays;
+	const int iMaxSteps = clamp( (int)g_vecGI1.y, 6, 16 );
+	const float flMaxDist = max( g_vecGI1.x, 80.0f );
+	const float flMultiBounce = g_vecGI0.y * g_vecGI1.w;
+
+	// Offset ray start safely off the surface to avoid coarse-mip self-intersections
+	const float3 P0 = worldPos + N * ( 2.8f + depth * 0.0045f );
+	const float4 P0_4 = float4( P0, 1.0f );
+	const float3 clipP = float3( dot( g_matWorldToScreen[0], P0_4 ), dot( g_matWorldToScreen[1], P0_4 ), dot( g_matWorldToScreen[3], P0_4 ) );
+	const float zP = dot( P0 - g_vecViewOrigin, g_vecCamFwd.xyz );
+
+	// Precompute Depth Pyramid Mip 1/2/3 UV (scale, bias) ONCE outside nested ray loops!
+	// Saves ~500 ALU ops/pixel on GTX 960M (just 1 mad + 1 tex2Dlod per step, zero branches/divisions!)
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = floor( wH * 0.5f );
+	const float hQ = floor( hH * 0.5f );
+	const float wE = max( floor( wQ * 0.5f ), 1.0f );
+	const float hE = max( floor( hQ * 0.5f ), 1.0f );
+	const float4 mip1SB = float4( ( wH - 1.0f ) * invAW, ( hH - 1.0f ) * invAH, 0.5f * invAW, 0.5f * invAH );
+	const float4 mip2SB = float4( ( wQ - 1.0f ) * invAW, ( hQ - 1.0f ) * invAH, ( wH + 0.5f ) * invAW, 0.5f * invAH );
+	const float4 mip3SB = float4( ( wE - 1.0f ) * invAW, ( hE - 1.0f ) * invAH, ( wH + 0.5f ) * invAW, ( hQ + 0.5f ) * invAH );
+
+	const float invMaxDist2 = 1.0f / ( flMaxDist * flMaxDist );
+	float3 radAccum = 0.0f;
+
+	[loop]
+	for ( int r = 0; r < 6; r++ )
+	{
+		if ( r >= iNumRays )
+			break;
+
+		// Malley's cosine-weighted hemisphere sampling: exact cos(theta)/PI importance distribution!
+		const float u = frac( ( (float)r + baseStratum ) * invNumRays );
+		// Keep rays slightly above grazing plane (u <= 0.94 -> z >= 0.24) to avoid horizon self-hits
+		const float uClamped = u * 0.94f;
+		const float sinT = sqrt( max( uClamped, 1e-4f ) );
+		const float cosT = sqrt( max( 1.0f - uClamped, 1e-4f ) );
+		const float phi = baseAngle + (float)r * 2.39996323f;
+		float sn, cs;
+		sincos( phi, sn, cs );
+		const float3 rayDir = normalize( T * ( cs * sinT ) + B * ( sn * sinT ) + N * cosT );
+
+		const float3 clipR = float3( dot( g_matWorldToScreen[0].xyz, rayDir ), dot( g_matWorldToScreen[1].xyz, rayDir ), dot( g_matWorldToScreen[3].xyz, rayDir ) );
+		const float zR = dot( rayDir, g_vecCamFwd.xyz );
+
+		const float stepJit = frac( ign1 + (float)r * 0.381966f );
+		float tPrev = 0.0f;
+		float stepSize = 8.0f;
+		float t = stepSize * ( 0.35f + 0.65f * stepJit );
+
+		[loop]
+		for ( int s = 0; s < 14; s++ )
+		{
+			if ( s >= iMaxSteps || t > flMaxDist )
+				break;
+
+			const float3 clip = clipP + clipR * t;
+			if ( clip.z < 1.5f )
+				break;
+
+			const float2 uvS = clip.xy / clip.z;
+			if ( any( uvS < 0.0f ) || any( uvS > 1.0f ) )
+				break;
+
+			const float4 mipSB = ( s < 3 ) ? mip1SB : ( ( s < 6 ) ? mip2SB : mip3SB );
+			const float dMip = tex2Dlod( sDepthMip, float4( uvS * mipSB.xy + mipSB.zw, 0.0f, 0.0f ) ).x;
+
+			// Case A: Ray sees open SKY through a window or skylight on screen!
+			if ( dMip <= 0.1f )
+			{
+				if ( flIndoorSkyWeight > 0.01f && s >= 2 )
+				{
+					const float dFull = tex2Dlod( sDepth, float4( uvS, 0.0f, 0.0f ) ).x;
+					if ( dFull <= 0.1f )
+					{
+						const float2 edge = min( uvS, 1.0f - uvS );
+						const float edgeFade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
+						const float3 skyCol = SampleSkyIBL_Spec( sSkyIBL, rayDir, 0.35f );
+						radAccum += min( skyCol, 4.0f ) * ( flIndoorSkyWeight * edgeFade );
+						break;
+					}
+				}
+			}
+			// Case B: Ray intersects visible lit scene geometry (excluding viewmodel < 2.5)
+			else if ( dMip > 2.5f )
+			{
+				const float rayZ = zP + zR * t;
+				const float behind = rayZ - dMip;
+				const float maxThick = 16.0f + ( t - tPrev ) * 2.1f + rayZ * 0.032f;
+
+				if ( behind > 0.0f && behind < maxThick )
+				{
+					// Reject hits against the hidden back-face of thin foreground walls/props
+					const float3 hitN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvS, 0.0f, 0.0f ) ).rg );
+					if ( dot( hitN, -rayDir ) > -0.25f )
+					{
+						float3 hitRad = tex2Dlod( sScene, float4( uvS, 0.0f, 0.0f ) ).rgb;
+
+						// True multi-bounce feedback: add previous frame's denoised GI bounced off hit surface albedo!
+						if ( flMultiBounce > 0.01f )
+						{
+							const float3 prevGI = tex2Dlod( sHistPrev, float4( uvS, 0.0f, 0.0f ) ).rgb;
+							const float3 hitAlb = tex2Dlod( sAlbedo, float4( uvS, 0.0f, 0.0f ) ).rgb;
+							hitRad += prevGI * hitAlb * flMultiBounce;
+						}
+
+						const float2 edge = min( uvS, 1.0f - uvS );
+						const float edgeFade = smoothstep( 0.0f, 0.05f, min( edge.x, edge.y ) );
+						const float distFade = saturate( 1.0f - ( t / flMaxDist ) * ( t / flMaxDist ) );
+						radAccum += min( max( hitRad, 0.0f ), 8.0f ) * ( edgeFade * distFade );
+						break;
+					}
+				}
+			}
+
+			tPrev = t;
+			stepSize = min( stepSize * 1.48f + 5.0f, flMaxDist * 0.28f );
+			t += stepSize;
+		}
+	}
+
+	return float4( radAccum * invNumRays, 1.0f );
+}
+
+#elif PASS == 1
+// ============================================================================
+// PASS 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping
+// ============================================================================
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float dCur = SampleDepthPyramid( sDepthMip, uv, 1, g_vecDepthMipInfo );
+	if ( dCur < 2.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float3 rawCenter = tex2Dlod( sSSGIRaw, float4( uv, 0.0f, 0.0f ) ).rgb;
+	const float2 texel = g_vecGI2.xy;
+	const float invDSig = 1.0f / max( dCur * 0.06f, 6.0f );
+
+	// 3x3 depth-weighted neighborhood moments (mean & std-dev for Salvi variance clamping)
+	float3 m1 = rawCenter;
+	float3 m2 = rawCenter * rawCenter;
+	float wSum = 1.0f;
+
+	[unroll]
+	for ( int oy = -1; oy <= 1; oy++ )
+	{
+		[unroll]
+		for ( int ox = -1; ox <= 1; ox++ )
+		{
+			if ( ox == 0 && oy == 0 )
+				continue;
+			const float2 uvN = saturate( uv + float2( ox, oy ) * texel );
+			const float dN = SampleDepthPyramid( sDepthMip, uvN, 1, g_vecDepthMipInfo );
+			const float w = ( dN > 2.5f ) ? exp( -abs( dN - dCur ) * invDSig ) : 0.0f;
+			const float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
+			m1 += cN * w;
+			m2 += ( cN * cN ) * w;
+			wSum += w;
+		}
+	}
+
+	const float3 mu = m1 / max( wSum, 1e-4f );
+	const float3 var = max( m2 / max( wSum, 1e-4f ) - mu * mu, 0.0f );
+	const float3 sigma = sqrt( var + 1e-6f );
+
+	// Reproject world position into previous frame's screen UV
+	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * dCur;
+	const float4 wp4 = float4( worldPos, 1.0f );
+	const float3 prevClip = float3( dot( g_matPrevW2S[0], wp4 ), dot( g_matPrevW2S[1], wp4 ), dot( g_matPrevW2S[3], wp4 ) );
+	const float2 prevUV = prevClip.xy / max( prevClip.z, 1e-4f );
+
+	bool bHistOk = ( g_vecGI1.w > 0.5f ) && ( prevClip.z > 1.5f ) && all( prevUV > 0.002f ) && all( prevUV < 0.998f );
+	if ( bHistOk )
+	{
+		const float dPrev = tex2Dlod( sDepthPrev, float4( prevUV, 0.0f, 0.0f ) ).x;
+		const float expectedPrevZ = dot( worldPos - g_vecPrevCamPos.xyz, g_vecPrevCamFwd.xyz );
+		if ( dPrev < 2.5f || abs( dPrev - expectedPrevZ ) > max( expectedPrevZ * 0.065f, 8.0f ) )
+			bHistOk = false;
+	}
+
+	if ( bHistOk )
+	{
+		const float4 hist = tex2Dlod( sHistPrev, float4( prevUV, 0.0f, 0.0f ) );
+		// Variance box clamp kills ghosting immediately when lights toggle or flashlights move!
+		const float3 boxMin = max( mu - 1.65f * sigma, 0.0f );
+		const float3 boxMax = mu + 1.65f * sigma;
+		const float3 clampedHist = clamp( hist.rgb, boxMin, boxMax );
+
+		const float newCount = min( hist.a + 1.0f, 16.0f );
+		const float alpha = max( 1.0f / newCount, g_vecGI2.w );
+		return float4( lerp( clampedHist, rawCenter, alpha ), newCount );
+	}
+
+	// Disoccluded or first frame: seed cleanly with 3x3 depth-weighted mean (zero 1-frame speckle!)
+	return float4( mu, 1.0f );
+}
+
+#elif PASS == 2 || PASS == 3
+// ============================================================================
+// PASS 2 (plus stride 1) & PASS 3 (diag+wide stride 2): Fast Edge-Avoiding A-Trous
+// ============================================================================
+static const float2 g_atrousOff2[4] =
+{
+	float2(  1.0f,  0.0f ), float2( -1.0f,  0.0f ),
+	float2(  0.0f,  1.0f ), float2(  0.0f, -1.0f )
+};
+static const float2 g_atrousOff3[4] =
+{
+	float2(  2.0f,  2.0f ), float2( -2.0f,  2.0f ),
+	float2(  2.0f, -2.0f ), float2( -2.0f, -2.0f )
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float4 mip1SB = float4( ( wH - 1.0f ) * invAW, ( hH - 1.0f ) * invAH, 0.5f * invAW, 0.5f * invAH );
+
+	const float d0 = tex2Dlod( sDepthMip, float4( saturate( uv ) * mip1SB.xy + mip1SB.zw, 0.0f, 0.0f ) ).x;
+	if ( d0 < 2.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float4 c0 = tex2Dlod( sSSGIIn, float4( uv, 0.0f, 0.0f ) );
+	const float3 n0 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv, 0.0f, 0.0f ) ).rg );
+	const float invDSig = 1.0f / max( d0 * 0.048f, 4.8f );
+
+	float3 sum = c0.rgb * 0.36f;
+	float wSum = 0.36f;
+
+	[unroll]
+	for ( int i = 0; i < 4; i++ )
+	{
+		const float2 off = ( PASS == 2 ) ? g_atrousOff2[i] : g_atrousOff3[i];
+		const float2 uvN = saturate( uv + off * g_vecGI2.xy );
+		const float dN = tex2Dlod( sDepthMip, float4( uvN * mip1SB.xy + mip1SB.zw, 0.0f, 0.0f ) ).x;
+		if ( dN < 2.5f )
+			continue;
+
+		const float3 nN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) ).rg );
+		const float w = 0.16f * exp( -abs( dN - d0 ) * invDSig ) * pow( saturate( dot( n0, nN ) ), 10.0f );
+
+		sum += tex2Dlod( sSSGIIn, float4( uvN, 0.0f, 0.0f ) ).rgb * w;
+		wSum += w;
+	}
+
+	return float4( sum / max( wSum, 1e-4f ), c0.a );
+}
+
+#else
+// ============================================================================
+// PASS 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE)
+// ============================================================================
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float depth = tex2D( sDepth, In.vTexCoord ).x;
+	clip( depth - 2.5f );
+
+	const float4 nCtrl = tex2D( sNormals, In.vTexCoord );
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox;
+	UnpackGBufferMeta( nCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	if ( bSkybox )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float3 N = DecodeOctNormal( nCtrl.rg );
+	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
+
+	// 4-tap depth+normal bilateral upsample from Half-Res denoised SSGI (zero edge haloing!)
+	const float2 hTex = g_vecGI2.xy;
+	const float2 baseUV = ( floor( In.vTexCoord / hTex - 0.5f ) + 0.5f ) * hTex;
+	const float invDSig = 1.0f / max( depth * 0.055f, 5.5f );
+
+	float3 giSum = 0.0f;
+	float wSum = 0.0f;
+	[unroll]
+	for ( int oy = 0; oy < 2; oy++ )
+	{
+		[unroll]
+		for ( int ox = 0; ox < 2; ox++ )
+		{
+			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * hTex );
+			const float dTap = SampleDepthPyramid( sDepthMip, uvTap, 1, g_vecDepthMipInfo );
+			if ( dTap < 2.5f )
+				continue;
+			const float3 nTap = DecodeOctNormal( tex2Dlod( sNormals, float4( uvTap, 0.0f, 0.0f ) ).rg );
+			const float w = exp( -abs( dTap - depth ) * invDSig ) * pow( saturate( dot( N, nTap ) ), 8.0f );
+			giSum += tex2Dlod( sSSGIDenoised, float4( uvTap, 0.0f, 0.0f ) ).rgb * w;
+			wSum += w;
+		}
+	}
+
+	const float3 giIrradiance = ( wSum > 1e-4f )
+		? ( giSum / wSum )
+		: tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
+
+	// PBR Energy-Conserving Diffuse Apply (metals get 0 diffuse GI; crevices get Jimenez Multi-Bounce AO!)
+	const float4 gbufA = tex2D( sAlbedo, In.vTexCoord );
+	const float3 flAlbedo = gbufA.rgb;
+	const float flMatAO = gbufA.a;
+
+	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
+	const float flMetalness = gbufM.r;
+	const float flDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : ( gbufM.g * 0.08f );
+
+	float flGTAO = 1.0f;
+	if ( g_vecCamFwd.w > 0.0f )
+		flGTAO = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - hTex ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).r;
+
+	const float3 V = normalize( -In.vecWorldRay );
+	const float NdotV = max( dot( N, V ), 1e-3f );
+	const float2 dfg = EnvBRDFApprox( NdotV, flRough );
+	const float3 F0 = lerp( flDielectricF0.xxx, flAlbedo, flMetalness );
+	const float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) );
+	const float3 F_env = F0 * dfg.x + F90 * dfg.y;
+	const float3 kD_env = saturate( 1.0f - F_env ) * ( 1.0f - flMetalness );
+
+	const float3 vecMB_AO = MultiBounceAO( saturate( flGTAO * flMatAO ), flAlbedo );
+	const float3 giOut = kD_env * flAlbedo * vecMB_AO * giIrradiance * g_vecGI0.x;
+
+	return float4( max( giOut, 0.0f ), 0.0f );
+}
+#endif

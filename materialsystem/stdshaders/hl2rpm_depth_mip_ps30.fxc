@@ -1,0 +1,52 @@
+//========= HL2RPM (Phase 3) ==================================================//
+//
+// Half-Res Conservative Min-Non-Sky Depth Pyramid Generator (hl2rpm_depth_mip_ps30.fxc)
+//   MODE 0: 2x2 downsample (conservative minimum positive depth, 0 if all 4 are sky)
+//   MODE 1: Exact point copy (copies scratch quarter-res into atlas Mip 2 rect)
+//
+//=============================================================================//
+
+// STATIC:		"MODE"					"0..1"
+
+#include "common_ps_fxc.h"
+
+sampler sSrc					: register( s0 );
+
+// xy = source texel size (1/srcW, 1/srcH), zw = max valid source UV clamp (prevents sampling outside source rect!)
+const float4 g_vecSrcTexel		: register( c0 );
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+};
+
+float MinNonSky( float a, float b )
+{
+	if ( a <= 0.1f ) return b;
+	if ( b <= 0.1f ) return a;
+	return min( a, b );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+#if MODE == 1
+	const float2 uv = min( In.vTexCoord, g_vecSrcTexel.zw );
+	const float d = tex2Dlod( sSrc, float4( uv, 0.0f, 0.0f ) ).x;
+	return float4( d, 0.0f, 0.0f, 1.0f );
+#else
+	const float2 halfTex = g_vecSrcTexel.xy * 0.5f;
+	const float2 uvMax = g_vecSrcTexel.zw;
+	const float2 uv00 = min( In.vTexCoord + float2( -halfTex.x, -halfTex.y ), uvMax );
+	const float2 uv10 = min( In.vTexCoord + float2(  halfTex.x, -halfTex.y ), uvMax );
+	const float2 uv01 = min( In.vTexCoord + float2( -halfTex.x,  halfTex.y ), uvMax );
+	const float2 uv11 = min( In.vTexCoord + float2(  halfTex.x,  halfTex.y ), uvMax );
+
+	const float d0 = tex2Dlod( sSrc, float4( uv00, 0.0f, 0.0f ) ).x;
+	const float d1 = tex2Dlod( sSrc, float4( uv10, 0.0f, 0.0f ) ).x;
+	const float d2 = tex2Dlod( sSrc, float4( uv01, 0.0f, 0.0f ) ).x;
+	const float d3 = tex2Dlod( sSrc, float4( uv11, 0.0f, 0.0f ) ).x;
+
+	const float dMin = MinNonSky( MinNonSky( d0, d1 ), MinNonSky( d2, d3 ) );
+	return float4( dMin, 0.0f, 0.0f, 1.0f );
+#endif
+}

@@ -1,0 +1,185 @@
+//========= HL2RPM (Phase 2) ==================================================//
+//
+// WEATHER_WET_GBUF: Pre-lighting G-Buffer Rain Wetness & Puddles Modifier Pass
+// (0 MB extra VRAM — uses unused _rt_hl2rpm_scene as scratch BEFORE lighting!).
+//
+//   PASS == 0 (-> _rt_hl2rpm_scene):
+//     Computes rain exposure, porosity darkening (Lagarde), puddle mask, animated
+//     raindrop ripple normals, and lowered roughness directly from G-Buffer.
+//     Protects sky (<0.1), viewmodel (<2.5), Foliage, Skin, Eye from puddle artifacts.
+//     Outputs float4( newOctNormal.rg, newRoughness, srgbAlbedoDarken ).
+//
+//   PASS == 1 (-> _rt_defNormals, EnableAlphaWrites(false)):
+//     1-tap copy .rgb -> _rt_defNormals.rgb (preserves ShadingModel + Flags in .a!).
+//
+//   PASS == 2 (-> _rt_defAlbedo, BlendFunc(ZERO, SRC_COLOR), EnableAlphaWrites(false)):
+//     1-tap porosity darkening of _rt_defAlbedo.rgb (preserves Material AO in .a!).
+//
+//=============================================================================//
+
+// STATIC: "PASS" "0..2"
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+
+sampler sNormals        : register( s0 );
+sampler sDepth          : register( s1 );
+sampler sMaterial       : register( s2 );
+sampler sRainMap        : register( s3 ); // hardware depth compare
+sampler sWeatherMap     : register( s4 );
+
+const float3 g_vecViewOrigin    : register( c0 );
+const float4 g_vecRain          : register( c1 ); // x=rain, y=wetness, z=puddles, w=time
+const float4 g_matRainMap[3]    : register( c2 ); // c2..c4: world -> rainmap texture
+const float4 g_vecRainMap       : register( c5 ); // x=depthBias, y=mapSize, z=texelSize, w=valid
+
+struct PS_INPUT
+{
+	float2 vTexCoord            : TEXCOORD0;
+	float3 vecWorldRay          : TEXCOORD1;
+};
+
+#if PASS == 0
+float RainExposure( float3 worldPos, float3 normal )
+{
+	if ( g_vecRainMap.w < 0.5f )
+		return saturate( normal.z * 1.2f );
+
+	float4 wp = float4( worldPos + normal * 2.0f, 1.0f );
+	float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
+
+	float distCam = length( wp.xy - g_vecViewOrigin.xy );
+	float insideCam = 1.0f - smoothstep( g_vecRainMap.y * 0.30f, g_vecRainMap.y * 0.42f, distCam );
+	float2 edge = abs( uvz.xy * 2.0f - 1.0f );
+	float insideMap = saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f );
+	float inside = min( insideCam, insideMap );
+
+	float z = uvz.z - g_vecRainMap.x;
+	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.5f;
+	float exposed = 0.25f * (
+		tex2Dproj( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 1.0f ) ).x +
+		tex2Dproj( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 1.0f ) ).x +
+		tex2Dproj( sRainMap, float4( uvz.xy + float2( -o.x,  o.y ), z, 1.0f ) ).x +
+		tex2Dproj( sRainMap, float4( uvz.xy + float2(  o.x,  o.y ), z, 1.0f ) ).x );
+
+	return lerp( saturate( normal.z * 1.2f ), exposed, inside );
+}
+
+// Expanding concentric rings where raindrops hit a puddle (2 staggered layers for natural look)
+float3 RippleNormal( float2 p, float time, float strength )
+{
+	float3 n = float3( 0.0f, 0.0f, 1.0f );
+	[unroll]
+	for ( int layer = 0; layer < 2; layer++ )
+	{
+		float2 q = p * ( layer == 0 ? 1.0f : 1.63f ) + float2( layer * 17.3f, layer * 31.7f );
+		float2 cell = floor( q );
+		float2 f = frac( q ) - 0.5f;
+		float rnd = frac( sin( dot( cell, float2( 12.9898f, 78.233f ) ) ) * 43758.5453f );
+		float t = frac( time * ( layer == 0 ? 0.85f : 1.15f ) + rnd );
+		float2 center = float2( frac( rnd * 7.13f ), frac( rnd * 3.71f ) ) - 0.5f;
+		float2 dv = f - center * 0.55f;
+		float d = length( dv );
+		float ring = sin( ( d - t * 0.45f ) * 56.0f ) * saturate( 1.0f - abs( d - t * 0.45f ) * 13.0f ) * ( 1.0f - t ) * ( 1.0f - t );
+		n.xy += ( dv / max( d, 1e-3f ) ) * ring * ( strength * ( layer == 0 ? 1.0f : 0.65f ) );
+	}
+	return normalize( n );
+}
+#endif
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+#if PASS == 0
+	const float depth = tex2D( sDepth, In.vTexCoord ).x;
+	const float4 gbufN = tex2D( sNormals, In.vTexCoord );
+
+	// Derivatives before any dynamic branch
+	const float3 dPdx = ddx( In.vecWorldRay ) * depth + In.vecWorldRay * ddx( depth );
+	const float3 dPdy = ddy( In.vecWorldRay ) * depth + In.vecWorldRay * ddy( depth );
+	const float flDepthStep = max( abs( ddx( depth ) ), abs( ddy( depth ) ) );
+
+	// Skip sky (<0.1) and viewmodel ([0.25, 2.4])
+	if ( depth < 2.5f )
+		return float4( gbufN.rgb, 1.0f );
+
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox3D;
+	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox3D );
+
+	// Protect eyes, skin, and leaves from puddle/wet-film corruption (skin only gets very subtle dampness)
+	if ( iShadingModel == SHADINGMODEL_EYE || iShadingModel == SHADINGMODEL_FOLIAGE )
+		return float4( gbufN.rgb, 1.0f );
+
+	const float3 N = DecodeOctNormal( gbufN.rg );
+	const float origRough = clamp( gbufN.b, 0.04f, 1.0f );
+	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
+	const float flMetalness = gbufM.r;
+
+	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+	const float exposure = bSkybox3D ? 1.0f : RainExposure( worldPos, N );
+	const float wetness = g_vecRain.y;
+	float wet = wetness * exposure * saturate( N.z * 1.15f + 0.30f );
+	if ( iShadingModel == SHADINGMODEL_SKIN )
+		wet *= 0.35f;
+
+	if ( wet < 0.002f )
+		return float4( gbufN.rgb, 1.0f );
+
+	// Puddles pool on flat horizontal world surfaces (never on skin/cloth/glass/skybox).
+	// Determine horizontal ground from the GEOMETRIC face normal (vecFaceN.z) rather than high-frequency
+	// cobblestone bump normals (N.z), so standing water fills cobble crevices as a flat mirror plane!
+	float puddle = 0.0f;
+	const float puddlesParam = g_vecRain.z;
+	if ( puddlesParam > 0.005f && !bSkybox3D &&
+		iShadingModel != SHADINGMODEL_SKIN && iShadingModel != SHADINGMODEL_CLOTH && iShadingModel != SHADINGMODEL_GLASS_FACADE )
+	{
+		const float3 vecFaceN = normalize( cross( dPdx, dPdy ) + 1e-6f );
+		const float flHorizGeo = ( flDepthStep < depth * 0.03f )
+			? smoothstep( 0.84f, 0.96f, abs( vecFaceN.z ) )
+			: smoothstep( 0.72f, 0.90f, N.z );
+		const float flBumpGuard = smoothstep( 0.35f, 0.70f, N.z );
+
+		const float2 puv = worldPos.xy / 580.0f;
+		const float pn = tex2D( sWeatherMap, puv ).a * 0.68f + tex2D( sWeatherMap, puv * 3.1f + 0.17f ).a * 0.32f;
+		const float flThresh = 0.48f - puddlesParam * 0.26f;
+		puddle = puddlesParam * exposure * flHorizGeo * flBumpGuard
+			* smoothstep( flThresh, flThresh + 0.10f, pn );
+	}
+
+	// Physical porosity darkening (Seb Lagarde): rough porous dielectrics (brick/concrete/asphalt)
+	// darken strongly as water fills micro-pores; metals and smooth glass stay bright!
+	const float flPorosity = ( 1.0f - flMetalness ) * saturate( ( origRough - 0.15f ) / 0.65f );
+	const float flPuddlePool = smoothstep( 0.05f, 0.42f, puddle );
+	float flLinearDarken = lerp( 1.0f, 0.42f, wet * flPorosity );
+	flLinearDarken *= lerp( 1.0f, 0.48f, flPuddlePool * flPorosity );
+	// Convert linear multiplier to sRGB multiplier for hardware BlendFunc(ZERO, SRC_COLOR) on sRGB _rt_defAlbedo
+	const float flSrgbDarken = pow( saturate( flLinearDarken ), 1.0f / 2.2f );
+
+	// Normal flattening & subtle raindrop ripples in puddles (keeps reflected facades sharp!)
+	float3 Nw = N;
+	if ( puddle > 0.01f )
+	{
+		float3 up = float3( 0.0f, 0.0f, 1.0f );
+		if ( g_vecRain.x > 0.02f )
+			up = RippleNormal( worldPos.xy / 22.0f, g_vecRain.w, 0.065f * g_vecRain.x );
+		Nw = normalize( lerp( N, up, flPuddlePool ) );
+	}
+
+	// Lower roughness: thin wet film smooths rough surfaces; standing puddles become crisp mirrors (0.025) for Tier-1 SSR!
+	float newRough = lerp( origRough, min( origRough, 0.15f ), wet * 0.85f );
+	newRough = lerp( newRough, 0.025f, flPuddlePool );
+	newRough = clamp( newRough, 0.025f, 1.0f );
+
+	return float4( EncodeOctNormal( Nw ), newRough, flSrgbDarken );
+
+#elif PASS == 1
+	// Copy modified OctNormal + Roughness into _rt_defNormals.rgb (EnableAlphaWrites(false) preserves Meta!)
+	const float4 scratch = tex2D( sNormals, In.vTexCoord );
+	return float4( scratch.rgb, 1.0f );
+
+#else
+	// Multiplicative porosity darkening of _rt_defAlbedo.rgb via BlendFunc(ZERO, SRC_COLOR) (preserves Material AO!)
+	const float d = tex2D( sNormals, In.vTexCoord ).a;
+	return float4( d, d, d, 1.0f );
+#endif
+}

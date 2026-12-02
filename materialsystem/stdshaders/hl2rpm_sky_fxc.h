@@ -35,13 +35,17 @@ float3 HL2RPM_SkyTonemap( float3 c )
 }
 
 // the sky seen in direction R (above the horizon). vecParams: x exposure of the sky, y cloud
-// coverage (0..1), z how much the clouds hide (scale), w 1 = the LUT is valid
+// coverage (0..1), z how much the clouds hide (scale), w 1 = LDR LUT valid, 2 = Linear HDR LUT valid
 float3 HL2RPM_SkySeen( sampler sSkyView, float3 R, float3 vecLightDir, float4 vecParams )
 {
 	const float3 dir = normalize( float3( R.xy, max( R.z, 0.02 ) ) );
-	const float3 sky = HL2RPM_SkyTonemap( tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( dir, vecLightDir ), 0, 0 ) ).rgb * vecParams.x );
+	const float3 skyRaw = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( dir, vecLightDir ), 0, 0 ) ).rgb * vecParams.x;
+	const float3 horRaw = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( normalize( float3( dir.xy, 0.15 ) ), vecLightDir ), 0, 0 ) ).rgb * vecParams.x;
+	const float3 skyHDR = max( skyRaw * 0.55, 0.0 );
+	const float3 horHDR = max( horRaw * 0.55, 0.0 );
+	const float3 sky = ( vecParams.w > 1.5 ) ? ( skyHDR / ( 1.0 + skyHDR * 0.25 ) ) : HL2RPM_SkyTonemap( skyRaw );
 	// the clouds: a grey of the sky near the horizon, as they cover it
-	const float3 horizon = HL2RPM_SkyTonemap( tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( normalize( float3( dir.xy, 0.15 ) ), vecLightDir ), 0, 0 ) ).rgb * vecParams.x );
+	const float3 horizon = ( vecParams.w > 1.5 ) ? ( horHDR / ( 1.0 + horHDR * 0.25 ) ) : HL2RPM_SkyTonemap( horRaw );
 	const float grey = dot( horizon, float3( 0.2126, 0.7152, 0.0722 ) ) * 0.9;
 	return lerp( sky, grey.xxx, saturate( vecParams.y * vecParams.z ) );
 }

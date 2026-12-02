@@ -37,6 +37,10 @@ struct DrawWater_params_t
 	float4 vFlowColorParams2;	// x color weight exponent, y color brightness, z color opacity
 	float3 vFlowColorTint;		// rgb linear tint for $flow_colortexture
 #endif
+#if !defined(SHADER_MODEL_PS_2_0)
+	float4 vSunLightDir;		// HL2RPM (Phase 6): xyz world light dir, w sparkle enable
+	float4 vSunLightCol;		// HL2RPM (Phase 6): rgb linear sun/moon color
+#endif
 };
 
 #if FLOWMAP
@@ -277,6 +281,7 @@ void DrawWater( in DrawWater_params_t i,
 	// as in the sun. (It used to be dimmed by the brightness of what lies under the water
 	// instead: over a dark or a deep bottom every water was black glass.)
 	float3 vBodyLight = float3( 1.0f, 1.0f, 1.0f );
+	float flSkyVis = 1.0f;
 	if ( i.fRefractDepthEncoded > 0.5f )
 	{
 #if BLURRY_REFRACT
@@ -295,16 +300,16 @@ void DrawWater( in DrawWater_params_t i,
 		vLightUnder += tex2D( LightSampler, vRefractTexCoord + float2( -vSpread.x, vSpread.y ) ).rgb;
 		vLightUnder *= 0.25f * i.vBodyLight.x;
 #endif
-		const float flSky = tex2D( SkySampler, vRefractTexCoord * i.vBodyAmbient.w ).g;
-		vBodyLight = min( max( vLightUnder, i.vBodyAmbient.rgb * flSky ), i.vBodyLight.y );
+		flSkyVis = tex2D( SkySampler, vRefractTexCoord * i.vBodyAmbient.w ).g;
+		vBodyLight = min( max( vLightUnder, i.vBodyAmbient.rgb * flSkyVis ), i.vBodyLight.y );
 	}
 
 	half3 vEyeVect;
 	vEyeVect = vEyeVectN;
 
-	// Fresnel term
+	// Physical Schlick Fresnel for water (n = 1.333 -> F0 = 0.02)
 	HALF fNdotV = saturate( dot( vEyeVect, vNormal ) );
-	HALF fFresnel = pow( 1.0 - fNdotV, 5 );
+	HALF fFresnel = 0.02f + 0.98f * pow( 1.0 - fNdotV, 5 );
 
 #if !BASETEXTURE
 	// fFresnel == 1.0f means full reflection
@@ -411,6 +416,24 @@ void DrawWater( in DrawWater_params_t i,
 #endif
 
 #if ABOVEWATER
+	// HL2RPM (Phase 6): Direct Linear HDR GGX Sun/Moon Specular Sparkle on sunlit ripples (gated by SkyVis!)
+#if !defined(SHADER_MODEL_PS_2_0)
+	if ( i.vSunLightDir.w > 0.001f )
+	{
+		const float3 Nw = normalize( float3( vNormal.x, -vNormal.y, max( vNormal.z, 0.05f ) ) );
+		const float3 Vw = normalize( i.vEyePos - i.vWorldPos );
+		const float3 Hw = normalize( Vw + i.vSunLightDir.xyz );
+		const float NdotH = saturate( dot( Nw, Hw ) );
+		const float a2 = 0.0020f;
+		const float denom = NdotH * NdotH * ( a2 - 1.0f ) + 1.0f;
+		const float D = a2 / ( 3.14159265f * denom * denom + 1e-5f );
+		const float VdotH = saturate( dot( Vw, Hw ) );
+		const float Fspec = 0.02f + 0.98f * pow( 1.0f - VdotH, 5.0f );
+		const float NdotL = saturate( dot( Nw, i.vSunLightDir.xyz ) );
+		const float shoreMask = saturate( ( waterFogDepthValue - 0.015f ) * 25.0f );
+		result.rgb += min( i.vSunLightCol.rgb * ( D * Fspec * NdotL * 0.25f * flSkyVis * shoreMask ), 12.0f );
+	}
+#endif
 	// HL2RPM: foam where the water is shallow - along the shore and around whatever stands in it
 	// (with the deferred renderer the refraction alpha is the depth under the surface), broken up
 	// by the waves (the slopes of the normal map, which scrolls with the water)

@@ -1,172 +1,367 @@
-//========= HL2RPM ============================================================//
+//========= HL2RPM (Phase 3) ==================================================//
 //
-// HL2RPM_MIRROR (hl2rpm_mirror.cpp): mirror-smooth surfaces of the lit opaque scene -
-// the glass in the windows of a facade texture, a pane that is a texture of its own,
-// wet blood - get what is around them, by the angle of the view (a few % from the
-// front, most of it at a glancing angle; the env BRDF of their roughness): the scene
-// the screen holds where the mirrored ray finds it, else the sky by the direction
-// (outdoors: nothing above the point in the top-down rain map) or a dim room. The
-// composite gives them the light at the pixel only - without cubemaps the windows of
-// the facades were as dull as the walls around them.
+// HL2RPM_MIRROR (hl2rpm_mirror_ps30.fxc):
+// Unified Full-Deferred Specular IBL + Local Cubemap + 2-Tier Depth-Pyramid SSR
 //
-// Drawn before the weather pass (which fogs it with the rest).
-// Blend: ONE, SRC_ALPHA  ->  result = src.rgb + scene * src.a
+//   PASS 0: Half-Res Glossy Depth-Pyramid SSR (rough 0.10 .. maxGlossyRough) -> _rt_hl2rpm_ssr
+//   PASS 1: Half-Res Roughness/Depth/Normal Bilateral Blur                  -> _rt_hl2rpm_ssr_blur
+//   PASS 2: Full-Res Unified Specular IBL + Local Cubemap + 2-Tier SSR Resolve
+//           (Blend ONE, ONE directly onto linear FP16 _rt_hl2rpm_scene!)
 //
 //=============================================================================//
 
+// STATIC:		"PASS"					"0..2"
+// DYNAMIC:		"HAS_LOCAL_CUBEMAP"		"0..1"
+
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
-#include "hl2rpm_sky_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
-sampler sNormals				: register( s0 );
-sampler sDepth					: register( s1 );
-sampler sRainMap				: register( s2 );	// hardware depth compare
-sampler sScene					: register( s3 );	// the lit opaque scene (copied before this pass)
-sampler sSkyView				: register( s4 );	// the sky-view LUT of the procedural sky
+sampler sNormals				: register( s0 ); // OctNormal.rg, PerceptualRoughness.b, Meta.a
+sampler sDepth					: register( s1 ); // Full-Res linear view-forward depth (R32F)
 
-const float3 g_vecViewOrigin	: register( c0 );
-const float4 g_vecSkyZenith		: register( c1 );	// rgb the light of the sky straight above
-const float4 g_vecSkyHorizon	: register( c2 );	// rgb ... at the horizon
-const float4 g_vecGround		: register( c3 );	// rgb the ground mirrored below the horizon
-const float4 g_matRainMap[3]	: register( c4 );	// rows of world -> rain map texture (c4 - c6)
-const float4 g_vecRainMap		: register( c7 );	// x depth bias, y map size, z texel size, w valid
-const float4 g_matWorldToScreen[4]	: register( c8 );	// world -> screen texture coords of this view (c8 - c11)
-const float4 g_vecSSR			: register( c12 );	// x steps (0 = no scene to trace), w thickness scale
-const float4 g_vecMirror		: register( c13 );	// x strength, y the roughness below which it mirrors fully, z 1 / the fade above it, w what a surface under a roof mirrors (of the sky)
-const float4 g_vecMirror2		: register( c14 );	// x the reflectance from the front (F0) of glass - the smoothest pixels: the windows, y debug
-const float4 g_vecSkyLightDir	: register( c15 );	// xyz the sun or the moon the sky is lit by
-const float4 g_vecSkySeen		: register( c16 );	// x exposure of the sky, y cloud coverage, z how much the clouds hide, w 1 = the sky-view LUT is valid
+#if PASS == 0
+sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (R32F)
+sampler sScene					: register( s3 ); // Linear FP16 HDR lit scene copy
+#elif PASS == 1
+sampler sSSR					: register( s2 ); // Half-Res Glossy SSR raw (_rt_hl2rpm_ssr)
+#else
+sampler sAlbedo					: register( s2 ); // Linear Albedo + Material AO (HW sRGB read)
+sampler sMaterial				: register( s3 ); // Metalness, Dielectric F0, Transmission, Emissive
+sampler sSSAO					: register( s4 ); // Half-Res SSAO.r + SkyVis.g
+sampler sSkyIBL					: register( s5 ); // 256x128 FP16 Dynamic Prefiltered Sky IBL Atlas
+sampler sDepthMip				: register( s6 ); // Depth Pyramid Atlas (R32F)
+sampler sScene					: register( s7 ); // Linear FP16 HDR lit scene copy
+sampler sSSRBlur				: register( s8 ); // Half-Res Blurred Glossy SSR (_rt_hl2rpm_ssr_blur)
+#if HAS_LOCAL_CUBEMAP
+samplerCUBE sLocalCube			: register( s9 ); // Local env_cubemap (HW sRGB read)
+#endif
+#endif
 
-// the env BRDF of a roughness (Karis' fit, as EnvFresnel of common_deferred_fxc.h): what a surface
-// mirrors of its surroundings is F0 * x + y
-float2 EnvBRDF( float3 N, float3 V, float roughness )
-{
-	const float4 r = roughness * float4( -1.0, -0.0275, -0.572, 0.022 ) + float4( 1.0, 0.0425, 1.04, -0.04 );
-	const float a004 = min( r.x * r.x, exp2( -9.28 * saturate( dot( N, V ) ) ) ) * r.x + r.y;
-	return float2( -1.04, 1.04 ) * a004 + r.zw;
-}
+const float3 g_vecViewOrigin		: register( c0 );
+const float4 g_vecSkyZenith			: register( c1 ); // rgb sky zenith fallback, w local cubemap exposure scale
+const float4 g_vecSkyHorizon		: register( c2 ); // rgb sky horizon fallback
+const float4 g_vecGround			: register( c3 ); // rgb ground fallback
+const float4 g_vecIndoorEnv			: register( c4 ); // rgb indoor room ambient fallback, w 1 = SkyIBL valid
+const float4 g_vecCamFwd			: register( c5 ); // xyz main view unit forward, w camera SkyVis (for viewmodel)
+const float4 g_vecDepthMipInfo		: register( c6 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecAux				: register( c7 ); // x SSAO UV scale, yz 1/wHalf 1/hHalf, w indoor ambient floor
+const float4 g_matWorldToScreen[4]	: register( c8 ); // world -> main view screen texture coords (c8..c11)
+const float4 g_vecSSR				: register( c12 ); // x steps (0=off), y mirrorRough, z maxGlossyRough, w PBR debug
+const float4 g_vecMirror			: register( c13 ); // x strength, y glassFacade F0, z refl debug, w time
 
 struct PS_INPUT
 {
 	float2 vTexCoord			: TEXCOORD0;
 	float3 vecWorldRay			: TEXCOORD1;
+	float2 vScreenPos			: VPOS;
 };
 
-// the scene along the mirrored ray: steps growing with the distance, each compared with the depth
-// buffer along the view ray through it (linear in screen space); the first one behind the visible
-// surface - by less than the last step: the ray went through it, not behind a thing in front of it -
-// refined by bisection. conf fades toward the screen's edges and with the length of the ray.
-float3 TraceScene( float3 P, float3 R, float3 rayP, float2 uvP, float3 dRdu, float3 dRdv, out float conf )
+#if PASS == 0
+// ============================================================================
+// PASS 0: Half-Res Glossy Depth-Pyramid SSR (Tier 2: 0.10 <= rough < maxRough)
+// ============================================================================
+float4 main( const PS_INPUT In ) : COLOR
 {
-	conf = 0.0;
-	float tPrev = 0.0;
-	float t = 3.0;
-	const int steps = (int)g_vecSSR.x;
-	const float4 P4 = float4( P, 1.0 );
-	const float3 clipP = float3( dot( g_matWorldToScreen[0], P4 ), dot( g_matWorldToScreen[1], P4 ), dot( g_matWorldToScreen[3], P4 ) );
-	const float3 clipR = float3( dot( g_matWorldToScreen[0].xyz, R ), dot( g_matWorldToScreen[1].xyz, R ), dot( g_matWorldToScreen[3].xyz, R ) );
-	[loop]
-	for ( int i = 0; i < 20; i++ )
+	if ( g_vecSSR.x < 0.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float depth = tex2D( sDepth, In.vTexCoord ).x;
+	if ( depth < 2.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float4 vecNormalCtrl = tex2D( sNormals, In.vTexCoord );
+	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox;
+	UnpackGBufferMeta( vecNormalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+
+	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
+	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE || flRough < flMinTier2 || flRough >= g_vecSSR.z )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
+	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+	const float3 V = normalize( -In.vecWorldRay );
+	float3 R = reflect( -V, N );
+
+	// Subtle roughness-proportional GGX cone jitter (IGN spatially structured so Pass 1 bilateral blur denoises cleanly!)
+	const float flJitSpread = saturate( ( flRough - flMinTier2 ) / max( g_vecSSR.z - flMinTier2, 0.1f ) );
+	const float aSpread = flJitSpread * flJitSpread * 0.22f;
+	if ( aSpread > 0.002f )
 	{
-		if ( i >= steps )
-			break;
-		const float3 clip = clipP + clipR * t;
-		if ( clip.z < 1.0 )
-			break;
-		const float2 uv = clip.xy / clip.z;
-		if ( any( uv < 0.0 ) || any( uv > 1.0 ) )
-			break;
-		const float d = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
-		if ( d > 0.1 )
-		{
-			const float3 rayQ = rayP + dRdu * ( uv.x - uvP.x ) + dRdv * ( uv.y - uvP.y );
-			const float behind = length( P + R * t - g_vecViewOrigin ) - d * length( rayQ );
-			if ( behind > 0.0 && behind < ( 6.0 + ( t - tPrev ) * 1.5 ) * g_vecSSR.w )
-			{
-				float a = tPrev, b = t;
-				float2 uvHit = uv;
-				[unroll]
-				for ( int k = 0; k < 4; k++ )
-				{
-					const float m = ( a + b ) * 0.5;
-					const float3 cm = clipP + clipR * m;
-					const float2 uvm = cm.xy / max( cm.z, 1.0 );
-					const float dm = tex2Dlod( sDepth, float4( uvm, 0, 0 ) ).x;
-					const float3 rayM = rayP + dRdu * ( uvm.x - uvP.x ) + dRdv * ( uvm.y - uvP.y );
-					if ( length( P + R * m - g_vecViewOrigin ) - dm * length( rayM ) > 0.0 )
-					{
-						b = m;
-						uvHit = uvm;
-					}
-					else
-						a = m;
-				}
-				const float2 edge = min( uvHit, 1.0 - uvHit );
-				conf = saturate( min( edge.x, edge.y ) * 12.0 ) * saturate( 1.0 - i / max( (float)steps, 1.0 ) * 0.8 );
-				return tex2Dlod( sScene, float4( uvHit, 0, 0 ) ).rgb;
-			}
-		}
-		tPrev = t;
-		t = t * 1.4 + 4.0;
+		const float r1 = SSR_IGN( In.vScreenPos );
+		const float r2 = SSR_IGN( In.vScreenPos + float2( 37.0f, 17.0f ) );
+		const float angle = 6.2831853f * r1;
+		const float rad = sqrt( r2 ) * aSpread;
+		const float3 up = ( abs( R.z ) < 0.99f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
+		const float3 T = normalize( cross( up, R ) );
+		const float3 B = cross( R, T );
+		const float3 Rjit = normalize( R + ( T * cos( angle ) + B * sin( angle ) ) * rad );
+		// Never bend ray below the surface tangent plane!
+		if ( dot( Rjit, N ) > 0.05f )
+			R = Rjit;
 	}
-	return 0.0;
+
+	float conf = 0.0f;
+	const int iSteps = min( (int)g_vecSSR.x, 22 );
+	const float3 ssrCol = TraceSSR_DepthPyramid(
+		sDepth, sDepthMip, sScene,
+		worldPos + N * 1.6f, R, V,
+		g_vecViewOrigin, g_vecCamFwd.xyz,
+		g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
+		g_vecDepthMipInfo, In.vScreenPos,
+		iSteps, 4.5f, 1.25f, 12.0f, conf );
+
+	return float4( ssrCol, conf );
 }
+
+#elif PASS == 1
+// ============================================================================
+// PASS 1: Half-Res Roughness/Depth/Normal-Aware Bilateral Blur (9-tap Vogel)
+// ============================================================================
+static const float2 g_vecBlurDisk[8] =
+{
+	float2(  0.3536f,  0.0000f ),
+	float2( -0.3690f,  0.3374f ),
+	float2(  0.0522f, -0.6101f ),
+	float2(  0.4408f,  0.5528f ),
+	float2( -0.7852f, -0.0985f ),
+	float2(  0.6540f, -0.5680f ),
+	float2( -0.0680f,  0.9330f ),
+	float2( -0.6650f,  0.7470f )
+};
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	// (the screen space steps of the view ray, ahead of any branch)
-	const float3 dRdu = ddx( In.vecWorldRay ) / ddx( In.vTexCoord.x );
-	const float3 dRdv = ddy( In.vecWorldRay ) / ddy( In.vTexCoord.y );
+	const float4 centerSSR = tex2Dlod( sSSR, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	const float depth = tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+	if ( depth < 2.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float4 normalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	const float flRough = clamp( normalCtrl.b, 0.04f, 1.0f );
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox;
+	UnpackGBufferMeta( normalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+
+	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
+	if ( bSkybox || flRough < flMinTier2 || flRough >= g_vecSSR.z )
+		return centerSSR;
+
+	const float3 N = DecodeOctNormal( normalCtrl.rg );
+	const float flRoughT = saturate( ( flRough - flMinTier2 ) / max( g_vecSSR.z - flMinTier2, 0.1f ) );
+	const float2 radiusUV = g_vecAux.yz * lerp( 0.9f, 4.2f, flRoughT );
+	const float invDepthSigma = 1.0f / max( depth * 0.045f, 4.5f );
+
+	// IGN per-pixel disk rotation breaks banding completely
+	const float rot = SSR_IGN( In.vScreenPos ) * 6.2831853f;
+	const float cs = cos( rot );
+	const float sn = sin( rot );
+
+	float3 colSum = centerSSR.rgb * ( 0.25f + centerSSR.a );
+	float colW = 0.25f + centerSSR.a;
+	float confSum = centerSSR.a;
+	float confW = 1.0f;
+
+	[unroll]
+	for ( int i = 0; i < 8; i++ )
+	{
+		const float2 o = g_vecBlurDisk[i];
+		const float2 rotO = float2( o.x * cs - o.y * sn, o.x * sn + o.y * cs );
+		const float2 uvN = saturate( In.vTexCoord + rotO * radiusUV );
+
+		const float dN = tex2Dlod( sDepth, float4( uvN, 0.0f, 0.0f ) ).x;
+		const float4 nCtrlN = tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) );
+		const float3 nN = DecodeOctNormal( nCtrlN.rg );
+
+		const float wDepth = ( dN > 2.5f ) ? exp( -abs( dN - depth ) * invDepthSigma ) : 0.0f;
+		const float wNorm = pow( saturate( dot( N, nN ) ), 8.0f );
+		const float wGeo = wDepth * wNorm;
+
+		const float4 sN = tex2Dlod( sSSR, float4( uvN, 0.0f, 0.0f ) );
+		const float wCol = wGeo * ( 0.10f + sN.a );
+
+		colSum += sN.rgb * wCol;
+		colW += wCol;
+		confSum += sN.a * wGeo;
+		confW += wGeo;
+	}
+
+	return float4( colSum / max( colW, 1e-4f ), confSum / max( confW, 1e-4f ) );
+}
+
+#else
+// ============================================================================
+// PASS 2: Full-Res Unified Specular IBL + Local Cubemap + 2-Tier SSR Resolve
+//         (Blend ONE, ONE directly onto _rt_hl2rpm_scene!)
+// ============================================================================
+float4 main( const PS_INPUT In ) : COLOR
+{
+	// Skip in diffuse-only PBR debug mode (r_deferred_pbr_debug 2)
+	if ( g_vecSSR.w > 1.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
+	const float depth = tex2D( sDepth, In.vTexCoord ).x;
+	clip( depth - 0.1f );
 
 	const float4 vecNormalCtrl = tex2D( sNormals, In.vTexCoord );
-	const float flRough = UnpackRoughness( vecNormalCtrl.a );
-	const float flMirror = saturate( ( g_vecMirror.y - flRough ) * g_vecMirror.z + 1.0 );
-	// (the 3D skybox (lighting controls 1.0) and what is not smooth: skip sDepth too)
-	if ( flMirror < 0.001 || vecNormalCtrl.a > ( 254.5 / 255.0 ) )
-		return float4( 0, 0, 0, 1 );
-	const float depth = tex2D( sDepth, In.vTexCoord ).x;
-	if ( depth < 0.1 )
-		return float4( 0, 0, 0, 1 );
+	int iShadingModel;
+	bool bHalfLambert, bLocalBody, bSkybox;
+	UnpackGBufferMeta( vecNormalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	// 3D skybox already received its Sky IBL specular in lightingpass_global_ps30
+	if ( bSkybox )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
-	const float3 rd = normalize( worldPos - g_vecViewOrigin );
-	const float3 N = normalize( vecNormalCtrl.xyz * 2.0 - 1.0 );
-	const float3 R = reflect( rd, N );
-	// (the smoothest the G-buffer holds - roughness 0.08 - is the glass of the windows: a pane of a
-	// house is two or more panes of glass, four surfaces and more - ~15 % from the front where one
-	// surface mirrors 4 %; the rest of what is smooth (wet blood) mirrors as one surface)
-	const float flGlass = saturate( ( 0.11 - flRough ) * 33.0 );
-	const float2 AB = EnvBRDF( N, -rd, flRough );
-	const float F = saturate( lerp( 0.04, g_vecMirror2.x, flGlass ) * AB.x + AB.y ) * flMirror * g_vecMirror.x;
+	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
+	const float flRough = clamp( vecNormalCtrl.b, 0.025f, 1.0f );
 
-	// outdoors: nothing above the point in front of the surface
-	float open = 1.0;
-	if ( g_vecRainMap.w > 0.5 )
+	const float4 gbufA = tex2D( sAlbedo, In.vTexCoord ); // Linear Albedo + Material AO
+	const float3 flAlbedo = gbufA.rgb;
+	const float flMatAO = gbufA.a;
+
+	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
+	const float flMetalness = gbufM.r;
+	// Standing water puddles (ultra-smooth horizontal dielectrics) get crisp mirror reflectance so
+	// buildings, lamps, and clouds reflect vividly even at 25-40 deg viewing angles above the street.
+	const float flPuddleMask = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.05f )
+		? ( smoothstep( 0.085f, 0.032f, flRough ) * smoothstep( 0.88f, 0.96f, N.z ) )
+		: 0.0f;
+	const float flBaseF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? g_vecMirror.y : ( gbufM.g * 0.08f );
+	const float flDielectricF0 = max( flBaseF0, flPuddleMask * 0.22f );
+
+	const bool bViewmodel = ( depth < 2.5f );
+	float2 aoSky = float2( 1.0f, 1.0f );
+	if ( g_vecAux.x > 0.0f )
 	{
-		const float4 wp = float4( worldPos + N * 24.0, 1.0 );
-		const float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
-		if ( all( uvz.xy > 0.0 ) && all( uvz.xy < 1.0 ) )
-			open = tex2Dlod( sRainMap, float4( uvz.xy, uvz.z - g_vecRainMap.x, 0 ) ).x;
+		const float2 uvHalf = min( In.vTexCoord, 1.0f - g_vecAux.yz ) * g_vecAux.x;
+		aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
 	}
-	// the sky as it is seen (not its light: that is many times dimmer than the sky on the screen)
-	const float3 sky = ( g_vecSkySeen.w > 0.5 ) ? HL2RPM_SkySeen( sSkyView, R, g_vecSkyLightDir.xyz, g_vecSkySeen )
-		: lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
-	const float soft = 0.04 + flRough * 0.5;
-	float3 env = lerp( ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb ) * ( 0.5 * g_vecMirror.w ),
-		lerp( g_vecGround.rgb, sky, smoothstep( -soft, soft, R.z ) ), open );
+	const float flSkyVis = bViewmodel ? max( aoSky.y, g_vecCamFwd.w ) : aoSky.y;
+	const float flTotalAO = saturate( aoSky.x * flMatAO );
 
+	const float3 V = normalize( -In.vecWorldRay );
+	const float NdotV = max( dot( N, V ), 1e-3f );
+	const float3 R = reflect( -V, N );
+
+	// Split-Sum EnvBRDF + Multi-Scattering GGX Energy Compensation + Lagarde Specular Occlusion
+	const float3 F0 = lerp( flDielectricF0.xxx, flAlbedo, flMetalness );
+	const float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) );
+	const float2 dfg = EnvBRDFApprox( NdotV, flRough );
+	const float3 F_env = F0 * dfg.x + F90 * dfg.y;
+	const float Ess = max( dfg.x + dfg.y, 1e-3f );
+	const float3 energyComp = 1.0f + F0 * ( ( 1.0f - Ess ) / Ess );
+	const float flSpecOcc = ComputeSpecularOcclusion( NdotV, flTotalAO, flRough );
+
+	// 1. Outdoor Dynamic Prefiltered Sky IBL (256x128 FP16 5-level octahedral atlas)
+	float3 skySpec;
+	if ( g_vecIndoorEnv.w > 0.5f )
+	{
+		skySpec = SampleSkyIBL_Spec( sSkyIBL, R, flRough );
+	}
+	else
+	{
+		const float flSoft = 0.06f + flRough * 0.48f;
+		const float3 skyFb = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
+		skySpec = lerp( g_vecGround.rgb, skyFb, smoothstep( -flSoft, flSoft, R.z ) );
+	}
+
+	// 2. Indoor Specular IBL (local mip-convolved env_cubemap when present, else dim directional room bounce)
+	float3 indoorSpec = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( R.z * 0.5f + 0.5f ) );
+#if HAS_LOCAL_CUBEMAP
+	{
+		const float3 localCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb * g_vecSkyZenith.w;
+		indoorSpec = lerp( indoorSpec, localCube, 0.78f );
+	}
+#endif
+
+	float3 envSpec = lerp( indoorSpec, skySpec, flSkyVis );
+
+	// 3. Unified 2-Tier Depth-Pyramid SSR
+	//    Tier 1 (flRough < mirrorRough + 0.04): Full-Res crisp mirror/puddle/chrome/window trace
+	//    Tier 2 (flRough >= mirrorRough - 0.02 .. maxGlossyRough): Depth-aware upsample from Half-Res blurred SSR
+	//    Tier 3 (flRough >= maxGlossyRough): Pure IBL (0 raymarch cost!)
+	float3 ssrCol = 0.0f;
+	float ssrConf = 0.0f;
 	[branch]
-	if ( g_vecSSR.x > 0.5 && F > 0.01 )
+	if ( g_vecSSR.x > 0.5f && !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < g_vecSSR.z )
 	{
-		float conf = 0.0;
-		const float3 scene = TraceScene( worldPos + N * 1.5, R, In.vecWorldRay, In.vTexCoord, dRdu, dRdv, conf );
-		env = lerp( env, scene, conf );
-		// r_deferred_reflections_debug: r how much it mirrors (x 4), g the scene found, b glass
-		if ( g_vecMirror2.y > 0.5 )
-			return float4( F * 4.0, conf, flGlass, 0.0 );
-	}
-	if ( g_vecMirror2.y > 0.5 )
-		return float4( F * 4.0, 0.0, flGlass, 0.0 );
+		const float flTier1End = g_vecSSR.y + 0.04f;
+		const float flTier2Start = max( g_vecSSR.y - 0.02f, 0.06f );
 
-	return float4( env * F, 1.0 - F );
+		float3 ssr1 = 0.0f;
+		float conf1 = 0.0f;
+		[branch]
+		if ( flRough < flTier1End )
+		{
+			const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+			const int iFullSteps = min( (int)g_vecSSR.x + 6, 28 );
+			ssr1 = TraceSSR_DepthPyramid(
+				sDepth, sDepthMip, sScene,
+				worldPos + N * 1.5f, R, V,
+				g_vecViewOrigin, g_vecCamFwd.xyz,
+				g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
+				g_vecDepthMipInfo, In.vScreenPos,
+				iFullSteps, 3.5f, 1.0f, 12.0f, conf1 );
+		}
+
+		float3 ssr2 = 0.0f;
+		float conf2 = 0.0f;
+		[branch]
+		if ( flRough >= flTier2Start )
+		{
+			// Depth-aware 4-tap bilateral upsample from Half-Res _rt_hl2rpm_ssr_blur (prevents silhouette bleed!)
+			const float2 hTex = g_vecAux.yz;
+			const float2 baseUV = ( floor( In.vTexCoord / hTex - 0.5f ) + 0.5f ) * hTex;
+			const float invDSig = 1.0f / max( depth * 0.06f, 6.0f );
+
+			float3 upCol = 0.0f;
+			float upConf = 0.0f;
+			float wSum = 0.0f;
+			[unroll]
+			for ( int oy = 0; oy < 2; oy++ )
+			{
+				[unroll]
+				for ( int ox = 0; ox < 2; ox++ )
+				{
+					const float2 uvTap = saturate( baseUV + float2( ox, oy ) * hTex );
+					const float dTap = SampleDepthPyramid( sDepthMip, uvTap, 1, g_vecDepthMipInfo );
+					const float wD = ( dTap > 2.5f ) ? exp( -abs( dTap - depth ) * invDSig ) : 0.0f;
+					const float4 tap = tex2Dlod( sSSRBlur, float4( uvTap, 0.0f, 0.0f ) );
+					upCol += tap.rgb * wD;
+					upConf += tap.a * wD;
+					wSum += wD;
+				}
+			}
+			if ( wSum > 1e-4f )
+			{
+				ssr2 = upCol / wSum;
+				conf2 = upConf / wSum;
+			}
+			else
+			{
+				const float4 fbTap = tex2Dlod( sSSRBlur, float4( In.vTexCoord, 0.0f, 0.0f ) );
+				ssr2 = fbTap.rgb;
+				conf2 = fbTap.a;
+			}
+
+			// Smooth roughness fadeout near Tier 3 boundary
+			conf2 *= ( 1.0f - smoothstep( g_vecSSR.z - 0.16f, g_vecSSR.z, flRough ) );
+		}
+
+		const float tBlend = smoothstep( flTier2Start, flTier1End, flRough );
+		ssrCol = lerp( ssr1, ssr2, tBlend );
+		ssrConf = lerp( conf1, conf2, tBlend );
+	}
+
+	if ( g_vecMirror.z > 0.5f )
+		return float4( F_env.r * 3.0f, ssrConf, flSkyVis, 0.0f );
+
+	const float3 finalEnv = lerp( envSpec, ssrCol, saturate( ssrConf ) );
+	// On standing water puddles, boost grazing reflection legibility slightly against dark wet stone
+	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleMask * 0.22f * ( 1.0f - NdotV * 0.55f ) ), flPuddleMask );
+	const float3 specOut = finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x;
+	return float4( max( specOut, 0.0f ), 0.0f );
 }
+#endif

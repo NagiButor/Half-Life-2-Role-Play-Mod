@@ -1,11 +1,21 @@
+// ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
+// $NUM_SHADOWED_COOKIE && $NUM_SHADOWED
+// defined $HDRTYPE && defined $HDRENABLED && !$HDRTYPE && $HDRENABLED
+// defined $PIXELFOGTYPE && defined $WRITEWATERFOGTODESTALPHA && ( $PIXELFOGTYPE != 1 ) && $WRITEWATERFOGTODESTALPHA
+// defined $LIGHTING_PREVIEW && defined $HDRTYPE && $LIGHTING_PREVIEW && $HDRTYPE != 0
+// defined $LIGHTING_PREVIEW && defined $FASTPATHENVMAPTINT && $LIGHTING_PREVIEW && $FASTPATHENVMAPTINT
+// defined $LIGHTING_PREVIEW && defined $FASTPATHENVMAPCONTRAST && $LIGHTING_PREVIEW && $FASTPATHENVMAPCONTRAST
+// defined $LIGHTING_PREVIEW && defined $FASTPATH && $LIGHTING_PREVIEW && $FASTPATH
+// ($FLASHLIGHT || $FLASHLIGHTSHADOWS) && $LIGHTING_PREVIEW
+
+#pragma once
 #include "shaderlib/cshader.h"
 class volumpass_point_ps30_Static_Index
 {
-private:
-	int m_nUSEWORLDTRANSFORM;
+	unsigned int m_nUSEWORLDTRANSFORM : 2;
 #ifdef _DEBUG
-	bool m_bUSEWORLDTRANSFORM;
-#endif
+	bool m_bUSEWORLDTRANSFORM : 1;
+#endif	// _DEBUG
 public:
 	void SetUSEWORLDTRANSFORM( int i )
 	{
@@ -13,42 +23,35 @@ public:
 		m_nUSEWORLDTRANSFORM = i;
 #ifdef _DEBUG
 		m_bUSEWORLDTRANSFORM = true;
-#endif
+#endif	// _DEBUG
 	}
-	void SetUSEWORLDTRANSFORM( bool i )
+
+	volumpass_point_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
-		m_nUSEWORLDTRANSFORM = i ? 1 : 0;
-#ifdef _DEBUG
-		m_bUSEWORLDTRANSFORM = true;
-#endif
-	}
-public:
-	volumpass_point_ps30_Static_Index( )
-	{
+		m_nUSEWORLDTRANSFORM = 0;
 #ifdef _DEBUG
 		m_bUSEWORLDTRANSFORM = false;
-#endif // _DEBUG
-		m_nUSEWORLDTRANSFORM = 0;
+#endif	// _DEBUG
 	}
-	int GetIndex()
+
+	int GetIndex() const
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
-#ifdef _DEBUG
-		bool bAllStaticVarsDefined = m_bUSEWORLDTRANSFORM;
-		Assert( bAllStaticVarsDefined );
-#endif // _DEBUG
-		return ( 2000 * m_nUSEWORLDTRANSFORM ) + 0;
+		Assert( m_bUSEWORLDTRANSFORM );
+		return ( 4 * m_nUSEWORLDTRANSFORM ) + 0;
 	}
 };
-#define shaderStaticTest_volumpass_point_ps30 psh_forgot_to_set_static_USEWORLDTRANSFORM + 0
+
+#define shaderStaticTest_volumpass_point_ps30 psh_forgot_to_set_static_USEWORLDTRANSFORM
+
+
 class volumpass_point_ps30_Dynamic_Index
 {
-private:
-	int m_nNUM_SHADOWED_COOKIE;
+	unsigned int m_nNUM_SHADOWED_COOKIE : 2;
+	unsigned int m_nNUM_SHADOWED : 2;
 #ifdef _DEBUG
-	bool m_bNUM_SHADOWED_COOKIE;
-#endif
+	bool m_bNUM_SHADOWED_COOKIE : 1;
+	bool m_bNUM_SHADOWED : 1;
+#endif	// _DEBUG
 public:
 	void SetNUM_SHADOWED_COOKIE( int i )
 	{
@@ -56,107 +59,35 @@ public:
 		m_nNUM_SHADOWED_COOKIE = i;
 #ifdef _DEBUG
 		m_bNUM_SHADOWED_COOKIE = true;
-#endif
+#endif	// _DEBUG
 	}
-	void SetNUM_SHADOWED_COOKIE( bool i )
-	{
-		m_nNUM_SHADOWED_COOKIE = i ? 1 : 0;
-#ifdef _DEBUG
-		m_bNUM_SHADOWED_COOKIE = true;
-#endif
-	}
-private:
-	int m_nNUM_SHADOWED;
-#ifdef _DEBUG
-	bool m_bNUM_SHADOWED;
-#endif
-public:
+
 	void SetNUM_SHADOWED( int i )
 	{
 		Assert( i >= 0 && i <= 1 );
 		m_nNUM_SHADOWED = i;
 #ifdef _DEBUG
 		m_bNUM_SHADOWED = true;
-#endif
+#endif	// _DEBUG
 	}
-	void SetNUM_SHADOWED( bool i )
+
+	volumpass_point_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
-		m_nNUM_SHADOWED = i ? 1 : 0;
-#ifdef _DEBUG
-		m_bNUM_SHADOWED = true;
-#endif
-	}
-private:
-	int m_nVOLUME_LOD;
-#ifdef _DEBUG
-	bool m_bVOLUME_LOD;
-#endif
-public:
-	void SetVOLUME_LOD( int i )
-	{
-		Assert( i >= 0 && i <= 4 );
-		m_nVOLUME_LOD = i;
-#ifdef _DEBUG
-		m_bVOLUME_LOD = true;
-#endif
-	}
-	void SetVOLUME_LOD( bool i )
-	{
-		m_nVOLUME_LOD = i ? 1 : 0;
-#ifdef _DEBUG
-		m_bVOLUME_LOD = true;
-#endif
-	}
-private:
-	int m_nVOLUME_SAMPLES;
-#ifdef _DEBUG
-	bool m_bVOLUME_SAMPLES;
-#endif
-public:
-	void SetVOLUME_SAMPLES( int i )
-	{
-		Assert( i >= 1 && i <= 100 );
-		m_nVOLUME_SAMPLES = i;
-#ifdef _DEBUG
-		m_bVOLUME_SAMPLES = true;
-#endif
-	}
-	void SetVOLUME_SAMPLES( bool i )
-	{
-		m_nVOLUME_SAMPLES = i ? 1 : 0;
-#ifdef _DEBUG
-		m_bVOLUME_SAMPLES = true;
-#endif
-	}
-public:
-	volumpass_point_ps30_Dynamic_Index()
-	{
-#ifdef _DEBUG
-		m_bNUM_SHADOWED_COOKIE = false;
-#endif // _DEBUG
 		m_nNUM_SHADOWED_COOKIE = 0;
-#ifdef _DEBUG
-		m_bNUM_SHADOWED = false;
-#endif // _DEBUG
 		m_nNUM_SHADOWED = 0;
 #ifdef _DEBUG
-		m_bVOLUME_LOD = false;
-#endif // _DEBUG
-		m_nVOLUME_LOD = 0;
-#ifdef _DEBUG
-		m_bVOLUME_SAMPLES = false;
-#endif // _DEBUG
-		m_nVOLUME_SAMPLES = 0;
+		m_bNUM_SHADOWED_COOKIE = false;
+		m_bNUM_SHADOWED = false;
+#endif	// _DEBUG
 	}
-	int GetIndex()
+
+	int GetIndex() const
 	{
-		// Asserts to make sure that we aren't using any skipped combinations.
-		// Asserts to make sure that we are setting all of the combination vars.
-#ifdef _DEBUG
-		bool bAllDynamicVarsDefined = m_bNUM_SHADOWED_COOKIE && m_bNUM_SHADOWED && m_bVOLUME_LOD && m_bVOLUME_SAMPLES;
-		Assert( bAllDynamicVarsDefined );
-#endif // _DEBUG
-		return ( 1 * m_nNUM_SHADOWED_COOKIE ) + ( 2 * m_nNUM_SHADOWED ) + ( 4 * m_nVOLUME_LOD ) + ( 20 * m_nVOLUME_SAMPLES ) + 0;
+		Assert( m_bNUM_SHADOWED_COOKIE && m_bNUM_SHADOWED );
+		AssertMsg( !( m_nNUM_SHADOWED_COOKIE && m_nNUM_SHADOWED ), "Invalid combo combination ( NUM_SHADOWED_COOKIE && NUM_SHADOWED )" );
+		return ( 1 * m_nNUM_SHADOWED_COOKIE ) + ( 2 * m_nNUM_SHADOWED ) + 0;
 	}
 };
-#define shaderDynamicTest_volumpass_point_ps30 psh_forgot_to_set_dynamic_NUM_SHADOWED_COOKIE + psh_forgot_to_set_dynamic_NUM_SHADOWED + psh_forgot_to_set_dynamic_VOLUME_LOD + psh_forgot_to_set_dynamic_VOLUME_SAMPLES + 0
+
+#define shaderDynamicTest_volumpass_point_ps30 psh_forgot_to_set_dynamic_NUM_SHADOWED_COOKIE + psh_forgot_to_set_dynamic_NUM_SHADOWED
+

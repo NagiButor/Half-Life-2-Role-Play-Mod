@@ -30,9 +30,10 @@ struct pbrParms_t
 	{
 		iRoughness = iRoughness2 = iMetalness = iSpecular = iGlossMask = -1;
 		iGloss = iGloss2 = -1;
+		iShadingModel = iTransmission = iGlassMask = -1;
 		iSurfaceProp = iBaseTexture2 = iBumpmap = -1;
 		iEnvmap = iEnvmapTint = iNormalAlphaEnvmapMask = iBaseAlphaEnvmapMask = -1;
-		iPhong = iPhongExponent = iPhongBoost = iBaseAlphaPhongMask = -1;
+		iPhong = iPhongExponent = iPhongBoost = iBaseAlphaPhongMask = iPhongAlbedoTint = -1;
 		bModel = false;
 	}
 
@@ -40,10 +41,12 @@ struct pbrParms_t
 	int iRoughness, iRoughness2, iMetalness, iSpecular, iGlossMask;
 	// what the passes read: the gloss of the G-buffer (1 - roughness; $phong_exp of before)
 	int iGloss, iGloss2;
+	// HL2RPM (Phase 2): G-Buffer ShadingModel ID (0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)
+	int iShadingModel, iTransmission, iGlassMask;
 	// what the stock material says
 	int iSurfaceProp, iBaseTexture2, iBumpmap;
 	int iEnvmap, iEnvmapTint, iNormalAlphaEnvmapMask, iBaseAlphaEnvmapMask;
-	int iPhong, iPhongExponent, iPhongBoost, iBaseAlphaPhongMask;
+	int iPhong, iPhongExponent, iPhongBoost, iBaseAlphaPhongMask, iPhongAlbedoTint;
 
 	bool bModel;
 };

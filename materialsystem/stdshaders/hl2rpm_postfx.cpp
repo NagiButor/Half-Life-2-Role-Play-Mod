@@ -22,8 +22,7 @@
 #include "hl2rpm_postfx_ps30.inc"
 #include "hl2rpm_dof_ps30.inc"
 #include "hl2rpm_lowhealth_ps30.inc"
-
-extern void HL2RPM_GetFXAAParams( float out4[4] );
+#include "hl2rpm_hdrblit_ps30.inc"
 
 static void SetupPostShadowState( IShaderShadow *pShaderShadow, int nSamplers )
 {
@@ -108,10 +107,10 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 			float c0[4];
 			if ( iPass == 0 )
 			{
-				// one block of the frame in uv
+				// one block of the frame in uv; z = 1 when reading linear FP16 HDR
 				c0[0] = data.vecLumBlocks.x;
 				c0[1] = data.vecLumBlocks.y;
-				c0[2] = 0.0f;
+				c0[2] = data.vecHDR.x;
 				c0[3] = 0.0f;
 			}
 			else if ( iPass == 1 )
@@ -215,10 +214,10 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_BLACK );
 
 			const Vector4D &texel = data.vecLevelTexel[ iLevel ];
-			const float c0[4] = { texel.x, texel.y, texel.z, 0.0f };
+			const float c0[4] = { texel.x, texel.y, texel.z, data.vecHDR.z };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecLevelRect[ iLevel ].Base(), 1, true );
-			const float c2[4] = { data.vecBloom.z, data.vecBloom.w, texel.w, 0.0f };
+			const float c2[4] = { data.vecBloom.z, data.vecBloom.w, texel.w, data.vecHDR.x };
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 3, data.vecExposure.Base(), 1, true );
 		}
@@ -257,7 +256,7 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 	{
 		SHADOW_STATE
 		{
-			SetupPostShadowState( pShaderShadow, 4 );
+			SetupPostShadowState( pShaderShadow, 6 );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -273,13 +272,10 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 
 			const postfxData_t &data = GetDeferredExt()->GetPostFXData();
 
-			const bool bFusedFXAA = ( data.vecLevelTexel[0].z > 0.5f );
-
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( FXAA, bFusedFXAA ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
@@ -296,24 +292,42 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 
+			// Phase 7: Zero-VRAM Gated Screen-Space Subsurface Scattering (Jimenez SSSSS)
+			// Bind G-Buffer Depth (s4) & Normals/Meta (s5) strictly for SHADINGMODEL_SKIN pixels!
+			static ConVar r_deferred_skin_sss( "r_deferred_skin_sss", "1.0", FCVAR_ARCHIVE,
+				"Screen-space subsurface scattering strength on human skin (0 = off, 1 = realistic default)", true, 0.0f, true, 2.0f );
+			ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
+			ITexture *pNormals = GetDeferredExt()->GetTexture_Normals();
+			const bool bSkinSSS = ( pDepth && !pDepth->IsError() && pNormals && !pNormals->IsError() && r_deferred_skin_sss.GetFloat() > 0.001f );
+			if ( bSkinSSS )
+			{
+				BindTexture( SHADER_SAMPLER4, pDepth );
+				BindTexture( SHADER_SAMPLER5, pNormals );
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
+			}
+
 			const float c0[4] = { data.vecFrameTexel.x, data.vecFrameTexel.y, data.vecFrameToBloom.x, data.vecFrameToBloom.y };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecExposure.Base(), 1, true );
 			const float c2[4] = { data.vecBloom.x, data.vecBloom.y, data.vecLevelRect[1].z, data.vecLevelRect[1].w };
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 3, data.vecGrade.Base(), 1, true );
-			pShaderAPI->SetPixelShaderConstant( 4, data.vecLens.Base(), 1, true );
+			// Defer film grain to the post-tonemap FXAA/CAS pass when it will run (data.vecHDR.w > 0.5)
+			const float c4[4] = { data.vecLens.x, ( data.vecHDR.w > 0.5f ) ? 0.0f : data.vecLens.y, data.vecLens.z, data.vecLens.w };
+			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 5, data.vecTint.Base(), 1, true );
 			const float c6[4] = { data.vecFrameToBloom.z, data.vecFrameToBloom.w, data.vecFrameTexel.z, data.vecFrameTexel.w };
 			pShaderAPI->SetPixelShaderConstant( 6, c6, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 7, data.vecFlare.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 8, data.vecGlare.Base(), 1, true );
-			if ( bFusedFXAA )
-			{
-				float c9[4];
-				HL2RPM_GetFXAAParams( c9 );
-				pShaderAPI->SetPixelShaderConstant( 9, c9, 1, true );
-			}
+			pShaderAPI->SetPixelShaderConstant( 9, data.vecHDR.Base(), 1, true );
+			const float flInvAspect = 1.0f / Max( data.vecTint.w, 0.25f );
+			const float c10[4] = { bSkinSSS ? r_deferred_skin_sss.GetFloat() : 0.0f, flInvAspect, 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 		}
 
 		Draw();
@@ -369,7 +383,7 @@ BEGIN_VS_SHADER( HL2RPM_DOF, "" )
 			const float c0[4] = { data.vecFrameTexel.x, data.vecFrameTexel.y, data.vecFrameTexel.z, data.vecFrameTexel.w };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecDoF.Base(), 1, true );
-			const float c2[4] = { data.vecLens.w, 0.0f, 0.0f, 0.0f };
+			const float c2[4] = { data.vecLens.w, data.vecHDR.x, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
 		}
 
@@ -451,6 +465,61 @@ BEGIN_VS_SHADER( HL2RPM_LOWHEALTH, "" )
 			pShaderAPI->SetPixelShaderConstant( 2, params[VIEWRECT]->GetVecValue(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 3, params[TEXELSIZE]->GetVecValue(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 4, params[BLURRECT]->GetVecValue(), 1, true );
+		}
+
+		Draw();
+	}
+END_SHADER
+
+BEGIN_VS_SHADER( HL2RPM_HDRBLIT, "" )
+	BEGIN_SHADER_PARAMS
+	END_SHADER_PARAMS
+
+	SHADER_INIT_PARAMS()
+	{
+	}
+
+	SHADER_INIT
+	{
+	}
+
+	SHADER_FALLBACK
+	{
+		return 0;
+	}
+
+	SHADER_DRAW
+	{
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( false );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableSRGBWrite( true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
+
+			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( SENDWORLDPOS, 0 );
+			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+
+			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_hdrblit_ps30 );
+			SET_STATIC_PIXEL_SHADER( hl2rpm_hdrblit_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+
+			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_hdrblit_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_hdrblit_ps30 );
+
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 		}
 
 		Draw();

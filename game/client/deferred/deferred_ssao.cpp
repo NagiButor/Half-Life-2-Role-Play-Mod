@@ -28,9 +28,9 @@
 
 #include "tier0/memdbgon.h"
 
-static ConVar r_deferred_ssao( "r_deferred_ssao", "1", FCVAR_ARCHIVE, "Screen-space ambient occlusion on the sky light" );
-static ConVar r_deferred_ssao_radius( "r_deferred_ssao_radius", "48", FCVAR_ARCHIVE, "SSAO radius (units)" );
-static ConVar r_deferred_ssao_intensity( "r_deferred_ssao_intensity", "1.3", FCVAR_ARCHIVE, "SSAO strength" );
+static ConVar r_deferred_ssao( "r_deferred_ssao", "1", FCVAR_ARCHIVE, "Ground-Truth Ambient Occlusion (GTAO) + Bent Normals" );
+static ConVar r_deferred_ssao_radius( "r_deferred_ssao_radius", "56", FCVAR_ARCHIVE, "GTAO world radius (units)" );
+static ConVar r_deferred_ssao_intensity( "r_deferred_ssao_intensity", "1.15", FCVAR_ARCHIVE, "GTAO contrast power" );
 static ConVar r_deferred_skyvis( "r_deferred_skyvis", "1", FCVAR_ARCHIVE, "Sky light dims under roofs and indoors (top-down occlusion map)" );
 static ConVar r_deferred_skyvis_indoor( "r_deferred_skyvis_indoor", "0.35", FCVAR_ARCHIVE, "Part of the sky light left deep indoors (0..1)" );
 

@@ -205,6 +205,7 @@ BEGIN_VS_SHADER( SDK_DecalModulate_dx9,
 			// shader that should only render during the composition stage (or non-deferred).
 			int iDeferredRenderStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
 			if ( iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER ||
+				 iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS ||
 				 iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
 			{
 				Draw( false );

@@ -371,25 +371,6 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 	m_pMat_Def[ DEF_MAT_LIGHT_RADIOSITY_BLEND ] = materials->FindMaterial( "deferred/radpass_blend", NULL );
 #endif // DEFCFG_ENABLE_RADIOSITY
 
-#if DEFCFG_DEFERRED_SHADING == 1
-	/*
-
-	deferred shading
-
-	*/
-
-	m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ] = new KeyValues( "SCREENSPACE_SHADING" );
-	if ( m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ] != NULL )
-		m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ]->SaveToFile( filesystem, "materials/deferred/screenspace_shading.vmt", "MOD" );
-
-	m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ] = new KeyValues( "SCREENSPACE_COMBINE" );
-	if ( m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ] != NULL )
-		m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ]->SaveToFile( filesystem, "materials/deferred/screenspace_combine.vmt", "MOD" );
-
-	m_pMat_Def[ DEF_MAT_SCREENSPACE_SHADING ] = materials->FindMaterial( "deferred/screenspace_shading", NULL );
-	m_pMat_Def[ DEF_MAT_SCREENSPACE_COMBINE ] = materials->FindMaterial( "deferred/screenspace_combine", NULL );
-#endif
-
 	m_pKV_Def[ DEF_MAT_DEBUG_SHADOW_ORTHO ] = new KeyValues( "DEBUG_SHADOW" );
 	if ( m_pKV_Def[ DEF_MAT_DEBUG_SHADOW_ORTHO ] != NULL )
 		m_pKV_Def[ DEF_MAT_DEBUG_SHADOW_ORTHO ]->SaveToFile( filesystem, "materials/deferred/debug_shadow.vmt", "MOD" );
@@ -535,6 +516,7 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 		m_pMat_Def[ DEF_MAT_LIGHT_VOLUME_BLEND ] = materials->CreateMaterial( "__volume_blend", m_pKV_Def[ DEF_MAT_LIGHT_VOLUME_BLEND ] );
 	}
 
+#if DEFCFG_ENABLE_RADIOSITY
 	/*
 
 	radiosity
@@ -586,21 +568,6 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 	m_pKV_Def[ DEF_MAT_LIGHT_RADIOSITY_BLEND ] = new KeyValues( "RADIOSITY_BLEND" );
 	if ( m_pKV_Def[ DEF_MAT_LIGHT_RADIOSITY_BLEND ] != NULL )
 		m_pMat_Def[ DEF_MAT_LIGHT_RADIOSITY_BLEND ] = materials->CreateMaterial( "__radpass_blend", m_pKV_Def[ DEF_MAT_LIGHT_RADIOSITY_BLEND ] );
-
-#if DEFCFG_DEFERRED_SHADING == 1
-	/*
-
-	deferred shading
-
-	*/
-
-	m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ] = new KeyValues( "SCREENSPACE_SHADING" );
-	if ( m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ] != NULL )
-		m_pMat_Def[ DEF_MAT_SCREENSPACE_SHADING ] = materials->CreateMaterial( "__screenspace_shading", m_pKV_Def[ DEF_MAT_SCREENSPACE_SHADING ] );
-
-	m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ] = new KeyValues( "SCREENSPACE_COMBINE" );
-	if ( m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ] != NULL )
-		m_pMat_Def[ DEF_MAT_SCREENSPACE_COMBINE ] = materials->CreateMaterial( "__screenspace_combine", m_pKV_Def[ DEF_MAT_SCREENSPACE_COMBINE ] );
 #endif
 
 	m_pKV_Def[ DEF_MAT_DEBUG_SHADOW_ORTHO ] = new KeyValues( "DEBUG_SHADOW" );
@@ -660,7 +627,8 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 
 	for ( IMaterial* material : m_pMat_Def )
 	{
-		material->Refresh();
+		if ( material )
+			material->Refresh();
 	}
 }
 

@@ -23,14 +23,16 @@
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
-#include "hl2rpm_sky_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
 sampler sBase						: register( s0 );	// the dirt, the tint and the frames of the pane (alpha: how much it covers)
 sampler sShadowDepth				: register( s1 );	// the sun's cascades (hardware compare)
 sampler sRainDepth					: register( s2 );	// the top-down rain map (hardware compare): a roof above?
 sampler sDepth						: register( s3 );	// the G-buffer depth of the main view
-sampler sScene						: register( s4 );	// the opaque scene (the engine copies it at the start of the translucent pass)
-sampler sSkyView					: register( s5 );	// the sky-view LUT of the procedural sky
+sampler sScene						: register( s4 );	// linear FP16 HDR opaque scene copy
+sampler sSkyIBL						: register( s5 );	// 256x128 FP16 Dynamic Prefiltered Sky IBL atlas
+sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
 
 const float3 g_vecEye				: register( c0 );
 const float3 g_vecLightDir			: register( c1 );	// direction to the sun (the moon at night)
@@ -51,9 +53,9 @@ const float4 g_vecRain				: register( c67 );	// x "covered" margin (rain map dep
 const float4 g_vecGlass2			: register( c68 );	// x scale of the sun's glint, y the opacity from which the texture is a frame (not glass), z the sky's light for the dirt (scale)
 const float4 g_matToScreen[4]		: register( c69 );	// world -> screen texture coordinates of the main view (c69 - c72)
 const float4 g_vecForward			: register( c73 );	// xyz the main view's forward (its G-buffer depth is along it), w 1 = trace reflections in the scene
-const float4 g_vecSSR				: register( c74 );	// x steps, y strength, z how thick a surface is taken to be (units), w first step
-const float4 g_vecSkyLightDir		: register( c75 );	// xyz the sun or the moon the sky is lit by
-const float4 g_vecSkySeen			: register( c76 );	// x exposure of the sky, y cloud coverage, z how much the clouds hide, w 1 = the sky-view LUT is valid
+const float4 g_vecSSR				: register( c74 );	// x steps, y strength, z thickness scale, w first step
+const float4 g_vecDepthMipInfo		: register( c75 );	// (wHalf, hHalf, atlasW, atlasH) of Depth Pyramid
+const float4 g_vecIBLFlags			: register( c76 );	// x 1 = SkyIBL valid, y 1 = DepthMip valid
 
 struct PS_INPUT
 {
@@ -61,6 +63,7 @@ struct PS_INPUT
 	float3 vWorldPos				: TEXCOORD1;
 	float4 vWorldNormal_Depth		: TEXCOORD2;
 	float4 vColor					: TEXCOORD3;
+	float2 vScreenPos				: VPOS;
 };
 
 // the sun at a point: the first cascade that holds it
@@ -89,83 +92,14 @@ float Covered( float3 p )
 	return 1.0f - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecRain.x, 0 ) ).x;
 }
 
-// the env BRDF of a roughness (Karis' fit, as EnvFresnel of common_deferred_fxc.h): what a surface
-// mirrors of its surroundings is F0 * x + y
-float2 EnvBRDF( float3 N, float3 V, float roughness )
-{
-	const float4 r = roughness * float4( -1.0f, -0.0275f, -0.572f, 0.022f ) + float4( 1.0f, 0.0425f, 1.04f, -0.04f );
-	const float a004 = min( r.x * r.x, exp2( -9.28f * saturate( dot( N, V ) ) ) ) * r.x + r.y;
-	return float2( -1.04f, 1.04f ) * a004 + r.zw;
-}
-
-// the sky by the direction mirrored: from its horizon to its zenith above, the ground below
-// (the horizon softer the rougher the pane)
+// Unified Prefiltered Sky IBL lookup (or hemisphere fallback when SkyIBL is unavailable)
 float3 SkyMirrored( float3 R, float flRoughness )
 {
-	// (the sky as it is seen - its light, the ambient, is many times dimmer than the sky on the screen)
-	const float3 vecSky = ( g_vecSkySeen.w > 0.5f ) ? HL2RPM_SkySeen( sSkyView, R, g_vecSkyLightDir.xyz, g_vecSkySeen )
-		: lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
+	if ( g_vecIBLFlags.x > 0.5f )
+		return SampleSkyIBL_Spec( sSkyIBL, R, flRoughness );
+	const float3 vecSky = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
 	const float flSoft = 0.04f + flRoughness * 0.5f;
 	return lerp( g_vecGround.rgb, vecSky, smoothstep( -flSoft, flSoft, R.z ) );
-}
-
-float2 ToScreen( float3 p, out float w )
-{
-	const float4 q = float4( p, 1.0f );
-	w = dot( g_matToScreen[3], q );
-	return float2( dot( g_matToScreen[0], q ), dot( g_matToScreen[1], q ) ) / max( w, 1e-3f );
-}
-
-// what the pane mirrors of the scene around: a march along the mirrored ray (steps growing with
-// the distance) against the main view's depth; the first point behind a visible surface - by less
-// than its thickness, or the ray only passed behind a thing in front of it - refined by bisection,
-// the scene's color there. conf fades toward the screen's edges and with the length of the ray.
-float3 TraceScene( float3 P, float3 R, out float conf )
-{
-	conf = 0.0f;
-	float tPrev = 0.0f;
-	float t = g_vecSSR.w;
-	const int nSteps = (int)g_vecSSR.x;
-	[loop]
-	for ( int i = 0; i < 20; i++ )
-	{
-		if ( i >= nSteps )
-			break;
-		const float3 q = P + R * t;
-		float w;
-		const float2 uv = ToScreen( q, w );
-		if ( w < 1.0f || any( uv < 0.0f ) || any( uv > 1.0f ) )
-			break;
-		const float d = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
-		const float behind = dot( g_vecForward.xyz, q - g_vecEye ) - d;
-		if ( d > 0.1f && behind > 0.0f && behind < g_vecSSR.z + ( t - tPrev ) * 1.2f )
-		{
-			float a = tPrev, b = t;
-			float2 uvHit = uv;
-			[unroll]
-			for ( int k = 0; k < 4; k++ )
-			{
-				const float m = ( a + b ) * 0.5f;
-				const float3 qm = P + R * m;
-				float wm;
-				const float2 uvm = ToScreen( qm, wm );
-				const float dm = tex2Dlod( sDepth, float4( uvm, 0, 0 ) ).x;
-				if ( dot( g_vecForward.xyz, qm - g_vecEye ) - dm > 0.0f )
-				{
-					b = m;
-					uvHit = uvm;
-				}
-				else
-					a = m;
-			}
-			const float2 edge = min( uvHit, 1.0f - uvHit );
-			conf = saturate( min( edge.x, edge.y ) * 10.0f ) * saturate( 1.0f - i / max( (float)nSteps, 1.0f ) * 0.7f );
-			return tex2Dlod( sScene, float4( uvHit, 0, 0 ) ).rgb;
-		}
-		tPrev = t;
-		t = t * 1.35f + 6.0f;
-	}
-	return 0.0f;
 }
 
 float4 main( const PS_INPUT In ) : COLOR
@@ -194,18 +128,23 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecRain.y > 0.5f )
 		flOpen = 1.0f - Covered( In.vWorldPos + N * 24.0f );
 
-	// what it mirrors
+	// what it mirrors (Unified Prefiltered Sky IBL + Hierarchical Depth-Pyramid SSR)
 	const float3 vecRoom = ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
 	float3 vecEnv = lerp( vecRoom, SkyMirrored( R, flRoughness ), flOpen );
-	const float2 vecEnvBRDF = EnvBRDF( N, V, flRoughness );
+	const float2 vecEnvBRDF = EnvBRDFApprox( saturate( dot( N, V ) ), flRoughness );
 	const float flFresnel = saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
 
-	// ...and what of the scene the main view sees: the houses across the street, the room behind the eye
 	[branch]
-	if ( g_vecForward.w > 0.5f && flFresnel * g_vecGlass.z > 0.02f )
+	if ( g_vecForward.w > 0.5f && g_vecIBLFlags.y > 0.5f && flFresnel * g_vecGlass.z > 0.02f )
 	{
 		float flConf;
-		const float3 vecScene = TraceScene( In.vWorldPos + N * 1.0f, R, flConf );
+		const float3 vecScene = TraceSSR_DepthPyramid(
+			sDepth, sDepthMip, sScene,
+			In.vWorldPos + N * 1.0f, R, V,
+			g_vecEye, g_vecForward.xyz,
+			g_matToScreen[0], g_matToScreen[1], g_matToScreen[3],
+			g_vecDepthMipInfo, In.vScreenPos,
+			min( (int)g_vecSSR.x, 24 ), g_vecSSR.w, max( g_vecSSR.z, 0.5f ), 12.0f, flConf );
 		vecEnv = lerp( vecEnv, vecScene, flConf * g_vecSSR.y );
 	}
 

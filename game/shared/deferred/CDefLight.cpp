@@ -508,8 +508,8 @@ void CDeferredLight::ApplyDataToLight()
 	m_pLight->flStyle_Speed = GetStyle_Speed();
 
 	m_pLight->iLighttype = GetLight_Type();
-	m_pLight->iFlags >>= DEFLIGHTGLOBAL_FLAGS_MAX_SHARED_BITS;
-	m_pLight->iFlags <<= DEFLIGHTGLOBAL_FLAGS_MAX_SHARED_BITS;
+	m_pLight->iFlags >>= DEFLIGHT_FLAGS_MAX_SHARED_BITS;
+	m_pLight->iFlags <<= DEFLIGHT_FLAGS_MAX_SHARED_BITS;
 	m_pLight->iFlags |= GetLight_Flags();
 	m_pLight->iCookieIndex = GetCookieIndex();
 

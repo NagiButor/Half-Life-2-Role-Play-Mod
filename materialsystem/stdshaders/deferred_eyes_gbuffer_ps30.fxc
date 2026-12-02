@@ -1,0 +1,75 @@
+// HL2RPM (Phase 2): Full 4-RT Deferred PBR G-Buffer pixel shader for DEFERRED_EYES.
+// Writes sclera + iris albedo, exact linear depth, smooth spherical cornea normal,
+// wet roughness (0.08), SHADINGMODEL_EYE, and gentle HDR glint emissive.
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+
+sampler BaseTextureSampler          : register( s0 ); // EnableSRGBRead(true)
+sampler IrisSampler                 : register( s1 ); // EnableSRGBRead(true)
+sampler GlintSampler                : register( s2 );
+
+const float4 cEyeScalars            : register( c0 ); // x=dilation, y=glintDamping, z=localBody, w=viewmodel
+const float4 g_vecCamOrigin         : register( c1 ); // xyz=cam origin
+const float4 g_vecCamForward        : register( c2 ); // xyz=cam forward, w=zScale
+const float4 g_vecEyeOrigin         : register( c3 ); // xyz=world EYEORIGIN
+
+struct PS_INPUT
+{
+	float2 baseTexCoord             : TEXCOORD0;
+	float2 irisTexCoord             : TEXCOORD1;
+	float2 glintTexCoord            : TEXCOORD2;
+	float3 vertAtten                : TEXCOORD3;
+	float4 worldPos_projPosZ        : TEXCOORD7;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0                 : COLOR0; // Albedo sRGB + AO
+	float4 vColor_1                 : COLOR1; // Linear depth
+	float4 vColor_2                 : COLOR2; // OctNormal + Roughness + Meta
+	float4 vColor_3                 : COLOR3; // Metalness + F0 + Transmission + Emissive
+};
+
+PS_OUTPUT main( PS_INPUT i )
+{
+	PS_OUTPUT Out;
+
+	const float4 baseSample  = tex2D( BaseTextureSampler, i.baseTexCoord );
+	const float4 irisSample  = tex2D( IrisSampler,        i.irisTexCoord );
+	const float4 glintSample = tex2D( GlintSampler,       i.glintTexCoord );
+
+	// Phase 7: Natural warm ivory sclera + subtle limbal ring depth around the iris border
+	const float2 irisDelta = i.irisTexCoord - 0.5f;
+	const float irisRad = length( irisDelta ) * 2.0f;
+	const float limbalRing = 1.0f - 0.16f * smoothstep( 0.68f, 0.92f, irisRad ) * ( 1.0f - smoothstep( 0.92f, 1.05f, irisRad ) );
+	const float3 scleraWarm = baseSample.rgb * float3( 0.98f, 0.95f, 0.93f );
+	float3 flAlbedoLinear = saturate( lerp( scleraWarm, irisSample.rgb * limbalRing, irisSample.a ) );
+
+	// Smooth spherical cornea normal from EYEORIGIN (fallback to geometric normal if EYEORIGIN is invalid)
+	const float3 worldPos = i.worldPos_projPosZ.xyz;
+	const float3 vecFromCenter = worldPos - g_vecEyeOrigin.xyz;
+	const float flDistCenter = length( vecFromCenter );
+	float3 geomN = normalize( cross( ddy( worldPos ), ddx( worldPos ) ) + 1e-6f );
+	if ( dot( geomN, g_vecCamOrigin.xyz - worldPos ) < 0.0f )
+		geomN = -geomN;
+	const float3 worldNormal = ( flDistCenter > 0.05f && flDistCenter < 8.0f )
+		? ( vecFromCenter / flDistCenter )
+		: geomN;
+
+	float flLinearDepth = WriteDepth( worldPos, g_vecCamOrigin.xyz, g_vecCamForward.xyz, g_vecCamForward.w );
+	if ( cEyeScalars.w > 0.5f )
+		flLinearDepth = clamp( flLinearDepth * 0.03f + 0.5f, 0.25f, 2.4f );
+
+	// Moist refractive cornea (rough=0.045, F0=3.8% -> crisp crystalline HDR catchlights from sky & lamps!)
+	const float flGlintLum = dot( glintSample.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) * cEyeScalars.y * 0.20f;
+	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.045f );
+	const float flPackedMeta = PackGBufferMeta( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false );
+
+	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), 0.92f );
+	Out.vColor_1 = float4( flLinearDepth, 0.0f, 0.0f, 1.0f );
+	Out.vColor_2 = float4( EncodeOctNormal( worldNormal ), flRoughness, flPackedMeta );
+	Out.vColor_3 = float4( 0.0f, 0.48f, 0.20f, EncodeGBufferEmissive( flGlintLum ) );
+
+	return Out;
+}

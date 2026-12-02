@@ -81,6 +81,10 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		SHADER_PARAM( DETAILBLENDFACTOR, SHADER_PARAM_TYPE_FLOAT, "1", "how much of the detail texture" )
 		SHADER_PARAM( DETAILBLENDMODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = mod2x (the only one done)" )
 
+		// HL2RPM (Phase 2): packed PBR map (R=AO, G=Roughness, B=Metalness) & ShadingModel override
+		SHADER_PARAM( MRAOTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "packed PBR map: R=AO, G=Roughness, B=Metalness" )
+		SHADER_PARAM( PBR_SHADINGMODEL, SHADER_PARAM_TYPE_INTEGER, "-1", "G-Buffer shading model ID (-1=auto, 0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)" )
+
 	END_SHADER_PARAMS
 
 	void SetupParmsGBuffer( defParms_gBuffer &p )
@@ -88,6 +92,8 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		p.bModel = false;
 
 		p.iAlbedo = BASETEXTURE;
+		p.iAlbedoHD = HDTEXTURE;
+		p.iAlbedo2HD = HDTEXTURE2;
 #if DEFCFG_DEFERRED_SHADING == 1
 		p.iAlbedo2 = BASETEXTURE2;
 		p.iAlbedo3 = BASETEXTURE3;
@@ -99,6 +105,23 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		p.iBumpmap4 = BUMPMAP4;
 
 		p.iPhongmap = PHONG_MAP;
+		p.iMRAO = MRAOTEXTURE;
+		p.iDetail = DETAIL;
+		p.iDetailScale = DETAILSCALE;
+		p.iDetailBlendFactor = DETAILBLENDFACTOR;
+		p.iDetailBlendMode = DETAILBLENDMODE;
+
+		p.iMetalness = PBR_METALNESS;
+		p.iSpecular = PBR_SPECULAR;
+		p.iTransmission = PBR_TRANSMISSION;
+		p.iGlassMask = PBR_GLASSMASK;
+		p.iShadingModel = PBR_SHADINGMODEL;
+		p.iBaseAlphaEnvmapMask = BASEALPHAENVMAPMASK;
+
+		p.iSelfIllumTint = SELFILLUMTINT;
+		p.iSelfIllumMask = SELFILLUMMASK;
+		p.iSelfIllumMaskInEnvmapAlpha = SELFILLUM_ENVMAPMASK_ALPHA;
+		p.iEnvmapMask = ENVMAPMASK;
 
 		p.iAlphatestRef = ALPHATESTREFERENCE;
 		p.iLitface = LITFACE;
@@ -220,6 +243,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			pbr.iGlossMask = PBR_GLOSSMASK;
 			pbr.iGloss = PHONG_EXP;
 			pbr.iGloss2 = PHONG_EXP2;
+			pbr.iShadingModel = PBR_SHADINGMODEL;
+			pbr.iTransmission = PBR_TRANSMISSION;
+			pbr.iGlassMask = PBR_GLASSMASK;
 			pbr.iSurfaceProp = SURFACEPROP;
 			pbr.iBaseTexture2 = BASETEXTURE2;
 			pbr.iBumpmap = BUMPMAP;
@@ -308,14 +334,17 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			: DEFERRED_RENDER_STAGE_INVALID;
 
 		const bool bDrawToGBuffer = DrawToGBuffer( params );
+		const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
+		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 
 		Assert( pShaderAPI == NULL ||
 			iDeferredRenderStage != DEFERRED_RENDER_STAGE_INVALID );
 
-		if ( bDrawToGBuffer )
+		if ( bDrawToGBuffer && ( !bTranslucent || bIsDecal ) )
 		{
+			const int iTargetGBufStage = bIsDecal ? DEFERRED_RENDER_STAGE_GBUFFER_DECALS : DEFERRED_RENDER_STAGE_GBUFFER;
 			if ( pShaderShadow != NULL ||
-				iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER )
+				iDeferredRenderStage == iTargetGBufStage )
 			{
 				defParms_gBuffer parms_gbuffer;
 				SetupParmsGBuffer( parms_gbuffer );
@@ -325,19 +354,22 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			else
 				Draw(false);
 
-			if ( pShaderShadow != NULL ||
-				iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			if ( !bIsDecal )
 			{
-				defParms_shadow parms_shadow;
-				SetupParmsShadow( parms_shadow );
-				DrawPassShadowPass( parms_shadow, this, params, pShaderShadow, pShaderAPI,
-					vertexCompression, pDefContext );
+				if ( pShaderShadow != NULL ||
+					iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+				{
+					defParms_shadow parms_shadow;
+					SetupParmsShadow( parms_shadow );
+					DrawPassShadowPass( parms_shadow, this, params, pShaderShadow, pShaderAPI,
+						vertexCompression, pDefContext );
+				}
+				else
+					Draw(false);
 			}
-			else
-				Draw(false);
 		}
 
-#if ( DEFCFG_DEFERRED_SHADING == 0 )
+		// Kept active for planar water/glass reflection & refraction sub-views (never called for main opaque world)
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
 		{
@@ -348,7 +380,6 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		}
 		else
 			Draw(false);
-#endif
 
 		if ( pShaderAPI != NULL && pDefContext->m_bMaterialVarsChanged )
 			pDefContext->m_bMaterialVarsChanged = false;

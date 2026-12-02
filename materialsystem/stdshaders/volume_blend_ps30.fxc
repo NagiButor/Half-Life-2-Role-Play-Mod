@@ -1,8 +1,22 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Full-Res 4-Tap Depth-Aware Bilateral Volumetric Upsample (volume_blend_ps30.fxc):
+// Matches Full-Res G-Buffer depth against the 4 surrounding Quarter-Res Mip 2
+// depths so bright volumetric beams & sun shafts stay razor-sharp against roofs,
+// pillars, weapons, and window frames with ZERO halo bleeding!
+//
+//=============================================================================//
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
-sampler sTex							: register( s0 );
+sampler sTex					: register( s0 ); // Quarter-Res FP16 blurred volumetrics
+sampler sDepthFull				: register( s1 ); // Full-Res G-Buffer linear depth
+sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+
+const float4 g_vecQTexel		: register( c0 ); // xy = 1/wQ, 1/hQ
+const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
 
 struct PS_INPUT
 {
@@ -11,14 +25,65 @@ struct PS_INPUT
 
 struct PS_OUTPUT
 {
-	float4 vColor_0				:	COLOR0;
+	float4 vColor_0				: COLOR0;
 };
 
 PS_OUTPUT main( const PS_INPUT In )
 {
+	const float2 uv = In.vTexCoord;
+	const float dFull = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x;
+	const bool bSkyFull = ( dFull <= 0.1f );
+
+	const float2 qTex = g_vecQTexel.xy;
+	const float2 fCoord = uv / qTex - 0.5f;
+	const float2 iBase = floor( fCoord );
+	const float2 fracUV = saturate( fCoord - iBase );
+	const float2 baseUV = ( iBase + 0.5f ) * qTex;
+
+	const float invTol = 1.0f / max( dFull * 0.10f, 18.0f );
+
+	float3 colSum = 0.0f;
+	float wSum = 0.0f;
+	float bestScore = -1.0f;
+	float3 bestCol = 0.0f;
+
+	[unroll]
+	for ( int oy = 0; oy < 2; oy++ )
+	{
+		const float wy = ( oy == 0 ) ? ( 1.0f - fracUV.y ) : fracUV.y;
+		[unroll]
+		for ( int ox = 0; ox < 2; ox++ )
+		{
+			const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
+			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * qTex );
+			const float dQ = SampleDepthPyramid( sDepthMip, uvTap, 2, g_vecDepthMipInfo );
+			const bool bSkyQ = ( dQ <= 0.1f );
+
+			float wDepth;
+			if ( bSkyFull != bSkyQ )
+				wDepth = 0.0f;
+			else if ( bSkyFull )
+				wDepth = 1.0f;
+			else
+				wDepth = exp( -abs( dQ - dFull ) * invTol );
+
+			const float3 tapCol = tex2Dlod( sTex, float4( uvTap, 0.0f, 0.0f ) ).rgb;
+			const float w = ( wx * wy ) * wDepth;
+			colSum += tapCol * w;
+			wSum += w;
+
+			const float score = wDepth * 10.0f + ( wx * wy );
+			if ( score > bestScore )
+			{
+				bestScore = score;
+				bestCol = tapCol;
+			}
+		}
+	}
+
+	const float3 finalVol = ( wSum > 1e-4f ) ? ( colSum / wSum ) : bestCol;
+
 	PS_OUTPUT Out;
-
-	Out.vColor_0 = tex2D( sTex, In.vTexCoord ) * GAMMA_LIGHT_SCALE;
-
+	Out.vColor_0 = float4( max( finalVol, 0.0f ), 0.0f );
 	return Out;
 }

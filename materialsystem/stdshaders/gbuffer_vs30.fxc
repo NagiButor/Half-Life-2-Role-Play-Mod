@@ -173,8 +173,10 @@ VS_OUTPUT main( const VS_INPUT In )
 		In.vBoneWeights, In.vBoneIndices,
 		worldPos, worldNormal, worldTangentS, worldTangentT );
 
-	worldTangentS = normalize( worldTangentS );
-	worldTangentT = normalize( worldTangentT );
+	float lenS = dot( worldTangentS, worldTangentS );
+	float lenT = dot( worldTangentT, worldTangentT );
+	worldTangentS = ( lenS > 1e-6f ) ? ( worldTangentS * rsqrt( lenS ) ) : float3( 0.0f, 0.0f, 0.0f );
+	worldTangentT = ( lenT > 1e-6f ) ? ( worldTangentT * rsqrt( lenT ) ) : float3( 0.0f, 0.0f, 0.0f );
 
 #else // TANGENTSPACE
 	DecompressVertex_Normal( In.vNormal, vNormal );

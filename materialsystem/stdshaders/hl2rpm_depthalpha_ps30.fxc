@@ -1,20 +1,19 @@
-//========= HL2RPM ============================================================//
+// STATIC: "MODE" "0..2"
 //
-// Soft particles for the deferred renderer: the depth of the opaque scene into the
-// frame's alpha, the way the stock shaders write it (WRITE_DEPTH_TO_DESTALPHA:
-// SoftParticleDepth of the projected z). The engine copies the frame into
-// _rt_FullFrameDepth right before the translucent pass, and SpriteCard with
-// $depthblend reads that alpha to fade particles where they cut into the scene.
-// The deferred composite left 1 there: every smoke puff and dust cloud ended in a
-// hard line on the floor and the walls.
+// MODE 0: Soft particles dest-alpha depth (writes SoftParticleDepth into alpha channel)
+// MODE 1: Restore main HW Z-buffer from G-Buffer _rt_defProjDepth (after planar water/glass sub-views)
+// MODE 2: Linear underwater fog over opaque underwater geometry in Full Deferred PBR
 //
 //=============================================================================//
 
 #include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
 
 sampler sDepth				: register( s0 );	// G-buffer linear depth (distance along the view direction)
+sampler sNormals			: register( s1 );	// G-buffer normals + packed meta (.a = Skybox3D flag)
 
-const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear of the view, z debug
+const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear, z debug / isHDR, w 0
+const float4 g_vecFogParams : register( c1 );	// Source PSREG_FOG_PARAMS (PixelFog)
 
 struct PS_INPUT
 {
@@ -22,6 +21,58 @@ struct PS_INPUT
 	float3 vecWorldRay			: TEXCOORD1;
 };
 
+#if MODE == 1
+struct PS_DEPTH_OUT
+{
+	float4 vColor				: COLOR0;
+	float  flDepth				: DEPTH;
+};
+
+PS_DEPTH_OUT main( const PS_INPUT In )
+{
+	PS_DEPTH_OUT Out;
+	Out.vColor = float4( 0, 0, 0, 0 );
+
+	const float d = tex2D( sDepth, In.vTexCoord ).x;
+	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
+
+	// Sky and 3D skybox pixels leave HW Z at 1.0 so main-world translucents & 3D skybox translucents sort accurately.
+	if ( d <= 0.1f || IsGBufferSkybox3D( flMeta ) )
+	{
+		Out.flDepth = 1.0f;
+	}
+	else if ( d < 2.5f )
+	{
+		// First-person viewmodel depth [0.25, 2.4] -> monotonic inside DepthRange [0.005, 0.095]
+		Out.flDepth = lerp( 0.005f, 0.095f, saturate( ( d - 0.25f ) / 2.15f ) );
+	}
+	else
+	{
+		// Exact inverse of D3D9 perspective projection: z_ndc = (zFar / (zFar - zNear)) * (1 - zNear / z_view)
+		Out.flDepth = saturate( g_vecProj.x * ( 1.0f - g_vecProj.y / max( d, g_vecProj.y + 1e-4f ) ) );
+	}
+	return Out;
+}
+#elif MODE == 2
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float d = tex2D( sDepth, In.vTexCoord ).x;
+	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
+	// Do not fog sky, 3D skybox, or viewmodel hands with deep water fog? Viewmodel IS underwater too!
+	clip( d - 0.1f );
+	if ( IsGBufferSkybox3D( flMeta ) )
+		clip( -1 );
+
+	// Standard Source linear range fog using exact engine fogParams layout:
+	// x = fogEnd / range, z = maxDensity, w = 1 / range
+	const float flViewDist = ( d < 2.5f ) ? max( ( d - 0.5f ) / 0.03f, 0.0f ) : ( d * length( In.vecWorldRay ) );
+	const float flFogFactor = clamp( flViewDist * g_vecFogParams.w + ( 1.0f - g_vecFogParams.x ), 0.0f, g_vecFogParams.z );
+	clip( flFogFactor - 0.001f );
+
+	// g_LinearFogColor is already linear (from DefaultFog() / c29)
+	return float4( g_LinearFogColor.rgb, flFogFactor );
+}
+#else
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float d = tex2D( sDepth, In.vTexCoord ).x;
@@ -41,3 +92,4 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	return float4( 0, 0, 0, flAlpha );
 }
+#endif

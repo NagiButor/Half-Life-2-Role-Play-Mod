@@ -9,14 +9,15 @@ void InitDeferredRTs( bool bInitial = false );
 void RequestDeferredRTRefresh();
 void ServiceDeferredRTRefresh();
 
-// HL2RPM: render scale - the 3D view drawn into a smaller frame (_rt_hl2rpm_scene) and stretched
-// to the screen. Latched with the screen-sized render targets: they all take the size of the
-// 3D frame then.
+// HL2RPM: render scale & Linear FP16 HDR scene target (_rt_hl2rpm_scene / _rt_hl2rpm_scenecopy).
+// When HDR scene is active (default), the 3D view renders in linear RGBA16F both at 1.0x native
+// and at <1.0x render scale, then resolves to the backbuffer via AgX/ACES tonemapping.
 bool DeferredRenderScale_IsActive();
+bool DeferredHDRScene_IsActive();
 void DeferredRenderScale_GetFrameSize( int &w, int &h );	// the 3D frame (the back buffer when not scaled)
 float DeferredRenderScale_GetScale();						// frame width / back buffer width (1 when not scaled)
-ITexture *GetDefRT_Scene();									// the 3D frame when scaled, else NULL
-ITexture *GetDefRT_SceneCopy();								// a copy of it for the passes that read the frame
+ITexture *GetDefRT_Scene();									// the 3D scene RT (RGBA16F HDR or scaled LDR), else NULL
+ITexture *GetDefRT_SceneCopy();								// matching copy of it for DoF, SSR, Glass, SSGI, refract blit
 // a render target the size of the 3D frame / iDivisor (1 or 4) - what the deferred passes draw
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags );
 
@@ -24,6 +25,7 @@ ITexture *GetDefRT_Normals();
 ITexture *GetDefRT_Depth();
 ITexture *GetDefRT_Albedo();
 ITexture *GetDefRT_Specular();
+ITexture *GetDefRT_Material();
 ITexture *GetDefRT_LightCtrl();
 ITexture *GetDefRT_Lightaccum();
 
@@ -34,6 +36,15 @@ ITexture *GetDefRT_SkyAtmoLUT();
 ITexture *GetDefRT_SkyAtmoTransmittanceLUT();
 ITexture *GetDefRT_SkyAtmoMultiScatteringLUT();
 ITexture *GetDefRT_SkyAtmoSkyViewLUT();
+
+// HL2RPM (Phase 3): Depth Pyramid, Dynamic Prefiltered Sky IBL, Unified 2-Tier SSR
+ITexture *GetDefRT_DepthMip();
+ITexture *GetDefRT_DepthQuarter();
+ITexture *GetDefRT_SkyIBLSrc();
+ITexture *GetDefRT_SkyIBL();
+ITexture *GetDefRT_SSR();
+ITexture *GetDefRT_SSRBlur();
+void GetDefRT_DepthMipLayout( int &wHalf, int &hHalf, int &atlasW, int &atlasH );
 
 ITexture *GetDefRT_RadiosityBuffer( int index );
 ITexture *GetDefRT_RadiosityNormal( int index );

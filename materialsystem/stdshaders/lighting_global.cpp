@@ -91,17 +91,29 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableAlphaWrites( true );
+			// Linear on RGBA16F HDR scene target; hardware sRGB on 8-bit LDR fallback
+			pShaderShadow->EnableSRGBWrite( true );
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-#if !DEFCFG_LIGHTCTRL_PACKING
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-#endif
-			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );	// HL2RPM weather map
-			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );	// HL2RPM cloud noise
-			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );	// HL2RPM ambient occlusion + sky visibility
-			pShaderShadow->EnableTexture( SHADER_SAMPLER8, true );	// HL2RPM sun caster depth (PCSS)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defNormals
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // CSM shadow depth
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_defAlbedo (HW sRGB->linear!)
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // weather map
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // cloud noise
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // SSAO + SkyVisibility
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER7, true ); // _rt_defMaterial
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER8, true ); // CSM raw caster depth (PCSS)
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // _rt_hl2rpm_sky_ibl (Phase 3 Dynamic Sky IBL)
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -130,9 +142,8 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
-#if !DEFCFG_LIGHTCTRL_PACKING
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_LightCtrl() );
-#endif
+			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Albedo() );
+			BindTexture( SHADER_SAMPLER7, GetDeferredExt()->GetTexture_Material() );
 
 			if ( data.bShadow )
 			{
@@ -230,16 +241,21 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				r_deferred_contact_shadows_distance.GetFloat(), bContact ? r_deferred_contact_shadows_strength.GetFloat() : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 19, flContact, 1, true );
 
-			// HL2RPM (PBR): the sun's reflection; the light around the point as a surface
-			// mirrors it - less of it looking down at the ground, more looking up at the sky
+			// HL2RPM (PBR): sun specular scale, ambient env bottom/top scale, min sun roughness
+			extern ConVar r_deferred_pbr_debug;
 			const float flEnv = r_deferred_pbr_env.GetFloat();
-			float flPBR[4] = { r_deferred_pbr_sun.GetFloat(), 0.5f * flEnv, 1.3f * flEnv, r_deferred_pbr_sun_roughness.GetFloat() };
+			float flPBR[4] = { r_deferred_pbr_sun.GetFloat(), 0.45f * flEnv, 1.15f * flEnv, r_deferred_pbr_sun_roughness.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 20, flPBR, 1, true );
-			// (the wetness of the weather: 0 dry .. 1 soaked)
-			const weatherData_t &wetWeather = GetDeferredExt()->GetWeatherData();
-			const float flWetness = wetWeather.bEnabled ? clamp( wetWeather.vecRainParams.y, 0.0f, 1.0f ) * r_deferred_pbr_wet.GetFloat() : 0.0f;
-			float flPBRWet[4] = { flWetness, r_deferred_pbr_wet_roughness.GetFloat(), 0.0f, 0.0f };
-			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 21, flPBRWet, 1, true );
+
+			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
+			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
+			if ( bSkyIBL )
+				BindTexture( SHADER_SAMPLER9, pSkyIBL );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
+
+			float flPBRDebug[4] = { (float)clamp( r_deferred_pbr_debug.GetInt(), 0, 2 ), bSkyIBL ? 1.0f : 0.0f, 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 21, flPBRDebug, 1, true );
 
 			// HL2RPM: the sun through the leaves of a crown (c80)
 			float flFoliage[4];

@@ -1,3 +1,12 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Purpose: Rewritten Physically-Based Point & Spot Volumetric Lighting Pass.
+//          Kills the 1,500-combo VOLUME_SAMPLES/VOLUME_LOD explosion & deletes
+//          _rt_VolumPrepass completely in favor of exact analytical ray-sphere
+//          and ray-cone intersection + Beer-Lambert + Henyey-Greenstein Mie
+//          scattering + IGN jitter + animated 3D dust/mist!
+//
+//=============================================================================//
 
 #include "deferred_includes.h"
 
@@ -7,13 +16,18 @@
 
 #include "tier0/memdbgon.h"
 
+static ConVar r_deferred_volumetrics_samples( "r_deferred_volumetrics_samples", "28", FCVAR_ARCHIVE,
+	"Raymarch step count for point & spot volumetric lights (12..48)", true, 12, true, 48 );
+static ConVar r_deferred_volumetrics_intensity( "r_deferred_volumetrics_intensity", "1.0", FCVAR_ARCHIVE,
+	"Master intensity scale for point & spot volumetric lights", true, 0.0f, true, 4.0f );
+static ConVar r_deferred_volumetrics_mist( "r_deferred_volumetrics_mist", "1.0", FCVAR_ARCHIVE,
+	"Animated 3D dust/mist density variation inside volumetric lamp beams (0..1.5)", true, 0.0f, true, 1.5f );
 
 void InitParmsLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader, IMaterialVar **params )
 {
 	if ( !PARM_DEFINED( info.iLightTypeVar ) )
 		params[ info.iLightTypeVar ]->SetIntValue( DEFLIGHTTYPE_POINT );
 }
-
 
 void InitPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader, IMaterialVar **params )
 {
@@ -25,8 +39,7 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 {
 	const bool bWorldProjection = PARM_SET( info.iWorldProjection );
 	const int iLightType = PARM_INT( info.iLightTypeVar );
-
-	const bool bPoint = iLightType == DEFLIGHTTYPE_POINT;
+	const bool bPoint = ( iLightType == DEFLIGHTTYPE_POINT );
 
 	SHADOW_STATE
 	{
@@ -35,15 +48,19 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		pShaderShadow->EnableDepthWrites( false );
 		pShaderShadow->EnableAlphaWrites( false );
 		pShaderShadow->EnableCulling( true );
+		pShaderShadow->EnableSRGBWrite( false ); // Writes Linear FP16 into _rt_VolumAccum_0!
 
 		pShader->EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 
-		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_hl2rpm_depth_mip (Quarter-Res Mip 2!)
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth (fallback)
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 
 		for ( int i = 0; i < FREE_LIGHT_SAMPLERS; i++ )
 		{
 			pShaderShadow->EnableTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), true );
+			pShaderShadow->EnableSRGBRead( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), false );
 		}
 
 		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
@@ -76,25 +93,13 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		pShaderAPI->SetDefaultState();
 
 		CDeferredExtension *pExt = GetDeferredExt();
-
-		const volumeData_t &vData = GetDeferredExt()->GetVolumeData();
+		const volumeData_t &vData = pExt->GetVolumeData();
 
 		Assert( pExt->GetActiveLightData() != NULL );
 		Assert( pExt->GetActiveLights_NumRows() != NULL );
 
 		const int iNumShadowedCookied = ( vData.bHasShadow && vData.bHasCookie ) ? 1 : 0;
 		const int iNumShadowed = ( vData.bHasShadow && !vData.bHasCookie ) ? 1 : 0;
-
-#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
-		const int iVolumeLOD = vData.iLOD;
-#endif
-#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-		const int iVolumeSamples = Clamp( vData.iSamples, 1, 100 );
-#endif
-
-		Assert( ( iNumShadowedCookied + iNumShadowed ) <= 1 );
-		Assert( iNumShadowedCookied <= pExt->GetNumActiveLights_ShadowedCookied() );
-		Assert( iNumShadowed <= pExt->GetNumActiveLights_Shadowed() );
 
 		DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 		SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
@@ -106,16 +111,6 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 				DECLARE_DYNAMIC_PIXEL_SHADER( volumpass_point_ps30 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_SHADOWED_COOKIE, iNumShadowedCookied );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_SHADOWED, iNumShadowed );
-#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_LOD, iVolumeLOD );
-#else
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_LOD, 0 );
-#endif
-#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_SAMPLES, iVolumeSamples );
-#else
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_SAMPLES, 1 );
-#endif
 				SET_DYNAMIC_PIXEL_SHADER( volumpass_point_ps30 );
 			}
 			break;
@@ -124,45 +119,39 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 				DECLARE_DYNAMIC_PIXEL_SHADER( volumpass_spot_ps30 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_SHADOWED_COOKIE, iNumShadowedCookied );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( NUM_SHADOWED, iNumShadowed );
-#if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_LOD, iVolumeLOD );
-#else
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_LOD, 0 );
-#endif
-#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_SAMPLES, iVolumeSamples );
-#else
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( VOLUME_SAMPLES, 1 );
-#endif
 				SET_DYNAMIC_PIXEL_SHADER( volumpass_spot_ps30 );
 			}
 			break;
 		}
 
-		pShader->BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_VolumePrePass() );
-		pShader->BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+		ITexture *pDepthMip = pExt->GetTexture_DepthMip();
+		if ( pDepthMip && !pDepthMip->IsError() )
+			pShader->BindTexture( SHADER_SAMPLER0, pDepthMip );
+		else
+			pShader->BindTexture( SHADER_SAMPLER0, pExt->GetTexture_Depth() );
+		pShader->BindTexture( SHADER_SAMPLER1, pExt->GetTexture_Depth() );
 
 		int iSampler = 0;
 		int iShadow = vData.iSamplerOffset;
 		int iCookie = vData.iSamplerOffset;
 
-		for ( ; iSampler < (iNumShadowedCookied*2);)
+		for ( ; iSampler < ( iNumShadowedCookied * 2 ); )
 		{
-			ITexture *pDepth = bPoint ? GetDeferredExt()->GetTexture_ShadowDepth_DP(iShadow) :
-				GetDeferredExt()->GetTexture_ShadowDepth_Proj(iShadow);
+			ITexture *pDepth = bPoint ? pExt->GetTexture_ShadowDepth_DP( iShadow )
+				: pExt->GetTexture_ShadowDepth_Proj( iShadow );
 
 			pShader->BindTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + iSampler ), pDepth );
-			pShader->BindTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + iSampler + 1 ), GetDeferredExt()->GetTexture_Cookie(iCookie) );
+			pShader->BindTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + iSampler + 1 ), pExt->GetTexture_Cookie( iCookie ) );
 
 			iSampler += 2;
 			iShadow++;
 			iCookie++;
 		}
 
-		for ( ; iSampler < (iNumShadowedCookied*2+iNumShadowed); )
+		for ( ; iSampler < ( iNumShadowedCookied * 2 + iNumShadowed ); )
 		{
-			ITexture *pDepth = bPoint ? GetDeferredExt()->GetTexture_ShadowDepth_DP(iShadow) :
-				GetDeferredExt()->GetTexture_ShadowDepth_Proj(iShadow);
+			ITexture *pDepth = bPoint ? pExt->GetTexture_ShadowDepth_DP( iShadow )
+				: pExt->GetTexture_ShadowDepth_Proj( iShadow );
 
 			pShader->BindTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + iSampler ), pDepth );
 
@@ -173,6 +162,22 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		const int frustumReg = bWorldProjection ? 3 : VERTEX_SHADER_SHADER_SPECIFIC_CONST_0;
 		CommitBaseDeferredConstants_Frustum( pShaderAPI, frustumReg, !bWorldProjection );
 		CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
+
+		// c1: Depth Pyramid Atlas info (wHalf, hHalf, atlasW, atlasH) - matches quarter-res Mip 2!
+		pShaderAPI->SetPixelShaderConstant( 1, pExt->GetDepthMipAtlasInfo().Base(), 1, true );
+
+		// c2: Volumetric physical parameters:
+		//   x = step count (12..48), y = time (animated 3D mist), z = weather-coupled scattering intensity, w = mist strength
+		const weatherData_t &w = pExt->GetWeatherData();
+		const float flFogBoost = w.bEnabled ? ( 1.0f + clamp( w.vecFogParams.x * 1.4f + w.vecRainParams.x * 0.6f, 0.0f, 1.5f ) ) : 1.0f;
+		const float flSteps = (float)clamp( ( vData.iSamples > 0 ) ? Min( vData.iSamples, r_deferred_volumetrics_samples.GetInt() ) : r_deferred_volumetrics_samples.GetInt(), 12, 48 );
+		const float flVolParams[4] = {
+			flSteps,
+			(float)pShaderAPI->CurrentTime(),
+			r_deferred_volumetrics_intensity.GetFloat() * flFogBoost,
+			r_deferred_volumetrics_mist.GetFloat()
+		};
+		pShaderAPI->SetPixelShaderConstant( 2, flVolParams, 1, true );
 
 		pShaderAPI->SetPixelShaderConstant( FIRST_SHARED_LIGHTDATA_CONSTANT,
 			pExt->GetActiveLightData() + vData.iDataOffset,

@@ -141,7 +141,7 @@ static void UpdateBounceLight( BounceLight_t &b, const def_light_t *src )
 	}
 	else
 	{
-		k = 0.8f;
+		k = 0.65f;
 	}
 	k *= r_deferred_bounce_scale.GetFloat();
 
@@ -165,8 +165,8 @@ static void UpdateBounceLight( BounceLight_t &b, const def_light_t *src )
 	l->ang.Init();
 	l->iLighttype = DEFLIGHTTYPE_POINT;
 	l->col_diffuse = col;
-	// surfaces facing away from it (the lit floor itself, backs) still get a soft fill
-	l->col_ambient = col * 0.4f;
+	// Soft room-wide ambient fill complements near/mid-range screen-space SSGI without washing out corners
+	l->col_ambient = col * 0.25f;
 	l->flRadius = flRadius;
 	l->flFalloffPower = 1.3f;
 

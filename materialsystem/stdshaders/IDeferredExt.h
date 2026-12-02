@@ -202,17 +202,27 @@ struct ssaoData_t
 };
 
 // HL2RPM: camera sky visibility (0 closed room .. 1 open sky) for indoor sunshaft dust / dust motes
-// and sky ambient helpers (GI removed; bEnabled stays false so sky ambient stays at map default).
+// HL2RPM (Phase 4): Temporal Multi-Bounce SSGI + camera sky visibility data.
 struct giData_t
 {
 	giData_t()
 	{
 		bEnabled = false;
-		vecParams2.Init( 1.0f, 1.0f, 0.0f, 0.0f );
+		vecParams0.Init( 1.25f, 0.55f, 0.85f, 6.0f );
+		vecParams1.Init( 380.0f, 12.0f, 0.0f, 0.0f );
+		vecParams2.Init( 1.0f, 1.0f, 0.0f, 0.12f );
+		vecPrevCamPos.Init();
+		vecPrevCamFwd.Init( 1.0f, 0.0f, 0.0f, 0.0f );
+		matPrevViewToScreenTex.Identity();
 	}
 
-	bool bEnabled;
-	Vector4D vecParams2;		// x camera sky visibility (0..1, for volumpass_sun/weather_motes), y sky boost, z sky desat, w unused
+	bool bEnabled;				// true when Temporal SSGI is active
+	Vector4D vecParams0;		// x intensity, y multi-bounce feedback, z sky-through-window bounce, w rays per pixel (4/6/8)
+	Vector4D vecParams1;		// x max world distance, y march steps, z frameIndex (0..1023), w historyValid (0/1)
+	Vector4D vecParams2;		// x camera sky visibility (0..1), y sky boost (1.0), z debug mode (0..4), w min temporal alpha
+	Vector4D vecPrevCamPos;		// xyz previous frame camera origin
+	Vector4D vecPrevCamFwd;		// xyz previous frame camera unit forward
+	VMatrix matPrevViewToScreenTex; // previous frame world -> main view screen texture coords
 };
 
 inline float GetGISkyBoostFor( float flBoost, const giData_t &gi, const weatherData_t &w )
@@ -261,6 +271,7 @@ struct postfxData_t
 		vecLumBlocks.Init();
 		vecFrameToBloom.Init();
 		vecFrameTexel.Init();
+		vecHDR.Init( 0.0f, 1.0f, 1.0f, 0.0f );
 		for ( int i = 0; i < POSTFX_LEVELS; i++ )
 		{
 			vecLevelTexel[i].Init();
@@ -280,6 +291,7 @@ struct postfxData_t
 	Vector4D vecLumBlocks;		// xy one block of the frame (uv) / texel size of the block target, zw blocks in x / y
 	Vector4D vecFrameToBloom;	// xy frame uv -> bloom uv scale, zw offset
 	Vector4D vecFrameTexel;		// xy 1 / frame texture size, zw frame texture size
+	Vector4D vecHDR;			// x 1 = linear FP16 HDR input, y tonemapper (0 legacy, 1 AgX, 2 ACES, 3 PBR Neutral), z exposure bias, w 1 = post-tonemap FXAA/CAS handles grain
 	Vector4D vecLevelTexel[ POSTFX_LEVELS ];	// xy texel size of the level's target, z upsample radius, w weight when added
 	Vector4D vecLevelRect[ POSTFX_LEVELS ];		// uv rectangle of the level in its target (xy min, zw max)
 };
@@ -382,9 +394,23 @@ public:
 	// HL2RPM: what of the world each point light reaches (deferred_lightreach.cpp: traced free
 	// distances, a cube of REACH_N x REACH_N per face and light) - lamps do not light through walls
 	virtual void CommitTexture_LightReach( ITexture *pReach ) = 0;
+
+	// HL2RPM: linear FP16 HDR scene pipeline state and scene-copy texture (SSR / glass / SSGI)
+	virtual void CommitHDRSceneActive( const bool &bHDRScene ) = 0;
+	virtual void CommitTexture_SceneCopy( ITexture *pSceneCopy ) = 0;
+
+	// HL2RPM (Phase 3): Depth Pyramid, Dynamic Prefiltered Sky IBL, Unified 2-Tier SSR, Local Cubemap
+	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter ) = 0;
+	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo ) = 0;
+	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL ) = 0;
+	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur ) = 0;
+	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube ) = 0;
+
+	// HL2RPM (Phase 4): Half-Res Temporal Multi-Bounce SSGI render targets
+	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion016"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion020"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -464,6 +490,33 @@ public:
 	virtual void CommitTexture_LightReach( ITexture *pReach );
 	inline ITexture *GetTexture_LightReach() { return m_pTexLightReach; }
 
+	virtual void CommitHDRSceneActive( const bool &bHDRScene );
+	inline bool IsHDRSceneActive() const { return m_bHDRSceneActive; }
+
+	virtual void CommitTexture_SceneCopy( ITexture *pSceneCopy );
+	inline ITexture *GetTexture_SceneCopy() { return m_pTexSceneCopy; }
+
+	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter );
+	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo );
+	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL );
+	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur );
+	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube );
+	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised );
+
+	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
+	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
+	inline const Vector4D &GetDepthMipAtlasInfo() const { return m_vecDepthMipAtlasInfo; }
+	inline ITexture *GetTexture_SkyIBLSrc() { return m_pTexSkyIBLSrc; }
+	inline ITexture *GetTexture_SkyIBL() { return m_pTexSkyIBL; }
+	inline ITexture *GetTexture_SSR() { return m_pTexSSR; }
+	inline ITexture *GetTexture_SSRBlur() { return m_pTexSSRBlur; }
+	inline ITexture *GetTexture_LocalCubemap() { return m_pTexLocalCubemap; }
+	inline ITexture *GetTexture_SSGIRaw() { return m_pTexSSGIRaw; }
+	inline ITexture *GetTexture_SSGIHistPrev() { return m_pTexSSGIHistPrev; }
+	inline ITexture *GetTexture_SSGIHistCur() { return m_pTexSSGIHistCur; }
+	inline ITexture *GetTexture_SSGIDepthPrev() { return m_pTexSSGIDepthPrev; }
+	inline ITexture *GetTexture_SSGIDenoised() { return m_pTexSSGIDenoised; }
+
 	inline ITexture *GetTexture_ShadowDepthRaw_Ortho( const int &index ) { return m_pTexShadowDepthRaw_Ortho[ index ]; }
 	inline ITexture *GetTexture_SSAO() { return m_pTexSSAO; }
 	inline ITexture *GetTexture_SSAOBlur() { return m_pTexSSAOBlur; }
@@ -511,6 +564,7 @@ public:
 #elif DEFCFG_DEFERRED_SHADING == 1
 	inline ITexture *GetTexture_Albedo();
 	inline ITexture *GetTexture_Specular();
+	inline ITexture *GetTexture_Material() { return m_pTexSpecular; }
 #endif
 	inline ITexture *GetTexture_ShadowDepth_Ortho( const int &index );
 	inline ITexture *GetTexture_ShadowDepth_DP( const int &index );
@@ -588,6 +642,23 @@ private:
 	postfxData_t m_dataPostFX;
 
 	ITexture *m_pTexLightReach;
+
+	bool m_bHDRSceneActive;
+	ITexture *m_pTexSceneCopy;
+
+	ITexture *m_pTexDepthMip;
+	ITexture *m_pTexDepthQuarter;
+	Vector4D m_vecDepthMipAtlasInfo;
+	ITexture *m_pTexSkyIBLSrc;
+	ITexture *m_pTexSkyIBL;
+	ITexture *m_pTexSSR;
+	ITexture *m_pTexSSRBlur;
+	ITexture *m_pTexLocalCubemap;
+	ITexture *m_pTexSSGIRaw;
+	ITexture *m_pTexSSGIHistPrev;
+	ITexture *m_pTexSSGIHistCur;
+	ITexture *m_pTexSSGIDepthPrev;
+	ITexture *m_pTexSSGIDenoised;
 };
 
 float *CDeferredExtension::GetOriginBase()

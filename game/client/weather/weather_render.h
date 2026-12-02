@@ -45,6 +45,10 @@ float WeatherRender_GetSkyLightIlluminance();
 // the global light before a lightning flash takes it over (sky and clouds keep the sun / moon)
 void WeatherRender_SetSkyLight( const lightData_Global_t &light );
 void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t &light );
+void WeatherRender_WetGBuffer( const CViewSetup &view );
+void DeferredBuildDepthPyramid( const CViewSetup &view );
+void DeferredUpdateSkyIBL( bool bForce = false );
+void DeferredRenderIBLSSR( const CViewSetup &view );
 void WeatherRender_Clouds( const CViewSetup &view );
 void WeatherRender_SetCloudTextureValid( bool bValid );
 bool WeatherRender_IsCloudTextureValid();

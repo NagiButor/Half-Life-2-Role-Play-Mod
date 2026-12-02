@@ -6,7 +6,7 @@
 
 #include "tier0/memdbgon.h"
 
-ConVar r_flashlightvolumetrics("r_flashlightvolumetrics", "0", FCVAR_ARCHIVE);
+ConVar r_flashlightvolumetrics("r_flashlightvolumetrics", "1", FCVAR_ARCHIVE);
 
 CFlashlightEffectDeferred::CFlashlightEffectDeferred( int nEntIndex ) : CFlashlightEffect( nEntIndex )
 {
@@ -65,7 +65,7 @@ void CFlashlightEffectDeferred::UpdateLight( const Vector &vecPos, const Vector 
 	else
 		m_pDefLight->iFlags &= ~DEFLIGHT_SHADOW_ENABLED;
 
-	const bool bDoVolumetrics = m_bForceVolumetrics || ( r_flashlightvolumetrics.GetBool() && input->CAM_IsThirdPerson() );
+	const bool bDoVolumetrics = m_bForceVolumetrics || r_flashlightvolumetrics.GetBool();
 	if ( bDoVolumetrics )
 		m_pDefLight->iFlags |= DEFLIGHT_VOLUMETRICS_ENABLED;
 	else

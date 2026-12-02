@@ -187,7 +187,10 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="deferred_decal.cpp" />
     <ClCompile Include="deferred_glass.cpp" />
     <ClCompile Include="hl2rpm_mirror.cpp" />
+    <ClCompile Include="hl2rpm_depth_mip.cpp" />
+    <ClCompile Include="hl2rpm_sky_ibl.cpp" />
     <ClCompile Include="weather_post.cpp" />
+    <ClCompile Include="weather_wet_gbuf.cpp" />
     <ClCompile Include="weather_rain.cpp" />
     <ClCompile Include="volumpass_sun.cpp" />
     <ClCompile Include="blur.cpp" />

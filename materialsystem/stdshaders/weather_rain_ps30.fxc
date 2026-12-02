@@ -36,13 +36,13 @@ float4 main( const PS_INPUT In ) : COLOR
 		clip( exposed - 0.5 );
 	}
 
-	// thin bright core across the streak, soft ends along it
+	// Phase 6: Fine, sharp, translucent refractive rain streaks (no chalky white scratches!)
 	float across = ( In.vCorner.x - 0.5 ) * 2.0;
 	float along = In.vCorner.y;
-	float profile = exp( -across * across * 3.5 ) * smoothstep( 0.0, 0.25, along ) * smoothstep( 1.0, 0.6, along );
+	float profile = exp( -across * across * 7.5 ) * smoothstep( 0.0, 0.22, along ) * smoothstep( 1.0, 0.55, along );
 
-	float3 color = ( g_vecSkyHorizon.rgb * 1.1 + g_vecSkyZenith.rgb * 0.5 + g_vecLight.rgb * 0.08 ) * ( 0.7 + 0.6 * In.vFade.y );
-	color += float3( 0.75, 0.82, 1.0 ) * g_vecLight.w * 1.5;
+	float3 color = ( g_vecSkyHorizon.rgb * 0.72 + g_vecSkyZenith.rgb * 0.34 + g_vecLight.rgb * 0.10 ) * ( 0.65 + 0.55 * In.vFade.y );
+	color += float3( 0.78, 0.85, 1.0 ) * g_vecLight.w * 1.4;
 
 	float alpha = profile * In.vFade.x * g_vecAlpha.x;
 	return float4( color, saturate( alpha ) );

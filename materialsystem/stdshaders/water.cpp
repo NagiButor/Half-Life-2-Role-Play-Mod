@@ -619,7 +619,9 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 				c11[3] = r_deferred_water_viewangle.GetBool() ? 1.0f : 0.0f;
 				if ( r_deferred_water_debugview.GetInt() > 0 )
 					c11[3] = 1.0f + r_deferred_water_debugview.GetInt();
-				pLightAccum = r_deferred_water_lit.GetBool() ? GetDeferredExt()->GetTexture_LightAccum() : NULL;
+				// HL2RPM (Phase 2): _rt_LightAccum is deleted; sample linear HDR SceneCopy (albedo * irradiance)
+				// and compensate for typical underwater floor albedo (~0.38 -> * 2.6) to estimate irradiance.
+				pLightAccum = r_deferred_water_lit.GetBool() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
 				if ( pLightAccum )
 				{
 					const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
@@ -635,7 +637,7 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 					const Vector vecSky = light.ambh.AsVector3D() * GetGISkyBoost( GetDeferredExt()->GetGIData(), weather );
 					const Vector vecOpen = vecSun * clamp( flUp, 0.0f, 1.0f ) + vecSky;
 					const float flOpen = MAX( vecOpen.x * 0.3f + vecOpen.y * 0.59f + vecOpen.z * 0.11f, 0.002f );
-					c11[0] = 1.0f / flOpen;
+					c11[0] = 2.6f / flOpen;
 					c11[1] = 1.5f / flWorld;
 					// (the least where the sky is in sight: the sky's light and a part of all of it)
 					const float flScatter = r_deferred_water_scatter.GetFloat();
@@ -731,6 +733,30 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 			pShaderAPI->GetWorldSpaceCameraPosition( vEyePos );
 			vEyePos[3] = 0.0f;
 			pShaderAPI->SetPixelShaderConstant( 9, vEyePos );
+
+			// Phase 6: Direct Linear HDR GGX Sun/Moon Specular Sparkle on water waves (c19..c20)
+			float c19[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+			float c20[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			if ( GetDeferredExt()->IsDeferredLightingEnabled() && params[ABOVEWATER]->GetIntValue() != 0 )
+			{
+				const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+				if ( light.bEnabled && light.vecLight.z > 0.01f )
+				{
+					Vector vecL = light.vecLight.AsVector3D();
+					if ( vecL.LengthSqr() > 1e-6f )
+						vecL.NormalizeInPlace();
+					c19[0] = vecL.x;
+					c19[1] = vecL.y;
+					c19[2] = vecL.z;
+					c19[3] = 1.0f;
+					c20[0] = Max( light.diff.x, 0.0f );
+					c20[1] = Max( light.diff.y, 0.0f );
+					c20[2] = Max( light.diff.z, 0.0f );
+					c20[3] = 0.0f;
+				}
+			}
+			pShaderAPI->SetPixelShaderConstant( 19, c19, 1 );
+			pShaderAPI->SetPixelShaderConstant( 20, c20, 1 );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_water_vs20 );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_water_vs20 );

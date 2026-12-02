@@ -56,8 +56,11 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		SHADER_PARAM( BASEALPHAENVMAPMASK, SHADER_PARAM_TYPE_BOOL, "", "" )
 		SHADER_PARAM( PHONG, SHADER_PARAM_TYPE_BOOL, "", "" )
 		SHADER_PARAM( PHONGEXPONENT, SHADER_PARAM_TYPE_FLOAT, "", "" )
+		SHADER_PARAM( PHONGEXPONENTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "" )
 		SHADER_PARAM( PHONGBOOST, SHADER_PARAM_TYPE_FLOAT, "", "" )
 		SHADER_PARAM( BASEMAPALPHAPHONGMASK, SHADER_PARAM_TYPE_BOOL, "", "" )
+		SHADER_PARAM( PHONGALBEDOTINT, SHADER_PARAM_TYPE_BOOL, "", "" )
+		SHADER_PARAM( HDTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "delit / high-res albedo replacement" )
 
 		// HL2RPM: the wind in a tree (1 = the trunk leans, 2 = and the leaves shiver), the light
 		// through leaves
@@ -70,6 +73,10 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		SHADER_PARAM( DETAILBLENDFACTOR, SHADER_PARAM_TYPE_FLOAT, "1", "how much of the detail texture" )
 		SHADER_PARAM( DETAILBLENDMODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = mod2x (the only one done)" )
 
+		// HL2RPM (Phase 2): packed PBR map (R=AO, G=Roughness, B=Metalness) & ShadingModel override
+		SHADER_PARAM( MRAOTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "packed PBR map: R=AO, G=Roughness, B=Metalness" )
+		SHADER_PARAM( PBR_SHADINGMODEL, SHADER_PARAM_TYPE_INTEGER, "-1", "G-Buffer shading model ID (-1=auto, 0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)" )
+
 	END_SHADER_PARAMS
 
 	void SetupParmsGBuffer( defParms_gBuffer &p )
@@ -77,8 +84,27 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		p.bModel = true;
 
 		p.iAlbedo = BASETEXTURE;
+		p.iAlbedoHD = HDTEXTURE;
 		p.iBumpmap = BUMPMAP;
 		p.iPhongmap = PHONG_MAP;
+		p.iPhongExpTex = PHONGEXPONENTTEXTURE;
+		p.iMRAO = MRAOTEXTURE;
+		p.iDetail = DETAIL;
+		p.iDetailScale = DETAILSCALE;
+		p.iDetailBlendFactor = DETAILBLENDFACTOR;
+		p.iDetailBlendMode = DETAILBLENDMODE;
+
+		p.iMetalness = PBR_METALNESS;
+		p.iSpecular = PBR_SPECULAR;
+		p.iTransmission = PBR_TRANSMISSION;
+		p.iShadingModel = PBR_SHADINGMODEL;
+		p.iBaseAlphaEnvmapMask = BASEALPHAENVMAPMASK;
+		p.iBaseAlphaPhongMask = BASEMAPALPHAPHONGMASK;
+
+		p.iSelfIllumTint = SELFILLUMTINT;
+		p.iSelfIllumMask = SELFILLUMMASK;
+		p.iSelfIllumMaskInEnvmapAlpha = SELFILLUM_ENVMAPMASK_ALPHA;
+		p.iEnvmapMask = ENVMAPMASK;
 
 		p.iAlphatestRef = ALPHATESTREFERENCE;
 		p.iLitface = LITFACE;
@@ -285,6 +311,8 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			pbr.iSpecular = PBR_SPECULAR;
 			pbr.iGlossMask = PBR_GLOSSMASK;
 			pbr.iGloss = PHONG_EXP;
+			pbr.iShadingModel = PBR_SHADINGMODEL;
+			pbr.iTransmission = PBR_TRANSMISSION;
 			pbr.iSurfaceProp = SURFACEPROP;
 			pbr.iBumpmap = BUMPMAP;
 			pbr.iEnvmap = ENVMAP;
@@ -295,6 +323,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			pbr.iPhongExponent = PHONGEXPONENT;
 			pbr.iPhongBoost = PHONGBOOST;
 			pbr.iBaseAlphaPhongMask = BASEMAPALPHAPHONGMASK;
+			pbr.iPhongAlbedoTint = PHONGALBEDOTINT;
 			InitParmsPBR( pbr, params, pMaterialName );
 		}
 
@@ -362,14 +391,17 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			: DEFERRED_RENDER_STAGE_INVALID;
 
 		const bool bDrawToGBuffer = DrawToGBuffer( params );
+		const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
+		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 
 		Assert( pShaderAPI == NULL ||
 			iDeferredRenderStage != DEFERRED_RENDER_STAGE_INVALID );
 
-		if ( bDrawToGBuffer )
+		if ( bDrawToGBuffer && ( !bTranslucent || bIsDecal ) )
 		{
+			const int iTargetGBufStage = bIsDecal ? DEFERRED_RENDER_STAGE_GBUFFER_DECALS : DEFERRED_RENDER_STAGE_GBUFFER;
 			if ( pShaderShadow != NULL ||
-				iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER )
+				iDeferredRenderStage == iTargetGBufStage )
 			{
 				defParms_gBuffer parms_gbuffer;
 				SetupParmsGBuffer( parms_gbuffer );
@@ -379,21 +411,25 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			else
 				Draw(false);
 
-			if ( pShaderShadow != NULL ||
-				iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			if ( !bIsDecal )
 			{
-				defParms_shadow parms_shadow;
-				SetupParmsShadow( parms_shadow );
-				DrawPassShadowPass( parms_shadow, this, params, pShaderShadow, pShaderAPI,
-					vertexCompression, pDefContext );
+				if ( pShaderShadow != NULL ||
+					iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+				{
+					defParms_shadow parms_shadow;
+					SetupParmsShadow( parms_shadow );
+					DrawPassShadowPass( parms_shadow, this, params, pShaderShadow, pShaderAPI,
+						vertexCompression, pDefContext );
+				}
+				else
+					Draw(false);
 			}
-			else
-				Draw(false);
 		}
 
-#if ( DEFCFG_DEFERRED_SHADING == 0 )
+		// Kept active for planar water/glass sub-views & $deferredtranslucent models
 		if ( pShaderShadow != NULL ||
-			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
+			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION ||
+			( iDeferredRenderStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY && bTranslucent && !bIsDecal ) )
 		{
 			defParms_composite parms_composite;
 			SetupParmsComposite( parms_composite );
@@ -402,7 +438,6 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		}
 		else
 			Draw(false);
-#endif
 
 		if ( pShaderShadow != NULL ||
 			iDeferredRenderStage == DEFERRED_RENDER_STAGE_PREVIEW )

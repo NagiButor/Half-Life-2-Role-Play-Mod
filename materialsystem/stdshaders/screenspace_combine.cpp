@@ -56,9 +56,9 @@ BEGIN_VS_SHADER( SCREENSPACE_COMBINE, "" )
 			SET_DYNAMIC_PIXEL_SHADER( screenspace_combine_ps30 );
 
 #if DEFCFG_DEFERRED_SHADING == 1
-			int x, y, w, t;
-			pShaderAPI->GetCurrentViewport( x, y, w, t );
-			float params[4] = { 1.0f / w, 1.0f / t, r_deferred_aa_mode.GetFloat(), clamp( r_deferred_aa_strength.GetFloat(), 0.0f, 1.0f ) };
+			int w = 1, t = 1;
+			pShaderAPI->GetBackBufferDimensions( w, t );
+			float params[4] = { 1.0f / Max( w, 1 ), 1.0f / Max( t, 1 ), r_deferred_aa_mode.GetFloat(), clamp( r_deferred_aa_strength.GetFloat(), 0.0f, 1.0f ) };
 			pShaderAPI->SetPixelShaderConstant( 0, params );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Albedo() );

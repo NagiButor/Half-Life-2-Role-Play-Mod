@@ -70,25 +70,34 @@ void DrawPassLightPass( const lightPassParms &info, CBaseVSShader *pShader, IMat
 		pShaderShadow->SetDefaultState();
 		pShaderShadow->EnableDepthTest( false );
 		pShaderShadow->EnableDepthWrites( false );
-		pShaderShadow->EnableAlphaWrites( true );
+		pShaderShadow->EnableAlphaWrites( false );
+		// Linear on RGBA16F HDR scene target; hardware sRGB on 8-bit LDR fallback
+		pShaderShadow->EnableSRGBWrite( true );
 
 		pShader->EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 
-		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-#if !DEFCFG_LIGHTCTRL_PACKING
-		pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-#endif
+		// 4-RT Full Deferred PBR G-Buffer samplers (s0..s3); s4..s14 are shadow/cookie maps!
+		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defAlbedo (HW sRGB->linear!)
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // _rt_defNormals
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_defMaterial
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
 
 		for ( int i = 0; i < FREE_LIGHT_SAMPLERS; i++ )
 		{
 			pShaderShadow->EnableTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), true );
+			pShaderShadow->EnableSRGBRead( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), false );
 		}
 
-		// HL2RPM: the light reach atlas (deferred_lightreach.cpp in the client): point lights
-		// stop at the walls of the world - no light, fill or bounce through them
+		// HL2RPM: the light reach atlas (deferred_lightreach.cpp in the client)
 		if ( bPoint )
+		{
 			pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
+		}
 
 		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -155,11 +164,10 @@ void DrawPassLightPass( const lightPassParms &info, CBaseVSShader *pShader, IMat
 			break;
 		}
 
-		pShader->BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
+		pShader->BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Albedo() );
 		pShader->BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
-#if !DEFCFG_LIGHTCTRL_PACKING
-		pShader->BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_LightCtrl() );
-#endif
+		pShader->BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Normals() );
+		pShader->BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Material() );
 
 		int iSampler = 0;
 		int iShadow = 0;

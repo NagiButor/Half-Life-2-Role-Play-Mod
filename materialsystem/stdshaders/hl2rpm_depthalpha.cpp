@@ -17,10 +17,13 @@ static ConVar r_deferred_soft_particles_debug( "r_deferred_soft_particles_debug"
 BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( DEBUGVIEW, SHADER_PARAM_TYPE_INTEGER, "0", "1 = the debug variant (color writes on)" )
+		SHADER_PARAM( MODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = soft particle depth alpha, 1 = restore HW Z-buffer from G-buffer depth, 2 = underwater linear fog" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
 	{
+		if ( !params[MODE]->IsDefined() )
+			params[MODE]->SetIntValue( 0 );
 	}
 
 	SHADER_INIT
@@ -34,21 +37,57 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 
 	SHADER_DRAW
 	{
+		const int iMode = clamp( params[MODE]->GetIntValue(), 0, 2 );
+
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
-			pShaderShadow->EnableDepthTest( false );
-			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableColorWrites( params[DEBUGVIEW]->GetIntValue() != 0 );
-			pShaderShadow->EnableAlphaWrites( true );
-			pShaderShadow->EnableSRGBWrite( false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
-			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
-			// (the fog state brings the linear fog color constant, whose w is the dest alpha
-			// depth scale SoftParticleDepth uses - the same the particles get)
-			DefaultFog();
+			if ( iMode == 1 )
+			{
+				// Restore main HW Z-buffer from G-buffer _rt_defProjDepth (after planar water/glass views)
+				pShaderShadow->EnableDepthTest( true );
+				pShaderShadow->DepthFunc( SHADER_DEPTHFUNC_ALWAYS );
+				pShaderShadow->EnableDepthWrites( true );
+				pShaderShadow->EnableColorWrites( false );
+				pShaderShadow->EnableAlphaWrites( false );
+				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			}
+			else if ( iMode == 2 )
+			{
+				// Full-deferred linear underwater fog blend onto _rt_hl2rpm_scene
+				pShaderShadow->EnableDepthTest( false );
+				pShaderShadow->EnableDepthWrites( false );
+				pShaderShadow->EnableColorWrites( true );
+				pShaderShadow->EnableAlphaWrites( false );
+				pShaderShadow->EnableBlending( true );
+				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+				pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+				DefaultFog();
+			}
+			else
+			{
+				pShaderShadow->EnableDepthTest( false );
+				pShaderShadow->EnableDepthWrites( false );
+				pShaderShadow->EnableColorWrites( params[DEBUGVIEW]->GetIntValue() != 0 );
+				pShaderShadow->EnableAlphaWrites( true );
+				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				// (the fog state brings the linear fog color constant, whose w is the dest alpha
+				// depth scale SoftParticleDepth uses - the same the particles get)
+				DefaultFog();
+			}
+
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -56,6 +95,7 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_depthalpha_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( MODE, iMode );
 			SET_STATIC_PIXEL_SHADER( hl2rpm_depthalpha_ps30 );
 		}
 		DYNAMIC_STATE
@@ -69,9 +109,15 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_depthalpha_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
+			if ( iMode >= 1 )
+				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
+
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
-			pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
+			if ( iMode == 2 )
+				pShaderAPI->SetPixelShaderFogParams( 1 );
+			else if ( iMode == 0 )
+				pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
 			const float flNear = GetDeferredExt()->GetZDistNear();
 			const float flFar = Max( GetDeferredExt()->GetZDistFar(), flNear + 1.0f );

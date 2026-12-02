@@ -57,6 +57,7 @@ public:
 	MESSAGE_FUNC( OnEditGlobalLight, "EditGlobalLight" );
 	MESSAGE_FUNC( OnEditTimecycleWeather, "EditTimecycleWeather" );
 	MESSAGE_FUNC( OnToggleEditorProperties, "ToggleEditorProperties" );
+	MESSAGE_FUNC( OnCloseEditor, "CloseEditor" );
 	MESSAGE_FUNC_PARAMS( OnPropertiesChanged_Light, "PropertiesChanged_Light", pKV );
 
 	MESSAGE_FUNC( OnVmfPathChanged, "VmfPathChanged" ){
@@ -66,6 +67,11 @@ public:
 	};
 
 private:
+
+	void SyncVisibilityState( bool bVisible );
+	bool IsPanelPartOfEditorUI( VPANEL panel ) const;
+	void HandleViewportMousePressed( MouseCode code );
+	void HandleViewportMouseReleased( MouseCode code );
 
 	void PrepareDrag();
 	void StartDrag( int mode );
@@ -90,6 +96,7 @@ private:
 	int m_iDragStartPos[2];
 
 	bool m_bDragSelectArmed;
+	bool m_bMouseDownState[2];
 
 	CLightingEditor::EDITORINTERACTION_MODE m_iLastInteractionMode;
 	float m_flLastInteractionTypeKeyPress;
@@ -122,6 +129,10 @@ void CVGUILightEditor::DestroyEditor()
 
 void CVGUILightEditor::ToggleEditor()
 {
+	const bool bWillOpen = ( g_EditorInstance == NULL ) || !g_EditorInstance->IsVisible();
+	if ( bWillOpen )
+		TimeWeatherPanel_Close();
+
 	if ( g_EditorInstance == NULL )
 	{
 		VPANEL editorParent = enginevgui->GetPanel( PANEL_INGAMESCREENS );
@@ -134,20 +145,101 @@ void CVGUILightEditor::ToggleEditor()
 
 		g_EditorInstance = new CVGUILightEditor( editorParent );
 		g_EditorInstance->MakeReadyForUse();
-		g_EditorInstance->SetVisible( true );
-
-		GetLightingEditor()->SetEditorActive( true, true, true );
 	}
-	else
-		g_EditorInstance->SetVisible( !g_EditorInstance->IsVisible() );
 
 	Assert( g_EditorInstance != NULL );
 
+	g_EditorInstance->SyncVisibilityState( bWillOpen );
+
 	GetLightingEditor()->AbortEditorMovement( true );
+	GetLightingEditor()->SetEditorActive( bWillOpen, true, true );
 
-	GetLightingEditor()->SetEditorActive( g_EditorInstance->IsVisible(), true, true );
+	if ( bWillOpen )
+		g_EditorInstance->UpdateCurrentMapName();
+}
 
-	g_EditorInstance->UpdateCurrentMapName();
+void CVGUILightEditor::SyncVisibilityState( bool bVisible )
+{
+	StopDrag();
+	m_bMouseDownState[0] = false;
+	m_bMouseDownState[1] = false;
+
+	if ( bVisible )
+	{
+		SetVisible( true );
+		SetMouseInputEnabled( true );
+		SetKeyBoardInputEnabled( true );
+
+#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
+		if ( m_pMainControls )
+		{
+			m_pMainControls->SyncEditorState( true );
+			m_pMainControls->MakePopup( false, false );
+			m_pMainControls->SetMouseInputEnabled( true );
+			m_pMainControls->SetKeyBoardInputEnabled( true );
+			m_pMainControls->SetVisible( true );
+			m_pMainControls->Activate();
+			m_pMainControls->MoveToFront();
+		}
+#endif
+		vgui::surface()->SetCursor( vgui::dc_arrow );
+	}
+	else
+	{
+#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
+		if ( m_pMainControls )
+		{
+			m_pMainControls->SyncEditorState( false );
+			m_pMainControls->SetVisible( false );
+		}
+#endif
+		if ( m_pEditorProps )
+			m_pEditorProps->SetVisible( false );
+		if ( m_pTimecycleEditor && m_pTimecycleEditor->IsVisible() )
+			m_pTimecycleEditor->Close();
+
+		SetMouseInputEnabled( false );
+		SetKeyBoardInputEnabled( false );
+		SetVisible( false );
+
+		if ( input() )
+		{
+			input()->SetMouseCapture( (VPANEL)0 );
+			input()->SetMouseFocus( (VPANEL)0 );
+			input()->SetCursorOveride( dc_user );
+		}
+	}
+}
+
+bool CVGUILightEditor::IsPanelPartOfEditorUI( VPANEL panel ) const
+{
+	if ( !panel || panel == GetVPanel() )
+		return false;
+
+	if ( ipanel()->HasParent( panel, GetVPanel() ) )
+		return true;
+
+#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
+	if ( m_pMainControls && m_pMainControls->IsVisible() )
+	{
+		VPANEL h = m_pMainControls->GetVPanel();
+		if ( panel == h || ipanel()->HasParent( panel, h ) )
+			return true;
+	}
+#endif
+	if ( m_pEditorProps && m_pEditorProps->IsVisible() )
+	{
+		VPANEL h = m_pEditorProps->GetVPanel();
+		if ( panel == h || ipanel()->HasParent( panel, h ) )
+			return true;
+	}
+	if ( m_pTimecycleEditor && m_pTimecycleEditor->IsVisible() )
+	{
+		VPANEL h = m_pTimecycleEditor->GetVPanel();
+		if ( panel == h || ipanel()->HasParent( panel, h ) )
+			return true;
+	}
+	return false;
 }
 
 bool CVGUILightEditor::IsEditorVisible()
@@ -177,8 +269,12 @@ CVGUILightEditor::CVGUILightEditor( VPANEL pParent )
 
 	m_iDragMode = EDITORDRAG_NONE;
 	m_bDragSelectArmed = false;
+	m_bMouseDownState[0] = false;
+	m_bMouseDownState[1] = false;
 	m_iLastMouse_x = 0;
 	m_iLastMouse_y = 0;
+	m_iDragStartPos[0] = 0;
+	m_iDragStartPos[1] = 0;
 
 	m_pCurrentMapName = new Label(this, "", "");
 	UpdateCurrentMapName();
@@ -265,6 +361,12 @@ void CVGUILightEditor::OnToggleEditorProperties()
 		m_pEditorProps->Activate();
 }
 
+void CVGUILightEditor::OnCloseEditor()
+{
+	if ( IsEditorVisible() )
+		ToggleEditor();
+}
+
 void CVGUILightEditor::ApplySchemeSettings( IScheme *scheme )
 {
 	BaseClass::ApplySchemeSettings( scheme );
@@ -298,13 +400,28 @@ void CVGUILightEditor::PerformLayout()
 
 void CVGUILightEditor::OnMousePressed( MouseCode code )
 {
+	HandleViewportMousePressed( code );
+}
+
+void CVGUILightEditor::OnMouseReleased( MouseCode code )
+{
+	HandleViewportMouseReleased( code );
+}
+
+void CVGUILightEditor::HandleViewportMousePressed( MouseCode code )
+{
+	const int idx = ( code == MOUSE_LEFT ) ? 0 : ( ( code == MOUSE_RIGHT ) ? 1 : -1 );
+	if ( idx >= 0 )
+	{
+		if ( m_bMouseDownState[idx] )
+			return;
+		m_bMouseDownState[idx] = true;
+	}
+
 	StopDrag();
 
 	if ( code == MOUSE_RIGHT )
 	{
-		// HACK: can't REMOVE FOCUS from anywhere. WHY?!
-		// ALL of these stupid problems would be gone if the root panel could accept input
-		// autonomically without being either a popup or a frame.
 		Panel *pFocused = ipanel()->GetPanel( input()->GetFocus(), GetModuleName() );
 
 		if ( pFocused && pFocused->GetParent() )
@@ -329,13 +446,18 @@ void CVGUILightEditor::OnMousePressed( MouseCode code )
 		{
 		case CLightingEditor::EDITORINTERACTION_SELECT:
 			{
+				m_iDragStartPos[0] = mx;
+				m_iDragStartPos[1] = my;
 				m_bDragSelectArmed = true;
 			}
 			break;
 		case CLightingEditor::EDITORINTERACTION_ADD:
 			{
 				if ( m_pCurrentProperties != NULL )
+				{
 					m_pEditorSystem->AddLightFromScreen( mx, my, m_pCurrentProperties );
+					PostActionSignal( new KeyValues( "LightSelectionChanged" ) );
+				}
 			}
 			break;
 		case CLightingEditor::EDITORINTERACTION_TRANSLATE:
@@ -362,13 +484,21 @@ void CVGUILightEditor::OnMousePressed( MouseCode code )
 	}
 }
 
-void CVGUILightEditor::OnMouseReleased( MouseCode code )
+void CVGUILightEditor::HandleViewportMouseReleased( MouseCode code )
 {
+	const int idx = ( code == MOUSE_LEFT ) ? 0 : ( ( code == MOUSE_RIGHT ) ? 1 : -1 );
+	if ( idx >= 0 )
+	{
+		if ( !m_bMouseDownState[idx] && m_iDragMode == EDITORDRAG_NONE && !m_bDragSelectArmed )
+			return;
+		m_bMouseDownState[idx] = false;
+	}
+
 	bool bDoLightUpdate = false;
 
 	if ( code == MOUSE_LEFT &&
-		m_iDragMode == EDITORDRAG_TRANSLATE ||
-		m_iDragMode == EDITORDRAG_ROTATE )
+		( m_iDragMode == EDITORDRAG_TRANSLATE ||
+		m_iDragMode == EDITORDRAG_ROTATE ) )
 		bDoLightUpdate = true;
 
 	bool bSelectBox = m_iDragMode == EDITORDRAG_SELECT;
@@ -565,9 +695,14 @@ void CVGUILightEditor::OnCursorMoved_Internal( int &x, int &y )
 
 	if ( m_bDragSelectArmed )
 	{
-		m_bDragSelectArmed = false;
-
-		StartDrag( EDITORDRAG_SELECT );
+		if ( abs( x - m_iDragStartPos[0] ) >= 6 || abs( y - m_iDragStartPos[1] ) >= 6 )
+		{
+			m_bDragSelectArmed = false;
+			int iSavedStart[2] = { m_iDragStartPos[0], m_iDragStartPos[1] };
+			StartDrag( EDITORDRAG_SELECT );
+			m_iDragStartPos[0] = iSavedStart[0];
+			m_iDragStartPos[1] = iSavedStart[1];
+		}
 	}
 
 	switch ( m_iDragMode )
@@ -687,6 +822,15 @@ void CVGUILightEditor::OnCursorMoved_Internal( int &x, int &y )
 
 void CVGUILightEditor::OnKeyCodePressed_Internal( KeyCode code )
 {
+	if ( code == KEY_ESCAPE )
+	{
+		if ( m_iDragMode != EDITORDRAG_NONE )
+			StopDrag();
+		else
+			ToggleEditor();
+		return;
+	}
+
 	VPANEL gamedll = enginevgui->GetPanel( PANEL_GAMEDLL );
 	if ( !gamedll )
 		gamedll = enginevgui->GetPanel( PANEL_CLIENTDLL );
@@ -806,17 +950,6 @@ void CVGUILightEditor::OnKeyCodeReleased_Internal( KeyCode code )
 		break;
 	}
 
-	if ( code == KEY_X ||
-		code == KEY_C ||
-		code == KEY_V ||
-		code == KEY_B )
-	{
-		if ( ( gpGlobals->curtime - m_flLastInteractionTypeKeyPress ) > 0.2f )
-		{
-			ActivateEditorInteractionMode( m_iLastInteractionMode );
-		}
-	}
-
 	//BaseClass::OnKeyCodePressed( code );
 }
 
@@ -905,6 +1038,15 @@ void CVGUILightEditor::Paint()
 */
 void CVGUILightEditor::OnThink()
 {
+	if ( !IsVisible() )
+		return;
+
+	if ( engine->Con_IsVisible() || enginevgui->IsGameUIVisible() )
+	{
+		m_pEditorSystem->AbortEditorMovement( false );
+		return;
+	}
+
 	VPANEL gamedll = enginevgui->GetPanel( PANEL_GAMEDLL );
 	if ( !gamedll )
 		gamedll = enginevgui->GetPanel( PANEL_CLIENTDLL );
@@ -915,17 +1057,33 @@ void CVGUILightEditor::OnThink()
 
 	const bool bCapturingMouse = panel_capture == panel_self;
 	const bool bOverSelf = panel_over == panel_self;
-	const bool bOverEditor = panel_over && ipanel()->HasParent( panel_over, panel_self );
-	const bool bOverEditorChild = bOverEditor && !bOverSelf;
+	const bool bOverEditorUI = IsPanelPartOfEditorUI( panel_over );
+	const bool bHasModal = ( input()->GetAppModalSurface() != (VPANEL)0 );
 	const bool bOverGame = panel_over && gamedll && ( panel_over == gamedll || ipanel()->HasParent( panel_over, gamedll ) );
 	const bool bOverIngameScreens = panel_over && ingamescreens &&
 		( panel_over == ingamescreens || ipanel()->HasParent( panel_over, ingamescreens ) );
 
-	if ( ( panel_capture != 0 && !bCapturingMouse ) ||
-		( !bCapturingMouse && bOverEditorChild ) ||
-		( !bCapturingMouse && panel_over && !bOverEditor && !bOverGame && !bOverIngameScreens ) )
+	// Escape always closes the light editor cleanly when no modal dialog (e.g. FileOpenDialog) is open.
+	static bool s_bEscLast = false;
+	const bool bEscCur = input()->IsKeyDown( KEY_ESCAPE );
+	if ( bEscCur && !s_bEscLast && !bHasModal )
+	{
+		s_bEscLast = true;
+		OnKeyCodePressed_Internal( KEY_ESCAPE );
+		return;
+	}
+	s_bEscLast = bEscCur;
+
+	if ( bHasModal ||
+		( panel_capture != 0 && !bCapturingMouse ) ||
+		( !bCapturingMouse && bOverEditorUI ) ||
+		( !bCapturingMouse && panel_over && !bOverSelf && !bOverGame && !bOverIngameScreens ) )
 	{
 		m_pEditorSystem->AbortEditorMovement( false );
+		// Keep mouse button state synchronized passively so releasing/dragging off a UI button
+		// never fires a spurious click in the 3D viewport.
+		m_bMouseDownState[0] = input()->IsMouseDown( MOUSE_LEFT );
+		m_bMouseDownState[1] = input()->IsMouseDown( MOUSE_RIGHT );
 		return;
 	}
 
@@ -934,12 +1092,21 @@ void CVGUILightEditor::OnThink()
 		MOUSE_RIGHT,
 	};
 	const int iNumMouse = ARRAYSIZE( iMouse_Map );
-	static bool bMouseLeft_Last[iNumMouse] = { false };
-	bool bMouseLeft_Cur[iNumMouse] = { false };
 
 	if ( !bCapturingMouse )
+	{
 		for ( int i = 0; i < iNumMouse; i++ )
-			bMouseLeft_Cur[ i ] = input()->IsMouseDown( iMouse_Map[ i ] );
+		{
+			const bool bCur = input()->IsMouseDown( iMouse_Map[ i ] );
+			if ( bCur != m_bMouseDownState[ i ] )
+			{
+				if ( bCur )
+					HandleViewportMousePressed( iMouse_Map[ i ] );
+				else
+					HandleViewportMouseReleased( iMouse_Map[ i ] );
+			}
+		}
+	}
 
 	const KeyCode iKey_Map[] = {
 		KEY_LEFT,
@@ -973,20 +1140,6 @@ void CVGUILightEditor::OnThink()
 		bKey_Cur[ i ] = input()->IsKeyDown( iKey_Map[ i ] );
 	}
 
-	if ( !bCapturingMouse )
-	{
-		for ( int i = 0; i < iNumMouse; i++ )
-		{
-			if ( bMouseLeft_Cur[ i ] != bMouseLeft_Last[ i ] )
-			{
-				if ( bMouseLeft_Cur[ i ] )
-					OnMousePressed( iMouse_Map[ i ] );
-				else
-					OnMouseReleased( iMouse_Map[ i ] );
-			}
-		}
-	}
-
 	for ( int i = 0; i < iNumKeys; i++ )
 	{
 		if ( bKey_Cur[ i ] != bKey_Last[ i ] )
@@ -998,7 +1151,6 @@ void CVGUILightEditor::OnThink()
 		}
 	}
 
-	Q_memcpy( bMouseLeft_Last, bMouseLeft_Cur, sizeof( bMouseLeft_Last ) );
 	Q_memcpy( bKey_Last, bKey_Cur, sizeof( bKey_Last ) );
 
 	static int m_last[2] = { 0 };
@@ -1014,7 +1166,12 @@ void CVGUILightEditor::OnThink()
 	BaseClass::OnThink();
 }
 
-CON_COMMAND( r_deferred_light_editor_toggle, "" )
+CON_COMMAND( r_deferred_light_editor_toggle, "Toggle the deferred light editor" )
+{
+	CVGUILightEditor::ToggleEditor();
+}
+
+CON_COMMAND( r_deferred_light_editor, "Toggle the deferred light editor" )
 {
 	CVGUILightEditor::ToggleEditor();
 }

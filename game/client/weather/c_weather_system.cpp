@@ -675,10 +675,10 @@ void C_WeatherSystem::ApplyLightningFlash( lightData_Global_t &data, bool bCanSh
 
 	const Vector vecFlash( 0.80f, 0.86f, 1.0f );
 
-	// the whole sky lights up: sky light
-	const float flSkyFlash = Max( m_flBaseSunLum * 0.35f, m_flBaseSkyLum * 3.0f ) * m_flFlash;
-	Vector ambH = data.ambh.AsVector3D() + vecFlash * ( flSkyFlash * 0.55f );
-	Vector ambL = data.ambl.AsVector3D() + vecFlash * ( flSkyFlash * 0.35f );
+	// the whole sky lights up: sky light (kept bounded so AgX auto-exposure doesn't crush the lightning bolt!)
+	const float flSkyFlash = Max( m_flBaseSunLum * 0.20f, m_flBaseSkyLum * 1.45f ) * m_flFlash;
+	Vector ambH = data.ambh.AsVector3D() + vecFlash * ( flSkyFlash * 0.45f );
+	Vector ambL = data.ambl.AsVector3D() + vecFlash * ( flSkyFlash * 0.28f );
 	data.ambh.Init( ambH.x, ambH.y, ambH.z, data.ambh.w );
 	data.ambl.Init( ambL.x, ambL.y, ambL.z, data.ambl.w );
 
@@ -686,7 +686,7 @@ void C_WeatherSystem::ApplyLightningFlash( lightData_Global_t &data, bool bCanSh
 	// Takes over the global light while it is much brighter than the storm's sun / moon.
 	if ( m_flFlashLight > 0.02f )
 	{
-		const float flBolt = m_flBaseSunLum * 1.6f * m_flFlashLight;
+		const float flBolt = m_flBaseSunLum * 0.95f * m_flFlashLight;
 		const Vector vecCur = data.diff.AsVector3D();
 		if ( flBolt > Luminance( vecCur ) * 1.5f )
 		{

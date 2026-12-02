@@ -1,21 +1,8 @@
-//========= HL2RPM ============================================================//
+//========= HL2RPM (Phase 2) ==================================================//
 //
-// Purpose: DEFERRED_DECAL - blood and bullet holes (the DecalModulate decals) on
-//          the world and on models, as surfaces of their own:
-//
-//          - in the G-buffer their own normal (the relief the client makes of their
-//            texture, $decalnormal: the crater of a hole, the film of blood) and gloss
-//            ($decal_gloss) - the light passes then light them as what they are: the
-//            sun glints on wet blood, a lamp shows the rim of a hole;
-//          - in the composite the stock "surface times twice the texture", through the
-//            parallax of that relief ($decal_relief: a hole looks deep), then their
-//            reflection added - the light buffer's specular at their gloss times their
-//            reflectance ($decal_f0), and the surroundings mirrored by the wet ones
-//            ($decal_wet).
-//
-//          The client gives DecalModulate materials this shader with the values of
-//          what they are (materialsystem_passthru.cpp, ApplyDecalPBR). Without the
-//          deferred renderer it falls back to DecalModulate.
+// Purpose: DEFERRED_DECAL - 1-Pass Alpha-Blended PBR Decals (blood, bullet holes,
+//          scorches) written smoothly into the 3x RGBA8888 G-Buffer targets during
+//          DEFERRED_RENDER_STAGE_GBUFFER_DECALS (zero dither, full PBR lighting!).
 //
 //=============================================================================//
 
@@ -24,13 +11,9 @@
 #include "deferred_decal_vs30.inc"
 #include "deferred_decal_ps30.inc"
 
-static ConVar r_deferred_decals( "r_deferred_decals", "1", 0, "Blood and bullet holes as surfaces of their own: normal, gloss and reflection in the deferred passes (0 = the stock decal: the surface darkened)" );
+static ConVar r_deferred_decals( "r_deferred_decals", "1", 0, "Blood and bullet holes as PBR decals in the deferred G-Buffer (0 = disabled)" );
 static ConVar r_deferred_decals_spec( "r_deferred_decals_spec", "1", 0, "Decals: strength of their reflection", true, 0.0f, true, 8.0f );
 static ConVar r_deferred_decals_relief( "r_deferred_decals_relief", "1", 0, "Decals: scale of the depth of their relief (parallax)", true, 0.0f, true, 4.0f );
-// (weather_post.cpp: the weather pass mirrors the surroundings for every smooth pixel of the G-buffer -
-// the wet ones among the decals too; their own stand-in of it is left out then)
-extern ConVar r_deferred_reflections;
-
 static ConVar r_deferred_decals_bump( "r_deferred_decals_bump", "1", 0, "Decals: scale of the strength of their normal map", true, 0.0f, true, 4.0f );
 
 BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
@@ -44,8 +27,6 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 		SHADER_PARAM( DECAL_COVERAGE, SHADER_PARAM_TYPE_FLOAT, "1", "scale of how much of the surface it covers" )
 		SHADER_PARAM( FOGEXPONENT, SHADER_PARAM_TYPE_FLOAT, "0.4", "(DecalModulate)" )
 		SHADER_PARAM( FOGSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "(DecalModulate)" )
-		// (set by the client: materials/hd, hl2rpm_extras/tools/hd_textures.py - the size of a decal is
-		// its $basetexture's, so the higher resolution one is sampled in its place)
 		SHADER_PARAM( HDTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "a higher resolution $basetexture (sampled with the same coordinates)" )
 	END_SHADER_PARAMS
 
@@ -83,7 +64,8 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 			LoadTexture( HDTEXTURE );
 	}
 
-	// one pass: 0 the G-buffer, 1 the color, 2 the reflection
+	// Pass 0: 1-Pass PBR Decal into 3x RGBA8888 G-Buffer (Normals, Albedo, Material)
+	// Pass 1: Classic DecalModulate fallback for planar reflection/refraction sub-views
 	void DrawDecalPass( int iPass, IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI,
 		VertexCompressionType_t vertexCompression )
 	{
@@ -93,6 +75,7 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( true );
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnablePolyOffset( SHADER_POLYOFFSET_DECAL );
 
@@ -106,30 +89,23 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 
 			if ( iPass == 0 )
 			{
-				// (the normal, the packed gloss and the depth: written, not blended)
-				pShaderShadow->EnableAlphaWrites( true );
+				// 3x RGBA8888 MRT alpha blend with SeparateAlpha ZERO/ONE protecting all .a channels!
 				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableBlending( true );
+				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+				pShaderShadow->EnableBlendingSeparateAlpha( true );
+				pShaderShadow->BlendFuncSeparateAlpha( SHADER_BLEND_ZERO, SHADER_BLEND_ONE );
+				pShaderShadow->EnableAlphaWrites( false );
 			}
-			else if ( iPass == 1 )
+			else
 			{
-				// the stock decal: the surface times twice the texture
+				// Planar water/glass reflection sub-view fallback
 				pShaderShadow->EnableAlphaWrites( false );
 				pShaderShadow->EnableSRGBWrite( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_DST_COLOR, SHADER_BLEND_SRC_COLOR );
 				pShaderShadow->DisableFogGammaCorrection( true );
 				FogToGrey();
-			}
-			else
-			{
-				// the reflection, added (linear light, like the composite)
-				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
-				pShaderShadow->EnableAlphaWrites( false );
-				pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
-				pShaderShadow->EnableBlending( true );
-				pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
-				FogToBlack();
 			}
 
 			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
@@ -168,10 +144,7 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 				BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
 			if ( bBump )
 				BindTexture( SHADER_SAMPLER1, DECALNORMAL );
-			if ( iPass == 2 )
-				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_LightAccum() );
 
-			// the G-buffer depth, as gbuffer_vs30 writes it
 			float vPos[4] = { 0, 0, 0, 0 };
 			pShaderAPI->GetWorldSpaceCameraPosition( vPos );
 			const float zScale[4] = { GetDeferredExt()->GetZScale(), 0, 0, 0 };
@@ -179,37 +152,25 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, zScale );
 
-			const float flGloss = clamp( params[ DECAL_GLOSS ]->GetFloatValue(), 0.0f, 1.0f ) * 62.0f;
-			const float c0[4] = { flGloss, params[ DECAL_F0 ]->GetFloatValue() * r_deferred_decals_spec.GetFloat(),
-				r_deferred_reflections.GetBool() ? 0.0f : params[ DECAL_WET ]->GetFloatValue(),
-				GetDeferredExt()->IsReflectionView() ? 0.0f : params[ DECAL_RELIEF ]->GetFloatValue() * r_deferred_decals_relief.GetFloat() };
+			const float flRough = clamp( 1.0f - clamp( params[ DECAL_GLOSS ]->GetFloatValue(), 0.0f, 1.0f ), 0.04f, 1.0f );
+			const float flF0Enc = clamp( ( params[ DECAL_F0 ]->GetFloatValue() * r_deferred_decals_spec.GetFloat() ) / 0.08f, 0.0f, 1.0f );
+			const float c0[4] = {
+				flRough,
+				flF0Enc,
+				params[ DECAL_WET ]->GetFloatValue(),
+				GetDeferredExt()->IsReflectionView() ? 0.0f : params[ DECAL_RELIEF ]->GetFloatValue() * r_deferred_decals_relief.GetFloat()
+			};
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 
-			ShaderViewport_t viewport;
-			pShaderAPI->GetViewports( &viewport, 1 );
-			const float c1[4] = { 1.0f / Max( viewport.m_nWidth, 1 ), 1.0f / Max( viewport.m_nHeight, 1 ), 0, 0 };
-			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
 			pShaderAPI->SetPixelShaderFogParams( 2 );
 			pShaderAPI->SetPixelShaderConstant( 3, vPos, 1, true );
 
-			// the light of the open sky: what the wet ones mirror at most (the composite's c36)
-			{
-				const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
-				const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), GetDeferredExt()->GetWeatherData() );
-				float c4[4] = { 0.5f, 0.55f, 0.6f, 0.0f };
-				if ( light.bEnabled )
-				{
-					for ( int i = 0; i < 3; i++ )
-						c4[i] = ( light.ambh[i] * 0.75f + light.ambl[i] * 0.25f ) * flSkyBoost;
-				}
-				pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
-			}
-
-			static int s_iDitherFrame = 0;
-			if ( iPass == 0 )
-				s_iDitherFrame = ( s_iDitherFrame + 1 ) & 63;
-			const float c5[4] = { params[ DECAL_BUMPSCALE ]->GetFloatValue() * r_deferred_decals_bump.GetFloat(),
-				params[ DECAL_COVERAGE ]->GetFloatValue(), (float)( s_iDitherFrame * 7 ), 0.0f };
+			const float c5[4] = {
+				params[ DECAL_BUMPSCALE ]->GetFloatValue() * r_deferred_decals_bump.GetFloat(),
+				params[ DECAL_COVERAGE ]->GetFloatValue(),
+				0.0f,
+				0.0f
+			};
 			pShaderAPI->SetPixelShaderConstant( 5, c5, 1, true );
 		}
 		Draw();
@@ -221,21 +182,16 @@ BEGIN_VS_SHADER( DEFERRED_DECAL, "" )
 			: DEFERRED_RENDER_STAGE_INVALID;
 		const bool bOn = r_deferred_decals.GetBool();
 
-		// the G-buffer: its own surface
-		if ( pShaderShadow != NULL || ( iStage == DEFERRED_RENDER_STAGE_GBUFFER && bOn ) )
+		// Pass 0: 1-Pass PBR Decal into 3x RGBA8888 G-Buffer targets
+		if ( pShaderShadow != NULL || ( iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS && bOn ) )
 			DrawDecalPass( 0, params, pShaderShadow, pShaderAPI, vertexCompression );
 		else
 			Draw( false );
 
-		// the composite (and the views drawn without stages): the color, then the reflection
+		// Pass 1: Planar reflection/refraction sub-view fallback (and un-staged views)
 		const bool bComposite = iStage == DEFERRED_RENDER_STAGE_COMPOSITION || iStage == DEFERRED_RENDER_STAGE_INVALID;
 		if ( pShaderShadow != NULL || bComposite )
 			DrawDecalPass( 1, params, pShaderShadow, pShaderAPI, vertexCompression );
-		else
-			Draw( false );
-
-		if ( pShaderShadow != NULL || ( bComposite && bOn && iStage != DEFERRED_RENDER_STAGE_INVALID ) )
-			DrawDecalPass( 2, params, pShaderShadow, pShaderAPI, vertexCompression );
 		else
 			Draw( false );
 	}

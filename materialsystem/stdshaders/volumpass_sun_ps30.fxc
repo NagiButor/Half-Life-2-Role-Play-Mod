@@ -8,8 +8,9 @@
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
 
-sampler sDepth						: register( s0 );
+sampler sDepthMip					: register( s0 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
 sampler sShadowDepth				: register( s1 );	// CSM atlas, hardware compare
 sampler sWeatherMap					: register( s2 );
 sampler sRainDepth					: register( s3 );	// HL2RPM: rain map hardware depth (compare)
@@ -30,6 +31,7 @@ const float4 g_vecParams			: register( c63 );	// steps, max distance, frame, nig
 const float4 g_vecCloudSpace		: register( c64 );	// x cloud space meters per unit
 const float4 g_matRainMap[3]		: register( c65 );	// HL2RPM: rows of world -> rain map texture (c65 - c67)
 const float4 g_vecDust				: register( c68 );	// x "covered" margin (rain map depth units), y indoor dust (extinction per unit), z rain map valid, w debug
+const float4 g_vecDepthMipInfo		: register( c69 );	// (wHalf, hHalf, atlasW, atlasH)
 
 struct PS_INPUT
 {
@@ -56,7 +58,9 @@ float PhaseHG( float g, float cosTheta )
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	float depth = tex2D( sDepth, In.vTexCoord ).x;
+	float depth = ( g_vecDepthMipInfo.z > 4.0f )
+		? SampleDepthPyramid( sDepthMip, In.vTexCoord, 2, g_vecDepthMipInfo )
+		: tex2D( sDepthMip, In.vTexCoord ).x;
 	float rayLen = length( In.vecWorldRay );
 	float3 rd = In.vecWorldRay / rayLen;
 
@@ -73,10 +77,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	const bool bDust = g_vecDust.z > 0.5 && g_vecDust.y > 0.0;
 
 	const float k = g_vecFog.y * 0.001;
-	// base haze always present, weather fog on top
-	const float sigma0 = ( 0.00006 + g_vecFog.x * 0.00030 ) * g_vecFog.w;
+	const float nightFactor = saturate( g_vecParams.w );
+	// HL2RPM: unified physical atmospheric scattering everywhere (streets, facades, trees, interiors),
+	// not only in corner dust pockets. Weather fog & mist deepen the shafts naturally.
+	const float volStrength = max( g_vecFog.w, lerp( 0.40, 0.68, nightFactor ) );
+	const float sigma0 = ( 0.00028 + g_vecFog.x * 0.00075 ) * volStrength;
 
-	// HL2RPM: hoist affine world->cascade and world->rainmap projections out of the 48-step loop
+	// HL2RPM: hoist affine world->cascade and world->rainmap projections out of the raymarch loop
 	const float4 ro4 = float4( g_vecViewOrigin, 1.0 );
 	const float4 rd4 = float4( rd, 0.0 );
 	float3 csmStart[4];
@@ -90,11 +97,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 rainStart = float3( dot( g_matRainMap[0], ro4 ), dot( g_matRainMap[1], ro4 ), dot( g_matRainMap[2], ro4 ) );
 	const float3 rainStep = float3( dot( g_matRainMap[0].xyz, rd ), dot( g_matRainMap[1].xyz, rd ), dot( g_matRainMap[2].xyz, rd ) );
 
-	// Cloud attenuation varies over hundreds of meters, so evaluating once at the ray midpoint avoids
-	// up to 48 texture lookups per pixel inside the march loop.
-	const float cloudLit = ( g_vecCloud0.x > 0.01 ) ? CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) ) : 1.0;
+	// Gentle cloud shadow modulation (keep floor so overcast/broken sky shafts aren't double-darkened with flSunIntensity)
+	const float cloudLit = ( g_vecCloud0.x > 0.01 ) ? lerp( 0.55, 1.0, CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) ) ) : 1.0;
 
-	// (the haze and the dust apart: they scatter differently, see below)
+	// (the haze and the indoor dust apart: they scatter differently, see below)
 	float inscatter = 0.0;
 	float inscatterDust = 0.0;
 	float T = 1.0;
@@ -111,11 +117,16 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float u0 = i * invSteps;
 		const float u1 = ( i + 1.0 ) * invSteps;
 		const float uj = ( i + jitter ) * invSteps;
-		const float t = dist * uj * uj;
-		const float dt = dist * ( u1 * u1 - u0 * u0 );
+		// Hybrid linear/quadratic march distribution: dense near the eye for crisp window/alley beams
+		// while preserving clean sampling all the way down 3500u street canyons and bridges.
+		const float f0 = lerp( u0, u0 * u0, 0.55 );
+		const float f1 = lerp( u1, u1 * u1, 0.55 );
+		const float fj = lerp( uj, uj * uj, 0.55 );
+		const float t = dist * fj;
+		const float dt = dist * ( f1 - f0 );
 		const float pz = g_vecViewOrigin.z + rd.z * t;
 
-		const float sigmaFog = sigma0 * exp( -k * ( pz - g_vecFog.z ) );
+		const float sigmaFog = sigma0 * exp( -k * max( pz - g_vecFog.z, 0.0 ) );
 		float covered = 0.0;
 		[branch]
 		if ( bDust )
@@ -124,7 +135,9 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) )
 				covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
 		}
-		const float sigmaDust = g_vecDust.y * covered;
+		const float3 worldP = g_vecViewOrigin + rd * t;
+		const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
+		const float sigmaDust = g_vecDust.y * covered * dustSwirl;
 		// HL2RPM: monotone cascade index tracking along the outgoing camera ray (t strictly
 		// increases, so once a ray exits cascade c it only advances to c+1..3 -> 1 test/step).
 		float lit = 1.0;
@@ -172,19 +185,22 @@ float4 main( const PS_INPUT In ) : COLOR
 	litSum *= cloudLit;
 
 	float cosTheta = dot( rd, g_vecLightDir );
-	// HL2RPM: haze scatters most of the light it takes within a few degrees of where it was
-	// going (the bright aureole around a sun in haze): a quarter of it goes into a second, narrow
-	// lobe. Looking toward the sun - past the edge of a roof, through a tree's crown - the shafts
-	// on open sky are twice as bright; when a solid surface (a ceiling, a roof, a wall) blocks
-	// the view (depth >= 0.1), the narrow aureole is dropped and a gentle lobe like indoor dust is
-	// used so the sun's halo does not glow on top of ceilings and walls in sunlit foreground haze.
-	const float gDust = 0.25;
-	const float phaseDust = PhaseHG( gDust, cosTheta );
-	const float phase = ( depth < 0.1 )
-		? ( 0.75 * PhaseHG( 0.58, cosTheta ) + 0.25 * PhaseHG( 0.82, cosTheta ) )
-		: phaseDust;
+	// HL2RPM: preserve directional Mie scattering over BOTH sky and solid geometry so volumetric
+	// sun and moon shafts carve visibly across streets, facades, bridges, trees, and windows everywhere.
+	const float phaseDust = 0.55 * PhaseHG( 0.25, cosTheta ) + 0.45 * PhaseHG( 0.52, cosTheta );
+	const float phaseShaft = 0.25 * PhaseHG( 0.22, cosTheta ) + 0.50 * PhaseHG( 0.58, cosTheta ) + 0.25 * PhaseHG( 0.78, cosTheta );
+	const float phaseSky = 0.20 * PhaseHG( 0.25, cosTheta ) + 0.50 * PhaseHG( 0.60, cosTheta ) + 0.30 * PhaseHG( 0.82, cosTheta );
+	const float distRamp = smoothstep( 45.0, 320.0, dist );
+	const float phaseGeo = lerp( phaseDust, phaseShaft, 0.45 + 0.55 * distRamp );
+	const float phase = ( depth < 0.1 ) ? phaseSky : phaseGeo;
 
-	float3 light = g_vecLightColor.rgb * ( phase * inscatter + phaseDust * inscatterDust ) * 6.5;
+	// Boost night-time moon shafts so silvery moonlight visibly carves through alleys, trees, and windows.
+	// (Moon diffuse radiance is ~50-80x dimmer than midday sun, so 20x volumetric boost keeps shafts crisp & silvery.)
+	const float nightBoost = lerp( 1.0, 20.0, nightFactor );
+	const float3 lightTint = lerp( float3( 1.0, 1.0, 1.0 ), float3( 0.78, 0.90, 1.22 ), nightFactor );
+	float3 light = g_vecLightColor.rgb * lightTint * ( phase * inscatter + phaseDust * inscatterDust ) * ( 7.5 * nightBoost );
+	// Soft HDR shoulder prevents blinding white washout when looking directly into the sun disk
+	light = light / ( 1.0 + 0.32 * light );
 
 	// r_weather_sunshafts_debug
 	if ( g_vecDust.w > 0.5 )

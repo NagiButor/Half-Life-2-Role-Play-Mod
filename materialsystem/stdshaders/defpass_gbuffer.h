@@ -18,15 +18,38 @@ struct defParms_gBuffer
 	int iAlbedo2;
 	int iAlbedo3;
 	int iAlbedo4;
+	int iAlbedoHD;
+	int iAlbedo2HD;
 
 	int iBumpmap;
 	int iBumpmap2;
 	int iBumpmap3;
 	int iBumpmap4;
 	int iPhongmap;
+	int iPhongExpTex;	// HL2RPM (Phase 7): legacy Source $phongexponenttexture (Blinn-Phong n/150 -> GGX!)
+	int iMRAO;			// HL2RPM (Phase 2): packed R=AO, G=Roughness, B=Metalness
 	int iBlendmodulate;
 	int iBlendmodulate2;
 	int iBlendmodulate3;
+	int iDetail;
+	int iDetailScale;
+	int iDetailBlendFactor;
+	int iDetailBlendMode;
+
+	// PBR material properties written to 4-RT G-Buffer
+	int iMetalness;
+	int iSpecular;
+	int iTransmission;
+	int iGlassMask;
+	int iShadingModel;
+	int iBaseAlphaEnvmapMask;
+	int iBaseAlphaPhongMask;
+
+	// Emissive ($selfillum -> RT3.a HDR intensity)
+	int iSelfIllumTint;
+	int iSelfIllumMask;
+	int iSelfIllumMaskInEnvmapAlpha;
+	int iEnvmapMask;
 
 	// control
 	int iAlphatestRef;

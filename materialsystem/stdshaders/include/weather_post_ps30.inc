@@ -31,34 +31,34 @@ public:
 
 class weather_post_ps30_Dynamic_Index
 {
-	unsigned int m_nWET : 2;
+	unsigned int m_nDEBUGVIEW : 2;
 #ifdef _DEBUG
-	bool m_bWET : 1;
+	bool m_bDEBUGVIEW : 1;
 #endif	// _DEBUG
 public:
-	void SetWET( int i )
+	void SetDEBUGVIEW( int i )
 	{
 		Assert( i >= 0 && i <= 1 );
-		m_nWET = i;
+		m_nDEBUGVIEW = i;
 #ifdef _DEBUG
-		m_bWET = true;
+		m_bDEBUGVIEW = true;
 #endif	// _DEBUG
 	}
 
 	weather_post_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
-		m_nWET = 0;
+		m_nDEBUGVIEW = 0;
 #ifdef _DEBUG
-		m_bWET = false;
+		m_bDEBUGVIEW = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bWET );
-		return ( 1 * m_nWET ) + 0;
+		Assert( m_bDEBUGVIEW );
+		return ( 1 * m_nDEBUGVIEW ) + 0;
 	}
 };
 
-#define shaderDynamicTest_weather_post_ps30 psh_forgot_to_set_dynamic_WET
+#define shaderDynamicTest_weather_post_ps30 psh_forgot_to_set_dynamic_DEBUGVIEW
 

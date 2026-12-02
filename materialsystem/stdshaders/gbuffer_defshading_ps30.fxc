@@ -1,3 +1,15 @@
+// HL2RPM (Phase 2): Full 4x32-bit MRT Deferred PBR G-Buffer + 1-Pass Alpha-Blended PBR Decals.
+//
+// Opaque pass (DECAL == 0, 4x 32-bit RTs = 100% D3D9 MRT compliant):
+//   RT0 (_rt_defAlbedo,   RGBA8888): .rgb = sRGB Albedo (LinearToGBufSRGB), .a = Material AO (MRAO.r * Cavity * POM)
+//   RT1 (_rt_defProjDepth, R32F):    .r   = Linear view-forward depth (<0.1 sky, 0.25..2.4 viewmodel, >=6.0 world)
+//   RT2 (_rt_defNormals,  RGBA8888): .rg  = 16-bit Octahedral World Normal, .b = Roughness (post-SpecularAA), .a = PackGBufferMeta
+//   RT3 (_rt_defMaterial, RGBA8888): .r   = Metalness, .g = Dielectric F0 (0.5 = 4%), .b = Transmission, .a = EncodeGBufferEmissive
+//
+// 1-Pass PBR Decal pass (DECAL == 1, 3x RGBA8888 RTs, NO R32F bound!):
+//   RT0 (_rt_defNormals,  RGBA8888, EnableAlphaWrites(false), SeparateAlpha ZERO/ONE): .rg = OctNormal, .b = Roughness, .a = normalAlpha
+//   RT1 (_rt_defAlbedo,   RGBA8888, SeparateAlpha ZERO/ONE): .rgb = sRGB Albedo, .a = decalAlpha (preserves underlying Material AO)
+//   RT2 (_rt_defMaterial, RGBA8888, SeparateAlpha ZERO/ONE): .r = Metalness, .g = Dielectric F0, .b = Transmission, .a = decalAlpha (preserves Emissive)
 
 // STATIC:		"ALPHATEST"			"0..1"
 // STATIC:		"BUMPMAP"			"0..2"
@@ -6,30 +18,38 @@
 // STATIC:		"TWOTEXTURE"		"0..1"
 // STATIC:		"BLENDMODULATE"		"0..1"
 // STATIC:		"MULTIBLEND"		"0..1"
+// STATIC:		"POM"				"0..1"
+// STATIC:		"DETAIL"			"0..1"
+// STATIC:		"MRAO"				"0..1"
 // STATIC:		"DECAL"				"0..1"
 
+// SKIP:		$POM && !$BUMPMAP
+// SKIP:		$POM && $MULTIBLEND
+// SKIP:		$POM && $ALPHATEST
+// SKIP:		$POM && $NOCULL
 // SKIP:		!$TWOTEXTURE && !$MULTIBLEND && $BLENDMODULATE
-// SKIP:		$MODEL && $TWOTEXTURE
-
-// SKIP:		$MODEL && $MULTIBLEND
 // SKIP:		$TWOTEXTURE && $MULTIBLEND
-
+// SKIP:		$TWOTEXTURE && $ALPHATEST
+// SKIP:		$TWOTEXTURE && $NOCULL
+// SKIP:		$MULTIBLEND && $ALPHATEST
+// SKIP:		$MULTIBLEND && $NOCULL
+// SKIP:		$MULTIBLEND && $PHONGMAP
+// SKIP:		$MULTIBLEND && $MRAO
+// SKIP:		$MULTIBLEND && $DETAIL
+// SKIP:		$MRAO && $PHONGMAP
 // SKIP:		$DECAL && $MULTIBLEND
+// SKIP:		$DECAL && $TWOTEXTURE
 // SKIP:		$DECAL && $BLENDMODULATE
-// SKIP:		$DECAL && $BUMPMAP
+// SKIP:		$DECAL && $POM
 // SKIP:		$DECAL && $NOCULL
 // SKIP:		$DECAL && $PHONGMAP
+// SKIP:		$DECAL && $DETAIL
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "hl2rpm_pom_fxc.h"
 
-
-sampler sAlbedo							: register( s0 );
-
-#if ALPHATEST
-const float g_flAlphaRef				: register( c0 );
-#endif
-
+sampler sAlbedo							: register( s0 ); // EnableSRGBRead(true)
 
 #if BUMPMAP
 sampler sBumpmap						: register( s1 );
@@ -37,49 +57,77 @@ sampler sBumpmap						: register( s1 );
 
 #if PHONGMAP
 sampler sPhongmap						: register( s2 );
-#else
-const float2 g_flPhong_exp				: register( c2 );
-#endif
-
-const float2 g_flHalflambert_Litface	: register( c1 );
-
-#if TWOTEXTURE
-sampler sBumpmap2							: register( s3 );
-#endif
-
-#if BLENDMODULATE
-sampler sBlendmodulate						: register( s4 );
-#endif
-
-#if MULTIBLEND
-sampler sBumpmap2							: register( s3 );
-sampler sBumpmap3							: register( s5 );
-sampler sBumpmap4							: register( s6 );
-#if BLENDMODULATE
-sampler sBlendmodulate2						: register( s7 );
-sampler sBlendmodulate3						: register( s8 );
-#endif
 #endif
 
 #if TWOTEXTURE
-sampler sAlbedo2							: register( s9 );
+sampler sBumpmap2						: register( s3 );
+sampler sAlbedo2						: register( s9 ); // EnableSRGBRead(true)
+#endif
+
+#if BLENDMODULATE
+sampler sBlendmodulate					: register( s4 );
 #endif
 
 #if MULTIBLEND
-sampler sAlbedo2							: register( s9 );
-sampler sAlbedo3							: register( s10 );
-sampler sAlbedo4							: register( s11 );
+sampler sBumpmap2						: register( s3 );
+sampler sBumpmap3						: register( s5 );
+sampler sBumpmap4						: register( s6 );
+#if BLENDMODULATE
+sampler sBlendmodulate2					: register( s7 );
+sampler sBlendmodulate3					: register( s8 );
+#endif
+sampler sAlbedo2						: register( s9 );  // EnableSRGBRead(true)
+sampler sAlbedo3						: register( s10 ); // EnableSRGBRead(true)
+sampler sAlbedo4						: register( s11 ); // EnableSRGBRead(true)
 #endif
 
-#if ENVMAP
-//sampler sEnvmap								: register( s13 );
-//const float3 g_flEnvmapTint					: register( c3 );
-//const float2 g_flEnvmapSaturationContrast	: register( c4 );
-
-#	if ENVMAPMASK
-//sampler sEnvmapMask							: register( s14 );
-#	endif
+#if POM
+sampler sPomHeight						: register( s7 );
+#if TWOTEXTURE
+sampler sPomHeight2						: register( s8 );
 #endif
+#endif
+
+#if DETAIL
+sampler sDetail							: register( s12 ); // linear mid-grey mod2x
+#endif
+
+#if MRAO
+sampler sMRAO							: register( s13 ); // R=AO, G=Roughness, B=Metalness
+#endif
+
+#if !DECAL
+sampler sSelfIllumMask					: register( s14 );
+sampler sEnvmapMask						: register( s15 );
+#endif
+
+// Constants
+#if ALPHATEST
+const float4 g_flAlphaRef				: register( c0 ); // x = alphatest ref
+#endif
+// x = halfLambert (0/1), y = shadingModel (0..7), z = glassMask (0/1), w = transmission (0..1)
+const float4 g_vecSurfaceFlags			: register( c1 );
+// x = roughness1 (0.04..1), y = roughness2 (0.04..1), z = bumpAlphaGlossMask (0/1), w = baseAlphaRoughMask (0=none,1=envmapInv,2=phong)
+const float4 g_vecRoughParams			: register( c2 );
+// x = 3D skybox (0/1), y = local first-person body (0/1), z = debug lighting only (0/1), w = decalUseAlpha (0/1)
+const float4 g_vecPassMarks				: register( c3 );
+
+#if POM
+// x = depth, y = fadeScale, z = fadeBias, w = reliefOcclusion
+const float4 g_vecPOM					: register( c4 );
+#endif
+
+#if TWOTEXTURE
+const float4 g_vecLayer2AlbedoXform[2]	: register( c5 ); // c5, c6: $basetexturetransform2
+const float4 g_vecLayer2BumpXform[2]	: register( c7 ); // c7, c8: layer2 bump/POM transform
+#endif
+
+// x = metalness (0..1), y = dielectricF0Encoded (0.5 = 4% F0), z = cavityStrength (0..1), w = cavityWhite (0.02..1)
+const float4 g_vecPBRMat				: register( c9 );
+// rgb = linear selfIllumTint, w = mode (0=off, 1=baseAlpha, 2=sSelfIllumMask.r, 3=sEnvmapMask.a, 4=full)
+const float4 g_vecSelfIllum				: register( c10 );
+// x = detailScale, y = detailStrength, z = hasBumpmap2 (0/1), w = hasAlbedo2 (0/1)
+const float4 g_vecDetail				: register( c11 );
 
 struct PS_INPUT
 {
@@ -95,6 +143,10 @@ struct PS_INPUT
 	float3 worldTangentT			: TEXCOORD3;
 #endif
 
+#if POM
+	float3 vecViewTS				: TEXCOORD4;
+#endif
+
 #if NOCULL
 	float vDir						: VFACE;
 #endif
@@ -105,49 +157,38 @@ struct PS_INPUT
 
 #if MULTIBLEND
 #if BLENDMODULATE
-	float4 vTexCoordBlendmod23			: TEXCOORD4;
+	float4 vTexCoordBlendmod23		: TEXCOORD4;
 #endif
-	float3 vAlphaBlend					: TEXCOORD5;
-	float4 vColorBlend1					: COLOR0;
-	float4 vColorBlend2					: COLOR1;
-	float4 vColorBlend3					: TEXCOORD6;
-	float3 vColorBlend4					: TEXCOORD7;
+	float3 vAlphaBlend				: TEXCOORD5;
+	float4 vColorBlend1				: COLOR0;
+	float4 vColorBlend2				: COLOR1;
+	float4 vColorBlend3				: TEXCOORD6;
+	float3 vColorBlend4				: TEXCOORD7;
 #endif
 };
-
 
 struct PS_OUTPUT
 {
-	float4 vColor_0				:	COLOR0;
-
-#if ( DECAL == 0 )
-	float4 vColor_1				:	COLOR1;
-	float4 vColor_2				:	COLOR2;
-	float4 vColor_3				:	COLOR3;
+	float4 vColor_0					: COLOR0;
+	float4 vColor_1					: COLOR1;
+	float4 vColor_2					: COLOR2;
+#if !DECAL
+	float4 vColor_3					: COLOR3;
 #endif
 };
-
 
 PS_OUTPUT main( const PS_INPUT In )
 {
 	PS_OUTPUT Out;
 
-	float4 flAlbedoSample = tex2D( sAlbedo, In.vTexCoord.xy );
-#if ALPHATEST
-	clip( flAlbedoSample.a - g_flAlphaRef );
-#endif
-
-#if DECAL
-	Out.vColor_0 = flAlbedoSample;
-#else
-
+	// --- Layer blend weights (needed before POM and texture reads) ---
 #if TWOTEXTURE
 	float flBlendfactor = In.vColor_0.w;
 #if BLENDMODULATE
 	flBlendfactor = GetModulatedBlend( flBlendfactor, tex2D( sBlendmodulate, In.vTexCoord.zw ).rg );
 #endif
 #elif MULTIBLEND
-	float remaining = 1;
+	float remaining = 1.0f;
 	float4 flBlendFactors;
 #if BLENDMODULATE
 	flBlendFactors.x = GetMultiBlendModulated( tex2D( sBlendmodulate, In.vTexCoord.zw ).rg, In.vColorBlend1.a, In.vAlphaBlend.x, remaining );
@@ -161,41 +202,51 @@ PS_OUTPUT main( const PS_INPUT In )
 	flBlendFactors.w = remaining;
 #endif
 
-#if BUMPMAP
-	float3 bumpNormal = tex2D( sBumpmap, In.vTexCoord.xy ).rgb;
+	// --- 1-Pass Parallax Occlusion Mapping (runs ONCE here, never repeated!) ---
+	float flPomAO = 1.0f;
+#if POM
+	const float2 vecUVdx = ddx( In.vTexCoord.xy );
+	const float2 vecUVdy = ddy( In.vTexCoord.xy );
+	float flPomHit = 1.0f;
+#if TWOTEXTURE
+	const float2 vecUV = ParallaxOcclusionUVBlend( sPomHeight, sPomHeight2, flBlendfactor, g_vecLayer2BumpXform,
+		In.vTexCoord.xy, In.vecViewTS, g_vecPOM, flPomHit );
+#else
+	const float2 vecUV = ParallaxOcclusionUV( sPomHeight, In.vTexCoord.xy, In.vecViewTS, g_vecPOM, flPomHit );
+#endif
+	// Groove self-occlusion from POM depth written directly into RT0.a (Material AO)
+	flPomAO = lerp( 1.0f, flPomHit, g_vecPOM.w );
+#	define SAMPLE_UV( _s ) tex2Dgrad( _s, vecUV, vecUVdx, vecUVdy )
+#else
+	const float2 vecUV = In.vTexCoord.xy;
+#	define SAMPLE_UV( _s ) tex2D( _s, vecUV )
+#endif
+
+	// --- Albedo (linear via HW EnableSRGBRead on s0/s9/s10/s11) ---
+	float4 flAlbedoSample = SAMPLE_UV( sAlbedo );
+#if ALPHATEST
+	clip( flAlbedoSample.a - g_flAlphaRef.x );
+#endif
+	const float flBaseAlpha = flAlbedoSample.a;
 
 #if TWOTEXTURE
-	float3 bumpNormal2 = tex2D( sBumpmap2, In.vTexCoord.xy ).rgb;
-	bumpNormal = lerp( bumpNormal, bumpNormal2, flBlendfactor );
-#elif MULTIBLEND
-	bumpNormal = bumpNormal * flBlendFactors.x
-		+ tex2D( sBumpmap2, In.vTexCoord.xy ) * flBlendFactors.y
-		+ tex2D( sBumpmap3, In.vTexCoord.xy ) * flBlendFactors.z
-		+ tex2D( sBumpmap4, In.vTexCoord.xy ) * flBlendFactors.w;
-#endif
-
-	float3 tangentNormal;
-#if BUMPMAP == 1
-	tangentNormal = bumpNormal * 2.0f - 1.0f;
+	if ( g_vecDetail.w > 0.5f )
+	{
+#if POM
+		const float2 vecUV2A = BlendLayer2UV( vecUV, g_vecLayer2AlbedoXform );
+		const float4 flAlbedo2 = tex2Dgrad( sAlbedo2, vecUV2A,
+			BlendLayer2Grad( vecUVdx, g_vecLayer2AlbedoXform ), BlendLayer2Grad( vecUVdy, g_vecLayer2AlbedoXform ) );
 #else
-	tangentNormal = normalize( bumpBasis[0]*bumpNormal.x + bumpBasis[1]*bumpNormal.y + bumpBasis[2]*bumpNormal.z);
+		const float2 vecUV2A = BlendLayer2UV( vecUV, g_vecLayer2AlbedoXform );
+		const float4 flAlbedo2 = tex2D( sAlbedo2, vecUV2A );
 #endif
-	float3 worldNormal = Vec3TangentToWorld( tangentNormal, In.worldNormal_Depth.xyz, In.worldTangentS, In.worldTangentT );
-#else
-	float3 worldNormal = In.worldNormal_Depth.xyz;
-#endif
-
-#if NOCULL
-	worldNormal *= In.vDir;
-#endif
-
-#if TWOTEXTURE
-	flAlbedoSample = lerp( flAlbedoSample, tex2D( sAlbedo2, In.vTexCoord.xy ), flBlendfactor );
+		flAlbedoSample = lerp( flAlbedoSample, flAlbedo2, flBlendfactor );
+	}
 #elif MULTIBLEND
 	flAlbedoSample = flAlbedoSample * flBlendFactors.x
-		+ tex2D( sAlbedo2, In.vTexCoord.xy ) * flBlendFactors.y
-		+ tex2D( sAlbedo3, In.vTexCoord.xy ) * flBlendFactors.z
-		+ tex2D( sAlbedo4, In.vTexCoord.xy ) * flBlendFactors.w;
+		+ tex2D( sAlbedo2, vecUV ) * flBlendFactors.y
+		+ tex2D( sAlbedo3, vecUV ) * flBlendFactors.z
+		+ tex2D( sAlbedo4, vecUV ) * flBlendFactors.w;
 
 	flAlbedoSample.rgb *= In.vColorBlend1.rgb * flBlendFactors.x
 		+ In.vColorBlend2.rgb * flBlendFactors.y
@@ -203,27 +254,186 @@ PS_OUTPUT main( const PS_INPUT In )
 		+ In.vColorBlend4.rgb * flBlendFactors.w;
 #endif
 
-
-	worldNormal = worldNormal * 0.5f + 0.5f;
-
-#if ( TRANSLUCENT == 0 )
-#	if PHONGMAP
-	float phong_exp = tex2D( sPhongmap, In.vTexCoord.xy ).x * 63.0f;
-#	else
-#		if BUMPMAP2
-	float phong_exp = lerp( g_flPhong_exp.x, g_flPhong_exp.y, flBlendfactor );
-#		else
-	float phong_exp = g_flPhong_exp.x;
-#		endif
-#	endif
+	// --- Detail texture ($detail mod2x) ---
+#if DETAIL
+	if ( g_vecDetail.y > 0.0f )
+	{
+#if POM
+		const float3 vecDetail = tex2Dgrad( sDetail, vecUV * g_vecDetail.x, vecUVdx * g_vecDetail.x, vecUVdy * g_vecDetail.x ).rgb;
+#else
+		const float3 vecDetail = tex2D( sDetail, vecUV * g_vecDetail.x ).rgb;
+#endif
+		flAlbedoSample.rgb *= lerp( 1.0f, vecDetail * 2.0f, g_vecDetail.y );
+	}
 #endif
 
-	Out.vColor_0 = flAlbedoSample;
-	Out.vColor_1 = float4( In.worldNormal_Depth.w, 0, 0, 1 );
-	Out.vColor_2 = float4( worldNormal, PackLightingControls( phong_exp,
-		g_flHalflambert_Litface.x, g_flHalflambert_Litface.y ) );;
-	Out.vColor_3 = float4( 0, 0, 0, 0 );
+	float3 flAlbedoLinear = saturate( flAlbedoSample.rgb );
+	if ( g_vecPassMarks.z > 0.5f )
+		flAlbedoLinear = float3( 0.65f, 0.65f, 0.65f );
 
+	// --- World Normal ---
+	float flBumpAlpha = 1.0f;
+#if BUMPMAP
+	const float4 bumpSample = SAMPLE_UV( sBumpmap );
+	float3 bumpNormal = bumpSample.rgb;
+	flBumpAlpha = bumpSample.a;
+
+#if TWOTEXTURE
+	if ( g_vecDetail.z > 0.5f )
+	{
+#if POM
+		const float4 bumpSample2 = tex2Dgrad( sBumpmap2, BlendLayer2UV( vecUV, g_vecLayer2BumpXform ),
+			BlendLayer2Grad( vecUVdx, g_vecLayer2BumpXform ), BlendLayer2Grad( vecUVdy, g_vecLayer2BumpXform ) );
+#else
+		const float4 bumpSample2 = tex2D( sBumpmap2, BlendLayer2UV( vecUV, g_vecLayer2BumpXform ) );
+#endif
+		bumpNormal = lerp( bumpNormal, bumpSample2.rgb, flBlendfactor );
+		flBumpAlpha = lerp( flBumpAlpha, bumpSample2.a, flBlendfactor );
+	}
+#elif MULTIBLEND
+	bumpNormal = bumpNormal * flBlendFactors.x
+		+ tex2D( sBumpmap2, vecUV ).rgb * flBlendFactors.y
+		+ tex2D( sBumpmap3, vecUV ).rgb * flBlendFactors.z
+		+ tex2D( sBumpmap4, vecUV ).rgb * flBlendFactors.w;
+#endif
+
+	float3 tangentNormal;
+#if BUMPMAP == 1
+	tangentNormal = bumpNormal * 2.0f - 1.0f;
+#else
+	tangentNormal = normalize( bumpBasis[0] * bumpNormal.x + bumpBasis[1] * bumpNormal.y + bumpBasis[2] * bumpNormal.z );
+#endif
+	const float3 geomN = normalize( In.worldNormal_Depth.xyz );
+	const float lenS = dot( In.worldTangentS, In.worldTangentS );
+	const float lenT = dot( In.worldTangentT, In.worldTangentT );
+	float3 worldNormal = ( lenS > 1e-4f && lenT > 1e-4f )
+		? normalize( Vec3TangentToWorld( tangentNormal, geomN, In.worldTangentS * rsqrt( lenS ), In.worldTangentT * rsqrt( lenT ) ) )
+		: geomN;
+#else
+	float3 worldNormal = normalize( In.worldNormal_Depth.xyz );
+#endif
+
+#if NOCULL
+	worldNormal *= ( In.vDir >= 0.0f ) ? 1.0f : -1.0f;
+#endif
+
+	// --- PBR Material Parameters: Roughness, Metalness, Dielectric F0, Material AO ---
+	float flRoughness = g_vecRoughParams.x;
+#if TWOTEXTURE
+	flRoughness = lerp( g_vecRoughParams.x, g_vecRoughParams.y, flBlendfactor );
+#endif
+	float flMetalness = g_vecPBRMat.x;
+	float flMaterialAO = flPomAO;
+	float flDielectricF0Enc = g_vecPBRMat.y;
+
+#if MRAO
+	// Authoritative packed PBR map: R = AO, G = Roughness, B = Metalness
+	const float3 vecMRAO = SAMPLE_UV( sMRAO ).rgb;
+	flMaterialAO *= vecMRAO.r;
+	flRoughness = clamp( vecMRAO.g, 0.04f, 1.0f );
+	flMetalness = saturate( vecMRAO.b );
+#else
+#if PHONGMAP
+	// Gloss map (facade glass masks) OR legacy Source $phongexponenttexture (R = Blinn-Phong n/150 -> physical GGX!)
+	const float flPM = SAMPLE_UV( sPhongmap ).x;
+	flRoughness = ( g_vecRoughParams.y < -0.5f )
+		? clamp( pow( 2.0f / ( flPM * 150.0f + 2.0f ), 0.25f ), 0.22f, 0.94f )
+		: clamp( 1.0f - flPM, 0.04f, 1.0f );
+#endif
+#if BUMPMAP == 1
+	// Legacy bump-alpha gloss & metal mask ($normalmapalphaenvmapmask / $phong)
+	const float flGloss1 = ( 1.0f - flRoughness ) * lerp( 1.0f, flBumpAlpha, g_vecRoughParams.z );
+	flRoughness = clamp( 1.0f - flGloss1, 0.04f, 1.0f );
+	flMetalness *= lerp( 1.0f, flBumpAlpha, g_vecRoughParams.z );
+#endif
+	// Legacy base-alpha masks (1 = $basealphaenvmapmask [inverted], 2 = $basemapalphaphongmask)
+	if ( g_vecRoughParams.w > 0.5f )
+	{
+		const float flMask = ( g_vecRoughParams.w > 1.5f ) ? flBaseAlpha : ( 1.0f - flBaseAlpha );
+		flRoughness = clamp( 1.0f - ( 1.0f - flRoughness ) * flMask, 0.04f, 1.0f );
+		flMetalness *= lerp( 0.12f, 1.0f, flMask );
+	}
+
+	// Micro-cavity from dark texels (cracks/mortar/dirt) - skipped for facade glass masks
+	if ( g_vecPBRMat.z > 0.001f )
+	{
+		const float flAlbedoLum = dot( flAlbedoLinear, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		const float flCavity = lerp( 1.0f, saturate( flAlbedoLum / max( g_vecPBRMat.w, 0.02f ) ), g_vecPBRMat.z );
+		flMaterialAO *= lerp( 0.55f, 1.0f, flCavity );
+		// Slightly dampen specular F0 in deep texture cracks while keeping dielectric floor realistic
+		flDielectricF0Enc *= lerp( 0.45f, 1.0f, flCavity );
+
+		// Phase 7: Procedural micro-roughness breakup on legacy non-MRAO surfaces (breaks uniform 2004 plastic look!)
+		// Uses texture luminance contrast & screen-space detail gradient: dark crevices become rougher (+0.07),
+		// worn bright edges subtly smoother (-0.04), completely skipped on mirrors/glass/skin.
+		if ( flRoughness > 0.26f && flRoughness < 0.96f && g_vecSurfaceFlags.y < 0.5f )
+		{
+			const float flMicroContrast = saturate( flAlbedoLum * 2.2f ) - 0.5f;
+			const float flGradVar = saturate( ( abs( ddx( flAlbedoLum ) ) + abs( ddy( flAlbedoLum ) ) ) * 6.0f );
+			flRoughness = clamp( flRoughness - flMicroContrast * 0.065f + ( 1.0f - flCavity ) * 0.085f + flGradVar * 0.035f, 0.22f, 0.98f );
+		}
+	}
+#endif
+
+	// Geometric Specular Anti-Aliasing (Kaplanyan/Hill): kills distant sub-pixel sparkle!
+	flRoughness = ApplyGeometricSpecularAA( worldNormal, flRoughness );
+
+	const float2 octNormal = EncodeOctNormal( worldNormal );
+
+#if DECAL
+	// 1-Pass Alpha-Blended PBR Decal (3x RGBA8888 RTs, SeparateAlpha ZERO/ONE preserves all .a channels!):
+	//   RT0 = _rt_defAlbedo, RT1 = _rt_defNormals, RT2 = _rt_defMaterial
+	const float flDecalAlpha = lerp( 1.0f, flBaseAlpha, g_vecPassMarks.w );
+#if BUMPMAP
+	const float flNormalBlendAlpha = flDecalAlpha;
+#else
+	// Unbumped flat decal/graffiti: preserve underlying brick/concrete normal & roughness!
+	const float flNormalBlendAlpha = 0.0f;
+#endif
+	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), flDecalAlpha );
+	Out.vColor_1 = float4( octNormal, flRoughness, flNormalBlendAlpha );
+	Out.vColor_2 = float4( flMetalness, flDielectricF0Enc, g_vecSurfaceFlags.w, flDecalAlpha );
+#else
+	// --- Emissive ($selfillum -> RT3.a HDR intensity up to 16.0) ---
+	float flEmissiveIntensity = 0.0f;
+	if ( g_vecSelfIllum.w > 0.5f )
+	{
+		float flSelfMask = 1.0f;
+		if ( g_vecSelfIllum.w < 1.5f )
+			flSelfMask = flBaseAlpha;
+		else if ( g_vecSelfIllum.w < 2.5f )
+			flSelfMask = SAMPLE_UV( sSelfIllumMask ).r;
+		else if ( g_vecSelfIllum.w < 3.5f )
+			flSelfMask = SAMPLE_UV( sEnvmapMask ).a;
+
+		const float3 vecEmitColor = flAlbedoLinear * g_vecSelfIllum.rgb * flSelfMask;
+		const float flEmitMax = max( vecEmitColor.r, max( vecEmitColor.g, vecEmitColor.b ) );
+		if ( flEmitMax > 1e-4f )
+		{
+			const float3 vecNormEmit = vecEmitColor / flEmitMax;
+			flAlbedoLinear = lerp( flAlbedoLinear, vecNormEmit, saturate( flSelfMask ) );
+			const float flNewMax = max( max( flAlbedoLinear.r, max( flAlbedoLinear.g, flAlbedoLinear.b ) ), 0.05f );
+			flEmissiveIntensity = flEmitMax / flNewMax;
+		}
+	}
+
+	// --- ShadingModel + Flags ---
+	// On facade materials ($pbr_glassmask 1), only smooth window panes (roughness < 0.28) are glass;
+	// surrounding brick/concrete stays SHADINGMODEL_DEFAULT.
+	int iShadingModel = (int)( g_vecSurfaceFlags.y + 0.5f );
+	if ( g_vecSurfaceFlags.z > 0.5f )
+		iShadingModel = ( flRoughness < 0.28f ) ? SHADINGMODEL_GLASS_FACADE : SHADINGMODEL_DEFAULT;
+
+	const bool bHalfLambert = g_vecSurfaceFlags.x > 0.5f;
+	const bool bLocalBody   = g_vecPassMarks.y > 0.5f;
+	const bool bSkybox3D    = g_vecPassMarks.x > 0.5f;
+	const float flPackedMeta = PackGBufferMeta( iShadingModel, bHalfLambert, bLocalBody, bSkybox3D );
+
+	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), saturate( flMaterialAO ) );
+	Out.vColor_1 = float4( In.worldNormal_Depth.w, 0.0f, 0.0f, 1.0f );
+	Out.vColor_2 = float4( octNormal, flRoughness, flPackedMeta );
+	Out.vColor_3 = float4( saturate( flMetalness ), saturate( flDielectricF0Enc ),
+		saturate( g_vecSurfaceFlags.w ), EncodeGBufferEmissive( flEmissiveIntensity ) );
 #endif
 
 	return Out;
