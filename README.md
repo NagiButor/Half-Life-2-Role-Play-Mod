@@ -64,10 +64,25 @@ Built on top of Mapbase (light pre-pass architecture based on Biohazard90's defe
 - **Automated Crash Debugger** — minidumps, logs, and `cdb` stack analysis (`hl2rpm/crashes`, `rpm_crash_*`).
 - **Automated Playtest & Perf Tours** — scripted camera/weather sweeps with frame-time and GPU pass profiling (`r_hl2rpm_gpuprof 1`).
 
+## Modding & Content Creation Guide
+
+Want to build your own voiced NPCs, quests, items, 3D terminals, daily AI schedules, Deferred PBR materials, or dynamic weather maps on top of HL2RPM? Start with the **[HL2RPM Modding Guide](docs/README.md)**:
+
+- **[Quickstart, Folder Layout & Localization](docs/README.md)** — 5-minute first NPC & quest, `custom/` addon structure, and hot-reload commands
+- **[Dialogs, Voice Acting & Lip-Sync](docs/dialogs-and-voice.md)** — `scripts/dialogs/*.txt`, skill/stat checks, `trigger_dialog_start`, talk gestures, `.vcd` + RIFF `VDAT` lip-sync, Fish Audio & Combine radio FX
+- **[Quests, Events, RPMLogic & Factions](docs/quests-events-and-factions.md)** — `quests.txt`, 7 objective types, 3D HUD markers, `events.txt`, full Conditions/Actions reference & `scripts/world/factions.txt`
+- **[Items, 3D Inventory, Loot, Trade & Lockpicking](docs/items-loot-trade-and-lockpicking.md)** — `items.txt`, readable notes, 8 wearable armor suits, `lootlists.txt`, containers, theft, NPC traders, lockpicking & Weapon Law
+- **[Character Sheet, SPECIAL, Skills, Perks & Vitals](docs/character-and-rpg-rules.md)** — `rpg.txt` rules/perks/traits, `newgame.txt`, exact RPG formulas & suitless ECG Vitals HUD
+- **[3D Terminals, World Layer, NPC Schedules & 64-Bit Saves](docs/terminals-world-and-npcs.md)** — `terminals.txt`, mapless World Layer (`scripts/world/<map>.txt`), Location Discovery, `rpm_spawner`, 11 AI routine packages, usable seats & level transitions
+- **[Deferred PBR, POM Relief & Dynamic Lighting](docs/deferred-pbr-and-lighting.md)** — PBR/POM `.vmt` parameters, automatic `_delit`/`_mrao`/`_normal`, `pbr_convert.py`, `light_deferred` & in-game Light Editor
+- **[Dynamic Weather, Volumetric Sky & 24h Timecycle](docs/weather-sky-and-timecycle.md)** — All 19 weather presets, `env_weather`/`env_timecycle`, F1 editor, SSR puddles, HDR lightning & photo tour scripts
+- **[HL2RPM Creation Kit & Hammer++ Workflow](docs/creation-kit.md)** — Visual 3D map/dialog/RPG editor (`dialog_editor`), Hammer++ FGD load order & crash debugging
+
 ## Repository Structure
 
 | Path | Contents |
 |---|---|
+| `docs/` | Full modding & content creation guides for every HL2RPM system |
 | `game/client`, `game/server`, `game/shared` | Gameplay code (`client.dll` / `server.dll`) |
 | `game/client/deferred`, `game/client/weather` | Client-side deferred renderer and weather system |
 | `game/shared/weather` | Weather presets and `env_weather` |

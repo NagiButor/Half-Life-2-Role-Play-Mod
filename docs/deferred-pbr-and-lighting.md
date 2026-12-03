@@ -1,0 +1,133 @@
+# Deferred PBR Materials, POM Relief, Dynamic Lighting & Light Editor
+
+HL2RPM runs a custom **Deferred PBR Renderer** with automatic upgrading of stock Source materials and lights, full Cook-Torrance GGX shading, Parallax Occlusion Mapping (POM), cascaded sun shadows (CSM), and a real-time **In-Game Deferred Light Editor** with non-destructive VMF export.
+
+---
+
+## 1. Authoring Deferred PBR & POM Materials
+
+You continue authoring standard Source `.vmt` shaders (`LightmappedGeneric`, `VertexLitGeneric`, `WorldVertexTransition`, `DecalModulate`, `Eyes`, `Teeth`). At load time, `CDeferredMaterialSystem` transparently upgrades them to `DEFERRED_BRUSH`, `DEFERRED_MODEL`, `DEFERRED_DECAL`, `DEFERRED_GLASS`, `DEFERRED_EYES`, and `DEFERRED_TEETH` — while remaining 100% compatible with Forward mode (`-nodeferred` / `r_deferred 0`).
+
+### Option A: Zero-VMT Automatic PBR Textures (`materials/pbr/`)
+With `r_deferred_pbr_auto_assets 1` (default), HL2RPM automatically discovers PBR companion maps next to any opaque brush or model `$basetexture` (`<rel>`):
+
+| Companion File Path | Channel Layout / Format | Bound To |
+|---|---|---|
+| `materials/pbr/<rel>_delit.vtf` | sRGB calibrated albedo (delit) | `$hdtexture` (preserves brush UV tiling!) |
+| `materials/pbr/<rel>_mrao.vtf` | Linear **R = AO/Cavity**, **G = Perceptual Roughness**, **B = Metalness** | `$mraotexture` |
+| `materials/pbr/<rel>_normal.vtf` | Linear DirectX (`-dx, -dy, +1`) tangent-space normal | `$bumpmap` (if VMT has no `$bumpmap`/`$ssbump`) |
+
+> **HD Textures:** Placing `materials/hd/<basetexture>.vtf` (with `r_deferred_hd_textures 1` and `mat_picmip <= 0`) also binds `$hdtexture` automatically if no `_delit` or explicit `$hdtexture` is set.
+
+### Option B: Generating PBR Maps Automatically (`pbr_convert.py`)
+Use `hl2rpm_extras/tools/pbr_convert.py` (Python 3 + `numpy` + `Pillow`) to batch-convert custom or stock HL2 textures and entire BSP maps into `_delit`, `_mrao`, and DirectX `_normal` VTFs:
+
+```powershell
+# Convert specific material paths
+python hl2rpm_extras/tools/pbr_convert.py --normal brick/brickwall003a models/combine_apc/combine_apc01
+
+# Convert every brush & model texture used by a compiled BSP
+python hl2rpm_extras/tools/pbr_convert.py --bsp "E:\Steam\steamapps\sourcemods\hl2rpm\maps\my_map.bsp" --normal
+
+# Convert a single custom VTF file
+python hl2rpm_extras/tools/pbr_convert.py --file path\to\my_wall.vtf --normal
+```
+Key flags: `--mod <dir>`, `--out-dir <dir>`, `--delit <0..1>`, `--max-size 1024`, `--no-models`, `--jobs 6`, `--force`.
+
+### Option C: Explicit VMT Parameters (`LightmappedGeneric` / `VertexLitGeneric`)
+
+```vdf
+"LightmappedGeneric"
+{
+    "$basetexture"      "my_mod/combine_tile"
+    "$bumpmap"          "my_mod/combine_tile_normal"
+    "$mraotexture"      "my_mod/combine_tile_mrao"
+    "$pbr_roughness"    "0.28"    // 0.0 (mirror) .. 1.0 (matte); overrides auto/mrao scalar
+    "$pbr_metalness"    "0.10"    // 0.0 (dielectric) .. 1.0 (conductor)
+    "$pbr_specular"     "1.0"     // dielectric F0 scale (0..4; 1.0 = standard 4%)
+    "$pom_heightmap"    "my_mod/combine_tile_height"  // optional grayscale height VTF
+    "$pom_scale"        "0.020"   // relief depth in texture repeats
+}
+```
+
+#### All Supported PBR & POM VMT Parameters
+
+| Parameter | Shader | Default | Description |
+|---|---|---|---|
+| `$pbr_roughness` / `$pbr_roughness2` | Brush & Model (`2` Brush only) | `-1` (auto) | Roughness `0.0..1.0` (`$pbr_roughness2` for `$basetexture2`) |
+| `$pbr_metalness` | Brush & Model | `-1` (auto) | Metalness `0.0..1.0` |
+| `$pbr_specular` | Brush & Model | `-1` (auto) | Dielectric F0 scale (`0.0..4.0`) |
+| `$pbr_glossmask` | Brush & Model | auto | `1` = bump alpha modulates gloss |
+| `$mraotexture` | Brush & Model | `""` | Packed linear map (`R`=AO, `G`=Roughness, `B`=Metalness) |
+| `$pbr_shadingmodel` | Brush & Model | `-1` (auto) | `0` Default, `1` Foliage, `2` Skin, `3` Cloth, `4` Eye, `5` GlassFacade |
+| `$pbr_transmission` | Brush & Model | `0` | `0.0..1.0` backlit transmission (auto on foliage/cloth) |
+| `$pbr_glassmask` | Brush | `0` | Marks masked building facade glass panes |
+| `$hdtexture` / `$hdtexture2` | Brush & Model | `""` | High-res or delit albedo using original `$basetexture` UV scale |
+| `$treesway` | Model | `0` | `0` off, `1` trunk lean, `2` trunk+branches/leaves, `-1` opt out of auto-sway |
+| `$litface` | Brush & Model | `0` | Two-sided lighting wrap |
+| `$pom_heightmap` / `$pom_heightmap2` | Brush | `""` | Explicit grayscale height map VTF *(no automatic `*_height.vtf` lookup; otherwise POM auto-integrates `$bumpmap` or synthesizes relief from `$basetexture`)* |
+| `$pom_scale` | Brush | auto | Relief depth in texture repeats (auto-scaled by surface keyword) |
+| `$glass_roughness`, `$glass_f0`, `$glass_dirt` | Glass | `0.05` / `0.08` / `0.3` | Translucent `DEFERRED_GLASS` parameters |
+| `$decalnormal`, `$decal_gloss`, `$decal_f0`, `$decal_wet`, `$decal_relief` | Decal | `0.3` / `0.03` | Deferred PBR decal parameters |
+
+### Global Material Override Tables (`scripts/`)
+- **`scripts/hl2rpm_pbr.txt`** (first matching substring in material name wins; `-1` keeps auto-value; reload live with **`r_deferred_pbr_reload`**):
+  ```vdf
+  "hl2rpm_pbr"
+  {
+      // "<material substring>"   "<roughness> <metalness> <specular>"
+      "marble"                    "0.22 0 1.3"
+      "citadel_metal"             "0.35 0.70 1.0"
+  }
+  ```
+- **`scripts/hl2rpm_relief.txt`** (overrides automatic POM height polarity on bump-less brushes; reload via `r_deferred_pom_reload_rules` + `mat_reloadallmaterials`):
+  ```vdf
+  "hl2rpm_relief"
+  {
+      // "<material substring>"   "<invert|keep|none>"
+      "brick/brickfloor001a"      "invert"   // sink light mortar joints
+      "tile/tilefloor001"         "none"     // disable auto-relief
+  }
+  ```
+
+---
+
+## 2. Dynamic Deferred Lighting (`deferred.fgd`)
+
+### Automatic Conversion of Standard Source Maps
+You do **not** need to replace every light in an existing HL2 map:
+- If a map has **no** `light_deferred` entities, HL2RPM automatically converts `light_environment` → `light_deferred_global`, converts `light` / `light_spot` (merging co-located `point_spotlight` into volumetric spotlights, preserving `targetname`, `parentname`, lightstyles, and Source quadratic falloff), and converts compiled BSP `LUMP_WORLDLIGHTS` / `lights.rad` texture lights (up to `r_deferred_convert_max 384`).
+- **Opt-out:** Placing **at least one** `light_deferred` / `light_deferred_spot` in your map switches the map into manual authored-deferred mode (auto-conversion of classic lights is skipped).
+
+### Hammer Deferred Light Entities (`deferred.fgd`)
+
+1. **`light_deferred`** (Point default) & **`light_deferred_spot`** (Spot default):
+   - **Spawnflags:** `1` Enabled *(def 1)*, `2` Enable shadow, `4` Enable cookie, `8` Enable volumetrics, `16` Enable lightstyle.
+   - **Keyvalues:** `light_type` (`0` Point / `1` Spot), `diffuse` (`"R G B Brightness"`), `ambient`, `radius` (`256`), `power` (`2.0`), `spot_cone_inner` (`35` full deg), `spot_cone_outer` (`45` full deg), `autoshadow` (`1` def — casts shadows even without flag `2`), `vis_dist` (`2048`), `shadow_dist` (`1536`), `cookietex` (`materials/cookies/*.vtf` or `scripts/vguiprojected/*.txt`), `style_seed`/`style_amt`/`style_speed`/`style_smooth`/`style_random`, and **24h Time Gating**: `enable_from_hour` / `enable_to_hour` (e.g. `20` → `6` for streetlamps that turn on automatically at night!).
+   - **Inputs:** `TurnOn`, `TurnOff`, `Toggle`.
+2. **`light_deferred_global`**:
+   - Controls directional sun/moon light, CSM shadows, and hemisphere sky ambient (`diffuse`, `ambient_high`, `ambient_low`, `fadetime`). Automatically spawns `env_timecycle` and `env_weather` if neither is placed in the map.
+
+---
+
+## 3. In-Game Deferred Light Editor (`r_deferred_light_editor`)
+
+Open anytime in-game via console **`r_deferred_light_editor`** (or press **`F1`** → click **`Light editor`**):
+
+| Key / Control | Action |
+|---|---|
+| **`X`** | Select lights (LMB click, drag ≥ 6 px marquee box; `Shift` adds, `Ctrl` toggles) |
+| **`B`** | Add new light where you click (places 16 u off hit surface using current Properties) |
+| **`V`** | Translate gizmo (drag X/Y/Z arrows, plane squares, or screen plane) |
+| **`C`** | Rotate gizmo (drag X/Y/Z or screen-space rotation rings) |
+| **`Delete`** | Delete selected light(s) |
+| **Hold RMB + `W/A/S/D` + Mouse** | Free-fly camera (`Left Shift` boosts speed `300 → 700` u/s) |
+| **`Esc` / `F1`** | Cancel drag or close Light Editor |
+
+### Non-Destructive VMF Save & Load
+- Use **`Load VMF`** / **`Save VMF`** in the main panel (default search folder: `r_deferred_light_editor_defaultvmfpath`, usually `<game_dir>/mapsrc/<mapname>.vmf`).
+- Saving is **non-destructive**: it updates/adds/removes only `light_deferred` entity blocks (preserving targeted/parented lights and all other brushwork/entities) and never overwrites `light_deferred_global` with runtime timecycle values.
+- Use the **Debug** dropdown (`None`, `Lighting`, `Depth`, `Normals`) and **Deferred stats** checkbox (`r_deferred_light_stats`) to profile light budgets live.
+
+### Useful Rendering & PBR Debug ConVars
+`r_deferred_pbr_debug 1|2` (specular/diffuse isolation), `r_deferred_debug_lighting_only 1`, `r_deferred_pom_info 1`, `r_deferred_dump_lights`, `r_csm_pcss 0..8` (`6`=SkyVis, `7`=SSAO), `r_hl2rpm_gpuprof 1` (per-pass GPU profiler).
