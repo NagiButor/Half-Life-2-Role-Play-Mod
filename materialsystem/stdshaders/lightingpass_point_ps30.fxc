@@ -44,7 +44,7 @@ const float2 g_vecHalfScreenTexel			: register( c6 );
 sampler sMixedSampler[FREE_LIGHT_SAMPLERS]	: register( FIRST_LIGHT_SAMPLER_FXC );
 const float4 g_flMixedData[78]				: register( FIRST_SHARED_LIGHTDATA_CONSTANT_FXC );
 
-sampler sLightReach							: register( s15 );
+sampler sLightReach							: register( s14 );
 
 float LightReach( float flParam, float3 worldPos, float3 normal, float3 lightPos )
 {

@@ -92,11 +92,13 @@ void DrawPassLightPass( const lightPassParms &info, CBaseVSShader *pShader, IMat
 			pShaderShadow->EnableSRGBRead( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), false );
 		}
 
-		// HL2RPM: the light reach atlas (deferred_lightreach.cpp in the client)
+		// HL2RPM: the light reach atlas (deferred_lightreach.cpp in the client).
+		// Bound on s14 instead of s15 because shaderapidx9 clobbers SAMPLER15
+		// when NV_DST16 shadow-depth textures are bound on s4..s5.
 		if ( bPoint )
 		{
-			pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
 		}
 
 		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
@@ -209,9 +211,9 @@ void DrawPassLightPass( const lightPassParms &info, CBaseVSShader *pShader, IMat
 		{
 			ITexture *pReach = GetDeferredExt()->GetTexture_LightReach();
 			if ( pReach )
-				pShader->BindTexture( SHADER_SAMPLER15, pReach );
+				pShader->BindTexture( SHADER_SAMPLER14, pReach );
 			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_WHITE );
 		}
 
 		const int frustumReg = bWorldProjection ? 3 : VERTEX_SHADER_SHADER_SPECIFIC_CONST_0;

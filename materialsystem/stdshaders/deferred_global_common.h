@@ -268,10 +268,11 @@
 
 /* How many samplers are used for shadows/cookies per pass?
  * Full Deferred Shading uses s0=Albedo, s1=Depth, s2=Normals, s3=Material;
- * s4..s14 (11 samplers) hold shadow/cookie maps; s15 holds LightReach atlas.
+ * s4..s13 (10 samplers) hold shadow/cookie maps; s14 holds LightReach atlas
+ * (s15 is reserved/clobbered by shaderapidx9 when NV_DST16 shadow depth maps are bound).
  */
 #if DEFCFG_DEFERRED_SHADING
-#	define FREE_LIGHT_SAMPLERS			11
+#	define FREE_LIGHT_SAMPLERS			10
 #	define FIRST_LIGHT_SAMPLER			4
 #	define FIRST_LIGHT_SAMPLER_FXC		s4
 #elif DEFCFG_LIGHTCTRL_PACKING
