@@ -719,10 +719,18 @@ class CBaseShadowView : public CBaseWorldViewDeferred
 {
 	DECLARE_CLASS( CBaseShadowView, CBaseWorldViewDeferred );
 public:
+	enum ShadowDrawPhase_t
+	{
+		SHADOW_PHASE_ALL = 0,
+		SHADOW_PHASE_SETUP_ONLY,
+		SHADOW_PHASE_EXECUTE_ONLY,
+	};
+
 	CBaseShadowView(CViewRender *pMainView) : CBaseWorldViewDeferred( pMainView )
 	{
 		m_bOutputRadiosity = false;
 		m_iShadowExcludeEntIndex = -1;
+		m_eShadowPhase = SHADOW_PHASE_ALL;
 	};
 
 	int m_iShadowExcludeEntIndex;
@@ -735,6 +743,8 @@ public:
 						ITexture *pNormalTexture );
 
 	void SetRadiosityOutputEnabled( bool bEnabled );
+	void SetShadowPhase( ShadowDrawPhase_t ePhase ) { m_eShadowPhase = ePhase; }
+	const CClientRenderablesList *GetBuiltRenderablesList() const { return m_bRenderablesListBuilt ? m_pRenderablesList : NULL; }
 
 	void			Draw();
 	virtual bool	AdjustView( float waterHeight );
@@ -763,6 +773,7 @@ private:
 	ViewCustomVisibility_t shadowVis;
 
 	bool m_bOutputRadiosity;
+	ShadowDrawPhase_t m_eShadowPhase;
 };
 
 // HL2RPM: top-down depth map of everything that can block rain ("rain occlusion map").
@@ -989,11 +1000,8 @@ public:
 	};
 
 	void			SetCacheEntry( int iEntry ) { m_iCacheEntry = iEntry; }
-	virtual bool	KeepsLastShadow()
-	{
-		return m_iCacheEntry >= 0 &&
-			DeferredShadowCache_IsCurrentPointFace( m_iCacheEntry, m_iFaceIndex, m_pLight, width, m_bRenderablesListBuilt ? m_pRenderablesList : NULL );
-	}
+	// Point cube atlases are validated atomically across all 6 faces in DrawLightShadowView
+	virtual bool	KeepsLastShadow() { return false; }
 
 private:
 	def_light_t *m_pLight;
@@ -2767,10 +2775,22 @@ void CBaseShadowView::Draw()
 		m_bOutputRadiosity ? 1.0f : 0.0f );
 	pRenderContext.SafeRelease();
 
-	DrawSetup( 0, m_DrawFlags, 0, -1, true );
-
-	if ( !KeepsLastShadow() )
+	if ( m_eShadowPhase == SHADOW_PHASE_SETUP_ONLY )
+	{
+		DrawSetup( 0, m_DrawFlags, 0, -1, true );
+	}
+	else if ( m_eShadowPhase == SHADOW_PHASE_EXECUTE_ONLY )
+	{
+		CommitData();
 		DrawExecute( 0, CurrentViewID(), 0, true );
+	}
+	else
+	{
+		DrawSetup( 0, m_DrawFlags, 0, -1, true );
+
+		if ( !KeepsLastShadow() )
+			DrawExecute( 0, CurrentViewID(), 0, true );
+	}
 
 	pRenderContext.GetFrom( materials );
 	pRenderContext->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SHADOW_RADIOSITY, 0.0f );
@@ -5096,35 +5116,48 @@ void CDeferredViewRender::DrawLightShadowView( const CViewSetup &view, int iDesi
 			}
 			else
 			{
-				// HL2RPM: acquire a cached cube atlas from the pool if available, and frustum-cull
-				// faces whose 92 deg pyramid lies completely outside the main camera frustum.
+				// HL2RPM: acquire a cached 3x2 cube atlas from the pool if available.
+				// Validate all 6 faces atomically: if all 6 match, skip drawing completely (0 GPU cost);
+				// if any face changed, redraw all 6 faces cleanly so partial-rect NV_DST16 clears
+				// never corrupt untouched sibling faces or leak light through walls.
 				const int faceRes = GetShadowResolution_Point();
 				const int iCache = DeferredShadowCache_AcquirePoint( l, faceRes );
 				ITexture *pDepth = ( iCache >= 0 ) ? DeferredShadowCache_GetPointTexture( iCache ) : GetShadowDepthRT_DP( iDesiredShadowmap );
 				ITexture *pDummy = GetShadowColorRT_DP( iDesiredShadowmap );
 
-				Frustum_t mainFrustum;
-				// HL2RPM: only frustum-cull individual faces when using a dedicated cached cube atlas;
-				// on shared uncached fallback RTs (iCache < 0), skipping a face leaves stale depth from another lamp!
-				const bool bCullFaces = ( iCache >= 0 ) && r_deferred_point_face_cull.GetBool() && !view.m_bOrtho;
-				if ( bCullFaces )
+				if ( iCache >= 0 )
 				{
-					const float flAspect = ( view.m_flAspectRatio > 0.0f ) ? view.m_flAspectRatio
-						: ( ( view.height > 0 ) ? (float)view.width / (float)view.height : 1.0f );
-					const float flZFar = Max( view.zFar, view.zNear + 1.0f );
-					GeneratePerspectiveFrustum( view.origin, view.angles, view.zNear, flZFar, view.fov, flAspect, mainFrustum );
+					CRefPtr<CPointLightCubeFaceShadowView> pFaceViews[ 6 ];
+					const CClientRenderablesList *pLists[ 6 ];
+					for ( int face = 0; face < 6; face++ )
+					{
+						pFaceViews[ face ] = new CPointLightCubeFaceShadowView( this, l, face, iDesiredShadowmap );
+						pFaceViews[ face ]->SetCacheEntry( iCache );
+						pFaceViews[ face ]->Setup( setup, pDepth, pDummy );
+						pFaceViews[ face ]->SetShadowPhase( CBaseShadowView::SHADOW_PHASE_SETUP_ONLY );
+						AddViewToScene( pFaceViews[ face ] );
+						pLists[ face ] = pFaceViews[ face ]->GetBuiltRenderablesList();
+					}
+
+					if ( !DeferredShadowCache_IsCurrentPointAllFaces( iCache, l, faceRes, pLists ) )
+					{
+						for ( int face = 0; face < 6; face++ )
+						{
+							pFaceViews[ face ]->SetShadowPhase( CBaseShadowView::SHADOW_PHASE_EXECUTE_ONLY );
+							AddViewToScene( pFaceViews[ face ] );
+						}
+					}
 				}
-
-				for ( int face = 0; face < 6; face++ )
+				else
 				{
-					if ( bCullFaces && !IsPointCubeFaceVisible( l->pos, l->flRadius, face, mainFrustum ) )
-						continue;
-
-					CRefPtr<CPointLightCubeFaceShadowView> pFaceView =
-						new CPointLightCubeFaceShadowView( this, l, face, iDesiredShadowmap );
-					pFaceView->SetCacheEntry( iCache );
-					pFaceView->Setup( setup, pDepth, pDummy );
-					AddViewToScene( pFaceView );
+					for ( int face = 0; face < 6; face++ )
+					{
+						CRefPtr<CPointLightCubeFaceShadowView> pFaceView =
+							new CPointLightCubeFaceShadowView( this, l, face, iDesiredShadowmap );
+						pFaceView->SetCacheEntry( -1 );
+						pFaceView->Setup( setup, pDepth, pDummy );
+						AddViewToScene( pFaceView );
+					}
 				}
 
 				ITexture *pSample = ( iCache >= 0 ) ? pDepth : GetShadowSampleRT_DP( iDesiredShadowmap );

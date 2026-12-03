@@ -292,10 +292,10 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 
-			// Phase 7: Zero-VRAM Gated Screen-Space Subsurface Scattering (Jimenez SSSSS)
-			// Bind G-Buffer Depth (s4) & Normals/Meta (s5) strictly for SHADINGMODEL_SKIN pixels!
-			static ConVar r_deferred_skin_sss( "r_deferred_skin_sss", "1.0", FCVAR_ARCHIVE,
-				"Screen-space subsurface scattering strength on human skin (0 = off, 1 = realistic default)", true, 0.0f, true, 2.0f );
+			// Optional screen-space dermal scatter (off by default: lighting passes already run
+			// pre-albedo Penner skin SSS without blurring facial pores, eyebrows, stubble, or eyes).
+			static ConVar r_deferred_skin_sss( "r_deferred_skin_sss", "0.0", FCVAR_NONE,
+				"Optional extra post-albedo screen-space skin softening (0 = off / sharp Penner SSS default)", true, 0.0f, true, 2.0f );
 			ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
 			ITexture *pNormals = GetDeferredExt()->GetTexture_Normals();
 			const bool bSkinSSS = ( pDepth && !pDepth->IsError() && pNormals && !pNormals->IsError() && r_deferred_skin_sss.GetFloat() > 0.001f );

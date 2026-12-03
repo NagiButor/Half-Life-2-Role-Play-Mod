@@ -548,6 +548,9 @@ void CDeferredLight::ApplyDataToLight()
 // drawing it
 void CDeferredLight::UpdateLightRegistration()
 {
+	if ( m_pLight && ( m_pLight->bEditorLocked || GetLightingEditor()->IsEditorLightingActive() ) )
+		return;
+
 	const bool bOn = ( GetLight_Flags() & DEFLIGHT_ENABLED ) != 0;
 	if ( bOn == m_bLightRegistered )
 		return;
@@ -595,11 +598,14 @@ void CDeferredLight::PostDataUpdate( DataUpdateType_t t )
 	}
 	else
 	{
-		ApplyDataToLight();
+		if ( !m_pLight->bEditorLocked && !GetLightingEditor()->IsEditorLightingActive() )
+		{
+			ApplyDataToLight();
 
-		m_pLight->MakeDirtyAll();
+			m_pLight->MakeDirtyAll();
 
-		UpdateLightRegistration();
+			UpdateLightRegistration();
+		}
 
 		if ( DeferredVerboseLevel() >= 2 )
 		{
@@ -635,6 +641,9 @@ void CDeferredLight::UpdateOnRemove()
 void CDeferredLight::ClientThink()
 {
 	if ( m_pLight == NULL )
+		return;
+
+	if ( m_pLight->bEditorLocked || GetLightingEditor()->IsEditorLightingActive() )
 		return;
 
 	Vector curOrig = GetRenderOrigin();

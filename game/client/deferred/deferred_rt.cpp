@@ -58,8 +58,8 @@ static CTextureReference g_tex_ShadowDepth_DP[ MAX_SHADOW_DP ];
 // HL2RPM: point-light cube shadow atlases kept between frames (deferred_shadowcache.cpp)
 static CTextureReference g_tex_ShadowCache_DP[ MAX_SHADOW_CACHE_DP ];
 static int g_nShadowCacheDP = 0;
-static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "6", FCVAR_NONE,
-	"HL2RPM: point lamps whose 3x2 cube shadow atlas is kept between frames (1024^2 x 6 x 16 bit = 12 MB on Ultra; 0 = none)",
+static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "0", FCVAR_NONE,
+	"HL2RPM: cached 3x2 cube shadow atlases for point lamps (0 = off by default; D3D9 NV_DST16 multi-tile atlases lose depth when skipped)",
 	true, 0, true, MAX_SHADOW_CACHE_DP, OnShadowCacheCountChanged );
 
 static CTextureReference g_tex_RadiosityBuffer[ 2 ];

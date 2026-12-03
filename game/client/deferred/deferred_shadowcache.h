@@ -31,10 +31,14 @@ ITexture *DeferredShadowCache_GetTexture( int iEntry );
 // false = draw it now (the entry then remembers what is drawn).
 bool DeferredShadowCache_IsCurrent( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *pList );
 
-// HL2RPM: point-light 3x2 cube shadow atlas cache (per-face caster hashing, invalidates all 6 faces if light changes)
+// HL2RPM: point-light 3x2 cube shadow atlas cache (atomic across all 6 faces so a partial
+// face clear on NV_DST16 never corrupts sibling faces)
 int DeferredShadowCache_AcquirePoint( def_light_t *pLight, int iResolution );
 ITexture *DeferredShadowCache_GetPointTexture( int iEntry );
-bool DeferredShadowCache_IsCurrentPointFace( int iEntry, int iFace, def_light_t *pLight, int iResolution, const CClientRenderablesList *pList );
+bool DeferredShadowCache_IsCurrentPointAllFaces( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *const pLists[6] );
+
+// Clear any cache entries referring to a light that is being removed/destroyed
+void DeferredShadowCache_OnLightRemoved( def_light_t *pLight );
 
 // Everything drawn so far is stale (map change, render targets re-made or their content lost,
 // settings of the shadow passes changed)

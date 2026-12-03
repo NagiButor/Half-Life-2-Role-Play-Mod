@@ -476,38 +476,86 @@ ITexture *DeferredShadowCache_GetPointTexture( int iEntry )
 	return GetShadowCacheRT_DP( iEntry );
 }
 
-bool DeferredShadowCache_IsCurrentPointFace( int iEntry, int iFace, def_light_t *pLight, int iResolution, const CClientRenderablesList *pList )
+bool DeferredShadowCache_IsCurrentPointAllFaces( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *const pLists[6] )
 {
-	if ( iEntry < 0 || iEntry >= MAX_SHADOW_CACHE_DP || iFace < 0 || iFace >= 6 || !pLight )
+	if ( iEntry < 0 || iEntry >= MAX_SHADOW_CACHE_DP || !pLight )
 		return false;
 
 	PointShadowCacheEntry_t &e = s_PointEntries[ iEntry ];
-	PointShadowFaceState_t &f = e.faces[ iFace ];
-
-	bool bDynamic = false;
-	const unsigned int uCasters = CastersSignature( pList, pLight->pos, MainViewOrigin(), pLight->iShadowExcludeEntIndex, bDynamic );
 	const unsigned int uSettings = SettingsSignature();
 	const float flMaxAge = r_deferred_shadow_cache_maxage.GetFloat();
+	const Vector vecCamPos = MainViewOrigin();
 
 	const bool bLightSame = ( e.pLight == pLight && e.iEpoch == s_iEpoch
 		&& e.vecPos == pLight->pos && e.flRadius == pLight->flRadius
 		&& e.iRes == iResolution && e.iExclude == pLight->iShadowExcludeEntIndex );
 
-	if ( bLightSame && f.bValid && f.iEpoch == s_iEpoch && !bDynamic
-		&& f.uSettings == uSettings && f.uCasters == uCasters
-		&& !( flMaxAge > 0.0f && gpGlobals->realtime - f.flDrawnTime > flMaxAge ) )
+	unsigned int uFaceCasters[ 6 ];
+	bool bAllCurrent = bLightSame;
+
+	for ( int iFace = 0; iFace < 6; iFace++ )
 	{
-		s_nStatPtKept++;
+		bool bDynamic = false;
+		uFaceCasters[ iFace ] = CastersSignature( pLists[ iFace ], pLight->pos, vecCamPos, pLight->iShadowExcludeEntIndex, bDynamic );
+
+		const PointShadowFaceState_t &f = e.faces[ iFace ];
+		if ( !f.bValid || f.iEpoch != s_iEpoch || bDynamic
+			|| f.uSettings != uSettings || f.uCasters != uFaceCasters[ iFace ]
+			|| ( flMaxAge > 0.0f && gpGlobals->realtime - f.flDrawnTime > flMaxAge ) )
+		{
+			bAllCurrent = false;
+		}
+	}
+
+	if ( bAllCurrent )
+	{
+		s_nStatPtKept += 6;
 		return true;
 	}
 
-	s_nStatPtDrawn++;
-	f.uCasters = uCasters;
-	f.uSettings = uSettings;
-	f.iEpoch = s_iEpoch;
-	f.flDrawnTime = gpGlobals->realtime;
-	f.bValid = true;
+	// Any face changed: redraw all 6 faces atomically so the 3x2 NV_DST16 atlas stays coherent
+	s_nStatPtDrawn += 6;
+	e.pLight = pLight;
+	e.vecPos = pLight->pos;
+	e.flRadius = pLight->flRadius;
+	e.iRes = iResolution;
+	e.iExclude = pLight->iShadowExcludeEntIndex;
+	e.iEpoch = s_iEpoch;
+	for ( int iFace = 0; iFace < 6; iFace++ )
+	{
+		PointShadowFaceState_t &f = e.faces[ iFace ];
+		f.uCasters = uFaceCasters[ iFace ];
+		f.uSettings = uSettings;
+		f.iEpoch = s_iEpoch;
+		f.flDrawnTime = gpGlobals->realtime;
+		f.bValid = true;
+	}
 	return false;
+}
+
+void DeferredShadowCache_OnLightRemoved( def_light_t *pLight )
+{
+	if ( !pLight )
+		return;
+	for ( int i = 0; i < MAX_SHADOW_CACHE_PROJ; i++ )
+	{
+		if ( s_Entries[ i ].pLight == pLight )
+		{
+			s_Entries[ i ].pLight = NULL;
+			s_Entries[ i ].bValid = false;
+			s_Entries[ i ].iLastUsedFrame = -1000;
+		}
+	}
+	for ( int i = 0; i < MAX_SHADOW_CACHE_DP; i++ )
+	{
+		if ( s_PointEntries[ i ].pLight == pLight )
+		{
+			s_PointEntries[ i ].pLight = NULL;
+			s_PointEntries[ i ].iLastUsedFrame = -1000;
+			for ( int f = 0; f < 6; f++ )
+				s_PointEntries[ i ].faces[ f ].bValid = false;
+		}
+	}
 }
 
 void DeferredShadowCache_InvalidateAll()

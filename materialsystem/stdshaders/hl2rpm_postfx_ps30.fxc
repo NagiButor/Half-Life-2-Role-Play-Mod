@@ -91,9 +91,12 @@ float4 main( const PS_INPUT In ) : COLOR
 				const float ang = ign * 6.2831853;
 				const float cs = cos( ang );
 				const float sn = sin( ang );
-				// ~0.85 Source units (~2.1cm) physical dermal scatter projected into circular screen UV
-				const float radY = clamp( 0.85 / max( centerD, 14.0 ), 0.0008, 0.0115 );
+				// Tight detail-preserving dermal scatter (~0.18u, capped at ~2.5px) gated by depth, normal & luma
+				// so eyebrows, pores, stubble, and eyes stay razor-sharp even if r_deferred_skin_sss > 0.
+				const float radY = clamp( 0.18 / max( centerD, 18.0 ), 0.0004, 0.0024 );
 				const float2 radUV = float2( radY * g_vecSkinSSS.y, radY );
+				const float3 centerN = DecodeOctNormal( nMeta.rg );
+				const float centerLuma = dot( lin, float3( 0.2126, 0.7152, 0.0722 ) );
 
 				float3 sssSum = lin;
 				float3 sssW = float3( 1.0, 1.0, 1.0 );
@@ -108,18 +111,20 @@ float4 main( const PS_INPUT In ) : COLOR
 					int tapModel;
 					bool tHL, tBody, tSky;
 					UnpackGBufferMeta( tapN.a, tapModel, tHL, tBody, tSky );
-					if ( tapModel == SHADINGMODEL_SKIN && !tSky && abs( tapD - centerD ) < 2.8 )
+					if ( tapModel == SHADINGMODEL_SKIN && !tSky && abs( tapD - centerD ) < 1.2 )
 					{
-						const float r2 = dot( d, d );
-						// Jimenez dermal RGB Gaussian profile: Red scatters widest, Green mid, Blue razor-sharp!
-						const float3 w = exp( float3( -1.25, -4.20, -10.50 ) * r2 );
+						const float nDot = saturate( dot( centerN, DecodeOctNormal( tapN.rg ) ) );
 						const float3 tapLin = PostDecodeInput( tex2Dlod( sFrame, float4( uvTap, 0, 0 ) ).rgb, flIsHDR );
+						const float tapLuma = dot( tapLin, float3( 0.2126, 0.7152, 0.0722 ) );
+						const float lumaEdge = exp( -abs( tapLuma - centerLuma ) / max( centerLuma * 0.22, 0.015 ) );
+						const float r2 = dot( d, d );
+						const float3 w = exp( float3( -2.5, -6.0, -14.0 ) * r2 ) * ( nDot * nDot * lumaEdge );
 						sssSum += tapLin * w;
 						sssW += w;
 					}
 				}
 				const float distFade = saturate( ( 360.0 - centerD ) * ( 1.0 / 120.0 ) );
-				lin = lerp( lin, sssSum / sssW, saturate( g_vecSkinSSS.x * 0.62 * distFade ) );
+				lin = lerp( lin, sssSum / sssW, saturate( g_vecSkinSSS.x * 0.22 * distFade ) );
 			}
 		}
 	}

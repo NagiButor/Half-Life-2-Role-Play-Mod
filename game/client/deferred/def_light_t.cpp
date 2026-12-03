@@ -65,6 +65,7 @@ IMesh *def_light_t::pMeshUnitSphere = NULL;
 def_light_t::def_light_t( bool bWorld )
 {
 	bWorldLight = bWorld;
+	bEditorLocked = false;
 
 	pos.Init();
 	ang.Init();
@@ -76,7 +77,7 @@ def_light_t::def_light_t( bool bWorld )
 	flFalloffPower = 2.0f;
 
 	iLighttype = DEFLIGHTTYPE_POINT;
-	iFlags = DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH;
+	iFlags = DEFLIGHT_ENABLED | DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH;
 	bBudgetShadow = false;
 	flBudgetFade = 1.0f;
 	iCookieIndex = 0;
@@ -258,6 +259,11 @@ KeyValues *def_light_t::AllocateAsKeyValues()
 				{
 					int it1 = 0;
 					Q_memcpy( &it1, reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], pField.fieldSizeInBytes );
+					if ( !Q_stricmp( pszFieldName, GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+					{
+						const int kConfigMask = DEFLIGHT_ENABLED | DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED;
+						it1 &= kConfigMask;
+					}
 					pRet->SetInt( pszFieldName, it1 );
 				}
 				break;
@@ -338,6 +344,11 @@ void def_light_t::ApplyKeyValueProperties( KeyValues *pKV )
 					case FIELD_CHARACTER:
 						{
 							int it1 = pValue->GetInt();
+							if ( !Q_stricmp( pszKeyName, GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+							{
+								const int kConfigMask = DEFLIGHT_ENABLED | DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED;
+								it1 &= kConfigMask;
+							}
 							Q_memcpy( reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], &it1, pField.fieldSizeInBytes );
 						}
 						break;

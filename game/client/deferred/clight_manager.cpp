@@ -22,6 +22,7 @@
 #include "deferred/deferred_gi.h"
 #include "deferred/deferred_postfx.h"
 #include "deferred/deferred_occlusion.h"
+#include "deferred/deferred_shadowcache.h"
 
 #include "tier0/memdbgon.h"
 
@@ -255,6 +256,8 @@ bool CLightingManager::RemoveLight( def_light_t* l )
 #if DEBUG
 	AssertMsg( m_bVolatileLists == false, "You MUST NOT remove lights while rendering." );
 #endif
+
+	DeferredShadowCache_OnLightRemoved( l );
 
 #if DEFCFG_USE_SSE
 	const bool bSuccess = m_hDeferredLights.FindAndRemove( l );

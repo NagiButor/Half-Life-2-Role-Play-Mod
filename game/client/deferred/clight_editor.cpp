@@ -2,6 +2,8 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_verbose.h"
+#include "deferred/deferred_bounce.h"
+#include "deferred/deferred_dlight_bridge.h"
 
 #ifdef SHADEREDITOR
 #include "ShaderEditor/ShaderEditorSystem.h"
@@ -26,6 +28,11 @@ extern void ScreenToWorld( int mousex, int mousey, float fov,
 					const Vector& vecRenderOrigin,
 					const QAngle& vecRenderAngles,
 					Vector& vecPickingRay );
+
+static bool IsDeferredLightClassname( const char *pszClass )
+{
+	return pszClass != NULL && ( !Q_stricmp( pszClass, "light_deferred" ) || !Q_stricmp( pszClass, "light_deferred_spot" ) );
+}
 
 static bool IsAbsolutePathSimple( const char *pszPath )
 {
@@ -398,8 +405,11 @@ void CLightingEditor::RenderSelection()
 			Vector2D( 0, 1 ),
 		};
 
-		if ( !GetLightingManager()->IsLightRendered( l ) )
-			color.Init( 1.0f, 0.5f, 0.25f );
+		// Bright green = active & rendered; warm yellow = enabled but currently culled/off-range; red = explicitly disabled
+		if ( !( l->iFlags & DEFLIGHT_ENABLED ) )
+			color.Init( 1.0f, 0.25f, 0.25f );
+		else if ( !GetLightingManager()->IsLightRendered( l ) )
+			color.Init( 1.0f, 0.85f, 0.25f );
 
 		for ( int p = 0; p < 6; p++ )
 		{
@@ -964,6 +974,7 @@ void CLightingEditor::SyncEditorLightsToWorld()
 		// non-world source lights and keep a separate world-light instance.
 		if ( pEditor->pSourceLight && !pEditor->bSourceWasWorldLight )
 		{
+			pEditor->pSourceLight->bEditorLocked = true;
 			GetLightingManager()->RemoveLight( pEditor->pSourceLight );
 
 			if ( pEditor->pWorldLight == pEditor->pSourceLight )
@@ -1019,6 +1030,7 @@ void CLightingEditor::SyncEditorLightsToWorld()
 		pW->iFlags = ( pEditor->iFlags & kConfigMask );
 
 		pW->bWorldLight = true;
+		pW->bEditorLocked = true;
 		pW->MakeDirtyAll();
 		// Avoid stale duplicate in manager, then add fresh
 		GetLightingManager()->RemoveLight( pW );
@@ -1031,13 +1043,20 @@ void CLightingEditor::ImportWorldLightsToEditor()
 	CUtlVector< def_light_t* > worldLights;
 	GetLightingManager()->GetAllDeferredLights( worldLights );
 
+	const uint8 kConfigMask = ( DEFLIGHT_ENABLED | DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED );
+
 	FOR_EACH_VEC( worldLights, i )
 	{
 		def_light_t *pSrc = worldLights[i];
 		if ( pSrc == NULL )
 			continue;
 
+		// Skip transient/synthetic lights that are not user-placed map lights
 		if ( GetLightingManager()->IsTempLight( pSrc ) )
+			continue;
+		if ( DeferredBounce_IsBounceLight( pSrc ) )
+			continue;
+		if ( DeferredDLights_IsMirrored( pSrc ) )
 			continue;
 
 		KeyValues *pKV = pSrc->AllocateAsKeyValues();
@@ -1048,11 +1067,14 @@ void CLightingEditor::ImportWorldLightsToEditor()
 		if ( pDst != NULL )
 		{
 			pDst->ApplyKeyValueProperties( pKV );
+			pDst->iFlags = ( pDst->iFlags & kConfigMask ) | DEFLIGHT_ENABLED;
 			pDst->bWorldLight = false;
 			pDst->iEditorId = -1;
 			pDst->pWorldLight = pSrc;
 			pDst->pSourceLight = pSrc;
 			pDst->bSourceWasWorldLight = pSrc->bWorldLight;
+			pDst->MakeDirtyAll();
+			pSrc->bEditorLocked = true;
 			AddEditorLight( pDst );
 		}
 
@@ -1283,7 +1305,7 @@ void CLightingEditor::AssignEditorIdsFromVmf()
 		if ( Q_strcmp( pKey->GetName(), "entity" ) )
 			continue;
 
-		if ( Q_stricmp( pKey->GetString( "classname" ), "light_deferred" ) )
+		if ( !IsDeferredLightClassname( pKey->GetString( "classname" ) ) )
 			continue;
 
 		const int iVmfId = pKey->GetInt( "id", -1 );
@@ -1433,8 +1455,9 @@ void CLightingEditor::ParseVmfFile( KeyValues *pKeyValues )
 		if ( Q_strcmp( pKey->GetName(), "entity" ) )
 			continue;
 
-		const bool bLightEntity = !Q_stricmp( pKey->GetString( "classname" ), "light_deferred" );
-		const bool bGlobalLightEntity = !Q_stricmp( pKey->GetString( "classname" ), "light_deferred_global" );
+		const char *pszClass = pKey->GetString( "classname" );
+		const bool bLightEntity = IsDeferredLightClassname( pszClass );
+		const bool bGlobalLightEntity = !Q_stricmp( pszClass, "light_deferred_global" );
 
 		if ( bGlobalLightEntity )
 		{
@@ -1444,7 +1467,7 @@ void CLightingEditor::ParseVmfFile( KeyValues *pKeyValues )
 			continue;
 		}
 
-		// Only import editable light_deferred; ignore any other entities (incl. env_timecycle, light_deferred_global)
+		// Only import editable light_deferred / light_deferred_spot; ignore any other entities
 		if ( !bLightEntity )
 			continue;
 
@@ -1454,6 +1477,11 @@ void CLightingEditor::ParseVmfFile( KeyValues *pKeyValues )
 			continue;
 
 		pLight->ApplyKeyValueProperties( pKey );
+		if ( !Q_stricmp( pszClass, "light_deferred_spot" ) && pKey->FindKey( "light_type" ) == NULL )
+			pLight->iLighttype = DEFLIGHTTYPE_SPOT;
+		if ( pKey->FindKey( "spawnflags" ) == NULL )
+			pLight->iFlags |= DEFLIGHT_ENABLED;
+		pLight->MakeDirtyAll();
 		pLight->iEditorId = pKey->GetInt( "id", -1 );
 		if ( pLight->iEditorId < 0 )
 		{
@@ -1515,7 +1543,7 @@ void CLightingEditor::ApplyLightsToCurrentVmfFile()
 			break;
 		}
 
-		bool bIsDeferredLight = !Q_stricmp( pKey->GetString( "classname" ), "light_deferred" );
+		bool bIsDeferredLight = IsDeferredLightClassname( pKey->GetString( "classname" ) );
 
 		const char *pszDefault = "";
 		const char *pszTarget = pKey->GetString( "targetname", pszDefault );
@@ -1558,7 +1586,7 @@ void CLightingEditor::ApplyLightsToCurrentVmfFile()
 
 		KeyValues *pKVNew = GetKVFromLight( pLight );
 		pKVNew->SetName( "entity" );
-		pKVNew->SetString( "classname", "light_deferred" );
+		pKVNew->SetString( "classname", pLight->IsSpot() ? "light_deferred_spot" : "light_deferred" );
 		m_pKVVmf->AddSubKey( pKVNew );
 
 		nextId++;
@@ -1823,8 +1851,8 @@ void CLightingEditor::ApplyKVToSelection( KeyValues *pKVChanges )
 Vector CLightingEditor::GetPickingRay( int x, int y )
 {
 	const CViewSetup *setup = view->GetViewSetup();
-	const int w = Max( setup ? setup->width : ScreenWidth(), 1 );
-	const int h = Max( setup ? setup->height : ScreenHeight(), 1 );
+	const int w = Max( ScreenWidth(), 1 );
+	const int h = Max( ScreenHeight(), 1 );
 	const float flAspect = (float)w / (float)h;
 	const float flFovX = setup ? setup->fov : 75.0f;
 	const float flTanHalfX = tanf( DEG2RAD( flFovX * 0.5f ) );

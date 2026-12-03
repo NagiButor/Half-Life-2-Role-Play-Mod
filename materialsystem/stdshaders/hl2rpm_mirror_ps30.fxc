@@ -296,14 +296,13 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( flRough < flTier1End )
 		{
 			const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
-			const int iFullSteps = min( (int)g_vecSSR.x + 6, 28 );
-			ssr1 = TraceSSR_DepthPyramid(
-				sDepth, sDepthMip, sScene,
-				worldPos + N * 1.5f, R, V,
+			const int iFullSteps = min( (int)g_vecSSR.x + 12, 36 );
+			ssr1 = TraceSSR_MirrorScreenSpace(
+				sDepth, sScene,
+				worldPos + N * 1.2f, R, V,
 				g_vecViewOrigin, g_vecCamFwd.xyz,
 				g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
-				g_vecDepthMipInfo, In.vScreenPos,
-				iFullSteps, 3.5f, 1.0f, 12.0f, conf1 );
+				In.vScreenPos, iFullSteps, 12.0f, conf1 );
 		}
 
 		float3 ssr2 = 0.0f;

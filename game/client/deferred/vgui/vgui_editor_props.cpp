@@ -894,60 +894,41 @@ void CVGUILightEditor_Properties::OnPropertyChanged( Panel *panel )
 {
 	PropertyClient *pActivator = dynamic_cast< PropertyClient* >( panel );
 	Assert( pActivator != NULL );
+	if ( pActivator == NULL )
+		return;
 
 	KeyValues *pChangeValues = new KeyValues("");
 
-	// Merge all PropertyCheckButton controls sharing "spawnflags" via bitwise OR so
-	// toggling Shadows / Volumetrics / Cookie / Lightstyle never overwrites sibling flags.
-	bool bHasSpawnflags = false;
-	int iMergedSpawnflags = ( GetPropertyMode() == PROPERTYMODE_LIGHT ) ? DEFLIGHT_ENABLED : 0;
-
-	for ( int i = 0; i < m_hProperties.Count(); i++ )
-	{
-		PropertyClient *pClient = dynamic_cast< PropertyClient* >( m_hProperties[i] );
-		Assert( pClient != NULL );
-
-		PropertyCheckButton *pCheck = dynamic_cast< PropertyCheckButton* >( m_hProperties[i] );
-		if ( pCheck != NULL && !Q_stricmp( pClient->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
-		{
-			if ( !pClient->IsMultiSelected() || panel == m_hProperties[i] )
-			{
-				bHasSpawnflags = true;
-				if ( pCheck->IsSelected() )
-					iMergedSpawnflags |= pCheck->GetFlag();
-				else
-					iMergedSpawnflags &= ~pCheck->GetFlag();
-			}
-			continue;
-		}
-
-		if ( panel == m_hProperties[i] )
-			continue;
-
-		if ( pClient->IsMultiSelected() )
-			continue;
-
-		pChangeValues->SetString( pClient->GetValue()->GetName(),
-			pClient->GetValue()->GetString() );
-	}
-
+	// Only apply the property that actually changed (merging sibling spawnflags checkboxes
+	// when a spawnflags checkbox is toggled). Re-applying unrelated controls caused invisible
+	// controls (e.g. Point cookie while editing a Spot) or clamped sliders (radius > 1024)
+	// to silently overwrite other fields on placed lights.
 	PropertyCheckButton *pActCheck = dynamic_cast< PropertyCheckButton* >( panel );
 	if ( pActCheck != NULL && !Q_stricmp( pActivator->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
 	{
-		bHasSpawnflags = true;
-		if ( pActCheck->IsSelected() )
-			iMergedSpawnflags |= pActCheck->GetFlag();
-		else
-			iMergedSpawnflags &= ~pActCheck->GetFlag();
+		int iMergedSpawnflags = ( GetPropertyMode() == PROPERTYMODE_LIGHT ) ? DEFLIGHT_ENABLED : 0;
+		for ( int i = 0; i < m_hProperties.Count(); i++ )
+		{
+			PropertyClient *pClient = dynamic_cast< PropertyClient* >( m_hProperties[i] );
+			PropertyCheckButton *pCheck = dynamic_cast< PropertyCheckButton* >( m_hProperties[i] );
+			if ( pClient != NULL && pCheck != NULL && !Q_stricmp( pClient->GetValue()->GetName(), GetLightParamName( LPARAM_SPAWNFLAGS ) ) )
+			{
+				if ( !pClient->IsMultiSelected() || panel == m_hProperties[i] )
+				{
+					if ( pCheck->IsSelected() )
+						iMergedSpawnflags |= pCheck->GetFlag();
+					else
+						iMergedSpawnflags &= ~pCheck->GetFlag();
+				}
+			}
+		}
+		pChangeValues->SetInt( GetLightParamName( LPARAM_SPAWNFLAGS ), iMergedSpawnflags );
 	}
 	else
 	{
 		pChangeValues->SetString( pActivator->GetValue()->GetName(),
 			pActivator->GetValue()->GetString() );
 	}
-
-	if ( bHasSpawnflags )
-		pChangeValues->SetInt( GetLightParamName( LPARAM_SPAWNFLAGS ), iMergedSpawnflags );
 
 	CLightingEditor *pEditor = GetLightingEditor();
 
@@ -1474,6 +1455,14 @@ KeyValues *CVGUILightEditor_Properties::AllocKVFromVisible()
 				iMergedSpawnflags |= pCheck->GetFlag();
 			else
 				iMergedSpawnflags &= ~pCheck->GetFlag();
+			continue;
+		}
+
+		// Avoid clamped PropertySlider("radius") overwriting exact PropertyTextEntry("radius")
+		if ( dynamic_cast< PropertySlider* >( m_hProperties[ i ] ) != NULL &&
+			!Q_stricmp( pClient->GetValue()->GetName(), GetLightParamName( LPARAM_RADIUS ) ) &&
+			pRet->FindKey( GetLightParamName( LPARAM_RADIUS ) ) != NULL )
+		{
 			continue;
 		}
 

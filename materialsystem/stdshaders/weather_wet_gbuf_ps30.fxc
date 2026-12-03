@@ -161,7 +161,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		float3 up = float3( 0.0f, 0.0f, 1.0f );
 		if ( g_vecRain.x > 0.02f )
-			up = RippleNormal( worldPos.xy / 22.0f, g_vecRain.w, 0.065f * g_vecRain.x );
+			up = RippleNormal( worldPos.xy / 22.0f, g_vecRain.w, 0.032f * g_vecRain.x );
 		Nw = normalize( lerp( N, up, flPuddlePool ) );
 	}
 
