@@ -1083,6 +1083,7 @@ static IMaterial *GetTermScreenMaterial()
 		pKV->SetString( "$basetexture", "_rt_RPMTerminal" );
 		pKV->SetInt( "$ignorez", 0 );
 		pKV->SetInt( "$nocull", 1 );
+		pKV->SetInt( "$nofog", 1 );
 		pKV->SetInt( "$vertexcolor", 1 );
 		pKV->SetInt( "$vertexalpha", 0 );
 		s_pTermScreenMat = materials->CreateMaterial( "__rpm_terminal_screen_rt", pKV );
@@ -1090,17 +1091,19 @@ static IMaterial *GetTermScreenMaterial()
 	return s_pTermScreenMat;
 }
 
-static bool DrawMonitor01aCurvedScreen( C_RPMTerminal *pTerm, int pw, int ph, float w, float h )
+static bool RenderPanelToTermRT( int pw, int ph, float w, float h )
 {
 	ITexture *pRT = s_texTermScreen;
-	IMaterial *pMat = GetTermScreenMaterial();
-	if ( !pRT || !pMat || !materials || !s_pScreenPanel )
+	if ( !pRT || !materials || !s_pScreenPanel )
 		return false;
 
 	CMatRenderContextPtr pRenderContext( materials );
+	const MaterialFogMode_t oldFog = pRenderContext->GetFogMode();
+	pRenderContext->FogMode( MATERIAL_FOG_NONE );
 
-	// 1. Render VGUI panel offscreen into _rt_RPMTerminal using a real engine ortho 3D view
-	//    so DrawPanelIn3DSpace uses identical projection, culling, and font glyph state as 3D world space.
+	// Render VGUI panel offscreen into _rt_RPMTerminal (RGBA8888 sRGB) using a real engine ortho 3D view
+	// so DrawPanelIn3DSpace renders cleanly over opaque black (avoiding additive bleed-through and
+	// RGBA16F linear gamma mismatch when drawn directly into _rt_hl2rpm_scene!).
 	CViewSetup orthoView;
 	orthoView.x = 0;
 	orthoView.y = 0;
@@ -1119,6 +1122,7 @@ static bool DrawMonitor01aCurvedScreen( C_RPMTerminal *pTerm, int pw, int ph, fl
 	Frustum orthoFrustum;
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 	render->Push3DView( orthoView, VIEW_CLEAR_COLOR, pRT, orthoFrustum );
+	pRenderContext->FogMode( MATERIAL_FOG_NONE );
 
 	// Camera at (-16,0,0) looks +X (right=-Y, up=+Z); place panel at X=0 facing -X
 	VMatrix panelMat;
@@ -1131,6 +1135,55 @@ static bool DrawMonitor01aCurvedScreen( C_RPMTerminal *pTerm, int pw, int ph, fl
 	g_pMatSystemSurface->DrawPanelIn3DSpace( s_pScreenPanel->GetVPanel(), panelMat, pw, ph, w, h );
 
 	render->PopView( orthoFrustum );
+	pRenderContext->FogMode( oldFog );
+	return true;
+}
+
+static bool DrawFlatRTScreen( const Vector &c, const Vector &n, const Vector &r, const Vector &u, int pw, int ph, float w, float h )
+{
+	IMaterial *pMat = GetTermScreenMaterial();
+	if ( !pMat || !RenderPanelToTermRT( pw, ph, w, h ) )
+		return false;
+
+	const Vector hw = r * ( w * 0.5f );
+	const Vector hh = u * ( h * 0.5f );
+	const Vector base = c + n * 0.25f;
+	const Vector vWorld[4] =
+	{
+		base - hw + hh, // 0: top-left
+		base + hw + hh, // 1: top-right
+		base + hw - hh, // 2: bottom-right
+		base - hw - hh, // 3: bottom-left
+	};
+	static const float s_uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+	static const unsigned short s_idx[6] = { 0, 1, 2, 0, 2, 3 };
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->Bind( pMat );
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
+	CMeshBuilder mb;
+	mb.Begin( pMesh, MATERIAL_TRIANGLES, 4, 6 );
+	for ( int i = 0; i < 4; ++i )
+	{
+		mb.Position3fv( vWorld[i].Base() );
+		mb.TexCoord2f( 0, s_uv[i][0], s_uv[i][1] );
+		mb.Color4ub( 255, 255, 255, 255 );
+		mb.AdvanceVertex();
+	}
+	for ( int i = 0; i < 6; ++i )
+		mb.FastIndex( s_idx[i] );
+	mb.End();
+	pMesh->Draw();
+	return true;
+}
+
+static bool DrawMonitor01aCurvedScreen( C_RPMTerminal *pTerm, int pw, int ph, float w, float h )
+{
+	IMaterial *pMat = GetTermScreenMaterial();
+	if ( !pMat || !RenderPanelToTermRT( pw, ph, w, h ) )
+		return false;
+
+	CMatRenderContextPtr pRenderContext( materials );
 
 	// 2. Draw 4-triangle convex CRT mesh matching monitor01a.mdl .vvd glass + 0.035u along normal,
 	//    recessed 0.31..0.41u inside the plastic bezel so it never floats past the frame at any angle.
@@ -1253,9 +1306,12 @@ public:
 
 		const char *pszModel = ( m_pTerm->GetModel() && modelinfo ) ? modelinfo->GetModelName( m_pTerm->GetModel() ) : NULL;
 		const bool bCurvedMonitor01a = pszModel && Q_stristr( pszModel, "monitor01a" ) != NULL;
-		if ( !bCurvedMonitor01a || !DrawMonitor01aCurvedScreen( m_pTerm, pw, ph, w, h ) )
+		const bool bDrewRT = bCurvedMonitor01a
+			? DrawMonitor01aCurvedScreen( m_pTerm, pw, ph, w, h )
+			: DrawFlatRTScreen( c, n, r, u, pw, ph, w, h );
+		if ( !bDrewRT )
 		{
-			// panel space: x right, y up, z out of the screen; the origin is the upper left corner
+			// fallback if offscreen RT is unavailable
 			Vector ul = c - r * ( w * 0.5f ) + u * ( h * 0.5f ) + n * 0.05f;
 			VMatrix m;
 			m.SetBasisVectors( r, u, n );

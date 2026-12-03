@@ -1009,6 +1009,33 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		return true;
 	}
 
+	// HL2RPM: Combine / prop UnlitTwoTexture displays (e.g. combine_intmonitor001_disp with $mod2x 1):
+	// stock UnlitTwoTexture writes un-linearized 2x sRGB directly into linear FP16 _rt_hl2rpm_scene,
+	// blowing all 5 monitor screens out to blinding milky white! Route non-translucent model screens
+	// through DEFERRED_MODEL with calibrated linear $selfillum so they retain HL2's deep glowing cyan
+	// data readout with glossy glass PBR reflections and zero white veil!
+	if ( V_stristr( pShaderName, "UnlitTwoTexture" )
+		&& !pMat->IsTranslucent()
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		&& ( pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) || V_stristr( pMat->GetName(), "models/" ) ) )
+	{
+		KeyValues *msg = new KeyValues( "DEFERRED_MODEL" );
+		bool bFoundBase = false;
+		IMaterialVar *pBase = pMat->FindVar( "$basetexture", &bFoundBase, false );
+		if ( bFoundBase && pBase && pBase->GetType() == MATERIAL_VAR_TYPE_TEXTURE && pBase->GetTextureValue() )
+			msg->SetString( "$basetexture", pBase->GetTextureValue()->GetName() );
+		msg->SetInt( "$model", 1 );
+		msg->SetInt( "$selfillum", 1 );
+		msg->SetString( "$selfillumtint", "[0.28 0.52 0.66]" );
+		msg->SetFloat( "$pbr_roughness", 0.14f );
+		msg->SetFloat( "$pbr_metalness", 0.04f );
+		pMat->SetShaderAndParams( msg );
+		pMat->RefreshPreservingMaterialVars();
+		msg->deleteThis();
+		matCount++;
+		return true;
+	}
+
 	// HL2RPM: blended panes of glass as glass (see IsGlassMaterial)
 	if ( IsGlassMaterial( pMat, pShaderName ) )
 	{
