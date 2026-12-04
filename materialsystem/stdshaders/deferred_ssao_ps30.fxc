@@ -49,12 +49,16 @@ float FastAcos( float x )
 	return ( x >= 0.0f ) ? res : ( GTAO_PI - res );
 }
 
-float SkyVisibility( float3 worldPos, float3 normal )
+float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 {
-	// HL2RPM: Offset horizontally away from vertical walls (avoiding wall-edge rainmap aliasing) while
-	// keeping vertical floor offset small (2.5u) so interior floors near low ceilings never push into the roof!
-	const float flHorizBias = max( 6.0f, g_vecRainMap.z * 1.5f );
-	float4 wp = float4( worldPos + float3( normal.xy * flHorizBias, normal.z * 2.5f ), 1.0f );
+	// HL2RPM: Push horizontal lookups away from solid walls using the surface normal (vertical walls)
+	// or GTAO bent normal (floor/ceiling corners). This moves interior wall/floor/ceiling corners cleanly
+	// INWARD under the roof and outdoor sidewalks cleanly OUTWARD into the open street!
+	const float flHorizBias = max( 8.0f, g_vecRainMap.z * 2.0f );
+	const float2 rawBiasXY = ( abs( normal.z ) < 0.7f ) ? normal.xy : ( bentNormal.xy * 1.8f );
+	const float rawBiasLen = length( rawBiasXY );
+	const float2 pushXY = ( rawBiasLen > 0.05f ) ? ( rawBiasXY / max( rawBiasLen, 1.0f ) * flHorizBias ) : float2( 0.0f, 0.0f );
+	float4 wp = float4( worldPos + float3( pushXY, normal.z * 2.5f ), 1.0f );
 	float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
 
 	float distCam = length( wp.xy - g_vecViewOrigin.xy );
@@ -66,12 +70,7 @@ float SkyVisibility( float3 worldPos, float3 normal )
 	const float4 vis = tex2Dlod( sSkyMap, float4( uvz.xy, 0.0f, 0.0f ) );
 	const float dCenter = tex2Dlod( sRainRaw, float4( uvz.xy, 0.0f, 0.0f ) ).x;
 
-	// HL2RPM: Prevent interior wall-floor and wall-ceiling corner white-glow leaks!
-	// Sealed rooms sit next to rainmap VOID (d >= 0.999) or exterior ground right past their 1-texel wall edge.
-	// Sample 4 cardinal neighbors (+/-1.35 rainmap texels):
-	//  - If center fell in VOID, adopt the nearest valid roof/surface depth so sealed room borders never leak SkyVis=1.
-	//  - On horizontal floors (normal.z > 0.5), if >= 2 cardinal neighbors sit under a roof, treat the floor corner
-	//    as covered (outdoor sidewalks along a straight building wall have at most 1 neighbor under roof -> stays lit!).
+	// Sample 4 cardinal neighbors (+/-1.35 rainmap texels) to guard sealed-room edges against rainmap VOID/edge aliasing
 	const float flRainTexUV = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.35f;
 	const float dN0 = tex2Dlod( sRainRaw, float4( uvz.xy + float2(  flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
 	const float dN1 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( -flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
@@ -99,7 +98,6 @@ float SkyVisibility( float3 worldPos, float3 normal )
 	const float below = ( uvz.z - dColumn ) * g_vecSky.y;
 	// Any downward-facing ceiling surface can never see open sky overhead directly!
 	const float ceilingCover = saturate( ( -normal.z - 0.25f ) * 3.0f );
-	// Lower roof cover ramp (4..14u instead of 24..48u) eliminates the bright SkyVis=1 bar at the top of interior walls!
 	const float cover = max( saturate( ( below - 4.0f ) / 10.0f ), ceilingCover );
 
 	float vTop = saturate( vis.x * g_vecRainMap.x );
@@ -109,7 +107,11 @@ float SkyVisibility( float3 worldPos, float3 normal )
 	[branch]
 	if ( cover > 0.001f || g_vecSky.x > 2.5f )
 	{
-		const float vLow = vis.y
+		// Suppress weak omnidirectional disk bleed across solid exterior walls (a 128u top-down disk
+		// cannot tell a solid house wall from an open canopy, so un-thresholded vis.y * 2.5 blasted
+		// full outdoor sky light 100u deep along every exterior wall/floor/ceiling corner inside closed rooms!).
+		const float flVisLow = smoothstep( 0.28f, 0.82f, vis.y );
+		const float vLow = flVisLow
 			* saturate( 1.0f - ( ( uvz.z - vis.w ) * g_vecSky.y - 24.0f ) / 24.0f )
 			* saturate( ( ( vis.w - dColumn ) * g_vecSky.y - 24.0f ) / 24.0f );
 		vCover = vLow;
@@ -118,14 +120,42 @@ float SkyVisibility( float3 worldPos, float3 normal )
 		if ( wideBlend > 0.001f )
 		{
 			const float4 visWide = tex2Dlod( sSkyMapWide, float4( uvz.xy, 0.0f, 0.0f ) );
-			const float vLowWide = visWide.y
+			const float flVisWide = smoothstep( 0.28f, 0.82f, visWide.y );
+			const float vLowWide = flVisWide
 				* saturate( 1.0f - ( ( uvz.z - visWide.w ) * g_vecSky.y - 24.0f ) / 24.0f )
 				* saturate( ( ( visWide.w - dColumn ) * g_vecSky.y - 24.0f ) / 24.0f );
 			vCover = lerp( vLow, vLowWide, wideBlend );
 		}
+
+		// Directional front-hemisphere check: verify open sky actually exists in the direction the wall or
+		// GTAO-unoccluded corner faces (NEVER behind a solid exterior wall!).
+		const bool bWall = ( abs( normal.z ) < 0.7f );
+		const float2 checkRaw = bWall ? normal.xy : bentNormal.xy;
+		const float checkLen = length( checkRaw );
+		if ( bWall || checkLen > 0.12f )
+		{
+			const float2 dirXY = checkRaw / max( checkLen, 1e-4f );
+			// Project world XY offset into rainmap UV space using the exact rows of g_matRainMap
+			const float2 uvDir = float2(
+				dot( g_matRainMap[0].xy, dirXY ),
+				dot( g_matRainMap[1].xy, dirXY ) );
+			const float flOpenD = uvz.z - ( 16.0f / max( g_vecSky.y, 1.0f ) );
+			const float dF1 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 32.0f, 0.0f, 0.0f ) ).x;
+			const float dF2 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 72.0f, 0.0f, 0.0f ) ).x;
+			const float dF3 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 116.0f, 0.0f, 0.0f ) ).x;
+			const float flFrontOpen = ( ( dF1 >= flOpenD && dF1 < 0.999f ) ? 0.45f : 0.0f )
+			                        + ( ( dF2 >= flOpenD && dF2 < 0.999f ) ? 0.35f : 0.0f )
+			                        + ( ( dF3 >= flOpenD && dF3 < 0.999f ) ? 0.20f : 0.0f );
+			// Walls always obey their front hemisphere; floors/ceilings blend smoothly with bentNormal strength
+			const float flDirWeight = bWall ? 1.0f : smoothstep( 0.12f, 0.28f, checkLen );
+			vCover *= lerp( 1.0f, flFrontOpen, flDirWeight );
+		}
+
+		// Ceilings face downward toward the floor and cannot directly receive side sky light
+		vCover *= ( 1.0f - ceilingCover * 0.85f );
 	}
 
-	const float v = lerp( vTop, saturate( vCover * g_vecSky.w ), cover );
+	const float v = lerp( vTop, saturate( vCover * min( g_vecSky.w, 1.5f ) ), cover );
 	if ( g_vecSky.x > 1.5f )
 		return ( g_vecSky.x > 3.5f ) ? cover : ( ( g_vecSky.x > 2.5f ) ? vCover : vis.x );
 
@@ -147,16 +177,20 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 P = ray * depth;
 	const float3 N = DecodeOctNormal( tex2D( sNormals, uv ).rg );
 
-	const float sky = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N ) : 1.0f;
-
 	// Skip horizon march on compressed viewmodel depth (preserve exact normal & sky visibility)
 	if ( depth < 2.5f )
-		return float4( 1.0f, sky, EncodeOctNormal( N ) );
+	{
+		const float skyVM = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, N ) : 1.0f;
+		return float4( 1.0f, skyVM, EncodeOctNormal( N ) );
+	}
 
 	const float radius = g_vecAO.x;
 	float radiusPx = radius * g_vecAO.w / depth;
 	if ( g_vecAO.y <= 0.001f || radiusPx < 1.5f )
-		return float4( 1.0f, sky, EncodeOctNormal( N ) );
+	{
+		const float skyNoAO = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, N ) : 1.0f;
+		return float4( 1.0f, skyNoAO, EncodeOctNormal( N ) );
+	}
 	radiusPx = min( radiusPx, g_vecAO2.z );
 
 	const float3 V = normalize( -ray );
@@ -272,6 +306,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 bentDir = ( bentLen > 1e-4f ) ? ( bentSum / bentLen ) : N;
 	// Blend smoothly with geometric normal so flat open surfaces stay rock-solid
 	const float3 finalBent = normalize( lerp( N, bentDir, saturate( 1.0f - rawVis * 0.55f ) ) );
+
+	const float sky = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, finalBent ) : 1.0f;
 
 	return float4( ao, sky, EncodeOctNormal( finalBent ) );
 }
