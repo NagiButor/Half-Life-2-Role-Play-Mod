@@ -408,9 +408,12 @@ public:
 
 	// HL2RPM (Phase 4): Half-Res Temporal Multi-Bounce SSGI render targets
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised ) = 0;
+
+	// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection (world -> refl UV + plane Z/valid)
+	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion020"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion021"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -502,6 +505,7 @@ public:
 	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur );
 	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube );
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised );
+	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane );
 
 	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
 	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
@@ -516,6 +520,9 @@ public:
 	inline ITexture *GetTexture_SSGIHistCur() { return m_pTexSSGIHistCur; }
 	inline ITexture *GetTexture_SSGIDepthPrev() { return m_pTexSSGIDepthPrev; }
 	inline ITexture *GetTexture_SSGIDenoised() { return m_pTexSSGIDenoised; }
+	inline ITexture *GetTexture_PuddleRefl() { return m_pTexPuddleRefl; }
+	inline float *GetPuddleReflWorldToTexBase() { return m_matWorldToPuddleRefl.Base(); }
+	inline const Vector4D &GetPuddlePlanarParams() const { return m_vecPuddlePlane; }
 
 	inline ITexture *GetTexture_ShadowDepthRaw_Ortho( const int &index ) { return m_pTexShadowDepthRaw_Ortho[ index ]; }
 	inline ITexture *GetTexture_SSAO() { return m_pTexSSAO; }
@@ -659,6 +666,9 @@ private:
 	ITexture *m_pTexSSGIHistCur;
 	ITexture *m_pTexSSGIDepthPrev;
 	ITexture *m_pTexSSGIDenoised;
+	ITexture *m_pTexPuddleRefl;
+	VMatrix m_matWorldToPuddleRefl;
+	Vector4D m_vecPuddlePlane;
 };
 
 float *CDeferredExtension::GetOriginBase()

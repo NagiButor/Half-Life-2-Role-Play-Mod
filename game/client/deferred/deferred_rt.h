@@ -44,6 +44,7 @@ ITexture *GetDefRT_SkyIBLSrc();
 ITexture *GetDefRT_SkyIBL();
 ITexture *GetDefRT_SSR();
 ITexture *GetDefRT_SSRBlur();
+ITexture *GetDefRT_PuddleRefl();
 void GetDefRT_DepthMipLayout( int &wHalf, int &hHalf, int &atlasW, int &atlasH );
 
 ITexture *GetDefRT_RadiosityBuffer( int index );

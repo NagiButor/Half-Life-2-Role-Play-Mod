@@ -112,6 +112,8 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // Local env_cubemap (when active)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, true );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // _rt_hl2rpm_puddle_refl (Linear FP16 HDR)
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
 			}
 			else
 			{
@@ -237,6 +239,14 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 
 				if ( bHasLocalCube )
 					BindTexture( SHADER_SAMPLER9, pLocalCube );
+
+				ITexture *pPuddleRefl = GetDeferredExt()->GetTexture_PuddleRefl();
+				const Vector4D &vecPuddlePlane = GetDeferredExt()->GetPuddlePlanarParams();
+				const bool bHavePuddleRefl = ( pPuddleRefl != NULL && !pPuddleRefl->IsError() && vecPuddlePlane.y > 0.5f );
+				if ( bHavePuddleRefl )
+					BindTexture( SHADER_SAMPLER10, pPuddleRefl );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
 			}
 
 			// c1..c3: Fallback Sky Zenith, Sky Horizon, Ground bounce + Local Cubemap exposure scale in c1.w
@@ -311,6 +321,19 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				(float)( pShaderAPI->CurrentTime() )
 			};
 			pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
+
+			// c14..c17: World -> Planar Puddle Reflection UV matrix; c18: (planeZ, valid, invW, invH)
+			ITexture *pPuddleReflCheck = GetDeferredExt()->GetTexture_PuddleRefl();
+			const Vector4D &vecPuddlePlane = GetDeferredExt()->GetPuddlePlanarParams();
+			const bool bPuddleValid = ( iPass == 2 && pPuddleReflCheck != NULL && !pPuddleReflCheck->IsError() && vecPuddlePlane.y > 0.5f );
+			pShaderAPI->SetPixelShaderConstant( 14, GetDeferredExt()->GetPuddleReflWorldToTexBase(), 4, true );
+			const float c18[4] = {
+				vecPuddlePlane.x,
+				bPuddleValid ? 1.0f : 0.0f,
+				vecPuddlePlane.z,
+				vecPuddlePlane.w
+			};
+			pShaderAPI->SetPixelShaderConstant( 18, c18, 1, true );
 		}
 
 		Draw();

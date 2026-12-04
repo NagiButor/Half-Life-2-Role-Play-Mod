@@ -121,7 +121,7 @@ float3 TraceSSR_DepthPyramid(
 
 			// Front-to-back crossing test computed without extra loop-carried registers (keeps deferred_glass <= 32 temps)
 			const float stepDZ = abs( ( t - tPrev ) * zR );
-			const float flCrossMargin = ( 14.0f + rayZ * 0.018f ) * thicknessScale;
+			const float flCrossMargin = ( 3.0f + rayZ * 0.012f ) * thicknessScale;
 			if ( ( zP + zR * tPrev ) < mipD + flCrossMargin && behind < stepDZ * 1.15f + flCrossMargin )
 			{
 				// 4-step binary refinement on Full-Res _rt_defProjDepth for sub-pixel crisp reflections
@@ -149,7 +149,7 @@ float3 TraceSSR_DepthPyramid(
 				const float rayZf = zP + zR * b;
 				const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
 				const float behindFinal = rayZf - dFinal;
-				const float flFinalThick = max( 24.0f * thicknessScale, stepDZ * 0.14f + rayZf * 0.025f );
+				const float flFinalThick = clamp( 5.0f + rayZf * 0.020f, 5.0f, 28.0f ) * thicknessScale + stepDZ * 0.12f;
 				if ( dFinal > 2.5f && behindFinal > -3.0f && behindFinal < flFinalThick )
 				{
 					const float2 edge = min( uvHit, 1.0f - uvHit );
@@ -186,7 +186,7 @@ float3 TraceSSR_DepthPyramid(
 // true front-to-back crossing detection (eliminating Venetian-blind step-skipping stripes),
 // and 6-step full-res binary refinement for crisp, continuous building reflections!
 float3 TraceSSR_MirrorScreenSpace(
-	sampler sDepthFull, sampler sScene,
+	sampler sDepthFull, sampler sScene, sampler sNormalsFull,
 	float3 P, float3 R, float3 V,
 	float3 camPos, float3 camFwd,
 	float4 matW2S_0, float4 matW2S_1, float4 matW2S_3,
@@ -269,7 +269,7 @@ float3 TraceSSR_MirrorScreenSpace(
 		// True front-to-back crossing test: ray was in front of d at sPrev (prevRayZ < d + margin)
 		// and is now behind d at s. Never cap coarse thickness below stepDZ, so distant walls with
 		// large perspective depth strides never suffer Venetian-blind horizontal banding!
-		const float flCrossMargin = 14.0f + rayZ * 0.015f;
+		const float flCrossMargin = 2.0f + rayZ * 0.010f;
 		const float flCoarseMaxThick = stepDZ * 1.15f + flCrossMargin;
 
 		if ( d > 2.5f && behind > ( ( i == 1 ) ? 0.5f : 0.0f ) && prevRayZ < d + flCrossMargin && behind < flCoarseMaxThick )
@@ -316,8 +316,14 @@ float3 TraceSSR_MirrorScreenSpace(
 	const float rayZf = lerp( zq0, zq1, b ) / max( invWf, 1e-6f );
 	const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
 	const float behindFinal = rayZf - dFinal;
-	const float flFinalThick = max( 24.0f, hitStepDZ * 0.12f + rayZf * 0.025f );
-	if ( dFinal <= 2.5f || behindFinal < -3.0f || behindFinal > flFinalThick )
+	const float flFinalThick = clamp( 4.0f + rayZf * 0.018f, 4.0f, 30.0f ) + hitStepDZ * 0.10f;
+	if ( dFinal <= 2.5f || behindFinal < -2.0f || behindFinal > flFinalThick )
+		return 0.0f;
+
+	// Reject backface hits (e.g., an upward reflected ray under a table hitting the sky-lit top face of the tabletop)
+	const float3 nHit = DecodeOctNormal( tex2Dlod( sNormalsFull, float4( uvHit, 0.0f, 0.0f ) ).rg );
+	const float flBackface = saturate( ( 0.25f - dot( R, nHit ) ) * ( 1.0f / 0.35f ) );
+	if ( flBackface < 0.01f )
 		return 0.0f;
 
 	// Tight viewport border feather (4.5% top/bottom, 5% sides) so tilted-down cameras retain reflections
@@ -325,7 +331,7 @@ float3 TraceSSR_MirrorScreenSpace(
 	const float2 edge = min( uvHit, 1.0f - uvHit );
 	const float edgeFade = smoothstep( 0.0f, 0.05f, edge.x ) * smoothstep( 0.0f, 0.045f, edge.y );
 	const float distFade = saturate( 1.0f - (float)hitStep / fSteps * 0.15f );
-	outConf = edgeFade * distFade * flDirFade;
+	outConf = edgeFade * distFade * flDirFade * flBackface;
 	const float3 hitCol = tex2Dlod( sScene, float4( uvHit, 0.0f, 0.0f ) ).rgb;
 	return min( max( hitCol, 0.0f ), flMaxHDR.xxx );
 }

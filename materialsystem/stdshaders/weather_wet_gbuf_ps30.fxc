@@ -55,7 +55,7 @@ float RainExposure( float3 worldPos, float3 normal )
 	float inside = min( insideCam, insideMap );
 
 	float z = uvz.z - g_vecRainMap.x;
-	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.5f;
+	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 2.25f;
 	float exposed = 0.25f * (
 		tex2Dproj( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 1.0f ) ).x +
 		tex2Dproj( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 1.0f ) ).x +
@@ -142,15 +142,19 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 puv = worldPos.xy / 580.0f;
 		const float pn = tex2D( sWeatherMap, puv ).a * 0.68f + tex2D( sWeatherMap, puv * 3.1f + 0.17f ).a * 0.32f;
 		const float flThresh = 0.48f - puddlesParam * 0.26f;
-		puddle = puddlesParam * exposure * flHorizGeo * flBumpGuard
+		// Require strong rain exposure before pooling so rain-shadow rims under tables/awnings never flash a bright white mirror ring
+		const float flPuddleExposure = smoothstep( 0.55f, 0.95f, exposure );
+		puddle = puddlesParam * flPuddleExposure * flHorizGeo * flBumpGuard
 			* smoothstep( flThresh, flThresh + 0.10f, pn );
 	}
 
 	// Physical porosity darkening (Seb Lagarde): rough porous dielectrics (brick/concrete/asphalt)
 	// darken strongly as water fills micro-pores; metals and smooth glass stay bright!
 	const float flPorosity = ( 1.0f - flMetalness ) * saturate( ( origRough - 0.15f ) / 0.65f );
-	const float flPuddlePool = smoothstep( 0.05f, 0.42f, puddle );
-	float flLinearDarken = lerp( 1.0f, 0.42f, wet * flPorosity );
+	const float flPuddlePool = smoothstep( 0.12f, 0.50f, puddle );
+	// Darken monotonically ahead of specular smoothing so damp-to-puddle boundaries stay dark and natural (zero bright rim!)
+	const float flWetDark = saturate( wet * 1.45f );
+	float flLinearDarken = lerp( 1.0f, 0.42f, flWetDark * flPorosity );
 	flLinearDarken *= lerp( 1.0f, 0.48f, flPuddlePool * flPorosity );
 	// Convert linear multiplier to sRGB multiplier for hardware BlendFunc(ZERO, SRC_COLOR) on sRGB _rt_defAlbedo
 	const float flSrgbDarken = pow( saturate( flLinearDarken ), 1.0f / 2.2f );
@@ -165,8 +169,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		Nw = normalize( lerp( N, up, flPuddlePool ) );
 	}
 
-	// Lower roughness: thin wet film smooths rough surfaces; standing puddles become crisp mirrors (0.025) for Tier-1 SSR!
-	float newRough = lerp( origRough, min( origRough, 0.15f ), wet * 0.85f );
+	// Lower roughness: thin wet film smooths rough surfaces only after damp darkening; standing puddles become crisp mirrors (0.025)!
+	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet );
+	float newRough = lerp( origRough, min( origRough, 0.16f ), flWetSmooth * 0.85f );
 	newRough = lerp( newRough, 0.025f, flPuddlePool );
 	newRough = clamp( newRough, 0.025f, 1.0f );
 

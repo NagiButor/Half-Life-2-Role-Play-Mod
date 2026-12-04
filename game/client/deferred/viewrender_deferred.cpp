@@ -559,6 +559,9 @@ protected:
 	// HL2RPM: a shadow map is drawn (the main view's G-buffer pass runs DrawExecute with
 	// bShadowDepth set as well: it means "depth-like pass", not "shadow map")
 	virtual bool	IsShadowMapView() const { return false; }
+
+	// HL2RPM: planar puddle reflection skips translucent particles/sprites so the alpha coverage mask stays exact
+	virtual bool	ShouldDrawTranslucents() const { return true; }
 };
 
 // HL2RPM: soft particles - the scene depth into the frame's alpha before the translucent pass
@@ -612,6 +615,42 @@ private:
 	cplane_t		m_Plane;
 	ITexture		*m_pRenderTarget;
 	bool			m_bReflection;
+};
+
+//-----------------------------------------------------------------------------
+// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection View
+// Renders mirrored opaque world + props/NPCs above z = m_flPlaneZ into RGBA16F
+// (_rt_hl2rpm_puddle_refl, cleared to alpha=0 for sky) so horizontal rain puddles
+// reflect tall buildings & prop undersides cleanly at any camera down-tilt angle!
+//-----------------------------------------------------------------------------
+static ConVar r_weather_puddle_planar( "r_weather_puddle_planar", "1", FCVAR_ARCHIVE,
+	"HL2RPM: half-res linear HDR planar reflection pass for horizontal rain puddles (eliminates camera tilt cutoff and prop double-layering)" );
+
+class CPuddleReflViewDeferred : public CBaseWorldViewDeferred
+{
+	DECLARE_CLASS( CPuddleReflViewDeferred, CBaseWorldViewDeferred );
+public:
+	CPuddleReflViewDeferred( CViewRender *pMainView ) :
+		CBaseWorldViewDeferred( pMainView ), m_flPlaneZ( 0.0f ), m_iForceViewLeaf( -1 ), m_pRenderTarget( NULL )
+	{
+		m_matWorldToPuddleRefl.Identity();
+	}
+
+	void			Setup( const CViewSetup &view, float flPlaneZ, int iForceViewLeaf, ITexture *pRenderTarget );
+	void			Draw();
+
+	virtual bool	AdjustView( float waterHeight );
+	virtual void	PushView( float waterHeight );
+	virtual void	PopView();
+	virtual bool	ShouldDrawTranslucents() const { return false; }
+
+	const VMatrix &GetWorldToTex() const { return m_matWorldToPuddleRefl; }
+
+private:
+	float			m_flPlaneZ;
+	int				m_iForceViewLeaf;
+	ITexture		*m_pRenderTarget;
+	VMatrix			m_matWorldToPuddleRefl;
 };
 
 // HL2RPM: the G-buffer pass and the composite of the same view drew from world lists built twice
@@ -1437,7 +1476,7 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 	// rain. Not in the G-buffer and shadow passes; in the main composite after the weather pass,
 	// with the fog the translucents get.
 	const bool bCompositeOpaqueParts = !bShadowDepth && IsMainCompositeView();
-	const bool bHoldRopes = bShadowDepth || IsMainGBufferView() || bCompositeOpaqueParts;
+	const bool bHoldRopes = bShadowDepth || IsMainGBufferView() || bCompositeOpaqueParts || !ShouldDrawTranslucents();
 	g_bDeferredHoldRopes = bHoldRopes;
 	if ( m_bRenderablesListBuilt && m_pRenderablesList )
 	{
@@ -1496,6 +1535,7 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 	}
 
 	//if (!m_bDrawWorldNormal)
+	if ( ShouldDrawTranslucents() )
 	{
 		if ( m_DrawFlags & DF_DRAW_ENTITITES )
 		{
@@ -2060,6 +2100,218 @@ void CGlassViewDeferred::Draw()
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 	pRenderContext->Flush();
+}
+
+//-----------------------------------------------------------------------------
+// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection View
+//-----------------------------------------------------------------------------
+void CPuddleReflViewDeferred::Setup( const CViewSetup &view, float flPlaneZ, int iForceViewLeaf, ITexture *pRenderTarget )
+{
+	BaseClass::Setup( view );
+
+	m_ClearFlags = VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR;
+	// No DF_DRAWSKYBOX: sky stays alpha=0 so hl2rpm_mirror_ps30 resolves it from crisp linear Sky IBL!
+	m_DrawFlags = DF_RENDER_REFLECTION | DF_DRAW_ENTITITES | DF_RENDER_ABOVEWATER | DF_RENDER_UNDERWATER;
+
+	m_flPlaneZ = flPlaneZ;
+	m_iForceViewLeaf = iForceViewLeaf;
+	m_pRenderTarget = pRenderTarget;
+}
+
+bool CPuddleReflViewDeferred::AdjustView( float waterHeight )
+{
+	x = y = 0;
+	width = m_pRenderTarget->GetActualWidth();
+	height = m_pRenderTarget->GetActualHeight();
+
+	// Mirror camera across horizontal puddle plane z = m_flPlaneZ
+	origin.z = 2.0f * m_flPlaneZ - origin.z;
+
+	Vector vecForward, vecUp;
+	AngleVectors( angles, &vecForward, NULL, &vecUp );
+	vecForward.z = -vecForward.z;
+	vecUp.z = -vecUp.z;
+	VectorAngles( vecForward, vecUp, angles );
+
+	// Capture exact world -> planar reflection texture UV matrix matching Push3DView
+	VMatrix matW2V, matV2P, matW2P, matW2Px, matScaleBias;
+	render->GetMatricesForView( *this, &matW2V, &matV2P, &matW2P, &matW2Px );
+	MatrixBuildScale( matScaleBias, 0.5f, -0.5f, 1.0f );
+	matScaleBias[0][3] = 0.5f;
+	matScaleBias[1][3] = 0.5f;
+	MatrixMultiply( matScaleBias, matW2P, m_matWorldToPuddleRefl );
+	return true;
+}
+
+void CPuddleReflViewDeferred::PushView( float waterHeight )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	// Clear alpha=0 so open sky is cleanly distinguished from reflected geometry (alpha=1)
+	pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
+
+	render->Push3DView( *this, m_ClearFlags, m_pRenderTarget, GetFrustum() );
+
+	// Clip everything at or below the puddle surface so the ground floor never occludes the reflection
+	float plane[4] = { 0.0f, 0.0f, 1.0f, m_flPlaneZ + 0.05f };
+	pRenderContext->PushCustomClipPlane( plane );
+}
+
+void CPuddleReflViewDeferred::PopView()
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->PopCustomClipPlane();
+	render->PopView( GetFrustum() );
+	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+}
+
+void CPuddleReflViewDeferred::Draw()
+{
+	VPROF( "CPuddleReflViewDeferred::Draw" );
+	GPUPROF_SCOPE( "puddlerefl" );
+
+	const view_id_t nSaveViewID = CurrentViewID();
+	const Vector vecSaveOrigin = CurrentViewOrigin();
+	const QAngle angSaveAngles = CurrentViewAngles();
+	SetupCurrentView( origin, angles, VIEW_REFLECTION );
+
+	static ConVarRef r_visocclusion( "r_visocclusion" );
+	const int iVisOcclusion = r_visocclusion.IsValid() ? r_visocclusion.GetInt() : 0;
+	if ( r_visocclusion.IsValid() )
+		r_visocclusion.SetValue( 0 );
+
+	PushComposite();
+	DrawSetup( m_flPlaneZ, m_DrawFlags, 0.0f, m_iForceViewLeaf );
+
+	const bool bReflectionOn = true;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOn );
+	const bool bSavedSkySkip = s_bMainViewSkySkipActive;
+	if ( bSavedSkySkip )
+	{
+		s_bMainViewSkySkipActive = false;
+		const bool bSkipOff = false;
+		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
+	}
+
+	EnableWorldFog();
+	DrawExecute( m_flPlaneZ, VIEW_REFLECTION, 0.0f );
+
+	if ( bSavedSkySkip )
+	{
+		s_bMainViewSkySkipActive = true;
+		const bool bSkipOn = true;
+		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOn );
+	}
+	const bool bReflectionOff = false;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOff );
+
+	PopComposite();
+
+	if ( r_visocclusion.IsValid() )
+		r_visocclusion.SetValue( iVisOcclusion );
+
+	SetupCurrentView( vecSaveOrigin, angSaveAngles, nSaveViewID );
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+	pRenderContext->Flush();
+}
+
+static bool FindDominantPuddlePlaneZ( const CViewSetup &view, float &outPlaneZ )
+{
+	static ConVarRef r_weather_wetness( "r_weather_wetness" );
+	static ConVarRef r_deferred_reflections( "r_deferred_reflections" );
+	if ( !r_weather_puddle_planar.GetBool() )
+		return false;
+	if ( r_deferred_reflections.IsValid() && !r_deferred_reflections.GetBool() )
+		return false;
+	if ( r_weather_wetness.IsValid() && !r_weather_wetness.GetBool() )
+		return false;
+
+	C_WeatherSystem *pWeather = GetWeatherSystem();
+	if ( !pWeather || !pWeather->IsActive() || pWeather->GetPuddles() <= 0.02f )
+		return false;
+
+	Vector vecFwd;
+	AngleVectors( view.angles, &vecFwd );
+	Vector vecFwdH( vecFwd.x, vecFwd.y, 0.0f );
+	if ( vecFwdH.LengthSqr() > 1e-4f )
+		vecFwdH.NormalizeInPlace();
+	else
+		vecFwdH.Init( 1.0f, 0.0f, 0.0f );
+
+	CTraceFilterWorldOnly filter;
+	struct ZBucket_t { float zSum; int weight; };
+	ZBucket_t buckets[8];
+	int nBuckets = 0;
+
+	auto AddProbe = [&]( const Vector &start, const Vector &end, int weight )
+	{
+		Ray_t ray;
+		ray.Init( start, end );
+		trace_t tr;
+		enginetrace->TraceRay( ray, MASK_SOLID_BRUSHONLY, &filter, &tr );
+		if ( !tr.DidHit() || tr.startsolid || tr.plane.normal.z < 0.92f || tr.endpos.z >= view.origin.z - 2.0f )
+			return;
+		for ( int i = 0; i < nBuckets; i++ )
+		{
+			const float zAvg = buckets[i].zSum / (float)buckets[i].weight;
+			if ( fabsf( tr.endpos.z - zAvg ) <= 3.0f )
+			{
+				buckets[i].zSum += tr.endpos.z * (float)weight;
+				buckets[i].weight += weight;
+				return;
+			}
+		}
+		if ( nBuckets < 8 )
+		{
+			buckets[nBuckets].zSum = tr.endpos.z * (float)weight;
+			buckets[nBuckets].weight = weight;
+			nBuckets++;
+		}
+	};
+
+	// 1) Directly beneath camera + two forward ground drops
+	AddProbe( view.origin, view.origin - Vector( 0, 0, 512.0f ), 2 );
+	AddProbe( view.origin + vecFwdH * 160.0f + Vector( 0, 0, 24.0f ), view.origin + vecFwdH * 160.0f - Vector( 0, 0, 512.0f ), 2 );
+	AddProbe( view.origin + vecFwdH * 360.0f + Vector( 0, 0, 24.0f ), view.origin + vecFwdH * 360.0f - Vector( 0, 0, 512.0f ), 2 );
+
+	// 2) Active camera look ray when looking down toward puddles
+	if ( vecFwd.z < -0.10f )
+		AddProbe( view.origin, view.origin + vecFwd * 900.0f, 3 );
+
+	// 3) Fan of downward-pitched rays ahead of camera
+	static const float s_flYawOffs[3] = { 0.0f, -20.0f, 20.0f };
+	for ( int i = 0; i < 3; i++ )
+	{
+		Vector dir;
+		AngleVectors( QAngle( 24.0f, view.angles.y + s_flYawOffs[i], 0.0f ), &dir );
+		AddProbe( view.origin, view.origin + dir * 900.0f, 1 );
+	}
+
+	if ( nBuckets == 0 )
+		return false;
+
+	static float s_flLastPuddleZ = 0.0f;
+	static bool s_bHasLastPuddleZ = false;
+	int iBest = 0;
+	int bestScore = -1;
+	for ( int i = 0; i < nBuckets; i++ )
+	{
+		const float zAvg = buckets[i].zSum / (float)buckets[i].weight;
+		int score = buckets[i].weight;
+		if ( s_bHasLastPuddleZ && fabsf( zAvg - s_flLastPuddleZ ) <= 3.0f )
+			score += 1; // Hysteresis prevents oscillation on curbs/stairs
+		if ( score > bestScore )
+		{
+			bestScore = score;
+			iBest = i;
+		}
+	}
+
+	outPlaneZ = buckets[iBest].zSum / (float)buckets[iBest].weight;
+	s_flLastPuddleZ = outPlaneZ;
+	s_bHasLastPuddleZ = true;
+	return true;
 }
 
 void CGBufferView::Setup( const CViewSetup &view, bool bDrewSkybox )
@@ -4118,7 +4370,36 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	// 1) Post-opaque screen-space passes on lit _rt_hl2rpm_scene (HW Z-buffer intact from G-Buffer!)
 	{
 		GPUPROF_SCOPE( "postopaque" );
-		// HL2RPM (Phase 3): Unified Specular IBL + Local Cubemap + 2-Tier Depth-Pyramid SSR ALWAYS resolves first!
+
+		// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection pass (runs ONLY when rain puddles are active!)
+		// Copy lit opaque scene -> _rt_hl2rpm_scenecopy first so composite_ps30 REFLECTVIEW reprojects exact deferred lighting!
+		ITexture *pPuddleReflRT = GetDefRT_PuddleRefl();
+		float flPuddlePlaneZ = 0.0f;
+		if ( !fogVolumeInfo.m_bEyeInFogVolume && viewID == VIEW_MAIN && pPuddleReflRT && !pPuddleReflRT->IsError()
+			&& FindDominantPuddlePlaneZ( view, flPuddlePlaneZ ) )
+		{
+			CopySceneToSceneCopy( view );
+			const int iViewLeaf = enginetrace->GetLeafContainingPoint( view.origin );
+			CRefPtr<CPuddleReflViewDeferred> pPuddleView = new CPuddleReflViewDeferred( this );
+			pPuddleView->Setup( view, flPuddlePlaneZ, iViewLeaf, pPuddleReflRT );
+			AddViewToScene( pPuddleView );
+
+			const VMatrix matPuddle = pPuddleView->GetWorldToTex();
+			const Vector4D vecPlane( flPuddlePlaneZ, 1.0f,
+				1.0f / Max( pPuddleReflRT->GetActualWidth(), 1 ),
+				1.0f / Max( pPuddleReflRT->GetActualHeight(), 1 ) );
+			QUEUE_FIRE( CommitPuddlePlanarData, pPuddleReflRT, matPuddle, vecPlane );
+		}
+		else
+		{
+			ITexture *pNoRefl = NULL;
+			VMatrix matIdentity;
+			matIdentity.Identity();
+			const Vector4D vecInvalid( 0.0f, 0.0f, 0.0f, 0.0f );
+			QUEUE_FIRE( CommitPuddlePlanarData, pNoRefl, matIdentity, vecInvalid );
+		}
+
+		// HL2RPM (Phase 3): Unified Specular IBL + Local Cubemap + Planar Puddle + 2-Tier Depth-Pyramid SSR ALWAYS resolves first!
 		DeferredRenderIBLSSR( view );
 		if ( !fogVolumeInfo.m_bEyeInFogVolume )
 		{

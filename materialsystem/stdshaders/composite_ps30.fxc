@@ -168,7 +168,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	if ( dot( vecFace, g_vecOrigin - In.vWorldPos ) < 0.0f )
 		vecFace = -vecFace;
 
-	const float flSkyHemi = vecFace.z * 0.35f + 0.65f;
+	const float flSkyHemi = vecFace.z * 0.25f + 0.75f;
 	float3 vecLighting = g_vecFallbackLight.rgb * flSkyHemi
 		+ g_vecFallbackSun.rgb * saturate( dot( vecFace, g_vecFallbackSunDir.xyz ) );
 
@@ -186,13 +186,16 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float2 mainUV = mainTex.xy / max( mainTex.w, 0.001f );
 	const float mainZ = dot( In.vWorldPos - g_vecMainEye.xyz, g_vecMainFwd.xyz );
 	const float gbufZ = tex2D( sMainDepth, mainUV ).x / max( g_vecMainFwd.w, 1e-6f );
-	const float2 vecInside = step( 0.0f, mainUV ) * step( mainUV, 1.0f );
-	const float flOnScreen = ( mainTex.w > 0.0f ) ? vecInside.x * vecInside.y : 0.0f;
-	const float flVisible = ( flOnScreen > 0.5f && g_vecFallbackSun.w > 0.5f && abs( gbufZ - mainZ ) < max( 10.0f, mainZ * 0.025f ) ) ? 1.0f : 0.0f;
-	if ( flVisible > 0.5f )
+	const float2 vecEdge = min( mainUV, 1.0f - mainUV );
+	const float flOnScreen = ( mainTex.w > 0.0f )
+		? ( smoothstep( 0.0f, 0.05f, vecEdge.x ) * smoothstep( 0.0f, 0.05f, vecEdge.y ) )
+		: 0.0f;
+	const float flDepthMatch = ( abs( gbufZ - mainZ ) < max( 10.0f, mainZ * 0.025f ) ) ? 1.0f : 0.0f;
+	const float flVisible = ( flOnScreen > 0.001f && g_vecFallbackSun.w > 0.5f && flDepthMatch > 0.5f ) ? flOnScreen : 0.0f;
+	if ( flVisible > 0.001f )
 	{
 		vecSceneCopy = tex2Dlod( sLightAccum, float4( mainUV, 0, 0 ) ).rgb;
-		flSceneCopyValid = 1.0f;
+		flSceneCopyValid = flVisible;
 	}
 	if ( g_vecFallbackLight.w > 0.5f )
 	{

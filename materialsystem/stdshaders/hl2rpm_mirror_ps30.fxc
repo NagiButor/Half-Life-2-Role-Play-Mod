@@ -37,6 +37,7 @@ sampler sSSRBlur				: register( s8 ); // Half-Res Blurred Glossy SSR (_rt_hl2rpm
 #if HAS_LOCAL_CUBEMAP
 samplerCUBE sLocalCube			: register( s9 ); // Local env_cubemap (HW sRGB read)
 #endif
+sampler sPuddleRefl				: register( s10 ); // Half-Res Linear FP16 HDR Planar Puddle Reflection
 #endif
 
 const float3 g_vecViewOrigin		: register( c0 );
@@ -50,6 +51,8 @@ const float4 g_vecAux				: register( c7 ); // x SSAO UV scale, yz 1/wHalf 1/hHal
 const float4 g_matWorldToScreen[4]	: register( c8 ); // world -> main view screen texture coords (c8..c11)
 const float4 g_vecSSR				: register( c12 ); // x steps (0=off), y mirrorRough, z maxGlossyRough, w PBR debug
 const float4 g_vecMirror			: register( c13 ); // x strength, y glassFacade F0, z refl debug, w time
+const float4 g_matWorldToPuddleRefl[4] : register( c14 ); // world -> planar puddle refl UV (c14..c17)
+const float4 g_vecPuddlePlanar		: register( c18 ); // x planeZ, y valid (0/1), z invW, w invH
 
 struct PS_INPUT
 {
@@ -279,14 +282,53 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float3 envSpec = lerp( indoorSpec, skySpec, flSkyVis );
 
+	// 2.5. Half-Res Linear HDR Planar Puddle Reflection for on-plane horizontal rain puddles
+	// Eliminates camera down-tilt cutoff AND table/prop double-layering completely!
+	float flPlanarMask = 0.0f;
+	float flPlanarHit = 0.0f;
+	float3 planarEnv = envSpec;
+	[branch]
+	if ( g_vecPuddlePlanar.y > 0.5f && flPuddleMask > 0.005f && !bViewmodel )
+	{
+		const float3 worldPosP = g_vecViewOrigin + In.vecWorldRay * depth;
+		const float flPlaneErr = abs( worldPosP.z - g_vecPuddlePlanar.x );
+		const float flHeightMatch = 1.0f - smoothstep( 2.5f, 6.5f, flPlaneErr );
+		if ( flHeightMatch > 0.005f )
+		{
+			// Exact 3D reflection-ray deflection for animated raindrop ripples (zero offset on flat puddles)
+			const float3 R_flat = float3( -V.x, -V.y, V.z );
+			const float3 samplePos = worldPosP + ( R - R_flat ) * min( depth * 0.22f, 38.0f );
+			const float4 p4 = float4( samplePos, 1.0f );
+			const float wRefl = dot( g_matWorldToPuddleRefl[3], p4 );
+			if ( wRefl > 0.5f )
+			{
+				const float2 uvRaw = float2(
+					dot( g_matWorldToPuddleRefl[0], p4 ),
+					dot( g_matWorldToPuddleRefl[1], p4 ) ) / wRefl;
+				// Planar camera shares the exact main frustum; clamp slight ripple offsets cleanly to border
+				// with zero artificial screen-edge fadeout band!
+				if ( all( uvRaw >= -0.05f ) && all( uvRaw <= 1.05f ) )
+				{
+					const float2 uvRefl = saturate( uvRaw );
+					const float4 pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) );
+					const float a = saturate( pTap.a );
+					// Premultiplied-over blend onto linear FP16 Sky IBL (zero dark halo on bilinear rooftop edges!)
+					planarEnv = envSpec * ( 1.0f - a ) + min( max( pTap.rgb, 0.0f ), 12.0f );
+					flPlanarMask = flPuddleMask * flHeightMatch;
+					flPlanarHit = a;
+				}
+			}
+		}
+	}
+
 	// 3. Unified 2-Tier Depth-Pyramid SSR
-	//    Tier 1 (flRough < mirrorRough + 0.04): Full-Res crisp mirror/puddle/chrome/window trace
+	//    Tier 1 (flRough < mirrorRough + 0.04): Full-Res crisp mirror/puddle/chrome/window trace (skipped when Planar Puddle covers 100%)
 	//    Tier 2 (flRough >= mirrorRough - 0.02 .. maxGlossyRough): Depth-aware upsample from Half-Res blurred SSR
 	//    Tier 3 (flRough >= maxGlossyRough): Pure IBL (0 raymarch cost!)
 	float3 ssrCol = 0.0f;
 	float ssrConf = 0.0f;
 	[branch]
-	if ( g_vecSSR.x > 0.5f && !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < g_vecSSR.z )
+	if ( g_vecSSR.x > 0.5f && !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < g_vecSSR.z && flPlanarMask < 0.99f )
 	{
 		const float flTier1End = g_vecSSR.y + 0.04f;
 		const float flTier2Start = max( g_vecSSR.y - 0.02f, 0.06f );
@@ -299,7 +341,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
 			const int iFullSteps = min( (int)g_vecSSR.x + 18, 44 );
 			ssr1 = TraceSSR_MirrorScreenSpace(
-				sDepth, sScene,
+				sDepth, sScene, sNormals,
 				worldPos + N * 1.4f, R, V,
 				g_vecViewOrigin, g_vecCamFwd.xyz,
 				g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
@@ -356,13 +398,14 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	if ( g_vecMirror.z > 0.5f )
-		return float4( F_env.r * 3.0f, ssrConf, flSkyVis, 0.0f );
+		return float4( F_env.r * 3.0f, max( ssrConf, flPlanarMask * flPlanarHit ), flSkyVis, 0.0f );
 
-	const float3 finalEnv = lerp( envSpec, ssrCol, saturate( ssrConf ) );
-	// Boost grazing puddle reflectance where SSR hits buildings/lamps while keeping steep down-looking
-	// angles realistic and translucent (no flat milky sky-blue mirror sheet at your feet).
+	const float3 ssrEnv = lerp( envSpec, ssrCol, saturate( ssrConf ) );
+	const float3 finalEnv = lerp( ssrEnv, planarEnv, flPlanarMask );
+	const float flReflHit = max( saturate( ssrConf ) * ( 1.0f - flPlanarMask ), flPlanarMask * flPlanarHit );
+	// Boost grazing puddle reflectance where buildings/props/lamps reflect while keeping sky-only areas natural
 	const float flGrazing = pow( saturate( 1.0f - NdotV ), 2.2f );
-	const float flPuddleBoost = flPuddleMask * ( 0.18f * flGrazing + 0.14f * saturate( ssrConf ) * ( 1.0f - NdotV * 0.5f ) );
+	const float flPuddleBoost = flPuddleMask * ( 0.18f * flGrazing + 0.16f * flReflHit * ( 1.0f - NdotV * 0.45f ) );
 	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleBoost ), flPuddleMask );
 	const float3 specOut = finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x;
 	return float4( max( specOut, 0.0f ), 0.0f );

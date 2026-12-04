@@ -67,6 +67,9 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexSSGIHistCur = NULL;
 	m_pTexSSGIDepthPrev = NULL;
 	m_pTexSSGIDenoised = NULL;
+	m_pTexPuddleRefl = NULL;
+	m_matWorldToPuddleRefl.Identity();
+	m_vecPuddlePlane.Init( 0, 0, 0, 0 );
 
 	m_pflCommonLightData = NULL;
 	m_iCommon_NumRows = 0;
@@ -365,4 +368,11 @@ void CDeferredExtension::CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev
 	m_pTexSSGIHistCur = pHistCur;
 	m_pTexSSGIDepthPrev = pDepthPrev;
 	m_pTexSSGIDenoised = pDenoised;
+}
+
+void CDeferredExtension::CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane )
+{
+	m_pTexPuddleRefl = pTexPuddleRefl;
+	m_matWorldToPuddleRefl = matWorldToPuddleRefl;
+	m_vecPuddlePlane = vecPuddlePlane;
 }

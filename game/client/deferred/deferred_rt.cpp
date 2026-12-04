@@ -78,6 +78,7 @@ static CTextureReference g_tex_SkyIBLSrc;
 static CTextureReference g_tex_SkyIBL;
 static CTextureReference g_tex_SSR;
 static CTextureReference g_tex_SSRBlur;
+static CTextureReference g_tex_PuddleRefl;
 static int g_iDepthMipHalfW = 1, g_iDepthMipHalfH = 1, g_iDepthMipAtlasW = 1, g_iDepthMipAtlasH = 1;
 
 static bool g_bRadiosityRTsFullSize = false;
@@ -532,6 +533,13 @@ const ImageFormat fmt_gbuffer0 =
 				"_rt_hl2rpm_ssr_blur", 2,
 				IMAGE_FORMAT_RGBA16161616F,
 				MATERIAL_RT_DEPTH_NONE,
+				iblFlags ) );
+
+			// Half-Res Linear HDR Planar Puddle Reflection target (separate depth preserves main HW Z-buffer)
+			g_tex_PuddleRefl.Init( CreateFrameSizedRT(
+				"_rt_hl2rpm_puddle_refl", 2,
+				IMAGE_FORMAT_RGBA16161616F,
+				MATERIAL_RT_DEPTH_SEPARATE,
 				iblFlags ) );
 		}
 
@@ -1018,6 +1026,11 @@ ITexture *GetDefRT_SSR()
 ITexture *GetDefRT_SSRBlur()
 {
 	return g_tex_SSRBlur.IsValid() ? (ITexture *)g_tex_SSRBlur : NULL;
+}
+
+ITexture *GetDefRT_PuddleRefl()
+{
+	return g_tex_PuddleRefl.IsValid() ? (ITexture *)g_tex_PuddleRefl : NULL;
 }
 
 void GetDefRT_DepthMipLayout( int &wHalf, int &hHalf, int &atlasW, int &atlasH )
