@@ -38,6 +38,10 @@ static ConVar r_deferred_sprite_hdr_gain( "r_deferred_sprite_hdr_gain", "0.58", 
 	"HL2RPM: linear HDR intensity scale for additive Sprite glows", true, 0.05f, true, 4.0f );
 static ConVar r_deferred_sprite_hdr_alpha_exp( "r_deferred_sprite_hdr_alpha_exp", "1.60", 0,
 	"HL2RPM: alpha curve exponent for sRGB-authored kRenderTransAdd sprites in linear HDR", true, 1.0f, true, 3.0f );
+static ConVar r_deferred_sprite_vm_bias( "r_deferred_sprite_vm_bias", "0.20", 0,
+	"HL2RPM: viewmodel/hand depth-occlusion bias (units) for sprites and beams", true, -2.0f, true, 4.0f );
+static ConVar r_deferred_sprite_vm_feather( "r_deferred_sprite_vm_feather", "0.45", 0,
+	"HL2RPM: viewmodel/hand depth-occlusion feather width (units)", true, 0.05f, true, 4.0f );
 
 DEFINE_FALLBACK_SHADER( SDK_Sprite, SDK_Sprite_DX9 )
 DEFINE_FALLBACK_SHADER( DEFERRED_SPRITE, SDK_Sprite_DX9 )
@@ -151,7 +155,7 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		SET_STATIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
 	}
 
-	void SetSpriteViewModelDepthState( IShaderDynamicAPI *pShaderAPI )
+	void SetSpriteViewModelDepthState( IShaderDynamicAPI *pShaderAPI, bool bAttenuateRGB = false )
 	{
 		ITexture *pDepth = GetDeferredExt() ? GetDeferredExt()->GetTexture_Depth() : NULL;
 		if ( pDepth && !pDepth->IsError() )
@@ -159,16 +163,22 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		else
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 
-		const bool bVM = ( pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY ) == 2 )
-			&& GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
-		const float *pFwd = GetDeferredExt() ? GetDeferredExt()->GetForwardBase() : NULL;
-		const float vFwd[4] = {
-			pFwd ? pFwd[0] : 1.0f,
-			pFwd ? pFwd[1] : 0.0f,
-			pFwd ? pFwd[2] : 0.0f,
-			bVM ? 1.0f : 0.0f
+		// Occlude ALL 3D sprites & beams (Gravity Gun core/prongs/RMB lightning, Crossbow reload flash,
+		// Stunstick beams, world lamp halos behind hands) against opaque viewmodel/hand pixels in _rt_defProjDepth.
+		// For $ignorez non-glow sprites (weapon cores, beams, flashes), also occlude against solid world /
+		// third-person character bodies (sceneDepth >= 2.5) so they never shine through walls or the player's back.
+		const bool bOccludeVM = GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
+		const int nRenderMode = s_ppParams[SPRITERENDERMODE]->GetIntValue();
+		const bool bIsWorldGlowHalo = ( nRenderMode == kRenderGlow || nRenderMode == kRenderWorldGlow );
+		const bool bOccludeWorldNoZ = bOccludeVM && !bIsWorldGlowHalo && ( ( s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_IGNOREZ ) != 0 );
+		const float flFeather = Max( r_deferred_sprite_vm_feather.GetFloat(), 0.05f );
+		const float vVMDepthCtrl[4] = {
+			bOccludeWorldNoZ ? 2.0f : ( bOccludeVM ? 1.0f : 0.0f ),
+			r_deferred_sprite_vm_bias.GetFloat(),
+			1.0f / flFeather,
+			bAttenuateRGB ? 1.0f : 0.0f
 		};
-		pShaderAPI->SetPixelShaderConstant( 3, vFwd, 1 );
+		pShaderAPI->SetPixelShaderConstant( 3, vVMDepthCtrl, 1 );
 
 		const int vw = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualWidth(), 1 ) : 1;
 		const int vh = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualHeight(), 1 ) : 1;
@@ -176,12 +186,12 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
 	}
 
-	void SetSpriteCommonDynamicState( unsigned int shaderFlags, bool bAdditiveAlphaCurve, float flHDRGain )
+	void SetSpriteCommonDynamicState( unsigned int shaderFlags, bool bAdditiveAlphaCurve, float flHDRGain, bool bAttenuateRGB = false )
 	{
 		IShaderDynamicAPI *pShaderAPI = s_pShaderAPI;
 
 		BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
-		SetSpriteViewModelDepthState( pShaderAPI );
+		SetSpriteViewModelDepthState( pShaderAPI, bAttenuateRGB );
 
 		const MaterialFogMode_t fogType = pShaderAPI->GetSceneFogMode();
 		const int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
@@ -326,7 +336,7 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, flGain );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, flGain, true );
 			}
 			Draw();
 			break;

@@ -222,6 +222,7 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="shatteredglass.cpp" />
     <ClCompile Include="skin_dx9_helper.cpp" />
     <ClCompile Include="splinerope.cpp" />
+    <ClCompile Include="deferred_unlit_fx.cpp" />
     <ClCompile Include="sprite_dx9.cpp" />
     <ClCompile Include="teeth.cpp" />
     <ClCompile Include="unlitgeneric_dx9.cpp" />

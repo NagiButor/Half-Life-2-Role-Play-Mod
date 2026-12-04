@@ -21,7 +21,7 @@ struct VS_OUTPUT
 {
 	float4 projPos				: POSITION;
 	float  fog					: FOG;
-	float2 baseTexCoord			: TEXCOORD0;
+	float3 baseTexCoord_projW	: TEXCOORD0;
 	float4 color				: TEXCOORD2;
 	float4 worldPos_projPosZ	: TEXCOORD7;
 };
@@ -33,6 +33,7 @@ VS_OUTPUT main( const VS_INPUT v )
 	float3 worldPos = mul4x3( v.vPos, cModel[0] );
 	float4 projPos = mul( float4( worldPos, 1.0f ), cViewProj );
 	o.projPos = projPos;
+	const float flProjW = projPos.w;
 	projPos.z = dot( float4( worldPos, 1.0f ), cViewProjZ );
 
 	o.worldPos_projPosZ = float4( worldPos, projPos.z );
@@ -44,6 +45,6 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
 #endif
 
-	o.baseTexCoord = v.vTexCoord0.xy;
+	o.baseTexCoord_projW = float3( v.vTexCoord0.xy, flProjW );
 	return o;
 }

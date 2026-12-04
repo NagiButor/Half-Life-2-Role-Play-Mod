@@ -950,8 +950,27 @@ IMaterial* CDeferredMaterialSystem::CreateMaterial( const char* pMaterialName, K
 static ConVar r_deferred_material_replace( "r_deferred_material_replace", "1", 0, "Dev: replace stock shaders by the deferred ones (0 = off, for crash hunting)" );
 static ConVar r_deferred_decal_replace( "r_deferred_decal_replace", "1", 0, "Blood and bullet holes (DecalModulate) get the deferred decal shader: their own normal, gloss and reflection (takes effect as materials load)" );
 static ConVar r_deferred_sprite_replace( "r_deferred_sprite_replace", "1", FCVAR_ARCHIVE, "HL2RPM: replace stock Sprite shader ($nosrgb 1) with linear-HDR DEFERRED_SPRITE" );
+static ConVar r_deferred_unlitfx_replace( "r_deferred_unlitfx_replace", "1", FCVAR_ARCHIVE, "HL2RPM: replace 3D additive/$ignorez UnlitGeneric FX materials with linear-HDR DEFERRED_UNLIT_FX (viewmodel depth occlusion)" );
 // (read at map load, when the materials are replaced)
 ConVar r_deferred_detail_sprites( "r_deferred_detail_sprites", "1", 0, "Detail sprites (grass) lit by the deferred lights: sun shadows, lamps (takes effect on map load)" );
+
+// HL2RPM: exclude 2D HUD / crosshair / VGUI sprite & effect names from 3D linear-HDR / viewmodel-occlusion replacement
+static bool Is2DHudSpriteOrEffect( const char *pszName )
+{
+	if ( !pszName || !pszName[0] )
+		return true;
+	static const char *const s_pszHudTokens[] = {
+		"640", "800", "320", "hud", "crosshair", "reticle", "icon",
+		"autoaim", "qi_center", "arrow", "white", "scope", "vgui",
+		"screenspace", "tvscreen", "water_warp", "console"
+	};
+	for ( const char *pszTok : s_pszHudTokens )
+	{
+		if ( V_stristr( pszName, pszTok ) )
+			return true;
+	}
+	return false;
+}
 
 // HL2RPM: replace stock Valve Sprite/Sprite_DX9 ($nosrgb 1) with linear-HDR DEFERRED_SPRITE
 static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
@@ -963,6 +982,9 @@ static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
 	if ( !pShaderName )
 		return false;
 	if ( V_stricmp( pShaderName, "Sprite" ) != 0 && V_stricmp( pShaderName, "Sprite_DX9" ) != 0 && V_stricmp( pShaderName, "Sprite_DX8" ) != 0 )
+		return false;
+
+	if ( Is2DHudSpriteOrEffect( pMat->GetName() ) )
 		return false;
 
 	KeyValues *msg = new KeyValues( "DEFERRED_SPRITE" );
@@ -1041,6 +1063,148 @@ static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
 	return true;
 }
 
+// HL2RPM: replace 3D additive / $ignorez UnlitGeneric FX materials under effects/ and sprites/
+// (Crossbow reload FX_ElectricSpark yellowflare_noz, Stunstick light_glow02_add_noz, player
+// muzzleflashes muzzleflash*_noz & combinemuzzle*_noz, sparks, tesla glows, etc.) with
+// linear-HDR DEFERRED_UNLIT_FX so they calibrate cleanly in FP16 HDR and never bleed through
+// first-person hands or weapons.
+static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
+{
+	if ( !pMat || pMat->IsErrorMaterial() || !r_deferred_unlitfx_replace.GetBool() )
+		return false;
+
+	const char *pShaderName = pMat->GetShaderName();
+	if ( !pShaderName )
+		return false;
+	if ( V_stricmp( pShaderName, "UnlitGeneric" ) != 0
+		&& V_stricmp( pShaderName, "UnlitGeneric_DX9" ) != 0
+		&& V_stricmp( pShaderName, "UnlitGeneric_DX8" ) != 0
+		&& V_stricmp( pShaderName, "SDK_UnlitGeneric" ) != 0 )
+		return false;
+
+	const char *pszName = pMat->GetName();
+	if ( !pszName )
+		return false;
+
+	const char *pszRel = pszName;
+	if ( V_strnicmp( pszRel, "materials/", 10 ) == 0 )
+		pszRel += 10;
+
+	const bool bFxFolder = ( V_strnicmp( pszRel, "effects/", 8 ) == 0 )
+		|| ( V_strnicmp( pszRel, "sprites/", 8 ) == 0 );
+	if ( !bFxFolder || Is2DHudSpriteOrEffect( pszRel ) )
+		return false;
+
+	const bool bAdditive = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
+	const bool bIgnoreZ = pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
+	if ( !bAdditive && !bIgnoreZ )
+		return false;
+
+	// Never touch model/decal/alphatest/envmap/detail materials
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) )
+		return false;
+
+	bool bFoundEnv = false;
+	IMaterialVar *pEnv = pMat->FindVar( "$envmap", &bFoundEnv, false );
+	if ( bFoundEnv && pEnv && pEnv->IsDefined() )
+		return false;
+
+	bool bFoundDetail = false;
+	IMaterialVar *pDetail = pMat->FindVar( "$detail", &bFoundDetail, false );
+	if ( bFoundDetail && pDetail && pDetail->IsDefined() )
+		return false;
+
+	KeyValues *msg = new KeyValues( "DEFERRED_UNLIT_FX" );
+	bool bFound = false;
+
+	IMaterialVar *pBase = pMat->FindVar( "$basetexture", &bFound, false );
+	if ( bFound && pBase )
+	{
+		if ( pBase->GetType() == MATERIAL_VAR_TYPE_TEXTURE && pBase->GetTextureValue() )
+			msg->SetString( "$basetexture", pBase->GetTextureValue()->GetName() );
+		else if ( pBase->GetStringValue() && pBase->GetStringValue()[0] )
+			msg->SetString( "$basetexture", pBase->GetStringValue() );
+	}
+
+	auto CopyVar = [&]( const char *pszVarName )
+	{
+		bool bVarFound = false;
+		IMaterialVar *pVar = pMat->FindVar( pszVarName, &bVarFound, false );
+		if ( !bVarFound || !pVar || !pVar->IsDefined() )
+			return;
+		switch ( pVar->GetType() )
+		{
+		case MATERIAL_VAR_TYPE_INT:
+			msg->SetInt( pszVarName, pVar->GetIntValue() );
+			break;
+		case MATERIAL_VAR_TYPE_FLOAT:
+			msg->SetFloat( pszVarName, pVar->GetFloatValue() );
+			break;
+		case MATERIAL_VAR_TYPE_STRING:
+			if ( pVar->GetStringValue() )
+				msg->SetString( pszVarName, pVar->GetStringValue() );
+			break;
+		case MATERIAL_VAR_TYPE_VECTOR:
+			{
+				const float *v = pVar->GetVecValue();
+				const int nDim = pVar->VectorSize();
+				char szVec[128];
+				if ( nDim >= 3 )
+					V_snprintf( szVec, sizeof( szVec ), "[%g %g %g]", v[0], v[1], v[2] );
+				else if ( nDim == 2 )
+					V_snprintf( szVec, sizeof( szVec ), "[%g %g]", v[0], v[1] );
+				else
+					V_snprintf( szVec, sizeof( szVec ), "%g", v[0] );
+				msg->SetString( pszVarName, szVec );
+			}
+			break;
+		case MATERIAL_VAR_TYPE_MATRIX:
+			{
+				const float *m = pVar->GetMatrixValue().Base();
+				char szMat[256];
+				V_snprintf( szMat, sizeof( szMat ),
+					"[%g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g]",
+					m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7],
+					m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[15] );
+				msg->SetString( pszVarName, szMat );
+			}
+			break;
+		default:
+			break;
+		}
+	};
+
+	CopyVar( "$basetexturetransform" );
+	CopyVar( "$hdrcolorscale" );
+	CopyVar( "$color" );
+	CopyVar( "$color2" );
+	CopyVar( "$alpha" );
+	CopyVar( "$frame" );
+
+	if ( bIgnoreZ )
+		msg->SetInt( "$ignorez", 1 );
+	if ( bAdditive )
+		msg->SetInt( "$additive", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) )
+		msg->SetInt( "$translucent", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR ) )
+		msg->SetInt( "$vertexcolor", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA ) )
+		msg->SetInt( "$vertexalpha", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOCULL ) )
+		msg->SetInt( "$nocull", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) )
+		msg->SetInt( "$nofog", 1 );
+
+	pMat->SetShaderAndParams( msg );
+	pMat->RefreshPreservingMaterialVars();
+	msg->deleteThis();
+	matCount++;
+	return true;
+}
+
 // Replaces the shader of a material that still has a stock one; true if it did.
 static bool ReplaceMaterialShader( IMaterial *pMat )
 {
@@ -1066,6 +1230,10 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 
 	// HL2RPM: stock Sprite ($nosrgb 1) -> linear-HDR DEFERRED_SPRITE
 	if ( ReplaceSpriteMaterialShader( pMat ) )
+		return true;
+
+	// HL2RPM: 3D additive/$ignorez UnlitGeneric FX -> linear-HDR DEFERRED_UNLIT_FX (viewmodel depth occlusion)
+	if ( ReplaceUnlitFXMaterialShader( pMat ) )
 		return true;
 
 	const bool bVegetation = IsVegetationMaterial( pMat->GetName() );

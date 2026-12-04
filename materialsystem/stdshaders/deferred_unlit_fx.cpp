@@ -1,0 +1,216 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Linear-HDR 3D Unlit FX shader (DEFERRED_UNLIT_FX).
+//
+// Replaces stock UnlitGeneric on 3D additive / $ignorez effect & sprite materials
+// (e.g. Crossbow reload FX_ElectricSpark effects/yellowflare_noz, Stunstick
+// sprites/light_glow02_add_noz, player muzzleflashes effects/muzzleflash*_noz &
+// effects/combinemuzzle*_noz, effects/spark*, effects/tesla_glow_noz, etc.).
+//
+// Provides:
+//   1. Hardware sRGB -> linear texture decoding & linear vertex/constant color
+//      calibration for HL2RPM's Linear FP16 HDR scene target (_rt_hl2rpm_scene).
+//   2. Universal viewmodel & hand soft depth occlusion against _rt_defProjDepth
+//      using projPos.w so $ignorez flashes, sparks, halos, and muzzleflashes never
+//      bleed through solid first-person hands or weapon geometry.
+//
+//=============================================================================//
+
+#include "deferred_includes.h"
+#include "cpp_shader_constant_register_map.h"
+
+#include "hl2rpm_unlitfx_vs30.inc"
+#include "hl2rpm_unlitfx_ps30.inc"
+
+// memdbgon must be the last include file in a .cpp file!!!
+#include "tier0/memdbgon.h"
+
+static ConVar r_deferred_unlitfx_hdr_gain( "r_deferred_unlitfx_hdr_gain", "0.70", 0,
+	"HL2RPM: linear HDR intensity scale for additive 3D UnlitGeneric effects (sparks, halos, muzzleflashes)", true, 0.05f, true, 4.0f );
+static ConVar r_deferred_unlitfx_hdr_alpha_exp( "r_deferred_unlitfx_hdr_alpha_exp", "1.45", 0,
+	"HL2RPM: alpha curve exponent for sRGB-authored additive UnlitGeneric effects in linear HDR", true, 1.0f, true, 3.0f );
+static ConVar r_deferred_unlitfx_vm_bias( "r_deferred_unlitfx_vm_bias", "0.20", 0,
+	"HL2RPM: viewmodel/hand depth-occlusion bias (units) for 3D UnlitGeneric effects", true, -2.0f, true, 4.0f );
+static ConVar r_deferred_unlitfx_vm_feather( "r_deferred_unlitfx_vm_feather", "0.45", 0,
+	"HL2RPM: viewmodel/hand depth-occlusion feather width (units) for 3D UnlitGeneric effects", true, 0.05f, true, 4.0f );
+
+BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
+
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( HDRCOLORSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "hdr color scale" )
+	END_SHADER_PARAMS
+
+	SHADER_FALLBACK
+	{
+		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 )
+			return "UnlitGeneric_DX8";
+		return 0;
+	}
+
+	SHADER_INIT_PARAMS()
+	{
+		if ( !params[ALPHA]->IsDefined() )
+			params[ALPHA]->SetFloatValue( 1.0f );
+
+		if ( !params[HDRCOLORSCALE]->IsDefined() )
+			params[HDRCOLORSCALE]->SetFloatValue( 1.0f );
+
+		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
+	}
+
+	SHADER_INIT
+	{
+		if ( params[BASETEXTURE]->IsDefined() )
+			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
+	}
+
+	SHADER_DRAW
+	{
+		const bool bAdditive = IS_FLAG_SET( MATERIAL_VAR_ADDITIVE );
+		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
+		const bool bVertexColor = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR );
+		const bool bVertexAlpha = IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
+		const bool bUseVtxCol = bVertexColor || bVertexAlpha;
+		const bool bHasAlphaBlend = bTranslucent || bVertexAlpha;
+		const bool bOneOneAdditive = bAdditive && !bHasAlphaBlend;
+
+		SHADOW_STATE
+		{
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableCulling( !IS_FLAG_SET( MATERIAL_VAR_NOCULL ) );
+
+			if ( bAdditive )
+			{
+				pShaderShadow->EnableBlending( true );
+				if ( bHasAlphaBlend )
+					pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
+				else
+					pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+				FogToBlack();
+			}
+			else if ( bTranslucent || bVertexAlpha )
+			{
+				pShaderShadow->EnableBlending( true );
+				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+				FogToFogColor();
+			}
+			else
+			{
+				pShaderShadow->EnableBlending( false );
+				FogToFogColor();
+			}
+
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			pShaderShadow->EnableSRGBWrite( true );
+
+			unsigned int flags = VERTEX_POSITION;
+			if ( bUseVtxCol )
+				flags |= VERTEX_COLOR;
+
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, 0, 0 );
+
+			DECLARE_STATIC_VERTEX_SHADER( hl2rpm_unlitfx_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, bVertexColor ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXALPHA, bVertexAlpha ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER( hl2rpm_unlitfx_vs30 );
+
+			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_unlitfx_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR, bUseVtxCol ? 1 : 0 );
+			SET_STATIC_PIXEL_SHADER( hl2rpm_unlitfx_ps30 );
+		}
+
+		DYNAMIC_STATE
+		{
+			if ( params[BASETEXTURE]->IsTexture() )
+				BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_WHITE );
+
+			ITexture *pDepth = GetDeferredExt() ? GetDeferredExt()->GetTexture_Depth() : NULL;
+			if ( pDepth && !pDepth->IsError() )
+				BindTexture( SHADER_SAMPLER1, pDepth );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
+
+			SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, BASETEXTURETRANSFORM );
+
+			const MaterialFogMode_t fogType = pShaderAPI->GetSceneFogMode();
+			const int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
+
+			DECLARE_DYNAMIC_VERTEX_SHADER( hl2rpm_unlitfx_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, fogIndex );
+			SET_DYNAMIC_VERTEX_SHADER( hl2rpm_unlitfx_vs30 );
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_unlitfx_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_unlitfx_ps30 );
+
+			pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
+
+			float vEyePos[4];
+			pShaderAPI->GetWorldSpaceCameraPosition( vEyePos );
+			vEyePos[3] = 0.0f;
+			pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos, 1 );
+
+			// Constant modulation ($color * $color2, $alpha) in linear space
+			float vCol[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			if ( params[COLOR]->IsDefined() )
+			{
+				const float *c = params[COLOR]->GetVecValue();
+				vCol[0] *= GammaToLinear( c[0] );
+				vCol[1] *= GammaToLinear( c[1] );
+				vCol[2] *= GammaToLinear( c[2] );
+			}
+			if ( params[COLOR2]->IsDefined() )
+			{
+				const float *c2 = params[COLOR2]->GetVecValue();
+				vCol[0] *= GammaToLinear( c2[0] );
+				vCol[1] *= GammaToLinear( c2[1] );
+				vCol[2] *= GammaToLinear( c2[2] );
+			}
+			if ( params[ALPHA]->IsDefined() )
+			{
+				vCol[3] = params[ALPHA]->GetFloatValue();
+			}
+			pShaderAPI->SetPixelShaderConstant( 0, vCol, 1 );
+
+			if ( IsHDREnabled() )
+			{
+				const float flScale = params[HDRCOLORSCALE]->GetFloatValue();
+				const float vHDR[4] = { flScale, flScale, flScale, 1.0f };
+				pShaderAPI->SetPixelShaderConstant( 1, vHDR, 1 );
+			}
+
+			const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+			const float vFxCtrl[4] = {
+				( bAdditive && bHasAlphaBlend ) ? 1.0f : 0.0f,
+				bHDRScene ? 1.0f : 0.0f,
+				r_deferred_unlitfx_hdr_alpha_exp.GetFloat(),
+				bAdditive ? r_deferred_unlitfx_hdr_gain.GetFloat() : 1.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 2, vFxCtrl, 1 );
+
+			const bool bOccludeVM = GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
+			const bool bOccludeWorldNoZ = bOccludeVM && IS_FLAG_SET( MATERIAL_VAR_IGNOREZ );
+			const float flFeather = Max( r_deferred_unlitfx_vm_feather.GetFloat(), 0.05f );
+			const float vVMDepthCtrl[4] = {
+				bOccludeWorldNoZ ? 2.0f : ( bOccludeVM ? 1.0f : 0.0f ),
+				r_deferred_unlitfx_vm_bias.GetFloat(),
+				1.0f / flFeather,
+				bOneOneAdditive ? 1.0f : 0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 3, vVMDepthCtrl, 1 );
+
+			const int vw = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualWidth(), 1 ) : 1;
+			const int vh = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualHeight(), 1 ) : 1;
+			const float vInvVP[4] = { 1.0f / (float)vw, 1.0f / (float)vh, 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
+		}
+
+		Draw();
+	}
+END_SHADER

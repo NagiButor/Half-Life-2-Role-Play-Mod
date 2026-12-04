@@ -23,8 +23,9 @@ const float4 g_HDRColorScale			: register( c1 );
 // x: 1 = additive alpha curve (kRenderTransAdd), y: 1 = Linear FP16 HDR scene active,
 // z: additive alpha exponent, w: HDR intensity gain
 const float4 g_SpriteCtrl				: register( c2 );
-// xyz: camera world forward vector, w: 1 = viewmodel-attached sprite (soft depth occlude vs _rt_defProjDepth)
-const float4 g_ViewFwd_VM				: register( c3 );
+// x: 1 = occlude vs viewmodel/hands ([0.25,2.4]), 2 = also occlude $ignorez vs solid world/3rd-person bodies (>=2.5),
+// y: viewmodel depth bias (units), z: 1 / viewmodel feather width (units), w: 1 = also attenuate RGB (for ONE_MINUS_SRC_ALPHA / ONE blends)
+const float4 g_VMDepthCtrl				: register( c3 );
 // xy: 1 / viewport size (for VPOS -> UV), zw: unused
 const float4 g_InvViewport				: register( c4 );
 
@@ -36,7 +37,7 @@ sampler DepthSampler					: register( s1 );
 
 struct PS_INPUT
 {
-	float2 baseTexCoord			: TEXCOORD0;
+	float3 baseTexCoord_projW	: TEXCOORD0;
 	float4 color				: TEXCOORD2;
 	float4 worldPos_projPosZ	: TEXCOORD7;
 	float2 vScreenPos			: VPOS;
@@ -44,7 +45,7 @@ struct PS_INPUT
 
 float4 main( PS_INPUT i ) : COLOR
 {
-	float4 sample = tex2D( TexSampler, i.baseTexCoord );
+	float4 sample = tex2D( TexSampler, i.baseTexCoord_projW.xy );
 
 #if VERTEXCOLOR
 	sample *= i.color;
@@ -67,20 +68,40 @@ float4 main( PS_INPUT i ) : COLOR
 		sample.rgb *= g_SpriteCtrl.w;
 	}
 
-	// Viewmodel sprite soft depth occlusion against G-Buffer viewmodel depth ([0.25, 2.4] in _rt_defProjDepth).
-	// Prevents $ignorez weapon sprites (e.g. Gravity Gun orangecore1) from bleeding through solid metal casings
-	// while remaining visible through open cages/grates and in open air around prongs/muzzles.
-	if ( g_ViewFwd_VM.w > 0.5f )
+	// Universal viewmodel & hand soft depth occlusion against G-Buffer viewmodel depth ([0.25, 2.4] in _rt_defProjDepth).
+	// Uses projPos.w (exact linear view-forward depth in Hammer units across world, viewmodel, and eye-space passes;
+	// projPos.w == 1.0 for 2D orthographic HUD so > 1.5 guards against 2D overlays).
+	// Prevents ALL $ignorez sprites & beams (Gravity Gun core/prongs/RMB lightning, Crossbow reload flash,
+	// Super Gravity Gun lightning, world lamp halos behind hands) from bleeding through first-person weapon & hands.
+	if ( g_VMDepthCtrl.x > 0.5f && i.baseTexCoord_projW.z > 1.5f )
 	{
 		const float2 screenUV = ( i.vScreenPos + 0.5f ) * g_InvViewport.xy;
 		const float sceneDepth = tex2D( DepthSampler, screenUV ).r;
-		if ( sceneDepth > 0.1f && sceneDepth < 2.5f )
+		if ( sceneDepth > 0.1f )
 		{
-			// Invert gbuffer_vs30.fxc viewmodel encoding: clamp( flLinearDepth * 0.03 + 0.5, 0.25, 2.4 )
-			const float flVMDepth = ( sceneDepth - 0.5f ) * ( 1.0f / 0.03f );
-			const float flSpriteDepth = dot( i.worldPos_projPosZ.xyz - g_EyePos_SpecExponent.xyz, g_ViewFwd_VM.xyz );
-			const float flVis = saturate( ( ( flVMDepth + 0.55f ) - flSpriteDepth ) * ( 1.0f / 0.85f ) );
-			sample.a *= flVis;
+			const float flFragDepth = i.baseTexCoord_projW.z;
+			float flVis = 1.0f;
+			if ( sceneDepth < 2.5f )
+			{
+				// Invert gbuffer_vs30.fxc viewmodel encoding: clamp( flLinearDepth * 0.03 + 0.5, 0.25, 2.4 )
+				const float flVMDepth = ( sceneDepth - 0.5f ) * ( 1.0f / 0.03f );
+				flVis = saturate( ( ( flVMDepth + g_VMDepthCtrl.y ) - flFragDepth ) * g_VMDepthCtrl.z );
+			}
+			else if ( g_VMDepthCtrl.x > 1.5f )
+			{
+				// Solid world geometry & third-person character bodies: prevent $ignorez weapon sprites & beams
+				// from bleeding through walls or through the player's back in third-person view.
+				flVis = saturate( ( ( sceneDepth + 1.5f ) - flFragDepth ) * ( 1.0f / 2.5f ) );
+			}
+
+			if ( g_VMDepthCtrl.w > 0.5f )
+			{
+				sample.rgb *= flVis;
+			}
+			else
+			{
+				sample.a *= flVis;
+			}
 		}
 	}
 
