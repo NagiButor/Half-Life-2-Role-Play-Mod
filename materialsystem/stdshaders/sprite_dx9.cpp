@@ -1,23 +1,31 @@
-//========= Copyright Valve Corporation, All rights reserved. ============//
+//========= HL2RPM ============================================================//
 //
-// Purpose: 
+// Purpose: Linear-HDR Sprite shader (SDK_Sprite_DX9 / SDK_Sprite / DEFERRED_SPRITE).
 //
-// $NoKeywords: $
+// Stock Valve Sprite_DX9 defaults to $nosrgb 1 (raw sRGB texture reads & vertex
+// colors written straight into the render target). In HL2RPM's Linear FP16 HDR
+// scene target (_rt_hl2rpm_scene), raw sRGB values are interpreted as linear
+// radiance, blowing out low-alpha additive weapon glows (Gravity Gun prongs/core,
+// Crossbow rebar glow, flares, lamp halos) into huge washed-out yellow/white
+// blobs after eye adaptation and filmic tonemapping.
+//
+// This shader decodes sprite textures (EnableSRGBRead=true) and vertex/constant
+// colors to linear space and calibrates sRGB-authored additive alpha for Linear
+// FP16 HDR while preserving full compatibility with all Sprite render modes and
+// 8-bit fallback/reflection targets.
 //
 //=============================================================================//
 
-#include "BaseVSShader.h"
+#include "deferred_includes.h"
 #include <string.h>
 #include "const.h"
-
 #include "cpp_shader_constant_register_map.h"
+
+#include "hl2rpm_sprite_vs30.inc"
+#include "hl2rpm_sprite_ps30.inc"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-#include "SDK_sprite_vs20.inc"
-#include "SDK_sprite_ps20.inc"
-#include "SDK_sprite_ps20b.inc"
 
 // WARNING!  Change these in engine/SpriteGn.h if you change them here!
 #define SPR_VP_PARALLEL_UPRIGHT		0
@@ -26,12 +34,16 @@
 #define SPR_ORIENTED				3
 #define SPR_VP_PARALLEL_ORIENTED	4
 
+static ConVar r_deferred_sprite_hdr_gain( "r_deferred_sprite_hdr_gain", "0.58", 0,
+	"HL2RPM: linear HDR intensity scale for additive Sprite glows", true, 0.05f, true, 4.0f );
+static ConVar r_deferred_sprite_hdr_alpha_exp( "r_deferred_sprite_hdr_alpha_exp", "1.60", 0,
+	"HL2RPM: alpha curve exponent for sRGB-authored kRenderTransAdd sprites in linear HDR", true, 1.0f, true, 3.0f );
 
 DEFINE_FALLBACK_SHADER( SDK_Sprite, SDK_Sprite_DX9 )
+DEFINE_FALLBACK_SHADER( DEFERRED_SPRITE, SDK_Sprite_DX9 )
 
-BEGIN_VS_SHADER( SDK_Sprite_DX9, 
-			  "Help for Sprite_DX9" )
-			  
+BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
+
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( SPRITEORIGIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "sprite origin" )
 		SHADER_PARAM( SPRITEORIENTATION, SHADER_PARAM_TYPE_INTEGER, "0", "sprite orientation" )
@@ -43,54 +55,50 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 
 	SHADER_FALLBACK
 	{
-		if (g_pHardwareConfig->GetDXSupportLevel() < 90)
+		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 )
 			return "Sprite_DX8";
 		return 0;
 	}
+
 	SHADER_INIT_PARAMS()
 	{
-		// FIXME: This can share code with sprite.cpp
-		if (!params[ALPHA]->IsDefined())
-		{
+		if ( !params[ALPHA]->IsDefined() )
 			params[ALPHA]->SetFloatValue( 1.0f );
-		}
 
-		if (!params[HDRCOLORSCALE]->IsDefined())
-		{
+		if ( !params[HDRCOLORSCALE]->IsDefined() )
 			params[HDRCOLORSCALE]->SetFloatValue( 1.0f );
-		}
 
 		if ( !params[NOSRGB]->IsDefined() )
-		{
-			// Disable sRGB reads and writes by default
-			params[NOSRGB]->SetIntValue( 1 );
-		}
+			params[NOSRGB]->SetIntValue( 0 );
 
 		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 		SET_FLAGS( MATERIAL_VAR_VERTEXCOLOR );
 		SET_FLAGS( MATERIAL_VAR_VERTEXALPHA );
 
-		// translate from a string orientation to an enumeration
-		if (params[SPRITEORIENTATION]->IsDefined())
+		if ( params[SPRITEORIENTATION]->IsDefined() )
 		{
 			const char *orientationString = params[SPRITEORIENTATION]->GetStringValue();
-			if( stricmp( orientationString, "parallel_upright" ) == 0 )
+			if ( orientationString && orientationString[0] >= '0' && orientationString[0] <= '4' && orientationString[1] == '\0' )
+			{
+				params[SPRITEORIENTATION]->SetIntValue( atoi( orientationString ) );
+			}
+			else if ( stricmp( orientationString, "parallel_upright" ) == 0 )
 			{
 				params[SPRITEORIENTATION]->SetIntValue( SPR_VP_PARALLEL_UPRIGHT );
 			}
-			else if( stricmp( orientationString, "facing_upright" ) == 0 )
+			else if ( stricmp( orientationString, "facing_upright" ) == 0 )
 			{
 				params[SPRITEORIENTATION]->SetIntValue( SPR_FACING_UPRIGHT );
 			}
-			else if( stricmp( orientationString, "vp_parallel" ) == 0 )
+			else if ( stricmp( orientationString, "vp_parallel" ) == 0 )
 			{
 				params[SPRITEORIENTATION]->SetIntValue( SPR_VP_PARALLEL );
 			}
-			else if( stricmp( orientationString, "oriented" ) == 0 )
+			else if ( stricmp( orientationString, "oriented" ) == 0 )
 			{
 				params[SPRITEORIENTATION]->SetIntValue( SPR_ORIENTED );
 			}
-			else if( stricmp( orientationString, "vp_parallel_oriented" ) == 0 )
+			else if ( stricmp( orientationString, "vp_parallel_oriented" ) == 0 )
 			{
 				params[SPRITEORIENTATION]->SetIntValue( SPR_VP_PARALLEL_ORIENTED );
 			}
@@ -102,15 +110,14 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 		}
 		else
 		{
-			// default case
 			params[SPRITEORIENTATION]->SetIntValue( SPR_VP_PARALLEL_UPRIGHT );
 		}
 	}
 
 	SHADER_INIT
 	{
-		bool bSRGB = s_ppParams[NOSRGB]->GetIntValue() == 0;
-		LoadTexture( BASETEXTURE, bSRGB ? TEXTUREFLAGS_SRGB : 0 );
+		if ( params[BASETEXTURE]->IsDefined() )
+			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
 	}
 
 #define SHADER_USE_VERTEX_COLOR		1
@@ -120,77 +127,73 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 	{
 		IShaderShadow *pShaderShadow = s_pShaderShadow;
 		IMaterialVar **params = s_ppParams;
-		s_pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-		bool bSRGB = s_ppParams[NOSRGB]->GetIntValue() == 0;
-		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, bSRGB );
-
-		// Only enabling this on OSX() - it causes GL mode's light glow sprites to be much darker vs. D3D9 under Linux/Win GL.
-		bool bSRGBOutputAdapter = ( IsOSX() && !g_pHardwareConfig->FakeSRGBWrite() ) && !bSRGB;
+		pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+		// On RGBA16F (_rt_hl2rpm_scene), D3D9 ignores SRGBWRITEENABLE so writes stay linear.
+		// On 8-bit targets (reflections / LDR fallback), D3D9 encodes linear -> sRGB.
+		pShaderShadow->EnableSRGBWrite( true );
 
 		unsigned int flags = VERTEX_POSITION;
-		if( shaderFlags & SHADER_USE_VERTEX_COLOR )
-		{
+		if ( shaderFlags & SHADER_USE_VERTEX_COLOR )
 			flags |= VERTEX_COLOR;
-		}
-		int numTexCoords = 1;
-		s_pShaderShadow->VertexShaderVertexFormat( flags, numTexCoords, 0, 0 );
 
-		DECLARE_STATIC_VERTEX_SHADER( sdk_sprite_vs20 );
-		SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR,  ( shaderFlags & SHADER_USE_VERTEX_COLOR ) ? true : false );
-		SET_STATIC_VERTEX_SHADER_COMBO( SRGB,  bSRGB );
-		SET_STATIC_VERTEX_SHADER( sdk_sprite_vs20 );
+		pShaderShadow->VertexShaderVertexFormat( flags, 1, 0, 0 );
 
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send GL down this path
-		{
-			DECLARE_STATIC_PIXEL_SHADER( sdk_sprite_ps20b );
-			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  ( shaderFlags &  SHADER_USE_VERTEX_COLOR ) ? true : false );
-			SET_STATIC_PIXEL_SHADER_COMBO( CONSTANTCOLOR,  ( shaderFlags & SHADER_USE_CONSTANT_COLOR ) ? true : false );
-			SET_STATIC_PIXEL_SHADER_COMBO( HDRTYPE,  g_pHardwareConfig->GetHDRType() );
-			SET_STATIC_PIXEL_SHADER_COMBO( SRGB, bSRGB );
-			SET_STATIC_PIXEL_SHADER_COMBO( SRGB_OUTPUT_ADAPTER, bSRGBOutputAdapter );
-			SET_STATIC_PIXEL_SHADER( sdk_sprite_ps20b );
-		}
-		else
-		{
-			DECLARE_STATIC_PIXEL_SHADER( sdk_sprite_ps20 );
-			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR,  ( shaderFlags &  SHADER_USE_VERTEX_COLOR ) ? true : false );
-			SET_STATIC_PIXEL_SHADER_COMBO( CONSTANTCOLOR,  ( shaderFlags & SHADER_USE_CONSTANT_COLOR ) ? true : false );
-			SET_STATIC_PIXEL_SHADER_COMBO( HDRTYPE,  g_pHardwareConfig->GetHDRType() );
-			SET_STATIC_PIXEL_SHADER_COMBO( SRGB, bSRGB );
-			SET_STATIC_PIXEL_SHADER( sdk_sprite_ps20 );
-		}
+		DECLARE_STATIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
+		SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, ( shaderFlags & SHADER_USE_VERTEX_COLOR ) ? 1 : 0 );
+		SET_STATIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
 
-		// OSX always has to sRGB write (don't do this on Linux/Win GL - it causes glow sprites to be way too dark)
-		s_pShaderShadow->EnableSRGBWrite( bSRGB || ( IsOSX() && !g_pHardwareConfig->FakeSRGBWrite() ) );
+		DECLARE_STATIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
+		SET_STATIC_PIXEL_SHADER_COMBO( VERTEXCOLOR, ( shaderFlags & SHADER_USE_VERTEX_COLOR ) ? 1 : 0 );
+		SET_STATIC_PIXEL_SHADER_COMBO( CONSTANTCOLOR, ( shaderFlags & SHADER_USE_CONSTANT_COLOR ) ? 1 : 0 );
+		SET_STATIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
 	}
 
-	void SetSpriteCommonDynamicState( unsigned int shaderFlags )
+	void SetSpriteViewModelDepthState( IShaderDynamicAPI *pShaderAPI )
+	{
+		ITexture *pDepth = GetDeferredExt() ? GetDeferredExt()->GetTexture_Depth() : NULL;
+		if ( pDepth && !pDepth->IsError() )
+			BindTexture( SHADER_SAMPLER1, pDepth );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
+
+		const bool bVM = ( pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY ) == 2 )
+			&& GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
+		const float *pFwd = GetDeferredExt() ? GetDeferredExt()->GetForwardBase() : NULL;
+		const float vFwd[4] = {
+			pFwd ? pFwd[0] : 1.0f,
+			pFwd ? pFwd[1] : 0.0f,
+			pFwd ? pFwd[2] : 0.0f,
+			bVM ? 1.0f : 0.0f
+		};
+		pShaderAPI->SetPixelShaderConstant( 3, vFwd, 1 );
+
+		const int vw = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualWidth(), 1 ) : 1;
+		const int vh = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualHeight(), 1 ) : 1;
+		const float vInvVP[4] = { 1.0f / (float)vw, 1.0f / (float)vh, 0.0f, 0.0f };
+		pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
+	}
+
+	void SetSpriteCommonDynamicState( unsigned int shaderFlags, bool bAdditiveAlphaCurve, float flHDRGain )
 	{
 		IShaderDynamicAPI *pShaderAPI = s_pShaderAPI;
-		bool bSRGB = s_ppParams[NOSRGB]->GetIntValue() == 0;
 
 		BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+		SetSpriteViewModelDepthState( pShaderAPI );
 
-		MaterialFogMode_t fogType = s_pShaderAPI->GetSceneFogMode();
-		int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
-		DECLARE_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
-		SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG,  fogIndex );
-		SET_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
+		const MaterialFogMode_t fogType = pShaderAPI->GetSceneFogMode();
+		const int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
 
-		if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send GL down this path
-		{
-			DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-			SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-		}
-		else
-		{
-			DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-			SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-		}
+		DECLARE_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
+		SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, fogIndex );
+		SET_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
+
+		DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
+		SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() ? 1 : 0 );
+		SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+		SET_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
 
 		pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
@@ -199,47 +202,52 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 		vEyePos_SpecExponent[3] = 0.0f;
 		pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
-		if( shaderFlags & SHADER_USE_CONSTANT_COLOR )
+		if ( shaderFlags & SHADER_USE_CONSTANT_COLOR )
 		{
-			if ( bSRGB )
-				SetPixelShaderConstantGammaToLinear( 0, COLOR, ALPHA );
-			else
-				SetPixelShaderConstant( 0, COLOR, ALPHA );
+			SetPixelShaderConstantGammaToLinear( 0, COLOR, ALPHA );
 		}
 
-		if( IsHDREnabled() )
+		if ( IsHDREnabled() )
 		{
-			if ( bSRGB )
-				SetPixelShaderConstantGammaToLinear( 1, HDRCOLORSCALE );
-			else
-				SetPixelShaderConstant( 1, HDRCOLORSCALE );
+			const float flScale = s_ppParams[HDRCOLORSCALE]->GetFloatValue();
+			const float vHDR[4] = { flScale, flScale, flScale, 1.0f };
+			pShaderAPI->SetPixelShaderConstant( 1, vHDR, 1 );
 		}
+
+		const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+		const float vCtrl[4] = {
+			bAdditiveAlphaCurve ? 1.0f : 0.0f,
+			bHDRScene ? 1.0f : 0.0f,
+			r_deferred_sprite_hdr_alpha_exp.GetFloat(),
+			flHDRGain
+		};
+		pShaderAPI->SetPixelShaderConstant( 2, vCtrl, 1 );
 	}
 
 	SHADER_DRAW
 	{
-		bool bSRGB = params[NOSRGB]->GetIntValue() == 0;
-
 		SHADOW_STATE
 		{
 			pShaderShadow->EnableCulling( false );
 		}
 
-		switch( params[SPRITERENDERMODE]->GetIntValue() )
+		const float flGain = r_deferred_sprite_hdr_gain.GetFloat();
+
+		switch ( params[SPRITERENDERMODE]->GetIntValue() )
 		{
 		case kRenderNormal:
 			SHADOW_STATE
 			{
 				FogToFogColor();
-
 				SetSpriteCommonShadowState( 0 );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( 0 );
+				SetSpriteCommonDynamicState( 0, false, 1.0f );
 			}
 			Draw();
 			break;
+
 		case kRenderTransColor:
 		case kRenderTransTexture:
 			SHADOW_STATE
@@ -247,17 +255,16 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 				pShaderShadow->EnableDepthWrites( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-				
 				FogToFogColor();
-
 				SetSpriteCommonShadowState( SHADER_USE_VERTEX_COLOR );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, 1.0f );
 			}
 			Draw();
 			break;
+
 		case kRenderGlow:
 		case kRenderWorldGlow:
 			SHADOW_STATE
@@ -266,66 +273,60 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 				pShaderShadow->EnableDepthTest( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
-				
 				FogToBlack();
-
 				SetSpriteCommonShadowState( SHADER_USE_VERTEX_COLOR );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, flGain );
 			}
 			Draw();
 			break;
+
 		case kRenderTransAlpha:
-			// untested cut and past from kRenderTransAlphaAdd  . . same as first pass of that.
 			SHADOW_STATE
 			{
 				pShaderShadow->EnableDepthWrites( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-				
 				FogToFogColor();
-
 				SetSpriteCommonShadowState( SHADER_USE_VERTEX_COLOR );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, 1.0f );
 			}
 			Draw();
 			break;
+
 		case kRenderTransAlphaAdd:
 			SHADOW_STATE
 			{
 				pShaderShadow->EnableDepthWrites( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-				
 				FogToFogColor();
-
 				SetSpriteCommonShadowState( SHADER_USE_VERTEX_COLOR );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, 1.0f );
 			}
 			Draw();
 
 			SHADOW_STATE
 			{
 				SetInitialShadowState();
+				pShaderShadow->EnableCulling( false );
 				pShaderShadow->EnableDepthWrites( false );
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_ONE_MINUS_SRC_ALPHA, SHADER_BLEND_ONE );
-				
 				FogToBlack();
-
 				SetSpriteCommonShadowState( SHADER_USE_VERTEX_COLOR );
 			}
 			DYNAMIC_STATE
 			{
-				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR );
+				SetSpriteCommonDynamicState( SHADER_USE_VERTEX_COLOR, false, flGain );
 			}
 			Draw();
 			break;
@@ -333,72 +334,58 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 		case kRenderTransAdd:
 			{
 				unsigned int flags = SHADER_USE_CONSTANT_COLOR;
-				if( !params[ IGNOREVERTEXCOLORS ]->GetIntValue() )
-				{
+				if ( !params[IGNOREVERTEXCOLORS]->GetIntValue() )
 					flags |= SHADER_USE_VERTEX_COLOR;
-				}
+
 				SHADOW_STATE
 				{
 					pShaderShadow->EnableDepthWrites( false );
 					pShaderShadow->EnableBlending( true );
 					pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
-					
 					FogToBlack();
-
 					SetSpriteCommonShadowState( flags );
 				}
 				DYNAMIC_STATE
 				{
-					SetSpriteCommonDynamicState( flags );
+					SetSpriteCommonDynamicState( flags, true, flGain );
 				}
 			}
 			Draw();
 			break;
+
 		case kRenderTransAddFrameBlend:
 			{
-				float flFrame = params[FRAME]->GetFloatValue();
-				float flFade = params[ALPHA]->GetFloatValue();
+				const float flFrame = params[FRAME]->GetFloatValue();
+				const float flFade = params[ALPHA]->GetFloatValue();
 				unsigned int flags = SHADER_USE_CONSTANT_COLOR;
-				if( !params[ IGNOREVERTEXCOLORS ]->GetIntValue() )
-				{
+				if ( !params[IGNOREVERTEXCOLORS]->GetIntValue() )
 					flags |= SHADER_USE_VERTEX_COLOR;
-				}
+
 				SHADOW_STATE
 				{
 					pShaderShadow->EnableDepthWrites( false );
 					pShaderShadow->EnableBlending( true );
 					pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
-					
 					FogToBlack();
-
 					SetSpriteCommonShadowState( flags );
 				}
 				DYNAMIC_STATE
 				{
-					float frameBlendAlpha = 1.0f - ( flFrame - ( int )flFrame );
+					const float frameBlendAlpha = 1.0f - ( flFrame - (int)flFrame );
 					ITexture *pTexture = params[BASETEXTURE]->GetTextureValue();
-					BindTexture( SHADER_SAMPLER0, pTexture, ( int )flFrame );
+					BindTexture( SHADER_SAMPLER0, pTexture, (int)flFrame );
+					SetSpriteViewModelDepthState( pShaderAPI );
 
-					MaterialFogMode_t fogType = s_pShaderAPI->GetSceneFogMode();
-					int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
-					DECLARE_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
-					SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG,  fogIndex );
-					SET_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
+					const MaterialFogMode_t fogType = pShaderAPI->GetSceneFogMode();
+					const int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
+					DECLARE_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
+					SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, fogIndex );
+					SET_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
 
-					if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send GL down this path
-					{
-						DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-						SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-					}
-					else
-					{
-						DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-						SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-					}
+					DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() ? 1 : 0 );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
 
 					pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
@@ -407,55 +394,46 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 					vEyePos_SpecExponent[3] = 0.0f;
 					pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
-					float color[4];
-					if ( bSRGB )
-						color[0] = color[1] = color[2] = GammaToLinear( flFade * frameBlendAlpha );
-					else
-						color[0] = color[1] = color[2] = flFade * frameBlendAlpha;
-					color[3] = 1.0f;
-					s_pShaderAPI->SetPixelShaderConstant( 0, color );
-					if( IsHDREnabled() )
+					const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+					const float flAlphaLin = powf( clamp( flFade * frameBlendAlpha, 0.0f, 1.0f ),
+						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f );
+					const float color[4] = { flAlphaLin, flAlphaLin, flAlphaLin, 1.0f };
+					pShaderAPI->SetPixelShaderConstant( 0, color, 1 );
+
+					if ( IsHDREnabled() )
 					{
-						if ( bSRGB )
-							SetPixelShaderConstantGammaToLinear( 1, HDRCOLORSCALE );
-						else
-							SetPixelShaderConstant( 1, HDRCOLORSCALE );
+						const float flScale = params[HDRCOLORSCALE]->GetFloatValue();
+						const float vHDR[4] = { flScale, flScale, flScale, 1.0f };
+						pShaderAPI->SetPixelShaderConstant( 1, vHDR, 1 );
 					}
+					const float vCtrl[4] = { 0.0f, bHDRScene ? 1.0f : 0.0f, 1.0f, flGain };
+					pShaderAPI->SetPixelShaderConstant( 2, vCtrl, 1 );
 				}
 				Draw();
+
 				SHADOW_STATE
 				{
 					FogToBlack();
-
 					SetSpriteCommonShadowState( flags );
 				}
 				DYNAMIC_STATE
 				{
-					float frameBlendAlpha = ( flFrame - ( int )flFrame );
+					const float frameBlendAlpha = flFrame - (int)flFrame;
 					ITexture *pTexture = params[BASETEXTURE]->GetTextureValue();
-					int numAnimationFrames = pTexture->GetNumAnimationFrames();
-					BindTexture( SHADER_SAMPLER0, pTexture, ( ( int )flFrame + 1 ) % numAnimationFrames );
+					const int numAnimationFrames = pTexture ? Max( 1, pTexture->GetNumAnimationFrames() ) : 1;
+					BindTexture( SHADER_SAMPLER0, pTexture, ( (int)flFrame + 1 ) % numAnimationFrames );
+					SetSpriteViewModelDepthState( pShaderAPI );
 
-					MaterialFogMode_t fogType = s_pShaderAPI->GetSceneFogMode();
-					int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
-					DECLARE_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
-					SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG,  fogIndex );
-					SET_DYNAMIC_VERTEX_SHADER( sdk_sprite_vs20 );
+					const MaterialFogMode_t fogType = pShaderAPI->GetSceneFogMode();
+					const int fogIndex = ( fogType == MATERIAL_FOG_LINEAR_BELOW_FOG_Z ) ? 1 : 0;
+					DECLARE_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
+					SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, fogIndex );
+					SET_DYNAMIC_VERTEX_SHADER( hl2rpm_sprite_vs30 );
 
-					if( g_pHardwareConfig->SupportsPixelShaders_2_b() || g_pHardwareConfig->ShouldAlwaysUseShaderModel2bShaders() ) // Always send GL down this path
-					{
-						DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-						SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20b );
-					}
-					else
-					{
-						DECLARE_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED,  IsHDREnabled() );
-						SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-						SET_DYNAMIC_PIXEL_SHADER( sdk_sprite_ps20 );
-					}
+					DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( HDRENABLED, IsHDREnabled() ? 1 : 0 );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER( hl2rpm_sprite_ps30 );
 
 					pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
 
@@ -464,25 +442,25 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9,
 					vEyePos_SpecExponent[3] = 0.0f;
 					pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
-					float color[4];
-					if ( bSRGB )
-						color[0] = color[1] = color[2] = GammaToLinear( flFade * frameBlendAlpha );
-					else
-						color[0] = color[1] = color[2] = flFade * frameBlendAlpha;
-					color[3] = 1.0f;
-					s_pShaderAPI->SetPixelShaderConstant( 0, color );
-					if( IsHDREnabled() )
+					const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+					const float flAlphaLin = powf( clamp( flFade * frameBlendAlpha, 0.0f, 1.0f ),
+						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f );
+					const float color[4] = { flAlphaLin, flAlphaLin, flAlphaLin, 1.0f };
+					pShaderAPI->SetPixelShaderConstant( 0, color, 1 );
+
+					if ( IsHDREnabled() )
 					{
-						if ( bSRGB )
-							SetPixelShaderConstantGammaToLinear( 1, HDRCOLORSCALE );
-						else
-							SetPixelShaderConstant( 1, HDRCOLORSCALE );
+						const float flScale = params[HDRCOLORSCALE]->GetFloatValue();
+						const float vHDR[4] = { flScale, flScale, flScale, 1.0f };
+						pShaderAPI->SetPixelShaderConstant( 1, vHDR, 1 );
 					}
+					const float vCtrl[4] = { 0.0f, bHDRScene ? 1.0f : 0.0f, 1.0f, flGain };
+					pShaderAPI->SetPixelShaderConstant( 2, vCtrl, 1 );
 				}
 				Draw();
 			}
-
 			break;
+
 		default:
 			ShaderWarning( "shader Sprite: Unknown sprite render mode\n" );
 			break;

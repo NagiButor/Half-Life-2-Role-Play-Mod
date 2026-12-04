@@ -1,0 +1,91 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Linear-HDR sprite pixel shader (DEFERRED_SPRITE / SDK_Sprite_DX9).
+// Reads sRGB sprite textures as hardware linear (EnableSRGBRead=true), applies
+// linear vertex/constant colors, calibrates sRGB-authored additive glow alpha
+// for Linear FP16 HDR (_rt_hl2rpm_scene), and softly occludes viewmodel-attached
+// sprites against the opaque viewmodel depth in _rt_defProjDepth so weapon core
+// sprites never bleed through solid metal weapon casings.
+//
+//=============================================================================//
+
+// STATIC: "VERTEXCOLOR"		"0..1"
+// STATIC: "CONSTANTCOLOR"		"0..1"
+
+// DYNAMIC: "HDRENABLED"		"0..1"
+// DYNAMIC: "PIXELFOGTYPE"		"0..1"
+
+#include "common_ps_fxc.h"
+#include "shader_constant_register_map.h"
+
+const float4 g_Color					: register( c0 );
+const float4 g_HDRColorScale			: register( c1 );
+// x: 1 = additive alpha curve (kRenderTransAdd), y: 1 = Linear FP16 HDR scene active,
+// z: additive alpha exponent, w: HDR intensity gain
+const float4 g_SpriteCtrl				: register( c2 );
+// xyz: camera world forward vector, w: 1 = viewmodel-attached sprite (soft depth occlude vs _rt_defProjDepth)
+const float4 g_ViewFwd_VM				: register( c3 );
+// xy: 1 / viewport size (for VPOS -> UV), zw: unused
+const float4 g_InvViewport				: register( c4 );
+
+const float4 g_FogParams				: register( PSREG_FOG_PARAMS );
+const float4 g_EyePos_SpecExponent		: register( PSREG_EYEPOS_SPEC_EXPONENT );
+
+sampler TexSampler						: register( s0 );
+sampler DepthSampler					: register( s1 );
+
+struct PS_INPUT
+{
+	float2 baseTexCoord			: TEXCOORD0;
+	float4 color				: TEXCOORD2;
+	float4 worldPos_projPosZ	: TEXCOORD7;
+	float2 vScreenPos			: VPOS;
+};
+
+float4 main( PS_INPUT i ) : COLOR
+{
+	float4 sample = tex2D( TexSampler, i.baseTexCoord );
+
+#if VERTEXCOLOR
+	sample *= i.color;
+#endif
+
+#if CONSTANTCOLOR
+	sample *= g_Color;
+#endif
+
+#if HDRENABLED
+	sample.rgb *= g_HDRColorScale.x;
+#endif
+
+	if ( g_SpriteCtrl.y > 0.5f )
+	{
+		if ( g_SpriteCtrl.x > 0.5f )
+		{
+			sample.a = pow( saturate( sample.a ), g_SpriteCtrl.z );
+		}
+		sample.rgb *= g_SpriteCtrl.w;
+	}
+
+	// Viewmodel sprite soft depth occlusion against G-Buffer viewmodel depth ([0.25, 2.4] in _rt_defProjDepth).
+	// Prevents $ignorez weapon sprites (e.g. Gravity Gun orangecore1) from bleeding through solid metal casings
+	// while remaining visible through open cages/grates and in open air around prongs/muzzles.
+	if ( g_ViewFwd_VM.w > 0.5f )
+	{
+		const float2 screenUV = ( i.vScreenPos + 0.5f ) * g_InvViewport.xy;
+		const float sceneDepth = tex2D( DepthSampler, screenUV ).r;
+		if ( sceneDepth > 0.1f && sceneDepth < 2.5f )
+		{
+			// Invert gbuffer_vs30.fxc viewmodel encoding: clamp( flLinearDepth * 0.03 + 0.5, 0.25, 2.4 )
+			const float flVMDepth = ( sceneDepth - 0.5f ) * ( 1.0f / 0.03f );
+			const float flSpriteDepth = dot( i.worldPos_projPosZ.xyz - g_EyePos_SpecExponent.xyz, g_ViewFwd_VM.xyz );
+			const float flVis = saturate( ( ( flVMDepth + 0.55f ) - flSpriteDepth ) * ( 1.0f / 0.85f ) );
+			sample.a *= flVis;
+		}
+	}
+
+	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_EyePos_SpecExponent.xyz,
+		i.worldPos_projPosZ.xyz, i.worldPos_projPosZ.w );
+
+	return FinalOutput( sample, fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR );
+}

@@ -17,6 +17,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_bounce.h"
 #include "deferred/deferred_dlight_bridge.h"
+#include "deferred/deferred_weaponlight.h"
 #include "deferred/deferred_lightreach.h"
 #include "materialsystem/imaterial.h"
 
@@ -222,7 +223,7 @@ void DeferredBounce_Update( const Vector &vecViewOrigin )
 		def_light_t *l = lights[i];
 		if ( !l || !( l->iFlags & DEFLIGHT_ENABLED ) || l->flRadius < 64.0f )
 			continue;
-		if ( DeferredBounce_IsBounceLight( l ) || DeferredDLights_IsMirrored( l ) || GetLightingManager()->IsTempLight( l ) )
+		if ( DeferredBounce_IsBounceLight( l ) || DeferredDLights_IsMirrored( l ) || DeferredWeaponLights_IsWeaponLight( l ) || GetLightingManager()->IsTempLight( l ) )
 			continue;
 
 		const float flLum = l->col_diffuse.x * 0.3f + l->col_diffuse.y * 0.59f + l->col_diffuse.z * 0.11f;

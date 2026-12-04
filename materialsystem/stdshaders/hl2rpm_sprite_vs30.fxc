@@ -1,0 +1,49 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Linear-HDR sprite vertex shader (DEFERRED_SPRITE).
+// Decodes sRGB vertex color to linear space while preserving linear alpha.
+//
+//=============================================================================//
+
+// STATIC: "VERTEXCOLOR"		"0..1"
+// DYNAMIC: "DOWATERFOG"		"0..1"
+
+#include "common_vs_fxc.h"
+
+struct VS_INPUT
+{
+	float4 vPos			: POSITION;
+	float4 vColor		: COLOR0;
+	float4 vTexCoord0	: TEXCOORD0;
+};
+
+struct VS_OUTPUT
+{
+	float4 projPos				: POSITION;
+	float  fog					: FOG;
+	float2 baseTexCoord			: TEXCOORD0;
+	float4 color				: TEXCOORD2;
+	float4 worldPos_projPosZ	: TEXCOORD7;
+};
+
+VS_OUTPUT main( const VS_INPUT v )
+{
+	VS_OUTPUT o = (VS_OUTPUT)0;
+
+	float3 worldPos = mul4x3( v.vPos, cModel[0] );
+	float4 projPos = mul( float4( worldPos, 1.0f ), cViewProj );
+	o.projPos = projPos;
+	projPos.z = dot( float4( worldPos, 1.0f ), cViewProjZ );
+
+	o.worldPos_projPosZ = float4( worldPos, projPos.z );
+	o.fog = CalcFog( worldPos, projPos, DOWATERFOG );
+
+#if VERTEXCOLOR
+	o.color = float4( pow( max( v.vColor.rgb, 0.0f ), 2.2f ), v.vColor.a );
+#else
+	o.color = float4( 1.0f, 1.0f, 1.0f, 1.0f );
+#endif
+
+	o.baseTexCoord = v.vTexCoord0.xy;
+	return o;
+}

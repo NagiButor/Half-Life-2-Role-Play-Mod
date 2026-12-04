@@ -106,6 +106,8 @@ struct BridgedLight_t
 {
 	def_light_t *pLight;
 	const dlight_t *pSource;
+	Vector vecLastTracedPos;
+	float flLastTracedRadius;
 	int iFrame;
 };
 static CUtlVector<BridgedLight_t> s_Bridged;
@@ -149,8 +151,9 @@ void DeferredDLights_Clear()
 	s_EffectsProxy.m_ElightKeys.RemoveAll();
 }
 
-static void UpdateBridgedLight( def_light_t *l, const dlight_t *src, bool bElight, bool bNew )
+static void UpdateBridgedLight( BridgedLight_t &slot, const dlight_t *src, bool bElight, bool bNew, const Vector &vecViewOrigin )
 {
+	def_light_t *l = slot.pLight;
 	// color: r,g,b * 2^exponent in lightmap units (255 = full light)
 	Vector col( TexLightToLinear( src->color.r, src->color.exponent ),
 		TexLightToLinear( src->color.g, src->color.exponent ),
@@ -165,8 +168,11 @@ static void UpdateBridgedLight( def_light_t *l, const dlight_t *src, bool bEligh
 
 	// Engine dlights light the lightmaps by distance only; a deferred light also uses
 	// the angle, so one lying on the floor (flares, explosions at the impact point)
-	// would not light the floor at all: lift it a little.
-	const Vector vecNewPos = src->origin + Vector( 0, 0, clamp( src->GetRadius() * 0.08f, 4.0f, 24.0f ) );
+	// would not light the floor at all: lift it a little (keep lift small for close
+	// first-person weapon dlights like stunstick swings or muzzle flashes).
+	const bool bNearCamera = ( src->origin.DistToSqr( vecViewOrigin ) < 56.0f * 56.0f );
+	const float flLift = bNearCamera ? 2.0f : clamp( src->GetRadius() * 0.08f, 4.0f, 24.0f );
+	const Vector vecNewPos = src->origin + Vector( 0, 0, flLift );
 	const float flNewRadius = Max( src->GetRadius(), 16.0f );
 
 	l->col_diffuse = col;
@@ -211,9 +217,32 @@ static void UpdateBridgedLight( def_light_t *l, const dlight_t *src, bool bEligh
 	l->iFlags &= ~( DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED );
 	l->iFlags |= DEFLIGHT_ENABLED;
 
-	// HL2RPM: don't run 14 world traces / rebuild static meshes when only color flickered
-	if ( bNew || bTypeChanged || bPosChanged || bRadiusChanged || bAngChanged || bConeChanged || bVisChanged )
+	// HL2RPM: don't run 14 world traces / rebuild static meshes when only color flickered or a point dlight moved slightly
+	if ( bNew || bTypeChanged || bAngChanged || bConeChanged || bVisChanged )
+	{
 		l->MakeDirtyXForms();
+		slot.vecLastTracedPos = l->pos;
+		slot.flLastTracedRadius = l->flRadius;
+	}
+	else if ( !bSpot && ( bPosChanged || bRadiusChanged ) )
+	{
+		if ( l->pos.DistToSqr( slot.vecLastTracedPos ) >= 144.0f || fabsf( l->flRadius - slot.flLastTracedRadius ) >= 12.0f )
+		{
+			l->MakeDirtyXForms();
+			slot.vecLastTracedPos = l->pos;
+			slot.flLastTracedRadius = l->flRadius;
+		}
+		else
+		{
+			l->UpdatePointTransformFast();
+		}
+	}
+	else if ( bSpot && ( bPosChanged || bRadiusChanged ) )
+	{
+		l->MakeDirtyXForms();
+		slot.vecLastTracedPos = l->pos;
+		slot.flLastTracedRadius = l->flRadius;
+	}
 	if ( bNew || bTypeChanged || ( bSpot && ( bRadiusChanged || bConeChanged ) ) )
 		l->MakeDirtyRenderMesh();
 }
@@ -309,10 +338,12 @@ void DeferredDLights_Update( const Vector &vecViewOrigin )
 			iSlot = s_Bridged.AddToTail();
 			s_Bridged[iSlot].pSource = c.pSource;
 			s_Bridged[iSlot].pLight = new def_light_t();
+			s_Bridged[iSlot].vecLastTracedPos.Init();
+			s_Bridged[iSlot].flLastTracedRadius = -1.0f;
 			GetLightingManager()->AddLight( s_Bridged[iSlot].pLight );
 		}
 		s_Bridged[iSlot].iFrame = iFrame;
-		UpdateBridgedLight( s_Bridged[iSlot].pLight, c.pSource, c.bElight, bNew );
+		UpdateBridgedLight( s_Bridged[iSlot], c.pSource, c.bElight, bNew, vecViewOrigin );
 
 		if ( r_deferred_dlights_debug.GetBool() )
 		{

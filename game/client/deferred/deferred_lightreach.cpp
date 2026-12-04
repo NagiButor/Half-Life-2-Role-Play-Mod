@@ -30,6 +30,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_lightreach.h"
 #include "deferred/deferred_dlight_bridge.h"
+#include "deferred/deferred_weaponlight.h"
 
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterial.h"
@@ -158,7 +159,7 @@ static bool WantsReach( def_light_t *l )
 {
 	if ( !l->IsPoint() || l->flRadius < 32.0f || !( l->iFlags & DEFLIGHT_ENABLED ) )
 		return false;
-	if ( GetLightingManager()->IsTempLight( l ) || DeferredDLights_IsMirrored( l ) )
+	if ( GetLightingManager()->IsTempLight( l ) || DeferredDLights_IsMirrored( l ) || DeferredWeaponLights_IsWeaponLight( l ) )
 		return false;
 	return true;
 }

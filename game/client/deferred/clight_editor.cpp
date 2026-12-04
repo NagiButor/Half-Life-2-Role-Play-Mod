@@ -4,6 +4,7 @@
 #include "deferred/deferred_verbose.h"
 #include "deferred/deferred_bounce.h"
 #include "deferred/deferred_dlight_bridge.h"
+#include "deferred/deferred_weaponlight.h"
 
 #ifdef SHADEREDITOR
 #include "ShaderEditor/ShaderEditorSystem.h"
@@ -1061,6 +1062,8 @@ void CLightingEditor::ImportWorldLightsToEditor()
 		if ( DeferredBounce_IsBounceLight( pSrc ) )
 			continue;
 		if ( DeferredDLights_IsMirrored( pSrc ) )
+			continue;
+		if ( DeferredWeaponLights_IsWeaponLight( pSrc ) )
 			continue;
 
 		KeyValues *pKV = pSrc->AllocateAsKeyValues();

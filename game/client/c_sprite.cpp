@@ -20,6 +20,8 @@
 #include "tier1/KeyValues.h"
 #include "toolframework/itoolframework.h"
 #include "toolframework_client.h"
+#include "deferred/materialsystem_passthru.h"
+#include "renderparm.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -63,6 +65,18 @@ void DrawSpriteModel( IClientEntity *baseentity, CEngineSprite *psprite, const V
 	material = psprite->GetMaterial( (RenderMode_t)rendermode, frame );
 	if ( !material )
 		return;
+
+	// HL2RPM: sprites created mid-map by engine.dll (e.g. give weapon_physcannon / weapon_crossbow)
+	// bypass CDeferredMaterialSystem::FindMaterial and keep stock Sprite ($nosrgb 1). Queue them for
+	// safe between-frame replacement with linear-HDR DEFERRED_SPRITE.
+	{
+		const char *pszShader = material->GetShaderName();
+		if ( pszShader && pszShader[0] == 'S' &&
+			( V_stricmp( pszShader, "Sprite" ) == 0 || V_stricmp( pszShader, "Sprite_DX9" ) == 0 || V_stricmp( pszShader, "Sprite_DX8" ) == 0 ) )
+		{
+			DeferredMaterials_QueueSpriteReplace( material );
+		}
+	}
 
 	CMatRenderContextPtr pRenderContext( materials );
 	
@@ -387,18 +401,17 @@ int C_SpriteRenderer::DrawSprite(
 	VectorCopy( origin, effect_origin );
 
 	// Use attachment point
+	bool bAttachedToViewModel = false;
 	if ( attachedto )
 	{
 		C_BaseEntity *ent = attachedto->GetBaseEntity();
 		if ( ent )
 		{
+			int group = ent->GetRenderGroup();
+			bAttachedToViewModel = ( group == RENDER_GROUP_VIEW_MODEL_TRANSLUCENT || group == RENDER_GROUP_VIEW_MODEL_OPAQUE );
 			// don't draw viewmodel effects in reflections
-			if ( CurrentViewID() == VIEW_REFLECTION )
-			{
-				int group = ent->GetRenderGroup();
-				if ( group == RENDER_GROUP_VIEW_MODEL_TRANSLUCENT || group == RENDER_GROUP_VIEW_MODEL_OPAQUE )
-					return 0;
-			}
+			if ( CurrentViewID() == VIEW_REFLECTION && bAttachedToViewModel )
+				return 0;
 #ifdef MAPBASE
 			if (ent->m_iViewHideFlags > 0)
 			{
@@ -459,6 +472,11 @@ int C_SpriteRenderer::DrawSprite(
 	GetSpriteAxes( (SPRITETYPE)psprite->GetOrientation(), origin, angles, forward, right, up );
 
 	// Draw
+	if ( bAttachedToViewModel )
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 2 );
+	}
 	DrawSpriteModel( 
 		entity,
 		psprite, 
@@ -471,6 +489,12 @@ int C_SpriteRenderer::DrawSprite(
 		b,
 		alpha, 
 		forward, right, up, flHDRColorScale );
+
+	if ( bAttachedToViewModel )
+	{
+		CMatRenderContextPtr pRenderContext( materials );
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 0 );
+	}
 
 	return 1;
 }

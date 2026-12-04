@@ -949,8 +949,97 @@ IMaterial* CDeferredMaterialSystem::CreateMaterial( const char* pMaterialName, K
 
 static ConVar r_deferred_material_replace( "r_deferred_material_replace", "1", 0, "Dev: replace stock shaders by the deferred ones (0 = off, for crash hunting)" );
 static ConVar r_deferred_decal_replace( "r_deferred_decal_replace", "1", 0, "Blood and bullet holes (DecalModulate) get the deferred decal shader: their own normal, gloss and reflection (takes effect as materials load)" );
+static ConVar r_deferred_sprite_replace( "r_deferred_sprite_replace", "1", FCVAR_ARCHIVE, "HL2RPM: replace stock Sprite shader ($nosrgb 1) with linear-HDR DEFERRED_SPRITE" );
 // (read at map load, when the materials are replaced)
 ConVar r_deferred_detail_sprites( "r_deferred_detail_sprites", "1", 0, "Detail sprites (grass) lit by the deferred lights: sun shadows, lamps (takes effect on map load)" );
+
+// HL2RPM: replace stock Valve Sprite/Sprite_DX9 ($nosrgb 1) with linear-HDR DEFERRED_SPRITE
+static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
+{
+	if ( !pMat || pMat->IsErrorMaterial() || !r_deferred_sprite_replace.GetBool() )
+		return false;
+
+	const char *pShaderName = pMat->GetShaderName();
+	if ( !pShaderName )
+		return false;
+	if ( V_stricmp( pShaderName, "Sprite" ) != 0 && V_stricmp( pShaderName, "Sprite_DX9" ) != 0 && V_stricmp( pShaderName, "Sprite_DX8" ) != 0 )
+		return false;
+
+	KeyValues *msg = new KeyValues( "DEFERRED_SPRITE" );
+	bool bFound = false;
+
+	IMaterialVar *pBase = pMat->FindVar( "$basetexture", &bFound, false );
+	if ( bFound && pBase )
+	{
+		if ( pBase->GetType() == MATERIAL_VAR_TYPE_TEXTURE && pBase->GetTextureValue() )
+			msg->SetString( "$basetexture", pBase->GetTextureValue()->GetName() );
+		else if ( pBase->GetStringValue() && pBase->GetStringValue()[0] )
+			msg->SetString( "$basetexture", pBase->GetStringValue() );
+	}
+
+	auto CopyVar = [&]( const char *pszName )
+	{
+		bool bVarFound = false;
+		IMaterialVar *pVar = pMat->FindVar( pszName, &bVarFound, false );
+		if ( !bVarFound || !pVar || !pVar->IsDefined() )
+			return;
+		switch ( pVar->GetType() )
+		{
+		case MATERIAL_VAR_TYPE_INT:
+			msg->SetInt( pszName, pVar->GetIntValue() );
+			break;
+		case MATERIAL_VAR_TYPE_FLOAT:
+			msg->SetFloat( pszName, pVar->GetFloatValue() );
+			break;
+		case MATERIAL_VAR_TYPE_STRING:
+			if ( pVar->GetStringValue() )
+				msg->SetString( pszName, pVar->GetStringValue() );
+			break;
+		case MATERIAL_VAR_TYPE_VECTOR:
+			{
+				const float *v = pVar->GetVecValue();
+				const int nDim = pVar->VectorSize();
+				char szVec[128];
+				if ( nDim >= 3 )
+					V_snprintf( szVec, sizeof( szVec ), "[%g %g %g]", v[0], v[1], v[2] );
+				else if ( nDim == 2 )
+					V_snprintf( szVec, sizeof( szVec ), "[%g %g]", v[0], v[1] );
+				else
+					V_snprintf( szVec, sizeof( szVec ), "%g", v[0] );
+				msg->SetString( pszName, szVec );
+			}
+			break;
+		default:
+			break;
+		}
+	};
+
+	CopyVar( "$spriteorientation" );
+	CopyVar( "$spriteorigin" );
+	CopyVar( "$spriterendermode" );
+	CopyVar( "$ignorevertexcolors" );
+	CopyVar( "$hdrcolorscale" );
+	CopyVar( "$color" );
+	CopyVar( "$alpha" );
+	CopyVar( "$frame" );
+
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+		msg->SetInt( "$ignorez", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		msg->SetInt( "$additive", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) )
+		msg->SetInt( "$translucent", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOCULL ) )
+		msg->SetInt( "$nocull", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) )
+		msg->SetInt( "$nofog", 1 );
+
+	pMat->SetShaderAndParams( msg );
+	pMat->RefreshPreservingMaterialVars();
+	msg->deleteThis();
+	matCount++;
+	return true;
+}
 
 // Replaces the shader of a material that still has a stock one; true if it did.
 static bool ReplaceMaterialShader( IMaterial *pMat )
@@ -974,6 +1063,10 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 	// Heap corruption: crashes on map change, on quit, in mat_reloadallmaterials.
 	if ( !pShaderName || V_strnicmp( pShaderName, "DEFERRED_", 9 ) == 0 )
 		return false;
+
+	// HL2RPM: stock Sprite ($nosrgb 1) -> linear-HDR DEFERRED_SPRITE
+	if ( ReplaceSpriteMaterialShader( pMat ) )
+		return true;
 
 	const bool bVegetation = IsVegetationMaterial( pMat->GetName() );
 
@@ -1165,6 +1258,18 @@ void DeferredMaterials_RemoveCallbacks()
 	materials->RemoveRestoreFunc( DeferredMaterials_OnRestore );
 }
 
+static CUtlVector< IMaterial * > s_PendingSpriteReplace;
+
+void DeferredMaterials_QueueSpriteReplace( IMaterial *pMat )
+{
+	if ( !pMat || pMat->IsErrorMaterial() || !r_deferred_sprite_replace.GetBool() )
+		return;
+	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+		return;
+	if ( s_PendingSpriteReplace.Find( pMat ) == s_PendingSpriteReplace.InvalidIndex() )
+		s_PendingSpriteReplace.AddToTail( pMat );
+}
+
 static class CDeferredMaterialSweep : public CAutoGameSystemPerFrame
 {
 public:
@@ -1174,12 +1279,18 @@ public:
 	{
 		// the new map's models are loaded now: their materials are replaced as found
 		s_bMaterialsRestoring = false;
+		s_PendingSpriteReplace.RemoveAll();
 		DetectMapCubemaps();
 	}
 
 	virtual void LevelInitPostEntity()
 	{
 		DeferredMaterials_ReplaceSweep( "level init" );
+	}
+
+	virtual void LevelShutdownPostEntity()
+	{
+		s_PendingSpriteReplace.RemoveAll();
 	}
 
 	virtual void Update( float frametime )
@@ -1190,7 +1301,20 @@ public:
 			s_bReplaceSweepPending = true;
 		}
 		if ( s_bReplaceSweepPending )
+		{
+			s_PendingSpriteReplace.RemoveAll();
 			DeferredMaterials_ReplaceSweep( "after a resource restore" );
+		}
+		else if ( s_PendingSpriteReplace.Count() > 0 )
+		{
+			for ( int i = 0; i < s_PendingSpriteReplace.Count(); i++ )
+			{
+				IMaterial *pMat = s_PendingSpriteReplace[i];
+				if ( pMat && pMat->IsPrecached() )
+					ReplaceSpriteMaterialShader( pMat );
+			}
+			s_PendingSpriteReplace.RemoveAll();
+		}
 	}
 } s_DeferredMaterialSweep;
 

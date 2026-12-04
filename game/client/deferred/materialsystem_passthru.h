@@ -411,4 +411,7 @@ private:
 void DeferredMaterials_InstallCallbacks();
 void DeferredMaterials_RemoveCallbacks();
 
+// HL2RPM: thread-safe queue to replace late engine-loaded "Sprite" materials with DEFERRED_SPRITE
+void DeferredMaterials_QueueSpriteReplace( IMaterial *pMat );
+
 #endif // WARS_MATERIALSYSTEM_PASSTHRU_H
