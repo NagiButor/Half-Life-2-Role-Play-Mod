@@ -223,13 +223,14 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
 	const float flMetalness = gbufM.r;
-	// Standing water puddles (ultra-smooth horizontal dielectrics) get crisp mirror reflectance so
-	// buildings, lamps, and clouds reflect vividly even at 25-40 deg viewing angles above the street.
+	// Standing water puddles use physically plausible water reflectance: crisp mirror reflections at
+	// grazing/mid angles, while remaining naturally translucent when looking steeply down at your feet
+	// (preventing harsh sky-blue chrome sheets when upper building floors scroll off the top of the screen).
 	const float flPuddleMask = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.05f )
 		? ( smoothstep( 0.085f, 0.032f, flRough ) * smoothstep( 0.88f, 0.96f, N.z ) )
 		: 0.0f;
 	const float flBaseF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? g_vecMirror.y : ( gbufM.g * 0.08f );
-	const float flDielectricF0 = max( flBaseF0, flPuddleMask * 0.22f );
+	const float flDielectricF0 = max( flBaseF0, flPuddleMask * 0.06f );
 
 	const bool bViewmodel = ( depth < 2.5f );
 	float2 aoSky = float2( 1.0f, 1.0f );
@@ -296,10 +297,10 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( flRough < flTier1End )
 		{
 			const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
-			const int iFullSteps = min( (int)g_vecSSR.x + 12, 36 );
+			const int iFullSteps = min( (int)g_vecSSR.x + 18, 44 );
 			ssr1 = TraceSSR_MirrorScreenSpace(
 				sDepth, sScene,
-				worldPos + N * 1.2f, R, V,
+				worldPos + N * 1.4f, R, V,
 				g_vecViewOrigin, g_vecCamFwd.xyz,
 				g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
 				In.vScreenPos, iFullSteps, 12.0f, conf1 );
@@ -358,8 +359,11 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( F_env.r * 3.0f, ssrConf, flSkyVis, 0.0f );
 
 	const float3 finalEnv = lerp( envSpec, ssrCol, saturate( ssrConf ) );
-	// On standing water puddles, boost grazing reflection legibility slightly against dark wet stone
-	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleMask * 0.22f * ( 1.0f - NdotV * 0.55f ) ), flPuddleMask );
+	// Boost grazing puddle reflectance where SSR hits buildings/lamps while keeping steep down-looking
+	// angles realistic and translucent (no flat milky sky-blue mirror sheet at your feet).
+	const float flGrazing = pow( saturate( 1.0f - NdotV ), 2.2f );
+	const float flPuddleBoost = flPuddleMask * ( 0.18f * flGrazing + 0.14f * saturate( ssrConf ) * ( 1.0f - NdotV * 0.5f ) );
+	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleBoost ), flPuddleMask );
 	const float3 specOut = finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x;
 	return float4( max( specOut, 0.0f ), 0.0f );
 }
