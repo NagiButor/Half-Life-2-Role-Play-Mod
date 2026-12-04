@@ -325,7 +325,7 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 			// c14..c17: World -> Planar Puddle Reflection UV matrix; c18: (planeZ, valid, invW, invH)
 			ITexture *pPuddleReflCheck = GetDeferredExt()->GetTexture_PuddleRefl();
 			const Vector4D &vecPuddlePlane = GetDeferredExt()->GetPuddlePlanarParams();
-			const bool bPuddleValid = ( iPass == 2 && pPuddleReflCheck != NULL && !pPuddleReflCheck->IsError() && vecPuddlePlane.y > 0.5f );
+			const bool bPuddleValid = ( pPuddleReflCheck != NULL && !pPuddleReflCheck->IsError() && vecPuddlePlane.y > 0.5f );
 			pShaderAPI->SetPixelShaderConstant( 14, GetDeferredExt()->GetPuddleReflWorldToTexBase(), 4, true );
 			const float c18[4] = {
 				vecPuddlePlane.x,

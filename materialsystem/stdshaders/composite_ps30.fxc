@@ -18,12 +18,16 @@
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
+#include "common_lighting_fxc.h"
 #include "hl2rpm_pom_fxc.h"
 
 sampler sAlbedo							: register( s0 );
 sampler sLightAccum						: register( s2 ); // SceneCopy (Linear FP16 HDR) when available
 sampler sMainDepth						: register( s11 );
 sampler sDetail							: register( s13 );
+#if REFLECTVIEW
+sampler sLightReach						: register( s14 );
+#endif
 
 #if ALPHATEST
 const float g_flAlphaRef				: register( c0 );
@@ -45,6 +49,52 @@ const float4 g_vecDetail				: register( c37 );
 #if REFLECTVIEW
 const float4 g_vecMainToScreen[4]		: register( c16 );
 const float4 g_vecMainEye				: register( c20 );
+const float4 g_vecReflectLightMeta		: register( c40 ); // x = count (0..16), y = hasLightReach
+const float4 g_vecReflectLights[64]		: register( c41 ); // 16 lights * 4 float4s (c41..c104)
+
+float ReflectLightReach( float flParam, float3 worldPos, float3 normal, float3 lightPos )
+{
+	if ( flParam < 0.0f || g_vecReflectLightMeta.y < 0.5f )
+		return 1.0f;
+
+	float3 vecDelta = worldPos - lightPos;
+	const float flDist0 = length( vecDelta );
+	vecDelta += normal * ( 4.0f + flDist0 * 0.01f );
+	const float flDist = length( vecDelta );
+
+	const float flSlot = floor( flParam );
+	const float flFade = saturate( frac( flParam ) * 2.0f );
+	const float3 a = abs( vecDelta );
+	float flFace, flMajor;
+	float2 uv;
+	if ( a.x >= a.y && a.x >= a.z )
+	{
+		flMajor = a.x;
+		flFace = vecDelta.x > 0.0f ? 0.0f : 1.0f;
+		uv = vecDelta.yz;
+	}
+	else if ( a.y >= a.z )
+	{
+		flMajor = a.y;
+		flFace = vecDelta.y > 0.0f ? 2.0f : 3.0f;
+		uv = vecDelta.xz;
+	}
+	else
+	{
+		flMajor = a.z;
+		flFace = vecDelta.z > 0.0f ? 4.0f : 5.0f;
+		uv = vecDelta.xy;
+	}
+	float2 tex = clamp( ( uv / max( flMajor, 0.001f ) * 0.5f + 0.5f ) * LIGHTREACH_N, 0.5f, LIGHTREACH_N - 0.5f );
+	const float flRow = floor( flSlot / LIGHTREACH_SLOTS_X + 0.001f );
+	const float flCol = flSlot - flRow * LIGHTREACH_SLOTS_X;
+	tex += float2( ( flCol * 6.0f + flFace ) * LIGHTREACH_N, flRow * LIGHTREACH_N );
+	const float flFree = tex2Dlod( sLightReach, float4( tex / float2( LIGHTREACH_ATLAS_W, LIGHTREACH_ATLAS_H ), 0, 0 ) ).r;
+
+	const float flBias = 2.0f + flDist * 0.02f;
+	const float flSoft = 4.0f + flDist * 0.03f;
+	return lerp( 1.0f, saturate( ( flFree + flBias - flDist ) / flSoft + 1.0f ), flFade );
+}
 #endif
 
 #if BASETEXTURE2
@@ -201,6 +251,55 @@ PS_OUTPUT main( const PS_INPUT In )
 	{
 		Out.vColor_0 = float4( flVisible, saturate( abs( gbufZ - mainZ ) * ( 1.0f / 64.0f ) ), flOnScreen, 1.0f );
 		return Out;
+	}
+
+	// Evaluate active deferred point & spot lights for off-screen / occluded reflected pixels so
+	// streetlamps and building lights never cut off in puddles/water/mirrors when tilting the camera!
+	const int iNumReflLights = (int)g_vecReflectLightMeta.x;
+	[branch]
+	if ( flSceneCopyValid < 0.99f && iNumReflLights > 0 )
+	{
+		[loop]
+		for ( int li = 0; li < 16; li++ )
+		{
+			if ( li >= iNumReflLights )
+				break;
+
+			const int idx = li * 4;
+			const float4 posRad = g_vecReflectLights[ idx ];
+			const float3 vecDelta = In.vWorldPos - posRad.xyz;
+			const float distSqr = dot( vecDelta, vecDelta );
+			[branch]
+			if ( distSqr < posRad.w * posRad.w )
+			{
+				const float dist = sqrt( distSqr );
+				const float3 L = -vecDelta / max( dist, 1e-4f );
+				const float4 diffPow = g_vecReflectLights[ idx + 1 ];
+				const float4 ambAux = g_vecReflectLights[ idx + 2 ];
+				const float4 spotDirIn = g_vecReflectLights[ idx + 3 ];
+
+				float flFade = DeferredLightFalloff( dist, posRad.w, diffPow.w );
+				flFade *= DeferredLightPeak( diffPow.xyz, flFade );
+
+				if ( spotDirIn.w > -1.5f )
+				{
+					// Spot light cone
+					const float spotDot = dot( spotDirIn.xyz, L );
+					flFade *= smoothstep( ambAux.w, spotDirIn.w, spotDot );
+				}
+				else if ( flFade > 0.0005f )
+				{
+					// Point light wall-occlusion via LightReach atlas (prevents indoor lights bleeding onto outside walls)
+					flFade *= ReflectLightReach( ambAux.w, In.vWorldPos, vecFace, posRad.xyz );
+				}
+
+				if ( flFade > 0.0005f )
+				{
+					const float NdotL = saturate( dot( vecFace, L ) );
+					vecLighting += diffPow.xyz * ( NdotL * flFade ) + ambAux.xyz * ( ( 1.0f - NdotL ) * flFade * 0.65f );
+				}
+			}
+		}
 	}
 #endif
 

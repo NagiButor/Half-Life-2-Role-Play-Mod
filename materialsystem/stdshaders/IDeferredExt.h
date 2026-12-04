@@ -296,6 +296,29 @@ struct postfxData_t
 	Vector4D vecLevelRect[ POSTFX_LEVELS ];		// uv rectangle of the level in its target (xy min, zw max)
 };
 
+// HL2RPM: active point & spot lights forwarded to composite_ps30 REFLECTVIEW so off-screen
+// lamp-lit walls never go dark in planar puddle/water/mirror reflections on camera tilt!
+#define MAX_REFLECT_LIGHTS 16
+
+struct reflectLight_t
+{
+	Vector4D posRadius;		// xyz = world pos, w = radius
+	Vector4D diffPower;		// rgb = diffuse * fade, w = falloffPower
+	Vector4D ambAux;		// rgb = ambient * fade, w = point: flReachParam, spot: spotConeOuter
+	Vector4D spotDirInner;	// xyz = backDir (spot), w = spotConeInner (> -1.5 = spot, <= -1.5 = point)
+};
+
+struct reflectLightsData_t
+{
+	reflectLightsData_t()
+	{
+		iCount = 0;
+		Q_memset( lights, 0, sizeof( lights ) );
+	}
+	int iCount;
+	reflectLight_t lights[ MAX_REFLECT_LIGHTS ];
+};
+
 #include "tier0/memdbgon.h"
 
 struct lightDataCommon_t
@@ -411,9 +434,12 @@ public:
 
 	// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection (world -> refl UV + plane Z/valid)
 	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane ) = 0;
+
+	// HL2RPM: Active point & spot lights for off-screen planar reflection lighting (composite_ps30 REFLECTVIEW)
+	virtual void CommitReflectLights( const reflectLightsData_t &data ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion021"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion022"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -506,6 +532,7 @@ public:
 	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube );
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised );
 	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane );
+	virtual void CommitReflectLights( const reflectLightsData_t &data );
 
 	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
 	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
@@ -523,6 +550,7 @@ public:
 	inline ITexture *GetTexture_PuddleRefl() { return m_pTexPuddleRefl; }
 	inline float *GetPuddleReflWorldToTexBase() { return m_matWorldToPuddleRefl.Base(); }
 	inline const Vector4D &GetPuddlePlanarParams() const { return m_vecPuddlePlane; }
+	inline const reflectLightsData_t &GetReflectLights() const { return m_dataReflectLights; }
 
 	inline ITexture *GetTexture_ShadowDepthRaw_Ortho( const int &index ) { return m_pTexShadowDepthRaw_Ortho[ index ]; }
 	inline ITexture *GetTexture_SSAO() { return m_pTexSSAO; }
@@ -669,6 +697,7 @@ private:
 	ITexture *m_pTexPuddleRefl;
 	VMatrix m_matWorldToPuddleRefl;
 	Vector4D m_vecPuddlePlane;
+	reflectLightsData_t m_dataReflectLights;
 };
 
 float *CDeferredExtension::GetOriginBase()

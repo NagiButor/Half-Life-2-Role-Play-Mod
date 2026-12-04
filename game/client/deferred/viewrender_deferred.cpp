@@ -2228,7 +2228,7 @@ static bool FindDominantPuddlePlaneZ( const CViewSetup &view, float &outPlaneZ )
 		return false;
 
 	C_WeatherSystem *pWeather = GetWeatherSystem();
-	if ( !pWeather || !pWeather->IsActive() || pWeather->GetPuddles() <= 0.02f )
+	if ( !pWeather || !pWeather->IsActive() || ( pWeather->GetWetness() <= 0.04f && pWeather->GetPuddles() <= 0.01f ) )
 		return false;
 
 	Vector vecFwd;
@@ -4367,18 +4367,34 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	if ( fogVolumeInfo.m_bEyeInFogVolume )
 		SetUnderwaterOverlay( this, fogVolumeInfo.m_pFogVolumeMaterial );
 
+	// Lazy helper: pack active point/spot lights once per frame if any planar reflection view runs
+	bool bReflectLightsCommitted = false;
+	auto EnsureReflectLightsCommitted = [&]()
+	{
+		if ( bReflectLightsCommitted || !GetLightingManager() )
+			return;
+		bReflectLightsCommitted = true;
+		Vector vecFwd;
+		AngleVectors( view.angles, &vecFwd );
+		reflectLightsData_t reflLights;
+		GetLightingManager()->FillReflectLights( view.origin, vecFwd, reflLights );
+		QUEUE_FIRE( CommitReflectLights, reflLights );
+	};
+
 	// 1) Post-opaque screen-space passes on lit _rt_hl2rpm_scene (HW Z-buffer intact from G-Buffer!)
 	{
 		GPUPROF_SCOPE( "postopaque" );
 
-		// HL2RPM: Half-Res Linear HDR Planar Puddle Reflection pass (runs ONLY when rain puddles are active!)
-		// Copy lit opaque scene -> _rt_hl2rpm_scenecopy first so composite_ps30 REFLECTVIEW reprojects exact deferred lighting!
+		// HL2RPM: Half-Res Linear HDR Planar Wet/Puddle Reflection pass (active from the first seconds of rain!)
+		// Copy lit opaque scene -> _rt_hl2rpm_scenecopy and commit active point/spot lights first so
+		// composite_ps30 REFLECTVIEW keeps full deferred lighting even on walls that scroll off-screen!
 		ITexture *pPuddleReflRT = GetDefRT_PuddleRefl();
 		float flPuddlePlaneZ = 0.0f;
 		if ( !fogVolumeInfo.m_bEyeInFogVolume && viewID == VIEW_MAIN && pPuddleReflRT && !pPuddleReflRT->IsError()
 			&& FindDominantPuddlePlaneZ( view, flPuddlePlaneZ ) )
 		{
 			CopySceneToSceneCopy( view );
+			EnsureReflectLightsCommitted();
 			const int iViewLeaf = enginetrace->GetLeafContainingPoint( view.origin );
 			CRefPtr<CPuddleReflViewDeferred> pPuddleView = new CPuddleReflViewDeferred( this );
 			pPuddleView->Setup( view, flPuddlePlaneZ, iViewLeaf, pPuddleReflRT );
@@ -4399,7 +4415,7 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 			QUEUE_FIRE( CommitPuddlePlanarData, pNoRefl, matIdentity, vecInvalid );
 		}
 
-		// HL2RPM (Phase 3): Unified Specular IBL + Local Cubemap + Planar Puddle + 2-Tier Depth-Pyramid SSR ALWAYS resolves first!
+		// HL2RPM (Phase 3): Unified Specular IBL + Local Cubemap + Planar Wet/Puddle + 2-Tier Depth-Pyramid SSR ALWAYS resolves first!
 		DeferredRenderIBLSSR( view );
 		if ( !fogVolumeInfo.m_bEyeInFogVolume )
 		{
@@ -4440,6 +4456,7 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		{
 			if ( pTargets[0] )
 			{
+				EnsureReflectLightsCommitted();
 				CRefPtr<CGlassViewDeferred> pReflectionView = new CGlassViewDeferred( this, true );
 				pReflectionView->Setup( view, bSubViewSkybox, glassPlane, pTargets[0] );
 				AddViewToScene( pReflectionView );
@@ -4465,6 +4482,7 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 
 		if ( !waterFogInfo.m_bEyeInFogVolume )
 		{
+			EnsureReflectLightsCommitted();
 			CRefPtr<CAboveWaterViewDeferred> pAboveWaterView = new CAboveWaterViewDeferred( this );
 			pAboveWaterView->Setup( view, bSubViewSkybox, waterFogInfo, waterInfo );
 			pAboveWaterView->DrawWaterSubViewsOnly( bSubViewsRan );

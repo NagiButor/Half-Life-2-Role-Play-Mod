@@ -86,6 +86,11 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+	// Ground pixels covered by the Planar Wet/Puddle reflection skip Half-Res Glossy SSR completely
+	// (saves GPU time and prevents any SSR bleed around props on damp roads before deep puddles form!)
+	if ( g_vecPuddlePlanar.y > 0.5f && N.z > 0.88f && flRough < 0.42f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 6.0f )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
 	const float3 V = normalize( -In.vecWorldRay );
 	float3 R = reflect( -V, N );
 
@@ -282,13 +287,17 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float3 envSpec = lerp( indoorSpec, skySpec, flSkyVis );
 
-	// 2.5. Half-Res Linear HDR Planar Puddle Reflection for on-plane horizontal rain puddles
-	// Eliminates camera down-tilt cutoff AND table/prop double-layering completely!
+	// 2.5. Half-Res Linear HDR Planar Reflection for ALL wet horizontal ground (from first dampness to full puddles!)
+	// Uses 1 crisp tap for standing puddles (flRough <= 0.055) and a 5-tap IGN-rotated roughness filter for
+	// early wet/damp asphalt (flRough = 0.06..0.50), eliminating camera-tilt cutoff and prop layering at EVERY stage of rain!
 	float flPlanarMask = 0.0f;
 	float flPlanarHit = 0.0f;
 	float3 planarEnv = envSpec;
+	const float flHorizGround = smoothstep( 0.88f, 0.96f, N.z );
+	const float flWetGroundRough = 1.0f - smoothstep( 0.36f, 0.52f, flRough );
+	const float flGroundPlanarCand = ( iShadingModel == SHADINGMODEL_DEFAULT ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
 	[branch]
-	if ( g_vecPuddlePlanar.y > 0.5f && flPuddleMask > 0.005f && !bViewmodel )
+	if ( g_vecPuddlePlanar.y > 0.5f && flGroundPlanarCand > 0.005f && !bViewmodel )
 	{
 		const float3 worldPosP = g_vecViewOrigin + In.vecWorldRay * depth;
 		const float flPlaneErr = abs( worldPosP.z - g_vecPuddlePlanar.x );
@@ -310,11 +319,31 @@ float4 main( const PS_INPUT In ) : COLOR
 				if ( all( uvRaw >= -0.05f ) && all( uvRaw <= 1.05f ) )
 				{
 					const float2 uvRefl = saturate( uvRaw );
-					const float4 pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) );
+					float4 pTap;
+					if ( flRough <= 0.055f )
+					{
+						pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) );
+					}
+					else
+					{
+						// 5-tap IGN-rotated roughness filter for damp/wet roads before puddles pool into mirrors
+						const float flBlurRad = saturate( ( flRough - 0.045f ) * ( 1.0f / 0.36f ) );
+						const float2 blurUV = g_vecPuddlePlanar.zw * ( flBlurRad * flBlurRad * 11.0f + flBlurRad * 2.5f );
+						const float ang = SSR_IGN( In.vScreenPos ) * 6.2831853f;
+						const float cs = cos( ang );
+						const float sn = sin( ang );
+						const float2 ax = float2( cs, sn ) * blurUV;
+						const float2 ay = float2( -sn, cs ) * blurUV;
+						pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) ) * 0.32f
+							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl + ax ), 0.0f, 0.0f ) ) * 0.17f
+							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl - ax ), 0.0f, 0.0f ) ) * 0.17f
+							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl + ay ), 0.0f, 0.0f ) ) * 0.17f
+							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl - ay ), 0.0f, 0.0f ) ) * 0.17f;
+					}
 					const float a = saturate( pTap.a );
 					// Premultiplied-over blend onto linear FP16 Sky IBL (zero dark halo on bilinear rooftop edges!)
 					planarEnv = envSpec * ( 1.0f - a ) + min( max( pTap.rgb, 0.0f ), 12.0f );
-					flPlanarMask = flPuddleMask * flHeightMatch;
+					flPlanarMask = flGroundPlanarCand * flHeightMatch;
 					flPlanarHit = a;
 				}
 			}

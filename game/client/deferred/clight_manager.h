@@ -67,6 +67,9 @@ public:
 	// draw all lights set up for rendering
 	void RenderLights( const CViewSetup &view, CDeferredViewRender *pCaller );
 
+	// HL2RPM: pack top active point & spot lights for off-screen planar reflection views (composite_ps30 REFLECTVIEW)
+	void FillReflectLights( const Vector &vecRefOrigin, const Vector &vecRefFwd, reflectLightsData_t &out );
+
 	// add volumes to scene after composition
 	void RenderVolumetrics( const CViewSetup &view );
 

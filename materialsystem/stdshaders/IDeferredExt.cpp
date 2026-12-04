@@ -376,3 +376,8 @@ void CDeferredExtension::CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const
 	m_matWorldToPuddleRefl = matWorldToPuddleRefl;
 	m_vecPuddlePlane = vecPuddlePlane;
 }
+
+void CDeferredExtension::CommitReflectLights( const reflectLightsData_t &data )
+{
+	m_dataReflectLights = data;
+}

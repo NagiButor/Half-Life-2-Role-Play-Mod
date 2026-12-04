@@ -1966,6 +1966,99 @@ CON_COMMAND( r_deferred_dump_lights, "" )
 		GetLightingManager()->DumpLights();
 }
 
+void CLightingManager::FillReflectLights( const Vector &vecRefOrigin, const Vector &vecRefFwd, reflectLightsData_t &out )
+{
+	out.iCount = 0;
+
+	struct Cand_t
+	{
+		def_light_t *pLight;
+		float flScore;
+		float flMasterFade;
+	};
+	Cand_t cands[ 128 ];
+	int nCands = 0;
+
+	auto ConsiderLight = [&]( def_light_t *l )
+	{
+		if ( !l || l->flRadius <= 1.0f )
+			return;
+		if ( !l->IsPoint() && !l->IsSpot() )
+			return;
+
+		const float flDist = ( l->pos - vecRefOrigin ).Length();
+		float flDistFade = 1.0f;
+		if ( l->iVisible_Dist > 0 )
+			flDistFade = 1.0f - clamp( ( flDist - (float)l->iVisible_Dist ) / Max( (float)l->iVisible_Range, 1.0f ), 0.0f, 1.0f );
+		else if ( flDist > l->flRadius + 3000.0f )
+			return;
+
+		const float flStyle = DoLightStyle( l );
+		const float flMasterFade = flStyle * flDistFade;
+		if ( flMasterFade <= 0.002f )
+			return;
+
+		const float flLum = ( l->col_diffuse.x * 0.30f + l->col_diffuse.y * 0.59f + l->col_diffuse.z * 0.11f
+			+ ( l->col_ambient.x * 0.30f + l->col_ambient.y * 0.59f + l->col_ambient.z * 0.11f ) * 0.5f ) * flMasterFade;
+		if ( flLum <= 0.002f )
+			return;
+
+		// Favor lights ahead of the camera and nearby bright lamps that illuminate reflected facades
+		const Vector vecDir = ( l->pos - vecRefOrigin ) / Max( flDist, 1.0f );
+		const float flAhead = 0.65f + 0.35f * clamp( DotProduct( vecDir, vecRefFwd ), -1.0f, 1.0f );
+		const float flScore = flLum * flAhead * ( l->flRadius / Max( flDist + 128.0f, 128.0f ) );
+
+		if ( nCands < 128 )
+		{
+			cands[ nCands ].pLight = l;
+			cands[ nCands ].flScore = flScore;
+			cands[ nCands ].flMasterFade = flMasterFade;
+			nCands++;
+		}
+	};
+
+	for ( int i = 0; i < m_hDeferredLights.Count(); i++ )
+		ConsiderLight( m_hDeferredLights[i] );
+	for ( int i = 0; i < m_hDeferredTempLights.Count(); i++ )
+		ConsiderLight( m_hDeferredTempLights[i] );
+
+	// Partial selection sort for top MAX_REFLECT_LIGHTS brightest/nearest lights
+	const int nTake = Min( nCands, MAX_REFLECT_LIGHTS );
+	for ( int i = 0; i < nTake; i++ )
+	{
+		int iBest = i;
+		for ( int j = i + 1; j < nCands; j++ )
+		{
+			if ( cands[j].flScore > cands[iBest].flScore )
+				iBest = j;
+		}
+		if ( iBest != i )
+			V_swap( cands[i], cands[iBest] );
+
+		def_light_t *l = cands[i].pLight;
+		const float flFade = cands[i].flMasterFade;
+		const Vector colDiff = l->col_diffuse * flFade;
+		const Vector colAmb = l->col_ambient * flFade;
+
+		reflectLight_t &dst = out.lights[ out.iCount++ ];
+		dst.posRadius.Init( l->pos.x, l->pos.y, l->pos.z, l->flRadius );
+		dst.diffPower.Init( colDiff.x, colDiff.y, colDiff.z, l->flFalloffPower );
+		if ( l->IsSpot() )
+		{
+			Vector vecFwd;
+			AngleVectors( l->ang, &vecFwd );
+			const Vector vecBack = -vecFwd;
+			dst.ambAux.Init( colAmb.x, colAmb.y, colAmb.z, l->flSpotCone_Outer );
+			dst.spotDirInner.Init( vecBack.x, vecBack.y, vecBack.z, l->flSpotCone_Inner );
+		}
+		else
+		{
+			dst.ambAux.Init( colAmb.x, colAmb.y, colAmb.z, l->flReachParam );
+			dst.spotDirInner.Init( 0.0f, 0.0f, 0.0f, -2.0f );
+		}
+	}
+}
+
 CON_COMMAND( r_deferred_shadow_profile_pointspot, "" )
 {
 	if ( GetLightingManager() )

@@ -334,12 +334,9 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER12, false );
 		}
 
-		// HL2RPM: a blend: the height map of its second layer (s14)
-		if ( bAlbedo2 && !bMultiBlend )
-		{
-			pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
-		}
+		// HL2RPM: s14 holds _rt_hl2rpm_lightreach in REFLECTVIEW (prevents indoor lamps leaking onto reflected exterior walls)
+		pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
 
 		// HL2RPM: the detail texture (mod2x: read as it is stored, like the stock shaders do)
 		pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
@@ -682,6 +679,24 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		{
 			pShaderAPI->SetPixelShaderConstant( 16, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, false );
 			pShaderAPI->SetPixelShaderConstant( 20, GetDeferredExt()->GetOriginBase(), 1, false );
+
+			ITexture *pReach = GetDeferredExt()->GetTexture_LightReach();
+			const bool bHaveReach = ( pReach != NULL && !pReach->IsError() );
+			if ( bHaveReach )
+				pShader->BindTexture( SHADER_SAMPLER14, pReach );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
+
+			const reflectLightsData_t &reflLights = GetDeferredExt()->GetReflectLights();
+			const int iCount = clamp( reflLights.iCount, 0, MAX_REFLECT_LIGHTS );
+			const float flReflMeta[4] = { (float)iCount, bHaveReach ? 1.0f : 0.0f, 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 40, flReflMeta, 1, false );
+			if ( iCount > 0 )
+				pShaderAPI->SetPixelShaderConstant( 41, reflLights.lights[0].posRadius.Base(), iCount * 4, false );
+		}
+		else
+		{
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
 		}
 
 		// HL2RPM: the fog distance is measured from the camera of the view being drawn.
