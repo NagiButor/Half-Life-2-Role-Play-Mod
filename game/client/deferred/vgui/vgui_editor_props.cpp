@@ -1064,8 +1064,8 @@ void CVGUILightEditor_Properties::CreateProperties_LightEntity()
 
 	pSlider = new PropertySlider( MakeKey( GetLightParamName( LPARAM_DIFFUSE ), "255 255 255 255" ) );
 	pSlider->SetLabelName( "Diffuse Intensity" );
-	pSlider->SetRange( 0, 1275 );
-	pSlider->SetNumTicks( 10 );
+	pSlider->SetRange( 0, 4096 );
+	pSlider->SetNumTicks( 16 );
 	pSlider->SetComponentIndex( 4, 3 );
 	m_hProperties.AddToTail( pSlider );
 
@@ -1075,7 +1075,7 @@ void CVGUILightEditor_Properties::CreateProperties_LightEntity()
 
 	pSlider = new PropertySlider( MakeKey( GetLightParamName( LPARAM_AMBIENT ), "255 255 255 0" ) );
 	pSlider->SetLabelName( "Ambient Intensity" );
-	pSlider->SetRange( 0, 1275 );
+	pSlider->SetRange( 0, 2550 );
 	pSlider->SetNumTicks( 10 );
 	pSlider->SetComponentIndex( 4, 3 );
 	m_hProperties.AddToTail( pSlider );
@@ -1088,7 +1088,7 @@ void CVGUILightEditor_Properties::CreateProperties_LightEntity()
 
 	pSlider = new PropertySlider(
 		MakeKey( GetLightParamName( LPARAM_RADIUS ), "256" ) );
-	pSlider->SetRange( 0, 1024 );
+	pSlider->SetRange( 0, 2560 );
 	pSlider->SetNumTicks( 10 );
 	m_hProperties.AddToTail( pSlider );
 

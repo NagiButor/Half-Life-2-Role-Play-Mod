@@ -71,11 +71,16 @@ inline Vector stringColToVec( const char *str )
 inline void vecToStringCol( Vector col, char *out, int maxLen )
 {
 	float flMax = Max( col.x, Max( col.y, col.z ) );
-	if ( flMax > 0 )
+	if ( flMax > 0.0f )
 		col /= flMax;
 
-	col *= 255;
-	int it4[] = { (int)col.x, (int)col.y, (int)col.z, (int)flMax * 255 };
+	col *= 255.0f;
+	int it4[] = {
+		clamp( (int)roundf( col.x ), 0, 255 ),
+		clamp( (int)roundf( col.y ), 0, 255 ),
+		clamp( (int)roundf( col.z ), 0, 255 ),
+		Max( 0, (int)roundf( flMax * 255.0f ) )
+	};
 
 	Q_snprintf( out, maxLen, "%i %i %i %i", it4[0], it4[1], it4[2], it4[3] );
 }

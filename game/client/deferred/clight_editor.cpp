@@ -342,12 +342,16 @@ void CLightingEditor::RenderSprites()
 
 		Vector origin = pLight->pos;
 
-		float flC3[3] = { 0 };
-		float flMax = Max( 1.f, Max( pLight->col_diffuse[0],
-			Max( pLight->col_diffuse[1], pLight->col_diffuse[2] ) ) );
+		float flC3[3] = { 0.35f, 0.35f, 0.35f };
+		float flPeak = Max( pLight->col_diffuse[0],
+			Max( pLight->col_diffuse[1], pLight->col_diffuse[2] ) );
 
-		for ( int j = 0; j < 3; j++ )
-			flC3[j] = clamp( pLight->col_diffuse[j] / flMax, 0, 1 );
+		if ( flPeak > 0.001f )
+		{
+			float flScale = clamp( flPeak, 0.35f, 1.0f ) / flPeak;
+			for ( int j = 0; j < 3; j++ )
+				flC3[j] = clamp( pLight->col_diffuse[j] * flScale, 0.0f, 1.0f );
+		}
 
 		DrawHalo( m_matSprite_Light, origin, LIGHT_BOX_SIZE, flC3 );
 	}
@@ -1441,6 +1445,47 @@ const char *CLightingEditor::GetCurrentVmfPath()
 void CLightingEditor::ParseVmfFile( KeyValues *pKeyValues )
 {
 	Assert( pKeyValues );
+
+	// Check whether this VMF actually defines any editable light_deferred / light_deferred_spot
+	// entities before flushing live editor lights. Classic HL2 maps (light / light_spot only)
+	// have no deferred entities in their VMF; flushing would destroy all auto-converted lights
+	// and leave them uneditable (and removed from CLightingManager).
+	bool bVmfHasDeferredLights = false;
+	for ( KeyValues *pKey = pKeyValues->GetFirstTrueSubKey(); pKey; pKey = pKey->GetNextTrueSubKey() )
+	{
+		if ( Q_strcmp( pKey->GetName(), "entity" ) )
+			continue;
+		if ( IsDeferredLightClassname( pKey->GetString( "classname" ) ) && pKey->GetInt( "id", -1 ) >= 0 )
+		{
+			bVmfHasDeferredLights = true;
+			break;
+		}
+	}
+
+	if ( !bVmfHasDeferredLights )
+	{
+		if ( m_pKVVmf )
+			m_pKVVmf->deleteThis();
+
+		m_pKVGlobalLight = NULL;
+		m_pKVVmf = pKeyValues->MakeCopy();
+
+		if ( m_hEditorLights.Count() == 0 && GetLightingManager() != NULL )
+		{
+			ImportWorldLightsToEditor();
+			if ( m_bLightsActive )
+			{
+				FOR_EACH_VEC( m_hEditorLights, i )
+				{
+					def_light_editor_t *pEditor = static_cast<def_light_editor_t*>( m_hEditorLights[ i ] );
+					if ( pEditor && pEditor->pWorldLight )
+						GetLightingManager()->RemoveLight( pEditor->pWorldLight );
+				}
+				ApplyEditorLightsToWorld( true );
+			}
+		}
+		return;
+	}
 
 	FlushEditorLights();
 
