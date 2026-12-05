@@ -42,12 +42,12 @@ struct PS_INPUT
 
 float CloudShadow( float3 p )
 {
-	// project to the cloud base along the light and look at the large scale coverage
+	// project to the mid-cloud layer along the light (matches lightingpass_global_ps30 & weather_clouds_ps30)
 	float3 pm = float3( p.xy * ( ( g_vecCloudSpace.x > 0.0 ) ? g_vecCloudSpace.x : 0.0254 ), p.z * 0.0254 );
-	float tBase = ( g_vecCloud1.x - pm.z ) / max( g_vecLightDir.z, 0.08 );
-	float2 cxy = pm.xy + g_vecLightDir.xy * tBase + g_vecWind.xy;
-	float wm = tex2Dlod( sWeatherMap, float4( cxy / 40000.0, 0, 0 ) ).r;
-	float cov = saturate( g_vecCloud0.x + ( wm - 0.5 ) * 0.5 * ( 1.0 - g_vecCloud0.x * 0.6 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 6.0 ) );
+	float tMid = ( g_vecCloud1.x + g_vecCloud1.y * 0.35 - pm.z ) / max( g_vecLightDir.z, 0.08 );
+	float2 cxy = pm.xy + g_vecLightDir.xy * tMid + g_vecWind.xy;
+	float wm = tex2Dlod( sWeatherMap, float4( cxy / 20000.0, 0, 0 ) ).r;
+	float cov = saturate( g_vecCloud0.x + ( wm - 0.5 ) * 0.55 * ( 1.0 - g_vecCloud0.x * 0.55 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 6.0 ) );
 	return 1.0 - saturate( ( cov - 0.25 ) * 1.6 ) * saturate( g_vecCloud0.y * 0.7 );
 }
 
@@ -68,8 +68,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	float dist = ( depth < 0.1 ) ? maxDist : min( depth * rayLen, maxDist );
 
 	const float steps = max( g_vecParams.x, 4.0 );
-	// Interleaved Gradient Noise (rotated temporally via golden ratio)
-	float jitter = frac( 52.9829189f * frac( dot( In.vScreenPos + g_vecParams.z * 5.588238f, float2( 0.06711056f, 0.00583715f ) ) ) );
+	// Static Interleaved Gradient Noise (no unfiltered 60 Hz temporal shimmer without TAA)
+	float jitter = frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) );
 	// HL2RPM: samples spread over the visible part of the ray, denser near the eye (t = dist * u^2):
 	// a window's beam a few dozen units wide fell between the evenly spaced samples of the whole
 	// distance (100+ units apart) and no beam was ever seen indoors
@@ -78,10 +78,9 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float k = g_vecFog.y * 0.001;
 	const float nightFactor = saturate( g_vecParams.w );
-	// HL2RPM: unified physical atmospheric scattering everywhere (streets, facades, trees, interiors),
-	// not only in corner dust pockets. Weather fog & mist deepen the shafts naturally.
-	const float volStrength = max( g_vecFog.w, lerp( 0.40, 0.68, nightFactor ) );
-	const float sigma0 = ( 0.00028 + g_vecFog.x * 0.00075 ) * volStrength;
+	// Keep clear nights crisp and transparent; weather mist/fog/rain naturally elevates g_vecFog.w & g_vecFog.x
+	const float volStrength = max( g_vecFog.w, lerp( 0.24, 0.14, nightFactor ) );
+	const float sigma0 = ( 0.00022 + g_vecFog.x * 0.00075 ) * volStrength;
 
 	// HL2RPM: hoist affine world->cascade and world->rainmap projections out of the raymarch loop
 	const float4 ro4 = float4( g_vecViewOrigin, 1.0 );
@@ -107,7 +106,6 @@ float4 main( const PS_INPUT In ) : COLOR
 	float litSum = 0.0;
 	float coverSum = 0.0;
 
-	int curC = 0;
 	[loop]
 	for ( int i = 0; i < 32; i++ )
 	{
@@ -132,46 +130,48 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( bDust )
 		{
 			const float3 ruvz = rainStart + rainStep * t;
-			if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) )
+			if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) && ruvz.z >= 0.0 && ruvz.z <= 1.0 )
 				covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
 		}
 		const float3 worldP = g_vecViewOrigin + rd * t;
 		const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
 		const float sigmaDust = g_vecDust.y * covered * dustSwirl;
-		// HL2RPM: monotone cascade index tracking along the outgoing camera ray (t strictly
-		// increases, so once a ray exits cascade c it only advances to c+1..3 -> 1 test/step).
+		// Select the tightest CSM cascade covering this march sample (view-fitted cascades are
+		// centered ahead of the camera, so monotone curC advancement latched curC=4 on early steps!).
 		float lit = 1.0;
-		if ( curC == 0 )
+		const float3 uvz0 = csmStart[0] + csmStep[0] * t;
+		if ( all( uvz0.xy > 0.003 ) && all( uvz0.xy < 0.997 ) && uvz0.z >= 0.0 && uvz0.z <= 1.0 )
 		{
-			const float3 uvz = csmStart[0] + csmStep[0] * t;
-			if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) )
-				lit = tex2Dlod( sShadowDepth, float4( uvz.xy * g_vecUVTransform[0].zw + g_vecUVTransform[0].xy, uvz.z - 0.0005, 0 ) ).x;
-			else
-				curC = 1;
+			lit = tex2Dlod( sShadowDepth, float4( uvz0.xy * g_vecUVTransform[0].zw + g_vecUVTransform[0].xy, uvz0.z - 0.0005, 0 ) ).x;
 		}
-		if ( curC == 1 )
+		else
 		{
-			const float3 uvz = csmStart[1] + csmStep[1] * t;
-			if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) )
-				lit = tex2Dlod( sShadowDepth, float4( uvz.xy * g_vecUVTransform[1].zw + g_vecUVTransform[1].xy, uvz.z - 0.0005, 0 ) ).x;
+			const float3 uvz1 = csmStart[1] + csmStep[1] * t;
+			if ( all( uvz1.xy > 0.003 ) && all( uvz1.xy < 0.997 ) && uvz1.z >= 0.0 && uvz1.z <= 1.0 )
+			{
+				lit = tex2Dlod( sShadowDepth, float4( uvz1.xy * g_vecUVTransform[1].zw + g_vecUVTransform[1].xy, uvz1.z - 0.0005, 0 ) ).x;
+			}
 			else
-				curC = 2;
-		}
-		if ( curC == 2 )
-		{
-			const float3 uvz = csmStart[2] + csmStep[2] * t;
-			if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) )
-				lit = tex2Dlod( sShadowDepth, float4( uvz.xy * g_vecUVTransform[2].zw + g_vecUVTransform[2].xy, uvz.z - 0.0005, 0 ) ).x;
-			else
-				curC = 3;
-		}
-		if ( curC == 3 )
-		{
-			const float3 uvz = csmStart[3] + csmStep[3] * t;
-			if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) )
-				lit = tex2Dlod( sShadowDepth, float4( uvz.xy * g_vecUVTransform[3].zw + g_vecUVTransform[3].xy, uvz.z - 0.0005, 0 ) ).x;
-			else
-				curC = 4;
+			{
+				const float3 uvz2 = csmStart[2] + csmStep[2] * t;
+				if ( all( uvz2.xy > 0.003 ) && all( uvz2.xy < 0.997 ) && uvz2.z >= 0.0 && uvz2.z <= 1.0 )
+				{
+					lit = tex2Dlod( sShadowDepth, float4( uvz2.xy * g_vecUVTransform[2].zw + g_vecUVTransform[2].xy, uvz2.z - 0.0005, 0 ) ).x;
+				}
+				else
+				{
+					const float3 uvz3 = csmStart[3] + csmStep[3] * t;
+					if ( all( uvz3.xy > 0.003 ) && all( uvz3.xy < 0.997 ) && uvz3.z >= 0.0 && uvz3.z <= 1.0 )
+					{
+						lit = tex2Dlod( sShadowDepth, float4( uvz3.xy * g_vecUVTransform[3].zw + g_vecUVTransform[3].xy, uvz3.z - 0.0005, 0 ) ).x;
+					}
+					else if ( covered > 0.5 )
+					{
+						// Outside all 4 CSM cascades while under a roof: never leak outdoor sunshafts into long tunnels!
+						lit = 0.0;
+					}
+				}
+			}
 		}
 		litSum += lit;
 		coverSum += covered;
@@ -191,16 +191,19 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float phaseShaft = 0.25 * PhaseHG( 0.22, cosTheta ) + 0.50 * PhaseHG( 0.58, cosTheta ) + 0.25 * PhaseHG( 0.78, cosTheta );
 	const float phaseSky = 0.20 * PhaseHG( 0.25, cosTheta ) + 0.50 * PhaseHG( 0.60, cosTheta ) + 0.30 * PhaseHG( 0.82, cosTheta );
 	const float distRamp = smoothstep( 45.0, 320.0, dist );
-	const float phaseGeo = lerp( phaseDust, phaseShaft, 0.45 + 0.55 * distRamp );
+	// Smoothly converge phaseGeo toward phaseSky near maxDist so horizon geometry joins sky seamlessly
+	const float phaseGeo = lerp( lerp( phaseDust, phaseShaft, 0.45 + 0.55 * distRamp ), phaseSky, smoothstep( maxDist * 0.55, maxDist, dist ) );
 	const float phase = ( depth < 0.1 ) ? phaseSky : phaseGeo;
 
-	// Boost night-time moon shafts so silvery moonlight visibly carves through alleys, trees, and windows.
-	// (Moon diffuse radiance is ~50-80x dimmer than midday sun, so 20x volumetric boost keeps shafts crisp & silvery.)
-	const float nightBoost = lerp( 1.0, 20.0, nightFactor );
-	const float3 lightTint = lerp( float3( 1.0, 1.0, 1.0 ), float3( 0.78, 0.90, 1.22 ), nightFactor );
-	float3 light = g_vecLightColor.rgb * lightTint * ( phase * inscatter + phaseDust * inscatterDust ) * ( 7.5 * nightBoost );
-	// Soft HDR shoulder prevents blinding white washout when looking directly into the sun disk
-	light = light / ( 1.0 + 0.32 * light );
+	// Balanced night-time moon shafts: auto-exposure already boosts night luminance ~8x,
+	// so keep clear-night shafts delicate (0.55x) and rise cleanly when mist/fog/rain is present!
+	const float fogPresence = saturate( g_vecFog.x * 2.5 + g_vecFog.w * 0.6 );
+	const float nightBoost = lerp( 1.0, lerp( 0.55, 3.2, fogPresence ), nightFactor );
+	const float3 lightTint = lerp( float3( 1.0, 1.0, 1.0 ), float3( 0.78, 0.90, 1.20 ), nightFactor );
+	float3 light = g_vecLightColor.rgb * lightTint * ( phase * inscatter + phaseDust * inscatterDust ) * ( 6.5 * nightBoost );
+	// Luminance-preserving soft HDR shoulder (keeps warm sunset & silvery moon hues rich instead of washing to white!)
+	const float lightLum = dot( light, float3( 0.2126, 0.7152, 0.0722 ) );
+	light /= ( 1.0 + 0.32 * lightLum );
 
 	// r_weather_sunshafts_debug
 	if ( g_vecDust.w > 0.5 )

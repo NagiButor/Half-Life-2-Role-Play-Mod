@@ -66,10 +66,10 @@ float RainExposure( float3 worldPos, float3 normal )
 	float z = uvz.z - g_vecRainMap.x;
 	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.5f;
 	float exposed = 0.25f * (
-		tex2Dproj( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 1.0f ) ).x +
-		tex2Dproj( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 1.0f ) ).x +
-		tex2Dproj( sRainMap, float4( uvz.xy + float2( -o.x,  o.y ), z, 1.0f ) ).x +
-		tex2Dproj( sRainMap, float4( uvz.xy + float2(  o.x,  o.y ), z, 1.0f ) ).x );
+		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x,  o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x,  o.y ), z, 0.0f ) ).x );
 
 	return lerp( saturate( normal.z * 1.2f ), exposed, inside );
 }
@@ -181,9 +181,11 @@ float4 main( const PS_INPUT In ) : COLOR
 			{
 				float2 rayH = rd.xy * rsqrt( max( dot( rd.xy, rd.xy ), 1e-6f ) );
 				float cosAz = dot( rayH, g_vecSkyAtmo0.xy );
-				float uMin = lerp( 0.16f, 0.06f, smoothstep( 3500.0f, 10000.0f, dist ) );
+				// Relax uMin and zClamped smoothly toward 0 at far horizon so aerial perspective joins procsky_atmo seamlessly!
+				float farHorizon = smoothstep( 3500.0f, 10000.0f, dist );
+				float uMin = lerp( 0.14f, 0.0f, farHorizon );
 				float u = max( sqrt( saturate( 0.5f - 0.5f * cosAz * dirGate ) ), uMin );
-				float zClamped = clamp( rd.z, 0.02f, 0.45f );
+				float zClamped = clamp( rd.z, lerp( 0.02f, 0.0f, farHorizon ), 0.45f );
 				float elev = asin( zClamped );
 				float v = 0.5f + 0.5f * sqrt( elev * ( 2.0f / 3.14159265f ) );
 
@@ -213,10 +215,9 @@ float4 main( const PS_INPUT In ) : COLOR
 				skyLum *= g_vecSkyAtmo2.w;
 				skyRaw = lerp( skyRaw, max( skyRaw, skyLum * 1.15f ), g_vecSkyAtmo6.w * ( hz2 * hz2 ) );
 
-				// Exact same linear HDR calibration as procsky_atmo_ps20b (zero washed-out white glare!)
+				// Unified linear HDR compression matching procsky_atmo_ps20b & hl2rpm_sky_ibl 1:1 (zero horizon seam!)
 				float3 skyScaled = skyRaw * g_vecSkyHorizon.w * g_vecSkyAtmo0.z;
-				float3 skyHDR = max( skyScaled * 0.36f, 0.0f );
-				skyHDR = ( skyHDR * ( 1.0f + skyHDR * 0.04f ) ) / ( 1.0f + skyHDR * 0.24f );
+				float3 skyHDR = HL2RPM_SkyCompressHDR( skyScaled );
 				float3 aerialSky = ( g_vecSkyAtmo7.w > 0.5f ) ? skyHDR : HL2RPM_SkyTonemap( skyScaled );
 				aerialColor = lerp( g_vecFogColor.rgb, aerialSky, g_vecAerialCtrl.z );
 			}

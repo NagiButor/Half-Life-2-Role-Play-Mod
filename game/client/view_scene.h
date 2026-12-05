@@ -111,7 +111,10 @@ inline void UpdateScreenEffectTexture( int textureIndex, int x, int y, int w, in
 		destRect.height = clamp( destRect.height, 0, nDestHeight - destRect.y );
 	}
 
-	pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &srcRect, bDestFullScreen ? NULL : &destRect );
+	if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
+		DeferredPostFX_BlitHDRToLDR( pRenderContext, pTexture, &srcRect, bDestFullScreen ? NULL : &destRect );
+	else
+		pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &srcRect, bDestFullScreen ? NULL : &destRect );
 	pRenderContext->SetFrameBufferCopyTexture( pTexture, textureIndex );
 
 	if ( pActualRect )

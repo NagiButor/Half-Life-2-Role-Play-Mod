@@ -1595,6 +1595,7 @@ void CChangeLevel::Spawn( void )
 	}
 
 	InitTrigger();
+	m_bTouched = false;
 	
 	if ( !HasSpawnFlags(SF_CHANGELEVEL_NOTOUCH) )
 	{
@@ -1774,9 +1775,9 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	if ( m_bTouched )
 		return;
 
-	m_bTouched = true;
-
 	CBaseEntity *pPlayer = (pActivator && pActivator->IsPlayer()) ? pActivator : UTIL_GetLocalPlayer();
+	if ( !pPlayer )
+		return;
 
 	int transitionState = InTransitionVolume(pPlayer, m_szLandmarkName);
 	if ( transitionState == TRANSITION_VOLUME_SCREENED_OUT )
@@ -1814,6 +1815,9 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 			}
 		}
 	}
+
+	// HL2RPM: Mark touched only after validation succeeds so a rejected call never permanently bricks the trigger.
+	m_bTouched = true;
 
 	WarnAboutActiveLead();
 
@@ -2012,6 +2016,9 @@ static bool TestEntityTriggerIntersection_Accurate( CBaseEntity *pTrigger, CBase
 
 int CChangeLevel::InTransitionVolume( CBaseEntity *pEntity, const char *pVolumeName )
 {
+	if ( !pEntity )
+		return TRANSITION_VOLUME_SCREENED_OUT;
+
 	CBaseEntity *pVolume;
 
 	if ( pEntity->ObjectCaps() & FCAP_FORCE_TRANSITION )

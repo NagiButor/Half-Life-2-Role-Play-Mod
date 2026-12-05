@@ -73,7 +73,7 @@ struct def_light_t
 	int iShadowExcludeEntIndex; // Entity index to exclude from shadow rendering (e.g. flashlight owner), -1 = none
 
 	void BuildBox( IMesh *pMesh );
-	void BuildSphere( IMesh **pMesh );
+	void BuildSphere( IMesh **pMesh, bool bUseSharedUnitSphere = true );
 	void BuildCone( IMesh *pMesh );
 	void BuildConeFlipped( IMesh *pMesh );
 
@@ -119,7 +119,7 @@ struct def_light_t
 	// (used for small per-frame firelight wander / dynamic light updates).
 	void UpdatePointTransformFast();
 
-	FORCEINLINE bool IsPoint()
+	FORCEINLINE bool IsPoint() const
 	{
 		return iLighttype == DEFLIGHTTYPE_POINT;
 	};
@@ -149,7 +149,7 @@ struct def_light_t
 	{
 		return ( iFlags & DEFLIGHT_SHADOW_ENABLED ) != 0 || bBudgetShadow;
 	};
-	FORCEINLINE bool HasCookie()
+	FORCEINLINE bool HasCookie() const
 	{
 		return ( iFlags & DEFLIGHT_COOKIE_ENABLED ) != 0;
 	};
@@ -273,12 +273,15 @@ struct def_light_temp_t : public def_light_t
 {
 	def_light_temp_t( float fLifeTime = 1.0f )
 	{
-		fEndLifeTime = gpGlobals->curtime + fLifeTime;
-		fDecay = 1.f / fLifeTime;
+		const float flSafeLife = Max( fLifeTime, 0.001f );
+		fEndLifeTime = gpGlobals->curtime + flSafeLife;
+		fDecay = 1.f / flSafeLife;
+		flInitialRadius = 0.0f;
 	}
 
 	float fEndLifeTime;
 	float fDecay;
+	float flInitialRadius;
 };
 
 #endif

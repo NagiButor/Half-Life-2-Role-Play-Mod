@@ -136,8 +136,8 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 					pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // _rt_hl2rpm_depth_mip
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
-					pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_hl2rpm_scenecopy (FP16/LDR)
-					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_hl2rpm_scenecopy (Linear FP16 HDR)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
 					pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // _rt_hl2rpm_sky_ibl
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
 					pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_ssgi_hist[prev]

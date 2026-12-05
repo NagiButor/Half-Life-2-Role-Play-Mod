@@ -2,6 +2,7 @@
 #ifndef COMMON_LIGHTING_H
 #define COMMON_LIGHTING_H
 
+#if DEFCFG_ENABLE_RADIOSITY
 static const float3 flWorldGridSize = float3(
 	RADIOSITY_BUFFER_GRID_STEP_SIZE_CLOSE * RADIOSITY_BUFFER_SAMPLES_XY,
 	RADIOSITY_BUFFER_GRID_STEP_SIZE_CLOSE * RADIOSITY_BUFFER_SAMPLES_XY,
@@ -16,6 +17,7 @@ static const float3 flWorldGridSize_Far = float3(
 static const float2 flRadiosityTexelSizeHalf = float2( 0.5f / RADIOSITY_BUFFER_RES_X,
 	0.5f / RADIOSITY_BUFFER_RES_Y );
 static const float2 flRadiosityUVRatio = float2( RADIOSITY_UVRATIO_X, RADIOSITY_UVRATIO_Y );
+#endif
 
 // HL2RPM: how a point or spot light falls off with distance (the light passes, their volumetrics).
 // It used to be ( 1 - d / r )^power alone: with a power of 1 (the lights converted from a map's light
@@ -92,6 +94,7 @@ float4 DoLightFinalCookied( float3 diffuse, float3 ambient, float4 litdot_lamoun
 #endif
 }
 
+#if DEFCFG_ENABLE_RADIOSITY
 float3 GetBilinearRadiositySample( sampler RadiositySampler, float3 vecPositionDelta, float2 vecUVOffset )
 {
 	float2 flGridUVLocal = vecPositionDelta.xy / RADIOSITY_BUFFER_GRIDS_PER_AXIS;
@@ -162,11 +165,12 @@ float3 DoRadiosity( float3 worldPos,
 #elif ( DEFCFG_DEFERRED_SHADING == 0 )
 	clip( 0.5f - any( floor( vecDelta ) ) );
 #else
-	flRadiositySettings *= 1 - any( floor( vecDeltaFar ) );
+	flRadiositySettings *= 1 - any( floor( vecDelta ) );
 #endif
 
 	return GetBilinearRadiositySample( RadiositySampler, vecDelta, flUV_Y_Offset ) * flRadiositySettings.x;
 #endif
 }
+#endif // DEFCFG_ENABLE_RADIOSITY
 
 #endif

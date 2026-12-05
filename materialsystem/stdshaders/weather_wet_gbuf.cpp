@@ -63,6 +63,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
+				pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER3 );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
 			}

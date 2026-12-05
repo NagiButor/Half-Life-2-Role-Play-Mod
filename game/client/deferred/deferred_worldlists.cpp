@@ -204,7 +204,8 @@ static void FindWorldMeshes( int nSortIDs )
 				if ( k < nDistinct )
 					continue;
 				bOk = nDistinct < ARRAYSIZE( pDistinct ) && IsMeshObject( pEntries[i], pApi, nApi, pMat, nMat );
-				pDistinct[ nDistinct++ ] = pEntries[i];
+				if ( bOk )
+					pDistinct[ nDistinct++ ] = pEntries[i];
 			}
 			if ( bOk && nDistinct > 0 )
 			{

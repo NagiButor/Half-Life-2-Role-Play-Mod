@@ -71,6 +71,10 @@ float3 IntegrateTransmittance( float r, float mu )
 	float sinTheta = sqrt( saturate( 1.0 - mu * mu ) );
 	float3 dir = float3( sinTheta, 0.0, mu );
 
+	// Reject rays intersecting the Earth (including downward rays starting right at r == groundRadiusMM where t == 0!)
+	if ( ( r <= groundRadiusMM + 1e-5 && mu < 0.0 ) || rayIntersectSphere( pos, dir, groundRadiusMM ) > 0.0 )
+		return 0.0.xxx;
+
 	float t = rayIntersectSphere( pos, dir, atmosphereRadiusMM );
 	if ( t <= 0.0 )
 		return 1.0.xxx;
@@ -96,7 +100,8 @@ float3 IntegrateTransmittance( float r, float mu )
 
 PS_OUTPUT main( const PS_INPUT In )
 {
-	float2 uv = In.vTexCoord;
+	// Unmap exact texel centers of 256x64 Transmittance LUT so v=0 lands cleanly at ground altitude!
+	const float2 uv = saturate( ( In.vTexCoord * float2( 256.0, 64.0 ) - 0.5 ) / float2( 255.0, 63.0 ) );
 
 	float r = lerp( groundRadiusMM, atmosphereRadiusMM, uv.y );
 	float mu = lerp( -1.0, 1.0, uv.x );

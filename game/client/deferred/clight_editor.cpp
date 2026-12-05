@@ -175,11 +175,23 @@ void CLightingEditor::LevelShutdownPreEntity()
 
 	FlushEditorLights();
 
-	if ( m_pKVVmf == NULL && m_pKVGlobalLight != NULL )
+	if ( m_pKVVmf != NULL )
+	{
+		m_pKVVmf->deleteThis();
+		m_pKVVmf = NULL;
+		m_pKVGlobalLight = NULL;
+	}
+	if ( m_pKVVmfLastSaved != NULL )
+	{
+		m_pKVVmfLastSaved->deleteThis();
+		m_pKVVmfLastSaved = NULL;
+	}
+	if ( m_pKVGlobalLight != NULL )
 	{
 		m_pKVGlobalLight->deleteThis();
 		m_pKVGlobalLight = NULL;
 	}
+	m_szCurrentVmf[0] = '\0';
 
 	m_iCurrentSelectedAxis = EDITORAXIS_NONE;
 	SetDebugMode( EDITOR_DBG_OFF );
@@ -1641,7 +1653,10 @@ void CLightingEditor::ApplyLightsToCurrentVmfFile()
 	}
 
 	FOR_EACH_VEC( listToRemove, i )
+	{
 		m_pKVVmf->RemoveSubKey( listToRemove[i] );
+		listToRemove[i]->deleteThis();
+	}
 
 	// Don't overwrite the VMF's light_deferred_global with runtime state.
 	// The VMF stores the mapper's intended global light; env_timecycle may
@@ -2089,6 +2104,7 @@ void CLightingEditor::RotateSelectedLights( VMatrix matRotate )
 
 		Vector move = rotatedDelta - delta;
 		l->pos += move;
+		l->MakeDirtyXForms();
 
 		def_light_editor_t *pEditorLight = static_cast<def_light_editor_t*>( l );
 		if ( pEditorLight->pWorldLight != NULL )

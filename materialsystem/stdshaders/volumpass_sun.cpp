@@ -83,7 +83,8 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			SET_DYNAMIC_PIXEL_SHADER( volumpass_sun_ps30 );
 
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			if ( pDepthMip && !pDepthMip->IsError() )
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			if ( bHaveDepthMip )
 				BindTexture( SHADER_SAMPLER0, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
@@ -108,11 +109,19 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			static ConVarRef r_weather_sunshafts( "r_weather_sunshafts" );
 			const int iQuality = r_weather_sunshafts.IsValid() ? clamp( r_weather_sunshafts.GetInt(), 0, 3 ) : 2;
 			float flParams[4] = { s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
-				w.vecScreenParams.w, w.vecSunColor.w };
+				w.vecScreenParams.w, w.vecMoonDir.w };
 			pShaderAPI->SetPixelShaderConstant( 63, flParams, 1, true );
 			float flCloudSpace[4] = { w.vecCloudParams3.z, (float)pShaderAPI->CurrentTime(), 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 64, flCloudSpace, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 69, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
+			if ( bHaveDepthMip )
+			{
+				pShaderAPI->SetPixelShaderConstant( 69, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
+			}
+			else
+			{
+				float flZeroMip[4] = { 0, 0, 0, 0 };
+				pShaderAPI->SetPixelShaderConstant( 69, flZeroMip, 1, true );
+			}
 
 			// HL2RPM: gentle indoor dust under roofs (rain map depth) — active smoothly even when standing
 			// in a doorway or looking into an archway/window from outside, while deeper rooms get a subtle boost.

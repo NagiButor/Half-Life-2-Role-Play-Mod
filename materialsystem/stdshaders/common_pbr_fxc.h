@@ -80,12 +80,14 @@ float3 DecodeOctNormal( float2 f )
 }
 
 //-----------------------------------------------------------------------------
-// sRGB encoding for G-Buffer RT0 (read back via hardware D3DSAMP_SRGBTEXTURE)
+// Exact IEC 61966-2-1 sRGB encoding for G-Buffer RT0 (matches hardware D3DSAMP_SRGBTEXTURE!)
 //-----------------------------------------------------------------------------
 float3 LinearToGBufSRGB( float3 c )
 {
 	c = max( c, 0.0f );
-	return pow( c, 1.0f / 2.2f );
+	const float3 lo = c * 12.92f;
+	const float3 hi = 1.055f * pow( max( c, 1e-5f ), 1.0f / 2.4f ) - 0.055f;
+	return saturate( ( c <= 0.0031308f ) ? lo : hi );
 }
 
 //-----------------------------------------------------------------------------
@@ -144,7 +146,8 @@ float3 EvaluatePBRDirect( float3 albedo, float roughness, float metalness, float
 {
 	float3 F0 = lerp( dielectricF0.xxx, albedo, metalness );
 	float NdotV = max( dot( N, V ), 1e-3f );
-	float3 H = normalize( V + L );
+	float3 Hraw = V + L;
+	float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	float NdotH = saturate( dot( N, H ) );
 	float VdotH = saturate( dot( V, H ) );
 
@@ -160,8 +163,10 @@ float3 EvaluatePBRDirect( float3 albedo, float roughness, float metalness, float
 	float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - a2 ) + a2 );
 	float Vis = 0.5f / max( visV + visL, 1e-4f );
 
-	// Schlick Fresnel with F90 grazing attenuation (eliminates dark-cavity plastic rims)
-	float fc = pow( 1.0f - VdotH, 5.0f );
+	// Schlick Fresnel with F90 grazing attenuation (SM3.0 NaN-safe multiplication instead of pow(0,5))
+	float oneMinusVH = 1.0f - VdotH;
+	float om2 = oneMinusVH * oneMinusVH;
+	float fc = om2 * om2 * oneMinusVH;
 	float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) );
 	float3 F = F0 + ( F90 - F0 ) * fc;
 
@@ -182,7 +187,8 @@ float3 EvaluatePBRPointSpot( float3 albedo, float roughness, float metalness, fl
 {
 	float3 F0 = lerp( dielectricF0.xxx, albedo, metalness );
 	float NdotV = max( dot( N, V ), 1e-3f );
-	float3 H = normalize( V + L );
+	float3 Hraw = V + L;
+	float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	float NdotH = saturate( dot( N, H ) );
 	float VdotH = saturate( dot( V, H ) );
 
@@ -190,16 +196,19 @@ float3 EvaluatePBRPointSpot( float3 albedo, float roughness, float metalness, fl
 	float aPrime = saturate( a + sourceRadius / ( 2.0f * max( lightDist, sourceRadius ) ) );
 	float a2 = a * a;
 	float aPrime2 = aPrime * aPrime;
-	float sphereNorm = a2 / max( aPrime2, 1e-5f );
 
+	// Widened GGX NDF already integrates to 1.0 over the hemisphere (no duplicate * a2/aPrime2 attenuation!)
 	float denom = NdotH * NdotH * ( aPrime2 - 1.0f ) + 1.0f;
-	float D = ( aPrime2 / max( denom * denom, 1e-6f ) ) * sphereNorm;
+	float D = aPrime2 / max( denom * denom, 1e-6f );
 
-	float visV = NdotL * sqrt( NdotV * NdotV * ( 1.0f - a2 ) + a2 );
-	float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - a2 ) + a2 );
+	// Use widened aPrime2 in Smith Vis matching D (fixes 3-4x overbright grazing lamp specular on wet asphalt/puddles/chrome!)
+	float visV = NdotL * sqrt( NdotV * NdotV * ( 1.0f - aPrime2 ) + aPrime2 );
+	float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - aPrime2 ) + aPrime2 );
 	float Vis = 0.5f / max( visV + visL, 1e-4f );
 
-	float fc = pow( 1.0f - VdotH, 5.0f );
+	float oneMinusVH = 1.0f - VdotH;
+	float om2 = oneMinusVH * oneMinusVH;
+	float fc = om2 * om2 * oneMinusVH;
 	float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) );
 	float3 F = F0 + ( F90 - F0 ) * fc;
 
@@ -252,13 +261,12 @@ float EvaluateGGXLobe( float NdotH, float NdotV, float NdotL, float roughness, f
 		: a;
 	float a2 = a * a;
 	float aPrime2 = aPrime * aPrime;
-	float sphereNorm = a2 / max( aPrime2, 1e-5f );
 
 	float denom = NdotH * NdotH * ( aPrime2 - 1.0f ) + 1.0f;
-	float D = ( aPrime2 / max( denom * denom, 1e-6f ) ) * sphereNorm;
+	float D = aPrime2 / max( denom * denom, 1e-6f );
 
-	float visV = NdotL * sqrt( NdotV * NdotV * ( 1.0f - a2 ) + a2 );
-	float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - a2 ) + a2 );
+	float visV = NdotL * sqrt( NdotV * NdotV * ( 1.0f - aPrime2 ) + aPrime2 );
+	float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - aPrime2 ) + aPrime2 );
 	float Vis = 0.5f / max( visV + visL, 1e-4f );
 	return min( D * Vis, 64.0f );
 }
@@ -267,13 +275,16 @@ float3 EvaluateSkinDualLobeSpec( float roughness, float3 N, float3 V, float3 L,
                                  float NdotL, float lightDist, float sourceRadius )
 {
 	const float NdotV = max( dot( N, V ), 1e-3f );
-	const float3 H = normalize( V + L );
+	const float3 Hraw = V + L;
+	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NdotH = saturate( dot( N, H ) );
 	const float VdotH = saturate( dot( V, H ) );
 
 	// Human skin dielectric F0 = 0.028 (IOR 1.40, NOT glossy 0.04 plastic!)
 	const float F0 = 0.028f;
-	const float fc = pow( 1.0f - VdotH, 5.0f );
+	const float oneMinusVH = 1.0f - VdotH;
+	const float om2 = oneMinusVH * oneMinusVH;
+	const float fc = om2 * om2 * oneMinusVH;
 	const float F = F0 + ( 0.85f - F0 ) * fc;
 
 	// Dual-lobe: 72% tighter sebum/oil pore lobe + 28% broad dry epidermis sheen

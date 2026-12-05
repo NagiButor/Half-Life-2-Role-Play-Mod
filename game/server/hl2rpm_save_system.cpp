@@ -2206,6 +2206,10 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 		}
 		evRestore.EndBlock();
 
+		// HL2RPM: Strip any stale ChangeLevel events captured mid-ServiceEvents() during BeginLevelTransition
+		// so returning to a visited map never replays an old door transition or crashes before player spawn.
+		g_EventQueue.CancelEventsByInputName( "ChangeLevel" );
+
 		if ( inBuf.GetBytesRemaining() >= (int)sizeof( uint32 ) &&
 			 inBuf.TellGet() < baseOffset + (int)hdr.vscriptBlockOffset )
 		{

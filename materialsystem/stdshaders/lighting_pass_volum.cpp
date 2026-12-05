@@ -125,7 +125,8 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		}
 
 		ITexture *pDepthMip = pExt->GetTexture_DepthMip();
-		if ( pDepthMip && !pDepthMip->IsError() )
+		const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+		if ( bHaveDepthMip )
 			pShader->BindTexture( SHADER_SAMPLER0, pDepthMip );
 		else
 			pShader->BindTexture( SHADER_SAMPLER0, pExt->GetTexture_Depth() );
@@ -163,8 +164,16 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		CommitBaseDeferredConstants_Frustum( pShaderAPI, frustumReg, !bWorldProjection );
 		CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
 
-		// c1: Depth Pyramid Atlas info (wHalf, hHalf, atlasW, atlasH) - matches quarter-res Mip 2!
-		pShaderAPI->SetPixelShaderConstant( 1, pExt->GetDepthMipAtlasInfo().Base(), 1, true );
+		// c1: Depth Pyramid Atlas info (wHalf, hHalf, atlasW, atlasH) - zeroed on fallback so shader reads full-res sDepth!
+		if ( bHaveDepthMip )
+		{
+			pShaderAPI->SetPixelShaderConstant( 1, pExt->GetDepthMipAtlasInfo().Base(), 1, true );
+		}
+		else
+		{
+			float flZeroMip[4] = { 0, 0, 0, 0 };
+			pShaderAPI->SetPixelShaderConstant( 1, flZeroMip, 1, true );
+		}
 
 		// c2: Volumetric physical parameters:
 		//   x = step count (12..48), y = time (animated 3D mist), z = weather-coupled scattering intensity, w = mist strength

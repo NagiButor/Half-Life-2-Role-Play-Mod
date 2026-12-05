@@ -299,16 +299,24 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	float3 tangentNormal;
 #if BUMPMAP == 1
-	tangentNormal = bumpNormal * 2.0f - 1.0f;
+	const float3 rawTN = bumpNormal * 2.0f - 1.0f;
+	const float rawTN2 = dot( rawTN, rawTN );
+	tangentNormal = ( rawTN2 > 1e-6f ) ? ( rawTN * rsqrt( rawTN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 #else
-	tangentNormal = normalize( bumpBasis[0] * bumpNormal.x + bumpBasis[1] * bumpNormal.y + bumpBasis[2] * bumpNormal.z );
+	const float3 rawSS = bumpBasis[0] * bumpNormal.x + bumpBasis[1] * bumpNormal.y + bumpBasis[2] * bumpNormal.z;
+	const float rawSS2 = dot( rawSS, rawSS );
+	tangentNormal = ( rawSS2 > 1e-6f ) ? ( rawSS * rsqrt( rawSS2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 #endif
 	const float3 geomN = normalize( In.worldNormal_Depth.xyz );
 	const float lenS = dot( In.worldTangentS, In.worldTangentS );
 	const float lenT = dot( In.worldTangentT, In.worldTangentT );
-	float3 worldNormal = ( lenS > 1e-4f && lenT > 1e-4f )
-		? normalize( Vec3TangentToWorld( tangentNormal, geomN, In.worldTangentS * rsqrt( lenS ), In.worldTangentT * rsqrt( lenT ) ) )
-		: geomN;
+	float3 worldNormal = geomN;
+	if ( lenS > 1e-4f && lenT > 1e-4f )
+	{
+		const float3 rawWN = Vec3TangentToWorld( tangentNormal, geomN, In.worldTangentS * rsqrt( lenS ), In.worldTangentT * rsqrt( lenT ) );
+		const float rawWN2 = dot( rawWN, rawWN );
+		worldNormal = ( rawWN2 > 1e-6f ) ? ( rawWN * rsqrt( rawWN2 ) ) : geomN;
+	}
 #else
 	float3 worldNormal = normalize( In.worldNormal_Depth.xyz );
 #endif
@@ -354,26 +362,26 @@ PS_OUTPUT main( const PS_INPUT In )
 		flMetalness *= lerp( 0.12f, 1.0f, flMask );
 	}
 
-	// Micro-cavity from dark texels (cracks/mortar/dirt) - skipped for facade glass masks
+	// Micro-cavity from dark texels (cracks/mortar/dirt) - gentle so dark materials (asphalt, rubber, gunmetal) aren't crushed!
 	if ( g_vecPBRMat.z > 0.001f )
 	{
 		const float flAlbedoLum = dot( flAlbedoLinear, float3( 0.2126f, 0.7152f, 0.0722f ) );
-		const float flCavity = lerp( 1.0f, saturate( flAlbedoLum / max( g_vecPBRMat.w, 0.02f ) ), g_vecPBRMat.z );
-		flMaterialAO *= lerp( 0.55f, 1.0f, flCavity );
-		// Slightly dampen specular F0 in deep texture cracks while keeping dielectric floor realistic
-		flDielectricF0Enc *= lerp( 0.45f, 1.0f, flCavity );
+		const float flCavity = lerp( 1.0f, saturate( flAlbedoLum / max( g_vecPBRMat.w, 0.02f ) ), g_vecPBRMat.z * 0.55f );
+		flMaterialAO *= lerp( 0.78f, 1.0f, flCavity );
+		// Keep dielectric F0 healthy on dark materials while slightly softening deep crevices
+		flDielectricF0Enc *= lerp( 0.75f, 1.0f, flCavity );
 
-		// Phase 7: Procedural micro-roughness breakup on legacy non-MRAO surfaces (breaks uniform 2004 plastic look!)
-		// Uses texture luminance contrast & screen-space detail gradient: dark crevices become rougher (+0.07),
-		// worn bright edges subtly smoother (-0.04), completely skipped on mirrors/glass/skin.
+		// Subtle procedural micro-roughness breakup on legacy non-MRAO surfaces (distance-independent, no dark-albedo penalty)
 		if ( flRoughness > 0.26f && flRoughness < 0.96f && g_vecSurfaceFlags.y < 0.5f )
 		{
-			const float flMicroContrast = saturate( flAlbedoLum * 2.2f ) - 0.5f;
-			const float flGradVar = saturate( ( abs( ddx( flAlbedoLum ) ) + abs( ddy( flAlbedoLum ) ) ) * 6.0f );
-			flRoughness = clamp( flRoughness - flMicroContrast * 0.065f + ( 1.0f - flCavity ) * 0.085f + flGradVar * 0.035f, 0.22f, 0.98f );
+			const float flMicroContrast = saturate( flAlbedoLum * 2.0f ) - 0.5f;
+			flRoughness = clamp( flRoughness - flMicroContrast * 0.045f + ( 1.0f - flCavity ) * 0.045f, 0.22f, 0.98f );
 		}
 	}
 #endif
+
+	// Classify facade glass panes BEFORE Geometric Specular AA so grazing/distant panes never pop between 0.14 and 0.04 F0!
+	const float flPreAARoughness = flRoughness;
 
 	// Geometric Specular Anti-Aliasing (Kaplanyan/Hill): kills distant sub-pixel sparkle!
 	flRoughness = ApplyGeometricSpecularAA( worldNormal, flRoughness );
@@ -385,7 +393,9 @@ PS_OUTPUT main( const PS_INPUT In )
 	//   RT0 = _rt_defAlbedo, RT1 = _rt_defNormals, RT2 = _rt_defMaterial
 	const float flDecalAlpha = lerp( 1.0f, flBaseAlpha, g_vecPassMarks.w );
 #if BUMPMAP
-	const float flNormalBlendAlpha = flDecalAlpha;
+	// Threshold octahedral normal blend alpha cleanly across feathered edges so non-linear oct-normal
+	// blending across the n.z==0 fold NEVER produces 90-180 deg flipped normal halo rings!
+	const float flNormalBlendAlpha = smoothstep( 0.42f, 0.58f, flDecalAlpha );
 #else
 	// Unbumped flat decal/graffiti: preserve underlying brick/concrete normal & roughness!
 	const float flNormalBlendAlpha = 0.0f;
@@ -410,19 +420,22 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float flEmitMax = max( vecEmitColor.r, max( vecEmitColor.g, vecEmitColor.b ) );
 		if ( flEmitMax > 1e-4f )
 		{
-			const float3 vecNormEmit = vecEmitColor / flEmitMax;
-			flAlbedoLinear = lerp( flAlbedoLinear, vecNormEmit, saturate( flSelfMask ) );
-			const float flNewMax = max( max( flAlbedoLinear.r, max( flAlbedoLinear.g, flAlbedoLinear.b ) ), 0.05f );
+			const float flCurMax = max( flAlbedoLinear.r, max( flAlbedoLinear.g, flAlbedoLinear.b ) );
+			// Keep dark emissive diffuse albedo from being blown up toward 1.0 while preserving tinted/HDR emissive chromaticity
+			const float flTargetMax = saturate( max( flCurMax, flEmitMax ) );
+			const float3 vecTargetEmit = ( vecEmitColor / flEmitMax ) * flTargetMax;
+			flAlbedoLinear = lerp( flAlbedoLinear, vecTargetEmit, smoothstep( 0.05f, 0.35f, flSelfMask ) );
+			const float flNewMax = max( max( flAlbedoLinear.r, max( flAlbedoLinear.g, flAlbedoLinear.b ) ), 1e-3f );
 			flEmissiveIntensity = flEmitMax / flNewMax;
 		}
 	}
 
 	// --- ShadingModel + Flags ---
-	// On facade materials ($pbr_glassmask 1), only smooth window panes (roughness < 0.28) are glass;
+	// On facade materials ($pbr_glassmask 1), only smooth window panes (pre-AA roughness < 0.28) are glass;
 	// surrounding brick/concrete stays SHADINGMODEL_DEFAULT.
 	int iShadingModel = (int)( g_vecSurfaceFlags.y + 0.5f );
 	if ( g_vecSurfaceFlags.z > 0.5f )
-		iShadingModel = ( flRoughness < 0.28f ) ? SHADINGMODEL_GLASS_FACADE : SHADINGMODEL_DEFAULT;
+		iShadingModel = ( flPreAARoughness < 0.28f ) ? SHADINGMODEL_GLASS_FACADE : SHADINGMODEL_DEFAULT;
 
 	const bool bHalfLambert = g_vecSurfaceFlags.x > 0.5f;
 	const bool bLocalBody   = g_vecPassMarks.y > 0.5f;

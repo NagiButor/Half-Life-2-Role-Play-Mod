@@ -50,7 +50,9 @@ PS_OUTPUT main( PS_INPUT i )
 	const float3 worldPos = i.worldPos_projPosZ.xyz;
 	const float3 vecFromCenter = worldPos - g_vecEyeOrigin.xyz;
 	const float flDistCenter = length( vecFromCenter );
-	float3 geomN = normalize( cross( ddy( worldPos ), ddx( worldPos ) ) + 1e-6f );
+	const float3 rawGeomN = cross( ddy( worldPos ), ddx( worldPos ) );
+	const float geomN2 = dot( rawGeomN, rawGeomN );
+	float3 geomN = ( geomN2 > 1e-12f ) ? ( rawGeomN * rsqrt( geomN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 	if ( dot( geomN, g_vecCamOrigin.xyz - worldPos ) < 0.0f )
 		geomN = -geomN;
 	const float3 worldNormal = ( flDistCenter > 0.05f && flDistCenter < 8.0f )
@@ -62,7 +64,10 @@ PS_OUTPUT main( PS_INPUT i )
 		flLinearDepth = clamp( flLinearDepth * 0.03f + 0.5f, 0.25f, 2.4f );
 
 	// Moist refractive cornea (rough=0.045, F0=3.8% -> crisp crystalline HDR catchlights from sky & lamps!)
+	// Inject white glint into albedo so catchlights stay crisp & white even over pitch-black pupils!
 	const float flGlintLum = dot( glintSample.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) * cEyeScalars.y * 0.20f;
+	const float flGlintMask = saturate( flGlintLum * 4.0f );
+	flAlbedoLinear = lerp( flAlbedoLinear, float3( 1.0f, 1.0f, 1.0f ), flGlintMask * 0.85f );
 	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.045f );
 	const float flPackedMeta = PackGBufferMeta( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false );
 

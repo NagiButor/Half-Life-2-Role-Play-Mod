@@ -69,7 +69,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// where in the view: 0..1, and how far out - a rounded rectangle (the edges of the screen, not a circle)
 	const float2 uvView = ( In.vTexCoord - g_vecRect.xy ) / g_vecRect.zw;
 	const float2 p = abs( uvView * 2.0 - 1.0 );
-	const float r = pow( p.x * p.x * p.x + p.y * p.y * p.y, 1.0 / 3.0 );
+	const float r = pow( max( p.x * p.x * p.x + p.y * p.y * p.y, 1e-6 ), 1.0 / 3.0 );
 
 	// the beat: the frame swells a little, more toward the edges
 	const float swell = g_vecParams2.y * pulse * ( 0.4 + 0.6 * saturate( r ) );
@@ -84,7 +84,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 lo = g_vecBlurRect.xy + g_vecTexel.zw * 0.5;
 		const float2 hi = g_vecBlurRect.xy + g_vecBlurRect.zw - g_vecTexel.zw * 0.5;
 		const float2 uvB = g_vecBlurRect.xy + uvS * g_vecBlurRect.zw;
-		const float2 t = g_vecTexel.zw * ( 0.75 + 1.5 * cloud );
+		// Clamp blur step <= 2.0 quarter-res texels (8 full-res px) to eliminate 8-way pause-menu ghosting!
+		const float2 t = g_vecTexel.zw * min( 0.75 + 1.15 * cloud, 2.0 );
 		float3 b = BlurTap( clamp( uvB, lo, hi ) ) * 2.0;
 		b += BlurTap( clamp( uvB + float2(  t.x, 0.0 ), lo, hi ) );
 		b += BlurTap( clamp( uvB + float2( -t.x, 0.0 ), lo, hi ) );
@@ -100,9 +101,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	// the vessels sit in the eye: they don't swell with the frame
 	const float4 v = tex2D( sVeins, uvView );
 
+	// Gate all red blood veil / vein halos smoothly to 0 when strength == 0 (e.g. Pause Menu at 100% HP!)
+	const float hurtActive = smoothstep( 0.0, 0.02, strength );
 	// the red, its inner line broken up by blotches; a beat pushes it in a little
 	const float e0 = 1.12 - 0.68 * strength - 0.05 * pulse * strength;
-	const float m = smoothstep( e0, e0 + 0.8, r + ( v.b - 0.5 ) * 0.14 );
+	const float m = smoothstep( e0, e0 + 0.8, r + ( v.b - 0.5 ) * 0.14 ) * hurtActive;
 	const float veil = m * ( 0.35 + 0.65 * strength );
 
 	// (blood is dark: the cast takes some light too - over a bright sky a plain red cast glowed pink)
@@ -112,9 +115,9 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// the vessels: the ones whose turn has come (g) - few and faint while it isn't that bad,
 	// a darker halo that swells on the beat
-	const float lim = pow( abs( strength ), 1.2 ) * 1.15 + 0.06 * pulse * strength;
-	const float vis = v.r * saturate( ( lim - v.g ) * 10.0 );
-	const float halo = v.a * saturate( ( lim + 0.1 - v.g ) * 5.0 );
+	const float lim = pow( max( abs( strength ), 1e-6 ), 1.2 ) * 1.15 + 0.06 * pulse * strength;
+	const float vis = v.r * saturate( ( lim - v.g ) * 10.0 ) * hurtActive;
+	const float halo = v.a * saturate( ( lim + 0.1 - v.g ) * 5.0 ) * hurtActive;
 	c *= 1.0 - halo * ( 0.25 + 0.25 * pulse ) * ( 0.4 + 0.6 * strength );
 	c = lerp( c, float3( 0.30, 0.0, 0.02 ), saturate( vis * ( 0.35 + 0.35 * strength + 0.25 * m ) ) );
 

@@ -76,7 +76,7 @@ float4 main( PS_INPUT i ) : COLOR
 	if ( g_VMDepthCtrl.x > 0.5f && i.baseTexCoord_projW.z > 1.5f )
 	{
 		const float2 screenUV = ( i.vScreenPos + 0.5f ) * g_InvViewport.xy;
-		const float sceneDepth = tex2D( DepthSampler, screenUV ).r;
+		const float sceneDepth = tex2Dlod( DepthSampler, float4( screenUV, 0, 0 ) ).r;
 		if ( sceneDepth > 0.1f )
 		{
 			const float flFragDepth = i.baseTexCoord_projW.z;

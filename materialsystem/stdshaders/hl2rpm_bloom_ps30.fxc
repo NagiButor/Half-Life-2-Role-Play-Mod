@@ -38,7 +38,8 @@ float3 Tap( float2 uv )
 #if PASS == 0
 float3 Bright( float3 c, float exposure )
 {
-	const float3 lin = min( PostDecodeInput( c, g_vecBloom.w ) * exposure, 32.0 );
+	// Explicit NaN/Inf sanitization so a single corrupt FP16 pixel can never dilate into a black bloom block!
+	const float3 lin = PostSanitizeHDR( PostDecodeInput( c, g_vecBloom.w ) * exposure, 32.0 );
 	const float br = max( lin.r, max( lin.g, lin.b ) );
 	const float knee = g_vecBloom.y;
 	float soft = clamp( br - g_vecBloom.x + knee, 0.0, 2.0 * knee );

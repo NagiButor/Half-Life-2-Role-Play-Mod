@@ -167,7 +167,9 @@ PS_OUTPUT main( const PS_INPUT In )
 	clip( min( flDepth - 0.1f, DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN - flDepth ) );
 #endif
 
-	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flDepth;
+	// Uncompress viewmodel depth ([0.25, 2.4]) to ~14 units ahead of eye so weapons/hands get proper lamp lighting!
+	const float flEffDepth = ( flDepth < 2.5f ) ? ( 8.0f + flDepth * 5.0f ) : flDepth;
+	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flEffDepth;
 
 	const float4 gbufN = tex2D( sNormals, vecTexcoords );
 	const float3 flNormal = DecodeOctNormal( gbufN.rg );
@@ -175,6 +177,8 @@ PS_OUTPUT main( const PS_INPUT In )
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	if ( bSkybox )
+		clip( -1 );
 
 	const float4 gbufA = tex2D( sAlbedo, vecTexcoords ); // Linear via HW sRGB read!
 	const float3 flAlbedo = gbufA.rgb;
@@ -182,7 +186,7 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float4 gbufM = tex2D( sMaterial, vecTexcoords );
 	const float flMetalness = gbufM.r;
-	const float flDielectricF0 = gbufM.g * 0.08f;
+	const float flDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : ( gbufM.g * 0.08f );
 	const float flTransmission = gbufM.b;
 
 	const float3 worldRayInv = normalize( -vecWorldRay );
@@ -211,29 +215,39 @@ PS_OUTPUT main( const PS_INPUT In )
 				g_flMixedData[ iDataIndex + 4 ].xyz,
 				g_flMixedData[ iDataIndex + 5 ].xyz );
 
-			float flShadow = 1.0f;
+			const float flReach = LightReach( g_flMixedData[ iDataIndex + 3 ].w, worldPos, flNormal, g_flMixedData[ iDataIndex ].xyz );
+			const float flRawShadowParam = g_flMixedData[ iDataIndex + 2 ].w;
+			const float flShadowFade = saturate( abs( flRawShadowParam ) );
+			const float flModeParam = ( flRawShadowParam < 0.0f ) ? -0.0001f : 0.0f;
+
+			float flShadow = 0.0f;
 			const float rawNL = dot( flNormal, L );
 			[branch]
-			if ( flFade > 0.0005f && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN ) )
+			if ( flFade > 0.0005f && flReach > 0.001f && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f ) )
 			{
 				const float sinAngle = sqrt( saturate( 1.0f - rawNL * rawNL ) );
-				const float3 vecDeltaOffset = vecDeltaWorld + flNormal * ( 0.25f + 1.25f * sinAngle );
+				const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
+				const float faceRes = max( g_vecShadowMappingTweaks_1.x * ( 1.0f / 3.0f ), 128.0f );
+				const float flNormalOff = clamp( ( 2.0f * dist / faceRes ) * ( 0.45f + 1.05f * sinAngle ), 0.25f, 3.0f );
+				const float3 vecDeltaOffset = vecDeltaWorld + shadowN * flNormalOff;
 				const float distOffset = length( vecDeltaOffset );
-				const float3 vecDeltaShadow = ( g_flMixedData[ iDataIndex + 2 ].w < 0.0f )
+				const float3 vecDeltaShadow = ( flRawShadowParam < 0.0f )
 					? mul3x3( vecDeltaOffset, matRotation ) : vecDeltaOffset;
-				flShadow = PerformDualParaboloidShadow( sMixedSampler[ iSamplerIndex ],
+				const float flCubeVis = PerformDualParaboloidShadow( sMixedSampler[ iSamplerIndex ],
 					vecDeltaShadow, g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
-					distOffset, flRadius, g_flMixedData[ iDataIndex + 2 ].w, rawNL );
+					distOffset, flRadius, flModeParam, rawNL );
+				// Seamless blend from static LightReach (at flShadowFade=1, matching NUM_SIMPLE) to
+				// dynamic cube shadow map (at flShadowFade=0), while gating world walls closer than zNear.
+				const float flWallGate = saturate( flReach * 4.0f );
+				flShadow = lerp( flCubeVis * flWallGate, flReach, flShadowFade );
 			}
 
-			const float3 vecCookie = texCUBElod( sMixedSampler[ iSamplerIndex + 1 ], float4( mul3x3( vecDeltaWorld, matRotation ), 0 ) ).rgb;
-			const float3 contrib = ShadePointPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
+			// Linearize sRGB-authored cookie texture into linear FP16 HDR radiance
+			const float3 vecCookieRaw = texCUBElod( sMixedSampler[ iSamplerIndex + 1 ], float4( mul3x3( vecDeltaWorld, matRotation ), 0 ) ).rgb;
+			const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
+			flLight += ShadePointPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 				flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-				g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, g_flMixedData[ iDataIndex + 2 ].xyz, flShadow, flFade );
-
-			[branch]
-			if ( dot( contrib, 1.0f ) > 0.0001f )
-				flLight += contrib * LightReach( g_flMixedData[ iDataIndex + 3 ].w, worldPos, flNormal, g_flMixedData[ iDataIndex ].xyz );
+				g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, g_flMixedData[ iDataIndex + 2 ].xyz * flReach, flShadow, flFade );
 		}
 	}
 
@@ -253,34 +267,42 @@ PS_OUTPUT main( const PS_INPUT In )
 			float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 			flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
 
-			float flShadow = 1.0f;
+			const float flReach = LightReach( g_flMixedData[ iDataIndex + 3 ].w, worldPos, flNormal, g_flMixedData[ iDataIndex ].xyz );
+			const float flRawShadowParam = g_flMixedData[ iDataIndex + 2 ].w;
+			const float flShadowFade = saturate( abs( flRawShadowParam ) );
+			const float flModeParam = ( flRawShadowParam < 0.0f ) ? -0.0001f : 0.0f;
+
+			float flShadow = 0.0f;
 			const float rawNL = dot( flNormal, L );
 			[branch]
-			if ( flFade > 0.0005f && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN ) )
+			if ( flFade > 0.0005f && flReach > 0.001f && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f ) )
 			{
 				const float sinAngle = sqrt( saturate( 1.0f - rawNL * rawNL ) );
-				const float3 vecDeltaOffset = vecDeltaWorld + flNormal * ( 0.25f + 1.25f * sinAngle );
+				const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
+				const float faceRes = max( g_vecShadowMappingTweaks_1.x * ( 1.0f / 3.0f ), 128.0f );
+				const float flNormalOff = clamp( ( 2.0f * dist / faceRes ) * ( 0.45f + 1.05f * sinAngle ), 0.25f, 3.0f );
+				const float3 vecDeltaOffset = vecDeltaWorld + shadowN * flNormalOff;
 				const float distOffset = length( vecDeltaOffset );
 				float3 vecDeltaShadow = vecDeltaOffset;
-				if ( g_flMixedData[ iDataIndex + 2 ].w < 0.0f )
+				if ( flRawShadowParam < 0.0f )
 				{
 					const float3x3 matRotation = float3x3( g_flMixedData[ iDataIndex + 3 ].xyz,
 						g_flMixedData[ iDataIndex + 4 ].xyz,
 						g_flMixedData[ iDataIndex + 5 ].xyz );
 					vecDeltaShadow = mul3x3( vecDeltaOffset, matRotation );
 				}
-				flShadow = PerformDualParaboloidShadow( sMixedSampler[ iSamplerIndex ],
+				const float flCubeVis = PerformDualParaboloidShadow( sMixedSampler[ iSamplerIndex ],
 					vecDeltaShadow, g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
-					distOffset, flRadius, g_flMixedData[ iDataIndex + 2 ].w, rawNL );
+					distOffset, flRadius, flModeParam, rawNL );
+				// Seamless blend from static LightReach (at flShadowFade=1, matching NUM_SIMPLE) to
+				// dynamic cube shadow map (at flShadowFade=0), while gating world walls closer than zNear.
+				const float flWallGate = saturate( flReach * 4.0f );
+				flShadow = lerp( flCubeVis * flWallGate, flReach, flShadowFade );
 			}
 
-			const float3 contrib = ShadePointPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
+			flLight += ShadePointPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 				flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-				g_flMixedData[ iDataIndex + 1 ].xyz, g_flMixedData[ iDataIndex + 2 ].xyz, flShadow, flFade );
-
-			[branch]
-			if ( dot( contrib, 1.0f ) > 0.0001f )
-				flLight += contrib * LightReach( g_flMixedData[ iDataIndex + 3 ].w, worldPos, flNormal, g_flMixedData[ iDataIndex ].xyz );
+				g_flMixedData[ iDataIndex + 1 ].xyz, g_flMixedData[ iDataIndex + 2 ].xyz * flReach, flShadow, flFade );
 		}
 	}
 
@@ -303,7 +325,8 @@ PS_OUTPUT main( const PS_INPUT In )
 			const float3x3 matRotation = float3x3( g_flMixedData[ iDataIndex + 3 ].xyz,
 				g_flMixedData[ iDataIndex + 4 ].xyz,
 				g_flMixedData[ iDataIndex + 5 ].xyz );
-			const float3 vecCookie = texCUBElod( sMixedSampler[ iSamplerIndex ], float4( mul3x3( vecDeltaWorld, matRotation ), 0 ) ).rgb;
+			const float3 vecCookieRaw = texCUBElod( sMixedSampler[ iSamplerIndex ], float4( mul3x3( vecDeltaWorld, matRotation ), 0 ) ).rgb;
+			const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
 
 			const float3 contrib = ShadePointPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 				flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,

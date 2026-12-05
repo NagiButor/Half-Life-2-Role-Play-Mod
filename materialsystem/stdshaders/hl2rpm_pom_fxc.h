@@ -31,6 +31,11 @@ float2 ParallaxOcclusionUV( sampler sHeight, float2 uv, float3 vecViewTS, float 
 	// over every step of the relief into streaks - and the eye reads no depth there anyway
 	// (full up to 70 degrees off the normal, none from 84)
 	const float flGlance = saturate( ( v.z - 0.1f ) * ( 1.0f / 0.24f ) );
+	if ( flGlance <= 0.0f )
+	{
+		flHit = 1.0f;
+		return uv;
+	}
 	const float2 vecShift = -v.xy / max( v.z, 0.28f ) * ( flScale * flGlance );
 	// (a glancing ray crosses many texels of the height map per step: more steps for it - the
 	// walls of the bricks were stairs of stretched texels, "fur")
@@ -56,7 +61,8 @@ float2 ParallaxOcclusionUV( sampler sHeight, float2 uv, float3 vecViewTS, float 
 	const float flAbove = flPrevRay - flPrevHeight;
 	const float flBelow = flHeight - flRay;
 	const float flCross = flRay + ( flPrevRay - flRay ) * saturate( flBelow / max( flAbove + flBelow, 1e-5f ) );
-	flHit = saturate( flCross );
+	// Fade flHit smoothly with flGlance so Material AO never pops discontinuously at v.z == 0.1!
+	flHit = lerp( 1.0f, saturate( flCross ), flGlance );
 	return uv + vecShift * ( 1.0f - flCross );
 }
 
@@ -92,35 +98,39 @@ float2 ParallaxOcclusionUVBlend( sampler sHeight, sampler sHeight2, float flBlen
 	{
 		const float3 v = normalize( vecViewTS );
 		const float flGlance = saturate( ( v.z - 0.1f ) * ( 1.0f / 0.24f ) );
-		const float2 vecShift = -v.xy / max( v.z, 0.28f ) * ( flScale * flGlance );
-		// (the second layer: the same shift through the linear part of its transform)
-		const float2 uv2 = float2( dot( uv, vecTransform2[0].xy ) + vecTransform2[0].w, dot( uv, vecTransform2[1].xy ) + vecTransform2[1].w );
-		const float2 vecShift2 = float2( dot( vecShift, vecTransform2[0].xy ), dot( vecShift, vecTransform2[1].xy ) );
-		const float flSteps = floor( lerp( (float)POM_MAX_STEPS, (float)POM_MIN_STEPS, saturate( v.z ) ) );
-		const float flStep = 1.0f / flSteps;
-
-		float flRay = 1.0f;
-		float flHeight = lerp( tex2Dlod( sHeight, float4( uv, 0, 0 ) ).r, tex2Dlod( sHeight2, float4( uv2, 0, 0 ) ).r, flBlend );
-		float flPrevRay = 1.0f;
-		float flPrevHeight = flHeight;
-		[loop]
-		for ( int i = 0; i < POM_MAX_STEPS; i++ )
+		[branch]
+		if ( flGlance > 0.0f )
 		{
-			if ( flHeight >= flRay || i >= (int)flSteps )
-				break;
-			flPrevRay = flRay;
-			flPrevHeight = flHeight;
-			flRay -= flStep;
-			const float t = 1.0f - flRay;
-			flHeight = lerp( tex2Dlod( sHeight, float4( uv + vecShift * t, 0, 0 ) ).r,
-				tex2Dlod( sHeight2, float4( uv2 + vecShift2 * t, 0, 0 ) ).r, flBlend );
-		}
+			const float2 vecShift = -v.xy / max( v.z, 0.28f ) * ( flScale * flGlance );
+			// (the second layer: the same shift through the linear part of its transform)
+			const float2 uv2 = float2( dot( uv, vecTransform2[0].xy ) + vecTransform2[0].w, dot( uv, vecTransform2[1].xy ) + vecTransform2[1].w );
+			const float2 vecShift2 = float2( dot( vecShift, vecTransform2[0].xy ), dot( vecShift, vecTransform2[1].xy ) );
+			const float flSteps = floor( lerp( (float)POM_MAX_STEPS, (float)POM_MIN_STEPS, saturate( v.z ) ) );
+			const float flStep = 1.0f / flSteps;
 
-		const float flAbove = flPrevRay - flPrevHeight;
-		const float flBelow = flHeight - flRay;
-		const float flCross = flRay + ( flPrevRay - flRay ) * saturate( flBelow / max( flAbove + flBelow, 1e-5f ) );
-		flHit = lerp( 1.0f, saturate( flCross ), flFade );
-		uv += vecShift * ( 1.0f - flCross );
+			float flRay = 1.0f;
+			float flHeight = lerp( tex2Dlod( sHeight, float4( uv, 0, 0 ) ).r, tex2Dlod( sHeight2, float4( uv2, 0, 0 ) ).r, flBlend );
+			float flPrevRay = 1.0f;
+			float flPrevHeight = flHeight;
+			[loop]
+			for ( int i = 0; i < POM_MAX_STEPS; i++ )
+			{
+				if ( flHeight >= flRay || i >= (int)flSteps )
+					break;
+				flPrevRay = flRay;
+				flPrevHeight = flHeight;
+				flRay -= flStep;
+				const float t = 1.0f - flRay;
+				flHeight = lerp( tex2Dlod( sHeight, float4( uv + vecShift * t, 0, 0 ) ).r,
+					tex2Dlod( sHeight2, float4( uv2 + vecShift2 * t, 0, 0 ) ).r, flBlend );
+			}
+
+			const float flAbove = flPrevRay - flPrevHeight;
+			const float flBelow = flHeight - flRay;
+			const float flCross = flRay + ( flPrevRay - flRay ) * saturate( flBelow / max( flAbove + flBelow, 1e-5f ) );
+			flHit = lerp( 1.0f, saturate( flCross ), flFade * flGlance );
+			uv += vecShift * ( 1.0f - flCross );
+		}
 	}
 	return uv;
 }

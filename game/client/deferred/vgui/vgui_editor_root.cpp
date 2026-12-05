@@ -1009,6 +1009,7 @@ void CVGUILightEditor::OnPropertiesChanged_Light( KeyValues *pKV )
 		m_pCurrentProperties->deleteThis();
 
 	m_pCurrentProperties = pProperties->MakeCopy();
+	pProperties->deleteThis();
 }
 
 void CVGUILightEditor::Paint()

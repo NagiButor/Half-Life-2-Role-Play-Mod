@@ -37,10 +37,9 @@ sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
 const float3 g_vecEye				: register( c0 );
 const float3 g_vecLightDir			: register( c1 );	// direction to the sun (the moon at night)
 
-// the first three cascades of the sun, laid out as CommitShadowProjectionConstants_Ortho_Composite
-// does (deferred_glass.cpp sets only these: c29 is the engine's fog color)
+// the first three cascades of the sun (UV transforms moved to c77..c79 to avoid engine-reserved c28!)
 const float4x3 g_matOrtho[3]		: register( c2 );
-const float4 g_vecUVTransform[3]	: register( c26 );
+const float4 g_vecUVTransform[3]	: register( c77 );
 
 const float4 g_vecLightColor		: register( c58 );	// rgb the sun's light, w 1 = look up its shadow (0: the 3D skybox - unshadowed)
 const float4 g_vecSkyZenith			: register( c59 );	// rgb the light of the sky straight above, w how open the place is without a rain map
@@ -154,13 +153,22 @@ float4 main( const PS_INPUT In ) : COLOR
 	[branch]
 	if ( g_vecLightColor.w > 0.5f )
 		flSun = SunShadow( In.vWorldPos + g_vecLightDir * 2.0f );
-	const float flGlint = SpecularGGX( N, V, g_vecLightDir, max( flRoughness, 0.03f ) ) * saturate( flSunN ) * flSun
-		* g_vecGlass.y * g_vecGlass2.x;
+	const float3 Hraw = V + g_vecLightDir;
+	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
+	const float NdotH = saturate( dot( N, H ) );
+	const float NdotV = max( dot( N, V ), 1e-3f );
+	const float VdotH = saturate( dot( V, H ) );
+	const float omVH = 1.0f - VdotH;
+	const float omVH2 = omVH * omVH;
+	const float flGlintF = g_vecGlass.y + ( 1.0f - g_vecGlass.y ) * ( omVH2 * omVH2 * omVH );
+	const float flGlint = EvaluateGGXLobe( NdotH, NdotV, saturate( flSunN ), max( flRoughness, 0.03f ), 0.0f, 0.0f )
+		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x;
 	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_vecLightColor.rgb * flGlint;
 
-	// the dirt: lit by the sun (through the pane, from either side) and the light around
+	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
 	const float3 vecAround = lerp( vecRoom, ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb + g_vecGround.rgb ) * ( 0.333f * g_vecGlass2.z ), flOpen );
-	const float3 vecDirt = tex.rgb * ( g_vecLightColor.rgb * ( abs( flSunN ) * flSun ) + vecAround );
+	const float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
+	const float3 vecDirt = tex.rgb * ( g_vecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
 
 	float4 result;
 	result.rgb = vecDirt * flDirt + vecReflect * ( 1.0f - flDirt );
@@ -178,6 +186,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	// (squared like the composite's fog; premultiplied: the fog takes the share the pane covers)
 	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
 	flFog *= flFog;
+	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
+#else
+	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
 	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
 #endif
 

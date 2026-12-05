@@ -42,8 +42,9 @@ float3 SkyIBL_SampleLevel( sampler sSkyIBL, float2 octUV, int level )
 float3 SampleSkyIBL_Spec( sampler sSkyIBL, float3 R, float perceptualRoughness )
 {
 	const float2 octUV = EncodeOctNormal( normalize( R ) );
-	// Perceptual roughness maps nonlinearly to GGX lobe width (sqrt matches visual gloss ramp cleanly)
-	const float flMip = clamp( perceptualRoughness * 4.0f, 0.0f, 4.0f );
+	// Perceptual roughness maps nonlinearly to GGX prefilter levels (0.00, 0.18, 0.44, 0.74, 1.00)
+	// eliminating double-image sharp+blurry horizon ghosting on glossy surfaces!
+	const float flMip = clamp( sqrt( max( perceptualRoughness, 0.0f ) ) * 3.85f, 0.0f, 4.0f );
 	const int iLo = (int)floor( flMip );
 	const int iHi = min( iLo + 1, 4 );
 	const float flFrac = frac( flMip );

@@ -73,7 +73,9 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 			pShaderAPI->SetDefaultState();
 
 			static ConVarRef r_deferred_aa( "r_deferred_aa" );
+			static ConVarRef r_hl2rpm_post( "r_hl2rpm_post" );
 			const bool bDoFXAA = !r_deferred_aa.IsValid() || ( r_deferred_aa.GetInt() >= 1 );
+			const bool bPostActive = !r_hl2rpm_post.IsValid() || r_hl2rpm_post.GetBool();
 			const postfxData_t &post = GetDeferredExt()->GetPostFXData();
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
@@ -87,8 +89,9 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 
 			int w = 1, h = 1;
 			pShaderAPI->GetStandardTextureDimensions( &w, &h, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
-			const float flSharpen = ( post.vecHDR.w > 0.5f ) ? post.vecGrade.w : 0.0f;
-			const float flGrain = ( post.vecHDR.w > 0.5f ) ? post.vecLens.y : 0.0f;
+			const bool bPostValid = bPostActive && ( post.vecHDR.w > 0.5f );
+			const float flSharpen = bPostValid ? post.vecGrade.w : 0.0f;
+			const float flGrain = bPostValid ? post.vecLens.y : 0.0f;
 
 			const float flC0[4] = { 1.0f / Max( w, 1 ), 1.0f / Max( h, 1 ),
 				r_deferred_fxaa_subpix.GetFloat(), r_deferred_fxaa_edge.GetFloat() };

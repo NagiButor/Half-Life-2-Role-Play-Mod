@@ -163,3 +163,116 @@ $$M_i = \frac{N_a + N_b}{1 + N_a \cdot N_b}$$
    ```
    Целевые показатели: `0` ошибок, `0` предупреждений, `0` утечек (`leaked`), минимальное число `Merged detail faces`, время компиляции `0–1 s`.
 4. **Попутная проверка моделей в `vbsp`**: модели без `$staticprop` (например `combine_apc.mdl`, `breenchair.mdl`, `breenconsole.mdl`, `ammocrate_*.mdl`) `vbsp` удаляет из `prop_static` с ошибкой — ставить их как `prop_dynamic_override` (`solid "6"`).
+
+---
+
+## 6. Сити-27 (Нью-Йорк / Манхэттен): геометрическое сжатие и архитектура 4 локаций (2026-12-05)
+
+Референсом Сити-27 принят **Манхэттен (Нью-Йорк)** с опорой на канонический ключевой кадр главного меню (`menu_video_gen/keyframe_7hr_war_16x9.jpg`: горящий Секретариат ООН, Конференц-корпус над FDR Drive, купол Генассамблеи и набережная Ист-Ривер).
+
+### 6.1. Принцип геометрического сжатия под лимиты Source Engine (`±16384 HU`)
+Реальное расстояние от вокзала **Grand Central Terminal** (Парк-авеню и 42-я улица) до **Штаб-квартиры ООН** (1-я авеню и Ист-Ривер) составляет ~1 040 м (~54 700 HU), что превышает пределы одной BSP-карты. Применена проверенная схема сжатия:
+- **Горизонтальная ось улиц (длина кварталов)**: сжатие **~1 : 8** (вся 42-я улица от Гранд-Сентрал до Ист-Ривер уложена в ~7 000 HU; скайбокс `c27_midtown_east` — `8448 × 4992 × 4416 HU`, с огромным запасом до `±16384 HU`).
+- **Человеческий масштаб (двери, тротуары, лестницы, интерьеры)**: строго **1 : 1** (дверной проём `64×112 HU`, ступень `≤ 16 HU`, тротуар `128 HU` шириной / `12 HU` бордюр, проезжая часть `512 HU` — игрок чувствует настоящий размах авеню без пустого бега).
+- **Высоты небоскрёбов**: сжатие **~1 : 2.5**, с сохранением реальных пропорций силуэта (например, Секретариат ООН выдержан в канонической пропорции пластины `1 : 3.6` — `320 × 1152 HU`, высота `2688 HU` + комбайн-шпиль до `3290 HU`, а реальные 3 технических этажа с тёмными решётками сохранены на 1/4, 1/2 и 3/4 высоты).
+- **Лимит имени карты**: строго **≤ 31 символа** (ограничение движка для save/load).
+
+### 6.2. Карта построенных прототипов и связей (все 6 BSP собраны и проверены в `hl2_win64.exe`)
+Все генераторы и исходники лежат в [Mapping/mapsrc/prefabs/nyc_c27/](file:///E:/SourceModding/HL2RPMSOURCE/Mapping/mapsrc/prefabs/nyc_c27/):
+- `vmf_builder.py` — универсальный построитель VMF с авто-`TOOLSNODRAW`, ортогональными UV и строгим 3D-аудитором `audit_zero_zfight()`.
+- `build_nyc_maps.py` — генератор всех 6 взаимосвязанных прототипов (16 рабочих дверей в стиле Fallout, 8 двунаправленных пар `info_landmark`).
+- `generate_c27_npcs.py` — генератор и 3D-аудитор 28 стартовых NPC, фракций и двуязычных диалогов (проверяет опору пола, 0 клиппингов в брашах и дистанцию `>= 240u` от `info_landmark`).
+
+| Карта (BSP) | Тип | Файл VMF | World / Detail / Ents | Auto-Nodraw | Аудит 3D | Время комп. | FPS (x64, 1600×900) |
+|---|---|---|---|---|---|---|---|
+| `c27_gct_int` | Старт игры (Интерьер) | `mapsrc/Interior/c27_gct_int.vmf` | 38 / 62 / 58 | 168 граней | 0 / 0 / 0 | 18 с | 28–43 FPS |
+| `c27_midtown_east` | Локация 1 (Мидтаун-Ист) | `mapsrc/Exterior/c27_midtown_east.vmf` | 80 / 441 / 108 | 1 119 граней | 0 / 0 / 0 | 31 с | 25–52 FPS |
+| `c27_un_lobby_int` | Интерьер ООН (Администрация) | `mapsrc/Interior/c27_un_lobby_int.vmf` | 15 / 61 / 35 | 139 граней | 0 / 0 / 0 | 17 с | 32–57 FPS |
+| `c27_central_park` | Локация 2 (Центральный парк Зен) | `mapsrc/Exterior/c27_central_park.vmf` | 32 / 61 / 75 | 151 грань | 0 / 0 / 0 | 18 с | 25–46 FPS |
+| `c27_subway_undercity` | Локация 3 (Подземка и Пенн-Тоннели) | `mapsrc/Exterior/c27_subway_undercity.vmf` | 53 / 57 / 75 | 188 граней | 0 / 0 / 0 | 16 с | 22–28 FPS |
+| `c27_harbor_docks` | Локация 4 (Ист-Ривер, Пирсы и Мост) | `mapsrc/Exterior/c27_harbor_docks.vmf` | 30 / 48 / 63 | 114 граней | 0 / 0 / 0 | 16 с | 36–42 FPS |
+
+**Полный замкнутый граф 8 двунаправленных дверных связок (16 дверей):**
+1. `c27_gct_int` ↔ `c27_midtown_east` (`lm_gct_to_midtown` / `lm_midtown_to_gct`)
+2. `c27_midtown_east` ↔ `c27_un_lobby_int` (`lm_midtown_to_un` / `lm_un_to_midtown`)
+3. `c27_midtown_east` ↔ `c27_central_park` (`lm_midtown_to_cp` / `lm_cp_to_midtown`)
+4. `c27_midtown_east` ↔ `c27_subway_undercity` (`lm_midtown_to_sub` / `lm_sub_to_midtown`)
+5. `c27_gct_int` ↔ `c27_subway_undercity` (`lm_gct_to_sub` / `lm_sub_to_gct`)
+6. `c27_central_park` ↔ `c27_subway_undercity` (`lm_cp_to_sub` / `lm_sub_to_cp`)
+7. `c27_midtown_east` ↔ `c27_harbor_docks` (`lm_midtown_to_harbor` / `lm_harbor_to_midtown`)
+8. `c27_subway_undercity` ↔ `c27_harbor_docks` (`lm_sub_to_harbor` / `lm_harbor_to_sub`)
+
+---
+
+## 7. Гибридный пайплайн: браши + сложные элементы в Blender 5.3 через MCP → `studiomdl.exe`
+
+Проверенный рабочий принцип: **стены, полы, улицы, тротуары, лестницы, корпуса зданий и герметичная skybox-оболочка строятся брашами**, а **криволинейные, скульптурные, ар-деко и органические элементы Зен моделируются в Blender 5.3 через `blender_mcp` и компилируются в `prop_static` `.mdl`**.
+
+### 7.1. Критические ловушки Blender 5.3 MCP (из реального опыта)
+1. **НИКОГДА не вызывать `bpy.ops.wm.read_factory_settings()` внутри `execute_python`!** Это сбрасывает аддоны, мгновенно останавливает `Blender MCP Bridge` и обрывает TCP-соединение `127.0.0.1:9876`. Очищать сцену только вручную через удаление объектов в `bpy.data.objects` / `bpy.data.meshes`.
+2. **Неиспользуемые материалы удаляются при переоткрытии `.blend`**: при дописывании новых ассетов в существующий `.blend` всегда пересоздавать/дополнять словарь материалов через `bpy.data.materials.get(name) or bpy.data.materials.new(name)`.
+3. **Масштаб 1:1 в Hammer Units**: моделировать прямо в единицах Hammer (`1 BU = 1 HU`, `clip_end = 20000`) — координаты стыкуются с брашами с точностью до `0.2 HU` без коэффициентов перевода.
+4. **Обязательная визуальная проверка через `render_image` до экспорта SMD**: на первом рендере сразу поймали обратный знак поворота сегментов арки окна (`gct_arch_window`, зубчатый край → заменили на сплошное концентрическое кольцо арки) и наклон контрфорсов шпиля Альянса наружу вместо внутрь (`un_combine_spire` → перевели на точные балки `add_quad_beam(p0, p1)`).
+
+### 7.2. Точный экспорт SMD / QC и Dev-материалы без битых текстур
+- **Ориентация `studiomdl.exe` 1:1 с VMF**: `studiomdl` поворачивает оси SMD на `+90°` вокруг Z, поэтому при записи вершин и нормалей в `_ref.smd` и `_phys.smd` применять пред-поворот `-90° Z`:
+  `sx, sy, sz = co.y, -co.x, co.z` и `snx, sny, snz = fn.y, -fn.x, fn.z`.
+  После компиляции проверять `hull_min` / `hull_max` в заголовке `.mdl` (смещения байт `104` и `116`, `<3f`) — на всех 10 моделях расхождение составило `≤ 0.2 HU`.
+- **Трипланарная UV-проекция в масштабе Hammer `0.25`**: `uv = co * (1.0 / 128.0)` (128 HU = 1 тайл 512px) даёт идеально ровную dev-сетку на всех гранях моделей без единой растянутой текстуры.
+- **Лёгкие `VertexLitGeneric` обёртки без дублей VTF**: файлы `hl2rpm/materials/models/hl2rpm/nyc/nyc_dev_*.vmt` ссылаются напрямую на смонтированные текстуры `Dev/dev_measuregeneric*` из `hl2_textures.vpk` и Mapbase `shared_content_v7_0.vpk` (0 МБ лишних VTF, нулевой риск «шахматки»).
+- **Собранные 15 моделей (`hl2rpm/models/hl2rpm/nyc/*.mdl`, исходник `nyc_c27_all_assets.blend`)**:
+  - Локации 1–2 и интерьеры: `gct_facade_crown`, `gct_arch_window`, `gct_info_clock`, `un_ga_dome_roof`, `un_combine_spire`, `chrysler_crown`, `tudor_overpass_arch`, `bethesda_fountain`, `xen_flora_cluster`, `xen_crystal_spire`.
+  - Локации 3–4 (Подземка и Порт): `nyc_subway_car`, `subway_arch_vault`, `brooklyn_bridge_tower`, `combine_siphon_pump`, `harbor_tugboat`.
+- **Имена материалов в SMD строго по `.vmt` в `materials/models/hl2rpm/nyc/`**: допустимы только существующие `nyc_dev_aqua`, `nyc_dev_blue`, `nyc_dev_brown`, `nyc_dev_dark`, `nyc_dev_gold`, `nyc_dev_gray`, `nyc_dev_green`, `nyc_dev_lime`, `nyc_dev_orange`, `nyc_dev_purple`, `nyc_dev_white` — опечатка вроде `nyc_dev_brick` мгновенно даёт фиолетовую шашку в игре. Имя референсного SMD в `.qc` — `<name>_ref.smd`, всегда перезаписывать именно его!
+
+### 7.3. Ловушки dev-текстур, брашей и стоковых пропов HL2
+- **`$translucent` запрещён на герметизирующих world-брашах**: например `DEV/DEV_MEASURESTAIRS01A` содержит `"$translucent" 1` и вызывает утечку (`leaked`) в `vbsp`. Для всех world-брашей использовать только непрозрачные `DEV/DEV_MEASUREGENERIC*` и `DEV/DEV_MEASURE_BUILDING_WINDOW01A`.
+- **Вода и опоры мостов/пирсов**: у `world`-браша воды (`HL2RPM/WATER/MURKY`) только верхняя грань имеет материал воды, остальные 5 граней — `TOOLS/TOOLSNODRAW`. В 3D-аудиторе `func_detail`-опоры, уходящие сквозь объём воды до дна, допустимы (не считать пересечением твёрдого с твёрдым, но всё равно проверять компланарный Z-файтинг).
+- **Ортогональность UV на пологих скатах (своды, мосты)**: порог горизонтальности нормали в `ortho_uv_for_normal` должен быть `|nz| > 0.999`, а не `0.92` — иначе пологие грани (`|nz| ≈ 0.97..0.99`) получают оси `(1,0,0)/(0,-1,0)` и ломают ортогональность UV.
+- **Вырожденные треугольные клинья (`add_wedge_y`)**: если один край клина сходит в ноль (`z0 == z1`), брать опорную тройку точек боковой грани со стороны ненулевой высоты, иначе нормаль грани вырождается.
+- **Стоковые пропы HL2**:
+  - `models/props_combine/combine_barricade_short01a.mdl` имеет origin в геометрическом центре — ставить на `Z_floor + 34`, а не на `0`.
+  - `models/props_c17/door01_left.mdl` (ширина ~48 HU, высота 108 HU, origin по петле и вертикальному центру `Z_floor + 54`): при `angles "0 0 0"` полотно идёт в `+Y` (петля на `cy - 24`), при `angles "0 180 0"` — в `-Y` (петля на `cy + 24`), при `angles "0 -90 0"` — в `+X` (петля на `cx - 24`).
+  - В `c27_gct_int` арочные окна `gct_arch_window` на южной стене изнутри требуют `angles "0 180 0"`, чтобы переплёты смотрели внутрь зала.
+- **Высота служебных `env_*` энтити в подземных/низких интерьерах**: `light_environment`, `env_timecycle`, `env_weather`, `env_tonemap_controller` должны стоять строго ВНУТРИ герметичного потолка карты (в `c27_subway_undercity` с потолком `Z=256` значение по умолчанию `Z=600` дало `leaked` → передали `env_z=180`).
+- **Зазор стартовых NPC от `trigger_transition` дверей (`>= 240u`)**: у каждой Fallout-двери `trigger_transition` охватывает `±160u` вокруг `info_landmark`. Если NPC стоит ближе `~200u` к двери, движок Source перенесёт его на соседнюю карту вслед за игроком (`carried > 0`). Минимальная дистанция NPC до любого `info_landmark` в `generate_c27_npcs.py` зафиксирована `>= 240u` (`carried=0` на всех переходах).
+- **Посадка опор Бруклинского моста и вант**: у `brooklyn_bridge_tower.mdl` ванты и вертикальные подвесы оканчиваются строго на локальном уровне полотна `Z=496` (мировой `Z=368` внутри настила `352..384`), а пешеходный проход под опорой и причал контрабандистов выровнены точно по центру северного пролёта готической арки (`Y=-896`, строго между каменными пилонами `-968` и `-824`).
+
+---
+
+## 8. Переходы через двери в стиле Fallout в x64 `hl2rpm_save_system` (критический опыт плейтеста!)
+
+### 8.1. Схема с двумя направленными `info_landmark`
+В `CHL2RPMSaveSystem::BeginLevelTransition` (`sdk-2025-x64/src/game/server/hl2rpm_save_system.cpp:3383`) позиция игрока сохраняется относительно ориентира: `m_PendingPlayerState.origin -= vecOldLandmark`, а на целевой карте восстанавливается как `vecNewLandmark + offset`.
+Чтобы игрок никогда не появлялся в стене или за дверью, на каждую пару дверей ставятся **два направленных landmark**:
+- `lm_A_to_B` (уход из A в B): на карте A стоит прямо перед дверью (`+48u`), на карте B — в чистой зоне прибытия перед ответной дверью (`+128u`).
+- `lm_B_to_A` (возврат из B в A): зеркально.
+
+### 8.2. Найденный баг `OnLockedUse -> ChangeLevel` и его надёжный обход в VMF
+При первом плейтесте возврата `c27_midtown_east → c27_un_lobby_int → c27_midtown_east` выяснилось:
+- Стандартная связка `prop_door_rotating (OnLockedUse) -> trigger_changelevel,ChangeLevel` выполняется **внутри** `CEventQueue::ServiceEvents()` (`cbase.cpp:1011`), где текущее событие ещё **не удалено** из списка `g_EventQueue`.
+- `BeginLevelTransition()` вызывает `WriteCurrentMapState()` и сохраняет это активное событие `ChangeLevel` в кэш карты.
+- При возврате на ранее посещённую карту `g_EventQueue` восстанавливается до спавна игрока (`awaitingPlayer=1`), `ServiceEvents()` повторно вызывает `InputChangeLevel` с `pPlayer == NULL` → краш в `CChangeLevel::InTransitionVolume` (`triggers.cpp:2017`).
+
+**Проверенный безаварийный паттерн в VMF (`vmf_builder.py:add_fallout_door`):**
+1. Ставим `prop_door_rotating` (`Locked = 1`, `spawnflags = 10240`, `soundlockedoverride = doors/door_latch1.wav`).
+2. `trigger_changelevel` делаем **touch-активным и изначально выключенным** (`StartDisabled = 1`, `spawnflags = 0`) в компактном боксе прямо у двери (`12..84u` по нормали двери).
+3. Точку прибытия `lm_in` выносим **строго за пределы бокса триггера** (`128u` от двери).
+4. На двери прописываем два выхода:
+   - `OnLockedUse -> cl_out,Enable,,0.05,-1` (`ServiceEvents` успевает завершить и удалить `Enable` до срабатывания физического `TouchChangeLevel` на следующем тике — `g_EventQueue` сохраняется без `ChangeLevel`, **0 крашей!**).
+   - `OnLockedUse -> cl_out,Disable,,0.35,-1` (при возврате на карту отложенный `Disable` безопасно отключает триггер, **0 пинг-понга** и дверь можно использовать повторно!).
+5. **Проверено живым прогоном в `hl2_win64.exe`**: цепочка из 5 переходов подряд (`c27_gct_int → c27_midtown_east → c27_un_lobby_int → c27_midtown_east → c27_central_park → c27_midtown_east`) прошла **без единого вылета и пинг-понга**!
+
+### 8.3. Постоянный C++-фикс в `sdk-2025-x64` (`bin/x64/server.dll`, собран и проверен!)
+Чтобы баг `OnLockedUse -> ChangeLevel` был закрыт на уровне движка для любых будущих карт и переходов:
+1. [eventqueue.h](file:///E:/SourceModding/HL2RPMSOURCE/sdk-2025-x64/src/game/server/eventqueue.h) и [cbase.cpp](file:///E:/SourceModding/HL2RPMSOURCE/sdk-2025-x64/src/game/server/cbase.cpp): добавлен метод `CEventQueue::CancelEventsByInputName( const char *szInputName )`, удаляющий зависшие события по имени инпута (как по указателю, так и по строковому `m_iTargetInput`).
+2. [hl2rpm_save_system.cpp](file:///E:/SourceModding/HL2RPMSOURCE/sdk-2025-x64/src/game/server/hl2rpm_save_system.cpp): в `RestoreWorld()` сразу после `pEV->PostRestore()` вызывается `g_EventQueue.CancelEventsByInputName( "ChangeLevel" )`, чтобы возврат на посещённую карту никогда не воспроизводил прерванное событие `ChangeLevel`.
+3. [triggers.cpp](file:///E:/SourceModding/HL2RPMSOURCE/sdk-2025-x64/src/game/server/triggers.cpp):
+   - в `CChangeLevel::Spawn()` явно инициализируется `m_bTouched = false;`;
+   - в `CChangeLevel::ChangeLevelNow()` добавлена проверка `if ( !pPlayer ) return;` до `InTransitionVolume()`, а `m_bTouched = true;` перенесён **после** всех проверок (`pPlayer`, `InTransitionVolume`, `FindLandmark`, PVS), чтобы отменённый переход не блокировал триггер навсегда;
+   - в `CChangeLevel::InTransitionVolume()` добавлена защита `if ( !pEntity ) return TRANSITION_VOLUME_SCREENED_OUT;`.
+4. **Проверка в бою (`hl2_win64.exe`)**: с новым `bin/x64/server.dll` прогнан полный цикл из **9 переходов подряд** через все 6 карт, включая возврат на `c27_midtown_east`, **повторный вход в ту же дверь `door_midtown_to_un` → `c27_un_lobby_int`**, третий визит в `c27_midtown_east` и возврат в `c27_subway_undercity` из `c27_central_park` — код выхода `0x00000000`, `0` крашей, `0` пинг-понга!
+
+> **Совет по автотестам дверей и диалогов в `cl_weather_tour`:** скриптовый `+use` в неактивном окне/от третьего лица не вызывает `PlayerUse` — в `StepsFile` для проверки дверей используйте `ent_fire door_<name> Use` (вызывает ровно тот же `OnLockedUse`), а на каждом `shot|` шаге прописывайте `setpos ...; setang ...` прямо в этой строке (иначе тур сбрасывает углы на `-14 40 0`).
+
+

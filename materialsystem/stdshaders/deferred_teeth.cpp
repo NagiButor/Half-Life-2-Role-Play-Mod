@@ -186,7 +186,8 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
 				if ( params[ENTITYORIGIN]->IsDefined() )
 					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
-				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+				// CONST_1 matches SDK_teeth_vs20.fxc const4
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, timeVec, 1 );
 			}
 		}
 
@@ -243,13 +244,16 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_teeth_vs30 );
 
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
 			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), w );
+			const float flSunUp = g.bEnabled ? clamp( g.vecLight.z * 3.0f, 0.0f, 1.0f ) : 0.0f;
 			float c0[4] = { g.vecLight.x, g.vecLight.y, g.vecLight.z, params[ILLUMFACTOR]->GetFloatValue() };
-			float c1[4] = { g.bEnabled ? g.diff.x : 0.0f, g.bEnabled ? g.diff.y : 0.0f, g.bEnabled ? g.diff.z : 0.0f, 0.0f };
+			float c1[4] = { g.bEnabled ? ( g.diff.x * flSunUp ) : 0.0f, g.bEnabled ? ( g.diff.y * flSunUp ) : 0.0f, g.bEnabled ? ( g.diff.z * flSunUp ) : 0.0f, 0.0f };
 			float c2[4] = {
-				g.bEnabled ? ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) : 0.25f,
-				g.bEnabled ? ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) : 0.25f,
-				g.bEnabled ? ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) * flSkyBoost ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) * flSkyBoost ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) * flSkyBoost ) : 0.25f,
 				0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1 );
@@ -274,7 +278,8 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
 				if ( params[ENTITYORIGIN]->IsDefined() )
 					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
-				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+				// CONST_1 matches SDK_teeth_vs20.fxc const4
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, timeVec, 1 );
 			}
 		}
 

@@ -222,17 +222,17 @@ float4 main( const PS_INPUT In ) : COLOR
 	// ---- clear-sky atmosphere (lit by the global light: the sun, or the moon at night)
 	float3 lum = tex2Dlod( sSkyViewLut, float4( SkyViewUV( lutDir, lightDir ), 0, 0 ) ).rgb;
 
-	// ---- sun disk (at night the global light is the moon, handled below)
+	// ---- sun disk (always aligned to true sunDir, never lightDir which switches to Moon in nautical twilight!)
 	float3 sunLum = 0.0;
-	if ( ( !bWeather || g_wMoon.w < 0.5 ) && !bHitsGround && g_skyPre5.w > 0.5 )
+	if ( !bHitsGround && g_skyPre5.w > 0.001 )
 	{
-		float cosSun = dot( rayDir, lightDir );
+		float cosSun = dot( rayDir, sunDir );
 		if ( cosSun > 0.980 )
 		{
 			sunLum = sunWithBloomCos( cosSun );
 			sunLum = smoothstep( 0.002, 1.0, sunLum );
-			sunLum *= tex2Dlod( sTransmittanceLut, float4( g_skyPre4.w, 0.002, 0, 0 ) ).rgb;
-			sunLum *= g_light_diffuse * sunDiskIntensity;
+			sunLum *= tex2Dlod( sTransmittanceLut, float4( g_skyPre4.w, 0.5 / 64.0, 0, 0 ) ).rgb;
+			sunLum *= g_light_diffuse * ( sunDiskIntensity * g_skyPre5.w );
 		}
 	}
 
@@ -243,11 +243,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_skyPre1.w > 0.5 )
 	{
 		float hz = saturate( 1.0 - lutDir.z );
-		float horizonWide = pow( hz, 2.2 );
+		float horizonWide = pow( max( hz, 1e-5 ), 2.2 );
 		float hz2 = hz * hz;
 		float horizonTight = hz2 * hz2 * hz;
 
-		float2 rayH = normalize( lutDir.xy + float2( 0.0001, 0.0 ) );
+		const float rayHLen = length( lutDir.xy );
+		float2 rayH = ( rayHLen > 1e-4 ) ? ( lutDir.xy / rayHLen ) : float2( g_skyPre2.w, g_skyPre3.w );
 		float dSun = dot( rayH, float2( g_skyPre2.w, g_skyPre3.w ) );
 		float rs = saturate( dSun );
 		float rs2 = rs * rs;
@@ -374,12 +375,13 @@ float4 main( const PS_INPUT In ) : COLOR
 		float3 skyHDR = max( lum * ( exposure * 0.42 ), 0.0 );
 		// Gentle Rayleigh cobalt enrichment on clear/fair blue sky (fades out on clouds, overcast & night)
 		float skyZenith = saturate( rayDir.z * 2.4 );
-		float skySatBoost = ( 1.0 - saturate( g_wAtmo.y * 1.4 ) ) * ( 1.0 - saturate( g_wMoon.w ) ) * skyZenith * 0.28;
+		float skySatBoost = ( 1.0 - saturate( g_wAtmo.y * 1.4 ) ) * ( 1.0 - saturate( g_wMoon.w ) ) * skyZenith * 0.16;
 		float skyL = dot( skyHDR, float3( 0.2126, 0.7152, 0.0722 ) );
 		skyHDR = max( lerp( skyL.xxx, skyHDR, 1.0 + skySatBoost ), 0.0 );
 		// Gentle high-end shoulder keeps clouds cleanly modeled while letting silver-lining exceed 2.2
 		skyHDR = ( skyHDR * ( 1.0 + skyHDR * 0.05 ) ) / ( 1.0 + skyHDR * 0.20 );
-		float3 sunHDR = min( max( ( sunLum + stars + moon ) * exposure, 0.0 ), 48.0 );
+		// Scale moon separately so lunar craters stay crisp without over-blooming on clear nights!
+		float3 sunHDR = min( max( ( sunLum + stars ) * exposure + moon * ( exposure * 0.16 ), 0.0 ), 48.0 );
 		lum = skyHDR + sunHDR;
 	}
 	else
@@ -416,10 +418,10 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			float fogSky = ( 1.0 - exp( -tauTotal ) ) * g_wFogColor.a;
 
-			// Exact same HDR scale as weather_post_ps30 so horizon seam is 100% invisible!
+			// Unified HDR sky compression (0.42 / 0.05 / 0.20) matching clear sky, weather_post & Sky IBL 1:1 (zero horizon band seam!)
 			float3 skyFogRaw = clearSkyRaw * g_wFlags.w * exposure;
-			float3 skyFogHDR = max( skyFogRaw * 0.36, 0.0 );
-			skyFogHDR = ( skyFogHDR * ( 1.0 + skyFogHDR * 0.04 ) ) / ( 1.0 + skyFogHDR * 0.24 );
+			float3 skyFogHDR = max( skyFogRaw * 0.42, 0.0 );
+			skyFogHDR = ( skyFogHDR * ( 1.0 + skyFogHDR * 0.05 ) ) / ( 1.0 + skyFogHDR * 0.20 );
 			float3 skyFogTM = bHDRScene ? skyFogHDR : jodieReinhardTonemap( skyFogRaw );
 			float3 aerialColor = lerp( g_wFogColor.rgb, skyFogTM, g_wFlags.z );
 

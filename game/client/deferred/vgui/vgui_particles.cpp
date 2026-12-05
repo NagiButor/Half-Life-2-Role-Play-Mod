@@ -30,6 +30,7 @@ CVGUIParticles::CVGUIParticles()
 
 CVGUIParticles::~CVGUIParticles()
 {
+	FlushAllParticles();
 }
 
 void CVGUIParticles::FlushAllParticles()

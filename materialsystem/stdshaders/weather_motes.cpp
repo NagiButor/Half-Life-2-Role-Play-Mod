@@ -67,7 +67,7 @@ BEGIN_VS_SHADER( WEATHER_MOTES, "" )
 			DECLARE_STATIC_PIXEL_SHADER( weather_motes_ps30 );
 			SET_STATIC_PIXEL_SHADER( weather_motes_ps30 );
 
-			pShaderShadow->EnableSRGBWrite( false );
+			pShaderShadow->EnableSRGBWrite( true );
 		}
 		DYNAMIC_STATE
 		{

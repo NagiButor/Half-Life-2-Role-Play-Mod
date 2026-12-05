@@ -4,6 +4,7 @@
 class ITexture;
 
 float GetDepthMapDepthResolution( float zDelta );
+float GetProjShadowDepthStep();
 void DefRTsOnModeChanged();
 void InitDeferredRTs( bool bInitial = false );
 void RequestDeferredRTRefresh();

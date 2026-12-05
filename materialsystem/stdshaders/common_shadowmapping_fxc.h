@@ -775,13 +775,13 @@ float PerformDualParaboloidShadow( sampler shadowSampler, float3 vecLightToGeome
 
 		float4 uvwfAtlas = BuildPointShadowCubeAtlasUVZ( vecLightToGeometry, lightToGeoDistance, radius );
 
-		// Clamp UVs within tile: relaxed since guard texels provide valid data
+		// D3D9 half-texel center alignment + 2-texel PCF guard inset prevents cube-face seams and cross-tile bleed!
 		float2 tileScale = float2( 1.0f / 3.0f, 1.0f / 2.0f );
 		float2 tileOffset = float2( fmod( uvwfAtlas.w, 3.0f ), floor( uvwfAtlas.w / 3.0f ) );
 		float2 tileMin = tileOffset * tileScale;
 		float2 tileMax = tileMin + tileScale;
-		float2 edgeBias = offsets_0.xy * 0.5f;
-		uvwfAtlas.xy = clamp( uvwfAtlas.xy, tileMin + edgeBias, tileMax - edgeBias );
+		float2 edgeBias = offsets_0.xy * 2.0f;
+		uvwfAtlas.xy = clamp( uvwfAtlas.xy + offsets_0.xy * 0.5f, tileMin + edgeBias, tileMax - edgeBias );
 
 		// Receiver-side slope-dependent depth bias
 		// Only apply when valid filter config is provided (volumetric passes send zeroes)
@@ -802,18 +802,19 @@ float PerformDualParaboloidShadow( sampler shadowSampler, float3 vecLightToGeome
 
 			float cosAngle = max( abs( normalDotLight ), 0.05f );
 			float tanAngle = sqrt( 1.0f - cosAngle * cosAngle ) / cosAngle;
-			tanAngle = min( tanAngle, 6.0f );
+			// Account for surface slope relative to the cube-face projection plane too (up to 45 deg at seams even when N||L)
+			float cubeFaceSlope = sqrt( max( 1.0f - ma * ma, 0.0f ) ) / max( ma, 0.25f );
+			float effSlope = min( max( tanAngle, cubeFaceSlope ), 6.0f );
 
-			float slopeWeight = saturate( tanAngle * 0.2f );
-			float biasTexels = 0.45f + 0.9f * slopeWeight;
+			float slopeWeight = saturate( effSlope * 0.25f );
+			float biasTexels = 0.85f + 1.15f * slopeWeight;
 			float distWeight = saturate( zView / max( radius, 1.0f ) );
-			biasTexels *= lerp( 0.85f, 1.15f, distWeight );
-			biasTexels = clamp( biasTexels, 0.35f, 1.8f );
+			biasTexels *= lerp( 0.95f, 1.20f, distWeight );
+			biasTexels = clamp( biasTexels, 0.85f, 2.25f );
 
-			uvwfAtlas.z -= oneTexelDepth * biasTexels;
+			uvwfAtlas.z -= max( oneTexelDepth * biasTexels, 0.000012f );
 		}
-		uvwfAtlas.z  = max( shadowMin, uvwfAtlas.z );
-
+		// Never clamp uvwfAtlas.z with shadowMin: only clamp the shadow visibility output below!
 		return max( shadowMin, PerformShadowMapping( shadowSampler, uvwfAtlas.xyz, offsets_0, offset_1 ) );
 	}
 
@@ -830,8 +831,7 @@ float PerformDualParaboloidShadow( sampler shadowSampler, float3 vecLightToGeome
 	vecLightToGeometry.y = vecLightToGeometry.y * 0.2475f + lerp( 0.25f, 0.75f, bBack );
 	vecLightToGeometry.x = vecLightToGeometry.x * lerp( -0.495f, 0.495f, bBack ) + 0.5f;
 
-	float3 uvw = float3( vecLightToGeometry.xy, lightToGeoDistance );	
-	uvw.z = max( shadowMin, uvw.z );
+	float3 uvw = float3( vecLightToGeometry.xy, lightToGeoDistance );
 
 	return max( shadowMin, PerformShadowMapping( shadowSampler, uvw, offsets_0, offset_1 ) );
 }

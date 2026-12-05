@@ -333,11 +333,11 @@ void C_WeatherSystem::UpdateCelestial()
 	if ( GetTimecycle() )
 		flHour = GetTimecycle()->GetTimeOfDayHours();
 
-	float flNightPhase = ( flHour >= 18.0f ) ? ( flHour - 18.0f ) / 12.0f : ( flHour + 6.0f ) / 12.0f;
-	if ( flHour >= 6.0f && flHour < 18.0f )
-		flNightPhase = -0.25f; // below the horizon during the day
-
-	const float flMoonAlt = ( flNightPhase >= 0.0f ) ? sinf( flNightPhase * M_PI_F ) * 52.0f + 4.0f : -20.0f;
+	// Smooth continuous moon arc: rises from -20 deg to +56 deg and sets smoothly without a 24-deg jump at 18:00/06:00
+	float flMoonPhase = ( flHour - 18.0f ) / 12.0f;
+	if ( flMoonPhase < -0.5f )
+		flMoonPhase += 2.0f;
+	const float flMoonAlt = sinf( flMoonPhase * M_PI_F ) * 56.0f;
 
 	float flSunYaw = RAD2DEG( atan2f( m_vecSunDir.y, m_vecSunDir.x ) );
 	const float flMoonYaw = DEG2RAD( flSunYaw + 165.0f );
@@ -419,6 +419,24 @@ void C_WeatherSystem::ModifyGlobalLight( lightData_Global_t &data, const Vector 
 
 	ambH *= p.flAmbientIntensity;
 	ambL *= p.flAmbientIntensity;
+
+	// Physical clear-sky atmospheric hemisphere fill floor during daytime:
+	// Maps converted from legacy light_environment often have near-zero _ambient, causing airless pitch-black
+	// outdoor shadows under a bright blue sky. Indoors, SkyVisibility (aoSky.y) attenuates ambient cleanly!
+	if ( flDay > 0.01f )
+	{
+		const float flMinDaySky = flBaseLum * 0.135f * flDay * p.flAmbientIntensity;
+		const float flCurAmbH = Luminance( ambH );
+		if ( flCurAmbH < flMinDaySky )
+		{
+			const float flNeed = flMinDaySky - flCurAmbH;
+			// Unit-luminance cool clear-sky blue + subtle warm ground bounce
+			const Vector vecRayleighSky( 0.80f, 0.98f, 1.32f );
+			const Vector vecGroundFill( 0.96f, 0.96f, 1.00f );
+			ambH += vecRayleighSky * flNeed;
+			ambL += vecGroundFill * ( flNeed * 0.44f );
+		}
+	}
 
 	// overcast light is grey and comes evenly from everywhere
 	const float flDesat = Clamp( p.flAmbientDesaturation, 0.0f, 1.0f );

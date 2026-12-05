@@ -93,31 +93,32 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 cocTexel = coc * g_vecTexel.xy;
 	const bool bHDR = ( g_vecDoF2.y > 0.5 );
 
-	const float centerLum = bHDR ? min( dot( max( center, 0.0 ), g_vecLumWeights ), 8.0 ) : 0.0;
-	const float w0 = 1.0 + centerLum * 0.25;
-	float3 sum = center * w0;
-	float wsum = w0;
+	const float3 safeCenter = bHDR ? PostSanitizeHDR( center, 64.0 ) : PostDecodeInput( center, 0.0 );
+	// Energy-conserving area-weighted bokeh gather (linear FP16 HDR already preserves highlight energy physically
+	// without artificial 3x luma inflation that surged bloom & darkened auto-exposure during zoom/dialogs!)
+	float3 sum = safeCenter;
+	float wsum = 1.0;
 
 	[unroll]
 	for ( int i = 0; i < DOF_TAPS; i++ )
 	{
 		const float3 tap = g_dofDisk[i];
 		const float r = tap.z * coc;
-		const float2 tuv = uv + float2( dot( tap.xy, rotX ), dot( tap.xy, rotY ) ) * cocTexel;
+		const float2 tuv = saturate( uv + float2( dot( tap.xy, rotX ), dot( tap.xy, rotY ) ) * cocTexel );
 
-		const float3 s = tex2Dlod( sFrame, float4( tuv, 0, 0 ) ).rgb;
+		const float3 sRaw = tex2Dlod( sFrame, float4( tuv, 0, 0 ) ).rgb;
+		const float3 s = bHDR ? PostSanitizeHDR( sRaw, 64.0 ) : PostDecodeInput( sRaw, 0.0 );
 		const float tcoc = CircleOfConfusion( tex2Dlod( sDepth, float4( tuv, 0, 0 ) ).x );
 
-		// Only accept samples whose own CoC reaches this pixel (protects sharp foreground)
-		float w = saturate( tcoc - r + 1.0 );
-		if ( bHDR )
-		{
-			const float l = min( dot( max( s, 0.0 ), g_vecLumWeights ), 8.0 );
-			w *= ( 1.0 + l * 0.25 );
-		}
+		// Strictly reject sharp foreground & viewmodel (tcoc == 0) so weapons/pillars never bleed colored halos onto background!
+		float w = ( tcoc > 0.15 ) ? saturate( tcoc - r + 0.5 ) : 0.0;
+		const float ringAreaW = ( i < 6 ) ? 1.65 : 1.0;
+		w *= ringAreaW;
 		sum += s * w;
 		wsum += w;
 	}
 
-	return float4( sum / max( wsum, 1e-4 ), centerTap.a );
+	// Smoothly blend out of crisp focus across coc 0.5..1.5px (eliminates hard depth-contour step!)
+	const float3 blurredLin = lerp( safeCenter, sum / max( wsum, 1e-4 ), smoothstep( 0.5, 1.5, coc ) );
+	return float4( bHDR ? blurredLin : PostLinearToSRGB( blurredLin ), centerTap.a );
 }

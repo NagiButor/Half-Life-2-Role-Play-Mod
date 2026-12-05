@@ -33,7 +33,9 @@ PS_OUTPUT main( PS_INPUT i )
 	const float4 baseSample = tex2D( BaseTextureSampler, i.baseTexCoord );
 	const float3 worldPos = i.worldPos_projPosZ.xyz;
 
-	float3 worldNormal = normalize( cross( ddy( worldPos ), ddx( worldPos ) ) + 1e-6f );
+	const float3 rawGeomN = cross( ddy( worldPos ), ddx( worldPos ) );
+	const float geomN2 = dot( rawGeomN, rawGeomN );
+	float3 worldNormal = ( geomN2 > 1e-12f ) ? ( rawGeomN * rsqrt( geomN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 	if ( dot( worldNormal, g_vecCamOrigin.xyz - worldPos ) < 0.0f )
 		worldNormal = -worldNormal;
 

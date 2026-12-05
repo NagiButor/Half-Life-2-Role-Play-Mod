@@ -504,10 +504,11 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 			{
 				SetPixelShaderConstantGammaToLinear( 1, REFRACTTINT );
 			}
-			// Reflection tint
+			// Reflection tint (only apply stock 4x HDR_TYPE_INTEGER premultiply decode when deferred is OFF;
+			// deferred composite_ps30 writes unscaled linear radiance into _rt_WaterReflection!)
 			if( bReflection )
 			{
-				if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
+				if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER && !GetDeferredExt()->IsDeferredLightingEnabled() )
 				{
 					// Need to multiply by 4 in linear space since we premultiplied into
 					// the render target by .25 to get overbright data in the reflection render target.
@@ -562,7 +563,7 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 				1.0f, 
 				0.0f 
 			};
-			if (g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
+			if ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER && !GetDeferredExt()->IsDeferredLightingEnabled() )
 			{
 				// water overbright factor
 				c7[2] = 4.0;
@@ -644,13 +645,13 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 					c12[0] = ( vecSky.x + vecOpen.x * flScatter ) / flOpen;
 					c12[1] = ( vecSky.y + vecOpen.y * flScatter ) / flOpen;
 					c12[2] = ( vecSky.z + vecOpen.z * flScatter ) / flOpen;
-
-					const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
-					if ( ao.bEnabled && ao.vecApply.x > 0.0f && ao.vecApply.w > 0.0f )
-					{
-						pSkyVis = GetDeferredExt()->GetTexture_SSAO();
-						c12[3] = ao.vecApply.w;
-					}
+				}
+				// Always bind SkyVis (s7) independent of pLightAccum so water sun sparkles stay properly masked indoors!
+				const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
+				if ( ao.bEnabled && ao.vecApply.x > 0.0f && ao.vecApply.w > 0.0f )
+				{
+					pSkyVis = GetDeferredExt()->GetTexture_SSAO();
+					c12[3] = ao.vecApply.w;
 				}
 			}
 			if ( pLightAccum )
@@ -892,7 +893,20 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 
 			if( g_pConfig->bShowSpecular )
 			{
-				SetPixelShaderConstant( 2, REFLECTTINT, REFLECTBLENDFACTOR );
+				if ( g_pHardwareConfig->GetHDRType() != HDR_TYPE_NONE )
+				{
+					float reflectTint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+					params[REFLECTTINT]->GetVecValue( reflectTint, 3 );
+					reflectTint[0] = GammaToLinear( reflectTint[0] );
+					reflectTint[1] = GammaToLinear( reflectTint[1] );
+					reflectTint[2] = GammaToLinear( reflectTint[2] );
+					reflectTint[3] = params[REFLECTBLENDFACTOR]->GetFloatValue();
+					pShaderAPI->SetPixelShaderConstant( 2, reflectTint );
+				}
+				else
+				{
+					SetPixelShaderConstant( 2, REFLECTTINT, REFLECTBLENDFACTOR );
+				}
 			}
 			else
 			{

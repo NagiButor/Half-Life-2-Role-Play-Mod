@@ -14,7 +14,7 @@
 
 #pragma once
 #include "shaderlib/cshader.h"
-class sdk_water_ps20b_Static_Index
+class SDK_water_ps20b_Static_Index
 {
 	unsigned int m_nCONVERT_TO_SRGB : 2;
 	unsigned int m_nBASETEXTURE : 2;
@@ -114,7 +114,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	sdk_water_ps20b_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	SDK_water_ps20b_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 		m_nCONVERT_TO_SRGB = g_pHardwareConfig->NeedsShaderSRGBConversion();
 		m_nBASETEXTURE = 0;
@@ -149,10 +149,10 @@ public:
 	}
 };
 
-#define shaderStaticTest_sdk_water_ps20b psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_BLURRY_REFRACT + psh_forgot_to_set_static_FLOWMAP + psh_forgot_to_set_static_NORMAL_DECODE_MODE
+#define shaderStaticTest_SDK_water_ps20b psh_forgot_to_set_static_BASETEXTURE + psh_forgot_to_set_static_MULTITEXTURE + psh_forgot_to_set_static_REFLECT + psh_forgot_to_set_static_REFRACT + psh_forgot_to_set_static_ABOVEWATER + psh_forgot_to_set_static_BLURRY_REFRACT + psh_forgot_to_set_static_FLOWMAP + psh_forgot_to_set_static_NORMAL_DECODE_MODE
 
 
-class sdk_water_ps20b_Dynamic_Index
+class SDK_water_ps20b_Dynamic_Index
 {
 	unsigned int m_nPIXELFOGTYPE : 2;
 	unsigned int m_nWRITE_DEPTH_TO_DESTALPHA : 2;
@@ -179,7 +179,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	sdk_water_ps20b_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	SDK_water_ps20b_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 		m_nPIXELFOGTYPE = 0;
 		m_nWRITE_DEPTH_TO_DESTALPHA = 0;
@@ -196,5 +196,5 @@ public:
 	}
 };
 
-#define shaderDynamicTest_sdk_water_ps20b psh_forgot_to_set_dynamic_PIXELFOGTYPE + psh_forgot_to_set_dynamic_WRITE_DEPTH_TO_DESTALPHA
+#define shaderDynamicTest_SDK_water_ps20b psh_forgot_to_set_dynamic_PIXELFOGTYPE + psh_forgot_to_set_dynamic_WRITE_DEPTH_TO_DESTALPHA
 

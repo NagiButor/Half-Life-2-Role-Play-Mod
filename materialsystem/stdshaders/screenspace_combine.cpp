@@ -57,7 +57,16 @@ BEGIN_VS_SHADER( SCREENSPACE_COMBINE, "" )
 
 #if DEFCFG_DEFERRED_SHADING == 1
 			int w = 1, t = 1;
-			pShaderAPI->GetBackBufferDimensions( w, t );
+			ShaderViewport_t vp;
+			if ( pShaderAPI->GetViewports( &vp, 1 ) > 0 && vp.m_nWidth > 0 && vp.m_nHeight > 0 )
+			{
+				w = vp.m_nWidth;
+				t = vp.m_nHeight;
+			}
+			else
+			{
+				pShaderAPI->GetBackBufferDimensions( w, t );
+			}
 			float params[4] = { 1.0f / Max( w, 1 ), 1.0f / Max( t, 1 ), r_deferred_aa_mode.GetFloat(), clamp( r_deferred_aa_strength.GetFloat(), 0.0f, 1.0f ) };
 			pShaderAPI->SetPixelShaderConstant( 0, params );
 

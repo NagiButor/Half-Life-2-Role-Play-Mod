@@ -122,17 +122,24 @@ void UpdateFullScreenDepthTexture( void )
 	ITexture *pDepthTex = GetFullFrameDepthTexture();
 	CMatRenderContextPtr pRenderContext( materials );
 
+	// Copy strictly to the active viewport sub-rect so SpriteCard's LoadViewportTransformScaledIntoVertexShaderConstant
+	// samples exact matching pixel depth at r_hl2rpm_renderscale < 1.0 (e.g. 0.75)!
+	int vx = 0, vy = 0, vw = 0, vh = 0;
+	pRenderContext->GetViewport( vx, vy, vw, vh );
+	Rect_t vpRect = { vx, vy, vw, vh };
+	const bool bUseSubRect = ( vw > 0 && vh > 0 && ( vw < pDepthTex->GetActualWidth() || vh < pDepthTex->GetActualHeight() ) );
+
 	if( IsX360() )
 	{	
 		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, -1, NULL, NULL );
 	}
 	else if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
 	{
-		DeferredPostFX_BlitHDRToLDR( pRenderContext, pDepthTex, NULL, NULL );
+		DeferredPostFX_BlitHDRToLDR( pRenderContext, pDepthTex, bUseSubRect ? &vpRect : NULL, bUseSubRect ? &vpRect : NULL );
 	}
 	else
 	{
-		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, 0, NULL, NULL );
+		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, 0, bUseSubRect ? &vpRect : NULL, bUseSubRect ? &vpRect : NULL );
 	}
 
 	pRenderContext->SetFullScreenDepthTextureValidityFlag( true );

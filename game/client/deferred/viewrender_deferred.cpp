@@ -127,6 +127,14 @@ void DeferredSkyLUT_ForceRebuild()
 	DeferredUpdateSkyIBL( true );
 }
 
+void DeferredCSM_OnRTContentLost()
+{
+	if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() && view )
+	{
+		static_cast<CDeferredViewRender *>( view )->ResetCascadeDelay();
+	}
+}
+
 // the global light as committed to the shaders this frame (after the temporal smoothing,
 // before a lightning flash): what the LUT shaders will actually see
 static lightData_Global_t s_skyLightState;
@@ -871,8 +879,9 @@ void CRainOcclusionView::CommitData()
 	VMatrix a, b, c, d, screenToTexture;
 	render->GetMatricesForView( *this, &a, &b, &c, &d );
 	MatrixBuildScale( screenToTexture, 0.5f, -0.5f, 1.0f );
-	screenToTexture[0][3] = 0.5f;
-	screenToTexture[1][3] = 0.5f;
+	// D3D9 half-texel center alignment for rainmap UV lookups
+	screenToTexture[0][3] = 0.5f + 0.5f / (float)Max( width, 1 );
+	screenToTexture[1][3] = 0.5f + 0.5f / (float)Max( height, 1 );
 
 	VMatrix matWorldToTexture;
 	MatrixMultiply( screenToTexture, c, matWorldToTexture );
@@ -944,8 +953,9 @@ static ConVar r_deferred_shadow_proj_depth_bias( "r_deferred_shadow_proj_depth_b
 static void SetProjectedShadowDepthBias()
 {
 	CMatRenderContextPtr pRenderContext( materials );
+	const float flMinDepthBias = GetProjShadowDepthStep() * 2.0f;
 	pRenderContext->SetShadowDepthBiasFactors( r_deferred_shadow_proj_slope_bias.GetFloat(),
-		r_deferred_shadow_proj_depth_bias.GetFloat() );
+		Max( r_deferred_shadow_proj_depth_bias.GetFloat(), flMinDepthBias ) );
 }
 // HL2RPM: the old order (the weather constants carry the matrix of the previous rain map
 // render): for A/B of the one-frame flash it gave while walking
@@ -1229,10 +1239,10 @@ public:
 		void Setup();
 		void Draw();
 
-		// HL2RPM: what is above the water, seen from under it - the same camera as the main
-		// view and its G-buffer: the weather's fog and wet surfaces belong on it too (a tree in
-		// the fog was crisp as soon as the eye went under)
-		virtual void	OnPostOpaque() { WeatherRender_PostOpaque( *this ); }
+		// HL2RPM: above-water geometry seen from underwater uses EnableWorldFog() in composite_ps30
+		// (matches WeatherRender_GetForwardFog() cleanly per-pixel; calling WeatherRender_PostOpaque here
+		// would project the 16:9 main-view G-buffer depth onto the square _rt_WaterRefraction RT).
+		virtual void	OnPostOpaque() {}
 
 	private:
 		CUnderWaterViewDeferred *GetOuter() { return GET_OUTER( CUnderWaterViewDeferred, m_RefractionView ); }
@@ -1504,6 +1514,12 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 		DrawTranslucentModelsOpaqueParts( true );
 		bDetailSpritesDrawn = DrawDetailSpritesOpaque();
 	}
+	else if ( !bShadowDepth && !ShouldDrawTranslucents() )
+	{
+		// Planar puddle reflections skip translucents, so explicitly draw opaque submeshes of
+		// vehicles/buildings-with-windows/fading props (RENDER_GROUP_TRANSLUCENT_ENTITY) into the reflection!
+		DrawTranslucentModelsOpaqueParts( true );
+	}
 
 	if ( !bShadowDepth )
 	{
@@ -1564,7 +1580,7 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 					DetailObjectSystem()->SuppressTranslucentSprites( false );
 			}
 		}
-		else
+		else if ( !bShadowDepth )
 		{
 			// Draw translucent world brushes only, no entities
 			DrawTranslucentWorldInLeaves( false );
@@ -2047,7 +2063,8 @@ void CGlassViewDeferred::Draw()
 	const bool bCloudsValid = m_bReflection && WeatherRender_IsCloudTextureValid();
 	if ( bCloudsValid )
 		WeatherRender_SetCloudTextureValid( false );
-	if ( m_bReflection )
+	// Enable REFLECTVIEW for both glass reflection and glass refraction so composite_ps30
+	// reprojects SceneCopy and evaluates deferred point/spot ReflectLights!
 	{
 		const bool bReflectionOn = true;
 		QUEUE_FIRE( CommitReflectionView, bReflectionOn );
@@ -2082,7 +2099,6 @@ void CGlassViewDeferred::Draw()
 		const bool bSkipOn = true;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOn );
 	}
-	if ( m_bReflection )
 	{
 		const bool bReflectionOff = false;
 		QUEUE_FIRE( CommitReflectionView, bReflectionOff );
@@ -2133,12 +2149,12 @@ bool CPuddleReflViewDeferred::AdjustView( float waterHeight )
 	vecUp.z = -vecUp.z;
 	VectorAngles( vecForward, vecUp, angles );
 
-	// Capture exact world -> planar reflection texture UV matrix matching Push3DView
+	// Capture exact world -> planar reflection texture UV matrix matching Push3DView (+ D3D9 half-texel center!)
 	VMatrix matW2V, matV2P, matW2P, matW2Px, matScaleBias;
 	render->GetMatricesForView( *this, &matW2V, &matV2P, &matW2P, &matW2Px );
 	MatrixBuildScale( matScaleBias, 0.5f, -0.5f, 1.0f );
-	matScaleBias[0][3] = 0.5f;
-	matScaleBias[1][3] = 0.5f;
+	matScaleBias[0][3] = 0.5f + 0.5f / (float)Max( width, 1 );
+	matScaleBias[1][3] = 0.5f + 0.5f / (float)Max( height, 1 );
 	MatrixMultiply( matScaleBias, matW2P, m_matWorldToPuddleRefl );
 	return true;
 }
@@ -2954,13 +2970,13 @@ void CMainForwardViewDeferred::Draw()
 	}
 
 	// Draw non-deferred opaque entities (func_reflective_glass mirrors, UnlitGeneric light bulbs/screens, MonitorScreen;
-	// all DEFERRED_MODEL / EYES / TEETH / DECAL skip via Draw(false)). Ropes were already drawn before water/glass views!
-	g_bDeferredHoldRopes = true;
+	// all DEFERRED_MODEL / EYES / TEETH / DECAL skip via Draw(false)) AND true main-view ropes (never hold ropes here,
+	// because shadow & puddle sub-views wipe RopeManager's cache before CMainForwardViewDeferred runs!).
+	g_bDeferredHoldRopes = false;
 	if ( m_bRenderablesListBuilt && m_pRenderablesList )
 	{
 		DrawOpaqueRenderablesDeferred( false );
 	}
-	g_bDeferredHoldRopes = false;
 
 	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
@@ -3309,8 +3325,9 @@ void COrthoShadowView::CommitData()
 		matrix_scale_offset.y,
 		1.0f );
 
-	screenToTexture[0][3] = matrix_scale_offset.z;
-	screenToTexture[1][3] = matrix_scale_offset.w;
+	// D3D9 half-texel center alignment in tile-local UV (matches CRainOcclusionView::CommitData)
+	screenToTexture[0][3] = matrix_scale_offset.z + 0.5f / (float)Max( width, 1 );
+	screenToTexture[1][3] = matrix_scale_offset.w + 0.5f / (float)Max( height, 1 );
 
 	MatrixMultiply( screenToTexture, c, shadowData.matWorldToTexture );
 
@@ -3570,7 +3587,7 @@ static bool HasVisibleNPCInCascade( int iCascade, const cascade_t &cascade, cons
 	for ( int i = 1; i <= nHighest; ++i )
 	{
 		C_BaseEntity *pEnt = cl_entitylist->GetEnt( i );
-		if ( !pEnt || pEnt->IsDormant() || !pEnt->IsNPC() )
+		if ( !pEnt || pEnt->IsDormant() || ( !pEnt->IsNPC() && !pEnt->IsPlayer() ) )
 			continue;
 
 		const Vector delta = pEnt->GetAbsOrigin() - view.origin;
@@ -4110,13 +4127,22 @@ static void DeferredUnderwaterFog( const CViewSetup &view, const VisibleFogVolum
 
 static void CopySceneToSceneCopy( const CViewSetup &view )
 {
-	ITexture *pSceneCopy = GetDefRT_SceneCopy();
+	// Only copy into FP16 _rt_hl2rpm_scenecopy when the active scene target actually matches its format;
+	// otherwise use 8-bit _rt_FullFrameFB to avoid illegal D3D9 RGBA8 -> RGBA16F StretchRect calls!
+	ITexture *pSceneCopy = ( s_bHDRSceneActive || DeferredRenderScale_IsActive() ) ? GetDefRT_SceneCopy() : NULL;
 	if ( !pSceneCopy || pSceneCopy->IsError() )
 		pSceneCopy = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	if ( !pSceneCopy || pSceneCopy->IsError() )
 		return;
 
 	CMatRenderContextPtr pRenderContext( materials );
+	ITexture *pCurRT = pRenderContext->GetRenderTarget();
+	if ( pSceneCopy == GetDefRT_SceneCopy() && pCurRT != GetDefRT_Scene() )
+	{
+		pSceneCopy = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+		if ( !pSceneCopy || pSceneCopy->IsError() )
+			return;
+	}
 	Rect_t rect;
 	rect.x = view.x;
 	rect.y = view.y;
@@ -4429,12 +4455,9 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		DeferredWorldMesh_DebugDraw();
 	}
 
-	// Prepare main forward view (reused for held ropes right before planar sub-views and forward draw after)
+	// Prepare main forward view (draws true main-view ropes, water surfaces, mirrors, glass, and particles)
 	CRefPtr<CMainForwardViewDeferred> pForwardView = new CMainForwardViewDeferred( this );
 	pForwardView->Setup( view, fogVolumeInfo, waterInfo );
-
-	// 2) Draw held ropes BEFORE planar water/glass sub-views (sub-views reset RopeManager's cache!)
-	pForwardView->DrawHeldRopes();
 
 	// 3) Copy fresh lit + mirror-reflected + fogged scene -> _rt_hl2rpm_scenecopy for planar reflections & water
 	CopySceneToSceneCopy( view );
@@ -4464,6 +4487,7 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 			}
 			if ( pTargets[1] )
 			{
+				EnsureReflectLightsCommitted();
 				CRefPtr<CGlassViewDeferred> pRefractionView = new CGlassViewDeferred( this, false );
 				pRefractionView->Setup( view, bSubViewSkybox, glassPlane, pTargets[1] );
 				AddViewToScene( pRefractionView );
@@ -4489,6 +4513,7 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		}
 		else
 		{
+			EnsureReflectLightsCommitted();
 			CRefPtr<CUnderWaterViewDeferred> pUnderWaterView = new CUnderWaterViewDeferred( this );
 			pUnderWaterView->Setup( view, bSubViewSkybox, waterFogInfo, waterInfo );
 			pUnderWaterView->DrawWaterSubViewsOnly( bSubViewsRan );
@@ -4705,7 +4730,9 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		}
 
 		// HL2RPM: weather constants for this frame (clouds, sky, fog, rain...)
-		WeatherRender_CommitFrame( view, lightDataState );
+		// Pass pre-lightning s_skyLightState so lightning flashes never divide by thunderstorm flSunIntensity (16.7x cloud blowout),
+		// bake into the 16-frame Sky IBL atlas, or triple-flash rain streaks!
+		WeatherRender_CommitFrame( view, s_skyLightState );
 
 		if ( r_deferred_rainmap_debug_late.GetBool() )
 			bRainMapUpdated = RenderRainOcclusion( view );
@@ -4720,6 +4747,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 
 		// HL2RPM (Phase 2): Pre-lighting G-Buffer Rain Wetness & Puddles modifier (0 MB extra VRAM;
 		// modifies _rt_defNormals.rgb & _rt_defAlbedo.rgb BEFORE direct sun & lamp shading!)
+		if ( !building_cubemaps.GetBool() )
 		{
 			GPUPROF_SCOPE( "wet_gbuf" );
 			WeatherRender_WetGBuffer( view );
@@ -4743,8 +4771,15 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 	{
 		bResetLightAccum = true;
 
-		// no global light: weather is disabled for this frame
+		// no global light: clear global light state & disable weather so stale previous-map sun never leaks!
 		lightData_Global_t noLight;
+		noLight.bEnabled = false;
+		noLight.bShadow = false;
+		noLight.diff.Init( 0, 0, 0, 0 );
+		noLight.ambh.Init( 0, 0, 0, 0 );
+		noLight.ambl.Init( 0, 0, 0, 0 );
+		noLight.vecLight.Init( 0, 0, 1, 0 );
+		QUEUE_FIRE( CommitLightData_Global, noLight );
 		WeatherRender_CommitFrame( view, noLight );
 	}
 
@@ -4798,11 +4833,13 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 	Draw2DSkyboxDeferred( lightingView, nSkyboxVisible );
 
 	// 2) Full Deferred PBR Direct Sun + Hemisphere Sky Ambient + Split-Sum EnvSpec + Emissive
-	if ( !bResetLightAccum )
+	// Under DEFCFG_DEFERRED_SHADING == 1, LIGHTING_GLOBAL is also the sole pass that writes G-Buffer
+	// $selfillum emissives (and 3D-skybox IBL), so always run it even when sun/ambient are zeroed!
 	{
 		GPUPROF_SCOPE( "sun_pbr" );
+		const bool bShowDebug = !bResetLightAccum && bDrawDebugShadow;
 		DrawLightPassFullscreen(
-			GetDeferredManager()->GetDeferredMaterial( bDrawDebugShadow ? DEF_MAT_DEBUG_SHADOW_ORTHO : DEF_MAT_LIGHT_GLOBAL ),
+			GetDeferredManager()->GetDeferredMaterial( bShowDebug ? DEF_MAT_DEBUG_SHADOW_ORTHO : DEF_MAT_LIGHT_GLOBAL ),
 			lightingView.width, lightingView.height );
 	}
 
@@ -5586,7 +5623,7 @@ void CDeferredViewRender::DrawViewModels( const CViewSetup &view, bool drawViewm
 			}
 		}
 
-		if ( !UpdateRefractIfNeededByList( opaqueViewModelList ) && !bGBuffer )
+		if ( !bGBuffer && !UpdateRefractIfNeededByList( opaqueViewModelList ) )
 		{
 			UpdateRefractIfNeededByList( translucentViewModelList );
 		}
@@ -5615,9 +5652,14 @@ void CDeferredViewRender::DrawViewModels( const CViewSetup &view, bool drawViewm
 				}
 			}
 			DrawRenderablesInList( translucentViewModelList, STUDIO_TRANSPARENCY );
-			pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
-			                                          DEFERRED_RENDER_STAGE_INVALID );
 		}
+	}
+
+	// Always restore DEFERRED_RENDER_STAGE_INVALID even when no viewmodel drew (thirdperson/dead/unarmed)!
+	if ( !bGBuffer )
+	{
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE,
+		                                          DEFERRED_RENDER_STAGE_INVALID );
 	}
 
 	// Reset the depth range to the original values
@@ -5646,11 +5688,15 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	static int s_nRenderViewDepth = 0;
 	const bool bProfFrame = ( s_nRenderViewDepth++ == 0 );
 
+	CMatRenderContextPtr pRenderContext( materials );
+	ITexture *saveRenderTarget = pRenderContext->GetRenderTarget();
+	pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
+
 	// HL2RPM: Linear FP16 HDR scene target (_rt_hl2rpm_scene, RGBA16F) for both 1.0x native and
 	// <1.0x render scale; resolves via AgX/ACES tonemapping to the sRGB backbuffer before FXAA & HUD.
 	ITexture *pSceneRT = NULL;
 	bool bHDRScene = false;
-	if ( bProfFrame && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
+	if ( bProfFrame && saveRenderTarget == NULL && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
 	{
 		if ( DeferredHDRScene_IsActive() && DeferredPostFX_IsActive() )
 		{
@@ -5698,10 +5744,6 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	C_BaseAnimating::AutoAllowBoneAccess boneaccess( true, true );
 	VPROF( "CViewRender::RenderView" );
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
-
-	CMatRenderContextPtr pRenderContext( materials );
-	ITexture *saveRenderTarget = pRenderContext->GetRenderTarget();
-	pRenderContext.SafeRelease(); // don't want to hold for long periods in case in a locking active share thread mode
 
 	g_pClientShadowMgr->AdvanceFrame();
 	ServiceDeferredRTRefresh();
@@ -5796,8 +5838,9 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	g_ShaderEditorSystem->CustomPostRender();
 	#endif
 
-	// 1) Flicker-free Linear FP16 HDR Bokeh Depth of Field (runs on pSceneRT BEFORE tonemapping)
-	if ( !building_cubemaps.GetBool() )
+	// 1) Flicker-free Linear FP16 HDR Bokeh Depth of Field (runs on pSceneRT BEFORE tonemapping; main view only)
+	const bool bAllowPost = bProfFrame && !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping;
+	if ( bAllowPost )
 	{
 		GPUPROF_SCOPE( "dof" );
 		DeferredPostFX_DrawDoF( worldView, bHDRScene );
@@ -5821,9 +5864,9 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		postView.height = view.height;
 	}
 
-	const bool bFXAA = !building_cubemaps.GetBool() && ( r_deferred_aa.GetInt() >= 1 );
-	const bool bPostFX = !building_cubemaps.GetBool() && DeferredPostFX_IsActive();
-	const bool bDoPostFXAAOrCAS = !building_cubemaps.GetBool() && ( bFXAA || ( bPostFX && DeferredPostFX_WantsSharpen() ) );
+	const bool bFXAA = bAllowPost && ( r_deferred_aa.GetInt() >= 1 );
+	const bool bPostFX = bAllowPost && DeferredPostFX_IsActive();
+	const bool bDoPostFXAAOrCAS = bAllowPost && ( bFXAA || ( bPostFX && DeferredPostFX_WantsSharpen() ) );
 
 	bool bUpscalePushed = false;
 	if ( pSceneRT )
@@ -5831,7 +5874,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		const int sw = Max( 2, worldView.width ), sh = Max( 2, worldView.height );
 		const int W = Max( 2, view.width ), H = Max( 2, view.height );
 		CMatRenderContextPtr pRC( materials );
-		pRC->PushRenderTargetAndViewport( NULL, view.x, view.y, W, H );
+		pRC->PushRenderTargetAndViewport( saveRenderTarget, view.x, view.y, W, H );
 		bUpscalePushed = true;
 
 		if ( bPostFX )
@@ -5839,6 +5882,13 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 			GPUPROF_SCOPE( "postfx" );
 			CPUPROF_SCOPE( "postfx" );
 			DeferredPostFX_Draw( postView, pSceneRT, sw, sh, bHDRScene, bDoPostFXAAOrCAS );
+		}
+		else if ( pSceneRT->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F )
+		{
+			// Never StretchRect RGBA16F directly to 8-bit backbuffer (D3DERR_INVALIDCALL)!
+			Rect_t src = { 0, 0, sw, sh };
+			Rect_t dst = { view.x, view.y, W, H };
+			DeferredPostFX_BlitHDRToLDR( pRC, NULL, &src, &dst );
 		}
 		else
 		{
@@ -5936,7 +5986,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		engine->GrabPreColorCorrectedFrame( postView.x, postView.y, postView.width, postView.height );
 	}
 
-	PerformScreenSpaceEffects( 0, 0, postView.width, postView.height );
+	PerformScreenSpaceEffects( postView.x, postView.y, postView.width, postView.height );
 
 	// (the back buffer pushed for the frame brought up to it)
 	if ( bUpscalePushed )
@@ -6016,10 +6066,10 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		GPUProf_FrameEnd();
 	s_nRenderViewDepth--;
 
-	// Draw the 2D graphics
-	render->Push2DView( worldView, 0, saveRenderTarget, GetFrustum() );
+	// Draw the 2D graphics at native full-screen postView resolution (not scaled 3D worldView!)
+	render->Push2DView( postView, 0, saveRenderTarget, GetFrustum() );
 
-	Render2DEffectsPreHUD( worldView );
+	Render2DEffectsPreHUD( postView );
 
 	if ( whatToDraw & RENDERVIEW_DRAWHUD )
 	{
@@ -6163,9 +6213,9 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		pRenderContext.SafeRelease();
 	}
 
-	CDebugViewRender::Draw2DDebuggingInfo( worldView );
+	CDebugViewRender::Draw2DDebuggingInfo( postView );
 
-	Render2DEffectsPostHUD( worldView );
+	Render2DEffectsPostHUD( postView );
 
 	// We can no longer use the 'current view' stuff set up in ViewDrawScene
 	AllowCurrentViewAccess( false );
@@ -6241,12 +6291,12 @@ void CDeferredViewRender::ProcessDeferredGlobals( const CViewSetup &view )
 	frustumDeltas.Identity();
 	frustumDeltas.SetBasisVectors( frustum_cc, frustum_right, frustum_up );
 
-	// HL2RPM: world -> screen texture coords of this (main) view, for the planar
-	// reflection views that look their lighting up in its light buffer
+	// HL2RPM: world -> screen texture coords of this (main) view (+ exact D3D9 half-texel center alignment!)
 	{
 		VMatrix matScaleBias;
 		MatrixBuildScale( matScaleBias, 0.5f, -0.5f, 1.0f );
-		matScaleBias[0][3] = matScaleBias[1][3] = 0.5f;
+		matScaleBias[0][3] = 0.5f + 0.5f / (float)Max( view.width, 1 );
+		matScaleBias[1][3] = 0.5f + 0.5f / (float)Max( view.height, 1 );
 		VMatrix matWorldToScreenTex;
 		MatrixMultiply( matScaleBias, matViewProj, matWorldToScreenTex );
 		QUEUE_FIRE( CommitMainViewToScreenTex, matWorldToScreenTex );
@@ -6724,6 +6774,8 @@ void CAboveWaterViewDeferred::CRefractionView::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bReflectionOn = true;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOn );
 	const bool bSavedHDRScene = s_bHDRSceneActive;
 	if ( bSavedHDRScene )
 	{
@@ -6738,6 +6790,8 @@ void CAboveWaterViewDeferred::CRefractionView::Draw()
 		const bool bHDROn = true;
 		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
 	}
+	const bool bReflectionOff = false;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOff );
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;
@@ -6936,6 +6990,8 @@ void CUnderWaterViewDeferred::CRefractionView::Draw()
 		const bool bSkipOff = false;
 		QUEUE_FIRE( CommitMainViewSkySkip, bSkipOff );
 	}
+	const bool bReflectionOn = true;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOn );
 	const bool bSavedHDRScene = s_bHDRSceneActive;
 	if ( bSavedHDRScene )
 	{
@@ -6950,6 +7006,8 @@ void CUnderWaterViewDeferred::CRefractionView::Draw()
 		const bool bHDROn = true;
 		QUEUE_FIRE( CommitHDRSceneActive, bHDROn );
 	}
+	const bool bReflectionOff = false;
+	QUEUE_FIRE( CommitReflectionView, bReflectionOff );
 	if ( bSavedSkySkip )
 	{
 		s_bMainViewSkySkipActive = true;

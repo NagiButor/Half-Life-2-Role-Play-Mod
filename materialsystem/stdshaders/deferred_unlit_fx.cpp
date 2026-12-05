@@ -66,6 +66,16 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 
 	SHADER_DRAW
 	{
+		if ( pShaderAPI != NULL && pShaderShadow == NULL )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			if ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			{
+				Draw( false );
+				return;
+			}
+		}
+
 		const bool bAdditive = IS_FLAG_SET( MATERIAL_VAR_ADDITIVE );
 		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 		const bool bVertexColor = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR );
@@ -176,6 +186,13 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			{
 				vCol[3] = params[ALPHA]->GetFloatValue();
 			}
+			// ONE, ONE additive ignores output alpha, so apply $alpha directly into RGB!
+			if ( bOneOneAdditive )
+			{
+				vCol[0] *= vCol[3];
+				vCol[1] *= vCol[3];
+				vCol[2] *= vCol[3];
+			}
 			pShaderAPI->SetPixelShaderConstant( 0, vCol, 1 );
 
 			if ( IsHDREnabled() )
@@ -205,8 +222,18 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			};
 			pShaderAPI->SetPixelShaderConstant( 3, vVMDepthCtrl, 1 );
 
-			const int vw = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualWidth(), 1 ) : 1;
-			const int vh = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualHeight(), 1 ) : 1;
+			ShaderViewport_t vp;
+			int vw = 1, vh = 1;
+			if ( pShaderAPI->GetViewports( &vp, 1 ) > 0 && vp.m_nWidth > 0 && vp.m_nHeight > 0 )
+			{
+				vw = vp.m_nWidth;
+				vh = vp.m_nHeight;
+			}
+			else if ( pDepth && !pDepth->IsError() )
+			{
+				vw = Max( pDepth->GetActualWidth(), 1 );
+				vh = Max( pDepth->GetActualHeight(), 1 );
+			}
 			const float vInvVP[4] = { 1.0f / (float)vw, 1.0f / (float)vh, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
 		}

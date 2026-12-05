@@ -241,3 +241,26 @@ CON_COMMAND_F( r_deferred_rainraw_dump, "Debug: min / max / mean of the raw rain
 	Msg( "[rainraw] %dx%d: min %.5f max %.5f mean %.5f, %d%% at 1.0; center %.5f\n", w, h, flMin, flMax, flSum / ( w * h ),
 		nOne * 100 / ( w * h ), buf[ ( h / 2 ) * w + w / 2 ] );
 }
+
+class CSSAOShutdownSystem : public CAutoGameSystem
+{
+public:
+	CSSAOShutdownSystem() : CAutoGameSystem( "CSSAOShutdownSystem" ) {}
+	virtual void Shutdown()
+	{
+		IMaterial **mats[] = { &g_pMatSSAO, &g_pMatSSAOBlurH, &g_pMatSSAOBlurV, &g_pMatSkyVis, &g_pMatSkyVisWide };
+		for ( int i = 0; i < ARRAYSIZE( mats ); i++ )
+		{
+			if ( *mats[i] )
+			{
+				( *mats[i] )->DecrementReferenceCount();
+				*mats[i] = NULL;
+			}
+		}
+		g_tex_SSAO.Shutdown();
+		g_tex_SSAOBlur.Shutdown();
+		g_tex_SkyVis.Shutdown();
+		g_tex_SkyVisWide.Shutdown();
+	}
+};
+static CSSAOShutdownSystem s_SSAOShutdownSystem;

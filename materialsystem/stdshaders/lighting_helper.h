@@ -166,9 +166,18 @@ FORCEINLINE Vector4D MakeHalfAmbient( const Vector4D& ambient_low, const Vector4
 FORCEINLINE void CommitFullScreenTexel( IShaderDynamicAPI *pShaderAPI,
 	int iConstantRegister, float flScale = 1.0f )
 {
-	int w, t;
-	pShaderAPI->GetBackBufferDimensions( w, t );
-	float fl4[4] = { flScale / w, flScale / t, 0, 0 };
+	int w = 1, t = 1;
+	ShaderViewport_t vp;
+	if ( pShaderAPI->GetViewports( &vp, 1 ) > 0 && vp.m_nWidth > 0 && vp.m_nHeight > 0 )
+	{
+		w = vp.m_nWidth;
+		t = vp.m_nHeight;
+	}
+	else
+	{
+		pShaderAPI->GetBackBufferDimensions( w, t );
+	}
+	float fl4[4] = { flScale / Max( w, 1 ), flScale / Max( t, 1 ), 0, 0 };
 	pShaderAPI->SetPixelShaderConstant( iConstantRegister, fl4 );
 }
 

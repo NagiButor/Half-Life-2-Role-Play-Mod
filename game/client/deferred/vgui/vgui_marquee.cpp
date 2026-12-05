@@ -31,12 +31,10 @@ CVGUIMarquee::~CVGUIMarquee()
 void CVGUIMarquee::SetText( const wchar_t *pszText )
 {
 	delete [] m_pszText;
+	m_pszText = NULL;
 
 	if ( pszText == NULL || *pszText == '\0' )
-	{
-		pszText = NULL;
 		return;
-	}
 
 	int textLen = Q_wcslen( pszText ) + 1;
 	m_pszText = new wchar_t[ textLen ];

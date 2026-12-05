@@ -180,8 +180,18 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		};
 		pShaderAPI->SetPixelShaderConstant( 3, vVMDepthCtrl, 1 );
 
-		const int vw = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualWidth(), 1 ) : 1;
-		const int vh = ( pDepth && !pDepth->IsError() ) ? Max( pDepth->GetActualHeight(), 1 ) : 1;
+		ShaderViewport_t vp;
+		int vw = 1, vh = 1;
+		if ( pShaderAPI->GetViewports( &vp, 1 ) > 0 && vp.m_nWidth > 0 && vp.m_nHeight > 0 )
+		{
+			vw = vp.m_nWidth;
+			vh = vp.m_nHeight;
+		}
+		else if ( pDepth && !pDepth->IsError() )
+		{
+			vw = Max( pDepth->GetActualWidth(), 1 );
+			vh = Max( pDepth->GetActualHeight(), 1 );
+		}
 		const float vInvVP[4] = { 1.0f / (float)vw, 1.0f / (float)vh, 0.0f, 0.0f };
 		pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
 	}
@@ -236,6 +246,20 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 
 	SHADER_DRAW
 	{
+		// Skip opaque G-buffer / decal / shadow passes so kRenderNormal sprites never corrupt MRTs or cast shadow quads
+		if ( pShaderAPI != NULL && pShaderShadow == NULL && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			if ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			{
+				const int iMode = params[SPRITERENDERMODE]->GetIntValue();
+				const int nPasses = ( iMode == kRenderTransAlphaAdd || iMode == kRenderTransAddFrameBlend ) ? 2 : 1;
+				for ( int p = 0; p < nPasses; p++ )
+					Draw( false );
+				return;
+			}
+		}
+
 		SHADOW_STATE
 		{
 			pShaderShadow->EnableCulling( false );
@@ -405,9 +429,17 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 					pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
 					const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
-					const float flAlphaLin = powf( clamp( flFade * frameBlendAlpha, 0.0f, 1.0f ),
-						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f );
-					const float color[4] = { flAlphaLin, flAlphaLin, flAlphaLin, 1.0f };
+					const float flAlphaLin = powf( clamp( flFade, 0.0f, 1.0f ),
+						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f ) * clamp( frameBlendAlpha, 0.0f, 1.0f );
+					float tint[3] = { 1.0f, 1.0f, 1.0f };
+					if ( params[COLOR]->IsDefined() )
+						params[COLOR]->GetVecValue( tint, 3 );
+					const float color[4] = {
+						GammaToLinear( tint[0] ) * flAlphaLin,
+						GammaToLinear( tint[1] ) * flAlphaLin,
+						GammaToLinear( tint[2] ) * flAlphaLin,
+						1.0f
+					};
 					pShaderAPI->SetPixelShaderConstant( 0, color, 1 );
 
 					if ( IsHDREnabled() )
@@ -453,9 +485,17 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 					pShaderAPI->SetPixelShaderConstant( PSREG_EYEPOS_SPEC_EXPONENT, vEyePos_SpecExponent, 1 );
 
 					const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
-					const float flAlphaLin = powf( clamp( flFade * frameBlendAlpha, 0.0f, 1.0f ),
-						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f );
-					const float color[4] = { flAlphaLin, flAlphaLin, flAlphaLin, 1.0f };
+					const float flAlphaLin = powf( clamp( flFade, 0.0f, 1.0f ),
+						bHDRScene ? r_deferred_sprite_hdr_alpha_exp.GetFloat() : 2.2f ) * clamp( frameBlendAlpha, 0.0f, 1.0f );
+					float tint[3] = { 1.0f, 1.0f, 1.0f };
+					if ( params[COLOR]->IsDefined() )
+						params[COLOR]->GetVecValue( tint, 3 );
+					const float color[4] = {
+						GammaToLinear( tint[0] ) * flAlphaLin,
+						GammaToLinear( tint[1] ) * flAlphaLin,
+						GammaToLinear( tint[2] ) * flAlphaLin,
+						1.0f
+					};
 					pShaderAPI->SetPixelShaderConstant( 0, color, 1 );
 
 					if ( IsHDREnabled() )

@@ -149,26 +149,28 @@ def_light_t::~def_light_t()
 
 void def_light_t::DestroyMeshes()
 {
-	if ( IsPoint() )
-		return;
-
 	CMatRenderContextPtr pRenderContext( materials );
 
-	if ( pMesh_World )
+	if ( pMesh_World && pMesh_World != pMeshUnitSphere )
 		pRenderContext->DestroyStaticMesh( pMesh_World );
+	pMesh_World = NULL;
 
-	if ( pMesh_Volumetrics )
+	if ( pMesh_Volumetrics && pMesh_Volumetrics != pMeshUnitSphere )
 		pRenderContext->DestroyStaticMesh( pMesh_Volumetrics );
+	pMesh_Volumetrics = NULL;
 
-	if ( pMesh_VolumPrepass )
+	if ( pMesh_VolumPrepass && pMesh_VolumPrepass != pMeshUnitSphere )
 		pRenderContext->DestroyStaticMesh( pMesh_VolumPrepass );
+	pMesh_VolumPrepass = NULL;
 
 #if DEBUG
-	if ( pMesh_Debug )
+	if ( pMesh_Debug && pMesh_Debug != pMeshUnitSphere )
 		pRenderContext->DestroyStaticMesh( pMesh_Debug );
+	pMesh_Debug = NULL;
 
-	if ( pMesh_Debug_Volumetrics )
+	if ( pMesh_Debug_Volumetrics && pMesh_Debug_Volumetrics != pMeshUnitSphere )
 		pRenderContext->DestroyStaticMesh( pMesh_Debug_Volumetrics );
+	pMesh_Debug_Volumetrics = NULL;
 #endif
 }
 
@@ -177,7 +179,10 @@ void def_light_t::ShutdownSharedMeshes()
 	CMatRenderContextPtr pRenderContext( materials );
 
 	if ( pMeshUnitSphere )
+	{
 		pRenderContext->DestroyStaticMesh( pMeshUnitSphere );
+		pMeshUnitSphere = NULL;
+	}
 }
 
 def_light_t *def_light_t::AllocateFromKeyValues( KeyValues *pKV )
@@ -767,7 +772,11 @@ void def_light_t::UpdateRenderMesh()
 
 #if DEBUG
 	if ( pMesh_Debug != NULL )
-		pRenderContext->DestroyStaticMesh( pMesh_Debug );
+	{
+		if ( pMesh_Debug != pMeshUnitSphere )
+			pRenderContext->DestroyStaticMesh( pMesh_Debug );
+		pMesh_Debug = NULL;
+	}
 
 	pMesh_Debug = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TEXCOORD_SIZE( 0, 2 ),
 		TEXTURE_GROUP_OTHER,
@@ -779,7 +788,7 @@ void def_light_t::UpdateRenderMesh()
 		Assert( 0 );
 		break;
 	case DEFLIGHTTYPE_POINT:
-			BuildSphere( &pMesh_Debug );
+			BuildSphere( &pMesh_Debug, false );
 		break;
 	case DEFLIGHTTYPE_SPOT:
 			BuildCone( pMesh_Debug );
@@ -812,6 +821,12 @@ void def_light_t::UpdateRenderMesh()
 	if ( pWorldMaterial == NULL )
 		return;
 
+	if ( iLighttype == DEFLIGHTTYPE_POINT && pMeshUnitSphere != NULL )
+	{
+		pMesh_World = pMeshUnitSphere;
+		return;
+	}
+
 	pMesh_World = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ),
 		TEXTURE_GROUP_OTHER, pWorldMaterial );
 
@@ -831,7 +846,7 @@ void def_light_t::UpdateRenderMesh()
 
 void def_light_t::UpdateVolumetrics()
 {
-	if ( iLighttype == DEFLIGHTTYPE_POINT && pMesh_Volumetrics != NULL && pMesh_Volumetrics == pMeshUnitSphere )
+	if ( HasVolumetrics() && iLighttype == DEFLIGHTTYPE_POINT && pMesh_Volumetrics != NULL && pMesh_Volumetrics == pMeshUnitSphere )
 	{
 		return;
 	}
@@ -889,9 +904,16 @@ void def_light_t::UpdateVolumetrics()
 
 			if ( pVolumeMaterial != NULL )
 			{
-				pMesh_Volumetrics = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ),
-					TEXTURE_GROUP_OTHER, pVolumeMaterial );
-				BuildSphere( &pMesh_Volumetrics );
+				if ( pMeshUnitSphere != NULL )
+				{
+					pMesh_Volumetrics = pMeshUnitSphere;
+				}
+				else
+				{
+					pMesh_Volumetrics = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ),
+						TEXTURE_GROUP_OTHER, pVolumeMaterial );
+					BuildSphere( &pMesh_Volumetrics );
+				}
 			}
 		}
 		break;
@@ -979,9 +1001,9 @@ void def_light_t::BuildBox( IMesh *pMesh )
 	meshBuilder.End();
 }
 
-void def_light_t::BuildSphere( IMesh **pMesh )
+void def_light_t::BuildSphere( IMesh **pMesh, bool bUseSharedUnitSphere )
 {
-	if ( pMeshUnitSphere )
+	if ( bUseSharedUnitSphere && pMeshUnitSphere )
 	{
 		*pMesh = pMeshUnitSphere;
 		return;
@@ -1076,7 +1098,8 @@ void def_light_t::BuildSphere( IMesh **pMesh )
 
 	meshbuilder.End();
 
-	pMeshUnitSphere = *pMesh;
+	if ( bUseSharedUnitSphere )
+		pMeshUnitSphere = *pMesh;
 }
 
 void def_light_t::BuildCone( IMesh *pMesh )

@@ -11,6 +11,7 @@
 #include "deferred/deferred_gi.h"
 #include "deferred/deferred_postfx.h"
 #include "deferred/deferred_pom.h"
+#include "deferred/deferred_rt.h"
 #include "deferred/deferred_shared_common.h"
 
 #include "materialsystem/itexture.h"
@@ -290,15 +291,7 @@ bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir )
 	return s_bSunScreenValid;
 }
 
-void WeatherRender_LevelInit()
-{
-	s_bSunScreenValid = false;
-	g_bCloudHistoryValid = false;
-	g_bHavePrevViewProj = false;
-	g_bRainMapValid = false;
-	g_flRainMapTime = -100.0f;
-	g_bForceSkyIBLRebuild = true;
-}
+void WeatherRender_LevelInit();
 
 static inline float Luminance( const Vector &v )
 {
@@ -357,6 +350,24 @@ static Vector4D s_vecWeatherFogParams( 0, 0, 0, 0 );	// density /1000u, falloff 
 static float s_flWeatherFogEyeZ = 0.0f;
 static float s_flWeatherFogMaxDensity = 0.985f;
 static float s_flWeatherAerialDensity = 0.0f;			// aerial perspective extinction /1000u
+
+void WeatherRender_LevelInit()
+{
+	s_bSunScreenValid = false;
+	g_bCloudHistoryValid = false;
+	g_bHavePrevViewProj = false;
+	g_bRainMapValid = false;
+	g_flRainMapTime = -100.0f;
+	g_bForceSkyIBLRebuild = true;
+	s_bWeatherFogColorValid = false;
+	s_vecWeatherFogParams.Init();
+	s_flWeatherAerialDensity = 0.0f;
+}
+
+Vector WeatherRender_GetSkyLightDiffuse()
+{
+	return s_vecSkyLightDiff.AsVector3D();
+}
 static float s_flWeatherAerialStart = 150.0f;
 
 bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDensity )
@@ -392,10 +403,15 @@ bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDens
 	return true;
 }
 
+static bool s_bSkyLightEnabled = false;
+static bool s_bSkyLightShadow = false;
+
 void WeatherRender_SetSkyLight( const lightData_Global_t &light )
 {
 	s_vecSkyLightDir = light.vecLight;
 	s_vecSkyLightDiff = light.diff;
+	s_bSkyLightEnabled = light.bEnabled;
+	s_bSkyLightShadow = light.bShadow;
 }
 
 static void UpdateForwardMaterials( float flScale );
@@ -503,7 +519,12 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		// (0.15 in clear air before: with the rays coming from around the sun now - see
 		// weather_godrays_ps30 - a clear day shows them where the sun stands behind something)
 		float flStrength = ( 0.22f + p.flVolumetricDensity * 0.78f ) * flOnScreen * flHorizon * r_weather_godrays_strength.GetFloat();
-		flStrength *= Lerp( flNight, 1.0f, 0.25f );
+		// Compensate for night auto-exposure (~8x gain): keep clear-night moonlight subtle and scale up only in mist/fog!
+		const float flNightGodray = 0.022f + clamp( p.flVolumetricDensity, 0.0f, 1.0f ) * 0.095f;
+		flStrength *= Lerp( flNight, 1.0f, flNightGodray );
+		// When volumetric clouds are disabled, attenuate by sun intensity so heavy fog/overcast never blasts noon sunbeams!
+		if ( !WeatherRender_IsCloudTextureValid() )
+			flStrength *= clamp( p.flSunIntensity, 0.0f, 1.0f );
 		// light: the direct light above the clouds, dimmed like the sky it shines through
 		Vector vecColor = vecDirect * 0.18f;
 		data.vecGodRays0.Init( flX, flY, flStrength, (float)view.width / Max( view.height, 1 ) );
@@ -580,15 +601,28 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		vecAtmoRaw = Lerp( Clamp( p.flSkyDesaturation, 0.0f, 1.0f ), vecAtmoRaw, Vector( 0.93f, 0.97f, 1.03f ) * flAtmoLum );
 		vecAtmoRaw *= p.flSkyBrightness * flOvercastDim;
 
-		const float flInvW2 = 1.0f / 25.0f;
-		const float flAtmoL = Luminance( vecAtmoRaw );
-		const float flLcScale = ( 1.0f + flAtmoL * flInvW2 ) / ( flAtmoL + 1.0f );
-		for ( int i = 0; i < 3; i++ )
+		const bool bHDRScene = DeferredHDRScene_IsActive();
+		if ( bHDRScene )
 		{
-			const float c = Max( vecAtmoRaw[i], 0.0f );
-			const float tc = c * ( 1.0f + c * flInvW2 ) / ( c + 1.0f );
-			const float lc = c * flLcScale;
-			vecAtmoHorizon[i] = Clamp( lc + ( tc - lc ) * Clamp( tc, 0.0f, 1.0f ), 0.0f, 1.0f );
+			// Unified HL2RPM_SkyCompressHDR matching procsky_atmo, weather_post, and hl2rpm_sky_ibl in Linear FP16 HDR!
+			for ( int i = 0; i < 3; i++ )
+			{
+				const float c = Max( vecAtmoRaw[i] * 0.42f, 0.0f );
+				vecAtmoHorizon[i] = ( c * ( 1.0f + c * 0.05f ) ) / ( 1.0f + c * 0.20f );
+			}
+		}
+		else
+		{
+			const float flInvW2 = 1.0f / 25.0f;
+			const float flAtmoL = Luminance( vecAtmoRaw );
+			const float flLcScale = ( 1.0f + flAtmoL * flInvW2 ) / ( flAtmoL + 1.0f );
+			for ( int i = 0; i < 3; i++ )
+			{
+				const float c = Max( vecAtmoRaw[i], 0.0f );
+				const float tc = c * ( 1.0f + c * flInvW2 ) / ( c + 1.0f );
+				const float lc = c * flLcScale;
+				vecAtmoHorizon[i] = Clamp( lc + ( tc - lc ) * Clamp( tc, 0.0f, 1.0f ), 0.0f, 1.0f );
+			}
 		}
 	}
 
@@ -746,10 +780,20 @@ void WeatherRender_WetGBuffer( const CViewSetup &view )
 	if ( !g_pMatWetGBuf[0] || !g_pMatWetGBuf[1] || !g_pMatWetGBuf[2] )
 		return;
 
-	// Uses unused _rt_hl2rpm_scene as scratch BEFORE direct lighting runs!
+	// Uses unused _rt_hl2rpm_scene as scratch BEFORE direct lighting runs;
+	// fallback to _rt_FullFrameFB in native-resolution 8-bit LDR mode where _rt_hl2rpm_scene is not allocated!
 	ITexture *pScratch = GetDefRT_Scene();
 	if ( !pScratch || pScratch->IsError() )
+		pScratch = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+	if ( !pScratch || pScratch->IsError() )
 		return;
+	for ( int i = 1; i <= 2; i++ )
+	{
+		bool bFound = false;
+		IMaterialVar *pVar = g_pMatWetGBuf[i]->FindVar( "$scratchtex", &bFound, false );
+		if ( bFound && pVar )
+			pVar->SetTextureValue( pScratch );
+	}
 
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -858,6 +902,9 @@ void DeferredUpdateSkyIBL( bool bForce )
 	const float flCov = bWeather ? pSys->GetParams().flCloudCoverage : 0.0f;
 	const float flDark = bWeather ? pSys->GetParams().flCloudDarkness : 0.0f;
 	const float flFog = bWeather ? pSys->GetParams().flFogDensity : 0.0f;
+	const float flSkyBright = bWeather ? pSys->GetParams().flSkyBrightness : 1.0f;
+	const float flSkyDesat = bWeather ? pSys->GetParams().flSkyDesaturation : 0.0f;
+	const float flNight = bWeather ? pSys->GetNightFactor() : 0.0f;
 	const Vector curSun = s_vecSkyLightDir.AsVector3D();
 	const Vector curDiff = s_vecSkyLightDiff.AsVector3D();
 
@@ -867,6 +914,9 @@ void DeferredUpdateSkyIBL( bool bForce )
 	static float s_prevCov = -1.0f;
 	static float s_prevDark = -1.0f;
 	static float s_prevFog = -1.0f;
+	static float s_prevSkyBright = -1.0f;
+	static float s_prevSkyDesat = -1.0f;
+	static float s_prevNight = -1.0f;
 	static int s_iFollowUp = 0;
 
 	if ( g_bForceSkyIBLRebuild )
@@ -880,7 +930,10 @@ void DeferredUpdateSkyIBL( bool bForce )
 		|| ( curDiff - s_prevDiff ).LengthSqr() > 1e-4f
 		|| fabsf( flCov - s_prevCov ) > 0.005f
 		|| fabsf( flDark - s_prevDark ) > 0.01f
-		|| fabsf( flFog - s_prevFog ) > 0.005f;
+		|| fabsf( flFog - s_prevFog ) > 0.005f
+		|| fabsf( flSkyBright - s_prevSkyBright ) > 0.01f
+		|| fabsf( flSkyDesat - s_prevSkyDesat ) > 0.01f
+		|| fabsf( flNight - s_prevNight ) > 0.01f;
 
 	if ( bChanged )
 		s_iFollowUp = 4; // catches queued SkyView LUT & weather constant updates cleanly
@@ -898,6 +951,9 @@ void DeferredUpdateSkyIBL( bool bForce )
 	s_prevCov = flCov;
 	s_prevDark = flDark;
 	s_prevFog = flFog;
+	s_prevSkyBright = flSkyBright;
+	s_prevSkyDesat = flSkyDesat;
+	s_prevNight = flNight;
 
 	CMatRenderContextPtr pRenderContext( materials );
 
@@ -943,7 +999,8 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 
 	if ( bSSR )
 	{
-		pFB = GetDefRT_SceneCopy();
+		ITexture *pCurRT = pRenderContext->GetRenderTarget();
+		pFB = ( pCurRT == GetDefRT_Scene() ) ? GetDefRT_SceneCopy() : NULL;
 		if ( !pFB || pFB->IsError() )
 			pFB = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		if ( pFB && !pFB->IsError() )
@@ -1147,6 +1204,10 @@ void WeatherRender_Motes( const CViewSetup &view )
 	if ( !r_weather_motes.GetBool() || !pSys || !pSys->IsActive() || !g_pMatMotes || g_pMatMotes->IsErrorMaterial() )
 		return;
 
+	// Skip all 6000 quads when global sun/moon shadows are disabled (avoids sampling stale CSM depth)
+	if ( !s_bSkyLightEnabled || !s_bSkyLightShadow || ( s_vecSkyLightDiff.x + s_vecSkyLightDiff.y + s_vecSkyLightDiff.z ) < 1e-4f )
+		return;
+
 	BuildMotesMesh();
 	if ( !g_pMotesMesh )
 		return;
@@ -1294,7 +1355,7 @@ void WeatherRender_Lightning( const CViewSetup &view )
 	VectorNormalize( vecRight );
 
 	// HL2RPM: Dramatic HDR lightning channel silhouette (3 additive layers + HDR $color2 boost in lightning_bolt.vmt)
-	const float flCoreWidth = flRenderDist * clamp( 11.0f / bolt.flDistance, 0.0018f, 0.0075f );
+	const float flCoreWidth = flRenderDist * clamp( 11.0f / Max( bolt.flDistance, 100.0f ), 0.0018f, 0.0075f );
 	const float flBright = clamp( bolt.flBrightness * 2.2f, 0.0f, 1.0f ) * ( 0.55f + 0.45f * bolt.flVisibility );
 	const Vector vecOuterColor( 0.32f, 0.42f, 1.00f );
 	const Vector vecMidColor( 0.68f, 0.86f, 1.00f );
@@ -1636,11 +1697,15 @@ static void ScanForwardMaterials()
 	s_flForwardScale = -1.0f;	// apply on the next update
 }
 
-// mat_reloadallmaterials & co: the variables are as the files say again
+// mat_reloadallmaterials & co / device reset: RTs come back empty and variables are as files say again
 void WeatherRender_OnMaterialsRestored()
 {
 	s_flForwardScale = -1.0f;
 	s_bForwardForceRescan = true;
+	g_bRainMapValid = false;
+	g_bCloudHistoryValid = false;
+	g_bHavePrevViewProj = false;
+	g_bForceSkyIBLRebuild = true;
 }
 
 static bool IsDeferredShaderMaterial( IMaterial *pMat )
@@ -1751,6 +1816,11 @@ public:
 		DeferredPostFX_Shutdown();
 		DeferredPOM_Shutdown();
 		ShutdownWeatherTextures();
+		g_tex_Clouds[0].Shutdown();
+		g_tex_Clouds[1].Shutdown();
+		g_tex_CloudRaw.Shutdown();
+		g_tex_RainDepth.Shutdown();
+		g_tex_RainDummy.Shutdown();
 	}
 };
 static CWeatherRenderSystem g_WeatherRenderSystem;

@@ -124,14 +124,18 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float3 N = normalize( In.vWorldNormal_Depth.xyz );
 	float2 uv = In.vTexCoord;
+	// Compute screen-space UV gradients BEFORE DecalParallax so tex2Dgrad preserves clean mip selection
+	const float2 duvdx = ddx( uv );
+	const float2 duvdy = ddy( uv );
 
 #if BUMPMAP
-	const float3x3 TBN = CotangentFrame( N, In.vWorldPos, In.vTexCoord );
+	// Pass -In.vWorldPos (eye-to-point sign convention) so TBN aligns with +U/+V instead of inverting bumps & parallax!
+	const float3x3 TBN = CotangentFrame( N, -In.vWorldPos, In.vTexCoord );
 	if ( g_vecDecal.w > 0.0f )
 		uv = DecalParallax( uv, mul( TBN, g_vecOrigin - In.vWorldPos ) );
 #endif
 
-	const float4 tex = tex2D( sBase, uv );
+	const float4 tex = tex2Dgrad( sBase, uv, duvdx, duvdy );
 	clip( tex.a - 0.004f );
 
 #if PASS == 0
@@ -141,19 +145,31 @@ PS_OUTPUT main( const PS_INPUT In )
 	float3 worldNormal = N;
 #if BUMPMAP
 	{
-		const float3 n = tex2D( sNormal, uv ).xyz * 2.0f - 1.0f;
+		const float3 n = tex2Dgrad( sNormal, uv, duvdx, duvdy ).xyz * 2.0f - 1.0f;
 		worldNormal = normalize( mul( float3( n.xy * g_vecDecal2.x, n.z ), TBN ) );
 	}
 #endif
 
-	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, g_vecDecal.x );
+	const float flWet = saturate( g_vecDecal.z );
+	const float flDecalRough = lerp( g_vecDecal.x, max( g_vecDecal.x * 0.35f, 0.06f ), flWet );
+	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, flDecalRough );
 	const float2 octNormal = EncodeOctNormal( worldNormal );
+
+	// Remap DecalModulate RGB away from neutral 0.5 grey so feathered borders never paint chalky grey halos on dark walls!
+	const float3 decalRgb = saturate( ( tex.rgb - 0.5f ) / max( flCover, 0.25f ) + 0.5f );
 
 	// 1-Pass PBR Decal output (SeparateAlpha ZERO/ONE preserves all .a channels across RT0..RT2!):
 	// RT0 = _rt_defAlbedo (sRGB), RT1 = _rt_defNormals, RT2 = _rt_defMaterial
-	Out.vColor_0 = float4( saturate( tex.rgb ), flCover );
-	Out.vColor_1 = float4( octNormal, flRoughness, flCover );
-	Out.vColor_2 = float4( 0.0f, g_vecDecal.y, 0.0f, flCover );
+	// Unbumped decals preserve underlying brick/concrete normals (alpha=0); bumped decals sharpen oct-normal blend
+	// across feathered edges so octahedral fold interpolation never produces flipped normal rings!
+#if BUMPMAP
+	const float flNormAlpha = smoothstep( 0.42f, 0.58f, flCover );
+#else
+	const float flNormAlpha = 0.0f;
+#endif
+	Out.vColor_0 = float4( decalRgb, flCover );
+	Out.vColor_1 = float4( octNormal, flRoughness, flNormAlpha );
+	Out.vColor_2 = float4( 0.0f, saturate( lerp( g_vecDecal.y, max( g_vecDecal.y, 0.60f ), flWet ) ), 0.0f, flCover );
 #else
 	// Planar reflection / refraction sub-view fallback: classic DecalModulate
 	float3 color = lerp( float3( 0.5f, 0.5f, 0.5f ), tex.rgb, VertexAlpha( In ) );

@@ -76,10 +76,16 @@ float4 main( const PS_INPUT In ) : COLOR
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float d = tex2D( sDepth, In.vTexCoord ).x;
+	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
 
-	// the projected z of the engine's perspective: zFar * ( d - zNear ) / ( zFar - zNear );
-	// nothing drawn (sky): far
-	const float flProjZ = ( d > 0.1 ) ? ( d - g_vecProj.y ) * g_vecProj.x : 1e6;
+	// Decode compressed viewmodel depth ([0.25, 2.4] -> real linear depth) and treat 3D skybox as far (1e6)
+	// so soft particles fade cleanly around first-person weapons/hands instead of clipping out at depth 0!
+	float flProjZ = 1e6;
+	if ( d > 0.1f && !IsGBufferSkybox3D( flMeta ) )
+	{
+		const float flLinearD = ( d < 2.5f ) ? max( ( d - 0.5f ) / 0.03f, g_vecProj.y ) : d;
+		flProjZ = ( flLinearD - g_vecProj.y ) * g_vecProj.x;
+	}
 
 	const float flAlpha = saturate( SoftParticleDepth( flProjZ ) );
 

@@ -55,7 +55,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	float weight = 1.0;
 
 	const int NUM_SAMPLES = 12;
-	float2 stepUV = dir * ( radius / float( NUM_SAMPLES ) );
+	float2 stepUV = dir * ( min( dist, radius ) / float( NUM_SAMPLES ) );
 	float2 tap = uv;
 
 	[unroll]
@@ -63,7 +63,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	{
 		tap += stepUV;
 		tap = clamp( tap, 0.0.xx, 1.0.xx );
-		float d = tex2D( sDepth, tap ).x;
+		float d = tex2Dlod( sDepth, float4( tap, 0.0, 0.0 ) ).x;
 		occlusion += DepthToOcclusion( d ) * weight;
 		weight *= decay;
 	}

@@ -20,8 +20,16 @@ struct PS_INPUT
 	float2 vTexCoord			: TEXCOORD0;
 };
 
+// Prefer minimum WORLD depth (>= 2.5) whenever any tap is world geometry so compressed first-person
+// viewmodel depth ([0.25, 2.4]) NEVER dilates into Mip 1/2/3 and punches black/missing halos into
+// Volumetrics, SSGI, SSAO Blur, and Glossy SSR! Still preserves viewmodel depth when ALL non-sky taps are viewmodel.
 float MinNonSky( float a, float b )
 {
+	const bool aWorld = ( a >= 2.5f );
+	const bool bWorld = ( b >= 2.5f );
+	if ( aWorld && bWorld ) return min( a, b );
+	if ( aWorld ) return a;
+	if ( bWorld ) return b;
 	if ( a <= 0.1f ) return b;
 	if ( b <= 0.1f ) return a;
 	return min( a, b );

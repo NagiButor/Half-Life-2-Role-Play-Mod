@@ -92,7 +92,9 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	float dColumn = dCenter;
 	if ( dCenter >= 0.999f && dMinValid < 0.999f )
 		dColumn = dMinValid;
-	else if ( normal.z > 0.5f && nCoveredN >= 1.5f && dMinValid < flRoofThresh )
+	// Require >= 3 covered cardinal neighbors before snapping floor dColumn so open-air outdoor L-shaped
+	// building corners (2 neighbors touching walls) never snap into dark indoor-covered patches!
+	else if ( normal.z > 0.5f && nCoveredN >= 2.5f && dMinValid < flRoofThresh )
 		dColumn = dMinValid;
 
 	const float below = ( uvz.z - dColumn ) * g_vecSky.y;
@@ -143,9 +145,14 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 			const float dF1 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 32.0f, 0.0f, 0.0f ) ).x;
 			const float dF2 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 72.0f, 0.0f, 0.0f ) ).x;
 			const float dF3 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 116.0f, 0.0f, 0.0f ) ).x;
-			const float flFrontOpen = ( ( dF1 >= flOpenD && dF1 < 0.999f ) ? 0.45f : 0.0f )
-			                        + ( ( dF2 >= flOpenD && dF2 < 0.999f ) ? 0.35f : 0.0f )
-			                        + ( ( dF3 >= flOpenD && dF3 < 0.999f ) ? 0.20f : 0.0f );
+			const float bOpen1 = ( dF1 >= flOpenD && dF1 < 0.999f ) ? 1.0f : 0.0f;
+			const float bOpen2 = ( dF2 >= flOpenD && dF2 < 0.999f ) ? 1.0f : 0.0f;
+			const float bOpen3 = ( dF3 >= flOpenD && dF3 < 0.999f ) ? 1.0f : 0.0f;
+			// Gate far front-sky probes monotonically so a sealed narrow room (<72u from an exterior wall)
+			// cannot leak outdoor sky through a solid wall when dF1 is covered!
+			const float flFrontOpen = bOpen1 * 0.45f
+			                        + ( bOpen1 * 0.65f + 0.35f ) * bOpen2 * 0.35f
+			                        + ( bOpen2 * 0.70f + 0.30f ) * bOpen3 * 0.20f;
 			// Walls always obey their front hemisphere; floors/ceilings blend smoothly with bentNormal strength
 			const float flDirWeight = bWall ? 1.0f : smoothstep( 0.12f, 0.28f, checkLen );
 			vCover *= lerp( 1.0f, flFrontOpen, flDirWeight );
@@ -213,8 +220,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		sincos( phi, sn, cs );
 		const float2 dir2D = float2( cs, sn );
 
-		// 3D slice tangent vector in world space
-		const float3 rawSlice = dRdu * dir2D.x + dRdv * dir2D.y;
+		// 3D slice tangent vector in world space (weighted by g_vecAO2.xy = 1/w, 1/h to match aspect-corrected screen march!)
+		const float3 rawSlice = dRdu * ( dir2D.x * g_vecAO2.x ) + dRdv * ( dir2D.y * g_vecAO2.y );
 		const float3 sliceDir = normalize( rawSlice );
 		const float3 orthoDir = normalize( sliceDir - dot( sliceDir, V ) * V );
 		const float3 sliceAxis = cross( V, orthoDir );
@@ -279,24 +286,30 @@ float4 main( const PS_INPUT In ) : COLOR
 			}
 		}
 
-		// Clamp horizons to hemisphere around projected normal
-		const float h1 = nAngle + max( -FastAcos( maxCosNeg ) - nAngle, -GTAO_HALF_PI );
-		const float h2 = nAngle + min(  FastAcos( maxCosPos ) - nAngle,  GTAO_HALF_PI );
+		// Clamp horizons strictly to both sides of [nAngle - PI/2, nAngle + PI/2] around projected normal
+		const float h1 = clamp( -FastAcos( maxCosNeg ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
+		const float h2 = clamp(  FastAcos( maxCosPos ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
 
 		const float sinN = sin( nAngle );
-		const float iarc1 = ( cosN + 2.0f * h1 * sinN - cos( 2.0f * h1 - nAngle ) ) * 0.25f;
-		const float iarc2 = ( cosN + 2.0f * h2 * sinN - cos( 2.0f * h2 - nAngle ) ) * 0.25f;
-		const float sliceVis = saturate( projNLen * ( iarc1 + iarc2 ) );
+		const float safeCosN = max( cosN, 0.0f );
+		const float iarc1 = ( safeCosN + 2.0f * h1 * sinN - cos( 2.0f * h1 - nAngle ) ) * 0.25f;
+		const float iarc2 = ( safeCosN + 2.0f * h2 * sinN - cos( 2.0f * h2 - nAngle ) ) * 0.25f;
+		// Normalize per-slice visibility by the slice's unoccluded integral so 2-slice grazing surfaces
+		// never suffer 20-35% fixed-pattern darkening/variance!
+		const float iarcUnocc = max( safeCosN + nAngle * sinN, 0.05f );
+		const float sliceVis = max( projNLen * ( iarc1 + iarc2 ), 0.0f );
 
 		visSum += sliceVis;
-		weightSum += projNLen;
+		weightSum += projNLen * iarcUnocc;
 
-		// Unoccluded bisector direction in slice plane -> Bent Normal!
+		// Full 3D slice bent normal: restore out-of-plane component (sliceAxis * dot(N, sliceAxis))
+		// so bent normals are NEVER systematically biased ~18 deg toward the camera V!
 		const float bAngle = ( h1 + h2 ) * 0.5f;
 		float snB, csB;
 		sincos( bAngle, snB, csB );
-		const float3 sliceBent = V * csB + orthoDir * snB;
-		bentSum += sliceBent * max( sliceVis, 0.05f );
+		const float3 sliceBentRaw = ( V * csB + orthoDir * snB ) * projNLen + sliceAxis * dot( N, sliceAxis );
+		const float3 sliceBent = sliceBentRaw * rsqrt( max( dot( sliceBentRaw, sliceBentRaw ), 1e-6f ) );
+		bentSum += sliceBent * max( saturate( sliceVis / max( projNLen * iarcUnocc, 1e-4f ) ), 0.05f );
 	}
 
 	const float rawVis = saturate( visSum / max( weightSum, 1e-4f ) );

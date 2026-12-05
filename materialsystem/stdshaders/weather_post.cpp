@@ -128,15 +128,18 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			pShaderAPI->SetPixelShaderConstant( 3, w.vecFogColor.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 5, c5, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 6, light.vecLight.Base(), 1, true );
-			pShaderAPI->SetPixelShaderConstant( 7, light.diff.Base(), 1, true );
+			// Use pre-lightning sky light dir/diff so thunderstorm bolts never flash aerial Mie glow!
+			pShaderAPI->SetPixelShaderConstant( 6, w.bEnabled ? w.vecSkyLightDir.Base() : light.vecLight.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 7, w.bEnabled ? w.vecSkyLightDiff.Base() : light.diff.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 8, w.matRainMap.Base(), 3, true );
 
 			float flRainMap[4] = { w.vecRainMapParams.x, w.vecRainMapParams.y, w.vecRainMapParams.z, w.bRainMapValid ? 1.0f : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 11, flRainMap, 1, true );
 
 			const bool bFogOn = ( w.vecFogParams.x > 0.0f ) || ( flAerialDensity > 0.0f );
-			float flFlags[4] = { bFogOn ? 1.0f : 0.0f, 0.0f, w.vecSunColor.w, w.vecDebug.x };
+			// Night factor lives in w.vecMoonDir.w (NOT w.vecSunColor.w!)
+			const float flNightFactor = w.bEnabled ? WPClamp01( w.vecMoonDir.w ) : 0.0f;
+			float flFlags[4] = { bFogOn ? 1.0f : 0.0f, 0.0f, flNightFactor, w.vecDebug.x };
 			pShaderAPI->SetPixelShaderConstant( 12, flFlags, 1, true );
 
 			// HL2RPM: atmospheric aerial perspective constants (c18..c24, strictly below reserved c28..c31)
@@ -147,7 +150,8 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
 
 			ITexture *pSSAO = GetDeferredExt()->GetTexture_SSAO();
-			const bool bAO = ao.bEnabled && pSSAO != NULL && ao.vecApply.w > 0.0f;
+			// Require SkyVis active (ao.vecApply.x > 0.5) so r_deferred_skyvis 0 doesn't read 1.0 indoors!
+			const bool bAO = ao.bEnabled && pSSAO != NULL && ao.vecApply.w > 0.0f && ao.vecApply.x > 0.5f;
 			if ( bAO )
 				BindTexture( SHADER_SAMPLER6, pSSAO );
 			else

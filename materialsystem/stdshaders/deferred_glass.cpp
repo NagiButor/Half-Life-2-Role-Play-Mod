@@ -112,9 +112,9 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
-			// (the frame copy: linear on FP16 HDR, HW sRGB->linear on 8-bit LDR fallback)
+			// Linear FP16 HDR SceneCopy: disable HW sRGB read (matches hl2rpm_mirror & defpass_composite)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, DEFCFG_USE_SRGB_CONVERSION != 0 );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_sky_ibl (FP16)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
@@ -156,7 +156,11 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			const bool bSkybox = GetDeferredExt()->GetZScale() > 1.5f;
 
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
-			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
+			ITexture *pShadowTex = GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 );
+			if ( pShadowTex != NULL )
+				BindTexture( SHADER_SAMPLER1, pShadowTex );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 			ITexture *pRainDepth = GetDeferredExt()->GetTexture_RainMap();
 			const bool bRainMap = !bSkybox && w.bEnabled && w.bRainMapValid && pRainDepth != NULL;
 			if ( bRainMap )
@@ -179,13 +183,15 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			{
 				const shadowData_ortho_t &data = GetDeferredExt()->GetShadowData_Ortho( i );
 				pShaderAPI->SetPixelShaderConstant( 2 + i * 3, data.matWorldToTexture.Base(), 3, true );
-				pShaderAPI->SetPixelShaderConstant( 26 + i, data.vecUVTransform.Base(), 1, true );
+				// Store cascade UV transforms in c77..c79 to avoid clobbering reserved engine c28 (cFlashlightColor)!
+				pShaderAPI->SetPixelShaderConstant( 77 + i, data.vecUVTransform.Base(), 1, true );
 			}
 
 			// the sun's light; the light of the sky above, at the horizon and of the ground below
 			// (in the light buffer's units, as the composite's open sky, c36)
 			const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), w );
-			float c58[4] = { 0, 0, 0, bSkybox ? 0.0f : 1.0f };
+			const bool bShadow = !bSkybox && light.bEnabled && light.bShadow && pShadowTex != NULL;
+			float c58[4] = { 0, 0, 0, bShadow ? 1.0f : 0.0f };
 			float c59[4] = { 0.5f, 0.55f, 0.6f, 1.0f }, c60[4] = { 0.6f, 0.62f, 0.65f, 0.0f }, c61[4] = { 0.2f, 0.2f, 0.2f, 0.0f };
 			if ( light.bEnabled )
 			{
@@ -222,13 +228,12 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			// HL2RPM (Phase 3): Unified Depth-Pyramid SSR + Dynamic Prefiltered Sky IBL
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
 			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
-			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && !bSkybox && !GetDeferredExt()->IsReflectionView();
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
 			ITexture *pSceneCopy = GetDeferredExt()->IsHDRSceneActive() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
-			if ( bSSR && pSceneCopy && !pSceneCopy->IsError() )
+			const bool bHaveSceneCopy = ( pSceneCopy != NULL && !pSceneCopy->IsError() );
+			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && bHaveSceneCopy && !bSkybox && !GetDeferredExt()->IsReflectionView();
+			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
+			if ( bSSR )
 				BindTexture( SHADER_SAMPLER4, pSceneCopy );
-			else if ( bSSR )
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_FRAME_BUFFER_FULL_DEPTH );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
 

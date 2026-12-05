@@ -14,6 +14,8 @@
 #ifndef HL2RPM_SSR_FXC_H
 #define HL2RPM_SSR_FXC_H
 
+#include "common_pbr_fxc.h"
+
 // Fast Interleaved Gradient Noise (Jorge Jimenez 2014) - stable without TAA!
 float SSR_IGN( float2 screenPx )
 {
@@ -47,7 +49,7 @@ float SampleDepthPyramid( sampler sDepthMip, float2 uv, int level, float4 atlasI
 		sizePx = float2( max( floor( wQ * 0.5f ), 1.0f ), max( floor( hQ * 0.5f ), 1.0f ) );
 	}
 
-	const float2 px = originPx + 0.5f + saturate( uv ) * ( sizePx - 1.0f );
+	const float2 px = originPx + clamp( uv * sizePx, 0.5f, sizePx - 0.5f );
 	return tex2Dlod( sDepthMip, float4( px.x * invAW, px.y * invAH, 0.0f, 0.0f ) ).x;
 }
 
@@ -111,23 +113,25 @@ float3 TraceSSR_DepthPyramid(
 		{
 			if ( mipLevel > 0 )
 			{
-				// Conservative Hi-Z candidate hit: step back & refine at finer mip without re-climbing oscillation!
+				// Conservative Hi-Z candidate hit: step back & refine at finer mip without locking maxMip permanently at 0
 				t = tPrev + ( t - tPrev ) * 0.5f;
 				stepSize = max( stepSize * 0.5f, baseStep * 0.75f );
 				mipLevel = ( mipLevel > 1 ) ? ( mipLevel - 1 ) : 0;
-				maxMip = min( maxMip, mipLevel );
 				continue;
 			}
 
-			// Front-to-back crossing test computed without extra loop-carried registers (keeps deferred_glass <= 32 temps)
+			// Crossing test handling both forward (zR >= 0) and camera-facing (zR < 0) reflected rays
 			const float stepDZ = abs( ( t - tPrev ) * zR );
 			const float flCrossMargin = ( 3.0f + rayZ * 0.012f ) * thicknessScale;
-			if ( ( zP + zR * tPrev ) < mipD + flCrossMargin && behind < stepDZ * 1.15f + flCrossMargin )
+			const float prevRayZ = zP + zR * tPrev;
+			const bool bCrossed = ( zR >= 0.0f ) ? ( prevRayZ < mipD + flCrossMargin ) : ( behind < flCrossMargin * 2.0f );
+			if ( bCrossed && behind < stepDZ * 1.15f + flCrossMargin )
 			{
-				// 4-step binary refinement on Full-Res _rt_defProjDepth for sub-pixel crisp reflections
+				// 4-step binary refinement on Full-Res _rt_defProjDepth (handles BOTH zR >= 0 and camera-facing zR < 0 rays!)
 				float a = tPrev;
 				float b = t;
 				float2 uvHit = uv;
+				const bool bForwardRay = ( zR >= 0.0f );
 				[unroll]
 				for ( int k = 0; k < 4; k++ )
 				{
@@ -135,18 +139,22 @@ float3 TraceSSR_DepthPyramid(
 					const float3 cm = clipP + clipR * m;
 					const float2 uvm = cm.xy / max( cm.z, 1.0f );
 					const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
-					if ( dm > 2.5f && ( zP + zR * m - dm ) > 0.0f )
+					const float diffM = ( zP + zR * m ) - dm;
+					const bool bMoveHi = bForwardRay ? ( dm > 2.5f && diffM > 0.0f ) : ( dm <= 2.5f || diffM < 0.0f );
+					if ( bMoveHi )
 					{
 						b = m;
-						uvHit = uvm;
+						if ( bForwardRay ) uvHit = uvm;
 					}
 					else
 					{
 						a = m;
+						if ( !bForwardRay ) uvHit = uvm;
 					}
 				}
+				const float tFinal = bForwardRay ? b : a;
 
-				const float rayZf = zP + zR * b;
+				const float rayZf = zP + zR * tFinal;
 				const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
 				const float behindFinal = rayZf - dFinal;
 				const float flFinalThick = clamp( 5.0f + rayZf * 0.020f, 5.0f, 28.0f ) * thicknessScale + stepDZ * 0.12f;
@@ -241,7 +249,7 @@ float3 TraceSSR_MirrorScreenSpace(
 		return 0.0f;
 
 	const float fSteps = max( (float)maxSteps, 16.0f );
-	const float ds = sEnd / fSteps;
+	const float invSteps = 1.0f / fSteps;
 	const float flJit = ( SSR_IGN( screenPx ) - 0.5f ) * 0.15f;
 
 	float sPrev = 0.0f;
@@ -251,6 +259,7 @@ float3 TraceSSR_MirrorScreenSpace(
 	float hitB = 0.0f;
 	float hitStepDZ = 16.0f;
 	int hitStep = 0;
+	bool bHitFwd = true;
 
 	[loop]
 	for ( int i = 1; i <= 48; i++ )
@@ -258,7 +267,9 @@ float3 TraceSSR_MirrorScreenSpace(
 		if ( i > maxSteps )
 			break;
 
-		const float s = clamp( ( (float)i + flJit ) * ds, 0.0f, sEnd );
+		// Slightly denser stepping near origin (pow 1.28) catches thin contact bases (curbs/feet/walls) without 20px gaps!
+		const float uStep = saturate( ( (float)i + flJit ) * invSteps );
+		const float s = sEnd * pow( max( uStep, 1e-4f ), 1.28f );
 		const float2 uv = uv0 + duv * s;
 		const float invW = lerp( q0, q1, s );
 		const float rayZ = lerp( zq0, zq1, s ) / max( invW, 1e-6f );
@@ -266,19 +277,19 @@ float3 TraceSSR_MirrorScreenSpace(
 		const float d = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x;
 		const float stepDZ = abs( rayZ - prevRayZ );
 		const float behind = rayZ - d;
-		// True front-to-back crossing test: ray was in front of d at sPrev (prevRayZ < d + margin)
-		// and is now behind d at s. Never cap coarse thickness below stepDZ, so distant walls with
-		// large perspective depth strides never suffer Venetian-blind horizontal banding!
+		// Crossing test handling both rays heading away (rayZ >= prevRayZ) and toward camera (rayZ < prevRayZ, e.g. vertical windows/mirrors)
 		const float flCrossMargin = 2.0f + rayZ * 0.010f;
 		const float flCoarseMaxThick = stepDZ * 1.15f + flCrossMargin;
+		const bool bCrossed = ( rayZ >= prevRayZ ) ? ( prevRayZ < d + flCrossMargin ) : ( behind < flCrossMargin * 2.5f );
 
-		if ( d > 2.5f && behind > ( ( i == 1 ) ? 0.5f : 0.0f ) && prevRayZ < d + flCrossMargin && behind < flCoarseMaxThick )
+		if ( d > 2.5f && behind > ( ( i == 1 ) ? 0.5f : 0.0f ) && bCrossed && behind < flCoarseMaxThick )
 		{
 			bHit = true;
 			hitA = sPrev;
 			hitB = s;
 			hitStepDZ = stepDZ;
 			hitStep = i;
+			bHitFwd = ( rayZ >= prevRayZ );
 			break;
 		}
 
@@ -289,7 +300,7 @@ float3 TraceSSR_MirrorScreenSpace(
 	if ( !bHit )
 		return 0.0f;
 
-	// 6-step binary refinement (64x precision) on Full-Res _rt_defProjDepth for razor-sharp, continuous facades
+	// 6-step binary refinement (64x precision) on Full-Res _rt_defProjDepth (handles BOTH forward and camera-facing rays!)
 	float a = hitA;
 	float b = hitB;
 	float2 uvHit = uv0 + duv * b;
@@ -301,19 +312,23 @@ float3 TraceSSR_MirrorScreenSpace(
 		const float invWm = lerp( q0, q1, m );
 		const float rayZm = lerp( zq0, zq1, m ) / max( invWm, 1e-6f );
 		const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
-		if ( dm > 2.5f && ( rayZm - dm ) > 0.0f )
+		const float diffM = rayZm - dm;
+		const bool bMoveHi = bHitFwd ? ( dm > 2.5f && diffM > 0.0f ) : ( dm <= 2.5f || diffM < 0.0f );
+		if ( bMoveHi )
 		{
 			b = m;
-			uvHit = uvm;
+			if ( bHitFwd ) uvHit = uvm;
 		}
 		else
 		{
 			a = m;
+			if ( !bHitFwd ) uvHit = uvm;
 		}
 	}
 
-	const float invWf = lerp( q0, q1, b );
-	const float rayZf = lerp( zq0, zq1, b ) / max( invWf, 1e-6f );
+	const float sFinal = bHitFwd ? b : a;
+	const float invWf = lerp( q0, q1, sFinal );
+	const float rayZf = lerp( zq0, zq1, sFinal ) / max( invWf, 1e-6f );
 	const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
 	const float behindFinal = rayZf - dFinal;
 	const float flFinalThick = clamp( 4.0f + rayZf * 0.018f, 4.0f, 30.0f ) + hitStepDZ * 0.10f;

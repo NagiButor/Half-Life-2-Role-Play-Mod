@@ -65,7 +65,8 @@ float3x3 CotangentFrame( float3 N, float3 p, float2 uv )
 float3 Specular( float3 N, float3 V, float3 L, float3 F0, float a )
 {
 	const float a2 = a * a;
-	const float3 H = normalize( V + L );
+	const float3 Hraw = V + L;
+	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NH = saturate( dot( N, H ) );
 	const float NL = saturate( dot( N, L ) );
 	const float NV = saturate( dot( N, V ) ) + 1e-3f;
@@ -74,7 +75,9 @@ float3 Specular( float3 N, float3 V, float3 L, float3 F0, float a )
 	const float k = a * 0.5f;
 	const float flD = a2 / ( d * d + 1e-6f );
 	const float flG = 0.25f / ( ( NL * ( 1.0f - k ) + k ) * ( NV * ( 1.0f - k ) + k ) );
-	const float3 F = F0 + ( 1.0f - F0 ) * pow( 1.0f - VH, 5.0f );
+	const float omVH = 1.0f - VH;
+	const float omVH2 = omVH * omVH;
+	const float3 F = F0 + ( 1.0f - F0 ) * ( omVH2 * omVH2 * omVH );
 	return min( flD * flG, 16.0f ) * F * NL;
 }
 
@@ -82,7 +85,7 @@ float3 Specular( float3 N, float3 V, float3 L, float3 F0, float a )
 float3 Studio( float3 R, float roughness )
 {
 	const float3 room = lerp( float3( 0.05f, 0.05f, 0.05f ), float3( 0.40f, 0.43f, 0.48f ), smoothstep( 0.4f, 1.0f, R.z * 0.5f + 0.5f ) );
-	const float flBox = pow( saturate( dot( R, LIGHT_KEY ) ), lerp( 40.0f, 3.0f, roughness ) );
+	const float flBox = pow( max( saturate( dot( R, LIGHT_KEY ) ), 1e-5f ), lerp( 40.0f, 3.0f, roughness ) );
 	return room + float3( 1.2f, 1.15f, 1.05f ) * flBox * lerp( 1.0f, 0.3f, roughness );
 }
 
@@ -112,7 +115,8 @@ float4 main( const PS_INPUT In ) : COLOR0
 		const float4 bump = tex2D( sBump, In.vTexCoord );
 		flBumpAlpha = bump.a;
 		const float3 n = bump.xyz * 2.0f - 1.0f;
-		N = normalize( mul( n, CotangentFrame( N, In.vWorldPos, In.vTexCoord ) ) );
+		// Pass -In.vWorldPos so CotangentFrame aligns with +U/+V instead of inverting normal maps!
+		N = normalize( mul( n, CotangentFrame( N, -In.vWorldPos, In.vTexCoord ) ) );
 	}
 #endif
 

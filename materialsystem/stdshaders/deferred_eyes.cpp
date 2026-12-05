@@ -63,7 +63,7 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 	{
 		LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
 		LoadTexture( IRIS, TEXTUREFLAGS_SRGB );
-		LoadTexture( GLINT );
+		LoadTexture( GLINT, TEXTUREFLAGS_SRGB );
 
 		defParms_shadow parms_shadow;
 		SetupParmsShadow( parms_shadow );
@@ -142,7 +142,7 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, true );
 
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
 			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
@@ -183,12 +183,21 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
 
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			float flWorldLum = 1.0f;
+			if ( w.bEnabled )
+				flWorldLum = clamp( w.vecSkyZenith.w, 0.04f, 1.0f );
+			else if ( g.bEnabled )
+				flWorldLum = clamp( ( g.diff.x + g.ambh.x ) * 0.3f + ( g.diff.y + g.ambh.y ) * 0.59f + ( g.diff.z + g.ambh.z ) * 0.11f, 0.04f, 1.0f );
+
 			float fGlintDamping = max( 0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
 			const float fDimGlint = 0.01f;
 			if ( fGlintDamping > fDimGlint )
 				fGlintDamping = 1.0f;
 			else
 				fGlintDamping *= SimpleSplineRemapVal( fGlintDamping, 0.0f, fDimGlint, 0.0f, 1.0f );
+			fGlintDamping *= flWorldLum;
 
 			const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
 			const float c0[4] = {
@@ -217,7 +226,8 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
 				if ( params[ENTITYORIGIN]->IsDefined() )
 					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
-				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+				// CONST_6 matches SDK_eyes_vs20.fxc const4 (CONST_5 is cGlintProjectionV!)
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, timeVec, 1 );
 			}
 		}
 
@@ -240,7 +250,7 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, true );
 
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
 			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
@@ -283,23 +293,33 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
 			SET_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
 
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			float flWorldLum = 1.0f;
+			if ( w.bEnabled )
+				flWorldLum = clamp( w.vecSkyZenith.w, 0.04f, 1.0f );
+			else if ( g.bEnabled )
+				flWorldLum = clamp( ( g.diff.x + g.ambh.x ) * 0.3f + ( g.diff.y + g.ambh.y ) * 0.59f + ( g.diff.z + g.ambh.z ) * 0.11f, 0.04f, 1.0f );
+
 			float fGlintDamping = max( 0.0f, min( pShaderAPI->GetAmbientLightCubeLuminance(), 1.0f ) );
 			const float fDimGlint = 0.01f;
 			if ( fGlintDamping > fDimGlint )
 				fGlintDamping = 1.0f;
 			else
 				fGlintDamping *= SimpleSplineRemapVal( fGlintDamping, 0.0f, fDimGlint, 0.0f, 1.0f );
+			fGlintDamping *= flWorldLum;
 
 			float vPSConst0[4] = { params[DILATION]->GetFloatValue(), fGlintDamping, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 0, vPSConst0, 1 );
 
-			const lightData_Global_t &g = GetDeferredExt()->GetLightData_Global();
+			const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), w );
+			const float flSunUp = g.bEnabled ? clamp( g.vecLight.z * 3.0f, 0.0f, 1.0f ) : 0.0f;
 			float c1[4] = { g.vecLight.x, g.vecLight.y, g.vecLight.z, 0.0f };
-			float c2[4] = { g.bEnabled ? g.diff.x : 0.0f, g.bEnabled ? g.diff.y : 0.0f, g.bEnabled ? g.diff.z : 0.0f, 0.0f };
+			float c2[4] = { g.bEnabled ? ( g.diff.x * flSunUp ) : 0.0f, g.bEnabled ? ( g.diff.y * flSunUp ) : 0.0f, g.bEnabled ? ( g.diff.z * flSunUp ) : 0.0f, 0.0f };
 			float c3[4] = {
-				g.bEnabled ? ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) : 0.25f,
-				g.bEnabled ? ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) : 0.25f,
-				g.bEnabled ? ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.x * 0.6f + g.ambl.x * 0.4f ) * flSkyBoost ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.y * 0.6f + g.ambl.y * 0.4f ) * flSkyBoost ) : 0.25f,
+				g.bEnabled ? ( ( g.ambh.z * 0.6f + g.ambl.z * 0.4f ) * flSkyBoost ) : 0.25f,
 				0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 1, c1, 1 );
@@ -324,7 +344,8 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 				float timeVec[4] = { 0.0f, 0.0f, 0.0f, curTime };
 				if ( params[ENTITYORIGIN]->IsDefined() )
 					params[ENTITYORIGIN]->GetVecValue( timeVec, 3 );
-				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, timeVec, 1 );
+				// CONST_6 matches SDK_eyes_vs20.fxc const4 (CONST_5 is cGlintProjectionV!)
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, timeVec, 1 );
 			}
 		}
 

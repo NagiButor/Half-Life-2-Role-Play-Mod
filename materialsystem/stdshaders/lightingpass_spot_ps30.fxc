@@ -76,8 +76,12 @@ float SpotReceiverPlaneDepthBias( float3 shadowProj, float clipW, float4x4 spotW
 	float det    = dUVdx.x * dUVdy.y - dUVdx.y * dUVdy.x;
 	float absDet = abs( det );
 
+	// Reject silhouette depth discontinuities before solving receiver plane (prevents 6-texel light-leak halos!)
+	const float maxStepSqr = max( dot( vecPosDx, vecPosDx ), dot( vecPosDy, vecPosDy ) );
+	const float discGuard = 1.0f - smoothstep( 16.0f, 144.0f, maxStepSqr );
+
 	float bias = 0.0f;
-	if ( absDet > 1e-7f )
+	if ( absDet > 1e-7f && discGuard > 0.01f )
 	{
 		float invDet = 1.0f / det;
 		float2 dZduv = float2(
@@ -85,7 +89,7 @@ float SpotReceiverPlaneDepthBias( float3 shadowProj, float clipW, float4x4 spotW
 			dZdy * dUVdx.x - dZdx * dUVdy.x ) * invDet;
 
 		float rawBias = ( abs( dZduv.x ) + abs( dZduv.y ) ) * g_vecShadowMappingTweaks_0.z;
-		float rpdbConfidence = smoothstep( 1e-6f, 1e-4f, absDet );
+		float rpdbConfidence = smoothstep( 1e-6f, 1e-4f, absDet ) * discGuard;
 		bias = rawBias * rpdbConfidence;
 	}
 	return bias;
@@ -113,14 +117,14 @@ float ApplySpotReceiverDepthBias_Debug( float shadowDepth, float viewFwdDot, flo
 	float oneTexelDepth = spotBias.x / max( viewZ, 0.001f );
 	float cosA = max( abs( viewFwdDot ), 0.01f );
 	float tanA = min( sqrt( 1.0f - cosA * cosA ) / cosA, 10.0f );
-	float constTerm = 0.75f + cosA * 0.25f;
-	float slopeTerm = 3.0f * tanA;
+	float constTerm = 0.25f + cosA * 0.1f;
+	float slopeTerm = 0.2f * tanA;
 	float biasTexels = constTerm + slopeTerm;
 	float rpdbDepth  = SpotReceiverPlaneDepthBias( shadowProj, clipW, spotWorldToTexture, vecPosDx, vecPosDy );
 	float rpdbTexels = rpdbDepth / max( oneTexelDepth, 1e-7f );
 	float rpdbUsed   = max( rpdbTexels - biasTexels, 0.0f );
-	biasTexels = min( max( biasTexels, rpdbTexels ), 12.0f );
-	dbgComponents = float3( constTerm, slopeTerm, rpdbUsed ) / 12.0f;
+	biasTexels = min( max( biasTexels, rpdbTexels ), 6.0f );
+	dbgComponents = float3( constTerm, slopeTerm, rpdbUsed ) / 6.0f;
 	return shadowDepth - oneTexelDepth * biasTexels;
 }
 
@@ -134,7 +138,8 @@ float3 ToShadowSpace_Spot( float3 worldPos, float viewFwdDot, float3 vecNormal, 
 	float4 clip = mul( float4( worldPos, 1 ), spotWorldToTexture );
 	outClipW = clip.w;
 	outViewZ = max( clip.w, spotBias.z );
-	clip.xyz /= clip.w;
+	const float safeW = ( abs( clip.w ) > 1e-4f ) ? clip.w : 1e-4f;
+	clip.xyz /= safeW;
 	return clip.xyz;
 }
 
@@ -169,7 +174,7 @@ float3 ShadeSpotPBR( float3 albedo, float ao, float roughness, float metalness, 
 		}
 	}
 
-	const float3 bounce = lightAmb * albedo * ( ( 1.0f - metalness ) * ao * ( 1.0f - NdotL * flShadow ) * flFade * 0.65f );
+	const float3 bounce = lightAmb * albedo * ( ( 1.0f - metalness ) * ao * lerp( 0.15f, 1.0f, flShadow ) * ( 1.0f - NdotL * flShadow ) * flFade * 0.65f );
 	return direct + bounce;
 }
 
@@ -191,6 +196,11 @@ PS_OUTPUT main( const PS_INPUT In )
 #endif
 
 	const float flDepth = tex2D( sDepth, vecTexcoords ).x;
+	// Uncompress viewmodel depth ([0.25, 2.4]) and hoist ddx/ddy BEFORE clip() so sky silhouettes never corrupt SpotReceiverPlaneDepthBias!
+	const float flEffDepth = ( flDepth < 2.5f ) ? ( 8.0f + flDepth * 5.0f ) : flDepth;
+	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flEffDepth;
+	const float3 vecPosDx = ddx( worldPos );
+	const float3 vecPosDy = ddy( worldPos );
 
 #if USEWORLDTRANSFORM
 	clip( min( flDepth - 0.1f, DEPTH_RECONSTRUCTION_LIMIT - flDepth ) );
@@ -198,16 +208,14 @@ PS_OUTPUT main( const PS_INPUT In )
 	clip( min( flDepth - 0.1f, DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN - flDepth ) );
 #endif
 
-	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flDepth;
-	const float3 vecPosDx = ddx( worldPos );
-	const float3 vecPosDy = ddy( worldPos );
-
 	const float4 gbufN = tex2D( sNormals, vecTexcoords );
 	const float3 flNormal = DecodeOctNormal( gbufN.rg );
 	const float flRoughness = clamp( gbufN.b, 0.04f, 1.0f );
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	if ( bSkybox )
+		clip( -1 );
 
 	const float4 gbufA = tex2D( sAlbedo, vecTexcoords ); // Linear via HW sRGB read!
 	const float3 flAlbedo = gbufA.rgb;
@@ -215,7 +223,7 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float4 gbufM = tex2D( sMaterial, vecTexcoords );
 	const float flMetalness = gbufM.r;
-	const float flDielectricF0 = gbufM.g * 0.08f;
+	const float flDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : ( gbufM.g * 0.08f );
 	const float flTransmission = gbufM.b;
 
 	const float3 worldRayInv = normalize( -vecWorldRay );
@@ -248,33 +256,40 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				const float dist = sqrt( distSqr );
 				const float3 L = -vecDelta / max( dist, 1e-4f );
-				const float viewFwdDot = abs( dot( L, flNormal ) );
+				const float rawNL = dot( flNormal, L );
+				const float viewFwdDot = abs( rawNL );
+				const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
 				const float4 spotBias = g_flMixedData[ iDataIndex + 9 ];
-				const float sinAngle = sqrt( saturate( 1.0f - viewFwdDot * viewFwdDot ) );
 
 				float spotViewZ, spotClipW;
-				const float3 depthPos = ToShadowSpace_Spot( worldPos + flNormal * ( sinAngle * 2.0f ),
-					viewFwdDot, flNormal, spotBias, spotWorldToTexture, spotViewZ, spotClipW );
+				// Single proportional normal-offset bias inside ToShadowSpace_Spot (no redundant +2.0u shift causing peter-panning!)
+				const float3 depthPos = ToShadowSpace_Spot( worldPos,
+					viewFwdDot, shadowN, spotBias, spotWorldToTexture, spotViewZ, spotClipW );
+				const float3 clipProj = clipCheck.xyz / max( clipCheck.w, 1e-4f );
+				const float2 cookieUV = clipProj.xy;
 
-				const float inside = 1.0f - any( floor( depthPos.xyz ) );
+				// Use un-offset clipProj.z for frustum bounds so normal-offset near zNear/zFar never clips cookie to black!
+				const float inside = ( spotClipW > 0.0f ) ? ( 1.0f - any( floor( clipProj ) ) ) : 0.0f;
 				float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 				flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade ) * inside;
 
 				[branch]
 				if ( flFade > 0.0005f )
 				{
-					float flShadow = 1.0f;
-					const float rawNL = dot( flNormal, L );
+					// Default flShadow = 0.0 when shadow lookup is skipped so occluded back-faces behind walls never leak 100% lightAmb!
+					float flShadow = 0.0f;
 					[branch]
-					if ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN )
+					if ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f )
 					{
 						const float depthBiased = ApplySpotReceiverDepthBias( depthPos.z, viewFwdDot, spotViewZ, depthPos, spotClipW, spotWorldToTexture, vecPosDx, vecPosDy, spotBias );
 						flShadow = PerformProjectedShadow( sMixedSampler[ iSamplerIndex ],
-							float3( depthPos.xy, depthBiased ), g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
+							float3( depthPos.xy + g_vecShadowMappingTweaks_0.xy * 0.5f, depthBiased ), g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
 							g_flMixedData[ iDataIndex + 4 ].x );
 					}
 
-					const float3 vecCookie = tex2Dlod( sMixedSampler[ iSamplerIndex + 1 ], float4( depthPos.xy, 0, 0 ) ).rgb;
+					// Linearize sRGB-authored flashlight/spotlight cookie into linear FP16 HDR radiance
+					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ iSamplerIndex + 1 ], float4( cookieUV, 0, 0 ) ).rgb;
+					const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
 					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
 						g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, g_flMixedData[ iDataIndex + 2 ].xyz, flShadow, flFade );
@@ -303,11 +318,13 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 				flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
-				flFade *= smoothstep( g_flMixedData[ iDataIndex + 2 ].w, g_flMixedData[ iDataIndex + 3 ].w, spotDot );
+				const float cosOuter = g_flMixedData[ iDataIndex + 2 ].w;
+				flFade *= smoothstep( cosOuter, max( g_flMixedData[ iDataIndex + 3 ].w, cosOuter + 0.005f ), spotDot );
 
-				float flShadow = 1.0f;
+				// Default flShadow = 0.0 when shadow lookup is skipped so occluded back-faces behind walls never leak 100% lightAmb!
+				float flShadow = 0.0f;
 				const float rawNL = dot( flNormal, L );
-				const bool bNeedsLit = ( flFade > 0.0005f ) && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN );
+				const bool bNeedsLit = ( flFade > 0.0005f ) && ( rawNL > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f );
 				[branch]
 				if ( bNeedsLit || bDebug0 )
 				{
@@ -317,12 +334,12 @@ PS_OUTPUT main( const PS_INPUT In )
 						g_flMixedData[ iDataIndex + 8 ] );
 
 					const float viewFwdDot = abs( rawNL );
+					const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
 					const float4 spotBias = g_flMixedData[ iDataIndex + 9 ];
-					const float sinAngle = sqrt( saturate( 1.0f - viewFwdDot * viewFwdDot ) );
 
 					float spotViewZ, spotClipW;
-					const float3 depthPos = ToShadowSpace_Spot( worldPos + flNormal * ( sinAngle * 2.0f ),
-						viewFwdDot, flNormal, spotBias, spotWorldToTexture, spotViewZ, spotClipW );
+					const float3 depthPos = ToShadowSpace_Spot( worldPos,
+						viewFwdDot, shadowN, spotBias, spotWorldToTexture, spotViewZ, spotClipW );
 
 					float depthBiased;
 					if ( bDebug0 )
@@ -339,7 +356,7 @@ PS_OUTPUT main( const PS_INPUT In )
 
 					if ( bNeedsLit )
 						flShadow = PerformProjectedShadow( sMixedSampler[ iSamplerIndex ],
-							float3( depthPos.xy, depthBiased ), g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
+							float3( depthPos.xy + g_vecShadowMappingTweaks_0.xy * 0.5f, depthBiased ), g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
 							g_flMixedData[ iDataIndex + 4 ].x );
 				}
 
@@ -382,7 +399,8 @@ PS_OUTPUT main( const PS_INPUT In )
 					const float3 L = -vecDelta / max( dist, 1e-4f );
 					float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 					flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
-					const float3 vecCookie = tex2Dlod( sMixedSampler[ iSamplerIndex ], float4( depthPos.xy, 0, 0 ) ).rgb;
+					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ iSamplerIndex ], float4( depthPos.xy, 0, 0 ) ).rgb;
+					const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
 
 					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
@@ -413,7 +431,8 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 				flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
-				flFade *= smoothstep( g_flMixedData[ iDataIndex + 2 ].w, g_flMixedData[ iDataIndex + 3 ].w, spotDot );
+				const float cosOuterS = g_flMixedData[ iDataIndex + 2 ].w;
+				flFade *= smoothstep( cosOuterS, max( g_flMixedData[ iDataIndex + 3 ].w, cosOuterS + 0.005f ), spotDot );
 
 				flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 					flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,

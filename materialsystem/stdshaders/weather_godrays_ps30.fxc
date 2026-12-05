@@ -29,10 +29,13 @@ static const int NUM_SAMPLES = 24;
 
 float OpenSky( float2 uv )
 {
-	if ( any( uv < 0.0 ) || any( uv > 1.0 ) )
+	// Clamp slightly off-screen sun rays to viewport edge instead of hard-dropping to 0 at screen borders!
+	float2 cuv = saturate( uv );
+	float edgeFade = 1.0 - saturate( max( max( -uv.x, uv.x - 1.0 ), max( -uv.y, uv.y - 1.0 ) ) * 4.0 );
+	if ( edgeFade <= 0.001 )
 		return 0.0;
 	// Sky is d <= 0.1 (0); solid geometry is d > 0.1 -> branch-skip sClouds read on geometry pixels
-	float d = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
+	float d = tex2Dlod( sDepth, float4( cuv, 0, 0 ) ).x;
 	[branch]
 	if ( d > 0.1 )
 		return 0.0;
@@ -40,11 +43,11 @@ float OpenSky( float2 uv )
 	[branch]
 	if ( g_vecCloudUV.y > 0.5 )
 	{
-		float a = tex2Dlod( sClouds, float4( min( uv * g_vecCloudUVRect.xy, g_vecCloudUVRect.zw ), 0, 0 ) ).a;
+		float a = tex2Dlod( sClouds, float4( min( cuv * g_vecCloudUVRect.xy, g_vecCloudUVRect.zw ), 0, 0 ) ).a;
 		if ( a >= 0.0 )
 			T = saturate( a );
 	}
-	return T * T;
+	return T * T * edgeFade;
 }
 
 float4 main( const PS_INPUT In ) : COLOR
@@ -62,7 +65,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( 0, 0, 0, 1 );
 
 	float2 stepUV = toSun * ( 0.85 / NUM_SAMPLES );
-	float jitter = frac( 52.9829189 * frac( dot( In.vScreenPos + g_vecCloudUV.z * 5.588238, float2( 0.06711056, 0.00583715 ) ) ) );
+	// Static spatial IGN (no per-frame temporal shimmer on non-temporally-accumulated volumetric buffer)
+	float jitter = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
 	float2 p = uv + stepUV * jitter;
 	// Preserve exact 40-step radial decay curve across 24 steps
 	const float stepDecay = pow( max( g_vecColor.w, 1e-4 ), 40.0 / NUM_SAMPLES );
@@ -85,6 +89,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 	illum /= max( wsum, 1e-3 );
 
-	float3 light = g_vecColor.rgb * illum * radial * g_vecSun.z;
+	// Attenuate 2D screen-space godrays over opaque foreground geometry so radial sky blur
+	// never paints artificial beams across dark walls (3D volumpass_sun handles true occluded beams; sky keeps full 1.0)!
+	const float dSelf = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
+	const float geoDepthMask = ( dSelf <= 0.1 ) ? 1.0 : lerp( 0.04, 0.36, smoothstep( 250.0, 2200.0, dSelf ) );
+
+	float3 light = g_vecColor.rgb * ( illum * radial * g_vecSun.z * geoDepthMask );
 	return float4( light, 1.0 );
 }

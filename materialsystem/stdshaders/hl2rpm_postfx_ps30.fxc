@@ -61,7 +61,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float dc2 = dot( dc, dc );
 	const float flIsHDR = g_vecHDR.x;
 
-	// Scene fetch in linear space + optical lateral chromatic aberration toward the corners
+	// Scene fetch in linear space (SSSSS runs BEFORE lateral CA so CA-shifted R/B never fringes skin taps!)
 	float3 lin = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
 
 	// Phase 7: Zero-VRAM Gated Jimenez Screen-Space Subsurface Scattering (SSSSS)
@@ -91,12 +91,11 @@ float4 main( const PS_INPUT In ) : COLOR
 				const float ang = ign * 6.2831853;
 				const float cs = cos( ang );
 				const float sn = sin( ang );
-				// Tight detail-preserving dermal scatter (~0.18u, capped at ~2.5px) gated by depth, normal & luma
-				// so eyebrows, pores, stubble, and eyes stay razor-sharp even if r_deferred_skin_sss > 0.
 				const float radY = clamp( 0.18 / max( centerD, 18.0 ), 0.0004, 0.0024 );
 				const float2 radUV = float2( radY * g_vecSkinSSS.y, radY );
 				const float3 centerN = DecodeOctNormal( nMeta.rg );
 				const float centerLuma = dot( lin, float3( 0.2126, 0.7152, 0.0722 ) );
+				const float depthTol = max( 1.5, centerD * 0.025 );
 
 				float3 sssSum = lin;
 				float3 sssW = float3( 1.0, 1.0, 1.0 );
@@ -111,7 +110,7 @@ float4 main( const PS_INPUT In ) : COLOR
 					int tapModel;
 					bool tHL, tBody, tSky;
 					UnpackGBufferMeta( tapN.a, tapModel, tHL, tBody, tSky );
-					if ( tapModel == SHADINGMODEL_SKIN && !tSky && abs( tapD - centerD ) < 1.2 )
+					if ( tapModel == SHADINGMODEL_SKIN && !tSky && abs( tapD - centerD ) < depthTol )
 					{
 						const float nDot = saturate( dot( centerN, DecodeOctNormal( tapN.rg ) ) );
 						const float3 tapLin = PostDecodeInput( tex2Dlod( sFrame, float4( uvTap, 0, 0 ) ).rgb, flIsHDR );
@@ -129,14 +128,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		}
 	}
 
+	// Optical lateral chromatic aberration (applied gently AFTER SSSSS as delta offset so skin scatter is preserved!)
 	[branch]
 	if ( g_vecLens.z > 0.0 && dc2 > 0.04 )
 	{
 		const float2 ca = dc * ( dc2 * ( 4.0 * g_vecLens.z ) ) * t;
-		const float rTap = tex2Dlod( sFrame, float4( uv - ca, 0, 0 ) ).r;
-		const float bTap = tex2Dlod( sFrame, float4( uv + ca, 0, 0 ) ).b;
-		lin.r = ( flIsHDR > 0.5 ) ? max( rTap, 0.0 ) : ( rTap * rTap );
-		lin.b = ( flIsHDR > 0.5 ) ? max( bTap, 0.0 ) : ( bTap * bTap );
+		const float3 cOrig = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
+		const float rTap = tex2Dlod( sFrame, float4( saturate( uv - ca ), 0, 0 ) ).r;
+		const float bTap = tex2Dlod( sFrame, float4( saturate( uv + ca ), 0, 0 ) ).b;
+		const float3 caLin = PostDecodeInput( float3( rTap, 0.0, bTap ), flIsHDR );
+		lin.r = max( lin.r + ( caLin.r - cOrig.r ), 0.0 );
+		lin.b = max( lin.b + ( caLin.b - cOrig.b ), 0.0 );
 	}
 
 	// Eye adaptation & sun visibility from GPU metering target
@@ -145,8 +147,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float sunSeen = saturate( metering.b );
 	lin *= exposure;
 
-	// Karis HDR bloom + lens dirt (linear additive before tonemapping)
-	const float3 bloom = tex2D( sBloom, min( uv * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ) ).rgb;
+	// Karis HDR bloom + lens dirt (sanitized against NaN/Inf before linear additive blend)
+	const float3 bloom = PostSanitizeHDR( tex2D( sBloom, min( uv * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ) ).rgb, 64.0 );
 	const float dirt = tex2D( sDirt, uv ).r;
 	lin += bloom * ( g_vecBloom.x + dirt * g_vecBloom.y );
 
@@ -155,7 +157,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecFlare.z * sunSeen > 0.0 )
 	{
 		const float2 sunUV = g_vecFlare.xy;
-		const float3 sunBloom = tex2Dlod( sBloom, float4( min( sunUV * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ), 0, 0 ) ).rgb;
+		const float3 sunBloom = PostSanitizeHDR( tex2Dlod( sBloom, float4( min( sunUV * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ), 0, 0 ) ).rgb, 64.0 );
 		// Compress HDR sun bloom softly so bright 15+ HDR sun never turns the flare ring into a nuclear white donut!
 		const float3 sunBloomSoft = sunBloom / ( 1.0 + sunBloom * 0.85 );
 		const float3 src = max( sunBloomSoft - g_vecFlare.w, 0.0 ) * ( g_vecFlare.z * sunSeen );
@@ -231,10 +233,19 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecGrade.x > 0.001 )
 		o = lerp( o, o * o * ( 3.0 - 2.0 * o ), g_vecGrade.x );
 
+	// Always-on Triangular-PDF Interleaved Gradient Noise (TPDF IGN) sub-LSB dithering before 8-bit sRGB write!
+	// Eliminates 8-bit banding rings in dark twilight/night skies, volumetric fog, and dim interior gradients.
+	{
+		const float ignA = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
+		const float ignB = frac( 52.9829189 * frac( dot( In.vScreenPos + float2( 17.0, 29.0 ), float2( 0.06711056, 0.00583715 ) ) ) );
+		const float tpdf = ( ignA - ignB ) * ( 0.85 / 255.0 );
+		o = saturate( o + tpdf );
+	}
+
 	// Fallback film grain when post-tonemap FXAA/CAS pass is disabled
 	if ( g_vecLens.y > 0.0001 )
 	{
-		const float nGrain = Hash12( floor( uv * g_vecUV.zw ) + g_vecLens.w * float2( 37.0, 17.0 ) );
+		const float nGrain = Hash12( floor( In.vScreenPos ) + g_vecLens.w * float2( 37.0, 17.0 ) );
 		const float lum = dot( o, g_vecLumWeights );
 		o = saturate( o + ( nGrain - 0.5 ) * g_vecLens.y * ( 0.35 + 2.6 * lum * ( 1.0 - lum ) ) );
 	}

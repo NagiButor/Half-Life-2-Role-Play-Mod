@@ -187,8 +187,9 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 	const bool bBlendmodulate3 = bBlendmodulate && PARM_TEX( info.iBlendmodulate3 );
 
 	const bool bSelfIllum = !bAlbedo2 && IS_FLAG_SET( MATERIAL_VAR_SELFILLUM );
-	const bool bSelfIllumMaskInEnvmapMask = bSelfIllum && bEnvmapMask && PARM_SET( info.iSelfIllumMaskInEnvmapAlpha );
-	const bool bSelfIllumMask = bSelfIllum && !bSelfIllumMaskInEnvmapMask && !bEnvmapMask && PARM_TEX( info.iSelfIllumMask );
+	const bool bSelfIllumMaskInEnvmapMask = bSelfIllum && PARM_SET( info.iSelfIllumMaskInEnvmapAlpha )
+		&& ( PARM_TEX( info.iEnvmapMask ) || ( IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) && PARM_VALID( info.iBumpmap ) && PARM_TEX( info.iBumpmap ) ) );
+	const bool bSelfIllumMask = bSelfIllum && !bSelfIllumMaskInEnvmapMask && PARM_TEX( info.iSelfIllumMask );
 
 	const bool bMultiBlend = PARM_SET( info.iMultiblend )
 		&& bAlbedo && bAlbedo2 && bAlbedo3 && !bEnvmapMask && !bSelfIllumMask;
@@ -664,11 +665,12 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			float flFallback[4], flFallbackSun[4];
 			for ( int i = 0; i < 3; i++ )
 			{
-				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.70f + light.ambl[i] * 0.30f ) * flSkyBoost ) : 0.25f;
-				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * 0.75f * flSunUp ) : 0.0f;
+				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.60f + light.ambl[i] * 0.40f ) * flSkyBoost * 0.78f ) : 0.25f;
+				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * 0.50f * flSunUp ) : 0.0f;
 			}
 			flFallback[3] = ( bReflectView && r_deferred_reflect_debug.GetBool() ) ? 1.0f : 0.0f;
-			flFallbackSun[3] = ( pSceneCopy != NULL ) ? 1.0f : 0.0f;
+			// Disable main-world SceneCopy reprojection during 3D skybox reflection draws (coordinate spaces differ 16x!)
+			flFallbackSun[3] = ( pSceneCopy != NULL && GetDeferredExt()->GetZScale() <= 1.5f ) ? 1.0f : 0.0f;
 			const float flFallbackDir[4] = { light.vecLight.x, light.vecLight.y, light.vecLight.z, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 22, flFallback, 1, false );
 			pShaderAPI->SetPixelShaderConstant( 24, flFallbackDir, 1, false );
@@ -729,7 +731,15 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 		if ( bSelfIllum )
 		{
-			pShaderAPI->SetPixelShaderConstant( 10, params[ info.iSelfIllumTint ]->GetVecValue() );
+			float flEmit[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+			if ( PARM_VALID( info.iSelfIllumTint ) && PARM_DEFINED( info.iSelfIllumTint ) )
+			{
+				params[ info.iSelfIllumTint ]->GetVecValue( flEmit, 3 );
+				for ( int c = 0; c < 3; c++ )
+					flEmit[c] = ( flEmit[c] > 0.0f ) ? powf( flEmit[c], 2.2f ) : 0.0f;
+			}
+			flEmit[3] = bSelfIllumMaskInEnvmapMask ? 2.0f : ( bSelfIllumMask ? 1.0f : 0.0f );
+			pShaderAPI->SetPixelShaderConstant( 10, flEmit );
 		}
 
 		// HL2RPM: the cubemaps are baked once (by day); scale the reflection with how bright

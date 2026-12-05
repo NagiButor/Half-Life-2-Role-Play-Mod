@@ -154,16 +154,14 @@ void DeferredDLights_Clear()
 static void UpdateBridgedLight( BridgedLight_t &slot, const dlight_t *src, bool bElight, bool bNew, const Vector &vecViewOrigin )
 {
 	def_light_t *l = slot.pLight;
-	// color: r,g,b * 2^exponent in lightmap units (255 = full light)
+	// TexLightToLinear already divides by 255 via power2_n[exponent+128] = 2^exponent / 255.0f!
 	Vector col( TexLightToLinear( src->color.r, src->color.exponent ),
 		TexLightToLinear( src->color.g, src->color.exponent ),
 		TexLightToLinear( src->color.b, src->color.exponent ) );
-	col *= 1.0f / 255.0f;
-	// the exponents vary wildly (hot muzzle flashes, light_dynamic "brightness"):
-	// keep the hue, bring the strength into a range a deferred light can use
+	// Keep the hue, cap extreme exponents (muzzle flashes) without artificially boosting dim/fading dlights up to 0.6!
 	const float flMax = Max( col.x, Max( col.y, col.z ) );
-	if ( flMax > 1e-4f )
-		col *= clamp( flMax, 0.6f, 3.0f ) / flMax;
+	if ( flMax > 3.0f )
+		col *= 3.0f / flMax;
 	col *= r_deferred_dlights_scale.GetFloat() * ( bElight ? 0.6f : 1.0f );
 
 	// Engine dlights light the lightmaps by distance only; a deferred light also uses

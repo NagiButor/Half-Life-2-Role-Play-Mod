@@ -82,6 +82,8 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 				pShaderShadow->EnableSRGBWrite( false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 				// (the fog state brings the linear fog color constant, whose w is the dest alpha
 				// depth scale SoftParticleDepth uses - the same the particles get)
 				DefaultFog();
@@ -109,8 +111,7 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_depthalpha_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
-			if ( iMode >= 1 )
-				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
+			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 

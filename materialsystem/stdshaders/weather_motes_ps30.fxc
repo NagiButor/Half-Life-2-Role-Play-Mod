@@ -38,7 +38,7 @@ float SunShadow( float3 p )
 	for ( int c = 0; c < 4; c++ )
 	{
 		float3 uvz = mul( float4( p, 1 ), g_matOrtho[c] );
-		if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) )
+		if ( all( uvz.xy > 0.003 ) && all( uvz.xy < 0.997 ) && uvz.z >= 0.0 && uvz.z <= 1.0 )
 		{
 			float2 uv = uvz.xy * g_vecUVTransform[c].zw + g_vecUVTransform[c].xy;
 			return tex2Dlod( sShadowDepth, float4( uv, uvz.z - 0.0005, 0 ) ).x;

@@ -171,7 +171,8 @@ PS_OUTPUT main( const PS_INPUT In )
 				vecShadow, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
 				dist, lightRadius, g_flMixedData[ 2 ].w, 1.0f );
 #if NUM_SHADOWED_COOKIE
-			vis *= texCUBElod( sMixedSampler[ 1 ], float4( vecRot, 0.0f ) ).rgb;
+			const float3 vecCookieRaw = texCUBElod( sMixedSampler[ 1 ], float4( vecRot, 0.0f ) ).rgb;
+			vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
 #endif
 #endif
 			const float mist = VolumMist3D( worldPos, flTime );

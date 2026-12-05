@@ -182,6 +182,20 @@ PS_OUTPUT main( const PS_INPUT In )
 				tStart = max( tStart, r1 );
 		}
 	}
+	else if ( abs( qa ) <= 1e-4f && abs( qb ) > 1e-5f )
+	{
+		// Degenerate linear case (ray nearly parallel to cone generator): solve 2*qb*t + qc = 0 to prevent seam ring!
+		const float tRoot = -qc / ( 2.0f * qb );
+		if ( qb > 0.0f )
+			tStart = max( tStart, tRoot );
+		else
+			tEnd = min( tEnd, tRoot );
+	}
+	else if ( qa < 0.0f && qDisc <= 0.0f )
+	{
+		// Ray misses the infinite double-cone completely
+		discard;
+	}
 
 	const float pathLen = tEnd - tStart;
 	clip( pathLen - 0.5f );
@@ -240,7 +254,8 @@ PS_OUTPUT main( const PS_INPUT In )
 						depthPos.xyz, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
 						flShadowMin );
 #if NUM_SHADOWED_COOKIE
-					vis *= tex2Dlod( sMixedSampler[ 1 ], float4( depthPos.xy, 0.0f, 0.0f ) ).rgb;
+					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ 1 ], float4( depthPos.xy, 0.0f, 0.0f ) ).rgb;
+					vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
 #endif
 				}
 				else

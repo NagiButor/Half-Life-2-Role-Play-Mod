@@ -153,6 +153,10 @@ void ShutdownGI()
 		g_pMatSSGIDepthCopy->DecrementReferenceCount();
 		g_pMatSSGIDepthCopy = NULL;
 	}
+	g_tex_SSGIRaw.Shutdown();
+	g_tex_SSGIHist[0].Shutdown();
+	g_tex_SSGIHist[1].Shutdown();
+	g_tex_SSGIDepthPrev.Shutdown();
 	g_bSSGIMatsInit = false;
 	g_bSSGIHistoryValid = false;
 	g_bHavePrevMatrix = false;

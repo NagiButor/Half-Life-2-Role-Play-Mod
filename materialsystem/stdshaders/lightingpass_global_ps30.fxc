@@ -84,25 +84,33 @@ float CloudShadow( float3 worldPos, float3 lightDir )
 	float coverage = saturate( g_vecCloud0.x + ( wm.x - 0.5 ) * 0.68 * ( 1.0 - g_vecCloud0.x * 0.55 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 7.0 ) );
 	float type = saturate( g_vecCloud0.z + ( wm.y - 0.5 ) * 0.65 );
 
-	// one slice of the convex Perlin-Worley shape noise matching weather_clouds_ps30
+	// Smooth trilinear Z-interpolated shape noise matching weather_clouds_ps30 (eliminates 60s Z-slice shadow snap!)
 	float hs = lerp( 0.18, 0.35, type );
 	float zSpan = clamp( max( g_vecCloud1.y, 100.0 ) * ( 1.0 / 2400.0 ), 0.45, 0.90 );
-	float3 p = float3( cxy * ( 1.0 / 6400.0 ), hs * zSpan + g_vecCloud1.w * 0.00022 );
+	float2 windDir = normalize( float2( g_vecWind.z, g_vecWind.w ) + float2( 0.0001, 0.0 ) );
+	float2 shearedXY = cxy + windDir * ( hs * 420.0 );
+	float3 p = float3( shearedXY * ( 1.0 / 6400.0 ), hs * zSpan + g_vecCloud1.w * 0.00022 );
 	p.xy += ( wm.ba - 0.5 ) * 0.35;
 	p = frac( p );
 	float zs = p.z * 64.0 - 0.5;
 	float z0 = floor( zs );
+	float zf = zs - z0;
 	z0 = ( z0 < 0.0 ) ? 63.0 : z0;
+	float z1 = fmod( z0 + 1.0, 64.0 );
 	float2 inTile = ( 1.0 + p.xy * 62.0 ) * ( 1.0 / 512.0 );
 	float2 t0 = float2( fmod( z0, 8.0 ), floor( z0 * 0.125 ) ) * 0.125;
-	float shape = tex2Dlod( sCloudNoise, float4( t0 + inTile, 0, 0 ) ).r;
+	float2 t1 = float2( fmod( z1, 8.0 ), floor( z1 * 0.125 ) ) * 0.125;
+	float shape = lerp(
+		tex2Dlod( sCloudNoise, float4( t0 + inTile, 0, 0 ) ).r,
+		tex2Dlod( sCloudNoise, float4( t1 + inTile, 0, 0 ) ).r, zf );
 
-	// same coverage cut as weather_clouds_ps30 (CoverageThreshold)
+	// same coverage cut + height profile as weather_clouds_ps30 (CoverageThreshold)
+	float hp = smoothstep( 0.0, 0.16, hs ) * smoothstep( 1.0, lerp( 0.65, 0.25, type ), hs );
 	float cu = ( ( -1.15 * coverage + 1.55 ) * coverage - 1.48 ) * coverage + 1.02;
 	float st = ( ( -0.62 * coverage + 1.28 ) * coverage - 1.66 ) * coverage + 0.96;
 	float threshold = max( lerp( st, cu, type ), 0.0 ) * saturate( ( 1.0 - coverage ) * 16.0 );
 	float edgeWidth = lerp( 0.72, 0.62, type );
-	float density = smoothstep( 0.0, 1.0, saturate( ( shape - threshold ) / max( ( 1.0 - threshold ) * edgeWidth, 0.10 ) ) ) * ( 0.68 + 0.32 * coverage );
+	float density = smoothstep( 0.0, 1.0, saturate( ( shape * hp - threshold ) / max( ( 1.0 - threshold ) * edgeWidth, 0.10 ) ) ) * ( 0.68 + 0.32 * coverage );
 	float deck = saturate( ( g_vecCloud0.x - 0.88 ) * 8.3333 );
 	density = max( density, deck * ( 0.12 + 0.38 * shape * ( 0.45 + 0.85 * wm.r ) ) );
 	float opticalDepth = density * g_vecCloud0.y * 5.2;
@@ -215,10 +223,11 @@ float ProbeShadowPreScreen8( float2 atlasUV, float uvzZ, float2 dzdTexel, float2
 	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2(  0.95f,  0.95f ) * atlasTexel, tileMin, tileMax ), uvzZ + dot( float2(  0.95f,  0.95f ), dzdTexel ), 0 ) ).x;
 	if ( s > 0.005f && s < 3.995f )
 		return 0.5f;
-	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2( -1.90f, 0.0f ) * atlasTexel, tileMin, tileMax ), uvzZ - 1.90f * dzdTexel.x, 0 ) ).x;
-	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2(  1.90f, 0.0f ) * atlasTexel, tileMin, tileMax ), uvzZ + 1.90f * dzdTexel.x, 0 ) ).x;
-	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2( 0.0f, -1.90f ) * atlasTexel, tileMin, tileMax ), uvzZ - 1.90f * dzdTexel.y, 0 ) ).x;
-	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2( 0.0f,  1.90f ) * atlasTexel, tileMin, tileMax ), uvzZ + 1.90f * dzdTexel.y, 0 ) ).x;
+	// Stage 2: cover outer diagonal quadrants (+-2.15, +-2.15) so wide diagonal penumbrae in Cascade 0 never clip!
+	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2( -2.15f, -2.15f ) * atlasTexel, tileMin, tileMax ), uvzZ + dot( float2( -2.15f, -2.15f ), dzdTexel ), 0 ) ).x;
+	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2(  2.15f, -2.15f ) * atlasTexel, tileMin, tileMax ), uvzZ + dot( float2(  2.15f, -2.15f ), dzdTexel ), 0 ) ).x;
+	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2( -2.15f,  2.15f ) * atlasTexel, tileMin, tileMax ), uvzZ + dot( float2( -2.15f,  2.15f ), dzdTexel ), 0 ) ).x;
+	s += tex2Dlod( sShadowDepth, float4( clamp( atlasUV + float2(  2.15f,  2.15f ) * atlasTexel, tileMin, tileMax ), uvzZ + dot( float2(  2.15f,  2.15f ), dzdTexel ), 0 ) ).x;
 	if ( s > 7.995f )
 		return 1.0f;
 	if ( s < 0.005f )
@@ -279,68 +288,8 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 	// HL2RPM: the light that comes through leaves (see the end)
 	float leak = 0.0f;
 	const bool bNormalPCSS = ( g_vecPCSS.w < 1.5f || g_vecPCSS.w > 4.5f );
-	float preState = 0.5f;
-	[branch]
-	if ( bNormalPCSS && c <= 1 )
-	{
-		// HL2RPM: zero-gap hardware 2x2 PCF early-out BEFORE blocker search / footprint / B-spline:
-		//   - c == 1: exact texel-snapped 4-tap {i-1..i+2}x{j-1..j+2} (~85% of c1 exits in 4 taps!)
-		//   - c == 0: 8-tap two-stage (4 inner corners -> 4 outer cardinals; penumbra cores exit in 4 taps,
-		//     uniform pixels exit in 8 taps with zero blind holes -> zero speckles).
-		if ( c == 1 )
-			preState = ProbeShadowSnap4( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax );
-		else
-			preState = ProbeShadowPreScreen8( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax );
-		if ( preState > 0.99f )
-			return 1.0f;
-		if ( preState < 0.01f && flFoliage < 0.01f )
-			return 0.0f;
-	}
-
-	// Blocker search: run for c == 0, foliage (crown translucency), or PCSS debug mode 2.
-	// Skip on non-foliage c >= 1 (saves 16 R32F fetches per Cascade-1 shadow edge pixel!).
-	[branch]
-	if ( maxScale > 1.15f && g_vecPCSS.w > 0.5f && ( c == 0 || flFoliage >= 0.01f || !bNormalPCSS ) )
-	{
-		const float searchRadius = 1.5f * maxScale + 1.0f;
-		float blockers = 0.0f;
-		float blockerSum = 0.0f;
-		float leafBlockers = 0.0f;	// (x 2)
-		[loop]
-		for ( int b = 0; b < 16; b++ )
-		{
-			float2 o = g_vecPCSSBlockerDisk[b].xy * searchRadius;
-			const float raw = tex2Dlod( sShadowRaw, float4( clamp( atlasUV + o * atlasTexel, tileMin, tileMax ), 0, 0 ) ).x;
-			// (a leaf: + 2. The depth is 0 .. 1, the flagged depth 2 .. 3. This decoding and the count
-			// of leaves through raw - d are the forms that still fit the temp registers - X4505)
-			const float d = frac( raw * 0.5f ) * 2.0f;
-			float isBlocker = step( d, uvz.z + dot( o, dzdTexel ) - oneTexelDepth ) * g_vecPCSSBlockerDisk[b].z;
-			blockers += isBlocker;
-			blockerSum += d * isBlocker;
-			leafBlockers += ( raw - d ) * isBlocker;
-		}
-		if ( bDebug && abs( g_vecPCSS.w - 2.0f ) < 0.5f )
-			return blockers / 10.0f;	// r_csm_pcss 2: how many blockers the search found
-		if ( blockers > 0.01f )
-		{
-			// penumbra radius (texels) from the caster distance: the sun's angular radius
-			const float casterDistance = uvz.z - blockerSum / blockers;
-			const float penumbra = casterDistance * g_vecPCSS.x / oneTexelDepth;
-			scale = clamp( sqrt( 1.0f + 0.75f * penumbra * penumbra ), 1.0f, maxScale );
-			// (a leaf in the shade of the leaves between it and the sun: a crown lets light through, the
-			// less the deeper in - by how far the casters are, in world units - and only as much of it
-			// as the blockers are leaves: a wall, a roof, a trunk stop it)
-			leak = flFoliage * ( 0.5f * leafBlockers / blockers ) * exp2( -casterDistance * ( g_vecSlopeData[c].z / g_vecSlopeData[c].x ) * g_vecFoliage.x );
-			// Full umbra for foliage: skip B-spline and return exact crown leak
-			if ( blockers > 9.9f && preState < 0.01f )
-				return leak * g_vecFoliage.y;
-		}
-	}
-	else if ( bDebug && abs( g_vecPCSS.w - 2.0f ) < 0.5f )
-	{
-		return 0.0f;
-	}
-
+	// Compute footprint & minScale BEFORE pre-screen so widened Cascade 1 kernels (grazing/viewmodel) never snap abruptly!
+	float baseFootScale = minScale;
 	{
 		const float texelsPerUV = tile.z / atlasTexel.x;
 		const float2 fx = float2( dot( footX, gu ), dot( footX, gv ) ) * texelsPerUV;
@@ -358,11 +307,77 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 		}
 		else if ( c == 1 )
 		{
-			// <= 1.42 stays inside fast 9-tap 3x3 B-spline with < 2.4% tail outside 4-tap Snap4 pre-screen
 			magScale = lerp( 1.42f, 1.08f, saturate( ( minFoot - 0.35f ) * ( 1.0f / 0.65f ) ) );
 		}
-		scale = max( scale, max( minScale, max( magScale, min( footprint * g_vecShadowExtra.z, 2.0f ) ) ) );
+		baseFootScale = max( minScale, max( magScale, min( footprint * g_vecShadowExtra.z, 2.0f ) ) );
 	}
+	float preState = 0.5f;
+	[branch]
+	if ( bNormalPCSS && ( c == 0 || ( c == 1 && baseFootScale <= 1.45f ) ) )
+	{
+		if ( c == 1 )
+			preState = ProbeShadowSnap4( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax );
+		else
+			preState = ProbeShadowPreScreen8( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax );
+		if ( preState > 0.99f )
+			return 1.0f;
+		if ( preState < 0.01f && flFoliage < 0.01f )
+			return 0.0f;
+	}
+
+	// Blocker search: run for c == 0, foliage (ALL cascades, even with r_csm_pcss 0!), or PCSS debug mode 2.
+	const bool bRunPCSS = ( maxScale > 1.15f && g_vecPCSS.w > 0.5f && ( c == 0 || !bNormalPCSS ) );
+	const bool bRunFoliage = ( flFoliage >= 0.01f && g_vecFoliage.y > 0.001f );
+	[branch]
+	if ( bRunPCSS || bRunFoliage )
+	{
+		const float searchRadius = bRunPCSS ? ( 1.5f * maxScale + 1.0f ) : 1.5f;
+		const int nBlockerTaps = bRunPCSS ? 16 : 4;
+		float blockers = 0.0f;
+		float blockerSum = 0.0f;
+		float leafBlockers = 0.0f;	// (x 2)
+		[loop]
+		for ( int b = 0; b < 16; b++ )
+		{
+			if ( b >= nBlockerTaps )
+				break;
+			float2 o = g_vecPCSSBlockerDisk[b].xy * searchRadius;
+			const float raw = tex2Dlod( sShadowRaw, float4( clamp( atlasUV + o * atlasTexel, tileMin, tileMax ), 0, 0 ) ).x;
+			// (a leaf: + 2. The depth is 0 .. 1, the flagged depth 2 .. 3. This decoding and the count
+			// of leaves through raw - d are the forms that still fit the temp registers - X4505)
+			const float d = frac( raw * 0.5f ) * 2.0f;
+			const float recvZ = uvz.z + dot( o, dzdTexel );
+			float isBlocker = step( d, recvZ - oneTexelDepth ) * g_vecPCSSBlockerDisk[b].z;
+			blockers += isBlocker;
+			blockerSum += max( recvZ - d, 0.0f ) * isBlocker;
+			leafBlockers += ( raw - d ) * isBlocker;
+		}
+		if ( bDebug && abs( g_vecPCSS.w - 2.0f ) < 0.5f )
+			return blockers / 10.0f;	// r_csm_pcss 2: how many blockers the search found
+		if ( blockers > 0.01f )
+		{
+			// penumbra radius (texels) from receiver-plane caster distance (guaranteed >= 0 on slopes!)
+			const float casterDistance = max( blockerSum / blockers, 0.0f );
+			if ( bRunPCSS )
+			{
+				const float penumbra = casterDistance * g_vecPCSS.x / oneTexelDepth;
+				scale = clamp( sqrt( 1.0f + 0.75f * penumbra * penumbra ), 1.0f, maxScale );
+			}
+			// (a leaf in the shade of the leaves between it and the sun: a crown lets light through, the
+			// less the deeper in - by how far the casters are, in world units - and only as much of it
+			// as the blockers are leaves: a wall, a roof, a trunk stop it)
+			leak = flFoliage * ( 0.5f * leafBlockers / blockers ) * exp2( -casterDistance * ( g_vecSlopeData[c].z / g_vecSlopeData[c].x ) * g_vecFoliage.x );
+			// Full umbra for foliage: skip B-spline and return exact crown leak
+			if ( bRunPCSS && blockers > 9.9f && preState < 0.01f )
+				return leak * g_vecFoliage.y;
+		}
+	}
+	else if ( bDebug && abs( g_vecPCSS.w - 2.0f ) < 0.5f )
+	{
+		return 0.0f;
+	}
+
+	scale = max( scale, baseFootScale );
 
 	// texel centre units: the centre of texel k at k
 	const float2 x = atlasUV / atlasTexel - 0.5f;
@@ -550,6 +565,8 @@ PS_OUTPUT main( const PS_INPUT In )
 		UnpackGBufferMeta( flNormalCtrl.a, iShadingModel, half_lambert, bBody, bSkybox );
 		const bool bFoliage = ( !bSkybox && iShadingModel == SHADINGMODEL_FOLIAGE );
 		const bool bViewmodel = ( flDepth < 2.5f );
+		const float flTransBlock1 = tex2D( sMaterial, In.vTexCoord ).b;
+		const bool bBacklitTrans = ( !bSkybox && flTransBlock1 > 0.02f );
 
 	#if HAS_SHADOW
 		// r_csm_pcss 8: G-Buffer flags debug (red=3D skybox, green=world, blue=body, cyan=viewmodel)
@@ -561,7 +578,8 @@ PS_OUTPUT main( const PS_INPUT In )
 	#endif
 
 		float viewFwdDot = dot( g_vecLightVec_Forward.xyz, flNormal );
-		float needsSun = bFoliage ? 1.0f : ( ( iShadingModel == SHADINGMODEL_SKIN || half_lambert ) ? saturate( viewFwdDot + 0.35f ) : saturate( viewFwdDot ) );
+		// Always evaluate CSM shadow for backlit translucent cloth/curtains too so sunlight never leaks through walls!
+		float needsSun = ( bFoliage || bBacklitTrans ) ? 1.0f : ( ( iShadingModel == SHADINGMODEL_SKIN || half_lambert ) ? saturate( viewFwdDot + 0.35f ) : saturate( viewFwdDot ) );
 
 	#if HAS_SHADOW
 		if ( !bSkybox && flDepth < DEPTH_RECONSTRUCTION_LIMIT && ( ( sunVis * needsSun ) > 0.0f || g_flCSMColorize > 0.5f ) )
@@ -619,12 +637,12 @@ PS_OUTPUT main( const PS_INPUT In )
 			}
 			float3 shadowNormal = geoCross * rsqrt( max( dot( geoCross, geoCross ), 1e-30f ) );
 			shadowNormal *= ( dot( shadowNormal, In.vecWorldRay ) > 0.0f ) ? -1.0f : 1.0f;
-			shadowNormal = ( !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && dot( shadowNormal, flNormal ) > 0.3f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
+			shadowNormal = ( !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && dot( shadowNormal, flNormal ) > 0.85f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
 			float gNdotL = dot( shadowNormal, g_vecLightVec_Forward );
 			if ( !bViewmodel && !half_lambert && gNdotL < 0.25f && viewFwdDot > gNdotL )
 				shadowNormal = normalize( lerp( flNormal, shadowNormal, saturate( gNdotL * 4.0f ) ) );
 			float shadowNdotL = dot( shadowNormal, g_vecLightVec_Forward );
-			if ( bFoliage && shadowNdotL < 0.0f )
+			if ( ( bFoliage || bBacklitTrans ) && shadowNdotL < 0.0f )
 			{
 				shadowNormal = -shadowNormal;
 				shadowNdotL = -shadowNdotL;
@@ -683,16 +701,20 @@ PS_OUTPUT main( const PS_INPUT In )
 						if ( any( uvq < 0.0f ) || any( uvq > 1.0f ) )
 							break;
 						const float dScene = tex2Dlod( sDepth, float4( uvq, 0, 0 ) ).x;
-						if ( dScene >= 0.1f )
+						// Exclude sky (<0.1) AND first-person viewmodel ([0.25, 2.4]) so hands/weapons never cast contact shadow halos onto walls!
+						if ( dScene >= 2.5f )
 						{
-							const float behind = ( clip.z - dScene ) * rayLen;
+							// clip.z and dScene are already linear view-forward Z in world units (no * rayLen FOV stretch!)
+							const float behind = clip.z - dScene;
 							occ = max( occ, saturate( ( behind - 0.5f ) * 0.5f ) * saturate( ( g_vecContact.y - behind ) / 4.0f ) );
 							if ( occ >= 0.99f )
 								break;
 						}
 						clip += dClip;
 					}
-					sunVis *= 1.0f - occ * contactStrength;
+					// Smooth distance fadeout eliminates hard pop-out ring at g_vecContact.z (1500u)
+					const float contactDistFade = smoothstep( g_vecContact.z, g_vecContact.z * 0.72f, flDepth * rayLen );
+					sunVis *= 1.0f - occ * contactStrength * contactDistFade;
 
 					if ( g_vecGIApply.z > 0.5f )
 					{
@@ -744,7 +766,8 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float flTransmission = gbufM.b;
 	const float flEmissive = DecodeGBufferEmissive( gbufM.a );
 
-	const float2 uvHalfRes = min( In.vTexCoord, 1.0f - float2( abs( ddx( In.vTexCoord.x ) ), abs( ddy( In.vTexCoord.y ) ) ) );
+	const float2 ssaoHalfStep = float2( abs( ddx( In.vTexCoord.x ) ), abs( ddy( In.vTexCoord.y ) ) ) * 2.0f;
+	const float2 uvHalfRes = min( In.vTexCoord, 1.0f - ssaoHalfStep * 0.5f );
 
 	// Hemisphere sky ambient + Bent-Normal Dynamic Prefiltered Sky IBL + Multi-Bounce GTAO + SkyVisibility
 	float3 ambientLow = max( 2.0f * g_light_ambient_low_half - g_light_ambient_high, 0.0f );
@@ -755,13 +778,17 @@ PS_OUTPUT main( const PS_INPUT In )
 	float3 bentNormal = flNormal;
 	if ( g_vecAmbientCtrl.w > 0.0f )
 	{
-		const float4 ssaoTex = tex2D( sSSAO, uvHalfRes * g_vecAmbientCtrl.w );
-		aoSky = ssaoTex.rg;
+		const float2 ssaoUV = uvHalfRes * g_vecAmbientCtrl.w;
+		aoSky = tex2Dlod( sSSAO, float4( ssaoUV, 0, 0 ) ).rg;
 		if ( !bSkybox && flDepth >= 2.5f )
 		{
-			const float3 rawBent = DecodeOctNormal( ssaoTex.ba );
-			// Preserve full-res normal-map micro-detail while tilting broad cavity normal toward open sky/window!
-			bentNormal = normalize( lerp( flNormal, rawBent, 0.65f ) );
+			// Snap bent normal lookup to nearest half-res texel center so HW bilinear NEVER interpolates
+			// across the octahedral z<0 wrap seam into (0,0,+1) on ceilings & floating undersides!
+			const float2 safeStep = max( ssaoHalfStep * g_vecAmbientCtrl.w, 1e-5f );
+			const float2 uvBentSnap = ( floor( ssaoUV / safeStep ) + 0.5f ) * safeStep;
+			const float3 rawBent = DecodeOctNormal( tex2Dlod( sSSAO, float4( uvBentSnap, 0, 0 ) ).ba );
+			if ( dot( rawBent, flNormal ) > 0.0f )
+				bentNormal = normalize( lerp( flNormal, rawBent, 0.65f ) );
 		}
 		if ( bSkybox )
 			aoSky.y = 1.0f;
@@ -781,15 +808,25 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Calibrated Bent-Normal directional sky+ground irradiance from live Sky IBL atlas (Tile 4)
 	if ( g_vecPBRWet.y > 0.5f )
 	{
-		const float3 iblDiff = SampleSkyIBL_Diffuse( sSkyIBL, bentNormal );
+		float3 iblDiff = SampleSkyIBL_Diffuse( sSkyIBL, bentNormal );
+		// Natural perceptual desaturation of diffuse sky ambient (applied here instead of Tile 4 so rough speculars stay saturated,
+		// and prevents overly cobalt-blue cast on shadowed neutral concrete/asphalt!)
+		const float iblDiffLum = dot( iblDiff, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		iblDiff = lerp( iblDiff, iblDiffLum.xxx, 0.34f );
 		const float3 iblUp = tex2Dlod( sSkyIBL, float4( SkyIBL_TileUV( float2( 0.5f, 0.5f ), float2( 192.0f, 64.0f ), 64.0f ), 0.0f, 0.0f ) ).rgb;
 		const float flIblUpLum = dot( iblUp, float3( 0.2126f, 0.7152f, 0.0722f ) );
 		if ( flIblUpLum > 1e-4f )
 		{
 			const float flAmbHiLum = max( dot( g_light_ambient_high, float3( 0.2126f, 0.7152f, 0.0722f ) ), 1e-4f );
-			const float3 iblCalibrated = iblDiff * ( flAmbHiLum / flIblUpLum );
-			ambientIrr = lerp( ambientIrr, iblCalibrated, 0.70f );
+			const float flScale = min( flAmbHiLum / flIblUpLum, 28.0f );
+			const float flBlend = 0.70f * smoothstep( 0.0003f, 0.0025f, flIblUpLum );
+			ambientIrr = lerp( ambientIrr, iblDiff * flScale, flBlend );
 		}
+	}
+	// Gentle perceptual balance on deep blue hemisphere fallback ambient so shadows on neutral concrete look photographic
+	{
+		const float ambLum = dot( ambientIrr, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		ambientIrr = lerp( ambientIrr, ambLum.xxx, 0.22f );
 	}
 
 	if ( g_vecAmbientCtrl.w > 0.0f )
@@ -813,8 +850,10 @@ PS_OUTPUT main( const PS_INPUT In )
 	float3 directSpec = 0.0f;
 	const float NdotL = saturate( rawNdotL );
 	const float3 sunLight = g_light_diffuse.rgb * sunVis;
-	// Compute screen-space curvature unconditionally outside [branch] (SM 3.0 gradient rule)
-	const float skinCurv = EstimateSkinCurvature( flNormal, g_vecViewOrigin + In.vecWorldRay * flDepth );
+	// Compute screen-space curvature unconditionally outside [branch] (SM 3.0 gradient rule);
+	// use neutral curvature on compressed viewmodel depth so first-person hands don't saturate red!
+	const float rawSkinCurv = EstimateSkinCurvature( flNormal, g_vecViewOrigin + In.vecWorldRay * flDepth );
+	const float skinCurv = ( flDepth < 2.5f ) ? 0.42f : rawSkinCurv;
 
 	[branch]
 	if ( sunVis > 0.001f )
@@ -822,9 +861,14 @@ PS_OUTPUT main( const PS_INPUT In )
 		if ( iShadingModel == SHADINGMODEL_SKIN )
 		{
 			const float3 skinDiff = EvaluateSkinDiffuse( rawNdotL, skinCurv );
+			// Energy-conserving skin Fresnel (1 - F) prevents over-bright grazing rims on sunlit faces
+			const float3 Hskin = normalize( vecV + sunDir );
+			const float omVH = 1.0f - saturate( dot( vecV, Hskin ) );
+			const float omVH2 = omVH * omVH;
+			const float flSkinF = 0.028f + ( 0.85f - 0.028f ) * ( omVH2 * omVH2 * omVH );
 			// Gentle warm rim back-scatter on thin features (ears/nose edges) when strictly backlit by sun
 			const float earBack = saturate( -rawNdotL ) * pow( saturate( dot( -vecV, sunDir ) ), 4.0f );
-			directDiffuse = flAlbedo * sunLight * ( skinDiff * 0.972f + float3( 0.14f, 0.03f, 0.01f ) * ( earBack * skinCurv ) );
+			directDiffuse = flAlbedo * sunLight * ( skinDiff * ( 1.0f - flSkinF ) + float3( 0.14f, 0.03f, 0.01f ) * ( earBack * skinCurv ) );
 			if ( NdotL > 0.0f )
 			{
 				const float flSunRough = max( flRoughness, g_vecPBR.w );
@@ -837,10 +881,12 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				const float flSunRough = max( flRoughness, g_vecPBR.w );
 				const float2 dfgSun = EnvBRDFApprox( NdotV, flSunRough );
-				const float3 vecFull = EvaluatePBRDirect( flAlbedo, flSunRough, flMetalness, flDielectricF0,
+				// Pass flEffDielectricF0 so SHADINGMODEL_GLASS_FACADE gets matching 0.14 direct specular & zero diffuse leak!
+				const float3 vecFull = EvaluatePBRDirect( flAlbedo, flSunRough, flMetalness, flEffDielectricF0,
 					flNormal, vecV, sunDir, sunLight, NdotL, dfgSun );
 				// Split into diffuse/spec for PBR debug mode and r_deferred_pbr_sun scaling
-				const float3 H = normalize( vecV + sunDir );
+				const float3 Hraw = vecV + sunDir;
+				const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 				const float fc = pow( 1.0f - saturate( dot( vecV, H ) ), 5.0f );
 				const float3 F = F0 + ( F90 - F0 ) * fc;
 				const float3 kD = ( 1.0f - F ) * ( 1.0f - flMetalness );
@@ -859,7 +905,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		if ( ( bFoliage || flTransmission > 0.02f ) && g_vecFoliage.z > 0.0f )
 		{
 			const float backL = saturate( -rawNdotL * 0.65f + 0.35f );
-			const float toSun = saturate( dot( -vecV, sunDir ) );
+			const float toSun = max( dot( -vecV, sunDir ), 1e-5f );
 			const float transStr = max( flTransmission, bFoliage ? 0.55f : 0.0f );
 			const float lobe = 0.28f * backL + pow( toSun, g_vecFoliage.w ) + 1.6f * pow( toSun, g_vecFoliage.w * 6.0f );
 			// Richer saturated leaf tint on backlit transmission

@@ -1169,6 +1169,28 @@ void CEventQueue::CancelEventOn( CBaseEntity *pTarget, const char *sInputName )
 }
 
 //-----------------------------------------------------------------------------
+// Purpose: HL2RPM: Removes all pending events with the given input name
+//          (matching both direct pointer targets and string-named VMF targets).
+//-----------------------------------------------------------------------------
+void CEventQueue::CancelEventsByInputName( const char *szInputName )
+{
+	if ( !szInputName || !szInputName[0] )
+		return;
+
+	EventQueuePrioritizedEvent_t *pCur = m_Events.m_pNext;
+	while ( pCur != NULL )
+	{
+		EventQueuePrioritizedEvent_t *pNext = pCur->m_pNext;
+		if ( pCur->m_iTargetInput != NULL_STRING && !Q_stricmp( STRING( pCur->m_iTargetInput ), szInputName ) )
+		{
+			RemoveEvent( pCur );
+			delete pCur;
+		}
+		pCur = pNext;
+	}
+}
+
+//-----------------------------------------------------------------------------
 // Purpose: Return true if the target has any pending inputs.
 // Input  : *pTarget - 
 //			*sInputName - NULL for any input, or a specified one

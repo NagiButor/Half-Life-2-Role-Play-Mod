@@ -90,9 +90,15 @@ static void OnShadowOrthoDepthChanged( IConVar *var, const char *pOldValue, floa
 }
 static ConVar r_deferred_shadow_ortho_depth24( "r_deferred_shadow_ortho_depth24", "1", 0,
 	"Sun shadow cascades in a 24 bit depth map where the hardware's shadow depth format is 16 bit", OnShadowOrthoDepthChanged );
+static ConVar r_deferred_shadow_proj_depth24( "r_deferred_shadow_proj_depth24", "1", 0,
+	"Point and spot light shadow maps in a 24 bit depth map where the hardware's shadow depth format is 16 bit (eliminates perspective depth quantization rings on flat walls)", OnShadowOrthoDepthChanged );
 
 static float g_flDepthScalar = 65536.0f;
+static float g_flProjDepthScalar = 65536.0f;
 static bool g_bDeferredRTRefreshPending = false;
+static bool g_bModeChangeRTRefreshPending = false;
+static ImageFormat g_fmtLastDepthOrtho = IMAGE_FORMAT_UNKNOWN;
+static bool g_bLastRadiosity = false;
 static bool g_bInDeferredRTInit = false;
 
 // HL2RPM: render scale & Linear FP16 HDR scene target (see deferred_rt.h)
@@ -129,7 +135,7 @@ bool DeferredHDRScene_IsActive()
 
 void DeferredRenderScale_GetFrameSize( int &w, int &h )
 {
-	if ( DeferredRenderScale_IsActive() )
+	if ( ( DeferredRenderScale_IsActive() || DeferredHDRScene_IsActive() ) && g_iFrameW > 0 && g_iFrameH > 0 )
 	{
 		w = g_iFrameW;
 		h = g_iFrameH;
@@ -210,6 +216,11 @@ float GetDepthMapDepthResolution( float zDelta )
 	return zDelta / g_flDepthScalar;
 }
 
+float GetProjShadowDepthStep()
+{
+	return 1.0f / Max( g_flProjDepthScalar, 65536.0f );
+}
+
 void RequestDeferredRTRefresh()
 {
 	if ( g_bInDeferredRTInit )
@@ -234,15 +245,18 @@ void RequestDeferredRTRefresh()
 
 void ServiceDeferredRTRefresh()
 {
-	if ( !g_bDeferredRTRefreshPending )
+	if ( !g_bDeferredRTRefreshPending && !g_bModeChangeRTRefreshPending )
 		return;
 
-	if ( engine->IsInGame() )
+	// Resolution/video-mode changes MUST rebuild literal screen RTs before the next 3D frame
+	// even while in-game (otherwise D3D9 binds a smaller shared depth-stencil to oversized color RTs).
+	if ( engine->IsInGame() && !g_bModeChangeRTRefreshPending )
 		return;
 
-	DevMsg( 2, "[deferred] render targets re-created (pending refresh)\n" );
+	DevMsg( 2, "[deferred] render targets re-created (pending refresh, modeChange=%d)\n", g_bModeChangeRTRefreshPending ? 1 : 0 );
 	InitDeferredRTs();
 	g_bDeferredRTRefreshPending = false;
+	g_bModeChangeRTRefreshPending = false;
 }
 
 void DefRTsOnModeChanged()
@@ -250,6 +264,10 @@ void DefRTsOnModeChanged()
 	DevMsg( 2, "[deferred] video mode changed (in game %d)\n", engine->IsInGame() ? 1 : 0 );
 	if ( engine->IsInGame() )
 	{
+		int iBackW = 0, iBackH = 0;
+		materials->GetBackBufferDimensions( iBackW, iBackH );
+		if ( iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH )
+			g_bModeChangeRTRefreshPending = true;
 		RequestDeferredRTRefresh();
 		return;
 	}
@@ -326,6 +344,10 @@ const ImageFormat fmt_gbuffer0 =
 	// shadows keep the hardware's format (their depth range is the light's radius).
 	const ImageFormat fmt_depthOrtho = ( fmt_depth == IMAGE_FORMAT_NV_DST16 && r_deferred_shadow_ortho_depth24.GetBool() )
 		? IMAGE_FORMAT_NV_DST24 : fmt_depth;
+	// HL2RPM: Point & spot perspective shadow maps lose ~96% of 16-bit depth precision past 100u (zNear=5),
+	// causing circular quantization rings on flat walls facing the light (NdotL~1). Upgrade to 24-bit NV_DST24!
+	const ImageFormat fmt_depthProj = ( fmt_depth == IMAGE_FORMAT_NV_DST16 && r_deferred_shadow_proj_depth24.GetBool() )
+		? IMAGE_FORMAT_NV_DST24 : fmt_depth;
 	const ImageFormat fmt_depthColor = bShadowUseColor ? IMAGE_FORMAT_R32F
 		: materials->GetNullTextureFormat();
 	const ImageFormat fmt_radAlbedo = IMAGE_FORMAT_RGB888;
@@ -337,14 +359,22 @@ const ImageFormat fmt_gbuffer0 =
 		g_flDepthScalar = pow( 2.0, 16 );
 	else if ( fmt_depthOrtho == IMAGE_FORMAT_NV_DST24 || fmt_depthOrtho == IMAGE_FORMAT_ATI_DST24 )
 		g_flDepthScalar = pow( 2.0, 24 );
+
+	if ( fmt_depthProj == IMAGE_FORMAT_NV_DST16 || fmt_depthProj == IMAGE_FORMAT_ATI_DST16 )
+		g_flProjDepthScalar = pow( 2.0, 16 );
+	else if ( fmt_depthProj == IMAGE_FORMAT_NV_DST24 || fmt_depthProj == IMAGE_FORMAT_ATI_DST24 )
+		g_flProjDepthScalar = pow( 2.0, 24 );
 	{
-		static ImageFormat s_LastReported = IMAGE_FORMAT_UNKNOWN;
-		if ( s_LastReported != fmt_depthOrtho )
+		static ImageFormat s_LastReportedOrtho = IMAGE_FORMAT_UNKNOWN;
+		static ImageFormat s_LastReportedProj = IMAGE_FORMAT_UNKNOWN;
+		if ( s_LastReportedOrtho != fmt_depthOrtho || s_LastReportedProj != fmt_depthProj )
 		{
-			s_LastReported = fmt_depthOrtho;
-			Msg( "[deferred] shadow depth: hardware %s, sun cascades %s\n",
+			s_LastReportedOrtho = fmt_depthOrtho;
+			s_LastReportedProj = fmt_depthProj;
+			Msg( "[deferred] shadow depth: hardware %s, sun cascades %s, point/spot %s\n",
 				( fmt_depth == IMAGE_FORMAT_NV_DST16 || fmt_depth == IMAGE_FORMAT_ATI_DST16 ) ? "16 bit" : "24 bit",
-				( g_flDepthScalar > 65536.0f ) ? "24 bit" : "16 bit" );
+				( g_flDepthScalar > 65536.0f ) ? "24 bit" : "16 bit",
+				( g_flProjDepthScalar > 65536.0f ) ? "24 bit" : "16 bit" );
 		}
 	}
 
@@ -365,6 +395,10 @@ const ImageFormat fmt_gbuffer0 =
 	shadowData_general_t generalShadowData;
 	const bool bPointShadowLegacy = r_deferred_shadowpoint_legacy.GetBool();
 	generalShadowData.iPointShadowMode = bPointShadowLegacy ? 0 : 1;
+
+	const bool bOrthoRTs = bInitial || bScreenRTs
+		|| ( fmt_depthOrtho != g_fmtLastDepthOrtho )
+		|| ( r_deferred_radiosity.GetBool() != g_bLastRadiosity );
 
 	if ( bScreenRTs )
 	{
@@ -543,6 +577,26 @@ const ImageFormat fmt_gbuffer0 =
 				iblFlags ) );
 		}
 
+		for ( int i = 0; i < NUM_PROJECTABLE_VGUI; i++ )
+		{
+			g_tex_ProjectableVGUI[i].Init( materials->CreateNamedRenderTargetTextureEx2(
+				VarArgs( "%s%02i", DEFRTNAME_PROJECTABLE_VGUI, i ),
+				PROJECTABLE_VGUI_RES, PROJECTABLE_VGUI_RES,
+				RT_SIZE_NO_CHANGE,
+				fmt_projVGUI,
+				MATERIAL_RT_DEPTH_NONE,
+				projVGUIFlags, 0 ) );
+		}
+
+		// HL2RPM: clouds, rain occlusion map, ambient occlusion
+		InitWeatherRTs();
+	}
+
+	if ( bOrthoRTs )
+	{
+		g_fmtLastDepthOrtho = fmt_depthOrtho;
+		g_bLastRadiosity = r_deferred_radiosity.GetBool();
+
 		for ( int i = 0; i < MAX_SHADOW_ORTHO; i++ )
 		{
 #if CSM_USE_COMPOSITED_TARGET
@@ -604,20 +658,10 @@ const ImageFormat fmt_gbuffer0 =
 			Assert( iResolution_x == g_tex_ShadowDepth_Ortho[i]->GetActualWidth() );
 			Assert( iResolution_x == g_tex_ShadowColor_Ortho[i]->GetActualWidth() );
 		}
+	}
 
-		for ( int i = 0; i < NUM_PROJECTABLE_VGUI; i++ )
-		{
-			g_tex_ProjectableVGUI[i].Init( materials->CreateNamedRenderTargetTextureEx2(
-				VarArgs( "%s%02i", DEFRTNAME_PROJECTABLE_VGUI, i ),
-				PROJECTABLE_VGUI_RES, PROJECTABLE_VGUI_RES,
-				RT_SIZE_NO_CHANGE,
-				fmt_projVGUI,
-				MATERIAL_RT_DEPTH_NONE,
-				projVGUIFlags, 0 ) );
-		}
-
-		// HL2RPM: clouds, rain occlusion map, ambient occlusion
-		InitWeatherRTs();
+	if ( bScreenRTs )
+	{
 		InitSSAORTs();
 		InitGIRTs();
 		InitLightReachRTs();
@@ -658,7 +702,7 @@ const ImageFormat fmt_gbuffer0 =
 				VarArgs( "%s%02i", DEFRTNAME_SHADOWDEPTH_PROJ, i ),
 				res, res,
 				RT_SIZE_NO_CHANGE,
-				fmt_depth,
+				fmt_depthProj,
 				MATERIAL_RT_DEPTH_NONE,
 				depthFlags, 0 ) );
 		else
@@ -755,7 +799,7 @@ const ImageFormat fmt_gbuffer0 =
 					VarArgs( "_rt_defShadowCacheProj%02i", i ),
 					res, res,
 					RT_SIZE_NO_CHANGE,
-					fmt_depth,
+					fmt_depthProj,
 					MATERIAL_RT_DEPTH_NONE,
 					depthFlags, 0 ) );
 			else
@@ -781,7 +825,7 @@ const ImageFormat fmt_gbuffer0 =
 				VarArgs( "%s%02i", DEFRTNAME_SHADOWDEPTH_DP, i ),
 				res_x, res_y,
 				RT_SIZE_NO_CHANGE,
-				fmt_depth,
+				fmt_depthProj,
 				MATERIAL_RT_DEPTH_NONE,
 				depthFlags, 0 ) );
 		else
@@ -818,7 +862,7 @@ const ImageFormat fmt_gbuffer0 =
 					VarArgs( "_rt_defShadowCacheDP%02i", i ),
 					res_x, res_y,
 					RT_SIZE_NO_CHANGE,
-					fmt_depth,
+					fmt_depthProj,
 					MATERIAL_RT_DEPTH_NONE,
 					depthFlags, 0 ) );
 			else
@@ -832,6 +876,12 @@ const ImageFormat fmt_gbuffer0 =
 
 	materials->EndRenderTargetAllocation();
 
+	ITexture *pEffectiveSceneCopy = g_tex_SceneCopy.IsValid()
+		? (ITexture *)g_tex_SceneCopy
+		: materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+	if ( pEffectiveSceneCopy && pEffectiveSceneCopy->IsError() )
+		pEffectiveSceneCopy = NULL;
+
 	GetDeferredExt()->CommitTexture_General( g_tex_Normals, g_tex_Depth,
 #if ( DEFCFG_LIGHTCTRL_PACKING == 0 )
 		g_tex_LightCtrl,
@@ -840,7 +890,7 @@ const ImageFormat fmt_gbuffer0 =
 		g_tex_Specular,
 #endif
 #if DEFCFG_DEFERRED_SHADING == 1
-		g_tex_SceneCopy.IsValid() ? (ITexture *)g_tex_SceneCopy : NULL
+		pEffectiveSceneCopy
 #else
 		g_tex_Lightaccum
 #endif
@@ -865,7 +915,7 @@ const ImageFormat fmt_gbuffer0 =
 		);
 
 	GetDeferredExt()->CommitTexture_VolumePrePass( g_tex_VolumePrepass.IsValid() ? (ITexture *)g_tex_VolumePrepass : NULL );
-	GetDeferredExt()->CommitTexture_SceneCopy( g_tex_SceneCopy.IsValid() ? (ITexture *)g_tex_SceneCopy : NULL );
+	GetDeferredExt()->CommitTexture_SceneCopy( pEffectiveSceneCopy );
 	GetDeferredExt()->CommitTexture_DepthPyramid( g_tex_DepthMip, g_tex_DepthQuarter );
 	GetDeferredExt()->CommitDepthMipAtlasInfo( Vector4D( (float)g_iDepthMipHalfW, (float)g_iDepthMipHalfH, (float)g_iDepthMipAtlasW, (float)g_iDepthMipAtlasH ) );
 	GetDeferredExt()->CommitTexture_SkyIBL( g_tex_SkyIBLSrc, g_tex_SkyIBL );
@@ -1134,13 +1184,13 @@ ITexture *GetProjectableVguiRT( int index )
 
 ITexture *GetRadiosityAlbedoRT_Ortho( int index )
 {
-	Assert( index >= 0 && index < MAX_SHADOW_DP );
+	Assert( index >= 0 && index < MAX_SHADOW_ORTHO );
 	Assert( g_tex_ShadowRad_Albedo_Ortho[ index ].IsValid() );
 	return g_tex_ShadowRad_Albedo_Ortho[ index ];
 }
 ITexture *GetRadiosityNormalRT_Ortho( int index )
 {
-	Assert( index >= 0 && index < MAX_SHADOW_DP );
+	Assert( index >= 0 && index < MAX_SHADOW_ORTHO );
 	Assert( g_tex_ShadowRad_Normal_Ortho[ index ].IsValid() );
 	return g_tex_ShadowRad_Normal_Ortho[ index ];
 }

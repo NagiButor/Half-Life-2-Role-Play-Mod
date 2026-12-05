@@ -111,7 +111,7 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true ); // _rt_hl2rpm_ssr_blur (FP16)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // Local env_cubemap (when active)
-				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // _rt_hl2rpm_puddle_refl (Linear FP16 HDR)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
 			}

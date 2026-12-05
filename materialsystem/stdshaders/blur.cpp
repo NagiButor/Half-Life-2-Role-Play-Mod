@@ -71,23 +71,27 @@ BEGIN_VS_SHADER( GAUSSIAN_BLUR_6, "" )
 
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE );
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			if ( pDepthMip && !pDepthMip->IsError() )
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			if ( bHaveDepthMip )
 				BindTexture( SHADER_SAMPLER1, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
 
-			// Exact quarter-res texel step from Depth Pyramid layout (100% accurate at ANY render scale!)
+			// Exact quarter-res texel step from Depth Pyramid layout (matches floor(wHalf*0.5) on odd resolutions!)
 			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
-			float flStepX = ( atlasInfo.x > 2.0f ) ? ( 2.0f / atlasInfo.x ) : ( 1.0f / 320.0f );
-			float flStepY = ( atlasInfo.y > 2.0f ) ? ( 2.0f / atlasInfo.y ) : ( 1.0f / 180.0f );
+			const float wQ = Max( 1.0f, floorf( atlasInfo.x * 0.5f ) );
+			const float hQ = Max( 1.0f, floorf( atlasInfo.y * 0.5f ) );
+			float flStepX = ( bHaveDepthMip && atlasInfo.x > 2.0f ) ? ( 1.0f / wQ ) : ( 1.0f / 320.0f );
+			float flStepY = ( bHaveDepthMip && atlasInfo.y > 2.0f ) ? ( 1.0f / hQ ) : ( 1.0f / 180.0f );
 			float fl4[4] = { flStepX, flStepY, 0.0f, 0.0f };
 			if ( params[ ISVERTICAL ]->GetIntValueFast() != 0 )
 				fl4[ 0 ] = 0.0f;
 			else
 				fl4[ 1 ] = 0.0f;
 
+			const float c1[4] = { bHaveDepthMip ? atlasInfo.x : 0.0f, bHaveDepthMip ? atlasInfo.y : 0.0f, bHaveDepthMip ? atlasInfo.z : 0.0f, bHaveDepthMip ? atlasInfo.w : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 0, fl4, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 1, atlasInfo.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
 		}
 
 		Draw();

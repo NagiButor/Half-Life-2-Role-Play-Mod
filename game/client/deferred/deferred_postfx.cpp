@@ -120,6 +120,8 @@ static IMaterial *g_pMatHDRBlit = NULL;
 static bool g_bMaterialsTried = false;
 
 static bool s_bResetAdaptation = true;
+static float s_flDoFFocus = 512.0f;
+static float s_flDoFDialog = 0.0f;
 
 //-----------------------------------------------------------------------------
 // Lens dirt: generated once (soft smudges and specks, more toward the edges)
@@ -355,6 +357,8 @@ static bool EnsureMaterials()
 void DeferredPostFX_Reset()
 {
 	s_bResetAdaptation = true;
+	s_flDoFFocus = 512.0f;
+	s_flDoFDialog = 0.0f;
 }
 
 void DeferredPostFX_Shutdown()
@@ -381,6 +385,12 @@ void DeferredPostFX_Shutdown()
 		g_tex_LensDirt->SetTextureRegenerator( NULL );
 		g_tex_LensDirt.Shutdown();
 	}
+	g_tex_LumBlocks.Shutdown();
+	g_tex_LumAvg.Shutdown();
+	g_tex_LumTmp.Shutdown();
+	g_tex_LumCur.Shutdown();
+	g_tex_BloomA.Shutdown();
+	g_tex_BloomB.Shutdown();
 }
 
 static bool IsPostFXActive()
@@ -449,17 +459,14 @@ extern bool HL2RPM_IsDialogOpen();	// vgui_dialogpanel.cpp
 
 void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 {
-	static float s_flFocus = 512.0f;
-	static float s_flDialog = 0.0f;
-
 	const int iMode = r_hl2rpm_dof.GetInt();
 	if ( iMode <= 0 || !IsPostFXActive() || !EnsureMaterials() || !IsOk( g_pMatDoF ) )
 	{
-		s_flDialog = 0.0f;
+		s_flDoFDialog = 0.0f;
 		return;
 	}
 
-	const float flDt = Max( 0.0f, gpGlobals->absoluteframetime );
+	const float flDt = clamp( gpGlobals->absoluteframetime, 0.0f, 0.1f );
 
 	// how much: zoomed in (a long lens), a dialog (a portrait lens), or always
 	float flZoom = 0.0f;
@@ -470,9 +477,9 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 		const float flFov = Max( 1.0f, pPlayer->GetFOV() );
 		flZoom = clamp( ( flDefault / flFov - 1.1f ) / 0.4f, 0.0f, 1.0f );
 	}
-	s_flDialog = Approach( HL2RPM_IsDialogOpen() ? 1.0f : 0.0f, s_flDialog, flDt / 0.5f );
+	s_flDoFDialog = Approach( HL2RPM_IsDialogOpen() ? 1.0f : 0.0f, s_flDoFDialog, flDt / 0.5f );
 
-	float flFactor = Max( flZoom * r_hl2rpm_dof_zoom.GetFloat(), s_flDialog * r_hl2rpm_dof_dialog.GetFloat() );
+	float flFactor = Max( flZoom * r_hl2rpm_dof_zoom.GetFloat(), s_flDoFDialog * r_hl2rpm_dof_dialog.GetFloat() );
 	if ( iMode >= 2 )
 		flFactor = Max( flFactor, r_hl2rpm_dof_always.GetFloat() );
 	flFactor *= r_hl2rpm_dof_strength.GetFloat();
@@ -499,7 +506,7 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 	UTIL_TraceLine( view.origin, view.origin + vecForward * 8192.0f, MASK_SHOT, pPlayer, COLLISION_GROUP_NONE, &tr );
 	const float flTarget = clamp( tr.fraction * 8192.0f, 24.0f, 8192.0f );
 	const float flRate = 1.0f - expf( -flDt / r_hl2rpm_dof_focus_time.GetFloat() );
-	s_flFocus = 1.0f / Lerp( flRate, 1.0f / s_flFocus, 1.0f / flTarget );
+	s_flDoFFocus = 1.0f / Lerp( flRate, 1.0f / s_flDoFFocus, 1.0f / flTarget );
 
 	// the lens: the focal length of a 24 mm tall frame with this field of view, at f/2.8.
 	// Circle diameter / frame height = f^2 / ( N * 24 ) * | 1 / focus - 1 / depth | (in mm);
@@ -510,7 +517,7 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 
 	postfxData_t data;
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)fbw, (float)fbh );
-	data.vecDoF.Init( flScale, 1.0f / s_flFocus, r_hl2rpm_dof_max.GetFloat() * vh / 900.0f, bDebug ? 1.0f : 0.0f );
+	data.vecDoF.Init( flScale, 1.0f / s_flDoFFocus, r_hl2rpm_dof_max.GetFloat() * vh / 900.0f, bDebug ? 1.0f : 0.0f );
 	data.vecLens.Init( 0.0f, 0.0f, 0.0f, 0.0f );
 	data.vecHDR.Init( bHDRScene ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), 0.0f );
 	QUEUE_FIRE( CommitPostFXData, data );
@@ -522,7 +529,7 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 		{
 			s_flNextPrint = gpGlobals->realtime + 0.5f;
 			Msg( "[dof] focus %.0f (target %.0f), zoom %.2f dialog %.2f -> factor %.2f, focal length %.0f mm, circle scale %.0f\n",
-				s_flFocus, flTarget, flZoom, s_flDialog, flFactor, flFocal, flScale );
+				s_flDoFFocus, flTarget, flZoom, s_flDoFDialog, flFactor, flFocal, flScale );
 		}
 	}
 
@@ -552,11 +559,25 @@ bool DeferredPostFX_WantsSharpen()
 
 bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect )
 {
-	if ( !pRenderContext || !pDestTex || pDestTex->IsError() )
+	if ( !pRenderContext || ( pDestTex && pDestTex->IsError() ) )
 		return false;
-	ITexture *pSceneCopy = GetDefRT_SceneCopy();
-	if ( !pSceneCopy || pSceneCopy->IsError() || !EnsureMaterials() || !IsOk( g_pMatHDRBlit ) )
+	if ( !EnsureMaterials() || !IsOk( g_pMatHDRBlit ) )
 		return false;
+
+	ITexture *pSourceTex = NULL;
+	if ( pDestTex == NULL )
+	{
+		// Blitting directly to currently bound backbuffer from _rt_hl2rpm_scene (no intermediate copy needed!)
+		pSourceTex = GetDefRT_Scene();
+		if ( !pSourceTex || pSourceTex->IsError() )
+			return false;
+	}
+	else
+	{
+		pSourceTex = GetDefRT_SceneCopy();
+		if ( !pSourceTex || pSourceTex->IsError() )
+			return false;
+	}
 
 	int rtW = 0, rtH = 0;
 	pRenderContext->GetRenderTargetDimensions( rtW, rtH );
@@ -566,26 +587,32 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 	else
 	{
 		src.x = 0; src.y = 0;
-		src.width = rtW; src.height = rtH;
+		src.width = ( pDestTex == NULL ) ? pSourceTex->GetActualWidth() : rtW;
+		src.height = ( pDestTex == NULL ) ? pSourceTex->GetActualHeight() : rtH;
 	}
-	src.width = Clamp( src.width, 1, pSceneCopy->GetActualWidth() - src.x );
-	src.height = Clamp( src.height, 1, pSceneCopy->GetActualHeight() - src.y );
+	src.width = Clamp( src.width, 1, pSourceTex->GetActualWidth() - src.x );
+	src.height = Clamp( src.height, 1, pSourceTex->GetActualHeight() - src.y );
 
-	// Same-format RGBA16F -> RGBA16F copy first (always legal in D3D9)
-	pRenderContext->CopyRenderTargetToTextureEx( pSceneCopy, 0, &src, &src );
+	if ( pDestTex != NULL )
+	{
+		// Same-format RGBA16F -> RGBA16F copy first (always legal in D3D9)
+		pRenderContext->CopyRenderTargetToTextureEx( pSourceTex, 0, &src, &src );
+	}
 
-	const int dstW = pDstRect ? pDstRect->width : pDestTex->GetActualWidth();
-	const int dstH = pDstRect ? pDstRect->height : pDestTex->GetActualHeight();
+	const int dstW = pDstRect ? pDstRect->width : ( pDestTex ? pDestTex->GetActualWidth() : rtW );
+	const int dstH = pDstRect ? pDstRect->height : ( pDestTex ? pDestTex->GetActualHeight() : rtH );
 	const int dstX = pDstRect ? pDstRect->x : 0;
 	const int dstY = pDstRect ? pDstRect->y : 0;
 
 	ITexture *pSavedCopy = pRenderContext->GetFrameBufferCopyTexture( 0 );
-	pRenderContext->SetFrameBufferCopyTexture( pSceneCopy, 0 );
-	pRenderContext->PushRenderTargetAndViewport( pDestTex, dstX, dstY, dstW, dstH );
+	pRenderContext->SetFrameBufferCopyTexture( pSourceTex, 0 );
+	if ( pDestTex != NULL )
+		pRenderContext->PushRenderTargetAndViewport( pDestTex, dstX, dstY, dstW, dstH );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatHDRBlit, 0, 0, dstW, dstH,
 		src.x, src.y, src.x + src.width - 1, src.y + src.height - 1,
-		pSceneCopy->GetActualWidth(), pSceneCopy->GetActualHeight() );
-	pRenderContext->PopRenderTargetAndViewport();
+		pSourceTex->GetActualWidth(), pSourceTex->GetActualHeight() );
+	if ( pDestTex != NULL )
+		pRenderContext->PopRenderTargetAndViewport();
 	pRenderContext->SetFrameBufferCopyTexture( pSavedCopy, 0 );
 	return true;
 }
@@ -636,7 +663,7 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 
 	postfxData_t data;
 
-	const float flDt = Max( 0.0f, gpGlobals->absoluteframetime );
+	const float flDt = clamp( gpGlobals->absoluteframetime, 0.0f, 0.1f );
 	const float flRateUp = 1.0f - expf( -flDt / r_hl2rpm_exposure_tau_bright.GetFloat() );
 	const float flRateDown = 1.0f - expf( -flDt / r_hl2rpm_exposure_tau_dark.GetFloat() );
 	if ( bExposure )
@@ -711,7 +738,8 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 			const lightData_Global_t light = GetGlobalLight() ? GetGlobalLight()->GetState() : lightData_Global_t();
 			if ( light.bEnabled )
 			{
-				vecGlareColor = light.diff.AsVector3D();
+				// Use pre-lightning sky light diffuse when weather is active so thunderstorm bolts never flash sun glare!
+				vecGlareColor = pWeather->IsActive() ? WeatherRender_GetSkyLightDiffuse() : light.diff.AsVector3D();
 				const float flMax = Max( vecGlareColor.x, Max( vecGlareColor.y, vecGlareColor.z ) );
 				if ( flMax > 1.0f )
 					vecGlareColor *= 1.0f / flMax;
@@ -769,10 +797,13 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	// (a weapon, a particle) may have left the slot pointing at _rt_PowerOfTwoFB)
 	pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
 
-	// metering: blocks -> average -> adapted (into a temporary, then copied back)
+	// metering: blocks -> average -> adapted (exact block-center alignment so border blocks stay strictly inside viewport!)
+	const float flLumHalfX = 0.5f * (float)sw / (float)LUM_BLOCKS_X;
+	const float flLumHalfY = 0.5f * (float)sh / (float)LUM_BLOCKS_Y;
 	pRenderContext->PushRenderTargetAndViewport( g_tex_LumBlocks, 0, 0, LUM_BLOCKS_X, LUM_BLOCKS_Y );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum[0], 0, 0, LUM_BLOCKS_X, LUM_BLOCKS_Y,
-		sx, sy, sx + sw - 1, sy + sh - 1, fbw, fbh );
+		sx + flLumHalfX - 0.5f, sy + flLumHalfY - 0.5f,
+		sx + sw - flLumHalfX - 0.5f, sy + sh - flLumHalfY - 0.5f, fbw, fbh );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	pRenderContext->PushRenderTargetAndViewport( g_tex_LumAvg, 0, 0, 1, 1 );
@@ -785,20 +816,29 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	pRenderContext->PopRenderTargetAndViewport();
 
 	// bloom: the frame's bright part -> level 1, down to level 5, back up adding each level
+	// Exact 2x2 quad-midpoint alignment on 2:1 downsamples & exact inverse on upsamples keeps Jimenez 13-tap filter shift-invariant!
 	if ( bBloom )
 	{
+		const float flPreX0 = ( lw[1] > 1 ) ? ( sx + 0.5f * (float)sw / (float)lw[1] - 0.5f ) : (float)sx;
+		const float flPreY0 = ( lh[1] > 1 ) ? ( sy + 0.5f * (float)sh / (float)lh[1] - 0.5f ) : (float)sy;
+		const float flPreX1 = ( lw[1] > 1 ) ? ( sx + sw - 0.5f * (float)sw / (float)lw[1] - 0.5f ) : flPreX0;
+		const float flPreY1 = ( lh[1] > 1 ) ? ( sy + sh - 0.5f * (float)sh / (float)lh[1] - 0.5f ) : flPreY0;
 		pRenderContext->PushRenderTargetAndViewport( g_tex_BloomA, lx[1], ly[1], lw[1], lh[1] );
 		pRenderContext->DrawScreenSpaceRectangle( g_pMatBloomPre, 0, 0, lw[1], lh[1],
-			sx, sy, sx + sw - 1, sy + sh - 1, fbw, fbh );
+			flPreX0, flPreY0, flPreX1, flPreY1, fbw, fbh );
 		pRenderContext->PopRenderTargetAndViewport();
 
 		for ( int k = 2; k < POSTFX_LEVELS; k++ )
 		{
 			const int srcW = IsLevelInA( k - 1 ) ? aw : bwTex;
 			const int srcH = IsLevelInA( k - 1 ) ? ah : bhTex;
+			const float flDX0 = ( lw[k] > 1 ) ? ( lx[k - 1] + 0.5f ) : ( lx[k - 1] + ( lw[k - 1] - 1 ) * 0.5f );
+			const float flDY0 = ( lh[k] > 1 ) ? ( ly[k - 1] + 0.5f ) : ( ly[k - 1] + ( lh[k - 1] - 1 ) * 0.5f );
+			const float flDX1 = ( lw[k] > 1 ) ? ( lx[k - 1] + lw[k - 1] - 1.5f ) : flDX0;
+			const float flDY1 = ( lh[k] > 1 ) ? ( ly[k - 1] + lh[k - 1] - 1.5f ) : flDY0;
 			pRenderContext->PushRenderTargetAndViewport( IsLevelInA( k ) ? g_tex_BloomA : g_tex_BloomB, lx[k], ly[k], lw[k], lh[k] );
 			pRenderContext->DrawScreenSpaceRectangle( g_pMatBloomDown[k], 0, 0, lw[k], lh[k],
-				lx[k - 1], ly[k - 1], lx[k - 1] + lw[k - 1] - 1, ly[k - 1] + lh[k - 1] - 1, srcW, srcH );
+				flDX0, flDY0, flDX1, flDY1, srcW, srcH );
 			pRenderContext->PopRenderTargetAndViewport();
 		}
 
@@ -806,9 +846,13 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		{
 			const int srcW = IsLevelInA( k ) ? aw : bwTex;
 			const int srcH = IsLevelInA( k ) ? ah : bhTex;
+			const float flUX0 = ( lw[k - 1] > 1 ) ? ( lx[k] - 0.25f ) : (float)lx[k];
+			const float flUY0 = ( lh[k - 1] > 1 ) ? ( ly[k] - 0.25f ) : (float)ly[k];
+			const float flUX1 = ( lw[k - 1] > 1 ) ? ( lx[k] + lw[k] - 0.75f ) : flUX0;
+			const float flUY1 = ( lh[k - 1] > 1 ) ? ( ly[k] + lh[k] - 0.75f ) : flUY0;
 			pRenderContext->PushRenderTargetAndViewport( IsLevelInA( k - 1 ) ? g_tex_BloomA : g_tex_BloomB, lx[k - 1], ly[k - 1], lw[k - 1], lh[k - 1] );
 			pRenderContext->DrawScreenSpaceRectangle( g_pMatBloomUp[k], 0, 0, lw[k - 1], lh[k - 1],
-				lx[k], ly[k], lx[k] + lw[k] - 1, ly[k] + lh[k] - 1, srcW, srcH );
+				flUX0, flUY0, flUX1, flUY1, srcW, srcH );
 			pRenderContext->PopRenderTargetAndViewport();
 		}
 	}

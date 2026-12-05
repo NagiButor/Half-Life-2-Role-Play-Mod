@@ -94,9 +94,9 @@ float3 getSunTransmittance( float3 pos, float3 sunDir )
 	float mu = dot( normalize( pos ), sunDir );
 	mu = clamp( mu, -1.0, 1.0 );
 
-	float u = ( mu * 0.5 + 0.5 );
-	float v = ( r - groundRadiusMM ) / ( atmosphereRadiusMM - groundRadiusMM );
-	return tex2D( sTransmittanceLut, float2( u, v ) ).rgb;
+	float u = ( 0.5 + ( mu * 0.5 + 0.5 ) * 255.0 ) * ( 1.0 / 256.0 );
+	float v = ( 0.5 + saturate( ( r - groundRadiusMM ) / ( atmosphereRadiusMM - groundRadiusMM ) ) * 63.0 ) * ( 1.0 / 64.0 );
+	return tex2Dlod( sTransmittanceLut, float4( u, v, 0.0, 0.0 ) ).rgb;
 }
 
 float3 raymarchScattering( float3 pos, float3 rayDir, float3 sunDir, float tMax )
@@ -104,8 +104,10 @@ float3 raymarchScattering( float3 pos, float3 rayDir, float3 sunDir, float tMax 
 	if ( tMax <= 0.0 )
 		return 0.0.xxx;
 
-	const int STEPS = 20;
-	float dt = tMax / (float)STEPS;
+	// Hillaire 2020 quadratic non-linear step distribution: packs samples densely into the lower 1.2 km
+	// Mie aerosol boundary layer while covering the full 100-1132 km atmosphere cleanly!
+	const int STEPS = 28;
+	const float invSteps = 1.0 / (float)STEPS;
 
 	float3 transmittance = 1.0.xxx;
 	float3 lum = 0.0.xxx;
@@ -116,7 +118,12 @@ float3 raymarchScattering( float3 pos, float3 rayDir, float3 sunDir, float tMax 
 
 	for ( int i = 0; i < STEPS; i++ )
 	{
-		float t = ( (float)i + 0.5 ) * dt;
+		float f0 = (float)i * invSteps;
+		float f1 = ( (float)i + 1.0 ) * invSteps;
+		float t0 = tMax * ( f0 * f0 );
+		float t1 = tMax * ( f1 * f1 );
+		float dt = t1 - t0;
+		float t = 0.5 * ( t0 + t1 );
 		float3 newPos = pos + rayDir * t;
 
 		float3 rayleighScattering, extinction;
@@ -131,8 +138,9 @@ float3 raymarchScattering( float3 pos, float3 rayDir, float3 sunDir, float tMax 
 
 		float height01 = saturate( ( length( newPos ) - groundRadiusMM ) / ( atmosphereRadiusMM - groundRadiusMM ) );
 		float muS = dot( normalize( newPos ), sunDir );
-		float3 ms = tex2D( sMultiScatteringLut, float2( muS * 0.5 + 0.5, height01 ) ).rgb;
-		inScattering *= ( 1.0.xxx + ms );
+		float3 ms = tex2Dlod( sMultiScatteringLut, float4( muS * 0.5 + 0.5, height01, 0.0, 0.0 ) ).rgb;
+		// Hillaire 2020 additive isotropic multi-scattering (exact 1/(4*pi) = 0.0796 phase weight -> preserves twilight glow without over-brightening night Rayleigh blue!)
+		inScattering += ( rayleighScattering + mieScattering ) * ( ms * 0.08 );
 
 		float3 sampleTransmittance = exp( -extinction * dt );
 		float3 scatteringIntegral = ( inScattering - inScattering * sampleTransmittance ) / max( extinction, 1e-4.xxx );

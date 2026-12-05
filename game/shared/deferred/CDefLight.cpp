@@ -648,13 +648,17 @@ void CDeferredLight::ClientThink()
 
 	Vector curOrig = GetRenderOrigin();
 	QAngle curAng = GetRenderAngles();
+	normalizeAngles( curAng );
 
 	if ( VectorCompare( curOrig.Base(), m_pLight->pos.Base() ) == 0 ||
 		VectorCompare( curAng.Base(), m_pLight->ang.Base() ) == 0 )
 	{
+		const float flOldOuter = m_pLight->flSpotCone_Outer;
+		const float flOldRadius = m_pLight->flRadius;
 		ApplyDataToLight();
 
-		if ( m_pLight->flSpotCone_Outer != GetSpotCone_Outer() )
+		if ( fabsf( m_pLight->flSpotCone_Outer - flOldOuter ) > 1e-4f ||
+			fabsf( m_pLight->flRadius - flOldRadius ) > 0.5f )
 			m_pLight->MakeDirtyAll();
 		else
 			m_pLight->MakeDirtyXForms();

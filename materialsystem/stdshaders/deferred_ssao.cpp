@@ -177,6 +177,8 @@ BEGIN_VS_SHADER( DEFERRED_SSAOBLUR, "" )
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -211,6 +213,7 @@ BEGIN_VS_SHADER( DEFERRED_SSAOBLUR, "" )
 				BindTexture( SHADER_SAMPLER1, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Normals() );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
@@ -249,7 +252,8 @@ BEGIN_VS_SHADER( DEFERRED_SKYVIS, "" )
 			pShaderShadow->SetDefaultState();
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableAlphaWrites( false );
+			// CRITICAL: deferred_skyvis_ps30 outputs dLow in .a, read by deferred_ssao_ps30 (vis.w) for under-cover side sky!
+			pShaderShadow->EnableAlphaWrites( true );
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 

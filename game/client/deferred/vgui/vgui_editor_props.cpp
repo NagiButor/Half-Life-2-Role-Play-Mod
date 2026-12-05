@@ -1027,6 +1027,7 @@ static KeyValues *MakeKey( const char *pszName, const char *pszValue )
 	pDummy->SetString( pszName, pszValue );
 	KeyValues *pRet = pDummy->GetFirstValue();
 	pDummy->RemoveSubKey( pRet );
+	pDummy->deleteThis();
 	return pRet;
 }
 

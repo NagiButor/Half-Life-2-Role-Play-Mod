@@ -83,6 +83,10 @@ void DrawPassShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IM
 		{
 			iVFmtFlags |= VERTEX_FORMAT_COMPRESSED;
 		}
+		else if ( bBaseTexture2 )
+		{
+			iVFmtFlags |= VERTEX_COLOR;
+		}
 
 #if !DEFCFG_ENABLE_RADIOSITY
 		if ( bAlphatest )

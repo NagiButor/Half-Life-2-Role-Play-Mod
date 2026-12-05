@@ -117,7 +117,8 @@ sampler sBlendmodulate3					: register( s10 );
 #endif
 
 #if SELFILLUM
-const float3 g_flSelfIllum_Tint			: register( c10 );
+sampler sSelfIllumMask					: register( s4 );
+const float4 g_flSelfIllum_Tint			: register( c10 ); // rgb = linear tint, w = mask mode (0=baseAlpha, 1=s4.r, 2=s4.a)
 #endif
 
 struct PS_INPUT
@@ -214,7 +215,9 @@ PS_OUTPUT main( const PS_INPUT In )
 #endif
 
 	// Geometric face normal facing camera for crisp forward Sun + Sky ambient fallback
-	float3 vecFace = normalize( cross( ddx( In.vWorldPos ), ddy( In.vWorldPos ) ) + 1e-6f );
+	const float3 rawFace = cross( ddx( In.vWorldPos ), ddy( In.vWorldPos ) );
+	const float faceN2 = dot( rawFace, rawFace );
+	float3 vecFace = ( faceN2 > 1e-12f ) ? ( rawFace * rsqrt( faceN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 	if ( dot( vecFace, g_vecOrigin - In.vWorldPos ) < 0.0f )
 		vecFace = -vecFace;
 
@@ -223,7 +226,12 @@ PS_OUTPUT main( const PS_INPUT In )
 		+ g_vecFallbackSun.rgb * saturate( dot( vecFace, g_vecFallbackSunDir.xyz ) );
 
 #if SELFILLUM
-	vecLighting = max( vecLighting, g_flSelfIllum_Tint * flAlbedoSample.a );
+	float flSelfMask = flAlbedoSample.a;
+	if ( g_flSelfIllum_Tint.w > 1.5f )
+		flSelfMask = tex2D( sSelfIllumMask, vecUV ).a;
+	else if ( g_flSelfIllum_Tint.w > 0.5f )
+		flSelfMask = tex2D( sSelfIllumMask, vecUV ).r;
+	vecLighting = max( vecLighting, g_flSelfIllum_Tint.rgb * flSelfMask );
 #endif
 
 	float flSceneCopyValid = 0.0f;
@@ -235,12 +243,14 @@ PS_OUTPUT main( const PS_INPUT In )
 		0.0f, dot( g_vecMainToScreen[3], mainPos ) );
 	const float2 mainUV = mainTex.xy / max( mainTex.w, 0.001f );
 	const float mainZ = dot( In.vWorldPos - g_vecMainEye.xyz, g_vecMainFwd.xyz );
-	const float gbufZ = tex2D( sMainDepth, mainUV ).x / max( g_vecMainFwd.w, 1e-6f );
+	const float gbufRawDepth = tex2D( sMainDepth, mainUV ).x;
+	const float gbufZ = gbufRawDepth / max( g_vecMainFwd.w, 1e-6f );
 	const float2 vecEdge = min( mainUV, 1.0f - mainUV );
 	const float flOnScreen = ( mainTex.w > 0.0f )
 		? ( smoothstep( 0.0f, 0.05f, vecEdge.x ) * smoothstep( 0.0f, 0.05f, vecEdge.y ) )
 		: 0.0f;
-	const float flDepthMatch = ( abs( gbufZ - mainZ ) < max( 10.0f, mainZ * 0.025f ) ) ? 1.0f : 0.0f;
+	// Require gbufRawDepth > 2.5f so sky (0) and compressed viewmodel ([0.25, 2.4]) never falsely match nearby reflections!
+	const float flDepthMatch = ( gbufRawDepth > 2.5f && abs( gbufZ - mainZ ) < max( 10.0f, mainZ * 0.025f ) ) ? 1.0f : 0.0f;
 	const float flVisible = ( flOnScreen > 0.001f && g_vecFallbackSun.w > 0.5f && flDepthMatch > 0.5f ) ? flOnScreen : 0.0f;
 	if ( flVisible > 0.001f )
 	{

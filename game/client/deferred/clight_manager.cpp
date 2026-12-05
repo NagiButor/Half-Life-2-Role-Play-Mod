@@ -289,6 +289,8 @@ int CLightingManager::CountTempLights() const
 
 void CLightingManager::AddTempLight( def_light_temp_t* l )
 {
+	if ( l && l->flInitialRadius <= 0.0f )
+		l->flInitialRadius = l->flRadius;
 	m_hDeferredTempLights.AddToTail( l );
 	AddLight( l );
 }
@@ -302,10 +304,16 @@ void CLightingManager::UpdateTemplights( float deltaTime )
 		{
 			RemoveLight( light );
 			m_hDeferredTempLights.Remove( i );
+			delete light;
 		}
-		else
+		else if ( light->fDecay != 0.0f )
 		{
-			light->flRadius -= deltaTime * light->fDecay;
+			const float flStep = light->flInitialRadius > 0.0f ? ( light->flInitialRadius * light->fDecay ) : light->fDecay;
+			light->flRadius = Max( 0.0f, light->flRadius - deltaTime * flStep );
+			if ( light->IsPoint() )
+				light->UpdatePointTransformFast();
+			else
+				light->MakeDirtyXForms();
 		}
 	}
 }
@@ -673,7 +681,7 @@ void CLightingManager::CullLights()
 
 		l->flDistance_ViewOrigin = veclightDelta.Length();
 		l->flShadowFade          = l->HasShadow()
-			                           ? ( SATURATE( ( l->flDistance_ViewOrigin - l->iShadow_Dist ) / l->iShadow_Range ) )
+			                           ? ( ( l->iShadow_Range > 0 ) ? SATURATE( ( l->flDistance_ViewOrigin - l->iShadow_Dist ) / (float)l->iShadow_Range ) : ( ( l->flDistance_ViewOrigin > l->iShadow_Dist ) ? 1.0f : 0.0f ) )
 			                           : 1.0f;
 		if ( l->bBudgetShadow )
 			l->flShadowFade = Max( l->flShadowFade, l->flBudgetFade );
@@ -721,12 +729,9 @@ void CLightingManager::SortLights()
 
 	m_bDrawVolumetrics = false;
 
-	// HL2RPM: Generous near-plane margin + exact scalar box/frustum test (eliminates MSVC /fp:fast IS_NAN
-	// miscompilation in the old SSE path that randomly misclassified spotlights as world-mesh when camera was near/inside!)
-	const float zNear = m_flzNear + 6.0f;
+	// HL2RPM: Generous near-plane margin (handles wide FOV / ultrawide near-plane corners) + exact scalar box/frustum test
+	const float zNear = m_flzNear * 2.5f + 8.0f;
 	const Vector vecBloat( zNear, zNear, zNear );
-	const Vector camMins( m_vecViewOrigin - vecBloat );
-	const Vector camMaxs( m_vecViewOrigin + vecBloat );
 
 	FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
 	{
@@ -740,7 +745,9 @@ void CLightingManager::SortLights()
 
 		if ( bNeedsFullscreen && l->IsSpot() )
 		{
-			bNeedsFullscreen = !R_CullBox( camMins, camMaxs, l->spotFrustum );
+			const Vector spotCamMins( m_vecViewOrigin - vecBloatLight );
+			const Vector spotCamMaxs( m_vecViewOrigin + vecBloatLight );
+			bNeedsFullscreen = !R_CullBox( spotCamMins, spotCamMaxs, l->spotFrustum );
 		}
 
 		const bool bVolume = ( l->HasShadow() && l->HasVolumetrics() );
@@ -871,7 +878,7 @@ FORCEINLINE float CLightingManager::DoLightStyle( def_light_t* l )
 FORCEINLINE int CLightingManager::WriteLight( def_light_t* l, float* pfl4 )
 {
 	const bool bShadow = l->ShouldRenderShadow();
-	const bool bCookie = l->HasCookie();
+	const bool bCookie = l->HasCookie() && l->IsCookieReady();
 
 	const bool bAdvanced = bShadow || bCookie;
 
@@ -879,7 +886,8 @@ FORCEINLINE int CLightingManager::WriteLight( def_light_t* l, float* pfl4 )
 
 	const float flLightstyle = DoLightStyle( l );
 	const float flDistance   = l->flDistance_ViewOrigin;
-	const float flMasterFade = flLightstyle * ( 1.0f - SATURATE( ( flDistance - l->iVisible_Dist ) / l->iVisible_Range ) );
+	const float flVisFade    = ( l->iVisible_Range > 0 ) ? SATURATE( ( flDistance - l->iVisible_Dist ) / (float)l->iVisible_Range ) : ( ( flDistance > l->iVisible_Dist ) ? 1.0f : 0.0f );
+	const float flMasterFade = flLightstyle * ( 1.0f - flVisFade );
 
 	const int iFloatSize = sizeof( float );
 
@@ -1219,10 +1227,12 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 					iDrawnSimple += drawSimple;
 
 					static CUtlVector<def_light_t*> cookiedLights;
-					cookiedLights.AddVectorToTail( lightsShadowedCookied );
-					cookiedLights.AddVectorToTail( lightsCookied );
+					if ( drawShadowedCookied > 0 )
+						cookiedLights.AddMultipleToTail( drawShadowedCookied, lightsShadowedCookied.Base() );
+					if ( drawCookied > 0 )
+						cookiedLights.AddMultipleToTail( drawCookied, lightsCookied.Base() );
 
-					for ( int iCookied = 0; iCookied < ( drawShadowedCookied + drawCookied ); iCookied++ )
+					for ( int iCookied = 0; iCookied < cookiedLights.Count(); iCookied++ )
 					{
 						ITexture* pCookie = cookiedLights[iCookied]->GetCookieForDraw( iCookied );
 
@@ -1262,7 +1272,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 						data.iSamplerOffset = entry.sampleroffset;
 						data.iNumRows       = lightTypes[i].constCount_advanced;
 						data.bHasShadow     = entry.pLight->ShouldRenderShadow();
-						data.bHasCookie     = entry.pLight->HasCookie();
+						data.bHasCookie     = entry.pLight->HasCookie() && entry.pLight->IsCookieReady();
 #if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
 					data.iLOD = iVolumeLOD;
 #endif
@@ -1277,7 +1287,8 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 						pRenderContext->PushRenderTargetAndViewport( pVolumBuffer0 );
 
 						DrawLightPassFullscreen( lightTypes[i].pMatVolumeFullscreen,
-						                         view.width / 4.0f, view.height / 4.0f );
+						                         (float)Max( 1, pVolumBuffer0->GetActualWidth() ),
+						                         (float)Max( 1, pVolumBuffer0->GetActualHeight() ) );
 
 						pRenderContext->PopRenderTargetAndViewport();
 
@@ -1438,6 +1449,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 				data.iDataOffset = 0;
 				data.iSamplerOffset = 0;
 				data.iNumRows = lightTypes[i].constCount_advanced;
+				data.bHasShadow = bShadow;
 				data.bHasCookie = bCookie;
 #if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
 				data.iLOD = iVolumeLOD;
@@ -1559,6 +1571,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 				data.iDataOffset    = 0;
 				data.iSamplerOffset = 0;
 				data.iNumRows       = lightTypes[i].constCount_advanced;
+				data.bHasShadow     = bShadow;
 				data.bHasCookie     = bCookie;
 #if DEFCFG_ADAPTIVE_VOLUMETRIC_LOD
 			data.iLOD = iVolumeLOD;
@@ -1771,7 +1784,9 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 			if ( found && occPower ) occPower->SetFloatValue( 1.25f );
 
 			pRenderContext->PushRenderTargetAndViewport( pVolumBuffer0 );
-			DrawLightPassFullscreen( pSunMat, view.width / 4.0f, view.height / 4.0f );
+			DrawLightPassFullscreen( pSunMat,
+			                         (float)Max( 1, pVolumBuffer0->GetActualWidth() ),
+			                         (float)Max( 1, pVolumBuffer0->GetActualHeight() ) );
 			pRenderContext->PopRenderTargetAndViewport();
 		}
 	}
@@ -1782,23 +1797,25 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 	const bool doBlur = r_deferred_volumetrics_blur.GetBool() && ( m_bDrawVolumetrics || drawSunVolumetrics || bSunShafts );
 	if ( doBlur )
 	{
+		const int vw = Max( 1, pVolumBuffer0->GetActualWidth() );
+		const int vh = Max( 1, pVolumBuffer0->GetActualHeight() );
 		pRenderContext->PushRenderTargetAndViewport( pVolumBuffer1 );
 		pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_BLUR_G6_X ),
-		                                          0, 0, view.width / 4, view.height / 4,
-		                                          0, 0, view.width / 4 - 1, view.height / 4 - 1,
-		                                          view.width / 4, view.height / 4 );
+		                                          0, 0, vw, vh,
+		                                          0, 0, vw - 1, vh - 1,
+		                                          vw, vh );
 		pRenderContext->PopRenderTargetAndViewport();
 
 		pRenderContext->PushRenderTargetAndViewport( pVolumBuffer0 );
 		pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_BLUR_G6_Y ),
-		                                          0, 0, view.width / 4, view.height / 4,
-		                                          0, 0, view.width / 4 - 1, view.height / 4 - 1,
-		                                          view.width / 4, view.height / 4 );
+		                                          0, 0, vw, vh,
+		                                          0, 0, vw - 1, vh - 1,
+		                                          vw, vh );
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
 	pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_BLEND ),
-	                                          0, 0, view.width, view.height,
+	                                          view.x, view.y, view.width, view.height,
 	                                          0, 0, view.width - 1, view.height - 1,
 	                                          view.width, view.height );
 }
@@ -1981,12 +1998,15 @@ void CLightingManager::FillReflectLights( const Vector &vecRefOrigin, const Vect
 		float flScore;
 		float flMasterFade;
 	};
-	Cand_t cands[ 128 ];
+	// Keep top MAX_REFLECT_LIGHTS directly across ALL lights in the map (never drop lights > 128!)
+	Cand_t cands[ MAX_REFLECT_LIGHTS ];
 	int nCands = 0;
 
 	auto ConsiderLight = [&]( def_light_t *l )
 	{
 		if ( !l || l->flRadius <= 1.0f )
+			return;
+		if ( !( l->iFlags & DEFLIGHT_ENABLED ) )
 			return;
 		if ( !l->IsPoint() && !l->IsSpot() )
 			return;
@@ -2013,19 +2033,36 @@ void CLightingManager::FillReflectLights( const Vector &vecRefOrigin, const Vect
 		const float flAhead = 0.65f + 0.35f * clamp( DotProduct( vecDir, vecRefFwd ), -1.0f, 1.0f );
 		const float flScore = flLum * flAhead * ( l->flRadius / Max( flDist + 128.0f, 128.0f ) );
 
-		if ( nCands < 128 )
+		if ( nCands < MAX_REFLECT_LIGHTS )
 		{
 			cands[ nCands ].pLight = l;
 			cands[ nCands ].flScore = flScore;
 			cands[ nCands ].flMasterFade = flMasterFade;
 			nCands++;
 		}
+		else
+		{
+			int iMin = 0;
+			for ( int k = 1; k < MAX_REFLECT_LIGHTS; k++ )
+			{
+				if ( cands[k].flScore < cands[iMin].flScore )
+					iMin = k;
+			}
+			if ( flScore > cands[iMin].flScore )
+			{
+				cands[ iMin ].pLight = l;
+				cands[ iMin ].flScore = flScore;
+				cands[ iMin ].flMasterFade = flMasterFade;
+			}
+		}
 	};
 
-	for ( int i = 0; i < m_hDeferredLights.Count(); i++ )
-		ConsiderLight( m_hDeferredLights[i] );
-	for ( int i = 0; i < m_hDeferredTempLights.Count(); i++ )
-		ConsiderLight( m_hDeferredTempLights[i] );
+	// m_hDeferredLights already includes all active temp lights added via AddTempLight()
+	if ( m_bDrawWorldLights )
+	{
+		for ( int i = 0; i < m_hDeferredLights.Count(); i++ )
+			ConsiderLight( m_hDeferredLights[i] );
+	}
 
 	// Partial selection sort for top MAX_REFLECT_LIGHTS brightest/nearest lights
 	const int nTake = Min( nCands, MAX_REFLECT_LIGHTS );

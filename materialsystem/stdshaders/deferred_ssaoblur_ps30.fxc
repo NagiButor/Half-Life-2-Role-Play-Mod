@@ -12,6 +12,7 @@
 
 sampler sAO						: register( s0 ); // Half-Res GTAO (r), SkyVis (g), OctBentNormal (ba)
 sampler sDepthMip				: register( s1 ); // Depth Pyramid Atlas (R32F, Mip 1 = Half-Res)
+sampler sNormals				: register( s2 ); // G-Buffer geometric normals (for noise-free bilateral edge weights!)
 
 const float4 g_vecBlur			: register( c0 ); // xy step (uv), z depth tolerance (fraction), w AO uv scale
 const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
@@ -36,6 +37,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	static const float w[4] = { 0.2346368f, 0.2011173f, 0.1256983f, 0.0558659f };
 
 	const float3 n0 = DecodeOctNormal( c0.ba );
+	const float3 gN0 = DecodeOctNormal( tex2Dlod( sNormals, float4( uvC, 0.0f, 0.0f ) ).rg );
 	float2 sumRG = c0.rg * w[0];
 	float3 sumBent = n0 * w[0];
 	float wsum = w[0];
@@ -49,17 +51,23 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 uvA = clamp( uv + off, 0.0f, uvMax );
 		const float4 sA = tex2Dlod( sAO, float4( uvA * g_vecBlur.w, 0.0f, 0.0f ) );
 		const float dA = SampleDepthPyramid( sDepthMip, uvA, 1, g_vecDepthMipInfo );
-		const float wA = ( dA > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dA - d0 ) * invTol ) ) : 0.0f;
+		const float3 nA = DecodeOctNormal( sA.ba );
+		const float3 gNA = DecodeOctNormal( tex2Dlod( sNormals, float4( uvA, 0.0f, 0.0f ) ).rg );
+		const float wNormA = pow( saturate( dot( gN0, gNA ) ), 6.0f );
+		const float wA = ( dA > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dA - d0 ) * invTol ) * wNormA ) : 0.0f;
 		sumRG += sA.rg * wA;
-		sumBent += DecodeOctNormal( sA.ba ) * wA;
+		sumBent += nA * wA;
 		wsum += wA;
 
 		const float2 uvB = clamp( uv - off, 0.0f, uvMax );
 		const float4 sB = tex2Dlod( sAO, float4( uvB * g_vecBlur.w, 0.0f, 0.0f ) );
 		const float dB = SampleDepthPyramid( sDepthMip, uvB, 1, g_vecDepthMipInfo );
-		const float wB = ( dB > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dB - d0 ) * invTol ) ) : 0.0f;
+		const float3 nB = DecodeOctNormal( sB.ba );
+		const float3 gNB = DecodeOctNormal( tex2Dlod( sNormals, float4( uvB, 0.0f, 0.0f ) ).rg );
+		const float wNormB = pow( saturate( dot( gN0, gNB ) ), 6.0f );
+		const float wB = ( dB > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dB - d0 ) * invTol ) * wNormB ) : 0.0f;
 		sumRG += sB.rg * wB;
-		sumBent += DecodeOctNormal( sB.ba ) * wB;
+		sumBent += nB * wB;
 		wsum += wB;
 	}
 

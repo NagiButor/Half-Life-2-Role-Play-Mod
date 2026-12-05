@@ -51,6 +51,7 @@ public:
 
 	void CancelEvents( CBaseEntity *pCaller );
 	void CancelEventOn( CBaseEntity *pTarget, const char *sInputName );
+	void CancelEventsByInputName( const char *szInputName );
 	bool HasEventPending( CBaseEntity *pTarget, const char *sInputName );
 
 	// services the queue, firing off any events who's time hath come

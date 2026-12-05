@@ -131,13 +131,14 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 
 			const lightData_Global_t& data = GetDeferredExt()->GetLightData_Global();
 
-			AssertMsg( data.bEnabled, "I shouldn't be drawn at all." );
+			// Under DEFCFG_DEFERRED_SHADING == 1, LIGHTING_GLOBAL also outputs $selfillum emissives
+			// when sun/ambient are disabled (data.bEnabled == false -> zeroed diff/amb, HAS_SHADOW = 0).
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SHADOW, data.bShadow );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SHADOW, data.bEnabled && data.bShadow );
 			SET_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
@@ -145,7 +146,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Albedo() );
 			BindTexture( SHADER_SAMPLER7, GetDeferredExt()->GetTexture_Material() );
 
-			if ( data.bShadow )
+			if ( data.bEnabled && data.bShadow )
 			{
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
 

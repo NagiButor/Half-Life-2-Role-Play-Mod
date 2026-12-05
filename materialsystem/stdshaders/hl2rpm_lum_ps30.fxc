@@ -33,7 +33,10 @@ const float4 g_vecSun	: register( c1 );
 
 float SkyAt( float2 uv )
 {
-	return ( tex2Dlod( sDepth, float4( saturate( uv ), 0, 0 ) ).x < 0.1 ) ? 1.0 : 0.0;
+	// Never clamp off-screen sun taps onto the viewport border (prevents false off-screen glare/popping!)
+	if ( any( uv < 0.0 ) || any( uv > 1.0 ) )
+		return 0.0;
+	return ( tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x < 0.1 ) ? 1.0 : 0.0;
 }
 
 float SunVisibility()
@@ -74,10 +77,11 @@ float4 main( const PS_INPUT In ) : COLOR
 		[unroll]
 		for ( int x = 0; x < 5; x++ )
 		{
-			const float2 uv = In.vTexCoord + ( float2( x, y ) - 2.0 ) * 0.2 * g_vecLum.xy;
-			const float3 lin = PostDecodeInput( tex2D( sSrc, uv ).rgb, g_vecLum.z );
-			// Clamp extreme HDR peaks (sun disk) and near-black floor so exposure stays stable
-			const float l = clamp( dot( lin, g_vecLumWeights ), 1e-3, 12.0 );
+			const float2 uv = saturate( In.vTexCoord + ( float2( x, y ) - 2.0 ) * 0.2 * g_vecLum.xy );
+			const float3 lin = PostSanitizeHDR( PostDecodeInput( tex2D( sSrc, uv ).rgb, g_vecLum.z ), 64.0 );
+			// Softly cap extreme sky/sun peaks at 4.0 linear so tilting slightly toward the sky never crushes street shadows!
+			const float rawLum = dot( lin, g_vecLumWeights );
+			const float l = ( rawLum >= 0.0 ) ? clamp( rawLum, 1e-3, 4.0 ) : 0.18;
 			s += log( l );
 		}
 	}
@@ -92,21 +96,27 @@ float4 main( const PS_INPUT In ) : COLOR
 		for ( float x = 0.5; x < g_vecLum.z; x += 1.0 )
 		{
 			const float2 uv = float2( x, y ) * g_vecLum.xy;
-			// what is in the middle of the view counts most
-			const float2 d = ( uv - 0.5 ) * float2( 1.6, 2.0 );
-			const float w = exp( -dot( d, d ) * 2.0 ) + 0.15;
+			// Balanced center-weighted metering (0.35 floor + gentle sky-top taper prevents harsh exposure pumping!)
+			const float2 d = ( uv - 0.5 ) * float2( 1.5, 1.8 );
+			const float skyTaper = lerp( 0.65, 1.0, smoothstep( 0.0, 0.35, uv.y ) );
+			const float w = ( exp( -dot( d, d ) * 1.8 ) + 0.35 ) * skyTaper;
 			s += tex2Dlod( sSrc, float4( uv, 0, 0 ) ).r * w;
 			ws += w;
 		}
 	}
 	return float4( s / max( ws, 1e-4 ), 0, 0, 1 );
 #else
-	const float cur = tex2D( sSrc, float2( 0.5, 0.5 ) ).r;
+	// Self-healing NaN/Inf protection on 1x1 persistent luminance RT (a single NaN can never latch screen black!)
+	const float rawCur = tex2D( sSrc, float2( 0.5, 0.5 ) ).r;
+	const float cur = ( rawCur >= -8.0 && rawCur <= 4.0 ) ? rawCur : -1.7;
 	const float4 prev = tex2D( sPrev, float2( 0.5, 0.5 ) );
-	const float rate = ( cur > prev.r ) ? g_vecLum.x : g_vecLum.y;
-	const float v = ( g_vecLum.z > 0.5 ) ? cur : lerp( prev.r, cur, rate );
-	const float sun = SunVisibility();
-	const float sunSeen = ( g_vecLum.z > 0.5 ) ? sun : lerp( prev.b, sun, g_vecLum.w );
+	const bool bPrevValid = ( prev.r >= -8.0 && prev.r <= 4.0 ) && ( prev.b >= 0.0 && prev.b <= 1.0 );
+	const float prevR = bPrevValid ? prev.r : cur;
+	const float prevB = bPrevValid ? prev.b : 0.0;
+	const float rate = ( cur > prevR ) ? g_vecLum.x : g_vecLum.y;
+	const float v = ( g_vecLum.z > 0.5 || !bPrevValid ) ? cur : lerp( prevR, cur, rate );
+	const float sun = saturate( SunVisibility() );
+	const float sunSeen = ( g_vecLum.z > 0.5 || !bPrevValid ) ? sun : lerp( prevB, sun, g_vecLum.w );
 	return float4( v, cur, sunSeen, 1 );
 #endif
 }

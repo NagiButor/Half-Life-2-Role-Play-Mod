@@ -37,6 +37,7 @@ CVGUIProjectable::~CVGUIProjectable()
 void CVGUIProjectable::SetControllableName( const char *name )
 {
 	delete [] m_pszControllableName;
+	m_pszControllableName = NULL;
 
 	if ( name == NULL || *name == '\0' )
 		return;
@@ -48,6 +49,7 @@ void CVGUIProjectable::SetControllableName( const char *name )
 void CVGUIProjectable::SetParentName( const char *name )
 {
 	delete [] m_pszParentName;
+	m_pszParentName = NULL;
 
 	if ( name == NULL || *name == '\0' )
 		return;

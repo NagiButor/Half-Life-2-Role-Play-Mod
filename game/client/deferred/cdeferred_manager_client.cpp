@@ -41,8 +41,11 @@ CDeferredManagerClient::~CDeferredManagerClient()
 {
 	for ( KeyValues* &values : m_pKV_Def )
 	{
-		values->deleteThis();
-		values = NULL;
+		if ( values )
+		{
+			values->deleteThis();
+			values = NULL;
+		}
 	}
 }
 
@@ -53,8 +56,6 @@ bool CDeferredManagerClient::Init()
 
 	if (!m_bDefRenderingEnabled) {
 		Msg( "Skipping deferred lighting because r_deferred is 0 or -nodeferred is set\n" );
-		g_pCurrentViewRender = new CViewRender();
-
 		return true;
 	}
 
@@ -92,6 +93,10 @@ bool CDeferredManagerClient::Init()
 
 			InitializeDeferredMaterials();
 		}
+		else
+		{
+			m_bDefRenderingEnabled = false;
+		}
 	}
 
 	if ( !m_bDefRenderingEnabled )
@@ -99,7 +104,6 @@ bool CDeferredManagerClient::Init()
 		Assert( g_pCurrentViewRender == NULL );
 
 		Warning( "Deferred rendering failed to initialize\n" );
-		g_pCurrentViewRender = new CViewRender();
 		return true;
 	}
 	else

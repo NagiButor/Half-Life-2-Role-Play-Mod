@@ -262,12 +262,13 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 				};
 				pShaderAPI->SetPixelShaderConstant( 23, c23, 1, true );
 
-				const float flGroundR = 6.360f;
-				const float flViewZ = 6.3602f;
-				const float flB = flViewZ * vecLightDir.z;
-				const float flC = flViewZ * flViewZ - flGroundR * flGroundR;
-				const bool bSunHitsGround = ( flB <= 0.0f ) && ( flB * flB - flC >= 0.0f );
-				const float flSunTransU = clamp( vecLightDir.z, -1.0f, 1.0f ) * 0.5f + 0.5f;
+				// Smooth angular fade computed from TRUE sun direction (vecSunDir, never moon-swapped vecLightDir!)
+				// Prevents sun disk + bloom halo from snapping onto the Moon during nautical twilight (-6..-10 deg)!
+				const float flNightFactor = w.bEnabled ? SkyClamp01( w.vecMoonDir.w ) : flNight;
+				const float flSunDiskVis = SkySmooth01( SkyRemap01( vecSunDir.z, -0.025f, 0.008f ) )
+					* ( 1.0f - SkySmooth01( SkyRemap01( flNightFactor, 0.25f, 0.55f ) ) );
+				const float flSunTransRawU = clamp( vecSunDir.z, -1.0f, 1.0f ) * 0.5f + 0.5f;
+				const float flSunTransU = ( 0.5f + flSunTransRawU * 255.0f ) * ( 1.0f / 256.0f );
 
 				float c24[4] = {
 					vecCivilCol.x * 0.020f + vecVenusTint.x * ( flNautical * 0.002f ),
@@ -281,12 +282,33 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 					vecCivilCol.x * 0.250f,
 					vecCivilCol.y * 0.250f,
 					vecCivilCol.z * 0.250f,
-					bSunHitsGround ? 0.0f : 1.0f
+					flSunDiskVis
 				};
 				pShaderAPI->SetPixelShaderConstant( 25, c25, 1, true );
 
-				const float windX = 0.8f;
-				const float windY = 0.6f;
+				// Align cirrus streaks with active wind direction (matches weather_clouds_ps30.fxc)
+				float windX = 0.8f;
+				float windY = 0.6f;
+				if ( w.bEnabled )
+				{
+					const float flWLen2 = w.vecWind.z * w.vecWind.z + w.vecWind.w * w.vecWind.w;
+					if ( flWLen2 > 1e-6f )
+					{
+						const float flInvW = 1.0f / sqrtf( flWLen2 );
+						windX = w.vecWind.z * flInvW;
+						windY = w.vecWind.w * flInvW;
+					}
+					else
+					{
+						const float flPLen2 = w.vecWind.x * w.vecWind.x + w.vecWind.y * w.vecWind.y;
+						if ( flPLen2 > 1.0f )
+						{
+							const float flInvP = 1.0f / sqrtf( flPLen2 );
+							windX = w.vecWind.x * flInvP;
+							windY = w.vecWind.y * flInvP;
+						}
+					}
+				}
 
 				float c26[4] = {
 					vecVenusTint.x * ( flNautical * 0.030f ),

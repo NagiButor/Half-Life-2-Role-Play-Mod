@@ -36,7 +36,9 @@ float4 main( PS_INPUT i ) : COLOR
 	const float4 irisSample  = tex2D( IrisSampler,        i.irisTexCoord );
 	const float4 glintSample = tex2D( GlintSampler,       i.glintTexCoord );
 
-	float3 N = normalize( cross( ddy( i.worldPos_projPosZ.xyz ), ddx( i.worldPos_projPosZ.xyz ) ) + 1e-6f );
+	const float3 rawN = cross( ddy( i.worldPos_projPosZ.xyz ), ddx( i.worldPos_projPosZ.xyz ) );
+	const float n2 = dot( rawN, rawN );
+	float3 N = ( n2 > 1e-12f ) ? ( rawN * rsqrt( n2 ) ) : float3( 0.0f, 0.0f, 1.0f );
 	if ( dot( N, g_EyePos_SpecExponent.xyz - i.worldPos_projPosZ.xyz ) < 0.0f )
 		N = -N;
 
@@ -55,6 +57,9 @@ float4 main( PS_INPUT i ) : COLOR
 	result.rgb = lerp( result.rgb, g_LinearFogColor.rgb, saturate( fogFactor ) * saturate( fogFactor ) );
 	return FinalOutput( result, 0, PIXELFOGTYPE, TONEMAP_SCALE_NONE, bWriteDepthToAlpha, i.worldPos_projPosZ.w );
 #else
-	return FinalOutput( result, fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_NONE, bWriteDepthToAlpha, i.worldPos_projPosZ.w );
+	// Underwater refraction view: match composite_ps30.fxc depth encoding in alpha without double-fogging RGB
+	const float flDepthUnder = saturate( ( g_FogParams.y - i.worldPos_projPosZ.z - 2.0f ) * ( 1.0f / 1024.0f ) );
+	result.a = sqrt( flDepthUnder );
+	return result;
 #endif
 }

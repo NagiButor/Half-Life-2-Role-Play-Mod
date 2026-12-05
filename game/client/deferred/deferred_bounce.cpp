@@ -149,10 +149,8 @@ static void UpdateBounceLight( BounceLight_t &b, const def_light_t *src )
 	const Vector &a = b.vecAlbedo;
 	Vector col( src->col_diffuse.x * a.x, src->col_diffuse.y * a.y, src->col_diffuse.z * a.z );
 	col *= k * b.flFade;
-	// (a lamp converted from the map's light entities: its color is its light at 100 units and it
-	// falls off as the engine's lights - what reaches the surface it bounces from)
-	if ( src->flFalloffPower < 0.0f )
-		col *= Min( src->GetDistanceFalloff( b.flHitDist ), 1.5f );
+	// Attenuate bounce VPL by the source lamp's actual distance falloff at the hit surface (for BOTH engine and native power curves!)
+	col *= Min( src->GetDistanceFalloff( b.flHitDist ), 1.5f );
 
 	// lifted off the surface: lights what is around it, not the lit spot itself
 	const float flLift = clamp( b.flHitDist * 0.15f, 8.0f, 40.0f );

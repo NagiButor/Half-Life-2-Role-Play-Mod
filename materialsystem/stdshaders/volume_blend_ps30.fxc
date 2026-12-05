@@ -46,6 +46,9 @@ PS_OUTPUT main( const PS_INPUT In )
 	float wSum = 0.0f;
 	float bestScore = -1.0f;
 	float3 bestCol = 0.0f;
+	float bestSolidDiff = 1e9f;
+	float3 bestSolidCol = 0.0f;
+	bool bHasSolid = false;
 
 	[unroll]
 	for ( int oy = 0; oy < 2; oy++ )
@@ -56,7 +59,9 @@ PS_OUTPUT main( const PS_INPUT In )
 		{
 			const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
 			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * qTex );
-			const float dQ = SampleDepthPyramid( sDepthMip, uvTap, 2, g_vecDepthMipInfo );
+			const float dQ = ( g_vecDepthMipInfo.z > 4.0f )
+				? SampleDepthPyramid( sDepthMip, uvTap, 2, g_vecDepthMipInfo )
+				: tex2Dlod( sDepthMip, float4( uvTap, 0.0f, 0.0f ) ).x;
 			const bool bSkyQ = ( dQ <= 0.1f );
 
 			float wDepth;
@@ -78,10 +83,23 @@ PS_OUTPUT main( const PS_INPUT In )
 				bestScore = score;
 				bestCol = tapCol;
 			}
+			if ( !bSkyQ )
+			{
+				const float diff = abs( dQ - dFull );
+				if ( diff < bestSolidDiff )
+				{
+					bestSolidDiff = diff;
+					bestSolidCol = tapCol;
+					bHasSolid = true;
+				}
+			}
 		}
 	}
 
-	const float3 finalVol = ( wSum > 1e-4f ) ? ( colSum / wSum ) : bestCol;
+	// Never bleed full sky sunshaft radiance onto thin solid foreground silhouettes, while preserving
+	// closest-depth solid volumetric beams behind foreground pillars (no black cutout seams!)
+	const float3 fallbackVol = bSkyFull ? bestCol : ( bHasSolid ? bestSolidCol : float3( 0.0f, 0.0f, 0.0f ) );
+	const float3 finalVol = ( wSum > 1e-4f ) ? ( colSum / wSum ) : fallbackVol;
 
 	PS_OUTPUT Out;
 	Out.vColor_0 = float4( max( finalVol, 0.0f ), 0.0f );

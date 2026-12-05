@@ -94,7 +94,15 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 			// Force linear HDR LUT path for FP16 IBL atlas
 			if ( c1[3] > 0.5f )
 				c1[3] = 2.0f;
-			c0[3] = clamp( c0[2] * 3.0f, 0.0f, 1.0f );
+			// True daytime factor (NOT moon elevation c0[2], which stays high at night!)
+			// m_flNightFactor lives in w.vecMoonDir.w (NOT w.vecSunColor.w!)
+			const float flNight = w.bEnabled ? clamp( w.vecMoonDir.w, 0.0f, 1.0f ) : 0.0f;
+			const float flSunZ = w.bEnabled ? w.vecSunDir.z : c0[2];
+			c0[3] = ( 1.0f - flNight ) * clamp( flSunZ * 3.0f, 0.0f, 1.0f );
+			// Apply weather sky brightness & balanced night scale matching procsky_atmo (avoiding 6.7x black-void double-dimming)
+			const float flSkyBright = w.bEnabled ? clamp( w.vecAtmoParams.z, 0.05f, 2.0f ) : 1.0f;
+			const float flNightSkyDim = 1.0f - 0.45f * flNight;
+			c1[0] *= flSkyBright * flNightSkyDim;
 
 			const float flDarkness = w.bEnabled ? clamp( w.vecCloudParams0.w, 0.0f, 1.0f ) : 0.0f;
 			const float c2[4] = {
@@ -112,21 +120,43 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 				flFogAmt
 			};
 
+			// Use pre-lightning sky light diffuse so transient lightning strikes never bake into IBL for 15 frames!
+			const float flDiffR = w.bEnabled ? w.vecSkyLightDiff.x : ( light.bEnabled ? light.diff.x : 0.0f );
+			const float flDiffG = w.bEnabled ? w.vecSkyLightDiff.y : ( light.bEnabled ? light.diff.y : 0.0f );
+			const float flDiffB = w.bEnabled ? w.vecSkyLightDiff.z : ( light.bEnabled ? light.diff.z : 0.0f );
+			const float flAmbLR = w.bEnabled ? ( w.vecSkyHorizon.x * 0.55f ) : light.ambl.x;
+			const float flAmbLG = w.bEnabled ? ( w.vecSkyHorizon.y * 0.55f ) : light.ambl.y;
+			const float flAmbLB = w.bEnabled ? ( w.vecSkyHorizon.z * 0.55f ) : light.ambl.z;
+
 			// Ground hemisphere bounce color: subtle grounded albedo * (sky + direct sun bounce)
 			const float flTileRes = ( iLevel == 0 ) ? 128.0f : 64.0f;
 			const float c4[4] = {
-				Max( light.ambl.x * 0.45f + ( light.bEnabled ? light.diff.x * 0.05f : 0.0f ), 0.008f ),
-				Max( light.ambl.y * 0.45f + ( light.bEnabled ? light.diff.y * 0.05f : 0.0f ), 0.008f ),
-				Max( light.ambl.z * 0.45f + ( light.bEnabled ? light.diff.z * 0.05f : 0.0f ), 0.008f ),
+				Max( flAmbLR * 0.45f + flDiffR * 0.05f, 0.005f ),
+				Max( flAmbLG * 0.45f + flDiffG * 0.05f, 0.005f ),
+				Max( flAmbLB * 0.45f + flDiffB * 0.05f, 0.005f ),
 				flTileRes
 			};
 
-			// Subtle sun aureole tint in IBL (clamped so it doesn't overpower direct sun GGX!)
+			// Subtle sun aureole tint in IBL (clamped, pre-lightning, gated to daytime sun, with sky desaturation in .w)
+			const float flSkyDesat = w.bEnabled ? clamp( w.vecAtmoParams.y, 0.0f, 1.0f ) : 0.0f;
+			const float flAureoleScale = 0.25f * ( 1.0f - flNight );
 			const float c5[4] = {
-				light.bEnabled ? Min( light.diff.x * 0.25f, 1.5f ) : 0.0f,
-				light.bEnabled ? Min( light.diff.y * 0.25f, 1.5f ) : 0.0f,
-				light.bEnabled ? Min( light.diff.z * 0.25f, 1.5f ) : 0.0f,
-				0.0f
+				Min( flDiffR * flAureoleScale, 1.5f ),
+				Min( flDiffG * flAureoleScale, 1.5f ),
+				Min( flDiffB * flAureoleScale, 1.5f ),
+				flSkyDesat
+			};
+
+			// Golden-hour / twilight horizon glow matching procsky_atmo so sunset puddles & glass reflect warm sunset skies!
+			const float flSunAltDeg = RAD2DEG( asinf( clamp( flSunZ, -1.0f, 1.0f ) ) );
+			const float flGolden = clamp( ( 10.0f - flSunAltDeg ) / 9.0f, 0.0f, 1.0f ) * clamp( ( flSunAltDeg + 2.0f ) / 3.0f, 0.0f, 1.0f );
+			const float flCivil = clamp( ( flSunAltDeg + 7.0f ) / 5.0f, 0.0f, 1.0f ) * ( 1.0f - clamp( flSunAltDeg / 4.0f, 0.0f, 1.0f ) );
+			const float flTwilStr = clamp( flGolden * 0.65f + flCivil * 0.55f, 0.0f, 1.0f ) * ( 1.0f - clamp( c1[1] * 0.75f, 0.0f, 0.75f ) );
+			const float c6[4] = {
+				flTwilStr * ( 0.45f + flDiffR * 0.28f ),
+				flTwilStr * ( 0.22f + flDiffG * 0.16f ),
+				flTwilStr * ( 0.10f + flDiffB * 0.08f ),
+				flNight
 			};
 
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
@@ -135,6 +165,7 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 			pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 5, c5, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 6, c6, 1, true );
 		}
 		Draw();
 	}

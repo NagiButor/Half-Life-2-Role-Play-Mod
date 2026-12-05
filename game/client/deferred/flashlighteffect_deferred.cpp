@@ -23,11 +23,17 @@ void CFlashlightEffectDeferred::UpdateLight( const Vector &vecPos, const Vector 
 	if ( !m_bIsOn )
 		return;
 
+	bool bCreated = false;
 	if ( m_pDefLight == NULL )
 	{
 		m_pDefLight = new def_light_t();
 		GetLightingManager()->AddLight( m_pDefLight );
+		bCreated = true;
+	}
 
+	// Re-attach cookie if cleared by material reload (CLightingManager::OnMaterialReload)
+	if ( !m_pDefLight->HasCookie() || !m_pDefLight->IsCookieReady() )
+	{
 		ITexture *pTex = materials->FindTexture( "effects/flashlight001", TEXTURE_GROUP_OTHER );
 		if ( !IsErrorTexture( pTex ) )
 		{
@@ -35,6 +41,10 @@ void CFlashlightEffectDeferred::UpdateLight( const Vector &vecPos, const Vector 
 			m_pDefLight->iFlags |= DEFLIGHT_COOKIE_ENABLED;
 		}
 	}
+
+	const float flOldRadius = m_pDefLight->flRadius;
+	const float flOldOuter = m_pDefLight->flSpotCone_Outer;
+	const uint8 iOldFlags = m_pDefLight->iFlags;
 
 	m_pDefLight->pos = vecPos;
 
@@ -71,7 +81,14 @@ void CFlashlightEffectDeferred::UpdateLight( const Vector &vecPos, const Vector 
 	else
 		m_pDefLight->iFlags &= ~DEFLIGHT_VOLUMETRICS_ENABLED;
 
-	m_pDefLight->MakeDirtyAll();
+	const bool bMeshDirty = bCreated
+		|| fabsf( m_pDefLight->flRadius - flOldRadius ) > 0.5f
+		|| fabsf( m_pDefLight->flSpotCone_Outer - flOldOuter ) > 1e-4f
+		|| ( ( m_pDefLight->iFlags ^ iOldFlags ) & DEFLIGHT_VOLUMETRICS_ENABLED ) != 0;
+	if ( bMeshDirty )
+		m_pDefLight->MakeDirtyAll();
+	else
+		m_pDefLight->MakeDirtyXForms();
 }
 
 void CFlashlightEffectDeferred::LightOff()

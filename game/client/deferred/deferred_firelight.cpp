@@ -248,12 +248,13 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 	for ( int i = s_Fires.Count() - 1; i >= 0; i-- )
 	{
 		FireLight_t &f = s_Fires[i];
-		const float flAge = flNow - f.flBorn;
-		if ( f.pEffect ? f.iFrame != iFrame : flAge > 2.0f )
+		float flAge = flNow - f.flBorn;
+		if ( flAge < -0.5f || ( f.pEffect ? f.iFrame != iFrame : flAge > 2.0f ) )
 		{
 			RemoveFire( i );
 			continue;
 		}
+		flAge = Max( flAge, 0.0f );
 		f.flStrength = FireLevel( f, flAge );
 	}
 

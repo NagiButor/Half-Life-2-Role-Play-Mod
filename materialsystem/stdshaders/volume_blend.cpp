@@ -72,17 +72,21 @@ BEGIN_VS_SHADER( VOLUME_BLEND, "" )
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			if ( pDepthMip && !pDepthMip->IsError() )
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			if ( bHaveDepthMip )
 				BindTexture( SHADER_SAMPLER2, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Depth() );
 
 			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
-			const float invQW = ( atlasInfo.x > 2.0f ) ? ( 2.0f / atlasInfo.x ) : ( 1.0f / 320.0f );
-			const float invQH = ( atlasInfo.y > 2.0f ) ? ( 2.0f / atlasInfo.y ) : ( 1.0f / 180.0f );
+			const float wQ = Max( 1.0f, floorf( atlasInfo.x * 0.5f ) );
+			const float hQ = Max( 1.0f, floorf( atlasInfo.y * 0.5f ) );
+			const float invQW = ( bHaveDepthMip && atlasInfo.x > 2.0f ) ? ( 1.0f / wQ ) : ( 1.0f / 320.0f );
+			const float invQH = ( bHaveDepthMip && atlasInfo.y > 2.0f ) ? ( 1.0f / hQ ) : ( 1.0f / 180.0f );
 			const float c0[4] = { invQW, invQH, 0.0f, 0.0f };
+			const float c1[4] = { bHaveDepthMip ? atlasInfo.x : 0.0f, bHaveDepthMip ? atlasInfo.y : 0.0f, bHaveDepthMip ? atlasInfo.z : 0.0f, bHaveDepthMip ? atlasInfo.w : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 1, atlasInfo.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
 
 			// Neutralize GAMMA_LIGHT_SCALE (c30) just in case
 			float flNeutralLightScale[4] = { 1.0f, 1.0f, 1.0f, 1.0f };

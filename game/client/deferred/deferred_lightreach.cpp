@@ -464,6 +464,7 @@ public:
 			s_pMatUpload->DecrementReferenceCount();
 			s_pMatUpload = NULL;
 		}
+		g_tex_LightReach.Shutdown();
 	}
 };
 static CLightReachLevelSystem s_LightReachLevelSystem;

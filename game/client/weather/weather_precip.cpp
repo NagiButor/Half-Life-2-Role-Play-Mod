@@ -90,7 +90,7 @@ bool WeatherPrecip_TraceOpenSky( const Vector &vecStart )
 
 	if ( tr.startsolid )
 		return false;
-	return tr.fraction >= 1.0f || ( tr.surface.flags & SURF_SKY ) != 0;
+	return tr.fraction >= 1.0f || ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) != 0;
 }
 
 bool WeatherPrecip_IsOpenSky( const Vector &vecPos )

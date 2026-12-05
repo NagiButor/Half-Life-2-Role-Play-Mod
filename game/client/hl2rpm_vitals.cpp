@@ -715,8 +715,13 @@ void CHL2RPMVitals::DrawScreenEffect( int x, int y, int w, int h )
 		qw = clamp( w / 4, 1, sw );
 		qh = clamp( h / 4, 1, sh );
 		SetMaterialVec( m_pMatDown, "$texelsize", 1.0f / fbw, 1.0f / fbh, 0.0f, 0.0f );
+		// Exact 4:1 box-midpoint alignment so dest pixel 0 lands at (x+2.0, y+2.0) and covers full 4x4 quads!
+		const float flSrcX0 = ( qw > 1 ) ? ( x + 1.5f ) : ( x + ( w - 1 ) * 0.5f );
+		const float flSrcY0 = ( qh > 1 ) ? ( y + 1.5f ) : ( y + ( h - 1 ) * 0.5f );
+		const float flSrcX1 = ( qw > 1 ) ? ( x + w - 2.5f ) : flSrcX0;
+		const float flSrcY1 = ( qh > 1 ) ? ( y + h - 2.5f ) : flSrcY0;
 		pRenderContext->PushRenderTargetAndViewport( pSmall, 0, 0, qw, qh );
-		pRenderContext->DrawScreenSpaceRectangle( m_pMatDown, 0, 0, qw, qh, x, y, x + w - 1, y + h - 1, fbw, fbh );
+		pRenderContext->DrawScreenSpaceRectangle( m_pMatDown, 0, 0, qw, qh, flSrcX0, flSrcY0, flSrcX1, flSrcY1, fbw, fbh );
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 

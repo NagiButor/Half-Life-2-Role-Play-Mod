@@ -20,8 +20,10 @@ struct PS_INPUT
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float4 c = tex2D( sSrc, In.vTexCoord );
-	// Soft-shoulder extreme HDR values cleanly into [0, 1] for 8-bit refract targets
-	// while leaving alpha (dest-alpha scene depth) untouched.
-	const float3 mapped = c.rgb / ( 1.0 + max( c.rgb, 0.0 ) * 0.25 );
+	// Preserve normal [0, 0.85] linear scene colors 1:1 (eliminates darkening seams on Refract!),
+	// smoothly compressing only >0.85 HDR highlights into [0.85, 1.0] while keeping alpha intact.
+	const float3 lin = min( ( c.rgb >= 0.0 ) ? c.rgb : float3( 0.0, 0.0, 0.0 ), 65504.0 );
+	const float3 over = max( lin - 0.85, 0.0 );
+	const float3 mapped = ( lin > 0.85 ) ? ( 0.85 + 0.15 * ( over / ( over + 0.15 ) ) ) : lin;
 	return float4( saturate( mapped ), c.a );
 }

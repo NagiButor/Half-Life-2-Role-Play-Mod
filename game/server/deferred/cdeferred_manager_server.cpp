@@ -127,8 +127,8 @@ float ComputeLightRadius( const dworldlight_t &light )
 	return flLightRadius;
 }
 
-ConVar r_deferred_autoenvlight_ambient_intensity_low("r_deferred_autoenvlight_ambient_intensity_low", "0.1");
-ConVar r_deferred_autoenvlight_ambient_intensity_high("r_deferred_autoenvlight_ambient_intensity_high", "0.2");
+ConVar r_deferred_autoenvlight_ambient_intensity_low("r_deferred_autoenvlight_ambient_intensity_low", "0.22");
+ConVar r_deferred_autoenvlight_ambient_intensity_high("r_deferred_autoenvlight_ambient_intensity_high", "0.45");
 ConVar r_deferred_autoenvlight_diffuse_intensity("r_deferred_autoenvlight_diffuse_intensity", "1");
 ConVar r_deferred_verbose( "r_deferred_verbose", "0", FCVAR_CHEAT, "0=off, 1=entity lifecycle, 2=net updates, 3=spam" );
 
@@ -576,7 +576,13 @@ void CDeferredManagerServer::LevelInitPreEntity()
 	}
 
 	dheader_t header;
-	g_pFullFileSystem->Read( &header, sizeof(dheader_t), hFile );
+	memset( &header, 0, sizeof( header ) );
+	if ( g_pFullFileSystem->Read( &header, sizeof(dheader_t), hFile ) != sizeof(dheader_t) || header.ident != IDBSPHEADER )
+	{
+		Warning( "CDeferredManagerServer: %s has invalid BSP header, classic lights are not converted\n", szBSPPath );
+		g_pFullFileSystem->Close( hFile );
+		return;
+	}
 
 	// HL2RPM: maps compiled with HDR only have their lights in the HDR lump
 	const bool bUseHDRLights = header.lumps[LUMP_WORLDLIGHTS].filelen == 0 && header.lumps[LUMP_WORLDLIGHTS_HDR].filelen > 0;
@@ -584,30 +590,14 @@ void CDeferredManagerServer::LevelInitPreEntity()
 	dworldlight_t* lights;
 	size_t lightCount;
 
-	/*
-	if ( lightLump.uncompressedSize )
+	if ( lightLump.uncompressedSize != 0 )
 	{
-		byte* compressed = new byte[lightLump.filelen];
-		g_pFullFileSystem->Seek( hFile, lightLump.fileofs, FILESYSTEM_SEEK_HEAD );
-		g_pFullFileSystem->Read( compressed, lightLump.filelen, hFile );
-
-		if ( CLZMA::IsCompressed( compressed ) )
-		{
-			if ( lightLump.uncompressedSize % sizeof( dworldlight_t ) )
-				return;
-
-			lightCount = lightLump.uncompressedSize / sizeof( dworldlight_t );
-			lights = new dworldlight_t[lightCount];
-			CLZMA::Uncompress( compressed, reinterpret_cast<byte*>( lights ) );
-		}
-		else
-			Error( "Compressed lump that isn't compressed?" );
-
-		delete[] compressed;
+		Warning( "CDeferredManagerServer: %s has LZMA-compressed world light lump, skipping worldlight read\n", szBSPPath );
+		lights = NULL;
+		lightCount = 0;
 	}
 	else
 	{
-	*/
 		if ( lightLump.filelen % sizeof( dworldlight_t ) )
 		{
 			// (an older lump layout) - HL2RPM: the map file used to stay open from here on
@@ -620,9 +610,10 @@ void CDeferredManagerServer::LevelInitPreEntity()
 
 		lightCount = lightLump.filelen / sizeof( dworldlight_t );
 
-		lights = new dworldlight_t[lightCount];
-		g_pFullFileSystem->Read( lights, lightLump.filelen, hFile );
-	//}
+		lights = lightCount > 0 ? new dworldlight_t[lightCount] : NULL;
+		if ( lights )
+			g_pFullFileSystem->Read( lights, lightLump.filelen, hFile );
+	}
 
 	g_pFullFileSystem->Close( hFile );
 
@@ -738,7 +729,7 @@ void CDeferredManagerServer::LevelInitPreEntity()
 			UTIL_StringToVector( pos2.Base(), entity2->GetString( "origin" ) );
 			UTIL_StringToVector( rot2.Base(), entity2->GetString( "angles" ) );
 
-			if ( CloseEnough( pos1.x, pos2.x, 2.f ) && CloseEnough( pos1.y, pos2.y, 2.f ) && CloseEnough( pos1.z, pos1.z, 2.f ) && CloseEnough( rot1.y, rot2.y, 2.f ) && CloseEnough( rot1.z, rot2.z, 2.f ) )
+			if ( CloseEnough( pos1.x, pos2.x, 2.f ) && CloseEnough( pos1.y, pos2.y, 2.f ) && CloseEnough( pos1.z, pos2.z, 2.f ) && CloseEnough( rot1.x, rot2.x, 2.f ) && CloseEnough( rot1.y, rot2.y, 2.f ) && CloseEnough( rot1.z, rot2.z, 2.f ) )
 			{
 				DevMsg(1, "Found matching lights at positions %f %f %f and %f %f %f of types %d and %d\n", pos1.x, pos1.y, pos1.z, pos2.x, pos2.y, pos2.z, type1, type2 );
 				SpotLightPair_t& pair = spotLightPairs[spotLightPairs.AddToTail()];
@@ -807,7 +798,8 @@ void CDeferredManagerServer::LevelInitPreEntity()
 			if ( !lightEntity )
 				break;
 
-			int color[4], ambient[4];
+			int color[4] = { 255, 255, 255, 200 };
+			int ambient[4] = { 255, 255, 255, 20 };
 			UTIL_StringToIntArray( color, 4, entity->GetString( "_light" ) );
 			UTIL_StringToIntArray( ambient, 4, entity->GetString( "_ambient" ) );
 
@@ -859,8 +851,8 @@ void CDeferredManagerServer::LevelInitPreEntity()
 			QAngle ang;
 			VectorAngles( light.normal, ang );
 			rot = ang;
-			entity->SetFloat( "_inner_cone", acos( light.stopdot ) * 180.f / M_PI_F );
-			entity->SetFloat( "_cone", acos( light.stopdot2 ) * 180.f / M_PI_F );
+			entity->SetFloat( "_inner_cone", acos( clamp( light.stopdot, -1.0f, 1.0f ) ) * 180.f / M_PI_F );
+			entity->SetFloat( "_cone", acos( clamp( light.stopdot2, -1.0f, 1.0f ) ) * 180.f / M_PI_F );
 			entity->SetFloat( "_distance", ComputeLightRadius( light ) );
 			break;
 		}
@@ -870,9 +862,11 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		if ( !lightEntity )
 			break;
 
-		int color[4];
+		int color[4] = { 255, 255, 255, 255 };
 		UTIL_StringToIntArray( color, 4, entity->GetString( type == 2 ? "rendercolor" : "_light" ) );
-		if ( type == 5 )
+		// point_spotlight (type 2) uses 3-component rendercolor (default 255 brightness);
+		// paired light_spot + point_spotlight (type 5) keeps the authored 4th brightness component from _light.
+		if ( type == 2 )
 			color[3] = 255;
 
 		char string[256];
@@ -933,9 +927,12 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		else if ( type == 2 )
 		{
 			lightEntity->KeyValue( szParamLightType, "1" );
-			const float width = entity->GetFloat( "spotlightwidth" );
-			lightEntity->KeyValue( szParamSpotConeInner, width );
-			lightEntity->KeyValue( szParamSpotConeOuter, width * 1.5f );
+			const float flLen = Max( entity->GetFloat( "spotlightlength", 500.0f ), 64.0f );
+			const float flW = Max( entity->GetFloat( "spotlightwidth", 50.0f ), 10.0f );
+			// Convert beam width/length to physical cone angle (clamped to sane spotlight degrees)
+			const float flCone = clamp( RAD2DEG( atan2f( flW * 2.0f, flLen ) ) * 2.0f, 18.0f, 75.0f );
+			lightEntity->KeyValue( szParamSpotConeInner, flCone * 0.65f );
+			lightEntity->KeyValue( szParamSpotConeOuter, flCone );
 			lightEntity->KeyValue( szParamPower, 1 );
 			lightEntity->KeyValue( szParamVolumeSamples, 50 );
 		}
@@ -945,7 +942,7 @@ void CDeferredManagerServer::LevelInitPreEntity()
 			lightEntity->KeyValue( szParamPower, "1" );
 		}
 
-		const float radius = type == 2 ? entity->GetFloat( "spotlightlength" ) : ComputeEntityLightRadius( entity, color );
+		const float radius = type == 2 ? Max( entity->GetFloat( "spotlightlength", 500.0f ), 64.0f ) : ComputeEntityLightRadius( entity, color );
 		lightEntity->KeyValue( szParamRadius, radius );
 
 		// HL2RPM: light and light_spot fall off as the engine's lights (EngineFalloffParam) - the spot's

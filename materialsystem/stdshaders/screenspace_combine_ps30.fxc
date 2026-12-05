@@ -32,15 +32,17 @@ float3 SampleFXAA( float2 uv )
 
 	float lumaMin = min( lumaM, min( min( lumaN, lumaS ), min( lumaE, lumaW ) ) );
 	float lumaMax = max( lumaM, max( max( lumaN, lumaS ), max( lumaE, lumaW ) ) );
+	if ( lumaMax - lumaMin < max( 0.0312f, lumaMax * 0.125f ) )
+		return rgbM;
 
-	float2 dir = float2( lumaW - lumaE, lumaN - lumaS );
-	float dirReduce = max( ( lumaN + lumaS + lumaE + lumaW ) * 0.25f * 0.03125f, 1e-4f );
-	float rcpDirMin = rsqrt( min( dir.x * dir.x, dir.y * dir.y ) + dirReduce );
-	float2 dirNorm = normalize( dir ) * float2( g_PSParams0.x, g_PSParams0.y );
-	float2 offset = dirNorm * 0.75f;
+	// Edge tangent direction (perpendicular to luma gradient) with NaN-safe rcpDirMin clamping!
+	float2 dir = float2( -( lumaN - lumaS ), lumaW - lumaE );
+	float dirReduce = max( ( lumaN + lumaS + lumaE + lumaW ) * 0.25f * 0.125f, 1.0f / 128.0f );
+	float rcpDirMin = 1.0f / ( min( abs( dir.x ), abs( dir.y ) ) + dirReduce );
+	float2 offset = clamp( dir * rcpDirMin, -4.0f, 4.0f ) * float2( g_PSParams0.x, g_PSParams0.y ) * 0.5f;
 
-	float3 rgbA = tex2D( sInput, uv + offset ).rgb;
-	float3 rgbB = tex2D( sInput, uv - offset ).rgb;
+	float3 rgbA = tex2Dlod( sInput, float4( uv + offset, 0, 0 ) ).rgb;
+	float3 rgbB = tex2Dlod( sInput, float4( uv - offset, 0, 0 ) ).rgb;
 	float3 rgbFxaa = 0.5f * ( rgbA + rgbB );
 
 	float lumaFxaa = dot( rgbFxaa, float3( 0.299f, 0.587f, 0.114f ) );

@@ -243,11 +243,9 @@ inline float GetGISkyBoost( const giData_t &gi, const weatherData_t &w )
 inline Vector4D GetGISkyLight( const Vector4D &amb, const giData_t &gi, const weatherData_t &w )
 {
 	const float flBoost = GetGISkyBoost( gi, w );
-	const float flDesat = gi.bEnabled ? gi.vecParams2.z : 0.0f;
-	const float flLum = amb.x * 0.299f + amb.y * 0.587f + amb.z * 0.114f;
 	Vector4D out = amb;
 	for ( int i = 0; i < 3; i++ )
-		out[i] = ( amb[i] + ( flLum - amb[i] ) * flDesat ) * flBoost;
+		out[i] = amb[i] * flBoost;
 	return out;
 }
 

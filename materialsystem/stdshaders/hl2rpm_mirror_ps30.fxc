@@ -70,7 +70,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecSSR.x < 0.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float depth = tex2D( sDepth, In.vTexCoord ).x;
+	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 1, g_vecDepthMipInfo );
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -86,9 +86,9 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
-	// Ground pixels covered by the Planar Wet/Puddle reflection skip Half-Res Glossy SSR completely
-	// (saves GPU time and prevents any SSR bleed around props on damp roads before deep puddles form!)
-	if ( g_vecPuddlePlanar.y > 0.5f && N.z > 0.88f && flRough < 0.42f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 6.0f )
+	// Ground pixels fully covered by the Planar Puddle core skip Half-Res Glossy SSR
+	// (strictly inside Pass 2's 100%-opaque puddle core so damp non-puddle stones still get smooth glossy SSR!)
+	if ( g_vecPuddlePlanar.y > 0.5f && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.96f && flRough < 0.065f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float3 V = normalize( -In.vecWorldRay );
@@ -168,8 +168,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float cs = cos( rot );
 	const float sn = sin( rot );
 
-	float3 colSum = centerSSR.rgb * ( 0.25f + centerSSR.a );
-	float colW = 0.25f + centerSSR.a;
+	// Weight reflection radiance strictly by hit confidence (sN.a) so SSR miss pixels (rgb=0, a=0)
+	// NEVER bleed black halos into valid reflections!
+	float3 colSum = centerSSR.rgb * centerSSR.a;
+	float colW = centerSSR.a;
 	float confSum = centerSSR.a;
 	float confW = 1.0f;
 
@@ -186,10 +188,13 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float wDepth = ( dN > 2.5f ) ? exp( -abs( dN - depth ) * invDepthSigma ) : 0.0f;
 		const float wNorm = pow( saturate( dot( N, nN ) ), 8.0f );
-		const float wGeo = wDepth * wNorm;
+		// Roughness-aware weight prevents dry/out-of-tier neighbors from diluting wet/puddle borders!
+		const float rN = clamp( nCtrlN.b, 0.04f, 1.0f );
+		const float wRough = ( rN >= flMinTier2 && rN < g_vecSSR.z ) ? exp( -abs( rN - flRough ) * 14.0f ) : 0.0f;
+		const float wGeo = wDepth * wNorm * wRough;
 
 		const float4 sN = tex2Dlod( sSSR, float4( uvN, 0.0f, 0.0f ) );
-		const float wCol = wGeo * ( 0.10f + sN.a );
+		const float wCol = wGeo * sN.a;
 
 		colSum += sN.rgb * wCol;
 		colW += wCol;
@@ -197,7 +202,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		confW += wGeo;
 	}
 
-	return float4( colSum / max( colW, 1e-4f ), confSum / max( confW, 1e-4f ) );
+	const float3 outCol = ( colW > 1e-5f ) ? ( colSum / colW ) : centerSSR.rgb;
+	return float4( outCol, confSum / max( confW, 1e-4f ) );
 }
 
 #else
@@ -231,20 +237,20 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
 	const float flMetalness = gbufM.r;
-	// Standing water puddles use physically plausible water reflectance: crisp mirror reflections at
-	// grazing/mid angles, while remaining naturally translucent when looking steeply down at your feet
-	// (preventing harsh sky-blue chrome sheets when upper building floors scroll off the top of the screen).
-	const float flPuddleMask = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.05f )
-		? ( smoothstep( 0.085f, 0.032f, flRough ) * smoothstep( 0.88f, 0.96f, N.z ) )
+	// Standing water puddles use physically plausible water reflectance (IOR 1.33 -> F0 = 0.02..0.03):
+	// translucent looking down so wet cobbles/asphalt show through, smoothly rising via Schlick Fresnel at grazing angles!
+	const bool bPuddleActive = ( g_vecPuddlePlanar.y > 0.5f );
+	const float flPuddleMask = ( bPuddleActive && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.05f )
+		? ( smoothstep( 0.085f, 0.042f, flRough ) * smoothstep( 0.92f, 0.97f, N.z ) )
 		: 0.0f;
 	const float flBaseF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? g_vecMirror.y : ( gbufM.g * 0.08f );
-	const float flDielectricF0 = max( flBaseF0, flPuddleMask * 0.06f );
+	const float flDielectricF0 = lerp( flBaseF0, 0.022f, flPuddleMask );
 
 	const bool bViewmodel = ( depth < 2.5f );
 	float2 aoSky = float2( 1.0f, 1.0f );
 	if ( g_vecAux.x > 0.0f )
 	{
-		const float2 uvHalf = min( In.vTexCoord, 1.0f - g_vecAux.yz ) * g_vecAux.x;
+		const float2 uvHalf = min( In.vTexCoord, 1.0f - 0.5f * g_vecAux.yz ) * g_vecAux.x;
 		aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
 	}
 	const float flSkyVis = bViewmodel ? max( aoSky.y, g_vecCamFwd.w ) : aoSky.y;
@@ -287,15 +293,15 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float3 envSpec = lerp( indoorSpec, skySpec, flSkyVis );
 
-	// 2.5. Half-Res Linear HDR Planar Reflection for ALL wet horizontal ground (from first dampness to full puddles!)
-	// Uses 1 crisp tap for standing puddles (flRough <= 0.055) and a 5-tap IGN-rotated roughness filter for
-	// early wet/damp asphalt (flRough = 0.06..0.50), eliminating camera-tilt cutoff and prop layering at EVERY stage of rain!
+	// 2.5. Half-Res Linear HDR Planar Reflection for standing puddles & slick puddle rims ONLY!
+	// Restricting sharp planar reflection to flRough < 0.22 (full strength <= 0.065 puddles, smooth blur fade 0.065..0.22)
+	// prevents rough damp cobblestones & dry-looking stone outside puddles from reflecting crisp wall/sky mirror silhouettes!
 	float flPlanarMask = 0.0f;
 	float flPlanarHit = 0.0f;
 	float3 planarEnv = envSpec;
-	const float flHorizGround = smoothstep( 0.88f, 0.96f, N.z );
-	const float flWetGroundRough = 1.0f - smoothstep( 0.36f, 0.52f, flRough );
-	const float flGroundPlanarCand = ( iShadingModel == SHADINGMODEL_DEFAULT ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
+	const float flHorizGround = smoothstep( 0.90f, 0.97f, N.z );
+	const float flWetGroundRough = 1.0f - smoothstep( 0.065f, 0.22f, flRough );
+	const float flGroundPlanarCand = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.35f ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
 	[branch]
 	if ( g_vecPuddlePlanar.y > 0.5f && flGroundPlanarCand > 0.005f && !bViewmodel )
 	{
@@ -382,32 +388,43 @@ float4 main( const PS_INPUT In ) : COLOR
 		[branch]
 		if ( flRough >= flTier2Start )
 		{
-			// Depth-aware 4-tap bilateral upsample from Half-Res _rt_hl2rpm_ssr_blur (prevents silhouette bleed!)
+			// Depth+spatial 4-tap bilateral upsample from Half-Res _rt_hl2rpm_ssr_blur (zero 2x2 mosaic stepping!)
 			const float2 hTex = g_vecAux.yz;
-			const float2 baseUV = ( floor( In.vTexCoord / hTex - 0.5f ) + 0.5f ) * hTex;
+			const float2 fCoord = In.vTexCoord / hTex - 0.5f;
+			const float2 iBase = floor( fCoord );
+			const float2 fracUV = saturate( fCoord - iBase );
+			const float2 baseUV = ( iBase + 0.5f ) * hTex;
 			const float invDSig = 1.0f / max( depth * 0.06f, 6.0f );
 
 			float3 upCol = 0.0f;
+			float upColW = 0.0f;
 			float upConf = 0.0f;
 			float wSum = 0.0f;
 			[unroll]
 			for ( int oy = 0; oy < 2; oy++ )
 			{
+				const float wy = ( oy == 0 ) ? ( 1.0f - fracUV.y ) : fracUV.y;
 				[unroll]
 				for ( int ox = 0; ox < 2; ox++ )
 				{
+					const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
 					const float2 uvTap = saturate( baseUV + float2( ox, oy ) * hTex );
 					const float dTap = SampleDepthPyramid( sDepthMip, uvTap, 1, g_vecDepthMipInfo );
-					const float wD = ( dTap > 2.5f ) ? exp( -abs( dTap - depth ) * invDSig ) : 0.0f;
+					const float3 nTap = DecodeOctNormal( tex2Dlod( sNormals, float4( uvTap, 0.0f, 0.0f ) ).rg );
+					const float wN = pow( saturate( dot( N, nTap ) ), 8.0f );
+					const float wD = ( dTap > 2.5f ) ? ( ( wx * wy ) * exp( -abs( dTap - depth ) * invDSig ) * wN ) : 0.0f;
 					const float4 tap = tex2Dlod( sSSRBlur, float4( uvTap, 0.0f, 0.0f ) );
-					upCol += tap.rgb * wD;
+					// Weight radiance by wD * tap.a so miss pixels (rgb=0, a=0) NEVER bleed black halos into hit neighbors!
+					const float wC = wD * tap.a;
+					upCol += tap.rgb * wC;
+					upColW += wC;
 					upConf += tap.a * wD;
 					wSum += wD;
 				}
 			}
 			if ( wSum > 1e-4f )
 			{
-				ssr2 = upCol / wSum;
+				ssr2 = ( upColW > 1e-5f ) ? ( upCol / upColW ) : 0.0f;
 				conf2 = upConf / wSum;
 			}
 			else
@@ -431,10 +448,10 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float3 ssrEnv = lerp( envSpec, ssrCol, saturate( ssrConf ) );
 	const float3 finalEnv = lerp( ssrEnv, planarEnv, flPlanarMask );
-	const float flReflHit = max( saturate( ssrConf ) * ( 1.0f - flPlanarMask ), flPlanarMask * flPlanarHit );
-	// Boost grazing puddle reflectance where buildings/props/lamps reflect while keeping sky-only areas natural
-	const float flGrazing = pow( saturate( 1.0f - NdotV ), 2.2f );
-	const float flPuddleBoost = flPuddleMask * ( 0.18f * flGrazing + 0.16f * flReflHit * ( 1.0f - NdotV * 0.45f ) );
+	// True physical water Fresnel on puddles: translucent when looking steeply down (revealing dark wet cobbles/asphalt),
+	// rising smoothly via Schlick + subtle cubic grazing boost for vivid street-level building reflections!
+	const float flGrazing3 = pow( saturate( 1.0f - NdotV ), 3.0f );
+	const float flPuddleBoost = flPuddleMask * ( 0.06f * flGrazing3 );
 	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleBoost ), flPuddleMask );
 	const float3 specOut = finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x;
 	return float4( max( specOut, 0.0f ), 0.0f );

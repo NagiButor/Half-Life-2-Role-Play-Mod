@@ -235,9 +235,8 @@ void DrawWater( in DrawWater_params_t i,
 #endif
 
 	vRefractColor *= (1.0/sumweights);
-	vReflectColor *= i.fReflectOverbright;
 	vReflectColor *= i.vReflectTint;
-	vRefractColor *= i.vRefractTint;
+	vRefractColor.rgb *= i.vRefractTint.rgb;
 #	if ABOVEWATER
 		// Don't mess with this in the underwater case since we don't really have
 		// depth values there.
@@ -257,6 +256,7 @@ void DrawWater( in DrawWater_params_t i,
 	// depend on this sample is one dependent texture read more than ps_2_b takes, X4018)
 	if ( i.fRefractDepthEncoded > 0.5f && vRefractColor.a < ( 0.5f / 255.0f ) )
 		vRefractColor = vUnwarpedRefract;
+	vRefractColor.rgb *= i.vRefractTint.rgb;
 #else
 	HALF4 vRefractColor = float4( 0.0f, 0.0f, 0.0f, 1.0f );
 #endif
@@ -307,9 +307,12 @@ void DrawWater( in DrawWater_params_t i,
 	half3 vEyeVect;
 	vEyeVect = vEyeVectN;
 
-	// Physical Schlick Fresnel for water (n = 1.333 -> F0 = 0.02)
-	HALF fNdotV = saturate( dot( vEyeVect, vNormal ) );
-	HALF fFresnel = 0.02f + 0.98f * pow( 1.0 - fNdotV, 5 );
+	// Normalize multi-texture normal before Fresnel & GGX sparkle (0.33 sum previously biased Fresnel upward!)
+	const float3 vNormSafe = normalize( vNormal.xyz );
+	HALF fNdotV = saturate( dot( vEyeVect, vNormSafe ) );
+	const HALF fOneMinusNV = 1.0f - fNdotV;
+	const HALF fOM2 = fOneMinusNV * fOneMinusNV;
+	HALF fFresnel = 0.02f + 0.98f * ( fOM2 * fOM2 * fOneMinusNV );
 
 #if !BASETEXTURE
 	// fFresnel == 1.0f means full reflection
@@ -428,10 +431,18 @@ void DrawWater( in DrawWater_params_t i,
 		const float denom = NdotH * NdotH * ( a2 - 1.0f ) + 1.0f;
 		const float D = a2 / ( 3.14159265f * denom * denom + 1e-5f );
 		const float VdotH = saturate( dot( Vw, Hw ) );
-		const float Fspec = 0.02f + 0.98f * pow( 1.0f - VdotH, 5.0f );
+		const float omVH = 1.0f - VdotH;
+		const float omVH2 = omVH * omVH;
+		const float Fspec = 0.02f + 0.98f * ( omVH2 * omVH2 * omVH );
 		const float NdotL = saturate( dot( Nw, i.vSunLightDir.xyz ) );
 		const float shoreMask = saturate( ( waterFogDepthValue - 0.015f ) * 25.0f );
-		result.rgb += min( i.vSunLightCol.rgb * ( D * Fspec * NdotL * 0.25f * flSkyVis * shoreMask ), 12.0f );
+		// Gate direct sun sparkle by lit-vs-ambient shadow contrast (reusing existing float3/scalar literals to stay <= c31 in PS 2.0b!)
+		const float flBodyLum = dot( vBodyLight, float3( 0.3f, 0.59f, 0.11f ) );
+		const float flAmbLum = dot( i.vBodyAmbient.rgb * flSkyVis, float3( 0.3f, 0.59f, 0.11f ) );
+		const float flSunShadowGate = ( i.fRefractDepthEncoded > 0.5f )
+			? saturate( ( flBodyLum - flAmbLum ) * 4.0f + 0.1f )
+			: 1.0f;
+		result.rgb += min( i.vSunLightCol.rgb * ( D * Fspec * NdotL * 0.25f * flSkyVis * flSunShadowGate * shoreMask ), 12.0f );
 	}
 #endif
 	// HL2RPM: foam where the water is shallow - along the shore and around whatever stands in it
@@ -458,6 +469,10 @@ void DrawWater( in DrawWater_params_t i,
 
 #if (PIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE)
 	fogFactor = CalcRangeFogFactorNonFixedFunction( i.vWorldPos, i.vEyePos, i.pixelFogParams.z, i.pixelFogParams.x, i.pixelFogParams.w );
+	if ( i.fRefractDepthEncoded > 0.5f )
+		fogFactor *= fogFactor;
+#elif ABOVEWATER
+	fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, i.pixelFogParams, i.vEyePos, i.vWorldPos, 0 );
 #else
 	fogFactor = 0;
 #endif

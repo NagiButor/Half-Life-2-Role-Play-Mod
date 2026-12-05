@@ -378,7 +378,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				if ( bBumpmap2 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER3, info.iBumpmap2 );
 				else
-					tmpBuf.BindStandardTexture( SHADER_SAMPLER3, TEXTURE_NORMALMAP_FLAT );
+					tmpBuf.BindStandardTexture( SHADER_SAMPLER3, bSSBump ? TEXTURE_WHITE : TEXTURE_NORMALMAP_FLAT );
 
 				if ( bAlbedo2 )
 				{
@@ -396,9 +396,8 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					PBR_GetTextureTransformRows( params, info.iBaseTransform2, flAlbedo2Rows );
 					tmpBuf.SetPixelShaderConstant( 5, flAlbedo2Rows, 2 );
 
-					const bool bLayer2Base = PARM_VALID( info.iPomTextureRelief2 ) && PARM_SET( info.iPomTextureRelief2 );
 					float flBump2Rows[8];
-					PBR_GetTextureTransformRows( params, bLayer2Base ? info.iBaseTransform2 : -1, flBump2Rows );
+					PBR_GetTextureTransformRows( params, info.iBaseTransform2, flBump2Rows );
 					tmpBuf.SetPixelShaderConstant( 7, flBump2Rows, 2 );
 				}
 
@@ -414,12 +413,12 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				if ( bBumpmap3 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER5, info.iBumpmap3 );
 				else
-					tmpBuf.BindStandardTexture( SHADER_SAMPLER5, TEXTURE_NORMALMAP_FLAT );
+					tmpBuf.BindStandardTexture( SHADER_SAMPLER5, bSSBump ? TEXTURE_WHITE : TEXTURE_NORMALMAP_FLAT );
 
 				if ( bBumpmap4 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER6, info.iBumpmap4 );
 				else
-					tmpBuf.BindStandardTexture( SHADER_SAMPLER6, TEXTURE_NORMALMAP_FLAT );
+					tmpBuf.BindStandardTexture( SHADER_SAMPLER6, bSSBump ? TEXTURE_WHITE : TEXTURE_NORMALMAP_FLAT );
 
 				if ( bAlbedo3 )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER10, info.iAlbedo3 );
@@ -467,16 +466,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					tmpBuf.BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
 			}
 
-			// c1: surfaceFlags (x=halfLambert, y=shadingModel, z=glassMask, w=transmission)
-			{
-				const float flHalfLambert = IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) ? 1.0f : 0.0f;
-				const float flShadingModel = ( PARM_VALID( info.iShadingModel ) && PARM_DEFINED( info.iShadingModel ) )
-					? (float)clamp( PARM_INT( info.iShadingModel ), 0, 7 ) : 0.0f;
-				const float flGlassMask = ( PARM_VALID( info.iGlassMask ) && PARM_SET( info.iGlassMask ) ) ? 1.0f : 0.0f;
-				const float flTransmission = ( PARM_VALID( info.iTransmission ) && PARM_DEFINED( info.iTransmission ) )
-					? clamp( PARM_FLOAT( info.iTransmission ), 0.0f, 1.0f ) : 0.0f;
-				tmpBuf.SetPixelShaderConstant4( 1, flHalfLambert, flShadingModel, flGlassMask, flTransmission );
-			}
+			// c1 is set dynamically per-draw below so r_deferred_glass_facades toggles live without material reload.
 
 			// c2: roughParams (x=roughness1, y=roughness2, z=bumpAlphaGlossMask, w=baseAlphaRoughMask)
 			{
@@ -510,7 +500,12 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				if ( bSelfIllum )
 				{
 					if ( PARM_VALID( info.iSelfIllumTint ) && PARM_DEFINED( info.iSelfIllumTint ) )
+					{
 						params[ info.iSelfIllumTint ]->GetVecValue( flEmit, 3 );
+						// Convert authored sRGB $selfillumtint to linear space (preserving HDR > 1 values cleanly)
+						for ( int c = 0; c < 3; c++ )
+							flEmit[c] = ( flEmit[c] > 0.0f ) ? powf( flEmit[c], 2.2f ) : 0.0f;
+					}
 					else
 						flEmit[0] = flEmit[1] = flEmit[2] = 1.0f;
 
@@ -565,6 +560,23 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vPos );
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, zScale );
+
+		// c1: surfaceFlags (x=halfLambert, y=shadingModel, z=glassMask, w=transmission)
+		{
+			const bool bHasGlassMask = PARM_VALID( info.iGlassMask ) && PARM_SET( info.iGlassMask );
+			const bool bGlassFacadesOn = r_deferred_glass_facades.GetBool();
+			const float flHalfLambert = IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) ? 1.0f : 0.0f;
+			// When r_deferred_glass_facades 0, force SHADINGMODEL_DEFAULT (0) instead of leaving SHADINGMODEL_GLASS_FACADE (5)
+			// across the entire building facade!
+			const float flShadingModel = ( bHasGlassMask && !bGlassFacadesOn ) ? 0.0f
+				: ( ( PARM_VALID( info.iShadingModel ) && PARM_DEFINED( info.iShadingModel ) )
+					? (float)clamp( PARM_INT( info.iShadingModel ), 0, 7 ) : 0.0f );
+			const float flGlassMask = ( bHasGlassMask && bGlassFacadesOn ) ? 1.0f : 0.0f;
+			const float flTransmission = ( PARM_VALID( info.iTransmission ) && PARM_DEFINED( info.iTransmission ) )
+				? clamp( PARM_FLOAT( info.iTransmission ), 0.0f, 1.0f ) : 0.0f;
+			const float flSurfaceFlags[4] = { flHalfLambert, flShadingModel, flGlassMask, flTransmission };
+			pShaderAPI->SetPixelShaderConstant( 1, flSurfaceFlags, 1, true );
+		}
 
 		// c3: passMarks (x=3D skybox, y=local first-person body, z=debug white albedo, w=decalUseAlpha)
 		{

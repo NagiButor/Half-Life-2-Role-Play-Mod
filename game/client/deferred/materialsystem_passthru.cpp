@@ -587,11 +587,13 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 			break;
 
 			case MATERIAL_VAR_TYPE_TEXTURE:
-				msg->SetString( pVarName, pVar->GetTextureValue()->GetName() );
+				if ( pVar->GetTextureValue() )
+					msg->SetString( pVarName, pVar->GetTextureValue()->GetName() );
 				break;
 
 			case MATERIAL_VAR_TYPE_MATERIAL:
-				msg->SetString( pVarName, pVar->GetMaterialValue()->GetName() );
+				if ( pVar->GetMaterialValue() )
+					msg->SetString( pVarName, pVar->GetMaterialValue()->GetName() );
 				break;
 		}
 	}
@@ -608,7 +610,12 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		msg->SetInt( "$decal", 1 );
 	}
 
-	if ( bAlphaTesting )
+	const bool bAdditive = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
+	if ( bAdditive )
+	{
+		msg->SetInt( "$additive", 1 );
+	}
+	else if ( bAlphaTesting )
 	{
 		msg->SetInt( "$alphatest", 1 );
 	}
@@ -673,6 +680,14 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	{
 		msg->SetInt( "$nofog", 1 );
 	}
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR ) )
+		msg->SetInt( "$vertexcolor", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA ) )
+		msg->SetInt( "$vertexalpha", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+		msg->SetInt( "$ignorez", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW ) )
+		msg->SetInt( "$nodraw", 1 );
 
 	ApplyPBROverride( msg, pszMatname );
 
@@ -1371,6 +1386,7 @@ static void DeferredMaterials_OnRelease()
 }
 
 extern void DeferredSkyLUT_ForceRebuild();	// viewrender_deferred.cpp
+extern void DeferredCSM_OnRTContentLost();	// viewrender_deferred.cpp
 extern void DeferredWaterTargets_Invalidate();	// viewrender_deferred.cpp
 #include "deferred/deferred_shadowcache.h"
 extern void WeatherRender_OnMaterialsRestored();	// weather_render.cpp
@@ -1389,6 +1405,7 @@ static void DeferredMaterials_OnRestore( int nChangeFlags )
 	DeferredLightReach_OnRTContentLost();
 	DeferredPostFX_Reset();
 	DeferredSkyLUT_ForceRebuild();
+	DeferredCSM_OnRTContentLost();
 	DeferredWaterTargets_Invalidate();
 	DeferredShadowCache_InvalidateAll();
 	// (the materials may have been loaded anew: the colors scaled with the light go back in)

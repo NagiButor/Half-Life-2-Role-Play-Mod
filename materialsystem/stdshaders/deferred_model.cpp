@@ -126,6 +126,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 	{
 		p.bModel = true;
 		p.iAlbedo = BASETEXTURE;
+		p.iAlbedoHD = HDTEXTURE;
 
 		p.iEnvmap = ENVMAP;
 		p.iEnvmapMask = ENVMAPMASK;
@@ -268,10 +269,12 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
 
 			float c2[4] = { 0, 0, 0, 0 };
+			const bool bInMaskAlpha = bSelfIllum && !bSelfIllumMask && bEnvmapMask && params[ SELFILLUM_ENVMAPMASK_ALPHA ]->GetIntValue() != 0;
 			if ( bSelfIllum )
 			{
 				params[ SELFILLUMTINT ]->GetVecValue( c2, 3 );
-				const bool bInMaskAlpha = !bSelfIllumMask && bEnvmapMask && params[ SELFILLUM_ENVMAPMASK_ALPHA ]->GetIntValue() != 0;
+				for ( int c = 0; c < 3; c++ )
+					c2[c] = ( c2[c] > 0.0f ) ? powf( c2[c], 2.2f ) : 0.0f;
 				c2[3] = bInMaskAlpha ? 3.0f : bSelfIllumMask ? 2.0f : 1.0f;
 			}
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
@@ -280,7 +283,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			// base alpha for phong, or the alpha of the bump map
 			const bool bBaseAlphaEnvmap = IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK );
 			const bool bBaseAlphaPhong = params[ BASEMAPALPHAPHONGMASK ]->GetIntValue() != 0;
-			const bool bAlphaUsed = bSelfIllum && !bSelfIllumMask;
+			const bool bAlphaUsed = bSelfIllum && !bSelfIllumMask && !bInMaskAlpha;
 			const float flRef = params[ ALPHATESTREFERENCE ]->GetFloatValue();
 			const float c3[4] = { IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) ? ( flRef > 0.0f ? flRef : 0.5f ) : 0.0f,
 				( bBaseAlphaEnvmap && !bAlphaUsed ) ? 1.0f : ( bBaseAlphaPhong && !bAlphaUsed ) ? 0.0f : 1.0f,
@@ -289,7 +292,13 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
 
 			const Vector vecRim = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM );
-			const float c4[4] = { vecRim.x, vecRim.y, vecRim.z, 0.0f };
+			// Linearize sRGB rim tint before adding to linear HDR preview lighting (EnableSRGBWrite is on!)
+			const float c4[4] = {
+				powf( clamp( vecRim.x, 0.0f, 1.0f ), 2.2f ),
+				powf( clamp( vecRim.y, 0.0f, 1.0f ), 2.2f ),
+				powf( clamp( vecRim.z, 0.0f, 1.0f ), 2.2f ),
+				0.0f
+			};
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 
 			const float c5[4] = { ( bEnvmapMask && !bSelfIllumMask ) ? 1.0f : 0.0f, bBlend ? 1.0f : 0.0f, 0.0f, 0.0f };

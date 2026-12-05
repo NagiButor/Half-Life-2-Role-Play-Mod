@@ -75,13 +75,35 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 
 			// vertex constants
 			const float flBox = clamp( r_weather_rain_box.GetFloat(), 400.0f, 4000.0f );
-			float vCamera[4] = { w.vecCameraParams.x, w.vecCameraParams.y, w.vecCameraParams.z, w.vecRainParams.w };
+			const float flFallSpeed = 360.0f;
+			// Integrate wind+fall displacement incrementally so gusting wind never causes vel * curtime whipping/teleporting!
+			static float s_flLastRainTime = -1.0f;
+			static float s_flRainDispX = 0.0f;
+			static float s_flRainDispY = 0.0f;
+			static float s_flRainDispZ = 0.0f;
+			const float flNow = w.vecRainParams.w;
+			if ( s_flLastRainTime < 0.0f || flNow < s_flLastRainTime || ( flNow - s_flLastRainTime ) > 1.0f )
+			{
+				s_flLastRainTime = flNow;
+			}
+			else
+			{
+				const float dt = flNow - s_flLastRainTime;
+				s_flLastRainTime = flNow;
+				s_flRainDispX = fmodf( s_flRainDispX + w.vecWind.z * flFallSpeed * dt, 16384.0f );
+				s_flRainDispY = fmodf( s_flRainDispY + w.vecWind.w * flFallSpeed * dt, 16384.0f );
+				s_flRainDispZ = fmodf( s_flRainDispZ - flFallSpeed * dt, 16384.0f );
+			}
+
+			float vCamera[4] = { w.vecCameraParams.x, w.vecCameraParams.y, w.vecCameraParams.z, flNow };
 			// vecRainMapParams.w = fraction of the drops to draw (rain intensity x density setting)
-			float vRain[4] = { clamp( w.vecRainMapParams.w, 0.0f, 1.0f ), flBox, flBox * 0.75f, 360.0f };
+			float vRain[4] = { clamp( w.vecRainMapParams.w, 0.0f, 1.0f ), flBox, flBox * 0.75f, flFallSpeed };
 			float vWind[4] = { w.vecWind.z, w.vecWind.w, 0.020f, 0.62f };
+			float vDisp[4] = { s_flRainDispX, s_flRainDispY, s_flRainDispZ, 0.0f };
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vCamera, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, vRain, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, vWind, 1, true );
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, vDisp, 1, true );
 
 			// pixel constants
 			pShaderAPI->SetPixelShaderConstant( 0, w.matRainMap.Base(), 3, true );

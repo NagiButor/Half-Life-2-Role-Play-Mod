@@ -44,6 +44,7 @@ float WeatherRender_GetSkyLightIlluminance();
 // per frame
 // the global light before a lightning flash takes it over (sky and clouds keep the sun / moon)
 void WeatherRender_SetSkyLight( const lightData_Global_t &light );
+Vector WeatherRender_GetSkyLightDiffuse();
 void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t &light );
 void WeatherRender_WetGBuffer( const CViewSetup &view );
 void DeferredBuildDepthPyramid( const CViewSetup &view );

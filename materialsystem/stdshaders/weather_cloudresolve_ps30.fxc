@@ -52,24 +52,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( dilCount > 0.0 )
 			return dilSum / dilCount;
 
-		// Deep interior geometry check via bilinear-filtered, already-dilated history: if last
-		// frame's reprojected 2x2 neighborhood was also all covered (-1.0), skip the 4 diagonal taps.
-		if ( g_vecResolve.w > 0.0 )
-		{
-			float4 p = float4( normalize( In.vecWorldRay ) * 1000.0, 1.0 );
-			float4 clip = float4( dot( g_matPrevVP[0], p ), dot( g_matPrevVP[1], p ), dot( g_matPrevVP[2], p ), dot( g_matPrevVP[3], p ) );
-			if ( clip.w > 0.001 )
-			{
-				float2 prevUV = ( clip.xy / clip.w ) * float2( 0.5, -0.5 ) + 0.5;
-				if ( all( prevUV >= 0.0 ) && all( prevUV <= 1.0 ) )
-				{
-					if ( tex2Dlod( sHistory, float4( min( prevUV * g_vecCloudUVRect.xy, uvMax ), 0, 0 ) ).a < -0.99 )
-						return float4( 0, 0, 0, -1 );
-				}
-			}
-		}
-
-		// Concave corner / fast-turn fallback: check the 4 diagonals to guarantee zero black halos
+		// Always check the 4 diagonals too (prevents blue/black sky halos around thin tree branches & concave corners when strafing!)
 		float4 d0 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( -texel.x, -texel.y ), 0.0, uvMax ), 0, 0 ) );
 		float4 d1 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2(  texel.x, -texel.y ), 0.0, uvMax ), 0, 0 ) );
 		float4 d2 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( -texel.x,  texel.y ), 0.0, uvMax ), 0, 0 ) );
@@ -128,9 +111,23 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( any( prevUV < 0.0 ) || any( prevUV > 1.0 ) )
 		return curFiltered;
 
-	float4 hist = tex2Dlod( sHistory, float4( min( prevUV * g_vecCloudUVRect.xy, uvMax ), 0, 0 ) );
-	if ( hist.a < 0.0 )
+	// Validity-checked 2x2 manual bilinear fetch on sHistory so covered geometry sentinels (0,0,0,-1)
+	// NEVER bleed dark ringing/halos into sky borders around rooflines & tree silhouettes during camera turns!
+	float2 histUV = min( prevUV * g_vecCloudUVRect.xy, uvMax );
+	const float2 hCoord = histUV / texel - 0.5;
+	const float2 hBase = floor( hCoord );
+	const float2 hFrac = saturate( hCoord - hBase );
+	const float2 hUV00 = clamp( ( hBase + 0.5 ) * texel, 0.0, uvMax );
+	const float2 hUV10 = clamp( ( hBase + float2( 1.5, 0.5 ) ) * texel, 0.0, uvMax );
+	const float2 hUV01 = clamp( ( hBase + float2( 0.5, 1.5 ) ) * texel, 0.0, uvMax );
+	const float2 hUV11 = clamp( ( hBase + float2( 1.5, 1.5 ) ) * texel, 0.0, uvMax );
+	const float4 h00 = tex2Dlod( sHistory, float4( hUV00, 0, 0 ) );
+	const float4 h10 = tex2Dlod( sHistory, float4( hUV10, 0, 0 ) );
+	const float4 h01 = tex2Dlod( sHistory, float4( hUV01, 0, 0 ) );
+	const float4 h11 = tex2Dlod( sHistory, float4( hUV11, 0, 0 ) );
+	if ( h00.a < 0.0 || h10.a < 0.0 || h01.a < 0.0 || h11.a < 0.0 )
 		return curFiltered;
+	float4 hist = lerp( lerp( h00, h10, hFrac.x ), lerp( h01, h11, hFrac.x ), hFrac.y );
 
 	// Variance-clipped AABB keeps edges crisp while suppressing IGN shimmer
 	m1 /= cnt;

@@ -25,6 +25,7 @@ const float4 g_vecSkyZenith		: register( c2 ); // rgb sky zenith ambient fallbac
 const float4 g_vecSkyHorizon	: register( c3 ); // rgb horizon fog/haze color, w fog density tint
 const float4 g_vecGroundColor	: register( c4 ); // rgb lower hemisphere ground bounce (linear HDR), w tile size px
 const float4 g_vecSunColor		: register( c5 ); // rgb subtle sun glow tint in sky IBL (clamped so it complements direct sun)
+const float4 g_vecTwilight		: register( c6 ); // rgb twilight/golden-hour horizon glow, w nightFactor (0..1)
 
 struct PS_INPUT
 {
@@ -56,9 +57,12 @@ float2 Hammersley2D( int i, int N )
 
 void BuildOrthonormalBasis( float3 N, out float3 T, out float3 B )
 {
-	const float3 up = ( abs( N.z ) < 0.999f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
-	T = normalize( cross( up, N ) );
-	B = cross( N, T );
+	// Duff/Frisvad branchless orthonormal basis (zero zenith pole flip or pinch in puddles!)
+	const float s = ( N.z >= 0.0f ) ? 1.0f : -1.0f;
+	const float a = -1.0f / ( s + N.z );
+	const float b = N.x * N.y * a;
+	T = float3( 1.0f + s * N.x * N.x * a, s * b, -s * N.x );
+	B = float3( b, s + N.y * N.y * a, -N.y );
 }
 
 // Karis 2013 GGX Importance Sampling
@@ -97,26 +101,40 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 rawSky = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( dirUp, g_vecSunDir.xyz ), 0.0f, 0.0f ) ).rgb * g_vecSkySeen.x;
 		const float3 rawHor = tex2Dlod( sSkyView, float4( HL2RPM_SkyViewUV( normalize( float3( dirUp.xy, 0.12f ) ), g_vecSunDir.xyz ), 0.0f, 0.0f ) ).rgb * g_vecSkySeen.x;
 
-		// Soft HDR sky compression matching procsky_atmo (keeps sky reflections 1:1 with visible cobalt sky!)
+		// Unified Linear HDR sky compression matching procsky_atmo & weather_post 1:1 (zero saturation overswing!)
 		float3 skyHDR = max( rawSky * 0.42f, 0.0f );
-		float skyZenith = saturate( dirUp.z * 2.4f );
-		float skySatBoost = ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) ) * saturate( g_vecSunDir.w ) * skyZenith * 0.28f;
 		float skyL = dot( skyHDR, float3( 0.2126f, 0.7152f, 0.0722f ) );
-		skyHDR = max( lerp( skyL.xxx, skyHDR, 1.0f + skySatBoost ), 0.0f );
+		// Apply weather sky desaturation (overcast/rain/fog/storm)
+		skyHDR = lerp( skyHDR, skyL * float3( 0.94f, 0.97f, 1.02f ), saturate( g_vecSunColor.w ) );
 		skyHDR = ( skyHDR * ( 1.0f + skyHDR * 0.05f ) ) / ( 1.0f + skyHDR * 0.20f );
 		float3 horHDR = max( rawHor * 0.42f, 0.0f );
+		float horL = dot( horHDR, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		horHDR = lerp( horHDR, horL * float3( 0.94f, 0.97f, 1.02f ), saturate( g_vecSunColor.w ) );
 		horHDR = ( horHDR * ( 1.0f + horHDR * 0.05f ) ) / ( 1.0f + horHDR * 0.20f );
 
 		// Blend overcast cloud luminance & horizon fog tint into upper hemisphere
+		// Full overcast (>0.90) covers down to the horizon so storms never leak blue sky/sun at low elevation
 		const float flHorLum = dot( horHDR, float3( 0.2126f, 0.7152f, 0.0722f ) );
 		const float3 cloudDeck = lerp( horHDR, flHorLum.xxx * ( 0.92f - g_vecSkyZenith.w * 0.35f ), 0.65f );
-		const float flCloudMask = saturate( g_vecSkySeen.y * g_vecSkySeen.z ) * smoothstep( 0.02f, 0.35f, max( N.z, 0.0f ) );
+		const float flFullOvercast = smoothstep( 0.80f, 0.96f, g_vecSkySeen.y );
+		const float flCloudElev = lerp( smoothstep( 0.02f, 0.35f, max( N.z, 0.0f ) ), 1.0f, flFullOvercast );
+		const float flCloudMask = saturate( g_vecSkySeen.y * lerp( g_vecSkySeen.z, 1.0f, flFullOvercast ) ) * flCloudElev;
 		skyCol = lerp( skyHDR, cloudDeck, flCloudMask );
 
-		// Soft Mie sun-region aureole in IBL (clamped so it adds warm glow without fighting direct sun GGX)
-		const float flSunCos = saturate( dot( N, g_vecSunDir.xyz ) );
+		// Warm sunset / twilight horizon glow matching procsky_atmo (golden-amber toward sun, subtle violet away)
+		const float flHz = saturate( 1.0f - max( N.z, 0.0f ) );
+		const float flHzPow = flHz * flHz * flHz;
+		const float flSunHorDot = saturate( dot( normalize( float3( N.xy, 0.0f ) + float3( 1e-5f, 0.0f, 0.0f ) ),
+			normalize( float3( g_vecSunDir.xy, 0.0f ) + float3( 1e-5f, 0.0f, 0.0f ) ) ) );
+		skyCol += g_vecTwilight.rgb * ( flHzPow * ( 0.35f + 0.65f * flSunHorDot * flSunHorDot ) );
+
+		// Cool natural blue-hour/night sky tint (matches procsky_atmo's c27 so night reflections match the night sky!)
+		skyCol *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.62f, 0.80f, 1.16f ), g_vecTwilight.w );
+
+		// Soft Mie sun-region aureole in IBL (strictly gated by daytime factor g_vecSunDir.w so it never wraps around the Moon!)
+		const float flSunCos = max( dot( N, g_vecSunDir.xyz ), 1e-5f );
 		const float flAureole = ( pow( flSunCos, 12.0f ) * 0.35f + pow( flSunCos, 96.0f ) * 0.85f )
-			* ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) );
+			* ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) ) * saturate( g_vecSunDir.w );
 		skyCol += g_vecSunColor.rgb * flAureole;
 
 		// Blend weather fog color near horizon
@@ -150,12 +168,15 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 L = T * ( cos( phi ) * sinTheta ) + B * ( sin( phi ) * sinTheta ) + N * cosTheta;
 		accum += SampleOctSrc( L );
 	}
-	return float4( accum * ( 1.0f / (float)SAMPLES ), 1.0f );
+	// Preserve full physical chromaticity in Tile 4 (diffuse ambient desaturation is applied in lightingpass_global_ps30
+	// so rough speculars in SampleSkyIBL_Spec never lose color saturation!)
+	float3 diffIrr = accum * ( 1.0f / (float)SAMPLES );
+	return float4( diffIrr, 1.0f );
 
 #else
-	// Karis GGX Importance-Sampled Specular Prefilter for Levels 1 (0.25), 2 (0.50), 3 (0.75)
-	const float flRough = ( LEVEL == 1 ) ? 0.25f : ( ( LEVEL == 2 ) ? 0.50f : 0.75f );
-	const int SAMPLES = ( LEVEL == 1 ) ? 24 : 32;
+	// Karis GGX Importance-Sampled Specular Prefilter for Levels 1 (0.18), 2 (0.44), 3 (0.74) with 48 samples (firefly-free!)
+	const float flRough = ( LEVEL == 1 ) ? 0.18f : ( ( LEVEL == 2 ) ? 0.44f : 0.74f );
+	const int SAMPLES = 48;
 
 	float3 T, B;
 	BuildOrthonormalBasis( N, T, B );

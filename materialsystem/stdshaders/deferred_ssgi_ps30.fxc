@@ -70,7 +70,8 @@ struct PS_INPUT
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
-	const float depth = tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+	// Match Passes 1..4 by reading conservative half-res depth (Mip 1) so silhouettes stay consistent!
+	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 1, g_vecDepthMipInfo );
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -87,7 +88,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// SkyVis from GTAO pass: prevents double-counting outdoor sky while enabling real sky-through-window fill indoors!
 	float flSkyVis = 1.0f;
 	if ( g_vecCamFwd.w > 0.0f )
-		flSkyVis = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - g_vecGI2.xy ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).g;
+		flSkyVis = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - 0.5f * g_vecGI2.xy ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).g;
 	const float flIndoorSkyWeight = saturate( 1.0f - flSkyVis ) * g_vecGI0.z;
 
 	// Orthonormal tangent basis around world normal N
@@ -102,9 +103,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float baseAngle = ( ign0 + frac( frameIdx * 0.61803398875f ) ) * 6.2831853f;
 	const float baseStratum = frac( ign1 + frameIdx * 0.75487766625f );
 
-	const int iNumRays = clamp( (int)g_vecGI0.w, 2, 8 );
+	const int iNumRays = clamp( (int)g_vecGI0.w, 2, 6 );
 	const float invNumRays = 1.0f / (float)iNumRays;
-	const int iMaxSteps = clamp( (int)g_vecGI1.y, 6, 16 );
+	const int iMaxSteps = clamp( (int)g_vecGI1.y, 6, 14 );
 	const float flMaxDist = max( g_vecGI1.x, 80.0f );
 	const float flMultiBounce = g_vecGI0.y * g_vecGI1.w;
 
@@ -124,9 +125,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float hQ = floor( hH * 0.5f );
 	const float wE = max( floor( wQ * 0.5f ), 1.0f );
 	const float hE = max( floor( hQ * 0.5f ), 1.0f );
-	const float4 mip1SB = float4( ( wH - 1.0f ) * invAW, ( hH - 1.0f ) * invAH, 0.5f * invAW, 0.5f * invAH );
-	const float4 mip2SB = float4( ( wQ - 1.0f ) * invAW, ( hQ - 1.0f ) * invAH, ( wH + 0.5f ) * invAW, 0.5f * invAH );
-	const float4 mip3SB = float4( ( wE - 1.0f ) * invAW, ( hE - 1.0f ) * invAH, ( wH + 0.5f ) * invAW, ( hQ + 0.5f ) * invAH );
+	// Match SampleDepthPyramid exact texel-clamped addressing: clamp(uv * size, 0.5, size - 0.5)
+	const float4 mip1SB = float4( wH * invAW, hH * invAH, 0.0f, 0.0f );
+	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+	const float4 mip3SB = float4( wE * invAW, hE * invAH, wH * invAW, hQ * invAH );
+	const float4 mip1Lim = float4( 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
+	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+	const float4 mip3Lim = float4( ( wH + 0.5f ) * invAW, ( hQ + 0.5f ) * invAH, ( wH + wE - 0.5f ) * invAW, ( hQ + hE - 0.5f ) * invAH );
 
 	const float invMaxDist2 = 1.0f / ( flMaxDist * flMaxDist );
 	float3 radAccum = 0.0f;
@@ -152,14 +157,20 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float zR = dot( rayDir, g_vecCamFwd.xyz );
 
 		const float stepJit = frac( ign1 + (float)r * 0.381966f );
+		const float invMaxSteps = 1.0f / max( (float)iMaxSteps, 1.0f );
 		float tPrev = 0.0f;
-		float stepSize = 8.0f;
-		float t = stepSize * ( 0.35f + 0.65f * stepJit );
 
+		// Parameterize march progression by iMaxSteps & flMaxDist so Medium(10)/High(12) use ALL steps
+		// with tight thickness bounds (stops sunlight leaking through solid interior walls!)
 		[loop]
 		for ( int s = 0; s < 14; s++ )
 		{
-			if ( s >= iMaxSteps || t > flMaxDist )
+			if ( s >= iMaxSteps )
+				break;
+
+			const float u = ( (float)s + 0.30f + 0.70f * stepJit ) * invMaxSteps;
+			const float t = max( 6.0f, flMaxDist * pow( u, 1.65f ) );
+			if ( t > flMaxDist )
 				break;
 
 			const float3 clip = clipP + clipR * t;
@@ -170,8 +181,10 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( any( uvS < 0.0f ) || any( uvS > 1.0f ) )
 				break;
 
-			const float4 mipSB = ( s < 3 ) ? mip1SB : ( ( s < 6 ) ? mip2SB : mip3SB );
-			const float dMip = tex2Dlod( sDepthMip, float4( uvS * mipSB.xy + mipSB.zw, 0.0f, 0.0f ) ).x;
+			const float4 mipSB = ( s < 3 ) ? mip1SB : ( ( s < 7 ) ? mip2SB : mip3SB );
+			const float4 mipLim = ( s < 3 ) ? mip1Lim : ( ( s < 7 ) ? mip2Lim : mip3Lim );
+			const float2 uvAtlas = clamp( uvS * mipSB.xy + mipSB.zw, mipLim.xy, mipLim.zw );
+			const float dMip = tex2Dlod( sDepthMip, float4( uvAtlas, 0.0f, 0.0f ) ).x;
 
 			// Case A: Ray sees open SKY through a window or skylight on screen!
 			if ( dMip <= 0.1f )
@@ -184,7 +197,7 @@ float4 main( const PS_INPUT In ) : COLOR
 						const float2 edge = min( uvS, 1.0f - uvS );
 						const float edgeFade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
 						const float3 skyCol = SampleSkyIBL_Spec( sSkyIBL, rayDir, 0.35f );
-						radAccum += min( skyCol, 4.0f ) * ( flIndoorSkyWeight * edgeFade );
+						radAccum += min( max( skyCol, 0.0f ), 3.5f ) * ( flIndoorSkyWeight * edgeFade );
 						break;
 					}
 				}
@@ -194,36 +207,54 @@ float4 main( const PS_INPUT In ) : COLOR
 			{
 				const float rayZ = zP + zR * t;
 				const float behind = rayZ - dMip;
-				const float maxThick = 16.0f + ( t - tPrev ) * 2.1f + rayZ * 0.032f;
+				const float maxThick = clamp( 12.0f + ( t - tPrev ) * 0.75f + rayZ * 0.022f, 12.0f, 68.0f );
 
 				if ( behind > 0.0f && behind < maxThick )
 				{
-					// Reject hits against the hidden back-face of thin foreground walls/props
-					const float3 hitN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvS, 0.0f, 0.0f ) ).rg );
-					if ( dot( hitN, -rayDir ) > -0.25f )
+					// Verify Mip 2/3 hit against full-res depth so dilated foreground edges never cause false background GI bleed!
+					const float dHit = ( s >= 3 ) ? tex2Dlod( sDepth, float4( uvS, 0.0f, 0.0f ) ).x : dMip;
+					const float behindFull = rayZ - dHit;
+					if ( dHit > 2.5f && behindFull > -2.0f && behindFull < maxThick )
 					{
-						float3 hitRad = tex2Dlod( sScene, float4( uvS, 0.0f, 0.0f ) ).rgb;
-
-						// True multi-bounce feedback: add previous frame's denoised GI bounced off hit surface albedo!
-						if ( flMultiBounce > 0.01f )
+						// Reject hits against the hidden back-face of thin foreground walls/props
+						const float3 hitN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvS, 0.0f, 0.0f ) ).rg );
+						if ( dot( hitN, -rayDir ) > -0.25f )
 						{
-							const float3 prevGI = tex2Dlod( sHistPrev, float4( uvS, 0.0f, 0.0f ) ).rgb;
-							const float3 hitAlb = tex2Dlod( sAlbedo, float4( uvS, 0.0f, 0.0f ) ).rgb;
-							hitRad += prevGI * hitAlb * flMultiBounce;
-						}
+							float3 hitRad = tex2Dlod( sScene, float4( uvS, 0.0f, 0.0f ) ).rgb;
+							// SM3.0-safe NaN/Inf guard + soft highlight compression (kills view-dependent specular fireflies!)
+							hitRad = ( hitRad >= 0.0f && hitRad < 65000.0f ) ? hitRad : 0.0f;
+							const float hitLum = dot( hitRad, float3( 0.2126f, 0.7152f, 0.0722f ) );
+							hitRad /= ( 1.0f + hitLum * 0.22f );
 
-						const float2 edge = min( uvS, 1.0f - uvS );
-						const float edgeFade = smoothstep( 0.0f, 0.05f, min( edge.x, edge.y ) );
-						const float distFade = saturate( 1.0f - ( t / flMaxDist ) * ( t / flMaxDist ) );
-						radAccum += min( max( hitRad, 0.0f ), 8.0f ) * ( edgeFade * distFade );
-						break;
+							// True multi-bounce feedback: reproject exact hit depth into previous frame's screen space!
+							if ( flMultiBounce > 0.01f )
+							{
+								const float4 hitP4 = float4( P0 + rayDir * t, 1.0f );
+								const float prevW = dot( g_matPrevW2S[3], hitP4 );
+								if ( prevW > 1.5f )
+								{
+									const float2 prevUV = float2( dot( g_matPrevW2S[0], hitP4 ), dot( g_matPrevW2S[1], hitP4 ) ) / prevW + g_vecGI2.xy * 0.25f;
+									if ( all( prevUV >= 0.0f ) && all( prevUV <= 1.0f ) )
+									{
+										float3 prevGI = tex2Dlod( sHistPrev, float4( prevUV, 0.0f, 0.0f ) ).rgb;
+										prevGI = ( prevGI >= 0.0f && prevGI < 65000.0f ) ? prevGI : 0.0f;
+										const float3 hitAlb = tex2Dlod( sAlbedo, float4( uvS, 0.0f, 0.0f ) ).rgb;
+										hitRad += prevGI * hitAlb * flMultiBounce;
+									}
+								}
+							}
+
+							const float2 edge = min( uvS, 1.0f - uvS );
+							const float edgeFade = smoothstep( 0.0f, 0.05f, min( edge.x, edge.y ) );
+							const float distFade = saturate( 1.0f - ( t / flMaxDist ) * ( t / flMaxDist ) );
+							radAccum += min( max( hitRad, 0.0f ), 6.0f ) * ( edgeFade * distFade );
+							break;
+						}
 					}
 				}
 			}
 
 			tPrev = t;
-			stepSize = min( stepSize * 1.48f + 5.0f, flMaxDist * 0.28f );
-			t += stepSize;
 		}
 	}
 
@@ -241,7 +272,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( dCur < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float3 rawCenter = tex2Dlod( sSSGIRaw, float4( uv, 0.0f, 0.0f ) ).rgb;
+	float3 rawCenter = tex2Dlod( sSSGIRaw, float4( uv, 0.0f, 0.0f ) ).rgb;
+	rawCenter = ( rawCenter >= 0.0f && rawCenter < 65000.0f ) ? rawCenter : 0.0f;
 	const float2 texel = g_vecGI2.xy;
 	const float invDSig = 1.0f / max( dCur * 0.06f, 6.0f );
 
@@ -261,7 +293,8 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float2 uvN = saturate( uv + float2( ox, oy ) * texel );
 			const float dN = SampleDepthPyramid( sDepthMip, uvN, 1, g_vecDepthMipInfo );
 			const float w = ( dN > 2.5f ) ? exp( -abs( dN - dCur ) * invDSig ) : 0.0f;
-			const float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
+			float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
+			cN = ( cN >= 0.0f && cN < 65000.0f ) ? cN : rawCenter;
 			m1 += cN * w;
 			m2 += ( cN * cN ) * w;
 			wSum += w;
@@ -273,10 +306,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 sigma = sqrt( var + 1e-6f );
 
 	// Reproject world position into previous frame's screen UV
+	// (matWorldToScreenTex now includes exact D3D9 +0.5/wHalf, +0.5/hHalf texel-center alignment via full-res offset;
+	//  add +0.25*texel if matWorldToScreenTex is full-res centered so half-res center matches (i+0.5)/wHalf!)
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * dCur;
 	const float4 wp4 = float4( worldPos, 1.0f );
 	const float3 prevClip = float3( dot( g_matPrevW2S[0], wp4 ), dot( g_matPrevW2S[1], wp4 ), dot( g_matPrevW2S[3], wp4 ) );
-	const float2 prevUV = prevClip.xy / max( prevClip.z, 1e-4f );
+	const float2 prevUV = prevClip.xy / max( prevClip.z, 1e-4f ) + 0.25f * texel;
 
 	bool bHistOk = ( g_vecGI1.w > 0.5f ) && ( prevClip.z > 1.5f ) && all( prevUV > 0.002f ) && all( prevUV < 0.998f );
 	if ( bHistOk )
@@ -289,7 +324,11 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	if ( bHistOk )
 	{
-		const float4 hist = tex2Dlod( sHistPrev, float4( prevUV, 0.0f, 0.0f ) );
+		float4 hist = tex2Dlod( sHistPrev, float4( prevUV, 0.0f, 0.0f ) );
+		// Sanitize FP16 history against NaN/Inf so feedback buffers can NEVER form permanent black boxes!
+		const bool bHistFinite = all( hist.rgb >= 0.0f ) && all( hist.rgb < 65000.0f ) && ( hist.a >= 0.0f && hist.a < 65000.0f );
+		if ( !bHistFinite )
+			return float4( mu, 1.0f );
 		// Variance box clamp kills ghosting immediately when lights toggle or flashlights move!
 		const float3 boxMin = max( mu - 1.65f * sigma, 0.0f );
 		const float3 boxMax = mu + 1.65f * sigma;
@@ -326,9 +365,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float hH = g_vecDepthMipInfo.y;
 	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
 	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float4 mip1SB = float4( ( wH - 1.0f ) * invAW, ( hH - 1.0f ) * invAH, 0.5f * invAW, 0.5f * invAH );
+	const float2 mip1LimMin = float2( 0.5f * invAW, 0.5f * invAH );
+	const float2 mip1LimMax = float2( ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
+	const float2 mip1Scale = float2( wH * invAW, hH * invAH );
 
-	const float d0 = tex2Dlod( sDepthMip, float4( saturate( uv ) * mip1SB.xy + mip1SB.zw, 0.0f, 0.0f ) ).x;
+	// Exact texel-center aligned depth atlas UV (fixes ±0.5 texel edge shift toward screen borders!)
+	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip1Scale, mip1LimMin, mip1LimMax ), 0.0f, 0.0f ) ).x;
 	if ( d0 < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -344,7 +386,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float2 off = ( PASS == 2 ) ? g_atrousOff2[i] : g_atrousOff3[i];
 		const float2 uvN = saturate( uv + off * g_vecGI2.xy );
-		const float dN = tex2Dlod( sDepthMip, float4( uvN * mip1SB.xy + mip1SB.zw, 0.0f, 0.0f ) ).x;
+		const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * mip1Scale, mip1LimMin, mip1LimMax ), 0.0f, 0.0f ) ).x;
 		if ( dN < 2.5f )
 			continue;
 
@@ -377,9 +419,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( nCtrl.rg );
 	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
 
-	// 4-tap depth+normal bilateral upsample from Half-Res denoised SSGI (zero edge haloing!)
+	// 4-tap depth+normal+spatial bilinear upsample from Half-Res denoised SSGI (zero 2x2 mosaic stepping!)
 	const float2 hTex = g_vecGI2.xy;
-	const float2 baseUV = ( floor( In.vTexCoord / hTex - 0.5f ) + 0.5f ) * hTex;
+	const float2 fCoord = In.vTexCoord / hTex - 0.5f;
+	const float2 iBase = floor( fCoord );
+	const float2 fracUV = saturate( fCoord - iBase );
+	const float2 baseUV = ( iBase + 0.5f ) * hTex;
 	const float invDSig = 1.0f / max( depth * 0.055f, 5.5f );
 
 	float3 giSum = 0.0f;
@@ -387,15 +432,17 @@ float4 main( const PS_INPUT In ) : COLOR
 	[unroll]
 	for ( int oy = 0; oy < 2; oy++ )
 	{
+		const float wy = ( oy == 0 ) ? ( 1.0f - fracUV.y ) : fracUV.y;
 		[unroll]
 		for ( int ox = 0; ox < 2; ox++ )
 		{
+			const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
 			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * hTex );
 			const float dTap = SampleDepthPyramid( sDepthMip, uvTap, 1, g_vecDepthMipInfo );
 			if ( dTap < 2.5f )
 				continue;
 			const float3 nTap = DecodeOctNormal( tex2Dlod( sNormals, float4( uvTap, 0.0f, 0.0f ) ).rg );
-			const float w = exp( -abs( dTap - depth ) * invDSig ) * pow( saturate( dot( N, nTap ) ), 8.0f );
+			const float w = ( wx * wy ) * exp( -abs( dTap - depth ) * invDSig ) * pow( saturate( dot( N, nTap ) ), 8.0f );
 			giSum += tex2Dlod( sSSGIDenoised, float4( uvTap, 0.0f, 0.0f ) ).rgb * w;
 			wSum += w;
 		}
@@ -416,7 +463,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float flGTAO = 1.0f;
 	if ( g_vecCamFwd.w > 0.0f )
-		flGTAO = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - hTex ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).r;
+		flGTAO = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - 0.5f * hTex ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).r;
 
 	const float3 V = normalize( -In.vecWorldRay );
 	const float NdotV = max( dot( N, V ), 1e-3f );

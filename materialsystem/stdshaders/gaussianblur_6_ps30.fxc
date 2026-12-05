@@ -38,11 +38,18 @@ float BilateralVolWeight( float d0, float dTap, bool bSky0, float invTol )
 	return exp( -abs( dTap - d0 ) * invTol );
 }
 
+float SampleVolDepth( float2 uv )
+{
+	return ( g_vecDepthMipInfo.z > 4.0f )
+		? SampleDepthPyramid( sDepthMip, uv, 2, g_vecDepthMipInfo )
+		: tex2Dlod( sDepthMip, float4( uv, 0.0f, 0.0f ) ).x;
+}
+
 PS_OUTPUT main( const PS_INPUT In )
 {
 	const float2 uv = In.vTexCoord;
 	const float3 c0 = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
-	const float d0 = SampleDepthPyramid( sDepthMip, uv, 2, g_vecDepthMipInfo );
+	const float d0 = SampleVolDepth( uv );
 	const bool bSky0 = ( d0 <= 0.1f );
 	const float invTol = 1.0f / max( d0 * 0.14f, 24.0f );
 
@@ -55,13 +62,13 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float2 off = g_vecTexelSize.xy * (float)i;
 
 		const float2 uvA = saturate( uv + off );
-		const float dA = SampleDepthPyramid( sDepthMip, uvA, 2, g_vecDepthMipInfo );
+		const float dA = SampleVolDepth( uvA );
 		const float wA = gauss7[i] * BilateralVolWeight( d0, dA, bSky0, invTol );
 		colSum += tex2Dlod( sTex, float4( uvA, 0.0f, 0.0f ) ).rgb * wA;
 		wSum += wA;
 
 		const float2 uvB = saturate( uv - off );
-		const float dB = SampleDepthPyramid( sDepthMip, uvB, 2, g_vecDepthMipInfo );
+		const float dB = SampleVolDepth( uvB );
 		const float wB = gauss7[i] * BilateralVolWeight( d0, dB, bSky0, invTol );
 		colSum += tex2Dlod( sTex, float4( uvB, 0.0f, 0.0f ) ).rgb * wB;
 		wSum += wB;

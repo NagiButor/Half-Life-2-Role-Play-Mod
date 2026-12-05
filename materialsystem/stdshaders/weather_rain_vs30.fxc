@@ -11,6 +11,7 @@
 const float4 g_vecCamera		: register( SHADER_SPECIFIC_CONST_0 );	// xyz eye, w time
 const float4 g_vecRain			: register( SHADER_SPECIFIC_CONST_1 );	// x drops enabled (0..1), y box width, z box height, w fall speed
 const float4 g_vecWind			: register( SHADER_SPECIFIC_CONST_2 );	// xy slant, z streak length (s), w drop width
+const float4 g_vecRainDisp		: register( SHADER_SPECIFIC_CONST_3 );	// xyz integrated world drift (no curtime gust whipping!)
 
 struct VS_INPUT
 {
@@ -44,8 +45,8 @@ VS_OUTPUT main( const VS_INPUT In )
 
 	float3 vel = float3( g_vecWind.x, g_vecWind.y, -1.0 ) * speed;
 
-	// world-fixed drop position, wrapped into the box around the camera
-	float3 p = In.vSeed * boxSize + vel * time;
+	// world-fixed drop position using CPU-integrated displacement (wrapped into camera box)
+	float3 p = In.vSeed * boxSize + g_vecRainDisp.xyz * In.vRandom.z;
 	float3 boxMin = g_vecCamera.xyz - boxSize * float3( 0.5, 0.5, 0.6 );
 	p = boxMin + frac( ( p - boxMin ) / boxSize ) * boxSize;
 

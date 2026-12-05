@@ -67,7 +67,10 @@ VS_OUTPUT main( const VS_INPUT In )
 	DecompressVertex_Normal( In.vNormal, vNormal );
 
 #if !MORPHING
-	ApplyMorph( In.vPosFlex, In.vNormalFlex, vPosition.xyz, vNormal );
+	// Guard against NaN/Inf/uninitialized Stream 2 flex spikes (matches gbuffer_vs30 & composite_vs30)
+	float3 vPosFlexSafe = ( abs( In.vPosFlex ) < 6.0f ) ? In.vPosFlex : float3( 0.0f, 0.0f, 0.0f );
+	float3 vNormFlexSafe = ( abs( In.vNormalFlex ) < 6.0f ) ? In.vNormalFlex : float3( 0.0f, 0.0f, 0.0f );
+	ApplyMorph( vPosFlexSafe, vNormFlexSafe, vPosition.xyz, vNormal );
 #else
 	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect, In.vVertexID, In.vTexCoord2, vPosition.xyz, vNormal );
 #endif

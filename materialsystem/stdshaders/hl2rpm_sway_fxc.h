@@ -20,10 +20,9 @@
 float3 TreeSway( float3 vecPos, float4x3 matModel, float4 vecWind, float4 vecParams )
 {
 	// the wind in the model's space (the rotation of the model's matrix is orthonormal)
-	const float3 vecWindWorld = float3( vecWind.xy, 0.0f );
-	const float3 vecWindModel = float3( dot( matModel[0], vecWindWorld ), dot( matModel[1], vecWindWorld ), dot( matModel[2], vecWindWorld ) );
 	const float flStrength = length( vecWind.xy );
-	const float3 vecDir = vecWindModel / max( flStrength, 1e-4f );
+	const float3 vecWindWorld = ( flStrength > 1e-4f ) ? float3( vecWind.xy / flStrength, 0.0f ) : float3( 1.0f, 0.0f, 0.0f );
+	const float3 vecDir = float3( dot( matModel[0], vecWindWorld ), dot( matModel[1], vecWindWorld ), dot( matModel[2], vecWindWorld ) );
 	const float flWind = vecParams.y + flStrength;
 
 	// every tree out of step with its neighbours
