@@ -1,0 +1,105 @@
+"UserConfigData"
+{
+	"resource"
+	{
+		"hpp"
+		{
+			"mdlpicker.res"
+			{
+				"FileBrowserSplitter"
+				{
+					"child0"
+					{
+						"AssetSplitter"
+						{
+							"child1"
+							{
+								"AssetBrowser"
+								{
+									"lastBarWidth"		"447"
+									"0_hidden"		"0"
+									"0_width"		"76"
+									"1_hidden"		"0"
+									"1_width"		"372"
+								}
+							}
+							"0_splitter_pos"		"480.500000"
+							"1_splitter_pos"		"961.000000"
+						}
+					}
+					"child1"
+					{
+						"PreviewSplitter"
+						{
+							"child0"
+							{
+								"ModelPanel"
+								{
+									"panelsize"		"200"
+								}
+							}
+							"child1"
+							{
+								"ViewsSheet"
+								{
+									"InfoPage"
+									{
+										"PropData"
+										{
+											"lastBarWidth"		"1381"
+											"0_hidden"		"0"
+											"0_width"		"250"
+											"1_hidden"		"0"
+											"1_width"		"1132"
+										}
+									}
+									"SkinsPage"
+									{
+										"SkinsList"
+										{
+											"lastBarWidth"		"1381"
+											"0_hidden"		"0"
+											"0_width"		"1382"
+										}
+									}
+									"SequencesPage"
+									{
+										"SequencesList"
+										{
+											"lastBarWidth"		"1381"
+											"0_hidden"		"0"
+											"0_width"		"1382"
+										}
+									}
+									"ActivitiesPage"
+									{
+										"ActivitiesList"
+										{
+											"lastBarWidth"		"0"
+											"0_hidden"		"0"
+											"0_width"		"52"
+										}
+									}
+									"AttachmentsList"
+									{
+										"lastBarWidth"		"0"
+										"0_hidden"		"0"
+										"0_width"		"52"
+									}
+									"AttachmentsPage"
+									{
+									}
+								}
+							}
+							"0_splitter_pos"		"768.800049"
+							"1_splitter_pos"		"961.000000"
+						}
+					}
+					"0_splitter_pos"		"476.000000"
+					"1_splitter_pos"		"1904.000000"
+				}
+				"filter"		"vehicle"
+			}
+		}
+	}
+}

@@ -1,0 +1,42 @@
+"Configs"
+{
+	"Games"
+	{
+		"Relocation: City 27"
+		{
+			"GameDir"		"__MOD_DIR__"
+			"Hammer"
+			{
+				"GameData0"		"__FGD_DIR__\commentary.fgd"
+				"GameData1"		"__FGD_DIR__\deferred.fgd"
+				"GameData2"		"__FGD_DIR__\halflife2_vizzys.fgd"
+				"GameData3"		"__FGD_DIR__\hl2rpm.fgd"
+__GAMEDATA4_LINE__
+				"TextureFormat"		"5"
+				"MapFormat"		"4"
+				"DefaultTextureScale"		"0.250000"
+				"DefaultLightmapScale"		"16"
+				"GameExe"		"__SDK_DIR__\hl2_win64.exe"
+				"DefaultSolidEntity"		"func_detail"
+				"DefaultPointEntity"		"info_player_start"
+				"BSP"		"__SDK_DIR__\bin\x64\vbsp.exe"
+				"Vis"		"__SDK_DIR__\bin\x64\vvis.exe"
+				"Light"		"__SDK_DIR__\bin\x64\vrad.exe"
+				"GameExeDir"		"__SDK_DIR__"
+				"MapDir"		"__MAPSRC_DIR__"
+				"BSPDir"		"__MOD_DIR__\maps"
+				"PrefabDir"		"__SDK_DIR__\bin\x64\Prefabs"
+				"CordonTexture"		"tools\toolsskybox"
+				"MaterialExcludeCount"		"6"
+				"-MaterialExcludeDir0"		"console"
+				"-MaterialExcludeDir1"		"debug"
+				"-MaterialExcludeDir2"		"models"
+				"-MaterialExcludeDir3"		"perftest"
+				"-MaterialExcludeDir4"		"shadertest"
+				"-MaterialExcludeDir5"		"vgui"
+				"Previous"		"1"
+			}
+		}
+	}
+	"SDKVersion"		"5"
+}

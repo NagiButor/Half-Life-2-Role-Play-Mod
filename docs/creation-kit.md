@@ -59,9 +59,11 @@ powershell -File build_editor.ps1
 
 ---
 
-## 3. Hammer++ FGD Setup
+## 3. Hammer++ FGD & Config Setup
 
-FGDs are shipped in `hl2rpm_extras/fgd/` (and in `hl2rpm-fgds-vX.Y.zip` on [Releases](../../releases)). Configure Hammer++ to load them in this **exact order**:
+For automatic 1-click setup, install the official **Source SDK Base 2013 Multiplayer (x64)** build of [Hammer++](https://ficool2.github.io/HammerPlusPlus-Website/download.html) into `Source SDK Base 2013 Multiplayer\bin\x64\`, then run **`Install_HammerPP.bat`** from `hl2rpm-hammerpp-config-vX.Y.zip` (or `hl2rpm_extras/hammerpp/`). It auto-detects your Steam libraries, copies all FGDs, installs the `Deferred (VBSP only)` compile preset, and generates `hammerplusplus_gameconfig.txt` and `GameConfig.txt` with your local paths.
+
+For manual setup, FGDs are shipped in `hl2rpm_extras/fgd/` (and in `hl2rpm-fgds-vX.Y.zip` on [Releases](../../releases)). Configure Hammer++ to load them in this **exact order**:
 
 1. `commentary.fgd`
 2. `deferred.fgd`

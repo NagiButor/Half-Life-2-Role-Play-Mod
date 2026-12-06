@@ -116,11 +116,14 @@ Copy compiled `.vcs` files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`
 
 ## Installing the Mod
 
-1. Install **Source SDK Base 2013 Multiplayer** (AppID `243750`, TF2 64-bit branch), Half-Life 2, Episode One, and Episode Two on Steam.
-2. Ensure **Mapbase** folders (`mapbase_shared`, `mapbase_hl2`, `mapbase_episodic`) are present in `steamapps\sourcemods\`.
-3. Download `hl2rpm-vX.Y.zip` (and `hl2rpm-pbr-pack-vX.Y.zip` for the full 2,324+ stock HL2/EP2 PBR material pack) from [Releases](../../releases), extract into `steamapps\sourcemods\` so both merge into `steamapps\sourcemods\hl2rpm\`, and restart Steam.
+1. Install **Source SDK Base 2013 Multiplayer** (AppID `243750`, keep on the default **64-bit TF2 branch** so `hl2_win64.exe` is present) and **Half-Life 2** (the 20th Anniversary build includes Episode One and Episode Two) on Steam.
+2. From [Releases](../../releases), download and extract into `<Steam>\steamapps\sourcemods\`:
+   - `hl2rpm-vX.Y.zip` → `sourcemods\hl2rpm\` *(required)*
+   - `hl2rpm-mapbase-content-v7.2.zip` → `sourcemods\mapbase_*\` *(required if you don't already have Mapbase installed)*
+   - `hl2rpm-pbr-pack-v0.7.zip` → merges into `sourcemods\hl2rpm\materials\pbr\` *(recommended — full 2,324-asset stock HL2/EP2 PBR texture pack)*
+3. Double-click **`Play_Relocation_City27.bat`** inside `sourcemods\hl2rpm\` (checks all prerequisites, auto-fixes `gameinfo.txt` if Half-Life 2 is on a different Steam drive, and launches `hl2_win64.exe`), **or** restart Steam and launch **Relocation: City 27** from your Library.
 
-Map sources (`.vmf`) and Hammer++ FGDs are provided in `hl2rpm-mapsrc-vX.Y.zip` and `hl2rpm-fgds-vX.Y.zip`.
+For **Hammer++ (x64) mapping**, download the official **Source SDK Base 2013 Multiplayer** build from the [Hammer++ website](https://ficool2.github.io/HammerPlusPlus-Website/download.html), then download `hl2rpm-hammerpp-config-vX.Y.zip` (and `hl2rpm-mapsrc-vX.Y.zip`) from [Releases](../../releases) and run **`Install_HammerPP.bat`** for automatic 1-click path, FGD, and compile preset setup. Standalone FGDs are also provided in `hl2rpm-fgds-vX.Y.zip`.
 
 ## Key Console Variables
 
@@ -151,5 +154,6 @@ Launch with `-nodeferred` to force the stock Mapbase Forward renderer.
 - **Biohazard90** — Alien Swarm Deferred renderer foundation
 - **Sébastien Hillaire** — Production-ready sky & atmosphere LUT model
 - **Timothy Lottes** — FXAA 3.11
+- **[ficool2 (Hammer++)](https://ficool2.github.io/HammerPlusPlus-Website/)** — Level editor *(configs shipped separately; download Hammer++ binaries from the official website)*
 
 Source SDK code is licensed under the Source 1 SDK License; Half-Life 2 assets belong to Valve Corporation.
