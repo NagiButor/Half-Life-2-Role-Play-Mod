@@ -27,6 +27,7 @@ sampler sMainDepth						: register( s11 );
 sampler sDetail							: register( s13 );
 #if REFLECTVIEW
 sampler sLightReach						: register( s14 );
+sampler sOrthoShadow					: register( s15 );
 #endif
 
 #if ALPHATEST
@@ -51,6 +52,32 @@ const float4 g_vecMainToScreen[4]		: register( c16 );
 const float4 g_vecMainEye				: register( c20 );
 const float4 g_vecReflectLightMeta		: register( c40 ); // x = count (0..16), y = hasLightReach
 const float4 g_vecReflectLights[64]		: register( c41 ); // 16 lights * 4 float4s (c41..c104)
+const float4x3 g_matReflOrtho[4]		: register( c105 ); // CSM cascades 0..3 world->shadow (c105..c116)
+const float4 g_vecReflUVTransform[4]	: register( c117 ); // CSM cascades 0..3 atlas xy offset, zw scale (c117..c120)
+const float4 g_vecReflSlope[4]			: register( c121 ); // x=halfTexelDepth, z=halfTexelWorld, w=1 valid (c121..c124)
+
+// Hardware-PCF CSM sun shadow lookup for off-screen reflection & 360° EnvProbe pixels
+float ReflectSunShadow( float3 worldPos, float3 normal, float NdotL )
+{
+	if ( g_vecReflSlope[0].w < 0.5f || NdotL <= 0.001f )
+		return 1.0f;
+
+	const float3 normalOffsetDir = normal * sqrt( saturate( 1.0f - NdotL * NdotL ) );
+	[unroll]
+	for ( int c = 0; c < 4; c++ )
+	{
+		const float3 posOff = worldPos + normalOffsetDir * ( 2.5f * g_vecReflSlope[c].z );
+		const float3 uvz = mul( float4( posOff, 1.0f ), g_matReflOrtho[c] ).xyz;
+		if ( !any( floor( ( uvz.xy - 0.002f ) * 1.004f ) ) )
+		{
+			const float4 tile = g_vecReflUVTransform[c];
+			const float2 atlasUV = uvz.xy * tile.zw + tile.xy;
+			const float biasZ = max( g_vecReflSlope[c].x * 2.5f, 1e-5f );
+			return tex2Dlod( sOrthoShadow, float4( atlasUV, uvz.z - biasZ, 0.0f ) ).x;
+		}
+	}
+	return 1.0f;
+}
 
 float ReflectLightReach( float flParam, float3 worldPos, float3 normal, float3 lightPos )
 {
@@ -222,8 +249,14 @@ PS_OUTPUT main( const PS_INPUT In )
 		vecFace = -vecFace;
 
 	const float flSkyHemi = vecFace.z * 0.25f + 0.75f;
+	const float flSunDot = saturate( dot( vecFace, g_vecFallbackSunDir.xyz ) );
+#if REFLECTVIEW
+	const float flSunShadow = ReflectSunShadow( In.vWorldPos, vecFace, flSunDot );
+#else
+	const float flSunShadow = 1.0f;
+#endif
 	float3 vecLighting = g_vecFallbackLight.rgb * flSkyHemi
-		+ g_vecFallbackSun.rgb * saturate( dot( vecFace, g_vecFallbackSunDir.xyz ) );
+		+ g_vecFallbackSun.rgb * ( flSunDot * flSunShadow );
 
 #if SELFILLUM
 	float flSelfMask = flAlbedoSample.a;

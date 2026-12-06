@@ -12,6 +12,7 @@
 #include "c_baseplayer.h"
 #include "c_te_effect_dispatch.h"
 #include "fx.h"
+#include "deferred/deferred_shared_common.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -56,8 +57,10 @@ C_PropJeep::~C_PropJeep()
 
 void C_PropJeep::Simulate( void )
 {
-	// The dim light is the flashlight.
-	if ( m_bHeadlightIsOn )
+	// HL2RPM: under deferred rendering, C_PropJeepEpisodic drives true dual deferred spotlights;
+	// skip Valve's legacy forward CHeadlightEffect so it doesn't waste a client shadow slot.
+	const bool bUseDeferred = ( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() );
+	if ( m_bHeadlightIsOn && !bUseDeferred )
 	{
 		if ( m_pHeadlight == NULL )
 		{
@@ -97,8 +100,17 @@ void C_PropJeep::Simulate( void )
 //-----------------------------------------------------------------------------
 // Purpose: Blend view angles.
 //-----------------------------------------------------------------------------
+extern bool RPMTP_IsVehicleThirdPersonActive();
+
 void C_PropJeep::UpdateViewAngles( C_BasePlayer *pLocalPlayer, CUserCmd *pCmd )
 {
+	// Skip first-person auto-recenter when GTA third-person orbit camera is active
+	if ( RPMTP_IsVehicleThirdPersonActive() )
+	{
+		BaseClass::UpdateViewAngles( pLocalPlayer, pCmd );
+		return;
+	}
+
 	if ( r_JeepViewBlendTo.GetInt() )
 	{
 		// Check to see if the mouse has been touched in a bit or that we are not throttling.

@@ -3414,6 +3414,20 @@ ConVar r_drawothermodels( "r_drawothermodels", "1", FCVAR_CHEAT, "0=Off, 1=Norma
 int C_BaseAnimating::DrawModel( int flags )
 {
 	VPROF_BUDGET( "C_BaseAnimating::DrawModel", VPROF_BUDGETGROUP_MODEL_RENDERING );
+	// HL2RPM: Exclude dynamic vehicles (and attached parts), NPCs, players, and ragdolls from the
+	// coarse top-down rain/SkyVisibility occlusion map (4x4u/texel). Otherwise they stamp jagged dark
+	// world-aligned squares underneath themselves (and leave ghost patches when driving away);
+	// real-time CSM shadows and GTAO already shade them smoothly at full resolution.
+	extern bool g_bDeferredRainOcclusionPass;
+	if ( g_bDeferredRainOcclusionPass && CurrentViewID() == VIEW_DEFERRED_SHADOW )
+	{
+		if ( GetClientVehicle() != NULL || IsNPC() || IsPlayer() || IsRagdoll() )
+			return 0;
+		C_BaseEntity *pParent = GetMoveParent();
+		if ( pParent && pParent->GetClientVehicle() != NULL )
+			return 0;
+	}
+
 	if ( !m_bReadyToDraw )
 		return 0;
 

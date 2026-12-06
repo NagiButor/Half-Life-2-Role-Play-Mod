@@ -223,6 +223,8 @@ void InitPostFXRTs()
 	// (at 1080p: A = 964x683, B = 484x345 -> ~6.6 MB instead of ~33.2 MB, saving ~26.6 MB VRAM).
 	int bw = 0, bh = 0;
 	materials->GetBackBufferDimensions( bw, bh );
+	g_tex_BloomA.Shutdown();
+	g_tex_BloomB.Shutdown();
 	if ( bw > 0 && bh > 0 )
 	{
 		const int nBloomAW = Max( 64, ( bw + 1 ) / 2 + 4 );

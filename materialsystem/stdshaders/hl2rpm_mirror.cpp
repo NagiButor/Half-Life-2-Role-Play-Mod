@@ -25,8 +25,8 @@ static ConVar r_deferred_reflections_glass_f0( "r_deferred_reflections_glass_f0"
 	"F0 reflectance for opaque facade glass windows (SHADINGMODEL_GLASS_FACADE)", true, 0.0f, true, 1.0f );
 static ConVar r_deferred_reflections_debug( "r_deferred_reflections_debug", "0", FCVAR_CHEAT,
 	"Reflections debug: r = Fresnel (x3), g = SSR confidence, b = sky visibility" );
-static ConVar r_deferred_ssr_max_roughness( "r_deferred_ssr_max_roughness", "0.58", FCVAR_ARCHIVE,
-	"Maximum perceptual roughness that traces Half-Res Glossy SSR (higher uses Sky IBL + Local Cubemap)", true, 0.15f, true, 0.85f );
+static ConVar r_deferred_ssr_max_roughness( "r_deferred_ssr_max_roughness", "0.22", FCVAR_ARCHIVE,
+	"Maximum perceptual roughness that traces Half-Res Glossy SSR (higher uses 360° EnvProbe IBL)", true, 0.12f, true, 0.85f );
 static ConVar r_deferred_ssr_mirror_roughness( "r_deferred_ssr_mirror_roughness", "0.14", 0,
 	"Perceptual roughness threshold for Tier 1 Full-Res crisp mirror/puddle SSR", true, 0.04f, true, 0.30f );
 static ConVar r_deferred_ibl_local_cubemap( "r_deferred_ibl_local_cubemap", "1", FCVAR_ARCHIVE,
@@ -114,6 +114,8 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // _rt_hl2rpm_puddle_refl (Linear FP16 HDR)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER11, true ); // _rt_hl2rpm_ssgi_denoised (Quarter-Res FP16 fused SSGI!)
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, false );
 			}
 			else
 			{
@@ -132,6 +134,14 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				{
 					pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_hl2rpm_scenecopy (Linear FP16 HDR!)
 					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // _rt_defAlbedo (HW sRGB->linear for metallic hit IBL!)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, true );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_defMaterial (Metalness + F0)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_ssao (AO + SkyVis)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER7, true ); // _rt_hl2rpm_sky_ibl (FP16)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
 				}
 			}
 
@@ -191,6 +201,23 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 				else
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
+
+				BindTexture( SHADER_SAMPLER4, GetDeferredExt()->GetTexture_Albedo() );
+				BindTexture( SHADER_SAMPLER5, GetDeferredExt()->GetTexture_Material() );
+
+				ITexture *pSSAO = GetDeferredExt()->GetTexture_SSAO();
+				const bool bAO = ao.bEnabled && pSSAO != NULL && !pSSAO->IsError() && ao.vecApply.w > 0.0f;
+				if ( bAO )
+					BindTexture( SHADER_SAMPLER6, pSSAO );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
+
+				ITexture *pEnvProbeIBL = GetDeferredExt()->IsEnvProbeValid() ? GetDeferredExt()->GetTexture_EnvIBL() : NULL;
+				ITexture *pSpecIBL = ( pEnvProbeIBL && !pEnvProbeIBL->IsError() ) ? pEnvProbeIBL : GetDeferredExt()->GetTexture_SkyIBL();
+				if ( pSpecIBL != NULL && !pSpecIBL->IsError() )
+					BindTexture( SHADER_SAMPLER7, pSpecIBL );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER7, TEXTURE_BLACK );
 			}
 			else if ( iPass == 1 )
 			{
@@ -212,7 +239,8 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				else
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_WHITE );
 
-				ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
+				ITexture *pEnvProbeIBL = GetDeferredExt()->IsEnvProbeValid() ? GetDeferredExt()->GetTexture_EnvIBL() : NULL;
+				ITexture *pSkyIBL = ( pEnvProbeIBL && !pEnvProbeIBL->IsError() ) ? pEnvProbeIBL : GetDeferredExt()->GetTexture_SkyIBL();
 				const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
 				if ( bSkyIBL )
 					BindTexture( SHADER_SAMPLER5, pSkyIBL );
@@ -247,6 +275,14 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 					BindTexture( SHADER_SAMPLER10, pPuddleRefl );
 				else
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
+
+				ITexture *pSSGIDen = GetDeferredExt()->GetTexture_SSGIDenoised();
+				const bool bFusedSSGI = gi.bEnabled && gi.vecParams0.x > 0.001f && gi.vecParams2.z < 0.5f
+					&& pSSGIDen != NULL && !pSSGIDen->IsError() && bHaveDepthMip;
+				if ( bFusedSSGI )
+					BindTexture( SHADER_SAMPLER11, pSSGIDen );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER11, TEXTURE_BLACK );
 			}
 
 			// c1..c3: Fallback Sky Zenith, Sky Horizon, Ground bounce + Local Cubemap exposure scale in c1.w
@@ -268,16 +304,18 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
 
-			// c4: Indoor ambient fallback RGB + w = SkyIBL valid flag (1.0 when _rt_hl2rpm_sky_ibl is ready)
+			// c4: Indoor ambient fallback RGB + w = IBL mode (0 = none, 1 = SkyIBL only, 2 = live 360° EnvProbe IBL!)
 			const float flRoomScale = r_deferred_reflections_room.GetFloat();
 			const float flIndoorFloor = Max( ao.vecApply.y, 0.08f );
+			ITexture *pEnvProbeCheck = GetDeferredExt()->IsEnvProbeValid() ? GetDeferredExt()->GetTexture_EnvIBL() : NULL;
+			const bool bEnvProbeValid = ( pEnvProbeCheck != NULL && !pEnvProbeCheck->IsError() );
 			ITexture *pSkyIBLCheck = GetDeferredExt()->GetTexture_SkyIBL();
 			const bool bSkyIBLValid = ( pSkyIBLCheck != NULL && !pSkyIBLCheck->IsError() );
 			const float c4[4] = {
 				Max( ( c1[0] * 0.40f + c3[0] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
 				Max( ( c1[1] * 0.40f + c3[1] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
 				Max( ( c1[2] * 0.40f + c3[2] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
-				bSkyIBLValid ? 1.0f : 0.0f
+				bEnvProbeValid ? 2.0f : ( bSkyIBLValid ? 1.0f : 0.0f )
 			};
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 
@@ -334,6 +372,20 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				vecPuddlePlane.w
 			};
 			pShaderAPI->SetPixelShaderConstant( 18, c18, 1, true );
+
+			// c19: Fused Quarter-Res SSGI Apply (x = intensity or 0 if off/debug, yz = 1/wQuarter, 1/hQuarter, w = 0)
+			ITexture *pSSGIDenC = GetDeferredExt()->GetTexture_SSGIDenoised();
+			const bool bFusedSSGIC = ( iPass == 2 ) && gi.bEnabled && gi.vecParams0.x > 0.001f && gi.vecParams2.z < 0.5f
+				&& pSSGIDenC != NULL && !pSSGIDenC->IsError() && bHaveDepthMip;
+			const float flQW = Max( floorf( atlasInfo.x * 0.5f ), 1.0f );
+			const float flQH = Max( floorf( atlasInfo.y * 0.5f ), 1.0f );
+			const float c19[4] = {
+				bFusedSSGIC ? gi.vecParams0.x : 0.0f,
+				( atlasInfo.x > 1.0f ) ? ( 1.0f / flQW ) : ( 1.0f / 320.0f ),
+				( atlasInfo.y > 1.0f ) ? ( 1.0f / flQH ) : ( 1.0f / 180.0f ),
+				0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 19, c19, 1, true );
 		}
 
 		Draw();

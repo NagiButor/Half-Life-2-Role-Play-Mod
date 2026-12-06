@@ -64,35 +64,22 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 uv = In.vTexCoord;
 	const float2 t = g_vecTexel.xy;
 
-#if PASS <= 1
-	float3 a = Tap( uv + t * float2( -2, -2 ) );
-	float3 b = Tap( uv + t * float2(  0, -2 ) );
-	float3 c = Tap( uv + t * float2(  2, -2 ) );
-	float3 d = Tap( uv + t * float2( -1, -1 ) );
-	float3 e = Tap( uv + t * float2(  1, -1 ) );
-	float3 f = Tap( uv + t * float2( -2,  0 ) );
-	float3 g = Tap( uv );
-	float3 h = Tap( uv + t * float2(  2,  0 ) );
-	float3 i = Tap( uv + t * float2( -1,  1 ) );
-	float3 j = Tap( uv + t * float2(  1,  1 ) );
-	float3 k = Tap( uv + t * float2( -2,  2 ) );
-	float3 l = Tap( uv + t * float2(  0,  2 ) );
-	float3 m = Tap( uv + t * float2(  2,  2 ) );
-
-#	if PASS == 0
+#if PASS == 0
+	// Fast 5-tap Karis bilinear box prefilter (center + 4 bilinear corners at +-1 texel cover the full 4x4 footprint
+	// in hardware with Karis firefly suppression, cutting full-res FP16 reads by 2.6x!)
 	const float exposure = PostExposure( tex2D( sLum, float2( 0.5, 0.5 ) ).r, g_vecExposure ) * g_vecTexel.w;
-	a = Bright( a, exposure ); b = Bright( b, exposure ); c = Bright( c, exposure );
-	d = Bright( d, exposure ); e = Bright( e, exposure ); f = Bright( f, exposure );
-	g = Bright( g, exposure ); h = Bright( h, exposure ); i = Bright( i, exposure );
-	j = Bright( j, exposure ); k = Bright( k, exposure ); l = Bright( l, exposure );
-	m = Bright( m, exposure );
-	const float3 sum = Group( d, e, i, j ) * 0.5
-		+ ( Group( a, b, f, g ) + Group( b, c, g, h ) + Group( f, g, k, l ) + Group( g, h, l, m ) ) * 0.125;
-#	else
-	const float3 sum = ( d + e + i + j ) * 0.125
-		+ ( a + b + f + g ) * 0.03125 + ( b + c + g + h ) * 0.03125
-		+ ( f + g + k + l ) * 0.03125 + ( g + h + l + m ) * 0.03125;
-#	endif
+	const float3 c0 = Bright( Tap( uv ), exposure );
+	const float3 c1 = Bright( Tap( uv + t * float2( -1, -1 ) ), exposure );
+	const float3 c2 = Bright( Tap( uv + t * float2(  1, -1 ) ), exposure );
+	const float3 c3 = Bright( Tap( uv + t * float2( -1,  1 ) ), exposure );
+	const float3 c4 = Bright( Tap( uv + t * float2(  1,  1 ) ), exposure );
+	const float3 sum = Group( c1, c2, c3, c4 ) * 0.65 + c0 * 0.35;
+	return float4( sum, 1 );
+#elif PASS == 1
+	// Fast 5-tap bilinear box downsample across mip levels 2..5 (covers full 4x4 footprint in hardware, 2.6x fewer taps!)
+	const float3 sum = Tap( uv ) * 0.20
+		+ ( Tap( uv + t * float2( -1, -1 ) ) + Tap( uv + t * float2(  1, -1 ) )
+		  + Tap( uv + t * float2( -1,  1 ) ) + Tap( uv + t * float2(  1,  1 ) ) ) * 0.20;
 	return float4( sum, 1 );
 #else
 	const float2 r = t * g_vecTexel.z;

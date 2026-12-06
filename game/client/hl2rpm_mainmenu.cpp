@@ -1,7 +1,7 @@
 //========= HL2RPM ============================================================//
 //
 // The main menu and the pause menu, after the user's concept (Portal 2 style): a dark worn
-// wall, a painted lambda in a ring, "HALF-LIFE 2 / ROLE PLAY MOD", a column of items with a
+// wall, a painted lambda in a ring, "Relocation: City 27", a column of items with a
 // grey bar under the one the mouse is on, nested pages (new game -> difficulty, "are you
 // sure?"), a footer with a hint, our own loading screen and the menu music.
 //

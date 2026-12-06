@@ -29,7 +29,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	hl2rpm_mirror_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	hl2rpm_mirror_ps30_Static_Index(  )
 	{
 		m_nPASS = 0;
 #ifdef _DEBUG
@@ -63,7 +63,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	hl2rpm_mirror_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	hl2rpm_mirror_ps30_Dynamic_Index(  )
 	{
 		m_nHAS_LOCAL_CUBEMAP = 0;
 #ifdef _DEBUG

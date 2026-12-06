@@ -297,9 +297,11 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 			pShaderAPI->SetPixelShaderConstant( 3, gi.vecParams0.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 4, gi.vecParams1.Base(), 1, true );
 
-			const float invHalfW = ( atlasInfo.x > 1.0f ) ? ( 1.0f / atlasInfo.x ) : ( 1.0f / 640.0f );
-			const float invHalfH = ( atlasInfo.y > 1.0f ) ? ( 1.0f / atlasInfo.y ) : ( 1.0f / 360.0f );
-			const float c5[4] = { invHalfW, invHalfH, gi.vecParams2.z, gi.vecParams2.w };
+			const float flQW = Max( floorf( atlasInfo.x * 0.5f ), 1.0f );
+			const float flQH = Max( floorf( atlasInfo.y * 0.5f ), 1.0f );
+			const float invQW = ( atlasInfo.x > 1.0f ) ? ( 1.0f / flQW ) : ( 1.0f / 320.0f );
+			const float invQH = ( atlasInfo.y > 1.0f ) ? ( 1.0f / flQH ) : ( 1.0f / 180.0f );
+			const float c5[4] = { invQW, invQH, gi.vecParams2.z, gi.vecParams2.w };
 			pShaderAPI->SetPixelShaderConstant( 5, c5, 1, true );
 
 			pShaderAPI->SetPixelShaderConstant( 6, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, true );

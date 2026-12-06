@@ -23,7 +23,11 @@ sampler sDepth					: register( s1 ); // Full-Res linear view-forward depth (R32F
 
 #if PASS == 0
 sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (R32F)
-sampler sScene					: register( s3 ); // Linear FP16 HDR lit scene copy
+sampler sScene					: register( s3 ); // Linear FP16 HDR lit scene copy (pre-IBL diffuse + direct)
+sampler sAlbedo					: register( s4 ); // Linear Albedo + Material AO (HW sRGB read)
+sampler sMaterial				: register( s5 ); // Metalness, Dielectric F0, Transmission, Emissive
+sampler sSSAO					: register( s6 ); // Half-Res SSAO.r + SkyVis.g
+sampler sSkyIBL					: register( s7 ); // 256x128 FP16 Dynamic Prefiltered Sky IBL Atlas
 #elif PASS == 1
 sampler sSSR					: register( s2 ); // Half-Res Glossy SSR raw (_rt_hl2rpm_ssr)
 #else
@@ -38,6 +42,7 @@ sampler sSSRBlur				: register( s8 ); // Half-Res Blurred Glossy SSR (_rt_hl2rpm
 samplerCUBE sLocalCube			: register( s9 ); // Local env_cubemap (HW sRGB read)
 #endif
 sampler sPuddleRefl				: register( s10 ); // Half-Res Linear FP16 HDR Planar Puddle Reflection
+sampler sSSGIDenoised			: register( s11 ); // Quarter-Res A-Trous denoised SSGI (fused apply!)
 #endif
 
 const float3 g_vecViewOrigin		: register( c0 );
@@ -53,6 +58,7 @@ const float4 g_vecSSR				: register( c12 ); // x steps (0=off), y mirrorRough, z
 const float4 g_vecMirror			: register( c13 ); // x strength, y glassFacade F0, z refl debug, w time
 const float4 g_matWorldToPuddleRefl[4] : register( c14 ); // world -> planar puddle refl UV (c14..c17)
 const float4 g_vecPuddlePlanar		: register( c18 ); // x planeZ, y valid (0/1), z invW, w invH
+const float4 g_vecSSGI				: register( c19 ); // x intensity (0=off), yz 1/wQuarter 1/hQuarter, w unused
 
 struct PS_INPUT
 {
@@ -70,18 +76,22 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecSSR.x < 0.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
+	// Check roughness FIRST before reading depth: skips depth fetch on ~95% dry/matte pixels!
+	const float4 vecNormalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
+	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
+	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
+	if ( flRough < flMinTier2 || flRough >= flMaxTier2 )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
 	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 1, g_vecDepthMipInfo );
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float4 vecNormalCtrl = tex2D( sNormals, In.vTexCoord );
-	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( vecNormalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
-
-	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
-	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE || flRough < flMinTier2 || flRough >= g_vecSSR.z )
+	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
@@ -95,7 +105,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 R = reflect( -V, N );
 
 	// Subtle roughness-proportional GGX cone jitter (IGN spatially structured so Pass 1 bilateral blur denoises cleanly!)
-	const float flJitSpread = saturate( ( flRough - flMinTier2 ) / max( g_vecSSR.z - flMinTier2, 0.1f ) );
+	const float flJitSpread = saturate( ( flRough - flMinTier2 ) / max( flMaxTier2 - flMinTier2, 0.08f ) );
 	const float aSpread = flJitSpread * flJitSpread * 0.22f;
 	if ( aSpread > 0.002f )
 	{
@@ -113,14 +123,58 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	float conf = 0.0f;
-	const int iSteps = min( (int)g_vecSSR.x, 22 );
-	const float3 ssrCol = TraceSSR_DepthPyramid(
-		sDepth, sDepthMip, sScene,
+	float2 hitUV = float2( 0.5f, 0.5f );
+	const int iSteps = min( (int)g_vecSSR.x + 8, 28 );
+	const float flEdgeFeather = lerp( 0.14f, 0.28f, flJitSpread );
+	// Perspective-exact screen-space trace with backface normal rejection & smooth roughness-scaled border feather
+	float3 ssrCol = TraceSSR_MirrorScreenSpace(
+		sDepth, sScene, sNormals,
 		worldPos + N * 1.6f, R, V,
 		g_vecViewOrigin, g_vecCamFwd.xyz,
 		g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
-		g_vecDepthMipInfo, In.vScreenPos,
-		iSteps, 4.5f, 1.25f, 12.0f, conf );
+		In.vScreenPos, iSteps, 12.0f, flEdgeFeather, conf, hitUV );
+
+	// Add the hit surface's Specular IBL (which hasn't been added to pre-IBL sScene yet!):
+	// without this, every metallic surface in shadow (metalness ~0.85, diffuse ~0) appears pitch-black in SSR!
+	[branch]
+	if ( conf > 0.001f )
+	{
+		const float4 hNormCtrl = tex2Dlod( sNormals, float4( hitUV, 0.0f, 0.0f ) );
+		const float3 hN = DecodeOctNormal( hNormCtrl.rg );
+		const float hRough = clamp( hNormCtrl.b, 0.04f, 1.0f );
+		const float4 hAlb = tex2Dlod( sAlbedo, float4( hitUV, 0.0f, 0.0f ) );
+		const float4 hMat = tex2Dlod( sMaterial, float4( hitUV, 0.0f, 0.0f ) );
+		const float3 hF0 = lerp( ( hMat.g * 0.08f ).xxx, hAlb.rgb, hMat.r );
+		const float hNdotV = max( dot( hN, -R ), 1e-3f );
+		const float3 hR = reflect( R, hN );
+		const float2 hDFG = EnvBRDFApprox( hNdotV, hRough );
+		const float hF90 = saturate( dot( hF0, float3( 16.666f, 16.666f, 16.666f ) ) );
+		const float3 hF = hF0 * hDFG.x + hF90 * hDFG.y;
+		const float hEss = max( hDFG.x + hDFG.y, 1e-3f );
+		const float3 hEnergy = 1.0f + hF0 * ( ( 1.0f - hEss ) / hEss );
+
+		float2 hAOSky = float2( 1.0f, 1.0f );
+		if ( g_vecAux.x > 0.0f )
+		{
+			const float2 hUVHalf = min( hitUV, 1.0f - 0.5f * g_vecAux.yz ) * g_vecAux.x;
+			hAOSky = tex2Dlod( sSSAO, float4( hUVHalf, 0.0f, 0.0f ) ).rg;
+		}
+		const float hSpecOcc = ComputeSpecularOcclusion( hNdotV, saturate( hAOSky.x * hAlb.a ), hRough );
+		float3 hSkySpec;
+		if ( g_vecIndoorEnv.w > 0.5f )
+		{
+			hSkySpec = SampleSkyIBL_Spec( sSkyIBL, hR, hRough );
+		}
+		else
+		{
+			const float flSoft = 0.06f + hRough * 0.48f;
+			const float3 skyFb = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( hR.z ) ) );
+			hSkySpec = lerp( g_vecGround.rgb, skyFb, smoothstep( -flSoft, flSoft, hR.z ) );
+		}
+		const float3 hIndoor = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( hR.z * 0.5f + 0.5f ) );
+		const float3 hEnv = ( g_vecIndoorEnv.w > 1.5f ) ? hSkySpec : lerp( hIndoor, hSkySpec, hAOSky.y );
+		ssrCol = min( max( ssrCol + hEnv * hF * hEnergy * hSpecOcc * g_vecMirror.x, 0.0f ), 12.0f );
+	}
 
 	return float4( ssrCol, conf );
 }
@@ -143,24 +197,29 @@ static const float2 g_vecBlurDisk[8] =
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	const float4 centerSSR = tex2Dlod( sSSR, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	// Check roughness FIRST before reading 8.3 MB sDepth or FP16 sSSR on ~95% non-glossy pixels!
+	const float4 normalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	const float flRough = clamp( normalCtrl.b, 0.04f, 1.0f );
+	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
+	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
+	if ( flRough < flMinTier2 || flRough >= flMaxTier2 )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+
 	const float depth = tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float4 normalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
-	const float flRough = clamp( normalCtrl.b, 0.04f, 1.0f );
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( normalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
+	if ( bSkybox )
+		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
-	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
-	if ( bSkybox || flRough < flMinTier2 || flRough >= g_vecSSR.z )
-		return centerSSR;
+	const float4 centerSSR = tex2Dlod( sSSR, float4( In.vTexCoord, 0.0f, 0.0f ) );
 
 	const float3 N = DecodeOctNormal( normalCtrl.rg );
-	const float flRoughT = saturate( ( flRough - flMinTier2 ) / max( g_vecSSR.z - flMinTier2, 0.1f ) );
-	const float2 radiusUV = g_vecAux.yz * lerp( 0.9f, 4.2f, flRoughT );
+	const float flRoughT = saturate( ( flRough - flMinTier2 ) / max( flMaxTier2 - flMinTier2, 0.08f ) );
+	const float2 radiusUV = g_vecAux.yz * lerp( 1.2f, 8.5f, flRoughT );
 	const float invDepthSigma = 1.0f / max( depth * 0.045f, 4.5f );
 
 	// IGN per-pixel disk rotation breaks banding completely
@@ -190,7 +249,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float wNorm = pow( saturate( dot( N, nN ) ), 8.0f );
 		// Roughness-aware weight prevents dry/out-of-tier neighbors from diluting wet/puddle borders!
 		const float rN = clamp( nCtrlN.b, 0.04f, 1.0f );
-		const float wRough = ( rN >= flMinTier2 && rN < g_vecSSR.z ) ? exp( -abs( rN - flRough ) * 14.0f ) : 0.0f;
+		const float wRough = ( rN >= flMinTier2 && rN < flMaxTier2 ) ? exp( -abs( rN - flRough ) * 14.0f ) : 0.0f;
 		const float wGeo = wDepth * wNorm * wRough;
 
 		const float4 sN = tex2Dlod( sSSR, float4( uvN, 0.0f, 0.0f ) );
@@ -213,8 +272,8 @@ float4 main( const PS_INPUT In ) : COLOR
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
-	// Skip in diffuse-only PBR debug mode (r_deferred_pbr_debug 2)
-	if ( g_vecSSR.w > 1.5f )
+	// Skip completely only when BOTH specular (PBR debug 2) and fused SSGI are disabled
+	if ( g_vecSSR.w > 1.5f && g_vecSSGI.x <= 0.001f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float depth = tex2D( sDepth, In.vTexCoord ).x;
@@ -282,16 +341,25 @@ float4 main( const PS_INPUT In ) : COLOR
 		skySpec = lerp( g_vecGround.rgb, skyFb, smoothstep( -flSoft, flSoft, R.z ) );
 	}
 
-	// 2. Indoor Specular IBL (local mip-convolved env_cubemap when present, else dim directional room bounce)
-	float3 indoorSpec = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( R.z * 0.5f + 0.5f ) );
-#if HAS_LOCAL_CUBEMAP
+	// 2. Indoor Specular IBL + Local env_cubemap (when live 360° EnvProbe IBL is active, g_vecIndoorEnv.w > 1.5,
+	//    skySpec already holds the true real-time 360° room/wall/floor/sky environment!)
+	float3 envSpec;
+	if ( g_vecIndoorEnv.w > 1.5f )
 	{
-		const float3 localCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb * g_vecSkyZenith.w;
-		indoorSpec = lerp( indoorSpec, localCube, 0.78f );
+		envSpec = skySpec;
 	}
+	else
+	{
+		float3 indoorSpec = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( R.z * 0.5f + 0.5f ) );
+		envSpec = lerp( indoorSpec, skySpec, flSkyVis );
+#if HAS_LOCAL_CUBEMAP
+		{
+			const float3 localCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb * g_vecSkyZenith.w;
+			const float flCubeWeight = lerp( 0.78f, ( 1.0f - smoothstep( 0.15f, 0.55f, R.z ) ) * 0.72f, flSkyVis );
+			envSpec = lerp( envSpec, localCube, flCubeWeight );
+		}
 #endif
-
-	float3 envSpec = lerp( indoorSpec, skySpec, flSkyVis );
+	}
 
 	// 2.5. Half-Res Linear HDR Planar Reflection for standing puddles & slick puddle rims ONLY!
 	// Restricting sharp planar reflection to flRough < 0.22 (full strength <= 0.065 puddles, smooth blur fade 0.065..0.22)
@@ -362,8 +430,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	//    Tier 3 (flRough >= maxGlossyRough): Pure IBL (0 raymarch cost!)
 	float3 ssrCol = 0.0f;
 	float ssrConf = 0.0f;
+	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
 	[branch]
-	if ( g_vecSSR.x > 0.5f && !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < g_vecSSR.z && flPlanarMask < 0.99f )
+	if ( g_vecSSR.x > 0.5f && !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < flMaxTier2 && flPlanarMask < 0.99f )
 	{
 		const float flTier1End = g_vecSSR.y + 0.04f;
 		const float flTier2Start = max( g_vecSSR.y - 0.02f, 0.06f );
@@ -375,12 +444,41 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
 			const int iFullSteps = min( (int)g_vecSSR.x + 18, 44 );
+			float2 hitUV1 = float2( 0.5f, 0.5f );
 			ssr1 = TraceSSR_MirrorScreenSpace(
 				sDepth, sScene, sNormals,
 				worldPos + N * 1.4f, R, V,
 				g_vecViewOrigin, g_vecCamFwd.xyz,
 				g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
-				In.vScreenPos, iFullSteps, 12.0f, conf1 );
+				In.vScreenPos, iFullSteps, 12.0f, 0.12f, conf1, hitUV1 );
+			[branch]
+			if ( conf1 > 0.001f )
+			{
+				const float4 hNC = tex2Dlod( sNormals, float4( hitUV1, 0.0f, 0.0f ) );
+				const float3 hN = DecodeOctNormal( hNC.rg );
+				const float hRough = clamp( hNC.b, 0.04f, 1.0f );
+				const float4 hAlb = tex2Dlod( sAlbedo, float4( hitUV1, 0.0f, 0.0f ) );
+				const float4 hMat = tex2Dlod( sMaterial, float4( hitUV1, 0.0f, 0.0f ) );
+				const float3 hF0 = lerp( ( hMat.g * 0.08f ).xxx, hAlb.rgb, hMat.r );
+				const float hNdotV = max( dot( hN, -R ), 1e-3f );
+				const float3 hR = reflect( R, hN );
+				const float2 hDFG = EnvBRDFApprox( hNdotV, hRough );
+				const float3 hF = hF0 * hDFG.x + saturate( dot( hF0, 16.666f ) ) * hDFG.y;
+				const float2 hAO = ( g_vecAux.x > 0.0f ) ? tex2Dlod( sSSAO, float4( min( hitUV1, 1.0f - 0.5f * g_vecAux.yz ) * g_vecAux.x, 0.0f, 0.0f ) ).rg : float2( 1.0f, 1.0f );
+				float3 hSky;
+				if ( g_vecIndoorEnv.w > 0.5f )
+				{
+					hSky = SampleSkyIBL_Spec( sSkyIBL, hR, hRough );
+				}
+				else
+				{
+					const float flSoftH = 0.06f + hRough * 0.48f;
+					hSky = lerp( g_vecGround.rgb, lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( hR.z ) ) ), smoothstep( -flSoftH, flSoftH, hR.z ) );
+				}
+				const float3 hInd = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( hR.z * 0.5f + 0.5f ) );
+				const float3 hEnv = ( g_vecIndoorEnv.w > 1.5f ) ? hSky : lerp( hInd, hSky, hAO.y );
+				ssr1 = min( max( ssr1 + hEnv * hF * ComputeSpecularOcclusion( hNdotV, saturate( hAO.x * hAlb.a ), hRough ) * g_vecMirror.x, 0.0f ), 12.0f );
+			}
 		}
 
 		float3 ssr2 = 0.0f;
@@ -434,8 +532,8 @@ float4 main( const PS_INPUT In ) : COLOR
 				conf2 = fbTap.a;
 			}
 
-			// Smooth roughness fadeout near Tier 3 boundary
-			conf2 *= ( 1.0f - smoothstep( g_vecSSR.z - 0.16f, g_vecSSR.z, flRough ) );
+			// Smoothly hand off from glossy SSR into the 360° CSM-shadowed GGX EnvProbe as roughness rises
+			conf2 *= ( 1.0f - smoothstep( max( g_vecSSR.y * 0.75f, 0.10f ), flMaxTier2, flRough ) );
 		}
 
 		const float tBlend = smoothstep( flTier2Start, flTier1End, flRough );
@@ -453,7 +551,81 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float flGrazing3 = pow( saturate( 1.0f - NdotV ), 3.0f );
 	const float flPuddleBoost = flPuddleMask * ( 0.06f * flGrazing3 );
 	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleBoost ), flPuddleMask );
-	const float3 specOut = finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x;
+	float3 specOut = ( g_vecSSR.w > 1.5f ) ? 0.0f : ( finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x );
+
+	// Fused Quarter-Res Depth/Normal Bilateral SSGI Apply (reuses all full-res G-Buffer reads -> saves an entire 1080p pass!)
+	[branch]
+	if ( g_vecSSGI.x > 0.001f && !bViewmodel )
+	{
+		const float2 qTex = g_vecSSGI.yz;
+		const float2 fCoordQ = In.vTexCoord / qTex - 0.5f;
+		const float2 iBaseQ = floor( fCoordQ );
+		const float2 fracQ = saturate( fCoordQ - iBaseQ );
+		const float2 baseUVQ = ( iBaseQ + 0.5f ) * qTex;
+
+		const float wH = g_vecDepthMipInfo.x;
+		const float hH = g_vecDepthMipInfo.y;
+		const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+		const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+		const float wQ = max( floor( wH * 0.5f ), 1.0f );
+		const float hQ = max( floor( hH * 0.5f ), 1.0f );
+		const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+		const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+
+		const float2 uv00 = saturate( baseUVQ );
+		const float2 uv10 = saturate( baseUVQ + float2( qTex.x, 0.0f ) );
+		const float2 uv01 = saturate( baseUVQ + float2( 0.0f, qTex.y ) );
+		const float2 uv11 = saturate( baseUVQ + qTex );
+
+		const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+		const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+		const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+		const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+		const float4 dTap4 = float4( d00, d10, d01, d11 );
+		const float flatTol = max( depth * 0.035f, 3.5f );
+
+		float3 giIrr;
+		[branch]
+		if ( all( dTap4 >= 2.5f ) && all( abs( dTap4 - depth ) < flatTol ) )
+		{
+			giIrr = tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
+		}
+		else
+		{
+			const float invDSigLog2 = 1.442695f / max( depth * 0.055f, 5.5f );
+			const float2 wx2 = float2( 1.0f - fracQ.x, fracQ.x );
+			const float2 wy2 = float2( 1.0f - fracQ.y, fracQ.y );
+			const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+			const float4 wDepth4 = step( 2.5f, dTap4 ) * exp2( -abs( dTap4 - depth ) * invDSigLog2 );
+
+			const float3 n00 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv00, 0.0f, 0.0f ) ).rg );
+			const float3 n10 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv10, 0.0f, 0.0f ) ).rg );
+			const float3 n01 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv01, 0.0f, 0.0f ) ).rg );
+			const float3 n11 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv11, 0.0f, 0.0f ) ).rg );
+			float4 nd4 = saturate( float4( dot( N, n00 ), dot( N, n10 ), dot( N, n01 ), dot( N, n11 ) ) );
+			nd4 *= nd4; nd4 *= nd4; nd4 *= nd4;
+
+			const float4 w4 = wBilin * wDepth4 * nd4;
+			const float wSum = dot( w4, 1.0f );
+			if ( wSum > 1e-4f )
+			{
+				const float3 g00 = tex2Dlod( sSSGIDenoised, float4( uv00, 0.0f, 0.0f ) ).rgb;
+				const float3 g10 = tex2Dlod( sSSGIDenoised, float4( uv10, 0.0f, 0.0f ) ).rgb;
+				const float3 g01 = tex2Dlod( sSSGIDenoised, float4( uv01, 0.0f, 0.0f ) ).rgb;
+				const float3 g11 = tex2Dlod( sSSGIDenoised, float4( uv11, 0.0f, 0.0f ) ).rgb;
+				giIrr = ( g00 * w4.x + g10 * w4.y + g01 * w4.z + g11 * w4.w ) / wSum;
+			}
+			else
+			{
+				giIrr = tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
+			}
+		}
+
+		const float3 kD_env = saturate( 1.0f - F_env ) * ( 1.0f - flMetalness );
+		const float3 vecMB_AO = MultiBounceAO( flTotalAO, flAlbedo );
+		specOut += max( kD_env * flAlbedo * vecMB_AO * giIrr * g_vecSSGI.x, 0.0f );
+	}
+
 	return float4( max( specOut, 0.0f ), 0.0f );
 }
 #endif

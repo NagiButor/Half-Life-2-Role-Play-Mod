@@ -339,6 +339,10 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
 
+		// HL2RPM: s15 holds composited CSM sun shadow atlas in REFLECTVIEW (true 360° sun shadows off-screen!)
+		pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
+
 		// HL2RPM: the detail texture (mod2x: read as it is stored, like the stock shaders do)
 		pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
@@ -658,15 +662,21 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 		// Always commit Forward Sun+Sky fallback constants (used for off-screen pixels in planar
 		// reflection/refraction views AND for $deferredtranslucent models in the main view).
+		const lightData_Global_t &reflGlobalLight = GetDeferredExt()->GetLightData_Global();
+		ITexture *pReflOrthoShadow = ( bReflectView && reflGlobalLight.bEnabled && reflGlobalLight.bShadow && GetDeferredExt()->GetZScale() <= 1.5f )
+			? GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) : NULL;
+		const bool bHaveReflOrthoShadow = ( pReflOrthoShadow != NULL && !pReflOrthoShadow->IsError() );
 		{
-			const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+			const lightData_Global_t &light = reflGlobalLight;
 			const float flSunUp = light.bEnabled ? clamp( ( light.vecLight.z + 0.02f ) / 0.08f, 0.0f, 1.0f ) : 0.0f;
 			const float flSkyBoost = GetGISkyBoost( GetDeferredExt()->GetGIData(), GetDeferredExt()->GetWeatherData() );
+			const float flAmbScale = bHaveReflOrthoShadow ? 0.90f : 0.78f;
+			const float flSunScale = bHaveReflOrthoShadow ? 0.85f : 0.50f;
 			float flFallback[4], flFallbackSun[4];
 			for ( int i = 0; i < 3; i++ )
 			{
-				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.60f + light.ambl[i] * 0.40f ) * flSkyBoost * 0.78f ) : 0.25f;
-				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * 0.50f * flSunUp ) : 0.0f;
+				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.65f + light.ambl[i] * 0.35f ) * flSkyBoost * flAmbScale ) : 0.25f;
+				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * flSunScale * flSunUp ) : 0.0f;
 			}
 			flFallback[3] = ( bReflectView && r_deferred_reflect_debug.GetBool() ) ? 1.0f : 0.0f;
 			// Disable main-world SceneCopy reprojection during 3D skybox reflection draws (coordinate spaces differ 16x!)
@@ -689,6 +699,25 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
 
+			if ( bHaveReflOrthoShadow )
+			{
+				pShader->BindTexture( SHADER_SAMPLER15, pReflOrthoShadow );
+				for ( int c = 0; c < 4; c++ )
+				{
+					const shadowData_ortho_t &sd = GetDeferredExt()->GetShadowData_Ortho( c );
+					pShaderAPI->SetPixelShaderConstant( 105 + c * 3, sd.matWorldToTexture.Base(), 3, false );
+					pShaderAPI->SetPixelShaderConstant( 117 + c, sd.vecUVTransform.Base(), 1, false );
+					float flSlope[4] = { sd.vecSlopeSettings.x, sd.vecSlopeSettings.y, sd.vecSlopeSettings.z, 1.0f };
+					pShaderAPI->SetPixelShaderConstant( 121 + c, flSlope, 1, false );
+				}
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
+				float flZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+				pShaderAPI->SetPixelShaderConstant( 121, flZero, 1, false );
+			}
+
 			const reflectLightsData_t &reflLights = GetDeferredExt()->GetReflectLights();
 			const int iCount = clamp( reflLights.iCount, 0, MAX_REFLECT_LIGHTS );
 			const float flReflMeta[4] = { (float)iCount, bHaveReach ? 1.0f : 0.0f, 0.0f, 0.0f };
@@ -699,6 +728,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		else
 		{
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
 		}
 
 		// HL2RPM: the fog distance is measured from the camera of the view being drawn.

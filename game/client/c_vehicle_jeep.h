@@ -42,6 +42,7 @@ public:
 
 	void OnEnteredVehicle( C_BasePlayer *pPlayer );
 	void Simulate( void );
+	bool IsHeadlightOn( void ) const { return m_bHeadlightIsOn; }
 
 private:
 

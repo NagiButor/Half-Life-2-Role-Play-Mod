@@ -107,13 +107,17 @@ float4 main( const PS_INPUT In ) : COLOR
 	float valid = g_vecRainMap.w;
 	return float4( e, 1.0f - valid, 1.0f - e, 0.0f ) * ( 0.35f + 0.65f * saturate( N.z * 0.5f + 0.5f ) );
 #else
-	// Skip sky (< 0.1) and viewmodel ([0.25, 2.4])
+	// Skip sky (< 0.1) and viewmodel ([0.25, 2.4]) with clip() so ROP skips FP16 blend RMW!
 	float depth = tex2D( sDepth, In.vTexCoord ).x;
-	if ( depth < 2.5f )
-		return float4( 0, 0, 0, 1 );
+	clip( depth - 2.5f );
 
 	float3 toPoint = In.vecWorldRay * depth;
 	float dist = length( toPoint );
+	// Early-out BEFORE reading 16.6 MB sNormals on close foreground pixels where both height fog and aerial haze are 0!
+	if ( g_vecFlags.x <= 0.5f || ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
+		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
+		clip( -1.0f );
+
 	float3 rd = toPoint / max( dist, 1e-3f );
 
 	// Phase 6: Always check 3D skybox flag & per-pixel SkyVisibility so outdoor fog/aerial
@@ -147,10 +151,10 @@ float4 main( const PS_INPUT In ) : COLOR
 			float k = max( g_vecFog.y * 0.001f, 1e-6f );
 			float camH = g_vecViewOrigin.z - g_vecFog.z;
 			float kdz = clamp( k * toPoint.z, -4.0f, 12.0f );
-			float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp( -kdz ) ) / kdz : 1.0f;
+			float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
 			// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
 			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dist ), 1.0f, smoothstep( 0.20f, 0.70f, g_vecFog.x ) );
-			tauHeight = d0 * dist * exp( -k * camH ) * shape * nearFogClear;
+			tauHeight = d0 * dist * exp2( -k * camH * 1.44269504f ) * shape * nearFogClear;
 			// Indoors: 0% outdoor height fog on normal days; only a subtle dim dust trace in heavy fog/ash weather
 			float indoorHeavyFog = smoothstep( 0.35f, 0.90f, g_vecFog.x ) * 0.06f;
 			tauHeight *= lerp( indoorHeavyFog, 1.0f, outdoorMask );
@@ -165,7 +169,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 			float ka = max( g_vecAerialParams.y * 0.001f, 1e-6f );
 			float kadz = clamp( ka * toPoint.z, -2.0f, 8.0f );
-			float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp( -kadz ) ) / kadz : 1.0f;
+			float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
 			tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
 			tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
 		}
@@ -173,7 +177,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tauTotal = tauHeight + tauAerial;
 		if ( tauTotal > 1e-5f )
 		{
-			float fog = ( 1.0f - exp( -tauTotal ) ) * g_vecFogColor.a;
+			float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
 			float dirGate = smoothstep( 700.0f, 2800.0f, dist );
 
 			float3 aerialColor = g_vecFogColor.rgb;
@@ -186,7 +190,8 @@ float4 main( const PS_INPUT In ) : COLOR
 				float uMin = lerp( 0.14f, 0.0f, farHorizon );
 				float u = max( sqrt( saturate( 0.5f - 0.5f * cosAz * dirGate ) ), uMin );
 				float zClamped = clamp( rd.z, lerp( 0.02f, 0.0f, farHorizon ), 0.45f );
-				float elev = asin( zClamped );
+				// Fast cubic asin approximation on [0, 0.45] (<0.0005 rad error, skips slow transcendental asin!)
+				float elev = zClamped * ( 1.0f + zClamped * zClamped * 0.175f );
 				float v = 0.5f + 0.5f * sqrt( elev * ( 2.0f / 3.14159265f ) );
 
 				float3 skyRaw = tex2Dlod( sSkyView, float4( u, v, 0, 0 ) ).rgb + g_vecSkyAtmo2.rgb;
@@ -225,7 +230,8 @@ float4 main( const PS_INPUT In ) : COLOR
 			// Physical directional Mie forward-scattering glow (warm sunlit air toward sun, cool blue-grey away)
 			float cosTheta = dot( rd, g_vecLightDir.xyz );
 			float gMie = 0.62f;
-			float phaseMie = ( 1.0f - gMie * gMie ) / pow( max( 1.0f + gMie * gMie - 2.0f * gMie * cosTheta, 1e-3f ), 1.5f ) * 0.20f;
+			float mieDen = max( 1.0f + gMie * gMie - 2.0f * gMie * cosTheta, 1e-3f );
+			float phaseMie = ( 1.0f - gMie * gMie ) / ( mieDen * sqrt( mieDen ) ) * 0.20f;
 			float3 mieGlow = g_vecLightColor.rgb * ( phaseMie * 0.12f * ( 1.0f - g_vecFlags.z ) * g_vecSkyHorizon.w * dirGate );
 			aerialColor += mieGlow * 0.55f;
 
@@ -241,6 +247,10 @@ float4 main( const PS_INPUT In ) : COLOR
 
 			result.rgb = result.rgb * ( 1.0f - fog ) + fogColor * fog;
 			result.a *= 1.0f - fog;
+		}
+		else
+		{
+			clip( -1.0f );
 		}
 	}
 

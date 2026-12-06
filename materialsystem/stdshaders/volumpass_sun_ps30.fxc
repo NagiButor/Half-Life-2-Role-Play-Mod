@@ -102,9 +102,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	// (the haze and the indoor dust apart: they scatter differently, see below)
 	float inscatter = 0.0;
 	float inscatterDust = 0.0;
-	float T = 1.0;
+	float opticalDepth = 0.0;
 	float litSum = 0.0;
 	float coverSum = 0.0;
+	const float kLog2 = k * 1.442695f;
 
 	[loop]
 	for ( int i = 0; i < 32; i++ )
@@ -124,18 +125,22 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float dt = dist * ( f1 - f0 );
 		const float pz = g_vecViewOrigin.z + rd.z * t;
 
-		const float sigmaFog = sigma0 * exp( -k * max( pz - g_vecFog.z, 0.0 ) );
+		const float sigmaFog = sigma0 * exp2( -kLog2 * max( pz - g_vecFog.z, 0.0 ) );
 		float covered = 0.0;
+		float sigmaDust = 0.0;
 		[branch]
 		if ( bDust )
 		{
 			const float3 ruvz = rainStart + rainStep * t;
 			if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) && ruvz.z >= 0.0 && ruvz.z <= 1.0 )
 				covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
+			if ( covered > 0.001f )
+			{
+				const float3 worldP = g_vecViewOrigin + rd * t;
+				const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
+				sigmaDust = g_vecDust.y * covered * dustSwirl;
+			}
 		}
-		const float3 worldP = g_vecViewOrigin + rd * t;
-		const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
-		const float sigmaDust = g_vecDust.y * covered * dustSwirl;
 		// Select the tightest CSM cascade covering this march sample (view-fitted cascades are
 		// centered ahead of the camera, so monotone curC advancement latched curC=4 on early steps!).
 		float lit = 1.0;
@@ -176,9 +181,10 @@ float4 main( const PS_INPUT In ) : COLOR
 		litSum += lit;
 		coverSum += covered;
 
+		const float T = exp2( -opticalDepth * 1.442695f );
 		inscatter += T * sigmaFog * lit * dt;
 		inscatterDust += T * sigmaDust * lit * dt;
-		T *= exp( -( sigmaFog + sigmaDust ) * dt );
+		opticalDepth += ( sigmaFog + sigmaDust ) * dt;
 	}
 	inscatter *= cloudLit;
 	inscatterDust *= cloudLit;

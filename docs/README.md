@@ -1,6 +1,6 @@
 # HL2RPM Modding & Content Creation Guide
 
-Welcome to the official modding documentation for **Half-Life 2: RELOCλTION — Role-Playing Mod (HL2RPM)**, built on **Source SDK 2013 Multiplayer — TF2 Branch (2025 x64 Update)** and **Mapbase v8.0**.
+Welcome to the official modding documentation for **Relocation: City 27**, built on **Source SDK 2013 Multiplayer — TF2 Branch (2025 x64 Update)** and **Mapbase v8.0**.
 
 Almost every RPG, world, rendering, and weather system in HL2RPM is **data-driven**: you can author branching voiced dialogs, multi-stage quests, custom items, locked containers, 3D terminals, factions, daily NPC schedules, Deferred PBR materials, dynamic lighting, and weather presets without writing a single line of C++.
 

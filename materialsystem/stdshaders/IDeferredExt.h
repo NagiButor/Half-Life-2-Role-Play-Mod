@@ -435,9 +435,12 @@ public:
 
 	// HL2RPM: Active point & spot lights for off-screen planar reflection lighting (composite_ps30 REFLECTVIEW)
 	virtual void CommitReflectLights( const reflectLightsData_t &data ) = 0;
+
+	// HL2RPM: Real-time 360° dynamic camera environment probe (6-face atlas + GGX prefiltered octahedral IBL)
+	virtual void CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion022"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion023"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -531,6 +534,7 @@ public:
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised );
 	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane );
 	virtual void CommitReflectLights( const reflectLightsData_t &data );
+	virtual void CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid );
 
 	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
 	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
@@ -549,6 +553,10 @@ public:
 	inline float *GetPuddleReflWorldToTexBase() { return m_matWorldToPuddleRefl.Base(); }
 	inline const Vector4D &GetPuddlePlanarParams() const { return m_vecPuddlePlane; }
 	inline const reflectLightsData_t &GetReflectLights() const { return m_dataReflectLights; }
+	inline ITexture *GetTexture_EnvFaces() { return m_pTexEnvFaces; }
+	inline ITexture *GetTexture_EnvIBLSrc() { return m_pTexEnvIBLSrc; }
+	inline ITexture *GetTexture_EnvIBL() { return m_pTexEnvIBL; }
+	inline bool IsEnvProbeValid() const { return m_bEnvProbeValid; }
 
 	inline ITexture *GetTexture_ShadowDepthRaw_Ortho( const int &index ) { return m_pTexShadowDepthRaw_Ortho[ index ]; }
 	inline ITexture *GetTexture_SSAO() { return m_pTexSSAO; }
@@ -696,6 +704,10 @@ private:
 	VMatrix m_matWorldToPuddleRefl;
 	Vector4D m_vecPuddlePlane;
 	reflectLightsData_t m_dataReflectLights;
+	ITexture *m_pTexEnvFaces;
+	ITexture *m_pTexEnvIBLSrc;
+	ITexture *m_pTexEnvIBL;
+	bool m_bEnvProbeValid;
 };
 
 float *CDeferredExtension::GetOriginBase()

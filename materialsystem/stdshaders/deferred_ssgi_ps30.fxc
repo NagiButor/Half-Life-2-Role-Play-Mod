@@ -70,8 +70,8 @@ struct PS_INPUT
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
-	// Match Passes 1..4 by reading conservative half-res depth (Mip 1) so silhouettes stay consistent!
-	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 1, g_vecDepthMipInfo );
+	// Quarter-Res SSGI: read conservative quarter-res depth (Mip 2) so Passes 0..3 stay 100% consistent!
+	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 2, g_vecDepthMipInfo );
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -88,7 +88,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// SkyVis from GTAO pass: prevents double-counting outdoor sky while enabling real sky-through-window fill indoors!
 	float flSkyVis = 1.0f;
 	if ( g_vecCamFwd.w > 0.0f )
-		flSkyVis = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - 0.5f * g_vecGI2.xy ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).g;
+		flSkyVis = tex2Dlod( sSSAO, float4( min( In.vTexCoord, 1.0f - 0.25f * g_vecGI2.xy ) * g_vecCamFwd.w, 0.0f, 0.0f ) ).g;
 	const float flIndoorSkyWeight = saturate( 1.0f - flSkyVis ) * g_vecGI0.z;
 
 	// Orthonormal tangent basis around world normal N
@@ -169,7 +169,7 @@ float4 main( const PS_INPUT In ) : COLOR
 				break;
 
 			const float u = ( (float)s + 0.30f + 0.70f * stepJit ) * invMaxSteps;
-			const float t = max( 6.0f, flMaxDist * pow( u, 1.65f ) );
+			const float t = max( 6.0f, flMaxDist * ( u * sqrt( u ) ) );
 			if ( t > flMaxDist )
 				break;
 
@@ -201,6 +201,11 @@ float4 main( const PS_INPUT In ) : COLOR
 						break;
 					}
 				}
+				else if ( s >= 4 )
+				{
+					// Outdoor ray already in open sky past mid-march: stop burning empty-sky steps!
+					break;
+				}
 			}
 			// Case B: Ray intersects visible lit scene geometry (excluding viewmodel < 2.5)
 			else if ( dMip > 2.5f )
@@ -211,8 +216,10 @@ float4 main( const PS_INPUT In ) : COLOR
 
 				if ( behind > 0.0f && behind < maxThick )
 				{
-					// Verify Mip 2/3 hit against full-res depth so dilated foreground edges never cause false background GI bleed!
-					const float dHit = ( s >= 3 ) ? tex2Dlod( sDepth, float4( uvS, 0.0f, 0.0f ) ).x : dMip;
+					// Verify Mip 2/3 hit against L2-resident Mip 1 depth (avoids thrashing full-res R32F!)
+					const float dHit = ( s >= 3 )
+						? tex2Dlod( sDepthMip, float4( clamp( uvS * mip1SB.xy + mip1SB.zw, mip1Lim.xy, mip1Lim.zw ), 0.0f, 0.0f ) ).x
+						: dMip;
 					const float behindFull = rayZ - dHit;
 					if ( dHit > 2.5f && behindFull > -2.0f && behindFull < maxThick )
 					{
@@ -233,7 +240,7 @@ float4 main( const PS_INPUT In ) : COLOR
 								const float prevW = dot( g_matPrevW2S[3], hitP4 );
 								if ( prevW > 1.5f )
 								{
-									const float2 prevUV = float2( dot( g_matPrevW2S[0], hitP4 ), dot( g_matPrevW2S[1], hitP4 ) ) / prevW + g_vecGI2.xy * 0.25f;
+									const float2 prevUV = float2( dot( g_matPrevW2S[0], hitP4 ), dot( g_matPrevW2S[1], hitP4 ) ) / prevW + g_vecGI2.xy * 0.375f;
 									if ( all( prevUV >= 0.0f ) && all( prevUV <= 1.0f ) )
 									{
 										float3 prevGI = tex2Dlod( sHistPrev, float4( prevUV, 0.0f, 0.0f ) ).rgb;
@@ -263,19 +270,28 @@ float4 main( const PS_INPUT In ) : COLOR
 
 #elif PASS == 1
 // ============================================================================
-// PASS 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping
+// PASS 1: Quarter-Res Temporal Reprojection + 3x3 Variance Clamping
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 uv = In.vTexCoord;
-	const float dCur = SampleDepthPyramid( sDepthMip, uv, 1, g_vecDepthMipInfo );
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = max( floor( wH * 0.5f ), 1.0f );
+	const float hQ = max( floor( hH * 0.5f ), 1.0f );
+	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+
+	const float dCur = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( dCur < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	float3 rawCenter = tex2Dlod( sSSGIRaw, float4( uv, 0.0f, 0.0f ) ).rgb;
 	rawCenter = ( rawCenter >= 0.0f && rawCenter < 65000.0f ) ? rawCenter : 0.0f;
 	const float2 texel = g_vecGI2.xy;
-	const float invDSig = 1.0f / max( dCur * 0.06f, 6.0f );
+	const float invDSigLog2 = 1.442695f / max( dCur * 0.06f, 6.0f );
 
 	// 3x3 depth-weighted neighborhood moments (mean & std-dev for Salvi variance clamping)
 	float3 m1 = rawCenter;
@@ -291,8 +307,8 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( ox == 0 && oy == 0 )
 				continue;
 			const float2 uvN = saturate( uv + float2( ox, oy ) * texel );
-			const float dN = SampleDepthPyramid( sDepthMip, uvN, 1, g_vecDepthMipInfo );
-			const float w = ( dN > 2.5f ) ? exp( -abs( dN - dCur ) * invDSig ) : 0.0f;
+			const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+			const float w = ( dN > 2.5f ) ? exp2( -abs( dN - dCur ) * invDSigLog2 ) : 0.0f;
 			float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
 			cN = ( cN >= 0.0f && cN < 65000.0f ) ? cN : rawCenter;
 			m1 += cN * w;
@@ -305,13 +321,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 var = max( m2 / max( wSum, 1e-4f ) - mu * mu, 0.0f );
 	const float3 sigma = sqrt( var + 1e-6f );
 
-	// Reproject world position into previous frame's screen UV
-	// (matWorldToScreenTex now includes exact D3D9 +0.5/wHalf, +0.5/hHalf texel-center alignment via full-res offset;
-	//  add +0.25*texel if matWorldToScreenTex is full-res centered so half-res center matches (i+0.5)/wHalf!)
+	// Reproject world position into previous frame's quarter-res screen UV (+0.375*texel aligns full-res offset to quarter-res center)
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * dCur;
 	const float4 wp4 = float4( worldPos, 1.0f );
 	const float3 prevClip = float3( dot( g_matPrevW2S[0], wp4 ), dot( g_matPrevW2S[1], wp4 ), dot( g_matPrevW2S[3], wp4 ) );
-	const float2 prevUV = prevClip.xy / max( prevClip.z, 1e-4f ) + 0.25f * texel;
+	const float2 prevUV = prevClip.xy / max( prevClip.z, 1e-4f ) + 0.375f * texel;
 
 	bool bHistOk = ( g_vecGI1.w > 0.5f ) && ( prevClip.z > 1.5f ) && all( prevUV > 0.002f ) && all( prevUV < 0.998f );
 	if ( bHistOk )
@@ -365,12 +379,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float hH = g_vecDepthMipInfo.y;
 	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
 	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float2 mip1LimMin = float2( 0.5f * invAW, 0.5f * invAH );
-	const float2 mip1LimMax = float2( ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
-	const float2 mip1Scale = float2( wH * invAW, hH * invAH );
+	const float wQ = max( floor( wH * 0.5f ), 1.0f );
+	const float hQ = max( floor( hH * 0.5f ), 1.0f );
+	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
 
-	// Exact texel-center aligned depth atlas UV (fixes ±0.5 texel edge shift toward screen borders!)
-	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip1Scale, mip1LimMin, mip1LimMax ), 0.0f, 0.0f ) ).x;
+	// Quarter-Res Mip 2 depth lookup
+	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( d0 < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -386,12 +401,15 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float2 off = ( PASS == 2 ) ? g_atrousOff2[i] : g_atrousOff3[i];
 		const float2 uvN = saturate( uv + off * g_vecGI2.xy );
-		const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * mip1Scale, mip1LimMin, mip1LimMax ), 0.0f, 0.0f ) ).x;
+		const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
 		if ( dN < 2.5f )
 			continue;
 
 		const float3 nN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) ).rg );
-		const float w = 0.16f * exp( -abs( dN - d0 ) * invDSig ) * pow( saturate( dot( n0, nN ) ), 10.0f );
+		const float nd = saturate( dot( n0, nN ) );
+		const float nd2 = nd * nd;
+		const float nd4 = nd2 * nd2;
+		const float w = 0.16f * exp2( -abs( dN - d0 ) * ( invDSig * 1.442695f ) ) * ( nd4 * nd4 * nd2 );
 
 		sum += tex2Dlod( sSSGIIn, float4( uvN, 0.0f, 0.0f ) ).rgb * w;
 		wSum += w;
@@ -419,38 +437,71 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( nCtrl.rg );
 	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
 
-	// 4-tap depth+normal+spatial bilinear upsample from Half-Res denoised SSGI (zero 2x2 mosaic stepping!)
+	// 4-tap depth+normal+spatial bilinear upsample from Half-Res denoised SSGI (with flat-region HW bilinear fast path!)
 	const float2 hTex = g_vecGI2.xy;
 	const float2 fCoord = In.vTexCoord / hTex - 0.5f;
 	const float2 iBase = floor( fCoord );
 	const float2 fracUV = saturate( fCoord - iBase );
 	const float2 baseUV = ( iBase + 0.5f ) * hTex;
-	const float invDSig = 1.0f / max( depth * 0.055f, 5.5f );
 
-	float3 giSum = 0.0f;
-	float wSum = 0.0f;
-	[unroll]
-	for ( int oy = 0; oy < 2; oy++ )
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = max( floor( wH * 0.5f ), 1.0f );
+	const float hQ = max( floor( hH * 0.5f ), 1.0f );
+	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+
+	const float2 uv00 = saturate( baseUV );
+	const float2 uv10 = saturate( baseUV + float2( hTex.x, 0.0f ) );
+	const float2 uv01 = saturate( baseUV + float2( 0.0f, hTex.y ) );
+	const float2 uv11 = saturate( baseUV + hTex );
+
+	const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+	const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+	const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+	const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
+	const float4 dTap4 = float4( d00, d10, d01, d11 );
+	const float flatTol = max( depth * 0.035f, 3.5f );
+
+	float3 giIrradiance;
+	[branch]
+	if ( all( dTap4 >= 2.5f ) && all( abs( dTap4 - depth ) < flatTol ) )
 	{
-		const float wy = ( oy == 0 ) ? ( 1.0f - fracUV.y ) : fracUV.y;
-		[unroll]
-		for ( int ox = 0; ox < 2; ox++ )
+		giIrradiance = tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
+	}
+	else
+	{
+		const float invDSigLog2 = 1.442695f / max( depth * 0.055f, 5.5f );
+		const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+		const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+		const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+		const float4 valid4 = step( 2.5f, dTap4 );
+		const float4 wDepth4 = valid4 * exp2( -abs( dTap4 - depth ) * invDSigLog2 );
+
+		const float3 n00 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv00, 0.0f, 0.0f ) ).rg );
+		const float3 n10 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv10, 0.0f, 0.0f ) ).rg );
+		const float3 n01 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv01, 0.0f, 0.0f ) ).rg );
+		const float3 n11 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv11, 0.0f, 0.0f ) ).rg );
+		float4 nd4 = saturate( float4( dot( N, n00 ), dot( N, n10 ), dot( N, n01 ), dot( N, n11 ) ) );
+		nd4 *= nd4; nd4 *= nd4; nd4 *= nd4; // pow8 in 3 muls!
+
+		const float4 w4 = wBilin * wDepth4 * nd4;
+		const float wSum = dot( w4, 1.0f );
+		if ( wSum > 1e-4f )
 		{
-			const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
-			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * hTex );
-			const float dTap = SampleDepthPyramid( sDepthMip, uvTap, 1, g_vecDepthMipInfo );
-			if ( dTap < 2.5f )
-				continue;
-			const float3 nTap = DecodeOctNormal( tex2Dlod( sNormals, float4( uvTap, 0.0f, 0.0f ) ).rg );
-			const float w = ( wx * wy ) * exp( -abs( dTap - depth ) * invDSig ) * pow( saturate( dot( N, nTap ) ), 8.0f );
-			giSum += tex2Dlod( sSSGIDenoised, float4( uvTap, 0.0f, 0.0f ) ).rgb * w;
-			wSum += w;
+			const float3 g00 = tex2Dlod( sSSGIDenoised, float4( uv00, 0.0f, 0.0f ) ).rgb;
+			const float3 g10 = tex2Dlod( sSSGIDenoised, float4( uv10, 0.0f, 0.0f ) ).rgb;
+			const float3 g01 = tex2Dlod( sSSGIDenoised, float4( uv01, 0.0f, 0.0f ) ).rgb;
+			const float3 g11 = tex2Dlod( sSSGIDenoised, float4( uv11, 0.0f, 0.0f ) ).rgb;
+			giIrradiance = ( g00 * w4.x + g10 * w4.y + g01 * w4.z + g11 * w4.w ) / wSum;
+		}
+		else
+		{
+			giIrradiance = tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
 		}
 	}
-
-	const float3 giIrradiance = ( wSum > 1e-4f )
-		? ( giSum / wSum )
-		: tex2Dlod( sSSGIDenoised, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
 
 	// PBR Energy-Conserving Diffuse Apply (metals get 0 diffuse GI; crevices get Jimenez Multi-Bounce AO!)
 	const float4 gbufA = tex2D( sAlbedo, In.vTexCoord );

@@ -2,6 +2,9 @@
 #include "baseclientrendertargets.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "rendertexture.h"
+
+extern void InitLockpickRT( IMaterialSystem *pMatSys = NULL );
+extern void ShutdownLockpickRT();
  
 static ITexture *CreateDeferredGBufferTexture( IMaterialSystem *pMaterialSystem, int index )
 {
@@ -31,6 +34,8 @@ public:
 		{
 			m_DeferredGBufferTextures[i].Init( CreateDeferredGBufferTexture( pMaterialSystem, i ) );
 		}
+
+		InitLockpickRT( pMaterialSystem );
 	}
 
 	virtual void ShutdownClientRenderTargets( void )
@@ -39,6 +44,8 @@ public:
 		{
 			m_DeferredGBufferTextures[i].Shutdown();
 		}
+
+		ShutdownLockpickRT();
 
 		CBaseClientRenderTargets::ShutdownClientRenderTargets();
 	}

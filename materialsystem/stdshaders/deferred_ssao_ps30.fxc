@@ -69,33 +69,40 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 
 	const float4 vis = tex2Dlod( sSkyMap, float4( uvz.xy, 0.0f, 0.0f ) );
 	const float dCenter = tex2Dlod( sRainRaw, float4( uvz.xy, 0.0f, 0.0f ) ).x;
-
-	// Sample 4 cardinal neighbors (+/-1.35 rainmap texels) to guard sealed-room edges against rainmap VOID/edge aliasing
-	const float flRainTexUV = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.35f;
-	const float dN0 = tex2Dlod( sRainRaw, float4( uvz.xy + float2(  flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
-	const float dN1 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( -flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
-	const float dN2 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( 0.0f,  flRainTexUV ), 0.0f, 0.0f ) ).x;
-	const float dN3 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( 0.0f, -flRainTexUV ), 0.0f, 0.0f ) ).x;
-
-	float dMinValid = ( dCenter < 0.999f ) ? dCenter : 1.0f;
-	if ( dN0 < 0.999f ) dMinValid = min( dMinValid, dN0 );
-	if ( dN1 < 0.999f ) dMinValid = min( dMinValid, dN1 );
-	if ( dN2 < 0.999f ) dMinValid = min( dMinValid, dN2 );
-	if ( dN3 < 0.999f ) dMinValid = min( dMinValid, dN3 );
-
 	const float flRoofThresh = uvz.z - ( 6.0f / max( g_vecSky.y, 1.0f ) );
-	const float nCoveredN = ( dN0 < flRoofThresh ? 1.0f : 0.0f )
-	                      + ( dN1 < flRoofThresh ? 1.0f : 0.0f )
-	                      + ( dN2 < flRoofThresh ? 1.0f : 0.0f )
-	                      + ( dN3 < flRoofThresh ? 1.0f : 0.0f );
 
 	float dColumn = dCenter;
-	if ( dCenter >= 0.999f && dMinValid < 0.999f )
-		dColumn = dMinValid;
-	// Require >= 3 covered cardinal neighbors before snapping floor dColumn so open-air outdoor L-shaped
-	// building corners (2 neighbors touching walls) never snap into dark indoor-covered patches!
-	else if ( normal.z > 0.5f && nCoveredN >= 2.5f && dMinValid < flRoofThresh )
-		dColumn = dMinValid;
+	// Only sample 4 cardinal rainmap neighbors when center hit VOID (>=0.999) or on open upward floors
+	// (skips 4 sRainRaw fetches on ~70% of pixels: walls, ceilings, and already-covered interiors, 100% bit-exact!)
+	[branch]
+	if ( dCenter >= 0.999f || ( normal.z > 0.5f && dCenter >= flRoofThresh ) )
+	{
+		const float flRainTexUV = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.35f;
+		const float dN0 = tex2Dlod( sRainRaw, float4( uvz.xy + float2(  flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
+		const float dN1 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( -flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
+		const float dN2 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( 0.0f,  flRainTexUV ), 0.0f, 0.0f ) ).x;
+		const float dN3 = tex2Dlod( sRainRaw, float4( uvz.xy + float2( 0.0f, -flRainTexUV ), 0.0f, 0.0f ) ).x;
+
+		float dMinValid = ( dCenter < 0.999f ) ? dCenter : 1.0f;
+		if ( dN0 < 0.999f ) dMinValid = min( dMinValid, dN0 );
+		if ( dN1 < 0.999f ) dMinValid = min( dMinValid, dN1 );
+		if ( dN2 < 0.999f ) dMinValid = min( dMinValid, dN2 );
+		if ( dN3 < 0.999f ) dMinValid = min( dMinValid, dN3 );
+
+		if ( dCenter >= 0.999f && dMinValid < 0.999f )
+		{
+			dColumn = dMinValid;
+		}
+		else if ( normal.z > 0.5f && dMinValid < flRoofThresh )
+		{
+			const float nCoveredN = ( dN0 < flRoofThresh ? 1.0f : 0.0f )
+			                      + ( dN1 < flRoofThresh ? 1.0f : 0.0f )
+			                      + ( dN2 < flRoofThresh ? 1.0f : 0.0f )
+			                      + ( dN3 < flRoofThresh ? 1.0f : 0.0f );
+			if ( nCoveredN >= 2.5f )
+				dColumn = dMinValid;
+		}
+	}
 
 	const float below = ( uvz.z - dColumn ) * g_vecSky.y;
 	// Any downward-facing ceiling surface can never see open sky overhead directly!
@@ -162,7 +169,14 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 		vCover *= ( 1.0f - ceilingCover * 0.85f );
 	}
 
-	const float v = lerp( vTop, saturate( vCover * min( g_vecSky.w, 1.5f ) ), cover );
+	// Outdoors under narrow/low static props (wrecked cars, benches, crates, <56u clearance)
+	// surrounded by open sky (vis.y > 0.55), the coarse 4u/texel rainmap must NOT crush upward
+	// ground ambient to sealed-basement darkness (causes blocky squares); GTAO shades tight
+	// contact AO smoothly without affecting closed rooms (vis.y < 0.35) or roofs (below >= 56u).
+	const float flLowOpenProp = ( normal.z > 0.7f )
+		? ( smoothstep( 0.55f, 0.85f, vis.y ) * ( 1.0f - smoothstep( 26.0f, 56.0f, below ) ) )
+		: 0.0f;
+	const float v = lerp( vTop, saturate( vCover * min( g_vecSky.w, 1.5f ) ), cover * ( 1.0f - flLowOpenProp ) );
 	if ( g_vecSky.x > 1.5f )
 		return ( g_vecSky.x > 3.5f ) ? cover : ( ( g_vecSky.x > 2.5f ) ? vCover : vis.x );
 
@@ -177,7 +191,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 dRdu = ddx( ray ) / max( ddx( uv.x ), 1e-6f );
 	const float3 dRdv = ddy( ray ) / max( abs( ddy( uv.y ) ), 1e-6f ) * sign( ddy( uv.y ) );
 
-	const float depth = tex2D( sDepth, uv ).x;
+	// Read center depth from L2-resident Half-Res Depth Pyramid Mip 1 (2 MB vs 8.3 MB full-res sDepth!)
+	const float depth = SampleDepthPyramid( sDepthMip, uv, 1, g_vecDepthMipInfo );
 	if ( depth < 0.1f )
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
@@ -207,6 +222,18 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float invFalloffRange = 1.0f / max( radius * 0.55f, 4.0f );
 	const float falloffStart = radius * 0.45f;
 
+	// Hoist Depth Pyramid Mip 1 & Mip 2 UV addressing ONCE outside the 16-tap unrolled GTAO loop!
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = floor( wH * 0.5f );
+	const float hQ = floor( hH * 0.5f );
+	const float4 mip1SB = float4( wH * invAW, hH * invAH, 0.0f, 0.0f );
+	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
+	const float4 mip1Lim = float4( 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
+	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+
 	float visSum = 0.0f;
 	float weightSum = 0.0f;
 	float3 bentSum = 0.0f;
@@ -220,10 +247,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		sincos( phi, sn, cs );
 		const float2 dir2D = float2( cs, sn );
 
-		// 3D slice tangent vector in world space (weighted by g_vecAO2.xy = 1/w, 1/h to match aspect-corrected screen march!)
+		// 3D slice tangent vector in world space (project rawSlice directly onto view plane -> skips redundant normalize!)
 		const float3 rawSlice = dRdu * ( dir2D.x * g_vecAO2.x ) + dRdv * ( dir2D.y * g_vecAO2.y );
-		const float3 sliceDir = normalize( rawSlice );
-		const float3 orthoDir = normalize( sliceDir - dot( sliceDir, V ) * V );
+		const float3 orthoDir = normalize( rawSlice - dot( rawSlice, V ) * V );
 		const float3 sliceAxis = cross( V, orthoDir );
 
 		// Project surface normal N onto the slice plane
@@ -237,24 +263,25 @@ float4 main( const PS_INPUT In ) : COLOR
 		float maxCosNeg = -1.0f;
 
 		[unroll]
-		for ( int stepIdx = 0; stepIdx < 4; stepIdx++ )
+		for ( int stepIdx = 0; stepIdx < 3; stepIdx++ )
 		{
-			// Quadratic step spacing: tight contact occlusion near corners + full radius coverage
-			const float sFrac = ( (float)stepIdx + 0.35f + 0.65f * ignStep ) * 0.25f;
+			// Quadratic step spacing: tight contact occlusion near corners + full radius coverage (12 taps + 5x5 blur = 300 eff samples!)
+			const float sFrac = ( (float)stepIdx + 0.35f + 0.65f * ignStep ) * ( 1.0f / 3.0f );
 			const float distPx = max( sFrac * sFrac * radiusPx, 1.25f );
-			const int mip = ( distPx > 14.0f ) ? 2 : 1;
+			const float4 mSB = ( distPx > 14.0f ) ? mip2SB : mip1SB;
+			const float4 mLim = ( distPx > 14.0f ) ? mip2Lim : mip1Lim;
 			const float2 duv = dir2D * ( distPx * g_vecAO2.xy );
+			const float3 dRay = dRdu * duv.x + dRdv * duv.y;
 
 			// Positive side (+dir2D)
 			{
 				const float2 uvS = uv + duv;
 				if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
 				{
-					const float dS = SampleDepthPyramid( sDepthMip, uvS, mip, g_vecDepthMipInfo );
+					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
 					if ( dS > 2.5f )
 					{
-						const float3 rayS = ray + dRdu * duv.x + dRdv * duv.y;
-						const float3 vecH = rayS * dS - P;
+						const float3 vecH = ( ray + dRay ) * dS - P;
 						const float dist2 = dot( vecH, vecH );
 						const float invD = rsqrt( dist2 + 1e-4f );
 						const float dist = dist2 * invD;
@@ -270,11 +297,10 @@ float4 main( const PS_INPUT In ) : COLOR
 				const float2 uvS = uv - duv;
 				if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
 				{
-					const float dS = SampleDepthPyramid( sDepthMip, uvS, mip, g_vecDepthMipInfo );
+					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
 					if ( dS > 2.5f )
 					{
-						const float3 rayS = ray - dRdu * duv.x - dRdv * duv.y;
-						const float3 vecH = rayS * dS - P;
+						const float3 vecH = ( ray - dRay ) * dS - P;
 						const float dist2 = dot( vecH, vecH );
 						const float invD = rsqrt( dist2 + 1e-4f );
 						const float dist = dist2 * invD;

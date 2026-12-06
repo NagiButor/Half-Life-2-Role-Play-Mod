@@ -94,6 +94,7 @@ private:
 	
 	void	UpdateWheelDust( void );
 	void	UpdateRadar( bool forceUpdate = false );
+	void	UpdateDrivingLightSprites( void );
 
 	void	InputLockEntrance( inputdata_t &data );
 	void	InputUnlockEntrance( inputdata_t &data );
@@ -140,6 +141,7 @@ private:
 	CHandle< CPhysicsProp >				m_hCargoProp;
 
 	CHandle< CSprite >					m_hHazardLights[NUM_HAZARD_LIGHTS];
+	CHandle< CSprite >					m_hDriveLights[NUM_HAZARD_LIGHTS];
 	float								m_flNextWaterSound;
 
 	bool	m_bRadarEnabled;
@@ -155,6 +157,8 @@ private:
 	CNetworkVar( int, m_iNumRadarContacts );
 	CNetworkArray( Vector, m_vecRadarContactPos, RADAR_MAX_CONTACTS );
 	CNetworkArray( int, m_iRadarContactType, RADAR_MAX_CONTACTS );
+	CNetworkVar( bool, m_bHazardBlinkOn );
+	CNetworkVar( bool, m_bBraking );
 };
 
 #endif // VEHICLE_JEEP_EPISODIC_H

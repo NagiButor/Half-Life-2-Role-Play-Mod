@@ -61,8 +61,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float dc2 = dot( dc, dc );
 	const float flIsHDR = g_vecHDR.x;
 
-	// Scene fetch in linear space (SSSSS runs BEFORE lateral CA so CA-shifted R/B never fringes skin taps!)
-	float3 lin = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
+	// Scene fetch in linear space (keep linOrig so CA never re-reads full-res FP16 sFrame!)
+	const float3 linOrig = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
+	float3 lin = linOrig;
 
 	// Phase 7: Zero-VRAM Gated Jimenez Screen-Space Subsurface Scattering (SSSSS)
 	// Strictly gated to SHADINGMODEL_SKIN within 360u -> 0% cost on 98% of pixels,
@@ -133,12 +134,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecLens.z > 0.0 && dc2 > 0.04 )
 	{
 		const float2 ca = dc * ( dc2 * ( 4.0 * g_vecLens.z ) ) * t;
-		const float3 cOrig = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
 		const float rTap = tex2Dlod( sFrame, float4( saturate( uv - ca ), 0, 0 ) ).r;
 		const float bTap = tex2Dlod( sFrame, float4( saturate( uv + ca ), 0, 0 ) ).b;
 		const float3 caLin = PostDecodeInput( float3( rTap, 0.0, bTap ), flIsHDR );
-		lin.r = max( lin.r + ( caLin.r - cOrig.r ), 0.0 );
-		lin.b = max( lin.b + ( caLin.b - cOrig.b ), 0.0 );
+		lin.r = max( lin.r + ( caLin.r - linOrig.r ), 0.0 );
+		lin.b = max( lin.b + ( caLin.b - linOrig.b ), 0.0 );
 	}
 
 	// Eye adaptation & sun visibility from GPU metering target

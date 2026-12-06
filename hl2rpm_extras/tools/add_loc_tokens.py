@@ -158,7 +158,7 @@ TOKENS = [
     ("HL2RPM_Snd_Language", "Язык игры (Language)", "Language (Язык игры)"),
     ("HL2RPM_Lang_Auto", "Как в Steam", "As in Steam"),
     ("HL2RPM_Lang_Russian", "Русский", "Русский"),
-    ("HL2RPM_Key_Title", "Half-Life 2: Role-Playing Mod", "Half-Life 2: Role-Playing Mod"),
+    ("HL2RPM_Key_Title", "Relocation: City 27", "Relocation: City 27"),
     ("HL2RPM_Key_Holster", "Достать / убрать оружие", "Draw / holster the weapon"),
     ("HL2RPM_Key_ThirdPerson", "Вид от первого / третьего лица", "First / third person view"),
     ("HL2RPM_Key_Menu", "Меню персонажа", "Character menu"),

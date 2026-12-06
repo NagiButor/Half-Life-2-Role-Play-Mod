@@ -70,6 +70,10 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexPuddleRefl = NULL;
 	m_matWorldToPuddleRefl.Identity();
 	m_vecPuddlePlane.Init( 0, 0, 0, 0 );
+	m_pTexEnvFaces = NULL;
+	m_pTexEnvIBLSrc = NULL;
+	m_pTexEnvIBL = NULL;
+	m_bEnvProbeValid = false;
 
 	m_pflCommonLightData = NULL;
 	m_iCommon_NumRows = 0;
@@ -380,4 +384,12 @@ void CDeferredExtension::CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const
 void CDeferredExtension::CommitReflectLights( const reflectLightsData_t &data )
 {
 	m_dataReflectLights = data;
+}
+
+void CDeferredExtension::CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid )
+{
+	m_pTexEnvFaces = pEnvFaces;
+	m_pTexEnvIBLSrc = pEnvIBLSrc;
+	m_pTexEnvIBL = pEnvIBL;
+	m_bEnvProbeValid = bValid;
 }

@@ -1,12 +1,12 @@
 """The look of the main menu (game/client/hl2rpm_mainmenu.cpp), after the user's concept
-("HALF-LIFE 2 / ROLE PLAY MOD", Portal 2 style): a dark worn wall, a big painted lambda in a ring,
+("Relocation: City 27", Portal 2 style): a dark worn wall, a big painted lambda in a ring,
 the title. Everything is generated here; the result goes into the mod:
 
     materials/vgui/hl2rpm/menu/bg.vtf          the wall (4096x2048, drawn over 16:9 - "cover")
     materials/vgui/hl2rpm/menu/emblem.vtf      the sprayed lambda in a ring - the user's graffiti
                                                (art/lambda_graffiti_src.jpg, cut out of its drawn
                                                checkerboard: graffiti_cutout)
-    materials/vgui/hl2rpm/menu/title.vtf       HALF-LIFE 2 / ROLE PLAY MOD (alpha)
+    materials/vgui/hl2rpm/menu/title.vtf       RELOCλTION / CITY 27 (alpha)
     materials/vgui/hl2rpm/menu/grain.vtf       film grain, tiled with a random offset every frame
     materials/vgui/hl2rpm/menu/vignette.vtf    the dark corners
     materials/vgui/hl2rpm/menu/mote.vtf        a speck of dust
@@ -414,40 +414,27 @@ def glyph(ch, px_cap, font=HL2_FONT):
     return img.crop(img.getbbox())
 
 
-def title_image(W=2048, H=512, color=196, sub_color=138, worn=True, sub="ROLE PLAY MOD"):
-    """HλLF-LIFE² over ---- ROLE PLAY MOD ----, in a W x H RGBA image (concept layout)"""
+def title_image(W=2048, H=512, color=196, sub_color=138, worn=True, sub="CITY 27"):
+    """RELOCλTION over ---- CITY 27 ----, in a W x H RGBA image (concept layout)"""
     S = 2
     cap = int(0.30 * H) * S
     canvas = Image.new("L", (W * S, H * S), 0)
-    href = glyph("H", cap)
+    href = glyph("H", cap, font=BAHN)
     scale = cap / href.height
     x = int(0.06 * W * S)
     top = int(0.14 * H * S)
-    gap = int(cap * 0.60)
-    for ch in "HALF-LIFE":
-        g = glyph(ch, cap)
-        if ch == "E":
-            # the E of this font carries a (R) mark: keep the letter only
-            a = np.asarray(g)
-            cols = np.nonzero(a.max(0) > 0)[0]
-            gaps = np.nonzero(np.diff(cols) > 1)[0]
-            if len(gaps):
-                g = g.crop((0, 0, cols[gaps[0]] + 1, g.height))
-                g = g.crop(g.getbbox())
-        g = g.resize((max(1, int(g.width * scale)), max(1, int(g.height * scale))), Image.LANCZOS)
-        if ch == "-":
-            y = top + int(cap * 0.5 - g.height / 2)
-        elif ch == "A":
-            y = top + cap - g.height
+    gap = int(cap * 0.45)
+    for ch in "RELOCATION":
+        if ch == "A":
+            g = glyph("A", cap)
+            g = g.resize((max(1, int(g.width * cap / g.height)), cap), Image.LANCZOS)
         else:
-            y = top + cap - g.height
+            g = glyph(ch, cap, font=BAHN)
+            g = g.resize((max(1, int(g.width * scale)), max(1, int(g.height * scale))), Image.LANCZOS)
+        y = top + cap - g.height
         canvas.paste(255, (x, y), g)
         x += g.width + gap
-    # the superscript 2 (the ' of the font)
-    two = glyph("'", cap)
-    two = two.resize((int(two.width * cap * 0.42 / two.height), int(cap * 0.42)), Image.LANCZOS)
-    canvas.paste(255, (x - gap + int(cap * 0.38), top - int(cap * 0.10)), two)
-    title_right = x - gap + int(cap * 0.38) + two.width
+    title_right = x - gap
     # subtitle with lines either side
     sf = ImageFont.truetype(BAHN, int(cap * 0.52))
     try:

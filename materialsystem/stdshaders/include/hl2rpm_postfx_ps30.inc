@@ -12,7 +12,7 @@
 class hl2rpm_postfx_ps30_Static_Index
 {
 public:
-	hl2rpm_postfx_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	hl2rpm_postfx_ps30_Static_Index(  )
 	{
 	}
 
@@ -28,7 +28,7 @@ public:
 class hl2rpm_postfx_ps30_Dynamic_Index
 {
 public:
-	hl2rpm_postfx_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	hl2rpm_postfx_ps30_Dynamic_Index(  )
 	{
 	}
 

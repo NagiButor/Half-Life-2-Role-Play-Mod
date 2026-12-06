@@ -1,9 +1,10 @@
-# Half-Life 2: RELOCλTION — Role-Playing Mod (HL2RPM)
+# Relocation: City 27
 
 A singleplayer Half-Life 2 RPG modification built on **Source SDK 2025 (TF2 Branch / Source SDK Base 2013 Multiplayer, x64, AppID `243750`)** + **Mapbase v8.0** (`episodic`, 64-bit `hl2_win64.exe`). This repository contains the 64-bit game DLL and shader source code (`sdk-2025-x64/src`), along with Hammer++ FGDs, localization, authoring tools, and documentation.
 
 > The legacy 32-bit Source SDK 2013 Singleplayer snapshot is preserved at tag [`pre-tf2-x64-win32`](../../tree/pre-tf2-x64-win32).  
-> Compiled binaries (`bin/x64/client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).
+> Compiled binaries (`bin/x64/client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).  
+> **Showcase video:** [Watch the demonstration on YouTube](https://www.youtube.com/watch?v=pT3lXgiAWKI)
 
 ## Screenshots
 
@@ -89,7 +90,6 @@ Want to build your own voiced NPCs, quests, items, 3D terminals, daily AI schedu
 | `materialsystem/stdshaders` | HLSL shaders (`.fxc`), C++ wrappers, `game_shader_dx9.dll` |
 | `game/ShaderCompile235` | Standalone shader compiler (no Perl or DirectX SDK required) |
 | `hl2rpm_extras/` | FGD copies, crash tools, localization, and authoring tools |
-| `AI_instructions/` | Project guidelines, architecture topics, skills, and status logs |
 
 ## Building from Source
 

@@ -912,6 +912,18 @@ int	ClientModeShared::KeyInput( int down, ButtonCode_t keynum, const char *pszCu
 	if ( engine->Con_IsVisible() )
 		return 1;
 
+	// Fallback V key toggle inside vehicles even if the user unbound "v" from "toggle_view"
+	if ( down && keynum == KEY_V && ( !pszCurrentBinding || !pszCurrentBinding[0] ) )
+	{
+		C_BasePlayer *pVehPlayer = C_BasePlayer::GetLocalPlayer();
+		if ( pVehPlayer && pVehPlayer->IsInAVehicle() )
+		{
+			extern void RPMTP_ToggleVehicleView();
+			RPMTP_ToggleVehicleView();
+			return 0;
+		}
+	}
+
 	CVGuiLootPanel *pLootPanel = GetGlobalLootPanel();
 	if (pLootPanel && pLootPanel->IsVisible() && down)
 	{

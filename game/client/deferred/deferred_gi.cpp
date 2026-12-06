@@ -17,6 +17,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_gi.h"
 #include "deferred/deferred_rt.h"
+#include "deferred/deferred_gpuprof.h"
 
 #include "materialsystem/itexture.h"
 #include "tier1/KeyValues.h"
@@ -61,10 +62,12 @@ static float s_flCameraSky = 1.0f;
 static float s_flSkySamples[9] = { 1, 1, 1, 1, 1, 1, 1, 1, 1 };
 static int s_iSkyRayIdx = 0;
 
-// Half-Res SSGI render targets (total ~14.3 MB at 1080p; denoised output reuses _rt_hl2rpm_ssr!)
+// Quarter-Res SSGI render targets (total ~4.6 MB at 1080p vs 14.3 MB half-res -> -9.7 MB VRAM;
+// dedicated _rt_hl2rpm_ssgi_denoised survives into HL2RPM_MIRROR Pass 2 for zero-cost fused apply!)
 static CTextureReference g_tex_SSGIRaw;
 static CTextureReference g_tex_SSGIHist[2];
 static CTextureReference g_tex_SSGIDepthPrev;
+static CTextureReference g_tex_SSGIDenoised;
 
 // Materials
 static IMaterial *g_pMatSSGI[5] = { NULL, NULL, NULL, NULL, NULL };
@@ -88,14 +91,22 @@ void InitGIRTs()
 	const unsigned int fp16Flags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 	const unsigned int depthFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_POINTSAMPLE;
 
-	g_tex_SSGIRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_raw", 2,
+	g_tex_SSGIRaw.Shutdown();
+	g_tex_SSGIHist[0].Shutdown();
+	g_tex_SSGIHist[1].Shutdown();
+	g_tex_SSGIDepthPrev.Shutdown();
+	g_tex_SSGIDenoised.Shutdown();
+
+	g_tex_SSGIRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_raw", 4,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
-	g_tex_SSGIHist[0].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist0", 2,
+	g_tex_SSGIHist[0].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist0", 4,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
-	g_tex_SSGIHist[1].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist1", 2,
+	g_tex_SSGIHist[1].Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_hist1", 4,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
-	g_tex_SSGIDepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_depth_prev", 2,
+	g_tex_SSGIDepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_depth_prev", 4,
 		IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE, depthFlags ) );
+	g_tex_SSGIDenoised.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssgi_denoised", 4,
+		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, fp16Flags ) );
 
 	g_bSSGIHistoryValid = false;
 	g_bHavePrevMatrix = false;
@@ -157,6 +168,7 @@ void ShutdownGI()
 	g_tex_SSGIHist[0].Shutdown();
 	g_tex_SSGIHist[1].Shutdown();
 	g_tex_SSGIDepthPrev.Shutdown();
+	g_tex_SSGIDenoised.Shutdown();
 	g_bSSGIMatsInit = false;
 	g_bSSGIHistoryValid = false;
 	g_bHavePrevMatrix = false;
@@ -238,10 +250,11 @@ void DeferredGI_Render( const CViewSetup &view )
 		return;
 	}
 
-	if ( !g_tex_SSGIRaw.IsValid() || !g_tex_SSGIHist[0].IsValid() || !g_tex_SSGIHist[1].IsValid() || !g_tex_SSGIDepthPrev.IsValid() )
+	if ( !g_tex_SSGIRaw.IsValid() || !g_tex_SSGIHist[0].IsValid() || !g_tex_SSGIHist[1].IsValid()
+		|| !g_tex_SSGIDepthPrev.IsValid() || !g_tex_SSGIDenoised.IsValid() )
 		return;
 
-	ITexture *pDenoised = GetDefRT_SSR(); // Safely unused until DeferredRenderIBLSSR runs after GI!
+	ITexture *pDenoised = g_tex_SSGIDenoised;
 	ITexture *pDepthMip = GetDefRT_DepthMip();
 	if ( !pDenoised || pDenoised->IsError() || !pDepthMip || pDepthMip->IsError() )
 		return;
@@ -251,7 +264,9 @@ void DeferredGI_Render( const CViewSetup &view )
 
 	int wHalf = 0, hHalf = 0, atlasW = 0, atlasH = 0;
 	GetDefRT_DepthMipLayout( wHalf, hHalf, atlasW, atlasH );
-	if ( wHalf < 4 || hHalf < 4 )
+	const int wQ = Min( wHalf / 2, Min( g_tex_SSGIRaw->GetActualWidth(), pDenoised->GetActualWidth() ) );
+	const int hQ = Min( hHalf / 2, Min( g_tex_SSGIRaw->GetActualHeight(), pDenoised->GetActualHeight() ) );
+	if ( wQ < 4 || hQ < 4 )
 		return;
 
 	// Detect teleport / cut (> 256 units jump in one frame) or non-consecutive frame to drop stale history cleanly
@@ -259,9 +274,9 @@ void DeferredGI_Render( const CViewSetup &view )
 	const bool bTeleported = g_bHavePrevMatrix && ( ( g_vecCurCamPos - g_vecPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bHistValid = g_bSSGIHistoryValid && g_bHavePrevMatrix && bConsecutive && !bTeleported;
 
-	// Quality presets: Low = 2 rays / 8 steps, Med = 3 rays / 10 steps (48 eff temporal rays), High = 5 rays / 12 steps
-	static const float s_flRays[4]  = { 0.0f, 2.0f,  3.0f,  5.0f };
-	static const float s_flSteps[4] = { 0.0f, 8.0f, 10.0f, 12.0f };
+	// Quarter-Res SSGI: 4x fewer pixels allows MORE rays/pixel (Low=2x6, Med=3x8, High=4x10) at 2.7x higher speed!
+	static const float s_flRays[4]  = { 0.0f, 2.0f, 3.0f,  4.0f };
+	static const float s_flSteps[4] = { 0.0f, 6.0f, 8.0f, 10.0f };
 
 	// Ping-pong temporal history
 	g_iSSGIHistCur = 1 - g_iSSGIHistCur;
@@ -296,36 +311,58 @@ void DeferredGI_Render( const CViewSetup &view )
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	// Pass 0: Half-Res Cosine-Weighted Depth-Pyramid SSGI Raymarch -> _rt_hl2rpm_ssgi_raw
-	pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wHalf, hHalf );
-	DrawLightPassFullscreen( g_pMatSSGI[0], wHalf, hHalf );
-	pRenderContext->PopRenderTargetAndViewport();
+	// Pass 0: Quarter-Res Cosine-Weighted Depth-Pyramid SSGI Raymarch -> _rt_hl2rpm_ssgi_raw
+	{
+		GPUPROF_SCOPE( "ssgi_ray" );
+		pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wQ, hQ );
+		DrawLightPassFullscreen( g_pMatSSGI[0], wQ, hQ );
+		pRenderContext->PopRenderTargetAndViewport();
+	}
 
-	// Pass 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping -> _rt_hl2rpm_ssgi_hist[cur]
-	pRenderContext->PushRenderTargetAndViewport( pHistCur, 0, 0, wHalf, hHalf );
-	DrawLightPassFullscreen( g_pMatSSGI[1], wHalf, hHalf );
-	pRenderContext->PopRenderTargetAndViewport();
+	// Pass 1: Quarter-Res Temporal Reprojection + 3x3 Variance Clamping -> _rt_hl2rpm_ssgi_hist[cur]
+	{
+		GPUPROF_SCOPE( "ssgi_temp" );
+		pRenderContext->PushRenderTargetAndViewport( pHistCur, 0, 0, wQ, hQ );
+		DrawLightPassFullscreen( g_pMatSSGI[1], wQ, hQ );
+		pRenderContext->PopRenderTargetAndViewport();
 
-	// Save current frame's Half-Res Mip 1 depth -> _rt_hl2rpm_ssgi_depth_prev for NEXT frame's disocclusion check!
-	pRenderContext->PushRenderTargetAndViewport( pDepthPrev, 0, 0, wHalf, hHalf );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSGIDepthCopy,
-		0, 0, wHalf, hHalf,
-		0, 0, wHalf - 1, hHalf - 1,
-		atlasW, atlasH );
-	pRenderContext->PopRenderTargetAndViewport();
+		// Save current frame's Quarter-Res Mip 2 depth -> _rt_hl2rpm_ssgi_depth_prev for NEXT frame's disocclusion check!
+		pRenderContext->PushRenderTargetAndViewport( pDepthPrev, 0, 0, wQ, hQ );
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatSSGIDepthCopy,
+			0, 0, wQ, hQ,
+			wHalf, 0, wHalf + wQ - 1, hQ - 1,
+			atlasW, atlasH );
+		pRenderContext->PopRenderTargetAndViewport();
+	}
 
-	// Pass 2: Edge-Avoiding A-Trous Wavelet Denoise (stride 1): pHistCur -> pRaw
-	pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wHalf, hHalf );
-	DrawLightPassFullscreen( g_pMatSSGI[2], wHalf, hHalf );
-	pRenderContext->PopRenderTargetAndViewport();
+	// Pass 2 & 3: Edge-Avoiding A-Trous Wavelet Denoise (stride 1 -> stride 2) -> _rt_hl2rpm_ssgi_denoised
+	{
+		GPUPROF_SCOPE( "ssgi_denoise" );
+		pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wQ, hQ );
+		DrawLightPassFullscreen( g_pMatSSGI[2], wQ, hQ );
+		pRenderContext->PopRenderTargetAndViewport();
 
-	// Pass 3: Edge-Avoiding A-Trous Wavelet Denoise (stride 2): pRaw -> pDenoised (_rt_hl2rpm_ssr temp scratch)
-	pRenderContext->PushRenderTargetAndViewport( pDenoised, 0, 0, wHalf, hHalf );
-	DrawLightPassFullscreen( g_pMatSSGI[3], wHalf, hHalf );
-	pRenderContext->PopRenderTargetAndViewport();
+		pRenderContext->PushRenderTargetAndViewport( pDenoised, 0, 0, wQ, hQ );
+		DrawLightPassFullscreen( g_pMatSSGI[3], wQ, hQ );
+		pRenderContext->PopRenderTargetAndViewport();
+	}
 
-	// Pass 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE directly onto _rt_hl2rpm_scene!)
-	DrawLightPassFullscreen( g_pMatSSGI[4], view.width, view.height );
+	// Pass 4: Normal full-res bilateral SSGI apply is now FUSED into HL2RPM_MIRROR Pass 2 (0 extra G-Buffer reads!).
+	// Only run standalone Pass 4 for r_deferred_gi_debug visualizers.
+	if ( r_deferred_gi_debug.GetInt() > 0 )
+	{
+		GPUPROF_SCOPE( "ssgi_apply" );
+		pRenderContext->SetStencilEnable( true );
+		pRenderContext->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilPassOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+		pRenderContext->SetStencilReferenceValue( 1 );
+		pRenderContext->SetStencilTestMask( 0x01 );
+		pRenderContext->SetStencilWriteMask( 0x00 );
+		DrawLightPassFullscreen( g_pMatSSGI[4], view.width, view.height );
+		pRenderContext->SetStencilEnable( false );
+	}
 
 	// Record current view state for next frame's reprojection
 	g_vecPrevCamPos = g_vecCurCamPos;

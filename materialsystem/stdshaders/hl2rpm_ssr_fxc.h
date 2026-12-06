@@ -65,8 +65,8 @@ float3 TraceSSR_DepthPyramid(
 {
 	outConf = 0.0f;
 
-	// Only fade rays reflecting steeply back toward the camera (> ~72 deg down-tilt on horizontal floors)
-	const float flCamFace = saturate( ( dot( R, V ) - 0.78f ) * ( 1.0f / 0.18f ) );
+	// Only fade rays pointing straight back into the camera lens where screen-space ray degenerates
+	const float flCamFace = saturate( ( dot( R, V ) - 0.88f ) * ( 1.0f / 0.11f ) );
 	const float flDirFade = 1.0f - flCamFace;
 	if ( flDirFade < 0.01f )
 		return 0.0f;
@@ -81,6 +81,8 @@ float3 TraceSSR_DepthPyramid(
 
 	const float flJitter = SSR_IGN( screenPx );
 	float tPrev = 0.0f;
+	float prevBehind = -1.0f;
+	float prevD = zP;
 	float stepSize = baseStep;
 	float t = baseStep * ( 0.40f + 0.60f * flJitter );
 	int mipLevel = 0;
@@ -120,18 +122,19 @@ float3 TraceSSR_DepthPyramid(
 				continue;
 			}
 
-			// Crossing test handling both forward (zR >= 0) and camera-facing (zR < 0) reflected rays
+			// True front-to-back crossing test for BOTH zR >= 0 and camera-facing zR < 0 rays:
+			// Include surface depth change (surfDZ) so rays running nearly parallel to the screen (zR ~ 0)
+			// still catch slanted walls/floors/props before binary refinement!
 			const float stepDZ = abs( ( t - tPrev ) * zR );
+			const float surfDZ = ( prevD > 2.5f ) ? min( abs( mipD - prevD ), 80.0f ) : 48.0f;
 			const float flCrossMargin = ( 3.0f + rayZ * 0.012f ) * thicknessScale;
-			const float prevRayZ = zP + zR * tPrev;
-			const bool bCrossed = ( zR >= 0.0f ) ? ( prevRayZ < mipD + flCrossMargin ) : ( behind < flCrossMargin * 2.0f );
-			if ( bCrossed && behind < stepDZ * 1.15f + flCrossMargin )
+			const bool bCrossed = ( prevBehind < flCrossMargin );
+			if ( bCrossed && behind < stepDZ * 1.25f + surfDZ * 0.85f + flCrossMargin )
 			{
-				// 4-step binary refinement on Full-Res _rt_defProjDepth (handles BOTH zR >= 0 and camera-facing zR < 0 rays!)
+				// 4-step binary refinement on Full-Res _rt_defProjDepth (unified sign for both forward & camera-facing rays!)
 				float a = tPrev;
 				float b = t;
 				float2 uvHit = uv;
-				const bool bForwardRay = ( zR >= 0.0f );
 				[unroll]
 				for ( int k = 0; k < 4; k++ )
 				{
@@ -140,19 +143,17 @@ float3 TraceSSR_DepthPyramid(
 					const float2 uvm = cm.xy / max( cm.z, 1.0f );
 					const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
 					const float diffM = ( zP + zR * m ) - dm;
-					const bool bMoveHi = bForwardRay ? ( dm > 2.5f && diffM > 0.0f ) : ( dm <= 2.5f || diffM < 0.0f );
-					if ( bMoveHi )
+					if ( dm > 2.5f && diffM > 0.0f )
 					{
 						b = m;
-						if ( bForwardRay ) uvHit = uvm;
+						uvHit = uvm;
 					}
 					else
 					{
 						a = m;
-						if ( !bForwardRay ) uvHit = uvm;
 					}
 				}
-				const float tFinal = bForwardRay ? b : a;
+				const float tFinal = b;
 
 				const float rayZf = zP + zR * tFinal;
 				const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
@@ -171,6 +172,8 @@ float3 TraceSSR_DepthPyramid(
 
 			// Passed behind foreground object: step forward cleanly
 			tPrev = t;
+			prevBehind = behind;
+			prevD = mipD;
 			stepSize = min( stepSize * 1.20f + 1.5f, 48.0f );
 			t += stepSize;
 			mipLevel = 0;
@@ -179,6 +182,8 @@ float3 TraceSSR_DepthPyramid(
 		{
 			// Open space! Smooth bounded stride & gentle mip climb
 			tPrev = t;
+			prevBehind = bValidOcc ? behind : -1000.0f;
+			prevD = bValidOcc ? mipD : 0.0f;
 			stepSize = min( stepSize * 1.26f + 2.0f, 64.0f );
 			t += stepSize;
 			if ( mipLevel < maxMip && i >= 3 )
@@ -198,13 +203,14 @@ float3 TraceSSR_MirrorScreenSpace(
 	float3 P, float3 R, float3 V,
 	float3 camPos, float3 camFwd,
 	float4 matW2S_0, float4 matW2S_1, float4 matW2S_3,
-	float2 screenPx, int maxSteps, float flMaxHDR,
-	out float outConf )
+	float2 screenPx, int maxSteps, float flMaxHDR, float flEdgeFeather,
+	out float outConf, out float2 outHitUV )
 {
 	outConf = 0.0f;
+	outHitUV = float2( 0.5f, 0.5f );
 
-	// Keep horizontal puddles reflecting strongly even at steep camera down-tilt (fade only past ~73 deg)
-	const float flCamFace = saturate( ( dot( R, V ) - 0.82f ) * ( 1.0f / 0.16f ) );
+	// Only fade rays pointing straight back into the camera lens where screen-space ray degenerates (duv -> 0)
+	const float flCamFace = saturate( ( dot( R, V ) - 0.90f ) * ( 1.0f / 0.09f ) );
 	const float flDirFade = 1.0f - flCamFace;
 	if ( flDirFade < 0.01f )
 		return 0.0f;
@@ -254,12 +260,13 @@ float3 TraceSSR_MirrorScreenSpace(
 
 	float sPrev = 0.0f;
 	float prevRayZ = z0;
+	float prevBehind = -1.0f;
+	float prevD = z0;
 	bool bHit = false;
 	float hitA = 0.0f;
 	float hitB = 0.0f;
 	float hitStepDZ = 16.0f;
 	int hitStep = 0;
-	bool bHitFwd = true;
 
 	[loop]
 	for ( int i = 1; i <= 48; i++ )
@@ -276,11 +283,14 @@ float3 TraceSSR_MirrorScreenSpace(
 
 		const float d = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x;
 		const float stepDZ = abs( rayZ - prevRayZ );
+		const float surfDZ = ( prevD > 2.5f ) ? min( abs( d - prevD ), 80.0f ) : 48.0f;
 		const float behind = rayZ - d;
-		// Crossing test handling both rays heading away (rayZ >= prevRayZ) and toward camera (rayZ < prevRayZ, e.g. vertical windows/mirrors)
+		// True front-to-back crossing test for ALL ray directions (including zR ~ 0 parallel-to-screen rays):
+		// surfDZ ensures slanted walls, floors, and props never tunnel when stepDZ is small, while 6-step
+		// binary search + flFinalThick cleanly reject depth discontinuities!
 		const float flCrossMargin = 2.0f + rayZ * 0.010f;
-		const float flCoarseMaxThick = stepDZ * 1.15f + flCrossMargin;
-		const bool bCrossed = ( rayZ >= prevRayZ ) ? ( prevRayZ < d + flCrossMargin ) : ( behind < flCrossMargin * 2.5f );
+		const float flCoarseMaxThick = stepDZ * 1.35f + surfDZ * 0.90f + flCrossMargin;
+		const bool bCrossed = ( prevBehind < flCrossMargin );
 
 		if ( d > 2.5f && behind > ( ( i == 1 ) ? 0.5f : 0.0f ) && bCrossed && behind < flCoarseMaxThick )
 		{
@@ -289,18 +299,19 @@ float3 TraceSSR_MirrorScreenSpace(
 			hitB = s;
 			hitStepDZ = stepDZ;
 			hitStep = i;
-			bHitFwd = ( rayZ >= prevRayZ );
 			break;
 		}
 
 		sPrev = s;
 		prevRayZ = rayZ;
+		prevBehind = ( d > 2.5f ) ? behind : -1000.0f;
+		prevD = ( d > 2.5f ) ? d : 0.0f;
 	}
 
 	if ( !bHit )
 		return 0.0f;
 
-	// 6-step binary refinement (64x precision) on Full-Res _rt_defProjDepth (handles BOTH forward and camera-facing rays!)
+	// 6-step binary refinement (64x precision) on Full-Res _rt_defProjDepth (unified front->behind sign for all rays!)
 	float a = hitA;
 	float b = hitB;
 	float2 uvHit = uv0 + duv * b;
@@ -313,20 +324,18 @@ float3 TraceSSR_MirrorScreenSpace(
 		const float rayZm = lerp( zq0, zq1, m ) / max( invWm, 1e-6f );
 		const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
 		const float diffM = rayZm - dm;
-		const bool bMoveHi = bHitFwd ? ( dm > 2.5f && diffM > 0.0f ) : ( dm <= 2.5f || diffM < 0.0f );
-		if ( bMoveHi )
+		if ( dm > 2.5f && diffM > 0.0f )
 		{
 			b = m;
-			if ( bHitFwd ) uvHit = uvm;
+			uvHit = uvm;
 		}
 		else
 		{
 			a = m;
-			if ( !bHitFwd ) uvHit = uvm;
 		}
 	}
 
-	const float sFinal = bHitFwd ? b : a;
+	const float sFinal = b;
 	const float invWf = lerp( q0, q1, sFinal );
 	const float rayZf = lerp( zq0, zq1, sFinal ) / max( invWf, 1e-6f );
 	const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
@@ -341,12 +350,12 @@ float3 TraceSSR_MirrorScreenSpace(
 	if ( flBackface < 0.01f )
 		return 0.0f;
 
-	// Tight viewport border feather (4.5% top/bottom, 5% sides) so tilted-down cameras retain reflections
-	// all the way until geometry actually leaves the top of the frame.
+	// Viewport border feather scaled by surface roughness (tight for puddles/mirrors, wider & invisible on glossy walls)
 	const float2 edge = min( uvHit, 1.0f - uvHit );
-	const float edgeFade = smoothstep( 0.0f, 0.05f, edge.x ) * smoothstep( 0.0f, 0.045f, edge.y );
+	const float edgeFade = smoothstep( 0.0f, flEdgeFeather, edge.x ) * smoothstep( 0.0f, flEdgeFeather * 0.85f, edge.y );
 	const float distFade = saturate( 1.0f - (float)hitStep / fSteps * 0.15f );
 	outConf = edgeFade * distFade * flDirFade * flBackface;
+	outHitUV = uvHit;
 	const float3 hitCol = tex2Dlod( sScene, float4( uvHit, 0.0f, 0.0f ) ).rgb;
 	return min( max( hitCol, 0.0f ), flMaxHDR.xxx );
 }

@@ -49,6 +49,7 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 void WeatherRender_WetGBuffer( const CViewSetup &view );
 void DeferredBuildDepthPyramid( const CViewSetup &view );
 void DeferredUpdateSkyIBL( bool bForce = false );
+void DeferredUpdateEnvProbeIBL();
 void DeferredRenderIBLSSR( const CViewSetup &view );
 void WeatherRender_Clouds( const CViewSetup &view );
 void WeatherRender_SetCloudTextureValid( bool bValid );

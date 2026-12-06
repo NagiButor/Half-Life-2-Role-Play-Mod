@@ -16,7 +16,7 @@
 class weather_post_ps30_Static_Index
 {
 public:
-	weather_post_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	weather_post_ps30_Static_Index(  )
 	{
 	}
 
@@ -45,7 +45,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	weather_post_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	weather_post_ps30_Dynamic_Index(  )
 	{
 		m_nDEBUGVIEW = 0;
 #ifdef _DEBUG

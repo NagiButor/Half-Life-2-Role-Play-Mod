@@ -29,31 +29,42 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 uvMax = 1.0f - 0.5f * float2( abs( ddx( uv.x ) ), abs( ddy( uv.y ) ) );
 	const float2 uvC = clamp( uv, 0.0f, uvMax );
 
+	// Hoist Mip 1 UV scale & clamp ONCE outside the 5-tap separable bilateral loop
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float2 mip1Scale = float2( wH * invAW, hH * invAH );
+	const float2 mip1Min = float2( 0.5f * invAW, 0.5f * invAH );
+	const float2 mip1Max = float2( ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
+
 	const float4 c0 = tex2Dlod( sAO, float4( uvC * g_vecBlur.w, 0.0f, 0.0f ) );
-	const float d0 = SampleDepthPyramid( sDepthMip, uvC, 1, g_vecDepthMipInfo );
+	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uvC * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
 	if ( d0 < 0.1f )
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
-	static const float w[4] = { 0.2346368f, 0.2011173f, 0.1256983f, 0.0558659f };
+	// Normalized 5-tap Gaussian kernel using half-res bent normals ALREADY packed in sAO.ba
+	// (eliminates 5.2 million 16.6 MB full-res sNormals reads across H + V blur passes!)
+	static const float w[3] = { 0.263636f, 0.225974f, 0.142208f };
 
 	const float3 n0 = DecodeOctNormal( c0.ba );
-	const float3 gN0 = DecodeOctNormal( tex2Dlod( sNormals, float4( uvC, 0.0f, 0.0f ) ).rg );
 	float2 sumRG = c0.rg * w[0];
 	float3 sumBent = n0 * w[0];
 	float wsum = w[0];
 	const float invTol = 1.0f / max( d0 * g_vecBlur.z, 2.5f );
 
 	[unroll]
-	for ( int i = 1; i < 4; i++ )
+	for ( int i = 1; i < 3; i++ )
 	{
 		const float2 off = g_vecBlur.xy * (float)i;
 
 		const float2 uvA = clamp( uv + off, 0.0f, uvMax );
 		const float4 sA = tex2Dlod( sAO, float4( uvA * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float dA = SampleDepthPyramid( sDepthMip, uvA, 1, g_vecDepthMipInfo );
+		const float dA = tex2Dlod( sDepthMip, float4( clamp( uvA * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
 		const float3 nA = DecodeOctNormal( sA.ba );
-		const float3 gNA = DecodeOctNormal( tex2Dlod( sNormals, float4( uvA, 0.0f, 0.0f ) ).rg );
-		const float wNormA = pow( saturate( dot( gN0, gNA ) ), 6.0f );
+		const float ndA = saturate( dot( n0, nA ) );
+		const float ndA2 = ndA * ndA;
+		const float wNormA = ndA2 * ndA2;
 		const float wA = ( dA > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dA - d0 ) * invTol ) * wNormA ) : 0.0f;
 		sumRG += sA.rg * wA;
 		sumBent += nA * wA;
@@ -61,10 +72,11 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float2 uvB = clamp( uv - off, 0.0f, uvMax );
 		const float4 sB = tex2Dlod( sAO, float4( uvB * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float dB = SampleDepthPyramid( sDepthMip, uvB, 1, g_vecDepthMipInfo );
+		const float dB = tex2Dlod( sDepthMip, float4( clamp( uvB * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
 		const float3 nB = DecodeOctNormal( sB.ba );
-		const float3 gNB = DecodeOctNormal( tex2Dlod( sNormals, float4( uvB, 0.0f, 0.0f ) ).rg );
-		const float wNormB = pow( saturate( dot( gN0, gNB ) ), 6.0f );
+		const float ndB = saturate( dot( n0, nB ) );
+		const float ndB2 = ndB * ndB;
+		const float wNormB = ndB2 * ndB2;
 		const float wB = ( dB > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dB - d0 ) * invTol ) * wNormB ) : 0.0f;
 		sumRG += sB.rg * wB;
 		sumBent += nB * wB;

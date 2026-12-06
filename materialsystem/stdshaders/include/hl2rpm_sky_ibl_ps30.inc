@@ -12,8 +12,10 @@
 class hl2rpm_sky_ibl_ps30_Static_Index
 {
 	unsigned int m_nLEVEL : 3;
+	unsigned int m_nPROBE : 2;
 #ifdef _DEBUG
 	bool m_bLEVEL : 1;
+	bool m_bPROBE : 1;
 #endif	// _DEBUG
 public:
 	void SetLEVEL( int i )
@@ -25,22 +27,33 @@ public:
 #endif	// _DEBUG
 	}
 
+	void SetPROBE( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nPROBE = i;
+#ifdef _DEBUG
+		m_bPROBE = true;
+#endif	// _DEBUG
+	}
+
 	hl2rpm_sky_ibl_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 		m_nLEVEL = 0;
+		m_nPROBE = 0;
 #ifdef _DEBUG
 		m_bLEVEL = false;
+		m_bPROBE = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bLEVEL );
-		return ( 1 * m_nLEVEL ) + 0;
+		Assert( m_bLEVEL && m_bPROBE );
+		return ( 1 * m_nLEVEL ) + ( 5 * m_nPROBE ) + 0;
 	}
 };
 
-#define shaderStaticTest_hl2rpm_sky_ibl_ps30 psh_forgot_to_set_static_LEVEL
+#define shaderStaticTest_hl2rpm_sky_ibl_ps30 psh_forgot_to_set_static_LEVEL + psh_forgot_to_set_static_PROBE
 
 
 class hl2rpm_sky_ibl_ps30_Dynamic_Index

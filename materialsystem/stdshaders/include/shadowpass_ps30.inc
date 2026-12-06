@@ -40,7 +40,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	shadowpass_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	shadowpass_ps30_Static_Index(  )
 	{
 		m_nALPHATEST = 0;
 		m_nMULTITEXTURE = 0;
@@ -87,7 +87,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	shadowpass_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	shadowpass_ps30_Dynamic_Index(  )
 	{
 		m_nSHADOW_MODE = 0;
 		m_nRADIOSITY = 0;

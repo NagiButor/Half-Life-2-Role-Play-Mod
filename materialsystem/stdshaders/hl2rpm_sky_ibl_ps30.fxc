@@ -12,12 +12,16 @@
 //=============================================================================//
 
 // STATIC:		"LEVEL"					"0..4"
+// STATIC:		"PROBE"					"0..1"
 
 #include "common_ps_fxc.h"
 #include "common_pbr_fxc.h"
 #include "hl2rpm_sky_fxc.h"
 
-sampler sSkyView				: register( s0 ); // LEVEL 0: SkyView LUT; LEVEL 1..4: _rt_hl2rpm_sky_ibl_src (128x128)
+sampler sSkyView				: register( s0 ); // LEVEL 0: SkyView LUT; LEVEL 1..4: _rt_hl2rpm_{sky,env}_ibl_src (128x128)
+#if PROBE && LEVEL == 0
+sampler sEnvFaces				: register( s1 ); // 384x256 FP16 3x2 atlas of 128x128 real-time 360 camera faces (+X,-X,+Y / -Y,+Z,-Z)
+#endif
 
 const float4 g_vecSunDir		: register( c0 ); // xyz sun/moon direction, w sun elevation factor (0 night .. 1 day)
 const float4 g_vecSkySeen		: register( c1 ); // x sky exposure, y cloud coverage, z cloud hide scale, w LUT valid (>1.5 linear HDR)
@@ -84,6 +88,66 @@ float3 SampleOctSrc( float3 dir )
 	return tex2Dlod( sSkyView, float4( uv, 0.0f, 0.0f ) ).rgb;
 }
 
+#if PROBE && LEVEL == 0
+// Samples the 384x256 (3x2 grid of 128x128) real-time camera cubemap atlas matching Source Engine AngleVectors:
+//   Face 0 (+X): QAngle(  0,   0, 0) @ (  0,   0)
+//   Face 1 (-X): QAngle(  0, 180, 0) @ (128,   0)
+//   Face 2 (+Y): QAngle(  0,  90, 0) @ (256,   0)
+//   Face 3 (-Y): QAngle(  0, -90, 0) @ (  0, 128)
+//   Face 4 (+Z): QAngle(-90,   0, 0) @ (128, 128)
+//   Face 5 (-Z): QAngle( 90,   0, 0) @ (256, 128)
+float4 SampleEnvFacesAtlas( float3 d )
+{
+	const float3 ad = abs( d );
+	float2 faceOrigin;
+	float2 uv;
+	if ( ad.x >= ad.y && ad.x >= ad.z )
+	{
+		const float inv = 0.5f / max( ad.x, 1e-5f );
+		if ( d.x >= 0.0f )
+		{
+			faceOrigin = float2( 0.0f, 0.0f );
+			uv = float2( 0.5f - d.y * inv, 0.5f - d.z * inv );
+		}
+		else
+		{
+			faceOrigin = float2( 128.0f, 0.0f );
+			uv = float2( 0.5f + d.y * inv, 0.5f - d.z * inv );
+		}
+	}
+	else if ( ad.y >= ad.z )
+	{
+		const float inv = 0.5f / max( ad.y, 1e-5f );
+		if ( d.y >= 0.0f )
+		{
+			faceOrigin = float2( 256.0f, 0.0f );
+			uv = float2( 0.5f + d.x * inv, 0.5f - d.z * inv );
+		}
+		else
+		{
+			faceOrigin = float2( 0.0f, 128.0f );
+			uv = float2( 0.5f - d.x * inv, 0.5f - d.z * inv );
+		}
+	}
+	else
+	{
+		const float inv = 0.5f / max( ad.z, 1e-5f );
+		if ( d.z >= 0.0f )
+		{
+			faceOrigin = float2( 128.0f, 128.0f );
+			uv = float2( 0.5f - d.y * inv, 0.5f + d.x * inv );
+		}
+		else
+		{
+			faceOrigin = float2( 256.0f, 128.0f );
+			uv = float2( 0.5f - d.y * inv, 0.5f - d.x * inv );
+		}
+	}
+	const float2 px = faceOrigin + 0.5f + saturate( uv ) * 127.0f;
+	return tex2Dlod( sEnvFaces, float4( px * float2( 1.0f / 384.0f, 1.0f / 256.0f ), 0.0f, 0.0f ) );
+}
+#endif
+
 float4 main( const PS_INPUT In ) : COLOR
 {
 	// Exact pixel-center octahedral direction for tile of size g_vecGroundColor.w (128 or 64)
@@ -149,8 +213,15 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Ground hemisphere: smoothly transitions from horizon haze into grounded bounce color (prevents bright blue floor bounce!)
 	const float3 groundCol = lerp( g_vecGroundColor.rgb * 1.15f, g_vecGroundColor.rgb * 0.45f, saturate( -N.z * 1.3f ) );
 	const float flUpMask = smoothstep( -0.06f, 0.06f, N.z );
-	const float3 finalEnv = lerp( groundCol, skyCol, flUpMask );
-	return float4( min( max( finalEnv, 0.0f ), 8.0f ), 1.0f );
+	float3 finalEnv = lerp( groundCol, skyCol, flUpMask );
+#if PROBE
+	{
+		// Composite real-time 360 scene geometry (alpha=1) over live procedural sky (alpha=0)
+		const float4 faceTap = SampleEnvFacesAtlas( N );
+		finalEnv = lerp( finalEnv, min( max( faceTap.rgb, 0.0f ), 12.0f ), saturate( faceTap.a ) );
+	}
+#endif
+	return float4( min( max( finalEnv, 0.0f ), 12.0f ), 1.0f );
 
 #elif LEVEL == 4
 	// Cosine-weighted hemisphere diffuse irradiance (36 Fibonacci hemisphere samples)

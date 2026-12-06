@@ -16,7 +16,7 @@
 class lightingpass_global_ps30_Static_Index
 {
 public:
-	lightingpass_global_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	lightingpass_global_ps30_Static_Index(  )
 	{
 	}
 
@@ -45,7 +45,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	lightingpass_global_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	lightingpass_global_ps30_Dynamic_Index(  )
 	{
 		m_nHAS_SHADOW = 0;
 #ifdef _DEBUG

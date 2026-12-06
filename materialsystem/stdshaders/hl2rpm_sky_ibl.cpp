@@ -15,6 +15,7 @@ extern bool HL2RPM_GetSkySeenConstants( float *pLightDir4, float *pParams4 );
 BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( LEVEL, SHADER_PARAM_TYPE_INTEGER, "0", "0 = sharp sky, 1..3 = GGX prefilter, 4 = diffuse irradiance" )
+		SHADER_PARAM( PROBE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = procedural sky IBL, 1 = real-time 360 camera environment probe IBL" )
 		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Hillaire sky-view LUT" )
 	END_SHADER_PARAMS
 
@@ -22,6 +23,8 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 	{
 		if ( !params[LEVEL]->IsDefined() )
 			params[LEVEL]->SetIntValue( 0 );
+		if ( !params[PROBE]->IsDefined() )
+			params[PROBE]->SetIntValue( 0 );
 		if ( !params[SKYVIEWLUT]->IsDefined() )
 			params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
 	}
@@ -40,6 +43,7 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 	SHADER_DRAW
 	{
 		const int iLevel = clamp( params[LEVEL]->GetIntValue(), 0, 4 );
+		const int iProbe = clamp( params[PROBE]->GetIntValue(), 0, 1 );
 
 		SHADOW_STATE
 		{
@@ -50,6 +54,11 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 			pShaderShadow->EnableSRGBWrite( false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			if ( iProbe == 1 && iLevel == 0 )
+			{
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			}
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( screenspace_vs30 );
@@ -57,6 +66,7 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 
 			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_sky_ibl_ps30 );
 			SET_STATIC_PIXEL_SHADER_COMBO( LEVEL, iLevel );
+			SET_STATIC_PIXEL_SHADER_COMBO( PROBE, iProbe );
 			SET_STATIC_PIXEL_SHADER( hl2rpm_sky_ibl_ps30 );
 		}
 		DYNAMIC_STATE
@@ -75,10 +85,19 @@ BEGIN_VS_SHADER( HL2RPM_SKY_IBL, "" )
 					BindTexture( SHADER_SAMPLER0, SKYVIEWLUT );
 				else
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_BLACK );
+
+				if ( iProbe == 1 )
+				{
+					ITexture *pFaces = GetDeferredExt()->GetTexture_EnvFaces();
+					if ( pFaces && !pFaces->IsError() )
+						BindTexture( SHADER_SAMPLER1, pFaces );
+					else
+						pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_BLACK );
+				}
 			}
 			else
 			{
-				ITexture *pSrc = GetDeferredExt()->GetTexture_SkyIBLSrc();
+				ITexture *pSrc = ( iProbe == 1 ) ? GetDeferredExt()->GetTexture_EnvIBLSrc() : GetDeferredExt()->GetTexture_SkyIBLSrc();
 				if ( pSrc && !pSrc->IsError() )
 					BindTexture( SHADER_SAMPLER0, pSrc );
 				else

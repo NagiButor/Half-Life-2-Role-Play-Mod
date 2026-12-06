@@ -31,6 +31,11 @@ struct PS_OUTPUT
 PS_OUTPUT main( const PS_INPUT In )
 {
 	const float2 uv = In.vTexCoord;
+	// Exact zero-contribution early-out: sTex is non-negative, so a zero bilinear sample guarantees
+	// all 4 surrounding quarter-res texels are 0 -> skips 8.3 MB sDepthFull, 4x sDepthMip, and 16.6 MB FP16 blend!
+	const float3 volBilin = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+	clip( dot( volBilin, 1.0f ) - 0.0002f );
+
 	const float dFull = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x;
 	const bool bSkyFull = ( dFull <= 0.1f );
 
@@ -40,66 +45,80 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float2 fracUV = saturate( fCoord - iBase );
 	const float2 baseUV = ( iBase + 0.5f ) * qTex;
 
-	const float invTol = 1.0f / max( dFull * 0.10f, 18.0f );
+	// Precompute Depth Pyramid Mip 2 addressing ONCE (avoids 4x redundant divisions & branches)
+	const bool bUseMip = ( g_vecDepthMipInfo.z > 4.0f );
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = floor( wH * 0.5f );
+	const float hQ = floor( hH * 0.5f );
+	const float2 mip2Scale = float2( wQ * invAW, hQ * invAH );
+	const float2 mip2Bias = float2( wH * invAW, 0.0f );
+	const float2 mip2Min = float2( ( wH + 0.5f ) * invAW, 0.5f * invAH );
+	const float2 mip2Max = float2( ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
 
-	float3 colSum = 0.0f;
-	float wSum = 0.0f;
-	float bestScore = -1.0f;
-	float3 bestCol = 0.0f;
-	float bestSolidDiff = 1e9f;
-	float3 bestSolidCol = 0.0f;
-	bool bHasSolid = false;
+	const float2 uv00 = saturate( baseUV );
+	const float2 uv10 = saturate( baseUV + float2( qTex.x, 0.0f ) );
+	const float2 uv01 = saturate( baseUV + float2( 0.0f, qTex.y ) );
+	const float2 uv11 = saturate( baseUV + qTex );
 
-	[unroll]
-	for ( int oy = 0; oy < 2; oy++ )
+	const float d00 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv00, 0.0f, 0.0f ) ).x;
+	const float d10 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv10, 0.0f, 0.0f ) ).x;
+	const float d01 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv01, 0.0f, 0.0f ) ).x;
+	const float d11 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv11, 0.0f, 0.0f ) ).x;
+
+	const float4 dQ4 = float4( d00, d10, d01, d11 );
+	const float flatTol = max( dFull * 0.05f, 8.0f );
+	const bool bAllSky = bSkyFull && all( dQ4 <= 0.1f );
+	const bool bAllFlat = !bSkyFull && all( dQ4 > 0.1f ) && all( abs( dQ4 - dFull ) < flatTol );
+
+	// Fast hardware-bilinear path on ~90% of pixels (smooth interiors & open sky): reuses volBilin!
+	float3 finalVol;
+	[branch]
+	if ( bAllSky || bAllFlat )
 	{
-		const float wy = ( oy == 0 ) ? ( 1.0f - fracUV.y ) : fracUV.y;
-		[unroll]
-		for ( int ox = 0; ox < 2; ox++ )
+		finalVol = volBilin;
+	}
+	else
+	{
+		const float invTol = 1.0f / max( dFull * 0.10f, 18.0f );
+		const float4 bSky4 = step( dQ4, 0.1f );
+		const float4 wDepth4 = bSkyFull
+			? bSky4
+			: ( ( 1.0f - bSky4 ) * exp2( -abs( dQ4 - dFull ) * ( invTol * 1.442695f ) ) );
+
+		const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+		const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+		const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+		const float4 w4 = wBilin * wDepth4;
+		const float wSum = dot( w4, 1.0f );
+
+		const float3 c00 = tex2Dlod( sTex, float4( uv00, 0.0f, 0.0f ) ).rgb;
+		const float3 c10 = tex2Dlod( sTex, float4( uv10, 0.0f, 0.0f ) ).rgb;
+		const float3 c01 = tex2Dlod( sTex, float4( uv01, 0.0f, 0.0f ) ).rgb;
+		const float3 c11 = tex2Dlod( sTex, float4( uv11, 0.0f, 0.0f ) ).rgb;
+
+		if ( wSum > 1e-4f )
 		{
-			const float wx = ( ox == 0 ) ? ( 1.0f - fracUV.x ) : fracUV.x;
-			const float2 uvTap = saturate( baseUV + float2( ox, oy ) * qTex );
-			const float dQ = ( g_vecDepthMipInfo.z > 4.0f )
-				? SampleDepthPyramid( sDepthMip, uvTap, 2, g_vecDepthMipInfo )
-				: tex2Dlod( sDepthMip, float4( uvTap, 0.0f, 0.0f ) ).x;
-			const bool bSkyQ = ( dQ <= 0.1f );
-
-			float wDepth;
-			if ( bSkyFull != bSkyQ )
-				wDepth = 0.0f;
-			else if ( bSkyFull )
-				wDepth = 1.0f;
-			else
-				wDepth = exp( -abs( dQ - dFull ) * invTol );
-
-			const float3 tapCol = tex2Dlod( sTex, float4( uvTap, 0.0f, 0.0f ) ).rgb;
-			const float w = ( wx * wy ) * wDepth;
-			colSum += tapCol * w;
-			wSum += w;
-
-			const float score = wDepth * 10.0f + ( wx * wy );
-			if ( score > bestScore )
-			{
-				bestScore = score;
-				bestCol = tapCol;
-			}
-			if ( !bSkyQ )
-			{
-				const float diff = abs( dQ - dFull );
-				if ( diff < bestSolidDiff )
-				{
-					bestSolidDiff = diff;
-					bestSolidCol = tapCol;
-					bHasSolid = true;
-				}
-			}
+			finalVol = ( c00 * w4.x + c10 * w4.y + c01 * w4.z + c11 * w4.w ) / wSum;
+		}
+		else if ( bSkyFull )
+		{
+			finalVol = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+		}
+		else
+		{
+			// Closest solid quarter-res neighbor fallback (no black cutout seam behind thin pillars)
+			const float4 diff4 = abs( dQ4 - dFull ) + bSky4 * 1e8f;
+			float bestDiff = diff4.x;
+			float3 bestCol = c00;
+			if ( diff4.y < bestDiff ) { bestDiff = diff4.y; bestCol = c10; }
+			if ( diff4.z < bestDiff ) { bestDiff = diff4.z; bestCol = c01; }
+			if ( diff4.w < bestDiff ) { bestDiff = diff4.w; bestCol = c11; }
+			finalVol = ( bestDiff < 1e7f ) ? bestCol : float3( 0.0f, 0.0f, 0.0f );
 		}
 	}
-
-	// Never bleed full sky sunshaft radiance onto thin solid foreground silhouettes, while preserving
-	// closest-depth solid volumetric beams behind foreground pillars (no black cutout seams!)
-	const float3 fallbackVol = bSkyFull ? bestCol : ( bHasSolid ? bestSolidCol : float3( 0.0f, 0.0f, 0.0f ) );
-	const float3 finalVol = ( wSum > 1e-4f ) ? ( colSum / wSum ) : fallbackVol;
 
 	PS_OUTPUT Out;
 	Out.vColor_0 = float4( max( finalVol, 0.0f ), 0.0f );

@@ -23,6 +23,7 @@
 #include "deferred/deferred_gi.h"
 #include "deferred/deferred_postfx.h"
 #include "deferred/deferred_occlusion.h"
+#include "deferred/deferred_gpuprof.h"
 #include "deferred/deferred_shadowcache.h"
 
 #include "tier0/memdbgon.h"
@@ -1792,11 +1793,15 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 	}
 
 	if ( bSunShafts )
+	{
+		GPUPROF_SCOPE( "vol_sun" );
 		WeatherRender_SunShafts( view, pVolumBuffer0 );
+	}
 
 	const bool doBlur = r_deferred_volumetrics_blur.GetBool() && ( m_bDrawVolumetrics || drawSunVolumetrics || bSunShafts );
 	if ( doBlur )
 	{
+		GPUPROF_SCOPE( "vol_blur" );
 		const int vw = Max( 1, pVolumBuffer0->GetActualWidth() );
 		const int vh = Max( 1, pVolumBuffer0->GetActualHeight() );
 		pRenderContext->PushRenderTargetAndViewport( pVolumBuffer1 );
@@ -1814,10 +1819,13 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
-	pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_BLEND ),
-	                                          view.x, view.y, view.width, view.height,
-	                                          0, 0, view.width - 1, view.height - 1,
-	                                          view.width, view.height );
+	{
+		GPUPROF_SCOPE( "vol_blend" );
+		pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_BLEND ),
+		                                          view.x, view.y, view.width, view.height,
+		                                          0, 0, view.width - 1, view.height - 1,
+		                                          view.width, view.height );
+	}
 }
 
 void CLightingManager::DoSceneDebug()

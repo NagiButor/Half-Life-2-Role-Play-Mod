@@ -52,6 +52,9 @@ void InitSSAORTs()
 
 	// HL2RPM: allocate SSAO buffers at exact half resolution (saves ~12 MB VRAM at 1080p
 	// and avoids unused 3/4 quadrant bandwidth; flUVScale adapts dynamically below).
+	// Release prior references first so RT_SIZE_LITERAL targets can shrink/grow on resolution changes.
+	g_tex_SSAO.Shutdown();
+	g_tex_SSAOBlur.Shutdown();
 	g_tex_SSAO.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssao", 2, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_NONE, flags ) );
 	g_tex_SSAOBlur.Init( CreateFrameSizedRT( "_rt_hl2rpm_ssao_blur", 2, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_NONE, flags ) );
 

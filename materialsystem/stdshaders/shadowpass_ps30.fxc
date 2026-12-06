@@ -130,10 +130,11 @@ float depth;
 #endif
 	const float rawDepth = depth;
 
+#if SHADOWMAPPING_USE_COLOR || SHADOW_MODE == DEFERRED_SHADOW_MODE_DPSM
 	// Bias Free Shadow Mapping: d + fwidth(d) * (1 + pcfRadius)
-	// Mapbase's high-quality PCF uses 5x5 filtering (radius 2)
 	// Added epsilon (1e-6f) to prevent zero-bias singularities on flat surfaces
 	depth += ( fwidth( depth ) + 1.0e-6f ) * 3.0f;
+#endif
 
 #if SHADOWMAPPING_USE_COLOR
 	Out.vColor_0 = float4( depth.xxx, 1 );

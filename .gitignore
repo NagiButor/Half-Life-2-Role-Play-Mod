@@ -61,6 +61,7 @@ config.cfg
 .vs/
 __pycache__/
 *.pyc
+*.blend1
 
 # Local AI-client directory junctions; canonical skills are in AI_instructions/skills.
 .agents/skills/

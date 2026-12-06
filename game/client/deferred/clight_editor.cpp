@@ -1077,6 +1077,8 @@ void CLightingEditor::ImportWorldLightsToEditor()
 			continue;
 		if ( DeferredWeaponLights_IsWeaponLight( pSrc ) )
 			continue;
+		if ( pSrc->iShadowExcludeEntIndex >= 0 )
+			continue;
 
 		KeyValues *pKV = pSrc->AllocateAsKeyValues();
 		if ( pKV == NULL )

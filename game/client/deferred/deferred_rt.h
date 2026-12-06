@@ -46,6 +46,10 @@ ITexture *GetDefRT_SkyIBL();
 ITexture *GetDefRT_SSR();
 ITexture *GetDefRT_SSRBlur();
 ITexture *GetDefRT_PuddleRefl();
+ITexture *GetDefRT_EnvFace();
+ITexture *GetDefRT_EnvFaces();
+ITexture *GetDefRT_EnvIBLSrc();
+ITexture *GetDefRT_EnvIBL();
 void GetDefRT_DepthMipLayout( int &wHalf, int &hHalf, int &atlasW, int &atlasH );
 
 ITexture *GetDefRT_RadiosityBuffer( int index );
@@ -65,6 +69,7 @@ int GetShadowResolution_Point_LOD2();
 
 ITexture *GetShadowColorRT_Ortho( int index );
 ITexture *GetShadowDepthRT_Ortho( int index );
+ITexture *GetShadowNullRT_Ortho();
 
 ITexture *GetShadowColorRT_Proj( int index );
 ITexture *GetShadowDepthRT_Proj( int index );

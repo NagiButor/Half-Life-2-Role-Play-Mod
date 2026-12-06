@@ -12,7 +12,7 @@
 class weather_clouds_ps30_Static_Index
 {
 public:
-	weather_clouds_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	weather_clouds_ps30_Static_Index(  )
 	{
 	}
 
@@ -28,7 +28,7 @@ public:
 class weather_clouds_ps30_Dynamic_Index
 {
 public:
-	weather_clouds_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	weather_clouds_ps30_Dynamic_Index(  )
 	{
 	}
 

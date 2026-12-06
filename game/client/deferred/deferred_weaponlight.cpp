@@ -300,7 +300,9 @@ void DeferredWeaponLights_Update( const Vector &vecViewOrigin )
 			}
 
 			// World sprite attached to a moving/weapon/item/NPC parent entity
-			if ( pParent && !pParent->IsDormant() && pParent != pLocal )
+			// Skip vehicles: vehicles manage their own per-lamp deferred headlights, brake lights, and hazard blinkers
+			// (averaging corner hazard sprites would otherwise place a bogus orange blob in the center of the car!).
+			if ( pParent && !pParent->IsDormant() && pParent != pLocal && pParent->GetClientVehicle() == NULL )
 			{
 				const int iParentIdx = pParent->entindex();
 				Vector vecSprPos = pSprite->GetRenderOrigin();

@@ -46,12 +46,12 @@ static const csm_quality_preset_t g_CSMPresets[] =
 	{ 2,        1024,  3000.0f,  0.92f, { 1, 4, 8, 8 } },	// Very Low
 	{ 3,        1024,  4500.0f,  0.92f, { 1, 2, 6, 8 } },	// Low
 	{ 3,        1536,  6000.0f,  0.92f, { 1, 2, 4, 8 } },	// Medium
-	// (every cascade re-render is a full scene pass - ~2 ms on an open map on a GTX 960M;
-	// a still camera doesn't need the second one every frame: moving, turning and the
-	// sun moving force an update anyway, see ShouldUpdateCascade)
-	{ 4,        2048,  7000.0f,  0.95f, { 1, 2, 3, 6 } },	// High
-	{ 4,        2048,  9000.0f,  0.96f, { 1, 2, 3, 6 } },	// Very High
-	{ 4,        2048, 12000.0f,  0.97f, { 1, 2, 3, 6 } },	// Ultra
+	// (ShouldUpdateCascade already triggers immediately on camera move >4%, turn >7 deg,
+	// sun snap, or visible NPC inside cascade; keep static distant cascades from blindly
+	// re-rasterizing static buildings every 2-3 frames when steady)
+	{ 4,        2048,  7000.0f,  0.95f, { 1, 4, 10, 20 } },	// High
+	{ 4,        2048,  9000.0f,  0.96f, { 1, 4, 10, 20 } },	// Very High
+	{ 4,        2048, 12000.0f,  0.97f, { 1, 4, 10, 20 } },	// Ultra
 };
 
 COMPILE_TIME_ASSERT( SHADOW_NUM_CASCADES >= 4 );

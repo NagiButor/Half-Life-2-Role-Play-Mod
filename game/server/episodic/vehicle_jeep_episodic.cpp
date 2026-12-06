@@ -326,8 +326,11 @@ BEGIN_DATADESC( CPropJeepEpisodic )
 	DEFINE_ARRAY( m_hWheelDust, FIELD_EHANDLE, NUM_WHEEL_EFFECTS ),
 	DEFINE_ARRAY( m_hWheelWater, FIELD_EHANDLE, NUM_WHEEL_EFFECTS ),
 	DEFINE_ARRAY( m_hHazardLights, FIELD_EHANDLE, NUM_HAZARD_LIGHTS ),
+	DEFINE_ARRAY( m_hDriveLights, FIELD_EHANDLE, NUM_HAZARD_LIGHTS ),
 	DEFINE_FIELD( m_flCargoStartTime, FIELD_TIME ),
 	DEFINE_FIELD( m_bBlink, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bHazardBlinkOn, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bBraking, FIELD_BOOLEAN ),
 #ifdef MAPBASE
 	DEFINE_KEYFIELD( m_bNoHazardLights, FIELD_BOOLEAN, "NoHazardLights" ),
 #endif
@@ -385,6 +388,8 @@ IMPLEMENT_SERVERCLASS_ST(CPropJeepEpisodic, DT_CPropJeepEpisodic)
 
 	//CNetworkArray( int, m_iRadarContactType, RADAR_MAX_CONTACTS );
 	SendPropArray( SendPropInt(SENDINFO_ARRAY(m_iRadarContactType), RADAR_CONTACT_TYPE_BITS ), m_iRadarContactType ),
+	SendPropBool( SENDINFO( m_bHazardBlinkOn ) ),
+	SendPropBool( SENDINFO( m_bBraking ) ),
 END_SEND_TABLE()
 
 
@@ -400,6 +405,8 @@ m_flNextAvoidBroadcastTime( 0.0f )
 	m_bHasGun = false;
 	m_bUnableToFire = true;
 	m_bRadarDetectsEnemies = false;
+	m_bHazardBlinkOn = false;
+	m_bBraking = false;
 }
 
 
@@ -425,6 +432,15 @@ void CPropJeepEpisodic::UpdateOnRemove( void )
 	}
 
 	DestroyHazardLights();
+
+	for ( int i = 0; i < NUM_HAZARD_LIGHTS; i++ )
+	{
+		if ( m_hDriveLights[i] != NULL )
+		{
+			UTIL_Remove( m_hDriveLights[i] );
+			m_hDriveLights[i] = NULL;
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -454,6 +470,15 @@ void CPropJeepEpisodic::EnterVehicle( CBaseCombatCharacter *pPassenger )
 
 	// Turn our hazards off!
 	DestroyHazardLights();
+
+	for ( int i = 0; i < NUM_HAZARD_LIGHTS; i++ )
+	{
+		if ( m_hDriveLights[i] != NULL )
+		{
+			UTIL_Remove( m_hDriveLights[i] );
+			m_hDriveLights[i] = NULL;
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1085,6 +1110,13 @@ void CPropJeepEpisodic::Think( void )
 	// Update the radar, of course.
 	UpdateRadar();
 
+	// HL2RPM: track live braking/handbrake state and update headlight/taillight glow sprites
+	{
+		const vehicle_controlparams_t &ctrl = m_VehiclePhysics.GetVehicleControls();
+		m_bBraking = ( GetDriver() != NULL ) && ( ctrl.brakepedal || ctrl.brake > 0.05f || ctrl.handbrake );
+		UpdateDrivingLightSprites();
+	}
+
 	if ( m_hCargoTrigger && !m_hCargoProp && !m_hCargoTrigger->m_pfnTouch )
 	{
 		m_hCargoTrigger->Enable();
@@ -1328,22 +1360,21 @@ static void KillBlockingEnemyNPCs( CBasePlayer *pPlayer, CBaseEntity *pVehicleEn
 
 void CPropJeepEpisodic::DriveVehicle( float flFrameTime, CUserCmd *ucmd, int iButtonsDown, int iButtonsReleased )
 {
-	/* The car headlight hurts perf, there's no timer to turn it off automatically,
-	   and we haven't built any gameplay around it.
-
-	   Furthermore, I don't think I've ever seen a playtester turn it on.
-	
+	// HL2RPM: toggle realistic deferred Jalopy headlights on F (impulse 100)
 	if ( ucmd->impulse == 100 )
 	{
-		if (HeadlightIsOn())
+		if ( HeadlightIsOn() )
 		{
 			HeadlightTurnOff();
+			EmitSound( "HL2Player.FlashLightOff" );
 		}
-		else 
+		else
 		{
 			HeadlightTurnOn();
+			EmitSound( "HL2Player.FlashLightOn" );
 		}
-	}*/
+		ucmd->impulse = 0;
+	}
 	
 	if ( ucmd->forwardmove != 0.0f )
 	{
@@ -1406,6 +1437,7 @@ void CPropJeepEpisodic::CreateHazardLights( void )
 
 	// We start off
 	m_bBlink = false;
+	m_bHazardBlinkOn = false;
 
 	// Setup our blink
 	SetContextThink( &CPropJeepEpisodic::HazardBlinkThink, gpGlobals->curtime + 0.1f, "HazardBlink" );
@@ -1424,7 +1456,79 @@ void CPropJeepEpisodic::DestroyHazardLights( void )
 		}
 	}
 
+	m_bHazardBlinkOn = false;
 	SetContextThink( NULL, gpGlobals->curtime, "HazardBlink" );
+}
+
+//-----------------------------------------------------------------------------
+// Purpose: HL2RPM - Front headlight & rear brake/running taillight bulb sprites
+//-----------------------------------------------------------------------------
+void CPropJeepEpisodic::UpdateDrivingLightSprites( void )
+{
+	static const char *s_szAttach[NUM_HAZARD_LIGHTS] =
+	{
+		"rearlight_r",
+		"rearlight_l",
+		"headlight_r",
+		"headlight_l",
+	};
+
+	const bool bHasDriver = ( GetDriver() != NULL );
+	const bool bHeadOn = bHasDriver && HeadlightIsOn();
+	const bool bBrakeOn = bHasDriver && m_bBraking;
+	const bool bNeedRear = bBrakeOn || bHeadOn;
+	const bool bNeedFront = bHeadOn;
+
+	for ( int i = 0; i < NUM_HAZARD_LIGHTS; i++ )
+	{
+		const bool bIsRear = ( i < 2 );
+		const bool bWant = bIsRear ? bNeedRear : bNeedFront;
+		if ( !bWant )
+		{
+			if ( m_hDriveLights[i] != NULL )
+			{
+				m_hDriveLights[i]->TurnOff();
+			}
+			continue;
+		}
+
+		if ( m_hDriveLights[i] == NULL )
+		{
+			m_hDriveLights[i] = CSprite::SpriteCreate( s_szHazardSprite, GetLocalOrigin(), false );
+			if ( m_hDriveLights[i] )
+			{
+				m_hDriveLights[i]->SetTransparency( kRenderWorldGlow, 255, 240, 200, 255, kRenderFxNoDissipation );
+				m_hDriveLights[i]->SetAttachment( this, LookupAttachment( s_szAttach[i] ) );
+				m_hDriveLights[i]->SetGlowProxySize( 2.0f );
+			}
+		}
+
+		if ( m_hDriveLights[i] )
+		{
+			if ( bIsRear )
+			{
+				if ( bBrakeOn )
+				{
+					m_hDriveLights[i]->SetColor( 255, 20, 8 );
+					m_hDriveLights[i]->SetScale( 0.85f );
+					m_hDriveLights[i]->SetBrightness( 255, 0.04f );
+				}
+				else
+				{
+					m_hDriveLights[i]->SetColor( 255, 14, 5 );
+					m_hDriveLights[i]->SetScale( 0.55f );
+					m_hDriveLights[i]->SetBrightness( 115, 0.08f );
+				}
+			}
+			else
+			{
+				m_hDriveLights[i]->SetColor( 255, 238, 195 );
+				m_hDriveLights[i]->SetScale( 0.65f );
+				m_hDriveLights[i]->SetBrightness( 220, 0.06f );
+			}
+			m_hDriveLights[i]->TurnOn();
+		}
+	}
 }
 
 #ifdef MAPBASE
@@ -1560,6 +1664,7 @@ void CPropJeepEpisodic::HazardBlinkThink( void )
 			}
 		}
 
+		m_bHazardBlinkOn = false;
 		SetContextThink( &CPropJeepEpisodic::HazardBlinkThink, gpGlobals->curtime + 0.25f, "HazardBlink" );
 	}
 	else
@@ -1573,6 +1678,7 @@ void CPropJeepEpisodic::HazardBlinkThink( void )
 			}
 		}
 
+		m_bHazardBlinkOn = true;
 		SetContextThink( &CPropJeepEpisodic::HazardBlinkThink, gpGlobals->curtime + 0.5f, "HazardBlink" );
 	}
 

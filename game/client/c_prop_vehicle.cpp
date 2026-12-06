@@ -391,8 +391,17 @@ void C_PropVehicleDriveable::RestrictView( float *pYawBounds, float *pPitchBound
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
+extern bool RPMTP_IsVehicleThirdPersonActive();
+extern void RPMTP_VehicleUpdateAngles( C_BasePlayer *pLocalPlayer, C_BaseEntity *pVehEnt, CUserCmd *pCmd );
+
 void C_PropVehicleDriveable::UpdateViewAngles( C_BasePlayer *pLocalPlayer, CUserCmd *pCmd )
 {
+	if ( RPMTP_IsVehicleThirdPersonActive() )
+	{
+		RPMTP_VehicleUpdateAngles( pLocalPlayer, this, pCmd );
+		return;
+	}
+
 	if ( r_VehicleViewClamp.GetInt() )
 	{
 		float pitchBounds[2] = { -85.0f, 25.0f };
