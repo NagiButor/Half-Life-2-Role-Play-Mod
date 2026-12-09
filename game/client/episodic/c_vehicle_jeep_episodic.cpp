@@ -276,8 +276,8 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 		posRear[1] = vecOrigin - vecCarFwd * 84.0f + vecCarRight * 28.0f + vecCarUp * 34.0f;
 	}
 
-	ConVarRef flashlightShadows( "r_flashlightdepthtexture" );
-	ConVarRef flashlightVolumetrics( "r_flashlightvolumetrics" );
+	static ConVarRef flashlightShadows( "r_flashlightdepthtexture" );
+	static ConVarRef flashlightVolumetrics( "r_flashlightvolumetrics" );
 	const bool bAllowShadows = !flashlightShadows.IsValid() || flashlightShadows.GetBool();
 	const bool bAllowVolumetrics = flashlightVolumetrics.IsValid() && flashlightVolumetrics.GetBool();
 	const int nSelfEntIndex = entindex();
@@ -300,9 +300,12 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 			}
 
 			def_light_t *pLight = m_pFrontLight[i];
+			const Vector vecOldPos = pLight->pos;
+			const QAngle angOld = pLight->ang;
+			const uint8 iOldType = pLight->iLighttype;
 			const float flOldRadius = pLight->flRadius;
 			const float flOldOuter = pLight->flSpotCone_Outer;
-			const uint8 iOldFlags = pLight->iFlags;
+			const uint16 iOldFlags = pLight->iFlags;
 
 			if ( !pLight->HasCookie() || !pLight->IsCookieReady() )
 			{
@@ -347,12 +350,18 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 				pLight->iFlags &= ~DEFLIGHT_VOLUMETRICS_ENABLED;
 
 			const bool bMeshDirty = bCreated
+				|| iOldType != pLight->iLighttype
 				|| fabsf( pLight->flRadius - flOldRadius ) > 0.5f
 				|| fabsf( pLight->flSpotCone_Outer - flOldOuter ) > 1e-4f
 				|| ( ( pLight->iFlags ^ iOldFlags ) & DEFLIGHT_VOLUMETRICS_ENABLED ) != 0;
+			const bool bXFormDirty = bMeshDirty
+				|| vecOldPos.DistToSqr( pLight->pos ) > 1e-4f
+				|| fabsf( AngleDiff( angOld.x, pLight->ang.x ) ) > 1e-3f
+				|| fabsf( AngleDiff( angOld.y, pLight->ang.y ) ) > 1e-3f
+				|| fabsf( AngleDiff( angOld.z, pLight->ang.z ) ) > 1e-3f;
 			if ( bMeshDirty )
 				pLight->MakeDirtyAll();
-			else
+			else if ( bXFormDirty )
 				pLight->MakeDirtyXForms();
 		}
 		else if ( m_flHazardFade > 0.005f )
@@ -366,9 +375,12 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 			}
 
 			def_light_t *pLight = m_pFrontLight[i];
+			const Vector vecOldPos = pLight->pos;
+			const QAngle angOld = pLight->ang;
+			const uint8 iOldType = pLight->iLighttype;
 			const float flOldRadius = pLight->flRadius;
 			const float flOldOuter = pLight->flSpotCone_Outer;
-			const uint8 iOldFlags = pLight->iFlags;
+			const uint16 iOldFlags = pLight->iFlags;
 
 			if ( pLight->HasCookie() )
 			{
@@ -399,12 +411,18 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 			pLight->iShadowExcludeEntIndex = nSelfEntIndex;
 
 			const bool bMeshDirty = bCreated
+				|| iOldType != pLight->iLighttype
 				|| fabsf( pLight->flRadius - flOldRadius ) > 0.5f
 				|| fabsf( pLight->flSpotCone_Outer - flOldOuter ) > 1e-4f
 				|| ( ( pLight->iFlags ^ iOldFlags ) & DEFLIGHT_VOLUMETRICS_ENABLED ) != 0;
+			const bool bXFormDirty = bMeshDirty
+				|| vecOldPos.DistToSqr( pLight->pos ) > 1e-4f
+				|| fabsf( AngleDiff( angOld.x, pLight->ang.x ) ) > 1e-3f
+				|| fabsf( AngleDiff( angOld.y, pLight->ang.y ) ) > 1e-3f
+				|| fabsf( AngleDiff( angOld.z, pLight->ang.z ) ) > 1e-3f;
 			if ( bMeshDirty )
 				pLight->MakeDirtyAll();
-			else
+			else if ( bXFormDirty )
 				pLight->MakeDirtyXForms();
 		}
 		else
@@ -447,6 +465,9 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 		}
 
 		def_light_t *pLight = m_pRearLight[i];
+		const Vector vecOldPos = pLight->pos;
+		const QAngle angOld = pLight->ang;
+		const uint8 iOldType = pLight->iLighttype;
 		const float flOldRadius = pLight->flRadius;
 		const float flOldOuter = pLight->flSpotCone_Outer;
 
@@ -475,11 +496,17 @@ void C_PropJeepEpisodic::UpdateDeferredLights( void )
 		pLight->iFlags |= DEFLIGHT_ENABLED;
 
 		const bool bMeshDirty = bCreated
+			|| iOldType != pLight->iLighttype
 			|| fabsf( pLight->flRadius - flOldRadius ) > 0.5f
 			|| fabsf( pLight->flSpotCone_Outer - flOldOuter ) > 1e-4f;
+		const bool bXFormDirty = bMeshDirty
+			|| vecOldPos.DistToSqr( pLight->pos ) > 1e-4f
+			|| fabsf( AngleDiff( angOld.x, pLight->ang.x ) ) > 1e-3f
+			|| fabsf( AngleDiff( angOld.y, pLight->ang.y ) ) > 1e-3f
+			|| fabsf( AngleDiff( angOld.z, pLight->ang.z ) ) > 1e-3f;
 		if ( bMeshDirty )
 			pLight->MakeDirtyAll();
-		else
+		else if ( bXFormDirty )
 			pLight->MakeDirtyXForms();
 	}
 }

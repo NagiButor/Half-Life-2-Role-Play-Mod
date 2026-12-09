@@ -3,22 +3,8 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "rendertexture.h"
 
-extern void InitLockpickRT( IMaterialSystem *pMatSys = NULL );
 extern void ShutdownLockpickRT();
- 
-static ITexture *CreateDeferredGBufferTexture( IMaterialSystem *pMaterialSystem, int index )
-{
-	char name[64];
-	V_snprintf( name, sizeof( name ), "_rt_GBuffer%d", index );
-	return pMaterialSystem->CreateNamedRenderTargetTextureEx2(
-		name,
-		1, 1, RT_SIZE_FULL_FRAME_BUFFER,
-		IMAGE_FORMAT_RGBA16161616F,
-		MATERIAL_RT_DEPTH_SHARED,
-		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT,
-		CREATERENDERTARGETFLAGS_HDR );
-}
- 
+
 class CDeferredClientRenderTargets : public CBaseClientRenderTargets
 {
 	DECLARE_CLASS_GAMEROOT( CDeferredClientRenderTargets, CBaseClientRenderTargets );
@@ -27,15 +13,10 @@ public:
 	{
 		CBaseClientRenderTargets::InitClientRenderTargets( pMaterialSystem, pHardwareConfig );
 
-		if ( !pHardwareConfig || !pHardwareConfig->SupportsPixelShaders_2_b() )
-			return;
-
-		for ( int i = 0; i < DEFERRED_GBUFFER_RT_COUNT; ++i )
-		{
-			m_DeferredGBufferTextures[i].Init( CreateDeferredGBufferTexture( pMaterialSystem, i ) );
-		}
-
-		InitLockpickRT( pMaterialSystem );
+		// Legacy _rt_GBuffer0..3 (4x full-frame RGBA16F = 63.28 MiB @ 1080p) are unused by CDeferredViewRender
+		// (which owns _rt_defAlbedo/_rt_defProjDepth/_rt_defNormals/_rt_defMaterial in deferred_rt.cpp).
+		// InitLockpickRT is also called by deferred_rt.cpp:InitDeferredRTs; keep single allocation there.
+		NOTE_UNUSED( pHardwareConfig );
 	}
 
 	virtual void ShutdownClientRenderTargets( void )

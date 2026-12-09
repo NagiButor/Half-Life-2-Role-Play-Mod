@@ -44,7 +44,7 @@ void CFlashlightEffectDeferred::UpdateLight( const Vector &vecPos, const Vector 
 
 	const float flOldRadius = m_pDefLight->flRadius;
 	const float flOldOuter = m_pDefLight->flSpotCone_Outer;
-	const uint8 iOldFlags = m_pDefLight->iFlags;
+	const uint16 iOldFlags = m_pDefLight->iFlags;
 
 	m_pDefLight->pos = vecPos;
 

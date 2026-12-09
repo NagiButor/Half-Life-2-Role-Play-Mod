@@ -85,6 +85,11 @@ CDeferredExtension::CDeferredExtension()
 
 CDeferredExtension::~CDeferredExtension()
 {
+	if ( m_pflCommonLightData )
+	{
+		m_pflCommonLightData->DeleteThis();
+		m_pflCommonLightData = NULL;
+	}
 }
 
 

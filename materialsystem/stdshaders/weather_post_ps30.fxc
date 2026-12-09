@@ -1,4 +1,8 @@
-// DYNAMIC: "DEBUGVIEW" "0..1"
+// DYNAMIC: "DEBUGVIEW"      "0..1"
+// DYNAMIC: "CAMERA_OUTDOOR" "0..1"
+// DYNAMIC: "HAS_TWILIGHT"   "0..1"
+// DYNAMIC: "IS_HDR"         "0..1"
+// SKIP: $DEBUGVIEW && ($CAMERA_OUTDOOR || $HAS_TWILIGHT || $IS_HDR)
 
 //========= HL2RPM (Phase 2) ==================================================//
 //
@@ -31,6 +35,7 @@ const float4 g_vecLightColor    : register( c7 );
 const float4 g_matRainMap[3]    : register( c8 ); // c8..c10 (DEBUGVIEW only)
 const float4 g_vecRainMap       : register( c11 ); // depth bias, size, texel size, valid
 const float4 g_vecFlags         : register( c12 ); // x fog on, y unused, z night, w debug view
+const float4 g_vecFogPre        : register( c13 ); // x d0*exp(-k*camH), y nearFogBlend, z indoorHeavyFog, w overcastDim*skyExposure
 const float4 g_vecAerialParams  : register( c18 ); // x aerial density /1000u, y falloff /1000u, z start dist (u), w 1/ramp
 const float4 g_vecAerialCtrl    : register( c19 ); // x camSky (0..1), y ssaoUVScale (0 if off), z flSkyMatch (0..1), w indoorFloor
 const float4 g_vecSkyAtmo0      : register( c20 ); // xy lightH, z skyExposure, w skyViewValid (0/1)
@@ -120,44 +125,45 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float3 rd = toPoint / max( dist, 1e-3f );
 
-	// Phase 6: Always check 3D skybox flag & per-pixel SkyVisibility so outdoor fog/aerial
-	// perspective NEVER leaks into closed indoor rooms (06_hall_lamps, gi_test, interiors)!
-	bool bSkybox = IsGBufferSkybox3D( tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) ).a );
-
 	float4 result = float4( 0, 0, 0, 1 );
 
 	// ---------------- height fog + atmospheric aerial perspective
 	[branch]
 	if ( g_vecFlags.x > 0.5f && ( g_vecFog.x > 0.0f || g_vecAerialParams.x > 0.0f ) )
 	{
+#if CAMERA_OUTDOOR
+		// When camSky >= 0.565, camSky*0.85 >= 0.48 -> outdoorMask == 1.0 identically for ALL pixels!
+		// Eliminates 100% of full-res sNormals (8.3 MB) and sSSAO fetches outdoors (mathematically bit-exact!).
+		const float outdoorMask = 1.0f;
+#else
 		// Exact indoor/outdoor isolation:
 		//   - Camera indoors (camSky ~ 0) + pixel indoors (pixSky ~ 0) -> rayOutdoor = 0 (ZERO bright sky fog!)
 		//   - Camera indoors looking out a window/door (pixSky ~ 1)    -> rayOutdoor = 1 (distant street gets aerial haze!)
-		//   - Camera outdoors (camSky ~ 1)                             -> rayOutdoor = 0.85..1.0 (smooth under bridges/eaves)
+		bool bSkybox = IsGBufferSkybox3D( tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) ).a );
 		float pixSky = 1.0f;
 		if ( !bSkybox )
 		{
-			pixSky = ( g_vecAerialCtrl.y > 0.0f )
-				? tex2Dlod( sSSAO, float4( In.vTexCoord * g_vecAerialCtrl.y, 0, 0 ) ).g
-				: smoothstep( 1200.0f, 3200.0f, dist );
+			if ( g_vecAerialCtrl.y > 0.0f )
+				pixSky = tex2Dlod( sSSAO, float4( In.vTexCoord * g_vecAerialCtrl.y, 0, 0 ) ).g;
+			else
+				pixSky = smoothstep( 1200.0f, 3200.0f, dist );
 		}
 		float rayOutdoor = bSkybox ? 1.0f : saturate( max( pixSky, g_vecAerialCtrl.x * 0.85f ) );
 		float outdoorMask = smoothstep( 0.04f, 0.48f, rayOutdoor );
+#endif
 
 		float tauHeight = 0.0f;
 		if ( g_vecFog.x > 0.0f )
 		{
-			float d0 = g_vecFog.x * 0.001f;
 			float k = max( g_vecFog.y * 0.001f, 1e-6f );
-			float camH = g_vecViewOrigin.z - g_vecFog.z;
 			float kdz = clamp( k * toPoint.z, -4.0f, 12.0f );
 			float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
 			// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
-			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dist ), 1.0f, smoothstep( 0.20f, 0.70f, g_vecFog.x ) );
-			tauHeight = d0 * dist * exp2( -k * camH * 1.44269504f ) * shape * nearFogClear;
-			// Indoors: 0% outdoor height fog on normal days; only a subtle dim dust trace in heavy fog/ash weather
-			float indoorHeavyFog = smoothstep( 0.35f, 0.90f, g_vecFog.x ) * 0.06f;
-			tauHeight *= lerp( indoorHeavyFog, 1.0f, outdoorMask );
+			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dist ), 1.0f, g_vecFogPre.y );
+			tauHeight = g_vecFogPre.x * dist * shape * nearFogClear;
+#if !CAMERA_OUTDOOR
+			tauHeight *= lerp( g_vecFogPre.z, 1.0f, outdoorMask );
+#endif
 		}
 
 		float tauAerial = 0.0f;
@@ -171,13 +177,16 @@ float4 main( const PS_INPUT In ) : COLOR
 			float kadz = clamp( ka * toPoint.z, -2.0f, 8.0f );
 			float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
 			tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
+#if !CAMERA_OUTDOOR
 			tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
+#endif
 		}
 
 		float tauTotal = tauHeight + tauAerial;
-		if ( tauTotal > 1e-5f )
+		float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
+		// Skip sub-0.4-LSB FP16 ROP blend RMW on immediate foreground pixels
+		clip( fog - 0.0015f );
 		{
-			float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
 			float dirGate = smoothstep( 700.0f, 2800.0f, dist );
 
 			float3 aerialColor = g_vecFogColor.rgb;
@@ -197,21 +206,19 @@ float4 main( const PS_INPUT In ) : COLOR
 				float3 skyRaw = tex2Dlod( sSkyView, float4( u, v, 0, 0 ) ).rgb + g_vecSkyAtmo2.rgb;
 				float hz = saturate( 1.0f - zClamped );
 				float hz2 = hz * hz;
-				[branch]
-				if ( g_vecSkyAtmo3.w > 0.5f )
-				{
-					float horizonWide = pow( hz, 2.2f );
-					float horizonTight = hz2 * hz2 * hz;
-					float dSun = dot( rayH, float2( g_vecSkyAtmo4.w, g_vecSkyAtmo5.w ) ) * dirGate;
-					float rs = saturate( dSun );
-					float rs2 = rs * rs;
-					float sunSide = rs2 * rs2 * rs2 * rs;
-					float as = saturate( -dSun );
-					float as2 = as * as;
-					float antiSunSide = as2 * as2 * as2 * as;
-					skyRaw += horizonWide * ( g_vecSkyAtmo3.rgb + sunSide * g_vecSkyAtmo4.rgb )
-					        + horizonTight * ( g_vecSkyAtmo5.rgb + sunSide * g_vecSkyAtmo6.rgb + antiSunSide * g_vecSkyAtmo7.rgb );
-				}
+#if HAS_TWILIGHT
+				float horizonWide = pow( max( hz, 1e-5f ), 2.2f );
+				float horizonTight = hz2 * hz2 * hz;
+				float dSun = dot( rayH, float2( g_vecSkyAtmo4.w, g_vecSkyAtmo5.w ) ) * dirGate;
+				float rs = saturate( dSun );
+				float rs2 = rs * rs;
+				float sunSide = rs2 * rs2 * rs2 * rs;
+				float as = saturate( -dSun );
+				float as2 = as * as;
+				float antiSunSide = as2 * as2 * as2 * as;
+				skyRaw += horizonWide * ( g_vecSkyAtmo3.rgb + sunSide * g_vecSkyAtmo4.rgb )
+				        + horizonTight * ( g_vecSkyAtmo5.rgb + sunSide * g_vecSkyAtmo6.rgb + antiSunSide * g_vecSkyAtmo7.rgb );
+#endif
 				skyRaw *= g_vecSkyAtmo1.rgb;
 
 				float skyLum = dot( skyRaw, float3( 0.2126f, 0.7152f, 0.0722f ) );
@@ -221,9 +228,12 @@ float4 main( const PS_INPUT In ) : COLOR
 				skyRaw = lerp( skyRaw, max( skyRaw, skyLum * 1.15f ), g_vecSkyAtmo6.w * ( hz2 * hz2 ) );
 
 				// Unified linear HDR compression matching procsky_atmo_ps20b & hl2rpm_sky_ibl 1:1 (zero horizon seam!)
-				float3 skyScaled = skyRaw * g_vecSkyHorizon.w * g_vecSkyAtmo0.z;
-				float3 skyHDR = HL2RPM_SkyCompressHDR( skyScaled );
-				float3 aerialSky = ( g_vecSkyAtmo7.w > 0.5f ) ? skyHDR : HL2RPM_SkyTonemap( skyScaled );
+				float3 skyScaled = skyRaw * g_vecFogPre.w;
+#if IS_HDR
+				float3 aerialSky = HL2RPM_SkyCompressHDR( skyScaled );
+#else
+				float3 aerialSky = HL2RPM_SkyTonemap( skyScaled );
+#endif
 				aerialColor = lerp( g_vecFogColor.rgb, aerialSky, g_vecAerialCtrl.z );
 			}
 
@@ -240,18 +250,20 @@ float4 main( const PS_INPUT In ) : COLOR
 			float3 heightBase = lerp( g_vecFogColor.rgb, mistBase, lerp( 0.35f, 0.90f, g_vecSkyZenith.w ) );
 			float3 heightColor = heightBase + mieGlow;
 
-			float wAerial = tauAerial / tauTotal;
+			float wAerial = tauAerial / max( tauTotal, 1e-6f );
 			float3 fogColor = lerp( heightColor, aerialColor, wAerial );
+#if !CAMERA_OUTDOOR
 			// Never inject blazing outdoor sky brightness into a dimly lit indoor room during heavy fog
 			fogColor *= lerp( 0.16f, 1.0f, outdoorMask );
+#endif
 
-			result.rgb = result.rgb * ( 1.0f - fog ) + fogColor * fog;
-			result.a *= 1.0f - fog;
+			result.rgb = fogColor * fog;
+			result.a = 1.0f - fog;
 		}
-		else
-		{
-			clip( -1.0f );
-		}
+	}
+	else
+	{
+		clip( -1.0f );
 	}
 
 	return result;

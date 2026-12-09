@@ -12,18 +12,35 @@
 #include <vgui/IInput.h>
 #include <vgui/ISurface.h>
 
+#include "vgui_controls/Label.h"
 #include "vgui_controls/RadioButton.h"
-
-#define DEFCG_LIGHTEDITOR_ALTERNATESETUP 0
-
-#if DEFCG_LIGHTEDITOR_ALTERNATESETUP
-#include "vgui_controls/Menu.h"
-#include "vgui_controls/MenuBar.h"
-#endif
+#include "vgui_controls/TextEntry.h"
 
 #include "tier0/memdbgon.h"
 
 using namespace vgui;
+
+namespace
+{
+	const KeyCode kEditorHotkeyMap[] =
+	{
+		KEY_DELETE,
+		KEY_X,
+		KEY_C,
+		KEY_V,
+		KEY_B,
+		KEY_F,
+		KEY_L,
+		KEY_LBRACKET,
+		KEY_RBRACKET,
+		KEY_Z,
+		KEY_Y,
+		KEY_D,
+		KEY_A,
+		KEY_F5,
+	};
+	const int kNumEditorHotkeys = ARRAYSIZE( kEditorHotkeyMap );
+}
 
 class CVGUILightEditor : public Panel
 {
@@ -33,11 +50,13 @@ public:
 
 	static void DestroyEditor();
 	static void ToggleEditor();
+	static void OpenEditor();
+	static void CloseEditor();
 	static bool IsEditorVisible();
 	static VPANEL GetEditorPanel();
+	static CVGUILightEditor *GetInstance();
 
 	~CVGUILightEditor();
-
 
 	void ApplySchemeSettings( IScheme *scheme );
 	void PerformLayout();
@@ -45,11 +64,10 @@ public:
 	void OnMousePressed( MouseCode code );
 	void OnMouseReleased( MouseCode code );
 	void OnMouseCaptureLost();
+	void OnMouseWheeled( int delta );
 
 	void OnCursorMoved_Internal( int &x, int &y );
-
-	void OnKeyCodePressed_Internal( KeyCode code );
-	void OnKeyCodeReleased_Internal( KeyCode code );
+	void OnHotkeyPressed( KeyCode code, bool bCtrl, bool bShift );
 
 	void OnThink();
 	void Paint();
@@ -59,21 +77,32 @@ public:
 	MESSAGE_FUNC( OnToggleEditorProperties, "ToggleEditorProperties" );
 	MESSAGE_FUNC( OnCloseEditor, "CloseEditor" );
 	MESSAGE_FUNC_PARAMS( OnPropertiesChanged_Light, "PropertiesChanged_Light", pKV );
+	MESSAGE_FUNC_PARAMS( OnEditorAction, "EditorAction", pKV );
+	MESSAGE_FUNC( OnLightSelectionChangedFromChild, "LightSelectionChanged" );
 
-	MESSAGE_FUNC( OnVmfPathChanged, "VmfPathChanged" ){
-		UpdateCurrentMapName();
-
+	MESSAGE_FUNC( OnVmfPathChanged, "VmfPathChanged" )
+	{
+		UpdateStatusBar();
 		PostActionSignal( new KeyValues( "FileLoaded" ) );
-	};
+	}
+
+	// Helpers used by deferred_editor_cmd automated verification.
+	void ExecuteCommandAction( const char *pszAction, const char *pszArg = NULL );
+	void NotifySelectionChanged( bool bAutoShowProps = false );
+	CVGUILightEditor_Properties *GetPropsPanel() const { return m_pEditorProps; }
+	CVGUILightEditor_Controls *GetControlsPanel() const { return m_pMainControls; }
+	KeyValues *GetCurrentPropertiesTemplate() const { return m_pCurrentProperties; }
+	void UpdateStatusBar();
 
 private:
 
 	void SyncVisibilityState( bool bVisible );
 	bool IsPanelPartOfEditorUI( VPANEL panel ) const;
+	bool IsTextEntryFocused();
+	void HandleEscapeKey();
 	void HandleViewportMousePressed( MouseCode code );
 	void HandleViewportMouseReleased( MouseCode code );
 
-	void PrepareDrag();
 	void StartDrag( int mode );
 	void StopDrag();
 	void GetDragBounds( int *pi2_min, int *pi2_max );
@@ -94,31 +123,49 @@ private:
 	int m_iDragMode;
 	int m_iLastMouse_x, m_iLastMouse_y;
 	int m_iDragStartPos[2];
+	int m_iLastCursor[2];
 
 	bool m_bDragSelectArmed;
+	bool m_bDragDidTransform;
+	bool m_bDragPushedUndo;
+	bool m_bDragStartedOnScreenAxis;
 	bool m_bMouseDownState[2];
-
-	CLightingEditor::EDITORINTERACTION_MODE m_iLastInteractionMode;
-	float m_flLastInteractionTypeKeyPress;
-	bool ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_MODE mode );
+	bool m_bEscLast;
+	bool m_bKeyLast[kNumEditorHotkeys];
 
 	Vector m_vecLastDragWorldPos;
-	Vector GetDragWorldPos( int x, int y );
+	Vector m_vecUnsnappedMoveAccum;
+	float m_flUnsnappedRotDegAccum;
+
+	Vector GetDragWorldPos( int x, int y, bool &bValidOut );
+	bool ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_MODE mode );
 
 	CVGUILightEditor_Properties *m_pEditorProps;
-	CVGUILightEditor_Timecycle *m_pTimecycleEditor;
-#if DEFCG_LIGHTEDITOR_ALTERNATESETUP
-	MenuBar*	m_pMenuBar;
-#else
 	CVGUILightEditor_Controls *m_pMainControls;
-#endif
 	KeyValues *m_pCurrentProperties;
 
-	Label *m_pCurrentMapName;
-	void UpdateCurrentMapName();
+	Label *m_pStatusLabel;
+	Label *m_pHintLabel;
+	Label *m_pToastLabel;
+	float m_flNextStatusRefresh;
 };
 
-CVGUILightEditor* g_EditorInstance = NULL;
+static CVGUILightEditor *g_EditorInstance = NULL;
+
+bool DeferredLightEditor_IsVisible()
+{
+	return CVGUILightEditor::IsEditorVisible();
+}
+
+void DeferredLightEditor_Open()
+{
+	CVGUILightEditor::OpenEditor();
+}
+
+CVGUILightEditor *CVGUILightEditor::GetInstance()
+{
+	return g_EditorInstance;
+}
 
 void CVGUILightEditor::DestroyEditor()
 {
@@ -127,11 +174,41 @@ void CVGUILightEditor::DestroyEditor()
 	g_EditorInstance = NULL;
 }
 
+void CVGUILightEditor::OpenEditor()
+{
+	if ( !IsEditorVisible() )
+		ToggleEditor();
+}
+
+void CVGUILightEditor::CloseEditor()
+{
+	if ( IsEditorVisible() )
+		ToggleEditor();
+}
+
 void CVGUILightEditor::ToggleEditor()
 {
 	const bool bWillOpen = ( g_EditorInstance == NULL ) || !g_EditorInstance->IsVisible();
 	if ( bWillOpen )
+	{
+		if ( !engine->IsInGame() )
+		{
+			Warning( "LightEditor: must be in a map to open the deferred light editor.\n" );
+			return;
+		}
+		if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+		{
+			Warning( "LightEditor: deferred rendering is disabled (-nodeferred / r_deferred 0).\n" );
+			return;
+		}
+		if ( !GetLightingEditor()->IsLightingEditorAllowed() )
+		{
+			Warning( "LightEditor: requires sv_cheats 1 in multiplayer sessions.\n" );
+			return;
+		}
+
 		TimeWeatherPanel_Close();
+	}
 
 	if ( g_EditorInstance == NULL )
 	{
@@ -147,15 +224,17 @@ void CVGUILightEditor::ToggleEditor()
 		g_EditorInstance->MakeReadyForUse();
 	}
 
-	Assert( g_EditorInstance != NULL );
-
 	g_EditorInstance->SyncVisibilityState( bWillOpen );
 
 	GetLightingEditor()->AbortEditorMovement( true );
 	GetLightingEditor()->SetEditorActive( bWillOpen, true, true );
 
 	if ( bWillOpen )
-		g_EditorInstance->UpdateCurrentMapName();
+	{
+		if ( g_EditorInstance->m_pMainControls )
+			g_EditorInstance->m_pMainControls->SyncEditorState( true );
+		g_EditorInstance->UpdateStatusBar();
+	}
 }
 
 void CVGUILightEditor::SyncVisibilityState( bool bVisible )
@@ -163,6 +242,10 @@ void CVGUILightEditor::SyncVisibilityState( bool bVisible )
 	StopDrag();
 	m_bMouseDownState[0] = false;
 	m_bMouseDownState[1] = false;
+	m_bEscLast = input() ? input()->IsKeyDown( KEY_ESCAPE ) : false;
+	memset( m_bKeyLast, 0, sizeof( m_bKeyLast ) );
+	if ( input() )
+		input()->GetCursorPos( m_iLastCursor[0], m_iLastCursor[1] );
 
 	if ( bVisible )
 	{
@@ -170,7 +253,6 @@ void CVGUILightEditor::SyncVisibilityState( bool bVisible )
 		SetMouseInputEnabled( true );
 		SetKeyBoardInputEnabled( true );
 
-#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
 		if ( m_pMainControls )
 		{
 			m_pMainControls->SyncEditorState( true );
@@ -181,22 +263,18 @@ void CVGUILightEditor::SyncVisibilityState( bool bVisible )
 			m_pMainControls->Activate();
 			m_pMainControls->MoveToFront();
 		}
-#endif
 		vgui::surface()->SetCursor( vgui::dc_arrow );
 	}
 	else
 	{
-#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
 		if ( m_pMainControls )
 		{
 			m_pMainControls->SyncEditorState( false );
 			m_pMainControls->SetVisible( false );
 		}
-#endif
 		if ( m_pEditorProps )
 			m_pEditorProps->SetVisible( false );
-		if ( m_pTimecycleEditor && m_pTimecycleEditor->IsVisible() )
-			m_pTimecycleEditor->Close();
+		TimeWeatherPanel_Close();
 
 		SetMouseInputEnabled( false );
 		SetKeyBoardInputEnabled( false );
@@ -219,46 +297,57 @@ bool CVGUILightEditor::IsPanelPartOfEditorUI( VPANEL panel ) const
 	if ( ipanel()->HasParent( panel, GetVPanel() ) )
 		return true;
 
-#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
 	if ( m_pMainControls && m_pMainControls->IsVisible() )
 	{
 		VPANEL h = m_pMainControls->GetVPanel();
 		if ( panel == h || ipanel()->HasParent( panel, h ) )
 			return true;
 	}
-#endif
 	if ( m_pEditorProps && m_pEditorProps->IsVisible() )
 	{
 		VPANEL h = m_pEditorProps->GetVPanel();
 		if ( panel == h || ipanel()->HasParent( panel, h ) )
 			return true;
 	}
-	if ( m_pTimecycleEditor && m_pTimecycleEditor->IsVisible() )
+	if ( TimeWeatherPanel_IsVisible() )
 	{
-		VPANEL h = m_pTimecycleEditor->GetVPanel();
-		if ( panel == h || ipanel()->HasParent( panel, h ) )
+		VPANEL h = TimeWeatherPanel_GetVPanel();
+		if ( h && ( panel == h || ipanel()->HasParent( panel, h ) ) )
 			return true;
 	}
 	return false;
 }
 
+bool CVGUILightEditor::IsTextEntryFocused()
+{
+	if ( !input() )
+		return false;
+	VPANEL hFocus = input()->GetFocus();
+	if ( !hFocus )
+		return false;
+	Panel *pFocused = ipanel()->GetPanel( hFocus, GetModuleName() );
+	return ( dynamic_cast<TextEntry*>( pFocused ) != NULL );
+}
+
 bool CVGUILightEditor::IsEditorVisible()
 {
-	CVGUILightEditor *pPanel = g_EditorInstance;
-
-	return pPanel && pPanel->IsVisible();
+	return g_EditorInstance != NULL && g_EditorInstance->IsVisible();
 }
 
 VPANEL CVGUILightEditor::GetEditorPanel()
 {
-	if ( g_EditorInstance == NULL )
-		return (VPANEL)0;
-
-	return g_EditorInstance->GetVPanel();
+	return ( g_EditorInstance != NULL ) ? g_EditorInstance->GetVPanel() : (VPANEL)0;
 }
 
 CVGUILightEditor::CVGUILightEditor( VPANEL pParent )
 	: BaseClass( NULL, "LightEditorRoot" )
+	, m_pEditorSystem( GetLightingEditor() )
+	, m_pEditorProps( NULL )
+	, m_pMainControls( NULL )
+	, m_pCurrentProperties( NULL )
+	, m_pStatusLabel( NULL )
+	, m_pHintLabel( NULL )
+	, m_pToastLabel( NULL )
 {
 	SetParent( pParent );
 	SetConsoleStylePanel( true );
@@ -269,53 +358,41 @@ CVGUILightEditor::CVGUILightEditor( VPANEL pParent )
 
 	m_iDragMode = EDITORDRAG_NONE;
 	m_bDragSelectArmed = false;
+	m_bDragDidTransform = false;
+	m_bDragPushedUndo = false;
+	m_bDragStartedOnScreenAxis = false;
 	m_bMouseDownState[0] = false;
 	m_bMouseDownState[1] = false;
+	m_bEscLast = false;
+	memset( m_bKeyLast, 0, sizeof( m_bKeyLast ) );
 	m_iLastMouse_x = 0;
 	m_iLastMouse_y = 0;
 	m_iDragStartPos[0] = 0;
 	m_iDragStartPos[1] = 0;
-
-	m_pCurrentMapName = new Label(this, "", "");
-	UpdateCurrentMapName();
-
-	m_iLastInteractionMode = CLightingEditor::EDITORINTERACTION_SELECT;
-	m_flLastInteractionTypeKeyPress = 0;
-
+	m_iLastCursor[0] = 0;
+	m_iLastCursor[1] = 0;
 	m_vecLastDragWorldPos.Init();
+	m_vecUnsnappedMoveAccum.Init();
+	m_flUnsnappedRotDegAccum = 0.0f;
+	m_flNextStatusRefresh = 0.0f;
 
-#if DEFCG_LIGHTEDITOR_ALTERNATESETUP
-	m_pMenuBar = new MenuBar( this, "MenuBar" );
+	m_pStatusLabel = new Label( this, "status_left", "" );
+	m_pHintLabel = new Label( this, "status_right", "RMB+WASD/QE Fly | Wheel Speed | Ctrl+Z/Y Undo | Ctrl+D Dup | L Aim | F Focus | [/] Cycle | Esc Back" );
+	m_pToastLabel = new Label( this, "status_toast", "" );
 
-	Menu* pMenu = new Menu( m_pMenuBar, "FileMenu" );
-	pMenu->AddMenuItem( "OpenVMF", "Open VMF", "loadvmf", this );
-	pMenu->AddMenuItem( "SaveVMF", "Save VMF", "savevmf", this );
-
-	m_pMenuBar->AddMenu( "File", pMenu );
-
-	pMenu = new Menu( m_pMenuBar, "PreferencesMenu" );
-	pMenu->AddMenuItem( "SetDefaultVMFPath", "Default VMF Director", "setdefaultvmfpath", this );
-
-	m_pMenuBar->AddMenu( "Preferences", pMenu );
-
-	GetLightingEditor()->SetEditorInteractionMode( CLightingEditor::EDITORINTERACTION_SELECT );
-	GetLightingEditor()->SetEditorActive( true, true, false );
-#else
 	m_pMainControls = new CVGUILightEditor_Controls( this );
 	m_pMainControls->Activate();
 	m_pMainControls->AddActionSignalTarget( this );
 	GetLightingEditor()->SetEditorInteractionMode( CLightingEditor::EDITORINTERACTION_SELECT );
 	GetLightingEditor()->SetEditorActive( true, true, false );
-#endif
 
 	m_pEditorProps = new CVGUILightEditor_Properties( this );
 	m_pEditorProps->AddActionSignalTarget( this );
 	AddActionSignalTarget( m_pEditorProps );
 
-	m_pTimecycleEditor = new CVGUILightEditor_Timecycle( this );
-
 	m_pCurrentProperties = NULL;
 	m_pEditorProps->SendPropertiesToRoot();
+	UpdateStatusBar();
 }
 
 CVGUILightEditor::~CVGUILightEditor()
@@ -324,24 +401,59 @@ CVGUILightEditor::~CVGUILightEditor()
 		m_pCurrentProperties->deleteThis();
 }
 
-void CVGUILightEditor::UpdateCurrentMapName()
+void CVGUILightEditor::UpdateStatusBar()
 {
+	if ( !m_pStatusLabel || !m_pEditorSystem )
+		return;
+
 	const char *pszPath = m_pEditorSystem->GetCurrentVmfPath();
+	char szFile[MAX_PATH] = "No VMF";
+	if ( pszPath && *pszPath )
+		Q_strncpy( szFile, Q_UnqualifiedFileName( pszPath ), sizeof( szFile ) );
 
-	if ( !pszPath || !*pszPath )
-		m_pCurrentMapName->SetText( "No VMF loaded." );
+	static const char *s_pszTools[] = { "Select", "Add", "Translate", "Rotate" };
+	const int iMode = clamp( (int)m_pEditorSystem->GetEditorInteractionMode(), 0, ARRAYSIZE( s_pszTools ) - 1 );
+
+	char szSnap[32];
+	if ( m_pEditorSystem->GetGridSnap() > 0 )
+		Q_snprintf( szSnap, sizeof( szSnap ), "%du", m_pEditorSystem->GetGridSnap() );
 	else
-	{
-		//char tmp[MAX_PATH];
-		//Q_FileBase( pszPath, tmp, sizeof(tmp) );
-		//m_pCurrentMapName->SetText( tmp );
+		Q_strncpy( szSnap, "Off", sizeof( szSnap ) );
 
-		m_pCurrentMapName->SetText( pszPath );
-	}
+	if ( m_pEditorSystem->GetAngleSnap() > 0.0f )
+		Q_strcat( szSnap, VarArgs( "/%.0fd", m_pEditorSystem->GetAngleSnap() ), sizeof( szSnap ) );
+
+	m_pStatusLabel->SetText( VarArgs( " %s%s  |  Lights: %d  |  Sel: %d  |  Tool: %s  |  Snap: %s  |  Cam: %.0f u/s  |  Undo: %d/%d",
+		szFile,
+		m_pEditorSystem->HasUnsavedChanges() ? "*" : "",
+		m_pEditorSystem->GetNumLights(),
+		m_pEditorSystem->GetNumSelected(),
+		s_pszTools[iMode],
+		szSnap,
+		m_pEditorSystem->GetEffectiveFlySpeed(),
+		m_pEditorSystem->GetUndoCount(),
+		m_pEditorSystem->GetRedoCount() ) );
+
+	if ( m_pMainControls )
+		m_pMainControls->RefreshActionButtons();
+}
+
+void CVGUILightEditor::NotifySelectionChanged( bool bAutoShowProps )
+{
+	if ( m_pEditorProps )
+		m_pEditorProps->RefreshFromSelection( bAutoShowProps );
+	UpdateStatusBar();
+}
+
+void CVGUILightEditor::OnLightSelectionChangedFromChild()
+{
+	NotifySelectionChanged( false );
 }
 
 void CVGUILightEditor::OnEditGlobalLight()
 {
+	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+		return;
 	GetLightingEditor()->EnsureKVGlobalLight();
 	GetLightingEditor()->SetEditorActive( true, true, true );
 	m_pEditorProps->OnRequestPropertyLayout( CVGUILightEditor_Properties::PROPERTYMODE_GLOBAL );
@@ -350,7 +462,8 @@ void CVGUILightEditor::OnEditGlobalLight()
 
 void CVGUILightEditor::OnEditTimecycleWeather()
 {
-	m_pTimecycleEditor->OpenEditor();
+	// Unified single instance (no duplicate window!).
+	TimeWeatherPanel_Open();
 }
 
 void CVGUILightEditor::OnToggleEditorProperties()
@@ -358,7 +471,12 @@ void CVGUILightEditor::OnToggleEditorProperties()
 	if ( m_pEditorProps->IsVisible() )
 		m_pEditorProps->Close();
 	else
+	{
+		if ( m_pEditorProps->GetPropertyMode() == CVGUILightEditor_Properties::PROPERTYMODE_GLOBAL &&
+			m_pEditorSystem->IsAnythingSelected() )
+			m_pEditorProps->RefreshFromSelection( false );
 		m_pEditorProps->Activate();
+	}
 }
 
 void CVGUILightEditor::OnCloseEditor()
@@ -367,40 +485,127 @@ void CVGUILightEditor::OnCloseEditor()
 		ToggleEditor();
 }
 
+void CVGUILightEditor::OnEditorAction( KeyValues *pKV )
+{
+	if ( !pKV )
+		return;
+	ExecuteCommandAction( pKV->GetString( "action", "" ), pKV->GetString( "preset", "" ) );
+}
+
+void CVGUILightEditor::ExecuteCommandAction( const char *pszAction, const char *pszArg )
+{
+	if ( !pszAction || !*pszAction || !m_pEditorSystem )
+		return;
+
+	if ( !Q_stricmp( pszAction, "editor_duplicate" ) )
+	{
+		if ( m_pEditorSystem->DuplicateSelectedLights() > 0 )
+			NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_delete" ) )
+	{
+		if ( m_pEditorSystem->IsAnythingSelected() )
+		{
+			m_pEditorSystem->DeleteSelectedLights();
+			NotifySelectionChanged( false );
+		}
+	}
+	else if ( !Q_stricmp( pszAction, "editor_undo" ) )
+	{
+		if ( m_pEditorSystem->Undo() )
+			NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_redo" ) )
+	{
+		if ( m_pEditorSystem->Redo() )
+			NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_aim" ) )
+	{
+		if ( m_pEditorSystem->AimSelectedAtCrosshair() )
+			NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_matchcam" ) )
+	{
+		if ( m_pEditorSystem->MatchSelectedToCamera() )
+			NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_focus" ) )
+	{
+		m_pEditorSystem->FocusCameraOnSelection();
+		UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszAction, "editor_place_crosshair" ) )
+	{
+		m_pEditorSystem->AddLightAtCrosshair( m_pCurrentProperties );
+		NotifySelectionChanged( true );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_prev" ) )
+	{
+		if ( m_pEditorSystem->CycleSelection( -1 ) )
+			NotifySelectionChanged( true );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_next" ) )
+	{
+		if ( m_pEditorSystem->CycleSelection( +1 ) )
+			NotifySelectionChanged( true );
+	}
+	else if ( !Q_stricmp( pszAction, "editor_apply_preset" ) )
+	{
+		if ( m_pEditorSystem->ApplyPresetToSelection( pszArg, true ) )
+			NotifySelectionChanged( true );
+	}
+}
+
 void CVGUILightEditor::ApplySchemeSettings( IScheme *scheme )
 {
 	BaseClass::ApplySchemeSettings( scheme );
-
 	MakeReadyForUse();
-
 	SetPaintBackgroundEnabled( false );
-
 	SetMouseInputEnabled( true );
 	SetKeyBoardInputEnabled( true );
 
-	m_pCurrentMapName->SetMouseInputEnabled(false);
-	m_pCurrentMapName->SetKeyBoardInputEnabled(false);
-	m_pCurrentMapName->SetProportional(false);
+	auto SetupOverlayLabel = []( Label *pLbl, Color fg, Label::Alignment align )
+	{
+		if ( !pLbl )
+			return;
+		pLbl->SetMouseInputEnabled( false );
+		pLbl->SetKeyBoardInputEnabled( false );
+		pLbl->SetProportional( false );
+		pLbl->SetFgColor( fg );
+		pLbl->SetPaintBackgroundEnabled( false );
+		pLbl->SetContentAlignment( align );
+	};
+
+	SetupOverlayLabel( m_pStatusLabel, Color( 232, 238, 245, 255 ), Label::a_west );
+	SetupOverlayLabel( m_pHintLabel, Color( 170, 185, 205, 235 ), Label::a_east );
+	SetupOverlayLabel( m_pToastLabel, Color( 255, 248, 210, 255 ), Label::a_center );
 }
 
 void CVGUILightEditor::PerformLayout()
 {
 	BaseClass::PerformLayout();
 
-	int w,h;
+	int w = 1920, h = 1080;
 	engine->GetScreenSize( w, h );
 	SetBounds( 0, 0, w, h );
 
-#if DEFCG_LIGHTEDITOR_ALTERNATESETUP
-	m_pMenuBar->SetWide( w );
-#endif
+	const int kBarH = 24;
+	const int iSplit = Max( 420, (int)( w * 0.52f ) );
+	if ( m_pStatusLabel )
+		m_pStatusLabel->SetBounds( 6, h - kBarH, iSplit, kBarH );
+	if ( m_pHintLabel )
+		m_pHintLabel->SetBounds( iSplit + 6, h - kBarH, Max( 100, w - iSplit - 16 ), kBarH );
 
-	m_pCurrentMapName->SetBounds( 12, h - 24, w, 24 );
+	const int kToastW = Min( 620, w - 40 );
+	if ( m_pToastLabel )
+		m_pToastLabel->SetBounds( ( w - kToastW ) / 2, h - kBarH - 34, kToastW, 24 );
 }
 
 void CVGUILightEditor::OnMousePressed( MouseCode code )
 {
-	HandleViewportMousePressed( code );
+	if ( m_pEditorSystem->IsEditorActive() )
+		HandleViewportMousePressed( code );
 }
 
 void CVGUILightEditor::OnMouseReleased( MouseCode code )
@@ -408,8 +613,20 @@ void CVGUILightEditor::OnMouseReleased( MouseCode code )
 	HandleViewportMouseReleased( code );
 }
 
+void CVGUILightEditor::OnMouseWheeled( int delta )
+{
+	if ( m_pEditorSystem && m_pEditorSystem->IsEditorActive() && delta != 0 )
+	{
+		m_pEditorSystem->AdjustFlySpeedScale( delta );
+		UpdateStatusBar();
+	}
+}
+
 void CVGUILightEditor::HandleViewportMousePressed( MouseCode code )
 {
+	if ( !m_pEditorSystem->IsEditorActive() )
+		return;
+
 	const int idx = ( code == MOUSE_LEFT ) ? 0 : ( ( code == MOUSE_RIGHT ) ? 1 : -1 );
 	if ( idx >= 0 )
 	{
@@ -423,62 +640,88 @@ void CVGUILightEditor::HandleViewportMousePressed( MouseCode code )
 	if ( code == MOUSE_RIGHT )
 	{
 		Panel *pFocused = ipanel()->GetPanel( input()->GetFocus(), GetModuleName() );
-
 		if ( pFocused && pFocused->GetParent() )
 			pFocused->GetParent()->RequestFocus();
 
 		input()->SetMouseCapture( GetVPanel() );
-
 		StartDrag( EDITORDRAG_VIEW );
 
 		m_iLastMouse_x = GetWide() / 2;
 		m_iLastMouse_y = GetTall() / 2;
 		input()->SetCursorPos( m_iLastMouse_x, m_iLastMouse_y );
-
 		input()->SetCursorOveride( dc_none );
 	}
 	else if ( code == MOUSE_LEFT )
 	{
-		int mx, my;
+		// Clear focus from any active TextEntry when clicking inside the 3D viewport.
+		if ( IsTextEntryFocused() )
+			RequestFocus();
+
+		int mx = 0, my = 0;
 		input()->GetCursorPos( mx, my );
 
 		switch ( m_pEditorSystem->GetEditorInteractionMode() )
 		{
 		case CLightingEditor::EDITORINTERACTION_SELECT:
-			{
-				m_iDragStartPos[0] = mx;
-				m_iDragStartPos[1] = my;
-				m_bDragSelectArmed = true;
-			}
+			m_iDragStartPos[0] = mx;
+			m_iDragStartPos[1] = my;
+			m_bDragSelectArmed = true;
 			break;
+
 		case CLightingEditor::EDITORINTERACTION_ADD:
-			{
-				if ( m_pCurrentProperties != NULL )
-				{
-					m_pEditorSystem->AddLightFromScreen( mx, my, m_pCurrentProperties );
-					PostActionSignal( new KeyValues( "LightSelectionChanged" ) );
-				}
-			}
+			m_pEditorSystem->AddLightFromScreen( mx, my, m_pCurrentProperties );
+			NotifySelectionChanged( true );
 			break;
+
 		case CLightingEditor::EDITORINTERACTION_TRANSLATE:
 			{
-				if ( m_pEditorSystem->GetCurrentSelectedAxis() != CLightingEditor::EDITORAXIS_NONE )
+				const CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
+				if ( axis != CLightingEditor::EDITORAXIS_NONE )
 				{
 					StartDrag( EDITORDRAG_TRANSLATE );
-					m_vecLastDragWorldPos = GetDragWorldPos( mx, my );
+					m_bDragStartedOnScreenAxis = ( axis == CLightingEditor::EDITORAXIS_SCREEN );
+					bool bValid = false;
+					m_vecLastDragWorldPos = GetDragWorldPos( mx, my, bValid );
+					if ( !bValid )
+						m_vecLastDragWorldPos = m_pEditorSystem->GetSelectionCenter();
+					m_vecUnsnappedMoveAccum.Init();
+				}
+				else
+				{
+					// Nothing selected: allow clicking a light directly even in Translate mode.
+					const bool bShift = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+					const bool bCtrl = input()->IsKeyDown( KEY_LCONTROL ) || input()->IsKeyDown( KEY_RCONTROL );
+					if ( m_pEditorSystem->SelectLight( mx, my, bShift, bCtrl ) )
+						NotifySelectionChanged( true );
 				}
 			}
 			break;
+
 		case CLightingEditor::EDITORINTERACTION_ROTATE:
 			{
-				if ( m_pEditorSystem->GetCurrentSelectedAxis() != CLightingEditor::EDITORAXIS_NONE )
+				const CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
+				if ( axis != CLightingEditor::EDITORAXIS_NONE && axis < CLightingEditor::EDITORAXIS_FIRST_PLANE )
 				{
-					Assert( m_pEditorSystem->GetCurrentSelectedAxis() < CLightingEditor::EDITORAXIS_FIRST_PLANE );
 					StartDrag( EDITORDRAG_ROTATE );
-					m_vecLastDragWorldPos = GetDragWorldPos( mx, my );
+					m_bDragStartedOnScreenAxis = ( axis == CLightingEditor::EDITORAXIS_SCREEN );
+					bool bValid = false;
+					m_vecLastDragWorldPos = GetDragWorldPos( mx, my, bValid );
+					if ( !bValid )
+						m_vecLastDragWorldPos = m_pEditorSystem->GetSelectionCenter();
+					m_flUnsnappedRotDegAccum = 0.0f;
 					m_pEditorSystem->SetSelectionCenterLocked( true );
 				}
+				else
+				{
+					const bool bShift = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+					const bool bCtrl = input()->IsKeyDown( KEY_LCONTROL ) || input()->IsKeyDown( KEY_RCONTROL );
+					if ( m_pEditorSystem->SelectLight( mx, my, bShift, bCtrl ) )
+						NotifySelectionChanged( true );
+				}
 			}
+			break;
+
+		default:
 			break;
 		}
 	}
@@ -494,171 +737,190 @@ void CVGUILightEditor::HandleViewportMouseReleased( MouseCode code )
 		m_bMouseDownState[idx] = false;
 	}
 
-	bool bDoLightUpdate = false;
+	const int iPrevDrag = m_iDragMode;
+	const bool bDidTransform = m_bDragDidTransform;
+	const bool bStartedScreenAxis = m_bDragStartedOnScreenAxis;
+	const int startX = m_iDragStartPos[0];
+	const int startY = m_iDragStartPos[1];
 
-	if ( code == MOUSE_LEFT &&
-		( m_iDragMode == EDITORDRAG_TRANSLATE ||
-		m_iDragMode == EDITORDRAG_ROTATE ) )
-		bDoLightUpdate = true;
-
-	bool bSelectBox = m_iDragMode == EDITORDRAG_SELECT;
+	bool bDoLightUpdate = ( code == MOUSE_LEFT && bDidTransform &&
+		( iPrevDrag == EDITORDRAG_TRANSLATE || iPrevDrag == EDITORDRAG_ROTATE ) );
 
 	StopDrag();
 
-	if ( code == MOUSE_LEFT )
+	if ( code == MOUSE_LEFT && m_pEditorSystem->IsEditorActive() )
 	{
-		int mx, my;
+		int mx = 0, my = 0;
 		input()->GetCursorPos( mx, my );
 
-		bool bShift = input()->IsKeyDown( KEY_LSHIFT ) ||
-			input()->IsKeyDown( KEY_RSHIFT );
-		bool bCtrl = input()->IsKeyDown( KEY_LCONTROL ) ||
-			input()->IsKeyDown( KEY_RCONTROL );
+		const bool bShift = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+		const bool bCtrl = input()->IsKeyDown( KEY_LCONTROL ) || input()->IsKeyDown( KEY_RCONTROL );
+		const CLightingEditor::EDITORINTERACTION_MODE mode = m_pEditorSystem->GetEditorInteractionMode();
 
-		switch ( m_pEditorSystem->GetEditorInteractionMode() )
+		if ( mode == CLightingEditor::EDITORINTERACTION_SELECT )
 		{
-		case CLightingEditor::EDITORINTERACTION_SELECT:
+			if ( iPrevDrag == EDITORDRAG_SELECT )
 			{
-				if ( bSelectBox )
-				{
-					int dragMin[2], dragMax[2];
-					GetDragBounds( dragMin, dragMax );
-
-					if ( m_pEditorSystem->SelectLights( dragMin, dragMax, bShift, bCtrl ) )
-						bDoLightUpdate = true;
-				}
-				else if ( m_pEditorSystem->SelectLight( mx, my, bShift, bCtrl ) )
+				int dragMin[2], dragMax[2];
+				dragMin[0] = Min( mx, startX );
+				dragMin[1] = Min( my, startY );
+				dragMax[0] = Max( mx, startX );
+				dragMax[1] = Max( my, startY );
+				if ( m_pEditorSystem->SelectLights( dragMin, dragMax, bShift, bCtrl ) )
 					bDoLightUpdate = true;
 			}
-			break;
+			else if ( m_pEditorSystem->SelectLight( mx, my, bShift, bCtrl ) )
+			{
+				bDoLightUpdate = true;
+			}
+		}
+		else if ( ( mode == CLightingEditor::EDITORINTERACTION_TRANSLATE || mode == CLightingEditor::EDITORINTERACTION_ROTATE ) &&
+			bStartedScreenAxis && !bDidTransform &&
+			abs( mx - startX ) < 5 && abs( my - startY ) < 5 )
+		{
+			// Short click off explicit gizmo axes selects another light cleanly!
+			if ( m_pEditorSystem->SelectLight( mx, my, bShift, bCtrl ) )
+				bDoLightUpdate = true;
 		}
 	}
 
 	if ( bDoLightUpdate )
-		PostActionSignal( new KeyValues( "LightSelectionChanged" ) );
+		NotifySelectionChanged( m_pEditorSystem->IsAnythingSelected() );
+	else
+		UpdateStatusBar();
 }
 
 void CVGUILightEditor::OnMouseCaptureLost()
 {
+	m_bMouseDownState[0] = false;
+	m_bMouseDownState[1] = false;
+	const bool bHadTransform = m_bDragDidTransform;
 	StopDrag();
-
+	if ( bHadTransform )
+		NotifySelectionChanged( false );
 	BaseClass::OnMouseCaptureLost();
 }
 
-Vector CVGUILightEditor::GetDragWorldPos( int x, int y )
+// Bounded, degenerate-safe ray/plane & ray/ray drag projection (prevents +/-56,755u teleports!).
+Vector CVGUILightEditor::GetDragWorldPos( int x, int y, bool &bValidOut )
 {
-	Assert( m_pEditorSystem->IsAnythingSelected() );
+	bValidOut = false;
+	if ( !m_pEditorSystem->IsAnythingSelected() )
+		return m_vecLastDragWorldPos;
 
-	Vector picker = m_pEditorSystem->GetPickingRay( x, y );
-	Vector viewOrigin = m_pEditorSystem->GetViewOrigin();
+	const Vector picker = m_pEditorSystem->GetPickingRay( x, y );
+	const Vector viewOrigin = m_pEditorSystem->GetViewOrigin();
+	const Vector center = m_pEditorSystem->GetSelectionCenter();
+	const QAngle orientation = m_pEditorSystem->GetSelectionOrientation();
 
-	Vector center = m_pEditorSystem->GetSelectionCenter();
-	QAngle orientation = m_pEditorSystem->GetSelectionOrientation();
+	const float flCamDist = ( center - viewOrigin ).Length();
+	const float flMaxRayDist = Max( flCamDist * 8.0f, 4096.0f );
 
 	Vector viewFwd;
 	AngleVectors( m_pEditorSystem->GetViewAngles(), &viewFwd );
 
-	Vector ret = center;
+	const CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
+	if ( axis < CLightingEditor::EDITORAXIS_FIRST || axis >= CLightingEditor::EDITORAXIS_COUNT )
+		return m_vecLastDragWorldPos;
 
-	Ray_t pickingRay;
-	pickingRay.Init( viewOrigin, viewOrigin + picker * MAX_TRACE_LENGTH );
-
-	CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
-
-	Assert( axis >= CLightingEditor::EDITORAXIS_FIRST && axis < CLightingEditor::EDITORAXIS_COUNT );
-
-	switch( m_iDragMode )
+	switch ( m_iDragMode )
 	{
-	default:
-		Assert( 0 );
 	case EDITORDRAG_TRANSLATE:
 		{
-			const bool bMoveScreen = axis == CLightingEditor::EDITORAXIS_SCREEN;
-			const bool bMovePlane = axis >= CLightingEditor::EDITORAXIS_FIRST_PLANE;
+			const bool bMoveScreen = ( axis == CLightingEditor::EDITORAXIS_SCREEN );
+			const bool bMovePlane = ( axis >= CLightingEditor::EDITORAXIS_FIRST_PLANE );
 
 			if ( bMovePlane || bMoveScreen )
 			{
-				Vector normals[3] = {
+				static const Vector normals[3] = {
 					Vector( 0, 0, 1 ),
 					Vector( 0, 1, 0 ),
 					Vector( 1, 0, 0 ),
 				};
 
-				cplane_t plane;
-				if ( bMoveScreen )
-					plane.normal = viewFwd;
-				else
-					plane.normal = normals[ axis - CLightingEditor::EDITORAXIS_FIRST_PLANE ];
-				plane.dist = DotProduct( plane.normal, center );
+				const Vector planeNormal = bMoveScreen ? viewFwd : normals[axis - CLightingEditor::EDITORAXIS_FIRST_PLANE];
+				const float denom = DotProduct( picker, planeNormal );
+				if ( fabsf( denom ) < 0.05f )
+					return m_vecLastDragWorldPos;
 
-				float flDist = IntersectRayWithPlane( pickingRay, plane );
+				const float flDist = DotProduct( center - viewOrigin, planeNormal ) / denom;
+				if ( flDist <= 1.0f || flDist > flMaxRayDist || !IsFinite( flDist ) )
+					return m_vecLastDragWorldPos;
 
-				ret = pickingRay.m_Start + pickingRay.m_Delta * flDist;
+				bValidOut = true;
+				return viewOrigin + picker * flDist;
 			}
 			else
 			{
 				Vector direction( vec3_origin );
-				direction[ axis - CLightingEditor::EDITORAXIS_FIRST ] = 1;
+				direction[axis - CLightingEditor::EDITORAXIS_FIRST] = 1.0f;
 
-				Ray_t axisRay;
+				const Vector cross = picker.Cross( direction );
+				if ( cross.LengthSqr() < 1e-4f )
+					return m_vecLastDragWorldPos;
+
+				Ray_t pickingRay, axisRay;
+				pickingRay.Init( viewOrigin, viewOrigin + picker * flMaxRayDist );
 				axisRay.Init( center, center + direction );
 
-				float t, s = 0;
+				float t = 0.0f, s = 0.0f;
 				IntersectRayWithRay( pickingRay, axisRay, t, s );
+				if ( t <= 1.0f || t > flMaxRayDist || fabsf( s ) > flMaxRayDist || !IsFinite( s ) )
+					return m_vecLastDragWorldPos;
 
-				ret = center + direction * s;
+				bValidOut = true;
+				return center + direction * s;
 			}
 		}
-		break;
+
 	case EDITORDRAG_ROTATE:
 		{
-			Vector normals[4] = {
-				Vector( 0, 1, 0 ),
-				Vector( 0, 0, 1 ),
-				Vector( 1, 0, 0 ),
-			};
-
+			Vector normals[4];
+			AngleVectors( orientation, &normals[2], &normals[0], &normals[1] );
 			normals[3] = viewOrigin - center;
-			normals[3].NormalizeInPlace();
+			if ( normals[3].LengthSqr() < 1e-4f )
+				normals[3] = -viewFwd;
+			else
+				normals[3].NormalizeInPlace();
 
-			AngleVectors( orientation,
-				&normals[2], &normals[0], &normals[1] );
+			const int iAxis = axis - CLightingEditor::EDITORAXIS_FIRST;
+			if ( iAxis < 0 || iAxis >= 4 )
+				return m_vecLastDragWorldPos;
 
-			int iAxis = axis - CLightingEditor::EDITORAXIS_FIRST;
+			const Vector &planeNormal = normals[iAxis];
+			const float denom = DotProduct( picker, planeNormal );
+			if ( fabsf( denom ) < 0.05f )
+				return m_vecLastDragWorldPos;
 
-			Assert( iAxis >= 0 && iAxis < 4 );
+			const float t = DotProduct( center - viewOrigin, planeNormal ) / denom;
+			if ( t <= 1.0f || t > flMaxRayDist || !IsFinite( t ) )
+				return m_vecLastDragWorldPos;
 
-			Vector planeNormal = normals[ iAxis ];
-
-			cplane_t plane;
-			plane.normal = planeNormal;
-			plane.dist = DotProduct( planeNormal, center );
-
-			float t = IntersectRayWithPlane( pickingRay, plane );
-
-			ret = pickingRay.m_Start + pickingRay.m_Delta * t;
+			bValidOut = true;
+			return viewOrigin + picker * t;
 		}
-		break;
-	}
 
-	return ret;
+	default:
+		return m_vecLastDragWorldPos;
+	}
 }
 
 void CVGUILightEditor::GetDragBounds( int *pi2_min, int *pi2_max )
 {
-	int iCurPos[2];
+	int iCurPos[2] = { 0, 0 };
 	input()->GetCursorPos( iCurPos[0], iCurPos[1] );
-
-	pi2_min[ 0 ] = Min( iCurPos[0], m_iDragStartPos[0] );
-	pi2_min[ 1 ] = Min( iCurPos[1], m_iDragStartPos[1] );
-
-	pi2_max[ 0 ] = Max( iCurPos[0], m_iDragStartPos[0] );
-	pi2_max[ 1 ] = Max( iCurPos[1], m_iDragStartPos[1] );
+	pi2_min[0] = Min( iCurPos[0], m_iDragStartPos[0] );
+	pi2_min[1] = Min( iCurPos[1], m_iDragStartPos[1] );
+	pi2_max[0] = Max( iCurPos[0], m_iDragStartPos[0] );
+	pi2_max[1] = Max( iCurPos[1], m_iDragStartPos[1] );
 }
 
 void CVGUILightEditor::StartDrag( int mode )
 {
 	m_iDragMode = mode;
+	m_bDragDidTransform = false;
+	m_bDragPushedUndo = false;
+	m_bDragStartedOnScreenAxis = false;
 	input()->SetMouseCapture( GetVPanel() );
 	input()->GetCursorPos( m_iDragStartPos[0], m_iDragStartPos[1] );
 }
@@ -670,27 +932,34 @@ void CVGUILightEditor::StopDrag()
 	if ( m_iDragMode == EDITORDRAG_NONE )
 		return;
 
-	bool bView = m_iDragMode == EDITORDRAG_VIEW;
+	const bool bView = ( m_iDragMode == EDITORDRAG_VIEW );
+	if ( m_bDragPushedUndo )
+	{
+		m_pEditorSystem->EndContinuousEdit();
+		m_bDragPushedUndo = false;
+	}
 
 	if ( input()->GetMouseCapture() == GetVPanel() )
 		input()->SetMouseCapture( 0 );
 
 	m_iDragMode = EDITORDRAG_NONE;
+	m_bDragDidTransform = false;
+	m_bDragStartedOnScreenAxis = false;
 
 	if ( bView )
+	{
+		m_pEditorSystem->AbortEditorMovement( false );
 		input()->SetCursorPos( m_iDragStartPos[0], m_iDragStartPos[1] );
+	}
 
 	input()->SetCursorOveride( dc_user );
-
 	m_pEditorSystem->SetSelectionCenterLocked( false );
 }
 
-// don't affect ourselves recursively
 void CVGUILightEditor::OnCursorMoved_Internal( int &x, int &y )
 {
-	float delta_x = ( x - m_iLastMouse_x );
-	float delta_y = ( y - m_iLastMouse_y );
-
+	const float delta_x = (float)( x - m_iLastMouse_x );
+	const float delta_y = (float)( y - m_iLastMouse_y );
 	bool bShouldReset = false;
 
 	if ( m_bDragSelectArmed )
@@ -708,92 +977,136 @@ void CVGUILightEditor::OnCursorMoved_Internal( int &x, int &y )
 	switch ( m_iDragMode )
 	{
 	default:
-		{
-			m_pEditorSystem->UpdateCurrentSelectedAxis( x, y );
-		}
+		m_pEditorSystem->UpdateCurrentSelectedAxis( x, y );
 		break;
+
 	case EDITORDRAG_VIEW:
 		{
 			QAngle angles;
 			m_pEditorSystem->GetEditorView( NULL, &angles );
-
 			normalizeAngles( angles );
 
-			const float flTurnSpeed = 0.5f;
-			angles.x += delta_y * flTurnSpeed;
-			angles.y -= delta_x * flTurnSpeed;
-
-			angles.x = clamp( angles.x, -89, 89 );
-			angles.y = AngleNormalize( angles.y );
+			static ConVarRef cvarSens( "sensitivity" );
+			const float flSens = cvarSens.IsValid() ? clamp( cvarSens.GetFloat() * 0.12f, 0.05f, 1.5f ) : 0.35f;
+			angles.x = clamp( angles.x + delta_y * flSens, -89.0f, 89.0f );
+			angles.y = AngleNormalize( angles.y - delta_x * flSens );
 
 			m_pEditorSystem->SetEditorView( NULL, &angles );
-
 			bShouldReset = true;
 		}
 		break;
+
 	case EDITORDRAG_TRANSLATE:
 	case EDITORDRAG_ROTATE:
 		{
-			Vector vecCurrentDragPos = GetDragWorldPos( x, y );
+			// Require a small deadzone on screen-axis drag so short clicks can re-select lights cleanly.
+			if ( m_bDragStartedOnScreenAxis && !m_bDragDidTransform &&
+				abs( x - m_iDragStartPos[0] ) < 5 && abs( y - m_iDragStartPos[1] ) < 5 )
+			{
+				break;
+			}
+
+			bool bValid = false;
+			const Vector vecCurrentDragPos = GetDragWorldPos( x, y, bValid );
+			if ( !bValid )
+				break;
+
+			if ( !m_bDragPushedUndo )
+			{
+				m_pEditorSystem->BeginContinuousEdit( m_iDragMode == EDITORDRAG_TRANSLATE ? "Move light(s)" : "Rotate light(s)" );
+				m_bDragPushedUndo = true;
+			}
 
 			if ( m_iDragMode == EDITORDRAG_TRANSLATE )
 			{
 				Vector vecMove = vecCurrentDragPos - m_vecLastDragWorldPos;
-				m_pEditorSystem->MoveSelectedLights( vecMove );
+				const float flMoveLen = vecMove.Length();
+				// Hard per-frame jump safety clamp (never teleport across the map).
+				if ( flMoveLen > 2048.0f )
+					vecMove *= ( 2048.0f / flMoveLen );
+
+				const int iSnap = m_pEditorSystem->GetGridSnap();
+				if ( iSnap > 0 )
+				{
+					m_vecUnsnappedMoveAccum += vecMove;
+					const float s = (float)iSnap;
+					Vector snapped(
+						floorf( m_vecUnsnappedMoveAccum.x / s + 0.5f ) * s,
+						floorf( m_vecUnsnappedMoveAccum.y / s + 0.5f ) * s,
+						floorf( m_vecUnsnappedMoveAccum.z / s + 0.5f ) * s );
+					if ( !snapped.IsZero() )
+					{
+						m_pEditorSystem->MoveSelectedLights( snapped );
+						m_vecUnsnappedMoveAccum -= snapped;
+						m_bDragDidTransform = true;
+					}
+				}
+				else if ( !vecMove.IsZero() )
+				{
+					m_pEditorSystem->MoveSelectedLights( vecMove );
+					m_bDragDidTransform = true;
+				}
 			}
 			else
 			{
-				Vector center = m_pEditorSystem->GetSelectionCenter();
-				QAngle orientation = m_pEditorSystem->GetSelectionOrientation();
+				const Vector center = m_pEditorSystem->GetSelectionCenter();
+				const QAngle orientation = m_pEditorSystem->GetSelectionOrientation();
+				const CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
+				const int iAxis = axis - CLightingEditor::EDITORAXIS_FIRST;
+				if ( iAxis < 0 || iAxis >= 4 )
+					break;
 
-				CLightingEditor::EDITOR_SELECTEDAXIS axis = m_pEditorSystem->GetCurrentSelectedAxis();
-				Assert( axis >= CLightingEditor::EDITORAXIS_FIRST && axis < CLightingEditor::EDITORAXIS_FIRST_PLANE );
-
-				int iAxis = axis - CLightingEditor::EDITORAXIS_FIRST;
-				Assert( iAxis >= 0 && iAxis < 4 );
+				Vector vecDelta0 = m_vecLastDragWorldPos - center;
+				Vector vecDelta1 = vecCurrentDragPos - center;
+				if ( vecDelta0.LengthSqr() < 1e-4f || vecDelta1.LengthSqr() < 1e-4f )
+					break;
+				vecDelta0.NormalizeInPlace();
+				vecDelta1.NormalizeInPlace();
 
 				Vector vDirections[6];
-				AngleVectors( orientation,
-					&vDirections[0], &vDirections[1], &vDirections[2] );
-
+				AngleVectors( orientation, &vDirections[0], &vDirections[1], &vDirections[2] );
 				Vector vecViewCenter = center - m_pEditorSystem->GetViewOrigin();
+				if ( vecViewCenter.LengthSqr() < 1e-4f )
+					break;
 				vecViewCenter.NormalizeInPlace();
-
 				VectorVectors( vecViewCenter, vDirections[3], vDirections[4] );
 				vDirections[5] = vecViewCenter;
 
-				int iDirIndices[4][3] = {
+				static const int iDirIndices[4][3] = {
 					{ 2, 0, 1 },
 					{ 0, 1, 2 },
 					{ 1, 2, 0 },
 					{ 3, 4, 5 },
 				};
 
-				Vector vecDelta[2] = {
-					m_vecLastDragWorldPos - center,
-					vecCurrentDragPos - center,
-				};
+				const float flA0 = atan2f( DotProduct( vDirections[iDirIndices[iAxis][0]], vecDelta0 ),
+					DotProduct( vDirections[iDirIndices[iAxis][1]], vecDelta0 ) );
+				const float flA1 = atan2f( DotProduct( vDirections[iDirIndices[iAxis][0]], vecDelta1 ),
+					DotProduct( vDirections[iDirIndices[iAxis][1]], vecDelta1 ) );
 
-				vecDelta[0].NormalizeInPlace();
-				vecDelta[1].NormalizeInPlace();
+				float flRotDeg = RAD2DEG( flA1 - flA0 );
+				if ( flRotDeg > 180.0f ) flRotDeg -= 360.0f;
+				if ( flRotDeg < -180.0f ) flRotDeg += 360.0f;
 
-				float flAngle[2] = {
-					atan2f( DotProduct( vDirections[ iDirIndices[iAxis][0] ], vecDelta[0] ),
-						DotProduct( vDirections[ iDirIndices[iAxis][1] ], vecDelta[0] ) ),
-					atan2f( DotProduct( vDirections[ iDirIndices[iAxis][0] ], vecDelta[1] ),
-						DotProduct( vDirections[ iDirIndices[iAxis][1] ], vecDelta[1] ) ),
-				};
+				const bool bShift = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+				const float flSnap = ( m_pEditorSystem->GetAngleSnap() > 0.0f ) ? m_pEditorSystem->GetAngleSnap() : ( bShift ? 15.0f : 0.0f );
 
-				float flRotate = flAngle[1] - flAngle[0];
+				float flApplyDeg = flRotDeg;
+				if ( flSnap > 0.0f )
+				{
+					m_flUnsnappedRotDegAccum += flRotDeg;
+					flApplyDeg = floorf( m_flUnsnappedRotDegAccum / flSnap + 0.5f ) * flSnap;
+					m_flUnsnappedRotDegAccum -= flApplyDeg;
+				}
 
-				VMatrix matRotate;
-				matRotate.Identity();
-
-				MatrixBuildRotationAboutAxis( matRotate,
-					vDirections[ iDirIndices[iAxis][2] ],
-					RAD2DEG( flRotate ) );
-
-				m_pEditorSystem->RotateSelectedLights( matRotate );
+				if ( fabsf( flApplyDeg ) > 1e-4f )
+				{
+					VMatrix matRotate;
+					matRotate.Identity();
+					MatrixBuildRotationAboutAxis( matRotate, vDirections[iDirIndices[iAxis][2]], flApplyDeg );
+					m_pEditorSystem->RotateSelectedLights( matRotate );
+					m_bDragDidTransform = true;
+				}
 			}
 
 			m_vecLastDragWorldPos = vecCurrentDragPos;
@@ -806,202 +1119,164 @@ void CVGUILightEditor::OnCursorMoved_Internal( int &x, int &y )
 
 	if ( bShouldReset )
 	{
-		int whalf = GetWide() / 2;
-		int thalf = GetTall() / 2;
-
+		const int whalf = GetWide() / 2;
+		const int thalf = GetTall() / 2;
 		m_iLastMouse_x = whalf;
 		m_iLastMouse_y = thalf;
-
-		// HACK: reset tracker
-		x = m_iLastMouse_x;
-		y = m_iLastMouse_y;
-
+		x = whalf;
+		y = thalf;
 		input()->SetCursorPos( whalf, thalf );
 	}
 }
 
-void CVGUILightEditor::OnKeyCodePressed_Internal( KeyCode code )
+void CVGUILightEditor::HandleEscapeKey()
 {
-	if ( code == KEY_ESCAPE )
+	// 1) Active transform drag: cancel AND revert lights to pre-drag state!
+	if ( m_iDragMode == EDITORDRAG_TRANSLATE || m_iDragMode == EDITORDRAG_ROTATE )
 	{
-		if ( m_iDragMode != EDITORDRAG_NONE )
-			StopDrag();
-		else
-			ToggleEditor();
+		const bool bRevert = m_bDragPushedUndo;
+		StopDrag();
+		if ( bRevert )
+		{
+			m_pEditorSystem->CancelAndRevertLastUndo();
+			NotifySelectionChanged( false );
+		}
 		return;
 	}
 
-	VPANEL gamedll = enginevgui->GetPanel( PANEL_GAMEDLL );
-	if ( !gamedll )
-		gamedll = enginevgui->GetPanel( PANEL_CLIENTDLL );
-	VPANEL ingamescreens = enginevgui->GetPanel( PANEL_INGAMESCREENS );
+	if ( m_iDragMode != EDITORDRAG_NONE )
+	{
+		StopDrag();
+		return;
+	}
 
-	VPANEL panel_over = input()->GetMouseOver();
-	VPANEL panel_capture = input()->GetMouseCapture();
-	const bool bCapturingMouse = panel_capture == GetVPanel();
-	const bool bOverGame = panel_over && gamedll && ( panel_over == gamedll || ipanel()->HasParent( panel_over, gamedll ) );
-	const bool bOverIngameScreens = panel_over && ingamescreens &&
-		( panel_over == ingamescreens || ipanel()->HasParent( panel_over, ingamescreens ) );
-
-	if ( !bCapturingMouse && panel_over && !bOverGame && !bOverIngameScreens && panel_over != GetVPanel() )
+	// 2) Active ColorPicker modal lets the dialog close itself.
+	if ( m_pEditorProps && m_pEditorProps->IsAnyModalChildOpen() )
 		return;
 
-	Vector &vecEditorMoveDir = m_pEditorSystem->GetMoveDirForModify();
-	bool bUnhandled = true;
-
-	if ( m_iDragMode == EDITORDRAG_VIEW )
+	// 3) Close topmost companion popup before closing the entire Light Editor!
+	if ( TimeWeatherPanel_IsVisible() )
 	{
-		bUnhandled = false;
-
-		switch ( code )
-		{
-		default:
-			bUnhandled = true;
-			break;
-		case KEY_LEFT:
-		case KEY_A:
-			vecEditorMoveDir.y = -1;
-			break;
-		case KEY_RIGHT:
-		case KEY_D:
-			vecEditorMoveDir.y = 1;
-			break;
-		case KEY_UP:
-		case KEY_W:
-			vecEditorMoveDir.x = 1;
-			break;
-		case KEY_DOWN:
-		case KEY_S:
-			vecEditorMoveDir.x = -1;
-			break;
-		case KEY_LSHIFT:
-			vecEditorMoveDir.z = 1;
-			break;
-
-		}
+		TimeWeatherPanel_Close();
+		return;
 	}
 
-	if ( bUnhandled && m_iDragMode == EDITORDRAG_NONE )
+	if ( m_pEditorProps && m_pEditorProps->IsVisible() )
 	{
-		CLightingEditor::EDITORINTERACTION_MODE lastMode = m_pEditorSystem->GetEditorInteractionMode();
-		CLightingEditor::EDITORINTERACTION_MODE curMode = lastMode;
-
-		switch ( code )
-		{
-		case KEY_DELETE:
-			m_pEditorSystem->DeleteSelectedLights();
-			break;
-		case KEY_X:
-			curMode = CLightingEditor::EDITORINTERACTION_SELECT;
-			break;
-		case KEY_C:
-			curMode = CLightingEditor::EDITORINTERACTION_ROTATE;
-			break;
-		case KEY_V:
-			curMode = CLightingEditor::EDITORINTERACTION_TRANSLATE;
-			break;
-		case KEY_B:
-			curMode = CLightingEditor::EDITORINTERACTION_ADD;
-			break;
-		case KEY_F5:
-			engine->ClientCmd( "clear; jpeg" );
-			break;
-		}
-
-		if ( curMode != lastMode &&
-			ActivateEditorInteractionMode( curMode ) )
-		{
-			m_iLastInteractionMode = lastMode;
-			m_flLastInteractionTypeKeyPress = gpGlobals->curtime;
-		}
+		m_pEditorProps->Close();
+		return;
 	}
 
-	//BaseClass::OnKeyCodePressed( code );
+	// 4) Otherwise close the Light Editor cleanly.
+	ToggleEditor();
 }
 
-void CVGUILightEditor::OnKeyCodeReleased_Internal( KeyCode code )
+void CVGUILightEditor::OnHotkeyPressed( KeyCode code, bool bCtrl, bool bShift )
 {
-	Vector &vecEditorMoveDir = m_pEditorSystem->GetMoveDirForModify();
+	if ( m_iDragMode != EDITORDRAG_NONE || !m_pEditorSystem->IsEditorActive() )
+		return;
+
+	// NEVER hijack keyboard typing when a TextEntry or ComboBox has keyboard focus!
+	if ( IsTextEntryFocused() )
+		return;
+
+	if ( bCtrl )
+	{
+		if ( code == KEY_Z )
+		{
+			ExecuteCommandAction( bShift ? "editor_redo" : "editor_undo" );
+			return;
+		}
+		if ( code == KEY_Y )
+		{
+			ExecuteCommandAction( "editor_redo" );
+			return;
+		}
+		if ( code == KEY_D )
+		{
+			ExecuteCommandAction( "editor_duplicate" );
+			return;
+		}
+		if ( code == KEY_A )
+		{
+			m_pEditorSystem->SelectAllLights();
+			NotifySelectionChanged( m_pEditorSystem->IsAnythingSelected() );
+			return;
+		}
+		return;
+	}
 
 	switch ( code )
 	{
-	case KEY_LEFT:
-	case KEY_A:
-		if ( vecEditorMoveDir.y < 0 )
-			vecEditorMoveDir.y = 0;
+	case KEY_DELETE:
+		ExecuteCommandAction( "editor_delete" );
 		break;
-	case KEY_RIGHT:
-	case KEY_D:
-		if ( vecEditorMoveDir.y > 0 )
-			vecEditorMoveDir.y = 0;
+	case KEY_X:
+		ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_SELECT );
+		UpdateStatusBar();
 		break;
-	case KEY_UP:
-	case KEY_W:
-		if ( vecEditorMoveDir.x > 0 )
-			vecEditorMoveDir.x = 0;
+	case KEY_C:
+		ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_ROTATE );
+		UpdateStatusBar();
 		break;
-	case KEY_DOWN:
-	case KEY_S:
-		if ( vecEditorMoveDir.x < 0 )
-			vecEditorMoveDir.x = 0;
+	case KEY_V:
+		ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_TRANSLATE );
+		UpdateStatusBar();
 		break;
-	case KEY_LSHIFT:
-		vecEditorMoveDir.z = 0;
+	case KEY_B:
+		ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_ADD );
+		UpdateStatusBar();
 		break;
-	}
-
-	//BaseClass::OnKeyCodePressed( code );
-}
-
-bool CVGUILightEditor::ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_MODE mode )
-{
-	const char *pszTargetRadioButton = NULL;
-
-	DevMsg(1, "ActivateEditorInteractionMode: %d\n", mode );
-
-	switch( mode )
-	{
-	case CLightingEditor::EDITORINTERACTION_SELECT:
-			pszTargetRadioButton = "action_select";
+	case KEY_F:
+		ExecuteCommandAction( "editor_focus" );
 		break;
-	case CLightingEditor::EDITORINTERACTION_ADD:
-			pszTargetRadioButton = "action_add";
+	case KEY_L:
+		ExecuteCommandAction( bShift ? "editor_matchcam" : "editor_aim" );
 		break;
-	case CLightingEditor::EDITORINTERACTION_TRANSLATE:
-			pszTargetRadioButton = "action_translate";
+	case KEY_LBRACKET:
+		ExecuteCommandAction( "editor_prev" );
 		break;
-	case CLightingEditor::EDITORINTERACTION_ROTATE:
-			pszTargetRadioButton = "action_rotate";
+	case KEY_RBRACKET:
+		ExecuteCommandAction( "editor_next" );
+		break;
+	case KEY_F5:
+		// Never run "clear;" - preserve developer console logs!
+		engine->ClientCmd( "jpeg" );
+		m_pEditorSystem->SetStatusMessage( "Saved screenshot (jpeg)" );
 		break;
 	default:
 		break;
 	}
+}
 
-	if ( pszTargetRadioButton != NULL )
+bool CVGUILightEditor::ActivateEditorInteractionMode( CLightingEditor::EDITORINTERACTION_MODE mode )
+{
+	const char *pszTarget = NULL;
+	switch ( mode )
 	{
-#if !DEFCG_LIGHTEDITOR_ALTERNATESETUP
-		RadioButton *pButton = assert_cast<RadioButton*>( m_pMainControls->FindChildByName( pszTargetRadioButton ) );
-		Assert( pButton );
+	case CLightingEditor::EDITORINTERACTION_SELECT:    pszTarget = "action_select"; break;
+	case CLightingEditor::EDITORINTERACTION_ADD:       pszTarget = "action_add"; break;
+	case CLightingEditor::EDITORINTERACTION_TRANSLATE: pszTarget = "action_translate"; break;
+	case CLightingEditor::EDITORINTERACTION_ROTATE:    pszTarget = "action_rotate"; break;
+	default: return false;
+	}
 
+	if ( m_pMainControls )
+	{
+		RadioButton *pButton = dynamic_cast<RadioButton*>( m_pMainControls->FindChildByName( pszTarget ) );
 		if ( pButton != NULL )
 		{
 			pButton->SetSelected( true );
 			m_pEditorSystem->SetEditorInteractionMode( mode );
-
 			return true;
 		}
-#else
-		m_pEditorSystem->SetEditorInteractionMode( mode );
-#endif
 	}
-
 	return false;
 }
 
 void CVGUILightEditor::OnPropertiesChanged_Light( KeyValues *pKV )
 {
 	KeyValues *pProperties = (KeyValues*)pKV->GetPtr( "properties" );
-
 	if ( pProperties == NULL )
 		return;
 
@@ -1010,42 +1285,144 @@ void CVGUILightEditor::OnPropertiesChanged_Light( KeyValues *pKV )
 
 	m_pCurrentProperties = pProperties->MakeCopy();
 	pProperties->deleteThis();
+	UpdateStatusBar();
 }
 
 void CVGUILightEditor::Paint()
 {
 	BaseClass::Paint();
 
+	const int w = GetWide();
+	const int h = GetTall();
+	const int kBarH = 24;
+
+	// Crisp dark bottom status bar (1080p readable)
+	surface()->DrawSetColor( Color( 14, 18, 24, 210 ) );
+	surface()->DrawFilledRect( 0, h - kBarH, w, h );
+	surface()->DrawSetColor( Color( 68, 142, 214, 185 ) );
+	surface()->DrawFilledRect( 0, h - kBarH, w, h - kBarH + 1 );
+
+	// Subtle center crosshair dot when in Add mode or flying
+	if ( m_pEditorSystem && m_pEditorSystem->IsEditorActive() )
+	{
+		const int cx = w / 2;
+		const int cy = h / 2;
+		surface()->DrawSetColor( Color( 255, 255, 255, 130 ) );
+		surface()->DrawFilledRect( cx - 5, cy, cx + 6, cy + 1 );
+		surface()->DrawFilledRect( cx, cy - 5, cx + 1, cy + 6 );
+	}
+
+	// Fading status toast pill above status bar
+	if ( m_pEditorSystem && m_pToastLabel )
+	{
+		float flAge = 999.0f;
+		const char *pszMsg = m_pEditorSystem->GetStatusMessage( &flAge );
+		if ( pszMsg && *pszMsg && flAge >= 0.0f && flAge < 3.5f )
+		{
+			const float flAlpha = ( flAge > 2.6f ) ? clamp( ( 3.5f - flAge ) / 0.9f, 0.0f, 1.0f ) : 1.0f;
+			int tx, ty, tw, th;
+			m_pToastLabel->GetBounds( tx, ty, tw, th );
+			surface()->DrawSetColor( Color( 20, 26, 36, (int)( 215 * flAlpha ) ) );
+			surface()->DrawFilledRect( tx, ty, tx + tw, ty + th );
+			surface()->DrawSetColor( Color( 90, 175, 240, (int)( 200 * flAlpha ) ) );
+			surface()->DrawOutlinedRect( tx, ty, tx + tw, ty + th );
+			m_pToastLabel->SetFgColor( Color( 255, 248, 210, (int)( 255 * flAlpha ) ) );
+			m_pToastLabel->SetText( pszMsg );
+			m_pToastLabel->SetVisible( true );
+		}
+		else if ( m_pToastLabel->IsVisible() )
+		{
+			m_pToastLabel->SetVisible( false );
+		}
+	}
+
 	if ( m_iDragMode != EDITORDRAG_SELECT )
 		return;
 
-	int dragMin[2];
-	int dragMax[2];
-
+	int dragMin[2], dragMax[2];
 	GetDragBounds( dragMin, dragMax );
 
-	surface()->DrawSetColor( Color( 0, 96, 196, 48 ) );
+	surface()->DrawSetColor( Color( 0, 110, 220, 48 ) );
 	surface()->DrawFilledRect( dragMin[0], dragMin[1], dragMax[0], dragMax[1] );
 
-	surface()->DrawSetColor( Color( 0, 64, 128, 196 ) );
-	surface()->DrawFilledRect( dragMin[0], dragMin[1], dragMax[0], dragMin[1] + 1 );
-	surface()->DrawFilledRect( dragMin[0], dragMax[1] - 1, dragMax[0], dragMax[1] );
-	surface()->DrawFilledRect( dragMin[0], dragMin[1] + 1, dragMin[0] + 1, dragMax[1] - 1 );
-	surface()->DrawFilledRect( dragMax[0] - 1, dragMin[1] + 1, dragMax[0], dragMax[1] - 1 );
+	surface()->DrawSetColor( Color( 60, 165, 255, 215 ) );
+	surface()->DrawOutlinedRect( dragMin[0], dragMin[1], dragMax[0], dragMax[1] );
 }
 
-/*
-	HACK: Can't use the popup input crap because it breaks shit.
-*/
 void CVGUILightEditor::OnThink()
 {
+	// Zero per-frame work while hidden!
 	if ( !IsVisible() )
 		return;
+
+	if ( !m_pEditorSystem->IsLightingEditorAllowed() )
+	{
+		CloseEditor();
+		return;
+	}
+
+	if ( gpGlobals && gpGlobals->realtime >= m_flNextStatusRefresh )
+	{
+		UpdateStatusBar();
+		m_flNextStatusRefresh = gpGlobals->realtime + 0.25f;
+	}
 
 	if ( engine->Con_IsVisible() || enginevgui->IsGameUIVisible() )
 	{
 		m_pEditorSystem->AbortEditorMovement( false );
+		m_bEscLast = input()->IsKeyDown( KEY_ESCAPE );
 		return;
+	}
+
+	const bool bHasModal = ( input()->GetAppModalSurface() != (VPANEL)0 );
+	const bool bEscCur = input()->IsKeyDown( KEY_ESCAPE );
+	if ( bEscCur && !m_bEscLast && !bHasModal && !IsTextEntryFocused() )
+	{
+		m_bEscLast = true;
+		HandleEscapeKey();
+		return;
+	}
+	m_bEscLast = bEscCur;
+
+	// If user unchecked "Editor enabled", do not intercept viewport clicks or hotkeys!
+	if ( !m_pEditorSystem->IsEditorActive() )
+	{
+		m_bMouseDownState[0] = input()->IsMouseDown( MOUSE_LEFT );
+		m_bMouseDownState[1] = input()->IsMouseDown( MOUSE_RIGHT );
+		return;
+	}
+
+	// Poll direct held movement keys during free-fly (fixes W+S opposing-key release stop bug!).
+	if ( m_iDragMode == EDITORDRAG_VIEW )
+	{
+		float fFwd = 0.0f, fRight = 0.0f, fUp = 0.0f;
+		if ( input()->IsKeyDown( KEY_W ) || input()->IsKeyDown( KEY_UP ) )    fFwd += 1.0f;
+		if ( input()->IsKeyDown( KEY_S ) || input()->IsKeyDown( KEY_DOWN ) )  fFwd -= 1.0f;
+		if ( input()->IsKeyDown( KEY_D ) || input()->IsKeyDown( KEY_RIGHT ) ) fRight += 1.0f;
+		if ( input()->IsKeyDown( KEY_A ) || input()->IsKeyDown( KEY_LEFT ) )  fRight -= 1.0f;
+		if ( input()->IsKeyDown( KEY_E ) || input()->IsKeyDown( KEY_SPACE ) ) fUp += 1.0f;
+		if ( input()->IsKeyDown( KEY_Q ) || input()->IsKeyDown( KEY_LCONTROL ) ) fUp -= 1.0f;
+		const bool bBoost = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+		m_pEditorSystem->SetMoveInput( fFwd, fRight, fUp, bBoost );
+	}
+
+	// Hotkeys work across the editor EXCEPT when a modal is open or a TextEntry/ComboBox has focus.
+	const bool bCtrl = input()->IsKeyDown( KEY_LCONTROL ) || input()->IsKeyDown( KEY_RCONTROL );
+	const bool bShift = input()->IsKeyDown( KEY_LSHIFT ) || input()->IsKeyDown( KEY_RSHIFT );
+	if ( !bHasModal && m_iDragMode == EDITORDRAG_NONE && !IsTextEntryFocused() )
+	{
+		for ( int i = 0; i < kNumEditorHotkeys; ++i )
+		{
+			const bool bCur = input()->IsKeyDown( kEditorHotkeyMap[i] );
+			if ( bCur && !m_bKeyLast[i] )
+				OnHotkeyPressed( kEditorHotkeyMap[i], bCtrl, bShift );
+			m_bKeyLast[i] = bCur;
+		}
+	}
+	else
+	{
+		for ( int i = 0; i < kNumEditorHotkeys; ++i )
+			m_bKeyLast[i] = input()->IsKeyDown( kEditorHotkeyMap[i] );
 	}
 
 	VPANEL gamedll = enginevgui->GetPanel( PANEL_GAMEDLL );
@@ -1056,24 +1433,12 @@ void CVGUILightEditor::OnThink()
 	VPANEL panel_capture = input()->GetMouseCapture();
 	VPANEL panel_self = GetVPanel();
 
-	const bool bCapturingMouse = panel_capture == panel_self;
-	const bool bOverSelf = panel_over == panel_self;
+	const bool bCapturingMouse = ( panel_capture == panel_self );
+	const bool bOverSelf = ( panel_over == panel_self );
 	const bool bOverEditorUI = IsPanelPartOfEditorUI( panel_over );
-	const bool bHasModal = ( input()->GetAppModalSurface() != (VPANEL)0 );
 	const bool bOverGame = panel_over && gamedll && ( panel_over == gamedll || ipanel()->HasParent( panel_over, gamedll ) );
 	const bool bOverIngameScreens = panel_over && ingamescreens &&
 		( panel_over == ingamescreens || ipanel()->HasParent( panel_over, ingamescreens ) );
-
-	// Escape always closes the light editor cleanly when no modal dialog (e.g. FileOpenDialog) is open.
-	static bool s_bEscLast = false;
-	const bool bEscCur = input()->IsKeyDown( KEY_ESCAPE );
-	if ( bEscCur && !s_bEscLast && !bHasModal )
-	{
-		s_bEscLast = true;
-		OnKeyCodePressed_Internal( KEY_ESCAPE );
-		return;
-	}
-	s_bEscLast = bEscCur;
 
 	if ( bHasModal ||
 		( panel_capture != 0 && !bCapturingMouse ) ||
@@ -1081,92 +1446,40 @@ void CVGUILightEditor::OnThink()
 		( !bCapturingMouse && panel_over && !bOverSelf && !bOverGame && !bOverIngameScreens ) )
 	{
 		m_pEditorSystem->AbortEditorMovement( false );
-		// Keep mouse button state synchronized passively so releasing/dragging off a UI button
-		// never fires a spurious click in the 3D viewport.
 		m_bMouseDownState[0] = input()->IsMouseDown( MOUSE_LEFT );
 		m_bMouseDownState[1] = input()->IsMouseDown( MOUSE_RIGHT );
 		return;
 	}
 
-	const MouseCode iMouse_Map[] = {
-		MOUSE_LEFT,
-		MOUSE_RIGHT,
-	};
-	const int iNumMouse = ARRAYSIZE( iMouse_Map );
-
+	static const MouseCode iMouse_Map[2] = { MOUSE_LEFT, MOUSE_RIGHT };
 	if ( !bCapturingMouse )
 	{
-		for ( int i = 0; i < iNumMouse; i++ )
+		for ( int i = 0; i < 2; i++ )
 		{
-			const bool bCur = input()->IsMouseDown( iMouse_Map[ i ] );
-			if ( bCur != m_bMouseDownState[ i ] )
+			const bool bCur = input()->IsMouseDown( iMouse_Map[i] );
+			if ( bCur != m_bMouseDownState[i] )
 			{
 				if ( bCur )
-					HandleViewportMousePressed( iMouse_Map[ i ] );
+					HandleViewportMousePressed( iMouse_Map[i] );
 				else
-					HandleViewportMouseReleased( iMouse_Map[ i ] );
+					HandleViewportMouseReleased( iMouse_Map[i] );
 			}
 		}
 	}
 
-	const KeyCode iKey_Map[] = {
-		KEY_LEFT,
-		KEY_RIGHT,
-		KEY_UP,
-		KEY_DOWN,
-		KEY_A,
-		KEY_W,
-		KEY_S,
-		KEY_D,
-		KEY_LSHIFT,
-
-		KEY_DELETE,
-		KEY_X,
-		KEY_C,
-		KEY_V,
-		KEY_B,
-		KEY_F5,
-	};
-
-	const int iLastDelayedKey = 8;
-	const int iNumKeys = ARRAYSIZE( iKey_Map );
-	static bool bKey_Last[iNumKeys] = { false };
-	bool bKey_Cur[iNumKeys] = { false };
-
-	for ( int i = 0; i < iNumKeys; i++ )
-	{
-		if ( i <= iLastDelayedKey && m_iDragMode != EDITORDRAG_VIEW )
-			continue;
-
-		bKey_Cur[ i ] = input()->IsKeyDown( iKey_Map[ i ] );
-	}
-
-	for ( int i = 0; i < iNumKeys; i++ )
-	{
-		if ( bKey_Cur[ i ] != bKey_Last[ i ] )
-		{
-			if ( bKey_Cur[ i ] )
-				OnKeyCodePressed_Internal( iKey_Map[ i ] );
-			else
-				OnKeyCodeReleased_Internal( iKey_Map[ i ] );
-		}
-	}
-
-	Q_memcpy( bKey_Last, bKey_Cur, sizeof( bKey_Last ) );
-
-	static int m_last[2] = { 0 };
-	int m_cur[2];
-	input()->GetCursorPos( m_cur[ 0 ], m_cur[ 1 ] );
-
-	if ( m_last[ 0 ] != m_cur[ 0 ] ||
-		m_last[ 1 ] != m_cur[ 1 ] )
-		OnCursorMoved_Internal( m_cur[ 0 ], m_cur[ 1 ] );
-
-	Q_memcpy( m_last, m_cur, sizeof( m_last ) );
+	int m_cur[2] = { 0, 0 };
+	input()->GetCursorPos( m_cur[0], m_cur[1] );
+	if ( m_iLastCursor[0] != m_cur[0] || m_iLastCursor[1] != m_cur[1] )
+		OnCursorMoved_Internal( m_cur[0], m_cur[1] );
+	m_iLastCursor[0] = m_cur[0];
+	m_iLastCursor[1] = m_cur[1];
 
 	BaseClass::OnThink();
 }
 
+// ---------------------------------------------------------------------------
+// Console commands + automated UI-path verification command
+// ---------------------------------------------------------------------------
 CON_COMMAND( r_deferred_light_editor_toggle, "Toggle the deferred light editor" )
 {
 	CVGUILightEditor::ToggleEditor();
@@ -1177,15 +1490,273 @@ CON_COMMAND( r_deferred_light_editor, "Toggle the deferred light editor" )
 	CVGUILightEditor::ToggleEditor();
 }
 
-// HL2RPM: the "time of day and weather" window (same as F1)
 CON_COMMAND( r_deferred_timecycle_editor, "Open the time of day / weather window" )
 {
 	TimeWeatherPanel_Open();
 }
 
-// HL2RPM: F1 opens only the time of day / weather window. The full light editor
-// (VMF light placement, global light parameters) replaces the world's lighting
-// with its own while it is open, so it stays a developer tool: r_deferred_light_editor_toggle.
+CON_COMMAND( deferred_editor_cmd, "Scriptable deferred light editor command (routes through UI code paths)" )
+{
+	if ( args.ArgC() < 2 )
+	{
+		Msg( "Usage: deferred_editor_cmd <open|close|toggle|open_props|close_props|global|create [point|spot]|"
+			"select_all|select <idx>|clear_sel|next|prev|set_type point|spot|set_type_key point|spot|"
+			"set_shadows 0|1|set_volumetric 0|1|set_enabled 0|1|set_cookie <name|none>|set_samples <n>|"
+			"set_radius <r>|set_cone <in> <out>|move <dx> <dy> <dz>|set_pos <x> <y> <z>|set_ang <p> <y> <r>|"
+			"aim_camera|match_camera|focus|preset <name>|duplicate|delete|undo|redo|snap <u>|angsnap <deg>|"
+			"debug <0..5>|save_vmf <path>|load_vmf <path>|revert|dump>\n" );
+		return;
+	}
+
+	const char *pszSub = args[1];
+	CLightingEditor *pEd = GetLightingEditor();
+
+	if ( !Q_stricmp( pszSub, "open" ) )
+	{
+		CVGUILightEditor::OpenEditor();
+		return;
+	}
+	if ( !Q_stricmp( pszSub, "close" ) )
+	{
+		CVGUILightEditor::CloseEditor();
+		return;
+	}
+	if ( !Q_stricmp( pszSub, "toggle" ) )
+	{
+		CVGUILightEditor::ToggleEditor();
+		return;
+	}
+	if ( !Q_stricmp( pszSub, "dump" ) )
+	{
+		pEd->DumpEditorState();
+		return;
+	}
+
+	// Ensure editor UI instance is open so commands route through real VGUI panels.
+	if ( !CVGUILightEditor::IsEditorVisible() )
+	{
+		CVGUILightEditor::OpenEditor();
+		if ( !CVGUILightEditor::IsEditorVisible() )
+			return;
+	}
+
+	CVGUILightEditor *pRoot = CVGUILightEditor::GetInstance();
+	CVGUILightEditor_Properties *pProps = pRoot ? pRoot->GetPropsPanel() : NULL;
+	if ( !pRoot || !pProps )
+		return;
+
+	if ( !Q_stricmp( pszSub, "open_props" ) )
+	{
+		pProps->RefreshFromSelection( false );
+		pProps->Activate();
+	}
+	else if ( !Q_stricmp( pszSub, "close_props" ) )
+	{
+		pProps->Close();
+	}
+	else if ( !Q_stricmp( pszSub, "global" ) )
+	{
+		pRoot->OnEditGlobalLight();
+	}
+	else if ( !Q_stricmp( pszSub, "create" ) )
+	{
+		pEd->AddLightAtCrosshair( pRoot->GetCurrentPropertiesTemplate() );
+		pRoot->NotifySelectionChanged( true );
+		if ( args.ArgC() >= 3 )
+		{
+			const int iType = !Q_stricmp( args[2], "spot" ) ? DEFLIGHTTYPE_SPOT : DEFLIGHTTYPE_POINT;
+			pProps->SetLightTypeViaUI( iType, false );
+			pRoot->UpdateStatusBar();
+		}
+	}
+	else if ( !Q_stricmp( pszSub, "select_all" ) )
+	{
+		pEd->SelectAllLights();
+		pRoot->NotifySelectionChanged( pEd->IsAnythingSelected() );
+	}
+	else if ( !Q_stricmp( pszSub, "select" ) && args.ArgC() >= 3 )
+	{
+		if ( pEd->SelectLightByIndex( atoi( args[2] ), true ) )
+			pRoot->NotifySelectionChanged( true );
+		else
+			Warning( "deferred_editor_cmd: invalid light index %s (total=%d)\n", args[2], pEd->GetNumLights() );
+	}
+	else if ( !Q_stricmp( pszSub, "clear_sel" ) )
+	{
+		pEd->ClearSelection();
+		pRoot->NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszSub, "next" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_next" );
+	}
+	else if ( !Q_stricmp( pszSub, "prev" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_prev" );
+	}
+	else if ( ( !Q_stricmp( pszSub, "set_type" ) || !Q_stricmp( pszSub, "set_type_key" ) ) && args.ArgC() >= 3 )
+	{
+		const bool bKey = !Q_stricmp( pszSub, "set_type_key" );
+		int iType = -1;
+		if ( !Q_stricmp( args[2], "point" ) || !Q_strcmp( args[2], "0" ) )
+			iType = DEFLIGHTTYPE_POINT;
+		else if ( !Q_stricmp( args[2], "spot" ) || !Q_strcmp( args[2], "1" ) )
+			iType = DEFLIGHTTYPE_SPOT;
+		if ( iType < 0 )
+		{
+			Warning( "deferred_editor_cmd: expected point|spot, got '%s'\n", args[2] );
+			return;
+		}
+		pProps->SetLightTypeViaUI( iType, bKey );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_shadows" ) && args.ArgC() >= 3 )
+	{
+		pProps->SetSpawnflagViaUI( DEFLIGHT_SHADOW_ENABLED, atoi( args[2] ) != 0 );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_volumetric" ) && args.ArgC() >= 3 )
+	{
+		pProps->SetSpawnflagViaUI( DEFLIGHT_VOLUMETRICS_ENABLED, atoi( args[2] ) != 0 );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_enabled" ) && args.ArgC() >= 3 )
+	{
+		pProps->SetSpawnflagViaUI( DEFLIGHT_ENABLED, atoi( args[2] ) != 0 );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_cookie" ) && args.ArgC() >= 3 )
+	{
+		const bool bClear = ( !Q_stricmp( args[2], "none" ) || args[2][0] == '\0' );
+		if ( !bClear )
+			pProps->SetSpawnflagViaUI( DEFLIGHT_COOKIE_ENABLED, true );
+		pProps->SetCookieViaUI( bClear ? "" : args[2] );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_samples" ) && args.ArgC() >= 3 )
+	{
+#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
+		pProps->SetIntParamViaUI( LPARAM_VOLUME_SAMPLES, atoi( args[2] ) );
+		pRoot->UpdateStatusBar();
+#endif
+	}
+	else if ( !Q_stricmp( pszSub, "set_radius" ) && args.ArgC() >= 3 )
+	{
+		pProps->SetFloatParamViaUI( LPARAM_RADIUS, (float)atof( args[2] ) );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "set_cone" ) && args.ArgC() >= 4 )
+	{
+		pProps->SetConeViaUI( (float)atof( args[2] ), (float)atof( args[3] ) );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "move" ) && args.ArgC() >= 5 )
+	{
+		pEd->PushUndoState( "Move" );
+		pEd->MoveSelectedLights( Vector( (float)atof( args[2] ), (float)atof( args[3] ), (float)atof( args[4] ) ) );
+		pRoot->NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszSub, "set_pos" ) && args.ArgC() >= 5 )
+	{
+		KeyValues *pKV = new KeyValues( "" );
+		pKV->SetString( GetLightParamName( LPARAM_ORIGIN ), VarArgs( "%s %s %s", args[2], args[3], args[4] ) );
+		pEd->PushUndoState( "Set origin" );
+		pEd->ApplyKVToSelection( pKV );
+		pKV->deleteThis();
+		pRoot->NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszSub, "set_ang" ) && args.ArgC() >= 5 )
+	{
+		KeyValues *pKV = new KeyValues( "" );
+		pKV->SetString( GetLightParamName( LPARAM_ANGLES ), VarArgs( "%s %s %s", args[2], args[3], args[4] ) );
+		pEd->PushUndoState( "Set angles" );
+		pEd->ApplyKVToSelection( pKV );
+		pKV->deleteThis();
+		pRoot->NotifySelectionChanged( false );
+	}
+	else if ( !Q_stricmp( pszSub, "aim_camera" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_aim" );
+	}
+	else if ( !Q_stricmp( pszSub, "match_camera" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_matchcam" );
+	}
+	else if ( !Q_stricmp( pszSub, "focus" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_focus" );
+	}
+	else if ( !Q_stricmp( pszSub, "preset" ) && args.ArgC() >= 3 )
+	{
+		pRoot->ExecuteCommandAction( "editor_apply_preset", args[2] );
+	}
+	else if ( !Q_stricmp( pszSub, "duplicate" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_duplicate" );
+	}
+	else if ( !Q_stricmp( pszSub, "delete" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_delete" );
+	}
+	else if ( !Q_stricmp( pszSub, "undo" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_undo" );
+	}
+	else if ( !Q_stricmp( pszSub, "redo" ) )
+	{
+		pRoot->ExecuteCommandAction( "editor_redo" );
+	}
+	else if ( !Q_stricmp( pszSub, "snap" ) && args.ArgC() >= 3 )
+	{
+		pEd->SetGridSnap( atoi( args[2] ) );
+		if ( pRoot->GetControlsPanel() )
+			pRoot->GetControlsPanel()->SyncEditorState( pEd->IsEditorActive() );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "angsnap" ) && args.ArgC() >= 3 )
+	{
+		pEd->SetAngleSnap( (float)atof( args[2] ) );
+		if ( pRoot->GetControlsPanel() )
+			pRoot->GetControlsPanel()->SyncEditorState( pEd->IsEditorActive() );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "debug" ) && args.ArgC() >= 3 )
+	{
+		pEd->SetDebugMode( (CLightingEditor::EDITOR_DBG_MODES)atoi( args[2] ) );
+		if ( pRoot->GetControlsPanel() )
+			pRoot->GetControlsPanel()->SyncEditorState( pEd->IsEditorActive() );
+		pRoot->UpdateStatusBar();
+	}
+	else if ( !Q_stricmp( pszSub, "save_vmf" ) && args.ArgC() >= 3 )
+	{
+		pEd->SaveToVmf( args[2], true );
+		pRoot->OnVmfPathChanged();
+	}
+	else if ( !Q_stricmp( pszSub, "load_vmf" ) && args.ArgC() >= 3 )
+	{
+		if ( pEd->LoadVmf( args[2] ) )
+		{
+			pRoot->OnVmfPathChanged();
+			pRoot->NotifySelectionChanged( false );
+		}
+	}
+	else if ( !Q_stricmp( pszSub, "revert" ) )
+	{
+		if ( pEd->LoadLastSavedState() )
+		{
+			pRoot->OnVmfPathChanged();
+			pRoot->NotifySelectionChanged( false );
+		}
+	}
+	else
+	{
+		Warning( "deferred_editor_cmd: unknown subcommand or missing arguments '%s'\n", pszSub );
+	}
+}
+
+// ---------------------------------------------------------------------------
+// F1 listener (zero overhead when closed; defers to vote UI if active)
+// ---------------------------------------------------------------------------
 static class CLightEditorHelper : public CAutoGameSystemPerFrame
 {
 public:
@@ -1209,27 +1780,34 @@ public:
 			if ( g_EditorInstance && CVGUILightEditor::IsEditorVisible() )
 				CVGUILightEditor::ToggleEditor();
 			TimeWeatherPanel_Close();
-
 			m_bWasF1Down = false;
 			return;
 		}
 
 		const bool bIsF1Down = vgui::input()->IsKeyDown( KEY_F1 );
 
-		// the console and the menus own the keyboard: F1 there isn't ours. The windows stay
-		// as they are - they used to be closed here every frame, so the console commands
-		// r_deferred_light_editor_toggle / r_deferred_timecycle_editor (typed while the
-		// console is open) closed their window again on the very next frame
 		if ( engine->Con_IsVisible() || enginevgui->IsGameUIVisible() )
 		{
 			m_bWasF1Down = bIsF1Down;
 			return;
 		}
 
+		// Do not hijack F1 if a vote HUD panel is actively displayed (hud_vote.cpp Yes vote).
+		if ( bIsF1Down && !m_bWasF1Down && !CVGUILightEditor::IsEditorVisible() &&
+			g_pClientMode && g_pClientMode->GetViewport() )
+		{
+			Panel *pVote = g_pClientMode->GetViewport()->FindChildByName( "VoteHud" );
+			if ( pVote && pVote->IsVisible() )
+			{
+				m_bWasF1Down = bIsF1Down;
+				return;
+			}
+		}
+
 		if ( bIsF1Down && !m_bWasF1Down )
 		{
 			if ( CVGUILightEditor::IsEditorVisible() )
-				CVGUILightEditor::ToggleEditor();	// F1 also leaves the developer editor
+				CVGUILightEditor::ToggleEditor();
 			else
 				TimeWeatherPanel_Toggle();
 		}

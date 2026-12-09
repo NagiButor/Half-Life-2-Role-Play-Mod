@@ -43,6 +43,9 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0 = frame -> blocks, 1 = blocks -> average, 2 = adapt" )
 		SHADER_PARAM( PREVTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "adapted value of the last frame (pass 2)" )
+		SHADER_PARAM( SCENETEX, SHADER_PARAM_TYPE_TEXTURE, "", "optional half-res scene texture override (pass 0)" )
+		SHADER_PARAM( VOLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "optional quarter-res blurred volumetrics (pass 0)" )
+		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fuse quarter-res volumetrics in pass 0" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -55,6 +58,10 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 			LoadTexture( BASETEXTURE );
 		if ( params[PREVTEXTURE]->IsDefined() )
 			LoadTexture( PREVTEXTURE );
+		if ( params[SCENETEX]->IsDefined() )
+			LoadTexture( SCENETEX );
+		if ( params[VOLTEXTURE]->IsDefined() )
+			LoadTexture( VOLTEXTURE );
 	}
 
 	SHADER_FALLBACK
@@ -68,8 +75,8 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 
 		SHADOW_STATE
 		{
-			// (pass 2 also looks for the sky around the sun in the G-buffer's depth)
-			SetupPostShadowState( pShaderShadow, ( iPass == 2 ) ? 3 : 2 );
+			// pass 0 optionally reads quarter-res volumetrics on s2; pass 2 reads G-buffer depth on s2
+			SetupPostShadowState( pShaderShadow, ( iPass == 0 || iPass == 2 ) ? 3 : 2 );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -85,15 +92,24 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 			pShaderAPI->SetDefaultState();
 
 			const postfxData_t &data = GetDeferredExt()->GetPostFXData();
+			const bool bIsHDR = ( iPass == 0 && data.vecHDR.x > 0.5f );
+			const bool bFuseVol = bIsHDR && ( params[FUSEVOL]->GetIntValue() != 0 ) && params[VOLTEXTURE]->IsTexture();
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_lum_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, bIsHDR ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_VOL_BLEND, bFuseVol ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_lum_ps30 );
 
 			if ( iPass == 0 )
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+			{
+				if ( params[SCENETEX]->IsTexture() )
+					BindTexture( SHADER_SAMPLER0, SCENETEX );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+			}
 			else if ( params[BASETEXTURE]->IsTexture() )
 				BindTexture( SHADER_SAMPLER0, BASETEXTURE );
 			else
@@ -107,6 +123,11 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 			float c0[4];
 			if ( iPass == 0 )
 			{
+				if ( bFuseVol )
+					BindTexture( SHADER_SAMPLER2, VOLTEXTURE );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_BLACK );
+
 				// one block of the frame in uv; z = 1 when reading linear FP16 HDR
 				c0[0] = data.vecLumBlocks.x;
 				c0[1] = data.vecLumBlocks.y;
@@ -148,6 +169,9 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0 = the frame's bright part, 1 = downsample, 2 = upsample (added)" )
 		SHADER_PARAM( LEVEL, SHADER_PARAM_TYPE_INTEGER, "0", "level read (pass 1, 2)" )
 		SHADER_PARAM( LUMTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "adapted log luminance (pass 0)" )
+		SHADER_PARAM( SCENETEX, SHADER_PARAM_TYPE_TEXTURE, "", "optional half-res scene texture override (pass 0)" )
+		SHADER_PARAM( VOLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "optional quarter-res blurred volumetrics (pass 0)" )
+		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fuse quarter-res volumetrics in pass 0" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -160,6 +184,10 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 			LoadTexture( BASETEXTURE );
 		if ( params[LUMTEXTURE]->IsDefined() )
 			LoadTexture( LUMTEXTURE );
+		if ( params[SCENETEX]->IsDefined() )
+			LoadTexture( SCENETEX );
+		if ( params[VOLTEXTURE]->IsDefined() )
+			LoadTexture( VOLTEXTURE );
 	}
 
 	SHADER_FALLBACK
@@ -174,7 +202,7 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 
 		SHADOW_STATE
 		{
-			SetupPostShadowState( pShaderShadow, 2 );
+			SetupPostShadowState( pShaderShadow, ( iPass == 0 ) ? 3 : 2 );
 			if ( iPass == 2 )
 			{
 				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
@@ -194,15 +222,24 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 			pShaderAPI->SetDefaultState();
 
 			const postfxData_t &data = GetDeferredExt()->GetPostFXData();
+			const bool bIsHDR = ( iPass == 0 && data.vecHDR.x > 0.5f );
+			const bool bFuseVol = bIsHDR && ( params[FUSEVOL]->GetIntValue() != 0 ) && params[VOLTEXTURE]->IsTexture();
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_bloom_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, bIsHDR ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_VOL_BLEND, bFuseVol ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_bloom_ps30 );
 
 			if ( iPass == 0 )
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+			{
+				if ( params[SCENETEX]->IsTexture() )
+					BindTexture( SHADER_SAMPLER0, SCENETEX );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+			}
 			else if ( params[BASETEXTURE]->IsTexture() )
 				BindTexture( SHADER_SAMPLER0, BASETEXTURE );
 			else
@@ -212,6 +249,14 @@ BEGIN_VS_SHADER( HL2RPM_BLOOM, "" )
 				BindTexture( SHADER_SAMPLER1, LUMTEXTURE );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_BLACK );
+
+			if ( iPass == 0 )
+			{
+				if ( bFuseVol )
+					BindTexture( SHADER_SAMPLER2, VOLTEXTURE );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_BLACK );
+			}
 
 			const Vector4D &texel = data.vecLevelTexel[ iLevel ];
 			const float c0[4] = { texel.x, texel.y, texel.z, data.vecHDR.z };
@@ -231,6 +276,8 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 		SHADER_PARAM( BLOOMTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "bloom (level 1)" )
 		SHADER_PARAM( LUMTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "adapted log luminance" )
 		SHADER_PARAM( DIRTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "lens dirt" )
+		SHADER_PARAM( VOLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "optional quarter-res blurred volumetrics" )
+		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fuse quarter-res bilateral volumetric upsample" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -245,6 +292,8 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			LoadTexture( LUMTEXTURE );
 		if ( params[DIRTTEXTURE]->IsDefined() )
 			LoadTexture( DIRTTEXTURE );
+		if ( params[VOLTEXTURE]->IsDefined() )
+			LoadTexture( VOLTEXTURE );
 	}
 
 	SHADER_FALLBACK
@@ -256,7 +305,9 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 	{
 		SHADOW_STATE
 		{
-			SetupPostShadowState( pShaderShadow, 6 );
+			SetupPostShadowState( pShaderShadow, 8 );
+			// Pack perceptual Rec.601 sRGB luma into alpha for post-tonemap FXAA 3.11
+			pShaderShadow->EnableAlphaWrites( true );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -272,10 +323,31 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 
 			const postfxData_t &data = GetDeferredExt()->GetPostFXData();
 
+			// Optional screen-space dermal scatter (off by default: lighting passes already run
+			// pre-albedo Penner skin SSS without blurring facial pores, eyebrows, stubble, or eyes).
+			static ConVar r_deferred_skin_sss( "r_deferred_skin_sss", "0.0", FCVAR_NONE,
+				"Optional extra post-albedo screen-space skin softening (0 = off / sharp Penner SSS default)", true, 0.0f, true, 2.0f );
+			ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
+			ITexture *pNormals = GetDeferredExt()->GetTexture_Normals();
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			const bool bHaveDepth = ( pDepth && !pDepth->IsError() );
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			const bool bSkinSSS = ( bHaveDepth && pNormals && !pNormals->IsError() && r_deferred_skin_sss.GetFloat() > 0.001f );
+			const int iTonemapMode = clamp( (int)( data.vecHDR.y + 0.5f ), 0, 3 );
+			const bool bOpticalFX = ( data.vecLens.z > 0.0001f ) || ( data.vecFlare.z > 0.0001f )
+				|| ( ( data.vecGlare.x + data.vecGlare.y + data.vecGlare.z ) > 0.0005f );
+			const bool bIsHDR = ( data.vecHDR.x > 0.5f );
+			const bool bFuseVol = bIsHDR && bHaveDepth && ( params[FUSEVOL]->GetIntValue() != 0 ) && params[VOLTEXTURE]->IsTexture();
+
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( TONEMAP_MODE, iTonemapMode );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( SKIN_SSS, bSkinSSS ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( OPTICAL_FX, bOpticalFX ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, bIsHDR ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_VOL_BLEND, bFuseVol ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
@@ -292,22 +364,25 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 
-			// Optional screen-space dermal scatter (off by default: lighting passes already run
-			// pre-albedo Penner skin SSS without blurring facial pores, eyebrows, stubble, or eyes).
-			static ConVar r_deferred_skin_sss( "r_deferred_skin_sss", "0.0", FCVAR_NONE,
-				"Optional extra post-albedo screen-space skin softening (0 = off / sharp Penner SSS default)", true, 0.0f, true, 2.0f );
-			ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
-			ITexture *pNormals = GetDeferredExt()->GetTexture_Normals();
-			const bool bSkinSSS = ( pDepth && !pDepth->IsError() && pNormals && !pNormals->IsError() && r_deferred_skin_sss.GetFloat() > 0.001f );
-			if ( bSkinSSS )
-			{
+			if ( bSkinSSS || bFuseVol )
 				BindTexture( SHADER_SAMPLER4, pDepth );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+
+			if ( bSkinSSS )
 				BindTexture( SHADER_SAMPLER5, pNormals );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
+
+			if ( bFuseVol )
+			{
+				BindTexture( SHADER_SAMPLER6, VOLTEXTURE );
+				BindTexture( SHADER_SAMPLER7, bHaveDepthMip ? pDepthMip : pDepth );
 			}
 			else
 			{
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_BLACK );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER7, TEXTURE_BLACK );
 			}
 
 			const float c0[4] = { data.vecFrameTexel.x, data.vecFrameTexel.y, data.vecFrameToBloom.x, data.vecFrameToBloom.y };
@@ -328,6 +403,34 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			const float flInvAspect = 1.0f / Max( data.vecTint.w, 0.25f );
 			const float c10[4] = { bSkinSSS ? r_deferred_skin_sss.GetFloat() : 0.0f, flInvAspect, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
+
+			if ( bFuseVol )
+			{
+				const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
+				const bool bUseMip = bHaveDepthMip && ( atlasInfo.z > 4.0f ) && ( atlasInfo.x > 2.0f ) && ( atlasInfo.y > 2.0f );
+				const float wH = atlasInfo.x;
+				const float hH = atlasInfo.y;
+				const float wQ = bUseMip ? Max( 1.0f, floorf( wH * 0.5f ) ) : 320.0f;
+				const float hQ = bUseMip ? Max( 1.0f, floorf( hH * 0.5f ) ) : 180.0f;
+				const float c11[4] = { 1.0f / wQ, 1.0f / hQ, wQ, hQ };
+				pShaderAPI->SetPixelShaderConstant( 11, c11, 1, true );
+				if ( bUseMip )
+				{
+					const float invAW = 1.0f / Max( atlasInfo.z, 1.0f );
+					const float invAH = 1.0f / Max( atlasInfo.w, 1.0f );
+					const float c12[4] = { wQ * invAW, hQ * invAH, wH * invAW, 0.0f };
+					const float c13[4] = { ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH };
+					pShaderAPI->SetPixelShaderConstant( 12, c12, 1, true );
+					pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
+				}
+				else
+				{
+					const float c12[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+					const float c13[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+					pShaderAPI->SetPixelShaderConstant( 12, c12, 1, true );
+					pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
+				}
+			}
 		}
 
 		Draw();

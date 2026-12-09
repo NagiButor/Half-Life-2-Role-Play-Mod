@@ -34,7 +34,6 @@ namespace
 		"2000",
 	};
 
-	// weather transition time in real seconds
 	struct WeatherTransition_t
 	{
 		const char *pszLabel;
@@ -53,16 +52,35 @@ namespace
 	const int FRAME_WIDE = 360;
 	const int FRAME_TALL = 486;
 
-	// the time slider works in quarter hours
+	// The time slider works in quarter hours (0..96 => 00:00..24:00).
 	const int TIME_STEPS = 24 * 4;
 }
 
 CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	: BaseClass( pParent, "LightEditorTimecycle" )
+	, m_pLabelCurrentTimeTitle( NULL )
+	, m_pLabelCurrentTimeValue( NULL )
+	, m_pLabelTimeOfDay( NULL )
+	, m_pLabelSliderTime( NULL )
+	, m_pLabelTimeScale( NULL )
+	, m_pLabelWeatherState( NULL )
+	, m_pLabelWeatherPreset( NULL )
+	, m_pLabelWeatherTransition( NULL )
+	, m_pSliderTime( NULL )
+	, m_pComboTimeScale( NULL )
+	, m_pComboWeatherPreset( NULL )
+	, m_pComboWeatherTransition( NULL )
+	, m_pCheckAutoWeather( NULL )
+	, m_pButtonNextWeather( NULL )
+	, m_pButtonLightning( NULL )
+	, m_pButtonLightEditor( NULL )
+	, m_pButtonClose( NULL )
 {
 	m_bRefreshing = false;
 	m_bDraggingTime = false;
+	m_bPositioned = false;
 	m_flNextTimeApply = 0.0f;
+	m_flIgnoreClockUntil = 0.0f;
 	m_iPendingQuarterHours = -1;
 	m_iLastDisplayedHour = -1;
 	m_iLastDisplayedMinute = -1;
@@ -122,11 +140,19 @@ CVGUILightEditor_Timecycle::~CVGUILightEditor_Timecycle()
 
 void CVGUILightEditor_Timecycle::OpenEditor()
 {
+	m_flIgnoreClockUntil = 0.0f;
 	RefreshFromTimecycle();
 	m_iLastDisplayedHour = -1;
 	RefreshCurrentTimeDisplay();
 	m_iLastWeatherTarget = -1;
 	RefreshWeatherDisplay();
+
+	// Clearly reflect action when opened from inside an already-open Light Editor.
+	if ( DeferredLightEditor_IsVisible() )
+		m_pButtonLightEditor->SetText( "Return to Light Editor" );
+	else
+		m_pButtonLightEditor->SetText( "#HL2RPM_TCE_LightEditor" );
+
 	SetMouseInputEnabled( true );
 	SetKeyBoardInputEnabled( true );
 	SetVisible( true );
@@ -141,7 +167,6 @@ void CVGUILightEditor_Timecycle::OnThink()
 	if ( !IsVisible() )
 		return;
 
-	// dragging the time slider: follow it at up to 10 updates a second
 	if ( m_iPendingQuarterHours >= 0 && gpGlobals->realtime >= m_flNextTimeApply )
 	{
 		ApplyTimeOfDay( m_iPendingQuarterHours );
@@ -166,13 +191,15 @@ void CVGUILightEditor_Timecycle::PerformLayout()
 
 	BaseClass::PerformLayout();
 
-	int x, y;
-	GetPos( x, y );
-	if ( x == 0 && y == 0 )
+	if ( !m_pButtonClose )
+		return;
+
+	if ( !m_bPositioned )
 	{
-		int sw, sh;
+		m_bPositioned = true;
+		int sw = 1920, sh = 1080;
 		engine->GetScreenSize( sw, sh );
-		SetPos( Max( 16, sw / 12 ), Max( 32, sh / 2 - FRAME_TALL / 2 ) );
+		SetPos( Max( 16, sw / 2 - FRAME_WIDE / 2 ), Max( 32, sh / 2 - FRAME_TALL / 2 ) );
 	}
 
 	m_pLabelCurrentTimeTitle->SetBounds( iMarginX, 34, 180, iLabelTall );
@@ -220,13 +247,9 @@ void CVGUILightEditor_Timecycle::OnTextChanged( Panel *panel )
 		return;
 
 	if ( panel == m_pComboTimeScale )
-	{
 		ApplyTimeScale();
-	}
 	else if ( panel == m_pComboWeatherPreset )
-	{
 		ApplyWeather();
-	}
 
 	RequestFocus();
 }
@@ -248,7 +271,11 @@ void CVGUILightEditor_Timecycle::OnSliderMoved( KeyValues *data )
 	SetSliderTimeLabel( iValue );
 	m_iPendingQuarterHours = iValue;
 	if ( !m_bDraggingTime )
-		m_flNextTimeApply = 0.0f;	// a click on the track: apply now
+	{
+		m_flNextTimeApply = 0.0f;
+		// Brief grace window so a track click doesn't snap back before the server updates the replicated clock.
+		m_flIgnoreClockUntil = gpGlobals->realtime + 0.5f;
+	}
 }
 
 void CVGUILightEditor_Timecycle::OnSliderDragStart( KeyValues *data )
@@ -261,9 +288,11 @@ void CVGUILightEditor_Timecycle::OnSliderDragEnd( KeyValues *data )
 	m_bDraggingTime = false;
 	const int iValue = clamp( data->GetInt( "position", 48 ), 0, TIME_STEPS );
 	m_iPendingQuarterHours = -1;
+	SetSliderTimeLabel( iValue );
 	ApplyTimeOfDay( iValue );
-	// the timecycle entity needs a moment: don't snap the slider back meanwhile
-	m_iLastDisplayedHour = -1;
+	// Hold slider display for 0.6s while sv_timecycle_set_time round-trips (instead of resetting
+	// m_iLastDisplayedHour = -1, which snapped the slider right back to the old server time!).
+	m_flIgnoreClockUntil = gpGlobals->realtime + 0.6f;
 }
 
 void CVGUILightEditor_Timecycle::OnCommand( const char *pszCommand )
@@ -281,7 +310,9 @@ void CVGUILightEditor_Timecycle::OnCommand( const char *pszCommand )
 	if ( !Q_stricmp( pszCommand, "OpenLightEditor" ) )
 	{
 		Close();
-		engine->ClientCmd_Unrestricted( "r_deferred_light_editor_toggle\n" );
+		// Never close the Light Editor if it is already open behind this window!
+		if ( !DeferredLightEditor_IsVisible() )
+			DeferredLightEditor_Open();
 		return;
 	}
 	if ( !Q_stricmp( pszCommand, "CloseWindow" ) )
@@ -307,10 +338,10 @@ void CVGUILightEditor_Timecycle::OnClose()
 {
 	BaseClass::OnClose();
 
-	// standalone window: give the mouse back to the game
 	SetKeyBoardInputEnabled( false );
 	SetMouseInputEnabled( false );
-	if ( vgui::input() )
+	// Only release mouse focus back to the game when standalone (not when Light Editor stays open).
+	if ( !DeferredLightEditor_IsVisible() && vgui::input() )
 	{
 		vgui::input()->SetMouseCapture( (VPANEL)NULL );
 		vgui::input()->SetMouseFocus( (VPANEL)NULL );
@@ -319,24 +350,30 @@ void CVGUILightEditor_Timecycle::OnClose()
 
 void CVGUILightEditor_Timecycle::PopulateCombos()
 {
+	// Note: MenuItem::SetUserData() calls kv->MakeCopy(), so we MUST delete our temporary KeyValues!
 	for ( int i = 0; i < ARRAYSIZE( s_pszTimeScales ); i++ )
 	{
-		m_pComboTimeScale->AddItem( s_pszTimeScales[i], new KeyValues( "item", "value", s_pszTimeScales[i] ) );
+		KeyValues *pItem = new KeyValues( "item", "value", s_pszTimeScales[i] );
+		m_pComboTimeScale->AddItem( s_pszTimeScales[i], pItem );
+		pItem->deleteThis();
 	}
 
 	for ( int i = 0; i < WEATHER_PRESET_COUNT; i++ )
 	{
 		const WeatherPresetInfo_t &info = GetWeatherPresetInfo( i );
-		m_pComboWeatherPreset->AddItem( info.pszDisplayName, new KeyValues( "item", "value", info.pszName ) );
+		KeyValues *pItem = new KeyValues( "item", "value", info.pszName );
+		m_pComboWeatherPreset->AddItem( info.pszDisplayName, pItem );
+		pItem->deleteThis();
 	}
 	m_pComboWeatherPreset->SilentActivateItemByRow( 0 );
 
 	for ( int i = 0; i < ARRAYSIZE( s_WeatherTransitions ); i++ )
 	{
-		m_pComboWeatherTransition->AddItem( s_WeatherTransitions[i].pszLabel,
-			new KeyValues( "item", "value", s_WeatherTransitions[i].pszSeconds ) );
+		KeyValues *pItem = new KeyValues( "item", "value", s_WeatherTransitions[i].pszSeconds );
+		m_pComboWeatherTransition->AddItem( s_WeatherTransitions[i].pszLabel, pItem );
+		pItem->deleteThis();
 	}
-	m_pComboWeatherTransition->SilentActivateItemByRow( 2 );	// 30 s
+	m_pComboWeatherTransition->SilentActivateItemByRow( 2 );
 }
 
 void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
@@ -344,9 +381,12 @@ void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
 	m_bRefreshing = true;
 
 	CEnvTimecycle *pTimecycle = GetTimecycle();
+	const bool bHasTimecycle = ( pTimecycle != NULL );
+	m_pSliderTime->SetEnabled( bHasTimecycle );
+	m_pComboTimeScale->SetEnabled( bHasTimecycle );
 
 	const char *pszBestSpeed = "10";
-	if ( pTimecycle != NULL )
+	if ( bHasTimecycle )
 	{
 		float flBestDelta = FLT_MAX;
 		for ( int i = 0; i < ARRAYSIZE( s_pszTimeScales ); i++ )
@@ -362,13 +402,15 @@ void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
 	}
 	SelectItemByValue( m_pComboTimeScale, pszBestSpeed );
 
-	// weather: current target preset and the automatic cycle
 	CEnvWeather *pWeather = GetWeatherEntity();
+	const bool bWeatherActive = ( pWeather != NULL ) || GetWeatherSystem()->IsActive();
 	const int iTarget = pWeather ? pWeather->GetTargetPreset() : GetWeatherSystem()->GetTargetPreset();
 	SelectItemByValue( m_pComboWeatherPreset, GetWeatherPresetInfo( iTarget ).pszName );
 	m_pCheckAutoWeather->SetSelected( pWeather ? pWeather->IsAutomatic() : false );
 	m_pCheckAutoWeather->SetEnabled( pWeather != NULL );
-	m_pComboWeatherPreset->SetEnabled( GetWeatherSystem()->IsActive() || pWeather != NULL );
+	m_pComboWeatherPreset->SetEnabled( bWeatherActive );
+	m_pButtonNextWeather->SetEnabled( pWeather != NULL );
+	m_pButtonLightning->SetEnabled( bWeatherActive );
 
 	m_bRefreshing = false;
 }
@@ -412,8 +454,8 @@ void CVGUILightEditor_Timecycle::RefreshCurrentTimeDisplay()
 	Q_snprintf( szTime, sizeof( szTime ), "%02d:%02d", iHour, iMinute );
 	m_pLabelCurrentTimeValue->SetText( szTime );
 
-	// the slider follows the clock unless the player holds it
-	if ( !m_bDraggingTime && m_iPendingQuarterHours < 0 )
+	// Follow the server clock only when user isn't dragging or waiting for a just-sent set_time command.
+	if ( !m_bDraggingTime && m_iPendingQuarterHours < 0 && gpGlobals->realtime >= m_flIgnoreClockUntil )
 	{
 		const int iQuarter = clamp( (int)( flHours * 4.0f + 0.5f ), 0, TIME_STEPS );
 		m_bRefreshing = true;
@@ -433,7 +475,6 @@ void CVGUILightEditor_Timecycle::RefreshWeatherDisplay()
 	if ( iTarget == m_iLastWeatherTarget && iPercent == m_iLastWeatherPercent )
 		return;
 
-	// the preset changed by itself (automatic weather or a map input): follow it in the combo
 	if ( iTarget != m_iLastWeatherTarget && m_iLastWeatherTarget >= 0 )
 	{
 		m_bRefreshing = true;
@@ -468,7 +509,8 @@ void CVGUILightEditor_Timecycle::RefreshWeatherDisplay()
 
 void CVGUILightEditor_Timecycle::ApplyTimeOfDay( int iQuarterHours )
 {
-	const float flHours = Min( iQuarterHours, TIME_STEPS - 1 ) / 4.0f;	// 24:00 = the end of the day
+	// 24:00 (96) cleanly wraps to 00:00 (midnight) instead of jumping backward to 23:45.
+	const float flHours = ( iQuarterHours >= TIME_STEPS ) ? 0.0f : ( clamp( iQuarterHours, 0, TIME_STEPS - 1 ) / 4.0f );
 	engine->ClientCmd_Unrestricted( VarArgs( "sv_timecycle_set_time %.2f\n", flHours ) );
 }
 
@@ -512,8 +554,7 @@ void CVGUILightEditor_Timecycle::SelectItemByValue( ComboBox *pCombo, const char
 }
 
 // ---------------------------------------------------------------------------
-// Standalone window (F1). It never touches the light editor, so the world keeps
-// its own lighting and every change is visible right away.
+// Unified single window instance (shared by standalone F1 and Light Editor)
 // ---------------------------------------------------------------------------
 static vgui::DHANDLE< CVGUILightEditor_Timecycle > s_hTimeWeatherPanel;
 
@@ -560,6 +601,11 @@ void TimeWeatherPanel_Toggle()
 bool TimeWeatherPanel_IsVisible()
 {
 	return s_hTimeWeatherPanel.Get() && s_hTimeWeatherPanel->IsVisible();
+}
+
+VPANEL TimeWeatherPanel_GetVPanel()
+{
+	return s_hTimeWeatherPanel.Get() ? s_hTimeWeatherPanel->GetVPanel() : (VPANEL)0;
 }
 
 void TimeWeatherPanel_Destroy()

@@ -98,17 +98,22 @@ BEGIN_VS_SHADER( DEFERRED_SSAO, "" )
 			pShaderAPI->SetDefaultState();
 
 			const ssaoData_t &data = GetDeferredExt()->GetSSAOData();
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const bool bMaps = params[SKYVISMAP]->IsTexture() && params[RAINDEPTH]->IsTexture() && params[SKYVISMAPWIDE]->IsTexture();
+			const bool bSkyVis = w.bEnabled && w.bRainMapValid && bMaps && data.vecApply.x > 0.5f;
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_ssao_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SKYVIS, bSkyVis ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_ssao_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			if ( pDepthMip && !pDepthMip->IsError() )
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			if ( bHaveDepthMip )
 				BindTexture( SHADER_SAMPLER5, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER5, GetDeferredExt()->GetTexture_Depth() );
@@ -116,14 +121,49 @@ BEGIN_VS_SHADER( DEFERRED_SSAO, "" )
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 			CommitBaseDeferredConstants_Origin( pShaderAPI, 2 );
 
+			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
 			pShaderAPI->SetPixelShaderConstant( 0, data.vecParams0.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecParams1.Base(), 1, true );
-			pShaderAPI->SetPixelShaderConstant( 8, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 8, atlasInfo.Base(), 1, true );
+
+			// c9..c14: Precomputed Depth Pyramid Mip 1/2/3 scale/bias/clamp (frees GPRs + adds L2-friendly Mip 3 for wide GTAO!)
+			const bool bUseMip = bHaveDepthMip && ( atlasInfo.z > 4.0f ) && ( atlasInfo.w > 4.0f );
+			if ( bUseMip )
+			{
+				const float wH = atlasInfo.x;
+				const float hH = atlasInfo.y;
+				const float invAW = 1.0f / Max( atlasInfo.z, 1.0f );
+				const float invAH = 1.0f / Max( atlasInfo.w, 1.0f );
+				const float wQ = Max( 1.0f, floorf( wH * 0.5f ) );
+				const float hQ = Max( 1.0f, floorf( hH * 0.5f ) );
+				const float wE = Max( 1.0f, floorf( wQ * 0.5f ) );
+				const float hE = Max( 1.0f, floorf( hQ * 0.5f ) );
+				const float mip1SB[4]  = { wH * invAW, hH * invAH, 0.0f, 0.0f };
+				const float mip2SB[4]  = { wQ * invAW, hQ * invAH, wH * invAW, 0.0f };
+				const float mip3SB[4]  = { wE * invAW, hE * invAH, wH * invAW, hQ * invAH };
+				const float mip1Lim[4] = { 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH };
+				const float mip2Lim[4] = { ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH };
+				const float mip3Lim[4] = { ( wH + 0.5f ) * invAW, ( hQ + 0.5f ) * invAH, ( wH + wE - 0.5f ) * invAW, ( hQ + hE - 0.5f ) * invAH };
+				pShaderAPI->SetPixelShaderConstant( 9,  mip1SB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 10, mip2SB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 11, mip1Lim, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 12, mip2Lim, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 13, mip3SB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 14, mip3Lim, 1, true );
+			}
+			else
+			{
+				const float idSB[4]  = { 1.0f, 1.0f, 0.0f, 0.0f };
+				const float idLim[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+				pShaderAPI->SetPixelShaderConstant( 9,  idSB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 10, idSB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 11, idLim, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 12, idLim, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 13, idSB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 14, idLim, 1, true );
+			}
 
 			// HL2RPM: sky visibility (g) from the map DEFERRED_SKYVIS made out of the rain occlusion map
-			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
-			const bool bMaps = params[SKYVISMAP]->IsTexture() && params[RAINDEPTH]->IsTexture() && params[SKYVISMAPWIDE]->IsTexture();
-			const bool bSkyVis = w.bEnabled && w.bRainMapValid && bMaps && data.vecApply.x > 0.5f;
 			if ( bSkyVis )
 			{
 				BindTexture( SHADER_SAMPLER2, SKYVISMAP );
@@ -177,8 +217,6 @@ BEGIN_VS_SHADER( DEFERRED_SSAOBLUR, "" )
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -209,16 +247,35 @@ BEGIN_VS_SHADER( DEFERRED_SSAOBLUR, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_WHITE );
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			if ( pDepthMip && !pDepthMip->IsError() )
+			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
+			if ( bHaveDepthMip )
 				BindTexture( SHADER_SAMPLER1, pDepthMip );
 			else
 				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
-			BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Normals() );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
+			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
 			pShaderAPI->SetPixelShaderConstant( 0, bVertical ? data.vecBlurV.Base() : data.vecBlurH.Base(), 1, true );
-			pShaderAPI->SetPixelShaderConstant( 1, GetDeferredExt()->GetDepthMipAtlasInfo().Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, atlasInfo.Base(), 1, true );
+			if ( bHaveDepthMip && atlasInfo.z > 4.0f && atlasInfo.w > 4.0f )
+			{
+				const float wH = atlasInfo.x;
+				const float hH = atlasInfo.y;
+				const float invAW = 1.0f / Max( atlasInfo.z, 1.0f );
+				const float invAH = 1.0f / Max( atlasInfo.w, 1.0f );
+				const float mip1SB[4]  = { wH * invAW, hH * invAH, 0.0f, 0.0f };
+				const float mip1Lim[4] = { 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH };
+				pShaderAPI->SetPixelShaderConstant( 2, mip1SB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 3, mip1Lim, 1, true );
+			}
+			else
+			{
+				const float idSB[4]  = { 1.0f, 1.0f, 0.0f, 0.0f };
+				const float idLim[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+				pShaderAPI->SetPixelShaderConstant( 2, idSB,  1, true );
+				pShaderAPI->SetPixelShaderConstant( 3, idLim, 1, true );
+			}
 		}
 
 		Draw();

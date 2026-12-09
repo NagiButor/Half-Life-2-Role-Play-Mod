@@ -37,6 +37,9 @@ public:
 
 	void AddLight( def_light_t *l );
 	bool RemoveLight( def_light_t *l );
+	typedef void (*DefLightDestroyedFn)( def_light_t *l );
+	void SetLightDestroyedCallback( DefLightDestroyedFn pfn );
+	void NotifyLightDestroyed( def_light_t *l );
 	bool IsLightRendered( def_light_t *l ) const;
 	void GetAllDeferredLights( CUtlVector< def_light_t* > &outLights ) const;
 	bool IsTempLight( const def_light_t *l ) const;
@@ -70,8 +73,9 @@ public:
 	// HL2RPM: pack top active point & spot lights for off-screen planar reflection views (composite_ps30 REFLECTVIEW)
 	void FillReflectLights( const Vector &vecRefOrigin, const Vector &vecRefFwd, reflectLightsData_t &out );
 
-	// add volumes to scene after composition
-	void RenderVolumetrics( const CViewSetup &view );
+	// add volumes to scene after composition (returns true when volumetrics were rendered into buffer 0;
+	// when bSkipBlend is true, caller fuses buffer 0 into HL2RPM_POSTFX instead of running volume_blend)
+	bool RenderVolumetrics( const CViewSetup &view, bool bSkipBlend = false );
 
 	// debugging crap
 	void DoSceneDebug();
@@ -128,6 +132,7 @@ private:
 	float m_flzNear;
 	bool m_bDrawVolumetrics;
 	int m_iShadowBudgetFrame;
+	DefLightDestroyedFn m_pfnLightDestroyed;
 
 	FORCEINLINE float DoLightStyle( def_light_t *l );
 	FORCEINLINE int WriteLight( def_light_t *l, float *pfl4 );

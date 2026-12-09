@@ -21,10 +21,13 @@
 // Convars related to controlling rendering
 //-----------------------------------------------------------------------------
 ConVar r_updaterefracttexture( "r_updaterefracttexture", "1", FCVAR_CHEAT );
+ConVar r_refract_once_per_frame( "r_refract_once_per_frame", "1", FCVAR_ARCHIVE,
+	"HL2RPM: share one _rt_PowerOfTwoFB refract snapshot per frame per render target when bForceUpdate is false (avoids duplicate rain/particle HDR blits)" );
 ConVar r_depthoverlay( "r_depthoverlay", "0", FCVAR_CHEAT, "Replaces opaque objects with their grayscaled depth values. r_showz_power scales the output." );
 
 
 int g_viewscene_refractUpdateFrame = 0;
+ITexture *g_viewscene_refractUpdateRT = NULL;
 bool g_bAllowMultipleRefractUpdatesPerScenePerFrame = false;
 
 #if defined( _X360 )

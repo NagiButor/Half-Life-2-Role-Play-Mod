@@ -19,6 +19,8 @@ void DeferredRenderScale_GetFrameSize( int &w, int &h );	// the 3D frame (the ba
 float DeferredRenderScale_GetScale();						// frame width / back buffer width (1 when not scaled)
 ITexture *GetDefRT_Scene();									// the 3D scene RT (RGBA16F HDR or scaled LDR), else NULL
 ITexture *GetDefRT_SceneCopy();								// matching copy of it for DoF, SSR, Glass, SSGI, refract blit
+ITexture *GetDefRT_SceneHalf();								// half-res (S/2) bilinear scene copy for SSGI, SSR, REFLECTVIEW, bloom_pre
+ITexture *GetDefRT_PostLDR();								// 32-bit RGBA8888 post-tonemap intermediate for FXAA (alpha carries packed luma)
 // a render target the size of the 3D frame / iDivisor (1 or 4) - what the deferred passes draw
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags );
 

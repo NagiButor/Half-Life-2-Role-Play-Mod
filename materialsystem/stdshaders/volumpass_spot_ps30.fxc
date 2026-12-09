@@ -45,6 +45,7 @@ const float3 g_vecFrustumRight				: register( c4 );
 const float3 g_vecFrustumUp					: register( c5 );
 const float2 g_vecHalfScreenTexel			: register( c6 );
 #endif
+const float4 g_vecShadowTexel				: register( c7 ); // xy = 1/spotRes, 1/spotRes for D3D9 half-texel alignment
 
 sampler sMixedSampler[FREE_LIGHT_SAMPLERS]						: register( FIRST_LIGHT_SAMPLER_FXC );
 const float4 g_flMixedData[MAX_LIGHTDATA_CONSTANT_ROWS]			: register( FIRST_SHARED_LIGHTDATA_CONSTANT_FXC );
@@ -73,11 +74,12 @@ float VolumPhaseHG( float g, float cosTheta )
 	return ( 1.0f - g2 ) / ( denom * sqrt( denom ) );
 }
 
+// Fast 2-trig animated 3D volumetric dust/mist swirl (-50% trig vs 4 nested sin/cos!)
 float VolumMist3D( float3 p, float t )
 {
 	const float3 q = p * 0.019f + float3( t * 0.14f, -t * 0.09f, t * 0.11f );
-	const float w1 = sin( q.x + cos( q.y * 1.4f + q.z * 0.8f ) );
-	const float w2 = sin( q.y * 2.1f - sin( q.z * 1.6f - q.x * 1.2f ) + t * 0.23f );
+	const float w1 = sin( q.x + q.z * 0.8f );
+	const float w2 = cos( q.y * 2.0f - q.x * 1.1f + q.z * 0.6f + t * 0.23f );
 	return 1.0f + ( w1 * 0.55f + w2 * 0.45f ) * 0.28f * g_vecVolParams.w;
 }
 
@@ -116,16 +118,23 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float rayLen = length( vecWorldRay );
 	const float3 rd = vecWorldRay / max( rayLen, 1e-5f );
 
-	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample!)
-	float flDepth = ( g_vecDepthMipInfo.z > 4.0f )
-		? SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo )
-		: tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
+	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample; [branch] prevents SM3.0 double fetch!)
+	float flDepth;
+	[branch]
+	if ( g_vecDepthMipInfo.z > 4.0f )
+		flDepth = SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo );
+	else
+		flDepth = tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
 
 	const float flSceneDist = ( flDepth <= 0.1f ) ? 8192.0f : ( flDepth * rayLen );
 
 	const float3 lightPos = g_flMixedData[ 0 ].xyz;
 	const float lightRadius = max( g_flMixedData[ 0 ].w, 1.0f );
-	const float3 spotBack = normalize( g_flMixedData[ 3 ].xyz );
+	// Guard zero/degenerate backDir (e.g. uninitialized spot after point->spot switch) so normalize never emits FP16 NaN!
+	const float3 rawSpotBack = g_flMixedData[ 3 ].xyz;
+	const float backLen2 = dot( rawSpotBack, rawSpotBack );
+	clip( backLen2 - 1e-6f );
+	const float3 spotBack = rawSpotBack * rsqrt( backLen2 );
 	const float3 spotFwd = -spotBack;
 	const float cosOuter = clamp( g_flMixedData[ 2 ].w, 0.05f, 0.999f );
 	const float cosInner = max( g_flMixedData[ 3 ].w, cosOuter + 0.01f );
@@ -180,6 +189,8 @@ PS_OUTPUT main( const PS_INPUT In )
 				tEnd = min( tEnd, r0 );
 			else if ( h1 >= 0.0f && h0 < 0.0f )
 				tStart = max( tStart, r1 );
+			else if ( h0 < 0.0f && h1 < 0.0f )
+				discard;
 		}
 	}
 	else if ( abs( qa ) <= 1e-4f && abs( qb ) > 1e-5f )
@@ -200,74 +211,113 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float pathLen = tEnd - tStart;
 	clip( pathLen - 0.5f );
 
-	const int iSteps = clamp( (int)g_vecVolParams.x, 12, 48 );
-	const float dt = pathLen / (float)iSteps;
+	const int iMaxSteps = clamp( (int)g_vecVolParams.x, 10, 48 );
+	const float chordFrac = saturate( pathLen / ( lightRadius * 1.1f ) );
+	const int iSteps = clamp( (int)ceil( (float)iMaxSteps * sqrt( chordFrac ) ), 10, iMaxSteps );
+	const float fSteps = (float)iSteps;
+	const float dt = pathLen / fSteps;
 	const float flJitter = SSR_IGN( In.vScreenPos );
 
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
 	const float4x4 spotWorldToTexture = float4x4(
 		g_flMixedData[ 5 ], g_flMixedData[ 6 ], g_flMixedData[ 7 ], g_flMixedData[ 8 ] );
-	const float flShadowMin = g_flMixedData[ 4 ].x;
+	// Hoist affine world->spot shadow projection outside the 48-step raymarch loop!
+	const float4 spotStart = mul( float4( g_vecViewOrigin, 1.0f ), spotWorldToTexture );
+	const float4 spotStep = mul( float4( rd, 0.0f ), spotWorldToTexture );
+	const float2 halfShadowTexel = g_vecShadowTexel.xy * 0.5f;
+	const float flShadowMin = saturate( g_flMixedData[ 4 ].x );
 #endif
 
+	const float lightRadius2 = lightRadius * lightRadius;
+	const float coDot = sc + lightRadius2;
 	const float flFalloffPow = g_flMixedData[ 1 ].w;
 	const float sigmaS = 0.00042f * g_vecVolParams.z;
 	const float sigmaT = 0.00038f * g_vecVolParams.z;
+	const float sigmaTdt = sigmaT * dt;
+	const float baseStepT = exp2( -sigmaTdt * 1.442695f );
 	const float flTime = g_vecVolParams.y;
+	const bool bUseMist = ( g_vecVolParams.w > 0.001f );
+	const float cosInnerSoft = lerp( cosOuter, cosInner, 0.85f );
 
 	float3 inscatter = 0.0f;
 	float transmittance = 1.0f;
 	float t = tStart + dt * flJitter;
 
+	// Keep loop termination directly in the for-header with zero explicit `break;` statements:
+	// D3DCompiler_47 ps_3_0 miscompiles `if (...) break;` into `break_ne -cN, -cN` (a NOP!) when `-1` is pooled,
+	// whereas for-header conditions emit a real hardware break_ge/break_ne and prevent marching past flSceneDist!
 	[loop]
-	for ( int i = 0; i < 48; i++ )
+	for ( int i = 0; i < 48 && (float)i < fSteps && transmittance >= 0.01f; i++ )
 	{
-		if ( i >= iSteps )
-			break;
-
-		const float3 worldPos = g_vecViewOrigin + rd * t;
-		const float3 toLight = lightPos - worldPos;
-		const float dist = length( toLight );
-
-		if ( dist > 1.0f && dist < lightRadius )
+		const float dist2 = max( t * t + 2.0f * sb * t + coDot, 0.0f );
+		if ( t < tEnd && dist2 > 1.0f && dist2 < lightRadius2 )
 		{
-			const float3 L = toLight / dist;
+			const float3 toLight = -( co + rd * t );
+			const float invDist = rsqrt( dist2 );
+			const float dist = dist2 * invDist;
+			const float3 L = toLight * invDist;
 			const float spotDot = dot( spotBack, L );
 			if ( spotDot > cosOuter )
 			{
-				const float coneMask = smoothstep( cosOuter, lerp( cosOuter, cosInner, 0.85f ), spotDot );
-				const float effDist = max( dist, lightRadius * 0.06f );
-				const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow ) * coneMask;
-
-				// Physical Mie forward-vs-back scattering: delicate see-through beam from behind (FP flashlight),
-				// sculpted cone from the side, dramatic glowing halo when looking toward an oncoming spotlight!
-				const float cosTheta = dot( L, rd );
-				const float phase = 0.14f + 0.86f * min( VolumPhaseHG( 0.58f, cosTheta ), 4.0f );
-
+				// Test shadow visibility FIRST so occluded steps skip falloff, HG phase, and 4x trig VolumMist3D!
 				float3 vis = 1.0f;
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-				float4 depthPos = mul( float4( worldPos, 1.0f ), spotWorldToTexture );
-				depthPos.xyz /= max( depthPos.w, 1e-4f );
-				if ( all( depthPos.xy >= 0.002f ) && all( depthPos.xy <= 0.998f ) && depthPos.z > 0.0f && depthPos.z < 1.0f )
+				const float4 depthPos4 = spotStart + spotStep * t;
+				if ( depthPos4.w > 1e-4f )
 				{
-					vis = PerformProjectedShadow( sMixedSampler[ 0 ],
-						depthPos.xyz, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
-						flShadowMin );
+					const float3 depthPos = depthPos4.xyz / depthPos4.w;
+					if ( all( depthPos.xy >= 0.002f ) && all( depthPos.xy <= 0.998f ) && depthPos.z > 0.0f && depthPos.z < 1.0f )
+					{
+						// Pass 0.0f shadowMin floor (never flShadowMin!) so occluded rays NEVER leak through solid models during shadow fade!
+						vis = PerformProjectedShadow( sMixedSampler[ 0 ],
+							float3( depthPos.xy + halfShadowTexel, depthPos.z ), g_vecShadowTexel, float4( 0, 0, 0, 0 ),
+							0.0f );
 #if NUM_SHADOWED_COOKIE
-					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ 1 ], float4( depthPos.xy, 0.0f, 0.0f ) ).rgb;
-					vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
+						if ( vis.x > 0.001f )
+						{
+							const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ 1 ], float4( depthPos.xy, 0.0f, 0.0f ) ).rgb;
+							vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
+						}
 #endif
+					}
+					else
+					{
+						vis = 0.0f;
+					}
 				}
 				else
 				{
 					vis = 0.0f;
 				}
 #endif
-			const float mist = VolumMist3D( worldPos, flTime );
-			const float nearFade = smoothstep( 24.0f, 110.0f, t );
-			const float stepSigma = sigmaS * mist * nearFade;
-			inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
-			transmittance *= exp( -sigmaT * mist * dt );
+				[branch]
+				if ( vis.x + vis.y + vis.z > 0.001f )
+				{
+					const float coneMask = smoothstep( cosOuter, max( cosInnerSoft, cosOuter + 0.005f ), spotDot );
+					const float effDist = max( dist, lightRadius * 0.06f );
+					const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow ) * coneMask;
+
+					// Physical Mie forward-vs-back scattering
+					const float cosTheta = dot( L, rd );
+					const float phase = 0.14f + 0.86f * min( VolumPhaseHG( 0.58f, cosTheta ), 4.0f );
+
+					float mist = 1.0f;
+					float stepT = baseStepT;
+					[branch]
+					if ( bUseMist )
+					{
+						mist = VolumMist3D( g_vecViewOrigin + rd * t, flTime );
+						stepT = baseStepT * clamp( 1.0f - ( mist - 1.0f ) * sigmaTdt, 0.5f, 1.5f );
+					}
+					const float nearFade = smoothstep( 24.0f, 110.0f, t );
+					const float stepSigma = sigmaS * mist * nearFade;
+					inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
+					transmittance *= stepT;
+				}
+				else
+				{
+					transmittance *= baseStepT;
+				}
 			}
 		}
 
@@ -281,5 +331,6 @@ PS_OUTPUT main( const PS_INPUT In )
 	Out.vColor_0.rgb *= saturate( 1.0f - flShadowMin );
 #endif
 	Out.vColor_0.rgb = min( max( Out.vColor_0.rgb, 0.0f ), 4.0f );
+	clip( dot( Out.vColor_0.rgb, 1.0f ) - 1e-5f );
 	return Out;
 }

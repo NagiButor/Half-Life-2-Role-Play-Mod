@@ -67,15 +67,20 @@ static ConVar r_csm_closeup_softness( "r_csm_closeup_softness", "1.75", FCVAR_AR
 
 BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 	BEGIN_SHADER_PARAMS
-
+		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "3", "0=half-res CSM+cloud classify, 1=half-res 3x3 dilate, 2=flat lit/umbra PBR, 3=exact full-res PBR+PCSS, 4=stencil tagger" )
+		SHADER_PARAM( MASKTEX, SHADER_PARAM_TYPE_TEXTURE, "", "Half-res shadow/cloud classifier RT for PASS 1, 2, 4" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
 	{
+		if ( !params[PASS]->IsDefined() )
+			params[PASS]->SetIntValue( 3 );
 	}
 
 	SHADER_INIT
 	{
+		if ( params[MASKTEX]->IsDefined() )
+			LoadTexture( MASKTEX );
 	}
 
 	SHADER_FALLBACK
@@ -85,35 +90,85 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 
 	SHADER_DRAW
 	{
+		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 4 );
+
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableAlphaWrites( true );
-			// Linear on RGBA16F HDR scene target; hardware sRGB on 8-bit LDR fallback
-			pShaderShadow->EnableSRGBWrite( true );
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defNormals
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // CSM shadow depth
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_defAlbedo (HW sRGB->linear!)
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // weather map
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // cloud noise
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // SSAO + SkyVisibility
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER7, true ); // _rt_defMaterial
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER8, true ); // CSM raw caster depth (PCSS)
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // _rt_hl2rpm_sky_ibl (Phase 3 Dynamic Sky IBL)
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
+			if ( iPass == 4 )
+			{
+				// Stencil tagger: writes stencil bit 0x02 ONLY (no color or alpha writes!)
+				pShaderShadow->EnableColorWrites( false );
+				pShaderShadow->EnableAlphaWrites( false );
+				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			}
+			else if ( iPass == 1 )
+			{
+				// Half-res 3x3 conservative mask dilation
+				pShaderShadow->EnableAlphaWrites( true );
+				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			}
+			else if ( iPass == 0 )
+			{
+				// Half-res CSM + Cloud pre-classifier
+				pShaderShadow->EnableAlphaWrites( true );
+				pShaderShadow->EnableSRGBWrite( false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defNormals
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // CSM shadow depth
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // weather map
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // cloud noise
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER7, true ); // _rt_defMaterial (backlit trans check)
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
+			}
+			else
+			{
+				pShaderShadow->EnableAlphaWrites( true );
+				// Linear on RGBA16F HDR scene target; hardware sRGB on 8-bit LDR fallback
+				pShaderShadow->EnableSRGBWrite( true );
+				// Bind engine g_LinearFogColor.w = OO_DESTALPHA_DEPTH_RANGE (c29.w) for folded SoftParticleDepth!
+				DefaultFog();
+
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_defNormals
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // _rt_defProjDepth
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // PASS 3: CSM shadow depth, PASS 2: DepthMip
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // _rt_defAlbedo (HW sRGB->linear!)
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true ); // weather map
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // cloud noise
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // SSAO + SkyVisibility
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER7, true ); // _rt_defMaterial
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true ); // CSM raw caster depth (PCSS)
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // _rt_hl2rpm_sky_ibl
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // PASS 3: DepthMip, PASS 2: $masktex
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
+				if ( iPass == 3 )
+				{
+					pShaderShadow->EnableTexture( SHADER_SAMPLER11, true ); // PASS 3 optional $masktex (.g cloud shadow)
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, false );
+				}
+			}
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -123,6 +178,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( lightingpass_global_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( PASS, iPass );
 			SET_STATIC_PIXEL_SHADER( lightingpass_global_ps30 );
 		}
 		DYNAMIC_STATE
@@ -130,40 +186,174 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetDefaultState();
 
 			const lightData_Global_t& data = GetDeferredExt()->GetLightData_Global();
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			extern ConVar r_deferred_pbr_debug;
+
+			ITexture *pRaw = data.bShadow ? GetDeferredExt()->GetTexture_ShadowDepthRaw_Ortho( 0 ) : NULL;
+			const bool bPCSSRaw = pRaw != NULL && r_csm_pcss.GetBool();
+			const float flMaxDiff = Max( data.diff.x, Max( data.diff.y, data.diff.z ) );
+			const bool bSunLit = data.bEnabled && ( flMaxDiff >= 0.002f ) && ( data.vecLight.z > -0.025f );
+			// Dim moonlight (<0.06 linear) and opaque storm overcast (rain/thunderstorm/overcast_heavy, diff ~0.06-0.08 -> ~2.5% of ambient)
+			// use crisp C2 cubic B-spline PCF without 16-tap PCSS blocker search or hard-sun contact march (lightning flashes stay PCSS+contact!).
+			const bool bDimMoon = ( flMaxDiff < 0.06f );
+			const bool bStormOvercast = w.bEnabled
+				&& ( w.vecCloudParams0.x >= 0.93f )
+				&& ( w.vecCloudParams0.w >= 0.45f )
+				&& ( flMaxDiff < 0.12f );
+			const bool bSoftDiffuseSun = bDimMoon || bStormOvercast;
+			static ConVarRef r_csm_coarse_classify( "r_csm_coarse_classify" );
+			const bool bCoarseDebug = r_csm_coarse_classify.IsValid() && ( r_csm_coarse_classify.GetInt() == 2 );
+			const bool bAnyDebug = r_csm_color.GetBool()
+				|| ( r_csm_pcss.GetInt() >= 2 )
+				|| r_deferred_contact_shadows_debug.GetBool()
+				|| ( r_deferred_pbr_debug.GetInt() > 0 )
+				|| ( fabsf( r_deferred_pbr_sun.GetFloat() - 1.0f ) >= 0.001f )
+				|| bCoarseDebug;
+
+			const int iShadowMode = ( data.bEnabled && data.bShadow && ( bSunLit || bAnyDebug ) )
+				? ( ( bPCSSRaw && ( !bSoftDiffuseSun || bAnyDebug ) ) ? 2 : 1 )
+				: 0;
+
+			ITexture *pWeatherMap = GetDeferredExt()->GetTexture_WeatherMap();
+			ITexture *pCloudNoise = GetDeferredExt()->GetTexture_CloudNoise();
+			const bool bCloudShadows = w.bEnabled && pWeatherMap && pCloudNoise
+				&& ( w.vecCloudParams2.y > 0.001f ) && ( w.vecCloudParams0.x > 0.01f ) && ( bSunLit || bAnyDebug );
+
+			const bool bContact = ( iShadowMode > 0 )
+				&& r_deferred_contact_shadows.GetBool()
+				&& !GetDeferredExt()->IsReflectionView()
+				&& ( r_deferred_contact_shadows_strength.GetFloat() > 0.01f )
+				&& ( !bSoftDiffuseSun || bAnyDebug );
 
 			// Under DEFCFG_DEFERRED_SHADING == 1, LIGHTING_GLOBAL also outputs $selfillum emissives
-			// when sun/ambient are disabled (data.bEnabled == false -> zeroed diff/amb, HAS_SHADOW = 0).
+			// when sun/ambient are disabled (data.bEnabled == false -> zeroed diff/amb, SHADOW_MODE = 0).
+
+			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
+			ITexture *pDepthTex = GetDeferredExt()->GetTexture_Depth();
+			const float flFullW = ( pDepthTex && pDepthTex->GetActualWidth() > 0 ) ? (float)pDepthTex->GetActualWidth() : 1920.0f;
+			const float flFullH = ( pDepthTex && pDepthTex->GetActualHeight() > 0 ) ? (float)pDepthTex->GetActualHeight() : 1080.0f;
+			const float flHalfW = ( atlasInfo.x > 1.0f ) ? atlasInfo.x : Max( floorf( flFullW * 0.5f ), 1.0f );
+			const float flHalfH = ( atlasInfo.y > 1.0f ) ? atlasInfo.y : Max( floorf( flFullH * 0.5f ), 1.0f );
+			ITexture *pMaskTex = params[MASKTEX]->IsTexture() ? params[MASKTEX]->GetTextureValue() : NULL;
+			const float flMaskW = ( pMaskTex && pMaskTex->GetActualWidth() > 0 ) ? (float)pMaskTex->GetActualWidth() : flHalfW;
+			const float flMaskH = ( pMaskTex && pMaskTex->GetActualHeight() > 0 ) ? (float)pMaskTex->GetActualHeight() : flHalfH;
+
+			const float flNear = GetDeferredExt()->GetZDistNear();
+			const float flFar = Max( GetDeferredExt()->GetZDistFar(), flNear + 1.0f );
+			const float flProjAlpha[4] = { flFar / ( flFar - flNear ), flNear, 1.0f / flMaskW, 1.0f / flMaskH };
+			const float flHalfDims[4] = { flHalfW, flHalfH, 0.5f / flFullW, 0.5f / flFullH };
+
+			// Fast path for tiny utility passes (PASS 1 = 3x3 dilate, PASS 4 = stencil tagger)
+			if ( iPass == 1 || iPass == 4 )
+			{
+				DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+				SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+
+				DECLARE_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( SHADOW_MODE, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CONTACT, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUG_MODE, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD_MASK, 0 );
+				SET_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
+
+				CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
+				if ( pMaskTex && !pMaskTex->IsError() )
+					BindTexture( SHADER_SAMPLER0, MASKTEX );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_WHITE );
+
+				pShaderAPI->SetPixelShaderConstant( 85, flProjAlpha, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 90, flHalfDims, 1, true );
+			}
+			else
+			{
+			const int iComboShadow = ( iPass == 0 ) ? 1 : ( ( iPass == 2 ) ? ( ( iShadowMode > 0 ) ? 1 : 0 ) : iShadowMode );
+			const int iComboCloud = bCloudShadows ? 1 : 0;
+			const int iComboContact = ( iPass == 0 ) ? 0 : ( ( bContact && iComboShadow > 0 ) ? 1 : 0 );
+			const int iComboDebug = ( iPass == 0 ) ? 0 : ( bAnyDebug ? 1 : 0 );
+			const int iComboCloudMask = ( iPass == 3 && iComboCloud && pMaskTex && !pMaskTex->IsError() ) ? 1 : 0;
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SHADOW, data.bEnabled && data.bShadow );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( SHADOW_MODE, iComboShadow );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD, iComboCloud );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CONTACT, iComboContact );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUG_MODE, iComboDebug );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD_MASK, iComboCloudMask );
 			SET_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
 
+			if ( iPass == 2 || iPass == 3 )
+				pShaderAPI->SetPixelShaderFogParams( PSREG_FOG_PARAMS );
+
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
-			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Albedo() );
+			BindTexture( SHADER_SAMPLER1, pDepthTex );
 			BindTexture( SHADER_SAMPLER7, GetDeferredExt()->GetTexture_Material() );
 
-			if ( data.bEnabled && data.bShadow )
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
+			if ( iPass == 2 )
 			{
-				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
+				BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Albedo() );
+				if ( bHaveDepthMip )
+					BindTexture( SHADER_SAMPLER2, pDepthMip );
+				else
+					BindTexture( SHADER_SAMPLER2, pDepthTex );
+				if ( pMaskTex && !pMaskTex->IsError() )
+					BindTexture( SHADER_SAMPLER10, MASKTEX );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_WHITE );
+			}
+			else if ( iPass == 3 )
+			{
+				BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Albedo() );
+				if ( bHaveDepthMip )
+					BindTexture( SHADER_SAMPLER10, pDepthMip );
+				else
+					BindTexture( SHADER_SAMPLER10, pDepthTex );
+				if ( iComboCloudMask )
+					BindTexture( SHADER_SAMPLER11, MASKTEX );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER11, TEXTURE_WHITE );
+			}
+
+			if ( iPass == 0 || ( iPass == 3 && iShadowMode > 0 ) || ( iPass == 2 && iShadowMode > 0 ) )
+			{
+				if ( iPass != 2 )
+					BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
 
 				COMPILE_TIME_ASSERT( CSM_USE_COMPOSITED_TARGET == 1 );
 
-				CommitShadowProjectionConstants_Ortho_Composite( pShaderAPI, SHADOW_NUM_CASCADES, 2 );
+				// Upload only the 4 active cascades; g_vecUVTransform moved to c86..c89 so engine c28..c31 stay intact!
+				for ( int c = 0; c < 4; c++ )
+				{
+					const shadowData_ortho_t &sd = GetDeferredExt()->GetShadowData_Ortho( c );
+					if ( iPass != 2 )
+					{
+						pShaderAPI->SetPixelShaderConstant( 2 + c * 3, sd.matWorldToTexture.Base(), 3 );
+						pShaderAPI->SetPixelShaderConstant( 86 + c, sd.vecUVTransform.Base() );
+						float fl_0[4] = { 0, 0, 0, 0 };
+						float fl_1[4] = { 0, 0, 0, 0 };
+						MakeShadowProjectionConstants( fl_0, fl_1, sd.iRes_x, sd.iRes_y );
+						pShaderAPI->SetPixelShaderConstant( 42 + c, fl_0 );
+						pShaderAPI->SetPixelShaderConstant( 50 + c, fl_1 );
+					}
+					pShaderAPI->SetPixelShaderConstant( 34 + c, sd.vecSlopeSettings.Base() );
+				}
 			}
 
 			// HL2RPM: soft sun shadows
 			{
-				ITexture *pRaw = data.bShadow ? GetDeferredExt()->GetTexture_ShadowDepthRaw_Ortho( 0 ) : NULL;
-				const bool bPCSS = pRaw != NULL && r_csm_pcss.GetBool();
-				if ( bPCSS )
-					BindTexture( SHADER_SAMPLER8, pRaw );
-				else
-					pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_WHITE );
-				// (r_csm_pcss 0 keeps the same filter at its sharpest, without the blocker search)
+				const bool bPCSS = ( iShadowMode == 2 ) || ( bPCSSRaw && bAnyDebug );
+				if ( iPass == 3 )
+				{
+					if ( pRaw != NULL && ( bPCSS || iShadowMode > 0 ) )
+						BindTexture( SHADER_SAMPLER8, pRaw );
+					else
+						pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_WHITE );
+				}
 				// penumbra radius per unit of caster distance: tan( half the sun's angular size )
 				const float flSunRadius = tanf( DEG2RAD( 0.533f * 0.5f ) ) * Max( r_csm_pcss_sunsize.GetFloat(), 0.0f );
 				const float flMax = clamp( r_csm_pcss_penumbra.GetFloat(), 0.0f, 3.0f );
@@ -196,10 +386,6 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 3, flCSMColorize, 1, true );
 
 			// HL2RPM: moving cloud shadows
-			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
-			ITexture *pWeatherMap = GetDeferredExt()->GetTexture_WeatherMap();
-			ITexture *pCloudNoise = GetDeferredExt()->GetTexture_CloudNoise();
-			const bool bCloudShadows = w.bEnabled && pWeatherMap && pCloudNoise && w.vecCloudParams2.y > 0.001f;
 			if ( bCloudShadows )
 			{
 				BindTexture( SHADER_SAMPLER4, pWeatherMap );
@@ -217,43 +403,46 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			float flWeatherFlags[4] = { bCloudShadows ? w.vecCloudParams2.y : 0.0f, w.vecCloudParams3.z, r_deferred_contact_shadows_texels.GetFloat(), r_csm_closeup_softness.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 7, flWeatherFlags, 1, true );
 
-			// HL2RPM: ambient occlusion (SSAO) and sky visibility (top-down occlusion map), both
-			// in the half resolution AO target (r, g) - see deferred_ssao_ps30
+			// HL2RPM: ambient occlusion (SSAO) and sky visibility (top-down occlusion map)
 			const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
 			ITexture *pSSAO = GetDeferredExt()->GetTexture_SSAO();
 			const bool bAO = ao.bEnabled && pSSAO != NULL && ao.vecApply.w > 0.0f;
-			if ( bAO )
-				BindTexture( SHADER_SAMPLER6, pSSAO );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
+			if ( iPass != 0 )
+			{
+				if ( bAO )
+					BindTexture( SHADER_SAMPLER6, pSSAO );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
+			}
 
 			// (x, z: the receiver bias of the sun shadows - see r_csm_bias_normal)
 			float flAmbientCtrl[4] = { r_csm_bias_normal.GetFloat(), ao.vecApply.y, r_csm_bias_slope.GetFloat(), bAO ? ao.vecApply.w : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 12, flAmbientCtrl, 1, true );
 
-			// HL2RPM: contact shadows debug flag (c72.z; old probe GI removed, replaced by Zenteon TurboGI)
-			float flGIApply[4] = { 0.0f, 0.0f, r_deferred_contact_shadows_debug.GetBool() ? 1.0f : 0.0f, 0.0f };
+			// HL2RPM: contact shadows debug flag (c72.z) + coarse classify edge viz (c72.w)
+			float flGIApply[4] = { 0.0f, 0.0f, r_deferred_contact_shadows_debug.GetBool() ? 1.0f : 0.0f, bCoarseDebug ? 1.0f : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 14, flGIApply, 1, true );
 
 			// HL2RPM: contact shadows - this view's world -> screen texture coords (c73 - c76)
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 15, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, true );
-			const bool bContact = r_deferred_contact_shadows.GetBool() && !GetDeferredExt()->IsReflectionView();
 			float flContact[4] = { r_deferred_contact_shadows_length.GetFloat(), r_deferred_contact_shadows_thickness.GetFloat(),
 				r_deferred_contact_shadows_distance.GetFloat(), bContact ? r_deferred_contact_shadows_strength.GetFloat() : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 19, flContact, 1, true );
 
 			// HL2RPM (PBR): sun specular scale, ambient env bottom/top scale, min sun roughness
-			extern ConVar r_deferred_pbr_debug;
 			const float flEnv = r_deferred_pbr_env.GetFloat();
 			float flPBR[4] = { r_deferred_pbr_sun.GetFloat(), 0.45f * flEnv, 1.15f * flEnv, r_deferred_pbr_sun_roughness.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 20, flPBR, 1, true );
 
 			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
 			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
-			if ( bSkyIBL )
-				BindTexture( SHADER_SAMPLER9, pSkyIBL );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
+			if ( iPass != 0 )
+			{
+				if ( bSkyIBL )
+					BindTexture( SHADER_SAMPLER9, pSkyIBL );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
+			}
 
 			float flPBRDebug[4] = { (float)clamp( r_deferred_pbr_debug.GetInt(), 0, 2 ), bSkyIBL ? 1.0f : 0.0f, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 21, flPBRDebug, 1, true );
@@ -262,6 +451,33 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			float flFoliage[4];
 			PBR_GetFoliageLightConstants( flFoliage );
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 22, flFoliage, 1, true );
+
+			// c81..c82: Precomputed Depth Pyramid Mip 1 (scaleXY, minXY) and (maxXY, valid, 0) for distant contact shadows
+			const float invAW = ( bHaveDepthMip && atlasInfo.z > 4.0f ) ? ( 1.0f / atlasInfo.z ) : 0.0f;
+			const float invAH = ( bHaveDepthMip && atlasInfo.w > 4.0f ) ? ( 1.0f / atlasInfo.w ) : 0.0f;
+			const float flMip1A[4] = { atlasInfo.x * invAW, atlasInfo.y * invAH, 0.5f * invAW, 0.5f * invAH };
+			const float flMip1B[4] = { ( atlasInfo.x - 0.5f ) * invAW, ( atlasInfo.y - 0.5f ) * invAH, ( invAW > 0.0f ) ? 1.0f : 0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 23, flMip1A, 1, true );
+			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 24, flMip1B, 1, true );
+
+			// c83..c84: Hoisted CloudShadow frame constants (saves rsqrt/clamp/div across 2.07M pixels!)
+			const float flCloudMidH = w.vecCloudParams1.x + w.vecCloudParams1.y * 0.35f;
+			const float flInvLightZ = 1.0f / Max( data.vecLight.z, 0.1f );
+			const float flZSpan = clamp( Max( w.vecCloudParams1.y, 100.0f ) * ( 1.0f / 2400.0f ), 0.45f, 0.90f );
+			const float flDeck = clamp( ( w.vecCloudParams0.x - 0.88f ) * 8.3333f, 0.0f, 1.0f );
+			const float flWx = w.vecWind.z + 0.0001f;
+			const float flWy = w.vecWind.w;
+			const float flInvW = 1.0f / sqrtf( flWx * flWx + flWy * flWy );
+			const float flCloudScaleXY = ( w.vecCloudParams3.z > 0.0f ) ? w.vecCloudParams3.z : 0.0254f;
+			const float flCloudPre0[4] = { flCloudMidH, flInvLightZ, flZSpan, flDeck };
+			const float flCloudPre1[4] = { flWx * flInvW * 420.0f, flWy * flInvW * 420.0f, flCloudScaleXY, w.vecCloudParams1.w * 0.00022f };
+			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 25, flCloudPre0, 1, true );
+			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 26, flCloudPre1, 1, true );
+
+			// c85: SoftParticleDepth projection + mask inv dims; c90: half-res dims + 0.5/fullRes
+			pShaderAPI->SetPixelShaderConstant( 85, flProjAlpha, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 90, flHalfDims, 1, true );
+			}
 		}
 
 		Draw();

@@ -27,7 +27,8 @@ sampler sMainDepth						: register( s11 );
 sampler sDetail							: register( s13 );
 #if REFLECTVIEW
 sampler sLightReach						: register( s14 );
-sampler sOrthoShadow					: register( s15 );
+// Bound on s1 (unused by streamlined composite_ps30) instead of s15, which shaderapidx9 clobbers on NV_DST16!
+sampler sOrthoShadow					: register( s1 );
 #endif
 
 #if ALPHATEST
@@ -326,9 +327,9 @@ PS_OUTPUT main( const PS_INPUT In )
 
 				if ( spotDirIn.w > -1.5f )
 				{
-					// Spot light cone
+					// Spot light cone (guard inner == outer against smoothstep 0/0 NaN!)
 					const float spotDot = dot( spotDirIn.xyz, L );
-					flFade *= smoothstep( ambAux.w, spotDirIn.w, spotDot );
+					flFade *= smoothstep( ambAux.w, max( spotDirIn.w, ambAux.w + 0.005f ), spotDot );
 				}
 				else if ( flFade > 0.0005f )
 				{

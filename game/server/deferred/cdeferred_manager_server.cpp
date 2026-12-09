@@ -551,10 +551,10 @@ void CDeferredManagerServer::LevelInitPreEntity()
 	// HL2RPM: a map lit for the deferred renderer by hand (light_deferred) keeps its lights.
 	// Otherwise the classic lamps are converted even if the map has its own global light
 	// (such maps used to stay dark wherever the lamps were: only the sun was deferred).
-	if ( V_stristr( entStr, "\"light_deferred\"" ) )
+	if ( V_stristr( entStr, "\"light_deferred\"" ) || V_stristr( entStr, "\"light_deferred_spot\"" ) )
 	{
 		if ( DeferredVerboseLevel() >= 1 )
-			DevMsg( "CDeferredManagerServer: map has light_deferred entities, skipping auto-conversion.\n" );
+			DevMsg( "CDeferredManagerServer: map has light_deferred / light_deferred_spot entities, skipping auto-conversion.\n" );
 		return;
 	}
 	const bool bMapHasGlobalLight = V_stristr( entStr, "\"light_deferred_global\"" ) != NULL;

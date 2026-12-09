@@ -11,15 +11,19 @@
 //
 //=============================================================================//
 
+// DYNAMIC: "HAS_SKYVIS" "0..1"
+
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
 
 sampler sDepth			: register( s0 ); // Full-Res G-buffer linear depth (0 = sky)
 sampler sNormals		: register( s1 ); // Full-Res G-buffer octahedral normals
+#if HAS_SKYVIS
 sampler sSkyMap			: register( s2 ); // Dual-radius SkyVis map (128u), bilinear
 sampler sRainRaw		: register( s3 ); // Raw top-down depth of rain occlusion map
 sampler sSkyMapWide		: register( s4 ); // Wide-radius SkyVis map (512u), bilinear
+#endif
 sampler sDepthMip		: register( s5 ); // Depth Pyramid Atlas (R32F, Mip 1/2/3)
 
 const float4 g_vecAO			: register( c0 ); // x radius (units), y power/intensity (0 = off), z thickness falloff, w proj scale
@@ -29,6 +33,12 @@ const float4 g_matRainMap[3]	: register( c3 ); // rows of world -> rain map text
 const float4 g_vecRainMap		: register( c6 ); // x open scale outdoor, y size (units), z texel size, w valid
 const float4 g_vecSky			: register( c7 ); // x sky visibility on, y depth range (units), z 1 / disk radius, w open scale cover
 const float4 g_vecDepthMipInfo	: register( c8 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecMip1SB		: register( c9 ); // precomputed Mip 1 (scaleXY, biasXY)
+const float4 g_vecMip2SB		: register( c10 ); // precomputed Mip 2 (scaleXY, biasXY)
+const float4 g_vecMip1Lim		: register( c11 ); // precomputed Mip 1 (minXY, maxXY)
+const float4 g_vecMip2Lim		: register( c12 ); // precomputed Mip 2 (minXY, maxXY)
+const float4 g_vecMip3SB		: register( c13 ); // precomputed Mip 3 (scaleXY, biasXY)
+const float4 g_vecMip3Lim		: register( c14 ); // precomputed Mip 3 (minXY, maxXY)
 
 struct PS_INPUT
 {
@@ -49,6 +59,7 @@ float FastAcos( float x )
 	return ( x >= 0.0f ) ? res : ( GTAO_PI - res );
 }
 
+#if HAS_SKYVIS
 float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 {
 	// HL2RPM: Push horizontal lookups away from solid walls using the surface normal (vertical walls)
@@ -66,16 +77,19 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	float2 edge = abs( uvz.xy * 2.0f - 1.0f );
 	float insideMap = saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f );
 	float inside = min( insideCam, insideMap );
+	[branch]
+	if ( inside <= 0.001f && g_vecSky.x <= 1.5f )
+		return 1.0f;
 
 	const float4 vis = tex2Dlod( sSkyMap, float4( uvz.xy, 0.0f, 0.0f ) );
 	const float dCenter = tex2Dlod( sRainRaw, float4( uvz.xy, 0.0f, 0.0f ) ).x;
 	const float flRoofThresh = uvz.z - ( 6.0f / max( g_vecSky.y, 1.0f ) );
 
 	float dColumn = dCenter;
-	// Only sample 4 cardinal rainmap neighbors when center hit VOID (>=0.999) or on open upward floors
-	// (skips 4 sRainRaw fetches on ~70% of pixels: walls, ceilings, and already-covered interiors, 100% bit-exact!)
+	// Only sample 4 cardinal rainmap neighbors when center hit VOID (>=0.999) or on upward floors NEAR cover (vis.x < 0.96).
+	// On open outdoor ground (vis.x >= 0.96 across 128u disk), no 4u neighbor can be a roof -> skips 4x 16MB sRainRaw reads!
 	[branch]
-	if ( dCenter >= 0.999f || ( normal.z > 0.5f && dCenter >= flRoofThresh ) )
+	if ( dCenter >= 0.999f || ( normal.z > 0.5f && dCenter >= flRoofThresh && vis.x < 0.96f ) )
 	{
 		const float flRainTexUV = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.35f;
 		const float dN0 = tex2Dlod( sRainRaw, float4( uvz.xy + float2(  flRainTexUV, 0.0f ), 0.0f, 0.0f ) ).x;
@@ -182,6 +196,7 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 
 	return lerp( 1.0f, v, inside );
 }
+#endif
 
 float4 main( const PS_INPUT In ) : COLOR
 {
@@ -191,87 +206,72 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 dRdu = ddx( ray ) / max( ddx( uv.x ), 1e-6f );
 	const float3 dRdv = ddy( ray ) / max( abs( ddy( uv.y ) ), 1e-6f ) * sign( ddy( uv.y ) );
 
-	// Read center depth from L2-resident Half-Res Depth Pyramid Mip 1 (2 MB vs 8.3 MB full-res sDepth!)
-	const float depth = SampleDepthPyramid( sDepthMip, uv, 1, g_vecDepthMipInfo );
+	// Read center depth from L2-resident Half-Res Depth Pyramid Mip 1 (precomputed uniform scale/clamp!)
+	const float depth = tex2Dlod( sDepthMip, float4( clamp( uv * g_vecMip1SB.xy, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( depth < 0.1f )
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
 	const float3 P = ray * depth;
-	const float3 N = DecodeOctNormal( tex2D( sNormals, uv ).rg );
+	const float3 N = DecodeOctNormal( tex2Dlod( sNormals, float4( uv, 0.0f, 0.0f ) ).rg );
 
-	// Skip horizon march on compressed viewmodel depth (preserve exact normal & sky visibility)
-	if ( depth < 2.5f )
-	{
-		const float skyVM = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, N ) : 1.0f;
-		return float4( 1.0f, skyVM, EncodeOctNormal( N ) );
-	}
-
+	// Single unified exit calling SkyVisibility() ONCE (previously called at 3 return sites -> fxc inlined 3x = 1,605 slots / 87 tex!)
+	float ao = 1.0f;
+	float3 finalBent = N;
 	const float radius = g_vecAO.x;
 	float radiusPx = radius * g_vecAO.w / depth;
-	if ( g_vecAO.y <= 0.001f || radiusPx < 1.5f )
+
+	[branch]
+	if ( depth >= 2.5f && g_vecAO.y > 0.001f && radiusPx >= 1.5f )
 	{
-		const float skyNoAO = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, N ) : 1.0f;
-		return float4( 1.0f, skyNoAO, EncodeOctNormal( N ) );
-	}
-	radiusPx = min( radiusPx, g_vecAO2.z );
+		radiusPx = min( radiusPx, g_vecAO2.z );
 
-	const float3 V = normalize( -ray );
-	const float ignAngle = SSR_IGN( In.vScreenPos );
-	const float ignStep = SSR_IGN( In.vScreenPos + float2( 19.0f, 47.0f ) );
+		const float3 V = normalize( -ray );
+		// XeGTAO 4x4 Bayer spatially interleaved slice angle (every 2x2 quad spans {0, 45, 90, 135} deg;
+		// every 4x4 block spans all 16 evenly spaced angles across [0, PI), resolved cleanly by 5x5 bilateral blur!).
+		// Cuts GTAO depth fetches 12 -> 6 (-50%) and slashes peak GPRs for higher GM107 warp occupancy!
+		const float2 ip = floor( In.vScreenPos );
+		const float2 ip2 = floor( ip * 0.5f );
+		const float2 pMod2 = ip - ip2 * 2.0f;
+		const float2 pMod4 = ip2 - floor( ip2 * 0.5f ) * 2.0f;
+		const float q2 = pMod2.x * 2.0f + pMod2.y * 3.0f - pMod2.x * pMod2.y * 4.0f;
+		const float q4 = pMod4.x * 2.0f + pMod4.y * 3.0f - pMod4.x * pMod4.y * 4.0f;
+		const float sliceAngle = ( q2 * 4.0f + q4 + 0.5f ) * ( GTAO_PI / 16.0f );
+		const float ignStep = SSR_IGN( In.vScreenPos + float2( 19.0f, 47.0f ) );
 
-	const float invFalloffRange = 1.0f / max( radius * 0.55f, 4.0f );
-	const float falloffStart = radius * 0.45f;
+		const float invFalloffRange = 1.0f / max( radius * 0.55f, 4.0f );
+		const float falloffStart = radius * 0.45f;
 
-	// Hoist Depth Pyramid Mip 1 & Mip 2 UV addressing ONCE outside the 16-tap unrolled GTAO loop!
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float wQ = floor( wH * 0.5f );
-	const float hQ = floor( hH * 0.5f );
-	const float4 mip1SB = float4( wH * invAW, hH * invAH, 0.0f, 0.0f );
-	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
-	const float4 mip1Lim = float4( 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
-	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+		float sn0, cs0;
+		sincos( sliceAngle, sn0, cs0 );
+		const float2 dir2D = float2( cs0, sn0 );
 
-	float visSum = 0.0f;
-	float weightSum = 0.0f;
-	float3 bentSum = 0.0f;
-
-	// 2 orthogonal slices x 4 steps per side = 16 Depth-Pyramid taps -> exact Jimenez 2016 GTAO + Bent Normal!
-	[unroll]
-	for ( int slice = 0; slice < 2; slice++ )
-	{
-		const float phi = ( (float)slice + ignAngle ) * GTAO_HALF_PI;
-		float sn, cs;
-		sincos( phi, sn, cs );
-		const float2 dir2D = float2( cs, sn );
-
-		// 3D slice tangent vector in world space (project rawSlice directly onto view plane -> skips redundant normalize!)
+		// 3D slice tangent vector in world space (also reused per step as dRay = rawSlice * distPx!)
 		const float3 rawSlice = dRdu * ( dir2D.x * g_vecAO2.x ) + dRdv * ( dir2D.y * g_vecAO2.y );
 		const float3 orthoDir = normalize( rawSlice - dot( rawSlice, V ) * V );
 		const float3 sliceAxis = cross( V, orthoDir );
 
 		// Project surface normal N onto the slice plane
-		const float3 projN = N - sliceAxis * dot( N, sliceAxis );
+		const float nDotAxis = dot( N, sliceAxis );
+		const float3 projN = N - sliceAxis * nDotAxis;
 		const float projNLen = max( length( projN ), 1e-4f );
 		const float cosN = clamp( dot( projN, V ) / projNLen, -1.0f, 1.0f );
 		const float signN = ( dot( projN, orthoDir ) >= 0.0f ) ? 1.0f : -1.0f;
 		const float nAngle = signN * FastAcos( cosN );
+		const float sinN = signN * sqrt( max( 1.0f - cosN * cosN, 0.0f ) );
 
 		float maxCosPos = -1.0f;
 		float maxCosNeg = -1.0f;
 
+		// 1 Bayer-interleaved slice x 3 quadratic steps per side = 6 L2-cached Depth Pyramid taps
 		[unroll]
 		for ( int stepIdx = 0; stepIdx < 3; stepIdx++ )
 		{
-			// Quadratic step spacing: tight contact occlusion near corners + full radius coverage (12 taps + 5x5 blur = 300 eff samples!)
 			const float sFrac = ( (float)stepIdx + 0.35f + 0.65f * ignStep ) * ( 1.0f / 3.0f );
 			const float distPx = max( sFrac * sFrac * radiusPx, 1.25f );
-			const float4 mSB = ( distPx > 14.0f ) ? mip2SB : mip1SB;
-			const float4 mLim = ( distPx > 14.0f ) ? mip2Lim : mip1Lim;
+			const float4 mSB = ( distPx > 24.0f ) ? g_vecMip3SB : ( ( distPx > 10.0f ) ? g_vecMip2SB : g_vecMip1SB );
+			const float4 mLim = ( distPx > 24.0f ) ? g_vecMip3Lim : ( ( distPx > 10.0f ) ? g_vecMip2Lim : g_vecMip1Lim );
 			const float2 duv = dir2D * ( distPx * g_vecAO2.xy );
-			const float3 dRay = dRdu * duv.x + dRdv * duv.y;
+			const float3 dRay = rawSlice * distPx;
 
 			// Positive side (+dir2D)
 			{
@@ -316,37 +316,26 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float h1 = clamp( -FastAcos( maxCosNeg ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
 		const float h2 = clamp(  FastAcos( maxCosPos ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
 
-		const float sinN = sin( nAngle );
 		const float safeCosN = max( cosN, 0.0f );
 		const float iarc1 = ( safeCosN + 2.0f * h1 * sinN - cos( 2.0f * h1 - nAngle ) ) * 0.25f;
 		const float iarc2 = ( safeCosN + 2.0f * h2 * sinN - cos( 2.0f * h2 - nAngle ) ) * 0.25f;
-		// Normalize per-slice visibility by the slice's unoccluded integral so 2-slice grazing surfaces
-		// never suffer 20-35% fixed-pattern darkening/variance!
 		const float iarcUnocc = max( safeCosN + nAngle * sinN, 0.05f );
-		const float sliceVis = max( projNLen * ( iarc1 + iarc2 ), 0.0f );
+		const float rawVis = saturate( max( iarc1 + iarc2, 0.0f ) / iarcUnocc );
+		ao = pow( max( rawVis, 1e-4f ), g_vecAO.y );
 
-		visSum += sliceVis;
-		weightSum += projNLen * iarcUnocc;
-
-		// Full 3D slice bent normal: restore out-of-plane component (sliceAxis * dot(N, sliceAxis))
-		// so bent normals are NEVER systematically biased ~18 deg toward the camera V!
 		const float bAngle = ( h1 + h2 ) * 0.5f;
 		float snB, csB;
 		sincos( bAngle, snB, csB );
-		const float3 sliceBentRaw = ( V * csB + orthoDir * snB ) * projNLen + sliceAxis * dot( N, sliceAxis );
+		const float3 sliceBentRaw = ( V * csB + orthoDir * snB ) * projNLen + sliceAxis * nDotAxis;
 		const float3 sliceBent = sliceBentRaw * rsqrt( max( dot( sliceBentRaw, sliceBentRaw ), 1e-6f ) );
-		bentSum += sliceBent * max( saturate( sliceVis / max( projNLen * iarcUnocc, 1e-4f ) ), 0.05f );
+		finalBent = normalize( lerp( N, sliceBent, saturate( 1.0f - rawVis * 0.55f ) ) );
 	}
 
-	const float rawVis = saturate( visSum / max( weightSum, 1e-4f ) );
-	const float ao = pow( max( rawVis, 1e-4f ), g_vecAO.y );
-
-	const float bentLen = length( bentSum );
-	const float3 bentDir = ( bentLen > 1e-4f ) ? ( bentSum / bentLen ) : N;
-	// Blend smoothly with geometric normal so flat open surfaces stay rock-solid
-	const float3 finalBent = normalize( lerp( N, bentDir, saturate( 1.0f - rawVis * 0.55f ) ) );
-
-	const float sky = ( g_vecSky.x > 0.5f && g_vecRainMap.w > 0.5f ) ? SkyVisibility( g_vecViewOrigin + P, N, finalBent ) : 1.0f;
+#if HAS_SKYVIS
+	const float sky = SkyVisibility( g_vecViewOrigin + P, N, finalBent );
+#else
+	const float sky = 1.0f;
+#endif
 
 	return float4( ao, sky, EncodeOctNormal( finalBent ) );
 }

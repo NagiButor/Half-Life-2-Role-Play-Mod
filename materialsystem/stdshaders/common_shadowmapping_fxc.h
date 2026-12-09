@@ -89,20 +89,27 @@ float ShadowDepth_3x3Gauss_Nvidia( sampler depthMap, float3 uvw, float4 offsets_
 {
 	// HL2RPM: Isotropic 9-tap circular Gaussian hardware PCF (each tap does HW 2x2 bilinear compare = 36 compares).
 	// Rotation-free -> ZERO world-space checkerboard squares, ZERO screen-space grain, 100% temporally stable!
+	// 5-tap exact early-out (center + 4 outer cardinals) skips 4 diagonal taps (-44% shadow fetches) on uniform lit/umbra regions.
 	const float2 uv = uvw.xy;
 	const float objDepth = uvw.z;
 	const float2 t = offsets_0.xy;
 
-	float sum = tex2Dlod( depthMap, float4( uv, objDepth, 0 ) ).x * 0.16f;
-	sum += ( tex2Dlod( depthMap, float4( uv + float2( -0.65f, -0.65f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2(  0.65f, -0.65f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2( -0.65f,  0.65f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2(  0.65f,  0.65f ) * t, objDepth, 0 ) ).x ) * 0.11f;
-	sum += ( tex2Dlod( depthMap, float4( uv + float2( -1.35f,  0.00f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2(  1.35f,  0.00f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2(  0.00f, -1.35f ) * t, objDepth, 0 ) ).x
-	       + tex2Dlod( depthMap, float4( uv + float2(  0.00f,  1.35f ) * t, objDepth, 0 ) ).x ) * 0.10f;
-	return sum;
+	const float sCenter = tex2Dlod( depthMap, float4( uv, objDepth, 0 ) ).x;
+	const float sCard = tex2Dlod( depthMap, float4( uv + float2( -1.35f,  0.00f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  1.35f,  0.00f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f, -1.35f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f,  1.35f ) * t, objDepth, 0 ) ).x;
+	const float s5 = sCenter + sCard;
+	if ( s5 > 4.99f )
+		return 1.0f;
+	if ( s5 < 0.01f )
+		return 0.0f;
+
+	const float sDiag = tex2Dlod( depthMap, float4( uv + float2( -0.65f, -0.65f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.65f, -0.65f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2( -0.65f,  0.65f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.65f,  0.65f ) * t, objDepth, 0 ) ).x;
+	return sCenter * 0.16f + sDiag * 0.11f + sCard * 0.10f;
 }
 
 float ShadowDepth_5x5Gauss_Nvidia( sampler depthMap, float3 uvw, float4 offsets_0, float4 offsets_1 )
@@ -691,72 +698,82 @@ float PerformCascadedShadow( sampler sShadowMap, float3 worldPos,
 		vecFilterConfig_A, vecFilterConfig_B, flNormal, viewFwdDot, cascadeIndex );
 }
 
-float4 BuildPointShadowCubeAtlasUVZ( float3 vecLightToGeometry, float lightToGeoDistance, float radius )
+float3 BuildPointShadowCubeAtlasUVZ_Fast( float3 vecLightToGeometry, float lightToGeoDistance, float radius,
+	out float2 outTileOffset, out float outMa )
 {
-	float3 dir = vecLightToGeometry / max( lightToGeoDistance, 0.0001f );
-
-	const float3 faceForward[6] = {
-		float3( 1, 0, 0 ),
-		float3( -1, 0, 0 ),
-		float3( 0, 1, 0 ),
-		float3( 0, -1, 0 ),
-		float3( 0, 0, 1 ),
-		float3( 0, 0, -1 ),
-	};
-	const float3 faceRight[6] = {
-		float3( 0, -1, 0 ),
-		float3( 0, 1, 0 ),
-		float3( 1, 0, 0 ),
-		float3( -1, 0, 0 ),
-		float3( 0, -1, 0 ),
-		float3( 0, -1, 0 ),
-	};
-	const float3 faceUp[6] = {
-		float3( 0, 0, 1 ),
-		float3( 0, 0, 1 ),
-		float3( 0, 0, 1 ),
-		float3( 0, 0, 1 ),
-		float3( -1, 0, 0 ),
-		float3( 1, 0, 0 ),
-	};
-
-	int faceIndex = 0;
-	float bestForward = dot( dir, faceForward[0] );
-	[unroll]
-	for ( int i = 1; i < 6; ++i )
+	// Fast exact 3-axis dominant-face projection (zero 6-face dot loop, zero fmod/floor).
+	// Face basis matches CPointLightCubeFaceShadowView::CalcShadowView 1:1:
+	//   0:+X (right=-Y, up=+Z)  1:-X (right=+Y, up=+Z)  2:+Y (right=+X, up=+Z)
+	//   3:-Y (right=-X, up=+Z)  4:+Z (right=-Y, up=-X)  5:-Z (right=-Y, up=+X)
+	const float3 a = abs( vecLightToGeometry );
+	float maRaw;
+	float2 uvNum;
+	if ( a.x >= a.y && a.x >= a.z )
 	{
-		float d = dot( dir, faceForward[i] );
-		if ( d > bestForward )
+		maRaw = a.x;
+		if ( vecLightToGeometry.x >= 0.0f )
 		{
-			bestForward = d;
-			faceIndex = i;
+			uvNum = float2( -vecLightToGeometry.y, -vecLightToGeometry.z );
+			outTileOffset = float2( 0.0f, 0.0f );
+		}
+		else
+		{
+			uvNum = float2( vecLightToGeometry.y, -vecLightToGeometry.z );
+			outTileOffset = float2( 1.0f, 0.0f );
+		}
+	}
+	else if ( a.y >= a.z )
+	{
+		maRaw = a.y;
+		if ( vecLightToGeometry.y >= 0.0f )
+		{
+			uvNum = float2( vecLightToGeometry.x, -vecLightToGeometry.z );
+			outTileOffset = float2( 2.0f, 0.0f );
+		}
+		else
+		{
+			uvNum = float2( -vecLightToGeometry.x, -vecLightToGeometry.z );
+			outTileOffset = float2( 0.0f, 1.0f );
+		}
+	}
+	else
+	{
+		maRaw = a.z;
+		if ( vecLightToGeometry.z >= 0.0f )
+		{
+			uvNum = float2( -vecLightToGeometry.y, vecLightToGeometry.x );
+			outTileOffset = float2( 1.0f, 1.0f );
+		}
+		else
+		{
+			uvNum = float2( -vecLightToGeometry.y, -vecLightToGeometry.x );
+			outTileOffset = float2( 2.0f, 1.0f );
 		}
 	}
 
-	float ma = max( bestForward, 0.0001f );
-	float2 uvFace;
-	uvFace.x = dot( dir, faceRight[faceIndex] ) / ma;
-	uvFace.y = -dot( dir, faceUp[faceIndex] ) / ma;
+	const float safeMaRaw = max( maRaw, 0.0001f );
+	outMa = max( maRaw / max( lightToGeoDistance, 0.0001f ), 0.0001f );
 
-	// Guard-band scale: faces are rendered with 92 deg FOV (half = 46 deg).
-	// Map the 90-deg content UV to the inner portion of the tile.
-	// guardScale = 1.0 / tan(46 deg) = 0.96569
+	// Guard-band scale: faces are rendered with 92 deg FOV (half = 46 deg), 1 / tan(46 deg) = 0.96569
 	static const float CUBE_GUARD_SCALE = 0.96569f;
-	float2 uvLocal = uvFace * ( 0.5f * CUBE_GUARD_SCALE ) + 0.5f;
-
-	float face = (float)faceIndex;
-	float2 tileScale = float2( 1.0f / 3.0f, 1.0f / 2.0f );
-	float2 tileOffset = float2( fmod( face, 3.0f ), floor( face / 3.0f ) );
-	float2 uvAtlas = ( uvLocal + tileOffset ) * tileScale;
+	const float2 uvLocal = ( uvNum / safeMaRaw ) * ( 0.5f * CUBE_GUARD_SCALE ) + 0.5f;
+	const float2 uvAtlas = ( uvLocal + outTileOffset ) * float2( 1.0f / 3.0f, 1.0f / 2.0f );
 
 	const float zNear = 5.0f;
 	const float zFar = max( radius, zNear + 1.0f );
-	const float zView = max( lightToGeoDistance * ma, zNear );
-	const float projA = zFar / ( zFar - zNear );
-	const float projB = zFar * zNear / ( zFar - zNear );
-	const float depthProjected = saturate( projA - projB / zView );
+	const float zView = max( maRaw, zNear );
+	const float invRange = 1.0f / ( zFar - zNear );
+	const float depthProjected = saturate( zFar * invRange * ( 1.0f - zNear / zView ) );
 
-	return float4( uvAtlas, depthProjected, face );
+	return float3( uvAtlas, depthProjected );
+}
+
+float4 BuildPointShadowCubeAtlasUVZ( float3 vecLightToGeometry, float lightToGeoDistance, float radius )
+{
+	float2 tileOffset;
+	float ma;
+	const float3 uvz = BuildPointShadowCubeAtlasUVZ_Fast( vecLightToGeometry, lightToGeoDistance, radius, tileOffset, ma );
+	return float4( uvz, tileOffset.y * 3.0f + tileOffset.x );
 }
 
 float PerformDualParaboloidShadow( sampler shadowSampler, float3 vecLightToGeometry,
@@ -773,49 +790,46 @@ float PerformDualParaboloidShadow( sampler shadowSampler, float3 vecLightToGeome
 		
 		
 
-		float4 uvwfAtlas = BuildPointShadowCubeAtlasUVZ( vecLightToGeometry, lightToGeoDistance, radius );
+		float2 tileOffset;
+		float ma;
+		float3 uvzAtlas = BuildPointShadowCubeAtlasUVZ_Fast( vecLightToGeometry, lightToGeoDistance, radius, tileOffset, ma );
 
 		// D3D9 half-texel center alignment + 2-texel PCF guard inset prevents cube-face seams and cross-tile bleed!
-		float2 tileScale = float2( 1.0f / 3.0f, 1.0f / 2.0f );
-		float2 tileOffset = float2( fmod( uvwfAtlas.w, 3.0f ), floor( uvwfAtlas.w / 3.0f ) );
-		float2 tileMin = tileOffset * tileScale;
-		float2 tileMax = tileMin + tileScale;
-		float2 edgeBias = offsets_0.xy * 2.0f;
-		uvwfAtlas.xy = clamp( uvwfAtlas.xy + offsets_0.xy * 0.5f, tileMin + edgeBias, tileMax - edgeBias );
+		const float2 tileScale = float2( 1.0f / 3.0f, 1.0f / 2.0f );
+		const float2 tileMin = tileOffset * tileScale;
+		const float2 tileMax = tileMin + tileScale;
+		const float2 edgeBias = offsets_0.xy * 2.0f;
+		uvzAtlas.xy = clamp( uvzAtlas.xy + offsets_0.xy * 0.5f, tileMin + edgeBias, tileMax - edgeBias );
 
 		// Receiver-side slope-dependent depth bias
-		// Only apply when valid filter config is provided (volumetric passes send zeroes)
-		float faceRes = offset_1.x * ( 1.0f / 3.0f );  // per-face resolution from full-atlas width
+		// Only apply when valid filter config is provided (volumetric passes send offset_1 = 0)
+		const float faceRes = offset_1.x * ( 1.0f / 3.0f );  // per-face resolution from full-atlas width
 		if ( faceRes > 0.5f )
 		{
-			// Compute the dominant-axis cosine (same value as 'ma' in BuildPointShadowCubeAtlasUVZ)
-			float3 absDir = abs( vecLightToGeometry / max( lightToGeoDistance, 0.0001f ) );
-			float ma = max( max( absDir.x, absDir.y ), absDir.z );
-
 			const float zNear = 5.0f;
 			const float zFar  = max( radius, zNear + 1.0f );
-			float zView = max( lightToGeoDistance * ma, zNear );
+			const float zView = max( lightToGeoDistance * ma, zNear );
 
 			// How much perspective depth one shadow texel represents at this distance
-			float depthDerivScale = ( zNear * zFar ) / ( zFar - zNear );
-			float oneTexelDepth = ( 2.0f / faceRes ) * depthDerivScale / max( zView, 0.001f );
+			const float depthDerivScale = ( zNear * zFar ) / ( zFar - zNear );
+			const float oneTexelDepth = ( 2.0f / faceRes ) * depthDerivScale / max( zView, 0.001f );
 
-			float cosAngle = max( abs( normalDotLight ), 0.05f );
-			float tanAngle = sqrt( 1.0f - cosAngle * cosAngle ) / cosAngle;
+			const float cosAngle = max( abs( normalDotLight ), 0.05f );
+			const float tanAngle = sqrt( 1.0f - cosAngle * cosAngle ) / cosAngle;
 			// Account for surface slope relative to the cube-face projection plane too (up to 45 deg at seams even when N||L)
-			float cubeFaceSlope = sqrt( max( 1.0f - ma * ma, 0.0f ) ) / max( ma, 0.25f );
-			float effSlope = min( max( tanAngle, cubeFaceSlope ), 6.0f );
+			const float cubeFaceSlope = sqrt( max( 1.0f - ma * ma, 0.0f ) ) / max( ma, 0.25f );
+			const float effSlope = min( max( tanAngle, cubeFaceSlope ), 6.0f );
 
-			float slopeWeight = saturate( effSlope * 0.25f );
+			const float slopeWeight = saturate( effSlope * 0.25f );
 			float biasTexels = 0.85f + 1.15f * slopeWeight;
-			float distWeight = saturate( zView / max( radius, 1.0f ) );
+			const float distWeight = saturate( zView / max( radius, 1.0f ) );
 			biasTexels *= lerp( 0.95f, 1.20f, distWeight );
 			biasTexels = clamp( biasTexels, 0.85f, 2.25f );
 
-			uvwfAtlas.z -= max( oneTexelDepth * biasTexels, 0.000012f );
+			uvzAtlas.z -= max( oneTexelDepth * biasTexels, 0.000012f );
 		}
-		// Never clamp uvwfAtlas.z with shadowMin: only clamp the shadow visibility output below!
-		return max( shadowMin, PerformShadowMapping( shadowSampler, uvwfAtlas.xyz, offsets_0, offset_1 ) );
+		// Never clamp uvzAtlas.z with shadowMin: only clamp the shadow visibility output below!
+		return max( shadowMin, PerformShadowMapping( shadowSampler, uvzAtlas, offsets_0, offset_1 ) );
 	}
 
 	// ------ Legacy dual-paraboloid path ------

@@ -25,22 +25,24 @@ struct PS_INPUT
 
 float4 main( const PS_INPUT In ) : COLOR
 {
+	[branch]
 	if ( g_vecRainMap.w > 0.5 )
 	{
 		// Sample rainmap slightly above the streak so falling tips never poke beneath thin overhangs/awnings
 		float4 wp = float4( In.vWorldPos + float3( 0.0, 0.0, 10.0 ), 1.0 );
 		float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
-		float exposed = tex2Dproj( sRainMap, float4( uvz.xy, uvz.z - g_vecRainMap.x, 1 ) ).x;
-		// outside the map area rain is allowed
 		float2 edge = abs( uvz.xy * 2.0 - 1.0 );
-		exposed = ( max( edge.x, edge.y ) > 0.98 ) ? 1.0 : exposed;
-		clip( exposed - 0.5 );
+		if ( max( edge.x, edge.y ) <= 0.98 )
+		{
+			float exposed = tex2Dlod( sRainMap, float4( uvz.xy, uvz.z - g_vecRainMap.x, 0.0 ) ).x;
+			clip( exposed - 0.5 );
+		}
 	}
 
 	// Phase 6: Fine, sharp, translucent refractive rain streaks (bright falling droplet head at along->1, tapered top tail at along->0)
 	float across = ( In.vCorner.x - 0.5 ) * 2.0;
 	float along = In.vCorner.y;
-	float profile = exp( -across * across * 7.5 ) * smoothstep( 0.0, 0.45, along ) * smoothstep( 1.0, 0.80, along );
+	float profile = exp2( -across * across * ( 7.5 * 1.44269504 ) ) * smoothstep( 0.0, 0.45, along ) * smoothstep( 1.0, 0.80, along );
 
 	float3 color = ( g_vecSkyHorizon.rgb * 0.72 + g_vecSkyZenith.rgb * 0.34 + g_vecLight.rgb * 0.10 ) * ( 0.65 + 0.55 * In.vFade.y );
 	color += float3( 0.78, 0.85, 1.0 ) * g_vecLight.w * 1.4;

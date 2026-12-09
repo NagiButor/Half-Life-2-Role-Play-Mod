@@ -1,4 +1,5 @@
 // ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
+// $DEBUGVIEW && ($CAMERA_OUTDOOR || $HAS_TWILIGHT || $IS_HDR)
 // defined $HDRTYPE && defined $HDRENABLED && !$HDRTYPE && $HDRENABLED
 // defined $PIXELFOGTYPE && defined $WRITEWATERFOGTODESTALPHA && ( $PIXELFOGTYPE != 1 ) && $WRITEWATERFOGTODESTALPHA
 // defined $LIGHTING_PREVIEW && defined $HDRTYPE && $LIGHTING_PREVIEW && $HDRTYPE != 0
@@ -16,7 +17,7 @@
 class weather_post_ps30_Static_Index
 {
 public:
-	weather_post_ps30_Static_Index(  )
+	weather_post_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 	}
 
@@ -32,8 +33,14 @@ public:
 class weather_post_ps30_Dynamic_Index
 {
 	unsigned int m_nDEBUGVIEW : 2;
+	unsigned int m_nCAMERA_OUTDOOR : 2;
+	unsigned int m_nHAS_TWILIGHT : 2;
+	unsigned int m_nIS_HDR : 2;
 #ifdef _DEBUG
 	bool m_bDEBUGVIEW : 1;
+	bool m_bCAMERA_OUTDOOR : 1;
+	bool m_bHAS_TWILIGHT : 1;
+	bool m_bIS_HDR : 1;
 #endif	// _DEBUG
 public:
 	void SetDEBUGVIEW( int i )
@@ -45,20 +52,54 @@ public:
 #endif	// _DEBUG
 	}
 
-	weather_post_ps30_Dynamic_Index(  )
+	void SetCAMERA_OUTDOOR( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nCAMERA_OUTDOOR = i;
+#ifdef _DEBUG
+		m_bCAMERA_OUTDOOR = true;
+#endif	// _DEBUG
+	}
+
+	void SetHAS_TWILIGHT( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nHAS_TWILIGHT = i;
+#ifdef _DEBUG
+		m_bHAS_TWILIGHT = true;
+#endif	// _DEBUG
+	}
+
+	void SetIS_HDR( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nIS_HDR = i;
+#ifdef _DEBUG
+		m_bIS_HDR = true;
+#endif	// _DEBUG
+	}
+
+	weather_post_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 		m_nDEBUGVIEW = 0;
+		m_nCAMERA_OUTDOOR = 0;
+		m_nHAS_TWILIGHT = 0;
+		m_nIS_HDR = 0;
 #ifdef _DEBUG
 		m_bDEBUGVIEW = false;
+		m_bCAMERA_OUTDOOR = false;
+		m_bHAS_TWILIGHT = false;
+		m_bIS_HDR = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bDEBUGVIEW );
-		return ( 1 * m_nDEBUGVIEW ) + 0;
+		Assert( m_bDEBUGVIEW && m_bCAMERA_OUTDOOR && m_bHAS_TWILIGHT && m_bIS_HDR );
+		AssertMsg( !( m_nDEBUGVIEW && ( m_nCAMERA_OUTDOOR || ( m_nHAS_TWILIGHT || m_nIS_HDR ) ) ), "Invalid combo combination ( DEBUGVIEW && ( CAMERA_OUTDOOR || ( HAS_TWILIGHT || IS_HDR ) ) )" );
+		return ( 1 * m_nDEBUGVIEW ) + ( 2 * m_nCAMERA_OUTDOOR ) + ( 4 * m_nHAS_TWILIGHT ) + ( 8 * m_nIS_HDR ) + 0;
 	}
 };
 
-#define shaderDynamicTest_weather_post_ps30 psh_forgot_to_set_dynamic_DEBUGVIEW
+#define shaderDynamicTest_weather_post_ps30 psh_forgot_to_set_dynamic_DEBUGVIEW + psh_forgot_to_set_dynamic_CAMERA_OUTDOOR + psh_forgot_to_set_dynamic_HAS_TWILIGHT + psh_forgot_to_set_dynamic_IS_HDR
 

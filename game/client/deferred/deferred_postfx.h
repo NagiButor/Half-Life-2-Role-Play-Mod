@@ -24,8 +24,14 @@ void DeferredPostFX_Reset();
 // Flicker-free Linear FP16 HDR bokeh depth of field (runs before tonemapping)
 void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene = false );
 
+// true when DrawDoF() will actively blur this frame (read-only predicate for volumetric fusion gating)
+bool DeferredPostFX_WillDrawDoF();
+
 // true when Draw() will run (r_hl2rpm_post + materials ready)
 bool DeferredPostFX_IsActive();
+
+// true when HDR bloom pyramid will run for a scene of size (nSrcW x nSrcH)
+bool DeferredPostFX_WantsBloom( int nSrcW, int nSrcH );
 
 // true when CAS sharpening is enabled (post-tonemap FXAA/CAS pass runs even if FXAA is 0)
 bool DeferredPostFX_WantsSharpen();
@@ -33,8 +39,10 @@ bool DeferredPostFX_WantsSharpen();
 // HDR -> Display sRGB resolve (AgX/ACES/Neutral tonemap + Karis Bloom + Eye Adaptation),
 // before post-tonemap FXAA+CAS and HUD.
 // pSourceScene != NULL reads directly from _rt_hl2rpm_scene (0 copies).
+// bFuseVol == true fuses quarter-res _rt_defVolumetrics0 into Lum0, BloomPre, and Final combine.
+// pHalfScene != NULL supplies a post-IBL/effects S/2 bilinear copy for Lum0 and BloomPre.
 void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene = NULL, int nSrcW = 0, int nSrcH = 0,
-	bool bHDRInput = false, bool bPostPassHandlesGrain = false );
+	bool bHDRInput = false, bool bPostPassHandlesGrain = false, bool bFuseVol = false, ITexture *pHalfScene = NULL );
 
 // Safely blit the active RGBA16F HDR scene RT into an 8-bit RGBA8888 target (refract / soft-particle depth)
 // without illegal D3D9 cross-format StretchRect. Preserves linear->sRGB RGB and raw Alpha.

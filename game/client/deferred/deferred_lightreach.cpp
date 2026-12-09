@@ -174,6 +174,33 @@ static ReachSlot_t *SlotOf( const def_light_t *l )
 	return &s;
 }
 
+void DeferredLightReach_OnLightRemoved( def_light_t *l )
+{
+	if ( !l )
+		return;
+	if ( l->iReachSlot >= 0 && l->iReachSlot < REACH_SLOTS && s_Slots[ l->iReachSlot ].pLight == l )
+	{
+		s_Slots[ l->iReachSlot ].pLight = NULL;
+		s_Slots[ l->iReachSlot ].nDone = 0;
+		s_Slots[ l->iReachSlot ].nSolid = 0;
+	}
+	else
+	{
+		for ( int i = 0; i < REACH_SLOTS; i++ )
+		{
+			if ( s_Slots[ i ].pLight == l )
+			{
+				s_Slots[ i ].pLight = NULL;
+				s_Slots[ i ].nDone = 0;
+				s_Slots[ i ].nSolid = 0;
+			}
+		}
+	}
+	l->iReachSlot = -1;
+	l->flReachParam = -1.0f;
+	l->flReachFade = 0.0f;
+}
+
 // A free slot, else the one unused the longest (not within the last 2 seconds: no thrashing)
 static int AllocSlot( int iFrame )
 {
@@ -318,7 +345,13 @@ void DeferredLightReach_Update( const Vector &vecViewOrigin, CUtlVector< def_lig
 		def_light_t *l = lights[i];
 		l->flReachParam = -1.0f;
 		if ( !bOn || !WantsReach( l ) )
+		{
+			if ( !l->IsPoint() )
+				l->ClearReachBounds();
+			if ( l->iReachSlot >= 0 )
+				DeferredLightReach_OnLightRemoved( l );
 			continue;
+		}
 
 		// moved or changed: no map until it stays (a map is traced for one place and radius)
 		if ( l->flReachTrackRadius < 0.0f )

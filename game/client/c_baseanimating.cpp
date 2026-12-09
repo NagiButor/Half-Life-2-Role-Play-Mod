@@ -3627,6 +3627,11 @@ int C_BaseAnimating::InternalDrawModel( int flags )
 		flags |= STUDIO_ITEM_BLINK;
 	}
 
+	// HL2RPM: honor per-light shadow caster exclusion (e.g. vehicle headlights excluding their own chassis)
+	extern int g_iDeferredShadowExcludeEntIndex;
+	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW && g_iDeferredShadowExcludeEntIndex >= 0 && index == g_iDeferredShadowExcludeEntIndex )
+		return 0;
+
 	ClientModelRenderInfo_t info;
 	ClientModelRenderInfo_t *pInfo;
 

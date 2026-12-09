@@ -28,6 +28,7 @@ volume_blend_ps30.fxc
 volume_prepass_ps30.fxc
 volume_prepass_vs30.fxc
 volumpass_point_ps30.fxc
+volumpass_spot_ps30.fxc
 weather_clouds_ps30.fxc
 weather_post_ps30.fxc
 weather_rain_ps30.fxc

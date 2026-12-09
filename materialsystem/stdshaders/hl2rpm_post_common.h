@@ -57,17 +57,17 @@ float3 PostLinearToSRGB( float3 lin )
 // p: x key luminance (keeps exposure 1), y adaptation strength (0..1), z min, w max
 float PostExposure( float flAvgLogLum, float4 p )
 {
-	const float flAvg = exp( flAvgLogLum );
+	const float flAvg = exp2( flAvgLogLum * 1.44269504 );
 	return clamp( pow( p.x / max( flAvg, 1e-4 ), p.y ), p.z, p.w );
 }
 
 //-----------------------------------------------------------------------------
 // AgX (Troy Sobotka / Blender 4.x, minimal analytical 6th-order fit)
-// Returns display-referred LINEAR RGB in [0, 1] with Punchy look.
-// Eliminates hue skewing on bright red/orange/blue lights while smoothly
-// desaturating intense highlights toward natural ivory-white.
+// PostTonemapAgX_SRGB returns display-encoded sRGB in [0, 1] directly (avoids
+// lossless sRGB->Linear->sRGB pow() round-trip when saturation == 1.0).
+// PostTonemapAgX returns display-referred LINEAR RGB in [0, 1] with Punchy look.
 //-----------------------------------------------------------------------------
-float3 PostTonemapAgX( float3 lin )
+float3 PostTonemapAgX_SRGB( float3 lin )
 {
 	lin = max( lin, 0.0 );
 
@@ -104,10 +104,13 @@ float3 PostTonemapAgX( float3 lin )
 	// Refined AgX Punchy look in Rec.709 space (clean modern contrast & saturation without inset-space gamut clipping!)
 	outVal = pow( max( outVal, 1e-5 ), 1.08 );
 	const float luma = dot( outVal, g_vecLumWeights );
-	outVal = saturate( luma + 1.08 * ( outVal - luma ) );
+	return saturate( luma + 1.08 * ( outVal - luma ) );
+}
 
+float3 PostTonemapAgX( float3 lin )
+{
 	// Exact IEC sRGB->Linear decode (lossless 1:1 round-trip with PostLinearToSRGB; fixes 1.2-2.8x deep-shadow black crush!)
-	return PostSRGBToLinear( outVal );
+	return PostSRGBToLinear( PostTonemapAgX_SRGB( lin ) );
 }
 
 //-----------------------------------------------------------------------------

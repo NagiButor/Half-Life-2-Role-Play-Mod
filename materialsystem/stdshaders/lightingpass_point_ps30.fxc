@@ -171,6 +171,13 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float flEffDepth = ( flDepth < 2.5f ) ? ( 8.0f + flDepth * 5.0f ) : flDepth;
 	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flEffDepth;
 
+#if USEWORLDTRANSFORM || ( ( NUM_SHADOWED_COOKIE + NUM_SHADOWED + NUM_COOKIE + NUM_SIMPLE ) == 1 )
+	// Single-light fast reject BEFORE fetching 3 extra full-res G-Buffer RTs (24.9 MB/pass!)
+	const float3 earlyDelta = worldPos - g_flMixedData[ 0 ].xyz;
+	const float earlyRad = g_flMixedData[ 0 ].w;
+	clip( earlyRad * earlyRad - dot( earlyDelta, earlyDelta ) );
+#endif
+
 	const float4 gbufN = tex2D( sNormals, vecTexcoords );
 	const float3 flNormal = DecodeOctNormal( gbufN.rg );
 	const float flRoughness = clamp( gbufN.b, 0.04f, 1.0f );
@@ -367,7 +374,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	}
 #endif
 
+	const float3 outLight = max( flLight, 0.0f );
+	// Skip zero-contribution additive FP16 ROP read-modify-write (saves up to 33.2 MB/pass!)
+	clip( dot( outLight, 1.0f ) - 1e-5f );
+
 	PS_OUTPUT Out;
-	Out.vColor_0 = float4( max( flLight, 0.0f ), 0.0f );
+	Out.vColor_0 = float4( outLight, 0.0f );
 	return Out;
 }

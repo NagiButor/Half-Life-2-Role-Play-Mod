@@ -45,7 +45,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float2 fracUV = saturate( fCoord - iBase );
 	const float2 baseUV = ( iBase + 0.5f ) * qTex;
 
-	// Precompute Depth Pyramid Mip 2 addressing ONCE (avoids 4x redundant divisions & branches)
+	// Precompute Depth Pyramid Mip 2 addressing ONCE (single tex2Dlod per corner -> cuts 28 tex slots to 14!)
 	const bool bUseMip = ( g_vecDepthMipInfo.z > 4.0f );
 	const float wH = g_vecDepthMipInfo.x;
 	const float hH = g_vecDepthMipInfo.y;
@@ -53,27 +53,30 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
 	const float wQ = floor( wH * 0.5f );
 	const float hQ = floor( hH * 0.5f );
-	const float2 mip2Scale = float2( wQ * invAW, hQ * invAH );
-	const float2 mip2Bias = float2( wH * invAW, 0.0f );
-	const float2 mip2Min = float2( ( wH + 0.5f ) * invAW, 0.5f * invAH );
-	const float2 mip2Max = float2( ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+	const float2 mip2Scale = bUseMip ? float2( wQ * invAW, hQ * invAH ) : float2( 1.0f, 1.0f );
+	const float2 mip2Bias = bUseMip ? float2( wH * invAW, 0.0f ) : float2( 0.0f, 0.0f );
+	const float2 mip2Min = bUseMip ? float2( ( wH + 0.5f ) * invAW, 0.5f * invAH ) : float2( 0.0f, 0.0f );
+	const float2 mip2Max = bUseMip ? float2( ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH ) : float2( 1.0f, 1.0f );
 
 	const float2 uv00 = saturate( baseUV );
 	const float2 uv10 = saturate( baseUV + float2( qTex.x, 0.0f ) );
 	const float2 uv01 = saturate( baseUV + float2( 0.0f, qTex.y ) );
 	const float2 uv11 = saturate( baseUV + qTex );
 
-	const float d00 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv00, 0.0f, 0.0f ) ).x;
-	const float d10 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv10, 0.0f, 0.0f ) ).x;
-	const float d01 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv01, 0.0f, 0.0f ) ).x;
-	const float d11 = bUseMip ? tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x : tex2Dlod( sDepthMip, float4( uv11, 0.0f, 0.0f ) ).x;
+	const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
 
 	const float4 dQ4 = float4( d00, d10, d01, d11 );
-	const float flatTol = max( dFull * 0.05f, 8.0f );
-	const bool bAllSky = bSkyFull && all( dQ4 <= 0.1f );
-	const bool bAllFlat = !bSkyFull && all( dQ4 > 0.1f ) && all( abs( dQ4 - dFull ) < flatTol );
+	// Strict flatness test prevents loose bilinear blending across close vehicle/pillar silhouettes!
+	const float flatTol = max( dFull * 0.015f, 2.5f );
+	const float dQMin = min( min( d00, d10 ), min( d01, d11 ) );
+	const float dQMax = max( max( d00, d10 ), max( d01, d11 ) );
+	const bool bAllSky = bSkyFull && ( dQMax <= 0.1f );
+	const bool bAllFlat = !bSkyFull && ( dQMin > 0.1f ) && ( ( dQMax - dQMin ) < flatTol ) && all( abs( dQ4 - dFull ) < flatTol );
 
-	// Fast hardware-bilinear path on ~90% of pixels (smooth interiors & open sky): reuses volBilin!
+	// Fast hardware-bilinear path on smooth continuous surfaces & open sky (reuses volBilin!)
 	float3 finalVol;
 	[branch]
 	if ( bAllSky || bAllFlat )
@@ -82,11 +85,14 @@ PS_OUTPUT main( const PS_INPUT In )
 	}
 	else
 	{
-		const float invTol = 1.0f / max( dFull * 0.10f, 18.0f );
+		// Sharp quadratic asymmetric cross-bilateral weights: reject deeper background taps bleeding onto foreground models!
+		const float invTol = 1.0f / max( dFull * 0.03f, 4.5f );
 		const float4 bSky4 = step( dQ4, 0.1f );
+		const float4 signedDiff = dQ4 - dFull;
+		const float4 scaledR = ( signedDiff > 0.0f ) ? ( signedDiff * ( invTol * 1.6f ) ) : ( -signedDiff * invTol );
 		const float4 wDepth4 = bSkyFull
 			? bSky4
-			: ( ( 1.0f - bSky4 ) * exp2( -abs( dQ4 - dFull ) * ( invTol * 1.442695f ) ) );
+			: ( ( 1.0f - bSky4 ) * step( scaledR, 3.5f ) * exp2( -1.442695f * scaledR * scaledR ) );
 
 		const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
 		const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
@@ -105,12 +111,13 @@ PS_OUTPUT main( const PS_INPUT In )
 		}
 		else if ( bSkyFull )
 		{
-			finalVol = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+			finalVol = volBilin;
 		}
 		else
 		{
-			// Closest solid quarter-res neighbor fallback (no black cutout seam behind thin pillars)
-			const float4 diff4 = abs( dQ4 - dFull ) + bSky4 * 1e8f;
+			// Strict nearest-depth solid neighbor fallback (bias against picking much-farther background shafts!)
+			const float4 bgPenalty = max( signedDiff, 0.0f ) * 1.5f;
+			const float4 diff4 = abs( signedDiff ) + bgPenalty + bSky4 * 1e8f;
 			float bestDiff = diff4.x;
 			float3 bestCol = c00;
 			if ( diff4.y < bestDiff ) { bestDiff = diff4.y; bestCol = c10; }

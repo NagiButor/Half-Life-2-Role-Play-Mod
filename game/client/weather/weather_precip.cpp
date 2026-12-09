@@ -16,6 +16,8 @@
 
 static ConVar cl_weather_precip( "cl_weather_precip", "1", FCVAR_ARCHIVE, "Particle rain / snow around the camera" );
 static ConVar cl_weather_precip_density( "cl_weather_precip_density", "1.0", FCVAR_ARCHIVE, "Density of the weather particle precipitation" );
+static ConVar cl_weather_precip_min_radius( "cl_weather_precip_min_radius", "22.0", FCVAR_ARCHIVE,
+	"Minimum horizontal clearance around camera eye for precipitation spawns (prevents giant near-plane refract quad overdraw)", true, 0.0f, true, 64.0f );
 static ConVar r_precip_cull( "r_precip_cull", "1", 0, "Remove precipitation particles that spawn without open sky above them" );
 static ConVar r_precip_cull_debug( "r_precip_cull_debug", "0", FCVAR_CHEAT, "Count culled precipitation particles" );
 
@@ -552,10 +554,11 @@ void C_INIT_HL2RPM_PrecipSpawn::InitNewParticlesScalar( CParticleCollection *pPa
 	const float flRadiusExp = 0.5f * Max( 0.25f, m_flCenterBias );
 	const float flDt = Max( pParticles->m_flPreviousDt, 1.0f / 1000.0f );
 
+	const float flMinR = Min( Max( m_flRadiusMin, cl_weather_precip_min_radius.GetFloat() ), m_flRadiusMax );
 	uint32 st = PrecipSeed();
 	for ( ; nParticleCount--; start_p++ )
 	{
-		const float flR = m_flRadiusMin + ( m_flRadiusMax - m_flRadiusMin ) * powf( PrecipRand( st ), flRadiusExp );
+		const float flR = flMinR + ( m_flRadiusMax - flMinR ) * powf( PrecipRand( st ), flRadiusExp );
 		float s, c;
 		SinCos( PrecipRand( st ) * 2.0f * M_PI_F, &s, &c );
 		const float flHeight = m_flHeightMin + ( m_flHeightMax - m_flHeightMin ) * PrecipRand( st );

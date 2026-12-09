@@ -33,7 +33,9 @@ int HudTransform( const Vector& point, Vector& screen );
 
 
 extern ConVar r_updaterefracttexture;
+extern ConVar r_refract_once_per_frame;
 extern int g_viewscene_refractUpdateFrame;
+extern ITexture *g_viewscene_refractUpdateRT;
 extern bool g_bAllowMultipleRefractUpdatesPerScenePerFrame;
 bool DrawingShadowDepthView( void );
 bool DrawingMainView();
@@ -50,20 +52,25 @@ inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate 
 
 	CMatRenderContextPtr pRenderContext( materials );
 	ITexture *pTexture = GetPowerOfTwoFrameBufferTexture();
-	if ( IsPC() || bForceUpdate || g_bAllowMultipleRefractUpdatesPerScenePerFrame || (gpGlobals->framecount != g_viewscene_refractUpdateFrame) )
+	ITexture *pCurRT = pRenderContext->GetRenderTarget();
+	const bool bDedupe = r_refract_once_per_frame.GetBool();
+	if ( ( !bDedupe && IsPC() ) || bForceUpdate || g_bAllowMultipleRefractUpdatesPerScenePerFrame
+		|| ( gpGlobals->framecount != g_viewscene_refractUpdateFrame )
+		|| ( pCurRT != g_viewscene_refractUpdateRT ) )
 	{
-		// forced or only once per frame 
+		// forced or once per frame per active render target
 		Rect_t rect;
 		rect.x = x;
 		rect.y = y;
 		rect.width = w;
 		rect.height = h;
-		if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
+		if ( DeferredHDRScene_IsActive() && pCurRT == GetDefRT_Scene() )
 			DeferredPostFX_BlitHDRToLDR( pRenderContext, pTexture, &rect, NULL );
 		else
 			pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
 
 		g_viewscene_refractUpdateFrame = gpGlobals->framecount;
+		g_viewscene_refractUpdateRT = pCurRT;
 	}
 	pRenderContext->SetFrameBufferCopyTexture( pTexture );
 }

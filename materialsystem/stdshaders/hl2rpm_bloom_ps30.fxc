@@ -12,12 +12,19 @@
 //=============================================================================//
 
 // STATIC: "PASS" "0..2"
+// DYNAMIC: "IS_HDR" "0..1"
+// DYNAMIC: "HAS_VOL_BLEND" "0..1"
+// SKIP: ($PASS != 0) && ($IS_HDR || $HAS_VOL_BLEND)
+// SKIP: !$IS_HDR && $HAS_VOL_BLEND
 
 #include "common_ps_fxc.h"
 #include "hl2rpm_post_common.h"
 
 sampler sSrc			: register( s0 );
 sampler sLum			: register( s1 );	// PASS 0: adapted log luminance (1x1)
+#if PASS == 0 && HAS_VOL_BLEND
+sampler sVolTex			: register( s2 );	// PASS 0: fused quarter-res FP16 blurred volumetrics
+#endif
 
 const float4 g_vecTexel		: register( c0 );	// xy texel size of the source, z upsample radius (texels), w exposure bias
 const float4 g_vecClamp		: register( c1 );	// source rectangle (uv): xy min, zw max
@@ -36,10 +43,24 @@ float3 Tap( float2 uv )
 }
 
 #if PASS == 0
-float3 Bright( float3 c, float exposure )
+float3 Bright( float3 c, float exposure
+#if HAS_VOL_BLEND
+	, float3 volAdd
+#endif
+	)
 {
 	// Explicit NaN/Inf sanitization so a single corrupt FP16 pixel can never dilate into a black bloom block!
-	const float3 lin = PostSanitizeHDR( PostDecodeInput( c, g_vecBloom.w ) * exposure, 32.0 );
+	const float3 safe = ( c >= 0.0 ) ? c : float3( 0.0, 0.0, 0.0 );
+#if IS_HDR
+#if HAS_VOL_BLEND
+	const float3 decoded = safe + volAdd;
+#else
+	const float3 decoded = safe;
+#endif
+#else
+	const float3 decoded = PostSRGBToLinear( safe );
+#endif
+	const float3 lin = min( decoded * exposure, float3( 32.0, 32.0, 32.0 ) );
 	const float br = max( lin.r, max( lin.g, lin.b ) );
 	const float knee = g_vecBloom.y;
 	float soft = clamp( br - g_vecBloom.x + knee, 0.0, 2.0 * knee );
@@ -68,11 +89,21 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Fast 5-tap Karis bilinear box prefilter (center + 4 bilinear corners at +-1 texel cover the full 4x4 footprint
 	// in hardware with Karis firefly suppression, cutting full-res FP16 reads by 2.6x!)
 	const float exposure = PostExposure( tex2D( sLum, float2( 0.5, 0.5 ) ).r, g_vecExposure ) * g_vecTexel.w;
+#if HAS_VOL_BLEND
+	const float3 rawVol = tex2Dlod( sVolTex, float4( uv, 0, 0 ) ).rgb;
+	const float3 volTap = ( rawVol >= 0.0 ) ? min( rawVol, float3( 64.0, 64.0, 64.0 ) ) : float3( 0.0, 0.0, 0.0 );
+	const float3 c0 = Bright( Tap( uv ), exposure, volTap );
+	const float3 c1 = Bright( Tap( uv + t * float2( -1, -1 ) ), exposure, volTap );
+	const float3 c2 = Bright( Tap( uv + t * float2(  1, -1 ) ), exposure, volTap );
+	const float3 c3 = Bright( Tap( uv + t * float2( -1,  1 ) ), exposure, volTap );
+	const float3 c4 = Bright( Tap( uv + t * float2(  1,  1 ) ), exposure, volTap );
+#else
 	const float3 c0 = Bright( Tap( uv ), exposure );
 	const float3 c1 = Bright( Tap( uv + t * float2( -1, -1 ) ), exposure );
 	const float3 c2 = Bright( Tap( uv + t * float2(  1, -1 ) ), exposure );
 	const float3 c3 = Bright( Tap( uv + t * float2( -1,  1 ) ), exposure );
 	const float3 c4 = Bright( Tap( uv + t * float2(  1,  1 ) ), exposure );
+#endif
 	const float3 sum = Group( c1, c2, c3, c4 ) * 0.65 + c0 * 0.35;
 	return float4( sum, 1 );
 #elif PASS == 1
@@ -82,10 +113,12 @@ float4 main( const PS_INPUT In ) : COLOR
 		  + Tap( uv + t * float2( -1,  1 ) ) + Tap( uv + t * float2(  1,  1 ) ) ) * 0.20;
 	return float4( sum, 1 );
 #else
-	const float2 r = t * g_vecTexel.z;
-	float3 s = Tap( uv ) * 4.0;
-	s += ( Tap( uv + float2( -r.x, 0 ) ) + Tap( uv + float2( r.x, 0 ) ) + Tap( uv + float2( 0, -r.y ) ) + Tap( uv + float2( 0, r.y ) ) ) * 2.0;
-	s += Tap( uv - r ) + Tap( uv + r ) + Tap( uv + float2( r.x, -r.y ) ) + Tap( uv + float2( -r.x, r.y ) );
-	return float4( s * ( g_vecBloom.z / 16.0 ), 1 );
+	// 4-tap HW-bilinear shifted tent upsample (exact [1 2 1; 2 4 2; 1 2 1]/16 kernel at radius 1.0, -56% fetches)
+	const float2 hr = t * ( g_vecTexel.z * 0.5 );
+	const float3 s = Tap( uv + float2( -hr.x, -hr.y ) )
+		+ Tap( uv + float2(  hr.x, -hr.y ) )
+		+ Tap( uv + float2( -hr.x,  hr.y ) )
+		+ Tap( uv + float2(  hr.x,  hr.y ) );
+	return float4( s * ( g_vecBloom.z * 0.25 ), 1 );
 #endif
 }

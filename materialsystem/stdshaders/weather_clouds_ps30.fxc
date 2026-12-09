@@ -13,11 +13,14 @@
 //
 //=============================================================================//
 
+// STATIC: "CHECKER" "0..1"
+
 #include "common_ps_fxc.h"
 
 sampler sDepth			: register( s0 );	// G-buffer linear depth, 0 = sky
 sampler sNoise			: register( s1 );	// 3D noise atlas (8x8 slices, 62x62 inner + 1px border)
 sampler sWeather		: register( s2 );	// 2D weather map (256x256)
+sampler sDepthMip		: register( s3 );	// Depth Pyramid Atlas (Mip 2 = Quarter-Res, 0 = guaranteed 100% sky block)
 
 const float4 g_vecCamera		: register( c0 );	// xyz camera pos (units)
 const float4 g_vecLightDir		: register( c1 );	// xyz direction to sun/moon lighting clouds, w night
@@ -30,7 +33,13 @@ const float4 g_vecCloud2		: register( c7 );	// brightness, shadow strength, step
 const float4 g_vecWind			: register( c8 );	// xy cloud offset (m), zw slant/dir
 const float4 g_vecScreen		: register( c9 );	// 1/w, 1/h (full res), uv scale, frame
 const float4 g_vecCloud3		: register( c10 );	// x altocumulus amount, y altocumulus alt (m), z cloud m/unit, w debug view
+const float4 g_vecMip2SB		: register( c11 );	// precomputed Mip 2 (scaleXY, biasXY)
+const float4 g_vecMip2Lim		: register( c12 );	// precomputed Mip 2 (minXY, maxXY)
+const float4 g_vecCloudDerived	: register( c13 );	// x=zSpan, y=deck, z=max(lightDir.z, 0.03), w=1/thickH
 const float4 g_vecLightning		: register( c14 );	// xyz flash dir, w intensity
+#if CHECKER
+const float4 g_vecChecker		: register( c15 );	// xy uv sub-texel shift ((px-0.5)/wC, (py-0.5)/hC), zw ray deriv weights ((px-0.5)*0.5, (py-0.5)*0.5)
+#endif
 
 struct PS_INPUT
 {
@@ -65,6 +74,27 @@ float4 Noise3D( float3 p )
 	return lerp( a, tex2Dlod( sNoise, float4( float2( z1 - r * 8.0, r ) * 0.125 + inTile, 0, 0 ) ), zf );
 }
 
+// Slim 2-channel (.rg only) 3D noise for sun self-shadow march (skips 2nd Z-slice on wide steps j >= 2!)
+float2 Noise3D_SunRG( float3 p, bool bLerpZ )
+{
+	p = frac( p );
+	float zs = p.z * 64.0 - 0.5;
+	float z0 = floor( zs );
+	float zf = zs - z0;
+	z0 = ( z0 < 0.0 ) ? 63.0 : z0;
+
+	float2 inTile = ( 1.0 + p.xy * 62.0 ) * ( 1.0 / 512.0 );
+	float r = floor( z0 * 0.125 );
+	float2 a = tex2Dlod( sNoise, float4( float2( z0 - r * 8.0, r ) * 0.125 + inTile, 0, 0 ) ).rg;
+	if ( bLerpZ )
+	{
+		z0 = ( z0 >= 63.0 ) ? 0.0 : z0 + 1.0;
+		r = floor( z0 * 0.125 );
+		a = lerp( a, tex2Dlod( sNoise, float4( float2( z0 - r * 8.0, r ) * 0.125 + inTile, 0, 0 ) ).rg, zf );
+	}
+	return a;
+}
+
 float Remap( float v, float lo, float hi, float newLo, float newHi )
 {
 	return newLo + ( v - lo ) / max( hi - lo, 1e-4 ) * ( newHi - newLo );
@@ -96,43 +126,48 @@ float HeightProfile( float h, float type, float cov, float topVar )
 	return max( profile, anvilShape * anvil * 0.85 );
 }
 
-void SampleWeatherColumn( float2 xy, out float4 wm, out float4 colState )
+void SampleWeatherColumn( float2 xy, out float4 wm, out float3 colState )
 {
 	wm = tex2Dlod( sWeather, float4( xy * ( 1.0 / WEATHER_PERIOD ), 0, 0 ) );
 	float cov = saturate( g_vecCloud0.x + ( wm.r - 0.5 ) * 0.68 * ( 1.0 - g_vecCloud0.x * 0.55 ) * saturate( ( 1.0 - g_vecCloud0.x ) * 7.0 ) );
 	float tp = saturate( g_vecCloud0.z + ( wm.g - 0.5 ) * 0.65 );
 	float thr = CoverageThreshold( cov, tp );
-	float deck = saturate( ( g_vecCloud0.x - 0.88 ) * 8.3333 );
-	colState = float4( cov, tp, thr, deck );
+	colState = float3( cov, tp, thr );
 }
 
-float CloudDensity( float3 pos, float h01, float4 wm, float4 colState, float2 windDir, float zSpan, bool bDetail, out float outBillow )
+float CloudDensity( float3 pos, float h01, float4 wm, float3 colState, float2 windDir, bool bDetail, out float outBillow )
 {
 	outBillow = 0.5;
 	if ( h01 < 0.0 || h01 > 1.0 )
 		return 0.0;
 
+	// Bit-exact empty-space skip BEFORE 2x 512x512 3D noise atlas fetches: since UNORM sn.r <= 1.0,
+	// hp <= colState.z guarantees sn.r*hp - colState.z <= 0 (base == 0.0) on all non-overcast skies!
+	float hp = HeightProfile( h01, colState.y, colState.x, wm.g );
+	[branch]
+	if ( g_vecCloudDerived.y <= 0.001 && hp <= colState.z )
+		return 0.0;
+
 	float2 pxy = pos.xy + windDir * ( h01 * 420.0 );
-	float3 shapePos = float3( pxy * ( 1.0 / SHAPE_PERIOD ), h01 * zSpan + g_vecCloud1.w * 0.00022 );
+	float3 shapePos = float3( pxy * ( 1.0 / SHAPE_PERIOD ), h01 * g_vecCloudDerived.x + g_vecCloud1.w * 0.00022 );
 	shapePos.xy += ( wm.ba - 0.5 ) * 0.35;
 	float4 sn = Noise3D( shapePos );
 	outBillow = sn.g;
 
-	float hp = HeightProfile( h01, colState.y, colState.x, wm.g );
 	// Crisp sculpted cumulus domes without flat clamping, keeping real vertical condensation bases!
 	float base = saturate( ( sn.r * hp - colState.z ) / max( ( 1.0 - colState.z ) * lerp( 0.72, 0.62, colState.y ), 0.10 ) );
 
-	// Storm / overcast: undulating 3D mammatus-like ceiling
+	// Storm / overcast: undulating 3D mammatus-like ceiling (branchless here to keep nested-loop GPRs <= 32!)
 	float stormUndul = saturate( ( 1.0 - wm.r ) * 0.60 + ( 1.0 - sn.g ) * 0.40 );
 	float stormHP = saturate( ( h01 - stormUndul * 0.34 ) * 5.2 ) * saturate( ( 1.0 - h01 ) * 2.4 );
 	float stormRolls = ( 0.20 + 0.80 * sn.r ) * ( 0.25 + 0.75 * sn.g ) * stormHP;
-	base = lerp( base, max( base * 0.48, stormRolls ), colState.w );
+	base = lerp( base, max( base * 0.48, stormRolls ), g_vecCloudDerived.y );
 
 	if ( bDetail && base > 0.002 )
 	{
 		// Gentle curl warp preserves crisp round cauliflower puffs without smearing them into streaks!
 		float2 curl = ( float2( sn.a, wm.b ) - 0.5 ) * ( 95.0 + 75.0 * h01 );
-		float4 dn = Noise3D( float3( ( pxy + curl ) * ( 1.0 / DETAIL_PERIOD ), h01 * zSpan * 2.2 + g_vecCloud1.w * 0.0010 ) );
+		float4 dn = Noise3D( float3( ( pxy + curl ) * ( 1.0 / DETAIL_PERIOD ), h01 * g_vecCloudDerived.x * 2.2 + g_vecCloud1.w * 0.0010 ) );
 
 		// High-contrast cauliflower lobes (keep dn.g & dn.b distinct instead of averaging out variance!)
 		float billowFbm = saturate( ( dn.g * 0.62 + dn.b * 0.38 - 0.18 ) * 1.48 );
@@ -143,36 +178,69 @@ float CloudDensity( float3 pos, float h01, float4 wm, float4 colState, float2 wi
 		base = saturate( Remap( base, detailErode * erodeWeight, 1.0, 0.0, 1.0 ) );
 		base = pow( base, 0.84 ) * lerp( 0.68, 1.18, billowFbm );
 		// Crisp flat cumulus condensation base (Ref #1) while keeping wispy storm undersides
-		base *= lerp( saturate( h01 * 18.0 ), saturate( h01 * 7.0 ), colState.w );
+		base *= lerp( saturate( h01 * 18.0 ), saturate( h01 * 7.0 ), g_vecCloudDerived.y );
 		outBillow = billowFbm;
 	}
 
 	return base * ( 0.68 + 0.32 * colState.x );
 }
 
+float CloudDensitySun( float2 posXY, float h01, float4 wm, float3 colState, float2 windDir, bool bLerpZ )
+{
+	float hp = HeightProfile( h01, colState.y, colState.x, wm.g );
+	[branch]
+	if ( g_vecCloudDerived.y <= 0.001 && hp <= colState.z )
+		return 0.0;
+	float2 pxy = posXY + windDir * ( h01 * 420.0 );
+	float3 shapePos = float3( pxy * ( 1.0 / SHAPE_PERIOD ) + ( wm.ba - 0.5 ) * 0.35, h01 * g_vecCloudDerived.x + g_vecCloud1.w * 0.00022 );
+	float2 sn = Noise3D_SunRG( shapePos, bLerpZ );
+	float base = saturate( ( sn.r * hp - colState.z ) / max( ( 1.0 - colState.z ) * lerp( 0.72, 0.62, colState.y ), 0.10 ) );
+	float stormUndul = saturate( ( 1.0 - wm.r ) * 0.60 + ( 1.0 - sn.g ) * 0.40 );
+	float stormHP = saturate( ( h01 - stormUndul * 0.34 ) * 5.2 ) * saturate( ( 1.0 - h01 ) * 2.4 );
+	float stormRolls = ( 0.20 + 0.80 * sn.r ) * ( 0.25 + 0.75 * sn.g ) * stormHP;
+	base = lerp( base, max( base * 0.48, stormRolls ), g_vecCloudDerived.y );
+	return base * ( 0.68 + 0.32 * colState.x );
+}
+
 float HG_Norm( float c, float g )
 {
 	float g2 = g * g;
-	return ( 1.0 - g2 ) / pow( max( 1.0 + g2 - 2.0 * g * c, 1e-3 ), 1.5 );
+	float denom = max( 1.0 + g2 - 2.0 * g * c, 1e-3 );
+	return ( 1.0 - g2 ) / ( denom * sqrt( denom ) );
 }
 
 float4 main( const PS_INPUT In ) : COLOR
 {
+#if CHECKER
+	// 2x2 temporal checkerboard rendered into top-left W_c/2 x H_c/2 viewport (true 4x speedup, 0 dead quad lanes!)
+	// Shift UV and world ray to exact center of the target full cloud-grid pixel (2*qx + px, 2*qy + py) before any branch!
+	float3 worldRay = In.vecWorldRay + ddx( In.vecWorldRay ) * g_vecChecker.z + ddy( In.vecWorldRay ) * g_vecChecker.w;
+	float2 uv = saturate( In.vTexCoord + g_vecChecker.xy );
+#else
+	float3 worldRay = In.vecWorldRay;
 	float2 uv = In.vTexCoord;
-	// Fast early-out on open sky pixels (1 tap instead of 9!) + 5-tap corner coverage test on opaque geometry
-	float dMin = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
-	if ( dMin > 0.1 )
+#endif
+	// L2-resident Mip 2 pre-test: MinNonSky Mip 2 == 0 guarantees ALL 16 full-res pixels in the 4x4 block are open sky
+	// (0 reads of 8.3 MB sDepth on open sky!). Only blocks containing geometry verify exact 5-tap full-res coverage
+	// so thin tree branches, alpha-tested leaves, and telephone wires keep razor-sharp cloud visibility.
+	float dMip = tex2Dlod( sDepthMip, float4( clamp( uv * g_vecMip2SB.xy + g_vecMip2SB.zw, g_vecMip2Lim.xy, g_vecMip2Lim.zw ), 0, 0 ) ).x;
+	[branch]
+	if ( dMip > 0.1 )
 	{
-		float2 fp = g_vecScreen.xy * ( 0.375 / g_vecScreen.z );
-		dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2( -fp.x, -fp.y ), 0, 0 ) ).x );
-		dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2(  fp.x, -fp.y ), 0, 0 ) ).x );
-		dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2( -fp.x,  fp.y ), 0, 0 ) ).x );
-		dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2(  fp.x,  fp.y ), 0, 0 ) ).x );
+		float dMin = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
 		if ( dMin > 0.1 )
-			return float4( 0, 0, 0, -1 );
+		{
+			float2 fp = g_vecScreen.xy * ( 0.375 / g_vecScreen.z );
+			dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2( -fp.x, -fp.y ), 0, 0 ) ).x );
+			dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2(  fp.x, -fp.y ), 0, 0 ) ).x );
+			dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2( -fp.x,  fp.y ), 0, 0 ) ).x );
+			dMin = min( dMin, tex2Dlod( sDepth, float4( uv + float2(  fp.x,  fp.y ), 0, 0 ) ).x );
+			if ( dMin > 0.1 )
+				return float4( 0, 0, 0, -1 );
+		}
 	}
 
-	float3 rd = normalize( In.vecWorldRay );
+	float3 rd = normalize( worldRay );
 	if ( rd.z < -0.002 )
 		return float4( 0, 0, 0, 1 );
 
@@ -184,10 +252,16 @@ float4 main( const PS_INPUT In ) : COLOR
 	float tEnd = min( min( DistToLayer( max( rd.z, 0.001 ), 2.0, baseH + thickH ), tStart + 14000.0 ), MAX_DIST );
 
 	float effSteps = max( max( g_vecCloud2.z, 12.0 ) * lerp( 1.0, 0.72, saturate( max( rd.z, 0.0 ) * 1.35 ) ), 14.0 );
-	float4 rayInfo = float4( tStart, ( tEnd - tStart ) / effSteps, effSteps, 1.0 / thickH );
+	float3 rayInfo = float3( tStart, ( tEnd - tStart ) / effSteps, effSteps );
 
+#if CHECKER
+	const float2 jitPx = floor( In.vScreenPos + 0.001 ) * 2.0 + ( g_vecChecker.zw * 2.0 + 0.5 );
+	float jitter = frac( frac( 52.9829189 * frac( dot( jitPx, float2( 0.06711056, 0.00583715 ) ) ) )
+		+ floor( g_vecScreen.w * 0.25 ) * 0.61803398 );
+#else
 	float jitter = frac( frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) )
 		+ g_vecScreen.w * 0.61803398 );
+#endif
 
 	float cloudScale = ( g_vecCloud3.z > 0.0 ) ? g_vecCloud3.z : UNITS_TO_M;
 	float2 windDir = ( dot( g_vecWind.zw, g_vecWind.zw ) > 1e-6 ) ? normalize( g_vecWind.zw )
@@ -220,27 +294,27 @@ float4 main( const PS_INPUT In ) : COLOR
 		( pow( max( flashCos, 1e-5 ), 24.0 ) * 0.52 + 0.035 * flashCos * flashCos ) * g_vecLightning.w );
 
 	// Start in coarse 2x empty-air stepping (march.y = 2.0): jumps back -1.0 and switches to fine 0.5x on first cloud hit!
+	// (zSpan, deck, lightDirZ, invThickH live in c13 g_vecCloudDerived -> zero live GPR pressure!)
 	float4 accum = float4( 0.0, 0.0, 0.0, 1.0 );
 	float4 march = float4( jitter, 2.0, 0.0, 0.021 * g_vecCloud0.y );
 
 	[loop]
-	for ( int i = 0; i < 144; i++ )
+	for ( int i = 0; i < 144 && march.x < rayInfo.z && accum.a >= 0.02; i++ )
 	{
-		if ( march.x >= rayInfo.z || accum.a < 0.015 )
-			break;
 
 		float t = rayInfo.x + march.x * rayInfo.y;
 		float3 samplePos = rd * t;
 		float altitude = 2.0 + samplePos.z + dot( samplePos.xy, samplePos.xy ) * ( 0.5 / ( EARTH_R + 2.0 ) );
-		float h01 = ( altitude - baseH ) * rayInfo.w;
+		float h01 = ( altitude - baseH ) * g_vecCloudDerived.w;
 		float3 worldPos = float3( samplePos.xy + windCam.xy, altitude );
 
-		float4 wm, colState;
+		float4 wm;
+		float3 colState;
 		SampleWeatherColumn( worldPos.xy, wm, colState );
 
 		float billow;
 		bool wantDetail = ( march.y < 1.5 ) && ( t < 28000.0 ) && ( accum.a > 0.04 );
-		float density = CloudDensity( worldPos, h01, wm, colState, windCam.zw, clamp( thickH * ( 1.0 / 2400.0 ), 0.45, 0.90 ), wantDetail, billow );
+		float density = CloudDensity( worldPos, h01, wm, colState, windCam.zw, wantDetail, billow );
 
 		if ( march.y > 1.5 )
 		{
@@ -258,28 +332,30 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( density <= 0.001 )
 		{
 			march.z += 1.0;
-			// Require 5 consecutive empty fine steps before returning to coarse mode (stops eroded-edge ping-pong!)
-			if ( march.z >= 5.0 )
+			// Require 4 consecutive empty fine steps before returning to coarse mode (stops eroded-edge ping-pong!)
+			if ( march.z >= 4.0 )
 				march.y = 2.0;
 			march.x += 1.0;
 			continue;
 		}
 		march.z = 0.0;
 
-		// 4-step exponential sun march (clamp Z >= 0.03 inline so below-horizon sunset afterglow still self-shadows without extra temp regs!)
+		// 4-step exponential sun march: skip 2nd Z-slice on wide steps j >= 2 (-2 tex2Dlod/hit),
+		// early-break past tau saturation (od * march.w > 3.2), and skip j == 3 behind dense core (accum.a < 0.15)
 		float od = ( 1.0 - billow ) * density * thickH * 0.065 * ( 1.0 - 0.25 * h01 );
 		float lstep = thickH * 0.042;
 		float3 lPos = worldPos;
 		[loop]
 		for ( int j = 0; j < 4; j++ )
 		{
+			if ( od * march.w > 3.2 || ( j == 3 && accum.a < 0.15 ) )
+				break;
 			lPos.xy += g_vecLightDir.xy * lstep;
-			lPos.z  += max( g_vecLightDir.z, 0.03 ) * lstep;
-			float hL = ( lPos.z - baseH ) * rayInfo.w;
+			lPos.z  += g_vecCloudDerived.z * lstep;
+			float hL = ( lPos.z - baseH ) * g_vecCloudDerived.w;
 			if ( hL > 1.0 || hL < 0.0 )
 				break;
-			float unusedB;
-			od += CloudDensity( lPos, hL, wm, colState, windCam.zw, clamp( thickH * ( 1.0 / 2400.0 ), 0.45, 0.90 ), false, unusedB ) * lstep;
+			od += CloudDensitySun( lPos.xy, hL, wm, colState, windCam.zw, ( j < 2 ) ) * lstep;
 			lstep *= 2.15;
 		}
 
@@ -292,16 +368,21 @@ float4 main( const PS_INPUT In ) : COLOR
 		             + 0.36 * exp2( -tau2 * 0.34 ) * phases.z
 		             + 0.18 * exp2( -tau2 * 0.12 ) * phases.w;
 		sunVal *= lerp( 1.0, ( 1.0 - 0.58 * exp2( -density * thickH * march.w * ( 0.77 * 1.44269504 ) ) ) * 1.24, lightCtrl.z );
-		sunVal *= lerp( 1.0, 0.28 + 0.72 * exp2( -density * ( 2.4 * 1.44269504 ) ), colState.w );
 
-		// Photographic cloud ambient
+		// Photographic cloud ambient (uniform-branch skip storm overcast math when coverage <= 0.88!)
 		float skyAO = lerp( 0.22, 1.0, pow( saturate( h01 ), 0.68 ) ) * exp2( -odUp * ( 1.38 * 1.44269504 ) ) * lerp( 0.66, 1.20, billow );
 		float3 skyCol = lerp( g_vecSkyHorizon.rgb * float3( 0.60, 0.72, 0.95 ), g_vecSkyZenith.rgb, saturate( h01 * 1.25 ) );
-		float stormBreak = pow( saturate( 1.06 - wm.r * 0.94 ), 1.45 ) * exp2( -density * ( 2.45 * 1.44269504 ) ) * ( 0.32 + 0.68 * billow ) * ( 0.40 + 1.20 * h01 );
-		float stormTrough = ( 0.032 + 0.088 * billow ) * exp2( -odUp * ( 1.40 * 1.44269504 ) );
-		float3 stormAmb = ( skyCol + 0.04 * ( 1.0 - saturate( g_vecLightColor.w ) ) ) * ( colState.w * ( stormTrough + 3.20 * stormBreak ) );
+		float3 stormAmb = 0.0;
+		[branch]
+		if ( g_vecCloudDerived.y > 0.001 )
+		{
+			sunVal *= lerp( 1.0, 0.28 + 0.72 * exp2( -density * ( 2.4 * 1.44269504 ) ), g_vecCloudDerived.y );
+			float stormBreak = pow( saturate( 1.06 - wm.r * 0.94 ), 1.45 ) * exp2( -density * ( 2.45 * 1.44269504 ) ) * ( 0.32 + 0.68 * billow ) * ( 0.40 + 1.20 * h01 );
+			float stormTrough = ( 0.032 + 0.088 * billow ) * exp2( -odUp * ( 1.40 * 1.44269504 ) );
+			stormAmb = ( skyCol + 0.04 * ( 1.0 - saturate( g_vecLightColor.w ) ) ) * ( g_vecCloudDerived.y * ( stormTrough + 3.20 * stormBreak ) );
+		}
 		float3 sunsetGlow = lightColor * ( 0.42 * lightCtrl.y * ( 0.30 + 0.70 * billow ) * exp2( -tau2 * 0.85 ) );
-		float3 ambient = skyCol * ( ( 0.24 + 0.76 * h01 ) * skyAO * ( 1.0 - 0.92 * colState.w ) ) + stormAmb + sunsetGlow;
+		float3 ambient = skyCol * ( ( 0.24 + 0.76 * h01 ) * skyAO * ( 1.0 - 0.92 * g_vecCloudDerived.y ) ) + stormAmb + sunsetGlow;
 
 		float3 S = sunVal * lightColor + ambient * lightCtrl.x
 			+ float3( 0.80, 0.86, 1.0 ) * ( lightCtrl.w * ( 1.0 - 0.55 * h01 ) );
@@ -317,7 +398,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	accum.a = saturate( ( accum.a - 0.015 ) * ( 1.0 / 0.985 ) );
 
 	float fade = saturate( ( MAX_DIST - rayInfo.x ) * ( 1.0 / 26000.0 ) ) * smoothstep( -0.002, 0.018, rd.z );
-	fade *= lerp( exp( -rayInfo.x * ( 1.0 / 34000.0 ) ), 0.94, saturate( ( g_vecCloud0.x - 0.86 ) * 7.14 ) );
+	fade *= lerp( exp2( -rayInfo.x * ( 1.44269504 / 34000.0 ) ), 0.94, saturate( ( g_vecCloud0.x - 0.86 ) * 7.14 ) );
 	accum.rgb *= fade;
 	accum.a = lerp( 1.0, accum.a, fade );
 
@@ -336,7 +417,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			float cells = saturate( ( n1.g * 0.65 + n1.b * 0.35 - 0.25 ) * 2.1 );
 			cells *= 0.82 + 0.32 * ( 0.5 + 0.5 * sin( dot( p, windCam.zw ) * ( 6.2831853 / 800.0 ) + n1.a * 6.0 ) );
 			float dens = smoothstep( 0.0, 1.0, saturate( ( cells - ( 0.86 - amount * 0.56 ) ) * 2.78 ) ) * saturate( ( n1.r - 0.42 ) * 2.8 );
-			float acAlpha = dens * amount * 0.46 * exp( -tAc * ( 1.0 / 48000.0 ) ) * saturate( rd.z * 12.0 );
+			float acAlpha = dens * amount * 0.46 * exp2( -tAc * ( 1.44269504 / 48000.0 ) ) * saturate( rd.z * 12.0 );
 
 			float3 acSun = lightColor * ( 0.28 + 0.35 * min( HG_Norm( dot( rd, g_vecLightDir.xyz ), 0.65 ), 4.0 ) ) * ( 1.25 - 0.70 * dens );
 			float3 acAmb = g_vecSkyZenith.rgb * lightCtrl.x;

@@ -121,6 +121,11 @@ static bool EnsureSSAOMaterials()
 	return IsMaterialOk( g_pMatSSAO ) && IsMaterialOk( g_pMatSSAOBlurH ) && IsMaterialOk( g_pMatSSAOBlurV );
 }
 
+ITexture *GetDefRT_SSAOBlur()
+{
+	return ( g_tex_SSAOBlur.IsValid() && !g_tex_SSAOBlur->IsError() ) ? (ITexture *)g_tex_SSAOBlur : NULL;
+}
+
 void ShutdownSSAO()
 {
 	if ( g_pMatSSAO ) { g_pMatSSAO->DecrementReferenceCount(); g_pMatSSAO = NULL; }
@@ -205,13 +210,18 @@ void DeferredSSAO_Render( const CViewSetup &view )
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAO, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
 	pRenderContext->PopRenderTargetAndViewport();
 
-	pRenderContext->PushRenderTargetAndViewport( g_tex_SSAOBlur, 0, 0, w, h );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAOBlurH, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
-	pRenderContext->PopRenderTargetAndViewport();
+	// SkyVis is already pre-filtered in the smooth 256x256 bilinear map; only run the separable
+	// bilateral blur when GTAO (r_deferred_ssao) actually computed per-pixel noisy occlusion.
+	if ( bSSAO )
+	{
+		pRenderContext->PushRenderTargetAndViewport( g_tex_SSAOBlur, 0, 0, w, h );
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAOBlurH, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+		pRenderContext->PopRenderTargetAndViewport();
 
-	pRenderContext->PushRenderTargetAndViewport( g_tex_SSAO, 0, 0, w, h );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAOBlurV, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
-	pRenderContext->PopRenderTargetAndViewport();
+		pRenderContext->PushRenderTargetAndViewport( g_tex_SSAO, 0, 0, w, h );
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAOBlurV, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+		pRenderContext->PopRenderTargetAndViewport();
+	}
 }
 
 // HL2RPM debug: what the raw rain map depth holds (a stall - only when asked)

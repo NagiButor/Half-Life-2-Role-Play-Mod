@@ -16,7 +16,7 @@
 class volumpass_sun_ps30_Static_Index
 {
 public:
-	volumpass_sun_ps30_Static_Index(  )
+	volumpass_sun_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 	}
 
@@ -31,16 +31,34 @@ public:
 
 class volumpass_sun_ps30_Dynamic_Index
 {
+	unsigned int m_nHAS_DUST : 2;
+#ifdef _DEBUG
+	bool m_bHAS_DUST : 1;
+#endif	// _DEBUG
 public:
-	volumpass_sun_ps30_Dynamic_Index(  )
+	void SetHAS_DUST( int i )
 	{
+		Assert( i >= 0 && i <= 1 );
+		m_nHAS_DUST = i;
+#ifdef _DEBUG
+		m_bHAS_DUST = true;
+#endif	// _DEBUG
+	}
+
+	volumpass_sun_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	{
+		m_nHAS_DUST = 0;
+#ifdef _DEBUG
+		m_bHAS_DUST = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bHAS_DUST );
+		return ( 1 * m_nHAS_DUST ) + 0;
 	}
 };
 
-#define shaderDynamicTest_volumpass_sun_ps30 1
+#define shaderDynamicTest_volumpass_sun_ps30 psh_forgot_to_set_dynamic_HAS_DUST
 

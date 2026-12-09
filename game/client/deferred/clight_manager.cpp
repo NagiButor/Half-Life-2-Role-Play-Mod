@@ -25,6 +25,7 @@
 #include "deferred/deferred_occlusion.h"
 #include "deferred/deferred_gpuprof.h"
 #include "deferred/deferred_shadowcache.h"
+#include "deferred/clight_editor.h"
 
 #include "tier0/memdbgon.h"
 
@@ -38,6 +39,70 @@ ConVar r_deferred_sun_rays( "r_deferred_sun_rays", "1" );
 ConVar r_deferred_sun_rays_intensity( "r_deferred_sun_rays_intensity", "0.25" );
 ConVar r_deferred_sun_rays_radius( "r_deferred_sun_rays_radius", "0.85" );
 ConVar r_deferred_volumetrics_blur( "r_deferred_volumetrics_blur", "1" );
+static ConVar r_deferred_light_scissor( "r_deferred_light_scissor", "1", FCVAR_ARCHIVE,
+	"HL2RPM: enable conservative 2D hardware scissor rects for local point & spot lights" );
+
+static void SetDeferredSkyStencil( IMatRenderContext *pRC, bool bEnable )
+{
+	if ( bEnable )
+	{
+		pRC->SetStencilEnable( true );
+		pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+		pRC->SetStencilReferenceValue( 1 );
+		pRC->SetStencilTestMask( 0x01 );
+		pRC->SetStencilWriteMask( 0x00 );
+	}
+	else
+	{
+		pRC->SetStencilEnable( false );
+	}
+}
+
+// Conservative screen-space scissor rect [outX0, outY0, outX1, outY1) for a world-space AABB.
+// Returns false if any corner crosses/lies behind the near plane (fallback: full viewport).
+static bool ComputeAABBScissorRect( const CViewSetup &view, const VMatrix &matWorldToProj,
+	const Vector &vecMins, const Vector &vecMaxs,
+	int &outX0, int &outY0, int &outX1, int &outY1 )
+{
+	const float flNearGuard = Max( view.zNear, 0.5f ) + 0.5f;
+	float minNdcX = 1.0f, maxNdcX = -1.0f;
+	float minNdcY = 1.0f, maxNdcY = -1.0f;
+
+	for ( int c = 0; c < 8; c++ )
+	{
+		const float px = ( c & 1 ) ? vecMaxs.x : vecMins.x;
+		const float py = ( c & 2 ) ? vecMaxs.y : vecMins.y;
+		const float pz = ( c & 4 ) ? vecMaxs.z : vecMins.z;
+
+		const float clipW = matWorldToProj[3][0] * px + matWorldToProj[3][1] * py + matWorldToProj[3][2] * pz + matWorldToProj[3][3];
+		if ( clipW <= flNearGuard )
+			return false;
+
+		const float invW = 1.0f / clipW;
+		const float ndcX = ( matWorldToProj[0][0] * px + matWorldToProj[0][1] * py + matWorldToProj[0][2] * pz + matWorldToProj[0][3] ) * invW;
+		const float ndcY = ( matWorldToProj[1][0] * px + matWorldToProj[1][1] * py + matWorldToProj[1][2] * pz + matWorldToProj[1][3] ) * invW;
+
+		minNdcX = Min( minNdcX, ndcX );
+		maxNdcX = Max( maxNdcX, ndcX );
+		minNdcY = Min( minNdcY, ndcY );
+		maxNdcY = Max( maxNdcY, ndcY );
+	}
+
+	const int pad = 4;
+	const int x0 = Clamp( view.x + (int)floorf( ( minNdcX * 0.5f + 0.5f ) * view.width ) - pad, view.x, view.x + view.width );
+	const int x1 = Clamp( view.x + (int)ceilf( ( maxNdcX * 0.5f + 0.5f ) * view.width ) + pad, view.x, view.x + view.width );
+	const int y0 = Clamp( view.y + (int)floorf( ( -maxNdcY * 0.5f + 0.5f ) * view.height ) - pad, view.y, view.y + view.height );
+	const int y1 = Clamp( view.y + (int)ceilf( ( -minNdcY * 0.5f + 0.5f ) * view.height ) + pad, view.y, view.y + view.height );
+
+	if ( x1 <= x0 || y1 <= y0 )
+		return false;
+
+	outX0 = x0; outY0 = y0; outX1 = x1; outY1 = y1;
+	return true;
+}
 
 // HL2RPM: a point light without a shadow lights everything inside its radius, through walls
 // too. Most lamps converted from the classic lights have none (a shadow for every lamp of
@@ -81,6 +146,7 @@ CLightingManager::CLightingManager() : BaseClass( "LightingManagerSystem" )
 	m_flzNear          = 0;
 	m_bDrawVolumetrics = false;
 	m_iShadowBudgetFrame = -1;
+	m_pfnLightDestroyed = NULL;
 	m_pSunVolumetricLight = NULL;
 #if DEFCFG_USE_SSE
 	m_pSortDataX4     = NULL;
@@ -197,16 +263,7 @@ void CLightingManager::LightSetup( const CViewSetup& setup )
 	// HL2RPM: the reach maps of the point lights (no light through walls; the leaves they are culled by)
 	DeferredLightReach_Update( setup.origin, m_hDeferredLights );
 
-#if DEFCFG_USE_SSE
-	if ( m_bSortDataNeedsRealloc )
-	{
-		AllocateSortDataBuffer();
-		m_bSortDataNeedsRealloc = false;
-	}
-
-	BuildLightSortDataBuffer();
-#endif
-
+	// SortLights() iterates m_hRenderLights directly in scalar; skip dead SIMD BuildLightSortDataBuffer() packing
 	SortLights();
 
 	if ( r_deferred_light_stats.GetInt() >= 2 )
@@ -247,7 +304,8 @@ void CLightingManager::OnMaterialReload()
 
 void CLightingManager::AddLight( def_light_t* l )
 {
-	Assert( !m_hDeferredLights.HasElement( l ) );
+	if ( !l || m_hDeferredLights.HasElement( l ) )
+		return;
 
 	m_hDeferredLights.AddToTail( l );
 
@@ -263,6 +321,7 @@ bool CLightingManager::RemoveLight( def_light_t* l )
 #endif
 
 	DeferredShadowCache_OnLightRemoved( l );
+	DeferredLightReach_OnLightRemoved( l );
 
 #if DEFCFG_USE_SSE
 	const bool bSuccess = m_hDeferredLights.FindAndRemove( l );
@@ -272,6 +331,21 @@ bool CLightingManager::RemoveLight( def_light_t* l )
 #else
 	return m_hDeferredLights.FindAndRemove( l );
 #endif
+}
+
+void CLightingManager::SetLightDestroyedCallback( DefLightDestroyedFn pfn )
+{
+	m_pfnLightDestroyed = pfn;
+}
+
+void CLightingManager::NotifyLightDestroyed( def_light_t* l )
+{
+	if ( !l )
+		return;
+	if ( GetLightingEditor() )
+		GetLightingEditor()->OnExternalLightDestroyed( l );
+	if ( m_pfnLightDestroyed )
+		m_pfnLightDestroyed( l );
 }
 
 bool CLightingManager::IsLightRendered( def_light_t* l ) const
@@ -557,11 +631,12 @@ void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
 
 	FOR_EACH_VEC_FAST( def_light_t*, m_hDeferredLights, l )
 	{
+		// Preserve an existing budget shadow if switched point -> spot; do not exclude orphaned
+		// DEFLIGHT_VOLUMETRICS_ENABLED flags (volumetrics require explicit DEFLIGHT_SHADOW_ENABLED).
 		const bool bEligible = iBudget > 0 &&
-			l->IsPoint() &&
+			( l->IsPoint() || l->bBudgetShadow ) &&
 			!IsLightDark( l ) &&
 			!( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) &&
-			!l->HasVolumetrics() &&		// their volumetrics only render with a shadow: would pop in
 			l->flRadius >= flMinRadius &&
 			!IsTempLight( l ) &&
 			!DeferredBounce_IsBounceLight( l ) &&
@@ -751,7 +826,9 @@ void CLightingManager::SortLights()
 			bNeedsFullscreen = !R_CullBox( spotCamMins, spotCamMaxs, l->spotFrustum );
 		}
 
-		const bool bVolume = ( l->HasShadow() && l->HasVolumetrics() );
+		// Require explicit DEFLIGHT_SHADOW_ENABLED + non-faded shadow so faded or budget lights
+		// never trigger an empty clear/blur/blend volumetric pass or pop volumetrics in.
+		const bool bVolume = ( ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) != 0 && l->ShouldRenderShadow() && l->HasVolumetrics() );
 		m_bDrawVolumetrics = m_bDrawVolumetrics || bVolume;
 
 		if ( l->IsSpot() )
@@ -1148,6 +1225,14 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 		def_light_t* pLight;
 	};
 
+	static ConVarRef building_cubemaps_ref( "building_cubemaps" );
+	const bool bStencilSkySkip = ( CurrentViewID() == VIEW_MAIN && ( !building_cubemaps_ref.IsValid() || !building_cubemaps_ref.GetBool() ) );
+	const bool bUseScissor = r_deferred_light_scissor.GetBool() && view.width > 0 && view.height > 0;
+	const int iFullArea95 = (int)( (int64)view.width * (int64)view.height * 95 / 100 );
+	VMatrix matW2V, matV2P, matWorldToProj, matW2Px;
+	if ( bUseScissor )
+		render->GetMatricesForView( view, &matW2V, &matV2P, &matWorldToProj, &matW2Px );
+
 	for ( int i = 0; i < iNumLightTypes; i++ )
 	{
 		if ( SortLightsByComboType( *( lightTypes[i].lightVecFullscreen ),
@@ -1205,13 +1290,36 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 						def_light_t* pLight = commitableLights[iShadowed];
 						pCaller->DrawLightShadowView( view, iShadowed, pLight );
 
-						if ( pLight->HasVolumetrics() )
+						if ( pLight->HasVolumetrics() && ( pLight->iFlags & DEFLIGHT_SHADOW_ENABLED ) != 0 )
 						{
 							const int iDataOffset	 = iShadowed * lightTypes[i].constCount_advanced * 4;
 							const int iSamplerOffset = iShadowed;
 
 							volumeLights.AddToTail( queueVolume( pLight, iDataOffset, iSamplerOffset ) );
 						}
+					}
+
+					bool bBatchScissor = false;
+					int scX0 = view.x + view.width, scY0 = view.y + view.height, scX1 = view.x, scY1 = view.y;
+					if ( bUseScissor && commitableLights.Count() > 0 )
+					{
+						bBatchScissor = true;
+						FOR_EACH_VEC_FAST( def_light_t*, commitableLights, l )
+						{
+							int lx0, ly0, lx1, ly1;
+							if ( !ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+							{
+								bBatchScissor = false;
+								break;
+							}
+							scX0 = Min( scX0, lx0 );
+							scY0 = Min( scY0, ly0 );
+							scX1 = Max( scX1, lx1 );
+							scY1 = Max( scY1, ly1 );
+						}
+						FOR_EACH_VEC_FAST_END
+						if ( bBatchScissor && ( scX1 <= scX0 || scY1 <= scY0 || ( scX1 - scX0 ) * ( scY1 - scY0 ) >= iFullArea95 ) )
+							bBatchScissor = false;
 					}
 
 					commitableLights.RemoveAll();
@@ -1244,7 +1352,18 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 					cookiedLights.RemoveAll();
 
-					DrawLightPassFullscreen( lightTypes[i].pMatPassFullscreen, view.width, view.height );
+					{
+						CMatRenderContextPtr pRC( materials );
+						if ( bStencilSkySkip )
+							SetDeferredSkyStencil( pRC, true );
+						if ( bBatchScissor )
+							pRC->SetScissorRect( scX0, scY0, scX1, scY1, true );
+						DrawLightPassFullscreen( lightTypes[i].pMatPassFullscreen, view.width, view.height );
+						if ( bBatchScissor )
+							pRC->SetScissorRect( 0, 0, 0, 0, false );
+						if ( bStencilSkySkip )
+							SetDeferredSkyStencil( pRC, false );
+					}
 
 					FOR_EACH_VEC_FAST( queueVolume, volumeLights, entry )
 					{
@@ -1344,7 +1463,24 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 			pRenderContext->PushMatrix();
 			pRenderContext->LoadMatrix( l->worldTransform );
+			bool bLightScissor = false;
+			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
+			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			{
+				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
+					bLightScissor = true;
+			}
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, true );
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( lx0, ly0, lx1, ly1, true );
+
 			l->pMesh_World->Draw();
+
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( 0, 0, 0, 0, false );
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, false );
 			pRenderContext->PopMatrix();
 
 			//ShaderStencilState_t stencilLightVolume;
@@ -1418,7 +1554,24 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 		//set to only draw where stencil is reference 1, set depth test to nearer
 			//pRenderContext->SetStencilState( stencilLightVolume );
 
+			bool bLightScissor = false;
+			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
+			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			{
+				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
+					bLightScissor = true;
+			}
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, true );
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( lx0, ly0, lx1, ly1, true );
+
 			l->pMesh_World->Draw();
+
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( 0, 0, 0, 0, false );
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, false );
 
 			if ( bVolumetrics )
 			{
@@ -1486,7 +1639,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 			const bool bShadow      = l->ShouldRenderShadow();
 			const bool bCookie      = l->HasCookie() && l->IsCookieReady();
-			const bool bVolumetrics = l->HasVolumetrics() && bShadow;
+			const bool bVolumetrics = l->HasVolumetrics() && ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) != 0 && bShadow && l->pMesh_Volumetrics != NULL;
 
 			const bool bAdvanced = ( bShadow || bCookie );
 
@@ -1540,7 +1693,24 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 			//set to only draw where stencil is reference 1, set depth test to nearer
 			//pRenderContext->SetStencilState( stencilLightVolume );
 
+			bool bLightScissor = false;
+			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
+			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			{
+				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
+					bLightScissor = true;
+			}
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, true );
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( lx0, ly0, lx1, ly1, true );
+
 			l->pMesh_World->Draw();
+
+			if ( bLightScissor )
+				pRenderContext->SetScissorRect( 0, 0, 0, 0, false );
+			if ( bStencilSkySkip )
+				SetDeferredSkyStencil( pRenderContext, false );
 
 			if ( bVolumetrics )
 			{
@@ -1663,69 +1833,32 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 	}
 }
 
-void CLightingManager::RenderVolumetrics( const CViewSetup& view )
+bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlend )
 {
 	ITexture* pVolumBuffer0 = GetDefRT_VolumetricsBuffer( 0 );
 	ITexture* pVolumBuffer1 = GetDefRT_VolumetricsBuffer( 1 );
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	bool drawSunVolumetrics = false;
-	bool drawSunRays = false;
-	Vector sunDir( 0, 0, 1 );
-	Vector sunCol( 1.0f, 1.0f, 1.0f );
-	float sunIntensity = 0.0f;
-	float sunLookFactor = 0.0f;
-	float sunU = 0.5f;
-	float sunV = 0.5f;
-
-	if ( ( r_deferred_sun_volumetrics.GetBool() || r_deferred_sun_rays.GetBool() ) && GetGlobalLight() )
-	{
-		const lightData_Global_t state = GetGlobalLight()->GetState();
-		if ( state.bEnabled )
-		{
-			sunDir = state.vecLight.AsVector3D();
-			if ( sunDir.NormalizeInPlace() > 0.0f )
-			{
-				Vector viewFwd;
-				AngleVectors( view.angles, &viewFwd );
-
-				const float viewDot = DotProduct( viewFwd, sunDir );
-				const float lookFactor = powf( clamp( viewDot, 0.0f, 1.0f ), 18.0f );
-
-				Vector sunWorld = view.origin + sunDir * 10000.0f;
-				Vector sunScreen;
-				extern int ScreenTransform( const Vector& point, Vector& screen );
-				const bool behind = ScreenTransform( sunWorld, sunScreen ) != 0;
-
-				if ( !behind && lookFactor > 0.0001f )
-				{
-					sunU = 0.5f * ( 1.0f + sunScreen.x );
-					sunV = 0.5f * ( 1.0f - sunScreen.y );
-
-					if ( sunU >= -0.25f && sunU <= 1.25f && sunV >= -0.25f && sunV <= 1.25f )
-					{
-						sunCol.Init( clamp( state.diff.x, 0.0f, 1.0f ),
-						             clamp( state.diff.y, 0.0f, 1.0f ),
-						             clamp( state.diff.z, 0.0f, 1.0f ) );
-						sunLookFactor = lookFactor;
-
-						sunIntensity = Max( 0.0f, r_deferred_sun_volumetrics_intensity.GetFloat() ) * lookFactor;
-						drawSunVolumetrics = r_deferred_sun_volumetrics.GetBool() && sunIntensity > 0.0f;
-
-						drawSunRays = false;
-					}
-				}
-			}
-		}
-	}
-
-	// HL2RPM: raymarched sun/moon volumetric shafts through the atmosphere everywhere (see weather_render)
+	// HL2RPM: raymarched sun/moon volumetric shafts through the atmosphere (see weather_render).
+	// Skip clear dry nights looking away from the moon AND opaque heavy rain/storm overcast decks
+	// where direct sun is dimmed to <=0.08 behind 95%+ dark clouds (sub-1/255 contribution; keeps local lamp volumetrics & sunbreaks intact!).
+	static ConVar r_weather_sunshafts_overcast_cull( "r_weather_sunshafts_overcast_cull", "1", FCVAR_ARCHIVE,
+		"Skip invisible atmospheric sun-shaft raymarch under opaque heavy storm/rain overcast decks" );
 	bool bSunShafts = false;
 	if ( WeatherRender_GetSunShaftQuality() > 0 && GetWeatherSystem()->IsActive() && GetGlobalLight() )
 	{
 		const lightData_Global_t globalState = GetGlobalLight()->GetState();
-		const bool bHasDensity = GetWeatherSystem()->GetParams().flVolumetricDensity > 0.001f || GetWeatherSystem()->GetNightFactor() > 0.05f;
+		const WeatherParams_t &wp = GetWeatherSystem()->GetParams();
+		const float flDiffMax = Max( globalState.diff.x, Max( globalState.diff.y, globalState.diff.z ) );
+		const bool bClearDryNightNoMoon = ( GetWeatherSystem()->GetNightFactor() > 0.5f
+			&& wp.flFogDensity < 0.02f
+			&& !WeatherRender_IsGodRaysVisible() );
+		const bool bHeavyOvercastOpaque = r_weather_sunshafts_overcast_cull.GetBool()
+			&& ( wp.flCloudCoverage >= 0.93f )
+			&& ( wp.flCloudDarkness >= 0.45f )
+			&& ( ( wp.flSunIntensity * wp.flVolumetricDensity ) < 0.025f );
+		const bool bHasDensity = ( wp.flVolumetricDensity > 0.001f ) && !bClearDryNightNoMoon && !bHeavyOvercastOpaque && ( flDiffMax > 0.005f );
 		bSunShafts = bHasDensity && globalState.bEnabled && globalState.bShadow;
 	}
 
@@ -1737,15 +1870,15 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		{
 			s_flNext = gpGlobals->realtime + 1.0f;
 			const lightData_Global_t dbgState = GetGlobalLight() ? GetGlobalLight()->GetState() : lightData_Global_t();
-			Msg( "[volumetrics] shafts %d (quality %d, active %d, vol %.2f, light en %d sh %d) volumetrics %d sunvol %d rays %d\n",
+			Msg( "[volumetrics] shafts %d (quality %d, active %d, vol %.2f, light en %d sh %d) volumetrics %d\n",
 				bSunShafts ? 1 : 0, WeatherRender_GetSunShaftQuality(), GetWeatherSystem()->IsActive() ? 1 : 0,
 				GetWeatherSystem()->GetParams().flVolumetricDensity, dbgState.bEnabled ? 1 : 0, dbgState.bShadow ? 1 : 0,
-				m_bDrawVolumetrics ? 1 : 0, drawSunVolumetrics ? 1 : 0, drawSunRays ? 1 : 0 );
+				m_bDrawVolumetrics ? 1 : 0 );
 		}
 	}
 
-	if ( !m_bDrawVolumetrics && !drawSunVolumetrics && !drawSunRays && !bSunShafts )
-		return;
+	if ( !m_bDrawVolumetrics && !bSunShafts )
+		return false;
 
 	if ( !m_bDrawVolumetrics )
 	{
@@ -1755,50 +1888,13 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
-	drawSunVolumetrics = false;
-
-	if ( drawSunRays )
-	{
-		IMaterial *pSunMat = GetDeferredManager()->GetDeferredMaterial( DEF_MAT_SUN_GODRAYS );
-		if ( pSunMat )
-		{
-			bool found = false;
-			IMaterialVar *sunPos = pSunMat->FindVar( "$sunpos", &found, false );
-			if ( found && sunPos ) sunPos->SetVecValue( sunU, sunV, 0.0f );
-
-			IMaterialVar *sunColor = pSunMat->FindVar( "$suncolor", &found, false );
-			if ( found && sunColor ) sunColor->SetVecValue( sunCol.x, sunCol.y, sunCol.z );
-
-			IMaterialVar *intensity = pSunMat->FindVar( "$intensity", &found, false );
-			if ( found && intensity ) intensity->SetFloatValue( r_deferred_sun_rays_intensity.GetFloat() * sunLookFactor );
-
-			IMaterialVar *radius = pSunMat->FindVar( "$radius", &found, false );
-			if ( found && radius ) radius->SetFloatValue( Clamp( r_deferred_sun_rays_radius.GetFloat(), 0.05f, 2.0f ) );
-
-			IMaterialVar *decay = pSunMat->FindVar( "$decay", &found, false );
-			if ( found && decay ) decay->SetFloatValue( 0.96f );
-
-			IMaterialVar *falloffExp = pSunMat->FindVar( "$falloffexp", &found, false );
-			if ( found && falloffExp ) falloffExp->SetFloatValue( 1.0f );
-
-			IMaterialVar *occPower = pSunMat->FindVar( "$occlusionpower", &found, false );
-			if ( found && occPower ) occPower->SetFloatValue( 1.25f );
-
-			pRenderContext->PushRenderTargetAndViewport( pVolumBuffer0 );
-			DrawLightPassFullscreen( pSunMat,
-			                         (float)Max( 1, pVolumBuffer0->GetActualWidth() ),
-			                         (float)Max( 1, pVolumBuffer0->GetActualHeight() ) );
-			pRenderContext->PopRenderTargetAndViewport();
-		}
-	}
-
 	if ( bSunShafts )
 	{
 		GPUPROF_SCOPE( "vol_sun" );
 		WeatherRender_SunShafts( view, pVolumBuffer0 );
 	}
 
-	const bool doBlur = r_deferred_volumetrics_blur.GetBool() && ( m_bDrawVolumetrics || drawSunVolumetrics || bSunShafts );
+	const bool doBlur = r_deferred_volumetrics_blur.GetBool() && ( m_bDrawVolumetrics || bSunShafts );
 	if ( doBlur )
 	{
 		GPUPROF_SCOPE( "vol_blur" );
@@ -1819,6 +1915,7 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
+	if ( !bSkipBlend )
 	{
 		GPUPROF_SCOPE( "vol_blend" );
 		pRenderContext->DrawScreenSpaceRectangle( GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_BLEND ),
@@ -1826,6 +1923,7 @@ void CLightingManager::RenderVolumetrics( const CViewSetup& view )
 		                                          0, 0, view.width - 1, view.height - 1,
 		                                          view.width, view.height );
 	}
+	return true;
 }
 
 void CLightingManager::DoSceneDebug()
@@ -2140,6 +2238,19 @@ CON_COMMAND( r_deferred_dump_global, "" )
 	}
 
 	Msg( "CSM texture: %s %dx%d\n", pCSM->GetName(), pCSM->GetActualWidth(), pCSM->GetActualHeight() );
+
+	ITexture *pSceneRT = GetDefRT_Scene();
+	ITexture *pPostLDR = GetDefRT_PostLDR();
+	ITexture *pEngineFB = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+	Msg( "Deferred RTs: scene=%s(%d %dx%d) postLDR=%s(%d %dx%d) fullFrameFB=%s(%d %dx%d)\n",
+		pSceneRT ? pSceneRT->GetName() : "null", pSceneRT ? (int)pSceneRT->GetImageFormat() : -1,
+		pSceneRT ? pSceneRT->GetActualWidth() : 0, pSceneRT ? pSceneRT->GetActualHeight() : 0,
+		pPostLDR ? pPostLDR->GetName() : "null", pPostLDR ? (int)pPostLDR->GetImageFormat() : -1,
+		pPostLDR ? pPostLDR->GetActualWidth() : 0, pPostLDR ? pPostLDR->GetActualHeight() : 0,
+		( pEngineFB && !pEngineFB->IsError() ) ? pEngineFB->GetName() : "null",
+		( pEngineFB && !pEngineFB->IsError() ) ? (int)pEngineFB->GetImageFormat() : -1,
+		( pEngineFB && !pEngineFB->IsError() ) ? pEngineFB->GetActualWidth() : 0,
+		( pEngineFB && !pEngineFB->IsError() ) ? pEngineFB->GetActualHeight() : 0 );
 }
 
 #if DEBUG

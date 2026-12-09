@@ -60,8 +60,8 @@ static CTextureReference g_tex_ShadowDepth_DP[ MAX_SHADOW_DP ];
 // HL2RPM: point-light cube shadow atlases kept between frames (deferred_shadowcache.cpp)
 static CTextureReference g_tex_ShadowCache_DP[ MAX_SHADOW_CACHE_DP ];
 static int g_nShadowCacheDP = 0;
-static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "0", FCVAR_NONE,
-	"HL2RPM: cached 3x2 cube shadow atlases for point lamps (0 = off by default; D3D9 NV_DST16 multi-tile atlases lose depth when skipped)",
+static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "4", FCVAR_NONE,
+	"HL2RPM: cached 3x2 cube shadow atlases for point lamps (atomic all-6-face validation; dynamic casters invalidate immediately)",
 	true, 0, true, MAX_SHADOW_CACHE_DP, OnShadowCacheCountChanged );
 
 static CTextureReference g_tex_RadiosityBuffer[ 2 ];
@@ -128,6 +128,8 @@ static int g_iScreenRTsW = -2, g_iScreenRTsH = -2;	// the frame the screen-sized
 static int g_iScreenRTsBackW = -2, g_iScreenRTsBackH = -2;	// backbuffer size (for literal backbuffer-sized RTs like Bloom)
 static CTextureReference g_tex_Scene;
 static CTextureReference g_tex_SceneCopy;
+static CTextureReference g_tex_SceneHalf;
+static CTextureReference g_tex_PostLDR;
 
 bool DeferredRenderScale_IsActive()
 {
@@ -181,6 +183,16 @@ ITexture *GetDefRT_Scene()
 ITexture *GetDefRT_SceneCopy()
 {
 	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_SceneCopy.IsValid() ) ? (ITexture *)g_tex_SceneCopy : NULL;
+}
+
+ITexture *GetDefRT_SceneHalf()
+{
+	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_SceneHalf.IsValid() && !g_tex_SceneHalf->IsError() ) ? (ITexture *)g_tex_SceneHalf : NULL;
+}
+
+ITexture *GetDefRT_PostLDR()
+{
+	return ( g_tex_PostLDR.IsValid() && !g_tex_PostLDR->IsError() ) ? (ITexture *)g_tex_PostLDR : NULL;
 }
 
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags )
@@ -470,11 +482,23 @@ const ImageFormat fmt_gbuffer0 =
 			for ( int i = 0; i < 2; i++ )
 				g_tex_VolumetricsBuffer[ i ].Shutdown();
 		}
+		g_tex_SceneHalf.Shutdown();
 		g_tex_DepthMip.Shutdown();
 		g_tex_DepthQuarter.Shutdown();
 		g_tex_SSR.Shutdown();
 		g_tex_SSRBlur.Shutdown();
 		g_tex_PuddleRefl.Shutdown();
+	}
+
+	// Always query _rt_FullFrameFB format for diagnostic logging, then allocate _rt_hl2rpm_post_ldr
+	// unconditionally as 32-bit RGBA8888 + MATERIAL_RT_DEPTH_SHARED (0 extra depth VRAM).
+	// Previously gating on startup fmtEngineFB raced HDR_TYPE_NONE (menu) -> HDR_TYPE_INTEGER (map),
+	// leaving GetDefRT_PostLDR() == NULL so both postfx->aa and wet_gbuf fell back to 64-bit RTs!
+	ImageFormat fmtEngineFB = IMAGE_FORMAT_UNKNOWN;
+	if ( bScreenRTs )
+	{
+		ITexture *pEngineFB = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+		fmtEngineFB = ( pEngineFB && !pEngineFB->IsError() ) ? pEngineFB->GetImageFormat() : IMAGE_FORMAT_UNKNOWN;
 	}
 
 	materials->BeginRenderTargetAllocation();
@@ -505,12 +529,38 @@ const ImageFormat fmt_gbuffer0 =
 			const unsigned int sceneFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
 			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+			g_tex_SceneHalf.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene_half", 2, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 		}
 		else
 		{
 			g_tex_Scene.Shutdown();
 			g_tex_SceneCopy.Shutdown();
+			g_tex_SceneHalf.Shutdown();
 		}
+
+		{
+			// Unconditional 32-bit RGBA8888 RT sharing the main backbuffer depth-stencil surface (0 extra depth VRAM):
+			// reused pre-lighting by WeatherRender_WetGBuffer (-24.9 MB/f vs RGBA16F scratch w/ HW stencil sky-skip)
+			// and post-tonemap by DeferredPostFX_Draw -> DrawDeferredFXAA (packed Rec.601 luma in alpha, full-rate ROP/TMU!).
+			const unsigned int postFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
+			g_tex_PostLDR.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_post_ldr", 128, 128,
+				RT_SIZE_FULL_FRAME_BUFFER,
+				IMAGE_FORMAT_RGBA8888,
+				MATERIAL_RT_DEPTH_SHARED,
+				postFlags, 0 ) );
+		}
+		DevMsg( "[deferred_rt] _rt_FullFrameFB fmt=%d postLDR valid=%d err=%d fmt=%d size=%dx%d scene=%dx%d sceneHalf=%dx%d\n",
+			(int)fmtEngineFB,
+			g_tex_PostLDR.IsValid() ? 1 : 0,
+			( g_tex_PostLDR.IsValid() && g_tex_PostLDR->IsError() ) ? 1 : 0,
+			( g_tex_PostLDR.IsValid() && !g_tex_PostLDR->IsError() ) ? (int)g_tex_PostLDR->GetImageFormat() : -1,
+			( g_tex_PostLDR.IsValid() && !g_tex_PostLDR->IsError() ) ? g_tex_PostLDR->GetActualWidth() : 0,
+			( g_tex_PostLDR.IsValid() && !g_tex_PostLDR->IsError() ) ? g_tex_PostLDR->GetActualHeight() : 0,
+			( g_tex_Scene.IsValid() && !g_tex_Scene->IsError() ) ? g_tex_Scene->GetActualWidth() : 0,
+			( g_tex_Scene.IsValid() && !g_tex_Scene->IsError() ) ? g_tex_Scene->GetActualHeight() : 0,
+			( g_tex_SceneHalf.IsValid() && !g_tex_SceneHalf->IsError() ) ? g_tex_SceneHalf->GetActualWidth() : 0,
+			( g_tex_SceneHalf.IsValid() && !g_tex_SceneHalf->IsError() ) ? g_tex_SceneHalf->GetActualHeight() : 0 );
 
 		// Both Normals and Albedo share the backbuffer HW depth surface (0 extra VRAM):
 		// G-Buffer pass binds RT0=Albedo, 1-Pass PBR Decal pass binds RT0=Normals.
@@ -1001,11 +1051,12 @@ const ImageFormat fmt_gbuffer0 =
 		Assert( res_x == g_tex_ShadowColor_DP[i]->GetActualWidth() );
 	}
 
-	// HL2RPM: point-light cube shadow atlas cache (hardware depth cube-atlas path only)
+	// HL2RPM: point-light cube shadow atlas cache (hardware depth cube-atlas path only; cap Ultra 1024^2 faces to 4 slots = 48 MiB)
 	{
-		const int nCacheDP = ( bShadowUseColor || bPointShadowLegacy )
-			? 0 : Clamp( r_deferred_shadow_cache_points.GetInt(), 0, MAX_SHADOW_CACHE_DP );
 		const int res_face = GetShadowResolution_Point();
+		const int nMaxCacheDP = ( res_face >= 1024 ) ? 4 : MAX_SHADOW_CACHE_DP;
+		const int nCacheDP = ( bShadowUseColor || bPointShadowLegacy )
+			? 0 : Clamp( r_deferred_shadow_cache_points.GetInt(), 0, nMaxCacheDP );
 		const int res_x = res_face * 3;
 		const int res_y = res_face * 2;
 		for ( int i = 0; i < MAX_SHADOW_CACHE_DP; i++ )

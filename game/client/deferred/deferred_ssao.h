@@ -9,9 +9,13 @@
 #pragma once
 
 class CViewSetup;
+class ITexture;
 
 void InitSSAORTs();			// from InitDeferredRTs
 void ShutdownSSAO();
+
+// half-res RGBA8888 scratch RT (_rt_hl2rpm_ssao_blur), idle after DeferredSSAO_Render finishes BlurV
+ITexture *GetDefRT_SSAOBlur();
 
 // before the lighting passes, after the G-buffer
 void DeferredSSAO_Render( const CViewSetup &view );

@@ -50,6 +50,11 @@ static ConVar r_weather_fog_aerial_falloff( "r_weather_fog_aerial_falloff", "0.1
 static ConVar r_weather_fog_aerial_indoor( "r_weather_fog_aerial_indoor", "0.0", 0,
 	"Fraction of atmospheric aerial perspective kept deep indoors (0..1)", true, 0.0f, true, 1.0f );
 static ConVar r_weather_cloud_temporal( "r_weather_cloud_temporal", "1", FCVAR_ARCHIVE, "Temporal accumulation for clouds (less noise)" );
+static ConVar r_weather_clouds_checker( "r_weather_clouds_checker", "2", FCVAR_ARCHIVE,
+	"2x2 temporal checkerboard reprojection for volumetric clouds: 0=off, 1=always on, 2=auto on opaque overcast (coverage >= 0.92)",
+	true, 0.0f, true, 2.0f );
+static ConVar r_weather_ssr_occ_cull( "r_weather_ssr_occ_cull", "1", FCVAR_ARCHIVE,
+	"Skip ssr_blur and bind HAS_SSR=0 in ibl_resolve on dry frames when async occlusion query reports 0 glossy pixels in ssr_trace" );
 static ConVar r_weather_cloud_brightness( "r_weather_cloud_brightness", "1.0", FCVAR_ARCHIVE, "Cloud lighting multiplier" );
 static ConVar r_weather_rainmap_size( "r_weather_rainmap_size", "8192", 0, "World size (units) covered by the rain occlusion map" );
 static ConVar r_weather_godrays( "r_weather_godrays", "1", FCVAR_ARCHIVE, "Crepuscular rays through the gaps in the clouds (screen space)" );
@@ -102,15 +107,16 @@ void InitWeatherRTs()
 {
 	const unsigned int cloudFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 
+	// Clouds always render at divisor 3 (High/Ultra) or 4 (Low); allocating at divisor 3 saves ~55.6% (~6.6 MiB @ 1080p)
 	for ( int i = 0; i < 2; i++ )
 	{
 		g_tex_Clouds[i].Shutdown();
-		g_tex_Clouds[i].Init( CreateFrameSizedRT( VarArgs( "_rt_hl2rpm_clouds%d", i ), 2,
+		g_tex_Clouds[i].Init( CreateFrameSizedRT( VarArgs( "_rt_hl2rpm_clouds%d", i ), 3,
 			IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags ) );
 	}
 
 	g_tex_CloudRaw.Shutdown();
-	g_tex_CloudRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_clouds_raw", 2,
+	g_tex_CloudRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_clouds_raw", 3,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags | TEXTUREFLAGS_POINTSAMPLE ) );
 
 	// Drop temporal cloud history whenever cloud render targets are (re)allocated on mode change
@@ -161,7 +167,9 @@ int GetWeatherRainMapResolution()
 // Materials
 // ---------------------------------------------------------------------------
 static IMaterial *g_pMatClouds = NULL;
+static IMaterial *g_pMatCloudsChecker = NULL;
 static IMaterial *g_pMatCloudResolve = NULL;
+static IMaterial *g_pMatCloudResolveChecker = NULL;
 static IMaterial *g_pMatPost = NULL;
 static IMaterial *g_pMatRain = NULL;
 static IMaterial *g_pMatMotes = NULL;
@@ -174,6 +182,18 @@ static IMaterial *g_pMatDepthMip[4] = { NULL, NULL, NULL, NULL };
 static IMaterial *g_pMatSkyIBL[5] = { NULL, NULL, NULL, NULL, NULL };
 static IMaterial *g_pMatEnvProbeIBL[5] = { NULL, NULL, NULL, NULL, NULL };
 static IMaterial *g_pMatIBLSSR[3] = { NULL, NULL, NULL };
+static IMaterial *g_pMatIBLSSR0Half = NULL;
+static IMaterial *g_pMatIBLSSR2[2][2] = { { NULL, NULL }, { NULL, NULL } };	// [useSceneHalf][fuseFog]
+static IMaterial *g_pMatIBLSSR2NoSSR[2] = { NULL, NULL };					// [fuseFog] ($forcessr 0)
+
+// Zero-stall, >=2-frame-delayed async occlusion query ring for dry-scene SSR matte early-skip
+static const int kNumSSROccQueries = 4;
+static OcclusionQueryObjectHandle_t g_hSSROccQuery[kNumSSROccQueries] = {
+	INVALID_OCCLUSION_QUERY_OBJECT_HANDLE, INVALID_OCCLUSION_QUERY_OBJECT_HANDLE,
+	INVALID_OCCLUSION_QUERY_OBJECT_HANDLE, INVALID_OCCLUSION_QUERY_OBJECT_HANDLE };
+static int g_iSSROccFrame[kNumSSROccQueries] = { -100, -100, -100, -100 };
+static bool g_bSSROccInFlight[kNumSSROccQueries] = { false, false, false, false };
+static int g_iSSRLastPixels = -1; // -1 = unknown (conservatively run full SSR)
 static bool g_bPhase3MatsInit = false;
 static bool g_bForceSkyIBLRebuild = true;
 
@@ -224,6 +244,7 @@ static void EnsurePhase3Materials()
 	}
 
 	// Unified 2-Tier IBL + SSR (Pass 0 = Half-Res Glossy SSR, Pass 1 = Bilateral Blur, Pass 2 = Full-Res Resolve)
+	// Immutable variants for $scenetex and $fusefog avoid per-frame IMaterialVar mutation under mat_queue_mode 2.
 	for ( int i = 0; i < 3; i++ )
 	{
 		KeyValues *pKV = new KeyValues( "HL2RPM_MIRROR" );
@@ -233,6 +254,60 @@ static void EnsurePhase3Materials()
 		{
 			g_pMatIBLSSR[i]->IncrementReferenceCount();
 			g_pMatIBLSSR[i]->Refresh();
+		}
+	}
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_MIRROR" );
+		pKV->SetInt( "$pass", 0 );
+		pKV->SetString( "$scenetex", "_rt_hl2rpm_scene_half" );
+		g_pMatIBLSSR0Half = materials->CreateMaterial( "__hl2rpm_ibl_ssr_0_half", pKV );
+		if ( g_pMatIBLSSR0Half )
+		{
+			g_pMatIBLSSR0Half->IncrementReferenceCount();
+			g_pMatIBLSSR0Half->Refresh();
+		}
+	}
+	ITexture *pSkyViewLUT = GetDefRT_SkyAtmoSkyViewLUT();
+	const char *pszSkyView = ( pSkyViewLUT && !pSkyViewLUT->IsError() ) ? pSkyViewLUT->GetName() : NULL;
+	for ( int h = 0; h < 2; h++ )
+	{
+		for ( int f = 0; f < 2; f++ )
+		{
+			if ( h == 0 && f == 0 )
+			{
+				g_pMatIBLSSR2[0][0] = g_pMatIBLSSR[2];
+				if ( g_pMatIBLSSR2[0][0] )
+					g_pMatIBLSSR2[0][0]->IncrementReferenceCount();
+				continue;
+			}
+			KeyValues *pKV = new KeyValues( "HL2RPM_MIRROR" );
+			pKV->SetInt( "$pass", 2 );
+			pKV->SetInt( "$fusefog", f );
+			if ( h )
+				pKV->SetString( "$scenetex", "_rt_hl2rpm_scene_half" );
+			if ( f && pszSkyView && pszSkyView[0] )
+				pKV->SetString( "$skyviewlut", pszSkyView );
+			g_pMatIBLSSR2[h][f] = materials->CreateMaterial( VarArgs( "__hl2rpm_ibl_ssr_2_h%d_f%d", h, f ), pKV );
+			if ( g_pMatIBLSSR2[h][f] )
+			{
+				g_pMatIBLSSR2[h][f]->IncrementReferenceCount();
+				g_pMatIBLSSR2[h][f]->Refresh();
+			}
+		}
+	}
+	for ( int f = 0; f < 2; f++ )
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_MIRROR" );
+		pKV->SetInt( "$pass", 2 );
+		pKV->SetInt( "$fusefog", f );
+		pKV->SetInt( "$forcessr", 0 );
+		if ( f && pszSkyView && pszSkyView[0] )
+			pKV->SetString( "$skyviewlut", pszSkyView );
+		g_pMatIBLSSR2NoSSR[f] = materials->CreateMaterial( VarArgs( "__hl2rpm_ibl_ssr_2_nossr_f%d", f ), pKV );
+		if ( g_pMatIBLSSR2NoSSR[f] )
+		{
+			g_pMatIBLSSR2NoSSR[f]->IncrementReferenceCount();
+			g_pMatIBLSSR2NoSSR[f]->Refresh();
 		}
 	}
 }
@@ -256,6 +331,17 @@ static void EnsureWeatherMaterials()
 
 	g_pMatClouds = CreateWeatherMaterial( "__hl2rpm_weather_clouds", "WEATHER_CLOUDS" );
 	g_pMatCloudResolve = CreateWeatherMaterial( "__hl2rpm_weather_cloudresolve", "WEATHER_CLOUDRESOLVE" );
+	{
+		KeyValues *pKVC = new KeyValues( "WEATHER_CLOUDS" );
+		pKVC->SetInt( "$checker", 1 );
+		g_pMatCloudsChecker = materials->CreateMaterial( "__hl2rpm_weather_clouds_chk", pKVC );
+		if ( g_pMatCloudsChecker ) { g_pMatCloudsChecker->IncrementReferenceCount(); g_pMatCloudsChecker->Refresh(); }
+
+		KeyValues *pKVR = new KeyValues( "WEATHER_CLOUDRESOLVE" );
+		pKVR->SetInt( "$checker", 1 );
+		g_pMatCloudResolveChecker = materials->CreateMaterial( "__hl2rpm_weather_cloudresolve_chk", pKVR );
+		if ( g_pMatCloudResolveChecker ) { g_pMatCloudResolveChecker->IncrementReferenceCount(); g_pMatCloudResolveChecker->Refresh(); }
+	}
 	g_pMatPost = CreateWeatherMaterial( "__hl2rpm_weather_post", "WEATHER_POST" );
 	g_pMatRain = CreateWeatherMaterial( "__hl2rpm_weather_rain", "WEATHER_RAIN" );
 	g_pMatMotes = CreateWeatherMaterial( "__hl2rpm_weather_motes", "WEATHER_MOTES" );
@@ -284,6 +370,12 @@ static int g_iLastCloudDivisor = 0;
 static int g_iLastCloudFrame = -100;
 static VMatrix g_matPrevViewProj;
 static int g_iCloudDivisor = 2;
+static bool s_bCloudUseCheckerThisFrame = false;
+static float s_flPrevCloudCov = -1.0f;
+static float s_flPrevCloudDark = -1.0f;
+static Vector s_vecPrevCloudSun( 0, 0, 1 );
+static Vector s_vecPrevCloudOrigin( 0, 0, 0 );
+static bool s_bLoggedWetScratch = false;
 
 static VMatrix g_matRainMap;
 static Vector g_vecRainMapCenter( 0, 0, 0 );
@@ -375,6 +467,13 @@ void WeatherRender_LevelInit()
 	s_bSunScreenValid = false;
 	g_bCloudHistoryValid = false;
 	g_bHavePrevViewProj = false;
+	s_bCloudUseCheckerThisFrame = false;
+	s_flPrevCloudCov = -1.0f;
+	s_flPrevCloudDark = -1.0f;
+	s_bLoggedWetScratch = false;
+	g_iSSRLastPixels = -1;
+	for ( int q = 0; q < kNumSSROccQueries; q++ )
+		g_bSSROccInFlight[q] = false;
 	g_bRainMapValid = false;
 	g_flRainMapTime = -100.0f;
 	g_bForceSkyIBLRebuild = true;
@@ -676,13 +775,23 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		data.vecRainParams.z = 0.0f;
 	}
 
-	// --- clouds: quality / resolution / temporal (1/3 res = 640x360 with 16-frame temporal accumulation!)
+	// --- clouds: quality / resolution / temporal (1/3 res = 640x360 with 2x2 temporal checkerboard!)
 	const int iQuality = r_weather_clouds.GetInt();
 	g_iCloudDivisor = ( iQuality >= 2 ) ? 3 : 4;
 	const bool bMainSized = true;
 	const bool bConsecutive = ( gpGlobals->framecount - g_iLastCloudFrame ) <= 2;
+	const Vector curCloudSun = data.vecSkyLightDir.AsVector3D();
+	const bool bCloudJump = ( s_flPrevCloudCov < 0.0f )
+		|| ( fabsf( p.flCloudCoverage - s_flPrevCloudCov ) > 0.08f )
+		|| ( fabsf( p.flCloudDarkness - s_flPrevCloudDark ) > 0.12f )
+		|| ( DotProduct( curCloudSun, s_vecPrevCloudSun ) < 0.998f )
+		|| ( ( view.origin - s_vecPrevCloudOrigin ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bHistory = r_weather_cloud_temporal.GetBool() && g_bCloudHistoryValid && bConsecutive
-		&& g_iLastCloudDivisor == g_iCloudDivisor && bMainSized && g_bHavePrevViewProj;
+		&& g_iLastCloudDivisor == g_iCloudDivisor && bMainSized && g_bHavePrevViewProj && !bCloudJump;
+	s_flPrevCloudCov = p.flCloudCoverage;
+	s_flPrevCloudDark = p.flCloudDarkness;
+	s_vecPrevCloudSun = curCloudSun;
+	s_vecPrevCloudOrigin = view.origin;
 
 	static const float s_flSteps[4] = { 0.0f, 24.0f, 32.0f, 38.0f };
 	data.vecCloudParams2.Init( r_weather_cloud_brightness.GetFloat(),
@@ -694,12 +803,16 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		1.0f / g_iCloudDivisor, (float)( gpGlobals->framecount & 1023 ) );
 
 	{
-		const int texW = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualWidth() > 0 ) ? g_tex_CloudRaw->GetActualWidth() : Max( 1, view.width / g_iCloudDivisor );
-		const int texH = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualHeight() > 0 ) ? g_tex_CloudRaw->GetActualHeight() : Max( 1, view.height / g_iCloudDivisor );
-		const int cw = Clamp( view.width / g_iCloudDivisor, 1, texW );
-		const int ch = Clamp( view.height / g_iCloudDivisor, 1, texH );
+		const int texW = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualWidth() > 0 ) ? g_tex_CloudRaw->GetActualWidth() : Max( 2, view.width / g_iCloudDivisor );
+		const int texH = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualHeight() > 0 ) ? g_tex_CloudRaw->GetActualHeight() : Max( 2, view.height / g_iCloudDivisor );
+		// Keep active cloud dimensions even (& ~1) for exact 2x2 temporal checkerboard packing
+		const int cw = Max( 2, Clamp( view.width / g_iCloudDivisor, 2, texW ) & ~1 );
+		const int ch = Max( 2, Clamp( view.height / g_iCloudDivisor, 2, texH ) & ~1 );
 		data.vecCloudUVRect.Init( (float)cw / texW, (float)ch / texH, ( cw - 0.5f ) / texW, ( ch - 0.5f ) / texH );
 	}
+	const int iCheckerMode = r_weather_clouds_checker.GetInt();
+	const bool bWantChecker = ( iCheckerMode == 1 ) || ( iCheckerMode >= 2 && p.flCloudCoverage >= 0.92f );
+	s_bCloudUseCheckerThisFrame = bHistory && bWantChecker;
 
 	// last frame's main view (updated by WeatherRender_Clouds only, other views
 	// such as reflections must not overwrite it)
@@ -755,24 +868,30 @@ void WeatherRender_Clouds( const CViewSetup &view )
 		return;
 	}
 
-	const int cloudTexW = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualWidth() > 0 ) ? g_tex_CloudRaw->GetActualWidth() : Max( 1, view.width / g_iCloudDivisor );
-	const int cloudTexH = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualHeight() > 0 ) ? g_tex_CloudRaw->GetActualHeight() : Max( 1, view.height / g_iCloudDivisor );
-	const int w = Clamp( view.width / g_iCloudDivisor, 1, cloudTexW );
-	const int h = Clamp( view.height / g_iCloudDivisor, 1, cloudTexH );
+	const int cloudTexW = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualWidth() > 0 ) ? g_tex_CloudRaw->GetActualWidth() : Max( 2, view.width / g_iCloudDivisor );
+	const int cloudTexH = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualHeight() > 0 ) ? g_tex_CloudRaw->GetActualHeight() : Max( 2, view.height / g_iCloudDivisor );
+	const int w = Max( 2, Clamp( view.width / g_iCloudDivisor, 2, cloudTexW ) & ~1 );
+	const int h = Max( 2, Clamp( view.height / g_iCloudDivisor, 2, cloudTexH ) & ~1 );
+	const bool bChecker = s_bCloudUseCheckerThisFrame && ( w >= 4 ) && ( h >= 4 )
+		&& g_pMatCloudsChecker && !g_pMatCloudsChecker->IsErrorMaterial()
+		&& g_pMatCloudResolveChecker && !g_pMatCloudResolveChecker->IsErrorMaterial();
+	const int rw = bChecker ? ( w >> 1 ) : w;
+	const int rh = bChecker ? ( h >> 1 ) : h;
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	// 1. jittered raymarch of this frame
-	pRenderContext->PushRenderTargetAndViewport( g_tex_CloudRaw, 0, 0, w, h );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatClouds,
-		0, 0, w, h,
-		0, 0, w - 1, h - 1,
-		w, h );
+	// 1. jittered raymarch of this frame (top-left W/2 x H/2 sub-viewport when 2x2 checkerboard active -> 4x fewer rays!)
+	pRenderContext->PushRenderTargetAndViewport( g_tex_CloudRaw, 0, 0, rw, rh );
+	pRenderContext->DrawScreenSpaceRectangle( bChecker ? g_pMatCloudsChecker : g_pMatClouds,
+		0, 0, rw, rh,
+		0, 0, rw - 1, rh - 1,
+		rw, rh );
 	pRenderContext->PopRenderTargetAndViewport();
 
-	// 2. temporal resolve: reprojected history clamped to this frame's neighbourhood
+	// 2. temporal resolve: reprojected history clamped to this frame's neighbourhood (full W x H)
+	IMaterial *pMatResolve = bChecker ? g_pMatCloudResolveChecker : ( g_pMatCloudResolve ? g_pMatCloudResolve : g_pMatClouds );
 	pRenderContext->PushRenderTargetAndViewport( g_tex_Clouds[ g_iCloudCurrent ], 0, 0, w, h );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatCloudResolve ? g_pMatCloudResolve : g_pMatClouds,
+	pRenderContext->DrawScreenSpaceRectangle( pMatResolve,
 		0, 0, w, h,
 		0, 0, w - 1, h - 1,
 		w, h );
@@ -801,13 +920,43 @@ void WeatherRender_WetGBuffer( const CViewSetup &view )
 	if ( !g_pMatWetGBuf[0] || !g_pMatWetGBuf[1] || !g_pMatWetGBuf[2] )
 		return;
 
-	// Uses unused _rt_hl2rpm_scene as scratch BEFORE direct lighting runs;
-	// fallback to _rt_FullFrameFB in native-resolution 8-bit LDR mode where _rt_hl2rpm_scene is not allocated!
-	ITexture *pScratch = GetDefRT_Scene();
-	if ( !pScratch || pScratch->IsError() )
+	// _rt_defNormals is 32-bit RGBA8888 (OctNormal.rg, Roughness.b, Meta.a), so prefer idle 32-bit RGBA8888
+	// _rt_hl2rpm_post_ldr (with MATERIAL_RT_DEPTH_SHARED) when dimensions match _rt_hl2rpm_scene: halves scratch
+	// bandwidth (-24.9 MB/frame at 1080p, exact 8-bit UNORM precision, 0 extra VRAM!).
+	// Fallback to _rt_hl2rpm_scene (renderscale < 1.0) or _rt_FullFrameFB (8-bit LDR mode).
+	ITexture *pScene = GetDefRT_Scene();
+	ITexture *pPostLDR = GetDefRT_PostLDR();
+	ITexture *pScratch = NULL;
+	if ( pPostLDR && pScene && !pScene->IsError()
+		&& pPostLDR->GetActualWidth() == pScene->GetActualWidth()
+		&& pPostLDR->GetActualHeight() == pScene->GetActualHeight() )
+	{
+		pScratch = pPostLDR;
+	}
+	else if ( pScene && !pScene->IsError() )
+	{
+		pScratch = pScene;
+	}
+	else
+	{
 		pScratch = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+	}
 	if ( !pScratch || pScratch->IsError() )
 		return;
+	if ( !s_bLoggedWetScratch )
+	{
+		s_bLoggedWetScratch = true;
+		ITexture *pEngineFB = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET, false );
+		DevMsg( "[wet_gbuf] scratch=%s fmt=%d size=%dx%d (postLDR=%d ptr=%d pFmt=%d pSize=%dx%d engineFB=%d)\n",
+			pScratch->GetName(), (int)pScratch->GetImageFormat(),
+			pScratch->GetActualWidth(), pScratch->GetActualHeight(),
+			( pScratch == pPostLDR ) ? 1 : 0,
+			pPostLDR ? 1 : 0,
+			pPostLDR ? (int)pPostLDR->GetImageFormat() : -1,
+			pPostLDR ? pPostLDR->GetActualWidth() : 0,
+			pPostLDR ? pPostLDR->GetActualHeight() : 0,
+			( pEngineFB && !pEngineFB->IsError() ) ? (int)pEngineFB->GetImageFormat() : -1 );
+	}
 	for ( int i = 1; i <= 2; i++ )
 	{
 		bool bFound = false;
@@ -817,6 +966,21 @@ void WeatherRender_WetGBuffer( const CViewSetup &view )
 	}
 
 	CMatRenderContextPtr pRenderContext( materials );
+
+	// Hardware Early-Stencil rejects 100% of open sky pixels across all 3 full-res WetGBuffer passes
+	// (_rt_hl2rpm_post_ldr, _rt_hl2rpm_scene, _rt_defNormals, and _rt_defAlbedo all share the main D24S8 surface).
+	const bool bStencilSkySkip = ( CurrentViewID() == VIEW_MAIN && ( pScratch == pPostLDR || pScratch == pScene ) );
+	if ( bStencilSkySkip )
+	{
+		pRenderContext->SetStencilEnable( true );
+		pRenderContext->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilPassOperation( STENCILOPERATION_KEEP );
+		pRenderContext->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+		pRenderContext->SetStencilReferenceValue( 1 );
+		pRenderContext->SetStencilTestMask( 0x01 );
+		pRenderContext->SetStencilWriteMask( 0x00 );
+	}
 
 	// Pass 0: compute modified (OctNormal.rg, Roughness.b, srgbAlbedoDarken.a) into scratch RT
 	pRenderContext->PushRenderTargetAndViewport( pScratch, 0, 0, view.width, view.height );
@@ -832,6 +996,9 @@ void WeatherRender_WetGBuffer( const CViewSetup &view )
 	pRenderContext->PushRenderTargetAndViewport( GetDefRT_Albedo(), 0, 0, view.width, view.height );
 	DrawLightPassFullscreen( g_pMatWetGBuf[2], view.width, view.height );
 	pRenderContext->PopRenderTargetAndViewport();
+
+	if ( bStencilSkySkip )
+		pRenderContext->SetStencilEnable( false );
 }
 
 // ---------------------------------------------------------------------------
@@ -978,14 +1145,12 @@ void DeferredUpdateSkyIBL( bool bForce )
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	// 1. Sharp octahedral Sky+Clouds+Ground -> _rt_hl2rpm_sky_ibl_src (128x128)
+	// 1. Sharp octahedral Sky+Clouds+Ground -> _rt_hl2rpm_sky_ibl_src (128x128), then copy directly
+	//    to Tile 0 (0, 0, 128, 128) in _rt_hl2rpm_sky_ibl instead of running g_pMatSkyIBL[0] twice!
+	Rect_t rcTile0 = { 0, 0, 128, 128 };
 	pRenderContext->PushRenderTargetAndViewport( pSrc, 0, 0, 128, 128 );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatSkyIBL[0], 0, 0, 128, 128, 0, 0, 127, 127, 128, 128 );
-	pRenderContext->PopRenderTargetAndViewport();
-
-	// 2. Tile 0 (rough 0.00): 128x128 @ (0, 0) in _rt_hl2rpm_sky_ibl (256x128)
-	pRenderContext->PushRenderTargetAndViewport( pAtlas, 0, 0, 128, 128 );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSkyIBL[0], 0, 0, 128, 128, 0, 0, 127, 127, 128, 128 );
+	pRenderContext->CopyRenderTargetToTextureEx( pAtlas, 0, &rcTile0, &rcTile0 );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	// 3. Tiles 1..4 (GGX rough 0.25/0.50/0.75 + Diffuse Irradiance): 64x64 each
@@ -1018,14 +1183,12 @@ void DeferredUpdateEnvProbeIBL()
 
 	CMatRenderContextPtr pRenderContext( materials );
 
-	// 1. Sharp octahedral composite (6 scene faces over live SkyView) -> _rt_hl2rpm_env_ibl_src (128x128)
+	// 1. Sharp octahedral composite (6 scene faces over live SkyView) -> _rt_hl2rpm_env_ibl_src (128x128),
+	//    then blit directly to Tile 0 (0, 0, 128, 128) instead of evaluating g_pMatEnvProbeIBL[0] twice!
+	Rect_t rcTile0 = { 0, 0, 128, 128 };
 	pRenderContext->PushRenderTargetAndViewport( pSrc, 0, 0, 128, 128 );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatEnvProbeIBL[0], 0, 0, 128, 128, 0, 0, 127, 127, 128, 128 );
-	pRenderContext->PopRenderTargetAndViewport();
-
-	// 2. Tile 0 (sharp 0.00): 128x128 @ (0, 0) in _rt_hl2rpm_env_ibl (256x128)
-	pRenderContext->PushRenderTargetAndViewport( pAtlas, 0, 0, 128, 128 );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatEnvProbeIBL[0], 0, 0, 128, 128, 0, 0, 127, 127, 128, 128 );
+	pRenderContext->CopyRenderTargetToTextureEx( pAtlas, 0, &rcTile0, &rcTile0 );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	// 3. Tiles 1..4 (GGX rough 0.18 / 0.44 / 0.74 + ultra-soft 1.0): 64x64 each
@@ -1043,7 +1206,7 @@ void DeferredUpdateEnvProbeIBL()
 // Phase 3: Unified Full-Deferred Specular IBL + Local Cubemap + 2-Tier SSR
 //          (Runs on EVERY main view, independent of weather & underwater state!)
 // ---------------------------------------------------------------------------
-void DeferredRenderIBLSSR( const CViewSetup &view )
+void DeferredRenderIBLSSR( const CViewSetup &view, bool bFuseFog, bool bUseSceneHalf )
 {
 	EnsurePhase3Materials();
 	if ( !g_pMatIBLSSR[0] || !g_pMatIBLSSR[1] || !g_pMatIBLSSR[2] )
@@ -1052,6 +1215,10 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 	static ConVarRef r_deferred_reflections( "r_deferred_reflections" );
 	const bool bSSR = ( !r_deferred_reflections.IsValid() || r_deferred_reflections.GetBool() )
 		&& r_weather_ssr.GetInt() > 0 && CurrentViewID() == VIEW_MAIN;
+
+	ITexture *pSceneHalf = bUseSceneHalf ? GetDefRT_SceneHalf() : NULL;
+	const bool bHalfOk = ( pSceneHalf != NULL && !pSceneHalf->IsError()
+		&& g_pMatIBLSSR0Half && !g_pMatIBLSSR0Half->IsErrorMaterial() );
 
 	CMatRenderContextPtr pRenderContext( materials );
 	int iSSRSteps = 0;
@@ -1062,15 +1229,16 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 	{
 		ITexture *pCurRT = pRenderContext->GetRenderTarget();
 		const bool bSceneRT = ( pCurRT == GetDefRT_Scene() );
-		pFB = bSceneRT ? GetDefRT_SceneCopy() : NULL;
+		pFB = bSceneRT ? ( bHalfOk ? pSceneHalf : GetDefRT_SceneCopy() ) : NULL;
 		if ( !pFB || pFB->IsError() )
 			pFB = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 		if ( pFB && !pFB->IsError() )
 		{
-			// PerformLighting ALREADY copied _rt_hl2rpm_scene -> _rt_hl2rpm_scenecopy on VIEW_MAIN, and SSGI Apply
-			// is now fused into Pass 2 below, so _rt_hl2rpm_scenecopy is 100% up-to-date (skips a 16.6 MB FP16 copy!).
+			// PerformLighting ALREADY updated _rt_hl2rpm_scene_half (or _rt_hl2rpm_scenecopy when
+			// r_deferred_scene_half == 0) on VIEW_MAIN, and SSGI Apply is fused into Pass 2 below.
 			static ConVarRef building_cubemaps( "building_cubemaps" );
-			const bool bAlreadyCopied = bSceneRT && pFB == GetDefRT_SceneCopy()
+			const bool bAlreadyCopied = bSceneRT
+				&& ( pFB == pSceneHalf || pFB == GetDefRT_SceneCopy() )
 				&& ( !building_cubemaps.IsValid() || !building_cubemaps.GetBool() );
 			if ( !bAlreadyCopied )
 			{
@@ -1086,12 +1254,48 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 	}
 
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_HL2RPM_SSR, iSSRSteps );
+
+	C_WeatherSystem *pWSys = GetWeatherSystem();
+	const bool bDryScene = !( pWSys && pWSys->IsActive() && pWSys->GetWetness() > 0.005f );
+	const bool bUseOccCull = ( iSSRSteps > 0 ) && bDryScene && r_weather_ssr_occ_cull.GetBool();
+	if ( bUseOccCull )
+	{
+		const int iCurFrame = gpGlobals->framecount;
+		for ( int q = 0; q < kNumSSROccQueries; q++ )
+		{
+			if ( !g_bSSROccInFlight[q] || g_hSSROccQuery[q] == INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+				continue;
+			const int iAge = iCurFrame - g_iSSROccFrame[q];
+			if ( iAge < 0 || iAge > 32 )
+			{
+				g_bSSROccInFlight[q] = false;
+				g_iSSRLastPixels = -1;
+				continue;
+			}
+			if ( iAge >= 2 )
+			{
+				const int nPx = pRenderContext->OcclusionQuery_GetNumPixelsRendered( g_hSSROccQuery[q] );
+				if ( nPx >= 0 )
+				{
+					g_iSSRLastPixels = nPx;
+					g_bSSROccInFlight[q] = false;
+				}
+			}
+		}
+	}
+	else
+	{
+		g_iSSRLastPixels = -1;
+	}
+	const bool bSkipBlurAndResolveSSR = bUseOccCull && ( g_iSSRLastPixels == 0 );
+
 	if ( iSSRSteps > 0 )
 	{
 		pSavedCopy = pRenderContext->GetFrameBufferCopyTexture( 0 );
 		pRenderContext->SetFrameBufferCopyTexture( pFB, 0 );
 
-		// Pass 0 & 1: Half-Res Glossy Depth-Pyramid SSR + Roughness/Depth/Normal Bilateral Blur
+		// Pass 0 & 1: Half-Res Glossy Depth-Pyramid SSR + Roughness/Depth/Normal Bilateral Blur.
+		// Fast-clear both half-res RTs to (0,0,0,0) so hl2rpm_mirror_ps30 can clip(-1) matte pixels cleanly!
 		ITexture *pSSR = GetDefRT_SSR();
 		ITexture *pSSRBlur = GetDefRT_SSRBlur();
 		int wHalf = 0, hHalf = 0, atlasW = 0, atlasH = 0;
@@ -1102,27 +1306,64 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 			const int ssrH = Min( hHalf, Min( pSSR->GetActualHeight(), pSSRBlur->GetActualHeight() ) );
 			if ( ssrW >= 4 && ssrH >= 4 )
 			{
+				int iQuerySlot = -1;
+				if ( bUseOccCull )
+				{
+					for ( int q = 0; q < kNumSSROccQueries; q++ )
+					{
+						if ( !g_bSSROccInFlight[q] )
+						{
+							if ( g_hSSROccQuery[q] == INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+								g_hSSROccQuery[q] = pRenderContext->CreateOcclusionQueryObject();
+							if ( g_hSSROccQuery[q] != INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+								iQuerySlot = q;
+							break;
+						}
+					}
+				}
 				{
 					GPUPROF_SCOPE( "ssr_trace" );
 					pRenderContext->PushRenderTargetAndViewport( pSSR, 0, 0, ssrW, ssrH );
-					DrawLightPassFullscreen( g_pMatIBLSSR[0], ssrW, ssrH );
+					pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
+					pRenderContext->ClearBuffers( true, false, false );
+					if ( iQuerySlot >= 0 )
+						pRenderContext->BeginOcclusionQueryDrawing( g_hSSROccQuery[iQuerySlot] );
+					DrawLightPassFullscreen( bHalfOk ? g_pMatIBLSSR0Half : g_pMatIBLSSR[0], ssrW, ssrH );
+					if ( iQuerySlot >= 0 )
+					{
+						pRenderContext->EndOcclusionQueryDrawing( g_hSSROccQuery[iQuerySlot] );
+						g_iSSROccFrame[iQuerySlot] = gpGlobals->framecount;
+						g_bSSROccInFlight[iQuerySlot] = true;
+					}
 					pRenderContext->PopRenderTargetAndViewport();
 				}
 
+				if ( !bSkipBlurAndResolveSSR )
 				{
 					GPUPROF_SCOPE( "ssr_blur" );
 					pRenderContext->PushRenderTargetAndViewport( pSSRBlur, 0, 0, ssrW, ssrH );
+					pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
+					pRenderContext->ClearBuffers( true, false, false );
 					DrawLightPassFullscreen( g_pMatIBLSSR[1], ssrW, ssrH );
 					pRenderContext->PopRenderTargetAndViewport();
 				}
+				pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 			}
 		}
 	}
 
-	// Pass 2: Full-Res Unified Specular IBL + Local Cubemap + 2-Tier SSR + Fused SSGI Resolve (ONE, ONE onto _rt_hl2rpm_scene!)
+	// Pass 2: Full-Res Unified Specular IBL + Local Cubemap + 2-Tier SSR + Fused SSGI (+ optional Fused Weather Fog!)
 	// Hardware Early-Stencil rejects 100% of open sky pixels on VIEW_MAIN!
 	{
 		GPUPROF_SCOPE( "ibl_resolve" );
+		const int iHalfIdx = bHalfOk ? 1 : 0;
+		const int iFogIdx = ( bFuseFog && WeatherRender_CanFusePostOpaque() ) ? 1 : 0;
+		IMaterial *pMatResolve = ( bSkipBlurAndResolveSSR && g_pMatIBLSSR2NoSSR[iFogIdx] && !g_pMatIBLSSR2NoSSR[iFogIdx]->IsErrorMaterial() )
+			? g_pMatIBLSSR2NoSSR[iFogIdx]
+			: g_pMatIBLSSR2[iHalfIdx][iFogIdx];
+		if ( !pMatResolve || pMatResolve->IsErrorMaterial() )
+			pMatResolve = g_pMatIBLSSR[2];
+
 		const bool bStencilSkySkip = ( CurrentViewID() == VIEW_MAIN );
 		if ( bStencilSkySkip )
 		{
@@ -1135,7 +1376,7 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 			pRenderContext->SetStencilTestMask( 0x01 );
 			pRenderContext->SetStencilWriteMask( 0x00 );
 		}
-		DrawLightPassFullscreen( g_pMatIBLSSR[2], view.width, view.height );
+		DrawLightPassFullscreen( pMatResolve, view.width, view.height );
 		if ( bStencilSkySkip )
 			pRenderContext->SetStencilEnable( false );
 	}
@@ -1143,6 +1384,17 @@ void DeferredRenderIBLSSR( const CViewSetup &view )
 	if ( iSSRSteps > 0 )
 		pRenderContext->SetFrameBufferCopyTexture( pSavedCopy, 0 );
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_HL2RPM_SSR, 0 );
+}
+
+bool WeatherRender_CanFusePostOpaque()
+{
+	C_WeatherSystem *pSys = GetWeatherSystem();
+	if ( !pSys || !pSys->IsActive() )
+		return false;
+	if ( r_weather_debug_view.GetInt() != 0 )
+		return false;
+	const WeatherParams_t &p = pSys->GetParams();
+	return r_weather_fog.GetBool() && ( p.flFogDensity > 0.001f || s_flWeatherAerialDensity > 0.001f );
 }
 
 // ---------------------------------------------------------------------------
@@ -1558,13 +1810,28 @@ void WeatherRender_Lightning( const CViewSetup &view )
 // ---------------------------------------------------------------------------
 // Sun shafts: raymarch the sun shadow map through the (height) fog
 // ---------------------------------------------------------------------------
+bool WeatherRender_IsGodRaysVisible()
+{
+	return s_bGodRaysVisible;
+}
+
 void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() || r_weather_sunshafts.GetInt() <= 0 || !g_pMatSunShafts || !pTarget )
 		return;
 
-	if ( pSys->GetParams().flVolumetricDensity <= 0.001f && pSys->GetNightFactor() <= 0.05f )
+	const WeatherParams_t &wp = pSys->GetParams();
+	if ( wp.flVolumetricDensity <= 0.001f )
+		return;
+	// Clear dry nights looking away from the moon produce sub-1/255 scattering (<0.001 linear): skip raymarch
+	if ( pSys->GetNightFactor() > 0.5f && wp.flFogDensity < 0.02f && !s_bGodRaysVisible )
+		return;
+	// Opaque heavy rain/storm overcast decks (direct sun <=0.08 behind 95%+ dark clouds): skip invisible raymarch
+	static ConVarRef r_weather_sunshafts_overcast_cull_ref( "r_weather_sunshafts_overcast_cull" );
+	if ( ( !r_weather_sunshafts_overcast_cull_ref.IsValid() || r_weather_sunshafts_overcast_cull_ref.GetBool() )
+		&& wp.flCloudCoverage >= 0.93f && wp.flCloudDarkness >= 0.45f
+		&& ( wp.flSunIntensity * wp.flVolumetricDensity ) < 0.025f )
 		return;
 
 	const int w = pTarget->GetActualWidth();
@@ -1630,8 +1897,12 @@ bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCente
 	if ( flMoved > flSize * 0.05f || fabsf( vecCenter.z - g_vecRainMapCenter.z ) > 512.0f )
 		return true;
 
-	// moving doors/props: refresh now and then
-	return ( gpGlobals->curtime - g_flRainMapTime ) > 1.0f || gpGlobals->curtime < g_flRainMapTime;
+	// Moving doors/props: avoid periodic 1-Hz full-map (bNoVis=true) 2048^2 + 25M-tap SkyVis spikes
+	// on clear stationary frames; camera movement > 5% of map size already triggers immediately above.
+	const C_WeatherSystem *pSys = GetWeatherSystem();
+	const bool bWetOrRain = pSys && pSys->IsActive() && ( pSys->GetParams().flRain > 0.01f || pSys->GetWetness() > 0.01f );
+	const float flRefreshInterval = bWetOrRain ? 3.0f : 15.0f;
+	return ( gpGlobals->curtime - g_flRainMapTime ) > flRefreshInterval || gpGlobals->curtime < g_flRainMapTime;
 }
 
 void WeatherRender_OnRainMapRendered( const VMatrix &matWorldToTexture, const Vector &vecCenter, float flSize, float flZFar )
@@ -1823,6 +2094,13 @@ void WeatherRender_OnMaterialsRestored()
 	g_bRainMapValid = false;
 	g_bCloudHistoryValid = false;
 	g_bHavePrevViewProj = false;
+	s_bCloudUseCheckerThisFrame = false;
+	s_flPrevCloudCov = -1.0f;
+	s_flPrevCloudDark = -1.0f;
+	s_bLoggedWetScratch = false;
+	g_iSSRLastPixels = -1;
+	for ( int q = 0; q < kNumSSROccQueries; q++ )
+		g_bSSROccInFlight[q] = false;
 	g_bForceSkyIBLRebuild = true;
 }
 
@@ -1909,12 +2187,36 @@ public:
 		DestroyMotesMesh();
 		if ( g_pMatMotes ) { g_pMatMotes->DecrementReferenceCount(); g_pMatMotes = NULL; }
 		if ( g_pMatClouds ) { g_pMatClouds->DecrementReferenceCount(); g_pMatClouds = NULL; }
+		if ( g_pMatCloudsChecker ) { g_pMatCloudsChecker->DecrementReferenceCount(); g_pMatCloudsChecker = NULL; }
 		if ( g_pMatCloudResolve ) { g_pMatCloudResolve->DecrementReferenceCount(); g_pMatCloudResolve = NULL; }
+		if ( g_pMatCloudResolveChecker ) { g_pMatCloudResolveChecker->DecrementReferenceCount(); g_pMatCloudResolveChecker = NULL; }
 		if ( g_pMatPost ) { g_pMatPost->DecrementReferenceCount(); g_pMatPost = NULL; }
 		for ( int i = 0; i < 3; i++ )
 		{
 			if ( g_pMatWetGBuf[i] ) { g_pMatWetGBuf[i]->DecrementReferenceCount(); g_pMatWetGBuf[i] = NULL; }
 			if ( g_pMatIBLSSR[i] ) { g_pMatIBLSSR[i]->DecrementReferenceCount(); g_pMatIBLSSR[i] = NULL; }
+		}
+		if ( g_pMatIBLSSR0Half ) { g_pMatIBLSSR0Half->DecrementReferenceCount(); g_pMatIBLSSR0Half = NULL; }
+		for ( int h = 0; h < 2; h++ )
+		{
+			for ( int f = 0; f < 2; f++ )
+			{
+				if ( g_pMatIBLSSR2[h][f] ) { g_pMatIBLSSR2[h][f]->DecrementReferenceCount(); g_pMatIBLSSR2[h][f] = NULL; }
+			}
+			if ( g_pMatIBLSSR2NoSSR[h] ) { g_pMatIBLSSR2NoSSR[h]->DecrementReferenceCount(); g_pMatIBLSSR2NoSSR[h] = NULL; }
+		}
+		{
+			CMatRenderContextPtr pRC( materials );
+			for ( int q = 0; q < kNumSSROccQueries; q++ )
+			{
+				if ( g_hSSROccQuery[q] != INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+				{
+					pRC->DestroyOcclusionQueryObject( g_hSSROccQuery[q] );
+					g_hSSROccQuery[q] = INVALID_OCCLUSION_QUERY_OBJECT_HANDLE;
+				}
+				g_bSSROccInFlight[q] = false;
+			}
+			g_iSSRLastPixels = -1;
 		}
 		for ( int i = 0; i < 4; i++ )
 		{

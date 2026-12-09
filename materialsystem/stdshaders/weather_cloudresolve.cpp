@@ -12,10 +12,13 @@
 
 BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( CHECKER, SHADER_PARAM_TYPE_INTEGER, "0", "1 = 2x2 temporal checkerboard resolve" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
 	{
+		if ( !params[CHECKER]->IsDefined() )
+			params[CHECKER]->SetIntValue( 0 );
 	}
 
 	SHADER_INIT
@@ -29,6 +32,8 @@ BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 
 	SHADER_DRAW
 	{
+		const int iChecker = ( params[CHECKER]->GetIntValue() != 0 ) ? 1 : 0;
+
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
@@ -47,6 +52,7 @@ BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( weather_cloudresolve_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( CHECKER, iChecker );
 			SET_STATIC_PIXEL_SHADER( weather_cloudresolve_ps30 );
 		}
 		DYNAMIC_STATE
@@ -80,6 +86,22 @@ BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 			pShaderAPI->SetPixelShaderConstant( 0, flResolve, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, w.matPrevViewProj.Base(), 4, true );
 			pShaderAPI->SetPixelShaderConstant( 5, w.vecCloudUVRect.Base(), 1, true );
+			if ( iChecker )
+			{
+				static const float s_flBayerX[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
+				static const float s_flBayerY[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
+				const int iPhase = ( (int)floorf( w.vecScreenParams.w + 0.5f ) ) & 3;
+				const float rawW = pRaw ? (float)Max( 1, pRaw->GetActualWidth() ) : 640.0f;
+				const float rawH = pRaw ? (float)Max( 1, pRaw->GetActualHeight() ) : 360.0f;
+				const float wC = Max( 2.0f, floorf( rawW * w.vecCloudUVRect.x + 0.5f ) );
+				const float hC = Max( 2.0f, floorf( rawH * w.vecCloudUVRect.y + 0.5f ) );
+				const float wQ = Max( 1.0f, floorf( wC * 0.5f ) );
+				const float hQ = Max( 1.0f, floorf( hC * 0.5f ) );
+				const float c6[4] = { s_flBayerX[iPhase], s_flBayerY[iPhase], wC, hC };
+				const float c7[4] = { flTexelX, flTexelY, ( wQ - 0.5f ) * flTexelX, ( hQ - 0.5f ) * flTexelY };
+				pShaderAPI->SetPixelShaderConstant( 6, c6, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 7, c7, 1, true );
+			}
 		}
 
 		Draw();

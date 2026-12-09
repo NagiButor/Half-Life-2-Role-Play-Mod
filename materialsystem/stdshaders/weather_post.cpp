@@ -61,11 +61,6 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );	// HL2RPM: the lit opaque scene (reflections)
-			// (the frame copy holds gamma colors: read linear, as this pass writes - read as they were, the
-			// mirrored scene came out brighter than the scene itself)
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );	// HL2RPM: procedural sky-view LUT (aerial perspective)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );	// HL2RPM: half-res SSAO + SkyVisibility (indoor fog mask)
@@ -98,22 +93,38 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			const bool bDebug = w.vecDebug.x > 0.5f;
 			const float flAerialDensity = Max( w.vecSkyHorizon.w, 0.0f );
 			const float flFogSkyColor = WPClamp01( w.vecSkyLight.w );
+			const float flCamSky = WPClamp01( gi.vecParams2.x );
+			// Precompute sun alt for HAS_TWILIGHT dynamic combo
+			Vector vecSunDirEarly = w.bEnabled ? w.vecSunDir.AsVector3D() : ( w.bEnabled ? w.vecSkyLightDir.AsVector3D() : light.vecLight.AsVector3D() );
+			if ( vecSunDirEarly.LengthSqr() > 1e-8f )
+				vecSunDirEarly.NormalizeInPlace();
+			else
+				vecSunDirEarly.Init( 0.0f, 0.0f, 1.0f );
+			const float flSunAltEarly = RAD2DEG( asinf( clamp( vecSunDirEarly.z, -1.0f, 1.0f ) ) );
+			const bool bTwilightEarly = ( flSunAltEarly > -8.0f && flSunAltEarly < 10.0f );
+			const bool bHDRScene = GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+			// When flCamSky >= 0.565, camSky*0.85 >= 0.48 -> outdoorMask == 1.0 identically (skips sNormals + sSSAO!)
+			const bool bCameraOutdoor = !bDebug && ( flCamSky >= 0.565f );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( weather_post_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUGVIEW, bDebug ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( CAMERA_OUTDOOR, bCameraOutdoor ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_TWILIGHT, ( !bDebug && bTwilightEarly ) ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, ( !bDebug && bHDRScene ) ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( weather_post_ps30 );
 
-			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
+			if ( !bCameraOutdoor )
+				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_BLACK );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
 			if ( bDebug && GetDeferredExt()->GetTexture_RainMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_RainMap() );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_WHITE );
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_GREY );
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 			CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
@@ -170,10 +181,20 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			float c18[4] = { flAerialDensity, flAerialFalloff, flAerialStart, 1.0f / 1500.0f };
 			pShaderAPI->SetPixelShaderConstant( 18, c18, 1, true );
 
-			const float flCamSky = WPClamp01( gi.vecParams2.x );
 			const float flSkyLutWeight = bSkyView ? ( 0.55f + flOpenSky * 0.45f ) : 0.0f;
 			float c19[4] = { flCamSky, bAO ? ao.vecApply.w : 0.0f, flSkyLutWeight, flIndoorFloor };
 			pShaderAPI->SetPixelShaderConstant( 19, c19, 1, true );
+
+			// c13: Precomputed height-fog exponential & blend factors (saves exp2 + 2x smoothstep per pixel!)
+			const float *pOrigin = GetDeferredExt()->GetOriginBase();
+			const float flFogD0 = w.vecFogParams.x * 0.001f;
+			const float flFogK = Max( w.vecFogParams.y * 0.001f, 1e-6f );
+			const float flCamH = pOrigin[2] - w.vecFogParams.z;
+			const float flFogBaseDensity = flFogD0 * expf( clamp( -flFogK * flCamH, -24.0f, 12.0f ) );
+			const float flNearFogBlend = WPSmooth01( WPRemap01( w.vecFogParams.x, 0.20f, 0.70f ) );
+			const float flIndoorHeavyFog = WPSmooth01( WPRemap01( w.vecFogParams.x, 0.35f, 0.90f ) ) * 0.06f;
+			float c13[4] = { flFogBaseDensity, flNearFogBlend, flIndoorHeavyFog, flOvercastDim * flSkyExposure };
+			pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
 
 			// Precompute frame-invariant procedural sky horizon terms matching skyatmo_proc.cpp (c20..c27, strictly below c28..c31)
 			Vector vecLightDir = w.bEnabled ? w.vecSkyLightDir.AsVector3D() : light.vecLight.AsVector3D();

@@ -68,7 +68,11 @@ void DrawPassLightPass( const lightPassParms &info, CBaseVSShader *pShader, IMat
 		*/
 
 		pShaderShadow->SetDefaultState();
-		pShaderShadow->EnableDepthTest( false );
+		// Hardware Early-Z rejection for world-projected front-face light volumes (camera-inside lights
+		// are routed to fullscreen bWorldProjection==false by CLightingManager::SortLights!)
+		pShaderShadow->EnableDepthTest( bWorldProjection );
+		if ( bWorldProjection )
+			pShaderShadow->DepthFunc( SHADER_DEPTHFUNC_NEAREROREQUAL );
 		pShaderShadow->EnableDepthWrites( false );
 		pShaderShadow->EnableAlphaWrites( false );
 		// Linear on RGBA16F HDR scene target; hardware sRGB on 8-bit LDR fallback

@@ -339,9 +339,9 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
 
-		// HL2RPM: s15 holds composited CSM sun shadow atlas in REFLECTVIEW (true 360° sun shadows off-screen!)
-		pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
-		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
+		// HL2RPM: s1 (enabled above, unused by composite_ps30) holds composited CSM sun shadow atlas in REFLECTVIEW
+		// (moved off s15 because shaderapidx9 clobbers SAMPLER15 when NV_DST16 shadow depth maps are bound!)
+		pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER1 );
 
 		// HL2RPM: the detail texture (mod2x: read as it is stored, like the stock shaders do)
 		pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
@@ -608,8 +608,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 				r_deferred_pbr_specular.GetFloat(), bEnvFallback ? flEnvFallbackVal : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 26, flPBR, 1, false );
 			pShaderAPI->SetPixelShaderConstant( 27, flPBR2, 1, false );
-			const float flLimit[4] = { r_deferred_light_limit.GetFloat(), r_deferred_light_limit_specular.GetFloat(), 0.0f, 0.0f };
-			pShaderAPI->SetPixelShaderConstant( 28, flLimit, 1, false );
+			// c28 is engine-reserved and unused by composite_ps30.fxc (do not clobber!)
 		}
 
 		// HL2RPM: the relief of the material (the same constant as the G-buffer pass's) and the
@@ -701,7 +700,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 			if ( bHaveReflOrthoShadow )
 			{
-				pShader->BindTexture( SHADER_SAMPLER15, pReflOrthoShadow );
+				pShader->BindTexture( SHADER_SAMPLER1, pReflOrthoShadow );
 				for ( int c = 0; c < 4; c++ )
 				{
 					const shadowData_ortho_t &sd = GetDeferredExt()->GetShadowData_Ortho( c );
@@ -713,7 +712,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			}
 			else
 			{
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 				float flZero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 				pShaderAPI->SetPixelShaderConstant( 121, flZero, 1, false );
 			}
@@ -728,7 +727,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		else
 		{
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_WHITE );
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 		}
 
 		// HL2RPM: the fog distance is measured from the camera of the view being drawn.

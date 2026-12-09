@@ -14,9 +14,8 @@ namespace vgui
 }
 
 
-// HL2RPM: "Time of day and weather" window. F1 opens it on its own (the old
-// light editor with its own lighting stays available through
-// r_deferred_light_editor_toggle); changes apply to the world immediately.
+// HL2RPM: "Time of day and weather" window. Unified single instance used by both
+// standalone F1 and the full deferred light editor.
 class CVGUILightEditor_Timecycle : public vgui::Frame
 {
 	DECLARE_CLASS_SIMPLE( CVGUILightEditor_Timecycle, vgui::Frame );
@@ -56,7 +55,9 @@ private:
 
 	bool m_bRefreshing;
 	bool m_bDraggingTime;
+	bool m_bPositioned;
 	float m_flNextTimeApply;
+	float m_flIgnoreClockUntil;
 	int m_iPendingQuarterHours;
 	int m_iLastDisplayedHour;
 	int m_iLastDisplayedMinute;
@@ -84,12 +85,17 @@ private:
 	vgui::Button *m_pButtonClose;
 };
 
-// standalone window (F1)
+// Unified time/weather window (shared by standalone F1 and Light Editor button)
 void TimeWeatherPanel_Toggle();
 void TimeWeatherPanel_Open();
 void TimeWeatherPanel_Close();
 void TimeWeatherPanel_Destroy();
 bool TimeWeatherPanel_IsVisible();
+vgui::VPANEL TimeWeatherPanel_GetVPanel();
+
+// Implemented in vgui_editor_root.cpp so "Light editor" button never accidentally closes an already-open Light Editor.
+bool DeferredLightEditor_IsVisible();
+void DeferredLightEditor_Open();
 
 
 #endif

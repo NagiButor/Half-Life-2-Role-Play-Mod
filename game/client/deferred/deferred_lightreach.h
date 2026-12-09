@@ -25,4 +25,7 @@ bool DeferredLightReach_IsReady( const def_light_t *l );
 // The render targets came back empty (device reset): every map is uploaded again.
 void DeferredLightReach_OnRTContentLost();
 
+// Release any reach slot referencing a light that is removed, destroyed, or switched away from point type.
+void DeferredLightReach_OnLightRemoved( def_light_t *l );
+
 #endif // DEFERRED_LIGHTREACH_H

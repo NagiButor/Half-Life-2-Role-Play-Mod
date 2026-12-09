@@ -1,6 +1,9 @@
 
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
+#include "deferred/deferred_rt.h"
+#include "deferred/deferred_shadowcache.h"
+#include "deferred/deferred_lightreach.h"
 
 #include "view_shared.h"
 #include "bsptreedata.h"
@@ -40,7 +43,7 @@ BEGIN_DATADESC_NO_BASE( def_light_t )
 	DEFINE_KEYFIELD( iShadow_Range, FIELD_SHORT, GetLightParamName( LPARAM_SHADOW_RANGE ) ),
 
 	DEFINE_KEYFIELD( iLighttype, FIELD_CHARACTER, GetLightParamName( LPARAM_LIGHTTYPE ) ),
-	DEFINE_KEYFIELD( iFlags, FIELD_CHARACTER, GetLightParamName( LPARAM_SPAWNFLAGS ) ),
+	DEFINE_KEYFIELD( iFlags, FIELD_SHORT, GetLightParamName( LPARAM_SPAWNFLAGS ) ),
 	DEFINE_KEYFIELD( iCookieIndex, FIELD_CHARACTER, GetLightParamName( LPARAM_COOKIETEX ) ),
 
 	DEFINE_KEYFIELD( flStyle_Amount, FIELD_FLOAT, GetLightParamName( LPARAM_STYLE_AMT ) ),
@@ -56,7 +59,7 @@ BEGIN_DATADESC_NO_BASE( def_light_t )
 	DEFINE_KEYFIELD( flVolumeLOD3Dist, FIELD_FLOAT, GetLightParamName( LPARAM_VOLUME_LOD3_DIST ) ),
 #endif
 #if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
-	DEFINE_KEYFIELD( iVolumeSamples, FIELD_SHORT, GetLightParamName( LPARAM_VOLUME_SAMPLES ) ),
+	DEFINE_KEYFIELD( iVolumeSamples, FIELD_INTEGER, GetLightParamName( LPARAM_VOLUME_SAMPLES ) ),
 #endif
 END_DATADESC()
 
@@ -142,6 +145,9 @@ def_light_t::def_light_t( bool bWorld )
 
 def_light_t::~def_light_t()
 {
+	DeferredShadowCache_OnLightRemoved( this );
+	DeferredLightReach_OnLightRemoved( this );
+
 	ClearCookie();
 
 	DestroyMeshes();
@@ -219,11 +225,11 @@ KeyValues *def_light_t::AllocateAsKeyValues()
 		}
 		else if ( !Q_stricmp( pszFieldName, GetLightParamName( LPARAM_COOKIETEX ) ) )
 		{
+			if ( !HasCookie() || g_pStringTable_LightCookies == NULL )
+				continue;
+
 			int iFieldCookieIndex = 0;
 			Q_memcpy( &iFieldCookieIndex, reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], pField.fieldSizeInBytes );
-
-			if ( g_pStringTable_LightCookies == NULL )
-				continue;
 
 			const char *pszCookieName = g_pStringTable_LightCookies->GetString( iFieldCookieIndex );
 
@@ -259,6 +265,7 @@ KeyValues *def_light_t::AllocateAsKeyValues()
 					pRet->SetFloat( pszFieldName, fl1 );
 				}
 				break;
+			case FIELD_INTEGER:
 			case FIELD_SHORT:
 			case FIELD_CHARACTER:
 				{
@@ -315,8 +322,9 @@ void def_light_t::ApplyKeyValueProperties( KeyValues *pKV )
 
 						if ( g_pStringTable_LightCookies != NULL )
 						{
-							int iAddedCookie = g_pStringTable_LightCookies->AddString( true, pszTextureName );
-							Q_memcpy( reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], &iAddedCookie, pField.fieldSizeInBytes );
+							int iAddedCookie = g_pStringTable_LightCookies->AddString( false, pszTextureName );
+							if ( iAddedCookie != INVALID_STRING_INDEX && iAddedCookie >= 0 && iAddedCookie < MAX_COOKIE_TEXTURES )
+								Q_memcpy( reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], &iAddedCookie, pField.fieldSizeInBytes );
 						}
 					}
 				}
@@ -345,6 +353,7 @@ void def_light_t::ApplyKeyValueProperties( KeyValues *pKV )
 							Q_memcpy( reinterpret_cast<byte*>( this ) + pField.fieldOffset[0], &fl1, pField.fieldSizeInBytes );
 						}
 						break;
+					case FIELD_INTEGER:
 					case FIELD_SHORT:
 					case FIELD_CHARACTER:
 						{
@@ -371,16 +380,40 @@ void def_light_t::ApplyKeyValueProperties( KeyValues *pKV )
 		flSpotCone_Outer = SPOT_DEGREE_TO_RAD( 45 );
 	}
 
+	const float kMinConeCosSep = 0.001f;
 	flSpotCone_Outer = Max( 0.0871557f, Min( flSpotCone_Outer, 0.9999619f ) );
-	flSpotCone_Inner = Max( flSpotCone_Outer, Min( flSpotCone_Inner, 1.0f ) );
 
-	if ( iOldLightType != iLighttype && iLighttype == DEFLIGHTTYPE_SPOT )
+	if ( iOldLightType != iLighttype )
 	{
-		if ( flSpotCone_Outer >= 0.9999f )
-			flSpotCone_Outer = SPOT_DEGREE_TO_RAD( 45 );
-		if ( flSpotCone_Inner < flSpotCone_Outer )
-			flSpotCone_Inner = SPOT_DEGREE_TO_RAD( 35 );
+		DeferredShadowCache_OnLightRemoved( this );
+		DeferredLightReach_OnLightRemoved( this );
+		bReachBounds = false;
+
+		if ( iLighttype == DEFLIGHTTYPE_SPOT )
+		{
+			if ( flSpotCone_Outer >= 0.998f )
+			{
+				flSpotCone_Outer = SPOT_DEGREE_TO_RAD( 45 );
+				flSpotCone_Inner = SPOT_DEGREE_TO_RAD( 35 );
+			}
+			else if ( flSpotCone_Inner <= flSpotCone_Outer + kMinConeCosSep )
+			{
+				flSpotCone_Inner = Min( 1.0f, flSpotCone_Outer + 0.025f );
+			}
+		}
 	}
+
+	if ( flSpotCone_Inner <= flSpotCone_Outer + kMinConeCosSep )
+	{
+		if ( flSpotCone_Outer + kMinConeCosSep <= 1.0f )
+			flSpotCone_Inner = flSpotCone_Outer + kMinConeCosSep;
+		else
+		{
+			flSpotCone_Inner = 1.0f;
+			flSpotCone_Outer = Max( 0.0871557f, 1.0f - kMinConeCosSep );
+		}
+	}
+	flSpotCone_Inner = Min( flSpotCone_Inner, 1.0f );
 
 	MakeDirtyAll();
 }
@@ -459,8 +492,9 @@ void def_light_t::UpdateMatrix()
 		flSpotCone_Outer = SPOT_DEGREE_TO_RAD( 45 );
 	}
 
-	flSpotCone_Outer = Max( 0.0871557f, Min( flSpotCone_Outer, 0.9999619f ) );
-	flSpotCone_Inner = Max( flSpotCone_Outer, Min( flSpotCone_Inner, 1.0f ) );
+	const float kMinConeCosSep = 0.001f;
+	flSpotCone_Outer = Max( 0.0871557f, Min( flSpotCone_Outer, 1.0f - kMinConeCosSep ) );
+	flSpotCone_Inner = Max( flSpotCone_Outer + kMinConeCosSep, Min( flSpotCone_Inner, 1.0f ) );
 
 	float aCOS = acos( flSpotCone_Outer );
 	flFOV = RAD2DEG( aCOS ) * 2.0f;
@@ -486,7 +520,9 @@ void def_light_t::UpdateMatrix()
 
 	VMatrix screenToTexture;
 	MatrixBuildScale( screenToTexture, 0.5f, -0.5f, 1.0f );
-	screenToTexture[0][3] = screenToTexture[1][3] = 0.5f;
+	// D3D9 half-texel alignment for exact spot shadow & cookie projection
+	const float flHalfTexel = 0.5f / (float)Max( 1, GetShadowResolution_Spot() );
+	screenToTexture[0][3] = screenToTexture[1][3] = 0.5f + flHalfTexel;
 	MatrixMultiply( screenToTexture, matViewProj, spotWorldToTex );
 
 	spotWorldToTex = spotWorldToTex.Transpose();
@@ -511,8 +547,6 @@ void def_light_t::UpdateXForms()
 	flMaxDistSqr = iVisible_Dist + iVisible_Range;
 	flMaxDistSqr *= flMaxDistSqr;
 
-	trace_t tr;
-
 #define __ND0 1.0f
 #define __ND1 0.57735f
 
@@ -522,43 +556,11 @@ void def_light_t::UpdateXForms()
 		Assert( 0 );
 	case DEFLIGHTTYPE_POINT:
 		{
-			Vector points[14];
-			const int numPoints = ARRAYSIZE( points );
-
-			const Vector _dirs[numPoints] = {
-				Vector( __ND0, __ND0, __ND0 ),
-				Vector( -__ND0, __ND0, __ND0 ),
-				Vector( __ND0, -__ND0, __ND0 ),
-				Vector( __ND0, __ND0, -__ND0 ),
-
-				Vector( -__ND0, -__ND0, __ND0 ),
-				Vector( __ND0, -__ND0, -__ND0 ),
-				Vector( -__ND0, __ND0, -__ND0 ),
-				Vector( -__ND0, -__ND0, -__ND0 ),
-
-				Vector( __ND0, 0, 0 ),
-				Vector( -__ND0, 0, 0 ),
-				Vector( 0, __ND0, 0 ),
-				Vector( 0, -__ND0, 0 ),
-				Vector( 0, 0, __ND0 ),
-				Vector( 0, 0, -__ND0 ),
-			};
-
-			for ( int i = 0; i < numPoints; i++ )
-				points[i] =_dirs[i] * flRadius + pos;
-
-			Vector list[numPoints];
-			CTraceFilterWorldOnly filter;
-			for ( int i = 0; i < numPoints; i++ )
-			{
-				UTIL_TraceLine( pos, points[i], MASK_SOLID, &filter, &tr );
-				list[ i ] = tr.endpos;
-			}
-
-			CalcBoundaries( list, numPoints, bounds_min, bounds_max );
-
-			bounds_min_naive = pos - _dirs[0] * flRadius;
-			bounds_max_naive = pos + _dirs[0] * flRadius;
+			const Vector vecExtents( flRadius, flRadius, flRadius );
+			bounds_min_naive = pos - vecExtents;
+			bounds_max_naive = pos + vecExtents;
+			bounds_min = bounds_min_naive;
+			bounds_max = bounds_max_naive;
 
 			boundsCenter = pos;
 		}
@@ -630,21 +632,9 @@ void def_light_t::UpdateXForms()
 #endif
 			points[4] = pos;
 
-			Vector list[6];
-			Q_memcpy( list, points, sizeof( Vector ) * 4 );
-			list[4] = pos + fwd * flRadius;
-			list[5] = pos;
-
-			for ( int i = 0; i < 5; i++ )
-			{
-				//RayTracingEnvironment environment;
-				UTIL_TraceLine( pos, list[i], MASK_SOLID, NULL, COLLISION_GROUP_DEBRIS, &tr );
-				list[ i ] = tr.endpos;
-			}
-
-			CalcBoundaries( list, 6, bounds_min, bounds_max );
-
 			CalcBoundaries( points, numPoints, bounds_min_naive, bounds_max_naive );
+			bounds_min = bounds_min_naive;
+			bounds_max = bounds_max_naive;
 
 			boundsCenter = bounds_min_naive + ( bounds_max_naive - bounds_min_naive ) * 0.5f;
 		}
@@ -677,8 +667,8 @@ void def_light_t::UpdateXForms()
 	else
 		worldTransform.SetupMatrixOrgAngles( pos, worldAng );
 
-	// HL2RPM: the reach box holds only for the place and radius it was traced for
-	if ( bReachBounds && ( reachBoundsPos != pos || flReachBoundsRadius != flRadius ) )
+	// HL2RPM: the reach box holds only for point lights at the place and radius it was traced for
+	if ( bReachBounds && ( !IsPoint() || reachBoundsPos != pos || flReachBoundsRadius != flRadius ) )
 		bReachBounds = false;
 
 	UpdateLeaves();
@@ -715,7 +705,7 @@ void def_light_t::UpdatePointTransformFast()
 // as the player moved ("FIXME: inaccurate with e.g. angled lights, causes popping" in CullLights).
 void def_light_t::GetCullBounds( Vector &vecMins, Vector &vecMaxs ) const
 {
-	if ( bReachBounds )
+	if ( bReachBounds && IsPoint() )
 	{
 		// (never more than the light's own reach)
 		for ( int i = 0; i < 3; i++ )
@@ -723,7 +713,8 @@ void def_light_t::GetCullBounds( Vector &vecMins, Vector &vecMaxs ) const
 			vecMins[i] = Max( reach_min[i], bounds_min_naive[i] );
 			vecMaxs[i] = Min( reach_max[i], bounds_max_naive[i] );
 		}
-		return;
+		if ( vecMins.x <= vecMaxs.x && vecMins.y <= vecMaxs.y && vecMins.z <= vecMaxs.z )
+			return;
 	}
 	vecMins = bounds_min_naive;
 	vecMaxs = bounds_max_naive;
@@ -920,17 +911,13 @@ void def_light_t::UpdateVolumetrics()
 	case DEFLIGHTTYPE_SPOT:
 		{
 			IMaterial *pVolumeMaterial = GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_SPOT_WORLD );
-			IMaterial *pVolumePrepassMaterial = GetDeferredManager()->GetDeferredMaterial( DEF_MAT_LIGHT_VOLUME_PREPASS );
 
-			if ( pVolumeMaterial != NULL && pVolumePrepassMaterial != NULL )
+			// Phase 5 uses analytical ray-cone intersection; do not gate spotlight volumetrics on legacy _rt_VolumPrepass
+			if ( pVolumeMaterial != NULL )
 			{
 				pMesh_Volumetrics = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ),
 					TEXTURE_GROUP_OTHER, pVolumeMaterial );
 				BuildCone( pMesh_Volumetrics );
-
-				pMesh_VolumPrepass = pRenderContext->CreateStaticMesh( VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ),
-					TEXTURE_GROUP_OTHER, pVolumePrepassMaterial );
-				BuildConeFlipped( pMesh_VolumPrepass );
 			}
 		}
 		break;

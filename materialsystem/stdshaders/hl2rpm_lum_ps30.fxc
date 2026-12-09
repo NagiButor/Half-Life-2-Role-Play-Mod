@@ -12,12 +12,19 @@
 //=============================================================================//
 
 // STATIC: "PASS" "0..2"
+// DYNAMIC: "IS_HDR" "0..1"
+// DYNAMIC: "HAS_VOL_BLEND" "0..1"
+// SKIP: ($PASS != 0) && ($IS_HDR || $HAS_VOL_BLEND)
+// SKIP: !$IS_HDR && $HAS_VOL_BLEND
 
 #include "common_ps_fxc.h"
 #include "hl2rpm_post_common.h"
 
 sampler sSrc			: register( s0 );
 sampler sPrev			: register( s1 );	// PASS 2: the adapted value of the last frame
+#if PASS == 0 && HAS_VOL_BLEND
+sampler sVolTex			: register( s2 );	// PASS 0: fused quarter-res FP16 blurred volumetrics
+#endif
 
 // PASS 0: xy one block of the frame (uv), z 1 = linear FP16 HDR input;
 // PASS 1: xy texel size, zw blocks in x / y;
@@ -70,6 +77,15 @@ struct PS_INPUT
 float4 main( const PS_INPUT In ) : COLOR
 {
 #if PASS == 0
+#if HAS_VOL_BLEND
+	// Sample quarter-res blurred volumetrics at 4 block quadrant centers instead of 25x inside the 5x5 loop (-84% fetches!)
+	const float2 qOff = g_vecLum.xy * 0.25;
+	const float3 v0 = PostSanitizeHDR( tex2Dlod( sVolTex, float4( saturate( In.vTexCoord + float2( -qOff.x, -qOff.y ) ), 0, 0 ) ).rgb, 64.0 );
+	const float3 v1 = PostSanitizeHDR( tex2Dlod( sVolTex, float4( saturate( In.vTexCoord + float2(  qOff.x, -qOff.y ) ), 0, 0 ) ).rgb, 64.0 );
+	const float3 v2 = PostSanitizeHDR( tex2Dlod( sVolTex, float4( saturate( In.vTexCoord + float2( -qOff.x,  qOff.y ) ), 0, 0 ) ).rgb, 64.0 );
+	const float3 v3 = PostSanitizeHDR( tex2Dlod( sVolTex, float4( saturate( In.vTexCoord + float2(  qOff.x,  qOff.y ) ), 0, 0 ) ).rgb, 64.0 );
+	const float volLum = dot( ( v0 + v1 + v2 + v3 ) * 0.25, g_vecLumWeights );
+#endif
 	float s = 0.0;
 	[unroll]
 	for ( int y = 0; y < 5; y++ )
@@ -78,14 +94,24 @@ float4 main( const PS_INPUT In ) : COLOR
 		for ( int x = 0; x < 5; x++ )
 		{
 			const float2 uv = saturate( In.vTexCoord + ( float2( x, y ) - 2.0 ) * 0.2 * g_vecLum.xy );
-			const float3 lin = PostSanitizeHDR( PostDecodeInput( tex2D( sSrc, uv ).rgb, g_vecLum.z ), 64.0 );
+			const float3 rawTap = tex2D( sSrc, uv ).rgb;
+			const float3 safeTap = ( rawTap >= 0.0 ) ? rawTap : float3( 0.0, 0.0, 0.0 );
+#if IS_HDR
+			const float3 lin = PostSanitizeHDR( safeTap, 64.0 );
+#else
+			const float3 lin = PostSanitizeHDR( PostSRGBToLinear( safeTap ), 64.0 );
+#endif
 			// Softly cap extreme sky/sun peaks at 4.0 linear so tilting slightly toward the sky never crushes street shadows!
+#if HAS_VOL_BLEND
+			const float rawLum = dot( lin, g_vecLumWeights ) + volLum;
+#else
 			const float rawLum = dot( lin, g_vecLumWeights );
+#endif
 			const float l = ( rawLum >= 0.0 ) ? clamp( rawLum, 1e-3, 4.0 ) : 0.18;
-			s += log( l );
+			s += log2( l );
 		}
 	}
-	return float4( s / 25.0, 0, 0, 1 );
+	return float4( s * ( 0.69314718 / 25.0 ), 0, 0, 1 );
 #elif PASS == 1
 	float s = 0.0;
 	float ws = 0.0;
@@ -99,7 +125,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			// Balanced center-weighted metering (0.35 floor + gentle sky-top taper prevents harsh exposure pumping!)
 			const float2 d = ( uv - 0.5 ) * float2( 1.5, 1.8 );
 			const float skyTaper = lerp( 0.65, 1.0, smoothstep( 0.0, 0.35, uv.y ) );
-			const float w = ( exp( -dot( d, d ) * 1.8 ) + 0.35 ) * skyTaper;
+			const float w = ( exp2( -dot( d, d ) * ( 1.8 * 1.44269504 ) ) + 0.35 ) * skyTaper;
 			s += tex2Dlod( sSrc, float4( uv, 0, 0 ) ).r * w;
 			ws += w;
 		}

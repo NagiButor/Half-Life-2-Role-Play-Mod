@@ -29,7 +29,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	deferred_ssgi_ps30_Static_Index(  )
+	deferred_ssgi_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 		m_nPASS = 0;
 #ifdef _DEBUG
@@ -50,7 +50,7 @@ public:
 class deferred_ssgi_ps30_Dynamic_Index
 {
 public:
-	deferred_ssgi_ps30_Dynamic_Index(  )
+	deferred_ssgi_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 	}
 

@@ -199,13 +199,34 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Uncompress viewmodel depth ([0.25, 2.4]) and hoist ddx/ddy BEFORE clip() so sky silhouettes never corrupt SpotReceiverPlaneDepthBias!
 	const float flEffDepth = ( flDepth < 2.5f ) ? ( 8.0f + flDepth * 5.0f ) : flDepth;
 	const float3 worldPos = g_vecViewOrigin + vecWorldRay * flEffDepth;
+#if NUM_SHADOWED || NUM_SHADOWED_COOKIE
 	const float3 vecPosDx = ddx( worldPos );
 	const float3 vecPosDy = ddy( worldPos );
+#else
+	const float3 vecPosDx = 0.0f;
+	const float3 vecPosDy = 0.0f;
+#endif
 
 #if USEWORLDTRANSFORM
 	clip( min( flDepth - 0.1f, DEPTH_RECONSTRUCTION_LIMIT - flDepth ) );
 #else
 	clip( min( flDepth - 0.1f, DEPTH_RECONSTRUCTION_LIMIT_FULLSCREEN - flDepth ) );
+#endif
+
+#if USEWORLDTRANSFORM || ( ( NUM_SHADOWED_COOKIE + NUM_SHADOWED + NUM_COOKIE + NUM_SIMPLE ) == 1 )
+	// Single-light early reject BEFORE fetching 3 extra full-res G-Buffer RTs (24.9 MB/pass!)
+	if ( g_vecSpotBiasDebug.x <= 0.5f )
+	{
+		const float3 earlyDelta = worldPos - g_flMixedData[ 0 ].xyz;
+		const float earlyRad = g_flMixedData[ 0 ].w;
+		const float earlyDist2 = dot( earlyDelta, earlyDelta );
+		clip( earlyRad * earlyRad - earlyDist2 );
+#if ( NUM_SHADOWED == 1 ) || ( NUM_SIMPLE == 1 )
+		const float3 earlyBack = g_flMixedData[ 3 ].xyz;
+		const float earlyInvD = rsqrt( max( earlyDist2, 1e-8f ) );
+		clip( dot( earlyBack, -earlyDelta * earlyInvD ) - g_flMixedData[ 2 ].w );
+#endif
+	}
 #endif
 
 	const float4 gbufN = tex2D( sNormals, vecTexcoords );
@@ -272,6 +293,14 @@ PS_OUTPUT main( const PS_INPUT In )
 				const float inside = ( spotClipW > 0.0f ) ? ( 1.0f - any( floor( clipProj ) ) ) : 0.0f;
 				float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 				flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade ) * inside;
+				// Apply analytical cone falloff too when backDir is valid so non-masked/fallback cookies respect cone sliders!
+				const float3 cookieBack = g_flMixedData[ iDataIndex + 3 ].xyz;
+				if ( dot( cookieBack, cookieBack ) > 0.25f )
+				{
+					const float cosOuterC = g_flMixedData[ iDataIndex + 2 ].w;
+					const float spotDotC = dot( cookieBack, L );
+					flFade *= smoothstep( cosOuterC, max( g_flMixedData[ iDataIndex + 3 ].w, cosOuterC + 0.005f ), spotDotC );
+				}
 
 				[branch]
 				if ( flFade > 0.0005f )
@@ -354,10 +383,18 @@ PS_OUTPUT main( const PS_INPUT In )
 						depthBiased = ApplySpotReceiverDepthBias( depthPos.z, viewFwdDot, spotViewZ, depthPos, spotClipW, spotWorldToTexture, vecPosDx, vecPosDy, spotBias );
 					}
 
-					if ( bNeedsLit )
-						flShadow = PerformProjectedShadow( sMixedSampler[ iSamplerIndex ],
-							float3( depthPos.xy + g_vecShadowMappingTweaks_0.xy * 0.5f, depthBiased ), g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
-							g_flMixedData[ iDataIndex + 4 ].x );
+					if ( bNeedsLit && spotClipW > 0.0f && depthPos.z >= 0.0f && depthPos.z <= 1.0f )
+					{
+						const float2 halfTex = g_vecShadowMappingTweaks_0.xy * 0.5f;
+						const float2 shadowUV = depthPos.xy + halfTex;
+						if ( all( shadowUV >= 0.0f ) && all( shadowUV <= 1.0f ) )
+						{
+							flShadow = PerformProjectedShadow( sMixedSampler[ iSamplerIndex ],
+								float3( clamp( shadowUV, halfTex, 1.0f - halfTex ), depthBiased ),
+								g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
+								g_flMixedData[ iDataIndex + 4 ].x );
+						}
+					}
 				}
 
 				if ( flFade > 0.0005f )
@@ -454,6 +491,10 @@ PS_OUTPUT main( const PS_INPUT In )
 		return Out;
 	}
 
-	Out.vColor_0 = float4( max( flLight, 0.0f ), 0.0f );
+	const float3 outLight = max( flLight, 0.0f );
+	// Skip zero-contribution additive FP16 ROP read-modify-write!
+	clip( dot( outLight, 1.0f ) - 1e-5f );
+
+	Out.vColor_0 = float4( outLight, 0.0f );
 	return Out;
 }

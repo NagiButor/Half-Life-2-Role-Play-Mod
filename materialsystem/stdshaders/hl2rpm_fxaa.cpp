@@ -77,19 +77,22 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 			const bool bDoFXAA = !r_deferred_aa.IsValid() || ( r_deferred_aa.GetInt() >= 1 );
 			const bool bPostActive = !r_hl2rpm_post.IsValid() || r_hl2rpm_post.GetBool();
 			const postfxData_t &post = GetDeferredExt()->GetPostFXData();
+			const bool bPostValid = bPostActive && ( post.vecHDR.w > 0.5f );
+			// Alpha holds packed Rec.601 luma whenever HL2RPM_POSTFX rendered into guaranteed RGBA8/BGRA8 RT (_rt_hl2rpm_post_ldr / _rt_FullFrameFB)
+			const bool bHasPackedLuma = bDoFXAA && bPostValid && ( post.vecHDR.x > 0.5f ) && GetDeferredExt()->IsHDRSceneActive();
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_fxaa_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( FXAA, bDoFXAA ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_PACKED_LUMA, bHasPackedLuma ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_fxaa_ps30 );
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 
 			int w = 1, h = 1;
 			pShaderAPI->GetStandardTextureDimensions( &w, &h, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
-			const bool bPostValid = bPostActive && ( post.vecHDR.w > 0.5f );
 			const float flSharpen = bPostValid ? post.vecGrade.w : 0.0f;
 			const float flGrain = bPostValid ? post.vecLens.y : 0.0f;
 

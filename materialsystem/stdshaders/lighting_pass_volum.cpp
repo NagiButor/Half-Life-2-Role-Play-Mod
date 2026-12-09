@@ -16,8 +16,8 @@
 
 #include "tier0/memdbgon.h"
 
-static ConVar r_deferred_volumetrics_samples( "r_deferred_volumetrics_samples", "28", FCVAR_ARCHIVE,
-	"Raymarch step count for point & spot volumetric lights (12..48)", true, 12, true, 48 );
+static ConVar r_deferred_volumetrics_samples( "r_deferred_volumetrics_samples", "20", FCVAR_ARCHIVE,
+	"Raymarch step count for point & spot volumetric lights (10..48)", true, 10, true, 48 );
 static ConVar r_deferred_volumetrics_intensity( "r_deferred_volumetrics_intensity", "1.0", FCVAR_ARCHIVE,
 	"Master intensity scale for point & spot volumetric lights", true, 0.0f, true, 4.0f );
 static ConVar r_deferred_volumetrics_mist( "r_deferred_volumetrics_mist", "1.0", FCVAR_ARCHIVE,
@@ -62,6 +62,8 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 			pShaderShadow->EnableTexture( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), true );
 			pShaderShadow->EnableSRGBRead( (Sampler_t)( FIRST_LIGHT_SAMPLER + i ), false );
 		}
+		// FIRST_LIGHT_SAMPLER (s4) is always the NV_DST16 shadow depth map for single-light volumetric passes
+		pShaderShadow->SetShadowDepthFiltering( (Sampler_t)FIRST_LIGHT_SAMPLER );
 
 		pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -196,6 +198,12 @@ void DrawPassLightPassVolum( const lightPassParms &info, CBaseVSShader *pShader,
 		{
 			CommitHalfScreenTexel( pShaderAPI, 6 );
 		}
+
+		// c7..c8: Shadow atlas texel size for D3D9 half-texel alignment & cube 2-texel cross-tile guard clamp
+		if ( bPoint )
+			CommitShadowProjectionConstants_DPSM( pShaderAPI, 7 );
+		else
+			CommitShadowProjectionConstants_Proj( pShaderAPI, 7 );
 	}
 
 	pShader->Draw();

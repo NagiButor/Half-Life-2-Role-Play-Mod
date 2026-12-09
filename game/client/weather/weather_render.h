@@ -50,10 +50,11 @@ void WeatherRender_WetGBuffer( const CViewSetup &view );
 void DeferredBuildDepthPyramid( const CViewSetup &view );
 void DeferredUpdateSkyIBL( bool bForce = false );
 void DeferredUpdateEnvProbeIBL();
-void DeferredRenderIBLSSR( const CViewSetup &view );
+void DeferredRenderIBLSSR( const CViewSetup &view, bool bFuseFog = false, bool bUseSceneHalf = false );
 void WeatherRender_Clouds( const CViewSetup &view );
 void WeatherRender_SetCloudTextureValid( bool bValid );
 bool WeatherRender_IsCloudTextureValid();
+bool WeatherRender_CanFusePostOpaque();
 void WeatherRender_PostOpaque( const CViewSetup &view );
 void WeatherRender_Rain( const CViewSetup &view );
 void WeatherRender_Motes( const CViewSetup &view );		// dust motes in the sun's beams
@@ -65,6 +66,7 @@ bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir );
 Vector2D WeatherRender_GetSunScreenScale();
 void WeatherRender_Lightning( const CViewSetup &view );	// visible channel of a strike
 void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget );
+bool WeatherRender_IsGodRaysVisible();
 
 // rain occlusion map (top-down depth), rendered by CDeferredViewRender
 bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCenter, float &flSize );

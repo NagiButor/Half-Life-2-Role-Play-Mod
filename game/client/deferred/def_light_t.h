@@ -42,7 +42,7 @@ struct def_light_t
 	float flFalloffPower;
 
 	uint8 iLighttype;
-	uint8 iFlags;
+	uint16 iFlags;
 	uint8 iCookieIndex;
 
 	float flSpotCone_Inner;
@@ -86,7 +86,7 @@ struct def_light_t
 
 	FORCEINLINE bool IsDirty()
 	{
-		return ( iFlags & ( DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH ) ) != 0;
+		return ( iFlags & ( DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH | DEFLIGHT_DIRTY_CONFIGURATION ) ) != 0;
 	};
 	FORCEINLINE bool IsDirtyXForms()
 	{
@@ -96,10 +96,14 @@ struct def_light_t
 	{
 		return ( iFlags & DEFLIGHT_DIRTY_RENDERMESH ) != 0;
 	};
+	FORCEINLINE bool IsDirtyConfiguration()
+	{
+		return ( iFlags & DEFLIGHT_DIRTY_CONFIGURATION ) != 0;
+	};
 
 	FORCEINLINE void UnDirtyAll()
 	{
-		iFlags &= ~( DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH );
+		iFlags &= ~( DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH | DEFLIGHT_DIRTY_CONFIGURATION );
 	};
 
 	FORCEINLINE void MakeDirtyXForms()
@@ -110,9 +114,13 @@ struct def_light_t
 	{
 		iFlags |= DEFLIGHT_DIRTY_RENDERMESH;
 	};
+	FORCEINLINE void MakeDirtyConfiguration()
+	{
+		iFlags |= DEFLIGHT_DIRTY_CONFIGURATION;
+	};
 	FORCEINLINE void MakeDirtyAll()
 	{
-		iFlags |= DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH;
+		iFlags |= DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH | DEFLIGHT_DIRTY_CONFIGURATION;
 	};
 
 	// HL2RPM: fast point-light transform/bounds update without 14 world traces or leaf enumeration

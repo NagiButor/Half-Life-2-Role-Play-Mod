@@ -16,7 +16,7 @@
 class deferred_ssaoblur_ps30_Static_Index
 {
 public:
-	deferred_ssaoblur_ps30_Static_Index(  )
+	deferred_ssaoblur_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 	}
 
@@ -32,7 +32,7 @@ public:
 class deferred_ssaoblur_ps30_Dynamic_Index
 {
 public:
-	deferred_ssaoblur_ps30_Dynamic_Index(  )
+	deferred_ssaoblur_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 	}
 

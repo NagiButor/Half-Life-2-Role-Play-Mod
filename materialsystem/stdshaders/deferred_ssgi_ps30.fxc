@@ -56,6 +56,12 @@ const float4 g_matWorldToScreen[4]	: register( c6 ); // Current world -> screen 
 const float4 g_matPrevW2S[4]		: register( c10 ); // Previous world -> screen UVW (c10..c13)
 const float4 g_vecPrevCamPos		: register( c14 ); // xyz previous frame camera origin
 const float4 g_vecPrevCamFwd		: register( c15 ); // xyz previous frame camera forward
+const float4 g_vecMip1SB			: register( c16 ); // precomputed Mip 1 (scaleXY, biasXY)
+const float4 g_vecMip2SB			: register( c17 ); // precomputed Mip 2 (scaleXY, biasXY)
+const float4 g_vecMip3SB			: register( c18 ); // precomputed Mip 3 (scaleXY, biasXY)
+const float4 g_vecMip1Lim			: register( c19 ); // precomputed Mip 1 (minXY, maxXY)
+const float4 g_vecMip2Lim			: register( c20 ); // precomputed Mip 2 (minXY, maxXY)
+const float4 g_vecMip3Lim			: register( c21 ); // precomputed Mip 3 (minXY, maxXY)
 
 struct PS_INPUT
 {
@@ -70,8 +76,8 @@ struct PS_INPUT
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
-	// Quarter-Res SSGI: read conservative quarter-res depth (Mip 2) so Passes 0..3 stay 100% consistent!
-	const float depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 2, g_vecDepthMipInfo );
+	// Quarter-Res SSGI: read conservative quarter-res depth (Mip 2) using precomputed constant rect!
+	const float depth = tex2Dlod( sDepthMip, float4( clamp( In.vTexCoord * g_vecMip2SB.xy + g_vecMip2SB.zw, g_vecMip2Lim.xy, g_vecMip2Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( depth < 2.5f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
@@ -103,9 +109,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float baseAngle = ( ign0 + frac( frameIdx * 0.61803398875f ) ) * 6.2831853f;
 	const float baseStratum = frac( ign1 + frameIdx * 0.75487766625f );
 
-	const int iNumRays = clamp( (int)g_vecGI0.w, 2, 6 );
+	const int iNumRays = clamp( (int)g_vecGI0.w, 1, 6 );
 	const float invNumRays = 1.0f / (float)iNumRays;
-	const int iMaxSteps = clamp( (int)g_vecGI1.y, 6, 14 );
+	const int iMaxSteps = clamp( (int)g_vecGI1.y, 4, 14 );
 	const float flMaxDist = max( g_vecGI1.x, 80.0f );
 	const float flMultiBounce = g_vecGI0.y * g_vecGI1.w;
 
@@ -115,25 +121,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 clipP = float3( dot( g_matWorldToScreen[0], P0_4 ), dot( g_matWorldToScreen[1], P0_4 ), dot( g_matWorldToScreen[3], P0_4 ) );
 	const float zP = dot( P0 - g_vecViewOrigin, g_vecCamFwd.xyz );
 
-	// Precompute Depth Pyramid Mip 1/2/3 UV (scale, bias) ONCE outside nested ray loops!
-	// Saves ~500 ALU ops/pixel on GTX 960M (just 1 mad + 1 tex2Dlod per step, zero branches/divisions!)
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float wQ = floor( wH * 0.5f );
-	const float hQ = floor( hH * 0.5f );
-	const float wE = max( floor( wQ * 0.5f ), 1.0f );
-	const float hE = max( floor( hQ * 0.5f ), 1.0f );
-	// Match SampleDepthPyramid exact texel-clamped addressing: clamp(uv * size, 0.5, size - 0.5)
-	const float4 mip1SB = float4( wH * invAW, hH * invAH, 0.0f, 0.0f );
-	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
-	const float4 mip3SB = float4( wE * invAW, hE * invAH, wH * invAW, hQ * invAH );
-	const float4 mip1Lim = float4( 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
-	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
-	const float4 mip3Lim = float4( ( wH + 0.5f ) * invAW, ( hQ + 0.5f ) * invAH, ( wH + wE - 0.5f ) * invAW, ( hQ + hE - 0.5f ) * invAH );
-
+	// Depth Pyramid Mip 1/2/3 rects precomputed in c16..c21 (frees 6 vec4 GPRs across nested loops: r30 -> ~r22!)
 	const float invMaxDist2 = 1.0f / ( flMaxDist * flMaxDist );
+	const float invMaxSteps = 1.0f / max( (float)iMaxSteps, 1.0f );
 	float3 radAccum = 0.0f;
 
 	[loop]
@@ -142,26 +132,22 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( r >= iNumRays )
 			break;
 
-		// Malley's cosine-weighted hemisphere sampling: exact cos(theta)/PI importance distribution!
+		// Malley's cosine-weighted hemisphere sampling: {T,B,N} is orthonormal & sinT^2+cosT^2 == 1 -> no normalize() needed!
 		const float u = frac( ( (float)r + baseStratum ) * invNumRays );
-		// Keep rays slightly above grazing plane (u <= 0.94 -> z >= 0.24) to avoid horizon self-hits
 		const float uClamped = u * 0.94f;
 		const float sinT = sqrt( max( uClamped, 1e-4f ) );
 		const float cosT = sqrt( max( 1.0f - uClamped, 1e-4f ) );
 		const float phi = baseAngle + (float)r * 2.39996323f;
 		float sn, cs;
 		sincos( phi, sn, cs );
-		const float3 rayDir = normalize( T * ( cs * sinT ) + B * ( sn * sinT ) + N * cosT );
+		const float3 rayDir = T * ( cs * sinT ) + B * ( sn * sinT ) + N * cosT;
 
 		const float3 clipR = float3( dot( g_matWorldToScreen[0].xyz, rayDir ), dot( g_matWorldToScreen[1].xyz, rayDir ), dot( g_matWorldToScreen[3].xyz, rayDir ) );
 		const float zR = dot( rayDir, g_vecCamFwd.xyz );
 
 		const float stepJit = frac( ign1 + (float)r * 0.381966f );
-		const float invMaxSteps = 1.0f / max( (float)iMaxSteps, 1.0f );
 		float tPrev = 0.0f;
 
-		// Parameterize march progression by iMaxSteps & flMaxDist so Medium(10)/High(12) use ALL steps
-		// with tight thickness bounds (stops sunlight leaking through solid interior walls!)
 		[loop]
 		for ( int s = 0; s < 14; s++ )
 		{
@@ -169,7 +155,7 @@ float4 main( const PS_INPUT In ) : COLOR
 				break;
 
 			const float u = ( (float)s + 0.30f + 0.70f * stepJit ) * invMaxSteps;
-			const float t = max( 6.0f, flMaxDist * ( u * sqrt( u ) ) );
+			const float t = max( 6.0f, flMaxDist * ( u * u ) );
 			if ( t > flMaxDist )
 				break;
 
@@ -181,29 +167,24 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( any( uvS < 0.0f ) || any( uvS > 1.0f ) )
 				break;
 
-			const float4 mipSB = ( s < 3 ) ? mip1SB : ( ( s < 7 ) ? mip2SB : mip3SB );
-			const float4 mipLim = ( s < 3 ) ? mip1Lim : ( ( s < 7 ) ? mip2Lim : mip3Lim );
+			const float4 mipSB = ( s < 2 ) ? g_vecMip1SB : ( ( s < 5 ) ? g_vecMip2SB : g_vecMip3SB );
+			const float4 mipLim = ( s < 2 ) ? g_vecMip1Lim : ( ( s < 5 ) ? g_vecMip2Lim : g_vecMip3Lim );
 			const float2 uvAtlas = clamp( uvS * mipSB.xy + mipSB.zw, mipLim.xy, mipLim.zw );
 			const float dMip = tex2Dlod( sDepthMip, float4( uvAtlas, 0.0f, 0.0f ) ).x;
 
-			// Case A: Ray sees open SKY through a window or skylight on screen!
+			// Case A: Ray sees open SKY (MinNonSky <= 0.1 guarantees ALL full-res pixels in block are sky -> skip redundant sDepth read!)
 			if ( dMip <= 0.1f )
 			{
 				if ( flIndoorSkyWeight > 0.01f && s >= 2 )
 				{
-					const float dFull = tex2Dlod( sDepth, float4( uvS, 0.0f, 0.0f ) ).x;
-					if ( dFull <= 0.1f )
-					{
-						const float2 edge = min( uvS, 1.0f - uvS );
-						const float edgeFade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
-						const float3 skyCol = SampleSkyIBL_Spec( sSkyIBL, rayDir, 0.35f );
-						radAccum += min( max( skyCol, 0.0f ), 3.5f ) * ( flIndoorSkyWeight * edgeFade );
-						break;
-					}
+					const float2 edge = min( uvS, 1.0f - uvS );
+					const float edgeFade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
+					const float3 skyCol = SampleSkyIBL_Spec( sSkyIBL, rayDir, 0.35f );
+					radAccum += min( max( skyCol, 0.0f ), 3.5f ) * ( flIndoorSkyWeight * edgeFade );
+					break;
 				}
 				else if ( s >= 4 )
 				{
-					// Outdoor ray already in open sky past mid-march: stop burning empty-sky steps!
 					break;
 				}
 			}
@@ -216,24 +197,21 @@ float4 main( const PS_INPUT In ) : COLOR
 
 				if ( behind > 0.0f && behind < maxThick )
 				{
-					// Verify Mip 2/3 hit against L2-resident Mip 1 depth (avoids thrashing full-res R32F!)
-					const float dHit = ( s >= 3 )
-						? tex2Dlod( sDepthMip, float4( clamp( uvS * mip1SB.xy + mip1SB.zw, mip1Lim.xy, mip1Lim.zw ), 0.0f, 0.0f ) ).x
-						: dMip;
+					// Verify Mip 2/3 hit against L2-resident Mip 1 depth (if avoids SM3.0 ternary double fetch when s < 2!)
+					float dHit = dMip;
+					if ( s >= 2 )
+						dHit = tex2Dlod( sDepthMip, float4( clamp( uvS * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 					const float behindFull = rayZ - dHit;
 					if ( dHit > 2.5f && behindFull > -2.0f && behindFull < maxThick )
 					{
-						// Reject hits against the hidden back-face of thin foreground walls/props
 						const float3 hitN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvS, 0.0f, 0.0f ) ).rg );
 						if ( dot( hitN, -rayDir ) > -0.25f )
 						{
 							float3 hitRad = tex2Dlod( sScene, float4( uvS, 0.0f, 0.0f ) ).rgb;
-							// SM3.0-safe NaN/Inf guard + soft highlight compression (kills view-dependent specular fireflies!)
 							hitRad = ( hitRad >= 0.0f && hitRad < 65000.0f ) ? hitRad : 0.0f;
 							const float hitLum = dot( hitRad, float3( 0.2126f, 0.7152f, 0.0722f ) );
 							hitRad /= ( 1.0f + hitLum * 0.22f );
 
-							// True multi-bounce feedback: reproject exact hit depth into previous frame's screen space!
 							if ( flMultiBounce > 0.01f )
 							{
 								const float4 hitP4 = float4( P0 + rayDir * t, 1.0f );
@@ -253,7 +231,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 							const float2 edge = min( uvS, 1.0f - uvS );
 							const float edgeFade = smoothstep( 0.0f, 0.05f, min( edge.x, edge.y ) );
-							const float distFade = saturate( 1.0f - ( t / flMaxDist ) * ( t / flMaxDist ) );
+							const float distFade = saturate( 1.0f - ( t * t ) * invMaxDist2 );
 							radAccum += min( max( hitRad, 0.0f ), 6.0f ) * ( edgeFade * distFade );
 							break;
 						}
@@ -275,14 +253,8 @@ float4 main( const PS_INPUT In ) : COLOR
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 uv = In.vTexCoord;
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float wQ = max( floor( wH * 0.5f ), 1.0f );
-	const float hQ = max( floor( hH * 0.5f ), 1.0f );
-	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
-	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+	const float4 mip2SB = g_vecMip2SB;
+	const float4 mip2Lim = g_vecMip2Lim;
 
 	const float dCur = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( dCur < 2.5f )
@@ -375,14 +347,8 @@ static const float2 g_atrousOff3[4] =
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 uv = In.vTexCoord;
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float wQ = max( floor( wH * 0.5f ), 1.0f );
-	const float hQ = max( floor( hH * 0.5f ), 1.0f );
-	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
-	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+	const float4 mip2SB = g_vecMip2SB;
+	const float4 mip2Lim = g_vecMip2Lim;
 
 	// Quarter-Res Mip 2 depth lookup
 	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
@@ -432,7 +398,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( nCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
 	if ( bSkybox )
-		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
+		clip( -1 );
 
 	const float3 N = DecodeOctNormal( nCtrl.rg );
 	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
@@ -444,14 +410,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 fracUV = saturate( fCoord - iBase );
 	const float2 baseUV = ( iBase + 0.5f ) * hTex;
 
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float wQ = max( floor( wH * 0.5f ), 1.0f );
-	const float hQ = max( floor( hH * 0.5f ), 1.0f );
-	const float4 mip2SB = float4( wQ * invAW, hQ * invAH, wH * invAW, 0.0f );
-	const float4 mip2Lim = float4( ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH );
+	const float4 mip2SB = g_vecMip2SB;
+	const float4 mip2Lim = g_vecMip2Lim;
 
 	const float2 uv00 = saturate( baseUV );
 	const float2 uv10 = saturate( baseUV + float2( hTex.x, 0.0f ) );

@@ -74,6 +74,7 @@ END_SHADER
 BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0=raymarch, 1=temporal, 2=atrous1, 3=atrous2, 4=fullres apply" )
+		SHADER_PARAM( SCENETEX, SHADER_PARAM_TYPE_TEXTURE, "", "Optional scene color RT override (e.g. _rt_hl2rpm_scene_half) for PASS 0" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -84,6 +85,8 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 
 	SHADER_INIT
 	{
+		if ( params[SCENETEX]->IsDefined() )
+			LoadTexture( SCENETEX );
 	}
 
 	SHADER_FALLBACK
@@ -210,7 +213,8 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 				else
 					BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Depth() );
 
-				ITexture *pScene = GetDeferredExt()->GetTexture_SceneCopy();
+				ITexture *pSceneOverride = params[SCENETEX]->IsTexture() ? params[SCENETEX]->GetTextureValue() : NULL;
+				ITexture *pScene = ( pSceneOverride && !pSceneOverride->IsError() ) ? pSceneOverride : GetDeferredExt()->GetTexture_SceneCopy();
 				if ( pScene && !pScene->IsError() )
 					BindTexture( SHADER_SAMPLER3, pScene );
 				else
@@ -308,6 +312,26 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 			pShaderAPI->SetPixelShaderConstant( 10, gi.matPrevViewToScreenTex.Base(), 4, true );
 			pShaderAPI->SetPixelShaderConstant( 14, gi.vecPrevCamPos.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 15, gi.vecPrevCamFwd.Base(), 1, true );
+
+			// c16..c21: Precomputed Depth Pyramid Mip 1/2/3 scale/bias/clamp (frees 6 vec4 GPRs in PASS 0: r30 -> ~r22!)
+			const float wH = atlasInfo.x;
+			const float hH = atlasInfo.y;
+			const float invAW = 1.0f / Max( atlasInfo.z, 1.0f );
+			const float invAH = 1.0f / Max( atlasInfo.w, 1.0f );
+			const float wE = Max( floorf( flQW * 0.5f ), 1.0f );
+			const float hE = Max( floorf( flQH * 0.5f ), 1.0f );
+			const float mip1SB[4]  = { wH * invAW, hH * invAH, 0.0f, 0.0f };
+			const float mip2SB[4]  = { flQW * invAW, flQH * invAH, wH * invAW, 0.0f };
+			const float mip3SB[4]  = { wE * invAW, hE * invAH, wH * invAW, flQH * invAH };
+			const float mip1Lim[4] = { 0.5f * invAW, 0.5f * invAH, ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH };
+			const float mip2Lim[4] = { ( wH + 0.5f ) * invAW, 0.5f * invAH, ( wH + flQW - 0.5f ) * invAW, ( flQH - 0.5f ) * invAH };
+			const float mip3Lim[4] = { ( wH + 0.5f ) * invAW, ( flQH + 0.5f ) * invAH, ( wH + wE - 0.5f ) * invAW, ( flQH + hE - 0.5f ) * invAH };
+			pShaderAPI->SetPixelShaderConstant( 16, mip1SB,  1, true );
+			pShaderAPI->SetPixelShaderConstant( 17, mip2SB,  1, true );
+			pShaderAPI->SetPixelShaderConstant( 18, mip3SB,  1, true );
+			pShaderAPI->SetPixelShaderConstant( 19, mip1Lim, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 20, mip2Lim, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 21, mip3Lim, 1, true );
 		}
 
 		Draw();

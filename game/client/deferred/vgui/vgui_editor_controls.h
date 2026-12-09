@@ -7,9 +7,10 @@
 namespace vgui
 {
 	class Button;
+	class CheckButton;
 	class ComboBox;
-	class DirectorySelectDialog;
 	class FileOpenDialog;
+	class Label;
 }
 
 
@@ -23,6 +24,7 @@ public:
 	~CVGUILightEditor_Controls();
 
 	void SyncEditorState( bool bActive );
+	void RefreshActionButtons();
 
 protected:
 
@@ -49,13 +51,41 @@ private:
 	bool BuildCurrentVmfPath( char *pszOut, int maxlen );
 	void OpenVmfFileDialog();
 	void OpenVmfFileDialogForSave();
+
 	bool m_bFileDialogForSave;
 	bool m_bSyncingState;
 	bool m_bPositioned;
+
 	vgui::FileOpenDialog *m_pFileVmf;
-	vgui::DirectorySelectDialog *m_pDirVmf;
 	vgui::ComboBox *m_pCBoxDbg;
+	vgui::ComboBox *m_pCBoxPreset;
+	vgui::ComboBox *m_pCBoxGridSnap;
+
+	vgui::Label *m_pLabelActions;
+	vgui::Label *m_pLabelPresets;
+	vgui::Label *m_pLabelSnap;
+
+	vgui::CheckButton *m_pCheckAngleSnap;
+	vgui::CheckButton *m_pCheckShowCones;
+	vgui::CheckButton *m_pCheckShowRadii;
+
+	vgui::Button *m_pBtnApplyPreset;
+	vgui::Button *m_pBtnDuplicate;
+	vgui::Button *m_pBtnDelete;
+	vgui::Button *m_pBtnUndo;
+	vgui::Button *m_pBtnRedo;
+	vgui::Button *m_pBtnAimCrosshair;
+	vgui::Button *m_pBtnMatchCam;
+	vgui::Button *m_pBtnFocus;
+	vgui::Button *m_pBtnPlaceCrosshair;
+	vgui::Button *m_pBtnPrevLight;
+	vgui::Button *m_pBtnNextLight;
+
+	vgui::Button *m_pBtnSaveAs;
+	vgui::Button *m_pBtnRevertVmf;
+
 	vgui::Button *m_pButtonTimecycleWeather;
+	vgui::Button *m_pButtonShadowSettings;
 	vgui::Button *m_pButtonCloseEditor;
 };
 

@@ -268,15 +268,14 @@ float3 TraceSSR_MirrorScreenSpace(
 	float hitStepDZ = 16.0f;
 	int hitStep = 0;
 
+	// Keep loop termination directly in the for-header with zero explicit `break;` statements so
+	// D3DCompiler_47 ps_3_0 emits a real hardware break (avoids break_ne -cN, -cN NOP miscompile!).
 	[loop]
-	for ( int i = 1; i <= 48; i++ )
+	for ( int i = 1; i <= 48 && !bHit && (float)i <= fSteps; i++ )
 	{
-		if ( i > maxSteps )
-			break;
-
-		// Slightly denser stepping near origin (pow 1.28) catches thin contact bases (curbs/feet/walls) without 20px gaps!
+		// Slightly denser stepping near origin (cubic fit to u^1.28, max err <0.012, skips pow() inside 48-step loop!)
 		const float uStep = saturate( ( (float)i + flJit ) * invSteps );
-		const float s = sEnd * pow( max( uStep, 1e-4f ), 1.28f );
+		const float s = sEnd * ( uStep * ( 0.48f + uStep * ( 0.76f - 0.24f * uStep ) ) );
 		const float2 uv = uv0 + duv * s;
 		const float invW = lerp( q0, q1, s );
 		const float rayZ = lerp( zq0, zq1, s ) / max( invW, 1e-6f );
@@ -299,13 +298,14 @@ float3 TraceSSR_MirrorScreenSpace(
 			hitB = s;
 			hitStepDZ = stepDZ;
 			hitStep = i;
-			break;
 		}
-
-		sPrev = s;
-		prevRayZ = rayZ;
-		prevBehind = ( d > 2.5f ) ? behind : -1000.0f;
-		prevD = ( d > 2.5f ) ? d : 0.0f;
+		else
+		{
+			sPrev = s;
+			prevRayZ = rayZ;
+			prevBehind = ( d > 2.5f ) ? behind : -1000.0f;
+			prevD = ( d > 2.5f ) ? d : 0.0f;
+		}
 	}
 
 	if ( !bHit )
@@ -351,6 +351,153 @@ float3 TraceSSR_MirrorScreenSpace(
 		return 0.0f;
 
 	// Viewport border feather scaled by surface roughness (tight for puddles/mirrors, wider & invisible on glossy walls)
+	const float2 edge = min( uvHit, 1.0f - uvHit );
+	const float edgeFade = smoothstep( 0.0f, flEdgeFeather, edge.x ) * smoothstep( 0.0f, flEdgeFeather * 0.85f, edge.y );
+	const float distFade = saturate( 1.0f - (float)hitStep / fSteps * 0.15f );
+	outConf = edgeFade * distFade * flDirFade * flBackface;
+	outHitUV = uvHit;
+	const float3 hitCol = tex2Dlod( sScene, float4( uvHit, 0.0f, 0.0f ) ).rgb;
+	return min( max( hitCol, 0.0f ), flMaxHDR.xxx );
+}
+
+// Fast Half-Res L2-Resident Mip 1 Glossy SSR Marcher (for HL2RPM_MIRROR PASS=0 only; denoised by PASS=1!)
+// Reads 2.0 MB Mip 1 instead of 8.3 MB full-res sDepth + 4-step binary refinement (-4x depth traffic in rain!).
+float3 TraceSSR_GlossyMip1(
+	sampler sDepthMip, float4 mip1SB, float4 mip1Lim, sampler sScene, sampler sNormalsFull,
+	float3 P, float3 R, float3 V,
+	float3 camPos, float3 camFwd,
+	float4 matW2S_0, float4 matW2S_1, float4 matW2S_3,
+	float2 screenPx, int maxSteps, float flMaxHDR, float flEdgeFeather,
+	out float outConf, out float2 outHitUV )
+{
+	outConf = 0.0f;
+	outHitUV = float2( 0.5f, 0.5f );
+
+	const float flCamFace = saturate( ( dot( R, V ) - 0.90f ) * ( 1.0f / 0.09f ) );
+	const float flDirFade = 1.0f - flCamFace;
+	if ( flDirFade < 0.01f )
+		return 0.0f;
+
+	const float4 P4 = float4( P, 1.0f );
+	const float3 clip0 = float3( dot( matW2S_0, P4 ), dot( matW2S_1, P4 ), dot( matW2S_3, P4 ) );
+	if ( clip0.z < 1.0f )
+		return 0.0f;
+
+	const float3 clipR = float3( dot( matW2S_0.xyz, R ), dot( matW2S_1.xyz, R ), dot( matW2S_3.xyz, R ) );
+	float flMaxDist = 3000.0f;
+	if ( clipR.z < -1e-4f )
+	{
+		const float tNear = ( 2.0f - clip0.z ) / clipR.z;
+		if ( tNear <= 1.0f )
+			return 0.0f;
+		flMaxDist = min( flMaxDist, tNear );
+	}
+
+	const float3 clip1 = clip0 + clipR * flMaxDist;
+	const float q0 = 1.0f / clip0.z;
+	const float q1 = 1.0f / max( clip1.z, 1.0f );
+	const float2 uv0 = clip0.xy * q0;
+	const float2 uv1 = clip1.xy * q1;
+
+	const float z0 = dot( P - camPos, camFwd );
+	const float z1 = z0 + dot( R, camFwd ) * flMaxDist;
+	const float zq0 = z0 * q0;
+	const float zq1 = z1 * q1;
+
+	const float2 duv = uv1 - uv0;
+	float sEnd = 1.0f;
+	if ( duv.x > 1e-5f )       sEnd = min( sEnd, ( 0.999f - uv0.x ) / duv.x );
+	else if ( duv.x < -1e-5f ) sEnd = min( sEnd, ( 0.001f - uv0.x ) / duv.x );
+	if ( duv.y > 1e-5f )       sEnd = min( sEnd, ( 0.999f - uv0.y ) / duv.y );
+	else if ( duv.y < -1e-5f ) sEnd = min( sEnd, ( 0.001f - uv0.y ) / duv.y );
+	if ( sEnd <= 1e-4f )
+		return 0.0f;
+
+	const int stepsClamped = clamp( maxSteps, 10, 18 );
+	const float fSteps = (float)stepsClamped;
+	const float invSteps = 1.0f / fSteps;
+	const float flJit = ( SSR_IGN( screenPx ) - 0.5f ) * 0.25f;
+
+	float sPrev = 0.0f;
+	float prevRayZ = z0;
+	float prevBehind = -1.0f;
+	float prevD = z0;
+	bool bHit = false;
+	float hitA = 0.0f;
+	float hitB = 0.0f;
+	float hitStepDZ = 16.0f;
+	int hitStep = 0;
+
+	// Keep loop termination directly in the for-header with zero explicit `break;` statements!
+	[loop]
+	for ( int i = 1; i <= 18 && !bHit && (float)i <= fSteps; i++ )
+	{
+		const float uStep = saturate( ( (float)i + flJit ) * invSteps );
+		const float s = sEnd * ( uStep * ( 0.45f + uStep * ( 0.80f - 0.25f * uStep ) ) );
+		const float2 uv = uv0 + duv * s;
+		const float rayZ = lerp( zq0, zq1, s ) / max( lerp( q0, q1, s ), 1e-6f );
+
+		const float d = tex2Dlod( sDepthMip, float4( clamp( uv * mip1SB.xy + mip1SB.zw, mip1Lim.xy, mip1Lim.zw ), 0.0f, 0.0f ) ).x;
+		const float stepDZ = abs( rayZ - prevRayZ );
+		const float surfDZ = ( prevD > 2.5f ) ? min( abs( d - prevD ), 80.0f ) : 48.0f;
+		const float behind = rayZ - d;
+		const float flCrossMargin = 2.5f + rayZ * 0.012f;
+		const float flCoarseMaxThick = stepDZ * 1.45f + surfDZ * 0.90f + flCrossMargin;
+
+		if ( d > 2.5f && behind > ( ( i == 1 ) ? 0.5f : 0.0f ) && ( prevBehind < flCrossMargin ) && behind < flCoarseMaxThick )
+		{
+			bHit = true;
+			hitA = sPrev;
+			hitB = s;
+			hitStepDZ = stepDZ;
+			hitStep = i;
+		}
+		else
+		{
+			sPrev = s;
+			prevRayZ = rayZ;
+			prevBehind = ( d > 2.5f ) ? behind : -1000.0f;
+			prevD = ( d > 2.5f ) ? d : 0.0f;
+		}
+	}
+
+	if ( !bHit )
+		return 0.0f;
+
+	// 4-step binary refinement (16x precision) in L2-resident Mip 1
+	float a = hitA;
+	float b = hitB;
+	float2 uvHit = uv0 + duv * b;
+	[unroll]
+	for ( int k = 0; k < 4; k++ )
+	{
+		const float m = ( a + b ) * 0.5f;
+		const float2 uvm = uv0 + duv * m;
+		const float rayZm = lerp( zq0, zq1, m ) / max( lerp( q0, q1, m ), 1e-6f );
+		const float dm = tex2Dlod( sDepthMip, float4( clamp( uvm * mip1SB.xy + mip1SB.zw, mip1Lim.xy, mip1Lim.zw ), 0.0f, 0.0f ) ).x;
+		if ( dm > 2.5f && ( rayZm - dm ) > 0.0f )
+		{
+			b = m;
+			uvHit = uvm;
+		}
+		else
+		{
+			a = m;
+		}
+	}
+
+	const float rayZf = lerp( zq0, zq1, b ) / max( lerp( q0, q1, b ), 1e-6f );
+	const float dFinal = tex2Dlod( sDepthMip, float4( clamp( uvHit * mip1SB.xy + mip1SB.zw, mip1Lim.xy, mip1Lim.zw ), 0.0f, 0.0f ) ).x;
+	const float behindFinal = rayZf - dFinal;
+	const float flFinalThick = clamp( 5.0f + rayZf * 0.022f, 5.0f, 36.0f ) + hitStepDZ * 0.12f;
+	if ( dFinal <= 2.5f || behindFinal < -2.5f || behindFinal > flFinalThick )
+		return 0.0f;
+
+	const float3 nHit = DecodeOctNormal( tex2Dlod( sNormalsFull, float4( uvHit, 0.0f, 0.0f ) ).rg );
+	const float flBackface = saturate( ( 0.25f - dot( R, nHit ) ) * ( 1.0f / 0.35f ) );
+	if ( flBackface < 0.01f )
+		return 0.0f;
+
 	const float2 edge = min( uvHit, 1.0f - uvHit );
 	const float edgeFade = smoothstep( 0.0f, flEdgeFeather, edge.x ) * smoothstep( 0.0f, flEdgeFeather * 0.85f, edge.y );
 	const float distFade = saturate( 1.0f - (float)hitStep / fSteps * 0.15f );

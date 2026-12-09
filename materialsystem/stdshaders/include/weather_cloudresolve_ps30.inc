@@ -11,18 +11,36 @@
 #include "shaderlib/cshader.h"
 class weather_cloudresolve_ps30_Static_Index
 {
+	unsigned int m_nCHECKER : 2;
+#ifdef _DEBUG
+	bool m_bCHECKER : 1;
+#endif	// _DEBUG
 public:
+	void SetCHECKER( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nCHECKER = i;
+#ifdef _DEBUG
+		m_bCHECKER = true;
+#endif	// _DEBUG
+	}
+
 	weather_cloudresolve_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
+		m_nCHECKER = 0;
+#ifdef _DEBUG
+		m_bCHECKER = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bCHECKER );
+		return ( 1 * m_nCHECKER ) + 0;
 	}
 };
 
-#define shaderStaticTest_weather_cloudresolve_ps30 1
+#define shaderStaticTest_weather_cloudresolve_ps30 psh_forgot_to_set_static_CHECKER
 
 
 class weather_cloudresolve_ps30_Dynamic_Index

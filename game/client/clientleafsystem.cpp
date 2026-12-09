@@ -1672,8 +1672,12 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 		{
 			bool bTwoPass = ((renderable.m_Flags & RENDER_FLAGS_TWOPASS) != 0) && ( nAlpha == 255 );	// Two pass?
 
-			// Add to appropriate list if drawing translucent objects (shadow depth mapping will skip this)
-			if ( info.m_bDrawTranslucentObjects ) 
+			// Add to appropriate list if drawing translucent objects. In shadow depth views, still collect
+			// studio models & static props so CBaseWorldViewDeferred::DrawTranslucentModelsOpaqueParts can
+			// rasterize their opaque submeshes (vehicles with glass, fading props without $mostlyopaque).
+			const bool bShadowStudioOpaque = !info.m_bDrawTranslucentObjects && !bTwoPass &&
+				( ( renderable.m_Flags & ( RENDER_FLAGS_STUDIO_MODEL | RENDER_FLAGS_STATIC_PROP ) ) != 0 );
+			if ( info.m_bDrawTranslucentObjects || bShadowStudioOpaque ) 
 			{
 				AddRenderableToRenderList( *info.m_pRenderList, renderable.m_pRenderable, 
 					worldListLeafIndex, (RenderGroup_t)renderable.m_RenderGroup, handle, bTwoPass );

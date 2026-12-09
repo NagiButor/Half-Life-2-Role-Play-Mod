@@ -228,7 +228,9 @@ void CDeferredLightContainer::ReadWorldLight( int index, def_light_t &l )
 	l.flSpotCone_Inner = tmp.y;
 	l.flSpotCone_Outer = tmp.z;
 
-	ReadEncodedDataInt( index, l.iStyleSeed, l.iCookieIndex, l.iFlags, l.iLighttype );
+	uint8 uEncodedFlags = 0;
+	ReadEncodedDataInt( index, l.iStyleSeed, l.iCookieIndex, uEncodedFlags, l.iLighttype );
+	l.iFlags = uEncodedFlags;
 }
 
 #endif

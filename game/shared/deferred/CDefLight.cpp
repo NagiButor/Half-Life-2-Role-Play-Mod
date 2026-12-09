@@ -2,6 +2,10 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_verbose.h"
+#ifdef CLIENT_DLL
+#include "deferred/deferred_shadowcache.h"
+#include "deferred/deferred_lightreach.h"
+#endif
 
 #include "tier0/memdbgon.h"
 
@@ -167,6 +171,18 @@ CDeferredLight::CDeferredLight()
 	m_iDefFlagsBase = 0;
 	m_bSwitchedOn = true;
 	m_bAutoShadow = true;
+	// Sane defaults for dynamic ent_create light_deferred (overwritten by any explicit map KeyValues)
+	m_flRadius = 256.0f;
+	m_flFalloffPower = 2.0f;
+	m_flSpotConeInner = 35.0f;
+	m_flSpotConeOuter = 45.0f;
+	m_iVisible_Dist = 2048;
+	m_iVisible_FadeRange = 512;
+	m_iShadow_Dist = 1536;
+	m_iShadow_FadeRange = 512;
+#if DEFCFG_CONFIGURABLE_VOLUMETRIC_LOD
+	m_iVolumeSamples = 28;
+#endif
 #else
 	m_pLight = NULL;
 	m_bLightRegistered = false;
@@ -507,7 +523,14 @@ void CDeferredLight::ApplyDataToLight()
 	m_pLight->flStyle_Smooth = GetStyle_Smooth();
 	m_pLight->flStyle_Speed = GetStyle_Speed();
 
+	const uint8 iOldLightType = m_pLight->iLighttype;
 	m_pLight->iLighttype = GetLight_Type();
+	if ( iOldLightType != m_pLight->iLighttype )
+	{
+		DeferredShadowCache_OnLightRemoved( m_pLight );
+		DeferredLightReach_OnLightRemoved( m_pLight );
+		m_pLight->ClearReachBounds();
+	}
 	m_pLight->iFlags >>= DEFLIGHT_FLAGS_MAX_SHARED_BITS;
 	m_pLight->iFlags <<= DEFLIGHT_FLAGS_MAX_SHARED_BITS;
 	m_pLight->iFlags |= GetLight_Flags();
@@ -630,8 +653,8 @@ void CDeferredLight::UpdateOnRemove()
 		if ( DeferredVerboseLevel() >= 1 )
 			DevMsg( "light_deferred[%d] UpdateOnRemove\n", entindex() );
 
-		if ( m_bLightRegistered )
-			GetLightingManager()->RemoveLight( m_pLight );
+		GetLightingManager()->RemoveLight( m_pLight );
+		GetLightingManager()->NotifyLightDestroyed( m_pLight );
 		m_bLightRegistered = false;
 		delete m_pLight;
 		m_pLight = NULL;

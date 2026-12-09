@@ -275,14 +275,13 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 
 	if ( bFirst || m_flBlendDuration <= 0.0f )
 	{
-		// level start / load / instant change: snap
+		// level start / load / instant change: snap weather & surface wetness/puddles immediately
 		m_From = m_Current = m_To;
 		m_flBlendDuration = 0.0f;
+		m_flWetness = m_To.flWetness;
+		m_flPuddles = SmoothStep01( ( m_To.flWetness - 0.5f ) * 2.0f );
 		if ( bFirst )
 		{
-			// start wet if it's already raining
-			m_flWetness = m_To.flWetness;
-			m_flPuddles = SmoothStep01( ( m_To.flWetness - 0.5f ) * 2.0f );
 			m_flWindYaw = pWeather->GetWindYaw();
 			float s, c;
 			SinCos( DEG2RAD( m_flWindYaw ), &s, &c );

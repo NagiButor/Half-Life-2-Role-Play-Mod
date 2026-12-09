@@ -230,6 +230,41 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL ] != NULL )
 		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL ]->SaveToFile( filesystem, "materials/deferred/lightpass_global.vmt", "MOD" );
 
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ]->SetInt( "$pass", 0 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ]->SaveToFile( filesystem, "materials/deferred/lightpass_global_classify.vmt", "MOD" );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ]->SetInt( "$pass", 1 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ]->SetString( "$masktex", "_rt_hl2rpm_ssao_blur" );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ]->SaveToFile( filesystem, "materials/deferred/lightpass_global_dilate.vmt", "MOD" );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ]->SetInt( "$pass", 4 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ]->SaveToFile( filesystem, "materials/deferred/lightpass_global_tag.vmt", "MOD" );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ]->SetInt( "$pass", 2 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ]->SaveToFile( filesystem, "materials/deferred/lightpass_global_flat.vmt", "MOD" );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ]->SetInt( "$pass", 3 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ]->SaveToFile( filesystem, "materials/deferred/lightpass_global_edge.vmt", "MOD" );
+	}
+
 	m_pKV_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ] = new KeyValues( "LIGHTING_WORLD" );
 	if ( m_pKV_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ] != NULL )
 		m_pKV_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ]->SaveToFile( filesystem, "materials/deferred/lightpass_point_fs.vmt", "MOD" );
@@ -258,6 +293,11 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 
 	// Find the materials
 	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL ] = materials->FindMaterial( "deferred/lightpass_global", NULL );
+	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] = materials->FindMaterial( "deferred/lightpass_global_classify", NULL );
+	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] = materials->FindMaterial( "deferred/lightpass_global_dilate", NULL );
+	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] = materials->FindMaterial( "deferred/lightpass_global_tag", NULL );
+	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] = materials->FindMaterial( "deferred/lightpass_global_flat", NULL );
+	m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] = materials->FindMaterial( "deferred/lightpass_global_edge", NULL );
 	m_pMat_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ] = materials->FindMaterial( "deferred/lightpass_point_fs", NULL );
 	m_pMat_Def[ DEF_MAT_LIGHT_POINT_WORLD ] = materials->FindMaterial( "deferred/lightpass_point_w", NULL );
 	m_pMat_Def[ DEF_MAT_LIGHT_SPOT_FULLSCREEN ] = materials->FindMaterial( "deferred/lightpass_spot_fs", NULL );
@@ -449,6 +489,41 @@ void CDeferredManagerClient::InitializeDeferredMaterials()
 	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL ] = new KeyValues( "LIGHTING_GLOBAL" );
 	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL ] != NULL )
 		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL ] = materials->CreateMaterial( "__lightpass_global", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL ] );
+
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ]->SetInt( "$pass", 0 );
+		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] = materials->CreateMaterial( "__lightpass_global_classify", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_CLASSIFY ] );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ]->SetInt( "$pass", 1 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ]->SetString( "$masktex", "_rt_hl2rpm_ssao_blur" );
+		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] = materials->CreateMaterial( "__lightpass_global_dilate", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_DILATE ] );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ]->SetInt( "$pass", 4 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] = materials->CreateMaterial( "__lightpass_global_tag", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_TAG ] );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ]->SetInt( "$pass", 2 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] = materials->CreateMaterial( "__lightpass_global_flat", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_FLAT ] );
+	}
+	m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] = new KeyValues( "LIGHTING_GLOBAL" );
+	if ( m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] != NULL )
+	{
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ]->SetInt( "$pass", 3 );
+		m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ]->SetString( "$masktex", "_rt_hl2rpm_ssr" );
+		m_pMat_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] = materials->CreateMaterial( "__lightpass_global_edge", m_pKV_Def[ DEF_MAT_LIGHT_GLOBAL_EDGE ] );
+	}
 
 	m_pKV_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ] = new KeyValues( "LIGHTING_WORLD" );
 	if ( m_pKV_Def[ DEF_MAT_LIGHT_POINT_FULLSCREEN ] != NULL )

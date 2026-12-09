@@ -44,6 +44,7 @@ const float3 g_vecFrustumRight				: register( c4 );
 const float3 g_vecFrustumUp					: register( c5 );
 const float2 g_vecHalfScreenTexel			: register( c6 );
 #endif
+const float4 g_vecShadowTexel				: register( c7 ); // xy = 1/atlasW, 1/atlasH for D3D9 half-texel + cube tile guard
 
 sampler sMixedSampler[FREE_LIGHT_SAMPLERS]						: register( FIRST_LIGHT_SAMPLER_FXC );
 const float4 g_flMixedData[MAX_LIGHTDATA_CONSTANT_ROWS]			: register( FIRST_SHARED_LIGHTDATA_CONSTANT_FXC );
@@ -73,12 +74,12 @@ float VolumPhaseHG( float g, float cosTheta )
 	return ( 1.0f - g2 ) / ( denom * sqrt( denom ) );
 }
 
-// Fast animated 3D volumetric dust/mist swirl (0.76 .. 1.24 modulation)
+// Fast 2-trig animated 3D volumetric dust/mist swirl (0.76 .. 1.24 modulation, -50% trig vs 4 nested sin/cos!)
 float VolumMist3D( float3 p, float t )
 {
 	const float3 q = p * 0.017f + float3( t * 0.12f, t * 0.08f, -t * 0.09f );
-	const float w1 = sin( q.x + cos( q.y * 1.3f + q.z * 0.7f ) );
-	const float w2 = sin( q.y * 1.9f - sin( q.z * 1.7f - q.x * 1.1f ) + t * 0.21f );
+	const float w1 = sin( q.x + q.z * 0.75f );
+	const float w2 = cos( q.y * 1.85f - q.x * 0.95f + q.z * 0.55f + t * 0.21f );
 	return 1.0f + ( w1 * 0.55f + w2 * 0.45f ) * 0.24f * g_vecVolParams.w;
 }
 
@@ -102,10 +103,13 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float rayLen = length( vecWorldRay );
 	const float3 rd = vecWorldRay / max( rayLen, 1e-5f );
 
-	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample!)
-	float flDepth = ( g_vecDepthMipInfo.z > 4.0f )
-		? SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo )
-		: tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
+	// Sample Quarter-Res Mip 2 depth (exact parity with bilateral blur & upsample; [branch] prevents SM3.0 double fetch!)
+	float flDepth;
+	[branch]
+	if ( g_vecDepthMipInfo.z > 4.0f )
+		flDepth = SampleDepthPyramid( sDepthMip, vecTexcoords, 2, g_vecDepthMipInfo );
+	else
+		flDepth = tex2Dlod( sDepthFull, float4( vecTexcoords, 0.0f, 0.0f ) ).x;
 
 	const float flSceneDist = ( flDepth <= 0.1f ) ? 8192.0f : ( flDepth * rayLen );
 
@@ -124,62 +128,98 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float pathLen = tEnd - tStart;
 	clip( pathLen - 0.5f );
 
-	const int iSteps = clamp( (int)g_vecVolParams.x, 12, 48 );
-	const float dt = pathLen / (float)iSteps;
+	// Adaptive chord-length step budget: honors r_deferred_volumetrics_samples (default 20, up to 48);
+	// short foreground/occluded chords & outer sphere rims keep higher world-unit density with 10..iMaxSteps (~-45% DPSM fetches!).
+	const int iMaxSteps = clamp( (int)g_vecVolParams.x, 10, 48 );
+	const float chordFrac = saturate( pathLen / ( lightRadius * 1.65f ) );
+	const int iSteps = clamp( (int)ceil( (float)iMaxSteps * sqrt( chordFrac ) ), 10, iMaxSteps );
+	const float fSteps = (float)iSteps;
+	const float dt = pathLen / fSteps;
 	const float flJitter = SSR_IGN( In.vScreenPos );
 
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
 	const float3x3 matRotation = float3x3( g_flMixedData[ 3 ].xyz, g_flMixedData[ 4 ].xyz, g_flMixedData[ 5 ].xyz );
 	const bool bLegacyShadow = ( g_flMixedData[ 2 ].w < 0.0f );
 	const float flShadowMin = abs( g_flMixedData[ 2 ].w );
+	// Pass zero shadowMin floor into lookup (preserve sign bit for legacy DPSM) so occluded rays NEVER leak
+	// flShadowFade*(1-flShadowFade) glow through solid models during shadow distance fade!
+	const float flShadowModeParam = bLegacyShadow ? -1e-5f : 0.0f;
 #endif
 
+	const float lightRadius2 = lightRadius * lightRadius;
+	const float ocDot = c + lightRadius2;
 	const float flFalloffPow = g_flMixedData[ 1 ].w;
 	const float sigmaS = 0.00058f * g_vecVolParams.z;
 	const float sigmaT = 0.00042f * g_vecVolParams.z;
+	const float sigmaTdt = sigmaT * dt;
+	const float baseStepT = exp2( -sigmaTdt * 1.442695f );
 	const float flTime = g_vecVolParams.y;
+	const bool bUseMist = ( g_vecVolParams.w > 0.001f );
 
 	float3 inscatter = 0.0f;
 	float transmittance = 1.0f;
 	float t = tStart + dt * flJitter;
 
+	// Keep loop termination directly in the for-header with zero explicit `break;` statements:
+	// D3DCompiler_47 ps_3_0 miscompiles `if (...) break;` into `break_ne -cN, -cN` (a NOP!) when `-1` is pooled,
+	// whereas for-header conditions emit a real hardware break_ge/break_ne and prevent marching past flSceneDist!
 	[loop]
-	for ( int i = 0; i < 48; i++ )
+	for ( int i = 0; i < 48 && (float)i < fSteps && transmittance >= 0.01f; i++ )
 	{
-		if ( i >= iSteps )
-			break;
-
-		const float3 worldPos = g_vecViewOrigin + rd * t;
-		const float3 lightToPos = worldPos - lightPos;
-		const float dist = length( lightToPos );
-
-		if ( dist < lightRadius )
+		const float dist2 = max( t * t + 2.0f * b * t + ocDot, 0.0f );
+		if ( t < tEnd && dist2 < lightRadius2 )
 		{
-			// Smooth soft core clamp prevents harsh pinpoint spikes right on the bulb
-			const float effDist = max( dist, lightRadius * 0.08f );
-			const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow );
+			const float3 lightToPos = oc + rd * t;
+			const float invDist = rsqrt( max( dist2, 1e-6f ) );
+			const float dist = dist2 * invDist;
 
-			// Forward Mie scattering + isotropic base (soft glowing halo when looking toward the bulb)
-			const float cosTheta = dot( -lightToPos / max( dist, 1e-3f ), rd );
-			const float phase = 0.45f + 0.55f * VolumPhaseHG( 0.48f, cosTheta );
-
+			// Test shadow visibility FIRST so occluded steps skip falloff, HG phase, and 4x trig VolumMist3D!
 			float3 vis = 1.0f;
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
-			const float3 vecRot = mul3x3( lightToPos, matRotation );
-			const float3 vecShadow = bLegacyShadow ? vecRot : lightToPos;
+			float3 vecShadow = lightToPos;
+			if ( bLegacyShadow )
+				vecShadow = mul3x3( lightToPos, matRotation );
 			vis = PerformDualParaboloidShadow( sMixedSampler[ 0 ],
-				vecShadow, float4( 0, 0, 0, 0 ), float4( 0, 0, 0, 0 ),
-				dist, lightRadius, g_flMixedData[ 2 ].w, 1.0f );
+				vecShadow, g_vecShadowTexel, float4( 0, 0, 0, 0 ),
+				dist, lightRadius, flShadowModeParam, 1.0f );
 #if NUM_SHADOWED_COOKIE
-			const float3 vecCookieRaw = texCUBElod( sMixedSampler[ 1 ], float4( vecRot, 0.0f ) ).rgb;
-			vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
+			if ( vis.x > 0.001f )
+			{
+				const float3 vecRot = bLegacyShadow ? vecShadow : mul3x3( lightToPos, matRotation );
+				const float3 vecCookieRaw = texCUBElod( sMixedSampler[ 1 ], float4( vecRot, 0.0f ) ).rgb;
+				vis *= pow( max( vecCookieRaw, 0.0f ), 2.2f );
+			}
 #endif
 #endif
-			const float mist = VolumMist3D( worldPos, flTime );
-			const float nearFade = smoothstep( 12.0f, 40.0f, t );
-			const float stepSigma = sigmaS * mist * nearFade;
-			inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
-			transmittance *= exp( -sigmaT * mist * dt );
+			[branch]
+			if ( vis.x + vis.y + vis.z > 0.001f )
+			{
+				// Smooth soft core clamp prevents harsh pinpoint spikes right on the bulb
+				const float effDist = max( dist, lightRadius * 0.08f );
+				const float flFalloff = DeferredLightFalloff( effDist, lightRadius, flFalloffPow );
+
+				// Forward Mie scattering + isotropic base (soft glowing halo when looking toward the bulb)
+				const float cosTheta = dot( -lightToPos * invDist, rd );
+				const float phase = 0.45f + 0.55f * VolumPhaseHG( 0.48f, cosTheta );
+
+				float mist = 1.0f;
+				float stepT = baseStepT;
+				[branch]
+				if ( bUseMist )
+				{
+					mist = VolumMist3D( g_vecViewOrigin + rd * t, flTime );
+					// First-order Beer-Lambert mist perturbation (|delta| < 0.01 -> <1e-4 error, kills per-step exp2()!)
+					stepT = baseStepT * clamp( 1.0f - ( mist - 1.0f ) * sigmaTdt, 0.5f, 1.5f );
+				}
+				const float nearFade = smoothstep( 12.0f, 40.0f, t );
+				const float stepSigma = sigmaS * mist * nearFade;
+				inscatter += vis * ( flFalloff * phase * stepSigma * transmittance * dt );
+				transmittance *= stepT;
+			}
+			else
+			{
+				transmittance *= baseStepT;
+			}
 		}
 
 		t += dt;
@@ -191,7 +231,8 @@ PS_OUTPUT main( const PS_INPUT In )
 #if NUM_SHADOWED || NUM_SHADOWED_COOKIE
 	Out.vColor_0.rgb *= saturate( 1.0f - flShadowMin );
 #endif
-	// Soft firefly clamp in FP16 HDR
+	// Soft firefly clamp in FP16 HDR + skip zero additive ROP RMW
 	Out.vColor_0.rgb = min( max( Out.vColor_0.rgb, 0.0f ), 4.0f );
+	clip( dot( Out.vColor_0.rgb, 1.0f ) - 1e-5f );
 	return Out;
 }

@@ -6,6 +6,8 @@
 //
 //=============================================================================//
 
+// DYNAMIC: "HAS_DUST" "0..1"
+
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
@@ -53,14 +55,18 @@ float CloudShadow( float3 p )
 
 float PhaseHG( float g, float cosTheta )
 {
-	return ( 1.0 - g * g ) / pow( max( 1.0 + g * g - 2.0 * g * cosTheta, 1e-3 ), 1.5 ) * ( 1.0 / ( 4.0 * 3.14159265 ) );
+	const float denom = max( 1.0 + g * g - 2.0 * g * cosTheta, 1e-3 );
+	return ( 1.0 - g * g ) / ( denom * sqrt( denom ) ) * ( 1.0 / ( 4.0 * 3.14159265 ) );
 }
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	float depth = ( g_vecDepthMipInfo.z > 4.0f )
-		? SampleDepthPyramid( sDepthMip, In.vTexCoord, 2, g_vecDepthMipInfo )
-		: tex2D( sDepthMip, In.vTexCoord ).x;
+	float depth;
+	[branch]
+	if ( g_vecDepthMipInfo.z > 4.0f )
+		depth = SampleDepthPyramid( sDepthMip, In.vTexCoord, 2, g_vecDepthMipInfo );
+	else
+		depth = tex2Dlod( sDepthMip, float4( In.vTexCoord, 0, 0 ) ).x;
 	float rayLen = length( In.vecWorldRay );
 	float3 rd = In.vecWorldRay / rayLen;
 
@@ -74,7 +80,6 @@ float4 main( const PS_INPUT In ) : COLOR
 	// a window's beam a few dozen units wide fell between the evenly spaced samples of the whole
 	// distance (100+ units apart) and no beam was ever seen indoors
 	const float invSteps = 1.0 / steps;
-	const bool bDust = g_vecDust.z > 0.5 && g_vecDust.y > 0.0;
 
 	const float k = g_vecFog.y * 0.001;
 	const float nightFactor = saturate( g_vecParams.w );
@@ -82,22 +87,33 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float volStrength = max( g_vecFog.w, lerp( 0.24, 0.14, nightFactor ) );
 	const float sigma0 = ( 0.00022 + g_vecFog.x * 0.00075 ) * volStrength;
 
-	// HL2RPM: hoist affine world->cascade and world->rainmap projections out of the raymarch loop
+	// HL2RPM: hoist affine world->cascade (with atlas UVTransform + depth bias pre-baked!) and world->rainmap projections
 	const float4 ro4 = float4( g_vecViewOrigin, 1.0 );
 	const float4 rd4 = float4( rd, 0.0 );
 	float3 csmStart[4];
 	float3 csmStep[4];
+	float4 csmBounds[4];
 	[unroll]
 	for ( int c = 0; c < 4; c++ )
 	{
-		csmStart[c] = mul( ro4, g_matOrtho[c] );
-		csmStep[c] = mul( rd4, g_matOrtho[c] );
+		const float3 s0 = mul( ro4, g_matOrtho[c] );
+		const float3 st = mul( rd4, g_matOrtho[c] );
+		csmStart[c] = float3( s0.xy * g_vecUVTransform[c].zw + g_vecUVTransform[c].xy, s0.z - 0.0005 );
+		csmStep[c] = float3( st.xy * g_vecUVTransform[c].zw, st.z );
+		csmBounds[c] = float4(
+			g_vecUVTransform[c].xy + g_vecUVTransform[c].zw * 0.003,
+			g_vecUVTransform[c].xy + g_vecUVTransform[c].zw * 0.997 );
 	}
+#if HAS_DUST
 	const float3 rainStart = float3( dot( g_matRainMap[0], ro4 ), dot( g_matRainMap[1], ro4 ), dot( g_matRainMap[2], ro4 ) );
 	const float3 rainStep = float3( dot( g_matRainMap[0].xyz, rd ), dot( g_matRainMap[1].xyz, rd ), dot( g_matRainMap[2].xyz, rd ) );
+#endif
 
 	// Gentle cloud shadow modulation (keep floor so overcast/broken sky shafts aren't double-darkened with flSunIntensity)
-	const float cloudLit = ( g_vecCloud0.x > 0.01 ) ? lerp( 0.55, 1.0, CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) ) ) : 1.0;
+	float cloudLit = 1.0;
+	[branch]
+	if ( g_vecCloud0.x > 0.01 )
+		cloudLit = lerp( 0.55, 1.0, CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) ) );
 
 	// (the haze and the indoor dust apart: they scatter differently, see below)
 	float inscatter = 0.0;
@@ -128,47 +144,45 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float sigmaFog = sigma0 * exp2( -kLog2 * max( pz - g_vecFog.z, 0.0 ) );
 		float covered = 0.0;
 		float sigmaDust = 0.0;
+#if HAS_DUST
+		const float3 ruvz = rainStart + rainStep * t;
+		if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) && ruvz.z >= 0.0 && ruvz.z <= 1.0 )
+			covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
 		[branch]
-		if ( bDust )
+		if ( covered > 0.001f )
 		{
-			const float3 ruvz = rainStart + rainStep * t;
-			if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) && ruvz.z >= 0.0 && ruvz.z <= 1.0 )
-				covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
-			if ( covered > 0.001f )
-			{
-				const float3 worldP = g_vecViewOrigin + rd * t;
-				const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
-				sigmaDust = g_vecDust.y * covered * dustSwirl;
-			}
+			const float3 worldP = g_vecViewOrigin + rd * t;
+			const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
+			sigmaDust = g_vecDust.y * covered * dustSwirl;
 		}
-		// Select the tightest CSM cascade covering this march sample (view-fitted cascades are
-		// centered ahead of the camera, so monotone curC advancement latched curC=4 on early steps!).
+#endif
+		// Select the tightest CSM cascade covering this march sample (atlas UVTransform, bias, and tile bounds pre-baked!)
 		float lit = 1.0;
 		const float3 uvz0 = csmStart[0] + csmStep[0] * t;
-		if ( all( uvz0.xy > 0.003 ) && all( uvz0.xy < 0.997 ) && uvz0.z >= 0.0 && uvz0.z <= 1.0 )
+		if ( all( uvz0.xy > csmBounds[0].xy ) && all( uvz0.xy < csmBounds[0].zw ) && uvz0.z >= -0.0005 && uvz0.z <= 0.9995 )
 		{
-			lit = tex2Dlod( sShadowDepth, float4( uvz0.xy * g_vecUVTransform[0].zw + g_vecUVTransform[0].xy, uvz0.z - 0.0005, 0 ) ).x;
+			lit = tex2Dlod( sShadowDepth, float4( uvz0, 0 ) ).x;
 		}
 		else
 		{
 			const float3 uvz1 = csmStart[1] + csmStep[1] * t;
-			if ( all( uvz1.xy > 0.003 ) && all( uvz1.xy < 0.997 ) && uvz1.z >= 0.0 && uvz1.z <= 1.0 )
+			if ( all( uvz1.xy > csmBounds[1].xy ) && all( uvz1.xy < csmBounds[1].zw ) && uvz1.z >= -0.0005 && uvz1.z <= 0.9995 )
 			{
-				lit = tex2Dlod( sShadowDepth, float4( uvz1.xy * g_vecUVTransform[1].zw + g_vecUVTransform[1].xy, uvz1.z - 0.0005, 0 ) ).x;
+				lit = tex2Dlod( sShadowDepth, float4( uvz1, 0 ) ).x;
 			}
 			else
 			{
 				const float3 uvz2 = csmStart[2] + csmStep[2] * t;
-				if ( all( uvz2.xy > 0.003 ) && all( uvz2.xy < 0.997 ) && uvz2.z >= 0.0 && uvz2.z <= 1.0 )
+				if ( all( uvz2.xy > csmBounds[2].xy ) && all( uvz2.xy < csmBounds[2].zw ) && uvz2.z >= -0.0005 && uvz2.z <= 0.9995 )
 				{
-					lit = tex2Dlod( sShadowDepth, float4( uvz2.xy * g_vecUVTransform[2].zw + g_vecUVTransform[2].xy, uvz2.z - 0.0005, 0 ) ).x;
+					lit = tex2Dlod( sShadowDepth, float4( uvz2, 0 ) ).x;
 				}
 				else
 				{
 					const float3 uvz3 = csmStart[3] + csmStep[3] * t;
-					if ( all( uvz3.xy > 0.003 ) && all( uvz3.xy < 0.997 ) && uvz3.z >= 0.0 && uvz3.z <= 1.0 )
+					if ( all( uvz3.xy > csmBounds[3].xy ) && all( uvz3.xy < csmBounds[3].zw ) && uvz3.z >= -0.0005 && uvz3.z <= 0.9995 )
 					{
-						lit = tex2Dlod( sShadowDepth, float4( uvz3.xy * g_vecUVTransform[3].zw + g_vecUVTransform[3].xy, uvz3.z - 0.0005, 0 ) ).x;
+						lit = tex2Dlod( sShadowDepth, float4( uvz3, 0 ) ).x;
 					}
 					else if ( covered > 0.5 )
 					{
@@ -225,9 +239,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
 		if ( g_vecDust.w < 4.5 )
 		{
-			const float covEnd = ( all( uvz.xy >= 0.0 ) && all( uvz.xy <= 1.0 ) )
-				? ( 1.0 - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecDust.x, 0 ) ).x )
-				: 0.0;
+			float covEnd = 0.0;
+			if ( all( uvz.xy >= 0.0 ) && all( uvz.xy <= 1.0 ) )
+				covEnd = 1.0 - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecDust.x, 0 ) ).x;
 			return float4( 0, covEnd * 0.5, 0, 1 );
 		}
 		return float4( saturate( uvz.xy ) * 0.5, saturate( uvz.z ) * 0.5, 1 );

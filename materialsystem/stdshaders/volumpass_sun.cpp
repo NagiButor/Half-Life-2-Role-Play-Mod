@@ -52,8 +52,10 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_hl2rpm_depth_mip (Quarter-Res Mip 2!)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // CSM shadow depth
+			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER1 );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // weather map
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // rain map depth (indoor dust)
+			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER3 );
 			pShaderShadow->EnableSRGBWrite( false ); // Linear FP16 into _rt_VolumAccum_0
 
 			// adds to whatever point/spot volumetrics are already in the buffer
@@ -75,11 +77,15 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
 			const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+			ITexture *pRainDepth = GetDeferredExt()->GetTexture_RainMap();
+			const bool bRainMap = w.bRainMapValid && pRainDepth != NULL;
+			const bool bHasDust = bRainMap && ( r_weather_sunshafts_dust.GetFloat() > 0.0f );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( volumpass_sun_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_DUST, bHasDust ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( volumpass_sun_ps30 );
 
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
@@ -105,7 +111,7 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderAPI->SetPixelShaderConstant( 61, w.vecCloudParams1.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 62, w.vecWind.Base(), 1, true );
 
-			static const float s_flSteps[4] = { 0.0f, 10.0f, 14.0f, 18.0f };
+			static const float s_flSteps[4] = { 0.0f, 8.0f, 11.0f, 14.0f };
 			static ConVarRef r_weather_sunshafts( "r_weather_sunshafts" );
 			const int iQuality = r_weather_sunshafts.IsValid() ? clamp( r_weather_sunshafts.GetInt(), 0, 3 ) : 2;
 			float flParams[4] = { s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
@@ -125,8 +131,6 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 
 			// HL2RPM: gentle indoor dust under roofs (rain map depth) — active smoothly even when standing
 			// in a doorway or looking into an archway/window from outside, while deeper rooms get a subtle boost.
-			ITexture *pRainDepth = GetDeferredExt()->GetTexture_RainMap();
-			const bool bRainMap = w.bRainMapValid && pRainDepth != NULL;
 			if ( bRainMap )
 				BindTexture( SHADER_SAMPLER3, pRainDepth );
 			else

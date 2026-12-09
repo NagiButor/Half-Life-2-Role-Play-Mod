@@ -16,6 +16,13 @@
 //
 //=============================================================================//
 
+// DYNAMIC: "TONEMAP_MODE"  "0..3"
+// DYNAMIC: "SKIN_SSS"      "0..1"
+// DYNAMIC: "OPTICAL_FX"    "0..1"
+// DYNAMIC: "IS_HDR"        "0..1"
+// DYNAMIC: "HAS_VOL_BLEND" "0..1"
+// SKIP: !$IS_HDR && $HAS_VOL_BLEND
+
 #include "common_ps_fxc.h"
 #include "common_pbr_fxc.h"
 #include "hl2rpm_post_common.h"
@@ -24,8 +31,16 @@ sampler sFrame			: register( s0 );	// linear FP16 HDR scene (or fallback LDR)
 sampler sBloom			: register( s1 );	// bloom, half resolution (top left of its target)
 sampler sLum			: register( s2 );	// adapted log luminance (1x1): r; b sun visibility
 sampler sDirt			: register( s3 );	// lens dirt (r)
-sampler sDepth			: register( s4 );	// G-Buffer linear depth (Phase 7 Gated SSSSS)
+#if SKIN_SSS || HAS_VOL_BLEND
+sampler sDepth			: register( s4 );	// G-Buffer linear depth (SSSSS + fused vol_blend)
+#endif
+#if SKIN_SSS
 sampler sNormals		: register( s5 );	// G-Buffer OctNormal + Roughness + Meta (Phase 7 Gated SSSSS)
+#endif
+#if HAS_VOL_BLEND
+sampler sVolTex			: register( s6 );	// Quarter-Res FP16 blurred volumetrics
+sampler sDepthMip		: register( s7 );	// Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+#endif
 
 const float4 g_vecTexel		: register( c0 );	// xy 1 / frame texture size, zw frame uv -> bloom uv scale
 const float4 g_vecExposure	: register( c1 );	// see PostExposure
@@ -36,8 +51,13 @@ const float4 g_vecTint		: register( c5 );	// rgb color balance, w aspect ratio
 const float4 g_vecUV		: register( c6 );	// xy bloom uv offset, zw output pixel dimensions
 const float4 g_vecFlare		: register( c7 );	// lens flare of the sun: xy screen uv, z strength (0 = off), w threshold
 const float4 g_vecGlare		: register( c8 );	// glare of the sun: rgb light x strength
-const float4 g_vecHDR		: register( c9 );	// x 1 = linear FP16 HDR input, y tonemap mode (0..3), z exposure bias, w unused
+const float4 g_vecHDR		: register( c9 );	// x 1 = linear FP16 HDR input, y tonemap mode (0..3), z exposure bias, w 1 = post-tonemap FXAA/CAS runs
 const float4 g_vecSkinSSS	: register( c10 );	// x SSSSS strength (0 = off), y 1 / aspect ratio
+#if HAS_VOL_BLEND
+const float4 g_vecVolQTex	: register( c11 );	// xy = 1/wQ, 1/hQ, zw = wQ, hQ
+const float4 g_vecVolMip2SB	: register( c12 );	// xy = mip2Scale, zw = mip2Bias
+const float4 g_vecVolMip2Lim: register( c13 );	// xy = mip2Min, zw = mip2Max
+#endif
 
 struct PS_INPUT
 {
@@ -53,21 +73,29 @@ float Hash12( float2 p )
 	return frac( ( p3.x + p3.y ) * p3.z );
 }
 
+float3 DecodeSceneTap( float3 c )
+{
+	const float3 safe = ( c >= 0.0 ) ? c : float3( 0.0, 0.0, 0.0 );
+#if IS_HDR
+	return safe;
+#else
+	return PostSRGBToLinear( safe );
+#endif
+}
+
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 uv = In.vTexCoord;
 	const float2 t = g_vecTexel.xy;
 	const float2 dc = uv - 0.5;
 	const float dc2 = dot( dc, dc );
-	const float flIsHDR = g_vecHDR.x;
 
-	// Scene fetch in linear space (keep linOrig so CA never re-reads full-res FP16 sFrame!)
-	const float3 linOrig = PostDecodeInput( tex2D( sFrame, uv ).rgb, flIsHDR );
+	// Scene fetch in linear space (compile-time HDR/LDR decode avoids 3x dead pow(2.4)/px!)
+	const float3 linOrig = DecodeSceneTap( tex2D( sFrame, uv ).rgb );
 	float3 lin = linOrig;
 
+#if SKIN_SSS
 	// Phase 7: Zero-VRAM Gated Jimenez Screen-Space Subsurface Scattering (SSSSS)
-	// Strictly gated to SHADINGMODEL_SKIN within 360u -> 0% cost on 98% of pixels,
-	// 0 MB extra VRAM, zero eye/hair/clothing/depth bleed, melts harsh HL2 face shadows into lifelike skin!
 	[branch]
 	if ( g_vecSkinSSS.x > 0.001 )
 	{
@@ -90,12 +118,13 @@ float4 main( const PS_INPUT In ) : COLOR
 				};
 				const float ign = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
 				const float ang = ign * 6.2831853;
-				const float cs = cos( ang );
-				const float sn = sin( ang );
+				float sn, cs;
+				sincos( ang, sn, cs );
 				const float radY = clamp( 0.18 / max( centerD, 18.0 ), 0.0004, 0.0024 );
 				const float2 radUV = float2( radY * g_vecSkinSSS.y, radY );
 				const float3 centerN = DecodeOctNormal( nMeta.rg );
 				const float centerLuma = dot( lin, float3( 0.2126, 0.7152, 0.0722 ) );
+				const float invLumaTolLog2 = 1.44269504 / max( centerLuma * 0.22, 0.015 );
 				const float depthTol = max( 1.5, centerD * 0.025 );
 
 				float3 sssSum = lin;
@@ -114,11 +143,11 @@ float4 main( const PS_INPUT In ) : COLOR
 					if ( tapModel == SHADINGMODEL_SKIN && !tSky && abs( tapD - centerD ) < depthTol )
 					{
 						const float nDot = saturate( dot( centerN, DecodeOctNormal( tapN.rg ) ) );
-						const float3 tapLin = PostDecodeInput( tex2Dlod( sFrame, float4( uvTap, 0, 0 ) ).rgb, flIsHDR );
+						const float3 tapLin = DecodeSceneTap( tex2Dlod( sFrame, float4( uvTap, 0, 0 ) ).rgb );
 						const float tapLuma = dot( tapLin, float3( 0.2126, 0.7152, 0.0722 ) );
-						const float lumaEdge = exp( -abs( tapLuma - centerLuma ) / max( centerLuma * 0.22, 0.015 ) );
+						const float lumaEdge = exp2( -abs( tapLuma - centerLuma ) * invLumaTolLog2 );
 						const float r2 = dot( d, d );
-						const float3 w = exp( float3( -2.5, -6.0, -14.0 ) * r2 ) * ( nDot * nDot * lumaEdge );
+						const float3 w = exp2( float3( -2.5 * 1.44269504, -6.0 * 1.44269504, -14.0 * 1.44269504 ) * r2 ) * ( nDot * nDot * lumaEdge );
 						sssSum += tapLin * w;
 						sssW += w;
 					}
@@ -128,7 +157,9 @@ float4 main( const PS_INPUT In ) : COLOR
 			}
 		}
 	}
+#endif
 
+#if OPTICAL_FX
 	// Optical lateral chromatic aberration (applied gently AFTER SSSSS as delta offset so skin scatter is preserved!)
 	[branch]
 	if ( g_vecLens.z > 0.0 && dc2 > 0.04 )
@@ -136,25 +167,130 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 ca = dc * ( dc2 * ( 4.0 * g_vecLens.z ) ) * t;
 		const float rTap = tex2Dlod( sFrame, float4( saturate( uv - ca ), 0, 0 ) ).r;
 		const float bTap = tex2Dlod( sFrame, float4( saturate( uv + ca ), 0, 0 ) ).b;
-		const float3 caLin = PostDecodeInput( float3( rTap, 0.0, bTap ), flIsHDR );
+		const float3 caLin = DecodeSceneTap( float3( rTap, 0.0, bTap ) );
 		lin.r = max( lin.r + ( caLin.r - linOrig.r ), 0.0 );
 		lin.b = max( lin.b + ( caLin.b - linOrig.b ), 0.0 );
 	}
+#endif
+
+#if HAS_VOL_BLEND
+	// Fused full-res asymmetric quadratic cross-bilateral volumetric upsample (matches volume_blend_ps30.fxc)
+	{
+		const float3 rawVolBilin = tex2Dlod( sVolTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+		const float3 volBilin = ( rawVolBilin >= 0.0f ) ? rawVolBilin : float3( 0.0f, 0.0f, 0.0f );
+		[branch]
+		if ( dot( volBilin, 1.0f ) > 0.0002f )
+		{
+			const float dFull = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
+			const bool bSkyFull = ( dFull <= 0.1f );
+
+			const float2 qTex = g_vecVolQTex.xy;
+			const float2 fCoord = uv * g_vecVolQTex.zw - 0.5f;
+			const float2 iBase = floor( fCoord );
+			const float2 fracUV = saturate( fCoord - iBase );
+			const float2 baseUV = ( iBase + 0.5f ) * qTex;
+
+			const float2 uv00 = saturate( baseUV );
+			const float2 uv10 = saturate( baseUV + float2( qTex.x, 0.0f ) );
+			const float2 uv01 = saturate( baseUV + float2( 0.0f, qTex.y ) );
+			const float2 uv11 = saturate( baseUV + qTex );
+
+			const float2 mScale = g_vecVolMip2SB.xy;
+			const float2 mBias = g_vecVolMip2SB.zw;
+			const float2 mMin = g_vecVolMip2Lim.xy;
+			const float2 mMax = g_vecVolMip2Lim.zw;
+
+			const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * mScale + mBias, mMin, mMax ), 0.0f, 0.0f ) ).x;
+			const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * mScale + mBias, mMin, mMax ), 0.0f, 0.0f ) ).x;
+			const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * mScale + mBias, mMin, mMax ), 0.0f, 0.0f ) ).x;
+			const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mScale + mBias, mMin, mMax ), 0.0f, 0.0f ) ).x;
+
+			const float4 dQ4 = float4( d00, d10, d01, d11 );
+			const float flatTol = max( dFull * 0.015f, 2.5f );
+			const float dQMin = min( min( d00, d10 ), min( d01, d11 ) );
+			const float dQMax = max( max( d00, d10 ), max( d01, d11 ) );
+			const bool bAllSky = bSkyFull && ( dQMax <= 0.1f );
+			const bool bAllFlat = !bSkyFull && ( dQMin > 0.1f ) && ( ( dQMax - dQMin ) < flatTol ) && all( abs( dQ4 - dFull ) < flatTol );
+
+			float3 finalVol;
+			[branch]
+			if ( bAllSky || bAllFlat )
+			{
+				finalVol = volBilin;
+			}
+			else
+			{
+				const float invTol = 1.0f / max( dFull * 0.03f, 4.5f );
+				const float4 bSky4 = step( dQ4, 0.1f );
+				const float4 signedDiff = dQ4 - dFull;
+				const float4 scaledR = ( signedDiff > 0.0f ) ? ( signedDiff * ( invTol * 1.6f ) ) : ( -signedDiff * invTol );
+				const float4 wDepth4 = bSkyFull
+					? bSky4
+					: ( ( 1.0f - bSky4 ) * step( scaledR, 3.5f ) * exp2( -1.442695f * scaledR * scaledR ) );
+
+				const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+				const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+				const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+				const float4 w4 = wBilin * wDepth4;
+				const float wSum = dot( w4, 1.0f );
+
+				const float3 c00 = tex2Dlod( sVolTex, float4( uv00, 0.0f, 0.0f ) ).rgb;
+				const float3 c10 = tex2Dlod( sVolTex, float4( uv10, 0.0f, 0.0f ) ).rgb;
+				const float3 c01 = tex2Dlod( sVolTex, float4( uv01, 0.0f, 0.0f ) ).rgb;
+				const float3 c11 = tex2Dlod( sVolTex, float4( uv11, 0.0f, 0.0f ) ).rgb;
+
+				if ( wSum > 1e-4f )
+				{
+					finalVol = ( c00 * w4.x + c10 * w4.y + c01 * w4.z + c11 * w4.w ) / wSum;
+				}
+				else if ( bSkyFull )
+				{
+					finalVol = volBilin;
+				}
+				else
+				{
+					const float4 bgPenalty = max( signedDiff, 0.0f ) * 1.5f;
+					const float4 diff4 = abs( signedDiff ) + bgPenalty + bSky4 * 1e8f;
+					float bestDiff = diff4.x;
+					float3 bestCol = c00;
+					if ( diff4.y < bestDiff ) { bestDiff = diff4.y; bestCol = c10; }
+					if ( diff4.z < bestDiff ) { bestDiff = diff4.z; bestCol = c01; }
+					if ( diff4.w < bestDiff ) { bestDiff = diff4.w; bestCol = c11; }
+					finalVol = ( bestDiff < 1e7f ) ? bestCol : float3( 0.0f, 0.0f, 0.0f );
+				}
+			}
+			lin += ( finalVol >= 0.0f ) ? min( finalVol, float3( 64.0f, 64.0f, 64.0f ) ) : float3( 0.0f, 0.0f, 0.0f );
+		}
+	}
+#endif
 
 	// Eye adaptation & sun visibility from GPU metering target
 	const float4 metering = tex2D( sLum, float2( 0.5, 0.5 ) );
 	const float exposure = PostExposure( metering.r, g_vecExposure ) * g_vecHDR.z;
-	const float sunSeen = saturate( metering.b );
 	lin *= exposure;
 
-	// Karis HDR bloom + lens dirt (sanitized against NaN/Inf before linear additive blend)
+	// Karis HDR bloom + gated lens dirt (skip sDirt fetch when unused!)
 	const float3 bloom = PostSanitizeHDR( tex2D( sBloom, min( uv * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ) ).rgb, 64.0 );
-	const float dirt = tex2D( sDirt, uv ).r;
+#if OPTICAL_FX
+	const float sunSeen = saturate( metering.b );
+	const bool bDoFlare = ( g_vecFlare.z * sunSeen > 0.0 );
+	const bool bDoGlare = ( dot( g_vecGlare.rgb, 1.0 ) * sunSeen > 0.002 );
+	float dirt = 0.0;
+	[branch]
+	if ( g_vecBloom.y > 0.0005 || bDoFlare || bDoGlare )
+		dirt = tex2Dlod( sDirt, float4( uv, 0, 0 ) ).r;
+#else
+	float dirt = 0.0;
+	[branch]
+	if ( g_vecBloom.y > 0.0005 )
+		dirt = tex2Dlod( sDirt, float4( uv, 0, 0 ) ).r;
+#endif
 	lin += bloom * ( g_vecBloom.x + dirt * g_vecBloom.y );
 
+#if OPTICAL_FX
 	// Sun lens flare (subtle cinematic optical ghosts + delicate aperture halo in Linear HDR)
 	[branch]
-	if ( g_vecFlare.z * sunSeen > 0.0 )
+	if ( bDoFlare )
 	{
 		const float2 sunUV = g_vecFlare.xy;
 		const float3 sunBloom = PostSanitizeHDR( tex2Dlod( sBloom, float4( min( sunUV * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ), 0, 0 ) ).rgb, 64.0 );
@@ -191,7 +327,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 			const float dh = length( ( uv - sunUV ) * asp );
 			const float ring = ( dh - 0.33 ) / 0.028;
-			f += float3( 1.0, 0.85, 0.7 ) * ( 0.045 * exp( -ring * ring ) );
+			f += float3( 1.0, 0.85, 0.7 ) * ( 0.045 * exp2( -ring * ring * 1.44269504 ) );
 
 			lin += src * f * ( 0.55 + 0.75 * dirt );
 		}
@@ -199,42 +335,60 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// Sun glare (optical scatter in the eye & lens)
 	[branch]
-	if ( dot( g_vecGlare.rgb, 1.0 ) * sunSeen > 0.002 )
+	if ( bDoGlare )
 	{
 		const float dg = length( ( uv - g_vecFlare.xy ) * float2( g_vecTint.w, 1.0 ) );
-		const float glare = 0.6 * exp( -dg * dg * ( 1.0 / ( 0.05 * 0.05 ) ) ) + 0.16 * exp( -dg * ( 1.0 / 0.15 ) );
+		const float glare = 0.6 * exp2( -dg * dg * ( 1.44269504 / ( 0.05 * 0.05 ) ) ) + 0.16 * exp2( -dg * ( 1.44269504 / 0.15 ) );
 		lin += g_vecGlare.rgb * ( sunSeen * glare * ( 0.85 + 0.5 * dirt ) );
 	}
+#endif
 
 	// Optical lens vignette & linear white balance before filmic tonemap
 	const float2 dv = dc * float2( g_vecTint.w, 1.0 );
 	lin *= 1.0 - g_vecLens.x * smoothstep( 0.35, 1.05, length( dv ) * 1.15 );
 	lin *= g_vecTint.rgb;
 
-	// Filmic HDR -> Display Linear [0, 1] tonemapping
-	const float tmMode = g_vecHDR.y;
-	if ( tmMode > 2.5 )
-		lin = PostTonemapPBRNeutral( lin );
-	else if ( tmMode > 1.5 )
-		lin = PostTonemapACES( lin );
-	else if ( tmMode > 0.5 )
-		lin = PostTonemapAgX( lin );
+	// Filmic HDR -> Display sRGB [0, 1] tonemapping (compile-time specialized via TONEMAP_MODE)
+	float3 o;
+#if TONEMAP_MODE == 1
+	// AgX outputs exact display sRGB directly: skip BOTH PostSRGBToLinear & PostLinearToSRGB when saturation == 1.0!
+	const float3 agxSRGB = PostTonemapAgX_SRGB( lin );
+	[branch]
+	if ( abs( g_vecGrade.y - 1.0 ) < 0.001 )
+	{
+		o = agxSRGB;
+	}
 	else
-		lin = PostTonemapLegacy( lin, g_vecGrade.z, exposure );
-
+	{
+		lin = PostSRGBToLinear( agxSRGB );
+		const float L = dot( lin, g_vecLumWeights );
+		o = PostLinearToSRGB( saturate( lerp( L.xxx, lin, g_vecGrade.y ) ) );
+	}
+#else
+#if TONEMAP_MODE == 3
+	lin = PostTonemapPBRNeutral( lin );
+#elif TONEMAP_MODE == 2
+	lin = PostTonemapACES( lin );
+#else
+	lin = PostTonemapLegacy( lin, g_vecGrade.z, exposure );
+#endif
 	// Artistic saturation control in display-linear space
 	const float L = dot( lin, g_vecLumWeights );
 	lin = saturate( lerp( L.xxx, lin, g_vecGrade.y ) );
-
 	// Exact IEC 61966-2-1 sRGB encoding
-	float3 o = PostLinearToSRGB( lin );
+	o = PostLinearToSRGB( lin );
+#endif
 
 	// Optional S-curve contrast in sRGB space (default 0 for AgX/ACES)
+	[branch]
 	if ( g_vecGrade.x > 0.001 )
 		o = lerp( o, o * o * ( 3.0 - 2.0 * o ), g_vecGrade.x );
 
 	// Always-on Triangular-PDF Interleaved Gradient Noise (TPDF IGN) sub-LSB dithering before 8-bit sRGB write!
-	// Eliminates 8-bit banding rings in dark twilight/night skies, volumetric fog, and dim interior gradients.
+	// When post-tonemap FXAA/CAS runs (g_vecHDR.w > 0.5), defer dither to hl2rpm_fxaa_ps30 AFTER CAS so CAS
+	// never sharpens sub-LSB dither noise and can early-skip flat sky gradients.
+	[branch]
+	if ( g_vecHDR.w <= 0.5 )
 	{
 		const float ignA = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
 		const float ignB = frac( 52.9829189 * frac( dot( In.vScreenPos + float2( 17.0, 29.0 ), float2( 0.06711056, 0.00583715 ) ) ) );
@@ -243,6 +397,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	// Fallback film grain when post-tonemap FXAA/CAS pass is disabled
+	[branch]
 	if ( g_vecLens.y > 0.0001 )
 	{
 		const float nGrain = Hash12( floor( In.vScreenPos ) + g_vecLens.w * float2( 37.0, 17.0 ) );
@@ -250,5 +405,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		o = saturate( o + ( nGrain - 0.5 ) * g_vecLens.y * ( 0.35 + 2.6 * lum * ( 1.0 - lum ) ) );
 	}
 
-	return float4( o, 1.0 );
+	// Pack perceptual Rec.601 sRGB luma into alpha for post-tonemap FXAA 3.11 (matches hl2rpm_fxaa_ps30)
+	const float flPackedLuma = dot( o, float3( 0.299, 0.587, 0.114 ) );
+	return float4( o, flPackedLuma );
 }

@@ -32,7 +32,11 @@
 static ConVar r_deferred_gi( "r_deferred_gi", "1", FCVAR_ARCHIVE,
 	"Real-time GPU Screen-Space Global Illumination (Temporal Multi-Bounce SSGI)" );
 static ConVar r_deferred_gi_quality( "r_deferred_gi_quality", "2", FCVAR_ARCHIVE,
-	"SSGI quality: 0 = Off, 1 = Low (2 rays), 2 = Medium (3 rays), 3 = High (5 rays)", true, 0, true, 3 );
+	"SSGI quality: 0 = Off, 1 = Low (1x6), 2 = Medium (2x7), 3 = High (2x8) — temporally rotated & converged over 16 frames", true, 0, true, 3 );
+static ConVar r_deferred_ssgi_rays( "r_deferred_ssgi_rays", "0", FCVAR_ARCHIVE,
+	"SSGI rays per quarter-res pixel override (0 = use r_deferred_gi_quality preset, 1..6 = explicit override)", true, 0, true, 6 );
+static ConVar r_deferred_ssgi_steps( "r_deferred_ssgi_steps", "0", FCVAR_ARCHIVE,
+	"SSGI steps per ray override (0 = use r_deferred_gi_quality preset, 4..14 = explicit override)", true, 0, true, 14 );
 static ConVar r_deferred_gi_intensity( "r_deferred_gi_intensity", "1.45", FCVAR_ARCHIVE,
 	"SSGI diffuse bounce intensity multiplier", true, 0.0f, true, 4.0f );
 static ConVar r_deferred_gi_multibounce( "r_deferred_gi_multibounce", "0.60", FCVAR_ARCHIVE,
@@ -71,6 +75,7 @@ static CTextureReference g_tex_SSGIDenoised;
 
 // Materials
 static IMaterial *g_pMatSSGI[5] = { NULL, NULL, NULL, NULL, NULL };
+static IMaterial *g_pMatSSGI0Half = NULL;
 static IMaterial *g_pMatSSGIDepthCopy = NULL;
 static bool g_bSSGIMatsInit = false;
 
@@ -129,6 +134,19 @@ static bool EnsureSSGIMaterials()
 			}
 		}
 
+		// Immutable half-res scene variant for Pass 0 (zero IMaterialVar mutation under mat_queue_mode 2)
+		{
+			KeyValues *pKVHalf = new KeyValues( "DEFERRED_SSGI" );
+			pKVHalf->SetInt( "$pass", 0 );
+			pKVHalf->SetString( "$scenetex", "_rt_hl2rpm_scene_half" );
+			g_pMatSSGI0Half = materials->CreateMaterial( "__hl2rpm_ssgi_0_half", pKVHalf );
+			if ( g_pMatSSGI0Half )
+			{
+				g_pMatSSGI0Half->IncrementReferenceCount();
+				g_pMatSSGI0Half->Refresh();
+			}
+		}
+
 		// Reuses HL2RPM_DEPTH_MIP (MODE 1 = point copy, SRC 1 = DepthMip Atlas Mip 1) to save prev half-res depth!
 		KeyValues *pKVCopy = new KeyValues( "HL2RPM_DEPTH_MIP" );
 		pKVCopy->SetInt( "$mode", 1 );
@@ -158,6 +176,11 @@ void ShutdownGI()
 			g_pMatSSGI[i]->DecrementReferenceCount();
 			g_pMatSSGI[i] = NULL;
 		}
+	}
+	if ( g_pMatSSGI0Half )
+	{
+		g_pMatSSGI0Half->DecrementReferenceCount();
+		g_pMatSSGI0Half = NULL;
 	}
 	if ( g_pMatSSGIDepthCopy )
 	{
@@ -274,9 +297,12 @@ void DeferredGI_Render( const CViewSetup &view )
 	const bool bTeleported = g_bHavePrevMatrix && ( ( g_vecCurCamPos - g_vecPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bHistValid = g_bSSGIHistoryValid && g_bHavePrevMatrix && bConsecutive && !bTeleported;
 
-	// Quarter-Res SSGI: 4x fewer pixels allows MORE rays/pixel (Low=2x6, Med=3x8, High=4x10) at 2.7x higher speed!
-	static const float s_flRays[4]  = { 0.0f, 2.0f, 3.0f,  4.0f };
-	static const float s_flSteps[4] = { 0.0f, 6.0f, 8.0f, 10.0f };
+	// Quarter-Res SSGI with golden-ratio temporal frame rotation + 16-frame variance-clamped history
+	// + 2-pass A-Trous wavelet denoiser converges 2 rays/frame smoothly to ~32 effective rays!
+	static const float s_flRays[4]  = { 0.0f, 1.0f, 2.0f, 2.0f };
+	static const float s_flSteps[4] = { 0.0f, 6.0f, 7.0f, 8.0f };
+	const float flRays  = ( r_deferred_ssgi_rays.GetInt() > 0 ) ? (float)r_deferred_ssgi_rays.GetInt() : s_flRays[ iQuality ];
+	const float flSteps = ( r_deferred_ssgi_steps.GetInt() > 0 ) ? (float)r_deferred_ssgi_steps.GetInt() : s_flSteps[ iQuality ];
 
 	// Ping-pong temporal history
 	g_iSSGIHistCur = 1 - g_iSSGIHistCur;
@@ -291,10 +317,10 @@ void DeferredGI_Render( const CViewSetup &view )
 		r_deferred_gi_intensity.GetFloat(),
 		r_deferred_gi_multibounce.GetFloat(),
 		r_deferred_gi_sky_open.GetFloat(),
-		s_flRays[ iQuality ] );
+		flRays );
 	gi.vecParams1.Init(
 		420.0f * r_deferred_gi_ray_length.GetFloat(),
-		s_flSteps[ iQuality ],
+		flSteps,
 		(float)( gpGlobals->framecount & 1023 ),
 		bHistValid ? 1.0f : 0.0f );
 	gi.vecParams2.Init(
@@ -314,8 +340,11 @@ void DeferredGI_Render( const CViewSetup &view )
 	// Pass 0: Quarter-Res Cosine-Weighted Depth-Pyramid SSGI Raymarch -> _rt_hl2rpm_ssgi_raw
 	{
 		GPUPROF_SCOPE( "ssgi_ray" );
+		static ConVarRef r_deferred_scene_half_ref( "r_deferred_scene_half" );
+		const bool bUseHalf = ( !r_deferred_scene_half_ref.IsValid() || r_deferred_scene_half_ref.GetBool() )
+			&& GetDefRT_SceneHalf() != NULL && g_pMatSSGI0Half && !g_pMatSSGI0Half->IsErrorMaterial();
 		pRenderContext->PushRenderTargetAndViewport( pRaw, 0, 0, wQ, hQ );
-		DrawLightPassFullscreen( g_pMatSSGI[0], wQ, hQ );
+		DrawLightPassFullscreen( bUseHalf ? g_pMatSSGI0Half : g_pMatSSGI[0], wQ, hQ );
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 

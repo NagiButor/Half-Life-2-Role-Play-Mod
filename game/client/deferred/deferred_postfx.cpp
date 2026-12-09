@@ -96,29 +96,37 @@ static ConVar r_hl2rpm_dof_always( "r_hl2rpm_dof_always", "1.5", 0, "Depth of fi
 static ConVar r_hl2rpm_dof_max( "r_hl2rpm_dof_max", "10", 0, "Depth of field: largest blur radius (pixels at 900 lines)", true, 1.0f, true, 32.0f );
 static ConVar r_hl2rpm_dof_focus_time( "r_hl2rpm_dof_focus_time", "0.18", 0, "Depth of field: seconds the focus takes to follow what is in the middle of the screen", true, 0.01f, true, 5.0f );
 static ConVar r_hl2rpm_dof_debug( "r_hl2rpm_dof_debug", "0", FCVAR_CHEAT, "Depth of field: 1 = show the circle of confusion (orange) and print the focus twice a second" );
+static ConVar r_hl2rpm_bloom_quarter( "r_hl2rpm_bloom_quarter", "1", FCVAR_ARCHIVE,
+	"Start HDR bloom pyramid directly at S/4 (480x270 @ 1080p) via 5-tap Karis box from full-res scene (drops 960x540 pre+up & duplicate SceneHalf copy)" );
 
-#define LUM_BLOCKS_X 32
-#define LUM_BLOCKS_Y 18
+#define LUM_BLOCKS_X 16
+#define LUM_BLOCKS_Y 9
 #define DIRT_W 512
 #define DIRT_H 256
 
+static const char *const kLumRTNames[2] = { "_rt_hl2rpm_lumtmp", "_rt_hl2rpm_lumcur" };
+
 static CTextureReference g_tex_LumBlocks;
 static CTextureReference g_tex_LumAvg;
-static CTextureReference g_tex_LumTmp;
-static CTextureReference g_tex_LumCur;
+static CTextureReference g_tex_Lum[2];
 static CTextureReference g_tex_BloomA;
 static CTextureReference g_tex_BloomB;
 static CTextureReference g_tex_LensDirt;
 
-static IMaterial *g_pMatLum[3] = { NULL, NULL, NULL };
-static IMaterial *g_pMatBloomPre = NULL;
+static IMaterial *g_pMatLum0[2] = { NULL, NULL };			// [fuseVol]
+static IMaterial *g_pMatLum1 = NULL;
+static IMaterial *g_pMatLum2[2] = { NULL, NULL };			// [prevLumSlot]
+static IMaterial *g_pMatBloomPreFull[2][2] = { { NULL, NULL }, { NULL, NULL } };	// [curLumSlot][fuseVol]
+static IMaterial *g_pMatBloomPreHalf[2][2] = { { NULL, NULL }, { NULL, NULL } };	// [curLumSlot][fuseVol]
 static IMaterial *g_pMatBloomDown[ POSTFX_LEVELS ];
 static IMaterial *g_pMatBloomUp[ POSTFX_LEVELS ];
-static IMaterial *g_pMatFinal = NULL;
+static IMaterial *g_pMatFinal[2][2] = { { NULL, NULL }, { NULL, NULL } };			// [curLumSlot][fuseVol]
 static IMaterial *g_pMatDoF = NULL;
 static IMaterial *g_pMatHDRBlit = NULL;
 static bool g_bMaterialsTried = false;
+static bool g_bHasVolTexture = false;
 
+static int s_iLumCur = 1;
 static bool s_bResetAdaptation = true;
 static float s_flDoFFocus = 512.0f;
 static float s_flDoFDialog = 0.0f;
@@ -209,13 +217,14 @@ void InitPostFXRTs()
 {
 	const unsigned int flags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 
+	g_tex_LumBlocks.Shutdown();
 	g_tex_LumBlocks.Init( materials->CreateNamedRenderTargetTextureEx2( "_rt_hl2rpm_lumblocks", LUM_BLOCKS_X, LUM_BLOCKS_Y,
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
 	g_tex_LumAvg.Init( materials->CreateNamedRenderTargetTextureEx2( "_rt_hl2rpm_lumavg", 1, 1,
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
-	g_tex_LumTmp.Init( materials->CreateNamedRenderTargetTextureEx2( "_rt_hl2rpm_lumtmp", 1, 1,
+	g_tex_Lum[0].Init( materials->CreateNamedRenderTargetTextureEx2( kLumRTNames[0], 1, 1,
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
-	g_tex_LumCur.Init( materials->CreateNamedRenderTargetTextureEx2( "_rt_hl2rpm_lumcur", 1, 1,
+	g_tex_Lum[1].Init( materials->CreateNamedRenderTargetTextureEx2( kLumRTNames[1], 1, 1,
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
 
 	// bloom levels: 1, 3, 5 in A, 2, 4 in B (a level is read while the next one is written).
@@ -296,25 +305,75 @@ static bool EnsureMaterials()
 		g_bMaterialsTried = true;
 		GetLensDirt();
 
-		for ( int i = 0; i < 3; i++ )
+		ITexture *pVolRT = GetDefRT_VolumetricsBuffer( 0 );
+		const char *pszVolName = ( pVolRT && !pVolRT->IsError() ) ? pVolRT->GetName() : "";
+		g_bHasVolTexture = ( pszVolName && pszVolName[0] != '\0' );
+
+		// Immutable material variants avoid any per-frame IMaterialVar mutation under mat_queue_mode 2
+		// and eliminate the 1x1 LumTmp -> LumCur copy via ping-ponging kLumRTNames[0/1].
+		for ( int v = 0; v < 2; v++ )
 		{
 			KeyValues *pKV = new KeyValues( "HL2RPM_LUM" );
-			pKV->SetInt( "$pass", i );
-			if ( i == 1 )
-				pKV->SetString( "$basetexture", "_rt_hl2rpm_lumblocks" );
-			if ( i == 2 )
+			pKV->SetInt( "$pass", 0 );
+			if ( v && g_bHasVolTexture )
 			{
-				pKV->SetString( "$basetexture", "_rt_hl2rpm_lumavg" );
-				pKV->SetString( "$prevtexture", "_rt_hl2rpm_lumcur" );
+				pKV->SetString( "$voltexture", pszVolName );
+				pKV->SetInt( "$fusevol", 1 );
 			}
-			g_pMatLum[i] = MakeMaterial( VarArgs( "__hl2rpm_lum%d", i ), pKV );
+			else
+			{
+				pKV->SetInt( "$fusevol", 0 );
+			}
+			g_pMatLum0[v] = MakeMaterial( VarArgs( "__hl2rpm_lum0_v%d", v ), pKV );
+		}
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_LUM" );
+			pKV->SetInt( "$pass", 1 );
+			pKV->SetString( "$basetexture", "_rt_hl2rpm_lumblocks" );
+			g_pMatLum1 = MakeMaterial( "__hl2rpm_lum1", pKV );
+		}
+		for ( int s = 0; s < 2; s++ )
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_LUM" );
+			pKV->SetInt( "$pass", 2 );
+			pKV->SetString( "$basetexture", "_rt_hl2rpm_lumavg" );
+			pKV->SetString( "$prevtexture", kLumRTNames[s] );
+			g_pMatLum2[s] = MakeMaterial( VarArgs( "__hl2rpm_lum2_s%d", s ), pKV );
 		}
 
+		for ( int s = 0; s < 2; s++ )
 		{
-			KeyValues *pKV = new KeyValues( "HL2RPM_BLOOM" );
-			pKV->SetInt( "$pass", 0 );
-			pKV->SetString( "$lumtexture", "_rt_hl2rpm_lumcur" );
-			g_pMatBloomPre = MakeMaterial( "__hl2rpm_bloom_pre", pKV );
+			for ( int v = 0; v < 2; v++ )
+			{
+				KeyValues *pKVFull = new KeyValues( "HL2RPM_BLOOM" );
+				pKVFull->SetInt( "$pass", 0 );
+				pKVFull->SetString( "$lumtexture", kLumRTNames[s] );
+				if ( v && g_bHasVolTexture )
+				{
+					pKVFull->SetString( "$voltexture", pszVolName );
+					pKVFull->SetInt( "$fusevol", 1 );
+				}
+				else
+				{
+					pKVFull->SetInt( "$fusevol", 0 );
+				}
+				g_pMatBloomPreFull[s][v] = MakeMaterial( VarArgs( "__hl2rpm_bloom_pre_s%d_v%d", s, v ), pKVFull );
+
+				KeyValues *pKVHalf = new KeyValues( "HL2RPM_BLOOM" );
+				pKVHalf->SetInt( "$pass", 0 );
+				pKVHalf->SetString( "$lumtexture", kLumRTNames[s] );
+				pKVHalf->SetString( "$scenetex", "_rt_hl2rpm_scene_half" );
+				if ( v && g_bHasVolTexture )
+				{
+					pKVHalf->SetString( "$voltexture", pszVolName );
+					pKVHalf->SetInt( "$fusevol", 1 );
+				}
+				else
+				{
+					pKVHalf->SetInt( "$fusevol", 0 );
+				}
+				g_pMatBloomPreHalf[s][v] = MakeMaterial( VarArgs( "__hl2rpm_bloom_pre_half_s%d_v%d", s, v ), pKVHalf );
+			}
 		}
 		for ( int k = 0; k < POSTFX_LEVELS; k++ )
 		{
@@ -338,19 +397,40 @@ static bool EnsureMaterials()
 			g_pMatBloomUp[k] = MakeMaterial( VarArgs( "__hl2rpm_bloom_up%d", k ), pUp );
 		}
 
+		for ( int s = 0; s < 2; s++ )
 		{
-			KeyValues *pKV = new KeyValues( "HL2RPM_POSTFX" );
-			pKV->SetString( "$bloomtexture", "_rt_hl2rpm_bloomA" );
-			pKV->SetString( "$lumtexture", "_rt_hl2rpm_lumcur" );
-			pKV->SetString( "$dirttexture", "_rt_hl2rpm_lensdirt" );
-			g_pMatFinal = MakeMaterial( "__hl2rpm_postfx", pKV );
+			for ( int v = 0; v < 2; v++ )
+			{
+				KeyValues *pKV = new KeyValues( "HL2RPM_POSTFX" );
+				pKV->SetString( "$bloomtexture", "_rt_hl2rpm_bloomA" );
+				pKV->SetString( "$lumtexture", kLumRTNames[s] );
+				pKV->SetString( "$dirttexture", "_rt_hl2rpm_lensdirt" );
+				if ( v && g_bHasVolTexture )
+				{
+					pKV->SetString( "$voltexture", pszVolName );
+					pKV->SetInt( "$fusevol", 1 );
+				}
+				else
+				{
+					pKV->SetInt( "$fusevol", 0 );
+				}
+				g_pMatFinal[s][v] = MakeMaterial( VarArgs( "__hl2rpm_postfx_s%d_v%d", s, v ), pKV );
+			}
 		}
 
 		g_pMatDoF = MakeMaterial( "__hl2rpm_dof", new KeyValues( "HL2RPM_DOF" ) );
 		g_pMatHDRBlit = MakeMaterial( "__hl2rpm_hdrblit", new KeyValues( "HL2RPM_HDRBLIT" ) );
 	}
 
-	bool bOk = IsOk( g_pMatLum[0] ) && IsOk( g_pMatLum[1] ) && IsOk( g_pMatLum[2] ) && IsOk( g_pMatBloomPre ) && IsOk( g_pMatFinal );
+	bool bOk = IsOk( g_pMatLum0[0] ) && IsOk( g_pMatLum0[1] ) && IsOk( g_pMatLum1 )
+		&& IsOk( g_pMatLum2[0] ) && IsOk( g_pMatLum2[1] );
+	for ( int s = 0; s < 2; s++ )
+	{
+		for ( int v = 0; v < 2; v++ )
+		{
+			bOk = bOk && IsOk( g_pMatBloomPreFull[s][v] ) && IsOk( g_pMatFinal[s][v] );
+		}
+	}
 	for ( int k = 2; k < POSTFX_LEVELS; k++ )
 		bOk = bOk && IsOk( g_pMatBloomDown[k] ) && IsOk( g_pMatBloomUp[k] );
 	return bOk;
@@ -365,20 +445,27 @@ void DeferredPostFX_Reset()
 
 void DeferredPostFX_Shutdown()
 {
-	for ( int i = 0; i < 3; i++ )
+	for ( int i = 0; i < 2; i++ )
 	{
-		if ( g_pMatLum[i] ) { g_pMatLum[i]->DecrementReferenceCount(); g_pMatLum[i] = NULL; }
+		if ( g_pMatLum0[i] ) { g_pMatLum0[i]->DecrementReferenceCount(); g_pMatLum0[i] = NULL; }
+		if ( g_pMatLum2[i] ) { g_pMatLum2[i]->DecrementReferenceCount(); g_pMatLum2[i] = NULL; }
+		for ( int v = 0; v < 2; v++ )
+		{
+			if ( g_pMatBloomPreFull[i][v] ) { g_pMatBloomPreFull[i][v]->DecrementReferenceCount(); g_pMatBloomPreFull[i][v] = NULL; }
+			if ( g_pMatBloomPreHalf[i][v] ) { g_pMatBloomPreHalf[i][v]->DecrementReferenceCount(); g_pMatBloomPreHalf[i][v] = NULL; }
+			if ( g_pMatFinal[i][v] ) { g_pMatFinal[i][v]->DecrementReferenceCount(); g_pMatFinal[i][v] = NULL; }
+		}
 	}
-	if ( g_pMatBloomPre ) { g_pMatBloomPre->DecrementReferenceCount(); g_pMatBloomPre = NULL; }
+	if ( g_pMatLum1 ) { g_pMatLum1->DecrementReferenceCount(); g_pMatLum1 = NULL; }
 	for ( int k = 0; k < POSTFX_LEVELS; k++ )
 	{
 		if ( g_bMaterialsTried && g_pMatBloomDown[k] ) { g_pMatBloomDown[k]->DecrementReferenceCount(); g_pMatBloomDown[k] = NULL; }
 		if ( g_bMaterialsTried && g_pMatBloomUp[k] ) { g_pMatBloomUp[k]->DecrementReferenceCount(); g_pMatBloomUp[k] = NULL; }
 	}
-	if ( g_pMatFinal ) { g_pMatFinal->DecrementReferenceCount(); g_pMatFinal = NULL; }
 	if ( g_pMatDoF ) { g_pMatDoF->DecrementReferenceCount(); g_pMatDoF = NULL; }
 	if ( g_pMatHDRBlit ) { g_pMatHDRBlit->DecrementReferenceCount(); g_pMatHDRBlit = NULL; }
 	g_bMaterialsTried = false;
+	g_bHasVolTexture = false;
 
 	// (the material system outlives the client DLL: a texture still pointing at a regenerator
 	// in its unloaded memory crashed on quit)
@@ -389,8 +476,8 @@ void DeferredPostFX_Shutdown()
 	}
 	g_tex_LumBlocks.Shutdown();
 	g_tex_LumAvg.Shutdown();
-	g_tex_LumTmp.Shutdown();
-	g_tex_LumCur.Shutdown();
+	g_tex_Lum[0].Shutdown();
+	g_tex_Lum[1].Shutdown();
 	g_tex_BloomA.Shutdown();
 	g_tex_BloomB.Shutdown();
 }
@@ -398,7 +485,22 @@ void DeferredPostFX_Shutdown()
 static bool IsPostFXActive()
 {
 	return r_hl2rpm_post.GetBool() && GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled()
-		&& g_tex_LumCur.IsValid() && g_tex_BloomA.IsValid();
+		&& g_tex_Lum[0].IsValid() && g_tex_Lum[1].IsValid() && g_tex_BloomA.IsValid();
+}
+
+bool DeferredPostFX_WantsBloom( int nSrcW, int nSrcH )
+{
+	if ( !r_hl2rpm_bloom.GetBool() || !IsPostFXActive() || !g_tex_BloomB.IsValid() || nSrcW < 2 || nSrcH < 2 )
+		return false;
+	const int aw = g_tex_BloomA->GetActualWidth(), ah = g_tex_BloomA->GetActualHeight();
+	const int bwTex = g_tex_BloomB->GetActualWidth(), bhTex = g_tex_BloomB->GetActualHeight();
+	const int lw1 = Max( 1, nSrcW >> 1 ), lh1 = Max( 1, nSrcH >> 1 );
+	const int lw2 = Max( 1, nSrcW >> 2 ), lh2 = Max( 1, nSrcH >> 2 );
+	const int lw3 = Max( 1, nSrcW >> 3 ), lh3 = Max( 1, nSrcH >> 3 );
+	const int lh4 = Max( 1, nSrcH >> 4 );
+	const int lw5 = Max( 1, nSrcW >> 5 ), lh5 = Max( 1, nSrcH >> 5 );
+	return ( lw1 <= aw && lh1 + 4 + lh3 <= ah && lw3 + 4 + lw5 <= aw && lh1 + 4 + lh5 <= ah
+		&& lw2 <= bwTex && lh2 + 4 + lh4 <= bhTex );
 }
 
 bool DeferredPostFX_OwnsExposure()
@@ -438,7 +540,7 @@ static void PrintAdaptation( const postfxData_t &data )
 
 	CMatRenderContextPtr pRenderContext( materials );
 	unsigned short buf[4] = { 0, 0, 0, 0 };
-	pRenderContext->PushRenderTargetAndViewport( g_tex_LumCur, 0, 0, 1, 1 );
+	pRenderContext->PushRenderTargetAndViewport( g_tex_Lum[s_iLumCur], 0, 0, 1, 1 );
 	pRenderContext->ReadPixels( 0, 0, 1, 1, (unsigned char *)buf, IMAGE_FORMAT_RGBA16161616F );
 	pRenderContext->PopRenderTargetAndViewport();
 
@@ -458,6 +560,29 @@ static void PrintAdaptation( const postfxData_t &data )
 // beyond the focus is blurred: the weapon and whatever is in front stay sharp.
 //-----------------------------------------------------------------------------
 extern bool HL2RPM_IsDialogOpen();	// vgui_dialogpanel.cpp
+
+bool DeferredPostFX_WillDrawDoF()
+{
+	const int iMode = r_hl2rpm_dof.GetInt();
+	if ( iMode <= 0 || !IsPostFXActive() )
+		return false;
+	if ( r_hl2rpm_dof_debug.GetBool() )
+		return true;
+	float flZoom = 0.0f;
+	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
+	if ( pPlayer )
+	{
+		const float flDefault = Max( 1.0f, (float)pPlayer->GetDefaultFOV() );
+		const float flFov = Max( 1.0f, pPlayer->GetFOV() );
+		flZoom = clamp( ( flDefault / flFov - 1.1f ) / 0.4f, 0.0f, 1.0f );
+	}
+	const float flDialog = HL2RPM_IsDialogOpen() ? Max( s_flDoFDialog, 0.01f ) : s_flDoFDialog;
+	float flFactor = Max( flZoom * r_hl2rpm_dof_zoom.GetFloat(), flDialog * r_hl2rpm_dof_dialog.GetFloat() );
+	if ( iMode >= 2 )
+		flFactor = Max( flFactor, r_hl2rpm_dof_always.GetFloat() );
+	flFactor *= r_hl2rpm_dof_strength.GetFloat();
+	return ( flFactor > 0.001f );
+}
 
 void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 {
@@ -566,20 +691,28 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 	if ( !EnsureMaterials() || !IsOk( g_pMatHDRBlit ) )
 		return false;
 
+	ITexture *pSceneRT = GetDefRT_Scene();
+	ITexture *pCurRT = pRenderContext->GetRenderTarget();
 	ITexture *pSourceTex = NULL;
+	bool bNeedCopy = false;
 	if ( pDestTex == NULL )
 	{
 		// Blitting directly to currently bound backbuffer from _rt_hl2rpm_scene (no intermediate copy needed!)
-		pSourceTex = GetDefRT_Scene();
-		if ( !pSourceTex || pSourceTex->IsError() )
-			return false;
+		pSourceTex = pSceneRT;
+	}
+	else if ( pSceneRT && !pSceneRT->IsError() && pCurRT == pSceneRT && pDestTex != pSceneRT )
+	{
+		// PushRenderTargetAndViewport( pDestTex ) below unbinds _rt_hl2rpm_scene before HL2RPM_HDRBLIT reads it,
+		// so there is zero D3D9 read/write hazard — skip the redundant 16.6 MB RGBA16F copy (-0.42..-0.84 ms in rain)!
+		pSourceTex = pSceneRT;
 	}
 	else
 	{
 		pSourceTex = GetDefRT_SceneCopy();
-		if ( !pSourceTex || pSourceTex->IsError() )
-			return false;
+		bNeedCopy = true;
 	}
+	if ( !pSourceTex || pSourceTex->IsError() )
+		return false;
 
 	int rtW = 0, rtH = 0;
 	pRenderContext->GetRenderTargetDimensions( rtW, rtH );
@@ -595,9 +728,9 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 	src.width = Clamp( src.width, 1, pSourceTex->GetActualWidth() - src.x );
 	src.height = Clamp( src.height, 1, pSourceTex->GetActualHeight() - src.y );
 
-	if ( pDestTex != NULL )
+	if ( bNeedCopy )
 	{
-		// Same-format RGBA16F -> RGBA16F copy first (always legal in D3D9)
+		// Same-format RGBA16F -> RGBA16F copy first (only when reading and writing the same RT or non-scene RT)
 		pRenderContext->CopyRenderTargetToTextureEx( pSourceTex, 0, &src, &src );
 	}
 
@@ -623,7 +756,7 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 // Frame
 //-----------------------------------------------------------------------------
 void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
-	bool bHDRInput, bool bPostPassHandlesGrain )
+	bool bHDRInput, bool bPostPassHandlesGrain, bool bFuseVol, ITexture *pHalfScene )
 {
 	if ( !IsPostFXActive() || !EnsureMaterials() )
 		return;
@@ -645,13 +778,17 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	const bool bGrade = r_hl2rpm_grade.GetBool();
 	const bool bLens = r_hl2rpm_lens.GetBool();
 
-	// bloom levels: size halves each time; placement in their targets
+	// bloom levels: start directly at S/4 (480x270 -> 240 -> 120 -> 60 @ 1080p) when r_hl2rpm_bloom_quarter 1
+	// (same max 60x33 blur radius, drops expensive 960x540 pre+up passes and avoids duplicate SceneHalf copy!)
+	const bool bQuarterBloom = r_hl2rpm_bloom_quarter.GetBool() && ( sw >= 64 ) && ( sh >= 64 );
+	const int iLevelShift = bQuarterBloom ? 1 : 0;
+	const int nBloomLevels = bQuarterBloom ? ( POSTFX_LEVELS - 1 ) : POSTFX_LEVELS;
 	int lx[ POSTFX_LEVELS ], ly[ POSTFX_LEVELS ], lw[ POSTFX_LEVELS ], lh[ POSTFX_LEVELS ];
-	lx[0] = vx; ly[0] = vy; lw[0] = vw; lh[0] = vh;
+	lx[0] = sx; ly[0] = sy; lw[0] = sw; lh[0] = sh;
 	for ( int k = 1; k < POSTFX_LEVELS; k++ )
 	{
-		lw[k] = Max( 1, vw >> k );
-		lh[k] = Max( 1, vh >> k );
+		lw[k] = Max( 1, sw >> ( k + iLevelShift ) );
+		lh[k] = Max( 1, sh >> ( k + iLevelShift ) );
 	}
 	lx[1] = 0; ly[1] = 0;						// A
 	lx[2] = 0; ly[2] = 0;						// B
@@ -764,14 +901,29 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		}
 	}
 
-	data.vecLumBlocks.Init( ( (float)sw / LUM_BLOCKS_X ) / fbw, ( (float)sh / LUM_BLOCKS_Y ) / fbh, LUM_BLOCKS_X, LUM_BLOCKS_Y );
+	const int iPrevLum = s_iLumCur;
+	const int iCurLum = s_iLumCur ^ 1;
+	s_iLumCur = iCurLum;
+
+	const int iFuseVol = ( bFuseVol && bHDRInput && g_bHasVolTexture ) ? 1 : 0;
+	const bool bUseHalfScene = ( bUseSource && pHalfScene != NULL && !pHalfScene->IsError()
+		&& pHalfScene->GetActualWidth() >= 2 && pHalfScene->GetActualHeight() >= 2
+		&& IsOk( g_pMatBloomPreHalf[iCurLum][iFuseVol] ) );
+	const int halfTexW = bUseHalfScene ? pHalfScene->GetActualWidth() : fbw;
+	const int halfTexH = bUseHalfScene ? pHalfScene->GetActualHeight() : fbh;
+	const int halfW = bUseHalfScene ? clamp( sw >> 1, 1, halfTexW ) : sw;
+	const int halfH = bUseHalfScene ? clamp( sh >> 1, 1, halfTexH ) : sh;
+	const int halfX = bUseHalfScene ? 0 : sx;
+	const int halfY = bUseHalfScene ? 0 : sy;
+
+	data.vecLumBlocks.Init( ( (float)halfW / LUM_BLOCKS_X ) / halfTexW, ( (float)halfH / LUM_BLOCKS_Y ) / halfTexH, LUM_BLOCKS_X, LUM_BLOCKS_Y );
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)vw, (float)vh );
 	const float flBx = (float)lw[1] / sw / aw, flBy = (float)lh[1] / sh / ah;
 	data.vecFrameToBloom.Init( fbw * flBx, fbh * flBy, -sx * flBx, -sy * flBy );
 	data.vecHDR.Init( bHDRInput ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), bPostPassHandlesGrain ? 1.0f : 0.0f );
 
-	data.vecLevelTexel[0].Init( 1.0f / fbw, 1.0f / fbh, 1.0f, 1.0f );
-	data.vecLevelRect[0].Init( ( sx + 0.5f ) / fbw, ( sy + 0.5f ) / fbh, ( sx + sw - 0.5f ) / fbw, ( sy + sh - 0.5f ) / fbh );
+	data.vecLevelTexel[0].Init( 1.0f / halfTexW, 1.0f / halfTexH, 1.0f, 1.0f );
+	data.vecLevelRect[0].Init( ( halfX + 0.5f ) / halfTexW, ( halfY + 0.5f ) / halfTexH, ( halfX + halfW - 0.5f ) / halfTexW, ( halfY + halfH - 0.5f ) / halfTexH );
 	for ( int k = 1; k < POSTFX_LEVELS; k++ )
 	{
 		const int tw = IsLevelInA( k ) ? aw : bwTex;
@@ -795,42 +947,59 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		rect.height = vh;
 		pRenderContext->CopyRenderTargetToTextureEx( pFrame, 0, &rect, &rect );
 	}
-	// (the shader binds "the frame buffer copy": make it this copy - whatever refracted last
-	// (a weapon, a particle) may have left the slot pointing at _rt_PowerOfTwoFB)
-	pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
+	// (the shader binds "the frame buffer copy": bind post-IBL pHalfScene for Lum0 when available
+	// so 16x9 metering reads the pre-filtered S/2 copy, then switch to full-res pFrame before Final!)
+	pRenderContext->SetFrameBufferCopyTexture( bUseHalfScene ? pHalfScene : pFrame, 0 );
 
-	// metering: blocks -> average -> adapted (exact block-center alignment so border blocks stay strictly inside viewport!)
-	const float flLumHalfX = 0.5f * (float)sw / (float)LUM_BLOCKS_X;
-	const float flLumHalfY = 0.5f * (float)sh / (float)LUM_BLOCKS_Y;
+	// metering: blocks (16x9) -> average -> adapted (ping-ponged g_tex_Lum[0/1], zero copy!)
+	const float flLumHalfX = 0.5f * (float)halfW / (float)LUM_BLOCKS_X;
+	const float flLumHalfY = 0.5f * (float)halfH / (float)LUM_BLOCKS_Y;
 	pRenderContext->PushRenderTargetAndViewport( g_tex_LumBlocks, 0, 0, LUM_BLOCKS_X, LUM_BLOCKS_Y );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum[0], 0, 0, LUM_BLOCKS_X, LUM_BLOCKS_Y,
-		sx + flLumHalfX - 0.5f, sy + flLumHalfY - 0.5f,
-		sx + sw - flLumHalfX - 0.5f, sy + sh - flLumHalfY - 0.5f, fbw, fbh );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum0[iFuseVol], 0, 0, LUM_BLOCKS_X, LUM_BLOCKS_Y,
+		halfX + flLumHalfX - 0.5f, halfY + flLumHalfY - 0.5f,
+		halfX + halfW - flLumHalfX - 0.5f, halfY + halfH - flLumHalfY - 0.5f, halfTexW, halfTexH );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	pRenderContext->PushRenderTargetAndViewport( g_tex_LumAvg, 0, 0, 1, 1 );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum[1], 0, 0, 1, 1, 0, 0, LUM_BLOCKS_X - 1, LUM_BLOCKS_Y - 1, LUM_BLOCKS_X, LUM_BLOCKS_Y );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum1, 0, 0, 1, 1, 0, 0, LUM_BLOCKS_X - 1, LUM_BLOCKS_Y - 1, LUM_BLOCKS_X, LUM_BLOCKS_Y );
 	pRenderContext->PopRenderTargetAndViewport();
 
-	pRenderContext->PushRenderTargetAndViewport( g_tex_LumTmp, 0, 0, 1, 1 );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum[2], 0, 0, 1, 1, 0, 0, 0, 0, 1, 1 );
-	pRenderContext->CopyRenderTargetToTextureEx( g_tex_LumCur, 0, NULL, NULL );
+	pRenderContext->PushRenderTargetAndViewport( g_tex_Lum[iCurLum], 0, 0, 1, 1 );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatLum2[iPrevLum], 0, 0, 1, 1, 0, 0, 0, 0, 1, 1 );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	// bloom: the frame's bright part -> level 1, down to level 5, back up adding each level
-	// Exact 2x2 quad-midpoint alignment on 2:1 downsamples & exact inverse on upsamples keeps Jimenez 13-tap filter shift-invariant!
+	// Exact 2x2 quad-midpoint alignment on 2:1 downsamples & exact inverse on upsamples keeps filter shift-invariant!
 	if ( bBloom )
 	{
-		const float flPreX0 = ( lw[1] > 1 ) ? ( sx + 0.5f * (float)sw / (float)lw[1] - 0.5f ) : (float)sx;
-		const float flPreY0 = ( lh[1] > 1 ) ? ( sy + 0.5f * (float)sh / (float)lh[1] - 0.5f ) : (float)sy;
-		const float flPreX1 = ( lw[1] > 1 ) ? ( sx + sw - 0.5f * (float)sw / (float)lw[1] - 0.5f ) : flPreX0;
-		const float flPreY1 = ( lh[1] > 1 ) ? ( sy + sh - 0.5f * (float)sh / (float)lh[1] - 0.5f ) : flPreY0;
+		// Clear 4-px inter-level gutters once if toggling quarter vs half bloom at runtime
+		static bool s_bLastQuarterBloom = true;
+		static bool s_bBloomInitCleared = false;
+		if ( !s_bBloomInitCleared || s_bLastQuarterBloom != bQuarterBloom )
+		{
+			s_bBloomInitCleared = true;
+			s_bLastQuarterBloom = bQuarterBloom;
+			pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
+			pRenderContext->PushRenderTargetAndViewport( g_tex_BloomA, 0, 0, aw, ah );
+			pRenderContext->ClearBuffers( true, false, false );
+			pRenderContext->PopRenderTargetAndViewport();
+			pRenderContext->PushRenderTargetAndViewport( g_tex_BloomB, 0, 0, bwTex, bhTex );
+			pRenderContext->ClearBuffers( true, false, false );
+			pRenderContext->PopRenderTargetAndViewport();
+			pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+		}
+
+		const float flPreX0 = ( lw[1] > 1 ) ? ( halfX + 0.5f * (float)halfW / (float)lw[1] - 0.5f ) : (float)halfX;
+		const float flPreY0 = ( lh[1] > 1 ) ? ( halfY + 0.5f * (float)halfH / (float)lh[1] - 0.5f ) : (float)halfY;
+		const float flPreX1 = ( lw[1] > 1 ) ? ( halfX + halfW - 0.5f * (float)halfW / (float)lw[1] - 0.5f ) : flPreX0;
+		const float flPreY1 = ( lh[1] > 1 ) ? ( halfY + halfH - 0.5f * (float)halfH / (float)lh[1] - 0.5f ) : flPreY0;
+		IMaterial *pMatPre = bUseHalfScene ? g_pMatBloomPreHalf[iCurLum][iFuseVol] : g_pMatBloomPreFull[iCurLum][iFuseVol];
 		pRenderContext->PushRenderTargetAndViewport( g_tex_BloomA, lx[1], ly[1], lw[1], lh[1] );
-		pRenderContext->DrawScreenSpaceRectangle( g_pMatBloomPre, 0, 0, lw[1], lh[1],
-			flPreX0, flPreY0, flPreX1, flPreY1, fbw, fbh );
+		pRenderContext->DrawScreenSpaceRectangle( pMatPre, 0, 0, lw[1], lh[1],
+			flPreX0, flPreY0, flPreX1, flPreY1, halfTexW, halfTexH );
 		pRenderContext->PopRenderTargetAndViewport();
 
-		for ( int k = 2; k < POSTFX_LEVELS; k++ )
+		for ( int k = 2; k < nBloomLevels; k++ )
 		{
 			const int srcW = IsLevelInA( k - 1 ) ? aw : bwTex;
 			const int srcH = IsLevelInA( k - 1 ) ? ah : bhTex;
@@ -844,7 +1013,7 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 			pRenderContext->PopRenderTargetAndViewport();
 		}
 
-		for ( int k = POSTFX_LEVELS - 1; k >= 2; k-- )
+		for ( int k = nBloomLevels - 1; k >= 2; k-- )
 		{
 			const int srcW = IsLevelInA( k ) ? aw : bwTex;
 			const int srcH = IsLevelInA( k ) ? ah : bhTex;
@@ -859,8 +1028,10 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		}
 	}
 
-	// the combine, over the frame
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal, vx, vy, vw, vh,
+	// the combine, over the full-resolution frame
+	if ( bUseHalfScene )
+		pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal[iCurLum][iFuseVol], vx, vy, vw, vh,
 		sx, sy, sx + sw - 1, sy + sh - 1, fbw, fbh );
 
 	if ( bUseSource )

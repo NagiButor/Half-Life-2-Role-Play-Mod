@@ -12,10 +12,11 @@
 
 sampler sAO						: register( s0 ); // Half-Res GTAO (r), SkyVis (g), OctBentNormal (ba)
 sampler sDepthMip				: register( s1 ); // Depth Pyramid Atlas (R32F, Mip 1 = Half-Res)
-sampler sNormals				: register( s2 ); // G-Buffer geometric normals (for noise-free bilateral edge weights!)
 
 const float4 g_vecBlur			: register( c0 ); // xy step (uv), z depth tolerance (fraction), w AO uv scale
 const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
+const float4 g_vecMip1SB		: register( c2 ); // precomputed Mip 1 (scaleXY, biasXY)
+const float4 g_vecMip1Lim		: register( c3 ); // precomputed Mip 1 (minXY, maxXY)
 
 struct PS_INPUT
 {
@@ -29,58 +30,99 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 uvMax = 1.0f - 0.5f * float2( abs( ddx( uv.x ) ), abs( ddy( uv.y ) ) );
 	const float2 uvC = clamp( uv, 0.0f, uvMax );
 
-	// Hoist Mip 1 UV scale & clamp ONCE outside the 5-tap separable bilateral loop
-	const float wH = g_vecDepthMipInfo.x;
-	const float hH = g_vecDepthMipInfo.y;
-	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
-	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
-	const float2 mip1Scale = float2( wH * invAW, hH * invAH );
-	const float2 mip1Min = float2( 0.5f * invAW, 0.5f * invAH );
-	const float2 mip1Max = float2( ( wH - 0.5f ) * invAW, ( hH - 0.5f ) * invAH );
+	// Precomputed Mip 1 UV scale & clamp from C++ (eliminates per-pixel rcp in H+V blur passes)
+	const float2 mip1Scale = g_vecMip1SB.xy;
+	const float2 mip1Min = g_vecMip1Lim.xy;
+	const float2 mip1Max = g_vecMip1Lim.zw;
 
 	const float4 c0 = tex2Dlod( sAO, float4( uvC * g_vecBlur.w, 0.0f, 0.0f ) );
 	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uvC * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
 	if ( d0 < 0.1f )
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
-	// Normalized 5-tap Gaussian kernel using half-res bent normals ALREADY packed in sAO.ba
-	// (eliminates 5.2 million 16.6 MB full-res sNormals reads across H + V blur passes!)
-	static const float w[3] = { 0.263636f, 0.225974f, 0.142208f };
-
+	// Normalized 5-tap separable Gaussian kernel {0.263636, 0.225974, 0.142208} with HW-bilinear tap-pairing
+	// fast path on smooth non-ceiling surfaces (4 neighbor taps instead of 8 -> -50% fetches, exact same kernel!).
 	const float3 n0 = DecodeOctNormal( c0.ba );
-	float2 sumRG = c0.rg * w[0];
-	float3 sumBent = n0 * w[0];
-	float wsum = w[0];
-	const float invTol = 1.0f / max( d0 * g_vecBlur.z, 2.5f );
+	float2 sumRG = c0.rg * 0.263636f;
+	float3 sumBent = n0 * 0.263636f;
+	float wsum = 0.263636f;
+	const float tol = max( d0 * g_vecBlur.z, 2.5f );
+	const float invTol = 1.0f / tol;
 
-	[unroll]
-	for ( int i = 1; i < 3; i++ )
+	const float2 off1 = g_vecBlur.xy;
+	const float2 off2 = g_vecBlur.xy * 2.0f;
+	const float2 uvP2 = clamp( uv + off2, 0.0f, uvMax );
+	const float2 uvN2 = clamp( uv - off2, 0.0f, uvMax );
+	const float dP2 = tex2Dlod( sDepthMip, float4( clamp( uvP2 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+	const float dN2 = tex2Dlod( sDepthMip, float4( clamp( uvN2 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+	const float flatTol = max( tol * 0.45f, 1.5f );
+
+	[branch]
+	if ( n0.z >= 0.08f && dP2 > 0.1f && dN2 > 0.1f && abs( dP2 - d0 ) < flatTol && abs( dN2 - d0 ) < flatTol )
 	{
-		const float2 off = g_vecBlur.xy * (float)i;
-
-		const float2 uvA = clamp( uv + off, 0.0f, uvMax );
-		const float4 sA = tex2Dlod( sAO, float4( uvA * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float dA = tex2Dlod( sDepthMip, float4( clamp( uvA * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
-		const float3 nA = DecodeOctNormal( sA.ba );
-		const float ndA = saturate( dot( n0, nA ) );
-		const float ndA2 = ndA * ndA;
-		const float wNormA = ndA2 * ndA2;
-		const float wA = ( dA > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dA - d0 ) * invTol ) * wNormA ) : 0.0f;
-		sumRG += sA.rg * wA;
-		sumBent += nA * wA;
-		wsum += wA;
-
-		const float2 uvB = clamp( uv - off, 0.0f, uvMax );
-		const float4 sB = tex2Dlod( sAO, float4( uvB * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float dB = tex2Dlod( sDepthMip, float4( clamp( uvB * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
-		const float3 nB = DecodeOctNormal( sB.ba );
-		const float ndB = saturate( dot( n0, nB ) );
-		const float ndB2 = ndB * ndB;
-		const float wNormB = ndB2 * ndB2;
-		const float wB = ( dB > 0.1f ) ? ( w[i] * saturate( 1.0f - abs( dB - d0 ) * invTol ) * wNormB ) : 0.0f;
-		sumRG += sB.rg * wB;
-		sumBent += nB * wB;
-		wsum += wB;
+		// Exact paired bilinear offset: (1*0.225974 + 2*0.142208) / (0.225974 + 0.142208) = 1.386240
+		const float2 offPair = g_vecBlur.xy * 1.386240f;
+		const float4 sP = tex2Dlod( sAO, float4( clamp( uv + offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+		const float4 sN = tex2Dlod( sAO, float4( clamp( uv - offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+		const float3 nP = DecodeOctNormal( sP.ba );
+		const float3 nN = DecodeOctNormal( sN.ba );
+		const float ndP = saturate( dot( n0, nP ) );
+		const float ndP2 = ndP * ndP;
+		const float wP = 0.368182f * ( ndP2 * ndP2 );
+		const float ndN = saturate( dot( n0, nN ) );
+		const float ndN2 = ndN * ndN;
+		const float wN = 0.368182f * ( ndN2 * ndN2 );
+		sumRG += sP.rg * wP + sN.rg * wN;
+		sumBent += nP * wP + nN * wN;
+		wsum += wP + wN;
+	}
+	else
+	{
+		// Exact un-paired bilateral taps across depth silhouettes & ceiling octant seams (reuses dP2/dN2!)
+		const float2 uvP1 = clamp( uv + off1, 0.0f, uvMax );
+		const float dP1 = tex2Dlod( sDepthMip, float4( clamp( uvP1 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+		const float wDP1 = ( dP1 > 0.1f ) ? saturate( 1.0f - abs( dP1 - d0 ) * invTol ) : 0.0f;
+		if ( wDP1 > 0.0f )
+		{
+			const float4 sP1 = tex2Dlod( sAO, float4( uvP1 * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nP1 = DecodeOctNormal( sP1.ba );
+			const float nd = saturate( dot( n0, nP1 ) );
+			const float nd2 = nd * nd;
+			const float wt = 0.225974f * wDP1 * ( nd2 * nd2 );
+			sumRG += sP1.rg * wt; sumBent += nP1 * wt; wsum += wt;
+		}
+		const float2 uvN1 = clamp( uv - off1, 0.0f, uvMax );
+		const float dN1 = tex2Dlod( sDepthMip, float4( clamp( uvN1 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+		const float wDN1 = ( dN1 > 0.1f ) ? saturate( 1.0f - abs( dN1 - d0 ) * invTol ) : 0.0f;
+		if ( wDN1 > 0.0f )
+		{
+			const float4 sN1 = tex2Dlod( sAO, float4( uvN1 * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nN1 = DecodeOctNormal( sN1.ba );
+			const float nd = saturate( dot( n0, nN1 ) );
+			const float nd2 = nd * nd;
+			const float wt = 0.225974f * wDN1 * ( nd2 * nd2 );
+			sumRG += sN1.rg * wt; sumBent += nN1 * wt; wsum += wt;
+		}
+		const float wDP2 = ( dP2 > 0.1f ) ? saturate( 1.0f - abs( dP2 - d0 ) * invTol ) : 0.0f;
+		if ( wDP2 > 0.0f )
+		{
+			const float4 sP2 = tex2Dlod( sAO, float4( uvP2 * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nP2 = DecodeOctNormal( sP2.ba );
+			const float nd = saturate( dot( n0, nP2 ) );
+			const float nd2 = nd * nd;
+			const float wt = 0.142208f * wDP2 * ( nd2 * nd2 );
+			sumRG += sP2.rg * wt; sumBent += nP2 * wt; wsum += wt;
+		}
+		const float wDN2 = ( dN2 > 0.1f ) ? saturate( 1.0f - abs( dN2 - d0 ) * invTol ) : 0.0f;
+		if ( wDN2 > 0.0f )
+		{
+			const float4 sN2 = tex2Dlod( sAO, float4( uvN2 * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nN2 = DecodeOctNormal( sN2.ba );
+			const float nd = saturate( dot( n0, nN2 ) );
+			const float nd2 = nd * nd;
+			const float wt = 0.142208f * wDN2 * ( nd2 * nd2 );
+			sumRG += sN2.rg * wt; sumBent += nN2 * wt; wsum += wt;
+		}
 	}
 
 	const float2 aoSky = sumRG / max( wsum, 1e-4f );

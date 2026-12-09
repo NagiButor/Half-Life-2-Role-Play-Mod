@@ -16,7 +16,7 @@
 class deferred_ssao_ps30_Static_Index
 {
 public:
-	deferred_ssao_ps30_Static_Index(  )
+	deferred_ssao_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 	}
 
@@ -31,16 +31,34 @@ public:
 
 class deferred_ssao_ps30_Dynamic_Index
 {
+	unsigned int m_nHAS_SKYVIS : 2;
+#ifdef _DEBUG
+	bool m_bHAS_SKYVIS : 1;
+#endif	// _DEBUG
 public:
-	deferred_ssao_ps30_Dynamic_Index(  )
+	void SetHAS_SKYVIS( int i )
 	{
+		Assert( i >= 0 && i <= 1 );
+		m_nHAS_SKYVIS = i;
+#ifdef _DEBUG
+		m_bHAS_SKYVIS = true;
+#endif	// _DEBUG
+	}
+
+	deferred_ssao_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	{
+		m_nHAS_SKYVIS = 0;
+#ifdef _DEBUG
+		m_bHAS_SKYVIS = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bHAS_SKYVIS );
+		return ( 1 * m_nHAS_SKYVIS ) + 0;
 	}
 };
 
-#define shaderDynamicTest_deferred_ssao_ps30 1
+#define shaderDynamicTest_deferred_ssao_ps30 psh_forgot_to_set_dynamic_HAS_SKYVIS
 

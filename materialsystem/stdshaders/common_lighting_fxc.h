@@ -34,11 +34,14 @@ float DeferredLightFalloff( float flDist, float flRadius, float flPower )
 	const float x = saturate( flDist / flRadius );
 	const float x2 = x * x;
 	const float x4 = x2 * x2;
-	const float flOwn = pow( 1.0f - x, max( flPower, 0.01f ) ) * ( 1.0f - x4 * x4 );
-	const float k = max( -flPower, 576.0f );
-	const float w = 1.0f - x4;
-	const float flEngine = ( k + 10000.0f ) / ( k + flDist * flDist ) * w * w;
-	return ( flPower < 0.0f ) ? flEngine : flOwn;
+	[branch]
+	if ( flPower < 0.0f )
+	{
+		const float k = max( -flPower, 576.0f );
+		const float w = 1.0f - x4;
+		return ( k + 10000.0f ) / ( k + flDist * flDist ) * w * w;
+	}
+	return pow( max( 1.0f - x, 1e-6f ), max( flPower, 0.01f ) ) * ( 1.0f - x4 * x4 );
 }
 
 // HL2RPM: a light far brighter than a lit surface can show (a floodlight of brightness 3000 is
