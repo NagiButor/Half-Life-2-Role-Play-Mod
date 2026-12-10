@@ -29,13 +29,16 @@ ITexture *DeferredShadowCache_GetTexture( int iEntry );
 
 // After the view collected its casters: true = the entry's map still shows them (no drawing);
 // false = draw it now (the entry then remembers what is drawn).
-bool DeferredShadowCache_IsCurrent( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *pList );
+bool DeferredShadowCache_IsCurrent( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *pList, bool bHighPriority = false );
 
 // HL2RPM: point-light 3x2 cube shadow atlas cache (atomic across all 6 faces so a partial
 // face clear on NV_DST16 never corrupts sibling faces)
 int DeferredShadowCache_AcquirePoint( def_light_t *pLight, int iResolution );
 ITexture *DeferredShadowCache_GetPointTexture( int iEntry );
-bool DeferredShadowCache_IsCurrentPointAllFaces( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *const pLists[6] );
+bool DeferredShadowCache_IsCurrentPointAllFaces( int iEntry, def_light_t *pLight, int iResolution, const CClientRenderablesList *const pLists[6], bool bHighPriority = false );
+
+// Returns true if pLight already owns a valid, current-epoch cached shadow entry matching its current pose
+bool DeferredShadowCache_IsWarm( const def_light_t *pLight );
 
 // Clear any cache entries referring to a light that is being removed/destroyed
 void DeferredShadowCache_OnLightRemoved( def_light_t *pLight );

@@ -36,6 +36,7 @@ public:
 	void			DrawWorldComposite( const CViewSetup &view, int nClearFlags, bool bDrawSkybox );
 
 	void			DrawLightShadowView( const CViewSetup &view, int iDesiredShadowmap, def_light_t *l );
+	bool			IsMainViewVisDirty() const { return m_bMainViewVisDirty; }
 protected:
 	void			DrawViewModels( const CViewSetup &view, bool drawViewmodel, bool bGBuffer );
 

@@ -99,12 +99,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float rangeMinL = min( min( lumaN, lumaW ), min( lumaE, min( lumaS, lumaM ) ) );
 	const float lumaRange = rangeMaxL - rangeMinL;
 
-	const float3 mn = min( rgbM, min( min( rgbN, rgbS ), min( rgbE, rgbW ) ) );
-	const float3 mx = max( rgbM, max( max( rgbN, rgbS ), max( rgbE, rgbW ) ) );
-	const float3 diff = mx - mn;
-	const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
-
-	// Standard FXAA 3.11 Quality 12 threshold (prevents wasting search taps & softening low-contrast rock/asphalt micro-grain!)
+	// Standard FXAA 3.11 edge threshold (high silhouette selectivity; preserves micro-texture crispness!)
 	[branch]
 	if ( lumaRange >= max( g_vecFxaa1.x, rangeMaxL * g_vecFxaa0.w ) )
 	{
@@ -184,7 +179,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float subpixF = subpixD * subpixE;
 		const bool lumaMLTZero = lumaMM < 0.0f;
 
-		// Unrolled FXAA 3.11 Quality 12 search {1.0, 1.5, 2.0, 4.0} (17px total edge span, zero [loop] overhead, low GPRs!)
+		// Unrolled FXAA 3.11 6-step search {1, 1.5, 2, 2, 4, 8} (18.5 px/side = 37 px span; >2x Q12 w/ zero [loop] overhead!)
 		float lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
 		float lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
 		bool doneN = abs( lumaEndN ) >= gradientScaled;
@@ -192,6 +187,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( !doneN ) posN -= offNP * 1.5f;
 		if ( !doneP ) posP += offNP * 1.5f;
 
+		[branch]
 		if ( !doneN || !doneP )
 		{
 			if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
@@ -201,19 +197,43 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( !doneN ) posN -= offNP * 2.0f;
 			if ( !doneP ) posP += offNP * 2.0f;
 
+			[branch]
 			if ( !doneN || !doneP )
 			{
 				if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
 				if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
 				doneN = abs( lumaEndN ) >= gradientScaled;
 				doneP = abs( lumaEndP ) >= gradientScaled;
-				if ( !doneN ) posN -= offNP * 4.0f;
-				if ( !doneP ) posP += offNP * 4.0f;
+				if ( !doneN ) posN -= offNP * 2.0f;
+				if ( !doneP ) posP += offNP * 2.0f;
 
+				[branch]
 				if ( !doneN || !doneP )
 				{
 					if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
 					if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+					doneN = abs( lumaEndN ) >= gradientScaled;
+					doneP = abs( lumaEndP ) >= gradientScaled;
+					if ( !doneN ) posN -= offNP * 4.0f;
+					if ( !doneP ) posP += offNP * 4.0f;
+
+					[branch]
+					if ( !doneN || !doneP )
+					{
+						if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+						if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+						doneN = abs( lumaEndN ) >= gradientScaled;
+						doneP = abs( lumaEndP ) >= gradientScaled;
+						if ( !doneN ) posN -= offNP * 8.0f;
+						if ( !doneP ) posP += offNP * 8.0f;
+
+						[branch]
+						if ( !doneN || !doneP )
+						{
+							if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+							if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+						}
+					}
 				}
 			}
 		}
@@ -240,28 +260,37 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float pixelOffsetGood = goodSpan ? pixelOffset : 0.0f;
 		const float pixelOffsetSubpix = max( pixelOffsetGood, subpixH );
-		float2 aaUV = pos;
-		if ( !horzSpan )
-			aaUV.x += pixelOffsetSubpix * lengthSign;
-		else
-			aaUV.y += pixelOffsetSubpix * lengthSign;
-
-		c = FxaaTap( aaUV );
+		c = rgbM;
+		if ( pixelOffsetSubpix > 0.01f )
+		{
+			float2 aaUV = pos;
+			if ( !horzSpan )
+				aaUV.x += pixelOffsetSubpix * lengthSign;
+			else
+				aaUV.y += pixelOffsetSubpix * lengthSign;
+			c = FxaaTap( aaUV );
+		}
 	}
 	else
 	{
 		c = rgbM;
-	}
-
-	// Ring-free AMD CAS sharpening across BOTH texture details AND FXAA-softened / 0.75x upscaled edges!
-	// Skip flat regions (<= 2/255 sRGB range; TPDF dither runs AFTER CAS so flat skies skip cleanly) and steep edges (>= 0.60)
-	[branch]
-	if ( g_vecFxaa1.z > 0.001f && maxChanRange > 0.008f && maxChanRange < 0.60f )
-	{
-		const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.24f ) * ( 1.0f / 0.36f ) );
-		const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
-		const float3 wgt = -amp * ( g_vecFxaa1.z * 0.22f * edgeDamp );
-		c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.015f, mx + 0.015f ) );
+		// Reuse already-fetched rgbN/S/E/W strictly in the non-edge branch so all 12 RGB scalars stay dead across the FXAA walk!
+		[branch]
+		if ( g_vecFxaa1.z > 0.001f )
+		{
+			const float3 mn = min( rgbM, min( min( rgbN, rgbS ), min( rgbE, rgbW ) ) );
+			const float3 mx = max( rgbM, max( max( rgbN, rgbS ), max( rgbE, rgbW ) ) );
+			const float3 diff = mx - mn;
+			const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
+			[branch]
+			if ( maxChanRange > 0.008f && maxChanRange < 0.65f )
+			{
+				const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.28f ) * ( 1.0f / 0.37f ) );
+				const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
+				const float3 wgt = -amp * ( g_vecFxaa1.z * 0.30f * edgeDamp );
+				c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
+			}
+		}
 	}
 #else
 	// FXAA == 0: standalone Edge-Protected CAS + Film Grain
@@ -283,8 +312,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.24f ) * ( 1.0f / 0.36f ) );
 			const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
-			const float3 wgt = -amp * ( g_vecFxaa1.z * 0.22f * edgeDamp );
-			c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.015f, mx + 0.015f ) );
+			const float3 wgt = -amp * ( g_vecFxaa1.z * 0.30f * edgeDamp );
+			c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
 		}
 	}
 #endif

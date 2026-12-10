@@ -222,37 +222,50 @@ float4 main( const PS_INPUT In ) : COLOR
 		}
 	}
 	float4 curFiltered = sumTent / wTent;
+	float4 curFallback = lerp( cur, curFiltered, 0.35 );
 
 	if ( g_vecResolve.w <= 0.0 )
-		return curFiltered;
+		return curFallback;
 
 	float3 rd = normalize( In.vecWorldRay );
 	float4 p = float4( rd * 1000.0, 1.0 );
 	float4 clip = float4( dot( g_matPrevVP[0], p ), dot( g_matPrevVP[1], p ), dot( g_matPrevVP[2], p ), dot( g_matPrevVP[3], p ) );
 	if ( clip.w <= 0.001 )
-		return curFiltered;
+		return curFallback;
 
 	float2 prevUV = ( clip.xy / clip.w ) * float2( 0.5, -0.5 ) + 0.5;
 	if ( any( prevUV < 0.0 ) || any( prevUV > 1.0 ) )
-		return curFiltered;
+		return curFallback;
 
-	// Validity-checked 2x2 manual bilinear fetch on sHistory so covered geometry sentinels (0,0,0,-1)
-	// NEVER bleed dark ringing/halos into sky borders around rooflines & tree silhouettes during camera turns!
-	float2 histUV = min( prevUV * g_vecCloudUVRect.xy, uvMax );
-	const float2 hCoord = histUV / texel - 0.5;
-	const float2 hBase = floor( hCoord );
-	const float2 hFrac = saturate( hCoord - hBase );
-	const float2 hUV00 = clamp( ( hBase + 0.5 ) * texel, 0.0, uvMax );
-	const float2 hUV10 = clamp( ( hBase + float2( 1.5, 0.5 ) ) * texel, 0.0, uvMax );
-	const float2 hUV01 = clamp( ( hBase + float2( 0.5, 1.5 ) ) * texel, 0.0, uvMax );
-	const float2 hUV11 = clamp( ( hBase + float2( 1.5, 1.5 ) ) * texel, 0.0, uvMax );
-	const float4 h00 = tex2Dlod( sHistory, float4( hUV00, 0, 0 ) );
-	const float4 h10 = tex2Dlod( sHistory, float4( hUV10, 0, 0 ) );
-	const float4 h01 = tex2Dlod( sHistory, float4( hUV01, 0, 0 ) );
-	const float4 h11 = tex2Dlod( sHistory, float4( hUV11, 0, 0 ) );
-	if ( h00.a < 0.0 || h10.a < 0.0 || h01.a < 0.0 || h11.a < 0.0 )
-		return curFiltered;
-	float4 hist = lerp( lerp( h00, h10, hFrac.x ), lerp( h01, h11, hFrac.x ), hFrac.y );
+	// Validity-checked 5-tap sharpened Catmull-Rom history fetch (MJP/Jimenez): stops generational bilinear
+	// EMA smear across slow camera pans while rejecting any neighbor touching a covered geometry sentinel (a < 0).
+	const float2 histUV = min( prevUV * g_vecCloudUVRect.xy, uvMax );
+	const float2 samplePos = histUV / texel;
+	const float2 texPos1 = floor( samplePos - 0.5 ) + 0.5;
+	const float2 f = samplePos - texPos1;
+	const float2 w0 = f * ( -0.5 + f * ( 1.0 - 0.5 * f ) );
+	const float2 w1 = 1.0 + f * f * ( -2.5 + 1.5 * f );
+	const float2 w2 = f * ( 0.5 + f * ( 2.0 - 1.5 * f ) );
+	const float2 w3 = f * f * ( -0.5 + 0.5 * f );
+	const float2 w12 = w1 + w2;
+	const float2 tc0  = clamp( ( texPos1 - 1.0 ) * texel, 0.0, uvMax );
+	const float2 tc3  = clamp( ( texPos1 + 2.0 ) * texel, 0.0, uvMax );
+	const float2 tc12 = clamp( ( texPos1 + w2 / max( w12, 1e-4 ) ) * texel, 0.0, uvMax );
+
+	const float4 sC = tex2Dlod( sHistory, float4( tc12.x, tc12.y, 0, 0 ) );
+	const float4 sL = tex2Dlod( sHistory, float4( tc0.x,  tc12.y, 0, 0 ) );
+	const float4 sR = tex2Dlod( sHistory, float4( tc3.x,  tc12.y, 0, 0 ) );
+	const float4 sU = tex2Dlod( sHistory, float4( tc12.x, tc0.y,  0, 0 ) );
+	const float4 sD = tex2Dlod( sHistory, float4( tc12.x, tc3.y,  0, 0 ) );
+	if ( sC.a < 0.0 || sL.a < 0.0 || sR.a < 0.0 || sU.a < 0.0 || sD.a < 0.0 )
+		return curFallback;
+	const float wc = w12.x * w12.y;
+	const float wl = w0.x  * w12.y;
+	const float wr = w3.x  * w12.y;
+	const float wu = w12.x * w0.y;
+	const float wd = w12.x * w3.y;
+	float4 hist = ( sC * wc + sL * wl + sR * wr + sU * wu + sD * wd ) / max( wc + wl + wr + wu + wd, 1e-4 );
+	hist = float4( max( hist.rgb, 0.0 ), saturate( hist.a ) );
 
 	// Variance-clipped AABB keeps edges crisp while suppressing IGN shimmer
 	m1 /= cnt;
@@ -262,8 +275,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float4 cMax = min( mx + slack, m1 + 1.35 * sigma );
 	hist = clamp( hist, cMin, cMax );
 
-	// Preserve 85% of the sharp center texel when temporal history is valid
-	float4 sharpCur = lerp( cur, curFiltered, 0.15 );
-	return lerp( sharpCur, hist, g_vecResolve.w );
+	// Zero stationary tent bleed (100% sharp current raymarch blended into Catmull-Rom history)
+	return lerp( cur, hist, g_vecResolve.w );
 #endif
 }

@@ -34,6 +34,8 @@ public:
 	int GetTransitionSerial() const { return m_iTransitionSerial; }
 	bool IsAutomatic() const { return m_bAutomatic; }
 	float GetWindYaw() const { return m_flWindYaw; }
+	int GetSkyProfile() const { return m_iSkyProfile; }
+	bool IsSkyPresetLocked() const { return m_bSkyPresetLocked; }
 
 #ifdef GAME_DLL
 	virtual void Spawn();
@@ -49,6 +51,7 @@ public:
 	bool ApplyWorldWeather();
 
 	void SetWeather( int iPreset, float flTransitionSeconds );
+	void SetSkyProfile( int iProfile, float flTransitionSeconds );
 	void SetAutomatic( bool bAuto );
 
 	void InputSetWeather( inputdata_t &inputdata );
@@ -75,11 +78,17 @@ private:
 	CNetworkVar( int, m_iTransitionSerial );		// bumped on every change, even to the same preset
 	CNetworkVar( bool, m_bAutomatic );
 	CNetworkVar( float, m_flWindYaw );
+	CNetworkVar( int, m_iSkyProfile );				// index into s_SkyProfiles (0 = none / custom procedural)
+	CNetworkVar( bool, m_bSkyPresetLocked );		// true while using the map's initial skybox-matched cloud preset
 };
+
+extern ConVar sv_weather_match_skybox;
 
 CEnvWeather *GetWeatherEntity();
 
 #ifdef GAME_DLL
+void Weather_SetOriginalMapSkyname( const char *pszSkyName );
+const char *Weather_GetOriginalMapSkyname();
 void WorldWeather_GetSnapshot( bool &bValid, int &iPreset, bool &bAutomatic, float &flWindYaw, float &flSecondsToNextChange );
 void WorldWeather_SetSnapshot( bool bValid, int iPreset, bool bAutomatic, float flWindYaw, float flSecondsToNextChange );
 #endif

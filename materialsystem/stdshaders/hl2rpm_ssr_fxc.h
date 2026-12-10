@@ -89,10 +89,8 @@ float3 TraceSSR_DepthPyramid(
 	int maxMip = 2;
 
 	[loop]
-	for ( int i = 0; i < 32; i++ )
+	for ( int i = 0; i < 32 && i < maxSteps; i++ )
 	{
-		if ( i >= maxSteps )
-			break;
 
 		const float3 clip = clipP + clipR * t;
 		if ( clip.z < 1.0f )
@@ -416,7 +414,8 @@ float3 TraceSSR_GlossyMip1(
 	const int stepsClamped = clamp( maxSteps, 10, 18 );
 	const float fSteps = (float)stepsClamped;
 	const float invSteps = 1.0f / fSteps;
-	const float flJit = ( SSR_IGN( screenPx ) - 0.5f ) * 0.25f;
+	// Zero screen-space step jitter without TAA (4-step binary refinement removes stepping without boiling in motion)
+	const float flJit = 0.0f;
 
 	float sPrev = 0.0f;
 	float prevRayZ = z0;

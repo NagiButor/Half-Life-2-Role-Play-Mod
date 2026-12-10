@@ -28,6 +28,7 @@
 
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterial.h"
+#include "materialsystem/imaterialvar.h"
 #include "view_shared.h"
 #include "tier1/KeyValues.h"
 #include "tier1/callqueue.h"
@@ -55,7 +56,7 @@ static ConVar r_hl2rpm_exposure_min( "r_hl2rpm_exposure_min", "0.55", 0,
 	"Eye adaptation: lowest exposure (bright scenes)", true, 0.1f, true, 1.0f );
 static ConVar r_hl2rpm_exposure_max( "r_hl2rpm_exposure_max", "3.5", 0,
 	"Eye adaptation: highest exposure (dark rooms by day)", true, 1.0f, true, 16.0f );
-static ConVar r_hl2rpm_exposure_max_night( "r_hl2rpm_exposure_max_night", "1.6", 0,
+static ConVar r_hl2rpm_exposure_max_night( "r_hl2rpm_exposure_max_night", "2.4", 0,
 	"Eye adaptation: highest exposure when the whole world is dark (night) - the night stays night", true, 1.0f, true, 16.0f );
 static ConVar r_hl2rpm_exposure_tau_bright( "r_hl2rpm_exposure_tau_bright", "0.7", 0,
 	"Eye adaptation: seconds to get used to a brighter scene", true, 0.01f, true, 30.0f );
@@ -68,7 +69,7 @@ static ConVar r_hl2rpm_bloom( "r_hl2rpm_bloom", "1", FCVAR_ARCHIVE, "Bloom: the 
 static ConVar r_hl2rpm_bloom_strength( "r_hl2rpm_bloom_strength", "0.045", 0, "Bloom strength", true, 0.0f, true, 2.0f );
 static ConVar r_hl2rpm_bloom_threshold( "r_hl2rpm_bloom_threshold", "1.55", 0, "Bloom: linear HDR brightness (after exposure) it starts at", true, 0.0f, true, 8.0f );
 static ConVar r_hl2rpm_bloom_knee( "r_hl2rpm_bloom_knee", "0.5", 0, "Bloom: softness of the threshold", true, 0.01f, true, 4.0f );
-static ConVar r_hl2rpm_lensdirt( "r_hl2rpm_lensdirt", "0.20", 0, "Bloom: lens dirt lit by bright light", true, 0.0f, true, 4.0f );
+static ConVar r_hl2rpm_lensdirt( "r_hl2rpm_lensdirt", "0.08", 0, "Bloom: lens dirt lit by bright light", true, 0.0f, true, 4.0f );
 
 static ConVar r_hl2rpm_grade( "r_hl2rpm_grade", "1", FCVAR_ARCHIVE, "Color grading: contrast, saturation, soft highlights" );
 static ConVar r_hl2rpm_contrast( "r_hl2rpm_contrast", "0.0", 0, "Color grading: extra S-curve of contrast (0..1; AgX/ACES already provide filmic contrast)", true, 0.0f, true, 1.0f );
@@ -78,14 +79,14 @@ static ConVar r_hl2rpm_tint( "r_hl2rpm_tint", "1 1 1", 0, "Color grading: color 
 
 static ConVar r_hl2rpm_lens( "r_hl2rpm_lens", "1", FCVAR_ARCHIVE, "Lens effects: vignette, film grain, chromatic aberration" );
 static ConVar r_hl2rpm_vignette( "r_hl2rpm_vignette", "0.2", 0, "Lens: vignette (darker corners)", true, 0.0f, true, 1.0f );
-static ConVar r_hl2rpm_grain( "r_hl2rpm_grain", "0.018", 0, "Lens: film grain", true, 0.0f, true, 0.2f );
-static ConVar r_hl2rpm_ca( "r_hl2rpm_ca", "0.8", 0, "Lens: chromatic aberration at the corners (pixels)", true, 0.0f, true, 8.0f );
+static ConVar r_hl2rpm_grain( "r_hl2rpm_grain", "0.0", 0, "Lens: film grain", true, 0.0f, true, 0.2f );
+static ConVar r_hl2rpm_ca( "r_hl2rpm_ca", "0.0", 0, "Lens: chromatic aberration at the corners (pixels)", true, 0.0f, true, 8.0f );
 static ConVar r_hl2rpm_flare( "r_hl2rpm_flare", "0.5", 0, "Lens: flare of the sun (ghosts along the line through the center of the frame, a halo)", true, 0.0f, true, 4.0f );
 static ConVar r_hl2rpm_flare_threshold( "r_hl2rpm_flare_threshold", "0.06", 0, "Lens flare: brightness of the bloom at the sun it starts at", true, 0.0f, true, 4.0f );
 static ConVar r_hl2rpm_flare_debug( "r_hl2rpm_flare_debug", "0", 0, "Lens flare: print where the sun is on screen and what the visibility trace hit, twice a second" );
 // HL2RPM: the glare of the sun (see hl2rpm_postfx_ps30)
 static ConVar r_hl2rpm_glare( "r_hl2rpm_glare", "1.0", FCVAR_ARCHIVE, "Lens: glare of the sun - the soft glow around it, over the edge of what it stands behind (0 = off)", true, 0.0f, true, 4.0f );
-static ConVar r_hl2rpm_sharpen( "r_hl2rpm_sharpen", "0.4", FCVAR_ARCHIVE, "Sharpening of the frame (contrast adaptive, 0..1)", true, 0.0f, true, 1.0f );
+static ConVar r_hl2rpm_sharpen( "r_hl2rpm_sharpen", "0.58", FCVAR_ARCHIVE, "Sharpening of the frame (contrast adaptive, 0..1)", true, 0.0f, true, 1.0f );
 
 static ConVar r_hl2rpm_dof( "r_hl2rpm_dof", "1", FCVAR_ARCHIVE,
 	"Depth of field (what lies beyond the focus goes soft): 0 = off, 1 = while zoomed in and in dialogs, 2 = always", true, 0.0f, true, 2.0f );
@@ -123,7 +124,11 @@ static IMaterial *g_pMatBloomUp[ POSTFX_LEVELS ];
 static IMaterial *g_pMatFinal[2][2] = { { NULL, NULL }, { NULL, NULL } };			// [curLumSlot][fuseVol]
 static IMaterial *g_pMatDoF = NULL;
 static IMaterial *g_pMatHDRBlit = NULL;
+static IMaterial *g_pMatSMAAEdge = NULL;
+static IMaterial *g_pMatSMAAWeight = NULL;
+static IMaterial *g_pMatSMAABlend = NULL;
 static bool g_bMaterialsTried = false;
+static bool g_bSMAATried = false;
 static bool g_bHasVolTexture = false;
 
 static int s_iLumCur = 1;
@@ -464,7 +469,11 @@ void DeferredPostFX_Shutdown()
 	}
 	if ( g_pMatDoF ) { g_pMatDoF->DecrementReferenceCount(); g_pMatDoF = NULL; }
 	if ( g_pMatHDRBlit ) { g_pMatHDRBlit->DecrementReferenceCount(); g_pMatHDRBlit = NULL; }
+	if ( g_pMatSMAAEdge ) { g_pMatSMAAEdge->DecrementReferenceCount(); g_pMatSMAAEdge = NULL; }
+	if ( g_pMatSMAAWeight ) { g_pMatSMAAWeight->DecrementReferenceCount(); g_pMatSMAAWeight = NULL; }
+	if ( g_pMatSMAABlend ) { g_pMatSMAABlend->DecrementReferenceCount(); g_pMatSMAABlend = NULL; }
 	g_bMaterialsTried = false;
+	g_bSMAATried = false;
 	g_bHasVolTexture = false;
 
 	// (the material system outlives the client DLL: a texture still pointing at a regenerator
@@ -820,8 +829,8 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	}
 	else
 		data.vecExposure.Init( r_hl2rpm_exposure_key.GetFloat(), 0.0f, 1.0f, 1.0f );
-	// (w: how fast the sun's visibility follows - hl2rpm_lum_ps30, pass 2)
-	data.vecAdapt.Init( flRateUp, flRateDown, s_bResetAdaptation ? 1.0f : 0.0f, 1.0f - expf( -flDt / 0.1f ) );
+	// (w: how fast the sun's visibility follows - hl2rpm_lum_ps30, pass 2; 0.25s smooths chain-link fence toggles)
+	data.vecAdapt.Init( flRateUp, flRateDown, s_bResetAdaptation ? 1.0f : 0.0f, 1.0f - expf( -flDt / 0.25f ) );
 	s_bResetAdaptation = false;
 
 	data.vecBloom.Init( bBloom ? r_hl2rpm_bloom_strength.GetFloat() : 0.0f, bBloom ? r_hl2rpm_lensdirt.GetFloat() : 0.0f,
@@ -1031,6 +1040,26 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	// the combine, over the full-resolution frame
 	if ( bUseHalfScene )
 		pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
+	{
+		// HL2RPM (Phase 6): weather + active skybox 3-way color grading (identity when r_hl2rpm_grade 0).
+		// g_pMatFinal is ping-ponged by iCurLum every frame so queued reads stay decoupled.
+		Vector4D vGradeShadow( 1.0f, 1.0f, 1.0f, 0.0f );
+		Vector4D vGradeMid( 1.0f, 1.0f, 1.0f, 0.0f );
+		Vector4D vGradeHigh( 1.0f, 1.0f, 1.0f, 1.0f );
+		if ( bGrade )
+			Weather_GetColorGradeParams( vGradeShadow, vGradeMid, vGradeHigh );
+		IMaterial *pMatFinal = g_pMatFinal[iCurLum][iFuseVol];
+		bool bFound = false;
+		IMaterialVar *pVarShadow = pMatFinal->FindVar( "$grade_shadow", &bFound, false );
+		if ( bFound && pVarShadow )
+			pVarShadow->SetVecValue( vGradeShadow.Base(), 4 );
+		IMaterialVar *pVarMid = pMatFinal->FindVar( "$grade_mid", &bFound, false );
+		if ( bFound && pVarMid )
+			pVarMid->SetVecValue( vGradeMid.Base(), 4 );
+		IMaterialVar *pVarHigh = pMatFinal->FindVar( "$grade_high", &bFound, false );
+		if ( bFound && pVarHigh )
+			pVarHigh->SetVecValue( vGradeHigh.Base(), 4 );
+	}
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal[iCurLum][iFuseVol], vx, vy, vw, vh,
 		sx, sy, sx + sw - 1, sy + sh - 1, fbw, fbh );
 
@@ -1039,4 +1068,140 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 
 	if ( r_hl2rpm_exposure_debug.GetBool() )
 		PrintAdaptation( data );
+}
+
+//-----------------------------------------------------------------------------
+// HL2RPM (Phase 6): True 3-Pass SMAA 1x High + Edge-Protected AMD CAS
+// Uses immutable HL2RPM_SMAA materials (zero per-frame IMaterialVar writes; mat_queue_mode 2 safe)
+// and shares the main backbuffer D24S8 stencil buffer to skip pass-1 weight search on non-edge pixels.
+// Returns false if RTs, LUT VTFs, shader, or viewport dimensions do not match so caller falls back to FXAA.
+//-----------------------------------------------------------------------------
+static bool EnsureSMAAMaterials()
+{
+	if ( !g_bSMAATried )
+	{
+		g_bSMAATried = true;
+		ITexture *pArea = materials->FindTexture( "deferred/smaa_area", TEXTURE_GROUP_OTHER, false );
+		ITexture *pSearch = materials->FindTexture( "deferred/smaa_search", TEXTURE_GROUP_OTHER, false );
+		if ( !pArea || pArea->IsError() || pArea->GetActualWidth() != 160 || pArea->GetActualHeight() != 560
+			|| !pSearch || pSearch->IsError() || pSearch->GetActualWidth() != 66 || pSearch->GetActualHeight() != 33 )
+		{
+			Warning( "[deferred_postfx] SMAA 1x LUTs missing or unexpected size (expected deferred/smaa_area 160x560, deferred/smaa_search 66x33); falling back to FXAA.\n" );
+			return false;
+		}
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_SMAA" );
+			pKV->SetInt( "$pass", 0 );
+			g_pMatSMAAEdge = MakeMaterial( "__hl2rpm_smaa_edge", pKV );
+		}
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_SMAA" );
+			pKV->SetInt( "$pass", 1 );
+			pKV->SetString( "$edgetexture", "_rt_hl2rpm_smaa_edges" );
+			pKV->SetString( "$areatexture", "deferred/smaa_area" );
+			pKV->SetString( "$searchtexture", "deferred/smaa_search" );
+			g_pMatSMAAWeight = MakeMaterial( "__hl2rpm_smaa_weight", pKV );
+		}
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_SMAA" );
+			pKV->SetInt( "$pass", 2 );
+			pKV->SetString( "$blendtexture", "_rt_hl2rpm_smaa_blend" );
+			g_pMatSMAABlend = MakeMaterial( "__hl2rpm_smaa_blend", pKV );
+		}
+	}
+	return IsOk( g_pMatSMAAEdge ) && IsOk( g_pMatSMAAWeight ) && IsOk( g_pMatSMAABlend );
+}
+
+static ConVar r_deferred_smaa_stencil( "r_deferred_smaa_stencil", "1", 0,
+	"Use HW stencil masking to skip SMAA 1x pass-1 blending weight search on non-edge pixels" );
+
+bool DeferredPostFX_DrawSMAA( const CViewSetup &view, ITexture *pSourceTex )
+{
+	const int w = view.width;
+	const int h = view.height;
+	if ( w < 2 || h < 2 )
+		return false;
+
+	ITexture *pEdges = GetDefRT_SMAAEdges();
+	ITexture *pBlend = GetDefRT_SMAABlend();
+	if ( !pEdges || !pBlend
+		|| pEdges->GetActualWidth() != w || pEdges->GetActualHeight() != h
+		|| pBlend->GetActualWidth() != w || pBlend->GetActualHeight() != h )
+		return false;
+
+	if ( !EnsureSMAAMaterials() )
+		return false;
+
+	CMatRenderContextPtr pRC( materials );
+	ITexture *pSrc = NULL;
+	if ( pSourceTex && !pSourceTex->IsError()
+		&& pSourceTex->GetActualWidth() == w && pSourceTex->GetActualHeight() == h )
+	{
+		pSrc = pSourceTex;
+	}
+	else
+	{
+		if ( view.x != 0 || view.y != 0 )
+			return false;
+		ITexture *pFrame = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
+		if ( !pFrame || pFrame->IsError()
+			|| pFrame->GetActualWidth() != w || pFrame->GetActualHeight() != h )
+			return false;
+		Rect_t rect = { 0, 0, w, h };
+		pRC->CopyRenderTargetToTextureEx( pFrame, 0, &rect, &rect );
+		pSrc = pFrame;
+	}
+
+	ITexture *pSavedCopy = pRC->GetFrameBufferCopyTexture( 0 );
+	pRC->SetFrameBufferCopyTexture( pSrc, 0 );
+
+	const bool bUseStencil = r_deferred_smaa_stencil.GetBool();
+
+	// Keep pEdges/pBlend inside a single PushRenderTargetAndViewport pair (no intermediate backbuffer rebind
+	// between Pass 0 and Pass 1) and explicitly assert stencil state before each pass.
+	pRC->PushRenderTargetAndViewport( pEdges, 0, 0, w, h );
+	pRC->ClearColor4ub( 0, 0, 0, 0 );
+	pRC->SetStencilEnable( false );
+	pRC->SetStencilWriteMask( 0xFF );
+	pRC->ClearBuffers( true, false, bUseStencil );
+	if ( bUseStencil )
+	{
+		pRC->SetStencilEnable( true );
+		pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilPassOperation( STENCILOPERATION_REPLACE );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_ALWAYS );
+		pRC->SetStencilReferenceValue( 1 );
+		pRC->SetStencilTestMask( 0xFF );
+		pRC->SetStencilWriteMask( 0xFF );
+	}
+	pRC->DrawScreenSpaceRectangle( g_pMatSMAAEdge, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+
+	// Pass 1: Blending weight calculation -> _rt_hl2rpm_smaa_blend (preserve stencil; skip non-edge pixels).
+	pRC->SetRenderTargetEx( 0, pBlend );
+	pRC->ClearColor4ub( 0, 0, 0, 0 );
+	pRC->ClearBuffers( true, false, false );
+	if ( bUseStencil )
+	{
+		pRC->SetStencilEnable( true );
+		pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+		pRC->SetStencilReferenceValue( 1 );
+		pRC->SetStencilTestMask( 0xFF );
+		pRC->SetStencilWriteMask( 0x00 );
+	}
+	pRC->DrawScreenSpaceRectangle( g_pMatSMAAWeight, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+	pRC->SetStencilTestMask( 0xFF );
+	pRC->SetStencilWriteMask( 0xFF );
+	pRC->SetStencilEnable( false );
+	pRC->PopRenderTargetAndViewport();
+
+	// Pass 2: Neighborhood blend + edge-protected AMD CAS + TPDF dither -> active LDR target (backbuffer).
+	pRC->ClearColor4ub( 0, 0, 0, 255 );
+	pRC->DrawScreenSpaceRectangle( g_pMatSMAABlend, view.x, view.y, w, h, 0, 0, w - 1, h - 1, w, h );
+
+	pRC->SetFrameBufferCopyTexture( pSavedCopy, 0 );
+	return true;
 }

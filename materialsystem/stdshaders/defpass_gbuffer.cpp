@@ -134,11 +134,12 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 	// Enforce exact SKIP invariants of gbuffer_defshading_ps30 so runtime combo misses are impossible
 	const bool bMultiBlendPass = bMultiBlendRaw && !bIsDecal && !bAlphatest && !bNoCull;
-	const bool bTwoTexturePass = !bModel && ( bAlbedo2 || bBumpmap2 ) && !bMultiBlendPass && !bIsDecal && !bAlphatest && !bNoCull;
+	// Require an actual second albedo texture ($basetexture2) so bare $bumpmap2 (e.g. toxicslime002a) does not suppress $selfillum
+	const bool bTwoTexturePass = !bModel && bAlbedo2 && !bMultiBlendPass && !bIsDecal && !bAlphatest && !bNoCull;
 	const bool bNoCullPass = bNoCull && !bMultiBlendPass && !bTwoTexturePass && !bIsDecal;
 	const bool bPOMPass = !bModel && !bIsDecal && bBumpmap && !bMultiBlendPass && !bAlphatest && !bNoCullPass
 		&& PARM_VALID( info.iPomHeightmap ) && PARM_TEX( info.iPomHeightmap )
-		&& ( !bBumpmap2 || ( PARM_VALID( info.iPomHeightmap2 ) && PARM_TEX( info.iPomHeightmap2 ) ) );
+		&& ( !( bTwoTexturePass && bBumpmap2 ) || ( PARM_VALID( info.iPomHeightmap2 ) && PARM_TEX( info.iPomHeightmap2 ) ) );
 	const bool bMRAOPass = bDeferredShading && PARM_VALID( info.iMRAO ) && PARM_TEX( info.iMRAO ) && !bMultiBlendPass;
 	const bool bPhongmapPass = ( bPhongmap || bPhongExpTex ) && !bMRAOPass && !bMultiBlendPass && !bIsDecal;
 	const bool bDetailPass = bDeferredShading && bDetailRaw && !bMultiBlendPass && !bIsDecal;
@@ -578,14 +579,15 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			pShaderAPI->SetPixelShaderConstant( 1, flSurfaceFlags, 1, true );
 		}
 
-		// c3: passMarks (x=3D skybox, y=local first-person body, z=debug white albedo, w=decalUseAlpha)
+		// c3: passMarks (x=3D skybox, y=local first-person body, z=debug white albedo, w=decalUseAlpha [DECAL==1] or noPuddle [DECAL==0])
 		{
 			const bool bDecalUseAlpha = bIsDecal && ( IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) || bAlphatest );
+			const bool bNoPuddle = !bIsDecal && bModel;
 			const float flPassMarks[4] = {
 				bMark ? 1.0f : 0.0f,
 				bBody ? 1.0f : 0.0f,
 				r_deferred_debug_lighting_only.GetBool() ? 1.0f : 0.0f,
-				bDecalUseAlpha ? 1.0f : 0.0f
+				( bIsDecal ? bDecalUseAlpha : bNoPuddle ) ? 1.0f : 0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 3, flPassMarks, 1, true );
 		}
@@ -607,7 +609,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 		// c11: detail & layer2 presence flags
 		{
-			float flDetail[4] = { 1.0f, 0.0f, bBumpmap2 ? 1.0f : 0.0f, bAlbedo2 ? 1.0f : 0.0f };
+			float flDetail[4] = { 1.0f, 0.0f, ( bTwoTexturePass && bBumpmap2 ) ? 1.0f : 0.0f, bAlbedo2 ? 1.0f : 0.0f };
 			if ( bDetailPass && r_deferred_detail.GetBool() && !r_deferred_debug_lighting_only.GetBool() )
 			{
 				flDetail[0] = ( PARM_VALID( info.iDetailScale ) && PARM_DEFINED( info.iDetailScale ) ) ? PARM_FLOAT( info.iDetailScale ) : 4.0f;

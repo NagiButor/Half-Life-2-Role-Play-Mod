@@ -133,8 +133,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 #if CAMERA_OUTDOOR
 		// When camSky >= 0.565, camSky*0.85 >= 0.48 -> outdoorMask == 1.0 identically for ALL pixels!
-		// Eliminates 100% of full-res sNormals (8.3 MB) and sSSAO fetches outdoors (mathematically bit-exact!).
+		// Always check sNormals.a sky3d flag so close 3D skybox geometry (<= 4000 scaled u) also receives the sky3d fog cap.
 		const float outdoorMask = 1.0f;
+		const bool bSkybox = IsGBufferSkybox3D( tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) ).a );
 #else
 		// Exact indoor/outdoor isolation:
 		//   - Camera indoors (camSky ~ 0) + pixel indoors (pixSky ~ 0) -> rayOutdoor = 0 (ZERO bright sky fog!)
@@ -152,15 +153,21 @@ float4 main( const PS_INPUT In ) : COLOR
 		float outdoorMask = smoothstep( 0.04f, 0.48f, rayOutdoor );
 #endif
 
+		// Compress 16x 3D skybox depth smoothly beyond 4000u and cap downward height-fog blowup (matches EvalFusedWeatherFog)
+		float dFog = bSkybox
+			? ( 4000.0f + 14000.0f * ( 1.0f - exp2( -max( dist - 4000.0f, 0.0f ) * ( 1.44269504f / 42000.0f ) ) ) )
+			: dist;
+		float dzFog = bSkybox ? max( rd.z * dFog, -600.0f ) : toPoint.z;
+
 		float tauHeight = 0.0f;
 		if ( g_vecFog.x > 0.0f )
 		{
 			float k = max( g_vecFog.y * 0.001f, 1e-6f );
-			float kdz = clamp( k * toPoint.z, -4.0f, 12.0f );
+			float kdz = clamp( k * dzFog, -4.0f, 12.0f );
 			float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
 			// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
-			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dist ), 1.0f, g_vecFogPre.y );
-			tauHeight = g_vecFogPre.x * dist * shape * nearFogClear;
+			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dFog ), 1.0f, g_vecFogPre.y );
+			tauHeight = g_vecFogPre.x * dFog * shape * nearFogClear;
 #if !CAMERA_OUTDOOR
 			tauHeight *= lerp( g_vecFogPre.z, 1.0f, outdoorMask );
 #endif
@@ -169,12 +176,12 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tauAerial = 0.0f;
 		if ( g_vecAerialParams.x > 0.0f )
 		{
-			float nearT = saturate( ( dist - g_vecAerialParams.z ) * g_vecAerialParams.w );
+			float nearT = saturate( ( dFog - g_vecAerialParams.z ) * g_vecAerialParams.w );
 			float nearRamp = nearT * nearT * ( 3.0f - 2.0f * nearT );
-			float dEff = dist * nearRamp;
+			float dEff = dFog * nearRamp;
 
 			float ka = max( g_vecAerialParams.y * 0.001f, 1e-6f );
-			float kadz = clamp( ka * toPoint.z, -2.0f, 8.0f );
+			float kadz = clamp( ka * dzFog, -2.0f, 8.0f );
 			float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
 			tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
 #if !CAMERA_OUTDOOR
@@ -184,6 +191,8 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		float tauTotal = tauHeight + tauAerial;
 		float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
+		if ( bSkybox )
+			fog = min( fog, lerp( 0.58f, 0.90f, saturate( g_vecFog.x * 1.35f ) ) * g_vecFogColor.a );
 		// Skip sub-0.4-LSB FP16 ROP blend RMW on immediate foreground pixels
 		clip( fog - 0.0015f );
 		{

@@ -360,13 +360,26 @@ void SetupCascadePlaneAndBias( inout float3 uvz, float3 flNormal, float NdotL, f
 		const float gz2 = dot( gz, gz );
 		dzdTexel = -float2( dot( flNormal, gu ) * gz2 / dot( gu, gu ), dot( flNormal, gv ) * gz2 / dot( gv, gv ) ) / nz;
 		dzdTexel *= atlasTexel / tile.zw;
-		dzdTexel = clamp( dzdTexel, -4.0f * oneTexelDepth, 4.0f * oneTexelDepth );
+		dzdTexel = clamp( dzdTexel, -2.5f * oneTexelDepth, 2.5f * oneTexelDepth );
 	}
 
 	const float cosA = max( abs( NdotL ), 0.05f );
 	const float tanA = min( sqrt( 1.0f - cosA * cosA ) / cosA, 8.0f );
 	uvz.z -= oneTexelDepth * ( 0.1f + g_vecAmbientCtrl.z * tanA );
 	uvz.z -= extraBias * g_vecSlopeData[c].x / g_vecSlopeData[c].z;
+}
+
+// Fast 4-tap diagonal HW 2x2 PCF (16 hardware depth compares, continuous [0,1] filtering, zero sShadowRaw blocker fetches).
+// Used for stochastic alpha-tested foliage (pine needles/grass) and diffuse overcast/dim-moonlight SHADOW_MODE == 1.
+float EvalFastPCF4( float2 atlasUV, float uvzZ, float2 dzdTexel, float2 atlasTexel, float2 tileMin, float2 tileMax, float radius )
+{
+	const float2 o0 = float2(  0.65f,  0.35f ) * radius;
+	const float2 o1 = float2( -0.35f,  0.65f ) * radius;
+	const float s0 = tex2Dlod( sShadowDepth, float4( clamp( atlasUV + o0 * atlasTexel, tileMin, tileMax ), uvzZ + dot(  o0, dzdTexel ), 0 ) ).x;
+	const float s1 = tex2Dlod( sShadowDepth, float4( clamp( atlasUV - o0 * atlasTexel, tileMin, tileMax ), uvzZ + dot( -o0, dzdTexel ), 0 ) ).x;
+	const float s2 = tex2Dlod( sShadowDepth, float4( clamp( atlasUV + o1 * atlasTexel, tileMin, tileMax ), uvzZ + dot(  o1, dzdTexel ), 0 ) ).x;
+	const float s3 = tex2Dlod( sShadowDepth, float4( clamp( atlasUV - o1 * atlasTexel, tileMin, tileMax ), uvzZ + dot( -o1, dzdTexel ), 0 ) ).x;
+	return ( s0 + s1 + s2 + s3 ) * 0.25f;
 }
 
 // Lean cascade filter for c >= 1 (NEVER runs PCSS blocker search or sShadowRaw foliage leak; avoids 2x full inlining!)
@@ -382,6 +395,9 @@ float SunShadowCascadeFar( float3 uvz, float3 flNormal, float NdotL, float extra
 	const float2 tileMin = tile.xy + atlasTexel;
 	const float2 tileMax = tile.xy + tile.zw - atlasTexel;
 
+#if SHADOW_MODE == 1
+	return EvalFastPCF4( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax, 1.15f );
+#else
 	// Single zero-gap 5-tap pre-screen BEFORE footprint math (covers all scales <= 2.0, zero branch nesting!)
 	const float preState = ProbeShadowPreScreen8( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax );
 	if ( preState > 0.99f )
@@ -399,6 +415,7 @@ float SunShadowCascadeFar( float3 uvz, float3 flNormal, float NdotL, float extra
 	const float scale = max( minScale, max( magScale, min( footprint * g_vecShadowExtra.z, 2.0f ) ) );
 
 	return EvalBSplineShadow( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax, scale );
+#endif
 }
 
 // Primary filtered sun shadow from cascade c (full PCSS + foliage crown leak for c == 0)
@@ -414,6 +431,10 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 	const float2 tileMin = tile.xy + atlasTexel;
 	const float2 tileMax = tile.xy + tile.zw - atlasTexel;
 
+#if SHADOW_MODE == 1
+	// Diffuse storm overcast (rain/thunderstorm) and dim moonlight: smooth 4-tap HW-PCF (16 HW compares, skips B-spline & sShadowRaw!)
+	return EvalFastPCF4( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax, ( c == 0 ) ? 1.45f : 1.15f );
+#else
 #if DEBUG_MODE
 	// r_csm_pcss 3: caster depth - receiver depth at the point (grey = equal), 4: the caster depth itself
 	if ( g_vecPCSS.w > 2.5f && g_vecPCSS.w < 4.5f )
@@ -425,6 +446,14 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 	const bool bNormalPCSS = ( g_vecPCSS.w < 1.5f || g_vecPCSS.w > 4.5f );
 #else
 	const bool bNormalPCSS = true;
+#endif
+
+#if !DEBUG_MODE
+	// Stochastic alpha-tested foliage (pine needles, bushes, grass): resolve cleanly with crisp 4-tap HW-PCF
+	// instead of 8-16 sShadowRaw blocker taps + 9-16 B-spline PCF taps (solid daylight geometry keeps full PCSS untouched!).
+	[branch]
+	if ( flFoliage >= 0.5f )
+		return EvalFastPCF4( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax, 0.95f );
 #endif
 
 	// Unified zero-gap 5-tap pre-screen for ALL cascades c=0..3 BEFORE footprint math!
@@ -602,6 +631,7 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 	scale = max( scale, baseFootScale );
 	const float shadow = EvalBSplineShadow( atlasUV, uvz.z, dzdTexel, atlasTexel, tileMin, tileMax, scale );
 	return shadow + ( 1.0f - shadow ) * leak * g_vecFoliage.y;
+#endif
 }
 
 // HL2RPM: the cascades in use - at most 4
@@ -640,7 +670,7 @@ float SunShadowPCSS( float3 worldPos, float3 flNormal, float NdotL, float extraB
 
 	// Compute scalar blendFactor BEFORE SunShadowCascade so uvz.xy & normalOffsetDir (5 floats!) do NOT stay live across it!
 	const float2 centered = abs( uvz.xy * 2.0f - 1.0f );
-	const float blendFactor = smoothstep( 0.92f, 0.995f, max( centered.x, centered.y ) );
+	const float blendFactor = smoothstep( 0.84f, 0.995f, max( centered.x, centered.y ) );
 
 	float shadow = SunShadowCascade( uvz, flNormal, NdotL, extraBias, footX, footY, c, flFoliage, minScale );
 
@@ -890,7 +920,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float3 geoCross = cross( footX, footY );
 	float3 shadowNormal = geoCross * rsqrt( max( dot( geoCross, geoCross ), 1e-30f ) );
 	shadowNormal *= ( dot( shadowNormal, In.vecWorldRay ) > 0.0f ) ? -1.0f : 1.0f;
-	shadowNormal = ( !half_lambert && dot( shadowNormal, NAvg ) > 0.65f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : NAvg;
+	shadowNormal = ( !half_lambert && dot( shadowNormal, NAvg ) > 0.55f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : NAvg;
 	const float gNdotL = dot( shadowNormal, sunDir );
 	if ( !half_lambert && gNdotL < 0.25f && avgNdotL > gNdotL )
 		shadowNormal = normalize( lerp( NAvg, shadowNormal, saturate( gNdotL * 4.0f ) ) );
@@ -932,9 +962,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	}
 
 	const float encC = ( (float)c + 0.5f ) * 0.25f;
-	// C0 foliage (crown translucency via sShadowRaw) and cascade blend seams (>0.915; PASS 3 smoothstep starts at 0.92 + 3x3 dilate!) always run exact full-res PASS 3
+	// Cascade blend seams (>0.915; PASS 3 smoothstep starts at 0.92 + 3x3 dilate!) always run exact full-res PASS 3.
+	// C0 foliage proceeds to ProbeShadowPreScreen8 below so uniform sunlit leaf tips (>=0.99, where (1-shadow)*leak==0)
+	// and deeply shadowed interior canopy stay on lean PASS 2, reserving heavy PASS 3 for real penumbra & silhouette edges!
 	const float2 centered = abs( uvz.xy * 2.0f - 1.0f );
-	if ( ( c == 0 && bFoliage ) || ( c < ( SUN_SHADOW_CASCADES - 1 ) && max( centered.x, centered.y ) > 0.915f ) )
+	if ( c < ( SUN_SHADOW_CASCADES - 1 ) && max( centered.x, centered.y ) > 0.835f )
 	{
 		Out.vColor_0 = float4( 0.5f, cloudVis, encC, 1.0f );
 		return Out;
@@ -1080,7 +1112,7 @@ PS_OUTPUT main( const PS_INPUT In )
 			#if HAS_CONTACT
 			const float contactMaxDist = min( g_vecContact.z, 520.0f );
 			[branch]
-			if ( !bViewmodel && sunVis > 0.01f && rawNdotL > 0.04f && flDepth < contactMaxDist && g_vecContact.w > 0.01f )
+			if ( !bViewmodel && !bFoliage && sunVis > 0.01f && rawNdotL > 0.04f && flDepth < contactMaxDist && g_vecContact.w > 0.01f )
 			{
 				float contactTexel = 1000.0f;
 				if ( csmCascadeIndex == 0 ) contactTexel = g_vecSlopeData[0].z;
@@ -1094,7 +1126,7 @@ PS_OUTPUT main( const PS_INPUT In )
 				if ( contactStrength > 0.01f && eyeDist < contactMaxDist )
 				{
 					const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * flDepth;
-					const float biasStep = min( 1.0f, contactLen * 0.125f );
+					const float biasStep = min( 0.5f, contactLen * 0.08f );
 					const float4 p0 = float4( worldPos + flNormal * biasStep, 1.0f );
 					const float dither = ( g_vecShadowExtra.w < 0.0f ) ? 0.5f
 						: frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) + g_vecShadowExtra.w );
@@ -1120,7 +1152,7 @@ PS_OUTPUT main( const PS_INPUT In )
 									if ( dScene >= 2.5f )
 									{
 										const float behind = clip.z - dScene;
-										occ = max( occ, saturate( ( behind - 0.5f ) * 0.5f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
+										occ = max( occ, saturate( ( behind - 0.2f ) * 0.65f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
 									}
 								}
 							}
@@ -1144,7 +1176,7 @@ PS_OUTPUT main( const PS_INPUT In )
 									if ( dScene >= 2.5f )
 									{
 										const float behind = clip.z - dScene;
-										occ = max( occ, saturate( ( behind - 0.5f ) * 0.5f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
+										occ = max( occ, saturate( ( behind - 0.2f ) * 0.65f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
 									}
 								}
 							}
@@ -1201,7 +1233,11 @@ PS_OUTPUT main( const PS_INPUT In )
 			float3 footY = vecPosDy;
 			// Only read 4-8 extra full-res R32F depth neighbors at true depth discontinuities/silhouettes (~3% of pixels)
 			[branch]
+		#if !DEBUG_MODE
+			if ( g_vecShadowExtra.y > 1.5f && !bViewmodel && !bFoliage && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && flDepthGrad >= max( flDepth * 0.065f, 5.5f ) )
+		#else
 			if ( g_vecShadowExtra.y > 1.5f && !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && flDepthGrad >= max( flDepth * 0.065f, 5.5f ) )
+		#endif
 			{
 				const float2 uv = In.vTexCoord;
 				const float iz0 = 1.0f / flDepth;
@@ -1248,7 +1284,7 @@ PS_OUTPUT main( const PS_INPUT In )
 			}
 			float3 shadowNormal = geoCross * rsqrt( max( dot( geoCross, geoCross ), 1e-30f ) );
 			shadowNormal *= ( dot( shadowNormal, In.vecWorldRay ) > 0.0f ) ? -1.0f : 1.0f;
-			shadowNormal = ( !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && dot( shadowNormal, flNormal ) > 0.85f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
+			shadowNormal = ( !bViewmodel && !half_lambert && iShadingModel != SHADINGMODEL_SKIN && dot( shadowNormal, flNormal ) > 0.55f && g_vecShadowExtra.y > 0.5f ) ? shadowNormal : flNormal;
 			const float gNdotL = dot( shadowNormal, sunDir );
 			if ( !bViewmodel && !half_lambert && gNdotL < 0.25f && rawNdotL > gNdotL )
 				shadowNormal = normalize( lerp( flNormal, shadowNormal, saturate( gNdotL * 4.0f ) ) );
@@ -1282,7 +1318,11 @@ PS_OUTPUT main( const PS_INPUT In )
 			// Contact shadows: unrolled branch-outside Mip 1 (>=140u, 3 taps) vs full-res (<140u, 4 taps)
 			const float contactMaxDist = min( g_vecContact.z, 520.0f );
 			[branch]
+		#if !DEBUG_MODE
+			if ( !bViewmodel && !bFoliage && sunVis > 0.01f && shadowMult > 0.01f && rawNdotL > 0.04f && flDepth < contactMaxDist && g_vecContact.w > 0.01f )
+		#else
 			if ( !bViewmodel && sunVis > 0.01f && shadowMult > 0.01f && rawNdotL > 0.04f && flDepth < contactMaxDist && g_vecContact.w > 0.01f )
+		#endif
 			{
 				float contactTexel = 1000.0f;
 				if ( csmCascadeIndex == 0 ) contactTexel = g_vecSlopeData[0].z;
@@ -1295,7 +1335,7 @@ PS_OUTPUT main( const PS_INPUT In )
 				[branch]
 				if ( contactStrength > 0.01f && eyeDist < contactMaxDist )
 				{
-					const float biasStep = min( 1.0f, contactLen * 0.125f );
+					const float biasStep = min( 0.5f, contactLen * 0.08f );
 					const float4 p0 = float4( worldPos + shadowNormal * biasStep, 1.0f );
 					const float dither = ( g_vecShadowExtra.w < 0.0f ) ? 0.5f
 						: frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) + g_vecShadowExtra.w );
@@ -1320,7 +1360,7 @@ PS_OUTPUT main( const PS_INPUT In )
 									if ( dScene >= 2.5f )
 									{
 										const float behind = clip.z - dScene;
-										occ = max( occ, saturate( ( behind - 0.5f ) * 0.5f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
+										occ = max( occ, saturate( ( behind - 0.2f ) * 0.65f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
 									}
 								}
 							}
@@ -1344,7 +1384,7 @@ PS_OUTPUT main( const PS_INPUT In )
 									if ( dScene >= 2.5f )
 									{
 										const float behind = clip.z - dScene;
-										occ = max( occ, saturate( ( behind - 0.5f ) * 0.5f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
+										occ = max( occ, saturate( ( behind - 0.2f ) * 0.65f ) * saturate( ( g_vecContact.y - behind ) * 0.25f ) );
 									}
 								}
 							}
@@ -1476,7 +1516,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		// Natural perceptual desaturation of diffuse sky ambient (applied here instead of Tile 4 so rough speculars stay saturated,
 		// and prevents overly cobalt-blue cast on shadowed neutral concrete/asphalt!)
 		const float iblDiffLum = dot( iblDiff, float3( 0.2126f, 0.7152f, 0.0722f ) );
-		iblDiff = lerp( iblDiff, iblDiffLum.xxx, 0.34f );
+		iblDiff = lerp( iblDiff, iblDiffLum.xxx, 0.22f );
 		const float3 iblUp = tex2Dlod( sSkyIBL, float4( SkyIBL_TileUV( float2( 0.5f, 0.5f ), float2( 192.0f, 64.0f ), 64.0f ), 0.0f, 0.0f ) ).rgb;
 		const float flIblUpLum = dot( iblUp, float3( 0.2126f, 0.7152f, 0.0722f ) );
 		if ( flIblUpLum > 1e-4f )
@@ -1490,7 +1530,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Gentle perceptual balance on deep blue hemisphere fallback ambient so shadows on neutral concrete look photographic
 	{
 		const float ambLum = dot( ambientIrr, float3( 0.2126f, 0.7152f, 0.0722f ) );
-		ambientIrr = lerp( ambientIrr, ambLum.xxx, 0.22f );
+		ambientIrr = lerp( ambientIrr, ambLum.xxx, 0.12f );
 	}
 
 	if ( g_vecAmbientCtrl.w > 0.0f )

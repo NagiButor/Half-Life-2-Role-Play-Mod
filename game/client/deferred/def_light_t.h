@@ -174,6 +174,18 @@ struct def_light_t
 	{
 		return HasShadow() && flShadowFade < 1;
 	};
+	FORCEINLINE bool IsHighPriorityShadow() const
+	{
+		return bHighPriorityShadow;
+	};
+	FORCEINLINE int GetActiveSpotShadowRes() const
+	{
+		return iActiveSpotShadowRes;
+	};
+	FORCEINLINE const Frustum_t &GetSpotFrustum() const
+	{
+		return spotFrustum;
+	};
 
 	bool IsCookieReady();
 	ITexture *GetCookieForDraw( const int iTargetIndex = 0 );
@@ -272,6 +284,32 @@ private:
 	// without shadows get one; iFlags stays as authored (editor, saved lights)
 	bool bBudgetShadow;
 	float flBudgetFade;		// 0 = full budget shadow .. 1 = none (fades in / out)
+
+	// HL2RPM: per-frame active light / shadow priority capping & hysteresis state (client-only)
+	float flCapLightFade;	// 1 = full intensity .. 0 = faded out at active-light cap / waiting for cold shadow fill
+	float flCapShadowFade;	// 0 = full shadow .. 1 = smooth fade-in/out on budget shadow cap transition
+	float flShadowCapLightFade;	// 1 = full intensity .. 0 = authored shadowed lamp faded out when demoted past shadow cap
+	int iLastLightSeenFrame;
+	int iLastShadowActiveFrame;
+	int iOccludedFrames;
+	int iActiveSpotShadowRes;
+	float flAuthoredRadius;
+	bool bRadiusClamped;
+	bool bWasLightActive;
+	bool bWasShadowActive;
+	bool bHighPriorityShadow;
+
+public:
+	// HL2RPM (Phase 6): room-LOS shadow ranking, frozen cached spot shadows & capped local-player bypass
+	Vector vecLastLosEye;
+	float flOccLightFade;			// 1 = visible .. 0 = smoothly faded out after consecutive occluded frames
+	int iLastLosFrame;
+	int iBudgetOccFrames;
+	bool bHasViewLOS;
+	bool bPlayerInLightLOS;
+	bool bFreezeDynamicShadow;		// cached overflow slot: reuse valid static shadow map (0 ms raster cost)
+	bool bAllowPlayerShadowBypass;	// capped nearest player-illuminating lights permitted to bypass deferral
+private:
 
 	float flLastRandomTime;
 	float flLastRandomValue;

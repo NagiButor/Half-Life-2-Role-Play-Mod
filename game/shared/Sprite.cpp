@@ -241,6 +241,12 @@ void CSprite::Spawn( void )
 	SetBrightness( m_clrRender->a );
 	SetScale( scale );
 
+	// Clamp glow proxy radius to SendPropFloat's [0..MAX_GLOW_PROXY_SIZE] range so EP2 sprites authored at 128 don't spam DataTable warnings
+	if ( m_flGlowProxySize < 0.0f || m_flGlowProxySize > MAX_GLOW_PROXY_SIZE )
+	{
+		m_flGlowProxySize = clamp( (float)m_flGlowProxySize, 0.0f, MAX_GLOW_PROXY_SIZE );
+	}
+
 #if defined( CLIENT_DLL )
 	m_flStartScale = m_flDestScale = m_flSpriteScale;
 	m_nStartBrightness = m_nDestBrightness = m_nBrightness;

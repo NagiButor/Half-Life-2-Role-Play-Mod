@@ -40,10 +40,12 @@ const float4 g_vecSun	: register( c1 );
 
 float SkyAt( float2 uv )
 {
-	// Never clamp off-screen sun taps onto the viewport border (prevents false off-screen glare/popping!)
-	if ( any( uv < 0.0 ) || any( uv > 1.0 ) )
+	// Smooth viewport-edge fade prevents harsh glare pops as the sun crosses screen borders
+	const float border = min( min( uv.x, 1.0 - uv.x ), min( uv.y, 1.0 - uv.y ) );
+	if ( border <= 0.0 )
 		return 0.0;
-	return ( tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x < 0.1 ) ? 1.0 : 0.0;
+	const float edgeFade = saturate( border * ( 1.0 / 0.035 ) );
+	return ( tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x < 0.1 ) ? edgeFade : 0.0;
 }
 
 float SunVisibility()
@@ -51,20 +53,23 @@ float SunVisibility()
 	if ( g_vecSun.z <= 0.0 )
 		return 0.0;
 	const float2 scale = float2( g_vecSun.z / g_vecSun.w, g_vecSun.z );
-	float disk = SkyAt( g_vecSun.xy );
-	float ring = 0.0;
-	float aureole = 0.0;
-	[unroll]
-	for ( int i = 0; i < 8; i++ )
+	// Dense 48-tap Gaussian-weighted golden-angle Vogel disk (runs on 1x1 RT only!):
+	// smoothly integrates across thin chain-link fence wires, cables & truss bars without sparse ring strobing.
+	float visSum = 0.0;
+	float wSum = 0.0;
+	[loop]
+	for ( int i = 0; i < 48; i++ )
 	{
-		const float a = i * 0.78539816;
-		const float2 d = float2( cos( a ), sin( a ) );
-		const float2 e = float2( cos( a + 0.39269908 ), sin( a + 0.39269908 ) );
-		disk += SkyAt( g_vecSun.xy + d * ( 0.0061 * scale ) );
-		ring += SkyAt( g_vecSun.xy + e * ( 0.0227 * scale ) );
-		aureole += SkyAt( g_vecSun.xy + d * ( 0.0698 * scale ) );
+		const float fracR = ( (float)i + 0.5 ) * ( 1.0 / 48.0 );
+		const float r = sqrt( fracR ) * 0.075;
+		const float theta = (float)i * 2.39996323;
+		float sn, cs;
+		sincos( theta, sn, cs );
+		const float w = exp2( -fracR * 3.8 );
+		visSum += SkyAt( g_vecSun.xy + float2( cs, sn ) * ( r * scale ) ) * w;
+		wSum += w;
 	}
-	return disk * ( 0.45 / 9.0 ) + ring * ( 0.3 / 8.0 ) + aureole * ( 0.25 / 8.0 );
+	return visSum / max( wSum, 1e-4 );
 }
 #endif
 

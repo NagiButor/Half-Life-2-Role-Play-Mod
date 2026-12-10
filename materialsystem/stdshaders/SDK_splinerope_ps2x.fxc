@@ -37,8 +37,10 @@ float4 main( PS_INPUT i ) : COLOR
 		lightDirDotNormalMap = lightDirDotNormalMap * 0.5 + 0.5;
 		lightDirDotNormalMap = lightDirDotNormalMap * lightDirDotNormalMap;
 
+		// Linearize 8-bit sRGB vertex tint (paired with sqrt(envLightScale) modulation in c_rope.cpp -> v^2 * s in linear FP16)
+		float3 linTint = i.argbcolor.rgb * i.argbcolor.rgb;
 		float4 resultColor;
-		resultColor.xyz = lightDirDotNormalMap * ( textureColor.rgb * i.argbcolor.rgb );
+		resultColor.xyz = lightDirDotNormalMap * ( textureColor.rgb * linTint );
 		resultColor.a = textureColor.a * i.argbcolor.a;
 
 		float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_EyePos.xyz, i.worldPos_projPosZ.xyz, i.worldPos_projPosZ.w );

@@ -15,8 +15,8 @@ class CViewSetup;
 // Draws the occlusion buffer of this frame for the view (once a frame: the first call wins)
 void DeferredOcclusion_Setup( const CViewSetup &view );
 
-// The buffer of this frame was drawn for exactly this camera
-bool DeferredOcclusion_IsForView( const Vector &vecOrigin, const QAngle &angles );
+// The buffer of this frame was drawn for exactly this camera (position, angle, FOV, and aspect)
+bool DeferredOcclusion_IsForView( const Vector &vecOrigin, const QAngle &angles, float flFov, float flAspect );
 
 // True = nothing of the world space box can be seen: it is behind the walls everywhere
 bool DeferredOcclusion_IsBoxHidden( const Vector &vecMins, const Vector &vecMaxs );
@@ -29,7 +29,7 @@ bool DeferredOcclusion_IsCollecting();
 // Around the engine building the world lists of the view the buffer was drawn for: the leaves
 // of the map behind the walls lose their visibility mark (Hide), and get it back (Restore -
 // always called after Hide, right after the lists are built)
-void DeferredOcclusion_HideWorldLeaves( const Vector &vecOrigin, const QAngle &angles );
+void DeferredOcclusion_HideWorldLeaves( const Vector &vecOrigin, const QAngle &angles, float flFov, float flAspect );
 void DeferredOcclusion_RestoreWorldLeaves();
 
 // True = the part of the box within each of the leaves (the whole list of leaves the box

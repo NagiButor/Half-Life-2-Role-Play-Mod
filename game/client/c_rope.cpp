@@ -8,6 +8,7 @@
 #include "c_rope.h"
 #include "beamdraw.h"
 #include "view.h"
+#include "viewrender.h"
 #include "env_wind_shared.h"
 #include "input.h"
 #ifdef TF_CLIENT_DLL
@@ -24,9 +25,21 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "tier1/callqueue.h"
 #include "tier1/memstack.h"
+#include "weather/c_weather_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
+
+// Scale rope vertex color modulation on the main thread (mat_queue_mode 2-safe).
+// Encoded as sqrt(linear env light scale) because FastFToC packs 8-bit sRGB bytes
+// and SDK_splinerope_ps2x.fxc applies c * c linearization with no separate shader scale.
+static FORCEINLINE float GetRopeWeatherColorScale()
+{
+	const C_WeatherSystem *pWS = GetWeatherSystem();
+	if ( !pWS || !pWS->IsActive() )
+		return 1.0f;
+	return sqrtf( clamp( pWS->GetEnvLightScale(), 0.03f, 1.0f ) );
+}
 
 #ifdef MAPBASE
 static void PrecacheCable( void* )
@@ -271,6 +284,8 @@ public:
 
 	void ResetRenderCache( void );
 	void AddToRenderCache( C_RopeKeyframe *pRope );
+	bool IsRopeInRenderCache( const C_RopeKeyframe *pRope ) const;
+	void EnsureMainViewRopesInCache( void );
 	void DrawRenderCache( bool bShadowDepth );
 #ifndef MAPBASE
 	void OnRenderStart( void )
@@ -293,7 +308,7 @@ public:
 	RopeSegData_t	*GetNextSegmentFromCache( void );
 #endif
 
-	enum { MAX_ROPE_RENDERCACHE	= 128 };
+	enum { MAX_ROPE_RENDERCACHE	= 256 };
 
 	void RemoveRopeFromQueuedRenderCaches( C_RopeKeyframe *pRope );
 	
@@ -335,8 +350,13 @@ private:
 		int iCacheCount;
 #ifdef MAPBASE
 		CThreadFastMutex *m_pRopeDataMutex;
+		byte *m_pOwnedMemory;
 #endif
-		RopeQueuedRenderCache_t( void ) : pCaches(NULL), iCacheCount(0) { };
+		RopeQueuedRenderCache_t( void ) : pCaches(NULL), iCacheCount(0)
+#ifdef MAPBASE
+			, m_pRopeDataMutex(NULL), m_pOwnedMemory(NULL)
+#endif
+		{ };
 	};
 
 #ifdef MAPBASE
@@ -518,13 +538,15 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 	}
 	CMatRenderContextPtr pRenderContext( materials );
 
-	// UNDONE: needs to use the queued data
 	{
 		AUTO_LOCK( *pRopeDataMutex );
 		int defaultSubdiv = rope_subdiv.GetInt();
+		int iBatchQueuedBase = 0;
 		for ( int iRenderCache = 0; iRenderCache < nRenderCacheCount; ++iRenderCache )
 		{
 			int nCacheCount = pRenderCache[iRenderCache].m_nCacheCount;
+			const int iCurBatchBase = iBatchQueuedBase;
+			iBatchQueuedBase += nCacheCount;
 
 			int nTotalVerts = 0;
 			int nTotalIndices = 0;
@@ -533,7 +555,11 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 				C_RopeKeyframe *pRope = pRenderCache[iRenderCache].m_aCache[iCache];
 				if ( pRope )
 				{
-					int segs =  pRope->m_RopePhysics.NumNodes()-1;
+					const C_RopeKeyframe::BuildRopeQueuedData_t *pQueued = pBuildRopeQueuedData ? &pBuildRopeQueuedData[iCurBatchBase + iCache] : NULL;
+					int nNodes = pQueued ? pQueued->m_iNodeCount : pRope->m_RopePhysics.NumNodes();
+					if ( nNodes < 2 )
+						continue;
+					int segs = nNodes - 1;
 					int nSubdivCount = (pRope->m_Subdiv != 255 ? pRope->m_Subdiv : defaultSubdiv) + 1;
 					nTotalVerts += ((2 * nSubdivCount) * segs) + 2;
 					nTotalIndices += (6 * nSubdivCount) * segs;
@@ -568,12 +594,13 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 				C_RopeKeyframe *pRope = pRenderCache[iRenderCache].m_aCache[iCache];
 				if ( pRope )
 				{
-					CSimplePhysics::CNode *pNode = pRope->m_RopePhysics.GetFirstNode();
-					int nSegmentsToRender = pRope->m_RopePhysics.NumNodes()-1;
-					if ( !nSegmentsToRender )
+					const C_RopeKeyframe::BuildRopeQueuedData_t *pQueued = pBuildRopeQueuedData ? &pBuildRopeQueuedData[iCurBatchBase + iCache] : NULL;
+					CSimplePhysics::CNode *pNode = pQueued ? NULL : pRope->m_RopePhysics.GetFirstNode();
+					const int nParticles = pQueued ? pQueued->m_iNodeCount : pRope->m_RopePhysics.NumNodes();
+					if ( nParticles < 2 )
 						continue;
-
-					int nParticles = pRope->m_RopePhysics.NumNodes();
+					int nSegmentsToRender = nParticles - 1;
+					const Vector *pQueuedPos = pQueued ? pQueued->m_pPredictedPositions : NULL;
 					int nSubdivCount = (pRope->m_Subdiv != 255 ? pRope->m_Subdiv : defaultSubdiv) + 1;
 
 					int nNumIndicesPerSegment = 6 * nSubdivCount;
@@ -587,13 +614,16 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					availableVerts -= 2 + (nNumVerticesPerSegment * segmentsInBuffer);
 
 					float width = pRope->m_Width;
-					Vector vModColor = pRope->m_vColorMod;
-					Vector *pColors = pRope->m_LightValues;
+					// Queued ropes were already weather-scaled on the main thread when captured (avoid double-scaling).
+					Vector vModColor = pQueued ? pQueued->m_vColorMod : ( pRope->m_vColorMod * GetRopeWeatherColorScale() );
+					Vector *pColors = pQueued ? pQueued->m_pLightValues : pRope->m_LightValues;
+					const float flRopeLength = pQueued ? pQueued->m_RopeLength : pRope->m_RopeLength;
+					const float flRopeSlack = pQueued ? pQueued->m_Slack : pRope->m_Slack;
 					
 					// Figure out texture scale.
 					float flPixelsPerInch = 4.0f / pRope->m_TextureScale;
 					// This is the total number of texels for the length of the whole rope.
-					float flTotalTexCoord = flPixelsPerInch * ( pRope->m_RopeLength + pRope->m_Slack + ROPESLACK_FUDGEFACTOR );
+					float flTotalTexCoord = flPixelsPerInch * ( flRopeLength + flRopeSlack + ROPESLACK_FUDGEFACTOR );
 					int nTotalPoints = (nSegmentsToRender * (nSubdivCount-1)) + 1;
 					float flDU = ( flTotalTexCoord / nTotalPoints ) / ( float )pRope->m_TextureHeight;
 					float flU = pRope->m_flCurScroll;
@@ -604,8 +634,8 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					// initialize first spline segment
 					Vector4D vecP1;
 					Vector4D vecP2;
-					vecP1.Init( pNode[0].m_vPredicted, pRope->m_Width );
-					vecP2.Init( pNode[1].m_vPredicted, pRope->m_Width );
+					vecP1.Init( pQueuedPos ? pQueuedPos[0] : pNode[0].m_vPredicted, pRope->m_Width );
+					vecP2.Init( pQueuedPos ? pQueuedPos[1] : pNode[1].m_vPredicted, pRope->m_Width );
 					Vector4D vecP0 = vecP1;
 
 					uint8 nRed = 0;
@@ -626,7 +656,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					}
 					else
 					{
-						vecP3.Init( pNode[2].m_vPredicted, width );
+						vecP3.Init( pQueuedPos ? pQueuedPos[2] : pNode[2].m_vPredicted, width );
 					}
 					int nPnt = 3;
 					int nColor = 1;
@@ -693,7 +723,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 
 							if ( nPnt < nParticles )
 							{
-								vecP3.AsVector3D() = pNode[nPnt].m_vPredicted;
+								vecP3.AsVector3D() = pQueuedPos ? pQueuedPos[nPnt] : pNode[nPnt].m_vPredicted;
 								nPnt++;
 							}
 							else
@@ -726,9 +756,20 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 	m_RopeQueuedRenderCaches_Mutex.Lock();
 	if( pBuildRopeQueuedData && (m_RopeQueuedRenderCaches.Count() != 0) )
 	{
-		unsigned short iHeadIndex = m_RopeQueuedRenderCaches.Head();
-		delete m_RopeQueuedRenderCaches[iHeadIndex].m_pRopeDataMutex;
-		m_RopeQueuedRenderCaches.Remove( iHeadIndex );
+		unsigned short iMatch = m_RopeQueuedRenderCaches.InvalidIndex();
+		for ( unsigned short idx = m_RopeQueuedRenderCaches.Head(); m_RopeQueuedRenderCaches.IsValidIndex( idx ); idx = m_RopeQueuedRenderCaches.Next( idx ) )
+		{
+			if ( m_RopeQueuedRenderCaches[idx].pCaches == pRenderCache )
+			{
+				iMatch = idx;
+				break;
+			}
+		}
+		if ( !m_RopeQueuedRenderCaches.IsValidIndex( iMatch ) )
+			iMatch = m_RopeQueuedRenderCaches.Head();
+		delete m_RopeQueuedRenderCaches[iMatch].m_pRopeDataMutex;
+		delete[] m_RopeQueuedRenderCaches[iMatch].m_pOwnedMemory;
+		m_RopeQueuedRenderCaches.Remove( iMatch );
 	}
 	m_RopeQueuedRenderCaches_Mutex.Unlock();
 }
@@ -790,7 +831,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					//to unify the BuildRope code, emulate the queued data
 					stackQueuedData.m_iNodeCount = pRope->m_RopePhysics.NumNodes();
 					stackQueuedData.m_pLightValues = pRope->m_LightValues;
-					stackQueuedData.m_vColorMod = pRope->m_vColorMod;
+					stackQueuedData.m_vColorMod = pRope->m_vColorMod * GetRopeWeatherColorScale();
 					stackQueuedData.m_pPredictedPositions = vStackPredictedPositions;
 					stackQueuedData.m_RopeLength = pRope->m_RopeLength;
 					stackQueuedData.m_Slack = pRope->m_Slack;
@@ -860,8 +901,125 @@ ConVar r_queued_ropes( "r_queued_ropes", "1" );
 //-----------------------------------------------------------------------------
 // Purpose:
 //-----------------------------------------------------------------------------
+static ConVar r_rope_debug_cull( "r_rope_debug_cull", "0", FCVAR_NONE,
+	"One-shot dump of main-view rope cache & culling state (resets to 0 after logging)" );
+
+bool CRopeManager::IsRopeInRenderCache( const C_RopeKeyframe *pRope ) const
+{
+	const int nCaches = m_aRenderCache.Count();
+	for ( int i = 0; i < nCaches; ++i )
+	{
+		const RopeRenderData_t &cache = m_aRenderCache[ i ];
+		for ( int j = 0; j < cache.m_nCacheCount; ++j )
+		{
+			if ( cache.m_aCache[ j ] == pRope )
+				return true;
+		}
+	}
+	return false;
+}
+
+void CRopeManager::EnsureMainViewRopesInCache( void )
+{
+	if ( !r_drawropes.GetBool() || !r_ropetranslucent.GetBool() )
+		return;
+
+	const bool bDebug = r_rope_debug_cull.GetBool();
+	if ( bDebug )
+		r_rope_debug_cull.SetValue( 0 );
+
+	const Vector vEye = CurrentViewOrigin();
+	int nTotal = 0, nInitial = 0, nAdded = 0;
+
+	FOR_EACH_LL( g_Ropes, idx )
+	{
+		C_RopeKeyframe *pRope = g_Ropes[ idx ];
+		if ( !pRope )
+			continue;
+		nTotal++;
+
+		const bool bInInitial = IsRopeInRenderCache( pRope );
+		if ( bInInitial )
+			nInitial++;
+
+		bool bAdded = false;
+		bool bCulled = false;
+		bool bInPVS = false;
+		Vector vecMins = vec3_origin, vecMaxs = vec3_origin;
+
+		const bool bDormant = pRope->IsDormant();
+		const bool bNoDraw = pRope->IsEffectActive( EF_NODRAW );
+		const bool bShouldDraw = pRope->ShouldDraw();
+		const bool bReady = pRope->m_bReadyToDraw;
+		const bool bHasMat = ( pRope->GetSolidMaterial() != NULL );
+		const bool bInitted = ( !bDormant && bShouldDraw ) ? pRope->InitRopePhysics() : pRope->m_bPhysicsInitted;
+		const int nNodes = bInitted ? pRope->m_RopePhysics.NumNodes() : 0;
+
+		if ( nNodes >= 2 )
+		{
+			vecMins = pRope->m_RopePhysics.GetFirstNode()->m_vPos;
+			vecMaxs = vecMins;
+			for ( int k = 0; k < nNodes; ++k )
+			{
+				const CSimplePhysics::CNode *pNode = pRope->m_RopePhysics.GetNode( k );
+				AddPointToBounds( pNode->m_vPos, vecMins, vecMaxs );
+				AddPointToBounds( pNode->m_vPredicted, vecMins, vecMaxs );
+			}
+			const float flPad = MAX( 24.0f, pRope->m_Width * 3.0f + pRope->m_Slack * 0.25f );
+			const Vector vecPad( flPad, flPad, flPad );
+			vecMins -= vecPad;
+			vecMaxs += vecPad;
+			bCulled = engine->CullBox( vecMins, vecMaxs );
+			bInPVS = engine->IsBoxInViewCluster( vecMins, vecMaxs );
+		}
+
+		if ( !bInInitial && !bDormant && !bNoDraw && bShouldDraw && bReady && bHasMat && nNodes >= 2 && !bCulled && bInPVS )
+		{
+			const bool bBothEndpointsDormantModels = pRope->m_hStartPoint && pRope->m_hStartPoint->IsDormant()
+				&& pRope->m_hEndPoint && pRope->m_hEndPoint->IsDormant()
+				&& pRope->m_hStartPoint->GetModelIndex() && pRope->m_hEndPoint->GetModelIndex();
+			if ( !bBothEndpointsDormantModels )
+			{
+				if ( pRope->m_RopeFlags & ROPE_RESIZE )
+					pRope->RecomputeSprings();
+				pRope->ConstrainNodesBetweenEndpoints();
+				AddToRenderCache( pRope );
+				bAdded = true;
+				nAdded++;
+			}
+		}
+
+		if ( bDebug )
+		{
+			const Vector vStart = ( nNodes >= 1 ) ? pRope->m_RopePhysics.GetNode( 0 )->m_vPos : pRope->GetAbsOrigin();
+			const Vector vEnd = ( nNodes >= 2 ) ? pRope->m_RopePhysics.GetNode( nNodes - 1 )->m_vPos : vStart;
+			if ( vStart.DistToSqr( vEye ) < 1600.0f * 1600.0f || vEnd.DistToSqr( vEye ) < 1600.0f * 1600.0f )
+			{
+				const Vector &obbMin = pRope->CollisionProp()->OBBMins();
+				const Vector &obbMax = pRope->CollisionProp()->OBBMaxs();
+				Msg( "[rope_cull] ent=%d initCache=%d added=%d dorm=%d nodraw=%d should=%d ready=%d mat=%d init=%d n=%d flags=0x%x endH=%d/%d cull=%d pvs=%d p0=(%.0f,%.0f,%.0f) p1=(%.0f,%.0f,%.0f) obb=(%.0f,%.0f,%.0f)..(%.0f,%.0f,%.0f)\n",
+					pRope->entindex(), bInInitial ? 1 : 0, bAdded ? 1 : 0, bDormant ? 1 : 0, bNoDraw ? 1 : 0,
+					bShouldDraw ? 1 : 0, bReady ? 1 : 0, bHasMat ? 1 : 0, bInitted ? 1 : 0, nNodes, pRope->m_RopeFlags,
+					pRope->m_hEndPoint.IsValid() ? 1 : 0, pRope->m_hEndPoint.Get() ? pRope->m_hEndPoint->entindex() : -1,
+					bCulled ? 1 : 0, bInPVS ? 1 : 0,
+					vStart.x, vStart.y, vStart.z, vEnd.x, vEnd.y, vEnd.z,
+					obbMin.x, obbMin.y, obbMin.z, obbMax.x, obbMax.y, obbMax.z );
+			}
+		}
+	}
+
+	if ( bDebug )
+	{
+		Msg( "[rope_cull] summary total=%d initial=%d added=%d eye=(%.1f,%.1f,%.1f)\n",
+			nTotal, nInitial, nAdded, vEye.x, vEye.y, vEye.z );
+	}
+}
+
 void CRopeManager::DrawRenderCache( bool bShadowDepth )
 {
+	if ( !bShadowDepth && CurrentViewID() == VIEW_MAIN )
+		EnsureMainViewRopesInCache();
+
 	int iRenderCacheCount = m_aRenderCache.Count();
 
 	if( iRenderCacheCount == 0 )
@@ -917,8 +1075,9 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 								(iNodeCount * (sizeof(Vector) * 2));
 
 #ifdef MAPBASE
-		CMatRenderData< byte > rd(pRenderContext, iMemoryNeeded);
-		void *pMemory = rd.Base();
+		// HL2RPM: CMatRenderData<byte> unlocked at scope exit before the queued render-thread call ran
+		// (use-after-free under mat_queue_mode 2). Own the snapshot buffer until DrawRenderCache_NonQueued exits.
+		byte *pMemory = new byte[ iMemoryNeeded ];
 #else
 		void *pMemory = m_QueuedModeMemory.Alloc( iMemoryNeeded );
 #endif
@@ -934,12 +1093,15 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 		cache.iCacheCount = iRenderCacheCount;
 #ifdef MAPBASE
 		cache.m_pRopeDataMutex = new CThreadFastMutex;
+		cache.m_pOwnedMemory = pMemory;
 #else
 		m_RopeQueuedRenderCaches.AddToTail( cache );
 #endif
 		
 		C_RopeKeyframe::BuildRopeQueuedData_t *pWriteRopeQueuedData = pBuildRopeQueuedDataStart;
 		Vector *pVectorWrite = (Vector *)pVectorDataStart;
+
+		const float flRopeWeatherScale = GetRopeWeatherColorScale();
 
 		//Setup the rest of our data. This writes to two separate areas of memory at the same time. One area for the C_RopeKeyframe::BuildRopeQueuedData_t array, the other for mini-arrays of vector data
 		for( int i = 0; i != iRenderCacheCount; ++i )
@@ -965,7 +1127,7 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 
 				//setup the C_RopeKeyframe::BuildRopeQueuedData_t struct
 				pWriteRopeQueuedData->m_iNodeCount = pRope->m_RopePhysics.NumNodes();
-				pWriteRopeQueuedData->m_vColorMod = pRope->m_vColorMod;
+				pWriteRopeQueuedData->m_vColorMod = pRope->m_vColorMod * flRopeWeatherScale;
 				pWriteRopeQueuedData->m_RopeLength = pRope->m_RopeLength;
 				pWriteRopeQueuedData->m_Slack = pRope->m_Slack;
 				pWriteRopeQueuedData->m_pPredictedPositions = pVectorWrite;
@@ -2388,23 +2550,36 @@ void C_RopeKeyframe::BuildRope( RopeSegData_t *pSegmentData, const Vector &vCurr
 
 void C_RopeKeyframe::UpdateBBox()
 {
-	Vector &vStart = m_RopePhysics.GetFirstNode()->m_vPos;
-	Vector &vEnd   = m_RopePhysics.GetLastNode()->m_vPos;
+	const int nNodes = m_RopePhysics.NumNodes();
+	if ( nNodes <= 0 )
+		return;
 
-	Vector mins, maxs;
+	Vector mins = m_RopePhysics.GetFirstNode()->m_vPos;
+	Vector maxs = mins;
 
-	VectorMin( vStart, vEnd, mins );
-	VectorMax( vStart, vEnd, maxs );
-
-	for( int i=1; i < m_RopePhysics.NumNodes()-1; i++ )
+	for( int i=0; i < nNodes; i++ )
 	{
-		const Vector &vPos = m_RopePhysics.GetNode(i)->m_vPos;
-		AddPointToBounds( vPos, mins, maxs );
+		const CSimplePhysics::CNode *pNode = m_RopePhysics.GetNode(i);
+		AddPointToBounds( pNode->m_vPos, mins, maxs );
+		AddPointToBounds( pNode->m_vPredicted, mins, maxs );
 	}
+
+	// Generous world-space pad covers rope thickness, wind sway, and cubic spline sag overshoot
+	// on long closed-loop spans so wires never frustum-cull prematurely at grazing camera angles.
+	const float flPad = MAX( 24.0f, m_Width * 3.0f + m_Slack * 0.25f );
+	const Vector vecPad( flPad, flPad, flPad );
+	mins -= vecPad;
+	maxs += vecPad;
 	
 	mins -= GetAbsOrigin();
 	maxs -= GetAbsOrigin();
-	SetCollisionBounds( mins, maxs );
+	if ( mins != CollisionProp()->OBBMins() || maxs != CollisionProp()->OBBMaxs() )
+	{
+		SetCollisionBounds( mins, maxs );
+		// CCollisionProperty::MarkSurroundingBoundsDirty() does not notify ClientLeafSystem on CLIENT_DLL,
+		// so stationary ropes otherwise remain linked only to the leaf of their initial (-10..10) spawn box.
+		MarkRenderHandleDirty();
+	}
 }
 
 
@@ -2417,6 +2592,10 @@ bool C_RopeKeyframe::InitRopePhysics()
 	{
 		return true;
 	}
+
+	// Wait until replicated endpoint entities exist on the client instead of locking a collapsed zero-length span.
+	if ( ( m_hStartPoint.IsValid() && !m_hStartPoint.Get() ) || ( m_hEndPoint.IsValid() && !m_hEndPoint.Get() ) )
+		return false;
 
 	// Must have both entities to work.
 	m_bPrevEndPointPos[0] = GetEndPointPos( 0, m_vPrevEndPointPos[0] );
@@ -2443,6 +2622,7 @@ bool C_RopeKeyframe::InitRopePhysics()
 		
 		VectorLerp( vStart, vAttached, t, pNode->m_vPos );
 		pNode->m_vPrevPos = pNode->m_vPos;
+		pNode->m_vPredicted = pNode->m_vPos;
 	}
 
 	// Simulate for a bit to let it sag.
@@ -2518,10 +2698,14 @@ bool C_RopeKeyframe::GetEndPointPos( int iPt, Vector &vPos )
 	// By caching the results here, we avoid doing this a bunch of times per frame.
 	if ( m_bEndPointAttachmentPositionsDirty )
 	{
-		CalculateEndPointAttachment( m_hStartPoint, m_iStartAttachment, m_vCachedEndPointAttachmentPos[0], NULL );
-		CalculateEndPointAttachment( m_hEndPoint, m_iEndAttachment, m_vCachedEndPointAttachmentPos[1], NULL );
-		m_bEndPointAttachmentPositionsDirty = false;
+		const bool bOk0 = CalculateEndPointAttachment( m_hStartPoint, m_iStartAttachment, m_vCachedEndPointAttachmentPos[0], NULL );
+		const bool bOk1 = CalculateEndPointAttachment( m_hEndPoint, m_iEndAttachment, m_vCachedEndPointAttachmentPos[1], NULL );
+		m_bEndPointAttachmentPositionsDirty = !( bOk0 && ( bOk1 || !m_hEndPoint.IsValid() ) );
 	}
+
+	C_BaseEntity *pEnt = ( iPt == 0 ) ? m_hStartPoint.Get() : m_hEndPoint.Get();
+	if ( !pEnt )
+		return false;
 
 	Assert( iPt == 0 || iPt == 1 );
 	vPos = m_vCachedEndPointAttachmentPos[iPt];

@@ -485,7 +485,7 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 #ifdef MAPBASE
 		if (!bHasEnvmap)
 		{
-			bHasEnvmapMask = hasSelfIllumInEnvMapMask;
+			bHasEnvmapMask = (!bHasFlashlight || IsX360() ) && hasSelfIllumInEnvMapMask && info.m_nEnvmapMask != -1 && params[info.m_nEnvmapMask]->IsTexture();
 		}
 #endif
 

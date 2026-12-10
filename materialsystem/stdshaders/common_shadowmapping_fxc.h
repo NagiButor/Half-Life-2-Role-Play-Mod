@@ -95,20 +95,19 @@ float ShadowDepth_3x3Gauss_Nvidia( sampler depthMap, float3 uvw, float4 offsets_
 	const float2 t = offsets_0.xy;
 
 	const float sCenter = tex2Dlod( depthMap, float4( uv, objDepth, 0 ) ).x;
-	const float sCard = tex2Dlod( depthMap, float4( uv + float2( -1.35f,  0.00f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2(  1.35f,  0.00f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f, -1.35f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f,  1.35f ) * t, objDepth, 0 ) ).x;
+	const float sCard = tex2Dlod( depthMap, float4( uv + float2( -1.65f,  0.00f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  1.65f,  0.00f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f, -1.65f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.00f,  1.65f ) * t, objDepth, 0 ) ).x;
 	const float s5 = sCenter + sCard;
-	if ( s5 > 4.99f )
-		return 1.0f;
-	if ( s5 < 0.01f )
-		return 0.0f;
+	[branch]
+	if ( s5 > 4.99f || s5 < 0.01f )
+		return ( s5 > 4.99f ) ? 1.0f : 0.0f;
 
-	const float sDiag = tex2Dlod( depthMap, float4( uv + float2( -0.65f, -0.65f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2(  0.65f, -0.65f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2( -0.65f,  0.65f ) * t, objDepth, 0 ) ).x
-	                  + tex2Dlod( depthMap, float4( uv + float2(  0.65f,  0.65f ) * t, objDepth, 0 ) ).x;
+	const float sDiag = tex2Dlod( depthMap, float4( uv + float2( -0.80f, -0.80f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.80f, -0.80f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2( -0.80f,  0.80f ) * t, objDepth, 0 ) ).x
+	                  + tex2Dlod( depthMap, float4( uv + float2(  0.80f,  0.80f ) * t, objDepth, 0 ) ).x;
 	return sCenter * 0.16f + sDiag * 0.11f + sCard * 0.10f;
 }
 
@@ -125,10 +124,9 @@ float ShadowDepth_5x5Gauss_Nvidia( sampler depthMap, float3 uvw, float4 offsets_
 	                   + tex2Dlod( depthMap, float4( uv + float2( -1.65f,  1.65f ) * t, objDepth, 0 ) ).x
 	                   + tex2Dlod( depthMap, float4( uv + float2(  1.65f,  1.65f ) * t, objDepth, 0 ) ).x;
 	const float s5 = sCenter + sOuter;
-	if ( s5 > 4.99f )
-		return 1.0f;
-	if ( s5 < 0.01f )
-		return 0.0f;
+	[branch]
+	if ( s5 > 4.99f || s5 < 0.01f )
+		return ( s5 > 4.99f ) ? 1.0f : 0.0f;
 
 	// Isotropic 13-tap circular Gaussian hardware PCF (zero checkerboard squares, zero noise)
 	const float sInner = tex2Dlod( depthMap, float4( uv + float2( -0.75f, -0.75f ) * t, objDepth, 0 ) ).x

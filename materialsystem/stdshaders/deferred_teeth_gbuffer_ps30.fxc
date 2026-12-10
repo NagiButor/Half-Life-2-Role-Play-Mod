@@ -47,7 +47,7 @@ PS_OUTPUT main( PS_INPUT i )
 
 	const float flLinearDepth = WriteDepth( worldPos, g_vecCamOrigin.xyz, g_vecCamForward.xyz, g_vecCamForward.w );
 	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.22f );
-	const float flPackedMeta = PackGBufferMeta( SHADINGMODEL_DEFAULT, true, g_vecCamOrigin.w > 0.5f, false );
+	const float flPackedMeta = PackGBufferMetaEx( SHADINGMODEL_DEFAULT, true, g_vecCamOrigin.w > 0.5f, false, true );
 
 	Out.vColor_0 = float4( LinearToGBufSRGB( flTeethAlbedo ), flMouthAO );
 	Out.vColor_1 = float4( flLinearDepth, 0.0f, 0.0f, 1.0f );

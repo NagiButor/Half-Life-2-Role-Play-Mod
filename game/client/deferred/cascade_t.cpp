@@ -49,9 +49,11 @@ static const csm_quality_preset_t g_CSMPresets[] =
 	// (ShouldUpdateCascade already triggers immediately on camera move >4%, turn >7 deg,
 	// sun snap, or visible NPC inside cascade; keep static distant cascades from blindly
 	// re-rasterizing static buildings every 2-3 frames when steady)
-	{ 4,        2048,  7000.0f,  0.95f, { 1, 4, 10, 20 } },	// High
-	{ 4,        2048,  9000.0f,  0.96f, { 1, 4, 10, 20 } },	// Very High
-	{ 4,        2048, 12000.0f,  0.97f, { 1, 4, 10, 20 } },	// Ultra
+	// HL2RPM (Phase 6): relax lambda slightly (0.91/0.92/0.93) to push cascade 0/1 splits
+	// out farther and prevent razor-close mid-ground CSM resolution drops & clipping.
+	{ 4,        2048,  7000.0f,  0.91f, { 1, 4, 10, 20 } },	// High
+	{ 4,        2048,  9000.0f,  0.92f, { 1, 4, 10, 20 } },	// Very High
+	{ 4,        2048, 12000.0f,  0.93f, { 1, 4, 10, 20 } },	// Ultra
 };
 
 COMPILE_TIME_ASSERT( SHADOW_NUM_CASCADES >= 4 );

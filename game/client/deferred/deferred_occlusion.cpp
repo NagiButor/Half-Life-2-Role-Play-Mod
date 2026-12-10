@@ -65,6 +65,8 @@ static float s_flBuffer[ OCC_W * OCC_H ];
 static VMatrix s_matWorldToProj;
 static Vector s_vecOrigin;
 static QAngle s_angView;
+static float s_flFov = 0.0f;
+static float s_flAspect = 0.0f;
 static int s_nFrame = -1;
 static bool s_bValid = false;
 static bool s_bCollecting = false;
@@ -123,11 +125,16 @@ static void BuildLevels()
 // False = a corner is at or behind the eye (the box is around the camera), or it is off screen.
 static bool ProjectBox( const Vector &vecMins, const Vector &vecMaxs, int &x0, int &x1, int &y0, int &y1, float &flMaxW )
 {
+	// Conservative world-space AABB margin so animated props, ragdolls, and parented attachments
+	// protruding slightly outside tight studio bounds do not false-cull against the coarse depth buffer.
+	const Vector vecPad( 8.0f, 8.0f, 8.0f );
+	const Vector vecPadMins = vecMins - vecPad;
+	const Vector vecPadMaxs = vecMaxs + vecPad;
 	float flMinX = 1e9f, flMaxX = -1e9f, flMinY = 1e9f, flMaxY = -1e9f;
 	flMaxW = 0.0f;
 	for ( int i = 0; i < 8; i++ )
 	{
-		const Vector p( ( i & 1 ) ? vecMaxs.x : vecMins.x, ( i & 2 ) ? vecMaxs.y : vecMins.y, ( i & 4 ) ? vecMaxs.z : vecMins.z );
+		const Vector p( ( i & 1 ) ? vecPadMaxs.x : vecPadMins.x, ( i & 2 ) ? vecPadMaxs.y : vecPadMins.y, ( i & 4 ) ? vecPadMaxs.z : vecPadMins.z );
 		const float w = s_matWorldToProj[3][0] * p.x + s_matWorldToProj[3][1] * p.y + s_matWorldToProj[3][2] * p.z + s_matWorldToProj[3][3];
 		if ( w < OCC_NEAR )
 			return false;
@@ -138,10 +145,12 @@ static bool ProjectBox( const Vector &vecMins, const Vector &vecMaxs, int &x0, i
 		flMinY = Min( flMinY, y ); flMaxY = Max( flMaxY, y );
 		flMaxW = Max( flMaxW, flInvW );
 	}
+	// Small relative inverse-depth bias (pulls tested box ~2% closer) to avoid grazing self/edge occlusion
+	flMaxW *= 1.02f;
 
-	// what is off the screen is the frustum culling's business
-	x0 = Max( (int)floorf( flMinX ) - 1, 0 ); x1 = Min( (int)floorf( flMaxX ) + 1, OCC_W - 1 );
-	y0 = Max( (int)floorf( flMinY ) - 1, 0 ); y1 = Min( (int)floorf( flMaxY ) + 1, OCC_H - 1 );
+	// what is off the screen is the frustum culling's business (3-px conservative pad at 256x144)
+	x0 = Max( (int)floorf( flMinX ) - 3, 0 ); x1 = Min( (int)floorf( flMaxX ) + 3, OCC_W - 1 );
+	y0 = Max( (int)floorf( flMinY ) - 3, 0 ); y1 = Min( (int)floorf( flMaxY ) + 3, OCC_H - 1 );
 	return x1 >= x0 && y1 >= y0;
 }
 
@@ -341,8 +350,9 @@ static int __cdecl ComparePicks( const void *pA, const void *pB )
 
 void DeferredOcclusion_Setup( const CViewSetup &view )
 {
-	// (a second view of the frame - a monitor, a scripted camera - draws its own)
-	if ( s_nFrame == gpGlobals->framecount && view.origin == s_vecOrigin && view.angles == s_angView )
+	// (a second view of the frame - a monitor, a scripted camera, or a zoom/FOV shift - draws its own)
+	if ( s_nFrame == gpGlobals->framecount && view.origin == s_vecOrigin && view.angles == s_angView
+		&& fabsf( view.fov - s_flFov ) <= 1e-3f && fabsf( view.m_flAspectRatio - s_flAspect ) <= 1e-3f )
 		return;
 	s_nFrame = gpGlobals->framecount;
 	s_bValid = false;
@@ -360,6 +370,8 @@ void DeferredOcclusion_Setup( const CViewSetup &view )
 	render->GetMatricesForView( view, &matWorldToView, &matViewToProj, &s_matWorldToProj, &matWorldToPixels );
 	s_vecOrigin = view.origin;
 	s_angView = view.angles;
+	s_flFov = view.fov;
+	s_flAspect = view.m_flAspectRatio;
 	memset( s_flBuffer, 0, sizeof( s_flBuffer ) );
 
 	// the walls that cover the most of the view: turned to the eye, near and large
@@ -394,8 +406,38 @@ void DeferredOcclusion_Setup( const CViewSetup &view )
 		pick.iOccluder = i;
 	}
 	const int nMax = r_deferred_occlusion_max.GetInt();
-	if ( s_Picks.Count() > nMax )
-		qsort( s_Picks.Base(), s_Picks.Count(), sizeof( OccPick_t ), ComparePicks );
+	if ( s_Picks.Count() > nMax && nMax > 0 )
+	{
+		// In-place O(N) quickselect partitioning the nMax highest-scoring occluders to [0, nMax) (no STL minmax macro risk)
+		OccPick_t *pArr = s_Picks.Base();
+		int lo = 0;
+		int hi = s_Picks.Count() - 1;
+		while ( lo < hi )
+		{
+			const float flPivot = pArr[ lo + ( ( hi - lo ) >> 1 ) ].flScore;
+			int iL = lo;
+			int iR = hi;
+			while ( iL <= iR )
+			{
+				while ( pArr[ iL ].flScore > flPivot ) iL++;
+				while ( pArr[ iR ].flScore < flPivot ) iR--;
+				if ( iL <= iR )
+				{
+					OccPick_t tmp = pArr[ iL ];
+					pArr[ iL ] = pArr[ iR ];
+					pArr[ iR ] = tmp;
+					iL++;
+					iR--;
+				}
+			}
+			if ( nMax <= iR )
+				hi = iR;
+			else if ( nMax >= iL )
+				lo = iL;
+			else
+				break;
+		}
+	}
 	const int nDraw = Min( s_Picks.Count(), nMax );
 	const bool bShowWalls = r_deferred_occlusion_debug.GetInt() == 4;
 	for ( int i = 0; i < nDraw; i++ )
@@ -464,9 +506,10 @@ CON_COMMAND( r_deferred_occlusion_save, "Dev: write the occlusion buffer of the 
 	Msg( "[occlusion] wrote occlusion_buffer.pgm (%s, nearest wall 1/depth %.4f)\n", s_bValid ? "valid" : "no buffer", flMax );
 }
 
-bool DeferredOcclusion_IsForView( const Vector &vecOrigin, const QAngle &angles )
+bool DeferredOcclusion_IsForView( const Vector &vecOrigin, const QAngle &angles, float flFov, float flAspect )
 {
-	return s_bValid && s_nFrame == gpGlobals->framecount && vecOrigin == s_vecOrigin && angles == s_angView;
+	return s_bValid && s_nFrame == gpGlobals->framecount && vecOrigin == s_vecOrigin && angles == s_angView
+		&& fabsf( flFov - s_flFov ) <= 1e-3f && fabsf( flAspect - s_flAspect ) <= 1e-3f;
 }
 
 bool DeferredOcclusion_IsBoxHidden( const Vector &vecMins, const Vector &vecMaxs )
@@ -878,10 +921,10 @@ bool DeferredOcclusion_GetPlayableWorldBounds( Vector &vecMins, Vector &vecMaxs 
 	return true;
 }
 
-void DeferredOcclusion_HideWorldLeaves( const Vector &vecOrigin, const QAngle &angles )
+void DeferredOcclusion_HideWorldLeaves( const Vector &vecOrigin, const QAngle &angles, float flFov, float flAspect )
 {
 	s_HiddenLeaves.RemoveAll();
-	if ( !r_deferred_occlusion_world.GetBool() || !DeferredOcclusion_IsForView( vecOrigin, angles ) )
+	if ( !r_deferred_occlusion_world.GetBool() || !DeferredOcclusion_IsForView( vecOrigin, angles, flFov, flAspect ) )
 		return;
 	if ( s_nWorldLeavesState == 0 )
 		s_nWorldLeavesState = FindEngineLeaves() ? 1 : -1;

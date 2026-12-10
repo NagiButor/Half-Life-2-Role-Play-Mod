@@ -84,10 +84,11 @@ BEGIN_VS_SHADER( HL2RPM_DEPTH_MIP, "" )
 			const int sh = ( pSrc && !pSrc->IsError() ) ? Max( pSrc->GetActualHeight(), 1 ) : 1;
 			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
 
-			// Clamp max UV strictly inside active source region (Mip 1 occupies left wHalf x hHalf of DepthMip atlas!)
+			// Clamp max UV strictly inside active source region when 2x2-downsampling Mip 1 (left wHalf x hHalf of DepthMip atlas!).
+			// MODE == 1 (point copy, e.g. SSGI quarter-res Mip 2 -> _rt_hl2rpm_ssgi_depth_prev) reads outside Mip 1's left half.
 			float maxU = ( (float)sw - 0.5f ) / (float)sw;
 			float maxV = ( (float)sh - 0.5f ) / (float)sh;
-			if ( iSrc == 1 && atlasInfo.z > 1.0f && atlasInfo.w > 1.0f )
+			if ( iMode == 0 && iSrc == 1 && atlasInfo.z > 1.0f && atlasInfo.w > 1.0f )
 			{
 				maxU = ( atlasInfo.x - 0.5f ) / atlasInfo.z;
 				maxV = ( atlasInfo.y - 0.5f ) / atlasInfo.w;

@@ -121,6 +121,12 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 		pszItem = pEnt->GetClassname();
 	if ( pszItem )
 	{
+		if ( pEnt->IsEffectActive( EF_NODRAW ) )
+			return;
+		trace_t tr;
+		UTIL_TraceLine( pPlayer->EyePosition(), pEnt->WorldSpaceCenter(), MASK_SOLID_BRUSHONLY, pPlayer, COLLISION_GROUP_NONE, &tr );
+		if ( tr.fraction < 1.0f || tr.startsolid )
+			return;
 		p.verb = PV_TAKE;
 		p.name = RPMItems::Name( pszItem );
 		const RPMItemDef_t *d = RPMItems::Find( pszItem );

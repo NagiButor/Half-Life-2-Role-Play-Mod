@@ -132,7 +132,7 @@ static int s_nDebugViews = 0, s_nDebugMeshes = 0, s_nDebugTris = 0;
 // the walls for the occlusion culling (the smallest face that counts, units^2)
 #define WORLD_OCCLUDER_MIN_AREA 2048.0f
 // (a triangle of a displacement: they come in hundreds, the frame's budget of walls takes the largest on screen)
-#define WORLD_OCCLUDER_MIN_DISP_AREA 512.0f
+#define WORLD_OCCLUDER_MIN_DISP_AREA 1024.0f
 static CUtlVector< WorldOccluder_t > s_Occluders;
 
 const WorldOccluder_t *DeferredWorldMesh_GetOccluders( int &nCount )
@@ -207,12 +207,13 @@ static IMaterial *GetCasterMaterial()
 	return ( s_pCasterMaterial && !s_pCasterMaterial->IsErrorMaterial() ) ? s_pCasterMaterial : NULL;
 }
 
-// -1 = casts nothing, 0 = opaque, > 0 = the group of its alpha tested material
+// -1 = casts nothing, -3 = opaque shadow batch only (unverified/unprecached: never a CPU software occluder),
+//  0 = verified precached opaque (shadow caster + occluder), > 0 = the group of its alpha tested material
 static int ClassifyMaterial( const char *pszName )
 {
 	IMaterial *pMat = materials->FindMaterial( pszName, TEXTURE_GROUP_WORLD, false );
-	if ( !pMat || pMat->IsErrorMaterial() )
-		return 0;	// (drawn all the same - as the checkerboard)
+	if ( !pMat || pMat->IsErrorMaterial() || !pMat->IsPrecached() )
+		return -3;	// never bake missing/error/unprecached grates, fences, or glass into software occluders
 	if ( pMat->IsTranslucent() || pMat->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW ) )
 		return -1;
 	const char *pszShader = pMat->GetShaderName();
@@ -430,7 +431,7 @@ static bool BuildWorldMeshes()
 		int &iTexGroup = texdataGroup[ ti.texdata ];
 		if ( iTexGroup == -2 )
 		{
-			iTexGroup = 0;
+			iTexGroup = -3;
 			if ( td.nameStringTableID >= 0 && td.nameStringTableID < stringTable.Count() )
 			{
 				const int iOffset = stringTable[ td.nameStringTableID ];
@@ -438,11 +439,12 @@ static bool BuildWorldMeshes()
 					iTexGroup = ClassifyMaterial( &stringData[ iOffset ] );
 			}
 		}
-		if ( iTexGroup < 0 )
+		if ( iTexGroup == -1 )
 		{
 			nSkipped++;
 			continue;
 		}
+		const bool bAllowOccluder = ( iTexGroup == 0 );
 		const int iGroup = ( iTexGroup >= GROUP_FIRST_MATERIAL ) ? iTexGroup : GROUP_OPAQUE;
 
 		// the corners of the face
@@ -562,7 +564,7 @@ static bool BuildWorldMeshes()
 			// HL2RPM: the triangles of an opaque displacement are walls for the occlusion culling
 			// too (the hills of an open map). Its edges inside the grid are seams; a triangle hides
 			// only from its front - the side of the base face (it is drawn one-sided).
-			if ( iGroup == GROUP_OPAQUE )
+			if ( bAllowOccluder && iGroup == GROUP_OPAQUE )
 			{
 				#define DISP_POS( i, j ) pBatch->verts[ iBase + ( i ) * nSide + ( j ) ].vecPos
 				Vector vecSum( 0, 0, 0 );
@@ -632,8 +634,8 @@ static bool BuildWorldMeshes()
 		}
 		vecCenter /= (float)poly.Count();
 
-		// a wall for the occlusion culling: opaque, flat, large
-		if ( iGroup == GROUP_OPAQUE )
+		// a wall for the occlusion culling: verified precached opaque, flat, large
+		if ( bAllowOccluder && iGroup == GROUP_OPAQUE )
 		{
 			Vector vecCross( 0, 0, 0 );
 			for ( int k = 1; k < poly.Count() - 1; k++ )

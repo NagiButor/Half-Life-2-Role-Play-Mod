@@ -109,7 +109,7 @@ const float4 g_flAlphaRef				: register( c0 ); // x = alphatest ref
 const float4 g_vecSurfaceFlags			: register( c1 );
 // x = roughness1 (0.04..1), y = roughness2 (0.04..1), z = bumpAlphaGlossMask (0/1), w = baseAlphaRoughMask (0=none,1=envmapInv,2=phong)
 const float4 g_vecRoughParams			: register( c2 );
-// x = 3D skybox (0/1), y = local first-person body (0/1), z = debug lighting only (0/1), w = decalUseAlpha (0/1)
+// x = 3D skybox (0/1), y = local first-person body (0/1), z = debug lighting only (0/1), w = decalUseAlpha (DECAL==1) or noPuddle (DECAL==0)
 const float4 g_vecPassMarks				: register( c3 );
 
 #if POM
@@ -440,7 +440,8 @@ PS_OUTPUT main( const PS_INPUT In )
 	const bool bHalfLambert = g_vecSurfaceFlags.x > 0.5f;
 	const bool bLocalBody   = g_vecPassMarks.y > 0.5f;
 	const bool bSkybox3D    = g_vecPassMarks.x > 0.5f;
-	const float flPackedMeta = PackGBufferMeta( iShadingModel, bHalfLambert, bLocalBody, bSkybox3D );
+	const bool bNoPuddle    = g_vecPassMarks.w > 0.5f;
+	const float flPackedMeta = PackGBufferMetaEx( iShadingModel, bHalfLambert, bLocalBody, bSkybox3D, bNoPuddle );
 
 	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), saturate( flMaterialAO ) );
 	Out.vColor_1 = float4( In.worldNormal_Depth.w, 0.0f, 0.0f, 1.0f );

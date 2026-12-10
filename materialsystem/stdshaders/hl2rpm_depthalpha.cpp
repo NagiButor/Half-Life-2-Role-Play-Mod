@@ -17,13 +17,16 @@ static ConVar r_deferred_soft_particles_debug( "r_deferred_soft_particles_debug"
 BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( DEBUGVIEW, SHADER_PARAM_TYPE_INTEGER, "0", "1 = the debug variant (color writes on)" )
-		SHADER_PARAM( MODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = soft particle depth alpha, 1 = restore HW Z-buffer from G-buffer depth, 2 = underwater linear fog" )
+		SHADER_PARAM( MODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = soft particle depth alpha, 1 = restore HW Z-buffer from G-buffer depth, 2 = underwater linear fog, 3 = restore 3D skybox HW Z/stencil" )
+		SHADER_PARAM( CLIPSKY, SHADER_PARAM_TYPE_INTEGER, "0", "1 = clip sky and 3D skybox pixels in MODE 1" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
 	{
 		if ( !params[MODE]->IsDefined() )
 			params[MODE]->SetIntValue( 0 );
+		if ( !params[CLIPSKY]->IsDefined() )
+			params[CLIPSKY]->SetIntValue( 0 );
 	}
 
 	SHADER_INIT
@@ -37,13 +40,13 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 
 	SHADER_DRAW
 	{
-		const int iMode = clamp( params[MODE]->GetIntValue(), 0, 2 );
+		const int iMode = clamp( params[MODE]->GetIntValue(), 0, 3 );
 
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
 
-			if ( iMode == 1 )
+			if ( iMode == 1 || iMode == 3 )
 			{
 				// Restore main HW Z-buffer from G-buffer _rt_defProjDepth (after planar water/glass views)
 				pShaderShadow->EnableDepthTest( true );
@@ -122,8 +125,11 @@ BEGIN_VS_SHADER( HL2RPM_DEPTHALPHA, "" )
 
 			const float flNear = GetDeferredExt()->GetZDistNear();
 			const float flFar = Max( GetDeferredExt()->GetZDistFar(), flNear + 1.0f );
-			const float c0[4] = { flFar / ( flFar - flNear ), flNear,
-				params[DEBUGVIEW]->GetIntValue() ? (float)r_deferred_soft_particles_debug.GetInt() : 0.0f, 0.0f };
+			const float flC0Z = ( iMode == 3 )
+				? Max( GetDeferredExt()->GetZScale(), 1e-4f )
+				: ( params[DEBUGVIEW]->GetIntValue() ? (float)r_deferred_soft_particles_debug.GetInt() : 0.0f );
+			const float flClipSky = ( params[CLIPSKY]->GetIntValue() != 0 ) ? 1.0f : 0.0f;
+			const float c0[4] = { flFar / ( flFar - flNear ), flNear, flC0Z, flClipSky };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 		}
 

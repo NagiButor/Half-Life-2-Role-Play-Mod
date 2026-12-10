@@ -14,6 +14,7 @@
 #include "tier0/vprof.h"
 #include "clienteffectprecachesystem.h"
 #include "particles_ez.h"
+#include "weather/weather_precip.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -72,10 +73,11 @@ void CDustEffect::RenderParticles( CParticleRenderIterator *pIterator )
 			if( m_pDust->m_DustFlags & DUSTFLAGS_SCALEMOTES )
 				flSize *= -tPos.z;
 
+			const float flWeatherScale = clamp( WeatherPrecip_GetParticleLightScale( pParticle->m_Pos ), 0.0f, 1.0f );
 			RenderParticle_Color255Size(
 				pIterator->GetParticleDraw(),
 				tPos,
-				Vector( m_pDust->m_Color.r, m_pDust->m_Color.g, m_pDust->m_Color.b ),
+				Vector( m_pDust->m_Color.r, m_pDust->m_Color.g, m_pDust->m_Color.b ) * flWeatherScale,
 				flAlpha * m_pDust->m_Color.a,
 				flSize
 				);

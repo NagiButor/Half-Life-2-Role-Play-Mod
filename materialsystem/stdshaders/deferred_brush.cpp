@@ -315,8 +315,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 		const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
+		const bool bVertexFadedOverlay = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) && IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
 
-		if ( bTranslucent && !bIsDecal )
+		if ( bTranslucent && ( !bIsDecal || bVertexFadedOverlay ) )
 			return "LightmappedGeneric";
 
 		return 0;

@@ -40,6 +40,13 @@ const float4 g_vecLightning		: register( c14 );	// xyz flash dir, w intensity
 #if CHECKER
 const float4 g_vecChecker		: register( c15 );	// xy uv sub-texel shift ((px-0.5)/wC, (py-0.5)/hC), zw ray deriv weights ((px-0.5)*0.5, (py-0.5)*0.5)
 #endif
+const float4 g_vecCloudAmbHoriz	: register( c16 );	// rgb pre-tinted cool horizon cloud ambient, w sigma * (3.05 + 0.75*sculpt) * log2(e)
+const float4 g_vecCloudAmbZenith: register( c17 );	// rgb pre-tinted zenith cloud ambient, w storm night floor (0.04 * (1 - sun.w))
+const float4 g_vecCloudSunColor	: register( c18 );	// rgb pre-tinted effective sunlit crest radiance, w extinction sigma
+const float4 g_vecCloudSculpt0	: register( c19 );	// x billowGain, y wispGain, z erodeScale, w odUpBillow (CPU coverage-blended)
+const float4 g_vecCloudSculpt1	: register( c20 );	// x beerDepth, y beerGain, z aoFloor, w aoExp * log2(e)
+const float4 g_vecCloudSculpt2	: register( c21 );	// x aoBillowLo, y aoBillowSpan, z baseBillowLo, w baseBillowSpan
+const float4 g_vecCloudSculpt3	: register( c22 );	// x baseBias, y baseSlope, z hfScale (1 - ovT), w unused
 
 struct PS_INPUT
 {
@@ -56,7 +63,8 @@ static const float MAX_DIST = 64000.0;
 // All periods evenly divide the 160,000 m wind wrap (zero pop on wrap!)
 static const float WEATHER_PERIOD = 20000.0;	// 8x in 160 km (natural cumulus clusters & storm cells)
 static const float SHAPE_PERIOD   =  6400.0;	// 25x in 160 km (majestic 1.6..2.8km cumulus banks & sunset layers!)
-static const float DETAIL_PERIOD  =  1600.0;	// 100x in 160 km (133..400m crisp sculpted cauliflower domes!)
+static const float DETAIL_PERIOD    =  1600.0;	// 100x in 160 km (133..400m crisp sculpted cauliflower domes!)
+static const float HF_DETAIL_PERIOD =   500.0;	// 320x in 160 km: high-frequency outer-rim billow & wisp erosion (1 tile tap)
 
 float4 Noise3D( float3 p )
 {
@@ -169,16 +177,15 @@ float CloudDensity( float3 pos, float h01, float4 wm, float3 colState, float2 wi
 		float2 curl = ( float2( sn.a, wm.b ) - 0.5 ) * ( 95.0 + 75.0 * h01 );
 		float4 dn = Noise3D( float3( ( pxy + curl ) * ( 1.0 / DETAIL_PERIOD ), h01 * g_vecCloudDerived.x * 2.2 + g_vecCloud1.w * 0.0010 ) );
 
-		// High-contrast cauliflower lobes (keep dn.g & dn.b distinct instead of averaging out variance!)
-		float billowFbm = saturate( ( dn.g * 0.62 + dn.b * 0.38 - 0.18 ) * 1.48 );
-		float wispFbm = saturate( ( dn.a * 0.65 + dn.b * 0.35 - 0.16 ) * 1.42 );
+		// CPU coverage-blended cauliflower sculpting (crisp cumulus <= 0.50, soft non-pitted stratus >= 0.80; 0 extra GPRs!)
+		float billowFbm = saturate( ( dn.g * 0.62 + dn.b * 0.38 - 0.18 ) * g_vecCloudSculpt0.x );
+		float wispFbm = saturate( ( dn.a * 0.65 + dn.b * 0.35 - 0.16 ) * g_vecCloudSculpt0.y );
 		float detailErode = lerp( wispFbm, 1.0 - billowFbm, saturate( ( h01 - 0.05 ) * 3.5 ) );
-		// Sculpted crisp cauliflower edges & puffy domes (never blurry cotton balls!)
-		float erodeWeight = lerp( 0.34, 0.78, saturate( 1.0 - base ) );
+		float erodeWeight = lerp( 0.36, 0.80, saturate( 1.0 - base ) ) * g_vecCloudSculpt0.z;
 		base = saturate( Remap( base, detailErode * erodeWeight, 1.0, 0.0, 1.0 ) );
-		base = pow( base, 0.84 ) * lerp( 0.68, 1.18, billowFbm );
-		// Crisp flat cumulus condensation base (Ref #1) while keeping wispy storm undersides
-		base *= lerp( saturate( h01 * 18.0 ), saturate( h01 * 7.0 ), g_vecCloudDerived.y );
+		base = saturate( base * ( g_vecCloudSculpt3.x + g_vecCloudSculpt3.y * base ) ) * ( g_vecCloudSculpt2.z + g_vecCloudSculpt2.w * billowFbm );
+		// Crisp flat cumulus condensation base while keeping wispy storm undersides
+		base *= lerp( saturate( h01 * 20.0 ), saturate( h01 * 7.5 ), g_vecCloudDerived.y );
 		outBillow = billowFbm;
 	}
 
@@ -251,7 +258,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( 0, 0, 0, 1 );
 	float tEnd = min( min( DistToLayer( max( rd.z, 0.001 ), 2.0, baseH + thickH ), tStart + 14000.0 ), MAX_DIST );
 
-	float effSteps = max( max( g_vecCloud2.z, 12.0 ) * lerp( 1.0, 0.72, saturate( max( rd.z, 0.0 ) * 1.35 ) ), 14.0 );
+	float effSteps = max( max( g_vecCloud2.z, 12.0 ) * lerp( 1.0, 0.72, saturate( max( rd.z, 0.0 ) * 1.35 ) ) / ( 1.0 + g_vecCloudDerived.y * 0.45 ), 15.0 );
 	float3 rayInfo = float3( tStart, ( tEnd - tStart ) / effSteps, effSteps );
 
 #if CHECKER
@@ -275,8 +282,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		min( HG_Norm( cosT, 0.36 ), 2.6 ),
 		0.58 + 0.42 * HG_Norm( cosT, 0.08 ) );
 
-	float3 lightColor = g_vecLightColor.rgb * ( g_vecCloud2.x * 0.92 * ( 1.0 - 0.62 * g_vecCloud0.w ) )
-		* ( ( g_vecCloud3.w > 1.5 && g_vecCloud3.w < 2.5 ) ? 0.0 : 1.0 );
+	// Sunlit crest radiance pre-tinted & scaled on CPU in c18 (saves 3 live GPRs across the 144-step raymarch loop!)
 
 	// Guard lightning normalize against uninitialized (0,0,0,0) vector -> NaN * 0 = NaN
 	float flashCos = 0.0;
@@ -296,10 +302,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Start in coarse 2x empty-air stepping (march.y = 2.0): jumps back -1.0 and switches to fine 0.5x on first cloud hit!
 	// (zSpan, deck, lightDirZ, invThickH live in c13 g_vecCloudDerived -> zero live GPR pressure!)
 	float4 accum = float4( 0.0, 0.0, 0.0, 1.0 );
-	float4 march = float4( jitter, 2.0, 0.0, 0.021 * g_vecCloud0.y );
+	float4 march = float4( jitter, 2.0, 0.0, 0.025 * g_vecCloud0.y );
 
 	[loop]
-	for ( int i = 0; i < 144 && march.x < rayInfo.z && accum.a >= 0.02; i++ )
+	for ( int i = 0; i < 144 && march.x < rayInfo.z && accum.a >= 0.05; i++ )
 	{
 
 		float t = rayInfo.x + march.x * rayInfo.y;
@@ -313,42 +319,55 @@ float4 main( const PS_INPUT In ) : COLOR
 		SampleWeatherColumn( worldPos.xy, wm, colState );
 
 		float billow;
-		bool wantDetail = ( march.y < 1.5 ) && ( t < 28000.0 ) && ( accum.a > 0.04 );
+		bool wantDetail = ( march.y < 1.5 ) && ( t < 24000.0 ) && ( accum.a > 0.14 );
 		float density = CloudDensity( worldPos, h01, wm, colState, windCam.zw, wantDetail, billow );
 
 		if ( march.y > 1.5 )
 		{
 			if ( density <= 0.008 )
 			{
+				march.z = march.x + 0.5;
 				march.x += 2.0;
 				continue;
 			}
 			march.y = 1.0;
+			// Monotonic back-step on the exact 0.5-unit jittered lattice without rewinding past verified empty air (march.z)
+			float backX = march.x - ( ( march.x >= 2.0 ) ? 1.5 : ( ( march.x >= 0.5 ) ? 0.5 : 0.0 ) );
+			march.x = max( backX, march.z );
 			march.z = 0.0;
-			march.x = max( march.x - 1.0, 0.0 );
 			continue;
+		}
+
+		// 2nd high-frequency tile erosion octave strictly on close cumulus flanks (damped off under flat bases & overcast decks to avoid craters!)
+		if ( g_vecCloudSculpt3.z > 0.08 && h01 > 0.08 && density > 0.002 && density < 0.55 && ( rayInfo.x + march.x * rayInfo.y ) < 15000.0 && accum.a > 0.25 )
+		{
+			const float hfW = g_vecCloudSculpt3.z * saturate( ( h01 - 0.08 ) * 4.5 );
+			float2 hfUV = ( 1.0 + frac( ( worldPos.xy + windCam.zw ) * ( 1.0 / HF_DETAIL_PERIOD ) + h01 * float2( 0.73, 0.41 ) ) * 62.0 ) * ( 1.0 / 512.0 );
+			float hfG = tex2Dlod( sNoise, float4( hfUV, 0.0, 0.0 ) ).g;
+			density = saturate( Remap( density, ( 1.0 - hfG ) * saturate( ( 0.55 - density ) * 0.72 ) * hfW, 1.0, 0.0, 1.0 ) );
+			billow = saturate( billow * lerp( 1.0, 0.82 + 0.36 * hfG, hfW ) );
 		}
 
 		if ( density <= 0.001 )
 		{
-			march.z += 1.0;
-			// Require 4 consecutive empty fine steps before returning to coarse mode (stops eroded-edge ping-pong!)
-			if ( march.z >= 4.0 )
-				march.y = 2.0;
-			march.x += 1.0;
+			march.z += 0.5;
+			// Return to coarse 2.0x mode after 2.0 step units (4 fine empty calls); stash next unvisited 0.5-lattice slot in march.z
+			bool toCoarse = ( march.z >= 2.0 );
+			march.y = toCoarse ? 2.0 : march.y;
+			march.z = toCoarse ? ( march.x + 0.5 ) : march.z;
+			march.x += toCoarse ? 2.0 : 0.5;
 			continue;
 		}
 		march.z = 0.0;
 
-		// 4-step exponential sun march: skip 2nd Z-slice on wide steps j >= 2 (-2 tex2Dlod/hit),
-		// early-break past tau saturation (od * march.w > 3.2), and skip j == 3 behind dense core (accum.a < 0.15)
-		float od = ( 1.0 - billow ) * density * thickH * 0.065 * ( 1.0 - 0.25 * h01 );
-		float lstep = thickH * 0.042;
+		// 4-step exponential sun march (skips entirely at night; early-exits when opaque/shaded)
+		float od = ( 1.0 - billow ) * density * thickH * 0.095 * ( 1.0 - 0.25 * h01 );
+		float lstep = thickH * 0.045;
 		float3 lPos = worldPos;
 		[loop]
-		for ( int j = 0; j < 4; j++ )
+		for ( int j = 0; j < 4 && ( g_vecCloudSunColor.r + g_vecCloudSunColor.g + g_vecCloudSunColor.b ) > 0.004; j++ )
 		{
-			if ( od * march.w > 3.2 || ( j == 3 && accum.a < 0.15 ) )
+			if ( od * g_vecCloudSunColor.w > 2.4 || ( j == 3 && ( od * g_vecCloudSunColor.w > 1.8 || accum.a < 0.28 ) ) )
 				break;
 			lPos.xy += g_vecLightDir.xy * lstep;
 			lPos.z  += g_vecCloudDerived.z * lstep;
@@ -359,19 +378,21 @@ float4 main( const PS_INPUT In ) : COLOR
 			lstep *= 2.15;
 		}
 
-		// Bounded column canopy occlusion (sculpts flat cool-grey cumulus bases & brooding dark storm bellies!)
-		float odUp = saturate( density * ( 1.0 - h01 * 0.55 ) * ( 0.60 + 0.90 * wm.r ) + ( 1.0 - billow ) * 0.45 );
+		// Sculpted column canopy occlusion on cumulus; smooth layered undersides under dense/overcast ceilings (CPU c19..c21)
+		float odUp = saturate( density * ( 1.0 - h01 * 0.58 ) * ( 0.70 + 0.92 * wm.r ) + ( 1.0 - billow ) * g_vecCloudSculpt0.w );
 
-		// 3-Octave Hillaire / Oz Multi-Scattering + Backlit Mie Silver-Lining + Local Beer-Powder Sculpting (exp2 for SM3.0 speed!)
-		float tau2 = od * ( march.w * ( 2.45 * 1.44269504 ) );
-		float sunVal = ( exp2( -tau2 ) * phases.x + 0.44 * exp2( -tau2 * 0.70 ) * phases.y ) * 0.50
-		             + 0.36 * exp2( -tau2 * 0.34 ) * phases.z
-		             + 0.18 * exp2( -tau2 * 0.12 ) * phases.w;
-		sunVal *= lerp( 1.0, ( 1.0 - 0.58 * exp2( -density * thickH * march.w * ( 0.77 * 1.44269504 ) ) ) * 1.24, lightCtrl.z );
+		// 3-Octave Multi-Scattering + crisp Mie silver-lining + coverage-aware Beer-Powder sculpting (c16.w / c20 pre-scaled on CPU)
+		float tau2 = od * g_vecCloudAmbHoriz.w;
+		float sunVal = ( exp2( -tau2 ) * phases.x + 0.58 * exp2( -tau2 * 0.70 ) * phases.y ) * 0.60
+		             + 0.27 * exp2( -tau2 * 0.34 ) * phases.z
+		             + 0.11 * exp2( -tau2 * 0.12 ) * phases.w;
+		sunVal *= lerp( 1.0, ( 1.0 - g_vecCloudSculpt1.x * exp2( -density * thickH * g_vecCloudSunColor.w * ( 0.85 * 1.44269504 ) ) ) * g_vecCloudSculpt1.y, lightCtrl.z );
 
-		// Photographic cloud ambient (uniform-branch skip storm overcast math when coverage <= 0.88!)
-		float skyAO = lerp( 0.22, 1.0, pow( saturate( h01 ), 0.68 ) ) * exp2( -odUp * ( 1.38 * 1.44269504 ) ) * lerp( 0.66, 1.20, billow );
-		float3 skyCol = lerp( g_vecSkyHorizon.rgb * float3( 0.60, 0.72, 0.95 ), g_vecSkyZenith.rgb, saturate( h01 * 1.25 ) );
+		// Photographic cloud ambient (pre-tinted on CPU into c16/c17/c20/c21 -> zero hoisted loop-invariant GPRs!)
+		float skyAO = lerp( g_vecCloudSculpt1.z, 1.0, pow( saturate( h01 ), 0.76 ) )
+			* exp2( -odUp * g_vecCloudSculpt1.w )
+			* ( g_vecCloudSculpt2.x + g_vecCloudSculpt2.y * billow );
+		float3 skyCol = lerp( g_vecCloudAmbHoriz.rgb, g_vecCloudAmbZenith.rgb, saturate( h01 * 1.25 ) );
 		float3 stormAmb = 0.0;
 		[branch]
 		if ( g_vecCloudDerived.y > 0.001 )
@@ -379,23 +400,24 @@ float4 main( const PS_INPUT In ) : COLOR
 			sunVal *= lerp( 1.0, 0.28 + 0.72 * exp2( -density * ( 2.4 * 1.44269504 ) ), g_vecCloudDerived.y );
 			float stormBreak = pow( saturate( 1.06 - wm.r * 0.94 ), 1.45 ) * exp2( -density * ( 2.45 * 1.44269504 ) ) * ( 0.32 + 0.68 * billow ) * ( 0.40 + 1.20 * h01 );
 			float stormTrough = ( 0.032 + 0.088 * billow ) * exp2( -odUp * ( 1.40 * 1.44269504 ) );
-			stormAmb = ( skyCol + 0.04 * ( 1.0 - saturate( g_vecLightColor.w ) ) ) * ( g_vecCloudDerived.y * ( stormTrough + 3.20 * stormBreak ) );
+			stormAmb = ( skyCol + g_vecCloudAmbZenith.w ) * ( g_vecCloudDerived.y * ( stormTrough + 3.20 * stormBreak ) );
 		}
-		float3 sunsetGlow = lightColor * ( 0.42 * lightCtrl.y * ( 0.30 + 0.70 * billow ) * exp2( -tau2 * 0.85 ) );
-		float3 ambient = skyCol * ( ( 0.24 + 0.76 * h01 ) * skyAO * ( 1.0 - 0.92 * g_vecCloudDerived.y ) ) + stormAmb + sunsetGlow;
+		float3 sunsetGlow = g_vecCloudSunColor.rgb * ( 0.42 * lightCtrl.y * ( 0.30 + 0.70 * billow ) * exp2( -tau2 * 0.85 ) );
+		float3 ambient = skyCol * ( ( 0.20 + 0.80 * h01 ) * skyAO * ( 1.0 - 0.92 * g_vecCloudDerived.y ) ) + stormAmb + sunsetGlow;
 
-		float3 S = sunVal * lightColor + ambient * lightCtrl.x
+		float3 S = sunVal * g_vecCloudSunColor.rgb + ambient * lightCtrl.x
 			+ float3( 0.80, 0.86, 1.0 ) * ( lightCtrl.w * ( 1.0 - 0.55 * h01 ) );
 
-		// Adaptive 0.5x fine step inside clouds -> resolves crisp cauliflower domes with ZERO temporal blur!
-		float stepT = exp2( -density * march.w * ( rayInfo.y * ( 0.5 * 1.44269504 ) ) );
+		// Smooth Beer-Lambert-exact adaptive stride: 0.5x across accum.a >= 0.55, gently widening to 0.85x behind dense cores
+		od = lerp( 0.5, 0.85, saturate( 1.1 - accum.a * 2.0 ) );
+		float stepT = exp2( -density * g_vecCloudSunColor.w * ( rayInfo.y * ( od * 1.44269504 ) ) );
 		accum.rgb += accum.a * S * ( 1.0 - stepT );
 		accum.a *= stepT;
-		march.x += 0.5;
+		march.x += od;
 	}
 
-	// Continuous transmittance remap (no 4x step discontinuity at accum.a == 0.02!)
-	accum.a = saturate( ( accum.a - 0.015 ) * ( 1.0 / 0.985 ) );
+	// Continuous transmittance remap matching accum.a >= 0.05 termination (zero step discontinuity!)
+	accum.a = saturate( ( accum.a - 0.05 ) * ( 1.0 / 0.95 ) );
 
 	float fade = saturate( ( MAX_DIST - rayInfo.x ) * ( 1.0 / 26000.0 ) ) * smoothstep( -0.002, 0.018, rd.z );
 	fade *= lerp( exp2( -rayInfo.x * ( 1.44269504 / 34000.0 ) ), 0.94, saturate( ( g_vecCloud0.x - 0.86 ) * 7.14 ) );
@@ -419,7 +441,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			float dens = smoothstep( 0.0, 1.0, saturate( ( cells - ( 0.86 - amount * 0.56 ) ) * 2.78 ) ) * saturate( ( n1.r - 0.42 ) * 2.8 );
 			float acAlpha = dens * amount * 0.46 * exp2( -tAc * ( 1.44269504 / 48000.0 ) ) * saturate( rd.z * 12.0 );
 
-			float3 acSun = lightColor * ( 0.28 + 0.35 * min( HG_Norm( dot( rd, g_vecLightDir.xyz ), 0.65 ), 4.0 ) ) * ( 1.25 - 0.70 * dens );
+			float3 acSun = g_vecCloudSunColor.rgb * ( 0.28 + 0.35 * min( HG_Norm( dot( rd, g_vecLightDir.xyz ), 0.65 ), 4.0 ) ) * ( 1.25 - 0.70 * dens );
 			float3 acAmb = g_vecSkyZenith.rgb * lightCtrl.x;
 			accum.rgb += accum.a * ( acSun + acAmb ) * acAlpha;
 			accum.a *= 1.0 - acAlpha;

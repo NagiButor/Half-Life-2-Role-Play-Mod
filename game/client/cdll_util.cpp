@@ -1111,7 +1111,9 @@ static unsigned char ComputeDistanceFade( C_BaseEntity *pEntity, float flMinDist
 	flMinDist *= flMinDist;
 	flMaxDist *= flMaxDist;
 
-	float flCurrentDistanceSq = CurrentViewOrigin().DistToSqr( pEntity->WorldSpaceCenter() );
+	// Use MainViewOrigin() so distance-fading entities (e.g. func_lod) do not fade out of
+	// deferred CSM shadow cascades when the ortho shadow camera shifts thousands of units toward the sun.
+	float flCurrentDistanceSq = MainViewOrigin().DistToSqr( pEntity->WorldSpaceCenter() );
 	C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
 	if ( pLocal )
 	{

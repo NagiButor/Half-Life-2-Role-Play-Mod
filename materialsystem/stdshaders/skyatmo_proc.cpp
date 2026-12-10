@@ -342,6 +342,16 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 				pShaderAPI->SetPixelShaderConstant( 17, c17, 1, true );
 
 				pShaderAPI->SetPixelShaderConstant( 18, w.vecCloudUVRect.Base(), 1, true );
+
+				static const float s_idTint[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+				pShaderAPI->SetPixelShaderConstant( 28, w.bEnabled ? w.vecSkyZenithTint.Base() : s_idTint, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 29, w.bEnabled ? w.vecSkyHorizonTint.Base() : s_idTint, 1, true );
+				ITexture *pCloudTex = GetDeferredExt()->GetTexture_Clouds();
+				const float flCloudW = ( pCloudTex && !pCloudTex->IsError() && pCloudTex->GetActualWidth() > 0 ) ? (float)pCloudTex->GetActualWidth() : 640.0f;
+				const float flCloudH = ( pCloudTex && !pCloudTex->IsError() && pCloudTex->GetActualHeight() > 0 ) ? (float)pCloudTex->GetActualHeight() : 360.0f;
+				const float flCloudSharpen = 0.22f - 0.14f * SkySmooth01( SkyRemap01( SkyClamp01( w.vecCloudParams0.x ), 0.50f, 0.82f ) );
+				const float c30[4] = { 1.0f / flCloudW, 1.0f / flCloudH, w.bEnabled ? w.vecCloudDarkTint.w : 0.0f, flCloudSharpen };
+				pShaderAPI->SetPixelShaderConstant( 30, c30, 1, true );
 			}
 
 			// HL2RPM: the main view - drawn to the back buffer or scaled scene RT over the whole

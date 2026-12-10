@@ -181,6 +181,7 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="deferred_gi.cpp" />
     <ClCompile Include="weather_godrays.cpp" />
     <ClCompile Include="hl2rpm_fxaa.cpp" />
+    <ClCompile Include="hl2rpm_smaa.cpp" />
     <ClCompile Include="hl2rpm_postfx.cpp" />
     <ClCompile Include="hl2rpm_depthalpha.cpp" />
     <ClCompile Include="weather_motes.cpp" />

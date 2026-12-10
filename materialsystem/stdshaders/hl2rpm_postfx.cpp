@@ -278,6 +278,9 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 		SHADER_PARAM( DIRTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "lens dirt" )
 		SHADER_PARAM( VOLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "optional quarter-res blurred volumetrics" )
 		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fuse quarter-res bilateral volumetric upsample" )
+		SHADER_PARAM( GRADE_SHADOW, SHADER_PARAM_TYPE_VEC4, "[1 1 1 0]", "3-way weather/skybox shadow RGB tint, W lift" )
+		SHADER_PARAM( GRADE_MID, SHADER_PARAM_TYPE_VEC4, "[1 1 1 0]", "3-way weather/skybox midtone RGB tint, W selective vibrance" )
+		SHADER_PARAM( GRADE_HIGH, SHADER_PARAM_TYPE_VEC4, "[1 1 1 1]", "3-way weather/skybox highlight RGB tint, W linear pivot contrast" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -431,6 +434,19 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 					pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
 				}
 			}
+
+			float c14[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+			float c15[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
+			float c16[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			if ( params[GRADE_SHADOW]->IsDefined() )
+				params[GRADE_SHADOW]->GetVecValue( c14, 4 );
+			if ( params[GRADE_MID]->IsDefined() )
+				params[GRADE_MID]->GetVecValue( c15, 4 );
+			if ( params[GRADE_HIGH]->IsDefined() )
+				params[GRADE_HIGH]->GetVecValue( c16, 4 );
+			pShaderAPI->SetPixelShaderConstant( 14, c14, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 16, c16, 1, true );
 		}
 
 		Draw();

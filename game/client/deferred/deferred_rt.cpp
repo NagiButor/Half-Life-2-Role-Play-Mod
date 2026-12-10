@@ -130,6 +130,8 @@ static CTextureReference g_tex_Scene;
 static CTextureReference g_tex_SceneCopy;
 static CTextureReference g_tex_SceneHalf;
 static CTextureReference g_tex_PostLDR;
+static CTextureReference g_tex_SMAAEdges;
+static CTextureReference g_tex_SMAABlend;
 
 bool DeferredRenderScale_IsActive()
 {
@@ -193,6 +195,16 @@ ITexture *GetDefRT_SceneHalf()
 ITexture *GetDefRT_PostLDR()
 {
 	return ( g_tex_PostLDR.IsValid() && !g_tex_PostLDR->IsError() ) ? (ITexture *)g_tex_PostLDR : NULL;
+}
+
+ITexture *GetDefRT_SMAAEdges()
+{
+	return ( g_tex_SMAAEdges.IsValid() && !g_tex_SMAAEdges->IsError() ) ? (ITexture *)g_tex_SMAAEdges : NULL;
+}
+
+ITexture *GetDefRT_SMAABlend()
+{
+	return ( g_tex_SMAABlend.IsValid() && !g_tex_SMAABlend->IsError() ) ? (ITexture *)g_tex_SMAABlend : NULL;
 }
 
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags )
@@ -545,6 +557,20 @@ const ImageFormat fmt_gbuffer0 =
 			const unsigned int postFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 			g_tex_PostLDR.Init( materials->CreateNamedRenderTargetTextureEx2(
 				"_rt_hl2rpm_post_ldr", 128, 128,
+				RT_SIZE_FULL_FRAME_BUFFER,
+				IMAGE_FORMAT_RGBA8888,
+				MATERIAL_RT_DEPTH_SHARED,
+				postFlags, 0 ) );
+			// HL2RPM (Phase 6): SMAA 1x edge and blending-weight targets (RGBA8888, sharing the main
+			// backbuffer D24S8 surface so pass 0 stamps stencil=1 on detected edges and pass 1 skips non-edges).
+			g_tex_SMAAEdges.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_smaa_edges", 128, 128,
+				RT_SIZE_FULL_FRAME_BUFFER,
+				IMAGE_FORMAT_RGBA8888,
+				MATERIAL_RT_DEPTH_SHARED,
+				postFlags, 0 ) );
+			g_tex_SMAABlend.Init( materials->CreateNamedRenderTargetTextureEx2(
+				"_rt_hl2rpm_smaa_blend", 128, 128,
 				RT_SIZE_FULL_FRAME_BUFFER,
 				IMAGE_FORMAT_RGBA8888,
 				MATERIAL_RT_DEPTH_SHARED,
@@ -993,7 +1019,9 @@ const ImageFormat fmt_gbuffer0 =
 	// path only: with color shadow maps the light pass reads the color targets)
 	{
 		const int res = GetShadowResolution_Spot();
-		const int nMaxCache = ( res >= 2048 ) ? 6 : MAX_SHADOW_CACHE_PROJ;
+		// HL2RPM (Phase 6): allow all 12 cached spot maps even at 2048^2 Ultra (ranks #5..#12 stay
+		// frozen at 0 ms raster cost while eliminating lamp ON/OFF popping in dense indoor rooms).
+		const int nMaxCache = ( res >= 2048 ) ? 12 : MAX_SHADOW_CACHE_PROJ;
 		const int nCache = bShadowUseColor ? 0 : Clamp( r_deferred_shadow_cache_spots.GetInt(), 0, nMaxCache );
 		for ( int i = 0; i < MAX_SHADOW_CACHE_PROJ; i++ )
 		{

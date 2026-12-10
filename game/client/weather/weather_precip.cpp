@@ -16,7 +16,13 @@
 
 static ConVar cl_weather_precip( "cl_weather_precip", "1", FCVAR_ARCHIVE, "Particle rain / snow around the camera" );
 static ConVar cl_weather_precip_density( "cl_weather_precip_density", "1.0", FCVAR_ARCHIVE, "Density of the weather particle precipitation" );
-static ConVar cl_weather_precip_min_radius( "cl_weather_precip_min_radius", "22.0", FCVAR_ARCHIVE,
+static ConVar cl_weather_storm_density_scale( "cl_weather_storm_density_scale", "0.78", FCVAR_ARCHIVE,
+	"Emission survival multiplier for thunderstorm rain streaks (honored in PrecipCover via CP3 density)", true, 0.1f, true, 1.5f );
+static ConVar cl_weather_precip_mist_max( "cl_weather_precip_mist_max", "10", FCVAR_ARCHIVE,
+	"Max simultaneous camera-locked outer_mist additive billboards (cuts 64x fullscreen thunderstorm overdraw while preserving misty atmosphere)", true, 0.0f, true, 64.0f );
+static ConVar cl_weather_precip_storm_impact_mist_max( "cl_weather_precip_storm_impact_mist_max", "32", FCVAR_ARCHIVE,
+	"Max simultaneous nodepth impact_04b ground mist puffs during thunderstorms", true, 0.0f, true, 120.0f );
+static ConVar cl_weather_precip_min_radius( "cl_weather_precip_min_radius", "34.0", FCVAR_ARCHIVE,
 	"Minimum horizontal clearance around camera eye for precipitation spawns (prevents giant near-plane refract quad overdraw)", true, 0.0f, true, 64.0f );
 static ConVar r_precip_cull( "r_precip_cull", "1", 0, "Remove precipitation particles that spawn without open sky above them" );
 static ConVar r_precip_cull_debug( "r_precip_cull_debug", "0", FCVAR_CHEAT, "Count culled precipitation particles" );
@@ -600,6 +606,10 @@ public:
 	{
 		return PARTICLE_ATTRIBUTE_XYZ_MASK | PARTICLE_ATTRIBUTE_PREV_XYZ_MASK | PARTICLE_ATTRIBUTE_LIFE_DURATION_MASK;
 	}
+	virtual uint64 GetReadControlPointMask() const
+	{
+		return 1ULL << 3;
+	}
 	virtual bool InitMultipleOverride()
 	{
 		return true;	// runs in the second pass, after position/velocity/lifetime
@@ -632,9 +642,19 @@ void C_INIT_HL2RPM_PrecipCover::InitNewParticlesScalar( CParticleCollection *pPa
 
 	const bool bDebug = r_precip_cull_debug.GetBool();
 	const float flDt = Max( pParticles->m_flPreviousDt, 1.0f / 1000.0f );
+	// hl2rpm_weather.pcf emit_continuously does not bind scale_control_point to CP3; apply CP3.x density here
+	// (pass 2, after Alpha Random) so smooth rain ramp-in, cl_weather_precip_density, and storm scale work cleanly.
+	const float flDensity = Clamp( pParticles->GetControlPointAtCurrentTime( 3 ).x, 0.0f, 1.0f );
+	const bool bThinByDensity = ( flDensity < 0.999f );
+	uint32 uDensSeed = bThinByDensity ? PrecipSeed() : 0u;
 
 	for ( ; nParticleCount--; start_p++ )
 	{
+		if ( bThinByDensity && PrecipRand( uDensSeed ) > flDensity )
+		{
+			PrecipKill( pParticles, start_p );
+			continue;
+		}
 		const float *pXYZ = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_XYZ, start_p );
 		const float *pPrev = pParticles->GetFloatAttributePtr( PARTICLE_ATTRIBUTE_PREV_XYZ, start_p );
 		const Vector vecPos( pXYZ[0], pXYZ[4], pXYZ[8] );
@@ -929,7 +949,7 @@ void CWeatherPrecipitation::Update( bool bActive, const WeatherPrecipInput_t &in
 	const float flStorm = clamp( ( in.flRain - 0.8f ) / 0.2f, 0.0f, 1.0f );
 	float flKind[4];
 	flKind[PRECIP_KIND_RAIN] = Min( in.flRain / 0.75f, 1.0f ) * ( 1.0f - flStorm * flStorm * ( 3.0f - 2.0f * flStorm ) );
-	flKind[PRECIP_KIND_STORM] = flStorm * flStorm * ( 3.0f - 2.0f * flStorm );
+	flKind[PRECIP_KIND_STORM] = flStorm * flStorm * ( 3.0f - 2.0f * flStorm ) * cl_weather_storm_density_scale.GetFloat();
 	flKind[PRECIP_KIND_SNOW] = Clamp( in.flSnow, 0.0f, 1.0f );
 	flKind[PRECIP_KIND_ASH] = Clamp( in.flAsh, 0.0f, 1.0f );
 
@@ -993,6 +1013,32 @@ void CWeatherPrecipitation::Update( bool bActive, const WeatherPrecipInput_t &in
 		}
 
 		CNewParticleEffect *pEffect = m_pLayers[i].GetObject();
+		// Cap high-overdraw child mist billboards (outer_mist spawns 200-280u camera-locked additive quads at 32/s in storm,
+		// saturating all 64 slots = 64x fullscreen additive fillrate regardless of CP3 density).
+		const int iMistCap = cl_weather_precip_mist_max.GetInt();
+		const int iImpactMistCap = cl_weather_precip_storm_impact_mist_max.GetInt();
+		for ( CParticleCollection *pChild = pEffect->m_Children.m_pHead; pChild; pChild = pChild->m_pNext )
+		{
+			const char *pszChildName = pChild->GetName();
+			if ( !pszChildName )
+				continue;
+			if ( V_stristr( pszChildName, "outer_mist" ) )
+			{
+				const int iSafeCap = Max( iMistCap, pChild->m_nActiveParticles );
+				if ( pChild->m_nAllocatedParticles > 0 )
+					pChild->m_nMaxAllowedParticles = Min( iSafeCap, pChild->m_nAllocatedParticles );
+				else
+					pChild->m_nMaxAllowedParticles = iSafeCap;
+			}
+			else if ( V_stristr( pszChildName, "impact_04b" ) )
+			{
+				const int iSafeCap = Max( iImpactMistCap, pChild->m_nActiveParticles );
+				if ( pChild->m_nAllocatedParticles > 0 )
+					pChild->m_nMaxAllowedParticles = Min( iSafeCap, pChild->m_nAllocatedParticles );
+				else
+					pChild->m_nMaxAllowedParticles = iSafeCap;
+			}
+		}
 		// the HL2RPM spawn initializer builds its cylinder around control point 1 (the eye)
 		const Vector vecEmitter = vecEye + vecForward * layer.flForward;
 

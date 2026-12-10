@@ -40,7 +40,7 @@ struct PS_INPUT
 };
 
 #if PASS == 0
-float RainExposure( float3 worldPos, float3 normal )
+float RainExposure( float3 worldPos, float3 normal, float depth )
 {
 	if ( g_vecRainMap.w < 0.5f )
 		return saturate( normal.z * 1.2f );
@@ -61,10 +61,19 @@ float RainExposure( float3 worldPos, float3 normal )
 	float z = uvz.z - g_vecRainMap.x;
 	// 2 diagonal opposite hardware 2x2 PCF taps (= 8 bilinear depth compares covering ~3x3 texels,
 	// -50% vs 4-tap / -78% vs 9-tap on the 16 MB sRainMap with zero branch divergence!)
-	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 0.55f;
-	float exposed = 0.5f * (
-		tex2Dlod( sRainMap, float4( uvz.xy - o, z, 0.0f ) ).x +
-		tex2Dlod( sRainMap, float4( uvz.xy + o, z, 0.0f ) ).x );
+	float exposed;
+	[branch]
+	if ( depth > 1200.0f )
+	{
+		exposed = tex2Dlod( sRainMap, float4( uvz.xy, z, 0.0f ) ).x;
+	}
+	else
+	{
+		float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 0.55f;
+		exposed = 0.5f * (
+			tex2Dlod( sRainMap, float4( uvz.xy - o, z, 0.0f ) ).x +
+			tex2Dlod( sRainMap, float4( uvz.xy + o, z, 0.0f ) ).x );
+	}
 	// Tight indoor eave bleed suppression (keeps floors strictly dry behind exterior walls)
 	if ( exposed < 0.5f )
 		exposed *= exposed * 2.0f;
@@ -73,11 +82,12 @@ float RainExposure( float3 worldPos, float3 normal )
 }
 
 // Expanding concentric rings where raindrops hit a puddle (kept strictly inside cell radius <= 0.5 so rings NEVER slice at square tile seams!)
-float3 RippleNormal( float2 p, float time, float strength )
+float3 RippleNormal( float2 p, float time, float strength, bool bTwoLayers )
 {
 	float3 n = float3( 0.0f, 0.0f, 1.0f );
-	[unroll]
-	for ( int layer = 0; layer < 2; layer++ )
+	const int nLayers = bTwoLayers ? 2 : 1;
+	[loop]
+	for ( int layer = 0; layer < nLayers; layer++ )
 	{
 		float2 q = p * ( layer == 0 ? 1.0f : 1.63f ) + float2( layer * 17.3f, layer * 31.7f );
 		float2 cell = floor( q );
@@ -100,7 +110,8 @@ float4 main( const PS_INPUT In ) : COLOR
 #if PASS == 0
 	const float depth = tex2D( sDepth, In.vTexCoord ).x;
 
-	// Derivatives before any dynamic branch (only needs depth & worldRay; skips 8.3 MB sNormals on sky/viewmodel!)
+	// Derivatives before any dynamic branch (only needs depth, UV & worldRay; skips 8.3 MB sNormals on sky/viewmodel!)
+	const float2 vecUVStep = float2( abs( ddx( In.vTexCoord.x ) ), abs( ddy( In.vTexCoord.y ) ) );
 	const float3 rayPos = In.vecWorldRay * depth;
 	const float3 dPdx = ddx( rayPos );
 	const float3 dPdy = ddy( rayPos );
@@ -109,7 +120,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Sentinel alpha = 0.0f marks untouched/dry/sky pixels so PASS 1 & PASS 2 clip() them (safe on both RGBA8 & FP16;
 	// valid wet flSrgbDarken is strictly in [0.45, 1.0]!).
 	[branch]
-	if ( depth < 2.5f )
+	if ( depth < 2.5f || depth >= 3600.0f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float4 gbufN = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
@@ -117,21 +128,22 @@ float4 main( const PS_INPUT In ) : COLOR
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox3D;
 	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox3D );
+	const bool bNoPuddle = IsGBufferNoPuddle( gbufN.a );
 
-	// Protect eyes and leaves BEFORE reading sMaterial (8.3 MB) or RainExposure!
-	if ( iShadingModel == SHADINGMODEL_EYE || iShadingModel == SHADINGMODEL_FOLIAGE )
+	// Protect skybox3D, eyes, and leaves BEFORE reading sMaterial (8.3 MB) or RainExposure (16 MB sRainMap)!
+	if ( bSkybox3D || iShadingModel == SHADINGMODEL_EYE || iShadingModel == SHADINGMODEL_FOLIAGE )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float3 N = DecodeOctNormal( gbufN.rg );
 	const float flUpMask = saturate( N.z * 1.15f + 0.04f );
-	const float wetness = g_vecRain.y;
+	const float wetness = g_vecRain.y * smoothstep( 3600.0f, 2800.0f, depth );
 	// Reject downward undersides/ceilings BEFORE fetching sMaterial (8.3 MB) or sRainMap!
 	if ( wetness * flUpMask < 0.002f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float origRough = clamp( gbufN.b, 0.04f, 1.0f );
 	const float3 worldPos = g_vecViewOrigin + rayPos;
-	const float exposure = bSkybox3D ? 1.0f : RainExposure( worldPos, N );
+	const float exposure = RainExposure( worldPos, N, depth );
 	float wet = wetness * exposure * flUpMask;
 	if ( iShadingModel == SHADINGMODEL_SKIN )
 		wet *= 0.35f;
@@ -141,21 +153,22 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float flMetalness = tex2Dlod( sMaterial, float4( In.vTexCoord, 0.0f, 0.0f ) ).r;
 
+	const float3 rawFaceN = cross( dPdx, dPdy );
+	const float faceN2 = dot( rawFaceN, rawFaceN );
+	float3 vecFaceN = ( faceN2 > 1e-12f ) ? ( rawFaceN * rsqrt( faceN2 ) ) : N;
+	if ( dot( vecFaceN, -In.vecWorldRay ) < 0.0f )
+		vecFaceN = -vecFaceN;
+
 	// Puddles pool on genuinely flat horizontal porous/paved world surfaces
 	float puddle = 0.0f;
 	const float puddlesParam = g_vecRain.z;
 	[branch]
-	if ( puddlesParam > 0.005f && !bSkybox3D && flMetalness < 0.35f && N.z > 0.55f &&
+	if ( puddlesParam > 0.005f && !bNoPuddle && depth < 2400.0f && flMetalness < 0.35f && N.z > 0.60f &&
 		iShadingModel != SHADINGMODEL_SKIN && iShadingModel != SHADINGMODEL_CLOTH && iShadingModel != SHADINGMODEL_GLASS_FACADE )
 	{
-		const float3 rawFaceN = cross( dPdx, dPdy );
-		const float faceN2 = dot( rawFaceN, rawFaceN );
-		float3 vecFaceN = ( faceN2 > 1e-12f ) ? ( rawFaceN * rsqrt( faceN2 ) ) : N;
-		if ( dot( vecFaceN, -In.vecWorldRay ) < 0.0f )
-			vecFaceN = -vecFaceN;
 		const float flHorizLimit = depth * ( 0.03f / max( abs( In.vecWorldRay.z ), 0.06f ) );
 		const float flHorizGeo = ( flDepthStep < flHorizLimit )
-			? smoothstep( 0.982f, 0.996f, vecFaceN.z )
+			? smoothstep( 0.968f, 0.994f, vecFaceN.z )
 			: smoothstep( 0.96f, 0.992f, N.z );
 		const float flBumpGuard = smoothstep( 0.55f, 0.85f, N.z );
 		const float flHorizWeight = flHorizGeo * flBumpGuard;
@@ -190,24 +203,41 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Convert linear multiplier to sRGB multiplier (kept >= 0.45 so alpha==0.0 sentinel stays unambiguous on FP16 & RGBA8)
 	const float flSrgbDarken = clamp( pow( saturate( flLinearDarken ), 1.0f / 2.2f ), 0.45f, 1.0f );
 
+	// Damp lower roughness on damp porous concrete/gravel (min 0.36 vs 0.25 bare paint/metal) & soften micro-bump normal
+	// toward geometric face normal as moisture fills pores, preventing faceted cool-sky sparkle glitter inside shadows.
+	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet ) * ( 1.0f - flMetalness * 0.65f );
+	const float flBumpDamp = flWetSmooth * flPorosity * 0.45f * smoothstep( 0.35f, 0.75f, dot( N, vecFaceN ) );
+	float3 Nw = normalize( lerp( N, vecFaceN, flBumpDamp ) );
+
 	// Normal flattening & lively raindrop concentric ripples in standing puddles (faded smoothly with distance to prevent aliasing)
-	float3 Nw = N;
 	[branch]
 	if ( puddle > 0.01f )
 	{
 		float3 up = float3( 0.0f, 0.0f, 1.0f );
-		const float flRippleDistFade = smoothstep( 900.0f, 180.0f, depth );
+		const float flRippleDistFade = smoothstep( 720.0f, 160.0f, depth );
 		[branch]
 		if ( g_vecRain.x > 0.02f && flRippleDistFade > 0.01f )
-			up = RippleNormal( worldPos.xy / 14.0f, g_vecRain.w, 0.16f * g_vecRain.x * flRippleDistFade );
-		Nw = normalize( lerp( N, up, flPuddlePool ) );
+			up = RippleNormal( worldPos.xy / 14.0f, g_vecRain.w, 0.16f * g_vecRain.x * flRippleDistFade, depth < 380.0f );
+		Nw = normalize( lerp( Nw, up, flPuddlePool ) );
 	}
 
-	// Lower roughness: damp surfaces get subtle realistic wet sheen; cloth stays fabric (>=0.65); bare metals avoid plastic-chrome shift
-	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet ) * ( 1.0f - flMetalness * 0.65f );
-	const float flMinWetRough = ( iShadingModel == SHADINGMODEL_CLOTH ) ? 0.65f : 0.24f;
+	const float flMinWetRough = ( iShadingModel == SHADINGMODEL_CLOTH ) ? 0.65f : lerp( 0.25f, 0.36f, flPorosity );
 	float newRough = lerp( origRough, min( origRough, flMinWetRough ), flWetSmooth * 0.78f );
 	newRough = lerp( newRough, 0.025f, flPuddlePool );
+
+	// Post-wetness Geometric Specular AA (finite-difference tex2Dlod avoids 2x2 divergent quad seams on wet/dry borders!)
+	if ( flPuddlePool < 0.98f )
+	{
+		const float3 nX = DecodeOctNormal( tex2Dlod( sNormals, float4( saturate( In.vTexCoord + float2( vecUVStep.x, 0.0f ) ), 0.0f, 0.0f ) ).rg );
+		const float3 nY = DecodeOctNormal( tex2Dlod( sNormals, float4( saturate( In.vTexCoord + float2( 0.0f, vecUVStep.y ) ), 0.0f, 0.0f ) ).rg );
+		const float bumpScale = 1.0f - flBumpDamp;
+		const float3 dX = ( dot( N, nX ) > 0.25f ) ? ( ( nX - N ) * bumpScale ) : float3( 0.0f, 0.0f, 0.0f );
+		const float3 dY = ( dot( N, nY ) > 0.25f ) ? ( ( nY - N ) * bumpScale ) : float3( 0.0f, 0.0f, 0.0f );
+		const float nVar = 0.25f * ( dot( dX, dX ) + dot( dY, dY ) );
+		const float kernelR2 = min( 2.0f * nVar, 0.32f ) * ( 1.0f - flPuddlePool );
+		const float r2 = newRough * newRough;
+		newRough = sqrt( sqrt( saturate( r2 * r2 + kernelR2 ) ) );
+	}
 	newRough = clamp( newRough, 0.025f, 1.0f );
 
 	return float4( EncodeOctNormal( Nw ), newRough, flSrgbDarken );

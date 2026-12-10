@@ -15,14 +15,14 @@
 #include "shaderlib/cshader.h"
 class hl2rpm_depthalpha_ps30_Static_Index
 {
-	unsigned int m_nMODE : 2;
+	unsigned int m_nMODE : 3;
 #ifdef _DEBUG
 	bool m_bMODE : 1;
 #endif	// _DEBUG
 public:
 	void SetMODE( int i )
 	{
-		Assert( i >= 0 && i <= 2 );
+		Assert( i >= 0 && i <= 3 );
 		m_nMODE = i;
 #ifdef _DEBUG
 		m_bMODE = true;

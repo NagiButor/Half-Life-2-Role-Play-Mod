@@ -1,6 +1,8 @@
 //===== Copyright © 1996-2008, Valve Corporation, All rights reserved. ======//
 
 #include "BaseVSShader.h"
+#include "IDeferredExt.h"
+#include "renderparm.h"
 #include "convar.h"
 
 #include "SDK_splinerope_ps20.inc"
@@ -47,6 +49,16 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 
 	SHADER_DRAW
 	{
+		// Skip deferred G-buffer / decal / shadow passes so opaque ropes never stamp stencil 0x01 or HW Z with zero RT1 depth
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			if ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			{
+				Draw( false );
+				return;
+			}
+		}
 		bool bShaderSrgbRead = ( IsX360() && params[SHADERSRGBREAD360]->GetIntValue() );
 		bool bShadowDepth = ( params[SHADOWDEPTH]->GetIntValue() != 0 );
 
@@ -141,7 +153,7 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 			float c7[4]={ 0.0f, 0.0f, 0.0f, 0.0f };
 			if ( !g_pHardwareConfig->IsAAEnabled() )
 			{
-				float flMinPixelDiameter = rope_min_pixel_diameter.GetFloat() / ( float )viewport.m_nWidth;
+				float flMinPixelDiameter = 2.0f * rope_min_pixel_diameter.GetFloat() / ( float )Max( viewport.m_nWidth, 1 );
 				c7[0]= c7[1] = c7[2] = c7[3] = flMinPixelDiameter;
 			}
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, c7, 1 );

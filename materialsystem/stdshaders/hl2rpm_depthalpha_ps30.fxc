@@ -1,8 +1,9 @@
-// STATIC: "MODE" "0..2"
+// STATIC: "MODE" "0..3"
 //
 // MODE 0: Soft particles dest-alpha depth (writes SoftParticleDepth into alpha channel)
-// MODE 1: Restore main HW Z-buffer from G-Buffer _rt_defProjDepth (after planar water/glass sub-views)
+// MODE 1: Restore main HW Z-buffer from G-Buffer _rt_defProjDepth (c0.w > 0.5 clips sky/sky3d; else writes 1.0)
 // MODE 2: Linear underwater fog over opaque underwater geometry in Full Deferred PBR
+// MODE 3: Restore 3D skybox HW Z-buffer & stencil (clips non-sky3d pixels; divides depth by c0.z zScale)
 //
 //=============================================================================//
 
@@ -12,7 +13,7 @@
 sampler sDepth				: register( s0 );	// G-buffer linear depth (distance along the view direction)
 sampler sNormals			: register( s1 );	// G-buffer normals + packed meta (.a = Skybox3D flag)
 
-const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear, z debug / isHDR, w 0
+const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear, z debug / isHDR / sky3d zScale (MODE 3), w clipSky (MODE 1)
 const float4 g_vecFogParams : register( c1 );	// Source PSREG_FOG_PARAMS (PixelFog)
 
 struct PS_INPUT
@@ -36,9 +37,11 @@ PS_DEPTH_OUT main( const PS_INPUT In )
 	const float d = tex2D( sDepth, In.vTexCoord ).x;
 	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
 
-	// Sky and 3D skybox pixels leave HW Z at 1.0 so main-world translucents & 3D skybox translucents sort accurately.
+	// Sky and 3D skybox pixels either clip (when CLIPSKY=1 for main-world stencil/Z restore) or write HW Z = 1.0.
 	if ( d <= 0.1f || IsGBufferSkybox3D( flMeta ) )
 	{
+		if ( g_vecProj.w > 0.5f )
+			clip( -1 );
 		Out.flDepth = 1.0f;
 	}
 	else if ( d < 2.5f )
@@ -51,6 +54,27 @@ PS_DEPTH_OUT main( const PS_INPUT In )
 		// Exact inverse of D3D9 perspective projection: z_ndc = (zFar / (zFar - zNear)) * (1 - zNear / z_view)
 		Out.flDepth = saturate( g_vecProj.x * ( 1.0f - g_vecProj.y / max( d, g_vecProj.y + 1e-4f ) ) );
 	}
+	return Out;
+}
+#elif MODE == 3
+struct PS_DEPTH_OUT
+{
+	float4 vColor				: COLOR0;
+	float  flDepth				: DEPTH;
+};
+
+PS_DEPTH_OUT main( const PS_INPUT In )
+{
+	PS_DEPTH_OUT Out;
+	Out.vColor = float4( 0, 0, 0, 0 );
+
+	const float d = tex2D( sDepth, In.vTexCoord ).x;
+	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
+	if ( d <= 0.1f || !IsGBufferSkybox3D( flMeta ) )
+		clip( -1 );
+
+	const float flD = d / max( g_vecProj.z, 1e-4f );
+	Out.flDepth = saturate( g_vecProj.x * ( 1.0f - g_vecProj.y / max( flD, g_vecProj.y + 1e-4f ) ) );
 	return Out;
 }
 #elif MODE == 2

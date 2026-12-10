@@ -76,9 +76,9 @@ struct PS_INPUT
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
-	// Quarter-Res SSGI: read conservative quarter-res depth (Mip 2) using precomputed constant rect!
+	// Quarter-Res SSGI: read conservative quarter-res depth (Mip 2) using precomputed constant rect; skip distant sky/cliffs (>= 2400u)!
 	const float depth = tex2Dlod( sDepthMip, float4( clamp( In.vTexCoord * g_vecMip2SB.xy + g_vecMip2SB.zw, g_vecMip2Lim.xy, g_vecMip2Lim.zw ), 0.0f, 0.0f ) ).x;
-	if ( depth < 2.5f )
+	if ( depth < 2.5f || depth >= 2400.0f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float4 nCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
@@ -127,10 +127,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 radAccum = 0.0f;
 
 	[loop]
-	for ( int r = 0; r < 6; r++ )
+	for ( int r = 0; r < 6 && r < iNumRays; r++ )
 	{
-		if ( r >= iNumRays )
-			break;
 
 		// Malley's cosine-weighted hemisphere sampling: {T,B,N} is orthonormal & sinT^2+cosT^2 == 1 -> no normalize() needed!
 		const float u = frac( ( (float)r + baseStratum ) * invNumRays );
@@ -149,10 +147,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tPrev = 0.0f;
 
 		[loop]
-		for ( int s = 0; s < 14; s++ )
+		for ( int s = 0; s < 14 && s < iMaxSteps; s++ )
 		{
-			if ( s >= iMaxSteps )
-				break;
 
 			const float u = ( (float)s + 0.30f + 0.70f * stepJit ) * invMaxSteps;
 			const float t = max( 6.0f, flMaxDist * ( u * u ) );
@@ -167,8 +163,9 @@ float4 main( const PS_INPUT In ) : COLOR
 			if ( any( uvS < 0.0f ) || any( uvS > 1.0f ) )
 				break;
 
-			const float4 mipSB = ( s < 2 ) ? g_vecMip1SB : ( ( s < 5 ) ? g_vecMip2SB : g_vecMip3SB );
-			const float4 mipLim = ( s < 2 ) ? g_vecMip1Lim : ( ( s < 5 ) ? g_vecMip2Lim : g_vecMip3Lim );
+			// Quarter-res march stays in L1/L2-resident Mip 2/3 during traversal; candidate hits still verify against Mip 1 below!
+			const float4 mipSB = ( s < 4 ) ? g_vecMip2SB : g_vecMip3SB;
+			const float4 mipLim = ( s < 4 ) ? g_vecMip2Lim : g_vecMip3Lim;
 			const float2 uvAtlas = clamp( uvS * mipSB.xy + mipSB.zw, mipLim.xy, mipLim.zw );
 			const float dMip = tex2Dlod( sDepthMip, float4( uvAtlas, 0.0f, 0.0f ) ).x;
 
@@ -180,7 +177,7 @@ float4 main( const PS_INPUT In ) : COLOR
 					const float2 edge = min( uvS, 1.0f - uvS );
 					const float edgeFade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
 					const float3 skyCol = SampleSkyIBL_Spec( sSkyIBL, rayDir, 0.35f );
-					radAccum += min( max( skyCol, 0.0f ), 3.5f ) * ( flIndoorSkyWeight * edgeFade );
+					radAccum += min( max( skyCol, 0.0f ), 2.5f ) * ( flIndoorSkyWeight * edgeFade );
 					break;
 				}
 				else if ( s >= 4 )
@@ -197,10 +194,8 @@ float4 main( const PS_INPUT In ) : COLOR
 
 				if ( behind > 0.0f && behind < maxThick )
 				{
-					// Verify Mip 2/3 hit against L2-resident Mip 1 depth (if avoids SM3.0 ternary double fetch when s < 2!)
-					float dHit = dMip;
-					if ( s >= 2 )
-						dHit = tex2Dlod( sDepthMip, float4( clamp( uvS * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
+					// Verify Mip 2/3 candidate hit against L2-resident Mip 1 depth for crisp contact precision
+					const float dHit = tex2Dlod( sDepthMip, float4( clamp( uvS * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 					const float behindFull = rayZ - dHit;
 					if ( dHit > 2.5f && behindFull > -2.0f && behindFull < maxThick )
 					{
@@ -210,7 +205,7 @@ float4 main( const PS_INPUT In ) : COLOR
 							float3 hitRad = tex2Dlod( sScene, float4( uvS, 0.0f, 0.0f ) ).rgb;
 							hitRad = ( hitRad >= 0.0f && hitRad < 65000.0f ) ? hitRad : 0.0f;
 							const float hitLum = dot( hitRad, float3( 0.2126f, 0.7152f, 0.0722f ) );
-							hitRad /= ( 1.0f + hitLum * 0.22f );
+							hitRad /= ( 1.0f + hitLum * 0.35f );
 
 							if ( flMultiBounce > 0.01f )
 							{
@@ -232,7 +227,7 @@ float4 main( const PS_INPUT In ) : COLOR
 							const float2 edge = min( uvS, 1.0f - uvS );
 							const float edgeFade = smoothstep( 0.0f, 0.05f, min( edge.x, edge.y ) );
 							const float distFade = saturate( 1.0f - ( t * t ) * invMaxDist2 );
-							radAccum += min( max( hitRad, 0.0f ), 6.0f ) * ( edgeFade * distFade );
+							radAccum += min( max( hitRad, 0.0f ), 3.0f ) * ( edgeFade * distFade );
 							break;
 						}
 					}
@@ -243,7 +238,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		}
 	}
 
-	return float4( radAccum * invNumRays, 1.0f );
+	const float farFade = smoothstep( 2400.0f, 1800.0f, depth );
+	return float4( radAccum * ( invNumRays * farFade ), 1.0f );
 }
 
 #elif PASS == 1
@@ -257,7 +253,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float4 mip2Lim = g_vecMip2Lim;
 
 	const float dCur = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
-	if ( dCur < 2.5f )
+	if ( dCur < 2.5f || dCur >= 2400.0f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	float3 rawCenter = tex2Dlod( sSSGIRaw, float4( uv, 0.0f, 0.0f ) ).rgb;
@@ -280,12 +276,15 @@ float4 main( const PS_INPUT In ) : COLOR
 				continue;
 			const float2 uvN = saturate( uv + float2( ox, oy ) * texel );
 			const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
-			const float w = ( dN > 2.5f ) ? exp2( -abs( dN - dCur ) * invDSigLog2 ) : 0.0f;
-			float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
-			cN = ( cN >= 0.0f && cN < 65000.0f ) ? cN : rawCenter;
-			m1 += cN * w;
-			m2 += ( cN * cN ) * w;
-			wSum += w;
+			if ( dN > 2.5f )
+			{
+				const float w = exp2( -abs( dN - dCur ) * invDSigLog2 );
+				float3 cN = tex2Dlod( sSSGIRaw, float4( uvN, 0.0f, 0.0f ) ).rgb;
+				cN = ( cN >= 0.0f && cN < 65000.0f ) ? cN : rawCenter;
+				m1 += cN * w;
+				m2 += ( cN * cN ) * w;
+				wSum += w;
+			}
 		}
 	}
 
@@ -315,9 +314,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		const bool bHistFinite = all( hist.rgb >= 0.0f ) && all( hist.rgb < 65000.0f ) && ( hist.a >= 0.0f && hist.a < 65000.0f );
 		if ( !bHistFinite )
 			return float4( mu, 1.0f );
-		// Variance box clamp kills ghosting immediately when lights toggle or flashlights move!
-		const float3 boxMin = max( mu - 1.65f * sigma, 0.0f );
-		const float3 boxMax = mu + 1.65f * sigma;
+		// Variance box clamp kills ghosting on lighting changes while staying wide enough for 2-ray/px Monte Carlo convergence!
+		const float3 boxMin = max( mu - 2.0f * sigma, 0.0f );
+		const float3 boxMax = mu + 2.0f * sigma;
 		const float3 clampedHist = clamp( hist.rgb, boxMin, boxMax );
 
 		const float newCount = min( hist.a + 1.0f, 16.0f );
@@ -352,7 +351,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// Quarter-Res Mip 2 depth lookup
 	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip2SB.xy + mip2SB.zw, mip2Lim.xy, mip2Lim.zw ), 0.0f, 0.0f ) ).x;
-	if ( d0 < 2.5f )
+	if ( d0 < 2.5f || d0 >= 2400.0f )
 		return float4( 0.0f, 0.0f, 0.0f, 0.0f );
 
 	const float4 c0 = tex2Dlod( sSSGIIn, float4( uv, 0.0f, 0.0f ) );
@@ -373,12 +372,14 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float3 nN = DecodeOctNormal( tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) ).rg );
 		const float nd = saturate( dot( n0, nN ) );
-		const float nd2 = nd * nd;
-		const float nd4 = nd2 * nd2;
-		const float w = 0.16f * exp2( -abs( dN - d0 ) * ( invDSig * 1.442695f ) ) * ( nd4 * nd4 * nd2 );
+		// Relaxed pow2 normal edge-stop (was pow10) so quarter-res diffuse GI denoises cleanly across bump-mapped concrete/brick while staying 0 at 90-deg corners
+		const float w = 0.16f * exp2( -abs( dN - d0 ) * ( invDSig * 1.442695f ) ) * ( nd * nd );
 
-		sum += tex2Dlod( sSSGIIn, float4( uvN, 0.0f, 0.0f ) ).rgb * w;
-		wSum += w;
+		if ( w > 0.001f )
+		{
+			sum += tex2Dlod( sSSGIIn, float4( uvN, 0.0f, 0.0f ) ).rgb * w;
+			wSum += w;
+		}
 	}
 
 	return float4( sum / max( wSum, 1e-4f ), c0.a );
@@ -391,7 +392,7 @@ float4 main( const PS_INPUT In ) : COLOR
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float depth = tex2D( sDepth, In.vTexCoord ).x;
-	clip( depth - 2.5f );
+	clip( min( depth - 2.5f, 2400.0f - depth ) );
 
 	const float4 nCtrl = tex2D( sNormals, In.vTexCoord );
 	int iShadingModel;
@@ -445,7 +446,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 n01 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv01, 0.0f, 0.0f ) ).rg );
 		const float3 n11 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv11, 0.0f, 0.0f ) ).rg );
 		float4 nd4 = saturate( float4( dot( N, n00 ), dot( N, n10 ), dot( N, n01 ), dot( N, n11 ) ) );
-		nd4 *= nd4; nd4 *= nd4; nd4 *= nd4; // pow8 in 3 muls!
+		nd4 *= nd4; nd4 *= nd4; // pow4 prevents bump-map self-rejection on rough surfaces while keeping 90-deg corners crisp
 
 		const float4 w4 = wBilin * wDepth4 * nd4;
 		const float wSum = dot( w4, 1.0f );

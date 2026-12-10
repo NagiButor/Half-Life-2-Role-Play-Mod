@@ -13,6 +13,10 @@
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
 #include "icommandline.h"
+#include "bspfile.h"
+#include "bspflags.h"
+#include "tier1/utldict.h"
+#include "tier0/threadtools.h"
 
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_gi.h"
@@ -446,6 +450,378 @@ static void DetectMapCubemaps()
 }
 
 //-----------------------------------------------------------------------------
+// HL2RPM: Source's CDispGroup builds static displacement vertex buffers with
+// VERTEX_TANGENT_SPACE only when the BSP face was compiled with SURF_BUMPLIGHT
+// (i.e. the authored VMT carried $bumpmap when VBSP ran). Injecting a synthetic
+// $bumpmap (texture-relief POM or auto PBR normal) onto a material referenced by
+// any non-SURF_BUMPLIGHT displacement makes DEFERRED_BRUSH request tangent space
+// that the mesh lacks, causing shaderapidx9 to drop the entire displacement and
+// spam "does not support vertex format used by the mesh".
+//-----------------------------------------------------------------------------
+static CThreadMutex s_NonBumpDispMutex;
+static char s_szNonBumpDispMap[MAX_PATH] = "";
+static CUtlDict< bool, int > s_NonBumpDispMats;
+static CUtlDict< bool, int > s_SyntheticBumpMats;
+
+struct NonBumpMatKey_t
+{
+	char sz[MAX_PATH];
+};
+
+static void NormalizeNonBumpMatKey( const char *pszName, char *pOut, size_t nOut )
+{
+	if ( !pszName || !pszName[0] || nOut == 0 )
+	{
+		if ( nOut > 0 )
+			pOut[0] = '\0';
+		return;
+	}
+	if ( !V_strnicmp( pszName, "materials/", 10 ) || !V_strnicmp( pszName, "materials\\", 10 ) )
+		pszName += 10;
+	V_strncpy( pOut, pszName, (int)nOut );
+	V_FixSlashes( pOut, '/' );
+	V_strlower( pOut );
+}
+
+template< class T >
+static bool ReadBspLumpSafe( FileHandle_t hFile, unsigned int nFileSize, const dheader_t &header, int iLump, CUtlVector< T > &out )
+{
+	const lump_t &lump = header.lumps[ iLump ];
+	if ( lump.uncompressedSize != 0 || lump.fileofs < 0 || lump.filelen < 0 )
+		return false;
+	if ( ( lump.filelen % (int)sizeof( T ) ) != 0 )
+		return false;
+	if ( (uint64)lump.fileofs + (uint64)lump.filelen > (uint64)nFileSize )
+		return false;
+	out.SetCount( lump.filelen / (int)sizeof( T ) );
+	if ( lump.filelen == 0 )
+		return true;
+	filesystem->Seek( hFile, lump.fileofs, FILESYSTEM_SEEK_HEAD );
+	return filesystem->Read( out.Base(), lump.filelen, hFile ) == lump.filelen;
+}
+
+static bool IsNonBumpDispMaterial( const char *pszName )
+{
+	char szKey[MAX_PATH];
+	NormalizeNonBumpMatKey( pszName, szKey, sizeof( szKey ) );
+	if ( !szKey[0] )
+		return false;
+	AUTO_LOCK( s_NonBumpDispMutex );
+	return s_NonBumpDispMats.Find( szKey ) != s_NonBumpDispMats.InvalidIndex();
+}
+
+static void MarkSyntheticBumpInjected( const char *pszName, bool bInjected )
+{
+	char szKey[MAX_PATH];
+	NormalizeNonBumpMatKey( pszName, szKey, sizeof( szKey ) );
+	if ( !szKey[0] )
+		return;
+	AUTO_LOCK( s_NonBumpDispMutex );
+	const int idx = s_SyntheticBumpMats.Find( szKey );
+	if ( bInjected )
+	{
+		if ( idx == s_SyntheticBumpMats.InvalidIndex() )
+			s_SyntheticBumpMats.Insert( szKey, true );
+	}
+	else if ( idx != s_SyntheticBumpMats.InvalidIndex() )
+	{
+		s_SyntheticBumpMats.RemoveAt( idx );
+	}
+}
+
+static bool WasSyntheticBumpInjected( const char *pszName )
+{
+	char szKey[MAX_PATH];
+	NormalizeNonBumpMatKey( pszName, szKey, sizeof( szKey ) );
+	if ( !szKey[0] )
+		return false;
+	AUTO_LOCK( s_NonBumpDispMutex );
+	return s_SyntheticBumpMats.Find( szKey ) != s_SyntheticBumpMats.InvalidIndex();
+}
+
+static const char *GetMaterialVarTextureOrString( IMaterialVar *pVar )
+{
+	if ( !pVar || !pVar->IsDefined() )
+		return "";
+	if ( pVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE && pVar->GetTextureValue() )
+		return pVar->GetTextureValue()->GetName();
+	if ( pVar->GetType() == MATERIAL_VAR_TYPE_STRING && pVar->GetStringValue() )
+		return pVar->GetStringValue();
+	return "";
+}
+
+static void StripSyntheticBumpFromBrushMaterial( IMaterial *pMat )
+{
+	if ( !pMat || pMat->IsErrorMaterial() )
+		return;
+
+	char szOldBump[MAX_PATH];
+	bool bFoundBump = false;
+	IMaterialVar *pOldBump = pMat->FindVar( "$bumpmap", &bFoundBump, false );
+	V_strncpy( szOldBump, bFoundBump ? GetMaterialVarTextureOrString( pOldBump ) : "", sizeof( szOldBump ) );
+
+	KeyValuesAD msg( "DEFERRED_BRUSH" );
+	const int nParams = pMat->ShaderParamCount();
+	IMaterialVar **pParams = pMat->GetShaderParams();
+	char str[512];
+
+	for ( int i = 0; i < nParams; ++i )
+	{
+		IMaterialVar *pVar = pParams[i];
+		if ( !pVar || !pVar->IsDefined() )
+			continue;
+
+		const char *pVarName = pVar->GetName();
+		if ( !V_stricmp( pVarName, "$flags" )
+			|| !V_stricmp( pVarName, "$flags_defined" )
+			|| !V_stricmp( pVarName, "$flags2" )
+			|| !V_stricmp( pVarName, "$flags_defined2" )
+			|| !V_stricmp( pVarName, "$bumpmap" )
+			|| !V_stricmp( pVarName, "$pom_heightmap" )
+			|| !V_stricmp( pVarName, "$pom_heightmap2" )
+			|| !V_stricmp( pVarName, "$pom_scale" )
+			|| !V_stricmp( pVarName, "$pom_texturerelief" )
+			|| !V_stricmp( pVarName, "$pom_texturerelief2" ) )
+			continue;
+
+		if ( !V_stricmp( pVarName, "$bumpmap2" ) )
+		{
+			const char *pszB2 = GetMaterialVarTextureOrString( pVar );
+			if ( !pszB2[0] || !V_strnicmp( pszB2, "_pom", 4 ) || !V_strnicmp( pszB2, "pbr/", 4 )
+				|| ( szOldBump[0] && !V_stricmp( pszB2, szOldBump ) ) )
+				continue;
+		}
+
+		switch ( pVar->GetType() )
+		{
+		case MATERIAL_VAR_TYPE_FLOAT:
+			msg->SetFloat( pVarName, pVar->GetFloatValue() );
+			break;
+		case MATERIAL_VAR_TYPE_INT:
+			msg->SetInt( pVarName, pVar->GetIntValue() );
+			break;
+		case MATERIAL_VAR_TYPE_STRING:
+			if ( pVar->GetStringValue() )
+				msg->SetString( pVarName, pVar->GetStringValue() );
+			break;
+		case MATERIAL_VAR_TYPE_VECTOR:
+		{
+			const float *pVal = pVar->GetVecValue();
+			const int dim = pVar->VectorSize();
+			if ( dim == 1 )
+				V_sprintf_safe( str, "[%f]", pVal[0] );
+			else if ( dim == 2 )
+				V_sprintf_safe( str, "[%f %f]", pVal[0], pVal[1] );
+			else if ( dim == 3 )
+				V_sprintf_safe( str, "[%f %f %f]", pVal[0], pVal[1], pVal[2] );
+			else if ( dim == 4 )
+				V_sprintf_safe( str, "[%f %f %f %f]", pVal[0], pVal[1], pVal[2], pVal[3] );
+			else
+				str[0] = '\0';
+			if ( str[0] )
+				msg->SetString( pVarName, str );
+			break;
+		}
+		case MATERIAL_VAR_TYPE_MATRIX:
+		{
+			const float *pVal = pVar->GetMatrixValue().Base();
+			V_sprintf_safe( str,
+				"[%f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f]",
+				pVal[0], pVal[1], pVal[2], pVal[3],
+				pVal[4], pVal[5], pVal[6], pVal[7],
+				pVal[8], pVal[9], pVal[10], pVal[11],
+				pVal[12], pVal[13], pVal[14], pVal[15] );
+			msg->SetString( pVarName, str );
+			break;
+		}
+		case MATERIAL_VAR_TYPE_TEXTURE:
+			if ( pVar->GetTextureValue() )
+				msg->SetString( pVarName, pVar->GetTextureValue()->GetName() );
+			break;
+		case MATERIAL_VAR_TYPE_MATERIAL:
+			if ( pVar->GetMaterialValue() )
+				msg->SetString( pVarName, pVar->GetMaterialValue()->GetName() );
+			break;
+		default:
+			break;
+		}
+	}
+
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL ) )
+		msg->SetInt( "$decal", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		msg->SetInt( "$additive", 1 );
+	else if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) )
+		msg->SetInt( "$alphatest", 1 );
+	else if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) )
+		msg->SetInt( "$translucent", 1 );
+	if ( pMat->IsTwoSided() )
+		msg->SetInt( "$nocull", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_HALFLAMBERT ) )
+		msg->SetInt( "$halflambert", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ) )
+		msg->SetInt( "$selfillum", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_BASEALPHAENVMAPMASK ) )
+		msg->SetInt( "$basealphaenvmapmask", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) )
+		msg->SetInt( "$normalmapalphaenvmapmask", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) )
+		msg->SetInt( "$nofog", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR ) )
+		msg->SetInt( "$vertexcolor", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA ) )
+		msg->SetInt( "$vertexalpha", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+		msg->SetInt( "$ignorez", 1 );
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW ) )
+		msg->SetInt( "$nodraw", 1 );
+
+	pMat->SetShaderAndParams( msg );
+	pMat->Refresh();
+	MarkSyntheticBumpInjected( pMat->GetName(), false );
+}
+
+static void RefreshMapNonBumpDispMaterials( bool bStripExisting )
+{
+	if ( !filesystem || !engine || !modelinfo )
+		return;
+	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+		return;
+
+	const char *pszLevel = UTIL_GetLevelFileName();
+	if ( !pszLevel || V_strnicmp( pszLevel, "maps/", 5 ) != 0 || !V_stristr( pszLevel, ".bsp" ) )
+		return;
+
+	bool bNeedParse = false;
+	{
+		AUTO_LOCK( s_NonBumpDispMutex );
+		bNeedParse = ( V_stricmp( s_szNonBumpDispMap, pszLevel ) != 0 );
+	}
+
+	if ( bNeedParse )
+	{
+		FileHandle_t hFile = filesystem->Open( pszLevel, "rb", "GAME" );
+		if ( hFile )
+		{
+			const unsigned int nFileSize = filesystem->Size( hFile );
+			dheader_t header;
+			bool bOk = nFileSize >= sizeof( header )
+				&& filesystem->Read( &header, sizeof( header ), hFile ) == (int)sizeof( header )
+				&& header.ident == IDBSPHEADER
+				&& header.version >= MINBSPVERSION
+				&& header.version <= 21;
+
+			CUtlVector< dface_t > faces;
+			CUtlVector< dface_t > facesHDR;
+			CUtlVector< texinfo_t > texinfos;
+			CUtlVector< dtexdata_t > texdatas;
+			CUtlVector< int > stringTable;
+			CUtlVector< char > stringData;
+
+			if ( bOk )
+			{
+				bOk = ReadBspLumpSafe( hFile, nFileSize, header, LUMP_TEXINFO, texinfos )
+					&& ReadBspLumpSafe( hFile, nFileSize, header, LUMP_TEXDATA, texdatas )
+					&& ReadBspLumpSafe( hFile, nFileSize, header, LUMP_TEXDATA_STRING_TABLE, stringTable )
+					&& ReadBspLumpSafe( hFile, nFileSize, header, LUMP_TEXDATA_STRING_DATA, stringData );
+				if ( bOk )
+				{
+					const bool bLdrOk = ReadBspLumpSafe( hFile, nFileSize, header, LUMP_FACES, faces );
+					const bool bHdrOk = ReadBspLumpSafe( hFile, nFileSize, header, LUMP_FACES_HDR, facesHDR );
+					bOk = ( bLdrOk || bHdrOk );
+				}
+			}
+			filesystem->Close( hFile );
+
+			if ( bOk )
+			{
+				if ( stringData.Count() > 0 )
+					stringData[ stringData.Count() - 1 ] = '\0';
+
+				CUtlDict< bool, int > localSet;
+				CUtlVector< NonBumpMatKey_t > parsedKeys;
+				auto CollectFaces = [&]( const CUtlVector< dface_t > &faceList )
+				{
+					for ( int i = 0; i < faceList.Count(); ++i )
+					{
+						const dface_t &face = faceList[i];
+						if ( face.dispinfo < 0 || face.texinfo < 0 || face.texinfo >= texinfos.Count() )
+							continue;
+						const texinfo_t &ti = texinfos[ face.texinfo ];
+						if ( ( ti.flags & SURF_BUMPLIGHT ) != 0 )
+							continue;
+						if ( ti.texdata < 0 || ti.texdata >= texdatas.Count() )
+							continue;
+						const int iStrID = texdatas[ ti.texdata ].nameStringTableID;
+						if ( iStrID < 0 || iStrID >= stringTable.Count() )
+							continue;
+						const int iOfs = stringTable[ iStrID ];
+						if ( iOfs < 0 || iOfs >= stringData.Count() )
+							continue;
+
+						NonBumpMatKey_t key;
+						NormalizeNonBumpMatKey( &stringData[ iOfs ], key.sz, sizeof( key.sz ) );
+						if ( key.sz[0] && localSet.Find( key.sz ) == localSet.InvalidIndex() )
+						{
+							localSet.Insert( key.sz, true );
+							parsedKeys.AddToTail( key );
+						}
+					}
+				};
+				CollectFaces( faces );
+				CollectFaces( facesHDR );
+
+				AUTO_LOCK( s_NonBumpDispMutex );
+				s_NonBumpDispMats.RemoveAll();
+				for ( int i = 0; i < parsedKeys.Count(); ++i )
+					s_NonBumpDispMats.Insert( parsedKeys[i].sz, true );
+				V_strncpy( s_szNonBumpDispMap, pszLevel, sizeof( s_szNonBumpDispMap ) );
+				DevMsg( 2, "[deferred] %s: %d non-bumplight displacement materials\n", pszLevel, parsedKeys.Count() );
+			}
+		}
+	}
+
+	if ( !bStripExisting )
+		return;
+
+	{
+		AUTO_LOCK( s_NonBumpDispMutex );
+		if ( s_NonBumpDispMats.Count() == 0 )
+			return;
+	}
+
+	int nStripped = 0;
+	for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
+	{
+		IMaterial *pMat = materials->GetMaterial( h );
+		if ( !pMat || !pMat->IsPrecached() || pMat->IsErrorMaterial() )
+			continue;
+		const char *pszShader = pMat->GetShaderName();
+		if ( !pszShader || V_stricmp( pszShader, "DEFERRED_BRUSH" ) != 0 )
+			continue;
+		const char *pszMatName = pMat->GetName();
+		if ( !IsNonBumpDispMaterial( pszMatName ) )
+			continue;
+
+		bool bFoundRelief = false;
+		IMaterialVar *pRelief = pMat->FindVar( "$pom_texturerelief", &bFoundRelief, false );
+		const bool bHasTexRelief = bFoundRelief && pRelief && pRelief->IsDefined() && pRelief->GetIntValue() != 0;
+		if ( !WasSyntheticBumpInjected( pszMatName ) && !bHasTexRelief )
+			continue;
+
+		bool bFoundBump = false;
+		IMaterialVar *pBump = pMat->FindVar( "$bumpmap", &bFoundBump, false );
+		if ( !bFoundBump || !GetMaterialVarTextureOrString( pBump )[0] )
+			continue;
+
+		StripSyntheticBumpFromBrushMaterial( pMat );
+		nStripped++;
+	}
+	if ( nStripped > 0 )
+		DevMsg( "[deferred] stripped synthetic $bumpmap from %d non-bumplight displacement materials\n", nStripped );
+}
+
+//-----------------------------------------------------------------------------
 // HL2RPM: what a decal of DecalModulate is (DEFERRED_DECAL), by its name: blood - a wet film,
 // glossy, mirroring its surroundings; a bullet hole - a rough crater with a parallax of its depth
 // (in metal a brighter, smoother rim); anything else rough and flat. A value the material names
@@ -699,6 +1075,14 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	if ( bDeferredBrush && !bDecal && !bAlphaBlending && !bVegetation )
 		ApplyAutoDetail( msg, pszMatname );
 
+	const bool bHadOriginalBumpmap = msg->GetString( "$bumpmap", "" )[0] != '\0';
+	bool bNonBumpDisp = false;
+	if ( bDeferredBrush && !bDecal && !bAlphaBlending && !bHadOriginalBumpmap && pszMatname )
+	{
+		RefreshMapNonBumpDispMaterials( false );
+		bNonBumpDisp = IsNonBumpDispMaterial( pszMatname );
+	}
+
 	// HL2RPM (Phase 7/8): Auto-discover offline PBR assets generated by tools/pbr_convert.py
 	//   materials/pbr/<basetexture>_mrao.vtf   -> $mraotexture (R=AO, G=Roughness, B=Metalness)
 	//   materials/pbr/<basetexture>_normal.vtf -> $bumpmap (for stock models & brushes lacking a normal map!)
@@ -722,7 +1106,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 				if ( filesystem->FileExists( szFile, "GAME" ) )
 					msg->SetString( "$mraotexture", szPath );
 			}
-			if ( !bVegetation && !msg->FindKey( "$bumpmap" ) && !msg->FindKey( "$ssbump" ) )
+			if ( !bVegetation && !bNonBumpDisp && !msg->FindKey( "$bumpmap" ) && !msg->FindKey( "$ssbump" ) )
 			{
 				V_snprintf( szPath, sizeof( szPath ), "pbr/%s_normal", szClean );
 				V_snprintf( szFile, sizeof( szFile ), "materials/%s.vtf", szPath );
@@ -826,7 +1210,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	// exceptions; a material that names a $pom_heightmap itself keeps its own). A blend of two
 	// textures (WorldVertexTransition: the ground of the maps) gets one for each of them - its
 	// shaders march the blend of the two heights.
-	if ( bDeferredBrush && !bDecal && !bAlphaBlending && r_deferred_pom_auto.GetBool() && !msg->FindKey( "$pom_heightmap" )
+	if ( bDeferredBrush && !bDecal && !bAlphaBlending && !bNonBumpDisp && r_deferred_pom_auto.GetBool() && !msg->FindKey( "$pom_heightmap" )
 		&& !msg->GetInt( "$multiblend", 0 ) )
 	{
 		const int iRule = DeferredPOM_GetReliefRule( pszMatname );
@@ -892,6 +1276,9 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 			}
 		}
 	}
+
+	if ( bDeferredBrush && pszMatname )
+		MarkSyntheticBumpInjected( pszMatname, !bHadOriginalBumpmap && msg->GetString( "$bumpmap", "" )[0] != '\0' );
 
 	// HL2RPM: leaves and grass - lit from both sides, glowing against the sun, moving in the wind
 	if ( bVegetation && !bDecal )
@@ -1350,7 +1737,25 @@ static void EnableSoftParticles( IMaterial *pMat )
 		return;
 
 	const char *pszShader = pMat->GetShaderName();
-	if ( !pszShader || V_stricmp( pszShader, "SpriteCard" ) != 0 )
+	if ( !pszShader )
+		return;
+
+	const bool bSpriteCard = ( V_stricmp( pszShader, "SpriteCard" ) == 0 );
+	bool bUnlitSmoke = false;
+	if ( !bSpriteCard && ( V_stricmp( pszShader, "SDK_UnlitGeneric" ) == 0 || V_stricmp( pszShader, "UnlitGeneric" ) == 0 ) )
+	{
+		const char *pszName = pMat->GetName();
+		if ( pszName && V_strnicmp( pszName, "particle/", 9 ) == 0 && V_stristr( pszName, "smoke" ) != NULL
+			&& pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
+			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		{
+			bool bFoundBump = false;
+			IMaterialVar *pBump = pMat->FindVar( "$bumpmap", &bFoundBump, false );
+			bUnlitSmoke = !( bFoundBump && GetMaterialVarTextureOrString( pBump )[0] != '\0' );
+		}
+	}
+	if ( !bSpriteCard && !bUnlitSmoke )
 		return;
 
 	bool bFound = false;
@@ -1412,23 +1817,61 @@ static void DeferredMaterials_OnRestore( int nChangeFlags )
 	WeatherRender_OnMaterialsRestored();
 }
 
-static void DeferredMaterials_ReplaceSweep( const char *pszWhen )
+static CInterlockedInt s_nDeferredMatReplaceGen( 0 );
+
+int DeferredMaterials_GetReplaceGeneration()
+{
+	return (int)s_nDeferredMatReplaceGen;
+}
+
+static int DeferredMaterials_ReplaceSweep( const char *pszWhen )
 {
 	s_bReplaceSweepPending = false;
 	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
-		return;
+		return 0;
 
 	int nReplaced = 0;
+	int nUnprecached = 0;
 	for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
 	{
 		IMaterial *pMat = materials->GetMaterial( h );
-		if ( pMat && pMat->IsPrecached() && ReplaceMaterialShader( pMat ) )
+		if ( !pMat )
+			continue;
+		if ( !pMat->IsPrecached() )
+		{
+			nUnprecached++;
+			continue;
+		}
+		if ( ReplaceMaterialShader( pMat ) )
 			nReplaced++;
-		if ( pMat && pMat->IsPrecached() )
-			EnableSoftParticles( pMat );
+		EnableSoftParticles( pMat );
 	}
 	if ( nReplaced > 0 )
+	{
+		++s_nDeferredMatReplaceGen;
 		DevMsg( "[deferred] %d materials back with a stock shader replaced (%s)\n", nReplaced, pszWhen );
+	}
+	return nUnprecached;
+}
+
+bool DeferredMaterials_TryReplaceMaterial( IMaterial *pMat )
+{
+	if ( !ThreadInMainThread() || !pMat || pMat->IsErrorMaterial() || !pMat->IsPrecached() )
+		return false;
+	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+		return false;
+	if ( s_bMaterialsRestoring )
+	{
+		s_bReplaceSweepPending = true;
+		return false;
+	}
+	if ( ReplaceMaterialShader( pMat ) )
+	{
+		EnableSoftParticles( pMat );
+		++s_nDeferredMatReplaceGen;
+		return true;
+	}
+	return false;
 }
 
 void DeferredMaterials_InstallCallbacks()
@@ -1458,24 +1901,49 @@ void DeferredMaterials_QueueSpriteReplace( IMaterial *pMat )
 static class CDeferredMaterialSweep : public CAutoGameSystemPerFrame
 {
 public:
-	CDeferredMaterialSweep() : CAutoGameSystemPerFrame( "CDeferredMaterialSweep" ) {}
+	int m_nDelayedSweepRetries;
+	float m_flNextDelayedSweepTime;
+
+	void ScheduleDelayedSweep( int nUnprecached, float flDelay, int nRetries )
+	{
+		if ( nUnprecached > 0 && nRetries > 0 )
+		{
+			m_nDelayedSweepRetries = nRetries;
+			m_flNextDelayedSweepTime = gpGlobals->curtime + flDelay;
+		}
+		else
+		{
+			m_nDelayedSweepRetries = 0;
+		}
+	}
+
+	CDeferredMaterialSweep() : CAutoGameSystemPerFrame( "CDeferredMaterialSweep" ),
+		m_nDelayedSweepRetries( 0 ), m_flNextDelayedSweepTime( 0.0f ) {}
 
 	virtual void LevelInitPreEntity()
 	{
 		// the new map's models are loaded now: their materials are replaced as found
 		s_bMaterialsRestoring = false;
+		m_nDelayedSweepRetries = 0;
 		s_PendingSpriteReplace.RemoveAll();
 		DetectMapCubemaps();
+		RefreshMapNonBumpDispMaterials( true );
 	}
 
 	virtual void LevelInitPostEntity()
 	{
-		DeferredMaterials_ReplaceSweep( "level init" );
+		RefreshMapNonBumpDispMaterials( true );
+		const int nUnprecached = DeferredMaterials_ReplaceSweep( "level init" );
+		ScheduleDelayedSweep( nUnprecached, 0.5f, 3 );
 	}
 
 	virtual void LevelShutdownPostEntity()
 	{
+		m_nDelayedSweepRetries = 0;
 		s_PendingSpriteReplace.RemoveAll();
+		AUTO_LOCK( s_NonBumpDispMutex );
+		s_szNonBumpDispMap[0] = '\0';
+		s_NonBumpDispMats.RemoveAll();
 	}
 
 	virtual void Update( float frametime )
@@ -1488,7 +1956,16 @@ public:
 		if ( s_bReplaceSweepPending )
 		{
 			s_PendingSpriteReplace.RemoveAll();
-			DeferredMaterials_ReplaceSweep( "after a resource restore" );
+			RefreshMapNonBumpDispMaterials( true );
+			const int nUnprecached = DeferredMaterials_ReplaceSweep( "after a resource restore" );
+			ScheduleDelayedSweep( nUnprecached, 0.5f, 3 );
+		}
+		else if ( m_nDelayedSweepRetries > 0 && gpGlobals->curtime >= m_flNextDelayedSweepTime )
+		{
+			const int nRemaining = m_nDelayedSweepRetries - 1;
+			RefreshMapNonBumpDispMaterials( true );
+			const int nUnprecached = DeferredMaterials_ReplaceSweep( "delayed precache retry" );
+			ScheduleDelayedSweep( nUnprecached, 1.0f, nRemaining );
 		}
 		else if ( s_PendingSpriteReplace.Count() > 0 )
 		{
@@ -1518,7 +1995,8 @@ IMaterial* CDeferredMaterialSystem::ReplaceMaterialInternal( IMaterial* pMat ) c
 		return pMat;
 	}
 
-	ReplaceMaterialShader( pMat );
+	if ( ReplaceMaterialShader( pMat ) )
+		++s_nDeferredMatReplaceGen;
 	EnableSoftParticles( pMat );
 	return pMat;
 }

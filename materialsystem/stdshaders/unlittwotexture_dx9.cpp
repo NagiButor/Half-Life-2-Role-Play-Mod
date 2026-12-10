@@ -7,6 +7,8 @@
 //===========================================================================//
 
 #include "BaseVSShader.h"
+#include "IDeferredExt.h"
+#include "renderparm.h"
 #include "cloak_blended_pass_helper.h"
 #include "cpp_shader_constant_register_map.h"
 
@@ -125,6 +127,15 @@ BEGIN_VS_SHADER( SDK_UnlitTwoTexture_DX9, "Help for SDK_UnlitTwoTexture_DX9" )
 			!bNewFlashlightPath && ( pShaderAPI->InFlashlightMode() ) ) // not snapshotting && flashlight pass)
 		{
 			bDrawStandardPass = false;
+		}
+
+		bool bSkipDeferred = false;
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			bSkipDeferred = ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS );
+			if ( bSkipDeferred )
+				bDrawStandardPass = false;
 		}
 
 		// Standard rendering pass
@@ -249,7 +260,7 @@ BEGIN_VS_SHADER( SDK_UnlitTwoTexture_DX9, "Help for SDK_UnlitTwoTexture_DX9" )
 		if ( params[CLOAKPASSENABLED]->GetIntValue() )
 		{
 			// If ( snapshotting ) or ( we need to draw this frame )
-			if ( ( pShaderShadow != NULL ) || ( ( params[CLOAKFACTOR]->GetFloatValue() > 0.0f ) && ( params[CLOAKFACTOR]->GetFloatValue() < 1.0f ) ) )
+			if ( ( pShaderShadow != NULL ) || ( !bSkipDeferred && ( params[CLOAKFACTOR]->GetFloatValue() > 0.0f ) && ( params[CLOAKFACTOR]->GetFloatValue() < 1.0f ) ) )
 			{
 				CloakBlendedPassVars_t info;
 				SetupVarsCloakBlendedPass( info );

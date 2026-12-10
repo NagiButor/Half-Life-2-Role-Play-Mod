@@ -27,19 +27,27 @@
 #define GBUF_FLAG_HALFLAMBERT      8.0f
 #define GBUF_FLAG_LOCAL_BODY      16.0f
 #define GBUF_FLAG_SKYBOX3D        32.0f
+#define GBUF_FLAG_NO_PUDDLE       64.0f
 
-float PackGBufferMeta( int iShadingModel, bool bHalfLambert, bool bLocalBody, bool bSkybox3D )
+float PackGBufferMetaEx( int iShadingModel, bool bHalfLambert, bool bLocalBody, bool bSkybox3D, bool bNoPuddle )
 {
 	float v = (float)iShadingModel
 		+ ( bHalfLambert ? GBUF_FLAG_HALFLAMBERT : 0.0f )
 		+ ( bLocalBody ? GBUF_FLAG_LOCAL_BODY : 0.0f )
-		+ ( bSkybox3D ? GBUF_FLAG_SKYBOX3D : 0.0f );
+		+ ( bSkybox3D ? GBUF_FLAG_SKYBOX3D : 0.0f )
+		+ ( bNoPuddle ? GBUF_FLAG_NO_PUDDLE : 0.0f );
 	return v * ( 1.0f / 255.0f );
+}
+
+float PackGBufferMeta( int iShadingModel, bool bHalfLambert, bool bLocalBody, bool bSkybox3D )
+{
+	return PackGBufferMetaEx( iShadingModel, bHalfLambert, bLocalBody, bSkybox3D, false );
 }
 
 void UnpackGBufferMeta( float encoded, out int iShadingModel, out bool bHalfLambert, out bool bLocalBody, out bool bSkybox3D )
 {
 	float v = floor( encoded * 255.0f + 0.5f );
+	if ( v >= 64.0f ) v -= 64.0f;
 	bSkybox3D = ( v >= 32.0f );
 	if ( bSkybox3D ) v -= 32.0f;
 	bLocalBody = ( v >= 16.0f );
@@ -51,7 +59,14 @@ void UnpackGBufferMeta( float encoded, out int iShadingModel, out bool bHalfLamb
 
 bool IsGBufferSkybox3D( float encodedMeta )
 {
-	return ( floor( encodedMeta * 255.0f + 0.5f ) >= 32.0f );
+	float v = floor( encodedMeta * 255.0f + 0.5f );
+	if ( v >= 64.0f ) v -= 64.0f;
+	return ( v >= 32.0f );
+}
+
+bool IsGBufferNoPuddle( float encodedMeta )
+{
+	return ( floor( encodedMeta * 255.0f + 0.5f ) >= 64.0f );
 }
 
 //-----------------------------------------------------------------------------

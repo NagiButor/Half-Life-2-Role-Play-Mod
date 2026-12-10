@@ -48,6 +48,8 @@ public:
 	bool IsActive() const { return m_bActive; }
 	const WeatherParams_t &GetParams() const { return m_Current; }
 	int GetTargetPreset() const { return m_iTargetPreset; }
+	int GetSkyProfile() const { return m_iSkyProfile; }
+	float GetEffectiveSkyProfileWeight() const;
 	float GetTransitionProgress() const { return m_flBlend; }
 	float GetWetness() const { return m_flWetness; }
 	float GetPuddles() const { return m_flPuddles; }
@@ -106,6 +108,11 @@ private:
 	WeatherParams_t m_From;
 	WeatherParams_t m_To;
 	int m_iTargetPreset;
+	int m_iSkyProfile;
+	bool m_bSkyPresetLocked;
+	float m_flSkyWeightFrom;
+	float m_flSkyWeightTo;
+	float m_flSkyWeightCurrent;
 	int m_iLastSerial;
 	float m_flBlendStart;
 	float m_flBlendDuration;

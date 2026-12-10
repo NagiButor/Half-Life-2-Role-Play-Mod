@@ -44,6 +44,9 @@ const float4 g_skyPre6						: register( c26 );	// rgb venusAnti, w windDir.x
 const float4 g_skyPre7						: register( c27 );	// rgb skyColorScale, w windDir.y
 const float4 g_skyPre8						: register( c17 );	// rgb moonRight, w moonFade
 const float4 g_skyCloudUVRect				: register( c18 );	// xy uvScale, zw maxUV
+const float4 g_skyZenithTint				: register( c28 );	// rgb preset zenith tint, w EP1 zenith radial glow
+const float4 g_skyHorizonTint				: register( c29 );	// rgb preset horizon tint, w EP2 inverted horizon darken
+const float4 g_skyPresetCtrl				: register( c30 );	// xy cloud texel size (1/w, 1/h), z preset blend weight (0..1)
 
 sampler2D sTransmittanceLut : register( s1 );
 sampler2D sSkyViewLut : register( s2 );
@@ -320,6 +323,19 @@ float4 main( const PS_INPUT In ) : COLOR
 		float hzSky = saturate( 1.0 - lutDir.z );
 		float hzSky2 = hzSky * hzSky;
 		lum = lerp( lum, max( lum, skyLum * 1.15 ), hazeK * ( hzSky2 * hzSky2 ) );
+
+		// Per-skybox 1:1 HL2/EP1/EP2 palette tint (zenith/horizon gradient, EP2 inverted horizon darken, EP1 zenith glow)
+		const float presetW = saturate( g_skyPresetCtrl.z );
+		if ( presetW > 0.001 )
+		{
+			const float zElev = saturate( lutDir.z );
+			const float zBlend = smoothstep( 0.0, 0.74, pow( max( zElev, 1e-4 ), 0.65 ) );
+			const float3 presetTint = lerp( g_skyHorizonTint.rgb, g_skyZenithTint.rgb, zBlend );
+			lum *= lerp( float3( 1.0, 1.0, 1.0 ), presetTint, presetW );
+			lum *= 1.0 - saturate( g_skyHorizonTint.w ) * presetW * 0.48 * pow( 1.0 - zElev, 1.8 );
+			lum += g_skyZenithTint.rgb * ( saturate( g_skyZenithTint.w ) * presetW * 1.15 * pow( zElev, 2.6 ) * max( skyLum, 0.12 ) );
+			skyLum = dot( lum, float3( 0.2126, 0.7152, 0.0722 ) );
+		}
 		clearSkyRaw = lum;
 
 		// ---- moon
@@ -342,6 +358,24 @@ float4 main( const PS_INPUT In ) : COLOR
 			float4 clouds = tex2Dlod( sClouds, float4( cuv, 0, 0 ) );
 			if ( clouds.a >= 0.0 )
 			{
+				// 5-tap validity-checked clamped unsharp-bilinear upscale strictly on semi-transparent cloud edges (1 tap on clear sky & opaque cores!)
+				[branch]
+				if ( clouds.a > 0.015 && clouds.a < 0.985 )
+				{
+					const float2 ct = g_skyPresetCtrl.xy;
+					const float2 cMax = g_skyCloudUVRect.zw;
+					const float4 cL = tex2Dlod( sClouds, float4( clamp( cuv + float2( -ct.x, 0.0 ), 0.0, cMax ), 0, 0 ) );
+					const float4 cR = tex2Dlod( sClouds, float4( clamp( cuv + float2(  ct.x, 0.0 ), 0.0, cMax ), 0, 0 ) );
+					const float4 cU = tex2Dlod( sClouds, float4( clamp( cuv + float2( 0.0, -ct.y ), 0.0, cMax ), 0, 0 ) );
+					const float4 cD = tex2Dlod( sClouds, float4( clamp( cuv + float2( 0.0,  ct.y ), 0.0, cMax ), 0, 0 ) );
+					if ( cL.a >= 0.0 && cR.a >= 0.0 && cU.a >= 0.0 && cD.a >= 0.0 )
+					{
+						const float4 cAvg = ( cL + cR + cU + cD ) * 0.25;
+						const float4 cMin = min( clouds, min( min( cL, cR ), min( cU, cD ) ) );
+						const float4 cHi  = max( clouds, max( max( cL, cR ), max( cU, cD ) ) );
+						clouds = clamp( clouds + ( clouds - cAvg ) * g_skyPresetCtrl.w, cMin, cHi );
+					}
+				}
 				float T = saturate( clouds.a );
 				lum = lum * T + clouds.rgb;
 				// the discs are far brighter than the sky around them (and the night exposure is

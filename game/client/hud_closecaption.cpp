@@ -33,14 +33,14 @@ extern ISoundEmitterSystemBase *soundemitterbase;
 
 // Marked as FCVAR_USERINFO so that the server can cull CC messages before networking them down to us!!!
 #ifdef MAPBASE
-ConVar closecaption( "closecaption", "0", FCVAR_USERINFO, "Enable close captioning. HL2RPM: unused, the stock captions are cut out" );
+ConVar closecaption( "closecaption", "0", FCVAR_USERINFO, "Enable close captioning." );
 #else
 ConVar closecaption( "closecaption", "0", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX | FCVAR_USERINFO, "Enable close captioning." );
 #endif
 extern ConVar cc_lang;
 static ConVar cc_linger_time( "cc_linger_time", "1.0", FCVAR_ARCHIVE, "Close caption linger time." );
 static ConVar cc_predisplay_time( "cc_predisplay_time", "0.25", FCVAR_ARCHIVE, "Close caption delay before showing caption." );
-static ConVar cc_captiontrace( "cc_captiontrace", "1", 0, "Show missing closecaptions (0 = no, 1 = devconsole, 2 = show in hud)" );
+static ConVar cc_captiontrace( "cc_captiontrace", "0", 0, "Show missing closecaptions (0 = no, 1 = devconsole, 2 = show in hud)" );
 #ifdef MAPBASE
 static ConVar cc_subtitles( "cc_subtitles", "1", FCVAR_ARCHIVE | FCVAR_ARCHIVE_XBOX, "If set, don't show sound effect captions, just voice overs (i.e., won't help hearing impaired players)." );
 #else
@@ -2619,12 +2619,12 @@ void CHudCloseCaption::MsgFunc_CloseCaption(bf_read &msg)
 	bool bIsMale = flagbyte & CLOSE_CAPTION_GENDER_MALE ? true : false;
 	bool bIsFemale = flagbyte & CLOSE_CAPTION_GENDER_FEMALE ? true : false;
 
-	if ( warnonmissing && !IsX360() )
+	if ( warnonmissing && !IsX360() && cc_captiontrace.GetInt() > 0 )
 	{
 		wchar_t *pcheck = g_pVGuiLocalize->Find( tokenname );
 		if ( !pcheck )
 		{
-			Warning( "No caption found for '%s'\n", tokenname );
+			DevWarning( 2, "No caption found for '%s'\n", tokenname );
 		}
 	}
 

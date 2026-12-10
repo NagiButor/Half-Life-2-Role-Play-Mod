@@ -104,16 +104,114 @@ static bool ComputeAABBScissorRect( const CViewSetup &view, const VMatrix &matWo
 	return true;
 }
 
+// Tighter conservative screen-space scissor rect: for spotlights (<165 deg FOV), projects the
+// exact 5-vertex cone-enclosing pyramid and intersects with the AABB rect (cuts diagonal-cone rect area 4-8x).
+static bool ComputeLightScissorRect( const CViewSetup &view, const VMatrix &matWorldToProj,
+	const Vector &vecMins, const Vector &vecMaxs,
+	bool bSpot, const Vector &vecPos, const QAngle &ang, float flRadius, float flFOV,
+	int &outX0, int &outY0, int &outX1, int &outY1 )
+{
+	int ax0 = 0, ay0 = 0, ax1 = 0, ay1 = 0;
+	const bool bHaveAABB = ComputeAABBScissorRect( view, matWorldToProj, vecMins, vecMaxs, ax0, ay0, ax1, ay1 );
+	if ( !bSpot || flFOV >= 165.0f )
+	{
+		if ( !bHaveAABB )
+			return false;
+		outX0 = ax0; outY0 = ay0; outX1 = ax1; outY1 = ay1;
+		return true;
+	}
+
+	Vector vecFwd, vecRight, vecUp;
+	AngleVectors( ang, &vecFwd, &vecRight, &vecUp );
+	const float flR = Max( flRadius, 1.0f );
+	const float flHalf = flR * tanf( DEG2RAD( flFOV * 0.5f ) ) * 1.06f;
+	const Vector vecBase = vecPos + vecFwd * flR;
+	const Vector vecR = vecRight * flHalf;
+	const Vector vecU = vecUp * flHalf;
+
+	Vector pts[ 5 ];
+	pts[ 0 ] = vecPos;
+	pts[ 1 ] = vecBase - vecR - vecU;
+	pts[ 2 ] = vecBase + vecR - vecU;
+	pts[ 3 ] = vecBase + vecR + vecU;
+	pts[ 4 ] = vecBase - vecR + vecU;
+
+	const float flNearGuard = Max( view.zNear, 0.5f ) + 0.5f;
+	float minNdcX = 1.0f, maxNdcX = -1.0f;
+	float minNdcY = 1.0f, maxNdcY = -1.0f;
+	for ( int c = 0; c < 5; c++ )
+	{
+		const float px = pts[ c ].x, py = pts[ c ].y, pz = pts[ c ].z;
+		const float clipW = matWorldToProj[3][0] * px + matWorldToProj[3][1] * py + matWorldToProj[3][2] * pz + matWorldToProj[3][3];
+		if ( clipW <= flNearGuard )
+		{
+			if ( !bHaveAABB )
+				return false;
+			outX0 = ax0; outY0 = ay0; outX1 = ax1; outY1 = ay1;
+			return true;
+		}
+		const float invW = 1.0f / clipW;
+		const float ndcX = ( matWorldToProj[0][0] * px + matWorldToProj[0][1] * py + matWorldToProj[0][2] * pz + matWorldToProj[0][3] ) * invW;
+		const float ndcY = ( matWorldToProj[1][0] * px + matWorldToProj[1][1] * py + matWorldToProj[1][2] * pz + matWorldToProj[1][3] ) * invW;
+		minNdcX = Min( minNdcX, ndcX );
+		maxNdcX = Max( maxNdcX, ndcX );
+		minNdcY = Min( minNdcY, ndcY );
+		maxNdcY = Max( maxNdcY, ndcY );
+	}
+
+	const int pad = 4;
+	int px0 = Clamp( view.x + (int)floorf( ( minNdcX * 0.5f + 0.5f ) * view.width ) - pad, view.x, view.x + view.width );
+	int px1 = Clamp( view.x + (int)ceilf( ( maxNdcX * 0.5f + 0.5f ) * view.width ) + pad, view.x, view.x + view.width );
+	int py0 = Clamp( view.y + (int)floorf( ( -maxNdcY * 0.5f + 0.5f ) * view.height ) - pad, view.y, view.y + view.height );
+	int py1 = Clamp( view.y + (int)ceilf( ( -minNdcY * 0.5f + 0.5f ) * view.height ) + pad, view.y, view.y + view.height );
+	if ( bHaveAABB )
+	{
+		px0 = Max( px0, ax0 );
+		py0 = Max( py0, ay0 );
+		px1 = Min( px1, ax1 );
+		py1 = Min( py1, ay1 );
+	}
+	if ( px1 <= px0 || py1 <= py0 )
+	{
+		outX0 = view.x; outY0 = view.y; outX1 = view.x; outY1 = view.y;
+		return true;
+	}
+	outX0 = px0; outY0 = py0; outX1 = px1; outY1 = py1;
+	return true;
+}
+
 // HL2RPM: a point light without a shadow lights everything inside its radius, through walls
 // too. Most lamps converted from the classic lights have none (a shadow for every lamp of
 // demo_map cost too much), so the nearest few get one while the camera is within their
 // shadow distance (their shadows are rendered every frame anyway, nothing to invalidate).
-static ConVar r_deferred_light_shadow_budget( "r_deferred_light_shadow_budget", "4", FCVAR_ARCHIVE,
-	"The nearest N point lights without shadows get one while the camera is within their shadow distance (lights without shadows shine through walls); 0 = off" );
+static ConVar r_deferred_light_shadow_budget( "r_deferred_light_shadow_budget", "2", FCVAR_ARCHIVE,
+	"The nearest N point lights without shadows get one while the camera is within their shadow distance (clamped against r_deferred_max_active_point_shadows); 0 = off" );
 static ConVar r_deferred_light_shadow_budget_fadetime( "r_deferred_light_shadow_budget_fadetime", "0.5", 0,
 	"Seconds a budget shadow takes to fade in / out" );
 static ConVar r_deferred_light_shadow_budget_minradius( "r_deferred_light_shadow_budget_minradius", "64", 0,
 	"Smaller point lights never get a budget shadow" );
+static ConVar r_deferred_max_active_lights( "r_deferred_max_active_lights", "14", FCVAR_ARCHIVE,
+	"Maximum non-pinned visible local deferred lights shaded per frame (0 = unlimited; sorted by screen importance with hysteresis)", true, 0.0f, true, 256.0f );
+static ConVar r_deferred_max_active_spot_shadows( "r_deferred_max_active_spot_shadows", "4", FCVAR_ARCHIVE,
+	"Maximum dynamically-updated shadowed spot lights per frame (0 = pinned only; additional cached warm spots up to r_deferred_max_cached_spot_shadows stay lit frozen on their static shadow map)", true, 0.0f, true, 32.0f );
+static ConVar r_deferred_max_cached_spot_shadows( "r_deferred_max_cached_spot_shadows", "6", FCVAR_ARCHIVE,
+	"Maximum total lit shadowed spot lights per frame including frozen cached overflow slots (clamped against the 12-slot spot cache pool)", true, 0.0f, true, 24.0f );
+static ConVar r_deferred_max_active_point_shadows( "r_deferred_max_active_point_shadows", "2", FCVAR_ARCHIVE,
+	"Maximum visible shadowed point lights per frame (0 = pinned only; overflow points render fast unshadowed; sized <= 4-slot point cache)", true, 0.0f, true, 16.0f );
+static ConVar r_deferred_shadow_cold_spot_per_frame( "r_deferred_shadow_cold_spot_per_frame", "1", FCVAR_ARCHIVE,
+	"Max cold (uncached first-time) non-pinned spot shadow fills per frame after move/teleport (excess stay unshadowed until filled, then fade in smoothly)", true, 0.0f, true, 16.0f );
+static ConVar r_deferred_shadow_cold_point_per_frame( "r_deferred_shadow_cold_point_per_frame", "1", FCVAR_ARCHIVE,
+	"Max cold (uncached first-time) non-pinned 6-face point shadow fills per frame after move/teleport", true, 0.0f, true, 8.0f );
+static ConVar r_deferred_shadow_cap_fadetime( "r_deferred_shadow_cap_fadetime", "0.45", 0,
+	"Seconds for local shadow cap transitions to fade smoothly in/out", true, 0.0f, true, 2.0f );
+static ConVar r_deferred_light_cap_fadetime( "r_deferred_light_cap_fadetime", "0.25", 0,
+	"Seconds for non-pinned local lights to fade smoothly in/out across r_deferred_max_active_lights", true, 0.0f, true, 2.0f );
+static ConVar r_deferred_shadow_dist_lod1( "r_deferred_shadow_dist_lod1", "550", FCVAR_ARCHIVE,
+	"Distance (u) beyond which non-pinned, non-cookied spot shadows drop to half viewport resolution (+/-50u hysteresis; 0 = off)", true, 0.0f, true, 8192.0f );
+static ConVar r_deferred_shadow_dist_lod2( "r_deferred_shadow_dist_lod2", "1100", FCVAR_ARCHIVE,
+	"Distance (u) beyond which non-pinned, non-cookied spot shadows drop to quarter viewport resolution (+/-50u hysteresis; 0 = off)", true, 0.0f, true, 16384.0f );
+static ConVar r_deferred_light_eff_radius_thresh( "r_deferred_light_eff_radius_thresh", "0.006", FCVAR_ARCHIVE,
+	"Linear peak-intensity cutoff used to tighten overkill BSP inverse-square world light radii (0 = authored radius)", true, 0.0f, true, 0.05f );
 
 extern ConVar r_csm_quality;
 
@@ -573,9 +671,58 @@ void CLightingManager::ClearTmpLists()
 
 void CLightingManager::PrepareLights()
 {
+	const bool bEditorActive = ( GetLightingEditor() && GetLightingEditor()->IsEditorActive() );
+	const float flEffThresh = r_deferred_light_eff_radius_thresh.GetFloat();
+
 	FOR_EACH_VEC_FAST( def_light_t*, m_hDeferredLights, l )
 	{
 		l->UpdateCookieTexture();
+
+		// Tighten overkill BSP-converted inverse-square light radii (e.g. rad=4096 dropping below 0.006 linear by ~1600u)
+		// matching common_lighting_fxc.h DeferredLightFalloff() with a 1.12x smooth-window guard; reversible for editor sessions.
+		if ( l->bWorldLight && l->flFalloffPower < 0.0f )
+		{
+			if ( !l->bRadiusClamped || l->IsDirtyXForms() )
+			{
+				l->flAuthoredRadius = l->flRadius;
+				l->bRadiusClamped = false;
+			}
+			const bool bSkipClamp = bEditorActive || l->bEditorLocked || flEffThresh <= 1e-5f || l->flAuthoredRadius <= 256.0f;
+			if ( bSkipClamp )
+			{
+				if ( l->bRadiusClamped )
+				{
+					l->flRadius = l->flAuthoredRadius;
+					l->bRadiusClamped = false;
+					l->MakeDirtyXForms();
+					l->MakeDirtyRenderMesh();
+				}
+			}
+			else
+			{
+				const float flDiffPeak = Max( l->col_diffuse.x, Max( l->col_diffuse.y, l->col_diffuse.z ) );
+				const float flAmbPeak = Max( l->col_ambient.x, Max( l->col_ambient.y, l->col_ambient.z ) );
+				const float flPeak = Max( flDiffPeak, flAmbPeak );
+				const float flK = Max( -l->flFalloffPower, 576.0f );
+				const float flRawR = sqrtf( Max( 0.0f, flPeak * ( flK + 10000.0f ) / flEffThresh - flK ) );
+				const float flMinR = Min( 256.0f, l->flAuthoredRadius );
+				const float flTargetR = Clamp( ceilf( ( flRawR * 1.12f ) / 32.0f ) * 32.0f, flMinR, l->flAuthoredRadius );
+				if ( flTargetR < l->flAuthoredRadius * 0.90f && fabsf( l->flRadius - flTargetR ) > 32.0f )
+				{
+					l->flRadius = flTargetR;
+					l->bRadiusClamped = true;
+					l->MakeDirtyXForms();
+					l->MakeDirtyRenderMesh();
+				}
+				else if ( l->bRadiusClamped && flTargetR >= l->flAuthoredRadius * 0.95f )
+				{
+					l->flRadius = l->flAuthoredRadius;
+					l->bRadiusClamped = false;
+					l->MakeDirtyXForms();
+					l->MakeDirtyRenderMesh();
+				}
+			}
+		}
 
 		if ( !l->IsDirty() )
 		{
@@ -601,7 +748,7 @@ void CLightingManager::PrepareLights()
 	FOR_EACH_VEC_FAST_END
 }
 
-static ConVar r_deferred_light_dark_cull( "r_deferred_light_dark_cull", "0.02", 0,
+static ConVar r_deferred_light_dark_cull( "r_deferred_light_dark_cull", "0.035", 0,
 	"Lights dimmer than this (brightest color channel) are not drawn and cast no shadows (0 = draw all)", true, 0.0f, true, 1.0f );
 
 static inline bool IsLightDark( const def_light_t *l )
@@ -616,11 +763,30 @@ void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
 		return;
 	m_iShadowBudgetFrame = gpGlobals->framecount;
 
-	const int iBudget = Clamp( r_deferred_light_shadow_budget.GetInt(), 0, 16 );
+	const bool bLeafCull = r_deferred_light_visleaf_cull.GetBool();
+	const int iMaxPtShadows = r_deferred_max_active_point_shadows.GetInt();
+	int iExplicitShadowPoints = 0;
+	FOR_EACH_VEC_FAST( def_light_t*, m_hDeferredLights, l )
+	{
+		if ( l->IsPoint() && ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) && !IsLightDark( l ) )
+		{
+			const float flDist = l->pos.DistTo( vecViewOrigin );
+			const float flShadowEnd = (float)l->iShadow_Dist + (float)l->iShadow_Range;
+			const bool bAllLeaves = l->iNumLeaves < DEFLIGHT_MAX_LEAVES;
+			if ( flDist < flShadowEnd
+				&& ( !bLeafCull || !bAllLeaves || render->AreAnyLeavesVisible( l->iLeaveIDs, l->iNumLeaves ) )
+				&& !engine->CullBox( l->bounds_min_naive, l->bounds_max_naive )
+				&& !DeferredOcclusion_IsBoxHidden( l->bounds_min_naive, l->bounds_max_naive ) )
+			{
+				iExplicitShadowPoints++;
+			}
+		}
+	}
+	FOR_EACH_VEC_FAST_END
+	const int iBudget = Min( Clamp( r_deferred_light_shadow_budget.GetInt(), 0, 16 ), Max( 0, iMaxPtShadows - iExplicitShadowPoints ) );
 	const float flMinRadius = r_deferred_light_shadow_budget_minradius.GetFloat();
 	const float flFadeTime = r_deferred_light_shadow_budget_fadetime.GetFloat();
 	const float flStep = ( flFadeTime > 0.0f ) ? gpGlobals->frametime / flFadeTime : 1.0f;
-	const bool bLeafCull = r_deferred_light_visleaf_cull.GetBool();
 
 	struct budgetCandidate_t
 	{
@@ -654,13 +820,25 @@ void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
 		const float flShadowEnd = (float)l->iShadow_Dist + (float)l->iShadow_Range;
 		const bool bAllLeaves = l->iNumLeaves < DEFLIGHT_MAX_LEAVES;
 
+		const bool bOccRaw = DeferredOcclusion_IsBoxHidden( l->bounds_min_naive, l->bounds_max_naive );
+		if ( bOccRaw )
+			l->iBudgetOccFrames = Min( l->iBudgetOccFrames + 1, 5 );
+		else
+			l->iBudgetOccFrames = 0;
+		const bool bOccHidden = ( l->bBudgetShadow ) ? ( l->iBudgetOccFrames >= 5 ) : bOccRaw;
+
 		if ( flDist < flShadowEnd &&
 			( !bLeafCull || !bAllLeaves || render->AreAnyLeavesVisible( l->iLeaveIDs, l->iNumLeaves ) ) &&
 			!engine->CullBox( l->bounds_min_naive, l->bounds_max_naive ) &&
-			!DeferredOcclusion_IsBoxHidden( l->bounds_min_naive, l->bounds_max_naive ) )
+			!bOccHidden )
 		{
-			// the lights that already have one keep it unless another is clearly nearer
-			budgetCandidate_t c = { l, flDist * ( 0.8f + 0.2f * l->flBudgetFade ) };
+			// Prefer lights already active, boost those illuminating the local player (x3), penalize wall-blocked (x0.15)
+			float flPriority = flDist * ( 0.8f + 0.2f * l->flBudgetFade );
+			if ( l->bPlayerInLightLOS )
+				flPriority *= ( 1.0f / 3.0f );
+			else if ( !l->bHasViewLOS )
+				flPriority *= ( 1.0f / 0.15f );
+			budgetCandidate_t c = { l, flPriority };
 			candidates.AddToTail( c );
 		}
 		else
@@ -696,9 +874,75 @@ void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
 	}
 }
 
+// HL2RPM (Phase 6): cached yaw-invariant world MASK_OPAQUE LOS check so lamps in the viewer's
+// actual room and lamps casting onto the local player outrank adjacent-room lights behind walls.
+static void UpdateLightRoomLOS( def_light_t *l, const Vector &vecEye, const Vector &vecPlayerChest, bool bHasPlayer, int iCurFrame, int iPhase )
+{
+	const bool bNeverRun = ( l->iLastLosFrame < 0 );
+	const bool bEyeMoved = ( vecEye.DistToSqr( l->vecLastLosEye ) > ( 12.0f * 12.0f ) );
+	const bool bAgeDue = ( ( iCurFrame - l->iLastLosFrame ) >= 4 ) && ( ( ( iCurFrame + iPhase ) & 3 ) == 0 );
+	if ( !bNeverRun && !bEyeMoved && !bAgeDue )
+		return;
+
+	l->vecLastLosEye = vecEye;
+	l->iLastLosFrame = iCurFrame;
+
+	CTraceFilterWorldOnly filter;
+	trace_t tr;
+	Vector vecStart = l->pos;
+	Vector vecSpotFwd( 0.0f, 0.0f, -1.0f );
+	if ( l->IsSpot() )
+	{
+		AngleVectors( l->ang, &vecSpotFwd );
+		if ( ( enginetrace->GetPointContents( vecStart ) & CONTENTS_SOLID ) != 0 )
+			vecStart += vecSpotFwd * 24.0f;
+	}
+
+	UTIL_TraceLine( vecStart, vecEye, MASK_OPAQUE, &filter, &tr );
+	bool bViewLOS = ( !tr.startsolid && tr.fraction >= 0.98f );
+	if ( !bViewLOS && l->IsSpot() )
+	{
+		// Probe 40% down the spot cone so a recessed ceiling fixture hidden by a rafter still counts as visible.
+		const Vector vecPool = vecStart + vecSpotFwd * Min( l->flRadius * 0.40f, 192.0f );
+		UTIL_TraceLine( vecPool, vecEye, MASK_OPAQUE, &filter, &tr );
+		bViewLOS = ( !tr.startsolid && tr.fraction >= 0.98f );
+	}
+	if ( !bViewLOS && bHasPlayer )
+	{
+		UTIL_TraceLine( vecStart, vecPlayerChest, MASK_OPAQUE, &filter, &tr );
+		bViewLOS = ( !tr.startsolid && tr.fraction >= 0.98f );
+	}
+	l->bHasViewLOS = bViewLOS;
+
+	bool bPlayerLOS = false;
+	if ( bHasPlayer )
+	{
+		const Vector vecToPlayer = vecPlayerChest - l->pos;
+		const float flDistSqr = vecToPlayer.LengthSqr();
+		const float flPadRad = l->flRadius + 40.0f;
+		if ( flDistSqr <= flPadRad * flPadRad )
+		{
+			bool bInCone = true;
+			if ( l->IsSpot() && flDistSqr > 1.0f )
+			{
+				const float flDot = DotProduct( vecToPlayer, vecSpotFwd ) / sqrtf( flDistSqr );
+				bInCone = ( flDot >= l->flSpotCone_Outer - 0.12f );
+			}
+			if ( bInCone )
+			{
+				UTIL_TraceLine( vecStart, vecPlayerChest, MASK_OPAQUE, &filter, &tr );
+				bPlayerLOS = ( !tr.startsolid && tr.fraction >= 0.98f );
+			}
+		}
+	}
+	l->bPlayerInLightLOS = bPlayerLOS;
+}
+
 void CLightingManager::CullLights()
 {
 	Assert( m_hRenderLights.Count() == 0 );
+	const float flCullDt = Max( gpGlobals->frametime, 0.0f );
+	const float flOccFadeStep = ( flCullDt > 0.0f ) ? ( flCullDt / 0.20f ) : 1.0f;
 
 	FOR_EACH_VEC_FAST( def_light_t*, m_hDeferredLights, l )
 	{
@@ -715,56 +959,509 @@ void CLightingManager::CullLights()
 		// HL2RPM: (only with the whole list: it holds the first DEFLIGHT_MAX_LEAVES leaves - the
 		// leaves of a big lamp in an open map that are in view could be the ones left out)
 		const bool bAllLeaves = l->iNumLeaves < DEFLIGHT_MAX_LEAVES;
-		if ( bAllLeaves && !render->AreAnyLeavesVisible( l->iLeaveIDs, l->iNumLeaves ) && r_deferred_light_visleaf_cull.GetBool() )
-			continue;
-
-		// if the optimized bounds cause popping for you, use the naive ones or
-		// ...improve the optimization code
-		//if( !engine->IsBoxInViewCluster( l->bounds_min_naive, l->bounds_max_naive ) )
-		//	continue;
+		if ( r_deferred_light_visleaf_cull.GetBool() )
+		{
+			if ( bAllLeaves )
+			{
+				if ( !render->AreAnyLeavesVisible( l->iLeaveIDs, l->iNumLeaves ) )
+				{
+					l->bWasLightActive = false;
+					l->bWasShadowActive = false;
+					continue;
+				}
+			}
+			else if ( l->bWorldLight && !engine->IsBoxInViewCluster( l->bounds_min_naive, l->bounds_max_naive ) )
+			{
+				l->bWasLightActive = false;
+				l->bWasShadowActive = false;
+				continue;
+			}
+		}
 
 		if ( engine->CullBox( l->bounds_min_naive, l->bounds_max_naive ) )
-		//if ( engine->CullBox( l->bounds_min, l->bounds_max ) )
+		{
+			l->iOccludedFrames = 5;
+			l->flOccLightFade = 0.0f;
+			l->bWasLightActive = false;
+			l->bWasShadowActive = false;
 			continue;
+		}
 
-		// HL2RPM: all the light reaches is behind walls - no pass and no shadow maps for it
-		if ( DeferredOcclusion_IsBoxHidden( l->bounds_min_naive, l->bounds_max_naive ) )
-			continue;
-
-		// HL2RPM: the same leaf by leaf - the part of its reach within each leaf is hidden (a lamp
-		// in the next room or yard; one box over all it reaches is seldom hidden whole). On an open
-		// map without areaportals the visibility data alone lets the lamps of half the town through.
-		// (the part of what it reaches: its radius / cone, or the box of its traced reach map -
-		// def_light_t::GetCullBounds; not the box of the 14 traces, which missed light between them)
-		if ( bAllLeaves )
+		// HL2RPM (Phase 6): require 5 consecutive occluded frames plus a smooth 0.20s fade-out before
+		// dropping an already-active light so coarse software-occlusion grazes never snap lamps ON/OFF.
+		bool bOccluded = DeferredOcclusion_IsBoxHidden( l->bounds_min_naive, l->bounds_max_naive );
+		if ( !bOccluded && bAllLeaves )
 		{
 			Vector vecCullMins, vecCullMaxs;
 			l->GetCullBounds( vecCullMins, vecCullMaxs );
-			if ( DeferredOcclusion_AreLeafPartsHidden( l->iLeaveIDs, l->iNumLeaves, vecCullMins, vecCullMaxs ) )
+			bOccluded = DeferredOcclusion_AreLeafPartsHidden( l->iLeaveIDs, l->iNumLeaves, vecCullMins, vecCullMaxs );
+		}
+		if ( bOccluded )
+		{
+			if ( !l->bWasLightActive )
+			{
+				l->iOccludedFrames = 5;
+				l->flOccLightFade = 0.0f;
+				l->bWasShadowActive = false;
 				continue;
+			}
+			if ( ++l->iOccludedFrames >= 5 )
+			{
+				l->iOccludedFrames = 5;
+				l->flOccLightFade = Max( 0.0f, l->flOccLightFade - flOccFadeStep );
+				if ( l->flOccLightFade <= 0.001f )
+				{
+					l->flOccLightFade = 0.0f;
+					l->bWasLightActive = false;
+					l->bWasShadowActive = false;
+					continue;
+				}
+			}
+		}
+		else
+		{
+			l->iOccludedFrames = 0;
+			if ( l->iLastLightSeenFrame < 0 || flCullDt <= 0.0f )
+				l->flOccLightFade = 1.0f;
+			else
+				l->flOccLightFade = Min( 1.0f, l->flOccLightFade + flOccFadeStep );
 		}
 
-		if ( l->IsSpot() && l->HasShadow() )
+		// spotMVPInv is updated for all spotlights (shadowed and unshadowed) in def_light_t::UpdateMatrix()
+		if ( l->IsSpot() )
 		{
 			if ( IntersectFrustumWithFrustum( m_matScreenToWorld, l->spotMVPInv ) )
+			{
+				l->iOccludedFrames = 5;
+				l->flOccLightFade = 0.0f;
+				l->bWasLightActive = false;
+				l->bWasShadowActive = false;
 				continue;
+			}
 		}
 
 		Vector veclightDelta = l->boundsCenter - m_vecViewOrigin;
 
 		if ( veclightDelta.LengthSqr() > l->flMaxDistSqr )
+		{
+			l->flOccLightFade = 0.0f;
+			l->bWasLightActive = false;
+			l->bWasShadowActive = false;
 			continue;
+		}
 
 		l->flDistance_ViewOrigin = veclightDelta.Length();
+		const float flShadowRange = ( l->iShadow_Range > 0 ) ? (float)l->iShadow_Range : 128.0f;
 		l->flShadowFade          = l->HasShadow()
-			                           ? ( ( l->iShadow_Range > 0 ) ? SATURATE( ( l->flDistance_ViewOrigin - l->iShadow_Dist ) / (float)l->iShadow_Range ) : ( ( l->flDistance_ViewOrigin > l->iShadow_Dist ) ? 1.0f : 0.0f ) )
+			                           ? SATURATE( ( l->flDistance_ViewOrigin - l->iShadow_Dist ) / flShadowRange )
 			                           : 1.0f;
 		if ( l->bBudgetShadow )
 			l->flShadowFade = Max( l->flShadowFade, l->flBudgetFade );
+		l->bHighPriorityShadow = false;
 
 		m_hRenderLights.AddToTail( l );
 	}
 	FOR_EACH_VEC_FAST_END
+
+	// HL2RPM: Yaw-invariant priority sort of visible local lights by luminance * screen-area proxy with hysteresis
+	// and symmetric temporal fade-in/out across both the active-light cap and local shadow caps.
+	const int nVisible = m_hRenderLights.Count();
+	if ( nVisible > 0 )
+	{
+		const int iCurFrame = gpGlobals->framecount;
+		const float flDt = Max( gpGlobals->frametime, 0.0f );
+		const float flLightFadeTime = r_deferred_light_cap_fadetime.GetFloat();
+		const float flLightFadeStep = ( flLightFadeTime > 0.0f && flDt > 0.0f ) ? ( flDt / flLightFadeTime ) : 1.0f;
+		const bool bEditorActive = ( GetLightingEditor() && GetLightingEditor()->IsEditorActive() );
+		C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+		const bool bHasPlayer = ( pLocalPlayer != NULL );
+		const Vector vecPlayerChest = bHasPlayer ? pLocalPlayer->WorldSpaceCenter() : ( m_vecViewOrigin - Vector( 0.0f, 0.0f, 24.0f ) );
+		struct RankedLight_t
+		{
+			def_light_t *l;
+			float flBaseScore;
+			float flLightScore;
+			float flShadowScore;
+			bool bPinned;
+		};
+		CUtlVectorFixedGrowable< RankedLight_t, 64 > ranked;
+		ranked.SetCount( nVisible );
+
+		for ( int i = 0; i < nVisible; i++ )
+		{
+			def_light_t *l = m_hRenderLights[ i ];
+			const bool bPinned = ( bEditorActive && ( l->bEditorLocked || l->IsDirty() ) )
+				|| IsTempLight( l )
+				|| ( l->iShadowExcludeEntIndex >= 0 )
+				|| ( !l->bWorldLight && l->HasCookie() )
+				|| DeferredWeaponLights_IsWeaponLight( l );
+			l->bHighPriorityShadow = bPinned;
+			l->bFreezeDynamicShadow = false;
+			l->bAllowPlayerShadowBypass = false;
+			if ( bPinned )
+			{
+				l->bHasViewLOS = true;
+				l->flOccLightFade = 1.0f;
+			}
+			else
+			{
+				UpdateLightRoomLOS( l, m_vecViewOrigin, vecPlayerChest, bHasPlayer, iCurFrame, i );
+			}
+
+			const float flLum = Max( 0.01f, 0.2126f * l->col_diffuse.x + 0.7152f * l->col_diffuse.y + 0.0722f * l->col_diffuse.z );
+			const float flEffDist = Max( l->flDistance_ViewOrigin - l->flRadius * 0.35f, 32.0f );
+			const float flAngRatio = Min( l->flRadius / flEffDist, 4.0f );
+			const float flLosWeight = l->bPlayerInLightLOS ? 3.0f : ( l->bHasViewLOS ? 1.0f : 0.15f );
+			// Yaw-invariant importance score with room-LOS ranking (omits view-forward dot bias so panning never swaps lamps)
+			const float flBase = ( flLum * flAngRatio * flAngRatio * flLosWeight ) / ( 1.0f + flEffDist * flEffDist * 1e-6f );
+
+			RankedLight_t &r = ranked[ i ];
+			r.l = l;
+			r.flBaseScore = flBase;
+			r.flLightScore = l->bWasLightActive ? ( flBase * 1.25f ) : flBase;
+			r.flShadowScore = l->bWasShadowActive ? ( flBase * 1.30f ) : flBase;
+			r.bPinned = bPinned;
+		}
+
+		// 1) Active local light cap with symmetric 0.25s temporal fade-in / fade-out (zero 1-frame rank snap)
+		const int iMaxActive = r_deferred_max_active_lights.GetInt();
+		if ( iMaxActive > 0 && nVisible > iMaxActive )
+		{
+			struct CmpLight
+			{
+				static int Fn( const RankedLight_t *a, const RankedLight_t *b )
+				{
+					if ( a->bPinned != b->bPinned )
+						return a->bPinned ? -1 : 1;
+					return ( a->flLightScore > b->flLightScore ) ? -1 : ( ( a->flLightScore < b->flLightScore ) ? 1 : 0 );
+				}
+			};
+			ranked.Sort( CmpLight::Fn );
+
+			m_hRenderLights.RemoveAll();
+			int nNonPinnedKept = 0;
+			int nFadeOutKept = 0;
+			const int kMaxFadeOutTail = 4;
+			int nNonPinnedBudget = iMaxActive;
+			for ( int i = 0; i < nVisible; i++ )
+			{
+				if ( ranked[ i ].bPinned )
+					nNonPinnedBudget = Max( 0, nNonPinnedBudget - 1 );
+			}
+			for ( int i = 0; i < nVisible; i++ )
+			{
+				RankedLight_t &r = ranked[ i ];
+				const bool bFirstEver = ( r.l->iLastLightSeenFrame < 0 );
+				const bool bSeenRecently = ( ( iCurFrame - r.l->iLastLightSeenFrame ) <= 2 );
+				if ( r.bPinned )
+				{
+					r.l->bWasLightActive = true;
+					r.l->flCapLightFade = 1.0f;
+					r.l->iLastLightSeenFrame = iCurFrame;
+					m_hRenderLights.AddToTail( r.l );
+				}
+				else if ( nNonPinnedKept < nNonPinnedBudget )
+				{
+					if ( flDt <= 0.0f || ( bFirstEver && r.l->flCapLightFade >= 0.999f ) )
+						r.l->flCapLightFade = 1.0f;
+					else if ( !r.l->bWasLightActive && !bSeenRecently )
+						r.l->flCapLightFade = Min( 1.0f, flLightFadeStep );
+					else
+						r.l->flCapLightFade = Min( 1.0f, r.l->flCapLightFade + flLightFadeStep );
+					r.l->bWasLightActive = true;
+					r.l->iLastLightSeenFrame = iCurFrame;
+					m_hRenderLights.AddToTail( r.l );
+					nNonPinnedKept++;
+				}
+				else
+				{
+					r.l->bWasLightActive = false;
+					if ( flDt > 0.0f && !bFirstEver && bSeenRecently && r.l->flCapLightFade > 0.001f && nFadeOutKept < kMaxFadeOutTail )
+					{
+						r.l->flCapLightFade = Max( 0.0f, r.l->flCapLightFade - flLightFadeStep );
+						r.l->iLastLightSeenFrame = iCurFrame;
+						if ( r.l->flCapLightFade > 0.001f )
+						{
+							m_hRenderLights.AddToTail( r.l );
+							nFadeOutKept++;
+						}
+					}
+					else
+					{
+						r.l->flCapLightFade = 0.0f;
+						r.l->bWasShadowActive = false;
+						r.l->flCapShadowFade = 1.0f;
+					}
+				}
+			}
+		}
+		else
+		{
+			for ( int i = 0; i < nVisible; i++ )
+			{
+				def_light_t *l = ranked[ i ].l;
+				if ( ranked[ i ].bPinned || flDt <= 0.0f )
+					l->flCapLightFade = 1.0f;
+				else if ( l->flCapLightFade < 0.999f )
+					l->flCapLightFade = Min( 1.0f, l->flCapLightFade + flLightFadeStep );
+				else
+					l->flCapLightFade = 1.0f;
+				l->bWasLightActive = true;
+				l->iLastLightSeenFrame = iCurFrame;
+			}
+		}
+
+		FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
+		{
+			if ( !l->bHighPriorityShadow )
+				l->flCapLightFade *= l->flOccLightFade;
+		}
+		FOR_EACH_VEC_FAST_END
+
+		// 2) Two-tier local shadow caps: top N dynamic updating spots (default 4) + overflow cached
+		//    spots up to r_deferred_max_cached_spot_shadows (default 6, backed by the 12-slot LRU pool
+		//    so doorway backtracking stays warm) kept lit frozen on their static shadow map (0 ms raster).
+		const int iMaxSpots = r_deferred_max_active_spot_shadows.GetInt();
+		const int iPoolSpots = Min( GetNumShadowCacheRT_Proj(), (int)MAX_SHADOW_CACHE_PROJ );
+		const int iWantCachedSpots = Max( iMaxSpots, r_deferred_max_cached_spot_shadows.GetInt() );
+		const int iMaxCachedSpots = ( iMaxSpots > 0 ) ? Min( iWantCachedSpots, Max( iMaxSpots, iPoolSpots ) ) : 0;
+		const int iMaxPoints = r_deferred_max_active_point_shadows.GetInt();
+		const float flCapFadeTime = r_deferred_shadow_cap_fadetime.GetFloat();
+		const float flCapFadeStep = ( flCapFadeTime > 0.0f && flDt > 0.0f ) ? ( flDt / flCapFadeTime ) : 1.0f;
+
+		struct ShadowCand_t
+		{
+			def_light_t *l;
+			float flScore;
+			bool bPinned;
+		};
+		CUtlVectorFixedGrowable< ShadowCand_t, 32 > spotCands;
+		CUtlVectorFixedGrowable< ShadowCand_t, 16 > pointCands;
+
+		FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
+		{
+			if ( !l->ShouldRenderShadow() )
+			{
+				l->bWasShadowActive = false;
+				l->bFreezeDynamicShadow = false;
+				l->bAllowPlayerShadowBypass = false;
+				l->flCapShadowFade = 1.0f;
+				l->flShadowCapLightFade = 1.0f;
+				continue;
+			}
+			const float flLum = Max( 0.01f, 0.2126f * l->col_diffuse.x + 0.7152f * l->col_diffuse.y + 0.0722f * l->col_diffuse.z );
+			const float flEffDist = Max( l->flDistance_ViewOrigin - l->flRadius * 0.35f, 32.0f );
+			const float flAngRatio = Min( l->flRadius / flEffDist, 4.0f );
+			const float flLosWeight = l->bPlayerInLightLOS ? 3.0f : ( l->bHasViewLOS ? 1.0f : 0.15f );
+			float flScore = ( flLum * flAngRatio * flAngRatio * flLosWeight ) / ( 1.0f + flEffDist * flEffDist * 1e-6f );
+			const bool bRecentShadow = l->bWasShadowActive || ( ( iCurFrame - l->iLastShadowActiveFrame ) <= 10 );
+			if ( bRecentShadow )
+				flScore *= 1.30f;
+			ShadowCand_t sc = { l, flScore, l->bHighPriorityShadow };
+			if ( l->IsSpot() )
+				spotCands.AddToTail( sc );
+			else
+				pointCands.AddToTail( sc );
+		}
+		FOR_EACH_VEC_FAST_END
+
+		auto ApplyShadowCap = [&]( CUtlVectorFixedGrowable< ShadowCand_t, 32 > &cands, int iMaxDynamic, int iMaxCachedLit, int iMaxCold, int iMaxPlayerBypass )
+		{
+			if ( cands.Count() > 1 )
+			{
+				struct CmpShadow
+				{
+					static int Fn( const ShadowCand_t *a, const ShadowCand_t *b )
+					{
+						if ( a->bPinned != b->bPinned )
+							return a->bPinned ? -1 : 1;
+						return ( a->flScore > b->flScore ) ? -1 : ( ( a->flScore < b->flScore ) ? 1 : 0 );
+					}
+				};
+				cands.Sort( CmpShadow::Fn );
+			}
+			int iUsed = 0;
+			int iColdUsed = 0;
+			int iGraceUsed = 0;
+			const int kMaxDemoteGrace = 4;
+			for ( int i = 0; i < cands.Count(); i++ )
+			{
+				def_light_t *l = cands[ i ].l;
+				const bool bPinned = cands[ i ].bPinned;
+				const bool bWantsSlot = bPinned || ( iUsed < iMaxCachedLit );
+				const bool bWarm = bPinned || DeferredShadowCache_IsWarm( l );
+				const bool bRecentShadow = ( ( iCurFrame - l->iLastShadowActiveFrame ) <= 10 );
+				const bool bAuthoredShadow = ( ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) != 0 );
+				l->bFreezeDynamicShadow = false;
+				l->bAllowPlayerShadowBypass = false;
+				if ( bWantsSlot && !bPinned && !bWarm && flDt > 0.0f && iMaxCold > 0 && iColdUsed >= iMaxCold )
+				{
+					// Hold cold newly-visible shadowed lamp dark until its shadow map populates (never flash unshadowed through walls)
+					l->flShadowCapLightFade = 0.0f;
+					l->flCapLightFade = 0.0f;
+					l->bWasShadowActive = false;
+					l->flCapShadowFade = 0.0f;
+					l->flShadowFade = 1.0f;
+					continue;
+				}
+				if ( bWantsSlot )
+				{
+					if ( !bPinned && !bWarm && flDt > 0.0f )
+						iColdUsed++;
+					l->bFreezeDynamicShadow = ( !bPinned && iUsed >= iMaxDynamic );
+					if ( bAuthoredShadow )
+					{
+						l->flCapShadowFade = 0.0f;
+						if ( bPinned || flDt <= 0.0f )
+							l->flShadowCapLightFade = 1.0f;
+						else if ( l->flShadowCapLightFade < 0.999f )
+							l->flShadowCapLightFade = Min( 1.0f, l->flShadowCapLightFade + flCapFadeStep );
+						else
+							l->flShadowCapLightFade = 1.0f;
+						l->flCapLightFade = Min( l->flCapLightFade, l->flShadowCapLightFade );
+					}
+					else
+					{
+						l->flShadowCapLightFade = 1.0f;
+						if ( bPinned || flDt <= 0.0f || ( bWarm && ( bRecentShadow || cands.Count() <= iMaxCachedLit ) ) || !bWarm )
+							l->flCapShadowFade = 0.0f;
+						else if ( l->flCapShadowFade > 0.001f )
+							l->flCapShadowFade = Max( 0.0f, l->flCapShadowFade - flCapFadeStep );
+						l->flShadowFade = Max( l->flShadowFade, l->flCapShadowFade );
+					}
+					l->bWasShadowActive = true;
+					l->iLastShadowActiveFrame = iCurFrame;
+					iUsed++;
+				}
+				else
+				{
+					l->bWasShadowActive = false;
+					l->bFreezeDynamicShadow = true;
+					if ( bAuthoredShadow )
+					{
+						// Never strip an authored shadowed light's shadow while leaving its light shining through walls/ceilings:
+						// fade the entire light smoothly to 0 while keeping its last warm cached shadow map intact.
+						if ( flDt > 0.0f && bWarm && bRecentShadow && l->flShadowCapLightFade > 0.001f && iGraceUsed < kMaxDemoteGrace )
+						{
+							l->flShadowCapLightFade = Max( 0.0f, l->flShadowCapLightFade - flCapFadeStep );
+							l->flCapLightFade = Min( l->flCapLightFade, l->flShadowCapLightFade );
+							l->flCapShadowFade = 0.0f;
+							if ( l->flCapLightFade > 0.001f )
+							{
+								l->iLastShadowActiveFrame = iCurFrame;
+								iGraceUsed++;
+							}
+							else
+							{
+								l->flShadowCapLightFade = 0.0f;
+								l->flCapLightFade = 0.0f;
+								l->flShadowFade = 1.0f;
+							}
+						}
+						else
+						{
+							l->flShadowCapLightFade = 0.0f;
+							l->flCapLightFade = 0.0f;
+							l->flCapShadowFade = 0.0f;
+							l->flShadowFade = 1.0f;
+						}
+					}
+					else if ( flDt > 0.0f && bWarm && bRecentShadow && l->flCapShadowFade < 0.999f && iGraceUsed < kMaxDemoteGrace )
+					{
+						// Unshadowed lamp with a temporary budget shadow: smoothly fade only the bonus shadow out.
+						l->flShadowCapLightFade = 1.0f;
+						l->flCapShadowFade = Min( 1.0f, l->flCapShadowFade + flCapFadeStep );
+						l->flShadowFade = Max( l->flShadowFade, l->flCapShadowFade );
+						l->iLastShadowActiveFrame = iCurFrame;
+						if ( l->flCapShadowFade < 0.999f )
+							iGraceUsed++;
+					}
+					else
+					{
+						l->flShadowCapLightFade = 1.0f;
+						l->flCapShadowFade = 1.0f;
+						l->flShadowFade = 1.0f;
+					}
+				}
+			}
+			// Grant immediate player-shadow deferral bypass only to the nearest iMaxPlayerBypass
+			// active dynamic-updating lights that have verified world LOS to the player's torso.
+			for ( int k = 0; k < iMaxPlayerBypass; k++ )
+			{
+				def_light_t *pBest = NULL;
+				float flBestDistSqr = FLT_MAX;
+				for ( int i = 0; i < cands.Count(); i++ )
+				{
+					def_light_t *l = cands[ i ].l;
+					if ( !l->bWasShadowActive || l->bFreezeDynamicShadow || l->bAllowPlayerShadowBypass || !l->bPlayerInLightLOS )
+						continue;
+					const float flDistSqr = l->pos.DistToSqr( vecPlayerChest );
+					if ( flDistSqr < flBestDistSqr )
+					{
+						flBestDistSqr = flDistSqr;
+						pBest = l;
+					}
+				}
+				if ( !pBest )
+					break;
+				pBest->bAllowPlayerShadowBypass = true;
+			}
+		};
+		CUtlVectorFixedGrowable< ShadowCand_t, 32 > pointCands32;
+		pointCands32.AddMultipleToTail( pointCands.Count(), pointCands.Base() );
+		ApplyShadowCap( spotCands, iMaxSpots, iMaxCachedSpots, r_deferred_shadow_cold_spot_per_frame.GetInt(), 2 );
+		ApplyShadowCap( pointCands32, iMaxPoints, iMaxPoints, r_deferred_shadow_cold_point_per_frame.GetInt(), 1 );
+
+		// 3) Latch distance-adaptive spot shadow viewport resolution with hysteresis for non-pinned, non-cookied, non-volumetric spots.
+		//    On Ultra (2048^2), reserve 2048^2 strictly for direct-LOS spots within 280u (+/-30u), 1024^2 for 280-600u (+/-40u), 512^2 beyond.
+		const int iFullSpotRes = Max( 1, GetShadowResolution_Spot() );
+		const bool bUltraSpot = ( iFullSpotRes >= 2048 );
+		const float flRawLod1 = r_deferred_shadow_dist_lod1.GetFloat();
+		const float flRawLod2 = r_deferred_shadow_dist_lod2.GetFloat();
+		const float flLod1 = ( bUltraSpot && flRawLod1 > 0.0f ) ? Min( flRawLod1, 280.0f ) : flRawLod1;
+		const float flLod2 = ( bUltraSpot && flRawLod2 > 0.0f ) ? Min( flRawLod2, 600.0f ) : flRawLod2;
+		const float flHyst1 = bUltraSpot ? 30.0f : 50.0f;
+		const float flHyst2 = bUltraSpot ? 40.0f : 50.0f;
+		const int iHalfRes = Max( 256, iFullSpotRes >> 1 );
+		const int iQuarterRes = Max( 256, iFullSpotRes >> 2 );
+		FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
+		{
+			if ( !l->IsSpot() )
+				continue;
+			if ( l->IsHighPriorityShadow() || l->HasCookie() || l->HasVolumetrics() || iFullSpotRes <= 512 )
+			{
+				l->iActiveSpotShadowRes = iFullSpotRes;
+				continue;
+			}
+			const float flD = l->pos.DistTo( m_vecViewOrigin );
+			int iTarget = l->iActiveSpotShadowRes;
+			if ( iTarget <= 0 || iTarget > iFullSpotRes )
+			{
+				if ( flLod2 > 0.0f && flD > flLod2 )
+					iTarget = iQuarterRes;
+				else if ( flLod1 > 0.0f && flD > flLod1 )
+					iTarget = iHalfRes;
+				else
+					iTarget = iFullSpotRes;
+			}
+			else if ( flLod2 > 0.0f && flD > flLod2 + flHyst2 )
+			{
+				iTarget = iQuarterRes;
+			}
+			else if ( flLod1 > 0.0f && flD > flLod1 + flHyst1 && ( iTarget != iQuarterRes || flLod2 <= 0.0f || flD < flLod2 - flHyst2 ) )
+			{
+				iTarget = iHalfRes;
+			}
+			else if ( ( flLod1 <= 0.0f || flD < flLod1 - flHyst1 ) && ( flLod2 <= 0.0f || flD < flLod2 - flHyst2 ) )
+			{
+				iTarget = iFullSpotRes;
+			}
+			if ( bUltraSpot && !l->bHasViewLOS && iTarget == iFullSpotRes )
+				iTarget = iHalfRes;
+			l->iActiveSpotShadowRes = iTarget;
+		}
+		FOR_EACH_VEC_FAST_END
+	}
 }
 
 inline fltx4 IsPointInBoundsX4( const Vector& point, fltx4 boundsMin[3], fltx4 boundsMax[3] )
@@ -811,6 +1508,8 @@ void CLightingManager::SortLights()
 
 	FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
 	{
+		if ( l->flCapLightFade <= 0.001f )
+			continue;
 		// Point sphere mesh is 1.05x radius at vertices; spot cone mesh also gets a small margin so camera crossing
 		// the shell never cuts a hole or turns the lamp off for a frame!
 		const float flExtraBloat = l->IsPoint() ? ( l->flRadius * 0.08f + 4.0f ) : ( l->flRadius * 0.04f + 4.0f );
@@ -850,15 +1549,19 @@ void CLightingManager::SortLights()
 			const bool  bSpot        = l->IsSpot();
 			// HL2RPM: keep a safe margin above the 1.05x proxy sphere without promoting small
 			// nearby lamps to full-screen passes (old 2.25/1.5 turned small rooms' lamps fullscreen).
-			const float flSizeFactor = bSpot ? 1.05f : 1.20f;
+			const float flSizeFactor = bSpot ? 1.00f : 1.15f;
+			// Scale spotlight coverage proxy by its outer cone sine half-width so narrow rad=768..4096 spots stay
+			// on clipped cone geometry + pyramid scissor rects instead of expanding into fullscreen quads.
+			const float flConeSin = bSpot ? Clamp( sqrtf( Max( 0.0f, 1.0f - l->flSpotCone_Outer * l->flSpotCone_Outer ) ) * 1.15f, 0.25f, 1.0f ) : 1.0f;
+			const float flEffRadius = l->flRadius * flConeSin;
 
 			const Vector& viewVec = l->boundsCenter - m_vecViewOrigin;
 			const float   flDot   = DotProduct( m_vecForward, viewVec.Normalized() );
 
 			const float flCoverageFactor = ( l->flDistance_ViewOrigin > 1e-3f )
-				? ( flSizeFactor * l->flRadius / l->flDistance_ViewOrigin * flDot ) : 2.0f;
+				? ( flSizeFactor * flEffRadius / l->flDistance_ViewOrigin * flDot ) : 2.0f;
 
-			if ( flCoverageFactor > 1 )
+			if ( flCoverageFactor > 1.35f )
 				hBatchFullscreen.AddToTail( l );
 		}
 		FOR_EACH_VEC_FAST_END
@@ -965,7 +1668,7 @@ FORCEINLINE int CLightingManager::WriteLight( def_light_t* l, float* pfl4 )
 	const float flLightstyle = DoLightStyle( l );
 	const float flDistance   = l->flDistance_ViewOrigin;
 	const float flVisFade    = ( l->iVisible_Range > 0 ) ? SATURATE( ( flDistance - l->iVisible_Dist ) / (float)l->iVisible_Range ) : ( ( flDistance > l->iVisible_Dist ) ? 1.0f : 0.0f );
-	const float flMasterFade = flLightstyle * ( 1.0f - flVisFade );
+	const float flMasterFade = flLightstyle * ( 1.0f - flVisFade ) * l->flCapLightFade;
 
 	const int iFloatSize = sizeof( float );
 
@@ -1049,15 +1752,38 @@ FORCEINLINE int CLightingManager::WriteLight( def_light_t* l, float* pfl4 )
 
 			if ( bAdvanced )
 			{
-				*pfl4 = l->flShadowFade;
+				const int iFullRes = Max( 1, GetShadowResolution_Spot() );
+				const bool bUseSubViewport = ( !l->HasCookie() && !l->HasVolumetrics() && !l->IsHighPriorityShadow()
+					&& l->iActiveSpotShadowRes > 0 && l->iActiveSpotShadowRes < iFullRes );
+				const int iActiveRes = bUseSubViewport ? l->iActiveSpotShadowRes : iFullRes;
+				const float flUVScale = (float)iActiveRes / (float)iFullRes;
+				pfl4[0] = l->flShadowFade;
+				pfl4[1] = flUVScale;
+				pfl4[2] = 0.0f;
+				pfl4[3] = 0.0f;
 				pfl4 += 4;
 
-				Q_memcpy( pfl4, l->spotWorldToTex.Base(), iFloatSize * 16 );
+				if ( bUseSubViewport )
+				{
+					VMatrix matScaled = l->spotWorldToTex;
+					const float flHalfFull = 0.5f / (float)iFullRes;
+					for ( int r = 0; r < 4; r++ )
+					{
+						const float w = matScaled[r][3];
+						matScaled[r][0] = ( matScaled[r][0] - flHalfFull * w ) * flUVScale + flHalfFull * w;
+						matScaled[r][1] = ( matScaled[r][1] - flHalfFull * w ) * flUVScale + flHalfFull * w;
+					}
+					Q_memcpy( pfl4, matScaled.Base(), iFloatSize * 16 );
+				}
+				else
+				{
+					Q_memcpy( pfl4, l->spotWorldToTex.Base(), iFloatSize * 16 );
+				}
 				pfl4 += 16;
 
 				const float zNear = DEFLIGHT_SPOT_ZNEAR;
 				const float zFar = Max( l->flRadius, zNear + 1.0f );
-				const float res = (float)Max( 1, GetShadowResolution_Spot() );
+				const float res = (float)iActiveRes;
 				const float tanHalfFov = tanf( DEG2RAD( l->flFOV ) * 0.5f );
 				const float depthDerivScale = ( zNear * zFar ) / ( zFar - zNear );
 
@@ -1300,6 +2026,8 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 					}
 
 					bool bBatchScissor = false;
+					bool bBatchEmpty = false;
+					int nValidRects = 0;
 					int scX0 = view.x + view.width, scY0 = view.y + view.height, scX1 = view.x, scY1 = view.y;
 					if ( bUseScissor && commitableLights.Count() > 0 )
 					{
@@ -1307,19 +2035,29 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 						FOR_EACH_VEC_FAST( def_light_t*, commitableLights, l )
 						{
 							int lx0, ly0, lx1, ly1;
-							if ( !ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+							if ( !ComputeLightScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, l->IsSpot(), l->pos, l->ang, l->flRadius, l->GetFOV(), lx0, ly0, lx1, ly1 ) )
 							{
 								bBatchScissor = false;
 								break;
 							}
+							if ( lx1 <= lx0 || ly1 <= ly0 )
+								continue;
+							nValidRects++;
 							scX0 = Min( scX0, lx0 );
 							scY0 = Min( scY0, ly0 );
 							scX1 = Max( scX1, lx1 );
 							scY1 = Max( scY1, ly1 );
 						}
 						FOR_EACH_VEC_FAST_END
-						if ( bBatchScissor && ( scX1 <= scX0 || scY1 <= scY0 || ( scX1 - scX0 ) * ( scY1 - scY0 ) >= iFullArea95 ) )
+						if ( bBatchScissor && nValidRects == 0 )
+						{
+							bBatchEmpty = true;
 							bBatchScissor = false;
+						}
+						else if ( bBatchScissor && ( scX1 <= scX0 || scY1 <= scY0 || ( scX1 - scX0 ) * ( scY1 - scY0 ) >= iFullArea95 ) )
+						{
+							bBatchScissor = false;
+						}
 					}
 
 					commitableLights.RemoveAll();
@@ -1352,6 +2090,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 					cookiedLights.RemoveAll();
 
+					if ( !bBatchEmpty )
 					{
 						CMatRenderContextPtr pRC( materials );
 						if ( bStencilSkySkip )
@@ -1465,8 +2204,13 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 			pRenderContext->LoadMatrix( l->worldTransform );
 			bool bLightScissor = false;
 			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
-			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			if ( bUseScissor && ComputeLightScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, l->IsSpot(), l->pos, l->ang, l->flRadius, l->GetFOV(), lx0, ly0, lx1, ly1 ) )
 			{
+				if ( lx1 <= lx0 || ly1 <= ly0 )
+				{
+					pRenderContext->PopMatrix();
+					continue;
+				}
 				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
 					bLightScissor = true;
 			}
@@ -1556,8 +2300,14 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 			bool bLightScissor = false;
 			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
-			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			if ( bUseScissor && ComputeLightScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, l->IsSpot(), l->pos, l->ang, l->flRadius, l->GetFOV(), lx0, ly0, lx1, ly1 ) )
 			{
+				if ( lx1 <= lx0 || ly1 <= ly0 )
+				{
+					pRenderContext->MatrixMode( MATERIAL_MODEL );
+					pRenderContext->PopMatrix();
+					continue;
+				}
 				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
 					bLightScissor = true;
 			}
@@ -1695,8 +2445,14 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 
 			bool bLightScissor = false;
 			int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
-			if ( bUseScissor && ComputeAABBScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, lx0, ly0, lx1, ly1 ) )
+			if ( bUseScissor && ComputeLightScissorRect( view, matWorldToProj, l->bounds_min_naive, l->bounds_max_naive, l->IsSpot(), l->pos, l->ang, l->flRadius, l->GetFOV(), lx0, ly0, lx1, ly1 ) )
 			{
+				if ( lx1 <= lx0 || ly1 <= ly0 )
+				{
+					pRenderContext->MatrixMode( MATERIAL_MODEL );
+					pRenderContext->PopMatrix();
+					continue;
+				}
 				if ( ( lx1 - lx0 ) * ( ly1 - ly0 ) < iFullArea95 )
 					bLightScissor = true;
 			}
@@ -1846,19 +2602,17 @@ bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlen
 	static ConVar r_weather_sunshafts_overcast_cull( "r_weather_sunshafts_overcast_cull", "1", FCVAR_ARCHIVE,
 		"Skip invisible atmospheric sun-shaft raymarch under opaque heavy storm/rain overcast decks" );
 	bool bSunShafts = false;
-	if ( WeatherRender_GetSunShaftQuality() > 0 && GetWeatherSystem()->IsActive() && GetGlobalLight() )
+	if ( WeatherRender_GetSunShaftQuality() > 0 && WeatherRender_IsSkyVisible() && GetWeatherSystem()->IsActive() && GetGlobalLight() )
 	{
 		const lightData_Global_t globalState = GetGlobalLight()->GetState();
 		const WeatherParams_t &wp = GetWeatherSystem()->GetParams();
 		const float flDiffMax = Max( globalState.diff.x, Max( globalState.diff.y, globalState.diff.z ) );
-		const bool bClearDryNightNoMoon = ( GetWeatherSystem()->GetNightFactor() > 0.5f
-			&& wp.flFogDensity < 0.02f
-			&& !WeatherRender_IsGodRaysVisible() );
+		const float flNightFade = WeatherRender_GetSunShaftNightFade( view );
 		const bool bHeavyOvercastOpaque = r_weather_sunshafts_overcast_cull.GetBool()
 			&& ( wp.flCloudCoverage >= 0.93f )
 			&& ( wp.flCloudDarkness >= 0.45f )
 			&& ( ( wp.flSunIntensity * wp.flVolumetricDensity ) < 0.025f );
-		const bool bHasDensity = ( wp.flVolumetricDensity > 0.001f ) && !bClearDryNightNoMoon && !bHeavyOvercastOpaque && ( flDiffMax > 0.005f );
+		const bool bHasDensity = ( wp.flVolumetricDensity > 0.001f ) && ( flNightFade > 0.001f ) && !bHeavyOvercastOpaque && ( flDiffMax > 0.005f );
 		bSunShafts = bHasDensity && globalState.bEnabled && globalState.bShadow;
 	}
 

@@ -221,114 +221,162 @@ float4 main( const PS_INPUT In ) : COLOR
 	float radiusPx = radius * g_vecAO.w / depth;
 
 	[branch]
-	if ( depth >= 2.5f && g_vecAO.y > 0.001f && radiusPx >= 1.5f )
+	if ( depth >= 2.5f && depth < 1950.0f && g_vecAO.y > 0.001f && radiusPx >= 2.0f )
 	{
 		radiusPx = min( radiusPx, g_vecAO2.z );
 
 		const float3 V = normalize( -ray );
-		// XeGTAO 4x4 Bayer spatially interleaved slice angle (every 2x2 quad spans {0, 45, 90, 135} deg;
-		// every 4x4 block spans all 16 evenly spaced angles across [0, PI), resolved cleanly by 5x5 bilateral blur!).
-		// Cuts GTAO depth fetches 12 -> 6 (-50%) and slashes peak GPRs for higher GM107 warp occupancy!
-		const float2 ip = floor( In.vScreenPos );
-		const float2 ip2 = floor( ip * 0.5f );
-		const float2 pMod2 = ip - ip2 * 2.0f;
-		const float2 pMod4 = ip2 - floor( ip2 * 0.5f ) * 2.0f;
-		const float q2 = pMod2.x * 2.0f + pMod2.y * 3.0f - pMod2.x * pMod2.y * 4.0f;
-		const float q4 = pMod4.x * 2.0f + pMod4.y * 3.0f - pMod4.x * pMod4.y * 4.0f;
-		const float sliceAngle = ( q2 * 4.0f + q4 + 0.5f ) * ( GTAO_PI / 16.0f );
+		// Jimenez 2016 GTAO: 2 orthogonal IGN-rotated slices (zero Bayer lattice!).
+		// Two fixed base quadratic radial taps stay continuous at ALL distances (no iso-depth loop-count pop!);
+		// a 3rd innermost micro-crevice tap fades smoothly across radiusPx = 10..18 px for close hero contact AO.
+		const float ignAngle = SSR_IGN( In.vScreenPos );
 		const float ignStep = SSR_IGN( In.vScreenPos + float2( 19.0f, 47.0f ) );
+		float sn0, cs0;
+		sincos( ignAngle * GTAO_HALF_PI, sn0, cs0 );
 
 		const float invFalloffRange = 1.0f / max( radius * 0.55f, 4.0f );
 		const float falloffStart = radius * 0.45f;
+		const float wInner = smoothstep( 10.0f, 18.0f, radiusPx );
 
-		float sn0, cs0;
-		sincos( sliceAngle, sn0, cs0 );
-		const float2 dir2D = float2( cs0, sn0 );
+		float visSum = 0.0f;
+		float3 bentSum = 0.0f;
 
-		// 3D slice tangent vector in world space (also reused per step as dRay = rawSlice * distPx!)
-		const float3 rawSlice = dRdu * ( dir2D.x * g_vecAO2.x ) + dRdv * ( dir2D.y * g_vecAO2.y );
-		const float3 orthoDir = normalize( rawSlice - dot( rawSlice, V ) * V );
-		const float3 sliceAxis = cross( V, orthoDir );
-
-		// Project surface normal N onto the slice plane
-		const float nDotAxis = dot( N, sliceAxis );
-		const float3 projN = N - sliceAxis * nDotAxis;
-		const float projNLen = max( length( projN ), 1e-4f );
-		const float cosN = clamp( dot( projN, V ) / projNLen, -1.0f, 1.0f );
-		const float signN = ( dot( projN, orthoDir ) >= 0.0f ) ? 1.0f : -1.0f;
-		const float nAngle = signN * FastAcos( cosN );
-		const float sinN = signN * sqrt( max( 1.0f - cosN * cosN, 0.0f ) );
-
-		float maxCosPos = -1.0f;
-		float maxCosNeg = -1.0f;
-
-		// 1 Bayer-interleaved slice x 3 quadratic steps per side = 6 L2-cached Depth Pyramid taps
-		[unroll]
-		for ( int stepIdx = 0; stepIdx < 3; stepIdx++ )
+		[loop]
+		for ( int slice = 0; slice < 2; slice++ )
 		{
-			const float sFrac = ( (float)stepIdx + 0.35f + 0.65f * ignStep ) * ( 1.0f / 3.0f );
-			const float distPx = max( sFrac * sFrac * radiusPx, 1.25f );
-			const float4 mSB = ( distPx > 24.0f ) ? g_vecMip3SB : ( ( distPx > 10.0f ) ? g_vecMip2SB : g_vecMip1SB );
-			const float4 mLim = ( distPx > 24.0f ) ? g_vecMip3Lim : ( ( distPx > 10.0f ) ? g_vecMip2Lim : g_vecMip1Lim );
-			const float2 duv = dir2D * ( distPx * g_vecAO2.xy );
-			const float3 dRay = rawSlice * distPx;
+			const float2 dir2D = ( slice == 0 ) ? float2( cs0, sn0 ) : float2( -sn0, cs0 );
 
-			// Positive side (+dir2D)
+			// 3D slice tangent vector in world space (also reused per step as dRay = rawSlice * distPx!)
+			const float3 rawSlice = dRdu * ( dir2D.x * g_vecAO2.x ) + dRdv * ( dir2D.y * g_vecAO2.y );
+			const float3 orthoDir = normalize( rawSlice - dot( rawSlice, V ) * V );
+			const float3 sliceAxis = cross( V, orthoDir );
+
+			// Project surface normal N onto the slice plane
+			const float nDotAxis = dot( N, sliceAxis );
+			const float3 projN = N - sliceAxis * nDotAxis;
+			const float projNLen = max( length( projN ), 1e-4f );
+			const float cosN = clamp( dot( projN, V ) / projNLen, -1.0f, 1.0f );
+			const float signN = ( dot( projN, orthoDir ) >= 0.0f ) ? 1.0f : -1.0f;
+			const float nAngle = signN * FastAcos( cosN );
+			const float sinN = signN * sqrt( max( 1.0f - cosN * cosN, 0.0f ) );
+
+			float maxCosPos = -1.0f;
+			float maxCosNeg = -1.0f;
+
+			// 2 fixed quadratic radial steps per side (8 taps mid/far); narrowed ignStep variance and raised Mip 2/3 thresholds (42/16 px, Mip 2 fits in GM107 L2) eliminate close under-vehicle Mip-3 ripple in motion
+			[loop]
+			for ( int stepIdx = 0; stepIdx < 2; stepIdx++ )
 			{
-				const float2 uvS = uv + duv;
-				if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
+				const float sFrac = ( (float)stepIdx + 0.55f + 0.35f * ignStep ) * 0.5f;
+				const float distPx = max( sFrac * sFrac * radiusPx, 1.25f );
+				const float4 mSB = ( distPx > 42.0f ) ? g_vecMip3SB : ( ( distPx > 16.0f ) ? g_vecMip2SB : g_vecMip1SB );
+				const float4 mLim = ( distPx > 42.0f ) ? g_vecMip3Lim : ( ( distPx > 16.0f ) ? g_vecMip2Lim : g_vecMip1Lim );
+				const float2 duv = dir2D * ( distPx * g_vecAO2.xy );
+				const float3 dRay = rawSlice * distPx;
+
+				// Positive side (+dir2D)
 				{
-					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
+					const float2 uvS = uv + duv;
+					if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
+					{
+						const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
+						if ( dS > 2.5f )
+						{
+							const float3 vecH = ( ray + dRay ) * dS - P;
+							const float dist2 = dot( vecH, vecH );
+							const float invD = rsqrt( dist2 + 1e-4f );
+							const float dist = dist2 * invD;
+							const float falloff = saturate( ( dist - falloffStart ) * invFalloffRange );
+							const float hCos = lerp( dot( vecH, V ) * invD, -1.0f, falloff * falloff );
+							maxCosPos = max( maxCosPos, hCos );
+						}
+					}
+				}
+
+				// Negative side (-dir2D)
+				{
+					const float2 uvS = uv - duv;
+					if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
+					{
+						const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
+						if ( dS > 2.5f )
+						{
+							const float3 vecH = ( ray - dRay ) * dS - P;
+							const float dist2 = dot( vecH, vecH );
+							const float invD = rsqrt( dist2 + 1e-4f );
+							const float dist = dist2 * invD;
+							const float falloff = saturate( ( dist - falloffStart ) * invFalloffRange );
+							const float hCos = lerp( dot( vecH, V ) * invD, -1.0f, falloff * falloff );
+							maxCosNeg = max( maxCosNeg, hCos );
+						}
+					}
+				}
+			}
+
+			// Smoothly cross-faded 3rd innermost micro-crevice pair for close hero contact AO (12 taps when radiusPx >= 18 px, 0 pop!)
+			[branch]
+			if ( wInner > 0.001f )
+			{
+				const float sIn = ( 0.55f + 0.35f * ignStep ) * 0.25f;
+				const float distIn = max( sIn * sIn * radiusPx, 1.25f );
+				const float2 duvIn = dir2D * ( distIn * g_vecAO2.xy );
+				const float3 dRayIn = rawSlice * distIn;
+
+				const float2 uvP = uv + duvIn;
+				if ( all( uvP >= 0.0f ) && all( uvP <= 1.0f ) )
+				{
+					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvP * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 					if ( dS > 2.5f )
 					{
-						const float3 vecH = ( ray + dRay ) * dS - P;
+						const float3 vecH = ( ray + dRayIn ) * dS - P;
 						const float dist2 = dot( vecH, vecH );
 						const float invD = rsqrt( dist2 + 1e-4f );
 						const float dist = dist2 * invD;
 						const float falloff = saturate( ( dist - falloffStart ) * invFalloffRange );
 						const float hCos = lerp( dot( vecH, V ) * invD, -1.0f, falloff * falloff );
-						maxCosPos = max( maxCosPos, hCos );
+						maxCosPos = max( maxCosPos, lerp( -1.0f, hCos, wInner ) );
 					}
 				}
-			}
-
-			// Negative side (-dir2D)
-			{
-				const float2 uvS = uv - duv;
-				if ( all( uvS >= 0.0f ) && all( uvS <= 1.0f ) )
+				const float2 uvN = uv - duvIn;
+				if ( all( uvN >= 0.0f ) && all( uvN <= 1.0f ) )
 				{
-					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvS * mSB.xy + mSB.zw, mLim.xy, mLim.zw ), 0.0f, 0.0f ) ).x;
+					const float dS = tex2Dlod( sDepthMip, float4( clamp( uvN * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 					if ( dS > 2.5f )
 					{
-						const float3 vecH = ( ray - dRay ) * dS - P;
+						const float3 vecH = ( ray - dRayIn ) * dS - P;
 						const float dist2 = dot( vecH, vecH );
 						const float invD = rsqrt( dist2 + 1e-4f );
 						const float dist = dist2 * invD;
 						const float falloff = saturate( ( dist - falloffStart ) * invFalloffRange );
 						const float hCos = lerp( dot( vecH, V ) * invD, -1.0f, falloff * falloff );
-						maxCosNeg = max( maxCosNeg, hCos );
+						maxCosNeg = max( maxCosNeg, lerp( -1.0f, hCos, wInner ) );
 					}
 				}
 			}
+
+			// Clamp horizons strictly to both sides of [nAngle - PI/2, nAngle + PI/2] around projected normal
+			const float h1 = clamp( -FastAcos( maxCosNeg ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
+			const float h2 = clamp(  FastAcos( maxCosPos ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
+
+			const float safeCosN = max( cosN, 0.0f );
+			const float iarc1 = ( safeCosN + 2.0f * h1 * sinN - cos( 2.0f * h1 - nAngle ) ) * 0.25f;
+			const float iarc2 = ( safeCosN + 2.0f * h2 * sinN - cos( 2.0f * h2 - nAngle ) ) * 0.25f;
+			const float iarcUnocc = max( safeCosN + nAngle * sinN, 0.05f );
+			visSum += saturate( max( iarc1 + iarc2, 0.0f ) / iarcUnocc );
+
+			const float bAngle = ( h1 + h2 ) * 0.5f;
+			float snB, csB;
+			sincos( bAngle, snB, csB );
+			const float3 sliceBentRaw = ( V * csB + orthoDir * snB ) * projNLen + sliceAxis * nDotAxis;
+			bentSum += sliceBentRaw * rsqrt( max( dot( sliceBentRaw, sliceBentRaw ), 1e-6f ) );
 		}
 
-		// Clamp horizons strictly to both sides of [nAngle - PI/2, nAngle + PI/2] around projected normal
-		const float h1 = clamp( -FastAcos( maxCosNeg ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
-		const float h2 = clamp(  FastAcos( maxCosPos ), nAngle - GTAO_HALF_PI, nAngle + GTAO_HALF_PI );
-
-		const float safeCosN = max( cosN, 0.0f );
-		const float iarc1 = ( safeCosN + 2.0f * h1 * sinN - cos( 2.0f * h1 - nAngle ) ) * 0.25f;
-		const float iarc2 = ( safeCosN + 2.0f * h2 * sinN - cos( 2.0f * h2 - nAngle ) ) * 0.25f;
-		const float iarcUnocc = max( safeCosN + nAngle * sinN, 0.05f );
-		const float rawVis = saturate( max( iarc1 + iarc2, 0.0f ) / iarcUnocc );
-		ao = pow( max( rawVis, 1e-4f ), g_vecAO.y );
-
-		const float bAngle = ( h1 + h2 ) * 0.5f;
-		float snB, csB;
-		sincos( bAngle, snB, csB );
-		const float3 sliceBentRaw = ( V * csB + orthoDir * snB ) * projNLen + sliceAxis * nDotAxis;
-		const float3 sliceBent = sliceBentRaw * rsqrt( max( dot( sliceBentRaw, sliceBentRaw ), 1e-6f ) );
-		finalBent = normalize( lerp( N, sliceBent, saturate( 1.0f - rawVis * 0.55f ) ) );
+		const float rawVis = visSum * 0.5f;
+		const float farFade = smoothstep( 1950.0f, 1450.0f, depth ) * smoothstep( 2.0f, 3.0f, radiusPx );
+		ao = lerp( 1.0f, pow( max( rawVis, 1e-4f ), g_vecAO.y ), farFade );
+		const float bLen = length( bentSum );
+		const float3 avgBent = ( bLen > 1e-4f ) ? ( bentSum / bLen ) : N;
+		finalBent = normalize( lerp( N, avgBent, saturate( 1.0f - rawVis * 0.55f ) * farFade ) );
 	}
 
 #if HAS_SKYVIS

@@ -110,12 +110,18 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 
 	const float3 toPoint = vecWorldRay * depth;
 	const float dist = length( toPoint );
+	// Compress 16x 3D skybox depth smoothly beyond 4000u and cap downward height-fog blowup so distant mountain slopes
+	// stay crisp atmospheric silhouettes behind sky3d trees instead of washing out to 98.5% flat white sky!
+	const float dFog = bSkybox
+		? ( 4000.0f + 14000.0f * ( 1.0f - exp2( -max( dist - 4000.0f, 0.0f ) * ( 1.44269504f / 42000.0f ) ) ) )
+		: dist;
 	[branch]
-	if ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
-		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
+	if ( ( g_vecFog.x <= 0.001f && dFog <= g_vecAerialParams.z )
+		|| ( g_vecFog.x <= 0.20f && dFog <= min( 80.0f, g_vecAerialParams.z ) ) )
 		return;
 
 	const float3 rd = toPoint / max( dist, 1e-3f );
+	const float dzFog = bSkybox ? max( rd.z * dFog, -600.0f ) : toPoint.z;
 	const float pixSky = bSkybox ? 1.0f : ( ( g_vecAerialCtrl.y > 0.0f ) ? flPixSkyAO : smoothstep( 1200.0f, 3200.0f, dist ) );
 	const float rayOutdoor = bSkybox ? 1.0f : saturate( max( pixSky, g_vecAerialCtrl.x * 0.85f ) );
 	const float outdoorMask = smoothstep( 0.04f, 0.48f, rayOutdoor );
@@ -126,10 +132,10 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 		const float d0 = g_vecFog.x * 0.001f;
 		const float k = max( g_vecFog.y * 0.001f, 1e-6f );
 		const float camH = g_vecViewOrigin.z - g_vecFog.z;
-		const float kdz = clamp( k * toPoint.z, -4.0f, 12.0f );
+		const float kdz = clamp( k * dzFog, -4.0f, 12.0f );
 		const float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
-		const float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dist ), 1.0f, smoothstep( 0.20f, 0.70f, g_vecFog.x ) );
-		tauHeight = d0 * dist * exp2( -k * camH * 1.44269504f ) * shape * nearFogClear;
+		const float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dFog ), 1.0f, smoothstep( 0.20f, 0.70f, g_vecFog.x ) );
+		tauHeight = d0 * dFog * exp2( -k * camH * 1.44269504f ) * shape * nearFogClear;
 		const float indoorHeavyFog = smoothstep( 0.35f, 0.90f, g_vecFog.x ) * 0.06f;
 		tauHeight *= lerp( indoorHeavyFog, 1.0f, outdoorMask );
 	}
@@ -137,11 +143,11 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 	float tauAerial = 0.0f;
 	if ( g_vecAerialParams.x > 0.0f )
 	{
-		const float nearT = saturate( ( dist - g_vecAerialParams.z ) * g_vecAerialParams.w );
+		const float nearT = saturate( ( dFog - g_vecAerialParams.z ) * g_vecAerialParams.w );
 		const float nearRamp = nearT * nearT * ( 3.0f - 2.0f * nearT );
-		const float dEff = dist * nearRamp;
+		const float dEff = dFog * nearRamp;
 		const float ka = max( g_vecAerialParams.y * 0.001f, 1e-6f );
-		const float kadz = clamp( ka * toPoint.z, -2.0f, 8.0f );
+		const float kadz = clamp( ka * dzFog, -2.0f, 8.0f );
 		const float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
 		tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
 		tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
@@ -152,7 +158,9 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 	if ( tauTotal <= 1e-5f )
 		return;
 
-	const float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
+	float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
+	if ( bSkybox )
+		fog = min( fog, lerp( 0.58f, 0.90f, saturate( g_vecFog.x * 1.35f ) ) * g_vecFogColor.a );
 	const float dirGate = smoothstep( 700.0f, 2800.0f, dist );
 
 	float3 aerialColor = g_vecFogColor.rgb;
@@ -243,48 +251,32 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float4 vecNormalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
 	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
 	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
-	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
+	const float flMaxTier2 = min( g_vecSSR.z, 0.22f );
 	if ( flRough >= flMaxTier2 )
 		clip( -1 );
 
 	const float depth = tex2Dlod( sDepthMip, float4( clamp( In.vTexCoord * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
-	if ( depth < 2.5f )
+	if ( depth < 2.5f || depth >= 2200.0f )
 		clip( -1 );
 
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( vecNormalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
-	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE )
+	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || iShadingModel == SHADINGMODEL_CLOTH )
 		clip( -1 );
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
 	// Ground pixels >=90% covered by Planar Puddle reflection (incl. gentle raindrop ripples) skip Half-Res SSR
-	if ( g_vecPuddlePlanar.y > 0.5f && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && flRough < 0.088f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
+	if ( g_vecPuddlePlanar.y > 0.5f && !IsGBufferNoPuddle( vecNormalCtrl.a ) && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && flRough < 0.088f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
 		clip( -1 );
 
 	const float3 V = normalize( -In.vecWorldRay );
-	float3 R = reflect( -V, N );
+	const float3 R = reflect( -V, N );
 
-	// Subtle roughness-proportional GGX cone jitter (IGN spatially structured so Pass 1 bilateral blur denoises cleanly!)
+	// Deterministic mirror ray without single-ray GGX cone jitter (no TAA -> cone jitter sparks/boils in motion;
+	// PASS=1 deterministic bilateral blur + GGX-prefiltered EnvProbe handle glossy roughness cleanly).
 	const float flJitSpread = saturate( ( flRough - flMinTier2 ) / max( flMaxTier2 - flMinTier2, 0.08f ) );
-	const float aSpread = flJitSpread * flJitSpread * 0.22f;
-	if ( aSpread > 0.002f )
-	{
-		const float r1 = SSR_IGN( In.vScreenPos );
-		const float r2 = SSR_IGN( In.vScreenPos + float2( 37.0f, 17.0f ) );
-		const float angle = 6.2831853f * r1;
-		const float rad = sqrt( r2 ) * aSpread;
-		const float3 up = ( abs( R.z ) < 0.99f ) ? float3( 0.0f, 0.0f, 1.0f ) : float3( 1.0f, 0.0f, 0.0f );
-		const float3 T = normalize( cross( up, R ) );
-		const float3 B = cross( R, T );
-		float snA, csA;
-		sincos( angle, snA, csA );
-		const float3 Rjit = normalize( R + ( T * csA + B * snA ) * rad );
-		// Never bend ray below the surface tangent plane!
-		if ( dot( Rjit, N ) > 0.05f )
-			R = Rjit;
-	}
 
 	float conf = 0.0f;
 	float2 hitUV = float2( 0.5f, 0.5f );
@@ -296,7 +288,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		worldPos + N * 1.8f, R, V,
 		g_vecViewOrigin, g_vecCamFwd.xyz,
 		g_matWorldToScreen[0], g_matWorldToScreen[1], g_matWorldToScreen[3],
-		In.vScreenPos, iSteps, 12.0f, flEdgeFeather, conf, hitUV );
+		In.vScreenPos, iSteps, 5.0f, flEdgeFeather, conf, hitUV );
 
 	// Add the hit surface's Specular IBL (which hasn't been added to pre-IBL sScene yet!):
 	// without this, every metallic surface in shadow (metalness ~0.85, diffuse ~0) appears pitch-black in SSR!
@@ -337,25 +329,28 @@ float4 main( const PS_INPUT In ) : COLOR
 		}
 		const float3 hIndoor = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( hR.z * 0.5f + 0.5f ) );
 		const float3 hEnv = ( g_vecIndoorEnv.w > 1.5f ) ? hSkySpec : lerp( hIndoor, hSkySpec, hAOSky.y );
-		ssrCol = min( max( ssrCol + hEnv * hF * hEnergy * hSpecOcc * g_vecMirror.x, 0.0f ), 12.0f );
+		ssrCol = min( max( ssrCol + hEnv * hF * hEnergy * hSpecOcc * g_vecMirror.x, 0.0f ), 5.0f );
 	}
 
+	conf *= smoothstep( 2200.0f, 1650.0f, depth );
 	// Store premultiplied (ssrCol * conf, conf) so HW bilinear filtering in PASS=2 NEVER bleeds dark matte halos!
 	return float4( ssrCol * conf, conf );
 }
 
 #elif PASS == 1
 // ============================================================================
-// PASS 1: Half-Res Roughness/Depth/Normal-Aware Bilateral Blur (7-tap IGN-rotated Vogel)
+// PASS 1: Half-Res Roughness/Depth/Normal-Aware Bilateral Blur (9-tap deterministic 2-ring disk + Karis weight)
 // ============================================================================
-static const float2 g_vecBlurDisk[6] =
+static const float3 g_vecBlurDisk[8] =
 {
-	float2(  0.4082f,  0.0000f ),
-	float2( -0.4270f,  0.3910f ),
-	float2(  0.0640f, -0.7070f ),
-	float2(  0.5400f,  0.6500f ),
-	float2( -0.9050f, -0.1400f ),
-	float2(  0.6600f, -0.6800f )
+	float3(  0.5000f,  0.0000f, 1.00f ),
+	float3( -0.5000f,  0.0000f, 1.00f ),
+	float3(  0.0000f,  0.5000f, 1.00f ),
+	float3(  0.0000f, -0.5000f, 1.00f ),
+	float3(  0.7071f,  0.7071f, 0.65f ),
+	float3( -0.7071f,  0.7071f, 0.65f ),
+	float3(  0.7071f, -0.7071f, 0.65f ),
+	float3( -0.7071f, -0.7071f, 0.65f )
 };
 
 float4 main( const PS_INPUT In ) : COLOR
@@ -364,45 +359,41 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float4 normalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
 	const float flRough = clamp( normalCtrl.b, 0.04f, 1.0f );
 	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
-	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
+	const float flMaxTier2 = min( g_vecSSR.z, 0.22f );
 	if ( flRough < flMinTier2 || flRough >= flMaxTier2 )
 		clip( -1 );
 
 	const float depth = tex2Dlod( sDepthMip, float4( clamp( In.vTexCoord * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
-	if ( depth < 2.5f )
+	if ( depth < 2.5f || depth >= 2200.0f )
 		clip( -1 );
 
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( normalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
-	if ( bSkybox )
+	if ( bSkybox || iShadingModel == SHADINGMODEL_EYE || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || iShadingModel == SHADINGMODEL_CLOTH )
 		clip( -1 );
 
 	const float4 centerSSR = tex2Dlod( sSSR, float4( In.vTexCoord, 0.0f, 0.0f ) );
 
 	const float3 N = DecodeOctNormal( normalCtrl.rg );
 	const float flRoughT = saturate( ( flRough - flMinTier2 ) / max( flMaxTier2 - flMinTier2, 0.08f ) );
-	const float2 radiusUV = g_vecAux.yz * lerp( 1.2f, 8.5f, flRoughT );
+	const float2 radiusUV = g_vecAux.yz * lerp( 1.0f, 4.5f, flRoughT );
 	const float invDepthSigmaLog2 = 1.44269504f / max( depth * 0.045f, 4.5f );
 
-	// IGN per-pixel disk rotation breaks banding completely
-	const float rot = SSR_IGN( In.vScreenPos ) * 6.2831853f;
-	float sn, cs;
-	sincos( rot, sn, cs );
-
-	// sSSR is premultiplied (rgb * conf, conf), so multiplying by wGeo automatically weights radiance by hit confidence
-	// with zero dark halo bleed from miss/matte pixels (rgb=0, a=0)!
-	float3 colSum = centerSSR.rgb;
-	float colW = centerSSR.a;
-	float confSum = centerSSR.a;
-	float confW = 1.0f;
+	// sSSR is premultiplied (rgb * conf, conf); Karis luma weighting damps HDR specular fireflies without altering coverage,
+	// and rotation-free 2-ring offsets eliminate screen-space IGN boil during camera motion without TAA.
+	const float cLum = dot( centerSSR.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) / max( centerSSR.a, 1e-4f );
+	const float cKaris = 1.0f / ( 1.0f + max( cLum, 0.0f ) );
+	float3 colSum = centerSSR.rgb * ( 1.25f * cKaris );
+	float colW = centerSSR.a * ( 1.25f * cKaris );
+	float confSum = centerSSR.a * 1.25f;
+	float confW = 1.25f;
 
 	[unroll]
-	for ( int i = 0; i < 6; i++ )
+	for ( int i = 0; i < 8; i++ )
 	{
-		const float2 o = g_vecBlurDisk[i];
-		const float2 rotO = float2( o.x * cs - o.y * sn, o.x * sn + o.y * cs );
-		const float2 uvN = saturate( In.vTexCoord + rotO * radiusUV );
+		const float3 tapSpec = g_vecBlurDisk[i];
+		const float2 uvN = saturate( In.vTexCoord + tapSpec.xy * radiusUV );
 
 		const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 		const float4 nCtrlN = tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) );
@@ -411,15 +402,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			const float3 nN = DecodeOctNormal( nCtrlN.rg );
 			const float wDepth = exp2( -abs( dN - depth ) * invDepthSigmaLog2 );
-			float wNorm = saturate( dot( N, nN ) );
-			wNorm *= wNorm; wNorm *= wNorm; wNorm *= wNorm;
-			const float wRough = exp2( -abs( rN - flRough ) * ( 14.0f * 1.44269504f ) );
-			const float wGeo = wDepth * wNorm * wRough;
+			const float nd = saturate( dot( N, nN ) );
+			const float wNorm = lerp( 0.25f, 1.0f, nd * nd );
+			const float wRough = exp2( -abs( rN - flRough ) * ( 5.0f * 1.44269504f ) );
+			const float wGeo = tapSpec.z * wDepth * wNorm * wRough;
 			if ( wGeo > 0.002f )
 			{
 				const float4 sN = tex2Dlod( sSSR, float4( uvN, 0.0f, 0.0f ) );
-				colSum += sN.rgb * wGeo;
-				colW += sN.a * wGeo;
+				const float nLum = dot( sN.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) / max( sN.a, 1e-4f );
+				const float wCol = wGeo / ( 1.0f + max( nLum, 0.0f ) );
+				colSum += sN.rgb * wCol;
+				colW += sN.a * wCol;
 				confSum += sN.a * wGeo;
 				confW += wGeo;
 			}
@@ -454,7 +447,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( vecNormalCtrl.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
-	// 3D skybox already received Sky IBL specular in lightingpass_global_ps30,
+	const bool bNoPuddle = IsGBufferNoPuddle( vecNormalCtrl.a );
 	// but still needs fused atmospheric aerial perspective when HAS_FOG == 1!
 	if ( bSkybox )
 	{
@@ -472,6 +465,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
+	// Wet micro-bump damping & Specular AA already execute in weather_wet_gbuf_ps30; keeping PASS=2 free of
+	// pre-clip ddx/ddy gradients preserves full GM107 warp occupancy (<= r20).
 	const float flRough = clamp( vecNormalCtrl.b, 0.025f, 1.0f );
 
 	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0.0f, 0.0f ) ); // Linear Albedo + Material AO
@@ -512,7 +507,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 F_env = F0 * dfg.x + F90 * dfg.y;
 	const float Ess = max( dfg.x + dfg.y, 1e-3f );
 	const float3 energyComp = 1.0f + F0 * ( ( 1.0f - Ess ) / Ess );
-	const float flSpecOcc = ComputeSpecularOcclusion( NdotV, flTotalAO, flRough );
+	const float flRoughOccGuard = 1.0f - 0.14f * saturate( ( flRough - 0.25f ) * 2.5f ) * ( 1.0f - flTotalAO );
+	const float flSpecOcc = ComputeSpecularOcclusion( NdotV, flTotalAO, flRough ) * flRoughOccGuard;
 
 	// 1. Outdoor Dynamic Prefiltered Sky IBL (256x128 FP16 5-level octahedral atlas)
 	float3 skySpec;
@@ -540,9 +536,15 @@ float4 main( const PS_INPUT In ) : COLOR
 		envSpec = lerp( indoorSpec, skySpec, flSkyVis );
 #if HAS_LOCAL_CUBEMAP
 		{
-			const float3 localCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb * g_vecSkyZenith.w;
-			const float flCubeWeight = lerp( 0.78f, ( 1.0f - smoothstep( 0.15f, 0.55f, R.z ) ) * 0.72f, flSkyVis );
-			envSpec = lerp( envSpec, localCube, flCubeWeight );
+			const float3 rawCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb;
+			// Guard against unbuilt/missing-material Source error-magenta (#FF00FF), dim linear & grey-blended mip averages
+			const float flCubeMinRB = min( rawCube.r, rawCube.b );
+			if ( !( flCubeMinRB > rawCube.g * 1.80f + 0.03f ) )
+			{
+				const float3 localCube = rawCube * g_vecSkyZenith.w;
+				const float flCubeWeight = lerp( 0.78f, ( 1.0f - smoothstep( 0.15f, 0.55f, R.z ) ) * 0.72f, flSkyVis );
+				envSpec = lerp( envSpec, localCube, flCubeWeight );
+			}
 		}
 #endif
 	}
@@ -554,7 +556,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 planarEnv = envSpec;
 	const float flHorizGround = smoothstep( 0.90f, 0.97f, N.z );
 	const float flWetGroundRough = 1.0f - smoothstep( 0.065f, 0.22f, flRough );
-	const float flGroundPlanarCand = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.35f ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
+	const float flGroundPlanarCand = ( !bNoPuddle && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.35f ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
 	[branch]
 	if ( flGroundPlanarCand > 0.005f && !bViewmodel )
 	{
@@ -584,14 +586,11 @@ float4 main( const PS_INPUT In ) : COLOR
 					}
 					else
 					{
-						// 5-tap IGN-rotated roughness filter for damp/wet roads before puddles pool into mirrors
+						// Deterministic compact 5-tap bilinear diagonal cross (max 5.0 half-res px, zero IGN rotation boil on wet puddle rims)
 						const float flBlurRad = saturate( ( flRough - 0.045f ) * ( 1.0f / 0.36f ) );
-						const float2 blurUV = g_vecPuddlePlanar.zw * ( flBlurRad * flBlurRad * 11.0f + flBlurRad * 2.5f );
-						const float ang = SSR_IGN( In.vScreenPos ) * 6.2831853f;
-						float sn, cs;
-						sincos( ang, sn, cs );
-						const float2 ax = float2( cs, sn ) * blurUV;
-						const float2 ay = float2( -sn, cs ) * blurUV;
+						const float2 blurUV = g_vecPuddlePlanar.zw * ( flBlurRad * flBlurRad * 3.5f + flBlurRad * 1.5f ) * 0.7071f;
+						const float2 ax = float2(  blurUV.x, blurUV.y );
+						const float2 ay = float2( -blurUV.x, blurUV.y );
 						pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) ) * 0.32f
 							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl + ax ), 0.0f, 0.0f ) ) * 0.17f
 							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl - ax ), 0.0f, 0.0f ) ) * 0.17f
@@ -616,9 +615,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 ssrCol = 0.0f;
 	float ssrConf = 0.0f;
 #if HAS_SSR
-	const float flMaxTier2 = ( g_vecIndoorEnv.w > 1.5f ) ? min( g_vecSSR.z, 0.22f ) : min( g_vecSSR.z, 0.28f );
+	const float flMaxTier2 = min( g_vecSSR.z, 0.22f );
 	[branch]
-	if ( !bViewmodel && iShadingModel != SHADINGMODEL_EYE && flRough < flMaxTier2 && flPlanarMask < 0.95f )
+	if ( !bViewmodel && depth < 2200.0f && iShadingModel != SHADINGMODEL_EYE && iShadingModel != SHADINGMODEL_FOLIAGE && iShadingModel != SHADINGMODEL_SKIN && iShadingModel != SHADINGMODEL_CLOTH && flRough < flMaxTier2 && flPlanarMask < 0.95f )
 	{
 		const float flTier1End = g_vecSSR.y + 0.04f;
 		const float flTier2Start = max( g_vecSSR.y - 0.02f, 0.06f );
@@ -751,7 +750,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float3 n01 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv01, 0.0f, 0.0f ) ).rg );
 			const float3 n11 = DecodeOctNormal( tex2Dlod( sNormals, float4( uv11, 0.0f, 0.0f ) ).rg );
 			float4 nd4 = saturate( float4( dot( N, n00 ), dot( N, n10 ), dot( N, n01 ), dot( N, n11 ) ) );
-			nd4 *= nd4; nd4 *= nd4; nd4 *= nd4;
+			nd4 *= nd4; nd4 *= nd4; // pow4 avoids bump-map self-rejection on quarter-res SSGI upsample
 
 			const float4 w4 = wBilin * wDepth4 * nd4;
 			const float wSum = dot( w4, 1.0f );

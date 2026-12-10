@@ -40,12 +40,15 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( d0 < 0.1f )
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
-	// Normalized 5-tap separable Gaussian kernel {0.263636, 0.225974, 0.142208} with HW-bilinear tap-pairing
-	// fast path on smooth non-ceiling surfaces (4 neighbor taps instead of 8 -> -50% fetches, exact same kernel!).
+	// Adaptive Nyquist-null separable bilateral blur using HW-bilinear tap-pairing on coplanar surfaces:
+	//   - Wide 9-tap {0.16, 0.16, 0.12, 0.09, 0.05} (sum=1.00, exact null at pi, ~0.02 at pi/2, 97.5% H+V attenuation at Mip-3 pi/4)
+	//     when strictly coplanar across +-2 and +-4 half-res px -> velvet-smooth shadows under vehicles in motion with zero silhouette bleed.
+	//   - Compact 5-tap {0.22, 0.25, 0.14} (sum=1.00, exact null at pi) when coplanar across +-2 near silhouettes/concave corners.
+	//   - Exact un-paired 5-tap depth-bilateral fallback across silhouettes & ceiling octant seams with softened bent-normal floor (0.60).
 	const float3 n0 = DecodeOctNormal( c0.ba );
-	float2 sumRG = c0.rg * 0.263636f;
-	float3 sumBent = n0 * 0.263636f;
-	float wsum = 0.263636f;
+	float2 sumRG = 0.0f;
+	float3 sumBent = 0.0f;
+	float wsum = 0.0f;
 	const float tol = max( d0 * g_vecBlur.z, 2.5f );
 	const float invTol = 1.0f / tol;
 
@@ -55,29 +58,84 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 uvN2 = clamp( uv - off2, 0.0f, uvMax );
 	const float dP2 = tex2Dlod( sDepthMip, float4( clamp( uvP2 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
 	const float dN2 = tex2Dlod( sDepthMip, float4( clamp( uvN2 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
-	const float flatTol = max( tol * 0.45f, 1.5f );
+	const float flatTol = max( tol * 0.80f, 2.0f );
+	const float dMid = ( dP2 + dN2 ) * 0.5f;
+	const float dSlope = abs( dP2 - dN2 );
+	const bool bCoplanar = ( dP2 > 0.1f && dN2 > 0.1f )
+		&& ( ( abs( dP2 - d0 ) < flatTol && abs( dN2 - d0 ) < flatTol )
+			|| ( abs( dMid - d0 ) < flatTol * 0.45f && dSlope < tol * 2.6f ) );
 
 	[branch]
-	if ( n0.z >= 0.08f && dP2 > 0.1f && dN2 > 0.1f && abs( dP2 - d0 ) < flatTol && abs( dN2 - d0 ) < flatTol )
+	if ( n0.z >= 0.08f && bCoplanar )
 	{
-		// Exact paired bilinear offset: (1*0.225974 + 2*0.142208) / (0.225974 + 0.142208) = 1.386240
-		const float2 offPair = g_vecBlur.xy * 1.386240f;
-		const float4 sP = tex2Dlod( sAO, float4( clamp( uv + offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float4 sN = tex2Dlod( sAO, float4( clamp( uv - offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
-		const float3 nP = DecodeOctNormal( sP.ba );
-		const float3 nN = DecodeOctNormal( sN.ba );
-		const float ndP = saturate( dot( n0, nP ) );
-		const float ndP2 = ndP * ndP;
-		const float wP = 0.368182f * ( ndP2 * ndP2 );
-		const float ndN = saturate( dot( n0, nN ) );
-		const float ndN2 = ndN * ndN;
-		const float wN = 0.368182f * ( ndN2 * ndN2 );
-		sumRG += sP.rg * wP + sN.rg * wN;
-		sumBent += nP * wP + nN * wN;
-		wsum += wP + wN;
+		const float2 off4 = g_vecBlur.xy * 4.0f;
+		const float2 uvP4 = clamp( uv + off4, 0.0f, uvMax );
+		const float2 uvN4 = clamp( uv - off4, 0.0f, uvMax );
+		const float dP4 = tex2Dlod( sDepthMip, float4( clamp( uvP4 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+		const float dN4 = tex2Dlod( sDepthMip, float4( clamp( uvN4 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
+		const float dMid4 = ( dP4 + dN4 ) * 0.5f;
+		const float dSlope4 = abs( dP4 - dN4 );
+		const bool bCoplanarWide = ( dP4 > 0.1f && dN4 > 0.1f )
+			&& ( ( abs( dP4 - d0 ) < flatTol && abs( dN4 - d0 ) < flatTol )
+				|| ( abs( dMid4 - d0 ) < flatTol * 0.50f && dSlope4 < tol * 4.6f ) );
+
+		[branch]
+		if ( bCoplanarWide )
+		{
+			sumRG = c0.rg * 0.16f;
+			sumBent = n0 * 0.16f;
+			wsum = 0.16f;
+
+			// Exact paired bilinear offsets: o12 = (1*0.16 + 2*0.12)/0.28 = 1.428571, o34 = (3*0.09 + 4*0.05)/0.14 = 3.357143
+			const float2 off12 = g_vecBlur.xy * 1.428571f;
+			const float2 off34 = g_vecBlur.xy * 3.357143f;
+			const float4 sP12 = tex2Dlod( sAO, float4( clamp( uv + off12, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float4 sN12 = tex2Dlod( sAO, float4( clamp( uv - off12, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float4 sP34 = tex2Dlod( sAO, float4( clamp( uv + off34, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float4 sN34 = tex2Dlod( sAO, float4( clamp( uv - off34, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nP12 = DecodeOctNormal( sP12.ba );
+			const float3 nN12 = DecodeOctNormal( sN12.ba );
+			const float3 nP34 = DecodeOctNormal( sP34.ba );
+			const float3 nN34 = DecodeOctNormal( sN34.ba );
+			const float ndP12 = saturate( dot( n0, nP12 ) );
+			const float ndN12 = saturate( dot( n0, nN12 ) );
+			const float ndP34 = saturate( dot( n0, nP34 ) );
+			const float ndN34 = saturate( dot( n0, nN34 ) );
+			const float wP12 = 0.28f * lerp( 0.65f, 1.0f, ndP12 * ndP12 );
+			const float wN12 = 0.28f * lerp( 0.65f, 1.0f, ndN12 * ndN12 );
+			const float wP34 = 0.14f * lerp( 0.65f, 1.0f, ndP34 * ndP34 );
+			const float wN34 = 0.14f * lerp( 0.65f, 1.0f, ndN34 * ndN34 );
+			sumRG += sP12.rg * wP12 + sN12.rg * wN12 + sP34.rg * wP34 + sN34.rg * wN34;
+			sumBent += nP12 * wP12 + nN12 * wN12 + nP34 * wP34 + nN34 * wN34;
+			wsum += wP12 + wN12 + wP34 + wN34;
+		}
+		else
+		{
+			sumRG = c0.rg * 0.22f;
+			sumBent = n0 * 0.22f;
+			wsum = 0.22f;
+
+			// Exact paired bilinear offset: (1*0.25 + 2*0.14) / (0.25 + 0.14) = 1.358974
+			const float2 offPair = g_vecBlur.xy * 1.358974f;
+			const float4 sP = tex2Dlod( sAO, float4( clamp( uv + offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float4 sN = tex2Dlod( sAO, float4( clamp( uv - offPair, 0.0f, uvMax ) * g_vecBlur.w, 0.0f, 0.0f ) );
+			const float3 nP = DecodeOctNormal( sP.ba );
+			const float3 nN = DecodeOctNormal( sN.ba );
+			const float ndP = saturate( dot( n0, nP ) );
+			const float wP = 0.39f * lerp( 0.65f, 1.0f, ndP * ndP );
+			const float ndN = saturate( dot( n0, nN ) );
+			const float wN = 0.39f * lerp( 0.65f, 1.0f, ndN * ndN );
+			sumRG += sP.rg * wP + sN.rg * wN;
+			sumBent += nP * wP + nN * wN;
+			wsum += wP + wN;
+		}
 	}
 	else
 	{
+		sumRG = c0.rg * 0.22f;
+		sumBent = n0 * 0.22f;
+		wsum = 0.22f;
+
 		// Exact un-paired bilateral taps across depth silhouettes & ceiling octant seams (reuses dP2/dN2!)
 		const float2 uvP1 = clamp( uv + off1, 0.0f, uvMax );
 		const float dP1 = tex2Dlod( sDepthMip, float4( clamp( uvP1 * mip1Scale, mip1Min, mip1Max ), 0.0f, 0.0f ) ).x;
@@ -87,8 +145,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float4 sP1 = tex2Dlod( sAO, float4( uvP1 * g_vecBlur.w, 0.0f, 0.0f ) );
 			const float3 nP1 = DecodeOctNormal( sP1.ba );
 			const float nd = saturate( dot( n0, nP1 ) );
-			const float nd2 = nd * nd;
-			const float wt = 0.225974f * wDP1 * ( nd2 * nd2 );
+			const float wt = 0.25f * wDP1 * lerp( 0.60f, 1.0f, nd * nd );
 			sumRG += sP1.rg * wt; sumBent += nP1 * wt; wsum += wt;
 		}
 		const float2 uvN1 = clamp( uv - off1, 0.0f, uvMax );
@@ -99,8 +156,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float4 sN1 = tex2Dlod( sAO, float4( uvN1 * g_vecBlur.w, 0.0f, 0.0f ) );
 			const float3 nN1 = DecodeOctNormal( sN1.ba );
 			const float nd = saturate( dot( n0, nN1 ) );
-			const float nd2 = nd * nd;
-			const float wt = 0.225974f * wDN1 * ( nd2 * nd2 );
+			const float wt = 0.25f * wDN1 * lerp( 0.60f, 1.0f, nd * nd );
 			sumRG += sN1.rg * wt; sumBent += nN1 * wt; wsum += wt;
 		}
 		const float wDP2 = ( dP2 > 0.1f ) ? saturate( 1.0f - abs( dP2 - d0 ) * invTol ) : 0.0f;
@@ -109,8 +165,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float4 sP2 = tex2Dlod( sAO, float4( uvP2 * g_vecBlur.w, 0.0f, 0.0f ) );
 			const float3 nP2 = DecodeOctNormal( sP2.ba );
 			const float nd = saturate( dot( n0, nP2 ) );
-			const float nd2 = nd * nd;
-			const float wt = 0.142208f * wDP2 * ( nd2 * nd2 );
+			const float wt = 0.14f * wDP2 * lerp( 0.60f, 1.0f, nd * nd );
 			sumRG += sP2.rg * wt; sumBent += nP2 * wt; wsum += wt;
 		}
 		const float wDN2 = ( dN2 > 0.1f ) ? saturate( 1.0f - abs( dN2 - d0 ) * invTol ) : 0.0f;
@@ -119,8 +174,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float4 sN2 = tex2Dlod( sAO, float4( uvN2 * g_vecBlur.w, 0.0f, 0.0f ) );
 			const float3 nN2 = DecodeOctNormal( sN2.ba );
 			const float nd = saturate( dot( n0, nN2 ) );
-			const float nd2 = nd * nd;
-			const float wt = 0.142208f * wDN2 * ( nd2 * nd2 );
+			const float wt = 0.14f * wDN2 * lerp( 0.60f, 1.0f, nd * nd );
 			sumRG += sN2.rg * wt; sumBent += nN2 * wt; wsum += wt;
 		}
 	}

@@ -10,6 +10,7 @@
 #include "baseparticleentity.h"
 #include "clienteffectprecachesystem.h"
 #include "fx.h"
+#include "weather/weather_precip.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -402,6 +403,11 @@ void C_SteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 		float fraction = fRamp - iRamp;
 		
 		Vector vRampColor = m_Ramps[iRamp] + (m_Ramps[iRamp+1] - m_Ramps[iRamp]) * fraction;
+
+		if ( m_nType != STEAM_HEATWAVE && !IsEmissive() )
+		{
+			vRampColor *= clamp( WeatherPrecip_GetParticleLightScale( pParticle->m_Pos ), 0.0f, 1.0f );
+		}
 
 		vRampColor[0] = MIN( 1.0f, vRampColor[0] );
 		vRampColor[1] = MIN( 1.0f, vRampColor[1] );

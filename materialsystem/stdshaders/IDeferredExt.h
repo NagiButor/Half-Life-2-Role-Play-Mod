@@ -145,6 +145,10 @@ struct weatherData_t
 		vecGodRays0.Init();
 		vecGodRays1.Init();
 		vecCloudUVRect.Init( 0.5f, 0.5f, 0.5f, 0.5f );
+		vecSkyZenithTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecSkyHorizonTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecCloudLitTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecCloudDarkTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
 	}
 
 	bool bEnabled;
@@ -178,6 +182,10 @@ struct weatherData_t
 	Vector4D vecGodRays0;		// xy sun position (screen uv), z strength (0 = off), w aspect
 	Vector4D vecGodRays1;		// rgb light color, w decay per step
 	Vector4D vecCloudUVRect;	// xy active cloud RT uv scale (w/texW, h/texH), zw max sample uv ((w-0.5)/texW, (h-0.5)/texH)
+	Vector4D vecSkyZenithTint;	// rgb zenith tint, w = EP1 zenith radial glow (0..1), default (1,1,1,0)
+	Vector4D vecSkyHorizonTint;	// rgb horizon tint, w = EP2 inverted horizon darken (0..1), default (1,1,1,0)
+	Vector4D vecCloudLitTint;	// rgb sunlit cloud crest tint, w = cloud sculpt/contrast boost (0..1), default (1,1,1,0)
+	Vector4D vecCloudDarkTint;	// rgb shaded cloud base tint, w = sky preset blend weight (0..1), default (1,1,1,0)
 };
 
 // HL2RPM: screen-space ambient occlusion + sky visibility of the ambient light

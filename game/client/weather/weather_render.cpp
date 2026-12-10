@@ -14,6 +14,7 @@
 #include "deferred/deferred_rt.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_gpuprof.h"
+#include "deferred/skybox_presets.h"
 
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterialvar.h"
@@ -32,7 +33,9 @@
 // Quality settings (driven by the graphics options page)
 // ---------------------------------------------------------------------------
 static ConVar r_weather_clouds( "r_weather_clouds", "2", FCVAR_ARCHIVE,
-	"Volumetric clouds: 0 = off, 1 = low (1/4 res), 2 = medium (1/2 res), 3 = high (1/2 res, more steps)", true, 0, true, 3 );
+	"Volumetric clouds: 0 = off, 1 = low (1/4 res), 2 = medium (1/3 res), 3 = high (1/2 res, more steps)", true, 0, true, 3 );
+static ConVar r_weather_clouds_res_div( "r_weather_clouds_res_div", "0", FCVAR_ARCHIVE,
+	"Volumetric cloud resolution divisor (0 = auto: 4 low / 3 med+high; 2 = 1/2 res opt-in, 3 = 1/3 res, 4 = 1/4 res)", true, 0, true, 4 );
 static ConVar r_weather_sunshafts( "r_weather_sunshafts", "2", FCVAR_ARCHIVE,
 	"Volumetric sun light shafts: 0 = off, 1 = low, 2 = medium, 3 = high", true, 0, true, 3 );
 static ConVar r_weather_rain( "r_weather_rain", "1", FCVAR_ARCHIVE, "Draw rain" );
@@ -50,7 +53,7 @@ static ConVar r_weather_fog_aerial_falloff( "r_weather_fog_aerial_falloff", "0.1
 static ConVar r_weather_fog_aerial_indoor( "r_weather_fog_aerial_indoor", "0.0", 0,
 	"Fraction of atmospheric aerial perspective kept deep indoors (0..1)", true, 0.0f, true, 1.0f );
 static ConVar r_weather_cloud_temporal( "r_weather_cloud_temporal", "1", FCVAR_ARCHIVE, "Temporal accumulation for clouds (less noise)" );
-static ConVar r_weather_clouds_checker( "r_weather_clouds_checker", "2", FCVAR_ARCHIVE,
+static ConVar r_weather_clouds_checker( "r_weather_clouds_checker", "0", FCVAR_ARCHIVE,
 	"2x2 temporal checkerboard reprojection for volumetric clouds: 0=off, 1=always on, 2=auto on opaque overcast (coverage >= 0.92)",
 	true, 0.0f, true, 2.0f );
 static ConVar r_weather_ssr_occ_cull( "r_weather_ssr_occ_cull", "1", FCVAR_ARCHIVE,
@@ -107,16 +110,17 @@ void InitWeatherRTs()
 {
 	const unsigned int cloudFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 
-	// Clouds always render at divisor 3 (High/Ultra) or 4 (Low); allocating at divisor 3 saves ~55.6% (~6.6 MiB @ 1080p)
+	// Allocate at divisor 2 (1/2 res) so r_weather_clouds 3 and r_weather_clouds_res_div 2/3/4
+	// switch cleanly at runtime via vecCloudUVRect sub-viewport with zero reallocation stutter.
 	for ( int i = 0; i < 2; i++ )
 	{
 		g_tex_Clouds[i].Shutdown();
-		g_tex_Clouds[i].Init( CreateFrameSizedRT( VarArgs( "_rt_hl2rpm_clouds%d", i ), 3,
+		g_tex_Clouds[i].Init( CreateFrameSizedRT( VarArgs( "_rt_hl2rpm_clouds%d", i ), 2,
 			IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags ) );
 	}
 
 	g_tex_CloudRaw.Shutdown();
-	g_tex_CloudRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_clouds_raw", 3,
+	g_tex_CloudRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_clouds_raw", 2,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags | TEXTUREFLAGS_POINTSAMPLE ) );
 
 	// Drop temporal cloud history whenever cloud render targets are (re)allocated on mode change
@@ -452,6 +456,9 @@ bool WeatherRender_GetSkyboxFogColor( float *pColor )
 }
 static Vector4D s_vecSkyLightDiff( 0, 0, 0, 0 );
 static bool s_bGodRaysVisible = false;	// this frame's sun / moon is on (or near) the screen
+static lightData_Global_t s_committedGlobalLight;
+static bool s_bCommittedGlobalLightValid = false;
+static bool s_bMainViewSkyVisible = true;
 
 // The height fog of the weather pass (weather_post_ps30) is exponential: along a level ray at
 // the eye its optical depth is sigma * distance. The pixel fog of the stock shaders (and of the
@@ -461,6 +468,15 @@ static Vector4D s_vecWeatherFogParams( 0, 0, 0, 0 );	// density /1000u, falloff 
 static float s_flWeatherFogEyeZ = 0.0f;
 static float s_flWeatherFogMaxDensity = 0.985f;
 static float s_flWeatherAerialDensity = 0.0f;			// aerial perspective extinction /1000u
+
+float WeatherRender_GetSkyboxFogMaxDensity()
+{
+	if ( !GetWeatherSystem()->IsActive() || !s_bWeatherFogColorValid )
+		return 1.0f;
+	// Match weather_post_ps30.fxc opaque 3D skybox fog ceiling (~0.58 clear .. 0.90 heavy fog)
+	const float flFogT = clamp( s_vecWeatherFogParams.x * 1.35f, 0.0f, 1.0f );
+	return Lerp( flFogT, 0.58f, 0.90f ) * s_flWeatherFogMaxDensity;
+}
 
 void WeatherRender_LevelInit()
 {
@@ -480,6 +496,8 @@ void WeatherRender_LevelInit()
 	s_bWeatherFogColorValid = false;
 	s_vecWeatherFogParams.Init();
 	s_flWeatherAerialDensity = 0.0f;
+	s_bCommittedGlobalLightValid = false;
+	s_bMainViewSkyVisible = true;
 }
 
 Vector WeatherRender_GetSkyLightDiffuse()
@@ -513,10 +531,12 @@ bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDens
 
 	const float flAerialFrac = flSigmaAerial / flSigmaTotal;
 	const float flStartOffset = s_flWeatherAerialStart * flAerialFrac;
-	const float flLead = Lerp( flAerialFrac, 0.20f, 0.15f );
 	const float flSpan = Lerp( flAerialFrac, 1.40f, 1.45f );
-	flStart = flStartOffset - flLead / flSigmaTotal;
-	flEnd = flStartOffset + flSpan / flSigmaTotal;
+	// Never emit a negative fog start distance: EnableWorldFogWithWeather() takes MIN(weatherStart, mapStart)
+	// and MIN(weatherEnd, mapEnd) independently, so flStart = -4350u combined with e.g. fogend = 5000u
+	// applies ~48% solid fog right at the camera lens on cables, glass, and particles.
+	flStart = Max( flStartOffset, 0.0f );
+	flEnd = flStart + flSpan / flSigmaTotal;
 	flMaxDensity = s_flWeatherFogMaxDensity;
 	return true;
 }
@@ -650,6 +670,9 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		s_bGodRaysVisible = flStrength > 0.0f;
 	}
 
+	const float flSkyW = pSys->GetEffectiveSkyProfileWeight();
+	const SkyProfile_t &skyProf = SkyProfile_Get( pSys->GetSkyProfile() );
+
 	// --- atmospheric aerial perspective density (extinction / 1000u, packed into vecSkyHorizon.w)
 	float flAerialDensity = 0.0f;
 	if ( r_weather_fog.GetBool() && r_weather_fog_aerial.GetFloat() > 0.001f )
@@ -658,7 +681,9 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		const float flBaseAerial = 0.030f * ( 0.45f + 0.55f * flHazeEff );
 		const float flDenseTaper = 1.0f / ( 1.0f + Max( p.flFogDensity, 0.0f ) * 2.0f );
 		const float flNightScale = Lerp( pSys->GetNightFactor(), 1.0f, 0.72f );
-		flAerialDensity = flBaseAerial * flDenseTaper * flNightScale * r_weather_fog_aerial.GetFloat();
+		// Keep dry stock HL2/EP1/EP2 skybox presets crisp in the near/mid valley (< 1500u)
+		const float flPresetAerialScale = Lerp( flSkyW, 1.0f, 0.65f );
+		flAerialDensity = flBaseAerial * flDenseTaper * flNightScale * flPresetAerialScale * r_weather_fog_aerial.GetFloat();
 	}
 
 	// --- sky light, used for cloud ambient, fog and wet reflections
@@ -666,6 +691,17 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	Vector vecAmbLow = light.ambl.AsVector3D();
 	Vector vecZenith = vecAmbHigh * p.flSkyBrightness;
 	Vector vecHorizon = ( vecAmbHigh * 0.75f + vecAmbLow * 0.25f ) * ( 1.15f * p.flSkyBrightness ) + light.diff.AsVector3D() * 0.04f;
+	if ( flSkyW > 0.001f )
+	{
+		const float flAmbTint = flSkyW * 0.50f;
+		vecZenith.x *= Lerp( flAmbTint, 1.0f, skyProf.flZenithTint[0] );
+		vecZenith.y *= Lerp( flAmbTint, 1.0f, skyProf.flZenithTint[1] );
+		vecZenith.z *= Lerp( flAmbTint, 1.0f, skyProf.flZenithTint[2] );
+		const float flHorScale = 1.0f - skyProf.flHorizonDarken * flSkyW * 0.28f;
+		vecHorizon.x *= Lerp( flAmbTint, 1.0f, skyProf.flHorizonTint[0] ) * flHorScale;
+		vecHorizon.y *= Lerp( flAmbTint, 1.0f, skyProf.flHorizonTint[1] ) * flHorScale;
+		vecHorizon.z *= Lerp( flAmbTint, 1.0f, skyProf.flHorizonTint[2] ) * flHorScale;
+	}
 	data.vecSkyZenith.Init( vecZenith.x, vecZenith.y, vecZenith.z, pSys->GetEnvLightScale() );
 	data.vecSkyHorizon.Init( vecHorizon.x, vecHorizon.y, vecHorizon.z, flAerialDensity );
 
@@ -717,6 +753,14 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		vecAtmoRaw.z *= Lerp( flBlue * 0.55f, 1.0f, 1.30f );
 		const float flAtmoLum = Luminance( vecAtmoRaw );
 		vecAtmoRaw = Lerp( Clamp( p.flSkyDesaturation, 0.0f, 1.0f ), vecAtmoRaw, Vector( 0.93f, 0.97f, 1.03f ) * flAtmoLum );
+		if ( flSkyW > 0.001f )
+		{
+			const float flFogTintW = flSkyW * 0.75f;
+			const float flHorDark = 1.0f - skyProf.flHorizonDarken * flSkyW * 0.42f;
+			vecAtmoRaw.x *= Lerp( flFogTintW, 1.0f, skyProf.flFogTint[0] ) * flHorDark;
+			vecAtmoRaw.y *= Lerp( flFogTintW, 1.0f, skyProf.flFogTint[1] ) * flHorDark;
+			vecAtmoRaw.z *= Lerp( flFogTintW, 1.0f, skyProf.flFogTint[2] ) * flHorDark;
+		}
 		vecAtmoRaw *= p.flSkyBrightness * flOvercastDim;
 
 		const bool bHDRScene = DeferredHDRScene_IsActive();
@@ -775,19 +819,30 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		data.vecRainParams.z = 0.0f;
 	}
 
-	// --- clouds: quality / resolution / temporal (1/3 res = 640x360 with 2x2 temporal checkerboard!)
+	// --- clouds: quality / resolution / temporal (divisor 2=1/2 res, 3=1/3 res, 4=1/4 res)
 	const int iQuality = r_weather_clouds.GetInt();
-	g_iCloudDivisor = ( iQuality >= 2 ) ? 3 : 4;
+	const int iDivOverride = r_weather_clouds_res_div.GetInt();
+	if ( iDivOverride >= 2 && iDivOverride <= 4 )
+		g_iCloudDivisor = iDivOverride;
+	else
+		g_iCloudDivisor = ( iQuality >= 2 ) ? 3 : 4;
+	static int s_iPrevSkyProfile = -1;
+	static float s_flPrevSkyWeight = -1.0f;
+	const int iCurSkyProfile = pSys->GetSkyProfile();
 	const bool bMainSized = true;
 	const bool bConsecutive = ( gpGlobals->framecount - g_iLastCloudFrame ) <= 2;
 	const Vector curCloudSun = data.vecSkyLightDir.AsVector3D();
 	const bool bCloudJump = ( s_flPrevCloudCov < 0.0f )
+		|| ( s_iPrevSkyProfile != iCurSkyProfile )
+		|| ( fabsf( flSkyW - s_flPrevSkyWeight ) > 0.15f )
 		|| ( fabsf( p.flCloudCoverage - s_flPrevCloudCov ) > 0.08f )
 		|| ( fabsf( p.flCloudDarkness - s_flPrevCloudDark ) > 0.12f )
 		|| ( DotProduct( curCloudSun, s_vecPrevCloudSun ) < 0.998f )
 		|| ( ( view.origin - s_vecPrevCloudOrigin ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bHistory = r_weather_cloud_temporal.GetBool() && g_bCloudHistoryValid && bConsecutive
 		&& g_iLastCloudDivisor == g_iCloudDivisor && bMainSized && g_bHavePrevViewProj && !bCloudJump;
+	s_iPrevSkyProfile = iCurSkyProfile;
+	s_flPrevSkyWeight = flSkyW;
 	s_flPrevCloudCov = p.flCloudCoverage;
 	s_flPrevCloudDark = p.flCloudDarkness;
 	s_vecPrevCloudSun = curCloudSun;
@@ -852,6 +907,107 @@ void WeatherRender_SetCloudTextureValid( bool bValid )
 bool WeatherRender_IsCloudTextureValid()
 {
 	return s_bCloudTextureValidNow;
+}
+
+namespace
+{
+	struct WeatherGradeMood_t
+	{
+		float shd[3];
+		float lift;
+		float mid[3];
+		float vib;
+		float hi[3];
+		float contrast;
+	};
+
+	static FORCEINLINE void LerpGradeMood( const WeatherGradeMood_t &a, const WeatherGradeMood_t &b, float t, WeatherGradeMood_t &out )
+	{
+		t = Clamp( t, 0.0f, 1.0f );
+		for ( int i = 0; i < 3; i++ )
+		{
+			out.shd[i] = Lerp( t, a.shd[i], b.shd[i] );
+			out.mid[i] = Lerp( t, a.mid[i], b.mid[i] );
+			out.hi[i]  = Lerp( t, a.hi[i],  b.hi[i]  );
+		}
+		out.lift     = Lerp( t, a.lift,     b.lift     );
+		out.vib      = Lerp( t, a.vib,      b.vib      );
+		out.contrast = Lerp( t, a.contrast, b.contrast );
+	}
+}
+
+void Weather_GetColorGradeParams( Vector4D &outShadowLift, Vector4D &outMidVibrance, Vector4D &outHighContrast )
+{
+	// Bit-exact neutral identity fallback when weather is inactive
+	outShadowLift.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+	outMidVibrance.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+	outHighContrast.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+
+	const C_WeatherSystem *pSys = GetWeatherSystem();
+	if ( !pSys || !pSys->IsActive() )
+		return;
+
+	// Unit Rec.709 luminance tint triplets (no global brightness drift) and strictly <= 0 shadow lift
+	static const WeatherGradeMood_t kClear    = { { 0.971f, 1.001f, 1.052f }, -0.002f, { 1.000f, 1.000f, 1.000f },  0.07f, { 1.028f, 1.008f, 0.949f }, 1.05f };
+	static const WeatherGradeMood_t kPartly   = { { 0.980f, 1.000f, 1.041f }, -0.002f, { 1.001f, 1.000f, 1.010f },  0.04f, { 1.016f, 1.006f, 0.967f }, 1.04f };
+	static const WeatherGradeMood_t kOvercast = { { 0.965f, 1.005f, 1.046f }, -0.002f, { 0.975f, 1.005f, 1.025f }, -0.05f, { 0.984f, 1.004f, 1.004f }, 1.03f };
+	static const WeatherGradeMood_t kRain     = { { 0.947f, 1.008f, 1.080f }, -0.005f, { 0.964f, 1.005f, 1.055f }, -0.06f, { 0.975f, 1.005f, 1.025f }, 1.06f };
+	static const WeatherGradeMood_t kStorm    = { { 0.942f, 1.005f, 1.120f }, -0.007f, { 0.954f, 1.005f, 1.077f }, -0.08f, { 0.973f, 1.003f, 1.052f }, 1.08f };
+	static const WeatherGradeMood_t kSunset   = { { 0.996f, 0.986f, 1.090f }, -0.004f, { 1.038f, 0.994f, 0.954f },  0.08f, { 1.106f, 0.986f, 0.840f }, 1.06f };
+	static const WeatherGradeMood_t kNight    = { { 0.931f, 1.010f, 1.114f }, -0.004f, { 0.939f, 1.011f, 1.082f }, -0.08f, { 0.955f, 1.009f, 1.068f }, 1.07f };
+
+	const WeatherParams_t &p = pSys->GetParams();
+	const float flCov = Clamp( p.flCloudCoverage, 0.0f, 1.0f );
+	const float flPartlyW = WeatherSmoothStep01( ( flCov - 0.18f ) / 0.34f );
+	const float flOvercastW = WeatherSmoothStep01( ( flCov - 0.58f ) / 0.32f );
+	const float flRainW = WeatherSmoothStep01( p.flRain / 0.65f );
+	const float flStormW = WeatherSmoothStep01( ( p.flRain - 0.60f ) / 0.35f ) * WeatherSmoothStep01( p.flLightning / 1.2f );
+
+	const float flSunAlt = pSys->GetSunAltitude();
+	const float flSunsetRise = WeatherSmoothStep01( ( flSunAlt + 4.0f ) / 6.0f );
+	const float flSunsetFall = 1.0f - WeatherSmoothStep01( ( flSunAlt - 3.0f ) / 12.0f );
+	const float flSunsetW = flSunsetRise * flSunsetFall * ( 1.0f - flRainW * 0.70f );
+	const float flNightW = Clamp( pSys->GetNightFactor(), 0.0f, 1.0f );
+
+	WeatherGradeMood_t mood = kClear;
+	LerpGradeMood( mood, kPartly, flPartlyW, mood );
+	LerpGradeMood( mood, kOvercast, flOvercastW, mood );
+	LerpGradeMood( mood, kRain, flRainW, mood );
+	LerpGradeMood( mood, kStorm, flStormW, mood );
+	LerpGradeMood( mood, kSunset, flSunsetW, mood );
+	LerpGradeMood( mood, kNight, flNightW, mood );
+
+	// Blend toward the active stock HL2/EP1/EP2 skybox color grade while matching its preset
+	const float flSkyW = pSys->GetEffectiveSkyProfileWeight();
+	if ( flSkyW > 0.001f )
+	{
+		const SkyProfile_t &prof = SkyProfile_Get( pSys->GetSkyProfile() );
+		const WeatherGradeMood_t skyMood = {
+			{ prof.flGradeShadow[0], prof.flGradeShadow[1], prof.flGradeShadow[2] },
+			prof.flGradeShadowLift,
+			{ prof.flGradeMid[0], prof.flGradeMid[1], prof.flGradeMid[2] },
+			prof.flGradeVibrance,
+			{ prof.flGradeHigh[0], prof.flGradeHigh[1], prof.flGradeHigh[2] },
+			prof.flGradeContrast
+		};
+		LerpGradeMood( mood, skyMood, flSkyW, mood );
+	}
+
+	outShadowLift.Init(
+		Clamp( mood.shd[0], 0.88f, 1.15f ),
+		Clamp( mood.shd[1], 0.88f, 1.15f ),
+		Clamp( mood.shd[2], 0.88f, 1.15f ),
+		Clamp( mood.lift, -0.012f, 0.0f ) );
+	outMidVibrance.Init(
+		Clamp( mood.mid[0], 0.88f, 1.15f ),
+		Clamp( mood.mid[1], 0.88f, 1.15f ),
+		Clamp( mood.mid[2], 0.88f, 1.15f ),
+		Clamp( mood.vib, -0.10f, 0.12f ) );
+	outHighContrast.Init(
+		Clamp( mood.hi[0], 0.84f, 1.15f ),
+		Clamp( mood.hi[1], 0.84f, 1.15f ),
+		Clamp( mood.hi[2], 0.84f, 1.15f ),
+		Clamp( mood.contrast, 1.00f, 1.10f ) );
 }
 
 // ---------------------------------------------------------------------------
@@ -1815,17 +1971,57 @@ bool WeatherRender_IsGodRaysVisible()
 	return s_bGodRaysVisible;
 }
 
+void WeatherRender_SetCommittedGlobalLight( const lightData_Global_t &light )
+{
+	s_committedGlobalLight = light;
+	s_bCommittedGlobalLightValid = true;
+}
+
+void WeatherRender_SetSkyVisible( bool bVisible )
+{
+	s_bMainViewSkyVisible = bVisible;
+}
+
+bool WeatherRender_IsSkyVisible()
+{
+	return s_bMainViewSkyVisible;
+}
+
+float WeatherRender_GetSunShaftNightFade( const CViewSetup &view )
+{
+	C_WeatherSystem *pSys = GetWeatherSystem();
+	if ( !pSys || !pSys->IsActive() )
+		return 1.0f;
+	const float flNight = pSys->GetNightFactor();
+	const float flFog = pSys->GetParams().flFogDensity;
+	if ( flNight <= 0.3f || flFog >= 0.04f )
+		return 1.0f;
+	const float flDryNight = WeatherSmoothStep01( ( flNight - 0.3f ) / 0.4f )
+		* ( 1.0f - WeatherSmoothStep01( flFog / 0.04f ) );
+	Vector vecLightDir = s_vecSkyLightDir.AsVector3D();
+	if ( vecLightDir.NormalizeInPlace() < 1e-4f )
+		return 1.0f;
+	Vector vecFwd;
+	AngleVectors( view.angles, &vecFwd );
+	const float flDot = DotProduct( vecFwd, vecLightDir );
+	// Wide angular fade (dot -0.15 .. +0.30, ~27 deg) eliminates any binary pop when pitching in 3rd person on clear dry nights
+	const float flMoonFacing = WeatherSmoothStep01( ( flDot + 0.15f ) / 0.45f );
+	return Lerp( flDryNight, 1.0f, flMoonFacing );
+}
+
 void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() || r_weather_sunshafts.GetInt() <= 0 || !g_pMatSunShafts || !pTarget )
 		return;
+	if ( !s_bMainViewSkyVisible )
+		return;
 
 	const WeatherParams_t &wp = pSys->GetParams();
 	if ( wp.flVolumetricDensity <= 0.001f )
 		return;
-	// Clear dry nights looking away from the moon produce sub-1/255 scattering (<0.001 linear): skip raymarch
-	if ( pSys->GetNightFactor() > 0.5f && wp.flFogDensity < 0.02f && !s_bGodRaysVisible )
+	const float flNightFade = WeatherRender_GetSunShaftNightFade( view );
+	if ( flNightFade <= 0.001f )
 		return;
 	// Opaque heavy rain/storm overcast decks (direct sun <=0.08 behind 95%+ dark clouds): skip invisible raymarch
 	static ConVarRef r_weather_sunshafts_overcast_cull_ref( "r_weather_sunshafts_overcast_cull" );
@@ -1849,12 +2045,25 @@ void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget )
 		}
 	}
 
+	const bool bScaleGlobalLight = ( flNightFade < 0.999f && s_bCommittedGlobalLightValid );
+	if ( bScaleGlobalLight )
+	{
+		lightData_Global_t scaledLight = s_committedGlobalLight;
+		scaledLight.diff.x *= flNightFade;
+		scaledLight.diff.y *= flNightFade;
+		scaledLight.diff.z *= flNightFade;
+		QUEUE_FIRE( CommitLightData_Global, scaledLight );
+	}
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->PushRenderTargetAndViewport( pTarget );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatSunShafts,
 		0, 0, w, h,
 		0, 0, w - 1, h - 1,
 		w, h );
+	if ( bScaleGlobalLight )
+	{
+		QUEUE_FIRE( CommitLightData_Global, s_committedGlobalLight );
+	}
 	// crepuscular rays through the cloud gaps, added on top (only with the sun / moon in view)
 	if ( s_bGodRaysVisible && r_weather_godrays.GetBool() && g_pMatGodRays && !g_pMatGodRays->IsErrorMaterial() )
 	{
@@ -1890,18 +2099,15 @@ bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCente
 	if ( !g_bRainMapValid || fabsf( g_flRainMapSize - flSize ) > 1.0f )
 		return true;
 
-	// Re-center before the camera drifts more than 5% of map size from g_vecRainMapCenter, so
-	// the camera-centered radial fade (<= 38%..42% of map size) always stays strictly inside the
-	// valid interior (even including the 512u wide SkyVis disk) with zero edge pop-in.
+	// Re-center before the camera drifts more than 12% of map size from g_vecRainMapCenter to reduce
+	// full-map (bNoVis=true) 2048^2 + SkyVis rebuilds while driving; radial fade stays comfortably inside.
 	const float flMoved = ( view.origin.AsVector2D() - g_vecRainMapCenter.AsVector2D() ).Length();
-	if ( flMoved > flSize * 0.05f || fabsf( vecCenter.z - g_vecRainMapCenter.z ) > 512.0f )
+	if ( flMoved > flSize * 0.12f || fabsf( vecCenter.z - g_vecRainMapCenter.z ) > 512.0f )
 		return true;
 
-	// Moving doors/props: avoid periodic 1-Hz full-map (bNoVis=true) 2048^2 + 25M-tap SkyVis spikes
-	// on clear stationary frames; camera movement > 5% of map size already triggers immediately above.
 	const C_WeatherSystem *pSys = GetWeatherSystem();
 	const bool bWetOrRain = pSys && pSys->IsActive() && ( pSys->GetParams().flRain > 0.01f || pSys->GetWetness() > 0.01f );
-	const float flRefreshInterval = bWetOrRain ? 3.0f : 15.0f;
+	const float flRefreshInterval = bWetOrRain ? 8.0f : 15.0f;
 	return ( gpGlobals->curtime - g_flRainMapTime ) > flRefreshInterval || gpGlobals->curtime < g_flRainMapTime;
 }
 
@@ -1933,6 +2139,7 @@ struct ForwardMatVar_t
 	IMaterial *pMat;
 	const char *pszVar;		// a string literal
 	Vector vecOrig;
+	bool bAllowDeferred;	// true for translucent DEFERRED_BRUSH cards falling back to forward LightmappedGeneric
 };
 static CUtlVector< ForwardMatVar_t > s_ForwardVars;
 static int s_nForwardMatCount = -1;
@@ -1976,7 +2183,7 @@ static IMaterialVar *FindForwardVar( IMaterial *pMat, const char *pszVar )
 // loaded, a shader replaced by the passthru) while the light was not 1 - the weather blending in
 // after a map load, an evening - multiplied the colors once more: the water's own color went
 // to black, "all the water is just transparent".
-static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector< ForwardMatVar_t > *pKnown = NULL )
+static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector< ForwardMatVar_t > *pKnown = NULL, bool bAllowDeferred = false )
 {
 	IMaterialVar *pVar = FindForwardVar( pMat, pszVar );
 	if ( !pVar )
@@ -2003,17 +2210,29 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 	v.pMat = pMat;
 	v.pszVar = pszVar;
 	v.vecOrig.Init( flVec[0], flVec[1], flVec[2] );
+	v.bAllowDeferred = bAllowDeferred;
 }
+
+static bool s_bForwardVarsDirtyQueued = false;
 
 static void RestoreForwardMaterials()
 {
-	for ( int i = 0; i < s_ForwardVars.Count(); i++ )
+	if ( ( s_ForwardVars.Count() > 0 || s_bForwardVarsDirtyQueued ) && materials )
 	{
-		const ForwardMatVar_t &v = s_ForwardVars[i];
-		IMaterialVar *pVar = FindForwardVar( v.pMat, v.pszVar );
-		if ( pVar )
-			pVar->SetVecValue( v.vecOrig.x, v.vecOrig.y, v.vecOrig.z );
-		v.pMat->DecrementReferenceCount();
+		// Flush queued material calls and enter non-queued mode before restoring variables and
+		// releasing references so mat_queue_mode 2 cannot leave raw CMaterialVar* SetVecValue
+		// functors pending past UncacheUnusedMaterials() during map unload or engine shutdown.
+		const MaterialLock_t hLock = materials->Lock();
+		for ( int i = 0; i < s_ForwardVars.Count(); i++ )
+		{
+			const ForwardMatVar_t &v = s_ForwardVars[i];
+			IMaterialVar *pVar = FindForwardVar( v.pMat, v.pszVar );
+			if ( pVar )
+				pVar->SetVecValue( v.vecOrig.x, v.vecOrig.y, v.vecOrig.z );
+			v.pMat->DecrementReferenceCount();
+		}
+		s_bForwardVarsDirtyQueued = false;
+		materials->Unlock( hLock );
 	}
 	s_ForwardVars.RemoveAll();
 	s_nForwardMatCount = -1;
@@ -2030,7 +2249,10 @@ static void ScanForwardMaterials()
 	{
 		IMaterialVar *pVar = FindForwardVar( known[i].pMat, known[i].pszVar );
 		if ( pVar )
+		{
 			pVar->SetVecValue( known[i].vecOrig.x, known[i].vecOrig.y, known[i].vecOrig.z );
+			s_bForwardVarsDirtyQueued = true;
+		}
 	}
 	s_ForwardVars.RemoveAll();
 
@@ -2076,6 +2298,65 @@ static void ScanForwardMaterials()
 			// shader multiplies in.)
 			AddForwardVar( pMat, V_stristr( pszShader, "VertexLitGeneric" ) ? "$color2" : "$color", &known );
 		}
+		else if ( pMat->IsTranslucent() && V_stricmp( pszShader, "DEFERRED_BRUSH" ) == 0 )
+		{
+			// Translucent SDK_LightmappedGeneric cards rewritten to DEFERRED_BRUSH (e.g. nature/trees_skybox01,
+			// nature/mountains_skybox01a, nature/mountain001, effects/citadel_destroyed_card_06) fall back to forward
+			// LightmappedGeneric at draw time; dim them alongside other forward translucent materials.
+			const char *pszName = pMat->GetName();
+			const bool bIsDecal = pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL );
+			const bool bIsSkyboxCard = pszName && ( V_stristr( pszName, "citadel_destroyed_card" )
+				|| V_stristr( pszName, "skybox" )
+				|| V_stristr( pszName, "nature/mountain" ) );
+			const bool bEmissiveOrAdd = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+				|| pMat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM )
+				|| ( pszName && ( V_stristr( pszName, "light" )
+					|| V_stristr( pszName, "glow" )
+					|| V_stristr( pszName, "beacon" )
+					|| V_stristr( pszName, "portal" )
+					|| V_stristr( pszName, "sign" )
+					|| V_stristr( pszName, "screen" )
+					|| V_stristr( pszName, "monitor" )
+					|| V_stristr( pszName, "citadel_core" ) ) );
+			if ( ( !bIsDecal || bIsSkyboxCard ) && !bEmissiveOrAdd )
+			{
+				AddForwardVar( pMat, "$envmaptint", &known, true );
+				AddForwardVar( pMat, "$color", &known, true );
+			}
+		}
+		else if ( V_stristr( pszShader, "VolumeClouds" ) )
+		{
+			// 3D skybox Combine superportal cloud rings ($model 1 $nofog 1): modulate via $color2.
+			AddForwardVar( pMat, "$color2", &known );
+		}
+		else if ( V_stristr( pszShader, "UnlitGeneric" ) )
+		{
+			// Dim passive 3D skybox mountain, horizon, distant Citadel, and cloud backdrop cards during
+			// rain, overcast, thunderstorm, and night without attenuating emissive/additive FX or UI.
+			const char *pszName = pMat->GetName();
+			if ( pszName
+				&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+				&& !V_stristr( pszName, "light" )
+				&& !V_stristr( pszName, "glow" )
+				&& !V_stristr( pszName, "beacon" )
+				&& !V_stristr( pszName, "portal" )
+				&& !V_stristr( pszName, "citadel_core" )
+				&& ( V_stristr( pszName, "mountains_skybox" )
+					|| V_stristr( pszName, "mountainrange_" )
+					|| V_stristr( pszName, "groundplane_" )
+					|| V_stristr( pszName, "nature/mountain" )
+					|| V_stristr( pszName, "citadel_destroyed_card" )
+					|| V_stristr( pszName, "effects/fake_fog" )
+					|| V_stristr( pszName, "cit_cloud" )
+					|| V_stristr( pszName, "skybox_card" )
+					|| V_stristr( pszName, "sky_card" )
+					|| V_stristr( pszName, "horizon_card" )
+					|| ( V_stristr( pszName, "nature/" ) && V_stristr( pszName, "skybox" ) )
+					|| V_stristr( pszName, "models/props_skybox/" ) ) )
+			{
+				AddForwardVar( pMat, V_stristr( pszName, "models/" ) ? "$color2" : "$color", &known );
+			}
+		}
 	}
 
 	for ( int i = 0; i < known.Count(); i++ )
@@ -2116,7 +2397,7 @@ static void UpdateForwardMaterials( float flScale )
 	// our scaled values): put the original values back, it isn't a forward one any more
 	bool bReplaced = false;
 	for ( int i = 0; i < s_ForwardVars.Count() && !bReplaced; i++ )
-		bReplaced = IsDeferredShaderMaterial( s_ForwardVars[i].pMat );
+		bReplaced = !s_ForwardVars[i].bAllowDeferred && IsDeferredShaderMaterial( s_ForwardVars[i].pMat );
 
 	bool bRescan = s_bForwardForceRescan || bReplaced || materials->GetNumMaterials() != s_nForwardMatCount;
 	s_bForwardForceRescan = false;
@@ -2157,6 +2438,7 @@ static void UpdateForwardMaterials( float flScale )
 			continue;
 		const float f = !V_strcmp( v.pszVar, "$envmaptint" ) ? flGammaEnv : flGamma;
 		pVar->SetVecValue( v.vecOrig.x * f, v.vecOrig.y * f, v.vecOrig.z * f );
+		s_bForwardVarsDirtyQueued = true;
 	}
 }
 
@@ -2183,6 +2465,7 @@ public:
 
 	virtual void Shutdown()
 	{
+		RestoreForwardMaterials();
 		DestroyRainMesh();
 		DestroyMotesMesh();
 		if ( g_pMatMotes ) { g_pMatMotes->DecrementReferenceCount(); g_pMatMotes = NULL; }

@@ -1534,9 +1534,10 @@ bool C_BasePlayer::DrawingLegs() const
 	if (cl_playermodel_legs_override.GetInt() > -1)
 		return cl_playermodel_legs_override.GetBool();
 
-	// For now, don't draw legs if looking up in any way
-	// (fixes issues with some animations causing clipping with chest)
-	if (GetAbsAngles().x < 0.0f)
+	// For now, don't draw legs in camera views if looking up in any way
+	// (fixes issues with some animations causing clipping with chest), but keep the
+	// local player model active in deferred shadow views so looking up never deletes its shadow.
+	if ( CurrentViewID() != VIEW_DEFERRED_SHADOW && GetAbsAngles().x < 0.0f )
 		return false;
 
 	return m_bDrawPlayerLegs;
@@ -1627,11 +1628,20 @@ void C_BasePlayer::FirstPersonModelData_t::ParseModelData( C_BasePlayer *pPlayer
 //-----------------------------------------------------------------------------
 // Purpose:	move position and rotation transforms into global matrices
 //-----------------------------------------------------------------------------
+static int s_iLocalPlayerBoneEnt = -1;
+static bool s_bLocalPlayerBonesScaledForFP = false;
+
 void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
 	BaseClass::BuildTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed );
 
-	if (DrawingLegs() && InPerspectiveView() && InFirstPersonView())
+	if ( IsLocalPlayer() )
+	{
+		s_iLocalPlayerBoneEnt = entindex();
+		s_bLocalPlayerBonesScaledForFP = false;
+	}
+
+	if ( CurrentViewID() != VIEW_DEFERRED_SHADOW && DrawingLegs() && InPerspectiveView() && InFirstPersonView() )
 	{
 		//BuildFirstPersonMeathookTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed, "ValveBiped.Bip01_Head1" );
 
@@ -1641,6 +1651,8 @@ void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternio
 			// (since we typically just cull stuff influenced by viewmodels and upper-body weapon posture, like arms)
 			if ((GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW )) || GetUseEntity())
 			{
+				if ( IsLocalPlayer() )
+					s_bLocalPlayerBonesScaledForFP = true;
 				matrix3x4_t *pFirstZero = NULL;
 				
 				for (int nMap = 0; nMap < FirstPersonModelData_t::BoneScales_Max; nMap++)
@@ -1691,7 +1703,11 @@ bool C_BasePlayer::ShouldDraw()
 	// We have to "always draw" a player with m_bDrawPlayerModelExternally in order to show up in whatever rendering list all of the views use, 
 	// but we can't put this in ShouldDrawThisPlayer() because we would have no way of knowing if it stomps the other checks that draw the player model anyway.
 	// As a result, we have to put it here in the central ShouldDraw() function. DrawModel() makes sure we only draw in non-main views and nothing's drawing the model anyway.
-	return (ShouldDrawThisPlayer() || DrawingPlayerModelExternally() || DrawingLegs()) && BaseClass::ShouldDraw();
+	// Keep the player registered in the client leaf system even while pitching upward (< 0 deg)
+	// when first-person legs are enabled so VIEW_DEFERRED_SHADOW still collects and renders its shadow;
+	// DrawModel() suppresses rendering in VIEW_MAIN whenever DrawingLegs() returns false.
+	const bool bShadowLegsEligible = ( cl_playermodel_legs_override.GetInt() > -1 ) ? cl_playermodel_legs_override.GetBool() : m_bDrawPlayerLegs;
+	return (ShouldDrawThisPlayer() || DrawingPlayerModelExternally() || DrawingLegs() || bShadowLegsEligible) && BaseClass::ShouldDraw();
 #else
 	return ShouldDrawThisPlayer() && BaseClass::ShouldDraw();
 #endif
@@ -1702,13 +1718,31 @@ extern int g_iDeferredShadowExcludeEntIndex;
 
 int C_BasePlayer::DrawModel( int flags )
 {
-	// Don't render this entity in the deferred shadow pass if it's the shadow-excluded entity (e.g. flashlight owner)
-	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW && entindex() == g_iDeferredShadowExcludeEntIndex )
-		return 0;
+	// Don't render this entity in the deferred shadow pass if it's the shadow-excluded entity (e.g. flashlight owner).
+	// Otherwise render the full player body in shadow depth passes regardless of upward camera pitch.
+	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW )
+	{
+		if ( entindex() == g_iDeferredShadowExcludeEntIndex )
+			return 0;
+#ifdef MAPBASE
+		if ( DrawingLegs() || DrawingPlayerModelExternally() )
+		{
+			// Rebuild full unscaled skeleton once when transitioning from FP-scaled VIEW_MAIN bones
+			// into deferred shadow passes so head/arms/torso always cast complete shadows.
+			if ( IsLocalPlayer() && s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
+				InvalidateBoneCache();
+			return BaseClass::DrawModel( flags );
+		}
+#endif
+	}
 
 #ifdef MAPBASE
 	if (DrawingLegs() && InFirstPersonView() && InPerspectiveView())
 	{
+		const bool bWantsFPScale = cl_playermodel_legs_scale_bones.GetBool()
+			&& ( ( GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW ) ) || GetUseEntity() );
+		if ( IsLocalPlayer() && bWantsFPScale && !s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
+			InvalidateBoneCache();
 		// HL2RPM: the deferred G-buffer marks the first person body: the shadow maps get the
 		// whole model (head and arms included) while this view scales them away, and the
 		// hidden head and shoulders shadowed the visible torso and legs (defpass_gbuffer)

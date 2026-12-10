@@ -58,6 +58,9 @@ const float4 g_vecVolQTex	: register( c11 );	// xy = 1/wQ, 1/hQ, zw = wQ, hQ
 const float4 g_vecVolMip2SB	: register( c12 );	// xy = mip2Scale, zw = mip2Bias
 const float4 g_vecVolMip2Lim: register( c13 );	// xy = mip2Min, zw = mip2Max
 #endif
+const float4 g_vecGradeShadow : register( c14 ); // rgb shadow tint (1=identity), w shadow lift (0=identity)
+const float4 g_vecGradeMid    : register( c15 ); // rgb midtone tint (1=identity), w selective vibrance (0=identity)
+const float4 g_vecGradeHigh   : register( c16 ); // rgb highlight tint (1=identity), w linear pivot contrast (1=identity)
 
 struct PS_INPUT
 {
@@ -162,7 +165,7 @@ float4 main( const PS_INPUT In ) : COLOR
 #if OPTICAL_FX
 	// Optical lateral chromatic aberration (applied gently AFTER SSSSS as delta offset so skin scatter is preserved!)
 	[branch]
-	if ( g_vecLens.z > 0.0 && dc2 > 0.04 )
+	if ( g_vecLens.z > 0.0001 && dc2 > 0.04 )
 	{
 		const float2 ca = dc * ( dc2 * ( 4.0 * g_vecLens.z ) ) * t;
 		const float rTap = tex2Dlod( sFrame, float4( saturate( uv - ca ), 0, 0 ) ).r;
@@ -206,7 +209,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mScale + mBias, mMin, mMax ), 0.0f, 0.0f ) ).x;
 
 			const float4 dQ4 = float4( d00, d10, d01, d11 );
-			const float flatTol = max( dFull * 0.015f, 2.5f );
+			const float flatTol = max( dFull * 0.035f, 4.0f );
 			const float dQMin = min( min( d00, d10 ), min( d01, d11 ) );
 			const float dQMax = max( max( d00, d10 ), max( d01, d11 ) );
 			const bool bAllSky = bSkyFull && ( dQMax <= 0.1f );
@@ -271,18 +274,20 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// Karis HDR bloom + gated lens dirt (skip sDirt fetch when unused!)
 	const float3 bloom = PostSanitizeHDR( tex2D( sBloom, min( uv * g_vecTexel.zw + g_vecUV.xy, g_vecBloom.zw ) ).rgb, 64.0 );
+	const bool bHasBloom = ( g_vecBloom.y > 0.0005 && dot( bloom, 1.0 ) > 0.001 );
 #if OPTICAL_FX
-	const float sunSeen = saturate( metering.b );
+	const float sunSeenRaw = saturate( metering.b );
+	const float sunSeen = sunSeenRaw * sunSeenRaw * ( 3.0 - 2.0 * sunSeenRaw );
 	const bool bDoFlare = ( g_vecFlare.z * sunSeen > 0.0 );
 	const bool bDoGlare = ( dot( g_vecGlare.rgb, 1.0 ) * sunSeen > 0.002 );
 	float dirt = 0.0;
 	[branch]
-	if ( g_vecBloom.y > 0.0005 || bDoFlare || bDoGlare )
+	if ( bHasBloom || bDoFlare || bDoGlare )
 		dirt = tex2Dlod( sDirt, float4( uv, 0, 0 ) ).r;
 #else
 	float dirt = 0.0;
 	[branch]
-	if ( g_vecBloom.y > 0.0005 )
+	if ( bHasBloom )
 		dirt = tex2Dlod( sDirt, float4( uv, 0, 0 ) ).r;
 #endif
 	lin += bloom * ( g_vecBloom.x + dirt * g_vecBloom.y );
@@ -338,15 +343,25 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( bDoGlare )
 	{
 		const float dg = length( ( uv - g_vecFlare.xy ) * float2( g_vecTint.w, 1.0 ) );
-		const float glare = 0.6 * exp2( -dg * dg * ( 1.44269504 / ( 0.05 * 0.05 ) ) ) + 0.16 * exp2( -dg * ( 1.44269504 / 0.15 ) );
+		const float glare = 0.42 * exp2( -dg * dg * ( 1.44269504 / ( 0.05 * 0.05 ) ) ) + 0.11 * exp2( -dg * ( 1.44269504 / 0.15 ) );
 		lin += g_vecGlare.rgb * ( sunSeen * glare * ( 0.85 + 0.5 * dirt ) );
 	}
 #endif
 
-	// Optical lens vignette & linear white balance before filmic tonemap
+	// Optical lens vignette, linear white balance & 3-way weather/skybox split-tone grading (identity when 1,1,1,0 / 1,1,1,0 / 1,1,1,1)
 	const float2 dv = dc * float2( g_vecTint.w, 1.0 );
 	lin *= 1.0 - g_vecLens.x * smoothstep( 0.35, 1.05, length( dv ) * 1.15 );
 	lin *= g_vecTint.rgb;
+	{
+		// Zero-SFU, branch-free 3-way split-tone & black-preserving 18%-pivot contrast (exact identity at defaults)
+		const float gLum = dot( lin, g_vecLumWeights );
+		const float wShad = saturate( 1.0 - gLum * ( 1.0 / 0.36 ) );
+		const float wHigh = saturate( ( gLum - 0.28 ) * ( 1.0 / 0.77 ) );
+		const float3 gradeGain = g_vecGradeMid.rgb + ( g_vecGradeShadow.rgb - g_vecGradeMid.rgb ) * wShad + ( g_vecGradeHigh.rgb - g_vecGradeMid.rgb ) * wHigh;
+		const float gRel = gLum * ( 1.0 / 0.18 );
+		const float cGain = 1.0 + ( g_vecGradeHigh.w - 1.0 ) * saturate( gRel ) * ( min( gRel, 2.5 ) - 1.0 );
+		lin = max( lin * ( gradeGain * cGain ) + g_vecGradeShadow.w * ( wShad * 0.06 ), 0.0 );
+	}
 
 	// Filmic HDR -> Display sRGB [0, 1] tonemapping (compile-time specialized via TONEMAP_MODE)
 	float3 o;
@@ -378,6 +393,16 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Exact IEC 61966-2-1 sRGB encoding
 	o = PostLinearToSRGB( lin );
 #endif
+
+	// Selective display-space vibrance (enriches muted sky/foliage without oversaturating vivid reds/skin; 0 = uniform skip)
+	[branch]
+	if ( abs( g_vecGradeMid.w ) > 0.001 )
+	{
+		const float vMax = max( o.r, max( o.g, o.b ) );
+		const float vMin = min( o.r, min( o.g, o.b ) );
+		const float vL = dot( o, g_vecLumWeights );
+		o = saturate( lerp( vL.xxx, o, 1.0 + g_vecGradeMid.w * ( 1.0 - ( vMax - vMin ) ) ) );
+	}
 
 	// Optional S-curve contrast in sRGB space (default 0 for AgX/ACES)
 	[branch]

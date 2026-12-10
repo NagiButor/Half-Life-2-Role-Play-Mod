@@ -116,10 +116,8 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, ( !bDebug && bHDRScene ) ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( weather_post_ps30 );
 
-			if ( !bCameraOutdoor )
-				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
-			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_BLACK );
+			// Always bind sNormals so CAMERA_OUTDOOR == 1 can detect 16x 3D skybox pixels beyond 4000u (0 reads <= 4000u)
+			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
 			if ( bDebug && GetDeferredExt()->GetTexture_RainMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_RainMap() );

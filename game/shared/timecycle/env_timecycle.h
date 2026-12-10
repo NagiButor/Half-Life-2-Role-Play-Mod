@@ -35,6 +35,8 @@ public:
 
 	void SetTimeOfDayHours( float hours );
 	void SetTimeScale( float scale );
+	void SetAutoSpawned( bool bAuto ) { m_bAutoSpawned = bAuto; }
+	void ApplySkyProfileTime( float flStartHour, bool bUseSunDir, float flSunYawDeg );
 
 	// HL2RPM: game hours that pass per real second (used by env_weather durations)
 	float GetHoursPerSecond() const { return ( m_flDayLengthSeconds > 0.0f ) ? ( 24.0f / m_flDayLengthSeconds ) * m_flTimeScale * TimecycleSpeedScale() : 0.0f; }
@@ -53,6 +55,7 @@ private:
 	float m_flAzimuthOffsetDeg;
 	float m_flTwilightHours;
 	float m_flNightAltitudeDeg;
+	bool m_bAutoSpawned;
 #endif
 
 private:

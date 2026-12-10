@@ -11,6 +11,7 @@
 #include "view_scene.h"
 #include "toolframework_client.h"
 #include "model_types.h"
+#include "studio.h"
 #include "view.h"
 #include "viewpostprocess.h"
 #include "ivieweffects.h"
@@ -163,13 +164,126 @@ static bool s_bGlobalLightSmoothed = false;
 static bool s_bMainViewSkySkipActive = false;
 static bool s_bHDRSceneActive = false;
 
+static ConVar r_deferred_indoor_sky_skip( "r_deferred_indoor_sky_skip", "1", FCVAR_ARCHIVE,
+	"Skip outdoor sky/sun/rain deferred passes (csm, rainmap, wet_gbuf, puddlerefl, vol_sun, sun_pbr coarse CSM) when no 2D/3D skybox is in view PVS" );
+static ConVar r_deferred_env_probe_interval_steady( "r_deferred_env_probe_interval_steady", "6", FCVAR_ARCHIVE,
+	"Frames between single-face environment probe updates when the camera is stationary", true, 1.0f, true, 60.0f );
+static ConVar r_deferred_env_probe_interval_move( "r_deferred_env_probe_interval_move", "5", FCVAR_ARCHIVE,
+	"Frames between single-face environment probe updates while moving (>64u)", true, 1.0f, true, 60.0f );
+static ConVar r_deferred_env_probe_teleport_defer( "r_deferred_env_probe_teleport_defer", "3", FCVAR_ARCHIVE,
+	"Frames to defer environment probe capture after a large camera teleport (>512u)", true, 0.0f, true, 16.0f );
+static ConVar r_deferred_sky3d_restore_depth( "r_deferred_sky3d_restore_depth", "0", FCVAR_ARCHIVE,
+	"Restore 3D skybox HW Z-buffer via HL2RPM_DEPTHALPHA MODE=3 oDepth pass around sky3d_fwd (prefer r_deferred_sky3d_zprepass 1)" );
+static ConVar r_deferred_sky3d_zprepass( "r_deferred_sky3d_zprepass", "1", FCVAR_ARCHIVE,
+	"Restore 3D skybox HW Z-buffer via zero-oDepth opaque depth-only pass on (stencil & 0x05)==0x01 + ClearBuffersObeyStencil reset (skipped automatically when sky3d has 0 opaque pixels)" );
+static ConVar r_deferred_steep_down_sky_cull( "r_deferred_steep_down_sky_cull", "1", FCVAR_ARCHIVE,
+	"Skip volumetric clouds and atmospheric sun shafts when the entire top frustum edge points strictly below the horizon" );
+static ConVar r_csm_static_c0_interval( "r_csm_static_c0_interval", "3", FCVAR_ARCHIVE,
+	"Frames between Cascade 0 redraws when camera, sun, and nearby visible NPCs/players/moving physics are stationary (0/1 = every frame)", true, 1.0f, true, 16.0f );
+
+// Saved main-view & 3D-skybox projection constants for thread-safe QUEUE_FIRE sky3d HW Z/stencil restore
+static bool s_bMainCommonValid = false;
+static Vector s_vecMainCommonOrigin = vec3_origin;
+static Vector s_vecMainCommonFwd( 1, 0, 0 );
+static float s_flMainCommonNear = 7.0f;
+static float s_flMainCommonFar = 16384.0f;
+static VMatrix s_matMainCommonFrustum;
+#if DEFCFG_BILATERAL_DEPTH_TEST
+static VMatrix s_matMainCommonWorldToDepthTex;
+#endif
+
+static bool s_bSky3dProjValid = false;
+static Vector s_vecSky3dOrigin = vec3_origin;
+static Vector s_vecSky3dFwd( 1, 0, 0 );
+static float s_flSky3dNear = 2.0f;
+static float s_flSky3dFar = MAX_TRACE_LENGTH;
+static float s_flSky3dScale = 16.0f;
+
+static int s_iProbeInitRemaining = 0;
+static int s_iProbeStepFace = 0;
+static int s_iProbeDeferFrames = 0;
+
+static int s_iLastOccWorldListFrame = -1;
+static Vector s_vecLastOccOrigin = vec3_origin;
+static QAngle s_angLastOccAngles = vec3_angle;
+static float s_flLastOccFov = 0.0f;
+static float s_flLastOccAspect = 0.0f;
+static int s_iLastOccForceLeaf = -999;
+
+static const int kNumSky3dOccQueries = 3;
+static OcclusionQueryObjectHandle_t s_hSky3dOccQuery[ kNumSky3dOccQueries ] = {
+	INVALID_OCCLUSION_QUERY_OBJECT_HANDLE,
+	INVALID_OCCLUSION_QUERY_OBJECT_HANDLE,
+	INVALID_OCCLUSION_QUERY_OBJECT_HANDLE
+};
+static bool s_bSky3dOccInFlight[ kNumSky3dOccQueries ] = { false, false, false };
+static int s_iSky3dOccFrame[ kNumSky3dOccQueries ] = { -100, -100, -100 };
+static int s_iSky3dOpaquePixels = -1; // -1 = unknown (conservatively assume opaque sky3d geometry exists)
+static int s_iSky3dOccLastIssuedFrame = -1;
+struct SmallShadowCasterEntry_t
+{
+	bool bKept;
+	int iLastFrame;
+};
+static CUtlMap< uintp, SmallShadowCasterEntry_t > s_SmallShadowCasterKept( DefLessFunc( uintp ) );
+
+static float ComputeViewFrustumTopRayZ( const CViewSetup &view )
+{
+	Vector vecFwd, vecRight, vecUp;
+	AngleVectors( view.angles, &vecFwd, &vecRight, &vecUp );
+	const float flAspect = ( view.m_flAspectRatio > 0.01f ) ? view.m_flAspectRatio
+		: ( (float)Max( view.width, 1 ) / (float)Max( view.height, 1 ) );
+	const float flTanX = tanf( DEG2RAD( clamp( view.fov, 1.0f, 170.0f ) * 0.5f ) );
+	const float flTanY = flTanX / flAspect;
+	Vector vecTC = vecFwd + vecUp * flTanY;
+	Vector vecTL = vecTC - vecRight * flTanX;
+	Vector vecTR = vecTC + vecRight * flTanX;
+	vecTC.NormalizeInPlace();
+	vecTL.NormalizeInPlace();
+	vecTR.NormalizeInPlace();
+	return Max( vecTC.z, Max( vecTL.z, vecTR.z ) );
+}
+
+static bool IsWorldFogOverridden()
+{
+	static ConVarRef fog_override( "fog_override" );
+	return fog_override.IsValid() && fog_override.GetInt() != 0;
+}
+
+static bool ApplyMainForwardWeatherFog()
+{
+	float flStart = 0.0f, flEnd = 0.0f, flMaxDensity = 0.0f;
+	float fogColor[3] = { 0.0f, 0.0f, 0.0f };
+	if ( !WeatherRender_GetForwardFog( flStart, flEnd, flMaxDensity ) || !WeatherRender_GetSkyboxFogColor( fogColor ) )
+		return false;
+	// Use the weather system's own linear fog span instead of clamping with tight dark-tinted map fogend
+	// (e.g. ep2_outland_06 fogend=5000 with dark slate 60/73/87 combined with bright sky-horizon fog color
+	// inflated tools/toolsblack areaportal brushes into flat bright grey polygons at 1556u).
+	// Note: shaderapidx9 already linearizes FogColor3fv(gamma) into g_LinearFogColor (c29).
+	CMatRenderContextPtr pRC( materials );
+	pRC->FogMode( MATERIAL_FOG_LINEAR );
+	pRC->FogColor3fv( fogColor );
+	pRC->FogStart( flStart );
+	pRC->FogEnd( flEnd );
+	pRC->FogMaxDensity( flMaxDensity );
+	return true;
+}
+
+void DeferredModelMatCache_Clear();
+extern int DeferredMaterials_GetReplaceGeneration();
+extern bool DeferredMaterials_TryReplaceMaterial( IMaterial *pMat );
+extern bool DeferredShadowCache_IsFrozenSpotCurrent( int iEntry, const def_light_t *pLight, int iResolution );
+extern bool DeferredPostFX_DrawSMAA( const CViewSetup &view, ITexture *pSourceTex );
+static void DeferredRestoreSky3dHWDepth( int w, int h, bool bWriteStencil );
+static void DeferredResetSky3dHWDepthToFar( int w, int h );
+
 // HL2RPM: smart sun-angle quantization for CSM stability (eliminates crawling shadow-edge
 // stairs while the timecycle continuously rotates the sun; sky/atmosphere stay continuous).
 static ConVar r_csm_sun_snap_deg( "r_csm_sun_snap_deg", "0.35", FCVAR_ARCHIVE,
 	"HL2RPM: hold sun shadow direction fixed until the sun moves by this many degrees (0 = continuous, eliminates crawling shadow edges)", true, 0.0f, true, 5.0f );
 static ConVar r_csm_sun_snap_move( "r_csm_sun_snap_move", "1", FCVAR_ARCHIVE,
 	"HL2RPM: quietly catch up quantized sun shadow direction while the camera or player is moving" );
-static ConVar r_csm_sun_snap_move_deg( "r_csm_sun_snap_move_deg", "0.08", FCVAR_ARCHIVE,
+static ConVar r_csm_sun_snap_move_deg( "r_csm_sun_snap_move_deg", "0.20", FCVAR_ARCHIVE,
 	"HL2RPM: minimum sun angle drift (degrees) before catching up during camera/player motion", true, 0.01f, true, 2.0f );
 static ConVar r_csm_sun_snap_debug( "r_csm_sun_snap_debug", "0", 0,
 	"Dev: log when the quantized CSM sun direction steps" );
@@ -355,7 +469,12 @@ void SetClearColorToFogColor()
 	unsigned char ucFogColor[3];
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->GetFogColor( ucFogColor );
-	if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
+	if ( s_bHDRSceneActive )
+	{
+		for ( int i = 0; i < 3; i++ )
+			ucFogColor[i] = (unsigned char)clamp( (int)( GammaToLinear( (float)ucFogColor[i] * ( 1.0f / 255.0f ) ) * 255.0f + 0.5f ), 0, 255 );
+	}
+	else if ( g_pMaterialSystemHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER )
 	{
 		float scale = LinearToGammaFullRange( pRenderContext->GetToneMappingScaleLinear().x );
 		ucFogColor[0] *= scale;
@@ -533,7 +652,12 @@ class CBaseWorldViewDeferred : public CRendering3dView
 {
 	DECLARE_CLASS( CBaseWorldViewDeferred, CRendering3dView );
 protected:
-	CBaseWorldViewDeferred(CViewRender *pMainView) : CRendering3dView( pMainView ), m_bRenderablesListBuilt( false ) {}
+	CBaseWorldViewDeferred(CViewRender *pMainView) : CRendering3dView( pMainView ),
+		m_bRenderablesListBuilt( false ),
+		m_bFilterGBufferForceOpaque( false ),
+		m_bFilterForwardOnlyOpaque( false ),
+		m_bSkipIgnoreZ( false ),
+		m_bOnlyIgnoreZ( false ) {}
 
 	virtual bool	AdjustView( float waterHeight );
 
@@ -555,6 +679,7 @@ protected:
 	// HL2RPM: the main G-buffer view also draws the opaque parts of translucent models and
 	// the detail sprites (grass) into the G-buffer
 	virtual bool	IsMainGBufferView() const { return false; }
+	virtual bool	IsSkyboxView() const { return false; }
 
 	// HL2RPM: the composite of a view with the weather pass (wet surfaces, fog). Whatever
 	// belongs to the opaque scene - the opaque meshes of "translucent" models, props fading
@@ -567,11 +692,13 @@ protected:
 	bool			DrawDetailSpritesOpaque();
 	// HL2RPM: the grass (detail sprites) into a shadow map - the nearest sun cascades
 	virtual bool	WantsDetailSpriteShadows() const { return false; }
+	virtual float	GetDetailSpriteShadowDist() const;
 	void			DrawDetailSpriteShadowCasters();
 
 	// HL2RPM: shadow views skip casters whose angular size from the camera is below this
 	// (their shadow would be a couple of pixels) - 0 = keep everything
 	virtual float	GetShadowCasterCullRatio() { return 0.0f; }
+	virtual int		GetShadowCascadeIndex() const { return -1; }
 	void			CullSmallShadowCasters();
 
 protected:
@@ -581,6 +708,10 @@ protected:
 
 	// HL2RPM: DrawSetup built this view's renderables list (it does only with entities)
 	bool m_bRenderablesListBuilt;
+	bool m_bFilterGBufferForceOpaque;
+	bool m_bFilterForwardOnlyOpaque;
+	bool m_bSkipIgnoreZ;
+	bool m_bOnlyIgnoreZ;
 
 	// HL2RPM: a shadow map is drawn (the main view's G-buffer pass runs DrawExecute with
 	// bShadowDepth set as well: it means "depth-like pass", not "shadow map")
@@ -754,6 +885,7 @@ public:
 	  {
 	  }
 
+	virtual bool	IsSkyboxView() const { return true; }
 	bool			Setup( const CViewSetup &view, bool bGBuffer, SkyboxVisibility_t *pSkyboxVisible );
 	void			Draw();
 
@@ -973,8 +1105,10 @@ public:
 
 	// the first cascade keeps everything (contact shadows up close)
 	virtual float	GetShadowCasterCullRatio();
+	virtual int		GetShadowCascadeIndex() const { return iCascadeIndex; }
 
 	virtual bool	WantsDetailSpriteShadows() const;
+	virtual float	GetDetailSpriteShadowDist() const;
 
 private:
 	int iCascadeIndex;
@@ -1015,15 +1149,16 @@ static ConVar r_csm_novis( "r_csm_novis", "1", 0, "Sun shadow cascades draw cast
 
 // HL2RPM: open maps with thousands of props rendered them into every sun cascade;
 // a prop far away that covers a few pixels casts a shadow of a few pixels
-static ConVar r_csm_caster_cull( "r_csm_caster_cull", "0.006", FCVAR_ARCHIVE,
-	"Distant sun shadow cascades skip props smaller than this fraction of their distance to the camera (0 = off)", true, 0.0f, true, 0.05f );
+static ConVar r_csm_caster_cull( "r_csm_caster_cull", "0.0025", FCVAR_ARCHIVE,
+	"Distant sun shadow cascades (C2/C3) skip props smaller than this fraction of their distance to the camera (0 = off)", true, 0.0f, true, 0.05f );
 
 float COrthoShadowView::GetShadowCasterCullRatio()
 {
-	// Scale sub-texel debris culling progressively on far cascades (C0=0, C1=1x, C2=1.6x, C3=2.2x of r_csm_caster_cull)
-	if ( iCascadeIndex <= 0 )
+	// Keep near and mid cascades (C0 and C1) completely free of small-caster culling so nearby
+	// poles/props never drop their shadows while moving; cull conservatively only on C2/C3.
+	if ( iCascadeIndex <= 1 )
 		return 0.0f;
-	static const float s_flCascadeCullScale[4] = { 0.0f, 1.0f, 1.6f, 2.2f };
+	static const float s_flCascadeCullScale[4] = { 0.0f, 0.0f, 1.4f, 2.0f };
 	const int iIdx = clamp( iCascadeIndex, 0, 3 );
 	return r_csm_caster_cull.GetFloat() * s_flCascadeCullScale[iIdx];
 }
@@ -1035,9 +1170,19 @@ static ConVar r_deferred_detail_shadows( "r_deferred_detail_shadows", "1", FCVAR
 static ConVar r_deferred_detail_shadows_dist( "r_deferred_detail_shadows_dist", "1200", 0,
 	"Grass shadows: the sprites within this distance of the eye cast them", true, 64.0f, true, 8192.0f );
 
+float CBaseWorldViewDeferred::GetDetailSpriteShadowDist() const
+{
+	return r_deferred_detail_shadows_dist.GetFloat();
+}
+
 bool COrthoShadowView::WantsDetailSpriteShadows() const
 {
 	return iCascadeIndex < r_deferred_detail_shadows.GetInt();
+}
+
+float COrthoShadowView::GetDetailSpriteShadowDist() const
+{
+	return Min( r_deferred_detail_shadows_dist.GetFloat(), GetCascadeInfo( iCascadeIndex ).flSplitFar + 64.0f );
 }
 
 void CBaseWorldViewDeferred::DrawDetailSpriteShadowCasters()
@@ -1050,7 +1195,7 @@ void CBaseWorldViewDeferred::DrawDetailSpriteShadowCasters()
 	const char *pszShader = ( pMat && pMat->IsPrecached() ) ? pMat->GetShaderName() : NULL;
 	if ( !pszShader || V_strnicmp( pszShader, "DEFERRED_", 9 ) != 0 )
 		return;
-	DetailObjectSystem()->RenderSpriteShadowCasters( MainViewOrigin(), r_deferred_detail_shadows_dist.GetFloat() );
+	DetailObjectSystem()->RenderSpriteShadowCasters( MainViewOrigin(), GetDetailSpriteShadowDist() );
 }
 
 class CDualParaboloidShadowView : public CBaseShadowView
@@ -1139,7 +1284,7 @@ public:
 	virtual bool	KeepsLastShadow()
 	{
 		return m_iCacheEntry >= 0 &&
-			DeferredShadowCache_IsCurrent( m_iCacheEntry, m_pLight, width, m_bRenderablesListBuilt ? m_pRenderablesList : NULL );
+			DeferredShadowCache_IsCurrent( m_iCacheEntry, m_pLight, width, m_bRenderablesListBuilt ? m_pRenderablesList : NULL, m_pLight ? m_pLight->IsHighPriorityShadow() : false );
 	}
 
 private:
@@ -1383,7 +1528,17 @@ void CBaseWorldViewDeferred::DrawSetup( float waterHeight, int nSetupFlags, floa
 	const bool bDrawReflection = ( nSetupFlags & DF_RENDER_REFLECTION ) != 0;
 	// HL2RPM: the leaves of the map behind the walls are left out of the main view's world lists
 	// (not the shadow views': what the eye can't see still casts its shadow into view)
-	const bool bOccludeWorld = !IsShadowMapView() && !bDrawReflection;
+	static ConVarRef r_worldlistcache( "r_worldlistcache" );
+	const bool bCacheLists = ShouldCacheLists() && ( !r_worldlistcache.IsValid() || r_worldlistcache.GetBool() );
+	const bool bMainVisDirty = static_cast< CDeferredViewRender * >( m_pMainView )->IsMainViewVisDirty();
+	const bool bWorldListAlreadyCached = bCacheLists && bDrawEntities && !bDrawReflection && !bMainVisDirty
+		&& s_iLastOccWorldListFrame == gpGlobals->framecount
+		&& s_iLastOccForceLeaf == iForceViewLeaf
+		&& s_vecLastOccOrigin == origin
+		&& s_angLastOccAngles == angles
+		&& s_flLastOccFov == fov
+		&& s_flLastOccAspect == m_flAspectRatio;
+	const bool bOccludeWorld = !IsShadowMapView() && !bDrawReflection && bDrawEntities && !bWorldListAlreadyCached;
 	bool bLeafLists = false;
 	{
 		CCPUProfScope profLists( IsShadowMapView() ? "sh_worldlists" : "v_worldlists" );
@@ -1392,10 +1547,21 @@ void CBaseWorldViewDeferred::DrawSetup( float waterHeight, int nSetupFlags, floa
 		if ( !bLeafLists )
 		{
 			if ( bOccludeWorld )
-				DeferredOcclusion_HideWorldLeaves( origin, angles );
+				DeferredOcclusion_HideWorldLeaves( origin, angles, fov, m_flAspectRatio );
 			BuildWorldRenderLists( bDrawEntities, iForceViewLeaf, ShouldCacheLists(), bShadowDepth && r_deferred_shadow_worldlists.GetBool(), bDrawReflection ? &waterHeight : NULL );
 			if ( bOccludeWorld )
+			{
 				DeferredOcclusion_RestoreWorldLeaves();
+				if ( bCacheLists )
+				{
+					s_iLastOccWorldListFrame = gpGlobals->framecount;
+					s_vecLastOccOrigin = origin;
+					s_angLastOccAngles = angles;
+					s_flLastOccFov = fov;
+					s_flLastOccAspect = m_flAspectRatio;
+					s_iLastOccForceLeaf = iForceViewLeaf;
+				}
+			}
 		}
 	}
 
@@ -1408,11 +1574,78 @@ void CBaseWorldViewDeferred::DrawSetup( float waterHeight, int nSetupFlags, floa
 		const bool bOptimized = bShadowDepth;
 		// HL2RPM: what the walls of the map hide from this camera is left out of the lists (not
 		// in the shadow views: what the eye can't see still casts its shadow into view)
-		DeferredOcclusion_SetCollecting( !IsShadowMapView() && DeferredOcclusion_IsForView( origin, angles ) );
+		DeferredOcclusion_SetCollecting( !IsShadowMapView() && DeferredOcclusion_IsForView( origin, angles, fov, m_flAspectRatio ) );
 		ClientLeafSystem_SetNoPortalTest( bLeafLists );
 		BuildRenderableRenderLists( bOptimized ? VIEW_SHADOW_DEPTH_TEXTURE : savedViewID );
 		ClientLeafSystem_SetNoPortalTest( false );
 		DeferredOcclusion_SetCollecting( false );
+
+		// HL2RPM (Phase 6): ensure the local player cannot vanish from nearby shadow depth passes
+		// when straddling a BSP leaf boundary missed by tight/cached BuildLeafListsOnly() or PVS.
+		if ( bShadowDepth && IsShadowMapView() && m_pRenderablesList )
+		{
+			extern int g_iDeferredShadowExcludeEntIndex;
+			C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
+			IClientRenderable *pLocalRend = pLocal ? pLocal->GetClientRenderable() : NULL;
+			if ( pLocal && pLocalRend && pLocal->GetModel() && !pLocal->IsEffectActive( EF_NODRAW )
+				&& pLocal->IsAlive() && pLocal->entindex() != g_iDeferredShadowExcludeEntIndex
+#ifdef MAPBASE
+				&& ( pLocal->DrawingLegs() || pLocal->DrawingPlayerModelExternally() )
+#endif
+				)
+			{
+				const Vector vecCenter = pLocal->WorldSpaceCenter();
+				bool bNearShadow = m_bOrtho;
+				if ( !bNearShadow )
+				{
+					const Vector vecDelta = vecCenter - origin;
+					if ( vecDelta.LengthSqr() <= ( zFar + 64.0f ) * ( zFar + 64.0f ) )
+					{
+						Vector vecFwd;
+						AngleVectors( angles, &vecFwd );
+						bNearShadow = ( DotProduct( vecDelta, vecFwd ) >= -48.0f );
+					}
+				}
+				if ( bNearShadow )
+				{
+					CClientRenderablesList::CEntry *pOpaque = m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_OPAQUE_ENTITY ];
+					const int nOpaque = m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_OPAQUE_ENTITY ];
+					bool bFound = false;
+					for ( int i = 0; i < nOpaque; i++ )
+					{
+						if ( pOpaque[ i ].m_pRenderable == pLocalRend )
+						{
+							bFound = true;
+							break;
+						}
+					}
+					if ( !bFound )
+					{
+						CClientRenderablesList::CEntry *pTrans = m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+						const int nTrans = m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+						for ( int i = 0; i < nTrans; i++ )
+						{
+							if ( pTrans[ i ].m_pRenderable == pLocalRend )
+							{
+								bFound = true;
+								break;
+							}
+						}
+					}
+					if ( !bFound && nOpaque < CClientRenderablesList::MAX_GROUP_ENTITIES )
+					{
+						CClientRenderablesList::CEntry entry;
+						Q_memset( &entry, 0, sizeof( entry ) );
+						entry.m_pRenderable = pLocalRend;
+						entry.m_iWorldListInfoLeaf = ( nOpaque > 0 ) ? pOpaque[ 0 ].m_iWorldListInfoLeaf : 0;
+						entry.m_TwoPass = 0;
+						entry.m_RenderHandle = pLocalRend->RenderHandle();
+						pOpaque[ nOpaque ] = entry;
+						m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_OPAQUE_ENTITY ] = nOpaque + 1;
+					}
+				}
+			}
+		}
 
 		if ( bShadowDepth )
 			CullSmallShadowCasters();
@@ -1433,6 +1666,27 @@ void CBaseWorldViewDeferred::CullSmallShadowCasters()
 		return;
 
 	const Vector &vecCamera = MainViewOrigin();
+	const int iCascade = GetShadowCascadeIndex();
+	const uintp uCascadeSalt = ( iCascade >= 0 ) ? ( (uintp)( iCascade + 1 ) * (uintp)0x9E3779B9u ) : 0u;
+	const float flDropRatio = flRatio * 0.80f;
+	const float flShowRatio = flRatio * 1.15f;
+	const int iCurFrame = gpGlobals->framecount;
+	if ( s_SmallShadowCasterKept.Count() > 8192 )
+	{
+		// Evict stale/oldest entries instead of flushing active hysteresis state across the whole map.
+		CUtlVector< uintp > staleKeys;
+		for ( int iMaxAge = 120; iMaxAge >= 15 && s_SmallShadowCasterKept.Count() > 6144; iMaxAge >>= 1 )
+		{
+			staleKeys.RemoveAll();
+			FOR_EACH_MAP_FAST( s_SmallShadowCasterKept, hCur )
+			{
+				if ( ( iCurFrame - s_SmallShadowCasterKept[ hCur ].iLastFrame ) > iMaxAge )
+					staleKeys.AddToTail( s_SmallShadowCasterKept.Key( hCur ) );
+			}
+			for ( int k = 0; k < staleKeys.Count(); k++ )
+				s_SmallShadowCasterKept.Remove( staleKeys[ k ] );
+		}
+	}
 	for ( int g = RENDER_GROUP_OPAQUE_STATIC_HUGE; g <= RENDER_GROUP_OPAQUE_ENTITY; g++ )
 	{
 		CClientRenderablesList::CEntry *pEntries = m_pRenderablesList->m_RenderGroups[g];
@@ -1444,10 +1698,30 @@ void CBaseWorldViewDeferred::CullSmallShadowCasters()
 			if ( pRenderable )
 			{
 				Vector vecMins, vecMaxs;
-				pRenderable->GetRenderBounds( vecMins, vecMaxs );
+				pRenderable->GetRenderBoundsWorldspace( vecMins, vecMaxs );
 				const float flRadius = ( vecMaxs - vecMins ).Length() * 0.5f;
-				const Vector vecCenter = pRenderable->GetRenderOrigin() + ( vecMins + vecMaxs ) * 0.5f;
-				if ( flRadius < vecCenter.DistTo( vecCamera ) * flRatio )
+				const Vector vecCenter = ( vecMins + vecMaxs ) * 0.5f;
+				const float flDist = vecCenter.DistTo( vecCamera );
+				const uintp uKey = (uintp)pRenderable ^ uCascadeSalt;
+				const unsigned short hIdx = s_SmallShadowCasterKept.Find( uKey );
+				bool bKeep = true;
+				if ( hIdx != s_SmallShadowCasterKept.InvalidIndex() )
+				{
+					SmallShadowCasterEntry_t &entry = s_SmallShadowCasterKept[ hIdx ];
+					bKeep = entry.bKept ? ( flRadius >= flDist * flDropRatio ) : ( flRadius >= flDist * flShowRatio );
+					entry.bKept = bKeep;
+					entry.iLastFrame = iCurFrame;
+				}
+				else
+				{
+					bKeep = ( flRadius >= flDist * flRatio );
+					if ( flRadius >= flDist * flDropRatio && flRadius <= flDist * flShowRatio )
+					{
+						SmallShadowCasterEntry_t entry = { bKeep, iCurFrame };
+						s_SmallShadowCasterKept.Insert( uKey, entry );
+					}
+				}
+				if ( !bKeep )
 					continue;
 			}
 			pEntries[nKept++] = pEntries[i];
@@ -1548,7 +1822,9 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 	{
 		CCPUProfScope profProps( bShadowDepth ? "sh_props" : "v_props" );
 		GPUPROF_SCOPE_IF( "c_props", bProfMain );
+		m_bFilterGBufferForceOpaque = IsMainGBufferView();
 		DrawOpaqueRenderablesDeferred( false );
+		m_bFilterGBufferForceOpaque = false;
 	}
 	g_bDeferredHoldRopes = false;
 
@@ -1624,7 +1900,7 @@ void CBaseWorldViewDeferred::DrawExecute( float waterHeight, view_id_t viewID, f
 				if ( bDetailSpritesDrawn )
 					DetailObjectSystem()->SuppressTranslucentSprites( true );
 				const bool bWeatherFog = bCompositeOpaqueParts && !IsEyeInFogVolume()
-					&& r_deferred_translucent_weather_fog.GetBool() && EnableWorldFogWithWeather();
+					&& r_deferred_translucent_weather_fog.GetBool() && ( IsWorldFogOverridden() ? EnableWorldFogWithWeather() : ApplyMainForwardWeatherFog() );
 
 				// (the ropes held back above: their cache is still this view's)
 				if ( bCompositeOpaqueParts && m_bRenderablesListBuilt && m_pRenderablesList )
@@ -1823,6 +2099,174 @@ static ConVar r_deferred_solid_fading_props( "r_deferred_solid_fading_props", "1
 	"Props fading with distance are drawn solid (fading they are lit by what is behind them)" );
 ConVar r_deferred_translucent_weather_fog( "r_deferred_translucent_weather_fog", "1", 0,
 	"The weather's height fog on what is drawn after the weather pass (water, particles, glass)" );
+enum StudioModelMatFlags_e
+{
+	MODEL_MAT_HAS_OPAQUE_DEFERRED  = ( 1 << 0 ),
+	MODEL_MAT_HAS_NON_DEFERRED     = ( 1 << 1 ),
+	MODEL_MAT_IS_FORCE_OPAQUE      = ( 1 << 2 ),
+	MODEL_MAT_IS_IGNOREZ           = ( 1 << 3 ),
+	MODEL_MAT_ALL_EXPLICIT_CLOUD   = ( 1 << 4 ),
+};
+
+static CUtlMap< const model_t *, uint8 > s_StudioModelMatCache( DefLessFunc( const model_t * ) );
+static int s_iStudioModelMatCount = -1;
+static int s_iStudioModelMatReplaceGen = -1;
+
+static bool IsReplaceableOpaqueStockShader( IMaterial *pMat, const char *pszShader )
+{
+	if ( !pMat || !pszShader || pMat->IsTranslucent() || pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		return false;
+	const char *s = pszShader;
+	if ( V_strnicmp( s, "SDK_", 4 ) == 0 )
+		s += 4;
+	if ( V_strnicmp( s, "VertexLitGeneric", 16 ) == 0
+		|| V_strnicmp( s, "LightmappedGeneric", 18 ) == 0
+		|| V_strnicmp( s, "WorldVertexTransition", 21 ) == 0
+		|| V_strnicmp( s, "MultiBlend", 10 ) == 0
+		|| V_strnicmp( s, "WorldTwoTextureBlend", 20 ) == 0
+		|| V_strnicmp( s, "Lightmapped_4WayBlend", 21 ) == 0 )
+		return true;
+	if ( V_strnicmp( s, "Eyes", 4 ) == 0 && ( s[ 4 ] == '\0' || s[ 4 ] == '_' ) )
+		return true;
+	if ( V_strnicmp( s, "Teeth", 5 ) == 0 && ( s[ 5 ] == '\0' || s[ 5 ] == '_' ) )
+		return true;
+	return false;
+}
+
+void DeferredModelMatCache_Clear()
+{
+	s_StudioModelMatCache.RemoveAll();
+	s_iStudioModelMatCount = materials ? materials->GetNumMaterials() : -1;
+	s_iStudioModelMatReplaceGen = DeferredMaterials_GetReplaceGeneration();
+}
+
+static bool IsExplicitCloudOrTransShader( IMaterial *pMat, const char *pszShader )
+{
+	if ( !pMat || !pszShader )
+		return false;
+	if ( pMat->IsTranslucent() || pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		return true;
+	return V_stristr( pszShader, "VolumeClouds" ) != NULL
+		|| V_stristr( pszShader, "Sprite" ) != NULL
+		|| V_stristr( pszShader, "Refract" ) != NULL
+		|| V_stristr( pszShader, "Modulate" ) != NULL;
+}
+
+static uint8 ClassifyStudioModelMaterials( const model_t *pModel, bool bAllowUnreplacedOpaque = false )
+{
+	if ( !pModel || modelinfo->GetModelType( pModel ) != mod_studio )
+		return 0;
+	const int nLoadedMats = materials ? materials->GetNumMaterials() : -1;
+	const int nReplaceGen = DeferredMaterials_GetReplaceGeneration();
+	if ( nLoadedMats != s_iStudioModelMatCount || nReplaceGen != s_iStudioModelMatReplaceGen )
+		DeferredModelMatCache_Clear();
+	const unsigned short idx = s_StudioModelMatCache.Find( pModel );
+	if ( idx != s_StudioModelMatCache.InvalidIndex() )
+		return s_StudioModelMatCache[ idx ];
+
+	uint8 uFlags = 0;
+	const studiohdr_t *pHdr = modelinfo->GetStudiomodel( pModel );
+	if ( !pHdr )
+		return MODEL_MAT_HAS_OPAQUE_DEFERRED | MODEL_MAT_HAS_NON_DEFERRED;
+	if ( ( pHdr->flags & STUDIOHDR_FLAGS_FORCE_OPAQUE ) != 0 )
+		uFlags |= MODEL_MAT_IS_FORCE_OPAQUE;
+
+	const int nMats = modelinfo->GetModelMaterialCount( pModel );
+	bool bCacheable = ( nMats > 0 );
+	bool bHasUnknownMat = ( nMats <= 0 );
+	bool bAllExplicitCloud = ( nMats > 0 );
+	if ( nMats > 0 )
+	{
+		CUtlVectorFixedGrowable< IMaterial *, 16 > mats;
+		mats.SetCount( nMats );
+		modelinfo->GetModelMaterials( pModel, nMats, mats.Base() );
+		for ( int i = 0; i < nMats; i++ )
+		{
+			IMaterial *pMat = mats[ i ];
+			if ( !pMat || pMat->IsErrorMaterial() )
+			{
+				bCacheable = false;
+				bHasUnknownMat = true;
+				continue;
+			}
+			// Keep inspecting shader metadata even before first-draw precache so non-deferred
+			// FORCE_OPAQUE skybox cloud shells (e.g. combine_citadelcloud003.mdl / VolumeClouds)
+			// are classified accurately immediately without caching an unprecached entry.
+			if ( !pMat->IsPrecached() )
+				bCacheable = false;
+			if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+				uFlags |= MODEL_MAT_IS_IGNOREZ;
+			const char *pszShader = pMat->GetShaderName();
+			if ( !pszShader || !pszShader[0] )
+			{
+				bCacheable = false;
+				bHasUnknownMat = true;
+				continue;
+			}
+			bool bDeferred = ( V_strnicmp( pszShader, "DEFERRED_", 9 ) == 0 );
+			if ( !bDeferred && IsReplaceableOpaqueStockShader( pMat, pszShader ) )
+			{
+				// HL2RPM (Phase 6/6b): in the main-world G-buffer, lazily replace late-precached FORCE_OPAQUE
+				// NPC/model stock shaders (e.g. vortigaunt.mdl, combine_soldier.mdl) spawned after startup sweep
+				// retries expire; never fabricate MODEL_MAT_HAS_OPAQUE_DEFERRED for 3D skybox models.
+				if ( bAllowUnreplacedOpaque && pMat->IsPrecached() && DeferredMaterials_TryReplaceMaterial( pMat ) )
+				{
+					bCacheable = false;
+					pszShader = pMat->GetShaderName();
+					bDeferred = ( pszShader && V_strnicmp( pszShader, "DEFERRED_", 9 ) == 0 );
+				}
+				if ( !bDeferred )
+				{
+					bCacheable = false;
+					bAllExplicitCloud = false;
+					uFlags |= MODEL_MAT_HAS_NON_DEFERRED;
+					if ( bAllowUnreplacedOpaque )
+						uFlags |= MODEL_MAT_HAS_OPAQUE_DEFERRED;
+					continue;
+				}
+			}
+			if ( bDeferred && !pMat->IsTranslucent() )
+			{
+				uFlags |= MODEL_MAT_HAS_OPAQUE_DEFERRED;
+				bAllExplicitCloud = false;
+			}
+			else if ( !bDeferred )
+			{
+				uFlags |= MODEL_MAT_HAS_NON_DEFERRED;
+				if ( !IsExplicitCloudOrTransShader( pMat, pszShader ) )
+					bAllExplicitCloud = false;
+			}
+		}
+	}
+	if ( !bHasUnknownMat && bAllExplicitCloud )
+		uFlags |= MODEL_MAT_ALL_EXPLICIT_CLOUD;
+	if ( !bCacheable )
+	{
+		if ( bHasUnknownMat )
+		{
+			uFlags |= MODEL_MAT_HAS_NON_DEFERRED;
+			// Hide uninspectable FORCE_OPAQUE shells in the 3D skybox (e.g. combine_citadelcloud003.mdl,
+			// which would otherwise stamp stencil 0x01 on its quad), but keep uninspectable main-world
+			// FORCE_OPAQUE models (e.g. vortigaunt.mdl, combine_soldier.mdl) visible in CGBufferView.
+			if ( !( uFlags & MODEL_MAT_IS_FORCE_OPAQUE ) || bAllowUnreplacedOpaque )
+				uFlags |= MODEL_MAT_HAS_OPAQUE_DEFERRED;
+		}
+		return uFlags;
+	}
+	s_StudioModelMatCache.Insert( pModel, uFlags );
+	return uFlags;
+}
+
+static bool IsRenderableIgnoreZ( IClientRenderable *pRenderable )
+{
+	if ( !pRenderable )
+		return false;
+	if ( pRenderable->IgnoresZBuffer() )
+		return true;
+	const model_t *pModel = pRenderable->GetModel();
+	return ( pModel && ( ClassifyStudioModelMaterials( pModel ) & MODEL_MAT_IS_IGNOREZ ) != 0 );
+}
+
 void CBaseWorldViewDeferred::DrawTranslucentModelsOpaqueParts( bool bComposite, bool bSkybox )
 {
 	// (the 3D skybox view builds its list itself and has no DF_DRAW_ENTITITES)
@@ -1839,6 +2283,8 @@ void CBaseWorldViewDeferred::DrawTranslucentModelsOpaqueParts( bool bComposite, 
 			continue;
 		const model_t *pModel = pRenderable->GetModel();
 		if ( !pModel || modelinfo->GetModelType( pModel ) != mod_studio )
+			continue;
+		if ( !( ClassifyStudioModelMaterials( pModel ) & MODEL_MAT_HAS_OPAQUE_DEFERRED ) )
 			continue;
 		if ( pRenderable->IgnoresZBuffer() )
 			continue;
@@ -1879,6 +2325,8 @@ void CBaseWorldViewDeferred::MarkTranslucentModelsOpaquePartsDrawn( bool bSkybox
 			continue;
 		const model_t *pModel = pRenderable->GetModel();
 		if ( !pModel || modelinfo->GetModelType( pModel ) != mod_studio )
+			continue;
+		if ( !( ClassifyStudioModelMaterials( pModel ) & MODEL_MAT_HAS_OPAQUE_DEFERRED ) )
 			continue;
 		if ( pRenderable->IgnoresZBuffer() )
 			continue;
@@ -1925,7 +2373,71 @@ void CBaseWorldViewDeferred::DrawOpaqueRenderablesDeferred(bool k)
 {
 	if ( r_deferred_debug_lists.GetBool() && m_pRenderablesList && CurrentViewID() != VIEW_DEFERRED_SHADOW )
 		DebugPrintRenderablesList( m_pRenderablesList, ( CurrentViewID() == VIEW_MAIN ) ? "main" : "other" );
+
+	const bool bAnyFilter = m_pRenderablesList && ( m_bFilterGBufferForceOpaque || m_bFilterForwardOnlyOpaque || m_bSkipIgnoreZ || m_bOnlyIgnoreZ );
+	if ( !bAnyFilter )
+	{
+		DrawOpaqueRenderables(k ? DEPTH_MODE_SHADOW : DEPTH_MODE_NORMAL);
+		return;
+	}
+
+	struct SavedEntry_t
+	{
+		int iGroup;
+		int iIndex;
+		IClientRenderable *pRenderable;
+	};
+	CUtlVectorFixedGrowable< SavedEntry_t, 256 > saved;
+	for ( int g = RENDER_GROUP_OPAQUE_STATIC_HUGE; g <= RENDER_GROUP_OPAQUE_ENTITY; ++g )
+	{
+		CClientRenderablesList::CEntry *pEntries = m_pRenderablesList->m_RenderGroups[ g ];
+		const int nCount = m_pRenderablesList->m_RenderGroupCounts[ g ];
+		for ( int i = 0; i < nCount; ++i )
+		{
+			IClientRenderable *pRenderable = pEntries[ i ].m_pRenderable;
+			if ( !pRenderable )
+				continue;
+			const bool bIgnoreZ = ( m_bSkipIgnoreZ || m_bOnlyIgnoreZ ) ? IsRenderableIgnoreZ( pRenderable ) : false;
+			bool bHide = false;
+			if ( m_bSkipIgnoreZ && bIgnoreZ )
+				bHide = true;
+			else if ( m_bOnlyIgnoreZ && !bIgnoreZ )
+				bHide = true;
+
+			if ( !bHide && ( m_bFilterGBufferForceOpaque || m_bFilterForwardOnlyOpaque ) )
+			{
+				const model_t *pModel = pRenderable->GetModel();
+				if ( pModel && modelinfo->GetModelType( pModel ) == mod_studio )
+				{
+					const bool bMainGBuf = IsMainGBufferView() && !IsSkyboxView();
+					const uint8 uFlags = ClassifyStudioModelMaterials( pModel, bMainGBuf );
+					if ( m_bFilterGBufferForceOpaque && ( uFlags & MODEL_MAT_IS_FORCE_OPAQUE ) && !( uFlags & MODEL_MAT_HAS_OPAQUE_DEFERRED ) )
+					{
+						// Strictly skip any unconfirmed/non-deferred FORCE_OPAQUE shell in 3D skybox passes
+						// (combine_citadelcloud003/center.mdl); in the main-world G-buffer, only hide a
+						// FORCE_OPAQUE model when every material is explicitly translucent or a cloud/FX shader.
+						if ( !bMainGBuf || ( uFlags & MODEL_MAT_ALL_EXPLICIT_CLOUD ) )
+							bHide = true;
+					}
+					else if ( m_bFilterForwardOnlyOpaque && !( uFlags & MODEL_MAT_HAS_NON_DEFERRED ) )
+						bHide = true;
+				}
+			}
+			if ( bHide )
+			{
+				SavedEntry_t &se = saved[ saved.AddToTail() ];
+				se.iGroup = g;
+				se.iIndex = i;
+				se.pRenderable = pRenderable;
+				pEntries[ i ].m_pRenderable = NULL;
+			}
+		}
+	}
+
 	DrawOpaqueRenderables(k ? DEPTH_MODE_SHADOW : DEPTH_MODE_NORMAL);
+
+	for ( int i = 0; i < saved.Count(); ++i )
+		m_pRenderablesList->m_RenderGroups[ saved[ i ].iGroup ][ saved[ i ].iIndex ].m_pRenderable = saved[ i ].pRenderable;
 }
 
 void CBaseWorldViewDeferred::PushComposite()
@@ -2200,6 +2712,7 @@ bool CPuddleReflViewDeferred::AdjustView( float waterHeight )
 	x = y = 0;
 	width = m_pRenderTarget->GetActualWidth();
 	height = m_pRenderTarget->GetActualHeight();
+	zFar = Min( zFar, 2200.0f );
 
 	// Mirror camera across horizontal puddle plane z = m_flPlaneZ
 	origin.z = 2.0f * m_flPlaneZ - origin.z;
@@ -2255,6 +2768,10 @@ void CPuddleReflViewDeferred::Draw()
 	const int iVisOcclusion = r_visocclusion.IsValid() ? r_visocclusion.GetInt() : 0;
 	if ( r_visocclusion.IsValid() )
 		r_visocclusion.SetValue( 0 );
+	static ConVarRef r_DrawDetailProps( "r_DrawDetailProps" );
+	const int iDrawDetailProps = r_DrawDetailProps.IsValid() ? r_DrawDetailProps.GetInt() : 1;
+	if ( r_DrawDetailProps.IsValid() )
+		r_DrawDetailProps.SetValue( 0 );
 
 	PushComposite();
 	DrawSetup( m_flPlaneZ, m_DrawFlags, 0.0f, m_iForceViewLeaf );
@@ -2283,6 +2800,8 @@ void CPuddleReflViewDeferred::Draw()
 
 	PopComposite();
 
+	if ( r_DrawDetailProps.IsValid() )
+		r_DrawDetailProps.SetValue( iDrawDetailProps );
 	if ( r_visocclusion.IsValid() )
 		r_visocclusion.SetValue( iVisOcclusion );
 
@@ -2366,6 +2885,10 @@ void CEnvProbeViewDeferred::Draw()
 	const int iVisOcclusion = r_visocclusion.IsValid() ? r_visocclusion.GetInt() : 0;
 	if ( r_visocclusion.IsValid() )
 		r_visocclusion.SetValue( 0 );
+	static ConVarRef r_DrawDetailProps( "r_DrawDetailProps" );
+	const int iDrawDetailProps = r_DrawDetailProps.IsValid() ? r_DrawDetailProps.GetInt() : 1;
+	if ( r_DrawDetailProps.IsValid() )
+		r_DrawDetailProps.SetValue( 0 );
 
 	PushComposite();
 	DrawSetup( 0.0f, m_DrawFlags, 0.0f, m_iForceViewLeaf );
@@ -2394,6 +2917,8 @@ void CEnvProbeViewDeferred::Draw()
 
 	PopComposite();
 
+	if ( r_DrawDetailProps.IsValid() )
+		r_DrawDetailProps.SetValue( iDrawDetailProps );
 	if ( r_visocclusion.IsValid() )
 		r_visocclusion.SetValue( iVisOcclusion );
 
@@ -2415,11 +2940,14 @@ static bool FindDominantPuddlePlaneZ( const CViewSetup &view, float &outPlaneZ )
 		return false;
 
 	C_WeatherSystem *pWeather = GetWeatherSystem();
-	if ( !pWeather || !pWeather->IsActive() || ( pWeather->GetWetness() <= 0.04f && pWeather->GetPuddles() <= 0.01f ) )
+	if ( !pWeather || !pWeather->IsActive() || pWeather->GetPuddles() <= 0.01f )
 		return false;
 
 	Vector vecFwd;
 	AngleVectors( view.angles, &vecFwd );
+	// Looking steep upward into the sky pushes horizontal ground puddles out of the viewport
+	if ( vecFwd.z > 0.35f )
+		return false;
 	Vector vecFwdH( vecFwd.x, vecFwd.y, 0.0f );
 	if ( vecFwdH.LengthSqr() > 1e-4f )
 		vecFwdH.NormalizeInPlace();
@@ -2708,16 +3236,19 @@ void CGBufferView::PushGBuffer( bool bInitial, float zScale, bool bClearDepth )
 	if ( bClearDepth )
 		pRenderContext->ClearBuffers( false, true, bInitial );
 
-	// HL2RPM: tag all opaque geometry (3D skybox + main world + props + viewmodel) with Stencil bit 0 = 1
-	// so full-res deferred passes (sun_pbr, ssgi_apply, IBL+SSR, fog) skip 100% of open sky pixels in hardware!
+	// HL2RPM stencil bit map:
+	//   0x01 = any opaque geometry (3D skybox + main world + props + viewmodel) -> skips open sky in deferred passes
+	//   0x02 = sun_pbr coarse CSM penumbra/edge tag
+	//   0x04 = main-world + viewmodel opaque geometry (cleared on 3D skybox pixels so sky3d_fwd is strictly occluded)
+	const bool bIsMainWorldOrVM = ( zScale <= 1.5f );
 	pRenderContext->SetStencilEnable( true );
 	pRenderContext->SetStencilFailOperation( STENCILOPERATION_KEEP );
 	pRenderContext->SetStencilZFailOperation( STENCILOPERATION_KEEP );
 	pRenderContext->SetStencilPassOperation( STENCILOPERATION_REPLACE );
 	pRenderContext->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_ALWAYS );
-	pRenderContext->SetStencilReferenceValue( 1 );
+	pRenderContext->SetStencilReferenceValue( bIsMainWorldOrVM ? 0x05 : 0x01 );
 	pRenderContext->SetStencilTestMask( 0xFF );
-	pRenderContext->SetStencilWriteMask( 0x01 );
+	pRenderContext->SetStencilWriteMask( 0x05 );
 
 	pRenderContext->SetRenderTargetEx( 1, pDepth );
 
@@ -2823,11 +3354,33 @@ void CSkyboxViewDeferred::Enable3dSkyboxFog( void )
 
 	if( GetSkyboxFogEnable() )
 	{
-		float fogColor[3];
-		GetSkyboxFogColor( fogColor );
-		// HL2RPM: the distant skybox city fades into the current weather / time of day,
-		// not into the map's fixed daylight fog color (glowing silhouettes at night)
-		WeatherRender_GetSkyboxFogColor( fogColor );
+		float mapFog[3];
+		GetSkyboxFogColor( mapFog );
+		float fogColor[3] = { mapFog[0], mapFog[1], mapFog[2] };
+		float flMaxDensity = GetSkyboxFogMaxDensity();
+		// HL2RPM: follow weather / time-of-day fog (so skybox silhouettes never glow at night),
+		// retain 40% of the map's authored daylight slate tint in linear space, and cap opacity to
+		// match weather_post_ps30.fxc so distant trees_skybox01 and the Citadel superportal stay crisp.
+		// (shaderapidx9 already linearizes FogColor3fv gamma input into g_LinearFogColor.)
+		if ( WeatherRender_GetSkyboxFogColor( fogColor ) )
+		{
+			const C_WeatherSystem *pWS = GetWeatherSystem();
+			const float flNight = ( pWS && pWS->IsActive() ) ? clamp( pWS->GetNightFactor(), 0.0f, 1.0f ) : 0.0f;
+			const float flOvercast = ( pWS && pWS->IsActive() )
+				? clamp( pWS->GetParams().flCloudCoverage * 0.75f + pWS->GetParams().flCloudDarkness * 0.50f, 0.0f, 1.0f )
+				: 0.0f;
+			const float flDayMapTint = 0.40f * ( 1.0f - flNight ) * ( 1.0f - flOvercast );
+			if ( flDayMapTint > 0.001f )
+			{
+				for ( int i = 0; i < 3; i++ )
+				{
+					const float flLinW = GammaToLinear( clamp( fogColor[i], 0.0f, 1.0f ) );
+					const float flLinM = GammaToLinear( clamp( mapFog[i], 0.0f, 1.0f ) );
+					fogColor[i] = powf( clamp( Lerp( flDayMapTint, flLinW, flLinM ), 0.0f, 1.0f ), 1.0f / 2.2f );
+				}
+			}
+			flMaxDensity = Min( flMaxDensity, WeatherRender_GetSkyboxFogMaxDensity() );
+		}
 		float scale = 1.0f;
 		if ( local->m_skybox3d.scale > 0.0f )
 		{
@@ -2837,7 +3390,7 @@ void CSkyboxViewDeferred::Enable3dSkyboxFog( void )
 		pRenderContext->FogColor3fv( fogColor );
 		pRenderContext->FogStart( GetSkyboxFogStart() * scale );
 		pRenderContext->FogEnd( GetSkyboxFogEnd() * scale );
-		pRenderContext->FogMaxDensity( GetSkyboxFogMaxDensity() );
+		pRenderContext->FogMaxDensity( flMaxDensity );
 	}
 	else
 	{
@@ -2886,8 +3439,17 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 	// if you can get really close to the skybox geometry it's possible that you'll be able to clip into it
 	// with this near plane.  If so, move it in a bit.  It's at 2.0 to give us more precision.  That means you
 	// need to keep the eye position at least 2 * scale away from the geometry in the skybox
-	zNear = 2.0;
-	zFar = 10000.0f; //MAX_TRACE_LENGTH;
+	zNear = 2.0f;
+	if ( m_pSky3dParams->fog.farz > 0 )
+	{
+		zFar = ( m_pSky3dParams->scale > 0.0f )
+			? ( m_pSky3dParams->fog.farz / m_pSky3dParams->scale )
+			: m_pSky3dParams->fog.farz;
+	}
+	else
+	{
+		zFar = MAX_TRACE_LENGTH;
+	}
 
 	float skyScale = 1.0f;
 	// scale origin by sky scale and translate to sky origin
@@ -2898,6 +3460,16 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 		const Vector& vSkyOrigin = m_pSky3dParams->origin;
 		VectorScale( origin, scale, origin );
 		VectorAdd( origin, vSkyOrigin, origin );
+	}
+
+	if ( m_bGBufferPass )
+	{
+		s_vecSky3dOrigin = origin;
+		AngleVectors( angles, &s_vecSky3dFwd );
+		s_flSky3dNear = zNear;
+		s_flSky3dFar = zFar;
+		s_flSky3dScale = skyScale;
+		s_bSky3dProjValid = true;
 	}
 
 	if ( !m_bGBufferPass )
@@ -2947,30 +3519,275 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 	// sharp in the rain behind a street fading into it.
 	BuildRenderableRenderLists( ( m_bGBufferPass && !r_deferred_gbuffer_translucent_models.GetBool() ) ? VIEW_SHADOW_DEPTH_TEXTURE : iSkyBoxViewID );
 
-	DrawWorldDeferred( 0.0f );
+#if DEFCFG_DEFERRED_SHADING == 1
+	if ( m_bGBufferPass )
+	{
+		int iOccSlot = -1;
+		const int iCurFrame = gpGlobals->framecount;
+		if ( !building_cubemaps.GetBool() && s_iSky3dOccLastIssuedFrame != iCurFrame )
+		{
+			CMatRenderContextPtr pRC( materials );
+			for ( int q = 0; q < kNumSky3dOccQueries; q++ )
+			{
+				if ( !s_bSky3dOccInFlight[ q ] || s_hSky3dOccQuery[ q ] == INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+					continue;
+				const int iAge = iCurFrame - s_iSky3dOccFrame[ q ];
+				if ( iAge < 0 || iAge > 32 )
+				{
+					s_bSky3dOccInFlight[ q ] = false;
+					s_iSky3dOpaquePixels = -1;
+					continue;
+				}
+				if ( iAge >= 2 )
+				{
+					const int nPx = pRC->OcclusionQuery_GetNumPixelsRendered( s_hSky3dOccQuery[ q ] );
+					if ( nPx >= 0 )
+					{
+						s_iSky3dOpaquePixels = nPx;
+						s_bSky3dOccInFlight[ q ] = false;
+					}
+				}
+			}
+			for ( int q = 0; q < kNumSky3dOccQueries; q++ )
+			{
+				if ( !s_bSky3dOccInFlight[ q ] )
+				{
+					if ( s_hSky3dOccQuery[ q ] == INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+						s_hSky3dOccQuery[ q ] = pRC->CreateOcclusionQueryObject();
+					if ( s_hSky3dOccQuery[ q ] != INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+					{
+						iOccSlot = q;
+						pRC->BeginOcclusionQueryDrawing( s_hSky3dOccQuery[ q ] );
+						s_iSky3dOccLastIssuedFrame = iCurFrame;
+					}
+					break;
+				}
+			}
+		}
+		DrawWorldDeferred( 0.0f );
+		// Iterate over all leaves and render objects in those leaves (no ropes; skip FORCE_OPAQUE non-deferred cloud/card models)
+		g_bDeferredHoldRopes = true;
+		m_bFilterGBufferForceOpaque = true;
+		DrawOpaqueRenderablesDeferred( false );
+		m_bFilterGBufferForceOpaque = false;
+		g_bDeferredHoldRopes = false;
+		DrawTranslucentModelsOpaqueParts( false, true );
+		if ( iOccSlot >= 0 )
+		{
+			CMatRenderContextPtr pRC( materials );
+			pRC->EndOcclusionQueryDrawing( s_hSky3dOccQuery[ iOccSlot ] );
+			s_iSky3dOccFrame[ iOccSlot ] = iCurFrame;
+			s_bSky3dOccInFlight[ iOccSlot ] = true;
+		}
+	}
+	else
+	{
+		MarkTranslucentModelsOpaquePartsDrawn( true );
 
-	// Iterate over all leaves and render objects in those leaves
-	// (no ropes in the G-buffer pass, see DrawExecute)
+		// Separate $ignorez skybox backdrop cards (e.g. nature/mountains_skybox01) from depth-tested translucents/cloud shells.
+		struct SavedTrans_t { int iIndex; IClientRenderable *pRenderable; };
+		CUtlVectorFixedGrowable< SavedTrans_t, 32 > ignoreZTrans;
+		CUtlVectorFixedGrowable< SavedTrans_t, 64 > normalTrans;
+		bool bHasNonDeferredOpaque = false;
+		bool bHasIgnoreZOpaque = false;
+		if ( m_pRenderablesList )
+		{
+			for ( int g = RENDER_GROUP_OPAQUE_STATIC_HUGE; g <= RENDER_GROUP_OPAQUE_ENTITY; ++g )
+			{
+				const CClientRenderablesList::CEntry *pEntries = m_pRenderablesList->m_RenderGroups[ g ];
+				const int nCount = m_pRenderablesList->m_RenderGroupCounts[ g ];
+				for ( int i = 0; i < nCount; ++i )
+				{
+					IClientRenderable *pR = pEntries[ i ].m_pRenderable;
+					if ( !pR )
+						continue;
+					const model_t *pModel = pR->GetModel();
+					const bool bStudio = ( pModel && modelinfo->GetModelType( pModel ) == mod_studio );
+					if ( bStudio && !( ClassifyStudioModelMaterials( pModel ) & MODEL_MAT_HAS_NON_DEFERRED ) )
+						continue;
+					if ( IsRenderableIgnoreZ( pR ) )
+						bHasIgnoreZOpaque = true;
+					else
+						bHasNonDeferredOpaque = true;
+				}
+			}
+			CClientRenderablesList::CEntry *pT = m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+			const int nT = m_pRenderablesList->m_RenderGroupCounts[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+			for ( int i = 0; i < nT; ++i )
+			{
+				if ( !pT[ i ].m_pRenderable )
+					continue;
+				SavedTrans_t st = { i, pT[ i ].m_pRenderable };
+				if ( IsRenderableIgnoreZ( pT[ i ].m_pRenderable ) )
+					ignoreZTrans.AddToTail( st );
+				else
+					normalTrans.AddToTail( st );
+			}
+		}
+
+		const bool bMaskSky3d = !building_cubemaps.GetBool();
+		const bool bHasPassAGeo = ( m_pWorldRenderList != NULL || bHasNonDeferredOpaque || normalTrans.Count() > 0 );
+		const bool bSky3dHasOpaque = ( s_iSky3dOpaquePixels != 0 );
+		bool bWroteSky3dZ = false;
+		if ( bMaskSky3d && bHasPassAGeo && bSky3dHasOpaque && r_deferred_sky3d_zprepass.GetBool() && !r_deferred_sky3d_restore_depth.GetBool() )
+		{
+			// Zero-oDepth opaque 3D skybox HW Z-fill strictly on opaque sky3d pixels ((stencil & 0x05) == 0x01, where HW Z is already 1.0).
+			// Reuses DEFERRED_RENDER_STAGE_SHADOWPASS / PROJECTED (exact clip-space z/w, skinning + alphatest, zero oDepth -> preserves Maxwell Z-cull).
+			{
+				CMatRenderContextPtr pRC( materials );
+				pRC->SetShadowDepthBiasFactors( 0.0f, 0.0f );
+				pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_SHADOWPASS );
+				pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_SHADOW_MODE, DEFERRED_SHADOW_MODE_PROJECTED );
+				pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_SHADOW_INDEX, 0 );
+				pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SHADOW_RADIOSITY, 0.0f );
+				pRC->OverrideColorWriteEnable( true, false );
+				pRC->OverrideAlphaWriteEnable( true, false );
+				pRC->SetStencilEnable( true );
+				pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+				pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+				pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+				pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+				pRC->SetStencilReferenceValue( 0x01 );
+				pRC->SetStencilTestMask( 0x05 );
+				pRC->SetStencilWriteMask( 0x00 );
+			}
+			if ( m_pWorldRenderList )
+				DrawWorldDeferred( 0.0f );
+			g_bDeferredHoldRopes = true;
+			m_bFilterGBufferForceOpaque = true;
+			DrawOpaqueRenderablesDeferred( false );
+			m_bFilterGBufferForceOpaque = false;
+			g_bDeferredHoldRopes = false;
+			DrawTranslucentModelsOpaqueParts( false, true );
+			{
+				CMatRenderContextPtr pRC( materials );
+				pRC->OverrideColorWriteEnable( false, true );
+				pRC->OverrideAlphaWriteEnable( false, true );
+				pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_FORWARD_ONLY );
+				pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SHADOW_RADIOSITY, 0.0f );
+				pRC->SetShadowDepthBiasFactors( 2.0f, 0.00001f );
+			}
+			bWroteSky3dZ = true;
+		}
+		if ( bMaskSky3d )
+		{
+			// Pass A: depth-tested 3D skybox forward/translucent geometry — strictly behind main-world geometry ((stencil & 0x04) == 0)
+			// while depth-testing against the restored 3D skybox HW Z-buffer on (stencil & 0x05) == 0x01.
+			CMatRenderContextPtr pRC( materials );
+			pRC->SetStencilEnable( true );
+			pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+			pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+			pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+			pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+			pRC->SetStencilReferenceValue( 0x00 );
+			pRC->SetStencilTestMask( 0x04 );
+			pRC->SetStencilWriteMask( 0x00 );
+		}
+
+		if ( m_pWorldRenderList )
+		{
+			DrawWorldDeferred( 0.0f );
+			bWroteSky3dZ = true;
+		}
+
+		if ( bHasNonDeferredOpaque )
+		{
+			g_bDeferredHoldRopes = false;
+			m_bFilterForwardOnlyOpaque = true;
+			m_bSkipIgnoreZ = true;
+			DrawOpaqueRenderablesDeferred( false );
+			m_bSkipIgnoreZ = false;
+			m_bFilterForwardOnlyOpaque = false;
+			bWroteSky3dZ = true;
+		}
+
+		// Always run DrawTranslucentRenderables when m_pWorldRenderList is present so translucent 3D skybox
+		// BSP world brushes (e.g. nature/mountains_skybox01, mountains_skybox01a, trees_skybox01 on ep2_outland_06)
+		// render even when there are zero translucent entities in m_pRenderablesList.
+		if ( m_pWorldRenderList != NULL || normalTrans.Count() > 0 )
+		{
+			CClientRenderablesList::CEntry *pT = m_pRenderablesList ? m_pRenderablesList->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ] : NULL;
+			if ( pT )
+			{
+				for ( int i = 0; i < ignoreZTrans.Count(); ++i )
+					pT[ ignoreZTrans[ i ].iIndex ].m_pRenderable = NULL;
+			}
+			DrawTranslucentRenderables( true, false );
+			if ( pT )
+			{
+				for ( int i = 0; i < ignoreZTrans.Count(); ++i )
+					pT[ ignoreZTrans[ i ].iIndex ].m_pRenderable = ignoreZTrans[ i ].pRenderable;
+			}
+		}
+
+		if ( bMaskSky3d )
+		{
+			// Pass B: $ignorez skybox horizon/mountain backdrop entities — draw ONLY on open 2D sky pixels ((stencil & 0x01) == 0)
+			// without re-calling DrawTranslucentRenderables (which would double-draw translucent BSP world brushes).
+			CMatRenderContextPtr pRC( materials );
+			pRC->SetStencilReferenceValue( 0x00 );
+			pRC->SetStencilTestMask( 0x01 );
+		}
+
+		if ( bHasIgnoreZOpaque )
+		{
+			g_bDeferredHoldRopes = true;
+			m_bFilterForwardOnlyOpaque = true;
+			m_bOnlyIgnoreZ = true;
+			DrawOpaqueRenderablesDeferred( false );
+			m_bOnlyIgnoreZ = false;
+			m_bFilterForwardOnlyOpaque = false;
+			g_bDeferredHoldRopes = false;
+		}
+
+		if ( ignoreZTrans.Count() > 0 )
+		{
+			for ( int i = 0; i < ignoreZTrans.Count(); ++i )
+			{
+				IClientRenderable *pR = ignoreZTrans[ i ].pRenderable;
+				if ( !pR )
+					continue;
+				float col[ 3 ];
+				pR->GetColorModulation( col );
+				render->SetColorModulation( col );
+				render->SetBlend( (float)pR->GetFxBlend() * ( 1.0f / 255.0f ) );
+				pR->DrawModel( STUDIO_RENDER | STUDIO_TRANSPARENCY );
+			}
+			const float one[ 3 ] = { 1.0f, 1.0f, 1.0f };
+			render->SetColorModulation( one );
+			render->SetBlend( 1.0f );
+		}
+
+		DrawNoZBufferTranslucentRenderables();
+
+		if ( bMaskSky3d )
+		{
+			CMatRenderContextPtr pRC( materials );
+			if ( bWroteSky3dZ )
+			{
+				// Vertex-only fixed z=1.0 depth reset across all non-main-world pixels ((stencil & 0x04) == 0)
+				// so 1/16-scale 3D skybox depth never leaks into CMainForwardViewDeferred (zero oDepth).
+				pRC->SetStencilReferenceValue( 0x00 );
+				pRC->SetStencilTestMask( 0x04 );
+				pRC->SetStencilWriteMask( 0x00 );
+				pRC->ClearBuffersObeyStencil( false, true );
+			}
+			pRC->SetStencilEnable( false );
+		}
+	}
+#else
+	DrawWorldDeferred( 0.0f );
 	g_bDeferredHoldRopes = m_bGBufferPass;
 	DrawOpaqueRenderablesDeferred( false );
 	g_bDeferredHoldRopes = false;
-
-	// HL2RPM: the opaque meshes of the skybox's translucent models, as in the map
-#if DEFCFG_DEFERRED_SHADING == 1
-	if ( m_bGBufferPass )
-		DrawTranslucentModelsOpaqueParts( false, true );
-	else
-		MarkTranslucentModelsOpaquePartsDrawn( true );
-#else
 	DrawTranslucentModelsOpaqueParts( !m_bGBufferPass, true );
-#endif
 
 	if ( !m_bGBufferPass )
 	{
-		// Iterate over all leaves and render objects in those leaves
 		DrawTranslucentRenderables( true, false );
 		DrawNoZBufferTranslucentRenderables();
 	}
+#endif
 
 	if ( !m_bGBufferPass )
 	{
@@ -3022,7 +3839,9 @@ bool CSkyboxViewDeferred::Setup( const CViewSetup &view, bool bGBuffer, SkyboxVi
 	// In Full Deferred PBR, the post-lighting 3D skybox pass draws ONLY beacons/translucents
 	// and MUST keep the main world HW Z-buffer intact so main geometry occludes skybox sprites!
 	m_ClearFlags = m_bGBufferPass ? VIEW_CLEAR_DEPTH : 0;
-	m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER;
+	m_DrawFlags = m_bGBufferPass
+		? ( DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER )
+		: ( DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER );
 #else
 	m_ClearFlags = VIEW_CLEAR_DEPTH;
 	m_DrawFlags = DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_RENDER_WATER;
@@ -3110,7 +3929,7 @@ void CMainForwardViewDeferred::DrawHeldRopes()
 	else
 	{
 		EnableWorldFog();
-		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && EnableWorldFogWithWeather();
+		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && ( IsWorldFogOverridden() ? EnableWorldFogWithWeather() : ApplyMainForwardWeatherFog() );
 	}
 
 	RopeManager()->DrawRenderCache( false );
@@ -3147,7 +3966,7 @@ void CMainForwardViewDeferred::Draw()
 	else
 	{
 		EnableWorldFog();
-		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && EnableWorldFogWithWeather();
+		bWeatherFog = r_deferred_translucent_weather_fog.GetBool() && ( IsWorldFogOverridden() ? EnableWorldFogWithWeather() : ApplyMainForwardWeatherFog() );
 	}
 
 	// Mark translucent models' opaque parts as already drawn in G-Buffer (do NOT redraw them!)
@@ -3177,7 +3996,10 @@ void CMainForwardViewDeferred::Draw()
 	g_bDeferredHoldRopes = false;
 	if ( m_bRenderablesListBuilt && m_pRenderablesList )
 	{
+		// Skip pure DEFERRED_* studio models already drawn into the G-buffer (avoids 2x CPU static-prop submission)
+		m_bFilterForwardOnlyOpaque = true;
 		DrawOpaqueRenderablesDeferred( false );
+		m_bFilterForwardOnlyOpaque = false;
 	}
 
 	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals
@@ -3285,6 +4107,18 @@ void CBaseShadowView::PushView( float waterHeight )
 	render->Push3DView( *this, 0, m_pDummyTexture, GetFrustum(), m_pDepthTexture );
 
 	CMatRenderContextPtr pRenderContext( materials );
+	// For reduced-resolution distance-adaptive spot shadow sub-viewports (square single-spot RT anchored at 0,0),
+	// clear an 8-px outer border to depth 1.0 first so PCF taps near the sub-rect edge never read stale texels.
+	if ( !m_bOrtho && GetShadowMode() == DEFERRED_SHADOW_MODE_PROJECTED && m_pDepthTexture
+		&& x == 0 && y == 0 && m_pDepthTexture->GetActualWidth() == m_pDepthTexture->GetActualHeight()
+		&& ( width < m_pDepthTexture->GetActualWidth() || height < m_pDepthTexture->GetActualHeight() ) )
+	{
+		const int iPadW = Min( width + 8, m_pDepthTexture->GetActualWidth() );
+		const int iPadH = Min( height + 8, m_pDepthTexture->GetActualHeight() );
+		pRenderContext->PushRenderTargetAndViewport( m_pDummyTexture, m_pDepthTexture, 0, 0, iPadW, iPadH );
+		pRenderContext->ClearBuffers( false, true );
+		pRenderContext->PopRenderTargetAndViewport();
+	}
 	pRenderContext->PushRenderTargetAndViewport( m_pDummyTexture, m_pDepthTexture, x, y, width, height );
 
 #if defined( DEBUG ) || defined( SHADOWMAPPING_USE_COLOR )
@@ -3670,7 +4504,10 @@ void CSpotLightShadowView::CalcShadowView()
 {
 	float flRadius = m_pLight->flRadius;
 
-	int spotRes = GetShadowResolution_Spot();
+	const int iFullRes = GetShadowResolution_Spot();
+	const int iAdaptive = m_pLight->GetActiveSpotShadowRes();
+	const bool bAllowAdaptive = ( !m_pLight->HasCookie() && !m_pLight->HasVolumetrics() && !m_pLight->IsHighPriorityShadow() );
+	const int spotRes = ( bAllowAdaptive && iAdaptive > 0 && iAdaptive < iFullRes ) ? iAdaptive : iFullRes;
 
 	width = spotRes;
 	height = spotRes;
@@ -3701,7 +4538,7 @@ void CSpotLightShadowView::CommitData()
 	data.vecOrigin.Init( origin, 1.0f );
 	const float zNear = DEFLIGHT_SPOT_ZNEAR;
 	const float zFar = Max( m_pLight->flRadius, zNear + 1.0f );
-	const float res = (float)Max( 1, GetShadowResolution_Spot() );
+	const float res = (float)Max( 1, width );
 	const float tanHalfFov = tanf( DEG2RAD( fov ) * 0.5f );
 	const float depthDerivScale = ( zNear * zFar ) / ( zFar - zNear );
 	data.vecSlopeSettings.Init( ( 2.0f * tanHalfFov / res ) * depthDerivScale, tanHalfFov / res, zNear, zFar );
@@ -3724,6 +4561,17 @@ CDeferredViewRender::CDeferredViewRender()
 void CDeferredViewRender::Shutdown()
 {
 	CMatRenderContextPtr pRenderContext( materials );
+	for ( int q = 0; q < kNumSky3dOccQueries; q++ )
+	{
+		if ( s_hSky3dOccQuery[ q ] != INVALID_OCCLUSION_QUERY_OBJECT_HANDLE )
+		{
+			pRenderContext->DestroyOcclusionQueryObject( s_hSky3dOccQuery[ q ] );
+			s_hSky3dOccQuery[ q ] = INVALID_OCCLUSION_QUERY_OBJECT_HANDLE;
+		}
+		s_bSky3dOccInFlight[ q ] = false;
+	}
+	s_iSky3dOpaquePixels = -1;
+	s_SmallShadowCasterKept.RemoveAll();
 	for ( IMesh* &mesh : m_pMesh_RadiosityScreenGrid)
 	{
 		if ( mesh != NULL )
@@ -3758,6 +4606,17 @@ void CDeferredViewRender::LevelInit()
 	s_bCsmSunSnapValid = false;
 	s_bSunSnapCamValid = false;
 	m_bMainViewVisDirty = true;
+	s_bSky3dProjValid = false;
+	s_bMainCommonValid = false;
+	s_iLastOccWorldListFrame = -1;
+	s_iProbeInitRemaining = 0;
+	s_iProbeStepFace = 0;
+	s_iProbeDeferFrames = 0;
+	for ( int q = 0; q < kNumSky3dOccQueries; q++ )
+		s_bSky3dOccInFlight[ q ] = false;
+	s_iSky3dOpaquePixels = -1;
+	s_iSky3dOccLastIssuedFrame = -1;
+	s_SmallShadowCasterKept.RemoveAll();
 	g_bDeferredStaticPropDecalsDirty = false;
 	g_bDeferredEntityDecalsDirty = false;
 	ResetCascadeDelay();
@@ -3795,8 +4654,39 @@ struct CascadeNPCTrack_t
 	float flYaw[3];
 	int iSeq[3];
 	float flCycle[3];
+	unsigned int uPoseHash[3];
+	bool bDrawingLegs[3];
 };
 static CascadeNPCTrack_t s_CascadeNPCTrack[ MAX_EDICTS ];
+
+static unsigned int HashCascadeAnimPose( C_BaseAnimating *pAnim )
+{
+	if ( !pAnim )
+		return 0u;
+	unsigned int h = 2166136261u;
+	CStudioHdr *pHdr = pAnim->GetModelPtr();
+	const int nPose = pHdr ? Min( pHdr->GetNumPoseParameters(), (int)MAXSTUDIOPOSEPARAM ) : 0;
+	for ( int k = 0; k < nPose; k++ )
+	{
+		h = ( h ^ (unsigned int)(int)floorf( pAnim->GetPoseParameter( k ) * 32.0f + 0.5f ) ) * 16777619u;
+	}
+	C_BaseAnimatingOverlay *pOverlay = dynamic_cast< C_BaseAnimatingOverlay * >( pAnim );
+	if ( pOverlay )
+	{
+		const int nOverlays = pOverlay->GetNumAnimOverlays();
+		for ( int k = 0; k < nOverlays; k++ )
+		{
+			const C_AnimationLayer *pLayer = pOverlay->GetAnimOverlay( k );
+			if ( !pLayer || (float)pLayer->m_flWeight <= 1e-4f )
+				continue;
+			h = ( h ^ (unsigned int)k ) * 16777619u;
+			h = ( h ^ (unsigned int)(int)pLayer->m_nSequence ) * 16777619u;
+			h = ( h ^ (unsigned int)(int)floorf( (float)pLayer->m_flCycle * 32.0f ) ) * 16777619u;
+			h = ( h ^ (unsigned int)(int)floorf( (float)pLayer->m_flWeight * 16.0f + 0.5f ) ) * 16777619u;
+		}
+	}
+	return h;
+}
 
 void CDeferredViewRender::ResetCascadeDelay()
 {
@@ -3812,16 +4702,18 @@ void CDeferredViewRender::ResetCascadeDelay()
 static bool HasVisibleNPCInCascade( int iCascade, const cascade_t &cascade, const CViewSetup &view,
 	const Vector &vecViewFwd )
 {
-	// Only check cascades 1 and 2 (cascade 0 updates every frame; cascade 3 stays staggered for stability).
+	// Check cascades 0, 1, and 2 (cascade 3 stays staggered for stability).
 	// Require frustum visibility, non-occlusion, and actual movement/rotation/animation delta since the
 	// cascade's last draw so idle or off-screen NPCs never bust CSM staggering.
-	if ( iCascade <= 0 || iCascade > 2 || !cl_entitylist )
+	if ( iCascade < 0 || iCascade > 2 || !cl_entitylist )
 		return false;
 
 	const float flMinDist = Max( 0.0f, cascade.flSplitNear - 96.0f );
 	const float flMaxDist = cascade.flSplitFar + 96.0f;
 	const float flTexel = cascade.flProjectionSize / Max( (float)cascade.iResolution, 1.0f );
-	const float flMoveThreshSqr = Max( 0.25f, ( flTexel * 0.5f ) * ( flTexel * 0.5f ) );
+	const float flMoveThreshSqr = ( iCascade == 0 )
+		? 0.25f
+		: ( ( iCascade == 2 ) ? Max( 4.0f, flTexel * flTexel ) : Max( 0.25f, ( flTexel * 0.5f ) * ( flTexel * 0.5f ) ) );
 	const int iLastCascadeFrame = s_CascadeUpdateState[ iCascade ].iLastFrame;
 
 	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
@@ -3830,40 +4722,85 @@ static bool HasVisibleNPCInCascade( int iCascade, const cascade_t &cascade, cons
 	for ( int i = 1; i <= nHighest; ++i )
 	{
 		C_BaseEntity *pEnt = cl_entitylist->GetEnt( i );
-		if ( !pEnt || pEnt == pLocalPlayer || pEnt->IsDormant() || ( !pEnt->IsNPC() && !pEnt->IsPlayer() ) )
+		if ( !pEnt || pEnt->IsDormant() )
 			continue;
+		const bool bIsLocalPlayer = ( pEnt == pLocalPlayer );
+		if ( bIsLocalPlayer )
+		{
+			// Always track the local player on C0 and C1 without frustum/occlusion culling so
+			// first-person movement, turning, crouching, and gait updates never freeze the player's shadow.
+			if ( iCascade > 1 )
+				continue;
+		}
+		else
+		{
+			const bool bMovingBody = ( iCascade == 0 ) && ( pEnt->GetAbsVelocity().LengthSqr() > 4.0f );
+			if ( !pEnt->IsNPC() && !pEnt->IsPlayer() && !bMovingBody )
+				continue;
+		}
 
 		const Vector vecOrg = pEnt->GetAbsOrigin();
-		const float flFwd = DotProduct( vecOrg - view.origin, vecViewFwd );
-		if ( flFwd < flMinDist || flFwd > flMaxDist )
-			continue;
+		if ( !bIsLocalPlayer )
+		{
+			Vector vecMins, vecMaxs;
+			pEnt->GetRenderBoundsWorldspace( vecMins, vecMaxs );
+			const float flBoundR = ( vecMaxs - vecMins ).Length() * 0.5f;
+			const float flEntMinDist = ( iCascade <= 1 )
+				? -( 96.0f + flBoundR * 2.0f )
+				: Max( 0.0f, flMinDist - flBoundR );
+			const float flFwd = DotProduct( vecOrg - view.origin, vecViewFwd );
+			if ( flFwd < flEntMinDist || flFwd > flMaxDist + flBoundR )
+				continue;
 
-		Vector vecMins, vecMaxs;
-		pEnt->GetRenderBoundsWorldspace( vecMins, vecMaxs );
-		vecMins -= Vector( 16.0f, 16.0f, 16.0f );
-		vecMaxs += Vector( 16.0f, 16.0f, 16.0f );
-		if ( engine->CullBox( vecMins, vecMaxs ) || DeferredOcclusion_IsBoxHidden( vecMins, vecMaxs ) )
-			continue;
+			// Allow nearby casters beside/just behind the camera on C0 to refresh their forward-cast shadow
+			if ( !( iCascade == 0 && flFwd <= 96.0f + flBoundR ) )
+			{
+				vecMins -= Vector( 16.0f, 16.0f, 16.0f );
+				vecMaxs += Vector( 16.0f, 16.0f, 16.0f );
+				if ( engine->CullBox( vecMins, vecMaxs ) || DeferredOcclusion_IsBoxHidden( vecMins, vecMaxs ) )
+					continue;
+			}
+		}
 
 		const float flYaw = pEnt->GetAbsAngles().y;
 		C_BaseAnimating *pAnim = pEnt->GetBaseAnimating();
 		const int iSeq = pAnim ? pAnim->GetSequence() : 0;
 		const float flCycle = pAnim ? pAnim->GetCycle() : 0.0f;
+		const unsigned int uPoseHash = bIsLocalPlayer ? HashCascadeAnimPose( pAnim ) : 0u;
+#ifdef MAPBASE
+		const bool bLegs = bIsLocalPlayer ? pLocalPlayer->DrawingLegs() : false;
+#else
+		const bool bLegs = false;
+#endif
 
 		CascadeNPCTrack_t &tr = s_CascadeNPCTrack[ i ];
-		const bool bTracked = ( tr.iLastCascadeFrame[ iCascade ] == iLastCascadeFrame && iLastCascadeFrame > 0 );
+		// Do not invalidate tracking just because the cascade redrew for camera movement or timer expiry
+		const bool bTracked = ( tr.iLastCascadeFrame[ iCascade ] > 0 && ( gpGlobals->framecount - tr.iLastCascadeFrame[ iCascade ] ) <= 120 );
+		const float flDistMovedSqr = vecOrg.DistToSqr( tr.vecOrigin[ iCascade ] );
+		const float flEntMoveThreshSqr = ( bIsLocalPlayer && iCascade == 0 ) ? 0.04f : flMoveThreshSqr;
+		const float flYawThresh = ( bIsLocalPlayer && iCascade == 0 ) ? 1.0f : 2.5f;
+		const float flCycleThreshC0 = bIsLocalPlayer ? 0.015f : 0.03f;
+		const float flCycleThreshC1 = bIsLocalPlayer ? 0.04f : 0.06f;
 		if ( !bTracked
-			|| vecOrg.DistToSqr( tr.vecOrigin[ iCascade ] ) > flMoveThreshSqr
-			|| fabsf( AngleDiff( flYaw, tr.flYaw[ iCascade ] ) ) > 2.5f
+			|| flDistMovedSqr > flEntMoveThreshSqr
+			|| fabsf( AngleDiff( flYaw, tr.flYaw[ iCascade ] ) ) > flYawThresh
 			|| iSeq != tr.iSeq[ iCascade ]
-			|| ( iCascade == 1 && fabsf( flCycle - tr.flCycle[ iCascade ] ) > 0.04f ) )
+			|| ( iCascade == 0 && fabsf( flCycle - tr.flCycle[ iCascade ] ) > flCycleThreshC0 )
+			|| ( iCascade == 1 && fabsf( flCycle - tr.flCycle[ iCascade ] ) > flCycleThreshC1 )
+			|| ( bIsLocalPlayer && ( uPoseHash != tr.uPoseHash[ iCascade ] || bLegs != tr.bDrawingLegs[ iCascade ] ) ) )
 		{
 			tr.iLastCascadeFrame[ iCascade ] = gpGlobals->framecount;
 			tr.vecOrigin[ iCascade ] = vecOrg;
 			tr.flYaw[ iCascade ] = flYaw;
 			tr.iSeq[ iCascade ] = iSeq;
 			tr.flCycle[ iCascade ] = flCycle;
+			tr.uPoseHash[ iCascade ] = uPoseHash;
+			tr.bDrawingLegs[ iCascade ] = bLegs;
 			bNeedsRefresh = true;
+		}
+		else if ( iLastCascadeFrame > 0 )
+		{
+			tr.iLastCascadeFrame[ iCascade ] = gpGlobals->framecount;
 		}
 	}
 	return bNeedsRefresh;
@@ -3875,8 +4812,13 @@ static bool IsStormOvercastDiffusedSun( const lightData_Global_t &light )
 	if ( !pWS || !pWS->IsActive() )
 		return false;
 	const WeatherParams_t &wp = pWS->GetParams();
-	const float flMaxDiff = Max( light.diff.x, Max( light.diff.y, light.diff.z ) );
-	return ( wp.flCloudCoverage >= 0.93f ) && ( wp.flCloudDarkness >= 0.45f ) && ( flMaxDiff < 0.12f );
+	// Check preset cloud deck & sun attenuation directly (independent of map base HDR sun luminance:
+	// bright EP2 maps have diff=1.77..2.46 clear -> 0.14..0.20 in rain, which defeated the old <0.12 check).
+	// Lightning flashes clear this immediately so close strikes render fresh crisp bolt shadows.
+	return ( pWS->GetLightningFlash() < 0.05f )
+		&& ( wp.flCloudCoverage >= 0.90f )
+		&& ( wp.flCloudDarkness >= 0.42f )
+		&& ( wp.flSunIntensity <= 0.14f );
 }
 
 static bool ShouldUpdateCascade( int iCascade, const cascade_t &cascade, const CViewSetup &view,
@@ -3886,37 +4828,54 @@ static bool ShouldUpdateCascade( int iCascade, const cascade_t &cascade, const C
 	if ( !st.bValid || !r_csm_stagger.GetBool() )
 		return true;
 
+	const int iIdx = clamp( iCascade, 0, 3 );
+	const int iAge = gpGlobals->framecount - st.iLastFrame;
+
 	// Coprime intervals under opaque dark storm overcast (rain/thunderstorm/overcast_heavy) avoid frame collisions
-	// while preserving bit-exact shadow maps and immediate refresh on lightning flash, camera move/turn, or sun snap.
-	static const int s_iOvercastIntervals[4] = { 4, 13, 25, 41 };
+	// while preserving coherent soft shadow maps and immediate refresh on lightning flash, camera move/turn, or sun snap.
+	static const int s_iOvercastIntervals[4] = { 8, 19, 37, 59 };
+	static const int s_iClearMinIntervals[4] = { 1, 4, 8, 14 };
+	const int iBaseInterval = ( iIdx == 0 )
+		? Max( cascade.iUpdateInterval, r_csm_static_c0_interval.GetInt() )
+		: Max( cascade.iUpdateInterval, s_iClearMinIntervals[ iIdx ] );
 	const int iInterval = bStormOvercast
-		? Max( cascade.iUpdateInterval, s_iOvercastIntervals[ clamp( iCascade, 0, 3 ) ] )
-		: cascade.iUpdateInterval;
-	if ( gpGlobals->framecount - st.iLastFrame >= iInterval )
+		? Max( iBaseInterval, s_iOvercastIntervals[ iIdx ] )
+		: iBaseInterval;
+	if ( iAge >= iInterval )
 		return true;
 
-	// If any visible NPC is inside cascade 1 or 2, refresh every frame so walking/animating
-	// characters never intersect their own stale shadow caster from 2-3 frames ago.
-	if ( HasVisibleNPCInCascade( iCascade, cascade, view, vecViewFwd ) )
-		return true;
+	const C_WeatherSystem *pWS = GetWeatherSystem();
+	const bool bSunActiveInStorm = bStormOvercast && pWS && pWS->IsActive() && ( pWS->GetParams().flSunIntensity > 0.02f );
 
-	// camera moved far enough that the stale tile may not cover the slice anymore
-	const float flMoveTolerance = Max( 16.0f, cascade.flSplitFar * 0.04f );
+	// Camera translation check: keep C0 responsive whenever directional sun light is still active
+	// (including rain/overcast when flSunIntensity > 0.02) so player/NPC shadows never glue to the floor.
+	const float flMoveTolerance = bStormOvercast
+		? ( ( iIdx == 0 && bSunActiveInStorm ) ? 4.0f : Max( 64.0f, cascade.flSplitFar * 0.12f ) )
+		: ( ( iIdx == 0 ) ? 2.0f : Max( 16.0f, cascade.flSplitFar * 0.04f ) );
 	if ( ( view.origin - st.vecViewPos ).LengthSqr() > flMoveTolerance * flMoveTolerance )
 		return true;
 
-	// camera turned (cascades are centered in front of the camera)
-	if ( DotProduct( vecViewFwd, st.vecViewFwd ) < 0.9925f )	// ~7 degrees
+	// Camera rotation check
+	const float flTurnDot = bStormOvercast ? 0.985f : ( ( iIdx == 0 ) ? 0.99998f : 0.9925f );
+	if ( DotProduct( vecViewFwd, st.vecViewFwd ) < flTurnDot )
 		return true;
 
-	// sun moved (when sun angle quantization is active, vecLightDir stays bit-exact while held,
-	// so sync all cascades on the exact frame a discrete sun step happens)
+	// Sun moved (when sun angle quantization is active, vecLightDir stays bit-exact while held)
 	const float flSunDotThresh = ( r_csm_sun_snap_deg.GetFloat() > 0.001f ) ? 0.999999f : 0.99996f;
 	if ( DotProduct( vecLightDir, st.vecLightDir ) < flSunDotThresh )
 		return true;
 
 	if ( fabsf( view.fov - st.flFov ) > 0.5f || fabsf( cascade.flSplitFar - st.flSplitFar ) > 1.0f )
 		return true;
+
+	// Visible moving NPCs / local player: instant 1-frame refresh in C0 (bypasses static C0 interval),
+	// also kept active on C0 during rain/overcast whenever directional sun remains above 0.02.
+	if ( ( !bStormOvercast && iIdx <= 2 ) || ( bSunActiveInStorm && iIdx == 0 ) )
+	{
+		static const int s_iNpcMinAge[3] = { 1, 1, 3 };
+		if ( iAge >= s_iNpcMinAge[ iIdx ] && HasVisibleNPCInCascade( iCascade, cascade, view, vecViewFwd ) )
+			return true;
+	}
 
 	return false;
 }
@@ -4239,6 +5198,7 @@ static int s_iWaterTargetsEpoch = 1;
 void DeferredWaterTargets_Invalidate()
 {
 	s_iWaterTargetsEpoch++;
+	DeferredModelMatCache_Clear();
 }
 
 static void GetMapWaterTargets( bool &bAnyReflect, bool &bAnyRefract )
@@ -4385,25 +5345,127 @@ static void DeferredSoftParticleDepth( const CViewSetup &view )
 		pDepth->GetActualWidth(), pDepth->GetActualHeight() );
 }
 
-// HL2RPM (Phase 2): restores the shared HW Z-buffer from _rt_defProjDepth (0.05 ms)
-// ONLY when planar water or reflective glass sub-views ran and may have cleared shared depth.
-static void DeferredRestoreHWDepthFromGBuffer( const CViewSetup &view )
+static void RestoreSavedMainCommonData()
 {
-	static IMaterial *s_pMatRestoreDepth = NULL;
-	if ( !s_pMatRestoreDepth )
+	if ( !s_bMainCommonValid )
+		return;
+#if DEFCFG_BILATERAL_DEPTH_TEST
+	QUEUE_FIRE( CommitCommonData, s_vecMainCommonOrigin, s_vecMainCommonFwd, s_flMainCommonNear, s_flMainCommonFar, s_matMainCommonFrustum, s_matMainCommonWorldToDepthTex );
+#else
+	QUEUE_FIRE( CommitCommonData, s_vecMainCommonOrigin, s_vecMainCommonFwd, s_flMainCommonNear, s_flMainCommonFar, s_matMainCommonFrustum );
+#endif
+	const float flUnitScale = 1.0f;
+	QUEUE_FIRE( CommitZScale, flUnitScale );
+}
+
+// Restores 3D skybox HW Z-buffer from _rt_defProjDepth (MODE 3 clips non-sky3d pixels).
+// When bWriteStencil is true, also stamps stencil bit 0x01 on sky3d pixels after a planar sub-view clear.
+static void DeferredRestoreSky3dHWDepth( int w, int h, bool bWriteStencil )
+{
+	if ( !s_bSky3dProjValid || !s_bMainCommonValid || w <= 0 || h <= 0 )
+		return;
+	static IMaterial *s_pMatRestoreSky3d = NULL;
+	if ( !s_pMatRestoreSky3d )
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_DEPTHALPHA" );
+		pKV->SetInt( "$mode", 3 );
+		s_pMatRestoreSky3d = materials->CreateMaterial( "__hl2rpm_restore_sky3d_hwdepth", pKV );
+		if ( !s_pMatRestoreSky3d )
+			return;
+		s_pMatRestoreSky3d->IncrementReferenceCount();
+	}
+	if ( s_pMatRestoreSky3d->IsErrorMaterial() )
+		return;
+
+#if DEFCFG_BILATERAL_DEPTH_TEST
+	QUEUE_FIRE( CommitCommonData, s_vecSky3dOrigin, s_vecSky3dFwd, s_flSky3dNear, s_flSky3dFar, s_matMainCommonFrustum, s_matMainCommonWorldToDepthTex );
+#else
+	QUEUE_FIRE( CommitCommonData, s_vecSky3dOrigin, s_vecSky3dFwd, s_flSky3dNear, s_flSky3dFar, s_matMainCommonFrustum );
+#endif
+	QUEUE_FIRE( CommitZScale, s_flSky3dScale );
+
+	CMatRenderContextPtr pRC( materials );
+	pRC->SetStencilEnable( true );
+	pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+	pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+	if ( bWriteStencil )
+	{
+		pRC->SetStencilPassOperation( STENCILOPERATION_REPLACE );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_ALWAYS );
+		pRC->SetStencilReferenceValue( 0x01 );
+		pRC->SetStencilTestMask( 0xFF );
+		pRC->SetStencilWriteMask( 0x05 );
+	}
+	else
+	{
+		pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+		pRC->SetStencilReferenceValue( 0x01 );
+		pRC->SetStencilTestMask( 0x05 );
+		pRC->SetStencilWriteMask( 0x00 );
+	}
+	DrawLightPassFullscreen( s_pMatRestoreSky3d, w, h );
+	pRC->SetStencilEnable( false );
+	pRC.SafeRelease();
+
+	RestoreSavedMainCommonData();
+}
+
+static void DeferredResetSky3dHWDepthToFar( int w, int h )
+{
+	if ( w <= 0 || h <= 0 )
+		return;
+	CMatRenderContextPtr pRC( materials );
+	pRC->SetStencilEnable( true );
+	pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+	pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+	pRC->SetStencilPassOperation( STENCILOPERATION_KEEP );
+	pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_EQUAL );
+	pRC->SetStencilReferenceValue( 0x01 );
+	pRC->SetStencilTestMask( 0x05 );
+	pRC->SetStencilWriteMask( 0x00 );
+	pRC->ClearBuffersObeyStencil( false, true );
+	pRC->SetStencilEnable( false );
+}
+
+// HL2RPM (Phase 2): restores the shared HW Z-buffer and stencil bits (0x05 main world, 0x01 sky3d)
+// from _rt_defProjDepth ONLY when planar water or reflective glass sub-views ran and may have cleared shared depth/stencil.
+static void DeferredRestoreHWDepthFromGBuffer( const CViewSetup &view, bool bRestoreSky3d = false )
+{
+	static IMaterial *s_pMatRestoreDepthClip = NULL;
+	if ( !s_pMatRestoreDepthClip )
 	{
 		KeyValues *pKV = new KeyValues( "HL2RPM_DEPTHALPHA" );
 		pKV->SetInt( "$mode", 1 );
-		s_pMatRestoreDepth = materials->CreateMaterial( "__hl2rpm_restore_hwdepth", pKV );
-		if ( !s_pMatRestoreDepth )
+		pKV->SetInt( "$clipsky", 1 );
+		s_pMatRestoreDepthClip = materials->CreateMaterial( "__hl2rpm_restore_hwdepth_clipsky", pKV );
+		if ( !s_pMatRestoreDepthClip )
 			return;
-		s_pMatRestoreDepth->IncrementReferenceCount();
+		s_pMatRestoreDepthClip->IncrementReferenceCount();
 	}
-	if ( s_pMatRestoreDepth->IsErrorMaterial() )
+	if ( s_pMatRestoreDepthClip->IsErrorMaterial() )
 		return;
 
 	GPUPROF_SCOPE( "restore_z" );
-	DrawLightPassFullscreen( s_pMatRestoreDepth, view.width, view.height );
+	{
+		CMatRenderContextPtr pRC( materials );
+		pRC->ClearBuffers( false, true, true );
+		pRC->SetStencilEnable( true );
+		pRC->SetStencilFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilZFailOperation( STENCILOPERATION_KEEP );
+		pRC->SetStencilPassOperation( STENCILOPERATION_REPLACE );
+		pRC->SetStencilCompareFunction( STENCILCOMPARISONFUNCTION_ALWAYS );
+		pRC->SetStencilReferenceValue( 0x05 );
+		pRC->SetStencilTestMask( 0xFF );
+		pRC->SetStencilWriteMask( 0x05 );
+		DrawLightPassFullscreen( s_pMatRestoreDepthClip, view.width, view.height );
+		pRC->SetStencilEnable( false );
+	}
+	if ( bRestoreSky3d )
+	{
+		DeferredRestoreSky3dHWDepth( view.width, view.height, true );
+		DeferredResetSky3dHWDepthToFar( view.width, view.height );
+	}
 }
 
 // HL2RPM (Phase 2): applies Source linear underwater fog to opaque underwater pixels in Full Deferred PBR
@@ -4484,7 +5546,7 @@ static bool CopySceneToSceneHalf( const CViewSetup &view, bool bCommitAsSceneCop
 // trims, railings, wires) became dotted lines that crawled while the player walked (turning
 // hides it: the engine's motion blur). FXAA smooths the final frame instead.
 static ConVar r_deferred_aa( "r_deferred_aa", "1", FCVAR_ARCHIVE,
-	"Anti-aliasing of the deferred renderer: 0 none, 1 FXAA", true, 0.0f, true, 1.0f );
+	"Anti-aliasing of the deferred renderer: 0 none (CAS sharpen only), 1 crisp FXAA Q29 + CAS, 2 SMAA 1x + edge-protected CAS", true, 0.0f, true, 2.0f );
 
 static void DrawDeferredFXAA( const CViewSetup &view, ITexture *pSourceTex = NULL, ITexture *pDestRT = NULL )
 {
@@ -4765,7 +5827,8 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		bool bStep1SubViewRan = false;
 		ITexture *pPuddleReflRT = GetDefRT_PuddleRefl();
 		float flPuddlePlaneZ = 0.0f;
-		if ( !fogVolumeInfo.m_bEyeInFogVolume && viewID == VIEW_MAIN && pPuddleReflRT && !pPuddleReflRT->IsError()
+		const bool bSkyVisibleFwd = ( nSkyboxVisible != SKYBOX_NOT_VISIBLE ) || bDrew3dSkybox || !r_deferred_indoor_sky_skip.GetBool();
+		if ( bSkyVisibleFwd && !fogVolumeInfo.m_bEyeInFogVolume && viewID == VIEW_MAIN && pPuddleReflRT && !pPuddleReflRT->IsError()
 			&& FindDominantPuddlePlaneZ( view, flPuddlePlaneZ ) )
 		{
 			if ( !bSceneCopyFresh )
@@ -4826,24 +5889,38 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 				Q_strncpy( s_szEnvProbeMap, pszCurMap, sizeof( s_szEnvProbeMap ) );
 				s_iEnvProbeLastW = view.width;
 				s_iEnvProbeLastH = view.height;
-				if ( !bSceneCopyFresh )
+				// On large mid-map camera teleports (>512u), keep sampling the last valid probe and defer face capture
+				// a few frames so the teleport frame does not stack envprobe warmup onto cold shadow fills.
+				if ( s_bEnvProbeInit && !bMapChanged && !bResChanged && r_deferred_env_probe_teleport_defer.GetInt() > 0 )
 				{
-					CopySceneToSceneCopy( view );
-					bSceneCopyFresh = true;
+					s_iProbeStepFace = 0;
+					s_iProbeInitRemaining = 6;
+					s_iProbeDeferFrames = r_deferred_env_probe_teleport_defer.GetInt();
+					s_vecEnvProbeOrigin = view.origin;
+					bEnvProbeRanFull = true;
 				}
-				EnsureReflectLightsCommitted();
-				const int iProbeLeaf = enginetrace->GetLeafContainingPoint( view.origin );
-				for ( int f = 0; f < 6; f++ )
+				else
 				{
+					if ( !bSceneCopyFresh )
+					{
+						CopySceneToSceneCopy( view );
+						bSceneCopyFresh = true;
+					}
+					EnsureReflectLightsCommitted();
+					const int iProbeLeaf = enginetrace->GetLeafContainingPoint( view.origin );
 					CRefPtr<CEnvProbeViewDeferred> pProbeView = new CEnvProbeViewDeferred( this );
-					pProbeView->Setup( view, f, iProbeLeaf, pEnvFaceRT, pEnvFacesRT );
+					pProbeView->Setup( view, 0, iProbeLeaf, pEnvFaceRT, pEnvFacesRT );
 					AddViewToScene( pProbeView );
+					if ( !s_bEnvProbeInit || bMapChanged || bResChanged )
+						DeferredUpdateEnvProbeIBL();
+					s_bEnvProbeInit = true;
+					s_iProbeStepFace = 1;
+					s_iProbeInitRemaining = 5;
+					s_iProbeDeferFrames = 0;
+					s_vecEnvProbeOrigin = view.origin;
+					bEnvProbeRanFull = true;
+					bStep1SubViewRan = true;
 				}
-				DeferredUpdateEnvProbeIBL();
-				s_bEnvProbeInit = true;
-				s_vecEnvProbeOrigin = view.origin;
-				bEnvProbeRanFull = true;
-				bStep1SubViewRan = true;
 				const bool bProbeValid = true;
 				QUEUE_FIRE( CommitTexture_EnvProbe, pEnvFacesRT, pEnvIBLSrcRT, pEnvIBLRT, bProbeValid );
 			}
@@ -4971,14 +6048,29 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		unsigned int visFlags;
 		SetupVis( view, visFlags, NULL );
 		m_bMainViewVisDirty = false;
-		DeferredRestoreHWDepthFromGBuffer( view );
+		DeferredRestoreHWDepthFromGBuffer( view, bDrew3dSkybox );
 	}
 
-	// 5) 3D Skybox beacons & translucents (opaque 3D skybox is already lit in _rt_hl2rpm_scene; HW Z intact!)
+	// 5) 3D Skybox beacons & translucents (restore sky3d HW Z strictly on (stencil & 0x05) == 0x01,
+	//    occlude behind main world via (stencil & 0x04) == 0, then reset sky3d HW Z to 1.0 before forward_only)
 	if ( bDrew3dSkybox )
 	{
 		GPUPROF_SCOPE( "sky3d_fwd" );
+		const bool bRestoreSkyZ = r_deferred_sky3d_restore_depth.GetBool() && !building_cubemaps.GetBool() && s_bSky3dProjValid;
+		if ( bRestoreSkyZ )
+			DeferredRestoreSky3dHWDepth( view.width, view.height, false );
 		DrawSkyboxComposite( view, bDrew3dSkybox );
+		if ( bRestoreSkyZ )
+			DeferredResetSky3dHWDepthToFar( view.width, view.height );
+		unsigned int visFlags;
+		SetupVis( view, visFlags, NULL );
+		m_bMainViewVisDirty = false;
+	}
+
+	// Ensure main-view engine vis is restored even on maps without planar sub-views or a 3D skybox
+	// (e.g. canyon_loop when rain occlusion, CSM fallback, or local lamp shadow views dirtied vis).
+	if ( m_bMainViewVisDirty )
+	{
 		unsigned int visFlags;
 		SetupVis( view, visFlags, NULL );
 		m_bMainViewVisDirty = false;
@@ -5001,9 +6093,14 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	{
 		static Vector s_vecProbeLastCamPos( 0, 0, 0 );
 		static int s_iProbeLastFrame = -100;
-		// A 360-degree probe centered at view.origin is rotation-invariant: trigger fast stepping on translation only!
-		const bool bCamMoved = ( ( view.origin - s_vecProbeLastCamPos ).LengthSqr() > ( 12.0f * 12.0f ) );
-		const bool bDoProbeStep = bCamMoved || ( ( gpGlobals->framecount - s_iProbeLastFrame ) >= 12 );
+		const int iFramesSinceProbe = gpGlobals->framecount - s_iProbeLastFrame;
+		const bool bCamMoved = ( ( view.origin - s_vecProbeLastCamPos ).LengthSqr() > ( 64.0f * 64.0f ) );
+		const int iInterval = bCamMoved ? r_deferred_env_probe_interval_move.GetInt() : r_deferred_env_probe_interval_steady.GetInt();
+		bool bDoProbeStep = false;
+		if ( s_iProbeDeferFrames > 0 )
+			s_iProbeDeferFrames--;
+		else
+			bDoProbeStep = ( s_iProbeInitRemaining > 0 && iFramesSinceProbe >= 2 ) || ( iFramesSinceProbe >= iInterval );
 
 		ITexture *pEnvFaceRT = GetDefRT_EnvFace();
 		ITexture *pEnvFacesRT = GetDefRT_EnvFaces();
@@ -5012,13 +6109,14 @@ void CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		if ( bDoProbeStep && pEnvFaceRT && !pEnvFaceRT->IsError() && pEnvFacesRT && !pEnvFacesRT->IsError()
 			&& pEnvIBLSrcRT && !pEnvIBLSrcRT->IsError() && pEnvIBLRT && !pEnvIBLRT->IsError() )
 		{
-			static int s_iProbeStepFace = 0;
 			EnsureReflectLightsCommitted();
 			const int iProbeLeaf = enginetrace->GetLeafContainingPoint( view.origin );
 			CRefPtr<CEnvProbeViewDeferred> pProbeView = new CEnvProbeViewDeferred( this );
 			pProbeView->Setup( view, s_iProbeStepFace, iProbeLeaf, pEnvFaceRT, pEnvFacesRT );
 			AddViewToScene( pProbeView );
 			s_iProbeStepFace = ( s_iProbeStepFace + 1 ) % 6;
+			if ( s_iProbeInitRemaining > 0 )
+				s_iProbeInitRemaining--;
 			if ( s_iProbeStepFace == 0 )
 			{
 				s_vecEnvProbeOrigin = view.origin;
@@ -5198,17 +6296,27 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		if ( GetGlobalLight() && !bEditorActive )
 			GetWeatherSystem()->ApplyLightningFlash( lightDataState, GetGlobalLight()->HasShadow() );
 
+		// Sealed deep-indoor views (no 2D or 3D skybox leaf anywhere in PVS) skip outdoor CSM, rainmap, wet_gbuf,
+		// clouds, puddlerefl, vol_sun, and sun_pbr coarse CSM while keeping hemisphere indoor ambient & $selfillum intact.
+		const bool bDeepIndoorSkip = ( CurrentViewID() == VIEW_MAIN && !building_cubemaps.GetBool()
+			&& r_deferred_indoor_sky_skip.GetBool() && nSkyboxVisible == SKYBOX_NOT_VISIBLE && !bDrew3dSkybox );
+		const bool bSteepDownNoSky = ( CurrentViewID() == VIEW_MAIN && !building_cubemaps.GetBool()
+			&& r_deferred_steep_down_sky_cull.GetBool() && ComputeViewFrustumTopRayZ( view ) < -0.05f );
+		if ( CurrentViewID() == VIEW_MAIN )
+			WeatherRender_SetSkyVisible( !bDeepIndoorSkip && !bSteepDownNoSky );
+		if ( bDeepIndoorSkip )
+		{
+			lightDataState.bShadow = false;
+			lightDataState.diff.Init( 0.0f, 0.0f, 0.0f, lightDataState.diff.w );
+		}
+
 		s_csmLightState = lightDataState;
 		s_bCsmLightStateValid = true;
+		WeatherRender_SetCommittedGlobalLight( lightDataState );
 		QUEUE_FIRE( CommitLightData_Global, lightDataState );
 
-		// HL2RPM: top-down depth map that tells where rain can fall. Before the weather
-		// constants of the frame, which carry its matrix: the other way round the frame that
-		// re-rendered the map (every second while walking) read the new map through the
-		// previous matrix - sky light, wet surfaces and rain shifted by the distance walked
-		// for one frame (a flash over everything near walls and roofs, only when moving)
 		bool bRainMapUpdated = false;
-		if ( !r_deferred_rainmap_debug_late.GetBool() )
+		if ( !bDeepIndoorSkip && !r_deferred_rainmap_debug_late.GetBool() )
 		{
 			GPUPROF_SCOPE( "rainmap" );
 			CPUPROF_SCOPE( "rainmap" );
@@ -5220,7 +6328,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		// bake into the 16-frame Sky IBL atlas, or triple-flash rain streaks!
 		WeatherRender_CommitFrame( view, s_skyLightState );
 
-		if ( r_deferred_rainmap_debug_late.GetBool() )
+		if ( !bDeepIndoorSkip && r_deferred_rainmap_debug_late.GetBool() )
 			bRainMapUpdated = RenderRainOcclusion( view );
 
 		// Filter SkyVis after WeatherRender_CommitFrame so DEFERRED_SKYVIS always reads this
@@ -5233,13 +6341,17 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 
 		// HL2RPM (Phase 2): Pre-lighting G-Buffer Rain Wetness & Puddles modifier (0 MB extra VRAM;
 		// modifies _rt_defNormals.rgb & _rt_defAlbedo.rgb BEFORE direct sun & lamp shading!)
-		if ( !building_cubemaps.GetBool() )
+		if ( !bDeepIndoorSkip && !building_cubemaps.GetBool() )
 		{
 			GPUPROF_SCOPE( "wet_gbuf" );
 			WeatherRender_WetGBuffer( view );
 		}
 
-		if ( lightDataState.bEnabled )
+		if ( bDeepIndoorSkip )
+		{
+			ResetCascadeDelay();
+		}
+		else if ( lightDataState.bEnabled )
 		{
 			const float flMaxDiff = Max( lightDataState.diff.x, Max( lightDataState.diff.y, lightDataState.diff.z ) );
 			bGlobalSunShadowLit = lightDataState.bShadow && ( flMaxDiff >= 0.002f ) && ( lightDataState.vecLight.z > -0.025f );
@@ -5301,7 +6413,9 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		UpdateSkyAtmoLUT();
 		DeferredUpdateSkyIBL();
 	}
-	if ( nSkyboxVisible != SKYBOX_NOT_VISIBLE )
+	const bool bSteepDownSkipClouds = ( CurrentViewID() == VIEW_MAIN && !building_cubemaps.GetBool()
+		&& r_deferred_steep_down_sky_cull.GetBool() && ComputeViewFrustumTopRayZ( lightingView ) < -0.05f );
+	if ( nSkyboxVisible != SKYBOX_NOT_VISIBLE && !bSteepDownSkipClouds )
 	{
 		GPUPROF_SCOPE( "clouds" );
 		WeatherRender_Clouds( lightingView );
@@ -5847,14 +6961,14 @@ void CDeferredViewRender::RenderCascadedShadows( const CViewSetup &view, const b
 	const bool bStormOvercast = r_csm_overcast_stagger.GetBool() && IsStormOvercastDiffusedSun( csmLight );
 	bool bSetupVisDone = false;
 
+	bool bDrawCascade[ SHADOW_NUM_CASCADES ] = { false };
+	int iBestDistant = -1;
+	float flBestDistantUrgency = -1.0f;
 	for ( int i = 0; i < SHADOW_NUM_CASCADES; i++ )
 	{
 		CascadeUpdateState_t &st = s_CascadeUpdateState[i];
-
 		if ( i >= iActiveCascades )
 		{
-			// Unused slot: an all-zero matrix projects everything outside the tile,
-			// so the shader's cascade search skips it.
 			if ( !st.bZeroed )
 			{
 				shadowData_ortho_t zeroData;
@@ -5868,13 +6982,38 @@ void CDeferredViewRender::RenderCascadedShadows( const CViewSetup &view, const b
 			continue;
 		}
 		st.bZeroed = false;
+		const cascade_t &cascade = GetCascadeInfo( i );
+		const bool bDoRadiosity = bEnableRadiosity && cascade.bOutputRadiosityData;
+		const bool bUrgent = ( i == 0 ) || bDoRadiosity || !st.bValid || !r_csm_stagger.GetBool()
+			|| fabsf( view.fov - st.flFov ) > 0.5f || fabsf( cascade.flSplitFar - st.flSplitFar ) > 1.0f;
+		if ( bUrgent )
+		{
+			bDrawCascade[ i ] = bDoRadiosity || ShouldUpdateCascade( i, cascade, view, vecViewFwd, vecLightDir, bStormOvercast );
+			continue;
+		}
+		if ( !ShouldUpdateCascade( i, cascade, view, vecViewFwd, vecLightDir, bStormOvercast ) )
+			continue;
+		// Keep nearby Cascade 1 NPC shadows responsive immediately while budgeting remaining distant cascades (C1..C3)
+		// to at most 1 overdue redraw per frame so turning >7 deg or sun_snap_move never stacks 4x 2048^2 in one frame.
+		const float flUrgency = (float)( gpGlobals->framecount - st.iLastFrame ) / (float)Max( cascade.iUpdateInterval, 1 )
+			+ (float)( SHADOW_NUM_CASCADES - i ) * 0.05f;
+		if ( flUrgency > flBestDistantUrgency )
+		{
+			flBestDistantUrgency = flUrgency;
+			iBestDistant = i;
+		}
+	}
+	if ( iBestDistant >= 0 )
+		bDrawCascade[ iBestDistant ] = true;
 
+	for ( int i = 0; i < SHADOW_NUM_CASCADES; i++ )
+	{
+		if ( !bDrawCascade[ i ] )
+			continue;
+		CascadeUpdateState_t &st = s_CascadeUpdateState[i];
 		const cascade_t &cascade = GetCascadeInfo(i);
 		const bool bDoRadiosity = bEnableRadiosity && cascade.bOutputRadiosityData;
 		const int iRadTarget = cascade.iRadiosityCascadeTarget;
-
-		if ( !bDoRadiosity && !ShouldUpdateCascade( i, cascade, view, vecViewFwd, vecLightDir, bStormOvercast ) )
-			continue;
 
 		// HL2RPM: only run ViewSetupVis when at least one cascade actually renders this frame
 		// AND the engine world-list fallback is used (BuildLeafListsOnly enumerates leaves directly).
@@ -6088,7 +7227,7 @@ void CDeferredViewRender::DrawLightShadowView( const CViewSetup &view, int iDesi
 						pLists[ face ] = pFaceViews[ face ]->GetBuiltRenderablesList();
 					}
 
-					if ( !DeferredShadowCache_IsCurrentPointAllFaces( iCache, l, faceRes, pLists ) )
+					if ( !DeferredShadowCache_IsCurrentPointAllFaces( iCache, l, faceRes, pLists, l->IsHighPriorityShadow() ) )
 					{
 						for ( int face = 0; face < 6; face++ )
 						{
@@ -6131,10 +7270,34 @@ void CDeferredViewRender::DrawLightShadowView( const CViewSetup &view, int iDesi
 			const int iCache = DeferredShadowCache_Acquire( l );
 			ITexture *pDepth = ( iCache >= 0 ) ? DeferredShadowCache_GetTexture( iCache ) : GetShadowDepthRT_Proj( iDesiredShadowmap );
 
-			CRefPtr<CSpotLightShadowView> pProjView = new CSpotLightShadowView( this, l, iDesiredShadowmap );
-			pProjView->SetCacheEntry( iCache );
-			pProjView->Setup( setup, pDepth, GetShadowColorRT_Proj( iDesiredShadowmap ) );
-			AddViewToScene( pProjView );
+			const int iFullSpotRes = Max( 1, GetShadowResolution_Spot() );
+			const int iAdaptive = l->GetActiveSpotShadowRes();
+			const bool bAllowAdaptive = ( !l->HasCookie() && !l->HasVolumetrics() && !l->IsHighPriorityShadow() );
+			const int iSpotRes = ( bAllowAdaptive && iAdaptive > 0 && iAdaptive < iFullSpotRes ) ? iAdaptive : iFullSpotRes;
+
+			if ( iCache >= 0 && DeferredShadowCache_IsFrozenSpotCurrent( iCache, l, iSpotRes ) )
+			{
+				// Frozen background cached spot (#5..#12): skip shadow leaf/renderable build & rasterization completely.
+				Vector fwd;
+				AngleVectors( l->ang, &fwd );
+				shadowData_proj_t data;
+				data.vecForward.Init( fwd, 0.0f );
+				data.vecOrigin.Init( l->pos, 1.0f );
+				const float zNear = DEFLIGHT_SPOT_ZNEAR;
+				const float zFar = Max( l->flRadius, zNear + 1.0f );
+				const float res = (float)iSpotRes;
+				const float tanHalfFov = tanf( DEG2RAD( l->GetFOV() ) * 0.5f );
+				const float depthDerivScale = ( zNear * zFar ) / ( zFar - zNear );
+				data.vecSlopeSettings.Init( ( 2.0f * tanHalfFov / res ) * depthDerivScale, tanHalfFov / res, zNear, zFar );
+				QUEUE_FIRE( CommitShadowData_Proj, iDesiredShadowmap, data );
+			}
+			else
+			{
+				CRefPtr<CSpotLightShadowView> pProjView = new CSpotLightShadowView( this, l, iDesiredShadowmap );
+				pProjView->SetCacheEntry( iCache );
+				pProjView->Setup( setup, pDepth, GetShadowColorRT_Proj( iDesiredShadowmap ) );
+				AddViewToScene( pProjView );
+			}
 
 			ITexture *pSample = ( iCache >= 0 ) ? pDepth : GetShadowSampleRT_Proj( iDesiredShadowmap );
 			QUEUE_FIRE( CommitTexture_ProjectedDepth, iDesiredShadowmap, pSample );
@@ -6496,7 +7659,9 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		postView.height = view.height;
 	}
 
-	const bool bFXAA = bAllowPost && ( r_deferred_aa.GetInt() >= 1 );
+	const int iAAMode = bAllowPost ? r_deferred_aa.GetInt() : 0;
+	const bool bSMAA = ( iAAMode >= 2 );
+	const bool bFXAA = ( iAAMode >= 1 );
 	const bool bPostFX = bAllowPost && DeferredPostFX_IsActive();
 	const bool bDoPostFXAAOrCAS = bAllowPost && ( bFXAA || ( bPostFX && DeferredPostFX_WantsSharpen() ) );
 
@@ -6569,12 +7734,13 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		DeferredPostFX_Draw( postView, NULL, 0, 0, false, bDoPostFXAAOrCAS );
 	}
 
-	// 3) Post-Tonemap Perceptual sRGB FXAA 3.11 + Edge-Protected Ring-Free AMD CAS + Film Grain
-	//    Runs at full native backbuffer resolution AFTER AgX/ACES tonemapping & sRGB encoding.
+	// 3) Post-Tonemap Anti-Aliasing (r_deferred_aa: 2 = 3-pass SMAA 1x + edge-protected CAS w/ FXAA fallback,
+	//    1 = crisp FXAA 3.11 Q29 + CAS, 0 = CAS sharpen only) at full native backbuffer resolution.
 	if ( bDoPostFXAAOrCAS )
 	{
 		GPUPROF_SCOPE( "aa" );
-		DrawDeferredFXAA( postView, pDirectFXAASource, NULL );
+		if ( !bSMAA || !DeferredPostFX_DrawSMAA( postView, pDirectFXAASource ) )
+			DrawDeferredFXAA( postView, pDirectFXAASource, NULL );
 	}
 
 	// 4) Engine LDR screen-space effects on the sRGB backbuffer (motion blur, underwater warp,
@@ -6971,15 +8137,23 @@ void CDeferredViewRender::ProcessDeferredGlobals( const CViewSetup &view )
 		DeferredGI_SetMainViewMatrix( view.origin, fwd, matWorldToScreenTex );
 	}
 
+	const VMatrix matFrustumT = frustumDeltas.Transpose3x3();
+	s_vecMainCommonOrigin = view.origin;
+	s_vecMainCommonFwd = fwd;
+	s_flMainCommonNear = view.zNear;
+	s_flMainCommonFar = view.zFar;
+	s_matMainCommonFrustum = matFrustumT;
+	s_bMainCommonValid = true;
 #if DEFCFG_BILATERAL_DEPTH_TEST
 	VMatrix matWorldToCameraDepthTex;
 	MatrixBuildScale( matWorldToCameraDepthTex, 0.5f, -0.5f, 1.0f );
 	matWorldToCameraDepthTex[0][3] = matWorldToCameraDepthTex[1][3] = 0.5f;
 	MatrixMultiply( matWorldToCameraDepthTex, matViewProj, matWorldToCameraDepthTex );
+	s_matMainCommonWorldToDepthTex = matWorldToCameraDepthTex.Transpose();
 
-	QUEUE_FIRE( CommitCommonData, view.origin, fwd, view.zNear, view.zFar, frustumDeltas.Transpose3x3(), matWorldToCameraDepthTex.Transpose() );
+	QUEUE_FIRE( CommitCommonData, view.origin, fwd, view.zNear, view.zFar, matFrustumT, s_matMainCommonWorldToDepthTex );
 #else
-	QUEUE_FIRE( CommitCommonData, view.origin, fwd, view.zNear, view.zFar, frustumDeltas.Transpose3x3() );
+	QUEUE_FIRE( CommitCommonData, view.origin, fwd, view.zNear, view.zFar, matFrustumT );
 #endif
 }
 

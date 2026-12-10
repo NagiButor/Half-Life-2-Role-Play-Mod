@@ -195,9 +195,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		// Cool natural blue-hour/night sky tint (matches procsky_atmo's c27 so night reflections match the night sky!)
 		skyCol *= lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.62f, 0.80f, 1.16f ), g_vecTwilight.w );
 
-		// Soft Mie sun-region aureole in IBL (strictly gated by daytime factor g_vecSunDir.w so it never wraps around the Moon!)
+		// Restrained Mie sun-region aureole in IBL (prevents unshadowed sky specular from glittering inside shadowed rough concrete/gravel)
 		const float flSunCos = max( dot( N, g_vecSunDir.xyz ), 1e-5f );
-		const float flAureole = ( pow( flSunCos, 12.0f ) * 0.35f + pow( flSunCos, 96.0f ) * 0.85f )
+		const float flAureole = ( pow( flSunCos, 12.0f ) * 0.18f + pow( flSunCos, 96.0f ) * 0.38f )
 			* ( 1.0f - saturate( g_vecSkySeen.y * 0.85f ) ) * saturate( g_vecSunDir.w );
 		skyCol += g_vecSunColor.rgb * flAureole;
 

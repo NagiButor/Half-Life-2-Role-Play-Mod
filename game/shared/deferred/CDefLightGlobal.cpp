@@ -90,6 +90,7 @@ void CDeferredLightGlobal::Activate()
 		CBaseEntity *ent = CreateEntityByName( "env_timecycle" );
 		if ( ent )
 		{
+			static_cast< CEnvTimecycle * >( ent )->SetAutoSpawned( true );
 			DispatchSpawn( ent );
 			ent->Activate();
 		}

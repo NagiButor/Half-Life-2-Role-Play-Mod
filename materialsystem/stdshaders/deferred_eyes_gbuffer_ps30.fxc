@@ -69,7 +69,7 @@ PS_OUTPUT main( PS_INPUT i )
 	const float flGlintMask = saturate( flGlintLum * 4.0f );
 	flAlbedoLinear = lerp( flAlbedoLinear, float3( 1.0f, 1.0f, 1.0f ), flGlintMask * 0.85f );
 	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.045f );
-	const float flPackedMeta = PackGBufferMeta( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false );
+	const float flPackedMeta = PackGBufferMetaEx( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false, true );
 
 	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), 0.92f );
 	Out.vColor_1 = float4( flLinearDepth, 0.0f, 0.0f, 1.0f );

@@ -25,7 +25,7 @@ static ConVar r_csm_pcss_penumbra( "r_csm_pcss_penumbra", "2.5", FCVAR_ARCHIVE,
 // its geometric normal (from the depth buffer - the G-buffer normal carries the bump map) and
 // gets a little depth bias of its own slope. (The caster side used a 3x slope bias from the
 // rasterizer: steep walls were pushed behind the floor at their foot - a lit gap.)
-static ConVar r_csm_bias_normal( "r_csm_bias_normal", "1.5", 0,
+static ConVar r_csm_bias_normal( "r_csm_bias_normal", "0.95", 0,
 	"Sun shadows: receiver offset along its normal at grazing angles, in shadow map texels", true, 0.0f, true, 4.0f );
 static ConVar r_csm_bias_slope( "r_csm_bias_slope", "0.25", 0,
 	"Sun shadows: receiver depth bias per unit of tan( angle to the sun ), in shadow map texels", true, 0.0f, true, 8.0f );
@@ -195,11 +195,12 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			const bool bSunLit = data.bEnabled && ( flMaxDiff >= 0.002f ) && ( data.vecLight.z > -0.025f );
 			// Dim moonlight (<0.06 linear) and opaque storm overcast (rain/thunderstorm/overcast_heavy, diff ~0.06-0.08 -> ~2.5% of ambient)
 			// use crisp C2 cubic B-spline PCF without 16-tap PCSS blocker search or hard-sun contact march (lightning flashes stay PCSS+contact!).
+			const float flMaxAmb = Max( data.ambh.x, Max( data.ambh.y, data.ambh.z ) );
 			const bool bDimMoon = ( flMaxDiff < 0.06f );
 			const bool bStormOvercast = w.bEnabled
-				&& ( w.vecCloudParams0.x >= 0.93f )
-				&& ( w.vecCloudParams0.w >= 0.45f )
-				&& ( flMaxDiff < 0.12f );
+				&& ( w.vecCloudParams0.x >= 0.90f )
+				&& ( w.vecCloudParams0.w >= 0.42f )
+				&& ( flMaxDiff < Max( 0.28f, flMaxAmb * 0.55f ) );
 			const bool bSoftDiffuseSun = bDimMoon || bStormOvercast;
 			static ConVarRef r_csm_coarse_classify( "r_csm_coarse_classify" );
 			const bool bCoarseDebug = r_csm_coarse_classify.IsValid() && ( r_csm_coarse_classify.GetInt() == 2 );

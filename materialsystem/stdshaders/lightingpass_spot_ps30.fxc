@@ -153,6 +153,7 @@ float3 ShadeSpotPBR( float3 albedo, float ao, float roughness, float metalness, 
 	const float sourceRadius = clamp( flRadius * 0.02f, 2.5f, 12.0f );
 
 	float3 direct = 0.0f;
+	[branch]
 	if ( flShadow > 0.001f )
 	{
 		const float3 litCol = lightDiff * ( flShadow * flFade );
@@ -225,7 +226,54 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float3 earlyBack = g_flMixedData[ 3 ].xyz;
 		const float earlyInvD = rsqrt( max( earlyDist2, 1e-8f ) );
 		clip( dot( earlyBack, -earlyDelta * earlyInvD ) - g_flMixedData[ 2 ].w );
+#elif ( NUM_SHADOWED_COOKIE == 1 )
+		const float3 earlyBack = g_flMixedData[ 3 ].xyz;
+		if ( dot( earlyBack, earlyBack ) > 0.25f )
+		{
+			const float earlyInvD = rsqrt( max( earlyDist2, 1e-8f ) );
+			clip( dot( earlyBack, -earlyDelta * earlyInvD ) - g_flMixedData[ 2 ].w );
+		}
 #endif
+	}
+#else
+	// Batched multi-spot pure-ALU bounding-sphere + cone reject BEFORE fetching sNormals/sAlbedo/sMaterial (24.9 MB/pass!)
+	if ( g_vecSpotBiasDebug.x <= 0.5f )
+	{
+		bool bAnyHit = false;
+		const int nAdv = NUM_SHADOWED_COOKIE + NUM_SHADOWED + NUM_COOKIE;
+		[unroll]
+		for ( int a = 0; a < nAdv; a++ )
+		{
+			const int idx = a * NUM_CONSTS_SPOT_ADVANCED;
+			const float3 dA = worldPos - g_flMixedData[ idx ].xyz;
+			const float rA = g_flMixedData[ idx ].w;
+			const float d2A = dot( dA, dA );
+			if ( d2A < rA * rA )
+			{
+				if ( a >= NUM_SHADOWED_COOKIE && a < ( NUM_SHADOWED_COOKIE + NUM_SHADOWED ) )
+				{
+					if ( dot( g_flMixedData[ idx + 3 ].xyz, -dA * rsqrt( max( d2A, 1e-8f ) ) ) > g_flMixedData[ idx + 2 ].w )
+						bAnyHit = true;
+				}
+				else
+				{
+					bAnyHit = true;
+				}
+			}
+		}
+		const int iSimpleBase = nAdv * NUM_CONSTS_SPOT_ADVANCED;
+		[unroll]
+		for ( int s = 0; s < NUM_SIMPLE; s++ )
+		{
+			const int idx = iSimpleBase + s * NUM_CONSTS_SPOT_SIMPLE;
+			const float3 dS = worldPos - g_flMixedData[ idx ].xyz;
+			const float rS = g_flMixedData[ idx ].w;
+			const float d2S = dot( dS, dS );
+			if ( d2S < rS * rS && dot( g_flMixedData[ idx + 3 ].xyz, -dS * rsqrt( max( d2S, 1e-8f ) ) ) > g_flMixedData[ idx + 2 ].w )
+				bAnyHit = true;
+		}
+		if ( !bAnyHit )
+			clip( -1 );
 	}
 #endif
 
@@ -237,6 +285,18 @@ PS_OUTPUT main( const PS_INPUT In )
 	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );
 	if ( bSkybox )
 		clip( -1 );
+#if NUM_SHADOWED || NUM_SHADOWED_COOKIE
+	// Depth-derived geometric normal for shadow offset & slope bias (prevents per-bump self-speckling on rough walls/floors)
+	const float3 geoCross = cross( vecPosDx, vecPosDy );
+	const float geoLen2 = dot( geoCross, geoCross );
+	float3 geoShadowN = ( geoLen2 > 1e-20f ) ? ( geoCross * rsqrt( geoLen2 ) ) : flNormal;
+	if ( dot( geoShadowN, vecWorldRay ) > 0.0f )
+		geoShadowN = -geoShadowN;
+	geoShadowN = ( flDepth >= 2.5f && !bHalfLambert && iShadingModel != SHADINGMODEL_SKIN && iShadingModel != SHADINGMODEL_FOLIAGE && dot( geoShadowN, flNormal ) > 0.55f )
+		? geoShadowN : flNormal;
+#else
+	const float3 geoShadowN = flNormal;
+#endif
 
 	const float4 gbufA = tex2D( sAlbedo, vecTexcoords ); // Linear via HW sRGB read!
 	const float3 flAlbedo = gbufA.rgb;
@@ -275,11 +335,13 @@ PS_OUTPUT main( const PS_INPUT In )
 			[branch]
 			if ( clipCheck.w > 0.0f && all( clipCheck.xy >= -0.05f * clipCheck.w ) && all( clipCheck.xy <= 1.05f * clipCheck.w ) )
 			{
-				const float dist = sqrt( distSqr );
-				const float3 L = -vecDelta / max( dist, 1e-4f );
+				const float invDist = rsqrt( max( distSqr, 1e-8f ) );
+				const float dist = distSqr * invDist;
+				const float3 L = -vecDelta * invDist;
 				const float rawNL = dot( flNormal, L );
-				const float viewFwdDot = abs( rawNL );
-				const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
+				const float geoNL = dot( geoShadowN, L );
+				const float viewFwdDot = abs( geoNL );
+				const float3 shadowN = ( geoNL < 0.0f ) ? -geoShadowN : geoShadowN;
 				const float4 spotBias = g_flMixedData[ iDataIndex + 9 ];
 
 				float spotViewZ, spotClipW;
@@ -316,12 +378,22 @@ PS_OUTPUT main( const PS_INPUT In )
 							g_flMixedData[ iDataIndex + 4 ].x );
 					}
 
-					// Linearize sRGB-authored flashlight/spotlight cookie into linear FP16 HDR radiance
-					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ iSamplerIndex + 1 ], float4( cookieUV, 0, 0 ) ).rgb;
-					const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
-					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
-						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-						g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, g_flMixedData[ iDataIndex + 2 ].xyz, flShadow, flFade );
+					const float3 spotAmb = g_flMixedData[ iDataIndex + 2 ].xyz;
+					[branch]
+					if ( flShadow > 0.001f || dot( spotAmb, 1.0f ) > 1e-4f )
+					{
+						float3 vecCookie = 0.0f;
+						[branch]
+						if ( flShadow > 0.001f )
+						{
+							// Linearize sRGB-authored flashlight/spotlight cookie (Chilliant exact polynomial, avoids 3x pow!)
+							const float3 cRaw = max( tex2Dlod( sMixedSampler[ iSamplerIndex + 1 ], float4( cookieUV, 0, 0 ) ).rgb, 0.0f );
+							vecCookie = cRaw * ( cRaw * ( cRaw * 0.305306011f + 0.682171111f ) + 0.012522878f );
+						}
+						flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
+							flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
+							g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, spotAmb, flShadow, flFade );
+					}
 				}
 			}
 		}
@@ -339,8 +411,9 @@ PS_OUTPUT main( const PS_INPUT In )
 		[branch]
 		if ( distSqr < flRadius * flRadius || bDebug0 )
 		{
-			const float dist = sqrt( distSqr );
-			const float3 L = -vecDelta / max( dist, 1e-4f );
+			const float invDist = rsqrt( max( distSqr, 1e-8f ) );
+			const float dist = distSqr * invDist;
+			const float3 L = -vecDelta * invDist;
 			const float spotDot = dot( g_flMixedData[ iDataIndex + 3 ].xyz, L );
 			[branch]
 			if ( spotDot > g_flMixedData[ iDataIndex + 2 ].w || bDebug0 )
@@ -362,8 +435,9 @@ PS_OUTPUT main( const PS_INPUT In )
 						g_flMixedData[ iDataIndex + 7 ],
 						g_flMixedData[ iDataIndex + 8 ] );
 
-					const float viewFwdDot = abs( rawNL );
-					const float3 shadowN = ( rawNL < 0.0f ) ? -flNormal : flNormal;
+					const float geoNL = dot( geoShadowN, L );
+					const float viewFwdDot = abs( geoNL );
+					const float3 shadowN = ( geoNL < 0.0f ) ? -geoShadowN : geoShadowN;
 					const float4 spotBias = g_flMixedData[ iDataIndex + 9 ];
 
 					float spotViewZ, spotClipW;
@@ -385,23 +459,28 @@ PS_OUTPUT main( const PS_INPUT In )
 
 					if ( bNeedsLit && spotClipW > 0.0f && depthPos.z >= 0.0f && depthPos.z <= 1.0f )
 					{
+						// Distance-adaptive top-left sub-viewport clamp (pfl4[1] = flUVScale in 0.25..1.0; 0 => full 1.0)
+						const float flUVMax = ( g_flMixedData[ iDataIndex + 4 ].y > 0.01f ) ? g_flMixedData[ iDataIndex + 4 ].y : 1.0f;
 						const float2 halfTex = g_vecShadowMappingTweaks_0.xy * 0.5f;
+						const float2 edgePad = ( flUVMax < 0.99f ) ? ( g_vecShadowMappingTweaks_0.xy * 2.5f ) : halfTex;
 						const float2 shadowUV = depthPos.xy + halfTex;
-						if ( all( shadowUV >= 0.0f ) && all( shadowUV <= 1.0f ) )
+						if ( all( shadowUV >= 0.0f ) && all( shadowUV <= flUVMax ) )
 						{
 							flShadow = PerformProjectedShadow( sMixedSampler[ iSamplerIndex ],
-								float3( clamp( shadowUV, halfTex, 1.0f - halfTex ), depthBiased ),
+								float3( clamp( shadowUV, edgePad, flUVMax - edgePad ), depthBiased ),
 								g_vecShadowMappingTweaks_0, g_vecShadowMappingTweaks_1,
 								g_flMixedData[ iDataIndex + 4 ].x );
 						}
 					}
 				}
 
-				if ( flFade > 0.0005f )
+				const float3 spotAmb = g_flMixedData[ iDataIndex + 2 ].xyz;
+				[branch]
+				if ( flFade > 0.0005f && ( flShadow > 0.001f || dot( spotAmb, 1.0f ) > 1e-4f ) )
 				{
 					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
 						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-						g_flMixedData[ iDataIndex + 1 ].xyz, g_flMixedData[ iDataIndex + 2 ].xyz, flShadow, flFade );
+						g_flMixedData[ iDataIndex + 1 ].xyz, spotAmb, flShadow, flFade );
 				}
 			}
 		}
@@ -432,16 +511,28 @@ PS_OUTPUT main( const PS_INPUT In )
 				[branch]
 				if ( inside > 0.5f )
 				{
-					const float dist = sqrt( distSqr );
-					const float3 L = -vecDelta / max( dist, 1e-4f );
+					const float invDist = rsqrt( max( distSqr, 1e-8f ) );
+					const float dist = distSqr * invDist;
+					const float3 L = -vecDelta * invDist;
 					float flFade = DeferredLightFalloff( dist, flRadius, g_flMixedData[ iDataIndex + 1 ].w );
 					flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
-					const float3 vecCookieRaw = tex2Dlod( sMixedSampler[ iSamplerIndex ], float4( depthPos.xy, 0, 0 ) ).rgb;
-					const float3 vecCookie = pow( max( vecCookieRaw, 0.0f ), 2.2f );
+					const bool bLitFaceC = ( dot( flNormal, L ) > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f );
+					const float3 spotAmbC = g_flMixedData[ iDataIndex + 2 ].xyz;
+					[branch]
+					if ( flFade > 0.0005f && ( bLitFaceC || dot( spotAmbC, 1.0f ) > 1e-4f ) )
+					{
+						float3 vecCookie = 0.0f;
+						[branch]
+						if ( bLitFaceC )
+						{
+							const float3 cRaw = max( tex2Dlod( sMixedSampler[ iSamplerIndex ], float4( depthPos.xy, 0, 0 ) ).rgb, 0.0f );
+							vecCookie = cRaw * ( cRaw * ( cRaw * 0.305306011f + 0.682171111f ) + 0.012522878f );
+						}
 
-					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
-						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-						g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, g_flMixedData[ iDataIndex + 2 ].xyz, 1.0f, flFade );
+						flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
+							flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
+							g_flMixedData[ iDataIndex + 1 ].xyz * vecCookie, spotAmbC, 1.0f, flFade );
+					}
 				}
 			}
 		}
@@ -460,8 +551,9 @@ PS_OUTPUT main( const PS_INPUT In )
 		[branch]
 		if ( distSqr < flRadius * flRadius )
 		{
-			const float dist = sqrt( distSqr );
-			const float3 L = -vecDelta / max( dist, 1e-4f );
+			const float invDist = rsqrt( max( distSqr, 1e-8f ) );
+			const float dist = distSqr * invDist;
+			const float3 L = -vecDelta * invDist;
 			const float spotDot = dot( g_flMixedData[ iDataIndex + 3 ].xyz, L );
 			[branch]
 			if ( spotDot > g_flMixedData[ iDataIndex + 2 ].w )
@@ -470,10 +562,15 @@ PS_OUTPUT main( const PS_INPUT In )
 				flFade *= DeferredLightPeak( g_flMixedData[ iDataIndex + 1 ].xyz, flFade );
 				const float cosOuterS = g_flMixedData[ iDataIndex + 2 ].w;
 				flFade *= smoothstep( cosOuterS, max( g_flMixedData[ iDataIndex + 3 ].w, cosOuterS + 0.005f ), spotDot );
-
-				flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
-					flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
-					g_flMixedData[ iDataIndex + 1 ].xyz, g_flMixedData[ iDataIndex + 2 ].xyz, 1.0f, flFade );
+				const bool bLitFaceS = ( dot( flNormal, L ) > 0.0f || iShadingModel == SHADINGMODEL_FOLIAGE || iShadingModel == SHADINGMODEL_SKIN || flTransmission > 0.02f );
+				const float3 spotAmbS = g_flMixedData[ iDataIndex + 2 ].xyz;
+				[branch]
+				if ( flFade > 0.0005f && ( bLitFaceS || dot( spotAmbS, 1.0f ) > 1e-4f ) )
+				{
+					flLight += ShadeSpotPBR( flAlbedo, flAO, flRoughness, flMetalness, flDielectricF0,
+						flTransmission, iShadingModel, dfg, flNormal, worldRayInv, L, dist, flRadius,
+						g_flMixedData[ iDataIndex + 1 ].xyz, spotAmbS, 1.0f, flFade );
+				}
 			}
 		}
 	}

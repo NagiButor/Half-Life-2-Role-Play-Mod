@@ -19,6 +19,7 @@
 class CViewSetup;
 class ITexture;
 class VMatrix;
+class Vector4D;
 struct lightData_Global_t;
 
 // procedural noise (weather_noise.cpp)
@@ -67,6 +68,10 @@ Vector2D WeatherRender_GetSunScreenScale();
 void WeatherRender_Lightning( const CViewSetup &view );	// visible channel of a strike
 void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget );
 bool WeatherRender_IsGodRaysVisible();
+float WeatherRender_GetSunShaftNightFade( const CViewSetup &view );
+void WeatherRender_SetCommittedGlobalLight( const lightData_Global_t &light );
+void WeatherRender_SetSkyVisible( bool bVisible );
+bool WeatherRender_IsSkyVisible();
 
 // rain occlusion map (top-down depth), rendered by CDeferredViewRender
 bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCenter, float &flSize );
@@ -77,9 +82,16 @@ void WeatherRender_LevelInit();
 // the map's 3D skybox fog color is for its static daylight: replaced by the weather
 // fog (gamma space) when the dynamic weather runs; false otherwise
 bool WeatherRender_GetSkyboxFogColor( float *pColor );
+float WeatherRender_GetSkyboxFogMaxDensity();
 
 // The weather's height fog as the engine's linear fog (start / end / max density) for what is
 // drawn after the weather pass - water, particles, glass, translucent models. false = no fog.
 bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDensity );
+
+// Weather + active HL2/EP1/EP2 skybox 3-way color grading parameters for hl2rpm_postfx:
+//   outShadowLift:   rgb = shadow tint (1 = identity), w = shadow lift (0 = identity)
+//   outMidVibrance:  rgb = midtone tint (1 = identity), w = selective vibrance (0 = identity)
+//   outHighContrast: rgb = highlight tint (1 = identity), w = linear pivot contrast (1 = identity)
+void Weather_GetColorGradeParams( Vector4D &outShadowLift, Vector4D &outMidVibrance, Vector4D &outHighContrast );
 
 #endif // WEATHER_RENDER_H

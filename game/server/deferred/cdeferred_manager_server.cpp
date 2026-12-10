@@ -2,6 +2,8 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_verbose.h"
+#include "deferred/skybox_presets.h"
+#include "weather/env_weather.h"
 #include "mapentities.h"
 #include "filesystem.h"
 #include "bspfile.h"
@@ -531,8 +533,23 @@ static void EnsureForwardSkybox()
 
 extern bool g_bHL2RPMRestoringLevel;
 
+static void CaptureOriginalMapSkyname()
+{
+	char szOrigSky[128];
+	szOrigSky[0] = '\0';
+	if ( !SkyProfile_ParseWorldspawnSkyname( engine->GetMapEntitiesString(), szOrigSky, sizeof( szOrigSky ) ) )
+	{
+		static ConVarRef sv_skyname( "sv_skyname", false );
+		if ( sv_skyname.IsValid() && sv_skyname.GetString()[0] && Q_strnicmp( sv_skyname.GetString(), "sky_proc_", 9 ) != 0 )
+			V_strncpy( szOrigSky, sv_skyname.GetString(), sizeof( szOrigSky ) );
+	}
+	Weather_SetOriginalMapSkyname( szOrigSky );
+}
+
 void CDeferredManagerServer::LevelInitPreEntity()
 {
+	CaptureOriginalMapSkyname();
+
 	if ( !IsDeferredRenderingEnabled() )
 	{
 		EnsureForwardSkybox();

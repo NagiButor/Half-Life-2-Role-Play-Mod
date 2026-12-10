@@ -41,6 +41,7 @@ BEGIN_DATADESC( CEnvTimecycle )
 	// HL2RPM: without these a loaded game restarted at the constructor's 12:00 and
 	// the clock never moved again (the think function was not restored)
 	DEFINE_FIELD( m_flTimeOfDayHours, FIELD_FLOAT ),
+	DEFINE_FIELD( m_bAutoSpawned, FIELD_BOOLEAN ),
 	DEFINE_THINKFUNC( TimecycleThink ),
 END_DATADESC()
 #endif
@@ -74,6 +75,7 @@ CEnvTimecycle::CEnvTimecycle()
 	m_flAzimuthOffsetDeg = 0.0f;
 	m_flTwilightHours = 1.25f;
 	m_flNightAltitudeDeg = -12.0f;
+	m_bAutoSpawned = false;
 #endif
 }
 
@@ -251,6 +253,21 @@ void CEnvTimecycle::SetTimeScale( float scale )
 {
 	m_flTimeScale = Max( 0.0f, scale );
 	WorldClock_Store( m_flTimeOfDayHours, m_flTimeScale, m_flDayLengthSeconds );
+}
+
+void CEnvTimecycle::ApplySkyProfileTime( float flStartHour, bool bUseSunDir, float flSunYawDeg )
+{
+	if ( !m_bAutoSpawned )
+		return;
+
+	while ( flStartHour < 0.0f ) flStartHour += 24.0f;
+	while ( flStartHour >= 24.0f ) flStartHour -= 24.0f;
+	m_flTimeOfDayHours = flStartHour;
+	if ( bUseSunDir )
+		m_flAzimuthOffsetDeg = AngleNormalize( flSunYawDeg - ( flStartHour / 24.0f ) * 360.0f );
+
+	WorldClock_Store( m_flTimeOfDayHours, m_flTimeScale, m_flDayLengthSeconds );
+	UpdateSun();
 }
 
 void CEnvTimecycle::TimecycleThink()

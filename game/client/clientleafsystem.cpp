@@ -24,6 +24,7 @@
 #include "view.h"
 #include "viewrender.h"
 #include "deferred/deferred_occlusion.h"
+#include "c_rope.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -435,6 +436,16 @@ void CalcRenderableWorldSpaceAABB_Fast( IClientRenderable *pRenderable, Vector &
 	}
 }
 
+// Thin long-span ropes (e.g. closed-loop powerlines) are exempt from coarse 256x144 software occlusion.
+static FORCEINLINE bool IsRopeRenderable( IClientRenderable *pRenderable )
+{
+	if ( !pRenderable )
+		return false;
+	IClientUnknown *pUnk = pRenderable->GetIClientUnknown();
+	C_BaseEntity *pEnt = pUnk ? pUnk->GetBaseEntity() : NULL;
+	return pEnt != NULL && dynamic_cast< C_RopeKeyframe * >( pEnt ) != NULL;
+}
+
 // HL2RPM: deferred_occlusion.cpp leaves a leaf of the map out of the view only when what stands
 // in it is hidden too (the leaf list is also what the renderables of the view are collected from).
 // The placement bounds: no bones of a parent are set up for them, and they hold the render bounds.
@@ -443,6 +454,9 @@ bool CClientLeafSystem::AreRenderablesInLeafHidden( int leaf, bool ( *pfnIsHidde
 	for ( unsigned short idx = m_RenderablesInLeaf.FirstElement( leaf ); idx != m_RenderablesInLeaf.InvalidIndex(); idx = m_RenderablesInLeaf.NextElement( idx ) )
 	{
 		const RenderableInfo_t &renderable = m_Renderables[ m_RenderablesInLeaf.Element( idx ) ];
+		if ( !( renderable.m_Flags & ( RENDER_FLAGS_BRUSH_MODEL | RENDER_FLAGS_STATIC_PROP | RENDER_FLAGS_STUDIO_MODEL ) )
+			&& IsRopeRenderable( renderable.m_pRenderable ) )
+			return false;
 		Vector vecMins, vecMaxs;
 		CalcRenderableWorldSpaceAABB_Fast( renderable.m_pRenderable, vecMins, vecMaxs );
 		if ( !pfnIsHidden( vecMins, vecMaxs ) )
@@ -1616,8 +1630,10 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 				continue;
 		}
 
-		// HL2RPM: behind the walls of the map (deferred/deferred_occlusion.cpp; the main view only)
-		if ( DeferredOcclusion_IsCollecting() && DeferredOcclusion_IsBoxHidden( absMins, absMaxs ) )
+		// HL2RPM: behind the walls of the map (deferred/deferred_occlusion.cpp; the main view only; exempt ropes)
+		const bool bIsRope = !( renderable.m_Flags & ( RENDER_FLAGS_BRUSH_MODEL | RENDER_FLAGS_STATIC_PROP | RENDER_FLAGS_STUDIO_MODEL ) )
+			&& IsRopeRenderable( renderable.m_pRenderable );
+		if ( DeferredOcclusion_IsCollecting() && !bIsRope && DeferredOcclusion_IsBoxHidden( absMins, absMaxs ) )
 			continue;
 
 		// UNDONE: Investigate speed tradeoffs of occlusion culling brush models too?

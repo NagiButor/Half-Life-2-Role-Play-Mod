@@ -139,6 +139,69 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 				};
 				pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
 			}
+			const float flPresetW = w.bEnabled ? clamp( w.vecCloudDarkTint.w, 0.0f, 1.0f ) : 0.0f;
+			const float flSculpt = w.bEnabled ? clamp( w.vecCloudLitTint.w, 0.0f, 1.0f ) : 0.0f;
+			const float flSigma = 0.025f * w.vecCloudParams0.y;
+			const float litR = 1.0f + flPresetW * ( w.vecCloudLitTint.x - 1.0f );
+			const float litG = 1.0f + flPresetW * ( w.vecCloudLitTint.y - 1.0f );
+			const float litB = 1.0f + flPresetW * ( w.vecCloudLitTint.z - 1.0f );
+			const float darkR = 1.0f + flPresetW * ( w.vecCloudDarkTint.x - 1.0f );
+			const float darkG = 1.0f + flPresetW * ( w.vecCloudDarkTint.y - 1.0f );
+			const float darkB = 1.0f + flPresetW * ( w.vecCloudDarkTint.z - 1.0f );
+			const float c16[4] = {
+				w.vecSkyHorizon.x * 0.48f * darkR,
+				w.vecSkyHorizon.y * 0.60f * darkG,
+				w.vecSkyHorizon.z * 0.86f * darkB,
+				flSigma * ( 3.05f + 0.75f * flSculpt ) * 1.44269504f
+			};
+			const float c17[4] = {
+				w.vecSkyZenith.x * darkR,
+				w.vecSkyZenith.y * darkG,
+				w.vecSkyZenith.z * darkB,
+				0.04f * ( 1.0f - clamp( w.vecSunColor.w, 0.0f, 1.0f ) )
+			};
+			const float flSunMask = ( w.vecCloudParams3.w > 1.5f && w.vecCloudParams3.w < 2.5f ) ? 0.0f : 1.0f;
+			const float flSunScale = w.vecCloudParams2.x * 0.90f * ( 1.0f - 0.62f * w.vecCloudParams0.w ) * flSunMask;
+			const float c18[4] = {
+				w.vecSunColor.x * litR * flSunScale,
+				w.vecSunColor.y * litG * flSunScale,
+				w.vecSunColor.z * litB * flSunScale,
+				flSigma
+			};
+			pShaderAPI->SetPixelShaderConstant( 16, c16, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 17, c17, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 18, c18, 1, true );
+			// Pre-blend coverage-dependent sculpting scalars on CPU (0 hoisted GPRs in the 144-step march loop):
+			// keeps crisp sculpted cumulus for coverage <= 0.50 while smoothly eliminating dark Worley pits on overcast decks >= 0.80.
+			const float flOvRaw = clamp( ( w.vecCloudParams0.x - 0.50f ) * ( 1.0f / 0.30f ), 0.0f, 1.0f );
+			const float flOvT = flOvRaw * flOvRaw * ( 3.0f - 2.0f * flOvRaw );
+			const float c19[4] = {
+				1.52f + flOvT * ( 1.14f - 1.52f ),
+				1.46f + flOvT * ( 1.14f - 1.46f ),
+				1.00f + flOvT * ( 0.44f - 1.00f ),
+				0.42f + flOvT * ( 0.20f - 0.42f )
+			};
+			const float c20[4] = {
+				0.68f + flOvT * ( 0.30f - 0.68f ),
+				1.32f + flOvT * ( 1.10f - 1.32f ),
+				0.18f + flOvT * ( 0.36f - 0.18f ),
+				( 1.50f + flOvT * ( 1.12f - 1.50f ) ) * 1.44269504f
+			};
+			const float flAoLo = 0.56f + flOvT * ( 0.86f - 0.56f );
+			const float flAoHi = 1.20f + flOvT * ( 1.06f - 1.20f );
+			const float flBaseLo = 0.62f + flOvT * ( 0.86f - 0.62f );
+			const float flBaseHi = 1.22f + flOvT * ( 1.10f - 1.22f );
+			const float c21[4] = { flAoLo, flAoHi - flAoLo, flBaseLo, flBaseHi - flBaseLo };
+			const float c22[4] = {
+				0.72f + flOvT * ( 1.12f - 0.72f ),
+				0.48f + flOvT * ( -0.12f - 0.48f ),
+				1.0f - flOvT,
+				0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 19, c19, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 20, c20, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 21, c21, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 22, c22, 1, true );
 		}
 
 		Draw();

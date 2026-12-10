@@ -9,6 +9,7 @@
 #include "weather/env_weather.h"
 #include "timecycle/env_timecycle.h"
 #include "deferred/deferred_shared_common.h"
+#include "deferred/skybox_presets.h"
 
 #include "engine/IEngineSound.h"
 #include "soundflags.h"
@@ -38,7 +39,7 @@ static ConVar cl_weather( "cl_weather", "1", FCVAR_ARCHIVE, "Enable dynamic weat
 static ConVar cl_weather_volume( "cl_weather_volume", "1.0", FCVAR_ARCHIVE, "Rain / wind / thunder volume" );
 static ConVar cl_weather_debug( "cl_weather_debug", "0", 0, "Show weather state on screen" );
 static ConVar cl_weather_moonlight( "cl_weather_moonlight", "0.045", FCVAR_ARCHIVE, "Moonlight strength relative to the map's sunlight" );
-static ConVar cl_weather_night_ambient( "cl_weather_night_ambient", "0.06", FCVAR_ARCHIVE, "Night sky light relative to the map's day ambient" );
+static ConVar cl_weather_night_ambient( "cl_weather_night_ambient", "0.095", FCVAR_ARCHIVE, "Night sky light relative to the map's day ambient" );
 // HL2RPM: a map is a few hundred meters wide and real clouds are 1-2 km up: walking
 // across it they would not move at all. The clouds live in a scaled space instead
 // (walking moves you 'parallax' times further under them) and drift faster.
@@ -111,6 +112,11 @@ C_WeatherSystem::C_WeatherSystem() : CAutoGameSystemPerFrame( "C_WeatherSystem" 
 	m_Current = GetWeatherPresetInfo( WEATHER_FAIR ).params;
 	m_From = m_To = m_Current;
 	m_iTargetPreset = WEATHER_FAIR;
+	m_iSkyProfile = SKYPROFILE_NONE;
+	m_bSkyPresetLocked = false;
+	m_flSkyWeightFrom = 0.0f;
+	m_flSkyWeightTo = 0.0f;
+	m_flSkyWeightCurrent = 0.0f;
 	m_iLastSerial = -1;
 	m_flBlendStart = 0.0f;
 	m_flBlendDuration = 0.0f;
@@ -178,6 +184,11 @@ void C_WeatherSystem::LevelInitPreEntity()
 void C_WeatherSystem::LevelInitPostEntity()
 {
 	m_iLastSerial = -1;
+	m_iSkyProfile = SKYPROFILE_NONE;
+	m_bSkyPresetLocked = false;
+	m_flSkyWeightFrom = 0.0f;
+	m_flSkyWeightTo = 0.0f;
+	m_flSkyWeightCurrent = 0.0f;
 	m_flWetness = 0.0f;
 	m_flPuddles = 0.0f;
 	m_Thunder.RemoveAll();
@@ -210,8 +221,10 @@ void C_WeatherSystem::Shutdown()
 void C_WeatherSystem::Update( float frametime )
 {
 	CEnvWeather *pWeather = GetWeatherEntity();
+	const bool bStaticInteriorSky = pWeather != NULL
+		&& ( SkyProfile_Get( pWeather->GetSkyProfile() ).uFlags & SKYPROF_STATIC_INTERIOR ) != 0;
 	const bool bWasActive = m_bActive;
-	m_bActive = pWeather != NULL && cl_weather.GetBool() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	m_bActive = pWeather != NULL && !bStaticInteriorSky && cl_weather.GetBool() && GetDeferredManager()->IsDeferredRenderingEnabled();
 
 	if ( !m_bActive )
 	{
@@ -262,14 +275,30 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 		return;
 
 	const int iSerial = pWeather->GetTransitionSerial();
-	if ( iSerial == m_iLastSerial )
+	const int iProfile = clamp( pWeather->GetSkyProfile(), 0, SKYPROFILE_COUNT - 1 );
+	const bool bLocked = sv_weather_match_skybox.GetBool()
+		&& pWeather->IsSkyPresetLocked()
+		&& iProfile != SKYPROFILE_NONE
+		&& ( SkyProfile_Get( iProfile ).uFlags & SKYPROF_STATIC_INTERIOR ) == 0;
+	if ( iSerial == m_iLastSerial && iProfile == m_iSkyProfile && bLocked == m_bSkyPresetLocked )
 		return;
 
 	const bool bFirst = ( m_iLastSerial == -1 );
 	m_iLastSerial = iSerial;
+	m_iSkyProfile = iProfile;
+	m_bSkyPresetLocked = bLocked;
 	m_iTargetPreset = clamp( pWeather->GetTargetPreset(), 0, WEATHER_PRESET_COUNT - 1 );
 
 	m_To = GetWeatherPresetInfo( m_iTargetPreset ).params;
+	if ( bLocked )
+	{
+		SkyProfile_ApplyToWeatherParams( SkyProfile_Get( iProfile ), m_To );
+		m_flSkyWeightTo = 1.0f;
+	}
+	else
+	{
+		m_flSkyWeightTo = 0.0f;
+	}
 	m_flBlendStart = pWeather->GetTransitionStartTime();
 	m_flBlendDuration = pWeather->GetTransitionDuration();
 
@@ -277,6 +306,7 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 	{
 		// level start / load / instant change: snap weather & surface wetness/puddles immediately
 		m_From = m_Current = m_To;
+		m_flSkyWeightFrom = m_flSkyWeightCurrent = m_flSkyWeightTo;
 		m_flBlendDuration = 0.0f;
 		m_flWetness = m_To.flWetness;
 		m_flPuddles = SmoothStep01( ( m_To.flWetness - 0.5f ) * 2.0f );
@@ -292,6 +322,7 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 	{
 		// blend from whatever is on screen right now, even mid-transition
 		m_From = m_Current;
+		m_flSkyWeightFrom = m_flSkyWeightCurrent;
 	}
 }
 
@@ -301,12 +332,41 @@ void C_WeatherSystem::UpdateBlend()
 	{
 		m_flBlend = 1.0f;
 		m_Current = m_To;
+		m_flSkyWeightCurrent = m_flSkyWeightTo;
 		return;
 	}
 
 	const float t = clamp( ( gpGlobals->curtime - m_flBlendStart ) / m_flBlendDuration, 0.0f, 1.0f );
+	const float s = SmoothStep01( t );
 	m_flBlend = t;
-	WeatherParams_Lerp( m_From, m_To, SmoothStep01( t ), m_Current );
+	WeatherParams_Lerp( m_From, m_To, s, m_Current );
+	m_flSkyWeightCurrent = Lerp( s, m_flSkyWeightFrom, m_flSkyWeightTo );
+}
+
+float C_WeatherSystem::GetEffectiveSkyProfileWeight() const
+{
+	if ( !m_bActive || !sv_weather_match_skybox.GetBool() || m_iSkyProfile <= SKYPROFILE_NONE || m_iSkyProfile >= SKYPROFILE_COUNT )
+		return 0.0f;
+
+	const SkyProfile_t &prof = SkyProfile_Get( m_iSkyProfile );
+	if ( ( prof.uFlags & SKYPROF_STATIC_INTERIOR ) != 0 )
+		return 0.0f;
+
+	float flWeight = Clamp( m_flSkyWeightCurrent, 0.0f, 1.0f );
+	if ( flWeight <= 0.001f )
+		return 0.0f;
+
+	// Smoothly relax the authored stock sky palette as time of day drifts away from its original hour
+	if ( CEnvTimecycle *pTC = GetTimecycle() )
+	{
+		float flDiff = fabsf( pTC->GetTimeOfDayHours() - prof.flStartHour );
+		if ( flDiff > 12.0f )
+			flDiff = 24.0f - flDiff;
+		const float flTimeWeight = 1.0f - SmoothStep01( ( flDiff - 1.5f ) / 3.0f );
+		flWeight *= flTimeWeight;
+	}
+
+	return flWeight;
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +476,16 @@ void C_WeatherSystem::ModifyGlobalLight( lightData_Global_t &data, const Vector 
 	ambH += vecOvercastSky * ( flBaseLum * flBlocked * 0.12f );
 	ambL += vecOvercastSky * ( flBaseLum * flBlocked * 0.07f );
 
+	// Subtle cool sky-glow fill on overcast/rainy nights so silhouettes stay readable without crushing contrast
+	const float flNightOvercast = ( 1.0f - Min( flSun, 1.0f ) ) * m_flNightFactor;
+	if ( flNightOvercast > 0.01f )
+	{
+		const float flNightRef = Max( Luminance( vecBaseAmbHigh ), flBaseLum * 0.25f );
+		const Vector vecNightOvercast( 0.58f, 0.74f, 1.0f );
+		ambH += vecNightOvercast * ( flNightRef * flNightOvercast * 0.032f );
+		ambL += vecNightOvercast * ( flNightRef * flNightOvercast * 0.020f );
+	}
+
 	ambH *= p.flAmbientIntensity;
 	ambL *= p.flAmbientIntensity;
 
@@ -457,8 +527,8 @@ void C_WeatherSystem::ModifyGlobalLight( lightData_Global_t &data, const Vector 
 	const float flLightUp = Max( data.vecLight.z, 0.0f );
 	const float flNow = Luminance( ambH ) * 0.6f + Luminance( ambL ) * 0.4f + Luminance( diff ) * flLightUp;
 	const float flBase = Luminance( vecBaseAmbHigh ) + flBaseLum * 0.8f;
-	// softened: splashes and drops also catch the sky, and should stay readable in a storm
-	m_flParticleLightScale = powf( Clamp( flNow / Max( flBase, 0.001f ), 0.005f, 1.8f ), 0.6f );
+	// softened: splashes and drops also catch the sky, without turning glowing white at night
+	m_flParticleLightScale = powf( Clamp( flNow / Max( flBase, 0.001f ), 0.005f, 1.8f ), 0.85f );
 	// cubemap reflections: linear, a reflection at night is really dark (but never quite black)
 	m_flEnvLightScale = Clamp( flNow / Max( flBase, 0.001f ), 0.03f, 1.2f );
 }
@@ -912,6 +982,39 @@ void C_WeatherSystem::FillRenderData( weatherData_t &data, const CViewSetup &vie
 	data.vecLightning.Init( m_vecFlashDir.x, m_vecFlashDir.y, m_vecFlashDir.z, m_flFlash );
 
 	data.vecCameraParams.Init( view.origin.x, view.origin.y, view.origin.z, 0.0f );
+
+	const float flSkyW = GetEffectiveSkyProfileWeight();
+	if ( flSkyW > 0.001f )
+	{
+		const SkyProfile_t &prof = SkyProfile_Get( m_iSkyProfile );
+		data.vecSkyZenithTint.Init(
+			Lerp( flSkyW, 1.0f, prof.flZenithTint[0] ),
+			Lerp( flSkyW, 1.0f, prof.flZenithTint[1] ),
+			Lerp( flSkyW, 1.0f, prof.flZenithTint[2] ),
+			prof.flZenithGlow * flSkyW );
+		data.vecSkyHorizonTint.Init(
+			Lerp( flSkyW, 1.0f, prof.flHorizonTint[0] ),
+			Lerp( flSkyW, 1.0f, prof.flHorizonTint[1] ),
+			Lerp( flSkyW, 1.0f, prof.flHorizonTint[2] ),
+			prof.flHorizonDarken * flSkyW );
+		data.vecCloudLitTint.Init(
+			Lerp( flSkyW, 1.0f, prof.flCloudLitTint[0] ),
+			Lerp( flSkyW, 1.0f, prof.flCloudLitTint[1] ),
+			Lerp( flSkyW, 1.0f, prof.flCloudLitTint[2] ),
+			prof.flCloudSculpt * flSkyW );
+		data.vecCloudDarkTint.Init(
+			Lerp( flSkyW, 1.0f, prof.flCloudDarkTint[0] ),
+			Lerp( flSkyW, 1.0f, prof.flCloudDarkTint[1] ),
+			Lerp( flSkyW, 1.0f, prof.flCloudDarkTint[2] ),
+			flSkyW );
+	}
+	else
+	{
+		data.vecSkyZenithTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		data.vecSkyHorizonTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		data.vecCloudLitTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		data.vecCloudDarkTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -921,7 +1024,9 @@ CON_COMMAND( cl_weather_state, "Print the current weather parameters" )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	const WeatherParams_t &p = pSys->GetParams();
-	Msg( "Weather %s (blend %.2f, active %d)\n", GetWeatherPresetInfo( pSys->GetTargetPreset() ).pszName, pSys->GetTransitionProgress(), pSys->IsActive() );
+	Msg( "Weather %s (blend %.2f, active %d, skyprofile [%d] %s w=%.2f)\n",
+		GetWeatherPresetInfo( pSys->GetTargetPreset() ).pszName, pSys->GetTransitionProgress(), pSys->IsActive(),
+		pSys->GetSkyProfile(), SkyProfile_Get( pSys->GetSkyProfile() ).pszName, pSys->GetEffectiveSkyProfileWeight() );
 	Msg( "  clouds: coverage %.2f density %.2f type %.2f base %.0f thick %.0f dark %.2f cirrus %.2f speed %.1f\n",
 		p.flCloudCoverage, p.flCloudDensity, p.flCloudType, p.flCloudBase, p.flCloudThickness, p.flCloudDarkness, p.flCirrus, p.flCloudSpeed );
 	Msg( "  sky: haze %.2f desat %.2f bright %.2f | light: sun %.2f amb %.2f desat %.2f\n",

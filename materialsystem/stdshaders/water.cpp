@@ -7,6 +7,7 @@
 
 #include "BaseVSShader.h"
 #include "IDeferredExt.h"
+#include "renderparm.h"
 #include "mathlib/vmatrix.h"
 #include "common_hlsl_cpp_consts.h" // hack hack hack!
 #include "convar.h"
@@ -977,11 +978,20 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 #else
 		bool bReflection = bForceExpensive && params[REFLECTTEXTURE]->IsTexture();
 #endif
+		bool bSkipDeferred = false;
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			bSkipDeferred = ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS );
+		}
 		bool bDrewSomething = false;
 		if ( !bForceCheap && ( bReflection || bRefraction ) )
 		{
 			bDrewSomething = true;
-			DrawReflectionRefraction( params, pShaderShadow, pShaderAPI, bReflection, bRefraction );
+			if ( bSkipDeferred )
+				Draw( false );
+			else
+				DrawReflectionRefraction( params, pShaderShadow, pShaderAPI, bReflection, bRefraction );
 		}
 
 		// Use $decal to see if we are a decal or not. . if we are, then don't bother
@@ -993,14 +1003,17 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 #endif
 		{
 			bDrewSomething = true;
-			DrawCheapWater( params, pShaderShadow, pShaderAPI, !bForceCheap, bRefraction );
+			if ( bSkipDeferred )
+				Draw( false );
+			else
+				DrawCheapWater( params, pShaderShadow, pShaderAPI, !bForceCheap, bRefraction );
 		}
 
 		if( !bDrewSomething )
 		{
 			// We are likely here because of the tools. . . draw something so that 
 			// we won't go into wireframe-land.
-			Draw();
+			Draw( !bSkipDeferred );
 		}
 	}
 END_SHADER

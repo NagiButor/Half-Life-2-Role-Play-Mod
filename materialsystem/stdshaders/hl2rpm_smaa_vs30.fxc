@@ -1,0 +1,71 @@
+//========= HL2RPM (Phase 6) ==================================================//
+//
+// SMAA 1x Vertex Shader (Jimenez et al. 2012, DX9 SM 3.0)
+//   STATIC "PASS" "0..2":
+//     0 = Color Edge Detection (precomputes 3 neighbor offset pairs)
+//     1 = Blending Weight Calculation (precomputes pixcoord + 32px search bounds)
+//     2 = Neighborhood Blending + Edge-Protected CAS (precomputes right/bottom offset)
+//
+// DrawScreenSpaceRectangle supplies exact DX9 texel-center-aligned UVs in TEXCOORD0.
+//
+//=============================================================================//
+
+// STATIC: "PASS" "0..2"
+
+#include "common_vs_fxc.h"
+#ifndef mad
+#define mad( a, b, c ) ( ( a ) * ( b ) + ( c ) )
+#endif
+
+const float4 g_vecRTMetrics : register( SHADER_SPECIFIC_CONST_0 ); // (1/w, 1/h, w, h)
+
+static const float SMAA_MAX_SEARCH_STEPS = 8.0f; // 8 bilinear 2-px steps = 16 px/side (32 px total span; fast GM107 budget)
+
+struct VS_INPUT
+{
+	float3 vPos        : POSITION;
+	float2 vTexCoord_0 : TEXCOORD0;
+};
+
+struct VS_OUTPUT
+{
+	float4 vProjPos    : POSITION;
+	float2 vTexCoord   : TEXCOORD0;
+#if PASS == 0
+	float4 vOffset0    : TEXCOORD1;
+	float4 vOffset1    : TEXCOORD2;
+	float4 vOffset2    : TEXCOORD3;
+#elif PASS == 1
+	float2 vPixCoord   : TEXCOORD1;
+	float4 vOffset0    : TEXCOORD2;
+	float4 vOffset1    : TEXCOORD3;
+	float4 vOffset2    : TEXCOORD4;
+#else
+	float4 vOffset0    : TEXCOORD1;
+#endif
+};
+
+VS_OUTPUT main( const VS_INPUT In )
+{
+	VS_OUTPUT Out;
+	Out.vProjPos = float4( In.vPos.xyz, 1.0f );
+	const float2 uv = In.vTexCoord_0;
+	Out.vTexCoord = uv;
+
+#if PASS == 0
+	Out.vOffset0 = mad( g_vecRTMetrics.xyxy, float4( -1.0f,  0.0f,  0.0f, -1.0f ), uv.xyxy );
+	Out.vOffset1 = mad( g_vecRTMetrics.xyxy, float4(  1.0f,  0.0f,  0.0f,  1.0f ), uv.xyxy );
+	Out.vOffset2 = mad( g_vecRTMetrics.xyxy, float4( -2.0f,  0.0f,  0.0f, -2.0f ), uv.xyxy );
+#elif PASS == 1
+	Out.vPixCoord = uv * g_vecRTMetrics.zw;
+	Out.vOffset0 = mad( g_vecRTMetrics.xyxy, float4( -0.25f, -0.125f,  1.25f, -0.125f ), uv.xyxy );
+	Out.vOffset1 = mad( g_vecRTMetrics.xyxy, float4( -0.125f, -0.25f, -0.125f,  1.25f ), uv.xyxy );
+	Out.vOffset2 = mad( g_vecRTMetrics.xxyy,
+		float4( -2.0f, 2.0f, -2.0f, 2.0f ) * SMAA_MAX_SEARCH_STEPS,
+		float4( Out.vOffset0.xz, Out.vOffset1.yw ) );
+#else
+	Out.vOffset0 = mad( g_vecRTMetrics.xyxy, float4( 1.0f, 0.0f, 0.0f, 1.0f ), uv.xyxy );
+#endif
+
+	return Out;
+}
