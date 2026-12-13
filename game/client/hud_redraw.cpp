@@ -45,15 +45,14 @@ static ConVar fov_watcher( "_fov", "0", 0, "Automates fov command to server.", F
 //-----------------------------------------------------------------------------
 // Purpose: Think
 //-----------------------------------------------------------------------------
-// HL2RPM: stock elements that are gone. A suit has one HUD (hl2rpm_suithud.cpp); no weapon is selected, one is
-// equipped from the inventory (hl2rpm_weapons.cpp); what is picked up shows as a notification of the left, with
-// or without a suit (the icons of HudHistoryResource were there even with no suit on); the captions are cut out
-// (hud_closecaption.cpp); the rest is multiplayer.
+// HL2RPM: keep standard HL2 suit HUD (Health, Battery, Ammo, SecondaryAmmo, SuitPower, Flashlight);
+// cut only weapon bucket selector (equipped via inventory), pickup history icons (replaced by
+// notifications), stock close captions (custom subtitles), and multiplayer-only elements.
 static bool RPMHud_IsCut( const CUtlVector<CHudElement *> &list, CHudElement *pElement )
 {
 	static const char *s_pszCut[] =
 	{
-		"CHudHealth", "CHudBattery", "CHudAmmo", "CHudSecondaryAmmo", "CHudSuitPower", "CHudFlashlight", "CHudPosture",
+		"CHudPosture",
 		"CHudWeaponSelection", "CHudHistoryResource", "CHudCloseCaption", "CHudHintKeyDisplay",
 		"CHudDeathNotice", "CHudVoiceSelfStatus", "CHudVoiceStatus",
 	};

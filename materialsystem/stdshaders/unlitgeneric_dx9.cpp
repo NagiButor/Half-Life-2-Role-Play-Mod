@@ -7,8 +7,6 @@
 //===========================================================================//
 
 #include "BaseVSShader.h"
-#include "IDeferredExt.h"
-#include "renderparm.h"
 #include "vertexlitgeneric_dx9_helper.h"
 
 extern ConVar r_flashlight_version2;
@@ -243,13 +241,7 @@ BEGIN_VS_SHADER( SDK_UnlitGeneric, "Help for SDK_UnlitGeneric" )
 		//ConVarRef r_flashlight_version2 = ConVarRef( "r_flashlight_version2" );
 
 		//bool bNewFlashlightPath = IsX360() || ( r_flashlight_version2.GetInt() != 0 );
-		bool bSkipDeferred = false;
-		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
-		{
-			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
-			bSkipDeferred = ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS );
-		}
-		if ( bSkipDeferred || ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && /*!bNewFlashlightPath &&*/ pShaderAPI->InFlashlightMode() ) ) // Not snapshotting && deferred opaque/shadow or flashlight pass
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && /*!bNewFlashlightPath &&*/ pShaderAPI->InFlashlightMode() ) // Not snapshotting && flashlight pass
 		{
 			Draw( false );
 		}
@@ -259,3 +251,7 @@ BEGIN_VS_SHADER( SDK_UnlitGeneric, "Help for SDK_UnlitGeneric" )
 		}
 	}
 END_SHADER
+
+// Route Mapbase/HL2 SDK_Sprite materials cleanly to Valve's stock Sprite shader in stdshader_dx9.dll
+DEFINE_FALLBACK_SHADER( SDK_Sprite, Sprite )
+DEFINE_FALLBACK_SHADER( SDK_Sprite_DX9, Sprite )

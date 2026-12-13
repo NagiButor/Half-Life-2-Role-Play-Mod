@@ -133,8 +133,6 @@ void TE_Decal( IRecipientFilter& filter, float delay,
 		Ray_t ray;
 		ray.Init( *start, *pos );
 		staticpropmgr->AddDecalToStaticProp( *start, *pos, hitbox - 1, index, false, tr );
-		extern bool g_bDeferredStaticPropDecalsDirty;
-		g_bDeferredStaticPropDecalsDirty = true;
 	}
 	else
 	{
@@ -146,8 +144,6 @@ void TE_Decal( IRecipientFilter& filter, float delay,
 
 		ent->AddDecal( *start, *pos, *pos, hitbox, 
 			index, false, tr );
-		extern bool g_bDeferredEntityDecalsDirty;
-		g_bDeferredEntityDecalsDirty = true;
 	}
 }
 

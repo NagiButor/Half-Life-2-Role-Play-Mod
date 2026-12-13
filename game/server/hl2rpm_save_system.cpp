@@ -40,8 +40,6 @@
 #include "dialog_definitions.h"
 #include "loot_container.h"
 #include "timecycle/env_timecycle.h"
-#include "weather/env_weather.h"
-#include "deferred/deferred_shared_common.h"
 #include "decals.h"
 #include <time.h>
 
@@ -1008,11 +1006,9 @@ void CHL2RPMSaveSystem::OnServerActivatePost()
 			m_PendingWorldChunk.SeekGet( CUtlBuffer::SEEK_HEAD, 0 );
 			RestoreMapState( m_PendingWorldChunk );
 
-			// Ensure world clock & weather on revisited map advance to the current cross-map time/weather
+			// Ensure world clock on revisited map advances to the current cross-map time
 			if ( CEnvTimecycle *pTC = GetTimecycle() )
 				pTC->OnRestore();
-			if ( CEnvWeather *pW = GetWeatherEntity() )
-				pW->OnRestore();
 		}
 
 		// Find target landmark on incoming map & merge FCAP_ACROSS_TRANSITION carried entities
@@ -1236,15 +1232,12 @@ bool CHL2RPMSaveSystem::WriteGlobalChunk( CUtlBuffer &outBuf )
 	payload.PutFloat( flScale );
 	payload.PutFloat( flDayLen );
 
-	bool bWeatherValid = false, bWeatherAuto = true;
-	int iWeatherPreset = 0;
-	float flWindYaw = 0.0f, flSecToNext = 0.0f;
-	WorldWeather_GetSnapshot( bWeatherValid, iWeatherPreset, bWeatherAuto, flWindYaw, flSecToNext );
-	payload.PutUnsignedChar( bWeatherValid ? 1u : 0u );
-	payload.PutInt( iWeatherPreset );
-	payload.PutUnsignedChar( bWeatherAuto ? 1u : 0u );
-	payload.PutFloat( flWindYaw );
-	payload.PutFloat( flSecToNext );
+	// Legacy weather snapshot slot (kept for save-format compatibility)
+	payload.PutUnsignedChar( 0u );
+	payload.PutInt( 0 );
+	payload.PutUnsignedChar( 0u );
+	payload.PutFloat( 0.0f );
+	payload.PutFloat( 0.0f );
 
 	// 3. RPMState (KeyValues master RPG tree), Quests, Inventory, Dialog, ResponseSystem, Achievements
 	ISaveRestoreBlockHandler *pHandlers[] =
@@ -1325,12 +1318,12 @@ bool CHL2RPMSaveSystem::RestoreGlobalChunk( CUtlBuffer &inBuf )
 	const float flDayLen = payload.GetFloat();
 	WorldClock_SetSnapshot( bClockValid, flHours, flScale, flDayLen );
 
-	const bool bWeatherValid = payload.GetUnsignedChar() != 0;
-	const int iWeatherPreset = payload.GetInt();
-	const bool bWeatherAuto = payload.GetUnsignedChar() != 0;
-	const float flWindYaw = payload.GetFloat();
-	const float flSecToNext = payload.GetFloat();
-	WorldWeather_SetSnapshot( bWeatherValid, iWeatherPreset, bWeatherAuto, flWindYaw, flSecToNext );
+	// Skip legacy weather snapshot slot (save-format compatibility)
+	(void)payload.GetUnsignedChar();
+	(void)payload.GetInt();
+	(void)payload.GetUnsignedChar();
+	(void)payload.GetFloat();
+	(void)payload.GetFloat();
 
 	ISaveRestoreBlockHandler *pHandlers[] =
 	{
@@ -1400,22 +1393,17 @@ bool CHL2RPMSaveSystem::ShouldSkipMapEntityOnSave( CBaseEntity *pEnt )
 		 !Q_stricmp( pszClass, "soundent" ) ||
 		 !Q_stricmp( pszClass, "ai_network" ) ||
 		 !Q_stricmp( pszClass, "event_queue_saveload_proxy" ) ||
-		 !Q_stricmp( pszClass, "deferred_light_container" ) ||
 		 !Q_stricmp( pszClass, "rpm_seat_actor" ) ||
 		 !Q_stricmp( pszClass, "scene_manager" ) )
 	{
 		return true;
 	}
 
-	// Among pre-BSP entities spawned during CWorld::Precache, ONLY CDeferredManagerServer's
-	// auto-converted lights/sky/weather (skipped on restore via g_bHL2RPMRestoringLevel)
-	// should be saved as dynamic entities; all other pre-BSP singletons recreate themselves.
+	// Among pre-BSP entities spawned during CWorld::Precache, only env_timecycle
+	// should be saved as dynamic; all other pre-BSP singletons recreate themselves.
 	if ( HL2RPMSaveSystem()->m_PreParseEntityPtrs.HasElement( reinterpret_cast<uintptr_t>( pEnt ) ) )
 	{
-		if ( Q_stricmp( pszClass, "light_deferred" ) != 0 &&
-			 Q_stricmp( pszClass, "light_deferred_global" ) != 0 &&
-			 Q_stricmp( pszClass, "env_timecycle" ) != 0 &&
-			 Q_stricmp( pszClass, "env_weather" ) != 0 )
+		if ( Q_stricmp( pszClass, "env_timecycle" ) != 0 )
 		{
 			return true;
 		}
@@ -2087,12 +2075,6 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 		if ( rec.kind == RPM_ENTKIND_DYNAMIC_SPAWNED && dynamic_cast<CPhysConstraint *>( rec.pEnt ) == NULL )
 		{
 			rec.pEnt->Activate();
-		}
-		else if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
-		{
-			// If a Hammer-placed CDeferredLight was switched on/off, refresh its networked flags
-			if ( dynamic_cast<CDeferredLight *>( rec.pEnt ) != NULL )
-				rec.pEnt->Activate();
 		}
 
 		rec.pEnt->OnRestore();
@@ -3338,10 +3320,6 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 		return false;
 
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
-
-	// Sync world clock & weather into cross-level static snapshots before leaving
-	if ( CEnvWeather *pW = GetWeatherEntity() )
-		pW->StoreWorldWeather();
 
 	// Locate outgoing landmark on current map
 	Vector vecOldLandmark = pPlayer->GetAbsOrigin();

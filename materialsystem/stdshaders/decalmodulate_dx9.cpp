@@ -201,17 +201,6 @@ BEGIN_VS_SHADER( SDK_DecalModulate_dx9,
 		}
 		DYNAMIC_STATE
 		{
-			// Skip during deferred GBuffer and Shadow passes - DecalModulate is a forward
-			// shader that should only render during the composition stage (or non-deferred).
-			int iDeferredRenderStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
-			if ( iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER ||
-				 iDeferredRenderStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS ||
-				 iDeferredRenderStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
-			{
-				Draw( false );
-				return;
-			}
-
 #ifdef MAPBASE // This fixes blood decals, etc. not showing up under flashlights.
 			//bHasFlashlight = pShaderAPI->InFlashlightMode();
 			bool bFlashlightShadows = false;
@@ -310,8 +299,7 @@ BEGIN_VS_SHADER( SDK_DecalModulate_dx9,
 #ifndef _X360
 			else
 			{
-				extern bool IsDeferredHWMorphDisabled();
-				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
 				if ( bUseHWMorph )
 					SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
 

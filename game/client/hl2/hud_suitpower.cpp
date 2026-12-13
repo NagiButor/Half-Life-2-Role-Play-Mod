@@ -183,8 +183,11 @@ void CHudSuitPower::Paint()
 		}
 	}
 
-	// draw the suit power bar (use combine suit color when active)
-	Color auxColor = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : m_AuxPowerColor );
+	// draw the suit power bar (preserve animation alpha & low-power red warning across suit themes)
+	const bool bAuxLow = ( m_AuxPowerColor.r() >= 150 && m_AuxPowerColor.g() <= 50 && m_AuxPowerColor.b() <= 50 );
+	Color auxColor = ( gHUD.m_bCombineSuitActive && !bAuxLow )
+		? Color( gHUD.m_clrNormal.r(), gHUD.m_clrNormal.g(), gHUD.m_clrNormal.b(), m_AuxPowerColor.a() )
+		: m_AuxPowerColor;
 	surface()->DrawSetColor( auxColor );
 	int xpos = m_flBarInsetX, ypos = m_flBarInsetY;
 	for (int i = 0; i < enabledChunks; i++)

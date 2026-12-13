@@ -186,16 +186,14 @@ public:
 		const Palette_t &p = Pal();
 		int sw, sh;
 		GetSize( sw, sh );
-		float open = Ramp( m_flOpenTime, 0.2f );
-		Rect( 0, 0, sw, sh, Color( 0, 0, 0, (int)( 150 * open ) ) );
+		float open = Ramp( m_flOpenTime, 0.16f );
+		Rect( 0, 0, sw, sh, Color( 0, 0, 0, (int)( 76 * open ) ) );
 		int x, y, w, h;
 		Layout( x, y, w, h );
-		int ph = Max( Sc( 8 ), (int)( h * open ) );
-		Plate( x, y + ( h - ph ) / 2, w, ph, 247, Sc( 10 ) );
-		FrameBox( x, y + ( h - ph ) / 2, w, ph, Sc( 18 ) );
-		if ( open < 0.6f )
+		Plate( x, y, w, h, (int)( 148 * open ), Sc( 10 ) );
+		if ( open < 0.35f )
 			return;
-		float a = Ramp( m_flOpenTime, 0.2f, 0.12f );
+		float a = Ramp( m_flOpenTime, 0.16f, 0.05f );
 		bool trade = m_pData->IsTrade();
 		const char *cur = m_pData->GetCurrency()[0] ? m_pData->GetCurrency() : RPMItems::Name( "rpm_credits" );
 

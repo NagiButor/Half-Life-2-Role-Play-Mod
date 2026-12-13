@@ -59,7 +59,6 @@
 #include "gameinterface.h"
 #include "eventqueue.h"
 #include "hltvdirector.h"
-#include "deferred/deferred_shared_common.h"
 #if defined( REPLAY_ENABLED )
 #include "replay/iserverreplaycontext.h"
 #endif
@@ -231,7 +230,6 @@ INetworkStringTable *g_pStringTableMaterials = NULL;
 INetworkStringTable *g_pStringTableInfoPanel = NULL;
 INetworkStringTable *g_pStringTableClientSideChoreoScenes = NULL;
 INetworkStringTable *g_pStringTableServerMapCycle = NULL;
-INetworkStringTable *g_pStringTable_LightCookies = NULL;
 
 #ifdef TF_DLL
 INetworkStringTable *g_pStringTableServerPopFiles = NULL;
@@ -728,11 +726,6 @@ bool CServerGameDLL::DLLInit( CreateInterfaceFn appSystemFactory,
 #endif
 	// Add sound emitter
 	IGameSystem::Add( SoundEmitterSystem() );
-
-	// HL2RPM: the deferred manager converts the classic lights of a map (light_environment,
-	// lamps, texture lights) at level start; it was never registered, so nothing was converted
-	extern IGameSystem *DeferredManagerSystem();
-	IGameSystem::Add( DeferredManagerSystem() );
 
 	// load Mod specific game events ( MUST be before InitAllSystems() so it can pickup the mod specific events)
 #ifdef MAPBASE
@@ -1553,7 +1546,6 @@ void CServerGameDLL::CreateNetworkStringTables( void )
 	g_pStringTableInfoPanel = networkstringtable->CreateStringTable( "InfoPanel", MAX_INFOPANEL_STRINGS );
 	g_pStringTableClientSideChoreoScenes = networkstringtable->CreateStringTable( "Scenes", MAX_CHOREO_SCENES_STRINGS );
 	g_pStringTableServerMapCycle = networkstringtable->CreateStringTable( "ServerMapCycle", 128 );
-	g_pStringTable_LightCookies = networkstringtable->CreateStringTable( COOKIE_STRINGTBL_NAME, MAX_COOKIE_TEXTURES );
 
 #ifdef TF_DLL
 	g_pStringTableServerPopFiles = networkstringtable->CreateStringTable( "ServerPopFiles", 128 );
@@ -1574,7 +1566,6 @@ void CServerGameDLL::CreateNetworkStringTables( void )
 			g_pStringTableInfoPanel &&
 			g_pStringTableClientSideChoreoScenes &&
 			g_pStringTableServerMapCycle &&
-			g_pStringTable_LightCookies &&
 			bPopFilesValid );
 
 	// Need this so we have the error material always handy

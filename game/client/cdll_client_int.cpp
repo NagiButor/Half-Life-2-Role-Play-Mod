@@ -5,8 +5,6 @@
 // $NoKeywords: $
 //===========================================================================//
 #include "cbase.h"
-#include "deferred/deferred_shared_common.h"
-#include "deferred/deferred_client_common.h"
 #include <crtmemdebug.h>
 #include "vgui_int.h"
 
@@ -180,7 +178,6 @@ extern vgui::IInputInternal *g_InputInternal;
 #endif
 
 // memdbgon must be the last include file in a .cpp file!!!
-#include "deferred/deferred_dlight_bridge.h"
 #include "hl2rpm_save_client.h"
 
 #include "tier0/memdbgon.h"
@@ -1032,8 +1029,6 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 		return false;
 	if ( (effects = (IVEfx *)appSystemFactory( VENGINE_EFFECTS_INTERFACE_VERSION, NULL )) == NULL )
 		return false;
-	// HL2RPM: the deferred renderer mirrors engine dynamic lights and needs the elight keys
-	effects = DeferredDLights_WrapEffects( effects );
 	if ( (enginetrace = (IEngineTrace *)appSystemFactory( INTERFACEVERSION_ENGINETRACE_CLIENT, NULL )) == NULL )
 		return false;
 	if ( (render = (IVRenderView *)appSystemFactory( VENGINE_RENDERVIEW_INTERFACE_VERSION, NULL )) == NULL )
@@ -1148,21 +1143,6 @@ int CHLClient::Init( CreateInterfaceFn appSystemFactory, CreateInterfaceFn physi
 
 	// Initialize the console variables.
 	ConVar_Register( FCVAR_CLIENTDLL );
-
-	// HL2RPM: disable GPU HW morphing when deferred rendering is active — CMorph::EndMorphAccumulation
-	// binds 32x2048 _rt_MorphAccumulator on RT0 during CGBufferView::Draw(), causing D3D9 render-target
-	// conflicts and corrupted morph texture vertex spikes on flexed meshes (mouth/eyes/face).
-	// Note: shaderapidx9 only reads mat_disablehwmorph once at device creation before client.dll loads,
-	// whereas studiorender checks r_hwmorph every frame in CStudioRenderContext::UpdateConfig().
-	// Setting r_hwmorph = 0 directly via ConVar::SetValue(0) switches studiorender to the clean CPU
-	// Stream 2 delta flex path (R_StudioFlexMeshGroup), matching 32-bit Source 2013 behavior.
-	if ( g_pCVar && ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 ) )
-	{
-		if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
-			pDisableHWMorph->SetValue( 1 );
-		if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
-			pHWMorph->SetValue( 0 );
-	}
 
 	// HL2RPM: fix Valve's 64-bit studiorender.dll SWSKIN 4-vertex memcpy pointer-arithmetic
 	// bug (m_pCurrPosition + k*stride scaled by sizeof(float)=4), which corrupts 3/4 vertices
@@ -1861,13 +1841,6 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 				if ( pInterpNPCs->GetFloat() < 0.1f )
 					pInterpNPCs->SetValue( 0.1f );
 			}
-			if ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 )
-			{
-				if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
-					pDisableHWMorph->SetValue( 1 );
-				if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
-					pHWMorph->SetValue( 0 );
-			}
 		}
 	}
 #endif
@@ -1899,13 +1872,6 @@ void CHLClient::LevelInitPreEntity( char const* pMapName )
 //-----------------------------------------------------------------------------
 void CHLClient::LevelInitPostEntity( )
 {
-	if ( g_pCVar && ( !CommandLine() || CommandLine()->FindParm( "-nodeferred" ) == 0 ) )
-	{
-		if ( ConVar *pDisableHWMorph = g_pCVar->FindVar( "mat_disablehwmorph" ) )
-			pDisableHWMorph->SetValue( 1 );
-		if ( ConVar *pHWMorph = g_pCVar->FindVar( "r_hwmorph" ) )
-			pHWMorph->SetValue( 0 );
-	}
 	IGameSystem::LevelInitPostEntityAllSystems();
 	C_PhysPropClientside::RecreateAll();
 	internalCenterPrint->Clear();
@@ -1924,7 +1890,6 @@ void CHLClient::ResetStringTablePointers()
 	g_pStringTableInfoPanel = NULL;
 	g_pStringTableClientSideChoreoScenes = NULL;
 	g_pStringTableServerMapCycle = NULL;
-	g_pStringTable_LightCookies = NULL;
 
 #ifdef TF_CLIENT_DLL
 	g_pStringTableServerPopFiles = NULL;
@@ -1974,6 +1939,17 @@ void CHLClient::LevelShutdown( void )
 	view->LevelShutdown();
 	beams->ClearBeams();
 	ParticleMgr()->RemoveAllEffects();
+
+	// Reset engine-forced mat_fullbright after leaving unlit maps (e.g. canyon_loop)
+	// so the next lit map never gets stuck in fullbright.
+	{
+		ConVarRef svCheats( "sv_cheats" );
+		ConVarRef matFullbright( "mat_fullbright" );
+		if ( matFullbright.IsValid() && matFullbright.GetInt() == 1 && ( !svCheats.IsValid() || !svCheats.GetBool() ) )
+		{
+			matFullbright.SetValue( 0 );
+		}
+	}
 	
 	StopAllRumbleEffects();
 
@@ -2162,11 +2138,6 @@ void CHLClient::InstallStringTableCallback( const char *tableName )
 	else if ( !Q_strcasecmp( tableName, "ServerMapCycle" ) )
 	{
 		g_pStringTableServerMapCycle = networkstringtable->FindTable( tableName );
-	}
-	else if ( !Q_strcasecmp( tableName, COOKIE_STRINGTBL_NAME ) )
-	{
-		g_pStringTable_LightCookies = networkstringtable->FindTable( tableName );
-		g_pStringTable_LightCookies->SetStringChangedCallback( NULL, OnCookieTableChanged );
 	}
 #ifdef TF_CLIENT_DLL
 	else if ( !Q_strcasecmp( tableName, "ServerPopFiles" ) )

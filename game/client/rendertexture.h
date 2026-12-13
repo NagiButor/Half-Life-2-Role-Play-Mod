@@ -17,10 +17,6 @@ ITexture *GetFullscreenTexture( void );
 ITexture *GetCameraTexture( void );
 ITexture *GetFullFrameDepthTexture( void );
 
-// Deferred G-Buffer (created via IClientRenderTargets)
-#define DEFERRED_GBUFFER_RT_COUNT 4
-ITexture *GetDeferredGBufferTexture( int index );
-
 // SmallBufferHDRx=r16g16b16a16 quarter-sized texture
 ITexture *GetSmallBufferHDR0( void );
 ITexture *GetSmallBufferHDR1( void );

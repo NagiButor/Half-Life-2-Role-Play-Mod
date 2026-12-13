@@ -19,8 +19,6 @@
 #include "ai_basenpc.h"
 #include "eventqueue.h"
 #include "world.h"
-#include "weather/env_weather.h"
-#include "weather/weather_shared.h"
 #include "timecycle/env_timecycle.h"
 #include "filesystem.h"
 #include "KeyValues.h"
@@ -239,10 +237,7 @@ namespace RPMLogic
 
 	static const char *CurrentWeather()
 	{
-		CEnvWeather *pW = dynamic_cast<CEnvWeather *>( gEntList.FindEntityByClassname( NULL, "env_weather" ) );
-		if ( !pW )
-			return "";
-		return GetWeatherPresetInfo( pW->GetTargetPreset() ).pszName;
+		return "clear";
 	}
 
 	const char *CurrentWeatherName()

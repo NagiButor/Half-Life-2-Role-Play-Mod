@@ -266,8 +266,7 @@ BEGIN_VS_SHADER( SDK_Teeth_DX9, "Help for SDK_Teeth_DX9" )
 #ifndef _X360
 				else
 				{
-					extern bool IsDeferredHWMorphDisabled();
-					const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+					const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
 					if ( bUseHWMorph )
 						SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
@@ -325,8 +324,7 @@ BEGIN_VS_SHADER( SDK_Teeth_DX9, "Help for SDK_Teeth_DX9" )
 #ifndef _X360
 				else
 				{
-					extern bool IsDeferredHWMorphDisabled();
-					const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+					const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
 					if ( bUseHWMorph )
 						SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
@@ -527,8 +525,7 @@ BEGIN_VS_SHADER( SDK_Teeth_DX9, "Help for SDK_Teeth_DX9" )
 #ifndef _X360
 			else
 			{
-				extern bool IsDeferredHWMorphDisabled();
-				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
 				if ( bUseHWMorph )
 					SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );
 

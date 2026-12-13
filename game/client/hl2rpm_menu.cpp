@@ -23,8 +23,6 @@
 #include "vgui_lootpanel.h"
 #include "iclientmode.h"
 #include "timecycle/env_timecycle.h"
-#include "weather/weather_shared.h"
-#include "weather/c_weather_system.h"
 #include "quest_netmessages.h"
 #include "filesystem.h"
 #include <vgui/ISurface.h>
@@ -512,17 +510,15 @@ public:
 		const Palette_t &p = Pal();
 		int sw, sh;
 		GetSize( sw, sh );
-		float open = Ramp( m_flOpenTime, 0.22f );
-		Rect( 0, 0, sw, sh, Color( 0, 0, 0, (int)( 170 * open ) ) );
+		float open = Ramp( m_flOpenTime, 0.16f );
+		Rect( 0, 0, sw, sh, Color( 0, 0, 0, (int)( 76 * open ) ) );
 		int x, y, w, h;
 		Layout( x, y, w, h );
-		// the window unfolds from its middle
-		int ph = Max( Sc( 8 ), (int)( h * open ) );
-		Plate( x, y + ( h - ph ) / 2, w, ph, 247, Sc( 10 ) );
-		FrameBox( x, y + ( h - ph ) / 2, w, ph, Sc( 18 ) );
-		if ( open < 0.6f )
+		// Clean HL2 HUD translucent rounded container
+		Plate( x, y, w, h, (int)( 148 * open ), Sc( 10 ) );
+		if ( open < 0.35f )
 			return;
-		float a = Ramp( m_flOpenTime, 0.2f, 0.15f );
+		float a = Ramp( m_flOpenTime, 0.16f, 0.05f );
 
 		// main tabs
 		int tx = x + Sc( 36 );
@@ -548,13 +544,10 @@ public:
 			const char *name = SubName( m_iTab, i );
 			int tw = SpacedWidth( F_SMALL, name, Sc( 3 ) );
 			bool hover = m_Hot.Over( tx - Sc( 8 ), y + Sc( 74 ), tw + Sc( 16 ), Sc( 28 ) );
-			Spaced( F_SMALL, tx, y + Sc( 80 ), Fade( on ? p.accent : hover ? p.dim : p.grey, a ), name, Sc( 3 ) );
 			if ( on )
-			{
-				surface()->DrawSetColor( p.accent.r(), p.accent.g(), p.accent.b(), (int)( 120 * a ) );
-				surface()->DrawOutlinedRect( tx - Sc( 8 ), y + Sc( 74 ), tx + tw + Sc( 8 ), y + Sc( 102 ) );
-			}
-			m_Hot.Add( tx - Sc( 8 ), y + Sc( 74 ), tw + Sc( 16 ), Sc( 28 ), H_SUB, i );
+				Highlight( tx - Sc( 10 ), y + Sc( 74 ), tw + Sc( 20 ), Sc( 28 ), 0.0f, (int)( 210 * a ) );
+			Spaced( F_SMALL, tx, y + Sc( 80 ), Fade( on ? p.accent : hover ? p.dim : p.grey, a ), name, Sc( 3 ), on );
+			m_Hot.Add( tx - Sc( 10 ), y + Sc( 74 ), tw + Sc( 20 ), Sc( 28 ), H_SUB, i );
 			tx += tw + Sc( 34 );
 		}
 
@@ -577,17 +570,6 @@ public:
 		{
 			float hours = tc->GetTimeOfDayHours();
 			s.Format( "%02d:%02d", (int)floorf( hours ) % 24, (int)floorf( ( hours - floorf( hours ) ) * 60.0f ) % 60 );
-		}
-		C_WeatherSystem *ws = GetWeatherSystem();
-		if ( ws && ws->GetTargetPreset() >= 0 )
-		{
-			const wchar_t *wname = g_pVGuiLocalize->Find( GetWeatherPresetInfo( ws->GetTargetPreset() ).pszDisplayName );
-			if ( wname )
-			{
-				char name[128];
-				g_pVGuiLocalize->ConvertUnicodeToANSI( wname, name, sizeof( name ) );
-				s.Append( CFmtStr( "%s%s", s.Length() ? "  \xc2\xb7  " : "", name ) );
-			}
 		}
 		Spaced( F_SMALL, rx, y, Fade( p.dim, a ), s.Get(), Sc( 1 ), false, 2 );
 	}
@@ -654,8 +636,7 @@ public:
 		Layout( x, y, w, h );
 		ListRect( lx, ly, lw, lh );
 		const int cx = lx + lw + Sc( 40 ), cy = ly, cw = x + w - Sc( 40 ) - cx, ch = lh - Sc( 6 );
-		Plate( cx, cy, cw, ch, (int)( 230 * a ), Sc( 8 ) );
-		FrameBox( cx, cy, cw, ch, Sc( 12 ), (int)( 255 * a ) );
+		Plate( cx, cy, cw, ch, (int)( 108 * a ), Sc( 8 ) );
 		m_iModelW = 0;
 		const MenuRow_t *r = Selected();
 		if ( !r )
@@ -830,6 +811,8 @@ public:
 				m_flModelYaw = fmodf( m_flModelYaw + Min( flNow - m_flModelTime, 0.1f ) * cl_rpm_item_model_spin.GetFloat(), 360.0f );
 			m_flModelTime = flNow;
 			const int mw = iw / 2, my = yy - Sc( 8 ), mh = cy + ch - Sc( 60 ) - my, mx = ix + iw - mw;
+			if ( RPMItemPreview::HasModel( RPMItems::Model( r->id ) ) )
+				Plate( mx, my, mw, mh, (int)( 92 * ca ), Sc( 8 ) );
 			if ( RPMItemPreview::Paint( RPMItems::Model( r->id ), mx, my, mw, mh, m_flModelYaw, m_flModelPitch, m_flModelZoom, (int)( 255 * ca ), p.accent ) )
 			{
 				m_iModelX = mx;

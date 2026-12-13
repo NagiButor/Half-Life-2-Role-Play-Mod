@@ -11,15 +11,17 @@
 // with the dialog (ResetData / ApplyChanges / ApplyButtonEnable) goes through
 // VGUI messages.
 //
-// The pages drive the renderer, weather, post-processing and engine video
-// settings (with Video -> Advanced removed). Every setting in Graphics and
-// Effects displays a concise explanation of what it does.
+// The Graphics and Effects pages dynamically adapt their contents to the
+// selected renderer mode: Classic Forward (r_forwardplus 0) or Forward+
+// (r_forwardplus 1). Every setting in Graphics and Effects displays a concise
+// explanation of what it does.
 //
 //=============================================================================//
 
 #include "cbase.h"
 #include "ienginevgui.h"
 #include "materialsystem/imaterialsystem.h"
+#include "hl2rpm_forwardplus.h"
 
 #include <vgui/IVGui.h>
 #include <vgui/IPanel.h>
@@ -47,45 +49,35 @@ struct GfxChoice_t
 
 static const GfxChoice_t s_RendererChoices[] =
 {
-	{ "#HL2RPM_Gfx_Rend_Deferred", 1 }, { "#HL2RPM_Gfx_Rend_Forward", 0 },
-};
-static const GfxChoice_t s_ShadowChoices[] =
-{
-	{ "#HL2RPM_Gfx_Q_VeryLow", 0 }, { "#HL2RPM_Gfx_Q_Low", 1 }, { "#HL2RPM_Gfx_Q_Medium", 2 },
-	{ "#HL2RPM_Gfx_Q_High", 3 }, { "#HL2RPM_Gfx_Q_VeryHigh", 4 }, { "#HL2RPM_Gfx_Q_Ultra", 5 },
-};
-static const GfxChoice_t s_EffectChoices[] =
-{
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Q_Low", 1 }, { "#HL2RPM_Gfx_Q_Medium", 2 }, { "#HL2RPM_Gfx_Q_High", 3 },
-};
-static const GfxChoice_t s_RainChoices[] =
-{
-	{ "#HL2RPM_Gfx_Rain_Low", 0.5f }, { "#HL2RPM_Gfx_Rain_Medium", 1.0f }, { "#HL2RPM_Gfx_Rain_High", 1.5f },
+	{ "#HL2RPM_Gfx_Rend_Forward", 0 }, { "#HL2RPM_Gfx_Rend_ForwardPlus", 1 },
 };
 static const GfxChoice_t s_OnOffChoices[] =
 {
 	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_On", 1 },
 };
-static const GfxChoice_t s_SSRChoices[] =
+static const GfxChoice_t s_InvertedOnOffChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_On", 1 }, { "#HL2RPM_Gfx_Q_High", 2 },
+	{ "#HL2RPM_Gfx_Off", 1 }, { "#HL2RPM_Gfx_On", 0 },
 };
-static const GfxChoice_t s_AAChoices[] =
+static const GfxChoice_t s_LowHighChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_AA_FXAA", 1 },
+	{ "#HL2RPM_Gfx_Q_Low", 0 }, { "#HL2RPM_Gfx_Q_High", 1 },
 };
-static const GfxChoice_t s_DoFChoices[] =
+static const GfxChoice_t s_ShaderDetailChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_DoF_Zoom", 1 }, { "#HL2RPM_Gfx_DoF_Always", 2 },
+	{ "#HL2RPM_Gfx_Q_Low", 1 }, { "#HL2RPM_Gfx_Q_High", 0 },
 };
-// HL2RPM: the 3D view drawn smaller and stretched to the screen (r_hl2rpm_renderscale)
-static const GfxChoice_t s_RenderScaleChoices[] =
+static const GfxChoice_t s_WaterDetailChoices[] =
 {
-	{ "100%", 1.0f }, { "85%", 0.85f }, { "75%", 0.75f }, { "67%", 0.667f }, { "50%", 0.5f },
+	{ "#HL2RPM_Gfx_Water_Simple", 0 }, { "#HL2RPM_Gfx_Water_World", 1 }, { "#HL2RPM_Gfx_Water_All", 2 },
 };
-static const GfxChoice_t s_SharpenChoices[] =
+static const GfxChoice_t s_MSAAChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Q_Low", 0.2f }, { "#HL2RPM_Gfx_Q_Medium", 0.4f }, { "#HL2RPM_Gfx_Q_High", 0.65f },
+	{ "#HL2RPM_Gfx_Off", 0 }, { "2x MSAA", 2 }, { "4x MSAA", 4 }, { "8x MSAA", 8 },
+};
+static const GfxChoice_t s_HDRChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_HDR_Bloom", 1 }, { "#HL2RPM_Gfx_HDR_Full", 2 },
 };
 static const GfxChoice_t s_TextureChoices[] =
 {
@@ -104,6 +96,18 @@ static const GfxChoice_t s_FilteringChoices[] =
 static const GfxChoice_t s_MulticoreChoices[] =
 {
 	{ "#HL2RPM_Gfx_Multi_Auto", -1 }, { "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_On", 2 },
+};
+static const GfxChoice_t s_DetailDistChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Q_Low", 600 }, { "#HL2RPM_Gfx_Q_Medium", 1200 }, { "#HL2RPM_Gfx_Q_High", 4096 },
+};
+static const GfxChoice_t s_DecalChoices[] =
+{
+	{ "#HL2RPM_Gfx_Q_Low", 200 }, { "#HL2RPM_Gfx_Q_Medium", 512 }, { "#HL2RPM_Gfx_Q_High", 2048 },
+};
+static const GfxChoice_t s_MaxShadowChoices[] =
+{
+	{ "#HL2RPM_Gfx_Q_Low", 16 }, { "#HL2RPM_Gfx_Q_Medium", 32 }, { "#HL2RPM_Gfx_Q_High", 64 },
 };
 
 struct GfxChoiceList_t
@@ -125,251 +129,6 @@ static const char *s_pszPresetLabels[] =
 #define GFX_PRESET_CUSTOM GFX_PRESET_COUNT
 #define GFX_MAX_SETTINGS 24
 
-// ---------------------------------------------------------------------------
-// Page "Graphics": shadows, weather, lighting, textures, filtering, display
-// ---------------------------------------------------------------------------
-enum GfxSetting_e
-{
-	// Non-preset renderer mode at the top
-	GFX_RENDERER = 0,		// r_deferred 1 Deferred / 0 Forward
-	// Preset settings
-	GFX_SUN_SHADOWS,		// r_csm_quality 0..5
-	GFX_LAMP_SHADOWS,		// r_deferred_shadow_quality_pointspot 0..5
-	GFX_CLOUDS,				// r_weather_clouds 0..3
-	GFX_SHAFTS,				// r_weather_sunshafts 0..3
-	GFX_RAIN,				// r_weather_rain_density (0.5 / 1 / 1.5)
-	GFX_WETNESS,			// r_weather_wetness 0/1
-	GFX_SSAO,				// r_deferred_ssao 0/1
-	GFX_SOFT_SHADOWS,		// r_csm_pcss 0/1
-	GFX_GI,					// r_deferred_gi_quality 0..3
-	GFX_BOUNCE,				// r_deferred_bounce 0/1
-	GFX_WATER,				// r_deferred_water_views 0/1
-	GFX_AA,					// r_deferred_aa 0 none / 1 FXAA
-	GFX_PBR,				// r_deferred_pbr 0/1
-	GFX_RENDERSCALE,		// r_hl2rpm_renderscale 1 / 0.85 / 0.75 / 0.667 / 0.5
-	GFX_TEXTURES,			// mat_picmip 2 / 1 / 0 / -1
-	GFX_MODELS,				// r_rootlod 2 / 1 / 0
-	GFX_FILTERING,			// mat_trilinear / mat_forceaniso (0..16)
-	// Non-preset settings below (do not affect overall preset detection)
-	GFX_VSYNC,				// mat_vsync 0/1
-	GFX_MULTICORE,			// mat_queue_mode -1 / 0 / 2
-
-	GFX_SETTING_COUNT
-};
-#define GFX_PRESET_SETTINGS ( GFX_VSYNC - GFX_SUN_SHADOWS )
-
-static const char *s_pszGfxConVars[GFX_SETTING_COUNT] =
-{
-	"r_deferred",
-	"r_csm_quality",
-	"r_deferred_shadow_quality_pointspot",
-	"r_weather_clouds",
-	"r_weather_sunshafts",
-	"r_weather_rain_density",
-	"r_weather_wetness",
-	"r_deferred_ssao",
-	"r_csm_pcss",
-	"r_deferred_gi_quality",
-	"r_deferred_bounce",
-	"r_deferred_water_views",
-	"r_deferred_aa",
-	"r_deferred_pbr",
-	"r_hl2rpm_renderscale",
-	"mat_picmip",
-	"r_rootlod",
-	"mat_forceaniso",
-	"mat_vsync",
-	"mat_queue_mode",
-};
-
-static const char *s_pszGfxLabels[GFX_SETTING_COUNT] =
-{
-	"#HL2RPM_Gfx_Renderer",
-	"#HL2RPM_Gfx_SunShadows",
-	"#HL2RPM_Gfx_LampShadows",
-	"#HL2RPM_Gfx_Clouds",
-	"#HL2RPM_Gfx_SunShafts",
-	"#HL2RPM_Gfx_Rain",
-	"#HL2RPM_Gfx_Wetness",
-	"#HL2RPM_Gfx_SSAO",
-	"#HL2RPM_Gfx_SoftShadows",
-	"#HL2RPM_Gfx_GI",
-	"#HL2RPM_Gfx_Bounce",
-	"#HL2RPM_Gfx_WaterReflect",
-	"#HL2RPM_Gfx_AA",
-	"#HL2RPM_Gfx_PBR",
-	"#HL2RPM_Gfx_RenderScale",
-	"#HL2RPM_Gfx_Textures",
-	"#HL2RPM_Gfx_Models",
-	"#HL2RPM_Gfx_Filtering",
-	"#HL2RPM_Gfx_VSync",
-	"#HL2RPM_Gfx_Multicore",
-};
-
-static const char *s_pszGfxDescs[GFX_SETTING_COUNT] =
-{
-	"#HL2RPM_Gfx_Desc_Renderer",
-	"#HL2RPM_Gfx_Desc_SunShadows",
-	"#HL2RPM_Gfx_Desc_LampShadows",
-	"#HL2RPM_Gfx_Desc_Clouds",
-	"#HL2RPM_Gfx_Desc_SunShafts",
-	"#HL2RPM_Gfx_Desc_Rain",
-	"#HL2RPM_Gfx_Desc_Wetness",
-	"#HL2RPM_Gfx_Desc_SSAO",
-	"#HL2RPM_Gfx_Desc_SoftShadows",
-	"#HL2RPM_Gfx_Desc_GI",
-	"#HL2RPM_Gfx_Desc_Bounce",
-	"#HL2RPM_Gfx_Desc_WaterReflect",
-	"#HL2RPM_Gfx_Desc_AA",
-	"#HL2RPM_Gfx_Desc_PBR",
-	"#HL2RPM_Gfx_Desc_RenderScale",
-	"#HL2RPM_Gfx_Desc_Textures",
-	"#HL2RPM_Gfx_Desc_Models",
-	"#HL2RPM_Gfx_Desc_Filtering",
-	"#HL2RPM_Gfx_Desc_VSync",
-	"#HL2RPM_Gfx_Desc_Multicore",
-};
-
-static const GfxChoiceList_t s_GfxChoices[GFX_SETTING_COUNT] =
-{
-	CHOICES( s_RendererChoices ),
-	CHOICES( s_ShadowChoices ),
-	CHOICES( s_ShadowChoices ),
-	CHOICES( s_EffectChoices ),
-	CHOICES( s_EffectChoices ),
-	CHOICES( s_RainChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_EffectChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_AAChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_RenderScaleChoices ),
-	CHOICES( s_TextureChoices ),
-	CHOICES( s_ModelChoices ),
-	CHOICES( s_FilteringChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_MulticoreChoices ),
-};
-
-// Overall presets. The costs that matter most on the GPU are the sun shadow
-// cascades (re-rendering the scene up to 4 times), the lamp shadow map size,
-// and the cloud raymarch resolution.
-static const float s_flGfxPresets[GFX_PRESET_COUNT][GFX_PRESET_SETTINGS] =
-{
-	//	sun	lamp clouds shafts rain wet	ssao soft gi bounce water aa	pbr	scale	tex	mdl	filt
-	{	0,	1,	1,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
-	{	1,	2,	1,	1,	0.5f,	1,	0,	0,	1,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
-	{	2,	3,	2,	1,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	4	},	// medium
-	{	3,	4,	2,	2,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	8	},	// high
-	{	5,	5,	3,	3,	1.5f,	1,	1,	1,	3,	1,	1,	1,	1,	0.75f,	-1,	0,	16	},	// ultra
-};
-
-// ---------------------------------------------------------------------------
-// Page "Effects": lighting effects, post-processing and FPS counter
-// ---------------------------------------------------------------------------
-enum FxSetting_e
-{
-	FX_CONTACT = 0,			// r_deferred_contact_shadows 0/1
-	FX_SSR,					// r_weather_ssr 0..2
-	FX_SOFTPARTICLES,		// r_deferred_soft_particles 0/1
-	FX_MOTES,				// r_weather_motes 0/1
-	FX_POST,				// r_hl2rpm_post 0/1
-	FX_EXPOSURE,			// r_hl2rpm_exposure 0/1
-	FX_BLOOM,				// r_hl2rpm_bloom 0/1
-	FX_GRADE,				// r_hl2rpm_grade 0/1
-	FX_LENS,				// r_hl2rpm_lens 0/1
-	FX_DOF,					// r_hl2rpm_dof 0 off / 1 zoom and dialogs / 2 always
-	FX_SHARPEN,				// r_hl2rpm_sharpen 0 .. 0.65
-	// Non-preset settings below
-	FX_MOTIONBLUR,			// mat_motion_blur_enabled 0/1
-	FX_FPS,					// cl_rpm_fps 0/1
-
-	FX_SETTING_COUNT
-};
-#define FX_PRESET_SETTINGS FX_MOTIONBLUR
-
-static const char *s_pszFxConVars[FX_SETTING_COUNT] =
-{
-	"r_deferred_contact_shadows",
-	"r_weather_ssr",
-	"r_deferred_soft_particles",
-	"r_weather_motes",
-	"r_hl2rpm_post",
-	"r_hl2rpm_exposure",
-	"r_hl2rpm_bloom",
-	"r_hl2rpm_grade",
-	"r_hl2rpm_lens",
-	"r_hl2rpm_dof",
-	"r_hl2rpm_sharpen",
-	"mat_motion_blur_enabled",
-	"cl_rpm_fps",
-};
-
-static const char *s_pszFxLabels[FX_SETTING_COUNT] =
-{
-	"#HL2RPM_Gfx_Contact",
-	"#HL2RPM_Gfx_SSR",
-	"#HL2RPM_Gfx_SoftParticles",
-	"#HL2RPM_Gfx_Motes",
-	"#HL2RPM_Gfx_Post",
-	"#HL2RPM_Gfx_Exposure",
-	"#HL2RPM_Gfx_Bloom",
-	"#HL2RPM_Gfx_Grade",
-	"#HL2RPM_Gfx_Lens",
-	"#HL2RPM_Gfx_DoF",
-	"#HL2RPM_Gfx_Sharpen",
-	"#HL2RPM_Gfx_MotionBlur",
-	"#HL2RPM_Gfx_FPS",
-};
-
-static const char *s_pszFxDescs[FX_SETTING_COUNT] =
-{
-	"#HL2RPM_Gfx_Desc_Contact",
-	"#HL2RPM_Gfx_Desc_SSR",
-	"#HL2RPM_Gfx_Desc_SoftParticles",
-	"#HL2RPM_Gfx_Desc_Motes",
-	"#HL2RPM_Gfx_Desc_Post",
-	"#HL2RPM_Gfx_Desc_Exposure",
-	"#HL2RPM_Gfx_Desc_Bloom",
-	"#HL2RPM_Gfx_Desc_Grade",
-	"#HL2RPM_Gfx_Desc_Lens",
-	"#HL2RPM_Gfx_Desc_DoF",
-	"#HL2RPM_Gfx_Desc_Sharpen",
-	"#HL2RPM_Gfx_Desc_MotionBlur",
-	"#HL2RPM_Gfx_Desc_FPS",
-};
-
-static const GfxChoiceList_t s_FxChoices[FX_SETTING_COUNT] =
-{
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_SSRChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_DoFChoices ),
-	CHOICES( s_SharpenChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-};
-
-// (the post-processing costs ~1 ms on the GPU)
-static const float s_flFxPresets[GFX_PRESET_COUNT][FX_PRESET_SETTINGS] =
-{
-	//	contact ssr soft motes post exp bloom grade lens dof sharpen
-	{	0,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0		},	// very low
-	{	0,	0,	1,	0,	1,	1,	0,	1,	0,	0,	0.2f	},	// low
-	{	0,	1,	1,	1,	1,	1,	1,	1,	0,	1,	0.4f	},	// medium
-	{	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// high
-	{	1,	2,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// ultra
-};
-
 struct GfxPageDesc_t
 {
 	const char *pszPanelName;		// also how the injector finds an already added page
@@ -387,18 +146,389 @@ struct GfxPageDesc_t
 	const char *pszHint;
 };
 
-static const GfxPageDesc_t s_GraphicsPage =
+// ---------------------------------------------------------------------------
+// Page "Graphics" (Classic Forward): standard Source Engine settings
+// ---------------------------------------------------------------------------
+enum GfxFwdSetting_e
 {
-	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
-	GFX_SETTING_COUNT, GFX_SUN_SHADOWS, GFX_PRESET_SETTINGS, s_pszGfxConVars, s_pszGfxLabels, s_pszGfxDescs, s_GfxChoices, &s_flGfxPresets[0][0],
-	( 1u << GFX_RENDERER ) | ( 1u << GFX_LAMP_SHADOWS ), "#HL2RPM_Gfx_Hint",
+	GFXF_RENDERER = 0,			// r_forwardplus 0 Forward / 1 Forward+
+	// Preset settings
+	GFXF_SHADOWS,				// r_shadowrendertotexture 0 Low / 1 High
+	GFXF_FLASHLIGHT_SHADOWS,	// r_flashlightdepthtexture 0/1
+	GFXF_SHADERS,				// mat_reducefillrate 1 Low / 0 High
+	GFXF_WATER,					// r_waterforceexpensive + r_waterforcereflectentities (0..2)
+	GFXF_MSAA,					// mat_antialias 0 / 2 / 4 / 8
+	GFXF_HDR,					// mat_hdr_level 0 Off / 1 Bloom / 2 Full
+	GFXF_TEXTURES,				// mat_picmip 2 / 1 / 0 / -1
+	GFXF_MODELS,				// r_rootlod 2 / 1 / 0
+	GFXF_FILTERING,				// mat_trilinear / mat_forceaniso (0..16)
+	// Non-preset settings below
+	GFXF_VSYNC,					// mat_vsync 0/1
+	GFXF_MULTICORE,				// mat_queue_mode -1 / 0 / 2
+
+	GFXF_SETTING_COUNT
+};
+#define GFXF_PRESET_SETTINGS ( GFXF_VSYNC - GFXF_SHADOWS )
+
+static const char *s_pszGfxFwdConVars[GFXF_SETTING_COUNT] =
+{
+	"r_forwardplus",
+	"r_shadowrendertotexture",
+	"r_flashlightdepthtexture",
+	"mat_reducefillrate",
+	"r_waterforceexpensive",
+	"mat_antialias",
+	"mat_hdr_level",
+	"mat_picmip",
+	"r_rootlod",
+	"mat_forceaniso",
+	"mat_vsync",
+	"mat_queue_mode",
 };
 
-static const GfxPageDesc_t s_EffectsPage =
+static const char *s_pszGfxFwdLabels[GFXF_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Renderer",
+	"#HL2RPM_Gfx_Fwd_Shadows",
+	"#HL2RPM_Gfx_Fwd_FlashlightShadows",
+	"#HL2RPM_Gfx_Fwd_Shaders",
+	"#HL2RPM_Gfx_Fwd_Water",
+	"#HL2RPM_Gfx_AA",
+	"#HL2RPM_Gfx_Fwd_HDR",
+	"#HL2RPM_Gfx_Textures",
+	"#HL2RPM_Gfx_Models",
+	"#HL2RPM_Gfx_Filtering",
+	"#HL2RPM_Gfx_VSync",
+	"#HL2RPM_Gfx_Multicore",
+};
+
+static const char *s_pszGfxFwdDescs[GFXF_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Desc_Renderer",
+	"#HL2RPM_Gfx_Desc_Fwd_Shadows",
+	"#HL2RPM_Gfx_Desc_Fwd_FlashlightShadows",
+	"#HL2RPM_Gfx_Desc_Fwd_Shaders",
+	"#HL2RPM_Gfx_Desc_Fwd_Water",
+	"#HL2RPM_Gfx_Desc_Fwd_MSAA",
+	"#HL2RPM_Gfx_Desc_Fwd_HDR",
+	"#HL2RPM_Gfx_Desc_Textures",
+	"#HL2RPM_Gfx_Desc_Models",
+	"#HL2RPM_Gfx_Desc_Filtering",
+	"#HL2RPM_Gfx_Desc_VSync",
+	"#HL2RPM_Gfx_Desc_Multicore",
+};
+
+static const GfxChoiceList_t s_GfxFwdChoices[GFXF_SETTING_COUNT] =
+{
+	CHOICES( s_RendererChoices ),
+	CHOICES( s_LowHighChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_ShaderDetailChoices ),
+	CHOICES( s_WaterDetailChoices ),
+	CHOICES( s_MSAAChoices ),
+	CHOICES( s_HDRChoices ),
+	CHOICES( s_TextureChoices ),
+	CHOICES( s_ModelChoices ),
+	CHOICES( s_FilteringChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_MulticoreChoices ),
+};
+
+static const float s_flGfxFwdPresets[GFX_PRESET_COUNT][GFXF_PRESET_SETTINGS] =
+{
+	//	shad flash shdr water msaa hdr tex mdl filt
+	{	0,   0,    1,   0,    0,   0,  2,  2,  0   },	// very low
+	{	0,   0,    1,   0,    0,   1,  1,  1,  1   },	// low
+	{	1,   1,    0,   1,    2,   2,  0,  0,  4   },	// medium
+	{	1,   1,    0,   2,    4,   2,  0,  0,  8   },	// high
+	{	1,   1,    0,   2,    8,   2,  -1, 0,  16  },	// ultra
+};
+
+static const GfxPageDesc_t s_GraphicsForwardPage =
+{
+	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
+	GFXF_SETTING_COUNT, GFXF_SHADOWS, GFXF_PRESET_SETTINGS, s_pszGfxFwdConVars, s_pszGfxFwdLabels, s_pszGfxFwdDescs, s_GfxFwdChoices, &s_flGfxFwdPresets[0][0],
+	0, "#HL2RPM_Gfx_Fwd_Hint",
+};
+
+// ---------------------------------------------------------------------------
+// Page "Graphics" (Forward+): enhanced Forward renderer settings (scaffold)
+// Add new Forward+ graphics settings below GFXP_SHADOWS and extend presets.
+// ---------------------------------------------------------------------------
+enum GfxFwdPlusSetting_e
+{
+	GFXP_RENDERER = 0,			// r_forwardplus 0 Forward / 1 Forward+
+	// Preset settings
+	GFXP_PARALLAX_CUBEMAPS,		// r_forwardplus_pcc 0/1
+	GFXP_SHADOWS,				// r_shadowrendertotexture 0 Low / 1 High
+	GFXP_FLASHLIGHT_SHADOWS,	// r_flashlightdepthtexture 0/1
+	GFXP_SHADERS,				// mat_reducefillrate 1 Low / 0 High
+	GFXP_WATER,					// r_waterforceexpensive + r_waterforcereflectentities (0..2)
+	GFXP_MSAA,					// mat_antialias 0 / 2 / 4 / 8
+	GFXP_HDR,					// mat_hdr_level 0 Off / 1 Bloom / 2 Full
+	GFXP_TEXTURES,				// mat_picmip 2 / 1 / 0 / -1
+	GFXP_MODELS,				// r_rootlod 2 / 1 / 0
+	GFXP_FILTERING,				// mat_trilinear / mat_forceaniso (0..16)
+	// Non-preset settings below
+	GFXP_VSYNC,					// mat_vsync 0/1
+	GFXP_MULTICORE,				// mat_queue_mode -1 / 0 / 2
+
+	GFXP_SETTING_COUNT
+};
+#define GFXP_PRESET_SETTINGS ( GFXP_VSYNC - GFXP_PARALLAX_CUBEMAPS )
+
+static const char *s_pszGfxFwdPlusConVars[GFXP_SETTING_COUNT] =
+{
+	"r_forwardplus",
+	"r_forwardplus_pcc",
+	"r_shadowrendertotexture",
+	"r_flashlightdepthtexture",
+	"mat_reducefillrate",
+	"r_waterforceexpensive",
+	"mat_antialias",
+	"mat_hdr_level",
+	"mat_picmip",
+	"r_rootlod",
+	"mat_forceaniso",
+	"mat_vsync",
+	"mat_queue_mode",
+};
+
+static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Renderer",
+	"#HL2RPM_Gfx_FwdPlus_PCC",
+	"#HL2RPM_Gfx_Fwd_Shadows",
+	"#HL2RPM_Gfx_Fwd_FlashlightShadows",
+	"#HL2RPM_Gfx_Fwd_Shaders",
+	"#HL2RPM_Gfx_Fwd_Water",
+	"#HL2RPM_Gfx_AA",
+	"#HL2RPM_Gfx_Fwd_HDR",
+	"#HL2RPM_Gfx_Textures",
+	"#HL2RPM_Gfx_Models",
+	"#HL2RPM_Gfx_Filtering",
+	"#HL2RPM_Gfx_VSync",
+	"#HL2RPM_Gfx_Multicore",
+};
+
+static const char *s_pszGfxFwdPlusDescs[GFXP_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Desc_Renderer",
+	"#HL2RPM_Gfx_Desc_FwdPlus_PCC",
+	"#HL2RPM_Gfx_Desc_Fwd_Shadows",
+	"#HL2RPM_Gfx_Desc_Fwd_FlashlightShadows",
+	"#HL2RPM_Gfx_Desc_Fwd_Shaders",
+	"#HL2RPM_Gfx_Desc_Fwd_Water",
+	"#HL2RPM_Gfx_Desc_Fwd_MSAA",
+	"#HL2RPM_Gfx_Desc_Fwd_HDR",
+	"#HL2RPM_Gfx_Desc_Textures",
+	"#HL2RPM_Gfx_Desc_Models",
+	"#HL2RPM_Gfx_Desc_Filtering",
+	"#HL2RPM_Gfx_Desc_VSync",
+	"#HL2RPM_Gfx_Desc_Multicore",
+};
+
+static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
+{
+	CHOICES( s_RendererChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_LowHighChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_ShaderDetailChoices ),
+	CHOICES( s_WaterDetailChoices ),
+	CHOICES( s_MSAAChoices ),
+	CHOICES( s_HDRChoices ),
+	CHOICES( s_TextureChoices ),
+	CHOICES( s_ModelChoices ),
+	CHOICES( s_FilteringChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_MulticoreChoices ),
+};
+
+static const float s_flGfxFwdPlusPresets[GFX_PRESET_COUNT][GFXP_PRESET_SETTINGS] =
+{
+	//	pcc shad flash shdr water msaa hdr tex mdl filt
+	{	0,  0,   0,    1,   0,    0,   0,  2,  2,  0   },	// very low
+	{	0,  0,   0,    1,   0,    0,   1,  1,  1,  1   },	// low
+	{	1,  1,   1,    0,   1,    2,   2,  0,  0,  4   },	// medium
+	{	1,  1,   1,    0,   2,    4,   2,  0,  0,  8   },	// high
+	{	1,  1,   1,    0,   2,    8,   2,  -1, 0,  16  },	// ultra
+};
+
+static const GfxPageDesc_t s_GraphicsForwardPlusPage =
+{
+	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
+	GFXP_SETTING_COUNT, GFXP_PARALLAX_CUBEMAPS, GFXP_PRESET_SETTINGS, s_pszGfxFwdPlusConVars, s_pszGfxFwdPlusLabels, s_pszGfxFwdPlusDescs, s_GfxFwdPlusChoices, &s_flGfxFwdPlusPresets[0][0],
+	0, "#HL2RPM_Gfx_FwdPlus_Hint",
+};
+
+// ---------------------------------------------------------------------------
+// Page "Effects" (Classic Forward): standard Source Engine effects settings
+// ---------------------------------------------------------------------------
+enum FxFwdSetting_e
+{
+	FXF_COLORCORRECTION = 0,	// mat_colorcorrection 0/1
+	FXF_BLOOM,					// mat_disable_bloom 1 Off / 0 On
+	FXF_DYNAMICLIGHT,			// r_dynamic 0/1
+	FXF_DETAILPROPS,			// cl_detaildist 0 / 600 / 1200 / 2400
+	FXF_DECALS,					// r_decals (+ mp_decals) 200 / 512 / 2048
+	FXF_MAXSHADOWS,				// r_shadowmaxrendered 16 / 32 / 64
+	// Non-preset settings below
+	FXF_MOTIONBLUR,				// mat_motion_blur_enabled 0/1
+	FXF_FPS,					// cl_rpm_fps 0/1
+
+	FXF_SETTING_COUNT
+};
+#define FXF_PRESET_SETTINGS FXF_MOTIONBLUR
+
+static const char *s_pszFxFwdConVars[FXF_SETTING_COUNT] =
+{
+	"mat_colorcorrection",
+	"mat_disable_bloom",
+	"r_dynamic",
+	"cl_detaildist",
+	"r_decals",
+	"r_shadowmaxrendered",
+	"mat_motion_blur_enabled",
+	"cl_rpm_fps",
+};
+
+static const char *s_pszFxFwdLabels[FXF_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Fwd_ColorCorrection",
+	"#HL2RPM_Gfx_Bloom",
+	"#HL2RPM_Gfx_Fwd_DynamicLight",
+	"#HL2RPM_Gfx_Fwd_DetailProps",
+	"#HL2RPM_Gfx_Fwd_Decals",
+	"#HL2RPM_Gfx_Fwd_MaxShadows",
+	"#HL2RPM_Gfx_MotionBlur",
+	"#HL2RPM_Gfx_FPS",
+};
+
+static const char *s_pszFxFwdDescs[FXF_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Desc_Fwd_ColorCorrection",
+	"#HL2RPM_Gfx_Desc_Fwd_Bloom",
+	"#HL2RPM_Gfx_Desc_Fwd_DynamicLight",
+	"#HL2RPM_Gfx_Desc_Fwd_DetailProps",
+	"#HL2RPM_Gfx_Desc_Fwd_Decals",
+	"#HL2RPM_Gfx_Desc_Fwd_MaxShadows",
+	"#HL2RPM_Gfx_Desc_MotionBlur",
+	"#HL2RPM_Gfx_Desc_FPS",
+};
+
+static const GfxChoiceList_t s_FxFwdChoices[FXF_SETTING_COUNT] =
+{
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_InvertedOnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_DetailDistChoices ),
+	CHOICES( s_DecalChoices ),
+	CHOICES( s_MaxShadowChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+};
+
+static const float s_flFxFwdPresets[GFX_PRESET_COUNT][FXF_PRESET_SETTINGS] =
+{
+	//	cc  nobloom dyn detail decals maxshad
+	{	0,  1,      0,  0,     200,   16  },	// very low
+	{	0,  1,      1,  600,   200,   16  },	// low
+	{	1,  0,      1,  1200,  512,   32  },	// medium
+	{	1,  0,      1,  1200,  2048,  32  },	// high
+	{	1,  0,      1,  2400,  2048,  64  },	// ultra
+};
+
+static const GfxPageDesc_t s_EffectsForwardPage =
 {
 	"HL2RPMEffectsPage", "#HL2RPM_Options_Effects", "#HL2RPM_Fx_Preset",
-	FX_SETTING_COUNT, 0, FX_PRESET_SETTINGS, s_pszFxConVars, s_pszFxLabels, s_pszFxDescs, s_FxChoices, &s_flFxPresets[0][0],
-	0, "#HL2RPM_Fx_Hint",
+	FXF_SETTING_COUNT, 0, FXF_PRESET_SETTINGS, s_pszFxFwdConVars, s_pszFxFwdLabels, s_pszFxFwdDescs, s_FxFwdChoices, &s_flFxFwdPresets[0][0],
+	0, "#HL2RPM_Fx_Fwd_Hint",
+};
+
+// ---------------------------------------------------------------------------
+// Page "Effects" (Forward+): enhanced Forward effects settings (scaffold)
+// Add new Forward+ effects / post-processing settings here.
+// ---------------------------------------------------------------------------
+enum FxFwdPlusSetting_e
+{
+	FXP_COLORCORRECTION = 0,	// mat_colorcorrection 0/1
+	FXP_BLOOM,					// mat_disable_bloom 1 Off / 0 On
+	FXP_DYNAMICLIGHT,			// r_dynamic 0/1
+	FXP_DETAILPROPS,			// cl_detaildist 0 / 600 / 1200 / 2400
+	FXP_DECALS,					// r_decals (+ mp_decals) 200 / 512 / 2048
+	FXP_MAXSHADOWS,				// r_shadowmaxrendered 16 / 32 / 64
+	// Non-preset settings below
+	FXP_MOTIONBLUR,				// mat_motion_blur_enabled 0/1
+	FXP_FPS,					// cl_rpm_fps 0/1
+
+	FXP_SETTING_COUNT
+};
+#define FXP_PRESET_SETTINGS FXP_MOTIONBLUR
+
+static const char *s_pszFxFwdPlusConVars[FXP_SETTING_COUNT] =
+{
+	"mat_colorcorrection",
+	"mat_disable_bloom",
+	"r_dynamic",
+	"cl_detaildist",
+	"r_decals",
+	"r_shadowmaxrendered",
+	"mat_motion_blur_enabled",
+	"cl_rpm_fps",
+};
+
+static const char *s_pszFxFwdPlusLabels[FXP_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Fwd_ColorCorrection",
+	"#HL2RPM_Gfx_Bloom",
+	"#HL2RPM_Gfx_Fwd_DynamicLight",
+	"#HL2RPM_Gfx_Fwd_DetailProps",
+	"#HL2RPM_Gfx_Fwd_Decals",
+	"#HL2RPM_Gfx_Fwd_MaxShadows",
+	"#HL2RPM_Gfx_MotionBlur",
+	"#HL2RPM_Gfx_FPS",
+};
+
+static const char *s_pszFxFwdPlusDescs[FXP_SETTING_COUNT] =
+{
+	"#HL2RPM_Gfx_Desc_Fwd_ColorCorrection",
+	"#HL2RPM_Gfx_Desc_Fwd_Bloom",
+	"#HL2RPM_Gfx_Desc_Fwd_DynamicLight",
+	"#HL2RPM_Gfx_Desc_Fwd_DetailProps",
+	"#HL2RPM_Gfx_Desc_Fwd_Decals",
+	"#HL2RPM_Gfx_Desc_Fwd_MaxShadows",
+	"#HL2RPM_Gfx_Desc_MotionBlur",
+	"#HL2RPM_Gfx_Desc_FPS",
+};
+
+static const GfxChoiceList_t s_FxFwdPlusChoices[FXP_SETTING_COUNT] =
+{
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_InvertedOnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_DetailDistChoices ),
+	CHOICES( s_DecalChoices ),
+	CHOICES( s_MaxShadowChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+};
+
+static const float s_flFxFwdPlusPresets[GFX_PRESET_COUNT][FXP_PRESET_SETTINGS] =
+{
+	//	cc  nobloom dyn detail decals maxshad
+	{	0,  1,      0,  0,     200,   16  },	// very low
+	{	0,  1,      1,  600,   200,   16  },	// low
+	{	1,  0,      1,  1200,  512,   32  },	// medium
+	{	1,  0,      1,  1200,  2048,  32  },	// high
+	{	1,  0,      1,  2400,  2048,  64  },	// ultra
+};
+
+static const GfxPageDesc_t s_EffectsForwardPlusPage =
+{
+	"HL2RPMEffectsPage", "#HL2RPM_Options_Effects", "#HL2RPM_Fx_Preset",
+	FXP_SETTING_COUNT, 0, FXP_PRESET_SETTINGS, s_pszFxFwdPlusConVars, s_pszFxFwdPlusLabels, s_pszFxFwdPlusDescs, s_FxFwdPlusChoices, &s_flFxFwdPlusPresets[0][0],
+	0, "#HL2RPM_Fx_FwdPlus_Hint",
 };
 
 // ---------------------------------------------------------------------------
@@ -425,13 +555,13 @@ static const GfxChoice_t s_FOVChoices[] =
 static const char *s_pszSndConVars[] =
 {
 	"cl_rpm_language", "snd_rpm_music", "cl_rpm_subtitles", "cl_vitals_breath_volume", "cl_vitals_heartbeat_volume",
-	"cl_vitals_screen", "cl_vitals_sway", "cl_rpm_prompt", "cl_rpm_markers", "cl_rpm_suitboot", "cl_rpm_char_pause", "cl_rpm_menu",
+	"cl_vitals_screen", "cl_vitals_sway", "cl_rpm_prompt", "cl_rpm_markers", "cl_rpm_char_pause", "cl_rpm_menu",
 	"fov_desired",
 };
 static const char *s_pszSndLabels[] =
 {
 	"#HL2RPM_Snd_Language", "#HL2RPM_Snd_Music", "#HL2RPM_Snd_Subtitles", "#HL2RPM_Snd_Breath", "#HL2RPM_Snd_Heart",
-	"#HL2RPM_Snd_HurtScreen", "#HL2RPM_Snd_HurtSway", "#HL2RPM_Snd_Prompt", "#HL2RPM_Snd_Markers", "#HL2RPM_Snd_SuitBoot",
+	"#HL2RPM_Snd_HurtScreen", "#HL2RPM_Snd_HurtSway", "#HL2RPM_Snd_Prompt", "#HL2RPM_Snd_Markers",
 	"#HL2RPM_Snd_CharPause", "#HL2RPM_Snd_NewWindows",
 	"#HL2RPM_Snd_FOV",
 };
@@ -439,7 +569,7 @@ static const GfxChoiceList_t s_SndChoices[] =
 {
 	CHOICES( s_LanguageChoices ), CHOICES( s_VolumeChoices ), CHOICES( s_OnOffChoices ), CHOICES( s_VolumeChoices ),
 	CHOICES( s_VolumeChoices ), CHOICES( s_OnOffChoices ), CHOICES( s_SwayChoices ), CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ), CHOICES( s_OnOffChoices ), CHOICES( s_OnOffChoices ), CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ), CHOICES( s_OnOffChoices ), CHOICES( s_OnOffChoices ),
 	CHOICES( s_FOVChoices ),
 };
 COMPILE_TIME_ASSERT( ARRAYSIZE( s_pszSndConVars ) == ARRAYSIZE( s_pszSndLabels ) && ARRAYSIZE( s_pszSndConVars ) == ARRAYSIZE( s_SndChoices ) );
@@ -512,7 +642,14 @@ static bool IsEngineVideoConVar( const char *pszName )
 		|| !Q_stricmp( pszName, "mat_forceaniso" )
 		|| !Q_stricmp( pszName, "mat_vsync" )
 		|| !Q_stricmp( pszName, "mat_queue_mode" )
-		|| !Q_stricmp( pszName, "mat_motion_blur_enabled" );
+		|| !Q_stricmp( pszName, "mat_motion_blur_enabled" )
+		|| !Q_stricmp( pszName, "mat_antialias" )
+		|| !Q_stricmp( pszName, "mat_hdr_level" )
+		|| !Q_stricmp( pszName, "mat_reducefillrate" )
+		|| !Q_stricmp( pszName, "r_shadowrendertotexture" )
+		|| !Q_stricmp( pszName, "r_waterforceexpensive" )
+		|| !Q_stricmp( pszName, "r_waterforcereflectentities" )
+		|| !Q_stricmp( pszName, "mat_colorcorrection" );
 }
 
 static float ReadFilteringValue()
@@ -524,6 +661,15 @@ static float ReadFilteringValue()
 	return ( tri.IsValid() && tri.GetBool() ) ? 1.0f : 0.0f;
 }
 
+static float ReadWaterDetailValue()
+{
+	ConVarRef expWater( "r_waterforceexpensive" );
+	if ( !expWater.IsValid() || !expWater.GetBool() )
+		return 0.0f;
+	ConVarRef reflEnts( "r_waterforcereflectentities" );
+	return ( reflEnts.IsValid() && reflEnts.GetBool() ) ? 2.0f : 1.0f;
+}
+
 // ---------------------------------------------------------------------------
 // The page
 // ---------------------------------------------------------------------------
@@ -532,7 +678,11 @@ class CHL2RPMGraphicsPage : public PropertyPage
 	DECLARE_CLASS_SIMPLE( CHL2RPMGraphicsPage, PropertyPage );
 
 public:
-	CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &desc );
+	CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &forwardDesc, const GfxPageDesc_t *pForwardPlusDesc = NULL );
+
+	void SetLinkedPage( CHL2RPMGraphicsPage *pLinked ) { m_hLinkedPage = pLinked; }
+	void SwitchRendererMode( bool bForwardPlus, bool bPreserveRendererChoice );
+	bool IsRendererModeForwardPlus() const { return m_bForwardPlusMode; }
 
 	virtual void OnResetData();
 	virtual void OnApplyChanges();
@@ -552,8 +702,10 @@ public:
 	MESSAGE_FUNC_PTR( OnTextChanged, "TextChanged", panel );
 
 private:
+	bool HasRendererSetting() const { return m_pForwardPlusDesc != NULL && m_pDesc->nSettings > 0 && !Q_stricmp( m_pDesc->ppszConVars[0], "r_forwardplus" ); }
 	int FindChoice( int iSetting, float flValue ) const;
-	float GetPreset( int iPreset, int iSetting ) const { return m_Desc.pflPresets[ iPreset * m_Desc.nPresetSettings + ( iSetting - m_Desc.iPresetStart ) ]; }
+	float GetPreset( int iPreset, int iSetting ) const { return m_pDesc->pflPresets[ iPreset * m_pDesc->nPresetSettings + ( iSetting - m_pDesc->iPresetStart ) ]; }
+	void PopulateRows();
 	void LoadFromConVars();
 	void SelectPreset( int iPreset );
 	int DetectPreset() const;
@@ -561,7 +713,12 @@ private:
 	bool HasRestartChange() const;
 	void SetDirty();
 
-	const GfxPageDesc_t &m_Desc;
+	const GfxPageDesc_t *m_pForwardDesc;
+	const GfxPageDesc_t *m_pForwardPlusDesc;
+	const GfxPageDesc_t *m_pDesc;
+	int m_nAllocatedSettings;
+	bool m_bForwardPlusMode;
+	DHANDLE< CHL2RPMGraphicsPage > m_hLinkedPage;
 
 	ComboBox *m_pPreset;
 	Label *m_pPresetLabel;
@@ -576,31 +733,40 @@ private:
 	float m_flLoadedValues[GFX_MAX_SETTINGS];
 };
 
-CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &desc ) : BaseClass( pParent, desc.pszPanelName ), m_Desc( desc )
+CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &forwardDesc, const GfxPageDesc_t *pForwardPlusDesc )
+	: BaseClass( pParent, forwardDesc.pszPanelName ),
+	  m_pForwardDesc( &forwardDesc ),
+	  m_pForwardPlusDesc( pForwardPlusDesc ),
+	  m_pDesc( &forwardDesc )
 {
 	m_bLoading = true;
-	Q_memset( m_flLoadedValues, 0, sizeof( m_flLoadedValues ) );
+	m_bForwardPlusMode = ( pForwardPlusDesc != NULL ) && ForwardPlus_IsEnabled();
+	if ( m_bForwardPlusMode && m_pForwardPlusDesc )
+		m_pDesc = m_pForwardPlusDesc;
 
-	m_pPresetLabel = new CGfxLabel( this, "PresetLabel", m_Desc.pszPresetLabel ? m_Desc.pszPresetLabel : "" );
+	m_nAllocatedSettings = Max( m_pForwardDesc->nSettings, m_pForwardPlusDesc ? m_pForwardPlusDesc->nSettings : 0 );
+	Assert( m_nAllocatedSettings <= GFX_MAX_SETTINGS );
+
+	Q_memset( m_flLoadedValues, 0, sizeof( m_flLoadedValues ) );
+	Q_memset( m_pCombos, 0, sizeof( m_pCombos ) );
+	Q_memset( m_pLabels, 0, sizeof( m_pLabels ) );
+	Q_memset( m_pDescLabels, 0, sizeof( m_pDescLabels ) );
+
+	m_pPresetLabel = new CGfxLabel( this, "PresetLabel", m_pDesc->pszPresetLabel ? m_pDesc->pszPresetLabel : "" );
 	m_pPreset = new CGfxComboBox( this, "PresetCombo", GFX_PRESET_COUNT + 1, false );
 	m_pPreset->AddActionSignalTarget( this );
 	for ( int i = 0; i < GFX_PRESET_COUNT; i++ )
 		m_pPreset->AddItem( s_pszPresetLabels[i], new KeyValues( "preset", "index", i ) );
 	m_pPreset->AddItem( "#HL2RPM_Gfx_Q_Custom", new KeyValues( "preset", "index", GFX_PRESET_CUSTOM ) );
 
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	const bool bAnyDescs = ( m_pForwardDesc->ppszDescs != NULL ) || ( m_pForwardPlusDesc && m_pForwardPlusDesc->ppszDescs != NULL );
+	for ( int s = 0; s < m_nAllocatedSettings; s++ )
 	{
-		m_pLabels[s] = new CGfxLabel( this, VarArgs( "Label%d", s ), m_Desc.ppszLabels[s] );
-		const GfxChoiceList_t &list = m_Desc.pChoices[s];
-		m_pCombos[s] = new CGfxComboBox( this, VarArgs( "Combo%d", s ), list.nChoices, false );
+		m_pLabels[s] = new CGfxLabel( this, VarArgs( "Label%d", s ), "" );
+		m_pCombos[s] = new CGfxComboBox( this, VarArgs( "Combo%d", s ), 6, false );
 		m_pCombos[s]->AddActionSignalTarget( this );
-		for ( int c = 0; c < list.nChoices; c++ )
-			m_pCombos[s]->AddItem( list.pChoices[c].pszLabel, new KeyValues( "choice", "index", c ) );
-
-		if ( m_Desc.ppszDescs && m_Desc.ppszDescs[s] )
-			m_pDescLabels[s] = new CGfxStyledLabel( this, VarArgs( "Desc%d", s ), m_Desc.ppszDescs[s], "DefaultSmall", Color( 175, 175, 175, 255 ) );
-		else
-			m_pDescLabels[s] = NULL;
+		if ( bAnyDescs )
+			m_pDescLabels[s] = new CGfxStyledLabel( this, VarArgs( "Desc%d", s ), "", "DefaultSmall", Color( 175, 175, 175, 255 ) );
 	}
 
 	// which graphics card renders the game (laptops with two GPUs often start on the slow one)
@@ -622,21 +788,88 @@ CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &d
 
 	m_pNoteLabel = new CGfxStyledLabel( this, "NoteLabel", "#HL2RPM_Gfx_RestartNote", "DefaultSmall", Color( 255, 195, 90, 255 ) );
 	m_pNoteLabel->SetVisible( false );
-	m_pHintLabel = new CGfxStyledLabel( this, "HintLabel", m_Desc.pszHint, "DefaultSmall", Color( 195, 195, 175, 255 ) );
-	if ( !m_Desc.pflPresets )
+	m_pHintLabel = new CGfxStyledLabel( this, "HintLabel", m_pDesc->pszHint, "DefaultSmall", Color( 195, 195, 175, 255 ) );
+	if ( !m_pDesc->pflPresets )
 	{
 		m_pPresetLabel->SetVisible( false );
 		m_pPreset->SetVisible( false );
 		m_pGPULabel->SetVisible( false );
 	}
 
+	PopulateRows();
 	LoadFromConVars();
 	m_bLoading = false;
 }
 
+void CHL2RPMGraphicsPage::PopulateRows()
+{
+	for ( int s = 0; s < m_nAllocatedSettings; s++ )
+	{
+		if ( s < m_pDesc->nSettings )
+		{
+			m_pLabels[s]->SetText( m_pDesc->ppszLabels[s] );
+			m_pLabels[s]->SetVisible( true );
+
+			const GfxChoiceList_t &list = m_pDesc->pChoices[s];
+			m_pCombos[s]->RemoveAll();
+			m_pCombos[s]->SetNumberOfEditLines( list.nChoices );
+			for ( int c = 0; c < list.nChoices; c++ )
+				m_pCombos[s]->AddItem( list.pChoices[c].pszLabel, new KeyValues( "choice", "index", c ) );
+			m_pCombos[s]->SetVisible( true );
+
+			if ( m_pDescLabels[s] )
+			{
+				if ( m_pDesc->ppszDescs && m_pDesc->ppszDescs[s] )
+				{
+					m_pDescLabels[s]->SetText( m_pDesc->ppszDescs[s] );
+					m_pDescLabels[s]->SetVisible( true );
+				}
+				else
+				{
+					m_pDescLabels[s]->SetText( "" );
+					m_pDescLabels[s]->SetVisible( false );
+				}
+			}
+		}
+		else
+		{
+			m_pLabels[s]->SetVisible( false );
+			m_pCombos[s]->SetVisible( false );
+			if ( m_pDescLabels[s] )
+				m_pDescLabels[s]->SetVisible( false );
+		}
+	}
+
+	if ( m_pHintLabel && m_pDesc->pszHint )
+		m_pHintLabel->SetText( m_pDesc->pszHint );
+}
+
+void CHL2RPMGraphicsPage::SwitchRendererMode( bool bForwardPlus, bool bPreserveRendererChoice )
+{
+	if ( !m_pForwardPlusDesc )
+		return;
+
+	m_bLoading = true;
+	m_bForwardPlusMode = bForwardPlus;
+	m_pDesc = bForwardPlus ? m_pForwardPlusDesc : m_pForwardDesc;
+
+	PopulateRows();
+	LoadFromConVars();
+
+	if ( bPreserveRendererChoice && HasRendererSetting() )
+	{
+		m_bLoading = true;
+		m_pCombos[0]->SilentActivateItemByRow( FindChoice( 0, bForwardPlus ? 1.0f : 0.0f ) );
+		m_bLoading = false;
+	}
+
+	m_pNoteLabel->SetVisible( HasRestartChange() );
+	InvalidateLayout( true );
+}
+
 int CHL2RPMGraphicsPage::FindChoice( int iSetting, float flValue ) const
 {
-	const GfxChoiceList_t &list = m_Desc.pChoices[iSetting];
+	const GfxChoiceList_t &list = m_pDesc->pChoices[iSetting];
 	int iBest = 0;
 	float flBest = FLT_MAX;
 	for ( int i = 0; i < list.nChoices; i++ )
@@ -655,7 +888,7 @@ void CHL2RPMGraphicsPage::PerformLayout()
 {
 	BaseClass::PerformLayout();
 
-	const bool bHasDescs = ( m_Desc.ppszDescs != NULL );
+	const bool bHasDescs = ( m_pDesc->ppszDescs != NULL );
 	const int x0 = 16;
 	const int iLabelWide = bHasDescs ? 235 : 260;
 	const int iComboWide = bHasDescs ? 175 : Min( 190, GetWide() - x0 * 2 - iLabelWide );
@@ -663,20 +896,20 @@ void CHL2RPMGraphicsPage::PerformLayout()
 	const int x2 = x1 + iComboWide + 12;
 	const int iDescWide = Max( 100, GetWide() - x2 - 12 );
 
-	const int iHeader = m_Desc.pflPresets ? 30 : 0;
-	const int iFooter = ( m_Desc.pflPresets ? 42 : 24 ) + 6;
-	const int iRow = clamp( ( GetTall() - 10 - iHeader - iFooter ) / Max( 1, m_Desc.nSettings ), 20, 30 );
+	const int iHeader = m_pDesc->pflPresets ? 30 : 0;
+	const int iFooter = ( m_pDesc->pflPresets ? 42 : 24 ) + 6;
+	const int iRow = clamp( ( GetTall() - 10 - iHeader - iFooter ) / Max( 1, m_pDesc->nSettings ), 22, 30 );
 	const int iCtrlH = Min( 21, iRow - 1 );
 	int y = 10;
 
-	if ( m_Desc.pflPresets )
+	if ( m_pDesc->pflPresets )
 	{
 		m_pPresetLabel->SetBounds( x0, y, iLabelWide, 21 );
 		m_pPreset->SetBounds( x1, y, iComboWide, 21 );
 		y += iHeader;
 	}
 
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
 		m_pLabels[s]->SetBounds( x0 + 8, y, iLabelWide - 8, iCtrlH );
 		m_pCombos[s]->SetBounds( x1, y, iComboWide, iCtrlH );
@@ -686,7 +919,7 @@ void CHL2RPMGraphicsPage::PerformLayout()
 	}
 
 	y += 6;
-	if ( m_Desc.pflPresets )
+	if ( m_pDesc->pflPresets )
 	{
 		const int iHalf = ( GetWide() - x0 * 2 ) / 2;
 		m_pGPULabel->SetBounds( x0, y, iHalf, 18 );
@@ -713,30 +946,39 @@ void CHL2RPMGraphicsPage::OnThink()
 void CHL2RPMGraphicsPage::LoadFromConVars()
 {
 	m_bLoading = true;
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
 		float flValue = 0.0f;
-		if ( !Q_stricmp( m_Desc.ppszConVars[s], "mat_forceaniso" ) )
+		const char *pszName = m_pDesc->ppszConVars[s];
+		if ( !Q_stricmp( pszName, "r_forwardplus" ) )
+		{
+			flValue = ForwardPlus_IsEnabled() ? 1.0f : 0.0f;
+		}
+		else if ( !Q_stricmp( pszName, "mat_forceaniso" ) )
 		{
 			flValue = ReadFilteringValue();
 		}
+		else if ( !Q_stricmp( pszName, "r_waterforceexpensive" ) )
+		{
+			flValue = ReadWaterDetailValue();
+		}
 		else
 		{
-			ConVarRef var( m_Desc.ppszConVars[s] );
+			ConVarRef var( pszName );
 			flValue = var.IsValid() ? var.GetFloat() : 0.0f;
 		}
 		m_pCombos[s]->SilentActivateItemByRow( FindChoice( s, flValue ) );
 		m_flLoadedValues[s] = GetChoiceValue( s );
 	}
-	if ( m_Desc.pflPresets )
+	if ( m_pDesc->pflPresets )
 		m_pPreset->SilentActivateItemByRow( DetectPreset() );
-	m_pNoteLabel->SetVisible( false );
+	m_pNoteLabel->SetVisible( HasRestartChange() );
 	m_bLoading = false;
 }
 
 float CHL2RPMGraphicsPage::GetChoiceValue( int iSetting ) const
 {
-	const GfxChoiceList_t &list = m_Desc.pChoices[iSetting];
+	const GfxChoiceList_t &list = m_pDesc->pChoices[iSetting];
 	const int iRow = clamp( m_pCombos[iSetting]->GetActiveItem(), 0, list.nChoices - 1 );
 	KeyValues *pData = m_pCombos[iSetting]->GetItemUserData( m_pCombos[iSetting]->GetActiveItem() );
 	const int iChoice = pData ? clamp( pData->GetInt( "index", iRow ), 0, list.nChoices - 1 ) : iRow;
@@ -745,10 +987,10 @@ float CHL2RPMGraphicsPage::GetChoiceValue( int iSetting ) const
 
 int CHL2RPMGraphicsPage::DetectPreset() const
 {
-	for ( int p = 0; m_Desc.pflPresets && p < GFX_PRESET_COUNT; p++ )
+	for ( int p = 0; m_pDesc->pflPresets && p < GFX_PRESET_COUNT; p++ )
 	{
 		bool bMatch = true;
-		for ( int s = m_Desc.iPresetStart; s < m_Desc.iPresetStart + m_Desc.nPresetSettings && bMatch; s++ )
+		for ( int s = m_pDesc->iPresetStart; s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings && bMatch; s++ )
 			bMatch = fabsf( GetChoiceValue( s ) - GetPreset( p, s ) ) < 0.01f;
 		if ( bMatch )
 			return p;
@@ -758,22 +1000,24 @@ int CHL2RPMGraphicsPage::DetectPreset() const
 
 void CHL2RPMGraphicsPage::SelectPreset( int iPreset )
 {
-	if ( iPreset < 0 || iPreset >= GFX_PRESET_COUNT || !m_Desc.pflPresets )
+	if ( iPreset < 0 || iPreset >= GFX_PRESET_COUNT || !m_pDesc->pflPresets )
 		return;
 
 	m_bLoading = true;
-	for ( int s = m_Desc.iPresetStart; s < m_Desc.iPresetStart + m_Desc.nPresetSettings; s++ )
+	for ( int s = m_pDesc->iPresetStart; s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings; s++ )
 		m_pCombos[s]->SilentActivateItemByRow( FindChoice( s, GetPreset( iPreset, s ) ) );
 	m_bLoading = false;
 }
 
 bool CHL2RPMGraphicsPage::HasRestartChange() const
 {
-	if ( !m_Desc.nRestartMask )
+	if ( !m_pDesc->nRestartMask )
 		return false;
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
-		if ( ( m_Desc.nRestartMask & ( 1u << s ) ) && fabsf( GetChoiceValue( s ) - m_flLoadedValues[s] ) > 0.001f )
+		if ( !( m_pDesc->nRestartMask & ( 1u << s ) ) )
+			continue;
+		if ( fabsf( GetChoiceValue( s ) - m_flLoadedValues[s] ) > 0.001f )
 			return true;
 	}
 	return false;
@@ -800,11 +1044,24 @@ void CHL2RPMGraphicsPage::OnTextChanged( Panel *panel )
 		return;
 	}
 
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	if ( HasRendererSetting() && panel == m_pCombos[0] )
+	{
+		const bool bNewForwardPlus = ( GetChoiceValue( 0 ) > 0.5f );
+		if ( bNewForwardPlus != m_bForwardPlusMode )
+		{
+			SwitchRendererMode( bNewForwardPlus, true );
+			if ( m_hLinkedPage.Get() )
+				m_hLinkedPage->SwitchRendererMode( bNewForwardPlus, false );
+		}
+		SetDirty();
+		return;
+	}
+
+	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
 		if ( panel == m_pCombos[s] )
 		{
-			if ( m_Desc.pflPresets && s >= m_Desc.iPresetStart && s < m_Desc.iPresetStart + m_Desc.nPresetSettings )
+			if ( m_pDesc->pflPresets && s >= m_pDesc->iPresetStart && s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings )
 				m_pPreset->SilentActivateItemByRow( DetectPreset() );
 			SetDirty();
 			return;
@@ -814,15 +1071,29 @@ void CHL2RPMGraphicsPage::OnTextChanged( Panel *panel )
 
 void CHL2RPMGraphicsPage::OnResetData()
 {
+	if ( HasRendererSetting() )
+	{
+		const bool bForwardPlus = ForwardPlus_IsEnabled();
+		SwitchRendererMode( bForwardPlus, false );
+		if ( m_hLinkedPage.Get() )
+			m_hLinkedPage->SwitchRendererMode( bForwardPlus, false );
+		return;
+	}
+	if ( m_pForwardPlusDesc )
+	{
+		const bool bForwardPlus = m_hLinkedPage.Get() ? m_hLinkedPage->IsRendererModeForwardPlus() : ForwardPlus_IsEnabled();
+		SwitchRendererMode( bForwardPlus, false );
+		return;
+	}
 	LoadFromConVars();
 }
 
 void CHL2RPMGraphicsPage::OnApplyChanges()
 {
 	bool bVideoChanged = false;
-	for ( int s = 0; s < m_Desc.nSettings; s++ )
+	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
-		const char *pszName = m_Desc.ppszConVars[s];
+		const char *pszName = m_pDesc->ppszConVars[s];
 		const float flValue = GetChoiceValue( s );
 
 		if ( !Q_stricmp( pszName, "mat_forceaniso" ) )
@@ -838,13 +1109,33 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			continue;
 		}
 
+		if ( !Q_stricmp( pszName, "r_waterforceexpensive" ) )
+		{
+			const float flCur = ReadWaterDetailValue();
+			if ( fabsf( flCur - flValue ) > 0.01f )
+			{
+				const int iVal = (int)( flValue + 0.5f );
+				engine->ClientCmd_Unrestricted( VarArgs( "r_waterforceexpensive %d\n", iVal >= 1 ? 1 : 0 ) );
+				engine->ClientCmd_Unrestricted( VarArgs( "r_waterforcereflectentities %d\n", iVal >= 2 ? 1 : 0 ) );
+				bVideoChanged = true;
+			}
+			continue;
+		}
+
 		ConVarRef var( pszName );
 		if ( !var.IsValid() )
 			continue;
 
 		if ( fabsf( var.GetFloat() - flValue ) > 0.001f )
 		{
-			if ( IsEngineVideoConVar( pszName ) )
+			if ( !Q_stricmp( pszName, "mat_antialias" ) )
+			{
+				const int iVal = (int)( flValue + 0.5f );
+				engine->ClientCmd_Unrestricted( "mat_aaquality 0\n" );
+				engine->ClientCmd_Unrestricted( VarArgs( "mat_antialias %d\n", iVal ) );
+				bVideoChanged = true;
+			}
+			else if ( IsEngineVideoConVar( pszName ) )
 			{
 				const int iVal = (int)( flValue >= 0.0f ? ( flValue + 0.5f ) : ( flValue - 0.5f ) );
 				engine->ClientCmd_Unrestricted( VarArgs( "%s %d\n", pszName, iVal ) );
@@ -858,6 +1149,21 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			else
 			{
 				var.SetValue( flValue );
+			}
+
+			if ( !Q_stricmp( pszName, "r_rootlod" ) )
+			{
+				// Match retail HL2 (20th Anniversary): High model detail locks r_lod 0
+				// so props/NPCs never drop to low-poly LODs right in front of the player.
+				const int iRootLod = (int)( flValue + 0.5f );
+				engine->ClientCmd_Unrestricted( VarArgs( "r_lod %d\n", iRootLod == 0 ? 0 : -1 ) );
+			}
+
+			if ( !Q_stricmp( pszName, "r_decals" ) )
+			{
+				ConVarRef mpDecals( "mp_decals" );
+				if ( mpDecals.IsValid() )
+					mpDecals.SetValue( (int)( flValue + 0.5f ) );
 			}
 		}
 	}
@@ -899,7 +1205,7 @@ public:
 			return;
 
 		// already has our pages (the dialog handle can be reused after a re-create)
-		if ( FindPanel( hDialog, s_GraphicsPage.pszPanelName, 0 ) )
+		if ( FindPanel( hDialog, s_GraphicsForwardPage.pszPanelName, 0 ) )
 		{
 			m_hLastDialog = hDialog;
 			return;
@@ -911,26 +1217,30 @@ public:
 
 		m_hLastDialog = hDialog;
 		PropertyDialog *pDialog = static_cast< PropertyDialog * >( pPanel );
-		CHL2RPMGraphicsPage *pPage = new CHL2RPMGraphicsPage( NULL, s_GraphicsPage );
+		CHL2RPMGraphicsPage *pPage = new CHL2RPMGraphicsPage( NULL, s_GraphicsForwardPage, &s_GraphicsForwardPlusPage );
 		pPage->AddActionSignalTarget( hDialog );
-		pDialog->AddPage( pPage, s_GraphicsPage.pszTitle );
+		pDialog->AddPage( pPage, s_GraphicsForwardPage.pszTitle );
 
-		CHL2RPMGraphicsPage *pEffects = new CHL2RPMGraphicsPage( NULL, s_EffectsPage );
+		CHL2RPMGraphicsPage *pEffects = new CHL2RPMGraphicsPage( NULL, s_EffectsForwardPage, &s_EffectsForwardPlusPage );
 		pEffects->AddActionSignalTarget( hDialog );
-		pDialog->AddPage( pEffects, s_EffectsPage.pszTitle );
+		pDialog->AddPage( pEffects, s_EffectsForwardPage.pszTitle );
+
+		// Keep Graphics and Effects synchronized when switching Forward <-> Forward+
+		pPage->SetLinkedPage( pEffects );
+		pEffects->SetLinkedPage( pPage );
 
 		CHL2RPMGraphicsPage *pSound = new CHL2RPMGraphicsPage( NULL, s_SoundPage );
 		pSound->AddActionSignalTarget( hDialog );
 		pDialog->AddPage( pSound, s_SoundPage.pszTitle );
 
-		// Wider for inline setting descriptions, taller for the 19 Graphics rows;
+		// Wider for inline setting descriptions, taller for the Graphics & Sound rows;
 		// clamp to the screen and center so it never clips at 720p or from console.
 		{
 			int sw, sh, dw, dh;
 			surface()->GetScreenSize( sw, sh );
 			ipanel()->GetSize( hDialog, dw, dh );
 			const int iNewW = Min( sw - 32, dw + 500 );
-			const int iNewH = Min( sh - 32, dh + 185 );
+			const int iNewH = Min( sh - 32, dh + 130 );
 			ipanel()->SetSize( hDialog, iNewW, iNewH );
 			ipanel()->SetPos( hDialog, Max( 0, ( sw - iNewW ) / 2 ), Max( 0, ( sh - iNewH ) / 2 ) );
 			pPanel->InvalidateLayout( true );
@@ -972,6 +1282,15 @@ static CHL2RPMOptionsInjector *g_pOptionsInjector = NULL;
 
 void HL2RPM_CreateOptionsInjector()
 {
+	// Match retail HL2 (20th Anniversary): if Model Detail is High (r_rootlod 0),
+	// lock r_lod 0 so models don't pop to low-poly LODs right in front of the camera.
+	ConVarRef rRootLod( "r_rootlod" );
+	ConVarRef rLod( "r_lod" );
+	if ( rRootLod.IsValid() && rLod.IsValid() && rRootLod.GetInt() == 0 && rLod.GetInt() == -1 )
+	{
+		rLod.SetValue( 0 );
+	}
+
 	if ( g_pOptionsInjector )
 		return;
 

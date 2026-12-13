@@ -42,14 +42,6 @@ bool CItemCombineSoldierSuit::MyTouch( CBasePlayer *pPlayer )
         MessageEnd();
     }
 
-    // Play suit equip sound using the standard suit helper so it's consistent with other suits
-    UTIL_EmitSoundSuit( pPlayer->edict(), "!HEV_AAx" );
-
-    // (Optional) gameplay effects (armor) can be set here if desired.
-
-    // Play suit equip sound on server so that client hears it normally
-    EmitSound( "player/suit_equip.wav" );
-
     // Remove the item from the world
     UTIL_Remove( this );
 
@@ -91,7 +83,6 @@ public:
 			return false;
 		pPlayer->m_Local.m_bWearingSuit = true;
 		InventorySystem::SetEquippedSuitClass( pPlayer, GetClassname() );
-		EmitSound( "player/suit_equip.wav" );
 		UTIL_Remove( this );
 		return true;
 	}

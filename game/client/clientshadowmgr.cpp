@@ -98,7 +98,7 @@
 
 static ConVar r_flashlightdrawfrustum( "r_flashlightdrawfrustum", "0" );
 static ConVar r_flashlightmodels( "r_flashlightmodels", "1" );
-static ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "0" );
+static ConVar r_shadowrendertotexture( "r_shadowrendertotexture", "0", FCVAR_ARCHIVE );
 #ifdef ASW_PROJECTED_TEXTURES
 static ConVar r_shadow_lightpos_lerptime( "r_shadow_lightpos_lerptime", "0.5" );
 static ConVar r_shadowfromworldlights_debug( "r_shadowfromworldlights_debug", "0", FCVAR_CHEAT );
@@ -107,16 +107,12 @@ static ConVar r_shadow_mincastintensity( "r_shadow_mincastintensity", "0.3", FCV
 #endif
 static ConVar r_flashlight_version2( "r_flashlight_version2", "0", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY );
 
-ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1" );
+ConVar r_flashlightdepthtexture( "r_flashlightdepthtexture", "1", FCVAR_ARCHIVE );
 
 #if defined( _X360 )
 ConVar r_flashlightdepthres( "r_flashlightdepthres", "512" );
 #else
-#ifdef MAPBASE
-ConVar r_flashlightdepthres( "r_flashlightdepthres", "2048" );
-#else
 ConVar r_flashlightdepthres( "r_flashlightdepthres", "1024" );
-#endif
 #endif
 
 #ifdef ASW_PROJECTED_TEXTURES
@@ -711,7 +707,7 @@ void CTextureAllocator::GetTextureRect(TextureHandle_t handle, int& x, int& y, i
 #define SHADOW_CULL_TOLERANCE 0.5f
 
 static ConVar r_shadows( "r_shadows", "1" ); // hook into engine's cvars..
-static ConVar r_shadowmaxrendered("r_shadowmaxrendered", "32");
+static ConVar r_shadowmaxrendered("r_shadowmaxrendered", "32", FCVAR_ARCHIVE);
 static ConVar r_shadows_gamecontrol( "r_shadows_gamecontrol", "-1", FCVAR_CHEAT );	 // hook into engine's cvars..
 
 //-----------------------------------------------------------------------------
@@ -867,6 +863,16 @@ private:
 		CTextureReference		m_ShadowDepthTexture;
 		int						m_nRenderFrame;
 		EHANDLE					m_hTargetEntity;
+		// HL2RPM: Store extended ASW/Mapbase flashlight flags locally on ClientShadow_t.
+		// Closed-source engine.dll uses stock 128-byte FlashlightState_t without these tail
+		// fields, so reading them from shadowmgr->GetFlashlightState() reads garbage memory
+		// and randomly forced shadowView.m_bOrtho = true with garbage ortho bounds!
+		bool					m_bOrtho;
+		float					m_fOrthoLeft;
+		float					m_fOrthoRight;
+		float					m_fOrthoTop;
+		float					m_fOrthoBottom;
+		bool					m_bAlwaysDraw;
 	};
 
 private:
@@ -1437,12 +1443,10 @@ bool CClientShadowMgr::Init()
 	materials->AddRestoreFunc( ShadowRestoreFunc );
 
 #ifdef MAPBASE
-	// These need to be referenced here since the cvars don't exist in the initial declaration
+	// HL2RPM: Keep stock 2025 SDK / retail HL2 shadowmap depth bias defaults
+	// (mat_slopescaledepthbias_shadowmap = 16, mat_depthbias_shadowmap = 0.0005).
 	mat_slopescaledepthbias_shadowmap = ConVarRef( "mat_slopescaledepthbias_shadowmap" );
 	mat_depthbias_shadowmap = ConVarRef( "mat_depthbias_shadowmap" );
-
-	mat_slopescaledepthbias_shadowmap.SetValue( "16" ); // Would do something like 2 here, but it causes citizens to look weird under flashlights
-	mat_depthbias_shadowmap.SetValue( "0.00005" );
 #endif
 
 	return true;
@@ -1488,12 +1492,9 @@ void CClientShadowMgr::InitDepthTextureShadows()
 		m_DummyColorTexture.InitRenderTargetTexture( r_flashlightdepthres.GetInt(), r_flashlightdepthres.GetInt(), RT_SIZE_OFFSCREEN, IMAGE_FORMAT_BGR565, MATERIAL_RT_DEPTH_SHARED, false, "_rt_ShadowDummy" );
 		m_DummyColorTexture.InitRenderTargetSurface( r_flashlightdepthres.GetInt(), r_flashlightdepthres.GetInt(), IMAGE_FORMAT_BGR565, true );
 #else
-#if defined(MAPBASE) //&& !defined(ASW_PROJECTED_TEXTURES)
-		// SAUL: we want to create a render target of specific size, so use RT_SIZE_NO_CHANGE
-		m_DummyColorTexture.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_NO_CHANGE, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
-#else
-		m_DummyColorTexture.InitRenderTarget( r_flashlightdepthres.GetInt(), r_flashlightdepthres.GetInt(), RT_SIZE_OFFSCREEN, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
-#endif
+		// Use RT_SIZE_OFFSCREEN so DX9 automatically clamps shadow depth targets to fit within
+		// the backbuffer height (preventing bottom-half shadow clipping when depthres > backbuffer H).
+		m_DummyColorTexture.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, nullFormat, MATERIAL_RT_DEPTH_NONE, false, "_rt_ShadowDummy" );
 #endif
 
 		// Create some number of depth-stencil textures
@@ -1513,18 +1514,7 @@ void CClientShadowMgr::InitDepthTextureShadows()
 			depthTex.InitRenderTargetTexture( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
 			depthTex.InitRenderTargetSurface( 1, 1, dstFormat, false );
 #else
-#if defined(MAPBASE) //&& !defined(ASW_PROJECTED_TEXTURES)
-			// SAUL: we want to create a *DEPTH TEXTURE* of specific size, so use RT_SIZE_NO_CHANGE and MATERIAL_RT_DEPTH_ONLY
-			// However, MATERIAL_RT_DEPTH_ONLY forces point filtering to be enabled which negatively affect PCF, so the standard MATERIAL_RT_DEPTH_NONE works better.
-			depthTex.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_NO_CHANGE, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
-#else
 			depthTex.InitRenderTarget( m_nDepthTextureResolution, m_nDepthTextureResolution, RT_SIZE_OFFSCREEN, dstFormat, MATERIAL_RT_DEPTH_NONE, false, strRTName );
-#endif
-#endif
-
-#if defined(MAPBASE) //&& !defined(ASW_PROJECTED_TEXTURES)
-			// SAUL: ensure the depth texture size wasn't changed
-			Assert(depthTex->GetActualWidth() == m_nDepthTextureResolution);
 #endif
 
 			if ( i == 0 )
@@ -2181,6 +2171,12 @@ ClientShadowHandle_t CClientShadowMgr::CreateProjectedTexture( ClientEntityHandl
 		createShadowFlags = SHADOW_CACHE_VERTS;
 	}
 	shadow.m_ShadowHandle = shadowmgr->CreateShadowEx( pShadowMaterial, pShadowModelMaterial, pShadowProxyData, createShadowFlags );
+	shadow.m_bOrtho = false;
+	shadow.m_fOrthoLeft = -1.0f;
+	shadow.m_fOrthoRight = 1.0f;
+	shadow.m_fOrthoTop = -1.0f;
+	shadow.m_fOrthoBottom = 1.0f;
+	shadow.m_bAlwaysDraw = false;
 	return h;
 }
 
@@ -2239,6 +2235,17 @@ void CClientShadowMgr::UpdateFlashlightState( ClientShadowHandle_t shadowHandle,
 	{
 		m_Shadows[shadowHandle].m_Flags &= ~SHADOW_FLAGS_USE_DEPTH_TEXTURE;
 	}
+
+	m_Shadows[shadowHandle].m_bOrtho = flashlightState.m_bOrtho;
+	m_Shadows[shadowHandle].m_fOrthoLeft = flashlightState.m_fOrthoLeft;
+	m_Shadows[shadowHandle].m_fOrthoRight = flashlightState.m_fOrthoRight;
+	m_Shadows[shadowHandle].m_fOrthoTop = flashlightState.m_fOrthoTop;
+	m_Shadows[shadowHandle].m_fOrthoBottom = flashlightState.m_fOrthoBottom;
+#ifdef MAPBASE
+	m_Shadows[shadowHandle].m_bAlwaysDraw = flashlightState.m_bAlwaysDraw;
+#else
+	m_Shadows[shadowHandle].m_bAlwaysDraw = false;
+#endif
 
 	if ( flashlightState.m_bOrtho )
 	{
@@ -4313,10 +4320,11 @@ int CClientShadowMgr::BuildActiveShadowDepthList( const CViewSetup &viewSetup, i
 
 		// FIXME: Could do other sorts of culling here, such as frustum-frustum test, distance etc.
 		// If it's not in the view frustum, move on
+		// HL2RPM: Read m_bAlwaysDraw / m_bOrtho from ClientShadow_t (never out-of-bounds engine FlashlightState_t)
 #ifdef MAPBASE
-		if ( !flashlightState.m_bAlwaysDraw && !flashlightState.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
+		if ( !shadow.m_bAlwaysDraw && !shadow.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
 #elif ASW_PROJECTED_TEXTURES
-		if ( !flashlightState.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
+		if ( !shadow.m_bOrtho && R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
 #else
 		if ( R_CullBox( vecAbsMins, vecAbsMaxs, viewFrustum ) )
 #endif
@@ -4469,6 +4477,14 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 	CMatRenderContextPtr pRenderContext( materials );
 	PIXEVENT( pRenderContext, "Shadow Depth Textures" );
 
+#ifdef MAPBASE
+	// Clear stale fallback texture pointers before populating this frame's depth textures.
+	for ( int iSlot = INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST; iSlot < MAX_INT_RENDER_PARMS; ++iSlot )
+	{
+		pRenderContext->SetIntRenderingParameter( iSlot, 0 );
+	}
+#endif
+
 	// Build list of active render-to-texture shadows
 	ClientShadowHandle_t pActiveDepthShadows[1024];
 	int nActiveDepthShadowCount = BuildActiveShadowDepthList( viewSetup, ARRAYSIZE( pActiveDepthShadows ), pActiveDepthShadows );
@@ -4498,10 +4514,18 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 			Assert(0);
 			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
 #ifdef MAPBASE
+#if defined( _WIN64 ) || defined( PLATFORM_64BITS )
+			if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
+			{
+				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, 0 );
+				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, 0 );
+			}
+#else
 			if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
 			{
 				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, 0 );
 			}
+#endif
 #endif
 			continue;
 		}
@@ -4522,8 +4546,9 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 #endif
 
 		// Copy flashlight parameters
+		// HL2RPM: Read m_bOrtho / m_fOrtho* from ClientShadow_t (engine.dll's FlashlightState_t has no ortho tail fields)
 #ifdef ASW_PROJECTED_TEXTURES
-		if ( !flashlightState.m_bOrtho )
+		if ( !shadow.m_bOrtho )
 		{
 			shadowView.m_bOrtho = false;
 
@@ -4534,10 +4559,10 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 		else
 		{
 			shadowView.m_bOrtho = true;
-			shadowView.m_OrthoLeft = flashlightState.m_fOrthoLeft;
-			shadowView.m_OrthoTop = flashlightState.m_fOrthoTop;
-			shadowView.m_OrthoRight = flashlightState.m_fOrthoRight;
-			shadowView.m_OrthoBottom = flashlightState.m_fOrthoBottom;
+			shadowView.m_OrthoLeft = shadow.m_fOrthoLeft;
+			shadowView.m_OrthoTop = shadow.m_fOrthoTop;
+			shadowView.m_OrthoRight = shadow.m_fOrthoRight;
+			shadowView.m_OrthoBottom = shadow.m_fOrthoBottom;
 
 #ifdef MAPBASE
 			shadowView.m_flAspectRatio = 1.0f;
@@ -4569,16 +4594,38 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 		view->UpdateShadowDepthTexture( m_DummyColorTexture, shadowDepthTexture, shadowView );
 
 #ifdef MAPBASE
+#if defined( _WIN64 ) || defined( PLATFORM_64BITS )
+		// Store full 64-bit ITexture* across two 32-bit int render parameters (slots 12..19 -> up to 4 flashlights).
+		if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
+		{
+			const uintptr_t uPtr = reinterpret_cast<uintptr_t>( (ITexture*)shadowDepthTexture );
+			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, (int)(uint32)( uPtr & 0xFFFFFFFFu ) );
+			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, (int)(uint32)( uPtr >> 32 ) );
+
+			const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+			FlashlightState_t state;
+			// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
+			Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
+
+			state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
+
+			shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
+		}
+#else
 		if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
 		{
 			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, int((ITexture*)shadowDepthTexture) );
 
-			FlashlightState_t state = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+			const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+			FlashlightState_t state;
+			// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
+			Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
 
-			state.m_nShadowQuality = state.m_nShadowQuality | ( ( j + 1 ) << 16 );
+			state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
 
 			shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
 		}
+#endif
 #endif
 
 		// Associate the shadow depth texture and stencil bit with the flashlight for use during scene rendering

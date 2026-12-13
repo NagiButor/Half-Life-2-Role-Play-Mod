@@ -3414,19 +3414,6 @@ ConVar r_drawothermodels( "r_drawothermodels", "1", FCVAR_CHEAT, "0=Off, 1=Norma
 int C_BaseAnimating::DrawModel( int flags )
 {
 	VPROF_BUDGET( "C_BaseAnimating::DrawModel", VPROF_BUDGETGROUP_MODEL_RENDERING );
-	// HL2RPM: Exclude dynamic vehicles (and attached parts), NPCs, players, and ragdolls from the
-	// coarse top-down rain/SkyVisibility occlusion map (4x4u/texel). Otherwise they stamp jagged dark
-	// world-aligned squares underneath themselves (and leave ghost patches when driving away);
-	// real-time CSM shadows and GTAO already shade them smoothly at full resolution.
-	extern bool g_bDeferredRainOcclusionPass;
-	if ( g_bDeferredRainOcclusionPass && CurrentViewID() == VIEW_DEFERRED_SHADOW )
-	{
-		if ( GetClientVehicle() != NULL || IsNPC() || IsPlayer() || IsRagdoll() )
-			return 0;
-		C_BaseEntity *pParent = GetMoveParent();
-		if ( pParent && pParent->GetClientVehicle() != NULL )
-			return 0;
-	}
 
 	if ( !m_bReadyToDraw )
 		return 0;
@@ -3627,11 +3614,6 @@ int C_BaseAnimating::InternalDrawModel( int flags )
 		flags |= STUDIO_ITEM_BLINK;
 	}
 
-	// HL2RPM: honor per-light shadow caster exclusion (e.g. vehicle headlights excluding their own chassis)
-	extern int g_iDeferredShadowExcludeEntIndex;
-	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW && g_iDeferredShadowExcludeEntIndex >= 0 && index == g_iDeferredShadowExcludeEntIndex )
-		return 0;
-
 	ClientModelRenderInfo_t info;
 	ClientModelRenderInfo_t *pInfo;
 
@@ -3666,53 +3648,6 @@ int C_BaseAnimating::InternalDrawModel( int flags )
 	matrix3x4_t *pBoneToWorld = NULL;
 	bool bMarkAsDrawn = modelrender->DrawModelSetup( *pInfo, &state, NULL, &pBoneToWorld );
 
-	// HL2RPM: keep orthographic deferred shadow passes on the same model LOD as the main G-buffer
-	// pass on the same frame, and cap auto-LOD on NPCs to <= 2 (citizen LOD 3-5 meshes pinch the
-	// lower-back jacket hem sharply inward and self-shadow darkly at medium yard distances).
-	// Also always sync pBoneToWorld whenever state.m_lod is raised to a finer LOD.
-	if ( bMarkAsDrawn && state.m_pStudioHWData )
-	{
-		static ConVarRef r_lod_ref( "r_lod" );
-		const bool bAutoLOD = !r_lod_ref.IsValid() || r_lod_ref.GetInt() < 0;
-		const view_id_t nCurView = CurrentViewID();
-
-		int nDesiredLOD = state.m_lod;
-		if ( bAutoLOD && IsNPC() && nDesiredLOD > 2 )
-		{
-			nDesiredLOD = Min( 2, state.m_pStudioHWData->m_NumLODs - 1 );
-		}
-
-		if ( nCurView == VIEW_MAIN )
-		{
-			m_nMainViewLOD = nDesiredLOD;
-			m_nMainViewLODFrame = gpGlobals->framecount;
-		}
-		else if ( nCurView == VIEW_DEFERRED_SHADOW &&
-				  ( gpGlobals->framecount - m_nMainViewLODFrame ) <= 1 &&
-				  m_nMainViewLOD >= 0 &&
-				  m_nMainViewLOD < state.m_pStudioHWData->m_NumLODs )
-		{
-			nDesiredLOD = m_nMainViewLOD;
-		}
-
-		if ( nDesiredLOD != state.m_lod &&
-			 nDesiredLOD >= 0 &&
-			 nDesiredLOD < state.m_pStudioHWData->m_NumLODs )
-		{
-			const int nWantedMask = BONE_USED_BY_VERTEX_AT_LOD( nDesiredLOD );
-			if ( ( m_BoneAccessor.GetReadableBones() & nWantedMask ) != nWantedMask )
-			{
-				CStudioHdr *pHdr = GetModelPtr();
-				const int nMaxOut = ( pBoneToWorld && pHdr ) ? pHdr->numbones() : -1;
-				SetupBones( pBoneToWorld, nMaxOut, nWantedMask, gpGlobals->curtime );
-			}
-			if ( ( m_BoneAccessor.GetReadableBones() & nWantedMask ) == nWantedMask )
-			{
-				state.m_lod = nDesiredLOD;
-			}
-		}
-	}
-	
 	// Scale the base transform if we don't have a bone hierarchy
 	if ( IsModelScaled() )
 	{

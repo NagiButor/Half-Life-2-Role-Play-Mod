@@ -400,10 +400,11 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="..\..\game\shared\hl2rpm_crashdebug.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
-    <ClCompile Include="hl2rpm_gpuprof_d3d.cpp">
+    <ClCompile Include="hl2rpm_studiorender_fix.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="hl2rpm_crashhandler_client.cpp" />
+    <ClCompile Include="hl2rpm_forwardplus.cpp" />
     <ClCompile Include="hl2rpm_options_graphics.cpp" />
     <ClCompile Include="hl2rpm_vitals.cpp" />
     <ClCompile Include="hl2rpm_note_panel.cpp" />
@@ -419,7 +420,6 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="hl2rpm_itempreview.cpp" />
     <ClCompile Include="hl2rpm_keys.cpp" />
     <ClCompile Include="hl2rpm_language.cpp" />
-    <ClCompile Include="hl2rpm_suithud.cpp" />
     <ClCompile Include="hl2rpm_fps.cpp" />
     <ClCompile Include="hl2rpm_vmhands.cpp" />
     <ClCompile Include="hl2rpm_mainmenu.cpp" />
@@ -790,11 +790,7 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="entity_client_tools.cpp" />
     <ClCompile Include="toolframework_client.cpp" />
     <ClCompile Include="hl2rpm_save_client.cpp" />
-    <ClCompile Include="deferred\**\*.cpp" />
-    <ClCompile Include="..\shared\deferred\**\*.cpp" />
     <ClCompile Include="..\shared\timecycle\**\*.cpp" />
-    <ClCompile Include="..\shared\weather\**\*.cpp" />
-    <ClCompile Include="weather\**\*.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\game\shared\activitylist.h" />
@@ -1419,10 +1415,6 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClInclude Include="toolframework_client.h" />
     <ClInclude Include="hl2rpm_save_client.h" />
     <ClInclude Include="..\shared\hl2rpm_save_format.h" />
-    <ClInclude Include="deferred\**\*.h" />
-    <ClInclude Include="..\shared\deferred\**\*.h" />
-    <ClInclude Include="..\shared\weather\**\*.h" />
-    <ClInclude Include="weather\**\*.h" />
     <ClInclude Include="..\shared\timecycle\**\*.h" />
   </ItemGroup>
   <ItemGroup>

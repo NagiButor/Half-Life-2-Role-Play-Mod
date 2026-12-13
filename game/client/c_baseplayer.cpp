@@ -8,9 +8,6 @@
 #include "cbase.h"
 #include "c_baseplayer.h"
 #include "flashlighteffect.h"
-#include "deferred/cdeferred_manager_client.h"
-#include "deferred/flashlighteffect_deferred.h"
-#include "renderparm.h"
 #include "weapon_selection.h"
 #include "history_resource.h"
 #include "iinput.h"
@@ -216,9 +213,12 @@ BEGIN_RECV_TABLE_NOBASE( CPlayerLocalData, DT_Local )
 	// 3d skybox fog data
 	RecvPropInt( RECVINFO( m_skybox3d.fog.enable ) ),
 	RecvPropInt( RECVINFO( m_skybox3d.fog.blend ) ),
+	RecvPropInt( RECVINFO( m_skybox3d.fog.radial ) ),
 	RecvPropVector( RECVINFO( m_skybox3d.fog.dirPrimary ) ),
 	RecvPropInt( RECVINFO( m_skybox3d.fog.colorPrimary ) ),
 	RecvPropInt( RECVINFO( m_skybox3d.fog.colorSecondary ) ),
+	RecvPropInt( RECVINFO( m_skybox3d.fog.colorPrimaryHDR ) ),
+	RecvPropInt( RECVINFO( m_skybox3d.fog.colorSecondaryHDR ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.start ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.end ) ),
 	RecvPropFloat( RECVINFO( m_skybox3d.fog.maxdensity ) ),
@@ -1331,10 +1331,7 @@ void C_BasePlayer::UpdateFlashlight()
 		if (!m_pFlashlight)
 		{
 			// Turned on the headlight; create it.
-			if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
-				m_pFlashlight = new CFlashlightEffectDeferred( index );
-			else
-				m_pFlashlight = new CFlashlightEffect( index );
+			m_pFlashlight = new CFlashlightEffect( index );
 
 			if (!m_pFlashlight)
 				return;
@@ -1535,9 +1532,8 @@ bool C_BasePlayer::DrawingLegs() const
 		return cl_playermodel_legs_override.GetBool();
 
 	// For now, don't draw legs in camera views if looking up in any way
-	// (fixes issues with some animations causing clipping with chest), but keep the
-	// local player model active in deferred shadow views so looking up never deletes its shadow.
-	if ( CurrentViewID() != VIEW_DEFERRED_SHADOW && GetAbsAngles().x < 0.0f )
+	// (fixes issues with some animations causing clipping with chest).
+	if ( GetAbsAngles().x < 0.0f )
 		return false;
 
 	return m_bDrawPlayerLegs;
@@ -1641,7 +1637,7 @@ void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternio
 		s_bLocalPlayerBonesScaledForFP = false;
 	}
 
-	if ( CurrentViewID() != VIEW_DEFERRED_SHADOW && DrawingLegs() && InPerspectiveView() && InFirstPersonView() )
+	if ( DrawingLegs() && InPerspectiveView() && InFirstPersonView() )
 	{
 		//BuildFirstPersonMeathookTransformations( hdr, pos, q, cameraTransform, boneMask, boneComputed, "ValveBiped.Bip01_Head1" );
 
@@ -1713,44 +1709,20 @@ bool C_BasePlayer::ShouldDraw()
 #endif
 }
 
-// Defined in viewrender_deferred.cpp - entity index to exclude from current deferred shadow pass
-extern int g_iDeferredShadowExcludeEntIndex;
-
 int C_BasePlayer::DrawModel( int flags )
 {
-	// Don't render this entity in the deferred shadow pass if it's the shadow-excluded entity (e.g. flashlight owner).
-	// Otherwise render the full player body in shadow depth passes regardless of upward camera pitch.
-	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW )
-	{
-		if ( entindex() == g_iDeferredShadowExcludeEntIndex )
-			return 0;
 #ifdef MAPBASE
-		if ( DrawingLegs() || DrawingPlayerModelExternally() )
-		{
-			// Rebuild full unscaled skeleton once when transitioning from FP-scaled VIEW_MAIN bones
-			// into deferred shadow passes so head/arms/torso always cast complete shadows.
-			if ( IsLocalPlayer() && s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
-				InvalidateBoneCache();
-			return BaseClass::DrawModel( flags );
-		}
-#endif
-	}
+	// Never let the local player's own body/legs cast shadows into their own flashlight depth map.
+	if ( CurrentViewID() == VIEW_SHADOW_DEPTH_TEXTURE && IsLocalPlayer() && IsEffectActive( EF_DIMLIGHT ) && !ShouldDrawThisPlayer() )
+		return 0;
 
-#ifdef MAPBASE
 	if (DrawingLegs() && InFirstPersonView() && InPerspectiveView())
 	{
 		const bool bWantsFPScale = cl_playermodel_legs_scale_bones.GetBool()
 			&& ( ( GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW ) ) || GetUseEntity() );
 		if ( IsLocalPlayer() && bWantsFPScale && !s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
 			InvalidateBoneCache();
-		// HL2RPM: the deferred G-buffer marks the first person body: the shadow maps get the
-		// whole model (head and arms included) while this view scales them away, and the
-		// hidden head and shoulders shadowed the visible torso and legs (defpass_gbuffer)
-		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 1 );
-		const int nDrawn = BaseClass::DrawModel( flags );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 0 );
-		return nDrawn;
+		return BaseClass::DrawModel( flags );
 	}
 
 	if (DrawingPlayerModelExternally())

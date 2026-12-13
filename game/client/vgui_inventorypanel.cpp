@@ -2424,18 +2424,17 @@ public:
             int x = Sc(32) - (int)(Sc(24) * (1.0f - in));
             int textW = TextWidth(F_TEXT, e.text);
             int kindW = e.kind.Length() ? SpacedWidth(F_SMALL, e.kind, Sc(2)) : 0;
-            int w = Max(Sc(260), Max(textW, kindW) + Sc(40));
-            int h = Sc(10) + (e.kind.Length() ? hSmall + Sc(2) : 0) + hText + Sc(10);
-            Plate(x, y, w, h, (int)(225 * a), Sc(5));
-            Color bar(Min(255, p.accent.r() + (int)(80 * flash)), Min(255, p.accent.g() + (int)(80 * flash)), Min(255, p.accent.b() + (int)(80 * flash)), (int)(255 * a));
-            Rect(x + Sc(4), y + Sc(5), Max(2, Sc(3)), h - Sc(10), bar);
-            int ty = y + Sc(10);
+            int w = Max(Sc(240), Max(textW, kindW) + Sc(32));
+            int h = Sc(9) + (e.kind.Length() ? hSmall + Sc(2) : 0) + hText + Sc(9);
+            // Authentic HL2 HUD rounded translucent dark box (matching HudHealth/HudAmmo BgColor)
+            Plate(x, y, w, h, (int)(108 * a), Sc(7));
+            int ty = y + Sc(9);
             if (e.kind.Length())
             {
-                Spaced(F_SMALL, x + Sc(16), ty, Fade(p.accent, a), e.kind, Sc(2), flash > 0.0f);
+                Spaced(F_SMALL, x + Sc(14), ty, Fade(p.accent, a), e.kind, Sc(2), flash > 0.1f);
                 ty += hSmall + Sc(2);
             }
-            Text(F_TEXT, x + Sc(16), ty, Fade(p.text, a), e.text, flash > 0.3f);
+            Text(F_TEXT, x + Sc(14), ty, Fade(p.accent, a * (0.85f + 0.15f * flash)), e.text, flash > 0.2f);
             y += h + Sc(6);
         }
     }

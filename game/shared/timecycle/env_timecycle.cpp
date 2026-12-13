@@ -2,10 +2,6 @@
 #include "cbase.h"
 #include "timecycle/env_timecycle.h"
 
-#ifdef GAME_DLL
-#include "deferred/CDefLightGlobal.h"
-#endif
-
 #include "tier0/memdbgon.h"
 
 #ifdef GAME_DLL
@@ -300,46 +296,7 @@ static QAngle AnglesFromDirNegated( const Vector &vecLight )
 
 void CEnvTimecycle::UpdateSun()
 {
-	CDeferredLightGlobal *pGlobal = GetGlobalLight();
-	if ( !pGlobal )
-		return;
-
-	const float t = m_flTimeOfDayHours;
-	const float daySpan = m_flSunsetHour - m_flSunriseHour;
-
-	float altitudeDeg = 0.0f;
-	if ( t >= m_flSunriseHour && t <= m_flSunsetHour )
-	{
-		float day01 = ( t - m_flSunriseHour ) / daySpan;
-		day01 = clamp( day01, 0.0f, 1.0f );
-		altitudeDeg = sinf( day01 * M_PI_F ) * m_flMaxAltitudeDeg;
-	}
-	else
-	{
-		float delta = 0.0f;
-		if ( t < m_flSunriseHour )
-			delta = m_flSunriseHour - t;
-		else
-			delta = t - m_flSunsetHour;
-
-		float x = ( m_flTwilightHours > 0.0f ) ? clamp( delta / m_flTwilightHours, 0.0f, 1.0f ) : 1.0f;
-		x = x * x * ( 3.0f - 2.0f * x );
-
-		// HL2RPM: Lerp( percent, a, b ) - the arguments were swapped, so the sun dropped to
-		// the night altitude the moment it set (no twilight at all)
-		altitudeDeg = Lerp( x, 0.0f, m_flNightAltitudeDeg );
-	}
-
-	const float azimuthDeg = m_flAzimuthOffsetDeg + ( t / 24.0f ) * 360.0f;
-
-	float sa, ca, sz, cz;
-	SinCos( DEG2RAD( altitudeDeg ), &sa, &ca );
-	SinCos( DEG2RAD( azimuthDeg ), &sz, &cz );
-
-	Vector sunDir( ca * cz, ca * sz, sa );
-	VectorNormalize( sunDir );
-
-	pGlobal->SetAbsAngles( AnglesFromDirNegated( sunDir ) );
+	// Stock Forward renderer uses static baked map lighting.
 }
 
 static CEnvTimecycle *EnsureTimecycle()

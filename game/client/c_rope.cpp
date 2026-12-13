@@ -25,21 +25,9 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "tier1/callqueue.h"
 #include "tier1/memstack.h"
-#include "weather/c_weather_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-// Scale rope vertex color modulation on the main thread (mat_queue_mode 2-safe).
-// Encoded as sqrt(linear env light scale) because FastFToC packs 8-bit sRGB bytes
-// and SDK_splinerope_ps2x.fxc applies c * c linearization with no separate shader scale.
-static FORCEINLINE float GetRopeWeatherColorScale()
-{
-	const C_WeatherSystem *pWS = GetWeatherSystem();
-	if ( !pWS || !pWS->IsActive() )
-		return 1.0f;
-	return sqrtf( clamp( pWS->GetEnvLightScale(), 0.03f, 1.0f ) );
-}
 
 #ifdef MAPBASE
 static void PrecacheCable( void* )
@@ -614,8 +602,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					availableVerts -= 2 + (nNumVerticesPerSegment * segmentsInBuffer);
 
 					float width = pRope->m_Width;
-					// Queued ropes were already weather-scaled on the main thread when captured (avoid double-scaling).
-					Vector vModColor = pQueued ? pQueued->m_vColorMod : ( pRope->m_vColorMod * GetRopeWeatherColorScale() );
+					Vector vModColor = pQueued ? pQueued->m_vColorMod : pRope->m_vColorMod;
 					Vector *pColors = pQueued ? pQueued->m_pLightValues : pRope->m_LightValues;
 					const float flRopeLength = pQueued ? pQueued->m_RopeLength : pRope->m_RopeLength;
 					const float flRopeSlack = pQueued ? pQueued->m_Slack : pRope->m_Slack;
@@ -831,7 +818,7 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 					//to unify the BuildRope code, emulate the queued data
 					stackQueuedData.m_iNodeCount = pRope->m_RopePhysics.NumNodes();
 					stackQueuedData.m_pLightValues = pRope->m_LightValues;
-					stackQueuedData.m_vColorMod = pRope->m_vColorMod * GetRopeWeatherColorScale();
+					stackQueuedData.m_vColorMod = pRope->m_vColorMod;
 					stackQueuedData.m_pPredictedPositions = vStackPredictedPositions;
 					stackQueuedData.m_RopeLength = pRope->m_RopeLength;
 					stackQueuedData.m_Slack = pRope->m_Slack;
@@ -1101,8 +1088,6 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 		C_RopeKeyframe::BuildRopeQueuedData_t *pWriteRopeQueuedData = pBuildRopeQueuedDataStart;
 		Vector *pVectorWrite = (Vector *)pVectorDataStart;
 
-		const float flRopeWeatherScale = GetRopeWeatherColorScale();
-
 		//Setup the rest of our data. This writes to two separate areas of memory at the same time. One area for the C_RopeKeyframe::BuildRopeQueuedData_t array, the other for mini-arrays of vector data
 		for( int i = 0; i != iRenderCacheCount; ++i )
 		{
@@ -1127,7 +1112,7 @@ void CRopeManager::DrawRenderCache( bool bShadowDepth )
 
 				//setup the C_RopeKeyframe::BuildRopeQueuedData_t struct
 				pWriteRopeQueuedData->m_iNodeCount = pRope->m_RopePhysics.NumNodes();
-				pWriteRopeQueuedData->m_vColorMod = pRope->m_vColorMod * flRopeWeatherScale;
+				pWriteRopeQueuedData->m_vColorMod = pRope->m_vColorMod;
 				pWriteRopeQueuedData->m_RopeLength = pRope->m_RopeLength;
 				pWriteRopeQueuedData->m_Slack = pRope->m_Slack;
 				pWriteRopeQueuedData->m_pPredictedPositions = pVectorWrite;

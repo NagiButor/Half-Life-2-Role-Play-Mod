@@ -39,20 +39,20 @@ namespace RPMUI
 	HFont Font( int f ) { return s_Fonts[clamp( f, 0, F_COUNT - 1 )]; }
 
 	//-------------------------------------------------------------------------
-	// themes
+	// themes (matched to standard HL2 HUD palette per suit)
 	//-------------------------------------------------------------------------
-	static Palette_t MakePalette( Color accent, Color text, Color bar, Color plate )
+	static Palette_t MakePalette( Color accent, Color text )
 	{
 		Palette_t p;
 		p.accent = accent;
-		p.dim = Color( accent.r() * 3 / 4, accent.g() * 3 / 4, accent.b() * 3 / 4, 255 );
-		p.faint = Color( accent.r(), accent.g(), accent.b(), 70 );
+		p.dim = Color( accent.r() * 4 / 5, accent.g() * 4 / 5, accent.b() * 4 / 5, 210 );
+		p.faint = Color( accent.r(), accent.g(), accent.b(), 48 );
 		p.text = text;
-		p.grey = Color( 120, 110, 92, 255 );
-		p.good = Color( 140, 220, 100, 255 );
-		p.bad = Color( 235, 95, 70, 255 );
-		p.bar = bar;
-		p.plate = plate;
+		p.grey = Color( accent.r() * 2 / 3, accent.g() * 2 / 3, accent.b() * 2 / 3, 140 );
+		p.good = Color( 130, 230, 110, 255 );
+		p.bad = Color( 235, 70, 55, 255 );
+		p.bar = Color( accent.r(), accent.g(), accent.b(), 54 );
+		p.plate = Color( 0, 0, 0, 255 );
 		return p;
 	}
 
@@ -63,17 +63,21 @@ namespace RPMUI
 		if ( !s_bInit )
 		{
 			s_bInit = true;
-			s_Pal[THEME_NONE] = MakePalette( Color( 255, 176, 46, 255 ), Color( 236, 222, 190, 255 ), Color( 178, 36, 24, 235 ), Color( 0, 0, 0, 255 ) );
-			s_Pal[THEME_HEV] = MakePalette( Color( 255, 150, 30, 255 ), Color( 245, 222, 186, 255 ), Color( 178, 36, 24, 235 ), Color( 0, 0, 0, 255 ) );
-			s_Pal[THEME_PCV] = MakePalette( Color( 130, 230, 110, 255 ), Color( 210, 240, 200, 255 ), Color( 40, 120, 40, 235 ), Color( 0, 4, 0, 255 ) );
-			s_Pal[THEME_PCV].good = Color( 200, 255, 160, 255 );
-			s_Pal[THEME_COMBINE] = MakePalette( Color( 90, 210, 225, 255 ), Color( 205, 235, 240, 255 ), Color( 30, 100, 130, 235 ), Color( 0, 3, 6, 255 ) );
-			s_Pal[THEME_ELITE] = MakePalette( Color( 235, 80, 64, 255 ), Color( 240, 214, 205, 255 ), Color( 120, 30, 26, 235 ), Color( 4, 0, 0, 255 ) );
-			s_Pal[THEME_ELITE].bad = Color( 255, 150, 60, 255 );
-			// work suits: the amber of a cheap LCD, the lime of a dosimeter
-			s_Pal[THEME_WORKER] = MakePalette( Color( 242, 188, 44, 255 ), Color( 238, 228, 196, 255 ), Color( 150, 108, 18, 235 ), Color( 6, 5, 2, 255 ) );
-			s_Pal[THEME_WORKER].good = Color( 170, 230, 90, 255 );
-			s_Pal[THEME_HAZMAT] = MakePalette( Color( 196, 232, 70, 255 ), Color( 228, 240, 204, 255 ), Color( 92, 124, 20, 235 ), Color( 2, 5, 0, 255 ) );
+			// Classic Half-Life 2 HUD golden-yellow (ClientScheme.res FgColor = 255 220 0)
+			s_Pal[THEME_NONE]    = MakePalette( Color( 255, 220,   0, 255 ), Color( 255, 238, 170, 255 ) );
+			s_Pal[THEME_HEV]     = MakePalette( Color( 255, 220,   0, 255 ), Color( 255, 238, 170, 255 ) );
+			// Opposing Force PCV green
+			s_Pal[THEME_PCV]     = MakePalette( Color( 110, 235, 110, 255 ), Color( 210, 245, 205, 255 ) );
+			s_Pal[THEME_PCV].good = Color( 185, 255, 155, 255 );
+			// Combine Overwatch cyan
+			s_Pal[THEME_COMBINE] = MakePalette( Color(  90, 215, 240, 255 ), Color( 205, 240, 248, 255 ) );
+			// Combine Elite crimson red
+			s_Pal[THEME_ELITE]   = MakePalette( Color( 245,  85,  70, 255 ), Color( 248, 215, 208, 255 ) );
+			s_Pal[THEME_ELITE].bad = Color( 255, 165, 70, 255 );
+			// Combine Worker warm amber-orange
+			s_Pal[THEME_WORKER]  = MakePalette( Color( 245, 175,  45, 255 ), Color( 248, 232, 192, 255 ) );
+			// Hazmat dosimeter lime-green
+			s_Pal[THEME_HAZMAT]  = MakePalette( Color( 185, 235,  65, 255 ), Color( 232, 244, 200, 255 ) );
 			s_Pal[THEME_HAZMAT].bad = Color( 255, 120, 60, 255 );
 		}
 		return s_Pal[clamp( theme, 0, THEME_COUNT - 1 )];
@@ -287,14 +291,16 @@ namespace RPMUI
 		}
 	}
 
-	// a black plate with rounded corners (like the HUD boxes of HL2) and faint scan lines
+	// Clean Half-Life 2 HUD rounded translucent black plate (no CRT scanlines)
 	void Plate( int x, int y, int w, int h, int alpha, int r )
 	{
+		if ( w <= 0 || h <= 0 || alpha <= 0 )
+			return;
 		if ( r < 0 )
 			r = Sc( 8 );
 		r = Min( r, Min( w, h ) / 2 );
 		const Palette_t &p = Pal();
-		surface()->DrawSetColor( p.plate.r(), p.plate.g(), p.plate.b(), alpha );
+		surface()->DrawSetColor( p.plate.r(), p.plate.g(), p.plate.b(), clamp( alpha, 0, 255 ) );
 		for ( int i = 0; i < r; i++ )
 		{
 			float dy = r - i - 0.5f;
@@ -303,48 +309,33 @@ namespace RPMUI
 			surface()->DrawFilledRect( x + inset, y + h - i - 1, x + w - inset, y + h - i );
 		}
 		surface()->DrawFilledRect( x, y + r, x + w, y + h - r );
-		surface()->DrawSetColor( p.accent.r(), p.accent.g(), p.accent.b(), 7 * alpha / 255 );
-		int step = Max( 2, Sc( 3 ) );
-		for ( int ly = y + step; ly < y + h - step; ly += step )
-			surface()->DrawFilledRect( x + Sc( 4 ), ly, x + w - Sc( 4 ), ly + 1 );
 	}
 
-	// thin double frame with bright corner ticks
+	// Standard HL2 HUD panels use clean borderless rounded dark boxes (no double frames / corner brackets)
 	void FrameBox( int x, int y, int w, int h, int tick, int alpha )
 	{
-		if ( tick < 0 )
-			tick = Sc( 14 );
-		const Palette_t &p = Pal();
-		const Color &a = p.accent;
-		surface()->DrawSetColor( a.r(), a.g(), a.b(), 70 * alpha / 255 );
-		surface()->DrawOutlinedRect( x, y, x + w, y + h );
-		int in = Max( 3, Sc( 4 ) );
-		surface()->DrawSetColor( a.r(), a.g(), a.b(), 32 * alpha / 255 );
-		surface()->DrawOutlinedRect( x + in, y + in, x + w - in, y + h - in );
-		surface()->DrawSetColor( a.r(), a.g(), a.b(), alpha );
-		const int t = Max( 2, Sc( 2 ) );
-		surface()->DrawFilledRect( x, y, x + tick, y + t );
-		surface()->DrawFilledRect( x, y, x + t, y + tick );
-		surface()->DrawFilledRect( x + w - tick, y, x + w, y + t );
-		surface()->DrawFilledRect( x + w - t, y, x + w, y + tick );
-		surface()->DrawFilledRect( x, y + h - t, x + tick, y + h );
-		surface()->DrawFilledRect( x, y + h - tick, x + t, y + h );
-		surface()->DrawFilledRect( x + w - tick, y + h - t, x + w, y + h );
-		surface()->DrawFilledRect( x + w - t, y + h - tick, x + w, y + h );
+		NOTE_UNUSED( x ); NOTE_UNUSED( y ); NOTE_UNUSED( w ); NOTE_UNUSED( h );
+		NOTE_UNUSED( tick ); NOTE_UNUSED( alpha );
 	}
 
-	// the selected row: a red bar that flashes when it is chosen and settles
+	// Standard HL2 HUD selection highlight (soft translucent rounded accent fill + thin left edge)
 	void Highlight( int x, int y, int w, int h, float flash, int alpha )
 	{
 		flash = clamp( flash, 0.0f, 1.0f );
-		const Color &b = Pal().bar;
-		int a = (int)( ( 200 + 55 * flash ) * alpha / 255 );
-		surface()->DrawSetColor( b.r(), b.g(), b.b(), a );
-		surface()->DrawFilledRect( x, y, x + w, y + h );
-		surface()->DrawSetColor( Min( 255, b.r() + 77 ), Min( 255, b.g() + 84 ), Min( 255, b.b() + 56 ), (int)( 140 * flash * alpha / 255 ) );
-		surface()->DrawOutlinedRect( x, y, x + w, y + h );
-		surface()->DrawSetColor( 255, 220, 160, 60 * alpha / 255 );
-		surface()->DrawFilledRect( x, y, x + Max( 2, Sc( 3 ) ), y + h );
+		const Color &a = Pal().accent;
+		const int fillA = (int)( ( 36 + 26 * flash ) * alpha / 255 );
+		const int r = Min( Sc( 5 ), Min( w, h ) / 2 );
+		surface()->DrawSetColor( a.r(), a.g(), a.b(), fillA );
+		for ( int i = 0; i < r; i++ )
+		{
+			float dy = r - i - 0.5f;
+			int inset = (int)( r - sqrtf( Max( 0.0f, r * r - dy * dy ) ) + 0.5f );
+			surface()->DrawFilledRect( x + inset, y + i, x + w - inset, y + i + 1 );
+			surface()->DrawFilledRect( x + inset, y + h - i - 1, x + w - inset, y + h - i );
+		}
+		surface()->DrawFilledRect( x, y + r, x + w, y + h - r );
+		surface()->DrawSetColor( a.r(), a.g(), a.b(), (int)( ( 180 + 75 * flash ) * alpha / 255 ) );
+		surface()->DrawFilledRect( x, y + Sc( 3 ), x + Max( 2, Sc( 2 ) ), y + h - Sc( 3 ) );
 	}
 
 	void Line( int x, int y, int w, Color c )
@@ -494,18 +485,12 @@ namespace RPMUI
 	{
 		const Palette_t &p = Pal();
 		bool hover = enabled && Over( x, y, w, h );
+		Plate( x, y, w, h, hover ? 140 : 95, Sc( 6 ) );
 		if ( hover )
-			Highlight( x, y, w, h, 0.0f );
-		else
-		{
-			surface()->DrawSetColor( p.plate.r(), p.plate.g(), p.plate.b(), 200 );
-			surface()->DrawFilledRect( x, y, x + w, y + h );
-		}
-		Color fc = enabled ? p.accent : p.grey;
-		surface()->DrawSetColor( fc.r(), fc.g(), fc.b(), enabled ? 150 : 70 );
-		surface()->DrawOutlinedRect( x, y, x + w, y + h );
+			Highlight( x, y, w, h, 0.35f, 255 );
+		Color fc = enabled ? ( hover ? p.accent : p.dim ) : p.grey;
 		int th = surface()->GetFontTall( Font( font ) );
-		Text( font, x + w / 2, y + ( h - th ) / 2, hover ? p.text : fc, label, hover, 1 );
+		Text( font, x + w / 2, y + ( h - th ) / 2, fc, label, hover, 1 );
 		if ( enabled )
 			Add( x, y, w, h, action, arg );
 		return hover;

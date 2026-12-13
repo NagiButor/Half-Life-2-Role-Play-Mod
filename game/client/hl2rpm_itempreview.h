@@ -26,7 +26,9 @@ namespace RPMItemPreview
 	bool HasModel( const char *pszModel );
 }
 
-void InitItemPreviewRT();			// from InitDeferredRTs
-void RPMItemPreview_Render();		// from the view render, after the scene
+class IMaterialSystem;
+void InitItemPreviewRT( IMaterialSystem *pMaterialSystem );			// from CHL2RPMClientRenderTargets
+void ShutdownItemPreviewRT();		// from CHL2RPMClientRenderTargets
+void RPMItemPreview_Render();		// from CViewRender::RenderView, after the scene
 
 #endif // HL2RPM_ITEMPREVIEW_H

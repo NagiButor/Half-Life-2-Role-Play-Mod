@@ -145,13 +145,23 @@ void CHudNumericDisplay::PaintNumbers(HFont font, int xpos, int ypos, int value)
 	surface()->DrawUnicodeString( unicode );
 }
 
+static Color ResolveHudSuitColor( const Color &fg )
+{
+	if ( !gHUD.m_bCombineSuitActive )
+		return fg;
+	// Preserve red warning/damage pulse animations even when tinted for non-HEV suits.
+	if ( fg.r() >= 150 && fg.g() <= 50 && fg.b() <= 50 )
+		return fg;
+	return Color( gHUD.m_clrNormal.r(), gHUD.m_clrNormal.g(), gHUD.m_clrNormal.b(), fg.a() );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: draws the text
 //-----------------------------------------------------------------------------
 void CHudNumericDisplay::PaintLabel( void )
 {
 	surface()->DrawSetTextFont(m_hTextFont);
-	Color col = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : GetFgColor() );
+	Color col = ResolveHudSuitColor( GetFgColor() );
 	surface()->DrawSetTextColor(col);
 	surface()->DrawSetTextPos(text_xpos, text_ypos);
 	surface()->DrawUnicodeString( m_LabelText );
@@ -165,7 +175,7 @@ void CHudNumericDisplay::Paint()
 	if (m_bDisplayValue)
 	{
 		// draw our numbers
-		Color col = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : GetFgColor() );
+		Color col = ResolveHudSuitColor( GetFgColor() );
 		surface()->DrawSetTextColor(col);
 		PaintNumbers(m_hNumberFont, digit_xpos, digit_ypos, m_iValue);
 
@@ -179,7 +189,7 @@ void CHudNumericDisplay::Paint()
 			else
 			{
 				// draw a percentage of the last one
-				Color col2 = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : GetFgColor() );
+				Color col2 = ResolveHudSuitColor( GetFgColor() );
 				col2[3] *= fl;
 				surface()->DrawSetTextColor(col2);
 				PaintNumbers(m_hNumberGlowFont, digit_xpos, digit_ypos, m_iValue);
@@ -190,7 +200,7 @@ void CHudNumericDisplay::Paint()
 	// total ammo
 	if (m_bDisplaySecondaryValue)
 	{
-		Color col3 = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : GetFgColor() );
+		Color col3 = ResolveHudSuitColor( GetFgColor() );
 		surface()->DrawSetTextColor(col3);
 		PaintNumbers(m_hSmallNumberFont, digit2_xpos, digit2_ypos, m_iSecondaryValue);
 	}

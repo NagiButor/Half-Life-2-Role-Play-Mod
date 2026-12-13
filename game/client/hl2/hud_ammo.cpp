@@ -358,7 +358,11 @@ void CHudAmmo::Paint( void )
 		int x = text_xpos + ( nLabelWidth - m_iconPrimaryAmmo->Width() ) / 2;
 		int y = text_ypos - ( nLabelHeight + ( m_iconPrimaryAmmo->Height() / 2 ) );
 		
-		Color iconCol = ( gHUD.m_bCombineSuitActive ? gHUD.m_clrNormal : GetFgColor() );
+		Color fg = GetFgColor();
+		const bool bEmptyWarn = ( fg.r() >= 150 && fg.g() <= 50 && fg.b() <= 50 );
+		Color iconCol = ( gHUD.m_bCombineSuitActive && !bEmptyWarn )
+			? Color( gHUD.m_clrNormal.r(), gHUD.m_clrNormal.g(), gHUD.m_clrNormal.b(), fg.a() )
+			: fg;
 		m_iconPrimaryAmmo->DrawSelf( x, y, iconCol );
 	}
 #endif // HL2MP

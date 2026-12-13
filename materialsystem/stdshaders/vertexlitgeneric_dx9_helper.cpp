@@ -1404,9 +1404,8 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 #ifndef _X360
 			else
 			{
-				extern bool IsDeferredHWMorphDisabled();
 				const bool bFastVertexTextures = g_pHardwareConfig->HasFastVertexTextures();
-				const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled();
 
 				if ( bUseHWMorph )
 					pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
@@ -1485,9 +1484,8 @@ static void DrawVertexLitGeneric_DX9_Internal( CBaseVSShader *pShader, IMaterial
 #ifndef _X360
 			else
 			{
-				extern bool IsDeferredHWMorphDisabled();
 				const bool bFastVertexTextures = g_pHardwareConfig->HasFastVertexTextures();
-				const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled();
 
 				if ( bUseHWMorph )
 					pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );

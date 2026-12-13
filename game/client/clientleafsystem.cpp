@@ -23,7 +23,6 @@
 #include "datacache/imdlcache.h"
 #include "view.h"
 #include "viewrender.h"
-#include "deferred/deferred_occlusion.h"
 #include "c_rope.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -1629,12 +1628,6 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 			if ( engine->CullBox( absMins, absMaxs ) )
 				continue;
 		}
-
-		// HL2RPM: behind the walls of the map (deferred/deferred_occlusion.cpp; the main view only; exempt ropes)
-		const bool bIsRope = !( renderable.m_Flags & ( RENDER_FLAGS_BRUSH_MODEL | RENDER_FLAGS_STATIC_PROP | RENDER_FLAGS_STUDIO_MODEL ) )
-			&& IsRopeRenderable( renderable.m_pRenderable );
-		if ( DeferredOcclusion_IsCollecting() && !bIsRope && DeferredOcclusion_IsBoxHidden( absMins, absMaxs ) )
-			continue;
 
 		// UNDONE: Investigate speed tradeoffs of occlusion culling brush models too?
 		if ( renderable.m_Flags & RENDER_FLAGS_STUDIO_MODEL )

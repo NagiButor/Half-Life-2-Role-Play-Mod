@@ -27,7 +27,6 @@
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterialsystem.h"
 #include "materialsystem/MaterialSystemUtil.h"
-#include "deferred/cdeferred_manager_client.h"
 #include "tier3/tier3.h"
 #include "istudiorender.h"
 #include "datacache/imdlcache.h"
@@ -71,7 +70,7 @@ static void PlaySnd( const char *s, float vol = 1.0f, int pitch = 100 )
 
 static bool UseDeferredLockpickRT()
 {
-	return GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	return false;
 }
 
 //-----------------------------------------------------------------------------
@@ -306,11 +305,6 @@ static void DrawLockpickScene( int vx, int vy, int vw, int vh, ITexture *pRT, bo
 	}
 
 	pRenderContext->FogMode( MATERIAL_FOG_NONE );
-	if ( bDeferred )
-	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_PREVIEW );
-		pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM, s_3D.vecRim * 0.55f );
-	}
 
 	SetupLockStudioLights( pRenderContext );
 	modelrender->SuppressEngineLighting( true );
@@ -370,8 +364,6 @@ static void DrawLockpickScene( int vx, int vy, int vw, int vh, ITexture *pRT, bo
 
 	modelrender->SuppressEngineLighting( false );
 	g_pStudioRender->SetLocalLights( 0, NULL );
-	if ( bDeferred )
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
 
 	render->PopView( dummyFrustum );
 }

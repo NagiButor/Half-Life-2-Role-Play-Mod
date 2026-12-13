@@ -83,14 +83,36 @@ static struct
 	// the window's side
 	int iTexture;
 	IMaterial *pMaterial;
+	IMaterial *pAlphaMaskMaterial;
 } s;
 
-void InitItemPreviewRT()
+void InitItemPreviewRT( IMaterialSystem *pMaterialSystem )
 {
-	s_texPreview.Init( materials->CreateNamedRenderTargetTextureEx2( PREVIEW_RT_NAME, PREVIEW_RT_SIZE, PREVIEW_RT_SIZE,
-		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_SEPARATE,
+	if ( !pMaterialSystem )
+		pMaterialSystem = materials;
+	if ( !pMaterialSystem )
+		return;
+	s_texPreview.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2( PREVIEW_RT_NAME, PREVIEW_RT_SIZE, PREVIEW_RT_SIZE,
+		RT_SIZE_OFFSCREEN, IMAGE_FORMAT_RGBA8888, MATERIAL_RT_DEPTH_SEPARATE,
 		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET, 0 ) );
 	s.strDrawn.Clear();		// (a device reset lost it)
+}
+
+void ShutdownItemPreviewRT()
+{
+	s_texPreview.Shutdown();
+	if ( s.pMaterial )
+	{
+		s.pMaterial->DecrementReferenceCount();
+		s.pMaterial = NULL;
+	}
+	if ( s.pAlphaMaskMaterial )
+	{
+		s.pAlphaMaskMaterial->DecrementReferenceCount();
+		s.pAlphaMaskMaterial = NULL;
+	}
+	s.iTexture = 0;
+	s.strDrawn.Clear();
 }
 
 // what the model really takes up, in the pose it is shown in: the bounds in an .mdl are often far
@@ -231,10 +253,12 @@ namespace RPMItemPreview
 				s.iTexture = surface()->CreateNewTextureID( true );
 				g_pMatSystemSurface->DrawSetTextureMaterial( s.iTexture, s.pMaterial );
 			}
+			const int rtW = Max( 1, s_texPreview->GetActualWidth() );
+			const int rtH = Max( 1, s_texPreview->GetActualHeight() );
 			surface()->DrawSetTexture( s.iTexture );
 			surface()->DrawSetColor( 255, 255, 255, alpha );
 			surface()->DrawTexturedSubRect( x, y, x + w, y + h, 0.0f, 0.0f,
-				s.iDrawnW / (float)PREVIEW_RT_SIZE, s.iDrawnH / (float)PREVIEW_RT_SIZE );
+				s.iDrawnW / (float)rtW, s.iDrawnH / (float)rtH );
 		}
 		return true;
 	}
@@ -246,18 +270,19 @@ static void SetupStockLights( IMatRenderContext *pRenderContext )
 {
 	static Vector s_Ambient[6] =
 	{
-		Vector( 0.3f, 0.3f, 0.3f ), Vector( 0.3f, 0.3f, 0.3f ),
-		Vector( 0.3f, 0.3f, 0.3f ), Vector( 0.3f, 0.3f, 0.3f ),
-		Vector( 0.4f, 0.4f, 0.42f ), Vector( 0.14f, 0.13f, 0.12f ),
+		Vector( 0.36f, 0.36f, 0.36f ), Vector( 0.36f, 0.36f, 0.36f ),
+		Vector( 0.36f, 0.36f, 0.36f ), Vector( 0.36f, 0.36f, 0.36f ),
+		Vector( 0.46f, 0.46f, 0.48f ), Vector( 0.18f, 0.17f, 0.16f ),
 	};
 	pRenderContext->SetLightingOrigin( vec3_origin );
-	pRenderContext->SetAmbientLight( 0.3f, 0.3f, 0.3f );
+	pRenderContext->SetAmbientLight( 0.36f, 0.36f, 0.36f );
 	g_pStudioRender->SetAmbientLightColors( s_Ambient );
 
-	LightDesc_t lights[2];
-	lights[0].InitDirectional( Vector( 0.542f, -0.497f, -0.678f ), Vector( 1.3f, 1.24f, 1.14f ) );
-	lights[1].InitDirectional( Vector( 0.703f, 0.703f, 0.1f ), Vector( 0.26f, 0.3f, 0.38f ) );
-	g_pStudioRender->SetLocalLights( 2, lights );
+	LightDesc_t lights[3];
+	lights[0].InitDirectional( Vector( 0.542f, -0.497f, -0.678f ), Vector( 1.45f, 1.38f, 1.28f ) );
+	lights[1].InitDirectional( Vector( 0.703f, 0.703f, 0.1f ), Vector( 0.32f, 0.36f, 0.44f ) );
+	lights[2].InitDirectional( Vector( -0.78f, 0.42f, -0.46f ), s.vecRim * 0.48f );
+	g_pStudioRender->SetLocalLights( 3, lights );
 }
 
 void RPMItemPreview_Render()
@@ -284,9 +309,12 @@ void RPMItemPreview_Render()
 	if ( !pEnt )
 		return;
 
-	// twice the rectangle (the window's bilinear filter averages it down), inside the target
-	const float flSuper = Min( 2.0f, Min( (float)PREVIEW_RT_SIZE / s.w, (float)PREVIEW_RT_SIZE / s.h ) );
-	const int rw = (int)( s.w * flSuper ), rh = (int)( s.h * flSuper );
+	// twice the rectangle (the window's bilinear filter averages it down), inside the actual RT size
+	const int rtW = Max( 1, s_texPreview->GetActualWidth() );
+	const int rtH = Max( 1, s_texPreview->GetActualHeight() );
+	const float flSuper = Min( 2.0f, Min( (float)rtW / s.w, (float)rtH / s.h ) );
+	const int rw = clamp( (int)( s.w * flSuper ), 1, rtW );
+	const int rh = clamp( (int)( s.h * flSuper ), 1, rtH );
 
 	// the model turns around its middle
 	const float flYaw = s.flYaw + s.flYawBase;
@@ -324,14 +352,19 @@ void RPMItemPreview_Render()
 
 	CMatRenderContextPtr pRenderContext( materials );
 
+	// Save world HDR tonemap scale & shadow depth state so 3D item previews always render
+	// with consistent studio lighting regardless of outdoor/indoor map exposure.
+	const Vector vecSavedTonemap = pRenderContext->GetToneMappingScaleLinear();
+	pRenderContext->SetToneMappingScaleLinear( Vector( 1.0f, 1.0f, 1.0f ) );
+	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_DEPTH_TO_DESTALPHA, 0 );
+	pRenderContext->SetFlashlightMode( false );
+
 	Frustum dummyFrustum;
 	render->Push3DView( view, 0, s_texPreview, dummyFrustum );
 
 	pRenderContext->ClearColor4ub( 0, 0, 0, 0 );
 	pRenderContext->ClearBuffers( true, true );
 	pRenderContext->FogMode( MATERIAL_FOG_NONE );
-	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_PREVIEW );
-	pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM, s.vecRim );
 
 	SetupStockLights( pRenderContext );
 	modelrender->SuppressEngineLighting( true );
@@ -339,13 +372,38 @@ void RPMItemPreview_Render()
 	render->SetColorModulation( color );
 	render->SetBlend( 1.0f );
 
+	if ( !s.pAlphaMaskMaterial )
+	{
+		KeyValues *pMaskKV = new KeyValues( "UnlitGeneric" );
+		pMaskKV->SetInt( "$model", 1 );
+		pMaskKV->SetString( "$basetexture", "vgui/white" );
+		pMaskKV->SetString( "$color", "[1 1 1]" );
+		pMaskKV->SetInt( "$nofog", 1 );
+		s.pAlphaMaskMaterial = materials->CreateMaterial( "__hl2rpm_itempreview_mask", pMaskKV );
+		s.pAlphaMaskMaterial->IncrementReferenceCount();
+	}
+
+	// Pass 1: render full studio-lit RGB beauty pass of the 3D model.
 	const int drawn = pEnt->DrawModel( STUDIO_RENDER );
+
+	// Pass 2: repair alpha channel to solid 1.0 on every pixel covered by the 3D model
+	// (stock Forward textures like hev_sheet.vtf store tint/phong masks in base alpha,
+	// which would otherwise punch transparent holes when compositing the RT over VGUI).
+	pRenderContext->ClearBuffers( false, true );
+	pRenderContext->OverrideColorWriteEnable( true, false );
+	pRenderContext->OverrideAlphaWriteEnable( true, true );
+	modelrender->ForcedMaterialOverride( s.pAlphaMaskMaterial );
+	pEnt->DrawModel( STUDIO_RENDER );
+	modelrender->ForcedMaterialOverride( NULL );
+	pRenderContext->OverrideColorWriteEnable( false, true );
+	pRenderContext->OverrideAlphaWriteEnable( false, true );
 
 	modelrender->SuppressEngineLighting( false );
 	g_pStudioRender->SetLocalLights( 0, NULL );
-	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
 
 	render->PopView( dummyFrustum );
+
+	pRenderContext->SetToneMappingScaleLinear( vecSavedTonemap );
 
 	s.strDrawn = s.strModel;
 	s.iDrawnW = rw;

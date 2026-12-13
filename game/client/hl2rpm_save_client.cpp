@@ -20,6 +20,7 @@
 #include "engine/IStaticPropMgr.h"
 #include "c_te_legacytempents.h"
 #include "hl2rpm_items.h"
+#include "hl2rpm_ui.h"
 #include <vgui/ISurface.h>
 #include <vgui/IVGui.h>
 #include <vgui/IPanel.h>
@@ -161,24 +162,20 @@ public:
 		int tw = 0, th = 0;
 		surface()->GetTextSize( m_hFont, wsz, tw, th );
 
-		const int padX = (int)( sh * 0.018f );
-		const int padY = (int)( sh * 0.010f );
-		const int boxW = tw + padX * 2 + (int)( sh * 0.006f );
+		const int padX = RPMUI::Sc( 16 );
+		const int padY = RPMUI::Sc( 10 );
+		const int boxW = tw + padX * 2;
 		const int boxH = th + padY * 2;
-		const int boxX = (int)( sw * 0.026f );
-		const int boxY = (int)( sh * 0.042f );
-		const int stripeW = Max( 3, (int)( sh * 0.0035f ) );
+		const int boxX = RPMUI::Sc( 32 );
+		const int boxY = RPMUI::Sc( 32 );
+		const RPMUI::Palette_t &pal = RPMUI::Pal();
 
-		surface()->DrawSetColor( 10, 12, 14, (int)( 205 * alpha ) );
-		surface()->DrawFilledRect( boxX, boxY, boxX + boxW, boxY + boxH );
-		surface()->DrawSetColor( 226, 120, 52, (int)( 245 * alpha ) );
-		surface()->DrawFilledRect( boxX, boxY, boxX + stripeW, boxY + boxH );
-		surface()->DrawSetColor( 255, 255, 255, (int)( 32 * alpha ) );
-		surface()->DrawOutlinedRect( boxX, boxY, boxX + boxW, boxY + boxH );
+		// Standard HL2 HUD rounded translucent box in current suit color
+		RPMUI::Plate( boxX, boxY, boxW, boxH, (int)( 108 * alpha ), RPMUI::Sc( 7 ) );
 
 		surface()->DrawSetTextFont( m_hFont );
-		surface()->DrawSetTextColor( 236, 238, 232, (int)( 250 * alpha ) );
-		surface()->DrawSetTextPos( boxX + stripeW + padX, boxY + ( boxH - th ) / 2 );
+		surface()->DrawSetTextColor( pal.accent.r(), pal.accent.g(), pal.accent.b(), (int)( 255 * alpha ) );
+		surface()->DrawSetTextPos( boxX + padX, boxY + ( boxH - th ) / 2 );
 		surface()->DrawPrintText( wsz, wcslen( wsz ) );
 	}
 

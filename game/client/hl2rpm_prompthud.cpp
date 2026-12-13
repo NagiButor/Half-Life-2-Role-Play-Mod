@@ -193,7 +193,7 @@ public:
 		int hTab = surface()->GetFontTall( Font( F_TAB ) ), hText = surface()->GetFontTall( Font( F_TEXT ) ), hSmall = surface()->GetFontTall( Font( F_SMALL ) );
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
 		int bx = cx - boxW / 2;
-		Plate( bx, top, boxW, boxH, (int)( 190 * a ), Sc( 6 ) );
+		Plate( bx, top, boxW, boxH, (int)( 108 * a ), Sc( 7 ) );
 
 		int y = top + Sc( 12 );
 		int x = cx - w1 / 2;
