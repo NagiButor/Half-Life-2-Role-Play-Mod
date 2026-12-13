@@ -1,0 +1,194 @@
+
+#include "common_ps_fxc.h"
+
+const float3 g_vecSunDir : register( c1 );
+const float3 g_light_diffuse : register( c16 );
+
+sampler2D sTransmittanceLut : register( s0 );
+sampler2D sMultiScatteringLut : register( s1 );
+
+struct PS_INPUT
+{
+	float2 vTexCoord : TEXCOORD0;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0 : COLOR0;
+};
+
+static const float PI = 3.14159265358;
+
+static const float groundRadiusMM = 6.360;
+static const float atmosphereRadiusMM = 6.460;
+static const float3 viewPos = float3( 0.0, 0.0, groundRadiusMM + 0.0002 );
+
+static const float3 rayleighScatteringBase = float3( 5.802, 13.558, 33.1 );
+static const float rayleighAbsorptionBase = 0.0;
+
+static const float mieScatteringBase = 3.996;
+static const float mieAbsorptionBase = 4.4;
+
+static const float3 ozoneAbsorptionBase = float3( 0.650, 1.881, 0.085 );
+
+float rayIntersectSphere( float3 ro, float3 rd, float rad )
+{
+	float b = dot( ro, rd );
+	float c = dot( ro, ro ) - rad * rad;
+	if ( c > 0.0 && b > 0.0 )
+		return -1.0;
+	float discr = b * b - c;
+	if ( discr < 0.0 )
+		return -1.0;
+	float s = sqrt( discr );
+	if ( discr > b * b )
+		return ( -b + s );
+	return ( -b - s );
+}
+
+float getMiePhase( float cosTheta )
+{
+	const float g = 0.8;
+	const float scale = 3.0 / ( 8.0 * PI );
+
+	float num = ( 1.0 - g * g ) * ( 1.0 + cosTheta * cosTheta );
+	float denom = ( 2.0 + g * g ) * pow( max( 1.0 + g * g - 2.0 * g * cosTheta, 1e-4 ), 1.5 );
+
+	return scale * num / max( denom, 1e-4 );
+}
+
+float getRayleighPhase( float cosTheta )
+{
+	return 3.0 / ( 16.0 * PI ) * ( 1.0 + cosTheta * cosTheta );
+}
+
+// HL2RPM: x = aerosol (Mie) multiplier from the weather (haze, fog, rain)
+const float4 g_vecAtmo : register( c2 );
+
+void getScatteringValues( float3 pos, out float3 rayleighScattering, out float mieScattering, out float3 extinction )
+{
+	// HL2RPM: real scale heights (8 km Rayleigh, 1.2 km Mie) and an ozone layer peaking
+	// at 25 km. These were 10x too large, which made the sky pink/purple.
+	float altitudeKM = ( length( pos ) - groundRadiusMM ) * 1000.0;
+
+	float rayleighDensity = exp( -altitudeKM / 8.0 );
+	float mieDensity = exp( -altitudeKM / 1.2 ) * max( g_vecAtmo.x, 0.1 );
+
+	float3 ozoneAbsorption = ozoneAbsorptionBase * max( 0.0, 1.0 - abs( altitudeKM - 25.0 ) / 15.0 );
+
+	rayleighScattering = rayleighScatteringBase * rayleighDensity;
+	float3 rayleighAbsorption = rayleighAbsorptionBase * rayleighDensity;
+
+	mieScattering = mieScatteringBase * mieDensity;
+	float3 mieAbsorption = mieAbsorptionBase * mieDensity;
+
+	extinction = rayleighScattering + rayleighAbsorption + mieScattering + mieAbsorption + ozoneAbsorption;
+}
+
+float3 getSunTransmittance( float3 pos, float3 sunDir )
+{
+	if ( rayIntersectSphere( pos, sunDir, groundRadiusMM ) > 0.0 )
+		return 0.0.xxx;
+
+	float r = clamp( length( pos ), groundRadiusMM, atmosphereRadiusMM );
+	float mu = dot( normalize( pos ), sunDir );
+	mu = clamp( mu, -1.0, 1.0 );
+
+	float u = ( 0.5 + ( mu * 0.5 + 0.5 ) * 255.0 ) * ( 1.0 / 256.0 );
+	float v = ( 0.5 + saturate( ( r - groundRadiusMM ) / ( atmosphereRadiusMM - groundRadiusMM ) ) * 63.0 ) * ( 1.0 / 64.0 );
+	return tex2Dlod( sTransmittanceLut, float4( u, v, 0.0, 0.0 ) ).rgb;
+}
+
+float3 raymarchScattering( float3 pos, float3 rayDir, float3 sunDir, float tMax )
+{
+	if ( tMax <= 0.0 )
+		return 0.0.xxx;
+
+	// Hillaire 2020 quadratic non-linear step distribution: packs samples densely into the lower 1.2 km
+	// Mie aerosol boundary layer while covering the full 100-1132 km atmosphere cleanly!
+	const int STEPS = 28;
+	const float invSteps = 1.0 / (float)STEPS;
+
+	float3 transmittance = 1.0.xxx;
+	float3 lum = 0.0.xxx;
+
+	float cosTheta = dot( rayDir, sunDir );
+	float rayleighPhaseValue = getRayleighPhase( cosTheta );
+	float miePhaseValue = getMiePhase( cosTheta );
+
+	for ( int i = 0; i < STEPS; i++ )
+	{
+		float f0 = (float)i * invSteps;
+		float f1 = ( (float)i + 1.0 ) * invSteps;
+		float t0 = tMax * ( f0 * f0 );
+		float t1 = tMax * ( f1 * f1 );
+		float dt = t1 - t0;
+		float t = 0.5 * ( t0 + t1 );
+		float3 newPos = pos + rayDir * t;
+
+		float3 rayleighScattering, extinction;
+		float mieScattering;
+		getScatteringValues( newPos, rayleighScattering, mieScattering, extinction );
+
+		float3 sunTransmittance = getSunTransmittance( newPos, sunDir );
+
+		float3 rayleighInScattering = rayleighScattering * ( rayleighPhaseValue * sunTransmittance );
+		float3 mieInScattering = mieScattering * ( miePhaseValue * sunTransmittance );
+		float3 inScattering = ( rayleighInScattering + mieInScattering );
+
+		float height01 = saturate( ( length( newPos ) - groundRadiusMM ) / ( atmosphereRadiusMM - groundRadiusMM ) );
+		float muS = dot( normalize( newPos ), sunDir );
+		float3 ms = tex2Dlod( sMultiScatteringLut, float4( muS * 0.5 + 0.5, height01, 0.0, 0.0 ) ).rgb;
+		// Hillaire 2020 additive isotropic multi-scattering (exact 1/(4*pi) = 0.0796 phase weight -> preserves twilight glow without over-brightening night Rayleigh blue!)
+		inScattering += ( rayleighScattering + mieScattering ) * ( ms * 0.08 );
+
+		float3 sampleTransmittance = exp( -extinction * dt );
+		float3 scatteringIntegral = ( inScattering - inScattering * sampleTransmittance ) / max( extinction, 1e-4.xxx );
+		lum += transmittance * scatteringIntegral;
+
+		transmittance *= sampleTransmittance;
+	}
+
+	return lum;
+}
+
+// HL2RPM: sky-view LUT parameterization (must match SkyViewUV in procsky_atmo):
+//   v = view elevation, sqrt-compressed so most texels sit near the horizon
+//   u = azimuth relative to the sun, sqrt-compressed so most texels sit near the sun
+// (the old generator built its rays in the sun's frame while the sky shader looked the
+// LUT up by elevation, so the sky colors ended up in the wrong places)
+float3 DirFromSkyViewUV( float2 uv, float3 sunDir )
+{
+	float vv = uv.y * 2.0 - 1.0;
+	float elev = sign( vv ) * vv * vv * ( PI * 0.5 );
+
+	float cosAz = 1.0 - 2.0 * uv.x * uv.x;
+	float sinAz = sqrt( saturate( 1.0 - cosAz * cosAz ) );
+
+	float lenH = length( sunDir.xy );
+	float2 sunH = ( lenH > 1e-4 ) ? sunDir.xy / lenH : float2( 1.0, 0.0 );
+	float2 perpH = float2( -sunH.y, sunH.x );
+
+	float2 h = ( sunH * cosAz + perpH * sinAz ) * cos( elev );
+	return normalize( float3( h, sin( elev ) ) );
+}
+
+PS_OUTPUT main( const PS_INPUT In )
+{
+	float2 uv = In.vTexCoord;
+
+	float3 sunDir = normalize( g_vecSunDir );
+	float3 rayDir = DirFromSkyViewUV( uv, sunDir );
+
+	float atmoDist = rayIntersectSphere( viewPos, rayDir, atmosphereRadiusMM );
+	float groundDist = rayIntersectSphere( viewPos, rayDir, groundRadiusMM );
+	float tMax = ( groundDist < 0.0 ) ? atmoDist : groundDist;
+
+	float3 lum = raymarchScattering( viewPos, rayDir, sunDir, tMax );
+	lum *= max( g_light_diffuse, 0.0.xxx );
+
+	PS_OUTPUT Out;
+	Out.vColor_0 = float4( lum, 1.0 );
+	return Out;
+}
+

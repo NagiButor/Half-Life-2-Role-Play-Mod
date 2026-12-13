@@ -9,6 +9,8 @@
 #include "movevars_shared.h"
 #include "view.h"
 #include "flashlighteffect.h"
+#include "deferred/flashlighteffect_deferred.h"
+#include "deferred/cdeferred_manager_client.h"
 #include "c_baseplayer.h"
 #include "c_te_effect_dispatch.h"
 #include "fx.h"
@@ -63,7 +65,21 @@ void C_PropAPC::Simulate( void )
 	{
 		if ( m_pHeadlight == NULL )
 		{
-			m_pHeadlight = new CHeadlightEffect;
+			// Create deferred headlight if deferred rendering is active, otherwise regular
+			if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+			{
+				CFlashlightEffectDeferred *pDeferred = new CFlashlightEffectDeferred( entindex() );
+				if ( pDeferred )
+				{
+					// Brighter, wider, further, always volumetric for vehicle headlights
+					pDeferred->SetTuning( 1.8f, 1.25f, 2.0f, true );
+				}
+				m_pHeadlight = pDeferred;
+			}
+			else
+			{
+				m_pHeadlight = new CHeadlightEffect;
+			}
 
 			if ( m_pHeadlight == NULL )
 				return;

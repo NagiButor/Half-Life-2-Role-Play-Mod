@@ -12,7 +12,6 @@
 #include "view_shared.h"
 #include "iviewrender.h"
 #include "view.h"
-#include "viewrender.h"
 #include "mathlib/vmatrix.h"
 #include "cl_animevent.h"
 #include "eventlist.h"
@@ -42,6 +41,10 @@
 #endif
 
 void PostToolMessage( HTOOLHANDLE hEntity, KeyValues *msg );
+
+// HL2RPM: set by the deferred renderer while it draws the view models into the G-buffer
+// (viewrender_deferred.cpp, DrawViewModels)
+bool g_bViewModelGBufferPass = false;
 
 void FormatViewModelAttachment( Vector &vOrigin, bool bInverse )
 {
@@ -284,10 +287,6 @@ int C_BaseViewModel::DrawModel( int flags )
 	if ( !m_bReadyToDraw )
 		return 0;
 
-	// Never let the first-person viewmodel cast shadows into the flashlight depth map.
-	if ( CurrentViewID() == VIEW_SHADOW_DEPTH_TEXTURE )
-		return 0;
-
 	if ( flags & STUDIO_RENDER )
 	{
 		// Determine blending amount and tell engine
@@ -330,7 +329,10 @@ int C_BaseViewModel::DrawModel( int flags )
 			m_nOldAnimationParity = m_nAnimationParity;
 		}
 		// Tell the weapon itself that we've rendered, in case it wants to do something
-		if ( pWeapon && !( flags & STUDIO_TRANSPARENCY ) )
+		// HL2RPM: not while the deferred renderer draws the view model into the G-buffer - what
+		// the weapon draws then (the glow sprites of the stunstick) went into the normals;
+		// nor on the second (translucent) pass of a two-pass viewmodel
+		if ( pWeapon && !g_bViewModelGBufferPass && !( flags & STUDIO_TRANSPARENCY ) )
 		{
 			pWeapon->ViewModelDrawn( this );
 		}

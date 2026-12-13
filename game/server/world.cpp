@@ -433,12 +433,9 @@ bool CWorld::KeyValue( const char *szKeyName, const char *szValue )
 	{
 		if ( szValue && szValue[0] )
 		{
-			const char *pszSky = szValue;
-			if ( !Q_strnicmp( pszSky, "sky_proc_", 9 ) || !Q_stricmp( pszSky, "sky_urb01" ) )
-				pszSky = "sky_day01_01";
 			// Sent over net now.
 			ConVarRef skyname( "sv_skyname" );
-			skyname.SetValue( pszSky );
+			skyname.SetValue( szValue );
 			m_bHasSkyname = true;
 		}
 	}

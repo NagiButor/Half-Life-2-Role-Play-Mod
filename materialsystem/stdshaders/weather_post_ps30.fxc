@@ -1,0 +1,280 @@
+// DYNAMIC: "DEBUGVIEW"      "0..1"
+// DYNAMIC: "CAMERA_OUTDOOR" "0..1"
+// DYNAMIC: "HAS_TWILIGHT"   "0..1"
+// DYNAMIC: "IS_HDR"         "0..1"
+// SKIP: $DEBUGVIEW && ($CAMERA_OUTDOOR || $HAS_TWILIGHT || $IS_HDR)
+
+//========= HL2RPM (Phase 2) ==================================================//
+//
+// Weather post-opaque pass: height fog + atmospheric aerial perspective
+// (and r_weather_debug_view 1/2 for rain exposure map).
+// Wet surfaces & puddles are now applied physically to the G-Buffer BEFORE
+// lighting via WEATHER_WET_GBUF (zero post-lighting double-wetness hack!).
+//
+// Blend: ONE, SRC_ALPHA  ->  result = src.rgb + scene * src.a
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_sky_fxc.h"
+
+sampler sNormals        : register( s0 );
+sampler sDepth          : register( s1 );
+sampler sRainMap        : register( s2 ); // hardware depth compare (DEBUGVIEW only)
+sampler sSkyView        : register( s5 ); // procedural sky-view LUT (192x108 RGBA16F)
+sampler sSSAO           : register( s6 ); // half-res SSAO + SkyVisibility (g channel)
+
+const float3 g_vecViewOrigin    : register( c0 );
+const float4 g_vecFog           : register( c2 ); // density /1000u, falloff /1000u, base z, volumetric
+const float4 g_vecFogColor      : register( c3 ); // rgb, max opacity
+const float4 g_vecSkyZenith     : register( c4 ); // rgb skyZenith, w flFogSkyColor
+const float4 g_vecSkyHorizon    : register( c5 ); // rgb skyHorizon, w flOvercastDim
+const float4 g_vecLightDir      : register( c6 );
+const float4 g_vecLightColor    : register( c7 );
+const float4 g_matRainMap[3]    : register( c8 ); // c8..c10 (DEBUGVIEW only)
+const float4 g_vecRainMap       : register( c11 ); // depth bias, size, texel size, valid
+const float4 g_vecFlags         : register( c12 ); // x fog on, y unused, z night, w debug view
+const float4 g_vecFogPre        : register( c13 ); // x d0*exp(-k*camH), y nearFogBlend, z indoorHeavyFog, w overcastDim*skyExposure
+const float4 g_vecAerialParams  : register( c18 ); // x aerial density /1000u, y falloff /1000u, z start dist (u), w 1/ramp
+const float4 g_vecAerialCtrl    : register( c19 ); // x camSky (0..1), y ssaoUVScale (0 if off), z flSkyMatch (0..1), w indoorFloor
+const float4 g_vecSkyAtmo0      : register( c20 ); // xy lightH, z skyExposure, w skyViewValid (0/1)
+const float4 g_vecSkyAtmo1      : register( c21 ); // rgb skyColorScale, w flSkyDesaturation
+const float4 g_vecSkyAtmo2      : register( c22 ); // rgb skyAmbientHorizon, w flSkyBrightness
+const float4 g_vecSkyAtmo3      : register( c23 ); // rgb twilWideBase, w twilightActive
+const float4 g_vecSkyAtmo4      : register( c24 ); // rgb twilWideSun, w sunH.x
+const float4 g_vecSkyAtmo5      : register( c25 ); // rgb twilTightBase, w sunH.y
+const float4 g_vecSkyAtmo6      : register( c26 ); // rgb twilTightSun, w flHazeK
+const float4 g_vecSkyAtmo7      : register( c27 ); // rgb twilTightAnti, w hdrSceneActive
+
+struct PS_INPUT
+{
+	float2 vTexCoord            : TEXCOORD0;
+	float3 vecWorldRay          : TEXCOORD1;
+};
+
+#if DEBUGVIEW
+float RainExposure( float3 worldPos, float3 normal )
+{
+	if ( g_vecRainMap.w < 0.5f )
+		return saturate( normal.z * 1.2f );
+
+	float4 wp = float4( worldPos + normal * 2.0f, 1.0f );
+	float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
+
+	float distCam = length( wp.xy - g_vecViewOrigin.xy );
+	float insideCam = 1.0f - smoothstep( g_vecRainMap.y * 0.30f, g_vecRainMap.y * 0.42f, distCam );
+	float2 edge = abs( uvz.xy * 2.0f - 1.0f );
+	float insideMap = saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f );
+	float inside = min( insideCam, insideMap );
+
+	float z = uvz.z - g_vecRainMap.x;
+	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.5f;
+	float exposed = 0.25f * (
+		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x,  o.y ), z, 0.0f ) ).x +
+		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x,  o.y ), z, 0.0f ) ).x );
+
+	return lerp( saturate( normal.z * 1.2f ), exposed, inside );
+}
+#endif
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+#if DEBUGVIEW
+	if ( g_vecFlags.w > 1.5f )
+	{
+		float2 uvMap = In.vTexCoord;
+		float lo = 0.0f, hi = 1.0f;
+		[loop]
+		for ( int i = 0; i < 14; i++ )
+		{
+			float mid = ( lo + hi ) * 0.5f;
+			float s = tex2Dlod( sRainMap, float4( uvMap, mid, 0 ) ).x;
+			if ( s > 0.5f )
+				lo = mid;
+			else
+				hi = mid;
+		}
+		float h = saturate( ( lo - 0.40f ) * 12.0f );
+		return float4( h, h, h, 0.0f );
+	}
+
+	float depth = tex2D( sDepth, In.vTexCoord ).x;
+	if ( depth < 0.1f )
+		return float4( 0, 0, 0, 1 );
+
+	float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+	float4 gbufN = tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) );
+	float3 N = DecodeOctNormal( gbufN.rg );
+	float e = RainExposure( worldPos, N );
+	float valid = g_vecRainMap.w;
+	return float4( e, 1.0f - valid, 1.0f - e, 0.0f ) * ( 0.35f + 0.65f * saturate( N.z * 0.5f + 0.5f ) );
+#else
+	// Skip sky (< 0.1) and viewmodel ([0.25, 2.4]) with clip() so ROP skips FP16 blend RMW!
+	float depth = tex2D( sDepth, In.vTexCoord ).x;
+	clip( depth - 2.5f );
+
+	float3 toPoint = In.vecWorldRay * depth;
+	float dist = length( toPoint );
+	// Early-out BEFORE reading 16.6 MB sNormals on close foreground pixels where both height fog and aerial haze are 0!
+	if ( g_vecFlags.x <= 0.5f || ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
+		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
+		clip( -1.0f );
+
+	float3 rd = toPoint / max( dist, 1e-3f );
+
+	float4 result = float4( 0, 0, 0, 1 );
+
+	// ---------------- height fog + atmospheric aerial perspective
+	[branch]
+	if ( g_vecFlags.x > 0.5f && ( g_vecFog.x > 0.0f || g_vecAerialParams.x > 0.0f ) )
+	{
+#if CAMERA_OUTDOOR
+		// When camSky >= 0.565, camSky*0.85 >= 0.48 -> outdoorMask == 1.0 identically for ALL pixels!
+		// Always check sNormals.a sky3d flag so close 3D skybox geometry (<= 4000 scaled u) also receives the sky3d fog cap.
+		const float outdoorMask = 1.0f;
+		const bool bSkybox = IsGBufferSkybox3D( tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) ).a );
+#else
+		// Exact indoor/outdoor isolation:
+		//   - Camera indoors (camSky ~ 0) + pixel indoors (pixSky ~ 0) -> rayOutdoor = 0 (ZERO bright sky fog!)
+		//   - Camera indoors looking out a window/door (pixSky ~ 1)    -> rayOutdoor = 1 (distant street gets aerial haze!)
+		bool bSkybox = IsGBufferSkybox3D( tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) ).a );
+		float pixSky = 1.0f;
+		if ( !bSkybox )
+		{
+			if ( g_vecAerialCtrl.y > 0.0f )
+				pixSky = tex2Dlod( sSSAO, float4( In.vTexCoord * g_vecAerialCtrl.y, 0, 0 ) ).g;
+			else
+				pixSky = smoothstep( 1200.0f, 3200.0f, dist );
+		}
+		float rayOutdoor = bSkybox ? 1.0f : saturate( max( pixSky, g_vecAerialCtrl.x * 0.85f ) );
+		float outdoorMask = smoothstep( 0.04f, 0.48f, rayOutdoor );
+#endif
+
+		// Compress 16x 3D skybox depth smoothly beyond 4000u and cap downward height-fog blowup (matches EvalFusedWeatherFog)
+		float dFog = bSkybox
+			? ( 4000.0f + 14000.0f * ( 1.0f - exp2( -max( dist - 4000.0f, 0.0f ) * ( 1.44269504f / 42000.0f ) ) ) )
+			: dist;
+		float dzFog = bSkybox ? max( rd.z * dFog, -600.0f ) : toPoint.z;
+
+		float tauHeight = 0.0f;
+		if ( g_vecFog.x > 0.0f )
+		{
+			float k = max( g_vecFog.y * 0.001f, 1e-6f );
+			float kdz = clamp( k * dzFog, -4.0f, 12.0f );
+			float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
+			// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
+			float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dFog ), 1.0f, g_vecFogPre.y );
+			tauHeight = g_vecFogPre.x * dFog * shape * nearFogClear;
+#if !CAMERA_OUTDOOR
+			tauHeight *= lerp( g_vecFogPre.z, 1.0f, outdoorMask );
+#endif
+		}
+
+		float tauAerial = 0.0f;
+		if ( g_vecAerialParams.x > 0.0f )
+		{
+			float nearT = saturate( ( dFog - g_vecAerialParams.z ) * g_vecAerialParams.w );
+			float nearRamp = nearT * nearT * ( 3.0f - 2.0f * nearT );
+			float dEff = dFog * nearRamp;
+
+			float ka = max( g_vecAerialParams.y * 0.001f, 1e-6f );
+			float kadz = clamp( ka * dzFog, -2.0f, 8.0f );
+			float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
+			tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
+#if !CAMERA_OUTDOOR
+			tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
+#endif
+		}
+
+		float tauTotal = tauHeight + tauAerial;
+		float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
+		if ( bSkybox )
+			fog = min( fog, lerp( 0.58f, 0.90f, saturate( g_vecFog.x * 1.35f ) ) * g_vecFogColor.a );
+		// Skip sub-0.4-LSB FP16 ROP blend RMW on immediate foreground pixels
+		clip( fog - 0.0015f );
+		{
+			float dirGate = smoothstep( 700.0f, 2800.0f, dist );
+
+			float3 aerialColor = g_vecFogColor.rgb;
+			if ( g_vecSkyAtmo0.w > 0.5f && g_vecAerialCtrl.z > 0.001f )
+			{
+				float2 rayH = rd.xy * rsqrt( max( dot( rd.xy, rd.xy ), 1e-6f ) );
+				float cosAz = dot( rayH, g_vecSkyAtmo0.xy );
+				// Relax uMin and zClamped smoothly toward 0 at far horizon so aerial perspective joins procsky_atmo seamlessly!
+				float farHorizon = smoothstep( 3500.0f, 10000.0f, dist );
+				float uMin = lerp( 0.14f, 0.0f, farHorizon );
+				float u = max( sqrt( saturate( 0.5f - 0.5f * cosAz * dirGate ) ), uMin );
+				float zClamped = clamp( rd.z, lerp( 0.02f, 0.0f, farHorizon ), 0.45f );
+				// Fast cubic asin approximation on [0, 0.45] (<0.0005 rad error, skips slow transcendental asin!)
+				float elev = zClamped * ( 1.0f + zClamped * zClamped * 0.175f );
+				float v = 0.5f + 0.5f * sqrt( elev * ( 2.0f / 3.14159265f ) );
+
+				float3 skyRaw = tex2Dlod( sSkyView, float4( u, v, 0, 0 ) ).rgb + g_vecSkyAtmo2.rgb;
+				float hz = saturate( 1.0f - zClamped );
+				float hz2 = hz * hz;
+#if HAS_TWILIGHT
+				float horizonWide = pow( max( hz, 1e-5f ), 2.2f );
+				float horizonTight = hz2 * hz2 * hz;
+				float dSun = dot( rayH, float2( g_vecSkyAtmo4.w, g_vecSkyAtmo5.w ) ) * dirGate;
+				float rs = saturate( dSun );
+				float rs2 = rs * rs;
+				float sunSide = rs2 * rs2 * rs2 * rs;
+				float as = saturate( -dSun );
+				float as2 = as * as;
+				float antiSunSide = as2 * as2 * as2 * as;
+				skyRaw += horizonWide * ( g_vecSkyAtmo3.rgb + sunSide * g_vecSkyAtmo4.rgb )
+				        + horizonTight * ( g_vecSkyAtmo5.rgb + sunSide * g_vecSkyAtmo6.rgb + antiSunSide * g_vecSkyAtmo7.rgb );
+#endif
+				skyRaw *= g_vecSkyAtmo1.rgb;
+
+				float skyLum = dot( skyRaw, float3( 0.2126f, 0.7152f, 0.0722f ) );
+				skyRaw = lerp( skyRaw, skyLum * float3( 0.93f, 0.97f, 1.03f ), g_vecSkyAtmo1.w );
+				skyRaw *= g_vecSkyAtmo2.w;
+				skyLum *= g_vecSkyAtmo2.w;
+				skyRaw = lerp( skyRaw, max( skyRaw, skyLum * 1.15f ), g_vecSkyAtmo6.w * ( hz2 * hz2 ) );
+
+				// Unified linear HDR compression matching procsky_atmo_ps20b & hl2rpm_sky_ibl 1:1 (zero horizon seam!)
+				float3 skyScaled = skyRaw * g_vecFogPre.w;
+#if IS_HDR
+				float3 aerialSky = HL2RPM_SkyCompressHDR( skyScaled );
+#else
+				float3 aerialSky = HL2RPM_SkyTonemap( skyScaled );
+#endif
+				aerialColor = lerp( g_vecFogColor.rgb, aerialSky, g_vecAerialCtrl.z );
+			}
+
+			// Physical directional Mie forward-scattering glow (warm sunlit air toward sun, cool blue-grey away)
+			float cosTheta = dot( rd, g_vecLightDir.xyz );
+			float gMie = 0.62f;
+			float mieDen = max( 1.0f + gMie * gMie - 2.0f * gMie * cosTheta, 1e-3f );
+			float phaseMie = ( 1.0f - gMie * gMie ) / ( mieDen * sqrt( mieDen ) ) * 0.20f;
+			float3 mieGlow = g_vecLightColor.rgb * ( phaseMie * 0.12f * ( 1.0f - g_vecFlags.z ) * g_vecSkyHorizon.w * dirGate );
+			aerialColor += mieGlow * 0.55f;
+
+			float aerialLum = dot( aerialColor, float3( 0.2126f, 0.7152f, 0.0722f ) );
+			float3 mistBase = lerp( aerialColor, aerialLum * float3( 0.95f, 0.98f, 1.03f ), 0.25f );
+			float3 heightBase = lerp( g_vecFogColor.rgb, mistBase, lerp( 0.35f, 0.90f, g_vecSkyZenith.w ) );
+			float3 heightColor = heightBase + mieGlow;
+
+			float wAerial = tauAerial / max( tauTotal, 1e-6f );
+			float3 fogColor = lerp( heightColor, aerialColor, wAerial );
+#if !CAMERA_OUTDOOR
+			// Never inject blazing outdoor sky brightness into a dimly lit indoor room during heavy fog
+			fogColor *= lerp( 0.16f, 1.0f, outdoorMask );
+#endif
+
+			result.rgb = fogColor * fog;
+			result.a = 1.0f - fog;
+		}
+	}
+	else
+	{
+		clip( -1.0f );
+	}
+
+	return result;
+#endif
+}

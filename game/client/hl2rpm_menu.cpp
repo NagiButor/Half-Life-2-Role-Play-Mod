@@ -23,6 +23,8 @@
 #include "vgui_lootpanel.h"
 #include "iclientmode.h"
 #include "timecycle/env_timecycle.h"
+#include "weather/weather_shared.h"
+#include "weather/c_weather_system.h"
 #include "quest_netmessages.h"
 #include "filesystem.h"
 #include <vgui/ISurface.h>
@@ -570,6 +572,17 @@ public:
 		{
 			float hours = tc->GetTimeOfDayHours();
 			s.Format( "%02d:%02d", (int)floorf( hours ) % 24, (int)floorf( ( hours - floorf( hours ) ) * 60.0f ) % 60 );
+		}
+		C_WeatherSystem *ws = GetWeatherSystem();
+		if ( ws && ws->GetTargetPreset() >= 0 )
+		{
+			const wchar_t *wname = g_pVGuiLocalize->Find( GetWeatherPresetInfo( ws->GetTargetPreset() ).pszDisplayName );
+			if ( wname )
+			{
+				char name[128];
+				g_pVGuiLocalize->ConvertUnicodeToANSI( wname, name, sizeof( name ) );
+				s.Append( CFmtStr( "%s%s", s.Length() ? "  \xc2\xb7  " : "", name ) );
+			}
 		}
 		Spaced( F_SMALL, rx, y, Fade( p.dim, a ), s.Get(), Sc( 1 ), false, 2 );
 	}

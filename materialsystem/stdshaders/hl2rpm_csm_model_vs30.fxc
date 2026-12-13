@@ -1,0 +1,46 @@
+//========= HL2RPM ============================================================//
+//
+// Forward+ CSM Model Receiver VS — transforms dynamic models & viewmodels using
+// the exact same hardware skinning/compression path as Valve's depthwrite/vertexlit,
+// outputting world position & world normal for world->model sun shadow projection.
+//
+//=============================================================================//
+
+// DYNAMIC: "COMPRESSED_VERTS" "0..1"
+// DYNAMIC: "SKINNING" "0..1"
+
+#include "common_vs_fxc.h"
+
+static const bool g_bSkinning = SKINNING ? true : false;
+
+struct VS_INPUT
+{
+	float4 vPos				: POSITION;
+	float4 vNormal			: NORMAL;
+	float4 vBoneWeights		: BLENDWEIGHT;
+	float4 vBoneIndices		: BLENDINDICES;
+};
+
+struct VS_OUTPUT
+{
+	float4 vProjPos			: POSITION;
+	float4 vWorldPos_Dist	: TEXCOORD0;	// xyz = worldPos, w = projW (linear view depth)
+	float3 vWorldNormal		: TEXCOORD1;
+};
+
+VS_OUTPUT main( const VS_INPUT v )
+{
+	VS_OUTPUT o = (VS_OUTPUT)0;
+
+	float3 vObjNormal;
+	DecompressVertex_Normal( v.vNormal, vObjNormal );
+
+	float3 worldPos, worldNormal;
+	SkinPositionAndNormal( g_bSkinning, v.vPos, vObjNormal, v.vBoneWeights, v.vBoneIndices, worldPos, worldNormal );
+
+	float4 projPos = mul( float4( worldPos, 1.0 ), cViewProj );
+	o.vProjPos = projPos;
+	o.vWorldPos_Dist = float4( worldPos, projPos.w );
+	o.vWorldNormal = normalize( worldNormal );
+	return o;
+}

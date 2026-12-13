@@ -8,6 +8,7 @@
 #include "c_smoke_trail.h"
 #include "smoke_fog_overlay.h"
 #include "engine/IEngineTrace.h"
+#include "weather/weather_precip.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -516,9 +517,10 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 		}
 		else
 		{
-			color.x *= pParticle->m_Color[0] / 255.0f;
-			color.y *= pParticle->m_Color[1] / 255.0f;
-			color.z *= pParticle->m_Color[2] / 255.0f;
+			const float flWeatherScale = clamp( WeatherPrecip_GetParticleLightScale( renderPos ), 0.0f, 1.0f );
+			color.x *= ( pParticle->m_Color[0] / 255.0f ) * flWeatherScale;
+			color.y *= ( pParticle->m_Color[1] / 255.0f ) * flWeatherScale;
+			color.z *= ( pParticle->m_Color[2] / 255.0f ) * flWeatherScale;
 		}
 		
 		Vector tRenderPos;

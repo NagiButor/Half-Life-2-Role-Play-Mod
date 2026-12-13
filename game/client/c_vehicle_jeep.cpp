@@ -12,6 +12,7 @@
 #include "c_baseplayer.h"
 #include "c_te_effect_dispatch.h"
 #include "fx.h"
+#include "deferred/deferred_shared_common.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -56,7 +57,10 @@ C_PropJeep::~C_PropJeep()
 
 void C_PropJeep::Simulate( void )
 {
-	if ( m_bHeadlightIsOn )
+	// HL2RPM: under deferred rendering, C_PropJeepEpisodic drives true dual deferred spotlights;
+	// skip Valve's legacy forward CHeadlightEffect so it doesn't waste a client shadow slot.
+	const bool bUseDeferred = ( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() );
+	if ( m_bHeadlightIsOn && !bUseDeferred )
 	{
 		if ( m_pHeadlight == NULL )
 		{

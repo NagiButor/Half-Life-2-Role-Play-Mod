@@ -7,6 +7,8 @@
 //=============================================================================//
 
 #include "BaseVSShader.h"
+#include "IDeferredExt.h"
+#include "renderparm.h"
 #include "convar.h"
 #include "lightmappedgeneric_dx9_helper.h"
 #include "SDK_lightmappedgeneric_ps20b.inc"
@@ -193,6 +195,16 @@ END_SHADER_PARAMS
 
 	SHADER_DRAW
 	{
+		// Skip deferred G-buffer / decal / shadow passes so un-replaced SDK_LightmappedGeneric materials never corrupt MRTs or stamp stencil 0x01
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			if ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			{
+				Draw( false );
+				return;
+			}
+		}
 		LightmappedGeneric_DX9_Vars_t info;
 		SetupVars( info );
 		DrawLightmappedGeneric_DX9( this, params, pShaderAPI, pShaderShadow, info, pContextDataPtr );

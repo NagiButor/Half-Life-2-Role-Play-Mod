@@ -100,7 +100,9 @@ C_BaseHLPlayer::C_BaseHLPlayer()
 	m_flSpeedMod		= cl_forwardspeed.GetFloat();
 
 #ifdef MAPBASE
-	// HL2RPM: Keep stock retail HL2 r_flashlightscissor default ("1")
+	ConVarRef scissor("r_flashlightscissor");
+	scissor.SetValue("0");
+
 	m_nProtagonistIndex = -1;
 #endif
 }

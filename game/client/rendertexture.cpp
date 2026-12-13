@@ -97,6 +97,28 @@ ITexture *GetFullFrameDepthTexture( void )
 }
 
 //=============================================================================
+// Deferred G-Buffer Textures
+//=============================================================================
+static CTextureReference s_pDeferredGBufferTextures[DEFERRED_GBUFFER_RT_COUNT];
+ITexture *GetDeferredGBufferTexture( int index )
+{
+	Assert( index >= 0 && index < DEFERRED_GBUFFER_RT_COUNT );
+	if ( index < 0 || index >= DEFERRED_GBUFFER_RT_COUNT )
+		return NULL;
+
+	if ( !s_pDeferredGBufferTextures[index] )
+	{
+		char name[64];
+		V_snprintf( name, sizeof( name ), "_rt_GBuffer%d", index );
+		s_pDeferredGBufferTextures[index].Init( materials->FindTexture( name, TEXTURE_GROUP_RENDER_TARGET ) );
+		Assert( !IsErrorTexture( s_pDeferredGBufferTextures[index] ) );
+		AddReleaseFunc();
+	}
+
+	return s_pDeferredGBufferTextures[index];
+}
+
+//=============================================================================
 // Full Frame Buffer Textures
 //=============================================================================
 static CTextureReference s_pFullFrameFrameBufferTexture[MAX_FB_TEXTURES];
@@ -252,6 +274,10 @@ void ReleaseRenderTargets( void )
 	s_pQuarterSizedFB0.Shutdown();
 	s_pQuarterSizedFB1.Shutdown();
 	s_pFullFrameDepthTexture.Shutdown();
+	for ( int i = 0; i < DEFERRED_GBUFFER_RT_COUNT; ++i )
+	{
+		s_pDeferredGBufferTextures[i].Shutdown();
+	}
 
 	for (int i=0; i<MAX_FB_TEXTURES; ++i)
 		s_pFullFrameFrameBufferTexture[i].Shutdown();

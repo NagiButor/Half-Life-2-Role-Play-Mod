@@ -1,0 +1,142 @@
+//========= HL2RPM ============================================================//
+//
+// Forward+ Local Lamp Model Receiver PS (HL2RPM_LAMP_MODEL)
+//
+// Projects real 3D perspective shadows from nearby indoor BSP lamps onto
+// dynamic studio models (ragdolls, corpses, NPCs, props, items, player,
+// viewmodel) using smooth interpolated vertex normals and native MSAA!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+sampler sLampWorld			: register( s0 );	// Cached static world depth from lamp (HW PCF)
+sampler sLampDyn			: register( s1 );	// Dynamic casters depth from lamp (HW PCF)
+
+const float4 g_vLampPosRadius		: register( c0 );	// xyz = lampPos, w = lampRadius
+const float4 g_vLampDirCones		: register( c1 );	// xyz = lampDir, w = outerCos (<-0.5 for point)
+const float4 g_vLampColorParams		: register( c2 );	// rgb = lampColor, w = innerCos
+const float4 g_vShadowParams		: register( c3 );	// x = depthBias, y = normalBias, z = floorLin, w = gammaExp
+const float4 g_vMiscParams			: register( c4 );	// x = invLampRes, y = strength (with temporal fade), z = enableDyn (1=models, 0=viewmodel), w = unused
+
+const float4 g_mLampVP0				: register( c5 );
+const float4 g_mLampVP1				: register( c6 );
+const float4 g_mLampVP2				: register( c7 );
+const float4 g_mLampVP3				: register( c8 );
+
+struct PS_INPUT
+{
+	float4 vWorldPos_Dist	: TEXCOORD0;
+	float3 vWorldNormal		: TEXCOORD1;
+};
+
+float SampleDisk9( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 dB = float2( -dA.y, dA.x );
+	float2 dC = ( dA + dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 dD = ( dA - dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 a = dA * rad;
+	float2 b = dB * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x * 1.3;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dD, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dD, uvz.z, 1.0 ) ).x * 1.075;
+	return s * ( 1.0 / 9.0 );
+}
+
+float SampleDisk5( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 a = dA * rad;
+	float2 b = float2( -dA.y, dA.x ) * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x;
+	return s * 0.2;
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float3 pos = In.vWorldPos_Dist.xyz;
+	float3 toLamp = g_vLampPosRadius.xyz - pos;
+	float distSq = dot( toLamp, toLamp );
+	float radius = g_vLampPosRadius.w;
+	if ( distSq >= radius * radius || distSq < 16.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float dist = sqrt( distSq );
+	float3 L = toLamp / dist;
+
+	// Spotlight cone check (outerCos < -0.5 indicates omnidirectional point light)
+	float coneFade = 1.0;
+	if ( g_vLampDirCones.w > -0.5 )
+	{
+		float cosAng = dot( -L, g_vLampDirCones.xyz );
+		if ( cosAng <= g_vLampDirCones.w )
+			return float4( 1.0, 1.0, 1.0, 1.0 );
+		coneFade = smoothstep( g_vLampDirCones.w, max( g_vLampColorParams.w, g_vLampDirCones.w + 0.05 ), cosAng );
+	}
+
+	const float3 N = normalize( In.vWorldNormal );
+	const float NdotL = saturate( dot( N, L ) );
+	if ( NdotL <= 0.01 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float sinTheta = sqrt( saturate( 1.0 - NdotL * NdotL ) );
+	float3 wp = pos + N * ( g_vShadowParams.y * sinTheta + 0.20 ) + L * 0.35;
+	float4 p4 = float4( wp, 1.0 );
+	float4 clip = float4(
+		dot( g_mLampVP0, p4 ),
+		dot( g_mLampVP1, p4 ),
+		dot( g_mLampVP2, p4 ),
+		dot( g_mLampVP3, p4 ) );
+
+	if ( clip.w <= 6.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float3 uvz = clip.xyz / clip.w;
+	float m = max( abs( uvz.x - 0.5 ), abs( uvz.y - 0.5 ) );
+	if ( m >= 0.49 || uvz.z <= 0.0 || uvz.z >= 1.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// World-space hash rotation for flicker-free PCF on moving/skinned models & ragdolls
+	float hash = frac( sin( dot( pos, float3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
+	float2 dA;
+	sincos( hash * 6.2831853, dA.y, dA.x );
+
+	float invRes = g_vMiscParams.x;
+	float pcfRad = invRes * lerp( 0.90, 1.45, saturate( dist / radius ) );
+
+	// Sample static world occlusion first (so lamp in next room never bleeds through walls)
+	float3 uvzW = float3( uvz.xy, saturate( uvz.z - g_vShadowParams.x * 2.2 ) );
+	float worldVis = SampleDisk5( sLampWorld, uvzW, invRes * 1.6, dA );
+
+	float dynVis = 1.0;
+	if ( g_vMiscParams.z > 0.5 )
+	{
+		float3 uvzDyn = float3( uvz.xy, saturate( uvz.z - g_vShadowParams.x ) );
+		dynVis = SampleDisk9( sLampDyn, uvzDyn, pcfRad, dA );
+	}
+
+	// On dynamic models (ragdolls, NPCs, props):
+	//   - If already occluded by static walls/pillars (worldVis == 0), VRAD ambient cube is
+	//     typically already darkened; apply dynamic caster shadow ONLY where lamp reaches (worldVis)
+	//     so models lying in a lit corridor receive crisp shadows from the player/NPCs/props!
+	float edgeFade = 1.0 - smoothstep( 0.40, 0.49, m );
+	float distFade = 1.0 - smoothstep( radius * 0.35, radius, dist );
+	float ndlFade  = smoothstep( 0.01, 0.22, NdotL );
+
+	float shadowFrac = ( 1.0 - dynVis ) * worldVis * coneFade * distFade * ndlFade * edgeFade * g_vMiscParams.y;
+	if ( shadowFrac <= 0.001 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float linMul = lerp( 1.0, g_vShadowParams.z, saturate( shadowFrac ) );
+	float outMul = pow( max( linMul, 1e-4 ), g_vShadowParams.w );
+	return float4( outMul, outMul, outMul, 1.0 );
+}

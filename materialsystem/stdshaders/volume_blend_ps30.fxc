@@ -1,0 +1,133 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Full-Res 4-Tap Depth-Aware Bilateral Volumetric Upsample (volume_blend_ps30.fxc):
+// Matches Full-Res G-Buffer depth against the 4 surrounding Quarter-Res Mip 2
+// depths so bright volumetric beams & sun shafts stay razor-sharp against roofs,
+// pillars, weapons, and window frames with ZERO halo bleeding!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
+
+sampler sTex					: register( s0 ); // Quarter-Res FP16 blurred volumetrics
+sampler sDepthFull				: register( s1 ); // Full-Res G-Buffer linear depth
+sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+
+const float4 g_vecQTexel		: register( c0 ); // xy = 1/wQ, 1/hQ
+const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0				: COLOR0;
+};
+
+PS_OUTPUT main( const PS_INPUT In )
+{
+	const float2 uv = In.vTexCoord;
+	// Exact zero-contribution early-out: sTex is non-negative, so a zero bilinear sample guarantees
+	// all 4 surrounding quarter-res texels are 0 -> skips 8.3 MB sDepthFull, 4x sDepthMip, and 16.6 MB FP16 blend!
+	const float3 volBilin = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+	clip( dot( volBilin, 1.0f ) - 0.0002f );
+
+	const float dFull = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x;
+	const bool bSkyFull = ( dFull <= 0.1f );
+
+	const float2 qTex = g_vecQTexel.xy;
+	const float2 fCoord = uv / qTex - 0.5f;
+	const float2 iBase = floor( fCoord );
+	const float2 fracUV = saturate( fCoord - iBase );
+	const float2 baseUV = ( iBase + 0.5f ) * qTex;
+
+	// Precompute Depth Pyramid Mip 2 addressing ONCE (single tex2Dlod per corner -> cuts 28 tex slots to 14!)
+	const bool bUseMip = ( g_vecDepthMipInfo.z > 4.0f );
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = floor( wH * 0.5f );
+	const float hQ = floor( hH * 0.5f );
+	const float2 mip2Scale = bUseMip ? float2( wQ * invAW, hQ * invAH ) : float2( 1.0f, 1.0f );
+	const float2 mip2Bias = bUseMip ? float2( wH * invAW, 0.0f ) : float2( 0.0f, 0.0f );
+	const float2 mip2Min = bUseMip ? float2( ( wH + 0.5f ) * invAW, 0.5f * invAH ) : float2( 0.0f, 0.0f );
+	const float2 mip2Max = bUseMip ? float2( ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH ) : float2( 1.0f, 1.0f );
+
+	const float2 uv00 = saturate( baseUV );
+	const float2 uv10 = saturate( baseUV + float2( qTex.x, 0.0f ) );
+	const float2 uv01 = saturate( baseUV + float2( 0.0f, qTex.y ) );
+	const float2 uv11 = saturate( baseUV + qTex );
+
+	const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+
+	const float4 dQ4 = float4( d00, d10, d01, d11 );
+	// Strict flatness test prevents loose bilinear blending across close vehicle/pillar silhouettes!
+	const float flatTol = max( dFull * 0.015f, 2.5f );
+	const float dQMin = min( min( d00, d10 ), min( d01, d11 ) );
+	const float dQMax = max( max( d00, d10 ), max( d01, d11 ) );
+	const bool bAllSky = bSkyFull && ( dQMax <= 0.1f );
+	const bool bAllFlat = !bSkyFull && ( dQMin > 0.1f ) && ( ( dQMax - dQMin ) < flatTol ) && all( abs( dQ4 - dFull ) < flatTol );
+
+	// Fast hardware-bilinear path on smooth continuous surfaces & open sky (reuses volBilin!)
+	float3 finalVol;
+	[branch]
+	if ( bAllSky || bAllFlat )
+	{
+		finalVol = volBilin;
+	}
+	else
+	{
+		// Sharp quadratic asymmetric cross-bilateral weights: reject deeper background taps bleeding onto foreground models!
+		const float invTol = 1.0f / max( dFull * 0.03f, 4.5f );
+		const float4 bSky4 = step( dQ4, 0.1f );
+		const float4 signedDiff = dQ4 - dFull;
+		const float4 scaledR = ( signedDiff > 0.0f ) ? ( signedDiff * ( invTol * 1.6f ) ) : ( -signedDiff * invTol );
+		const float4 wDepth4 = bSkyFull
+			? bSky4
+			: ( ( 1.0f - bSky4 ) * step( scaledR, 3.5f ) * exp2( -1.442695f * scaledR * scaledR ) );
+
+		const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+		const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+		const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+		const float4 w4 = wBilin * wDepth4;
+		const float wSum = dot( w4, 1.0f );
+
+		const float3 c00 = tex2Dlod( sTex, float4( uv00, 0.0f, 0.0f ) ).rgb;
+		const float3 c10 = tex2Dlod( sTex, float4( uv10, 0.0f, 0.0f ) ).rgb;
+		const float3 c01 = tex2Dlod( sTex, float4( uv01, 0.0f, 0.0f ) ).rgb;
+		const float3 c11 = tex2Dlod( sTex, float4( uv11, 0.0f, 0.0f ) ).rgb;
+
+		if ( wSum > 1e-4f )
+		{
+			finalVol = ( c00 * w4.x + c10 * w4.y + c01 * w4.z + c11 * w4.w ) / wSum;
+		}
+		else if ( bSkyFull )
+		{
+			finalVol = volBilin;
+		}
+		else
+		{
+			// Strict nearest-depth solid neighbor fallback (bias against picking much-farther background shafts!)
+			const float4 bgPenalty = max( signedDiff, 0.0f ) * 1.5f;
+			const float4 diff4 = abs( signedDiff ) + bgPenalty + bSky4 * 1e8f;
+			float bestDiff = diff4.x;
+			float3 bestCol = c00;
+			if ( diff4.y < bestDiff ) { bestDiff = diff4.y; bestCol = c10; }
+			if ( diff4.z < bestDiff ) { bestDiff = diff4.z; bestCol = c01; }
+			if ( diff4.w < bestDiff ) { bestDiff = diff4.w; bestCol = c11; }
+			finalVol = ( bestDiff < 1e7f ) ? bestCol : float3( 0.0f, 0.0f, 0.0f );
+		}
+	}
+
+	PS_OUTPUT Out;
+	Out.vColor_0 = float4( max( finalVol, 0.0f ), 0.0f );
+	return Out;
+}

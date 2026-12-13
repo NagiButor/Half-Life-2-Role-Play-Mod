@@ -1,0 +1,281 @@
+//========= HL2RPM ============================================================//
+//
+// Temporal resolve for the screen-space clouds (weather_clouds_ps30).
+//
+// The raymarch is jittered every frame; this pass reprojects last frame's
+// result (clouds are at infinity, so only the camera rotation matters) and
+// clamps it to the 3x3 neighbourhood of the new frame before blending, so
+// edges never smear behind a turning camera (no ghosting).
+//
+// rgb = in-scattered light, a = transmittance, a < 0 = covered by geometry.
+//
+//=============================================================================//
+
+// STATIC: "CHECKER" "0..1"
+
+#include "common_ps_fxc.h"
+
+sampler sRaw					: register( s0 );	// this frame's raymarch
+sampler sHistory				: register( s1 );	// last frame's resolved clouds
+
+const float4 g_vecResolve		: register( c0 );	// xy texel size of the RTs, z legacy, w history weight
+const float4 g_matPrevVP[4]		: register( c1 );	// rows, rotation-only previous view projection
+const float4 g_vecCloudUVRect	: register( c5 );	// xy active cloud RT uv scale, zw max sample uv clamp
+#if CHECKER
+const float4 g_vecChecker0		: register( c6 );	// xy Bayer phase (px, py) in {0,1}, zw full active cloud dims (wC, hC)
+const float4 g_vecChecker1		: register( c7 );	// xy raw texel (1/rawW, 1/rawH), zw active quarter max clamp (uvQMaxX, uvQMaxY)
+#endif
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+	float3 vecWorldRay			: TEXCOORD1;
+#if CHECKER
+	float2 vScreenPos			: VPOS;
+#endif
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 texel = g_vecResolve.xy;
+	const float2 uvMax = g_vecCloudUVRect.zw;
+
+#if CHECKER
+	// 2x2 Temporal Checkerboard Resolve: sRaw top-left W_c/2 x H_c/2 holds this frame's 1/4 active sub-pixels;
+	// sHistory holds last frame's full W_c x H_c resolved clouds (reprojected via rotation-only g_matPrevVP).
+	// Use exact hardware VPOS integer coords (immune to DrawScreenSpaceRectangle half-texel rounding drift!).
+	const float2 ip = floor( In.vScreenPos + 0.001 );
+	const float2 qIdx = floor( ip * 0.5 );
+	const float2 sub = ip - qIdx * 2.0;
+	const bool bFresh = ( abs( sub.x - g_vecChecker0.x ) < 0.25 && abs( sub.y - g_vecChecker0.y ) < 0.25 );
+
+	const float2 rTex = g_vecChecker1.xy;
+	const float2 uvQMax = g_vecChecker1.zw;
+	const float2 uvQ = clamp( ( qIdx + 0.5 ) * rTex, 0.0, uvQMax );
+	const float4 cur = tex2Dlod( sRaw, float4( uvQ, 0, 0 ) );
+
+	// Gather 3x3 coarse fresh neighborhood (valid sky texels only) for exact displaced-grid bilinear fill,
+	// variance clamp, disocclusion recovery, and 1-texel geometry-border dilation.
+	float4 mn = float4( 1e6, 1e6, 1e6, 1e6 );
+	float4 mx = float4( -1e6, -1e6, -1e6, -1e6 );
+	float4 m1 = 0.0;
+	float4 m2 = 0.0;
+	float cnt = 0.0;
+	float4 bilinSum = 0.0;
+	float bilinW = 0.0;
+	float4 fillSum = 0.0;
+	float fillW = 0.0;
+	const float2 subDelta = sub - g_vecChecker0.xy; // offset in full-grid pixels from this block's fresh sample
+	[unroll]
+	for ( int oy = -1; oy <= 1; oy++ )
+	{
+		[unroll]
+		for ( int ox = -1; ox <= 1; ox++ )
+		{
+			const float4 s = ( ox == 0 && oy == 0 )
+				? cur
+				: tex2Dlod( sRaw, float4( clamp( uvQ + float2( ox, oy ) * rTex, 0.0, uvQMax ), 0, 0 ) );
+			if ( s.a >= 0.0 )
+			{
+				mn = min( mn, s );
+				mx = max( mx, s );
+				m1 += s;
+				m2 += s * s;
+				cnt += 1.0;
+				const float2 dp = float2( ox, oy ) * 2.0 - subDelta;
+				// Exact analytical bilinear weight over the 4 displaced fresh sub-pixels enclosing ip
+				const float2 bt = saturate( 1.0 - abs( dp ) * 0.5 );
+				const float wb = bt.x * bt.y;
+				bilinSum += s * wb;
+				bilinW += wb;
+				const float w = 1.0 / ( 0.35 + dot( dp, dp ) );
+				fillSum += s * w;
+				fillW += w;
+			}
+		}
+	}
+
+	// Entire 3x3 coarse block is opaque geometry -> preserve covered sentinel
+	if ( cnt <= 0.5 )
+		return float4( 0, 0, 0, -1 );
+
+	const float4 curFill = ( bilinW > 0.001 ) ? ( bilinSum / bilinW ) : ( fillSum / max( fillW, 1e-5 ) );
+
+	// Covered fresh pixel adjacent to sky -> 1-texel border dilation (prevents black halos in procsky_atmo!)
+	if ( bFresh && cur.a < 0.0 )
+		return curFill;
+
+	if ( g_vecResolve.w <= 0.0 )
+		return bFresh ? cur : curFill;
+
+	// Reproject previous frame's full-res cloud history via rotation-only prev ViewProj
+	const float3 rd = normalize( In.vecWorldRay );
+	const float4 p = float4( rd * 1000.0, 1.0 );
+	const float4 clip = float4( dot( g_matPrevVP[0], p ), dot( g_matPrevVP[1], p ), dot( g_matPrevVP[2], p ), dot( g_matPrevVP[3], p ) );
+	if ( clip.w <= 0.001 )
+		return bFresh ? cur : curFill;
+
+	const float2 prevUV = ( clip.xy / clip.w ) * float2( 0.5, -0.5 ) + 0.5;
+	if ( any( prevUV < 0.0 ) || any( prevUV > 1.0 ) )
+		return bFresh ? cur : curFill;
+
+	const float2 histUV = min( prevUV * g_vecCloudUVRect.xy, uvMax );
+	const float2 hCoord = histUV / texel - 0.5;
+	const float2 hBase = floor( hCoord );
+	const float2 hFrac = saturate( hCoord - hBase );
+	const float4 h00 = tex2Dlod( sHistory, float4( clamp( ( hBase + 0.5 ) * texel, 0.0, uvMax ), 0, 0 ) );
+	const float4 h10 = tex2Dlod( sHistory, float4( clamp( ( hBase + float2( 1.5, 0.5 ) ) * texel, 0.0, uvMax ), 0, 0 ) );
+	const float4 h01 = tex2Dlod( sHistory, float4( clamp( ( hBase + float2( 0.5, 1.5 ) ) * texel, 0.0, uvMax ), 0, 0 ) );
+	const float4 h11 = tex2Dlod( sHistory, float4( clamp( ( hBase + float2( 1.5, 1.5 ) ) * texel, 0.0, uvMax ), 0, 0 ) );
+	if ( h00.a < 0.0 || h10.a < 0.0 || h01.a < 0.0 || h11.a < 0.0 )
+		return bFresh ? cur : curFill;
+
+	float4 hist = lerp( lerp( h00, h10, hFrac.x ), lerp( h01, h11, hFrac.x ), hFrac.y );
+	m1 /= cnt;
+	const float4 sigma = sqrt( max( m2 / cnt - m1 * m1, 0.0 ) );
+
+	const float panPx = length( ( prevUV - In.vTexCoord ) * g_vecChecker0.zw );
+	const float panFactor = saturate( ( panPx - 0.35 ) * 0.35 );
+
+	if ( bFresh )
+	{
+		const float4 slack = ( mx - mn ) * 0.20 + 0.003;
+		const float4 cMin = max( mn - slack, m1 - 1.85 * sigma );
+		const float4 cMax = min( mx + slack, m1 + 1.85 * sigma );
+		hist = clamp( hist, cMin, cMax );
+		const float wHist = min( g_vecResolve.w, lerp( 0.72, 0.55, panFactor ) );
+		return lerp( cur, hist, wHist );
+	}
+	else
+	{
+		// Keep full crisp previous raymarched sample softly clamped to 3x3 fresh bounds, and blend smoothly
+		// toward displaced-grid bilinear curFill during camera rotation to prevent horizontal scanline combing!
+		const float4 slack = ( mx - mn ) * 0.32 + 0.006;
+		hist = clamp( hist, mn - slack, mx + slack );
+		return lerp( hist, curFill, lerp( 0.04, 0.42, panFactor ) );
+	}
+#else
+	const float2 uvRaw = min( In.vTexCoord * g_vecCloudUVRect.xy, uvMax );
+
+	float4 cur = tex2Dlod( sRaw, float4( uvRaw, 0, 0 ) );
+	[branch]
+	if ( cur.a < 0.0 )
+	{
+		// HL2RPM: dilate valid sky/cloud values 1 texel into covered geometry borders so bilinear
+		// filtering in procsky_atmo_ps20b never blends with (0,0,0,-1) to cause black halos.
+		// Check 4 cardinal neighbors first (1-texel distance): straight sky edges resolve in 4 taps.
+		float4 dilSum = 0.0;
+		float dilCount = 0.0;
+		float4 nL = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( -texel.x, 0.0 ), 0.0, uvMax ), 0, 0 ) );
+		float4 nR = tex2Dlod( sRaw, float4( clamp( uvRaw + float2(  texel.x, 0.0 ), 0.0, uvMax ), 0, 0 ) );
+		float4 nU = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( 0.0, -texel.y ), 0.0, uvMax ), 0, 0 ) );
+		float4 nD = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( 0.0,  texel.y ), 0.0, uvMax ), 0, 0 ) );
+		if ( nL.a >= 0.0 ) { dilSum += nL; dilCount += 1.0; }
+		if ( nR.a >= 0.0 ) { dilSum += nR; dilCount += 1.0; }
+		if ( nU.a >= 0.0 ) { dilSum += nU; dilCount += 1.0; }
+		if ( nD.a >= 0.0 ) { dilSum += nD; dilCount += 1.0; }
+		if ( dilCount > 0.0 )
+			return dilSum / dilCount;
+
+		// Always check the 4 diagonals too (prevents blue/black sky halos around thin tree branches & concave corners when strafing!)
+		float4 d0 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( -texel.x, -texel.y ), 0.0, uvMax ), 0, 0 ) );
+		float4 d1 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2(  texel.x, -texel.y ), 0.0, uvMax ), 0, 0 ) );
+		float4 d2 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( -texel.x,  texel.y ), 0.0, uvMax ), 0, 0 ) );
+		float4 d3 = tex2Dlod( sRaw, float4( clamp( uvRaw + float2(  texel.x,  texel.y ), 0.0, uvMax ), 0, 0 ) );
+		if ( d0.a >= 0.0 ) { dilSum += d0; dilCount += 1.0; }
+		if ( d1.a >= 0.0 ) { dilSum += d1; dilCount += 1.0; }
+		if ( d2.a >= 0.0 ) { dilSum += d2; dilCount += 1.0; }
+		if ( d3.a >= 0.0 ) { dilSum += d3; dilCount += 1.0; }
+		if ( dilCount > 0.0 )
+			return dilSum / dilCount;
+		return float4( 0, 0, 0, -1 );
+	}
+
+	// 3x3 neighbourhood statistics (valid sky texels only, clamped inside active RT rect)
+	float4 mn = cur;
+	float4 mx = cur;
+	float4 m1 = cur;
+	float4 m2 = cur * cur;
+	float cnt = 1.0;
+	float4 sumTent = cur * 4.0;
+	float wTent = 4.0;
+	[unroll]
+	for ( int y = -1; y <= 1; y++ )
+	{
+		[unroll]
+		for ( int x = -1; x <= 1; x++ )
+		{
+			if ( x == 0 && y == 0 )
+				continue;
+			float4 s = tex2Dlod( sRaw, float4( clamp( uvRaw + float2( x, y ) * texel, 0.0, uvMax ), 0, 0 ) );
+			if ( s.a >= 0.0 )
+			{
+				mn = min( mn, s );
+				mx = max( mx, s );
+				m1 += s;
+				m2 += s * s;
+				cnt += 1.0;
+				const float w = ( x == 0 || y == 0 ) ? 2.0 : 1.0;
+				sumTent += s * w;
+				wTent += w;
+			}
+		}
+	}
+	float4 curFiltered = sumTent / wTent;
+	float4 curFallback = lerp( cur, curFiltered, 0.35 );
+
+	if ( g_vecResolve.w <= 0.0 )
+		return curFallback;
+
+	float3 rd = normalize( In.vecWorldRay );
+	float4 p = float4( rd * 1000.0, 1.0 );
+	float4 clip = float4( dot( g_matPrevVP[0], p ), dot( g_matPrevVP[1], p ), dot( g_matPrevVP[2], p ), dot( g_matPrevVP[3], p ) );
+	if ( clip.w <= 0.001 )
+		return curFallback;
+
+	float2 prevUV = ( clip.xy / clip.w ) * float2( 0.5, -0.5 ) + 0.5;
+	if ( any( prevUV < 0.0 ) || any( prevUV > 1.0 ) )
+		return curFallback;
+
+	// Validity-checked 5-tap sharpened Catmull-Rom history fetch (MJP/Jimenez): stops generational bilinear
+	// EMA smear across slow camera pans while rejecting any neighbor touching a covered geometry sentinel (a < 0).
+	const float2 histUV = min( prevUV * g_vecCloudUVRect.xy, uvMax );
+	const float2 samplePos = histUV / texel;
+	const float2 texPos1 = floor( samplePos - 0.5 ) + 0.5;
+	const float2 f = samplePos - texPos1;
+	const float2 w0 = f * ( -0.5 + f * ( 1.0 - 0.5 * f ) );
+	const float2 w1 = 1.0 + f * f * ( -2.5 + 1.5 * f );
+	const float2 w2 = f * ( 0.5 + f * ( 2.0 - 1.5 * f ) );
+	const float2 w3 = f * f * ( -0.5 + 0.5 * f );
+	const float2 w12 = w1 + w2;
+	const float2 tc0  = clamp( ( texPos1 - 1.0 ) * texel, 0.0, uvMax );
+	const float2 tc3  = clamp( ( texPos1 + 2.0 ) * texel, 0.0, uvMax );
+	const float2 tc12 = clamp( ( texPos1 + w2 / max( w12, 1e-4 ) ) * texel, 0.0, uvMax );
+
+	const float4 sC = tex2Dlod( sHistory, float4( tc12.x, tc12.y, 0, 0 ) );
+	const float4 sL = tex2Dlod( sHistory, float4( tc0.x,  tc12.y, 0, 0 ) );
+	const float4 sR = tex2Dlod( sHistory, float4( tc3.x,  tc12.y, 0, 0 ) );
+	const float4 sU = tex2Dlod( sHistory, float4( tc12.x, tc0.y,  0, 0 ) );
+	const float4 sD = tex2Dlod( sHistory, float4( tc12.x, tc3.y,  0, 0 ) );
+	if ( sC.a < 0.0 || sL.a < 0.0 || sR.a < 0.0 || sU.a < 0.0 || sD.a < 0.0 )
+		return curFallback;
+	const float wc = w12.x * w12.y;
+	const float wl = w0.x  * w12.y;
+	const float wr = w3.x  * w12.y;
+	const float wu = w12.x * w0.y;
+	const float wd = w12.x * w3.y;
+	float4 hist = ( sC * wc + sL * wl + sR * wr + sU * wu + sD * wd ) / max( wc + wl + wr + wu + wd, 1e-4 );
+	hist = float4( max( hist.rgb, 0.0 ), saturate( hist.a ) );
+
+	// Variance-clipped AABB keeps edges crisp while suppressing IGN shimmer
+	m1 /= cnt;
+	float4 sigma = sqrt( max( m2 / cnt - m1 * m1, 0.0 ) );
+	float4 slack = ( mx - mn ) * 0.12;
+	float4 cMin = max( mn - slack, m1 - 1.35 * sigma );
+	float4 cMax = min( mx + slack, m1 + 1.35 * sigma );
+	hist = clamp( hist, cMin, cMax );
+
+	// Zero stationary tent bleed (100% sharp current raymarch blended into Catmull-Rom history)
+	return lerp( cur, hist, g_vecResolve.w );
+#endif
+}

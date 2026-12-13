@@ -39,6 +39,9 @@ extern ITexture *g_viewscene_refractUpdateRT;
 extern bool g_bAllowMultipleRefractUpdatesPerScenePerFrame;
 bool DrawingShadowDepthView( void );
 bool DrawingMainView();
+bool DeferredHDRScene_IsActive();
+ITexture *GetDefRT_Scene();
+bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect );
 
 inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate = false )
 {
@@ -61,7 +64,10 @@ inline void UpdateRefractTexture( int x, int y, int w, int h, bool bForceUpdate 
 		rect.y = y;
 		rect.width = w;
 		rect.height = h;
-		pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
+		if ( DeferredHDRScene_IsActive() && pCurRT == GetDefRT_Scene() )
+			DeferredPostFX_BlitHDRToLDR( pRenderContext, pTexture, &rect, NULL );
+		else
+			pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &rect, NULL );
 
 		g_viewscene_refractUpdateFrame = gpGlobals->framecount;
 		g_viewscene_refractUpdateRT = pCurRT;
@@ -112,7 +118,10 @@ inline void UpdateScreenEffectTexture( int textureIndex, int x, int y, int w, in
 		destRect.height = clamp( destRect.height, 0, nDestHeight - destRect.y );
 	}
 
-	pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &srcRect, bDestFullScreen ? NULL : &destRect );
+	if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
+		DeferredPostFX_BlitHDRToLDR( pRenderContext, pTexture, &srcRect, bDestFullScreen ? NULL : &destRect );
+	else
+		pRenderContext->CopyRenderTargetToTextureEx( pTexture, 0, &srcRect, bDestFullScreen ? NULL : &destRect );
 	pRenderContext->SetFrameBufferCopyTexture( pTexture, textureIndex );
 
 	if ( pActualRect )

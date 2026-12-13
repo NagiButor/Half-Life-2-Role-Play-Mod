@@ -1,0 +1,457 @@
+//========= HL2RPM (Phase 6) ==================================================//
+//
+// SMAA 1x High Pixel Shader + Edge-Protected Ring-Free AMD CAS (DX9 SM 3.0)
+//   STATIC "PASS" "0..2":
+//     0 = Hybrid Color Edge Detection (discards non-edges for HW stencil masking)
+//     1 = Blending Weight Calculation (32px ortho + 8px diagonal + corner rounding)
+//     2 = Neighborhood Blending + Non-Edge AMD CAS + TPDF Sub-LSB Dither + Grain
+//
+// Loop exits live strictly in `for` headers (zero `break;` statements) so
+// D3DCOMPILER_47 never emits the ps_3_0 `break_ne -cN, -cN` infinite-loop bug.
+// Expects DX9 top-down AreaTex (160x560, bilinear, .rg) & SearchTex (66x33, point, .r).
+//
+//=============================================================================//
+
+// STATIC: "PASS" "0..2"
+
+#include "common_ps_fxc.h"
+#ifndef mad
+#define mad( a, b, c ) ( ( a ) * ( b ) + ( c ) )
+#endif
+
+#if PASS == 0
+sampler sColor  : register( s0 ); // Tonemapped sRGB scene (point/bilinear)
+#elif PASS == 1
+sampler sEdges  : register( s0 ); // Edge RT (RG, MUST be bilinear!)
+sampler sArea   : register( s1 ); // AreaTexDX9 (160x560, bilinear, .rg)
+sampler sSearch : register( s2 ); // SearchTex (66x33, point, .r)
+#else
+sampler sColor  : register( s0 ); // Tonemapped sRGB scene (bilinear)
+sampler sBlend  : register( s1 ); // Blend weights RT (RGBA, point/bilinear)
+#endif
+
+const float4 g_vecRTMetrics : register( c0 ); // (1/w, 1/h, w, h)
+const float4 g_vecParams    : register( c1 ); // x = sharpen (0..1), y = grain, z = frameIdx, w = threshold
+
+static const int    SMAA_MAX_SEARCH_STEPS_INT  = 8;
+static const int    SMAA_MAX_SEARCH_STEPS_DIAG = 4;
+static const float  SMAA_LOCAL_CONTRAST_ADAPT  = 2.0f;
+static const float  SMAA_CORNER_ROUNDING_NORM  = 0.25f;
+static const float  SMAA_AREATEX_MAX_DIST      = 16.0f;
+static const float  SMAA_AREATEX_MAX_DIST_DIAG = 20.0f;
+static const float2 SMAA_AREATEX_PIXEL_SIZE    = float2( 1.0f / 160.0f, 1.0f / 560.0f );
+static const float  SMAA_AREATEX_SUBTEX_SIZE   = 1.0f / 7.0f;
+static const float2 SMAA_SEARCHTEX_SIZE        = float2( 66.0f, 33.0f );
+static const float2 SMAA_SEARCHTEX_PACKED_SIZE = float2( 64.0f, 16.0f );
+
+struct PS_INPUT
+{
+	float2 vTexCoord : TEXCOORD0;
+#if PASS == 0
+	float4 vOffset0  : TEXCOORD1;
+	float4 vOffset1  : TEXCOORD2;
+	float4 vOffset2  : TEXCOORD3;
+#elif PASS == 1
+	float2 vPixCoord : TEXCOORD1;
+	float4 vOffset0  : TEXCOORD2;
+	float4 vOffset1  : TEXCOORD3;
+	float4 vOffset2  : TEXCOORD4;
+#else
+	float4 vOffset0  : TEXCOORD1;
+	float2 vScreenPos : VPOS;
+#endif
+};
+
+#if PASS == 0
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 threshold = g_vecParams.ww;
+	const float3 C = tex2Dlod( sColor, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb;
+
+	const float3 Cleft = tex2Dlod( sColor, float4( In.vOffset0.xy, 0.0f, 0.0f ) ).rgb;
+	const float3 tL = abs( C - Cleft );
+	const float dL = max( max( tL.r, tL.g ), tL.b );
+
+	const float3 Ctop = tex2Dlod( sColor, float4( In.vOffset0.zw, 0.0f, 0.0f ) ).rgb;
+	const float3 tT = abs( C - Ctop );
+	const float dT = max( max( tT.r, tT.g ), tT.b );
+
+	float2 edges = step( threshold, float2( dL, dT ) );
+	clip( dot( edges, float2( 1.0f, 1.0f ) ) - 1e-5f );
+
+	const float3 Cright = tex2Dlod( sColor, float4( In.vOffset1.xy, 0.0f, 0.0f ) ).rgb;
+	const float3 tR = abs( C - Cright );
+	const float dR = max( max( tR.r, tR.g ), tR.b );
+
+	const float3 Cbottom = tex2Dlod( sColor, float4( In.vOffset1.zw, 0.0f, 0.0f ) ).rgb;
+	const float3 tB = abs( C - Cbottom );
+	const float dB = max( max( tB.r, tB.g ), tB.b );
+
+	const float3 Cll = tex2Dlod( sColor, float4( In.vOffset2.xy, 0.0f, 0.0f ) ).rgb;
+	const float3 tLL = abs( Cleft - Cll );
+	const float dLL = max( max( tLL.r, tLL.g ), tLL.b );
+
+	const float3 Ctt = tex2Dlod( sColor, float4( In.vOffset2.zw, 0.0f, 0.0f ) ).rgb;
+	const float3 tTT = abs( Ctop - Ctt );
+	const float dTT = max( max( tTT.r, tTT.g ), tTT.b );
+
+	float2 maxDelta = max( float2( dL, dT ), float2( dR, dB ) );
+	maxDelta = max( maxDelta, float2( dLL, dTT ) );
+	const float finalDelta = max( maxDelta.x, maxDelta.y );
+
+	edges *= step( finalDelta, SMAA_LOCAL_CONTRAST_ADAPT * float2( dL, dT ) );
+	clip( dot( edges, float2( 1.0f, 1.0f ) ) - 1e-5f );
+
+	return float4( edges, 0.0f, 1.0f );
+}
+
+#elif PASS == 1
+
+float2 SMAADecodeDiagBilinearAccess( float2 e )
+{
+	e.r = e.r * abs( 5.0f * e.r - 5.0f * 0.75f );
+	return round( e );
+}
+
+float4 SMAADecodeDiagBilinearAccess4( float4 e )
+{
+	e.rb = e.rb * abs( 5.0f * e.rb - 5.0f * 0.75f );
+	return round( e );
+}
+
+float2 SMAASearchDiag1( float2 texcoord, float2 dir, out float2 e )
+{
+	float4 coord = float4( texcoord, -1.0f, 1.0f );
+	const float3 t = float3( g_vecRTMetrics.xy, 1.0f );
+	e = float2( 0.0f, 0.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_DIAG && coord.z < (float)( SMAA_MAX_SEARCH_STEPS_DIAG - 1 ) && coord.w > 0.9f; i++ )
+	{
+		coord.xyz = mad( t, float3( dir, 1.0f ), coord.xyz );
+		e = tex2Dlod( sEdges, float4( coord.xy, 0.0f, 0.0f ) ).rg;
+		coord.w = dot( e, float2( 0.5f, 0.5f ) );
+	}
+	return coord.zw;
+}
+
+float2 SMAASearchDiag2( float2 texcoord, float2 dir, out float2 e )
+{
+	float4 coord = float4( texcoord, -1.0f, 1.0f );
+	coord.x += 0.25f * g_vecRTMetrics.x;
+	const float3 t = float3( g_vecRTMetrics.xy, 1.0f );
+	e = float2( 0.0f, 0.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_DIAG && coord.z < (float)( SMAA_MAX_SEARCH_STEPS_DIAG - 1 ) && coord.w > 0.9f; i++ )
+	{
+		coord.xyz = mad( t, float3( dir, 1.0f ), coord.xyz );
+		e = tex2Dlod( sEdges, float4( coord.xy, 0.0f, 0.0f ) ).rg;
+		e = SMAADecodeDiagBilinearAccess( e );
+		coord.w = dot( e, float2( 0.5f, 0.5f ) );
+	}
+	return coord.zw;
+}
+
+float2 SMAAAreaDiag( float2 dist, float2 e )
+{
+	float2 texcoord = mad( float2( SMAA_AREATEX_MAX_DIST_DIAG, SMAA_AREATEX_MAX_DIST_DIAG ), e, dist );
+	texcoord = mad( SMAA_AREATEX_PIXEL_SIZE, texcoord, 0.5f * SMAA_AREATEX_PIXEL_SIZE );
+	texcoord.x += 0.5f;
+	return tex2Dlod( sArea, float4( texcoord, 0.0f, 0.0f ) ).rg;
+}
+
+float2 SMAACalculateDiagWeights( float2 texcoord, float2 e )
+{
+	float2 weights = float2( 0.0f, 0.0f );
+	float4 d;
+	float2 end;
+	if ( e.r > 0.0f )
+	{
+		d.xz = SMAASearchDiag1( texcoord, float2( -1.0f, 1.0f ), end );
+		d.x += ( end.y > 0.9f ) ? 1.0f : 0.0f;
+	}
+	else
+	{
+		d.xz = float2( 0.0f, 0.0f );
+	}
+	d.yw = SMAASearchDiag1( texcoord, float2( 1.0f, -1.0f ), end );
+
+	[branch]
+	if ( d.x + d.y > 2.0f )
+	{
+		const float4 coords = mad( float4( -d.x + 0.25f, d.x, d.y, -d.y - 0.25f ), g_vecRTMetrics.xyxy, texcoord.xyxy );
+		float4 c;
+		c.xy = tex2Dlod( sEdges, float4( coords.xy + float2( -g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).rg;
+		c.zw = tex2Dlod( sEdges, float4( coords.zw + float2(  g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).rg;
+		c.yxwz = SMAADecodeDiagBilinearAccess4( c.xyzw );
+		float2 cc = mad( float2( 2.0f, 2.0f ), c.xz, c.yw );
+		cc *= 1.0f - step( 0.9f, d.zw );
+		weights += SMAAAreaDiag( d.xy, cc );
+	}
+
+	d.xz = SMAASearchDiag2( texcoord, float2( -1.0f, -1.0f ), end );
+	if ( tex2Dlod( sEdges, float4( texcoord + float2( g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).r > 0.0f )
+	{
+		d.yw = SMAASearchDiag2( texcoord, float2( 1.0f, 1.0f ), end );
+		d.y += ( end.y > 0.9f ) ? 1.0f : 0.0f;
+	}
+	else
+	{
+		d.yw = float2( 0.0f, 0.0f );
+	}
+
+	[branch]
+	if ( d.x + d.y > 2.0f )
+	{
+		const float4 coords = mad( float4( -d.x, -d.x, d.y, d.y ), g_vecRTMetrics.xyxy, texcoord.xyxy );
+		float4 c;
+		c.x  = tex2Dlod( sEdges, float4( coords.xy + float2( -g_vecRTMetrics.x,  0.0f ), 0.0f, 0.0f ) ).g;
+		c.y  = tex2Dlod( sEdges, float4( coords.xy + float2(  0.0f, -g_vecRTMetrics.y ), 0.0f, 0.0f ) ).r;
+		c.zw = tex2Dlod( sEdges, float4( coords.zw + float2(  g_vecRTMetrics.x,  0.0f ), 0.0f, 0.0f ) ).gr;
+		float2 cc = mad( float2( 2.0f, 2.0f ), c.xz, c.yw );
+		cc *= 1.0f - step( 0.9f, d.zw );
+		weights += SMAAAreaDiag( d.xy, cc ).gr;
+	}
+
+	return weights;
+}
+
+float SMAASearchLength( float2 e, float offset )
+{
+	float2 scale = SMAA_SEARCHTEX_SIZE * float2( 0.5f, -1.0f );
+	float2 bias  = SMAA_SEARCHTEX_SIZE * float2( offset, 1.0f );
+	scale += float2( -1.0f,  1.0f );
+	bias  += float2(  0.5f, -0.5f );
+	scale *= 1.0f / SMAA_SEARCHTEX_SIZE;
+	bias  *= 1.0f / SMAA_SEARCHTEX_SIZE;
+	return tex2Dlod( sSearch, float4( mad( scale, e, bias ), 0.0f, 0.0f ) ).r;
+}
+
+float SMAASearchXLeft( float2 texcoord, float end )
+{
+	float2 e = float2( 0.0f, 1.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_INT && texcoord.x > end && e.g > 0.8281f && e.r == 0.0f; i++ )
+	{
+		e = tex2Dlod( sEdges, float4( texcoord, 0.0f, 0.0f ) ).rg;
+		texcoord = mad( -float2( 2.0f, 0.0f ), g_vecRTMetrics.xy, texcoord );
+	}
+	const float offset = mad( -( 255.0f / 127.0f ), SMAASearchLength( e, 0.0f ), 3.25f );
+	return mad( g_vecRTMetrics.x, offset, texcoord.x );
+}
+
+float SMAASearchXRight( float2 texcoord, float end )
+{
+	float2 e = float2( 0.0f, 1.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_INT && texcoord.x < end && e.g > 0.8281f && e.r == 0.0f; i++ )
+	{
+		e = tex2Dlod( sEdges, float4( texcoord, 0.0f, 0.0f ) ).rg;
+		texcoord = mad( float2( 2.0f, 0.0f ), g_vecRTMetrics.xy, texcoord );
+	}
+	const float offset = mad( -( 255.0f / 127.0f ), SMAASearchLength( e, 0.5f ), 3.25f );
+	return mad( -g_vecRTMetrics.x, offset, texcoord.x );
+}
+
+float SMAASearchYUp( float2 texcoord, float end )
+{
+	float2 e = float2( 1.0f, 0.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_INT && texcoord.y > end && e.r > 0.8281f && e.g == 0.0f; i++ )
+	{
+		e = tex2Dlod( sEdges, float4( texcoord, 0.0f, 0.0f ) ).rg;
+		texcoord = mad( -float2( 0.0f, 2.0f ), g_vecRTMetrics.xy, texcoord );
+	}
+	const float offset = mad( -( 255.0f / 127.0f ), SMAASearchLength( e.gr, 0.0f ), 3.25f );
+	return mad( g_vecRTMetrics.y, offset, texcoord.y );
+}
+
+float SMAASearchYDown( float2 texcoord, float end )
+{
+	float2 e = float2( 1.0f, 0.0f );
+	[loop]
+	for ( int i = 0; i < SMAA_MAX_SEARCH_STEPS_INT && texcoord.y < end && e.r > 0.8281f && e.g == 0.0f; i++ )
+	{
+		e = tex2Dlod( sEdges, float4( texcoord, 0.0f, 0.0f ) ).rg;
+		texcoord = mad( float2( 0.0f, 2.0f ), g_vecRTMetrics.xy, texcoord );
+	}
+	const float offset = mad( -( 255.0f / 127.0f ), SMAASearchLength( e.gr, 0.5f ), 3.25f );
+	return mad( -g_vecRTMetrics.y, offset, texcoord.y );
+}
+
+float2 SMAAArea( float2 dist, float e1, float e2 )
+{
+	float2 texcoord = mad( float2( SMAA_AREATEX_MAX_DIST, SMAA_AREATEX_MAX_DIST ), round( 4.0f * float2( e1, e2 ) ), dist );
+	texcoord = mad( SMAA_AREATEX_PIXEL_SIZE, texcoord, 0.5f * SMAA_AREATEX_PIXEL_SIZE );
+	return tex2Dlod( sArea, float4( texcoord, 0.0f, 0.0f ) ).rg;
+}
+
+void SMAADetectHorizontalCornerPattern( inout float2 weights, float4 texcoord, float2 d )
+{
+	const float2 leftRight = step( d.xy, d.yx );
+	float2 rounding = ( 1.0f - SMAA_CORNER_ROUNDING_NORM ) * leftRight;
+	rounding /= max( leftRight.x + leftRight.y, 1e-4f );
+	float2 factor = float2( 1.0f, 1.0f );
+	factor.x -= rounding.x * tex2Dlod( sEdges, float4( texcoord.xy + float2( 0.0f,  g_vecRTMetrics.y ), 0.0f, 0.0f ) ).r;
+	factor.x -= rounding.y * tex2Dlod( sEdges, float4( texcoord.zw + float2( g_vecRTMetrics.x,  g_vecRTMetrics.y ), 0.0f, 0.0f ) ).r;
+	factor.y -= rounding.x * tex2Dlod( sEdges, float4( texcoord.xy + float2( 0.0f, -2.0f * g_vecRTMetrics.y ), 0.0f, 0.0f ) ).r;
+	factor.y -= rounding.y * tex2Dlod( sEdges, float4( texcoord.zw + float2( g_vecRTMetrics.x, -2.0f * g_vecRTMetrics.y ), 0.0f, 0.0f ) ).r;
+	weights *= saturate( factor );
+}
+
+void SMAADetectVerticalCornerPattern( inout float2 weights, float4 texcoord, float2 d )
+{
+	const float2 leftRight = step( d.xy, d.yx );
+	float2 rounding = ( 1.0f - SMAA_CORNER_ROUNDING_NORM ) * leftRight;
+	rounding /= max( leftRight.x + leftRight.y, 1e-4f );
+	float2 factor = float2( 1.0f, 1.0f );
+	factor.x -= rounding.x * tex2Dlod( sEdges, float4( texcoord.xy + float2(  g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).g;
+	factor.x -= rounding.y * tex2Dlod( sEdges, float4( texcoord.zw + float2(  g_vecRTMetrics.x, g_vecRTMetrics.y ), 0.0f, 0.0f ) ).g;
+	factor.y -= rounding.x * tex2Dlod( sEdges, float4( texcoord.xy + float2( -2.0f * g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).g;
+	factor.y -= rounding.y * tex2Dlod( sEdges, float4( texcoord.zw + float2( -2.0f * g_vecRTMetrics.x, g_vecRTMetrics.y ), 0.0f, 0.0f ) ).g;
+	weights *= saturate( factor );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	float4 weights = float4( 0.0f, 0.0f, 0.0f, 0.0f );
+	const float2 e = tex2Dlod( sEdges, float4( In.vTexCoord, 0.0f, 0.0f ) ).rg;
+
+	[branch]
+	if ( e.g > 0.0f ) // Edge at north
+	{
+		weights.rg = SMAACalculateDiagWeights( In.vTexCoord, e );
+		[branch]
+		if ( weights.r == -weights.g )
+		{
+			float2 d;
+			float3 coords;
+			coords.x = SMAASearchXLeft( In.vOffset0.xy, In.vOffset2.x );
+			coords.y = In.vOffset1.y;
+			d.x = coords.x;
+			const float e1 = tex2Dlod( sEdges, float4( coords.xy, 0.0f, 0.0f ) ).r;
+
+			coords.z = SMAASearchXRight( In.vOffset0.zw, In.vOffset2.y );
+			d.y = coords.z;
+			d = abs( round( mad( g_vecRTMetrics.zz, d, -In.vPixCoord.xx ) ) );
+			const float2 sqrt_d = sqrt( d );
+			const float e2 = tex2Dlod( sEdges, float4( coords.zy + float2( g_vecRTMetrics.x, 0.0f ), 0.0f, 0.0f ) ).r;
+
+			weights.rg = SMAAArea( sqrt_d, e1, e2 );
+			coords.y = In.vTexCoord.y;
+			SMAADetectHorizontalCornerPattern( weights.rg, coords.xyzy, d );
+		}
+		else
+		{
+			return weights;
+		}
+	}
+
+	[branch]
+	if ( e.r > 0.0f ) // Edge at west
+	{
+		float2 d;
+		float3 coords;
+		coords.y = SMAASearchYUp( In.vOffset1.xy, In.vOffset2.z );
+		coords.x = In.vOffset0.x;
+		d.x = coords.y;
+		const float e1 = tex2Dlod( sEdges, float4( coords.xy, 0.0f, 0.0f ) ).g;
+
+		coords.z = SMAASearchYDown( In.vOffset1.zw, In.vOffset2.w );
+		d.y = coords.z;
+		d = abs( round( mad( g_vecRTMetrics.ww, d, -In.vPixCoord.yy ) ) );
+		const float2 sqrt_d = sqrt( d );
+		const float e2 = tex2Dlod( sEdges, float4( coords.xz + float2( 0.0f, g_vecRTMetrics.y ), 0.0f, 0.0f ) ).g;
+
+		weights.ba = SMAAArea( sqrt_d, e1, e2 );
+		coords.x = In.vTexCoord.x;
+		SMAADetectVerticalCornerPattern( weights.ba, coords.xyxz, d );
+	}
+
+	return weights;
+}
+
+#else
+
+float SMAAHash12( float2 p )
+{
+	float3 p3 = frac( float3( p.xyx ) * 0.1031f );
+	p3 += dot( p3, p3.yzx + 33.33f );
+	return frac( ( p3.x + p3.y ) * p3.z );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float2 rcpFrame = g_vecRTMetrics.xy;
+
+	float4 a;
+	const float4 blendC = tex2Dlod( sBlend, float4( uv, 0.0f, 0.0f ) );
+	[branch]
+	if ( g_vecParams.w > 0.5f )
+		return float4( saturate( blendC.rgb * 4.0f + blendC.aaa * float3( 4.0f, 0.0f, 4.0f ) ), 1.0f );
+	a.x  = tex2Dlod( sBlend, float4( In.vOffset0.xy, 0.0f, 0.0f ) ).a; // Right
+	a.y  = tex2Dlod( sBlend, float4( In.vOffset0.zw, 0.0f, 0.0f ) ).g; // Bottom
+	a.wz = blendC.xz;                                                  // Top, Left
+
+	float3 c;
+	[branch]
+	if ( dot( a, float4( 1.0f, 1.0f, 1.0f, 1.0f ) ) >= 1e-5f )
+	{
+		const bool h = max( a.x, a.z ) > max( a.y, a.w );
+		float4 blendingOffset = float4( 0.0f, a.y, 0.0f, a.w );
+		float2 blendingWeight = a.yw;
+		if ( h )
+		{
+			blendingOffset = float4( a.x, 0.0f, a.z, 0.0f );
+			blendingWeight = a.xz;
+		}
+		blendingWeight /= max( dot( blendingWeight, float2( 1.0f, 1.0f ) ), 1e-5f );
+		const float4 blendingCoord = mad( blendingOffset, float4( rcpFrame, -rcpFrame ), uv.xyxy );
+		c  = blendingWeight.x * tex2Dlod( sColor, float4( blendingCoord.xy, 0.0f, 0.0f ) ).rgb;
+		c += blendingWeight.y * tex2Dlod( sColor, float4( blendingCoord.zw, 0.0f, 0.0f ) ).rgb;
+	}
+	else
+	{
+		const float3 rgbM = tex2Dlod( sColor, float4( uv, 0.0f, 0.0f ) ).rgb;
+		c = rgbM;
+		// Edge-protected ring-free AMD CAS strictly on crisp non-SMAA texture interiors
+		[branch]
+		if ( g_vecParams.x > 0.001f )
+		{
+			const float3 rgbN = tex2Dlod( sColor, float4( uv + float2(  0.0f, -1.0f ) * rcpFrame, 0.0f, 0.0f ) ).rgb;
+			const float3 rgbS = tex2Dlod( sColor, float4( uv + float2(  0.0f,  1.0f ) * rcpFrame, 0.0f, 0.0f ) ).rgb;
+			const float3 rgbE = tex2Dlod( sColor, float4( uv + float2(  1.0f,  0.0f ) * rcpFrame, 0.0f, 0.0f ) ).rgb;
+			const float3 rgbW = tex2Dlod( sColor, float4( uv + float2( -1.0f,  0.0f ) * rcpFrame, 0.0f, 0.0f ) ).rgb;
+			const float3 mn = min( rgbM, min( min( rgbN, rgbS ), min( rgbE, rgbW ) ) );
+			const float3 mx = max( rgbM, max( max( rgbN, rgbS ), max( rgbE, rgbW ) ) );
+			const float3 diff = mx - mn;
+			const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
+			[branch]
+			if ( maxChanRange > 0.008f && maxChanRange < 0.65f )
+			{
+				const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.28f ) * ( 1.0f / 0.37f ) );
+				const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
+				const float3 wgt = -amp * ( g_vecParams.x * 0.28f * edgeDamp );
+				c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
+			}
+		}
+	}
+
+	// Triangular-PDF IGN sub-LSB dithering AFTER CAS & BEFORE optional grain (matches HL2RPM_FXAA)
+	{
+		const float ignA = frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) );
+		const float ignB = frac( 52.9829189f * frac( dot( In.vScreenPos + float2( 17.0f, 29.0f ), float2( 0.06711056f, 0.00583715f ) ) ) );
+		c = saturate( c + ( ignA - ignB ) * ( 0.85f / 255.0f ) );
+	}
+
+	[branch]
+	if ( g_vecParams.y > 0.0001f )
+	{
+		const float nGrain = SMAAHash12( floor( In.vScreenPos ) + g_vecParams.z * float2( 37.0f, 17.0f ) );
+		const float lum = dot( c, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		c = saturate( c + ( nGrain - 0.5f ) * g_vecParams.y * ( 0.35f + 2.6f * lum * ( 1.0f - lum ) ) );
+	}
+
+	return float4( c, 1.0f );
+}
+#endif

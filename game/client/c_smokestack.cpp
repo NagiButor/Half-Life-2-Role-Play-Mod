@@ -9,6 +9,7 @@
 #include "baseparticleentity.h"
 #include "particles_simple.h"
 #include "filesystem.h"
+#include "weather/weather_precip.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -386,9 +387,15 @@ void C_SmokeStack::StartRender( VMatrix &effectMatrix )
 
 void C_SmokeStack::QueueLightParametersInRenderer()
 {
+	const float flWeatherScale = clamp( WeatherPrecip_GetParticleLightScale( GetAbsOrigin() ), 0.0f, 1.0f );
+	CParticleLightInfo ambient = m_AmbientLight;
+	CParticleLightInfo dir = m_DirLight;
+	ambient.m_vColor *= flWeatherScale;
+	dir.m_vColor *= flWeatherScale;
+
 	m_Renderer.SetBaseColor( Vector( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f ) );
-	m_Renderer.SetAmbientLight( m_AmbientLight );
-	m_Renderer.SetDirectionalLight( m_DirLight );
+	m_Renderer.SetAmbientLight( ambient );
+	m_Renderer.SetDirectionalLight( dir );
 	m_flAlphaScale = (float)m_clrRender->a;
 } 
 

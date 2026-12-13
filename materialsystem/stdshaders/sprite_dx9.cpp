@@ -61,8 +61,6 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 	{
 		if ( g_pHardwareConfig->GetDXSupportLevel() < 90 )
 			return "Sprite_DX8";
-		if ( !GetDeferredExt() || !GetDeferredExt()->IsDeferredLightingEnabled() )
-			return "Sprite_DX9";
 		return 0;
 	}
 
@@ -169,7 +167,7 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		// Stunstick beams, world lamp halos behind hands) against opaque viewmodel/hand pixels in _rt_defProjDepth.
 		// For $ignorez non-glow sprites (weapon cores, beams, flashes), also occlude against solid world /
 		// third-person character bodies (sceneDepth >= 2.5) so they never shine through walls or the player's back.
-		const bool bOccludeVM = GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
+		const bool bOccludeVM = GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
 		const int nRenderMode = s_ppParams[SPRITERENDERMODE]->GetIntValue();
 		const bool bIsWorldGlowHalo = ( nRenderMode == kRenderGlow || nRenderMode == kRenderWorldGlow );
 		const bool bOccludeWorldNoZ = bOccludeVM && !bIsWorldGlowHalo && ( ( s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_IGNOREZ ) != 0 );

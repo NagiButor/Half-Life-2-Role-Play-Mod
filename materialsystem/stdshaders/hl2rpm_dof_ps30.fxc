@@ -1,0 +1,124 @@
+//========= HL2RPM ============================================================//
+//
+// Flicker-free Linear FP16 HDR Bokeh Depth of Field (deferred_postfx.cpp):
+//   - Thin-lens Circle of Confusion: coc = C * ( 1 / focus - 1 / depth ) px
+//   - 22-tap 2-ring concentric bokeh disk (6 inner + 16 outer) with static
+//     spatial IGN rotation (ZERO temporal shimmer without TAA!)
+//   - Linear FP16 HDR energy-preserving bokeh weighting: out-of-focus bright
+//     lamps/highlights form crisp circular bokeh orbs instead of dull grey blobs
+//   - Foreground protection: a tap contributes only if its own CoC reaches here
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+#include "hl2rpm_post_common.h"
+
+sampler sFrame				: register( s0 );	// linear FP16 HDR frame (or fallback LDR)
+sampler sDepth				: register( s1 );	// G-buffer linear depth
+
+const float4 g_vecTexel		: register( c0 );	// xy 1 / texture size, zw texture size
+const float4 g_vecDoF		: register( c1 );	// x circle scale C (px * units), y 1 / focus distance, z max radius (px), w debug
+const float4 g_vecDoF2		: register( c2 );	// x unused (static spatial IGN), y 1 = linear FP16 HDR input
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+	float3 vecWorldRay			: TEXCOORD1;
+	float2 vScreenPos			: VPOS;
+};
+
+// 22-tap concentric 2-ring bokeh kernel (6 inner at r = 0.45, 16 outer at r = 0.92):
+// xy = offset on unit disk, z = normalized radius
+#define DOF_TAPS 22
+static const float3 g_dofDisk[DOF_TAPS] =
+{
+	// Inner ring (6 taps, r = 0.45)
+	float3( +0.450000f, +0.000000f, 0.45f ),
+	float3( +0.225000f, +0.389711f, 0.45f ),
+	float3( -0.225000f, +0.389711f, 0.45f ),
+	float3( -0.450000f, +0.000000f, 0.45f ),
+	float3( -0.225000f, -0.389711f, 0.45f ),
+	float3( +0.225000f, -0.389711f, 0.45f ),
+	// Outer ring (16 taps, r = 0.92, offset by 11.25 deg)
+	float3( +0.902323f, +0.179483f, 0.92f ),
+	float3( +0.764952f, +0.511125f, 0.92f ),
+	float3( +0.511125f, +0.764952f, 0.92f ),
+	float3( +0.179483f, +0.902323f, 0.92f ),
+	float3( -0.179483f, +0.902323f, 0.92f ),
+	float3( -0.511125f, +0.764952f, 0.92f ),
+	float3( -0.764952f, +0.511125f, 0.92f ),
+	float3( -0.902323f, +0.179483f, 0.92f ),
+	float3( -0.902323f, -0.179483f, 0.92f ),
+	float3( -0.764952f, -0.511125f, 0.92f ),
+	float3( -0.511125f, -0.764952f, 0.92f ),
+	float3( -0.179483f, -0.902323f, 0.92f ),
+	float3( +0.179483f, -0.902323f, 0.92f ),
+	float3( +0.511125f, -0.764952f, 0.92f ),
+	float3( +0.764952f, -0.511125f, 0.92f ),
+	float3( +0.902323f, -0.179483f, 0.92f ),
+};
+
+float CircleOfConfusion( float depth )
+{
+	// Sky (< 0.1): infinitely far; viewmodel ([0.25, 2.4]): always sharp
+	if ( depth >= 0.1 && depth < 2.5 )
+		return 0.0;
+	const float invDepth = ( depth > 0.1 ) ? 1.0 / depth : 0.0;
+	return min( g_vecDoF.x * max( g_vecDoF.y - invDepth, 0.0 ), g_vecDoF.z );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float4 centerTap = tex2Dlod( sFrame, float4( uv, 0, 0 ) );
+	const float3 center = centerTap.rgb;
+	const float coc = CircleOfConfusion( tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x );
+
+	if ( g_vecDoF.w > 0.5 )
+	{
+		const float lum = dot( saturate( center ), float3( 0.299, 0.587, 0.114 ) );
+		return float4( lerp( lum.xxx * 0.6, float3( 1.0, 0.3, 0.1 ), saturate( coc / max( g_vecDoF.z, 1.0 ) ) ), centerTap.a );
+	}
+
+	[branch]
+	if ( coc < 0.5 )
+		return centerTap;
+
+	// Static spatial IGN rotation (NO frame counter -> zero temporal flicker without TAA)
+	const float noise = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
+	float s0, c0;
+	sincos( noise * 6.28318531, s0, c0 );
+	const float2 rotX = float2( c0, -s0 );
+	const float2 rotY = float2( s0, c0 );
+	const float2 cocTexel = coc * g_vecTexel.xy;
+	const bool bHDR = ( g_vecDoF2.y > 0.5 );
+
+	const float3 safeCenter = bHDR ? PostSanitizeHDR( center, 64.0 ) : PostDecodeInput( center, 0.0 );
+	// Energy-conserving area-weighted bokeh gather (linear FP16 HDR already preserves highlight energy physically
+	// without artificial 3x luma inflation that surged bloom & darkened auto-exposure during zoom/dialogs!)
+	float3 sum = safeCenter;
+	float wsum = 1.0;
+
+	[unroll]
+	for ( int i = 0; i < DOF_TAPS; i++ )
+	{
+		const float3 tap = g_dofDisk[i];
+		const float r = tap.z * coc;
+		const float2 tuv = saturate( uv + float2( dot( tap.xy, rotX ), dot( tap.xy, rotY ) ) * cocTexel );
+
+		const float3 sRaw = tex2Dlod( sFrame, float4( tuv, 0, 0 ) ).rgb;
+		const float3 s = bHDR ? PostSanitizeHDR( sRaw, 64.0 ) : PostDecodeInput( sRaw, 0.0 );
+		const float tcoc = CircleOfConfusion( tex2Dlod( sDepth, float4( tuv, 0, 0 ) ).x );
+
+		// Strictly reject sharp foreground & viewmodel (tcoc == 0) so weapons/pillars never bleed colored halos onto background!
+		float w = ( tcoc > 0.15 ) ? saturate( tcoc - r + 0.5 ) : 0.0;
+		const float ringAreaW = ( i < 6 ) ? 1.65 : 1.0;
+		w *= ringAreaW;
+		sum += s * w;
+		wsum += w;
+	}
+
+	// Smoothly blend out of crisp focus across coc 0.5..1.5px (eliminates hard depth-contour step!)
+	const float3 blurredLin = lerp( safeCenter, sum / max( wsum, 1e-4 ), smoothstep( 0.5, 1.5, coc ) );
+	return float4( bHDR ? blurredLin : PostLinearToSRGB( blurredLin ), centerTap.a );
+}

@@ -87,6 +87,8 @@
 #ifdef ASW_PROJECTED_TEXTURES
 #include "flashlighteffect.h"
 #endif
+#include "hl2rpm_forwardplus.h"
+#include "deferred/cdeferred_manager_client.h"
 #ifdef DYNAMIC_RTT_SHADOWS
 #include "debugoverlay_shared.h"
 #include "worldlight.h"
@@ -1657,9 +1659,9 @@ void CClientShadowMgr::LevelInitPreEntity()
 	m_bUpdatingDirtyShadows = false;
 
 #ifdef DYNAMIC_RTT_SHADOWS
-	// Default setting for this, can be overridden by shadow control entities
+	// Default setting for this, can be overridden by shadow control entities or Forward+
 #ifdef MAPBASE
-	SetShadowFromWorldLightsEnabled( false );
+	SetShadowFromWorldLightsEnabled( ForwardPlus_IsDynamicShadowsEnabled() );
 #else
 	SetShadowFromWorldLightsEnabled( true );
 #endif
@@ -4203,10 +4205,26 @@ bool CClientShadowMgr::DrawRenderToTextureShadow( unsigned short clientShadowHan
 		return false;
 	}
 
+	// Forward+ CSM: always evaluate RTT shadow suppression even when the entity is stationary
+	// (otherwise idle NPCs/props outdoors keep a stale RTT decal alongside their CSM shadow).
+	IClientRenderable *pRenderableCheck = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
+	C_BaseEntity *pOwnerCheck = pRenderableCheck ? pRenderableCheck->GetIClientUnknown()->GetBaseEntity() : NULL;
+	if ( pOwnerCheck && ForwardPlus_ShouldSuppressRTTShadow( pOwnerCheck ) )
+	{
+		shadowmgr->EnableShadow( shadow.m_ShadowHandle, false );
+		return false;
+	}
+	else
+	{
+		shadowmgr->EnableShadow( shadow.m_ShadowHandle, true );
+	}
+
 	if ( bNeedsRedraw || bDirtyTexture )
 	{
 		// shadow to be redrawn; for now, we'll always do it.
-		IClientRenderable *pRenderable = ClientEntityList().GetClientRenderableFromHandle( shadow.m_Entity );
+		IClientRenderable *pRenderable = pRenderableCheck;
+		C_BaseEntity *pOwnerEnt = pOwnerCheck;
+		const bool bIsLocalPlayerRTT = ( pOwnerEnt != NULL && pOwnerEnt == C_BasePlayer::GetLocalPlayer() );
 
 		CMatRenderContextPtr pRenderContext( materials );
 		
@@ -4220,8 +4238,16 @@ bool CClientShadowMgr::DrawRenderToTextureShadow( unsigned short clientShadowHan
 
 		pRenderContext->MatrixMode( MATERIAL_VIEW );
 		pRenderContext->LoadMatrix( shadowmgr->GetInfo( shadow.m_ShadowHandle ).m_WorldToShadow );
+
+		if ( bIsLocalPlayerRTT )
+			ForwardPlus_SetRenderingPlayerRTTShadow( true );
    
-		if ( DrawShadowHierarchy( pRenderable, shadow ) )
+		const bool bDrewHierarchy = DrawShadowHierarchy( pRenderable, shadow );
+
+		if ( bIsLocalPlayerRTT )
+			ForwardPlus_SetRenderingPlayerRTTShadow( false );
+
+		if ( bDrewHierarchy )
 		{
 			bDrewTexture = true;
 			if ( IsX360() )
@@ -4478,10 +4504,15 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 	PIXEVENT( pRenderContext, "Shadow Depth Textures" );
 
 #ifdef MAPBASE
-	// Clear stale fallback texture pointers before populating this frame's depth textures.
-	for ( int iSlot = INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST; iSlot < MAX_INT_RENDER_PARMS; ++iSlot )
+	// Clear stale fallback texture pointers before populating this frame's depth textures
+	// (only in Forward/Forward+ — Deferred mode repurposes these int renderparm slots!).
+	const bool bDeferredActive = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	if ( !bDeferredActive )
 	{
-		pRenderContext->SetIntRenderingParameter( iSlot, 0 );
+		for ( int iSlot = INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST; iSlot < MAX_INT_RENDER_PARMS; ++iSlot )
+		{
+			pRenderContext->SetIntRenderingParameter( iSlot, 0 );
+		}
 	}
 #endif
 
@@ -4514,18 +4545,21 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 			Assert(0);
 			shadowmgr->SetFlashlightDepthTexture( shadow.m_ShadowHandle, NULL, 0 );
 #ifdef MAPBASE
+			if ( !bDeferredActive )
+			{
 #if defined( _WIN64 ) || defined( PLATFORM_64BITS )
-			if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
-			{
-				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, 0 );
-				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, 0 );
-			}
+				if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
+				{
+					pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, 0 );
+					pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, 0 );
+				}
 #else
-			if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
-			{
-				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, 0 );
-			}
+				if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
+				{
+					pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, 0 );
+				}
 #endif
+			}
 #endif
 			continue;
 		}
@@ -4594,38 +4628,41 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 		view->UpdateShadowDepthTexture( m_DummyColorTexture, shadowDepthTexture, shadowView );
 
 #ifdef MAPBASE
+		if ( !bDeferredActive )
+		{
 #if defined( _WIN64 ) || defined( PLATFORM_64BITS )
-		// Store full 64-bit ITexture* across two 32-bit int render parameters (slots 12..19 -> up to 4 flashlights).
-		if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
-		{
-			const uintptr_t uPtr = reinterpret_cast<uintptr_t>( (ITexture*)shadowDepthTexture );
-			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, (int)(uint32)( uPtr & 0xFFFFFFFFu ) );
-			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, (int)(uint32)( uPtr >> 32 ) );
+			// Store full 64-bit ITexture* across two 32-bit int render parameters (slots 12..19 -> up to 4 flashlights).
+			if ( ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1 ) < MAX_INT_RENDER_PARMS )
+			{
+				const uintptr_t uPtr = reinterpret_cast<uintptr_t>( (ITexture*)shadowDepthTexture );
+				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2, (int)(uint32)( uPtr & 0xFFFFFFFFu ) );
+				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j * 2 + 1, (int)(uint32)( uPtr >> 32 ) );
 
-			const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
-			FlashlightState_t state;
-			// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
-			Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
+				const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+				FlashlightState_t state;
+				// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
+				Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
 
-			state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
+				state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
 
-			shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
-		}
+				shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
+			}
 #else
-		if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
-		{
-			pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, int((ITexture*)shadowDepthTexture) );
+			if ( j <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
+			{
+				pRenderContext->SetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + j, int((ITexture*)shadowDepthTexture) );
 
-			const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
-			FlashlightState_t state;
-			// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
-			Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
+				const FlashlightState_t &engineState = shadowmgr->GetFlashlightState( shadow.m_ShadowHandle );
+				FlashlightState_t state;
+				// Copy only the stock ABI prefix from engine.dll (never read out-of-bounds tail fields)
+				Q_memcpy( &state, &engineState, offsetof( FlashlightState_t, m_bOrtho ) );
 
-			state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
+				state.m_nShadowQuality = ( state.m_nShadowQuality & 0xFFFF ) | ( ( j + 1 ) << 16 );
 
-			shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
-		}
+				shadowmgr->UpdateFlashlightState( shadow.m_ShadowHandle, state );
+			}
 #endif
+		}
 #endif
 
 		// Associate the shadow depth texture and stencil bit with the flashlight for use during scene rendering

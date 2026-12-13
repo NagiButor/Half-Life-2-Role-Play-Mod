@@ -27,7 +27,7 @@ namespace RPMItemPreview
 }
 
 class IMaterialSystem;
-void InitItemPreviewRT( IMaterialSystem *pMaterialSystem );			// from CHL2RPMClientRenderTargets
+void InitItemPreviewRT( IMaterialSystem *pMaterialSystem = NULL );	// from InitDeferredRTs / CDeferredClientRenderTargets
 void ShutdownItemPreviewRT();		// from CHL2RPMClientRenderTargets
 void RPMItemPreview_Render();		// from CViewRender::RenderView, after the scene
 

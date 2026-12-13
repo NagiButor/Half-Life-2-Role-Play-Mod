@@ -21,7 +21,6 @@
 #include "materialsystem/itexture.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
-#include "hl2rpm_itempreview.h"
 #include "materialsystem/imaterialsystem.h"
 #include "detailobjectsystem.h"
 #include "tier0/vprof.h"
@@ -41,6 +40,7 @@
 #include "c_effects.h"
 #include "dlight.h"
 #include "iefx.h"
+#include "deferred_lights.h"
 #include "smoke_fog_overlay.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
@@ -85,7 +85,13 @@
 // Projective textures
 #include "C_Env_Projected_Texture.h"
 
+// HL2RPM: the fog takes the color of the weather / time of day
+#include "weather/weather_render.h"
 #include "hl2rpm_vitals.h"
+#include "hl2rpm_itempreview.h"
+#include "hl2rpm_forwardplus.h"
+#include "deferred/deferred_worldlists.h"
+#include "deferred/deferred_occlusion.h"
 #include "bsptreedata.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -154,8 +160,6 @@ static ConVar fog_maxdensityskybox( "fog_maxdensityskybox", "-1", FCVAR_CHEAT );
 static ConVar fog_colorskybox( "fog_colorskybox", "-1 -1 -1", FCVAR_CHEAT );
 static ConVar fog_enableskybox( "fog_enableskybox", "1", FCVAR_CHEAT );
 static ConVar fog_maxdensity( "fog_maxdensity", "-1", FCVAR_CHEAT );
-static ConVar fog_radial( "fog_radial", "-1", FCVAR_CHEAT );
-static ConVar fog_radialskybox( "fog_radialskybox", "-1", FCVAR_CHEAT );
 
 
 //-----------------------------------------------------------------------------
@@ -165,7 +169,7 @@ static ConVar r_debugcheapwater( "r_debugcheapwater", "0", FCVAR_CHEAT );
 #ifndef _X360
 static ConVar r_waterforceexpensive( "r_waterforceexpensive", "0", FCVAR_ARCHIVE );
 #endif
-static ConVar r_waterforcereflectentities( "r_waterforcereflectentities", "0", FCVAR_ARCHIVE );
+static ConVar r_waterforcereflectentities( "r_waterforcereflectentities", "0" );
 static ConVar r_WaterDrawRefraction( "r_WaterDrawRefraction", "1", 0, "Enable water refraction" );
 static ConVar r_WaterDrawReflection( "r_WaterDrawReflection", "1", 0, "Enable water reflection" );
 static ConVar r_ForceWaterLeaf( "r_ForceWaterLeaf", "1", 0, "Enable for optimization to water - considers view in leaf under water for purposes of culling" );
@@ -471,6 +475,28 @@ private:
 };
 
 //-----------------------------------------------------------------------------
+// Forward+ Cascaded Sun Shadow (CSM) / Local Lamp depth view
+//-----------------------------------------------------------------------------
+class CForwardPlusCSMView : public CRendering3dView
+{
+	DECLARE_CLASS( CForwardPlusCSMView, CRendering3dView );
+public:
+	CForwardPlusCSMView( CViewRender *pMainView )
+		: CRendering3dView( pMainView ), m_pRenderTarget( NULL ), m_pDepthTexture( NULL ), m_iCascade( 0 ), m_bWorldPass( true ), m_bIsLamp( false ) {}
+
+	void Setup( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pRenderTarget, ITexture *pDepthTexture, int iCascade, bool bWorldPass, bool bIsLamp = false );
+	void Draw();
+
+private:
+	Vector    m_vecVisOrigin;
+	ITexture *m_pRenderTarget;
+	ITexture *m_pDepthTexture;
+	int       m_iCascade;
+	bool      m_bWorldPass;
+	bool      m_bIsLamp;
+};
+
+//-----------------------------------------------------------------------------
 // Freeze frame. Redraws the frame at which it was enabled.
 //-----------------------------------------------------------------------------
 class CFreezeFrameView : public CRendering3dView
@@ -505,6 +531,7 @@ protected:
 	virtual void	PopView();
 
 	void			SSAO_DepthPass();
+	void			ForwardPlus_SceneDepthPass();
 	void			DrawDepthOfField();
 
 #ifdef MAPBASE
@@ -782,12 +809,23 @@ static inline unsigned long BuildEngineDrawWorldListFlags( unsigned nDrawFlags )
 		nEngineFlags &= ~( DRAWWORLDLISTS_DRAW_WATERSURFACE | DRAWWORLDLISTS_DRAW_REFRACTION | DRAWWORLDLISTS_DRAW_REFLECTION );
 	}
 
+	if ( nDrawFlags & DF_DEFERRED_GBUFFER_PASS )
+	{
+		nEngineFlags |= DRAWWORLDLISTS_DRAW_STRICTLYUNDERWATER | DRAWWORLDLISTS_DRAW_INTERSECTSWATER | DRAWWORLDLISTS_DRAW_STRICTLYABOVEWATER;
+		nEngineFlags &= ~( DRAWWORLDLISTS_DRAW_WATERSURFACE | DRAWWORLDLISTS_DRAW_REFRACTION | DRAWWORLDLISTS_DRAW_REFLECTION | DRAWWORLDLISTS_DRAW_SKYBOX );
+	}
+
 	return nEngineFlags;
 }
 
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
+// HL2RPM: the deferred views that must not draw the ropes with their opaque entities (the
+// G-buffer and shadow passes: the rope shader is a forward one; the main composite: it draws them
+// after the weather pass - see CBaseWorldViewDeferred::DrawExecute)
+bool g_bDeferredHoldRopes = false;
+
 static void SetClearColorToFogColor()
 {
 	unsigned char ucFogColor[3];
@@ -1166,6 +1204,23 @@ void CViewRender::DrawViewModels( const CViewSetup &view, bool drawViewmodel )
 		}
 
 		DrawRenderablesInList( opaqueViewModelList );
+
+		// Forward+ CSM Pass 1 (viewmodel): project static world sun shadows onto weapon & hands
+		if ( ForwardPlus_IsCSMActive() && opaqueViewModelList.Count() > 0 )
+		{
+			C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
+			if ( pLocal && ForwardPlus_ShouldReceiveWorldCSM( view.origin ) )
+			{
+				IMaterial *pModelCSM = ForwardPlus_PrepareCSMModelMaterial( view, true );
+				if ( pModelCSM )
+				{
+					modelrender->ForcedMaterialOverride( pModelCSM );
+					DrawRenderablesInList( opaqueViewModelList );
+					modelrender->ForcedMaterialOverride( NULL );
+				}
+			}
+		}
+
 		DrawRenderablesInList( translucentViewModelList, STUDIO_TRANSPARENCY );
 	}
 
@@ -1480,6 +1535,11 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 #endif
 	}
 
+	if ( viewID == VIEW_MAIN )
+	{
+		RenderForwardPlusCSM( view );
+	}
+
 	m_BaseDrawFlags = baseDrawFlags;
 
 	SetupCurrentView( view.origin, view.angles, viewID );
@@ -1610,20 +1670,8 @@ static void GetFogColor( fogparams_t *pFogParams, float *pColor )
 	}
 	else
 	{
-		const bool bUseHDR = ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
-		const bool bHasPrimaryHDR = bUseHDR && ( pFogParams->colorPrimaryHDR.GetR() || pFogParams->colorPrimaryHDR.GetG() || pFogParams->colorPrimaryHDR.GetB() );
-		const bool bHasSecondaryHDR = bUseHDR && ( pFogParams->colorSecondaryHDR.GetR() || pFogParams->colorSecondaryHDR.GetG() || pFogParams->colorSecondaryHDR.GetB() );
-
-		float flPrimaryColor[3] = {
-			(float)( bHasPrimaryHDR ? pFogParams->colorPrimaryHDR.GetR() : pFogParams->colorPrimary.GetR() ),
-			(float)( bHasPrimaryHDR ? pFogParams->colorPrimaryHDR.GetG() : pFogParams->colorPrimary.GetG() ),
-			(float)( bHasPrimaryHDR ? pFogParams->colorPrimaryHDR.GetB() : pFogParams->colorPrimary.GetB() )
-		};
-		float flSecondaryColor[3] = {
-			(float)( bHasSecondaryHDR ? pFogParams->colorSecondaryHDR.GetR() : pFogParams->colorSecondary.GetR() ),
-			(float)( bHasSecondaryHDR ? pFogParams->colorSecondaryHDR.GetG() : pFogParams->colorSecondary.GetG() ),
-			(float)( bHasSecondaryHDR ? pFogParams->colorSecondaryHDR.GetB() : pFogParams->colorSecondary.GetB() )
-		};
+		float flPrimaryColor[3] = { pFogParams->colorPrimary.GetR(), pFogParams->colorPrimary.GetG(), pFogParams->colorPrimary.GetB() };
+		float flSecondaryColor[3] = { pFogParams->colorSecondary.GetR(), pFogParams->colorSecondary.GetG(), pFogParams->colorSecondary.GetB() };
 
 		GetFogColorTransition( pFogParams, flPrimaryColor, flSecondaryColor );
 
@@ -1796,26 +1844,6 @@ static float GetFogMaxDensity( fogparams_t *pFogParams )
 		return pFogParams->maxdensity;
 }
 
-static bool GetFogRadial( fogparams_t *pFogParams )
-{
-	if ( cl_leveloverview.GetFloat() > 0 )
-		return false;
-
-	if ( !g_pClientMode->ShouldDrawFog() )
-		return false;
-
-	if ( fog_override.GetInt() )
-	{
-		if ( fog_radial.GetInt() != -1 )
-			return fog_radial.GetBool();
-	}
-
-	if ( !pFogParams )
-		return false;
-
-	return pFogParams->radial;
-}
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Returns the skybox fog color to use in rendering the current frame.
@@ -1836,17 +1864,6 @@ static void GetSkyboxFogColor( float *pColor )
 	}
 	else
 	{
-		const bool bUseHDR = ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
-		const bool bHasPrimaryHDR = bUseHDR && ( local->m_skybox3d.fog.colorPrimaryHDR.GetR() || local->m_skybox3d.fog.colorPrimaryHDR.GetG() || local->m_skybox3d.fog.colorPrimaryHDR.GetB() );
-		const bool bHasSecondaryHDR = bUseHDR && ( local->m_skybox3d.fog.colorSecondaryHDR.GetR() || local->m_skybox3d.fog.colorSecondaryHDR.GetG() || local->m_skybox3d.fog.colorSecondaryHDR.GetB() );
-
-		const float pr = (float)( bHasPrimaryHDR ? local->m_skybox3d.fog.colorPrimaryHDR.GetR() : local->m_skybox3d.fog.colorPrimary.GetR() );
-		const float pg = (float)( bHasPrimaryHDR ? local->m_skybox3d.fog.colorPrimaryHDR.GetG() : local->m_skybox3d.fog.colorPrimary.GetG() );
-		const float pb = (float)( bHasPrimaryHDR ? local->m_skybox3d.fog.colorPrimaryHDR.GetB() : local->m_skybox3d.fog.colorPrimary.GetB() );
-		const float sr = (float)( bHasSecondaryHDR ? local->m_skybox3d.fog.colorSecondaryHDR.GetR() : local->m_skybox3d.fog.colorSecondary.GetR() );
-		const float sg = (float)( bHasSecondaryHDR ? local->m_skybox3d.fog.colorSecondaryHDR.GetG() : local->m_skybox3d.fog.colorSecondary.GetG() );
-		const float sb = (float)( bHasSecondaryHDR ? local->m_skybox3d.fog.colorSecondaryHDR.GetB() : local->m_skybox3d.fog.colorSecondary.GetB() );
-
 		if( local->m_skybox3d.fog.blend )
 		{
 			//
@@ -1863,15 +1880,15 @@ static void GetSkyboxFogColor( float *pColor )
 			float flBlendFactor = 0.5 * forward.Dot( local->m_skybox3d.fog.dirPrimary ) + 0.5;
 						 
 			// FIXME: convert to linear colorspace
-			pColor[0] = pr * flBlendFactor + sr * ( 1 - flBlendFactor );
-			pColor[1] = pg * flBlendFactor + sg * ( 1 - flBlendFactor );
-			pColor[2] = pb * flBlendFactor + sb * ( 1 - flBlendFactor );
+			pColor[0] = local->m_skybox3d.fog.colorPrimary.GetR() * flBlendFactor + local->m_skybox3d.fog.colorSecondary.GetR() * ( 1 - flBlendFactor );
+			pColor[1] = local->m_skybox3d.fog.colorPrimary.GetG() * flBlendFactor + local->m_skybox3d.fog.colorSecondary.GetG() * ( 1 - flBlendFactor );
+			pColor[2] = local->m_skybox3d.fog.colorPrimary.GetB() * flBlendFactor + local->m_skybox3d.fog.colorSecondary.GetB() * ( 1 - flBlendFactor );
 		}
 		else
 		{
-			pColor[0] = pr;
-			pColor[1] = pg;
-			pColor[2] = pb;
+			pColor[0] = local->m_skybox3d.fog.colorPrimary.GetR();
+			pColor[1] = local->m_skybox3d.fog.colorPrimary.GetG();
+			pColor[2] = local->m_skybox3d.fog.colorPrimary.GetB();
 		}
 	}
 
@@ -1956,29 +1973,6 @@ static float GetSkyboxFogMaxDensity()
 	}
 	else
 		return local->m_skybox3d.fog.maxdensity;
-}
-
-static bool GetSkyboxFogRadial()
-{
-	C_BasePlayer *pbp = C_BasePlayer::GetLocalPlayer();
-	if ( !pbp )
-		return false;
-
-	CPlayerLocalData *local = &pbp->m_Local;
-
-	if ( cl_leveloverview.GetFloat() > 0 )
-		return false;
-
-	if ( !g_pClientMode->ShouldDrawFog() )
-		return false;
-
-	if ( fog_override.GetInt() )
-	{
-		if ( fog_radialskybox.GetInt() != -1 )
-			return fog_radialskybox.GetBool();
-	}
-
-	return local->m_skybox3d.fog.radial;
 }
 
 
@@ -4052,6 +4046,11 @@ void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceView
 			( m_pCustomVisibility ) ? m_pCustomVisibility->m_iForceViewLeaf : iForceViewLeaf, 
 			pVisData, bShadowDepth, pReflectionWaterHeight );
 
+		// HL2RPM: the material groups in the order of the engine's static meshes - with a lot of
+		// an open map in view the engine went over its 127 mesh changes a batch and dropped the
+		// rest of the world ("Too many vertex format changes in frame")
+		DeferredWorldLists_SortByMesh( m_pWorldRenderList );
+
 		if ( bUseCache && !pVisData )
 		{
 			g_WorldListCache.Add( *this, m_pWorldRenderList, m_pWorldListInfo );
@@ -4066,6 +4065,186 @@ void CRendering3dView::BuildWorldRenderLists( bool bDrawEntities, int iForceView
 	{
 		UpdateRenderablesOpacity();
 	}
+}
+
+
+//-----------------------------------------------------------------------------
+// HL2RPM: the leaves of the map in the frustum of this view, without the engine's world lists
+// (see the declaration). The engine's BuildWorldLists walks the tree, gathers every surface of the
+// leaves in sight and sorts them, and a lamp's shadow view also had to set the visibility up for
+// it first (0.4 ms a light): 10 lamp shadows and the cascades spent ~11 ms a frame on lists of
+// surfaces nobody drew - the world of a shadow map comes from deferred_worldmesh.cpp. Here: the
+// leaves inside the box of the frustum (ISpatialQuery), those outside the frustum dropped by
+// their bounds. The renderables of the leaves are culled by the frustum one by one as before; no
+// visibility test - more of them can be drawn than the potentially visible set allowed, all
+// behind what the light sees first (the shadow map is the same).
+//-----------------------------------------------------------------------------
+class CShadowLeafCollector : public ISpatialLeafEnumerator
+{
+public:
+	CShadowLeafCollector( CUtlVector< LeafIndex_t > &leaves ) : m_Leaves( leaves ) {}
+	virtual bool EnumerateLeaf( int leaf, intp context )
+	{
+		Vector vecMins, vecMaxs;
+		bool bSolid = false;
+		if ( DeferredOcclusion_GetLeafBounds( leaf, vecMins, vecMaxs, bSolid ) )
+		{
+			if ( bSolid || engine->CullBox( vecMins, vecMaxs ) )
+				return true;
+		}
+		m_Leaves.AddToTail( (LeafIndex_t)leaf );
+		return true;
+	}
+	CUtlVector< LeafIndex_t > &m_Leaves;
+};
+
+// The leaves of a view that stays where it is (a lamp's shadow views) are kept: they cost ~0.3 ms a
+// view to find (a box of a big lamp holds thousands of leaves)
+struct ShadowLeafCacheEntry_t
+{
+	Vector vecOrigin;
+	QAngle angAngles;
+	float flFov, flNear, flFar, flAspect;
+	const model_t *pWorld;
+	int iLastUsedFrame;
+	CUtlVector< LeafIndex_t > leaves;
+};
+static CUtlVector< ShadowLeafCacheEntry_t * > s_ShadowLeafCache;
+#define SHADOW_LEAF_CACHE_SIZE 96
+
+void ClearShadowLeafCache()
+{
+	s_ShadowLeafCache.PurgeAndDeleteElements();
+}
+
+bool CRendering3dView::BuildLeafListsOnly()
+{
+	VPROF_BUDGET( "BuildLeafListsOnly", VPROF_BUDGETGROUP_WORLD_RENDERING );
+	Assert( !m_pWorldRenderList && !m_pWorldListInfo );
+
+	Vector vecTest;
+	bool bSolid;
+	if ( !DeferredOcclusion_GetLeafBounds( 0, vecTest, vecTest, bSolid ) )
+		return false;
+
+	// a view seen before (perspective views only: the cascades follow the camera)
+	const model_t *pWorld = modelinfo->GetModel( 1 );
+	ShadowLeafCacheEntry_t *pCached = NULL;
+	if ( !m_bOrtho )
+	{
+		for ( int i = 0; i < s_ShadowLeafCache.Count(); i++ )
+		{
+			ShadowLeafCacheEntry_t *e = s_ShadowLeafCache[i];
+			if ( e->pWorld == pWorld && e->vecOrigin == origin && e->angAngles == angles && e->flFov == fov
+				&& e->flNear == zNear && e->flFar == zFar && e->flAspect == m_flAspectRatio )
+			{
+				pCached = e;
+				break;
+			}
+		}
+	}
+	if ( pCached )
+	{
+		pCached->iLastUsedFrame = gpGlobals->framecount;
+		m_pMainView->IncWorldListsNumber();
+		const int nLeaves = pCached->leaves.Count();
+		ClientWorldListInfo_t exemplar;
+		exemplar.m_LeafCount = Max( nLeaves, 1 );
+		m_pWorldListInfo = ClientWorldListInfo_t::AllocPooled( exemplar );
+		m_pWorldListInfo->m_ViewFogVolume = -1;
+		m_pWorldListInfo->m_LeafCount = nLeaves;
+		for ( int i = 0; i < nLeaves; i++ )
+		{
+			m_pWorldListInfo->m_pLeafList[i] = pCached->leaves[i];
+			m_pWorldListInfo->m_pLeafFogVolume[i] = -1;
+			m_pWorldListInfo->m_pActualLeafIndex[i] = pCached->leaves[i];
+		}
+		return true;
+	}
+
+	// the box of the frustum's corners (a little bigger: the leaves are tested against the frustum)
+	Vector vecForward, vecRight, vecUp;
+	AngleVectors( angles, &vecForward, &vecRight, &vecUp );
+	Vector vecMins, vecMaxs;
+	ClearBounds( vecMins, vecMaxs );
+	const float flDist[2] = { zNear, zFar };
+	for ( int i = 0; i < 2; i++ )
+	{
+		float flX0, flX1, flY0, flY1;
+		if ( m_bOrtho )
+		{
+			flX0 = m_OrthoLeft; flX1 = m_OrthoRight;
+			flY0 = m_OrthoTop; flY1 = m_OrthoBottom;
+		}
+		else
+		{
+			const float flHalfX = tanf( DEG2RAD( Clamp( fov, 1.0f, 179.0f ) * 0.5f ) ) * fabsf( flDist[i] ) * 1.05f;
+			const float flHalfY = flHalfX / Max( m_flAspectRatio, 0.01f );
+			flX0 = -flHalfX; flX1 = flHalfX;
+			flY0 = -flHalfY; flY1 = flHalfY;
+		}
+		const float flXs[2] = { flX0, flX1 };
+		const float flYs[2] = { flY0, flY1 };
+		for ( int x = 0; x < 2; x++ )
+		{
+			for ( int y = 0; y < 2; y++ )
+			{
+				const Vector vecCorner = origin + vecForward * flDist[i] + vecRight * flXs[x] + vecUp * flYs[y];
+				AddPointToBounds( vecCorner, vecMins, vecMaxs );
+			}
+		}
+	}
+	vecMins -= Vector( 16, 16, 16 );
+	vecMaxs += Vector( 16, 16, 16 );
+
+	static CUtlVector< LeafIndex_t > s_Leaves;
+	s_Leaves.RemoveAll();
+	CShadowLeafCollector collector( s_Leaves );
+	engine->GetBSPTreeQuery()->EnumerateLeavesInBox( vecMins, vecMaxs, &collector, 0 );
+
+	if ( !m_bOrtho )
+	{
+		// keep it (the least recently used entry makes room)
+		ShadowLeafCacheEntry_t *e = NULL;
+		if ( s_ShadowLeafCache.Count() < SHADOW_LEAF_CACHE_SIZE )
+		{
+			e = new ShadowLeafCacheEntry_t;
+			s_ShadowLeafCache.AddToTail( e );
+		}
+		else
+		{
+			e = s_ShadowLeafCache[0];
+			for ( int i = 1; i < s_ShadowLeafCache.Count(); i++ )
+			{
+				if ( s_ShadowLeafCache[i]->iLastUsedFrame < e->iLastUsedFrame )
+					e = s_ShadowLeafCache[i];
+			}
+		}
+		e->vecOrigin = origin;
+		e->angAngles = angles;
+		e->flFov = fov;
+		e->flNear = zNear;
+		e->flFar = zFar;
+		e->flAspect = m_flAspectRatio;
+		e->pWorld = pWorld;
+		e->iLastUsedFrame = gpGlobals->framecount;
+		e->leaves.CopyArray( s_Leaves.Base(), s_Leaves.Count() );
+	}
+
+	m_pMainView->IncWorldListsNumber();
+
+	ClientWorldListInfo_t exemplar;
+	exemplar.m_LeafCount = Max( s_Leaves.Count(), 1 );
+	m_pWorldListInfo = ClientWorldListInfo_t::AllocPooled( exemplar );
+	m_pWorldListInfo->m_ViewFogVolume = -1;
+	m_pWorldListInfo->m_LeafCount = s_Leaves.Count();
+	for ( int i = 0; i < s_Leaves.Count(); i++ )
+	{
+		m_pWorldListInfo->m_pLeafList[i] = s_Leaves[i];
+		m_pWorldListInfo->m_pLeafFogVolume[i] = -1;
+		m_pWorldListInfo->m_pActualLeafIndex[i] = s_Leaves[i];
+	}
+	return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -4661,7 +4840,8 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 			//
 			// Ropes and particles
 			//
-			RopeManager()->DrawRenderCache( bShadowDepth );
+			if ( !g_bDeferredHoldRopes )
+				RopeManager()->DrawRenderCache( bShadowDepth );
 			g_pParticleSystemMgr->DrawRenderCache( bShadowDepth );
 
 			return;
@@ -4802,8 +4982,76 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 	//
 	// Ropes and particles
 	//
-	RopeManager()->DrawRenderCache( DepthMode );
+	if ( !g_bDeferredHoldRopes )
+		RopeManager()->DrawRenderCache( DepthMode );
 	g_pParticleSystemMgr->DrawRenderCache( DepthMode );
+}
+
+//-----------------------------------------------------------------------------
+// Non-mutating opaque renderables pass for Forward+ CSM & scene-depth capture
+//-----------------------------------------------------------------------------
+void CRendering3dView::DrawOpaqueRenderablesSimple( ERenderDepthMode DepthMode, bool bDrawBrush, bool bDrawStaticProps, bool bDrawDynamicEntities )
+{
+	if ( !m_pRenderablesList || !m_pMainView->ShouldDrawEntities() || !r_drawopaquerenderables.GetBool() )
+		return;
+
+	const bool bShadowDepth = ( DepthMode == DEPTH_MODE_SHADOW );
+	const bool bCSM = ForwardPlus_IsRenderingCSM();
+	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+	bool bDrewLocalPlayer = false;
+
+	if ( bDrawBrush )
+	{
+		CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_BRUSH];
+		CClientRenderablesList::CEntry *pEnd = pBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_BRUSH];
+		DrawOpaqueRenderables_DrawBrushModels( pBegin, pEnd, DepthMode );
+	}
+
+	if ( bDrawStaticProps )
+	{
+		for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+		{
+			CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_STATIC_HUGE + 2 * bucket];
+			CClientRenderablesList::CEntry *pEnd = pBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_STATIC_HUGE + 2 * bucket];
+			DrawOpaqueRenderables_DrawStaticProps( pBegin, pEnd, DepthMode );
+		}
+	}
+
+	if ( bDrawDynamicEntities )
+	{
+		for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+		{
+			CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+			CClientRenderablesList::CEntry *pEnd = pBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+			for ( CClientRenderablesList::CEntry *it = pBegin; it < pEnd; ++it )
+			{
+				if ( !it->m_pRenderable )
+					continue;
+				C_BaseEntity *pEnt = it->m_pRenderable->GetIClientUnknown()->GetBaseEntity();
+				if ( pEnt && pEnt == pLocalPlayer )
+				{
+					if ( bCSM && !ForwardPlus_IsPlayerShadowEnabled() )
+						continue;
+					bDrewLocalPlayer = true;
+				}
+				else if ( bShadowDepth && bCSM && pEnt )
+				{
+					if ( pEnt->IsEffectActive( EF_NOSHADOW ) || pEnt->ShadowCastType() == SHADOWS_NONE )
+						continue;
+				}
+				DrawOpaqueRenderable( it->m_pRenderable, ( it->m_TwoPass != 0 ), DepthMode );
+			}
+		}
+
+		if ( bShadowDepth && bCSM && !bDrewLocalPlayer && ForwardPlus_IsPlayerShadowEnabled() &&
+			 pLocalPlayer && pLocalPlayer->IsAlive() && !pLocalPlayer->IsEffectActive( EF_NODRAW ) && pLocalPlayer->GetModel() )
+		{
+			DrawOpaqueRenderable( pLocalPlayer, false, DEPTH_MODE_SHADOW );
+		}
+	}
+
+	float white[3] = { 1.0f, 1.0f, 1.0f };
+	render->SetColorModulation( white );
 }
 
 
@@ -5100,7 +5348,13 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 		case VIEW_INTRO_CAMERA:
 		case VIEW_INTRO_PLAYER:
 #endif
-			UpdateFullScreenDepthTexture();
+			{
+				extern bool DeferredShouldUpdateFullScreenDepth();
+				if ( DeferredShouldUpdateFullScreenDepth() )
+					UpdateFullScreenDepthTexture();
+				else
+					materials->GetRenderContext()->SetFullScreenDepthTextureValidityFlag( false );
+			}
 			break;
 
 		default:
@@ -5287,17 +5541,59 @@ void CRendering3dView::EnableWorldFog( void )
 	{
 		float fogColor[3];
 		GetFogColor( pFogParams, fogColor );
+		// HL2RPM: the map's fog color is a fixed daylight color - with the weather system the
+		// distant world fades into the current sky light instead (at night it was washed in
+		// a glowing grey, while the 3D skybox already took the weather's color)
+		if ( !fog_override.GetInt() )
+			WeatherRender_GetSkyboxFogColor( fogColor );
 		pRenderContext->FogMode( MATERIAL_FOG_LINEAR );
 		pRenderContext->FogColor3fv( fogColor );
 		pRenderContext->FogStart( GetFogStart( pFogParams ) );
 		pRenderContext->FogEnd( GetFogEnd( pFogParams ) );
 		pRenderContext->FogMaxDensity( GetFogMaxDensity( pFogParams ) );
-		pRenderContext->FogRadial( GetFogRadial( pFogParams ) );
 	}
 	else
 	{
 		pRenderContext->FogMode( MATERIAL_FOG_NONE );
 	}
+}
+
+
+//-----------------------------------------------------------------------------
+// HL2RPM: the weather's height fog is added to the lit opaque scene by a screen pass
+// (weather_post_ps30). What is drawn after it - water, particles, glass, translucent
+// models - had none: crisp, saturated shapes in a foggy scene. For those the fog the
+// shaders apply themselves is set to the weather's (denser of the two when the map has
+// fog of its own), in the weather's fog color.
+//-----------------------------------------------------------------------------
+bool CRendering3dView::EnableWorldFogWithWeather( void )
+{
+	float flStart, flEnd, flMaxDensity;
+	float fogColor[3];
+	if ( !WeatherRender_GetForwardFog( flStart, flEnd, flMaxDensity ) || !WeatherRender_GetSkyboxFogColor( fogColor ) )
+		return false;
+
+	fogparams_t *pFogParams = NULL;
+	C_BasePlayer *pbp = C_BasePlayer::GetLocalPlayer();
+	if ( pbp )
+		pFogParams = pbp->GetFogParams();
+
+	if ( GetFogEnable( pFogParams ) )
+	{
+		if ( fog_override.GetInt() )
+			GetFogColor( pFogParams, fogColor );
+		flStart = MIN( flStart, GetFogStart( pFogParams ) );
+		flEnd = MIN( flEnd, GetFogEnd( pFogParams ) );
+		flMaxDensity = MAX( flMaxDensity, GetFogMaxDensity( pFogParams ) );
+	}
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->FogMode( MATERIAL_FOG_LINEAR );
+	pRenderContext->FogColor3fv( fogColor );
+	pRenderContext->FogStart( flStart );
+	pRenderContext->FogEnd( flEnd );
+	pRenderContext->FogMaxDensity( flMaxDensity );
+	return true;
 }
 
 
@@ -5400,7 +5696,6 @@ void CSkyboxView::Enable3dSkyboxFog( void )
 		pRenderContext->FogStart( GetSkyboxFogStart() * scale );
 		pRenderContext->FogEnd( GetSkyboxFogEnd() * scale );
 		pRenderContext->FogMaxDensity( GetSkyboxFogMaxDensity() );
-		pRenderContext->FogRadial( GetSkyboxFogRadial() );
 	}
 	else
 	{
@@ -5856,6 +6151,224 @@ void CShadowDepthView::Draw()
 #endif
 }
 
+//-----------------------------------------------------------------------------
+// Forward+ Cascaded Sun Shadows (CSM) & Local Lamp depth view
+//-----------------------------------------------------------------------------
+void CForwardPlusCSMView::Setup( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pRenderTarget, ITexture *pDepthTexture, int iCascade, bool bWorldPass, bool bIsLamp )
+{
+	BaseClass::Setup( shadowViewIn );
+	m_vecVisOrigin = vecVisOrigin;
+	m_pRenderTarget = pRenderTarget;
+	m_pDepthTexture = pDepthTexture;
+	m_iCascade = iCascade;
+	m_bWorldPass = bWorldPass;
+	m_bIsLamp = bIsLamp;
+}
+
+void CForwardPlusCSMView::Draw()
+{
+	VPROF_BUDGET( "CForwardPlusCSMView::Draw", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
+
+	int savedViewID = g_CurrentViewID;
+
+	unsigned int visFlags = 0;
+	if ( m_bIsLamp )
+	{
+		Vector visPts[2] = { origin, m_vecVisOrigin };
+		render->ViewSetupVisEx( false, 2, visPts, visFlags );
+	}
+	else
+	{
+		const bool bUseNoVis = m_bWorldPass;
+		render->ViewSetupVisEx( bUseNoVis, 1, &m_vecVisOrigin, visFlags );
+	}
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->ClearColor3ub( 0xFF, 0xFF, 0xFF );
+	if ( m_bIsLamp )
+		pRenderContext->SetShadowDepthBiasFactors( m_bWorldPass ? 1.8f : 1.25f, m_bWorldPass ? 0.00015f : 0.00006f );
+	else
+		pRenderContext->SetShadowDepthBiasFactors( m_bWorldPass ? 2.0f : 1.35f, m_bWorldPass ? 0.00015f : 0.00008f );
+	pRenderContext.SafeRelease();
+
+	render->Push3DView( (*this), VIEW_CLEAR_DEPTH, m_pRenderTarget, GetFrustum(), m_pDepthTexture );
+
+	{
+		CMatRenderContextPtr pCtx( materials );
+		VMatrix matView, matProj;
+		pCtx->GetMatrix( MATERIAL_VIEW, &matView );
+		pCtx->GetMatrix( MATERIAL_PROJECTION, &matProj );
+		if ( m_bIsLamp )
+			ForwardPlus_RecordLampMatrix( m_iCascade, m_bWorldPass, matView, matProj );
+		else
+			ForwardPlus_RecordCSMMatrix( m_iCascade, m_bWorldPass, matView, matProj );
+	}
+
+	SetupCurrentView( origin, angles, VIEW_SHADOW_DEPTH_TEXTURE );
+
+	MDLCACHE_CRITICAL_SECTION();
+
+	const int iForceLeaf = enginetrace ? enginetrace->GetLeafContainingPoint( m_vecVisOrigin ) : -1;
+	BuildWorldRenderLists( true, iForceLeaf, false, true );
+	BuildRenderableRenderLists( VIEW_SHADOW_DEPTH_TEXTURE );
+
+	m_DrawFlags = m_pMainView->GetBaseDrawFlags() | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;
+
+	if ( m_bWorldPass )
+	{
+		DrawWorld( 0.0f );
+		modelrender->ForcedMaterialOverride( NULL, OVERRIDE_DEPTH_WRITE );
+		DrawOpaqueRenderablesSimple( DEPTH_MODE_SHADOW, true, true, false );
+		modelrender->ForcedMaterialOverride( 0 );
+	}
+	else
+	{
+		ForwardPlus_SetRenderingCSM( true );
+		modelrender->ForcedMaterialOverride( NULL, OVERRIDE_DEPTH_WRITE );
+		DrawOpaqueRenderablesSimple( DEPTH_MODE_SHADOW, false, false, true );
+		modelrender->ForcedMaterialOverride( 0 );
+		ForwardPlus_SetRenderingCSM( false );
+		if ( C_BasePlayer *pPl = C_BasePlayer::GetLocalPlayer() )
+		{
+			pPl->InvalidateBoneCache();
+		}
+	}
+
+	m_DrawFlags = 0;
+
+	render->PopView( GetFrustum() );
+	g_CurrentViewID = savedViewID;
+}
+
+void CViewRender::RenderForwardPlusCSM( const CViewSetup &mainView )
+{
+	if ( !ForwardPlus_IsDynamicShadowsEnabled() )
+		return;
+
+	// 1. Cascaded Sun Shadow Maps (outdoors)
+	ForwardPlus_CSMCascade_t cascades[FORWARDPLUS_CSM_CASCADES];
+	if ( ForwardPlus_BeginCSMFrame( mainView, cascades ) )
+	{
+		for ( int i = 0; i < FORWARDPLUS_CSM_CASCADES; ++i )
+		{
+			ITexture *pDummyRT = ForwardPlus_GetCSMDummyTexture( i );
+			if ( !pDummyRT )
+				continue;
+
+			const ForwardPlus_CSMCascade_t &c = cascades[i];
+
+			if ( c.bUpdateWorld )
+			{
+				ITexture *pWorldDepth = ForwardPlus_GetCSMDepthTexture( i, true );
+				if ( pWorldDepth )
+				{
+					CViewSetup shadowView;
+					shadowView.x = 0;
+					shadowView.y = 0;
+					shadowView.width = c.nResolution;
+					shadowView.height = c.nResolution;
+					shadowView.fov = 90.0f;
+					shadowView.fovViewmodel = 90.0f;
+					shadowView.m_flAspectRatio = 1.0f;
+					shadowView.m_bOrtho = true;
+					shadowView.m_OrthoLeft = -c.flWorldHalfExtent;
+					shadowView.m_OrthoRight = c.flWorldHalfExtent;
+					shadowView.m_OrthoTop = -c.flWorldHalfExtent;
+					shadowView.m_OrthoBottom = c.flWorldHalfExtent;
+					shadowView.origin = c.vecWorldOrigin;
+					shadowView.angles = c.angSun;
+					shadowView.zNear = c.flWorldZNear;
+					shadowView.zFar = c.flWorldZFar;
+					shadowView.m_bDoBloomAndToneMapping = false;
+
+					CRefPtr<CForwardPlusCSMView> pWorldView = new CForwardPlusCSMView( this );
+					pWorldView->Setup( shadowView, mainView.origin, pDummyRT, pWorldDepth, i, true, false );
+					AddViewToScene( pWorldView );
+				}
+			}
+
+			{
+				ITexture *pDynDepth = ForwardPlus_GetCSMDepthTexture( i, false );
+				if ( pDynDepth )
+				{
+					CViewSetup shadowView;
+					shadowView.x = 0;
+					shadowView.y = 0;
+					shadowView.width = c.nResolution;
+					shadowView.height = c.nResolution;
+					shadowView.fov = 90.0f;
+					shadowView.fovViewmodel = 90.0f;
+					shadowView.m_flAspectRatio = 1.0f;
+					shadowView.m_bOrtho = true;
+					shadowView.m_OrthoLeft = -c.flHalfExtent;
+					shadowView.m_OrthoRight = c.flHalfExtent;
+					shadowView.m_OrthoTop = -c.flHalfExtent;
+					shadowView.m_OrthoBottom = c.flHalfExtent;
+					shadowView.origin = c.vecOrigin;
+					shadowView.angles = c.angSun;
+					shadowView.zNear = c.flZNear;
+					shadowView.zFar = c.flZFar;
+					shadowView.m_bDoBloomAndToneMapping = false;
+
+					CRefPtr<CForwardPlusCSMView> pDynView = new CForwardPlusCSMView( this );
+					pDynView->Setup( shadowView, mainView.origin, pDummyRT, pDynDepth, i, false, false );
+					AddViewToScene( pDynView );
+				}
+			}
+		}
+	}
+
+	// 2. Local Indoor Lamp Perspective Shadow Maps
+	ForwardPlus_LampView_t lamps[FORWARDPLUS_MAX_LAMPS];
+	const int nLamps = ForwardPlus_BeginLampFrame( mainView, lamps );
+	if ( nLamps > 0 )
+	{
+		ITexture *pLampDummy = ForwardPlus_GetLampDummyTexture();
+		if ( pLampDummy )
+		{
+			for ( int i = 0; i < FORWARDPLUS_MAX_LAMPS; ++i )
+			{
+				const ForwardPlus_LampView_t &lv = lamps[i];
+				if ( !lv.bActive )
+					continue;
+				CViewSetup lampView;
+				lampView.x = 0;
+				lampView.y = 0;
+				lampView.width = lv.nResolution;
+				lampView.height = lv.nResolution;
+				lampView.fov = lv.flFovDeg;
+				lampView.fovViewmodel = lv.flFovDeg;
+				lampView.m_flAspectRatio = 1.0f;
+				lampView.m_bOrtho = false;
+				lampView.origin = lv.vecOrigin;
+				lampView.angles = lv.angLamp;
+				lampView.zNear = lv.flZNear;
+				lampView.zFar = lv.flZFar;
+				lampView.m_bDoBloomAndToneMapping = false;
+
+				if ( lv.bUpdateWorld )
+				{
+					ITexture *pLWorld = ForwardPlus_GetLampDepthTexture( i, true );
+					if ( pLWorld )
+					{
+						CRefPtr<CForwardPlusCSMView> pView = new CForwardPlusCSMView( this );
+						pView->Setup( lampView, mainView.origin, pLampDummy, pLWorld, i, true, true );
+						AddViewToScene( pView );
+					}
+				}
+
+				ITexture *pLDyn = ForwardPlus_GetLampDepthTexture( i, false );
+				if ( pLDyn )
+				{
+					CRefPtr<CForwardPlusCSMView> pView = new CForwardPlusCSMView( this );
+					pView->Setup( lampView, mainView.origin, pLampDummy, pLDyn, i, false, true );
+					AddViewToScene( pView );
+				}
+			}
+		}
+	}
+}
+
 
 //-----------------------------------------------------------------------------
 // 
@@ -6210,8 +6723,111 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
 	{
-		DrawWorld( waterZAdjust );
-		DrawOpaqueRenderables( DepthMode );
+		const bool bForwardPlusCSM = ( g_CurrentViewID == VIEW_MAIN ) && ForwardPlus_IsCSMActive();
+		const bool bForwardPlusLamps = ( g_CurrentViewID == VIEW_MAIN ) && ForwardPlus_HasActiveLocalLamps();
+
+		if ( bForwardPlusCSM || bForwardPlusLamps )
+		{
+			ForwardPlus_SceneDepthPass();
+
+			DrawWorld( waterZAdjust );
+			DrawOpaqueRenderablesSimple( DepthMode, true, true, false );
+
+			if ( bForwardPlusCSM )
+				ForwardPlus_ApplyCSMFullscreen( *this );
+			if ( bForwardPlusLamps )
+				ForwardPlus_ApplyLampsFullscreen( *this );
+
+			render->SetBlend( 1 );
+			RopeManager()->ResetRenderCache();
+			g_pParticleSystemMgr->ResetRenderCache();
+			DrawOpaqueRenderablesSimple( DepthMode, false, false, true );
+			RopeManager()->DrawRenderCache( false );
+			g_pParticleSystemMgr->DrawRenderCache( false );
+
+			if ( bForwardPlusCSM && m_pRenderablesList )
+			{
+				IMaterial *pModelCSM = ForwardPlus_PrepareCSMModelMaterial( *this, false );
+				if ( pModelCSM )
+				{
+					C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+					modelrender->ForcedMaterialOverride( pModelCSM );
+					for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+					{
+						CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+						CClientRenderablesList::CEntry *pEnd = pBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+						for ( CClientRenderablesList::CEntry *it = pBegin; it < pEnd; ++it )
+						{
+							if ( !it->m_pRenderable )
+								continue;
+							C_BaseEntity *pEnt = it->m_pRenderable->GetIClientUnknown()->GetBaseEntity();
+							if ( !pEnt )
+								continue;
+							if ( pEnt == pLocalPlayer && !pLocalPlayer->ShouldDrawThisPlayer() )
+								continue;
+							if ( pEnt != pLocalPlayer && pEnt->IsEffectActive( EF_NORECEIVESHADOW ) )
+								continue;
+							const model_t *pMdl = it->m_pRenderable->GetModel();
+							if ( pMdl && modelinfo->GetModelType( pMdl ) == mod_studio &&
+								 ForwardPlus_ShouldReceiveWorldCSM( pEnt->WorldSpaceCenter() ) )
+							{
+								DrawOpaqueRenderable( it->m_pRenderable, false, DEPTH_MODE_NORMAL );
+							}
+						}
+					}
+					modelrender->ForcedMaterialOverride( NULL );
+					float white[3] = { 1.0f, 1.0f, 1.0f };
+					render->SetColorModulation( white );
+				}
+			}
+
+			if ( bForwardPlusLamps && m_pRenderablesList )
+			{
+				C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
+				for ( int iSlot = 0; iSlot < FORWARDPLUS_MAX_LAMPS; ++iSlot )
+				{
+					Vector vecLampPos;
+					float flLampRad = 0.0f;
+					IMaterial *pLampModel = ForwardPlus_PrepareLampModelMaterial( iSlot, false, vecLampPos, flLampRad );
+					if ( !pLampModel )
+						continue;
+
+					const float flMaxDistSq = ( flLampRad + 64.0f ) * ( flLampRad + 64.0f );
+					modelrender->ForcedMaterialOverride( pLampModel );
+					for ( int bucket = 0; bucket < RENDER_GROUP_CFG_NUM_OPAQUE_ENT_BUCKETS; ++bucket )
+					{
+						CClientRenderablesList::CEntry *pBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+						CClientRenderablesList::CEntry *pEnd = pBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_ENTITY_HUGE + 2 * bucket];
+						for ( CClientRenderablesList::CEntry *it = pBegin; it < pEnd; ++it )
+						{
+							if ( !it->m_pRenderable )
+								continue;
+							C_BaseEntity *pEnt = it->m_pRenderable->GetIClientUnknown()->GetBaseEntity();
+							if ( !pEnt )
+								continue;
+							if ( pEnt == pLocalPlayer && !pLocalPlayer->ShouldDrawThisPlayer() )
+								continue;
+							if ( pEnt != pLocalPlayer && pEnt->IsEffectActive( EF_NORECEIVESHADOW ) )
+								continue;
+							const model_t *pMdl = it->m_pRenderable->GetModel();
+							if ( pMdl && modelinfo->GetModelType( pMdl ) == mod_studio &&
+								 pEnt->WorldSpaceCenter().DistToSqr( vecLampPos ) <= flMaxDistSq )
+							{
+								DrawOpaqueRenderable( it->m_pRenderable, false, DEPTH_MODE_NORMAL );
+							}
+						}
+					}
+					modelrender->ForcedMaterialOverride( NULL );
+					float white[3] = { 1.0f, 1.0f, 1.0f };
+					render->SetColorModulation( white );
+				}
+			}
+		}
+		else
+		{
+			DrawWorld( waterZAdjust );
+			DrawOpaqueRenderables( DepthMode );
+		}
 
 #ifdef TF_CLIENT_DLL
 		bool bVisionOverride = ( localplayer_visionflags.GetInt() & ( 0x01 ) ); // Pyro-vision Goggles
@@ -6345,6 +6961,40 @@ void CBaseWorldView::SSAO_DepthPass()
 
 	g_CurrentViewID = savedViewID;
 #endif
+}
+
+void CBaseWorldView::ForwardPlus_SceneDepthPass()
+{
+	ITexture *pDepthRT = ForwardPlus_GetSceneDepthTexture();
+	if ( !pDepthRT )
+		return;
+
+	VPROF_BUDGET( "CBaseWorldView::ForwardPlus_SceneDepthPass", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
+
+	int savedViewID = g_CurrentViewID;
+	g_CurrentViewID = VIEW_SSAO;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->ClearColor4ub( 255, 255, 255, 255 );
+	pRenderContext.SafeRelease();
+
+	render->Push3DView( (*this), VIEW_CLEAR_DEPTH | VIEW_CLEAR_COLOR, pDepthRT, GetFrustum() );
+
+	MDLCACHE_CRITICAL_SECTION();
+
+	m_DrawFlags |= DF_SSAO_DEPTH_PASS;
+
+	DrawWorld( 0.0f );
+
+	modelrender->ForcedMaterialOverride( NULL, OVERRIDE_SSAO_DEPTH_WRITE );
+	DrawOpaqueRenderablesSimple( DEPTH_MODE_SSA0, true, true, false );
+	modelrender->ForcedMaterialOverride( 0 );
+
+	m_DrawFlags &= ~DF_SSAO_DEPTH_PASS;
+
+	render->PopView( GetFrustum() );
+
+	g_CurrentViewID = savedViewID;
 }
 
 #if 0

@@ -26,6 +26,9 @@
 
 #include "proxyentity.h"
 
+// HL2RPM: the deferred renderer's own eye adaptation and bloom
+#include "deferred/deferred_postfx.h"
+
 //-----------------------------------------------------------------------------
 // Globals
 //-----------------------------------------------------------------------------
@@ -70,7 +73,7 @@ ConVar mat_hdr_uncapexposure( "mat_hdr_uncapexposure", "0", FCVAR_CHEAT );
 ConVar mat_force_bloom("mat_force_bloom","0", FCVAR_CHEAT);
 ConVar mat_disable_bloom("mat_disable_bloom","0", FCVAR_ARCHIVE);
 ConVar mat_debug_bloom("mat_debug_bloom","0", FCVAR_CHEAT);
-ConVar mat_colorcorrection( "mat_colorcorrection", "0", FCVAR_ARCHIVE );
+ConVar mat_colorcorrection( "mat_colorcorrection", "0" );
 
 ConVar mat_accelerate_adjust_exposure_down( "mat_accelerate_adjust_exposure_down", "3.0", FCVAR_CHEAT );
 ConVar mat_hdr_manual_tonemap_rate( "mat_hdr_manual_tonemap_rate", "1.0" );
@@ -847,6 +850,14 @@ static void GetExposureRange( float *flAutoExposureMin, float *flAutoExposureMax
 		*flAutoExposureMin = 0.0f;
 	}
 
+	// HL2RPM: the deferred post-processing adapts the whole frame (deferred_postfx.cpp); the
+	// engine's tone map scale only reached the forward materials
+	if ( DeferredPostFX_OwnsExposure() )
+	{
+		*flAutoExposureMax = 1.0f;
+		*flAutoExposureMin = 1.0f;
+	}
+
 	// Make sure min <= max
 	if ( *flAutoExposureMin > *flAutoExposureMax )
 	{
@@ -1526,17 +1537,19 @@ IMaterial * CEnginePostMaterialProxy::SetupEnginePostMaterial(	const Vector4D & 
 
 	SetupEnginePostMaterialAA( bPerformSoftwareAA, flAAStrength );
 
-	if ( bPerformSoftwareAA || bPerformColCorrect )
+	//if ( bPerformSoftwareAA || bPerformColCorrect )
 	{
 		SetupEnginePostMaterialTextureTransform( fullViewportBloomUVs, fullViewportFBUVs, destTexSize );
 		return materials->FindMaterial( "dev/engine_post", TEXTURE_GROUP_OTHER, true);
 	}
+	/*
 	else
 	{
 		// Just use the old bloomadd material (which uses additive blending, unlike engine_post)
 		// NOTE: this path is what gets used for DX8 (which cannot enable AA or col-correction)
 		return materials->FindMaterial( "dev/bloomadd", TEXTURE_GROUP_OTHER, true);
 	}
+	*/
 }
 
 EXPOSE_INTERFACE( CEnginePostMaterialProxy, IMaterialProxy, "engine_post" IMATERIAL_PROXY_INTERFACE_VERSION );
@@ -1590,6 +1603,10 @@ static float GetBloomAmount( void )
 {
 	// return bloom amount ( 0.0 if disabled or otherwise turned off )
 	if ( engine->GetDXSupportLevel() < 80 )
+		return 0.0;
+
+	// HL2RPM: the deferred post-processing has its own bloom (deferred_postfx.cpp)
+	if ( DeferredPostFX_OwnsBloom() )
 		return 0.0;
 
 	HDRType_t hdrType = g_pMaterialSystemHardwareConfig->GetHDRType();
@@ -1771,7 +1788,7 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext, float f
 	// Gaussian blur y rt1 to rt0
 	SetRenderTargetAndViewPort( dest_rt0 );
 	IMaterialVar *pBloomAmountVar = yblur_mat->FindVar( "$bloomamount", NULL );
-	pBloomAmountVar->SetFloatValue( flBloomScale );
+	pBloomAmountVar->SetFloatValue( 1.0f ); // the bloom amount is now applied in engine_post or bloomadd materials
 	pRenderContext->DrawScreenSpaceRectangle(	yblur_mat, 0, 0, nSrcWidth / 4, nSrcHeight / 4,
 												0, 0, nSrcWidth / 4 - 1, nSrcHeight / 4 - 1,
 												nSrcWidth / 4, nSrcHeight / 4 );
@@ -1787,8 +1804,26 @@ static void Generate8BitBloomTexture( IMatRenderContext *pRenderContext, float f
 	pRenderContext->PopRenderTargetAndViewport();
 }
 
+// HL2RPM: the engine's post-processing did work whose result the deferred post-processing threw
+// away: a copy of the frame and the luminance histogram, though the tone map scale is clamped to 1
+// when it owns the exposure; the bloom texture (1/4 size, downsampled and blurred) for a bloom of
+// amount 0, and a full screen pass that then copied the frame onto itself (~0.65 ms in 1080p on
+// the GTX 960M). Skipped when nothing the engine pass does is in use (color correction, the
+// postprocess_controller's effects, software AA).
+static ConVar r_hl2rpm_engine_post_skip( "r_hl2rpm_engine_post_skip", "1", FCVAR_NONE,
+	"HL2RPM: skip the engine's histogram, bloom and post pass while the deferred post-processing owns exposure and bloom "
+	"and no color correction or post-process effect needs them (0 = always run)" );
+
 static void DoPreBloomTonemapping( IMatRenderContext *pRenderContext, int nX, int nY, int nWidth, int nHeight, float flAutoExposureMin, float flAutoExposureMax )
 {
+	if ( r_hl2rpm_engine_post_skip.GetBool() && DeferredPostFX_OwnsExposure() && !mat_show_histogram.GetInt() )
+	{
+		// (what the histogram would give: clamped to min = max = 1)
+		if ( mat_dynamic_tonemapping.GetInt() )
+			SetToneMapScale( pRenderContext, Max( 0.001f, flAutoExposureMin ), flAutoExposureMin, flAutoExposureMax );
+		return;
+	}
+
 	// Update HDR histogram before bloom
 	if ( mat_dynamic_tonemapping.GetInt() || mat_show_histogram.GetInt() )
 	{
@@ -2514,7 +2549,15 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 
 			// bloom, software-AA and colour-correction (applied in 1 pass, after generation of the bloom texture)
 			bool  bPerformSoftwareAA	= IsX360() && ( engine->GetDXSupportLevel() >= 90 ) && ( flAAStrength != 0.0f );
-			bool  bPerformBloom			= !bPostVGui && ( flBloomScale > 0.0f ) && ( engine->GetDXSupportLevel() >= 90 );
+			bool  bPerformBloom			= true; //!bPostVGui && ( flBloomScale > 0.0f ) && ( engine->GetDXSupportLevel() >= 90 );
+			// HL2RPM: (see r_hl2rpm_engine_post_skip) the bloom amount is 0 when the deferred post owns it;
+			// the pass is still needed for the postprocess_controller's effects
+			if ( r_hl2rpm_engine_post_skip.GetBool() && DeferredPostFX_OwnsBloom() && flBloomScale <= 0.0f && !mat_debug_bloom.GetInt() )
+			{
+				const PostProcessParameters_t defaults;
+				if ( !( s_LocalPostProcessParameters != defaults ) && s_viewFadeColor[3] <= 0.0f )
+					bPerformBloom = false;
+			}
 			bool  bPerformColCorrect	= !bPostVGui && 
 										  ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90) &&
 										  ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT ) &&
@@ -2890,7 +2933,7 @@ EXPOSE_INTERFACE( CMotionBlurMaterialProxy, IMaterialProxy, "MotionBlur" IMATERI
 //=====================================================================================================================
 // Image-space Motion Blur ============================================================================================
 //=====================================================================================================================
-ConVar mat_motion_blur_enabled( "mat_motion_blur_enabled", "0", FCVAR_ARCHIVE );	// original HL2 has no motion blur
+ConVar mat_motion_blur_enabled( "mat_motion_blur_enabled", "1", FCVAR_ARCHIVE );
 
 ConVar mat_motion_blur_forward_enabled( "mat_motion_blur_forward_enabled", "0" );
 ConVar mat_motion_blur_falling_min( "mat_motion_blur_falling_min", "10.0" );

@@ -586,21 +586,11 @@ void DrawLightmappedGenericFlashlight_DX9_Internal( CBaseVSShader *pShader, IMat
 		{
 			const int iFlashlightShadowIndex = ( flashlightState.m_nShadowQuality >> 16 ) - 1;
 
-#if defined( _WIN64 ) || defined( PLATFORM_64BITS )
-			if ( iFlashlightShadowIndex >= 0
-				&& ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + iFlashlightShadowIndex * 2 + 1 ) < MAX_INT_RENDER_PARMS )
-			{
-				const uint32 lo = (uint32)pShaderAPI->GetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + iFlashlightShadowIndex * 2 );
-				const uint32 hi = (uint32)pShaderAPI->GetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + iFlashlightShadowIndex * 2 + 1 );
-				pFlashlightDepthTexture = reinterpret_cast<ITexture*>( (uintptr_t)lo | ( (uintptr_t)hi << 32 ) );
-			}
-#else
 			if ( iFlashlightShadowIndex >= 0
 				&& iFlashlightShadowIndex <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
 			{
 				pFlashlightDepthTexture = (ITexture*)pShaderAPI->GetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + iFlashlightShadowIndex );
 			}
-#endif
 		}
 
 		SetFlashLightColorFromState( flashlightState, pShaderAPI );

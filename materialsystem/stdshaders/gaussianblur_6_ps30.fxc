@@ -1,0 +1,102 @@
+//========= HL2RPM (Phase 5) ==================================================//
+//
+// Depth-Aware Quarter-Res Bilateral Volumetric Blur (gaussianblur_6_ps30.fxc):
+// Smooths IGN-jittered volumetric rays while strictly stopping at depth edges
+// and sky/geometry silhouettes (eliminates foreground halo bleed!).
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
+
+static const float gauss7[4] = { 0.2500f, 0.2050f, 0.1150f, 0.0550f };
+
+sampler sTex					: register( s0 ); // Quarter-Res FP16 volumetric buffer
+sampler sDepthMip				: register( s1 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+
+const float4 g_vecTexelSize		: register( c0 ); // xy = 1/wQ or 0, 1/hQ or 0
+const float4 g_vecDepthMipInfo	: register( c1 ); // (wHalf, hHalf, atlasW, atlasH)
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0				: COLOR0;
+};
+
+float BilateralVolWeight( float d0, float dTap, bool bSky0, float invTol )
+{
+	const bool bSkyTap = ( dTap <= 0.1f );
+	if ( bSky0 != bSkyTap )
+		return 0.0f;
+	if ( bSky0 )
+		return 1.0f;
+	// Sharp quadratic Gaussian depth cutoff + asymmetric foreground protection so bright background
+	// shafts NEVER bleed across solid foreground silhouettes (vehicles, bumpers, doorframes, roofs).
+	const float diff = dTap - d0;
+	const float r = ( diff > 0.0f ) ? ( diff * invTol * 1.5f ) : ( -diff * invTol );
+	if ( r > 3.2f )
+		return 0.0f;
+	return exp2( -1.442695f * r * r );
+}
+
+PS_OUTPUT main( const PS_INPUT In )
+{
+	const float2 uv = In.vTexCoord;
+
+	// Hoist Mip 2 atlas addressing ONCE outside the 7-tap unrolled loop (single tex2Dlod per tap!)
+	const bool bUseMip = ( g_vecDepthMipInfo.z > 4.0f );
+	const float wH = g_vecDepthMipInfo.x;
+	const float hH = g_vecDepthMipInfo.y;
+	const float invAW = 1.0f / max( g_vecDepthMipInfo.z, 1.0f );
+	const float invAH = 1.0f / max( g_vecDepthMipInfo.w, 1.0f );
+	const float wQ = floor( wH * 0.5f );
+	const float hQ = floor( hH * 0.5f );
+	const float2 mip2Scale = bUseMip ? float2( wQ * invAW, hQ * invAH ) : float2( 1.0f, 1.0f );
+	const float2 mip2Bias = bUseMip ? float2( wH * invAW, 0.0f ) : float2( 0.0f, 0.0f );
+	const float2 mip2Min = bUseMip ? float2( ( wH + 0.5f ) * invAW, 0.5f * invAH ) : float2( 0.0f, 0.0f );
+	const float2 mip2Max = bUseMip ? float2( ( wH + wQ - 0.5f ) * invAW, ( hQ - 0.5f ) * invAH ) : float2( 1.0f, 1.0f );
+
+	const float3 c0 = tex2Dlod( sTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+	const float d0 = tex2Dlod( sDepthMip, float4( clamp( uv * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+	const bool bSky0 = ( d0 <= 0.1f );
+	// Tight tolerance (was max(d0*0.14, 24) which leaked 24-53% glow over 15-40u vehicle silhouettes!)
+	const float invTol = 1.0f / max( d0 * 0.04f, 6.0f );
+
+	float3 colSum = c0 * gauss7[0];
+	float wSum = gauss7[0];
+
+	// Stop propagating along each arm the instant a depth silhouette is crossed (prevents jumping past thin pillars/frames!)
+	float armA = 1.0f;
+	float armB = 1.0f;
+
+	[unroll]
+	for ( int i = 1; i < 4; i++ )
+	{
+		const float2 off = g_vecTexelSize.xy * (float)i;
+
+		const float2 uvA = saturate( uv + off );
+		const float dA = tex2Dlod( sDepthMip, float4( clamp( uvA * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+		const float bwA = BilateralVolWeight( d0, dA, bSky0, invTol );
+		armA *= step( 0.05f, bwA );
+		const float wA = gauss7[i] * bwA * armA;
+		colSum += tex2Dlod( sTex, float4( uvA, 0.0f, 0.0f ) ).rgb * wA;
+		wSum += wA;
+
+		const float2 uvB = saturate( uv - off );
+		const float dB = tex2Dlod( sDepthMip, float4( clamp( uvB * mip2Scale + mip2Bias, mip2Min, mip2Max ), 0.0f, 0.0f ) ).x;
+		const float bwB = BilateralVolWeight( d0, dB, bSky0, invTol );
+		armB *= step( 0.05f, bwB );
+		const float wB = gauss7[i] * bwB * armB;
+		colSum += tex2Dlod( sTex, float4( uvB, 0.0f, 0.0f ) ).rgb * wB;
+		wSum += wB;
+	}
+
+	PS_OUTPUT Out;
+	Out.vColor_0 = float4( colSum / max( wSum, 1e-4f ), 1.0f );
+	return Out;
+}

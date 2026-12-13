@@ -1,0 +1,196 @@
+//========= HL2RPM ============================================================//
+//
+// DEFERRED_GLASS (deferred_glass.cpp): panes of glass - windows, doors, the glass of
+// vehicles and lamps - as glass. What lies behind is seen through it; it mirrors its
+// surroundings by the angle of the view - a few % from the front, most of it at a
+// glancing angle (the env BRDF of its roughness): outdoors the sky above the horizon
+// and the ground below, under a roof a dim room; the sun glints on it, in the shadow
+// of the cascades; and the dirt and smudges of its texture are lit like a surface of
+// their own - by the sun (through the pane from either side) and the sky.
+//
+// The stock panes were half opaque grey: the texture's alpha (~0.5) was all that made
+// a pane visible. Here only a part of it is dirt on the glass (g_vecGlass.w); what is
+// opaque in the texture (the frames painted into it) stays opaque.
+//
+// Premultiplied alpha (blend ONE, ONE_MINUS_SRC_ALPHA): the color is what the pane adds,
+// the alpha how much of what is behind it hides - its dirt and its reflection.
+//
+//=============================================================================//
+
+// STATIC:		"VERTEXALPHA"			"0..1"
+
+// DYNAMIC:		"PIXELFOGTYPE"			"0..1"
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
+#include "hl2rpm_ssr_fxc.h"
+
+sampler sBase						: register( s0 );	// the dirt, the tint and the frames of the pane (alpha: how much it covers)
+sampler sShadowDepth				: register( s1 );	// the sun's cascades (hardware compare)
+sampler sRainDepth					: register( s2 );	// the top-down rain map (hardware compare): a roof above?
+sampler sDepth						: register( s3 );	// the G-buffer depth of the main view
+sampler sScene						: register( s4 );	// linear FP16 HDR opaque scene copy
+sampler sSkyIBL						: register( s5 );	// 256x128 FP16 Dynamic Prefiltered Sky IBL atlas
+sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
+
+const float3 g_vecEye				: register( c0 );
+const float3 g_vecLightDir			: register( c1 );	// direction to the sun (the moon at night)
+
+// the first three cascades of the sun (UV transforms moved to c77..c79 to avoid engine-reserved c28!)
+const float4x3 g_matOrtho[3]		: register( c2 );
+const float4 g_vecUVTransform[3]	: register( c77 );
+
+const float4 g_vecLightColor		: register( c58 );	// rgb the sun's light, w 1 = look up its shadow (0: the 3D skybox - unshadowed)
+const float4 g_vecSkyZenith			: register( c59 );	// rgb the light of the sky straight above, w how open the place is without a rain map
+const float4 g_vecSkyHorizon		: register( c60 );	// rgb the light of the sky at the horizon
+const float4 g_vecGround			: register( c61 );	// rgb the ground mirrored below the horizon
+const float4 g_vecGlass				: register( c62 );	// x roughness, y reflectance from the front (F0), z scale of the reflection, w how much of the texture's opacity is dirt
+const float4 g_vecFogParams			: register( c63 );
+const float4 g_matRainMap[3]		: register( c64 );	// rows of world -> rain map texture (c64 - c66)
+const float4 g_vecRain				: register( c67 );	// x "covered" margin (rain map depth units), y 1 = rain map valid, z what a pane under a roof mirrors (of the sky), w debug
+const float4 g_vecGlass2			: register( c68 );	// x scale of the sun's glint, y the opacity from which the texture is a frame (not glass), z the sky's light for the dirt (scale)
+const float4 g_matToScreen[4]		: register( c69 );	// world -> screen texture coordinates of the main view (c69 - c72)
+const float4 g_vecForward			: register( c73 );	// xyz the main view's forward (its G-buffer depth is along it), w 1 = trace reflections in the scene
+const float4 g_vecSSR				: register( c74 );	// x steps, y strength, z thickness scale, w first step
+const float4 g_vecDepthMipInfo		: register( c75 );	// (wHalf, hHalf, atlasW, atlasH) of Depth Pyramid
+const float4 g_vecIBLFlags			: register( c76 );	// x 1 = SkyIBL valid, y 1 = DepthMip valid
+
+struct PS_INPUT
+{
+	float2 vTexCoord				: TEXCOORD0;
+	float3 vWorldPos				: TEXCOORD1;
+	float4 vWorldNormal_Depth		: TEXCOORD2;
+	float4 vColor					: TEXCOORD3;
+	float2 vScreenPos				: VPOS;
+};
+
+// the sun at a point: the first cascade that holds it
+float SunShadow( float3 p )
+{
+	[unroll]
+	for ( int c = 0; c < 3; c++ )
+	{
+		const float3 uvz = mul( float4( p, 1 ), g_matOrtho[c] );
+		if ( all( uvz.xy > 0.003f ) && all( uvz.xy < 0.997f ) )
+		{
+			const float2 uv = uvz.xy * g_vecUVTransform[c].zw + g_vecUVTransform[c].xy;
+			return tex2Dlod( sShadowDepth, float4( uv, uvz.z - 0.0005f, 0 ) ).x;
+		}
+	}
+	return 1.0f;
+}
+
+// something above the point in the top-down rain map (1 = under a roof)
+float Covered( float3 p )
+{
+	const float4 wp = float4( p, 1.0f );
+	const float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
+	if ( any( uvz.xy < 0.0f ) || any( uvz.xy > 1.0f ) )
+		return 0.0f;
+	return 1.0f - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecRain.x, 0 ) ).x;
+}
+
+// Unified Prefiltered Sky IBL lookup (or hemisphere fallback when SkyIBL is unavailable)
+float3 SkyMirrored( float3 R, float flRoughness )
+{
+	if ( g_vecIBLFlags.x > 0.5f )
+		return SampleSkyIBL_Spec( sSkyIBL, R, flRoughness );
+	const float3 vecSky = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
+	const float flSoft = 0.04f + flRoughness * 0.5f;
+	return lerp( g_vecGround.rgb, vecSky, smoothstep( -flSoft, flSoft, R.z ) );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float4 tex = tex2D( sBase, In.vTexCoord );
+	float flAlpha = tex.a;
+#if VERTEXALPHA
+	flAlpha *= In.vColor.a;
+#endif
+	// the dirt on the glass: a part of the stock opacity; the frames painted into the texture
+	// (opaque) stay what they are
+	const float flFrame = smoothstep( g_vecGlass2.y - 0.15f, g_vecGlass2.y, flAlpha );
+	const float flDirt = saturate( lerp( flAlpha * g_vecGlass.w, flAlpha, flFrame ) );
+
+	const float3 V = normalize( g_vecEye - In.vWorldPos );
+	float3 N = normalize( In.vWorldNormal_Depth.xyz );
+	// (a pane is seen from both sides)
+	N = ( dot( N, V ) < 0.0f ) ? -N : N;
+	const float3 R = reflect( -V, N );
+	const float flRoughness = g_vecGlass.x;
+
+	// outdoors: nothing above the point in front of the pane - on the side of the eye. A window
+	// seen from the street mirrors the sky, the same window seen from inside the room mirrors the room.
+	float flOpen = g_vecSkyZenith.w;
+	[branch]
+	if ( g_vecRain.y > 0.5f )
+		flOpen = 1.0f - Covered( In.vWorldPos + N * 24.0f );
+
+	// what it mirrors (Unified Prefiltered Sky IBL + Hierarchical Depth-Pyramid SSR)
+	const float3 vecRoom = ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
+	float3 vecEnv = lerp( vecRoom, SkyMirrored( R, flRoughness ), flOpen );
+	const float2 vecEnvBRDF = EnvBRDFApprox( saturate( dot( N, V ) ), flRoughness );
+	const float flFresnel = saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
+
+	[branch]
+	if ( g_vecForward.w > 0.5f && g_vecIBLFlags.y > 0.5f && flFresnel * g_vecGlass.z > 0.02f )
+	{
+		float flConf;
+		const float3 vecScene = TraceSSR_DepthPyramid(
+			sDepth, sDepthMip, sScene,
+			In.vWorldPos + N * 1.0f, R, V,
+			g_vecEye, g_vecForward.xyz,
+			g_matToScreen[0], g_matToScreen[1], g_matToScreen[3],
+			g_vecDepthMipInfo, In.vScreenPos,
+			min( (int)g_vecSSR.x, 24 ), g_vecSSR.w, max( g_vecSSR.z, 0.5f ), 12.0f, flConf );
+		vecEnv = lerp( vecEnv, vecScene, flConf * g_vecSSR.y );
+	}
+
+	// the sun: its glint (GGX, the growth toward glancing angles included) in the shadow of the cascades
+	const float flSunN = dot( N, g_vecLightDir );
+	float flSun = 1.0f;
+	[branch]
+	if ( g_vecLightColor.w > 0.5f )
+		flSun = SunShadow( In.vWorldPos + g_vecLightDir * 2.0f );
+	const float3 Hraw = V + g_vecLightDir;
+	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
+	const float NdotH = saturate( dot( N, H ) );
+	const float NdotV = max( dot( N, V ), 1e-3f );
+	const float VdotH = saturate( dot( V, H ) );
+	const float omVH = 1.0f - VdotH;
+	const float omVH2 = omVH * omVH;
+	const float flGlintF = g_vecGlass.y + ( 1.0f - g_vecGlass.y ) * ( omVH2 * omVH2 * omVH );
+	const float flGlint = EvaluateGGXLobe( NdotH, NdotV, saturate( flSunN ), max( flRoughness, 0.03f ), 0.0f, 0.0f )
+		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x;
+	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_vecLightColor.rgb * flGlint;
+
+	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
+	const float3 vecAround = lerp( vecRoom, ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb + g_vecGround.rgb ) * ( 0.333f * g_vecGlass2.z ), flOpen );
+	const float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
+	const float3 vecDirt = tex.rgb * ( g_vecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
+
+	float4 result;
+	result.rgb = vecDirt * flDirt + vecReflect * ( 1.0f - flDirt );
+	result.a = saturate( flDirt + flFresnel * g_vecGlass.z * ( 1.0f - flDirt ) );
+
+	// r_deferred_glass_debug: 1 outdoors (green) / under a roof (red), 2 the sun on it, 3 the reflectance
+	if ( g_vecRain.w > 0.5f )
+	{
+		const float3 vecDebug = ( g_vecRain.w < 1.5f ) ? float3( 1.0f - flOpen, flOpen, 0.0f )
+			: ( ( g_vecRain.w < 2.5f ) ? flSun.xxx : flFresnel.xxx );
+		return float4( vecDebug, 1.0f );
+	}
+
+#if PIXELFOGTYPE == 0
+	// (squared like the composite's fog; premultiplied: the fog takes the share the pane covers)
+	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
+	flFog *= flFog;
+	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
+#else
+	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
+	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
+#endif
+
+	return result;
+}

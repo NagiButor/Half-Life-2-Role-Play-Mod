@@ -736,8 +736,9 @@ void DrawSkin_DX9_Internal( CBaseVSShader *pShader, IMaterialVar** params, IShad
 #ifndef _X360
 		else
 		{
+			extern bool IsDeferredHWMorphDisabled();
 			const bool bFastVertexTextures = g_pHardwareConfig->HasFastVertexTextures();
-			const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled();
+			const bool bUseHWMorph = bFastVertexTextures && pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
 
 			if ( bUseHWMorph )
 				pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, SHADER_VERTEXTEXTURE_SAMPLER0 );

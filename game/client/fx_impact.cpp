@@ -239,11 +239,15 @@ bool Impact( Vector &vecOrigin, Vector &vecStart, int iMaterial, int iDamageType
 			if ( (pEntity->entindex() == 0) && (iHitbox != 0) )
 			{
 				staticpropmgr->AddDecalToStaticProp( vecStart, traceExt, iHitbox - 1, decalNumber, true, tr );
+				extern bool g_bDeferredStaticPropDecalsDirty;
+				g_bDeferredStaticPropDecalsDirty = true;
 			}
 			else if ( pEntity )
 			{
 				// Here we deal with decals on entities.
 				pEntity->AddDecal( vecStart, traceExt, vecOrigin, iHitbox, decalNumber, true, tr, maxLODToDecal );
+				extern bool g_bDeferredEntityDecalsDirty;
+				g_bDeferredEntityDecalsDirty = true;
 			}
 			RPM_CRUMB( "Impact decal done" );
 		}

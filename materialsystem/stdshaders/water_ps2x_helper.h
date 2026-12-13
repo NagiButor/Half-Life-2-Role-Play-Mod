@@ -180,10 +180,8 @@ void DrawWater( in DrawWater_params_t i,
 	float4 vDependentTexCoords = vN * vNormal.a * reflectRefractScale;
 
 	vDependentTexCoords += ( i.vReflectXY_vRefractYX * ooW );
-	// Clamp reflection & refraction UVs strictly inside [0.002, 0.998] so normal-map wave
-	// displacement never wraps or clips water along the 4 edges of the screen!
-	vReflectTexCoord = clamp( vDependentTexCoords.xy, 0.002f, 0.998f );
-	vRefractTexCoord = clamp( vDependentTexCoords.wz, 0.002f, 0.998f );
+	vReflectTexCoord = vDependentTexCoords.xy;
+	vRefractTexCoord = vDependentTexCoords.wz;
 
 	HALF4 vReflectColor = tex2D( ReflectSampler, vReflectTexCoord );
 #if BLURRY_REFRACT
@@ -471,8 +469,8 @@ void DrawWater( in DrawWater_params_t i,
 
 #if (PIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE)
 	fogFactor = CalcRangeFogFactorNonFixedFunction( i.vWorldPos, i.vEyePos, i.pixelFogParams.z, i.pixelFogParams.x, i.pixelFogParams.w );
-	// Do NOT square fogFactor here: FinalOutput() -> BlendPixelFog() ALREADY squares pixelFogFactor
-	// (squaring twice produced fogFactor^4, leaving water completely un-fogged in rainy mist!).
+	if ( i.fRefractDepthEncoded > 0.5f )
+		fogFactor *= fogFactor;
 #elif ABOVEWATER
 	fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, i.pixelFogParams, i.vEyePos, i.vWorldPos, 0 );
 #else

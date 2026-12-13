@@ -1,0 +1,41 @@
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+
+sampler sNormals							: register( s0 );
+sampler sDepth								: register( s1 );
+
+const float3 g_vecViewOrigin					: register( c0 );
+
+
+struct PS_INPUT
+{
+	float2 vTexCoord				: TEXCOORD0;
+
+	float3 vecWorldRay				: TEXCOORD1;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0				:	COLOR0;
+};
+
+PS_OUTPUT main( const PS_INPUT In )
+{
+	PS_OUTPUT Out = (PS_OUTPUT)0;
+
+	if ( tex2D( sDepth, In.vTexCoord ).r )
+	{
+		float4 gbufN = tex2D( sNormals, In.vTexCoord );
+		int iModel;
+		bool half_lambert, bBody, bSkybox;
+		UnpackGBufferMeta( gbufN.a, iModel, half_lambert, bBody, bSkybox );
+
+		Out.vColor_0.x = gbufN.b;
+		Out.vColor_0.y = iModel * ( 1.0f / 7.0f );
+		Out.vColor_0.z = bSkybox ? 1.0f : ( half_lambert ? 0.5f : 0.0f );
+		Out.vColor_0.w = 1;
+	}
+
+	return Out;
+}

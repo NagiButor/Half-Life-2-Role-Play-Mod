@@ -296,7 +296,8 @@ void Draw_Eyes_Refract_Internal( CBaseVSShader *pShader, IMaterialVar** params, 
 #ifndef _X360
 		else
 		{
-			const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
+			extern bool IsDeferredHWMorphDisabled();
+			const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
 			if ( bUseHWMorph )
 				pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
 

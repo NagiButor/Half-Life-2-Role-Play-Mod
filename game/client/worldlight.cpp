@@ -111,12 +111,300 @@ CWorldLights::CWorldLights() : CAutoGameSystem("World lights")
 void CWorldLights::Clear()
 {
 	m_nWorldLights = 0;
+	m_flSunSpreadAngle = 2.5f;
+#ifdef MAPBASE
+	m_iSunIndex = -1;
+#endif
 
 	if(m_pWorldLights)
 	{
 		delete [] m_pWorldLights;
 		m_pWorldLights = NULL;
 	}
+}
+
+bool CWorldLights::GetSunLight( Vector &vecSunDir, Vector &vecSunColor, Vector *pSkyAmbient, float *pSunSpreadDeg ) const
+{
+	if ( !m_pWorldLights || m_nWorldLights <= 0 )
+		return false;
+
+	int idx = -1;
+#ifdef MAPBASE
+	if ( m_iSunIndex >= 0 && m_iSunIndex < m_nWorldLights )
+		idx = m_iSunIndex;
+#endif
+	if ( idx < 0 )
+	{
+		for ( int i = 0; i < m_nWorldLights; ++i )
+		{
+			if ( m_pWorldLights[i].type == emit_skylight )
+			{
+				idx = i;
+				break;
+			}
+		}
+	}
+	if ( idx < 0 )
+		return false;
+
+	const dworldlight_t &sun = m_pWorldLights[idx];
+	if ( sun.normal.LengthSqr() < 1e-4f )
+		return false;
+
+	vecSunDir = sun.normal;
+	vecSunDir.NormalizeInPlace();
+	vecSunColor = sun.intensity;
+
+	if ( pSkyAmbient )
+	{
+		bool bFoundAmb = false;
+		for ( int i = 0; i < m_nWorldLights; ++i )
+		{
+			if ( m_pWorldLights[i].type == emit_skyambient )
+			{
+				*pSkyAmbient = m_pWorldLights[i].intensity;
+				bFoundAmb = true;
+				break;
+			}
+		}
+		if ( !bFoundAmb )
+		{
+			// Fallback neutral sky ambient if BSP omitted emit_skyambient
+			*pSkyAmbient = vecSunColor * 0.22f;
+		}
+	}
+	if ( pSunSpreadDeg )
+	{
+		*pSunSpreadDeg = m_flSunSpreadAngle;
+	}
+	return true;
+}
+
+bool CWorldLights::IsPointInSunlight( const Vector &vecPos ) const
+{
+	if ( !enginetrace )
+		return false;
+
+	Vector vecSunDir, vecSunColor;
+	if ( !GetSunLight( vecSunDir, vecSunColor ) )
+		return false;
+
+	Vector vecStart = vecPos + Vector( 0, 0, 24.0f );
+	Vector vecEnd = vecStart - vecSunDir * MAX_TRACE_LENGTH;
+
+	// Trace against static world + static props ONLY so dynamic casters (crates, player, NPCs)
+	// NEVER falsely suppress HL2RPM_CSM_MODEL on barrels/ragdolls/NPCs standing in their shadow!
+	Ray_t ray;
+	ray.Init( vecStart, vecEnd );
+	CTraceFilterWorldAndPropsOnly filter;
+	trace_t tr;
+	enginetrace->TraceRay( ray, MASK_OPAQUE, &filter, &tr );
+	return tr.DidHit() && ( ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) != 0 );
+}
+
+static bool HasStaticLampLOS( const Vector &vecStart, const Vector &vecLampOrigin )
+{
+	if ( !enginetrace )
+		return true;
+
+	Ray_t ray;
+	ray.Init( vecStart, vecLampOrigin );
+	CTraceFilterWorldAndPropsOnly filter;
+	trace_t tr;
+	enginetrace->TraceRay( ray, MASK_OPAQUE, &filter, &tr );
+	return !tr.DidHit() || ( tr.endpos - vecLampOrigin ).LengthSqr() <= 24.0f * 24.0f;
+}
+
+int CWorldLights::GetBestLocalLamps( const Vector &vecPlayerPos, const Vector &vecFocusPos, const int *pPrevIndices, int nPrevCount, ForwardPlusLocalLamp_t *pOutLamps, int nMaxLamps ) const
+{
+	if ( !m_nWorldLights || !m_pWorldLights || !g_pEngineServer || !pOutLamps || nMaxLamps <= 0 )
+		return 0;
+
+	const Vector vecTestPos = vecPlayerPos + Vector( 0.0f, 0.0f, 44.0f );
+	const Vector vecEyePos  = vecPlayerPos + Vector( 0.0f, 0.0f, 60.0f );
+	int nCluster = g_pEngineServer->GetClusterForOrigin( vecTestPos );
+	if ( nCluster < 0 )
+		nCluster = g_pEngineServer->GetClusterForOrigin( vecFocusPos );
+
+	int nFound = 0;
+
+#ifdef MAPBASE
+	if ( cl_worldlight_use_new_method.GetBool() && nCluster >= 0 && nCluster < m_WorldLightsInCluster.Count() )
+	{
+		const int nCount = m_WorldLightsInCluster[nCluster].lightCount;
+		const int nFirst = m_WorldLightsInCluster[nCluster].firstLight;
+		for ( int j = 0; j < nCount; ++j )
+		{
+			const int iIdx = m_WorldLightsIndexList[nFirst + j];
+			const dworldlight_t &light = m_pWorldLights[iIdx];
+			if ( light.type == emit_skylight || light.type == emit_skyambient )
+				continue;
+
+			// Evaluate against both the player AND the focus area 120u ahead of camera so
+			// lamps lighting nearby NPCs (Alyx, Vortigaunt) don't drop out as you step back!
+			const Vector vecDeltaPl = light.origin - vecTestPos;
+			const Vector vecDeltaFoc = light.origin - vecFocusPos;
+			const float flDistPlSq = vecDeltaPl.LengthSqr();
+			const float flDistFocSq = vecDeltaFoc.LengthSqr();
+			const bool bUseFocus = ( flDistFocSq < flDistPlSq );
+			const Vector &vecDelta = bUseFocus ? vecDeltaFoc : vecDeltaPl;
+			const Vector &vecRef = bUseFocus ? vecFocusPos : vecTestPos;
+			const float flDistSqr = bUseFocus ? flDistFocSq : flDistPlSq;
+
+			if ( flDistSqr < 14.0f * 14.0f || flDistSqr > 560.0f * 560.0f )
+				continue;
+
+			const float flMaxRad = ( light.radius > 32.0f ) ? light.radius : 520.0f;
+			if ( flDistSqr >= flMaxRad * flMaxRad )
+				continue;
+
+			const float flDist = sqrtf( flDistSqr );
+			const Vector vecFromLamp = -vecDelta / flDist;
+
+			bool bIsSpot = ( light.type == emit_spotlight || light.type == emit_surface );
+			Vector vecDir( 0.0f, 0.0f, -1.0f );
+			float flInnerCos = -1.0f;
+			float flOuterCos = -1.0f;
+			float flFovDeg = 135.0f;
+
+			if ( bIsSpot && light.normal.LengthSqr() > 1e-4f )
+			{
+				vecDir = light.normal;
+				vecDir.NormalizeInPlace();
+				flInnerCos = clamp( light.stopdot, 0.05f, 0.99f );
+				flOuterCos = clamp( light.stopdot2, 0.02f, flInnerCos );
+				if ( light.type == emit_surface )
+				{
+					flInnerCos = 0.35f;
+					flOuterCos = 0.05f;
+				}
+				const float flCosToRef = DotProduct( vecFromLamp, vecDir );
+				if ( flCosToRef < Max( flOuterCos - 0.20f, 0.0f ) )
+					continue;
+
+				const float flHalfConeDeg = RAD2DEG( acosf( clamp( flOuterCos, 0.18f, 0.96f ) ) );
+				flFovDeg = clamp( flHalfConeDeg * 2.0f + 12.0f, 65.0f, 134.0f );
+			}
+			else
+			{
+				bIsSpot = false;
+				if ( light.origin.z > vecPlayerPos.z + 32.0f )
+				{
+					// Overhead ceiling omnidirectional bulb: point nearly straight down with
+					// 140-deg FOV -> full 360-deg room coverage AND static cached sLampWorld!
+					Vector vecHoriz( vecRef.x - light.origin.x, vecRef.y - light.origin.y, 0.0f );
+					if ( vecHoriz.LengthSqr() > 1e-4f )
+						vecHoriz.NormalizeInPlace();
+					else
+						vecHoriz.Init();
+					vecDir = Vector( 0.0f, 0.0f, -1.0f ) + vecHoriz * 0.15f;
+					vecDir.NormalizeInPlace();
+					flFovDeg = 140.0f;
+				}
+				else
+				{
+					// Wall-mounted or low point light (e.g. console glow)
+					vecDir = ( vecRef - Vector( 0.0f, 0.0f, 12.0f ) ) - light.origin;
+					if ( vecDir.LengthSqr() > 1e-4f )
+						vecDir.NormalizeInPlace();
+					else
+						vecDir = Vector( 0.0f, 0.0f, -1.0f );
+					vecDir.z -= 0.15f;
+					vecDir.NormalizeInPlace();
+					flFovDeg = 135.0f;
+				}
+			}
+
+			const float flRatio = Engine_WorldLightDistanceFalloff( &light, vecDelta );
+			const Vector vecAtten = light.intensity * flRatio;
+			float flScore = vecAtten.Length();
+			if ( flScore < 0.12f )
+				continue;
+
+			// Deduplicate co-located fill bulbs inside the same light fixture (Valve often pairs
+			// a dim point light 16u below a bright light_spot at the exact same ceiling lamp)
+			bool bDuplicateFixture = false;
+			for ( int k = 0; k < nFound; ++k )
+			{
+				if ( pOutLamps[k].vecOrigin.DistToSqr( light.origin ) < 72.0f * 72.0f )
+				{
+					if ( flScore <= pOutLamps[k].flScore )
+					{
+						bDuplicateFixture = true;
+						break;
+					}
+					// Replace the dimmer co-located lamp in-place
+					pOutLamps[k].flScore = -1.0f;
+				}
+			}
+			if ( bDuplicateFixture )
+				continue;
+
+			// Hysteresis bonus for currently active lamps to prevent popping midway between two equal lamps
+			for ( int p = 0; p < nPrevCount; ++p )
+			{
+				if ( pPrevIndices && pPrevIndices[p] == iIdx )
+				{
+					flScore *= 1.22f;
+					break;
+				}
+			}
+
+			// Prefer lamps above the player (overhead ceiling/wall lights)
+			if ( light.origin.z > vecPlayerPos.z + 20.0f )
+				flScore *= 1.25f;
+
+			// Compact any replaced co-located slot before insertion
+			int nWrite = 0;
+			for ( int k = 0; k < nFound; ++k )
+			{
+				if ( pOutLamps[k].flScore >= 0.0f )
+					pOutLamps[nWrite++] = pOutLamps[k];
+			}
+			nFound = nWrite;
+
+			// Reject if already worse than all kept lamps before paying for LOS trace
+			if ( nFound >= nMaxLamps && flScore <= pOutLamps[nFound - 1].flScore )
+				continue;
+
+			// Multi-point static world+props LOS check: ignore dynamic NPCs/props and allow
+			// lamp if visible from chest, eye, OR focus point (no pipe/ledge/NPC blinking!)
+			const Vector &vecAltRef = bUseFocus ? vecTestPos : vecFocusPos;
+			if ( !HasStaticLampLOS( vecRef, light.origin ) &&
+				 !HasStaticLampLOS( vecEyePos, light.origin ) &&
+				 !HasStaticLampLOS( vecAltRef, light.origin ) )
+				continue;
+
+			ForwardPlusLocalLamp_t cand;
+			cand.vecOrigin = light.origin;
+			cand.vecDirection = vecDir;
+			cand.vecIntensity = light.intensity;
+			cand.flRadius = clamp( flMaxRad, 240.0f, 520.0f );
+			cand.flInnerCos = flInnerCos;
+			cand.flOuterCos = flOuterCos;
+			cand.flFovDeg = flFovDeg;
+			cand.flScore = flScore;
+			cand.bIsSpot = bIsSpot;
+			cand.iLightIndex = iIdx;
+
+			// Insertion sort descending by score
+			int ins = nFound;
+			if ( ins < nMaxLamps )
+				++nFound;
+			else
+				ins = nMaxLamps - 1;
+
+			while ( ins > 0 && cand.flScore > pOutLamps[ins - 1].flScore )
+			{
+				pOutLamps[ins] = pOutLamps[ins - 1];
+				--ins;
+			}
+			pOutLamps[ins] = cand;
+		}
+	}
+#endif
+
+	return nFound;
 }
 
 //-----------------------------------------------------------------------------
@@ -163,16 +451,10 @@ void CWorldLights::LevelInitPreEntity()
 	dheader_t hdr;
 	g_pFullFileSystem->Read(&hdr, sizeof(hdr), hFile);
 
-	// Grab the light lump and seek to it
-	lump_t &lightLump = hdr.lumps[LUMP_WORLDLIGHTS];
-
-	// INSOLENCE: If the worldlights lump is empty, that means theres no normal, LDR lights to extract
-	//			  This can happen when, for example, the map is compiled in HDR mode only
-	//			  So move on to the HDR worldlights lump
-	if (lightLump.filelen == 0)
-	{
-		lightLump = hdr.lumps[LUMP_WORLDLIGHTS_HDR];
-	}
+	// Prefer HDR worldlights lump when available (matches HDR lightmaps on stock & custom maps)
+	lump_t &lightLump = ( hdr.lumps[LUMP_WORLDLIGHTS_HDR].filelen > 0 )
+		? hdr.lumps[LUMP_WORLDLIGHTS_HDR]
+		: hdr.lumps[LUMP_WORLDLIGHTS];
 
 	// If we can't divide the lump data into a whole number of worldlights,
 	// then the BSP format changed and we're unaware
@@ -191,8 +473,50 @@ void CWorldLights::LevelInitPreEntity()
 	m_nWorldLights = lightLump.filelen / sizeof(dworldlight_t);
 	m_pWorldLights = new dworldlight_t[m_nWorldLights];
 
-	// Read worldlights then close
+	// Read worldlights
 	g_pFullFileSystem->Read(m_pWorldLights, lightLump.filelen, hFile);
+
+	// Also read SunSpreadAngle from light_environment in LUMP_ENTITIES so Forward+ CSM
+	// matches VRAD's exact baked sun penumbra width on every stock and custom map!
+	m_flSunSpreadAngle = 2.5f;
+	const lump_t &entLump = hdr.lumps[LUMP_ENTITIES];
+	if ( entLump.filelen > 0 && entLump.filelen < 4 * 1024 * 1024 )
+	{
+		char *pEntBuf = new char[entLump.filelen + 1];
+		g_pFullFileSystem->Seek( hFile, entLump.fileofs, FILESYSTEM_SEEK_HEAD );
+		g_pFullFileSystem->Read( pEntBuf, entLump.filelen, hFile );
+		pEntBuf[entLump.filelen] = '\0';
+
+		const char *pCur = pEntBuf;
+		while ( ( pCur = strchr( pCur, '{' ) ) != NULL )
+		{
+			const char *pEnd = strchr( pCur, '}' );
+			if ( !pEnd )
+				break;
+
+			const char *pCls = strstr( pCur, "\"light_environment\"" );
+			if ( pCls && pCls < pEnd )
+			{
+				const char *pKey = strstr( pCur, "\"SunSpreadAngle\"" );
+				if ( pKey && pKey < pEnd )
+				{
+					const char *pValStart = strchr( pKey + 16, '"' );
+					if ( pValStart && pValStart < pEnd )
+					{
+						float flSpread = (float)atof( pValStart + 1 );
+						if ( flSpread > 0.0f )
+						{
+							m_flSunSpreadAngle = clamp( flSpread, 0.5f, 12.0f );
+						}
+					}
+				}
+				break;
+			}
+			pCur = pEnd + 1;
+		}
+		delete[] pEntBuf;
+	}
+
 	g_pFullFileSystem->Close(hFile);
 
 	DevMsg("CWorldLights: load successful (%d lights at 0x%p)\n", m_nWorldLights, m_pWorldLights);
@@ -221,10 +545,14 @@ void CWorldLights::LevelInitPreEntity()
 	{
 		dworldlight_t *light = &m_pWorldLights[i];
 
-		// Assign the sun to its own pointer
+		// Assign the sun to its own pointer and never treat skyambient as a local lamp
 		if (light->type == emit_skylight)
 		{
 			m_iSunIndex = i;
+			continue;
+		}
+		if (light->type == emit_skyambient)
+		{
 			continue;
 		}
 
@@ -430,7 +758,7 @@ void CWorldLights::FindBrightestLightSourceNew( const Vector &vecPosition, Vecto
 		{
 			// If we did hit something, and it wasn't the skybox, then skip
 			// this worldlight
-			if((tr.surface.flags & SURF_SKY) && (tr.surface.flags & SURF_SKY2D))
+			if((tr.surface.flags & SURF_SKY) || (tr.surface.flags & SURF_SKY2D))
 			{
 				// Act like we didn't find any valid worldlights, so the shadow
 				// manager uses the default shadow direction instead (should be the
@@ -449,6 +777,8 @@ void CWorldLights::FindBrightestLightSourceNew( const Vector &vecPosition, Vecto
 		{
 			int ssIndex = m_WorldLightsIndexList[m_WorldLightsInCluster[nCluster].firstLight + j];
 			dworldlight_t *light = &m_pWorldLights[ssIndex];
+			if ( light->type == emit_skyambient || light->type == emit_skylight )
+				continue;
 
 			// Calculate square distance to this worldlight
 			Vector vecDelta = light->origin - vecPosition;

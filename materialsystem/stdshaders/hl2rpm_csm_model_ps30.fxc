@@ -1,0 +1,163 @@
+//========= HL2RPM ============================================================//
+//
+// Forward+ CSM Model Receiver PS — projects BOTH static world sun shadows
+// (buildings, roofs, columns) AND dynamic caster shadows (crate onto barrel,
+// player onto props, NPC onto car) onto dynamic studio models & viewmodel using
+// smooth interpolated vertex normals, native MSAA, and the exact VRAD physical
+// sun/ambient ratio!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+sampler sWorld0				: register( s0 );	// Cascade 0 static world depth (HW PCF)
+sampler sDyn0				: register( s1 );	// Cascade 0 dynamic entities depth (HW PCF)
+sampler sWorld1				: register( s2 );	// Cascade 1 static world depth (HW PCF)
+sampler sDyn1				: register( s3 );	// Cascade 1 dynamic entities depth (HW PCF)
+
+const float4 g_vToSun		: register( c0 );	// xyz = toSun, w = maxShadowDist
+const float4 g_vSunColor	: register( c1 );	// rgb = BSP emit_skylight, w = gammaExp (1.0 HDR, 0.4545 LDR)
+const float4 g_vAmbColor	: register( c2 );	// rgb = BSP emit_skyambient + bounce, w = strength
+const float4 g_vBiasRes		: register( c3 );	// x = depthBias0, y = depthBias1, z = invRes0, w = invRes1
+const float4 g_vNormalBias	: register( c4 );	// x = normalBias0, y = normalBias1, z = enableDynOnModel (1=props/NPC, 0=viewmodel), w = unused
+
+const float4 g_mWorld0_0	: register( c5 );
+const float4 g_mWorld0_1	: register( c6 );
+const float4 g_mWorld0_2	: register( c7 );
+
+const float4 g_mDyn0_0		: register( c8 );
+const float4 g_mDyn0_1		: register( c9 );
+const float4 g_mDyn0_2		: register( c10 );
+
+const float4 g_mWorld1_0	: register( c11 );
+const float4 g_mWorld1_1	: register( c12 );
+const float4 g_mWorld1_2	: register( c13 );
+
+const float4 g_mDyn1_0		: register( c14 );
+const float4 g_mDyn1_1		: register( c15 );
+const float4 g_mDyn1_2		: register( c16 );
+
+struct PS_INPUT
+{
+	float4 vWorldPos_Dist	: TEXCOORD0;
+	float3 vWorldNormal		: TEXCOORD1;
+};
+
+static const float2 kPoisson9[9] =
+{
+	float2(  0.0000,  0.0000 ),
+	float2(  0.9558, -0.1816 ),
+	float2(  0.5004, -0.7962 ),
+	float2( -0.3262, -0.4058 ),
+	float2( -0.8401, -0.0736 ),
+	float2( -0.6959,  0.4571 ),
+	float2( -0.2033,  0.6207 ),
+	float2(  0.4734,  0.4800 ),
+	float2(  0.1855,  0.8931 )
+};
+
+float3 ProjectOrtho( float3 wp, float4 r0, float4 r1, float4 r2 )
+{
+	float4 p = float4( wp, 1.0 );
+	return float3( dot( r0, p ), dot( r1, p ), dot( r2, p ) );
+}
+
+float SamplePCF9( sampler sDepth, float3 uvz, float radius, float2 rotSC )
+{
+	float sum = 0.0;
+	[unroll]
+	for ( int i = 0; i < 9; ++i )
+	{
+		float2 p = kPoisson9[i];
+		float2 r = float2( p.x * rotSC.x - p.y * rotSC.y, p.x * rotSC.y + p.y * rotSC.x );
+		sum += tex2Dproj( sDepth, float4( uvz.xy + r * radius, uvz.z, 1.0 ) ).x;
+	}
+	return sum * ( 1.0 / 9.0 );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float linZ = In.vWorldPos_Dist.w;
+	const float maxDist = g_vToSun.w;
+	if ( linZ >= maxDist )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// True smooth interpolated vertex normal of the model — zero faceted barrel banding!
+	const float3 N = normalize( In.vWorldNormal );
+	const float NdotL = saturate( dot( N, g_vToSun.xyz ) );
+	if ( NdotL <= 0.005 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// World-space hash rotation for clean flicker-free PCF on models
+	float hash = frac( sin( dot( In.vWorldPos_Dist.xyz, float3( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
+	float angle = hash * 6.2831853;
+	float2 rotSC;
+	sincos( angle, rotSC.y, rotSC.x );
+
+	float sinTheta = sqrt( saturate( 1.0 - NdotL * NdotL ) );
+
+	// Tight slope-scaled offset along true smooth vertex normal (prevents self-shadow acne on curved
+	// barrels/characters while keeping crate-to-barrel cast shadows tightly anchored!)
+	float3 wp0 = In.vWorldPos_Dist.xyz + N * ( g_vNormalBias.x * sinTheta + 0.18 ) + g_vToSun.xyz * 0.25;
+	float3 uvzW0 = ProjectOrtho( wp0, g_mWorld0_0, g_mWorld0_1, g_mWorld0_2 );
+	float3 uvzD0 = ProjectOrtho( wp0, g_mDyn0_0,   g_mDyn0_1,   g_mDyn0_2 );
+	uvzW0.z = saturate( uvzW0.z - g_vBiasRes.x * 1.8 );
+	uvzD0.z = saturate( uvzD0.z - g_vBiasRes.x );
+
+	float3 wp1 = In.vWorldPos_Dist.xyz + N * ( g_vNormalBias.y * sinTheta + 0.35 ) + g_vToSun.xyz * 0.5;
+	float3 uvzW1 = ProjectOrtho( wp1, g_mWorld1_0, g_mWorld1_1, g_mWorld1_2 );
+	float3 uvzD1 = ProjectOrtho( wp1, g_mDyn1_0,   g_mDyn1_1,   g_mDyn1_2 );
+	uvzW1.z = saturate( uvzW1.z - g_vBiasRes.y * 1.8 );
+	uvzD1.z = saturate( uvzD1.z - g_vBiasRes.y );
+
+	float m0 = max( abs( uvzD0.x - 0.5 ), abs( uvzD0.y - 0.5 ) );
+	float m1 = max( abs( uvzD1.x - 0.5 ), abs( uvzD1.y - 0.5 ) );
+
+	float worldVis = 1.0;
+	float dynVis = 1.0;
+
+	if ( m0 < 0.48 )
+	{
+		float rW0 = g_vBiasRes.z * 1.6;
+		float rD0 = g_vBiasRes.z * 1.1;
+		worldVis = SamplePCF9( sWorld0, uvzW0, rW0, rotSC );
+		if ( g_vNormalBias.z > 0.5 )
+			dynVis = SamplePCF9( sDyn0, uvzD0, rD0, rotSC );
+
+		if ( m0 > 0.40 && m1 < 0.48 )
+		{
+			float blend = smoothstep( 0.40, 0.48, m0 );
+			float rW1 = g_vBiasRes.w * 1.5;
+			float rD1 = g_vBiasRes.w * 1.1;
+			worldVis = lerp( worldVis, SamplePCF9( sWorld1, uvzW1, rW1, rotSC ), blend );
+			if ( g_vNormalBias.z > 0.5 )
+				dynVis = lerp( dynVis, SamplePCF9( sDyn1, uvzD1, rD1, rotSC ), blend );
+		}
+	}
+	else if ( m1 < 0.48 )
+	{
+		float rW1 = g_vBiasRes.w * 1.5;
+		float rD1 = g_vBiasRes.w * 1.1;
+		worldVis = SamplePCF9( sWorld1, uvzW1, rW1, rotSC );
+		if ( g_vNormalBias.z > 0.5 )
+			dynVis = SamplePCF9( sDyn1, uvzD1, rD1, rotSC );
+	}
+	else
+	{
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+	}
+
+	float totalVis = min( worldVis, dynVis );
+	float distFade = ( 1.0 - smoothstep( maxDist * 0.78, maxDist, linZ ) ) * ( 1.0 - smoothstep( 0.42, 0.48, m1 ) );
+
+	// Same exact physical sun/ambient ratio as world CSM pass — models match floor/wall shadows seamlessly!
+	float3 amb = g_vAmbColor.rgb;
+	float3 sunTerm = g_vSunColor.rgb * NdotL;
+	float3 litFull   = amb + sunTerm;
+	float3 litShadow = amb + sunTerm * totalVis;
+	float3 physMul = saturate( litShadow / max( litFull, float3( 1e-4, 1e-4, 1e-4 ) ) );
+	physMul = pow( max( physMul, float3( 1e-4, 1e-4, 1e-4 ) ), g_vSunColor.w );
+
+	float3 finalMul = lerp( float3( 1.0, 1.0, 1.0 ), physMul, saturate( distFade * g_vAmbColor.w ) );
+	return float4( finalMul, 1.0 );
+}

@@ -1,0 +1,269 @@
+//========= HL2RPM ============================================================//
+//
+// Forward+ Cascaded Sun Shadows (CSM) — fullscreen multiplicative shadow pass
+// for static world geometry (BSP brushes, displacements, static props).
+//
+// Features:
+//  - Reads 32-bit linear depth from _rt_FPlusSceneDepth (R32F, vProjPos.w / 4000.0)
+//  - Dithered single-cascade selection (zero cascade seam, low register count)
+//  - 9-tap rotated concentric disk PCF for dynamic casters (zero cross-hatching)
+//  - Blocker-distance PCSS + 9-tap wide rotated disk PCF on static world shadow map
+//    using the map's exact BSP light_environment SunSpreadAngle + luxel blur,
+//    so worldVis matches VRAD's wide soft baked wall/column penumbra seamlessly!
+//  - Exact VRAD physical shadow ratio in sRGB/HDR space:
+//      physMul = (amb + sun*NdotL*min(worldVis, dynVis)) / (amb + sun*NdotL*worldVis)
+//
+//=============================================================================//
+
+// STATIC: "DEBUG_MODE" "0..1"
+
+#include "common_ps_fxc.h"
+
+sampler sSceneDepth			: register( s0 );	// _rt_FPlusSceneDepth (world + static props only)
+sampler sWorld0				: register( s1 );	// Cascade 0 static world depth (HW PCF)
+sampler sDyn0				: register( s2 );	// Cascade 0 dynamic entities depth (HW PCF)
+sampler sWorld1				: register( s3 );	// Cascade 1 static world depth (HW PCF)
+sampler sDyn1				: register( s4 );	// Cascade 1 dynamic entities depth (HW PCF)
+
+// Camera reconstruction constants
+const float4 g_vCamOriginZFar		: register( c0 );	// xyz = camOrigin, w = 4000.0
+const float4 g_vCamForward			: register( c1 );	// xyz = camForward, w = shadowStrength
+const float4 g_vCamRightTan			: register( c2 );	// xyz = camRight * tanHalfFovX, w = invShadowRes0
+const float4 g_vCamUpTan			: register( c3 );	// xyz = camUp * tanHalfFovY, w = invShadowRes1
+
+// Screen / sun / fade / physical VRAD lighting parameters
+const float4 g_vScreenTexel			: register( c4 );	// xy = 1/width, 1/height; z = worldUnitToUV0, w = worldUnitToUV1
+const float4 g_vToSun				: register( c5 );	// xyz = normalize(-sunDir), w = maxShadowDist
+const float4 g_vSunColor			: register( c6 );	// rgb = BSP emit_skylight intensity, w = gammaExp (1.0 FP16, 0.4545 sRGB)
+const float4 g_vAmbColor			: register( c7 );	// rgb = BSP emit_skyambient + radiosity bounce, w = normalBias0
+
+// Orthographic World -> Shadow UVZ matrices (3 float4 rows each = 12 registers)
+const float4 g_mWorld0_0			: register( c8 );
+const float4 g_mWorld0_1			: register( c9 );
+const float4 g_mWorld0_2			: register( c10 );
+
+const float4 g_mDyn0_0				: register( c11 );
+const float4 g_mDyn0_1				: register( c12 );
+const float4 g_mDyn0_2				: register( c13 );
+
+const float4 g_mWorld1_0			: register( c14 );
+const float4 g_mWorld1_1			: register( c15 );
+const float4 g_mWorld1_2			: register( c16 );
+
+const float4 g_mDyn1_0				: register( c17 );
+const float4 g_mDyn1_1				: register( c18 );
+const float4 g_mDyn1_2				: register( c19 );
+
+const float4 g_vViewRect			: register( c20 );	// xy = uvMin, zw = uvSize
+const float4 g_vBiasParams			: register( c21 );	// x = depthBias0, y = depthBias1, z = normalBias1, w = tan(SunSpreadAngle)
+
+struct PS_INPUT
+{
+	float2 vTexCoord				: TEXCOORD0;
+	float3 vecWorldRay				: TEXCOORD1;
+};
+
+float3 ReconstructWorldPos( float2 uv, out float outLinZ )
+{
+	float rawD = tex2Dlod( sSceneDepth, float4( uv, 0.0, 0.0 ) ).r;
+	outLinZ = rawD * g_vCamOriginZFar.w;
+	float2 viewUV = ( uv - g_vViewRect.xy ) / g_vViewRect.zw;
+	float2 ndc = float2( viewUV.x * 2.0 - 1.0, 1.0 - viewUV.y * 2.0 );
+	float3 rayDir = g_vCamForward.xyz + ndc.x * g_vCamRightTan.xyz + ndc.y * g_vCamUpTan.xyz;
+	return g_vCamOriginZFar.xyz + rayDir * outLinZ;
+}
+
+float3 ProjectOrtho( float3 wp, float4 r0, float4 r1, float4 r2 )
+{
+	float4 p = float4( wp, 1.0 );
+	return float3( dot( r0, p ), dot( r1, p ), dot( r2, p ) );
+}
+
+// 9-tap rotated concentric disk PCF (smooth edges, zero cross-hatching)
+float SampleDisk9( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 dB = float2( -dA.y, dA.x );
+	float2 dC = ( dA + dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 dD = ( dA - dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 a = dA * rad;
+	float2 b = dB * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x * 1.3;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dD, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dD, uvz.z, 1.0 ) ).x * 1.075;
+	return s * ( 1.0 / 9.0 );
+}
+
+// 5-tap rotated PCF for distant Cascade 1
+float SampleDisk5( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 a = dA * rad;
+	float2 b = float2( -dA.y, dA.x ) * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x;
+	return s * 0.2;
+}
+
+// Blocker-distance PCSS + 9-tap rotated disk matching VRAD's baked penumbra!
+float SampleWorldVRAD_C0( float3 uvzW, float worldToUV, float NdotL, float2 dA, out float outTallWall )
+{
+	float2 dB = float2( -dA.y, dA.x );
+
+	// 2-height blocker search along the sun ray (8192u ortho depth span: -4096..+4096):
+	// Uses averaged occlusion rather than harsh min() so thin chain-link fences never
+	// falsely trigger tall solid wall blur!
+	float r1 = 20.0 * worldToUV;
+	float z1 = saturate( uvzW.z - 0.0122 );	// ~100u toward sun (columns/low roofs)
+	float s1 = tex2Dproj( sWorld0, float4( uvzW.xy, z1, 1.0 ) ).x;
+	s1 += tex2Dproj( sWorld0, float4( uvzW.xy + dA * r1, z1, 1.0 ) ).x;
+	s1 += tex2Dproj( sWorld0, float4( uvzW.xy - dA * r1, z1, 1.0 ) ).x;
+	s1 += tex2Dproj( sWorld0, float4( uvzW.xy + dB * r1, z1, 1.0 ) ).x;
+	s1 += tex2Dproj( sWorld0, float4( uvzW.xy - dB * r1, z1, 1.0 ) ).x;
+	float occ1 = saturate( ( 1.0 - s1 * 0.2 ) * 2.5 );
+
+	float r2 = 34.0 * worldToUV;
+	float z2 = saturate( uvzW.z - 0.0342 );	// ~280u toward sun (tall perimeter walls/buildings)
+	float s2 = tex2Dproj( sWorld0, float4( uvzW.xy, z2, 1.0 ) ).x;
+	s2 += tex2Dproj( sWorld0, float4( uvzW.xy + dA * r2, z2, 1.0 ) ).x;
+	s2 += tex2Dproj( sWorld0, float4( uvzW.xy - dA * r2, z2, 1.0 ) ).x;
+	s2 += tex2Dproj( sWorld0, float4( uvzW.xy + dB * r2, z2, 1.0 ) ).x;
+	s2 += tex2Dproj( sWorld0, float4( uvzW.xy - dB * r2, z2, 1.0 ) ).x;
+	float occ2 = saturate( ( 1.0 - s2 * 0.2 ) * 2.5 );
+
+	outTallWall = occ2;
+
+	// Project VRAD's ~11u floor luxel blur into sun-ortho space (* NdotL) so low-angle
+	// -20 deg sun maps (ep2_outland_06) NEVER smear 3x too wide across narrow sunlit strips!
+	float baseBlur = clamp( 11.0 * NdotL, 2.5, 11.0 );
+	float estDist = 150.0 * occ1 + 290.0 * occ2;
+	float rad = clamp( baseBlur + estDist * g_vBiasParams.w, 2.5, 48.0 ) * worldToUV;
+	return SampleDisk9( sWorld0, uvzW, rad, dA );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	float linZ;
+	float3 posC = ReconstructWorldPos( uv, linZ );
+
+	const float maxDist = g_vToSun.w;
+	if ( linZ <= 1.0 || linZ >= maxDist || linZ >= g_vCamOriginZFar.w * 0.995 )
+	{
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+	}
+
+	// Reconstruct clean geometric normal sequentially to minimize live temp registers
+	const float2 px = g_vScreenTexel.xy;
+	float linA, linB;
+	float3 pA = ReconstructWorldPos( uv - float2( px.x, 0.0 ), linA );
+	float3 pB = ReconstructWorldPos( uv + float2( px.x, 0.0 ), linB );
+	float dLx = abs( linA - linZ );
+	float dRx = abs( linB - linZ );
+	float3 dPdx = ( dRx < dLx ) ? ( pB - posC ) : ( posC - pA );
+	float edgeJump = min( dLx, dRx );
+
+	pA = ReconstructWorldPos( uv - float2( 0.0, px.y ), linA );
+	pB = ReconstructWorldPos( uv + float2( 0.0, px.y ), linB );
+	float dUy = abs( linA - linZ );
+	float dDy = abs( linB - linZ );
+	float3 dPdy = ( dDy < dUy ) ? ( pB - posC ) : ( posC - pA );
+	edgeJump = max( edgeJump, min( dUy, dDy ) );
+
+	float3 worldNormal = normalize( cross( dPdy, dPdx ) + float3( 0.0, 0.0, 1e-6 ) );
+	float edgeSafe = 1.0 - smoothstep( 4.0, 14.0, edgeJump );
+
+	if ( dot( worldNormal, g_vCamOriginZFar.xyz - posC ) < 0.0 )
+		worldNormal = -worldNormal;
+
+	float NdotL = saturate( dot( worldNormal, g_vToSun.xyz ) );
+	if ( NdotL <= 0.005 )
+	{
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+	}
+
+	// Interleaved gradient noise for smooth rotated PCF & flicker-free cascade selection
+	float2 pixCoord = uv / px;
+	float ign = frac( 52.9829189 * frac( dot( pixCoord, float2( 0.06711056, 0.00583715 ) ) ) );
+	float2 dA;
+	sincos( ign * 6.2831853, dA.y, dA.x );
+
+	float sinTheta = sqrt( saturate( 1.0 - NdotL * NdotL ) );
+	float3 wp0 = posC + worldNormal * ( g_vAmbColor.w * sinTheta * edgeSafe ) + g_vToSun.xyz * 0.35;
+	float3 uvzD0 = ProjectOrtho( wp0, g_mDyn0_0, g_mDyn0_1, g_mDyn0_2 );
+	float m0 = max( abs( uvzD0.x - 0.5 ), abs( uvzD0.y - 0.5 ) );
+
+	float3 wp1 = posC + worldNormal * ( g_vBiasParams.z * sinTheta * edgeSafe ) + g_vToSun.xyz * 0.85;
+	float3 uvzD1 = ProjectOrtho( wp1, g_mDyn1_0, g_mDyn1_1, g_mDyn1_2 );
+	float m1 = max( abs( uvzD1.x - 0.5 ), abs( uvzD1.y - 0.5 ) );
+
+	float dynVis = 1.0;
+	float worldVis = 1.0;
+	float tallWall = 0.0;
+	bool bInC0 = ( m0 < lerp( 0.42, 0.48, ign ) );
+
+	if ( bInC0 )
+	{
+		uvzD0.z = saturate( uvzD0.z - g_vBiasParams.x );
+		dynVis = SampleDisk9( sDyn0, uvzD0, g_vCamRightTan.w * 1.15, dA );
+
+#if DEBUG_MODE == 0
+		if ( dynVis >= 0.998 )
+			return float4( 1.0, 1.0, 1.0, 1.0 );
+#endif
+		float3 uvzW0 = ProjectOrtho( wp0, g_mWorld0_0, g_mWorld0_1, g_mWorld0_2 );
+		uvzW0.z = saturate( uvzW0.z - g_vBiasParams.x * 1.5 );
+		worldVis = SampleWorldVRAD_C0( uvzW0, g_vScreenTexel.z, NdotL, dA, tallWall );
+	}
+	else if ( m1 < 0.48 )
+	{
+		uvzD1.z = saturate( uvzD1.z - g_vBiasParams.y );
+		dynVis = SampleDisk5( sDyn1, uvzD1, g_vCamUpTan.w * 1.15, dA );
+
+#if DEBUG_MODE == 0
+		if ( dynVis >= 0.998 )
+			return float4( 1.0, 1.0, 1.0, 1.0 );
+#endif
+		float3 uvzW1 = ProjectOrtho( wp1, g_mWorld1_0, g_mWorld1_1, g_mWorld1_2 );
+		uvzW1.z = saturate( uvzW1.z - g_vBiasParams.y * 1.5 );
+		worldVis = SampleDisk5( sWorld1, uvzW1, clamp( 14.0 * NdotL, 4.0, 18.0 ) * g_vScreenTexel.w, dA );
+	}
+	else
+	{
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+	}
+
+	float edgeFade = 1.0 - smoothstep( 0.42, 0.48, m1 );
+	float distFade = ( 1.0 - smoothstep( maxDist * 0.78, maxDist, linZ ) ) * edgeFade;
+
+	// Exact VRAD physical shadow ratio:
+	//   Next to tall walls, sky-hemisphere occlusion gently lowers local ambient to match
+	//   VRAD's darker near-wall shadows with zero discontinuity.
+	float3 amb = g_vAmbColor.rgb * ( 1.0 - 0.16 * ( 1.0 - worldVis ) * tallWall );
+	float3 sunTerm = g_vSunColor.rgb * NdotL;
+	float3 litWithBaked = amb + sunTerm * worldVis;
+	float3 litWithBoth  = amb + sunTerm * min( worldVis, dynVis );
+	float3 physMul = saturate( litWithBoth / max( litWithBaked, float3( 1e-4, 1e-4, 1e-4 ) ) );
+
+	// Gamma conversion for sRGB backbuffer (HDR_TYPE_NONE / HDR_TYPE_INTEGER -> 1/2.2; HDR_TYPE_FLOAT -> 1.0)
+	physMul = pow( max( physMul, float3( 1e-4, 1e-4, 1e-4 ) ), g_vSunColor.w );
+
+	float3 finalMul = lerp( float3( 1.0, 1.0, 1.0 ), physMul, saturate( distFade * g_vCamForward.w ) );
+
+#if DEBUG_MODE == 1
+	float3 baseCol = bInC0 ? float3( 0.55, 1.0, 0.55 ) : float3( 0.55, 0.85, 1.0 );
+	float3 dbg = lerp( float3( 0.25, 0.35, 1.0 ), baseCol, worldVis );
+	if ( dynVis < 0.5 )
+		dbg = lerp( dbg, float3( 1.0, 0.25, 0.25 ), worldVis );
+	return float4( dbg, 1.0 );
+#else
+	return float4( finalMul, 1.0 );
+#endif
+}

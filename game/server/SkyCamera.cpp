@@ -66,12 +66,9 @@ BEGIN_DATADESC( CSkyCamera )
 	DEFINE_KEYFIELD( m_bUseAngles,						FIELD_BOOLEAN,	"use_angles" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.enable,			FIELD_BOOLEAN, "fogenable" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.blend,			FIELD_BOOLEAN, "fogblend" ),
-	DEFINE_KEYFIELD( m_skyboxData.fog.radial,			FIELD_BOOLEAN, "fogradial" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.dirPrimary,		FIELD_VECTOR, "fogdir" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.colorPrimary,		FIELD_COLOR32, "fogcolor" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.colorSecondary,	FIELD_COLOR32, "fogcolor2" ),
-	DEFINE_KEYFIELD( m_skyboxData.fog.colorPrimaryHDR,	FIELD_COLOR32, "fogcolor_hdr" ),
-	DEFINE_KEYFIELD( m_skyboxData.fog.colorSecondaryHDR,FIELD_COLOR32, "fogcolor2_hdr" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.start,			FIELD_FLOAT, "fogstart" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.end,				FIELD_FLOAT, "fogend" ),
 	DEFINE_KEYFIELD( m_skyboxData.fog.maxdensity,		FIELD_FLOAT, "fogmaxdensity" ),
@@ -142,10 +139,7 @@ static const char *s_pBogusFogMaps[] =
 CSkyCamera::CSkyCamera()
 {
 	g_SkyList.Insert( this );
-	m_skyboxData.fog.radial = false;
 	m_skyboxData.fog.maxdensity = 1.0f;
-	m_skyboxData.fog.colorPrimaryHDR.Init( 0, 0, 0, 0 );
-	m_skyboxData.fog.colorSecondaryHDR.Init( 0, 0, 0, 0 );
 #ifdef MAPBASE
 	m_skyboxData.skycolor.Init(0, 0, 0, 0);
 #endif
@@ -435,8 +429,6 @@ void CSkyCamera::InputCopyFogController( inputdata_t &inputdata )
 	m_skyboxData.fog.dirPrimary = pFogController->m_fog.dirPrimary;
 	m_skyboxData.fog.colorPrimary = pFogController->m_fog.colorPrimary;
 	m_skyboxData.fog.colorSecondary = pFogController->m_fog.colorSecondary;
-	m_skyboxData.fog.colorPrimaryHDR = pFogController->m_fog.colorPrimaryHDR;
-	m_skyboxData.fog.colorSecondaryHDR = pFogController->m_fog.colorSecondaryHDR;
 	//m_skyboxData.fog.colorPrimaryLerpTo = pFogController->m_fog.colorPrimaryLerpTo;
 	//m_skyboxData.fog.colorSecondaryLerpTo = pFogController->m_fog.colorSecondaryLerpTo;
 	m_skyboxData.fog.start = pFogController->m_fog.start;
@@ -450,7 +442,6 @@ void CSkyCamera::InputCopyFogController( inputdata_t &inputdata )
 	//m_skyboxData.fog.duration = pFogController->m_fog.duration;
 	//m_skyboxData.fog.enable = pFogController->m_fog.enable;
 	m_skyboxData.fog.blend = pFogController->m_fog.blend;
-	m_skyboxData.fog.radial = pFogController->m_fog.radial;
 }
 
 void CSkyCamera::InputCopyFogControllerWithScale( inputdata_t &inputdata )
@@ -462,8 +453,6 @@ void CSkyCamera::InputCopyFogControllerWithScale( inputdata_t &inputdata )
 	m_skyboxData.fog.dirPrimary = pFogController->m_fog.dirPrimary;
 	m_skyboxData.fog.colorPrimary = pFogController->m_fog.colorPrimary;
 	m_skyboxData.fog.colorSecondary = pFogController->m_fog.colorSecondary;
-	m_skyboxData.fog.colorPrimaryHDR = pFogController->m_fog.colorPrimaryHDR;
-	m_skyboxData.fog.colorSecondaryHDR = pFogController->m_fog.colorSecondaryHDR;
 	//m_skyboxData.fog.colorPrimaryLerpTo = pFogController->m_fog.colorPrimaryLerpTo;
 	//m_skyboxData.fog.colorSecondaryLerpTo = pFogController->m_fog.colorSecondaryLerpTo;
 	m_skyboxData.fog.start = pFogController->m_fog.start * m_skyboxData.scale;
@@ -477,6 +466,5 @@ void CSkyCamera::InputCopyFogControllerWithScale( inputdata_t &inputdata )
 	//m_skyboxData.fog.duration = pFogController->m_fog.duration;
 	//m_skyboxData.fog.enable = pFogController->m_fog.enable;
 	m_skyboxData.fog.blend = pFogController->m_fog.blend;
-	m_skyboxData.fog.radial = pFogController->m_fog.radial;
 }
 #endif

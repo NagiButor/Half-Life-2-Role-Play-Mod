@@ -1,0 +1,189 @@
+//========= HL2RPM ============================================================//
+//
+// Forward+ Local Lamp Perspective Shadow Pass (HL2RPM_LAMP)
+//
+// Projects real 3D perspective depth-mapped shadows from the brightest nearby
+// BSP light / light_spot worldlights onto static world geometry (floors, walls,
+// pipes, props) using _rt_FPlusSceneDepth (R32F, vProjPos.w / 4000.0).
+//
+// Replaces Valve's blurry 2004 planar RTT shadow decals indoors with true 3D
+// perspective shadows that stretch naturally away from ceiling/wall lamps and
+// never bleed through walls or floors!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+sampler sSceneDepth			: register( s0 );	// _rt_FPlusSceneDepth (world + static props)
+sampler sLampWorld			: register( s1 );	// Cached static world depth from lamp (HW PCF)
+sampler sLampDyn			: register( s2 );	// Per-frame dynamic casters depth from lamp (HW PCF)
+
+// Camera reconstruction constants
+const float4 g_vCamOriginZFar		: register( c0 );	// xyz = camOrigin, w = 4000.0
+const float4 g_vCamForward			: register( c1 );	// xyz = camForward, w = shadowStrength
+const float4 g_vCamRightTan			: register( c2 );	// xyz = camRight * tanHalfFovX, w = invLampRes
+const float4 g_vCamUpTan			: register( c3 );	// xyz = camUp * tanHalfFovY, w = unused
+const float4 g_vScreenTexel			: register( c4 );	// xy = 1/width, 1/height
+const float4 g_vViewRect			: register( c5 );	// xy = uvMin, zw = uvSize
+
+// Lamp parameters
+const float4 g_vLampPosRadius		: register( c6 );	// xyz = lampPos, w = lampRadius
+const float4 g_vLampDirCones		: register( c7 );	// xyz = lampDir, w = outerCos (<-0.5 for point light)
+const float4 g_vLampColorParams		: register( c8 );	// rgb = lampIntensity, w = innerCos
+const float4 g_vShadowParams		: register( c9 );	// x = depthBias, y = normalBias, z = shadowFloorLin, w = gammaExp
+
+// Perspective World -> Shadow Clip (with UV scale+offset baked into rows 0,1)
+const float4 g_mLampVP0				: register( c10 );
+const float4 g_mLampVP1				: register( c11 );
+const float4 g_mLampVP2				: register( c12 );
+const float4 g_mLampVP3				: register( c13 );
+
+struct PS_INPUT
+{
+	float2 vTexCoord				: TEXCOORD0;
+	float3 vecWorldRay				: TEXCOORD1;
+};
+
+float3 ReconstructWorldPos( float2 uv, out float outLinZ )
+{
+	float rawD = tex2Dlod( sSceneDepth, float4( uv, 0.0, 0.0 ) ).r;
+	outLinZ = rawD * g_vCamOriginZFar.w;
+	float2 viewUV = ( uv - g_vViewRect.xy ) / g_vViewRect.zw;
+	float2 ndc = float2( viewUV.x * 2.0 - 1.0, 1.0 - viewUV.y * 2.0 );
+	float3 rayDir = g_vCamForward.xyz + ndc.x * g_vCamRightTan.xyz + ndc.y * g_vCamUpTan.xyz;
+	return g_vCamOriginZFar.xyz + rayDir * outLinZ;
+}
+
+float SampleDisk9( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 dB = float2( -dA.y, dA.x );
+	float2 dC = ( dA + dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 dD = ( dA - dB ) * ( 0.70710678 * 0.50 * rad );
+	float2 a = dA * rad;
+	float2 b = dB * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x * 1.3;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x * 0.85;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dC, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy + dD, uvz.z, 1.0 ) ).x * 1.075;
+	s += tex2Dproj( sDepth, float4( uvz.xy - dD, uvz.z, 1.0 ) ).x * 1.075;
+	return s * ( 1.0 / 9.0 );
+}
+
+float SampleDisk5( sampler sDepth, float3 uvz, float rad, float2 dA )
+{
+	float2 a = dA * rad;
+	float2 b = float2( -dA.y, dA.x ) * rad;
+	float s = tex2Dproj( sDepth, float4( uvz.xy, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - a, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy + b, uvz.z, 1.0 ) ).x;
+	s += tex2Dproj( sDepth, float4( uvz.xy - b, uvz.z, 1.0 ) ).x;
+	return s * 0.2;
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	float linZ;
+	float3 posC = ReconstructWorldPos( uv, linZ );
+	if ( linZ <= 1.0 || linZ >= g_vCamOriginZFar.w * 0.995 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// Distance check against lamp radius
+	float3 toLamp = g_vLampPosRadius.xyz - posC;
+	float distSq = dot( toLamp, toLamp );
+	float radius = g_vLampPosRadius.w;
+	if ( distSq >= radius * radius || distSq < 16.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float dist = sqrt( distSq );
+	float3 L = toLamp / dist;
+
+	// Spotlight cone check (outerCos < -0.5 indicates omnidirectional point light)
+	float coneFade = 1.0;
+	if ( g_vLampDirCones.w > -0.5 )
+	{
+		float cosAng = dot( -L, g_vLampDirCones.xyz );
+		if ( cosAng <= g_vLampDirCones.w )
+			return float4( 1.0, 1.0, 1.0, 1.0 );
+		coneFade = smoothstep( g_vLampDirCones.w, max( g_vLampColorParams.w, g_vLampDirCones.w + 0.05 ), cosAng );
+	}
+
+	// Reconstruct geometric normal sequentially
+	const float2 px = g_vScreenTexel.xy;
+	float linA, linB;
+	float3 pA = ReconstructWorldPos( uv - float2( px.x, 0.0 ), linA );
+	float3 pB = ReconstructWorldPos( uv + float2( px.x, 0.0 ), linB );
+	float dLx = abs( linA - linZ );
+	float dRx = abs( linB - linZ );
+	float3 dPdx = ( dRx < dLx ) ? ( pB - posC ) : ( posC - pA );
+	float edgeJump = min( dLx, dRx );
+
+	pA = ReconstructWorldPos( uv - float2( 0.0, px.y ), linA );
+	pB = ReconstructWorldPos( uv + float2( 0.0, px.y ), linB );
+	float dUy = abs( linA - linZ );
+	float dDy = abs( linB - linZ );
+	float3 dPdy = ( dDy < dUy ) ? ( pB - posC ) : ( posC - pA );
+	edgeJump = max( edgeJump, min( dUy, dDy ) );
+
+	float3 worldNormal = normalize( cross( dPdy, dPdx ) + float3( 0.0, 0.0, 1e-6 ) );
+	float edgeSafe = 1.0 - smoothstep( 4.0, 14.0, edgeJump );
+
+	if ( dot( worldNormal, g_vCamOriginZFar.xyz - posC ) < 0.0 )
+		worldNormal = -worldNormal;
+
+	float NdotL = saturate( dot( worldNormal, L ) );
+	if ( NdotL <= 0.01 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// Project into perspective lamp shadow space
+	float sinTheta = sqrt( saturate( 1.0 - NdotL * NdotL ) );
+	float3 wp = posC + worldNormal * ( g_vShadowParams.y * sinTheta * edgeSafe ) + L * 0.4;
+	float4 p4 = float4( wp, 1.0 );
+	float4 clip = float4(
+		dot( g_mLampVP0, p4 ),
+		dot( g_mLampVP1, p4 ),
+		dot( g_mLampVP2, p4 ),
+		dot( g_mLampVP3, p4 ) );
+
+	if ( clip.w <= 6.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float3 uvz = clip.xyz / clip.w;
+	float m = max( abs( uvz.x - 0.5 ), abs( uvz.y - 0.5 ) );
+	if ( m >= 0.49 || uvz.z <= 0.0 || uvz.z >= 1.0 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// Interleaved gradient noise rotation
+	float2 pixCoord = uv / px;
+	float ign = frac( 52.9829189 * frac( dot( pixCoord, float2( 0.06711056, 0.00583715 ) ) ) );
+	float2 dA;
+	sincos( ign * 6.2831853, dA.y, dA.x );
+
+	// Sample dynamic casters first — early out on ~95% of pixels!
+	// Tight flashlight-grade PCF (0.9..1.45 texels at 1024x1024) for crisp indoor shadows!
+	float3 uvzDyn = float3( uvz.xy, saturate( uvz.z - g_vShadowParams.x ) );
+	float pcfRad = g_vCamRightTan.w * lerp( 0.90, 1.45, saturate( dist / radius ) );
+	float dynVis = SampleDisk9( sLampDyn, uvzDyn, pcfRad, dA );
+	if ( dynVis >= 0.998 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	// Check static world occlusion so lamps NEVER bleed shadows through walls/floors/pipes
+	float3 uvzW = float3( uvz.xy, saturate( uvz.z - g_vShadowParams.x * 2.2 ) );
+	float worldVis = SampleDisk5( sLampWorld, uvzW, g_vCamRightTan.w * 1.6, dA );
+	if ( worldVis <= 0.02 )
+		return float4( 1.0, 1.0, 1.0, 1.0 );
+
+	float edgeFade = 1.0 - smoothstep( 0.40, 0.49, m );
+	float distFade = 1.0 - smoothstep( radius * 0.35, radius, dist );
+	float ndlFade  = smoothstep( 0.01, 0.22, NdotL );
+
+	float shadowFrac = ( 1.0 - dynVis ) * worldVis * coneFade * distFade * ndlFade * edgeFade * g_vCamForward.w;
+	float linMul = lerp( 1.0, g_vShadowParams.z, saturate( shadowFrac ) );
+	float outMul = pow( max( linMul, 1e-4 ), g_vShadowParams.w );
+	return float4( outMul, outMul, outMul, 1.0 );
+}

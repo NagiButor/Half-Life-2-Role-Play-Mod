@@ -1,6 +1,8 @@
 //===== Copyright © 1996-2008, Valve Corporation, All rights reserved. ======//
 
 #include "BaseVSShader.h"
+#include "IDeferredExt.h"
+#include "renderparm.h"
 #include "convar.h"
 
 #include "SDK_splinerope_ps20.inc"
@@ -47,6 +49,16 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 
 	SHADER_DRAW
 	{
+		// Skip deferred G-buffer / decal / shadow passes so opaque ropes never stamp stencil 0x01 or HW Z with zero RT1 depth
+		if ( ( pShaderShadow == NULL ) && ( pShaderAPI != NULL ) && GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			const int iStage = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE );
+			if ( iStage == DEFERRED_RENDER_STAGE_GBUFFER || iStage == DEFERRED_RENDER_STAGE_GBUFFER_DECALS || iStage == DEFERRED_RENDER_STAGE_SHADOWPASS )
+			{
+				Draw( false );
+				return;
+			}
+		}
 		bool bShaderSrgbRead = ( IsX360() && params[SHADERSRGBREAD360]->GetIntValue() );
 		bool bShadowDepth = ( params[SHADOWDEPTH]->GetIntValue() != 0 );
 

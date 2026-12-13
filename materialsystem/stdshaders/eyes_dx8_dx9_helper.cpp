@@ -229,7 +229,8 @@ static void DrawFlashlight( bool bDX9, CBaseVSShader *pShader, IMaterialVar** pa
 #ifndef _X360
 			else
 			{
-				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
+				extern bool IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
 				if ( bUseHWMorph )
 					pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_10, VERTEX_SHADER_SHADER_SPECIFIC_CONST_11, SHADER_VERTEXTEXTURE_SAMPLER0 );
 
@@ -431,7 +432,8 @@ static void DrawUsingVertexShader( bool bDX9, CBaseVSShader *pShader, IMaterialV
 #ifndef _X360
 			else
 			{
-				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled();
+				extern bool IsDeferredHWMorphDisabled();
+				const bool bUseHWMorph = pShaderAPI->IsHWMorphingEnabled() && !IsDeferredHWMorphDisabled();
 				if ( bUseHWMorph )
 					pShader->SetHWMorphVertexShaderState( VERTEX_SHADER_SHADER_SPECIFIC_CONST_7, VERTEX_SHADER_SHADER_SPECIFIC_CONST_8, SHADER_VERTEXTEXTURE_SAMPLER0 );
 

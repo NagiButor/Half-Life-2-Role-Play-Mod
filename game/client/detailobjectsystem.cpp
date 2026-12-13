@@ -38,11 +38,16 @@
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
+#include "weather/c_weather_system.h"
+
 #include "tier0/memdbgon.h"
 
+// HL2RPM: detail props carry the lighting baked for the map's daylight; outdoors
+// they follow the current time of day and weather like the particles do
 static float DetailLightScale()
 {
-	return 1.0f;
+	C_WeatherSystem *pSys = GetWeatherSystem();
+	return pSys->IsActive() ? pSys->GetParticleLightScale() : 1.0f;
 }
 
 #define DETAIL_SPRITE_MATERIAL		"detail/detailsprites"
@@ -53,7 +58,7 @@ static float DetailLightScale()
 struct model_t;
 
 
-ConVar cl_detaildist( "cl_detaildist", "4096", FCVAR_ARCHIVE, "Distance at which detail props are no longer visible" );
+ConVar cl_detaildist( "cl_detaildist", "1200", 0, "Distance at which detail props are no longer visible" );
 ConVar cl_detailfade( "cl_detailfade", "400", 0, "Distance across which detail props fade in" );
 #if defined( USE_DETAIL_SHAPES ) 
 ConVar cl_detail_max_sway( "cl_detail_max_sway", "0", FCVAR_ARCHIVE, "Amplitude of the detail prop sway" );
@@ -2338,8 +2343,23 @@ static float s_flDetailWindTime = 0.0f;
 
 static void UpdateDetailWind()
 {
+	static ConVarRef r_deferred_treesway( "r_deferred_treesway" );
+	static ConVarRef r_deferred_treesway_strength( "r_deferred_treesway_strength" );
 	s_vecDetailWind.Init( 0.0f, 0.0f );
 	s_flDetailWindTime = gpGlobals->curtime;
+	if ( r_deferred_treesway.IsValid() && !r_deferred_treesway.GetBool() )
+		return;
+	C_WeatherSystem *pWeather = GetWeatherSystem();
+	Vector2D vecWind( 0.12f, 0.05f );
+	if ( pWeather && pWeather->IsActive() )
+	{
+		vecWind = pWeather->GetRainSlant() * 2.0f;
+		// (a breath of air on the calmest day)
+		const float flLen = vecWind.Length();
+		const Vector2D vecDir = ( flLen > 1e-4f ) ? vecWind / flLen : pWeather->GetWindDir();
+		vecWind = vecDir * ( flLen + 0.14f );
+	}
+	s_vecDetailWind = vecWind * ( r_deferred_treesway_strength.IsValid() ? r_deferred_treesway_strength.GetFloat() : 1.0f );
 }
 
 // the shift of a sprite's top edge: vecBase its foot, flHeight its height (units)

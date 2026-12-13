@@ -1,0 +1,414 @@
+// HL2RPM (Phase 2): Streamlined Composite Shader (120 combos, down from 131,072!)
+// Used ONLY for planar water/glass reflection & refraction sub-views and $deferredtranslucent models.
+// Main opaque world & models use Full Deferred PBR (gbuffer_defshading_ps30 + lightingpass_*).
+
+// STATIC:		"ALPHATEST"			"0..1"
+// STATIC:		"TRANSLUCENT"		"0..1"
+// STATIC:		"BASETEXTURE2"		"0..1"
+// STATIC:		"BLENDMODULATE"		"0..1"
+// STATIC:		"MULTIBLEND"		"0..1"
+// STATIC:		"SELFILLUM"			"0..1"
+
+// DYNAMIC:		"PIXELFOGTYPE"		"0..1"
+// DYNAMIC:		"REFLECTVIEW"		"0..1"
+
+// SKIP:		$ALPHATEST && $TRANSLUCENT
+// SKIP:		!$BASETEXTURE2 && !$MULTIBLEND && $BLENDMODULATE
+// SKIP:		$BASETEXTURE2 && $MULTIBLEND
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "common_lighting_fxc.h"
+#include "hl2rpm_pom_fxc.h"
+
+sampler sAlbedo							: register( s0 );
+sampler sLightAccum						: register( s2 ); // SceneCopy (Linear FP16 HDR) when available
+sampler sMainDepth						: register( s11 );
+sampler sDetail							: register( s13 );
+#if REFLECTVIEW
+sampler sLightReach						: register( s14 );
+// Bound on s1 (unused by streamlined composite_ps30) instead of s15, which shaderapidx9 clobbers on NV_DST16!
+sampler sOrthoShadow					: register( s1 );
+#endif
+
+#if ALPHATEST
+const float g_flAlphaRef				: register( c0 );
+#endif
+
+const float2 g_vecFullScreenTexel		: register( c1 );
+const float4 g_vecFogParams				: register( c2 );
+const float3 g_vecOrigin				: register( c3 );
+
+const float4 g_vecMainFwd				: register( c21 ); // xyz main view forward, w depth scale
+const float4 g_vecFallbackLight			: register( c22 ); // rgb sky ambient, w debug view
+const float4 g_vecCaustics				: register( c23 ); // x strength, y time, z 1/patternSize, w unused
+const float4 g_vecFallbackSunDir		: register( c24 ); // xyz direction to sun/moon
+const float4 g_vecFallbackSun			: register( c25 ); // rgb sun diffuse, w 1 = sLightAccum holds SceneCopy
+const float4 g_vecTransmit				: register( c33 );
+const float4 g_vecTransmitSun			: register( c34 );
+const float4 g_vecDetail				: register( c37 );
+
+#if REFLECTVIEW
+const float4 g_vecMainToScreen[4]		: register( c16 );
+const float4 g_vecMainEye				: register( c20 );
+const float4 g_vecReflectLightMeta		: register( c40 ); // x = count (0..16), y = hasLightReach
+const float4 g_vecReflectLights[64]		: register( c41 ); // 16 lights * 4 float4s (c41..c104)
+const float4x3 g_matReflOrtho[4]		: register( c105 ); // CSM cascades 0..3 world->shadow (c105..c116)
+const float4 g_vecReflUVTransform[4]	: register( c117 ); // CSM cascades 0..3 atlas xy offset, zw scale (c117..c120)
+const float4 g_vecReflSlope[4]			: register( c121 ); // x=halfTexelDepth, z=halfTexelWorld, w=1 valid (c121..c124)
+
+// Hardware-PCF CSM sun shadow lookup for off-screen reflection & 360° EnvProbe pixels
+float ReflectSunShadow( float3 worldPos, float3 normal, float NdotL )
+{
+	if ( g_vecReflSlope[0].w < 0.5f || NdotL <= 0.001f )
+		return 1.0f;
+
+	const float3 normalOffsetDir = normal * sqrt( saturate( 1.0f - NdotL * NdotL ) );
+	[unroll]
+	for ( int c = 0; c < 4; c++ )
+	{
+		const float3 posOff = worldPos + normalOffsetDir * ( 2.5f * g_vecReflSlope[c].z );
+		const float3 uvz = mul( float4( posOff, 1.0f ), g_matReflOrtho[c] ).xyz;
+		if ( !any( floor( ( uvz.xy - 0.002f ) * 1.004f ) ) )
+		{
+			const float4 tile = g_vecReflUVTransform[c];
+			const float2 atlasUV = uvz.xy * tile.zw + tile.xy;
+			const float biasZ = max( g_vecReflSlope[c].x * 2.5f, 1e-5f );
+			return tex2Dlod( sOrthoShadow, float4( atlasUV, uvz.z - biasZ, 0.0f ) ).x;
+		}
+	}
+	return 1.0f;
+}
+
+float ReflectLightReach( float flParam, float3 worldPos, float3 normal, float3 lightPos )
+{
+	if ( flParam < 0.0f || g_vecReflectLightMeta.y < 0.5f )
+		return 1.0f;
+
+	float3 vecDelta = worldPos - lightPos;
+	const float flDist0 = length( vecDelta );
+	vecDelta += normal * ( 4.0f + flDist0 * 0.01f );
+	const float flDist = length( vecDelta );
+
+	const float flSlot = floor( flParam );
+	const float flFade = saturate( frac( flParam ) * 2.0f );
+	const float3 a = abs( vecDelta );
+	float flFace, flMajor;
+	float2 uv;
+	if ( a.x >= a.y && a.x >= a.z )
+	{
+		flMajor = a.x;
+		flFace = vecDelta.x > 0.0f ? 0.0f : 1.0f;
+		uv = vecDelta.yz;
+	}
+	else if ( a.y >= a.z )
+	{
+		flMajor = a.y;
+		flFace = vecDelta.y > 0.0f ? 2.0f : 3.0f;
+		uv = vecDelta.xz;
+	}
+	else
+	{
+		flMajor = a.z;
+		flFace = vecDelta.z > 0.0f ? 4.0f : 5.0f;
+		uv = vecDelta.xy;
+	}
+	float2 tex = clamp( ( uv / max( flMajor, 0.001f ) * 0.5f + 0.5f ) * LIGHTREACH_N, 0.5f, LIGHTREACH_N - 0.5f );
+	const float flRow = floor( flSlot / LIGHTREACH_SLOTS_X + 0.001f );
+	const float flCol = flSlot - flRow * LIGHTREACH_SLOTS_X;
+	tex += float2( ( flCol * 6.0f + flFace ) * LIGHTREACH_N, flRow * LIGHTREACH_N );
+	const float flFree = tex2Dlod( sLightReach, float4( tex / float2( LIGHTREACH_ATLAS_W, LIGHTREACH_ATLAS_H ), 0, 0 ) ).r;
+
+	const float flBias = 2.0f + flDist * 0.02f;
+	const float flSoft = 4.0f + flDist * 0.03f;
+	return lerp( 1.0f, saturate( ( flFree + flBias - flDist ) / flSoft + 1.0f ), flFade );
+}
+#endif
+
+#if BASETEXTURE2
+sampler sAlbedo2						: register( s5 );
+const float4 g_vecBase2Transform[2]		: register( c38 );
+#endif
+
+#if BLENDMODULATE
+sampler sBlendmodulate					: register( s6 );
+#endif
+
+#if MULTIBLEND
+sampler sAlbedo2						: register( s5 );
+sampler sAlbedo3						: register( s7 );
+sampler sAlbedo4						: register( s8 );
+#if BLENDMODULATE
+sampler sBlendmodulate2					: register( s9 );
+sampler sBlendmodulate3					: register( s10 );
+#endif
+#endif
+
+#if SELFILLUM
+sampler sSelfIllumMask					: register( s4 );
+const float4 g_flSelfIllum_Tint			: register( c10 ); // rgb = linear tint, w = mask mode (0=baseAlpha, 1=s4.r, 2=s4.a)
+#endif
+
+struct PS_INPUT
+{
+#if BLENDMODULATE
+	float4 vTexCoord					: TEXCOORD0;
+#else
+	float2 vTexCoord					: TEXCOORD0;
+#endif
+	float3 vecViewTS					: TEXCOORD1;
+	float3 vWorldPos					: TEXCOORD2;
+
+#if BASETEXTURE2
+	float4 vColor_0						: COLOR0;
+#endif
+
+#if MULTIBLEND
+#if BLENDMODULATE
+	float4 vTexCoordBlendmod23			: TEXCOORD4;
+#endif
+	float3 vAlphaBlend					: TEXCOORD5;
+	float4 vColorBlend1					: COLOR0;
+	float4 vColorBlend2					: COLOR1;
+	float4 vColorBlend3					: TEXCOORD6;
+	float3 vColorBlend4					: TEXCOORD7;
+#endif
+
+	float2 vScreenPos					: VPOS;
+};
+
+struct PS_OUTPUT
+{
+	float4 vColor_0						: COLOR0;
+};
+
+PS_OUTPUT main( const PS_INPUT In )
+{
+	PS_OUTPUT Out;
+
+	const float2 vecUV = In.vTexCoord.xy;
+	float4 flAlbedoSample = tex2D( sAlbedo, vecUV );
+
+#if BASETEXTURE2
+	float flBlendfactor = In.vColor_0.w;
+#if BLENDMODULATE
+	flBlendfactor = GetModulatedBlend( flBlendfactor, tex2D( sBlendmodulate, In.vTexCoord.zw ).rg );
+#endif
+	const float4 flAlbedoSample2 = tex2D( sAlbedo2, BlendLayer2UV( vecUV, g_vecBase2Transform ) );
+	flAlbedoSample = lerp( flAlbedoSample, flAlbedoSample2, flBlendfactor );
+#endif
+
+#if MULTIBLEND
+	float remaining = 1.0f;
+	float4 flBlendFactors;
+#if BLENDMODULATE
+	flBlendFactors.x = GetMultiBlendModulated( tex2D( sBlendmodulate, In.vTexCoord.zw ).rg, In.vColorBlend1.a, In.vAlphaBlend.x, remaining );
+	flBlendFactors.y = GetMultiBlendModulated( tex2D( sBlendmodulate2, In.vTexCoordBlendmod23.xy ).rg, In.vColorBlend2.a, In.vAlphaBlend.y, remaining );
+	flBlendFactors.z = GetMultiBlendModulated( tex2D( sBlendmodulate3, In.vTexCoordBlendmod23.zw ).rg, In.vColorBlend3.a, In.vAlphaBlend.z, remaining );
+#else
+	flBlendFactors.x = GetMultiBlend( In.vColorBlend1.a, remaining );
+	flBlendFactors.y = GetMultiBlend( In.vColorBlend2.a, remaining );
+	flBlendFactors.z = GetMultiBlend( In.vColorBlend3.a, remaining );
+#endif
+	flBlendFactors.w = remaining;
+
+	flAlbedoSample = flAlbedoSample * flBlendFactors.x
+		+ tex2D( sAlbedo2, vecUV ) * flBlendFactors.y
+		+ tex2D( sAlbedo3, vecUV ) * flBlendFactors.z
+		+ tex2D( sAlbedo4, vecUV ) * flBlendFactors.w;
+
+	flAlbedoSample.rgb *= In.vColorBlend1.rgb * flBlendFactors.x
+		+ In.vColorBlend2.rgb * flBlendFactors.y
+		+ In.vColorBlend3.rgb * flBlendFactors.z
+		+ In.vColorBlend4.rgb * flBlendFactors.w;
+#endif
+
+#if ALPHATEST
+	clip( flAlbedoSample.a - g_flAlphaRef );
+#endif
+
+	const float2 vecUVdx = ddx( vecUV );
+	const float2 vecUVdy = ddy( vecUV );
+	[branch]
+	if ( g_vecDetail.y > 0.0f )
+	{
+		const float3 vecDetail = tex2Dgrad( sDetail, vecUV * g_vecDetail.x, vecUVdx * g_vecDetail.x, vecUVdy * g_vecDetail.x ).rgb;
+		flAlbedoSample.rgb *= lerp( 1.0f, vecDetail * 2.0f, g_vecDetail.y );
+	}
+
+#if TRANSLUCENT
+	Out.vColor_0.w = flAlbedoSample.a;
+#else
+	Out.vColor_0.w = 1.0f;
+#endif
+
+	// Geometric face normal facing camera for crisp forward Sun + Sky ambient fallback
+	const float3 rawFace = cross( ddx( In.vWorldPos ), ddy( In.vWorldPos ) );
+	const float faceN2 = dot( rawFace, rawFace );
+	float3 vecFace = ( faceN2 > 1e-12f ) ? ( rawFace * rsqrt( faceN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
+	if ( dot( vecFace, g_vecOrigin - In.vWorldPos ) < 0.0f )
+		vecFace = -vecFace;
+
+	const float flSkyHemi = vecFace.z * 0.25f + 0.75f;
+	const float flSunDot = saturate( dot( vecFace, g_vecFallbackSunDir.xyz ) );
+#if REFLECTVIEW
+	const float flSunShadow = ReflectSunShadow( In.vWorldPos, vecFace, flSunDot );
+#else
+	const float flSunShadow = 1.0f;
+#endif
+	float3 vecLighting = g_vecFallbackLight.rgb * flSkyHemi
+		+ g_vecFallbackSun.rgb * ( flSunDot * flSunShadow );
+
+#if SELFILLUM
+	float flSelfMask = flAlbedoSample.a;
+	if ( g_flSelfIllum_Tint.w > 1.5f )
+		flSelfMask = tex2D( sSelfIllumMask, vecUV ).a;
+	else if ( g_flSelfIllum_Tint.w > 0.5f )
+		flSelfMask = tex2D( sSelfIllumMask, vecUV ).r;
+	vecLighting = max( vecLighting, g_flSelfIllum_Tint.rgb * flSelfMask );
+#endif
+
+	float flSceneCopyValid = 0.0f;
+	float3 vecSceneCopy = 0.0f;
+
+#if REFLECTVIEW
+	const float4 mainPos = float4( In.vWorldPos, 1.0f );
+	const float4 mainTex = float4( dot( g_vecMainToScreen[0], mainPos ), dot( g_vecMainToScreen[1], mainPos ),
+		0.0f, dot( g_vecMainToScreen[3], mainPos ) );
+	const float2 mainUV = mainTex.xy / max( mainTex.w, 0.001f );
+	const float mainZ = dot( In.vWorldPos - g_vecMainEye.xyz, g_vecMainFwd.xyz );
+	const float gbufRawDepth = tex2D( sMainDepth, mainUV ).x;
+	const float gbufZ = gbufRawDepth / max( g_vecMainFwd.w, 1e-6f );
+	const float2 vecEdge = min( mainUV, 1.0f - mainUV );
+	const float flOnScreen = ( mainTex.w > 0.0f )
+		? ( smoothstep( 0.0f, 0.05f, vecEdge.x ) * smoothstep( 0.0f, 0.05f, vecEdge.y ) )
+		: 0.0f;
+	// Require gbufRawDepth > 2.5f so sky (0) and compressed viewmodel ([0.25, 2.4]) never falsely match nearby reflections!
+	const float flDepthMatch = ( gbufRawDepth > 2.5f && abs( gbufZ - mainZ ) < max( 10.0f, mainZ * 0.025f ) ) ? 1.0f : 0.0f;
+	const float flVisible = ( flOnScreen > 0.001f && g_vecFallbackSun.w > 0.5f && flDepthMatch > 0.5f ) ? flOnScreen : 0.0f;
+	if ( flVisible > 0.001f )
+	{
+		vecSceneCopy = tex2Dlod( sLightAccum, float4( mainUV, 0, 0 ) ).rgb;
+		flSceneCopyValid = flVisible;
+	}
+	if ( g_vecFallbackLight.w > 0.5f )
+	{
+		Out.vColor_0 = float4( flVisible, saturate( abs( gbufZ - mainZ ) * ( 1.0f / 64.0f ) ), flOnScreen, 1.0f );
+		return Out;
+	}
+
+	// Evaluate active deferred point & spot lights for off-screen / occluded reflected pixels so
+	// streetlamps and building lights never cut off in puddles/water/mirrors when tilting the camera!
+	const int iNumReflLights = (int)g_vecReflectLightMeta.x;
+	[branch]
+	if ( flSceneCopyValid < 0.99f && iNumReflLights > 0 )
+	{
+		[loop]
+		for ( int li = 0; li < 16; li++ )
+		{
+			if ( li >= iNumReflLights )
+				break;
+
+			const int idx = li * 4;
+			const float4 posRad = g_vecReflectLights[ idx ];
+			const float3 vecDelta = In.vWorldPos - posRad.xyz;
+			const float distSqr = dot( vecDelta, vecDelta );
+			[branch]
+			if ( distSqr < posRad.w * posRad.w )
+			{
+				const float dist = sqrt( distSqr );
+				const float3 L = -vecDelta / max( dist, 1e-4f );
+				const float4 diffPow = g_vecReflectLights[ idx + 1 ];
+				const float4 ambAux = g_vecReflectLights[ idx + 2 ];
+				const float4 spotDirIn = g_vecReflectLights[ idx + 3 ];
+
+				float flFade = DeferredLightFalloff( dist, posRad.w, diffPow.w );
+				flFade *= DeferredLightPeak( diffPow.xyz, flFade );
+
+				if ( spotDirIn.w > -1.5f )
+				{
+					// Spot light cone (guard inner == outer against smoothstep 0/0 NaN!)
+					const float spotDot = dot( spotDirIn.xyz, L );
+					flFade *= smoothstep( ambAux.w, max( spotDirIn.w, ambAux.w + 0.005f ), spotDot );
+				}
+				else if ( flFade > 0.0005f )
+				{
+					// Point light wall-occlusion via LightReach atlas (prevents indoor lights bleeding onto outside walls)
+					flFade *= ReflectLightReach( ambAux.w, In.vWorldPos, vecFace, posRad.xyz );
+				}
+
+				if ( flFade > 0.0005f )
+				{
+					const float NdotL = saturate( dot( vecFace, L ) );
+					vecLighting += diffPow.xyz * ( NdotL * flFade ) + ambAux.xyz * ( ( 1.0f - NdotL ) * flFade * 0.65f );
+				}
+			}
+		}
+	}
+#endif
+
+	const float3 vecForwardResult = flAlbedoSample.rgb * vecLighting;
+	Out.vColor_0.xyz = lerp( vecForwardResult, vecSceneCopy, flSceneCopyValid );
+
+	// Foliage/cloth sunlit transmission glow
+	[branch]
+	if ( g_vecTransmit.x > 0.0f )
+	{
+		const float3 vecRay = normalize( In.vWorldPos - g_vecOrigin );
+		const float flCos = saturate( dot( vecRay, g_vecTransmitSun.xyz ) );
+		const float flThrough = pow( flCos, g_vecTransmit.y ) + 2.5f * pow( flCos, g_vecTransmit.y * 6.0f );
+		Out.vColor_0.xyz *= 1.0f + g_vecTransmit.x * flThrough * lerp( 1.0f, flAlbedoSample.rgb * 2.2f, g_vecTransmit.z );
+	}
+
+#if PIXELFOGTYPE == 0
+	const float fogAmt = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecOrigin, In.vWorldPos, 0 ) );
+	Out.vColor_0.xyz = lerp( Out.vColor_0.xyz, g_LinearFogColor, fogAmt * fogAmt );
+#else
+	// Underwater refraction view: write sqrt(depth / 1024) to alpha + animated dual-layer caustics
+	const float flDepthUnder = saturate( ( g_vecFogParams.y - In.vWorldPos.z - 2.0f ) * ( 1.0f / 1024.0f ) );
+#if !TRANSLUCENT
+	Out.vColor_0.w = sqrt( flDepthUnder );
+#endif
+	[branch]
+	if ( g_vecCaustics.x > 0.0f )
+	{
+		const float flUnder = g_vecFogParams.y - In.vWorldPos.z;
+		const float flFade = saturate( flUnder / 6.0f ) * saturate( 1.0f - flUnder / 320.0f )
+			* saturate( abs( vecFace.z ) * 2.5f - 0.75f );
+		const float flRefLum = dot( Out.vColor_0.xyz, float3( 0.3f, 0.59f, 0.11f ) ) / max( dot( flAlbedoSample.rgb, float3( 0.3f, 0.59f, 0.11f ) ), 0.15f );
+		const float flSunlit = saturate( ( flRefLum - 0.25f ) * 1.5f );
+		[branch]
+		if ( flFade * flSunlit > 0.001f )
+		{
+			const float2 q = In.vWorldPos.xy * g_vecCaustics.z;
+			const float2 pA = frac( q ) * 6.2831853f;
+			const float2 pB = frac( float2( q.x * 0.4364f + q.y * 0.3289f, q.y * 0.4364f - q.x * 0.3289f ) + 0.37f ) * 6.2831853f;
+			float2 wA = pA;
+			float2 wB = pB;
+			float cA = 1.0f;
+			float cB = 1.0f;
+			[unroll]
+			for ( int n = 0; n < 4; n++ )
+			{
+				const float ttA = g_vecCaustics.y * ( 1.0f - 3.5f / ( n + 1.0f ) );
+				wA = pA + float2( cos( ttA - wA.x ) + sin( ttA + wA.y ), sin( ttA - wA.y ) + cos( ttA + wA.x ) );
+				const float sA = sin( wA.x + ttA );
+				const float kA = cos( wA.y + ttA );
+				cA += abs( sA * kA ) * rsqrt( sA * sA + kA * kA + 1e-6f ) * 0.8f;
+
+				const float ttB = ( g_vecCaustics.y * 0.71f + 11.3f ) * ( 1.0f - 3.5f / ( n + 1.0f ) );
+				wB = pB + float2( cos( ttB - wB.x ) + sin( ttB + wB.y ), sin( ttB - wB.y ) + cos( ttB + wB.x ) );
+				const float sB = sin( wB.x + ttB );
+				const float kB = cos( wB.y + ttB );
+				cB += abs( sB * kB ) * rsqrt( sB * sB + kB * kB + 1e-6f ) * 0.8f;
+			}
+			cA = 1.17f - pow( cA * 0.25f, 1.4f );
+			cB = 1.17f - pow( cB * 0.25f, 1.4f );
+			const float flCaustic = pow( cA, 8.0f ) * 0.6f + pow( cB, 8.0f ) * 0.4f;
+			Out.vColor_0.xyz *= max( 1.0f + ( flCaustic * 2.0f - 0.26f ) * ( g_vecCaustics.x * flFade * flSunlit ), 0.0f );
+		}
+	}
+#endif
+
+	return Out;
+}

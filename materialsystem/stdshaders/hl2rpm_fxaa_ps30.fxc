@@ -1,0 +1,339 @@
+//========= HL2RPM ============================================================//
+//
+// Post-Tonemap Perceptual sRGB FXAA 3.11 + Edge-Protected Ring-Free AMD CAS +
+// Film Grain (hl2rpm_fxaa.cpp):
+//   - Runs STRICTLY AFTER AgX/ACES tonemapping & sRGB encoding on the backbuffer
+//     at full native display resolution (both 1.0x and <1.0x renderscale)
+//   - DYNAMIC "FXAA" "0..1":
+//       1 = 5-tap cross shared between FXAA (edges) and ring-free CAS (non-edges)
+//       0 = CAS sharpening + film grain only (when r_deferred_aa 0)
+//   - Film grain applied LAST so anti-aliasing never blurs or smears grain
+//
+//=============================================================================//
+
+// DYNAMIC: "FXAA"            "0..1"
+// DYNAMIC: "HAS_PACKED_LUMA" "0..1"
+// SKIP: !$FXAA && $HAS_PACKED_LUMA
+
+#include "common_ps_fxc.h"
+
+sampler sFrame						: register( s0 );	// tonemapped sRGB backbuffer copy (bilinear)
+
+const float4 g_vecFxaa0				: register( c0 );	// xy 1 / frame texture size, z subpixel amount, w edge threshold
+const float4 g_vecFxaa1				: register( c1 );	// x edge threshold min, y debug (1 = red edges), z CAS sharpen (0..1), w grain strength
+const float4 g_vecFxaa2				: register( c2 );	// xy frame pixel size (for film grain), z frame index, w unused
+
+struct PS_INPUT
+{
+	float2 vTexCoord			: TEXCOORD0;
+	float3 vecWorldRay			: TEXCOORD1;
+	float2 vScreenPos			: VPOS;
+};
+
+float3 FxaaTap( float2 uv )
+{
+	return tex2Dlod( sFrame, float4( uv, 0, 0 ) ).rgb;
+}
+
+float Hash12( float2 p )
+{
+	float3 p3 = frac( float3( p.xyx ) * 0.1031 );
+	p3 += dot( p3, p3.yzx + 33.33 );
+	return frac( ( p3.x + p3.y ) * p3.z );
+}
+
+#if FXAA
+// Fast FXAA 3.11 luma fetch: reads packed Rec.601 sRGB alpha directly when HAS_PACKED_LUMA == 1 (0 ALU!)
+float FxaaLuma( float2 uv )
+{
+#if HAS_PACKED_LUMA
+	return tex2Dlod( sFrame, float4( uv, 0, 0 ) ).a;
+#else
+	return dot( tex2Dlod( sFrame, float4( uv, 0, 0 ) ).rgb, float3( 0.299f, 0.587f, 0.114f ) );
+#endif
+}
+#endif
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 pos = In.vTexCoord;
+	const float2 rcpFrame = g_vecFxaa0.xy;
+
+	float3 c;
+
+#if FXAA
+	// Unbranched tex2D batches all 5 cross fetches and shares them with CAS
+	const float3 lumaW3 = float3( 0.299f, 0.587f, 0.114f );
+#if HAS_PACKED_LUMA
+	// Read post-tonemap perceptual Rec.601 luma directly from RGBA8 alpha (packed by hl2rpm_postfx_ps30)
+	const float4 tapM = tex2D( sFrame, pos );
+	const float4 tapS = tex2D( sFrame, pos + float2( 0,  1 ) * rcpFrame );
+	const float4 tapE = tex2D( sFrame, pos + float2( 1,  0 ) * rcpFrame );
+	const float4 tapN = tex2D( sFrame, pos + float2( 0, -1 ) * rcpFrame );
+	const float4 tapW = tex2D( sFrame, pos + float2( -1, 0 ) * rcpFrame );
+	const float3 rgbM = tapM.rgb;
+	const float3 rgbS = tapS.rgb;
+	const float3 rgbE = tapE.rgb;
+	const float3 rgbN = tapN.rgb;
+	const float3 rgbW = tapW.rgb;
+	float lumaM = tapM.a;
+	float lumaS = tapS.a;
+	float lumaE = tapE.a;
+	float lumaN = tapN.a;
+	float lumaW = tapW.a;
+#else
+	const float3 rgbM = tex2D( sFrame, pos ).rgb;
+	const float3 rgbS = tex2D( sFrame, pos + float2( 0,  1 ) * rcpFrame ).rgb;
+	const float3 rgbE = tex2D( sFrame, pos + float2( 1,  0 ) * rcpFrame ).rgb;
+	const float3 rgbN = tex2D( sFrame, pos + float2( 0, -1 ) * rcpFrame ).rgb;
+	const float3 rgbW = tex2D( sFrame, pos + float2( -1, 0 ) * rcpFrame ).rgb;
+
+	float lumaM = dot( rgbM, lumaW3 );
+	float lumaS = dot( rgbS, lumaW3 );
+	float lumaE = dot( rgbE, lumaW3 );
+	float lumaN = dot( rgbN, lumaW3 );
+	float lumaW = dot( rgbW, lumaW3 );
+#endif
+
+	const float rangeMaxL = max( max( lumaN, lumaW ), max( lumaE, max( lumaS, lumaM ) ) );
+	const float rangeMinL = min( min( lumaN, lumaW ), min( lumaE, min( lumaS, lumaM ) ) );
+	const float lumaRange = rangeMaxL - rangeMinL;
+
+	// Standard FXAA 3.11 edge threshold (high silhouette selectivity; preserves micro-texture crispness!)
+	[branch]
+	if ( lumaRange >= max( g_vecFxaa1.x, rangeMaxL * g_vecFxaa0.w ) )
+	{
+		if ( g_vecFxaa1.y > 0.5f )
+			return float4( lerp( rgbM, float3( 1, 0, 0 ), 0.7f ), 1 );
+
+		const float lumaNW = FxaaLuma( pos + float2( -1, -1 ) * rcpFrame );
+		const float lumaSE = FxaaLuma( pos + float2(  1,  1 ) * rcpFrame );
+		const float lumaNE = FxaaLuma( pos + float2(  1, -1 ) * rcpFrame );
+		const float lumaSW = FxaaLuma( pos + float2( -1,  1 ) * rcpFrame );
+
+		const float lumaNS = lumaN + lumaS;
+		const float lumaWE = lumaW + lumaE;
+		const float subpixRcpRange = 1.0f / max( lumaRange, 1e-5f );
+		const float subpixNSWE = lumaNS + lumaWE;
+		const float edgeHorz1 = ( -2.0f * lumaM ) + lumaNS;
+		const float edgeVert1 = ( -2.0f * lumaM ) + lumaWE;
+
+		const float lumaNESE = lumaNE + lumaSE;
+		const float lumaNWNE = lumaNW + lumaNE;
+		const float edgeHorz2 = ( -2.0f * lumaE ) + lumaNESE;
+		const float edgeVert2 = ( -2.0f * lumaN ) + lumaNWNE;
+
+		const float lumaNWSW = lumaNW + lumaSW;
+		const float lumaSWSE = lumaSW + lumaSE;
+		const float edgeHorz4 = ( abs( edgeHorz1 ) * 2.0f ) + abs( edgeHorz2 );
+		const float edgeVert4 = ( abs( edgeVert1 ) * 2.0f ) + abs( edgeVert2 );
+		const float edgeHorz3 = ( -2.0f * lumaW ) + lumaNWSW;
+		const float edgeVert3 = ( -2.0f * lumaS ) + lumaSWSE;
+		const float edgeHorz = abs( edgeHorz3 ) + edgeHorz4;
+		const float edgeVert = abs( edgeVert3 ) + edgeVert4;
+
+		const float subpixNWSWNESE = lumaNWSW + lumaNESE;
+		float lengthSign = rcpFrame.x;
+		const bool horzSpan = edgeHorz >= edgeVert;
+		const float subpixA = subpixNSWE * 2.0f + subpixNWSWNESE;
+
+		if ( !horzSpan )
+		{
+			lumaN = lumaW;
+			lumaS = lumaE;
+		}
+		else
+		{
+			lengthSign = rcpFrame.y;
+		}
+		const float subpixB = ( subpixA * ( 1.0f / 12.0f ) ) - lumaM;
+
+		const float gradientN = lumaN - lumaM;
+		const float gradientS = lumaS - lumaM;
+		float lumaNN = lumaN + lumaM;
+		const float lumaSS = lumaS + lumaM;
+		const bool pairN = abs( gradientN ) >= abs( gradientS );
+		const float gradient = max( abs( gradientN ), abs( gradientS ) );
+		if ( pairN )
+			lengthSign = -lengthSign;
+		const float subpixC = saturate( abs( subpixB ) * subpixRcpRange );
+
+		float2 posB = pos;
+		float2 offNP;
+		offNP.x = ( !horzSpan ) ? 0.0f : rcpFrame.x;
+		offNP.y = ( horzSpan ) ? 0.0f : rcpFrame.y;
+		if ( !horzSpan )
+			posB.x += lengthSign * 0.5f;
+		else
+			posB.y += lengthSign * 0.5f;
+
+		float2 posN = posB - offNP;
+		float2 posP = posB + offNP;
+		const float subpixD = ( ( -2.0f ) * subpixC ) + 3.0f;
+		const float subpixE = subpixC * subpixC;
+		if ( !pairN )
+			lumaNN = lumaSS;
+		const float lumaNNHalf = lumaNN * 0.5f;
+		const float gradientScaled = gradient * ( 1.0f / 4.0f );
+		const float lumaMM = lumaM - lumaNNHalf;
+		const float subpixF = subpixD * subpixE;
+		const bool lumaMLTZero = lumaMM < 0.0f;
+
+		// Unrolled FXAA 3.11 6-step search {1, 1.5, 2, 2, 4, 8} (18.5 px/side = 37 px span; >2x Q12 w/ zero [loop] overhead!)
+		float lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+		float lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+		bool doneN = abs( lumaEndN ) >= gradientScaled;
+		bool doneP = abs( lumaEndP ) >= gradientScaled;
+		if ( !doneN ) posN -= offNP * 1.5f;
+		if ( !doneP ) posP += offNP * 1.5f;
+
+		[branch]
+		if ( !doneN || !doneP )
+		{
+			if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+			if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+			doneN = abs( lumaEndN ) >= gradientScaled;
+			doneP = abs( lumaEndP ) >= gradientScaled;
+			if ( !doneN ) posN -= offNP * 2.0f;
+			if ( !doneP ) posP += offNP * 2.0f;
+
+			[branch]
+			if ( !doneN || !doneP )
+			{
+				if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+				if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+				doneN = abs( lumaEndN ) >= gradientScaled;
+				doneP = abs( lumaEndP ) >= gradientScaled;
+				if ( !doneN ) posN -= offNP * 2.0f;
+				if ( !doneP ) posP += offNP * 2.0f;
+
+				[branch]
+				if ( !doneN || !doneP )
+				{
+					if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+					if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+					doneN = abs( lumaEndN ) >= gradientScaled;
+					doneP = abs( lumaEndP ) >= gradientScaled;
+					if ( !doneN ) posN -= offNP * 4.0f;
+					if ( !doneP ) posP += offNP * 4.0f;
+
+					[branch]
+					if ( !doneN || !doneP )
+					{
+						if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+						if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+						doneN = abs( lumaEndN ) >= gradientScaled;
+						doneP = abs( lumaEndP ) >= gradientScaled;
+						if ( !doneN ) posN -= offNP * 8.0f;
+						if ( !doneP ) posP += offNP * 8.0f;
+
+						[branch]
+						if ( !doneN || !doneP )
+						{
+							if ( !doneN ) lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
+							if ( !doneP ) lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
+						}
+					}
+				}
+			}
+		}
+
+		float dstN = pos.x - posN.x;
+		float dstP = posP.x - pos.x;
+		if ( !horzSpan )
+		{
+			dstN = pos.y - posN.y;
+			dstP = posP.y - pos.y;
+		}
+
+		const bool goodSpanN = ( lumaEndN < 0.0f ) != lumaMLTZero;
+		const float spanLength = ( dstP + dstN );
+		const bool goodSpanP = ( lumaEndP < 0.0f ) != lumaMLTZero;
+		const float spanLengthRcp = 1.0f / spanLength;
+
+		const bool directionN = dstN < dstP;
+		const float dst = min( dstN, dstP );
+		const bool goodSpan = directionN ? goodSpanN : goodSpanP;
+		const float subpixG = subpixF * subpixF;
+		const float pixelOffset = ( dst * ( -spanLengthRcp ) ) + 0.5f;
+		const float subpixH = subpixG * g_vecFxaa0.z;
+
+		const float pixelOffsetGood = goodSpan ? pixelOffset : 0.0f;
+		const float pixelOffsetSubpix = max( pixelOffsetGood, subpixH );
+		c = rgbM;
+		if ( pixelOffsetSubpix > 0.01f )
+		{
+			float2 aaUV = pos;
+			if ( !horzSpan )
+				aaUV.x += pixelOffsetSubpix * lengthSign;
+			else
+				aaUV.y += pixelOffsetSubpix * lengthSign;
+			c = FxaaTap( aaUV );
+		}
+	}
+	else
+	{
+		c = rgbM;
+		// Reuse already-fetched rgbN/S/E/W strictly in the non-edge branch so all 12 RGB scalars stay dead across the FXAA walk!
+		[branch]
+		if ( g_vecFxaa1.z > 0.001f )
+		{
+			const float3 mn = min( rgbM, min( min( rgbN, rgbS ), min( rgbE, rgbW ) ) );
+			const float3 mx = max( rgbM, max( max( rgbN, rgbS ), max( rgbE, rgbW ) ) );
+			const float3 diff = mx - mn;
+			const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
+			[branch]
+			if ( maxChanRange > 0.008f && maxChanRange < 0.65f )
+			{
+				const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.28f ) * ( 1.0f / 0.37f ) );
+				const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
+				const float3 wgt = -amp * ( g_vecFxaa1.z * 0.30f * edgeDamp );
+				c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
+			}
+		}
+	}
+#else
+	// FXAA == 0: standalone Edge-Protected CAS + Film Grain
+	const float3 rgbM = tex2D( sFrame, pos ).rgb;
+	c = rgbM;
+	[branch]
+	if ( g_vecFxaa1.z > 0.001f )
+	{
+		const float3 rgbN = FxaaTap( pos + float2( 0, -1 ) * rcpFrame );
+		const float3 rgbS = FxaaTap( pos + float2( 0,  1 ) * rcpFrame );
+		const float3 rgbE = FxaaTap( pos + float2( 1,  0 ) * rcpFrame );
+		const float3 rgbW = FxaaTap( pos + float2( -1, 0 ) * rcpFrame );
+		const float3 mn = min( rgbM, min( min( rgbN, rgbS ), min( rgbE, rgbW ) ) );
+		const float3 mx = max( rgbM, max( max( rgbN, rgbS ), max( rgbE, rgbW ) ) );
+		const float3 diff = mx - mn;
+		const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
+		[branch]
+		if ( maxChanRange > 0.008f && maxChanRange < 0.60f )
+		{
+			const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.24f ) * ( 1.0f / 0.36f ) );
+			const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
+			const float3 wgt = -amp * ( g_vecFxaa1.z * 0.30f * edgeDamp );
+			c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
+		}
+	}
+#endif
+
+	// Triangular-PDF Interleaved Gradient Noise (TPDF IGN) sub-LSB dithering AFTER CAS & BEFORE grain
+	// (eliminates 8-bit sky/fog gradient banding without letting CAS sharpen sub-LSB dither noise)
+	{
+		const float ignA = frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) );
+		const float ignB = frac( 52.9829189f * frac( dot( In.vScreenPos + float2( 17.0f, 29.0f ), float2( 0.06711056f, 0.00583715f ) ) ) );
+		c = saturate( c + ( ignA - ignB ) * ( 0.85f / 255.0f ) );
+	}
+
+	// Subtle photographic film grain using exact screen pixel coordinates (VPOS)
+	[branch]
+	if ( g_vecFxaa1.w > 0.0001f )
+	{
+		const float nGrain = Hash12( floor( In.vScreenPos ) + g_vecFxaa2.z * float2( 37.0f, 17.0f ) );
+		const float lum = dot( c, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		c = saturate( c + ( nGrain - 0.5f ) * g_vecFxaa1.w * ( 0.35f + 2.6f * lum * ( 1.0f - lum ) ) );
+	}
+
+	return float4( c, 1.0f );
+}

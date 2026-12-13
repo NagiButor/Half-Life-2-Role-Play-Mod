@@ -39,6 +39,7 @@
 #include "datacache/imdlcache.h"
 #include "studio.h"
 #include "renderparm.h"
+#include "deferred/cdeferred_manager_client.h"
 #include "model_types.h"
 #include "filesystem.h"
 #include "KeyValues.h"
@@ -88,6 +89,8 @@ static struct
 
 void InitItemPreviewRT( IMaterialSystem *pMaterialSystem )
 {
+	if ( s_texPreview.IsValid() )
+		return;
 	if ( !pMaterialSystem )
 		pMaterialSystem = materials;
 	if ( !pMaterialSystem )
@@ -351,13 +354,17 @@ void RPMItemPreview_Render()
 	view.zFar = flDist + flRadius * 1.2f;
 
 	CMatRenderContextPtr pRenderContext( materials );
+	const bool bDeferred = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
 
 	// Save world HDR tonemap scale & shadow depth state so 3D item previews always render
 	// with consistent studio lighting regardless of outdoor/indoor map exposure.
 	const Vector vecSavedTonemap = pRenderContext->GetToneMappingScaleLinear();
-	pRenderContext->SetToneMappingScaleLinear( Vector( 1.0f, 1.0f, 1.0f ) );
-	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_DEPTH_TO_DESTALPHA, 0 );
-	pRenderContext->SetFlashlightMode( false );
+	if ( !bDeferred )
+	{
+		pRenderContext->SetToneMappingScaleLinear( Vector( 1.0f, 1.0f, 1.0f ) );
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_WRITE_DEPTH_TO_DESTALPHA, 0 );
+		pRenderContext->SetFlashlightMode( false );
+	}
 
 	Frustum dummyFrustum;
 	render->Push3DView( view, 0, s_texPreview, dummyFrustum );
@@ -366,44 +373,59 @@ void RPMItemPreview_Render()
 	pRenderContext->ClearBuffers( true, true );
 	pRenderContext->FogMode( MATERIAL_FOG_NONE );
 
+	if ( bDeferred )
+	{
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_PREVIEW );
+		pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM, s.vecRim );
+	}
+
 	SetupStockLights( pRenderContext );
 	modelrender->SuppressEngineLighting( true );
 	const float color[3] = { 1.0f, 1.0f, 1.0f };
 	render->SetColorModulation( color );
 	render->SetBlend( 1.0f );
 
-	if ( !s.pAlphaMaskMaterial )
-	{
-		KeyValues *pMaskKV = new KeyValues( "UnlitGeneric" );
-		pMaskKV->SetInt( "$model", 1 );
-		pMaskKV->SetString( "$basetexture", "vgui/white" );
-		pMaskKV->SetString( "$color", "[1 1 1]" );
-		pMaskKV->SetInt( "$nofog", 1 );
-		s.pAlphaMaskMaterial = materials->CreateMaterial( "__hl2rpm_itempreview_mask", pMaskKV );
-		s.pAlphaMaskMaterial->IncrementReferenceCount();
-	}
-
-	// Pass 1: render full studio-lit RGB beauty pass of the 3D model.
+	// Pass 1: render full studio-lit beauty pass of the 3D model.
 	const int drawn = pEnt->DrawModel( STUDIO_RENDER );
 
-	// Pass 2: repair alpha channel to solid 1.0 on every pixel covered by the 3D model
-	// (stock Forward textures like hev_sheet.vtf store tint/phong masks in base alpha,
-	// which would otherwise punch transparent holes when compositing the RT over VGUI).
-	pRenderContext->ClearBuffers( false, true );
-	pRenderContext->OverrideColorWriteEnable( true, false );
-	pRenderContext->OverrideAlphaWriteEnable( true, true );
-	modelrender->ForcedMaterialOverride( s.pAlphaMaskMaterial );
-	pEnt->DrawModel( STUDIO_RENDER );
-	modelrender->ForcedMaterialOverride( NULL );
-	pRenderContext->OverrideColorWriteEnable( false, true );
-	pRenderContext->OverrideAlphaWriteEnable( false, true );
+	if ( !bDeferred )
+	{
+		if ( !s.pAlphaMaskMaterial )
+		{
+			KeyValues *pMaskKV = new KeyValues( "UnlitGeneric" );
+			pMaskKV->SetInt( "$model", 1 );
+			pMaskKV->SetString( "$basetexture", "vgui/white" );
+			pMaskKV->SetString( "$color", "[1 1 1]" );
+			pMaskKV->SetInt( "$nofog", 1 );
+			s.pAlphaMaskMaterial = materials->CreateMaterial( "__hl2rpm_itempreview_mask", pMaskKV );
+			s.pAlphaMaskMaterial->IncrementReferenceCount();
+		}
+
+		// Pass 2 (Forward / Forward+): repair alpha channel to solid 1.0 on every pixel covered by
+		// the 3D model (stock Forward textures like hev_sheet.vtf store tint/phong masks in base alpha).
+		pRenderContext->ClearBuffers( false, true );
+		pRenderContext->OverrideColorWriteEnable( true, false );
+		pRenderContext->OverrideAlphaWriteEnable( true, true );
+		modelrender->ForcedMaterialOverride( s.pAlphaMaskMaterial );
+		pEnt->DrawModel( STUDIO_RENDER );
+		modelrender->ForcedMaterialOverride( NULL );
+		pRenderContext->OverrideColorWriteEnable( false, true );
+		pRenderContext->OverrideAlphaWriteEnable( false, true );
+	}
+	else
+	{
+		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
+	}
 
 	modelrender->SuppressEngineLighting( false );
 	g_pStudioRender->SetLocalLights( 0, NULL );
 
 	render->PopView( dummyFrustum );
 
-	pRenderContext->SetToneMappingScaleLinear( vecSavedTonemap );
+	if ( !bDeferred )
+	{
+		pRenderContext->SetToneMappingScaleLinear( vecSavedTonemap );
+	}
 
 	s.strDrawn = s.strModel;
 	s.iDrawnW = rw;

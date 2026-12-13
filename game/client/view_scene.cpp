@@ -136,6 +136,10 @@ void UpdateFullScreenDepthTexture( void )
 	{	
 		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, -1, NULL, NULL );
 	}
+	else if ( DeferredHDRScene_IsActive() && pRenderContext->GetRenderTarget() == GetDefRT_Scene() )
+	{
+		DeferredPostFX_BlitHDRToLDR( pRenderContext, pDepthTex, bUseSubRect ? &vpRect : NULL, bUseSubRect ? &vpRect : NULL );
+	}
 	else
 	{
 		pRenderContext->CopyRenderTargetToTextureEx( pDepthTex, 0, bUseSubRect ? &vpRect : NULL, bUseSubRect ? &vpRect : NULL );
