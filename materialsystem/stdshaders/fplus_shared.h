@@ -320,6 +320,7 @@ inline void FPlus_BindAndCommitSharedState(
 	pShaderAPI->SetPixelShaderConstant( 175, fp.vecFogColor.Base(), 1, true );
 	const float cFogP[4] = { fp.vecFogParams.x, fp.vecFogParams.y, fp.vecFogParams.z, fp.vecTonemapParams.y };
 	pShaderAPI->SetPixelShaderConstant( 176, cFogP, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 177, fp.vecCSMStyleParams.Base(), 1, true );
 }
 
 #endif // FPLUS_SHARED_H

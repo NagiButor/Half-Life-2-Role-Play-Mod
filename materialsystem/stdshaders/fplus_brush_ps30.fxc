@@ -48,7 +48,7 @@ const float4 g_vecOBB1				: register( c11 );
 const float4 g_vecOBB2				: register( c12 );
 const float4 g_vecOBB3				: register( c13 );
 const float4 g_vecColorMod			: register( c14 );	// rgb = dynamic color mod (linear), w = dynamic alpha mod
-const float4 g_vecBrushExtra		: register( c15 );	// x = hasMRAO (0/1), yzw = unused
+const float4 g_vecBrushExtra		: register( c15 );	// x = hasMRAO (0/1), y = useBaseAlpha (0/1), zw = unused
 
 const float4 g_FogParams			: register( c27 );
 
@@ -100,7 +100,8 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float baseAlpha = baseSample.a;
 	float3 albedo = baseSample.rgb * g_vecBaseTint.rgb * g_vecColorMod.rgb;
-	const float outAlpha = saturate( baseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
+	const float effBaseAlpha = ( g_vecBrushExtra.y > 0.5f ) ? baseAlpha : 1.0f;
+	const float outAlpha = saturate( effBaseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
 
 	[branch]
 	if ( g_vecSelfIllumTint.w > 0.001f )
@@ -129,7 +130,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// --- Normal & Micro-AO ---
 	float bumpAlpha = 1.0f;
 	float matAO = 1.0f;
-	float3 geomN = normalize( In.vWorldNormal );
+	float3 geomN = In.vWorldNormal * rsqrt( max( dot( In.vWorldNormal, In.vWorldNormal ), 1e-8f ) );
 #if BUMPMAP
 	float4 bumpS = tex2D( sBumpMap, In.vBumpUV );
 #if BLENDED

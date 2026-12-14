@@ -185,7 +185,10 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 		const bool bMRAO = params[ MRAOTEXTURE ]->IsTexture();
 		const bool bEnvMask = !bBase2 && params[ ENVMAPMASK ]->IsTexture();
 		const bool bAlphaTest = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST );
-		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) && !bAlphaTest;
+		const bool bOrigTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
+		const bool bAlphaMod = IsAlphaModulating();
+		const bool bAdditive = IS_FLAG_SET( MATERIAL_VAR_ADDITIVE );
+		const bool bTranslucent = ( bOrigTranslucent && !bAlphaTest ) || bAlphaMod || bAdditive;
 		const bool bNoCull = IS_FLAG_SET( MATERIAL_VAR_NOCULL );
 
 		SHADOW_STATE
@@ -205,18 +208,26 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			}
 			else
 			{
-				if ( bTranslucent )
+				if ( bAdditive )
+				{
+					EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
+					pShaderShadow->EnableDepthWrites( false );
+					pShaderShadow->EnableAlphaWrites( false );
+					FogToBlack();
+				}
+				else if ( bTranslucent )
 				{
 					EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 					pShaderShadow->EnableDepthWrites( false );
 					pShaderShadow->EnableAlphaWrites( false );
+					DefaultFog();
 				}
 				else
 				{
 					pShaderShadow->EnableDepthWrites( true );
 					pShaderShadow->EnableAlphaWrites( true );
+					DefaultFog();
 				}
-				DefaultFog();
 			}
 
 			if ( bNoCull )
@@ -454,7 +465,7 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			// c10..c13: PCC origin + wetnessMask + OBB rows 1..3
 			float cmOrig[3] = { 0.0f, 0.0f, 0.0f };
 			params[ ENVMAPORIGIN ]->GetVecValue( cmOrig, 3 );
-			const float c10[4] = { cmOrig[0], cmOrig[1], cmOrig[2], bTranslucent ? 0.0f : 1.0f };
+			const float c10[4] = { cmOrig[0], cmOrig[1], cmOrig[2], ( bOrigTranslucent || bAdditive ) ? 0.0f : 1.0f };
 			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 11, params[ ENVMAPPARALLAXOBB1 ]->GetVecValue(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 12, params[ ENVMAPPARALLAXOBB2 ]->GetVecValue(), 1, true );
@@ -463,7 +474,8 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			// c14: Dynamic entity color/alpha modulation + $color/$alpha (linearized)
 			SetModulationPixelShaderDynamicState_LinearColorSpace( 14 );
 
-			const float c15[4] = { bMRAO ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+			const float flUseBaseAlpha = ( bOrigTranslucent || bAlphaTest ) ? 1.0f : 0.0f;
+			const float c15[4] = { bMRAO ? 1.0f : 0.0f, flUseBaseAlpha, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
 
 			pShaderAPI->SetPixelShaderFogParams( 27 );

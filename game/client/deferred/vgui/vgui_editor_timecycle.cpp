@@ -56,7 +56,7 @@ namespace
 
 	const int FRAME_WIDE = 392;
 	const int FRAME_TALL_BASE = 456;
-	const int FRAME_TALL_FPLUS = 608;
+	const int FRAME_TALL_FPLUS = 656;
 
 	// The time slider works in quarter hours (0..96 => 00:00..24:00).
 	const int TIME_STEPS = 24 * 4;
@@ -82,6 +82,7 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	, m_pLabelWeatherTransition( NULL )
 	, m_pLabelSkyboxPreset( NULL )
 	, m_pLabelShadingMode( NULL )
+	, m_pLabelShadowStyle( NULL )
 	, m_pLabelBakeStatus( NULL )
 	, m_pSliderTime( NULL )
 	, m_pComboTimeScale( NULL )
@@ -89,6 +90,7 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	, m_pComboWeatherTransition( NULL )
 	, m_pComboSkyboxPreset( NULL )
 	, m_pComboShadingMode( NULL )
+	, m_pComboShadowStyle( NULL )
 	, m_pCheckAutoWeather( NULL )
 	, m_pButtonNextWeather( NULL )
 	, m_pButtonLightning( NULL )
@@ -109,7 +111,9 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_iLastWeatherTarget = -1;
 	m_iLastWeatherPercent = -1;
 	m_iLastShadingMode = -1;
+	m_iLastShadowStyle = -1;
 	m_iLastSkyboxCount = -1;
+	m_bLastShadowStyleRu = false;
 	m_szLastSkyboxPreset[0] = '\0';
 	m_szLastBakeStatus[0] = '\0';
 
@@ -137,6 +141,8 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pLabelSkyboxPreset->SetText( bRu ? L"\u041F\u0440\u0435\u0441\u0435\u0442 \u0441\u043A\u0430\u0439\u0431\u043E\u043A\u0441\u0430" : L"Skybox preset" );
 	m_pLabelShadingMode = new Label( this, "label_shading_mode", "" );
 	m_pLabelShadingMode->SetText( bRu ? L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430 (Forward+)" : L"Shading mode (Forward+)" );
+	m_pLabelShadowStyle = new Label( this, "label_shadow_style", "" );
+	m_pLabelShadowStyle->SetText( bRu ? L"\u0421\u0442\u0438\u043B\u044C \u0442\u0435\u043D\u0435\u0439 \u0441\u043E\u043B\u043D\u0446\u0430" : L"Sun shadow style" );
 	m_pLabelBakeStatus = new Label( this, "label_bake_status", "" );
 
 	m_pSliderTime = new Slider( this, "slider_time" );
@@ -150,6 +156,7 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pComboWeatherTransition = new ComboBox( this, "combo_weather_transition", ARRAYSIZE( s_WeatherTransitions ), false );
 	m_pComboSkyboxPreset = new ComboBox( this, "combo_skybox_preset", 14, false );
 	m_pComboShadingMode = new ComboBox( this, "combo_shading_mode", 2, false );
+	m_pComboShadowStyle = new ComboBox( this, "combo_shadow_style", 2, false );
 
 	m_pCheckAutoWeather = new CheckButton( this, "check_auto_weather", "#HL2RPM_TCE_AutoWeather" );
 	m_pButtonNextWeather = new Button( this, "button_next_weather", "#HL2RPM_TCE_NextWeather", this, "NextWeather" );
@@ -185,6 +192,10 @@ void CVGUILightEditor_Timecycle::OpenEditor()
 		m_pLabelSkyboxPreset->SetText( bRu ? L"\u041F\u0440\u0435\u0441\u0435\u0442 \u0441\u043A\u0430\u0439\u0431\u043E\u043A\u0441\u0430" : L"Skybox preset" );
 	if ( m_pLabelShadingMode )
 		m_pLabelShadingMode->SetText( bRu ? L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430 (Forward+)" : L"Shading mode (Forward+)" );
+	if ( m_pLabelShadowStyle )
+		m_pLabelShadowStyle->SetText( bRu ? L"\u0421\u0442\u0438\u043B\u044C \u0442\u0435\u043D\u0435\u0439 \u0441\u043E\u043B\u043D\u0446\u0430" : L"Sun shadow style" );
+	if ( m_pComboShadowStyle && m_bLastShadowStyleRu != bRu )
+		PopulateShadowStyleCombo();
 	if ( m_pButtonRebakeGIPCC && !ForwardPlus_IsBaking() )
 		m_pButtonRebakeGIPCC->SetText( bRu ? L"\u041F\u0435\u0440\u0435\u0437\u0430\u043F\u0435\u0447\u044C GI / PCC" : L"Rebake GI / PCC" );
 
@@ -304,6 +315,10 @@ void CVGUILightEditor_Timecycle::PerformLayout()
 
 		m_pLabelShadingMode->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
 		m_pComboShadingMode->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
+		yy += iBlockGap;
+
+		m_pLabelShadowStyle->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
+		m_pComboShadowStyle->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
 		yy += iBlockGap + 2;
 
 		m_pButtonRebakeGIPCC->SetBounds( iMarginX, yy, iLabelWide, 26 );
@@ -330,6 +345,8 @@ void CVGUILightEditor_Timecycle::OnTextChanged( Panel *panel )
 		ApplySkyboxPreset();
 	else if ( panel == m_pComboShadingMode )
 		ApplyShadingMode();
+	else if ( panel == m_pComboShadowStyle )
+		ApplyShadowStyle();
 
 	RequestFocus();
 }
@@ -480,7 +497,36 @@ void CVGUILightEditor_Timecycle::PopulateCombos()
 	}
 	m_pComboShadingMode->SilentActivateItemByRow( r_forwardplus_shading.GetInt() ? 1 : 0 );
 
+	PopulateShadowStyleCombo();
 	PopulateSkyboxCombo();
+}
+
+void CVGUILightEditor_Timecycle::PopulateShadowStyleCombo()
+{
+	if ( !m_pComboShadowStyle )
+		return;
+
+	const bool bPrevRefreshing = m_bRefreshing;
+	m_bRefreshing = true;
+
+	const bool bRu = IsRussianTimecycleUI();
+	m_bLastShadowStyleRu = bRu;
+	m_pComboShadowStyle->RemoveAll();
+
+	KeyValues *pCrisp = new KeyValues( "item", "value", "0" );
+	m_pComboShadowStyle->AddItem( bRu ? L"\u0427\u0451\u0442\u043A\u0438\u0435 4-CSM" : L"Crisp 4-CSM", pCrisp );
+	pCrisp->deleteThis();
+
+	KeyValues *pSoft = new KeyValues( "item", "value", "1" );
+	m_pComboShadowStyle->AddItem( bRu ? L"\u041C\u044F\u0433\u043A\u0438\u0435 (\u043A\u0430\u043A \u0432 HL2)" : L"Soft (HL2 Style)", pSoft );
+	pSoft->deleteThis();
+
+	ConVarRef csmStyle( "r_forwardplus_csm_style" );
+	const int iStyle = ( csmStyle.IsValid() && csmStyle.GetInt() != 0 ) ? 1 : 0;
+	SelectItemByValue( m_pComboShadowStyle, iStyle ? "1" : "0" );
+	m_iLastShadowStyle = iStyle;
+
+	m_bRefreshing = bPrevRefreshing;
 }
 
 void CVGUILightEditor_Timecycle::PopulateSkyboxCombo()
@@ -544,6 +590,8 @@ void CVGUILightEditor_Timecycle::UpdateForwardPlusControls()
 	if ( m_pComboSkyboxPreset ) m_pComboSkyboxPreset->SetVisible( bFPlus );
 	if ( m_pLabelShadingMode ) m_pLabelShadingMode->SetVisible( bFPlus );
 	if ( m_pComboShadingMode ) m_pComboShadingMode->SetVisible( bFPlus );
+	if ( m_pLabelShadowStyle ) m_pLabelShadowStyle->SetVisible( bFPlus );
+	if ( m_pComboShadowStyle ) m_pComboShadowStyle->SetVisible( bFPlus );
 	if ( m_pButtonRebakeGIPCC ) m_pButtonRebakeGIPCC->SetVisible( bFPlus );
 	if ( m_pLabelBakeStatus ) m_pLabelBakeStatus->SetVisible( bFPlus );
 
@@ -605,6 +653,11 @@ void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
 		const int iShading = r_forwardplus_shading.GetInt() ? 1 : 0;
 		SelectItemByValue( m_pComboShadingMode, iShading ? "1" : "0" );
 		m_iLastShadingMode = iShading;
+
+		ConVarRef csmStyle( "r_forwardplus_csm_style" );
+		const int iShadowStyle = ( csmStyle.IsValid() && csmStyle.GetInt() != 0 ) ? 1 : 0;
+		SelectItemByValue( m_pComboShadowStyle, iShadowStyle ? "1" : "0" );
+		m_iLastShadowStyle = iShadowStyle;
 	}
 
 	m_bRefreshing = false;
@@ -717,6 +770,19 @@ void CVGUILightEditor_Timecycle::RefreshForwardPlusDisplay()
 		m_bRefreshing = false;
 	}
 
+	// Sync sun shadow style combo if changed via console
+	{
+		ConVarRef csmStyle( "r_forwardplus_csm_style" );
+		const int iShadowStyle = ( csmStyle.IsValid() && csmStyle.GetInt() != 0 ) ? 1 : 0;
+		if ( iShadowStyle != m_iLastShadowStyle && m_pComboShadowStyle )
+		{
+			m_iLastShadowStyle = iShadowStyle;
+			m_bRefreshing = true;
+			SelectItemByValue( m_pComboShadowStyle, iShadowStyle ? "1" : "0" );
+			m_bRefreshing = false;
+		}
+	}
+
 	// Sync skybox preset combo if changed via console or manifest reload
 	if ( ForwardPlusSky_GetPresetCount() != m_iLastSkyboxCount )
 		PopulateSkyboxCombo();
@@ -806,6 +872,22 @@ void CVGUILightEditor_Timecycle::ApplyShadingMode()
 	const int iMode = atoi( pData->GetString( "value", "1" ) ) ? 1 : 0;
 	m_iLastShadingMode = iMode;
 	r_forwardplus_shading.SetValue( iMode );
+}
+
+void CVGUILightEditor_Timecycle::ApplyShadowStyle()
+{
+	if ( !m_pComboShadowStyle )
+		return;
+
+	KeyValues *pData = m_pComboShadowStyle->GetActiveItemUserData();
+	if ( !pData )
+		return;
+
+	const int iStyle = atoi( pData->GetString( "value", "0" ) ) ? 1 : 0;
+	m_iLastShadowStyle = iStyle;
+	ConVarRef csmStyle( "r_forwardplus_csm_style" );
+	if ( csmStyle.IsValid() )
+		csmStyle.SetValue( iStyle );
 }
 
 void CVGUILightEditor_Timecycle::ApplyTimeOfDay( int iQuarterHours )

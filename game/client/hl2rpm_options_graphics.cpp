@@ -182,6 +182,10 @@ static const GfxChoice_t s_StaticCascadeChoices[] =
 {
 	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Multi_Auto", 1 }, { "#HL2RPM_Gfx_DoF_Always", 2 },
 };
+static const GfxChoice_t s_ShadowStyleChoices[] =
+{
+	{ "Crisp 4-CSM", 0 }, { "Soft (HL2 Style)", 1 },
+};
 
 struct GfxChoiceList_t
 {
@@ -333,6 +337,7 @@ enum GfxFwdPlusSetting_e
 	// Preset settings
 	GFXP_SHADING_MODE,			// r_forwardplus_shading 0 Phong / 1 PBR (GGX)
 	GFXP_SUN_SHADOWS,			// r_csm_quality 0..5 (4-cascade unified CSM)
+	GFXP_SUN_SHADOW_STYLE,		// r_forwardplus_csm_style 0 Crisp 4-CSM / 1 Soft (HL2 Style)
 	GFXP_STATIC_CASCADE,		// r_forwardplus_csm_static_cascade 0 Off / 1 Auto / 2 Always
 	GFXP_GI,					// r_forwardplus_gi 0/1 (Baked Per-ToD .fpgi)
 	GFXP_LAMP_SHADOWS,			// r_forwardplus_lamp_shadows 0..3 (Dynamic lamp shadow atlas)
@@ -359,6 +364,7 @@ static const char *s_pszGfxFwdPlusConVars[GFXP_SETTING_COUNT] =
 	"__hl2rpm_renderer_mode",
 	"r_forwardplus_shading",
 	"r_csm_quality",
+	"r_forwardplus_csm_style",
 	"r_forwardplus_csm_static_cascade",
 	"r_forwardplus_gi",
 	"r_forwardplus_lamp_shadows",
@@ -380,6 +386,7 @@ static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Renderer",
 	"Shading mode",
 	"#HL2RPM_Gfx_SunShadows",
+	"Sun shadow style",
 	"Static shadow cascade",
 	"#HL2RPM_Gfx_GI",
 	"#HL2RPM_Gfx_LampShadows",
@@ -401,6 +408,7 @@ static const char *s_pszGfxFwdPlusDescs[GFXP_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_Renderer",
 	"Switch live between authentic Source Phong and Forward+ PBR (GGX)",
 	"#HL2RPM_Gfx_Desc_SunShadows",
+	"Crisp 4-CSM sun shadows or soft HL2-style dynamic penumbra",
 	"Caches distant sun shadow cascade on static geometry for higher FPS",
 	"Per-time-of-day baked 3D indirect bounce lighting (.fpgi)",
 	"Dynamic lamp shadow atlas quality and active shadowed light count",
@@ -422,6 +430,7 @@ static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 	CHOICES( s_RendererChoices ),
 	CHOICES( s_ShadingModeChoices ),
 	CHOICES( s_ShadowChoices ),
+	CHOICES( s_ShadowStyleChoices ),
 	CHOICES( s_StaticCascadeChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_EffectChoices ),
@@ -440,12 +449,12 @@ static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 
 static const float s_flGfxFwdPlusPresets[GFX_PRESET_COUNT][GFXP_PRESET_SETTINGS] =
 {
-	//	shd csm stc gi  lmp pcc plr flsh wtr msaa hdr tex mdl filt
-	{	0,  0,  2,  0,  0,  0,  0,  0,   0,  0,   0,  2,  2,  0   },	// very low
-	{	1,  1,  1,  1,  1,  0,  1,  0,   0,  0,   1,  1,  1,  1   },	// low
-	{	1,  2,  1,  1,  2,  1,  1,  1,   1,  2,   2,  0,  0,  4   },	// medium
-	{	1,  3,  0,  1,  2,  1,  1,  1,   2,  4,   2,  0,  0,  8   },	// high
-	{	1,  5,  0,  1,  3,  1,  1,  1,   2,  8,   2,  -1, 0,  16  },	// ultra
+	//	shd csm sty stc gi  lmp pcc plr flsh wtr msaa hdr tex mdl filt
+	{	0,  0,  0,  2,  0,  0,  0,  0,  0,   0,  0,   0,  2,  2,  0   },	// very low
+	{	1,  1,  0,  1,  1,  1,  0,  1,  0,   0,  0,   1,  1,  1,  1   },	// low
+	{	1,  2,  0,  1,  1,  2,  1,  1,  1,   1,  2,   2,  0,  0,  4   },	// medium
+	{	1,  3,  0,  0,  1,  2,  1,  1,  1,   2,  4,   2,  0,  0,  8   },	// high
+	{	1,  5,  0,  0,  1,  3,  1,  1,  1,   2,  8,   2,  -1, 0,  16  },	// ultra
 };
 
 static const GfxPageDesc_t s_GraphicsForwardPlusPage =
@@ -1257,27 +1266,71 @@ CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &f
 	m_bLoading = false;
 }
 
+static bool IsRussianOptionsUI()
+{
+	if ( !g_pVGuiLocalize )
+		return false;
+	const wchar_t *pwszTitle = g_pVGuiLocalize->Find( "#HL2RPM_Options_Graphics" );
+	return pwszTitle != NULL && pwszTitle[0] >= 0x0400 && pwszTitle[0] <= 0x04FF;
+}
+
+static const wchar_t *LookupRussianOptionsText( const char *pszText )
+{
+	if ( !pszText || !pszText[0] || pszText[0] == '#' || !IsRussianOptionsUI() )
+		return NULL;
+
+	if ( !Q_strcmp( pszText, "Sun shadow style" ) )
+		return L"\u0421\u0442\u0438\u043B\u044C \u0442\u0435\u043D\u0435\u0439 \u0441\u043E\u043B\u043D\u0446\u0430";
+	if ( !Q_strcmp( pszText, "Crisp 4-CSM" ) )
+		return L"\u0427\u0451\u0442\u043A\u0438\u0435 4-CSM";
+	if ( !Q_strcmp( pszText, "Soft (HL2 Style)" ) )
+		return L"\u041C\u044F\u0433\u043A\u0438\u0435 (\u043A\u0430\u043A \u0432 HL2)";
+	if ( !Q_strcmp( pszText, "Crisp 4-CSM sun shadows or soft HL2-style dynamic penumbra" ) )
+		return L"\u0427\u0451\u0442\u043A\u0438\u0435 \u043A\u0430\u0441\u043A\u0430\u0434\u043D\u044B\u0435 \u0442\u0435\u043D\u0438 \u0438\u043B\u0438 \u043C\u044F\u0433\u043A\u0438\u0435 \u043F\u043E\u043B\u0443\u0442\u0435\u043D\u0438 \u0432 \u0441\u0442\u0438\u043B\u0435 HL2";
+	if ( !Q_strcmp( pszText, "Shading mode" ) )
+		return L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430";
+	if ( !Q_strcmp( pszText, "Static shadow cascade" ) )
+		return L"\u0421\u0442\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u043A\u0430\u0441\u043A\u0430\u0434 \u0442\u0435\u043D\u0435\u0439";
+	if ( !Q_strcmp( pszText, "Dynamic light shafts" ) )
+		return L"\u041E\u0431\u044A\u0451\u043C\u043D\u044B\u0439 \u0441\u0432\u0435\u0442 \u043B\u0430\u043C\u043F";
+
+	return NULL;
+}
+
 void CHL2RPMGraphicsPage::PopulateRows()
 {
 	for ( int s = 0; s < m_nAllocatedSettings; s++ )
 	{
 		if ( s < m_pDesc->nSettings )
 		{
-			m_pLabels[s]->SetText( m_pDesc->ppszLabels[s] );
+			if ( const wchar_t *pwszLabel = LookupRussianOptionsText( m_pDesc->ppszLabels[s] ) )
+				m_pLabels[s]->SetText( pwszLabel );
+			else
+				m_pLabels[s]->SetText( m_pDesc->ppszLabels[s] );
 			m_pLabels[s]->SetVisible( true );
 
 			const GfxChoiceList_t &list = m_pDesc->pChoices[s];
 			m_pCombos[s]->RemoveAll();
 			m_pCombos[s]->SetNumberOfEditLines( list.nChoices );
 			for ( int c = 0; c < list.nChoices; c++ )
-				m_pCombos[s]->AddItem( list.pChoices[c].pszLabel, new KeyValues( "choice", "index", c ) );
+			{
+				KeyValues *pChoiceKV = new KeyValues( "choice", "index", c );
+				if ( const wchar_t *pwszChoice = LookupRussianOptionsText( list.pChoices[c].pszLabel ) )
+					m_pCombos[s]->AddItem( pwszChoice, pChoiceKV );
+				else
+					m_pCombos[s]->AddItem( list.pChoices[c].pszLabel, pChoiceKV );
+				pChoiceKV->deleteThis();
+			}
 			m_pCombos[s]->SetVisible( true );
 
 			if ( m_pDescLabels[s] )
 			{
 				if ( m_pDesc->ppszDescs && m_pDesc->ppszDescs[s] )
 				{
-					m_pDescLabels[s]->SetText( m_pDesc->ppszDescs[s] );
+					if ( const wchar_t *pwszDesc = LookupRussianOptionsText( m_pDesc->ppszDescs[s] ) )
+						m_pDescLabels[s]->SetText( pwszDesc );
+					else
+						m_pDescLabels[s]->SetText( m_pDesc->ppszDescs[s] );
 					m_pDescLabels[s]->SetVisible( true );
 				}
 				else
@@ -1732,7 +1785,7 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 					precipDensity.SetValue( flValue );
 			}
 
-			if ( ( !Q_stricmp( pszName, "r_csm_quality" ) || !Q_stricmp( pszName, "r_forwardplus_lamp_shadows" ) ) &&
+			if ( ( !Q_stricmp( pszName, "r_csm_quality" ) || !Q_stricmp( pszName, "r_forwardplus_csm_style" ) || !Q_stricmp( pszName, "r_forwardplus_lamp_shadows" ) ) &&
 				m_eRendererMode == REND_FORWARDPLUS )
 			{
 				r_forwardplus_shadows.SetValue( 1 );

@@ -614,7 +614,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 uvP = saturate( In.vTexCoord + off );
 		const float dP = tex2Dlod( sDepthQuarter, float4( uvP, 0.0f, 0.0f ) ).x * dScale;
 		const bool bSkyP = ( dP <= 0.4f );
-		const float wDP = ( bSkyC == bSkyP ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * pow( abs( dP - dCenter ) * invTol, 2.0f ) ) ) : 0.0f;
+		const float dDiffP = ( dP - dCenter ) * invTol;
+		const float wDP = ( bSkyC == bSkyP ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * dDiffP * dDiffP ) ) : 0.0f;
 		const float wP = gw * wDP;
 		colSum += tex2Dlod( sSrcVolum, float4( uvP, 0.0f, 0.0f ) ).rgb * wP;
 		wSum += wP;
@@ -622,13 +623,16 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 uvN = saturate( In.vTexCoord - off );
 		const float dN = tex2Dlod( sDepthQuarter, float4( uvN, 0.0f, 0.0f ) ).x * dScale;
 		const bool bSkyN = ( dN <= 0.4f );
-		const float wDN = ( bSkyC == bSkyN ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * pow( abs( dN - dCenter ) * invTol, 2.0f ) ) ) : 0.0f;
+		const float dDiffN = ( dN - dCenter ) * invTol;
+		const float wDN = ( bSkyC == bSkyN ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * dDiffN * dDiffN ) ) : 0.0f;
 		const float wN = gw * wDN;
 		colSum += tex2Dlod( sSrcVolum, float4( uvN, 0.0f, 0.0f ) ).rgb * wN;
 		wSum += wN;
 	}
 
-	return float4( colSum / max( wSum, 1e-4f ), 1.0f );
+	float3 outBlur = colSum / max( wSum, 1e-4f );
+	outBlur = ( outBlur >= 0.0f ) ? min( outBlur, 4.0f ) : 0.0f;
+	return float4( outBlur, 1.0f );
 }
 
 #endif

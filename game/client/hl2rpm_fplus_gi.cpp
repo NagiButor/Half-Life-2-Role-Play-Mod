@@ -259,21 +259,33 @@ struct ProbeSH_t
 		return Vector( Max( r, 0.0f ), Max( g, 0.0f ), Max( b, 0.0f ) );
 	}
 
+	static inline void ClampChannelL1( Vector4D &sh, float flMaxSH )
+	{
+		sh.x = IsFinite( sh.x ) ? clamp( sh.x, 0.0f, flMaxSH ) : 0.0f;
+		sh.y = IsFinite( sh.y ) ? clamp( sh.y, -flMaxSH, flMaxSH ) : 0.0f;
+		sh.z = IsFinite( sh.z ) ? clamp( sh.z, -flMaxSH, flMaxSH ) : 0.0f;
+		sh.w = IsFinite( sh.w ) ? clamp( sh.w, -flMaxSH, flMaxSH ) : 0.0f;
+
+		// Defense-in-depth alongside Geomerics nonlinear SH (fplus_common_fxc.h):
+		// Bound |L1| <= 1.8 * L0 so directional SH magnitude stays physically well-behaved
+		// and prevents extreme negative ringing on unidirectional tunnel/window probes.
+		const float flMaxL1 = sh.x * 1.8f;
+		const float flLenSq = sh.y * sh.y + sh.z * sh.z + sh.w * sh.w;
+		if ( flLenSq > flMaxL1 * flMaxL1 )
+		{
+			const float flScale = ( flLenSq > 1e-10f ) ? ( flMaxL1 / sqrtf( flLenSq ) ) : 0.0f;
+			sh.y *= flScale;
+			sh.z *= flScale;
+			sh.w *= flScale;
+		}
+	}
+
 	inline void ClampFinite()
 	{
 		const float kMaxSH = 16.0f;
-		shR.x = IsFinite( shR.x ) ? clamp( shR.x, 0.0f, kMaxSH ) : 0.0f;
-		shR.y = IsFinite( shR.y ) ? clamp( shR.y, -kMaxSH, kMaxSH ) : 0.0f;
-		shR.z = IsFinite( shR.z ) ? clamp( shR.z, -kMaxSH, kMaxSH ) : 0.0f;
-		shR.w = IsFinite( shR.w ) ? clamp( shR.w, -kMaxSH, kMaxSH ) : 0.0f;
-		shG.x = IsFinite( shG.x ) ? clamp( shG.x, 0.0f, kMaxSH ) : 0.0f;
-		shG.y = IsFinite( shG.y ) ? clamp( shG.y, -kMaxSH, kMaxSH ) : 0.0f;
-		shG.z = IsFinite( shG.z ) ? clamp( shG.z, -kMaxSH, kMaxSH ) : 0.0f;
-		shG.w = IsFinite( shG.w ) ? clamp( shG.w, -kMaxSH, kMaxSH ) : 0.0f;
-		shB.x = IsFinite( shB.x ) ? clamp( shB.x, 0.0f, kMaxSH ) : 0.0f;
-		shB.y = IsFinite( shB.y ) ? clamp( shB.y, -kMaxSH, kMaxSH ) : 0.0f;
-		shB.z = IsFinite( shB.z ) ? clamp( shB.z, -kMaxSH, kMaxSH ) : 0.0f;
-		shB.w = IsFinite( shB.w ) ? clamp( shB.w, -kMaxSH, kMaxSH ) : 0.0f;
+		ClampChannelL1( shR, kMaxSH );
+		ClampChannelL1( shG, kMaxSH );
+		ClampChannelL1( shB, kMaxSH );
 	}
 };
 
@@ -1010,7 +1022,8 @@ static float EvalWorldLightFalloff( const dworldlight_t &wl, const Vector &delta
 	{
 		if ( wl.radius > 0.0f && outDist > wl.radius )
 			return 0.0f;
-		const float denom = Max( wl.constant_attn + wl.linear_attn * flEffDist + wl.quadratic_attn * flEffD2, 1.0f );
+		// Preserve exact VRAD _fifty_percent_distance attenuation where constant_attn is 0.01..0.08
+		const float denom = Max( wl.constant_attn + wl.linear_attn * flEffDist + wl.quadratic_attn * flEffD2, 0.01f );
 		return 1.0f / denom;
 	}
 	default:
@@ -1436,6 +1449,10 @@ static void StepGIBake( double flBudgetMs )
 							}
 						}
 					}
+
+					// Guarantee finite & L1-bounded SH even on isolated probes with zero open neighbors
+					for ( int s = 0; s < FPLUS_GI_TOD_SLOTS; ++s )
+						s_GIBake.todSlots[ s * nTotal + idx ].ClampFinite();
 				}
 				if ( Plat_FloatTime() >= flDeadline )
 					return;
@@ -1463,9 +1480,24 @@ static void StepGIBake( double flBudgetMs )
 						const dworldlight_t &wl = s_GIBake.bspLamps[l];
 						const Vector delta = wl.origin - p0;
 						const float flLum = GILuminance( wl.intensity );
-						const float flMaxRad = ( wl.radius > 16.0f )
-							? wl.radius
-							: clamp( sqrtf( flLum / 0.008f ) * 24.0f, 192.0f, 1024.0f );
+						float flMaxRad = wl.radius;
+						if ( flMaxRad <= 16.0f )
+						{
+							// Solve VRAD attenuation cutoff accurately (handles both raw quad=1.0 and normalized _fifty_percent_distance spotlights!)
+							float flEst = 512.0f;
+							if ( wl.type == emit_point || wl.type == emit_spotlight )
+							{
+								if ( wl.quadratic_attn > 1e-7f )
+									flEst = sqrtf( flLum / ( 0.005f * wl.quadratic_attn ) );
+								else if ( wl.linear_attn > 1e-6f )
+									flEst = flLum / ( 0.005f * wl.linear_attn );
+							}
+							else
+							{
+								flEst = sqrtf( flLum / 0.005f );
+							}
+							flMaxRad = clamp( flEst, 256.0f, 1280.0f );
+						}
 
 						if ( delta.LengthSqr() > flMaxRad * flMaxRad )
 							continue;
@@ -1485,11 +1517,17 @@ static void StepGIBake( double flBudgetMs )
 							VectorNormalize( spotDir );
 							const float flCos = DotProduct( dirFromLamp, spotDir );
 							if ( flCos <= wl.stopdot2 )
-								continue;
-							if ( flCos < wl.stopdot )
+							{
+								// Soft local room-bounce fill from downward ceiling spotlights (emulates VRAD 1st bounce off floor!)
+								if ( flDist < flMaxRad * 0.55f )
+									flAtten *= 0.14f;
+								else
+									continue;
+							}
+							else if ( flCos < wl.stopdot )
 							{
 								const float t = clamp( ( flCos - wl.stopdot2 ) / Max( wl.stopdot - wl.stopdot2, 1e-4f ), 0.0f, 1.0f );
-								flAtten *= powf( t, Max( wl.exponent, 1.0f ) );
+								flAtten *= Max( powf( t, Max( wl.exponent, 1.0f ) ), 0.14f );
 							}
 						}
 						else if ( wl.type == emit_surface && wl.normal.LengthSqr() > 1e-4f )
@@ -1502,10 +1540,13 @@ static void StepGIBake( double flBudgetMs )
 							flAtten *= flCos;
 						}
 
-						// Scale VRAD worldlight radiance into Forward+ linear range
-						const Vector E = wl.intensity * ( flAtten * 0.65f );
-						if ( GILuminance( E ) < 0.003f )
+						// Scale VRAD worldlight radiance into Forward+ linear range with near-bulb cap
+						Vector E = wl.intensity * ( flAtten * 0.72f );
+						const float flELum = GILuminance( E );
+						if ( flELum < 0.0025f )
 							continue;
+						if ( flELum > 3.5f )
+							E *= ( 3.5f / flELum );
 
 						// Static world + prop LOS check
 						Ray_t ray;
@@ -1542,13 +1583,16 @@ static void StepGIBake( double flBudgetMs )
 				Vector(  0,  0,  1 ), Vector(  0,  0, -1 ),
 			};
 
-			const int nTotalPasses = FPLUS_GI_TOD_SLOTS + 1;
+			const int nLayerCount = FPLUS_GI_TOD_SLOTS + 1;
+			const int nTotalPasses = nLayerCount * 2; // Hop 1 (all valid) + Hop 2 (enclosed indoor/tunnel multi-bounce!)
 
 			while ( s_GIBake.iDiffusionPass < nTotalPasses )
 			{
-				const bool bIsToDPass = ( s_GIBake.iDiffusionPass < FPLUS_GI_TOD_SLOTS );
+				const int iHop = s_GIBake.iDiffusionPass / nLayerCount;
+				const int iLayer = s_GIBake.iDiffusionPass % nLayerCount;
+				const bool bIsToDPass = ( iLayer < FPLUS_GI_TOD_SLOTS );
 				ProbeSH_t *pLayer = bIsToDPass
-					? &s_GIBake.todSlots[ s_GIBake.iDiffusionPass * nTotal ]
+					? &s_GIBake.todSlots[ iLayer * nTotal ]
 					: s_GIBake.staticLamps.Base();
 
 				for ( int idx = 0; idx < nTotal; ++idx )
@@ -1561,12 +1605,15 @@ static void StepGIBake( double flBudgetMs )
 					if ( mask == 0 )
 						continue;
 
-					// Attenuate 2nd-bounce spatial diffusion outdoors (open air has no extra wall bounce!)
-					// while preserving rich 2nd-bounce color-bleed & lamp propagation indoors/under overhangs.
+					// Attenuate spatial diffusion outdoors (open air has no extra wall bounce!)
+					// while propagating rich 2-hop daylight & lamp bounce into enclosed rooms & road tunnels.
 					const float flEnclosure = 1.0f - clamp( s_GIBake.vecMeta[idx].w, 0.0f, 1.0f );
-					const float flBounceAlbedo = bIsToDPass
-						? ( 0.04f + 0.28f * flEnclosure )
-						: 0.34f;
+					if ( iHop > 0 && bIsToDPass && flEnclosure < 0.35f )
+						continue;
+
+					const float flBounceAlbedo = ( iHop == 0 )
+						? ( bIsToDPass ? ( 0.04f + 0.28f * flEnclosure ) : 0.36f )
+						: ( bIsToDPass ? ( 0.24f * flEnclosure ) : ( 0.28f * ( 0.25f + 0.75f * flEnclosure ) ) );
 
 					const int ix = idx % nx;
 					const int iy = ( idx / nx ) % ny;
@@ -3013,7 +3060,7 @@ bool ForwardPlus_GetBakeProgress( float *pflFraction, char *pszStatusOut, int nS
 			pszStage = "Baking BSP map lamps";
 			break;
 		case GIBAKE_DIFFUSE_BOUNCE2:
-			flFrac = 0.85f + 0.12f * ( (float)s_GIBake.iDiffusionPass / (float)( FPLUS_GI_TOD_SLOTS + 1 ) );
+			flFrac = 0.85f + 0.12f * ( (float)s_GIBake.iDiffusionPass / (float)( ( FPLUS_GI_TOD_SLOTS + 1 ) * 2 ) );
 			pszStage = "Diffusing 2nd bounce";
 			break;
 		case GIBAKE_SAVE_AND_UPLOAD:

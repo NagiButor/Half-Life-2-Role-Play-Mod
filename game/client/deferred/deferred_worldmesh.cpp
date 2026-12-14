@@ -112,6 +112,9 @@ struct WMFaceBasis_t
 };
 
 static CUtlVector< WMMesh_t > s_Meshes;
+// HL2RPM Forward+: watertight solid convex brush shadow hulls (from LUMP_BRUSHES/LUMP_BRUSHSIDES
+// of dmodels[0], including SURF_NODRAW backsides, hidden end-caps & TOOLSBLOCKLIGHT, matching VRAD!)
+static CUtlVector< WMMesh_t > s_ShadowHullMeshes;
 // what a group is drawn with: [0] everything opaque (the material of our own), then one per
 // alpha tested material of the map
 enum
@@ -180,7 +183,7 @@ static bool ReadLump( FileHandle_t hFile, const dheader_t &header, int iLump, CU
 
 static void DestroyWorldMeshes()
 {
-	if ( s_Meshes.Count() > 0 )
+	if ( s_Meshes.Count() > 0 || s_ShadowHullMeshes.Count() > 0 )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
 		for ( int i = 0; i < s_Meshes.Count(); i++ )
@@ -189,6 +192,12 @@ static void DestroyWorldMeshes()
 				pRenderContext->DestroyStaticMesh( s_Meshes[i].pMesh );
 		}
 		s_Meshes.RemoveAll();
+		for ( int i = 0; i < s_ShadowHullMeshes.Count(); i++ )
+		{
+			if ( s_ShadowHullMeshes[i].pMesh )
+				pRenderContext->DestroyStaticMesh( s_ShadowHullMeshes[i].pMesh );
+		}
+		s_ShadowHullMeshes.RemoveAll();
 	}
 	// (the first is ours and outlives the map)
 	for ( int i = GROUP_FIRST_MATERIAL; i < s_GroupMaterials.Count(); i++ )
@@ -490,6 +499,319 @@ static int __cdecl CompareMeshes( const WMMesh_t *pA, const WMMesh_t *pB )
 	return 0;
 }
 
+struct WMVec3d_t
+{
+	double x, y, z;
+};
+
+static void BuildWatertightBrushShadowHulls(
+	const dmodel_t &world,
+	const CUtlVector< dnode_t > &nodes,
+	const CUtlVector< unsigned short > &leafFirstBrush,
+	const CUtlVector< unsigned short > &leafNumBrushes,
+	const CUtlVector< unsigned short > &leafbrushes,
+	const CUtlVector< dbrush_t > &brushes,
+	const CUtlVector< dbrushside_t > &brushsides,
+	const CUtlVector< dplane_t > &planes,
+	const CUtlVector< texinfo_t > &texinfos,
+	const CUtlVector< dtexdata_t > &texdatas,
+	const CUtlVector< int > &stringTable,
+	const CUtlVector< char > &stringData,
+	CUtlVector< int > &texdataGroup,
+	CUtlVector< WMBatch_t * > &hullBatches,
+	CUtlMap< uint64, int, int > &hullLookup,
+	int &nOutBrushes,
+	int &nOutHullFaces )
+{
+	nOutBrushes = 0;
+	nOutHullFaces = 0;
+
+	if ( brushes.Count() == 0 || brushsides.Count() == 0 || leafbrushes.Count() == 0 || leafFirstBrush.Count() == 0 )
+		return;
+
+	// Collect ONLY dmodels[0] (static worldspawn + func_detail) brushes by walking world.headnode
+	// so dynamic brush entities (func_door, func_brush, func_breakable, triggers) are NEVER baked static!
+	CUtlVector< unsigned char > brushSeen;
+	brushSeen.SetCount( brushes.Count() );
+	memset( brushSeen.Base(), 0, brushSeen.Count() );
+
+	CUtlVector< int > nodeStack;
+	nodeStack.AddToTail( world.headnode );
+	const int nLeafCount = leafFirstBrush.Count();
+	while ( nodeStack.Count() > 0 )
+	{
+		const int iNode = nodeStack.Tail();
+		nodeStack.Remove( nodeStack.Count() - 1 );
+		if ( iNode < 0 )
+		{
+			const int iLeaf = -( iNode + 1 );
+			if ( iLeaf >= 0 && iLeaf < nLeafCount )
+			{
+				const int iFirst = (int)leafFirstBrush[ iLeaf ];
+				const int iEnd = Min( iFirst + (int)leafNumBrushes[ iLeaf ], leafbrushes.Count() );
+				for ( int k = iFirst; k < iEnd; k++ )
+				{
+					const int iBrush = (int)leafbrushes[ k ];
+					if ( iBrush >= 0 && iBrush < brushes.Count() )
+						brushSeen[ iBrush ] = 1;
+				}
+			}
+		}
+		else if ( iNode < nodes.Count() )
+		{
+			nodeStack.AddToTail( nodes[ iNode ].children[0] );
+			nodeStack.AddToTail( nodes[ iNode ].children[1] );
+		}
+	}
+
+	// Reusable clipping buffers (double precision prevents sliver/gap precision errors at large map coords)
+	WMVec3d_t polyA[ 64 ];
+	WMVec3d_t polyB[ 64 ];
+	CUtlVector< int > geomSides;
+
+	for ( int iBrush = 0; iBrush < brushes.Count(); iBrush++ )
+	{
+		if ( !brushSeen[ iBrush ] )
+			continue;
+
+		const dbrush_t &br = brushes[ iBrush ];
+		if ( br.numsides < 4 || br.firstside < 0 || br.firstside + br.numsides > brushsides.Count() )
+			continue;
+
+		// Match VRAD opaque solid casters: keep CONTENTS_SOLID | CONTENTS_OPAQUE (incl. TOOLSBLOCKLIGHT),
+		// reject glass/grate/translucent/water/clips/triggers/areaportals!
+		if ( ( br.contents & ( CONTENTS_SOLID | CONTENTS_OPAQUE ) ) == 0 )
+			continue;
+		if ( ( br.contents & ( CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_TRANSLUCENT ) ) != 0 )
+			continue;
+
+		geomSides.RemoveAll();
+		bool bHasOpaqueVisibleSide = false;
+		bool bIsBlockLight = false;
+		bool bHasAlphaOrTransSide = false;
+
+		for ( int s = 0; s < br.numsides; s++ )
+		{
+			const dbrushside_t &bs = brushsides[ br.firstside + s ];
+			if ( bs.bevel != 0 || bs.planenum >= planes.Count() )
+				continue;
+			geomSides.AddToTail( br.firstside + s );
+
+			if ( bs.texinfo < 0 || bs.texinfo >= texinfos.Count() )
+				continue;
+
+			const texinfo_t &ti = texinfos[ bs.texinfo ];
+			const char *pszMatName = NULL;
+			if ( ti.texdata >= 0 && ti.texdata < texdatas.Count() )
+			{
+				const dtexdata_t &td = texdatas[ ti.texdata ];
+				if ( td.nameStringTableID >= 0 && td.nameStringTableID < stringTable.Count() )
+				{
+					const int iOffset = stringTable[ td.nameStringTableID ];
+					if ( iOffset >= 0 && iOffset < stringData.Count() )
+						pszMatName = &stringData[ iOffset ];
+				}
+			}
+
+			if ( pszMatName && V_stristr( pszMatName, "toolsblocklight" ) != NULL )
+			{
+				bIsBlockLight = true;
+				continue;
+			}
+
+			if ( ( ti.flags & ( SURF_WARP | SURF_TRANS ) ) != 0 )
+			{
+				bHasAlphaOrTransSide = true;
+				continue;
+			}
+
+			if ( ( ti.flags & ( SURF_SKY | SURF_SKY2D | SURF_NODRAW | SURF_HINT | SURF_SKIP | SURF_TRIGGER ) ) != 0 )
+				continue;
+
+			if ( ti.texdata >= 0 && ti.texdata < texdatas.Count() )
+			{
+				int &iTexGroup = texdataGroup[ ti.texdata ];
+				if ( iTexGroup == -2 )
+				{
+					iTexGroup = -3;
+					if ( pszMatName )
+						iTexGroup = ClassifyMaterial( pszMatName );
+				}
+				if ( iTexGroup == -1 || iTexGroup >= GROUP_FIRST_MATERIAL )
+					bHasAlphaOrTransSide = true;
+				else
+					bHasOpaqueVisibleSide = true;
+			}
+		}
+
+		if ( geomSides.Count() < 4 || bHasAlphaOrTransSide || ( !bHasOpaqueVisibleSide && !bIsBlockLight ) )
+			continue;
+
+		bool bEmittedBrush = false;
+		const int nGeom = geomSides.Count();
+
+		for ( int i = 0; i < nGeom; i++ )
+		{
+			const dbrushside_t &sideI = brushsides[ geomSides[ i ] ];
+			// Never emit SURF_SKY/SURF_SKY2D sides; KEEP all SURF_NODRAW backsides, end-caps & TOOLSBLOCKLIGHT!
+			if ( sideI.texinfo >= 0 && sideI.texinfo < texinfos.Count() )
+			{
+				if ( ( texinfos[ sideI.texinfo ].flags & ( SURF_SKY | SURF_SKY2D ) ) != 0 )
+					continue;
+			}
+
+			const dplane_t &plI = planes[ sideI.planenum ];
+			const double nx = plI.normal.x, ny = plI.normal.y, nz = plI.normal.z;
+			const double nLen = sqrt( nx * nx + ny * ny + nz * nz );
+			if ( nLen < 1e-6 )
+				continue;
+			const double invLen = 1.0 / nLen;
+			const double Nx = nx * invLen, Ny = ny * invLen, Nz = nz * invLen;
+			const double DistI = plI.dist * invLen;
+
+			// Orthonormal basis (U, V) on plane I
+			double rx = 0.0, ry = 0.0, rz = 1.0;
+			if ( fabs( Nz ) > 0.9 )
+			{
+				rx = 1.0; ry = 0.0; rz = 0.0;
+			}
+			double ux = ry * Nz - rz * Ny;
+			double uy = rz * Nx - rx * Nz;
+			double uz = rx * Ny - ry * Nx;
+			const double uLen = sqrt( ux * ux + uy * uy + uz * uz );
+			if ( uLen < 1e-6 )
+				continue;
+			ux /= uLen; uy /= uLen; uz /= uLen;
+
+			const double vx = Ny * uz - Nz * uy;
+			const double vy = Nz * ux - Nx * uz;
+			const double vz = Nx * uy - Ny * ux;
+
+			const double ox = Nx * DistI, oy = Ny * DistI, oz = Nz * DistI;
+			const double kMaxCoord = 65536.0;
+			polyA[0] = { ox - ux * kMaxCoord - vx * kMaxCoord, oy - uy * kMaxCoord - vy * kMaxCoord, oz - uz * kMaxCoord - vz * kMaxCoord };
+			polyA[1] = { ox + ux * kMaxCoord - vx * kMaxCoord, oy + uy * kMaxCoord - vy * kMaxCoord, oz + uz * kMaxCoord - vz * kMaxCoord };
+			polyA[2] = { ox + ux * kMaxCoord + vx * kMaxCoord, oy + uy * kMaxCoord + vy * kMaxCoord, oz + uz * kMaxCoord + vz * kMaxCoord };
+			polyA[3] = { ox - ux * kMaxCoord + vx * kMaxCoord, oy - uy * kMaxCoord + vy * kMaxCoord, oz - uz * kMaxCoord + vz * kMaxCoord };
+
+			WMVec3d_t *pIn = polyA;
+			WMVec3d_t *pOut = polyB;
+			int nVerts = 4;
+
+			// Sutherland-Hodgman clip against every other side plane of the convex brush
+			const double kEps = 0.01;
+			for ( int j = 0; j < nGeom && nVerts >= 3; j++ )
+			{
+				if ( j == i )
+					continue;
+				const dplane_t &plJ = planes[ brushsides[ geomSides[ j ] ].planenum ];
+				const double jx = plJ.normal.x, jy = plJ.normal.y, jz = plJ.normal.z, jd = plJ.dist;
+
+				int nOut = 0;
+				WMVec3d_t prev = pIn[ nVerts - 1 ];
+				double dPrev = prev.x * jx + prev.y * jy + prev.z * jz - jd;
+				bool bPrevIn = ( dPrev <= kEps );
+
+				for ( int k = 0; k < nVerts; k++ )
+				{
+					const WMVec3d_t cur = pIn[ k ];
+					const double dCur = cur.x * jx + cur.y * jy + cur.z * jz - jd;
+					const bool bCurIn = ( dCur <= kEps );
+
+					if ( bCurIn )
+					{
+						if ( !bPrevIn && nOut < 64 )
+						{
+							const double denom = dPrev - dCur;
+							const double t = ( fabs( denom ) > 1e-9 ) ? clamp( dPrev / denom, 0.0, 1.0 ) : 0.0;
+							pOut[ nOut++ ] = {
+								prev.x + ( cur.x - prev.x ) * t,
+								prev.y + ( cur.y - prev.y ) * t,
+								prev.z + ( cur.z - prev.z ) * t
+							};
+						}
+						if ( nOut < 64 )
+							pOut[ nOut++ ] = cur;
+					}
+					else if ( bPrevIn && nOut < 64 )
+					{
+						const double denom = dPrev - dCur;
+						const double t = ( fabs( denom ) > 1e-9 ) ? clamp( dPrev / denom, 0.0, 1.0 ) : 0.0;
+						pOut[ nOut++ ] = {
+							prev.x + ( cur.x - prev.x ) * t,
+							prev.y + ( cur.y - prev.y ) * t,
+							prev.z + ( cur.z - prev.z ) * t
+						};
+					}
+
+					prev = cur;
+					dPrev = dCur;
+					bPrevIn = bCurIn;
+				}
+
+				WMVec3d_t *pTmp = pIn;
+				pIn = pOut;
+				pOut = pTmp;
+				nVerts = nOut;
+			}
+
+			if ( nVerts < 3 )
+				continue;
+
+			// Deduplicate tiny sliver vertices and check non-degenerate area
+			WMVertex_t verts[ 64 ];
+			int nClean = 0;
+			Vector vecCenter( 0.0f, 0.0f, 0.0f );
+			const Vector vecN( (float)Nx, (float)Ny, (float)Nz );
+			const Vector vecS( (float)ux, (float)uy, (float)uz );
+			const Vector vecT( (float)vx, (float)vy, (float)vz );
+
+			for ( int k = 0; k < nVerts; k++ )
+			{
+				const Vector pos( (float)pIn[k].x, (float)pIn[k].y, (float)pIn[k].z );
+				if ( nClean > 0 && pos.DistToSqr( verts[ nClean - 1 ].vecPos ) < 0.01f )
+					continue;
+				WMVertex_t &v = verts[ nClean++ ];
+				v.vecPos = pos;
+				v.vecNormal = vecN;
+				v.vecUV.Init( 0.0f, 0.0f );
+				v.vecS = vecS;
+				v.vecT = vecT;
+				vecCenter += pos;
+			}
+			if ( nClean >= 3 && verts[0].vecPos.DistToSqr( verts[ nClean - 1 ].vecPos ) < 0.01f )
+			{
+				vecCenter -= verts[ nClean - 1 ].vecPos;
+				nClean--;
+			}
+			if ( nClean < 3 )
+				continue;
+
+			vecCenter /= (float)nClean;
+			Vector vecCross( 0.0f, 0.0f, 0.0f );
+			for ( int k = 1; k < nClean - 1; k++ )
+				vecCross += CrossProduct( verts[k].vecPos - verts[0].vecPos, verts[k + 1].vecPos - verts[0].vecPos );
+			if ( vecCross.LengthSqr() < 0.04f )
+				continue;
+
+			WMBatch_t *pBatch = GetBatch( hullBatches, hullLookup, GROUP_OPAQUE, vecCenter, nClean );
+			const int iBase = pBatch->verts.Count();
+			pBatch->verts.AddMultipleToTail( nClean, verts );
+			for ( int k = 1; k < nClean - 1; k++ )
+			{
+				pBatch->indices.AddToTail( (unsigned short)iBase );
+				pBatch->indices.AddToTail( (unsigned short)( iBase + k ) );
+				pBatch->indices.AddToTail( (unsigned short)( iBase + k + 1 ) );
+			}
+			nOutHullFaces++;
+			bEmittedBrush = true;
+		}
+
+		if ( bEmittedBrush )
+			nOutBrushes++;
+	}
+}
+
 static bool BuildWorldMeshes()
 {
 	// (engine->GetLevelName() cuts the name of a long map short)
@@ -529,6 +851,12 @@ static bool BuildWorldMeshes()
 	CUtlVector< char > stringData;
 	CUtlVector< ddispinfo_t > dispinfos;
 	CUtlVector< CDispVert > dispverts;
+	CUtlVector< dnode_t > nodes;
+	CUtlVector< unsigned short > leafFirstBrush;
+	CUtlVector< unsigned short > leafNumBrushes;
+	CUtlVector< unsigned short > leafbrushes;
+	CUtlVector< dbrush_t > brushes;
+	CUtlVector< dbrushside_t > brushsides;
 
 	if ( bOk )
 	{
@@ -547,6 +875,46 @@ static bool BuildWorldMeshes()
 		// (a map compiled for HDR only: the geometry of the two face lumps is the same)
 		if ( bOk && faces.Count() == 0 )
 			bOk = ReadLump( hFile, header, LUMP_FACES_HDR, faces );
+
+		// Optional watertight solid brush shadow hull lumps (dmodels[0] convex brushes incl. SURF_NODRAW & TOOLSBLOCKLIGHT)
+		if ( bOk )
+		{
+			bool bBrushLumpsOk = ReadLump( hFile, header, LUMP_NODES, nodes )
+				&& ReadLump( hFile, header, LUMP_LEAFBRUSHES, leafbrushes )
+				&& ReadLump( hFile, header, LUMP_BRUSHES, brushes )
+				&& ReadLump( hFile, header, LUMP_BRUSHSIDES, brushsides );
+			if ( bBrushLumpsOk )
+			{
+				if ( header.lumps[ LUMP_LEAFS ].version == 0 )
+				{
+					CUtlVector< dleaf_version_0_t > leafs0;
+					if ( ReadLump( hFile, header, LUMP_LEAFS, leafs0 ) )
+					{
+						leafFirstBrush.SetCount( leafs0.Count() );
+						leafNumBrushes.SetCount( leafs0.Count() );
+						for ( int i = 0; i < leafs0.Count(); i++ )
+						{
+							leafFirstBrush[i] = leafs0[i].firstleafbrush;
+							leafNumBrushes[i] = leafs0[i].numleafbrushes;
+						}
+					}
+				}
+				else
+				{
+					CUtlVector< dleaf_t > leafs1;
+					if ( ReadLump( hFile, header, LUMP_LEAFS, leafs1 ) )
+					{
+						leafFirstBrush.SetCount( leafs1.Count() );
+						leafNumBrushes.SetCount( leafs1.Count() );
+						for ( int i = 0; i < leafs1.Count(); i++ )
+						{
+							leafFirstBrush[i] = leafs1[i].firstleafbrush;
+							leafNumBrushes[i] = leafs1[i].numleafbrushes;
+						}
+					}
+				}
+			}
+		}
 	}
 	filesystem->Close( hFile );
 	const double flRead = Plat_FloatTime();
@@ -942,8 +1310,18 @@ static bool BuildWorldMeshes()
 
 	const double flFaces = Plat_FloatTime();
 
+	// Build watertight solid brush shadow hulls (closing SURF_NODRAW backsides, touching end-caps & TOOLSBLOCKLIGHT)
+	CUtlVector< WMBatch_t * > hullBatches;
+	CUtlMap< uint64, int, int > hullLookup( DefLessFunc( uint64 ) );
+	int nHullBrushes = 0, nHullFaces = 0;
+	BuildWatertightBrushShadowHulls(
+		world, nodes, leafFirstBrush, leafNumBrushes, leafbrushes,
+		brushes, brushsides, planes, texinfos, texdatas, stringTable, stringData,
+		texdataGroup, hullBatches, hullLookup, nHullBrushes, nHullFaces );
+
 	// the meshes (with the queued material system the render thread may be at work: wait for it)
 	int nVerts = 0, nTris = 0;
+	int nHullTris = 0;
 	{
 		const MaterialLock_t hLock = materials->Lock();
 		CMatRenderContextPtr pRenderContext( materials );
@@ -976,10 +1354,32 @@ static bool BuildWorldMeshes()
 
 			s_Meshes.AddToTail( mesh );
 		}
+		for ( int i = 0; i < hullBatches.Count(); i++ )
+		{
+			const WMBatch_t &batch = *hullBatches[i];
+			if ( batch.verts.Count() < 3 || batch.indices.Count() < 3 )
+				continue;
+
+			WMMesh_t mesh;
+			mesh.pMaterial = s_pCasterMaterial;
+			mesh.iGroup = GROUP_OPAQUE;
+			mesh.fmt = WORLDMESH_CASTER_FORMAT;
+			mesh.pMesh = CreateMesh( pRenderContext, mesh.pMaterial, mesh.fmt, batch );
+			if ( !mesh.pMesh )
+				continue;
+			ClearBounds( mesh.vecMins, mesh.vecMaxs );
+			for ( int k = 0; k < batch.verts.Count(); k++ )
+				AddPointToBounds( batch.verts[k].vecPos, mesh.vecMins, mesh.vecMaxs );
+			mesh.nTris = batch.indices.Count() / 3;
+			nHullTris += mesh.nTris;
+
+			s_ShadowHullMeshes.AddToTail( mesh );
+		}
 		pRenderContext.SafeRelease();
 		materials->Unlock( hLock );
 	}
 	batches.PurgeAndDeleteElements();
+	hullBatches.PurgeAndDeleteElements();
 	// by material: the opaque ones (the depth material) first - one Bind for all of them
 	s_Meshes.Sort( CompareMeshes );
 
@@ -991,9 +1391,11 @@ static bool BuildWorldMeshes()
 	}
 
 	const double flEnd = Plat_FloatTime();
-	Msg( "[worldmesh] %s: %d faces + %d displacements (%d skipped%s) -> %d meshes, %d vertices, %d triangles, %d alpha tested materials, %d occluders; %.0f ms (file %.0f, faces %.0f, meshes %.0f)\n",
+	Msg( "[worldmesh] %s: %d faces + %d displacements (%d skipped%s) -> %d meshes, %d vertices, %d triangles, %d alpha tested materials, %d occluders; hulls: %d brushes / %d sides -> %d meshes (%d tris); %.0f ms (file %.0f, faces %.0f, meshes %.0f)\n",
 		pszLevel, nFaces, nDisps, nSkipped, nBadDisps ? ", some displacements unreadable" : "",
-		s_Meshes.Count(), nVerts, nTris, s_GroupMaterials.Count() - GROUP_FIRST_MATERIAL, s_Occluders.Count(), ( flEnd - flStart ) * 1000.0,
+		s_Meshes.Count(), nVerts, nTris, s_GroupMaterials.Count() - GROUP_FIRST_MATERIAL, s_Occluders.Count(),
+		nHullBrushes, nHullFaces, s_ShadowHullMeshes.Count(), nHullTris,
+		( flEnd - flStart ) * 1000.0,
 		( flRead - flStart ) * 1000.0, ( flFaces - flRead ) * 1000.0, ( flEnd - flFaces ) * 1000.0 );
 	return true;
 }
@@ -1072,6 +1474,24 @@ bool DeferredWorldMesh_DrawShadowCasters_DepthWrite()
 	IMaterial *pBound = NULL;
 	int nMeshes = 0, nTris = 0;
 	const bool bCull = r_deferred_shadow_worldmesh_cull.GetBool();
+
+	// 1. Watertight closed solid brush shadow hulls (incl. SURF_NODRAW backsides, end-caps & TOOLSBLOCKLIGHT)
+	for ( int i = 0; i < s_ShadowHullMeshes.Count(); i++ )
+	{
+		const WMMesh_t &mesh = s_ShadowHullMeshes[i];
+		if ( bCull && engine->CullBox( mesh.vecMins, mesh.vecMaxs ) )
+			continue;
+		if ( pBound != pOpaqueMat )
+		{
+			pRenderContext->Bind( pOpaqueMat );
+			pBound = pOpaqueMat;
+		}
+		mesh.pMesh->Draw();
+		nMeshes++;
+		nTris += mesh.nTris;
+	}
+
+	// 2. Displacements, alpha-tested fences/grates & visible world faces
 	for ( int i = 0; i < s_Meshes.Count(); i++ )
 	{
 		const WMMesh_t &mesh = s_Meshes[i];

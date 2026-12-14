@@ -52,7 +52,7 @@ const float4 g_vecOBB3				: register( c13 );
 const float4 g_vecColorMod			: register( c14 );	// rgb = dynamic color mod (linear), w = dynamic alpha mod
 const float4 g_vecRimParams0		: register( c15 );	// x = rimBoost, y = rimExp, z = useRimMaskAlpha, w = phongEnabled
 const float4 g_vecRimTint			: register( c16 );	// rgb = linear rim tint, w = hasPhongTint
-const float4 g_vecPhongTint			: register( c17 );	// rgb = linear $phongtint, w = unused
+const float4 g_vecPhongTint			: register( c17 );	// rgb = linear $phongtint, w = useBaseAlpha (0/1)
 #if SHADING_MODE == 1
 const float4 g_vecModelExtra		: register( c19 );	// x=hasMRAO, y=hasLightWarp, z=hasPhongExpTex, w=hasDetail
 #endif
@@ -86,7 +86,8 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float baseAlpha = baseSample.a;
 	float3 albedo = baseSample.rgb * g_vecBaseTint.rgb * g_vecColorMod.rgb;
-	const float outAlpha = saturate( baseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
+	const float effBaseAlpha = ( g_vecPhongTint.w > 0.5f ) ? baseAlpha : 1.0f;
+	const float outAlpha = saturate( effBaseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
 
 	[branch]
 	if ( g_vecModelExtra.w > 0.5f && g_vecSelfIllumTint.w > 0.001f )
@@ -105,7 +106,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// --- Normal ---
 	float bumpAlpha = 1.0f;
-	float3 geomN = normalize( In.vWorldNormal );
+	float3 geomN = In.vWorldNormal * rsqrt( max( dot( In.vWorldNormal, In.vWorldNormal ), 1e-8f ) );
 #if BUMPMAP
 	const float4 bumpS = tex2D( sBumpMap, In.vBumpUV );
 	bumpAlpha = bumpS.a;

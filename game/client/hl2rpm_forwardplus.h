@@ -31,6 +31,7 @@ extern ConVar r_forwardplus_gi;                 // 0/1: use .fpgi Per-ToD baked 
 extern ConVar r_forwardplus_pcc;                // 0/1: Parallax-Corrected Cubemaps (with Per-ToD crossfade)
 extern ConVar r_forwardplus_shadows;            // 0/1: real-time dynamic shadows master toggle
 extern ConVar r_forwardplus_csm;                // 0/1: 4-cascade real-time sun/moon CSM atlas
+extern ConVar r_forwardplus_csm_style;          // 0 = Crisp 4-CSM, 1 = Soft HL2 VRAD-style dynamic 4-CSM
 extern ConVar r_forwardplus_csm_static_cascade; // 0 = Off/all-dynamic on High+, 1 = Auto on Low/Med, 2 = Always on
 extern ConVar r_forwardplus_csm_debug;          // 0/1: cascade tint debug overlay
 extern ConVar r_forwardplus_player_shadow;      // 0/1: full-body local player real-time shadow

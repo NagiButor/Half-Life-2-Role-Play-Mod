@@ -45,6 +45,7 @@ private:
 
 	void PopulateCombos();
 	void PopulateSkyboxCombo();
+	void PopulateShadowStyleCombo();
 	void UpdateForwardPlusControls();
 	void RefreshFromTimecycle();
 	void RefreshCurrentTimeDisplay();
@@ -55,6 +56,7 @@ private:
 	void ApplyWeather();
 	void ApplySkyboxPreset();
 	void ApplyShadingMode();
+	void ApplyShadowStyle();
 	void SetSliderTimeLabel( int iQuarterHours );
 	void SelectItemByValue( vgui::ComboBox *pCombo, const char *pszValue );
 
@@ -71,7 +73,9 @@ private:
 	int m_iLastWeatherTarget;
 	int m_iLastWeatherPercent;
 	int m_iLastShadingMode;
+	int m_iLastShadowStyle;
 	int m_iLastSkyboxCount;
+	bool m_bLastShadowStyleRu;
 	char m_szLastSkyboxPreset[64];
 	char m_szLastBakeStatus[192];
 
@@ -85,6 +89,7 @@ private:
 	vgui::Label *m_pLabelWeatherTransition;
 	vgui::Label *m_pLabelSkyboxPreset;
 	vgui::Label *m_pLabelShadingMode;
+	vgui::Label *m_pLabelShadowStyle;
 	vgui::Label *m_pLabelBakeStatus;
 
 	vgui::Slider *m_pSliderTime;
@@ -93,6 +98,7 @@ private:
 	vgui::ComboBox *m_pComboWeatherTransition;
 	vgui::ComboBox *m_pComboSkyboxPreset;
 	vgui::ComboBox *m_pComboShadingMode;
+	vgui::ComboBox *m_pComboShadowStyle;
 
 	vgui::CheckButton *m_pCheckAutoWeather;
 	vgui::Button *m_pButtonNextWeather;

@@ -86,6 +86,11 @@ ConVar r_forwardplus_csm(
 	true, 0.0f, true, 1.0f,
 	OnForwardPlusShadowChanged );
 
+ConVar r_forwardplus_csm_style(
+	"r_forwardplus_csm_style", "0", FCVAR_ARCHIVE,
+	"Forward+: Sun shadow style (0 = Crisp 4-CSM, 1 = Soft HL2 VRAD-style dynamic 4-CSM)",
+	true, 0.0f, true, 1.0f );
+
 ConVar r_forwardplus_csm_static_cascade(
 	"r_forwardplus_csm_static_cascade", "1", FCVAR_ARCHIVE,
 	"Forward+: Black Mesa CSM 2.0 static far cascade mode (0 = off/all-dynamic, 1 = auto on Low/Med, 2 = always on)",
@@ -129,11 +134,11 @@ static ConVar r_forwardplus_csm_stagger(
 	"Forward+: Staggered distant cascade updates (max 1 distant cascade per frame)" );
 
 static ConVar r_forwardplus_csm_slope_bias(
-	"r_forwardplus_csm_slope_bias", "1.25", 0,
+	"r_forwardplus_csm_slope_bias", "0.50", 0,
 	"Forward+: Hardware slope-scaled depth bias for CSM rasterization" );
 
 static ConVar r_forwardplus_csm_const_bias(
-	"r_forwardplus_csm_const_bias", "0.5", 0,
+	"r_forwardplus_csm_const_bias", "0.35", 0,
 	"Forward+: Hardware constant depth bias multiplier (in texel depth steps) for CSM rasterization" );
 
 static ConVar r_forwardplus_csm_suppress_rtt(
@@ -662,7 +667,7 @@ void ForwardPlus_InitRenderTargets( IMaterialSystem *pMaterialSystem )
 	s_rtDepthHalf.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2(
 		"_rt_FPlusDepthHalf",
 		halfW, halfH,
-		RT_SIZE_NO_CHANGE,
+		RT_SIZE_LITERAL,
 		IMAGE_FORMAT_R32F,
 		MATERIAL_RT_DEPTH_NONE,
 		linearDepthFlags, 0 ) );
@@ -771,13 +776,131 @@ struct FPlus_MaterialEntry_t
 	float      flBoundCubeBlend;
 };
 
-static CUtlVector< PCC_CubemapBox_t >      s_Cubemaps;
-static CUtlVector< FPlus_MaterialEntry_t > s_Materials;
-static float s_flLastPCCUpdateHour = -100.0f;
-static float s_flLastPCCUpdateOvercast = -1.0f;
+struct FPlus_SkyFogCardEntry_t
+{
+	IMaterial *pMaterial;
+	float      origColor[3];
+};
+
+static CUtlVector< PCC_CubemapBox_t >        s_Cubemaps;
+static CUtlVector< FPlus_MaterialEntry_t >   s_Materials;
+static CUtlVector< FPlus_SkyFogCardEntry_t > s_SkyFogCards;
+static float  s_flLastPCCUpdateHour = -100.0f;
+static float  s_flLastPCCUpdateOvercast = -1.0f;
+static Vector s_vecLastSkyFogCardTint( -1.0f, -1.0f, -1.0f );
+
+static void RestoreSkyFogCardTints()
+{
+	for ( int i = 0; i < s_SkyFogCards.Count(); ++i )
+	{
+		IMaterial *pMat = s_SkyFogCards[i].pMaterial;
+		if ( !pMat || IsErrorMaterial( pMat ) )
+			continue;
+		bool bFound = false;
+		IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+		if ( bFound && pCol )
+			pCol->SetVecValue( s_SkyFogCards[i].origColor, 3 );
+	}
+	s_vecLastSkyFogCardTint.Init( -1.0f, -1.0f, -1.0f );
+}
+
+static bool IsSkyHorizonFogCardMaterial( IMaterial *pMat )
+{
+	if ( !pMat || IsErrorMaterial( pMat ) )
+		return false;
+
+	const char *pszShader = pMat->GetShaderName();
+	if ( !pszShader )
+		return false;
+	if ( Q_stricmp( pszShader, "UnlitGeneric" ) != 0
+		&& Q_stricmp( pszShader, "UnlitGeneric_DX9" ) != 0
+		&& Q_stricmp( pszShader, "UnlitGeneric_DX8" ) != 0
+		&& Q_stricmp( pszShader, "SDK_UnlitGeneric" ) != 0 )
+		return false;
+
+	const char *pszName = pMat->GetName();
+	if ( !pszName || !pszName[0] )
+		return false;
+
+	if ( !V_strnicmp( pszName, "effects/fog_", 12 )
+		|| !V_strnicmp( pszName, "effects/fake_fog", 16 )
+		|| !V_strnicmp( pszName, "effects/fogcards/", 17 )
+		|| V_stristr( pszName, "/effects/fogcards/" ) != NULL
+		|| V_stristr( pszName, "/effects/fog_" ) != NULL
+		|| V_stristr( pszName, "/effects/fake_fog" ) != NULL
+		|| ( !V_strnicmp( pszName, "skybox/", 7 ) && V_stristr( pszName, "fog" ) != NULL ) )
+		return true;
+
+	return false;
+}
+
+static void TrackSkyFogCardMaterial( IMaterial *pMat )
+{
+	for ( int i = 0; i < s_SkyFogCards.Count(); ++i )
+	{
+		if ( s_SkyFogCards[i].pMaterial == pMat )
+			return;
+	}
+
+	FPlus_SkyFogCardEntry_t entry;
+	entry.pMaterial = pMat;
+	entry.origColor[0] = entry.origColor[1] = entry.origColor[2] = 1.0f;
+	bool bFound = false;
+	IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+	if ( bFound && pCol && pCol->IsDefined() && pCol->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+		pCol->GetVecValue( entry.origColor, 3 );
+	s_SkyFogCards.AddToTail( entry );
+	s_vecLastSkyFogCardTint.Init( -1.0f, -1.0f, -1.0f );
+}
+
+static void UpdateSkyFogCardTints()
+{
+	if ( s_SkyFogCards.Count() == 0 )
+		return;
+
+	static ConVarRef s_lockOrig( "r_forwardplus_sky_lock_original", true );
+	const bool bApplyToD = ForwardPlus_IsEnabled()
+		&& ForwardPlusSky_IsActive()
+		&& !( s_lockOrig.IsValid() && s_lockOrig.GetBool() );
+
+	Vector targetTint( 1.0f, 1.0f, 1.0f );
+	if ( bApplyToD )
+	{
+		float fogSRGB[3] = { 1.0f, 1.0f, 1.0f };
+		if ( ForwardPlusSky_GetFogColorSRGB( fogSRGB ) )
+		{
+			targetTint.Init(
+				clamp( fogSRGB[0], 0.04f, 1.0f ),
+				clamp( fogSRGB[1], 0.04f, 1.0f ),
+				clamp( fogSRGB[2], 0.04f, 1.0f ) );
+		}
+	}
+
+	if ( ( targetTint - s_vecLastSkyFogCardTint ).LengthSqr() < 0.000016f )
+		return;
+
+	for ( int i = 0; i < s_SkyFogCards.Count(); ++i )
+	{
+		IMaterial *pMat = s_SkyFogCards[i].pMaterial;
+		if ( !pMat || IsErrorMaterial( pMat ) )
+			continue;
+		bool bFound = false;
+		IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+		if ( bFound && pCol )
+		{
+			pCol->SetVecValue(
+				s_SkyFogCards[i].origColor[0] * targetTint.x,
+				s_SkyFogCards[i].origColor[1] * targetTint.y,
+				s_SkyFogCards[i].origColor[2] * targetTint.z );
+		}
+	}
+	s_vecLastSkyFogCardTint = targetTint;
+}
 
 static void ClearMaterialTracking()
 {
+	RestoreSkyFogCardTints();
+	s_SkyFogCards.Purge();
 	for ( int i = 0; i < s_Materials.Count(); ++i )
 	{
 		if ( s_Materials[i].pStockKV )
@@ -1327,6 +1450,11 @@ static void ScanMapMaterials( bool bIncremental )
 	{
 		++nTotalSeen;
 		IMaterial *pMat = materials->GetMaterial( h );
+		if ( IsSkyHorizonFogCardMaterial( pMat ) )
+		{
+			TrackSkyFogCardMaterial( pMat );
+			continue;
+		}
 		if ( IsMaterialExcludedFromForwardPlus( pMat ) )
 			continue;
 
@@ -1491,6 +1619,8 @@ static void ApplyForwardPlusMaterialState( bool bEnable )
 	s_bMaterialsUpgraded = bEnable;
 	s_bMaterialsDirty = false;
 	s_flLastPCCUpdateHour = -100.0f;
+	if ( !bEnable )
+		RestoreSkyFogCardTints();
 
 	if ( nUpdated > 0 )
 	{
@@ -1723,6 +1853,9 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 	// 2. Update Forward+ Skybox & Time-of-Day / Weather state BEFORE CSkyboxView draws!
 	ForwardPlusSky_UpdateFrame( mainView );
 	const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
+
+	// Modulate Valve's UnlitGeneric 3D-skybox horizon fog cards (e.g. effects/fog_d2_coast_01) to match ToD horizon
+	UpdateSkyFogCardTints();
 
 	// Resolve active ToD / F1 directional light & sky ambient early so CSkyboxView has real lighting!
 	bool bCloseLightningUnused = false;
@@ -2093,10 +2226,10 @@ void ForwardPlus_RecordCSMMatrix( int iCascade, const ForwardPlus_CSMCascadeView
 
 	// x = constBias, y = slopeBias, z = normalOffsetWorld, w = filterRadiusAtlasUV
 	st.vecBiasParams.Init(
-		flOneTexelDepth * 0.5f,
-		flOneTexelDepth * 2.8f,
-		flTexelWorld * 0.65f,
-		1.5f / (float)kCSMAtlasRes );
+		flOneTexelDepth * 0.12f,
+		flOneTexelDepth * 0.25f,
+		flTexelWorld * 0.45f,
+		1.35f / (float)kCSMAtlasRes );
 	st.bValid = true;
 }
 
@@ -2569,6 +2702,21 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 		1.0f / (float)kCSMAtlasRes,
 		s_flMaxCSMShadowDist,
 		data.bCSMValid ? 1.0f : 0.0f );
+
+	// Dual sun shadow style (0 = Crisp 4-CSM, 1 = Soft HL2 VRAD-style dynamic penumbra via SunSpreadAngle)
+	float flSunSpreadDeg = 0.0f;
+	if ( g_pWorldLights )
+	{
+		Vector vDummyDir, vDummyCol;
+		g_pWorldLights->GetSunLight( vDummyDir, vDummyCol, NULL, &flSunSpreadDeg );
+	}
+	const float flEffectiveSpreadDeg = clamp( ( flSunSpreadDeg > 0.5f ? flSunSpreadDeg : 2.8f ) + sky.flOvercast * 2.2f, 1.8f, 6.0f );
+	const float flSunSpreadTan = tanf( DEG2RAD( flEffectiveSpreadDeg ) );
+	data.vecCSMStyleParams.Init(
+		(float)clamp( r_forwardplus_csm_style.GetInt(), 0, 1 ),
+		flSunSpreadTan,
+		2.2f,
+		14.0f );
 
 	// Directional light + sky ambient fallback
 	data.vecSunDir.Init( s_vecActiveLightDir.x, s_vecActiveLightDir.y, s_vecActiveLightDir.z, sky.flNightFactor );
@@ -3053,11 +3201,12 @@ CON_COMMAND( r_forwardplus_csm_rebuild, "Forward+: force rebuild all 4-cascade C
 CON_COMMAND( r_forwardplus_csm_info, "Forward+: print Forward+ 4-cascade CSM, dynamic lights, GI & volumetrics state" )
 {
 	const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
-	Msg( "[HL2RPM Forward+] mode=%s ext=%s shading=%s csm_quality=%d cascades=%d (active=%d, staticMode=%d)\n",
+	Msg( "[HL2RPM Forward+] mode=%s ext=%s shading=%s csm_quality=%d csm_style=%d cascades=%d (active=%d, staticMode=%d)\n",
 		ForwardPlus_IsEnabled() ? "Forward+" : "Forward",
 		GetDeferredExt() ? "connected" : "NULL",
 		r_forwardplus_shading.GetInt() ? "PBR" : "Phong",
 		r_csm_quality.GetInt(),
+		r_forwardplus_csm_style.GetInt(),
 		s_nActiveCascades,
 		s_bCSMActiveThisFrame ? 1 : 0,
 		r_forwardplus_csm_static_cascade.GetInt() );

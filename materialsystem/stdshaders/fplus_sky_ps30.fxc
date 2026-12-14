@@ -164,9 +164,15 @@ float3 EvaluateStars( float3 dir, float intensity, float curTime )
 	return starTint * ( starProb * spot * twinkle * horizMask * intensity * 1.65f );
 }
 
+float3 FPlusSky_SafeNormalize( float3 v, float3 fallback )
+{
+	const float len2 = dot( v, v );
+	return ( len2 > 1e-8f ) ? ( v * rsqrt( len2 ) ) : fallback;
+}
+
 float4 main( const PS_INPUT In ) : COLOR
 {
-	const float3 dir = normalize( In.vWorldRay );
+	const float3 dir = FPlusSky_SafeNormalize( In.vWorldRay, float3( 0.0f, 0.0f, 1.0f ) );
 
 	// 1. Sample Sky A & Sky B with independent azimuth Yaw rotation
 	const float3 dirA = RotateYawZ( dir, g_vecBlendRotA.y, g_vecBlendRotA.z );
@@ -182,7 +188,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	// 2. Atmospheric Zenith / Horizon Tint & Overcast Desaturation
-	const float elevT = pow( saturate( dir.z ), 0.65f );
+	const float elevT = pow( max( saturate( dir.z ), 1e-5f ), 0.65f );
 	const float3 tint = lerp( g_vecHorizonTint.rgb, g_vecZenithTint.rgb, elevT );
 	sky *= tint;
 	if ( g_vecZenithTint.w > 0.001f )
@@ -231,12 +237,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float sunStrength = saturate( g_vecSunColor.w );
 	if ( sunStrength > 0.001f && g_vecSunDir.z > -0.08f )
 	{
-		const float cosSun = saturate( dot( dir, normalize( g_vecSunDir.xyz ) ) );
+		const float cosSun = saturate( dot( dir, FPlusSky_SafeNormalize( g_vecSunDir.xyz, float3( 0.0f, 0.0f, 1.0f ) ) ) );
 		const float diskAng = clamp( g_vecSunDir.w, 0.006f, 0.014f );
 		const float cosEdge = cos( diskAng );
 		const float cosCore = cos( diskAng * 0.72f );
 		const float disk = smoothstep( cosEdge, cosCore, cosSun );
-		const float corona = pow( cosSun, 768.0f ) * 0.45f + pow( cosSun, 64.0f ) * 0.07f;
+		const float safeCosSun = max( cosSun, 1e-5f );
+		const float corona = pow( safeCosSun, 768.0f ) * 0.45f + pow( safeCosSun, 64.0f ) * 0.07f;
 		const float sunMask = aboveHorizon * clearMask * horizonClear * sunStrength;
 		const float3 sunAdd = g_vecSunColor.rgb * ( disk * 1.85f + corona * 0.85f ) * sunMask;
 		sky += min( sunAdd, float3( 2.4f, 2.4f, 2.4f ) );
@@ -246,10 +253,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float moonStrength = saturate( g_vecMoonColor.w );
 	if ( moonStrength > 0.001f && g_vecMoonDir.z > -0.05f )
 	{
-		const float cosMoon = saturate( dot( dir, normalize( g_vecMoonDir.xyz ) ) );
+		const float cosMoon = saturate( dot( dir, FPlusSky_SafeNormalize( g_vecMoonDir.xyz, float3( 0.0f, 0.0f, 1.0f ) ) ) );
 		const float mAng = clamp( g_vecMoonDir.w, 0.009f, 0.018f );
 		const float mDisk = smoothstep( cos( mAng ), cos( mAng * 0.82f ), cosMoon );
-		const float mHalo = pow( cosMoon, 192.0f ) * 0.28f + pow( cosMoon, 24.0f ) * 0.04f;
+		const float safeCosMoon = max( cosMoon, 1e-5f );
+		const float mHalo = pow( safeCosMoon, 192.0f ) * 0.28f + pow( safeCosMoon, 24.0f ) * 0.04f;
 		const float moonMask = aboveHorizon * clearMask * horizonClear * moonStrength;
 		sky += g_vecMoonColor.rgb * ( mDisk * 1.45f + mHalo * 0.75f ) * moonMask;
 	}
@@ -257,8 +265,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	// 8. Localized Lightning Cloud Flash (dramatic electric cloud highlight near bolt, never washes full sky white!)
 	if ( g_vecFlashDir.w > 0.001f )
 	{
-		const float flashCos = saturate( dot( dir, normalize( g_vecFlashDir.xyz ) ) );
-		const float flashSpread = 0.08f + 0.92f * pow( flashCos, 5.0f );
+		const float flashCos = saturate( dot( dir, FPlusSky_SafeNormalize( g_vecFlashDir.xyz, float3( 0.0f, 0.0f, 1.0f ) ) ) );
+		const float flashSpread = 0.08f + 0.92f * pow( max( flashCos, 1e-5f ), 5.0f );
 		const float3 flashAdd = float3( 0.72f, 0.85f, 1.08f ) * ( g_vecFlashDir.w * 0.45f * flashSpread * smoothstep( -0.05f, 0.12f, dir.z ) * lerp( 1.0f, effAutoExp, 0.25f ) );
 		sky += min( flashAdd, float3( 0.65f, 0.74f, 0.90f ) );
 	}

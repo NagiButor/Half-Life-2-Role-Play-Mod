@@ -5079,7 +5079,7 @@ void CRendering3dView::DrawOpaqueRenderablesSimple( ERenderDepthMode DepthMode, 
 	const bool bCSM = ForwardPlus_IsRenderingCSM();
 	const int iExcludeEnt = bShadowDepth ? ForwardPlus_GetShadowExcludeEntIndex() : -1;
 	C_BasePlayer *pLocalPlayer = C_BasePlayer::GetLocalPlayer();
-	const bool bSkipLocalPlayerInSceneDepth = bSceneDepth && pLocalPlayer && pLocalPlayer->InFirstPersonView();
+	const bool bSkipLocalPlayerInSceneDepth = bSceneDepth && pLocalPlayer && ( pLocalPlayer->InFirstPersonView() || pLocalPlayer->IsInAVehicle() );
 	bool bDrewLocalPlayer = false;
 
 	if ( bDrawBrush )

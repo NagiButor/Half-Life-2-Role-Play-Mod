@@ -33,9 +33,9 @@ sampler sFlashlightDepth	: register( s13 );	// Engine flashlight shadow depth (H
 sampler sRainMap			: register( s14 );	// _rt_FPlusRainMap (1024x1024 HW PCF)
 
 //-----------------------------------------------------------------------------
-// Shared Forward+ Pixel Shader Constants (c32..c176; Flashlight reuses c32..c39!)
-// Leaves c0..c26 for per-material params, c27..c31 for engine, and c177..c223
-// (47 registers!) completely free for FXC's automatic literal constant pool!
+// Shared Forward+ Pixel Shader Constants (c32..c177; Flashlight reuses c32..c40!)
+// Leaves c0..c26 for per-material params, c27..c31 for engine, and c178..c223
+// (46 registers!) completely free for FXC's automatic literal constant pool!
 //-----------------------------------------------------------------------------
 #if FLASHLIGHT
 
@@ -76,6 +76,7 @@ const float4 g_vecLightning			: register( c173 );	// xyz=flashDir, w=linear flas
 const float4 g_vecEyePosTime		: register( c174 );	// xyz=eyePos, w=curTime
 const float4 g_vecFPlusFogColor		: register( c175 );	// rgb=linear fog color, w=maxOpacity
 const float4 g_vecFPlusFogParams	: register( c176 );	// x=density/1000u, y=falloff/1000u, z=baseZ, w=isLinearHDRTarget
+const float4 g_vecCSMStyleParams	: register( c177 );	// x=style(0=Crisp,1=Soft HL2), y=tan(SunSpreadDeg), z=minLuxelBlurW, w=maxPenumbraW
 
 #endif
 
@@ -113,9 +114,9 @@ float FPlus_LightPeak( float3 vecColor, float flFalloff )
 }
 
 //-----------------------------------------------------------------------------
-// IGN-Rotated Concentric 9-Tap & 5-Tap Disk PCF (zero constant-array overhead!)
+// IGN-Rotated Concentric 9-Tap & 5-Tap Disk PCF (with Receiver-Plane Depth Bias!)
 //-----------------------------------------------------------------------------
-float FPlus_SampleDiskPCF9( sampler sDepth, float3 uvz, float2 uvMin, float2 uvMax, float radiusUV, float2 rotDir )
+float FPlus_SampleDiskPCF9( sampler sDepth, float3 uvz, float2 uvMin, float2 uvMax, float radiusUV, float2 rotDir, float2 dzdAtlasUV, float maxPlaneDeltaZ )
 {
 	const float2 rotPerp = float2( -rotDir.y, rotDir.x );
 	const float2 a = rotDir * radiusUV;
@@ -123,15 +124,20 @@ float FPlus_SampleDiskPCF9( sampler sDepth, float3 uvz, float2 uvMin, float2 uvM
 	const float2 c = ( rotDir + rotPerp ) * ( 0.35355339f * radiusUV );
 	const float2 d = ( rotDir - rotPerp ) * ( 0.35355339f * radiusUV );
 
+	const float dza = clamp( dot( a, dzdAtlasUV ), -maxPlaneDeltaZ, maxPlaneDeltaZ );
+	const float dzb = clamp( dot( b, dzdAtlasUV ), -maxPlaneDeltaZ, maxPlaneDeltaZ );
+	const float dzc = clamp( dot( c, dzdAtlasUV ), -maxPlaneDeltaZ, maxPlaneDeltaZ );
+	const float dzd = clamp( dot( d, dzdAtlasUV ), -maxPlaneDeltaZ, maxPlaneDeltaZ );
+
 	float s = tex2Dlod( sDepth, float4( clamp( uvz.xy, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.30f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + a, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.85f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - a, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.85f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + b, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.85f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - b, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.85f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + c, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.075f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - c, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.075f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + d, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.075f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - d, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.075f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + a, uvMin, uvMax ), saturate( uvz.z + dza ), 0.0f ) ).x * 0.85f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - a, uvMin, uvMax ), saturate( uvz.z - dza ), 0.0f ) ).x * 0.85f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + b, uvMin, uvMax ), saturate( uvz.z + dzb ), 0.0f ) ).x * 0.85f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - b, uvMin, uvMax ), saturate( uvz.z - dzb ), 0.0f ) ).x * 0.85f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + c, uvMin, uvMax ), saturate( uvz.z + dzc ), 0.0f ) ).x * 1.075f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - c, uvMin, uvMax ), saturate( uvz.z - dzc ), 0.0f ) ).x * 1.075f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + d, uvMin, uvMax ), saturate( uvz.z + dzd ), 0.0f ) ).x * 1.075f;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - d, uvMin, uvMax ), saturate( uvz.z - dzd ), 0.0f ) ).x * 1.075f;
 	return s * ( 1.0f / 9.0f );
 }
 
@@ -162,15 +168,18 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 	const float borderMargin = 0.025f + ign * 0.055f; // Smooth IGN-dithered cascade border transition!
 
 	const float NdotL = saturate( dot( geomNormal, toLight ) );
-	const float slopeFactor = sqrt( max( 1.0f - NdotL * NdotL, 0.0f ) ) / max( NdotL, 0.15f );
 	const float sinTheta = sqrt( max( 1.0f - NdotL * NdotL, 0.0f ) );
+	const float slopeFactor = sinTheta / max( NdotL, 0.15f );
 
 	float3 bestUVZ = float3( 0.0f, 0.0f, 0.0f );
 	float4 bestRect = float4( 0.0f, 0.0f, 0.5f, 0.5f );
+	float3 bestR0 = float3( 1.0f, 0.0f, 0.0f );
+	float3 bestR1 = float3( 0.0f, 1.0f, 0.0f );
+	float3 bestR2 = float3( 0.0f, 0.0f, 1.0f );
 	float bestFilterRad = g_vecCSMAtlasInfo.x * 1.5f;
 
 	// Unrolled 4-cascade selection (zero constant-index muxing in ps_3_0!)
-	// Uses geometric normal (never bump normal) for normal-offset bias to prevent bevel light leaks!
+	// Pure sinTheta geometric normal-offset eliminates sun-facing floor lift & brush-corner leaks!
 	[unroll]
 	for ( int c = 0; c < 4; ++c )
 	{
@@ -178,7 +187,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 		{
 			const int cb = c * 5;
 			const float4 biasP = g_vecCSMData[ cb + 4 ];
-			const float4 biasedPos = float4( worldPos + geomNormal * ( biasP.z * ( 0.35f + 0.65f * sinTheta ) ), 1.0f );
+			const float4 biasedPos = float4( worldPos + geomNormal * ( biasP.z * sinTheta ), 1.0f );
 			const float3 localUVZ = float3(
 				dot( biasedPos, g_vecCSMData[ cb + 0 ] ),
 				dot( biasedPos, g_vecCSMData[ cb + 1 ] ),
@@ -189,8 +198,11 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 			     localUVZ.z > 0.0005f && localUVZ.z < 0.9995f )
 			{
 				outCascadeIdx = c;
+				bestR0 = g_vecCSMData[ cb + 0 ].xyz;
+				bestR1 = g_vecCSMData[ cb + 1 ].xyz;
+				bestR2 = g_vecCSMData[ cb + 2 ].xyz;
 				bestRect = g_vecCSMData[ cb + 3 ];
-				const float depthBias = biasP.x + biasP.y * min( slopeFactor, 4.0f );
+				const float depthBias = biasP.x + biasP.y * min( slopeFactor, 3.0f );
 				bestUVZ = float3(
 					localUVZ.xy * bestRect.zw + bestRect.xy,
 					saturate( localUVZ.z - depthBias ) );
@@ -206,10 +218,67 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 	const float2 uvMin = bestRect.xy + pad;
 	const float2 uvMax = bestRect.xy + bestRect.zw - pad;
 
+	// Exact analytical receiver-plane depth gradient dz/dAtlasUV (zero ddx/ddy quad-edge spikes!)
+	const float r0Sq = max( dot( bestR0, bestR0 ), 1e-12f );
+	const float r1Sq = max( dot( bestR1, bestR1 ), 1e-12f );
+	const float r2Sq = max( dot( bestR2, bestR2 ), 1e-12f );
+	const float n0 = dot( geomNormal, bestR0 ) / r0Sq;
+	const float n1 = dot( geomNormal, bestR1 ) / r1Sq;
+	const float n2 = dot( geomNormal, bestR2 ) / r2Sq;
+	const float minN2 = 0.15f * rsqrt( r2Sq );
+	const float invN2 = -1.0f / ( ( ( n2 >= 0.0f ) ? 1.0f : -1.0f ) * max( abs( n2 ), minN2 ) );
+	const float2 dzdAtlasUV = float2( n0 * invN2 / max( bestRect.z, 1e-4f ), n1 * invN2 / max( bestRect.w, 1e-4f ) );
+
+	const float atlasTexel = g_vecCSMAtlasInfo.x;
+	const float worldToAtlasUV = sqrt( r0Sq ) * max( bestRect.z, 1e-4f );
+	const float worldToDepthZ = sqrt( r2Sq );
+
 	const float angle = ign * 6.2831853f;
 	float sRot, cRot;
 	sincos( angle, sRot, cRot );
-	const float vis = FPlus_SampleDiskPCF9( sCSMAtlas, bestUVZ, uvMin, uvMax, bestFilterRad, float2( cRot, sRot ) );
+	const float2 rotDir = float2( cRot, sRot );
+
+	// Dual Sun Shadow Style: 0 = Crisp 4-CSM, 1 = Soft HL2 VRAD-style dynamic 4-CSM
+	float filterRad = bestFilterRad;
+	[branch]
+	if ( g_vecCSMStyleParams.x >= 0.5f )
+	{
+		[branch]
+		if ( outCascadeIdx <= 1 )
+		{
+			const float2 rotPerp = float2( -sRot, cRot );
+			const float searchUV = clamp( 9.0f * worldToAtlasUV, 2.5f * atlasTexel, 7.5f * atlasTexel );
+			float2 offA = rotDir * searchUV;
+			float2 offB = rotPerp * searchUV;
+
+			const float z1 = saturate( bestUVZ.z - 55.0f * worldToDepthZ );
+			float t1 = tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offA, uvMin, uvMax ), z1, 0.0f ) ).x;
+			t1 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offA, uvMin, uvMax ), z1, 0.0f ) ).x;
+			t1 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offB, uvMin, uvMax ), z1, 0.0f ) ).x;
+			t1 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offB, uvMin, uvMax ), z1, 0.0f ) ).x;
+			const float occ1 = 1.0f - t1 * 0.25f;
+
+			offA = ( rotDir + rotPerp ) * ( 0.70710678f * searchUV );
+			offB = ( rotDir - rotPerp ) * ( 0.70710678f * searchUV );
+			const float z2 = saturate( bestUVZ.z - 190.0f * worldToDepthZ );
+			float t2 = tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offA, uvMin, uvMax ), z2, 0.0f ) ).x;
+			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offA, uvMin, uvMax ), z2, 0.0f ) ).x;
+			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offB, uvMin, uvMax ), z2, 0.0f ) ).x;
+			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offB, uvMin, uvMax ), z2, 0.0f ) ).x;
+			const float occ2 = 1.0f - t2 * 0.25f;
+
+			const float estBlockerDist = occ1 * 65.0f + occ2 * 185.0f;
+			const float penumbraWorld = clamp( g_vecCSMStyleParams.z * ( 0.45f + 0.55f * NdotL ) + estBlockerDist * g_vecCSMStyleParams.y, 1.2f, g_vecCSMStyleParams.w );
+			filterRad = clamp( penumbraWorld * worldToAtlasUV, 1.35f * atlasTexel, 6.5f * atlasTexel );
+		}
+		else
+		{
+			filterRad = clamp( bestFilterRad * 1.9f, 2.2f * atlasTexel, 4.0f * atlasTexel );
+		}
+	}
+
+	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.0008f, 0.006f );
+	const float vis = FPlus_SampleDiskPCF9( sCSMAtlas, bestUVZ, uvMin, uvMax, filterRad, rotDir, dzdAtlasUV, maxPlaneDeltaZ );
 
 	// Distance fade at far edge of maxShadowDist
 	const float camDist = length( worldPos - g_vecEyePosTime.xyz );
@@ -226,6 +295,21 @@ float3 FPlus_DebugCascadeColor( int cIdx )
 	return float3( 0.40f, 0.55f, 1.00f );                  // Out of range: Blue
 }
 
+// Energy-conserving Geomerics Nonlinear L1 SH evaluation (vectorized RGB SIMD, strictly non-negative, zero ringing!)
+float3 FPlus_EvalSHL1_GeomericsRGB( float4 shR, float4 shG, float4 shB, float3 N )
+{
+	const float3 L0 = max( float3( shR.x, shG.x, shB.x ), 0.0f );
+	const float3 R1 = float3( length( shR.yzw ), length( shG.yzw ), length( shB.yzw ) );
+	const float3 invR1 = 1.0f / max( R1, 1e-5f );
+	const float3 r = clamp( R1 / max( 2.0f * L0, 1e-5f ), 0.0f, 0.90f ) * 0.88f;
+	const float3 dotDirN = float3( dot( shR.yzw, N ), dot( shG.yzw, N ), dot( shB.yzw, N ) ) * invR1;
+	const float3 q = saturate( 0.5f * ( 1.0f + ( ( R1 > 1e-5f ) ? dotDirN : N.zzz ) ) );
+	const float3 p = 1.0f + 2.0f * r;
+	const float3 a = ( 1.0f - r ) / ( 1.0f + r );
+	const float3 res = L0 * ( a + ( 1.0f - a ) * ( p + 1.0f ) * pow( max( q, 1e-4f ), p ) );
+	return ( L0 > 1e-5f ) ? res : 0.0f;
+}
+
 //-----------------------------------------------------------------------------
 // Wall-Aware Anti-Leak .fpgi 3D L1 SH Irradiance Volume Sampling (s9)
 // Packing: 2x2 texels/probe in RGBA16F tiled slice atlas:
@@ -236,14 +320,11 @@ float3 FPlus_DebugCascadeColor( int cIdx )
 //-----------------------------------------------------------------------------
 float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVis )
 {
-	// Clean hemisphere ambient fallback (used when unbaked or outside grid)
-	const float hemiT = worldNormal.z * 0.5f + 0.5f;
-	const float3 hemiFallback = lerp( g_vecSkyAmbLow.rgb, g_vecSkyAmbHigh.rgb, hemiT );
 	outSkyVis = 1.0f;
 
 	[branch]
 	if ( g_vecGIOrigin.w < 0.5f )
-		return hemiFallback;
+		return lerp( g_vecSkyAmbLow.rgb, g_vecSkyAmbHigh.rgb, worldNormal.z * 0.5f + 0.5f );
 
 	const float3 dims = max( g_vecGIDims.xyz, float3( 1.0f, 1.0f, 1.0f ) );
 	const float3 dimsM1 = max( dims - 1.0f, float3( 1.0f, 1.0f, 1.0f ) );
@@ -256,10 +337,8 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 	const float3 gridCoord = saturate( uvwRaw ) * dimsM1;
 	const float3 baseF = floor( gridCoord );
 	const float3 fracC = gridCoord - baseF;
-	const float3 maxCell = dims - 1.0f;
 	const float3 cellWorldStep = 1.0f / max( g_vecGIInvExtent.xyz * dimsM1, float3( 1e-5f, 1e-5f, 1e-5f ) );
 	const float slicesPerRow = max( g_vecGIDims.w, 1.0f );
-	const float2 invAtlas = g_vecGIAtlasInfo.xy;
 
 	float4 shR = 0.0f;
 	float4 shG = 0.0f;
@@ -267,7 +346,7 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 	float skyVisAcc = 0.0f;
 	float wSum = 0.0f;
 
-	// Compact [loop] over all 8 trilinear grid corners (zero constant-array registers!)
+	// Compact [loop] over all 8 trilinear grid corners (minimal live temp registers!)
 	[loop]
 	for ( int corner = 0; corner < 8; ++corner )
 	{
@@ -275,25 +354,23 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 		const float dz = floor( fc * 0.25f );
 		const float rem = fc - dz * 4.0f;
 		const float dy = floor( rem * 0.5f );
-		const float dx = rem - dy * 2.0f;
-		const float3 d3 = float3( dx, dy, dz );
+		const float3 d3 = float3( rem - dy * 2.0f, dy, dz );
 
-		const float3 cell = min( baseF + d3, maxCell );
+		const float3 cell = min( baseF + d3, dimsM1 );
 		const float3 tw3 = lerp( 1.0f - fracC, fracC, d3 );
 		const float trilinW = tw3.x * tw3.y * tw3.z;
 
 		// Tiled Z-slice atlas addressing
 		const float sliceRow = floor( cell.z / slicesPerRow );
 		const float sliceCol = cell.z - sliceRow * slicesPerRow;
-		const float px = ( sliceCol * dims.x + cell.x ) * 2.0f + 0.5f;
-		const float py = ( sliceRow * dims.y + cell.y ) * 2.0f + 0.5f;
-		const float2 uv00 = float2( px, py ) * invAtlas;
+		const float2 uv00 = float2(
+			( sliceCol * dims.x + cell.x ) * 2.0f + 0.5f,
+			( sliceRow * dims.y + cell.y ) * 2.0f + 0.5f ) * g_vecGIAtlasInfo.xy;
 
-		const float4 meta = tex2Dlod( sFPGIAtlas, float4( uv00 + invAtlas, 0.0f, 0.0f ) );
+		const float4 meta = tex2Dlod( sFPGIAtlas, float4( uv00 + g_vecGIAtlasInfo.xy, 0.0f, 0.0f ) );
 		if ( meta.w >= 0.0f )
 		{
-			const float3 probePos = g_vecGIOrigin.xyz + cell * cellWorldStep;
-			const float3 toProbe = probePos - worldPos;
+			const float3 toProbe = ( g_vecGIOrigin.xyz + cell * cellWorldStep ) - worldPos;
 			const float dist2 = dot( toProbe, toProbe );
 			const float3 dirToProbe = ( dist2 > 1e-3f ) ? ( toProbe * rsqrt( dist2 ) ) : worldNormal;
 
@@ -305,17 +382,18 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 				: 1.0f;
 			const float w = trilinW * ( 0.04f + 0.96f * nAlign * nAlign ) * ( 0.30f + 0.70f * openAlign );
 
-			const float4 tapR = tex2Dlod( sFPGIAtlas, float4( uv00, 0.0f, 0.0f ) );
-			const float4 tapG = tex2Dlod( sFPGIAtlas, float4( uv00 + float2( invAtlas.x, 0.0f ), 0.0f, 0.0f ) );
-			const float4 tapB = tex2Dlod( sFPGIAtlas, float4( uv00 + float2( 0.0f, invAtlas.y ), 0.0f, 0.0f ) );
-			shR += ( ( tapR >= -16.0f ) ? min( tapR, 16.0f ) : 0.0f ) * w;
-			shG += ( ( tapG >= -16.0f ) ? min( tapG, 16.0f ) : 0.0f ) * w;
-			shB += ( ( tapB >= -16.0f ) ? min( tapB, 16.0f ) : 0.0f ) * w;
+			float4 tap = tex2Dlod( sFPGIAtlas, float4( uv00, 0.0f, 0.0f ) );
+			shR += ( ( tap >= -16.0f ) ? min( tap, 16.0f ) : 0.0f ) * w;
+			tap = tex2Dlod( sFPGIAtlas, float4( uv00 + float2( g_vecGIAtlasInfo.x, 0.0f ), 0.0f, 0.0f ) );
+			shG += ( ( tap >= -16.0f ) ? min( tap, 16.0f ) : 0.0f ) * w;
+			tap = tex2Dlod( sFPGIAtlas, float4( uv00 + float2( 0.0f, g_vecGIAtlasInfo.y ), 0.0f, 0.0f ) );
+			shB += ( ( tap >= -16.0f ) ? min( tap, 16.0f ) : 0.0f ) * w;
 			skyVisAcc += saturate( meta.w ) * w;
 			wSum += w;
 		}
 	}
 
+	const float3 hemiFallback = lerp( g_vecSkyAmbLow.rgb, g_vecSkyAmbHigh.rgb, worldNormal.z * 0.5f + 0.5f );
 	if ( wSum > 1e-4f )
 	{
 		const float invW = 1.0f / wSum;
@@ -324,8 +402,7 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 		shB *= invW;
 		outSkyVis = saturate( skyVisAcc * invW );
 
-		const float4 shBasis = float4( 1.0f, worldNormal.xyz );
-		const float3 rawGI = float3( dot( shR, shBasis ), dot( shG, shBasis ), dot( shB, shBasis ) ) * g_vecGIInvExtent.w;
+		const float3 rawGI = FPlus_EvalSHL1_GeomericsRGB( shR, shG, shB, worldNormal ) * g_vecGIInvExtent.w;
 		const float3 giColor = ( rawGI >= 0.0f ) ? min( rawGI, 16.0f ) : 0.0f;
 		return lerp( giColor, hemiFallback, outsideBlend );
 	}
@@ -499,10 +576,10 @@ float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lig
 #endif
 }
 
-// Hoisted fast per-light evaluator for the unrolled 16-light loop (keeps ps_3_0 under 3000 slots!)
+// Hoisted fast per-light evaluator for the unrolled 16-light loop (keeps ps_3_0 under 4096 slots!)
 float3 FPlus_ShadeDynamicLightFast(
 	FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
-	float NdotV, float3 F0, float a, float3 energyComp, float F90, float phongFresnel, float3 phongSpecTint )
+	float NdotV, float3 F0, float a, float3 energyComp, float F90, float skinWrapScale, float phongFresnel, float3 phongSpecTint )
 {
 	const float rawNdotL = dot( s.N, L );
 	const float NdotL = saturate( rawNdotL );
@@ -510,24 +587,23 @@ float3 FPlus_ShadeDynamicLightFast(
 	if ( NdotL <= 0.0f )
 	{
 #ifdef FPLUS_ENABLE_SKIN
-		if ( s.shadingModel == SHADINGMODEL_SKIN )
-		{
-			const float3 wrap = saturate( ( rawNdotL + float3( 0.22f, 0.09f, 0.03f ) ) / float3( 1.22f, 1.09f, 1.03f ) );
-			return s.albedo * wrap * lightCol * 0.55f;
-		}
-#endif
+		const float3 wrap = saturate( rawNdotL * float3( 0.819672f, 0.917431f, 0.970874f ) + float3( 0.180328f, 0.082569f, 0.029126f ) );
+		return s.albedo * wrap * lightCol * skinWrapScale;
+#else
 		return 0.0f;
+#endif
 	}
 	const float3 Hraw = s.V + L;
 	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NdotH = saturate( dot( s.N, H ) );
 	const float VdotH = saturate( dot( s.V, H ) );
-	const float aPrime = saturate( a + sourceRadius / ( 2.0f * max( lightDist, sourceRadius ) ) );
+	const float aPrime = saturate( a + ( 0.5f * sourceRadius ) / max( lightDist, sourceRadius ) );
 	const float aP2 = aPrime * aPrime;
 	const float denom = NdotH * NdotH * ( aP2 - 1.0f ) + 1.0f;
 	const float D = aP2 / max( denom * denom, 1e-6f );
-	const float visV = NdotL * sqrt( NdotV * NdotV * ( 1.0f - aP2 ) + aP2 );
-	const float visL = NdotV * sqrt( NdotL * NdotL * ( 1.0f - aP2 ) + aP2 );
+	const float omAP = 1.0f - aPrime;
+	const float visV = NdotL * ( NdotV * omAP + aPrime );
+	const float visL = NdotV * ( NdotL * omAP + aPrime );
 	const float Vis = 0.5f / max( visV + visL, 1e-4f );
 	const float om = 1.0f - VdotH;
 	const float om2 = om * om;
@@ -573,7 +649,8 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 #if SHADING_MODE == 1
 		const float dampRough = lerp( s.roughness, clamp( s.roughness * 0.52f, 0.28f, 0.62f ), wet * 0.75f );
 		s.roughness = lerp( dampRough, min( dampRough, 0.15f ), puddle );
-		s.N = normalize( lerp( s.N, geomN, puddle * 0.65f ) );
+		const float3 wetN = lerp( s.N, geomN, puddle * 0.65f );
+		s.N = wetN * rsqrt( max( dot( wetN, wetN ), 1e-8f ) );
 #else
 		s.phongExp = lerp( s.phongExp, max( s.phongExp, 42.0f ), max( wet * 0.65f, puddle * 0.90f ) );
 		s.phongBoost = max( s.phongBoost, max( wet * 0.32f, puddle * 0.65f ) );
@@ -628,7 +705,7 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 	{
 		const float3 toSun = g_vecSunDir.xyz;
 		// Geometric horizon mask stops normal-mapped back-facing wall bevels from leaking sunlit seams!
-		const float geomHorizon = smoothstep( -0.06f, 0.04f, dot( geomN, toSun ) );
+		const float geomHorizon = smoothstep( -0.02f, 0.04f, dot( geomN, toSun ) );
 		const float csmVis = FPlus_SampleCSM4( s.worldPos, geomN, toSun, s.screenPos, outCascadeIdx ) * geomHorizon;
 		if ( csmVis > 0.001f )
 		{
@@ -653,6 +730,7 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 		const float dynEss = max( dfg.x + dfg.y, 1e-3f );
 		const float3 dynEnergyComp = 1.0f + dynF0 * ( ( 1.0f - dynEss ) / dynEss );
 		const float dynF90 = saturate( dot( dynF0, float3( 16.666f, 16.666f, 16.666f ) ) );
+		const float dynSkinWrapScale = ( s.shadingModel == SHADINGMODEL_SKIN ) ? 0.55f : 0.0f;
 		const float dynPhongFresnel = 0.0f;
 		const float3 dynPhongTint = 0.0f;
 #else
@@ -660,6 +738,7 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 		const float dynA = 0.5f;
 		const float3 dynEnergyComp = 1.0f;
 		const float dynF90 = 1.0f;
+		const float dynSkinWrapScale = 0.0f;
 		const float dynPhongFresnel = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
 		const float3 dynPhongTint = lerp( float3( 1.0f, 1.0f, 1.0f ), s.albedo, saturate( s.phongAlbedoTint ) );
 #endif
@@ -744,7 +823,7 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 						{
 							const float3 lCol = diffPow.rgb * ( falloff * shadowVis );
 							totalLight += FPlus_ShadeDynamicLightFast( s, L, lCol, dist, clamp( rad * 0.025f, 3.0f, 12.0f ),
-								NdotV, dynF0, dynA, dynEnergyComp, dynF90, dynPhongFresnel, dynPhongTint );
+								NdotV, dynF0, dynA, dynEnergyComp, dynF90, dynSkinWrapScale, dynPhongFresnel, dynPhongTint );
 						}
 						totalLight += s.albedo * ambAux.rgb * ( falloff * 0.25f );
 					}
@@ -811,7 +890,7 @@ float3 FPlus_EvaluateEnvAndDebug(
 		}
 		if ( rimBoost > 0.001f && rimMask > 0.001f )
 		{
-			const float rimTerm = pow( saturate( 1.0f - NdotV ), max( rimExp, 1.0f ) );
+			const float rimTerm = pow( max( saturate( 1.0f - NdotV ), 1e-5f ), max( rimExp, 1.0f ) );
 			const float3 rimEnv = indirectIrrad * 0.75f + g_vecSunColor.rgb * 0.25f;
 			litColor += rimEnv * rimTint * ( rimTerm * rimBoost * rimMask );
 		}
@@ -856,6 +935,7 @@ float4 FPlus_FinalizeBaseOutput( float3 litColor, float outAlpha, float fogFacto
 	}
 
 	exposed = BlendPixelFog( exposed, fogFactor, fogCol, iPixelFogType );
+	exposed = ( exposed >= 0.0f ) ? min( exposed, 8.0f ) : 0.0f;
 	return FinalOutput( float4( exposed, outAlpha ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
 }
 
@@ -897,7 +977,7 @@ float3 FPlus_EvaluateFlashlight( FPlusSurface_t s )
 		sincos( ign * 6.2831853f, sr, cr );
 		const float radUV = max( g_vecFlashlightTweaks.x, 1.0f / 1024.0f );
 		const float pcf = FPlus_SampleDiskPCF9( sFlashlightDepth, float3( uvz.xy, saturate( uvz.z - 0.0004f ) ),
-			float2( 0.001f, 0.001f ), float2( 0.999f, 0.999f ), radUV, float2( cr, sr ) );
+			float2( 0.001f, 0.001f ), float2( 0.999f, 0.999f ), radUV, float2( cr, sr ), float2( 0.0f, 0.0f ), 0.0f );
 		shadowVis = lerp( g_vecFlashlightTweaks.y, 1.0f, pcf );
 	}
 

@@ -383,6 +383,7 @@ struct forwardPlusData_t
 			vecCSMBiasParams[i].Init( 0.0003f, 0.0012f, 1.5f, 0.0005f );
 		}
 		vecCSMAtlasInfo.Init( 1.0f / 4096.0f, 1.0f / 4096.0f, 4000.0f, 1.0f );
+		vecCSMStyleParams.Init( 0.0f, 0.0524f, 2.2f, 14.0f );
 
 		vecSunDir.Init( 0.0f, 0.0f, 1.0f, 0.0f );
 		vecSunColor.Init( 1.0f, 0.96f, 0.90f, 0.0f );
@@ -428,6 +429,7 @@ struct forwardPlusData_t
 	Vector4D vecCSMUVTransform[ FPLUS_MAX_CASCADES ];	// xy = atlas tile min UV, zw = atlas tile UV size
 	Vector4D vecCSMBiasParams[ FPLUS_MAX_CASCADES ];	// x = constBias, y = slopeBias, z = normalOffsetWorld, w = filterRadiusAtlasUV
 	Vector4D vecCSMAtlasInfo;							// x = 1/atlasW, y = 1/atlasH, z = maxShadowDist, w = shadowStrength
+	Vector4D vecCSMStyleParams;							// x = style (0=Crisp, 1=Soft HL2 VRAD-like), y = tan(SunSpreadDeg), z = minLuxelBlurWorld (2.2), w = maxPenumbraWorld (14.0)
 
 	Vector4D vecSunDir;			// xyz = unit direction TO sun/moon/lightning, w = nightFactor (0..1)
 	Vector4D vecSunColor;		// rgb = linear direct radiance, w = sunEnabled (0/1)

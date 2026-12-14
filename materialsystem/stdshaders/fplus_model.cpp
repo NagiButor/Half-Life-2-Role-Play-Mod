@@ -182,7 +182,10 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 		const bool bLightWarp = params[ LIGHTWARPTEXTURE ]->IsTexture();
 		const bool bSelfIllumMask = params[ SELFILLUMMASK ]->IsTexture();
 		const bool bAlphaTest = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST );
-		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) && !bAlphaTest;
+		const bool bOrigTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
+		const bool bAlphaMod = IsAlphaModulating();
+		const bool bAdditive = IS_FLAG_SET( MATERIAL_VAR_ADDITIVE );
+		const bool bTranslucent = ( bOrigTranslucent && !bAlphaTest ) || bAlphaMod || bAdditive;
 		const bool bNoCull = IS_FLAG_SET( MATERIAL_VAR_NOCULL );
 		const int iTreeSway = ( params[ TREESWAY ]->IsDefined() && PBR_TreeSwayEnabled() ) ? params[ TREESWAY ]->GetIntValue() : 0;
 		const bool bFastVTex = g_pHardwareConfig->HasFastVertexTextures() && !IS_FLAG_SET( MATERIAL_VAR_DECAL );
@@ -203,18 +206,26 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 			}
 			else
 			{
-				if ( bTranslucent )
+				if ( bAdditive )
+				{
+					EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
+					pShaderShadow->EnableDepthWrites( false );
+					pShaderShadow->EnableAlphaWrites( false );
+					FogToBlack();
+				}
+				else if ( bTranslucent )
 				{
 					EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 					pShaderShadow->EnableDepthWrites( false );
 					pShaderShadow->EnableAlphaWrites( false );
+					DefaultFog();
 				}
 				else
 				{
 					pShaderShadow->EnableDepthWrites( true );
 					pShaderShadow->EnableAlphaWrites( true );
+					DefaultFog();
 				}
-				DefaultFog();
 			}
 
 			if ( bNoCull )
@@ -447,7 +458,7 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 
 			float cmOrig[3] = { 0.0f, 0.0f, 0.0f };
 			params[ ENVMAPORIGIN ]->GetVecValue( cmOrig, 3 );
-			const bool bNoWet = ( iShadingModel == 2 || iTreeSway > 0 || bTranslucent ); // Don't make human faces/leaves into glossy puddles
+			const bool bNoWet = ( iShadingModel == 2 || iTreeSway > 0 || bOrigTranslucent || bAdditive ); // Don't make human faces/leaves into glossy puddles
 			const float c10[4] = { cmOrig[0], cmOrig[1], cmOrig[2], bNoWet ? 0.2f : 1.0f };
 			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 11, params[ ENVMAPPARALLAXOBB1 ]->GetVecValue(), 1, true );
@@ -474,7 +485,8 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 
 			float pTint[3] = { 1.0f, 1.0f, 1.0f };
 			params[ PHONGTINT ]->GetVecValue( pTint, 3 );
-			const float c17[4] = { FPlus_SRGBToLinear( pTint[0] ), FPlus_SRGBToLinear( pTint[1] ), FPlus_SRGBToLinear( pTint[2] ), 0.0f };
+			const float flUseBaseAlpha = ( bOrigTranslucent || bAlphaTest ) ? 1.0f : 0.0f;
+			const float c17[4] = { FPlus_SRGBToLinear( pTint[0] ), FPlus_SRGBToLinear( pTint[1] ), FPlus_SRGBToLinear( pTint[2] ), flUseBaseAlpha };
 			pShaderAPI->SetPixelShaderConstant( 17, c17, 1, true );
 
 			// c19: Extra dynamic texture flags
