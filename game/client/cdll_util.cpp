@@ -26,6 +26,7 @@
 #include <vgui/ISurface.h>
 #include <vgui/ILocalize.h>
 #include "view.h"
+#include "viewrender.h"
 #include "ixboxsystem.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -1172,26 +1173,33 @@ unsigned char UTIL_ComputeEntityFade( C_BaseEntity *pEntity, float flMinDist, fl
 			vecAbsCenter = pEntity->GetRenderOrigin();
 		}
 
-		unsigned char nGlobalAlpha = IsXbox() ? 255 : modelinfo->ComputeLevelScreenFade( vecAbsCenter, flRadius, flFadeScale );
-		unsigned char nDistAlpha;
+		// HL2RPM: In deferred shadow passes the engine's active camera is the ortho sun camera
+		// 5,000-12,000 units away; ComputeLevelScreenFade / ComputeViewScreenFade use that camera
+		// and would fade props/vehicles with fade distances to alpha=0 (losing their shadows!).
+		// ComputeDistanceFade above already uses MainViewOrigin().
+		if ( CurrentViewID() != VIEW_DEFERRED_SHADOW )
+		{
+			unsigned char nGlobalAlpha = IsXbox() ? 255 : modelinfo->ComputeLevelScreenFade( vecAbsCenter, flRadius, flFadeScale );
+			unsigned char nDistAlpha;
 
-		if ( !engine->IsLevelMainMenuBackground() )
-		{
-			nDistAlpha = modelinfo->ComputeViewScreenFade( vecAbsCenter, flRadius, flFadeScale );
-		}
-		else
-		{
-			nDistAlpha = 255;
-		}
+			if ( !engine->IsLevelMainMenuBackground() )
+			{
+				nDistAlpha = modelinfo->ComputeViewScreenFade( vecAbsCenter, flRadius, flFadeScale );
+			}
+			else
+			{
+				nDistAlpha = 255;
+			}
 
-		if ( nDistAlpha < nGlobalAlpha )
-		{
-			nGlobalAlpha = nDistAlpha;
-		}
+			if ( nDistAlpha < nGlobalAlpha )
+			{
+				nGlobalAlpha = nDistAlpha;
+			}
 
-		if ( nGlobalAlpha < nAlpha )
-		{
-			nAlpha = nGlobalAlpha;
+			if ( nGlobalAlpha < nAlpha )
+			{
+				nAlpha = nGlobalAlpha;
+			}
 		}
 	}
 

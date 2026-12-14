@@ -45,7 +45,7 @@ static void OnShadowCacheCountChanged( IConVar *var, const char *pOldValue, floa
 {
 	RequestDeferredRTRefresh();
 }
-static ConVar r_deferred_shadow_cache_spots( "r_deferred_shadow_cache_spots", "12", FCVAR_NONE,
+static ConVar r_deferred_shadow_cache_spots( "r_deferred_shadow_cache_spots", "24", FCVAR_NONE,
 	"HL2RPM: spot lamps whose shadow map is kept between frames (each one a map of the spot shadow resolution: "
 	"2048^2 x 16 bit = 8 MB on Ultra; 0 = none; takes effect with the render targets - map change)", true, 0, true, MAX_SHADOW_CACHE_PROJ,
 	OnShadowCacheCountChanged );
@@ -60,7 +60,7 @@ static CTextureReference g_tex_ShadowDepth_DP[ MAX_SHADOW_DP ];
 // HL2RPM: point-light cube shadow atlases kept between frames (deferred_shadowcache.cpp)
 static CTextureReference g_tex_ShadowCache_DP[ MAX_SHADOW_CACHE_DP ];
 static int g_nShadowCacheDP = 0;
-static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "4", FCVAR_NONE,
+static ConVar r_deferred_shadow_cache_points( "r_deferred_shadow_cache_points", "8", FCVAR_NONE,
 	"HL2RPM: cached 3x2 cube shadow atlases for point lamps (atomic all-6-face validation; dynamic casters invalidate immediately)",
 	true, 0, true, MAX_SHADOW_CACHE_DP, OnShadowCacheCountChanged );
 
@@ -132,6 +132,8 @@ static CTextureReference g_tex_SceneHalf;
 static CTextureReference g_tex_PostLDR;
 static CTextureReference g_tex_SMAAEdges;
 static CTextureReference g_tex_SMAABlend;
+static CTextureReference g_tex_TAAHist[2];
+static CTextureReference g_tex_TAADepthPrev;
 
 bool DeferredRenderScale_IsActive()
 {
@@ -205,6 +207,17 @@ ITexture *GetDefRT_SMAAEdges()
 ITexture *GetDefRT_SMAABlend()
 {
 	return ( g_tex_SMAABlend.IsValid() && !g_tex_SMAABlend->IsError() ) ? (ITexture *)g_tex_SMAABlend : NULL;
+}
+
+ITexture *GetDefRT_TAAHist( int index )
+{
+	const int i = ( index & 1 );
+	return ( g_tex_TAAHist[i].IsValid() && !g_tex_TAAHist[i]->IsError() ) ? (ITexture *)g_tex_TAAHist[i] : NULL;
+}
+
+ITexture *GetDefRT_TAADepthPrev()
+{
+	return ( g_tex_TAADepthPrev.IsValid() && !g_tex_TAADepthPrev->IsError() ) ? (ITexture *)g_tex_TAADepthPrev : NULL;
 }
 
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags )
@@ -542,13 +555,20 @@ const ImageFormat fmt_gbuffer0 =
 			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
 			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 			g_tex_SceneHalf.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene_half", 2, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+			g_tex_TAAHist[0].Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_hist0", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+			g_tex_TAAHist[1].Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_hist1", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 		}
 		else
 		{
 			g_tex_Scene.Shutdown();
 			g_tex_SceneCopy.Shutdown();
 			g_tex_SceneHalf.Shutdown();
+			g_tex_TAAHist[0].Shutdown();
+			g_tex_TAAHist[1].Shutdown();
 		}
+		g_tex_TAADepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_depth_prev", 1, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE,
+			TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE | TEXTUREFLAGS_RENDERTARGET ) );
+		DeferredPostFX_ResetTAA();
 
 		{
 			// Unconditional 32-bit RGBA8888 RT sharing the main backbuffer depth-stencil surface (0 extra depth VRAM):
@@ -1019,9 +1039,9 @@ const ImageFormat fmt_gbuffer0 =
 	// path only: with color shadow maps the light pass reads the color targets)
 	{
 		const int res = GetShadowResolution_Spot();
-		// HL2RPM (Phase 6): allow all 12 cached spot maps even at 2048^2 Ultra (ranks #5..#12 stay
-		// frozen at 0 ms raster cost while eliminating lamp ON/OFF popping in dense indoor rooms).
-		const int nMaxCache = ( res >= 2048 ) ? 12 : MAX_SHADOW_CACHE_PROJ;
+		// HL2RPM: allow the full 24-slot cached spot shadow pool at all resolutions so dense indoor
+		// maps (e.g. ep2_outland_06, d1_trainstation_02) never evict or drop spot shadows.
+		const int nMaxCache = MAX_SHADOW_CACHE_PROJ;
 		const int nCache = bShadowUseColor ? 0 : Clamp( r_deferred_shadow_cache_spots.GetInt(), 0, nMaxCache );
 		for ( int i = 0; i < MAX_SHADOW_CACHE_PROJ; i++ )
 		{
@@ -1079,10 +1099,10 @@ const ImageFormat fmt_gbuffer0 =
 		Assert( res_x == g_tex_ShadowColor_DP[i]->GetActualWidth() );
 	}
 
-	// HL2RPM: point-light cube shadow atlas cache (hardware depth cube-atlas path only; cap Ultra 1024^2 faces to 4 slots = 48 MiB)
+	// HL2RPM: point-light cube shadow atlas cache (hardware depth cube-atlas path only; allow up to 8 slots at Ultra 1024^2, 12 below)
 	{
 		const int res_face = GetShadowResolution_Point();
-		const int nMaxCacheDP = ( res_face >= 1024 ) ? 4 : MAX_SHADOW_CACHE_DP;
+		const int nMaxCacheDP = ( res_face >= 1024 ) ? 8 : MAX_SHADOW_CACHE_DP;
 		const int nCacheDP = ( bShadowUseColor || bPointShadowLegacy )
 			? 0 : Clamp( r_deferred_shadow_cache_points.GetInt(), 0, nMaxCacheDP );
 		const int res_x = res_face * 3;

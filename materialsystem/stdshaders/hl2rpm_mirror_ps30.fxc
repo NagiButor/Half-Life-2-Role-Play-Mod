@@ -44,9 +44,7 @@ sampler sAlbedo					: register( s2 ); // Linear Albedo + Material AO (HW sRGB re
 sampler sMaterial				: register( s3 ); // Metalness, Dielectric F0, Transmission, Emissive
 sampler sSSAO					: register( s4 ); // Half-Res SSAO.r + SkyVis.g
 sampler sSkyIBL					: register( s5 ); // 256x128 FP16 Dynamic Prefiltered Sky IBL Atlas
-#if HAS_SSR || HAS_SSGI
-sampler sDepthMip				: register( s6 ); // Depth Pyramid Atlas (R32F)
-#endif
+sampler sDepthMip				: register( s6 ); // Depth Pyramid Atlas (R32F, always bound for bilateral SSAO/SSR/SSGI)
 #if HAS_SSR
 sampler sSSRRaw					: register( s7 ); // Half-Res Unblurred Premultiplied SSR (_rt_hl2rpm_ssr, Tier-1 sharp!)
 sampler sSSRBlur				: register( s8 ); // Half-Res Blurred Premultiplied Glossy SSR (_rt_hl2rpm_ssr_blur)
@@ -490,8 +488,70 @@ float4 main( const PS_INPUT In ) : COLOR
 	float2 aoSky = float2( 1.0f, 1.0f );
 	if ( g_vecAux.x > 0.0f )
 	{
-		const float2 uvHalf = min( In.vTexCoord, 1.0f - 0.5f * g_vecAux.yz ) * g_vecAux.x;
-		aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
+		const float2 hTex = g_vecAux.yz;
+		const float2 uvHalf = min( In.vTexCoord, 1.0f - 0.5f * hTex ) * g_vecAux.x;
+		[branch]
+		if ( !bViewmodel && g_vecDepthMipInfo.z > 4.0f )
+		{
+			const float2 fCoord = In.vTexCoord / hTex - 0.5f;
+			const float2 iBase = floor( fCoord );
+			const float2 fracUV = saturate( fCoord - iBase );
+			const float2 baseUV = ( iBase + 0.5f ) * hTex;
+			const float2 uvMinH = 0.5f * hTex;
+			const float2 uvMaxH = 1.0f - uvMinH;
+
+			const float2 uv00 = clamp( baseUV, uvMinH, uvMaxH );
+			const float2 uv10 = clamp( baseUV + float2( hTex.x, 0.0f ), uvMinH, uvMaxH );
+			const float2 uv01 = clamp( baseUV + float2( 0.0f, hTex.y ), uvMinH, uvMaxH );
+			const float2 uv11 = clamp( baseUV + hTex, uvMinH, uvMaxH );
+
+			const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
+			const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
+			const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
+			const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
+			const float4 dTap4 = float4( d00, d10, d01, d11 );
+			const float flatTol = max( depth * 0.04f, 3.0f );
+
+			[branch]
+			if ( all( dTap4 >= 2.5f ) && all( abs( dTap4 - depth ) < flatTol ) )
+			{
+				aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
+			}
+			else
+			{
+				const float invSigLog2 = 1.44269504f / max( depth * 0.03f, 2.2f );
+				const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+				const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+				const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+				const float4 diff4 = abs( dTap4 - depth );
+				const float4 w4 = wBilin * step( 2.5f, dTap4 ) * exp2( -diff4 * invSigLog2 );
+				const float wSum = dot( w4, 1.0f );
+
+				const float2 s00 = tex2Dlod( sSSAO, float4( uv00 * g_vecAux.x, 0.0f, 0.0f ) ).rg;
+				const float2 s10 = tex2Dlod( sSSAO, float4( uv10 * g_vecAux.x, 0.0f, 0.0f ) ).rg;
+				const float2 s01 = tex2Dlod( sSSAO, float4( uv01 * g_vecAux.x, 0.0f, 0.0f ) ).rg;
+				const float2 s11 = tex2Dlod( sSSAO, float4( uv11 * g_vecAux.x, 0.0f, 0.0f ) ).rg;
+
+				if ( wSum > 1e-4f )
+				{
+					aoSky = ( s00 * w4.x + s10 * w4.y + s01 * w4.z + s11 * w4.w ) / wSum;
+				}
+				else
+				{
+					const float4 pen4 = diff4 + ( 1.0f - step( 2.5f, dTap4 ) ) * 1e7f;
+					float bestD = pen4.x; float bestZ = d00; aoSky = s00;
+					if ( pen4.y < bestD ) { bestD = pen4.y; bestZ = d10; aoSky = s10; }
+					if ( pen4.z < bestD ) { bestD = pen4.z; bestZ = d01; aoSky = s01; }
+					if ( pen4.w < bestD ) { bestD = pen4.w; bestZ = d11; aoSky = s11; }
+					const float fgMismatch = saturate( ( ( depth - bestZ ) - max( depth * 0.08f, 5.0f ) ) / max( depth * 0.12f, 6.0f ) );
+					aoSky.r = lerp( aoSky.r, 1.0f, fgMismatch );
+				}
+			}
+		}
+		else
+		{
+			aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
+		}
 	}
 	const float flSkyVis = bViewmodel ? max( aoSky.y, g_vecCamFwd.w ) : aoSky.y;
 	const float flTotalAO = saturate( aoSky.x * flMatAO );

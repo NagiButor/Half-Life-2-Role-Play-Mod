@@ -11,11 +11,11 @@
 #include "defconstruct_vs30.inc"
 #include "hl2rpm_fxaa_ps30.inc"
 
-static ConVar r_deferred_fxaa_subpix( "r_deferred_fxaa_subpix", "0.25", FCVAR_ARCHIVE,
+static ConVar r_deferred_fxaa_subpix( "r_deferred_fxaa_subpix", "0.60", FCVAR_ARCHIVE,
 	"FXAA: how much sub-pixel aliasing (one pixel thin lines, specks) is smoothed, 0..1", true, 0.0f, true, 1.0f );
-static ConVar r_deferred_fxaa_edge( "r_deferred_fxaa_edge", "0.166", FCVAR_ARCHIVE,
+static ConVar r_deferred_fxaa_edge( "r_deferred_fxaa_edge", "0.125", FCVAR_ARCHIVE,
 	"FXAA: local contrast an edge needs, relative to the brightest neighbour (0.063 = more edges .. 0.333 = fewer)", true, 0.03f, true, 0.5f );
-static ConVar r_deferred_fxaa_edge_min( "r_deferred_fxaa_edge_min", "0.0625", FCVAR_ARCHIVE,
+static ConVar r_deferred_fxaa_edge_min( "r_deferred_fxaa_edge_min", "0.0312", FCVAR_ARCHIVE,
 	"FXAA: contrast below which dark areas are left alone", true, 0.0f, true, 0.25f );
 static ConVar r_deferred_fxaa_debug( "r_deferred_fxaa_debug", "0", 0, "FXAA: show the edges it smooths in red" );
 
@@ -74,7 +74,9 @@ BEGIN_VS_SHADER( HL2RPM_FXAA, "" )
 
 			static ConVarRef r_deferred_aa( "r_deferred_aa" );
 			static ConVarRef r_hl2rpm_post( "r_hl2rpm_post" );
-			const bool bDoFXAA = !r_deferred_aa.IsValid() || ( r_deferred_aa.GetInt() >= 1 );
+			// Mode 3 (TAA) already anti-aliases the HDR scene; run CAS sharpen + TPDF dither + grain only (FXAA = 0).
+			const int iAAMode = r_deferred_aa.IsValid() ? r_deferred_aa.GetInt() : 1;
+			const bool bDoFXAA = ( iAAMode == 1 || iAAMode == 2 );
 			const bool bPostActive = !r_hl2rpm_post.IsValid() || r_hl2rpm_post.GetBool();
 			const postfxData_t &post = GetDeferredExt()->GetPostFXData();
 			const bool bPostValid = bPostActive && ( post.vecHDR.w > 0.5f );

@@ -21,6 +21,7 @@
 
 #if PASS == 0
 sampler sColor  : register( s0 ); // Tonemapped sRGB scene (point/bilinear)
+sampler sDepth  : register( s1 ); // Full-Res G-Buffer linear depth (R32F) for unbroken silhouette edges
 #elif PASS == 1
 sampler sEdges  : register( s0 ); // Edge RT (RG, MUST be bilinear!)
 sampler sArea   : register( s1 ); // AreaTexDX9 (160x560, bilinear, .rg)
@@ -33,8 +34,8 @@ sampler sBlend  : register( s1 ); // Blend weights RT (RGBA, point/bilinear)
 const float4 g_vecRTMetrics : register( c0 ); // (1/w, 1/h, w, h)
 const float4 g_vecParams    : register( c1 ); // x = sharpen (0..1), y = grain, z = frameIdx, w = threshold
 
-static const int    SMAA_MAX_SEARCH_STEPS_INT  = 8;
-static const int    SMAA_MAX_SEARCH_STEPS_DIAG = 4;
+static const int    SMAA_MAX_SEARCH_STEPS_INT  = 16;
+static const int    SMAA_MAX_SEARCH_STEPS_DIAG = 8;
 static const float  SMAA_LOCAL_CONTRAST_ADAPT  = 2.0f;
 static const float  SMAA_CORNER_ROUNDING_NORM  = 0.25f;
 static const float  SMAA_AREATEX_MAX_DIST      = 16.0f;
@@ -76,30 +77,104 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 tT = abs( C - Ctop );
 	const float dT = max( max( tT.r, tT.g ), tT.b );
 
-	float2 edges = step( threshold, float2( dL, dT ) );
-	clip( dot( edges, float2( 1.0f, 1.0f ) ) - 1e-5f );
+	float2 colorEdges = step( threshold, float2( dL, dT ) );
 
-	const float3 Cright = tex2Dlod( sColor, float4( In.vOffset1.xy, 0.0f, 0.0f ) ).rgb;
-	const float3 tR = abs( C - Cright );
-	const float dR = max( max( tR.r, tR.g ), tR.b );
+	// G-Buffer depth discontinuity pre-check (catches dark-on-dark object silhouettes across noisy textures!)
+	float2 depthCand = float2( 0.0f, 0.0f );
+	float zC = 0.0f, zL = 0.0f, zT = 0.0f;
+	const float flDepthThresh = g_vecParams.x;
+	[branch]
+	if ( flDepthThresh > 0.0001f )
+	{
+		zC = tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+		zL = tex2Dlod( sDepth, float4( In.vOffset0.xy, 0.0f, 0.0f ) ).x;
+		zT = tex2Dlod( sDepth, float4( In.vOffset0.zw, 0.0f, 0.0f ) ).x;
 
-	const float3 Cbottom = tex2Dlod( sColor, float4( In.vOffset1.zw, 0.0f, 0.0f ) ).rgb;
-	const float3 tB = abs( C - Cbottom );
-	const float dB = max( max( tB.r, tB.g ), tB.b );
+		const bool skyC = ( zC <= 0.1f );
+		const bool skyL = ( zL <= 0.1f );
+		const bool skyT = ( zT <= 0.1f );
+		const float relL = ( skyC != skyL ) ? 1.0f : ( skyC ? 0.0f : abs( zC - zL ) / max( min( zC, zL ), 4.0f ) );
+		const float relT = ( skyC != skyT ) ? 1.0f : ( skyC ? 0.0f : abs( zC - zT ) / max( min( zC, zT ), 4.0f ) );
+		// Require both relative depth jump AND minimum world-unit step (>1.25u) + subtle color visibility (>0.012)
+		const bool jumpL = ( skyC != skyL ) || ( relL >= flDepthThresh && abs( zC - zL ) >= 1.25f );
+		const bool jumpT = ( skyC != skyT ) || ( relT >= flDepthThresh && abs( zC - zT ) >= 1.25f );
+		depthCand = float2( ( jumpL && dL > 0.012f ) ? 1.0f : 0.0f, ( jumpT && dT > 0.012f ) ? 1.0f : 0.0f );
+	}
 
-	const float3 Cll = tex2Dlod( sColor, float4( In.vOffset2.xy, 0.0f, 0.0f ) ).rgb;
-	const float3 tLL = abs( Cleft - Cll );
-	const float dLL = max( max( tLL.r, tLL.g ), tLL.b );
+	clip( dot( max( colorEdges, depthCand ), float2( 1.0f, 1.0f ) ) - 1e-5f );
 
-	const float3 Ctt = tex2Dlod( sColor, float4( In.vOffset2.zw, 0.0f, 0.0f ) ).rgb;
-	const float3 tTT = abs( Ctop - Ctt );
-	const float dTT = max( max( tTT.r, tTT.g ), tTT.b );
+	// Planarity filter on depth edges: rejects smooth grazing floors/walls where adjacent depth steps match local slope,
+	// while keeping 100% of true 3D silhouettes (including 1-px wires and dark pipes against noisy concrete)!
+	float2 depthEdges = float2( 0.0f, 0.0f );
+	[branch]
+	if ( dot( depthCand, float2( 1.0f, 1.0f ) ) > 0.5f )
+	{
+		const float zR  = tex2Dlod( sDepth, float4( In.vOffset1.xy, 0.0f, 0.0f ) ).x;
+		const float zB  = tex2Dlod( sDepth, float4( In.vOffset1.zw, 0.0f, 0.0f ) ).x;
+		const float zLL = tex2Dlod( sDepth, float4( In.vOffset2.xy, 0.0f, 0.0f ) ).x;
+		const float zTT = tex2Dlod( sDepth, float4( In.vOffset2.zw, 0.0f, 0.0f ) ).x;
+		const bool skyC = ( zC <= 0.1f );
+		if ( depthCand.x > 0.5f )
+		{
+			const bool skyL = ( zL <= 0.1f );
+			if ( skyC != skyL )
+			{
+				depthEdges.x = 1.0f;
+			}
+			else
+			{
+				const float slopeR  = ( zR  > 0.1f ) ? abs( zC - zR  ) : 1e6f;
+				const float slopeLL = ( zLL > 0.1f ) ? abs( zL - zLL ) : 1e6f;
+				const float localSlope = min( slopeR, slopeLL );
+				if ( abs( zC - zL ) > localSlope * 2.5f + 1.0f )
+					depthEdges.x = 1.0f;
+			}
+		}
+		if ( depthCand.y > 0.5f )
+		{
+			const bool skyT = ( zT <= 0.1f );
+			if ( skyC != skyT )
+			{
+				depthEdges.y = 1.0f;
+			}
+			else
+			{
+				const float slopeB  = ( zB  > 0.1f ) ? abs( zC - zB  ) : 1e6f;
+				const float slopeTT = ( zTT > 0.1f ) ? abs( zT - zTT ) : 1e6f;
+				const float localSlope = min( slopeB, slopeTT );
+				if ( abs( zC - zT ) > localSlope * 2.5f + 1.0f )
+					depthEdges.y = 1.0f;
+			}
+		}
+	}
 
-	float2 maxDelta = max( float2( dL, dT ), float2( dR, dB ) );
-	maxDelta = max( maxDelta, float2( dLL, dTT ) );
-	const float finalDelta = max( maxDelta.x, maxDelta.y );
+	[branch]
+	if ( dot( colorEdges, float2( 1.0f, 1.0f ) ) > 0.5f )
+	{
+		const float3 Cright = tex2Dlod( sColor, float4( In.vOffset1.xy, 0.0f, 0.0f ) ).rgb;
+		const float3 tR = abs( C - Cright );
+		const float dR = max( max( tR.r, tR.g ), tR.b );
 
-	edges *= step( finalDelta, SMAA_LOCAL_CONTRAST_ADAPT * float2( dL, dT ) );
+		const float3 Cbottom = tex2Dlod( sColor, float4( In.vOffset1.zw, 0.0f, 0.0f ) ).rgb;
+		const float3 tB = abs( C - Cbottom );
+		const float dB = max( max( tB.r, tB.g ), tB.b );
+
+		const float3 Cll = tex2Dlod( sColor, float4( In.vOffset2.xy, 0.0f, 0.0f ) ).rgb;
+		const float3 tLL = abs( Cleft - Cll );
+		const float dLL = max( max( tLL.r, tLL.g ), tLL.b );
+
+		const float3 Ctt = tex2Dlod( sColor, float4( In.vOffset2.zw, 0.0f, 0.0f ) ).rgb;
+		const float3 tTT = abs( Ctop - Ctt );
+		const float dTT = max( max( tTT.r, tTT.g ), tTT.b );
+
+		float2 maxDelta = max( float2( dL, dT ), float2( dR, dB ) );
+		maxDelta = max( maxDelta, float2( dLL, dTT ) );
+		const float finalDelta = max( maxDelta.x, maxDelta.y );
+
+		colorEdges *= step( finalDelta, SMAA_LOCAL_CONTRAST_ADAPT * float2( dL, dT ) );
+	}
+
+	const float2 edges = max( colorEdges, depthEdges );
 	clip( dot( edges, float2( 1.0f, 1.0f ) ) - 1e-5f );
 
 	return float4( edges, 0.0f, 1.0f );

@@ -302,6 +302,27 @@ struct postfxData_t
 	Vector4D vecLevelRect[ POSTFX_LEVELS ];		// uv rectangle of the level in its target (xy min, zw max)
 };
 
+// HL2RPM: Linear FP16 HDR Temporal Anti-Aliasing (TAA) per-frame reprojection & filter state
+struct taaData_t
+{
+	taaData_t()
+	{
+		matCurW2S.Identity();
+		matPrevW2S.Identity();
+		vecPrevCamPos.Init();
+		vecPrevCamFwd.Init( 1.0f, 0.0f, 0.0f, 0.0f );
+		vecParams0.Init( 0.08f, 1.25f, 0.0f, 1.0f );
+		vecParams1.Init( 1.0f / 1280.0f, 1.0f / 720.0f, 0.04f, 0.0f );
+	}
+
+	VMatrix matCurW2S;		// Current frame UNJITTERED world -> screen tex UV
+	VMatrix matPrevW2S;		// Previous frame UNJITTERED world -> screen tex UV
+	Vector4D vecPrevCamPos;	// xyz previous frame camera origin
+	Vector4D vecPrevCamFwd;	// xyz previous frame camera unit forward
+	Vector4D vecParams0;	// x = static blend alpha (0.04..0.25), y = YCoCg variance gamma, z = history valid (0/1), w = is HDR (0/1)
+	Vector4D vecParams1;	// xy = 1/w, 1/h, z = depth disocclusion rel tolerance, w = debug mode (0 off, 1 motion, 2 reject)
+};
+
 // HL2RPM: active point & spot lights forwarded to composite_ps30 REFLECTVIEW so off-screen
 // lamp-lit walls never go dark in planar puddle/water/mirror reflections on camera tilt!
 #define MAX_REFLECT_LIGHTS 16
@@ -446,9 +467,13 @@ public:
 
 	// HL2RPM: Real-time 360° dynamic camera environment probe (6-face atlas + GGX prefiltered octahedral IBL)
 	virtual void CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid ) = 0;
+
+	// HL2RPM: Linear FP16 HDR Temporal Anti-Aliasing (TAA)
+	virtual void CommitTAAData( const taaData_t &data ) = 0;
+	virtual void CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion023"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion024"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -543,6 +568,12 @@ public:
 	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane );
 	virtual void CommitReflectLights( const reflectLightsData_t &data );
 	virtual void CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid );
+	virtual void CommitTAAData( const taaData_t &data );
+	virtual void CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev );
+
+	inline const taaData_t &GetTAAData() const { return m_dataTAA; }
+	inline ITexture *GetTexture_TAAHistPrev() { return m_pTexTAAHistPrev; }
+	inline ITexture *GetTexture_TAADepthPrev() { return m_pTexTAADepthPrev; }
 
 	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
 	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
@@ -716,6 +747,9 @@ private:
 	ITexture *m_pTexEnvIBLSrc;
 	ITexture *m_pTexEnvIBL;
 	bool m_bEnvProbeValid;
+	taaData_t m_dataTAA;
+	ITexture *m_pTexTAAHistPrev;
+	ITexture *m_pTexTAADepthPrev;
 };
 
 float *CDeferredExtension::GetOriginBase()

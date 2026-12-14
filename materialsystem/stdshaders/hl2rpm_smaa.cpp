@@ -9,11 +9,15 @@
 
 #include "deferred_includes.h"
 
+#include "defconstruct_vs30.inc"
 #include "hl2rpm_smaa_vs30.inc"
 #include "hl2rpm_smaa_ps30.inc"
+#include "hl2rpm_taa_ps30.inc"
 
 static ConVar r_deferred_smaa_threshold( "r_deferred_smaa_threshold", "0.06", FCVAR_ARCHIVE,
-	"SMAA 1x edge detection threshold (lower = more edges smoothed; 0.05 ultra, 0.06 high+, 0.08 high, 0.10 medium)", true, 0.03f, true, 0.25f );
+	"SMAA 1x color edge detection threshold (lower = more edges smoothed; 0.05 ultra, 0.06 high+, 0.08 high, 0.10 medium)", true, 0.03f, true, 0.25f );
+static ConVar r_deferred_smaa_depth_threshold( "r_deferred_smaa_depth_threshold", "0.035", FCVAR_ARCHIVE,
+	"SMAA 1x relative G-Buffer depth discontinuity threshold for unbroken geometric silhouettes (0 = color-only)", true, 0.0f, true, 0.25f );
 static ConVar r_deferred_smaa_debug( "r_deferred_smaa_debug", "0", 0,
 	"SMAA 1x debug overlay in pass 2 (0 = off, 1 = visualize blending weights RGBA)" );
 
@@ -70,7 +74,7 @@ BEGIN_VS_SHADER( HL2RPM_SMAA, "" )
 			pShaderShadow->EnableAlphaWrites( iPass != 2 );
 			pShaderShadow->EnableSRGBWrite( false );
 
-			const int nSamplers = ( iPass == 0 ) ? 1 : ( ( iPass == 1 ) ? 3 : 2 );
+			const int nSamplers = ( iPass == 1 ) ? 3 : 2;
 			for ( int i = 0; i < nSamplers; i++ )
 			{
 				pShaderShadow->EnableTexture( (Sampler_t)( SHADER_SAMPLER0 + i ), true );
@@ -98,6 +102,7 @@ BEGIN_VS_SHADER( HL2RPM_SMAA, "" )
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_smaa_ps30 );
 
 			int w = 1, h = 1;
+			bool bUseDepthEdges = false;
 			if ( iPass == 0 )
 			{
 				if ( params[BASETEXTURE]->IsTexture() && !params[BASETEXTURE]->GetTextureValue()->IsError() )
@@ -111,6 +116,19 @@ BEGIN_VS_SHADER( HL2RPM_SMAA, "" )
 				{
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 					pShaderAPI->GetStandardTextureDimensions( &w, &h, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+				}
+
+				ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
+				if ( pDepth && !pDepth->IsError()
+					&& pDepth->GetActualWidth() == w && pDepth->GetActualHeight() == h
+					&& r_deferred_smaa_depth_threshold.GetFloat() > 0.0001f )
+				{
+					BindTexture( SHADER_SAMPLER1, pDepth );
+					bUseDepthEdges = true;
+				}
+				else
+				{
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_BLACK );
 				}
 			}
 			else if ( iPass == 1 )
@@ -172,9 +190,129 @@ BEGIN_VS_SHADER( HL2RPM_SMAA, "" )
 			const float flSharpenParm = params[SHARPEN]->GetFloatValue();
 			const float flSharpen = ( flSharpenParm >= 0.0f ) ? clamp( flSharpenParm, 0.0f, 1.0f ) : ( bPostValid ? post.vecGrade.w : 0.0f );
 			const float flGrain = bPostValid ? post.vecLens.y : 0.0f;
+			const float flParamX = ( iPass == 0 ) ? ( bUseDepthEdges ? r_deferred_smaa_depth_threshold.GetFloat() : 0.0f ) : flSharpen;
 			const float flParamW = ( iPass == 2 ) ? ( r_deferred_smaa_debug.GetBool() ? 1.0f : 0.0f ) : r_deferred_smaa_threshold.GetFloat();
-			const float flParams[4] = { flSharpen, flGrain, post.vecLens.w, flParamW };
+			const float flParams[4] = { flParamX, flGrain, post.vecLens.w, flParamW };
 			pShaderAPI->SetPixelShaderConstant( 1, flParams, 1, true );
+		}
+
+		Draw();
+	}
+END_SHADER
+
+//=============================================================================
+// HL2RPM_TAA: Linear FP16 HDR Temporal Anti-Aliasing (hl2rpm_taa_ps30)
+//   $pass 0 = Depth-dilated unjittered velocity + 5-tap Catmull-Rom +
+//             disocclusion check + Karis-weighted YCoCg variance clipping
+//   $pass 1 = Exact R32F linear depth copy for next-frame disocclusion check
+//=============================================================================
+BEGIN_VS_SHADER( HL2RPM_TAA, "" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0 = TAA resolve, 1 = depth history copy" )
+	END_SHADER_PARAMS
+
+	SHADER_INIT_PARAMS()
+	{
+		if ( !params[PASS]->IsDefined() )
+			params[PASS]->SetIntValue( 0 );
+	}
+
+	SHADER_INIT
+	{
+	}
+
+	SHADER_FALLBACK
+	{
+		return 0;
+	}
+
+	SHADER_DRAW
+	{
+		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 1 );
+
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( false );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableSRGBWrite( false );
+
+			const int nSamplers = ( iPass == 0 ) ? 5 : 1;
+			for ( int i = 0; i < nSamplers; i++ )
+			{
+				pShaderShadow->EnableTexture( (Sampler_t)( SHADER_SAMPLER0 + i ), true );
+				pShaderShadow->EnableSRGBRead( (Sampler_t)( SHADER_SAMPLER0 + i ), false );
+			}
+
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
+
+			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( SENDWORLDPOS, 0 );
+			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+
+			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( PASS, iPass );
+			SET_STATIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+
+			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
+
+			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
+
+			if ( iPass == 1 )
+			{
+				ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
+				if ( pDepth && !pDepth->IsError() )
+					BindTexture( SHADER_SAMPLER0, pDepth );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_BLACK );
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
+
+				ITexture *pHistPrev = GetDeferredExt()->GetTexture_TAAHistPrev();
+				if ( pHistPrev && !pHistPrev->IsError() )
+					BindTexture( SHADER_SAMPLER1, pHistPrev );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_BLACK );
+
+				ITexture *pDepth = GetDeferredExt()->GetTexture_Depth();
+				if ( pDepth && !pDepth->IsError() )
+					BindTexture( SHADER_SAMPLER2, pDepth );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_BLACK );
+
+				ITexture *pDepthPrev = GetDeferredExt()->GetTexture_TAADepthPrev();
+				if ( pDepthPrev && !pDepthPrev->IsError() )
+					BindTexture( SHADER_SAMPLER3, pDepthPrev );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
+
+				ITexture *pNormals = GetDeferredExt()->GetTexture_Normals();
+				if ( pNormals && !pNormals->IsError() )
+					BindTexture( SHADER_SAMPLER4, pNormals );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+
+				const taaData_t &taa = GetDeferredExt()->GetTAAData();
+				CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
+				pShaderAPI->SetPixelShaderConstant( 1, taa.matCurW2S.Base(), 4, true );
+				pShaderAPI->SetPixelShaderConstant( 5, taa.matPrevW2S.Base(), 4, true );
+				pShaderAPI->SetPixelShaderConstant( 9, taa.vecPrevCamPos.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 10, taa.vecPrevCamFwd.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 11, taa.vecParams0.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 12, taa.vecParams1.Base(), 1, true );
+			}
 		}
 
 		Draw();

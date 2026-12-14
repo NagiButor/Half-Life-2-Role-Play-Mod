@@ -23,6 +23,8 @@ ITexture *GetDefRT_SceneHalf();								// half-res (S/2) bilinear scene copy for
 ITexture *GetDefRT_PostLDR();								// 32-bit RGBA8888 post-tonemap intermediate for FXAA/SMAA (alpha carries packed luma)
 ITexture *GetDefRT_SMAAEdges();								// 32-bit RGBA8888 SMAA 1x pass-0 edge buffer (shares main depth-stencil)
 ITexture *GetDefRT_SMAABlend();								// 32-bit RGBA8888 SMAA 1x pass-1 blending weight buffer (shares main depth-stencil)
+ITexture *GetDefRT_TAAHist( int index );					// Frame-sized FP16 HDR ping-pong TAA history targets (0 / 1)
+ITexture *GetDefRT_TAADepthPrev();							// Frame-sized R32F previous-frame linear depth for TAA disocclusion rejection
 // a render target the size of the 3D frame / iDivisor (1 or 4) - what the deferred passes draw
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags );
 
@@ -91,7 +93,7 @@ ITexture *GetShadowDepthRT_DP( int index );
 ITexture *GetShadowSampleRT_DP( int index );
 
 // HL2RPM: the pool of point-light cube shadow atlases kept between frames (deferred_shadowcache.cpp)
-#define MAX_SHADOW_CACHE_DP		8
+#define MAX_SHADOW_CACHE_DP		12
 int GetNumShadowCacheRT_DP();
 ITexture *GetShadowCacheRT_DP( int index );
 

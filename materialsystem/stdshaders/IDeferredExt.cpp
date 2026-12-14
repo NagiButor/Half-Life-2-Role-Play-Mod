@@ -74,6 +74,8 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexEnvIBLSrc = NULL;
 	m_pTexEnvIBL = NULL;
 	m_bEnvProbeValid = false;
+	m_pTexTAAHistPrev = NULL;
+	m_pTexTAADepthPrev = NULL;
 
 	m_pflCommonLightData = NULL;
 	m_iCommon_NumRows = 0;
@@ -397,4 +399,15 @@ void CDeferredExtension::CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *
 	m_pTexEnvIBLSrc = pEnvIBLSrc;
 	m_pTexEnvIBL = pEnvIBL;
 	m_bEnvProbeValid = bValid;
+}
+
+void CDeferredExtension::CommitTAAData( const taaData_t &data )
+{
+	m_dataTAA = data;
+}
+
+void CDeferredExtension::CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev )
+{
+	m_pTexTAAHistPrev = pHistPrev;
+	m_pTexTAADepthPrev = pDepthPrev;
 }

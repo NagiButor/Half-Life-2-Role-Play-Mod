@@ -1,0 +1,351 @@
+//========= HL2RPM ============================================================//
+//
+// Linear FP16 HDR Temporal Anti-Aliasing (hl2rpm_taa_ps30.fxc):
+//   STATIC "PASS" "0..1":
+//     0 = AAA TAA Resolve (Depth-Dilated Unjittered Velocity + 5-Tap Catmull-Rom
+//         History + Disocclusion Depth Check + Karis-Weighted YCoCg Variance Clip
+//         + Viewmodel/Sky Special Handling) -> ping-pong FP16 HDR history RT
+//     1 = Exact R32F Linear Depth History Copy (_rt_defProjDepth -> _rt_hl2rpm_taa_depth_prev)
+//
+//=============================================================================//
+
+// STATIC: "PASS" "0..1"
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+
+#if PASS == 1
+
+sampler sDepth : register( s0 );
+
+struct PS_INPUT
+{
+	float2 vTexCoord : TEXCOORD0;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	return float4( tex2Dlod( sDepth, float4( In.vTexCoord, 0.0f, 0.0f ) ).x, 0.0f, 0.0f, 1.0f );
+}
+
+#else
+
+sampler sScene     : register( s0 ); // Current frame jittered Linear FP16 HDR (or LDR) scene
+sampler sHistory   : register( s1 ); // Previous frame resolved unjittered history (bilinear)
+sampler sDepth     : register( s2 ); // Current frame full-res linear depth (R32F)
+sampler sPrevDepth : register( s3 ); // Previous frame full-res linear depth (R32F)
+sampler sNormals   : register( s4 ); // Current frame G-Buffer normals/meta (skybox flag)
+
+const float3 g_vecViewOrigin     : register( c0 );  // Current camera origin
+const float4 g_matCurW2S[4]      : register( c1 );  // c1..c4:  Current UNJITTERED world -> screen tex UV
+const float4 g_matPrevW2S[4]     : register( c5 );  // c5..c8:  Previous UNJITTERED world -> screen tex UV
+const float4 g_vecPrevCamPos     : register( c9 );  // xyz = previous camera origin
+const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera unit forward
+const float4 g_vecTAAParams0     : register( c11 ); // x = static alpha, y = variance gamma, z = historyValid, w = isHDR
+const float4 g_vecTAAParams1     : register( c12 ); // xy = 1/w, 1/h, z = disocclusion rel tol, w = debug mode
+
+struct PS_INPUT
+{
+	float2 vTexCoord   : TEXCOORD0;
+	float3 vecWorldRay : TEXCOORD1;
+};
+
+float3 SanitizeColor( float3 c )
+{
+	c = ( c >= 0.0f ) ? c : float3( 0.0f, 0.0f, 0.0f );
+	return min( c, float3( 64.0f, 64.0f, 64.0f ) );
+}
+
+float TAALuma( float3 c )
+{
+	return dot( c, float3( 0.2126f, 0.7152f, 0.0722f ) );
+}
+
+// Brian Karis (UE4 SIGGRAPH 2014) reversible HDR tone-weighting:
+// prevents bright specular highlights / fireflies from dominating temporal accumulation or causing flicker.
+float3 ToWorkingSpace( float3 c )
+{
+	if ( g_vecTAAParams0.w > 0.5f )
+		return c / ( 1.0f + TAALuma( c ) );
+	return c;
+}
+
+float3 FromWorkingSpace( float3 c )
+{
+	if ( g_vecTAAParams0.w > 0.5f )
+		return c / max( 1.0f - TAALuma( c ), 0.015f );
+	return saturate( c );
+}
+
+float3 RGBToYCoCg( float3 rgb )
+{
+	return float3(
+		 0.25f * rgb.r + 0.50f * rgb.g + 0.25f * rgb.b,
+		 0.50f * rgb.r                 - 0.50f * rgb.b,
+		-0.25f * rgb.r + 0.50f * rgb.g - 0.25f * rgb.b );
+}
+
+float3 YCoCgToRGB( float3 ycocg )
+{
+	const float tmp = ycocg.x - ycocg.z;
+	return max( float3( tmp + ycocg.y, ycocg.x + ycocg.z, tmp - ycocg.y ), 0.0f );
+}
+
+// Ray-box clip of history sample toward neighborhood mean (Karis / Playdead INSIDE):
+// eliminates color-corner clamping bias and ghosting halos on high-contrast silhouettes.
+float3 ClipAABB( float3 aabbMin, float3 aabbMax, float3 center, float3 history )
+{
+	const float3 pClip = 0.5f * ( aabbMax + aabbMin );
+	const float3 eClip = 0.5f * ( aabbMax - aabbMin ) + 1e-5f;
+	const float3 vClip = history - pClip;
+	const float3 vUnit = vClip / eClip;
+	const float3 aUnit = abs( vUnit );
+	const float maUnit = max( aUnit.x, max( aUnit.y, aUnit.z ) );
+	if ( maUnit > 1.0f )
+		return pClip + vClip / maUnit;
+	return history;
+}
+
+// 5-Tap Optimized Catmull-Rom Bicubic Filter (Jimenez / Karis):
+// preserves crisp high-frequency textures during camera motion instead of bilinear smearing.
+float3 SampleHistoryCatmullRom( float2 uv, float2 texel )
+{
+	const float2 texSize = 1.0f / texel;
+	const float2 samplePos = uv * texSize;
+	const float2 texPos1 = floor( samplePos - 0.5f ) + 0.5f;
+	const float2 f = samplePos - texPos1;
+
+	const float2 w0 = f * ( -0.5f + f * ( 1.0f - 0.5f * f ) );
+	const float2 w1 = 1.0f + f * f * ( -2.5f + 1.5f * f );
+	const float2 w2 = f * ( 0.5f + f * ( 2.0f - 1.5f * f ) );
+	const float2 w3 = f * f * ( -0.5f + 0.5f * f );
+
+	const float2 w12 = w1 + w2;
+	const float2 offset12 = w2 / max( w12, 1e-4f );
+
+	const float2 texPos0  = clamp( ( texPos1 - 1.0f ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
+	const float2 texPos3  = clamp( ( texPos1 + 2.0f ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
+	const float2 texPos12 = clamp( ( texPos1 + offset12 ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
+
+	float3 result = 0.0f;
+	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos0.y,  0.0f, 0.0f ) ).rgb ) * ( w12.x * w0.y  );
+	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos0.x,  texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w0.x  * w12.y );
+	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w12.x * w12.y );
+	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos3.x,  texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w3.x  * w12.y );
+	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos3.y,  0.0f, 0.0f ) ).rgb ) * ( w12.x * w3.y  );
+
+	const float wNorm = ( w12.x * w0.y ) + ( w0.x * w12.y ) + ( w12.x * w12.y ) + ( w3.x * w12.y ) + ( w12.x * w3.y );
+	return max( result / max( wNorm, 1e-4f ), 0.0f );
+}
+
+float2 ProjectUnjittered( float4 matW2S[4], float4 p4, out float outW )
+{
+	outW = dot( matW2S[3], p4 );
+	const float invW = 1.0f / max( abs( outW ), 1e-4f );
+	return float2( dot( matW2S[0], p4 ), dot( matW2S[1], p4 ) ) * invW;
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float2 texel = g_vecTAAParams1.xy;
+	// Screen-space ray derivatives hoisted ahead of all dynamic branches
+	const float3 dRayDx = ddx( In.vecWorldRay );
+	const float3 dRayDy = ddy( In.vecWorldRay );
+
+	const float3 curM_lin = SanitizeColor( tex2Dlod( sScene, float4( uv, 0.0f, 0.0f ) ).rgb );
+
+	// First frame / teleport / RT reset: seed history cleanly with current frame
+	[branch]
+	if ( g_vecTAAParams0.z < 0.5f )
+		return float4( curM_lin, 1.0f );
+
+	// 1. Depth-Dilated Closest Depth (center + 4 diagonal corners):
+	//    Ensures foreground silhouettes (pipes, railings, poles) own their motion vector cleanly!
+	const float dC = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
+	const bool bIsViewmodel = ( dC > 0.1f && dC < 2.5f );
+
+	float bestDepth = dC;
+	float2 bestOff = float2( 0.0f, 0.0f );
+	if ( !bIsViewmodel )
+	{
+		const float dNW = tex2Dlod( sDepth, float4( uv + float2( -texel.x, -texel.y ), 0.0f, 0.0f ) ).x;
+		const float dNE = tex2Dlod( sDepth, float4( uv + float2(  texel.x, -texel.y ), 0.0f, 0.0f ) ).x;
+		const float dSW = tex2Dlod( sDepth, float4( uv + float2( -texel.x,  texel.y ), 0.0f, 0.0f ) ).x;
+		const float dSE = tex2Dlod( sDepth, float4( uv + float2(  texel.x,  texel.y ), 0.0f, 0.0f ) ).x;
+
+		// Prefer closest valid WORLD surface (>= 2.5); ignore sky (<= 0.1) and viewmodel (< 2.5)
+		if ( dNW >= 2.5f && ( bestDepth <= 0.1f || dNW < bestDepth ) ) { bestDepth = dNW; bestOff = float2( -1.0f, -1.0f ); }
+		if ( dNE >= 2.5f && ( bestDepth <= 0.1f || dNE < bestDepth ) ) { bestDepth = dNE; bestOff = float2(  1.0f, -1.0f ); }
+		if ( dSW >= 2.5f && ( bestDepth <= 0.1f || dSW < bestDepth ) ) { bestDepth = dSW; bestOff = float2( -1.0f,  1.0f ); }
+		if ( dSE >= 2.5f && ( bestDepth <= 0.1f || dSE < bestDepth ) ) { bestDepth = dSE; bestOff = float2(  1.0f,  1.0f ); }
+	}
+
+	const float2 bestUV = uv + bestOff * texel;
+	const float4 nMeta = tex2Dlod( sNormals, float4( bestUV, 0.0f, 0.0f ) );
+	int iModel;
+	bool bHL, bBody, bSkybox;
+	UnpackGBufferMeta( nMeta.a, iModel, bHL, bBody, bSkybox );
+
+	// 2. Exact Unjittered Reprojection (zero camera-static swimming!)
+	float2 velocity = float2( 0.0f, 0.0f );
+	bool bProjValid = true;
+	float3 worldPosP = g_vecViewOrigin;
+	const bool bIsSky = ( bestDepth <= 0.1f ) || bSkybox;
+
+	if ( bIsViewmodel )
+	{
+		// First-person weapon is camera-locked (screen-stationary)
+		velocity = float2( 0.0f, 0.0f );
+	}
+	else if ( bIsSky )
+	{
+		// Pure rotation reprojection (w = 0 cancels camera translation automatically!)
+		const float4 dir4 = float4( In.vecWorldRay, 0.0f );
+		float wCur, wPrev;
+		const float2 uCur  = ProjectUnjittered( g_matCurW2S,  dir4, wCur  );
+		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, dir4, wPrev );
+		if ( wCur > 1e-4f && wPrev > 1e-4f )
+			velocity = uCur - uPrev;
+		else
+			bProjValid = false;
+	}
+	else
+	{
+		const float3 bestRay = In.vecWorldRay + dRayDx * bestOff.x + dRayDy * bestOff.y;
+		worldPosP = g_vecViewOrigin + bestRay * bestDepth;
+		const float4 p4 = float4( worldPosP, 1.0f );
+		float wCur, wPrev;
+		const float2 uCur  = ProjectUnjittered( g_matCurW2S,  p4, wCur  );
+		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, p4, wPrev );
+		if ( wCur > 0.5f && wPrev > 0.5f )
+			velocity = uCur - uPrev;
+		else
+			bProjValid = false;
+	}
+
+	const float2 historyUV = uv - velocity;
+	const bool bInBounds = bProjValid && all( historyUV >= 0.0005f ) && all( historyUV <= 0.9995f );
+
+	// Debug mode 1: visualize motion vectors
+	[branch]
+	if ( g_vecTAAParams1.w > 0.5f && g_vecTAAParams1.w < 1.5f )
+		return float4( abs( velocity / texel ) * 0.12f, bInBounds ? 0.0f : 1.0f, 1.0f );
+
+	if ( !bInBounds )
+		return float4( curM_lin, 1.0f );
+
+	// 3. Disocclusion & Moving-Object Rejection via Previous-Frame Linear Depth
+	//    Check full 3x3 neighborhood (+-1.25 px) around historyUV so +-0.5 px Halton jitter
+	//    across static/moving silhouettes NEVER falsely triggers disocclusion right on the edge!
+	float disocc = 0.0f;
+	const float2 velPx = velocity / texel;
+	const float speedPx = length( velPx );
+	if ( !bIsViewmodel && !bIsSky )
+	{
+		const float prevExpectedZ = dot( worldPosP - g_vecPrevCamPos.xyz, g_vecPrevCamFwd.xyz );
+		const float zTol = max( prevExpectedZ * g_vecTAAParams1.z, 3.0f );
+
+		const float pz0 = tex2Dlod( sPrevDepth, float4( historyUV, 0.0f, 0.0f ) ).x;
+		float minErr = ( pz0 >= 2.5f ) ? abs( prevExpectedZ - pz0 ) : 1e6f;
+		[branch]
+		if ( minErr > zTol )
+		{
+			const float2 dOff = texel * 1.25f;
+			const float pz1 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x,  0.0f   ) ), 0.0f, 0.0f ) ).x;
+			const float pz2 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x,  0.0f   ) ), 0.0f, 0.0f ) ).x;
+			const float pz3 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  0.0f,    dOff.y ) ), 0.0f, 0.0f ) ).x;
+			const float pz4 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  0.0f,   -dOff.y ) ), 0.0f, 0.0f ) ).x;
+			const float pz5 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x,  dOff.y ) ), 0.0f, 0.0f ) ).x;
+			const float pz6 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x,  dOff.y ) ), 0.0f, 0.0f ) ).x;
+			const float pz7 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x, -dOff.y ) ), 0.0f, 0.0f ) ).x;
+			const float pz8 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x, -dOff.y ) ), 0.0f, 0.0f ) ).x;
+			if ( pz1 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz1 ) );
+			if ( pz2 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz2 ) );
+			if ( pz3 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz3 ) );
+			if ( pz4 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz4 ) );
+			if ( pz5 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz5 ) );
+			if ( pz6 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz6 ) );
+			if ( pz7 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz7 ) );
+			if ( pz8 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz8 ) );
+		}
+		const float rawDisocc = saturate( ( minErr - zTol ) / max( zTol * 1.5f, 3.0f ) );
+		// On a static camera, only reject when an actual moving object shifts depth far outside 3x3 tolerance
+		const float staticGate = max( saturate( speedPx * 0.75f ), step( zTol * 2.5f, minErr ) );
+		disocc = rawDisocc * staticGate;
+	}
+
+	// Debug mode 2: visualize disocclusion / history rejection (red = rejected)
+	[branch]
+	if ( g_vecTAAParams1.w > 1.5f )
+		return float4( disocc, 1.0f - disocc, bIsViewmodel ? 1.0f : 0.0f, 1.0f );
+
+	// 4. 3x3 Neighborhood Statistics in Karis-Weighted YCoCg Space (Salvi 2016 Variance Clipping)
+	const float3 cTL = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2( -texel.x, -texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cTC = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  0.0f,    -texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cTR = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  texel.x, -texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cML = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2( -texel.x,  0.0f    ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cMC = RGBToYCoCg( ToWorkingSpace( curM_lin ) );
+	const float3 cMR = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  texel.x,  0.0f    ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cBL = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2( -texel.x,  texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cBC = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  0.0f,     texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+	const float3 cBR = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  texel.x,  texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
+
+	const float3 m1 = ( cTL + cTC + cTR + cML + cMC + cMR + cBL + cBC + cBR ) * ( 1.0f / 9.0f );
+	const float3 m2 = ( cTL*cTL + cTC*cTC + cTR*cTR + cML*cML + cMC*cMC + cMR*cMR + cBL*cBL + cBC*cBC + cBR*cBR ) * ( 1.0f / 9.0f );
+	const float3 sigma = sqrt( max( m2 - m1 * m1, 0.0f ) );
+
+	// Rounded 3x3 + cross AABB bounds
+	const float3 minCross = min( cMC, min( min( cTC, cBC ), min( cML, cMR ) ) );
+	const float3 maxCross = max( cMC, max( max( cTC, cBC ), max( cML, cMR ) ) );
+	const float3 minBox = min( minCross, min( min( cTL, cTR ), min( cBL, cBR ) ) );
+	const float3 maxBox = max( maxCross, max( max( cTL, cTR ), max( cBL, cBR ) ) );
+	const float3 softMin = 0.5f * ( minCross + minBox );
+	const float3 softMax = 0.5f * ( maxCross + maxBox );
+
+	const float motionT = saturate( speedPx * 0.14f );
+	const float strictT = max( motionT, disocc );
+
+	// Static edges use full 3x3 AABB so 16-sample Halton supersampling builds smooth sub-pixel gradients
+	// without clipping away the silhouette blend; motion/disocclusion/viewmodel smoothly tighten to Salvi variance box!
+	float gamma = lerp( g_vecTAAParams0.y, 0.85f, strictT );
+	if ( bIsViewmodel )
+		gamma = min( gamma, 0.85f );
+
+	const float3 varMin = max( softMin, m1 - gamma * sigma );
+	const float3 varMax = min( softMax, m1 + gamma * sigma );
+	const float clampBlend = bIsViewmodel ? 1.0f : saturate( strictT * 1.5f );
+	const float3 vMin = lerp( minBox, varMin, clampBlend );
+	const float3 vMax = lerp( maxBox, varMax, clampBlend );
+
+	// 5. Crisp 5-Tap Catmull-Rom History Fetch (fast 1-tap when completely static!)
+	float3 histLin;
+	[branch]
+	if ( speedPx < 0.02f )
+		histLin = SanitizeColor( tex2Dlod( sHistory, float4( historyUV, 0.0f, 0.0f ) ).rgb );
+	else
+		histLin = SampleHistoryCatmullRom( historyUV, texel );
+
+	const float3 histYCoCgRaw = RGBToYCoCg( ToWorkingSpace( histLin ) );
+	const float3 histYCoCg = ClipAABB( vMin, vMax, m1, histYCoCgRaw );
+
+	// 6. Subpixel-Aware Adaptive Blend Weight (alpha)
+	//    Static camera: ~0.08..0.10 (10-12 frame Halton accumulation = 8x-16x SSAA quality!)
+	//    Moving camera: smoothly lifts to 0.22 so edges stay crisp without trails
+	//    Disocclusion:  jumps toward 0.85 to kill ghosting behind moving NPCs/props/corners
+	float alpha = lerp( g_vecTAAParams0.x, 0.22f, motionT );
+	if ( bIsViewmodel )
+		alpha = max( alpha, 0.18f );
+	alpha = lerp( alpha, 0.88f, disocc );
+
+	// Sub-pixel edge anti-flicker: when current & clipped history luminance agree closely on a high-contrast edge,
+	// bias slightly toward stability so thin pipe gaps & wires never shimmer.
+	const float lumaDiff = abs( cMC.x - histYCoCg.x ) / max( max( cMC.x, histYCoCg.x ), 0.15f );
+	const float stableBias = ( 1.0f - saturate( lumaDiff * 2.5f ) ) * ( 1.0f - motionT ) * ( 1.0f - disocc );
+	alpha *= lerp( 1.0f, 0.75f, stableBias );
+
+	const float3 resolvedYCoCg = lerp( histYCoCg, cMC, saturate( alpha ) );
+	const float3 resolvedLin = FromWorkingSpace( YCoCgToRGB( resolvedYCoCg ) );
+	return float4( SanitizeColor( resolvedLin ), 1.0f );
+}
+#endif

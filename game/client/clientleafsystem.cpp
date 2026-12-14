@@ -1586,7 +1586,10 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 		Assert( m_DrawSmallObjects ); // MOTODO
 
 		// Don't hit the same ent in multiple leaves twice.
-		if ( renderable.m_RenderGroup != RENDER_GROUP_TRANSLUCENT_ENTITY )
+		// HL2RPM: In shadow depth passes (!m_bDrawTranslucentObjects), ComputeTranslucentRenderLeaf is skipped,
+		// so m_RenderLeaf can be stale/0xFFFF or belong to a leaf outside the shadow frustum (dropping cars with
+		// glass, fading props, fences, and trees). Deduplicate translucent-group shadow casters by m_RenderFrame2!
+		if ( renderable.m_RenderGroup != RENDER_GROUP_TRANSLUCENT_ENTITY || !info.m_bDrawTranslucentObjects )
 		{
 			if ( renderable.m_RenderFrame2 == info.m_nRenderFrame )
 				continue;
@@ -1595,8 +1598,6 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 		}
 		else // translucent
 		{
-			// Shadow depth skips ComputeTranslucentRenderLeaf!
-
 			// Translucent entities already have had ComputeTranslucentRenderLeaf called on them
 			// so m_RenderLeaf should be set to the nearest leaf, so that's what we want here.
 			if ( renderable.m_RenderLeaf != leaf )
@@ -1637,7 +1638,9 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 			continue;
 
 		// UNDONE: Investigate speed tradeoffs of occlusion culling brush models too?
-		if ( renderable.m_Flags & RENDER_FLAGS_STUDIO_MODEL )
+		// HL2RPM: Never run main-view func_occluder culling during shadow depth passes (!m_bDrawTranslucentObjects):
+		// props hidden behind an occluder or viewed from an ortho shadow frustum still cast shadows into view!
+		if ( info.m_bDrawTranslucentObjects && ( renderable.m_Flags & RENDER_FLAGS_STUDIO_MODEL ) )
 		{
 			// test to see if this renderable is occluded by the engine's occlusion system
 			if ( engine->IsOccluded( absMins, absMaxs ) )

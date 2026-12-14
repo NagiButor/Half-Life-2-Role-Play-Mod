@@ -178,6 +178,10 @@ struct def_light_t
 	{
 		return bHighPriorityShadow;
 	};
+	FORCEINLINE float GetActiveLightFade() const
+	{
+		return bWasLightActive ? clamp( flCapLightFade * flOccLightFade, 0.0f, 1.0f ) : 0.0f;
+	};
 	FORCEINLINE int GetActiveSpotShadowRes() const
 	{
 		return iActiveSpotShadowRes;

@@ -1634,6 +1634,20 @@ void C_BasePlayer::FirstPersonModelData_t::ParseModelData( C_BasePlayer *pPlayer
 //-----------------------------------------------------------------------------
 static int s_iLocalPlayerBoneEnt = -1;
 static bool s_bLocalPlayerBonesScaledForFP = false;
+static bool s_bLocalPlayerBonesModifiedForFP = false;
+
+void Player_InvalidateFPBonesForExternalView()
+{
+	if ( !s_bLocalPlayerBonesModifiedForFP )
+		return;
+	C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
+	if ( pLocal && pLocal->entindex() == s_iLocalPlayerBoneEnt )
+	{
+		pLocal->InvalidateBoneCache();
+		s_bLocalPlayerBonesScaledForFP = false;
+		s_bLocalPlayerBonesModifiedForFP = false;
+	}
+}
 
 void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternion *q, const matrix3x4_t &cameraTransform, int boneMask, CBoneBitList &boneComputed )
 {
@@ -1643,6 +1657,7 @@ void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternio
 	{
 		s_iLocalPlayerBoneEnt = entindex();
 		s_bLocalPlayerBonesScaledForFP = false;
+		s_bLocalPlayerBonesModifiedForFP = false;
 	}
 
 	if ( CurrentViewID() != VIEW_DEFERRED_SHADOW && !ForwardPlus_IsRenderingFullBodyPlayerShadow() && DrawingLegs() && InPerspectiveView() && InFirstPersonView() )
@@ -1656,7 +1671,10 @@ void C_BasePlayer::BuildTransformations( CStudioHdr *hdr, Vector *pos, Quaternio
 			if ((GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW )) || GetUseEntity())
 			{
 				if ( IsLocalPlayer() )
+				{
 					s_bLocalPlayerBonesScaledForFP = true;
+					s_bLocalPlayerBonesModifiedForFP = true;
+				}
 				matrix3x4_t *pFirstZero = NULL;
 				
 				for (int nMap = 0; nMap < FirstPersonModelData_t::BoneScales_Max; nMap++)
@@ -1719,9 +1737,20 @@ bool C_BasePlayer::ShouldDraw()
 
 // Defined in viewrender_deferred.cpp - entity index to exclude from current deferred shadow pass
 extern int g_iDeferredShadowExcludeEntIndex;
+extern bool g_bDeferredEnvProbeActive;
 
 int C_BasePlayer::DrawModel( int flags )
 {
+	// Never draw the local player inside the 360-degree camera env-probe in first-person
+	// (the probe camera sits inside the player's own head at view.origin, so jumping/moving
+	// clips the player's torso/neck/legs into wall and puddle reflections).
+	// Also hide the local player in planar/water reflections while driving in first-person
+	// (HL2 vehicles have no seated driver animation, so DrawingPlayerModelExternally would
+	// stamp a clipped standing body through the car in puddle reflections).
+	if ( IsLocalPlayer() && InFirstPersonView()
+		&& ( g_bDeferredEnvProbeActive || ( IsInAVehicle() && CurrentViewID() == VIEW_REFLECTION ) ) )
+		return 0;
+
 	// Don't render this entity in the deferred shadow pass if it's the shadow-excluded entity (e.g. flashlight owner).
 	// Otherwise render the full player body in shadow depth passes regardless of upward camera pitch.
 	if ( CurrentViewID() == VIEW_DEFERRED_SHADOW )
@@ -1731,9 +1760,9 @@ int C_BasePlayer::DrawModel( int flags )
 #ifdef MAPBASE
 		if ( DrawingLegs() || DrawingPlayerModelExternally() )
 		{
-			// Rebuild full unscaled skeleton once when transitioning from FP-scaled VIEW_MAIN bones
+			// Rebuild full unscaled/non-meathooked skeleton once when transitioning from FP VIEW_MAIN bones
 			// into deferred shadow passes so head/arms/torso always cast complete shadows.
-			if ( IsLocalPlayer() && s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
+			if ( IsLocalPlayer() && s_bLocalPlayerBonesModifiedForFP && s_iLocalPlayerBoneEnt == entindex() )
 				InvalidateBoneCache();
 			return BaseClass::DrawModel( flags );
 		}
@@ -1742,7 +1771,7 @@ int C_BasePlayer::DrawModel( int flags )
 
 	if ( ForwardPlus_IsRenderingFullBodyPlayerShadow() && IsLocalPlayer() )
 	{
-		if ( s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
+		if ( s_bLocalPlayerBonesModifiedForFP && s_iLocalPlayerBoneEnt == entindex() )
 			InvalidateBoneCache();
 		return BaseClass::DrawModel( flags );
 	}
@@ -1752,7 +1781,8 @@ int C_BasePlayer::DrawModel( int flags )
 	{
 		const bool bWantsFPScale = cl_playermodel_legs_scale_bones.GetBool()
 			&& ( ( GetActiveWeapon() && !GetActiveWeapon()->IsEffectActive( EF_NODRAW ) ) || GetUseEntity() );
-		if ( IsLocalPlayer() && bWantsFPScale && !s_bLocalPlayerBonesScaledForFP && s_iLocalPlayerBoneEnt == entindex() )
+		if ( IsLocalPlayer() && s_iLocalPlayerBoneEnt == entindex()
+			&& ( ( bWantsFPScale && !s_bLocalPlayerBonesScaledForFP ) || !s_bLocalPlayerBonesModifiedForFP ) )
 			InvalidateBoneCache();
 		// HL2RPM: the deferred G-buffer marks the first person body: the shadow maps get the
 		// whole model (head and arms included) while this view scales them away, and the
@@ -1774,6 +1804,11 @@ int C_BasePlayer::DrawModel( int flags )
 			if (!ShouldDrawThisPlayer())
 				return 0;
 		}
+
+		// Rebuild full unscaled, non-meathooked body before drawing in puddle/water/mirror reflections
+		// so first-person zero-scaled/shifted bones from VIEW_MAIN never corrupt VIEW_REFLECTION!
+		if ( IsLocalPlayer() && !InPerspectiveView() && s_bLocalPlayerBonesModifiedForFP && s_iLocalPlayerBoneEnt == entindex() )
+			InvalidateBoneCache();
 
 		return BaseClass::DrawModel( flags );
 	}
@@ -3508,6 +3543,11 @@ void C_BasePlayer::BuildFirstPersonMeathookTransformations( CStudioHdr *hdr, Vec
 
 	Vector vDeltaToAdd = vRealPivotPoint - vHeadTransformTranslation;
 
+	if ( IsLocalPlayer() )
+	{
+		s_iLocalPlayerBoneEnt = entindex();
+		s_bLocalPlayerBonesModifiedForFP = true;
+	}
 
 	// Now add this offset to the entire skeleton.
 	for (int i = 0; i < hdr->numbones(); i++)

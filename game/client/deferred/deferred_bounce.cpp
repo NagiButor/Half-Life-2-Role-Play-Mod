@@ -148,7 +148,8 @@ static void UpdateBounceLight( BounceLight_t &b, const def_light_t *src )
 
 	const Vector &a = b.vecAlbedo;
 	Vector col( src->col_diffuse.x * a.x, src->col_diffuse.y * a.y, src->col_diffuse.z * a.z );
-	col *= k * b.flFade;
+	// Never keep a dim unshadowed bounce VPL lit when its parent lamp is faded/capped/occluded out!
+	col *= k * b.flFade * src->GetActiveLightFade();
 	// Attenuate bounce VPL by the source lamp's actual distance falloff at the hit surface (for BOTH engine and native power curves!)
 	col *= Min( src->GetDistanceFalloff( b.flHitDist ), 1.5f );
 

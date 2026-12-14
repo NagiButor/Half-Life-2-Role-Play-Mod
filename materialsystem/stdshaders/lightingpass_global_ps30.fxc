@@ -34,13 +34,9 @@ sampler sShadowDepth						: register( s2 );
 #endif
 #if ( PASS == 2 )
 sampler sMaskTex							: register( s10 ); // Dilated half-res shadow/cloud mask (R=shadow, G=cloud, B=cascade)
-#if HAS_CONTACT
-sampler sDepthMip							: register( s2 );  // Depth Pyramid Atlas (Mip 1 for distant contact shadows)
-#endif
+sampler sDepthMip							: register( s2 );  // Depth Pyramid Atlas (Mip 1 for SSAO bilateral upsample & contact shadows)
 #elif ( PASS == 3 )
-#if HAS_CONTACT
-sampler sDepthMip							: register( s10 ); // Depth Pyramid Atlas (Mip 1 for distant contact shadows)
-#endif
+sampler sDepthMip							: register( s10 ); // Depth Pyramid Atlas (Mip 1 for SSAO bilateral upsample & contact shadows)
 #if HAS_CLOUD_MASK
 sampler sMaskTex							: register( s11 ); // Half-res cloud shadow mask (.g from PASS 0/1)
 #endif
@@ -1476,7 +1472,87 @@ PS_OUTPUT main( const PS_INPUT In )
 	if ( g_vecAmbientCtrl.w > 0.0f )
 	{
 		const float2 ssaoUV = uvHalfRes * g_vecAmbientCtrl.w;
-		const float4 ssaoTap = tex2Dlod( sSSAO, float4( ssaoUV, 0, 0 ) );
+		float4 ssaoTap;
+		bool bUseBilateral = false;
+#if ( PASS == 2 ) || ( PASS == 3 )
+		[branch]
+		if ( !bSkybox && flDepth >= 2.5f && g_vecMip1B.z > 0.5f )
+		{
+			// Fast flat-region + 4-tap depth-bilateral upsample of half-res GTAO/SkyVis/BentNormal
+			// Eliminates 2x2 blocky silhouette stair-stepping along foreground pipes/props against background walls!
+			const float2 hDims = max( g_vecHalfDims.xy, 1.0f );
+			const float2 hTex = 1.0f / hDims;
+			const float2 fCoord = In.vTexCoord * hDims - 0.5f;
+			const float2 iBase = floor( fCoord );
+			const float2 fracUV = saturate( fCoord - iBase );
+			const float2 baseUV = ( iBase + 0.5f ) * hTex;
+			const float2 uvMinH = 0.5f * hTex;
+			const float2 uvMaxH = 1.0f - uvMinH;
+
+			const float2 uv00 = clamp( baseUV, uvMinH, uvMaxH );
+			const float2 uv10 = clamp( baseUV + float2( hTex.x, 0.0f ), uvMinH, uvMaxH );
+			const float2 uv01 = clamp( baseUV + float2( 0.0f, hTex.y ), uvMinH, uvMaxH );
+			const float2 uv11 = clamp( baseUV + hTex, uvMinH, uvMaxH );
+
+			const float d00 = tex2Dlod( sDepthMip, float4( clamp( uv00 * g_vecMip1A.xy, g_vecMip1A.zw, g_vecMip1B.xy ), 0, 0 ) ).x;
+			const float d10 = tex2Dlod( sDepthMip, float4( clamp( uv10 * g_vecMip1A.xy, g_vecMip1A.zw, g_vecMip1B.xy ), 0, 0 ) ).x;
+			const float d01 = tex2Dlod( sDepthMip, float4( clamp( uv01 * g_vecMip1A.xy, g_vecMip1A.zw, g_vecMip1B.xy ), 0, 0 ) ).x;
+			const float d11 = tex2Dlod( sDepthMip, float4( clamp( uv11 * g_vecMip1A.xy, g_vecMip1A.zw, g_vecMip1B.xy ), 0, 0 ) ).x;
+			const float4 dTap4 = float4( d00, d10, d01, d11 );
+			const float flatTol = max( flDepth * 0.04f, 3.0f );
+
+			[branch]
+			if ( all( dTap4 >= 2.5f ) && all( abs( dTap4 - flDepth ) < flatTol ) )
+			{
+				ssaoTap = tex2Dlod( sSSAO, float4( ssaoUV, 0, 0 ) );
+			}
+			else
+			{
+				bUseBilateral = true;
+				const float invSigLog2 = 1.44269504f / max( flDepth * 0.03f, 2.2f );
+				const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+				const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+				const float4 wBilin = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y );
+				const float4 diff4 = abs( dTap4 - flDepth );
+				const float4 wDepth4 = step( 2.5f, dTap4 ) * exp2( -diff4 * invSigLog2 );
+				const float4 w4 = wBilin * wDepth4;
+				const float wSum = dot( w4, 1.0f );
+
+				const float4 s00 = tex2Dlod( sSSAO, float4( uv00 * g_vecAmbientCtrl.w, 0, 0 ) );
+				const float4 s10 = tex2Dlod( sSSAO, float4( uv10 * g_vecAmbientCtrl.w, 0, 0 ) );
+				const float4 s01 = tex2Dlod( sSSAO, float4( uv01 * g_vecAmbientCtrl.w, 0, 0 ) );
+				const float4 s11 = tex2Dlod( sSSAO, float4( uv11 * g_vecAmbientCtrl.w, 0, 0 ) );
+
+				if ( wSum > 1e-4f )
+				{
+					aoSky = ( s00.rg * w4.x + s10.rg * w4.y + s01.rg * w4.z + s11.rg * w4.w ) / wSum;
+					// Pick bent normal from highest-weight valid tap to avoid interpolating across octahedral seams
+					float bestW = w4.x;
+					float2 bestOct = s00.ba;
+					if ( w4.y > bestW ) { bestW = w4.y; bestOct = s10.ba; }
+					if ( w4.z > bestW ) { bestW = w4.z; bestOct = s01.ba; }
+					if ( w4.w > bestW ) { bestOct = s11.ba; }
+					ssaoTap = float4( aoSky, bestOct );
+				}
+				else
+				{
+					// All 4 half-res min-depth taps straddled a foreground silhouette: pick closest depth tap
+					const float4 pen4 = diff4 + ( 1.0f - step( 2.5f, dTap4 ) ) * 1e7f;
+					float bestD = pen4.x; float bestZ = d00; ssaoTap = s00;
+					if ( pen4.y < bestD ) { bestD = pen4.y; bestZ = d10; ssaoTap = s10; }
+					if ( pen4.z < bestD ) { bestD = pen4.z; bestZ = d01; ssaoTap = s01; }
+					if ( pen4.w < bestD ) { bestD = pen4.w; bestZ = d11; ssaoTap = s11; }
+					// If even closest half-res texel belongs to a foreground occluder, fade AO smoothly toward 1.0 instead of bleeding a dark halo
+					const float fgMismatch = saturate( ( ( flDepth - bestZ ) - max( flDepth * 0.08f, 5.0f ) ) / max( flDepth * 0.12f, 6.0f ) );
+					ssaoTap.r = lerp( ssaoTap.r, 1.0f, fgMismatch );
+				}
+			}
+		}
+		else
+#endif
+		{
+			ssaoTap = tex2Dlod( sSSAO, float4( ssaoUV, 0, 0 ) );
+		}
 		aoSky = ssaoTap.rg;
 		if ( !bSkybox && flDepth >= 2.5f )
 		{
@@ -1484,7 +1560,7 @@ PS_OUTPUT main( const PS_INPUT In )
 			// so reuse ssaoTap.ba (saves 1.8M full-res texture fetches/frame!). Only snap-fetch on downward ceilings!
 			float2 rawBentOct = ssaoTap.ba;
 			[branch]
-			if ( flNormal.z < -0.15f )
+			if ( !bUseBilateral && flNormal.z < -0.15f )
 			{
 				const float2 safeStep = max( ssaoHalfStep * g_vecAmbientCtrl.w, 1e-5f );
 				const float2 uvBentSnap = ( floor( ssaoUV / safeStep ) + 0.5f ) * safeStep;

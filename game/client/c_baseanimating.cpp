@@ -35,6 +35,7 @@
 #include "ragdoll_shared.h"
 #include "view.h"
 #include "c_ai_basenpc.h"
+#include "iclientvehicle.h"
 #include "c_entitydissolve.h"
 #include "saverestoretypes.h"
 #include "c_fire_smoke.h"
@@ -3426,6 +3427,41 @@ int C_BaseAnimating::DrawModel( int flags )
 		C_BaseEntity *pParent = GetMoveParent();
 		if ( pParent && pParent->GetClientVehicle() != NULL )
 			return 0;
+	}
+
+	// HL2RPM: Never draw the local player's active vehicle, its attached sub-parts (steering wheel,
+	// radar, ammo crate, turret, windshield), or passengers seated inside the cabin (e.g. Alyx in
+	// the jalopy) into the first-person 360-degree camera env-probe. The probe sits inside the cabin
+	// at view.origin, so drawing the car interior smears rollcage/roof/dashboard onto every reflection.
+	extern bool g_bDeferredEnvProbeActive;
+	if ( g_bDeferredEnvProbeActive )
+	{
+		C_BasePlayer *pLocal = C_BasePlayer::GetLocalPlayer();
+		if ( pLocal && pLocal->InFirstPersonView() )
+		{
+			if ( GetMoveParent() == pLocal || GetRootMoveParent() == pLocal )
+				return 0;
+
+			if ( pLocal->IsInAVehicle() )
+			{
+				IClientVehicle *pClientVeh = pLocal->GetVehicle();
+				C_BaseEntity *pVehicle = pClientVeh ? pClientVeh->GetVehicleEnt() : NULL;
+				if ( pVehicle )
+				{
+					if ( this == pVehicle || GetMoveParent() == pVehicle || GetRootMoveParent() == pVehicle )
+						return 0;
+
+					C_BaseCombatCharacter *pBCC = MyCombatCharacterPointer();
+					if ( pBCC && pClientVeh->GetPassengerRole( pBCC ) >= 0 )
+						return 0;
+
+					C_BaseEntity *pParent = GetMoveParent();
+					C_BaseCombatCharacter *pParentBCC = pParent ? pParent->MyCombatCharacterPointer() : NULL;
+					if ( pParentBCC && pClientVeh->GetPassengerRole( pParentBCC ) >= 0 )
+						return 0;
+				}
+			}
+		}
 	}
 
 	if ( !m_bReadyToDraw )

@@ -212,7 +212,28 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
 
 	const float3 P = ray * depth;
-	const float3 N = DecodeOctNormal( tex2Dlod( sNormals, float4( uv, 0.0f, 0.0f ) ).rg );
+	// Match full-res normal to the exact subpixel of the 2x2 quad that supplied Mip-1 min depth
+	// so silhouette quads never pair foreground pipe depth with a garbled pipe+wall bilinear normal!
+	float2 normUV = uv;
+	const float dCenterFull = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
+	[branch]
+	if ( abs( dCenterFull - depth ) > max( depth * 0.025f, 1.25f ) )
+	{
+		const float2 qOff = g_vecAO2.xy * 0.25f;
+		const float2 u00 = saturate( uv + float2( -qOff.x, -qOff.y ) );
+		const float2 u10 = saturate( uv + float2(  qOff.x, -qOff.y ) );
+		const float2 u01 = saturate( uv + float2( -qOff.x,  qOff.y ) );
+		const float2 u11 = saturate( uv + float2(  qOff.x,  qOff.y ) );
+		const float e00 = abs( tex2Dlod( sDepth, float4( u00, 0.0f, 0.0f ) ).x - depth );
+		const float e10 = abs( tex2Dlod( sDepth, float4( u10, 0.0f, 0.0f ) ).x - depth );
+		const float e01 = abs( tex2Dlod( sDepth, float4( u01, 0.0f, 0.0f ) ).x - depth );
+		const float e11 = abs( tex2Dlod( sDepth, float4( u11, 0.0f, 0.0f ) ).x - depth );
+		float bestE = e00; normUV = u00;
+		if ( e10 < bestE ) { bestE = e10; normUV = u10; }
+		if ( e01 < bestE ) { bestE = e01; normUV = u01; }
+		if ( e11 < bestE ) { normUV = u11; }
+	}
+	const float3 N = DecodeOctNormal( tex2Dlod( sNormals, float4( normUV, 0.0f, 0.0f ) ).rg );
 
 	// Single unified exit calling SkyVisibility() ONCE (previously called at 3 return sites -> fxc inlined 3x = 1,605 slots / 87 tex!)
 	float ao = 1.0f;

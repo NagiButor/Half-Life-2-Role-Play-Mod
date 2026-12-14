@@ -16,7 +16,7 @@
 class deferred_ssao_ps30_Static_Index
 {
 public:
-	deferred_ssao_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	deferred_ssao_ps30_Static_Index(  )
 	{
 	}
 
@@ -45,7 +45,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	deferred_ssao_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	deferred_ssao_ps30_Dynamic_Index(  )
 	{
 		m_nHAS_SKYVIS = 0;
 #ifdef _DEBUG

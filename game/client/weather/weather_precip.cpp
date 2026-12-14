@@ -263,9 +263,11 @@ static RoofCacheEntry_t s_RoofCache[ROOF_CACHE_SIZE];
 static CThreadFastMutex s_RoofLocks[ROOF_LOCKS];
 static CInterlockedInt s_nRoofTraces;
 static float s_flRoofRefZ = 0.0f;	// camera height (main thread)
+static bool s_bRoofRefZValid = false;
 
 static void RoofCache_Clear()
 {
+	s_bRoofRefZValid = false;
 	for ( int l = 0; l < ROOF_LOCKS; l++ )
 		s_RoofLocks[l].Lock();
 	for ( int i = 0; i < ROOF_CACHE_SIZE; i++ )
@@ -285,36 +287,51 @@ static float RoofTrace( float x, float y, float flRefZ )
 {
 	s_nRoofTraces++;
 	CPrecipSkyTraceFilter filter;
-	const Vector vecProbe( x, y, flRefZ + ROOF_PROBE_UP );
 	Ray_t ray;
 	trace_t tr;
 
-	// 1. sky above the probe?
-	ray.Init( vecProbe, vecProbe + Vector( 0, 0, 16384.0f ) );
+	// 1. Fast path: start at camera eye height flRefZ (guaranteed inside map air at the camera).
+	// If open sky is directly above (x, y, flRefZ), trace straight down to the ground.
+	const Vector vecLocal( x, y, flRefZ );
+	ray.Init( vecLocal, vecLocal + Vector( 0, 0, 16384.0f ) );
 	enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr );
-	if ( tr.startsolid )
+	if ( !tr.startsolid && ( tr.fraction >= 1.0f || ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) ) )
 	{
-		// the probe is inside something: where does it end going up?
-		if ( tr.fractionleftsolid <= 0.0f || tr.fractionleftsolid >= 1.0f )
-			return ROOF_COVERED;
-		const float flExit = vecProbe.z + 16384.0f * tr.fractionleftsolid;
-		// open sky above that exit -> it is the ground the rain lands on
-		ray.Init( Vector( x, y, flExit + 1.0f ), Vector( x, y, flExit + 16384.0f ) );
-		trace_t tr2;
-		enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr2 );
-		if ( tr2.startsolid || ( tr2.fraction < 1.0f && !( tr2.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) ) )
-			return ROOF_COVERED;
-		return flExit;
+		ray.Init( vecLocal, vecLocal - Vector( 0, 0, ROOF_TRACE_DOWN ) );
+		enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr );
+		if ( tr.fraction >= 1.0f )
+			return vecLocal.z - ROOF_TRACE_DOWN;
+		return tr.endpos.z;
 	}
-	if ( tr.fraction < 1.0f && !( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) )
-		return ROOF_COVERED;
 
-	// 2. the first surface below the probe
-	ray.Init( vecProbe, vecProbe - Vector( 0, 0, ROOF_TRACE_DOWN ) );
-	enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr );
-	if ( tr.fraction >= 1.0f )
-		return vecProbe.z - ROOF_TRACE_DOWN;
-	return tr.endpos.z;
+	// 2. Fallback: (x, y, flRefZ) is under a roof/awning/bridge or inside a wall/hill.
+	// Step UPWARD from flRefZ to find an interior air band directly beneath SURF_SKY/SURF_SKY2D.
+	// Requiring an actual SURF_SKY/SURF_SKY2D hit above the air point guarantees we NEVER accept
+	// a void point outside the map's hollow skybox shell (whose top face is often TOOLSNODRAW).
+	const float flMaxProbeZ = flRefZ + ROOF_PROBE_UP;
+	for ( float z = flRefZ + 96.0f; z <= flMaxProbeZ; z += 96.0f )
+	{
+		if ( ( enginetrace->GetPointContents( Vector( x, y, z ) ) & ROOF_MASK ) != 0 )
+			continue;
+
+		const Vector vecProbe( x, y, z );
+		ray.Init( vecProbe, vecProbe + Vector( 0, 0, 16384.0f ) );
+		enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr );
+		if ( tr.startsolid )
+			continue;
+
+		if ( tr.fraction < 1.0f && ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) )
+		{
+			// Confirmed interior air beneath the skybox: trace down to find the top of the roof/awning/ground.
+			ray.Init( vecProbe, vecProbe - Vector( 0, 0, ROOF_TRACE_DOWN ) );
+			enginetrace->TraceRay( ray, ROOF_MASK, &filter, &tr );
+			if ( tr.fraction >= 1.0f )
+				return vecProbe.z - ROOF_TRACE_DOWN;
+			return tr.endpos.z;
+		}
+	}
+
+	return ROOF_COVERED;
 }
 
 // height of the surface drops land on at (x, y); ROOF_COVERED if no rain reaches it
@@ -361,8 +378,11 @@ float WeatherPrecip_GetRoofHeight( float x, float y )
 // main thread: remember the camera height band, fill a few cells around it per frame
 static void RoofCache_Warm( const Vector &vecCenter, float flRadius, int nMaxTraces )
 {
-	if ( fabsf( vecCenter.z - s_flRoofRefZ ) > ROOF_BAND * 0.5f )
+	if ( !s_bRoofRefZValid || fabsf( vecCenter.z - s_flRoofRefZ ) > 32.0f )
+	{
 		s_flRoofRefZ = vecCenter.z;
+		s_bRoofRefZValid = true;
+	}
 
 	static int s_iRing = 0;
 	const int nCells = (int)( flRadius / ROOF_CELL );
@@ -955,8 +975,15 @@ void CWeatherPrecipitation::Update( bool bActive, const WeatherPrecipInput_t &in
 
 	const float flScale = Max( cl_weather_precip_density.GetFloat(), 0.0f );
 
-	// camera
-	const Vector vecEye = MainViewOrigin();
+	// camera (fallback to view entity eye position before first rendered frame so s_flRoofRefZ never locks to 0.0!)
+	Vector vecEye = MainViewOrigin();
+	if ( vecEye.IsZero() )
+		vecEye = pViewEntity->EyePosition();
+	if ( !s_bRoofRefZValid || fabsf( vecEye.z - s_flRoofRefZ ) > 32.0f )
+	{
+		s_flRoofRefZ = vecEye.z;
+		s_bRoofRefZValid = true;
+	}
 	Vector vecForward = MainViewForward();
 	vecForward.z = 0.0f;
 	if ( vecForward.NormalizeInPlace() < 0.01f )

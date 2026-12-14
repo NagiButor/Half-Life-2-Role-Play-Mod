@@ -92,6 +92,11 @@ static inline bool ShouldDrawLocalPlayerViewModel( void )
 	{
 		if (localplayer->DrawingPlayerModelExternally() && localplayer->InFirstPersonView())
 		{
+			// Never draw the local player's world weapon inside the first-person 360-degree camera env-probe
+			extern bool g_bDeferredEnvProbeActive;
+			if ( g_bDeferredEnvProbeActive )
+				return true;
+
 			// If this isn't the main view, draw the weapon.
 			if (!localplayer->InPerspectiveView())
 				return false;

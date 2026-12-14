@@ -13,7 +13,7 @@
 class hl2rpm_fxaa_ps30_Static_Index
 {
 public:
-	hl2rpm_fxaa_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
+	hl2rpm_fxaa_ps30_Static_Index(  )
 	{
 	}
 
@@ -53,7 +53,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	hl2rpm_fxaa_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
+	hl2rpm_fxaa_ps30_Dynamic_Index(  )
 	{
 		m_nFXAA = 0;
 		m_nHAS_PACKED_LUMA = 0;

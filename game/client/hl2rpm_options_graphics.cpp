@@ -77,11 +77,32 @@ static const GfxChoice_t s_RainChoices[] =
 };
 static const GfxChoice_t s_SSRChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_On", 1 }, { "#HL2RPM_Gfx_Q_High", 2 },
+	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Q_Medium", 1 }, { "#HL2RPM_Gfx_Q_High", 2 },
 };
 static const GfxChoice_t s_DeferredAAChoices[] =
 {
-	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_AA_FXAA", 1 },
+	{ "#HL2RPM_Gfx_Off", 0 },
+	{ "#HL2RPM_Gfx_AA_FXAA", 1 },
+	{ "#HL2RPM_Gfx_AA_SMAA", 2 },
+	{ "#HL2RPM_Gfx_AA_TAA", 3 },
+};
+static const GfxChoice_t s_EnvProbeChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 },
+	{ "#HL2RPM_Gfx_EnvProbe_Balanced", 1 },
+	{ "#HL2RPM_Gfx_EnvProbe_Realtime", 2 },
+};
+static const GfxChoice_t s_HDRSceneChoices[] =
+{
+	{ "#HL2RPM_Gfx_HDRScene_LDR", 0 },
+	{ "#HL2RPM_Gfx_HDRScene_FP16", 1 },
+};
+static const GfxChoice_t s_TonemapChoices[] =
+{
+	{ "#HL2RPM_Gfx_Tonemap_Legacy", 0 },
+	{ "#HL2RPM_Gfx_Tonemap_AgX", 1 },
+	{ "#HL2RPM_Gfx_Tonemap_ACES", 2 },
+	{ "#HL2RPM_Gfx_Tonemap_PBRNeutral", 3 },
 };
 static const GfxChoice_t s_DoFChoices[] =
 {
@@ -429,44 +450,44 @@ enum GfxDefSetting_e
 	GFXD_RENDERER = 0,		// __hl2rpm_renderer_mode (Deferred / Forward+ / Forward)
 	GFXD_SUN_SHADOWS,		// r_csm_quality 0..5
 	GFXD_LAMP_SHADOWS,		// r_deferred_shadow_quality_pointspot 0..5
-	GFXD_CLOUDS,			// r_weather_clouds 0..3
-	GFXD_SHAFTS,			// r_weather_sunshafts 0..3
-	GFXD_RAIN,				// r_weather_rain_density (0.5 / 1 / 1.5)
-	GFXD_WETNESS,			// r_weather_wetness 0/1
-	GFXD_SSAO,				// r_deferred_ssao 0/1
 	GFXD_SOFT_SHADOWS,		// r_csm_pcss 0/1
-	GFXD_GI,				// r_deferred_gi_quality 0..3
+	GFXD_SSAO,				// r_deferred_ssao 0/1 (GTAO + Bent Normals)
+	GFXD_GI,				// r_deferred_gi_quality 0..3 (Temporal Multi-Bounce SSGI)
 	GFXD_BOUNCE,			// r_deferred_bounce 0/1
-	GFXD_WATER,				// r_deferred_water_views 0/1
-	GFXD_AA,				// r_deferred_aa 0 none / 1 FXAA
 	GFXD_PBR,				// r_deferred_pbr 0/1
+	GFXD_POM,				// r_deferred_pom 0/1 (Parallax Occlusion Mapping)
+	GFXD_ENV_PROBE,			// __hl2rpm_env_probe (0 Off / 1 Balanced / 2 Real-time 360°)
+	GFXD_WATER,				// r_deferred_water_views 0/1
+	GFXD_AA,				// r_deferred_aa 0 Off / 1 FXAA / 2 SMAA 1x / 3 TAA
+	GFXD_HDR_SCENE,			// r_hl2rpm_hdr_scene 0 8-bit LDR / 1 Linear FP16 HDR
 	GFXD_RENDERSCALE,		// r_hl2rpm_renderscale 1 / 0.85 / 0.75 / 0.667 / 0.5
 	GFXD_TEXTURES,			// mat_picmip 2 / 1 / 0 / -1
 	GFXD_MODELS,			// r_rootlod 2 / 1 / 0
 	GFXD_FILTERING,			// mat_trilinear / mat_forceaniso (0..16)
+	// Non-preset settings below
 	GFXD_VSYNC,				// mat_vsync 0/1
 	GFXD_MULTICORE,			// mat_queue_mode -1 / 0 / 2
 
 	GFXD_SETTING_COUNT
 };
 #define GFXD_PRESET_SETTINGS ( GFXD_VSYNC - GFXD_SUN_SHADOWS )
+COMPILE_TIME_ASSERT( GFXD_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszGfxDefConVars[GFXD_SETTING_COUNT] =
 {
 	"__hl2rpm_renderer_mode",
 	"r_csm_quality",
 	"r_deferred_shadow_quality_pointspot",
-	"r_weather_clouds",
-	"r_weather_sunshafts",
-	"r_weather_rain_density",
-	"r_weather_wetness",
-	"r_deferred_ssao",
 	"r_csm_pcss",
+	"r_deferred_ssao",
 	"r_deferred_gi_quality",
 	"r_deferred_bounce",
+	"r_deferred_pbr",
+	"r_deferred_pom",
+	"__hl2rpm_env_probe",
 	"r_deferred_water_views",
 	"r_deferred_aa",
-	"r_deferred_pbr",
+	"r_hl2rpm_hdr_scene",
 	"r_hl2rpm_renderscale",
 	"mat_picmip",
 	"r_rootlod",
@@ -480,17 +501,16 @@ static const char *s_pszGfxDefLabels[GFXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Renderer",
 	"#HL2RPM_Gfx_SunShadows",
 	"#HL2RPM_Gfx_LampShadows",
-	"#HL2RPM_Gfx_Clouds",
-	"#HL2RPM_Gfx_SunShafts",
-	"#HL2RPM_Gfx_Rain",
-	"#HL2RPM_Gfx_Wetness",
-	"#HL2RPM_Gfx_SSAO",
 	"#HL2RPM_Gfx_SoftShadows",
+	"#HL2RPM_Gfx_SSAO",
 	"#HL2RPM_Gfx_GI",
 	"#HL2RPM_Gfx_Bounce",
+	"#HL2RPM_Gfx_PBR",
+	"#HL2RPM_Gfx_POM",
+	"#HL2RPM_Gfx_EnvProbe",
 	"#HL2RPM_Gfx_WaterReflect",
 	"#HL2RPM_Gfx_AA",
-	"#HL2RPM_Gfx_PBR",
+	"#HL2RPM_Gfx_HDRScene",
 	"#HL2RPM_Gfx_RenderScale",
 	"#HL2RPM_Gfx_Textures",
 	"#HL2RPM_Gfx_Models",
@@ -504,17 +524,16 @@ static const char *s_pszGfxDefDescs[GFXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_Renderer",
 	"#HL2RPM_Gfx_Desc_SunShadows",
 	"#HL2RPM_Gfx_Desc_LampShadows",
-	"#HL2RPM_Gfx_Desc_Clouds",
-	"#HL2RPM_Gfx_Desc_SunShafts",
-	"#HL2RPM_Gfx_Desc_Rain",
-	"#HL2RPM_Gfx_Desc_Wetness",
-	"#HL2RPM_Gfx_Desc_SSAO",
 	"#HL2RPM_Gfx_Desc_SoftShadows",
+	"#HL2RPM_Gfx_Desc_SSAO",
 	"#HL2RPM_Gfx_Desc_GI",
 	"#HL2RPM_Gfx_Desc_Bounce",
+	"#HL2RPM_Gfx_Desc_PBR",
+	"#HL2RPM_Gfx_Desc_POM",
+	"#HL2RPM_Gfx_Desc_EnvProbe",
 	"#HL2RPM_Gfx_Desc_WaterReflect",
 	"#HL2RPM_Gfx_Desc_AA",
-	"#HL2RPM_Gfx_Desc_PBR",
+	"#HL2RPM_Gfx_Desc_HDRScene",
 	"#HL2RPM_Gfx_Desc_RenderScale",
 	"#HL2RPM_Gfx_Desc_Textures",
 	"#HL2RPM_Gfx_Desc_Models",
@@ -528,17 +547,16 @@ static const GfxChoiceList_t s_GfxDefChoices[GFXD_SETTING_COUNT] =
 	CHOICES( s_RendererChoices ),
 	CHOICES( s_ShadowChoices ),
 	CHOICES( s_ShadowChoices ),
-	CHOICES( s_EffectChoices ),
-	CHOICES( s_EffectChoices ),
-	CHOICES( s_RainChoices ),
-	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_EffectChoices ),
 	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_EnvProbeChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_DeferredAAChoices ),
-	CHOICES( s_OnOffChoices ),
+	CHOICES( s_HDRSceneChoices ),
 	CHOICES( s_RenderScaleChoices ),
 	CHOICES( s_TextureChoices ),
 	CHOICES( s_ModelChoices ),
@@ -549,12 +567,12 @@ static const GfxChoiceList_t s_GfxDefChoices[GFXD_SETTING_COUNT] =
 
 static const float s_flGfxDefPresets[GFX_PRESET_COUNT][GFXD_PRESET_SETTINGS] =
 {
-	//	sun	lamp clouds shafts rain wet	ssao soft gi bounce water aa	pbr	scale	tex	mdl	filt
-	{	0,	1,	1,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
-	{	1,	2,	1,	1,	0.5f,	1,	0,	0,	1,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
-	{	2,	3,	2,	1,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	4	},	// medium
-	{	3,	4,	2,	2,	1.0f,	1,	1,	1,	2,	1,	1,	1,	1,	0.75f,	0,	0,	8	},	// high
-	{	5,	5,	3,	3,	1.5f,	1,	1,	1,	3,	1,	1,	1,	1,	0.75f,	-1,	0,	16	},	// ultra
+	//	sun	lamp soft ssao gi	bnc	pbr	pom	env	wtr	aa	hdr	scale	tex	mdl	filt
+	{	0,	1,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
+	{	1,	2,	0,	0,	1,	1,	1,	0,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
+	{	2,	3,	1,	1,	2,	1,	1,	1,	1,	1,	2,	1,	0.75f,	0,	0,	4	},	// medium
+	{	3,	4,	1,	1,	2,	1,	1,	1,	2,	1,	3,	1,	0.85f,	0,	0,	8	},	// high
+	{	5,	5,	1,	1,	3,	1,	1,	1,	2,	1,	3,	1,	1.0f,	-1,	0,	16	},	// ultra
 };
 
 static const GfxPageDesc_t s_GraphicsDeferredPage =
@@ -734,35 +752,51 @@ static const GfxPageDesc_t s_EffectsForwardPlusPage =
 };
 
 // ---------------------------------------------------------------------------
-// Page "Effects" (Deferred): lighting effects, post-processing and FPS counter
+// Page "Effects" (Deferred): atmosphere, reflections, post-processing and FPS
 // ---------------------------------------------------------------------------
 enum FxDefSetting_e
 {
-	FXD_CONTACT = 0,		// r_deferred_contact_shadows 0/1
-	FXD_SSR,				// r_weather_ssr 0..2
+	FXD_CLOUDS = 0,			// r_weather_clouds 0..3
+	FXD_SHAFTS,				// r_weather_sunshafts 0..3
+	FXD_ATMO_FOG,			// r_weather_fog 0/1
+	FXD_RAIN,				// r_weather_rain_density (0.5 / 1 / 1.5)
+	FXD_WETNESS,			// r_weather_wetness 0/1
+	FXD_SSR,				// __hl2rpm_ssr (r_deferred_reflections + r_weather_ssr + r_deferred_glass_ssr)
+	FXD_PUDDLE_PLANAR,		// r_weather_puddle_planar 0/1
+	FXD_CONTACT,			// r_deferred_contact_shadows 0/1
 	FXD_SOFTPARTICLES,		// r_deferred_soft_particles 0/1
 	FXD_MOTES,				// r_weather_motes 0/1
 	FXD_POST,				// r_hl2rpm_post 0/1
+	FXD_TONEMAP,			// r_hl2rpm_tonemap 0 Legacy / 1 AgX / 2 ACES / 3 PBR Neutral
 	FXD_EXPOSURE,			// r_hl2rpm_exposure 0/1
 	FXD_BLOOM,				// r_hl2rpm_bloom 0/1
 	FXD_GRADE,				// r_hl2rpm_grade 0/1
 	FXD_LENS,				// r_hl2rpm_lens 0/1
 	FXD_DOF,				// r_hl2rpm_dof 0/1/2
 	FXD_SHARPEN,			// r_hl2rpm_sharpen 0..0.65
+	// Non-preset settings below
 	FXD_MOTIONBLUR,			// mat_motion_blur_enabled 0/1
 	FXD_FPS,				// cl_rpm_fps 0/1
 
 	FXD_SETTING_COUNT
 };
 #define FXD_PRESET_SETTINGS FXD_MOTIONBLUR
+COMPILE_TIME_ASSERT( FXD_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszFxDefConVars[FXD_SETTING_COUNT] =
 {
+	"r_weather_clouds",
+	"r_weather_sunshafts",
+	"r_weather_fog",
+	"r_weather_rain_density",
+	"r_weather_wetness",
+	"__hl2rpm_ssr",
+	"r_weather_puddle_planar",
 	"r_deferred_contact_shadows",
-	"r_weather_ssr",
 	"r_deferred_soft_particles",
 	"r_weather_motes",
 	"r_hl2rpm_post",
+	"r_hl2rpm_tonemap",
 	"r_hl2rpm_exposure",
 	"r_hl2rpm_bloom",
 	"r_hl2rpm_grade",
@@ -775,11 +809,18 @@ static const char *s_pszFxDefConVars[FXD_SETTING_COUNT] =
 
 static const char *s_pszFxDefLabels[FXD_SETTING_COUNT] =
 {
-	"#HL2RPM_Gfx_Contact",
+	"#HL2RPM_Gfx_Clouds",
+	"#HL2RPM_Gfx_SunShafts",
+	"#HL2RPM_Gfx_AtmoFog",
+	"#HL2RPM_Gfx_Rain",
+	"#HL2RPM_Gfx_Wetness",
 	"#HL2RPM_Gfx_SSR",
+	"#HL2RPM_Gfx_PuddlePlanar",
+	"#HL2RPM_Gfx_Contact",
 	"#HL2RPM_Gfx_SoftParticles",
 	"#HL2RPM_Gfx_Motes",
 	"#HL2RPM_Gfx_Post",
+	"#HL2RPM_Gfx_Tonemap",
 	"#HL2RPM_Gfx_Exposure",
 	"#HL2RPM_Gfx_Bloom",
 	"#HL2RPM_Gfx_Grade",
@@ -792,11 +833,18 @@ static const char *s_pszFxDefLabels[FXD_SETTING_COUNT] =
 
 static const char *s_pszFxDefDescs[FXD_SETTING_COUNT] =
 {
-	"#HL2RPM_Gfx_Desc_Contact",
+	"#HL2RPM_Gfx_Desc_Clouds",
+	"#HL2RPM_Gfx_Desc_SunShafts",
+	"#HL2RPM_Gfx_Desc_AtmoFog",
+	"#HL2RPM_Gfx_Desc_Rain",
+	"#HL2RPM_Gfx_Desc_Wetness",
 	"#HL2RPM_Gfx_Desc_SSR",
+	"#HL2RPM_Gfx_Desc_PuddlePlanar",
+	"#HL2RPM_Gfx_Desc_Contact",
 	"#HL2RPM_Gfx_Desc_SoftParticles",
 	"#HL2RPM_Gfx_Desc_Motes",
 	"#HL2RPM_Gfx_Desc_Post",
+	"#HL2RPM_Gfx_Desc_Tonemap",
 	"#HL2RPM_Gfx_Desc_Exposure",
 	"#HL2RPM_Gfx_Desc_Bloom",
 	"#HL2RPM_Gfx_Desc_Grade",
@@ -809,11 +857,18 @@ static const char *s_pszFxDefDescs[FXD_SETTING_COUNT] =
 
 static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 {
+	CHOICES( s_EffectChoices ),
+	CHOICES( s_EffectChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_RainChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_SSRChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_TonemapChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
@@ -826,12 +881,12 @@ static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 
 static const float s_flFxDefPresets[GFX_PRESET_COUNT][FXD_PRESET_SETTINGS] =
 {
-	//	contact ssr soft motes post exp bloom grade lens dof sharpen
-	{	0,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0		},	// very low
-	{	0,	0,	1,	0,	1,	1,	0,	1,	0,	0,	0.2f	},	// low
-	{	0,	1,	1,	1,	1,	1,	1,	1,	0,	1,	0.4f	},	// medium
-	{	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// high
-	{	1,	2,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// ultra
+	//	cld	shf	fog	rain	wet	ssr	pln	cnt	spt	mot	pst	tm	exp	blm	grd	lns	dof	shrp
+	{	0,	0,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	1,	0,	0,	0,	0,	0,	0		},	// very low
+	{	1,	1,	1,	0.5f,	1,	0,	0,	0,	1,	0,	1,	1,	1,	0,	1,	0,	0,	0.2f	},	// low
+	{	2,	1,	1,	1.0f,	1,	1,	0,	0,	1,	1,	1,	1,	1,	1,	1,	0,	1,	0.4f	},	// medium
+	{	2,	2,	1,	1.0f,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// high
+	{	3,	3,	1,	1.5f,	1,	2,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.65f	},	// ultra
 };
 
 static const GfxPageDesc_t s_EffectsDeferredPage =
@@ -978,6 +1033,31 @@ static float ReadWaterDetailValue()
 		return 0.0f;
 	ConVarRef reflEnts( "r_waterforcereflectentities" );
 	return ( reflEnts.IsValid() && reflEnts.GetBool() ) ? 2.0f : 1.0f;
+}
+
+static float ReadEnvProbeValue()
+{
+	ConVarRef probe( "r_deferred_env_probe" );
+	if ( !probe.IsValid() || !probe.GetBool() )
+		return 0.0f;
+	ConVarRef faces( "r_deferred_env_probe_faces_per_frame" );
+	ConVarRef intMove( "r_deferred_env_probe_interval_move" );
+	ConVarRef intSteady( "r_deferred_env_probe_interval_steady" );
+	const int nFaces = faces.IsValid() ? faces.GetInt() : 6;
+	const int nMove = intMove.IsValid() ? intMove.GetInt() : 1;
+	const int nSteady = intSteady.IsValid() ? intSteady.GetInt() : 1;
+	return ( nFaces >= 6 && nMove <= 1 && nSteady <= 1 ) ? 2.0f : 1.0f;
+}
+
+static float ReadDeferredSSRValue()
+{
+	ConVarRef refl( "r_deferred_reflections" );
+	if ( refl.IsValid() && !refl.GetBool() )
+		return 0.0f;
+	ConVarRef ssr( "r_weather_ssr" );
+	if ( !ssr.IsValid() || ssr.GetInt() <= 0 )
+		return 0.0f;
+	return ( ssr.GetInt() >= 2 ) ? 2.0f : 1.0f;
 }
 
 static RendererMode_e ReadActiveRendererMode()
@@ -1234,11 +1314,11 @@ void CHL2RPMGraphicsPage::PerformLayout()
 	const int x2 = x1 + iComboWide + 12;
 	const int iDescWide = Max( 100, GetWide() - x2 - 12 );
 
-	const int iHeader = m_pDesc->pflPresets ? 30 : 0;
-	const int iFooter = ( m_pDesc->pflPresets ? 42 : 24 ) + 6;
-	const int iRow = clamp( ( GetTall() - 10 - iHeader - iFooter ) / Max( 1, m_pDesc->nSettings ), 22, 30 );
-	const int iCtrlH = Min( 21, iRow - 1 );
-	int y = 10;
+	const int iHeader = m_pDesc->pflPresets ? 28 : 0;
+	const int iFooter = ( m_pDesc->pflPresets ? 40 : 22 ) + 6;
+	const int iRow = clamp( ( GetTall() - 8 - iHeader - iFooter ) / Max( 1, m_pDesc->nSettings ), 20, 30 );
+	const int iCtrlH = Min( 20, iRow - 1 );
+	int y = 8;
 
 	if ( m_pDesc->pflPresets )
 	{
@@ -1299,6 +1379,14 @@ void CHL2RPMGraphicsPage::LoadFromConVars()
 		else if ( !Q_stricmp( pszName, "r_waterforceexpensive" ) )
 		{
 			flValue = ReadWaterDetailValue();
+		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_env_probe" ) )
+		{
+			flValue = ReadEnvProbeValue();
+		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_ssr" ) )
+		{
+			flValue = ReadDeferredSSRValue();
 		}
 		else
 		{
@@ -1490,6 +1578,63 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			continue;
 		}
 
+		if ( !Q_stricmp( pszName, "__hl2rpm_env_probe" ) )
+		{
+			const float flCur = ReadEnvProbeValue();
+			if ( fabsf( flCur - flValue ) > 0.01f )
+			{
+				const int iVal = (int)( flValue + 0.5f );
+				ConVarRef probe( "r_deferred_env_probe" );
+				ConVarRef faces( "r_deferred_env_probe_faces_per_frame" );
+				ConVarRef intMove( "r_deferred_env_probe_interval_move" );
+				ConVarRef intSteady( "r_deferred_env_probe_interval_steady" );
+				if ( iVal <= 0 )
+				{
+					if ( probe.IsValid() ) probe.SetValue( 0 );
+				}
+				else if ( iVal == 1 )
+				{
+					if ( probe.IsValid() ) probe.SetValue( 1 );
+					if ( faces.IsValid() ) faces.SetValue( 1 );
+					if ( intMove.IsValid() ) intMove.SetValue( 1 );
+					if ( intSteady.IsValid() ) intSteady.SetValue( 2 );
+				}
+				else
+				{
+					if ( probe.IsValid() ) probe.SetValue( 1 );
+					if ( faces.IsValid() ) faces.SetValue( 6 );
+					if ( intMove.IsValid() ) intMove.SetValue( 1 );
+					if ( intSteady.IsValid() ) intSteady.SetValue( 1 );
+				}
+			}
+			continue;
+		}
+
+		if ( !Q_stricmp( pszName, "__hl2rpm_ssr" ) )
+		{
+			const float flCur = ReadDeferredSSRValue();
+			if ( fabsf( flCur - flValue ) > 0.01f )
+			{
+				const int iVal = (int)( flValue + 0.5f );
+				ConVarRef refl( "r_deferred_reflections" );
+				ConVarRef ssr( "r_weather_ssr" );
+				ConVarRef glassSsr( "r_deferred_glass_ssr" );
+				if ( iVal <= 0 )
+				{
+					if ( refl.IsValid() ) refl.SetValue( 0 );
+					if ( ssr.IsValid() ) ssr.SetValue( 0 );
+					if ( glassSsr.IsValid() ) glassSsr.SetValue( 0 );
+				}
+				else
+				{
+					if ( refl.IsValid() ) refl.SetValue( 1 );
+					if ( ssr.IsValid() ) ssr.SetValue( iVal >= 2 ? 2 : 1 );
+					if ( glassSsr.IsValid() ) glassSsr.SetValue( 1 );
+				}
+			}
+			continue;
+		}
+
 		ConVarRef var( pszName );
 		if ( !var.IsValid() )
 			continue;
@@ -1607,8 +1752,8 @@ public:
 			int sw, sh, dw, dh;
 			surface()->GetScreenSize( sw, sh );
 			ipanel()->GetSize( hDialog, dw, dh );
-			const int iNewW = Min( sw - 32, dw + 500 );
-			const int iNewH = Min( sh - 32, dh + 130 );
+			const int iNewW = Min( sw - 32, dw + 520 );
+			const int iNewH = Min( sh - 32, dh + 225 );
 			ipanel()->SetSize( hDialog, iNewW, iNewH );
 			ipanel()->SetPos( hDialog, Max( 0, ( sw - iNewW ) / 2 ), Max( 0, ( sh - iNewH ) / 2 ) );
 			pPanel->InvalidateLayout( true );

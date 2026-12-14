@@ -308,12 +308,13 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 diff = mx - mn;
 		const float maxChanRange = max( diff.r, max( diff.g, diff.b ) );
 		[branch]
-		if ( maxChanRange > 0.008f && maxChanRange < 0.60f )
+		if ( maxChanRange > 0.008f && maxChanRange < 0.36f )
 		{
-			const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.24f ) * ( 1.0f / 0.36f ) );
+			// Protect TAA-smoothed geometric silhouettes from CAS re-aliasing while crisping fine texture micro-detail
+			const float edgeDamp = 1.0f - saturate( ( maxChanRange - 0.10f ) * ( 1.0f / 0.26f ) );
 			const float3 amp = sqrt( saturate( min( mn, 1.0f - mx ) / max( mx, 1e-4f ) ) );
-			const float3 wgt = -amp * ( g_vecFxaa1.z * 0.30f * edgeDamp );
-			c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.018f, mx + 0.018f ) );
+			const float3 wgt = -amp * ( g_vecFxaa1.z * 0.22f * edgeDamp );
+			c = saturate( clamp( ( c + ( rgbN + rgbS + rgbE + rgbW ) * wgt ) / ( 1.0f + 4.0f * wgt ), mn - 0.012f, mx + 0.012f ) );
 		}
 	}
 #endif

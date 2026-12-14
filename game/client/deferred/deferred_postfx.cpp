@@ -127,14 +127,40 @@ static IMaterial *g_pMatHDRBlit = NULL;
 static IMaterial *g_pMatSMAAEdge = NULL;
 static IMaterial *g_pMatSMAAWeight = NULL;
 static IMaterial *g_pMatSMAABlend = NULL;
+static IMaterial *g_pMatTAAResolve = NULL;
+static IMaterial *g_pMatTAADepthCopy = NULL;
 static bool g_bMaterialsTried = false;
 static bool g_bSMAATried = false;
+static bool g_bTAATried = false;
 static bool g_bHasVolTexture = false;
 
 static int s_iLumCur = 1;
 static bool s_bResetAdaptation = true;
 static float s_flDoFFocus = 512.0f;
 static float s_flDoFDialog = 0.0f;
+
+// HL2RPM TAA state (16-sample Halton(2,3) subpixel jitter + ping-pong FP16 HDR history)
+static ConVar r_deferred_taa_alpha( "r_deferred_taa_alpha", "0.09", FCVAR_ARCHIVE,
+	"TAA static frame blend factor (lower = smoother multi-frame SSAA; 0.07..0.12 recommended)", true, 0.03f, true, 0.5f );
+static ConVar r_deferred_taa_gamma( "r_deferred_taa_gamma", "1.25", FCVAR_ARCHIVE,
+	"TAA YCoCg variance clipping width (lower = stricter anti-ghosting, higher = smoother edges)", true, 0.5f, true, 2.5f );
+static ConVar r_deferred_taa_jitter( "r_deferred_taa_jitter", "1.0", FCVAR_ARCHIVE,
+	"TAA sub-pixel Halton(2,3) projection jitter scale (1.0 = full sub-pixel supersampling)", true, 0.0f, true, 1.5f );
+static ConVar r_deferred_taa_disocc( "r_deferred_taa_disocc", "0.04", FCVAR_ARCHIVE,
+	"TAA relative depth mismatch threshold for disocclusion / moving-object rejection", true, 0.005f, true, 0.25f );
+static ConVar r_deferred_taa_debug( "r_deferred_taa_debug", "0", 0,
+	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask", true, 0.0f, true, 2.0f );
+
+static int s_iTAAJitterIdx = 0;
+static int s_iTAAHistCur = 0;
+static int s_iTAALastFrame = -100;
+static int s_iTAALastW = 0, s_iTAALastH = 0;
+static bool s_bTAAHistoryValid = false;
+static bool s_bHaveTAAPrevMat = false;
+static Vector s_vecTAACurCamPos( 0, 0, 0 ), s_vecTAACurCamFwd( 1, 0, 0 );
+static Vector s_vecTAAPrevCamPos( 0, 0, 0 ), s_vecTAAPrevCamFwd( 1, 0, 0 );
+static float s_flTAACurFov = 90.0f, s_flTAAPrevFov = 90.0f;
+static VMatrix s_matTAACurW2S, s_matTAAPrevW2S;
 
 //-----------------------------------------------------------------------------
 // Lens dirt: generated once (soft smudges and specks, more toward the edges)
@@ -441,11 +467,19 @@ static bool EnsureMaterials()
 	return bOk;
 }
 
+void DeferredPostFX_ResetTAA()
+{
+	s_bTAAHistoryValid = false;
+	s_bHaveTAAPrevMat = false;
+	s_iTAALastFrame = -100;
+}
+
 void DeferredPostFX_Reset()
 {
 	s_bResetAdaptation = true;
 	s_flDoFFocus = 512.0f;
 	s_flDoFDialog = 0.0f;
+	DeferredPostFX_ResetTAA();
 }
 
 void DeferredPostFX_Shutdown()
@@ -472,9 +506,13 @@ void DeferredPostFX_Shutdown()
 	if ( g_pMatSMAAEdge ) { g_pMatSMAAEdge->DecrementReferenceCount(); g_pMatSMAAEdge = NULL; }
 	if ( g_pMatSMAAWeight ) { g_pMatSMAAWeight->DecrementReferenceCount(); g_pMatSMAAWeight = NULL; }
 	if ( g_pMatSMAABlend ) { g_pMatSMAABlend->DecrementReferenceCount(); g_pMatSMAABlend = NULL; }
+	if ( g_pMatTAAResolve ) { g_pMatTAAResolve->DecrementReferenceCount(); g_pMatTAAResolve = NULL; }
+	if ( g_pMatTAADepthCopy ) { g_pMatTAADepthCopy->DecrementReferenceCount(); g_pMatTAADepthCopy = NULL; }
 	g_bMaterialsTried = false;
 	g_bSMAATried = false;
+	g_bTAATried = false;
 	g_bHasVolTexture = false;
+	DeferredPostFX_ResetTAA();
 
 	// (the material system outlives the client DLL: a texture still pointing at a regenerator
 	// in its unloaded memory crashed on quit)
@@ -1204,4 +1242,164 @@ bool DeferredPostFX_DrawSMAA( const CViewSetup &view, ITexture *pSourceTex )
 
 	pRC->SetFrameBufferCopyTexture( pSavedCopy, 0 );
 	return true;
+}
+
+//-----------------------------------------------------------------------------
+// HL2RPM: Linear FP16 HDR Temporal Anti-Aliasing (TAA)
+//   - 16-sample Halton(2,3) sub-pixel projection jitter (first 8 cover full 8x SSAA)
+//   - Exact unjittered world->screen motion vectors + 3x3 depth dilation
+//   - 5-tap Catmull-Rom bicubic history + disocclusion depth check + Karis YCoCg clip
+//-----------------------------------------------------------------------------
+static bool EnsureTAAMaterials()
+{
+	if ( !g_bTAATried )
+	{
+		g_bTAATried = true;
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_TAA" );
+			pKV->SetInt( "$pass", 0 );
+			g_pMatTAAResolve = MakeMaterial( "__hl2rpm_taa_resolve", pKV );
+		}
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_TAA" );
+			pKV->SetInt( "$pass", 1 );
+			g_pMatTAADepthCopy = MakeMaterial( "__hl2rpm_taa_depthcopy", pKV );
+		}
+	}
+	return IsOk( g_pMatTAAResolve ) && IsOk( g_pMatTAADepthCopy );
+}
+
+void DeferredPostFX_ApplyTAAJitter( CViewSetup &worldView )
+{
+	const float flScale = r_deferred_taa_jitter.GetFloat();
+	if ( flScale <= 0.0001f || worldView.width < 2 || worldView.height < 2 )
+		return;
+
+	// 16-sample Halton(2, 3) sequence centered in [-0.5, +0.5] px (well-stratified in both 8 and 16 frames)
+	static const float kHalton16[16][2] = {
+		{  0.000000f, -0.166667f },
+		{ -0.250000f,  0.166667f },
+		{  0.250000f, -0.388889f },
+		{ -0.375000f, -0.055556f },
+		{  0.125000f,  0.277778f },
+		{ -0.125000f, -0.277778f },
+		{  0.375000f,  0.055556f },
+		{ -0.437500f,  0.388889f },
+		{  0.062500f, -0.462963f },
+		{ -0.187500f, -0.129630f },
+		{  0.312500f,  0.203704f },
+		{ -0.312500f, -0.351852f },
+		{  0.187500f, -0.018519f },
+		{ -0.062500f,  0.314815f },
+		{  0.437500f, -0.240741f },
+		{ -0.468750f,  0.092593f },
+	};
+
+	const int idx = s_iTAAJitterIdx & 15;
+	s_iTAAJitterIdx = ( s_iTAAJitterIdx + 1 ) & 15;
+
+	const float dx = kHalton16[idx][0] * flScale / (float)worldView.width;
+	const float dy = kHalton16[idx][1] * flScale / (float)worldView.height;
+
+	worldView.m_bOffCenter = true;
+	worldView.m_flOffCenterLeft   = dx;
+	worldView.m_flOffCenterRight  = 1.0f + dx;
+	worldView.m_flOffCenterBottom = dy;
+	worldView.m_flOffCenterTop    = 1.0f + dy;
+}
+
+void DeferredPostFX_SetTAAViewMatrices( const Vector &origin, const Vector &fwd, float flFov, const VMatrix &matUnjitteredW2S )
+{
+	s_vecTAACurCamPos = origin;
+	s_vecTAACurCamFwd = fwd;
+	s_flTAACurFov = flFov;
+	s_matTAACurW2S = matUnjitteredW2S;
+}
+
+ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene, bool bHDRScene )
+{
+	if ( !pSourceScene || pSourceScene->IsError() )
+		return NULL;
+
+	const int w = view.width;
+	const int h = view.height;
+	if ( w < 2 || h < 2 )
+		return NULL;
+
+	ITexture *pHist0 = GetDefRT_TAAHist( 0 );
+	ITexture *pHist1 = GetDefRT_TAAHist( 1 );
+	ITexture *pDepthPrev = GetDefRT_TAADepthPrev();
+	if ( !pHist0 || !pHist1 || !pDepthPrev )
+		return NULL;
+	if ( pHist0->GetActualWidth() < w || pHist0->GetActualHeight() < h
+		|| pHist1->GetActualWidth() < w || pHist1->GetActualHeight() < h
+		|| pDepthPrev->GetActualWidth() < w || pDepthPrev->GetActualHeight() < h )
+		return NULL;
+
+	if ( !EnsureTAAMaterials() )
+		return NULL;
+
+	const int curFrame = gpGlobals->framecount;
+	const bool bConsecutive = ( abs( curFrame - s_iTAALastFrame ) <= 2 );
+	const bool bSameSize = ( w == s_iTAALastW && h == s_iTAALastH );
+	const bool bTeleported = s_bHaveTAAPrevMat && ( ( s_vecTAACurCamPos - s_vecTAAPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
+	const bool bFovChanged = s_bHaveTAAPrevMat && ( fabsf( s_flTAACurFov - s_flTAAPrevFov ) > 0.5f );
+	const bool bHistoryValid = s_bTAAHistoryValid && s_bHaveTAAPrevMat && bConsecutive && bSameSize && !bTeleported && !bFovChanged;
+
+	s_iTAAHistCur ^= 1;
+	ITexture *pHistPrev = GetDefRT_TAAHist( 1 - s_iTAAHistCur );
+	ITexture *pHistCur  = GetDefRT_TAAHist( s_iTAAHistCur );
+
+	taaData_t taa;
+	taa.matCurW2S = s_matTAACurW2S;
+	taa.matPrevW2S = bHistoryValid ? s_matTAAPrevW2S : s_matTAACurW2S;
+	taa.vecPrevCamPos.Init( s_vecTAAPrevCamPos.x, s_vecTAAPrevCamPos.y, s_vecTAAPrevCamPos.z, 1.0f );
+	taa.vecPrevCamFwd.Init( s_vecTAAPrevCamFwd.x, s_vecTAAPrevCamFwd.y, s_vecTAAPrevCamFwd.z, 0.0f );
+	taa.vecParams0.Init(
+		r_deferred_taa_alpha.GetFloat(),
+		r_deferred_taa_gamma.GetFloat(),
+		bHistoryValid ? 1.0f : 0.0f,
+		bHDRScene ? 1.0f : 0.0f );
+	taa.vecParams1.Init(
+		1.0f / (float)pSourceScene->GetActualWidth(),
+		1.0f / (float)pSourceScene->GetActualHeight(),
+		r_deferred_taa_disocc.GetFloat(),
+		(float)r_deferred_taa_debug.GetInt() );
+
+	QUEUE_FIRE( CommitTAAData, taa );
+	QUEUE_FIRE( CommitTexture_TAA, pHistPrev, pDepthPrev );
+
+	CMatRenderContextPtr pRC( materials );
+	ITexture *pSavedCopy = pRC->GetFrameBufferCopyTexture( 0 );
+	pRC->SetFrameBufferCopyTexture( pSourceScene, 0 );
+
+	// Pass 0: TAA Resolve -> pHistCur (Linear FP16 HDR)
+	pRC->PushRenderTargetAndViewport( pHistCur, 0, 0, w, h );
+	pRC->DrawScreenSpaceRectangle( g_pMatTAAResolve, 0, 0, w, h,
+		0, 0, w - 1, h - 1, pSourceScene->GetActualWidth(), pSourceScene->GetActualHeight() );
+	pRC->PopRenderTargetAndViewport();
+
+	// Pass 1: Copy current R32F linear depth -> pDepthPrev for next-frame disocclusion check
+	ITexture *pDepthCur = GetDefRT_Depth();
+	if ( pDepthCur && !pDepthCur->IsError() )
+	{
+		pRC->PushRenderTargetAndViewport( pDepthPrev, 0, 0, w, h );
+		pRC->DrawScreenSpaceRectangle( g_pMatTAADepthCopy, 0, 0, w, h,
+			0, 0, w - 1, h - 1, pDepthCur->GetActualWidth(), pDepthCur->GetActualHeight() );
+		pRC->PopRenderTargetAndViewport();
+	}
+
+	pRC->SetFrameBufferCopyTexture( pSavedCopy, 0 );
+
+	s_matTAAPrevW2S = s_matTAACurW2S;
+	s_vecTAAPrevCamPos = s_vecTAACurCamPos;
+	s_vecTAAPrevCamFwd = s_vecTAACurCamFwd;
+	s_flTAAPrevFov = s_flTAACurFov;
+	s_iTAALastFrame = curFrame;
+	s_iTAALastW = w;
+	s_iTAALastH = h;
+	s_bTAAHistoryValid = true;
+	s_bHaveTAAPrevMat = true;
+
+	return pHistCur;
 }

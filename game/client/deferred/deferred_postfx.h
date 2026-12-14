@@ -20,6 +20,16 @@ void DeferredPostFX_Shutdown();	// the client goes away: the procedural texture 
 
 // new map: the eye starts adapted to the first frame
 void DeferredPostFX_Reset();
+void DeferredPostFX_ResetTAA();
+
+// Linear FP16 HDR Temporal Anti-Aliasing (TAA):
+//   - Call DeferredPostFX_ApplyTAAJitter() on worldView BEFORE SetupMain3DView / ProcessDeferredGlobals
+//   - Call DeferredPostFX_SetTAAViewMatrices() inside ProcessDeferredGlobals with the UNJITTERED matWorldToScreenTex
+//   - Call DeferredPostFX_DrawTAA() on finished Linear FP16 HDR pSceneRT BEFORE DoF & Tonemapping;
+//     returns the resolved ping-pong history RT (pass directly to DeferredPostFX_Draw, 0 extra copies!) or NULL on fallback.
+void DeferredPostFX_ApplyTAAJitter( CViewSetup &worldView );
+void DeferredPostFX_SetTAAViewMatrices( const Vector &origin, const Vector &fwd, float flFov, const VMatrix &matUnjitteredW2S );
+ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene, bool bHDRScene );
 
 // Flicker-free Linear FP16 HDR bokeh depth of field (runs before tonemapping)
 void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene = false );
