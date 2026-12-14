@@ -10,6 +10,7 @@
 #include "timecycle/env_timecycle.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/skybox_presets.h"
+#include "hl2rpm_forwardplus.h"
 
 #include "engine/IEngineSound.h"
 #include "soundflags.h"
@@ -223,8 +224,11 @@ void C_WeatherSystem::Update( float frametime )
 	CEnvWeather *pWeather = GetWeatherEntity();
 	const bool bStaticInteriorSky = pWeather != NULL
 		&& ( SkyProfile_Get( pWeather->GetSkyProfile() ).uFlags & SKYPROF_STATIC_INTERIOR ) != 0;
+	const bool bRendererSupportsWeather =
+		( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		|| ForwardPlus_IsEnabled();
 	const bool bWasActive = m_bActive;
-	m_bActive = pWeather != NULL && !bStaticInteriorSky && cl_weather.GetBool() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	m_bActive = pWeather != NULL && !bStaticInteriorSky && cl_weather.GetBool() && bRendererSupportsWeather;
 
 	if ( !m_bActive )
 	{
@@ -233,6 +237,8 @@ void C_WeatherSystem::Update( float frametime )
 		if ( bWasActive )
 		{
 			StopAudio();
+			m_flFlash = 0.0f;
+			m_flFlashLight = 0.0f;
 			WeatherPrecipInput_t none;
 			V_memset( &none, 0, sizeof( none ) );
 			m_Precip.Update( false, none );
@@ -249,6 +255,19 @@ void C_WeatherSystem::Update( float frametime )
 	UpdateWind( dt );
 	UpdateWetness( dt );
 	UpdateLightning( dt );
+	if ( ForwardPlus_IsEnabled() && !( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() ) )
+	{
+		// Keep rain/snow particle lighting and unbaked envmap scale darkened properly at dusk/night
+		// in Forward+ even if CDeferredLightGlobal::GetState() is not polled each frame.
+		const float flDay = SmoothStep01( ( m_flSunAltitude + 2.0f ) / 12.0f );
+		const float flSunTerm = flDay * Clamp( m_Current.flSunIntensity, 0.0f, 1.5f ) * Max( m_vecSunDir.z, 0.0f );
+		const float flAmbTerm = Lerp( m_flNightFactor, 0.35f, cl_weather_night_ambient.GetFloat() * 0.35f ) * Clamp( m_Current.flAmbientIntensity, 0.1f, 2.0f );
+		const float flMoonTerm = GetMoonLightScale() * Max( m_vecMoonDir.z, 0.0f );
+		const float flNow = flSunTerm + flAmbTerm + flMoonTerm + m_flFlash * 0.35f;
+		const float flRatio = flNow / 0.85f;
+		m_flParticleLightScale = powf( Clamp( flRatio, 0.015f, 1.5f ), 0.85f );
+		m_flEnvLightScale = Clamp( flRatio, 0.03f, 1.2f );
+	}
 	UpdateSkyExposure( dt );
 	UpdateAudio( dt );
 	UpdatePrecipitation();
@@ -635,8 +654,16 @@ void C_WeatherSystem::TriggerLightning( int iForceClass )
 	const float flVisibilityM = Lerp( clamp( m_Current.flRain, 0.0f, 1.0f ), 14000.0f, 5000.0f ) / Max( 1.0f, m_Current.flHaze * 0.5f );
 	m_flStrikeFade = expf( -flDist / flVisibilityM );
 
-	// direction: anywhere around, the glow shows low in the sky
-	const float flYaw = ( cl_weather_lightning_yaw.GetFloat() >= 0.0f ) ? DEG2RAD( cl_weather_lightning_yaw.GetFloat() ) : RandomFloat( 0.0f, 2.0f * M_PI_F );
+	// direction: explicit debug yaw if set; forced strikes (F1 / cl_weather_lightning) spawn ahead of camera so the bolt is visible;
+	// natural storm strikes spawn anywhere 360 deg around.
+	float flYawDeg;
+	if ( cl_weather_lightning_yaw.GetFloat() >= 0.0f )
+		flYawDeg = cl_weather_lightning_yaw.GetFloat();
+	else if ( bForced )
+		flYawDeg = AngleNormalize( MainViewAngles().y + RandomFloat( -22.0f, 22.0f ) );
+	else
+		flYawDeg = RandomFloat( 0.0f, 360.0f );
+	const float flYaw = DEG2RAD( flYawDeg );
 	const float flGlowElev = atanf( m_flStrikeCloudBase / flDist ) * 0.7f + DEG2RAD( 3.0f );
 	m_vecFlashDir.Init( cosf( flYaw ) * cosf( flGlowElev ), sinf( flYaw ) * cosf( flGlowElev ), sinf( flGlowElev ) );
 	// the scene is lit from the middle of the channel

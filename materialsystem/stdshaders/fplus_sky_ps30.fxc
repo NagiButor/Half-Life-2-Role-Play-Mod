@@ -1,0 +1,268 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: HL2RPM_FPLUS_SKY Pixel Shader (SM3.0)
+//          Single-pass dynamic 2-skybox crossfade (44 stock HL2/EP1/EP2/LC +
+//          17 hand-crafted fplus_* ToD skyboxes), independent azimuth Yaw rotation
+//          for Sky A & Sky B, crisp HDR sun/moon disks & glow, procedural twinkling
+//          night starfield, localized lightning cloud flash, and horizon fog blend.
+//          Uses exact verified Source engine/gl_warp.cpp rt/bk/lf/ft/up/dn axes!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+// Sky A 6 faces (rt, bk, lf, ft, up, dn) - sRGB read enabled
+sampler sSkyA_RT : register( s0 );
+sampler sSkyA_BK : register( s1 );
+sampler sSkyA_LF : register( s2 );
+sampler sSkyA_FT : register( s3 );
+sampler sSkyA_UP : register( s4 );
+sampler sSkyA_DN : register( s5 );
+
+// Sky B 6 faces (rt, bk, lf, ft, up, dn) - sRGB read enabled
+sampler sSkyB_RT : register( s6 );
+sampler sSkyB_BK : register( s7 );
+sampler sSkyB_LF : register( s8 );
+sampler sSkyB_FT : register( s9 );
+sampler sSkyB_UP : register( s10 );
+sampler sSkyB_DN : register( s11 );
+
+const float4 g_vecBlendRotA		: register( c0 );	// x=blend, y=cos(yawA), z=sin(yawA), w=exposure
+const float4 g_vecRotBStarTime	: register( c1 );	// x=cos(yawB), y=sin(yawB), z=starIntensity, w=curTime
+const float4 g_vecSunDir		: register( c2 );	// xyz=toSun, w=diskRadiusRad
+const float4 g_vecSunColor		: register( c3 );	// rgb=linear HDR sun color, w=glowIntensity
+const float4 g_vecMoonDir		: register( c4 );	// xyz=toMoon, w=diskRadiusRad
+const float4 g_vecMoonColor		: register( c5 );	// rgb=linear HDR moon color, w=glowIntensity
+const float4 g_vecFlashDir		: register( c6 );	// xyz=lightning dir, w=flashIntensity
+const float4 g_vecZenithTint	: register( c7 );	// rgb=zenith tint, w=overcastDesat
+const float4 g_vecHorizonTint	: register( c8 );	// rgb=horizon tint, w=horizonFogHeight
+const float4 g_vecFogColor		: register( c9 );	// rgb=linear horizon fog color, w=fogBlendStrength
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+	float3 vWorldRay	: TEXCOORD1;
+};
+
+float3 RotateYawZ( float3 d, float cYaw, float sYaw )
+{
+	// Shifts painted skybox azimuth by +yawDeg around +Z
+	return float3( d.x * cYaw + d.y * sYaw, -d.x * sYaw + d.y * cYaw, d.z );
+}
+
+// Exact Source engine/gl_warp.cpp 6-face cubemap lookup (rt=+X, lf=-X, bk=+Y, ft=-Y, up=+Z, dn=-Z)
+void ComputeSourceSkyFaceUV( float3 d, out int iFace, out float2 uv )
+{
+	const float3 a = abs( d );
+	float s = 0.0f;
+	float t = 0.0f;
+	if ( a.x >= a.y && a.x >= a.z )
+	{
+		const float invX = 1.0f / max( a.x, 1e-6f );
+		if ( d.x >= 0.0f )
+		{
+			iFace = 0; // rt (+X): (+1, -s, +t)
+			s = -d.y * invX;
+			t =  d.z * invX;
+		}
+		else
+		{
+			iFace = 2; // lf (-X): (-1, +s, +t)
+			s =  d.y * invX;
+			t =  d.z * invX;
+		}
+	}
+	else if ( a.y >= a.x && a.y >= a.z )
+	{
+		const float invY = 1.0f / max( a.y, 1e-6f );
+		if ( d.y >= 0.0f )
+		{
+			iFace = 1; // bk (+Y): (+s, +1, +t)
+			s =  d.x * invY;
+			t =  d.z * invY;
+		}
+		else
+		{
+			iFace = 3; // ft (-Y): (-s, -1, +t)
+			s = -d.x * invY;
+			t =  d.z * invY;
+		}
+	}
+	else
+	{
+		const float invZ = 1.0f / max( a.z, 1e-6f );
+		if ( d.z >= 0.0f )
+		{
+			iFace = 4; // up (+Z): (-t, -s, +1)
+			s = -d.y * invZ;
+			t = -d.x * invZ;
+		}
+		else
+		{
+			iFace = 5; // dn (-Z): (+t, -s, -1)
+			s = -d.y * invZ;
+			t =  d.x * invZ;
+		}
+	}
+	uv = clamp( float2( s * 0.5f + 0.5f, 0.5f - t * 0.5f ), 0.0005f, 0.9995f );
+}
+
+float3 SampleSkyA( float3 d )
+{
+	int f;
+	float2 uv;
+	ComputeSourceSkyFaceUV( d, f, uv );
+	const float4 uv0 = float4( uv, 0.0f, 0.0f );
+	if ( f == 0 ) return tex2Dlod( sSkyA_RT, uv0 ).rgb;
+	if ( f == 1 ) return tex2Dlod( sSkyA_BK, uv0 ).rgb;
+	if ( f == 2 ) return tex2Dlod( sSkyA_LF, uv0 ).rgb;
+	if ( f == 3 ) return tex2Dlod( sSkyA_FT, uv0 ).rgb;
+	if ( f == 4 ) return tex2Dlod( sSkyA_UP, uv0 ).rgb;
+	return tex2Dlod( sSkyA_DN, uv0 ).rgb;
+}
+
+float3 SampleSkyB( float3 d )
+{
+	int f;
+	float2 uv;
+	ComputeSourceSkyFaceUV( d, f, uv );
+	const float4 uv0 = float4( uv, 0.0f, 0.0f );
+	if ( f == 0 ) return tex2Dlod( sSkyB_RT, uv0 ).rgb;
+	if ( f == 1 ) return tex2Dlod( sSkyB_BK, uv0 ).rgb;
+	if ( f == 2 ) return tex2Dlod( sSkyB_LF, uv0 ).rgb;
+	if ( f == 3 ) return tex2Dlod( sSkyB_FT, uv0 ).rgb;
+	if ( f == 4 ) return tex2Dlod( sSkyB_UP, uv0 ).rgb;
+	return tex2Dlod( sSkyB_DN, uv0 ).rgb;
+}
+
+// Fast 3D hash for crisp twinkling night stars (zero texture needed)
+float3 Hash33( float3 p )
+{
+	p = frac( p * float3( 0.1031f, 0.1030f, 0.0973f ) );
+	p += dot( p, p.yxz + 33.33f );
+	return frac( ( p.xxy + p.yxx ) * p.zyx );
+}
+
+float3 EvaluateStars( float3 dir, float intensity, float curTime )
+{
+	if ( intensity <= 0.001f || dir.z <= 0.01f )
+		return 0.0f;
+
+	const float3 p = dir * 240.0f;
+	const float3 cell = floor( p );
+	const float3 f = frac( p ) - 0.5f;
+	const float3 rnd = Hash33( cell );
+
+	// Sparse bright stars (~2.5% of cells)
+	const float starProb = smoothstep( 0.972f, 0.999f, rnd.x );
+	const float3 jitter = ( rnd - 0.5f ) * 0.65f;
+	const float d2 = dot( f - jitter, f - jitter );
+	const float spot = exp2( -d2 * 48.0f );
+	const float twinkle = 0.72f + 0.28f * sin( curTime * ( 1.8f + rnd.y * 3.5f ) + rnd.z * 62.83f );
+	const float horizMask = smoothstep( 0.02f, 0.24f, dir.z );
+	const float3 starTint = lerp( float3( 0.80f, 0.88f, 1.00f ), float3( 1.00f, 0.93f, 0.80f ), rnd.y );
+	return starTint * ( starProb * spot * twinkle * horizMask * intensity * 1.65f );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float3 dir = normalize( In.vWorldRay );
+
+	// 1. Sample Sky A & Sky B with independent azimuth Yaw rotation
+	const float3 dirA = RotateYawZ( dir, g_vecBlendRotA.y, g_vecBlendRotA.z );
+	float3 sky = SampleSkyA( dirA );
+
+	const float flBlend = saturate( g_vecBlendRotA.x );
+	[branch]
+	if ( flBlend > 0.001f )
+	{
+		const float3 dirB = RotateYawZ( dir, g_vecRotBStarTime.x, g_vecRotBStarTime.y );
+		const float3 skyB = SampleSkyB( dirB );
+		sky = lerp( sky, skyB, flBlend );
+	}
+
+	// 2. Atmospheric Zenith / Horizon Tint & Overcast Desaturation
+	const float elevT = pow( saturate( dir.z ), 0.65f );
+	const float3 tint = lerp( g_vecHorizonTint.rgb, g_vecZenithTint.rgb, elevT );
+	sky *= tint;
+	if ( g_vecZenithTint.w > 0.001f )
+	{
+		const float lum = dot( sky, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		sky = lerp( sky, lum.xxx, saturate( g_vecZenithTint.w ) );
+	}
+
+	// 3. Horizon Fog Blend (melts distant geometry & horizon seams smoothly into skybox)
+	float fogMask = 0.0f;
+	if ( g_vecFogColor.w > 0.001f )
+	{
+		const float fogH = max( g_vecHorizonTint.w, 0.08f );
+		fogMask = ( 1.0f - smoothstep( -0.02f, fogH, dir.z ) ) * saturate( g_vecFogColor.w );
+		sky = lerp( sky, g_vecFogColor.rgb, fogMask );
+	}
+
+	// 4. Auto-Exposure-Aware HDR Sky Compression (Source HDR_TYPE_INTEGER safe!)
+	// Source's mat_hdr_level 2 bloom blows out sky pixels above ~0.52 linear to solid white.
+	// Keep night/dusk skies tracking auto-exposure while smoothly attenuating bright daytime,
+	// snow, and stock skies and compressing highlights via a hue-preserving shoulder
+	// (0.22..inf -> 0.22..0.48 linear = sRGB 128..183) so clouds stay rich & detailed while
+	// leaving full HDR headroom (>1.5 linear) for the crisp sun disk and lightning bolt!
+	sky = max( sky * g_vecBlendRotA.w, 0.0f );
+	const float effAutoExp = clamp( LINEAR_LIGHT_SCALE, 0.25f, 2.5f );
+	const float baseLum = dot( sky, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	const float dayMask = smoothstep( 0.06f, 0.35f, baseLum );
+	const float skyExpScale = lerp( effAutoExp, pow( effAutoExp, 0.25f ) * 0.58f, dayMask );
+	sky *= skyExpScale;
+
+	const float postLum = dot( sky, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	if ( postLum > 0.22f )
+	{
+		const float excess = postLum - 0.22f;
+		const float compLum = 0.22f + ( excess * 0.26f ) / ( excess + 0.26f );
+		sky *= ( compLum / max( postLum, 1e-5f ) );
+	}
+
+	// 5. Twinkling procedural night starfield (suppressed under overcast & horizon fog)
+	const float clearMask = 1.0f - saturate( g_vecZenithTint.w * 1.15f );
+	const float horizonClear = 1.0f - fogMask * 0.75f;
+	sky += EvaluateStars( dir, g_vecRotBStarTime.z * clearMask * horizonClear, g_vecRotBStarTime.w ) * lerp( 1.0f, effAutoExp, 0.45f );
+
+	// 6. Crisp HDR Sun Disk + Tight Mie Corona (both scaled by g_vecSunColor.w so locked stock skies add 0!)
+	const float aboveHorizon = smoothstep( -0.04f, 0.03f, dir.z );
+	const float sunStrength = saturate( g_vecSunColor.w );
+	if ( sunStrength > 0.001f && g_vecSunDir.z > -0.08f )
+	{
+		const float cosSun = saturate( dot( dir, normalize( g_vecSunDir.xyz ) ) );
+		const float diskAng = clamp( g_vecSunDir.w, 0.006f, 0.014f );
+		const float cosEdge = cos( diskAng );
+		const float cosCore = cos( diskAng * 0.72f );
+		const float disk = smoothstep( cosEdge, cosCore, cosSun );
+		const float corona = pow( cosSun, 768.0f ) * 0.45f + pow( cosSun, 64.0f ) * 0.07f;
+		const float sunMask = aboveHorizon * clearMask * horizonClear * sunStrength;
+		const float3 sunAdd = g_vecSunColor.rgb * ( disk * 1.85f + corona * 0.85f ) * sunMask;
+		sky += min( sunAdd, float3( 2.4f, 2.4f, 2.4f ) );
+	}
+
+	// 7. Crisp HDR Moon Disk + Subtle Lunar Halo (both scaled by g_vecMoonColor.w)
+	const float moonStrength = saturate( g_vecMoonColor.w );
+	if ( moonStrength > 0.001f && g_vecMoonDir.z > -0.05f )
+	{
+		const float cosMoon = saturate( dot( dir, normalize( g_vecMoonDir.xyz ) ) );
+		const float mAng = clamp( g_vecMoonDir.w, 0.009f, 0.018f );
+		const float mDisk = smoothstep( cos( mAng ), cos( mAng * 0.82f ), cosMoon );
+		const float mHalo = pow( cosMoon, 192.0f ) * 0.28f + pow( cosMoon, 24.0f ) * 0.04f;
+		const float moonMask = aboveHorizon * clearMask * horizonClear * moonStrength;
+		sky += g_vecMoonColor.rgb * ( mDisk * 1.45f + mHalo * 0.75f ) * moonMask;
+	}
+
+	// 8. Localized Lightning Cloud Flash (dramatic electric cloud highlight near bolt, never washes full sky white!)
+	if ( g_vecFlashDir.w > 0.001f )
+	{
+		const float flashCos = saturate( dot( dir, normalize( g_vecFlashDir.xyz ) ) );
+		const float flashSpread = 0.08f + 0.92f * pow( flashCos, 5.0f );
+		const float3 flashAdd = float3( 0.72f, 0.85f, 1.08f ) * ( g_vecFlashDir.w * 0.45f * flashSpread * smoothstep( -0.05f, 0.12f, dir.z ) * lerp( 1.0f, effAutoExp, 0.25f ) );
+		sky += min( flashAdd, float3( 0.65f, 0.74f, 0.90f ) );
+	}
+
+	sky = ( sky >= 0.0f ) ? min( sky, 8.0f ) : 0.0f;
+	return FinalOutput( float4( sky, 1.0f ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+}

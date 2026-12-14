@@ -23,6 +23,13 @@ bool DeferredWorldMesh_AlsoEngine();
 // current one - and the render stage the shadow pass). False = no meshes for this map: the
 // caller draws the world the engine's way.
 bool DeferredWorldMesh_DrawShadowCasters();
+// HL2RPM Forward+: draws static world + displacement shadow casters via SDK_DepthWrite
+// ($color_depth 0; opaque batch uses one shared SDK_DepthWrite material, each alpha-tested
+// material lazily caches one SDK_DepthWrite clone preserving $basetexture/$alphatest/$nocull).
+bool DeferredWorldMesh_DrawShadowCasters_DepthWrite();
+// HL2RPM Forward+: draws static world + displacement scene depth via SDK_DepthWrite
+// ($color_depth 1, writing eyeZ/4000 into R32F _rt_FPlusSceneDepth in a handful of draw calls).
+bool DeferredWorldMesh_DrawSceneDepth();
 // the meshes of this map are built (DeferredWorldMesh_DrawShadowCasters will draw the world)
 bool DeferredWorldMesh_IsReady();
 

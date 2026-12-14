@@ -3,6 +3,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/vgui/vgui_deferred.h"
 #include "deferred/vgui/vgui_editor_timecycle.h"
+#include "hl2rpm_forwardplus.h"
 
 #include "clientmode.h"
 #include "ienginevgui.h"
@@ -196,9 +197,12 @@ void CVGUILightEditor::ToggleEditor()
 			Warning( "LightEditor: must be in a map to open the deferred light editor.\n" );
 			return;
 		}
-		if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+		const bool bRendererSupported =
+			( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() )
+			|| ForwardPlus_IsEnabled();
+		if ( !bRendererSupported )
 		{
-			Warning( "LightEditor: deferred rendering is disabled (-nodeferred / r_deferred 0).\n" );
+			Warning( "LightEditor: requires Deferred (r_deferred 1) or Forward+ (r_forwardplus 1) mode.\n" );
 			return;
 		}
 		if ( !GetLightingEditor()->IsLightingEditorAllowed() )
@@ -262,6 +266,10 @@ void CVGUILightEditor::SyncVisibilityState( bool bVisible )
 			m_pMainControls->SetVisible( true );
 			m_pMainControls->Activate();
 			m_pMainControls->MoveToFront();
+
+			const bool bIsDeferred = ( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() );
+			if ( Panel *pDbgBox = m_pMainControls->FindChildByName( "cboxdbg" ) )
+				pDbgBox->SetEnabled( bIsDeferred );
 		}
 		vgui::surface()->SetCursor( vgui::dc_arrow );
 	}
@@ -452,7 +460,10 @@ void CVGUILightEditor::OnLightSelectionChangedFromChild()
 
 void CVGUILightEditor::OnEditGlobalLight()
 {
-	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+	const bool bRendererSupported =
+		( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		|| ForwardPlus_IsEnabled();
+	if ( !bRendererSupported )
 		return;
 	GetLightingEditor()->EnsureKVGlobalLight();
 	GetLightingEditor()->SetEditorActive( true, true, true );

@@ -1,0 +1,276 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Forward+ Unified Brush / World / Displacement Pixel Shader (SM3.0)
+//          - Bypasses stock midday $lightmap when .fpgi GI is active
+//          - 4-Cascade 4096x4096 CSM (s7) + 16 Dynamic Lights / 8 Shadowed Lamps (s8)
+//          - Wall-aware anti-leak .fpgi 3D L1 SH (s9) + Dual ToD PCC (s10/s11)
+//          - Live-switchable Full Source Phong (0) vs Lightweight Forward+ PBR (1)
+//          - Native MSAA, Flashlight (s12/s13), Wetness/RainMap (s14), s15 UNUSED!
+//
+//=============================================================================//
+
+// STATIC: "BUMPMAP"			"0..2"
+// STATIC: "BLENDED"			"0..1"
+// STATIC: "BLENDMODULATE"		"0..1"
+// STATIC: "ALPHATEST"			"0..1"
+// STATIC: "NOCULL"				"0..1"
+// STATIC: "FLASHLIGHT"			"0..1"
+
+// DYNAMIC: "SHADING_MODE"		"0..1"
+// DYNAMIC: "PIXELFOGTYPE"		"0..1"
+
+// SKIP: !$BLENDED && $BLENDMODULATE
+
+#include "fplus_common_fxc.h"
+
+// Per-material Samplers (s0..s6)
+sampler sBaseTexture		: register( s0 );	// $basetexture (sRGB)
+sampler sBaseTexture2		: register( s1 );	// $basetexture2 (WVT, sRGB)
+sampler sBumpMap			: register( s2 );	// $bumpmap (normal / ssbump)
+sampler sBump2OrEnvMask		: register( s3 );	// $bumpmap2 (BLENDED) OR $envmapmask (!BLENDED)
+sampler sDetail				: register( s4 );	// $detail
+sampler sBlendModulate		: register( s5 );	// $blendmodulatetexture (WVT)
+sampler sMRAO				: register( s6 );	// $mraotexture (R=AO, G=Roughness, B=Metalness)
+
+// Per-material Constants (c0..c14; strictly below engine c29..c31!)
+const float4 g_vecBaseTint			: register( c0 );	// rgb = linear $color*$color2, w = $alpha
+const float4 g_vecAlphaSelfIllum	: register( c1 );	// x = alphaTestRef, y = selfIllumMode (0/1/2), z = hasBump2, w = hasEnvMask
+const float4 g_vecSelfIllumTint		: register( c2 );	// rgb = linear $selfillumtint, w = detailBlendFactor
+const float4 g_vecDetailTintMode	: register( c3 );	// rgb = linear $detailtint, w = detailBlendMode
+const float4 g_vecPBRParams0		: register( c4 );	// x = roughness1, y = roughness2, z = metalness, w = dielectricF0
+const float4 g_vecPBRParams1		: register( c5 );	// x = shadingModel, y = transmission, z = glossMask, w = baseAlphaEnvmapMask
+const float4 g_vecPhongParams		: register( c6 );	// x = phongExp, y = phongBoost, z = normalAlphaEnvmapMask, w = glassMask
+const float4 g_vecFresnelRanges		: register( c7 );	// xyz = fresnelRanges, w = envmapFresnel
+const float4 g_vecEnvmapTint		: register( c8 );	// rgb = linear $envmaptint, w = hasEnvmap (0/1)
+const float4 g_vecEnvmapProps		: register( c9 );	// x = contrast, y = saturation, z = todBlendOverride (<0 global), w = hasParallax (0/1)
+const float4 g_vecCubemapOrigin		: register( c10 );	// xyz = $envmaporigin, w = wetnessMask
+const float4 g_vecOBB1				: register( c11 );
+const float4 g_vecOBB2				: register( c12 );
+const float4 g_vecOBB3				: register( c13 );
+const float4 g_vecColorMod			: register( c14 );	// rgb = dynamic color mod (linear), w = dynamic alpha mod
+const float4 g_vecBrushExtra		: register( c15 );	// x = hasMRAO (0/1), yzw = unused
+
+const float4 g_FogParams			: register( c27 );
+
+struct PS_INPUT
+{
+	float4 vTexCoord01		: TEXCOORD0;
+	float4 vWorldPos_ProjZ	: TEXCOORD1;
+	float3 vWorldNormal		: TEXCOORD2;
+#if BUMPMAP
+	float3 vWorldTangentS	: TEXCOORD3;
+	float3 vWorldTangentT	: TEXCOORD4;
+	float2 vBumpUV			: TEXCOORD5;
+#endif
+#if BLENDED
+	float4 vBlendUVs		: TEXCOORD6;
+	float4 vColor0			: COLOR0;
+#endif
+	float2 vScreenPos		: VPOS;
+#if NOCULL
+	float vFace				: VFACE;
+#endif
+};
+
+float FPlus_ModulatedBlend( float alpha, float2 modRG )
+{
+	const float minb = max( 0.0f, modRG.g - modRG.r );
+	const float maxb = min( 1.0f, modRG.g + modRG.r );
+	return smoothstep( minb, max( maxb, minb + 0.001f ), alpha );
+}
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uvBase = In.vTexCoord01.xy;
+	float4 baseSample = tex2D( sBaseTexture, uvBase );
+
+#if BLENDED
+	float blendFactor = In.vColor0.a;
+#if BLENDMODULATE
+	const float2 modRG = tex2D( sBlendModulate, In.vBlendUVs.zw ).rg;
+	blendFactor = FPlus_ModulatedBlend( blendFactor, modRG );
+#endif
+	const float4 base2 = tex2D( sBaseTexture2, In.vBlendUVs.xy );
+	baseSample = lerp( baseSample, base2, blendFactor );
+#endif
+
+#if ALPHATEST
+	clip( baseSample.a - g_vecAlphaSelfIllum.x );
+#endif
+
+	const float baseAlpha = baseSample.a;
+	float3 albedo = baseSample.rgb * g_vecBaseTint.rgb * g_vecColorMod.rgb;
+	const float outAlpha = saturate( baseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
+
+	[branch]
+	if ( g_vecSelfIllumTint.w > 0.001f )
+	{
+		const float4 det = tex2Dlod( sDetail, float4( In.vTexCoord01.zw, 0.0f, 0.0f ) );
+		const float detMode = g_vecDetailTintMode.w;
+		const float detFactor = g_vecSelfIllumTint.w;
+		if ( detMode < 0.5f )
+		{
+			// Mode 0: Decal Modulate (mod2x)
+			albedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), det.rgb * 2.0f * g_vecDetailTintMode.rgb, detFactor );
+		}
+		else if ( detMode < 1.5f )
+		{
+			// Mode 1: Additive
+			albedo += det.rgb * g_vecDetailTintMode.rgb * detFactor;
+		}
+		else
+		{
+			// Mode 2+: Alpha blend
+			albedo = lerp( albedo, det.rgb * g_vecDetailTintMode.rgb, saturate( det.a * detFactor ) );
+		}
+	}
+	albedo = max( albedo, 0.0f );
+
+	// --- Normal & Micro-AO ---
+	float bumpAlpha = 1.0f;
+	float matAO = 1.0f;
+	float3 geomN = normalize( In.vWorldNormal );
+#if BUMPMAP
+	float4 bumpS = tex2D( sBumpMap, In.vBumpUV );
+#if BLENDED
+	if ( g_vecAlphaSelfIllum.z > 0.5f )
+	{
+		const float4 bumpS2 = tex2D( sBump2OrEnvMask, In.vBlendUVs.xy );
+		bumpS = lerp( bumpS, bumpS2, blendFactor );
+	}
+#endif
+	bumpAlpha = bumpS.a;
+
+	float3 tangentN;
+#if BUMPMAP == 1
+	const float3 rawTN = bumpS.rgb * 2.0f - 1.0f;
+	const float rawTN2 = dot( rawTN, rawTN );
+	tangentN = ( rawTN2 > 1e-6f ) ? ( rawTN * rsqrt( rawTN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
+#else
+	// Source $ssbump directional basis reconstruction + micro-AO
+	const float3 rawSS = bumpBasis[0] * bumpS.x + bumpBasis[1] * bumpS.y + bumpBasis[2] * bumpS.z;
+	const float rawSS2 = dot( rawSS, rawSS );
+	tangentN = ( rawSS2 > 1e-6f ) ? ( rawSS * rsqrt( rawSS2 ) ) : float3( 0.0f, 0.0f, 1.0f );
+	matAO = saturate( dot( bumpS.rgb, float3( 0.3333f, 0.3333f, 0.3333f ) ) * 1.45f );
+#endif
+	const float lenS = dot( In.vWorldTangentS, In.vWorldTangentS );
+	const float lenT = dot( In.vWorldTangentT, In.vWorldTangentT );
+	float3 worldN = geomN;
+	if ( lenS > 1e-4f && lenT > 1e-4f )
+	{
+		const float3 rawWN = Vec3TangentToWorld( tangentN, geomN, In.vWorldTangentS * rsqrt( lenS ), In.vWorldTangentT * rsqrt( lenT ) );
+		const float rawWN2 = dot( rawWN, rawWN );
+		worldN = ( rawWN2 > 1e-6f ) ? ( rawWN * rsqrt( rawWN2 ) ) : geomN;
+	}
+#else
+	float3 worldN = geomN;
+#endif
+
+#if NOCULL
+	const float faceSign = ( In.vFace >= 0.0f ) ? 1.0f : -1.0f;
+	worldN *= faceSign;
+	geomN *= faceSign;
+#endif
+
+	// Envmap mask (when !BLENDED and $envmapmask is bound on s3)
+	float envMaskVal = 1.0f;
+	float envMaskAlpha = 1.0f;
+#if !BLENDED
+	if ( g_vecAlphaSelfIllum.w > 0.5f )
+	{
+		const float4 em = tex2D( sBump2OrEnvMask, uvBase );
+		envMaskVal = dot( em.rgb, float3( 0.3333f, 0.3333f, 0.3333f ) );
+		envMaskAlpha = em.a;
+	}
+#endif
+	if ( g_vecPBRParams1.w > 0.5f )
+		envMaskVal *= ( 1.0f - baseAlpha );
+	if ( g_vecPhongParams.z > 0.5f )
+		envMaskVal *= bumpAlpha;
+
+	// Build unified FPlusSurface_t
+	FPlusSurface_t surf;
+	surf.worldPos = In.vWorldPos_ProjZ.xyz;
+	surf.N = worldN;
+	const float3 toEye = g_vecEyePosTime.xyz - surf.worldPos;
+	surf.V = toEye * rsqrt( max( dot( toEye, toEye ), 1e-6f ) );
+	surf.screenPos = In.vScreenPos;
+	surf.albedo = albedo;
+
+	// PBR parameters
+	float roughness = g_vecPBRParams0.x;
+#if BLENDED
+	roughness = lerp( g_vecPBRParams0.x, g_vecPBRParams0.y, blendFactor );
+#endif
+	float metalness = g_vecPBRParams0.z;
+#if SHADING_MODE == 1
+	[branch]
+	if ( g_vecBrushExtra.x > 0.5f )
+	{
+		const float3 mrao = tex2Dlod( sMRAO, float4( uvBase, 0.0f, 0.0f ) ).rgb;
+		matAO *= mrao.r;
+		roughness = clamp( mrao.g, 0.04f, 1.0f );
+		metalness = saturate( mrao.b );
+	}
+	else
+	{
+		if ( g_vecPBRParams1.z > 0.5f )
+		{
+			const float g1 = ( 1.0f - roughness ) * bumpAlpha;
+			roughness = clamp( 1.0f - g1, 0.04f, 1.0f );
+			metalness *= bumpAlpha;
+		}
+		if ( g_vecPhongParams.w > 0.5f )
+		{
+			// Glass facade mask (windows on building facades)
+			roughness = lerp( roughness, 0.08f, envMaskVal );
+		}
+	}
+#endif
+	surf.roughness = clamp( roughness, 0.04f, 1.0f );
+	surf.metalness = saturate( metalness );
+	surf.dielectricF0 = g_vecPBRParams0.w;
+	surf.ao = saturate( matAO );
+	surf.shadingModel = (int)( g_vecPBRParams1.x + 0.5f );
+	surf.transmission = g_vecPBRParams1.y;
+
+	// Phong parameters
+	surf.phongExp = g_vecPhongParams.x;
+	surf.phongBoost = g_vecPhongParams.y;
+	surf.phongMask = envMaskVal;
+	surf.fresnelRanges = g_vecFresnelRanges.xyz;
+	surf.phongAlbedoTint = 0.0f;
+	surf.halfLambert = 0.0f;
+	surf.wetnessMask = g_vecCubemapOrigin.w;
+	surf.wetEnvBoost = 0.0f;
+
+	float3 litColor;
+#if FLASHLIGHT
+	litColor = FPlus_EvaluateFlashlight( surf );
+#else
+	float3 indirectIrrad;
+	int csmCascadeIdx;
+	litColor = FPlus_EvaluateBaseLighting( surf, geomN, indirectIrrad, csmCascadeIdx );
+	litColor = FPlus_EvaluateEnvAndDebug(
+		surf, geomN, litColor, indirectIrrad, csmCascadeIdx,
+		envMaskVal, g_vecEnvmapTint.rgb, g_vecEnvmapProps.x, g_vecEnvmapProps.y,
+		g_vecFresnelRanges.w, ( g_vecEnvmapTint.w > 0.5f ), ( g_vecEnvmapProps.w > 0.5f ),
+		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z,
+		0.0f, 4.0f, 0.0f, float3( 1.0f, 1.0f, 1.0f ) );
+
+	// Self-illumination ($selfillum / $selfillum_envmapmask_alpha)
+	if ( g_vecAlphaSelfIllum.y > 0.5f )
+	{
+		const float siMask = ( g_vecAlphaSelfIllum.y > 1.5f ) ? envMaskAlpha : baseAlpha;
+		const float3 selfIllum = albedo * g_vecSelfIllumTint.rgb;
+		litColor = lerp( litColor, max( litColor, selfIllum ), saturate( siMask ) );
+	}
+#endif
+
+	const float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_vecEyePosTime.xyz, surf.worldPos, In.vWorldPos_ProjZ.w );
+#if FLASHLIGHT
+	return FinalOutput( float4( litColor, outAlpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR );
+#else
+	return FPlus_FinalizeBaseOutput( litColor, outAlpha, fogFactor, PIXELFOGTYPE );
+#endif
+}

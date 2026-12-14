@@ -184,6 +184,11 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     <ClCompile Include="hl2rpm_smaa.cpp" />
     <ClCompile Include="hl2rpm_postfx.cpp" />
     <ClCompile Include="hl2rpm_csm.cpp" />
+    <ClCompile Include="fplus_brush.cpp" />
+    <ClCompile Include="fplus_model.cpp" />
+    <ClCompile Include="fplus_gi_blend.cpp" />
+    <ClCompile Include="fplus_sky.cpp" />
+    <ClCompile Include="fplus_volumetrics.cpp" />
     <ClCompile Include="hl2rpm_depthalpha.cpp" />
     <ClCompile Include="weather_motes.cpp" />
     <ClCompile Include="deferred_decal.cpp" />

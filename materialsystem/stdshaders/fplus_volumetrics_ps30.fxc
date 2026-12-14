@@ -1,0 +1,634 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: FPLUS_VOLUMETRICS Pixel Shader (SM3.0, 5 modes)
+//   MODE 0: Quarter-Res Volumetric Sun/Moon Shafts (4-CSM + RainMap Indoor Dust)
+//   MODE 1: Quarter-Res Dynamic Point & Spot Light Volumetrics (1-pass, LampAtlas)
+//   MODE 2: Full-Res 4-Tap Depth-Aware Bilateral Upsample + Additive Blend
+//   MODE 3: 2x2 Min-Non-Sky Depth Downsample (preserves eyeZ/4000, 0=sky)
+//   MODE 4: 7-Tap Separable Depth-Aware Bilateral Blur (quarter-res H/V)
+//
+//=============================================================================//
+
+// STATIC: "MODE" "0..4"
+
+#include "common_ps_fxc.h"
+
+float FPlusVol_IGN( float2 p )
+{
+	return frac( 52.9829189f * frac( dot( p, float2( 0.06711056f, 0.00583715f ) ) ) );
+}
+
+float FPlusVol_PhaseHG( float g, float cosTheta )
+{
+	const float g2 = g * g;
+	const float denom = max( 1.0f + g2 - 2.0f * g * cosTheta, 0.02f );
+	return ( 1.0f - g2 ) / ( denom * sqrt( denom ) ) * ( 1.0f / ( 4.0f * 3.14159265f ) );
+}
+
+float FPlusVol_LightFalloff( float flDist, float flRadius, float flPower )
+{
+	const float x = saturate( flDist / max( flRadius, 1.0f ) );
+	const float x2 = x * x;
+	const float x4 = x2 * x2;
+	if ( flPower < 0.0f )
+	{
+		const float k = max( -flPower, 576.0f );
+		const float w = 1.0f - x4;
+		return ( k + 10000.0f ) / ( k + flDist * flDist ) * w * w;
+	}
+	return pow( max( 1.0f - x, 1e-6f ), max( flPower, 0.01f ) ) * ( 1.0f - x4 * x4 );
+}
+
+// ============================================================================
+// MODE 0: Quarter-Res Volumetric Sun / Moon Shafts
+// ============================================================================
+#if MODE == 0
+
+sampler sDepthQuarter		: register( s0 );	// _rt_FPlusDepthQuarter (eyeZ / 4000, 0 = sky)
+sampler sCSMAtlas			: register( s1 );	// _rt_FPlusCSMAtlas (4096x4096 HW PCF)
+sampler sRainMap			: register( s2 );	// _rt_FPlusRainMap (1024x1024 HW PCF)
+
+const float4 g_vecEyePos		: register( c0 );	// xyz=eyePos, w=sceneDepthScale (4000.0)
+const float4 g_vecSunDir		: register( c1 );	// xyz=toSun, w=nightFactor
+const float4x3 g_matCSM[4]		: register( c2 );	// c2..c13
+const float4 g_vecCSMUV[4]		: register( c14 );	// c14..c17
+const float4 g_vecSunColor		: register( c18 );	// rgb=linear sun color, w=sunEnabled
+const float4 g_vecFogParams		: register( c19 );	// x=density/1000, y=falloff/1000, z=baseZ, w=volStrength
+const float4 g_vecVolParams		: register( c20 );	// x=steps, y=maxDist, z=curTime, w=indoorDustExtinction
+const float4 g_matRainMap[3]	: register( c21 );	// c21..c23
+const float4 g_vecRainInfo		: register( c24 );	// x=rainDepthMargin, y=rainMapValid, z=activeCascades, w=csmValid
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+	float3 vWorldRay	: TEXCOORD1;
+	float2 vScreenPos	: VPOS;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	if ( g_vecSunColor.w < 0.5f || g_vecRainInfo.w < 0.5f )
+		return float4( 0.0f, 0.0f, 0.0f, 1.0f );
+
+	const float rawD = tex2Dlod( sDepthQuarter, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+	const bool bIsSky = ( rawD <= 0.0001f );
+	const float rayLen = length( In.vWorldRay );
+	const float3 rd = In.vWorldRay / max( rayLen, 1e-5f );
+
+	const float maxDist = max( g_vecVolParams.y, 500.0f );
+	const float eyeZ = rawD * g_vecEyePos.w;
+	const float dist = bIsSky ? maxDist : min( eyeZ * rayLen, maxDist );
+
+	const float steps = clamp( g_vecVolParams.x, 4.0f, 18.0f );
+	const float invSteps = 1.0f / steps;
+	const float jitter = FPlusVol_IGN( In.vScreenPos );
+
+	const float k = g_vecFogParams.y * 0.001f;
+	const float kLog2 = k * 1.442695f;
+	const float nightFactor = saturate( g_vecSunDir.w );
+	const float volStrength = max( g_vecFogParams.w, lerp( 0.16f, 0.08f, nightFactor ) );
+	const float sigma0 = ( 0.00010f + g_vecFogParams.x * 0.00032f ) * volStrength;
+
+	// Hoist affine world -> 4-cascade CSM + rainmap projections outside raymarch loop
+	const float4 ro4 = float4( g_vecEyePos.xyz, 1.0f );
+	const float4 rd4 = float4( rd, 0.0f );
+	float3 csmStart[4];
+	float3 csmStep[4];
+	float4 csmBounds[4];
+	[unroll]
+	for ( int c = 0; c < 4; ++c )
+	{
+		const float3 s0 = mul( ro4, g_matCSM[c] );
+		const float3 st = mul( rd4, g_matCSM[c] );
+		csmStart[c] = float3( s0.xy * g_vecCSMUV[c].zw + g_vecCSMUV[c].xy, s0.z - 0.0005f );
+		csmStep[c] = float3( st.xy * g_vecCSMUV[c].zw, st.z );
+		csmBounds[c] = float4(
+			g_vecCSMUV[c].xy + g_vecCSMUV[c].zw * 0.003f,
+			g_vecCSMUV[c].xy + g_vecCSMUV[c].zw * 0.997f );
+	}
+
+	const bool bHasRain = ( g_vecRainInfo.y > 0.5f && g_vecVolParams.w > 0.00001f );
+	const float3 rainStart = float3( dot( g_matRainMap[0], ro4 ), dot( g_matRainMap[1], ro4 ), dot( g_matRainMap[2], ro4 ) );
+	const float3 rainStep = float3( dot( g_matRainMap[0].xyz, rd ), dot( g_matRainMap[1].xyz, rd ), dot( g_matRainMap[2].xyz, rd ) );
+	const int iNumCascades = clamp( (int)( g_vecRainInfo.z + 0.5f ), 1, 4 );
+
+	float inscatter = 0.0f;
+	float inscatterDust = 0.0f;
+	float opticalDepth = 0.0f;
+	const int iSteps = (int)( steps + 0.5f );
+
+	[loop]
+	for ( int i = 0; i < 18 && i < iSteps; ++i )
+	{
+		const float u0 = (float)i * invSteps;
+		const float u1 = (float)( i + 1 ) * invSteps;
+		const float uj = ( (float)i + jitter ) * invSteps;
+		const float f0 = lerp( u0, u0 * u0, 0.55f );
+		const float f1 = lerp( u1, u1 * u1, 0.55f );
+		const float fj = lerp( uj, uj * uj, 0.55f );
+		const float t = dist * fj;
+		const float dt = dist * ( f1 - f0 );
+
+		const float pz = g_vecEyePos.z + rd.z * t;
+		const float sigmaFog = sigma0 * exp2( -kLog2 * max( pz - g_vecFogParams.z, 0.0f ) );
+
+		float covered = 0.0f;
+		float sigmaDust = 0.0f;
+		if ( bHasRain )
+		{
+			const float3 ruvz = rainStart + rainStep * t;
+			if ( ruvz.x >= 0.0f && ruvz.x <= 1.0f && ruvz.y >= 0.0f && ruvz.y <= 1.0f && ruvz.z >= 0.0f && ruvz.z <= 1.0f )
+				covered = 1.0f - tex2Dlod( sRainMap, float4( ruvz.xy, ruvz.z - g_vecRainInfo.x, 0.0f ) ).x;
+			if ( covered > 0.001f )
+			{
+				const float3 wp = g_vecEyePos.xyz + rd * t;
+				const float swirl = 1.0f + 0.22f * sin( wp.x * 0.015f + g_vecVolParams.z * 0.14f + cos( wp.y * 0.018f - wp.z * 0.014f ) );
+				sigmaDust = g_vecVolParams.w * covered * swirl;
+			}
+		}
+
+		// Tightest CSM cascade visibility lookup
+		float lit = ( covered > 0.5f ) ? 0.0f : 1.0f;
+		const float3 uvz0 = csmStart[0] + csmStep[0] * t;
+		if ( all( uvz0.xy > csmBounds[0].xy ) && all( uvz0.xy < csmBounds[0].zw ) && uvz0.z >= -0.0005f && uvz0.z <= 0.9995f )
+		{
+			lit = tex2Dlod( sCSMAtlas, float4( uvz0, 0.0f ) ).x;
+		}
+		else if ( iNumCascades >= 2 )
+		{
+			const float3 uvz1 = csmStart[1] + csmStep[1] * t;
+			if ( all( uvz1.xy > csmBounds[1].xy ) && all( uvz1.xy < csmBounds[1].zw ) && uvz1.z >= -0.0005f && uvz1.z <= 0.9995f )
+			{
+				lit = tex2Dlod( sCSMAtlas, float4( uvz1, 0.0f ) ).x;
+			}
+			else if ( iNumCascades >= 3 )
+			{
+				const float3 uvz2 = csmStart[2] + csmStep[2] * t;
+				if ( all( uvz2.xy > csmBounds[2].xy ) && all( uvz2.xy < csmBounds[2].zw ) && uvz2.z >= -0.0005f && uvz2.z <= 0.9995f )
+				{
+					lit = tex2Dlod( sCSMAtlas, float4( uvz2, 0.0f ) ).x;
+				}
+				else if ( iNumCascades >= 4 )
+				{
+					const float3 uvz3 = csmStart[3] + csmStep[3] * t;
+					if ( all( uvz3.xy > csmBounds[3].xy ) && all( uvz3.xy < csmBounds[3].zw ) && uvz3.z >= -0.0005f && uvz3.z <= 0.9995f )
+					{
+						lit = tex2Dlod( sCSMAtlas, float4( uvz3, 0.0f ) ).x;
+					}
+				}
+			}
+		}
+
+		const float T = exp2( -opticalDepth * 1.442695f );
+		inscatter += T * sigmaFog * lit * dt;
+		inscatterDust += T * sigmaDust * lit * dt;
+		opticalDepth += ( sigmaFog + sigmaDust ) * dt;
+	}
+
+	const float cosTheta = dot( rd, g_vecSunDir.xyz );
+	const float phaseDust  = 0.55f * FPlusVol_PhaseHG( 0.25f, cosTheta ) + 0.45f * FPlusVol_PhaseHG( 0.50f, cosTheta );
+	const float phaseShaft = 0.28f * FPlusVol_PhaseHG( 0.22f, cosTheta ) + 0.52f * FPlusVol_PhaseHG( 0.55f, cosTheta ) + 0.20f * FPlusVol_PhaseHG( 0.74f, cosTheta );
+	const float phaseSky   = 0.27f * FPlusVol_PhaseHG( 0.24f, cosTheta ) + 0.55f * FPlusVol_PhaseHG( 0.56f, cosTheta ) + 0.18f * FPlusVol_PhaseHG( 0.76f, cosTheta );
+	const float distRamp = smoothstep( 45.0f, 320.0f, dist );
+	const float phaseGeo = lerp( lerp( phaseDust, phaseShaft, 0.45f + 0.55f * distRamp ), phaseSky, smoothstep( maxDist * 0.55f, maxDist, dist ) );
+	const float phase = bIsSky ? phaseSky : phaseGeo;
+
+	const float fogPresence = saturate( g_vecFogParams.x * 2.5f + g_vecFogParams.w * 0.6f );
+	const float nightBoost = lerp( 1.0f, lerp( 0.50f, 2.0f, fogPresence ), nightFactor );
+	const float3 lightTint = lerp( float3( 1.0f, 1.0f, 1.0f ), float3( 0.78f, 0.90f, 1.20f ), nightFactor );
+	float3 light = g_vecSunColor.rgb * lightTint * ( phase * inscatter + phaseDust * inscatterDust ) * ( 1.05f * nightBoost );
+	// Tight luminance-preserving HDR shoulder (asymptotic cap ~0.35 lin -> rich golden shafts, zero cloud whiteout!)
+	const float lightLum = dot( light, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	light /= ( 1.0f + 2.85f * lightLum );
+	light = ( light >= 0.0f ) ? min( light, 0.75f ) : 0.0f;
+
+	return float4( light, 1.0f );
+}
+
+// ============================================================================
+// MODE 1: Quarter-Res Dynamic Point & Spot Light Volumetrics (Fast 6-Light Unrolled)
+// ============================================================================
+#elif MODE == 1
+
+sampler sDepthQuarter			: register( s0 );	// _rt_FPlusDepthQuarter (eyeZ / 4000, 0 = sky)
+sampler sLampAtlas				: register( s1 );	// _rt_FPlusLampAtlas (2048x2048 HW PCF)
+
+const float4 g_vecEyePos		: register( c0 );	// xyz=eyePos, w=sceneDepthScale (4000.0)
+const float4 g_vecLightVolP		: register( c1 );	// x=maxSteps, y=curTime, z=intensityFogBoost, w=volLightCount (0..6)
+const float4 g_vecLightVolSh	: register( c2 );	// x=volShadowCount (0..6)
+
+const float4 g_vecLights[24]	: register( c64 );	// 6 volumetric lights x 4 (shadowed first!)
+const float4 g_matLampShadow[24]: register( c96 );	// 6 pre-baked atlas-space 4x4 shadow matrices
+const float4 g_vecLampClamp[6]	: register( c120 );	// xy=uvMin, zw=uvMax
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+	float3 vWorldRay	: TEXCOORD1;
+	float2 vScreenPos	: VPOS;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const int iLightCount = clamp( (int)( g_vecLightVolP.w + 0.5f ), 0, 6 );
+	if ( iLightCount <= 0 )
+		return float4( 0.0f, 0.0f, 0.0f, 1.0f );
+
+	const float rawD = tex2Dlod( sDepthQuarter, float4( In.vTexCoord, 0.0f, 0.0f ) ).x;
+	const float rayLen = length( In.vWorldRay );
+	const float3 rd = In.vWorldRay / max( rayLen, 1e-5f );
+	const float flSceneDist = ( rawD <= 0.0001f ) ? 6000.0f : ( rawD * g_vecEyePos.w * rayLen );
+
+	const int iMaxSteps = clamp( (int)( g_vecLightVolP.x + 0.5f ), 6, 16 );
+	const float fMaxSteps = (float)iMaxSteps;
+	const int iShadowCount = clamp( (int)( g_vecLightVolSh.x + 0.5f ), 0, 6 );
+	const float jitter = FPlusVol_IGN( In.vScreenPos );
+	const float flTime = g_vecLightVolP.y;
+	const float flGlobalScale = g_vecLightVolP.z;
+	const float4 ro4 = float4( g_vecEyePos.xyz, 1.0f );
+	const float4 rd4 = float4( rd, 0.0f );
+
+	float3 totalVol = 0.0f;
+
+	// Unrolled over up to 6 active volumetric lights (zero ps_3_0 constant-array cmp-mux chains!)
+	[unroll]
+	for ( int l = 0; l < 6; ++l )
+	{
+		[branch]
+		if ( l < iLightCount )
+		{
+			const int bReg = l * 4;
+			const float4 posRad  = g_vecLights[ bReg + 0 ];
+			const float4 diffPow = g_vecLights[ bReg + 1 ];
+			const float4 volMeta = g_vecLights[ bReg + 2 ]; // x=volStr, y=hasShadow, z=srcRad, w=cosOuter
+			const float4 spotDir = g_vecLights[ bReg + 3 ];
+
+			const float rad = max( posRad.w, 1.0f );
+			const float3 oc = g_vecEyePos.xyz - posRad.xyz;
+			const float b = dot( oc, rd );
+			const float c = dot( oc, oc ) - rad * rad;
+			const float disc = b * b - c;
+
+			[branch]
+			if ( disc > 1e-4f )
+			{
+				const float sq = sqrt( disc );
+				float tStart = max( 0.0f, -b - sq );
+				float tEnd = min( flSceneDist, -b + sq );
+
+				const bool bSpot = ( spotDir.w > -1.5f );
+				const float3 spotFwd = -spotDir.xyz;
+				const float cosOuter = clamp( volMeta.w, 0.02f, 0.999f );
+				const float cosInner = max( spotDir.w, cosOuter + 0.01f );
+				bool bValid = ( tEnd > tStart + 0.5f );
+
+				// Exact analytical ray-cone tightening for spotlights (skips marching empty air outside cone!)
+				if ( bSpot && bValid )
+				{
+					const float dD = dot( rd, spotFwd );
+					const float coD = dot( oc, spotFwd );
+					if ( abs( dD ) > 1e-5f )
+					{
+						const float tPl = -coD / dD;
+						if ( dD > 0.0f ) tStart = max( tStart, tPl );
+						else tEnd = min( tEnd, tPl );
+					}
+					else if ( coD < 0.0f )
+					{
+						bValid = false;
+					}
+
+					if ( bValid && ( tEnd > tStart + 0.5f ) )
+					{
+						const float cosBound = max( cosOuter - 0.025f, 0.02f );
+						const float cos2 = cosBound * cosBound;
+						const float qa = dD * dD - cos2;
+						const float qb = dD * coD - b * cos2;
+						const float qc = coD * coD - ( c + rad * rad ) * cos2;
+						const float qDisc = qb * qb - qa * qc;
+
+						if ( abs( qa ) > 1e-4f && qDisc > 0.0f )
+						{
+							const float qSq = sqrt( qDisc );
+							float r0 = ( -qb - qSq ) / qa;
+							float r1 = ( -qb + qSq ) / qa;
+							if ( r0 > r1 ) { float tmp = r0; r0 = r1; r1 = tmp; }
+							if ( qa < 0.0f )
+							{
+								tStart = max( tStart, r0 );
+								tEnd = min( tEnd, r1 );
+							}
+							else
+							{
+								const float h0 = coD + r0 * dD;
+								const float h1 = coD + r1 * dD;
+								if ( h0 >= 0.0f && h1 < 0.0f ) tEnd = min( tEnd, r0 );
+								else if ( h1 >= 0.0f && h0 < 0.0f ) tStart = max( tStart, r1 );
+								else if ( h0 < 0.0f && h1 < 0.0f ) bValid = false;
+							}
+						}
+						else if ( abs( qa ) <= 1e-4f && abs( qb ) > 1e-5f )
+						{
+							const float tRoot = -qc / ( 2.0f * qb );
+							if ( qb > 0.0f ) tStart = max( tStart, tRoot );
+							else tEnd = min( tEnd, tRoot );
+						}
+						else if ( qa < 0.0f && qDisc <= 0.0f )
+						{
+							bValid = false;
+						}
+					}
+					bValid = bValid && ( tEnd > tStart + 0.5f );
+				}
+
+				[branch]
+				if ( bValid )
+				{
+					const float pathLen = tEnd - tStart;
+					const float chordFrac = saturate( pathLen / ( rad * 1.15f ) );
+					const int iSteps = clamp( (int)ceil( fMaxSteps * sqrt( chordFrac ) ), 6, iMaxSteps );
+					const float dt = pathLen / (float)iSteps;
+					const float sigmaS = 0.00016f * flGlobalScale * volMeta.x;
+					const float sigmaT = 0.00022f * flGlobalScale * volMeta.x;
+					const float stepT = exp2( -sigmaT * dt * 1.442695f );
+
+					const bool bShadow = ( l < iShadowCount );
+					float4 shStart = 0.0f;
+					float4 shStep = 0.0f;
+					float4 shClamp = float4( 0.0f, 0.0f, 1.0f, 1.0f );
+					if ( bShadow )
+					{
+						const int mBase = l * 4;
+						shStart = float4(
+							dot( ro4, g_matLampShadow[ mBase + 0 ] ),
+							dot( ro4, g_matLampShadow[ mBase + 1 ] ),
+							dot( ro4, g_matLampShadow[ mBase + 2 ] ),
+							dot( ro4, g_matLampShadow[ mBase + 3 ] ) );
+						shStep = float4(
+							dot( rd4, g_matLampShadow[ mBase + 0 ] ),
+							dot( rd4, g_matLampShadow[ mBase + 1 ] ),
+							dot( rd4, g_matLampShadow[ mBase + 2 ] ),
+							dot( rd4, g_matLampShadow[ mBase + 3 ] ) );
+						shClamp = g_vecLampClamp[ l ];
+					}
+
+					const float cosInnerSoft = max( lerp( cosOuter, cosInner, 0.85f ), cosOuter + 0.005f );
+					const float rad2 = rad * rad;
+					float accum = 0.0f;
+					float trans = 1.0f;
+					float t = tStart + dt * jitter;
+
+					// Zero `break;` statements inside ps_3_0 [loop] (avoids D3DCompiler_47 break_ne NOP bug!)
+					[loop]
+					for ( int s = 0; s < 16 && s < iSteps && trans >= 0.02f; ++s )
+					{
+						const float3 wp = g_vecEyePos.xyz + rd * t;
+						const float3 toL = posRad.xyz - wp;
+						const float d2 = dot( toL, toL );
+						if ( d2 > 1.0f && d2 < rad2 )
+						{
+							const float invD = rsqrt( d2 );
+							const float dist = d2 * invD;
+							const float3 L = toL * invD;
+
+							float cone = 1.0f;
+							if ( bSpot )
+								cone = smoothstep( cosOuter, cosInnerSoft, dot( spotDir.xyz, L ) );
+
+							if ( cone > 0.001f )
+							{
+								float vis = 1.0f;
+								if ( bShadow )
+								{
+									const float4 p4 = shStart + shStep * t;
+									if ( p4.w > 1e-4f )
+									{
+										const float3 uvzL = p4.xyz / p4.w;
+										if ( uvzL.x > shClamp.x && uvzL.x < shClamp.z && uvzL.y > shClamp.y && uvzL.y < shClamp.w && uvzL.z > 0.0f && uvzL.z < 1.0f )
+											vis = tex2Dlod( sLampAtlas, float4( uvzL, 0.0f ) ).x;
+										else
+											vis = 0.0f;
+									}
+									else
+									{
+										vis = 0.0f;
+									}
+								}
+
+								if ( vis > 0.001f )
+								{
+									const float effD = max( dist, rad * 0.08f );
+									const float fall = FPlusVol_LightFalloff( effD, rad, diffPow.w ) * cone;
+									const float cosTh = dot( L, rd );
+									const float phase = bSpot
+										? ( 0.16f + 0.84f * min( FPlusVol_PhaseHG( 0.56f, cosTh ) * 12.566f, 3.2f ) )
+										: ( 0.45f + 0.55f * min( FPlusVol_PhaseHG( 0.45f, cosTh ) * 12.566f, 2.8f ) );
+									const float mist = 1.0f + 0.16f * sin( wp.x * 0.017f + wp.y * 0.013f - wp.z * 0.015f + flTime * 0.18f );
+									const float nearFade = smoothstep( 18.0f, 78.0f, t );
+									accum += vis * fall * phase * sigmaS * mist * nearFade * trans * dt;
+								}
+							}
+						}
+						trans *= stepT;
+						t += dt;
+					}
+
+					totalVol += diffPow.rgb * ( accum * 0.78f );
+				}
+			}
+		}
+	}
+
+	// Hue-preserving soft HDR shoulder (crisp glowing volumetric beams, never a milky white screen wash!)
+	const float vLum = dot( totalVol, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	totalVol /= ( 1.0f + 2.0f * vLum );
+	totalVol = ( totalVol >= 0.0f ) ? min( totalVol, 1.25f ) : 0.0f;
+	return float4( totalVol, 1.0f );
+}
+
+// ============================================================================
+// MODE 2: Full-Res 4-Tap Depth-Aware Bilateral Upsample & Additive Blend
+// ============================================================================
+#elif MODE == 2
+
+sampler sVolumTex			: register( s0 );	// Quarter-Res blurred FP16 volumetrics
+sampler sDepthFull			: register( s1 );	// Full-Res _rt_FPlusSceneDepth (eyeZ / 4000, 0 = sky)
+sampler sDepthQuarter		: register( s2 );	// Quarter-Res _rt_FPlusDepthQuarter (eyeZ / 4000, 0 = sky)
+
+const float4 g_vecQTexel	: register( c0 );	// xy = 1/wQ, 1/hQ; z = depthScale (4000), w = unused
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uv = In.vTexCoord;
+	const float3 volBilin = tex2Dlod( sVolumTex, float4( uv, 0.0f, 0.0f ) ).rgb;
+	clip( dot( volBilin, 1.0f ) - 0.00035f );
+
+	const float dScale = g_vecQTexel.z;
+	const float dFull = tex2Dlod( sDepthFull, float4( uv, 0.0f, 0.0f ) ).x * dScale;
+	const bool bSkyFull = ( dFull <= 0.4f );
+
+	const float2 qTex = g_vecQTexel.xy;
+	const float2 fCoord = uv / qTex - 0.5f;
+	const float2 iBase = floor( fCoord );
+	const float2 fracUV = saturate( fCoord - iBase );
+	const float2 baseUV = ( iBase + 0.5f ) * qTex;
+
+	const float2 uv00 = saturate( baseUV );
+	const float2 uv10 = saturate( baseUV + float2( qTex.x, 0.0f ) );
+	const float2 uv01 = saturate( baseUV + float2( 0.0f, qTex.y ) );
+	const float2 uv11 = saturate( baseUV + qTex );
+
+	const float d00 = tex2Dlod( sDepthQuarter, float4( uv00, 0.0f, 0.0f ) ).x * dScale;
+	const float d10 = tex2Dlod( sDepthQuarter, float4( uv10, 0.0f, 0.0f ) ).x * dScale;
+	const float d01 = tex2Dlod( sDepthQuarter, float4( uv01, 0.0f, 0.0f ) ).x * dScale;
+	const float d11 = tex2Dlod( sDepthQuarter, float4( uv11, 0.0f, 0.0f ) ).x * dScale;
+
+	const float4 dQ4 = float4( d00, d10, d01, d11 );
+	const float flatTol = max( dFull * 0.015f, 2.5f );
+	const float dQMin = min( min( d00, d10 ), min( d01, d11 ) );
+	const float dQMax = max( max( d00, d10 ), max( d01, d11 ) );
+	const bool bAllSky = bSkyFull && ( dQMax <= 0.4f );
+	const bool bAllFlat = !bSkyFull && ( dQMin > 0.4f ) && ( ( dQMax - dQMin ) < flatTol ) && all( abs( dQ4 - dFull ) < flatTol );
+
+	float3 finalVol;
+	[branch]
+	if ( bAllSky || bAllFlat )
+	{
+		finalVol = volBilin;
+	}
+	else
+	{
+		const float invTol = 1.0f / max( dFull * 0.03f, 4.5f );
+		const float4 bSky4 = step( dQ4, 0.4f );
+		const float4 signedDiff = dQ4 - dFull;
+		const float4 scaledR = ( signedDiff > 0.0f ) ? ( signedDiff * ( invTol * 1.6f ) ) : ( -signedDiff * invTol );
+		const float4 wDepth4 = bSkyFull
+			? bSky4
+			: ( ( 1.0f - bSky4 ) * step( scaledR, 3.5f ) * exp2( -1.442695f * scaledR * scaledR ) );
+
+		const float2 wx2 = float2( 1.0f - fracUV.x, fracUV.x );
+		const float2 wy2 = float2( 1.0f - fracUV.y, fracUV.y );
+		const float4 w4 = float4( wx2.x * wy2.x, wx2.y * wy2.x, wx2.x * wy2.y, wx2.y * wy2.y ) * wDepth4;
+		const float wSum = dot( w4, 1.0f );
+
+		const float3 c00 = tex2Dlod( sVolumTex, float4( uv00, 0.0f, 0.0f ) ).rgb;
+		const float3 c10 = tex2Dlod( sVolumTex, float4( uv10, 0.0f, 0.0f ) ).rgb;
+		const float3 c01 = tex2Dlod( sVolumTex, float4( uv01, 0.0f, 0.0f ) ).rgb;
+		const float3 c11 = tex2Dlod( sVolumTex, float4( uv11, 0.0f, 0.0f ) ).rgb;
+
+		if ( wSum > 1e-4f )
+			finalVol = ( c00 * w4.x + c10 * w4.y + c01 * w4.z + c11 * w4.w ) / wSum;
+		else if ( bSkyFull )
+			finalVol = volBilin;
+		else
+		{
+			const float4 diff4 = abs( signedDiff ) + max( signedDiff, 0.0f ) * 1.5f + bSky4 * 1e8f;
+			float bestD = diff4.x;
+			float3 bestC = c00;
+			if ( diff4.y < bestD ) { bestD = diff4.y; bestC = c10; }
+			if ( diff4.z < bestD ) { bestD = diff4.z; bestC = c01; }
+			if ( diff4.w < bestD ) { bestD = diff4.w; bestC = c11; }
+			finalVol = ( bestD < 1e7f ) ? bestC : float3( 0.0f, 0.0f, 0.0f );
+		}
+	}
+
+	// Damped auto-exposure scaling prevents dark nights / bright courtyards from over-amplifying volumetrics!
+	const float volExpScale = clamp( pow( max( LINEAR_LIGHT_SCALE, 0.25f ), 0.38f ), 0.55f, 1.25f );
+	float3 outVol = max( finalVol, 0.0f ) * volExpScale;
+	outVol = ( outVol >= 0.0f ) ? min( outVol, 0.85f ) : 0.0f;
+	return FinalOutput( float4( outVol, 0.0f ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+}
+
+// ============================================================================
+// MODE 3: 2x2 Min-Non-Sky Depth Downsample (preserves eyeZ/4000, 0 = sky)
+// ============================================================================
+#elif MODE == 3
+
+sampler sSrcDepth		: register( s0 );
+const float4 g_vecSrc	: register( c0 );	// xy = 1/srcW, 1/srcH; zw = maxU, maxV
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 h = g_vecSrc.xy * 0.5f;
+	const float2 uvMin = h;
+	const float2 uvMax = g_vecSrc.zw;
+
+	const float d0 = tex2Dlod( sSrcDepth, float4( clamp( In.vTexCoord + float2( -h.x, -h.y ), uvMin, uvMax ), 0.0f, 0.0f ) ).x;
+	const float d1 = tex2Dlod( sSrcDepth, float4( clamp( In.vTexCoord + float2(  h.x, -h.y ), uvMin, uvMax ), 0.0f, 0.0f ) ).x;
+	const float d2 = tex2Dlod( sSrcDepth, float4( clamp( In.vTexCoord + float2( -h.x,  h.y ), uvMin, uvMax ), 0.0f, 0.0f ) ).x;
+	const float d3 = tex2Dlod( sSrcDepth, float4( clamp( In.vTexCoord + float2(  h.x,  h.y ), uvMin, uvMax ), 0.0f, 0.0f ) ).x;
+
+	// Pick closest non-sky depth so foreground silhouettes never let distant shafts leak through!
+	const float big = 1e6f;
+	const float v0 = ( d0 > 0.0001f ) ? d0 : big;
+	const float v1 = ( d1 > 0.0001f ) ? d1 : big;
+	const float v2 = ( d2 > 0.0001f ) ? d2 : big;
+	const float v3 = ( d3 > 0.0001f ) ? d3 : big;
+	const float m = min( min( v0, v1 ), min( v2, v3 ) );
+	const float outD = ( m < 1e5f ) ? m : 0.0f;
+	return float4( outD, 0.0f, 0.0f, 1.0f );
+}
+
+// ============================================================================
+// MODE 4: 7-Tap Separable Depth-Aware Bilateral Blur (Quarter-Res H/V)
+// ============================================================================
+#else
+
+sampler sSrcVolum		: register( s0 );
+sampler sDepthQuarter	: register( s1 );
+const float4 g_vecBlur	: register( c0 );	// xy = stepUV (dir / texSize), z = depthScale (4000), w = unused
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+};
+
+static const float g_fGaussW[4] = { 0.27901f, 0.22098f, 0.11126f, 0.02825f };
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float dScale = g_vecBlur.z;
+	const float dCenter = tex2Dlod( sDepthQuarter, float4( In.vTexCoord, 0.0f, 0.0f ) ).x * dScale;
+	const bool bSkyC = ( dCenter <= 0.4f );
+	const float invTol = 1.0f / max( dCenter * 0.04f, 6.0f );
+
+	float3 colSum = tex2Dlod( sSrcVolum, float4( In.vTexCoord, 0.0f, 0.0f ) ).rgb * g_fGaussW[0];
+	float wSum = g_fGaussW[0];
+
+	[unroll]
+	for ( int k = 1; k <= 3; ++k )
+	{
+		const float2 off = g_vecBlur.xy * (float)k;
+		const float gw = g_fGaussW[k];
+
+		const float2 uvP = saturate( In.vTexCoord + off );
+		const float dP = tex2Dlod( sDepthQuarter, float4( uvP, 0.0f, 0.0f ) ).x * dScale;
+		const bool bSkyP = ( dP <= 0.4f );
+		const float wDP = ( bSkyC == bSkyP ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * pow( abs( dP - dCenter ) * invTol, 2.0f ) ) ) : 0.0f;
+		const float wP = gw * wDP;
+		colSum += tex2Dlod( sSrcVolum, float4( uvP, 0.0f, 0.0f ) ).rgb * wP;
+		wSum += wP;
+
+		const float2 uvN = saturate( In.vTexCoord - off );
+		const float dN = tex2Dlod( sDepthQuarter, float4( uvN, 0.0f, 0.0f ) ).x * dScale;
+		const bool bSkyN = ( dN <= 0.4f );
+		const float wDN = ( bSkyC == bSkyN ) ? ( bSkyC ? 1.0f : exp2( -1.442695f * pow( abs( dN - dCenter ) * invTol, 2.0f ) ) ) : 0.0f;
+		const float wN = gw * wDN;
+		colSum += tex2Dlod( sSrcVolum, float4( uvN, 0.0f, 0.0f ) ).rgb * wN;
+		wSum += wN;
+	}
+
+	return float4( colSum / max( wSum, 1e-4f ), 1.0f );
+}
+
+#endif

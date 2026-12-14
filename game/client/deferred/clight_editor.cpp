@@ -7,6 +7,7 @@
 #include "deferred/deferred_weaponlight.h"
 #include "deferred/deferred_firelight.h"
 #include "deferred/deferred_shadowcache.h"
+#include "hl2rpm_forwardplus.h"
 
 #ifdef SHADEREDITOR
 #include "ShaderEditor/ShaderEditorSystem.h"
@@ -850,22 +851,74 @@ int DefLightSort( def_light_t *const *d0, def_light_t *const *d1 )
 	return 0;
 }
 
-bool CLightingEditor::Init()
+static void EnsureEditorBaseMaterials( CMaterialReference &matSprite, CMaterialReference &matSelect, CMaterialReference &matHelper )
 {
-	m_matSprite_Light.Init( "deferred/editor_light", TEXTURE_GROUP_OTHER );
-	m_matSelect.Init( "deferred/editor_select", TEXTURE_GROUP_OTHER );
-	m_matHelper.Init( "deferred/editor_helper", TEXTURE_GROUP_OTHER );
-
-	if ( DeferredVerboseLevel() >= 1 )
+	if ( !matSprite || matSprite->IsErrorMaterial() )
 	{
-		if ( !m_matSprite_Light )
-			Warning( "Missing material: materials/deferred/editor_light.vmt\n" );
-		if ( !m_matSelect )
-			Warning( "Missing material: materials/deferred/editor_select.vmt\n" );
-		if ( !m_matHelper )
-			Warning( "Missing material: materials/deferred/editor_helper.vmt\n" );
+		matSprite.Shutdown();
+		matSprite.Init( "deferred/editor_light", TEXTURE_GROUP_OTHER, false );
+		if ( !matSprite || matSprite->IsErrorMaterial() )
+		{
+			matSprite.Shutdown();
+			KeyValues *pVMT = new KeyValues( "UnlitGeneric" );
+			pVMT->SetString( "$basetexture", "sprites/light_glow02" );
+			pVMT->SetInt( "$additive", 1 );
+			pVMT->SetInt( "$vertexcolor", 1 );
+			pVMT->SetInt( "$vertexalpha", 1 );
+			pVMT->SetInt( "$nofog", 1 );
+			pVMT->SetInt( "$nocull", 1 );
+			pVMT->SetFloat( "$hdrcolorscale", 2.0f );
+			matSprite.Init( materials->CreateMaterial( "__def_editor_light_sprite", pVMT ) );
+			if ( matSprite )
+				matSprite->Refresh();
+		}
 	}
 
+	if ( !matSelect || matSelect->IsErrorMaterial() )
+	{
+		matSelect.Shutdown();
+		matSelect.Init( "deferred/editor_select", TEXTURE_GROUP_OTHER, false );
+		if ( !matSelect || matSelect->IsErrorMaterial() )
+		{
+			matSelect.Shutdown();
+			KeyValues *pVMT = new KeyValues( "UnlitGeneric" );
+			pVMT->SetString( "$basetexture", "white" );
+			pVMT->SetInt( "$additive", 1 );
+			pVMT->SetInt( "$vertexcolor", 1 );
+			pVMT->SetInt( "$vertexalpha", 1 );
+			pVMT->SetFloat( "$alpha", 0.25f );
+			pVMT->SetInt( "$nofog", 1 );
+			pVMT->SetInt( "$nocull", 1 );
+			matSelect.Init( materials->CreateMaterial( "__def_editor_select", pVMT ) );
+			if ( matSelect )
+				matSelect->Refresh();
+		}
+	}
+
+	if ( !matHelper || matHelper->IsErrorMaterial() )
+	{
+		matHelper.Shutdown();
+		matHelper.Init( "deferred/editor_helper", TEXTURE_GROUP_OTHER, false );
+		if ( !matHelper || matHelper->IsErrorMaterial() )
+		{
+			matHelper.Shutdown();
+			KeyValues *pVMT = new KeyValues( "UnlitGeneric" );
+			pVMT->SetString( "$basetexture", "white" );
+			pVMT->SetInt( "$vertexcolor", 1 );
+			pVMT->SetInt( "$vertexalpha", 1 );
+			pVMT->SetInt( "$translucent", 1 );
+			pVMT->SetInt( "$nofog", 1 );
+			pVMT->SetInt( "$nocull", 1 );
+			matHelper.Init( materials->CreateMaterial( "__def_editor_helper", pVMT ) );
+			if ( matHelper )
+				matHelper->Refresh();
+		}
+	}
+}
+
+bool CLightingEditor::Init()
+{
+	EnsureEditorBaseMaterials( m_matSprite_Light, m_matSelect, m_matHelper );
 	return true;
 }
 
@@ -1008,7 +1061,10 @@ bool CLightingEditor::IsLightingEditorAllowed()
 	if ( !engine->IsInGame() )
 		return false;
 
-	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+	const bool bRendererSupported =
+		( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		|| ForwardPlus_IsEnabled();
+	if ( !bRendererSupported )
 		return false;
 
 	// Allow seamlessly in single-player / local maps (e.g. map canyon_loop).
@@ -1099,6 +1155,12 @@ void CLightingEditor::SetDebugMode( EDITOR_DBG_MODES mode )
 {
 	if ( mode < EDITOR_DBG_OFF || mode >= EDITOR_DBG_COUNT )
 		mode = EDITOR_DBG_OFF;
+	if ( mode != EDITOR_DBG_OFF && !( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() ) )
+	{
+		m_iDebugMode = EDITOR_DBG_OFF;
+		SetStatusMessage( "G-buffer debug views are only available in Deferred mode" );
+		return;
+	}
 	m_iDebugMode = mode;
 }
 
@@ -1147,6 +1209,8 @@ void CLightingEditor::OnRender()
 	if ( !IsEditorActive() )
 		return;
 
+	if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+	{
 #ifdef SHADEREDITOR
 	const EDITOR_DBG_MODES dbg = GetDebugMode();
 	if ( dbg != EDITOR_DBG_OFF && dbg <= EDITOR_DBG_NORMALS && g_ShaderEditorSystem->IsReady() )
@@ -1246,7 +1310,9 @@ void CLightingEditor::OnRender()
 		}
 	}
 #endif
+	}
 
+	EnsureEditorBaseMaterials( m_matSprite_Light, m_matSelect, m_matHelper );
 	RenderSprites();
 	RenderLightVisualizers();
 	RenderSelection();
@@ -4016,6 +4082,10 @@ void CLightingEditor::ApplyKVToGlobalLight( KeyValues *pKVChanges )
 	{
 		CDeferredViewRender *pDefView = static_cast< CDeferredViewRender* >( view );
 		pDefView->ResetCascadeDelay();
+	}
+	else if ( ForwardPlus_IsEnabled() )
+	{
+		ForwardPlus_ForceCSMRebuild();
 	}
 
 	const int iFlags = m_pKVGlobalLight->GetInt( GetLightParamName( LPARAM_SPAWNFLAGS ), 1 );

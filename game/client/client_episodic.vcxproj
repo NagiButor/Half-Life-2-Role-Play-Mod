@@ -405,6 +405,8 @@ if exist "$(TargetDir)$(TargetName).pdb" copy /Y "$(TargetDir)$(TargetName).pdb"
     </ClCompile>
     <ClCompile Include="hl2rpm_crashhandler_client.cpp" />
     <ClCompile Include="hl2rpm_forwardplus.cpp" />
+    <ClCompile Include="hl2rpm_fplus_gi.cpp" />
+    <ClCompile Include="hl2rpm_fplus_sky.cpp" />
     <ClCompile Include="hl2rpm_options_graphics.cpp" />
     <ClCompile Include="hl2rpm_vitals.cpp" />
     <ClCompile Include="hl2rpm_note_panel.cpp" />

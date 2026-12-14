@@ -77,6 +77,24 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexTAAHistPrev = NULL;
 	m_pTexTAADepthPrev = NULL;
 
+	m_pTexFPlusCSMAtlas = NULL;
+	m_pTexFPlusLampAtlas = NULL;
+	m_pTexFPlusGIAtlas = NULL;
+	m_pTexFPlusRainMap = NULL;
+	m_pTexFPlusSceneDepth = NULL;
+	m_pTexFPlusDepthQuarter = NULL;
+	m_pTexFPlusVolum0 = NULL;
+	m_pTexFPlusVolum1 = NULL;
+	m_pTexFPlusCubeA = NULL;
+	m_pTexFPlusCubeB = NULL;
+	m_flFPlusCubeBlend = 0.0f;
+	m_pTexFPlusGISlotA = NULL;
+	m_pTexFPlusGISlotB = NULL;
+	m_pTexFPlusGIOvercast = NULL;
+	m_pTexFPlusGIStaticLamps = NULL;
+	Q_memset( m_pTexFPlusSkyA, 0, sizeof( m_pTexFPlusSkyA ) );
+	Q_memset( m_pTexFPlusSkyB, 0, sizeof( m_pTexFPlusSkyB ) );
+
 	m_pflCommonLightData = NULL;
 	m_iCommon_NumRows = 0;
 	m_iNumCommon_ShadowedCookied = 0;
@@ -410,4 +428,64 @@ void CDeferredExtension::CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDept
 {
 	m_pTexTAAHistPrev = pHistPrev;
 	m_pTexTAADepthPrev = pDepthPrev;
+}
+
+void CDeferredExtension::CommitForwardPlusData( const forwardPlusData_t &data )
+{
+	m_dataFPlus = data;
+}
+
+void CDeferredExtension::CommitForwardPlusLights( const forwardPlusLights_t &lights )
+{
+	m_dataFPlusLights = lights;
+}
+
+void CDeferredExtension::CommitForwardPlusSkyData( const forwardPlusSkyData_t &sky )
+{
+	m_dataFPlusSky = sky;
+}
+
+void CDeferredExtension::CommitForwardPlusGIBlendData( const forwardPlusGIBlendData_t &blend )
+{
+	m_dataFPlusGIBlend = blend;
+}
+
+void CDeferredExtension::CommitForwardPlusTextures( ITexture *pCSMAtlas, ITexture *pLampAtlas, ITexture *pFPGIAtlas, ITexture *pRainMap )
+{
+	m_pTexFPlusCSMAtlas = pCSMAtlas;
+	m_pTexFPlusLampAtlas = pLampAtlas;
+	m_pTexFPlusGIAtlas = pFPGIAtlas;
+	m_pTexFPlusRainMap = pRainMap;
+}
+
+void CDeferredExtension::CommitForwardPlusVolumTextures( ITexture *pSceneDepth, ITexture *pDepthQuarter, ITexture *pVolum0, ITexture *pVolum1 )
+{
+	m_pTexFPlusSceneDepth = pSceneDepth;
+	m_pTexFPlusDepthQuarter = pDepthQuarter;
+	m_pTexFPlusVolum0 = pVolum0;
+	m_pTexFPlusVolum1 = pVolum1;
+}
+
+void CDeferredExtension::CommitForwardPlusCubemaps( ITexture *pCubeA, ITexture *pCubeB, float flBlend )
+{
+	m_pTexFPlusCubeA = pCubeA;
+	m_pTexFPlusCubeB = pCubeB;
+	m_flFPlusCubeBlend = flBlend;
+}
+
+void CDeferredExtension::CommitForwardPlusGIBlendTextures( ITexture *pSlotA, ITexture *pSlotB, ITexture *pSlotOvercast, ITexture *pStaticLamps )
+{
+	m_pTexFPlusGISlotA = pSlotA;
+	m_pTexFPlusGISlotB = pSlotB;
+	m_pTexFPlusGIOvercast = pSlotOvercast;
+	m_pTexFPlusGIStaticLamps = pStaticLamps;
+}
+
+void CDeferredExtension::CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] )
+{
+	for ( int i = 0; i < FPLUS_SKYFACE_COUNT; ++i )
+	{
+		m_pTexFPlusSkyA[ i ] = pSkyA ? pSkyA[ i ] : NULL;
+		m_pTexFPlusSkyB[ i ] = pSkyB ? pSkyB[ i ] : NULL;
+	}
 }

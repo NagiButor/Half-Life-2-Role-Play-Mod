@@ -1,0 +1,34 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: HL2RPM_FPLUS_SKY Vertex Shader (SM3.0)
+//          Fullscreen quad reconstructing world-space sky view ray from camera basis.
+//
+//=============================================================================//
+
+#include "common_vs_fxc.h"
+
+const float3 g_vecCamForward	: register( SHADER_SPECIFIC_CONST_0 );
+const float3 g_vecCamRightTan	: register( SHADER_SPECIFIC_CONST_1 );
+const float3 g_vecCamUpTan		: register( SHADER_SPECIFIC_CONST_2 );
+
+struct VS_INPUT
+{
+	float3 vPos			: POSITION;
+	float2 vTexCoord0	: TEXCOORD0;
+};
+
+struct VS_OUTPUT
+{
+	float4 vProjPos		: POSITION;
+	float2 vTexCoord	: TEXCOORD0;
+	float3 vWorldRay	: TEXCOORD1;
+};
+
+VS_OUTPUT main( const VS_INPUT In )
+{
+	VS_OUTPUT Out;
+	Out.vProjPos = float4( In.vPos.xyz, 1.0f );
+	Out.vTexCoord = In.vTexCoord0;
+	Out.vWorldRay = g_vecCamForward + In.vPos.x * g_vecCamRightTan + In.vPos.y * g_vecCamUpTan;
+	return Out;
+}

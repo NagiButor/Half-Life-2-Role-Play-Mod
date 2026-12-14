@@ -26,6 +26,7 @@
 #include "tier1/callqueue.h"
 #include "vstdlib/random.h"
 #include "hl2rpm_crashdebug.h"
+#include "hl2rpm_forwardplus.h"
 
 #include "tier0/memdbgon.h"
 
@@ -1756,6 +1757,7 @@ void WeatherRender_Motes( const CViewSetup &view )
 // camera. Depth tested: buildings and terrain hide its lower part.
 // ---------------------------------------------------------------------------
 static IMaterial *g_pMatLightning = NULL;
+static IMaterial *g_pMatLightningFPlus = NULL;
 
 struct BoltSegment_t
 {
@@ -1857,23 +1859,60 @@ void WeatherRender_Lightning( const CViewSetup &view )
 	if ( !GetWeatherSystem()->GetLightningBolt( bolt ) )
 		return;
 
-	if ( !g_pMatLightning )
+	IMaterial *pLightningMat = NULL;
+	if ( ForwardPlus_IsEnabled() )
 	{
-		g_pMatLightning = materials->FindMaterial( "hl2rpm/weather/lightning_bolt", TEXTURE_GROUP_OTHER );
-		if ( !g_pMatLightning || g_pMatLightning->IsErrorMaterial() )
+		if ( !g_pMatLightningFPlus || g_pMatLightningFPlus->IsErrorMaterial() )
 		{
-			g_pMatLightning = NULL;
-			return;
+			if ( g_pMatLightningFPlus )
+			{
+				g_pMatLightningFPlus->DecrementReferenceCount();
+				g_pMatLightningFPlus = NULL;
+			}
+			KeyValues *pVMT = new KeyValues( "UnlitGeneric" );
+			pVMT->SetString( "$basetexture", "hl2rpm/weather/lightning_glow" );
+			pVMT->SetInt( "$additive", 1 );
+			pVMT->SetInt( "$vertexcolor", 1 );
+			pVMT->SetInt( "$vertexalpha", 1 );
+			pVMT->SetInt( "$nocull", 1 );
+			pVMT->SetInt( "$nofog", 1 );
+			pVMT->SetFloat( "$hdrcolorscale", 8.0f );
+			g_pMatLightningFPlus = materials->CreateMaterial( "__fplus_lightning_bolt", pVMT );
+			if ( g_pMatLightningFPlus && !g_pMatLightningFPlus->IsErrorMaterial() )
+			{
+				g_pMatLightningFPlus->IncrementReferenceCount();
+				g_pMatLightningFPlus->Refresh();
+			}
+			else
+				g_pMatLightningFPlus = NULL;
 		}
-		g_pMatLightning->IncrementReferenceCount();
+		pLightningMat = g_pMatLightningFPlus;
 	}
+	else
+	{
+		if ( !g_pMatLightning )
+		{
+			g_pMatLightning = materials->FindMaterial( "hl2rpm/weather/lightning_bolt", TEXTURE_GROUP_OTHER );
+			if ( !g_pMatLightning || g_pMatLightning->IsErrorMaterial() )
+			{
+				g_pMatLightning = NULL;
+				return;
+			}
+			g_pMatLightning->IncrementReferenceCount();
+		}
+		pLightningMat = g_pMatLightning;
+	}
+
+	if ( !pLightningMat )
+		return;
 
 	BuildBoltShape( bolt.iSeed );
 	if ( !s_BoltSegments.Count() )
 		return;
 
 	// place it far away (in front of the sky, behind almost everything) keeping its angular size
-	const float flRenderDist = clamp( view.zFar * 0.8f, 3000.0f, 24000.0f );
+	const float flMaxSafeDist = Max( 256.0f, view.zFar * 0.75f );
+	const float flRenderDist = clamp( view.zFar * 0.75f, Min( 3000.0f, flMaxSafeDist ), Min( 20000.0f, flMaxSafeDist ) );
 	const float flHeight = flRenderDist * clamp( bolt.flCloudBase / Max( bolt.flDistance, 100.0f ), 0.03f, 1.2f );
 	const Vector vecBase = view.origin + bolt.vecDir * flRenderDist;
 	const Vector vecUp( 0, 0, 1 );
@@ -1899,8 +1938,8 @@ void WeatherRender_Lightning( const CViewSetup &view )
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	pRenderContext->Bind( g_pMatLightning );
-	IMesh *pMesh = pRenderContext->GetDynamicMesh();
+	pRenderContext->Bind( pLightningMat );
+	IMesh *pMesh = pRenderContext->GetDynamicMesh( true, NULL, NULL, pLightningMat );
 
 	const int nSegs = s_BoltSegments.Count();
 	CMeshBuilder mb;
@@ -2514,6 +2553,7 @@ public:
 		if ( g_pMatSunShafts ) { g_pMatSunShafts->DecrementReferenceCount(); g_pMatSunShafts = NULL; }
 		if ( g_pMatGodRays ) { g_pMatGodRays->DecrementReferenceCount(); g_pMatGodRays = NULL; }
 		if ( g_pMatLightning ) { g_pMatLightning->DecrementReferenceCount(); g_pMatLightning = NULL; }
+		if ( g_pMatLightningFPlus ) { g_pMatLightningFPlus->DecrementReferenceCount(); g_pMatLightningFPlus = NULL; }
 		ShutdownSSAO();
 		ShutdownGI();
 		DeferredPostFX_Shutdown();

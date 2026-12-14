@@ -1,0 +1,325 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Shared C++ constant & texture commit helpers for FPLUS_BRUSH and FPLUS_MODEL.
+//          Guarantees identical c32..c207 register layout & s7..s14 sampler bindings
+//          matching fplus_common_fxc.h (leaving s15 UNUSED and c29..c31 for engine!).
+//
+//=============================================================================//
+#ifndef FPLUS_SHARED_H
+#define FPLUS_SHARED_H
+#ifdef _WIN32
+#pragma once
+#endif
+
+#include "deferred_includes.h"
+#include "hl2rpm_pbr.h"
+
+// Convert sRGB color [0..1] to linear for linear-light shading
+FORCEINLINE float FPlus_SRGBToLinear( float c )
+{
+	c = clamp( c, 0.0f, 1.0f );
+	return ( c <= 0.04045f ) ? ( c / 12.92f ) : powf( ( c + 0.055f ) / 1.055f, 2.4f );
+}
+
+// Configure shadow-state samplers s7..s14 (s15 strictly disabled to avoid NV_DST16 clobber!)
+inline void FPlus_SetupSharedShadowSamplers( IShaderShadow *pShaderShadow, bool bFlashlight )
+{
+	if ( bFlashlight )
+	{
+		pShaderShadow->EnableTexture( SHADER_SAMPLER12, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER12, true );
+		pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
+		pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER13 );
+		return;
+	}
+
+	// s7: _rt_FPlusCSMAtlas (4096x4096 HW PCF)
+	pShaderShadow->EnableTexture( SHADER_SAMPLER7, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER7, false );
+	pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER7 );
+
+	// s8: _rt_FPlusLampAtlas (2048x2048 HW PCF)
+	pShaderShadow->EnableTexture( SHADER_SAMPLER8, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
+	pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER8 );
+
+	// s9: _rt_FPlusGIActive (.fpgi RGBA16F atlas)
+	pShaderShadow->EnableTexture( SHADER_SAMPLER9, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
+
+	// s10 & s11: Dual ToD PCC Cubemaps (sRGB read when LDR/integer HDR cubemaps)
+	const bool bCubeSRGB = ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
+	pShaderShadow->EnableTexture( SHADER_SAMPLER10, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, bCubeSRGB );
+	pShaderShadow->EnableTexture( SHADER_SAMPLER11, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, bCubeSRGB );
+
+	// s14: _rt_FPlusRainMap (1024x1024 HW PCF)
+	pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
+	pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER14 );
+}
+
+// Upload shared Forward+ dynamic textures (s7..s14) and pixel shader constants (c32..c207)
+inline void FPlus_BindAndCommitSharedState(
+	CBaseVSShader *pShader,
+	IShaderDynamicAPI *pShaderAPI,
+	IMaterialVar **params,
+	bool bFlashlight,
+	int iEnvmapVar,
+	int iEnvmapAVar,
+	int iEnvmapBVar )
+{
+	CDeferredExtension *pExt = GetDeferredExt();
+	const forwardPlusData_t &fp = pExt->GetForwardPlusData();
+
+	if ( bFlashlight )
+	{
+		VMatrix worldToTex;
+		ITexture *pFlashDepth = NULL;
+		FlashlightState_t flState = pShaderAPI->GetFlashlightStateEx( worldToTex, &pFlashDepth );
+
+		if ( pFlashDepth == NULL )
+		{
+			const int iIdx = ( flState.m_nShadowQuality >> 16 ) - 1;
+			if ( iIdx >= 0 && iIdx <= ( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_LAST - INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST ) )
+			{
+				pFlashDepth = (ITexture *)pShaderAPI->GetIntRenderingParameter( INT_FLASHLIGHT_DEPTHTEXTURE_FALLBACK_FIRST + iIdx );
+			}
+		}
+
+		if ( flState.m_pSpotlightTexture )
+			pShader->BindTexture( SHADER_SAMPLER12, flState.m_pSpotlightTexture, flState.m_nSpotlightTextureFrame );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, TEXTURE_WHITE );
+
+		const bool bHasFlashShadow = ( pFlashDepth && !pFlashDepth->IsError() && g_pConfig->ShadowDepthTexture() && flState.m_bEnableShadows );
+		if ( bHasFlashShadow )
+			pShader->BindTexture( SHADER_SAMPLER13, pFlashDepth, 0 );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER13, TEXTURE_WHITE );
+
+		pShaderAPI->SetPixelShaderConstant( 32, worldToTex.Base(), 4, true );
+
+		const float cPos[4] = { flState.m_vecLightOrigin.x, flState.m_vecLightOrigin.y, flState.m_vecLightOrigin.z, flState.m_FarZ };
+		const float cAtten[4] = { flState.m_fConstantAtten, flState.m_fLinearAtten, flState.m_fQuadraticAtten, bHasFlashShadow ? 1.0f : 0.0f };
+		const float flColorScale = flState.m_Color[3] > 0.0f ? flState.m_Color[3] : 1.0f;
+		const float cColor[4] = { flState.m_Color[0] * flColorScale, flState.m_Color[1] * flColorScale, flState.m_Color[2] * flColorScale, flState.m_flShadowAtten };
+		const float cTweaks[4] = {
+			( flState.m_flShadowFilterSize > 0.0f ) ? ( flState.m_flShadowFilterSize / 1024.0f ) : ( 1.5f / 1024.0f ),
+			flState.m_flShadowAtten,
+			0.0f, 0.0f
+		};
+		pShaderAPI->SetPixelShaderConstant( 36, cPos, 1, true );
+		pShaderAPI->SetPixelShaderConstant( 37, cAtten, 1, true );
+		pShaderAPI->SetPixelShaderConstant( 38, cColor, 1, true );
+		pShaderAPI->SetPixelShaderConstant( 39, cTweaks, 1, true );
+
+		float eyePos[4] = { 0, 0, 0, (float)pShaderAPI->CurrentTime() };
+		pShaderAPI->GetWorldSpaceCameraPosition( eyePos );
+		pShaderAPI->SetPixelShaderConstant( 40, eyePos, 1, true );
+		return;
+	}
+
+	// s7: CSM Atlas
+	ITexture *pCSM = pExt->GetTexture_FPlusCSMAtlas();
+	if ( fp.bCSMValid && pCSM && !pCSM->IsError() )
+		pShader->BindTexture( SHADER_SAMPLER7, pCSM );
+	else
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER7, TEXTURE_WHITE );
+
+	// s8: Lamp Shadow Atlas
+	ITexture *pLamp = pExt->GetTexture_FPlusLampAtlas();
+	if ( pLamp && !pLamp->IsError() )
+		pShader->BindTexture( SHADER_SAMPLER8, pLamp );
+	else
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_WHITE );
+
+	// s9: .fpgi Active GI Atlas
+	ITexture *pGI = pExt->GetTexture_FPlusGIAtlas();
+	const bool bGIValid = ( fp.bGIEnabled && pGI && !pGI->IsError() );
+	if ( bGIValid )
+		pShader->BindTexture( SHADER_SAMPLER9, pGI );
+	else
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
+
+	// s10 & s11: Dual ToD PCC Cubemaps (per-material $envmap_a/$envmap_b -> committed global -> stock $envmap -> local cubemap)
+	if ( fp.bCapturingCubemap )
+	{
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER11, TEXTURE_BLACK );
+	}
+	else
+	{
+		const bool bMatA = ( iEnvmapAVar >= 0 && params[ iEnvmapAVar ]->IsTexture() );
+		const bool bMatB = ( iEnvmapBVar >= 0 && params[ iEnvmapBVar ]->IsTexture() );
+		ITexture *pGlobalA = pExt->GetTexture_FPlusCubeA();
+		ITexture *pGlobalB = pExt->GetTexture_FPlusCubeB();
+
+		if ( bMatA )
+			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapAVar );
+		else if ( pGlobalA && !pGlobalA->IsError() )
+			pShader->BindTexture( SHADER_SAMPLER10, pGlobalA );
+		else if ( iEnvmapVar >= 0 && params[ iEnvmapVar ]->IsTexture() )
+			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapVar );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
+
+		if ( bMatB )
+			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapBVar );
+		else if ( pGlobalB && !pGlobalB->IsError() )
+			pShader->BindTexture( SHADER_SAMPLER11, pGlobalB );
+		else if ( bMatA )
+			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapAVar );
+		else if ( iEnvmapVar >= 0 && params[ iEnvmapVar ]->IsTexture() )
+			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapVar );
+		else
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER11, TEXTURE_BLACK );
+	}
+
+	// s14: Rain Occlusion Map
+	ITexture *pRain = pExt->GetTexture_FPlusRainMap();
+	const bool bRainValid = ( fp.bRainMapValid && pRain && !pRain->IsError() );
+	if ( bRainValid )
+		pShader->BindTexture( SHADER_SAMPLER14, pRain );
+	else
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_WHITE );
+
+	// Upload c32..c51: 4-Cascade CSM packed stride-5 (rows 0..2, uvRect, bias per cascade!)
+	for ( int c = 0; c < FPLUS_MAX_CASCADES; ++c )
+	{
+		const int base = 32 + c * 5;
+		pShaderAPI->SetPixelShaderConstant( base + 0, fp.matCSMWorldToTex[c].Base(), 3, true );
+		pShaderAPI->SetPixelShaderConstant( base + 3, fp.vecCSMUVTransform[c].Base(), 1, true );
+		pShaderAPI->SetPixelShaderConstant( base + 4, fp.vecCSMBiasParams[c].Base(), 1, true );
+	}
+	// c52: CSM atlas info
+	pShaderAPI->SetPixelShaderConstant( 52, fp.vecCSMAtlasInfo.Base(), 1, true );
+
+	// c53..c63: Sun, GI, PCC, Weather, Flags, Sky Ambient
+	pShaderAPI->SetPixelShaderConstant( 53, fp.vecSunDir.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 54, fp.vecSunColor.Base(), 1, true );
+
+	float giOrigin[4] = { fp.vecGIOrigin.x, fp.vecGIOrigin.y, fp.vecGIOrigin.z, bGIValid ? 1.0f : 0.0f };
+	pShaderAPI->SetPixelShaderConstant( 55, giOrigin, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 56, fp.vecGIInvExtent.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 57, fp.vecGIDims.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 58, fp.vecGIAtlasInfo.Base(), 1, true );
+
+	float pccParams[4] = {
+		( fp.vecPCCParams.x >= 0.0f ) ? fp.vecPCCParams.x : pExt->GetForwardPlusCubeBlend(),
+		fp.vecPCCParams.y,
+		fp.vecPCCParams.z,
+		fp.vecPCCParams.w
+	};
+	pShaderAPI->SetPixelShaderConstant( 59, pccParams, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 60, fp.vecWeatherParams.Base(), 1, true );
+
+	const forwardPlusLights_t &fl = pExt->GetForwardPlusLights();
+	const int iLightCount = clamp( fl.iLightCount, 0, FPLUS_MAX_LIGHTS );
+	const int iAvailShadows = clamp( fl.iShadowCount, 0, FPLUS_MAX_SHADOW_LAMPS );
+
+	// Pack up to 16 dynamic lights into c64..c127 (shadowed lights ordered FIRST: 0..nOutShadow-1!),
+	// pre-baked atlas-space 4x4 matrices in c128..c159, tile clamp rects in c160..c167.
+	float lightRegs[ FPLUS_MAX_LIGHTS * 16 ];
+	int nOutLight = 0;
+	int nOutShadow = 0;
+	float flNormalOff = 1.0f;
+	float flFilterRad = 1.75f / 2048.0f;
+	float flShadowStr = 1.0f;
+
+	// Pass 1: shadowed lights first
+	for ( int i = 0; i < iLightCount && nOutShadow < FPLUS_MAX_SHADOW_LAMPS; ++i )
+	{
+		const forwardPlusLight_t &L = fl.lights[i];
+		if ( L.iShadowIndex < 0 || L.iShadowIndex >= iAvailShadows )
+			continue;
+
+		float *dst = &lightRegs[ nOutLight * 16 ];
+		memcpy( dst +  0, L.posRadius.Base(),    sizeof( float ) * 4 );
+		memcpy( dst +  4, L.diffPower.Base(),    sizeof( float ) * 4 );
+		memcpy( dst +  8, L.ambAux.Base(),       sizeof( float ) * 4 );
+		memcpy( dst + 12, L.spotDirInner.Base(), sizeof( float ) * 4 );
+
+		const forwardPlusLampShadow_t &sh = fl.lampShadows[ L.iShadowIndex ];
+		const float *srcM = sh.matWorldToTex.Base();
+		float bakedM[16];
+		const Vector4D &rc = sh.vecAtlasRect;
+		const float bias = sh.vecBiasParams.x;
+		for ( int col = 0; col < 4; ++col )
+		{
+			const float r3 = srcM[ 12 + col ];
+			bakedM[  0 + col ] = srcM[  0 + col ] * rc.z + r3 * rc.x;
+			bakedM[  4 + col ] = srcM[  4 + col ] * rc.w + r3 * rc.y;
+			bakedM[  8 + col ] = srcM[  8 + col ] - r3 * bias;
+			bakedM[ 12 + col ] = r3;
+		}
+		pShaderAPI->SetPixelShaderConstant( 128 + nOutShadow * 4, bakedM, 4, true );
+
+		const float pad = ( sh.vecBiasParams.z > 0.0f ? sh.vecBiasParams.z : ( 1.0f / 2048.0f ) ) * 1.5f;
+		const float clampRect[4] = { rc.x + pad, rc.y + pad, rc.x + rc.z - pad, rc.y + rc.w - pad };
+		pShaderAPI->SetPixelShaderConstant( 160 + nOutShadow, clampRect, 1, true );
+
+		if ( nOutShadow == 0 )
+		{
+			flNormalOff = sh.vecBiasParams.y;
+			flFilterRad = ( sh.vecBiasParams.z > 0.0f ? sh.vecBiasParams.z : ( 1.0f / 2048.0f ) ) * 1.75f;
+			flShadowStr = sh.vecBiasParams.w;
+		}
+		nOutShadow++;
+		nOutLight++;
+	}
+
+	// Pass 2: unshadowed lights
+	for ( int i = 0; i < iLightCount && nOutLight < FPLUS_MAX_LIGHTS; ++i )
+	{
+		const forwardPlusLight_t &L = fl.lights[i];
+		if ( L.iShadowIndex >= 0 && L.iShadowIndex < iAvailShadows )
+			continue;
+
+		float *dst = &lightRegs[ nOutLight * 16 ];
+		memcpy( dst +  0, L.posRadius.Base(),    sizeof( float ) * 4 );
+		memcpy( dst +  4, L.diffPower.Base(),    sizeof( float ) * 4 );
+		memcpy( dst +  8, L.ambAux.Base(),       sizeof( float ) * 4 );
+		memcpy( dst + 12, L.spotDirInner.Base(), sizeof( float ) * 4 );
+		nOutLight++;
+	}
+
+	const float cFlags[4] = {
+		(float)clamp( fp.iActiveCascadeCount, 0, FPLUS_MAX_CASCADES ),
+		(float)nOutLight,
+		fp.bDebugCascades ? 1.0f : 0.0f,
+		( fp.bCSMValid && pCSM && !pCSM->IsError() ) ? 1.0f : 0.0f
+	};
+	pShaderAPI->SetPixelShaderConstant( 61, cFlags, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 62, fp.vecSkyAmbientHigh.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 63, fp.vecSkyAmbientLow.Base(), 1, true );
+
+	if ( nOutLight > 0 )
+		pShaderAPI->SetPixelShaderConstant( 64, lightRegs, nOutLight * 4, true );
+
+	const float cLampInfo[4] = { (float)nOutShadow, flNormalOff, flFilterRad, flShadowStr };
+	pShaderAPI->SetPixelShaderConstant( 168, cLampInfo, 1, true );
+
+	// c169..c176: Rain map, lightning, eyePos, fog
+	pShaderAPI->SetPixelShaderConstant( 169, fp.matRainMap.Base(), 3, true );
+	const float cRainParams[4] = {
+		fp.vecRainMapParams.x,
+		bRainValid ? 1.0f : 0.0f,
+		fp.vecRainMapParams.z,
+		fp.bCapturingCubemap ? 1.0f : 0.0f
+	};
+	pShaderAPI->SetPixelShaderConstant( 172, cRainParams, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 173, fp.vecLightning.Base(), 1, true );
+
+	float eyePos[4] = { fp.vecEyePos.x, fp.vecEyePos.y, fp.vecEyePos.z, (float)pShaderAPI->CurrentTime() };
+	pShaderAPI->GetWorldSpaceCameraPosition( eyePos );
+	pShaderAPI->SetPixelShaderConstant( 174, eyePos, 1, true );
+
+	pShaderAPI->SetPixelShaderConstant( 175, fp.vecFogColor.Base(), 1, true );
+	const float cFogP[4] = { fp.vecFogParams.x, fp.vecFogParams.y, fp.vecFogParams.z, fp.vecTonemapParams.y };
+	pShaderAPI->SetPixelShaderConstant( 176, cFogP, 1, true );
+}
+
+#endif // FPLUS_SHARED_H

@@ -147,6 +147,8 @@ static void ApplyProceduralSky()
 	if ( !sv_weather_procedural_sky.GetBool() )
 		return;
 
+	// Procedural cloud/atmosphere skybox (sky_proc_atmo_01) is strictly Deferred-only;
+	// Forward+ renders its own dynamic skybox (HL2RPM_FPLUS_SKY) without touching sv_skyname.
 	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
 		return;
 

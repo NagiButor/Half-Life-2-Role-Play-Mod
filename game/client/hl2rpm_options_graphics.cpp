@@ -174,6 +174,14 @@ static const GfxChoice_t s_MaxShadowChoices[] =
 {
 	{ "#HL2RPM_Gfx_Q_Low", 16 }, { "#HL2RPM_Gfx_Q_Medium", 32 }, { "#HL2RPM_Gfx_Q_High", 64 },
 };
+static const GfxChoice_t s_ShadingModeChoices[] =
+{
+	{ "Full Source Phong", 0 }, { "Forward+ PBR (GGX)", 1 },
+};
+static const GfxChoice_t s_StaticCascadeChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Multi_Auto", 1 }, { "#HL2RPM_Gfx_DoF_Always", 2 },
+};
 
 struct GfxChoiceList_t
 {
@@ -317,20 +325,20 @@ static const GfxPageDesc_t s_GraphicsForwardPage =
 };
 
 // ---------------------------------------------------------------------------
-// Page "Graphics" (Forward+): enhanced Forward renderer settings (scaffold)
-// Add new Forward+ graphics settings below GFXP_SHADOWS and extend presets.
+// Page "Graphics" (Forward+): 4-CSM, Baked ToD GI, Dual Phong/PBR, PCC, MSAA
 // ---------------------------------------------------------------------------
 enum GfxFwdPlusSetting_e
 {
-	GFXP_RENDERER = 0,			// r_forwardplus 0 Forward / 1 Forward+
+	GFXP_RENDERER = 0,			// __hl2rpm_renderer_mode (Deferred / Forward+ / Forward)
 	// Preset settings
-	GFXP_PARALLAX_CUBEMAPS,		// r_forwardplus_pcc 0/1
-	GFXP_DYNAMIC_SHADOWS,		// r_forwardplus_shadows 0/1
-	GFXP_SUN_CSM,				// r_forwardplus_csm 0/1
-	GFXP_PLAYER_SHADOW,			// r_forwardplus_player_shadow 0/1
-	GFXP_SHADOWS,				// r_shadowrendertotexture 0 Low / 1 High
+	GFXP_SHADING_MODE,			// r_forwardplus_shading 0 Phong / 1 PBR (GGX)
+	GFXP_SUN_SHADOWS,			// r_csm_quality 0..5 (4-cascade unified CSM)
+	GFXP_STATIC_CASCADE,		// r_forwardplus_csm_static_cascade 0 Off / 1 Auto / 2 Always
+	GFXP_GI,					// r_forwardplus_gi 0/1 (Baked Per-ToD .fpgi)
+	GFXP_LAMP_SHADOWS,			// r_forwardplus_lamp_shadows 0..3 (Dynamic lamp shadow atlas)
+	GFXP_PARALLAX_CUBEMAPS,		// r_forwardplus_pcc 0/1 (Per-ToD PCC reflections)
+	GFXP_PLAYER_SHADOW,			// r_forwardplus_player_shadow 0/1 (Full-body player shadow)
 	GFXP_FLASHLIGHT_SHADOWS,	// r_flashlightdepthtexture 0/1
-	GFXP_SHADERS,				// mat_reducefillrate 1 Low / 0 High
 	GFXP_WATER,					// r_waterforceexpensive + r_waterforcereflectentities (0..2)
 	GFXP_MSAA,					// mat_antialias 0 / 2 / 4 / 8
 	GFXP_HDR,					// mat_hdr_level 0 Off / 1 Bloom / 2 Full
@@ -343,18 +351,20 @@ enum GfxFwdPlusSetting_e
 
 	GFXP_SETTING_COUNT
 };
-#define GFXP_PRESET_SETTINGS ( GFXP_VSYNC - GFXP_PARALLAX_CUBEMAPS )
+#define GFXP_PRESET_SETTINGS ( GFXP_VSYNC - GFXP_SHADING_MODE )
+COMPILE_TIME_ASSERT( GFXP_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszGfxFwdPlusConVars[GFXP_SETTING_COUNT] =
 {
 	"__hl2rpm_renderer_mode",
+	"r_forwardplus_shading",
+	"r_csm_quality",
+	"r_forwardplus_csm_static_cascade",
+	"r_forwardplus_gi",
+	"r_forwardplus_lamp_shadows",
 	"r_forwardplus_pcc",
-	"r_forwardplus_shadows",
-	"r_forwardplus_csm",
 	"r_forwardplus_player_shadow",
-	"r_shadowrendertotexture",
 	"r_flashlightdepthtexture",
-	"mat_reducefillrate",
 	"r_waterforceexpensive",
 	"mat_antialias",
 	"mat_hdr_level",
@@ -368,13 +378,14 @@ static const char *s_pszGfxFwdPlusConVars[GFXP_SETTING_COUNT] =
 static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
 {
 	"#HL2RPM_Gfx_Renderer",
+	"Shading mode",
+	"#HL2RPM_Gfx_SunShadows",
+	"Static shadow cascade",
+	"#HL2RPM_Gfx_GI",
+	"#HL2RPM_Gfx_LampShadows",
 	"#HL2RPM_Gfx_FwdPlus_PCC",
-	"#HL2RPM_Gfx_FwdPlus_DynShadows",
-	"#HL2RPM_Gfx_FwdPlus_CSM",
 	"#HL2RPM_Gfx_FwdPlus_PlayerShadow",
-	"#HL2RPM_Gfx_Fwd_Shadows",
 	"#HL2RPM_Gfx_Fwd_FlashlightShadows",
-	"#HL2RPM_Gfx_Fwd_Shaders",
 	"#HL2RPM_Gfx_Fwd_Water",
 	"#HL2RPM_Gfx_AA",
 	"#HL2RPM_Gfx_Fwd_HDR",
@@ -388,13 +399,14 @@ static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
 static const char *s_pszGfxFwdPlusDescs[GFXP_SETTING_COUNT] =
 {
 	"#HL2RPM_Gfx_Desc_Renderer",
+	"Switch live between authentic Source Phong and Forward+ PBR (GGX)",
+	"#HL2RPM_Gfx_Desc_SunShadows",
+	"Caches distant sun shadow cascade on static geometry for higher FPS",
+	"Per-time-of-day baked 3D indirect bounce lighting (.fpgi)",
+	"Dynamic lamp shadow atlas quality and active shadowed light count",
 	"#HL2RPM_Gfx_Desc_FwdPlus_PCC",
-	"#HL2RPM_Gfx_Desc_FwdPlus_DynShadows",
-	"#HL2RPM_Gfx_Desc_FwdPlus_CSM",
 	"#HL2RPM_Gfx_Desc_FwdPlus_PlayerShadow",
-	"#HL2RPM_Gfx_Desc_Fwd_Shadows",
 	"#HL2RPM_Gfx_Desc_Fwd_FlashlightShadows",
-	"#HL2RPM_Gfx_Desc_Fwd_Shaders",
 	"#HL2RPM_Gfx_Desc_Fwd_Water",
 	"#HL2RPM_Gfx_Desc_Fwd_MSAA",
 	"#HL2RPM_Gfx_Desc_Fwd_HDR",
@@ -408,13 +420,14 @@ static const char *s_pszGfxFwdPlusDescs[GFXP_SETTING_COUNT] =
 static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 {
 	CHOICES( s_RendererChoices ),
+	CHOICES( s_ShadingModeChoices ),
+	CHOICES( s_ShadowChoices ),
+	CHOICES( s_StaticCascadeChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_EffectChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_LowHighChoices ),
-	CHOICES( s_OnOffChoices ),
-	CHOICES( s_ShaderDetailChoices ),
 	CHOICES( s_WaterDetailChoices ),
 	CHOICES( s_MSAAChoices ),
 	CHOICES( s_HDRChoices ),
@@ -427,18 +440,18 @@ static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 
 static const float s_flGfxFwdPlusPresets[GFX_PRESET_COUNT][GFXP_PRESET_SETTINGS] =
 {
-	//	pcc dyn csm plr shad flash shdr water msaa hdr tex mdl filt
-	{	0,  0,  0,  0,  0,   0,    1,   0,    0,   0,  2,  2,  0   },	// very low
-	{	0,  1,  0,  1,  0,   0,    1,   0,    0,   1,  1,  1,  1   },	// low
-	{	1,  1,  1,  1,  1,   1,    0,   1,    2,   2,  0,  0,  4   },	// medium
-	{	1,  1,  1,  1,  1,   1,    0,   2,    4,   2,  0,  0,  8   },	// high
-	{	1,  1,  1,  1,  1,   1,    0,   2,    8,   2,  -1, 0,  16  },	// ultra
+	//	shd csm stc gi  lmp pcc plr flsh wtr msaa hdr tex mdl filt
+	{	0,  0,  2,  0,  0,  0,  0,  0,   0,  0,   0,  2,  2,  0   },	// very low
+	{	1,  1,  1,  1,  1,  0,  1,  0,   0,  0,   1,  1,  1,  1   },	// low
+	{	1,  2,  1,  1,  2,  1,  1,  1,   1,  2,   2,  0,  0,  4   },	// medium
+	{	1,  3,  0,  1,  2,  1,  1,  1,   2,  4,   2,  0,  0,  8   },	// high
+	{	1,  5,  0,  1,  3,  1,  1,  1,   2,  8,   2,  -1, 0,  16  },	// ultra
 };
 
 static const GfxPageDesc_t s_GraphicsForwardPlusPage =
 {
 	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
-	GFXP_SETTING_COUNT, GFXP_PARALLAX_CUBEMAPS, GFXP_PRESET_SETTINGS, s_pszGfxFwdPlusConVars, s_pszGfxFwdPlusLabels, s_pszGfxFwdPlusDescs, s_GfxFwdPlusChoices, &s_flGfxFwdPlusPresets[0][0],
+	GFXP_SETTING_COUNT, GFXP_SHADING_MODE, GFXP_PRESET_SETTINGS, s_pszGfxFwdPlusConVars, s_pszGfxFwdPlusLabels, s_pszGfxFwdPlusDescs, s_GfxFwdPlusChoices, &s_flGfxFwdPlusPresets[0][0],
 	0, "#HL2RPM_Gfx_FwdPlus_Hint",
 };
 
@@ -667,15 +680,19 @@ static const GfxPageDesc_t s_EffectsForwardPage =
 };
 
 // ---------------------------------------------------------------------------
-// Page "Effects" (Forward+): enhanced Forward effects settings (scaffold)
-// Add new Forward+ effects / post-processing settings here.
+// Page "Effects" (Forward+): volumetrics, weather atmosphere & Source effects
 // ---------------------------------------------------------------------------
 enum FxFwdPlusSetting_e
 {
-	FXP_COLORCORRECTION = 0,	// mat_colorcorrection 0/1
+	FXP_VOLUMETRICS_SUN = 0,	// r_forwardplus_volumetrics_sun 0..3
+	FXP_VOLUMETRICS_LIGHTS,		// r_forwardplus_volumetrics_lights 0..3
+	FXP_ATMO_FOG,				// r_weather_fog 0/1
+	FXP_RAIN,					// r_weather_rain_density (0.5 / 1.0 / 1.5)
+	FXP_WETNESS,				// r_weather_wetness 0/1
+	FXP_COLORCORRECTION,		// mat_colorcorrection 0/1
 	FXP_BLOOM,					// mat_disable_bloom 1 Off / 0 On
 	FXP_DYNAMICLIGHT,			// r_dynamic 0/1
-	FXP_DETAILPROPS,			// cl_detaildist 0 / 600 / 1200 / 2400
+	FXP_DETAILPROPS,			// cl_detaildist 0 / 600 / 1200 / 4096
 	FXP_DECALS,					// r_decals (+ mp_decals) 200 / 512 / 2048
 	FXP_MAXSHADOWS,				// r_shadowmaxrendered 16 / 32 / 64
 	// Non-preset settings below
@@ -685,9 +702,15 @@ enum FxFwdPlusSetting_e
 	FXP_SETTING_COUNT
 };
 #define FXP_PRESET_SETTINGS FXP_MOTIONBLUR
+COMPILE_TIME_ASSERT( FXP_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszFxFwdPlusConVars[FXP_SETTING_COUNT] =
 {
+	"r_forwardplus_volumetrics_sun",
+	"r_forwardplus_volumetrics_lights",
+	"r_weather_fog",
+	"r_weather_rain_density",
+	"r_weather_wetness",
 	"mat_colorcorrection",
 	"mat_disable_bloom",
 	"r_dynamic",
@@ -700,6 +723,11 @@ static const char *s_pszFxFwdPlusConVars[FXP_SETTING_COUNT] =
 
 static const char *s_pszFxFwdPlusLabels[FXP_SETTING_COUNT] =
 {
+	"#HL2RPM_Gfx_SunShafts",
+	"Dynamic light shafts",
+	"#HL2RPM_Gfx_AtmoFog",
+	"#HL2RPM_Gfx_Rain",
+	"#HL2RPM_Gfx_Wetness",
 	"#HL2RPM_Gfx_Fwd_ColorCorrection",
 	"#HL2RPM_Gfx_Bloom",
 	"#HL2RPM_Gfx_Fwd_DynamicLight",
@@ -712,6 +740,11 @@ static const char *s_pszFxFwdPlusLabels[FXP_SETTING_COUNT] =
 
 static const char *s_pszFxFwdPlusDescs[FXP_SETTING_COUNT] =
 {
+	"#HL2RPM_Gfx_Desc_SunShafts",
+	"Quarter-res volumetric light shafts for dynamic spotlights and point lamps",
+	"#HL2RPM_Gfx_Desc_AtmoFog",
+	"#HL2RPM_Gfx_Desc_Rain",
+	"#HL2RPM_Gfx_Desc_Wetness",
 	"#HL2RPM_Gfx_Desc_Fwd_ColorCorrection",
 	"#HL2RPM_Gfx_Desc_Fwd_Bloom",
 	"#HL2RPM_Gfx_Desc_Fwd_DynamicLight",
@@ -724,6 +757,11 @@ static const char *s_pszFxFwdPlusDescs[FXP_SETTING_COUNT] =
 
 static const GfxChoiceList_t s_FxFwdPlusChoices[FXP_SETTING_COUNT] =
 {
+	CHOICES( s_EffectChoices ),
+	CHOICES( s_EffectChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_RainChoices ),
+	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_InvertedOnOffChoices ),
 	CHOICES( s_OnOffChoices ),
@@ -736,12 +774,12 @@ static const GfxChoiceList_t s_FxFwdPlusChoices[FXP_SETTING_COUNT] =
 
 static const float s_flFxFwdPlusPresets[GFX_PRESET_COUNT][FXP_PRESET_SETTINGS] =
 {
-	//	cc  nobloom dyn detail decals maxshad
-	{	0,  1,      0,  0,     200,   16  },	// very low
-	{	0,  1,      1,  600,   200,   16  },	// low
-	{	1,  0,      1,  1200,  512,   32  },	// medium
-	{	1,  0,      1,  1200,  2048,  32  },	// high
-	{	1,  0,      1,  2400,  2048,  64  },	// ultra
+	//	sunV lgtV fog rain  wet cc noblm dyn detail decals maxshad
+	{	0,   0,   0,  0.5f, 0,  0, 1,    0,  0,     200,   16  },	// very low
+	{	1,   0,   1,  0.5f, 1,  0, 1,    1,  600,   200,   16  },	// low
+	{	1,   1,   1,  1.0f, 1,  1, 0,    1,  1200,  512,   32  },	// medium
+	{	2,   2,   1,  1.0f, 1,  1, 0,    1,  1200,  2048,  32  },	// high
+	{	3,   3,   1,  1.5f, 1,  1, 0,    1,  4096,  2048,  64  },	// ultra
 };
 
 static const GfxPageDesc_t s_EffectsForwardPlusPage =
@@ -1538,7 +1576,15 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			const int iFPlus = ( eMode == REND_FORWARDPLUS ) ? 1 : 0;
 			engine->ClientCmd_Unrestricted( VarArgs( "r_deferred %d\n", iDef ) );
 			r_forwardplus.SetValue( iFPlus );
-			if ( eMode == REND_DEFERRED )
+			if ( eMode == REND_FORWARDPLUS )
+			{
+				// Ensure master CSM/shadow toggles are enabled when entering Forward+
+				r_forwardplus_shadows.SetValue( 1 );
+				r_forwardplus_csm.SetValue( 1 );
+				if ( engine->IsInGame() && m_eRunningRendererMode == REND_FORWARD )
+					engine->ClientCmd_Unrestricted( "sv_fplus_ensure_entities\n" );
+			}
+			else if ( eMode == REND_DEFERRED )
 			{
 				// D3D9 MRT G-buffer requires MSAA 0 at device creation; ensure MSAA from Forward/Forward+
 				// is cleared and saved before the user restarts into Deferred mode.
@@ -1677,6 +1723,20 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 				ConVarRef mpDecals( "mp_decals" );
 				if ( mpDecals.IsValid() )
 					mpDecals.SetValue( (int)( flValue + 0.5f ) );
+			}
+
+			if ( !Q_stricmp( pszName, "r_weather_rain_density" ) && m_eRendererMode == REND_FORWARDPLUS )
+			{
+				ConVarRef precipDensity( "cl_weather_precip_density" );
+				if ( precipDensity.IsValid() )
+					precipDensity.SetValue( flValue );
+			}
+
+			if ( ( !Q_stricmp( pszName, "r_csm_quality" ) || !Q_stricmp( pszName, "r_forwardplus_lamp_shadows" ) ) &&
+				m_eRendererMode == REND_FORWARDPLUS )
+			{
+				r_forwardplus_shadows.SetValue( 1 );
+				r_forwardplus_csm.SetValue( 1 );
 			}
 		}
 	}

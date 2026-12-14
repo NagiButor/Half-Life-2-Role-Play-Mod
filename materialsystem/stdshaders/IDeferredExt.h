@@ -346,6 +346,222 @@ struct reflectLightsData_t
 	reflectLight_t lights[ MAX_REFLECT_LIGHTS ];
 };
 
+// HL2RPM Forward+ Overhaul: Cross-DLL state structs (shared by client.dll & game_shader_dx9.dll)
+#define FPLUS_MAX_CASCADES		4
+#define FPLUS_MAX_LIGHTS		16
+#define FPLUS_MAX_SHADOW_LAMPS	8
+
+// Skybox face ordering for CommitForwardPlusSkyTextures (matches Source rt/bk/lf/ft/up/dn)
+enum ForwardPlusSkyFace_t
+{
+	FPLUS_SKYFACE_RT = 0,
+	FPLUS_SKYFACE_BK = 1,
+	FPLUS_SKYFACE_LF = 2,
+	FPLUS_SKYFACE_FT = 3,
+	FPLUS_SKYFACE_UP = 4,
+	FPLUS_SKYFACE_DN = 5,
+	FPLUS_SKYFACE_COUNT = 6
+};
+
+struct forwardPlusData_t
+{
+	forwardPlusData_t()
+	{
+		bActive = false;
+		iShadingMode = 1;
+		bDebugCascades = false;
+		bGIEnabled = false;
+		bCSMValid = false;
+		bRainMapValid = false;
+		bCapturingCubemap = false;
+		iActiveCascadeCount = 0;
+
+		for ( int i = 0; i < FPLUS_MAX_CASCADES; ++i )
+		{
+			matCSMWorldToTex[i].Identity();
+			vecCSMUVTransform[i].Init( 0.0f, 0.0f, 0.5f, 0.5f );
+			vecCSMBiasParams[i].Init( 0.0003f, 0.0012f, 1.5f, 0.0005f );
+		}
+		vecCSMAtlasInfo.Init( 1.0f / 4096.0f, 1.0f / 4096.0f, 4000.0f, 1.0f );
+
+		vecSunDir.Init( 0.0f, 0.0f, 1.0f, 0.0f );
+		vecSunColor.Init( 1.0f, 0.96f, 0.90f, 0.0f );
+		vecSkyAmbientHigh.Init( 0.16f, 0.20f, 0.26f, 1.0f );
+		vecSkyAmbientLow.Init( 0.08f, 0.08f, 0.08f, 1.0f );
+
+		vecGIOrigin.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+		vecGIInvExtent.Init( 0.0f, 0.0f, 0.0f, 1.0f );
+		vecGIDims.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+		vecGIAtlasInfo.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+
+		vecPCCParams.Init( 0.0f, 5.0f, 1.0f, 1.0f );
+		vecWeatherParams.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+		matRainMap.Identity();
+		vecRainMapParams.Init( 0.0004f, 4096.0f, 1.0f / 1024.0f, 14000.0f );
+		vecLightning.Init( 0.0f, 0.0f, 1.0f, 0.0f );
+
+		vecEyePos.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+		vecCamForward.Init( 1.0f, 0.0f, 0.0f, 4000.0f );
+		vecCamRightTan.Init( 0.0f, -1.0f, 0.0f, 7.0f );
+		vecCamUpTan.Init( 0.0f, 0.0f, 1.0f, 16384.0f );
+
+		vecFogColor.Init( 0.5f, 0.55f, 0.6f, 0.0f );
+		vecFogParams.Init( 10000.0f, 0.0f, 0.0f, 0.25f );
+		vecTonemapParams.Init( 1.0f, 0.0f, 1.0f / 1280.0f, 1.0f / 720.0f );
+		vecVolumParams.Init( 0.0f, 0.0f, 3500.0f, 0.0015f );
+		vecViewRect.Init( 0.0f, 0.0f, 1.0f, 1.0f );
+
+		iDynamicLightCount = 0;
+		iShadowedLampCount = 0;
+	}
+
+	bool bActive;				// true while Forward+ pipeline is active
+	int iShadingMode;			// 0 = Full Source Phong, 1 = Lightweight Forward+ PBR (GGX)
+	bool bDebugCascades;		// r_forwardplus_csm_debug
+	bool bGIEnabled;			// true when _rt_FPlusGIActive (.fpgi) is baked and enabled
+	bool bCSMValid;				// true when _rt_FPlusCSMAtlas has valid shadows
+	bool bRainMapValid;			// true when _rt_FPlusRainMap is valid
+	bool bCapturingCubemap;		// true during ToD PCC cubemap capture (disables envmap reflections)
+	int iActiveCascadeCount;	// 0..FPLUS_MAX_CASCADES
+
+	VMatrix matCSMWorldToTex[ FPLUS_MAX_CASCADES ];		// rows 0..2 = tile-local UVZ (D3D9 half-texel aligned)
+	Vector4D vecCSMUVTransform[ FPLUS_MAX_CASCADES ];	// xy = atlas tile min UV, zw = atlas tile UV size
+	Vector4D vecCSMBiasParams[ FPLUS_MAX_CASCADES ];	// x = constBias, y = slopeBias, z = normalOffsetWorld, w = filterRadiusAtlasUV
+	Vector4D vecCSMAtlasInfo;							// x = 1/atlasW, y = 1/atlasH, z = maxShadowDist, w = shadowStrength
+
+	Vector4D vecSunDir;			// xyz = unit direction TO sun/moon/lightning, w = nightFactor (0..1)
+	Vector4D vecSunColor;		// rgb = linear direct radiance, w = sunEnabled (0/1)
+	Vector4D vecSkyAmbientHigh;	// rgb = linear sky zenith fallback, w = skyVisRainScale / envmapWorldScale
+	Vector4D vecSkyAmbientLow;	// rgb = linear ground/horizon fallback, w = exposureScale
+
+	Vector4D vecGIOrigin;		// xyz = .fpgi grid world min, w = giEnabled (0/1)
+	Vector4D vecGIInvExtent;	// xyz = 1 / (gridMax - gridMin), w = giIntensity (default 1.0)
+	Vector4D vecGIDims;			// x = dimX, y = dimY, z = dimZ, w = slicesPerRow
+	Vector4D vecGIAtlasInfo;	// x = 1/atlasW, y = 1/atlasH, z = atlasW, w = atlasH
+
+	Vector4D vecPCCParams;		// x = global ToD cubemap blend (0..1), y = maxRoughnessMip (5.0), z = pccEnabled (0/1), w = envmapScale
+	Vector4D vecWeatherParams;	// x = rain (0..1), y = wetness (0..1), z = puddles (0..1), w = time (s)
+	VMatrix matRainMap;			// rows 0..2 = world -> rain occlusion map UVZ
+	Vector4D vecRainMapParams;	// x = depthBias, y = mapSize (units), z = texelSize, w = rainDepthRange (units)
+	Vector4D vecLightning;		// xyz = flash world dir, w = linear flash intensity
+
+	Vector4D vecEyePos;			// xyz = camera world pos, w = curTime (s)
+	Vector4D vecCamForward;		// xyz = camera forward, w = sceneDepthScale (4000.0f)
+	Vector4D vecCamRightTan;	// xyz = camera right * tanHalfFovX, w = zNear
+	Vector4D vecCamUpTan;		// xyz = camera up * tanHalfFovY, w = zFar
+
+	Vector4D vecFogColor;		// rgb = linear fog color, w = maxOpacity (0..1)
+	Vector4D vecFogParams;		// x = fogDensity (/1000u) or start, y = fogFalloff (/1000u) or invRange, z = fogBaseZ, w = volumetricStrength
+	Vector4D vecTonemapParams;	// x = exposureScale, y = isLinearHDR (0/1), z = 1/screenW, w = 1/screenH
+	Vector4D vecVolumParams;	// x = sunVolQuality (0..3), y = lightVolQuality (0..3), z = sunMaxDist, w = indoorDustExtinction
+	Vector4D vecViewRect;		// xy = viewport UV min, zw = viewport UV size
+
+	int iDynamicLightCount;		// 0..FPLUS_MAX_LIGHTS
+	int iShadowedLampCount;		// 0..FPLUS_MAX_SHADOW_LAMPS
+};
+
+struct forwardPlusLight_t
+{
+	Vector4D posRadius;			// xyz = world pos, w = radius
+	Vector4D diffPower;			// rgb = linear diffuse * fade, w = falloffPower
+	Vector4D ambAux;			// rgb = linear ambient * fade, w = point: unused/reach, spot: cosOuterCone
+	Vector4D spotDirInner;		// xyz = backDir (-spotFwd), w = spot: cosInnerCone (> -1.5), point: -2.0
+	int iShadowIndex;			// -1 = unshadowed, 0..FPLUS_MAX_SHADOW_LAMPS-1 = index in lampShadows[]
+	float flSourceRadius;		// Karis sphere area light radius in PBR (default 6.0)
+	float flVolumetricStrength;	// 0 = non-volumetric, >0 = volumetric scattering strength
+	int iFlags;					// bit 0 = isSpot (optional hint; spotDirInner.w > -1.5 is authoritative)
+};
+
+struct forwardPlusLampShadow_t
+{
+	VMatrix matWorldToTex;		// 4x4 perspective World -> tile-local [0..1] UVZ
+	Vector4D vecAtlasRect;		// xy = tile min UV in _rt_FPlusLampAtlas, zw = tile UV size
+	Vector4D vecBiasParams;		// x = depthBias, y = normalOffsetWorld, z = invAtlasRes, w = shadowStrength
+};
+
+struct forwardPlusLights_t
+{
+	forwardPlusLights_t()
+	{
+		iLightCount = 0;
+		iShadowCount = 0;
+		Q_memset( lights, 0, sizeof( lights ) );
+		for ( int i = 0; i < FPLUS_MAX_LIGHTS; ++i )
+		{
+			lights[i].iShadowIndex = -1;
+			lights[i].flSourceRadius = 6.0f;
+			lights[i].spotDirInner.w = -2.0f;
+		}
+		for ( int i = 0; i < FPLUS_MAX_SHADOW_LAMPS; ++i )
+		{
+			lampShadows[i].matWorldToTex.Identity();
+			lampShadows[i].vecAtlasRect.Init( 0.0f, 0.0f, 0.25f, 0.25f );
+			lampShadows[i].vecBiasParams.Init( 0.0005f, 1.0f, 1.0f / 2048.0f, 1.0f );
+		}
+	}
+
+	int iLightCount;
+	int iShadowCount;
+	forwardPlusLight_t lights[ FPLUS_MAX_LIGHTS ];
+	forwardPlusLampShadow_t lampShadows[ FPLUS_MAX_SHADOW_LAMPS ];
+};
+
+struct forwardPlusSkyData_t
+{
+	forwardPlusSkyData_t()
+	{
+		flBlend = 0.0f;
+		flYawRotA_Deg = 0.0f;
+		flYawRotB_Deg = 0.0f;
+		flStarIntensity = 0.0f;
+		flExposure = 1.0f;
+		flCurTime = 0.0f;
+		vecSunDir.Init( 0.0f, 0.0f, 1.0f, 0.018f );
+		vecSunColor.Init( 1.0f, 0.95f, 0.85f, 1.0f );
+		vecMoonDir.Init( 0.0f, 0.0f, -1.0f, 0.022f );
+		vecMoonColor.Init( 0.35f, 0.45f, 0.65f, 0.5f );
+		vecFlashDir.Init( 0.0f, 0.0f, 1.0f, 0.0f );
+		vecZenithTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecHorizonTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecFogColor.Init( 0.5f, 0.55f, 0.6f, 0.0f );
+	}
+
+	float flBlend;				// 0..1 crossfade Sky A -> Sky B
+	float flYawRotA_Deg;		// Azimuth yaw rotation (degrees) for Sky A
+	float flYawRotB_Deg;		// Azimuth yaw rotation (degrees) for Sky B
+	float flStarIntensity;		// 0..1 procedural twinkling starfield intensity at night
+	float flExposure;			// Linear exposure multiplier
+	float flCurTime;			// Time (s) for star twinkle
+	Vector4D vecSunDir;			// xyz = unit dir to sun, w = disk angular radius (rad, ~0.018)
+	Vector4D vecSunColor;		// rgb = linear HDR sun disk & glow color, w = glow intensity (0 = off)
+	Vector4D vecMoonDir;		// xyz = unit dir to moon, w = disk angular radius (rad, ~0.022)
+	Vector4D vecMoonColor;		// rgb = linear HDR moon disk & glow color, w = glow intensity (0 = off)
+	Vector4D vecFlashDir;		// xyz = lightning flash world dir, w = flash intensity
+	Vector4D vecZenithTint;		// rgb = zenith tint multiplier, w = overcastDesaturation (0..1)
+	Vector4D vecHorizonTint;	// rgb = horizon tint multiplier, w = horizonFogHeight (0..1)
+	Vector4D vecFogColor;		// rgb = linear horizon fog color, w = horizonFogBlend (0..1)
+};
+
+struct forwardPlusGIBlendData_t
+{
+	forwardPlusGIBlendData_t()
+	{
+		flTimeAlpha = 0.0f;
+		flOvercastAlpha = 0.0f;
+		flStaticLampScale = 1.0f;
+		flGIScale = 1.0f;
+		vecSkyTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
+		vecAtlasDims.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+	}
+
+	float flTimeAlpha;			// 0..1 blend Slot A -> Slot B
+	float flOvercastAlpha;		// 0..1 blend toward Overcast slot
+	float flStaticLampScale;	// additive multiplier for optional static map lamp SH texture
+	float flGIScale;			// overall indirect bounce scale
+	Vector4D vecSkyTint;		// rgb = optional tint multiplier, w = hasStaticLamps (0/1)
+	Vector4D vecAtlasDims;		// xy = atlasW, atlasH; zw = 1/atlasW, 1/atlasH
+};
+
 #include "tier0/memdbgon.h"
 
 struct lightDataCommon_t
@@ -471,9 +687,20 @@ public:
 	// HL2RPM: Linear FP16 HDR Temporal Anti-Aliasing (TAA)
 	virtual void CommitTAAData( const taaData_t &data ) = 0;
 	virtual void CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev ) = 0;
+
+	// HL2RPM Forward+ Overhaul: Unified 4-CSM, .fpgi SH GI, Per-ToD PCC, Dynamic Lights, Dynamic Sky & Volumetrics
+	virtual void CommitForwardPlusData( const forwardPlusData_t &data ) = 0;
+	virtual void CommitForwardPlusLights( const forwardPlusLights_t &lights ) = 0;
+	virtual void CommitForwardPlusSkyData( const forwardPlusSkyData_t &sky ) = 0;
+	virtual void CommitForwardPlusGIBlendData( const forwardPlusGIBlendData_t &blend ) = 0;
+	virtual void CommitForwardPlusTextures( ITexture *pCSMAtlas, ITexture *pLampAtlas, ITexture *pFPGIAtlas, ITexture *pRainMap ) = 0;
+	virtual void CommitForwardPlusVolumTextures( ITexture *pSceneDepth, ITexture *pDepthQuarter, ITexture *pVolum0, ITexture *pVolum1 ) = 0;
+	virtual void CommitForwardPlusCubemaps( ITexture *pCubeA, ITexture *pCubeB, float flBlend ) = 0;
+	virtual void CommitForwardPlusGIBlendTextures( ITexture *pSlotA, ITexture *pSlotB, ITexture *pSlotOvercast, ITexture *pStaticLamps ) = 0;
+	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion024"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion025"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -570,6 +797,38 @@ public:
 	virtual void CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *pEnvIBLSrc, ITexture *pEnvIBL, bool bValid );
 	virtual void CommitTAAData( const taaData_t &data );
 	virtual void CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev );
+
+	virtual void CommitForwardPlusData( const forwardPlusData_t &data );
+	virtual void CommitForwardPlusLights( const forwardPlusLights_t &lights );
+	virtual void CommitForwardPlusSkyData( const forwardPlusSkyData_t &sky );
+	virtual void CommitForwardPlusGIBlendData( const forwardPlusGIBlendData_t &blend );
+	virtual void CommitForwardPlusTextures( ITexture *pCSMAtlas, ITexture *pLampAtlas, ITexture *pFPGIAtlas, ITexture *pRainMap );
+	virtual void CommitForwardPlusVolumTextures( ITexture *pSceneDepth, ITexture *pDepthQuarter, ITexture *pVolum0, ITexture *pVolum1 );
+	virtual void CommitForwardPlusCubemaps( ITexture *pCubeA, ITexture *pCubeB, float flBlend );
+	virtual void CommitForwardPlusGIBlendTextures( ITexture *pSlotA, ITexture *pSlotB, ITexture *pSlotOvercast, ITexture *pStaticLamps );
+	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] );
+
+	inline const forwardPlusData_t &GetForwardPlusData() const { return m_dataFPlus; }
+	inline const forwardPlusLights_t &GetForwardPlusLights() const { return m_dataFPlusLights; }
+	inline const forwardPlusSkyData_t &GetForwardPlusSkyData() const { return m_dataFPlusSky; }
+	inline const forwardPlusGIBlendData_t &GetForwardPlusGIBlendData() const { return m_dataFPlusGIBlend; }
+	inline ITexture *GetTexture_FPlusCSMAtlas() { return m_pTexFPlusCSMAtlas; }
+	inline ITexture *GetTexture_FPlusLampAtlas() { return m_pTexFPlusLampAtlas; }
+	inline ITexture *GetTexture_FPlusGIAtlas() { return m_pTexFPlusGIAtlas; }
+	inline ITexture *GetTexture_FPlusRainMap() { return m_pTexFPlusRainMap; }
+	inline ITexture *GetTexture_FPlusSceneDepth() { return m_pTexFPlusSceneDepth; }
+	inline ITexture *GetTexture_FPlusDepthQuarter() { return m_pTexFPlusDepthQuarter; }
+	inline ITexture *GetTexture_FPlusVolum0() { return m_pTexFPlusVolum0; }
+	inline ITexture *GetTexture_FPlusVolum1() { return m_pTexFPlusVolum1; }
+	inline ITexture *GetTexture_FPlusCubeA() { return m_pTexFPlusCubeA; }
+	inline ITexture *GetTexture_FPlusCubeB() { return m_pTexFPlusCubeB; }
+	inline float GetForwardPlusCubeBlend() const { return m_flFPlusCubeBlend; }
+	inline ITexture *GetTexture_FPlusGISlotA() { return m_pTexFPlusGISlotA; }
+	inline ITexture *GetTexture_FPlusGISlotB() { return m_pTexFPlusGISlotB; }
+	inline ITexture *GetTexture_FPlusGIOvercast() { return m_pTexFPlusGIOvercast; }
+	inline ITexture *GetTexture_FPlusGIStaticLamps() { return m_pTexFPlusGIStaticLamps; }
+	inline ITexture *GetTexture_FPlusSkyA( int iFace ) { return ( iFace >= 0 && iFace < FPLUS_SKYFACE_COUNT ) ? m_pTexFPlusSkyA[ iFace ] : NULL; }
+	inline ITexture *GetTexture_FPlusSkyB( int iFace ) { return ( iFace >= 0 && iFace < FPLUS_SKYFACE_COUNT ) ? m_pTexFPlusSkyB[ iFace ] : NULL; }
 
 	inline const taaData_t &GetTAAData() const { return m_dataTAA; }
 	inline ITexture *GetTexture_TAAHistPrev() { return m_pTexTAAHistPrev; }
@@ -750,6 +1009,28 @@ private:
 	taaData_t m_dataTAA;
 	ITexture *m_pTexTAAHistPrev;
 	ITexture *m_pTexTAADepthPrev;
+
+	forwardPlusData_t m_dataFPlus;
+	forwardPlusLights_t m_dataFPlusLights;
+	forwardPlusSkyData_t m_dataFPlusSky;
+	forwardPlusGIBlendData_t m_dataFPlusGIBlend;
+	ITexture *m_pTexFPlusCSMAtlas;
+	ITexture *m_pTexFPlusLampAtlas;
+	ITexture *m_pTexFPlusGIAtlas;
+	ITexture *m_pTexFPlusRainMap;
+	ITexture *m_pTexFPlusSceneDepth;
+	ITexture *m_pTexFPlusDepthQuarter;
+	ITexture *m_pTexFPlusVolum0;
+	ITexture *m_pTexFPlusVolum1;
+	ITexture *m_pTexFPlusCubeA;
+	ITexture *m_pTexFPlusCubeB;
+	float m_flFPlusCubeBlend;
+	ITexture *m_pTexFPlusGISlotA;
+	ITexture *m_pTexFPlusGISlotB;
+	ITexture *m_pTexFPlusGIOvercast;
+	ITexture *m_pTexFPlusGIStaticLamps;
+	ITexture *m_pTexFPlusSkyA[ FPLUS_SKYFACE_COUNT ];
+	ITexture *m_pTexFPlusSkyB[ FPLUS_SKYFACE_COUNT ];
 };
 
 float *CDeferredExtension::GetOriginBase()

@@ -3,6 +3,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_verbose.h"
 #include "deferred/skybox_presets.h"
+#include "timecycle/env_timecycle.h"
 #include "weather/env_weather.h"
 #include "mapentities.h"
 #include "filesystem.h"
@@ -546,6 +547,187 @@ static void CaptureOriginalMapSkyname()
 	Weather_SetOriginalMapSkyname( szOrigSky );
 }
 
+static bool IsForwardPlusEnabledServer()
+{
+	if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		return false;
+
+	// In single-player / listen server, client.dll registers r_forwardplus in the shared ICvar table.
+	ConVarRef rForwardPlus( "r_forwardplus", false );
+	if ( rForwardPlus.IsValid() )
+		return rForwardPlus.GetBool();
+
+	// Fallback if client.dll hasn't registered r_forwardplus yet (e.g. dedicated server / early init).
+	if ( CommandLine() )
+	{
+		const char *pszVal = NULL;
+		if ( CommandLine()->CheckParm( "+r_forwardplus", &pszVal ) && pszVal && pszVal[0] )
+			return atoi( pszVal ) != 0;
+	}
+
+	if ( g_pFullFileSystem )
+	{
+		CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
+		if ( g_pFullFileSystem->ReadFile( "cfg/config.cfg", "MOD", buf ) )
+		{
+			buf.PutChar( 0 );
+			const char *pszLine = (const char *)buf.Base();
+			bool bFound = false;
+			bool bEnabled = false;
+			while ( pszLine && *pszLine )
+			{
+				while ( *pszLine == ' ' || *pszLine == '\t' || *pszLine == '\r' || *pszLine == '\n' )
+					pszLine++;
+				if ( !*pszLine )
+					break;
+				if ( !Q_strnicmp( pszLine, "r_forwardplus", 13 ) )
+				{
+					const char cNext = pszLine[13];
+					if ( cNext == ' ' || cNext == '\t' || cNext == '"' )
+					{
+						const char *pVal = pszLine + 13;
+						while ( *pVal == ' ' || *pVal == '\t' || *pVal == '"' )
+							pVal++;
+						bEnabled = ( atoi( pVal ) != 0 );
+						bFound = true;
+					}
+				}
+				const char *pszEnd = strchr( pszLine, '\n' );
+				pszLine = pszEnd ? ( pszEnd + 1 ) : NULL;
+			}
+			if ( bFound )
+				return bEnabled;
+		}
+	}
+
+	return false;
+}
+
+// Forward+ mode spawns light_deferred_global (which auto-spawns env_timecycle & env_weather
+// during Activate()) on ANY map without converting static BSP lamps into light_deferred
+// entities and without forcing sky_proc_atmo_01.
+static void SpawnForwardPlusGlobalEntities( bool bActivateNow )
+{
+	const char *entStr = engine ? engine->GetMapEntitiesString() : NULL;
+	if ( !entStr || !entStr[0] )
+		return;
+
+	const bool bHasGlobalLight = bActivateNow
+		? ( GetGlobalLight() != NULL )
+		: ( V_stristr( entStr, "\"light_deferred_global\"" ) != NULL );
+
+	bool bCreatedGlobalLight = bHasGlobalLight;
+	if ( !bCreatedGlobalLight )
+	{
+		const char *pScan = entStr;
+		char szTokenBuffer[MAPKEY_MAXLENGTH];
+		for ( ; pScan != NULL; pScan = MapEntity_SkipToNextEntity( pScan, szTokenBuffer ) )
+		{
+			char token[MAPKEY_MAXLENGTH];
+			pScan = MapEntity_ParseToken( pScan, token );
+			if ( !pScan )
+				break;
+			if ( token[0] != '{' )
+				continue;
+
+			CEntityMapData entData( (char *)pScan );
+			char className[MAPKEY_MAXLENGTH];
+			if ( !entData.ExtractValue( "classname", className ) || !FStrEq( className, "light_environment" ) )
+				continue;
+
+			char szOrigin[MAPKEY_MAXLENGTH] = "";
+			char szAngles[MAPKEY_MAXLENGTH] = "";
+			char szPitch[MAPKEY_MAXLENGTH] = "";
+			char szLight[MAPKEY_MAXLENGTH] = "";
+			char szAmbient[MAPKEY_MAXLENGTH] = "";
+
+			entData.ExtractValue( "origin", szOrigin );
+			entData.ExtractValue( "angles", szAngles );
+			const bool bHasPitch = entData.ExtractValue( "pitch", szPitch );
+			entData.ExtractValue( "_light", szLight );
+			entData.ExtractValue( "_ambient", szAmbient );
+
+			Vector pos = vec3_origin;
+			QAngle rot = vec3_angle;
+			if ( szOrigin[0] )
+				UTIL_StringToVector( pos.Base(), szOrigin );
+			if ( szAngles[0] )
+				UTIL_StringToVector( rot.Base(), szAngles );
+			if ( bHasPitch )
+				rot.x = (float)( -atoi( szPitch ) );
+
+			CDeferredLightGlobal *lightEntity = static_cast<CDeferredLightGlobal*>( CBaseEntity::CreateNoSpawn( "light_deferred_global", pos, rot ) );
+			if ( lightEntity )
+			{
+				int color[4] = { 255, 255, 255, 200 };
+				int ambient[4] = { 255, 255, 255, 20 };
+				if ( szLight[0] )
+					UTIL_StringToIntArray( color, 4, szLight );
+				if ( szAmbient[0] )
+					UTIL_StringToIntArray( ambient, 4, szAmbient );
+
+				const float ds = r_deferred_autoenvlight_diffuse_intensity.GetFloat();
+				const float asl = r_deferred_autoenvlight_ambient_intensity_low.GetFloat();
+				const float ash = r_deferred_autoenvlight_ambient_intensity_high.GetFloat();
+
+				lightEntity->KeyValue( "diffuse", UTIL_VarArgs( "%d %d %d %f", color[0], color[1], color[2], color[3] * ds ) );
+				lightEntity->KeyValue( "ambient_high", UTIL_VarArgs( "%d %d %d %f", ambient[0], ambient[1], ambient[2], ambient[3] * ash ) );
+				lightEntity->KeyValue( "ambient_low", UTIL_VarArgs( "%d %d %d %f", ambient[0], ambient[1], ambient[2], ambient[3] * asl ) );
+				lightEntity->KeyValue( "spawnflags", "3" );
+
+				DispatchSpawn( lightEntity );
+				if ( bActivateNow )
+					lightEntity->Activate();
+
+				DevMsg( "CDeferredManagerServer (Forward+): spawned light_deferred_global at (%.1f %.1f %.1f) ang=(%.1f %.1f %.1f)\n",
+					XYZ( pos ), XYZ( rot ) );
+
+				bCreatedGlobalLight = true;
+			}
+			break;
+		}
+	}
+
+	// If the map has neither light_deferred_global nor light_environment, still ensure env_timecycle
+	// (and env_weather on non-interior maps) exist so the world clock and F1 panel stay functional.
+	if ( !bCreatedGlobalLight )
+	{
+		const bool bHasTC = bActivateNow ? ( GetTimecycle() != NULL ) : ( V_stristr( entStr, "\"env_timecycle\"" ) != NULL );
+		if ( !bHasTC )
+		{
+			CBaseEntity *pTC = CreateEntityByName( "env_timecycle" );
+			if ( pTC )
+			{
+				static_cast< CEnvTimecycle * >( pTC )->SetAutoSpawned( true );
+				DispatchSpawn( pTC );
+				if ( bActivateNow )
+					pTC->Activate();
+			}
+		}
+
+		const bool bHasWeather = bActivateNow ? ( GetWeatherEntity() != NULL ) : ( V_stristr( entStr, "\"env_weather\"" ) != NULL );
+		if ( !bHasWeather && !SkyProfile_IsStaticInterior( Weather_GetOriginalMapSkyname() ) )
+		{
+			CBaseEntity *pW = CreateEntityByName( "env_weather" );
+			if ( pW )
+			{
+				DispatchSpawn( pW );
+				if ( bActivateNow )
+					pW->Activate();
+			}
+		}
+	}
+}
+
+CON_COMMAND( sv_fplus_ensure_entities, "Ensure Forward+ global light, timecycle, and weather entities exist on the current map" )
+{
+	if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		return;
+	if ( !IsForwardPlusEnabledServer() )
+		return;
+	SpawnForwardPlusGlobalEntities( true );
+}
+
 void CDeferredManagerServer::LevelInitPreEntity()
 {
 	CaptureOriginalMapSkyname();
@@ -553,6 +735,13 @@ void CDeferredManagerServer::LevelInitPreEntity()
 	if ( !IsDeferredRenderingEnabled() )
 	{
 		EnsureForwardSkybox();
+
+		if ( IsForwardPlusEnabledServer() &&
+			gpGlobals->eLoadType != MapLoad_LoadGame &&
+			!g_bHL2RPMRestoringLevel )
+		{
+			SpawnForwardPlusGlobalEntities( false );
+		}
 		return;
 	}
 

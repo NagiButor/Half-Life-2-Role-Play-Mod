@@ -85,6 +85,7 @@ struct WMMesh_t
 	Vector			vecMins;
 	Vector			vecMaxs;
 	int				nTris;
+	int				iGroup;
 };
 
 // what a face's vertices share
@@ -119,7 +120,12 @@ enum
 	GROUP_FIRST_MATERIAL,
 };
 static CUtlVector< IMaterial * > s_GroupMaterials;
+static CUtlVector< IMaterial * > s_GroupDepthMaterials;
+static CUtlVector< IMaterial * > s_GroupSceneDepthMaterials;
 static IMaterial *s_pCasterMaterial = NULL;
+static IMaterial *s_pDepthWriteOpaque = NULL;
+static IMaterial *s_pSceneDepthOpaque = NULL;
+static int s_nDepthCloneGen = 0;
 static bool s_bBuildTried = true;	// (no map yet)
 static bool s_bReady = false;
 // a material's vertex format isn't the one its mesh was built with any more (its shader was
@@ -188,8 +194,177 @@ static void DestroyWorldMeshes()
 	for ( int i = GROUP_FIRST_MATERIAL; i < s_GroupMaterials.Count(); i++ )
 		s_GroupMaterials[i]->DecrementReferenceCount();
 	s_GroupMaterials.RemoveAll();
+	for ( int i = GROUP_FIRST_MATERIAL; i < s_GroupDepthMaterials.Count(); i++ )
+	{
+		if ( s_GroupDepthMaterials[i] )
+			s_GroupDepthMaterials[i]->DecrementReferenceCount();
+	}
+	s_GroupDepthMaterials.RemoveAll();
+	for ( int i = GROUP_FIRST_MATERIAL; i < s_GroupSceneDepthMaterials.Count(); i++ )
+	{
+		if ( s_GroupSceneDepthMaterials[i] )
+			s_GroupSceneDepthMaterials[i]->DecrementReferenceCount();
+	}
+	s_GroupSceneDepthMaterials.RemoveAll();
+	s_nDepthCloneGen++;
 	s_Occluders.Purge();
 	s_bReady = false;
+}
+
+static IMaterial *GetDepthWriteOpaqueMaterial()
+{
+	if ( !s_pDepthWriteOpaque )
+	{
+		KeyValues *pKV = new KeyValues( "SDK_DepthWrite" );
+		pKV->SetInt( "$color_depth", 0 );
+		pKV->SetInt( "$nocull", 1 );
+		s_pDepthWriteOpaque = materials->CreateMaterial( "__hl2rpm_world_depthwrite_opaque", pKV );
+		if ( s_pDepthWriteOpaque )
+		{
+			s_pDepthWriteOpaque->IncrementReferenceCount();
+			s_pDepthWriteOpaque->Refresh();
+		}
+	}
+	return ( s_pDepthWriteOpaque && !s_pDepthWriteOpaque->IsErrorMaterial() ) ? s_pDepthWriteOpaque : NULL;
+}
+
+static IMaterial *GetDepthWriteGroupMaterial( int iGroup )
+{
+	if ( iGroup < GROUP_FIRST_MATERIAL || iGroup >= s_GroupMaterials.Count() )
+		return GetDepthWriteOpaqueMaterial();
+
+	while ( s_GroupDepthMaterials.Count() < s_GroupMaterials.Count() )
+		s_GroupDepthMaterials.AddToTail( NULL );
+
+	if ( s_GroupDepthMaterials[ iGroup ] )
+		return !s_GroupDepthMaterials[ iGroup ]->IsErrorMaterial() ? s_GroupDepthMaterials[ iGroup ] : NULL;
+
+	IMaterial *pOrig = s_GroupMaterials[ iGroup ];
+	if ( !pOrig || pOrig->IsErrorMaterial() )
+		return GetDepthWriteOpaqueMaterial();
+
+	const char *pszBaseTex = NULL;
+	bool bFound = false;
+	IMaterialVar *pBaseVar = pOrig->FindVar( "$basetexture", &bFound, false );
+	if ( bFound && pBaseVar && pBaseVar->IsDefined() )
+	{
+		if ( pBaseVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
+		{
+			ITexture *pTex = pBaseVar->GetTextureValue();
+			if ( pTex && pTex->GetName() && pTex->GetName()[0] )
+				pszBaseTex = pTex->GetName();
+		}
+		else if ( pBaseVar->GetType() == MATERIAL_VAR_TYPE_STRING )
+		{
+			pszBaseTex = pBaseVar->GetStringValue();
+		}
+	}
+
+	if ( !pszBaseTex || !pszBaseTex[0] )
+		return GetDepthWriteOpaqueMaterial();
+
+	KeyValues *pKV = new KeyValues( "SDK_DepthWrite" );
+	pKV->SetString( "$basetexture", pszBaseTex );
+	pKV->SetInt( "$alphatest", 1 );
+	pKV->SetInt( "$color_depth", 0 );
+
+	IMaterialVar *pRefVar = pOrig->FindVar( "$alphatestreference", &bFound, false );
+	if ( bFound && pRefVar && pRefVar->IsDefined() && pRefVar->GetFloatValue() > 0.0f )
+		pKV->SetFloat( "$alphatestreference", pRefVar->GetFloatValue() );
+	else
+		pKV->SetFloat( "$alphatestreference", 0.5f );
+
+	if ( pOrig->GetMaterialVarFlag( MATERIAL_VAR_NOCULL ) )
+		pKV->SetInt( "$nocull", 1 );
+
+	char szName[96];
+	Q_snprintf( szName, sizeof( szName ), "__hl2rpm_world_dw_at_%d_%d", s_nDepthCloneGen, iGroup );
+	IMaterial *pClone = materials->CreateMaterial( szName, pKV );
+	if ( pClone )
+	{
+		pClone->IncrementReferenceCount();
+		pClone->Refresh();
+	}
+	s_GroupDepthMaterials[ iGroup ] = pClone;
+	return ( pClone && !pClone->IsErrorMaterial() ) ? pClone : NULL;
+}
+
+static IMaterial *GetSceneDepthOpaqueMaterial()
+{
+	if ( !s_pSceneDepthOpaque )
+	{
+		KeyValues *pKV = new KeyValues( "SDK_DepthWrite" );
+		pKV->SetInt( "$color_depth", 1 );
+		pKV->SetInt( "$nocull", 1 );
+		s_pSceneDepthOpaque = materials->CreateMaterial( "__hl2rpm_world_scenedepth_opaque", pKV );
+		if ( s_pSceneDepthOpaque )
+		{
+			s_pSceneDepthOpaque->IncrementReferenceCount();
+			s_pSceneDepthOpaque->Refresh();
+		}
+	}
+	return ( s_pSceneDepthOpaque && !s_pSceneDepthOpaque->IsErrorMaterial() ) ? s_pSceneDepthOpaque : NULL;
+}
+
+static IMaterial *GetSceneDepthGroupMaterial( int iGroup )
+{
+	if ( iGroup < GROUP_FIRST_MATERIAL || iGroup >= s_GroupMaterials.Count() )
+		return GetSceneDepthOpaqueMaterial();
+
+	while ( s_GroupSceneDepthMaterials.Count() < s_GroupMaterials.Count() )
+		s_GroupSceneDepthMaterials.AddToTail( NULL );
+
+	if ( s_GroupSceneDepthMaterials[ iGroup ] )
+		return !s_GroupSceneDepthMaterials[ iGroup ]->IsErrorMaterial() ? s_GroupSceneDepthMaterials[ iGroup ] : NULL;
+
+	IMaterial *pOrig = s_GroupMaterials[ iGroup ];
+	if ( !pOrig || pOrig->IsErrorMaterial() )
+		return GetSceneDepthOpaqueMaterial();
+
+	const char *pszBaseTex = NULL;
+	bool bFound = false;
+	IMaterialVar *pBaseVar = pOrig->FindVar( "$basetexture", &bFound, false );
+	if ( bFound && pBaseVar && pBaseVar->IsDefined() )
+	{
+		if ( pBaseVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
+		{
+			ITexture *pTex = pBaseVar->GetTextureValue();
+			if ( pTex && pTex->GetName() && pTex->GetName()[0] )
+				pszBaseTex = pTex->GetName();
+		}
+		else if ( pBaseVar->GetType() == MATERIAL_VAR_TYPE_STRING )
+		{
+			pszBaseTex = pBaseVar->GetStringValue();
+		}
+	}
+
+	if ( !pszBaseTex || !pszBaseTex[0] )
+		return GetSceneDepthOpaqueMaterial();
+
+	KeyValues *pKV = new KeyValues( "SDK_DepthWrite" );
+	pKV->SetString( "$basetexture", pszBaseTex );
+	pKV->SetInt( "$alphatest", 1 );
+	pKV->SetInt( "$color_depth", 1 );
+
+	IMaterialVar *pRefVar = pOrig->FindVar( "$alphatestreference", &bFound, false );
+	if ( bFound && pRefVar && pRefVar->IsDefined() && pRefVar->GetFloatValue() > 0.0f )
+		pKV->SetFloat( "$alphatestreference", pRefVar->GetFloatValue() );
+	else
+		pKV->SetFloat( "$alphatestreference", 0.5f );
+
+	if ( pOrig->GetMaterialVarFlag( MATERIAL_VAR_NOCULL ) )
+		pKV->SetInt( "$nocull", 1 );
+
+	char szName[96];
+	Q_snprintf( szName, sizeof( szName ), "__hl2rpm_world_sd_at_%d_%d", s_nDepthCloneGen, iGroup );
+	IMaterial *pClone = materials->CreateMaterial( szName, pKV );
+	if ( pClone )
+	{
+		pClone->IncrementReferenceCount();
+		pClone->Refresh();
+	}
+	s_GroupSceneDepthMaterials[ iGroup ] = pClone;
+	return ( pClone && !pClone->IsErrorMaterial() ) ? pClone : NULL;
 }
 
 static IMaterial *GetCasterMaterial()
@@ -780,6 +955,7 @@ static bool BuildWorldMeshes()
 
 			WMMesh_t mesh;
 			mesh.pMaterial = s_GroupMaterials[ batch.iGroup ];
+			mesh.iGroup = batch.iGroup;
 			// Our material: what the shadow pass of a brush material reads. An alpha tested
 			// material is drawn as itself and has to find all it asks for in its mesh. (A material
 			// has no format before it is loaded, and a mesh of the format "nothing" can't be
@@ -879,6 +1055,102 @@ bool DeferredWorldMesh_DrawShadowCasters()
 	return true;
 }
 
+bool DeferredWorldMesh_DrawShadowCasters_DepthWrite()
+{
+	if ( !s_bReady )
+		return false;
+
+	IMaterial *pOpaqueMat = GetDepthWriteOpaqueMaterial();
+	if ( !pOpaqueMat )
+		return false;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PushMatrix();
+	pRenderContext->LoadIdentity();
+
+	IMaterial *pBound = NULL;
+	int nMeshes = 0, nTris = 0;
+	const bool bCull = r_deferred_shadow_worldmesh_cull.GetBool();
+	for ( int i = 0; i < s_Meshes.Count(); i++ )
+	{
+		const WMMesh_t &mesh = s_Meshes[i];
+		if ( bCull && engine->CullBox( mesh.vecMins, mesh.vecMaxs ) )
+			continue;
+		IMaterial *pDrawMat = ( mesh.iGroup < GROUP_FIRST_MATERIAL )
+			? pOpaqueMat
+			: GetDepthWriteGroupMaterial( mesh.iGroup );
+		if ( !pDrawMat )
+			continue;
+		if ( pBound != pDrawMat )
+		{
+			pRenderContext->Bind( pDrawMat );
+			pBound = pDrawMat;
+		}
+		mesh.pMesh->Draw();
+		nMeshes++;
+		nTris += mesh.nTris;
+	}
+
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PopMatrix();
+
+	if ( r_deferred_shadow_worldmesh_debug.GetBool() )
+	{
+		s_nDebugViews++;
+		s_nDebugMeshes += nMeshes;
+		s_nDebugTris += nTris;
+		static float s_flNext = 0.0f;
+		if ( gpGlobals->realtime > s_flNext || gpGlobals->realtime < s_flNext - 2.0f )
+		{
+			s_flNext = gpGlobals->realtime + 1.0f;
+			Msg( "[worldmesh] %d depthwrite shadow views in the last second: %.1f of %d meshes, %.0f triangles a view\n",
+				s_nDebugViews, (float)s_nDebugMeshes / s_nDebugViews, s_Meshes.Count(), (float)s_nDebugTris / s_nDebugViews );
+			s_nDebugViews = s_nDebugMeshes = s_nDebugTris = 0;
+		}
+	}
+	return true;
+}
+
+bool DeferredWorldMesh_DrawSceneDepth()
+{
+	if ( !s_bReady )
+		return false;
+
+	IMaterial *pOpaqueMat = GetSceneDepthOpaqueMaterial();
+	if ( !pOpaqueMat )
+		return false;
+
+	CMatRenderContextPtr pRenderContext( materials );
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PushMatrix();
+	pRenderContext->LoadIdentity();
+
+	IMaterial *pBound = NULL;
+	const bool bCull = r_deferred_shadow_worldmesh_cull.GetBool();
+	for ( int i = 0; i < s_Meshes.Count(); i++ )
+	{
+		const WMMesh_t &mesh = s_Meshes[i];
+		if ( bCull && engine->CullBox( mesh.vecMins, mesh.vecMaxs ) )
+			continue;
+		IMaterial *pDrawMat = ( mesh.iGroup < GROUP_FIRST_MATERIAL )
+			? pOpaqueMat
+			: GetSceneDepthGroupMaterial( mesh.iGroup );
+		if ( !pDrawMat )
+			continue;
+		if ( pBound != pDrawMat )
+		{
+			pRenderContext->Bind( pDrawMat );
+			pBound = pDrawMat;
+		}
+		mesh.pMesh->Draw();
+	}
+
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PopMatrix();
+	return true;
+}
+
 // Dev: what the shadow maps get, seen from the player's camera
 void DeferredWorldMesh_DebugDraw()
 {
@@ -957,7 +1229,16 @@ public:
 			s_pCasterMaterial->DecrementReferenceCount();
 			s_pCasterMaterial = NULL;
 		}
-
+		if ( s_pDepthWriteOpaque )
+		{
+			s_pDepthWriteOpaque->DecrementReferenceCount();
+			s_pDepthWriteOpaque = NULL;
+		}
+		if ( s_pSceneDepthOpaque )
+		{
+			s_pSceneDepthOpaque->DecrementReferenceCount();
+			s_pSceneDepthOpaque = NULL;
+		}
 	}
 };
 static CDeferredWorldMeshSystem s_DeferredWorldMeshSystem;

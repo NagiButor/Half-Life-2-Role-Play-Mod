@@ -1,0 +1,1785 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Forward+ Dynamic Skybox Manager — integrates all 44 stock HL2 /
+//          EP1 / EP2 / Lost Coast skyboxes from skybox_presets.h plus
+//          hand-crafted fplus_* Time-of-Day skybox packs (manifest.json).
+//
+//          Supports two seamless modes:
+//            (a) Dynamic Weather x Time-of-Day crossfade with azimuth yaw
+//                alignment, sun/moon arc, fog/3D-skybox sync, stars & lightning.
+//            (b) Locked Stock Skybox Preset (any of the 44 stock HL2/EP1/EP2/LC
+//                or 17 fplus_* skies) aligning CSM strictly to measured sun peak.
+//          Automatically disables dynamic sky & CSM on SKYPROF_STATIC_INTERIOR.
+//
+//=============================================================================//
+
+#include "cbase.h"
+#include "hl2rpm_fplus_sky.h"
+#include "hl2rpm_forwardplus.h"
+
+#include "deferred/skybox_presets.h"
+#include "deferred/deferred_shared_common.h"
+#include "weather/c_weather_system.h"
+#include "weather/env_weather.h"
+#include "timecycle/env_timecycle.h"
+#include "worldlight.h"
+
+#include "bspfile.h"
+#include "filesystem.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imaterial.h"
+#include "materialsystem/imaterialvar.h"
+#include "materialsystem/itexture.h"
+#include "materialsystem/imesh.h"
+#include "tier1/KeyValues.h"
+#include "tier1/callqueue.h"
+#include "view_shared.h"
+#include "mathlib/mathlib.h"
+#include "igamesystem.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#include "tier0/memdbgon.h"
+
+// ---------------------------------------------------------------------------
+// Constants & helper math
+// ---------------------------------------------------------------------------
+static const char *s_pszFaceSuffix[6] = { "rt", "bk", "lf", "ft", "up", "dn" };
+
+static inline float SmoothStep01( float x )
+{
+	x = clamp( x, 0.0f, 1.0f );
+	return x * x * ( 3.0f - 2.0f * x );
+}
+
+static inline float LinearToSRGBChannel( float c )
+{
+	c = clamp( c, 0.0f, 1.0f );
+	return ( c <= 0.0031308f ) ? ( c * 12.92f ) : ( 1.055f * powf( c, 1.0f / 2.4f ) - 0.055f );
+}
+
+static inline float SRGBToLinearChannel( float s )
+{
+	s = clamp( s, 0.0f, 1.0f );
+	return ( s <= 0.04045f ) ? ( s / 12.92f ) : powf( ( s + 0.055f ) / 1.055f, 2.4f );
+}
+
+static inline float LuminanceLin( const Vector &c )
+{
+	return c.x * 0.2126f + c.y * 0.7152f + c.z * 0.0722f;
+}
+
+static inline Vector DirFromYawElevDeg( float flYawDeg, float flElevDeg )
+{
+	float sa, ca, sy, cy;
+	SinCos( DEG2RAD( flElevDeg ), &sa, &ca );
+	SinCos( DEG2RAD( flYawDeg ), &sy, &cy );
+	Vector d( ca * cy, ca * sy, sa );
+	VectorNormalize( d );
+	return d;
+}
+
+static inline float Wrap24( float h )
+{
+	h = fmodf( h, 24.0f );
+	if ( h < 0.0f )
+		h += 24.0f;
+	return h;
+}
+
+// ---------------------------------------------------------------------------
+// Hand-crafted fplus_* ToD Skybox Metadata Table (defaults match prompts.json,
+// dynamically overridden from manifest.json if present on disk!)
+// ---------------------------------------------------------------------------
+enum FPlusSkyCat_e
+{
+	FPLUSSKY_CAT_CLEAR = 0,
+	FPLUSSKY_CAT_OVERCAST,
+	FPLUSSKY_CAT_STORM,
+	FPLUSSKY_CAT_FOG,
+	FPLUSSKY_CAT_SNOW,
+	FPLUSSKY_CAT_ASH,
+	FPLUSSKY_CAT_COUNT
+};
+
+struct FPlusSkyEntry_t
+{
+	const char    *pszSkyName;
+	const char    *pszDisplayName;
+	const char    *pszStockFallback;
+	FPlusSkyCat_e  eCategory;
+	float          flHour;
+	float          flSunYawDeg;
+	float          flSunElevDeg;
+	Vector         vecZenithLin;
+	Vector         vecHorizonLin;
+	Vector         vecFogLin;
+	Vector         vecGroundLin;
+	bool           bHasSharpSun;
+};
+
+static FPlusSkyEntry_t s_FPlusSkies[] =
+{
+	// Batch 1: Clear / Fair Cycle (7) — defaults synchronized with sky-artist measured photometrics
+	{ "fplus_clear_night",    "[ToD] Clear Night (Starry)",    "sky_day01_09",   FPLUSSKY_CAT_CLEAR,    0.0f,  210.1f, 24.1f, Vector( 0.012f, 0.020f, 0.044f ), Vector( 0.024f, 0.036f, 0.062f ), Vector( 0.020f, 0.030f, 0.052f ), Vector( 0.008f, 0.011f, 0.018f ), true  },
+	{ "fplus_clear_dawn",     "[ToD] Clear Pre-Dawn",          "sky_day02_01",   FPLUSSKY_CAT_CLEAR,    5.5f,   73.4f, 10.5f, Vector( 0.140f, 0.185f, 0.340f ), Vector( 0.560f, 0.340f, 0.250f ), Vector( 0.420f, 0.310f, 0.280f ), Vector( 0.090f, 0.080f, 0.095f ), true  },
+	{ "fplus_clear_morning",  "[ToD] Clear Morning",           "sky_day02_02",   FPLUSSKY_CAT_CLEAR,    8.5f,  100.0f, 16.6f, Vector( 0.250f, 0.380f, 0.620f ), Vector( 0.680f, 0.720f, 0.740f ), Vector( 0.580f, 0.630f, 0.670f ), Vector( 0.180f, 0.195f, 0.205f ), true  },
+	{ "fplus_clear_noon",     "[ToD] Clear Noon",              "sky_lostcoast",  FPLUSSKY_CAT_CLEAR,   12.5f,  182.1f, 51.4f, Vector( 0.240f, 0.420f, 0.760f ), Vector( 0.640f, 0.740f, 0.840f ), Vector( 0.560f, 0.660f, 0.760f ), Vector( 0.220f, 0.235f, 0.245f ), true  },
+	{ "fplus_clear_golden",   "[ToD] Clear Golden Hour",       "sky_day01_06",   FPLUSSKY_CAT_CLEAR,   16.5f,  255.0f, 10.4f, Vector( 0.200f, 0.290f, 0.460f ), Vector( 0.780f, 0.560f, 0.320f ), Vector( 0.640f, 0.500f, 0.340f ), Vector( 0.160f, 0.145f, 0.120f ), true  },
+	{ "fplus_clear_sunset",   "[ToD] Clear Sunset",            "sky_day01_07",   FPLUSSKY_CAT_CLEAR,   18.2f,  278.7f,  4.9f, Vector( 0.155f, 0.170f, 0.290f ), Vector( 0.720f, 0.340f, 0.160f ), Vector( 0.520f, 0.290f, 0.190f ), Vector( 0.100f, 0.080f, 0.075f ), true  },
+	{ "fplus_clear_dusk",     "[ToD] Clear Deep Dusk",         "sky_day01_08",   FPLUSSKY_CAT_CLEAR,   19.8f,  284.1f, 13.4f, Vector( 0.055f, 0.068f, 0.145f ), Vector( 0.210f, 0.125f, 0.145f ), Vector( 0.145f, 0.105f, 0.135f ), Vector( 0.035f, 0.032f, 0.044f ), false },
+
+	// Batch 2: Overcast C17 & Storm Cycle (6) — synchronized with sky-artist measured photometrics
+	{ "fplus_overcast_night", "[ToD] Overcast Night",          "sky_borealis01", FPLUSSKY_CAT_OVERCAST, 23.0f, 194.3f, 30.1f, Vector( 0.054f, 0.122f, 0.171f ), Vector( 0.045f, 0.095f, 0.120f ), Vector( 0.048f, 0.098f, 0.122f ), Vector( 0.015f, 0.025f, 0.032f ), false },
+	{ "fplus_overcast_dawn",  "[ToD] Overcast Dawn",           "sky_day03_01",   FPLUSSKY_CAT_OVERCAST,  6.0f,  80.2f,  6.8f, Vector( 0.340f, 0.420f, 0.515f ), Vector( 0.275f, 0.305f, 0.340f ), Vector( 0.260f, 0.280f, 0.315f ), Vector( 0.090f, 0.100f, 0.112f ), false },
+	{ "fplus_overcast_day",   "[ToD] Overcast C17 Day",        "sky_day01_01",   FPLUSSKY_CAT_OVERCAST, 11.5f, 164.8f, 44.3f, Vector( 0.445f, 0.490f, 0.545f ), Vector( 0.296f, 0.328f, 0.347f ), Vector( 0.280f, 0.310f, 0.328f ), Vector( 0.130f, 0.145f, 0.155f ), false },
+	{ "fplus_overcast_sunset","[ToD] Overcast Sunset Break",   "sky_day03_06",   FPLUSSKY_CAT_OVERCAST, 18.0f, 272.5f,  4.1f, Vector( 0.168f, 0.209f, 0.270f ), Vector( 0.130f, 0.102f, 0.095f ), Vector( 0.127f, 0.098f, 0.091f ), Vector( 0.055f, 0.045f, 0.042f ), true  },
+	{ "fplus_storm_day",      "[ToD] Thunderstorm Day",        "sky_day03_02",   FPLUSSKY_CAT_STORM,    14.0f, 217.2f, 27.7f, Vector( 0.162f, 0.216f, 0.279f ), Vector( 0.107f, 0.144f, 0.150f ), Vector( 0.105f, 0.136f, 0.138f ), Vector( 0.045f, 0.055f, 0.060f ), false },
+	{ "fplus_storm_night",    "[ToD] Thunderstorm Night",      "sky_borealis01", FPLUSSKY_CAT_STORM,     1.5f, 188.2f, 41.4f, Vector( 0.017f, 0.027f, 0.039f ), Vector( 0.024f, 0.036f, 0.050f ), Vector( 0.024f, 0.036f, 0.048f ), Vector( 0.008f, 0.012f, 0.016f ), false },
+
+	// Batch 3: Special Atmospheric Variants (4) — synchronized with sky-artist measured photometrics
+	{ "fplus_fog_night",      "[ToD] Dense Fog Night",         "sky_day01_09",   FPLUSSKY_CAT_FOG,       2.0f, 184.9f, 53.9f, Vector( 0.107f, 0.165f, 0.235f ), Vector( 0.051f, 0.084f, 0.120f ), Vector( 0.051f, 0.082f, 0.117f ), Vector( 0.024f, 0.036f, 0.050f ), false },
+	{ "fplus_snow_day",       "[ToD] Winter Snow Day",         "sky_day02_05",   FPLUSSKY_CAT_SNOW,     12.0f, 176.5f, 61.0f, Vector( 0.694f, 0.745f, 0.807f ), Vector( 0.552f, 0.604f, 0.665f ), Vector( 0.584f, 0.638f, 0.687f ), Vector( 0.300f, 0.330f, 0.365f ), false },
+	{ "fplus_snow_night",     "[ToD] Winter Snow Night",       "sky_borealis01", FPLUSSKY_CAT_SNOW,     23.5f, 200.3f, 60.8f, Vector( 0.165f, 0.238f, 0.356f ), Vector( 0.084f, 0.122f, 0.184f ), Vector( 0.078f, 0.117f, 0.171f ), Vector( 0.036f, 0.052f, 0.078f ), false },
+	{ "fplus_ash_night",      "[ToD] Citadel Ash Night",       "sky_ep01_00",    FPLUSSKY_CAT_ASH,       0.5f, 145.6f, 65.3f, Vector( 0.045f, 0.051f, 0.060f ), Vector( 0.048f, 0.037f, 0.036f ), Vector( 0.047f, 0.038f, 0.037f ), Vector( 0.018f, 0.014f, 0.014f ), false },
+};
+static const int s_nFPlusSkyCount = (int)ARRAYSIZE( s_FPlusSkies );
+
+// ---------------------------------------------------------------------------
+// Module state
+// ---------------------------------------------------------------------------
+static ForwardPlus_SkyState_t s_SkyState;
+static bool s_bSkyInitialized = false;
+static bool s_bManifestLoaded = false;
+static char s_szMapOriginalSky[128] = "";
+static bool s_bMapIsStaticInterior = false;
+static int  s_iMapOriginalProfile = SKYPROFILE_NONE;
+static Vector s_vecMapBaseSunColor( 1.0f, 0.96f, 0.88f );
+static Vector s_vecMapBaseSkyAmb( 0.25f, 0.30f, 0.38f );
+static Vector s_vecRawHorizonFog( 0.50f, 0.58f, 0.66f );
+static float  s_flMapAzimuthOffsetDeg = 0.0f;
+
+// Preset catalog built once for F1 UI: [0] = "auto", [1..44] = 44 stock HL2/EP1/EP2/LC, [45..61] = 17 fplus_*
+struct SkyPresetCatalogEntry_t
+{
+	char szId[64];
+	char szDisplay[96];
+	bool bIsCustomFPlus;
+	int  iSkyProfileIndex;
+};
+static CUtlVector< SkyPresetCatalogEntry_t > s_PresetCatalog;
+
+// Cached skybox texture sets (6 faces each) for Sky A and Sky B
+struct SkyTextureSet_t
+{
+	char szLoadedName[64];
+	ITexture *pFaces[6];
+	bool bValid;
+};
+static SkyTextureSet_t s_SkyTexA;
+static SkyTextureSet_t s_SkyTexB;
+
+// Cached materials: HL2RPM_FPLUS_SKY (primary crossfade shader) + UnlitGeneric fallback per face
+static IMaterial *s_pMatFPlusSky = NULL;
+static IMaterial *s_pMatFallbackFace[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
+static bool s_bSkyMaterialsCreated = false;
+static bool s_bFPlusSkyShaderAvailable = false;
+
+// Availability cache for fplus_* skyboxes on disk so we never hit filesystem every frame
+static int s_FPlusAvailable[32]; // -1 = unknown, 0 = missing, 1 = exists
+
+// ---------------------------------------------------------------------------
+// Lightweight JSON manifest parser (reads manifest.json if present)
+// ---------------------------------------------------------------------------
+static bool ExtractJsonFloat( const char *pObjStart, const char *pObjEnd, const char *pszKey, float &outVal )
+{
+	char szPat[64];
+	Q_snprintf( szPat, sizeof( szPat ), "\"%s\"", pszKey );
+	const char *p = strstr( pObjStart, szPat );
+	if ( !p || p >= pObjEnd )
+		return false;
+	p += Q_strlen( szPat );
+	while ( p < pObjEnd && ( *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ':' ) )
+		++p;
+	if ( p >= pObjEnd )
+		return false;
+	char *pEnd = NULL;
+	float v = (float)strtod( p, &pEnd );
+	if ( pEnd == p )
+		return false;
+	outVal = v;
+	return true;
+}
+
+static bool ExtractJsonLinearRGB( const char *pObjStart, const char *pObjEnd, const char *pszColorKey, Vector &outRGB )
+{
+	char szPat[64];
+	Q_snprintf( szPat, sizeof( szPat ), "\"%s\"", pszColorKey );
+	const char *p = strstr( pObjStart, szPat );
+	if ( !p || p >= pObjEnd )
+		return false;
+	const char *pBrace = strchr( p, '{' );
+	if ( !pBrace || pBrace >= pObjEnd )
+		return false;
+	const char *pBraceEnd = strchr( pBrace, '}' );
+	if ( !pBraceEnd || pBraceEnd > pObjEnd )
+		return false;
+
+	const char *pLin = strstr( pBrace, "\"linear\"" );
+	if ( !pLin || pLin >= pBraceEnd )
+		return false;
+	const char *pBr = strchr( pLin, '[' );
+	if ( !pBr || pBr >= pBraceEnd )
+		return false;
+
+	float r = 0.0f, g = 0.0f, b = 0.0f;
+	if ( sscanf( pBr + 1, " %f , %f , %f", &r, &g, &b ) == 3 )
+	{
+		outRGB.Init( clamp( r, 0.0f, 4.0f ), clamp( g, 0.0f, 4.0f ), clamp( b, 0.0f, 4.0f ) );
+		return true;
+	}
+	return false;
+}
+
+static void ParseManifestBuffer( const char *pBuf )
+{
+	if ( !pBuf || !pBuf[0] )
+		return;
+
+	int nMatched = 0;
+	for ( int i = 0; i < s_nFPlusSkyCount; ++i )
+	{
+		char szNeedle[96];
+		Q_snprintf( szNeedle, sizeof( szNeedle ), "\"%s\"", s_FPlusSkies[i].pszSkyName );
+		const char *pFound = strstr( pBuf, szNeedle );
+		if ( !pFound )
+			continue;
+
+		// Walk back to enclosing '{' of this skybox entry, and forward to its matching '}'
+		const char *pStart = pFound;
+		int depth = 0;
+		while ( pStart > pBuf )
+		{
+			if ( *pStart == '}' ) ++depth;
+			else if ( *pStart == '{' )
+			{
+				if ( depth == 0 ) break;
+				--depth;
+			}
+			--pStart;
+		}
+		if ( *pStart != '{' )
+			continue;
+
+		const char *pEnd = pStart + 1;
+		depth = 1;
+		while ( *pEnd && depth > 0 )
+		{
+			if ( *pEnd == '{' ) ++depth;
+			else if ( *pEnd == '}' ) --depth;
+			++pEnd;
+		}
+		if ( depth != 0 )
+			continue;
+
+		ExtractJsonFloat( pStart, pEnd, "sunYawDeg", s_FPlusSkies[i].flSunYawDeg );
+		ExtractJsonFloat( pStart, pEnd, "sunElevDeg", s_FPlusSkies[i].flSunElevDeg );
+		ExtractJsonFloat( pStart, pEnd, "hour", s_FPlusSkies[i].flHour );
+		ExtractJsonLinearRGB( pStart, pEnd, "zenithRGB", s_FPlusSkies[i].vecZenithLin );
+		ExtractJsonLinearRGB( pStart, pEnd, "horizonRGB", s_FPlusSkies[i].vecHorizonLin );
+		ExtractJsonLinearRGB( pStart, pEnd, "fogRGB", s_FPlusSkies[i].vecFogLin );
+		ExtractJsonLinearRGB( pStart, pEnd, "groundRGB", s_FPlusSkies[i].vecGroundLin );
+
+		const char *pSharp = strstr( pStart, "\"hasSharpSunOrMoon\"" );
+		if ( pSharp && pSharp < pEnd )
+		{
+			const char *pTrue = strstr( pSharp, "true" );
+			const char *pFalse = strstr( pSharp, "false" );
+			if ( pTrue && pTrue < pEnd && ( !pFalse || pTrue < pFalse ) )
+				s_FPlusSkies[i].bHasSharpSun = true;
+			else if ( pFalse && pFalse < pEnd )
+				s_FPlusSkies[i].bHasSharpSun = false;
+		}
+		++nMatched;
+	}
+
+	if ( nMatched > 0 )
+	{
+		Msg( "[HL2RPM Forward+ Sky] Loaded manifest metadata for %d fplus_* skyboxes.\n", nMatched );
+	}
+}
+
+void ForwardPlusSky_ReloadManifest()
+{
+	for ( int i = 0; i < ARRAYSIZE( s_FPlusAvailable ); ++i )
+		s_FPlusAvailable[i] = -1;
+
+	// 1. Try game filesystem path first ("materials/skybox/fplus_manifest.json")
+	if ( g_pFullFileSystem )
+	{
+		FileHandle_t fh = g_pFullFileSystem->Open( "materials/skybox/fplus_manifest.json", "rb", "GAME" );
+		if ( fh )
+		{
+			const int nSize = g_pFullFileSystem->Size( fh );
+			if ( nSize > 0 && nSize < 2 * 1024 * 1024 )
+			{
+				char *pBuf = new char[nSize + 1];
+				g_pFullFileSystem->Read( pBuf, nSize, fh );
+				pBuf[nSize] = '\0';
+				ParseManifestBuffer( pBuf );
+				delete[] pBuf;
+				s_bManifestLoaded = true;
+			}
+			g_pFullFileSystem->Close( fh );
+			if ( s_bManifestLoaded )
+				return;
+		}
+	}
+
+	// 2. Fallback to dev workspace manifest ("e:\SourceModding\HL2RPMSOURCE\fplus_skyboxes\manifest.json")
+	FILE *fp = fopen( "e:\\SourceModding\\HL2RPMSOURCE\\fplus_skyboxes\\manifest.json", "rb" );
+	if ( fp )
+	{
+		fseek( fp, 0, SEEK_END );
+		long nSize = ftell( fp );
+		fseek( fp, 0, SEEK_SET );
+		if ( nSize > 0 && nSize < 2 * 1024 * 1024 )
+		{
+			char *pBuf = new char[nSize + 1];
+			size_t nRead = fread( pBuf, 1, (size_t)nSize, fp );
+			pBuf[nRead] = '\0';
+			ParseManifestBuffer( pBuf );
+			delete[] pBuf;
+			s_bManifestLoaded = true;
+		}
+		fclose( fp );
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Check skybox texture availability on disk & build catalog
+// ---------------------------------------------------------------------------
+static bool SkyboxVTFExists( const char *pszSkyName, bool *pOutIsHDR = NULL )
+{
+	if ( pOutIsHDR )
+		*pOutIsHDR = false;
+	if ( !pszSkyName || !pszSkyName[0] || !g_pFullFileSystem )
+		return false;
+
+	char szPath[MAX_PATH];
+	Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%srt.vtf", pszSkyName );
+	if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
+		return true;
+
+	Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%s_hdrrt.vtf", pszSkyName );
+	if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
+	{
+		if ( pOutIsHDR )
+			*pOutIsHDR = true;
+		return true;
+	}
+	return false;
+}
+
+static bool IsFPlusSkyAvailable( int iIndex )
+{
+	if ( iIndex < 0 || iIndex >= s_nFPlusSkyCount )
+		return false;
+	if ( s_FPlusAvailable[iIndex] < 0 )
+	{
+		s_FPlusAvailable[iIndex] = SkyboxVTFExists( s_FPlusSkies[iIndex].pszSkyName ) ? 1 : 0;
+	}
+	return s_FPlusAvailable[iIndex] != 0;
+}
+
+static const char *ResolveEffectiveSkyName( int iFPlusIdx )
+{
+	if ( iFPlusIdx < 0 || iFPlusIdx >= s_nFPlusSkyCount )
+		return "sky_day01_01";
+	if ( IsFPlusSkyAvailable( iFPlusIdx ) )
+		return s_FPlusSkies[iFPlusIdx].pszSkyName;
+	return s_FPlusSkies[iFPlusIdx].pszStockFallback;
+}
+
+static void BuildPresetCatalog()
+{
+	s_PresetCatalog.Purge();
+
+	// [0]: Dynamic Auto ToD x Weather
+	{
+		SkyPresetCatalogEntry_t item;
+		Q_strncpy( item.szId, "auto", sizeof( item.szId ) );
+		Q_strncpy( item.szDisplay, "Auto (Dynamic Time-of-Day x Weather)", sizeof( item.szDisplay ) );
+		item.bIsCustomFPlus = false;
+		item.iSkyProfileIndex = SKYPROFILE_NONE;
+		s_PresetCatalog.AddToTail( item );
+	}
+
+	// [1..17]: Hand-crafted fplus_* ToD skyboxes
+	for ( int i = 0; i < s_nFPlusSkyCount; ++i )
+	{
+		SkyPresetCatalogEntry_t item;
+		Q_strncpy( item.szId, s_FPlusSkies[i].pszSkyName, sizeof( item.szId ) );
+		Q_strncpy( item.szDisplay, s_FPlusSkies[i].pszDisplayName, sizeof( item.szDisplay ) );
+		item.bIsCustomFPlus = true;
+		item.iSkyProfileIndex = SKYPROFILE_NONE;
+		s_PresetCatalog.AddToTail( item );
+	}
+
+	// [18..61]: All 44 stock HL2 / EP1 / EP2 / Lost Coast skyboxes from skybox_presets.h
+	for ( int i = 0; i < (int)ARRAYSIZE( s_SkyProfileAliases ); ++i )
+	{
+		const SkyProfileAlias_t &alias = s_SkyProfileAliases[i];
+		const SkyProfile_t &prof = SkyProfile_Get( alias.iProfile );
+		SkyPresetCatalogEntry_t item;
+		Q_strncpy( item.szId, alias.pszSkyBase, sizeof( item.szId ) );
+		Q_snprintf( item.szDisplay, sizeof( item.szDisplay ), "[Stock] %s (%s)", alias.pszSkyBase, prof.pszName );
+		item.bIsCustomFPlus = false;
+		item.iSkyProfileIndex = alias.iProfile;
+		s_PresetCatalog.AddToTail( item );
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Skybox Texture Cache (6 faces per skybox)
+// ---------------------------------------------------------------------------
+static void ReleaseSkyTextureSet( SkyTextureSet_t &set )
+{
+	for ( int f = 0; f < 6; ++f )
+	{
+		if ( set.pFaces[f] )
+		{
+			set.pFaces[f]->DecrementReferenceCount();
+			set.pFaces[f] = NULL;
+		}
+	}
+	set.szLoadedName[0] = '\0';
+	set.bValid = false;
+}
+
+static bool EnsureSkyTextureSet( SkyTextureSet_t &set, const char *pszSkyName )
+{
+	if ( !materials || !pszSkyName || !pszSkyName[0] )
+		return false;
+
+	if ( set.bValid && !Q_stricmp( set.szLoadedName, pszSkyName ) )
+		return true;
+
+	ReleaseSkyTextureSet( set );
+
+	bool bUseHDR = false;
+	const bool bExists = SkyboxVTFExists( pszSkyName, &bUseHDR );
+	const char *pszResolved = bExists ? pszSkyName : "sky_day01_01";
+	if ( !bExists )
+		SkyboxVTFExists( pszResolved, &bUseHDR );
+
+	bool bAllOk = true;
+	for ( int f = 0; f < 6; ++f )
+	{
+		char szTexName[128];
+		if ( bUseHDR )
+			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s_hdr%s", pszResolved, s_pszFaceSuffix[f] );
+		else
+			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s%s", pszResolved, s_pszFaceSuffix[f] );
+
+		ITexture *pTex = materials->FindTexture( szTexName, TEXTURE_GROUP_SKYBOX, false );
+		if ( !pTex || pTex->IsError() )
+		{
+			// Fallback attempt without/with _hdr
+			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s%s", pszResolved, s_pszFaceSuffix[f] );
+			pTex = materials->FindTexture( szTexName, TEXTURE_GROUP_SKYBOX, false );
+		}
+		if ( pTex && !pTex->IsError() )
+		{
+			pTex->IncrementReferenceCount();
+			set.pFaces[f] = pTex;
+		}
+		else
+		{
+			set.pFaces[f] = NULL;
+			bAllOk = false;
+		}
+	}
+
+	Q_strncpy( set.szLoadedName, pszSkyName, sizeof( set.szLoadedName ) );
+	set.bValid = bAllOk;
+	return bAllOk;
+}
+
+// ---------------------------------------------------------------------------
+// Read original map worldspawn skyname from BSP LUMP_ENTITIES
+// ---------------------------------------------------------------------------
+static void DetectMapOriginalSky()
+{
+	s_szMapOriginalSky[0] = '\0';
+	s_bMapIsStaticInterior = false;
+	s_iMapOriginalProfile = SKYPROFILE_NONE;
+	s_vecMapBaseSunColor.Init( 1.0f, 0.96f, 0.88f );
+	s_vecMapBaseSkyAmb.Init( 0.25f, 0.30f, 0.38f );
+	s_flMapAzimuthOffsetDeg = 0.0f;
+
+	if ( modelinfo && g_pFullFileSystem )
+	{
+		const model_t *pWorld = modelinfo->GetModel( 1 );
+		const char *pszMapPath = pWorld ? modelinfo->GetModelName( pWorld ) : NULL;
+		if ( pszMapPath && pszMapPath[0] )
+		{
+			FileHandle_t fh = g_pFullFileSystem->Open( pszMapPath, "rb", "GAME" );
+			if ( fh )
+			{
+				dheader_t hdr;
+				if ( g_pFullFileSystem->Read( &hdr, sizeof( hdr ), fh ) == sizeof( hdr ) )
+				{
+					const lump_t &entLump = hdr.lumps[LUMP_ENTITIES];
+					if ( entLump.filelen > 0 && entLump.filelen < 4 * 1024 * 1024 )
+					{
+						char *pEntBuf = new char[entLump.filelen + 1];
+						g_pFullFileSystem->Seek( fh, entLump.fileofs, FILESYSTEM_SEEK_HEAD );
+						g_pFullFileSystem->Read( pEntBuf, entLump.filelen, fh );
+						pEntBuf[entLump.filelen] = '\0';
+						SkyProfile_ParseWorldspawnSkyname( pEntBuf, s_szMapOriginalSky, sizeof( s_szMapOriginalSky ) );
+						delete[] pEntBuf;
+					}
+				}
+				g_pFullFileSystem->Close( fh );
+			}
+		}
+	}
+
+	if ( !s_szMapOriginalSky[0] )
+	{
+		ConVarRef svSky( "sv_skyname" );
+		if ( svSky.IsValid() && svSky.GetString()[0] )
+			Q_strncpy( s_szMapOriginalSky, svSky.GetString(), sizeof( s_szMapOriginalSky ) );
+	}
+
+	s_iMapOriginalProfile = SkyProfile_FindByName( s_szMapOriginalSky );
+	s_bMapIsStaticInterior = SkyProfile_IsStaticInterior( s_szMapOriginalSky );
+
+	if ( s_iMapOriginalProfile != SKYPROFILE_NONE )
+	{
+		const SkyProfile_t &prof = SkyProfile_Get( s_iMapOriginalProfile );
+		if ( ( prof.uFlags & SKYPROF_USE_SUN_DIR ) != 0 )
+		{
+			s_flMapAzimuthOffsetDeg = AngleNormalize( prof.flSunYawDeg - ( prof.flStartHour / 24.0f ) * 360.0f );
+		}
+	}
+
+	// Capture map's baseline sun & ambient luminance from CWorldLights if present
+	if ( g_pWorldLights )
+	{
+		Vector sunDir, sunCol, skyAmb;
+		if ( g_pWorldLights->GetSunLight( sunDir, sunCol, &skyAmb ) )
+		{
+			const float flSunLum = LuminanceLin( sunCol );
+			if ( flSunLum > 0.05f )
+			{
+				// Normalize high HDR VRAD intensities into clean Forward+ linear range [0.6..2.2]
+				const float flNorm = clamp( flSunLum, 0.6f, 2.2f ) / flSunLum;
+				s_vecMapBaseSunColor = sunCol * flNorm;
+			}
+			const float flAmbLum = LuminanceLin( skyAmb );
+			if ( flAmbLum > 0.02f )
+			{
+				const float flAmbScale = clamp( flAmbLum, 0.12f, 0.65f ) / flAmbLum;
+				s_vecMapBaseSkyAmb = skyAmb * flAmbScale;
+			}
+		}
+	}
+
+	Msg( "[HL2RPM Forward+ Sky] Map sky='%s' profile=%d interior=%d\n",
+		s_szMapOriginalSky[0] ? s_szMapOriginalSky : "(none)",
+		s_iMapOriginalProfile, s_bMapIsStaticInterior ? 1 : 0 );
+}
+
+// ---------------------------------------------------------------------------
+// Sun/Moon arc & physical lighting evaluation for any (flHour, flOvercast)
+// ---------------------------------------------------------------------------
+static void ComputeSunMoonForHour( float flHour, float flAzimuthOffsetDeg, Vector &outSunDir, float &outSunAltDeg, Vector &outMoonDir, float &outNightFactor )
+{
+	flHour = Wrap24( flHour );
+
+	// Broad sunrise/sunset span (05:15..18:45) so GI/PCC ToD bake slots at Dawn (05:30)
+	// and Sunset (18:15) always receive warm positive-elevation direct sun bounce;
+	// live frame rendering uses the exact C_WeatherSystem/CDeferredLightGlobal sun vector.
+	const float flSunrise = 5.25f;
+	const float flSunset = 18.75f;
+
+	const float flMaxAlt = 60.0f;
+	const float flTwilight = 1.25f;
+	const float flNightAlt = -12.0f;
+
+	float flAltDeg = 0.0f;
+	if ( flHour >= flSunrise && flHour <= flSunset )
+	{
+		const float day01 = clamp( ( flHour - flSunrise ) / ( flSunset - flSunrise ), 0.0f, 1.0f );
+		flAltDeg = sinf( day01 * M_PI_F ) * flMaxAlt;
+	}
+	else
+	{
+		const float delta = ( flHour < flSunrise ) ? ( flSunrise - flHour ) : ( flHour - flSunset );
+		const float x = SmoothStep01( delta / flTwilight );
+		flAltDeg = Lerp( x, 0.0f, flNightAlt );
+	}
+
+	const float flAzimuthDeg = flAzimuthOffsetDeg + ( flHour / 24.0f ) * 360.0f;
+	outSunDir = DirFromYawElevDeg( flAzimuthDeg, flAltDeg );
+	outSunAltDeg = flAltDeg;
+	outNightFactor = SmoothStep01( ( -flAltDeg - 2.0f ) / 6.0f );
+
+	// Matches C_WeatherSystem::UpdateCelestial() moon arc
+	float flMoonPhase = ( flHour - 18.0f ) / 12.0f;
+	if ( flMoonPhase < -0.5f )
+		flMoonPhase += 2.0f;
+	const float flMoonAlt = sinf( flMoonPhase * M_PI_F ) * 56.0f;
+	const float flMoonYaw = flAzimuthDeg + 165.0f;
+	outMoonDir = DirFromYawElevDeg( flMoonYaw, flMoonAlt );
+}
+
+// Unified physical direct sun/moon radiance from ACTUAL solar elevation & moon vector
+// Guarantees rich golden/crimson dawn & sunset direct light (zero twilight dead-zone!)
+static void ComputeDirectSunMoonLighting(
+	const Vector &sunDir,
+	float flSunAltDeg,
+	const Vector &moonDir,
+	float flNight,
+	float flOvercastForSun,
+	Vector &outLightDir,
+	Vector &outLightColor,
+	bool &outCastsShadows )
+{
+	flOvercastForSun = clamp( flOvercastForSun, 0.0f, 1.0f );
+	const float flOvercastSunScale = Lerp( flOvercastForSun, 1.0f, 0.24f );
+	const float flBaseSunLum = Max( LuminanceLin( s_vecMapBaseSunColor ), 1.0f );
+
+	// Sun stays actively lit across golden hour & low horizon (elev >= -2.0 deg -> full at +6 deg)
+	const float flSunVis = SmoothStep01( ( flSunAltDeg + 2.5f ) / 8.5f );
+	// Moonlight hands off seamlessly as sun drops below horizon (zero dead-zone!)
+	const float flMoonBlend = Max( flNight, SmoothStep01( ( -flSunAltDeg + 0.5f ) / 4.5f ) );
+	const float flMoonUp = SmoothStep01( ( moonDir.z - 0.02f ) / 0.16f );
+
+	if ( flSunVis >= 0.08f )
+	{
+		outLightDir = sunDir;
+		if ( outLightDir.z < 0.045f )
+		{
+			outLightDir.z = 0.045f;
+			VectorNormalize( outLightDir );
+		}
+
+		Vector sunTint = Weather_SunlightColor( Max( flSunAltDeg, 0.5f ), 0.0f, 1.0f + flOvercastForSun * 0.6f );
+		// Preserve vivid golden-amber / crimson hue without collapsing luminance at grazing dawn/sunset angles
+		const float flTwilightWarm = clamp( ( 10.0f - flSunAltDeg ) / 11.0f, 0.0f, 1.0f );
+		sunTint.x = Lerp( flTwilightWarm, sunTint.x, Max( sunTint.x, 1.0f ) );
+		sunTint.y = Lerp( flTwilightWarm, sunTint.y, clamp( sunTint.y * 0.85f + 0.26f, 0.24f, 0.72f ) );
+		sunTint.z = Lerp( flTwilightWarm, sunTint.z, clamp( sunTint.z * 0.55f + 0.07f, 0.06f, 0.34f ) );
+		const float flTintLum = LuminanceLin( sunTint );
+		if ( flTintLum > 1e-4f )
+		{
+			sunTint *= powf( flTintLum, 0.45f ) / flTintLum;
+		}
+		// Desaturate slightly under heavy overcast
+		const float flSunL = LuminanceLin( sunTint );
+		sunTint = Lerp( flOvercastForSun * 0.45f, sunTint, Vector( flSunL, flSunL, flSunL ) );
+
+		// Strong readable warm sunlight at dawn/sunset (~0.85..1.35 linear) scaling up smoothly to noon
+		const float flDirectMag = flSunVis * flOvercastSunScale * flBaseSunLum * 1.35f;
+		outLightColor = sunTint * flDirectMag;
+		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.03f );
+	}
+	else if ( flMoonBlend > 0.15f && moonDir.z > 0.02f )
+	{
+		outLightDir = moonDir;
+		if ( outLightDir.z < 0.05f )
+		{
+			outLightDir.z = 0.05f;
+			VectorNormalize( outLightDir );
+		}
+		const float flMoonStrength = flMoonBlend * flMoonUp * Lerp( flOvercastForSun, 0.24f, 0.07f ) * flBaseSunLum;
+		outLightColor = Vector( 0.58f, 0.72f, 1.00f ) * flMoonStrength;
+		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.025f );
+	}
+	else
+	{
+		// Deep twilight fallback (both sun and moon near horizon)
+		outLightDir = ( moonDir.z > sunDir.z ) ? moonDir : sunDir;
+		if ( outLightDir.z < 0.06f )
+		{
+			outLightDir.z = 0.06f;
+			VectorNormalize( outLightDir );
+		}
+		outLightColor = Vector( 0.45f, 0.56f, 0.85f ) * ( 0.08f * flBaseSunLum );
+		outCastsShadows = false;
+	}
+}
+
+static FPlusSkyCat_e CategoryFromWeatherPreset( int iWeatherPreset, float flOvercast )
+{
+	switch ( iWeatherPreset )
+	{
+	case WEATHER_THUNDERSTORM:
+		return FPLUSSKY_CAT_STORM;
+	case WEATHER_FOG:
+		return FPLUSSKY_CAT_FOG;
+	case WEATHER_SNOW:
+		return FPLUSSKY_CAT_SNOW;
+	case WEATHER_ASH:
+		return FPLUSSKY_CAT_ASH;
+	case WEATHER_OVERCAST:
+	case WEATHER_OVERCAST_C17:
+	case WEATHER_OVERCAST_HEAVY:
+	case WEATHER_OVERCAST_AMBER:
+	case WEATHER_OVERCAST_COASTAL:
+	case WEATHER_OVERCAST_BROKEN:
+	case WEATHER_DRIZZLE:
+	case WEATHER_RAIN:
+	case WEATHER_STRATOCUMULUS:
+	case WEATHER_MISTY:
+		return FPLUSSKY_CAT_OVERCAST;
+	default:
+		return ( flOvercast >= 0.60f ) ? FPLUSSKY_CAT_OVERCAST : FPLUSSKY_CAT_CLEAR;
+	}
+}
+
+// Finds circularly bracketing keyframes in s_FPlusSkies[] for the given category & hour
+static void PickCategoryKeyframes( FPlusSkyCat_e eCat, float flHour, int &outIdxA, int &outIdxB, float &outBlend )
+{
+	flHour = Wrap24( flHour );
+
+	int indices[16];
+	int nCount = 0;
+	for ( int i = 0; i < s_nFPlusSkyCount && nCount < 16; ++i )
+	{
+		if ( s_FPlusSkies[i].eCategory == eCat )
+			indices[nCount++] = i;
+	}
+
+	// Single-keyframe categories (fog/ash) pair with overcast day during daytime
+	if ( eCat == FPLUSSKY_CAT_FOG )
+	{
+		// Pair fplus_fog_night (02:00) with fplus_overcast_day (11:30)
+		int iDay = 9; // fplus_overcast_day
+		if ( nCount < 16 )
+			indices[nCount++] = iDay;
+	}
+	else if ( eCat == FPLUSSKY_CAT_ASH )
+	{
+		int iDay = 10; // fplus_overcast_sunset (brooding amber break)
+		if ( nCount < 16 )
+			indices[nCount++] = iDay;
+	}
+
+	if ( nCount == 0 )
+	{
+		outIdxA = outIdxB = 3; // fplus_clear_noon
+		outBlend = 0.0f;
+		return;
+	}
+	if ( nCount == 1 )
+	{
+		outIdxA = outIdxB = indices[0];
+		outBlend = 0.0f;
+		return;
+	}
+
+	// Insertion sort indices by flHour ascending
+	for ( int i = 1; i < nCount; ++i )
+	{
+		int key = indices[i];
+		int j = i - 1;
+		while ( j >= 0 && s_FPlusSkies[indices[j]].flHour > s_FPlusSkies[key].flHour )
+		{
+			indices[j + 1] = indices[j];
+			--j;
+		}
+		indices[j + 1] = key;
+	}
+
+	// Find bracketing pair on 24h circle
+	int iPrev = nCount - 1;
+	int iNext = 0;
+	for ( int i = 0; i < nCount; ++i )
+	{
+		const int iNextCand = ( i + 1 ) % nCount;
+		const float h0 = s_FPlusSkies[indices[i]].flHour;
+		const float h1 = s_FPlusSkies[indices[iNextCand]].flHour;
+		if ( iNextCand > i )
+		{
+			if ( flHour >= h0 && flHour <= h1 )
+			{
+				iPrev = i;
+				iNext = iNextCand;
+				break;
+			}
+		}
+		else
+		{
+			// Wrap across midnight
+			if ( flHour >= h0 || flHour <= h1 )
+			{
+				iPrev = i;
+				iNext = iNextCand;
+				break;
+			}
+		}
+	}
+
+	outIdxA = indices[iPrev];
+	outIdxB = indices[iNext];
+
+	const float hA = s_FPlusSkies[outIdxA].flHour;
+	float hB = s_FPlusSkies[outIdxB].flHour;
+	float hQ = flHour;
+	if ( hB <= hA )
+	{
+		hB += 24.0f;
+		if ( hQ < hA )
+			hQ += 24.0f;
+	}
+	const float span = Max( hB - hA, 0.01f );
+	outBlend = SmoothStep01( ( hQ - hA ) / span );
+}
+
+bool ForwardPlusSky_GetLightingForToD(
+	float flHour,
+	float flOvercast,
+	Vector &outLightDir,
+	Vector &outLightColor,
+	Vector &outSkyZenith,
+	Vector &outSkyHorizon,
+	Vector &outGround )
+{
+	flHour = Wrap24( flHour );
+	flOvercast = clamp( flOvercast, 0.0f, 1.0f );
+
+	Vector sunDir, moonDir;
+	float flSunAltDeg = 0.0f, flNight = 0.0f;
+	ComputeSunMoonForHour( flHour, s_flMapAzimuthOffsetDeg, sunDir, flSunAltDeg, moonDir, flNight );
+
+	// Evaluate keyframe sky palette for both clear & overcast and blend by flOvercast
+	int idxCA, idxCB, idxOA, idxOB;
+	float blendC = 0.0f, blendO = 0.0f;
+	PickCategoryKeyframes( FPLUSSKY_CAT_CLEAR, flHour, idxCA, idxCB, blendC );
+	PickCategoryKeyframes( FPLUSSKY_CAT_OVERCAST, flHour, idxOA, idxOB, blendO );
+
+	const Vector clearZen = Lerp( blendC, s_FPlusSkies[idxCA].vecZenithLin, s_FPlusSkies[idxCB].vecZenithLin );
+	const Vector clearHor = Lerp( blendC, s_FPlusSkies[idxCA].vecHorizonLin, s_FPlusSkies[idxCB].vecHorizonLin );
+	const Vector clearGnd = Lerp( blendC, s_FPlusSkies[idxCA].vecGroundLin, s_FPlusSkies[idxCB].vecGroundLin );
+
+	const Vector ovZen = Lerp( blendO, s_FPlusSkies[idxOA].vecZenithLin, s_FPlusSkies[idxOB].vecZenithLin );
+	const Vector ovHor = Lerp( blendO, s_FPlusSkies[idxOA].vecHorizonLin, s_FPlusSkies[idxOB].vecHorizonLin );
+	const Vector ovGnd = Lerp( blendO, s_FPlusSkies[idxOA].vecGroundLin, s_FPlusSkies[idxOB].vecGroundLin );
+
+	outSkyZenith  = Lerp( flOvercast, clearZen, ovZen );
+	outSkyHorizon = Lerp( flOvercast, clearHor, ovHor );
+	outGround     = Lerp( flOvercast, clearGnd, ovGnd );
+
+	// Direct sunlight vs moonlight via unified elevation-driven helper
+	bool bDummyShadows = true;
+	ComputeDirectSunMoonLighting( sunDir, flSunAltDeg, moonDir, flNight, flOvercast, outLightDir, outLightColor, bDummyShadows );
+
+	// Ensure readable ambient fill floor on dusk/overcast without crushing contrast
+	const float flMinAmb = Lerp( flNight, 0.14f, 0.022f );
+	if ( LuminanceLin( outSkyZenith ) < flMinAmb )
+	{
+		const float scale = flMinAmb / Max( LuminanceLin( outSkyZenith ), 0.001f );
+		outSkyZenith *= Min( scale, 3.0f );
+	}
+	if ( LuminanceLin( outSkyHorizon ) < flMinAmb * 0.9f )
+	{
+		const float scale = ( flMinAmb * 0.9f ) / Max( LuminanceLin( outSkyHorizon ), 0.001f );
+		outSkyHorizon *= Min( scale, 3.0f );
+	}
+
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Preset Lookup Helper
+// ---------------------------------------------------------------------------
+static int FindFPlusSkyByName( const char *pszName )
+{
+	if ( !pszName || !pszName[0] )
+		return -1;
+	for ( int i = 0; i < s_nFPlusSkyCount; ++i )
+	{
+		if ( !Q_stricmp( pszName, s_FPlusSkies[i].pszSkyName ) )
+			return i;
+	}
+	return -1;
+}
+
+static bool ResolvePresetString( const char *pszPreset, bool &outIsAuto, bool &outIsFPlus, int &outFPlusIdx, int &outStockProfile, char *pszOutStockName, int nStockNameSize )
+{
+	outIsAuto = true;
+	outIsFPlus = false;
+	outFPlusIdx = -1;
+	outStockProfile = SKYPROFILE_NONE;
+	pszOutStockName[0] = '\0';
+
+	if ( !pszPreset || !pszPreset[0] || !Q_stricmp( pszPreset, "auto" ) || !Q_stricmp( pszPreset, "0" ) )
+		return true;
+
+	// Numeric catalog index shortcut
+	if ( pszPreset[0] >= '1' && pszPreset[0] <= '9' )
+	{
+		char *pEnd = NULL;
+		long idx = strtol( pszPreset, &pEnd, 10 );
+		if ( pEnd && *pEnd == '\0' && idx >= 1 && idx < s_PresetCatalog.Count() )
+		{
+			pszPreset = s_PresetCatalog[(int)idx].szId;
+		}
+	}
+
+	// "map" locks to the map's original BSP worldspawn skybox
+	if ( !Q_stricmp( pszPreset, "map" ) && s_szMapOriginalSky[0] )
+	{
+		pszPreset = s_szMapOriginalSky;
+	}
+
+	// Check hand-crafted fplus_* skies
+	const int iFP = FindFPlusSkyByName( pszPreset );
+	if ( iFP >= 0 )
+	{
+		outIsAuto = false;
+		outIsFPlus = true;
+		outFPlusIdx = iFP;
+		return true;
+	}
+
+	// Check all 44 stock HL2/EP1/EP2/Lost Coast aliases
+	const int iProf = SkyProfile_FindByName( pszPreset );
+	if ( iProf != SKYPROFILE_NONE )
+	{
+		outIsAuto = false;
+		outIsFPlus = false;
+		outStockProfile = iProf;
+		// Prefer standard sRGB LDR skybox faces (strip trailing _hdr when non-_hdr exists)
+		// because HL2RPM_FPLUS_SKY samples s0..s11 with hardware sRGB decode rather than Valve RGBE.
+		char szBase[64];
+		Q_strncpy( szBase, pszPreset, sizeof( szBase ) );
+		const int nLen = Q_strlen( szBase );
+		if ( nLen > 4 && !Q_stricmp( szBase + nLen - 4, "_hdr" ) )
+			szBase[nLen - 4] = '\0';
+
+		bool bBaseIsHDR = false;
+		if ( SkyboxVTFExists( szBase, &bBaseIsHDR ) && !bBaseIsHDR )
+			Q_strncpy( pszOutStockName, szBase, nStockNameSize );
+		else if ( SkyboxVTFExists( pszPreset ) )
+			Q_strncpy( pszOutStockName, pszPreset, nStockNameSize );
+		else
+			Q_strncpy( pszOutStockName, SkyProfile_Get( iProf ).pszCanonicalSky, nStockNameSize );
+		return true;
+	}
+
+	// Arbitrary custom skybox name on disk
+	if ( SkyboxVTFExists( pszPreset ) )
+	{
+		outIsAuto = false;
+		outIsFPlus = false;
+		outStockProfile = SKYPROFILE_NONE;
+		Q_strncpy( pszOutStockName, pszPreset, nStockNameSize );
+		return true;
+	}
+
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// Material setup & 6-Quad Skybox Cube Renderer
+// ---------------------------------------------------------------------------
+static void EnsureSkyMaterials()
+{
+	if ( s_bSkyMaterialsCreated || !materials )
+		return;
+	s_bSkyMaterialsCreated = true;
+
+	// Primary Forward+ 2-skybox crossfade shader (implemented by @shader-dev as HL2RPM_FPLUS_SKY)
+	{
+		KeyValues *pKV = new KeyValues( "HL2RPM_FPLUS_SKY" );
+		pKV->SetInt( "$nofog", 1 );
+		pKV->SetInt( "$ignorez", 1 );
+		pKV->SetInt( "$nocull", 1 );
+		s_pMatFPlusSky = materials->CreateMaterial( "__hl2rpm_fplus_sky", pKV );
+		if ( s_pMatFPlusSky )
+		{
+			s_pMatFPlusSky->IncrementReferenceCount();
+			s_pMatFPlusSky->Refresh();
+			s_bFPlusSkyShaderAvailable = !s_pMatFPlusSky->IsErrorMaterial();
+		}
+	}
+
+	// Fallback UnlitGeneric per-face material (renders cleanly even if HL2RPM_FPLUS_SKY is unavailable)
+	for ( int f = 0; f < 6; ++f )
+	{
+		KeyValues *pKV = new KeyValues( "UnlitGeneric" );
+		pKV->SetString( "$basetexture", "skybox/sky_day01_01rt" );
+		pKV->SetInt( "$nofog", 1 );
+		pKV->SetInt( "$ignorez", 1 );
+		pKV->SetInt( "$nocull", 1 );
+		s_pMatFallbackFace[f] = materials->CreateMaterial( VarArgs( "__hl2rpm_fplus_sky_fb_%d", f ), pKV );
+		if ( s_pMatFallbackFace[f] )
+		{
+			s_pMatFallbackFace[f]->IncrementReferenceCount();
+			s_pMatFallbackFace[f]->Refresh();
+		}
+	}
+}
+
+static void ShutdownSkyMaterials()
+{
+	if ( s_pMatFPlusSky )
+	{
+		s_pMatFPlusSky->DecrementReferenceCount();
+		s_pMatFPlusSky = NULL;
+	}
+	for ( int f = 0; f < 6; ++f )
+	{
+		if ( s_pMatFallbackFace[f] )
+		{
+			s_pMatFallbackFace[f]->DecrementReferenceCount();
+			s_pMatFallbackFace[f] = NULL;
+		}
+	}
+	s_bSkyMaterialsCreated = false;
+	s_bFPlusSkyShaderAvailable = false;
+}
+
+// Source Engine verified 6-face skybox cube geometry (matches engine/gl_warp.cpp & skybox_pipeline.py):
+//   rt (+X): (+1, -s, +t),  bk (+Y): (+s, +1, +t),  lf (-X): (-1, +s, +t),
+//   ft (-Y): (-s, -1, +t),  up (+Z): (-t, -s, +1),  dn (-Z): (+t, -s, -1)
+// where u in [0,1] -> s = 2u-1, v in [0,1] -> t = 1-2v.
+struct SkyFaceCorners_t
+{
+	Vector v[4]; // (u=0,v=0), (u=1,v=0), (u=1,v=1), (u=0,v=1)
+};
+
+static const SkyFaceCorners_t s_SkyCubeFaces[6] =
+{
+	// 0: rt (+X)
+	{ { Vector(  1,  1,  1 ), Vector(  1, -1,  1 ), Vector(  1, -1, -1 ), Vector(  1,  1, -1 ) } },
+	// 1: bk (+Y)
+	{ { Vector( -1,  1,  1 ), Vector(  1,  1,  1 ), Vector(  1,  1, -1 ), Vector( -1,  1, -1 ) } },
+	// 2: lf (-X)
+	{ { Vector( -1, -1,  1 ), Vector( -1,  1,  1 ), Vector( -1,  1, -1 ), Vector( -1, -1, -1 ) } },
+	// 3: ft (-Y)
+	{ { Vector(  1, -1,  1 ), Vector( -1, -1,  1 ), Vector( -1, -1, -1 ), Vector(  1, -1, -1 ) } },
+	// 4: up (+Z)
+	{ { Vector( -1,  1,  1 ), Vector( -1, -1,  1 ), Vector(  1, -1,  1 ), Vector(  1,  1,  1 ) } },
+	// 5: dn (-Z)
+	{ { Vector(  1,  1, -1 ), Vector(  1, -1, -1 ), Vector( -1, -1, -1 ), Vector( -1,  1, -1 ) } },
+};
+
+static void SetMatTextureVar( IMaterial *pMat, const char *pszVar, ITexture *pTex )
+{
+	if ( !pMat || !pTex )
+		return;
+	bool bFound = false;
+	IMaterialVar *pVar = pMat->FindVar( pszVar, &bFound, false );
+	if ( bFound && pVar )
+		pVar->SetTextureValue( pTex );
+}
+
+// 4-slot persistent texture-pointer ring so QUEUE_FIRE(CommitForwardPlusSkyTextures)
+// never passes a dangling stack array under mat_queue_mode 2.
+static ITexture *s_SkyTexRingA[4][FPLUS_SKYFACE_COUNT];
+static ITexture *s_SkyTexRingB[4][FPLUS_SKYFACE_COUNT];
+static int s_iSkyTexRingIdx = 0;
+
+// Exact mirror of fplus_sky_ps30.fxc:209-222 horizon tone compression, inverted by
+// GetToneMappingScaleLinear().x so engine/3D-skybox/water fog and FPlus_ApplyAtmosphericFog
+// (which run through FinalOutput TONEMAP_SCALE_LINEAR) land on the EXACT rendered sky horizon
+// color with zero daytime/sunset whiteout bloom and dark midnight fog!
+static Vector ComputeSceneLinearFogColor( const Vector &rawFogLin, float flSkyExposure )
+{
+	float flToneScale = 1.0f;
+	if ( materials )
+	{
+		CMatRenderContextPtr pRC( materials );
+		flToneScale = clamp( pRC->GetToneMappingScaleLinear().x, 0.25f, 4.0f );
+	}
+
+	Vector sky(
+		Max( rawFogLin.x, 0.0f ),
+		Max( rawFogLin.y, 0.0f ),
+		Max( rawFogLin.z, 0.0f ) );
+	sky *= clamp( flSkyExposure, 0.25f, 1.50f );
+
+	const float flEffAutoExp = clamp( flToneScale, 0.25f, 2.5f );
+	const float flBaseLum = LuminanceLin( sky );
+	const float flDayMask = SmoothStep01( ( flBaseLum - 0.06f ) / 0.29f );
+	const float flSkyExpScale = Lerp( flDayMask, flEffAutoExp, powf( flEffAutoExp, 0.25f ) * 0.58f );
+	sky *= flSkyExpScale;
+
+	const float flPostLum = LuminanceLin( sky );
+	if ( flPostLum > 0.22f )
+	{
+		const float flExcess = flPostLum - 0.22f;
+		const float flCompLum = 0.22f + ( flExcess * 0.26f ) / ( flExcess + 0.26f );
+		sky *= ( flCompLum / Max( flPostLum, 1e-5f ) );
+	}
+
+	const float flInvTone = 1.0f / Max( flToneScale, 0.25f );
+	return Vector(
+		clamp( sky.x * flInvTone, 0.0f, 1.0f ),
+		clamp( sky.y * flInvTone, 0.0f, 1.0f ),
+		clamp( sky.z * flInvTone, 0.0f, 1.0f ) );
+}
+
+static void CommitSkyDataToShaderBridge( const ForwardPlus_SkyState_t &state, const Vector &rawHorizonFog, bool bCommitTextures, bool bHaveB )
+{
+	IDeferredExtension *pExt = GetDeferredExt();
+	if ( !pExt )
+		return;
+
+	forwardPlusSkyData_t sky;
+	sky.flBlend = bHaveB ? clamp( state.flSkyBlend, 0.0f, 1.0f ) : 0.0f;
+	sky.flYawRotA_Deg = state.flYawRotA_Deg;
+	sky.flYawRotB_Deg = state.flYawRotB_Deg;
+	sky.flStarIntensity = clamp( state.flStarIntensity, 0.0f, 1.0f );
+	sky.flExposure = clamp( state.flExposure, 0.25f, 1.50f );
+	sky.flCurTime = gpGlobals ? gpGlobals->curtime : 0.0f;
+
+	// Sun disk & glow: strictly disabled on locked stock/fplus presets (they have authored painted suns!)
+	// and kept compact & controlled (0.009 rad ~ 1 deg diameter) in dynamic auto mode so it never bloats bloom.
+	sky.vecSunDir.Init( state.vecSunDir.x, state.vecSunDir.y, state.vecSunDir.z, 0.009f );
+	sky.vecMoonDir.Init( state.vecMoonDir.x, state.vecMoonDir.y, state.vecMoonDir.z, 0.012f );
+
+	if ( state.bLockedStockPreset )
+	{
+		sky.vecSunColor.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+		sky.vecMoonColor.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+	}
+	else
+	{
+		const float flSunVis = ( 1.0f - clamp( state.flOvercast * 1.25f, 0.0f, 1.0f ) )
+			* SmoothStep01( ( state.vecSunDir.z + 0.015f ) / 0.10f )
+			* 0.65f;
+		Vector vecSkySun = state.vecSunColor;
+		const float flSunLum = LuminanceLin( vecSkySun );
+		if ( flSunLum > 0.95f )
+			vecSkySun *= ( 0.95f / flSunLum );
+		sky.vecSunColor.Init( vecSkySun.x, vecSkySun.y, vecSkySun.z, flSunVis );
+
+		const float flMoonVis = state.flNightFactor
+			* ( 1.0f - clamp( state.flOvercast * 0.95f, 0.0f, 1.0f ) )
+			* SmoothStep01( ( state.vecMoonDir.z + 0.01f ) / 0.14f )
+			* 0.50f;
+		sky.vecMoonColor.Init( 0.55f, 0.68f, 0.95f, flMoonVis );
+	}
+
+	// Lightning cloud flash
+	sky.vecFlashDir.Init( state.vecFlashDir.x, state.vecFlashDir.y, state.vecFlashDir.z, state.flFlashIntensity );
+
+	// Atmospheric tints & horizon fog integration (fplus_sky_ps30 applies its own horizon shoulder to rawHorizonFog!)
+	sky.vecZenithTint.Init( 1.0f, 1.0f, 1.0f, clamp( state.flOvercast * 0.35f, 0.0f, 0.65f ) );
+	const float flMinHorizFog = Lerp( state.flNightFactor, 0.06f, 0.28f );
+	const float flHorizonFogBlend = clamp( state.flFogDensity * 8.0f, flMinHorizFog, 0.85f );
+	sky.vecHorizonTint.Init( 1.0f, 1.0f, 1.0f, 0.15f );
+	sky.vecFogColor.Init( rawHorizonFog.x, rawHorizonFog.y, rawHorizonFog.z, flHorizonFogBlend );
+
+	QUEUE_FIRE( CommitForwardPlusSkyData, sky );
+
+	if ( bCommitTextures && s_SkyTexA.bValid )
+	{
+		const int iSlot = ( s_iSkyTexRingIdx++ ) & 3;
+		for ( int f = 0; f < FPLUS_SKYFACE_COUNT; ++f )
+		{
+			s_SkyTexRingA[iSlot][f] = s_SkyTexA.pFaces[f];
+			s_SkyTexRingB[iSlot][f] = bHaveB ? s_SkyTexB.pFaces[f] : s_SkyTexA.pFaces[f];
+		}
+		ITexture *const *ppA = s_SkyTexRingA[iSlot];
+		ITexture *const *ppB = s_SkyTexRingB[iSlot];
+		CMatRenderContextPtr pRenderContext( materials );
+		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
+		if ( pCallQueue )
+			pCallQueue->QueueCall( pExt, &IDeferredExtension::CommitForwardPlusSkyTextures, ppA, ppB );
+		else
+			pExt->CommitForwardPlusSkyTextures( ppA, ppB );
+	}
+}
+
+static void DrawSkyCubeInternal( const CViewSetup &view, const ForwardPlus_SkyState_t &state, const Vector &rawHorizonFog )
+{
+	if ( !materials )
+		return;
+
+	EnsureSkyMaterials();
+
+	const bool bHaveA = EnsureSkyTextureSet( s_SkyTexA, state.szSkyA );
+	const bool bHaveB = ( state.flSkyBlend > 0.001f && Q_stricmp( state.szSkyA, state.szSkyB ) != 0 )
+		? EnsureSkyTextureSet( s_SkyTexB, state.szSkyB )
+		: false;
+
+	if ( !bHaveA )
+		return;
+
+	CommitSkyDataToShaderBridge( state, rawHorizonFog, true, bHaveB );
+
+	CMatRenderContextPtr pRenderContext( materials );
+
+	if ( s_bFPlusSkyShaderAvailable && s_pMatFPlusSky )
+	{
+		// HL2RPM_FPLUS_SKY: single fullscreen quad pass (depth test/write disabled by shader,
+		// draws before DrawWorld; samples s0..s5 SkyA & s6..s11 SkyB with independent yaw rotation).
+		int rtW = view.width, rtH = view.height;
+		pRenderContext->GetRenderTargetDimensions( rtW, rtH );
+		if ( rtW <= 0 ) rtW = view.width;
+		if ( rtH <= 0 ) rtH = view.height;
+
+		pRenderContext->DrawScreenSpaceRectangle(
+			s_pMatFPlusSky,
+			view.x, view.y, view.width, view.height,
+			(float)view.x, (float)view.y,
+			(float)( view.x + view.width - 1 ), (float)( view.y + view.height - 1 ),
+			rtW, rtH );
+		return;
+	}
+
+	// Fallback: 6-quad skybox cube with UnlitGeneric when HL2RPM_FPLUS_SKY is unavailable
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PushMatrix();
+	pRenderContext->LoadIdentity();
+
+	const float flRadius = clamp( view.zFar * 0.5f, 512.0f, 4096.0f );
+	const float uv0 = 0.5f / 1024.0f;
+	const float uv1 = 1.0f - uv0;
+	static const float s_uv[4][2] = { { 0.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.0f, 1.0f } };
+
+	float sY, cY;
+	SinCos( DEG2RAD( state.flYawRotA_Deg ), &sY, &cY );
+
+	for ( int f = 0; f < 6; ++f )
+	{
+		IMaterial *pMat = s_pMatFallbackFace[f];
+		if ( !pMat || !s_SkyTexA.pFaces[f] )
+			continue;
+		SetMatTextureVar( pMat, "$basetexture", s_SkyTexA.pFaces[f] );
+		pRenderContext->Bind( pMat );
+
+		IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
+		CMeshBuilder mb;
+		mb.Begin( pMesh, MATERIAL_QUADS, 1 );
+		for ( int c = 0; c < 4; ++c )
+		{
+			const Vector &d = s_SkyCubeFaces[f].v[c];
+			Vector rot( d.x * cY - d.y * sY, d.x * sY + d.y * cY, d.z );
+			const Vector pos = view.origin + rot * flRadius;
+			const float u = ( s_uv[c][0] > 0.5f ) ? uv1 : uv0;
+			const float v = ( s_uv[c][1] > 0.5f ) ? uv1 : uv0;
+			mb.Position3fv( pos.Base() );
+			mb.TexCoord2f( 0, u, v );
+			mb.AdvanceVertex();
+		}
+		mb.End();
+		pMesh->Draw();
+	}
+
+	pRenderContext->MatrixMode( MATERIAL_MODEL );
+	pRenderContext->PopMatrix();
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+void ForwardPlusSky_Init()
+{
+	if ( s_bSkyInitialized )
+		return;
+	s_bSkyInitialized = true;
+
+	Q_memset( &s_SkyState, 0, sizeof( s_SkyState ) );
+	Q_memset( &s_SkyTexA, 0, sizeof( s_SkyTexA ) );
+	Q_memset( &s_SkyTexB, 0, sizeof( s_SkyTexB ) );
+	s_SkyState.flExposure = 1.0f;
+	s_SkyState.vecSunDir.Init( 0.0f, 0.0f, 1.0f );
+	s_SkyState.vecMoonDir.Init( 0.0f, 0.0f, -1.0f );
+	s_SkyState.vecLightDir.Init( 0.0f, 0.0f, 1.0f );
+	s_SkyState.vecSunColor.Init( 1.0f, 0.95f, 0.88f );
+	s_SkyState.vecSkyZenith.Init( 0.25f, 0.40f, 0.70f );
+	s_SkyState.vecSkyHorizon.Init( 0.55f, 0.65f, 0.76f );
+	s_SkyState.vecGroundAmbient.Init( 0.16f, 0.16f, 0.16f );
+	s_SkyState.vecSky3DTint.Init( 1.0f, 1.0f, 1.0f );
+	s_SkyState.vecFogColor.Init( 0.50f, 0.58f, 0.66f );
+	s_SkyState.flFogStart = 1200.0f;
+	s_SkyState.flFogEnd = 14000.0f;
+	s_SkyState.flFogMaxDensity = 0.85f;
+
+	ForwardPlusSky_ReloadManifest();
+	BuildPresetCatalog();
+}
+
+void ForwardPlusSky_Shutdown()
+{
+	ReleaseSkyTextureSet( s_SkyTexA );
+	ReleaseSkyTextureSet( s_SkyTexB );
+	ShutdownSkyMaterials();
+	s_PresetCatalog.Purge();
+	s_bSkyInitialized = false;
+}
+
+void ForwardPlusSky_LevelInit()
+{
+	if ( !s_bSkyInitialized )
+		ForwardPlusSky_Init();
+	DetectMapOriginalSky();
+}
+
+void ForwardPlusSky_LevelShutdown()
+{
+	ReleaseSkyTextureSet( s_SkyTexA );
+	ReleaseSkyTextureSet( s_SkyTexB );
+	s_SkyState.bActive = false;
+	s_bMapIsStaticInterior = false;
+	s_szMapOriginalSky[0] = '\0';
+}
+
+void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
+{
+	NOTE_UNUSED( view );
+	if ( !s_bSkyInitialized )
+		ForwardPlusSky_Init();
+
+	if ( !ForwardPlus_IsEnabled() )
+	{
+		s_SkyState.bActive = false;
+		return;
+	}
+
+	ConVarRef presetVar( "r_forwardplus_sky_preset" );
+	const char *pszPreset = ( presetVar.IsValid() && presetVar.GetString()[0] ) ? presetVar.GetString() : "auto";
+
+	bool bIsAuto = true;
+	bool bIsFPlus = false;
+	int  iFPlusIdx = -1;
+	int  iStockProfile = SKYPROFILE_NONE;
+	char szStockSky[64] = "";
+	ResolvePresetString( pszPreset, bIsAuto, bIsFPlus, iFPlusIdx, iStockProfile, szStockSky, sizeof( szStockSky ) );
+
+	// Auto-disable dynamic sky & CSM on pure interior maps (unless user explicitly locks an outdoor preset)
+	s_SkyState.bStaticInterior = s_bMapIsStaticInterior;
+	if ( s_bMapIsStaticInterior && bIsAuto )
+	{
+		s_SkyState.bActive = false;
+		s_SkyState.bLockedStockPreset = false;
+		s_SkyState.bLightCastsShadows = false;
+		s_SkyState.flFlashIntensity = 0.0f;
+		return;
+	}
+
+	C_WeatherSystem *pWeather = GetWeatherSystem();
+	CEnvTimecycle *pTC = GetTimecycle();
+	const bool bWeatherActive = ( pWeather != NULL && pWeather->IsActive() );
+
+	// Determine active hour of day & weather overcast
+	float flHour = 12.0f;
+	if ( pTC )
+		flHour = Wrap24( pTC->GetTimeOfDayHours() );
+	else if ( s_iMapOriginalProfile != SKYPROFILE_NONE )
+		flHour = SkyProfile_Get( s_iMapOriginalProfile ).flStartHour;
+
+	float flOvercast = 0.0f;
+	int iWeatherPreset = WEATHER_FAIR;
+	float flWeatherFogDensity = 0.008f;
+	float flWeatherSunMult = 1.0f;
+	float flWeatherSkyBright = 1.0f;
+	if ( bWeatherActive )
+	{
+		const WeatherParams_t &wp = pWeather->GetParams();
+		iWeatherPreset = pWeather->GetTargetPreset();
+		flOvercast = clamp( ( wp.flCloudCoverage - 0.35f ) / 0.55f, 0.0f, 1.0f );
+		flWeatherFogDensity = wp.flFogDensity;
+		flWeatherSunMult = clamp( wp.flSunIntensity, 0.05f, 1.5f );
+		flWeatherSkyBright = clamp( wp.flSkyBrightness, 0.35f, 1.4f );
+	}
+
+	s_SkyState.bActive = true;
+	s_SkyState.flHourOfDay = flHour;
+	s_SkyState.flOvercast = flOvercast;
+
+	if ( !bIsAuto )
+	{
+		// -----------------------------------------------------------------
+		// MODE B: Locked Stock HL2/EP1/EP2/LC or specific fplus_* Skybox
+		// -----------------------------------------------------------------
+		s_SkyState.bLockedStockPreset = true;
+		s_SkyState.iLockedProfileIndex = iStockProfile;
+		s_SkyState.flSkyBlend = 0.0f;
+		s_SkyState.flYawRotA_Deg = 0.0f;
+		s_SkyState.flYawRotB_Deg = 0.0f;
+
+		if ( bIsFPlus && iFPlusIdx >= 0 && iFPlusIdx < s_nFPlusSkyCount )
+		{
+			const FPlusSkyEntry_t &e = s_FPlusSkies[iFPlusIdx];
+			const char *pszRes = ResolveEffectiveSkyName( iFPlusIdx );
+			Q_strncpy( s_SkyState.szSkyA, pszRes, sizeof( s_SkyState.szSkyA ) );
+			Q_strncpy( s_SkyState.szSkyB, pszRes, sizeof( s_SkyState.szSkyB ) );
+
+			const Vector peakDir = DirFromYawElevDeg( e.flSunYawDeg, e.flSunElevDeg );
+			const bool bIsNightSky = ( e.flHour < 5.0f || e.flHour >= 20.5f );
+			s_SkyState.flNightFactor = bIsNightSky ? 1.0f : 0.0f;
+			s_SkyState.flStarIntensity = ( bIsNightSky && e.eCategory == FPLUSSKY_CAT_CLEAR ) ? 0.85f : 0.0f;
+			s_SkyState.vecSunDir = peakDir;
+			s_SkyState.vecMoonDir = peakDir;
+			s_SkyState.vecLightDir = peakDir;
+			s_SkyState.bLightCastsShadows = ( peakDir.z > 0.04f );
+
+			s_SkyState.vecSkyZenith = e.vecZenithLin;
+			s_SkyState.vecSkyHorizon = e.vecHorizonLin;
+			s_SkyState.vecFogColor = e.vecFogLin;
+			s_SkyState.vecGroundAmbient = e.vecGroundLin;
+			s_SkyState.flExposure = ( e.eCategory == FPLUSSKY_CAT_SNOW && !bIsNightSky ) ? 0.88f : 1.0f;
+
+			if ( bIsNightSky )
+			{
+				s_SkyState.vecSunColor = Vector( 0.58f, 0.72f, 1.00f ) * ( e.bHasSharpSun ? 0.28f : 0.14f );
+			}
+			else
+			{
+				const Vector sunTint = Weather_SunlightColor( Max( e.flSunElevDeg, 2.0f ), 0.0f, 1.1f );
+				const float flStrength = ( e.eCategory == FPLUSSKY_CAT_CLEAR ) ? 1.45f : ( ( e.eCategory == FPLUSSKY_CAT_STORM ) ? 0.35f : 0.72f );
+				s_SkyState.vecSunColor = sunTint * flStrength;
+			}
+			s_SkyState.flFogDensity = ( e.eCategory == FPLUSSKY_CAT_FOG ) ? 0.065f : ( ( e.eCategory == FPLUSSKY_CAT_OVERCAST ) ? 0.020f : 0.008f );
+		}
+		else
+		{
+			// Locked Stock HL2 / EP1 / EP2 / Lost Coast Skybox from skybox_presets.h
+			const SkyProfile_t &prof = SkyProfile_Get( iStockProfile );
+			const bool bStockInterior = ( ( prof.uFlags & SKYPROF_STATIC_INTERIOR ) != 0 );
+			Q_strncpy( s_SkyState.szSkyA, szStockSky[0] ? szStockSky : prof.pszCanonicalSky, sizeof( s_SkyState.szSkyA ) );
+			Q_strncpy( s_SkyState.szSkyB, s_SkyState.szSkyA, sizeof( s_SkyState.szSkyB ) );
+
+			// Align CSM sun direction STRICTLY to measured (flSunYawDeg, flSunElevDeg) from skybox_presets.h!
+			const Vector peakDir = DirFromYawElevDeg( prof.flSunYawDeg, clamp( prof.flSunElevDeg, 3.0f, 85.0f ) );
+			const bool bMoonlit = ( ( prof.uFlags & SKYPROF_MOONLIT_NIGHT ) != 0 );
+			s_SkyState.flNightFactor = bMoonlit ? 1.0f : 0.0f;
+			s_SkyState.flStarIntensity = 0.0f; // stock skybox already has authored texture
+			s_SkyState.vecSunDir = peakDir;
+			s_SkyState.vecMoonDir = peakDir;
+			s_SkyState.vecLightDir = peakDir;
+			s_SkyState.bLightCastsShadows = !bStockInterior;
+			s_SkyState.flExposure = clamp( prof.flSkyBrightness, 0.55f, 1.00f );
+
+			// Derive physical sky/sun/fog colors directly from profile's measured luminance & tints
+			const float flAmbBase = bMoonlit ? 0.045f : ( 0.28f * prof.flSkyBrightness );
+			s_SkyState.vecSkyZenith.Init(
+				prof.flZenithTint[0] * flAmbBase,
+				prof.flZenithTint[1] * flAmbBase,
+				prof.flZenithTint[2] * flAmbBase );
+			s_SkyState.vecSkyHorizon.Init(
+				prof.flHorizonTint[0] * flAmbBase * 1.45f,
+				prof.flHorizonTint[1] * flAmbBase * 1.45f,
+				prof.flHorizonTint[2] * flAmbBase * 1.45f );
+			s_SkyState.vecFogColor.Init(
+				prof.flFogTint[0] * flAmbBase * 1.35f,
+				prof.flFogTint[1] * flAmbBase * 1.35f,
+				prof.flFogTint[2] * flAmbBase * 1.35f );
+			s_SkyState.vecGroundAmbient = s_SkyState.vecSkyHorizon * 0.36f;
+
+			if ( bMoonlit )
+			{
+				s_SkyState.vecSunColor = Vector( 0.55f, 0.72f, 1.0f ) * ( 0.35f * Max( prof.flMinSunIntensity, 0.25f ) );
+			}
+			else
+			{
+				Vector sunTint = Weather_SunlightColor( Max( prof.flSunElevDeg, 3.0f ), 0.0f, prof.flHaze );
+				sunTint.x *= prof.flCloudLitTint[0];
+				sunTint.y *= prof.flCloudLitTint[1];
+				sunTint.z *= prof.flCloudLitTint[2];
+				const float flDirect = Max( prof.flMinSunIntensity, 0.35f ) * 1.35f;
+				s_SkyState.vecSunColor = sunTint * flDirect;
+			}
+			s_SkyState.flFogDensity = Max( prof.flFogDensity, 0.004f );
+		}
+	}
+	else
+	{
+		// -----------------------------------------------------------------
+		// MODE A: Dynamic Weather x Time-of-Day Crossfade
+		// -----------------------------------------------------------------
+		s_SkyState.bLockedStockPreset = false;
+		s_SkyState.iLockedProfileIndex = SKYPROFILE_NONE;
+
+		Vector sunDir, moonDir;
+		float flSunAltDeg = 0.0f, flNight = 0.0f;
+		if ( bWeatherActive )
+		{
+			sunDir = pWeather->GetSunDir();
+			moonDir = pWeather->GetMoonDir();
+			flSunAltDeg = pWeather->GetSunAltitude();
+			flNight = pWeather->GetNightFactor();
+		}
+		else
+		{
+			ComputeSunMoonForHour( flHour, s_flMapAzimuthOffsetDeg, sunDir, flSunAltDeg, moonDir, flNight );
+		}
+
+		// Pick bracketing fplus_* skyboxes for current weather category & hour
+		const FPlusSkyCat_e eCat = CategoryFromWeatherPreset( iWeatherPreset, flOvercast );
+		int idxA = 3, idxB = 3;
+		float flBlend = 0.0f;
+		PickCategoryKeyframes( eCat, flHour, idxA, idxB, flBlend );
+
+		Q_strncpy( s_SkyState.szSkyA, ResolveEffectiveSkyName( idxA ), sizeof( s_SkyState.szSkyA ) );
+		Q_strncpy( s_SkyState.szSkyB, ResolveEffectiveSkyName( idxB ), sizeof( s_SkyState.szSkyB ) );
+		s_SkyState.flSkyBlend = flBlend;
+
+		// Align skybox Yaw smoothly to live sun azimuth (or moon azimuth at night)
+		const Vector &vecCelestial = ( flNight > 0.5f ) ? moonDir : sunDir;
+		const float flLiveAzimuthDeg = RAD2DEG( atan2f( vecCelestial.y, vecCelestial.x ) );
+		s_SkyState.flYawRotA_Deg = AngleNormalize( flLiveAzimuthDeg - s_FPlusSkies[idxA].flSunYawDeg );
+		s_SkyState.flYawRotB_Deg = AngleNormalize( flLiveAzimuthDeg - s_FPlusSkies[idxB].flSunYawDeg );
+
+		s_SkyState.vecSunDir = sunDir;
+		s_SkyState.vecMoonDir = moonDir;
+		s_SkyState.flNightFactor = flNight;
+		s_SkyState.flStarIntensity = flNight * ( 1.0f - clamp( flOvercast * 1.15f, 0.0f, 1.0f ) );
+		const float flMaxSkyExp = ( eCat == FPLUSSKY_CAT_SNOW && flNight < 0.5f ) ? 0.88f : 1.00f;
+		s_SkyState.flExposure = clamp( flWeatherSkyBright, 0.55f, flMaxSkyExp );
+
+		// Compute unified sky hemisphere colors from ToD x Overcast palette
+		Vector vecFallbackDir, vecFallbackSun;
+		ForwardPlusSky_GetLightingForToD(
+			flHour, flOvercast,
+			vecFallbackDir,
+			vecFallbackSun,
+			s_SkyState.vecSkyZenith,
+			s_SkyState.vecSkyHorizon,
+			s_SkyState.vecGroundAmbient );
+
+		// Compute direct sun/moon color directly from the ACTUAL live sun/moon altitude
+		// (fixes zero SunCol at dawn 05:30 / sunset 18:15 when map sunrise/sunset differs from 6:00/18:00!)
+		ComputeDirectSunMoonLighting(
+			sunDir, flSunAltDeg, moonDir, flNight,
+			bWeatherActive ? 0.0f : flOvercast,
+			s_SkyState.vecLightDir,
+			s_SkyState.vecSunColor,
+			s_SkyState.bLightCastsShadows );
+
+		// Scale direct sunlight by weather sun intensity (cloud deck attenuation)
+		s_SkyState.vecSunColor *= flWeatherSunMult;
+		s_SkyState.bLightCastsShadows = s_SkyState.bLightCastsShadows && ( LuminanceLin( s_SkyState.vecSunColor ) > 0.025f );
+
+		// Horizon fog from bracketing sky keyframes + weather density
+		const Vector fogA = s_FPlusSkies[idxA].vecFogLin;
+		const Vector fogB = s_FPlusSkies[idxB].vecFogLin;
+		s_SkyState.vecFogColor = Lerp( flBlend, fogA, fogB ) * clamp( flWeatherSkyBright, 0.55f, 1.05f );
+		s_SkyState.flFogDensity = Max( flWeatherFogDensity, 0.004f );
+	}
+
+	// -----------------------------------------------------------------
+	// Lightning sky flash & close-strike CSM directional override
+	// -----------------------------------------------------------------
+	s_SkyState.vecFlashDir.Init( 0.0f, 0.0f, 1.0f );
+	s_SkyState.flFlashIntensity = 0.0f;
+	if ( bWeatherActive )
+	{
+		const float flFlash = pWeather->GetLightningFlash();
+		if ( flFlash > 0.002f )
+		{
+			s_SkyState.flFlashIntensity = flFlash;
+			s_SkyState.vecFlashDir = pWeather->GetLightningFlashDir();
+			const Vector vecFlashCol( 0.72f, 0.86f, 1.00f );
+			s_SkyState.vecSkyZenith  += vecFlashCol * ( flFlash * 0.45f );
+			s_SkyState.vecSkyHorizon += vecFlashCol * ( flFlash * 0.35f );
+			s_SkyState.vecFogColor   += vecFlashCol * ( flFlash * 0.25f );
+
+			// Close lightning strike temporarily hijacks CSM light direction & intensity!
+			if ( pWeather->IsCloseLightningStrike() )
+			{
+				const float flBoltLight = pWeather->GetLightningFlashLight();
+				s_SkyState.vecLightDir = pWeather->GetBoltLightDir();
+				s_SkyState.vecSunColor += vecFlashCol * ( flBoltLight * 2.4f );
+				s_SkyState.bLightCastsShadows = true;
+			}
+		}
+	}
+
+	// -----------------------------------------------------------------
+	// Synchronize scene-linear fog color to rendered fplus_sky_ps30 horizon
+	// -----------------------------------------------------------------
+	s_vecRawHorizonFog = s_SkyState.vecFogColor;
+	s_SkyState.vecFogColor = ComputeSceneLinearFogColor( s_vecRawHorizonFog, s_SkyState.flExposure );
+
+	// -----------------------------------------------------------------
+	// Linear fog start/end & 3D skybox tint (matches world atmosphere)
+	// -----------------------------------------------------------------
+	const float flDens = clamp( s_SkyState.flFogDensity, 0.002f, 0.20f );
+	s_SkyState.flFogStart = clamp( 120.0f / flDens, 200.0f, 3600.0f );
+	s_SkyState.flFogEnd   = clamp( 3.2f * 1000.0f / flDens, 1400.0f, 24000.0f );
+	s_SkyState.flFogMaxDensity = clamp( 0.35f + flDens * 12.0f, 0.35f, 0.96f );
+
+	// 3D skybox tint tracks outdoor illumination level so distant 3D skybox buildings match night/sunset/overcast
+	const float flSkyLum = LuminanceLin( s_SkyState.vecSkyHorizon ) + LuminanceLin( s_SkyState.vecSunColor ) * 0.45f;
+	const float flTintScale = clamp( flSkyLum * 0.85f, 0.06f, 1.25f );
+	const Vector vecNormHor = s_SkyState.vecSkyHorizon / Max( LuminanceLin( s_SkyState.vecSkyHorizon ), 0.01f );
+	s_SkyState.vecSky3DTint = Lerp( 0.45f, Vector( 1.0f, 1.0f, 1.0f ), vecNormHor ) * flTintScale;
+
+	CommitSkyDataToShaderBridge( s_SkyState, s_vecRawHorizonFog, false, false );
+}
+
+const ForwardPlus_SkyState_t &ForwardPlusSky_GetState()
+{
+	return s_SkyState;
+}
+
+bool ForwardPlusSky_IsActive()
+{
+	return ForwardPlus_IsEnabled() && s_SkyState.bActive && !s_SkyState.bStaticInterior;
+}
+
+bool ForwardPlusSky_IsStaticInterior()
+{
+	return s_bMapIsStaticInterior;
+}
+
+void ForwardPlus_DrawDynamicSky( const CViewSetup &view )
+{
+	if ( !ForwardPlusSky_IsActive() )
+		return;
+	DrawSkyCubeInternal( view, s_SkyState, s_vecRawHorizonFog );
+}
+
+void ForwardPlusSky_DrawForToD( const CViewSetup &view, float flHour, float flOvercast )
+{
+	ForwardPlus_SkyState_t todState = s_SkyState;
+	todState.bActive = true;
+	todState.bStaticInterior = false;
+	todState.flHourOfDay = Wrap24( flHour );
+	todState.flOvercast = clamp( flOvercast, 0.0f, 1.0f );
+	todState.flFlashIntensity = 0.0f;
+
+	Vector sunDir, moonDir;
+	float flAlt = 0.0f, flNight = 0.0f;
+	ComputeSunMoonForHour( todState.flHourOfDay, s_flMapAzimuthOffsetDeg, sunDir, flAlt, moonDir, flNight );
+
+	const FPlusSkyCat_e eCat = ( todState.flOvercast >= 0.60f ) ? FPLUSSKY_CAT_OVERCAST : FPLUSSKY_CAT_CLEAR;
+	int idxA = 3, idxB = 3;
+	float flBlend = 0.0f;
+	PickCategoryKeyframes( eCat, todState.flHourOfDay, idxA, idxB, flBlend );
+
+	Q_strncpy( todState.szSkyA, ResolveEffectiveSkyName( idxA ), sizeof( todState.szSkyA ) );
+	Q_strncpy( todState.szSkyB, ResolveEffectiveSkyName( idxB ), sizeof( todState.szSkyB ) );
+	todState.flSkyBlend = flBlend;
+
+	const Vector &cel = ( flNight > 0.5f ) ? moonDir : sunDir;
+	const float flAz = RAD2DEG( atan2f( cel.y, cel.x ) );
+	todState.flYawRotA_Deg = AngleNormalize( flAz - s_FPlusSkies[idxA].flSunYawDeg );
+	todState.flYawRotB_Deg = AngleNormalize( flAz - s_FPlusSkies[idxB].flSunYawDeg );
+	todState.flNightFactor = flNight;
+	todState.flStarIntensity = flNight * ( 1.0f - todState.flOvercast );
+	todState.flExposure = 0.92f;
+	todState.bLockedStockPreset = true; // Painted skybox already contains sun/moon; avoid HDR disk fireflies in 128x128 cubemap bake!
+
+	ForwardPlusSky_GetLightingForToD(
+		todState.flHourOfDay, todState.flOvercast,
+		todState.vecLightDir, todState.vecSunColor,
+		todState.vecSkyZenith, todState.vecSkyHorizon, todState.vecGroundAmbient );
+	todState.vecSunDir = sunDir;
+	todState.vecMoonDir = moonDir;
+	const Vector vecTodRawFog = Lerp( flBlend, s_FPlusSkies[idxA].vecFogLin, s_FPlusSkies[idxB].vecFogLin );
+
+	DrawSkyCubeInternal( view, todState, vecTodRawFog );
+
+	// Restore live sky constants after ToD bake draw
+	const bool bLiveB = ( s_SkyState.flSkyBlend > 0.001f && Q_stricmp( s_SkyState.szSkyA, s_SkyState.szSkyB ) != 0 );
+	EnsureSkyTextureSet( s_SkyTexA, s_SkyState.szSkyA );
+	if ( bLiveB )
+		EnsureSkyTextureSet( s_SkyTexB, s_SkyState.szSkyB );
+	CommitSkyDataToShaderBridge( s_SkyState, s_vecRawHorizonFog, true, bLiveB );
+}
+
+bool ForwardPlusSky_GetFogColorSRGB( float outColor[3] )
+{
+	if ( !ForwardPlusSky_IsActive() || !outColor )
+		return false;
+
+	outColor[0] = LinearToSRGBChannel( s_SkyState.vecFogColor.x );
+	outColor[1] = LinearToSRGBChannel( s_SkyState.vecFogColor.y );
+	outColor[2] = LinearToSRGBChannel( s_SkyState.vecFogColor.z );
+	return true;
+}
+
+int ForwardPlusSky_GetPresetCount()
+{
+	if ( s_PresetCatalog.Count() == 0 )
+		BuildPresetCatalog();
+	return s_PresetCatalog.Count();
+}
+
+bool ForwardPlusSky_GetPresetInfo( int iIndex, ForwardPlus_SkyPresetItem_t &outInfo )
+{
+	if ( s_PresetCatalog.Count() == 0 )
+		BuildPresetCatalog();
+	if ( iIndex < 0 || iIndex >= s_PresetCatalog.Count() )
+		return false;
+
+	const SkyPresetCatalogEntry_t &e = s_PresetCatalog[iIndex];
+	outInfo.pszId = e.szId;
+	outInfo.pszDisplayName = e.szDisplay;
+	outInfo.bIsCustomFPlus = e.bIsCustomFPlus;
+	outInfo.iSkyProfileIndex = e.iSkyProfileIndex;
+	return true;
+}
+
+const char *ForwardPlusSky_GetActivePresetId()
+{
+	ConVarRef presetVar( "r_forwardplus_sky_preset" );
+	if ( presetVar.IsValid() && presetVar.GetString()[0] )
+		return presetVar.GetString();
+	return "auto";
+}
+
+void ForwardPlusSky_SetPreset( const char *pszPresetId )
+{
+	ConVarRef presetVar( "r_forwardplus_sky_preset" );
+	if ( presetVar.IsValid() )
+	{
+		presetVar.SetValue( ( pszPresetId && pszPresetId[0] ) ? pszPresetId : "auto" );
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Console diagnostics & commands
+// ---------------------------------------------------------------------------
+CON_COMMAND( fplus_sky_info, "Forward+: print active dynamic skybox, ToD crossfade, sun/moon and fog state" )
+{
+	Msg( "[HL2RPM Forward+ Sky] active=%d interior=%d locked=%d preset='%s'\n",
+		s_SkyState.bActive ? 1 : 0,
+		s_SkyState.bStaticInterior ? 1 : 0,
+		s_SkyState.bLockedStockPreset ? 1 : 0,
+		ForwardPlusSky_GetActivePresetId() );
+	Msg( "  SkyA='%s' (yaw %.1f)  SkyB='%s' (yaw %.1f)  blend=%.2f  hour=%.2f  overcast=%.2f\n",
+		s_SkyState.szSkyA, s_SkyState.flYawRotA_Deg,
+		s_SkyState.szSkyB, s_SkyState.flYawRotB_Deg,
+		s_SkyState.flSkyBlend, s_SkyState.flHourOfDay, s_SkyState.flOvercast );
+	Msg( "  LightDir=(%.3f,%.3f,%.3f) SunCol=(%.2f,%.2f,%.2f) Zenith=(%.2f,%.2f,%.2f) Horizon=(%.2f,%.2f,%.2f) Fog=(%.2f,%.2f,%.2f)\n",
+		s_SkyState.vecLightDir.x, s_SkyState.vecLightDir.y, s_SkyState.vecLightDir.z,
+		s_SkyState.vecSunColor.x, s_SkyState.vecSunColor.y, s_SkyState.vecSunColor.z,
+		s_SkyState.vecSkyZenith.x, s_SkyState.vecSkyZenith.y, s_SkyState.vecSkyZenith.z,
+		s_SkyState.vecSkyHorizon.x, s_SkyState.vecSkyHorizon.y, s_SkyState.vecSkyHorizon.z,
+		s_SkyState.vecFogColor.x, s_SkyState.vecFogColor.y, s_SkyState.vecFogColor.z );
+}
+
+CON_COMMAND( fplus_sky_reload_manifest, "Forward+: reload fplus_skyboxes/manifest.json metadata" )
+{
+	ForwardPlusSky_ReloadManifest();
+}
+
+// ---------------------------------------------------------------------------
+// Auto-lifecycle GameSystem (safe even if caller also invokes ForwardPlusSky_LevelInit)
+// ---------------------------------------------------------------------------
+class CForwardPlusSkyGameSystem : public CAutoGameSystem
+{
+public:
+	CForwardPlusSkyGameSystem() : CAutoGameSystem( "CForwardPlusSkyGameSystem" ) {}
+	virtual bool Init() { ForwardPlusSky_Init(); return true; }
+	virtual void Shutdown() { ForwardPlusSky_Shutdown(); }
+	virtual void LevelInitPostEntity() { ForwardPlusSky_LevelInit(); }
+	virtual void LevelShutdownPreEntity() { ForwardPlusSky_LevelShutdown(); }
+};
+static CForwardPlusSkyGameSystem g_ForwardPlusSkyGameSystem;

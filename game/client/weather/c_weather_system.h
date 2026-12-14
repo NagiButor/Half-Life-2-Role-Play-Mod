@@ -54,6 +54,10 @@ public:
 	float GetWetness() const { return m_flWetness; }
 	float GetPuddles() const { return m_flPuddles; }
 	float GetLightningFlash() const { return m_flFlash; }
+	float GetLightningFlashLight() const { return m_flFlashLight; }
+	const Vector &GetLightningFlashDir() const { return m_vecFlashDir; }
+	const Vector &GetBoltLightDir() const { return m_vecBoltLightDir; }
+	bool IsCloseLightningStrike() const { return m_bActive && m_bStrikeChannel && m_iStrikeClass == STRIKE_CLOSE && m_flFlashLight > 0.02f; }
 	float GetNightFactor() const { return m_flNightFactor; }
 	float GetSunAltitude() const { return m_flSunAltitude; }
 	// strength of the moonlight relative to the map's sunlight (0 by day)

@@ -1,0 +1,155 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Forward+ Unified Studio Model Vertex Shader (SM3.0)
+//          Supports VertexLitGeneric for BOTH prop_static (ignoring baked COLOR1)
+//          AND rigid/skinned dynamic models, NPCs (with facial flex morphing),
+//          viewmodels, and $treesway foliage.
+//
+//=============================================================================//
+
+// STATIC: "TANGENTSPACE"		"0..1"
+// STATIC: "MORPHING_VTEX"		"0..1"
+// STATIC: "TREESWAY"			"0..1"
+// STATIC: "DETAIL"				"0..1"
+
+// DYNAMIC: "COMPRESSED_VERTS"	"0..1"
+// DYNAMIC: "SKINNING"			"0..1"
+// DYNAMIC: "MORPHING"			"0..1"
+
+#include "common_vs_fxc.h"
+#include "hl2rpm_sway_fxc.h"
+
+static const bool g_bSkinning = SKINNING ? true : false;
+
+const float4 g_matBaseTransform[2]		: register( SHADER_SPECIFIC_CONST_0 );	// c48..c49
+#if DETAIL
+const float4 g_matDetailTransform[2]	: register( SHADER_SPECIFIC_CONST_2 );	// c50..c51
+#endif
+#if TANGENTSPACE
+const float4 g_matBumpTransform[2]		: register( SHADER_SPECIFIC_CONST_4 );	// c52..c53
+#endif
+#if TREESWAY
+const float4 g_vecSwayWind				: register( SHADER_SPECIFIC_CONST_8 );	// c56
+const float4 g_vecSwayParams			: register( SHADER_SPECIFIC_CONST_9 );	// c57
+#endif
+
+const float3 cMorphTargetTextureDim		: register( SHADER_SPECIFIC_CONST_10 );
+const float4 cMorphSubrect				: register( SHADER_SPECIFIC_CONST_11 );
+sampler2D morphSampler					: register( s0 );
+
+struct VS_INPUT
+{
+	float4 vPos					: POSITION;
+	float4 vNormal				: NORMAL;
+	float2 vTexCoord0			: TEXCOORD0;
+	float4 vBoneWeights			: BLENDWEIGHT;
+	float4 vBoneIndices			: BLENDINDICES;
+#if TANGENTSPACE
+	float4 vUserData			: TANGENT;
+#endif
+	float4 vTexCoord2			: TEXCOORD2;
+	float4 vPosFlex				: POSITION1;
+	float4 vNormalFlex			: NORMAL1;
+	float vVertexID				: POSITION2;
+};
+
+struct VS_OUTPUT
+{
+	float4 vProjPos				: POSITION;
+	float4 vTexCoord01			: TEXCOORD0;	// xy = baseUV, zw = detailUV
+	float4 vWorldPos_ProjZ		: TEXCOORD1;	// xyz = worldPos, w = projPos.z
+	float3 vWorldNormal			: TEXCOORD2;
+#if TANGENTSPACE
+	float3 vWorldTangentS		: TEXCOORD3;
+	float3 vWorldTangentT		: TEXCOORD4;
+	float2 vBumpUV				: TEXCOORD5;
+#endif
+};
+
+float2 FPlus_XformUV( float2 uv, float4 xform[2] )
+{
+	return float2( dot( float4( uv, 0.0f, 1.0f ), xform[0] ), dot( float4( uv, 0.0f, 1.0f ), xform[1] ) );
+}
+
+VS_OUTPUT main( const VS_INPUT In )
+{
+	VS_OUTPUT Out;
+
+	float4 vPos = In.vPos;
+	float3 vNormal = 0.0f;
+	float3 worldPos = 0.0f;
+	float3 worldNormal = 0.0f;
+
+#if TANGENTSPACE
+	float4 vTangentMixed = 0.0f;
+	float3 worldTangentS = 0.0f;
+	float3 worldTangentT = 0.0f;
+
+	DecompressVertex_NormalTangent( In.vNormal, In.vUserData, vNormal, vTangentMixed );
+
+#if MORPHING && MORPHING_VTEX
+	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect,
+		In.vVertexID, In.vTexCoord2, vPos.xyz, vNormal, vTangentMixed.xyz );
+#else
+	// HL2RPM: NaN/Inf and runaway-spike guard on facial flex deltas
+	const float3 vSafePosFlex = ( abs( In.vPosFlex.xyz ) < 6.0f ) ? In.vPosFlex.xyz : 0.0f;
+	const float3 vSafeNormFlex = ( abs( In.vNormalFlex.xyz ) < 6.0f ) ? In.vNormalFlex.xyz : 0.0f;
+	ApplyMorph( vSafePosFlex, vSafeNormFlex, vPos.xyz, vNormal, vTangentMixed.xyz );
+#endif
+
+#if TREESWAY
+	vPos.xyz = TreeSway( vPos.xyz, cModel[0], g_vecSwayWind, g_vecSwayParams );
+#endif
+
+	SkinPositionNormalAndTangentSpace( g_bSkinning, vPos, vNormal, vTangentMixed,
+		In.vBoneWeights, In.vBoneIndices,
+		worldPos, worldNormal, worldTangentS, worldTangentT );
+
+	const float lenS = dot( worldTangentS, worldTangentS );
+	const float lenT = dot( worldTangentT, worldTangentT );
+	worldTangentS = ( lenS > 1e-6f ) ? ( worldTangentS * rsqrt( lenS ) ) : float3( 0.0f, 0.0f, 0.0f );
+	worldTangentT = ( lenT > 1e-6f ) ? ( worldTangentT * rsqrt( lenT ) ) : float3( 0.0f, 0.0f, 0.0f );
+#else
+	DecompressVertex_Normal( In.vNormal, vNormal );
+
+#if MORPHING && MORPHING_VTEX
+	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect,
+		In.vVertexID, In.vTexCoord2, vPos.xyz, vNormal );
+#else
+	const float3 vSafePosFlex = ( abs( In.vPosFlex.xyz ) < 6.0f ) ? In.vPosFlex.xyz : 0.0f;
+	const float3 vSafeNormFlex = ( abs( In.vNormalFlex.xyz ) < 6.0f ) ? In.vNormalFlex.xyz : 0.0f;
+	ApplyMorph( vSafePosFlex, vSafeNormFlex, vPos.xyz, vNormal );
+#endif
+
+#if TREESWAY
+	vPos.xyz = TreeSway( vPos.xyz, cModel[0], g_vecSwayWind, g_vecSwayParams );
+#endif
+
+	SkinPositionAndNormal( g_bSkinning, vPos, vNormal,
+		In.vBoneWeights, In.vBoneIndices,
+		worldPos, worldNormal );
+#endif
+
+	worldNormal = normalize( worldNormal );
+	const float4 projPos = mul( float4( worldPos, 1.0f ), cViewProj );
+
+	Out.vProjPos = projPos;
+	Out.vWorldPos_ProjZ = float4( worldPos, projPos.z );
+	Out.vWorldNormal = worldNormal;
+
+	const float2 baseUV = FPlus_XformUV( In.vTexCoord0, g_matBaseTransform );
+	Out.vTexCoord01.xy = baseUV;
+#if DETAIL
+	Out.vTexCoord01.zw = FPlus_XformUV( In.vTexCoord0, g_matDetailTransform );
+#else
+	Out.vTexCoord01.zw = baseUV;
+#endif
+
+#if TANGENTSPACE
+	Out.vWorldTangentS = worldTangentS;
+	Out.vWorldTangentT = worldTangentT;
+	Out.vBumpUV = FPlus_XformUV( In.vTexCoord0, g_matBumpTransform );
+#endif
+
+	return Out;
+}

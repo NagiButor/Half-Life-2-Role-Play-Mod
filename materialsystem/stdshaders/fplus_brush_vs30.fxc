@@ -1,0 +1,105 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Forward+ Unified Brush / World / Displacement Vertex Shader (SM3.0)
+//          Supports LightmappedGeneric, WorldVertexTransition, WorldTwoTextureBlend,
+//          ShatteredGlass, $bumpmap, $ssbump, $detail, $blendmodulatetexture.
+//
+//=============================================================================//
+
+// STATIC: "TANGENTSPACE"		"0..1"
+// STATIC: "BLENDED"			"0..1"
+// STATIC: "BLENDMODULATE"		"0..1"
+// STATIC: "DETAIL"				"0..1"
+
+// SKIP: !$BLENDED && $BLENDMODULATE
+
+#include "common_vs_fxc.h"
+
+const float4 g_matBaseTransform[2]		: register( SHADER_SPECIFIC_CONST_0 );	// c48..c49
+#if BLENDED
+const float4 g_matBaseTransform2[2]		: register( SHADER_SPECIFIC_CONST_2 );	// c50..c51
+#endif
+#if BLENDMODULATE
+const float4 g_matBlendModTransform[2]	: register( SHADER_SPECIFIC_CONST_4 );	// c52..c53
+#endif
+#if DETAIL
+const float4 g_matDetailTransform[2]	: register( SHADER_SPECIFIC_CONST_6 );	// c54..c55
+#endif
+#if TANGENTSPACE
+const float4 g_matBumpTransform[2]		: register( SHADER_SPECIFIC_CONST_8 );	// c56..c57
+#endif
+
+struct VS_INPUT
+{
+	float3 vPos				: POSITION;
+	float3 vNormal			: NORMAL;
+	float2 vTexCoord0		: TEXCOORD0;
+#if TANGENTSPACE
+	float3 vTangentS		: TANGENT;
+	float3 vTangentT		: BINORMAL;
+#endif
+#if BLENDED
+	float4 vColor0			: COLOR0;
+#endif
+};
+
+struct VS_OUTPUT
+{
+	float4 vProjPos			: POSITION;
+	float4 vTexCoord01		: TEXCOORD0;	// xy = baseUV, zw = detailUV (or baseUV)
+	float4 vWorldPos_ProjZ	: TEXCOORD1;	// xyz = worldPos, w = projPos.z
+	float3 vWorldNormal		: TEXCOORD2;
+#if TANGENTSPACE
+	float3 vWorldTangentS	: TEXCOORD3;
+	float3 vWorldTangentT	: TEXCOORD4;
+	float2 vBumpUV			: TEXCOORD5;
+#endif
+#if BLENDED
+	float4 vBlendUVs		: TEXCOORD6;	// xy = base2UV, zw = blendModUV
+	float4 vColor0			: COLOR0;
+#endif
+};
+
+float2 FPlus_XformUV( float2 uv, float4 xform[2] )
+{
+	return float2( dot( float4( uv, 0.0f, 1.0f ), xform[0] ), dot( float4( uv, 0.0f, 1.0f ), xform[1] ) );
+}
+
+VS_OUTPUT main( const VS_INPUT In )
+{
+	VS_OUTPUT Out;
+
+	const float3 worldPos = mul( float4( In.vPos, 1.0f ), cModel[0] );
+	const float3 worldNormal = normalize( mul( In.vNormal, (float3x3)cModel[0] ) );
+	const float4 projPos = mul( float4( worldPos, 1.0f ), cViewProj );
+
+	Out.vProjPos = projPos;
+	Out.vWorldPos_ProjZ = float4( worldPos, projPos.z );
+	Out.vWorldNormal = worldNormal;
+
+	const float2 baseUV = FPlus_XformUV( In.vTexCoord0, g_matBaseTransform );
+	Out.vTexCoord01.xy = baseUV;
+#if DETAIL
+	Out.vTexCoord01.zw = FPlus_XformUV( In.vTexCoord0, g_matDetailTransform );
+#else
+	Out.vTexCoord01.zw = baseUV;
+#endif
+
+#if TANGENTSPACE
+	Out.vWorldTangentS = mul( In.vTangentS, (float3x3)cModel[0] );
+	Out.vWorldTangentT = mul( In.vTangentT, (float3x3)cModel[0] );
+	Out.vBumpUV = FPlus_XformUV( In.vTexCoord0, g_matBumpTransform );
+#endif
+
+#if BLENDED
+	Out.vBlendUVs.xy = FPlus_XformUV( In.vTexCoord0, g_matBaseTransform2 );
+#if BLENDMODULATE
+	Out.vBlendUVs.zw = FPlus_XformUV( In.vTexCoord0, g_matBlendModTransform );
+#else
+	Out.vBlendUVs.zw = baseUV;
+#endif
+	Out.vColor0 = In.vColor0;
+#endif
+
+	return Out;
+}

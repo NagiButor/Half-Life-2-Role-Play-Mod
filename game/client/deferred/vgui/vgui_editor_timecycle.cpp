@@ -4,6 +4,11 @@
 #include "timecycle/env_timecycle.h"
 #include "weather/env_weather.h"
 #include "weather/c_weather_system.h"
+#include "deferred/cdeferred_manager_client.h"
+#include "deferred/skybox_presets.h"
+#include "hl2rpm_forwardplus.h"
+#include "hl2rpm_fplus_gi.h"
+#include "hl2rpm_fplus_sky.h"
 
 #include "clientmode.h"
 #include "ienginevgui.h"
@@ -49,11 +54,20 @@ namespace
 		{ "#HL2RPM_TCE_180s", "180" },
 	};
 
-	const int FRAME_WIDE = 360;
-	const int FRAME_TALL = 486;
+	const int FRAME_WIDE = 392;
+	const int FRAME_TALL_BASE = 456;
+	const int FRAME_TALL_FPLUS = 608;
 
 	// The time slider works in quarter hours (0..96 => 00:00..24:00).
 	const int TIME_STEPS = 24 * 4;
+
+	bool IsRussianTimecycleUI()
+	{
+		if ( !g_pVGuiLocalize )
+			return false;
+		const wchar_t *pwszTitle = g_pVGuiLocalize->Find( "#HL2RPM_TCE_Title" );
+		return pwszTitle != NULL && pwszTitle[0] >= 0x0400 && pwszTitle[0] <= 0x04FF;
+	}
 }
 
 CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
@@ -66,19 +80,27 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	, m_pLabelWeatherState( NULL )
 	, m_pLabelWeatherPreset( NULL )
 	, m_pLabelWeatherTransition( NULL )
+	, m_pLabelSkyboxPreset( NULL )
+	, m_pLabelShadingMode( NULL )
+	, m_pLabelBakeStatus( NULL )
 	, m_pSliderTime( NULL )
 	, m_pComboTimeScale( NULL )
 	, m_pComboWeatherPreset( NULL )
 	, m_pComboWeatherTransition( NULL )
+	, m_pComboSkyboxPreset( NULL )
+	, m_pComboShadingMode( NULL )
 	, m_pCheckAutoWeather( NULL )
 	, m_pButtonNextWeather( NULL )
 	, m_pButtonLightning( NULL )
+	, m_pButtonRebakeGIPCC( NULL )
 	, m_pButtonLightEditor( NULL )
 	, m_pButtonClose( NULL )
 {
 	m_bRefreshing = false;
 	m_bDraggingTime = false;
 	m_bPositioned = false;
+	m_bLastForwardPlusUI = false;
+	m_bWasBaking = false;
 	m_flNextTimeApply = 0.0f;
 	m_flIgnoreClockUntil = 0.0f;
 	m_iPendingQuarterHours = -1;
@@ -86,6 +108,10 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_iLastDisplayedMinute = -1;
 	m_iLastWeatherTarget = -1;
 	m_iLastWeatherPercent = -1;
+	m_iLastShadingMode = -1;
+	m_iLastSkyboxCount = -1;
+	m_szLastSkyboxPreset[0] = '\0';
+	m_szLastBakeStatus[0] = '\0';
 
 	SetDeleteSelfOnClose( false );
 	SetSizeable( false );
@@ -97,6 +123,8 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	SetCloseButtonVisible( true );
 	SetTitle( "#HL2RPM_TCE_Title", false );
 
+	const bool bRu = IsRussianTimecycleUI();
+
 	m_pLabelCurrentTimeTitle = new Label( this, "label_current_time_title", "#HL2RPM_TCE_CurrentTime" );
 	m_pLabelCurrentTimeValue = new Label( this, "label_current_time_value", "12:00" );
 	m_pLabelTimeOfDay = new Label( this, "label_time_of_day", "#HL2RPM_TCE_TimeOfDay" );
@@ -105,6 +133,11 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pLabelWeatherState = new Label( this, "label_weather_state", "" );
 	m_pLabelWeatherPreset = new Label( this, "label_weather_preset", "#HL2RPM_TCE_WeatherPreset" );
 	m_pLabelWeatherTransition = new Label( this, "label_weather_transition", "#HL2RPM_TCE_Transition" );
+	m_pLabelSkyboxPreset = new Label( this, "label_skybox_preset", "" );
+	m_pLabelSkyboxPreset->SetText( bRu ? L"\u041F\u0440\u0435\u0441\u0435\u0442 \u0441\u043A\u0430\u0439\u0431\u043E\u043A\u0441\u0430" : L"Skybox preset" );
+	m_pLabelShadingMode = new Label( this, "label_shading_mode", "" );
+	m_pLabelShadingMode->SetText( bRu ? L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430 (Forward+)" : L"Shading mode (Forward+)" );
+	m_pLabelBakeStatus = new Label( this, "label_bake_status", "" );
 
 	m_pSliderTime = new Slider( this, "slider_time" );
 	m_pSliderTime->SetRange( 0, TIME_STEPS );
@@ -115,22 +148,28 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pComboTimeScale = new ComboBox( this, "combo_time_scale", ARRAYSIZE( s_pszTimeScales ), false );
 	m_pComboWeatherPreset = new ComboBox( this, "combo_weather_preset", Min( (int)WEATHER_PRESET_COUNT, 12 ), false );
 	m_pComboWeatherTransition = new ComboBox( this, "combo_weather_transition", ARRAYSIZE( s_WeatherTransitions ), false );
+	m_pComboSkyboxPreset = new ComboBox( this, "combo_skybox_preset", 14, false );
+	m_pComboShadingMode = new ComboBox( this, "combo_shading_mode", 2, false );
 
 	m_pCheckAutoWeather = new CheckButton( this, "check_auto_weather", "#HL2RPM_TCE_AutoWeather" );
 	m_pButtonNextWeather = new Button( this, "button_next_weather", "#HL2RPM_TCE_NextWeather", this, "NextWeather" );
 	m_pButtonLightning = new Button( this, "button_lightning", "#HL2RPM_TCE_Lightning", this, "Lightning" );
+	m_pButtonRebakeGIPCC = new Button( this, "button_rebake_gipcc", "", this, "RebakeGIPCC" );
+	m_pButtonRebakeGIPCC->SetText( bRu ? L"\u041F\u0435\u0440\u0435\u0437\u0430\u043F\u0435\u0447\u044C GI / PCC" : L"Rebake GI / PCC" );
 	m_pButtonLightEditor = new Button( this, "button_light_editor", "#HL2RPM_TCE_LightEditor", this, "OpenLightEditor" );
 	m_pButtonClose = new Button( this, "button_close", "#HL2RPM_TCE_Close", this, "CloseWindow" );
 
 	PopulateCombos();
+	UpdateForwardPlusControls();
 	RefreshFromTimecycle();
 	RefreshCurrentTimeDisplay();
 	RefreshWeatherDisplay();
+	RefreshForwardPlusDisplay();
 
 	MakeReadyForUse();
 	SetMouseInputEnabled( true );
 	SetKeyBoardInputEnabled( true );
-	SetSize( FRAME_WIDE, FRAME_TALL );
+	SetSize( FRAME_WIDE, ForwardPlus_IsEnabled() ? FRAME_TALL_FPLUS : FRAME_TALL_BASE );
 	SetVisible( false );
 }
 
@@ -141,11 +180,22 @@ CVGUILightEditor_Timecycle::~CVGUILightEditor_Timecycle()
 void CVGUILightEditor_Timecycle::OpenEditor()
 {
 	m_flIgnoreClockUntil = 0.0f;
+	const bool bRu = IsRussianTimecycleUI();
+	if ( m_pLabelSkyboxPreset )
+		m_pLabelSkyboxPreset->SetText( bRu ? L"\u041F\u0440\u0435\u0441\u0435\u0442 \u0441\u043A\u0430\u0439\u0431\u043E\u043A\u0441\u0430" : L"Skybox preset" );
+	if ( m_pLabelShadingMode )
+		m_pLabelShadingMode->SetText( bRu ? L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430 (Forward+)" : L"Shading mode (Forward+)" );
+	if ( m_pButtonRebakeGIPCC && !ForwardPlus_IsBaking() )
+		m_pButtonRebakeGIPCC->SetText( bRu ? L"\u041F\u0435\u0440\u0435\u0437\u0430\u043F\u0435\u0447\u044C GI / PCC" : L"Rebake GI / PCC" );
+
+	UpdateForwardPlusControls();
 	RefreshFromTimecycle();
 	m_iLastDisplayedHour = -1;
 	RefreshCurrentTimeDisplay();
 	m_iLastWeatherTarget = -1;
 	RefreshWeatherDisplay();
+	m_szLastBakeStatus[0] = '\0';
+	RefreshForwardPlusDisplay();
 
 	// Clearly reflect action when opened from inside an already-open Light Editor.
 	if ( DeferredLightEditor_IsVisible() )
@@ -153,6 +203,7 @@ void CVGUILightEditor_Timecycle::OpenEditor()
 	else
 		m_pButtonLightEditor->SetText( "#HL2RPM_TCE_LightEditor" );
 
+	InvalidateLayout( true );
 	SetMouseInputEnabled( true );
 	SetKeyBoardInputEnabled( true );
 	SetVisible( true );
@@ -174,20 +225,29 @@ void CVGUILightEditor_Timecycle::OnThink()
 		m_flNextTimeApply = gpGlobals->realtime + 0.1f;
 	}
 
+	if ( ForwardPlus_IsEnabled() != m_bLastForwardPlusUI )
+	{
+		UpdateForwardPlusControls();
+		InvalidateLayout( true );
+	}
+
 	RefreshCurrentTimeDisplay();
 	RefreshWeatherDisplay();
+	RefreshForwardPlusDisplay();
 }
 
 void CVGUILightEditor_Timecycle::PerformLayout()
 {
+	const bool bFPlus = ForwardPlus_IsEnabled();
+	const int iFrameTall = bFPlus ? FRAME_TALL_FPLUS : FRAME_TALL_BASE;
 	const int iMarginX = 16;
 	const int iLabelWide = FRAME_WIDE - iMarginX * 2;
 	const int iComboTall = 24;
 	const int iLabelTall = 18;
-	const int iBlockGap = 52;
+	const int iBlockGap = 48;
 
-	if ( GetWide() != FRAME_WIDE || GetTall() != FRAME_TALL )
-		SetSize( FRAME_WIDE, FRAME_TALL );
+	if ( GetWide() != FRAME_WIDE || GetTall() != iFrameTall )
+		SetSize( FRAME_WIDE, iFrameTall );
 
 	BaseClass::PerformLayout();
 
@@ -199,26 +259,26 @@ void CVGUILightEditor_Timecycle::PerformLayout()
 		m_bPositioned = true;
 		int sw = 1920, sh = 1080;
 		engine->GetScreenSize( sw, sh );
-		SetPos( Max( 16, sw / 2 - FRAME_WIDE / 2 ), Max( 32, sh / 2 - FRAME_TALL / 2 ) );
+		SetPos( Max( 16, sw / 2 - FRAME_WIDE / 2 ), Max( 24, sh / 2 - iFrameTall / 2 ) );
 	}
 
-	m_pLabelCurrentTimeTitle->SetBounds( iMarginX, 34, 180, iLabelTall );
+	m_pLabelCurrentTimeTitle->SetBounds( iMarginX, 34, 210, iLabelTall );
 	m_pLabelCurrentTimeValue->SetBounds( FRAME_WIDE - iMarginX - 74, 34, 74, iLabelTall );
 	m_pLabelCurrentTimeValue->SetContentAlignment( Label::a_east );
 
-	int yy = 62;
+	int yy = 58;
 	m_pLabelTimeOfDay->SetBounds( iMarginX, yy, iLabelWide - 70, iLabelTall );
 	m_pLabelSliderTime->SetBounds( FRAME_WIDE - iMarginX - 70, yy, 70, iLabelTall );
 	m_pLabelSliderTime->SetContentAlignment( Label::a_east );
-	m_pSliderTime->SetBounds( iMarginX - 4, yy + 18, iLabelWide + 8, 36 );
-	yy += iBlockGap + 14;
+	m_pSliderTime->SetBounds( iMarginX - 4, yy + 18, iLabelWide + 8, 34 );
+	yy += iBlockGap + 12;
 
 	m_pLabelTimeScale->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
 	m_pComboTimeScale->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
-	yy += iBlockGap + 10;
+	yy += iBlockGap + 4;
 
 	m_pLabelWeatherState->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
-	yy += 26;
+	yy += 24;
 
 	m_pLabelWeatherPreset->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
 	m_pComboWeatherPreset->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
@@ -228,17 +288,33 @@ void CVGUILightEditor_Timecycle::PerformLayout()
 	m_pComboWeatherTransition->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
 	yy += iBlockGap + 2;
 
-	m_pCheckAutoWeather->SetBounds( iMarginX - 4, yy, iLabelWide, 24 );
-	yy += 32;
+	m_pCheckAutoWeather->SetBounds( iMarginX - 4, yy, iLabelWide, 22 );
+	yy += 28;
 
 	const int iButtonWide = ( iLabelWide - 8 ) / 2;
 	m_pButtonNextWeather->SetBounds( iMarginX, yy, iButtonWide, 26 );
 	m_pButtonLightning->SetBounds( iMarginX + iButtonWide + 8, yy, iButtonWide, 26 );
 	yy += 34;
 
-	m_pButtonLightEditor->SetBounds( iMarginX, yy, iLabelWide, 26 );
+	if ( bFPlus )
+	{
+		m_pLabelSkyboxPreset->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
+		m_pComboSkyboxPreset->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
+		yy += iBlockGap;
 
-	m_pButtonClose->SetBounds( FRAME_WIDE - iMarginX - 110, FRAME_TALL - 38, 110, 26 );
+		m_pLabelShadingMode->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
+		m_pComboShadingMode->SetBounds( iMarginX, yy + 18, iLabelWide, iComboTall );
+		yy += iBlockGap + 2;
+
+		m_pButtonRebakeGIPCC->SetBounds( iMarginX, yy, iLabelWide, 26 );
+		yy += 30;
+
+		m_pLabelBakeStatus->SetBounds( iMarginX, yy, iLabelWide, iLabelTall );
+		yy += 24;
+	}
+
+	m_pButtonLightEditor->SetBounds( iMarginX, yy, iLabelWide, 26 );
+	m_pButtonClose->SetBounds( FRAME_WIDE - iMarginX - 110, iFrameTall - 38, 110, 26 );
 }
 
 void CVGUILightEditor_Timecycle::OnTextChanged( Panel *panel )
@@ -250,6 +326,10 @@ void CVGUILightEditor_Timecycle::OnTextChanged( Panel *panel )
 		ApplyTimeScale();
 	else if ( panel == m_pComboWeatherPreset )
 		ApplyWeather();
+	else if ( panel == m_pComboSkyboxPreset )
+		ApplySkyboxPreset();
+	else if ( panel == m_pComboShadingMode )
+		ApplyShadingMode();
 
 	RequestFocus();
 }
@@ -305,6 +385,19 @@ void CVGUILightEditor_Timecycle::OnCommand( const char *pszCommand )
 	if ( !Q_stricmp( pszCommand, "Lightning" ) )
 	{
 		engine->ClientCmd_Unrestricted( "cl_weather_lightning\n" );
+		return;
+	}
+	if ( !Q_stricmp( pszCommand, "RebakeGIPCC" ) )
+	{
+		if ( ForwardPlus_IsEnabled() )
+		{
+			if ( ForwardPlus_IsBaking() )
+				ForwardPlus_CancelBake();
+			else
+				ForwardPlus_StartBakeAll();
+			m_szLastBakeStatus[0] = '\0';
+			RefreshForwardPlusDisplay();
+		}
 		return;
 	}
 	if ( !Q_stricmp( pszCommand, "OpenLightEditor" ) )
@@ -374,6 +467,88 @@ void CVGUILightEditor_Timecycle::PopulateCombos()
 		pItem->deleteThis();
 	}
 	m_pComboWeatherTransition->SilentActivateItemByRow( 2 );
+
+	// Forward+ shading mode toggle: 0 = Full Source Phong, 1 = Forward+ PBR (GGX)
+	{
+		KeyValues *pPhong = new KeyValues( "item", "value", "0" );
+		m_pComboShadingMode->AddItem( "Full Source Phong", pPhong );
+		pPhong->deleteThis();
+
+		KeyValues *pPBR = new KeyValues( "item", "value", "1" );
+		m_pComboShadingMode->AddItem( "Forward+ PBR (GGX)", pPBR );
+		pPBR->deleteThis();
+	}
+	m_pComboShadingMode->SilentActivateItemByRow( r_forwardplus_shading.GetInt() ? 1 : 0 );
+
+	PopulateSkyboxCombo();
+}
+
+void CVGUILightEditor_Timecycle::PopulateSkyboxCombo()
+{
+	if ( !m_pComboSkyboxPreset )
+		return;
+
+	const int nPresets = ForwardPlusSky_GetPresetCount();
+	if ( nPresets == m_iLastSkyboxCount && m_pComboSkyboxPreset->GetItemCount() > 0 )
+		return;
+
+	const bool bPrevRefreshing = m_bRefreshing;
+	m_bRefreshing = true;
+	m_pComboSkyboxPreset->RemoveAll();
+	m_iLastSkyboxCount = nPresets;
+
+	if ( nPresets > 0 )
+	{
+		for ( int i = 0; i < nPresets; i++ )
+		{
+			ForwardPlus_SkyPresetItem_t item;
+			if ( !ForwardPlusSky_GetPresetInfo( i, item ) || !item.pszId )
+				continue;
+			KeyValues *pItem = new KeyValues( "item", "value", item.pszId );
+			m_pComboSkyboxPreset->AddItem( item.pszDisplayName ? item.pszDisplayName : item.pszId, pItem );
+			pItem->deleteThis();
+		}
+	}
+	else
+	{
+		// Safe fallback if dynamic sky catalog has not initialized yet
+		KeyValues *pAuto = new KeyValues( "item", "value", "auto" );
+		m_pComboSkyboxPreset->AddItem( "Auto (Dynamic Time-of-Day)", pAuto );
+		pAuto->deleteThis();
+
+		for ( int i = 0; i < (int)ARRAYSIZE( s_SkyProfileAliases ); i++ )
+		{
+			const char *pszSky = s_SkyProfileAliases[i].pszSkyBase;
+			const SkyProfile_t &prof = SkyProfile_Get( s_SkyProfileAliases[i].iProfile );
+			char szLabel[128];
+			V_snprintf( szLabel, sizeof( szLabel ), "%s (%s)", pszSky, prof.pszName );
+			KeyValues *pItem = new KeyValues( "item", "value", pszSky );
+			m_pComboSkyboxPreset->AddItem( szLabel, pItem );
+			pItem->deleteThis();
+		}
+	}
+
+	const char *pszActive = ForwardPlusSky_GetActivePresetId();
+	if ( !pszActive || !pszActive[0] )
+		pszActive = r_forwardplus_sky_preset.GetString();
+	SelectItemByValue( m_pComboSkyboxPreset, ( pszActive && pszActive[0] ) ? pszActive : "auto" );
+	m_bRefreshing = bPrevRefreshing;
+}
+
+void CVGUILightEditor_Timecycle::UpdateForwardPlusControls()
+{
+	const bool bFPlus = ForwardPlus_IsEnabled();
+	m_bLastForwardPlusUI = bFPlus;
+
+	if ( m_pLabelSkyboxPreset ) m_pLabelSkyboxPreset->SetVisible( bFPlus );
+	if ( m_pComboSkyboxPreset ) m_pComboSkyboxPreset->SetVisible( bFPlus );
+	if ( m_pLabelShadingMode ) m_pLabelShadingMode->SetVisible( bFPlus );
+	if ( m_pComboShadingMode ) m_pComboShadingMode->SetVisible( bFPlus );
+	if ( m_pButtonRebakeGIPCC ) m_pButtonRebakeGIPCC->SetVisible( bFPlus );
+	if ( m_pLabelBakeStatus ) m_pLabelBakeStatus->SetVisible( bFPlus );
+
+	if ( bFPlus )
+		PopulateSkyboxCombo();
 }
 
 void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
@@ -411,6 +586,26 @@ void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
 	m_pComboWeatherPreset->SetEnabled( bWeatherActive );
 	m_pButtonNextWeather->SetEnabled( pWeather != NULL );
 	m_pButtonLightning->SetEnabled( bWeatherActive );
+
+	const bool bEditorSupported =
+		( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() )
+		|| ForwardPlus_IsEnabled();
+	m_pButtonLightEditor->SetEnabled( bEditorSupported );
+
+	if ( ForwardPlus_IsEnabled() )
+	{
+		PopulateSkyboxCombo();
+		const char *pszActiveSky = ForwardPlusSky_GetActivePresetId();
+		if ( !pszActiveSky || !pszActiveSky[0] )
+			pszActiveSky = r_forwardplus_sky_preset.GetString();
+		const char *pszSafeSky = ( pszActiveSky && pszActiveSky[0] ) ? pszActiveSky : "auto";
+		SelectItemByValue( m_pComboSkyboxPreset, pszSafeSky );
+		V_strncpy( m_szLastSkyboxPreset, pszSafeSky, sizeof( m_szLastSkyboxPreset ) );
+
+		const int iShading = r_forwardplus_shading.GetInt() ? 1 : 0;
+		SelectItemByValue( m_pComboShadingMode, iShading ? "1" : "0" );
+		m_iLastShadingMode = iShading;
+	}
 
 	m_bRefreshing = false;
 }
@@ -505,6 +700,112 @@ void CVGUILightEditor_Timecycle::RefreshWeatherDisplay()
 	else
 		V_snwprintf( wszText, ARRAYSIZE( wszText ), L"%ls %ls", pwszTitle ? pwszTitle : L"Weather:", pwszName );
 	m_pLabelWeatherState->SetText( wszText );
+}
+
+void CVGUILightEditor_Timecycle::RefreshForwardPlusDisplay()
+{
+	if ( !ForwardPlus_IsEnabled() )
+		return;
+
+	// Sync shading mode combo if changed via console
+	const int iShading = r_forwardplus_shading.GetInt() ? 1 : 0;
+	if ( iShading != m_iLastShadingMode && m_pComboShadingMode )
+	{
+		m_iLastShadingMode = iShading;
+		m_bRefreshing = true;
+		SelectItemByValue( m_pComboShadingMode, iShading ? "1" : "0" );
+		m_bRefreshing = false;
+	}
+
+	// Sync skybox preset combo if changed via console or manifest reload
+	if ( ForwardPlusSky_GetPresetCount() != m_iLastSkyboxCount )
+		PopulateSkyboxCombo();
+
+	const char *pszActiveSky = ForwardPlusSky_GetActivePresetId();
+	if ( !pszActiveSky || !pszActiveSky[0] )
+		pszActiveSky = r_forwardplus_sky_preset.GetString();
+	const char *pszSafeSky = ( pszActiveSky && pszActiveSky[0] ) ? pszActiveSky : "auto";
+	if ( Q_stricmp( pszSafeSky, m_szLastSkyboxPreset ) != 0 && m_pComboSkyboxPreset )
+	{
+		V_strncpy( m_szLastSkyboxPreset, pszSafeSky, sizeof( m_szLastSkyboxPreset ) );
+		m_bRefreshing = true;
+		SelectItemByValue( m_pComboSkyboxPreset, pszSafeSky );
+		m_bRefreshing = false;
+	}
+
+	// Poll live GI & PCC bake progress
+	const bool bRu = IsRussianTimecycleUI();
+	float flFrac = 0.0f;
+	char szRawStatus[160] = "";
+	const bool bBaking = ForwardPlus_GetBakeProgress( &flFrac, szRawStatus, sizeof( szRawStatus ) );
+
+	if ( bBaking != m_bWasBaking && m_pButtonRebakeGIPCC )
+	{
+		m_bWasBaking = bBaking;
+		if ( bBaking )
+			m_pButtonRebakeGIPCC->SetText( bRu ? L"\u041E\u0442\u043C\u0435\u043D\u0438\u0442\u044C \u0437\u0430\u043F\u0435\u043A\u0430\u043D\u0438\u0435" : L"Cancel GI / PCC Bake" );
+		else
+			m_pButtonRebakeGIPCC->SetText( bRu ? L"\u041F\u0435\u0440\u0435\u0437\u0430\u043F\u0435\u0447\u044C GI / PCC" : L"Rebake GI / PCC" );
+	}
+
+	char szDisplay[192];
+	if ( bBaking )
+	{
+		const int iPct = clamp( (int)( flFrac * 100.0f + 0.5f ), 0, 100 );
+		if ( szRawStatus[0] )
+			V_snprintf( szDisplay, sizeof( szDisplay ), "[%d%%] %s", iPct, szRawStatus );
+		else
+			V_snprintf( szDisplay, sizeof( szDisplay ), "Baking GI & PCC... %d%%", iPct );
+	}
+	else
+	{
+		const ForwardPlus_GIGridInfo_t &gi = ForwardPlusGI_GetGridInfo();
+		const int nProbes = ForwardPlus_GetPCCProbeCount();
+		if ( ForwardPlusGI_IsBakedAndActive() && gi.bValid )
+		{
+			V_snprintf( szDisplay, sizeof( szDisplay ), "GI: %dx%dx%d | PCC: %d probes",
+				gi.nDims[0], gi.nDims[1], gi.nDims[2], nProbes );
+		}
+		else
+		{
+			V_snprintf( szDisplay, sizeof( szDisplay ), "GI: unbaked (fallback) | PCC: %d probes", nProbes );
+		}
+	}
+
+	if ( Q_strcmp( szDisplay, m_szLastBakeStatus ) != 0 && m_pLabelBakeStatus )
+	{
+		V_strncpy( m_szLastBakeStatus, szDisplay, sizeof( m_szLastBakeStatus ) );
+		m_pLabelBakeStatus->SetText( szDisplay );
+	}
+}
+
+void CVGUILightEditor_Timecycle::ApplySkyboxPreset()
+{
+	if ( !m_pComboSkyboxPreset )
+		return;
+
+	KeyValues *pData = m_pComboSkyboxPreset->GetActiveItemUserData();
+	if ( !pData )
+		return;
+
+	const char *pszPreset = pData->GetString( "value", "auto" );
+	V_strncpy( m_szLastSkyboxPreset, pszPreset, sizeof( m_szLastSkyboxPreset ) );
+	r_forwardplus_sky_preset.SetValue( pszPreset );
+	ForwardPlusSky_SetPreset( pszPreset );
+}
+
+void CVGUILightEditor_Timecycle::ApplyShadingMode()
+{
+	if ( !m_pComboShadingMode )
+		return;
+
+	KeyValues *pData = m_pComboShadingMode->GetActiveItemUserData();
+	if ( !pData )
+		return;
+
+	const int iMode = atoi( pData->GetString( "value", "1" ) ) ? 1 : 0;
+	m_iLastShadingMode = iMode;
+	r_forwardplus_shading.SetValue( iMode );
 }
 
 void CVGUILightEditor_Timecycle::ApplyTimeOfDay( int iQuarterHours )

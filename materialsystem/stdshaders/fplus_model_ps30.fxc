@@ -1,0 +1,266 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: Forward+ Unified Studio Model Pixel Shader (SM3.0)
+//          Supports VertexLitGeneric for prop_static (ignoring baked COLOR1),
+//          dynamic models, NPCs (skin dual-lobe PBR / lightwarp + rim Phong),
+//          viewmodels, and foliage with 100% lighting continuity with FPLUS_BRUSH!
+//          Sampler s5 dynamically holds $mraotexture (SHADING_MODE=1) OR
+//          $lightwarptexture (SHADING_MODE=0), keeping s15 strictly UNUSED!
+//
+//=============================================================================//
+
+// STATIC: "BUMPMAP"			"0..1"
+// STATIC: "ALPHATEST"			"0..1"
+// STATIC: "NOCULL"				"0..1"
+// STATIC: "FLASHLIGHT"			"0..1"
+
+// DYNAMIC: "SHADING_MODE"		"0..1"
+// DYNAMIC: "PIXELFOGTYPE"		"0..1"
+
+// Per-material Samplers (s0..s6)
+sampler sBaseTexture		: register( s0 );	// $basetexture (sRGB)
+sampler sBumpMap			: register( s1 );	// $bumpmap (tangent normal)
+sampler sDetail				: register( s2 );	// $detail
+sampler sPhongExpTex		: register( s3 );	// $phongexponenttexture
+sampler sEnvmapMask			: register( s4 );	// $envmapmask
+sampler sMRAOOrLightWarp	: register( s5 );	// PBR: $mraotexture | Phong: $lightwarptexture
+sampler sSelfIllumMask		: register( s6 );	// $selfillummask
+
+// Wire lightwarp sampler macro for fplus_common_fxc.h when SHADING_MODE == 0
+#if SHADING_MODE == 0
+const float4 g_vecModelExtra : register( c19 );	// x=hasMRAO, y=hasLightWarp, z=hasPhongExpTex, w=hasDetail
+#endif
+
+#define FPLUS_ENABLE_SKIN 1
+#include "fplus_common_fxc.h"
+
+// Per-material Constants (c0..c19; strictly below engine c29..c31!)
+const float4 g_vecBaseTint			: register( c0 );	// rgb = linear $color*$color2, w = $alpha
+const float4 g_vecAlphaSelfIllum	: register( c1 );	// x = alphaTestRef, y = selfIllumMode (0=off,1=baseA,2=maskTex,3=envMaskA), z = hasEnvMask, w = baseAlphaPhongMask
+const float4 g_vecSelfIllumTint		: register( c2 );	// rgb = linear $selfillumtint, w = detailBlendFactor
+const float4 g_vecDetailTintMode	: register( c3 );	// rgb = linear $detailtint, w = detailBlendMode
+const float4 g_vecPBRParams0		: register( c4 );	// x = roughness, y = metalness, z = dielectricF0, w = shadingModel
+const float4 g_vecPBRParams1		: register( c5 );	// x = transmission, y = glossMask, z = baseAlphaEnvmapMask, w = normalAlphaEnvmapMask
+const float4 g_vecPhongParams0		: register( c6 );	// x = phongExp, y = phongBoost, z = phongAlbedoTint, w = halfLambert
+const float4 g_vecFresnelRanges		: register( c7 );	// xyz = $phongfresnelranges, w = envmapFresnel
+const float4 g_vecEnvmapTint		: register( c8 );	// rgb = linear $envmaptint, w = hasEnvmap (0/1)
+const float4 g_vecEnvmapProps		: register( c9 );	// x = contrast, y = saturation, z = todBlendOverride (<0 global), w = hasParallax (0/1)
+const float4 g_vecCubemapOrigin		: register( c10 );	// xyz = $envmaporigin, w = wetnessMask
+const float4 g_vecOBB1				: register( c11 );
+const float4 g_vecOBB2				: register( c12 );
+const float4 g_vecOBB3				: register( c13 );
+const float4 g_vecColorMod			: register( c14 );	// rgb = dynamic color mod (linear), w = dynamic alpha mod
+const float4 g_vecRimParams0		: register( c15 );	// x = rimBoost, y = rimExp, z = useRimMaskAlpha, w = phongEnabled
+const float4 g_vecRimTint			: register( c16 );	// rgb = linear rim tint, w = hasPhongTint
+const float4 g_vecPhongTint			: register( c17 );	// rgb = linear $phongtint, w = unused
+#if SHADING_MODE == 1
+const float4 g_vecModelExtra		: register( c19 );	// x=hasMRAO, y=hasLightWarp, z=hasPhongExpTex, w=hasDetail
+#endif
+
+const float4 g_FogParams			: register( c27 );
+
+struct PS_INPUT
+{
+	float4 vTexCoord01		: TEXCOORD0;
+	float4 vWorldPos_ProjZ	: TEXCOORD1;
+	float3 vWorldNormal		: TEXCOORD2;
+#if BUMPMAP
+	float3 vWorldTangentS	: TEXCOORD3;
+	float3 vWorldTangentT	: TEXCOORD4;
+	float2 vBumpUV			: TEXCOORD5;
+#endif
+	float2 vScreenPos		: VPOS;
+#if NOCULL
+	float vFace				: VFACE;
+#endif
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 uvBase = In.vTexCoord01.xy;
+	const float4 baseSample = tex2D( sBaseTexture, uvBase );
+
+#if ALPHATEST
+	clip( baseSample.a - g_vecAlphaSelfIllum.x );
+#endif
+
+	const float baseAlpha = baseSample.a;
+	float3 albedo = baseSample.rgb * g_vecBaseTint.rgb * g_vecColorMod.rgb;
+	const float outAlpha = saturate( baseAlpha * g_vecBaseTint.w * g_vecColorMod.w );
+
+	[branch]
+	if ( g_vecModelExtra.w > 0.5f && g_vecSelfIllumTint.w > 0.001f )
+	{
+		const float4 det = tex2Dlod( sDetail, float4( In.vTexCoord01.zw, 0.0f, 0.0f ) );
+		const float detMode = g_vecDetailTintMode.w;
+		const float detFactor = g_vecSelfIllumTint.w;
+		if ( detMode < 0.5f )
+			albedo *= lerp( float3( 1.0f, 1.0f, 1.0f ), det.rgb * 2.0f * g_vecDetailTintMode.rgb, detFactor );
+		else if ( detMode < 1.5f )
+			albedo += det.rgb * g_vecDetailTintMode.rgb * detFactor;
+		else
+			albedo = lerp( albedo, det.rgb * g_vecDetailTintMode.rgb, saturate( det.a * detFactor ) );
+	}
+	albedo = max( albedo, 0.0f );
+
+	// --- Normal ---
+	float bumpAlpha = 1.0f;
+	float3 geomN = normalize( In.vWorldNormal );
+#if BUMPMAP
+	const float4 bumpS = tex2D( sBumpMap, In.vBumpUV );
+	bumpAlpha = bumpS.a;
+	const float3 rawTN = bumpS.rgb * 2.0f - 1.0f;
+	const float rawTN2 = dot( rawTN, rawTN );
+	const float3 tangentN = ( rawTN2 > 1e-6f ) ? ( rawTN * rsqrt( rawTN2 ) ) : float3( 0.0f, 0.0f, 1.0f );
+
+	const float lenS = dot( In.vWorldTangentS, In.vWorldTangentS );
+	const float lenT = dot( In.vWorldTangentT, In.vWorldTangentT );
+	float3 worldN = geomN;
+	if ( lenS > 1e-4f && lenT > 1e-4f )
+	{
+		const float3 rawWN = Vec3TangentToWorld( tangentN, geomN, In.vWorldTangentS * rsqrt( lenS ), In.vWorldTangentT * rsqrt( lenT ) );
+		const float rawWN2 = dot( rawWN, rawWN );
+		worldN = ( rawWN2 > 1e-6f ) ? ( rawWN * rsqrt( rawWN2 ) ) : geomN;
+	}
+#else
+	float3 worldN = geomN;
+#endif
+
+#if NOCULL
+	const float faceSign = ( In.vFace >= 0.0f ) ? 1.0f : -1.0f;
+	worldN *= faceSign;
+	geomN *= faceSign;
+#endif
+
+	// Envmap mask
+	float envMaskVal = 1.0f;
+	float envMaskAlpha = 1.0f;
+	[branch]
+	if ( g_vecAlphaSelfIllum.z > 0.5f )
+	{
+		const float4 em = tex2Dlod( sEnvmapMask, float4( uvBase, 0.0f, 0.0f ) );
+		envMaskVal = dot( em.rgb, float3( 0.3333f, 0.3333f, 0.3333f ) );
+		envMaskAlpha = em.a;
+	}
+	if ( g_vecPBRParams1.z > 0.5f )
+		envMaskVal *= ( 1.0f - baseAlpha );
+	if ( g_vecPBRParams1.w > 0.5f )
+		envMaskVal *= bumpAlpha;
+
+	// Build unified FPlusSurface_t
+	FPlusSurface_t surf;
+	surf.worldPos = In.vWorldPos_ProjZ.xyz;
+	surf.N = worldN;
+	const float3 toEye = g_vecEyePosTime.xyz - surf.worldPos;
+	surf.V = toEye * rsqrt( max( dot( toEye, toEye ), 1e-6f ) );
+	surf.screenPos = In.vScreenPos;
+	surf.albedo = albedo;
+
+	// PBR parameters
+	float roughness = g_vecPBRParams0.x;
+	float metalness = g_vecPBRParams0.y;
+	float matAO = 1.0f;
+#if SHADING_MODE == 1
+	[branch]
+	if ( g_vecModelExtra.x > 0.5f )
+	{
+		const float3 mrao = tex2Dlod( sMRAOOrLightWarp, float4( uvBase, 0.0f, 0.0f ) ).rgb;
+		matAO = mrao.r;
+		roughness = clamp( mrao.g, 0.04f, 1.0f );
+		metalness = saturate( mrao.b );
+	}
+	else
+	{
+		if ( g_vecModelExtra.z > 0.5f )
+		{
+			const float pe = tex2Dlod( sPhongExpTex, float4( uvBase, 0.0f, 0.0f ) ).r;
+			roughness = clamp( pow( max( 2.0f / ( pe * 150.0f + 2.0f ), 1e-4f ), 0.25f ), 0.20f, 0.94f );
+		}
+		if ( g_vecPBRParams1.y > 0.5f )
+		{
+			const float maskSrc = ( g_vecAlphaSelfIllum.w > 0.5f ) ? baseAlpha : bumpAlpha;
+			const float g1 = ( 1.0f - roughness ) * maskSrc;
+			roughness = clamp( 1.0f - g1, 0.04f, 1.0f );
+			metalness *= maskSrc;
+		}
+	}
+#endif
+	surf.roughness = clamp( roughness, 0.04f, 1.0f );
+	surf.metalness = saturate( metalness );
+	surf.dielectricF0 = g_vecPBRParams0.z;
+	surf.ao = saturate( matAO );
+	surf.shadingModel = (int)( g_vecPBRParams0.w + 0.5f );
+	surf.transmission = g_vecPBRParams1.x;
+
+	// Full Source Phong parameters (SHADING_MODE == 0)
+	float phongExp = g_vecPhongParams0.x;
+	float phongAlbedoTint = g_vecPhongParams0.z;
+	float rimMask = 1.0f;
+	float phongMask = ( g_vecAlphaSelfIllum.w > 0.5f ) ? baseAlpha : bumpAlpha;
+#if SHADING_MODE == 0
+	[branch]
+	if ( g_vecModelExtra.z > 0.5f )
+	{
+		const float4 expS = tex2Dlod( sPhongExpTex, float4( uvBase, 0.0f, 0.0f ) );
+		phongExp = max( expS.r * 150.0f, 1.0f );
+		if ( g_vecPhongParams0.z > 0.5f )
+			phongAlbedoTint = expS.g;
+		if ( g_vecRimParams0.z > 0.5f )
+			rimMask = expS.a;
+	}
+#endif
+	surf.phongExp = phongExp;
+	surf.phongBoost = ( g_vecRimParams0.w > 0.5f ) ? g_vecPhongParams0.y : 0.0f;
+	surf.phongMask = phongMask;
+	surf.fresnelRanges = g_vecFresnelRanges.xyz;
+	surf.phongAlbedoTint = phongAlbedoTint;
+	surf.halfLambert = g_vecPhongParams0.w;
+	surf.wetnessMask = g_vecCubemapOrigin.w;
+	surf.wetEnvBoost = 0.0f;
+
+	float3 litColor;
+#if FLASHLIGHT
+	litColor = FPlus_EvaluateFlashlight( surf );
+#else
+	float3 indirectIrrad;
+	int csmCascadeIdx;
+	litColor = FPlus_EvaluateBaseLighting( surf, geomN, indirectIrrad, csmCascadeIdx );
+	litColor = FPlus_EvaluateEnvAndDebug(
+		surf, geomN, litColor, indirectIrrad, csmCascadeIdx,
+		envMaskVal, g_vecEnvmapTint.rgb, g_vecEnvmapProps.x, g_vecEnvmapProps.y,
+		g_vecFresnelRanges.w, ( g_vecEnvmapTint.w > 0.5f ), ( g_vecEnvmapProps.w > 0.5f ),
+		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z,
+		g_vecRimParams0.x, g_vecRimParams0.y, rimMask, g_vecRimTint.rgb );
+
+#if SHADING_MODE == 0
+	// Apply subtle $lightwarptexture character wrap tint on direct sun when bound in Phong mode
+	[branch]
+	if ( g_vecModelExtra.y > 0.5f && g_vecSunColor.w > 0.5f )
+	{
+		const float rawNdotL = dot( surf.N, g_vecSunDir.xyz );
+		const float3 warp = tex2Dlod( sMRAOOrLightWarp, float4( saturate( rawNdotL * 0.5f + 0.5f ), 0.5f, 0.0f, 0.0f ) ).rgb;
+		litColor = lerp( litColor, litColor * clamp( warp * 1.4f, 0.55f, 1.35f ), 0.35f );
+	}
+#endif
+
+	// Self-illumination ($selfillum / $selfillummask / $selfillum_envmapmask_alpha)
+	if ( g_vecAlphaSelfIllum.y > 0.5f )
+	{
+		float3 siMask = baseAlpha.xxx;
+		if ( g_vecAlphaSelfIllum.y > 2.5f )
+			siMask = envMaskAlpha.xxx;
+		else if ( g_vecAlphaSelfIllum.y > 1.5f )
+			siMask = tex2Dlod( sSelfIllumMask, float4( uvBase, 0.0f, 0.0f ) ).rgb;
+
+		const float3 selfIllum = albedo * g_vecSelfIllumTint.rgb;
+		litColor = lerp( litColor, max( litColor, selfIllum ), saturate( siMask ) );
+	}
+#endif
+
+	const float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_vecEyePosTime.xyz, surf.worldPos, In.vWorldPos_ProjZ.w );
+#if FLASHLIGHT
+	return FinalOutput( float4( litColor, outAlpha ), fogFactor, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR );
+#else
+	return FPlus_FinalizeBaseOutput( litColor, outAlpha, fogFactor, PIXELFOGTYPE );
+#endif
+}

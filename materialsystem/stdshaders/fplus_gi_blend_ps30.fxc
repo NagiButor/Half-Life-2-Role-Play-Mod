@@ -1,0 +1,70 @@
+//========= HL2RPM ============================================================//
+//
+// Purpose: FPLUS_GI_BLEND Pixel Shader (SM3.0)
+//          Fast 1-pass GPU lerp of 2 .fpgi Time-of-Day slot textures + Overcast
+//          slot + optional static map lamps into _rt_FPlusGIActive (RGBA16F).
+//          Preserves every (px+1, py+1) metadata texel (DominantOpenDir.xyz,
+//          bValid ? flSkyVis : -1.0) untouched!
+//
+//=============================================================================//
+
+#include "common_ps_fxc.h"
+
+sampler sSlotA			: register( s0 );
+sampler sSlotB			: register( s1 );
+sampler sSlotOvercast	: register( s2 );
+sampler sStaticLamps	: register( s3 );
+
+const float4 g_vecBlendParams	: register( c0 );	// x=timeAlpha, y=overcastAlpha, z=staticLampScale, w=giScale
+const float4 g_vecSkyTint		: register( c1 );	// rgb=tint, w=hasStaticLamps (0/1)
+const float4 g_vecAtlasDims		: register( c2 );	// xy=atlasW, atlasH; zw=1/atlasW, 1/atlasH
+
+struct PS_INPUT
+{
+	float2 vTexCoord	: TEXCOORD0;
+	float2 vScreenPos	: VPOS;
+};
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	const float2 pix = floor( In.vScreenPos + 0.25f );
+	const bool bOddX = ( frac( pix.x * 0.5f ) > 0.25f );
+	const bool bOddY = ( frac( pix.y * 0.5f ) > 0.25f );
+
+	// Exact texel center sampling prevents any bilinear bleed across 2x2 probe sub-texels!
+	const float2 uv = ( g_vecAtlasDims.x > 1.0f )
+		? ( ( pix + 0.5f ) * g_vecAtlasDims.zw )
+		: In.vTexCoord;
+
+	const float4 a = tex2Dlod( sSlotA, float4( uv, 0.0f, 0.0f ) );
+
+	// Preserve (px+1, py+1) = float4(DominantOpenDir.xyz, bValid ? flSkyVis : -1.0) verbatim!
+	if ( bOddX && bOddY )
+		return a;
+
+	const float4 b = tex2Dlod( sSlotB, float4( uv, 0.0f, 0.0f ) );
+	float4 sh = lerp( a, b, saturate( g_vecBlendParams.x ) );
+
+	if ( g_vecBlendParams.y > 0.001f )
+	{
+		const float4 ov = tex2Dlod( sSlotOvercast, float4( uv, 0.0f, 0.0f ) );
+		sh = lerp( sh, ov, saturate( g_vecBlendParams.y ) );
+	}
+
+	// Apply per-channel tint matching sub-texel layout: (0,0)=R, (1,0)=G, (0,1)=B
+	float chTint = g_vecSkyTint.r;
+	if ( bOddX )
+		chTint = g_vecSkyTint.g;
+	else if ( bOddY )
+		chTint = g_vecSkyTint.b;
+
+	sh *= ( chTint * g_vecBlendParams.w );
+
+	if ( g_vecSkyTint.w > 0.5f && g_vecBlendParams.z > 0.001f )
+	{
+		const float4 lamps = tex2Dlod( sStaticLamps, float4( uv, 0.0f, 0.0f ) );
+		sh += lamps * g_vecBlendParams.z;
+	}
+
+	return sh;
+}

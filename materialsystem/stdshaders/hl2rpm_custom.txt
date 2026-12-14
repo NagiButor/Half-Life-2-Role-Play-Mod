@@ -67,3 +67,11 @@ weather_wet_gbuf_ps30.fxc
 hl2rpm_depth_mip_ps30.fxc
 hl2rpm_sky_ibl_ps30.fxc
 deferred_ssgi_ps30.fxc
+fplus_brush_vs30.fxc
+fplus_brush_ps30.fxc
+fplus_model_vs30.fxc
+fplus_model_ps30.fxc
+fplus_gi_blend_ps30.fxc
+fplus_sky_vs30.fxc
+fplus_sky_ps30.fxc
+fplus_volumetrics_ps30.fxc
