@@ -32,6 +32,15 @@ bool DeferredWorldMesh_DrawShadowCasters_DepthWrite();
 bool DeferredWorldMesh_DrawSceneDepth();
 // the meshes of this map are built (DeferredWorldMesh_DrawShadowCasters will draw the world)
 bool DeferredWorldMesh_IsReady();
+// HL2RPM Forward+ Wave 3: tightly projects actual static world geometry cells overlapping [regMins, regMaxs]
+// onto an orthonormal light basis (axisR, axisU, axisF) around origin for minimal-span static shadow fitting.
+bool DeferredWorldMesh_ProjectBoundsInRegion(
+	const Vector &regMins, const Vector &regMaxs,
+	const Vector &axisR, const Vector &axisU, const Vector &axisF,
+	const Vector &origin,
+	float &outMinR, float &outMaxR,
+	float &outMinU, float &outMaxU,
+	float &outMinF, float &outMaxF );
 
 // Dev: the meshes as a wireframe in the view being drawn (r_deferred_shadow_worldmesh_show)
 void DeferredWorldMesh_DebugDraw();

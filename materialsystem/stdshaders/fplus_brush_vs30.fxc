@@ -7,11 +7,14 @@
 //=============================================================================//
 
 // STATIC: "TANGENTSPACE"		"0..1"
+// STATIC: "BUMPED_LM"			"0..1"
 // STATIC: "BLENDED"			"0..1"
 // STATIC: "BLENDMODULATE"		"0..1"
 // STATIC: "DETAIL"				"0..1"
+// STATIC: "VERTEXCOLOR"		"0..1"
 
 // SKIP: !$BLENDED && $BLENDMODULATE
+// SKIP: !$TANGENTSPACE && $BUMPED_LM
 
 #include "common_vs_fxc.h"
 
@@ -34,11 +37,15 @@ struct VS_INPUT
 	float3 vPos				: POSITION;
 	float3 vNormal			: NORMAL;
 	float2 vTexCoord0		: TEXCOORD0;
+	float2 vLightmapUV		: TEXCOORD1;
+#if BUMPED_LM
+	float2 vLightmapOff		: TEXCOORD2;
+#endif
 #if TANGENTSPACE
 	float3 vTangentS		: TANGENT;
 	float3 vTangentT		: BINORMAL;
 #endif
-#if BLENDED
+#if VERTEXCOLOR
 	float4 vColor0			: COLOR0;
 #endif
 };
@@ -56,8 +63,9 @@ struct VS_OUTPUT
 #endif
 #if BLENDED
 	float4 vBlendUVs		: TEXCOORD6;	// xy = base2UV, zw = blendModUV
-	float4 vColor0			: COLOR0;
 #endif
+	float4 vLightmapUV_Off	: TEXCOORD7;	// xy = lightmapUV, zw = lightmapBumpOffset
+	float4 vColor0			: COLOR0;
 };
 
 float2 FPlus_XformUV( float2 uv, float4 xform[2] )
@@ -98,7 +106,19 @@ VS_OUTPUT main( const VS_INPUT In )
 #else
 	Out.vBlendUVs.zw = baseUV;
 #endif
+#endif
+
+	Out.vLightmapUV_Off.xy = In.vLightmapUV;
+#if BUMPED_LM
+	Out.vLightmapUV_Off.zw = In.vLightmapOff;
+#else
+	Out.vLightmapUV_Off.zw = float2( 0.0f, 0.0f );
+#endif
+
+#if VERTEXCOLOR
 	Out.vColor0 = In.vColor0;
+#else
+	Out.vColor0 = float4( 1.0f, 1.0f, 1.0f, 1.0f );
 #endif
 
 	return Out;

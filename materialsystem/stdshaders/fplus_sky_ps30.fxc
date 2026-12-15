@@ -37,6 +37,7 @@ const float4 g_vecFlashDir		: register( c6 );	// xyz=lightning dir, w=flashInten
 const float4 g_vecZenithTint	: register( c7 );	// rgb=zenith tint, w=overcastDesat
 const float4 g_vecHorizonTint	: register( c8 );	// rgb=horizon tint, w=horizonFogHeight
 const float4 g_vecFogColor		: register( c9 );	// rgb=linear horizon fog color, w=fogBlendStrength
+const float4 g_vecHDRDecode		: register( c10 );	// x=modeA (0=sRGB,1=RGBS*8,2=FP16), y=scaleA, z=modeB, w=scaleB
 
 struct PS_INPUT
 {
@@ -107,32 +108,51 @@ void ComputeSourceSkyFaceUV( float3 d, out int iFace, out float2 uv )
 	uv = clamp( float2( s * 0.5f + 0.5f, 0.5f - t * 0.5f ), 0.0005f, 0.9995f );
 }
 
-float3 SampleSkyA( float3 d )
+float4 SampleSkyA4( float3 d )
 {
 	int f;
 	float2 uv;
 	ComputeSourceSkyFaceUV( d, f, uv );
 	const float4 uv0 = float4( uv, 0.0f, 0.0f );
-	if ( f == 0 ) return tex2Dlod( sSkyA_RT, uv0 ).rgb;
-	if ( f == 1 ) return tex2Dlod( sSkyA_BK, uv0 ).rgb;
-	if ( f == 2 ) return tex2Dlod( sSkyA_LF, uv0 ).rgb;
-	if ( f == 3 ) return tex2Dlod( sSkyA_FT, uv0 ).rgb;
-	if ( f == 4 ) return tex2Dlod( sSkyA_UP, uv0 ).rgb;
-	return tex2Dlod( sSkyA_DN, uv0 ).rgb;
+	if ( f == 0 ) return tex2Dlod( sSkyA_RT, uv0 );
+	if ( f == 1 ) return tex2Dlod( sSkyA_BK, uv0 );
+	if ( f == 2 ) return tex2Dlod( sSkyA_LF, uv0 );
+	if ( f == 3 ) return tex2Dlod( sSkyA_FT, uv0 );
+	if ( f == 4 ) return tex2Dlod( sSkyA_UP, uv0 );
+	return tex2Dlod( sSkyA_DN, uv0 );
 }
 
-float3 SampleSkyB( float3 d )
+float4 SampleSkyB4( float3 d )
 {
 	int f;
 	float2 uv;
 	ComputeSourceSkyFaceUV( d, f, uv );
 	const float4 uv0 = float4( uv, 0.0f, 0.0f );
-	if ( f == 0 ) return tex2Dlod( sSkyB_RT, uv0 ).rgb;
-	if ( f == 1 ) return tex2Dlod( sSkyB_BK, uv0 ).rgb;
-	if ( f == 2 ) return tex2Dlod( sSkyB_LF, uv0 ).rgb;
-	if ( f == 3 ) return tex2Dlod( sSkyB_FT, uv0 ).rgb;
-	if ( f == 4 ) return tex2Dlod( sSkyB_UP, uv0 ).rgb;
-	return tex2Dlod( sSkyB_DN, uv0 ).rgb;
+	if ( f == 0 ) return tex2Dlod( sSkyB_RT, uv0 );
+	if ( f == 1 ) return tex2Dlod( sSkyB_BK, uv0 );
+	if ( f == 2 ) return tex2Dlod( sSkyB_LF, uv0 );
+	if ( f == 3 ) return tex2Dlod( sSkyB_FT, uv0 );
+	if ( f == 4 ) return tex2Dlod( sSkyB_UP, uv0 );
+	return tex2Dlod( sSkyB_DN, uv0 );
+}
+
+float3 FPlusSky_SRGBToLinear( float3 c )
+{
+	const float3 lo = c * ( 1.0f / 12.92f );
+	const float3 hi = pow( max( ( c + 0.055f ) * ( 1.0f / 1.055f ), 1e-5f ), 2.4f );
+	return ( c <= 0.04045f ) ? lo : hi;
+}
+
+float3 FPlusSky_Decode( float4 rawSample, float mode, float hdrScale )
+{
+	float3 lin;
+	if ( mode > 1.5f )
+		lin = rawSample.rgb; // Direct FP16 linear HDR
+	else if ( mode > 0.5f )
+		lin = rawSample.rgb * ( rawSample.a * 8.0f ); // Exact Valve Sky_HDR_DX9 RGBS decode!
+	else
+		lin = FPlusSky_SRGBToLinear( saturate( rawSample.rgb ) ); // Exact sRGB -> linear
+	return max( lin * hdrScale, 0.0f );
 }
 
 // Fast 3D hash for crisp twinkling night stars (zero texture needed)
@@ -174,16 +194,16 @@ float4 main( const PS_INPUT In ) : COLOR
 {
 	const float3 dir = FPlusSky_SafeNormalize( In.vWorldRay, float3( 0.0f, 0.0f, 1.0f ) );
 
-	// 1. Sample Sky A & Sky B with independent azimuth Yaw rotation
+	// 1. Sample Sky A & Sky B with independent azimuth Yaw rotation & HDR RGBS/sRGB decode
 	const float3 dirA = RotateYawZ( dir, g_vecBlendRotA.y, g_vecBlendRotA.z );
-	float3 sky = SampleSkyA( dirA );
+	float3 sky = FPlusSky_Decode( SampleSkyA4( dirA ), g_vecHDRDecode.x, g_vecHDRDecode.y );
 
 	const float flBlend = saturate( g_vecBlendRotA.x );
 	[branch]
 	if ( flBlend > 0.001f )
 	{
 		const float3 dirB = RotateYawZ( dir, g_vecRotBStarTime.x, g_vecRotBStarTime.y );
-		const float3 skyB = SampleSkyB( dirB );
+		const float3 skyB = FPlusSky_Decode( SampleSkyB4( dirB ), g_vecHDRDecode.z, g_vecHDRDecode.w );
 		sky = lerp( sky, skyB, flBlend );
 	}
 
@@ -206,33 +226,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		sky = lerp( sky, g_vecFogColor.rgb, fogMask );
 	}
 
-	// 4. Auto-Exposure-Aware HDR Sky Compression (Source HDR_TYPE_INTEGER safe!)
-	// Source's mat_hdr_level 2 bloom blows out sky pixels above ~0.52 linear to solid white.
-	// Keep night/dusk skies tracking auto-exposure while smoothly attenuating bright daytime,
-	// snow, and stock skies and compressing highlights via a hue-preserving shoulder
-	// (0.22..inf -> 0.22..0.48 linear = sRGB 128..183) so clouds stay rich & detailed while
-	// leaving full HDR headroom (>1.5 linear) for the crisp sun disk and lightning bolt!
+	// 4. Authentic Linear HDR Exposure (NO fake luminance crush or auto-exposure hack!)
+	// Passes true linear HDR sky radiance straight into Valve FinalOutput(..., TONEMAP_SCALE_LINEAR)
+	// so env_tonemap_controller converges to the EXACT same LINEAR_LIGHT_SCALE as Classic Forward!
 	sky = max( sky * g_vecBlendRotA.w, 0.0f );
-	const float effAutoExp = clamp( LINEAR_LIGHT_SCALE, 0.25f, 2.5f );
-	const float baseLum = dot( sky, float3( 0.2126f, 0.7152f, 0.0722f ) );
-	const float dayMask = smoothstep( 0.06f, 0.35f, baseLum );
-	const float skyExpScale = lerp( effAutoExp, pow( effAutoExp, 0.25f ) * 0.58f, dayMask );
-	sky *= skyExpScale;
-
-	const float postLum = dot( sky, float3( 0.2126f, 0.7152f, 0.0722f ) );
-	if ( postLum > 0.22f )
-	{
-		const float excess = postLum - 0.22f;
-		const float compLum = 0.22f + ( excess * 0.26f ) / ( excess + 0.26f );
-		sky *= ( compLum / max( postLum, 1e-5f ) );
-	}
 
 	// 5. Twinkling procedural night starfield (suppressed under overcast & horizon fog)
 	const float clearMask = 1.0f - saturate( g_vecZenithTint.w * 1.15f );
 	const float horizonClear = 1.0f - fogMask * 0.75f;
-	sky += EvaluateStars( dir, g_vecRotBStarTime.z * clearMask * horizonClear, g_vecRotBStarTime.w ) * lerp( 1.0f, effAutoExp, 0.45f );
+	sky += EvaluateStars( dir, g_vecRotBStarTime.z * clearMask * horizonClear, g_vecRotBStarTime.w );
 
-	// 6. Crisp HDR Sun Disk + Tight Mie Corona (both scaled by g_vecSunColor.w so locked stock skies add 0!)
+	// 6. Crisp HDR Sun Disk + Tight Mie Corona (both scaled by g_vecSunColor.w so locked/native stock skies add 0!)
 	const float aboveHorizon = smoothstep( -0.04f, 0.03f, dir.z );
 	const float sunStrength = saturate( g_vecSunColor.w );
 	if ( sunStrength > 0.001f && g_vecSunDir.z > -0.08f )
@@ -246,7 +250,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float corona = pow( safeCosSun, 768.0f ) * 0.45f + pow( safeCosSun, 64.0f ) * 0.07f;
 		const float sunMask = aboveHorizon * clearMask * horizonClear * sunStrength;
 		const float3 sunAdd = g_vecSunColor.rgb * ( disk * 1.85f + corona * 0.85f ) * sunMask;
-		sky += min( sunAdd, float3( 2.4f, 2.4f, 2.4f ) );
+		sky += min( sunAdd, float3( 4.0f, 4.0f, 4.0f ) );
 	}
 
 	// 7. Crisp HDR Moon Disk + Subtle Lunar Halo (both scaled by g_vecMoonColor.w)
@@ -267,10 +271,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float flashCos = saturate( dot( dir, FPlusSky_SafeNormalize( g_vecFlashDir.xyz, float3( 0.0f, 0.0f, 1.0f ) ) ) );
 		const float flashSpread = 0.08f + 0.92f * pow( max( flashCos, 1e-5f ), 5.0f );
-		const float3 flashAdd = float3( 0.72f, 0.85f, 1.08f ) * ( g_vecFlashDir.w * 0.45f * flashSpread * smoothstep( -0.05f, 0.12f, dir.z ) * lerp( 1.0f, effAutoExp, 0.25f ) );
-		sky += min( flashAdd, float3( 0.65f, 0.74f, 0.90f ) );
+		const float3 flashAdd = float3( 0.72f, 0.85f, 1.08f ) * ( g_vecFlashDir.w * 0.45f * flashSpread * smoothstep( -0.05f, 0.12f, dir.z ) );
+		sky += min( flashAdd, float3( 1.2f, 1.35f, 1.6f ) );
 	}
 
-	sky = ( sky >= 0.0f ) ? min( sky, 8.0f ) : 0.0f;
-	return FinalOutput( float4( sky, 1.0f ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+	sky = ( sky >= 0.0f ) ? min( sky, 16.0f ) : 0.0f;
+	return FinalOutput( float4( sky, 1.0f ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR );
 }

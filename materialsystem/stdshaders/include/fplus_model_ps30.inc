@@ -75,7 +75,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bBUMPMAP && m_bALPHATEST && m_bNOCULL && m_bFLASHLIGHT );
-		return ( 4 * m_nBUMPMAP ) + ( 8 * m_nALPHATEST ) + ( 16 * m_nNOCULL ) + ( 32 * m_nFLASHLIGHT ) + 0;
+		return ( 6 * m_nBUMPMAP ) + ( 12 * m_nALPHATEST ) + ( 24 * m_nNOCULL ) + ( 48 * m_nFLASHLIGHT ) + 0;
 	}
 };
 
@@ -93,7 +93,7 @@ class fplus_model_ps30_Dynamic_Index
 public:
 	void SetSHADING_MODE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nSHADING_MODE = i;
 #ifdef _DEBUG
 		m_bSHADING_MODE = true;
@@ -122,7 +122,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bSHADING_MODE && m_bPIXELFOGTYPE );
-		return ( 1 * m_nSHADING_MODE ) + ( 2 * m_nPIXELFOGTYPE ) + 0;
+		return ( 1 * m_nSHADING_MODE ) + ( 3 * m_nPIXELFOGTYPE ) + 0;
 	}
 };
 

@@ -203,7 +203,7 @@ static inline float SanitizeCubemapLinear( float v )
 {
 	if ( !IsFinite( v ) || v < 0.0f )
 		return 0.0f;
-	return Min( v, 6.0f );
+	return Min( v, 8.0f );
 }
 
 static inline unsigned char LinToSRGBByte( float c )
@@ -2404,11 +2404,14 @@ static inline void BuildONBFrisvad( const Vector &N, Vector &T, Vector &B )
 	B.Init( b, s + N.y * N.y * a, -N.y );
 }
 
-// Prefilters 6 captured 128x128 RGBA8888 faces into GGX mips 0..7 and saves VTF to disk
-static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot, const unsigned char *pCapturedRGBA[6] )
+// Prefilters 6 captured 128x128 RGBA8888 faces into GGX mips 0..7 and saves VTF to disk.
+// flInvCaptureTone = 1.0 / flCaptureTone recovers true scene-linear HDR radiance from fixed-exposure RT capture.
+static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot, const unsigned char *pCapturedRGBA[6], float flInvCaptureTone )
 {
 	if ( !g_pFullFileSystem || !s_szCurrentMapName[0] )
 		return false;
+
+	flInvCaptureTone = clamp( flInvCaptureTone, 0.25f, 8.0f );
 
 	// Build 4-level linear box-filter pyramid (128, 64, 32, 16) for firefly-free filtered GGX sampling
 	static const int kPyrLevels = 4;
@@ -2422,9 +2425,9 @@ static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot,
 		for ( int i = 0; i < 128 * 128; ++i )
 		{
 			pyr[0][f][i].Init(
-				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 0 ] ) ),
-				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 1 ] ) ),
-				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 2 ] ) ) );
+				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 0 ] ) * flInvCaptureTone ),
+				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 1 ] ) * flInvCaptureTone ),
+				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 2 ] ) * flInvCaptureTone ) );
 		}
 		for ( int lv = 1; lv < kPyrLevels; ++lv )
 		{
@@ -2716,6 +2719,18 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 	IDeferredExtension *pExt = GetDeferredExt();
 	CMatRenderContextPtr pRenderContext( materials );
 
+	// Wave 3 HDR Calibration: capture into RGBA8888 RT at a known fixed linear exposure so
+	// auto-exposure never crushes daytime cubemaps to black (0.012..0.016), then invert by
+	// flInvCaptureTone when packing into RGBA16161616F to match Valve env_cubemap radiance 1:1!
+	const bool bHDRCapture = ( g_pMaterialSystemHardwareConfig != NULL )
+		&& ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
+	const float flCaptureTone = bHDRCapture
+		? ( ( iSlot == 0 ) ? 1.0f : ( ( iSlot == 2 ) ? 0.25f : 0.50f ) )
+		: 1.0f;
+	const float flInvCaptureTone = 1.0f / Max( flCaptureTone, 0.05f );
+	const Vector vecSavedTone = pRenderContext->GetToneMappingScaleLinear();
+	pRenderContext->SetToneMappingScaleLinear( Vector( flCaptureTone, flCaptureTone, flCaptureTone ) );
+
 	for ( int f = 0; f < 6; ++f )
 	{
 		faceBufs[f].SetCount( kPCCCubeRes * kPCCCubeRes * 4 );
@@ -2744,7 +2759,8 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 
 			forwardPlusData_t fpData;
 			fpData.bActive = true;
-			fpData.iShadingMode = r_forwardplus_shading.GetInt() ? 1 : 0;
+			fpData.iShadingMode = 0; // Neutral Vanilla capture so baked reflections never double-stylize
+			fpData.bUsePBRDelit = false;
 			fpData.bGIEnabled = s_GIVolume.bLoaded && r_forwardplus_gi.GetBool();
 			fpData.bCSMValid = false; // clean sun+GI bounce capture without view-dependent CSM frustum cutoff
 			fpData.bRainMapValid = false;
@@ -2753,6 +2769,11 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 
 			fpData.vecSunDir.Init( vecLightDir.x, vecLightDir.y, vecLightDir.z, ( flSlotHour < 5.0f || flSlotHour > 20.5f ) ? 1.0f : 0.0f );
 			fpData.vecSunColor.Init( vecSunCol.x, vecSunCol.y, vecSunCol.z, ( GILuminance( vecSunCol ) > 0.01f ) ? 1.0f : 0.0f );
+			fpData.vecOrigSunDir.Init( 0.0f, 0.0f, 1.0f, 0.0f );
+			fpData.vecOrigSunColorHDR.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+			fpData.vecOrigSunParams.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+			fpData.vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+			fpData.pOrigSunDepthTex = NULL;
 			fpData.vecSkyAmbientHigh.Init( vecSkyZen.x, vecSkyZen.y, vecSkyZen.z, 1.0f );
 			fpData.vecSkyAmbientLow.Init( vecGround.x, vecGround.y, vecGround.z, 1.0f );
 			fpData.vecFogColor.Init( vecSkyHor.x, vecSkyHor.y, vecSkyHor.z, 0.0f );
@@ -2772,7 +2793,7 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 			fpData.vecCamRightTan.Init( right.x, right.y, right.z, faceView.zNear );
 			fpData.vecCamUpTan.Init( up.x, up.y, up.z, faceView.zFar );
 			fpData.vecViewRect.Init( 0.0f, 0.0f, 1.0f, 1.0f );
-			fpData.vecTonemapParams.Init( 1.0f, 0.0f, 1.0f / (float)kPCCCubeRes, 1.0f / (float)kPCCCubeRes );
+			fpData.vecTonemapParams.Init( flCaptureTone, 0.0f, 1.0f / (float)kPCCCubeRes, 1.0f / (float)kPCCCubeRes );
 
 			QUEUE_FIRE( CommitForwardPlusData, fpData );
 			ITexture *pGI = fpData.bGIEnabled ? (ITexture *)s_rtGIActive : NULL;
@@ -2846,10 +2867,12 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 		render->PopView( frustum );
 	}
 
+	// Restore live auto-exposure tonemap scale immediately after cubemap readback
+	pRenderContext->SetToneMappingScaleLinear( vecSavedTone );
 	s_bIsCapturingCubemapNow = false;
 
 	// 2. Karis GGX roughness prefilter (mips 0..5) and serialize VTF to disk
-	if ( PrefilterAndWriteCubemapVTF( pr, iSlot, pFacePtrs ) )
+	if ( PrefilterAndWriteCubemapVTF( pr, iSlot, pFacePtrs, flInvCaptureTone ) )
 	{
 		// Invalidate cached texture slot so live runtime immediately loads the freshly baked VTF
 		if ( pr.pToDTex[iSlot] )

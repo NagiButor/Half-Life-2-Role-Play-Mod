@@ -55,6 +55,11 @@ inline void FPlus_SetupSharedShadowSamplers( IShaderShadow *pShaderShadow, bool 
 	pShaderShadow->EnableTexture( SHADER_SAMPLER11, true );
 	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, bCubeSRGB );
 
+	// s13: _rt_FPlusOrigSunDepth (1-time static original-sun depth map for Valve indirect stripping)
+	pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
+	pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER13 );
+
 	// s14: _rt_FPlusRainMap (1024x1024 HW PCF)
 	pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
 	pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
@@ -144,7 +149,15 @@ inline void FPlus_BindAndCommitSharedState(
 	else
 		pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
 
-	// s10 & s11: Dual ToD PCC Cubemaps (per-material $envmap_a/$envmap_b -> committed global -> stock $envmap -> local cubemap)
+	// s10 & s11: Cubemaps — NEVER overwrite a material's per-room stock $envmap with global camera cubemap!
+	// Priority:
+	//   1) Per-material baked ToD PCC ($envmap_a / $envmap_b)
+	//   2) Material's own stock Valve $envmap (scaled by ENV_MAP_SCALE on HDR_TYPE_INTEGER + flEnvToDScale!)
+	//   3) Global camera fallback ONLY in Mode 2 PBR when material has no $envmap
+	const bool bIsIntegerHDR = ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_INTEGER );
+	float flEnvUseHDRScaleA = 0.0f;
+	float flEnvUseHDRScaleB = 0.0f;
+	float flEnvIsStock = 0.0f;
 	if ( fp.bCapturingCubemap )
 	{
 		pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
@@ -154,29 +167,77 @@ inline void FPlus_BindAndCommitSharedState(
 	{
 		const bool bMatA = ( iEnvmapAVar >= 0 && params[ iEnvmapAVar ]->IsTexture() );
 		const bool bMatB = ( iEnvmapBVar >= 0 && params[ iEnvmapBVar ]->IsTexture() );
+		const bool bMatStock = ( iEnvmapVar >= 0 && params[ iEnvmapVar ]->IsTexture() );
 		ITexture *pGlobalA = pExt->GetTexture_FPlusCubeA();
 		ITexture *pGlobalB = pExt->GetTexture_FPlusCubeB();
 
-		if ( bMatA )
-			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapAVar );
-		else if ( pGlobalA && !pGlobalA->IsError() )
-			pShader->BindTexture( SHADER_SAMPLER10, pGlobalA );
-		else if ( iEnvmapVar >= 0 && params[ iEnvmapVar ]->IsTexture() )
-			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapVar );
-		else
-			pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
+		auto IsTexFloat16 = []( ITexture *pT ) -> bool
+		{
+			if ( !pT || pT->IsError() ) return false;
+			const ImageFormat fmt = pT->GetImageFormat();
+			return ( fmt == IMAGE_FORMAT_RGBA16161616F || fmt == IMAGE_FORMAT_RGBA16161616 );
+		};
 
-		if ( bMatB )
-			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapBVar );
-		else if ( pGlobalB && !pGlobalB->IsError() )
-			pShader->BindTexture( SHADER_SAMPLER11, pGlobalB );
-		else if ( bMatA )
-			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapAVar );
-		else if ( iEnvmapVar >= 0 && params[ iEnvmapVar ]->IsTexture() )
+		// At Native ToD in Mode 0 (Vanilla) / Mode 1 (Phong), prefer Valve's own stock $envmap for 1:1 fidelity!
+		const bool bPreferNativeStockCube = ( fp.iShadingMode < 2 && fp.vecOrigSunColorHDR.w <= 0.001f && bMatStock );
+
+		if ( bMatA && !bPreferNativeStockCube )
+		{
+			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapAVar );
+			ITexture *pTexA = params[ iEnvmapAVar ]->GetTextureValue();
+			flEnvUseHDRScaleA = ( bIsIntegerHDR && !IsTexFloat16( pTexA ) ) ? 1.0f : 0.0f;
+			if ( bMatB )
+			{
+				pShader->BindTexture( SHADER_SAMPLER11, iEnvmapBVar );
+				ITexture *pTexB = params[ iEnvmapBVar ]->GetTextureValue();
+				flEnvUseHDRScaleB = ( bIsIntegerHDR && !IsTexFloat16( pTexB ) ) ? 1.0f : 0.0f;
+			}
+			else
+			{
+				pShader->BindTexture( SHADER_SAMPLER11, iEnvmapAVar );
+				flEnvUseHDRScaleB = flEnvUseHDRScaleA;
+			}
+			flEnvIsStock = 0.0f;
+		}
+		else if ( bMatStock )
+		{
+			pShader->BindTexture( SHADER_SAMPLER10, iEnvmapVar );
 			pShader->BindTexture( SHADER_SAMPLER11, iEnvmapVar );
+			ITexture *pTexS = params[ iEnvmapVar ]->GetTextureValue();
+			const float flScale = ( bIsIntegerHDR && !IsTexFloat16( pTexS ) ) ? 1.0f : 0.0f;
+			flEnvUseHDRScaleA = flScale;
+			flEnvUseHDRScaleB = flScale;
+			flEnvIsStock = 1.0f;
+		}
+		else if ( fp.iShadingMode >= 2 && pGlobalA && !pGlobalA->IsError() )
+		{
+			pShader->BindTexture( SHADER_SAMPLER10, pGlobalA );
+			flEnvUseHDRScaleA = ( bIsIntegerHDR && !IsTexFloat16( pGlobalA ) ) ? 1.0f : 0.0f;
+			if ( pGlobalB && !pGlobalB->IsError() )
+			{
+				pShader->BindTexture( SHADER_SAMPLER11, pGlobalB );
+				flEnvUseHDRScaleB = ( bIsIntegerHDR && !IsTexFloat16( pGlobalB ) ) ? 1.0f : 0.0f;
+			}
+			else
+			{
+				pShader->BindTexture( SHADER_SAMPLER11, pGlobalA );
+				flEnvUseHDRScaleB = flEnvUseHDRScaleA;
+			}
+			flEnvIsStock = 0.0f;
+		}
 		else
+		{
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER10, TEXTURE_BLACK );
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER11, TEXTURE_BLACK );
+		}
 	}
+
+	// s13: 1-time static original-sun depth map (_rt_FPlusOrigSunDepth)
+	const bool bOrigSunDepthValid = ( fp.vecOrigSunDir.w > 0.5f && fp.pOrigSunDepthTex && !fp.pOrigSunDepthTex->IsError() );
+	if ( bOrigSunDepthValid )
+		pShader->BindTexture( SHADER_SAMPLER13, fp.pOrigSunDepthTex );
+	else
+		pShaderAPI->BindStandardTexture( SHADER_SAMPLER13, TEXTURE_WHITE );
 
 	// s14: Rain Occlusion Map
 	ITexture *pRain = pExt->GetTexture_FPlusRainMap();
@@ -317,10 +378,28 @@ inline void FPlus_BindAndCommitSharedState(
 	pShaderAPI->GetWorldSpaceCameraPosition( eyePos );
 	pShaderAPI->SetPixelShaderConstant( 174, eyePos, 1, true );
 
-	pShaderAPI->SetPixelShaderConstant( 175, fp.vecFogColor.Base(), 1, true );
-	const float cFogP[4] = { fp.vecFogParams.x, fp.vecFogParams.y, fp.vecFogParams.z, fp.vecTonemapParams.y };
-	pShaderAPI->SetPixelShaderConstant( 176, cFogP, 1, true );
-	pShaderAPI->SetPixelShaderConstant( 177, fp.vecCSMStyleParams.Base(), 1, true );
+	// Wave 3 shared constants: pack OrigSun + SkyAmbRatio into free c20..c26, and CSMStyle + ValveScales
+	// at c175..c176! Leaves c177..c223 (47 contiguous regs!) completely free for FXC's literal pool!
+	pShaderAPI->SetPixelShaderConstant( 20, fp.matOrigSunViewProj.Base(), 3, true );
+	const float cOrigSunDir[4] = {
+		fp.vecOrigSunDir.x,
+		fp.vecOrigSunDir.y,
+		fp.vecOrigSunDir.z,
+		bOrigSunDepthValid ? 1.0f : 0.0f
+	};
+	pShaderAPI->SetPixelShaderConstant( 23, cOrigSunDir, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 24, fp.vecOrigSunColorHDR.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 25, fp.vecOrigSunParams.Base(), 1, true );
+	pShaderAPI->SetPixelShaderConstant( 26, fp.vecSkyAmbRatio.Base(), 1, true );
+
+	pShaderAPI->SetPixelShaderConstant( 175, fp.vecCSMStyleParams.Base(), 1, true );
+	const float cScaleFlags[4] = {
+		pShaderAPI->GetLightMapScaleFactor(),
+		flEnvUseHDRScaleA,
+		flEnvUseHDRScaleB,
+		flEnvIsStock
+	};
+	pShaderAPI->SetPixelShaderConstant( 176, cScaleFlags, 1, true );
 }
 
 #endif // FPLUS_SHARED_H

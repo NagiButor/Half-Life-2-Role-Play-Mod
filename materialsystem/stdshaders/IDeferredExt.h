@@ -363,17 +363,20 @@ enum ForwardPlusSkyFace_t
 	FPLUS_SKYFACE_COUNT = 6
 };
 
+class ITexture;
+
 struct forwardPlusData_t
 {
 	forwardPlusData_t()
 	{
 		bActive = false;
-		iShadingMode = 1;
+		iShadingMode = 0;
 		bDebugCascades = false;
 		bGIEnabled = false;
 		bCSMValid = false;
 		bRainMapValid = false;
 		bCapturingCubemap = false;
+		bUsePBRDelit = false;
 		iActiveCascadeCount = 0;
 
 		for ( int i = 0; i < FPLUS_MAX_CASCADES; ++i )
@@ -414,15 +417,23 @@ struct forwardPlusData_t
 
 		iDynamicLightCount = 0;
 		iShadowedLampCount = 0;
+
+		matOrigSunViewProj.Identity();
+		vecOrigSunDir.Init( 0.0f, 0.0f, 1.0f, 0.0f );
+		vecOrigSunColorHDR.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+		vecOrigSunParams.Init( 1.0f / 2048.0f, 8192.0f, 1.75f, 0.0012f );
+		vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+		pOrigSunDepthTex = NULL;
 	}
 
 	bool bActive;				// true while Forward+ pipeline is active
-	int iShadingMode;			// 0 = Full Source Phong, 1 = Lightweight Forward+ PBR (GGX)
+	int iShadingMode;			// 0 = Original Valve (Vanilla), 1 = Source Phong, 2 = Forward+ PBR (GGX)
 	bool bDebugCascades;		// r_forwardplus_csm_debug
 	bool bGIEnabled;			// true when _rt_FPlusGIActive (.fpgi) is baked and enabled
 	bool bCSMValid;				// true when _rt_FPlusCSMAtlas has valid shadows
 	bool bRainMapValid;			// true when _rt_FPlusRainMap is valid
 	bool bCapturingCubemap;		// true during ToD PCC cubemap capture (disables envmap reflections)
+	bool bUsePBRDelit;			// true to opt-in to $hdtexture (*_delit.vtf) in Mode 2 PBR
 	int iActiveCascadeCount;	// 0..FPLUS_MAX_CASCADES
 
 	VMatrix matCSMWorldToTex[ FPLUS_MAX_CASCADES ];		// rows 0..2 = tile-local UVZ (D3D9 half-texel aligned)
@@ -460,6 +471,14 @@ struct forwardPlusData_t
 
 	int iDynamicLightCount;		// 0..FPLUS_MAX_LIGHTS
 	int iShadowedLampCount;		// 0..FPLUS_MAX_SHADOW_LAMPS
+
+	// Wave 3: Authentic Valve Indirect GI (1-time static original-sun depth map & native ToD ratios)
+	VMatrix matOrigSunViewProj;			// rows 0..3 -> PS c178..c181: ortho World -> [0..1] UVZ
+	Vector4D vecOrigSunDir;				// PS c182: xyz = toOrigSunDir, w = flOrigSunValid (0/1)
+	Vector4D vecOrigSunColorHDR;		// PS c183: rgb = unclamped emit_skylight HDR RGB, w = flSunShiftAmount (0..1)
+	Vector4D vecOrigSunParams;			// PS c184: x = invOrigSunTexSize, y = origSunWorldSpan, z = origSunBlurTexels, w = flOrigSunBias
+	Vector4D vecSkyAmbRatio;			// PS c185: rgb = clamp(LiveSkyAmb / max(OrigSkyAmb, 0.01), 0.02, 4.0), w = flEnvToDScale
+	ITexture *pOrigSunDepthTex;			// _rt_FPlusOrigSunDepth (bound on s13 when !FLASHLIGHT)
 };
 
 struct forwardPlusLight_t
@@ -526,6 +545,10 @@ struct forwardPlusSkyData_t
 		vecZenithTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
 		vecHorizonTint.Init( 1.0f, 1.0f, 1.0f, 0.0f );
 		vecFogColor.Init( 0.5f, 0.55f, 0.6f, 0.0f );
+		bSkyAIsHDR = false;
+		bSkyBIsHDR = false;
+		flSkyAHDRScale = 1.0f;
+		flSkyBHDRScale = 1.0f;
 	}
 
 	float flBlend;				// 0..1 crossfade Sky A -> Sky B
@@ -542,6 +565,10 @@ struct forwardPlusSkyData_t
 	Vector4D vecZenithTint;		// rgb = zenith tint multiplier, w = overcastDesaturation (0..1)
 	Vector4D vecHorizonTint;	// rgb = horizon tint multiplier, w = horizonFogHeight (0..1)
 	Vector4D vecFogColor;		// rgb = linear horizon fog color, w = horizonFogBlend (0..1)
+	bool bSkyAIsHDR;			// true when Sky A faces are Valve $hdrcompressedTexture (RGBS * 8.0)
+	bool bSkyBIsHDR;			// true when Sky B faces are Valve $hdrcompressedTexture (RGBS * 8.0)
+	float flSkyAHDRScale;		// Linear HDR multiplier for Sky A (default 1.0)
+	float flSkyBHDRScale;		// Linear HDR multiplier for Sky B (default 1.0)
 };
 
 struct forwardPlusGIBlendData_t
@@ -702,7 +729,7 @@ public:
 	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion025"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion026"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 

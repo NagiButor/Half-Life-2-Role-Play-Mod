@@ -49,6 +49,7 @@ public:
 	const WeatherParams_t &GetParams() const { return m_Current; }
 	int GetTargetPreset() const { return m_iTargetPreset; }
 	int GetSkyProfile() const { return m_iSkyProfile; }
+	bool IsSkyPresetLocked() const { return m_bSkyPresetLocked; }
 	float GetEffectiveSkyProfileWeight() const;
 	float GetTransitionProgress() const { return m_flBlend; }
 	float GetWetness() const { return m_flWetness; }
@@ -91,6 +92,7 @@ public:
 	void ForceLightning( int iClass = 0 );
 
 private:
+	void SyncInitialTimeOfDay();
 	void UpdateTargetFromEntity();
 	void UpdateBlend();
 	void UpdateCelestial();
@@ -106,6 +108,7 @@ private:
 	float GetStrikeEnvelope( float flTime, bool bChannel ) const;
 
 	bool m_bActive;
+	bool m_bPendingInitialTimeSync;
 
 	// blending
 	WeatherParams_t m_Current;

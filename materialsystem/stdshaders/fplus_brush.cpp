@@ -30,10 +30,15 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 		SHADER_PARAM( BUMPTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "" )
 		SHADER_PARAM( BUMPMAP2, SHADER_PARAM_TYPE_TEXTURE, "", "Second normal map for WVT" )
 		SHADER_PARAM( BUMPFRAME2, SHADER_PARAM_TYPE_INTEGER, "0", "Frame for $bumpmap2" )
+		SHADER_PARAM( PBRBUMPMAP, SHADER_PARAM_TYPE_TEXTURE, "", "Auto-discovered PBR normal map (Mode 2 PBR only)" )
 		SHADER_PARAM( SSBUMP, SHADER_PARAM_TYPE_BOOL, "0", "Self-shadowed bump map" )
 
 		SHADER_PARAM( BLENDMODULATETEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "WVT blend modulation map" )
 		SHADER_PARAM( BLENDMASKTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "" )
+		SHADER_PARAM( MASKEDBLENDING, SHADER_PARAM_TYPE_BOOL, "0", "WVT masked blending mode" )
+		SHADER_PARAM( SEAMLESS_SCALE, SHADER_PARAM_TYPE_FLOAT, "0.0", "World-space triplanar seamless texture scale" )
+		SHADER_PARAM( BASETEXTURENOENVMAP, SHADER_PARAM_TYPE_BOOL, "0", "Disable envmap on layer 1" )
+		SHADER_PARAM( BASETEXTURE2NOENVMAP, SHADER_PARAM_TYPE_BOOL, "0", "Disable envmap on layer 2" )
 
 		SHADER_PARAM( DETAIL, SHADER_PARAM_TYPE_TEXTURE, "", "Detail texture" )
 		SHADER_PARAM( DETAILFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "Detail frame" )
@@ -112,6 +117,8 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			params[ ALPHATESTREFERENCE ]->SetFloatValue( 0.5f );
 		if ( !params[ ENVMAP_TOD_BLEND ]->IsDefined() )
 			params[ ENVMAP_TOD_BLEND ]->SetFloatValue( -1.0f );
+		if ( !params[ FRESNELREFLECTION ]->IsDefined() )
+			params[ FRESNELREFLECTION ]->SetFloatValue( 1.0f );
 
 		// Auto-populate PBR defaults using HL2RPM's material heuristic table ($surfaceprop / path / $envmap)
 		pbrParms_t pbr;
@@ -150,10 +157,15 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			LoadBumpMap( BUMPMAP );
 		if ( params[ BUMPMAP2 ]->IsDefined() )
 			LoadBumpMap( BUMPMAP2 );
+		if ( params[ PBRBUMPMAP ]->IsDefined() )
+			LoadBumpMap( PBRBUMPMAP );
 		if ( params[ BLENDMODULATETEXTURE ]->IsDefined() )
 			LoadTexture( BLENDMODULATETEXTURE );
 		if ( params[ DETAIL ]->IsDefined() )
-			LoadTexture( DETAIL );
+		{
+			const int nDetMode = params[ DETAILBLENDMODE ]->IsDefined() ? params[ DETAILBLENDMODE ]->GetIntValue() : 0;
+			LoadTexture( DETAIL, ( nDetMode != 0 ) ? TEXTUREFLAGS_SRGB : 0 );
+		}
 		if ( params[ MRAOTEXTURE ]->IsDefined() )
 			LoadTexture( MRAOTEXTURE );
 		if ( params[ ENVMAPMASK ]->IsDefined() )
@@ -177,13 +189,17 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 	{
 		const bool bFlashlight = UsingFlashlight( params );
 		const bool bBase2 = params[ BASETEXTURE2 ]->IsTexture() || params[ HDTEXTURE2 ]->IsTexture();
-		const bool bBump = params[ BUMPMAP ]->IsTexture();
+		const bool bStockBump = params[ BUMPMAP ]->IsTexture();
+		const bool bPBRBump = !bStockBump && params[ PBRBUMPMAP ]->IsTexture();
+		const bool bAnyBump = bStockBump || bPBRBump;
 		const bool bBump2 = bBase2 && params[ BUMPMAP2 ]->IsTexture();
-		const bool bSSBump = bBump && params[ SSBUMP ]->IsDefined() && ( params[ SSBUMP ]->GetIntValue() != 0 );
+		const bool bSSBump = bStockBump && params[ SSBUMP ]->IsDefined() && ( params[ SSBUMP ]->GetIntValue() != 0 );
 		const bool bBlendMod = bBase2 && params[ BLENDMODULATETEXTURE ]->IsTexture();
 		const bool bDetail = params[ DETAIL ]->IsTexture();
+		const int nDetailBlendMode = params[ DETAILBLENDMODE ]->IsDefined() ? params[ DETAILBLENDMODE ]->GetIntValue() : 0;
 		const bool bMRAO = params[ MRAOTEXTURE ]->IsTexture();
 		const bool bEnvMask = !bBase2 && params[ ENVMAPMASK ]->IsTexture();
+		const bool bHasVertexColor = bBase2 || bBump2 || IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR );
 		const bool bAlphaTest = IS_FLAG_SET( MATERIAL_VAR_ALPHATEST );
 		const bool bOrigTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 		const bool bAlphaMod = IsAlphaModulating();
@@ -242,7 +258,7 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, true );
 			}
-			if ( bBump )
+			if ( bAnyBump )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
@@ -250,7 +266,7 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, bDetail && ( nDetailBlendMode != 0 ) );
 			if ( bBlendMod )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
@@ -262,24 +278,33 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			// Shared Forward+ samplers s7..s14 (s15 strictly UNUSED!)
 			FPlus_SetupSharedShadowSamplers( pShaderShadow, bFlashlight );
 
+			// s12: Valve HDR/LDR Lightmap (TEXTURE_LIGHTMAP_BUMPED or TEXTURE_LIGHTMAP) when !FLASHLIGHT
+			if ( !bFlashlight )
+			{
+				pShaderShadow->EnableTexture( SHADER_SAMPLER12, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER12, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
+			}
+
 			unsigned int vFlags = VERTEX_POSITION | VERTEX_NORMAL;
-			if ( bBump )
+			if ( bAnyBump )
 				vFlags |= VERTEX_TANGENT_SPACE;
-			if ( bBase2 || IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) )
+			if ( bHasVertexColor )
 				vFlags |= VERTEX_COLOR;
 
-			int texDims[2] = { 2, 2 };
-			pShaderShadow->VertexShaderVertexFormat( vFlags, 1, texDims, 0 );
+			const int numTexCoords = bStockBump ? 3 : 2;
+			pShaderShadow->VertexShaderVertexFormat( vFlags, numTexCoords, NULL, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( fplus_brush_vs30 );
-			SET_STATIC_VERTEX_SHADER_COMBO( TANGENTSPACE, bBump ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( TANGENTSPACE, bAnyBump ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( BUMPED_LM, bStockBump ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER_COMBO( BLENDED, bBase2 ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER_COMBO( BLENDMODULATE, bBlendMod ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER_COMBO( DETAIL, bDetail ? 1 : 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, bHasVertexColor ? 1 : 0 );
 			SET_STATIC_VERTEX_SHADER( fplus_brush_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( fplus_brush_ps30 );
-			SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP, bBump ? ( bSSBump ? 2 : 1 ) : 0 );
+			SET_STATIC_PIXEL_SHADER_COMBO( BUMPMAP, bAnyBump ? ( bSSBump ? 2 : 1 ) : 0 );
 			SET_STATIC_PIXEL_SHADER_COMBO( BLENDED, bBase2 ? 1 : 0 );
 			SET_STATIC_PIXEL_SHADER_COMBO( BLENDMODULATE, bBlendMod ? 1 : 0 );
 			SET_STATIC_PIXEL_SHADER_COMBO( ALPHATEST, bAlphaTest ? 1 : 0 );
@@ -292,8 +317,10 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			pShaderAPI->SetDefaultState();
 
 			const forwardPlusData_t &fp = GetDeferredExt()->GetForwardPlusData();
-			const int iShadingMode = clamp( fp.iShadingMode, 0, 1 );
+			const int iShadingMode = clamp( fp.iShadingMode, 0, 2 );
 			const int iPixelFog = pShaderAPI->GetPixelFogCombo();
+			const bool bUsePBRDelit = ( iShadingMode == 2 && fp.bUsePBRDelit );
+			const bool bUseBumpNormal = ( bStockBump || ( bPBRBump && iShadingMode == 2 ) );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( fplus_brush_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( fplus_brush_vs30 );
@@ -303,8 +330,8 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, iPixelFog );
 			SET_DYNAMIC_PIXEL_SHADER( fplus_brush_ps30 );
 
-			// Bind per-material textures s0..s6
-			if ( params[ HDTEXTURE ]->IsTexture() )
+			// Bind per-material textures s0..s6 ($hdtexture & $pbrbumpmap strictly gated to Mode 2 PBR!)
+			if ( bUsePBRDelit && params[ HDTEXTURE ]->IsTexture() )
 				BindTexture( SHADER_SAMPLER0, HDTEXTURE, FRAME );
 			else if ( params[ BASETEXTURE ]->IsTexture() )
 				BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
@@ -313,13 +340,20 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 
 			if ( bBase2 )
 			{
-				if ( params[ HDTEXTURE2 ]->IsTexture() )
+				if ( bUsePBRDelit && params[ HDTEXTURE2 ]->IsTexture() )
 					BindTexture( SHADER_SAMPLER1, HDTEXTURE2, FRAME2 );
-				else
+				else if ( params[ BASETEXTURE2 ]->IsTexture() )
 					BindTexture( SHADER_SAMPLER1, BASETEXTURE2, FRAME2 );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_GREY );
 			}
-			if ( bBump )
+			if ( bStockBump )
 				BindTexture( SHADER_SAMPLER2, BUMPMAP, BUMPFRAME );
+			else if ( bPBRBump && iShadingMode == 2 )
+				BindTexture( SHADER_SAMPLER2, PBRBUMPMAP );
+			else if ( bAnyBump )
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_NORMALMAP_FLAT );
+
 			if ( bBump2 )
 				BindTexture( SHADER_SAMPLER3, BUMPMAP2, BUMPFRAME2 );
 			else if ( bEnvMask )
@@ -332,10 +366,16 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_GREY );
 			if ( bBlendMod )
 				BindTexture( SHADER_SAMPLER5, BLENDMODULATETEXTURE );
-			if ( bMRAO && iShadingMode == 1 )
+			if ( bMRAO && iShadingMode == 2 )
 				BindTexture( SHADER_SAMPLER6, MRAOTEXTURE );
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
+
+			// Bind Valve Lightmap on s12 when !FLASHLIGHT
+			if ( !bFlashlight )
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, bStockBump ? TEXTURE_LIGHTMAP_BUMPED : TEXTURE_LIGHTMAP );
+			}
 
 			// Vertex shader texture transforms
 			SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, BASETEXTURETRANSFORM );
@@ -350,7 +390,7 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 				else
 					SetVertexShaderTextureScaledTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_6, BASETEXTURETRANSFORM, DETAILSCALE );
 			}
-			if ( bBump )
+			if ( bAnyBump )
 			{
 				if ( params[ BUMPTRANSFORM ]->IsDefined() )
 					SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_8, BUMPTRANSFORM );
@@ -395,14 +435,14 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			};
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
 
-			// c3: DetailTint + DetailBlendMode
+			// c3: DetailTint (RAW LINEAR on LightmappedGeneric!) + DetailBlendMode
 			float detTint[3] = { 1.0f, 1.0f, 1.0f };
 			params[ DETAILTINT ]->GetVecValue( detTint, 3 );
 			const float c3[4] = {
-				FPlus_SRGBToLinear( detTint[0] ),
-				FPlus_SRGBToLinear( detTint[1] ),
-				FPlus_SRGBToLinear( detTint[2] ),
-				(float)params[ DETAILBLENDMODE ]->GetIntValue()
+				detTint[0],
+				detTint[1],
+				detTint[2],
+				(float)nDetailBlendMode
 			};
 			pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
 
@@ -415,39 +455,55 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
 
 			const bool bBaseAlphaEnv = IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK ) || ( params[ BASEALPHAENVMAPMASK ]->GetIntValue() != 0 );
-			const bool bNormAlphaEnv = bBump && ( IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) || ( params[ NORMALMAPALPHAENVMAPMASK ]->GetIntValue() != 0 ) );
+			const bool bNormAlphaEnv = bStockBump && ( IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) || ( params[ NORMALMAPALPHAENVMAPMASK ]->GetIntValue() != 0 ) );
 			const float c5[4] = {
 				(float)Max( params[ PBR_SHADINGMODEL ]->GetIntValue(), 0 ),
 				clamp( params[ PBR_TRANSMISSION ]->GetFloatValue(), 0.0f, 1.0f ),
-				( bBump && !bSSBump && params[ PBR_GLOSSMASK ]->GetIntValue() != 0 ) ? 1.0f : 0.0f,
+				( bUseBumpNormal && !bSSBump && params[ PBR_GLOSSMASK ]->GetIntValue() != 0 ) ? 1.0f : 0.0f,
 				bBaseAlphaEnv ? 1.0f : 0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 5, c5, 1, true );
 
-			// c6: Phong params
-			const bool bPhong = ( params[ PHONG ]->GetIntValue() != 0 );
+			// c6: Phong params — Mode 0 (Vanilla) = ZERO synthetic Phong; Mode 1 (Source Phong) = authored or subtle bumped Phong!
+			const bool bVMTPhong = ( params[ PHONG ]->GetIntValue() != 0 );
+			float flPhongExp = Max( params[ PHONGEXPONENT ]->GetFloatValue(), 1.0f );
+			float flPhongBoost = 0.0f;
+			if ( iShadingMode == 1 )
+			{
+				if ( bVMTPhong )
+				{
+					flPhongBoost = Max( params[ PHONGBOOST ]->GetFloatValue(), 0.0f );
+				}
+				else if ( bStockBump )
+				{
+					// Subtle, energy-conservative Source Blinn-Phong on bumped brushes (never chrome-plastic!)
+					flPhongExp = clamp( 14.0f + params[ PHONG_EXP ]->GetFloatValue() * 32.0f, 14.0f, 48.0f );
+					flPhongBoost = 0.22f;
+				}
+			}
 			const float c6[4] = {
-				Max( params[ PHONGEXPONENT ]->GetFloatValue(), 1.0f ),
-				bPhong ? Max( params[ PHONGBOOST ]->GetFloatValue(), 0.0f ) : 0.0f,
+				flPhongExp,
+				flPhongBoost,
 				bNormAlphaEnv ? 1.0f : 0.0f,
 				( params[ PBR_GLASSMASK ]->GetIntValue() != 0 ) ? 1.0f : 0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 6, c6, 1, true );
 
-			// c7: Fresnel ranges + envmapFresnel
+			// c7: Fresnel ranges + exact Valve $fresnelreflection (default 1.0!)
 			float fresRanges[3] = { 0.04f, 0.5f, 1.0f };
 			params[ PHONGFRESNELRANGES ]->GetVecValue( fresRanges, 3 );
-			const float c7[4] = { fresRanges[0], fresRanges[1], fresRanges[2], params[ ENVMAPFRESNEL ]->GetFloatValue() };
+			const float flFresnelRefl = clamp( params[ FRESNELREFLECTION ]->GetFloatValue(), 0.0f, 1.0f );
+			const float c7[4] = { fresRanges[0], fresRanges[1], fresRanges[2], flFresnelRefl };
 			pShaderAPI->SetPixelShaderConstant( 7, c7, 1, true );
 
-			// c8: Envmap tint + hasEnvmap (only true in Phong when material authored $envmap/$envmap_a; PBR always uses ToD PCC!)
+			// c8: Envmap tint (RAW LINEAR on LightmappedGeneric!) + hasEnvmap
 			float envTint[3] = { 1.0f, 1.0f, 1.0f };
 			params[ ENVMAPTINT ]->GetVecValue( envTint, 3 );
 			const bool bHasEnvmap = params[ ENVMAP ]->IsTexture() || params[ ENVMAP_A ]->IsTexture();
 			const float c8[4] = {
-				FPlus_SRGBToLinear( envTint[0] ),
-				FPlus_SRGBToLinear( envTint[1] ),
-				FPlus_SRGBToLinear( envTint[2] ),
+				envTint[0],
+				envTint[1],
+				envTint[2],
 				bHasEnvmap ? 1.0f : 0.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 8, c8, 1, true );
@@ -475,8 +531,22 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			SetModulationPixelShaderDynamicState_LinearColorSpace( 14 );
 
 			const float flUseBaseAlpha = ( bOrigTranslucent || bAlphaTest ) ? 1.0f : 0.0f;
-			const float c15[4] = { bMRAO ? 1.0f : 0.0f, flUseBaseAlpha, 0.0f, 0.0f };
+			const float flSeamlessScale = Max( params[ SEAMLESS_SCALE ]->GetFloatValue(), 0.0f );
+			const float c15[4] = {
+				( bMRAO && iShadingMode == 2 ) ? 1.0f : 0.0f,
+				flUseBaseAlpha,
+				flSeamlessScale,
+				bStockBump ? 1.0f : 0.0f
+			};
 			pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
+
+			const float c16[4] = {
+				bUseBumpNormal ? 1.0f : 0.0f,
+				( params[ BASETEXTURENOENVMAP ]->GetIntValue() != 0 ) ? 1.0f : 0.0f,
+				( params[ BASETEXTURE2NOENVMAP ]->GetIntValue() != 0 ) ? 1.0f : 0.0f,
+				( params[ MASKEDBLENDING ]->GetIntValue() != 0 ) ? 1.0f : 0.0f
+			};
+			pShaderAPI->SetPixelShaderConstant( 16, c16, 1, true );
 
 			pShaderAPI->SetPixelShaderFogParams( 27 );
 		}

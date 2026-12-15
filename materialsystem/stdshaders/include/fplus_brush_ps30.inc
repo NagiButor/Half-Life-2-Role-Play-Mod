@@ -103,7 +103,7 @@ public:
 	{
 		Assert( m_bBUMPMAP && m_bBLENDED && m_bBLENDMODULATE && m_bALPHATEST && m_bNOCULL && m_bFLASHLIGHT );
 		AssertMsg( !( !m_nBLENDED && m_nBLENDMODULATE ), "Invalid combo combination ( !BLENDED && BLENDMODULATE )" );
-		return ( 4 * m_nBUMPMAP ) + ( 12 * m_nBLENDED ) + ( 24 * m_nBLENDMODULATE ) + ( 48 * m_nALPHATEST ) + ( 96 * m_nNOCULL ) + ( 192 * m_nFLASHLIGHT ) + 0;
+		return ( 6 * m_nBUMPMAP ) + ( 18 * m_nBLENDED ) + ( 36 * m_nBLENDMODULATE ) + ( 72 * m_nALPHATEST ) + ( 144 * m_nNOCULL ) + ( 288 * m_nFLASHLIGHT ) + 0;
 	}
 };
 
@@ -121,7 +121,7 @@ class fplus_brush_ps30_Dynamic_Index
 public:
 	void SetSHADING_MODE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nSHADING_MODE = i;
 #ifdef _DEBUG
 		m_bSHADING_MODE = true;
@@ -150,7 +150,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bSHADING_MODE && m_bPIXELFOGTYPE );
-		return ( 1 * m_nSHADING_MODE ) + ( 2 * m_nPIXELFOGTYPE ) + 0;
+		return ( 1 * m_nSHADING_MODE ) + ( 3 * m_nPIXELFOGTYPE ) + 0;
 	}
 };
 

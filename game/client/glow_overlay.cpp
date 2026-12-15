@@ -518,7 +518,7 @@ void CGlowOverlay::DrawOverlays( bool bCacheFullSceneState )
 		// Forward+ dynamic sky draws the moving sun itself (time of day, clouds, storms), so the old one stays hidden
 		if ( pOverlay->m_bDirectional && pOverlay->m_bInSky )
 		{
-			if ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
+			if ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() && !ForwardPlusSky_ShouldUseStockValveSky() )
 				continue;
 
 			if ( GetWeatherSystem()->IsActive() )

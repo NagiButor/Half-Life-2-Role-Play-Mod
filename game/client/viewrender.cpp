@@ -485,7 +485,8 @@ enum FPlusShadowViewType_t
 {
 	FPLUS_VIEW_CSM = 0,
 	FPLUS_VIEW_LAMP,
-	FPLUS_VIEW_RAIN
+	FPLUS_VIEW_RAIN,
+	FPLUS_VIEW_ORIG_SUN
 };
 
 class CForwardPlusCSMView : public CRendering3dView
@@ -506,6 +507,7 @@ public:
 	void SetupCSM( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pNullRT, ITexture *pDepthAtlas, const ForwardPlus_CSMCascadeView_t &cv );
 	void SetupLamp( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pNullRT, ITexture *pDepthAtlas, const ForwardPlus_LampShadowView_t &lv );
 	void SetupRain( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pNullRT, ITexture *pDepthAtlas, const ForwardPlus_RainMapView_t &rv );
+	void SetupOrigSun( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pNullRT, ITexture *pDepthAtlas, const ForwardPlus_OrigSunView_t &ov );
 	void Draw();
 
 private:
@@ -521,9 +523,17 @@ private:
 	ForwardPlus_CSMCascadeView_t m_csmView;
 	ForwardPlus_LampShadowView_t m_lampView;
 	ForwardPlus_RainMapView_t    m_rainView;
+	ForwardPlus_OrigSunView_t    m_origSunView;
 };
 
 static bool s_bDrawForwardPlus2DSky = false;
+
+static inline bool ShouldDrawForwardPlusDynamicSky()
+{
+	return ForwardPlus_IsEnabled()
+		&& ForwardPlusSky_IsActive()
+		&& !ForwardPlusSky_ShouldUseStockValveSky();
+}
 
 //-----------------------------------------------------------------------------
 // Freeze frame. Redraws the frame at which it was enabled.
@@ -1580,7 +1590,7 @@ void CViewRender::ViewDrawScene( bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxV
 	}
 
 	const bool bSavedFPlus2DSky = s_bDrawForwardPlus2DSky;
-	if ( viewID == VIEW_MAIN && drawSkybox && ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
+	if ( viewID == VIEW_MAIN && drawSkybox && ShouldDrawForwardPlusDynamicSky() )
 	{
 		// Forward+ renders its own dynamic ToD / preset 2D skybox right before DrawWorld
 		drawSkybox = false;
@@ -1733,7 +1743,17 @@ static void GetFogColor( fogparams_t *pFogParams, float *pColor )
 
 	if ( !fog_override.GetInt() && ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
 	{
-		ForwardPlusSky_GetFogColorSRGB( pColor );
+		const float flShift = ForwardPlusSky_GetShiftAmount();
+		if ( flShift > 0.001f )
+		{
+			float skyFogSRGB[3];
+			if ( ForwardPlusSky_GetFogColorSRGB( skyFogSRGB ) )
+			{
+				pColor[0] = Lerp( flShift, pColor[0], skyFogSRGB[0] );
+				pColor[1] = Lerp( flShift, pColor[1], skyFogSRGB[1] );
+				pColor[2] = Lerp( flShift, pColor[2], skyFogSRGB[2] );
+			}
+		}
 	}
 }
 
@@ -1928,9 +1948,23 @@ static void GetSkyboxFogColor( float *pColor )
 	if ( !fog_override.GetInt() )
 	{
 		if ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
-			ForwardPlusSky_GetFogColorSRGB( pColor );
-		else
+		{
+			const float flShift = ForwardPlusSky_GetShiftAmount();
+			if ( flShift > 0.001f )
+			{
+				float skyFogSRGB[3];
+				if ( ForwardPlusSky_GetFogColorSRGB( skyFogSRGB ) )
+				{
+					pColor[0] = Lerp( flShift, pColor[0], skyFogSRGB[0] );
+					pColor[1] = Lerp( flShift, pColor[1], skyFogSRGB[1] );
+					pColor[2] = Lerp( flShift, pColor[2], skyFogSRGB[2] );
+				}
+			}
+		}
+		else if ( !ForwardPlus_IsEnabled() )
+		{
 			WeatherRender_GetSkyboxFogColor( pColor );
+		}
 	}
 }
 
@@ -5640,22 +5674,28 @@ void CRendering3dView::EnableWorldFog( void )
 		float flEnd = GetFogEnd( pFogParams );
 		float flMaxDensity = GetFogMaxDensity( pFogParams );
 
-		// HL2RPM: the map's fog color is a fixed daylight color - with the weather / Forward+ sky system
-		// the distant world fades into the current sky light instead
+		// HL2RPM Wave 3: Preserve Valve's native C_FogController (incl. fogblend=1/fogcolor2, start/end/maxdensity)
+		// 100% untouched at native ToD (wShift <= 0.001), smoothly lerping toward ToD/weather fog when shifted!
 		if ( !fog_override.GetInt() )
 		{
 			if ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
 			{
-				ForwardPlusSky_GetFogColorSRGB( fogColor );
-				const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
-				if ( sky.flFogMaxDensity > 0.01f && sky.flFogEnd > sky.flFogStart )
+				const float flShift = ForwardPlusSky_GetShiftAmount();
+				if ( flShift > 0.001f )
 				{
-					flStart = MIN( flStart, sky.flFogStart );
-					flEnd = MIN( flEnd, sky.flFogEnd );
-					flMaxDensity = MAX( flMaxDensity, sky.flFogMaxDensity );
+					const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
+					if ( sky.flFogMaxDensity > 0.01f && sky.flFogEnd > sky.flFogStart )
+					{
+						const float flTargetStart   = MIN( flStart, sky.flFogStart );
+						const float flTargetEnd     = MIN( flEnd, sky.flFogEnd );
+						const float flTargetMaxDens = MAX( flMaxDensity, sky.flFogMaxDensity );
+						flStart      = Lerp( flShift, flStart, flTargetStart );
+						flEnd        = Lerp( flShift, flEnd, flTargetEnd );
+						flMaxDensity = Lerp( flShift, flMaxDensity, flTargetMaxDens );
+					}
 				}
 			}
-			else
+			else if ( !ForwardPlus_IsEnabled() )
 			{
 				WeatherRender_GetSkyboxFogColor( fogColor );
 			}
@@ -5668,15 +5708,16 @@ void CRendering3dView::EnableWorldFog( void )
 	}
 	else if ( !fog_override.GetInt() && ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
 	{
+		const float flShift = ForwardPlusSky_GetShiftAmount();
 		const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
 		float fogColor[3];
-		if ( sky.flFogMaxDensity > 0.01f && sky.flFogEnd > sky.flFogStart && ForwardPlusSky_GetFogColorSRGB( fogColor ) )
+		if ( flShift > 0.001f && sky.flFogMaxDensity > 0.01f && sky.flFogEnd > sky.flFogStart && ForwardPlusSky_GetFogColorSRGB( fogColor ) )
 		{
 			pRenderContext->FogMode( MATERIAL_FOG_LINEAR );
 			pRenderContext->FogColor3fv( fogColor );
 			pRenderContext->FogStart( sky.flFogStart );
 			pRenderContext->FogEnd( sky.flFogEnd );
-			pRenderContext->FogMaxDensity( sky.flFogMaxDensity );
+			pRenderContext->FogMaxDensity( sky.flFogMaxDensity * flShift );
 		}
 		else
 		{
@@ -5825,10 +5866,14 @@ void CSkyboxView::Enable3dSkyboxFog( void )
 		float flMaxDensity = GetSkyboxFogMaxDensity();
 		if ( !fog_override.GetInt() && ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
 		{
-			const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
-			// Preserve distant 3D skybox pine card & mountain silhouettes while blending into ToD horizon
-			const float flCap = ( sky.flFogMaxDensity > 0.01f ) ? MIN( sky.flFogMaxDensity, 0.78f ) : 0.72f;
-			flMaxDensity = MIN( flMaxDensity, flCap );
+			const float flShift = ForwardPlusSky_GetShiftAmount();
+			if ( flShift > 0.001f )
+			{
+				const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
+				// Preserve distant 3D skybox pine card & mountain silhouettes while blending into shifted ToD horizon
+				const float flCap = ( sky.flFogMaxDensity > 0.01f ) ? MIN( sky.flFogMaxDensity, 0.78f ) : 0.72f;
+				flMaxDensity = Lerp( flShift, flMaxDensity, MIN( flMaxDensity, flCap ) );
+			}
 		}
 		pRenderContext->FogMode( MATERIAL_FOG_LINEAR );
 		pRenderContext->FogColor3fv( fogColor );
@@ -5988,7 +6033,7 @@ void CSkyboxView::DrawInternal( view_id_t iSkyBoxViewID, bool bInvokePreAndPostR
 	if ( ForwardPlus_IsEnabled() )
 	{
 		ForwardPlus_Commit3DSkyboxView( *this );
-		if ( ForwardPlusSky_IsActive() )
+		if ( ShouldDrawForwardPlusDynamicSky() )
 		{
 			GPUPROF_SCOPE( "FPlus_Sky" );
 			ForwardPlus_DrawDynamicSky( *this );
@@ -6110,7 +6155,7 @@ bool CSkyboxView::Setup( const CViewSetup &view, int *pClearFlags, SkyboxVisibil
 	}
 	else
 #endif
-	if( r_skybox.GetBool() && !( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() ) )
+	if( r_skybox.GetBool() && !ShouldDrawForwardPlusDynamicSky() )
 	{
 		m_DrawFlags |= DF_DRAWSKYBOX;
 	}
@@ -6348,12 +6393,28 @@ void CForwardPlusCSMView::SetupRain( const CViewSetup &shadowViewIn, const Vecto
 	m_rainView = rv;
 }
 
+void CForwardPlusCSMView::SetupOrigSun( const CViewSetup &shadowViewIn, const Vector &vecVisOrigin, ITexture *pNullRT, ITexture *pDepthAtlas, const ForwardPlus_OrigSunView_t &ov )
+{
+	BaseClass::Setup( shadowViewIn );
+	m_eType = FPLUS_VIEW_ORIG_SUN;
+	m_vecVisOrigin = vecVisOrigin;
+	m_pNullRT = pNullRT;
+	m_pDepthAtlas = pDepthAtlas;
+	m_iSlot = 0;
+	m_flSlopeBias = ov.flSlopeBias;
+	m_flConstBias = ov.flConstBias;
+	m_iExcludeEntIndex = -1;
+	m_bStaticOnly = true;
+	m_origSunView = ov;
+}
+
 void CForwardPlusCSMView::Draw()
 {
 	VPROF_BUDGET( "CForwardPlusCSMView::Draw", VPROF_BUDGETGROUP_SHADOW_DEPTH_TEXTURING );
 
 	const char *pszProfPass = ( m_eType == FPLUS_VIEW_CSM ) ? "FPlus_CSM4"
-		: ( ( m_eType == FPLUS_VIEW_LAMP ) ? "FPlus_Lamps" : "FPlus_RainMap" );
+		: ( ( m_eType == FPLUS_VIEW_LAMP ) ? "FPlus_Lamps"
+		: ( ( m_eType == FPLUS_VIEW_ORIG_SUN ) ? "FPlus_OrigSun" : "FPlus_RainMap" ) );
 	GPUPROF_SCOPE( pszProfPass );
 
 	int savedViewID = g_CurrentViewID;
@@ -6388,15 +6449,46 @@ void CForwardPlusCSMView::Draw()
 			ForwardPlus_RecordLampShadowMatrix( m_iSlot, m_lampView, matW2P );
 		else if ( m_eType == FPLUS_VIEW_RAIN )
 			ForwardPlus_RecordRainMapMatrix( m_rainView, matW2P );
+		else if ( m_eType == FPLUS_VIEW_ORIG_SUN )
+			ForwardPlus_RecordOrigSunMatrix( m_origSunView, matW2P );
 	}
 
 	SetupCurrentView( origin, angles, VIEW_SHADOW_DEPTH_TEXTURE );
 
 	MDLCACHE_CRITICAL_SECTION();
 
-	const int iForceLeaf = enginetrace ? enginetrace->GetLeafContainingPoint( m_vecVisOrigin ) : -1;
+	// For 1-time static _rt_FPlusOrigSunDepth bake, open all playable areaportals (excluding 3D skybox area)
+	// so static props across the entire map are captured regardless of spawn-room areaportals!
+	unsigned char **ppAreaBits = NULL;
+	unsigned char *pSavedAreaBits = NULL;
+	unsigned char allPlayableAreaBits[32];
+	if ( m_eType == FPLUS_VIEW_ORIG_SUN )
+	{
+		ppAreaBits = render->GetAreaBits();
+		if ( ppAreaBits )
+		{
+			pSavedAreaBits = *ppAreaBits;
+			memset( allPlayableAreaBits, 0xFF, sizeof( allPlayableAreaBits ) );
+			if ( C_BasePlayer *pPl = C_BasePlayer::GetLocalPlayer() )
+			{
+				const int iSkyArea = pPl->m_Local.m_skybox3d.area;
+				if ( iSkyArea >= 0 && iSkyArea < 255 )
+					allPlayableAreaBits[ iSkyArea >> 3 ] &= ~( 1 << ( iSkyArea & 7 ) );
+			}
+			*ppAreaBits = allPlayableAreaBits;
+		}
+	}
+
+	const int iForceLeaf = ( m_eType == FPLUS_VIEW_ORIG_SUN )
+		? -1
+		: ( enginetrace ? enginetrace->GetLeafContainingPoint( m_vecVisOrigin ) : -1 );
 	BuildWorldRenderLists( true, iForceLeaf, false, true );
 	BuildRenderableRenderLists( VIEW_SHADOW_DEPTH_TEXTURE );
+
+	if ( ppAreaBits )
+	{
+		*ppAreaBits = pSavedAreaBits;
+	}
 
 	m_DrawFlags = m_pMainView->GetBaseDrawFlags() | DF_RENDER_UNDERWATER | DF_RENDER_ABOVEWATER | DF_SHADOW_DEPTH_MAP;
 
@@ -6423,11 +6515,13 @@ void CForwardPlusCSMView::Draw()
 		s_r_drawdecals.SetValue( iOldDrawDecals );
 
 	// Static props + brush entities + dynamic models (+ full-body local player for CSM!)
+	// Note: 1-time static _rt_FPlusOrigSunDepth draws ONLY static world + prop_static (NO dynamic entities/doors!)
+	const bool bDrawBrush   = ( m_eType != FPLUS_VIEW_ORIG_SUN );
 	const bool bDrawDynamic = !m_bStaticOnly;
 	ForwardPlus_SetRenderingCSM( ( m_eType == FPLUS_VIEW_CSM ) && bDrawDynamic );
 	ForwardPlus_SetShadowExcludeEntIndex( m_iExcludeEntIndex );
 	modelrender->ForcedMaterialOverride( NULL, OVERRIDE_DEPTH_WRITE );
-	DrawOpaqueRenderablesSimple( DEPTH_MODE_SHADOW, true, true, bDrawDynamic );
+	DrawOpaqueRenderablesSimple( DEPTH_MODE_SHADOW, bDrawBrush, true, bDrawDynamic );
 	modelrender->ForcedMaterialOverride( 0 );
 	ForwardPlus_SetShadowExcludeEntIndex( -1 );
 	ForwardPlus_SetRenderingCSM( false );
@@ -6454,6 +6548,39 @@ void CViewRender::RenderForwardPlusCSM( const CViewSetup &mainView )
 {
 	if ( !ForwardPlus_IsEnabled() )
 		return;
+
+	// 0. Wave 3: 1-Time Static Original-Sun Depth Map (4096x4096, rendered ONCE per map load, 0.00 ms/frame thereafter!)
+	ITexture *pOrigSunDepth = ForwardPlus_GetOrigSunDepthTexture();
+	ITexture *pOrigSunNull  = ForwardPlus_GetOrigSunNullTexture();
+	if ( pOrigSunDepth && pOrigSunNull )
+	{
+		ForwardPlus_OrigSunView_t ov;
+		if ( ForwardPlus_PrepareOrigSunDepth( mainView, ov ) && ov.bShouldDraw )
+		{
+			CViewSetup origSunView;
+			origSunView.x = 0;
+			origSunView.y = 0;
+			origSunView.width = ov.iResolution;
+			origSunView.height = ov.iResolution;
+			origSunView.fov = 90.0f;
+			origSunView.fovViewmodel = 90.0f;
+			origSunView.m_flAspectRatio = 1.0f;
+			origSunView.m_bOrtho = true;
+			origSunView.m_OrthoLeft = -ov.flHalfExtent;
+			origSunView.m_OrthoRight = ov.flHalfExtent;
+			origSunView.m_OrthoTop = -ov.flHalfExtent;
+			origSunView.m_OrthoBottom = ov.flHalfExtent;
+			origSunView.origin = ov.vecOrigin;
+			origSunView.angles = ov.angSun;
+			origSunView.zNear = ov.flZNear;
+			origSunView.zFar = ov.flZFar;
+			origSunView.m_bDoBloomAndToneMapping = false;
+
+			CRefPtr<CForwardPlusCSMView> pOrigSunView = new CForwardPlusCSMView( this );
+			pOrigSunView->SetupOrigSun( origSunView, mainView.origin, pOrigSunNull, pOrigSunDepth, ov );
+			AddViewToScene( pOrigSunView );
+		}
+	}
 
 	// 1. Unified 4-Cascade CSM Atlas (4096x4096 2x2)
 	ITexture *pCSMAtlas = ForwardPlus_GetCSMAtlasTexture();
@@ -6917,22 +7044,24 @@ void CBaseWorldView::DrawExecute( float waterHeight, view_id_t viewID, float wat
 
 	ERenderDepthMode DepthMode = DEPTH_MODE_NORMAL;
 	const bool bIsReflectFPlus = ( ( m_DrawFlags & DF_RENDER_REFLECTION ) != 0 )
-		&& ForwardPlus_IsEnabled()
-		&& ForwardPlusSky_IsActive();
+		&& ForwardPlus_IsEnabled();
 
 	if ( bIsReflectFPlus )
 	{
 		ForwardPlus_CommitReflectionView( *this );
-		pRenderContext.GetFrom( materials );
-		const MaterialHeightClipMode_t savedClipMode = pRenderContext->GetHeightClipMode();
-		pRenderContext->SetHeightClipMode( MATERIAL_HEIGHTCLIPMODE_DISABLE );
-		pRenderContext.SafeRelease();
+		if ( ShouldDrawForwardPlusDynamicSky() )
+		{
+			pRenderContext.GetFrom( materials );
+			const MaterialHeightClipMode_t savedClipMode = pRenderContext->GetHeightClipMode();
+			pRenderContext->SetHeightClipMode( MATERIAL_HEIGHTCLIPMODE_DISABLE );
+			pRenderContext.SafeRelease();
 
-		ForwardPlus_DrawDynamicSky( *this );
+			ForwardPlus_DrawDynamicSky( *this );
 
-		pRenderContext.GetFrom( materials );
-		pRenderContext->SetHeightClipMode( savedClipMode );
-		pRenderContext.SafeRelease();
+			pRenderContext.GetFrom( materials );
+			pRenderContext->SetHeightClipMode( savedClipMode );
+			pRenderContext.SafeRelease();
+		}
 	}
 
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
@@ -7956,7 +8085,7 @@ void CAboveWaterView::CReflectionView::Setup( bool bReflectEntities )
 	// NOTE: This will cause us to draw the 2d skybox in the reflection 
 	// (which we want to do instead of drawing the 3d skybox)
 	// In Forward+, DrawExecute renders our mirrored ToD dynamic sky directly into _rt_WaterReflection!
-	if ( !( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() ) )
+	if ( !ShouldDrawForwardPlusDynamicSky() )
 	{
 		m_DrawFlags |= DF_DRAWSKYBOX;
 	}

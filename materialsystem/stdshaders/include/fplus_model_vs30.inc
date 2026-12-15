@@ -69,7 +69,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bTANGENTSPACE && m_bMORPHING_VTEX && m_bTREESWAY && m_bDETAIL );
-		return ( 8 * m_nTANGENTSPACE ) + ( 16 * m_nMORPHING_VTEX ) + ( 32 * m_nTREESWAY ) + ( 64 * m_nDETAIL ) + 0;
+		return ( 16 * m_nTANGENTSPACE ) + ( 32 * m_nMORPHING_VTEX ) + ( 64 * m_nTREESWAY ) + ( 128 * m_nDETAIL ) + 0;
 	}
 };
 
@@ -81,10 +81,12 @@ class fplus_model_vs30_Dynamic_Index
 	unsigned int m_nCOMPRESSED_VERTS : 2;
 	unsigned int m_nSKINNING : 2;
 	unsigned int m_nMORPHING : 2;
+	unsigned int m_nSTATIC_LIGHT : 2;
 #ifdef _DEBUG
 	bool m_bCOMPRESSED_VERTS : 1;
 	bool m_bSKINNING : 1;
 	bool m_bMORPHING : 1;
+	bool m_bSTATIC_LIGHT : 1;
 #endif	// _DEBUG
 public:
 	void SetCOMPRESSED_VERTS( int i )
@@ -114,24 +116,35 @@ public:
 #endif	// _DEBUG
 	}
 
+	void SetSTATIC_LIGHT( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nSTATIC_LIGHT = i;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = true;
+#endif	// _DEBUG
+	}
+
 	fplus_model_vs30_Dynamic_Index(  )
 	{
 		m_nCOMPRESSED_VERTS = 0;
 		m_nSKINNING = 0;
 		m_nMORPHING = 0;
+		m_nSTATIC_LIGHT = 0;
 #ifdef _DEBUG
 		m_bCOMPRESSED_VERTS = false;
 		m_bSKINNING = false;
 		m_bMORPHING = false;
+		m_bSTATIC_LIGHT = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bCOMPRESSED_VERTS && m_bSKINNING && m_bMORPHING );
-		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nSKINNING ) + ( 4 * m_nMORPHING ) + 0;
+		Assert( m_bCOMPRESSED_VERTS && m_bSKINNING && m_bMORPHING && m_bSTATIC_LIGHT );
+		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nSKINNING ) + ( 4 * m_nMORPHING ) + ( 8 * m_nSTATIC_LIGHT ) + 0;
 	}
 };
 
-#define shaderDynamicTest_fplus_model_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING
+#define shaderDynamicTest_fplus_model_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING + vsh_forgot_to_set_dynamic_STATIC_LIGHT
 

@@ -113,6 +113,7 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_iLastShadingMode = -1;
 	m_iLastShadowStyle = -1;
 	m_iLastSkyboxCount = -1;
+	m_bLastShadingModeRu = false;
 	m_bLastShadowStyleRu = false;
 	m_szLastSkyboxPreset[0] = '\0';
 	m_szLastBakeStatus[0] = '\0';
@@ -155,7 +156,7 @@ CVGUILightEditor_Timecycle::CVGUILightEditor_Timecycle( Panel *pParent )
 	m_pComboWeatherPreset = new ComboBox( this, "combo_weather_preset", Min( (int)WEATHER_PRESET_COUNT, 12 ), false );
 	m_pComboWeatherTransition = new ComboBox( this, "combo_weather_transition", ARRAYSIZE( s_WeatherTransitions ), false );
 	m_pComboSkyboxPreset = new ComboBox( this, "combo_skybox_preset", 14, false );
-	m_pComboShadingMode = new ComboBox( this, "combo_shading_mode", 2, false );
+	m_pComboShadingMode = new ComboBox( this, "combo_shading_mode", 3, false );
 	m_pComboShadowStyle = new ComboBox( this, "combo_shadow_style", 2, false );
 
 	m_pCheckAutoWeather = new CheckButton( this, "check_auto_weather", "#HL2RPM_TCE_AutoWeather" );
@@ -194,6 +195,8 @@ void CVGUILightEditor_Timecycle::OpenEditor()
 		m_pLabelShadingMode->SetText( bRu ? L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430 (Forward+)" : L"Shading mode (Forward+)" );
 	if ( m_pLabelShadowStyle )
 		m_pLabelShadowStyle->SetText( bRu ? L"\u0421\u0442\u0438\u043B\u044C \u0442\u0435\u043D\u0435\u0439 \u0441\u043E\u043B\u043D\u0446\u0430" : L"Sun shadow style" );
+	if ( m_pComboShadingMode && m_bLastShadingModeRu != bRu )
+		PopulateShadingModeCombo();
 	if ( m_pComboShadowStyle && m_bLastShadowStyleRu != bRu )
 		PopulateShadowStyleCombo();
 	if ( m_pButtonRebakeGIPCC && !ForwardPlus_IsBaking() )
@@ -485,20 +488,41 @@ void CVGUILightEditor_Timecycle::PopulateCombos()
 	}
 	m_pComboWeatherTransition->SilentActivateItemByRow( 2 );
 
-	// Forward+ shading mode toggle: 0 = Full Source Phong, 1 = Forward+ PBR (GGX)
-	{
-		KeyValues *pPhong = new KeyValues( "item", "value", "0" );
-		m_pComboShadingMode->AddItem( "Full Source Phong", pPhong );
-		pPhong->deleteThis();
-
-		KeyValues *pPBR = new KeyValues( "item", "value", "1" );
-		m_pComboShadingMode->AddItem( "Forward+ PBR (GGX)", pPBR );
-		pPBR->deleteThis();
-	}
-	m_pComboShadingMode->SilentActivateItemByRow( r_forwardplus_shading.GetInt() ? 1 : 0 );
-
+	PopulateShadingModeCombo();
 	PopulateShadowStyleCombo();
 	PopulateSkyboxCombo();
+}
+
+void CVGUILightEditor_Timecycle::PopulateShadingModeCombo()
+{
+	if ( !m_pComboShadingMode )
+		return;
+
+	const bool bPrevRefreshing = m_bRefreshing;
+	m_bRefreshing = true;
+
+	const bool bRu = IsRussianTimecycleUI();
+	m_bLastShadingModeRu = bRu;
+	m_pComboShadingMode->RemoveAll();
+
+	// Forward+ shading mode: 0 = Original Valve (Vanilla), 1 = Source Phong, 2 = Forward+ PBR
+	KeyValues *pValve = new KeyValues( "item", "value", "0" );
+	m_pComboShadingMode->AddItem( bRu ? L"\u041E\u0440\u0438\u0433\u0438\u043D\u0430\u043B Valve (\u0431\u0435\u0437 Phong/PBR)" : L"Original Valve (No Phong/PBR)", pValve );
+	pValve->deleteThis();
+
+	KeyValues *pPhong = new KeyValues( "item", "value", "1" );
+	m_pComboShadingMode->AddItem( L"Source Phong", pPhong );
+	pPhong->deleteThis();
+
+	KeyValues *pPBR = new KeyValues( "item", "value", "2" );
+	m_pComboShadingMode->AddItem( L"Forward+ PBR", pPBR );
+	pPBR->deleteThis();
+
+	const int iShading = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
+	SelectItemByValue( m_pComboShadingMode, VarArgs( "%d", iShading ) );
+	m_iLastShadingMode = iShading;
+
+	m_bRefreshing = bPrevRefreshing;
 }
 
 void CVGUILightEditor_Timecycle::PopulateShadowStyleCombo()
@@ -650,8 +674,8 @@ void CVGUILightEditor_Timecycle::RefreshFromTimecycle()
 		SelectItemByValue( m_pComboSkyboxPreset, pszSafeSky );
 		V_strncpy( m_szLastSkyboxPreset, pszSafeSky, sizeof( m_szLastSkyboxPreset ) );
 
-		const int iShading = r_forwardplus_shading.GetInt() ? 1 : 0;
-		SelectItemByValue( m_pComboShadingMode, iShading ? "1" : "0" );
+		const int iShading = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
+		SelectItemByValue( m_pComboShadingMode, VarArgs( "%d", iShading ) );
 		m_iLastShadingMode = iShading;
 
 		ConVarRef csmStyle( "r_forwardplus_csm_style" );
@@ -675,7 +699,7 @@ void CVGUILightEditor_Timecycle::SetSliderTimeLabel( int iQuarterHours )
 void CVGUILightEditor_Timecycle::RefreshCurrentTimeDisplay()
 {
 	CEnvTimecycle *pTimecycle = GetTimecycle();
-	const float flHours = pTimecycle ? pTimecycle->GetTimeOfDayHours() : 12.0f;
+	const float flHours = pTimecycle ? pTimecycle->GetTimeOfDayHours() : ( ForwardPlus_IsEnabled() ? ForwardPlusSky_GetNativeMapHour() : 12.0f );
 
 	int iHour = (int)floorf( flHours );
 	float flMinutes = ( flHours - iHour ) * 60.0f;
@@ -761,12 +785,12 @@ void CVGUILightEditor_Timecycle::RefreshForwardPlusDisplay()
 		return;
 
 	// Sync shading mode combo if changed via console
-	const int iShading = r_forwardplus_shading.GetInt() ? 1 : 0;
+	const int iShading = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
 	if ( iShading != m_iLastShadingMode && m_pComboShadingMode )
 	{
 		m_iLastShadingMode = iShading;
 		m_bRefreshing = true;
-		SelectItemByValue( m_pComboShadingMode, iShading ? "1" : "0" );
+		SelectItemByValue( m_pComboShadingMode, VarArgs( "%d", iShading ) );
 		m_bRefreshing = false;
 	}
 
@@ -869,7 +893,7 @@ void CVGUILightEditor_Timecycle::ApplyShadingMode()
 	if ( !pData )
 		return;
 
-	const int iMode = atoi( pData->GetString( "value", "1" ) ) ? 1 : 0;
+	const int iMode = clamp( atoi( pData->GetString( "value", "0" ) ), 0, 2 );
 	m_iLastShadingMode = iMode;
 	r_forwardplus_shading.SetValue( iMode );
 }

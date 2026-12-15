@@ -165,6 +165,63 @@ bool DeferredWorldMesh_IsReady()
 	return s_bReady;
 }
 
+bool DeferredWorldMesh_ProjectBoundsInRegion(
+	const Vector &regMins, const Vector &regMaxs,
+	const Vector &axisR, const Vector &axisU, const Vector &axisF,
+	const Vector &origin,
+	float &outMinR, float &outMaxR,
+	float &outMinU, float &outMaxU,
+	float &outMinF, float &outMaxF )
+{
+	if ( !s_bReady )
+		return false;
+
+	float minR = FLT_MAX, maxR = -FLT_MAX;
+	float minU = FLT_MAX, maxU = -FLT_MAX;
+	float minF = FLT_MAX, maxF = -FLT_MAX;
+	bool bAny = false;
+
+	auto AccumList = [&]( const CUtlVector< WMMesh_t > &list )
+	{
+		for ( int i = 0; i < list.Count(); ++i )
+		{
+			const WMMesh_t &m = list[i];
+			if ( m.vecMaxs.x < regMins.x || m.vecMins.x > regMaxs.x ||
+				 m.vecMaxs.y < regMins.y || m.vecMins.y > regMaxs.y ||
+				 m.vecMaxs.z < regMins.z || m.vecMins.z > regMaxs.z )
+				continue;
+
+			const Vector bMin( Max( m.vecMins.x, regMins.x ), Max( m.vecMins.y, regMins.y ), Max( m.vecMins.z, regMins.z ) );
+			const Vector bMax( Min( m.vecMaxs.x, regMaxs.x ), Min( m.vecMaxs.y, regMaxs.y ), Min( m.vecMaxs.z, regMaxs.z ) );
+			for ( int c = 0; c < 8; ++c )
+			{
+				const Vector pt(
+					( c & 1 ) ? bMax.x : bMin.x,
+					( c & 2 ) ? bMax.y : bMin.y,
+					( c & 4 ) ? bMax.z : bMin.z );
+				const Vector d = pt - origin;
+				const float r = DotProduct( d, axisR );
+				const float u = DotProduct( d, axisU );
+				const float f = DotProduct( d, axisF );
+				minR = Min( minR, r ); maxR = Max( maxR, r );
+				minU = Min( minU, u ); maxU = Max( maxU, u );
+				minF = Min( minF, f ); maxF = Max( maxF, f );
+			}
+			bAny = true;
+		}
+	};
+
+	AccumList( s_ShadowHullMeshes );
+	AccumList( s_Meshes );
+	if ( !bAny )
+		return false;
+
+	outMinR = minR; outMaxR = maxR;
+	outMinU = minU; outMaxU = maxU;
+	outMinF = minF; outMaxF = maxF;
+	return true;
+}
+
 template< class T >
 static bool ReadLump( FileHandle_t hFile, const dheader_t &header, int iLump, CUtlVector< T > &out )
 {

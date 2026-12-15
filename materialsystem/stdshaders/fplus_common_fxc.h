@@ -22,20 +22,26 @@
 
 //-----------------------------------------------------------------------------
 // Shared Forward+ Samplers (s7..s14; s0..s6 reserved for per-material textures; s15 UNUSED!)
+// Note: s12 is Valve Lightmap in FPLUS_BRUSH (!FLASHLIGHT) or Flashlight Cookie (FLASHLIGHT);
+//       s13 is _rt_FPlusOrigSunDepth (!FLASHLIGHT) or Flashlight Depth (FLASHLIGHT).
 //-----------------------------------------------------------------------------
 sampler sCSMAtlas			: register( s7 );	// _rt_FPlusCSMAtlas (4096x4096 HW PCF)
 sampler sLampAtlas			: register( s8 );	// _rt_FPlusLampAtlas (2048x2048 HW PCF)
 sampler sFPGIAtlas			: register( s9 );	// _rt_FPlusGIActive (RGBA16F tiled L1 SH atlas)
-samplerCUBE sCubemapA		: register( s10 );	// ToD PCC Cubemap Slot A (texCUBElod)
-samplerCUBE sCubemapB		: register( s11 );	// ToD PCC Cubemap Slot B (texCUBElod)
+samplerCUBE sCubemapA		: register( s10 );	// ToD PCC Cubemap Slot A or Material Stock $envmap
+samplerCUBE sCubemapB		: register( s11 );	// ToD PCC Cubemap Slot B
+#if FLASHLIGHT
 sampler sFlashlightCookie	: register( s12 );	// Engine flashlight spotlight texture
 sampler sFlashlightDepth	: register( s13 );	// Engine flashlight shadow depth (HW PCF)
+#else
+sampler sOrigSunDepth		: register( s13 );	// _rt_FPlusOrigSunDepth (1-time static orig-sun HW PCF)
+#endif
 sampler sRainMap			: register( s14 );	// _rt_FPlusRainMap (1024x1024 HW PCF)
 
 //-----------------------------------------------------------------------------
-// Shared Forward+ Pixel Shader Constants (c32..c177; Flashlight reuses c32..c40!)
-// Leaves c0..c26 for per-material params, c27..c31 for engine, and c178..c223
-// (46 registers!) completely free for FXC's automatic literal constant pool!
+// Shared Forward+ Pixel Shader Constants (c20..c26 + c32..c176; Flashlight uses c32..c40!)
+// Leaves c0..c19 for per-material params, c27..c31 for engine, and
+// c177..c223 (47 contiguous registers!) completely free for FXC's literal pool!
 //-----------------------------------------------------------------------------
 #if FLASHLIGHT
 
@@ -74,11 +80,45 @@ const float4 g_matRainMap[3]		: register( c169 );	// c169..c171: World->RainMap 
 const float4 g_vecRainMapParams		: register( c172 );	// x=depthBias, y=rainMapValid, z=texelSize, w=capturingCubemap
 const float4 g_vecLightning			: register( c173 );	// xyz=flashDir, w=linear flash intensity
 const float4 g_vecEyePosTime		: register( c174 );	// xyz=eyePos, w=curTime
-const float4 g_vecFPlusFogColor		: register( c175 );	// rgb=linear fog color, w=maxOpacity
-const float4 g_vecFPlusFogParams	: register( c176 );	// x=density/1000u, y=falloff/1000u, z=baseZ, w=isLinearHDRTarget
-const float4 g_vecCSMStyleParams	: register( c177 );	// x=style(0=Crisp,1=Soft HL2), y=tan(SunSpreadDeg), z=minLuxelBlurW, w=maxPenumbraW
+// Wave 3 OrigSun & ToD Ambient Ratio packed into c20..c26 + CSMStyle/ValveScales at c175..c176
+// (keeps c177..c223 = 47 contiguous literal registers wide open for FXC!)
+const float4 g_matOrigSunViewProj[3]: register( c20 );	// c20..c22: ortho World -> [0..1] UVZ
+const float4 g_vecOrigSunDir		: register( c23 );	// xyz=toOrigSunDir, w=flOrigSunValid (0/1)
+const float4 g_vecOrigSunColorHDR	: register( c24 );	// rgb=unclamped emit_skylight HDR, w=flSunShiftAmount (0..1)
+const float4 g_vecOrigSunParams		: register( c25 );	// x=invOrigSunTexSize, y=origSunWorldSpan, z=blurTexels, w=bias
+const float4 g_vecSkyAmbRatio		: register( c26 );	// rgb=clamp(LiveSkyAmb/OrigSkyAmb, 0.02..4.0), w=flEnvToDScale
+const float4 g_vecCSMStyleParams	: register( c175 );	// x=style(0=Crisp,1=Soft HL2), y=tan(SunSpreadDeg), z=minLuxelBlurW, w=maxPenumbraW
+const float4 g_vecValveScaleFlags	: register( c176 );	// x=flLightmapScale, y=envUseHDRScaleA, z=envUseHDRScaleB, w=envIsStock
 
 #endif
+
+// Compact Valve $detail pre-lighting combine (reuses integer constants 0..9 to minimize ps_3_0 def pool!)
+float4 FPlus_CombineDetail( float4 baseCol, float4 detCol, int m, float factor )
+{
+	if ( m == 0 )
+		baseCol.rgb *= lerp( float3( 1.0f, 1.0f, 1.0f ), 2.0f * detCol.rgb, factor );
+	else if ( m == 1 )
+		baseCol.rgb += factor * detCol.rgb;
+	else if ( m == 2 )
+		baseCol.rgb = lerp( baseCol.rgb, detCol.rgb, saturate( factor * detCol.a ) );
+	else if ( m == 3 )
+		baseCol = lerp( baseCol, detCol, factor );
+	else if ( m == 4 )
+	{
+		baseCol.rgb = lerp( baseCol.rgb, detCol.rgb, saturate( factor * ( 1.0f - baseCol.a ) ) );
+		baseCol.a = detCol.a;
+	}
+	else if ( m == 7 )
+	{
+		const float dc = lerp( detCol.r, detCol.a, baseCol.a );
+		baseCol.rgb *= lerp( float3( 1.0f, 1.0f, 1.0f ), ( 2.0f * dc ).xxx, factor );
+	}
+	else if ( m == 8 )
+		baseCol = lerp( baseCol, baseCol * detCol, factor );
+	else if ( m == 9 )
+		baseCol.a = lerp( baseCol.a, baseCol.a * detCol.a, factor );
+	return baseCol;
+}
 
 //-----------------------------------------------------------------------------
 // Analytical Interleaved Gradient Noise (Jimenez 2014) - zero noise sampler needed!
@@ -109,8 +149,7 @@ float FPlus_LightFalloff( float flDist, float flRadius, float flPower )
 float FPlus_LightPeak( float3 vecColor, float flFalloff )
 {
 	const float x = dot( vecColor, float3( 0.3f, 0.59f, 0.11f ) ) * flFalloff * ( 1.0f / 16.0f );
-	const float x2 = x * x;
-	return rsqrt( sqrt( 1.0f + x2 * x2 ) );
+	return rsqrt( 1.0f + x * x );
 }
 
 //-----------------------------------------------------------------------------
@@ -141,16 +180,15 @@ float FPlus_SampleDiskPCF9( sampler sDepth, float3 uvz, float2 uvMin, float2 uvM
 	return s * ( 1.0f / 9.0f );
 }
 
-float FPlus_SampleDiskPCF5( sampler sDepth, float3 uvz, float2 uvMin, float2 uvMax, float radiusUV, float2 rotDir )
+float FPlus_SampleDiskPCF4( sampler sDepth, float3 uvz, float2 uvMin, float2 uvMax, float radiusUV, float2 rotDir )
 {
 	const float2 a = rotDir * radiusUV;
 	const float2 b = float2( -rotDir.y, rotDir.x ) * radiusUV;
-	float s = tex2Dlod( sDepth, float4( clamp( uvz.xy, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 1.4f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + a, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.9f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - a, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.9f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + b, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.9f;
-	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - b, uvMin, uvMax ), uvz.z, 0.0f ) ).x * 0.9f;
-	return s * 0.2f;
+	float s = tex2Dlod( sDepth, float4( clamp( uvz.xy + a, uvMin, uvMax ), uvz.z, 0.0f ) ).x;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - a, uvMin, uvMax ), uvz.z, 0.0f ) ).x;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy + b, uvMin, uvMax ), uvz.z, 0.0f ) ).x;
+	s += tex2Dlod( sDepth, float4( clamp( uvz.xy - b, uvMin, uvMax ), uvz.z, 0.0f ) ).x;
+	return s * 0.25f;
 }
 
 #if !FLASHLIGHT
@@ -219,9 +257,9 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 	const float2 uvMax = bestRect.xy + bestRect.zw - pad;
 
 	// Exact analytical receiver-plane depth gradient dz/dAtlasUV (zero ddx/ddy quad-edge spikes!)
-	const float r0Sq = max( dot( bestR0, bestR0 ), 1e-12f );
-	const float r1Sq = max( dot( bestR1, bestR1 ), 1e-12f );
-	const float r2Sq = max( dot( bestR2, bestR2 ), 1e-12f );
+	const float r0Sq = max( dot( bestR0, bestR0 ), 1e-6f );
+	const float r1Sq = max( dot( bestR1, bestR1 ), 1e-6f );
+	const float r2Sq = max( dot( bestR2, bestR2 ), 1e-6f );
 	const float n0 = dot( geomNormal, bestR0 ) / r0Sq;
 	const float n1 = dot( geomNormal, bestR1 ) / r1Sq;
 	const float n2 = dot( geomNormal, bestR2 ) / r2Sq;
@@ -269,15 +307,15 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 
 			const float estBlockerDist = occ1 * 65.0f + occ2 * 185.0f;
 			const float penumbraWorld = clamp( g_vecCSMStyleParams.z * ( 0.45f + 0.55f * NdotL ) + estBlockerDist * g_vecCSMStyleParams.y, 1.2f, g_vecCSMStyleParams.w );
-			filterRad = clamp( penumbraWorld * worldToAtlasUV, 1.35f * atlasTexel, 6.5f * atlasTexel );
+			filterRad = clamp( penumbraWorld * worldToAtlasUV, 1.5f * atlasTexel, 6.5f * atlasTexel );
 		}
 		else
 		{
-			filterRad = clamp( bestFilterRad * 1.9f, 2.2f * atlasTexel, 4.0f * atlasTexel );
+			filterRad = clamp( bestFilterRad * 2.0f, 2.5f * atlasTexel, 4.0f * atlasTexel );
 		}
 	}
 
-	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.0008f, 0.006f );
+	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.001f, 0.005f );
 	const float vis = FPlus_SampleDiskPCF9( sCSMAtlas, bestUVZ, uvMin, uvMax, filterRad, rotDir, dzdAtlasUV, maxPlaneDeltaZ );
 
 	// Distance fade at far edge of maxShadowDist
@@ -301,7 +339,7 @@ float3 FPlus_EvalSHL1_GeomericsRGB( float4 shR, float4 shG, float4 shB, float3 N
 	const float3 L0 = max( float3( shR.x, shG.x, shB.x ), 0.0f );
 	const float3 R1 = float3( length( shR.yzw ), length( shG.yzw ), length( shB.yzw ) );
 	const float3 invR1 = 1.0f / max( R1, 1e-5f );
-	const float3 r = clamp( R1 / max( 2.0f * L0, 1e-5f ), 0.0f, 0.90f ) * 0.88f;
+	const float3 r = clamp( R1 / max( 2.0f * L0, 1e-5f ), 0.0f, 0.9f ) * 0.85f;
 	const float3 dotDirN = float3( dot( shR.yzw, N ), dot( shG.yzw, N ), dot( shB.yzw, N ) ) * invR1;
 	const float3 q = saturate( 0.5f * ( 1.0f + ( ( R1 > 1e-5f ) ? dotDirN : N.zzz ) ) );
 	const float3 p = 1.0f + 2.0f * r;
@@ -411,6 +449,117 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 }
 
 //-----------------------------------------------------------------------------
+// Wave 3: 1-Time Static Original-Sun Depth Map Sampler (s13) & Valve Indirect Strip
+//-----------------------------------------------------------------------------
+float FPlus_SampleOrigSunVis( float3 worldPos, float3 geomNormal )
+{
+	if ( g_vecOrigSunDir.w < 0.5f )
+		return 0.0f;
+	const float origNdotL = dot( geomNormal, g_vecOrigSunDir.xyz );
+	if ( origNdotL <= 0.01f )
+		return 0.0f;
+
+	// Scale geometric normal offset directly by g_vecOrigSunParams.y (texelWorld from 4096x4096 OrigSun map)
+	// so flat grazing receivers (e.g. coastal wooden piers at -20 deg pitch) NEVER self-shadow in sawtooth bands!
+	const float sinTh = sqrt( max( 1.0f - origNdotL * origNdotL, 0.0f ) );
+	const float normOff = max( 4.0f, g_vecOrigSunParams.y * 1.15f );
+	const float4 wp = float4( worldPos + geomNormal * ( normOff * ( 0.35f + 0.65f * sinTh ) ), 1.0f );
+	const float3 uvz = float3(
+		dot( wp, g_matOrigSunViewProj[0] ),
+		dot( wp, g_matOrigSunViewProj[1] ),
+		dot( wp, g_matOrigSunViewProj[2] ) );
+	if ( uvz.x <= 0.001f || uvz.x >= 0.999f || uvz.y <= 0.001f || uvz.y >= 0.999f || uvz.z <= 0.0f || uvz.z >= 1.0f )
+		return 0.0f;
+
+	const float slope = min( sinTh / max( origNdotL, 0.15f ), 3.0f );
+	const float zRef = saturate( uvz.z - g_vecOrigSunParams.w * ( 1.0f + slope ) );
+	const float r = max( g_vecOrigSunParams.z * g_vecOrigSunParams.x, g_vecOrigSunParams.x * 1.5f );
+
+	float vis = tex2Dlod( sOrigSunDepth, float4( uvz.xy, zRef, 0.0f ) ).x;
+	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r,  r ) ), zRef, 0.0f ) ).x;
+	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r,  r ) ), zRef, 0.0f ) ).x;
+	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r, -r ) ), zRef, 0.0f ) ).x;
+	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r, -r ) ), zRef, 0.0f ) ).x;
+	return vis * 0.2f;
+}
+
+float3 FPlus_StripValveOrigSunAndScaleToD(
+	float3 L_vrad, float3 worldPos, float3 shadingN, float3 geomN,
+	float origNdotLOverride, float3 fpgiIndirect, float skyVis )
+{
+	// Blend smooth geometric NdotL with bumped NdotL when stripping un-ssbumped lightmaps so spiky
+	// displacement cliff normals never overshoot coarse 16u VRAD luxels when ToD shifts!
+	const float geomOrigNL = saturate( dot( geomN, g_vecOrigSunDir.xyz ) );
+	const float shadeOrigNL = saturate( dot( shadingN, g_vecOrigSunDir.xyz ) );
+	const float origNdotL = ( origNdotLOverride >= 0.0f ) ? origNdotLOverride : lerp( geomOrigNL, shadeOrigNL, 0.5f );
+	const float visOrigSun = FPlus_SampleOrigSunVis( worldPos, geomN );
+	const float3 L_origDirect = g_vecOrigSunColorHDR.rgb * ( origNdotL * visOrigSun );
+
+	// Outdoor sky-bounce scales with ToD sky ratio; indoor static map lamps (skyVis ~ 0) stay warm & bright!
+	const float3 todScale = lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
+	const float3 L_liveSub = max( L_vrad - L_origDirect, 0.0f ) * todScale;
+
+	// Unit-consistent LIVE-ToD indirect floor & penumbra seam guard (active ONLY when ToD shifts sun!).
+	// At Native ToD (sunShift == 0), zero alteration of Valve's exact lightmap!
+	const float sunShift = saturate( g_vecOrigSunColorHDR.w );
+	const float3 liveSkyAmb = max( g_vecSkyAmbHigh.rgb, g_vecSkyAmbLow.rgb );
+	const float3 L_liveFloor = min( L_vrad * todScale, max( fpgiIndirect * 0.65f, liveSkyAmb * ( skyVis * 0.35f ) ) );
+	const float3 L_floored = lerp( L_liveSub, max( L_liveSub, L_liveFloor ), saturate( sunShift * 2.0f ) );
+
+	const float edgeWeight = 4.0f * visOrigSun * ( 1.0f - visOrigSun );
+	const float3 L_maxLive = max( fpgiIndirect * 2.0f, liveSkyAmb * 1.5f );
+	return lerp( L_floored, min( L_floored, L_maxLive ), edgeWeight * sunShift );
+}
+
+// Branchless 6-sided Valve Ambient Light Cube (zero ps_3_0 a0 address register overhead!)
+float3 FPlus_EvalAmbientCube( float3 worldNormal, const float3 cCube[6] )
+{
+	const float3 n2 = worldNormal * worldNormal;
+	const float3 cx = ( worldNormal.x >= 0.0f ) ? cCube[0] : cCube[1];
+	const float3 cy = ( worldNormal.y >= 0.0f ) ? cCube[2] : cCube[3];
+	const float3 cz = ( worldNormal.z >= 0.0f ) ? cCube[4] : cCube[5];
+	return max( n2.x * cx + n2.y * cy + n2.z * cz, 0.0f );
+}
+
+// Unified High-Res Valve Indirect GI Resolver — call BEFORE building FPlusSurface_t so
+// FPlus_SampleFPGI runs with < 18 live temp registers (zero ps_3_0 X4505 register pressure!).
+float3 FPlus_ResolveIndirectGI(
+	float3 worldPos, float3 worldN, float3 geomN,
+	float3 valveIndirect, bool bUseValveIndirect, bool bNeedsOrigSunStrip, float origNdotLOverride )
+{
+	float skyVis = 1.0f;
+	float3 fpgiIndirect = 0.0f;
+	const float sunShift = saturate( g_vecOrigSunColorHDR.w );
+	const float ambDiff = abs( g_vecSkyAmbRatio.x - 1.0f ) + abs( g_vecSkyAmbRatio.y - 1.0f ) + abs( g_vecSkyAmbRatio.z - 1.0f );
+	const bool bNeedFPGI = ( !bUseValveIndirect ) || ( sunShift > 0.001f ) || ( g_vecLightning.w > 0.001f ) || ( ambDiff > 0.005f );
+	[branch]
+	if ( bNeedFPGI )
+	{
+		fpgiIndirect = FPlus_SampleFPGI( worldPos, worldN, skyVis );
+	}
+
+	float3 indirectIrrad;
+	if ( bUseValveIndirect )
+	{
+		if ( bNeedsOrigSunStrip )
+			indirectIrrad = FPlus_StripValveOrigSunAndScaleToD( valveIndirect, worldPos, worldN, geomN, origNdotLOverride, fpgiIndirect, skyVis );
+		else
+			indirectIrrad = max( valveIndirect, 0.0f ) * lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
+	}
+	else
+	{
+		indirectIrrad = fpgiIndirect;
+	}
+
+	if ( g_vecLightning.w > 0.001f )
+	{
+		const float lDot = saturate( dot( worldN, g_vecLightning.xyz ) * 0.5f + 0.5f );
+		indirectIrrad += float3( 0.78f, 0.88f, 1.05f ) * ( g_vecLightning.w * skyVis * ( 0.25f + 0.75f * lDot ) );
+	}
+	return max( indirectIrrad, 0.0f );
+}
+
+//-----------------------------------------------------------------------------
 // Rain Occlusion Map Wetness & Puddle Surface Modifier (s14)
 //-----------------------------------------------------------------------------
 float FPlus_SampleRainExposure( float3 worldPos, float3 worldNormal )
@@ -454,14 +603,21 @@ float3 FPlus_SampleToDPCC( float3 worldPos, float3 N, float3 V, float mipLevel,
 	}
 
 	const float effMip = clamp( mipLevel, 0.0f, max( g_vecPCCParams.y, 0.0f ) );
+	const float scaleA = ( g_vecValveScaleFlags.y > 0.5f ) ? ENV_MAP_SCALE : 1.0f;
+	float3 cA = texCUBElod( sCubemapA, float4( R, effMip ) ).rgb * scaleA;
+	cA = ( cA >= 0.0f ) ? min( cA, 32.0f ) : 0.0f;
+
+	// Stock Valve per-room $envmap: single tap, scaled smoothly by ToD sky ratio (1.0 at Native ToD!)
+	if ( g_vecValveScaleFlags.w > 0.5f )
+		return cA * g_vecSkyAmbRatio.w;
+
 	const float blend = ( todBlendOverride >= 0.0f ) ? saturate( todBlendOverride ) : saturate( g_vecPCCParams.x );
-	float3 cA = texCUBElod( sCubemapA, float4( R, effMip ) ).rgb;
-	cA = ( cA >= 0.0f ) ? min( cA, 8.0f ) : 0.0f;
 	float3 cB = cA;
 	if ( blend > 0.001f )
 	{
-		cB = texCUBElod( sCubemapB, float4( R, effMip ) ).rgb;
-		cB = ( cB >= 0.0f ) ? min( cB, 8.0f ) : 0.0f;
+		const float scaleB = ( g_vecValveScaleFlags.z > 0.5f ) ? ENV_MAP_SCALE : 1.0f;
+		cB = texCUBElod( sCubemapB, float4( R, effMip ) ).rgb * scaleB;
+		cB = ( cB >= 0.0f ) ? min( cB, 32.0f ) : 0.0f;
 	}
 	return lerp( cA, cB, blend );
 }
@@ -512,7 +668,7 @@ float FPlus_SourceFresnel( float NdotV, float3 ranges )
 }
 
 //-----------------------------------------------------------------------------
-// Dual Direct Light BRDF (SHADING_MODE 0 = Full Source Phong, 1 = Lightweight PBR)
+// 3-Mode Direct Light BRDF (SHADING_MODE: 0 = Original Valve, 1 = Source Phong, 2 = Forward+ PBR)
 //-----------------------------------------------------------------------------
 float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
                           bool bPointSpot, float2 dfg, float skinCurv )
@@ -520,7 +676,7 @@ float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lig
 	const float rawNdotL = dot( s.N, L );
 	const float NdotL = saturate( rawNdotL );
 
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 	// Lightweight Forward+ PBR (Turquin Multi-Scattering GGX + Karis Sphere Area Light + Skin)
 	float3 direct = 0.0f;
 #ifdef FPLUS_ENABLE_SKIN
@@ -576,23 +732,16 @@ float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lig
 #endif
 }
 
-// Hoisted fast per-light evaluator for the unrolled 16-light loop (keeps ps_3_0 under 4096 slots!)
+// Hoisted fast per-light evaluator for the unrolled 16-light loop (keeps ps_3_0 strictly <= 3700 slots!)
 float3 FPlus_ShadeDynamicLightFast(
 	FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
-	float NdotV, float3 F0, float a, float3 energyComp, float F90, float skinWrapScale, float phongFresnel, float3 phongSpecTint )
+	float NdotV, float3 F0, float a, float3 energyComp, float F90, float phongFresnel, float3 phongSpecTint )
 {
 	const float rawNdotL = dot( s.N, L );
 	const float NdotL = saturate( rawNdotL );
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 	if ( NdotL <= 0.0f )
-	{
-#ifdef FPLUS_ENABLE_SKIN
-		const float3 wrap = saturate( rawNdotL * float3( 0.819672f, 0.917431f, 0.970874f ) + float3( 0.180328f, 0.082569f, 0.029126f ) );
-		return s.albedo * wrap * lightCol * skinWrapScale;
-#else
 		return 0.0f;
-#endif
-	}
 	const float3 Hraw = s.V + L;
 	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NdotH = saturate( dot( s.N, H ) );
@@ -633,34 +782,37 @@ float3 FPlus_ShadeDynamicLightFast(
 // (Returns indirectIrrad & csmCascadeIdx for separate post-loop PCC/Rim pass
 //  so PCC OBB matrices never occupy r0..r31 temp registers during light loops!)
 //-----------------------------------------------------------------------------
-float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out float3 outIndirectIrrad, out int outCascadeIdx )
+float3 FPlus_EvaluateBaseLighting(
+	inout FPlusSurface_t s, float3 geomN, float3 indirectIrrad, out int outCascadeIdx )
 {
 	// 1. Weather wetness / patchy puddles via Rain Occlusion Map (s14)
 	s.wetEnvBoost = 0.0f;
-	if ( g_vecWeatherParams.y > 0.005f && s.wetnessMask > 0.01f )
+	if ( g_vecWeatherParams.y > 0.01f && s.wetnessMask > 0.01f )
 	{
 		const float rainExp = FPlus_SampleRainExposure( s.worldPos, geomN ) * s.wetnessMask;
 		const float wet = saturate( g_vecWeatherParams.y * rainExp * saturate( geomN.z * 0.65f + 0.35f ) );
-		// Patchy world-space puddles ONLY on nearly flat ground (geomN.z > 0.86) — never turns sloped boulders/roads into solid white mirrors!
-		const float puddleNoise = saturate( sin( s.worldPos.x * 0.017f + cos( s.worldPos.y * 0.021f ) * 1.4f ) * 0.5f + 0.5f );
-		const float puddle = saturate( g_vecWeatherParams.z * rainExp * smoothstep( 0.86f, 0.97f, geomN.z ) * smoothstep( 0.38f, 0.72f, puddleNoise ) );
-		const float darken = lerp( 1.0f, 0.58f, wet * ( 1.0f - s.metalness ) );
+		// Patchy world-space puddles ONLY on nearly flat ground (geomN.z > 0.85)
+		const float puddleNoise = saturate( sin( s.worldPos.x * 0.02f + cos( s.worldPos.y * 0.02f ) ) * 0.5f + 0.5f );
+		const float puddle = saturate( g_vecWeatherParams.z * rainExp * smoothstep( 0.85f, 0.95f, geomN.z ) * smoothstep( 0.4f, 0.7f, puddleNoise ) );
+		const float darken = lerp( 1.0f, 0.6f, wet * ( 1.0f - s.metalness ) );
 		s.albedo *= darken;
-#if SHADING_MODE == 1
-		const float dampRough = lerp( s.roughness, clamp( s.roughness * 0.52f, 0.28f, 0.62f ), wet * 0.75f );
+#if SHADING_MODE == 2
+		const float dampRough = lerp( s.roughness, clamp( s.roughness * 0.5f, 0.3f, 0.6f ), wet * 0.75f );
 		s.roughness = lerp( dampRough, min( dampRough, 0.15f ), puddle );
 		const float3 wetN = lerp( s.N, geomN, puddle * 0.65f );
 		s.N = wetN * rsqrt( max( dot( wetN, wetN ), 1e-8f ) );
 #else
-		s.phongExp = lerp( s.phongExp, max( s.phongExp, 42.0f ), max( wet * 0.65f, puddle * 0.90f ) );
-		s.phongBoost = max( s.phongBoost, max( wet * 0.32f, puddle * 0.65f ) );
-		s.phongMask = max( s.phongMask, max( wet * 0.45f, puddle * 0.80f ) );
-		s.wetEnvBoost = max( wet * 0.16f, puddle * 0.42f );
+#if SHADING_MODE == 1
+		s.phongExp = lerp( s.phongExp, max( s.phongExp, 42.0f ), max( wet * 0.65f, puddle * 0.9f ) );
+		s.phongBoost = max( s.phongBoost, max( wet * 0.3f, puddle * 0.65f ) );
+		s.phongMask = max( s.phongMask, max( wet * 0.45f, puddle * 0.8f ) );
+#endif
+		s.wetEnvBoost = max( wet * 0.15f, puddle * 0.35f );
 #endif
 	}
 
 	const float NdotV = max( dot( s.N, s.V ), 1e-3f );
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 	s.roughness = ApplyGeometricSpecularAA( s.N, s.roughness );
 	const float2 dfg = EnvBRDFApprox( NdotV, s.roughness );
 #ifdef FPLUS_ENABLE_SKIN
@@ -673,27 +825,15 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 	const float skinCurv = 0.0f;
 #endif
 
-	// 2. Wall-Aware Anti-Leak .fpgi 3D L1 SH Indirect Irradiance (s9)
-	float skyVis = 1.0f;
-	float3 indirectIrrad = FPlus_SampleFPGI( s.worldPos, s.N, skyVis );
-
-	if ( g_vecLightning.w > 0.001f )
-	{
-		const float lDot = saturate( dot( s.N, g_vecLightning.xyz ) * 0.5f + 0.5f );
-		indirectIrrad += float3( 0.78f, 0.88f, 1.05f ) * ( g_vecLightning.w * skyVis * ( 0.25f + 0.75f * lDot ) );
-	}
-	outIndirectIrrad = indirectIrrad;
-
 	float3 totalLight = 0.0f;
 
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 	const float3 F0 = lerp( s.dielectricF0.xxx, s.albedo, s.metalness );
 	const float roughDamp = lerp( 1.0f, 1.0f - s.roughness * 0.65f, 1.0f - s.metalness );
 	const float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) ) * roughDamp;
 	const float3 kS_ibl = F0 * dfg.x + F90 * dfg.y;
-	// 1.15x diffuse GI balance + gentle weathered-metal ambient fill keeps dark PBR walls matching Phong/Deferred!
-	const float3 kD_ibl = max( 1.0f - kS_ibl, 0.0f ) * ( 1.0f - s.metalness * 0.85f );
-	totalLight += kD_ibl * s.albedo * indirectIrrad * ( MultiBounceAO( s.ao, s.albedo ) * 1.15f );
+	const float3 kD_ibl = max( 1.0f - kS_ibl, 0.0f ) * ( 1.0f - s.metalness * 0.88f );
+	totalLight += kD_ibl * s.albedo * indirectIrrad * MultiBounceAO( s.ao, s.albedo );
 #else
 	totalLight += s.albedo * indirectIrrad * s.ao;
 #endif
@@ -723,14 +863,13 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 	if ( iLightCount > 0 )
 	{
 		// Hoist per-pixel BRDF invariants outside the 16-light unrolled loop!
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 		const float effDielF0 = ( s.shadingModel == SHADINGMODEL_SKIN ) ? 0.028f : s.dielectricF0;
 		const float3 dynF0 = lerp( effDielF0.xxx, s.albedo, s.metalness );
 		const float dynA = max( s.roughness * s.roughness, 0.0025f );
 		const float dynEss = max( dfg.x + dfg.y, 1e-3f );
 		const float3 dynEnergyComp = 1.0f + dynF0 * ( ( 1.0f - dynEss ) / dynEss );
 		const float dynF90 = saturate( dot( dynF0, float3( 16.666f, 16.666f, 16.666f ) ) );
-		const float dynSkinWrapScale = ( s.shadingModel == SHADINGMODEL_SKIN ) ? 0.55f : 0.0f;
 		const float dynPhongFresnel = 0.0f;
 		const float3 dynPhongTint = 0.0f;
 #else
@@ -738,7 +877,6 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 		const float dynA = 0.5f;
 		const float3 dynEnergyComp = 1.0f;
 		const float dynF90 = 1.0f;
-		const float dynSkinWrapScale = 0.0f;
 		const float dynPhongFresnel = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
 		const float3 dynPhongTint = lerp( float3( 1.0f, 1.0f, 1.0f ), s.albedo, saturate( s.phongAlbedoTint ) );
 #endif
@@ -801,9 +939,9 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 									const float3 uvzL = proj.xyz / proj.w;
 									if ( uvzL.x > uvClamp.x && uvzL.x < uvClamp.z && uvzL.y > uvClamp.y && uvzL.y < uvClamp.w && uvzL.z > 0.0f && uvzL.z < 1.0f )
 									{
-										// Top 4 closest lamps use 5-tap IGN rotated PCF; lamps 4..7 use hardware 2x2 bilinear PCF!
+										// Top 4 closest lamps use 4-tap IGN rotated PCF; lamps 4..7 use hardware 2x2 bilinear PCF!
 										const float pcf = ( i < 4 )
-											? FPlus_SampleDiskPCF5( sLampAtlas, uvzL, uvClamp.xy, uvClamp.zw, g_vecLampShadowInfo.z, lampRot )
+											? FPlus_SampleDiskPCF4( sLampAtlas, uvzL, uvClamp.xy, uvClamp.zw, g_vecLampShadowInfo.z, lampRot )
 											: tex2Dlod( sLampAtlas, float4( clamp( uvzL.xy, uvClamp.xy, uvClamp.zw ), uvzL.z, 0.0f ) ).x;
 										shadowVis = lerp( 1.0f, pcf, g_vecLampShadowInfo.w );
 									}
@@ -819,11 +957,11 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 							}
 						}
 
-						if ( shadowVis > 0.001f )
+						if ( i >= 8 || shadowVis > 0.001f )
 						{
 							const float3 lCol = diffPow.rgb * ( falloff * shadowVis );
-							totalLight += FPlus_ShadeDynamicLightFast( s, L, lCol, dist, clamp( rad * 0.025f, 3.0f, 12.0f ),
-								NdotV, dynF0, dynA, dynEnergyComp, dynF90, dynSkinWrapScale, dynPhongFresnel, dynPhongTint );
+							totalLight += FPlus_ShadeDynamicLightFast( s, L, lCol, dist, min( rad * 0.025f, 12.0f ),
+								NdotV, dynF0, dynA, dynEnergyComp, dynF90, dynPhongFresnel, dynPhongTint );
 						}
 						totalLight += s.albedo * ambAux.rgb * ( falloff * 0.25f );
 					}
@@ -836,12 +974,12 @@ float3 FPlus_EvaluateBaseLighting( inout FPlusSurface_t s, float3 geomN, out flo
 }
 
 //-----------------------------------------------------------------------------
-// Post-Loop Dual ToD PCC Envmap + Rim + Cascade Debug Helper (zero temp pressure!)
+// Post-Loop Authentic Valve Envmap / Dual ToD PCC + Rim + Cascade Debug Helper
 //-----------------------------------------------------------------------------
 float3 FPlus_EvaluateEnvAndDebug(
 	FPlusSurface_t s, float3 geomN, float3 litColor, float3 indirectIrrad, int csmCascadeIdx,
 	float envmapMask, float3 envmapTint, float envmapContrast, float envmapSaturation,
-	float envmapFresnel, bool bHasEnvmap, bool bParallax,
+	float envmapFresnel, bool bBrushFresnelRefl, bool bHasEnvmap, bool bParallax,
 	float3 cubemapOrigin, float4 obb1, float4 obb2, float4 obb3, float todBlendOverride,
 	float rimBoost, float rimExp, float rimMask, float3 rimTint )
 {
@@ -850,18 +988,16 @@ float3 FPlus_EvaluateEnvAndDebug(
 	[branch]
 	if ( g_vecRainMapParams.w < 0.5f )
 	{
-#if SHADING_MODE == 1
+		const float envScaleMul = ( g_vecValveScaleFlags.w > 0.5f ) ? 1.0f : g_vecPCCParams.w;
+#if SHADING_MODE == 2
 		const float mip = saturate( s.roughness ) * g_vecPCCParams.y;
 		float3 envCol = FPlus_SampleToDPCC( s.worldPos, s.N, s.V, mip,
-			bParallax, cubemapOrigin, obb1, obb2, obb3, todBlendOverride ) * g_vecPCCParams.w;
-		// Attenuate bright sky cubemap reflection slightly during rain/storm wetness to prevent blinding glare
+			bParallax, cubemapOrigin, obb1, obb2, obb3, todBlendOverride ) * envScaleMul;
 		const float stormWetDamp = lerp( 1.0f, 0.55f, saturate( g_vecWeatherParams.y * 0.65f + g_vecWeatherParams.x * 0.45f ) );
-		envCol = min( envCol * stormWetDamp, 1.8f );
-		// Keep shadowed metallic walls/props from crushing to black when reflecting a dark corner
-		envCol = max( envCol, indirectIrrad * ( 0.22f * s.metalness ) );
+		envCol = min( envCol * stormWetDamp, 12.0f );
+		envCol = max( envCol, indirectIrrad * ( 0.2f * s.metalness ) );
 		const float2 dfg = EnvBRDFApprox( NdotV, s.roughness );
 		const float3 F0 = lerp( s.dielectricF0.xxx, s.albedo, s.metalness );
-		// Roughness-damped dielectric grazing F90 eliminates fake silvery glare on dry granite rocks & rough terrain
 		const float roughDamp = lerp( 1.0f, 1.0f - s.roughness * 0.65f, 1.0f - s.metalness );
 		const float F90 = saturate( dot( F0, float3( 16.666f, 16.666f, 16.666f ) ) ) * roughDamp;
 		const float3 kS_ibl = F0 * dfg.x + F90 * dfg.y;
@@ -870,18 +1006,25 @@ float3 FPlus_EvaluateEnvAndDebug(
 		const float horizonOcc = horizonVis * horizonVis;
 		const float Ess = max( dfg.x + dfg.y, 1e-3f );
 		const float3 energyComp = 1.0f + F0 * ( ( 1.0f - Ess ) / Ess );
-		litColor += min( envCol * kS_ibl * energyComp * ( specOcc * horizonOcc ), 0.85f );
+		litColor += min( envCol * kS_ibl * energyComp * ( specOcc * horizonOcc ), 16.0f );
 #else
 		const float effEnvMask = max( bHasEnvmap ? envmapMask : 0.0f, s.wetEnvBoost );
 		if ( effEnvMask > 0.001f )
 		{
 			float3 envCol = FPlus_SampleToDPCC( s.worldPos, s.N, s.V, 0.0f,
 				bParallax, cubemapOrigin, obb1, obb2, obb3, todBlendOverride );
-			envCol *= envmapTint * effEnvMask * g_vecPCCParams.w;
+			envCol *= envmapTint * effEnvMask * envScaleMul;
 			envCol = lerp( envCol, envCol * envCol, saturate( envmapContrast ) );
 			const float envLum = dot( envCol, float3( 0.299f, 0.587f, 0.114f ) );
 			envCol = lerp( envLum.xxx, envCol, saturate( envmapSaturation ) );
-			if ( envmapFresnel > 0.001f )
+			if ( bBrushFresnelRefl )
+			{
+				// Exact Valve LightmappedGeneric $fresnelreflection (default 1.0 = flat, <1.0 = Fresnel!)
+				const float f5 = pow( max( 1.0f - NdotV, 1e-5f ), 5.0f );
+				const float fres = f5 * ( 1.0f - envmapFresnel ) + envmapFresnel;
+				envCol *= fres;
+			}
+			else if ( envmapFresnel > 0.001f )
 			{
 				const float fres = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
 				envCol *= lerp( 1.0f, fres, saturate( envmapFresnel ) );
@@ -906,37 +1049,12 @@ float3 FPlus_EvaluateEnvAndDebug(
 }
 
 //-----------------------------------------------------------------------------
-// Forward+ Post-Exposure Filmic Highlight Shoulder + Sky-Matched Engine Fog
-//   - Prevents HDR_TYPE_INTEGER hard-clipping & bloom blowout on sunlit sand,
-//     wet road/rock speculars, and auto-exposed 3D skybox foliage/mountains!
-//   - Keeps shadows, interiors, and night (< 0.52 lin) 100% untouched linear.
-//   - Compresses engine g_LinearFogColor (c29) with the exact 0.24..0.48 sky-horizon
-//     shoulder of fplus_sky_ps30.fxc so distant 3D skybox trees & hills melt
-//     seamlessly into the skybox with ZERO pure-white fog blowout!
+// Exact Valve Source Output (TONEMAP_SCALE_LINEAR + Exact Engine Fog — ZERO fake crush!)
 //-----------------------------------------------------------------------------
 float4 FPlus_FinalizeBaseOutput( float3 litColor, float outAlpha, float fogFactor, int iPixelFogType )
 {
-	float3 exposed = ( litColor >= 0.0f ) ? ( litColor * LINEAR_LIGHT_SCALE ) : 0.0f;
-	const float expLum = dot( exposed, float3( 0.2126f, 0.7152f, 0.0722f ) );
-	if ( expLum > 0.52f )
-	{
-		const float ex = expLum - 0.52f;
-		const float comp = 0.52f + ( ex * 0.53f ) / ( ex + 0.53f );
-		exposed *= ( comp / max( expLum, 1e-5f ) );
-	}
-
-	float3 fogCol = max( g_LinearFogColor.rgb, 0.0f );
-	const float fogLum = dot( fogCol, float3( 0.2126f, 0.7152f, 0.0722f ) );
-	if ( fogLum > 0.24f )
-	{
-		const float fex = fogLum - 0.24f;
-		const float fcomp = 0.24f + ( fex * 0.24f ) / ( fex + 0.24f );
-		fogCol *= ( fcomp / max( fogLum, 1e-5f ) );
-	}
-
-	exposed = BlendPixelFog( exposed, fogFactor, fogCol, iPixelFogType );
-	exposed = ( exposed >= 0.0f ) ? min( exposed, 8.0f ) : 0.0f;
-	return FinalOutput( float4( exposed, outAlpha ), 0.0f, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+	const float3 safeCol = ( litColor >= 0.0f ) ? min( litColor, 64.0f ) : 0.0f;
+	return FinalOutput( float4( safeCol, outAlpha ), fogFactor, iPixelFogType, TONEMAP_SCALE_LINEAR );
 }
 
 #else // FLASHLIGHT == 1
@@ -983,7 +1101,7 @@ float3 FPlus_EvaluateFlashlight( FPlusSurface_t s )
 
 	const float3 lightCol = g_vecFlashlightColor.rgb * cookie * ( distAtten * farFade * shadowVis );
 	const float NdotV = max( dot( s.N, s.V ), 1e-3f );
-#if SHADING_MODE == 1
+#if SHADING_MODE == 2
 	const float2 dfg = EnvBRDFApprox( NdotV, s.roughness );
 	const float skinCurv = ( s.shadingModel == SHADINGMODEL_SKIN ) ? EstimateSkinCurvature( s.N, s.worldPos ) : 0.0f;
 #else

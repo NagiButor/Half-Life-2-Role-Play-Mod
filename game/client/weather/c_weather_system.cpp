@@ -11,6 +11,7 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/skybox_presets.h"
 #include "hl2rpm_forwardplus.h"
+#include "hl2rpm_fplus_sky.h"
 
 #include "engine/IEngineSound.h"
 #include "soundflags.h"
@@ -37,6 +38,22 @@ C_WeatherSystem *GetWeatherSystem()
 }
 
 static ConVar cl_weather( "cl_weather", "1", FCVAR_ARCHIVE, "Enable dynamic weather visuals" );
+static void OnWeatherTimeConVarChanged( IConVar *pVar, const char *pOldValue, float flOldValue )
+{
+	ConVarRef var( pVar );
+	const float flHour = var.GetFloat();
+	const bool bIsDeferred = ( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() );
+	if ( flHour >= 0.0f && engine && engine->IsInGame() && ForwardPlus_IsEnabled() && !bIsDeferred )
+	{
+		float flWrapped = fmodf( flHour, 24.0f );
+		if ( flWrapped < 0.0f )
+			flWrapped += 24.0f;
+		engine->ClientCmd_Unrestricted( VarArgs( "sv_timecycle_set_time %.2f\n", flWrapped ) );
+	}
+}
+static ConVar r_weather_time( "r_weather_time", "-1", 0,
+	"Initial time-of-day hour in Forward+ (-1 = auto native map hour, 0..24 = explicit hour)",
+	true, -1.0f, true, 24.0f, OnWeatherTimeConVarChanged );
 static ConVar cl_weather_volume( "cl_weather_volume", "1.0", FCVAR_ARCHIVE, "Rain / wind / thunder volume" );
 static ConVar cl_weather_debug( "cl_weather_debug", "0", 0, "Show weather state on screen" );
 static ConVar cl_weather_moonlight( "cl_weather_moonlight", "0.045", FCVAR_ARCHIVE, "Moonlight strength relative to the map's sunlight" );
@@ -110,6 +127,7 @@ static inline float Luminance( const Vector &v )
 C_WeatherSystem::C_WeatherSystem() : CAutoGameSystemPerFrame( "C_WeatherSystem" )
 {
 	m_bActive = false;
+	m_bPendingInitialTimeSync = false;
 	m_Current = GetWeatherPresetInfo( WEATHER_FAIR ).params;
 	m_From = m_To = m_Current;
 	m_iTargetPreset = WEATHER_FAIR;
@@ -205,12 +223,14 @@ void C_WeatherSystem::LevelInitPostEntity()
 	m_flRainVolumeOut = m_flRainVolumeIn = m_flWindVolume = 0.0f;
 	m_flNextExposureTrace = 0.0f;
 	m_Precip.LevelInit();
+	m_bPendingInitialTimeSync = true;
 }
 
 void C_WeatherSystem::LevelShutdownPreEntity()
 {
 	StopAudio();
 	m_bActive = false;
+	m_bPendingInitialTimeSync = false;
 	m_Precip.LevelShutdown();
 }
 
@@ -219,8 +239,68 @@ void C_WeatherSystem::Shutdown()
 	m_Precip.LevelShutdown();
 }
 
+void C_WeatherSystem::SyncInitialTimeOfDay()
+{
+	if ( !m_bPendingInitialTimeSync )
+		return;
+
+	const bool bIsDeferred = ( GetDeferredManager() != NULL && GetDeferredManager()->IsDeferredRenderingEnabled() );
+	if ( !ForwardPlus_IsEnabled() || bIsDeferred )
+	{
+		m_bPendingInitialTimeSync = false;
+		return;
+	}
+
+	if ( !engine || !engine->IsInGame() )
+		return;
+
+	// Wait briefly for server env_timecycle replication on the first client tick after LevelInitPostEntity
+	// (also ensures CForwardPlusSkySystem::LevelInitPostEntity has populated ForwardPlusSky_GetNativeMapHour).
+	CEnvTimecycle *pTC = GetTimecycle();
+	if ( !pTC )
+	{
+		if ( gpGlobals->curtime > 2.0f || ForwardPlusSky_IsStaticInterior() )
+			m_bPendingInitialTimeSync = false;
+		return;
+	}
+
+	m_bPendingInitialTimeSync = false;
+
+	if ( ForwardPlusSky_IsStaticInterior() )
+		return;
+
+	const float flExplicitHour = r_weather_time.GetFloat();
+	if ( flExplicitHour >= 0.0f )
+	{
+		float flTarget = fmodf( flExplicitHour, 24.0f );
+		if ( flTarget < 0.0f )
+			flTarget += 24.0f;
+		engine->ClientCmd_Unrestricted( VarArgs( "sv_timecycle_set_time %.2f\n", flTarget ) );
+		return;
+	}
+
+	// r_weather_time < 0 (auto): initialize fresh maps to the map's authentic Valve native hour
+	// without overwriting a mid-playthrough savegame's restored clock (where curtime >> 2.5s).
+	if ( gpGlobals->curtime > 2.5f )
+		return;
+
+	float flNativeHour = ForwardPlusSky_GetNativeMapHour();
+	flNativeHour = fmodf( flNativeHour, 24.0f );
+	if ( flNativeHour < 0.0f )
+		flNativeHour += 24.0f;
+
+	float flDiff = fabsf( pTC->GetTimeOfDayHours() - flNativeHour );
+	if ( flDiff > 12.0f )
+		flDiff = 24.0f - flDiff;
+
+	if ( flDiff > 0.05f )
+		engine->ClientCmd_Unrestricted( VarArgs( "sv_timecycle_set_time %.2f\n", flNativeHour ) );
+}
+
 void C_WeatherSystem::Update( float frametime )
 {
+	SyncInitialTimeOfDay();
+
 	CEnvWeather *pWeather = GetWeatherEntity();
 	const bool bStaticInteriorSky = pWeather != NULL
 		&& ( SkyProfile_Get( pWeather->GetSkyProfile() ).uFlags & SKYPROF_STATIC_INTERIOR ) != 0;
@@ -407,7 +487,7 @@ void C_WeatherSystem::UpdateCelestial()
 
 	// The moon rises around sunset on the opposite side of the sky and follows
 	// an arc through the night.
-	float flHour = 12.0f;
+	float flHour = ForwardPlus_IsEnabled() ? ForwardPlusSky_GetNativeMapHour() : 12.0f;
 	if ( GetTimecycle() )
 		flHour = GetTimecycle()->GetTimeOfDayHours();
 

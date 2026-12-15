@@ -27,6 +27,7 @@
 #include "bspfile.h"
 #include "filesystem.h"
 #include "materialsystem/imaterialsystem.h"
+#include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
@@ -207,18 +208,34 @@ static int s_nStockFamilyCount = 0;
 static ForwardPlus_SkyState_t s_SkyState;
 static bool s_bSkyInitialized = false;
 static bool s_bManifestLoaded = false;
+static bool s_bMapSkyDetected = false;
+static char s_szDetectedMapPath[MAX_PATH] = "";
 static char s_szMapOriginalSky[128] = "";
 static char s_szActiveStockFamily[64] = "";
 static bool s_bMapIsStaticInterior = false;
 static int  s_iMapOriginalProfile = SKYPROFILE_NONE;
 static int  s_iMapStockFamilyIdx = -1;
-static Vector s_vecMapBaseSunColor( 1.0f, 0.96f, 0.88f );
+static int  s_iOrigBaseWeatherPreset = WEATHER_FAIR;
+static bool s_bHasOrigSun = false;
+static Vector s_vecOrigToSunDir( 0.5f, 0.5f, 0.707f );
+static Vector s_vecOrigSunColorHDR( 1.2f, 1.15f, 1.05f );
+static Vector s_vecOrigSkyAmbHDR( 0.25f, 0.30f, 0.38f );
+static Vector s_vecNativePaletteAmb( 0.35f, 0.42f, 0.50f );
+static float  s_flOrigMapHour = 12.0f;
+static float  s_flOrigSunYawDeg = 180.0f;
+static float  s_flOrigSunElevDeg = 45.0f;
+static float  s_flShiftAmount = 0.0f;
+static bool   s_bShouldUseStockValveSky = false;
+static Vector s_vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
+static float  s_flEnvToDScale = 1.0f;
+static Vector s_vecMapBaseSunColor( 1.2f, 1.15f, 1.05f );
 static Vector s_vecMapBaseSkyAmb( 0.25f, 0.30f, 0.38f );
 static Vector s_vecRawHorizonFog( 0.50f, 0.58f, 0.66f );
 static float  s_flMapAzimuthOffsetDeg = 0.0f;
 
-// Forward declaration for manifest VTF existence check
+// Forward declarations
 static bool SkyboxVTFExists( const char *pszSkyName, bool *pOutIsHDR = NULL );
+static void EnsureMapOriginalSkyDetected();
 
 // Preset catalog built once for F1 UI: [0] = "auto", [1..44] = 44 stock HL2/EP1/EP2/LC, [45..61] = 17 fplus_*
 struct SkyPresetCatalogEntry_t
@@ -236,6 +253,7 @@ struct SkyTextureSet_t
 	char szLoadedName[64];
 	ITexture *pFaces[6];
 	bool bValid;
+	bool bIsHDRCompressed; // true when loaded faces are Valve $hdrcompressedTexture (RGBS * 8.0)
 };
 static SkyTextureSet_t s_SkyTexA;
 static SkyTextureSet_t s_SkyTexB;
@@ -822,6 +840,17 @@ void ForwardPlusSky_ReloadManifest()
 // ---------------------------------------------------------------------------
 // Check skybox texture availability on disk & build catalog
 // ---------------------------------------------------------------------------
+static inline bool IsEngineHDRMode()
+{
+	return ( g_pMaterialSystemHardwareConfig != NULL )
+		&& ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE );
+}
+
+static inline bool IsFPlusRepaintName( const char *pszSkyName )
+{
+	return ( pszSkyName != NULL ) && !Q_strnicmp( pszSkyName, "fplus_", 6 );
+}
+
 static bool SkyboxVTFExists( const char *pszSkyName, bool *pOutIsHDR )
 {
 	if ( pOutIsHDR )
@@ -829,17 +858,39 @@ static bool SkyboxVTFExists( const char *pszSkyName, bool *pOutIsHDR )
 	if ( !pszSkyName || !pszSkyName[0] || !g_pFullFileSystem )
 		return false;
 
-	char szPath[MAX_PATH];
-	Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%srt.vtf", pszSkyName );
-	if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
-		return true;
+	const int nLen = Q_strlen( pszSkyName );
+	const bool bAlreadyHDRSuffix = ( nLen > 4 && !Q_stricmp( pszSkyName + nLen - 4, "_hdr" ) );
+	const bool bPreferHDR = IsEngineHDRMode() && !IsFPlusRepaintName( pszSkyName ) && !bAlreadyHDRSuffix;
 
-	Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%s_hdrrt.vtf", pszSkyName );
+	char szPath[MAX_PATH];
+	if ( bPreferHDR )
+	{
+		Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%s_hdrrt.vtf", pszSkyName );
+		if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
+		{
+			if ( pOutIsHDR )
+				*pOutIsHDR = true;
+			return true;
+		}
+	}
+
+	Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%srt.vtf", pszSkyName );
 	if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
 	{
 		if ( pOutIsHDR )
-			*pOutIsHDR = true;
+			*pOutIsHDR = bAlreadyHDRSuffix;
 		return true;
+	}
+
+	if ( !bAlreadyHDRSuffix )
+	{
+		Q_snprintf( szPath, sizeof( szPath ), "materials/skybox/%s_hdrrt.vtf", pszSkyName );
+		if ( g_pFullFileSystem->FileExists( szPath, "GAME" ) )
+		{
+			if ( pOutIsHDR )
+				*pOutIsHDR = true;
+			return true;
+		}
 	}
 	return false;
 }
@@ -918,6 +969,7 @@ static void ReleaseSkyTextureSet( SkyTextureSet_t &set )
 	}
 	set.szLoadedName[0] = '\0';
 	set.bValid = false;
+	set.bIsHDRCompressed = false;
 }
 
 static bool EnsureSkyTextureSet( SkyTextureSet_t &set, const char *pszSkyName )
@@ -936,11 +988,14 @@ static bool EnsureSkyTextureSet( SkyTextureSet_t &set, const char *pszSkyName )
 	if ( !bExists )
 		SkyboxVTFExists( pszResolved, &bUseHDR );
 
+	const int nResLen = Q_strlen( pszResolved );
+	const bool bResolvedHasHDRSuffix = ( nResLen > 4 && !Q_stricmp( pszResolved + nResLen - 4, "_hdr" ) );
+	bool bLoadedHDR = bUseHDR;
 	bool bAllOk = true;
 	for ( int f = 0; f < 6; ++f )
 	{
 		char szTexName[128];
-		if ( bUseHDR )
+		if ( bUseHDR && !bResolvedHasHDRSuffix )
 			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s_hdr%s", pszResolved, s_pszFaceSuffix[f] );
 		else
 			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s%s", pszResolved, s_pszFaceSuffix[f] );
@@ -948,9 +1003,11 @@ static bool EnsureSkyTextureSet( SkyTextureSet_t &set, const char *pszSkyName )
 		ITexture *pTex = materials->FindTexture( szTexName, TEXTURE_GROUP_SKYBOX, false );
 		if ( !pTex || pTex->IsError() )
 		{
-			// Fallback attempt without/with _hdr
+			// Fallback attempt without _hdr
 			Q_snprintf( szTexName, sizeof( szTexName ), "skybox/%s%s", pszResolved, s_pszFaceSuffix[f] );
 			pTex = materials->FindTexture( szTexName, TEXTURE_GROUP_SKYBOX, false );
+			if ( bUseHDR && !bResolvedHasHDRSuffix )
+				bLoadedHDR = false;
 		}
 		if ( pTex && !pTex->IsError() )
 		{
@@ -966,18 +1023,38 @@ static bool EnsureSkyTextureSet( SkyTextureSet_t &set, const char *pszSkyName )
 
 	Q_strncpy( set.szLoadedName, pszSkyName, sizeof( set.szLoadedName ) );
 	set.bValid = bAllOk;
+	set.bIsHDRCompressed = bAllOk && bLoadedHDR;
 	return bAllOk;
 }
 
+// Forward declaration for palette sky average helper used by DetectMapOriginalSky
+static Vector EvaluatePaletteSkyAvg( float flHour, float flOvercast );
+
 // ---------------------------------------------------------------------------
-// Read original map worldspawn skyname from BSP LUMP_ENTITIES
+// Read original map worldspawn skyname & unclamped VRAD sun/ambient baseline
 // ---------------------------------------------------------------------------
 static void DetectMapOriginalSky()
 {
+	s_bMapSkyDetected = true;
+	s_szDetectedMapPath[0] = '\0';
 	s_szMapOriginalSky[0] = '\0';
 	s_bMapIsStaticInterior = false;
 	s_iMapOriginalProfile = SKYPROFILE_NONE;
-	s_vecMapBaseSunColor.Init( 1.0f, 0.96f, 0.88f );
+	s_iMapStockFamilyIdx = -1;
+	s_iOrigBaseWeatherPreset = WEATHER_FAIR;
+	s_bHasOrigSun = false;
+	s_vecOrigToSunDir.Init( 0.5f, 0.5f, 0.707f );
+	s_vecOrigSunColorHDR.Init( 1.2f, 1.15f, 1.05f );
+	s_vecOrigSkyAmbHDR.Init( 0.25f, 0.30f, 0.38f );
+	s_vecNativePaletteAmb.Init( 0.35f, 0.42f, 0.50f );
+	s_flOrigMapHour = 12.0f;
+	s_flOrigSunYawDeg = 180.0f;
+	s_flOrigSunElevDeg = 45.0f;
+	s_flShiftAmount = 0.0f;
+	s_bShouldUseStockValveSky = false;
+	s_vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f );
+	s_flEnvToDScale = 1.0f;
+	s_vecMapBaseSunColor.Init( 1.2f, 1.15f, 1.05f );
 	s_vecMapBaseSkyAmb.Init( 0.25f, 0.30f, 0.38f );
 	s_flMapAzimuthOffsetDeg = 0.0f;
 
@@ -987,6 +1064,7 @@ static void DetectMapOriginalSky()
 		const char *pszMapPath = pWorld ? modelinfo->GetModelName( pWorld ) : NULL;
 		if ( pszMapPath && pszMapPath[0] )
 		{
+			Q_strncpy( s_szDetectedMapPath, pszMapPath, sizeof( s_szDetectedMapPath ) );
 			FileHandle_t fh = g_pFullFileSystem->Open( pszMapPath, "rb", "GAME" );
 			if ( fh )
 			{
@@ -1018,46 +1096,95 @@ static void DetectMapOriginalSky()
 
 	s_iMapOriginalProfile = SkyProfile_FindByName( s_szMapOriginalSky );
 	s_bMapIsStaticInterior = SkyProfile_IsStaticInterior( s_szMapOriginalSky );
+	s_iMapStockFamilyIdx = FindStockFamilyForSkyName( s_szMapOriginalSky );
 
+	// Determine map's canonical native hour & base weather preset from skybox_presets.h / stock family manifest
 	if ( s_iMapOriginalProfile != SKYPROFILE_NONE )
 	{
 		const SkyProfile_t &prof = SkyProfile_Get( s_iMapOriginalProfile );
+		s_flOrigMapHour = Wrap24( prof.flStartHour );
+		s_iOrigBaseWeatherPreset = prof.iBaseWeatherPreset;
+		s_flOrigSunYawDeg = prof.flSunYawDeg;
+		s_flOrigSunElevDeg = prof.flSunElevDeg;
 		if ( ( prof.uFlags & SKYPROF_USE_SUN_DIR ) != 0 )
 		{
-			s_flMapAzimuthOffsetDeg = AngleNormalize( prof.flSunYawDeg - ( prof.flStartHour / 24.0f ) * 360.0f );
+			s_flMapAzimuthOffsetDeg = AngleNormalize( prof.flSunYawDeg - ( s_flOrigMapHour / 24.0f ) * 360.0f );
 		}
 	}
+	else if ( s_iMapStockFamilyIdx >= 0 && s_iMapStockFamilyIdx < s_nStockFamilyCount )
+	{
+		const StockSkyFamily_t &fam = s_StockFamilies[s_iMapStockFamilyIdx];
+		const int iNat = clamp( fam.iNativeSlot, 0, STOCKSLOT_COUNT - 1 );
+		if ( fam.slots[iNat].bPresent )
+			s_flOrigMapHour = Wrap24( fam.slots[iNat].flHour );
+	}
 
-	// Capture map's baseline sun & ambient luminance from CWorldLights if present
+	// Capture map's EXACT UNCLAMPED sun direction, sun HDR radiance & sky ambient from LUMP_WORLDLIGHTS(_HDR)
+	// Note: CWorldLights::GetSunLight returns rawSunDir pointing FROM sun TOWARD ground (z < 0);
+	//       negate to obtain unit vector TOWARD the sun (z > 0).
 	if ( g_pWorldLights )
 	{
-		Vector sunDir, sunCol, skyAmb;
-		if ( g_pWorldLights->GetSunLight( sunDir, sunCol, &skyAmb ) )
+		Vector rawSunDir, rawSunCol, rawSkyAmb;
+		if ( g_pWorldLights->GetSunLight( rawSunDir, rawSunCol, &rawSkyAmb ) )
 		{
-			const float flSunLum = LuminanceLin( sunCol );
-			if ( flSunLum > 0.05f )
+			Vector toSun = -rawSunDir;
+			if ( toSun.LengthSqr() > 1e-6f )
 			{
-				// Normalize high HDR VRAD intensities into clean Forward+ linear range [0.6..2.2]
-				const float flNorm = clamp( flSunLum, 0.6f, 2.2f ) / flSunLum;
-				s_vecMapBaseSunColor = sunCol * flNorm;
+				VectorNormalize( toSun );
+				if ( toSun.z < 0.0f )
+					toSun = -toSun;
+				s_vecOrigToSunDir = toSun;
+				s_flOrigSunYawDeg = RAD2DEG( atan2f( toSun.y, toSun.x ) );
+				s_flOrigSunElevDeg = RAD2DEG( asinf( clamp( toSun.z, -1.0f, 1.0f ) ) );
+				s_flMapAzimuthOffsetDeg = AngleNormalize( s_flOrigSunYawDeg - ( s_flOrigMapHour / 24.0f ) * 360.0f );
 			}
-			const float flAmbLum = LuminanceLin( skyAmb );
-			if ( flAmbLum > 0.02f )
+
+			if ( LuminanceLin( rawSunCol ) > 0.005f )
 			{
-				const float flAmbScale = clamp( flAmbLum, 0.12f, 0.65f ) / flAmbLum;
-				s_vecMapBaseSkyAmb = skyAmb * flAmbScale;
+				s_bHasOrigSun = true;
+				s_vecOrigSunColorHDR = rawSunCol;
+				s_vecMapBaseSunColor = rawSunCol;
+			}
+			if ( LuminanceLin( rawSkyAmb ) > 0.005f )
+			{
+				s_vecOrigSkyAmbHDR = rawSkyAmb;
+				s_vecMapBaseSkyAmb = rawSkyAmb;
 			}
 		}
 	}
 
-	s_iMapStockFamilyIdx = FindStockFamilyForSkyName( s_szMapOriginalSky );
+	// Precompute palette sky average at the map's native hour so vecSkyAmbRatio starts at exact (1,1,1) with zero pop
+	s_vecNativePaletteAmb = EvaluatePaletteSkyAvg( s_flOrigMapHour, 0.0f );
+	s_vecNativePaletteAmb.x = Max( s_vecNativePaletteAmb.x, 0.02f );
+	s_vecNativePaletteAmb.y = Max( s_vecNativePaletteAmb.y, 0.02f );
+	s_vecNativePaletteAmb.z = Max( s_vecNativePaletteAmb.z, 0.02f );
 
-	Msg( "[HL2RPM Forward+ Sky] Map sky='%s' profile=%d interior=%d stockFamily=%d(%s)\n",
+	Msg( "[HL2RPM Forward+ Sky] Map sky='%s' profile=%d interior=%d nativeHour=%.2f hasOrigSun=%d origSun=(%.2f,%.2f,%.2f) dir=(%.3f,%.3f,%.3f) stockFamily=%d(%s)\n",
 		s_szMapOriginalSky[0] ? s_szMapOriginalSky : "(none)",
 		s_iMapOriginalProfile, s_bMapIsStaticInterior ? 1 : 0,
+		s_flOrigMapHour, s_bHasOrigSun ? 1 : 0,
+		s_vecOrigSunColorHDR.x, s_vecOrigSunColorHDR.y, s_vecOrigSunColorHDR.z,
+		s_vecOrigToSunDir.x, s_vecOrigToSunDir.y, s_vecOrigToSunDir.z,
 		s_iMapStockFamilyIdx,
 		( s_iMapStockFamilyIdx >= 0 && s_StockFamilies[s_iMapStockFamilyIdx].bHasRepaintedVariants )
 			? s_StockFamilies[s_iMapStockFamilyIdx].szStockSky : "fallback_fplus" );
+}
+
+static void EnsureMapOriginalSkyDetected()
+{
+	if ( !s_bSkyInitialized )
+		ForwardPlusSky_Init();
+
+	const char *pszCurMap = NULL;
+	if ( modelinfo )
+	{
+		const model_t *pWorld = modelinfo->GetModel( 1 );
+		pszCurMap = pWorld ? modelinfo->GetModelName( pWorld ) : NULL;
+	}
+	if ( !s_bMapSkyDetected || ( pszCurMap && pszCurMap[0] && Q_stricmp( pszCurMap, s_szDetectedMapPath ) != 0 ) )
+	{
+		DetectMapOriginalSky();
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1118,7 +1245,12 @@ static void ComputeDirectSunMoonLighting(
 {
 	flOvercastForSun = clamp( flOvercastForSun, 0.0f, 1.0f );
 	const float flOvercastSunScale = Lerp( flOvercastForSun, 1.0f, 0.24f );
-	const float flBaseSunLum = Max( LuminanceLin( s_vecMapBaseSunColor ), 1.0f );
+	// Anchor daylight sun energy to map's unclamped VRAD HDR sun radiance so env_tonemap_controller exposure stays consistent
+	const float flBaseSunLum = s_bHasOrigSun
+		? Max( LuminanceLin( s_vecOrigSunColorHDR ), 0.35f )
+		: Max( LuminanceLin( s_vecMapBaseSunColor ), 1.25f );
+	// Cap moonlight baseline so bright daytime HDR maps (e.g. d2_coast_01 lum ~5.5) keep crisp, natural moonlight at night
+	const float flMoonBaseLum = clamp( flBaseSunLum, 0.50f, 2.00f );
 
 	// Sun stays actively lit across golden hour & low horizon (elev >= -2.0 deg -> full at +6 deg)
 	const float flSunVis = SmoothStep01( ( flSunAltDeg + 2.5f ) / 8.5f );
@@ -1144,14 +1276,15 @@ static void ComputeDirectSunMoonLighting(
 		const float flTintLum = LuminanceLin( sunTint );
 		if ( flTintLum > 1e-4f )
 		{
-			sunTint *= powf( flTintLum, 0.45f ) / flTintLum;
+			sunTint /= flTintLum; // unit luminance chromaticity so flDirectMag matches map's exact HDR sun scale
 		}
 		// Desaturate slightly under heavy overcast
 		const float flSunL = LuminanceLin( sunTint );
 		sunTint = Lerp( flOvercastForSun * 0.45f, sunTint, Vector( flSunL, flSunL, flSunL ) );
 
-		// Strong readable warm sunlight at dawn/sunset (~0.85..1.35 linear) scaling up smoothly to noon
-		const float flDirectMag = flSunVis * flOvercastSunScale * flBaseSunLum * 1.35f;
+		// Smooth altitude energy curve anchored to the map's unclamped VRAD sun radiance
+		const float flAltGain = Lerp( clamp( flSunAltDeg / 40.0f, 0.0f, 1.0f ), 0.58f, 1.05f );
+		const float flDirectMag = flSunVis * flOvercastSunScale * flBaseSunLum * flAltGain;
 		outLightColor = sunTint * flDirectMag;
 		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.03f );
 	}
@@ -1163,7 +1296,7 @@ static void ComputeDirectSunMoonLighting(
 			outLightDir.z = 0.05f;
 			VectorNormalize( outLightDir );
 		}
-		const float flMoonStrength = flMoonBlend * flMoonUp * Lerp( flOvercastForSun, 0.24f, 0.07f ) * flBaseSunLum;
+		const float flMoonStrength = flMoonBlend * flMoonUp * Lerp( flOvercastForSun, 0.22f, 0.06f ) * flMoonBaseLum;
 		outLightColor = Vector( 0.58f, 0.72f, 1.00f ) * flMoonStrength;
 		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.025f );
 	}
@@ -1176,7 +1309,7 @@ static void ComputeDirectSunMoonLighting(
 			outLightDir.z = 0.06f;
 			VectorNormalize( outLightDir );
 		}
-		outLightColor = Vector( 0.45f, 0.56f, 0.85f ) * ( 0.08f * flBaseSunLum );
+		outLightColor = Vector( 0.45f, 0.56f, 0.85f ) * ( 0.07f * flMoonBaseLum );
 		outCastsShadows = false;
 	}
 }
@@ -1332,8 +1465,8 @@ static bool EvaluateStockFamilyCrossfade(
 	DiurnalSlot_t diurnal[4];
 	int nDiurnal = 0;
 
-	static const float s_MinH[4] = { 0.0f,  4.5f,  9.0f, 16.2f };
-	static const float s_MaxH[4] = { 1.5f,  8.2f, 15.8f, 19.6f };
+	static const float s_MinH[4] = { 0.0f,  4.2f,  7.5f, 16.0f };
+	static const float s_MaxH[4] = { 1.5f,  7.2f, 15.8f, 19.6f };
 	static const float s_DefH[4] = { 0.0f,  5.5f, 12.0f, 18.2f };
 
 	for ( int s = 0; s < 4; ++s )
@@ -1441,6 +1574,49 @@ static bool EvaluateStockFamilyCrossfade(
 	}
 
 	return true;
+}
+
+static Vector EvaluatePaletteSkyAvg( float flHour, float flOvercast )
+{
+	flHour = Wrap24( flHour );
+	flOvercast = clamp( flOvercast, 0.0f, 1.0f );
+
+	Vector sunDir, moonDir;
+	float flSunAltDeg = 0.0f, flNight = 0.0f;
+	ComputeSunMoonForHour( flHour, s_flMapAzimuthOffsetDeg, sunDir, flSunAltDeg, moonDir, flNight );
+
+	Vector zen( 0.25f, 0.38f, 0.60f ), hor( 0.55f, 0.62f, 0.70f );
+	bool bUsedStockFamily = false;
+	if ( s_iMapStockFamilyIdx >= 0 && s_iMapStockFamilyIdx < s_nStockFamilyCount &&
+		 s_StockFamilies[s_iMapStockFamilyIdx].bHasRepaintedVariants )
+	{
+		const StockSkyFamily_t &fam = s_StockFamilies[s_iMapStockFamilyIdx];
+		int sA = STOCKSLOT_DAY, sB = STOCKSLOT_DAY;
+		float fB = 0.0f;
+		const int iPseudoWeather = ( flOvercast >= 0.75f ) ? WEATHER_OVERCAST_HEAVY : WEATHER_FAIR;
+		if ( EvaluateStockFamilyCrossfade( fam, flHour, flOvercast, iPseudoWeather, flNight, sA, sB, fB ) )
+		{
+			zen = Lerp( fB, fam.slots[sA].vecZenithLin,  fam.slots[sB].vecZenithLin );
+			hor = Lerp( fB, fam.slots[sA].vecHorizonLin, fam.slots[sB].vecHorizonLin );
+			bUsedStockFamily = true;
+		}
+	}
+
+	if ( !bUsedStockFamily )
+	{
+		int idxCA, idxCB, idxOA, idxOB;
+		float blendC = 0.0f, blendO = 0.0f;
+		PickCategoryKeyframes( FPLUSSKY_CAT_CLEAR, flHour, idxCA, idxCB, blendC );
+		PickCategoryKeyframes( FPLUSSKY_CAT_OVERCAST, flHour, idxOA, idxOB, blendO );
+		const Vector clearZen = Lerp( blendC, s_FPlusSkies[idxCA].vecZenithLin,  s_FPlusSkies[idxCB].vecZenithLin );
+		const Vector clearHor = Lerp( blendC, s_FPlusSkies[idxCA].vecHorizonLin, s_FPlusSkies[idxCB].vecHorizonLin );
+		const Vector ovZen    = Lerp( blendO, s_FPlusSkies[idxOA].vecZenithLin,  s_FPlusSkies[idxOB].vecZenithLin );
+		const Vector ovHor    = Lerp( blendO, s_FPlusSkies[idxOA].vecHorizonLin, s_FPlusSkies[idxOB].vecHorizonLin );
+		zen = Lerp( flOvercast, clearZen, ovZen );
+		hor = Lerp( flOvercast, clearHor, ovHor );
+	}
+
+	return zen * 0.45f + hor * 0.55f;
 }
 
 bool ForwardPlusSky_GetLightingForToD(
@@ -1579,16 +1755,15 @@ static bool ResolvePresetString( const char *pszPreset, bool &outIsAuto, bool &o
 		outIsAuto = false;
 		outIsFPlus = false;
 		outStockProfile = iProf;
-		// Prefer standard sRGB LDR skybox faces (strip trailing _hdr when non-_hdr exists)
-		// because HL2RPM_FPLUS_SKY samples s0..s11 with hardware sRGB decode rather than Valve RGBE.
+		// Normalize to base stock name (strip trailing _hdr); EnsureSkyTextureSet automatically
+		// prefers *_hdr RGBS faces in HDR mode and sRGB faces in LDR mode.
 		char szBase[64];
 		Q_strncpy( szBase, pszPreset, sizeof( szBase ) );
 		const int nLen = Q_strlen( szBase );
 		if ( nLen > 4 && !Q_stricmp( szBase + nLen - 4, "_hdr" ) )
 			szBase[nLen - 4] = '\0';
 
-		bool bBaseIsHDR = false;
-		if ( SkyboxVTFExists( szBase, &bBaseIsHDR ) && !bBaseIsHDR )
+		if ( SkyboxVTFExists( szBase ) )
 			Q_strncpy( pszOutStockName, szBase, nStockNameSize );
 		else if ( SkyboxVTFExists( pszPreset ) )
 			Q_strncpy( pszOutStockName, pszPreset, nStockNameSize );
@@ -1711,51 +1886,18 @@ static ITexture *s_SkyTexRingA[4][FPLUS_SKYFACE_COUNT];
 static ITexture *s_SkyTexRingB[4][FPLUS_SKYFACE_COUNT];
 static int s_iSkyTexRingIdx = 0;
 
-// Exact mirror of fplus_sky_ps30.fxc:209-222 horizon tone compression, inverted by
-// GetToneMappingScaleLinear().x so engine/3D-skybox/water fog and FPlus_ApplyAtmosphericFog
-// (which run through FinalOutput TONEMAP_SCALE_LINEAR) land on the EXACT rendered sky horizon
-// color with zero daytime/sunset whiteout bloom and dark midnight fog!
-static Vector ComputeSceneLinearFogColor( const Vector &rawFogLin, float flSkyExposure )
-{
-	float flToneScale = 1.0f;
-	if ( materials )
-	{
-		CMatRenderContextPtr pRC( materials );
-		flToneScale = clamp( pRC->GetToneMappingScaleLinear().x, 0.25f, 4.0f );
-	}
-
-	Vector sky(
-		Max( rawFogLin.x, 0.0f ),
-		Max( rawFogLin.y, 0.0f ),
-		Max( rawFogLin.z, 0.0f ) );
-	sky *= clamp( flSkyExposure, 0.25f, 1.50f );
-
-	const float flEffAutoExp = clamp( flToneScale, 0.25f, 2.5f );
-	const float flBaseLum = LuminanceLin( sky );
-	const float flDayMask = SmoothStep01( ( flBaseLum - 0.06f ) / 0.29f );
-	const float flSkyExpScale = Lerp( flDayMask, flEffAutoExp, powf( flEffAutoExp, 0.25f ) * 0.58f );
-	sky *= flSkyExpScale;
-
-	const float flPostLum = LuminanceLin( sky );
-	if ( flPostLum > 0.22f )
-	{
-		const float flExcess = flPostLum - 0.22f;
-		const float flCompLum = 0.22f + ( flExcess * 0.26f ) / ( flExcess + 0.26f );
-		sky *= ( flCompLum / Max( flPostLum, 1e-5f ) );
-	}
-
-	const float flInvTone = 1.0f / Max( flToneScale, 0.25f );
-	return Vector(
-		clamp( sky.x * flInvTone, 0.0f, 1.0f ),
-		clamp( sky.y * flInvTone, 0.0f, 1.0f ),
-		clamp( sky.z * flInvTone, 0.0f, 1.0f ) );
-}
-
 static void CommitSkyDataToShaderBridge( const ForwardPlus_SkyState_t &state, const Vector &rawHorizonFog, bool bCommitTextures, bool bHaveB )
 {
 	IDeferredExtension *pExt = GetDeferredExt();
 	if ( !pExt )
 		return;
+
+	const bool bHDRMode = IsEngineHDRMode();
+	// LDR sRGB repaints (fplus_*) peak at 1.0 linear; give daytime repaints gentle HDR headroom under HDR mode
+	// so crossfades between Valve *_hdr plates (RGBS * 8.0) and fplus_* repaints stay seamless with zero exposure pop.
+	const float flLDRDayHeadroom = bHDRMode
+		? Lerp( state.flNightFactor, Lerp( state.flOvercast, 1.35f, 1.05f ), 1.00f )
+		: 1.00f;
 
 	forwardPlusSkyData_t sky;
 	sky.flBlend = bHaveB ? clamp( state.flSkyBlend, 0.0f, 1.0f ) : 0.0f;
@@ -1764,22 +1906,27 @@ static void CommitSkyDataToShaderBridge( const ForwardPlus_SkyState_t &state, co
 	sky.flStarIntensity = clamp( state.flStarIntensity, 0.0f, 1.0f );
 	sky.flExposure = clamp( state.flExposure, 0.25f, 1.50f );
 	sky.flCurTime = gpGlobals ? gpGlobals->curtime : 0.0f;
+	sky.bSkyAIsHDR = s_SkyTexA.bValid && s_SkyTexA.bIsHDRCompressed;
+	sky.bSkyBIsHDR = bHaveB ? ( s_SkyTexB.bValid && s_SkyTexB.bIsHDRCompressed ) : sky.bSkyAIsHDR;
+	sky.flSkyAHDRScale = sky.bSkyAIsHDR ? 1.0f : flLDRDayHeadroom;
+	sky.flSkyBHDRScale = sky.bSkyBIsHDR ? 1.0f : flLDRDayHeadroom;
 
-	// Sun disk & glow: strictly disabled on locked stock/fplus presets (they have authored painted suns!)
-	// and kept compact & controlled (0.009 rad ~ 1 deg diameter) in dynamic auto mode so it never bloats bloom.
+	// Sun disk & glow: strictly disabled on locked stock/fplus presets or near-native shift (plates have authored painted suns!)
+	// and kept compact & controlled (0.009 rad ~ 1 deg diameter) when shifted so it never bloats bloom.
 	sky.vecSunDir.Init( state.vecSunDir.x, state.vecSunDir.y, state.vecSunDir.z, 0.009f );
 	sky.vecMoonDir.Init( state.vecMoonDir.x, state.vecMoonDir.y, state.vecMoonDir.z, 0.012f );
 
-	if ( state.bLockedStockPreset )
+	if ( state.bLockedStockPreset || s_flShiftAmount <= 0.05f )
 	{
 		sky.vecSunColor.Init( 0.0f, 0.0f, 0.0f, 0.0f );
 		sky.vecMoonColor.Init( 0.0f, 0.0f, 0.0f, 0.0f );
 	}
 	else
 	{
+		const float flDiskShift = SmoothStep01( ( s_flShiftAmount - 0.05f ) / 0.45f );
 		const float flSunVis = ( 1.0f - clamp( state.flOvercast * 1.25f, 0.0f, 1.0f ) )
 			* SmoothStep01( ( state.vecSunDir.z + 0.015f ) / 0.10f )
-			* 0.65f;
+			* 0.65f * flDiskShift;
 		Vector vecSkySun = state.vecSunColor;
 		const float flSunLum = LuminanceLin( vecSkySun );
 		if ( flSunLum > 0.95f )
@@ -1789,14 +1936,14 @@ static void CommitSkyDataToShaderBridge( const ForwardPlus_SkyState_t &state, co
 		const float flMoonVis = state.flNightFactor
 			* ( 1.0f - clamp( state.flOvercast * 0.95f, 0.0f, 1.0f ) )
 			* SmoothStep01( ( state.vecMoonDir.z + 0.01f ) / 0.14f )
-			* 0.50f;
+			* 0.50f * flDiskShift;
 		sky.vecMoonColor.Init( 0.55f, 0.68f, 0.95f, flMoonVis );
 	}
 
 	// Lightning cloud flash
 	sky.vecFlashDir.Init( state.vecFlashDir.x, state.vecFlashDir.y, state.vecFlashDir.z, state.flFlashIntensity );
 
-	// Atmospheric tints & horizon fog integration (fplus_sky_ps30 applies its own horizon shoulder to rawHorizonFog!)
+	// Atmospheric tints & horizon fog integration (fplus_sky_ps30 outputs through Valve FinalOutput TONEMAP_SCALE_LINEAR)
 	sky.vecZenithTint.Init( 1.0f, 1.0f, 1.0f, clamp( state.flOvercast * 0.35f, 0.0f, 0.65f ) );
 	const float flMinHorizFog = Lerp( state.flNightFactor, 0.06f, 0.28f );
 	const float flHorizonFogBlend = clamp( state.flFogDensity * 8.0f, flMinHorizFog, 0.85f );
@@ -1957,21 +2104,32 @@ void ForwardPlusSky_LevelShutdown()
 	ReleaseSkyTextureSet( s_SkyTexA );
 	ReleaseSkyTextureSet( s_SkyTexB );
 	s_SkyState.bActive = false;
+	s_bMapSkyDetected = false;
+	s_szDetectedMapPath[0] = '\0';
 	s_bMapIsStaticInterior = false;
 	s_szMapOriginalSky[0] = '\0';
 	s_szActiveStockFamily[0] = '\0';
 	s_iMapStockFamilyIdx = -1;
+	s_iOrigBaseWeatherPreset = WEATHER_FAIR;
+	s_bHasOrigSun = false;
+	s_flShiftAmount = 0.0f;
+	s_bShouldUseStockValveSky = false;
+	s_vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f );
+	s_flEnvToDScale = 1.0f;
 }
 
 void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 {
 	NOTE_UNUSED( view );
-	if ( !s_bSkyInitialized )
-		ForwardPlusSky_Init();
+	EnsureMapOriginalSkyDetected();
 
 	if ( !ForwardPlus_IsEnabled() )
 	{
 		s_SkyState.bActive = false;
+		s_flShiftAmount = 0.0f;
+		s_bShouldUseStockValveSky = true;
+		s_vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f );
+		s_flEnvToDScale = 1.0f;
 		return;
 	}
 
@@ -1993,6 +2151,10 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 		s_SkyState.bLockedStockPreset = false;
 		s_SkyState.bLightCastsShadows = false;
 		s_SkyState.flFlashIntensity = 0.0f;
+		s_flShiftAmount = 0.0f;
+		s_bShouldUseStockValveSky = true;
+		s_vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f );
+		s_flEnvToDScale = 1.0f;
 		return;
 	}
 
@@ -2001,17 +2163,17 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 	const bool bWeatherActive = ( pWeather != NULL && pWeather->IsActive() );
 
 	// Determine active hour of day & weather overcast
-	float flHour = 12.0f;
+	float flHour = s_flOrigMapHour;
 	if ( pTC )
 		flHour = Wrap24( pTC->GetTimeOfDayHours() );
-	else if ( s_iMapOriginalProfile != SKYPROFILE_NONE )
-		flHour = SkyProfile_Get( s_iMapOriginalProfile ).flStartHour;
 
 	float flOvercast = 0.0f;
-	int iWeatherPreset = WEATHER_FAIR;
+	int iWeatherPreset = s_iOrigBaseWeatherPreset;
 	float flWeatherFogDensity = 0.008f;
 	float flWeatherSunMult = 1.0f;
 	float flWeatherSkyBright = 1.0f;
+	float flSkyProfWeight = 1.0f;
+	bool bPrecipActive = false;
 	if ( bWeatherActive )
 	{
 		const WeatherParams_t &wp = pWeather->GetParams();
@@ -2020,6 +2182,8 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 		flWeatherFogDensity = wp.flFogDensity;
 		flWeatherSunMult = clamp( wp.flSunIntensity, 0.05f, 1.5f );
 		flWeatherSkyBright = clamp( wp.flSkyBrightness, 0.35f, 1.4f );
+		flSkyProfWeight = clamp( pWeather->GetEffectiveSkyProfileWeight(), 0.0f, 1.0f );
+		bPrecipActive = ( wp.flRain > 0.01f || wp.flSnow > 0.01f || wp.flAsh > 0.01f || wp.flLightning > 0.01f );
 	}
 
 	s_SkyState.bActive = true;
@@ -2032,6 +2196,35 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 	//  - Active when the user selects any of the 32 stock skyboxes in F1 (unless r_forwardplus_sky_lock_original 1!).
 	const bool bLockOriginalPlate = r_forwardplus_sky_lock_original.GetBool();
 	const bool bSpecialAtmosWeather = ( iWeatherPreset == WEATHER_SNOW || iWeatherPreset == WEATHER_FOG || iWeatherPreset == WEATHER_ASH );
+
+	// Wave 3 Native-Map Baseline Shift Amount (wShift in [0..1]):
+	//   0.0 when within +-0.25h of s_flOrigMapHour & native/fair weather (or lock_original=1)
+	//   -> 100% authentic stock Valve sky, sun, fog, lightmap indirect & exposure!
+	//   Smoothly ramps 0 -> 1 as time shifts away from native hour, weather changes, or a non-native preset is chosen.
+	float flHourDiff = fabsf( flHour - s_flOrigMapHour );
+	if ( flHourDiff > 12.0f )
+		flHourDiff = 24.0f - flHourDiff;
+	const float flTimeShift = SmoothStep01( ( flHourDiff - 0.25f ) / 1.25f );
+
+	const bool bIsNativeWeather = !bWeatherActive ||
+		( !bPrecipActive && ( flSkyProfWeight >= 0.90f || iWeatherPreset == s_iOrigBaseWeatherPreset || iWeatherPreset == WEATHER_FAIR ) );
+	const float flWeatherShift = bIsNativeWeather
+		? 0.0f
+		: clamp( Max( 1.0f - flSkyProfWeight, 0.25f ), 0.0f, 1.0f );
+
+	if ( bLockOriginalPlate )
+	{
+		s_flShiftAmount = 0.0f;
+	}
+	else if ( bIsAuto )
+	{
+		s_flShiftAmount = clamp( Max( flTimeShift, flWeatherShift ), 0.0f, 1.0f );
+	}
+	else
+	{
+		const bool bPickedNativeStock = ( !bIsFPlus && iStockProfile != SKYPROFILE_NONE && iStockProfile == s_iMapOriginalProfile );
+		s_flShiftAmount = bPickedNativeStock ? clamp( Max( flTimeShift, flWeatherShift ), 0.0f, 1.0f ) : 1.0f;
+	}
 
 	int iDynamicStockFamily = -1;
 	bool bFreezeMapOriginalStock = false;
@@ -2302,6 +2495,56 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 	}
 
 	// -----------------------------------------------------------------
+	// Wave 3 Native-Map Baseline Anchoring & Stock Valve Sky Passthrough
+	// -----------------------------------------------------------------
+	s_bShouldUseStockValveSky = !s_bMapIsStaticInterior &&
+		( ( bIsAuto && s_flShiftAmount <= 0.001f && s_szMapOriginalSky[0] != '\0' ) || bFreezeMapOriginalStock );
+
+	// At wShift == 0 (native hour + native weather, or lock_original=1), anchor directional sun
+	// strictly to the map's EXACT unclamped BSP LUMP_WORLDLIGHTS(_HDR) sun direction & radiance,
+	// smoothly transitioning along the diurnal arc as wShift ramps 0 -> 1.
+	if ( s_bHasOrigSun && s_flShiftAmount < 0.999f )
+	{
+		const float w = clamp( s_flShiftAmount, 0.0f, 1.0f );
+		if ( w <= 0.001f )
+		{
+			s_SkyState.vecLightDir = s_vecOrigToSunDir;
+			s_SkyState.vecSunColor = s_vecOrigSunColorHDR;
+			s_SkyState.bLightCastsShadows = ( s_vecOrigToSunDir.z > 0.02f && LuminanceLin( s_vecOrigSunColorHDR ) > 0.01f );
+		}
+		else
+		{
+			Vector vecBlendedDir = Lerp( w, s_vecOrigToSunDir, s_SkyState.vecLightDir );
+			if ( vecBlendedDir.LengthSqr() > 1e-6f )
+			{
+				VectorNormalize( vecBlendedDir );
+				s_SkyState.vecLightDir = vecBlendedDir;
+			}
+			s_SkyState.vecSunColor = Lerp( w, s_vecOrigSunColorHDR, s_SkyState.vecSunColor );
+			s_SkyState.bLightCastsShadows = ( LuminanceLin( s_SkyState.vecSunColor ) > 0.02f );
+		}
+	}
+
+	// Calibrated ToD sky-ambient ratio & envmap scale for modulating high-res Valve per-luxel indirect lightmaps:
+	//   Exact (1,1,1) / 1.0 at wShift == 0, smoothly shifting to livePaletteAvg / nativePaletteAvg as wShift -> 1.
+	if ( s_flShiftAmount <= 0.001f )
+	{
+		s_vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f );
+		s_flEnvToDScale = 1.0f;
+	}
+	else
+	{
+		const Vector liveSkyAvg = s_SkyState.vecSkyZenith * 0.45f + s_SkyState.vecSkyHorizon * 0.55f;
+		const Vector rawRatio(
+			clamp( liveSkyAvg.x / Max( s_vecNativePaletteAmb.x, 0.01f ), 0.02f, 4.0f ),
+			clamp( liveSkyAvg.y / Max( s_vecNativePaletteAmb.y, 0.01f ), 0.02f, 4.0f ),
+			clamp( liveSkyAvg.z / Max( s_vecNativePaletteAmb.z, 0.01f ), 0.02f, 4.0f ) );
+		s_vecSkyAmbRatio = Lerp( s_flShiftAmount, Vector( 1.0f, 1.0f, 1.0f ), rawRatio );
+		const float flRatioLum = clamp( LuminanceLin( s_vecSkyAmbRatio ), 0.05f, 1.60f );
+		s_flEnvToDScale = Lerp( s_flShiftAmount, 1.0f, flRatioLum );
+	}
+
+	// -----------------------------------------------------------------
 	// Lightning sky flash & close-strike CSM directional override
 	// -----------------------------------------------------------------
 	s_SkyState.vecFlashDir.Init( 0.0f, 0.0f, 1.0f );
@@ -2330,10 +2573,13 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 	}
 
 	// -----------------------------------------------------------------
-	// Synchronize scene-linear fog color to rendered fplus_sky_ps30 horizon
+	// Scene-linear fog color (fplus_sky_ps30 now uses Valve FinalOutput TONEMAP_SCALE_LINEAR)
 	// -----------------------------------------------------------------
 	s_vecRawHorizonFog = s_SkyState.vecFogColor;
-	s_SkyState.vecFogColor = ComputeSceneLinearFogColor( s_vecRawHorizonFog, s_SkyState.flExposure );
+	s_SkyState.vecFogColor.Init(
+		clamp( s_vecRawHorizonFog.x, 0.0f, 2.0f ),
+		clamp( s_vecRawHorizonFog.y, 0.0f, 2.0f ),
+		clamp( s_vecRawHorizonFog.z, 0.0f, 2.0f ) );
 
 	// -----------------------------------------------------------------
 	// Linear fog start/end & 3D skybox tint (matches world atmosphere)
@@ -2367,9 +2613,43 @@ bool ForwardPlusSky_IsStaticInterior()
 	return s_bMapIsStaticInterior;
 }
 
-void ForwardPlus_DrawDynamicSky( const CViewSetup &view )
+float ForwardPlusSky_GetNativeMapHour()
+{
+	EnsureMapOriginalSkyDetected();
+	return s_flOrigMapHour;
+}
+
+float ForwardPlusSky_GetShiftAmount()
+{
+	return s_flShiftAmount;
+}
+
+bool ForwardPlusSky_ShouldUseStockValveSky()
 {
 	if ( !ForwardPlusSky_IsActive() )
+		return true;
+	return s_bShouldUseStockValveSky;
+}
+
+bool ForwardPlusSky_GetOrigSunData( Vector &outToSunDir, Vector &outSunColorHDR, Vector *pOutSkyAmbHDR )
+{
+	EnsureMapOriginalSkyDetected();
+	outToSunDir = s_vecOrigToSunDir;
+	outSunColorHDR = s_vecOrigSunColorHDR;
+	if ( pOutSkyAmbHDR )
+		*pOutSkyAmbHDR = s_vecOrigSkyAmbHDR;
+	return s_bHasOrigSun;
+}
+
+void ForwardPlusSky_GetSkyAmbRatio( Vector &outSkyAmbRatio, float &outEnvToDScale )
+{
+	outSkyAmbRatio = s_vecSkyAmbRatio;
+	outEnvToDScale = s_flEnvToDScale;
+}
+
+void ForwardPlus_DrawDynamicSky( const CViewSetup &view )
+{
+	if ( !ForwardPlusSky_IsActive() || ForwardPlusSky_ShouldUseStockValveSky() )
 		return;
 	DrawSkyCubeInternal( view, s_SkyState, s_vecRawHorizonFog );
 }
@@ -2428,7 +2708,7 @@ void ForwardPlusSky_DrawForToD( const CViewSetup &view, float flHour, float flOv
 	}
 	todState.flNightFactor = flNight;
 	todState.flStarIntensity = flNight * ( 1.0f - todState.flOvercast );
-	todState.flExposure = 0.92f;
+	todState.flExposure = 1.0f;
 	todState.bLockedStockPreset = true; // Painted skybox already contains sun/moon; avoid HDR disk fireflies in 128x128 cubemap bake!
 
 	ForwardPlusSky_GetLightingForToD(
@@ -2503,21 +2783,26 @@ void ForwardPlusSky_SetPreset( const char *pszPresetId )
 // ---------------------------------------------------------------------------
 CON_COMMAND( fplus_sky_info, "Forward+: print active dynamic skybox, ToD crossfade, sun/moon and fog state" )
 {
-	Msg( "[HL2RPM Forward+ Sky] active=%d interior=%d locked=%d lock_orig=%d preset='%s' family='%s' (loaded=%d)\n",
+	Msg( "[HL2RPM Forward+ Sky] active=%d interior=%d useStock=%d wShift=%.2f origHour=%.2f locked=%d lock_orig=%d preset='%s' family='%s' (loaded=%d)\n",
 		s_SkyState.bActive ? 1 : 0,
 		s_SkyState.bStaticInterior ? 1 : 0,
+		s_bShouldUseStockValveSky ? 1 : 0,
+		s_flShiftAmount,
+		s_flOrigMapHour,
 		s_SkyState.bLockedStockPreset ? 1 : 0,
 		r_forwardplus_sky_lock_original.GetInt(),
 		ForwardPlusSky_GetActivePresetId(),
 		s_szActiveStockFamily[0] ? s_szActiveStockFamily : "(fplus_generic)",
 		s_nStockFamilyCount );
-	Msg( "  SkyA='%s' (yaw %.1f)  SkyB='%s' (yaw %.1f)  blend=%.2f  hour=%.2f  overcast=%.2f\n",
-		s_SkyState.szSkyA, s_SkyState.flYawRotA_Deg,
-		s_SkyState.szSkyB, s_SkyState.flYawRotB_Deg,
+	Msg( "  SkyA='%s'(hdr=%d) (yaw %.1f)  SkyB='%s'(hdr=%d) (yaw %.1f)  blend=%.2f  hour=%.2f  overcast=%.2f\n",
+		s_SkyState.szSkyA, ( s_SkyTexA.bValid && s_SkyTexA.bIsHDRCompressed ) ? 1 : 0, s_SkyState.flYawRotA_Deg,
+		s_SkyState.szSkyB, ( s_SkyTexB.bValid && s_SkyTexB.bIsHDRCompressed ) ? 1 : 0, s_SkyState.flYawRotB_Deg,
 		s_SkyState.flSkyBlend, s_SkyState.flHourOfDay, s_SkyState.flOvercast );
-	Msg( "  LightDir=(%.3f,%.3f,%.3f) SunCol=(%.2f,%.2f,%.2f) Zenith=(%.2f,%.2f,%.2f) Horizon=(%.2f,%.2f,%.2f) Fog=(%.2f,%.2f,%.2f)\n",
+	Msg( "  LightDir=(%.3f,%.3f,%.3f) SunCol=(%.2f,%.2f,%.2f) SkyAmbRatio=(%.2f,%.2f,%.2f) EnvScale=%.2f\n",
 		s_SkyState.vecLightDir.x, s_SkyState.vecLightDir.y, s_SkyState.vecLightDir.z,
 		s_SkyState.vecSunColor.x, s_SkyState.vecSunColor.y, s_SkyState.vecSunColor.z,
+		s_vecSkyAmbRatio.x, s_vecSkyAmbRatio.y, s_vecSkyAmbRatio.z, s_flEnvToDScale );
+	Msg( "  Zenith=(%.2f,%.2f,%.2f) Horizon=(%.2f,%.2f,%.2f) Fog=(%.2f,%.2f,%.2f)\n",
 		s_SkyState.vecSkyZenith.x, s_SkyState.vecSkyZenith.y, s_SkyState.vecSkyZenith.z,
 		s_SkyState.vecSkyHorizon.x, s_SkyState.vecSkyHorizon.y, s_SkyState.vecSkyHorizon.z,
 		s_SkyState.vecFogColor.x, s_SkyState.vecFogColor.y, s_SkyState.vecFogColor.z );

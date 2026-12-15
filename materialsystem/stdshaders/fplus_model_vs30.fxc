@@ -15,6 +15,7 @@
 // DYNAMIC: "COMPRESSED_VERTS"	"0..1"
 // DYNAMIC: "SKINNING"			"0..1"
 // DYNAMIC: "MORPHING"			"0..1"
+// DYNAMIC: "STATIC_LIGHT"		"0..1"
 
 #include "common_vs_fxc.h"
 #include "hl2rpm_sway_fxc.h"
@@ -51,6 +52,7 @@ struct VS_INPUT
 	float4 vPosFlex				: POSITION1;
 	float4 vNormalFlex			: NORMAL1;
 	float vVertexID				: POSITION2;
+	float3 vSpecular			: COLOR1;
 };
 
 struct VS_OUTPUT
@@ -64,6 +66,7 @@ struct VS_OUTPUT
 	float3 vWorldTangentT		: TEXCOORD4;
 	float2 vBumpUV				: TEXCOORD5;
 #endif
+	float3 vStaticLight			: TEXCOORD6;	// Decoded Valve prop_static COLOR1 linear radiance
 };
 
 float2 FPlus_XformUV( float2 uv, float4 xform[2] )
@@ -149,6 +152,12 @@ VS_OUTPUT main( const VS_INPUT In )
 	Out.vWorldTangentS = worldTangentS;
 	Out.vWorldTangentT = worldTangentT;
 	Out.vBumpUV = FPlus_XformUV( In.vTexCoord0, g_matBumpTransform );
+#endif
+
+#if STATIC_LIGHT
+	Out.vStaticLight = clamp( GammaToLinear( max( In.vSpecular.rgb, 0.0f ) * cOverbright ), 0.0f, 32.0f );
+#else
+	Out.vStaticLight = clamp( AmbientLight( worldNormal ), 0.0f, 32.0f );
 #endif
 
 	return Out;

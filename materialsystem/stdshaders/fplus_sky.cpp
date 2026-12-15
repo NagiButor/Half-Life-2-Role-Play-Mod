@@ -66,11 +66,12 @@ BEGIN_VS_SHADER( HL2RPM_FPLUS_SKY, "HL2RPM Forward+ Dynamic 2-Skybox Crossfade S
 			pShaderShadow->EnableCulling( false );
 			pShaderShadow->FogMode( SHADER_FOGMODE_DISABLED );
 
-			// s0..s5 Sky A, s6..s11 Sky B (all HW sRGB -> linear decode!)
+			// s0..s5 Sky A, s6..s11 Sky B: linear fetch (SRGBRead=false) so PS dynamically decodes
+			// Valve $hdrcompressedTexture RGBS (* 8.0), RGBA16F HDR, or exact sRGB->linear LDR seamlessly!
 			for ( int s = 0; s < 12; ++s )
 			{
 				pShaderShadow->EnableTexture( (Sampler_t)( SHADER_SAMPLER0 + s ), true );
-				pShaderShadow->EnableSRGBRead( (Sampler_t)( SHADER_SAMPLER0 + s ), true );
+				pShaderShadow->EnableSRGBRead( (Sampler_t)( SHADER_SAMPLER0 + s ), false );
 			}
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
@@ -103,6 +104,8 @@ BEGIN_VS_SHADER( HL2RPM_FPLUS_SKY, "HL2RPM Forward+ Dynamic 2-Skybox Crossfade S
 			// Bind Sky A (s0..s5) and Sky B (s6..s11): prefer CommitForwardPlusSkyTextures, else material params
 			const int faceParamsA[6] = { SKY_A_RT, SKY_A_BK, SKY_A_LF, SKY_A_FT, SKY_A_UP, SKY_A_DN };
 			const int faceParamsB[6] = { SKY_B_RT, SKY_B_BK, SKY_B_LF, SKY_B_FT, SKY_B_UP, SKY_B_DN };
+			ITexture *pFirstA = NULL;
+			ITexture *pFirstB = NULL;
 			for ( int f = 0; f < FPLUS_SKYFACE_COUNT; ++f )
 			{
 				ITexture *pA = pExt->GetTexture_FPlusSkyA( f );
@@ -110,7 +113,10 @@ BEGIN_VS_SHADER( HL2RPM_FPLUS_SKY, "HL2RPM Forward+ Dynamic 2-Skybox Crossfade S
 					pA = params[ faceParamsA[f] ]->GetTextureValue();
 
 				if ( pA && !pA->IsError() )
+				{
 					BindTexture( (Sampler_t)( SHADER_SAMPLER0 + f ), pA );
+					if ( !pFirstA ) pFirstA = pA;
+				}
 				else
 					pShaderAPI->BindStandardTexture( (Sampler_t)( SHADER_SAMPLER0 + f ), TEXTURE_BLACK );
 
@@ -119,17 +125,37 @@ BEGIN_VS_SHADER( HL2RPM_FPLUS_SKY, "HL2RPM Forward+ Dynamic 2-Skybox Crossfade S
 					pB = params[ faceParamsB[f] ]->GetTextureValue();
 
 				if ( pB && !pB->IsError() )
+				{
 					BindTexture( (Sampler_t)( SHADER_SAMPLER6 + f ), pB );
+					if ( !pFirstB ) pFirstB = pB;
+				}
 				else if ( pA && !pA->IsError() )
+				{
 					BindTexture( (Sampler_t)( SHADER_SAMPLER6 + f ), pA );
+					if ( !pFirstB ) pFirstB = pA;
+				}
 				else
 					pShaderAPI->BindStandardTexture( (Sampler_t)( SHADER_SAMPLER6 + f ), TEXTURE_BLACK );
 			}
+
+			auto GetSkyDecodeMode = []( ITexture *pT, bool bFlagHDR ) -> float
+			{
+				if ( pT && !pT->IsError() )
+				{
+					const ImageFormat fmt = pT->GetImageFormat();
+					if ( fmt == IMAGE_FORMAT_RGBA16161616F || fmt == IMAGE_FORMAT_RGBA16161616 )
+						return 2.0f; // Direct linear FP16 HDR
+				}
+				return bFlagHDR ? 1.0f : 0.0f; // 1 = Valve RGBS (* 8.0), 0 = LDR sRGB -> linear
+			};
+			const float flModeA = GetSkyDecodeMode( pFirstA, sky.bSkyAIsHDR );
+			const float flModeB = GetSkyDecodeMode( pFirstB, sky.bSkyBIsHDR );
 
 			const float radA = DEG2RAD( sky.flYawRotA_Deg );
 			const float radB = DEG2RAD( sky.flYawRotB_Deg );
 			const float c0[4] = { sky.flBlend, cosf( radA ), sinf( radA ), sky.flExposure };
 			const float c1[4] = { cosf( radB ), sinf( radB ), sky.flStarIntensity, sky.flCurTime };
+			const float c10[4] = { flModeA, Max( sky.flSkyAHDRScale, 0.01f ), flModeB, Max( sky.flSkyBHDRScale, 0.01f ) };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 2, sky.vecSunDir.Base(), 1, true );
@@ -140,6 +166,7 @@ BEGIN_VS_SHADER( HL2RPM_FPLUS_SKY, "HL2RPM Forward+ Dynamic 2-Skybox Crossfade S
 			pShaderAPI->SetPixelShaderConstant( 7, sky.vecZenithTint.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 8, sky.vecHorizonTint.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 9, sky.vecFogColor.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 		}
 
 		Draw();

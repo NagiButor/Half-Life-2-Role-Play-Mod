@@ -45,6 +45,7 @@ private:
 
 	void PopulateCombos();
 	void PopulateSkyboxCombo();
+	void PopulateShadingModeCombo();
 	void PopulateShadowStyleCombo();
 	void UpdateForwardPlusControls();
 	void RefreshFromTimecycle();
@@ -75,6 +76,7 @@ private:
 	int m_iLastShadingMode;
 	int m_iLastShadowStyle;
 	int m_iLastSkyboxCount;
+	bool m_bLastShadingModeRu;
 	bool m_bLastShadowStyleRu;
 	char m_szLastSkyboxPreset[64];
 	char m_szLastBakeStatus[192];

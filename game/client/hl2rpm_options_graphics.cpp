@@ -176,7 +176,9 @@ static const GfxChoice_t s_MaxShadowChoices[] =
 };
 static const GfxChoice_t s_ShadingModeChoices[] =
 {
-	{ "Full Source Phong", 0 }, { "Forward+ PBR (GGX)", 1 },
+	{ "Original Valve (No Phong/PBR)", 0 },
+	{ "Source Phong", 1 },
+	{ "Forward+ PBR", 2 },
 };
 static const GfxChoice_t s_StaticCascadeChoices[] =
 {
@@ -329,13 +331,14 @@ static const GfxPageDesc_t s_GraphicsForwardPage =
 };
 
 // ---------------------------------------------------------------------------
-// Page "Graphics" (Forward+): 4-CSM, Baked ToD GI, Dual Phong/PBR, PCC, MSAA
+// Page "Graphics" (Forward+): 4-CSM, Baked ToD GI, 3-Mode Shading, PCC, MSAA
 // ---------------------------------------------------------------------------
 enum GfxFwdPlusSetting_e
 {
 	GFXP_RENDERER = 0,			// __hl2rpm_renderer_mode (Deferred / Forward+ / Forward)
+	GFXP_SHADING_MODE,			// r_forwardplus_shading 0 Original Valve / 1 Source Phong / 2 Forward+ PBR
+	GFXP_PBR_DELIT,				// r_forwardplus_pbr_delit 0/1 (Mode 2 opt-in *_delit.vtf albedo)
 	// Preset settings
-	GFXP_SHADING_MODE,			// r_forwardplus_shading 0 Phong / 1 PBR (GGX)
 	GFXP_SUN_SHADOWS,			// r_csm_quality 0..5 (4-cascade unified CSM)
 	GFXP_SUN_SHADOW_STYLE,		// r_forwardplus_csm_style 0 Crisp 4-CSM / 1 Soft (HL2 Style)
 	GFXP_STATIC_CASCADE,		// r_forwardplus_csm_static_cascade 0 Off / 1 Auto / 2 Always
@@ -356,13 +359,14 @@ enum GfxFwdPlusSetting_e
 
 	GFXP_SETTING_COUNT
 };
-#define GFXP_PRESET_SETTINGS ( GFXP_VSYNC - GFXP_SHADING_MODE )
+#define GFXP_PRESET_SETTINGS ( GFXP_VSYNC - GFXP_SUN_SHADOWS )
 COMPILE_TIME_ASSERT( GFXP_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszGfxFwdPlusConVars[GFXP_SETTING_COUNT] =
 {
 	"__hl2rpm_renderer_mode",
 	"r_forwardplus_shading",
+	"r_forwardplus_pbr_delit",
 	"r_csm_quality",
 	"r_forwardplus_csm_style",
 	"r_forwardplus_csm_static_cascade",
@@ -385,6 +389,7 @@ static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
 {
 	"#HL2RPM_Gfx_Renderer",
 	"Shading mode",
+	"PBR delit textures",
 	"#HL2RPM_Gfx_SunShadows",
 	"Sun shadow style",
 	"Static shadow cascade",
@@ -406,7 +411,8 @@ static const char *s_pszGfxFwdPlusLabels[GFXP_SETTING_COUNT] =
 static const char *s_pszGfxFwdPlusDescs[GFXP_SETTING_COUNT] =
 {
 	"#HL2RPM_Gfx_Desc_Renderer",
-	"Switch live between authentic Source Phong and Forward+ PBR (GGX)",
+	"Original Valve look, additive Source Phong, or Forward+ PBR (live switch)",
+	"Use delit albedo textures (*_delit.vtf) in Forward+ PBR mode",
 	"#HL2RPM_Gfx_Desc_SunShadows",
 	"Crisp 4-CSM sun shadows or soft HL2-style dynamic penumbra",
 	"Caches distant sun shadow cascade on static geometry for higher FPS",
@@ -429,6 +435,7 @@ static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 {
 	CHOICES( s_RendererChoices ),
 	CHOICES( s_ShadingModeChoices ),
+	CHOICES( s_OnOffChoices ),
 	CHOICES( s_ShadowChoices ),
 	CHOICES( s_ShadowStyleChoices ),
 	CHOICES( s_StaticCascadeChoices ),
@@ -449,18 +456,18 @@ static const GfxChoiceList_t s_GfxFwdPlusChoices[GFXP_SETTING_COUNT] =
 
 static const float s_flGfxFwdPlusPresets[GFX_PRESET_COUNT][GFXP_PRESET_SETTINGS] =
 {
-	//	shd csm sty stc gi  lmp pcc plr flsh wtr msaa hdr tex mdl filt
-	{	0,  0,  0,  2,  0,  0,  0,  0,  0,   0,  0,   0,  2,  2,  0   },	// very low
-	{	1,  1,  0,  1,  1,  1,  0,  1,  0,   0,  0,   1,  1,  1,  1   },	// low
-	{	1,  2,  0,  1,  1,  2,  1,  1,  1,   1,  2,   2,  0,  0,  4   },	// medium
-	{	1,  3,  0,  0,  1,  2,  1,  1,  1,   2,  4,   2,  0,  0,  8   },	// high
-	{	1,  5,  0,  0,  1,  3,  1,  1,  1,   2,  8,   2,  -1, 0,  16  },	// ultra
+	//	csm sty stc gi  lmp pcc plr flsh wtr msaa hdr tex mdl filt
+	{	0,  0,  2,  0,  0,  0,  0,  0,   0,  0,   0,  2,  2,  0   },	// very low
+	{	1,  0,  1,  1,  1,  0,  1,  0,   0,  0,   1,  1,  1,  1   },	// low
+	{	2,  0,  1,  1,  2,  1,  1,  1,   1,  2,   2,  0,  0,  4   },	// medium
+	{	3,  0,  0,  1,  2,  1,  1,  1,   2,  4,   2,  0,  0,  8   },	// high
+	{	5,  0,  0,  1,  3,  1,  1,  1,   2,  8,   2,  -1, 0,  16  },	// ultra
 };
 
 static const GfxPageDesc_t s_GraphicsForwardPlusPage =
 {
 	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
-	GFXP_SETTING_COUNT, GFXP_SHADING_MODE, GFXP_PRESET_SETTINGS, s_pszGfxFwdPlusConVars, s_pszGfxFwdPlusLabels, s_pszGfxFwdPlusDescs, s_GfxFwdPlusChoices, &s_flGfxFwdPlusPresets[0][0],
+	GFXP_SETTING_COUNT, GFXP_SUN_SHADOWS, GFXP_PRESET_SETTINGS, s_pszGfxFwdPlusConVars, s_pszGfxFwdPlusLabels, s_pszGfxFwdPlusDescs, s_GfxFwdPlusChoices, &s_flGfxFwdPlusPresets[0][0],
 	0, "#HL2RPM_Gfx_FwdPlus_Hint",
 };
 
@@ -1289,10 +1296,26 @@ static const wchar_t *LookupRussianOptionsText( const char *pszText )
 		return L"\u0427\u0451\u0442\u043A\u0438\u0435 \u043A\u0430\u0441\u043A\u0430\u0434\u043D\u044B\u0435 \u0442\u0435\u043D\u0438 \u0438\u043B\u0438 \u043C\u044F\u0433\u043A\u0438\u0435 \u043F\u043E\u043B\u0443\u0442\u0435\u043D\u0438 \u0432 \u0441\u0442\u0438\u043B\u0435 HL2";
 	if ( !Q_strcmp( pszText, "Shading mode" ) )
 		return L"\u0420\u0435\u0436\u0438\u043C \u0448\u0435\u0439\u0434\u0438\u043D\u0433\u0430";
+	if ( !Q_strcmp( pszText, "Original Valve (No Phong/PBR)" ) )
+		return L"\u041E\u0440\u0438\u0433\u0438\u043D\u0430\u043B Valve (\u0431\u0435\u0437 Phong/PBR)";
+	if ( !Q_strcmp( pszText, "Original Valve look, additive Source Phong, or Forward+ PBR (live switch)" ) )
+		return L"\u041E\u0440\u0438\u0433\u0438\u043D\u0430\u043B Valve, Source Phong \u0438\u043B\u0438 Forward+ PBR (\u043F\u0435\u0440\u0435\u043A\u043B\u044E\u0447\u0435\u043D\u0438\u0435 \u043D\u0430 \u043B\u0435\u0442\u0443)";
+	if ( !Q_strcmp( pszText, "PBR delit textures" ) )
+		return L"Delit-\u0442\u0435\u043A\u0441\u0442\u0443\u0440\u044B PBR";
+	if ( !Q_strcmp( pszText, "Use delit albedo textures (*_delit.vtf) in Forward+ PBR mode" ) )
+		return L"\u0418\u0441\u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u044C delit-\u0442\u0435\u043A\u0441\u0442\u0443\u0440\u044B (*_delit.vtf) \u0432 \u0440\u0435\u0436\u0438\u043C\u0435 Forward+ PBR";
 	if ( !Q_strcmp( pszText, "Static shadow cascade" ) )
 		return L"\u0421\u0442\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438\u0439 \u043A\u0430\u0441\u043A\u0430\u0434 \u0442\u0435\u043D\u0435\u0439";
+	if ( !Q_strcmp( pszText, "Caches distant sun shadow cascade on static geometry for higher FPS" ) )
+		return L"\u041A\u044D\u0448\u0438\u0440\u0443\u0435\u0442 \u0434\u0430\u043B\u044C\u043D\u0438\u0439 \u043A\u0430\u0441\u043A\u0430\u0434 \u0442\u0435\u043D\u0435\u0439 \u043D\u0430 \u0441\u0442\u0430\u0442\u0438\u0447\u043D\u043E\u0439 \u0433\u0435\u043E\u043C\u0435\u0442\u0440\u0438\u0438 \u0434\u043B\u044F \u0440\u043E\u0441\u0442\u0430 FPS";
+	if ( !Q_strcmp( pszText, "Per-time-of-day baked 3D indirect bounce lighting (.fpgi)" ) )
+		return L"\u0417\u0430\u043F\u0435\u0447\u0451\u043D\u043D\u043E\u0435 \u043D\u0435\u043F\u0440\u044F\u043C\u043E\u0435 \u043E\u0441\u0432\u0435\u0449\u0435\u043D\u0438\u0435 GI \u043F\u043E \u0432\u0440\u0435\u043C\u0435\u043D\u0438 \u0441\u0443\u0442\u043E\u043A (.fpgi)";
+	if ( !Q_strcmp( pszText, "Dynamic lamp shadow atlas quality and active shadowed light count" ) )
+		return L"\u041A\u0430\u0447\u0435\u0441\u0442\u0432\u043E \u0430\u0442\u043B\u0430\u0441\u0430 \u0442\u0435\u043D\u0435\u0439 \u0438 \u0447\u0438\u0441\u043B\u043E \u0430\u043A\u0442\u0438\u0432\u043D\u044B\u0445 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0445 \u043B\u0430\u043C\u043F \u0441 \u0442\u0435\u043D\u044F\u043C\u0438";
 	if ( !Q_strcmp( pszText, "Dynamic light shafts" ) )
 		return L"\u041E\u0431\u044A\u0451\u043C\u043D\u044B\u0439 \u0441\u0432\u0435\u0442 \u043B\u0430\u043C\u043F";
+	if ( !Q_strcmp( pszText, "Quarter-res volumetric light shafts for dynamic spotlights and point lamps" ) )
+		return L"\u041E\u0431\u044A\u0451\u043C\u043D\u044B\u0435 \u043B\u0443\u0447\u0438 \u043E\u0442 \u0434\u0438\u043D\u0430\u043C\u0438\u0447\u0435\u0441\u043A\u0438\u0445 \u043F\u0440\u043E\u0436\u0435\u043A\u0442\u043E\u0440\u043E\u0432 \u0438 \u0442\u043E\u0447\u0435\u0447\u043D\u044B\u0445 \u043B\u0430\u043C\u043F";
 
 	return NULL;
 }
@@ -1400,7 +1423,7 @@ void CHL2RPMGraphicsPage::PerformLayout()
 	const bool bHasDescs = ( m_pDesc->ppszDescs != NULL );
 	const int x0 = 16;
 	const int iLabelWide = bHasDescs ? 235 : 260;
-	const int iComboWide = bHasDescs ? 175 : Min( 190, GetWide() - x0 * 2 - iLabelWide );
+	const int iComboWide = bHasDescs ? 225 : Min( 225, GetWide() - x0 * 2 - iLabelWide );
 	const int x1 = x0 + iLabelWide;
 	const int x2 = x1 + iComboWide + 12;
 	const int iDescWide = Max( 100, GetWide() - x2 - 12 );
@@ -1757,6 +1780,11 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			{
 				const int iVal = (int)( flValue >= 0.0f ? ( flValue + 0.5f ) : ( flValue - 0.5f ) );
 				engine->ClientCmd_Unrestricted( VarArgs( "%s %d\n", pszName, iVal ) );
+			}
+			else if ( fabsf( flValue - floorf( flValue + 0.5f ) ) < 0.001f )
+			{
+				const int iVal = (int)( flValue >= 0.0f ? ( flValue + 0.5f ) : ( flValue - 0.5f ) );
+				var.SetValue( iVal );
 			}
 			else
 			{

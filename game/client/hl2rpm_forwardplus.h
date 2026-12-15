@@ -26,7 +26,8 @@ class C_BaseEntity;
 extern ConVar r_forwardplus;
 
 // Forward+ core features & live controls
-extern ConVar r_forwardplus_shading;            // 0 = Full Source Phong, 1 = Lightweight Forward+ PBR (live switch!)
+extern ConVar r_forwardplus_shading;            // 0 = Original Valve (Vanilla), 1 = Source Phong, 2 = Forward+ PBR (live switch!)
+extern ConVar r_forwardplus_pbr_delit;          // 0/1: opt-in to pbr/*_delit.vtf ($hdtexture) albedo override in Mode 2 PBR
 extern ConVar r_forwardplus_gi;                 // 0/1: use .fpgi Per-ToD baked indirect GI
 extern ConVar r_forwardplus_pcc;                // 0/1: Parallax-Corrected Cubemaps (with Per-ToD crossfade)
 extern ConVar r_forwardplus_shadows;            // 0/1: real-time dynamic shadows master toggle
@@ -121,6 +122,19 @@ struct ForwardPlus_RainMapView_t
 	bool   bShouldDraw;
 };
 
+struct ForwardPlus_OrigSunView_t
+{
+	Vector vecOrigin;
+	QAngle angSun;
+	float  flHalfExtent;
+	float  flZNear;
+	float  flZFar;
+	float  flSlopeBias;
+	float  flConstBias;
+	int    iResolution;
+	bool   bShouldDraw;
+};
+
 // Frame setup & F1 Light Editor / CLightingManager hooks (called in CViewRender::RenderView)
 void ForwardPlus_ApplyEditorView( CViewSetup &view, bool bBuildingCubemaps );
 bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView );
@@ -135,6 +149,10 @@ void ForwardPlus_RecordLampShadowMatrix( int iSlot, const ForwardPlus_LampShadow
 
 bool ForwardPlus_PrepareRainMap( const CViewSetup &mainView, ForwardPlus_RainMapView_t &outRain );
 void ForwardPlus_RecordRainMapMatrix( const ForwardPlus_RainMapView_t &rv, const VMatrix &matWorldToProj );
+
+// One-time static original-sun depth map (rendered once per map load for authentic Valve lightmap/prop_static indirect stripping)
+bool ForwardPlus_PrepareOrigSunDepth( const CViewSetup &mainView, ForwardPlus_OrigSunView_t &outOrig );
+void ForwardPlus_RecordOrigSunMatrix( const ForwardPlus_OrigSunView_t &ov, const VMatrix &matWorldToProj );
 
 // Commits all CSM, GI, dynamic lights, lamp atlas, rain map, PCC & shading state to IDeferredExtension
 void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView );
@@ -154,6 +172,8 @@ ITexture *ForwardPlus_GetLampAtlasTexture();
 ITexture *ForwardPlus_GetLampNullTexture();
 ITexture *ForwardPlus_GetRainMapTexture();
 ITexture *ForwardPlus_GetRainMapNullTexture();
+ITexture *ForwardPlus_GetOrigSunDepthTexture();
+ITexture *ForwardPlus_GetOrigSunNullTexture();
 ITexture *ForwardPlus_GetSceneDepthTexture();
 ITexture *ForwardPlus_GetDepthQuarterTexture();
 ITexture *ForwardPlus_GetVolumTexture( int iIdx );

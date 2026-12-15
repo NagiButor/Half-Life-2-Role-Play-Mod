@@ -15,6 +15,7 @@
 #include "hl2rpm_fplus_sky.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_occlusion.h"
+#include "deferred/deferred_worldmesh.h"
 #include "deferred/deferred_gpuprof.h"
 #include "weather/c_weather_system.h"
 #include "weather/weather_render.h"
@@ -59,8 +60,13 @@ ConVar r_forwardplus(
 	OnForwardPlusModeChanged );
 
 ConVar r_forwardplus_shading(
-	"r_forwardplus_shading", "1", FCVAR_ARCHIVE,
-	"Forward+ live shading model: 0 = Full Source Phong, 1 = Lightweight Forward+ PBR (GGX)",
+	"r_forwardplus_shading", "0", FCVAR_ARCHIVE,
+	"Forward+ live shading model: 0 = Original Valve (Vanilla), 1 = Source Phong, 2 = Forward+ PBR (GGX)",
+	true, 0.0f, true, 2.0f );
+
+ConVar r_forwardplus_pbr_delit(
+	"r_forwardplus_pbr_delit", "0", FCVAR_ARCHIVE,
+	"Forward+: Opt-in to materials/pbr/*_delit.vtf ($hdtexture) albedo override in Mode 2 PBR (0 = stock Valve albedo, 1 = delit PBR albedo)",
 	true, 0.0f, true, 1.0f );
 
 ConVar r_forwardplus_gi(
@@ -169,6 +175,7 @@ static ConVar r_forwardplus_pcc_pad(
 static const int kCSMAtlasRes  = 4096;
 static const int kLampAtlasRes = 2048;
 static const int kRainMapRes   = 1024;
+static const int kOrigSunRes   = 4096;
 static const float kRainMapHeightAbove = 6000.0f;
 static const float kRainMapZFar        = 14000.0f;
 static const float kRainMapWorldSize   = 4096.0f;
@@ -198,15 +205,18 @@ static CTextureReference s_rtLampAtlas;
 static CTextureReference s_rtLampNull;
 static CTextureReference s_rtRainMap;
 static CTextureReference s_rtRainNull;
+static CTextureReference s_rtOrigSunDepth;
+static CTextureReference s_rtOrigSunNull;
 static CTextureReference s_rtSceneDepth;
 static CTextureReference s_rtDepthHalf;
 static CTextureReference s_rtDepthQuarter;
 static CTextureReference s_rtVolum[2];
 
-static bool s_bCSMRTsReady   = false;
-static bool s_bLampRTsReady  = false;
-static bool s_bRainRTsReady  = false;
-static bool s_bVolumRTsReady = false;
+static bool s_bCSMRTsReady     = false;
+static bool s_bLampRTsReady    = false;
+static bool s_bRainRTsReady    = false;
+static bool s_bOrigSunRTsReady = false;
+static bool s_bVolumRTsReady   = false;
 
 // Lazy Stage-6 Volumetric materials (separate materials for multicore mat_queue_mode safety!)
 static IMaterial *s_pMatVolDownHalf    = NULL;
@@ -252,6 +262,31 @@ static bool    s_bRainMapValid = false;
 static Vector  s_vecRainMapCenter( 0.0f, 0.0f, 0.0f );
 static float   s_flRainMapLastTime = -100.0f;
 static VMatrix s_matRainMap;
+
+// Wave 3: 1-time static original-sun depth map cache (0.00 ms/frame after initial map bake!)
+static bool     s_bOrigSunRendered = false;
+static bool     s_bOrigSunValid = false;
+static int      s_nOrigSunWaitFrames = 0;
+static VMatrix  s_matOrigSunWorldToTex;
+static Vector4D s_vecOrigSunParams( 1.0f / 4096.0f, 4.0f, 1.75f, 0.0018f );
+static float    s_flOrigSunWorldSpan = 0.0f;
+
+// Wave 3: Native map C_FogController & C_SkyCamera baseline snapshot (captured on map load)
+struct FPlus_NativeFogSnapshot_t
+{
+	bool    bEnable;
+	bool    bBlend;
+	Vector  vecDirPrimary;
+	color32 colorPrimary;
+	color32 colorSecondary;
+	float   flStart;
+	float   flEnd;
+	float   flMaxDensity;
+	float   flFarZ;
+};
+static bool s_bNativeFogCaptured = false;
+static FPlus_NativeFogSnapshot_t s_NativeWorldFog;
+static FPlus_NativeFogSnapshot_t s_NativeSkyFog;
 
 // Dynamic lights & lamp shadow atlas cache for current frame
 struct FPlusLampSlotCache_t
@@ -316,6 +351,12 @@ static void ResetShadowCaches()
 	s_bRainMapValid = false;
 	s_flRainMapLastTime = -100.0f;
 	s_matRainMap.Identity();
+	s_bOrigSunRendered = false;
+	s_bOrigSunValid = false;
+	s_nOrigSunWaitFrames = 0;
+	s_matOrigSunWorldToTex.Identity();
+	s_vecOrigSunParams.Init( 1.0f / (float)kOrigSunRes, 4.0f, 1.75f, 0.0018f );
+	s_flOrigSunWorldSpan = 0.0f;
 	s_FrameLights = forwardPlusLights_t();
 	s_nActiveVolumetricLights = 0;
 	s_bHasLastMainFrameData = false;
@@ -572,7 +613,7 @@ void ForwardPlus_InitRenderTargets( IMaterialSystem *pMaterialSystem )
 
 	if ( !g_pMaterialSystemHardwareConfig->SupportsPixelShaders_2_b() )
 	{
-		s_bCSMRTsReady = s_bLampRTsReady = s_bRainRTsReady = s_bVolumRTsReady = false;
+		s_bCSMRTsReady = s_bLampRTsReady = s_bRainRTsReady = s_bOrigSunRTsReady = s_bVolumRTsReady = false;
 		return;
 	}
 
@@ -649,6 +690,25 @@ void ForwardPlus_InitRenderTargets( IMaterialSystem *pMaterialSystem )
 
 	s_bRainRTsReady = s_rtRainMap.IsValid() && s_rtRainNull.IsValid();
 
+	// 3b. Wave 3: 1-time static Original-Sun Depth Map (4096x4096, matching _rt_FPlusCSMAtlas format; 0.00 ms/frame after bake!)
+	s_rtOrigSunDepth.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2(
+		"_rt_FPlusOrigSunDepth",
+		kOrigSunRes, kOrigSunRes,
+		RT_SIZE_NO_CHANGE,
+		shadowFmt,
+		MATERIAL_RT_DEPTH_NONE,
+		depthFlags, 0 ) );
+
+	s_rtOrigSunNull.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2(
+		"_rt_FPlusOrigSunNull",
+		kOrigSunRes, kOrigSunRes,
+		RT_SIZE_NO_CHANGE,
+		nullFmt,
+		MATERIAL_RT_DEPTH_NONE,
+		nullFlags, 0 ) );
+
+	s_bOrigSunRTsReady = s_rtOrigSunDepth.IsValid() && s_rtOrigSunNull.IsValid();
+
 	// 4. Stage 6 Volumetrics RTs: full-res R32F scene depth -> half -> quarter R32F + 2x quarter-res RGBA16F
 	s_rtSceneDepth.Init( pMaterialSystem->CreateNamedRenderTargetTextureEx2(
 		"_rt_FPlusSceneDepth",
@@ -705,11 +765,12 @@ void ForwardPlus_InitRenderTargets( IMaterialSystem *pMaterialSystem )
 	// 5. Initialize .fpgi active atlas & PCC capture RTs
 	ForwardPlusGI_InitRenderTargets( pMaterialSystem );
 
-	Msg( "[HL2RPM Forward+] RTs ready: CSM=%d (%dx%d %s), LampAtlas=%d (%dx%d), RainMap=%d (%dx%d), Volum=%d\n",
+	Msg( "[HL2RPM Forward+] RTs ready: CSM=%d (%dx%d %s), LampAtlas=%d (%dx%d), RainMap=%d (%dx%d), OrigSun=%d (%dx%d), Volum=%d\n",
 		s_bCSMRTsReady ? 1 : 0, kCSMAtlasRes, kCSMAtlasRes,
 		( s_flCSMDepthScalar > 65536.0 ) ? "24-bit" : "16-bit",
 		s_bLampRTsReady ? 1 : 0, kLampAtlasRes, kLampAtlasRes,
 		s_bRainRTsReady ? 1 : 0, kRainMapRes, kRainMapRes,
+		s_bOrigSunRTsReady ? 1 : 0, kOrigSunRes, kOrigSunRes,
 		s_bVolumRTsReady ? 1 : 0 );
 }
 
@@ -724,13 +785,15 @@ void ForwardPlus_ShutdownRenderTargets()
 	s_rtLampNull.Shutdown();
 	s_rtRainMap.Shutdown();
 	s_rtRainNull.Shutdown();
+	s_rtOrigSunDepth.Shutdown();
+	s_rtOrigSunNull.Shutdown();
 	s_rtSceneDepth.Shutdown();
 	s_rtDepthHalf.Shutdown();
 	s_rtDepthQuarter.Shutdown();
 	s_rtVolum[0].Shutdown();
 	s_rtVolum[1].Shutdown();
 
-	s_bCSMRTsReady = s_bLampRTsReady = s_bRainRTsReady = s_bVolumRTsReady = false;
+	s_bCSMRTsReady = s_bLampRTsReady = s_bRainRTsReady = s_bOrigSunRTsReady = s_bVolumRTsReady = false;
 	ResetShadowCaches();
 }
 
@@ -740,6 +803,8 @@ ITexture *ForwardPlus_GetLampAtlasTexture()    { return s_rtLampAtlas.IsValid() 
 ITexture *ForwardPlus_GetLampNullTexture()     { return s_rtLampNull.IsValid() ? (ITexture *)s_rtLampNull : NULL; }
 ITexture *ForwardPlus_GetRainMapTexture()      { return s_rtRainMap.IsValid() ? (ITexture *)s_rtRainMap : NULL; }
 ITexture *ForwardPlus_GetRainMapNullTexture()  { return s_rtRainNull.IsValid() ? (ITexture *)s_rtRainNull : NULL; }
+ITexture *ForwardPlus_GetOrigSunDepthTexture() { return s_rtOrigSunDepth.IsValid() ? (ITexture *)s_rtOrigSunDepth : NULL; }
+ITexture *ForwardPlus_GetOrigSunNullTexture()  { return s_rtOrigSunNull.IsValid() ? (ITexture *)s_rtOrigSunNull : NULL; }
 ITexture *ForwardPlus_GetSceneDepthTexture()   { return s_rtSceneDepth.IsValid() ? (ITexture *)s_rtSceneDepth : NULL; }
 ITexture *ForwardPlus_GetDepthQuarterTexture() { return s_rtDepthQuarter.IsValid() ? (ITexture *)s_rtDepthQuarter : NULL; }
 ITexture *ForwardPlus_GetVolumTexture( int i ) { return ( i >= 0 && i < 2 && s_rtVolum[i].IsValid() ) ? (ITexture *)s_rtVolum[i] : NULL; }
@@ -782,12 +847,20 @@ struct FPlus_SkyFogCardEntry_t
 	float      origColor[3];
 };
 
+struct FPlus_BrushDecalEntry_t
+{
+	IMaterial *pMaterial;
+	float      origColor[3];
+};
+
 static CUtlVector< PCC_CubemapBox_t >        s_Cubemaps;
 static CUtlVector< FPlus_MaterialEntry_t >   s_Materials;
 static CUtlVector< FPlus_SkyFogCardEntry_t > s_SkyFogCards;
+static CUtlVector< FPlus_BrushDecalEntry_t > s_BrushDecals;
 static float  s_flLastPCCUpdateHour = -100.0f;
 static float  s_flLastPCCUpdateOvercast = -1.0f;
 static Vector s_vecLastSkyFogCardTint( -1.0f, -1.0f, -1.0f );
+static Vector s_vecLastBrushDecalTint( -1.0f, -1.0f, -1.0f );
 
 static void RestoreSkyFogCardTints()
 {
@@ -858,21 +931,19 @@ static void UpdateSkyFogCardTints()
 	if ( s_SkyFogCards.Count() == 0 )
 		return;
 
-	static ConVarRef s_lockOrig( "r_forwardplus_sky_lock_original", true );
-	const bool bApplyToD = ForwardPlus_IsEnabled()
-		&& ForwardPlusSky_IsActive()
-		&& !( s_lockOrig.IsValid() && s_lockOrig.GetBool() );
+	const float flShift = ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
+		? ForwardPlusSky_GetShiftAmount() : 0.0f;
 
 	Vector targetTint( 1.0f, 1.0f, 1.0f );
-	if ( bApplyToD )
+	if ( flShift > 0.001f )
 	{
 		float fogSRGB[3] = { 1.0f, 1.0f, 1.0f };
 		if ( ForwardPlusSky_GetFogColorSRGB( fogSRGB ) )
 		{
 			targetTint.Init(
-				clamp( fogSRGB[0], 0.04f, 1.0f ),
-				clamp( fogSRGB[1], 0.04f, 1.0f ),
-				clamp( fogSRGB[2], 0.04f, 1.0f ) );
+				Lerp( flShift, 1.0f, clamp( fogSRGB[0], 0.04f, 1.0f ) ),
+				Lerp( flShift, 1.0f, clamp( fogSRGB[1], 0.04f, 1.0f ) ),
+				Lerp( flShift, 1.0f, clamp( fogSRGB[2], 0.04f, 1.0f ) ) );
 		}
 	}
 
@@ -897,10 +968,130 @@ static void UpdateSkyFogCardTints()
 	s_vecLastSkyFogCardTint = targetTint;
 }
 
+// Wave 3: Unrouted LightmappedGeneric brush decals ("88", posters, graffiti) ToD tint
+static void RestoreBrushDecalTints()
+{
+	for ( int i = 0; i < s_BrushDecals.Count(); ++i )
+	{
+		IMaterial *pMat = s_BrushDecals[i].pMaterial;
+		if ( !pMat || IsErrorMaterial( pMat ) )
+			continue;
+		bool bFound = false;
+		IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+		if ( bFound && pCol )
+			pCol->SetVecValue( s_BrushDecals[i].origColor, 3 );
+	}
+	s_vecLastBrushDecalTint.Init( -1.0f, -1.0f, -1.0f );
+}
+
+static bool IsBrushDecalToDMaterial( IMaterial *pMat )
+{
+	if ( !pMat || IsErrorMaterial( pMat ) )
+		return false;
+
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_WIREFRAME )
+		|| pMat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ) )
+		return false;
+
+	const char *pszShader = pMat->GetShaderName();
+	if ( !pszShader || !V_stristr( pszShader, "LightmappedGeneric" ) )
+		return false;
+
+	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL ) )
+		return true;
+
+	const char *pszName = pMat->GetName();
+	if ( pszName && ( !V_strnicmp( pszName, "decals/", 7 ) || V_stristr( pszName, "decal" ) != NULL ) )
+		return true;
+
+	return false;
+}
+
+static void TrackBrushDecalMaterial( IMaterial *pMat )
+{
+	for ( int i = 0; i < s_BrushDecals.Count(); ++i )
+	{
+		if ( s_BrushDecals[i].pMaterial == pMat )
+			return;
+	}
+
+	FPlus_BrushDecalEntry_t entry;
+	entry.pMaterial = pMat;
+	entry.origColor[0] = entry.origColor[1] = entry.origColor[2] = 1.0f;
+	bool bFound = false;
+	IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+	if ( bFound && pCol && pCol->IsDefined() && pCol->GetType() == MATERIAL_VAR_TYPE_VECTOR )
+		pCol->GetVecValue( entry.origColor, 3 );
+	s_BrushDecals.AddToTail( entry );
+	s_vecLastBrushDecalTint.Init( -1.0f, -1.0f, -1.0f );
+}
+
+static void UpdateBrushDecalTints()
+{
+	if ( s_BrushDecals.Count() == 0 )
+		return;
+
+	const float flShift = ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
+		? ForwardPlusSky_GetShiftAmount() : 0.0f;
+
+	Vector targetTint( 1.0f, 1.0f, 1.0f );
+	if ( flShift > 0.001f )
+	{
+		Vector vecOrigDir, vecOrigSun, vecOrigAmb;
+		if ( ForwardPlusSky_GetOrigSunData( vecOrigDir, vecOrigSun, &vecOrigAmb ) )
+		{
+			Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
+			float flEnvToDScale = 1.0f;
+			ForwardPlusSky_GetSkyAmbRatio( vecSkyAmbRatio, flEnvToDScale );
+
+			const Vector vecOrigSurf = vecOrigSun * 0.45f + vecOrigAmb;
+			const Vector vecLiveSun  = s_bHasDirectionalLight ? s_vecActiveLightColor : Vector( 0.0f, 0.0f, 0.0f );
+			const Vector vecLiveAmb(
+				vecOrigAmb.x * vecSkyAmbRatio.x,
+				vecOrigAmb.y * vecSkyAmbRatio.y,
+				vecOrigAmb.z * vecSkyAmbRatio.z );
+			const Vector vecLiveSurf = vecLiveSun * 0.45f + vecLiveAmb;
+
+			for ( int c = 0; c < 3; ++c )
+			{
+				const float flLinRatio = clamp( vecLiveSurf[c] / Max( vecOrigSurf[c], 0.04f ), 0.04f, 1.50f );
+				// LightmappedGeneric decodes $color from sRGB -> linear before multiplying the lightmap
+				const float flSRGBRatio = clamp( powf( flLinRatio, 1.0f / 2.2f ), 0.14f, 1.20f );
+				targetTint[c] = Lerp( flShift, 1.0f, flSRGBRatio );
+			}
+		}
+	}
+
+	if ( ( targetTint - s_vecLastBrushDecalTint ).LengthSqr() < 0.000016f )
+		return;
+
+	for ( int i = 0; i < s_BrushDecals.Count(); ++i )
+	{
+		IMaterial *pMat = s_BrushDecals[i].pMaterial;
+		if ( !pMat || IsErrorMaterial( pMat ) )
+			continue;
+		bool bFound = false;
+		IMaterialVar *pCol = pMat->FindVar( "$color", &bFound, false );
+		if ( bFound && pCol )
+		{
+			pCol->SetVecValue(
+				s_BrushDecals[i].origColor[0] * targetTint.x,
+				s_BrushDecals[i].origColor[1] * targetTint.y,
+				s_BrushDecals[i].origColor[2] * targetTint.z );
+		}
+	}
+	s_vecLastBrushDecalTint = targetTint;
+}
+
 static void ClearMaterialTracking()
 {
 	RestoreSkyFogCardTints();
 	s_SkyFogCards.Purge();
+	RestoreBrushDecalTints();
+	s_BrushDecals.Purge();
 	for ( int i = 0; i < s_Materials.Count(); ++i )
 	{
 		if ( s_Materials[i].pStockKV )
@@ -1150,17 +1341,17 @@ static void InjectAutoPBRAssets( KeyValues *pKV, bool bIsModel, bool bIsWVT, boo
 			pKV->SetString( "$mraotexture", szPath );
 	}
 
-	// CRITICAL: Only inject $bumpmap when the underlying mesh already supports VERTEX_TANGENT_SPACE
-	// (models always have tangent streams; stock unbumped BSP brush static meshes were built by engine.dll
-	// WITHOUT VERTEX_TANGENT_S/T before PreRender, so injecting $bumpmap would cause vertex-format rejection!)
+	// CRITICAL: Never overwrite stock Valve $bumpmap! Write auto-discovered PBR normals
+	// to $pbrbumpmap (used ONLY in Mode 2 PBR), and STILL gate on bCanInjectBump so stock
+	// unbumped BSP brush static meshes (which lack VERTEX_TANGENT_SPACE) are never rejected!
 	const bool bHasBump = ( pKV->GetString( "$bumpmap", "" )[0] != '\0' )
 		|| ( pKV->GetInt( "$ssbump", 0 ) != 0 );
-	if ( bCanInjectBump && !bHasBump && !bIsWVT && !bAlphaTest )
+	if ( bCanInjectBump && !bHasBump && !bIsWVT && !bAlphaTest && !pKV->FindKey( "$pbrbumpmap" ) )
 	{
 		V_snprintf( szPath, sizeof( szPath ), "pbr/%s_normal", szClean );
 		V_snprintf( szFile, sizeof( szFile ), "materials/%s.vtf", szPath );
 		if ( filesystem->FileExists( szFile, "GAME" ) )
-			pKV->SetString( "$bumpmap", szPath );
+			pKV->SetString( "$pbrbumpmap", szPath );
 	}
 
 	if ( !bAlphaTest && !pKV->FindKey( "$hdtexture" ) )
@@ -1456,7 +1647,11 @@ static void ScanMapMaterials( bool bIncremental )
 			continue;
 		}
 		if ( IsMaterialExcludedFromForwardPlus( pMat ) )
+		{
+			if ( IsBrushDecalToDMaterial( pMat ) )
+				TrackBrushDecalMaterial( pMat );
 			continue;
+		}
 
 		if ( bIncremental && IsMaterialAlreadyTracked( pMat ) )
 			continue;
@@ -1620,7 +1815,10 @@ static void ApplyForwardPlusMaterialState( bool bEnable )
 	s_bMaterialsDirty = false;
 	s_flLastPCCUpdateHour = -100.0f;
 	if ( !bEnable )
+	{
 		RestoreSkyFogCardTints();
+		RestoreBrushDecalTints();
+	}
 
 	if ( nUpdated > 0 )
 	{
@@ -1801,9 +1999,10 @@ static bool ResolveActiveDirectionalLighting( bool &bOutCloseLightning )
 	}
 
 	VectorNormalize( vecToLight );
-	if ( vecToLight.z < 0.10f )
+	const float flMinSunZ = ( ForwardPlusSky_GetShiftAmount() <= 0.001f ) ? 0.03f : 0.10f;
+	if ( vecToLight.z < flMinSunZ )
 	{
-		vecToLight.z = 0.10f;
+		vecToLight.z = flMinSunZ;
 		VectorNormalize( vecToLight );
 	}
 
@@ -1814,11 +2013,42 @@ static bool ResolveActiveDirectionalLighting( bool &bOutCloseLightning )
 	return bCastsShadows && s_bHasDirectionalLight;
 }
 
+static void SnapshotFogParams( const fogparams_t &src, FPlus_NativeFogSnapshot_t &dst )
+{
+	dst.bEnable        = ( src.enable != false );
+	dst.bBlend         = ( src.blend != false );
+	dst.vecDirPrimary  = src.dirPrimary;
+	dst.colorPrimary   = src.colorPrimary.Get();
+	dst.colorSecondary = src.colorSecondary.Get();
+	dst.flStart        = src.start;
+	dst.flEnd          = src.end;
+	dst.flMaxDensity   = src.maxdensity;
+	dst.flFarZ         = src.farz;
+}
+
+static void CaptureNativeFogBaselineIfNeeded()
+{
+	if ( s_bNativeFogCaptured )
+		return;
+	C_BasePlayer *pPl = C_BasePlayer::GetLocalPlayer();
+	if ( !pPl )
+		return;
+
+	memset( &s_NativeWorldFog, 0, sizeof( s_NativeWorldFog ) );
+	memset( &s_NativeSkyFog, 0, sizeof( s_NativeSkyFog ) );
+	if ( fogparams_t *pWorldFog = pPl->GetFogParams() )
+		SnapshotFogParams( *pWorldFog, s_NativeWorldFog );
+	SnapshotFogParams( pPl->m_Local.m_skybox3d.fog, s_NativeSkyFog );
+	s_bNativeFogCaptured = true;
+}
+
 bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 {
 	s_bCLightingActiveThisFrame = false;
 	if ( !ForwardPlus_IsEnabled() )
 		return false;
+
+	CaptureNativeFogBaselineIfNeeded();
 
 	// 1. Build camera view-proj & screen-to-world matrices (matching ProcessDeferredGlobals)
 	VMatrix matPerspective, matView, matViewProj, matScreenToWorld;
@@ -1854,12 +2084,13 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 	ForwardPlusSky_UpdateFrame( mainView );
 	const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
 
-	// Modulate Valve's UnlitGeneric 3D-skybox horizon fog cards (e.g. effects/fog_d2_coast_01) to match ToD horizon
-	UpdateSkyFogCardTints();
-
-	// Resolve active ToD / F1 directional light & sky ambient early so CSkyboxView has real lighting!
+	// Resolve active ToD / F1 directional light & sky ambient early so CSkyboxView & decals have real lighting!
 	bool bCloseLightningUnused = false;
 	ResolveActiveDirectionalLighting( bCloseLightningUnused );
+
+	// Modulate Valve's UnlitGeneric 3D-skybox horizon fog cards & unrouted LightmappedGeneric brush decals when shifted
+	UpdateSkyFogCardTints();
+	UpdateBrushDecalTints();
 
 	// 3. Update Per-ToD .fpgi indirect GI blend into _rt_FPlusGIActive
 	ForwardPlusGI_Update(
@@ -1887,11 +2118,19 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 		C_WeatherSystem *pWS = GetWeatherSystem();
 		const float flEnvWorldScale = ( pWS && pWS->IsActive() ) ? pWS->GetEnvLightScale() : ( sky.bActive ? Lerp( sky.flNightFactor, 1.0f, 0.12f ) : 1.0f );
 
+		Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.0f, 0.0f, 0.0f );
+		const bool bHasOrigSun = ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
+		const float flShift = ForwardPlusSky_GetShiftAmount();
+		Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
+		float flEnvToDScale = 1.0f;
+		ForwardPlusSky_GetSkyAmbRatio( vecSkyAmbRatio, flEnvToDScale );
+
 		forwardPlusData_t preData;
 		preData.bActive           = true;
-		preData.iShadingMode      = clamp( r_forwardplus_shading.GetInt(), 0, 1 );
+		preData.iShadingMode      = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
 		preData.bDebugCascades    = r_forwardplus_csm_debug.GetBool();
 		preData.bCapturingCubemap = ForwardPlus_IsCapturingCubemaps();
+		preData.bUsePBRDelit      = r_forwardplus_pbr_delit.GetBool();
 		preData.vecSunDir.Init( s_vecActiveLightDir.x, s_vecActiveLightDir.y, s_vecActiveLightDir.z, sky.flNightFactor );
 		preData.vecSunColor.Init( s_vecActiveLightColor.x, s_vecActiveLightColor.y, s_vecActiveLightColor.z, s_bHasDirectionalLight ? 1.0f : 0.0f );
 		preData.vecSkyAmbientHigh.Init( s_vecSkyAmbHigh.x, s_vecSkyAmbHigh.y, s_vecSkyAmbHigh.z, flEnvWorldScale );
@@ -1905,6 +2144,12 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 			(float)mainView.y / (float)rtH,
 			(float)mainView.width / (float)rtW,
 			(float)mainView.height / (float)rtH );
+		preData.matOrigSunViewProj = s_matOrigSunWorldToTex;
+		preData.vecOrigSunDir.Init( vecOrigToSun.x, vecOrigToSun.y, vecOrigToSun.z, ( bHasOrigSun && s_bOrigSunValid ) ? 1.0f : 0.0f );
+		preData.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
+		preData.vecOrigSunParams   = s_vecOrigSunParams;
+		preData.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+		preData.pOrigSunDepthTex   = ( bHasOrigSun && s_bOrigSunValid ) ? ForwardPlus_GetOrigSunDepthTexture() : NULL;
 		FPLUS_QUEUE_FIRE( CommitForwardPlusData, preData );
 	}
 
@@ -2430,43 +2675,11 @@ int ForwardPlus_PrepareLampShadows( const CViewSetup &mainView, ForwardPlus_Lamp
 		}
 	}
 
-	// 3. Unbaked .fpgi interim fallback: pull top 4 nearest static BSP local lamps so indoor rooms stay lit!
-	if ( !ForwardPlusGI_IsBakedAndActive() && g_pWorldLights && cands.Count() < FPLUS_MAX_LIGHTS )
-	{
-		ForwardPlusLocalLamp_t bspLamps[4];
-		C_BasePlayer *pPl = C_BasePlayer::GetLocalPlayer();
-		const Vector vecFocus = mainView.origin + camFwd * 120.0f;
-		const int nFound = g_pWorldLights->GetBestLocalLamps( pPl ? pPl->GetAbsOrigin() : mainView.origin, vecFocus, NULL, 0, bspLamps, 4 );
-		for ( int i = 0; i < nFound; ++i )
-		{
-			const ForwardPlusLocalLamp_t &bl = bspLamps[i];
-			FPlusLightCandidate_t cand;
-			memset( &cand, 0, sizeof( cand ) );
-			cand.pDefLight = NULL;
-			cand.flScore = 0.25f * ( 1.0f / ( 1.0f + i ) );
-			cand.iExcludeEnt = -1;
-			cand.bWantsShadow = false;
-			cand.data.posRadius.Init( bl.vecOrigin.x, bl.vecOrigin.y, bl.vecOrigin.z, Max( bl.flRadius, 128.0f ) );
-			cand.data.diffPower.Init( bl.vecIntensity.x, bl.vecIntensity.y, bl.vecIntensity.z, 1.8f );
-			cand.data.ambAux.Init( bl.vecIntensity.x * 0.12f, bl.vecIntensity.y * 0.12f, bl.vecIntensity.z * 0.12f, bl.bIsSpot ? bl.flOuterCos : 0.0f );
-			if ( bl.bIsSpot )
-			{
-				cand.data.spotDirInner.Init( -bl.vecDirection.x, -bl.vecDirection.y, -bl.vecDirection.z, bl.flInnerCos );
-				cand.data.iFlags = 1;
-			}
-			else
-			{
-				cand.data.spotDirInner.Init( 0.0f, 0.0f, 1.0f, -2.0f );
-				cand.data.iFlags = 0;
-			}
-			cand.data.iShadowIndex = -1;
-			cand.data.flSourceRadius = 8.0f;
-			cand.data.flVolumetricStrength = 0.0f;
-			cands.AddToTail( cand );
-		}
-	}
+	// Note (Wave 3): Static BSP map lamps are ALWAYS preserved at 100% authentic Valve fidelity in
+	// FPLUS_BRUSH (TEXTURE_LIGHTMAP_BUMPED s12) and FPLUS_MODEL (cAmbientCube / vSpecular), so we do NOT
+	// re-inject static BSP lamps as dynamic lights here (which would double-light indoor rooms!).
 
-	// 4. Partial selection sort for top FPLUS_MAX_LIGHTS (16)
+	// 3. Partial selection sort for top FPLUS_MAX_LIGHTS (16)
 	const int nTake = Min( cands.Count(), FPLUS_MAX_LIGHTS );
 	for ( int i = 0; i < nTake; ++i )
 	{
@@ -2661,6 +2874,155 @@ void ForwardPlus_RecordRainMapMatrix( const ForwardPlus_RainMapView_t &rv, const
 }
 
 // ---------------------------------------------------------------------------
+// Wave 3: 1-Time Static Original-Sun Depth Map (0.00 ms/frame after bake!)
+// ---------------------------------------------------------------------------
+bool ForwardPlus_PrepareOrigSunDepth( const CViewSetup &mainView, ForwardPlus_OrigSunView_t &outOrig )
+{
+	memset( &outOrig, 0, sizeof( outOrig ) );
+	if ( s_bOrigSunRendered || !s_bOrigSunRTsReady || !ForwardPlus_IsEnabled() )
+		return false;
+
+	// Wait up to 4 frames for CDeferredWorldMeshSystem::PreRender() & local player to finish init so
+	// watertight s_ShadowHullMeshes + playable bounds (excluding 3D skybox area) are guaranteed ready!
+	if ( s_nOrigSunWaitFrames < 4 )
+	{
+		const bool bWantWorldMesh = ( DeferredWorldMesh_Mode() > 0 );
+		if ( ( bWantWorldMesh && !DeferredWorldMesh_IsReady() ) || C_BasePlayer::GetLocalPlayer() == NULL )
+		{
+			++s_nOrigSunWaitFrames;
+			return false;
+		}
+	}
+
+	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f );
+	Vector vecOrigSunColHDR( 0.0f, 0.0f, 0.0f );
+	Vector vecOrigSkyAmbHDR( 0.0f, 0.0f, 0.0f );
+	const bool bHasOrigSun = !ForwardPlusSky_IsStaticInterior()
+		&& ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
+	if ( !bHasOrigSun || vecOrigToSun.LengthSqr() < 1e-4f || vecOrigSunColHDR.LengthSqr() < 1e-6f )
+	{
+		s_bOrigSunRendered = true;
+		s_bOrigSunValid = false;
+		return false;
+	}
+
+	VectorNormalize( vecOrigToSun );
+	if ( vecOrigToSun.z < 0.03f )
+	{
+		vecOrigToSun.z = 0.03f;
+		VectorNormalize( vecOrigToSun );
+	}
+
+	QAngle angOrigSun;
+	VectorAngles( -vecOrigToSun, angOrigSun );
+	Vector lightFwd, lightRight, lightUp;
+	AngleVectors( angOrigSun, &lightFwd, &lightRight, &lightUp );
+
+	Vector vecWorldMins, vecWorldMaxs;
+	if ( !DeferredOcclusion_GetPlayableWorldBounds( vecWorldMins, vecWorldMaxs ) )
+	{
+		vecWorldMins = mainView.origin - Vector( 4096.0f, 4096.0f, 2048.0f );
+		vecWorldMaxs = mainView.origin + Vector( 4096.0f, 4096.0f, 2048.0f );
+	}
+
+	const Vector vecCenter = ( vecWorldMins + vecWorldMaxs ) * 0.5f;
+	float flMinR = FLT_MAX, flMaxR = -FLT_MAX;
+	float flMinU = FLT_MAX, flMaxU = -FLT_MAX;
+	float flMinF = FLT_MAX, flMaxF = -FLT_MAX;
+
+	// Prefer tight per-cell static world geometry projection inside playable bounds (cuts empty diagonal AABB corners!)
+	if ( !DeferredWorldMesh_ProjectBoundsInRegion(
+		vecWorldMins, vecWorldMaxs, lightRight, lightUp, lightFwd, vecCenter,
+		flMinR, flMaxR, flMinU, flMaxU, flMinF, flMaxF ) )
+	{
+		for ( int cornerIdx = 0; cornerIdx < 8; ++cornerIdx )
+		{
+			const Vector corner(
+				( cornerIdx & 1 ) ? vecWorldMaxs.x : vecWorldMins.x,
+				( cornerIdx & 2 ) ? vecWorldMaxs.y : vecWorldMins.y,
+				( cornerIdx & 4 ) ? vecWorldMaxs.z : vecWorldMins.z );
+			const Vector delta = corner - vecCenter;
+			const float r = DotProduct( delta, lightRight );
+			const float u = DotProduct( delta, lightUp );
+			const float f = DotProduct( delta, lightFwd );
+			flMinR = Min( flMinR, r ); flMaxR = Max( flMaxR, r );
+			flMinU = Min( flMinU, u ); flMaxU = Max( flMaxU, u );
+			flMinF = Min( flMinF, f ); flMaxF = Max( flMaxF, f );
+		}
+	}
+
+	const float flMidR = 0.5f * ( flMinR + flMaxR );
+	const float flMidU = 0.5f * ( flMinU + flMaxU );
+	const float flMidF = 0.5f * ( flMinF + flMaxF );
+	const float flHalfR = 0.5f * ( flMaxR - flMinR );
+	const float flHalfU = 0.5f * ( flMaxU - flMinU );
+	const float flHalfF = 0.5f * ( flMaxF - flMinF );
+	const Vector vecTightOrigin = vecCenter + lightRight * flMidR + lightUp * flMidU + lightFwd * flMidF;
+
+	const float flHalfExtent = clamp( ceilf( ( Max( flHalfR, flHalfU ) + 128.0f ) / 32.0f ) * 32.0f, 512.0f, 16384.0f );
+
+	const float flBack   = Max( flHalfF, 512.0f ) + 256.0f;
+	const float flFront  = Max( flHalfF, 512.0f ) + 256.0f;
+	const float flZNear  = -flBack;
+	const float flZFar   = flFront;
+	const float flZRange = Max( flZFar - flZNear, 1.0f );
+
+	const float flTexelWorld    = ( 2.0f * flHalfExtent ) / (float)kOrigSunRes;
+	const float flOneTexelDepth = flTexelWorld / flZRange;
+
+	outOrig.vecOrigin    = vecTightOrigin;
+	outOrig.angSun       = angOrigSun;
+	outOrig.flHalfExtent = flHalfExtent;
+	outOrig.flZNear      = flZNear;
+	outOrig.flZFar       = flZFar;
+	outOrig.flSlopeBias  = 1.65f;
+	outOrig.flConstBias  = Max( flOneTexelDepth * 1.25f, (float)( 4.0 / s_flCSMDepthScalar ) );
+	outOrig.iResolution  = kOrigSunRes;
+	outOrig.bShouldDraw  = true;
+
+	s_bOrigSunRendered = true;
+	return true;
+}
+
+void ForwardPlus_RecordOrigSunMatrix( const ForwardPlus_OrigSunView_t &ov, const VMatrix &matWorldToProj )
+{
+	VMatrix screenToTex;
+	MatrixBuildScale( screenToTex, 0.5f, -0.5f, 1.0f );
+	screenToTex[0][3] = 0.5f + 0.5f / (float)Max( ov.iResolution, 1 );
+	screenToTex[1][3] = 0.5f + 0.5f / (float)Max( ov.iResolution, 1 );
+	MatrixMultiply( screenToTex, matWorldToProj, s_matOrigSunWorldToTex );
+
+	const float flWorldSpan     = 2.0f * ov.flHalfExtent;
+	const float flTexelWorld    = flWorldSpan / (float)Max( ov.iResolution, 1 );
+	const float flZRange        = Max( ov.flZFar - ov.flZNear, 1.0f );
+	const float flOneTexelDepth = flTexelWorld / flZRange;
+
+	float flSunSpreadDeg = 0.0f;
+	if ( g_pWorldLights )
+	{
+		Vector vDummyDir, vDummyCol;
+		g_pWorldLights->GetSunLight( vDummyDir, vDummyCol, NULL, &flSunSpreadDeg );
+	}
+	// Keep 5-tap PCF radius compact (~1 VRAD luxel, 1.25..2.25 texels) so grazing flat piers never self-shadow!
+	const float flLuxelTexels = 12.0f / Max( flTexelWorld, 1.0f );
+	const float flSpreadMul   = 1.0f + clamp( ( flSunSpreadDeg - 1.5f ) * 0.10f, 0.0f, 0.35f );
+	const float flBlurTexels  = clamp( flLuxelTexels * flSpreadMul, 1.25f, 2.25f );
+	const float flOrigSunBias = clamp( Max( 0.0012f, 2.2f * flOneTexelDepth ), 0.0012f, 0.015f );
+
+	// x = invOrigSunTexSize, y = texelWorld (for normal-offset scaling), z = blurTexels, w = receiverDepthBias
+	s_vecOrigSunParams.Init(
+		1.0f / (float)Max( ov.iResolution, 1 ),
+		flTexelWorld,
+		flBlurTexels,
+		flOrigSunBias );
+	s_flOrigSunWorldSpan = flWorldSpan;
+	s_bOrigSunValid = true;
+
+	Msg( "[HL2RPM Forward+] Baked static _rt_FPlusOrigSunDepth (%dx%d, span=%.0fu, texel=%.2fu, blur=%.2ftx, bias=%.5f, z=[%.0f..%.0f])\n",
+		ov.iResolution, ov.iResolution, flWorldSpan, flTexelWorld, flBlurTexels, flOrigSunBias, ov.flZNear, ov.flZFar );
+}
+
+// ---------------------------------------------------------------------------
 // Cross-DLL Shader Commit (IDeferredExtension)
 // ---------------------------------------------------------------------------
 void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
@@ -2674,12 +3036,13 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 
 	forwardPlusData_t data;
 	data.bActive             = true;
-	data.iShadingMode        = clamp( r_forwardplus_shading.GetInt(), 0, 1 );
+	data.iShadingMode        = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
 	data.bDebugCascades      = r_forwardplus_csm_debug.GetBool();
 	data.bGIEnabled          = r_forwardplus_gi.GetBool() && gi.bValid && ( ForwardPlusGI_GetActiveAtlas() != NULL );
 	data.bCSMValid           = ForwardPlus_IsCSMActive();
 	data.bRainMapValid       = s_bRainMapValid && ForwardPlus_WantsRainMap();
 	data.bCapturingCubemap   = ForwardPlus_IsCapturingCubemaps();
+	data.bUsePBRDelit        = r_forwardplus_pbr_delit.GetBool();
 	data.iActiveCascadeCount = data.bCSMValid ? s_nActiveCascades : 0;
 
 	for ( int i = 0; i < FPLUS_MAX_CASCADES; ++i )
@@ -2772,11 +3135,13 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 	data.vecCamRightTan.Init( s_vecFrameCamRightTan.x, s_vecFrameCamRightTan.y, s_vecFrameCamRightTan.z, s_flFrameZNear );
 	data.vecCamUpTan.Init( s_vecFrameCamUpTan.x, s_vecFrameCamUpTan.y, s_vecFrameCamUpTan.z, s_flFrameZFar );
 
-	// Atmospheric fog & volumetric settings
+	// Atmospheric fog & volumetric settings (zero synthetic height-fog layer at native ToD!)
+	const float flShift       = ForwardPlusSky_GetShiftAmount();
 	const float flVolStrength = clamp( ( pWS && pWS->IsActive() ) ? pWS->GetParams().flVolumetricDensity : 0.25f, 0.0f, 1.5f );
-	const float flFogDens     = ( pWS && pWS->IsActive() ) ? pWS->GetParams().flFogDensity : sky.flFogDensity;
+	const float flRawFogDens  = ( pWS && pWS->IsActive() ) ? pWS->GetParams().flFogDensity : sky.flFogDensity;
+	const float flFogDens     = sky.bActive ? ( flRawFogDens * flShift ) : flRawFogDens;
 	const float flFogFalloff  = ( pWS && pWS->IsActive() ) ? pWS->GetParams().flFogHeightFalloff : 0.35f;
-	data.vecFogColor.Init( sky.vecFogColor.x, sky.vecFogColor.y, sky.vecFogColor.z, sky.flFogMaxDensity );
+	data.vecFogColor.Init( sky.vecFogColor.x, sky.vecFogColor.y, sky.vecFogColor.z, sky.bActive ? ( sky.flFogMaxDensity * flShift ) : sky.flFogMaxDensity );
 	data.vecFogParams.Init( flFogDens, flFogFalloff, mainView.origin.z - 96.0f, flVolStrength );
 
 	const bool bLinearHDR = g_pMaterialSystemHardwareConfig
@@ -2801,6 +3166,20 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 
 	data.iDynamicLightCount = s_FrameLights.iLightCount;
 	data.iShadowedLampCount = s_FrameLights.iShadowCount;
+
+	// Wave 3: Authentic Valve high-res indirect GI (1-time static original-sun depth map & native ToD ratios)
+	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.0f, 0.0f, 0.0f );
+	const bool bHasOrigSun = ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
+	Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
+	float flEnvToDScale = 1.0f;
+	ForwardPlusSky_GetSkyAmbRatio( vecSkyAmbRatio, flEnvToDScale );
+
+	data.matOrigSunViewProj = s_matOrigSunWorldToTex;
+	data.vecOrigSunDir.Init( vecOrigToSun.x, vecOrigToSun.y, vecOrigToSun.z, ( bHasOrigSun && s_bOrigSunValid ) ? 1.0f : 0.0f );
+	data.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
+	data.vecOrigSunParams = s_vecOrigSunParams;
+	data.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+	data.pOrigSunDepthTex = ( bHasOrigSun && s_bOrigSunValid ) ? ForwardPlus_GetOrigSunDepthTexture() : NULL;
 
 	// Cache main frame data so water reflections / sub-views can temporarily override & restore cleanly
 	s_LastMainFrameData = data;
@@ -2840,12 +3219,13 @@ void ForwardPlus_Commit3DSkyboxView( const CViewSetup &skyView )
 
 	forwardPlusData_t data;
 	data.bActive             = true;
-	data.iShadingMode        = clamp( r_forwardplus_shading.GetInt(), 0, 1 );
+	data.iShadingMode        = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
 	data.bDebugCascades      = false;
 	data.bGIEnabled          = false; // 3D skybox sits outside main-world .fpgi grid
 	data.bCSMValid           = false; // 3D skybox is in 1/16 miniature room outside main-world CSM
 	data.bRainMapValid       = false;
 	data.bCapturingCubemap   = ForwardPlus_IsCapturingCubemaps();
+	data.bUsePBRDelit        = r_forwardplus_pbr_delit.GetBool();
 	data.iActiveCascadeCount = 0;
 
 	// Live ToD directional sun/moon & sky/ground hemisphere ambient
@@ -2898,7 +3278,21 @@ void ForwardPlus_Commit3DSkyboxView( const CViewSetup &skyView )
 		(float)skyView.width / (float)rtW,
 		(float)skyView.height / (float)rtH );
 
-	// Suppress main-world dynamic lamps while drawing 1/16-scale 3D skybox
+	// Suppress main-world dynamic lamps & main-world static original-sun depth map in 1/16 miniature 3D skybox
+	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f );
+	ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, NULL );
+	const float flShift = ForwardPlusSky_GetShiftAmount();
+	Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
+	float flEnvToDScale = 1.0f;
+	ForwardPlusSky_GetSkyAmbRatio( vecSkyAmbRatio, flEnvToDScale );
+
+	data.matOrigSunViewProj.Identity();
+	data.vecOrigSunDir.Init( vecOrigToSun.x, vecOrigToSun.y, vecOrigToSun.z, 0.0f );
+	data.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
+	data.vecOrigSunParams = s_vecOrigSunParams;
+	data.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+	data.pOrigSunDepthTex = NULL;
+
 	forwardPlusLights_t emptyLights;
 	data.iDynamicLightCount = 0;
 	data.iShadowedLampCount = 0;
@@ -3153,15 +3547,19 @@ CON_COMMAND( r_forwardplus_pcc_rebuild, "Forward+: re-scan materials & cubemaps 
 
 CON_COMMAND( r_forwardplus_pcc_info, "Forward+: print nearest cubemap PCC room bounds and active state" )
 {
-	Msg( "[HL2RPM Forward+] mode=%s shading=%s pcc=%d gi=%d (baked=%d) cubemaps=%d materials=%d (upgraded=%d)\n",
+	const int iShade = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
+	const char *pszShade = ( iShade == 0 ) ? "Vanilla" : ( ( iShade == 1 ) ? "Phong" : "PBR" );
+	Msg( "[HL2RPM Forward+] mode=%s shading=%s(%d) delit=%d pcc=%d gi=%d (baked=%d) cubemaps=%d materials=%d (upgraded=%d) decals=%d\n",
 		ForwardPlus_IsEnabled() ? "Forward+" : "Forward",
-		r_forwardplus_shading.GetInt() ? "PBR" : "Phong",
+		pszShade, iShade,
+		r_forwardplus_pbr_delit.GetInt(),
 		r_forwardplus_pcc.GetInt(),
 		r_forwardplus_gi.GetInt(),
 		ForwardPlusGI_IsBakedAndActive() ? 1 : 0,
 		s_Cubemaps.Count(),
 		s_Materials.Count(),
-		s_bMaterialsUpgraded ? 1 : 0 );
+		s_bMaterialsUpgraded ? 1 : 0,
+		s_BrushDecals.Count() );
 
 	C_BasePlayer *pPlayer = C_BasePlayer::GetLocalPlayer();
 	if ( !pPlayer || s_Cubemaps.Count() == 0 )
@@ -3198,26 +3596,48 @@ CON_COMMAND( r_forwardplus_csm_rebuild, "Forward+: force rebuild all 4-cascade C
 	Msg( "[HL2RPM Forward+] 4-cascade CSM atlas scheduled for rebuild.\n" );
 }
 
+CON_COMMAND( r_forwardplus_origsun_rebuild, "Forward+: force re-bake of static _rt_FPlusOrigSunDepth map" )
+{
+	s_bOrigSunRendered = false;
+	s_bOrigSunValid = false;
+	s_nOrigSunWaitFrames = 0;
+	Msg( "[HL2RPM Forward+] Static _rt_FPlusOrigSunDepth scheduled for re-bake.\n" );
+}
+
 CON_COMMAND( r_forwardplus_csm_info, "Forward+: print Forward+ 4-cascade CSM, dynamic lights, GI & volumetrics state" )
 {
 	const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
-	Msg( "[HL2RPM Forward+] mode=%s ext=%s shading=%s csm_quality=%d csm_style=%d cascades=%d (active=%d, staticMode=%d)\n",
+	const int iShade = clamp( r_forwardplus_shading.GetInt(), 0, 2 );
+	const char *pszShade = ( iShade == 0 ) ? "Vanilla" : ( ( iShade == 1 ) ? "Phong" : "PBR" );
+	Msg( "[HL2RPM Forward+] mode=%s ext=%s shading=%s(%d) delit=%d csm_quality=%d csm_style=%d cascades=%d (active=%d, staticMode=%d)\n",
 		ForwardPlus_IsEnabled() ? "Forward+" : "Forward",
 		GetDeferredExt() ? "connected" : "NULL",
-		r_forwardplus_shading.GetInt() ? "PBR" : "Phong",
+		pszShade, iShade,
+		r_forwardplus_pbr_delit.GetInt(),
 		r_csm_quality.GetInt(),
 		r_forwardplus_csm_style.GetInt(),
 		s_nActiveCascades,
 		s_bCSMActiveThisFrame ? 1 : 0,
 		r_forwardplus_csm_static_cascade.GetInt() );
-	Msg( "  Lights: active=%d shadowed=%d (quality=%d) volLights=%d | Volum: sun=%d lights=%d | RainMap=%d\n",
+	Msg( "  Lights: active=%d shadowed=%d (quality=%d) volLights=%d | Volum: sun=%d lights=%d | RainMap=%d | OrigSun=%d (span=%.0fu)\n",
 		s_FrameLights.iLightCount, s_FrameLights.iShadowCount, r_forwardplus_lamp_shadows.GetInt(),
 		s_nActiveVolumetricLights,
 		r_forwardplus_volumetrics_sun.GetInt(), r_forwardplus_volumetrics_lights.GetInt(),
-		s_bRainMapValid ? 1 : 0 );
-	Msg( "  Sky: active=%d interior=%d hour=%.2f overcast=%.2f skyA=%s skyB=%s blend=%.2f\n",
-		sky.bActive ? 1 : 0, sky.bStaticInterior ? 1 : 0,
-		sky.flHourOfDay, sky.flOvercast, sky.szSkyA, sky.szSkyB, sky.flSkyBlend );
+		s_bRainMapValid ? 1 : 0,
+		s_bOrigSunValid ? 1 : 0, s_flOrigSunWorldSpan );
+	Msg( "  Sky: active=%d stockSky=%d interior=%d hour=%.2f (native=%.2f, shift=%.2f) overcast=%.2f skyA=%s skyB=%s blend=%.2f\n",
+		sky.bActive ? 1 : 0, ForwardPlusSky_ShouldUseStockValveSky() ? 1 : 0, sky.bStaticInterior ? 1 : 0,
+		sky.flHourOfDay, ForwardPlusSky_GetNativeMapHour(), ForwardPlusSky_GetShiftAmount(),
+		sky.flOvercast, sky.szSkyA, sky.szSkyB, sky.flSkyBlend );
+	if ( s_bNativeFogCaptured )
+	{
+		Msg( "  NativeFog: world(en=%d blend=%d start=%.0f end=%.0f max=%.2f) sky3d(en=%d blend=%d start=%.0f end=%.0f max=%.2f) decals=%d\n",
+			s_NativeWorldFog.bEnable ? 1 : 0, s_NativeWorldFog.bBlend ? 1 : 0,
+			s_NativeWorldFog.flStart, s_NativeWorldFog.flEnd, s_NativeWorldFog.flMaxDensity,
+			s_NativeSkyFog.bEnable ? 1 : 0, s_NativeSkyFog.bBlend ? 1 : 0,
+			s_NativeSkyFog.flStart, s_NativeSkyFog.flEnd, s_NativeSkyFog.flMaxDensity,
+			s_BrushDecals.Count() );
+	}
 	Msg( "  LightDir=(%.3f, %.3f, %.3f) Color=(%.2f, %.2f, %.2f) | GI: baked=%d\n",
 		s_vecActiveLightDir.x, s_vecActiveLightDir.y, s_vecActiveLightDir.z,
 		s_vecActiveLightColor.x, s_vecActiveLightColor.y, s_vecActiveLightColor.z,
@@ -3380,6 +3800,7 @@ public:
 		s_bShadowStateDirty  = !bDef;
 		s_flNextRescanTime   = 0.0f;
 		s_nLastMaterialCount = 0;
+		s_bNativeFogCaptured = false;
 		ResetShadowCaches();
 
 		if ( !bDef )
@@ -3404,6 +3825,7 @@ public:
 
 		ClearMaterialTracking();
 		ResetShadowCaches();
+		s_bNativeFogCaptured = false;
 		s_bMaterialsNeedScan = false;
 		s_bMaterialsDirty    = false;
 		s_bShadowStateDirty  = false;

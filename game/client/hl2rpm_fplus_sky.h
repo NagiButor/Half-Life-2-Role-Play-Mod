@@ -79,6 +79,13 @@ const ForwardPlus_SkyState_t &ForwardPlusSky_GetState();
 bool ForwardPlusSky_IsActive();
 bool ForwardPlusSky_IsStaticInterior();
 
+// Wave 3 Native-Map Baseline Anchoring queries (1:1 Valve HL2/EP1/EP2/LC fidelity at native ToD)
+float ForwardPlusSky_GetNativeMapHour();
+float ForwardPlusSky_GetShiftAmount();         // 0.0 at native hour + fair weather (or lock_original=1) -> 1.0 when shifted
+bool  ForwardPlusSky_ShouldUseStockValveSky(); // true -> let stock Valve Sky_HDR_DX9 draw untouched
+bool  ForwardPlusSky_GetOrigSunData( Vector &outToSunDir, Vector &outSunColorHDR, Vector *pOutSkyAmbHDR = NULL );
+void  ForwardPlusSky_GetSkyAmbRatio( Vector &outSkyAmbRatio, float &outEnvToDScale );
+
 // Renders the 6-quad HL2RPM_FPLUS_SKY skybox cube (called from viewrender.cpp before DrawWorld).
 void ForwardPlus_DrawDynamicSky( const CViewSetup &view );
 
