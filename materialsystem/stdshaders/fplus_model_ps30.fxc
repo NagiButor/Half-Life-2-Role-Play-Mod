@@ -26,12 +26,14 @@ sampler sEnvmapMask			: register( s4 );	// $envmapmask
 sampler sMRAOOrLightWarp	: register( s5 );	// Mode 2 PBR: $mraotexture | Modes 0..1: $lightwarptexture
 sampler sSelfIllumMask		: register( s6 );	// $selfillummask
 
-// Wire lightwarp sampler macro for fplus_common_fxc.h when SHADING_MODE <= 1
+// Wire lightwarp sampler & engine BSP local lights macros for fplus_common_fxc.h
 #if SHADING_MODE <= 1
 const float4 g_vecModelExtra : register( c19 );	// x=hasMRAO, y=hasLightWarp, z=hasPhongExpTex, w=hasDetail
+#define FPLUS_HAS_LIGHTWARP 1
 #endif
 
 #define FPLUS_ENABLE_SKIN 1
+#define FPLUS_ENABLE_ENGINE_LIGHTS 1
 #include "fplus_common_fxc.h"
 
 // Per-material Constants (c0..c19; unused Phong/Rim regs omitted in Mode 2 PBR to keep c184..c223 wide open!)
@@ -206,11 +208,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	surf.shadingModel = (int)( g_vecPBRParams0.w + 0.5f );
 	surf.transmission = g_vecPBRParams1.x;
 
-	// Source Phong parameters (Mode 0 = VMT-authored $phong 1 only; Mode 1 = authored or subtle bumped Phong)
-	float rimMask = 1.0f;
+	// Authentic Valve Source Phong & Rim parameters (matches skin_ps20b.fxc:264-271 1:1!)
 #if SHADING_MODE <= 1
 	float phongExp = g_vecPhongParams0.x;
-	float phongAlbedoTint = g_vecPhongParams0.z;
+	float phongAlbedoMask = g_vecPhongParams0.z;
+	float rimMask = 1.0f;
 	float phongMask = ( g_vecModelLightMode.w > 0.5f )
 		? ( ( g_vecAlphaSelfIllum.w > 0.5f ) ? baseAlpha : bumpAlpha )
 		: ( bumpAlpha * 0.45f );
@@ -218,25 +220,36 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_vecModelExtra.z > 0.5f )
 	{
 		const float4 expS = tex2Dlod( sPhongExpTex, float4( uvBase, 0.0f, 0.0f ) );
-		phongExp = max( expS.r * 150.0f, 1.0f );
+		if ( phongExp <= 0.0f )
+			phongExp = 1.0f + 149.0f * expS.r;
 		if ( g_vecPhongParams0.z > 0.5f )
-			phongAlbedoTint = expS.g;
+			phongAlbedoMask = expS.g;
 		if ( g_vecRimParams0.z > 0.5f )
 			rimMask = expS.a;
 	}
-	surf.phongExp = phongExp;
+	surf.phongExp = max( phongExp, 1.0f );
 	surf.phongBoost = ( g_vecRimParams0.w > 0.5f ) ? g_vecPhongParams0.y : 0.0f;
 	surf.phongMask = phongMask;
 	surf.fresnelRanges = g_vecFresnelRanges.xyz;
-	surf.phongAlbedoTint = phongAlbedoTint;
+	surf.phongSpecTint = ( g_vecRimTint.w > 0.5f )
+		? g_vecPhongTint.rgb
+		: lerp( float3( 1.0f, 1.0f, 1.0f ), albedo, saturate( phongAlbedoMask ) );
 	surf.halfLambert = g_vecPhongParams0.w;
+	surf.rimBoost = g_vecRimParams0.x;
+	surf.rimExp = max( g_vecRimParams0.y, 1.0f );
+	surf.rimMask = rimMask;
+	surf.rimTint = g_vecRimTint.rgb;
 #else
 	surf.phongExp = 16.0f;
 	surf.phongBoost = 0.0f;
 	surf.phongMask = 0.0f;
 	surf.fresnelRanges = float3( 0.04f, 0.5f, 1.0f );
-	surf.phongAlbedoTint = 0.0f;
+	surf.phongSpecTint = float3( 1.0f, 1.0f, 1.0f );
 	surf.halfLambert = 0.0f;
+	surf.rimBoost = 0.0f;
+	surf.rimExp = 4.0f;
+	surf.rimMask = 0.0f;
+	surf.rimTint = float3( 1.0f, 1.0f, 1.0f );
 #endif
 	surf.wetnessMask = g_vecCubemapOrigin.w;
 	surf.wetEnvBoost = 0.0f;
@@ -247,17 +260,6 @@ float4 main( const PS_INPUT In ) : COLOR
 #else
 	int csmCascadeIdx;
 	litColor = FPlus_EvaluateBaseLighting( surf, geomN, indirectIrrad, csmCascadeIdx );
-
-#if SHADING_MODE <= 1
-	// Apply subtle $lightwarptexture character wrap tint on direct sun when bound in Vanilla/Phong modes
-	[branch]
-	if ( g_vecModelExtra.y > 0.5f && g_vecSunColor.w > 0.5f )
-	{
-		const float rawNdotL = dot( surf.N, g_vecSunDir.xyz );
-		const float3 warp = tex2Dlod( sMRAOOrLightWarp, float4( saturate( rawNdotL * 0.5f + 0.5f ), 0.5f, 0.0f, 0.0f ) ).rgb;
-		litColor = lerp( litColor, litColor * clamp( warp * 1.4f, 0.55f, 1.35f ), 0.35f );
-	}
-#endif
 
 	// Self-illumination ($selfillum / $selfillummask / $selfillum_envmapmask_alpha — Valve applies before cubemap spec!)
 	if ( g_vecAlphaSelfIllum.y > 0.5f )
@@ -276,23 +278,16 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 envTintRGB = g_vecEnvmapTint.rgb;
 	const float envFres = g_vecFresnelRanges.w;
 	const bool bHasEnv = ( g_vecEnvmapTint.w > 0.5f );
-	const float rimB = g_vecRimParams0.x;
-	const float rimE = g_vecRimParams0.y;
-	const float3 rimT = g_vecRimTint.rgb;
 #else
 	const float3 envTintRGB = float3( 1.0f, 1.0f, 1.0f );
 	const float envFres = 0.0f;
 	const bool bHasEnv = true;
-	const float rimB = 0.0f;
-	const float rimE = 4.0f;
-	const float3 rimT = float3( 1.0f, 1.0f, 1.0f );
 #endif
 	litColor = FPlus_EvaluateEnvAndDebug(
 		surf, geomN, litColor, indirectIrrad, csmCascadeIdx,
 		envMaskVal, envTintRGB, g_vecEnvmapProps.x, g_vecEnvmapProps.y,
 		envFres, false, bHasEnv, ( g_vecEnvmapProps.w > 0.5f ),
-		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z,
-		rimB, rimE, rimMask, rimT );
+		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z );
 
 	// Post-lighting additive self-illum detail modes (5, 6)
 	[branch]

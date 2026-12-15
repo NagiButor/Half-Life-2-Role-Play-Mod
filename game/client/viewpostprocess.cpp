@@ -28,6 +28,8 @@
 
 // HL2RPM: the deferred renderer's own eye adaptation and bloom
 #include "deferred/deferred_postfx.h"
+#include "hl2rpm_forwardplus.h"
+#include "hl2rpm_fplus_sky.h"
 
 //-----------------------------------------------------------------------------
 // Globals
@@ -67,6 +69,7 @@ static ConVar mat_tonemapping_occlusion_use_stencil( "mat_tonemapping_occlusion_
 ConVar mat_debug_autoexposure("mat_debug_autoexposure","0", FCVAR_CHEAT);
 static ConVar mat_autoexposure_max( "mat_autoexposure_max", "2" );
 static ConVar mat_autoexposure_min( "mat_autoexposure_min", "0.5" );
+static ConVar r_forwardplus_night_max_exposure( "r_forwardplus_night_max_exposure", "0.95", FCVAR_ARCHIVE, "Forward+: Max auto-exposure at full shifted night (prevents env_tonemap_controller from washing out midnight)", true, 0.25f, true, 4.0f );
 static ConVar mat_show_histogram( "mat_show_histogram", "0" );
 ConVar mat_hdr_tonemapscale( "mat_hdr_tonemapscale", "1.0", FCVAR_CHEAT );
 ConVar mat_hdr_uncapexposure( "mat_hdr_uncapexposure", "0", FCVAR_CHEAT );
@@ -856,6 +859,24 @@ static void GetExposureRange( float *flAutoExposureMin, float *flAutoExposureMax
 	{
 		*flAutoExposureMax = 1.0f;
 		*flAutoExposureMin = 1.0f;
+	}
+
+	// HL2RPM Forward+ Wave 4: Cap daytime env_tonemap_controller AutoExposureMax smoothly at shifted night
+	// so midnight stays genuinely dark & atmospheric while wShift == 0 stays 100% untouched Valve exposure!
+	if ( !mat_hdr_uncapexposure.GetInt() && ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
+	{
+		const float flShift = ForwardPlusSky_GetShiftAmount();
+		if ( flShift > 0.001f )
+		{
+			const ForwardPlus_SkyState_t &sky = ForwardPlusSky_GetState();
+			const float flNightWeight = clamp( sky.flNightFactor * flShift, 0.0f, 1.0f );
+			if ( flNightWeight > 0.001f )
+			{
+				const float flNightCap = Min( *flAutoExposureMax, r_forwardplus_night_max_exposure.GetFloat() );
+				*flAutoExposureMax = Min( *flAutoExposureMax, Lerp( flNightWeight, *flAutoExposureMax, flNightCap ) );
+				*flAutoExposureMin = Min( *flAutoExposureMin, *flAutoExposureMax );
+			}
+		}
 	}
 
 	// Make sure min <= max

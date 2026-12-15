@@ -1232,14 +1232,43 @@ static KeyValues *BuildMaterialKeyValuesSnapshot( IMaterial *pMat, const char *p
 			{
 				ITexture *pTex = pVar->GetTextureValue();
 				if ( pTex && pTex->GetName() && pTex->GetName()[0] )
-					pKV->SetString( pszName, pTex->GetName() );
+				{
+					const char *pszTex = pTex->GetName();
+					// Wave 4: Stock HDR cubemaps report ".../cX_Y_Z.hdr" from GetName(); passing ".hdr" back into
+					// SetShaderAndParams causes LoadCubeMap() to append ".hdr" a second time -> ".hdr.hdr.vtf"!
+					if ( !Q_stricmp( pszName, "$envmap" ) || !Q_stricmp( pszName, "$envmap_a" ) || !Q_stricmp( pszName, "$envmap_b" ) )
+					{
+						V_strncpy( szBuf, pszTex, sizeof( szBuf ) );
+						const int nLen = V_strlen( szBuf );
+						if ( nLen > 4 && !Q_stricmp( szBuf + nLen - 4, ".hdr" ) )
+							szBuf[ nLen - 4 ] = '\0';
+						pKV->SetString( pszName, szBuf );
+					}
+					else
+					{
+						pKV->SetString( pszName, pszTex );
+					}
+				}
 				break;
 			}
 			case MATERIAL_VAR_TYPE_STRING:
 			{
 				const char *pszVal = pVar->GetStringValue();
 				if ( pszVal && pszVal[0] )
-					pKV->SetString( pszName, pszVal );
+				{
+					if ( !Q_stricmp( pszName, "$envmap" ) || !Q_stricmp( pszName, "$envmap_a" ) || !Q_stricmp( pszName, "$envmap_b" ) )
+					{
+						V_strncpy( szBuf, pszVal, sizeof( szBuf ) );
+						const int nLen = V_strlen( szBuf );
+						if ( nLen > 4 && !Q_stricmp( szBuf + nLen - 4, ".hdr" ) )
+							szBuf[ nLen - 4 ] = '\0';
+						pKV->SetString( pszName, szBuf );
+					}
+					else
+					{
+						pKV->SetString( pszName, pszVal );
+					}
+				}
 				break;
 			}
 			case MATERIAL_VAR_TYPE_INT:
@@ -2118,7 +2147,7 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 		C_WeatherSystem *pWS = GetWeatherSystem();
 		const float flEnvWorldScale = ( pWS && pWS->IsActive() ) ? pWS->GetEnvLightScale() : ( sky.bActive ? Lerp( sky.flNightFactor, 1.0f, 0.12f ) : 1.0f );
 
-		Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.0f, 0.0f, 0.0f );
+		Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.12f, 0.14f, 0.16f );
 		const bool bHasOrigSun = ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
 		const float flShift = ForwardPlusSky_GetShiftAmount();
 		Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
@@ -2149,6 +2178,7 @@ bool ForwardPlus_BeginViewFrame( const CViewSetup &mainView )
 		preData.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
 		preData.vecOrigSunParams   = s_vecOrigSunParams;
 		preData.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+		preData.vecOrigSkyAmbHDR.Init( vecOrigSkyAmbHDR.x, vecOrigSkyAmbHDR.y, vecOrigSkyAmbHDR.z, 0.0f );
 		preData.pOrigSunDepthTex   = ( bHasOrigSun && s_bOrigSunValid ) ? ForwardPlus_GetOrigSunDepthTexture() : NULL;
 		FPLUS_QUEUE_FIRE( CommitForwardPlusData, preData );
 	}
@@ -3167,8 +3197,8 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 	data.iDynamicLightCount = s_FrameLights.iLightCount;
 	data.iShadowedLampCount = s_FrameLights.iShadowCount;
 
-	// Wave 3: Authentic Valve high-res indirect GI (1-time static original-sun depth map & native ToD ratios)
-	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.0f, 0.0f, 0.0f );
+	// Wave 3/4: Authentic Valve high-res indirect GI (1-time static original-sun depth map & native ToD ratios)
+	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.12f, 0.14f, 0.16f );
 	const bool bHasOrigSun = ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
 	Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
 	float flEnvToDScale = 1.0f;
@@ -3179,6 +3209,7 @@ void ForwardPlus_CommitFrameToShaders( const CViewSetup &mainView )
 	data.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
 	data.vecOrigSunParams = s_vecOrigSunParams;
 	data.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+	data.vecOrigSkyAmbHDR.Init( vecOrigSkyAmbHDR.x, vecOrigSkyAmbHDR.y, vecOrigSkyAmbHDR.z, 0.0f );
 	data.pOrigSunDepthTex = ( bHasOrigSun && s_bOrigSunValid ) ? ForwardPlus_GetOrigSunDepthTexture() : NULL;
 
 	// Cache main frame data so water reflections / sub-views can temporarily override & restore cleanly
@@ -3279,8 +3310,8 @@ void ForwardPlus_Commit3DSkyboxView( const CViewSetup &skyView )
 		(float)skyView.height / (float)rtH );
 
 	// Suppress main-world dynamic lamps & main-world static original-sun depth map in 1/16 miniature 3D skybox
-	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f );
-	ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, NULL );
+	Vector vecOrigToSun( 0.0f, 0.0f, 1.0f ), vecOrigSunColHDR( 0.0f, 0.0f, 0.0f ), vecOrigSkyAmbHDR( 0.12f, 0.14f, 0.16f );
+	ForwardPlusSky_GetOrigSunData( vecOrigToSun, vecOrigSunColHDR, &vecOrigSkyAmbHDR );
 	const float flShift = ForwardPlusSky_GetShiftAmount();
 	Vector vecSkyAmbRatio( 1.0f, 1.0f, 1.0f );
 	float flEnvToDScale = 1.0f;
@@ -3291,6 +3322,7 @@ void ForwardPlus_Commit3DSkyboxView( const CViewSetup &skyView )
 	data.vecOrigSunColorHDR.Init( vecOrigSunColHDR.x, vecOrigSunColHDR.y, vecOrigSunColHDR.z, flShift );
 	data.vecOrigSunParams = s_vecOrigSunParams;
 	data.vecSkyAmbRatio.Init( vecSkyAmbRatio.x, vecSkyAmbRatio.y, vecSkyAmbRatio.z, flEnvToDScale );
+	data.vecOrigSkyAmbHDR.Init( vecOrigSkyAmbHDR.x, vecOrigSkyAmbHDR.y, vecOrigSkyAmbHDR.z, 0.0f );
 	data.pOrigSunDepthTex = NULL;
 
 	forwardPlusLights_t emptyLights;
@@ -3541,6 +3573,8 @@ CON_COMMAND( r_forwardplus_pcc_rebuild, "Forward+: re-scan materials & cubemaps 
 		Msg( "[HL2RPM Forward+] Not in a map.\n" );
 		return;
 	}
+	if ( s_bMaterialsUpgraded )
+		ApplyForwardPlusMaterialState( false );
 	ScanMapMaterials( false );
 	ApplyForwardPlusMaterialState( ForwardPlus_IsEnabled() );
 }
@@ -3716,7 +3750,19 @@ static void OnForwardPlusMaterialRestore( int nChangeFlags )
 	s_bInMaterialRestore = false;
 	if ( ForwardPlus_IsEnabled() && engine && engine->IsInGame() )
 	{
-		s_bMaterialsNeedScan = true;
+		// CRITICAL (Wave 4): Keep s_Materials & pStockKV intact across Alt-Tab / MSAA / video resets!
+		// Calling ScanMapMaterials(false) here would delete pStockKV while materials are still FPLUS_BRUSH/FPLUS_MODEL,
+		// stranding them un-restorable across r_forwardplus 0 & map transitions!
+		for ( int i = 0; i < s_Materials.Count(); ++i )
+		{
+			s_Materials[i].pBoundCubeA = NULL;
+			s_Materials[i].pBoundCubeB = NULL;
+			s_Materials[i].flBoundCubeBlend = -1.0f;
+		}
+		s_flLastPCCUpdateHour = -100.0f;
+		s_flLastPCCUpdateOvercast = -1.0f;
+		s_vecLastSkyFogCardTint.Init( -1.0f, -1.0f, -1.0f );
+		s_vecLastBrushDecalTint.Init( -1.0f, -1.0f, -1.0f );
 		s_bMaterialsDirty = true;
 		ForwardPlus_ForceCSMRebuild();
 	}
@@ -3794,6 +3840,9 @@ public:
 
 	virtual void LevelInitPostEntity()
 	{
+		if ( s_bMaterialsUpgraded )
+			ApplyForwardPlusMaterialState( false );
+
 		const bool bDef = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
 		s_bMaterialsNeedScan = !bDef;
 		s_bMaterialsDirty    = !bDef;

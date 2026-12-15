@@ -445,7 +445,7 @@ static void DetectMapCubemaps()
 	ConVarRef mat_hl2rpm_map_cubemaps( "mat_hl2rpm_map_cubemaps" );
 	if ( mat_hl2rpm_map_cubemaps.IsValid() )
 		mat_hl2rpm_map_cubemaps.SetValue( bFound ? 1 : 0 );
-	if ( !bFound )
+	if ( !bFound && GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
 		Msg( "[deferred] map %s has no built cubemaps: $envmap materials mirror the light around them instead\n", szMap );
 }
 

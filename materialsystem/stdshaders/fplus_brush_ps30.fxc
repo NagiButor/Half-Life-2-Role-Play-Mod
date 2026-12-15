@@ -337,8 +337,12 @@ float4 main( const PS_INPUT In ) : COLOR
 #else
 	surf.fresnelRanges = float3( 0.04f, 0.5f, 1.0f );
 #endif
-	surf.phongAlbedoTint = 0.0f;
+	surf.phongSpecTint = float3( 1.0f, 1.0f, 1.0f );
 	surf.halfLambert = 0.0f;
+	surf.rimBoost = 0.0f;
+	surf.rimExp = 4.0f;
+	surf.rimMask = 0.0f;
+	surf.rimTint = float3( 1.0f, 1.0f, 1.0f );
 	surf.wetnessMask = g_vecCubemapOrigin.w;
 	surf.wetEnvBoost = 0.0f;
 
@@ -370,8 +374,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		surf, geomN, litColor, indirectIrrad, csmCascadeIdx,
 		envMaskVal, envTintRGB, g_vecEnvmapProps.x, g_vecEnvmapProps.y,
 		envFres, true, bHasEnv, ( g_vecEnvmapProps.w > 0.5f ),
-		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z,
-		0.0f, 4.0f, 0.0f, float3( 1.0f, 1.0f, 1.0f ) );
+		g_vecCubemapOrigin.xyz, g_vecOBB1, g_vecOBB2, g_vecOBB3, g_vecEnvmapProps.z );
 
 	// Post-lighting additive self-illum detail modes (5, 6)
 	[branch]

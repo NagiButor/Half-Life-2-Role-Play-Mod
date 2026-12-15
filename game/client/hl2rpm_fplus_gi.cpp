@@ -1821,11 +1821,14 @@ static void ExecuteGIBlendPass( float flHour, float flOvercast )
 	{
 		// Defensive CPU blend fallback when FPLUS_GI_BLEND shader isn't loaded
 		static CUtlVector< ProbeSH_t > s_CpuBlended;
+		static CUtlVector< Vector4D >  s_CpuMeta;
 		s_CpuBlended.SetCount( nTotal );
+		s_CpuMeta.SetCount( nTotal );
 		const ProbeSH_t *pA = &s_GIVolume.todSlots[ iSlotA * nTotal ];
 		const ProbeSH_t *pB = &s_GIVolume.todSlots[ iSlotB * nTotal ];
 		const ProbeSH_t *pOv = &s_GIVolume.todSlots[ FPLUS_GI_SLOT_OVERCAST * nTotal ];
 		const ProbeSH_t *pL = s_GIVolume.staticLamps.Base();
+		const Vector4D *pMetaSrc = s_GIVolume.vecMeta.Base();
 		const float flLampS = r_forwardplus_gi_lamp_scale.GetFloat();
 
 		for ( int i = 0; i < nTotal; ++i )
@@ -1842,8 +1845,21 @@ static void ExecuteGIBlendPass( float flHour, float flOvercast )
 			s_CpuBlended[i].shR = BlendV4( pA[i].shR, pB[i].shR, pOv[i].shR, pL[i].shR );
 			s_CpuBlended[i].shG = BlendV4( pA[i].shG, pB[i].shG, pOv[i].shG, pL[i].shG );
 			s_CpuBlended[i].shB = BlendV4( pA[i].shB, pB[i].shB, pOv[i].shB, pL[i].shB );
+
+			// Wave 4 BUG 6b: mirror fplus_gi_blend_ps30.fxc skyBounceWeight = saturate(max(skyVis, 1 - lampFrac))
+			// so unlit shacks darken smoothly at night while bulb-lit interiors stay warm & bright (invalid < 0 untouched).
+			Vector4D meta = pMetaSrc[i];
+			if ( meta.w >= 0.0f )
+			{
+				const float flLampLum = Max( pL[i].shR.x * 0.2126f + pL[i].shG.x * 0.7152f + pL[i].shB.x * 0.0722f, 0.0f ) * flLampS;
+				const float flSkyBounceLum = Max( pOv[i].shR.x * 0.2126f + pOv[i].shG.x * 0.7152f + pOv[i].shB.x * 0.0722f, 0.0f );
+				const float flTotalLum = flLampLum + flSkyBounceLum;
+				const float flLampFrac = ( flTotalLum > 0.003f ) ? clamp( flLampLum / flTotalLum, 0.0f, 1.0f ) : 0.0f;
+				meta.w = clamp( Max( meta.w, 1.0f - flLampFrac ), 0.0f, 1.0f );
+			}
+			s_CpuMeta[i] = meta;
 		}
-		UploadProbeSHLayerToRT( s_rtGIActive, s_CpuBlended.Base(), s_GIVolume.vecMeta.Base(), nx, ny, nz );
+		UploadProbeSHLayerToRT( s_rtGIActive, s_CpuBlended.Base(), s_CpuMeta.Base(), nx, ny, nz );
 	}
 
 	s_flLastBlendHour = flHour;

@@ -1249,8 +1249,8 @@ static void ComputeDirectSunMoonLighting(
 	const float flBaseSunLum = s_bHasOrigSun
 		? Max( LuminanceLin( s_vecOrigSunColorHDR ), 0.35f )
 		: Max( LuminanceLin( s_vecMapBaseSunColor ), 1.25f );
-	// Cap moonlight baseline so bright daytime HDR maps (e.g. d2_coast_01 lum ~5.5) keep crisp, natural moonlight at night
-	const float flMoonBaseLum = clamp( flBaseSunLum, 0.50f, 2.00f );
+	// Cap moonlight baseline so bright daytime HDR maps (e.g. d2_coast_01 lum ~5.5) keep genuinely dark, moody nights
+	const float flMoonBaseLum = clamp( flBaseSunLum, 0.40f, 1.20f );
 
 	// Sun stays actively lit across golden hour & low horizon (elev >= -2.0 deg -> full at +6 deg)
 	const float flSunVis = SmoothStep01( ( flSunAltDeg + 2.5f ) / 8.5f );
@@ -1296,9 +1296,9 @@ static void ComputeDirectSunMoonLighting(
 			outLightDir.z = 0.05f;
 			VectorNormalize( outLightDir );
 		}
-		const float flMoonStrength = flMoonBlend * flMoonUp * Lerp( flOvercastForSun, 0.22f, 0.06f ) * flMoonBaseLum;
-		outLightColor = Vector( 0.58f, 0.72f, 1.00f ) * flMoonStrength;
-		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.025f );
+		const float flMoonStrength = flMoonBlend * flMoonUp * Lerp( flOvercastForSun, 0.13f, 0.035f ) * flMoonBaseLum;
+		outLightColor = Vector( 0.54f, 0.70f, 1.00f ) * flMoonStrength;
+		outCastsShadows = ( LuminanceLin( outLightColor ) > 0.015f );
 	}
 	else
 	{
@@ -1309,7 +1309,7 @@ static void ComputeDirectSunMoonLighting(
 			outLightDir.z = 0.06f;
 			VectorNormalize( outLightDir );
 		}
-		outLightColor = Vector( 0.45f, 0.56f, 0.85f ) * ( 0.07f * flMoonBaseLum );
+		outLightColor = Vector( 0.45f, 0.56f, 0.85f ) * ( 0.035f * flMoonBaseLum );
 		outCastsShadows = false;
 	}
 }
@@ -1679,8 +1679,8 @@ bool ForwardPlusSky_GetLightingForToD(
 	bool bDummyShadows = true;
 	ComputeDirectSunMoonLighting( sunDir, flSunAltDeg, moonDir, flNight, flOvercast, outLightDir, outLightColor, bDummyShadows );
 
-	// Ensure readable ambient fill floor on dusk/overcast without crushing contrast
-	const float flMinAmb = Lerp( flNight, 0.14f, 0.022f );
+	// Ensure readable ambient fill floor on dusk/overcast without lifting starry night skies
+	const float flMinAmb = Lerp( flNight, 0.14f, 0.008f );
 	if ( LuminanceLin( outSkyZenith ) < flMinAmb )
 	{
 		const float scale = flMinAmb / Max( LuminanceLin( outSkyZenith ), 0.001f );
@@ -2409,7 +2409,7 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 				s_SkyState.vecSkyHorizon    = Lerp( flBlend, fam.slots[sA].vecHorizonLin, fam.slots[sB].vecHorizonLin );
 				s_SkyState.vecGroundAmbient = Lerp( flBlend, fam.slots[sA].vecGroundLin,  fam.slots[sB].vecGroundLin );
 
-				const float flMinAmb = Lerp( flNight, 0.14f, 0.022f );
+				const float flMinAmb = Lerp( flNight, 0.14f, 0.008f );
 				if ( LuminanceLin( s_SkyState.vecSkyZenith ) < flMinAmb )
 				{
 					const float scale = flMinAmb / Max( LuminanceLin( s_SkyState.vecSkyZenith ), 0.001f );
@@ -2428,7 +2428,7 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 					s_SkyState.vecSunColor,
 					s_SkyState.bLightCastsShadows );
 				s_SkyState.vecSunColor *= flWeatherSunMult;
-				s_SkyState.bLightCastsShadows = s_SkyState.bLightCastsShadows && ( LuminanceLin( s_SkyState.vecSunColor ) > 0.025f );
+				s_SkyState.bLightCastsShadows = s_SkyState.bLightCastsShadows && ( LuminanceLin( s_SkyState.vecSunColor ) > 0.015f );
 
 				const Vector fogA = fam.slots[sA].vecFogLin;
 				const Vector fogB = fam.slots[sB].vecFogLin;
@@ -2484,7 +2484,7 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 
 			// Scale direct sunlight by weather sun intensity (cloud deck attenuation)
 			s_SkyState.vecSunColor *= flWeatherSunMult;
-			s_SkyState.bLightCastsShadows = s_SkyState.bLightCastsShadows && ( LuminanceLin( s_SkyState.vecSunColor ) > 0.025f );
+			s_SkyState.bLightCastsShadows = s_SkyState.bLightCastsShadows && ( LuminanceLin( s_SkyState.vecSunColor ) > 0.015f );
 
 			// Horizon fog from bracketing sky keyframes + weather density
 			const Vector fogA = s_FPlusSkies[idxA].vecFogLin;
@@ -2535,12 +2535,22 @@ void ForwardPlusSky_UpdateFrame( const CViewSetup &view )
 	else
 	{
 		const Vector liveSkyAvg = s_SkyState.vecSkyZenith * 0.45f + s_SkyState.vecSkyHorizon * 0.55f;
-		const Vector rawRatio(
-			clamp( liveSkyAvg.x / Max( s_vecNativePaletteAmb.x, 0.01f ), 0.02f, 4.0f ),
-			clamp( liveSkyAvg.y / Max( s_vecNativePaletteAmb.y, 0.01f ), 0.02f, 4.0f ),
-			clamp( liveSkyAvg.z / Max( s_vecNativePaletteAmb.z, 0.01f ), 0.02f, 4.0f ) );
+		Vector rawRatio(
+			clamp( liveSkyAvg.x / Max( s_vecNativePaletteAmb.x, 0.01f ), 0.015f, 4.0f ),
+			clamp( liveSkyAvg.y / Max( s_vecNativePaletteAmb.y, 0.01f ), 0.015f, 4.0f ),
+			clamp( liveSkyAvg.z / Max( s_vecNativePaletteAmb.z, 0.01f ), 0.015f, 4.0f ) );
+		// Keep midnight genuinely dark & cool blue-slate (~0.04..0.075x daytime sky ambient) even on
+		// brighter night skybox repaints, while keeping Native ToD (wShift == 0) bit-exact (1,1,1).
+		const float flNightMask = clamp( s_SkyState.flNightFactor, 0.0f, 1.0f );
+		if ( flNightMask > 0.01f )
+		{
+			const float flMaxNightRatioLum = Lerp( flNightMask, 4.0f, 0.075f );
+			const float flCurLum = LuminanceLin( rawRatio );
+			if ( flCurLum > flMaxNightRatioLum )
+				rawRatio *= ( flMaxNightRatioLum / Max( flCurLum, 1e-4f ) );
+		}
 		s_vecSkyAmbRatio = Lerp( s_flShiftAmount, Vector( 1.0f, 1.0f, 1.0f ), rawRatio );
-		const float flRatioLum = clamp( LuminanceLin( s_vecSkyAmbRatio ), 0.05f, 1.60f );
+		const float flRatioLum = clamp( LuminanceLin( s_vecSkyAmbRatio ), 0.035f, 1.60f );
 		s_flEnvToDScale = Lerp( s_flShiftAmount, 1.0f, flRatioLum );
 	}
 

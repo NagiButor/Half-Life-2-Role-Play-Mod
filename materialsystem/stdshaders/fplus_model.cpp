@@ -36,12 +36,12 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 
 		// Source Phong & Rim Lighting
 		SHADER_PARAM( PHONG, SHADER_PARAM_TYPE_BOOL, "0", "" )
-		SHADER_PARAM( PHONGEXPONENT, SHADER_PARAM_TYPE_FLOAT, "16.0", "" )
+		SHADER_PARAM( PHONGEXPONENT, SHADER_PARAM_TYPE_FLOAT, "-1.0", "" )
 		SHADER_PARAM( PHONGEXPONENTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "" )
 		SHADER_PARAM( PHONGBOOST, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
 		SHADER_PARAM( PHONGFRESNELRANGES, SHADER_PARAM_TYPE_VEC3, "[0.04 0.5 1.0]", "" )
 		SHADER_PARAM( PHONGALBEDOTINT, SHADER_PARAM_TYPE_BOOL, "0", "" )
-		SHADER_PARAM( PHONGTINT, SHADER_PARAM_TYPE_VEC3, "[1 1 1]", "" )
+		SHADER_PARAM( PHONGTINT, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "" )
 		SHADER_PARAM( BASEMAPALPHAPHONGMASK, SHADER_PARAM_TYPE_BOOL, "0", "" )
 		SHADER_PARAM( HALFLAMBERT, SHADER_PARAM_TYPE_BOOL, "0", "" )
 		SHADER_PARAM( LIGHTWARPTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "1D character diffuse warp texture" )
@@ -113,8 +113,6 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 			params[ PHONGFRESNELRANGES ]->SetVecValue( 0.04f, 0.5f, 1.0f );
 		if ( !params[ RIMLIGHTTINT ]->IsDefined() )
 			params[ RIMLIGHTTINT ]->SetVecValue( 1.0f, 1.0f, 1.0f );
-		if ( !params[ PHONGTINT ]->IsDefined() )
-			params[ PHONGTINT ]->SetVecValue( 1.0f, 1.0f, 1.0f );
 		if ( !params[ ALPHATESTREFERENCE ]->IsDefined() )
 			params[ ALPHATESTREFERENCE ]->SetFloatValue( 0.5f );
 		if ( !params[ ENVMAP_TOD_BLEND ]->IsDefined() )
@@ -171,12 +169,9 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 			LoadTexture( SELFILLUMMASK );
 
 		const int nCubeFlags = ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE ) ? TEXTUREFLAGS_SRGB : 0;
-		if ( params[ ENVMAP ]->IsDefined() )
-			LoadCubeMap( ENVMAP, nCubeFlags );
-		if ( params[ ENVMAP_A ]->IsDefined() )
-			LoadCubeMap( ENVMAP_A, nCubeFlags );
-		if ( params[ ENVMAP_B ]->IsDefined() )
-			LoadCubeMap( ENVMAP_B, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP_A, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP_B, nCubeFlags );
 	}
 
 	SHADER_FALLBACK
@@ -422,8 +417,11 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 				PBR_SetTreeSwayConstants( pShaderAPI, iTreeSway );
 			}
 
-			// Upload shared Forward+ textures & constants (s7..s14, c32..c207)
-			FPlus_BindAndCommitSharedState( this, pShaderAPI, params, bFlashlight, ENVMAP, ENVMAP_A, ENVMAP_B );
+			// Upload shared Forward+ textures & constants (s7..s14, c20..c26, c32..c177)
+			// Dynamic models / NPCs / viewmodels also inject up to 4 engine static BSP local lights (POINT/SPOT)!
+			const bool bInjectEngineLocalLights = ( !bFlashlight && !lightState.m_bStaticLightVertex );
+			FPlus_BindAndCommitSharedState( this, pShaderAPI, params, bFlashlight, ENVMAP, ENVMAP_A, ENVMAP_B,
+				bInjectEngineLocalLights, lightState.m_nNumLights );
 
 			// c0: $color2 tint + useBaseAlpha in w (ComputeModulationColor on c14 already includes $color, $alpha & entity modulation!)
 			float col2[3] = { 1.0f, 1.0f, 1.0f };
@@ -493,8 +491,9 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 			// Mode 1 (Source Phong): authored $phong OR subtle energy-conservative Phong on stock-bumped models!
 			const bool bVMTPhong = ( params[ PHONG ]->GetIntValue() != 0 );
 			const bool bEnablePhong = bVMTPhong || ( iShadingMode == 1 && bStockBump );
+			const float flRawExp = params[ PHONGEXPONENT ]->IsDefined() ? params[ PHONGEXPONENT ]->GetFloatValue() : -1.0f;
 			const float flPhongExp = bVMTPhong
-				? Max( params[ PHONGEXPONENT ]->GetFloatValue(), 1.0f )
+				? ( ( flRawExp > 0.0f ) ? flRawExp : ( bPhongExpTex ? -1.0f : 5.0f ) )
 				: clamp( 14.0f + params[ PHONG_EXP ]->GetFloatValue() * 32.0f, 14.0f, 48.0f );
 			const float flPhongBoost = bVMTPhong
 				? Max( params[ PHONGBOOST ]->GetFloatValue(), 0.0f )
@@ -555,14 +554,22 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 			};
 			pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
 
+			float pTint[3] = { 0.0f, 0.0f, 0.0f };
+			if ( params[ PHONGTINT ]->IsDefined() )
+				params[ PHONGTINT ]->GetVecValue( pTint, 3 );
+			const bool bHasConstPhongTint = ( pTint[0] > 0.0f || pTint[1] > 0.0f || pTint[2] > 0.0f );
+
 			float rimTint[3] = { 1.0f, 1.0f, 1.0f };
 			params[ RIMLIGHTTINT ]->GetVecValue( rimTint, 3 );
-			const float c16[4] = { FPlus_SRGBToLinear( rimTint[0] ), FPlus_SRGBToLinear( rimTint[1] ), FPlus_SRGBToLinear( rimTint[2] ), 0.0f };
+			const float c16[4] = { FPlus_SRGBToLinear( rimTint[0] ), FPlus_SRGBToLinear( rimTint[1] ), FPlus_SRGBToLinear( rimTint[2] ), bHasConstPhongTint ? 1.0f : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 16, c16, 1, true );
 
-			float pTint[3] = { 1.0f, 1.0f, 1.0f };
-			params[ PHONGTINT ]->GetVecValue( pTint, 3 );
-			const float c17[4] = { FPlus_SRGBToLinear( pTint[0] ), FPlus_SRGBToLinear( pTint[1] ), FPlus_SRGBToLinear( pTint[2] ), flUseBaseAlpha };
+			const float c17[4] = {
+				bHasConstPhongTint ? FPlus_SRGBToLinear( pTint[0] ) : 1.0f,
+				bHasConstPhongTint ? FPlus_SRGBToLinear( pTint[1] ) : 1.0f,
+				bHasConstPhongTint ? FPlus_SRGBToLinear( pTint[2] ) : 1.0f,
+				flUseBaseAlpha
+			};
 			pShaderAPI->SetPixelShaderConstant( 17, c17, 1, true );
 
 			const float c18[4] = {

@@ -38,9 +38,41 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float4 a = tex2Dlod( sSlotA, float4( uv, 0.0f, 0.0f ) );
 
-	// Preserve (px+1, py+1) = float4(DominantOpenDir.xyz, bValid ? flSkyVis : -1.0) verbatim!
+	// On (px+1, py+1) metadata texel: preserve invalid probes (a.w < 0) verbatim;
+	// for valid probes, compute skyBounceWeight = max(skyVis, 1 - lampFrac) from
+	// sibling DC sub-texels of sSlotOvercast (sky bounce) vs sStaticLamps (indoor map lamps)
+	// so unlit shacks darken cleanly at night while lamp-lit rooms stay warm!
 	if ( bOddX && bOddY )
-		return a;
+	{
+		if ( a.w < 0.0f )
+			return a;
+
+		const float2 invDims = ( g_vecAtlasDims.x > 1.0f ) ? g_vecAtlasDims.zw : float2( 0.0f, 0.0f );
+		const float2 uvR = uv - float2( invDims.x, invDims.y );
+		const float2 uvG = uv - float2( 0.0f,      invDims.y );
+		const float2 uvB = uv - float2( invDims.x, 0.0f      );
+
+		const float3 ovDC = max( float3(
+			tex2Dlod( sSlotOvercast, float4( uvR, 0.0f, 0.0f ) ).x,
+			tex2Dlod( sSlotOvercast, float4( uvG, 0.0f, 0.0f ) ).x,
+			tex2Dlod( sSlotOvercast, float4( uvB, 0.0f, 0.0f ) ).x ), 0.0f );
+
+		float3 lampDC = 0.0f;
+		if ( g_vecSkyTint.w > 0.5f && g_vecBlendParams.z > 0.001f )
+		{
+			lampDC = max( float3(
+				tex2Dlod( sStaticLamps, float4( uvR, 0.0f, 0.0f ) ).x,
+				tex2Dlod( sStaticLamps, float4( uvG, 0.0f, 0.0f ) ).x,
+				tex2Dlod( sStaticLamps, float4( uvB, 0.0f, 0.0f ) ).x ), 0.0f ) * g_vecBlendParams.z;
+		}
+
+		const float lampLum = dot( lampDC, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		const float skyBounceLum = dot( ovDC, float3( 0.2126f, 0.7152f, 0.0722f ) );
+		const float totLum = lampLum + skyBounceLum;
+		const float lampFrac = ( totLum > 0.003f ) ? saturate( lampLum / totLum ) : 0.0f;
+		const float skyBounceWeight = saturate( max( a.w, 1.0f - lampFrac ) );
+		return float4( a.xyz, skyBounceWeight );
+	}
 
 	const float4 b = tex2Dlod( sSlotB, float4( uv, 0.0f, 0.0f ) );
 	float4 sh = lerp( a, b, saturate( g_vecBlendParams.x ) );

@@ -13,12 +13,41 @@
 
 #include "deferred_includes.h"
 #include "hl2rpm_pbr.h"
+#include "mathlib/lightdesc.h"
 
 // Convert sRGB color [0..1] to linear for linear-light shading
 FORCEINLINE float FPlus_SRGBToLinear( float c )
 {
 	c = clamp( c, 0.0f, 1.0f );
 	return ( c <= 0.04045f ) ? ( c / 12.92f ) : powf( ( c + 0.055f ) / 1.055f, 2.4f );
+}
+
+// Safe cubemap loader: prevents missing engine/eye-reflection-cubemap-.hdr.vtf and
+// strips any stale trailing ".hdr" before LoadCubeMap() so HDR hardware never looks up ".hdr.hdr.vtf"!
+inline void FPlus_LoadEnvmapSafe( CBaseVSShader *pShader, IMaterialVar **params, int iVar, int nCubeFlags )
+{
+	if ( iVar < 0 || !params[ iVar ]->IsDefined() )
+		return;
+	if ( params[ iVar ]->GetType() == MATERIAL_VAR_TYPE_STRING )
+	{
+		const char *pszVal = params[ iVar ]->GetStringValue();
+		if ( pszVal && pszVal[0] )
+		{
+			if ( V_stristr( pszVal, "eye-reflection-cubemap" ) )
+			{
+				pShader->LoadTexture( iVar, nCubeFlags );
+				return;
+			}
+			const int len = V_strlen( pszVal );
+			if ( len > 4 && V_stricmp( pszVal + len - 4, ".hdr" ) == 0 )
+			{
+				char szClean[ MAX_PATH ];
+				V_strncpy( szClean, pszVal, MIN( (int)sizeof( szClean ), len - 3 ) );
+				params[ iVar ]->SetStringValue( szClean );
+			}
+		}
+	}
+	pShader->LoadCubeMap( iVar, nCubeFlags );
 }
 
 // Configure shadow-state samplers s7..s14 (s15 strictly disabled to avoid NV_DST16 clobber!)
@@ -66,7 +95,7 @@ inline void FPlus_SetupSharedShadowSamplers( IShaderShadow *pShaderShadow, bool 
 	pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER14 );
 }
 
-// Upload shared Forward+ dynamic textures (s7..s14) and pixel shader constants (c32..c207)
+// Upload shared Forward+ dynamic textures (s7..s14) and pixel shader constants (c20..c26, c32..c177)
 inline void FPlus_BindAndCommitSharedState(
 	CBaseVSShader *pShader,
 	IShaderDynamicAPI *pShaderAPI,
@@ -74,7 +103,9 @@ inline void FPlus_BindAndCommitSharedState(
 	bool bFlashlight,
 	int iEnvmapVar,
 	int iEnvmapAVar,
-	int iEnvmapBVar )
+	int iEnvmapBVar,
+	bool bIncludeEngineLocalLights = false,
+	int iEngineNumLights = 0 )
 {
 	CDeferredExtension *pExt = GetDeferredExt();
 	const forwardPlusData_t &fp = pExt->GetForwardPlusData();
@@ -332,8 +363,9 @@ inline void FPlus_BindAndCommitSharedState(
 		nOutLight++;
 	}
 
-	// Pass 2: unshadowed lights
-	for ( int i = 0; i < iLightCount && nOutLight < FPLUS_MAX_LIGHTS; ++i )
+	// Pass 2: unshadowed lights (reserve tail slots 12..15 for engine static BSP local lights on dynamic models!)
+	const int iMaxFPlusLights = bIncludeEngineLocalLights ? 12 : FPLUS_MAX_LIGHTS;
+	for ( int i = 0; i < iLightCount && nOutLight < iMaxFPlusLights; ++i )
 	{
 		const forwardPlusLight_t &L = fl.lights[i];
 		if ( L.iShadowIndex >= 0 && L.iShadowIndex < iAvailShadows )
@@ -345,6 +377,95 @@ inline void FPlus_BindAndCommitSharedState(
 		memcpy( dst +  8, L.ambAux.Base(),       sizeof( float ) * 4 );
 		memcpy( dst + 12, L.spotDirInner.Base(), sizeof( float ) * 4 );
 		nOutLight++;
+	}
+
+	// Pass 3 (FPLUS_MODEL dynamic models / NPCs / viewmodels only):
+	// Inject up to 4 engine static BSP local lights (POINT / SPOT; strictly skipping DIRECTIONAL sun!)
+	// into tail slots 12..15 (c112..c127) with ZERO extra constant registers!
+	float engLightRegs[ 4 * 16 ];
+	int nEngLights = 0;
+	if ( bIncludeEngineLocalLights && iEngineNumLights > 0 )
+	{
+		const int iMaxEng = MIN( iEngineNumLights, pShaderAPI->GetMaxLights() );
+		for ( int i = 0; i < iMaxEng && nEngLights < 4; ++i )
+		{
+			const LightDesc_t &ld = pShaderAPI->GetLight( i );
+			if ( ld.m_Type != MATERIAL_LIGHT_POINT && ld.m_Type != MATERIAL_LIGHT_SPOT )
+				continue;
+			if ( ld.m_Color.x + ld.m_Color.y + ld.m_Color.z <= 1e-4f )
+				continue;
+
+			// Deduplicate against dynamic dlights / F1 lights already uploaded in lightRegs
+			bool bDup = false;
+			for ( int j = 0; j < nOutLight; ++j )
+			{
+				const float dx = lightRegs[ j * 16 + 0 ] - ld.m_Position.x;
+				const float dy = lightRegs[ j * 16 + 1 ] - ld.m_Position.y;
+				const float dz = lightRegs[ j * 16 + 2 ] - ld.m_Position.z;
+				if ( dx * dx + dy * dy + dz * dz < 16.0f )
+				{
+					bDup = true;
+					break;
+				}
+			}
+			if ( bDup )
+				continue;
+
+			float a0 = ld.m_Attenuation0;
+			float a1 = ld.m_Attenuation1;
+			float a2 = ld.m_Attenuation2;
+			if ( a0 + a1 + a2 <= 1e-6f )
+				a0 = 1.0f;
+
+			float *dst = &engLightRegs[ nEngLights * 16 ];
+			dst[ 0 ] = ld.m_Position.x;
+			dst[ 1 ] = ld.m_Position.y;
+			dst[ 2 ] = ld.m_Position.z;
+			dst[ 3 ] = ( ld.m_Range > 1.0f ) ? ld.m_Range : 8192.0f;
+
+			dst[ 4 ] = ld.m_Color.x;
+			dst[ 5 ] = ld.m_Color.y;
+			dst[ 6 ] = ld.m_Color.z;
+			dst[ 7 ] = ( ld.m_Type == MATERIAL_LIGHT_SPOT ) ? Max( ld.m_Falloff, 0.01f ) : 1.0f;
+
+			if ( ld.m_Type == MATERIAL_LIGHT_SPOT )
+			{
+				Vector dir = ld.m_Direction;
+				const float dLen = dir.Length();
+				if ( dLen > 1e-4f )
+					dir /= dLen;
+				else
+					dir.Init( 0.0f, 0.0f, -1.0f );
+
+				const bool bHasDerived = ( ( ld.m_Flags & LIGHTTYPE_OPTIMIZATIONFLAGS_DERIVED_VALUES_CALCED ) != 0 );
+				const float cosPhi   = bHasDerived ? ld.m_PhiDot   : cosf( ld.m_Phi * 0.5f );
+				const float cosTheta = bHasDerived ? ld.m_ThetaDot : cosf( ld.m_Theta * 0.5f );
+
+				dst[  8 ] = a0;
+				dst[  9 ] = a1;
+				dst[ 10 ] = a2;
+				dst[ 11 ] = clamp( cosPhi, -1.0f, 1.0f );
+
+				// Store -m_Direction so dot(spotDir.xyz, L) == dot(m_Direction, -L) == flCosTheta!
+				dst[ 12 ] = -dir.x;
+				dst[ 13 ] = -dir.y;
+				dst[ 14 ] = -dir.z;
+				dst[ 15 ] = clamp( cosTheta, -1.0f, 1.0f );
+			}
+			else
+			{
+				dst[  8 ] = a0;
+				dst[  9 ] = a1;
+				dst[ 10 ] = a2;
+				dst[ 11 ] = 0.0f;
+
+				dst[ 12 ] = 0.0f;
+				dst[ 13 ] = 0.0f;
+				dst[ 14 ] = 1.0f;
+				dst[ 15 ] = -2.0f; // Point light sentinel (spotDir.w < -1.5)
+			}
+			nEngLights++;
+		}
 	}
 
 	const float cFlags[4] = {
@@ -359,6 +480,8 @@ inline void FPlus_BindAndCommitSharedState(
 
 	if ( nOutLight > 0 )
 		pShaderAPI->SetPixelShaderConstant( 64, lightRegs, nOutLight * 4, true );
+	if ( nEngLights > 0 )
+		pShaderAPI->SetPixelShaderConstant( 64 + 12 * 4, engLightRegs, nEngLights * 4, true );
 
 	const float cLampInfo[4] = { (float)nOutShadow, flNormalOff, flFilterRad, flShadowStr };
 	pShaderAPI->SetPixelShaderConstant( 168, cLampInfo, 1, true );
@@ -400,6 +523,13 @@ inline void FPlus_BindAndCommitSharedState(
 		flEnvIsStock
 	};
 	pShaderAPI->SetPixelShaderConstant( 176, cScaleFlags, 1, true );
+	const float cOrigSkyAmb[4] = {
+		fp.vecOrigSkyAmbHDR.x,
+		fp.vecOrigSkyAmbHDR.y,
+		fp.vecOrigSkyAmbHDR.z,
+		(float)nEngLights
+	};
+	pShaderAPI->SetPixelShaderConstant( 177, cOrigSkyAmb, 1, true );
 }
 
 #endif // FPLUS_SHARED_H

@@ -172,12 +172,9 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			LoadTexture( ENVMAPMASK );
 
 		const int nCubeFlags = ( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE ) ? TEXTUREFLAGS_SRGB : 0;
-		if ( params[ ENVMAP ]->IsDefined() )
-			LoadCubeMap( ENVMAP, nCubeFlags );
-		if ( params[ ENVMAP_A ]->IsDefined() )
-			LoadCubeMap( ENVMAP_A, nCubeFlags );
-		if ( params[ ENVMAP_B ]->IsDefined() )
-			LoadCubeMap( ENVMAP_B, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP_A, nCubeFlags );
+		FPlus_LoadEnvmapSafe( this, params, ENVMAP_B, nCubeFlags );
 	}
 
 	SHADER_FALLBACK
@@ -371,10 +368,11 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
 
-			// Bind Valve Lightmap on s12 when !FLASHLIGHT
+			// Bind Valve Lightmap on s12 ONLY (all 4 bump basis pages share the single atlas texture;
+			// TEXTURE_LIGHTMAP_BUMPED would redundantly bind/clobber s13 & s14!)
 			if ( !bFlashlight )
 			{
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, bStockBump ? TEXTURE_LIGHTMAP_BUMPED : TEXTURE_LIGHTMAP );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, TEXTURE_LIGHTMAP );
 			}
 
 			// Vertex shader texture transforms

@@ -423,6 +423,7 @@ struct forwardPlusData_t
 		vecOrigSunColorHDR.Init( 0.0f, 0.0f, 0.0f, 0.0f );
 		vecOrigSunParams.Init( 1.0f / 2048.0f, 8192.0f, 1.75f, 0.0012f );
 		vecSkyAmbRatio.Init( 1.0f, 1.0f, 1.0f, 1.0f );
+		vecOrigSkyAmbHDR.Init( 0.12f, 0.14f, 0.16f, 0.0f );
 		pOrigSunDepthTex = NULL;
 	}
 
@@ -472,12 +473,13 @@ struct forwardPlusData_t
 	int iDynamicLightCount;		// 0..FPLUS_MAX_LIGHTS
 	int iShadowedLampCount;		// 0..FPLUS_MAX_SHADOW_LAMPS
 
-	// Wave 3: Authentic Valve Indirect GI (1-time static original-sun depth map & native ToD ratios)
-	VMatrix matOrigSunViewProj;			// rows 0..3 -> PS c178..c181: ortho World -> [0..1] UVZ
-	Vector4D vecOrigSunDir;				// PS c182: xyz = toOrigSunDir, w = flOrigSunValid (0/1)
-	Vector4D vecOrigSunColorHDR;		// PS c183: rgb = unclamped emit_skylight HDR RGB, w = flSunShiftAmount (0..1)
-	Vector4D vecOrigSunParams;			// PS c184: x = invOrigSunTexSize, y = origSunWorldSpan, z = origSunBlurTexels, w = flOrigSunBias
-	Vector4D vecSkyAmbRatio;			// PS c185: rgb = clamp(LiveSkyAmb / max(OrigSkyAmb, 0.01), 0.02, 4.0), w = flEnvToDScale
+	// Wave 3/4: Authentic Valve Indirect GI (1-time static original-sun depth map & native ToD ratios)
+	VMatrix matOrigSunViewProj;			// rows 0..2 -> PS c20..c22: ortho World -> [0..1] UVZ
+	Vector4D vecOrigSunDir;				// PS c23: xyz = toOrigSunDir, w = flOrigSunValid (0/1)
+	Vector4D vecOrigSunColorHDR;		// PS c24: rgb = unclamped emit_skylight HDR RGB, w = flSunShiftAmount (0..1)
+	Vector4D vecOrigSunParams;			// PS c25: x = invOrigSunTexSize, y = origSunWorldSpan, z = origSunBlurTexels, w = flOrigSunBias
+	Vector4D vecSkyAmbRatio;			// PS c26: rgb = clamp(LiveSkyAmb / max(OrigSkyAmb, 0.01), 0.02, 4.0), w = flEnvToDScale
+	Vector4D vecOrigSkyAmbHDR;			// PS c177: rgb = native map ambient sky HDR radiance (unclamped emit_ambient), w = reserved (0)
 	ITexture *pOrigSunDepthTex;			// _rt_FPlusOrigSunDepth (bound on s13 when !FLASHLIGHT)
 };
 
@@ -729,7 +731,7 @@ public:
 	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion026"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion027"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 

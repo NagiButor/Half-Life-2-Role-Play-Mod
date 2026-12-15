@@ -89,6 +89,7 @@ const float4 g_vecOrigSunParams		: register( c25 );	// x=invOrigSunTexSize, y=or
 const float4 g_vecSkyAmbRatio		: register( c26 );	// rgb=clamp(LiveSkyAmb/OrigSkyAmb, 0.02..4.0), w=flEnvToDScale
 const float4 g_vecCSMStyleParams	: register( c175 );	// x=style(0=Crisp,1=Soft HL2), y=tan(SunSpreadDeg), z=minLuxelBlurW, w=maxPenumbraW
 const float4 g_vecValveScaleFlags	: register( c176 );	// x=flLightmapScale, y=envUseHDRScaleA, z=envUseHDRScaleB, w=envIsStock
+const float4 g_vecOrigSkyAmbHDR		: register( c177 );	// rgb=native map ambient sky HDR (emit_ambient), w=iEngineLocalLightCount (0..4)
 
 #endif
 
@@ -256,20 +257,24 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 	const float2 uvMin = bestRect.xy + pad;
 	const float2 uvMax = bestRect.xy + bestRect.zw - pad;
 
-	// Exact analytical receiver-plane depth gradient dz/dAtlasUV (zero ddx/ddy quad-edge spikes!)
-	const float r0Sq = max( dot( bestR0, bestR0 ), 1e-6f );
-	const float r1Sq = max( dot( bestR1, bestR1 ), 1e-6f );
-	const float r2Sq = max( dot( bestR2, bestR2 ), 1e-6f );
-	const float n0 = dot( geomNormal, bestR0 ) / r0Sq;
-	const float n1 = dot( geomNormal, bestR1 ) / r1Sq;
-	const float n2 = dot( geomNormal, bestR2 ) / r2Sq;
-	const float minN2 = 0.15f * rsqrt( r2Sq );
+	// Exact analytical receiver-plane depth gradient dz/dAtlasUV (scale ortho rows by 1024 so
+	// |R|^2 stays far above 1e-8 even on 20,000-unit C2/C3 spans — fixes 45% sun-loss self-shadowing!)
+	const float3 sR0 = bestR0 * 1024.0f;
+	const float3 sR1 = bestR1 * 1024.0f;
+	const float3 sR2 = bestR2 * 1024.0f;
+	const float r0Sq = max( dot( sR0, sR0 ), 1e-8f );
+	const float r1Sq = max( dot( sR1, sR1 ), 1e-8f );
+	const float r2Sq = max( dot( sR2, sR2 ), 1e-8f );
+	const float n0 = dot( geomNormal, sR0 ) / r0Sq;
+	const float n1 = dot( geomNormal, sR1 ) / r1Sq;
+	const float n2 = dot( geomNormal, sR2 ) / r2Sq;
+	const float minN2 = 0.25f * rsqrt( r2Sq );
 	const float invN2 = -1.0f / ( ( ( n2 >= 0.0f ) ? 1.0f : -1.0f ) * max( abs( n2 ), minN2 ) );
 	const float2 dzdAtlasUV = float2( n0 * invN2 / max( bestRect.z, 1e-4f ), n1 * invN2 / max( bestRect.w, 1e-4f ) );
 
 	const float atlasTexel = g_vecCSMAtlasInfo.x;
-	const float worldToAtlasUV = sqrt( r0Sq ) * max( bestRect.z, 1e-4f );
-	const float worldToDepthZ = sqrt( r2Sq );
+	const float worldToAtlasUV = ( sqrt( r0Sq ) * ( 1.0f / 1024.0f ) ) * max( bestRect.z, 1e-4f );
+	const float worldToDepthZ = sqrt( r2Sq ) * ( 1.0f / 1024.0f );
 
 	const float angle = ign * 6.2831853f;
 	float sRot, cRot;
@@ -289,7 +294,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 			float2 offA = rotDir * searchUV;
 			float2 offB = rotPerp * searchUV;
 
-			const float z1 = saturate( bestUVZ.z - 55.0f * worldToDepthZ );
+			const float z1 = saturate( bestUVZ.z - 64.0f * worldToDepthZ );
 			float t1 = tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offA, uvMin, uvMax ), z1, 0.0f ) ).x;
 			t1 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offA, uvMin, uvMax ), z1, 0.0f ) ).x;
 			t1 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offB, uvMin, uvMax ), z1, 0.0f ) ).x;
@@ -298,16 +303,16 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 
 			offA = ( rotDir + rotPerp ) * ( 0.70710678f * searchUV );
 			offB = ( rotDir - rotPerp ) * ( 0.70710678f * searchUV );
-			const float z2 = saturate( bestUVZ.z - 190.0f * worldToDepthZ );
+			const float z2 = saturate( bestUVZ.z - 192.0f * worldToDepthZ );
 			float t2 = tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offA, uvMin, uvMax ), z2, 0.0f ) ).x;
 			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offA, uvMin, uvMax ), z2, 0.0f ) ).x;
 			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy + offB, uvMin, uvMax ), z2, 0.0f ) ).x;
 			t2 += tex2Dlod( sCSMAtlas, float4( clamp( bestUVZ.xy - offB, uvMin, uvMax ), z2, 0.0f ) ).x;
 			const float occ2 = 1.0f - t2 * 0.25f;
 
-			const float estBlockerDist = occ1 * 65.0f + occ2 * 185.0f;
-			const float penumbraWorld = clamp( g_vecCSMStyleParams.z * ( 0.45f + 0.55f * NdotL ) + estBlockerDist * g_vecCSMStyleParams.y, 1.2f, g_vecCSMStyleParams.w );
-			filterRad = clamp( penumbraWorld * worldToAtlasUV, 1.5f * atlasTexel, 6.5f * atlasTexel );
+			const float estBlockerDist = occ1 * 64.0f + occ2 * 192.0f;
+			const float penumbraWorld = clamp( g_vecCSMStyleParams.z * ( 0.5f + 0.5f * NdotL ) + estBlockerDist * g_vecCSMStyleParams.y, 1.0f, g_vecCSMStyleParams.w );
+			filterRad = clamp( penumbraWorld * worldToAtlasUV, 1.5f * atlasTexel, 6.0f * atlasTexel );
 		}
 		else
 		{
@@ -315,7 +320,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 		}
 	}
 
-	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.001f, 0.005f );
+	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.0005f, 0.004f );
 	const float vis = FPlus_SampleDiskPCF9( sCSMAtlas, bestUVZ, uvMin, uvMax, filterRad, rotDir, dzdAtlasUV, maxPlaneDeltaZ );
 
 	// Distance fade at far edge of maxShadowDist
@@ -473,14 +478,17 @@ float FPlus_SampleOrigSunVis( float3 worldPos, float3 geomNormal )
 
 	const float slope = min( sinTh / max( origNdotL, 0.15f ), 3.0f );
 	const float zRef = saturate( uvz.z - g_vecOrigSunParams.w * ( 1.0f + slope ) );
-	const float r = max( g_vecOrigSunParams.z * g_vecOrigSunParams.x, g_vecOrigSunParams.x * 1.5f );
+	const float r = max( g_vecOrigSunParams.z * g_vecOrigSunParams.x, g_vecOrigSunParams.x * 1.5f ) * 2.0f;
 
+	// Dilated outdoor reach gate (max over +-2r) covers VRAD 16u luxel penumbra bleed AND
+	// thin doorframe self-shadowing (e.g. ep2_outland_06 garage wall #10), while staying
+	// strictly 0.0 inside closed rooms/corridors (e.g. indoor bulb hallway #9/#11)!
 	float vis = tex2Dlod( sOrigSunDepth, float4( uvz.xy, zRef, 0.0f ) ).x;
-	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r,  r ) ), zRef, 0.0f ) ).x;
-	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r,  r ) ), zRef, 0.0f ) ).x;
-	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r, -r ) ), zRef, 0.0f ) ).x;
-	vis += tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r, -r ) ), zRef, 0.0f ) ).x;
-	return vis * 0.2f;
+	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r,  r ) ), zRef, 0.0f ) ).x );
+	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r,  r ) ), zRef, 0.0f ) ).x );
+	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r, -r ) ), zRef, 0.0f ) ).x );
+	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r, -r ) ), zRef, 0.0f ) ).x );
+	return vis;
 }
 
 float3 FPlus_StripValveOrigSunAndScaleToD(
@@ -492,23 +500,37 @@ float3 FPlus_StripValveOrigSunAndScaleToD(
 	const float geomOrigNL = saturate( dot( geomN, g_vecOrigSunDir.xyz ) );
 	const float shadeOrigNL = saturate( dot( shadingN, g_vecOrigSunDir.xyz ) );
 	const float origNdotL = ( origNdotLOverride >= 0.0f ) ? origNdotLOverride : lerp( geomOrigNL, shadeOrigNL, 0.5f );
-	const float visOrigSun = FPlus_SampleOrigSunVis( worldPos, geomN );
-	const float3 L_origDirect = g_vecOrigSunColorHDR.rgb * ( origNdotL * visOrigSun );
+	const float visGate = FPlus_SampleOrigSunVis( worldPos, geomN );
+
+	// Wave 4 Analytical VRAD Luxel Deconvolution:
+	// Solve exact per-pixel VRAD baked sun visibility visEst directly from L_vrad + native
+	// emit_skyambient (g_vecOrigSkyAmbHDR, c177), clamped by per-channel non-overshoot visMaxSafe
+	// and gated by dilated outdoor reach visGate. Eliminates BOTH dark-blue shadow borders (#6/#8)
+	// AND opposite-side double-sun nuclear-white walls (#10) while leaving indoor bulbs untouched!
+	const float3 L_sunUnit = g_vecOrigSunColorHDR.rgb * origNdotL;
+	const float sunUnitSq = dot( L_sunUnit, L_sunUnit );
+	const float3 L_indirRef = min( L_vrad, max( g_vecOrigSkyAmbHDR.rgb * saturate( skyVis ), L_vrad * 0.125f ) );
+	const float visEst = ( sunUnitSq > 1e-4f )
+		? saturate( dot( max( L_vrad - L_indirRef, 0.0f ), L_sunUnit ) / sunUnitSq )
+		: 0.0f;
+	const float3 L_safeFloor = min( L_vrad, L_indirRef * 0.85f );
+	const float3 maxSub = max( L_vrad - L_safeFloor, 0.0f );
+	const float visMaxSafe = min( min(
+		( L_sunUnit.r > 1e-4f ) ? ( maxSub.r / L_sunUnit.r ) : 1.0f,
+		( L_sunUnit.g > 1e-4f ) ? ( maxSub.g / L_sunUnit.g ) : 1.0f ),
+		( L_sunUnit.b > 1e-4f ) ? ( maxSub.b / L_sunUnit.b ) : 1.0f );
+	const float visFinal = min( visEst, saturate( visMaxSafe ) ) * smoothstep( 0.0f, 0.125f, visGate );
+	const float3 L_indirectNative = max( L_vrad - L_sunUnit * visFinal, L_safeFloor );
 
 	// Outdoor sky-bounce scales with ToD sky ratio; indoor static map lamps (skyVis ~ 0) stay warm & bright!
 	const float3 todScale = lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
-	const float3 L_liveSub = max( L_vrad - L_origDirect, 0.0f ) * todScale;
+	const float3 L_liveSub = L_indirectNative * todScale;
 
-	// Unit-consistent LIVE-ToD indirect floor & penumbra seam guard (active ONLY when ToD shifts sun!).
-	// At Native ToD (sunShift == 0), zero alteration of Valve's exact lightmap!
+	// Unit-consistent LIVE-ToD indirect floor (active ONLY when ToD shifts sun; zero change at Native ToD!)
 	const float sunShift = saturate( g_vecOrigSunColorHDR.w );
 	const float3 liveSkyAmb = max( g_vecSkyAmbHigh.rgb, g_vecSkyAmbLow.rgb );
 	const float3 L_liveFloor = min( L_vrad * todScale, max( fpgiIndirect * 0.65f, liveSkyAmb * ( skyVis * 0.35f ) ) );
-	const float3 L_floored = lerp( L_liveSub, max( L_liveSub, L_liveFloor ), saturate( sunShift * 2.0f ) );
-
-	const float edgeWeight = 4.0f * visOrigSun * ( 1.0f - visOrigSun );
-	const float3 L_maxLive = max( fpgiIndirect * 2.0f, liveSkyAmb * 1.5f );
-	return lerp( L_floored, min( L_floored, L_maxLive ), edgeWeight * sunShift );
+	return lerp( L_liveSub, max( L_liveSub, L_liveFloor ), saturate( sunShift * 2.0f ) );
 }
 
 // Branchless 6-sided Valve Ambient Light Cube (zero ps_3_0 a0 address register overhead!)
@@ -531,7 +553,7 @@ float3 FPlus_ResolveIndirectGI(
 	float3 fpgiIndirect = 0.0f;
 	const float sunShift = saturate( g_vecOrigSunColorHDR.w );
 	const float ambDiff = abs( g_vecSkyAmbRatio.x - 1.0f ) + abs( g_vecSkyAmbRatio.y - 1.0f ) + abs( g_vecSkyAmbRatio.z - 1.0f );
-	const bool bNeedFPGI = ( !bUseValveIndirect ) || ( sunShift > 0.001f ) || ( g_vecLightning.w > 0.001f ) || ( ambDiff > 0.005f );
+	const bool bNeedFPGI = ( !bUseValveIndirect ) || ( g_vecGIOrigin.w > 0.5f && bNeedsOrigSunStrip && g_vecOrigSunDir.w > 0.5f ) || ( sunShift > 0.001f ) || ( g_vecLightning.w > 0.001f ) || ( ambDiff > 0.005f );
 	[branch]
 	if ( bNeedFPGI )
 	{
@@ -643,28 +665,31 @@ struct FPlusSurface_t
 	int shadingModel;
 	float transmission;
 
-	// Full Source Phong properties (SHADING_MODE == 0)
+	// Full Source Phong & Rim properties (SHADING_MODE <= 1)
 	float phongExp;
 	float phongBoost;
 	float phongMask;
 	float3 fresnelRanges;
-	float phongAlbedoTint;
+	float3 phongSpecTint;
 	float halfLambert;
+	float rimBoost;
+	float rimExp;
+	float rimMask;
+	float3 rimTint;
 
-	// Output back to caller for post-loop envmap/rim/wetness
+	// Output back to caller for post-loop envmap/wetness
 	float wetnessMask;
 	float wetEnvBoost;
 };
 
-// Source Engine 3-point Fresnel helper for Phong ($phongfresnelranges)
+// Authentic Valve Source Engine 3-point Fresnel helper (common_vertexlitgeneric_dx9.h:229 — quadratic f2!)
 float FPlus_SourceFresnel( float NdotV, float3 ranges )
 {
 	const float f = 1.0f - saturate( NdotV );
 	const float f2 = f * f;
-	const float f5 = f2 * f2 * f;
-	return ( f < 0.5f )
-		? lerp( ranges.x, ranges.y, f * 2.0f )
-		: lerp( ranges.y, ranges.z, saturate( ( f - 0.5f ) * 2.0f ) );
+	return ( f2 < 0.5f )
+		? lerp( ranges.x, ranges.y, f2 * 2.0f )
+		: lerp( ranges.y, ranges.z, saturate( ( f2 - 0.5f ) * 2.0f ) );
 }
 
 //-----------------------------------------------------------------------------
@@ -705,10 +730,12 @@ float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lig
 	}
 	return direct;
 #else
-	// Full Source Phong (Authentic Lambert / Half-Lambert / LightWarp + Blinn-Phong + Fresnel + Albedo Tint)
+	// Authentic Valve Source Phong (Lambert / Half-Lambert / LightWarp + LdotR Phong + f2 Fresnel)
 	const float hl = rawNdotL * 0.5f + 0.5f;
-#ifdef FPLUS_USE_LIGHTWARP
-	const float3 diffTerm = tex2Dlod( sLightWarp, float4( saturate( hl ), 0.5f, 0.0f, 0.0f ) ).rgb * 2.0f;
+#ifdef FPLUS_HAS_LIGHTWARP
+	float3 diffTerm = ( ( s.halfLambert > 0.5f ) ? ( hl * hl ) : NdotL ).xxx;
+	if ( g_vecModelExtra.y > 0.5f )
+		diffTerm = tex2Dlod( sMRAOOrLightWarp, float4( saturate( hl ), 0.5f, 0.0f, 0.0f ) ).rgb * 2.0f;
 	float3 diffuse = s.albedo * diffTerm;
 #else
 	const float diffTerm = ( s.halfLambert > 0.5f ) ? ( hl * hl ) : NdotL;
@@ -718,28 +745,55 @@ float3 FPlus_ShadeDirect( FPlusSurface_t s, float3 L, float3 lightCol, float lig
 	float3 spec = 0.0f;
 	if ( s.phongBoost > 0.001f && s.phongMask > 0.001f && NdotL > 0.0f )
 	{
-		const float3 Hraw = s.V + L;
-		const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
-		const float NdotH = saturate( dot( s.N, H ) );
+		const float3 R = reflect( -s.V, s.N );
+		const float LdotR = saturate( dot( R, L ) );
 		const float NdotV = saturate( dot( s.N, s.V ) );
 		const float fresnel = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
-		const float expVal = max( s.phongExp, 1.0f );
-		const float specPow = pow( max( NdotH, 1e-5f ), expVal );
-		const float3 specTint = lerp( float3( 1.0f, 1.0f, 1.0f ), s.albedo, saturate( s.phongAlbedoTint ) );
-		spec = specTint * ( specPow * fresnel * s.phongBoost * s.phongMask * NdotL );
+		const float specPow = pow( max( LdotR, 1e-5f ), max( s.phongExp, 1.0f ) );
+		spec = s.phongSpecTint * ( specPow * fresnel * s.phongBoost * s.phongMask * NdotL );
 	}
 	return ( diffuse + spec ) * lightCol;
 #endif
 }
 
-// Hoisted fast per-light evaluator for the unrolled 16-light loop (keeps ps_3_0 strictly <= 3700 slots!)
-float3 FPlus_ShadeDynamicLightFast(
-	FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
-	float NdotV, float3 F0, float a, float3 energyComp, float F90, float phongFresnel, float3 phongSpecTint )
+#if SHADING_MODE <= 1
+// Authentic Valve Direct Light + Specular + Direct-Rim Accumulator (matches skin_ps20b.fxc 1:1!)
+void FPlus_AccumValveDirect(
+	FPlusSurface_t s, float3 L, float3 lightCol, float3 reflV,
+	bool bDoSpec, bool bDoRim, bool bAllowLightWarp,
+	inout float3 diffOut, inout float3 specAccum, inout float3 rimAccum )
 {
 	const float rawNdotL = dot( s.N, L );
 	const float NdotL = saturate( rawNdotL );
+	const float hl = rawNdotL * 0.5f + 0.5f;
+#ifdef FPLUS_HAS_LIGHTWARP
+	float3 diffTerm = ( ( s.halfLambert > 0.5f ) ? ( hl * hl ) : NdotL ).xxx;
+	if ( bAllowLightWarp && g_vecModelExtra.y > 0.5f )
+		diffTerm = tex2Dlod( sMRAOOrLightWarp, float4( saturate( hl ), 0.5f, 0.0f, 0.0f ) ).rgb * 2.0f;
+#else
+	const float3 diffTerm = ( ( s.halfLambert > 0.5f ) ? ( hl * hl ) : NdotL ).xxx;
+#endif
+	diffOut += s.albedo * diffTerm * lightCol;
+
+	if ( NdotL > 0.0f && ( bDoSpec || bDoRim ) )
+	{
+		const float LdotR = saturate( dot( reflV, L ) );
+		const float3 lN = lightCol * NdotL;
+		if ( bDoSpec )
+			specAccum += pow( max( LdotR, 1e-5f ), max( s.phongExp, 1.0f ) ) * lN;
+		if ( bDoRim )
+			rimAccum += pow( max( LdotR, 1e-5f ), max( s.rimExp, 1.0f ) ) * lN;
+	}
+}
+#endif
+
+// Hoisted fast per-light PBR evaluator for unrolled point/spot loops (keeps ps_3_0 strictly <= 3950 slots!)
 #if SHADING_MODE == 2
+float3 FPlus_ShadeDynamicLightFastPBR(
+	FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
+	float NdotV, float3 F0, float a, float3 energyComp, float F90 )
+{
+	const float NdotL = saturate( dot( s.N, L ) );
 	if ( NdotL <= 0.0f )
 		return 0.0f;
 	const float3 Hraw = s.V + L;
@@ -760,21 +814,8 @@ float3 FPlus_ShadeDynamicLightFast(
 	const float3 spec = min( D * Vis, 96.0f ) * F * energyComp;
 	const float3 kD = ( 1.0f - F ) * ( 1.0f - s.metalness );
 	return ( kD * s.albedo + spec ) * lightCol * NdotL;
-#else
-	const float hl = rawNdotL * 0.5f + 0.5f;
-	const float diffTerm = ( s.halfLambert > 0.5f ) ? ( hl * hl ) : NdotL;
-	float3 spec = 0.0f;
-	if ( s.phongBoost > 0.001f && s.phongMask > 0.001f && NdotL > 0.0f )
-	{
-		const float3 Hraw = s.V + L;
-		const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
-		const float NdotH = saturate( dot( s.N, H ) );
-		const float specPow = pow( max( NdotH, 1e-5f ), max( s.phongExp, 1.0f ) );
-		spec = phongSpecTint * ( specPow * phongFresnel * s.phongBoost * s.phongMask * NdotL );
-	}
-	return ( s.albedo * diffTerm + spec ) * lightCol;
-#endif
 }
+#endif
 
 #if !FLASHLIGHT
 //-----------------------------------------------------------------------------
@@ -836,6 +877,15 @@ float3 FPlus_EvaluateBaseLighting(
 	totalLight += kD_ibl * s.albedo * indirectIrrad * MultiBounceAO( s.ao, s.albedo );
 #else
 	totalLight += s.albedo * indirectIrrad * s.ao;
+	const float3 reflV = reflect( -s.V, s.N );
+	const float phongFresnel = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
+	const float omNV = 1.0f - saturate( NdotV );
+	const float omNV2 = omNV * omNV;
+	const float fRimFresnel = omNV2 * omNV2; // Authentic Valve Fresnel4!
+	const bool bDoSpec = ( s.phongBoost > 0.001f && s.phongMask > 0.001f );
+	const bool bDoRim = ( s.rimBoost > 0.001f && s.rimMask > 0.001f );
+	float3 specAccum = 0.0f;
+	float3 rimDirectAccum = 0.0f;
 #endif
 
 	// 3. Direct Sun / Moon + 4-Cascade Unified CSM (s7)
@@ -849,44 +899,45 @@ float3 FPlus_EvaluateBaseLighting(
 		const float csmVis = FPlus_SampleCSM4( s.worldPos, geomN, toSun, s.screenPos, outCascadeIdx ) * geomHorizon;
 		if ( csmVis > 0.001f )
 		{
+#if SHADING_MODE == 2
 			totalLight += FPlus_ShadeDirect( s, toSun, g_vecSunColor.rgb * csmVis, 10000.0f, 0.0f, false, dfg, skinCurv );
+#else
+			FPlus_AccumValveDirect( s, toSun, g_vecSunColor.rgb * csmVis, reflV, bDoSpec, bDoRim, true, totalLight, specAccum, rimDirectAccum );
+#endif
 		}
 	}
 
-	// 4. Forward+ Dynamic Point & Spot Lights (up to 16 lights in c64..c127, up to 8 shadowed in c128..c167)
-	// [unroll] eliminates ps_3_0 constant-array cmp-mux temp-register explosion completely!
-	// [branch] skips inactive and out-of-radius lights at full GPU hardware speed!
-	const int iLightCount = clamp( (int)( g_vecFPlusFlags.y + 0.5f ), 0, 16 );
+	// 4. Forward+ Dynamic Point & Spot Lights (c64..c127) + Engine Static BSP Local Lights (FPLUS_MODEL c112..c127)
+#ifdef FPLUS_ENABLE_ENGINE_LIGHTS
+	#define FPLUS_F1_LOOP_MAX 12
+	const int iEngLights = clamp( (int)( g_vecOrigSkyAmbHDR.w + 0.5f ), 0, 4 );
+#else
+	#define FPLUS_F1_LOOP_MAX 16
+	const int iEngLights = 0;
+#endif
+	const int iLightCount = clamp( (int)( g_vecFPlusFlags.y + 0.5f ), 0, FPLUS_F1_LOOP_MAX );
 	const int iShadowCount = clamp( (int)( g_vecLampShadowInfo.x + 0.5f ), 0, 8 );
+
+#if SHADING_MODE == 2
+	// Hoist per-pixel PBR invariants once outside both F1 and Engine BSP local light loops!
+	const float effDielF0 = ( s.shadingModel == SHADINGMODEL_SKIN ) ? 0.028f : s.dielectricF0;
+	const float3 dynF0 = lerp( effDielF0.xxx, s.albedo, s.metalness );
+	const float dynA = max( s.roughness * s.roughness, 0.0025f );
+	const float dynEss = max( dfg.x + dfg.y, 1e-3f );
+	const float3 dynEnergyComp = 1.0f + dynF0 * ( ( 1.0f - dynEss ) / dynEss );
+	const float dynF90 = saturate( dot( dynF0, float3( 16.666f, 16.666f, 16.666f ) ) );
+#endif
 
 	[branch]
 	if ( iLightCount > 0 )
 	{
-		// Hoist per-pixel BRDF invariants outside the 16-light unrolled loop!
-#if SHADING_MODE == 2
-		const float effDielF0 = ( s.shadingModel == SHADINGMODEL_SKIN ) ? 0.028f : s.dielectricF0;
-		const float3 dynF0 = lerp( effDielF0.xxx, s.albedo, s.metalness );
-		const float dynA = max( s.roughness * s.roughness, 0.0025f );
-		const float dynEss = max( dfg.x + dfg.y, 1e-3f );
-		const float3 dynEnergyComp = 1.0f + dynF0 * ( ( 1.0f - dynEss ) / dynEss );
-		const float dynF90 = saturate( dot( dynF0, float3( 16.666f, 16.666f, 16.666f ) ) );
-		const float dynPhongFresnel = 0.0f;
-		const float3 dynPhongTint = 0.0f;
-#else
-		const float3 dynF0 = 0.0f;
-		const float dynA = 0.5f;
-		const float3 dynEnergyComp = 1.0f;
-		const float dynF90 = 1.0f;
-		const float dynPhongFresnel = FPlus_SourceFresnel( NdotV, s.fresnelRanges );
-		const float3 dynPhongTint = lerp( float3( 1.0f, 1.0f, 1.0f ), s.albedo, saturate( s.phongAlbedoTint ) );
-#endif
 		const float ign = FPlus_IGN( s.screenPos );
 		float sRot, cRot;
 		sincos( ign * 6.2831853f, sRot, cRot );
 		const float2 lampRot = float2( cRot, sRot );
 
 		[unroll]
-		for ( int i = 0; i < 16; ++i )
+		for ( int i = 0; i < FPLUS_F1_LOOP_MAX; ++i )
 		{
 			[branch]
 			if ( i < iLightCount )
@@ -960,8 +1011,12 @@ float3 FPlus_EvaluateBaseLighting(
 						if ( i >= 8 || shadowVis > 0.001f )
 						{
 							const float3 lCol = diffPow.rgb * ( falloff * shadowVis );
-							totalLight += FPlus_ShadeDynamicLightFast( s, L, lCol, dist, min( rad * 0.025f, 12.0f ),
-								NdotV, dynF0, dynA, dynEnergyComp, dynF90, dynPhongFresnel, dynPhongTint );
+#if SHADING_MODE == 2
+							totalLight += FPlus_ShadeDynamicLightFastPBR( s, L, lCol, dist, min( rad * 0.025f, 12.0f ),
+								NdotV, dynF0, dynA, dynEnergyComp, dynF90 );
+#else
+							FPlus_AccumValveDirect( s, L, lCol, reflV, bDoSpec, bDoRim, false, totalLight, specAccum, rimDirectAccum );
+#endif
 						}
 						totalLight += s.albedo * ambAux.rgb * ( falloff * 0.25f );
 					}
@@ -970,18 +1025,84 @@ float3 FPlus_EvaluateBaseLighting(
 		}
 	}
 
+#ifdef FPLUS_ENABLE_ENGINE_LIGHTS
+	// 4b. Engine Static BSP Local Lights (POINT / SPOT from studio LightState, slots 12..15 = c112..c127)
+	// Restores authentic indoor corridor bulbs & lamps on Vortigaunt, Alyx, Combine & viewmodels!
+	[branch]
+	if ( iEngLights > 0 )
+	{
+		[unroll]
+		for ( int k = 0; k < 4; ++k )
+		{
+			[branch]
+			if ( k < iEngLights )
+			{
+				const int eb = ( 12 + k ) * 4;
+				const float4 ePosRad = g_vecLights[ eb + 0 ];
+				const float3 toE = ePosRad.xyz - s.worldPos;
+				const float eDist2 = dot( toE, toE );
+				const float eRad = max( ePosRad.w, 1.0f );
+
+				[branch]
+				if ( eDist2 < eRad * eRad && eDist2 > 1e-4f )
+				{
+					const float eInvDist = rsqrt( eDist2 );
+					const float eDist = eDist2 * eInvDist;
+					const float3 eL = toE * eInvDist;
+
+					const float4 eColFall   = g_vecLights[ eb + 1 ];
+					const float4 eAttenPhi  = g_vecLights[ eb + 2 ];
+					const float4 eSpotTheta = g_vecLights[ eb + 3 ];
+
+					float eCone = 1.0f;
+					if ( eSpotTheta.w > -1.5f )
+					{
+						const float eSpotDot = dot( eSpotTheta.xyz, eL );
+						const float eSpotLin = saturate( ( eSpotDot - eAttenPhi.w ) / max( eSpotTheta.w - eAttenPhi.w, 1e-4f ) );
+						eCone = pow( max( eSpotLin, 1e-4f ), max( eColFall.w, 0.01f ) ) * ( ( eSpotDot > eAttenPhi.w ) ? 1.0f : 0.0f );
+					}
+
+					if ( eCone > 0.001f )
+					{
+						const float eAtten = eCone / max( dot( eAttenPhi.xyz, float3( 1.0f, eDist, eDist2 ) ), 1e-4f );
+						const float3 eCol = min( eColFall.rgb * eAtten, 16.0f );
+#if SHADING_MODE == 2
+						totalLight += FPlus_ShadeDynamicLightFastPBR( s, eL, eCol, eDist, 4.0f,
+							NdotV, dynF0, dynA, dynEnergyComp, dynF90 );
+#else
+						FPlus_AccumValveDirect( s, eL, eCol, reflV, bDoSpec, bDoRim, true, totalLight, specAccum, rimDirectAccum );
+#endif
+					}
+				}
+			}
+		}
+	}
+#endif
+
+#if SHADING_MODE <= 1
+	// Authentic Valve skin_ps20b.fxc:341-355 Phong + Rim combination:
+	// Fold shadowed direct-light rim via max() (never double-adds light) + upward-only ambient rim (saturate(N.z))!
+	float3 specFinal = specAccum * ( phongFresnel * s.phongBoost * s.phongMask );
+	if ( bDoRim )
+	{
+		const float fRimMultiply = s.rimMask * fRimFresnel;
+		specFinal = max( specFinal, rimDirectAccum * ( fRimMultiply * s.rimTint ) );
+		specFinal += ( indirectIrrad * s.rimBoost ) * s.rimTint * saturate( fRimMultiply * s.N.z );
+	}
+	totalLight += specFinal * s.phongSpecTint;
+#endif
+
 	return ( totalLight >= 0.0f ) ? min( totalLight, 64.0f ) : 0.0f;
 }
 
 //-----------------------------------------------------------------------------
-// Post-Loop Authentic Valve Envmap / Dual ToD PCC + Rim + Cascade Debug Helper
+// Post-Loop Authentic Valve Envmap / Dual ToD PCC + Cascade Debug Helper
 //-----------------------------------------------------------------------------
 float3 FPlus_EvaluateEnvAndDebug(
 	FPlusSurface_t s, float3 geomN, float3 litColor, float3 indirectIrrad, int csmCascadeIdx,
 	float envmapMask, float3 envmapTint, float envmapContrast, float envmapSaturation,
 	float envmapFresnel, bool bBrushFresnelRefl, bool bHasEnvmap, bool bParallax,
-	float3 cubemapOrigin, float4 obb1, float4 obb2, float4 obb3, float todBlendOverride,
-	float rimBoost, float rimExp, float rimMask, float3 rimTint )
+	float3 cubemapOrigin, float4 obb1, float4 obb2, float4 obb3, float todBlendOverride )
 {
 	const float NdotV = max( dot( s.N, s.V ), 1e-3f );
 
@@ -1030,12 +1151,6 @@ float3 FPlus_EvaluateEnvAndDebug(
 				envCol *= lerp( 1.0f, fres, saturate( envmapFresnel ) );
 			}
 			litColor += envCol;
-		}
-		if ( rimBoost > 0.001f && rimMask > 0.001f )
-		{
-			const float rimTerm = pow( max( saturate( 1.0f - NdotV ), 1e-5f ), max( rimExp, 1.0f ) );
-			const float3 rimEnv = indirectIrrad * 0.75f + g_vecSunColor.rgb * 0.25f;
-			litColor += rimEnv * rimTint * ( rimTerm * rimBoost * rimMask );
 		}
 #endif
 	}
