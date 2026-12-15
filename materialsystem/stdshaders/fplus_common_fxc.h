@@ -454,41 +454,43 @@ float3 FPlus_SampleFPGI( float3 worldPos, float3 worldNormal, out float outSkyVi
 }
 
 //-----------------------------------------------------------------------------
-// Wave 3: 1-Time Static Original-Sun Depth Map Sampler (s13) & Valve Indirect Strip
+// Wave 3/4: 1-Time Static Original-Sun Depth Map Sampler (s13) & Valve Indirect Strip
 //-----------------------------------------------------------------------------
-float FPlus_SampleOrigSunVis( float3 worldPos, float3 geomNormal )
+void FPlus_SampleOrigSunVis( float3 worldPos, float3 geomNormal, out float outVisSoft, out float outVisMax )
 {
+	outVisSoft = 0.0f;
+	outVisMax = 0.0f;
 	if ( g_vecOrigSunDir.w < 0.5f )
-		return 0.0f;
+		return;
 	const float origNdotL = dot( geomNormal, g_vecOrigSunDir.xyz );
 	if ( origNdotL <= 0.01f )
-		return 0.0f;
+		return;
 
-	// Scale geometric normal offset directly by g_vecOrigSunParams.y (texelWorld from 4096x4096 OrigSun map)
-	// so flat grazing receivers (e.g. coastal wooden piers at -20 deg pitch) NEVER self-shadow in sawtooth bands!
+	// Tight normal offset (s13 already applies hardware SLOPESCALEDEPTHBIAS during rasterization)
+	// keeps shadow boundaries aligned with 4-CSM so road/wall shadow edges NEVER penetrate into shadows!
 	const float sinTh = sqrt( max( 1.0f - origNdotL * origNdotL, 0.0f ) );
-	const float normOff = max( 4.0f, g_vecOrigSunParams.y * 1.15f );
+	const float normOff = min( 2.0f, g_vecOrigSunParams.y * 0.30f );
 	const float4 wp = float4( worldPos + geomNormal * ( normOff * ( 0.35f + 0.65f * sinTh ) ), 1.0f );
 	const float3 uvz = float3(
 		dot( wp, g_matOrigSunViewProj[0] ),
 		dot( wp, g_matOrigSunViewProj[1] ),
 		dot( wp, g_matOrigSunViewProj[2] ) );
 	if ( uvz.x <= 0.001f || uvz.x >= 0.999f || uvz.y <= 0.001f || uvz.y >= 0.999f || uvz.z <= 0.0f || uvz.z >= 1.0f )
-		return 0.0f;
+		return;
 
 	const float slope = min( sinTh / max( origNdotL, 0.15f ), 3.0f );
 	const float zRef = saturate( uvz.z - g_vecOrigSunParams.w * ( 1.0f + slope ) );
-	const float r = max( g_vecOrigSunParams.z * g_vecOrigSunParams.x, g_vecOrigSunParams.x * 1.5f ) * 2.0f;
+	const float r = max( g_vecOrigSunParams.z * g_vecOrigSunParams.x, g_vecOrigSunParams.x * 1.25f );
 
-	// Dilated outdoor reach gate (max over +-2r) covers VRAD 16u luxel penumbra bleed AND
-	// thin doorframe self-shadowing (e.g. ep2_outland_06 garage wall #10), while staying
-	// strictly 0.0 inside closed rooms/corridors (e.g. indoor bulb hallway #9/#11)!
-	float vis = tex2Dlod( sOrigSunDepth, float4( uvz.xy, zRef, 0.0f ) ).x;
-	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r,  r ) ), zRef, 0.0f ) ).x );
-	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r,  r ) ), zRef, 0.0f ) ).x );
-	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r, -r ) ), zRef, 0.0f ) ).x );
-	vis = max( vis, tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r, -r ) ), zRef, 0.0f ) ).x );
-	return vis;
+	// Return BOTH smooth non-dilated visSoft (zero shadow-interior stripe!) and dilated visMax
+	// (catches doorframe/grazing sunlit surfaces like #10 wall & piers ONLY when visEst proves direct sun!)
+	const float v0 = tex2Dlod( sOrigSunDepth, float4( uvz.xy, zRef, 0.0f ) ).x;
+	const float v1 = tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r,  r ) ), zRef, 0.0f ) ).x;
+	const float v2 = tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r,  r ) ), zRef, 0.0f ) ).x;
+	const float v3 = tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2(  r, -r ) ), zRef, 0.0f ) ).x;
+	const float v4 = tex2Dlod( sOrigSunDepth, float4( saturate( uvz.xy + float2( -r, -r ) ), zRef, 0.0f ) ).x;
+	outVisSoft = ( v0 + v1 + v2 + v3 + v4 ) * 0.2f;
+	outVisMax = max( v0, max( max( v1, v2 ), max( v3, v4 ) ) );
 }
 
 float3 FPlus_StripValveOrigSunAndScaleToD(
@@ -500,30 +502,38 @@ float3 FPlus_StripValveOrigSunAndScaleToD(
 	const float geomOrigNL = saturate( dot( geomN, g_vecOrigSunDir.xyz ) );
 	const float shadeOrigNL = saturate( dot( shadingN, g_vecOrigSunDir.xyz ) );
 	const float origNdotL = ( origNdotLOverride >= 0.0f ) ? origNdotLOverride : lerp( geomOrigNL, shadeOrigNL, 0.5f );
-	const float visGate = FPlus_SampleOrigSunVis( worldPos, geomN );
 
-	// Wave 4 Analytical VRAD Luxel Deconvolution:
-	// Solve exact per-pixel VRAD baked sun visibility visEst directly from L_vrad + native
-	// emit_skyambient (g_vecOrigSkyAmbHDR, c177), clamped by per-channel non-overshoot visMaxSafe
-	// and gated by dilated outdoor reach visGate. Eliminates BOTH dark-blue shadow borders (#6/#8)
-	// AND opposite-side double-sun nuclear-white walls (#10) while leaving indoor bulbs untouched!
+	float visSoft, visMax;
+	FPlus_SampleOrigSunVis( worldPos, geomN, visSoft, visMax );
+
+	// Outdoor sky-bounce scales with ToD sky ratio; indoor static map lamps (skyVis ~ 0) stay warm & bright!
+	const float3 todScale = lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
+
+	// Wave 4.1 Analytical VRAD Luxel Deconvolution with real 2-bounce .fpgi indirect floor:
+	// Include fpgiNative so tunnel mouths & shadowed bounce NEVER get stripped into a black border stripe!
+	const float3 fpgiNative = ( g_vecGIOrigin.w > 0.5f )
+		? ( fpgiIndirect / max( todScale, float3( 0.08f, 0.08f, 0.08f ) ) )
+		: ( g_vecOrigSkyAmbHDR.rgb * max( saturate( skyVis ), 0.35f ) );
 	const float3 L_sunUnit = g_vecOrigSunColorHDR.rgb * origNdotL;
 	const float sunUnitSq = dot( L_sunUnit, L_sunUnit );
-	const float3 L_indirRef = min( L_vrad, max( g_vecOrigSkyAmbHDR.rgb * saturate( skyVis ), L_vrad * 0.125f ) );
+	const float3 L_indirRef = min( L_vrad, max( max( fpgiNative, g_vecOrigSkyAmbHDR.rgb * saturate( skyVis ) ), L_vrad * 0.22f ) );
+	const float3 L_safeFloor = L_indirRef;
 	const float visEst = ( sunUnitSq > 1e-4f )
 		? saturate( dot( max( L_vrad - L_indirRef, 0.0f ), L_sunUnit ) / sunUnitSq )
 		: 0.0f;
-	const float3 L_safeFloor = min( L_vrad, L_indirRef * 0.85f );
 	const float3 maxSub = max( L_vrad - L_safeFloor, 0.0f );
 	const float visMaxSafe = min( min(
 		( L_sunUnit.r > 1e-4f ) ? ( maxSub.r / L_sunUnit.r ) : 1.0f,
 		( L_sunUnit.g > 1e-4f ) ? ( maxSub.g / L_sunUnit.g ) : 1.0f ),
 		( L_sunUnit.b > 1e-4f ) ? ( maxSub.b / L_sunUnit.b ) : 1.0f );
-	const float visFinal = min( visEst, saturate( visMaxSafe ) ) * smoothstep( 0.0f, 0.125f, visGate );
-	const float3 L_indirectNative = max( L_vrad - L_sunUnit * visFinal, L_safeFloor );
 
-	// Outdoor sky-bounce scales with ToD sky ratio; indoor static map lamps (skyVis ~ 0) stay warm & bright!
-	const float3 todScale = lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
+	// Only use dilated visMax when L_vrad unmistakably carries strong direct sun (visEst > 0.50);
+	// on shadow edges / shadowed bounce (visEst <= 0.50), use smooth non-dilated visSoft -> ZERO black stripe!
+	const float visGateSoft = smoothstep( 0.05f, 0.45f, visSoft );
+	const float visGateMax  = smoothstep( 0.0f,  0.15f, visMax );
+	const float visGate = lerp( visGateSoft, visGateMax, smoothstep( 0.45f, 0.80f, visEst ) );
+	const float visFinal = min( visEst, saturate( visMaxSafe ) ) * visGate;
+	const float3 L_indirectNative = max( L_vrad - L_sunUnit * visFinal, L_safeFloor );
 	const float3 L_liveSub = L_indirectNative * todScale;
 
 	// Unit-consistent LIVE-ToD indirect floor (active ONLY when ToD shifts sun; zero change at Native ToD!)
