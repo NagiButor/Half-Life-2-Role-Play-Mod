@@ -204,7 +204,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 
 	const int iNumCascades = clamp( (int)( g_vecFPlusFlags.x + 0.5f ), 1, 4 );
 	const float ign = FPlus_IGN( screenPos );
-	const float borderMargin = 0.025f + ign * 0.055f; // Smooth IGN-dithered cascade border transition!
+	const float borderMargin = 0.02f + ign * 0.05f; // Smooth IGN-dithered cascade border transition!
 
 	const float NdotL = saturate( dot( geomNormal, toLight ) );
 	const float sinTheta = sqrt( max( 1.0f - NdotL * NdotL, 0.0f ) );
@@ -234,7 +234,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 			const float m = ( c < iNumCascades - 1 ) ? borderMargin : 0.01f;
 			if ( localUVZ.x > m && localUVZ.x < ( 1.0f - m ) &&
 			     localUVZ.y > m && localUVZ.y < ( 1.0f - m ) &&
-			     localUVZ.z > 0.0005f && localUVZ.z < 0.9995f )
+			     localUVZ.z > 0.001f && localUVZ.z < 0.999f )
 			{
 				outCascadeIdx = c;
 				bestR0 = g_vecCSMData[ cb + 0 ].xyz;
@@ -320,7 +320,7 @@ float FPlus_SampleCSM4( float3 worldPos, float3 geomNormal, float3 toLight, floa
 		}
 	}
 
-	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.0005f, 0.004f );
+	const float maxPlaneDeltaZ = clamp( 4.0f * ( filterRad / max( worldToAtlasUV, 1e-6f ) ) * worldToDepthZ, 0.001f, 0.004f );
 	const float vis = FPlus_SampleDiskPCF9( sCSMAtlas, bestUVZ, uvMin, uvMax, filterRad, rotDir, dzdAtlasUV, maxPlaneDeltaZ );
 
 	// Distance fade at far edge of maxShadowDist
@@ -509,14 +509,18 @@ float3 FPlus_StripValveOrigSunAndScaleToD(
 	// Outdoor sky-bounce scales with ToD sky ratio; indoor static map lamps (skyVis ~ 0) stay warm & bright!
 	const float3 todScale = lerp( float3( 1.0f, 1.0f, 1.0f ), g_vecSkyAmbRatio.rgb, saturate( skyVis ) );
 
-	// Wave 4.1 Analytical VRAD Luxel Deconvolution with real 2-bounce .fpgi indirect floor:
-	// Include fpgiNative so tunnel mouths & shadowed bounce NEVER get stripped into a black border stripe!
+	// Wave 4.2 Analytical VRAD Luxel Deconvolution + Pure Zero-Shadow .fpgi Outdoor Transition:
+	// Remove L_vrad*0.22 floor when .fpgi is loaded so old sunlit tiles can never stay brighter than
+	// old VRAD-shadowed tiles (eliminates ghost pillar shadow when sun moves!).
 	const float3 fpgiNative = ( g_vecGIOrigin.w > 0.5f )
-		? ( fpgiIndirect / max( todScale, float3( 0.08f, 0.08f, 0.08f ) ) )
+		? ( fpgiIndirect / max( todScale, float3( 0.05f, 0.05f, 0.05f ) ) )
 		: ( g_vecOrigSkyAmbHDR.rgb * max( saturate( skyVis ), 0.35f ) );
 	const float3 L_sunUnit = g_vecOrigSunColorHDR.rgb * origNdotL;
 	const float sunUnitSq = dot( L_sunUnit, L_sunUnit );
-	const float3 L_indirRef = min( L_vrad, max( max( fpgiNative, g_vecOrigSkyAmbHDR.rgb * saturate( skyVis ) ), L_vrad * 0.22f ) );
+	const float3 L_indirBase = max( fpgiNative, g_vecOrigSkyAmbHDR.rgb * saturate( skyVis ) );
+	const float3 L_indirRef = ( g_vecGIOrigin.w > 0.5f )
+		? min( L_vrad, L_indirBase )
+		: min( L_vrad, max( L_indirBase, L_vrad * 0.125f ) );
 	const float3 L_safeFloor = L_indirRef;
 	const float visEst = ( sunUnitSq > 1e-4f )
 		? saturate( dot( max( L_vrad - L_indirRef, 0.0f ), L_sunUnit ) / sunUnitSq )
@@ -531,16 +535,30 @@ float3 FPlus_StripValveOrigSunAndScaleToD(
 	// on shadow edges / shadowed bounce (visEst <= 0.50), use smooth non-dilated visSoft -> ZERO black stripe!
 	const float visGateSoft = smoothstep( 0.05f, 0.45f, visSoft );
 	const float visGateMax  = smoothstep( 0.0f,  0.15f, visMax );
-	const float visGate = lerp( visGateSoft, visGateMax, smoothstep( 0.45f, 0.80f, visEst ) );
+	const float visGate = lerp( visGateSoft, visGateMax, smoothstep( 0.45f, 0.85f, visEst ) );
 	const float visFinal = min( visEst, saturate( visMaxSafe ) ) * visGate;
 	const float3 L_indirectNative = max( L_vrad - L_sunUnit * visFinal, L_safeFloor );
 	const float3 L_liveSub = L_indirectNative * todScale;
 
-	// Unit-consistent LIVE-ToD indirect floor (active ONLY when ToD shifts sun; zero change at Native ToD!)
+	// Unit-consistent LIVE-ToD indirect floor + smooth transition to zero-shadow .fpgi outdoors
+	// whenever sun/weather shifts away from baked light_environment (Native ToD stays 100% untouched;
+	// closed indoor bulb corridors/tunnels with skyVis < 0.05 stay 100% on crisp 16u Valve lightmaps!).
 	const float sunShift = saturate( g_vecOrigSunColorHDR.w );
 	const float3 liveSkyAmb = max( g_vecSkyAmbHigh.rgb, g_vecSkyAmbLow.rgb );
 	const float3 L_liveFloor = min( L_vrad * todScale, max( fpgiIndirect * 0.65f, liveSkyAmb * ( skyVis * 0.35f ) ) );
-	return lerp( L_liveSub, max( L_liveSub, L_liveFloor ), saturate( sunShift * 2.0f ) );
+	const float3 L_subFloored = lerp( L_liveSub, max( L_liveSub, L_liveFloor ), saturate( sunShift * 2.0f ) );
+
+	const float sunAngleDelta = ( g_vecOrigSunDir.w > 0.5f )
+		? saturate( ( 1.0f - dot( g_vecSunDir.xyz, g_vecOrigSunDir.xyz ) ) * 9.0f )
+		: 0.0f;
+	const float sunMoved = max( saturate( sunShift * 2.0f ), sunAngleDelta );
+	const float outdoorBlend = ( g_vecGIOrigin.w > 0.5f )
+		? ( sunMoved * smoothstep( 0.05f, 0.35f, saturate( skyVis ) ) )
+		: 0.0f;
+	// Preserve genuinely dark Wave 4 midnight outdoors (cap old pre-Wave4 night .fpgi by live night sky)
+	const float nightFactor = saturate( g_vecSunDir.w );
+	const float3 fpgiOut = lerp( fpgiIndirect, min( fpgiIndirect, liveSkyAmb * 1.5f ), nightFactor );
+	return lerp( L_subFloored, fpgiOut, outdoorBlend );
 }
 
 // Branchless 6-sided Valve Ambient Light Cube (zero ps_3_0 a0 address register overhead!)
@@ -586,7 +604,7 @@ float3 FPlus_ResolveIndirectGI(
 	if ( g_vecLightning.w > 0.001f )
 	{
 		const float lDot = saturate( dot( worldN, g_vecLightning.xyz ) * 0.5f + 0.5f );
-		indirectIrrad += float3( 0.78f, 0.88f, 1.05f ) * ( g_vecLightning.w * skyVis * ( 0.25f + 0.75f * lDot ) );
+		indirectIrrad += float3( 0.85f, 0.90f, 1.0f ) * ( g_vecLightning.w * skyVis * ( 0.25f + 0.75f * lDot ) );
 	}
 	return max( indirectIrrad, 0.0f );
 }
@@ -596,12 +614,12 @@ float3 FPlus_ResolveIndirectGI(
 //-----------------------------------------------------------------------------
 float FPlus_SampleRainExposure( float3 worldPos, float3 worldNormal )
 {
-	if ( g_vecRainMapParams.y < 0.5f || g_vecWeatherParams.y <= 0.005f )
+	if ( g_vecRainMapParams.y < 0.5f || g_vecWeatherParams.y <= 0.01f )
 		return 0.0f;
 
 	const float4 wp4 = float4( worldPos + worldNormal * 4.0f, 1.0f );
 	const float3 ruvz = float3( dot( g_matRainMap[0], wp4 ), dot( g_matRainMap[1], wp4 ), dot( g_matRainMap[2], wp4 ) );
-	if ( ruvz.x <= 0.002f || ruvz.x >= 0.998f || ruvz.y <= 0.002f || ruvz.y >= 0.998f || ruvz.z <= 0.0f || ruvz.z >= 1.0f )
+	if ( ruvz.x <= 0.001f || ruvz.x >= 0.999f || ruvz.y <= 0.001f || ruvz.y >= 0.999f || ruvz.z <= 0.0f || ruvz.z >= 1.0f )
 		return saturate( worldNormal.z * 0.5f + 0.5f ) * 0.5f;
 
 	return tex2Dlod( sRainMap, float4( ruvz.xy, ruvz.z - g_vecRainMapParams.x, 0.0f ) ).x;
@@ -800,7 +818,7 @@ void FPlus_AccumValveDirect(
 // Hoisted fast per-light PBR evaluator for unrolled point/spot loops (keeps ps_3_0 strictly <= 3950 slots!)
 #if SHADING_MODE == 2
 float3 FPlus_ShadeDynamicLightFastPBR(
-	FPlusSurface_t s, float3 L, float3 lightCol, float lightDist, float sourceRadius,
+	FPlusSurface_t s, float3 L, float3 lightCol, float invLightDist, float halfSourceRadius,
 	float NdotV, float3 F0, float a, float3 energyComp, float F90 )
 {
 	const float NdotL = saturate( dot( s.N, L ) );
@@ -810,7 +828,7 @@ float3 FPlus_ShadeDynamicLightFastPBR(
 	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NdotH = saturate( dot( s.N, H ) );
 	const float VdotH = saturate( dot( s.V, H ) );
-	const float aPrime = saturate( a + ( 0.5f * sourceRadius ) / max( lightDist, sourceRadius ) );
+	const float aPrime = saturate( a + halfSourceRadius * invLightDist );
 	const float aP2 = aPrime * aPrime;
 	const float denom = NdotH * NdotH * ( aP2 - 1.0f ) + 1.0f;
 	const float D = aP2 / max( denom * denom, 1e-6f );
@@ -1022,7 +1040,7 @@ float3 FPlus_EvaluateBaseLighting(
 						{
 							const float3 lCol = diffPow.rgb * ( falloff * shadowVis );
 #if SHADING_MODE == 2
-							totalLight += FPlus_ShadeDynamicLightFastPBR( s, L, lCol, dist, min( rad * 0.025f, 12.0f ),
+							totalLight += FPlus_ShadeDynamicLightFastPBR( s, L, lCol, invDist, min( rad * 0.01f, 6.0f ),
 								NdotV, dynF0, dynA, dynEnergyComp, dynF90 );
 #else
 							FPlus_AccumValveDirect( s, L, lCol, reflV, bDoSpec, bDoRim, false, totalLight, specAccum, rimDirectAccum );
@@ -1077,7 +1095,7 @@ float3 FPlus_EvaluateBaseLighting(
 						const float eAtten = eCone / max( dot( eAttenPhi.xyz, float3( 1.0f, eDist, eDist2 ) ), 1e-4f );
 						const float3 eCol = min( eColFall.rgb * eAtten, 16.0f );
 #if SHADING_MODE == 2
-						totalLight += FPlus_ShadeDynamicLightFastPBR( s, eL, eCol, eDist, 4.0f,
+						totalLight += FPlus_ShadeDynamicLightFastPBR( s, eL, eCol, eInvDist, 2.0f,
 							NdotV, dynF0, dynA, dynEnergyComp, dynF90 );
 #else
 						FPlus_AccumValveDirect( s, eL, eCol, reflV, bDoSpec, bDoRim, true, totalLight, specAccum, rimDirectAccum );
@@ -1124,7 +1142,7 @@ float3 FPlus_EvaluateEnvAndDebug(
 		const float mip = saturate( s.roughness ) * g_vecPCCParams.y;
 		float3 envCol = FPlus_SampleToDPCC( s.worldPos, s.N, s.V, mip,
 			bParallax, cubemapOrigin, obb1, obb2, obb3, todBlendOverride ) * envScaleMul;
-		const float stormWetDamp = lerp( 1.0f, 0.55f, saturate( g_vecWeatherParams.y * 0.65f + g_vecWeatherParams.x * 0.45f ) );
+		const float stormWetDamp = lerp( 1.0f, 0.5f, saturate( g_vecWeatherParams.y * 0.65f + g_vecWeatherParams.x * 0.45f ) );
 		envCol = min( envCol * stormWetDamp, 12.0f );
 		envCol = max( envCol, indirectIrrad * ( 0.2f * s.metalness ) );
 		const float2 dfg = EnvBRDFApprox( NdotV, s.roughness );
