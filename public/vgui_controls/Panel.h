@@ -347,9 +347,9 @@ public:
 	bool IsRightAligned();		// returns true if the settings are aligned to the right of the screen
 	bool IsBottomAligned();		// returns true if the settings are aligned to the bottom of the screen
 
-	// Non-virtual for Source SDK Base 2013 Multiplayer x64 ABI parity: closed bin/x64 DLLs
-	// (GameUI.dll, engine.dll, vguimatsurface.dll, ServerBrowser.dll) have 212 Panel vtable slots.
-	bool CanAnimate() const { return true; } // If the panel can animate
+	// Virtual for Source SDK Base 2013 Multiplayer x64 ABI parity (Dec 15, 2026 Steam update):
+	// closed bin/x64 DLLs (GameUI.dll, engine.dll, etc.) now have 213 Panel vtable slots with CanAnimate() at +0x2A0.
+	virtual bool CanAnimate() const { return true; } // If the panel can animate
 
 	// scheme access functions
 	virtual HScheme GetScheme();
