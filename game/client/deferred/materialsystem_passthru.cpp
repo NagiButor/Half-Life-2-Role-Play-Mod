@@ -681,11 +681,18 @@ static void StripSyntheticBumpFromBrushMaterial( IMaterial *pMat )
 	MarkSyntheticBumpInjected( pMat->GetName(), false );
 }
 
+static inline bool IsDeferredMaterialReplacementAllowed()
+{
+	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+		return false;
+	return GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+}
+
 static void RefreshMapNonBumpDispMaterials( bool bStripExisting )
 {
 	if ( !filesystem || !engine || !modelinfo )
 		return;
-	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+	if ( !IsDeferredMaterialReplacementAllowed() )
 		return;
 
 	const char *pszLevel = UTIL_GetLevelFileName();
@@ -1827,7 +1834,7 @@ int DeferredMaterials_GetReplaceGeneration()
 static int DeferredMaterials_ReplaceSweep( const char *pszWhen )
 {
 	s_bReplaceSweepPending = false;
-	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+	if ( !IsDeferredMaterialReplacementAllowed() )
 		return 0;
 
 	int nReplaced = 0;
@@ -1858,7 +1865,7 @@ bool DeferredMaterials_TryReplaceMaterial( IMaterial *pMat )
 {
 	if ( !ThreadInMainThread() || !pMat || pMat->IsErrorMaterial() || !pMat->IsPrecached() )
 		return false;
-	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+	if ( !IsDeferredMaterialReplacementAllowed() )
 		return false;
 	if ( s_bMaterialsRestoring )
 	{
@@ -1892,7 +1899,7 @@ void DeferredMaterials_QueueSpriteReplace( IMaterial *pMat )
 {
 	if ( !pMat || pMat->IsErrorMaterial() || !r_deferred_sprite_replace.GetBool() )
 		return;
-	if ( CommandLine() && CommandLine()->FindParm( "-nodeferred" ) != 0 )
+	if ( !IsDeferredMaterialReplacementAllowed() )
 		return;
 	if ( s_PendingSpriteReplace.Find( pMat ) == s_PendingSpriteReplace.InvalidIndex() )
 		s_PendingSpriteReplace.AddToTail( pMat );
@@ -1926,12 +1933,16 @@ public:
 		s_bMaterialsRestoring = false;
 		m_nDelayedSweepRetries = 0;
 		s_PendingSpriteReplace.RemoveAll();
+		if ( !IsDeferredMaterialReplacementAllowed() )
+			return;
 		DetectMapCubemaps();
 		RefreshMapNonBumpDispMaterials( true );
 	}
 
 	virtual void LevelInitPostEntity()
 	{
+		if ( !IsDeferredMaterialReplacementAllowed() )
+			return;
 		RefreshMapNonBumpDispMaterials( true );
 		const int nUnprecached = DeferredMaterials_ReplaceSweep( "level init" );
 		ScheduleDelayedSweep( nUnprecached, 0.5f, 3 );
@@ -1948,6 +1959,8 @@ public:
 
 	virtual void Update( float frametime )
 	{
+		if ( !IsDeferredMaterialReplacementAllowed() )
+			return;
 		if ( s_bMaterialsRestoring )
 		{
 			s_bMaterialsRestoring = false;
@@ -1985,7 +1998,7 @@ IMaterial* CDeferredMaterialSystem::ReplaceMaterialInternal( IMaterial* pMat ) c
 	if ( !pMat || pMat->IsErrorMaterial() )
 		return pMat;
 
-	if (CommandLine() && CommandLine()->FindParm("-nodeferred") != 0) {
+	if ( !IsDeferredMaterialReplacementAllowed() ) {
 		return pMat;
 	}
 

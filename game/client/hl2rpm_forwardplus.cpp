@@ -3844,9 +3844,10 @@ public:
 			ApplyForwardPlusMaterialState( false );
 
 		const bool bDef = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
-		s_bMaterialsNeedScan = !bDef;
-		s_bMaterialsDirty    = !bDef;
-		s_bShadowStateDirty  = !bDef;
+		const bool bFPlus = !bDef && ForwardPlus_IsEnabled();
+		s_bMaterialsNeedScan = bFPlus;
+		s_bMaterialsDirty    = bFPlus;
+		s_bShadowStateDirty  = bFPlus;
 		s_flNextRescanTime   = 0.0f;
 		s_nLastMaterialCount = 0;
 		s_bNativeFogCaptured = false;
