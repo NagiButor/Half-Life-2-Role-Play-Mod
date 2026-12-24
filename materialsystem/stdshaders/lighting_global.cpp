@@ -641,7 +641,13 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 					const float wet = clamp( ( w.vecCloudParams0.x - 0.74f ) * 4.76f, 0.0f, 1.0f );
 					const float diffuse = Max( night, wet * wet * ( 3.0f - 2.0f * wet ) );
 					const float weight = w.bEnabled ? diffuse * ( 1.0f - field.authored ) : 0.0f;
-					const float gain = weight * r_deferred_window_bounce.GetFloat();
+					// A pane redirects the available exterior irradiance. Using
+					// constant daylight under cloud cover could make a rainy wall
+					// brighter than full sun. The same error lit night interiors.
+					// vecSkyZenith.w normalizes sky + direct light to map daylight.
+					// The darker lunar endpoints below get a softer roll-off.
+					const float flux = clamp( w.vecSkyZenith.w * Lerp( night, 1.4f, 7.5f ), 0.0f, 1.0f );
+					const float gain = weight * flux * r_deferred_window_bounce.GetFloat();
 					window[0] = gain * Lerp( night, 0.18f, 0.055f );
 					window[1] = gain * Lerp( night, 0.20f, 0.081f );
 					window[2] = gain * Lerp( night, 0.24f, 0.125f );

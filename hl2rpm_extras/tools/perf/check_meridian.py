@@ -140,6 +140,31 @@ def verify_storm(metrics):
                 storm_min_contrast=min(p[1] for p in samples), phases=len(samples))
 
 
+def measure_window_flux(images):
+    from PIL import ImageStat
+
+    def luma(key, box=(282, 104, 356, 166)):
+        return round(ImageStat.Stat(images[key].convert("L").crop(box)).mean[0], 2)
+
+    return dict(dark=luma("stoneblack"), normal=luma("stonenormal"), bright=luma("stonebright"),
+                evening=luma("stonedusk"), rain=luma("stonerain"), noon=luma("stoneday"),
+                skylight=luma("glassnormal"), skylight_rain=luma("glassrain"),
+                skylight_day=luma("glassday"), machine=luma("doornormal"),
+                machine_dim=luma("doorblack"), machine_day=luma("doorday"))
+
+
+def verify_window_flux(m):
+    require(m["dark"] + .75 < m["normal"] < m["bright"] - .75,
+            "Window irradiance ignores the night ambient light")
+    require(12 < m["evening"] < m["noon"] and 15 < m["normal"] < m["rain"] < m["noon"] < 120,
+            "Window wall overexposed or weather response inverted")
+    require(8 < m["skylight"] < m["skylight_rain"] < m["skylight_day"],
+            "The lobby no longer follows the exterior sky")
+    require(m["machine"] > .65 * m["machine_day"] > 39 and abs(m["machine_dim"] - m["machine"]) < 6,
+            "Artificial light followed the window exposure")
+    return m
+
+
 def measure_station_gi(images, log):
     """The north roof should respond to time even with the old station volume."""
     from PIL import ImageStat
@@ -777,6 +802,7 @@ def check(folder):
         fixture = {'rain': 'meridian_station_windows.txt',
                    'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
+                   'stonenormal': 'meridian_station_flux.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
     if wire:
         require((meta["width"], meta["height"]) == (1920, 1080), "Wire coverage requires 1920x1080")
@@ -858,6 +884,8 @@ def check(folder):
         return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
     if fixture == 'meridian_meter.txt':
         return dict(map=level, **verify_meter(measure_meter(values, log)))
+    if fixture == 'meridian_station_flux.txt':
+        return dict(map=level, **verify_window_flux(measure_window_flux(values)))
     if fixture == 'meridian_station_gi.txt':
         return dict(map=level, **verify_station_gi(measure_station_gi(values, log)))
     if fixture == 'meridian_station_windows.txt':

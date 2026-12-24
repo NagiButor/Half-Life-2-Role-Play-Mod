@@ -547,6 +547,17 @@ class AtmosphereChecks(unittest.TestCase):
             verify_backdrop(dict(day=85, noon=84, night=31, back=32, dusk=12,
                                  reference=8, low=.18, high=.96), "rubble")
 
+    def test_window_energy_tracks_exterior_illumination(self):
+        from check_meridian import verify_window_flux
+        good = dict(dark=29, normal=31, bright=34, evening=28, rain=59, noon=70,
+                    skylight=23, skylight_rain=49, skylight_day=81, machine=92,
+                    machine_dim=91, machine_day=98)
+        verify_window_flux(good)
+        for key, value in (("rain", 115), ("dark", 31), ("normal", 68), ("machine", 42),
+                           ("machine_dim", 44), ("skylight", 81), ("skylight_rain", 96)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_window_flux({**good, key: value})
+
     def test_upper_window_and_indirect_light(self):
         from check_meridian import verify_station_gi
         good = dict(gi=34, off=20, noon=170, dusk=115, back=35, lamp=61)

@@ -1,0 +1,23 @@
+# d1_trainstation_02, fixed exposure. Check an unlit stone wall, the skylight and a powered ticket machine.
+|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; r_weather_cloud_wind_scale 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;cl_weather_tour_step 2.48;sv_weather clear 0;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 2;sv_timecycle_set_time 23; setpos -3778.5 -2253.3 64;setang -17 14 0
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_stonenormal
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.01;r_deferred_window_bounce 1;echo BENCH_stoneblack
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.38;r_deferred_window_bounce 1;echo BENCH_stonebright
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 19;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_stonedusk
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 23;sv_weather thunderstorm 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_stonestorm
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_stonerain
+shot|setpos -3778.5 -2253.3 64;setang -17 14 0; sv_timecycle_set_time 13;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_stoneday
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_glassnormal
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.01;r_deferred_window_bounce 1;echo BENCH_glassblack
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.38;r_deferred_window_bounce 1;echo BENCH_glassbright
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 19;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_glassdusk
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 23;sv_weather thunderstorm 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_glassstorm
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_glassrain
+shot|setpos -3747 -1667 64;setang -12 -90 0; sv_timecycle_set_time 13;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_glassday
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_doornormal
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.01;r_deferred_window_bounce 1;echo BENCH_doorblack
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_night_ambient 0.38;r_deferred_window_bounce 1;echo BENCH_doorbright
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 19;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_doordusk
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 23;sv_weather thunderstorm 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_doorstorm
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_doorrain
+shot|setpos -3303 -2053 64;setang 0 180 0; sv_timecycle_set_time 13;sv_weather clear 0;cl_weather_night_ambient 0.16;r_deferred_window_bounce 1;echo BENCH_doorday
