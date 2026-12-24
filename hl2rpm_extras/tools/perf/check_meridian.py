@@ -413,6 +413,50 @@ def verify_glazing(values):
     return dict(night=round(values["N"], 2), day=round(values["D"], 2))
 
 
+def measure_perimeter(images, log):
+    from PIL import ImageChops
+    def bright(channel, box, fraction):
+        window = channel.crop(box)
+        threshold = window.width * window.height * fraction
+        for i, n in enumerate(window.histogram()):
+            threshold -= n
+            if threshold <= 0:
+                return i
+        return 255
+
+    def glass(name):
+        return bright(images[name].getchannel('G'), (241, 125, 267, 152), .98)
+
+    def field(name, side=False):
+        r, g, _ = images[name].split()
+        box = (280, 104, 464, 216) if side else (130, 133, 250, 202)
+        return bright(ImageChops.subtract(g, r), box, .97)
+
+    ratios = re.findall(r'^\[response\].*comshieldwall3\S*\s+\S+\s+perimeter\s+\$color (\S+) -> (\S+)$',
+                        log, re.M | re.I)
+    gains = [float(b) / float(a) for a, b in ratios if float(a) > .001]
+    require(gains, 'No perimeter material was registered')
+    return dict(near=glass('east385'), mid=glass('east640'), far=glass('east828'), noon=glass('eastDay'),
+                fence=field('forest'), side=field('track', True), back=field('revisit'),
+                night_gain=round(min(gains), 3), day_gain=round(max(gains), 3))
+
+
+def verify_perimeter(m):
+    glass = (m['near'], m['mid'], m['far'])
+    require(min(glass) > 28 and max(glass) - min(glass) < 14,
+            'The far view through a window has different illumination')
+    require(m['noon'] > max(glass) + 50, 'The room impostor was darkened at noon')
+    # The sky on this map reaches about 84% of the reference radiance
+    # under the clear preset. Its daylight gain can remain below one.
+    require(.58 < m['night_gain'] < .84 and .9 < m['day_gain'] <= 1.01
+            and m['day_gain'] > 1.22 * m['night_gain'],
+            'The large perimeter shield did not track night and day')
+    field = (m['fence'], m['side'], m['back'])
+    require(14 < min(field) and max(field) < 40 and abs(m['fence'] - m['back']) < 6,
+            'Outer fence faded, flashed, or remained at full brightness')
+    return m
+
+
 def measure_fx(images, log, kind):
     from PIL import ImageChops, ImageStat
     barrier = kind == "barrier"
@@ -469,7 +513,8 @@ def check(folder):
     shafts = level == 'ep2_outland_07' and not fx
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
-    inspect_images = station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    perimeter = level == "ep2_outland_10" and first == "forest"
+    inspect_images = perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -489,6 +534,8 @@ def check(folder):
         fixture = {'rain': 'meridian_station_windows.txt',
                    'skyNight': 'meridian_station_gi.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
+    if perimeter:
+        fixture = "meridian_night_perimeter.txt"
     if fx:
         fixture = f'meridian_night_{fx}.txt'
     if glazing:
@@ -518,6 +565,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if perimeter:
+        return dict(map=level, **verify_perimeter(measure_perimeter(values, log)))
     if fx:
         return dict(map=level, **verify_fx(measure_fx(values, log, fx), fx))
     if glazing:

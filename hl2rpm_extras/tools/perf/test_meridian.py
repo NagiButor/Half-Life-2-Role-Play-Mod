@@ -401,6 +401,15 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_perimeter_and_window_distance(self):
+        from check_meridian import verify_perimeter
+        good = dict(near=56, mid=54, far=57, noon=180, fence=25, side=24, back=25, night_gain=.697, day_gain=.956)
+        verify_perimeter(good)
+        for field, value in [('mid', 88), ('far', 32), ('noon', 92), ('back', 36), ('side', 11),
+                             ('night_gain', .52), ('day_gain', .70), ('night_gain', .83), ('night_gain', 1)]:
+            with self.assertRaises(ValueError):
+                verify_perimeter({**good, field: value})
+
     def test_upper_window_and_indirect_light(self):
         from check_meridian import verify_station_gi
         good = dict(gi=34, off=20, noon=170, dusk=115, back=35, lamp=61)

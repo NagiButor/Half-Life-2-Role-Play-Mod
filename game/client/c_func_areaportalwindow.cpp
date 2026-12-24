@@ -10,6 +10,9 @@
 #include "model_types.h"
 #include "ivrenderview.h"
 #include "engine/ivmodelinfo.h"
+#include "materialsystem/imaterial.h"
+#include "deferred/deferred_shared_common.h"
+#include "weather/c_weather_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -29,11 +32,16 @@ public:
 	virtual void	ComputeFxBlend();
 	virtual bool	IsTransparent();
 	virtual int		DrawModel( int flags );
+	virtual void	GetColorModulation( float *color ) OVERRIDE;
 	virtual bool	ShouldReceiveProjectedTextures( int flags );
 
 private:
 
 	float			GetDistanceBlend();
+	bool			HasWindowProxy();
+
+	const model_t	*m_pProxyModel = NULL;
+	bool			m_bWindowProxy = false;
 
 
 
@@ -73,6 +81,57 @@ void C_FuncAreaPortalWindow::ComputeFxBlend()
 bool C_FuncAreaPortalWindow::IsTransparent()
 {
 	return true;
+}
+
+
+// Mappers also use an areaportalwindow for doors, shutters and light
+// panels. Classify the target brush once, at the point it can be drawn.
+bool C_FuncAreaPortalWindow::HasWindowProxy()
+{
+	const model_t *model = GetModel();
+	if ( model && model != m_pProxyModel )
+	{
+		m_bWindowProxy = false;
+		m_pProxyModel = model;
+		IMaterial *mats[64] = {};
+		const int count = modelinfo->GetModelMaterialCount( model );
+		if ( count > 0 && count <= ARRAYSIZE( mats ) )
+		{
+			modelinfo->GetModelMaterials( model, count, mats );
+			for ( int i = 0; i < count; ++i )
+			{
+				if ( !mats[i] || mats[i]->IsErrorMaterial() )
+					continue;
+				const char *name = mats[i]->GetName();
+				const char *shader = mats[i]->GetShaderName();
+				if ( ( shader && V_stristr( shader, "WindowImposter" ) ) ||
+					( name && ( V_stristr( name, "dev/dev_windowportal" ) || V_stristr( name, "dev/reflectivity_" ) ||
+						V_stristr( name, "nature/blue_sky" ) || V_stristr( name, "glass/glasswindow" ) ) ) )
+				{
+					m_bWindowProxy = true;
+					break;
+				}
+			}
+		}
+	}
+	return model && m_bWindowProxy;
+}
+
+
+// The opaque end of a window fade is a view of the room captured during
+// the map build. DrawBrushModelEx supplies the entity modulation each draw,
+// overriding the window material's $color. Scale its RGB here, leaving the
+// distance fade (including portal occlusion and FOV) under engine control.
+void C_FuncAreaPortalWindow::GetColorModulation( float *color )
+{
+	BaseClass::GetColorModulation( color );
+	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() ||
+		!GetWeatherSystem() || !GetWeatherSystem()->IsActive() || !HasWindowProxy() )
+		return;
+	const float day = clamp( GetWeatherSystem()->GetEnvLightScale(), 0.0f, 1.0f );
+	const float gain = 0.44f + 0.56f * day;
+	for ( int k = 0; k < 3; ++k )
+		color[k] *= gain;
 }
 
 
