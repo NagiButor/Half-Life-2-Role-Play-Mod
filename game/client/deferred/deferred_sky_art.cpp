@@ -265,8 +265,13 @@ static bool ReadSkyFace( const char *base, int face, color32 *dest, bool hdr, bo
 
 static void BuildSkyGuide( CUtlVector<color32> &rgba, float range )
 {
-	struct Band { Vector mean, east, north; };
-	Band bands[LATITUDE + 1];
+	// Average with a positive angular kernel. A single azimuthal harmonic
+	// let the sun lift the opposite side of an overcast sky and could
+	// undershoot below zero. Only this tiny cube is used during rendering.
+	Vector samples[GUIDE_TAPS];
+	float sine[AZIMUTH], cosine[AZIMUTH];
+	for ( int j = 0; j < AZIMUTH; ++j )
+		SinCos( ( j + 0.25f ) * ( 2.0f * M_PI_F / AZIMUTH ), &sine[j], &cosine[j] );
 	static const SkyEncoding encoding;
 	float linear[256];
 	for ( int i = 0; i < 256; ++i )
@@ -277,27 +282,16 @@ static void BuildSkyGuide( CUtlVector<color32> &rgba, float range )
 	// More samples near the horizon, where the colour changes fastest.
 	for ( int i = 0; i <= LATITUDE; ++i )
 	{
-		Band &band = bands[i];
-		band.mean.Init();
-		band.east.Init();
-		band.north.Init();
 		for ( int j = 0; j < AZIMUTH; ++j )
 		{
-			float s, c;
-			SinCos( ( j + 0.25f ) * ( 2.0f * M_PI_F / AZIMUTH ), &s, &c );
 			const color32 &src = rgba[i * AZIMUTH + j];
 			Vector col( linear[src.r], linear[src.g], linear[src.b] );
 			col *= src.a * ( range / 255.0f );
 			const float peak = Max( col.x, Max( col.y, col.z ) );
 			if ( peak > 2.0f )
 				col *= 2.0f / peak;
-			band.mean += col;
-			band.east += col * c;
-			band.north += col * s;
+			samples[i * AZIMUTH + j] = col;
 		}
-		band.mean *= 1.0f / AZIMUTH;
-		band.east *= 1.65f / AZIMUTH;
-		band.north *= 1.65f / AZIMUTH;
 	}
 	CUtlVector<color32> guide;
 	guide.SetCount( 6 * GUIDE_SIZE * GUIDE_SIZE );
@@ -309,9 +303,29 @@ static void BuildSkyGuide( CUtlVector<color32> &rgba, float range )
 		VectorNormalize( ray );
 		const float t = sqrtf( clamp( ray.z, 0.0f, 1.0f ) ) * LATITUDE;
 		const int lo = Min( (int)t, (int)LATITUDE - 1 );
-		const Band &a = bands[lo], &b = bands[lo + 1];
-		Vector value = Lerp( t - lo, a.mean + ray.x * a.east + ray.y * a.north,
-			b.mean + ray.x * b.east + ray.y * b.north );
+		// Continue the horizon below z=0. Above it the width gradually
+		// grows towards the pole, where every longitude has equal weight.
+		if ( ray.z < 0.0f )
+		{
+			ray.z = 0.0f;
+			VectorNormalize( ray );
+		}
+		const float radius = sqrtf( ray.x * ray.x + ray.y * ray.y );
+		const Vector *lower = samples + lo * AZIMUTH;
+		const Vector *upper = lower + AZIMUTH;
+		Vector a( 0, 0, 0 ), b( 0, 0, 0 );
+		float weightSum = 0.0f;
+		for ( int j = 0; j < AZIMUTH; ++j )
+		{
+			const float d = ray.x * cosine[j] + ray.y * sine[j];
+			const float w = 1.0f - 0.5f * ( radius - d );
+			const float w4 = Square( Square( w ) );
+			const float weight = Square( Square( w4 ) );
+			a += lower[j] * weight;
+			b += upper[j] * weight;
+			weightSum += weight;
+		}
+		const Vector value = Lerp( t - lo, a, b ) * ( 1.0f / weightSum );
 		guide[i].r = encoding.Channel( value.x * 0.5f );
 		guide[i].g = encoding.Channel( value.y * 0.5f );
 		guide[i].b = encoding.Channel( value.z * 0.5f );
