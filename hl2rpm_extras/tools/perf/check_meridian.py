@@ -663,6 +663,35 @@ def check_wire_perf(timeline, log):
                 late=sum(t["late_frames"] for t in normal))
 
 
+def measure_clock_cut(image):
+    from PIL import ImageChops, ImageFilter, ImageStat
+    # The pole silhouettes against a brick wall, away from the bright sky.
+    # Detect thin positive residuals independently of the exposure level.
+    pole = image.crop((948, 366, 1060, 545)).convert("L")
+    branches = image.crop((1100, 320, 1254, 553)).convert("L")
+
+    def count(region):
+        background = region.filter(ImageFilter.MedianFilter(size=13))
+        return sum(ImageChops.subtract(region, background).histogram()[41:])
+
+    return dict(wall=ImageStat.Stat(pole).median[0], pole=count(pole), branches=count(branches))
+
+
+def verify_clock_cut(values):
+    result = {}
+    for mode in ("base", "static", "nofilter", "fxaa"):
+        night, day = values[mode + "night"], values[mode + "hold"]
+        require(15 <= night["wall"] <= 65 and day["wall"] >= night["wall"] + 52,
+                f"{mode}: expected a visible daylight change")
+        for step in ("dusk", "after", "end"):
+            m = values[mode + step]
+            require(abs(m["wall"] - night["wall"]) < 18, f"{mode}/{step}: residual daylight")
+            require(m["pole"] < 70 and m["branches"] < 155, f"{mode}/{step}: bright edge history {m}")
+        result[mode] = {k: max(values[mode + t][k] for t in ("dusk", "after", "end"))
+                        for k in ("pole", "branches")}
+    return result
+
+
 def measure_steps(images):
     """Compare flat pavement and 12-unit treads with the same material."""
     from math import radians, sin, cos
@@ -1037,6 +1066,7 @@ def check(folder):
     station = level == 'd1_trainstation_02'
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
+    clock_cut = station and first == "basenight"
     if level == "ep2_outland_07" and first == "empty":
         log = (root / 'hl2rpm' / 'console.log').read_text(encoding='utf-8', errors='replace')
         return dict(map=level, **check_wire_perf(meta.get("timeline", []), log))
@@ -1085,7 +1115,8 @@ def check(folder):
     if ravenholm:
         fixture = 'meridian_ravenholm.txt'
     if station:
-        fixture = {'rain': 'meridian_station_windows.txt',
+        fixture = {'basenight': 'meridian_clock_cut.txt',
+                   'rain': 'meridian_station_windows.txt',
                    'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
                    'stonenormal': 'meridian_station_flux.txt',
@@ -1119,6 +1150,8 @@ def check(folder):
         fixture = "meridian_canals_edge.txt"
     if metal:
         fixture = "meridian_canals_metal.txt"
+    if clock_cut:
+        require((meta["width"], meta["height"]) == (1920, 1080), "Clock cut requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -1140,12 +1173,16 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if cavity or wire or steps_map:
+            if clock_cut:
+                values[label] = measure_clock_cut(image)
+            elif cavity or wire or steps_map:
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if clock_cut:
+        return dict(map=level, **verify_clock_cut(values))
     if aa_modes:
         return dict(map=level, **measure_aa_modes(values, log, route, meta["width"], meta["height"]))
     if cavity:

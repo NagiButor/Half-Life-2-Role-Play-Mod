@@ -629,6 +629,14 @@ void DeferredPostFX_ResetTAA()
 	s_nMoved = 0;
 }
 
+void DeferredPostFX_LightingCut()
+{
+	// Keep focus, dialogue state and object poses. The depth and radiance
+	// history pair and the exposure meter must seed from the new lighting.
+	s_bResetAdaptation = true;
+	s_bTAAHistoryValid = false;
+}
+
 void DeferredPostFX_Reset()
 {
 	s_bResetAdaptation = true;
@@ -1709,8 +1717,12 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	const bool bSameSize = ( w == s_iTAALastW && h == s_iTAALastH );
 	const bool bTeleported = s_bHaveTAAPrevMat && ( ( s_vecTAACurCamPos - s_vecTAAPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bFovChanged = s_bHaveTAAPrevMat && ( fabsf( s_flTAACurFov - s_flTAAPrevFov ) > 0.5f );
+	static float lastJitter = -1.0f;
+	const float jitter = r_deferred_taa_jitter.GetFloat();
+	const bool samplingChanged = fabsf( jitter - lastJitter ) > 0.001f;
+	lastJitter = jitter;
 	const bool bHistoryValid = s_bTAAHistoryValid && s_bHaveTAAPrevMat && bConsecutive && bSameSize && !bTeleported &&
-		lastHDR == bHDRScene && lastAlphaDepth == alphaDepth &&
+		!samplingChanged && lastHDR == bHDRScene && lastAlphaDepth == alphaDepth &&
 		!bFovChanged && s_iPrevTAADebug == r_deferred_taa_debug.GetInt() && DotProduct( s_vecTAAPrevCamFwd, s_vecTAACurCamFwd ) > 0.5f;
 	const bool stationary = bHistoryValid && s_vecTAAPrevCamPos == s_vecTAACurCamPos && s_matTAAPrevW2S == s_matTAACurW2S;
 	s_nTAAStillFrames = stationary ? Min( 64, s_nTAAStillFrames + 1 ) : 0;

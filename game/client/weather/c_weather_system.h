@@ -74,6 +74,8 @@ public:
 	// HL2RPM dev: how wet the ground is right now (tests without waiting for the rain)
 	void SetWetness( float flWetness, float flPuddles ) { m_flWetness = clamp( flWetness, 0.0f, 1.0f ); m_flPuddles = clamp( flPuddles, 0.0f, m_flWetness ); }
 	const Vector &GetMoonDir() const { return m_vecMoonDir; }
+	// Called once before the deferred main view. True after a lighting cut.
+	bool SyncSunForMainView();
 	const Vector &GetSunDir() const { return m_vecSunDir; }
 	Vector2D GetWindDir() const { return m_vecWindDir; }
 	// how far the wind carries the rain sideways per unit fallen (trees and grass lean by it)
@@ -128,6 +130,7 @@ private:
 
 	// celestial
 	Vector m_vecSunDir;
+	Vector m_vecLastViewSun;
 	float m_flSunAltitude;
 	Vector m_vecMoonDir;
 	float m_flNightFactor;

@@ -1,0 +1,25 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 60; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0;sv_weather_skyprofile;sv_world_status;cl_weather_state;mat_info;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;cl_weather_tour_step 1.4;r_hl2rpm_exposure_tau_dark .3;r_hl2rpm_exposure_tau_bright .3;r_deferred_taa_jitter 1;r_deferred_probe_trace 0;setpos -2480 -2538 16;setang -14 3 0;r_hl2rpm_exposure_debug 0
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_basenight
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_baseday
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_basehold
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_basedusk
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_baseafter
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_baseend
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_staticnight
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_staticday
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_statichold
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_staticdusk
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_staticafter
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 4;r_deferred_taa_jitter 0;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_staticend
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_nofilternight
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_nofilterday
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_nofilterhold
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_nofilterdusk
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_nofilterafter
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 0;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_nofilterend
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_fxaanight
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_fxaaday
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 13;cl_weather_state;echo BENCH_fxaahold
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_fxaadusk
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_fxaaafter
+shot|setpos -2480 -2538 16;setang -14 3 0;r_deferred_aa 1;r_deferred_taa_jitter 1;sv_timecycle_set_time 23;cl_weather_state;echo BENCH_fxaaend

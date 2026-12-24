@@ -93,6 +93,7 @@ bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCente
 void WeatherRender_OnRainMapRendered( const VMatrix &matWorldToTexture, const Vector &vecCenter, float flSize, float flZFar );
 
 void WeatherRender_LevelInit();
+void WeatherRender_LightingCut();
 
 // the map's 3D skybox fog color is for its static daylight: replaced by the weather
 // fog (gamma space) when the dynamic weather runs; false otherwise

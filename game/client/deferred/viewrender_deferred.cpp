@@ -5011,14 +5011,20 @@ void CDeferredViewRender::Shutdown()
 
 void DeferredWaterTargets_Invalidate();
 
+static void InvalidateGlobalLighting()
+{
+	s_bGlobalLightSmoothed = false;
+	s_bSkyLightStateValid = false;
+	s_bCsmLightStateValid = false;
+	s_bCsmSunSnapValid = false;
+	s_bSunSnapCamValid = false;
+}
+
 void CDeferredViewRender::LevelInit()
 {
 	BaseClass::LevelInit();
 
-	s_bGlobalLightSmoothed = false;
-	s_bCsmLightStateValid = false;
-	s_bCsmSunSnapValid = false;
-	s_bSunSnapCamValid = false;
+	InvalidateGlobalLighting();
 	m_bMainViewVisDirty = true;
 	s_bSky3dProjValid = false;
 	s_bMainCommonValid = false;
@@ -8405,6 +8411,13 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	bool bHDRScene = false;
 	if ( bProfFrame && saveRenderTarget == NULL && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
 	{
+		if ( GetWeatherSystem()->SyncSunForMainView() )
+		{
+			InvalidateGlobalLighting();
+			ResetCascadeDelay();
+			WeatherRender_LightingCut();
+			DeferredPostFX_LightingCut();
+		}
 		FitMovingWaterClip( worldView );
 		if ( DeferredHDRScene_IsActive() && DeferredPostFX_IsActive() )
 		{

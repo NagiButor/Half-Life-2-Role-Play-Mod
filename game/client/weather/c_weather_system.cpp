@@ -155,6 +155,7 @@ C_WeatherSystem::C_WeatherSystem() : CAutoGameSystemPerFrame( "C_WeatherSystem" 
 	m_flBlend = 1.0f;
 
 	m_vecSunDir.Init( 0, 0, 1 );
+	m_vecLastViewSun.Init();
 	m_flSunAltitude = 90.0f;
 	m_vecMoonDir.Init( 0, 0, -1 );
 	m_flNightFactor = 0.0f;
@@ -216,6 +217,7 @@ void C_WeatherSystem::LevelInitPreEntity()
 void C_WeatherSystem::LevelInitPostEntity()
 {
 	s_WeatherCell.Load( engine->GetLevelName() );
+	m_vecLastViewSun.Init();
 	m_iLastSerial = -1;
 	m_iSkyProfile = SKYPROFILE_NONE;
 	m_bSkyPresetLocked = false;
@@ -516,6 +518,36 @@ float C_WeatherSystem::GetEffectiveSkyProfileWeight() const
 // ---------------------------------------------------------------------------
 // Sun & moon
 // ---------------------------------------------------------------------------
+// Clock updates and the networked sun can arrive one frame apart. Cut
+// history on the actual direction change used by GetState(), once, even
+// if the clock wrapped through midnight. Use the sun before substitution
+// of the moon so ordinary dusk and dawn keep their smooth transition.
+bool C_WeatherSystem::SyncSunForMainView()
+{
+	CDeferredLightGlobal *global = GetGlobalLight();
+	if ( !m_bActive || !global )
+	{
+		const bool hadSun = !m_vecLastViewSun.IsZero();
+		m_vecLastViewSun.Init();
+		return hadSun;
+	}
+
+	Vector forward;
+	AngleVectors( global->GetAbsAngles(), &forward );
+	const Vector sun = -forward;
+	const float cosine = DotProduct( sun, m_vecLastViewSun );
+	m_vecLastViewSun = sun;
+	if ( cosine >= 0.999f ) // Less than ~2.6 degrees in one rendered frame.
+		return false;
+
+	// Update the moon, tint and night factor from exactly the angles that
+	// the lighting pass will use, regardless of client simulation order.
+	UpdateCelestial();
+	DevMsg( "[lighting-cut] frame=%d cosine=%.6f altitude=%.3f night=%.3f\n",
+		gpGlobals->framecount, cosine, m_flSunAltitude, m_flNightFactor );
+	return true;
+}
+
 void C_WeatherSystem::UpdateCelestial()
 {
 	CDeferredLightGlobal *pGlobal = GetGlobalLight();

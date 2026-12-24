@@ -29,6 +29,7 @@ void DeferredPostFX_Shutdown();	// the client goes away: the procedural texture 
 void DeferredPostFX_Reset();
 void DeferredPostFX_SetSMAAInputs( ITexture *edges, ITexture *blend );
 void DeferredPostFX_ResetTAA();
+void DeferredPostFX_LightingCut();
 
 // Linear FP16 HDR Temporal Anti-Aliasing (TAA):
 //   - Call DeferredPostFX_ApplyTAAJitter() on worldView BEFORE SetupMain3DView / ProcessDeferredGlobals

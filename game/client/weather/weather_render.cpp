@@ -599,7 +599,7 @@ float WeatherRender_GetSkyboxFogMaxDensity()
 	return Lerp( flFogT, 0.58f, 0.90f ) * s_flWeatherFogMaxDensity;
 }
 
-void WeatherRender_LevelInit()
+void WeatherRender_LightingCut()
 {
 	s_CloudCache.valid = false;
 	s_bSunScreenValid = false;
@@ -608,17 +608,23 @@ void WeatherRender_LevelInit()
 	s_bCloudUseCheckerThisFrame = false;
 	s_flPrevCloudCov = -1.0f;
 	s_flPrevCloudDark = -1.0f;
+	s_nShaftFrame = -1;
+	g_bForceSkyIBLRebuild = true;
+	s_bWeatherFogColorValid = false;
+	s_bCommittedGlobalLightValid = false;
+}
+
+void WeatherRender_LevelInit()
+{
+	WeatherRender_LightingCut();
 	s_bLoggedWetScratch = false;
 	g_iSSRLastPixels = -1;
 	for ( int q = 0; q < kNumSSROccQueries; q++ )
 		g_bSSROccInFlight[q] = false;
 	g_bRainMapValid = false;
 	g_flRainMapTime = -100.0f;
-	g_bForceSkyIBLRebuild = true;
-	s_bWeatherFogColorValid = false;
 	s_vecWeatherFogParams.Init();
 	s_flWeatherAerialDensity = 0.0f;
-	s_bCommittedGlobalLightValid = false;
 	s_bMainViewShaftsVisible = true;
 }
 

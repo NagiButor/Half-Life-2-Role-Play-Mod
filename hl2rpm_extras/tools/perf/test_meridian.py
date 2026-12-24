@@ -588,6 +588,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_clock_cut_checks_daylight_and_silhouettes(self):
+        from check_meridian import verify_clock_cut
+        good = {mode + step: dict(wall=135 if step in ("day", "hold") else 39, pole=6, branches=18)
+                for mode in ("base", "static", "nofilter", "fxaa")
+                for step in ("night", "day", "hold", "dusk", "after", "end")}
+        verify_clock_cut(good)
+        for label, change in (("basehold", dict(wall=38)), ("basedusk", dict(pole=642)),
+                              ("staticend", dict(branches=1600)), ("fxaaafter", dict(wall=80))):
+            with self.assertRaises(ValueError):
+                verify_clock_cut({**good, label: {**good[label], **change}})
+
     def test_puddles_require_support_at_the_receiver_height(self):
         from check_meridian import verify_steps
         m = {k: dict(top=4.0, near=27.0, flat=34.0) for k in ("full", "tight", "large", "widest", "smallest", "return")}
