@@ -6186,8 +6186,30 @@ static bool CopySceneToSceneHalf( const CViewSetup &view, bool bCommitAsSceneCop
 // per pixel, whatever mat_antialias says. Thin geometry (the ribs of corrugated metal, roof
 // trims, railings, wires) became dotted lines that crawled while the player walked (turning
 // hides it: the engine's motion blur). FXAA smooths the final frame instead.
-static ConVar r_deferred_aa( "r_deferred_aa", "3", FCVAR_ARCHIVE,
-	"Deferred AA: 0 off, 1 FXAA, 2 SMAA 1x, 3 full temporal AA, 4 compact temporal AA", true, 0, true, 4 );
+extern ConVar r_deferred_aa; // deferred_rt.cpp
+static ConVar r_deferred_aa_info( "r_deferred_aa_info", "0", 0,
+	"Log the requested and resolved AA modes, actual TAA history and motion storage once a second" );
+
+// Snapshot the main view's resolve for the graphics page. This is also
+// correct while the user edits a pending preset or the device has fallen
+// back to a spatial mode. VGUI never needs to hold a render target.
+static int s_nResolvedAA = -1;
+static int s_nAAFrame = -1;
+int DeferredAA_GetLastMode( int &historyWidth, int &historyHeight )
+{
+	historyWidth = historyHeight = 0;
+	if ( s_nAAFrame < 0 || gpGlobals->framecount < s_nAAFrame || gpGlobals->framecount - s_nAAFrame > 3 )
+		return -1;
+	if ( s_nResolvedAA >= 3 )
+	{
+		ITexture *history = GetDefRT_TAAHist( 0 );
+		if ( !history )
+			return -1;
+		historyWidth = history->GetActualWidth();
+		historyHeight = history->GetActualHeight();
+	}
+	return s_nResolvedAA;
+}
 
 static void DrawDeferredFXAA( const CViewSetup &view, bool useFXAA, ITexture *pSourceTex )
 {
@@ -8340,13 +8362,18 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 				worldView.height = iFrameH;
 			}
 		}
-		else if ( DeferredRenderScale_IsActive() )
+		else if ( DeferredRenderScale_IsActive() || r_deferred_aa.GetInt() >= 3 )
 		{
 			int iFrameW, iFrameH;
 			DeferredRenderScale_GetFrameSize( iFrameW, iFrameH );
-			if ( iFrameW < view.width || iFrameH < view.height )
+			// At native resolution the old LDR path drew straight to the
+			// backbuffer, silently substituting FXAA for both TAA modes.
+			ITexture *scene = GetDefRT_Scene();
+			const bool nativeAA = r_deferred_aa.GetInt() >= 3 && iFrameW == view.width && iFrameH == view.height;
+			if ( scene && !scene->IsError() && iFrameW >= 2 && iFrameH >= 2
+				&& ( nativeAA || iFrameW < view.width || iFrameH < view.height ) )
 			{
-				pSceneRT = GetDefRT_Scene();
+				pSceneRT = scene;
 				worldView.x = 0;
 				worldView.y = 0;
 				worldView.width = iFrameW;
@@ -8494,7 +8521,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		}
 		pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_COVERAGE, coveragePhase );
 	}
-	DeferredMotion_Enable( bWantTAA && bHDRScene );
+	DeferredMotion_Enable( bWantTAA );
 	ViewDrawSceneDeferred( worldView, nClearFlags, VIEW_MAIN, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
 	DeferredMotion_Enable( false );
 	if ( coveragePhase )
@@ -8684,11 +8711,34 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 
 	// 3) Post-Tonemap Anti-Aliasing (r_deferred_aa: 2 = 3-pass SMAA 1x + edge-protected CAS w/ FXAA fallback,
 	//    1 = crisp FXAA 3.11 Q29 + CAS, 0 = CAS sharpen only) at full native backbuffer resolution.
+	bool bRanSMAA = false;
 	if ( bDoPostFXAAOrCAS )
 	{
 		GPUPROF_SCOPE( "aa" );
-		if ( !bSMAA || !DeferredPostFX_DrawSMAA( postView, pDirectFXAASource ) )
+		bRanSMAA = bSMAA && DeferredPostFX_DrawSMAA( postView, pDirectFXAASource );
+		if ( !bRanSMAA )
 			DrawDeferredFXAA( postView, bFXAA || bSMAA, pDirectFXAASource );
+	}
+
+	if ( bProfFrame && !saveRenderTarget && worldView.m_eStereoEye == STEREO_EYE_MONO && !building_cubemaps.GetBool() )
+	{
+		s_nAAFrame = gpGlobals->framecount;
+		s_nResolvedAA = bTAARan ? iAAMode : bRanSMAA ? 2 : ( bFXAA || bSMAA ) ? 1 : 0;
+	}
+
+	if ( bProfFrame && !saveRenderTarget && r_deferred_aa_info.GetBool() )
+	{
+		static float nextReport = 0.0f;
+		if ( gpGlobals->realtime >= nextReport || gpGlobals->realtime + 1.0f < nextReport )
+		{
+			nextReport = gpGlobals->realtime + 1.0f;
+			ITexture *history = GetDefRT_TAAHist( 0 );
+			ITexture *spec = GetDefRT_Specular();
+			Msg( "[aa] requested=%d active=%d frame=%dx%d history=%dx%d depth=%d motion16=%d\n",
+				r_deferred_aa.GetInt(), s_nResolvedAA, worldView.width, worldView.height,
+				history ? history->GetActualWidth() : 0, history ? history->GetActualHeight() : 0,
+				GetDefRT_TAADepthPrev() ? 1 : 0, spec && spec->GetImageFormat() == IMAGE_FORMAT_RGBA16161616 ? 1 : 0 );
+		}
 	}
 
 	if ( g_pIntroData && bProfFrame && !saveRenderTarget && !building_cubemaps.GetBool() && r_deferred_intro.GetBool() )

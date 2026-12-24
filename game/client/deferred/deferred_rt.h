@@ -10,6 +10,7 @@ void InitDeferredRTs( bool bInitial = false );
 void RequestDeferredRTRefresh( bool bFrameSetting = false );
 void ServiceDeferredRTRefresh();
 void DeferredRTContentsInvalidated();
+int DeferredAA_GetLastMode( int &historyWidth, int &historyHeight );
 
 // HL2RPM: render scale & Linear FP16 HDR scene target (_rt_hl2rpm_scene / _rt_hl2rpm_scenecopy).
 // When HDR scene is active (default), the 3D view renders in linear RGBA16F both at 1.0x native
@@ -18,13 +19,13 @@ bool DeferredRenderScale_IsActive();
 bool DeferredHDRScene_IsActive();
 void DeferredRenderScale_GetFrameSize( int &w, int &h );	// the 3D frame (the back buffer when not scaled)
 float DeferredRenderScale_GetScale();						// frame width / back buffer width (1 when not scaled)
-ITexture *GetDefRT_Scene();									// the 3D scene RT (RGBA16F HDR or scaled LDR), else NULL
+ITexture *GetDefRT_Scene();									// the 3D scene RT (RGBA16F HDR, scaled or temporal LDR), else NULL
 ITexture *GetDefRT_SceneCopy();								// matching copy of it for DoF, SSR, Glass, SSGI, refract blit
 ITexture *GetDefRT_SceneHalf();								// half-res (S/2) bilinear scene copy for SSGI, SSR, REFLECTVIEW, bloom_pre
 ITexture *GetDefRT_PostLDR();								// 32-bit RGBA8888 post-tonemap intermediate for FXAA/SMAA (alpha carries packed luma)
 ITexture *GetDefRT_SMAAEdges();								// 32-bit RGBA8888 SMAA 1x pass-0 edge buffer (shares main depth-stencil)
 ITexture *GetDefRT_SMAABlend();								// 32-bit RGBA8888 SMAA 1x pass-1 blending weight buffer (shares main depth-stencil)
-ITexture *GetDefRT_TAAHist( int index );					// Frame-sized FP16 HDR ping-pong TAA history targets (0 / 1)
+ITexture *GetDefRT_TAAHist( int index );					// Native or scaled TAA histories (0 / 1), FP16 for HDR
 ITexture *GetDefRT_TAADepthPrev();							// Frame-sized R32F previous-frame linear depth for TAA disocclusion rejection
 // a render target the size of the 3D frame / iDivisor (1 or 4) - what the deferred passes draw
 ITexture *CreateFrameSizedRT( const char *pszName, int iDivisor, int iFormat, int iDepth, unsigned int nFlags );

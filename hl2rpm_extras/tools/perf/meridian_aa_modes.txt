@@ -1,0 +1,19 @@
+# Native, scaled, HDR and LDR. Read matched frames after mode changes.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;sv_timecycle_set_time 13;r_deferred_aa_info 1;r_deferred_live_resize 1;setpos -240 960 848;setang -23 72 0;mat_queue_mode 2
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aacompact
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 2;echo BENCH_aasmaa
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 1;echo BENCH_aafxaa
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 0;echo BENCH_aaraw
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 3;echo BENCH_aafull
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 0;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 3;echo BENCH_aataaLdr
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 0;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 1;echo BENCH_aafxLdr
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 0;r_hl2rpm_post 0;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aabypass
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 0;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aahdrOff
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aahdrOn
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 0;echo BENCH_aaoff
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 0;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 3;echo BENCH_aascaled
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 0;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 1;echo BENCH_aaoffLdr
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.5;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aahalf
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 0;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aanoMotion
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 0;r_deferred_aa 3;echo BENCH_aanoUpsample
+shot|setpos -240 960 848;setang -23 72 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_hl2rpm_post 1;r_deferred_motion 1;r_deferred_taau 1;r_deferred_aa 4;echo BENCH_aaback

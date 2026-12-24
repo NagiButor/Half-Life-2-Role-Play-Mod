@@ -266,18 +266,18 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
 			static ConVarRef aaMode( "r_deferred_aa", true );
-			const bool compact = iPass == 0 && !GetDeferredExt()->GetTexture_TAADepthPrev() &&
-				aaMode.IsValid() && aaMode.GetInt() == 4;
+			const bool alphaDepth = iPass == 0 && !GetDeferredExt()->GetTexture_TAADepthPrev();
+			const bool compact = iPass == 0 && aaMode.IsValid() && aaMode.GetInt() == 4;
 			int reproject = 0;
 			if ( compact )
 			{
 				const taaData_t &data = GetDeferredExt()->GetTAAData();
-				if ( data.matPrevW2S[2][0] < 0.5f )
+				if ( !alphaDepth || data.matPrevW2S[2][0] < 0.5f )
 					reproject = data.vecPrevCamFwd.w > 0.5f ? 2 : 1;
 			}
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( COMPACT, compact );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( REPROJECT, reproject );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEPTH_ALPHA, iPass == 0 && !GetDeferredExt()->GetTexture_TAADepthPrev() );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEPTH_ALPHA, alphaDepth );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );

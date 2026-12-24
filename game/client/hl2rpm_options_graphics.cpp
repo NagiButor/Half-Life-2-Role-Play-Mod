@@ -1927,6 +1927,25 @@ static bool SetScaleDescription( Label *label, float scale, bool inLevel )
 	return true;
 }
 
+static bool SetAADescription( Label *label )
+{
+	if ( !g_pVGuiLocalize )
+		return false;
+	int w, h;
+	const int mode = DeferredAA_GetLastMode( w, h );
+	if ( mode < 0 || mode >= ARRAYSIZE( s_DeferredAAChoices ) )
+		return false;
+	const wchar_t *name = g_pVGuiLocalize->Find( s_DeferredAAChoices[mode].pszLabel );
+	const wchar_t *format = g_pVGuiLocalize->Find( w > 0 ? "#HL2RPM_Gfx_AAHistory" : "#HL2RPM_Gfx_AAActive" );
+	if ( !name || !format )
+		return false;
+	wchar_t size[32], text[180];
+	V_snwprintf( size, ARRAYSIZE( size ), L"%d \u00d7 %d", w, h );
+	g_pVGuiLocalize->ConstructString( text, sizeof( text ), format, 2, name, size );
+	label->SetText( text );
+	return true;
+}
+
 static bool SetLocalProbeDescription( Label *label, const DeferredInspection &info )
 {
 	if ( !g_pVGuiLocalize )
@@ -1984,9 +2003,8 @@ void CHL2RPMGraphicsPage::UpdateDependencies()
 			{
 				if ( s == GFXD_RENDERSCALE && SetScaleDescription( m_pDescLabels[s], GetChoiceValue( s ), inLevel ) )
 					continue;
-				if ( s == GFXD_AA && GetChoiceValue( s ) >= 3 && ( !post || GetChoiceValue( GFXD_HDR_SCENE ) < 0.5f ) &&
-					GetChoiceValue( GFXD_RENDERSCALE ) >= 0.995f )
-					reason = "#HL2RPM_Gfx_AAFallback";
+				if ( s == GFXD_AA && inLevel && SetAADescription( m_pDescLabels[s] ) )
+					continue;
 				if ( s == GFXD_HDR_SCENE && GetChoiceValue( s ) > 0.0f && !post )
 					reason = "#HL2RPM_Gfx_NeedPost";
 				if ( inLevel && s == GFXD_LOCAL_PROBE && GetChoiceValue( s ) > 0.0f &&

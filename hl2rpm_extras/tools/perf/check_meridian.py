@@ -753,6 +753,48 @@ def verify_flood(m):
     return m
 
 
+def aa_layout(mode, scale, hdr, motion, upsample, width, height):
+    """Actual input, history, extra depth and motion storage in this mode."""
+    temporal = mode >= 3
+    frame = (int(width * scale + .5) & ~1, int(height * scale + .5) & ~1)
+    history = (width, height) if hdr and upsample else frame
+    return (mode, mode, *frame, *(history if temporal else (0, 0)),
+            int(temporal and not hdr), int(temporal and hdr and motion))
+
+
+def measure_aa_modes(images, log, route, width, height):
+    from PIL import ImageStat
+
+    blocks = re.split(r"^BENCH_(\w+)", log, flags=re.M)
+    by_tag = dict(zip(blocks[1::2], blocks[2::2]))
+    regex = (r"^\[aa\] requested=(\d+) active=(\d+) frame=(\d+)x(\d+) "
+             r"history=(\d+)x(\d+) depth=(\d+) motion16=(\d+)")
+    report = {}
+    for flags, cmd in route:
+        if "shot" not in flags:
+            continue
+        tag = re.search(r"BENCH_(\w+)", cmd)[1]
+        options = dict(re.findall(r"\b(r_\w+)\s+([\d.]+)", cmd))
+        expected = aa_layout(int(options["r_deferred_aa"]), float(options["r_hl2rpm_renderscale"]),
+                             int(options["r_hl2rpm_hdr_scene"]), int(options["r_deferred_motion"]),
+                             int(options["r_deferred_taau"]), width, height)
+        samples = re.findall(regex, by_tag.get(tag, ""), re.M)
+        require(len(samples) >= 2, f"Missing AA diagnostics at {tag}")
+        actual = tuple(map(int, samples[-1]))
+        require(expected == actual, f"{tag} expected {expected}, got {actual}")
+        stats = ImageStat.Stat(images[tag].convert("L"))
+        if options.get("r_deferred_taa_debug") == "1":
+            # At rest the vectors should be nearly black. In particular, an
+            # FXAA fallback would leave the ordinary colour image on screen.
+            require(stats.mean[0] < 3 and stats.stddev[0] < 10, f"Unexpected camera motion or no TAA at {tag}")
+        else:
+            require(8 < stats.mean[0] < 245 and stats.stddev[0] > 9, f"Invalid image at {tag}")
+        report[tag] = round(stats.mean[0], 2)
+    if "aacompact" in report:
+        require(abs(report["aacompact"] - report["aaback"]) < 5, "Image changed after restoring AA")
+    return report
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -762,6 +804,7 @@ def check(folder):
     station = level == 'd1_trainstation_02'
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
+    aa_modes = level == "ep2_outland_06" and first in ("aacompact", "aaldr3step0")
     cavity = level == "ep2_outland_06" and first == "cavity"
     corridor = level == 'ep2_outland_06' and first == 'lit'
     fx = {("ep2_outland_06", "projector23v1"): "barrier",
@@ -778,7 +821,7 @@ def check(folder):
     flare = level == "ep2_outland_10" and first == "arrival23glow1"
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
-    inspect_images = (flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -789,6 +832,8 @@ def check(folder):
         fixture = 'meridian_shafts.txt'
         if first == 'tilt39_1':
             fixture = 'meridian_pitch.txt'
+    if aa_modes:
+        fixture = "meridian_aa_modes.txt" if first == "aacompact" else "meridian_aa_vectors.txt"
     if cavity:
         require((meta["width"], meta["height"]) == (1920, 1080), "Cavity test requires 1920x1080")
         fixture = "meridian_cavity.txt"
@@ -850,6 +895,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if aa_modes:
+        return dict(map=level, **measure_aa_modes(values, log, route, meta["width"], meta["height"]))
     if cavity:
         return dict(map=level, **verify_cavity(measure_cavity(values, log)))
     if flood:

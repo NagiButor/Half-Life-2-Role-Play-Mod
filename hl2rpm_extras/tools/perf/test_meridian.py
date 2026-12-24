@@ -510,6 +510,15 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify_cavity({**good, **change})
 
+    def test_temporal_history_tracks_the_actual_mode(self):
+        from check_meridian import aa_layout
+        for mode in (0, 1, 2):
+            self.assertEqual(aa_layout(mode, .75, 1, 1, 1, 1920, 1080),
+                             (mode, mode, 1440, 810, 0, 0, 0, 0))
+        self.assertEqual(aa_layout(3, 1, 0, 1, 1, 1920, 1080), (3, 3, 1920, 1080, 1920, 1080, 1, 0))
+        self.assertEqual(aa_layout(4, .75, 1, 1, 1, 1920, 1080), (4, 4, 1440, 810, 1920, 1080, 0, 1))
+        self.assertEqual(aa_layout(3, .75, 1, 0, 0, 1920, 1080), (3, 3, 1440, 810, 1440, 810, 0, 0))
+
     def test_moving_water_preserves_local_fog_and_restores_weather(self):
         from check_meridian import verify_flood
         good = dict(dive=(10, 47, 47), boundary=(21, 52, 53), ladder=(11, 58, 59),

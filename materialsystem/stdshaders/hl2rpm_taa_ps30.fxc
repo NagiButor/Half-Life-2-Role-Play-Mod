@@ -15,7 +15,8 @@
 // DYNAMIC: "REPROJECT" "0..2"
 // SKIP: $REPROJECT && !$COMPACT
 // 0 includes moving surfaces, 1 camera motion only, 2 identical cameras.
-// SKIP: $COMPACT && (!$DEPTH_ALPHA || $PASS)
+// Separate LDR depth has no motion payload. The depth copy is shared by both quality levels.
+// SKIP: $COMPACT && ($PASS || (!$DEPTH_ALPHA && !$REPROJECT))
 // SKIP: $PASS && $DEPTH_ALPHA
 
 #include "common_ps_fxc.h"
@@ -76,7 +77,9 @@ float HistoryZ( float2 uv )
 
 float3 SanitizeColor( float3 c )
 {
-#if COMPACT
+#if !DEPTH_ALPHA
+	return saturate( c );
+#elif COMPACT
 	return saturate( c * ( 1.0f / 64.0f ) ) * 64.0f;
 #else
 	c = ( c >= 0.0f ) ? c : float3( 0.0f, 0.0f, 0.0f );
@@ -93,18 +96,26 @@ float TAALuma( float3 c )
 // prevents bright specular highlights / fireflies from dominating temporal accumulation or causing flicker.
 float3 ToWorkingSpace( float3 c )
 {
+#if !DEPTH_ALPHA
+	return c;
+#else
 #if !COMPACT
 	if ( g_vecTAAParams0.w <= 0.5f ) return c;
 #endif
 	return c / ( 1.0f + TAALuma( c ) );
+#endif
 }
 
 float3 FromWorkingSpace( float3 c )
 {
+#if !DEPTH_ALPHA
+	return saturate( c );
+#else
 #if !COMPACT
 	if ( g_vecTAAParams0.w <= 0.5f ) return saturate( c );
 #endif
 	return c / max( 1.0f - TAALuma( c ), 0.015f );
+#endif
 }
 
 float3 RGBToYCoCg( float3 rgb )
@@ -550,7 +561,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 #endif
 	float3 current = cMC;
-#if COMPACT
+#if COMPACT && DEPTH_ALPHA
 	// The history buffer already matches the screen. Reuse our five source
 	// taps here instead of running a separate post filter over all pixels.
 	// Sharpen only the arriving sample; sharpening history causes feedback.

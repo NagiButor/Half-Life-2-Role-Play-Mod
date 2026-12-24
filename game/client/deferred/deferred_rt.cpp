@@ -139,19 +139,29 @@ static void OnRenderScaleChanged( IConVar *var, const char *pOldValue, float flO
 		return;
 	RequestDeferredRTRefresh( true );
 }
+// Only TAA needs frame history. Switching modes within the spatial or
+// temporal family does not require a device allocation.
+static void OnAAModeChanged( IConVar *var, const char *, float oldValue )
+{
+	if ( ( static_cast<ConVar *>( var )->GetInt() >= 3 ) != ( oldValue >= 3.0f ) )
+		RequestDeferredRTRefresh( true );
+}
+ConVar r_deferred_aa( "r_deferred_aa", "3", FCVAR_ARCHIVE,
+	"Deferred AA: 0 off, 1 FXAA, 2 SMAA 1x, 3 full temporal AA, 4 compact temporal AA", true, 0, true, 4, OnAAModeChanged );
 static ConVar r_hl2rpm_renderscale( "r_hl2rpm_renderscale", "0.75", FCVAR_ARCHIVE,
 	"HL2RPM: the 3D view is drawn at this part of the screen resolution and stretched to the screen "
-	"(1 = native). Takes effect with the render targets (outside a map / the next start)",
+	"(1 = native). Applied at the next frame boundary with live resizing enabled.",
 	true, 0.5f, true, 1.0f, OnRenderScaleChanged );
 static ConVar r_hl2rpm_hdr_scene( "r_hl2rpm_hdr_scene", "1", FCVAR_ARCHIVE,
 	"HL2RPM: render the 3D scene into a Linear FP16 HDR render target (RGBA16F) before filmic tonemapping (0 = legacy 8-bit LDR)",
 	true, 0.0f, true, 1.0f, OnRenderScaleChanged );
-static ConVar r_deferred_taau( "r_deferred_taau", "0", FCVAR_ARCHIVE,
+static ConVar r_deferred_taau( "r_deferred_taau", "1", FCVAR_ARCHIVE,
 	"Accumulate temporal samples at display resolution when rendering a scaled HDR scene",
 	true, 0.0f, true, 1.0f, OnRenderScaleChanged );
-static ConVar r_deferred_motion( "r_deferred_motion", "0", FCVAR_ARCHIVE,
+static ConVar r_deferred_motion( "r_deferred_motion", "1", FCVAR_ARCHIVE,
 	"Per-object temporal reprojection for moving deferred entities", true, 0, true, 1, OnRenderScaleChanged );
 static bool g_bScreenRTsMotion = false;
+static bool g_bScreenRTsTemporal = false;
 static bool g_bScreenRTsTAAU = false;
 static bool g_bRenderScaled = false;
 static bool g_bHDRScene = false;
@@ -215,17 +225,17 @@ float DeferredRenderScale_GetScale()
 
 ITexture *GetDefRT_Scene()
 {
-	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_Scene.IsValid() ) ? (ITexture *)g_tex_Scene : NULL;
+	return ( ( g_bHDRScene || g_bRenderScaled || g_bScreenRTsTemporal ) && g_tex_Scene.IsValid() ) ? (ITexture *)g_tex_Scene : NULL;
 }
 
 ITexture *GetDefRT_SceneCopy()
 {
-	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_SceneCopy.IsValid() ) ? (ITexture *)g_tex_SceneCopy : NULL;
+	return ( ( g_bHDRScene || g_bRenderScaled || g_bScreenRTsTemporal ) && g_tex_SceneCopy.IsValid() ) ? (ITexture *)g_tex_SceneCopy : NULL;
 }
 
 ITexture *GetDefRT_SceneHalf()
 {
-	return ( ( g_bHDRScene || g_bRenderScaled ) && g_tex_SceneHalf.IsValid() && !g_tex_SceneHalf->IsError() ) ? (ITexture *)g_tex_SceneHalf : NULL;
+	return ( ( g_bHDRScene || g_bRenderScaled || g_bScreenRTsTemporal ) && g_tex_SceneHalf.IsValid() && !g_tex_SceneHalf->IsError() ) ? (ITexture *)g_tex_SceneHalf : NULL;
 }
 
 ITexture *GetDefRT_PostLDR()
@@ -453,10 +463,13 @@ void InitDeferredRTs( bool bInitial )
 	LatchRenderScale();
 	int iBackW = 0, iBackH = 0;
 	materials->GetBackBufferDimensions( iBackW, iBackH );
-	const bool objectMotion = g_bHDRScene && r_deferred_motion.GetBool() && SupportsObjectMotion();
-	const bool upsampleHistory = g_bRenderScaled && g_bHDRScene && r_deferred_taau.GetBool();
+	const bool temporal = r_deferred_aa.GetInt() >= 3 && iBackW > 0 && iBackH > 0
+		&& g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT;
+	const bool objectMotion = temporal && g_bHDRScene && r_deferred_motion.GetBool() && SupportsObjectMotion();
+	const bool upsampleHistory = temporal && g_bRenderScaled && g_bHDRScene && r_deferred_taau.GetBool();
 	const bool bScreenRTs = bInitial || g_iFrameW != g_iScreenRTsW || g_iFrameH != g_iScreenRTsH
-		|| g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion
+		|| g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR
+		|| temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion
 		|| iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH;
 	if ( !bInitial && bScreenRTs )
 		DevMsg( "[deferred] screen render targets rebuilt for %d x %d (backbuffer %d x %d, scaled %d, hdr %d)\n",
@@ -560,7 +573,8 @@ const ImageFormat fmt_gbuffer0 =
 	const unsigned int radBufferFlags	=		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 	const unsigned int radNormalFlags	=		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_POINTSAMPLE;
 
-	const bool bScaleModeChanged = ( g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion );
+	const bool bScaleModeChanged = ( g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR
+		|| temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion );
 	const bool bNeedLiteralDrop = !bInitial && bScreenRTs;
 	if ( bNeedLiteralDrop )
 	{
@@ -571,6 +585,7 @@ const ImageFormat fmt_gbuffer0 =
 			g_tex_Scene.Shutdown();
 			g_tex_SceneCopy.Shutdown();
 			g_tex_Normals.Shutdown();
+			GetDeferredExt()->CommitTexture_TAA( NULL, NULL );
 			g_tex_TAAHist[0].Shutdown();
 			g_tex_TAAHist[1].Shutdown();
 			g_tex_TAADepthPrev.Shutdown();
@@ -623,6 +638,7 @@ const ImageFormat fmt_gbuffer0 =
 		g_iScreenRTsH = g_iFrameH;
 		g_bScreenRTsScaled = g_bRenderScaled;
 		g_bScreenRTsHDR = g_bHDRScene;
+		g_bScreenRTsTemporal = temporal;
 		g_bScreenRTsTAAU = upsampleHistory;
 		g_bScreenRTsMotion = objectMotion;
 		g_iScreenRTsBackW = iBackW;
@@ -631,38 +647,45 @@ const ImageFormat fmt_gbuffer0 =
 		// HL2RPM: the 3D scene target & copy - Linear FP16 HDR (RGBA16F) when HDR scene is enabled
 		// (both at native 1.0x and <1.0x render scale), or backbuffer format when only render-scaled.
 		// Shares the backbuffer's depth-stencil surface (zero extra depth VRAM).
-		if ( g_bHDRScene || g_bRenderScaled )
+		if ( g_bHDRScene || g_bRenderScaled || temporal )
 		{
 			const ImageFormat fmtScene = g_bHDRScene ? IMAGE_FORMAT_RGBA16161616F : materials->GetBackBufferFormat();
 			const unsigned int sceneFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
 			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 			g_tex_SceneHalf.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene_half", 2, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
-			// Keep the G-buffer, shading, CSM, weather and HDR scene at the
-			// selected render scale. Only the two colour/depth histories grow.
-			const char *histNames[] = { "_rt_hl2rpm_taa_hist0", "_rt_hl2rpm_taa_hist1" };
-			for ( int i = 0; i < 2; ++i )
+			if ( temporal )
 			{
-				g_tex_TAAHist[i].Init( upsampleHistory
-					? materials->CreateNamedRenderTargetTextureEx2( histNames[i], 128, 128,
-						RT_SIZE_FULL_FRAME_BUFFER, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags, 0 )
-					: CreateFrameSizedRT( histNames[i], 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+				// Keep the G-buffer, shading, CSM, weather and HDR scene at the
+				// selected render scale. Only the two colour/depth histories grow.
+				const char *histNames[] = { "_rt_hl2rpm_taa_hist0", "_rt_hl2rpm_taa_hist1" };
+				for ( int i = 0; i < 2; ++i )
+				{
+					g_tex_TAAHist[i].Init( upsampleHistory
+						? materials->CreateNamedRenderTargetTextureEx2( histNames[i], 128, 128,
+							RT_SIZE_FULL_FRAME_BUFFER, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags, 0 )
+						: CreateFrameSizedRT( histNames[i], 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+				}
+				if ( g_tex_TAAHist[0].IsValid() )
+					Msg( "[deferred] temporal input %dx%d history %dx%d\n", g_iFrameW, g_iFrameH,
+						g_tex_TAAHist[0]->GetActualWidth(), g_tex_TAAHist[0]->GetActualHeight() );
 			}
-			if ( g_tex_TAAHist[0].IsValid() )
-				Msg( "[deferred] temporal input %dx%d history %dx%d\n", g_iFrameW, g_iFrameH,
-					g_tex_TAAHist[0]->GetActualWidth(), g_tex_TAAHist[0]->GetActualHeight() );
 		}
 		else
 		{
 			g_tex_Scene.Shutdown();
 			g_tex_SceneCopy.Shutdown();
 			g_tex_SceneHalf.Shutdown();
+		}
+		if ( !temporal )
+		{
+			GetDeferredExt()->CommitTexture_TAA( NULL, NULL );
 			g_tex_TAAHist[0].Shutdown();
 			g_tex_TAAHist[1].Shutdown();
 		}
-		// FP16 history stores depth in alpha. Only scaled LDR can need a
-		// separate depth copy. Full-frame LDR has no TAA history targets.
-		if ( g_bRenderScaled && !g_bHDRScene )
+		// FP16 history stores depth in alpha. LDR history requires a separate
+		// depth copy, including at native resolution.
+		if ( temporal && !g_bHDRScene )
 			g_tex_TAADepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_depth_prev", 1, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE,
 				TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE | TEXTUREFLAGS_RENDERTARGET ) );
 		else
