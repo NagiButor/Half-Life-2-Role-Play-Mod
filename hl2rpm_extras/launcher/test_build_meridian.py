@@ -8,6 +8,40 @@ import build_meridian as build
 
 
 class RuntimePackageTests(unittest.TestCase):
+    def test_protobuf_bootstrap_is_local_and_only_if_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            sdk = root / "sdk/src"
+            src = sdk / build.PROTOBUF_LIB
+            src.parent.mkdir(parents=True)
+            dst = root / "src" / build.PROTOBUF_LIB
+            with patch.object(build, "SOURCE", root / "src"):
+                with self.assertRaisesRegex(FileNotFoundError, "--sdk-src"):
+                    build.ensure_protobuf(None)
+                src.write_bytes(b"!<arch>\nreference")
+                with self.assertRaisesRegex(ValueError, "Unexpected SDK"):
+                    build.ensure_protobuf(sdk)
+                self.assertFalse(dst.exists())
+                with patch.object(build, "PROTOBUF_SHA256", build.digest(src)):
+                    build.ensure_protobuf(sdk)
+                    self.assertEqual(dst.read_bytes(), src.read_bytes())
+                dst.write_bytes(b"!<arch>\ncustom")
+                build.ensure_protobuf(sdk)
+                self.assertEqual(dst.read_bytes(), b"!<arch>\ncustom")
+                dst.write_bytes(b"")
+                with self.assertRaisesRegex(ValueError, "Invalid existing"):
+                    build.ensure_protobuf(sdk)
+                self.assertEqual(dst.read_bytes(), b"")
+
+    def test_build_limits_compiler_workers_and_disables_steam_copy(self):
+        with patch.object(build, "run_logged") as run:
+            build.build(Path("logs"), Path("msbuild"), 2)
+            self.assertEqual(run.call_count, 3)
+            for call in run.call_args_list:
+                args = call.args[0]
+                self.assertIn("/p:CL_MPCount=2", args)
+                self.assertIn("/p:PostBuildEventUseInBuild=false", args)
+
     def test_profiles_and_target_names(self):
         cases = {"SDK_water_ps2x": ("20b", "SDK_water_ps20b"),
                  "SDK_Water_vs20": ("20b", "SDK_Water_vs20"),

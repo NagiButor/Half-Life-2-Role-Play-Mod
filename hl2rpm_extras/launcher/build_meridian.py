@@ -18,6 +18,9 @@ from meridian_deploy import DLLS, FIXED, atomic_copy, check64, digest, safe_path
 EXTRAS = Path(__file__).resolve().parents[1]
 SOURCE = EXTRAS.parent
 SHADERS = SOURCE / "materialsystem/stdshaders"
+PROTOBUF_LIB = Path("thirdparty/protobuf-2.6.1/bin/win64/2015/staticcrt/release/libprotobuf.lib")
+# Official ValveSoftware/source-sdk-2013, revision 20709ee115380dea9bdab5da70243262d25ae1dd.
+PROTOBUF_SHA256 = "62d4b3a48ef4694caee47c3c490d6a21c3ba7a23b7b2a9ba370ad054a9323006"
 sys.path.insert(0, str(EXTRAS / "tools/perf"))
 from meridian import check_fpgi, find_map, mount_game
 
@@ -59,6 +62,23 @@ def msbuild(exe: Path | None) -> Path:
             if Path(p).is_file():
                 return Path(p)
     raise FileNotFoundError("Run in a Visual Studio developer shell or pass --msbuild")
+
+
+def ensure_protobuf(sdk_src: Path | None):
+    """The VPC projects link an SDK library under an ignored Release directory."""
+    dst = SOURCE / PROTOBUF_LIB
+    if dst.is_file():
+        with dst.open("rb") as lib:
+            if lib.read(8) != b"!<arch>\n":
+                raise ValueError(f"Invalid existing SDK library: {dst}")
+        return  # Respect existing source builds of protobuf.
+    if not sdk_src or not (sdk_src / PROTOBUF_LIB).is_file():
+        raise FileNotFoundError(f"Missing {dst}. Supply --sdk-src <source-sdk-2013/src> "
+                                "from ValveSoftware/source-sdk-2013.")
+    src = sdk_src / PROTOBUF_LIB
+    if digest(src) != PROTOBUF_SHA256:
+        raise ValueError(f"Unexpected SDK protobuf library: {src}. See MERIDIAN.md for the tested SDK revision.")
+    atomic_copy(src, dst, PROTOBUF_SHA256)
 
 
 def run_logged(args: list, cwd: Path, log: Path):
@@ -127,7 +147,7 @@ def projects():
 
 def build(out: Path, compiler: Path, jobs: int):
     for name, project, _ in projects():
-        run_logged([compiler, project, f"/m:{jobs}", "/t:Build", "/p:Configuration=Release",
+        run_logged([compiler, project, f"/m:{jobs}", f"/p:CL_MPCount={jobs}", "/t:Build", "/p:Configuration=Release",
                     "/p:Platform=x64", "/p:PostBuildEventUseInBuild=false", "/v:minimal",
                     "/nologo", "/nodeReuse:false"], SOURCE, out / (name + ".log"))
 
@@ -195,6 +215,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, required=True, help="New directory for the package")
     ap.add_argument("--msbuild", type=Path, help="Path to MSBuild.exe")
+    ap.add_argument("--sdk-src", type=Path,
+                    help="Import missing x64 Release protobuf from a local Valve Source SDK 2013 src tree")
     ap.add_argument("--jobs", type=int, default=3, choices=range(1, 33), metavar="1..32")
     ap.add_argument("--recompile-shaders", action="store_true",
                     help="Regenerate the Meridian .vcs and .inc files with ShaderCompile235")
@@ -216,6 +238,8 @@ def main():
     runtime = prepare_assets((opts.assets or EXTRAS).resolve(), opts.mod.resolve() if opts.mod else None,
                              opts.demo, opts.gi)
     build_tool = None if opts.package_only else msbuild(opts.msbuild)
+    if build_tool:
+        ensure_protobuf(opts.sdk_src)
     logs = out / "build_logs"
     out.mkdir(parents=True)
     logs.mkdir()

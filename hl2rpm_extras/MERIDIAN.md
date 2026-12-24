@@ -361,10 +361,12 @@ python "$perf/meridian_flicker.py" $clip.FullName
 
 ## Сборка пакета и возврат
 
-Для Windows x64 нужны MSBuild с инструментами C++ проекта, уже сгенерированные проекты Visual Studio, Python и локальный ShaderCompile235. Пример из корня `src` для новой выходной папки. Steam и игра для сборки самих DLL не требуются.
+Для Windows x64 нужны MSBuild с инструментами C++ проекта, уже сгенерированные проекты Visual Studio, Python и локальный ShaderCompile235. Для первой сборки из чистого Git нужна библиотека Protobuf из [официального SDK Valve](https://github.com/ValveSoftware/source-sdk-2013/tree/20709ee115380dea9bdab5da70243262d25ae1dd/src). В скрипте укажите путь до его каталога `src` через `--sdk-src`. Он сверит SHA-256 и скопирует только недостающую `libprotobuf.lib` для x64 Release в каталог сборки SDK. Если библиотека уже установлена, этот параметр можно опустить. Параметр `--jobs` ограничивает число процессов MSBuild, параллельных компиляций C++ и потоков ShaderCompile.
+
+Пример из корня `src` для новой выходной папки. Steam и игра для сборки самих DLL не требуются.
 
 ```powershell
-python hl2rpm_extras/launcher/build_meridian.py --out "..\MeridianBuild" --recompile-shaders --jobs 4
+python hl2rpm_extras/launcher/build_meridian.py --out "..\MeridianBuild" --sdk-src "E:\source-sdk-2013\src" --recompile-shaders --jobs 4
 python hl2rpm_extras/launcher/meridian_deploy.py install --package "..\MeridianBuild" --mod "$game" --backup "..\MeridianBackup"
 ```
 
