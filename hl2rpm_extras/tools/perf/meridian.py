@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import os
@@ -28,6 +29,36 @@ BSP_HEADER = 8 + 64 * 16 + 4
 COLUMNS = "step frames seconds fps p50_ms p95_ms p99_ms worst_ms over60".split()
 DLLS = ("client.dll", "server.dll", "game_shader_dx9.dll")
 MODES = ("forward", "forwardplus", "deferred", "960m", "native")
+
+
+def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
+    """Fingerprint actual files in the sandbox, before launching the engine."""
+    files = [game / "bin/x64" / name for name in DLLS]
+    files.extend(sorted((game / "shaders/fxc").glob("*.vcs")))
+    actual = {}
+    for file in files:
+        with file.open("rb") as stream:
+            digest = hashlib.sha256()
+            while block := stream.read(1024 * 1024):
+                digest.update(block)
+        actual[file.relative_to(game).as_posix()] = digest.hexdigest()
+
+    if manifest is not None:
+        # Never resolve paths supplied by a manifest. The sandbox contains
+        # just the DLLs and shader bytecode relevant to rendering this run.
+        expected = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(expected, dict):
+            raise ValueError("Expected a renderer.json or files.json object")
+        for name in DLLS:
+            if "bin/x64/" + name not in expected:
+                raise ValueError(f"Missing {name} in {manifest}")
+        programs = [k for k in expected if k.startswith("shaders/fxc/") and k.endswith(".vcs")]
+        if not programs:
+            raise ValueError(f"No shader bytecode specified in {manifest}")
+        for name in [*programs, *("bin/x64/" + name for name in DLLS)]:
+            if name not in actual or expected[name] != actual[name]:
+                raise ValueError(f"Missing or stale renderer file {name} compared with {manifest}")
+    return actual
 
 
 def check_output_size(log: str, info: dict) -> None:
@@ -367,6 +398,11 @@ def run(opts):
         for src in (stage / folder).glob(glob):
             (game / folder).mkdir(exist_ok=True, parents=True)
             shutil.copy2(src, game / folder / src.name)
+    manifest = opts.renderer_manifest
+    if not manifest and opts.stage and (stage / "files.json").is_file():
+        manifest = stage / "files.json"
+    renderer = renderer_files(game, manifest)
+    (root / "renderer.json").write_text(json.dumps(renderer, indent=2, sort_keys=True), encoding="utf-8")
     if opts.bsp or stage != mod and bsp.parent.parent == stage:
         shutil.copy2(bsp, game / "maps" / bsp.name)
     cache = Path("maps/fpgi") / f"{name}.fpgi"
@@ -412,7 +448,7 @@ def run(opts):
     check_tour_commands(log, route)
     stats = parse_metrics(log, route)
     info = dict(map=name, mode=mode, width=opts.width, height=opts.height, fov_desired=opts.fov,
-                elapsed=round(duration, 2), steps=stats)
+                elapsed=round(duration, 2), steps=stats, renderer_manifest="renderer.json")
     sizes = re.findall(r"\[deferred\] screen RTs resized: back=(\d+)x(\d+) frame=(\d+)x(\d+)", log)
     if sizes and not mode.startswith("forward"):
         w, h, iw, ih = map(int, sizes[-1])
@@ -483,6 +519,8 @@ def main():
     ap.add_argument("--mod", type=Path, required=True, help="Installed hl2rpm directory")
     ap.add_argument("--sdk", type=Path, help="MP SDK directory, defaults to this Steam library")
     ap.add_argument("--stage", type=Path, help="Use DLLs, shaders and localization from a staged build")
+    ap.add_argument("--renderer-manifest", type=Path,
+                    help="Match DLLs and compiled shaders to a previous renderer.json or package files.json")
     ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
     ap.add_argument("--mode", default="960m", choices=MODES)
     ap.add_argument("--settings", type=Path, help="Trusted cfg to load before applying the selected preset")

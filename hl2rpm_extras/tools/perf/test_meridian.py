@@ -87,6 +87,50 @@ class TourTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collect_timeline(log + log, rows, stats)
 
+    def test_renderer_manifest_catches_an_old_shader_with_new_dlls(self):
+        import json
+        from meridian import DLLS, renderer_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin/x64").mkdir(parents=True)
+            for dll in DLLS:
+                (root / "bin/x64" / dll).write_bytes(dll.encode("ascii"))
+            program = root / "shaders/fxc/hl2rpm_postfx_ps30.vcs"
+            program.parent.mkdir(parents=True)
+            program.write_bytes(b"new")
+            manifest = root / "files.json"
+            entries = renderer_files(root)
+            manifest.write_text(json.dumps({**entries, "maps/test.bsp": "not a shader"}))
+            self.assertEqual(renderer_files(root, manifest), entries)
+            program.write_bytes(b"old")
+            with self.assertRaisesRegex(ValueError, "hl2rpm_postfx"):
+                renderer_files(root, manifest)
+            program.unlink()
+            with self.assertRaisesRegex(ValueError, "hl2rpm_postfx"):
+                renderer_files(root, manifest)
+            manifest.write_text("{}")
+            with self.assertRaisesRegex(ValueError, "client.dll"):
+                renderer_files(root, manifest)
+
+    def test_flicker_runs_need_matching_camera_tracks(self):
+        from meridian_flicker import validate_run, CLIPS
+        entries = [{"label": "prepare"} for _ in range(9)]
+        meta = dict(map="ep2_outland_07", width=1920, height=1080, fov_desired=90, steps=entries)
+        log = '"r_deferred_gi" = "1"\n'
+        for clip, step in CLIPS.items():
+            entries[step - 1]["label"] = clip
+            log += f"BENCH_{clip} [tour-spin] step={step} sample=0 fps=60 yaw=0.000000\n"
+            yaw = 15.05 if clip.endswith("m") else 0
+            log += f"[tour-spin] step={step} sample=86 fps=60 yaw={yaw:.6f}\n"
+        validate_run(meta, log)
+        for bad in (log.replace("15.050000", "9.5"), log.replace("sample=86", "sample=60"),
+                    log.replace("fps=60", "fps=30"), log.replace('"1"', '"0"')):
+            with self.assertRaises(ValueError):
+                validate_run(meta, bad)
+        with self.assertRaises(ValueError):
+            validate_run({**meta, "steps": entries[:-1]}, log)
+
     def test_builtin_tours(self):
         for path in HERE.glob("meridian_*.txt"):
             tour = path.read_text(encoding="utf-8")

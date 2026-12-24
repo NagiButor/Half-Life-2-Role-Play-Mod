@@ -1,0 +1,13 @@
+# ep2_outland_07. Use --mode deferred --scale 1 --timing-only. Captures about 2.2 GB.
+# No sound. Do not benchmark FPS while writing raw TGA frames.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;host_framerate 60;snd_musicvolume 0;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_step 1.43;setpos -10054 -9667 192;setang 0 0 0;r_hl2rpm_exposure_bias 1.0;r_deferred_taa_debug 0;r_deferred_aa 2;r_deferred_gi_quality 3;r_weather_ssr 2;r_hl2rpm_tonemap 2;r_hl2rpm_exposure 1;r_deferred_gi 1;r_deferred_gi;r_deferred_gi_temporal_alpha;r_hl2rpm_sharpen 0.65
+shot|setpos -10054 -9667 192;setang 0 0 0;cl_weather_cloud_phase 0 0 0;echo BENCH_init
+shot|setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 0;r_weather_sunshafts 0;echo BENCH_pack_offs
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 0;startmovie mdn_offs tga;echo BENCH_offs
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 10.5;r_weather_sunshafts 0;echo BENCH_pack_offm
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 10.5;startmovie mdn_offm tga;echo BENCH_offm
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 0;r_weather_sunshafts 3;echo BENCH_pack_ons
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 0;startmovie mdn_ons tga;echo BENCH_ons
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 10.5;r_weather_sunshafts 3;echo BENCH_pack_onm
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 10.5;startmovie mdn_onm tga;echo BENCH_onm
+shot|endmovie;host_framerate 0;cl_weather_tour_spin_fps 0;echo BENCH_done
