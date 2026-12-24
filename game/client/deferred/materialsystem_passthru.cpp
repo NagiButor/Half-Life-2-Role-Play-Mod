@@ -1294,12 +1294,33 @@ void DeferredInspectAim( DeferredInspection &out )
 
 // Query only precached materials: opening a VMT for this report would change
 // the population being counted and can fail after leaving a BSP's pakfile.
-static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, CUtlBuffer *output = NULL )
+// A map can contain many emissive or translucent materials that do not
+// enter the G-buffer. Keep them in a separate file so their presence
+// cannot be mistaken for a missing PBR conversion. The export is explicit
+// and reads only resident material inputs, never sampling pixels.
+static void WriteSeparateMaterial( CUtlBuffer &out, IMaterial *mat, const char *name, const char *shader )
+{
+	WriteMaterialField( out, name );
+	WriteMaterialField( out, shader );
+	WriteMaterialField( out, mat->GetTextureGroupName() );
+	WriteMaterialField( out, LoadedTextureName( mat, "$basetexture" ) );
+	WriteMaterialField( out, LoadedTextureName( mat, "$envmap" ) );
+	out.Printf( "%d\t%d\t%d\t%d\t%d\t%d\t%d\n",
+		mat->IsTranslucent(), mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ),
+		mat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM ), mat->IsAlphaTested(),
+		mat->GetMaterialVarFlag( MATERIAL_VAR_DECAL ), mat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ),
+		mat->HasProxy() );
+}
+
+static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, CUtlBuffer *output = NULL,
+	CUtlBuffer *separate = NULL )
 {
 	static ConVarRef pbr( "r_deferred_pbr" );
 	int surfaces = 0, packed = 0, normal = 0, delit = 0, emissive = 0, other = 0;
 	if ( output )
-		output->Printf( "material\tshader\tworkflow\tbase\tmrao\tnormal\tphong\theight\thd\tenvmap\tbase2\tmrao2\tnormal2\theight2\thd2\troughness2\troughness\tmetalness\tspecular\tselfillum\tproxy\tuv_transform\tno_puddle\tglass_mask\tdaylight\n" );
+		output->Printf( "material\tshader\tworkflow\tbase\tmrao\tnormal\tphong\theight\thd\tenvmap\tbase2\tmrao2\tnormal2\theight2\thd2\troughness2\troughness\tmetalness\tspecular\tselfillum\tproxy\tuv_transform\tno_puddle\tglass_mask\tdaylight\tlegacy_metal\n" );
+	if ( separate )
+		separate->Printf( "material\tshader\tgroup\tbase\tenvmap\ttranslucent\tadditive\tselfillum\talpha_test\tdecal\tmodel\tproxy\n" );
 	for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
 	{
 		IMaterial *mat = materials->GetMaterial( h );
@@ -1318,6 +1339,8 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 		if ( !( brush || model ) || mat->IsTranslucent() || decal )
 		{
 			++other;
+			if ( separate && name && *name && shader && *shader )
+				WriteSeparateMaterial( *separate, mat, name, shader );
 			if ( only || ( *filter && V_strcmp( filter, "*" ) ) )
 				Msg( "[pbr] %s | %s | separate pass, proxy=%d\n", name, shader ? shader : "-", mat->HasProxy() );
 			continue;
@@ -1364,11 +1387,12 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 			WriteMaterialField( *output, LoadedTextureName( mat, "$bumpmap2" ) );
 			WriteMaterialField( *output, inputs.base2 && inputs.height ? LoadedTextureName( mat, "$pom_heightmap2" ) : NULL );
 			WriteMaterialField( *output, LoadedTextureName( mat, "$hdtexture2" ) );
-			output->Printf( "%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\n", rough2,
+			output->Printf( "%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", rough2,
 				MaterialScalar( mat, "$pbr_roughness" ), MaterialScalar( mat, "$pbr_metalness" ),
 				MaterialScalar( mat, "$pbr_specular" ), glow, mat->HasProxy(), transform,
 				noPuddle, max( 0, (int)MaterialScalar( mat, "$pbr_glassmask" ) ),
-			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f );
+				brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f,
+				brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f );
 			continue;
 		}
 		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d\n",
@@ -1410,7 +1434,7 @@ CON_COMMAND( r_deferred_material_info, "Loaded brush/model material summary. Add
 	PrintDeferredMaterials( args.ArgC() >= 2 ? args[1] : "" );
 }
 
-CON_COMMAND( r_deferred_material_export, "Write loaded opaque Deferred material inputs to logs/meridian/materials.tsv" )
+CON_COMMAND( r_deferred_material_export, "Export G-buffer and other loaded materials to logs/meridian/materials.tsv and separate.tsv" )
 {
 	if ( !engine->IsInGame() || !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
 	{
@@ -1418,13 +1442,18 @@ CON_COMMAND( r_deferred_material_export, "Write loaded opaque Deferred material 
 		return;
 	}
 	CUtlBuffer buf( 0, 65536, CUtlBuffer::TEXT_BUFFER );
-	PrintDeferredMaterials( "", NULL, &buf );
+	CUtlBuffer separate( 0, 65536, CUtlBuffer::TEXT_BUFFER );
+	PrintDeferredMaterials( "", NULL, &buf, &separate );
 	g_pFullFileSystem->CreateDirHierarchy( "logs/meridian", "MOD_WRITE" );
-	const char *path = "logs/meridian/materials.tsv";
-	if ( g_pFullFileSystem->WriteFile( path, "MOD_WRITE", buf ) )
-		Msg( "[pbr] Wrote %s\n", path );
-	else
-		Warning( "[pbr] Could not write %s\n", path );
+	const char *paths[] = { "logs/meridian/materials.tsv", "logs/meridian/separate.tsv" };
+	CUtlBuffer *files[] = { &buf, &separate };
+	for ( int i = 0; i < ARRAYSIZE( paths ); ++i )
+	{
+		if ( g_pFullFileSystem->WriteFile( paths[i], "MOD_WRITE", *files[i] ) )
+			Msg( "[pbr] Wrote %s\n", paths[i] );
+		else
+			Warning( "[pbr] Could not write %s\n", paths[i] );
+	}
 }
 
 CON_COMMAND( r_deferred_material_here, "Inspect the BSP surface at the crosshair, or list the hit model's resident candidate materials." )

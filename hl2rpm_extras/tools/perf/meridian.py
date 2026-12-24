@@ -253,6 +253,27 @@ def read_lightmaps(game: Path) -> dict:
     return dict(count=len(pages), texels=sum(p['width'] * p['height'] for p in pages), pages=pages)
 
 
+def read_separate(path: Path) -> dict:
+    """Resident materials routed outside the opaque G-buffer. Not pixel counts."""
+    flags = ("translucent", "additive", "selfillum", "alpha_test", "decal", "model", "proxy")
+    counts = dict.fromkeys(flags, 0)
+    shaders = {}
+    with path.open(encoding="utf-8-sig", errors="replace", newline="") as f:
+        table = csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+        expected = ["material", "shader", "group", "base", "envmap", *flags]
+        if table.fieldnames != expected:
+            raise ValueError(f"Invalid separate-pass header in {path}")
+        for row in table:
+            if (not row["material"] or not row["shader"] or None in row or None in row.values()
+                    or any(row[k] not in ("0", "1") for k in flags)):
+                raise ValueError(f"Bad separate-pass material row {table.line_num} in {path}")
+            family = row["shader"].lower()
+            shaders[family] = shaders.get(family, 0) + 1
+            for k in flags:
+                counts[k] += int(row[k])
+    return dict(materials=sum(shaders.values()), shaders=shaders, **counts)
+
+
 def read_materials(path: Path, log: str) -> dict:
     """Count actual inputs of loaded opaque deferred materials, not disk assets."""
     with path.open(encoding="utf-8-sig", errors="replace", newline="") as f:
@@ -271,6 +292,8 @@ def read_materials(path: Path, log: str) -> dict:
             raise ValueError(f"Invalid puddle mask in {path}")
         if row.get("glass_mask", "0") not in ("0", "1", "2", "3", "4", "5"):
             raise ValueError(f"Invalid glass mask in {path}")
+        if row.get("legacy_metal", "0") not in ("0", "1"):
+            raise ValueError(f"Invalid legacy metal flag in {path}")
         if row.get("daylight", "0") not in ("0", "1"):
             raise ValueError(f"Invalid daylight flag in {path}")
         if row.get("daylight") == "1" and row.get("selfillum") != "1":
@@ -285,7 +308,9 @@ def read_materials(path: Path, log: str) -> dict:
                 blends=sum(bool(r.get("base2")) for r in rows),
                 packed_pairs=sum(bool(r["mrao"] and r.get("mrao2")) for r in rows),
                 packed_second=sum(bool(r.get("mrao2")) for r in rows),
-                **{k: sum(bool(r[k]) for r in rows) for k in ("normal", "height", "hd")},
+                **{k: sum(bool(r[k] or (r.get("base2") and r.get(k+"2"))) for r in rows)
+                   for k in ("normal", "height", "hd")},
+                legacy_metal=sum(r["legacy_metal"] == "1" for r in rows) if "legacy_metal" in rows[0] else None,
                 glass=sum(r["glass_mask"] != "0" for r in rows) if "glass_mask" in rows[0] else None,
                 daylight=sum(r["daylight"] == "1" for r in rows) if "daylight" in rows[0] else None,
                 cubemaps=int(probes[-1][0]) if probes else None,
@@ -500,6 +525,11 @@ def run(opts):
         info["materials"] = read_materials(catalog, log)
         info["catalog"] = str(catalog.relative_to(root))
         print("Material inputs:", info["materials"])
+        separate = catalog.with_name("separate.tsv")
+        if separate.exists() or "[pbr] Wrote logs/meridian/separate.tsv" in log:
+            info["separate"] = read_separate(separate)
+            info["separate_catalog"] = str(separate.relative_to(root))
+            print("Outside the opaque G-buffer:", info["separate"]["materials"])
     if opts.lightmaps:
         pages = info["lightmaps"] = read_lightmaps(game)
         print(f"Lightmaps: {pages['count']} pages, {pages['texels']:,} texels")
@@ -544,7 +574,7 @@ def main():
     ap.add_argument("--lightmaps", action="store_true",
                     help="Dump BSP lightmap pages to RGB PFM on level exit and count their texels")
     ap.add_argument("--materials", action="store_true",
-                    help="Export the loaded G-buffer material catalog after a Deferred image tour")
+                    help="Export resident Deferred and separate-pass material catalogs after an image tour")
     ap.add_argument("--bake", action="store_true", help="Generate a .fpgi in the isolated mod and validate it")
     ap.add_argument("--timing-only", action="store_true", help="Measure without writing screenshots")
     opts = ap.parse_args()
