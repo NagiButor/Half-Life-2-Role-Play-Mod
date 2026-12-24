@@ -430,6 +430,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( bHasBloom )
 		dirt = tex2Dlod( sDirt, float4( uv, 0, 0 ) ).r;
 #endif
+#if TONEMAP_MODE == 4
+	lin *= g_vecSkinSSS.w;
+#endif
 	lin += bloom * ( g_vecBloom.x + dirt * g_vecBloom.y );
 
 #if OPTICAL_FX

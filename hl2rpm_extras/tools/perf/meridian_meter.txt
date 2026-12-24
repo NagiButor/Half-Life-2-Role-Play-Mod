@@ -1,0 +1,10 @@
+# d1_trainstation_02, original reference hour and weather. Use 960m and 4s per sample.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;r_hl2rpm_exposure_tau_dark .30;r_hl2rpm_exposure_tau_bright .26;r_hl2rpm_exposure_debug 1;setpos -4304 -224 -63;setang 0 270 0
+shot|setpos -4304 -224 -63;setang 0 270 0;r_deferred_sky_verify;r_hl2rpm_map_meter 0;echo BENCH_lampMean
+shot|setpos -4304 -224 -63;setang 0 270 0;r_hl2rpm_map_meter 1;echo BENCH_lampArea
+shot|setpos -2877 -3189 16;setang -12 90 0;r_hl2rpm_map_meter 0;echo BENCH_streetMean
+shot|setpos -2877 -3189 16;setang -12 90 0;r_hl2rpm_map_meter 1;echo BENCH_streetArea
+shot|setpos -2877 -3189 16;setang -12 90 0;r_hl2rpm_bloom 0;echo BENCH_streetClear
+shot|setpos -2877 -3189 16;setang -12 90 0;r_hl2rpm_bloom 1;r_hl2rpm_bloom_quarter 0;echo BENCH_streetHalf
+shot|setpos -2877 -3189 16;r_hl2rpm_bloom_quarter 1;setang -42 90 0;echo BENCH_skyArea
+shot|setpos -4304 -224 -63;setang 0 270 0;echo BENCH_lampReturn

@@ -18,6 +18,8 @@ class RuntimePackageTests(unittest.TestCase):
             self.assertEqual(build.target(name), result)
         names = [build.target(name)[1].lower() for name in build.PROGRAMS]
         self.assertEqual(len(names), len(set(names)))
+        self.assertTrue({"hl2rpm_lum_ps30", "hl2rpm_bloom_ps30",
+                         "hl2rpm_postfx_ps30"}.issubset(names))
 
     def test_bad_gi_name(self):
         with self.assertRaises(ValueError):

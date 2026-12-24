@@ -1,7 +1,7 @@
 //========= HL2RPM ============================================================//
 //
 // Eye adaptation metering (deferred_postfx.cpp in the client):
-//   PASS 0: mean log luminance of blocks of the frame -> 32x18 target
+//   PASS 0: mean log luminance of blocks of the frame -> 16x9 target, with soft highlight counts
 //           Reads linear FP16 HDR directly (g_vecLum.z > 0.5) or legacy gamma
 //   PASS 1: center weighted mean of the blocks -> 1x1
 //   PASS 2: the adapted value -> 1x1 (faster toward a brighter scene, slower
@@ -32,6 +32,9 @@ sampler sVolTex			: register( s2 );	// PASS 0: fused quarter-res FP16 blurred vo
 // the sun's visibility
 const float4 g_vecLum	: register( c0 );
 
+#if PASS == 1
+const float4 g_vecMeter : register( c1 ); // strength, key, adaptation power, exposure ceiling
+#endif
 #if PASS == 2
 sampler sDepth			: register( s2 );	// the G-buffer's depth of the frame (0 = sky)
 // xy the sun's place on screen (uv), z uv per radian there (vertically; 0 = no sun in front),
@@ -92,6 +95,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float volLum = dot( ( v0 + v1 + v2 + v3 ) * 0.25, g_vecLumWeights );
 #endif
 	float s = 0.0;
+	float3 high = 0.0;
 	[unroll]
 	for ( int y = 0; y < 5; y++ )
 	{
@@ -114,11 +118,14 @@ float4 main( const PS_INPUT In ) : COLOR
 #endif
 			const float l = ( rawLum >= 0.0 ) ? clamp( rawLum, 1e-3, 4.0 ) : 0.18;
 			s += log2( l );
+			// Count highlights above 18%, 36% and 72% with broad transitions
+			// so motion across one metering sample cannot flip a histogram bin.
+			high += saturate( l * float3( 7.30994, 3.65497, 1.82749 ) - 0.815789 );
 		}
 	}
-	return float4( s * ( 0.69314718 / 25.0 ), 0, 0, 1 );
+	return float4( s * ( 0.69314718 / 25.0 ), high * ( 1.0 / 25.0 ) );
 #elif PASS == 1
-	float s = 0.0;
+	float4 s = 0.0;
 	float ws = 0.0;
 	[loop]
 	for ( float y = 0.5; y < g_vecLum.w; y += 1.0 )
@@ -131,11 +138,26 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float2 d = ( uv - 0.5 ) * float2( 1.5, 1.8 );
 			const float skyTaper = lerp( 0.65, 1.0, smoothstep( 0.0, 0.35, uv.y ) );
 			const float w = ( exp2( -dot( d, d ) * ( 1.8 * 1.44269504 ) ) + 0.35 ) * skyTaper;
-			s += tex2Dlod( sSrc, float4( uv, 0, 0 ) ).r * w;
+			s += tex2Dlod( sSrc, float4( uv, 0, 0 ) ) * w;
 			ws += w;
 		}
 	}
-	return float4( s / max( ws, 1e-4 ), 0, 0, 1 );
+	const float4 meter = s / max( ws, 1e-4 );
+	float target = meter.x;
+	if ( g_vecMeter.x > 0.0 && g_vecMeter.z > 0.01 )
+	{
+		const float3 area = max( meter.yzw - 0.013, 0.0 );
+		const float3 fill = area / ( area + float3( 0.070, 0.054, 0.032 ) );
+		const float coverage = dot( fill, float3( 0.47, 0.58, 0.48 ) );
+		// Convert headroom requested by the bright part of the picture back
+		// into the same log luminance that drives adaptation and bloom.
+		const float limit = max( g_vecMeter.w, 0.02 );
+		const float key = log2( max( g_vecMeter.y, 0.0001 ) ) * 0.69314718;
+		const float needed = key + log2( ( 1.0 + coverage ) / limit ) * ( 0.69314718 / g_vecMeter.z );
+		const float correction = clamp( needed - meter.x, 0.0, 1.16 );
+		target += correction * g_vecMeter.x * saturate( coverage * 5.0 );
+	}
+	return float4( target, 0, 0, 1 );
 #else
 	// Self-healing NaN/Inf protection on 1x1 persistent luminance RT (a single NaN can never latch screen black!)
 	const float rawCur = tex2D( sSrc, float2( 0.5, 0.5 ) ).r;

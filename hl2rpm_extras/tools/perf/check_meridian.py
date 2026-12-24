@@ -583,6 +583,42 @@ def verify_fx(m, kind):
     return {key: round(value, 3) for key, value in m.items()}
 
 
+def measure_meter(images, log):
+    """The 16x9 reduction has to write all four channels, including alpha."""
+    from PIL import ImageStat
+
+    require(re.search(r"\[sky-art\] verified .*\bmismatches=0\b", log),
+            "The directional sky colours do not match the original VTFs")
+    current, readings = None, {}
+    for event in re.finditer(r"\bBENCH_(\w+)|\[postfx\] luminance now ([\d.]+), adapted [\d.]+ -> exposure ([\d.]+)", log):
+        label, luminance, exposure = event.groups()
+        if label:
+            current = label
+        elif current in images:
+            readings[current] = (float(luminance), float(exposure))
+    require(readings.keys() == images.keys(), "Incomplete metering trace")
+    means = {key: ImageStat.Stat(image.convert("L")).mean[0] for key, image in images.items()}
+    return readings, means
+
+
+def verify_meter(samples):
+    meter, luma = samples
+    baseline = meter["lampMean"][0]
+    require(baseline > .002, "Dark room did not reach the luminance meter")
+    for sample in ("lampArea", "lampReturn"):
+        require(abs(meter[sample][0] / baseline - 1) < .18, "A small lamp took over exposure")
+        require(abs(luma[sample] - luma["lampMean"]) < 3, "Lamp brightness changed after a camera cut")
+    ratio = meter["streetArea"][1] / max(.01, meter["streetMean"][1])
+    require(.42 < ratio < .82, "Broad highlights did not limit street exposure correctly")
+    require(luma["streetMean"] - luma["streetArea"] > 9, "The correction did not reach the image")
+    require(.55 < meter["skyArea"][1] <= meter["streetArea"][1] + .1, "Sky metering outside range")
+    for sample in ("streetClear", "streetHalf"):
+        require(abs(meter[sample][1] - meter["streetArea"][1]) < .12, "Bloom fed exposure")
+        require(abs(luma[sample] - luma["streetArea"]) < 9, "Bloom changed the street's overall brightness")
+    return dict(lamp=baseline, street=meter["streetArea"][1], sky=meter["skyArea"][1],
+                street_drop=round(luma["streetMean"] - luma["streetArea"], 2))
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -621,6 +657,7 @@ def check(folder):
         fixture = 'meridian_ravenholm.txt'
     if station:
         fixture = {'rain': 'meridian_station_windows.txt',
+                   'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
     if wire:
@@ -687,6 +724,8 @@ def check(folder):
         return dict(map=level, **verify_corridor(measure_corridor(values)))
     if ravenholm:
         return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
+    if fixture == 'meridian_meter.txt':
+        return dict(map=level, **verify_meter(measure_meter(values, log)))
     if fixture == 'meridian_station_gi.txt':
         return dict(map=level, **verify_station_gi(measure_station_gi(values, log)))
     if fixture == 'meridian_station_windows.txt':

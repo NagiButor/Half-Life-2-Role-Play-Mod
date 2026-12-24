@@ -408,6 +408,25 @@ class LaptopPresetTests(unittest.TestCase):
 
 
 class StationTests(unittest.TestCase):
+    def test_metering(self):
+        from check_meridian import verify_meter
+        shots = [line.split("BENCH_")[-1] for line in (HERE / "meridian_meter.txt").read_text().splitlines()
+                 if line.startswith("shot|")]
+        levels = dict(lampMean=(.015, 2), lampArea=(.015, 2), lampReturn=(.015, 2),
+                      streetMean=(.04, 2), streetArea=(.126, 1.26), streetClear=(.126, 1.26),
+                      streetHalf=(.126, 1.26), skyArea=(.177, 1.01))
+        self.assertCountEqual(shots, levels)
+        means = dict.fromkeys(levels, 90)
+        means["streetMean"] = 110
+        self.assertEqual(verify_meter((levels, means))["street_drop"], 20)
+        for key, bad in (("lampArea", (.048, 2)), ("lampReturn", (.030, 2)),
+                         ("streetArea", (.040, 2)), ("streetHalf", (.085, 1.6)),
+                         ("skyArea", (.055, 2))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_meter(({**levels, key: bad}, means))
+        with self.assertRaises(ValueError):
+            verify_meter((levels, {**means, "streetMean": 90}))
+
     def test_negative_controls(self):
         from check_meridian import verify_station_metrics
         good = dict(sky_texels=6144, sky_misses=0, screen_std=20, screen_delta=5,

@@ -81,6 +81,10 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 		{
 			// pass 0 optionally reads quarter-res volumetrics on s2; pass 2 reads G-buffer depth on s2
 			SetupPostShadowState( pShaderShadow, ( iPass == 0 || iPass == 2 ) ? 3 : 2 );
+			// The smallest and largest highlight ranges share the block
+			// target with log luminance. All four FP16 components are live.
+			if ( iPass == 0 )
+				pShaderShadow->EnableAlphaWrites( true );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -144,6 +148,8 @@ BEGIN_VS_SHADER( HL2RPM_LUM, "" )
 				c0[1] = 1.0f / Max( 1.0f, data.vecLumBlocks.w );
 				c0[2] = data.vecLumBlocks.z;
 				c0[3] = data.vecLumBlocks.w;
+				const float meter[4] = { data.vecLevelTexel[0].z, data.vecExposure.x, data.vecExposure.y, data.vecExposure.w };
+				pShaderAPI->SetPixelShaderConstant( 1, meter, 1, true );
 			}
 			else
 			{
@@ -428,7 +434,7 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 				&& data.vecFrameTexel.w * data.vecFrameTexel.y > 1.001f;
 			const float c10[4] = { bSkinSSS ? r_deferred_skin_sss.GetFloat() : 0.0f, flInvAspect,
 				( data.vecHDR.w < -0.5f && data.vecHDR.w > -1.5f ) ? 3.0f :
-					( bUpscale ? ( r_deferred_upscale.GetInt() == 3 ? 1.0f : (float)r_deferred_upscale.GetInt() ) : 0.0f ), 0.0f };
+					( bUpscale ? ( r_deferred_upscale.GetInt() == 3 ? 1.0f : (float)r_deferred_upscale.GetInt() ) : 0.0f ), data.vecLevelTexel[1].w };
 			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 
 			if ( bFuseVol )

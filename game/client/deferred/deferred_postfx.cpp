@@ -49,6 +49,10 @@ extern float g_flCustomAutoExposureMin;
 extern float g_flCustomAutoExposureMax;
 extern float g_flCustomBloomScale;
 
+static ConVar r_hl2rpm_map_meter( "r_hl2rpm_map_meter", "1", 0,
+	"Meridian exposure response to broad highlights at the map's authored hour", true, 0, true, 1 );
+static ConVar r_hl2rpm_map_scatter( "r_hl2rpm_map_scatter", "0.115", 0,
+	"Fraction of scene radiance scattered through Meridian bloom at the map's authored hour", true, 0, true, 0.35f );
 static ConVar r_hl2rpm_map_tonemap( "r_hl2rpm_map_tonemap", "1", 0,
 	"Follow the map exposure limits and bloom at its original sky settings in Meridian mode", true, 0, true, 1 );
 
@@ -983,15 +987,15 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 //-----------------------------------------------------------------------------
 // Consume map controls in the HDR resolve. The later LDR pass uses a
 // unit scale to keep it from applying exposure twice.
-static void ApplyMapResponse( postfxData_t &data, bool exposure, bool grade )
+static float ApplyMapResponse( postfxData_t &data, bool exposure, bool grade )
 {
 	if ( r_hl2rpm_tonemap.GetInt() != 4 || g_pIntroData )
-		return;
+		return 0.0f;
 	const C_WeatherSystem *weather = GetWeatherSystem();
 	const float native = weather && weather->IsActive() ? weather->GetEffectiveSkyProfileWeight() : 1.0f;
 	const float weight = clamp( native * r_hl2rpm_map_tonemap.GetFloat(), 0.0f, 1.0f );
 	if ( weight <= 0.0f )
-		return;
+		return 0.0f;
 
 	float low = g_bUseCustomAutoExposureMin ? g_flCustomAutoExposureMin : -1.0f;
 	float high = g_bUseCustomAutoExposureMax ? g_flCustomAutoExposureMax : -1.0f;
@@ -1029,6 +1033,7 @@ static void ApplyMapResponse( postfxData_t &data, bool exposure, bool grade )
 				weight, low, high, bloom, data.vecExposure.z, data.vecExposure.w, data.vecBloom.x );
 		}
 	}
+	return weight;
 }
 
 bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
@@ -1109,7 +1114,7 @@ bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		data.vecGrade.Init( r_hl2rpm_contrast.GetFloat(), r_hl2rpm_saturation.GetFloat(), r_hl2rpm_shoulder.GetFloat(), r_hl2rpm_sharpen.GetFloat() );
 	else
 		data.vecGrade.Init( 0.0f, 1.0f, r_hl2rpm_shoulder.GetFloat(), r_hl2rpm_sharpen.GetFloat() );
-	ApplyMapResponse( data, bExposure, bGrade );
+	const float mapWeight = ApplyMapResponse( data, bExposure, bGrade );
 
 	static int s_iFrame = 0;
 	s_iFrame = ( s_iFrame + 1 ) & 1023;
@@ -1206,7 +1211,14 @@ bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	data.vecFrameToBloom.Init( fbw * flBx, fbh * flBy, -sx * flBx, -sy * flBy );
 	data.vecHDR.Init( bHDRInput ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), bPostPassHandlesGrain ? 1.0f : -(float)resolve );
 
-	data.vecLevelTexel[0].Init( 1.0f / halfTexW, 1.0f / halfTexH, 1.0f, 1.0f );
+	// Level zero is the prefilter source. It and the final level (one)
+	// are never added by the upsample pass, so their unused controls carry
+	// the metering mix, prefilter contribution and sharp image weight.
+	const float meter = bExposure ? mapWeight * r_hl2rpm_map_meter.GetFloat() : 0.0f;
+	const float integratedGain = data.vecBloom.x * ( nBloomLevels - 1 );
+	const float scatter = Min( integratedGain * 0.5f, mapWeight * r_hl2rpm_map_scatter.GetFloat() );
+	const float prefilter = integratedGain > 0.0f ? scatter / integratedGain : 0.0f;
+	data.vecLevelTexel[0].Init( 1.0f / halfTexW, 1.0f / halfTexH, meter, prefilter );
 	data.vecLevelRect[0].Init( ( halfX + 0.5f ) / halfTexW, ( halfY + 0.5f ) / halfTexH, ( halfX + halfW - 0.5f ) / halfTexW, ( halfY + halfH - 0.5f ) / halfTexH );
 	for ( int k = 1; k < POSTFX_LEVELS; k++ )
 	{
@@ -1215,6 +1227,7 @@ bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		data.vecLevelTexel[k].Init( 1.0f / tw, 1.0f / th, 1.0f, 1.0f );
 		data.vecLevelRect[k].Init( ( lx[k] + 0.5f ) / tw, ( ly[k] + 0.5f ) / th, ( lx[k] + lw[k] - 0.5f ) / tw, ( ly[k] + lh[k] - 0.5f ) / th );
 	}
+	data.vecLevelTexel[1].w = 1.0f - scatter;
 
 	QUEUE_FIRE( CommitPostFXData, data );
 
