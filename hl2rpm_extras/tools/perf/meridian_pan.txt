@@ -1,0 +1,10 @@
+# ep2_outland_07, 960M. Lossless sample sequence, not for time measurements.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;host_framerate 60;snd_musicvolume 0;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_step 1.33;setpos -7170 -11747 245;setang -6 160 0;r_deferred_aa 4;r_deferred_taa_debug 0;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 1.0;r_deferred_treesway_strength 0;r_deferred_treesway_leaves 0;r_deferred_motion_sway 1
+shot|setpos -7170 -11747 245;setang -6 160 0;cl_weather_cloud_phase 0 0 0;echo BENCH_init
+shot|setpos -7170 -11747 245;setang -6 160 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -6;echo BENCH_pack_fir
+shot,spin|setang -6 160 0;cl_weather_tour_spin_speed 0;startmovie mdn_fir tga;echo BENCH_fir
+shot|endmovie;host_framerate 60;setpos -7170 -11747 245;setang -6 160 0;cl_weather_tour_spin_speed 1.5;cl_weather_tour_spin_pitch -6;echo BENCH_pack_slow
+shot,spin|setang -6 160 0;cl_weather_tour_spin_speed 1.5;startmovie mdn_slow tga;echo BENCH_slow
+shot|endmovie;host_framerate 60;setpos -7170 -11747 245;setang -6 160 0;cl_weather_tour_spin_speed 5.5;cl_weather_tour_spin_pitch -6;echo BENCH_pack_sweep
+shot,spin|setang -6 160 0;cl_weather_tour_spin_speed 5.5;startmovie mdn_sweep tga;echo BENCH_sweep
+shot|endmovie;host_framerate 0;cl_weather_tour_spin_fps 0;r_deferred_treesway_strength 1;r_deferred_treesway_leaves 0.55;echo BENCH_done

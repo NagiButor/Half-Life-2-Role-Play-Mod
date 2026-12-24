@@ -43,6 +43,9 @@ def measure(paths, border):
     cv.setNumThreads(1)
     samples = {name: [] for name in REGIONS}
     perimeter = []
+    flashes = dict.fromkeys(REGIONS, 0)
+    jumps = {k: np.zeros((b-t, r-x), dtype=bool) for k, (x, t, r, b) in REGIONS.items()}
+    before = None
     previous = None
     for i, path in enumerate(paths[10:74], 10):
         frame = read_luma(path, i, (0, 0, 1920, 1080))
@@ -54,14 +57,26 @@ def measure(paths, border):
             detail = np.abs(frame - cv.GaussianBlur(frame, (7, 7), 1.))
             for key, (l, t, r, b) in REGIONS.items():
                 area = np.s_[t:b, l:r]
+                jumps[key] |= delta[area] > 40
+                if before is not None:
+                    # Require both neighbours to differ in the same direction.
+                    # A single transition or a monotonic fade is not a flash.
+                    outlier = (previous[area] < np.minimum(before[area], frame[area]) - 80) | (
+                        previous[area] > np.maximum(before[area], frame[area]) + 80)
+                    flashes[key] += int(np.count_nonzero(outlier))
                 samples[key].append([delta[area].mean(), detail[area].mean(), frame[area].mean()])
-        previous = frame
+        before, previous = previous, frame
     if border:
         delta = np.abs(np.diff(perimeter, axis=0))
         return dict(delta=round(float(delta.mean()), 4), p999=float(np.percentile(delta, 99.9)),
                     peak=float(delta.max()), flashes=int(np.sum(delta.max(axis=0) > 20)))
-    return {key: dict(delta=round(float(a), 4), detail=round(float(b), 4), luma=round(float(c), 3))
-            for key, values in samples.items() for a, b, c in [np.mean(values, axis=0)]}
+    result = {}
+    for key, values in samples.items():
+        delta, detail, luma = np.mean(values, axis=0)
+        result[key] = dict(delta=round(float(delta), 4), detail=round(float(detail), 4),
+                           luma=round(float(luma), 3), flashes=flashes[key],
+                           jumps_pct=round(float(jumps[key].mean()) * 100, 4))
+    return result
 
 
 def verify(results):
@@ -73,6 +88,10 @@ def verify(results):
             raise ValueError(f"Stationary detail changed in {key}")
         if abs(a["luma"] - b["luma"]) > 1 or max(a["delta"], b["delta"]) > .40:
             raise ValueError(f"Exposure or temporal stability changed in {key}")
+        if max(a["flashes"], b["flashes"]) > 8:
+            raise ValueError(f"Isolated foliage flashes in {key}")
+        if max(a["jumps_pct"], b["jumps_pct"]) > .42:
+            raise ValueError(f"Repeated foliage jumps in {key}")
         if abs(a["delta"] - b["delta"]) > .035:
             raise ValueError(f"Zero motion invalidates history in {key}")
     edge = results["border"]

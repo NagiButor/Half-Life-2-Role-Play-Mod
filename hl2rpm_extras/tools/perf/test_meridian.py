@@ -588,6 +588,30 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_pan_matches_both_rotation_speeds(self):
+        from meridian_pan import validate_run, CLIPS
+        entries = [{"label": "prepare"} for _ in range(7)]
+        meta = dict(map="ep2_outland_07", mode="960m", width=1920, height=1080, fov_desired=90, steps=entries)
+        log = ""
+        for name, (step, speed) in CLIPS.items():
+            entries[step - 1]["label"] = name
+            for n in (0, 80):
+                angle = 160 + n * speed / 60
+                log += f"BENCH_{name} [tour-spin] step={step} sample={n} fps=60 yaw={angle:.6f}\n"
+        validate_run(meta, log)
+        for bad in (log.replace("yaw=162", "yaw=160"), log.replace("yaw=167", "yaw=168"),
+                    log.replace("fps=60", "fps=30"), log.replace("sample=80", "sample=50")):
+            with self.assertRaises(ValueError):
+                validate_run(meta, bad)
+
+    def test_pan_limits_blur_and_halos(self):
+        from meridian_pan import REGIONS, verify
+        ok = {key: dict(contrast=.71, error=17, overshoot_pct=5) for key in REGIONS}
+        verify(dict(slow=ok, sweep=ok))
+        for bad in (dict(contrast=.52), dict(contrast=1.2), dict(overshoot_pct=15), dict(error=35)):
+            with self.assertRaisesRegex(ValueError, "sweep/tips"):
+                verify(dict(slow=ok, sweep={**ok, "tips": {**ok["tips"], **bad}}))
+
     def test_convergence_needs_two_stationary_tracks_and_one_border(self):
         from meridian_convergence import validate_run, CLIPS
         entries = [{"label": "prepare"} for _ in range(7)]
@@ -608,10 +632,10 @@ class AtmosphereChecks(unittest.TestCase):
 
     def test_convergence_rejects_flicker_and_blur(self):
         from meridian_convergence import verify, REGIONS
-        ok = {name: dict(delta=.26, detail=6, luma=132) for name in REGIONS}
+        ok = {name: dict(delta=.26, detail=6, luma=132, flashes=0, jumps_pct=.29) for name in REGIONS}
         edge = dict(delta=.17, p999=8, peak=33, flashes=3)
         verify(dict(plain=ok, zero=ok, border=edge))
-        for change in (dict(detail=5), dict(delta=.35), dict(luma=126)):
+        for change in (dict(detail=5), dict(delta=.35), dict(luma=126), dict(flashes=48), dict(jumps_pct=.6)):
             with self.assertRaises(ValueError):
                 verify(dict(plain=ok, zero={**ok, "base": {**ok["base"], **change}}, border=edge))
         for change in (dict(flashes=72), dict(delta=1.89), dict(peak=168), dict(p999=68)):

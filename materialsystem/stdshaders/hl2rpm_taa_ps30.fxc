@@ -69,7 +69,7 @@ float HistoryZ( float2 uv )
 #if DEPTH_ALPHA
 	const float2 texel = g_matCurW2S[2].xy;
 	const float2 snapped = ( floor( uv / texel ) + 0.5f ) * texel;
-	return tex2Dlod( sHistory, float4( snapped, 0, 0 ) ).a;
+	return abs( tex2Dlod( sHistory, float4( snapped, 0, 0 ) ).a );
 #else
 	return tex2Dlod( sPrevDepth, float4( uv, 0, 0 ) ).x;
 #endif
@@ -156,13 +156,25 @@ float3 SampleHistoryCatmullRom( float2 uv, float2 texel )
 	const float2 texPos1 = floor( samplePos - 0.5f ) + 0.5f;
 	const float2 f = samplePos - texPos1;
 
-	// The sum of the inner cubic weights is 1 + f*(1-f)/2. All of
-	// the outer weights and the normalization share this factor.
-	const float2 outer = 0.5f * f * ( 1.0f - f );
+	// Counter the blur from repeated interpolation in slow pans.
+	// The outer lobes and the inner pair still sum to one per axis.
+#if COMPACT
+	const float slope = 0.61f;
+#else
+	const float slope = 0.5f;
+#endif
+	const float2 outer = slope * f * ( 1.0f - f );
 	const float2 w0 = outer * ( f - 1.0f );
 	const float2 w3 = -outer * f;
 	const float2 w12 = 1.0f + outer;
+#if COMPACT
+	// Preserve a linear ramp. A stronger cubic shifts its centroid away
+	// from the requested position. Even a fraction of a texel accumulates
+	// over a pan. Account for the four omitted corners of the 5-tap cross.
+	const float2 w2 = f * ( 1.0f - outer.x * outer.y ) + outer * ( 3.0f * f - 1.0f ) * w12.yx;
+#else
 	const float2 w2 = f * ( 0.5f + f * ( 2.0f - 1.5f * f ) );
+#endif
 	const float2 offset12 = w2 / w12;
 
 	// Both FP16 history textures use CLAMPS|CLAMPT. All history values
@@ -237,6 +249,9 @@ float4 main( const PS_INPUT In ) : COLOR
 #else
 	const bool inMotionBounds = false;
 #endif
+#if COMPACT
+	float silhouette = 0.0f;
+#endif
 	float coverageEdge = 0.0f;
 	float bestDepth = dC;
 	float2 bestOff = float2( 0.0f, 0.0f );
@@ -262,6 +277,11 @@ float4 main( const PS_INPUT In ) : COLOR
 		float2 offset = pair.x <= pair.y ? float2( side.x, -1 ) : float2( side.y, 1 );
 		bestOff = nearest < centre ? offset : 0.0f;
 		bestDepth = nearest < centre ? nearest : dC;
+#if COMPACT
+		// On a silhouette a diagonal depth sample may be the only
+		// evidence of a subpixel foreground or background this phase.
+		silhouette = farthest > 2.0f * nearZ && !inMotionBounds ? 1.0f : 0.0f;
+#endif
 #if COMPACT && REPROJECT == 0
 		// A wire may only hit one axial neighbour. In that case the
 		// diagonal test would reproject a moving wire with the static sky.
@@ -286,6 +306,11 @@ float4 main( const PS_INPUT In ) : COLOR
 #endif
 #if DEPTH_ALPHA
 		depthOut = min( bestDepth, 65504.0f );
+#if COMPACT
+		// Keep just the current phase's silhouette in the sign bit.
+		// Never propagate a remembered edge into a third frame.
+		depthOut = silhouette > 0.5f ? -depthOut : depthOut;
+#endif
 #endif
 	}
 
@@ -386,7 +411,16 @@ float4 main( const PS_INPUT In ) : COLOR
 		// One snap for the whole cross. History contains the same dilated
 		// depth as bestDepth, so most pixels need just the centre tap.
 		const float2 centreUV = ( floor( historyUV * g_vecFrameSize.zw ) + 0.5f ) * historyTexel;
-		const float pz0 = tex2Dlod( sHistory, float4( centreUV, 0, 0 ) ).a;
+		const float signedZ = tex2Dlod( sHistory, float4( centreUV, 0, 0 ) ).a;
+		const float pz0 = abs( signedZ );
+#if COMPACT
+		// Both sides can disappear from the five taps under jitter.
+		// Accept the previous silhouette for this sample if the eye
+		// and object stood still and the filter didn't cover a moving prop.
+		const float previousEdge = signedZ < 0 && !inMotionBounds && fixedCamera && speedPx < 0.10f ? 1.0f : 0.0f;
+		silhouette = max( silhouette, previousEdge );
+		coverageEdge = max( coverageEdge, previousEdge );
+#endif
 		float minErr = abs( prevExpectedZ - pz0 );
 		[branch] if ( minErr > zTol )
 		{
@@ -397,7 +431,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			crossZ.y = tex2Dlod( sHistory, float4( centreUV - dx, 0, 0 ) ).a;
 			crossZ.z = tex2Dlod( sHistory, float4( centreUV + dy, 0, 0 ) ).a;
 			crossZ.w = tex2Dlod( sHistory, float4( centreUV - dy, 0, 0 ) ).a;
-			float4 err = abs( crossZ - prevExpectedZ );
+			float4 err = abs( abs( crossZ ) - prevExpectedZ );
 			float2 e = min( err.xy, err.zw );
 			minErr = min( minErr, min( e.x, e.y ) );
 #if !COMPACT
@@ -406,7 +440,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			diagZ.y = tex2Dlod( sHistory, float4( centreUV - dx + dy, 0, 0 ) ).a;
 			diagZ.z = tex2Dlod( sHistory, float4( centreUV + dx - dy, 0, 0 ) ).a;
 			diagZ.w = tex2Dlod( sHistory, float4( centreUV - dx - dy, 0, 0 ) ).a;
-			err = abs( diagZ - prevExpectedZ );
+			err = abs( abs( diagZ ) - prevExpectedZ );
 			e = min( err.xy, err.zw );
 			minErr = min( minErr, min( e.x, e.y ) );
 #endif
@@ -434,6 +468,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		// uncover surfaces behind subpixel geometry.
 		float parallaxPx = g_matPrevW2S[2].z / max( bestDepth, 2.5f );
 		float coherence = saturate( 1.20f - parallaxPx - 0.22f * speedPx );
+		silhouette *= coherence;
 		disocc *= 1.0f - coverageEdge * coherence;
 #endif
 	}
@@ -517,6 +552,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	// for that case. Restore strict clipping during fast movement.
 	const float widen = support * saturate( 1.48f - 0.28f * speedPx );
 	margin += widen * float3( 0.088f, 0.011f, 0.011f );
+	// Let coverage persist across the missing axial sample. Release
+	// history for parallax, moving props and fast pans as usual.
+	margin += silhouette * widen * float3( 0.40f, 0.038f, 0.038f );
 	const float3 histYCoCg = clamp( histYCoCgRaw, lerp( minBox, m1, clipT ) - margin,
 		lerp( maxBox, m1, clipT ) + margin );
 #else
