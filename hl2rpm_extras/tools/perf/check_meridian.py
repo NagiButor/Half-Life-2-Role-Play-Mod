@@ -644,6 +644,42 @@ def verify_meter(samples):
                 street_drop=round(luma["streetMean"] - luma["streetArea"], 2))
 
 
+def measure_canopy(images, log):
+    """Compare the two floor patches. Ignore the player and the roof posts."""
+    from PIL import ImageStat
+    def patches(label, channel=0):
+        return [round(ImageStat.Stat(images[label].crop((x, 45, x + 116, 242))).mean[channel], 2)
+                for x in (44, 353)]
+
+    names = ["closed", "shade", "unshade", "control", "back"]
+    names += [f"open{i}" for i in range(1, 6)] + [f"closed{i}" for i in range(1, 5)]
+    data = {name: patches(name) for name in names}
+    data.update(water=patches("water", 1), waterOpen=patches("waterOpen", 1),
+                exposed=patches("visibility"), sheltered=patches("visibility", 2))
+    data["updates"] = len(re.findall(r"^\[rain-cover\] [\d.]+ revision \d+ -> \d+", log, re.M))
+    return data
+
+
+def verify_canopy(m):
+    def check_pair(label, left, right, minimum=215):
+        for value, exposed in zip(m[label], (left, right)):
+            require(value > minimum if exposed else value < 12, f"Stale overhead cover at {label}: {m[label]}")
+
+    for name in ("closed", "unshade", "back", "sheltered"):
+        check_pair(name, True, False)
+    for name in ("shade", "control"):
+        check_pair(name, False, False)
+    for i in range(1, 6):
+        check_pair(f"open{i}", False, True)
+    for i in range(1, 5):
+        check_pair(f"closed{i}", True, False)
+    check_pair("exposed", False, True)
+    check_pair("water", True, False, 20)
+    check_pair("waterOpen", False, True, 20)
+    require(5 <= m["updates"] <= 36, "Missing mover refreshes or continuous redraw while stationary")
+    return m
+
+
 def measure_prison(images, log, lift):
     """The ceiling aperture and the powered lift share a similar silhouette."""
     from PIL import ImageStat
@@ -863,7 +899,8 @@ def check(folder):
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
     prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
-    inspect_images = (prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    canopy = level == "rpm_lab_canopy"
+    inspect_images = (canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -912,6 +949,8 @@ def check(folder):
         fixture = f"meridian_backdrop_{backdrop}.txt"
     if prison:
         fixture = f"meridian_{level}.txt"
+    if canopy:
+        fixture = "meridian_canopy.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -947,6 +986,8 @@ def check(folder):
         return dict(map=level, **verify_flood(measure_flood(values, log)))
     if flare:
         return dict(map=level, **verify_flare(measure_flare(values)))
+    if canopy:
+        return dict(map=level, **verify_canopy(measure_canopy(values, log)))
     if prison:
         lift = level == "d2_prison_08"
         return dict(map=level, **verify_prison(measure_prison(values, log, lift), lift))

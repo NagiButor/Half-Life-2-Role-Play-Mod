@@ -1,0 +1,22 @@
+# The left and right floor patches exchange cover. The static bay never opens.
+|sv_cheats 1;r_deferred_rainmap_movers 2;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 120;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather rain 0;sv_timecycle_set_time 13;cl_weather_set_wetness 1 1;r_weather_cloud_wind_scale 0;r_weather_rain 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;cl_weather_tour_step 1.4;setpos -436 90 28;setang 1 11 0
+shot|r_deferred_surface_debug 0;setpos -436 90 28;setang 1 11 0;echo BENCH_room
+shot|r_deferred_surface_debug 4;setpos 56 208 84;setang 89 0 0;echo BENCH_closed
+shot|setpos 56 208 84;setang 89 0 0;ent_fire shade Enable;echo BENCH_shade
+shot|setpos 56 208 84;setang 89 0 0;ent_fire shade Disable;echo BENCH_unshade
+shot|setpos 56 208 84;setang 89 0 0;ent_fire canopy Open;echo BENCH_open1
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_open2
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_open3
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_open4
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_open5
+shot|setpos 56 208 84;setang 89 0 0;ent_fire canopy Close;echo BENCH_closed1
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_closed2
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_closed3
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_closed4
+shot|setpos 56 -395 84;setang 89 0 0;echo BENCH_control
+shot|setpos 56 208 84;setang 89 0 0;echo BENCH_back
+shot|setpos 56 208 84;setang 89 0 0;r_deferred_surface_debug 5;echo BENCH_water
+shot|setpos 56 208 84;setang 89 0 0;ent_fire canopy Open;echo BENCH_waterOpen
+shot|setpos 56 208 84;setang 89 0 0;r_deferred_surface_debug 0;r_weather_debug_view 1;echo BENCH_visibility
+shot|setpos 56 208 84;setang 89 0 0;r_weather_debug_view 0;echo BENCH_wetView
+shot|r_deferred_surface_debug 0;setpos -436 90 28;setang 1 11 0;r_weather_rain 1;echo BENCH_view

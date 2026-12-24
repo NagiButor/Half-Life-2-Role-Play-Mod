@@ -61,6 +61,21 @@ static void CallComputeFXBlend( IClientRenderable *&pRenderable )
 //-----------------------------------------------------------------------------
 // The client leaf system
 //-----------------------------------------------------------------------------
+// Increment in the serial part of leaf updates, outside threaded tree
+// insertion. No extra entity walk is needed to catch a door or roof that
+// has just become visible and did not exist in the previous draw list.
+static unsigned int s_nOpaqueBrushRevision;
+unsigned int ClientOpaqueBrushRevision()
+{
+	return s_nOpaqueBrushRevision;
+}
+
+static void NoteBrushGroupChange( int before, int after )
+{
+	if ( before != after && ( before == RENDER_GROUP_OPAQUE_BRUSH || after == RENDER_GROUP_OPAQUE_BRUSH ) )
+		++s_nOpaqueBrushRevision;
+}
+
 class CClientLeafSystem : public IClientLeafSystem, public ISpatialLeafEnumerator
 {
 public:
@@ -627,6 +642,8 @@ void CClientLeafSystem::PreRender()
 			ClientRenderHandle_t handle = m_DirtyRenderables[i];
 			RenderableInfo_t& renderable = m_Renderables[ handle ];
 
+			if ( renderable.m_RenderGroup == RENDER_GROUP_OPAQUE_BRUSH )
+				++s_nOpaqueBrushRevision;
 			renderable.m_Flags &= ~RENDER_FLAGS_HASCHANGED;
 			m_Renderables[handle].m_Area = GetRenderableArea( handle );
 		}
@@ -719,6 +736,7 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 void CClientLeafSystem::ChangeRenderableRenderGroup( ClientRenderHandle_t handle, RenderGroup_t group )
 {
 	RenderableInfo_t &info = m_Renderables[handle];
+	NoteBrushGroupChange( info.m_RenderGroup, group );
 	info.m_RenderGroup = (unsigned char)group;
 }
 
@@ -766,6 +784,7 @@ void CClientLeafSystem::RemoveRenderable( ClientRenderHandle_t handle )
 		return;
 
 	// Reset the render handle in the entity.
+	NoteBrushGroupChange( m_Renderables[handle].m_RenderGroup, -1 );
 	IClientRenderable *pRenderable = m_Renderables[handle].m_pRenderable;
 	Assert( handle == pRenderable->RenderHandle() );
 	pRenderable->RenderHandle() = INVALID_CLIENT_RENDER_HANDLE;
@@ -1328,6 +1347,7 @@ void CClientLeafSystem::SetRenderGroup( ClientRenderHandle_t handle, RenderGroup
 		}
 	}
 
+	NoteBrushGroupChange( pInfo->m_RenderGroup, group );
 	pInfo->m_RenderGroup = group;
 
 }

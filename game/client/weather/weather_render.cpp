@@ -5,6 +5,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "clientleafsystem.h"
 #include "deferred/deferred_sky_art.h"
 #include "filesystem.h"
 #include "weather/weather_render.h"
@@ -79,6 +80,8 @@ static ConVar r_weather_clouds_checker( "r_weather_clouds_checker", "0", FCVAR_A
 static ConVar r_weather_ssr_occ_cull( "r_weather_ssr_occ_cull", "1", FCVAR_ARCHIVE,
 	"Skip ssr_blur and bind HAS_SSR=0 in ibl_resolve on dry frames when async occlusion query reports 0 glossy pixels in ssr_trace" );
 static ConVar r_weather_cloud_brightness( "r_weather_cloud_brightness", "1.0", FCVAR_ARCHIVE, "Cloud lighting multiplier" );
+static ConVar r_deferred_rainmap_movers( "r_deferred_rainmap_movers", "1", 0,
+	"Refresh cover for opaque brush changes (2 = log, 0 = periodic refresh only)", true, 0, true, 2 );
 static ConVar r_weather_rainmap_size( "r_weather_rainmap_size", "8192", 0, "World size (units) covered by the rain occlusion map" );
 static ConVar r_weather_godrays( "r_weather_godrays", "1", FCVAR_ARCHIVE, "Crepuscular rays through the gaps in the clouds (screen space)" );
 static ConVar r_weather_godrays_strength( "r_weather_godrays_strength", "1.0", FCVAR_ARCHIVE, "Strength of the crepuscular rays" );
@@ -499,6 +502,7 @@ static float g_flRainMapSize = 8192.0f;
 static float g_flRainMapZFar = 16384.0f;
 static float g_flRainMapTime = -100.0f;
 static bool g_bRainMapValid = false;
+static unsigned int g_nRainBrushRevision;
 
 // where the light of sky and clouds (the sun, or the moon) is in the main view this frame
 static bool s_bSunScreenValid = false;
@@ -2707,6 +2711,12 @@ bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCente
 
 	const C_WeatherSystem *pSys = GetWeatherSystem();
 	const bool bWetOrRain = pSys && pSys->IsActive() && ( pSys->GetParams().flRain > 0.01f || pSys->GetWetness() > 0.01f );
+	// Moving doors, roofs and scripted visibility changes affect both wet
+	// surfaces and indoor skylight. Coalesce updates while a brush moves,
+	// retaining the last one even if motion stops before the delay expires.
+	if ( r_deferred_rainmap_movers.GetBool() && g_nRainBrushRevision != ClientOpaqueBrushRevision() &&
+		gpGlobals->curtime - g_flRainMapTime >= ( bWetOrRain ? 0.095f : 0.32f ) )
+		return true;
 	const float flRefreshInterval = bWetOrRain ? 8.0f : 15.0f;
 	return ( gpGlobals->curtime - g_flRainMapTime ) > flRefreshInterval || gpGlobals->curtime < g_flRainMapTime;
 }
@@ -2718,6 +2728,9 @@ void WeatherRender_OnRainMapRendered( const VMatrix &matWorldToTexture, const Ve
 	g_flRainMapSize = flSize;
 	g_flRainMapZFar = flZFar;
 	g_flRainMapTime = gpGlobals->curtime;
+	if ( r_deferred_rainmap_movers.GetInt() > 1 )
+		Msg( "[rain-cover] %.3f revision %u -> %u\n", g_flRainMapTime, g_nRainBrushRevision, ClientOpaqueBrushRevision() );
+	g_nRainBrushRevision = ClientOpaqueBrushRevision();
 	g_bRainMapValid = true;
 }
 

@@ -220,6 +220,10 @@ public:
 //-----------------------------------------------------------------------------
 // Singleton accessor
 //-----------------------------------------------------------------------------
+// Monotonic change stamp for caches of opaque brush geometry. Sample on
+// the main thread, after the leaf system has committed the current frame.
+unsigned int ClientOpaqueBrushRevision();
+
 extern IClientLeafSystem *g_pClientLeafSystem;
 inline IClientLeafSystem* ClientLeafSystem()
 {

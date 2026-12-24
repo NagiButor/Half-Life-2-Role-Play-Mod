@@ -555,6 +555,21 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_flare({**good, key: 82 if key.endswith("23") or key == "near13" else 0})
 
+    def test_rain_map_reacts_to_hidden_and_moving_cover(self):
+        from check_meridian import verify_canopy
+        left, right = [255, 0], [0, 255]
+        good = dict(closed=left, shade=[0, 0], unshade=left, control=[0, 0], back=left, updates=15,
+                    water=[48, 0], waterOpen=[0, 82], exposed=right, sheltered=left)
+        good.update({f"open{i}": right for i in range(1, 6)})
+        good.update({f"closed{i}": left for i in range(1, 5)})
+        verify_canopy(good)
+        for name, value in (("open1", left), ("closed1", right), ("waterOpen", [48, 0]),
+                            ("control", left), ("shade", left), ("unshade", [0, 0]),
+                            ("exposed", left), ("sheltered", right), ("updates", 420), ("updates", 1)):
+            with self.subTest(name=name, value=value):
+                with self.assertRaises(ValueError):
+                    verify_canopy({**good, name: value})
+
     def test_only_exterior_openings_should_follow_prison_sky(self):
         from check_meridian import verify_prison
         plate = dict(Day=252, Night=41, Dusk=218, Back=42, Noon=251, nearDay=253)

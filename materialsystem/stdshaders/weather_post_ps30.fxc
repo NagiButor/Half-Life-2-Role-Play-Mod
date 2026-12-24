@@ -66,30 +66,7 @@ struct PS_INPUT
 };
 
 #if DEBUGVIEW
-float RainExposure( float3 worldPos, float3 normal )
-{
-	if ( g_vecRainMap.w < 0.5f )
-		return saturate( normal.z * 1.2f );
-
-	float4 wp = float4( worldPos + normal * 2.0f, 1.0f );
-	float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
-
-	float distCam = length( wp.xy - g_vecViewOrigin.xy );
-	float insideCam = 1.0f - smoothstep( g_vecRainMap.y * 0.30f, g_vecRainMap.y * 0.42f, distCam );
-	float2 edge = abs( uvz.xy * 2.0f - 1.0f );
-	float insideMap = saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f );
-	float inside = min( insideCam, insideMap );
-
-	float z = uvz.z - g_vecRainMap.x;
-	float2 o = ( g_vecRainMap.z / max( g_vecRainMap.y, 1.0f ) ) * 1.5f;
-	float exposed = 0.25f * (
-		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x, -o.y ), z, 0.0f ) ).x +
-		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x, -o.y ), z, 0.0f ) ).x +
-		tex2Dlod( sRainMap, float4( uvz.xy + float2( -o.x,  o.y ), z, 0.0f ) ).x +
-		tex2Dlod( sRainMap, float4( uvz.xy + float2(  o.x,  o.y ), z, 0.0f ) ).x );
-
-	return lerp( saturate( normal.z * 1.2f ), exposed, inside );
-}
+#include "meridian_rain_fxc.h"
 #endif
 
 float4 main( const PS_INPUT In ) : COLOR
@@ -119,13 +96,14 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	float depth = tex2D( sDepth, In.vTexCoord ).x;
-	if ( depth < 0.1f )
-		return float4( 0, 0, 0, 1 );
-
-	float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
+	float3 rayPos = In.vecWorldRay * depth;
 	float4 gbufN = tex2Dlod( sNormals, float4( In.vTexCoord, 0, 0 ) );
-	float3 N = DecodeOctNormal( gbufN.rg );
-	float e = RainExposure( worldPos, N );
+	bool continuous;
+	float3 N = RainReceiver( ddx( rayPos ), ddy( rayPos ), max( abs( ddx( depth ) ), abs( ddy( depth ) ) ),
+		depth, In.vecWorldRay, DecodeOctNormal( gbufN.rg ), continuous );
+	if ( depth < 0.1f || IsGBufferSkybox3D( gbufN.a ) )
+		return float4( 0, 0, 0, 1 );
+	float e = RainExposure( g_vecViewOrigin + rayPos, N, depth );
 	float valid = g_vecRainMap.w;
 	return float4( e, 1.0f - valid, 1.0f - e, 0.0f ) * ( 0.35f + 0.65f * saturate( N.z * 0.5f + 0.5f ) );
 #else
