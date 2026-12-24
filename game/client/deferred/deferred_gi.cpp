@@ -1,14 +1,14 @@
 //========= HL2RPM (Phase 4) ==================================================//
 //
-// Purpose: Half-Res Temporal Multi-Bounce Screen-Space Global Illumination (SSGI)
-//          + Camera Sky Visibility (for indoor sunshafts and dust motes).
+// Purpose: Quarter-Res Temporal Multi-Bounce Screen-Space Global Illumination (SSGI)
+//          + Camera Sky Visibility (for indoor light shafts).
 //
 // Pipeline (runs in PerformLighting right after direct Sun + Point/Spot lamps):
-//   Pass 0: Half-Res Cosine-Weighted Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
-//   Pass 1: Half-Res Temporal Reprojection + 3x3 Variance Clamp -> _rt_hl2rpm_ssgi_hist[cur]
-//   Copy:   Save Half-Res Mip 1 Depth -> _rt_hl2rpm_ssgi_depth_prev (for next frame)
-//   Pass 2: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 1) -> _rt_hl2rpm_ssgi_raw
-//   Pass 3: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 2) -> _rt_hl2rpm_ssr (temp scratch)
+//   Pass 0: Quarter-Res Cosine-Weighted Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
+//   Pass 1: Quarter-Res Temporal Reprojection + adaptive lighting response -> _rt_hl2rpm_ssgi_hist[cur]
+//   Copy:   Save Quarter-Res Mip 2 Depth -> _rt_hl2rpm_ssgi_depth_prev (for next frame)
+//   Pass 2: Quarter-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 1) -> _rt_hl2rpm_ssgi_raw
+//   Pass 3: Quarter-Res Edge-Avoiding A-Trous Wavelet Denoise (stride 2) -> _rt_hl2rpm_ssgi_denoised
 //   Pass 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE onto _rt_hl2rpm_scene)
 //
 //=============================================================================//
@@ -18,6 +18,7 @@
 #include "deferred/deferred_gi.h"
 #include "deferred/deferred_rt.h"
 #include "deferred/deferred_gpuprof.h"
+#include "weather/c_weather_system.h"
 
 #include "materialsystem/itexture.h"
 #include "tier1/KeyValues.h"
@@ -32,7 +33,7 @@
 static ConVar r_deferred_gi( "r_deferred_gi", "1", FCVAR_ARCHIVE,
 	"Real-time GPU Screen-Space Global Illumination (Temporal Multi-Bounce SSGI)" );
 static ConVar r_deferred_gi_quality( "r_deferred_gi_quality", "2", FCVAR_ARCHIVE,
-	"SSGI quality: 0 = Off, 1 = Low (1x6), 2 = Medium (2x7), 3 = High (2x8) — temporally rotated & converged over 16 frames", true, 0, true, 3 );
+	"SSGI quality: 0 = Off, 1 = Low (1x6), 2 = Medium (2x7), 3 = High (2x8) with a 32-frame sample pattern", true, 0, true, 3 );
 static ConVar r_deferred_ssgi_rays( "r_deferred_ssgi_rays", "0", FCVAR_ARCHIVE,
 	"SSGI rays per quarter-res pixel override (0 = use r_deferred_gi_quality preset, 1..6 = explicit override)", true, 0, true, 6 );
 static ConVar r_deferred_ssgi_steps( "r_deferred_ssgi_steps", "0", FCVAR_ARCHIVE,
@@ -45,7 +46,7 @@ static ConVar r_deferred_gi_sky_open( "r_deferred_gi_sky_open", "1.10", FCVAR_AR
 	"Indoor skylight fill when SSGI rays exit through open windows/skylights", true, 0.0f, true, 3.0f );
 static ConVar r_deferred_gi_ray_length( "r_deferred_gi_ray_length", "1.0", FCVAR_ARCHIVE,
 	"SSGI maximum world trace distance scale (1.0 = 420 units)", true, 0.25f, true, 2.5f );
-static ConVar r_deferred_gi_temporal_alpha( "r_deferred_gi_temporal_alpha", "0.10", 0,
+static ConVar r_deferred_gi_temporal_alpha( "r_deferred_gi_temporal_alpha", "0.045", 0,
 	"Minimum temporal blend weight for SSGI convergence (lower = smoother, higher = faster response)", true, 0.03f, true, 0.5f );
 static ConVar r_deferred_gi_debug( "r_deferred_gi_debug", "0", FCVAR_CHEAT,
 	"SSGI debug mode (0 = off)" );
@@ -83,6 +84,8 @@ static bool g_bSSGIMatsInit = false;
 static int g_iSSGIHistCur = 0;
 static bool g_bSSGIHistoryValid = false;
 static int g_iLastSSGIFrame = -100;
+static float g_flPrevSSGIFov = 0.0f;
+static float g_flPrevSSGINight = 0.0f;
 static Vector g_vecCurCamPos( 0, 0, 0 );
 static Vector g_vecCurCamFwd( 1, 0, 0 );
 static VMatrix g_matCurW2S;
@@ -293,11 +296,16 @@ void DeferredGI_Render( const CViewSetup &view )
 		return;
 
 	// Detect teleport / cut (> 256 units jump in one frame) or non-consecutive frame to drop stale history cleanly
-	const bool bConsecutive = ( gpGlobals->framecount - g_iLastSSGIFrame ) <= 2;
+	const int gap = gpGlobals->framecount - g_iLastSSGIFrame;
+	const bool bConsecutive = gap > 0 && gap <= 2;
+	const C_WeatherSystem *weather = GetWeatherSystem();
+	const float night = weather && weather->IsActive() ? weather->GetNightFactor() : 0.0f;
+	const bool bCut = fabsf( g_flPrevSSGIFov - view.fov ) > 15.0f ||
+		DotProduct( g_vecPrevCamFwd, g_vecCurCamFwd ) < 0.5f || fabsf( night - g_flPrevSSGINight ) > 0.25f;
 	const bool bTeleported = g_bHavePrevMatrix && ( ( g_vecCurCamPos - g_vecPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
-	const bool bHistValid = g_bSSGIHistoryValid && g_bHavePrevMatrix && bConsecutive && !bTeleported;
+	const bool bHistValid = g_bSSGIHistoryValid && g_bHavePrevMatrix && bConsecutive && !bTeleported && !bCut;
 
-	// Quarter-Res SSGI with golden-ratio temporal frame rotation + 16-frame variance-clamped history
+	// Quarter-Res SSGI with a repeating 32-frame angular sequence. Bound the phase before converting to float.
 	// + 2-pass A-Trous wavelet denoiser converges 2 rays/frame smoothly to ~32 effective rays!
 	static const float s_flRays[4]  = { 0.0f, 1.0f, 2.0f, 2.0f };
 	static const float s_flSteps[4] = { 0.0f, 6.0f, 7.0f, 8.0f };
@@ -321,7 +329,7 @@ void DeferredGI_Render( const CViewSetup &view )
 	gi.vecParams1.Init(
 		420.0f * r_deferred_gi_ray_length.GetFloat(),
 		flSteps,
-		(float)( gpGlobals->framecount & 1023 ),
+		(float)( gpGlobals->framecount & 31 ),
 		bHistValid ? 1.0f : 0.0f );
 	gi.vecParams2.Init(
 		s_flCameraSky,
@@ -348,7 +356,7 @@ void DeferredGI_Render( const CViewSetup &view )
 		pRenderContext->PopRenderTargetAndViewport();
 	}
 
-	// Pass 1: Quarter-Res Temporal Reprojection + 3x3 Variance Clamping -> _rt_hl2rpm_ssgi_hist[cur]
+	// Pass 1: Quarter-Res Temporal Reprojection + adaptive lighting response -> _rt_hl2rpm_ssgi_hist[cur]
 	{
 		GPUPROF_SCOPE( "ssgi_temp" );
 		pRenderContext->PushRenderTargetAndViewport( pHistCur, 0, 0, wQ, hQ );
@@ -400,4 +408,6 @@ void DeferredGI_Render( const CViewSetup &view )
 	g_bHavePrevMatrix = true;
 	g_bSSGIHistoryValid = true;
 	g_iLastSSGIFrame = gpGlobals->framecount;
+	g_flPrevSSGIFov = view.fov;
+	g_flPrevSSGINight = night;
 }

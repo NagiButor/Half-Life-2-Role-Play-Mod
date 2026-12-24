@@ -1,12 +1,12 @@
 //========= HL2RPM (Phase 4) ==================================================//
 //
 // DEFERRED_SSGI (deferred_ssgi_ps30.fxc):
-// Half-Res Temporal Multi-Bounce Screen-Space Global Illumination
+// Quarter-Res Temporal Multi-Bounce Screen-Space Global Illumination
 //
-//   PASS 0: Half-Res Cosine-Weighted Hierarchical Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
-//   PASS 1: Half-Res Temporal Reprojection + 3x3 Variance Clamping       -> _rt_hl2rpm_ssgi_hist[cur]
-//   PASS 2: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (step 1)      -> _rt_hl2rpm_ssgi_raw
-//   PASS 3: Half-Res Edge-Avoiding A-Trous Wavelet Denoise (step 2)      -> _rt_hl2rpm_ssr (temp scratch)
+//   PASS 0: Quarter-Res Cosine-Weighted Hierarchical Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
+//   PASS 1: Quarter-Res Temporal Reprojection + adaptive lighting response       -> _rt_hl2rpm_ssgi_hist[cur]
+//   PASS 2: Quarter-Res Edge-Avoiding A-Trous Wavelet Denoise (step 1)      -> _rt_hl2rpm_ssgi_raw
+//   PASS 3: Quarter-Res Edge-Avoiding A-Trous Wavelet Denoise (step 2)      -> _rt_hl2rpm_ssgi_denoised
 //   PASS 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE onto _rt_hl2rpm_scene!)
 //
 //=============================================================================//
@@ -28,12 +28,12 @@ sampler sHistPrev				: register( s5 ); // Previous frame denoised SSGI (multi-bo
 sampler sAlbedo					: register( s6 ); // Full-Res Linear Albedo (HW sRGB read)
 sampler sSSAO					: register( s7 ); // Half-Res GTAO.r + SkyVis.g
 #elif PASS == 1
-sampler sSSGIRaw				: register( s0 ); // Current frame raw Half-Res SSGI
-sampler sHistPrev				: register( s1 ); // Previous frame resolved Half-Res SSGI history
+sampler sSSGIRaw				: register( s0 ); // Current frame raw Quarter-Res SSGI
+sampler sHistPrev				: register( s1 ); // Previous frame resolved Quarter-Res SSGI history
 sampler sDepthMip				: register( s2 ); // Current Depth Pyramid Atlas (Mip 1 = Half-Res)
-sampler sDepthPrev				: register( s3 ); // Previous frame Half-Res R32F depth
+sampler sDepthPrev				: register( s3 ); // Previous frame Quarter-Res R32F depth
 #elif PASS == 2 || PASS == 3
-sampler sSSGIIn					: register( s0 ); // Input Half-Res SSGI to denoise
+sampler sSSGIIn					: register( s0 ); // Input Quarter-Res SSGI to denoise
 sampler sNormals				: register( s1 ); // G-Buffer normals
 sampler sDepthMip				: register( s2 ); // Depth Pyramid Atlas (Mip 1 = Half-Res)
 #else
@@ -43,7 +43,7 @@ sampler sAlbedo					: register( s2 ); // Full-Res Linear Albedo + Material AO
 sampler sMaterial				: register( s3 ); // Full-Res Metalness + F0
 sampler sSSAO					: register( s4 ); // Half-Res GTAO.r + SkyVis.g + BentNormal.ba
 sampler sDepthMip				: register( s5 ); // Depth Pyramid Atlas (Mip 1 = Half-Res)
-sampler sSSGIDenoised			: register( s6 ); // Half-Res A-Trous denoised SSGI
+sampler sSSGIDenoised			: register( s6 ); // Quarter-Res A-Trous denoised SSGI
 #endif
 
 const float3 g_vecViewOrigin		: register( c0 );
@@ -72,7 +72,7 @@ struct PS_INPUT
 
 #if PASS == 0
 // ============================================================================
-// PASS 0: Half-Res Cosine-Weighted Hierarchical Depth-Pyramid SSGI Raymarch
+// PASS 0: Quarter-Res Cosine-Weighted Hierarchical Depth-Pyramid SSGI Raymarch
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
@@ -244,7 +244,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 #elif PASS == 1
 // ============================================================================
-// PASS 1: Quarter-Res Temporal Reprojection + 3x3 Variance Clamping
+// PASS 1: Quarter-Res Temporal Reprojection + adaptive lighting response
 // ============================================================================
 float4 main( const PS_INPUT In ) : COLOR
 {
@@ -315,13 +315,31 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( !bHistFinite )
 			return float4( mu, 1.0f );
 		// Variance box clamp kills ghosting on lighting changes while staying wide enough for 2-ray/px Monte Carlo convergence!
-		const float3 boxMin = max( mu - 2.0f * sigma, 0.0f );
-		const float3 boxMax = mu + 2.0f * sigma;
-		const float3 clampedHist = clamp( hist.rgb, boxMin, boxMax );
+		// One frame's 3x3 sample can miss a small opening. A hard clamp
+		// to the neighbourhood variance turned those misses into dark
+		// flashes. Accumulate the depth-weighted estimate, and store its
+		// recent support in history alpha (not an unbounded sample count).
+		const float2 deltaQ = ( prevUV - uv ) / texel;
+		const float motion = saturate( dot( deltaQ, deltaQ ) * 0.09f );
+		const float3 luma = float3( 0.2126f, 0.7152f, 0.0722f );
+		const float pastY = dot( hist.rgb, luma );
+		const float nowY = dot( mu, luma );
+		const float ratio = ( nowY + 0.000002f ) / ( pastY + 0.000002f );
+		const float support = lerp( hist.a, saturate( 1.35f * ratio ), 0.54f );
+		const float faded = saturate( ( 0.52f - support ) * 4.0f );
 
-		const float newCount = min( hist.a + 1.0f, 16.0f );
-		const float alpha = max( 1.0f / newCount, g_vecGI2.w );
-		return float4( lerp( clampedHist, rawCenter, alpha ), newCount );
+		// A lamp switching on raises several neighbouring samples together.
+		// Give coherent changes more weight than isolated bright hits.
+		const float dev = dot( sqrt( var ), luma );
+		const float inv = 1.0f / ( nowY + 0.00005f );
+		const float coherent = saturate( ( nowY - dev * 0.56f ) * inv );
+		const float rise = saturate( ( nowY - pastY * 1.8f ) * inv );
+		const float weight = max( g_vecGI2.w, 0.43f * coherent * rise );
+		const float alpha = max( weight, max( motion * 0.115f, faded * 0.68f ) );
+		const float3 width = 2.35f * sigma + mu * 0.35f + 0.016f;
+		const float3 inside = clamp( hist.rgb, mu - width, mu + width );
+		const float3 past = lerp( hist.rgb, inside, max( 0.13f, motion ) );
+		return float4( lerp( past, mu, alpha ), support );
 	}
 
 	// Disoccluded or first frame: seed cleanly with 3x3 depth-weighted mean (zero 1-frame speckle!)
@@ -404,7 +422,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( nCtrl.rg );
 	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
 
-	// 4-tap depth+normal+spatial bilinear upsample from Half-Res denoised SSGI (with flat-region HW bilinear fast path!)
+	// 4-tap depth+normal+spatial bilinear upsample from Quarter-Res denoised SSGI (with flat-region HW bilinear fast path!)
 	const float2 hTex = g_vecGI2.xy;
 	const float2 fCoord = In.vTexCoord / hTex - 0.5f;
 	const float2 iBase = floor( fCoord );

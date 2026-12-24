@@ -1,6 +1,6 @@
 //========= HL2RPM (Phase 4) ==================================================//
 //
-// Purpose: Real-Time Half-Res Temporal Multi-Bounce SSGI + Camera Sky Visibility.
+// Purpose: Real-Time Quarter-Res Temporal Multi-Bounce SSGI + Camera Sky Visibility.
 //
 //=============================================================================//
 
@@ -18,15 +18,15 @@ void ShutdownGI();
 void DeferredGI_Reset();
 void DeferredGI_OnRTContentLost();
 
-// Updates camera sky visibility (1 trace/frame) and commits vecParams2.x for volumetrics/motes.
+// Updates camera sky visibility (1 trace/frame) and commits vecParams2.x for volumetrics.
 void DeferredGI_UpdateCameraSky( const Vector &origin );
 float DeferredGI_GetCameraSky();
 
 // Records current main-view camera state & world->screen matrix for temporal reprojection.
 void DeferredGI_SetMainViewMatrix( const Vector &origin, const Vector &fwd, const VMatrix &matWorldToScreenTex );
 
-// Executes Half-Res Temporal Multi-Bounce SSGI (Passes 0..4) and adds energy-conserving
-// diffuse bounce directly onto _rt_hl2rpm_scene (ONE, ONE).
+// Estimate indirect light at quarter resolution. The mirror pass normally
+// applies it at scene resolution. Pass 4 is used for diagnostics.
 void DeferredGI_Render( const CViewSetup &view );
 
 #endif // DEFERRED_GI_H

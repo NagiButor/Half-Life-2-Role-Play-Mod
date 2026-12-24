@@ -4,11 +4,11 @@
 //   - DEFERRED_GI_UPLOAD (deferred_gi_upload_vs30/ps30):
 //     Kept for deferred_lightreach.cpp point-light reach atlas texel uploads.
 //   - DEFERRED_SSGI (deferred_ssgi_ps30):
-//     Half-Res Temporal Multi-Bounce SSGI (PASS 0..4):
+//     Quarter-Res Temporal Multi-Bounce SSGI (PASS 0..4):
 //       PASS 0: Cosine-weighted Depth-Pyramid Raymarch -> _rt_hl2rpm_ssgi_raw
-//       PASS 1: Temporal Reprojection + 3x3 Variance Clamp -> _rt_hl2rpm_ssgi_hist[cur]
+//       PASS 1: Temporal Reprojection + adaptive lighting response -> _rt_hl2rpm_ssgi_hist[cur]
 //       PASS 2: Edge-Avoiding A-Trous Wavelet Denoise (step 1) -> _rt_hl2rpm_ssgi_raw
-//       PASS 3: Edge-Avoiding A-Trous Wavelet Denoise (step 2) -> _rt_hl2rpm_ssr (temp scratch)
+//       PASS 3: Edge-Avoiding A-Trous Wavelet Denoise (step 2) -> _rt_hl2rpm_ssgi_denoised
 //       PASS 4: Full-Res Depth/Normal Bilateral Upsample & PBR Apply (ONE, ONE onto _rt_hl2rpm_scene)
 //
 //=============================================================================//
@@ -122,7 +122,7 @@ BEGIN_VS_SHADER( DEFERRED_SSGI, "" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_depth_mip
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
-				pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // denoised Half-Res SSGI
+				pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // denoised Quarter-Res SSGI
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
 			}
 			else
