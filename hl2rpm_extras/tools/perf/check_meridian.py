@@ -656,6 +656,26 @@ def verify_backdrop(m, target):
     return m
 
 
+def measure_cavity(images, log):
+    from PIL import ImageChops, ImageFilter, ImageStat
+    require("MRAO=pbr/concrete/concretewall032d_mrao" in log, "Test wall has no generated AO")
+    lamps, detail = [], {}
+    for key, image in images.items():
+        crop = image.convert("L").crop((1160, 271, 1578, 610))
+        lamps.append(ImageStat.Stat(crop).mean[0])
+        residual = ImageChops.difference(crop, crop.filter(ImageFilter.GaussianBlur(4)))
+        detail[key] = round(ImageStat.Stat(residual).mean[0], 3)
+    return dict(detail, shift=round(max(lamps) - min(lamps), 3))
+
+
+def verify_cavity(m):
+    require(m["shift"] < 2, "Reducing cavity contrast changed wall brightness")
+    require(m["original"] > m["cavity"] + .65 and m["cavity"] > m["flat"] + .16 > 8,
+            "Generated AO is absent, too strong or blurring the concrete")
+    require(abs(m["restored"] - m["cavity"]) < .26, "Default AO did not recover")
+    return m
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -665,6 +685,7 @@ def check(folder):
     station = level == 'd1_trainstation_02'
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
+    cavity = level == "ep2_outland_06" and first == "cavity"
     corridor = level == 'ep2_outland_06' and first == 'lit'
     fx = {("ep2_outland_06", "projector23v1"): "barrier",
           ("ep2_outland_07", "farm23v1"): "smoke"}.get((level, first))
@@ -678,7 +699,7 @@ def check(folder):
     paint = level == "ep2_outland_10" and first == "hood"
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
-    inspect_images = bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    inspect_images = cavity or bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -688,6 +709,9 @@ def check(folder):
         fixture = 'meridian_shafts.txt'
         if first == 'tilt39_1':
             fixture = 'meridian_pitch.txt'
+    if cavity:
+        require((meta["width"], meta["height"]) == (1920, 1080), "Cavity test requires 1920x1080")
+        fixture = "meridian_cavity.txt"
     if overlay:
         fixture = "meridian_overlays.txt"
     if corridor:
@@ -735,12 +759,14 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if wire:
+            if cavity or wire:
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if cavity:
+        return dict(map=level, **verify_cavity(measure_cavity(values, log)))
     if backdrop:
         return dict(map=level, **verify_backdrop(measure_backdrop(values, log, backdrop), backdrop))
     if wire:

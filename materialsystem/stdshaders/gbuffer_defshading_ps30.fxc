@@ -399,6 +399,10 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Old paint is a dielectric over metal. A bright patch in the baked
 	// albedo alone is insufficient evidence for polished bare steel.
 	// c2.w is zero on ordinary packed maps. Leave AO and detail intact.
+	// Auto-converted images can count the same dark cracks in both
+	// colour and AO. Keep the mean irradiance, reduce only the contrast.
+	// Authored masks and models receive (scale, bias) = (1, 0).
+	vecMRAO.r = vecMRAO.r * g_vecPBRMat.z + g_vecPBRMat.w;
 	vecMRAO.gb += float2( 1.0f - vecMRAO.g, -2.0f * vecMRAO.b ) * g_vecRoughParams.w;
 #endif
 	flMaterialAO *= vecMRAO.r;

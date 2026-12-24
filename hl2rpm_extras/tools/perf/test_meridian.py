@@ -501,6 +501,15 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_perimeter({**good, field: value})
 
+    def test_diffuse_derived_ao_keeps_wall_detail_and_brightness(self):
+        from check_meridian import verify_cavity
+        good = dict(original=14.6, cavity=13.2, flat=12.6, restored=13.3, shift=.2)
+        verify_cavity(good)
+        for change in (dict(original=13.2), dict(cavity=14.6), dict(flat=13.2),
+                       dict(shift=6), dict(restored=12.6), dict(flat=5.0)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_cavity({**good, **change})
+
     def test_unlit_backdrops_follow_the_sky(self):
         from check_meridian import verify_backdrop
         for target, noon, night in (("tunnel", 248, 25), ("rubble", 85, 16)):

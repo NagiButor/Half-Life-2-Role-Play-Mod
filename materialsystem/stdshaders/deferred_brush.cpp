@@ -22,6 +22,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		SHADER_PARAM( SSBUMP, SHADER_PARAM_TYPE_BOOL, "", "" )
 
 		SHADER_PARAM( LITFACE, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( PBR_GENERATED_AO, SHADER_PARAM_TYPE_FLOAT, "0", "Mean AO of a generated diffuse-derived cavity mask, zero for authored maps" )
 		SHADER_PARAM( DETAILPROP, SHADER_PARAM_TYPE_BOOL, "0", "Detail props supply baked vertex colours instead of lightmap UVs" )
 		SHADER_PARAM( BATCHSWAY, SHADER_PARAM_TYPE_INTEGER, "0", "Wind for batched static shadow props" )
 
@@ -155,6 +156,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		p.iNoPuddle = PBR_NOPUDDLE;
 		p.iDaylight = PBR_DAYLIGHT;
 		p.iDetailProp = DETAILPROP;
+		p.iGeneratedAO = PBR_GENERATED_AO;
 		p.iPomHeightmap = POM_HEIGHTMAP;
 		p.iPomScale = POM_SCALE;
 		p.iPomHeightmap2 = POM_HEIGHTMAP2;

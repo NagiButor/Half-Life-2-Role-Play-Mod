@@ -1,0 +1,6 @@
+# ep2_outland_06, 1080p 960M. The AO mask is derived from a wall that already has dark cracks.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;setpos -436 0 837;setang 20 180 0
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_generated_ao;r_deferred_material_info concretewall032d;echo BENCH_cavity
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_generated_ao 1;echo BENCH_original
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_generated_ao 0;echo BENCH_flat
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_generated_ao .30;echo BENCH_restored

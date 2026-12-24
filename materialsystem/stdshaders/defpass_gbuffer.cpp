@@ -19,6 +19,8 @@ static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0
 ConVar mat_hl2rpm_baked_active( "mat_hl2rpm_baked_active", "0", FCVAR_HIDDEN,
 	"Current level uses VRAD lightmaps and static prop lighting" );
 
+static ConVar r_deferred_generated_ao( "r_deferred_generated_ao", "0.30", 0,
+	"Contrast of AO estimated from albedo on baked world surfaces (1 = original, 0 = material mean)", true, 0, true, 1 );
 static ConVar r_deferred_motion_sway( "r_deferred_motion_sway", "1", 0, "Include wind deformation in TAA reprojection" );
 static ConVar r_deferred_taa_coverage( "r_deferred_taa_coverage", "0.60", 0,
 	"Temporal coverage for alpha-tested materials requesting alpha-to-coverage", true, 0, true, 1 );
@@ -134,6 +136,27 @@ void InitPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 	if ( PARM_VALID( info.iMRAO ) && PARM_DEFINED( info.iMRAO ) )
 		pShader->LoadTexture( info.iMRAO );
+	// pbr_convert writes a 16x16 linear thumbnail with a mean of the
+	// original texture in each texel. Estimate its DC component once
+	// during material load, without reopening the VTF or reading the GPU.
+	if ( PARM_VALID( info.iGeneratedAO ) && PARM_FLOAT( info.iGeneratedAO ) > 0.0f &&
+		PARM_VALID( info.iMRAO ) && PARM_TEX( info.iMRAO ) )
+	{
+		ITexture *tex = params[info.iMRAO]->GetTextureValue();
+		float sum = 0;
+		if ( tex && !tex->IsError() )
+		{
+			for ( int y = 0; y < 4; ++y )
+				for ( int x = 0; x < 4; ++x )
+				{
+					float rgb[3] = {};
+					tex->GetLowResColorSample( ( x + 0.5f ) * 0.25f, ( y + 0.5f ) * 0.25f, rgb );
+					sum += rgb[0];
+				}
+		}
+		const float mean = sum * ( 1.0f / 16.0f );
+		params[info.iGeneratedAO]->SetFloatValue( mean > 0.2f && mean <= 1.001f ? mean : 0.90f );
+	}
 	if ( PARM_VALID( info.iMRAO2 ) && PARM_DEFINED( info.iMRAO2 ) )
 		pShader->LoadTexture( info.iMRAO2 );
 
@@ -746,8 +769,17 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			const float flSpec = ( bPBROn && PARM_VALID( info.iSpecular ) && PARM_DEFINED( info.iSpecular ) )
 				? clamp( PARM_FLOAT( info.iSpecular ), 0.0f, 4.0f ) : ( bPBROn ? 1.0f : 0.0f );
 			const float flF0Enc = clamp( flSpec * 0.5f * r_deferred_pbr_specular.GetFloat(), 0.0f, 1.0f );
-			const float flCavity = ( bPBROn && !bGlassMask ) ? r_deferred_pbr_cavity.GetFloat() : 0.0f;
-			const float flCavityWhite = r_deferred_pbr_cavity_white.GetFloat();
+			float flCavity = ( bPBROn && !bGlassMask ) ? r_deferred_pbr_cavity.GetFloat() : 0.0f;
+			float flCavityWhite = r_deferred_pbr_cavity_white.GetFloat();
+			// c9.zw drive the albedo-derived fallback only without an MRAO.
+			// Packed RGB needs just one multiply-add and no extra fetch.
+			if ( bMRAOPass && !bTwoTexturePass && !bIsDecal )
+			{
+				const float mean = bBaked && !bModel && PARM_VALID( info.iGeneratedAO )
+					? PARM_FLOAT( info.iGeneratedAO ) : 0.0f;
+				flCavity = mean > 0.0f ? r_deferred_generated_ao.GetFloat() : 1.0f;
+				flCavityWhite = ( 1.0f - flCavity ) * clamp( mean, 0.0f, 1.0f );
+			}
 			const float flPBRMat[4] = { flMetal, flF0Enc, flCavity, flCavityWhite };
 			pShaderAPI->SetPixelShaderConstant( 9, flPBRMat, 1, true );
 		}

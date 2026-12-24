@@ -2106,9 +2106,14 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 					msg->SetString( key, path );
 			};
 
+			const bool autoCavity = !layer && bDeferredBrush && !bAlphaTesting && !bVegetation &&
+				!msg->FindKey( "$mraotexture" ) && !msg->FindKey( "$pbr_generated_ao" ) &&
+				!msg->GetString( "$basetexture2", "" )[0] && !msg->GetInt( "$multiblend", 0 );
 			const bool autoPaint = bDeferredModel && !msg->FindKey( "$mraotexture" ) &&
 				!msg->FindKey( "$pbr_agedpaint" ) && IsGeneratedWreckPaint( clean );
 			Attach( layer ? "$mraotexture2" : "$mraotexture", "mrao" );
+			if ( autoCavity && msg->FindKey( "$mraotexture" ) )
+				msg->SetFloat( "$pbr_generated_ao", 1.0f );
 			if ( autoPaint && msg->FindKey( "$mraotexture" ) )
 				msg->SetFloat( "$pbr_agedpaint", 1.0f );
 			if ( !bAlphaTesting )
