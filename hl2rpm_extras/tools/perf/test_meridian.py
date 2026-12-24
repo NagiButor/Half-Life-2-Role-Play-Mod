@@ -153,8 +153,8 @@ class TourTests(unittest.TestCase):
             src = (root / name).read_text(encoding="utf-8", errors="replace")
             self.assertNotIn("WeatherRender_Motes", src)
             self.assertNotIn("g_pMatMotes", src)
-        for path in HERE.glob("meridian_*.txt"):
-            self.assertNotIn("r_weather_motes", path.read_text(), path.name)
+        for path in HERE.glob("*.txt"):
+            self.assertNotIn(b"r_weather_motes", path.read_bytes(), path.name)
 
     def test_materials(self):
         with tempfile.TemporaryDirectory() as tmp:
