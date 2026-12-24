@@ -297,6 +297,23 @@ Get-ChildItem "$work/water-edge" -Directory -Filter "*canals_03_960m" | ForEach-
 
 В каждом из 12 парных ракурсов `v0` отключает коррекцию, `v1` включает. Проверка сверяет контраст решётки у края экрана, вид снизу и сверху при наклоне камеры и контрольную точку над водой и ручное значение ближней плоскости. Значения `[water-edge]` доступны при `r_deferred_water_debug 2`.
 
+### Лужи на узких выступах
+
+`make_meridian_steps.py` создаёт карту `rpm_lab_steps` с приподнятыми бетонными полосами. Площадка и верх выступов используют один материал. Верхняя грань полосы шириной 12 единиц намокает, но вода на ней не должна накапливаться так же, как на широкой площадке.
+
+```powershell
+$stairs = [IO.Path]::GetFullPath((Join-Path $work "steps-test"))
+python hl2rpm_extras/tools/make_meridian_steps.py $stairs
+$vmf = Join-Path $stairs "rpm_lab_steps.vmf"
+& "$sdk/bin/x64/vbsp.exe" -game "$game" "$vmf"
+& "$sdk/bin/x64/vvis.exe" -game "$game" "$vmf"
+& "$sdk/bin/x64/vrad.exe" -game "$game" -both -bounce 6 "$vmf"
+python "$perf/meridian.py" rpm_lab_steps --mod "$game" --mode 960m --bsp "$stairs/rpm_lab_steps.bsp" --tour "$perf/meridian_steps.txt" --out "$work/steps" --seconds 4
+Get-ChildItem "$work/steps" -Directory -Filter "*lab_steps_960m" | ForEach-Object { python "$perf/check_meridian.py" $_.FullName }
+```
+
+Проверка сравнивает долю луж на верхних гранях, у края и на ровном участке. В маске `r_deferred_surface_debug 4` все участки должны быть открыты дождю. В режиме 5 проверяются высыхание и пять размеров области проекции в диапазоне от 1 024 до 16 384 единиц.
+
 ### Контрольные сцены для материалов и тумана
 
 Прогоны используют профиль 960M при 1920 × 1080, горизонтальный FOV 90. Для стены потребуется `materials/pbr/concrete/concretewall032d_mrao.vtf`. Маршрут на каналах сам поднимает воду.

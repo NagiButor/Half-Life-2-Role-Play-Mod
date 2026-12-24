@@ -588,6 +588,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_puddles_require_support_at_the_receiver_height(self):
+        from check_meridian import verify_steps
+        m = {k: dict(top=4.0, near=27.0, flat=34.0) for k in ("full", "tight", "large", "widest", "smallest", "return")}
+        m.update(cover=dict(top=100, flat=100), half=dict(flat=11.0))
+        verify_steps(m)
+        for invalid in (dict(full=dict(top=34, flat=34)), dict(half=dict(flat=34)),
+                        dict(large=dict(top=0, flat=0)), dict(widest=dict(top=0, near=1, flat=34)),
+                        dict(cover=dict(top=100, flat=41))):
+            with self.assertRaises(ValueError):
+                verify_steps({**m, **invalid})
+
     def test_rain_map_reacts_to_hidden_and_moving_cover(self):
         from check_meridian import verify_canopy
         left, right = [255, 0], [0, 255]

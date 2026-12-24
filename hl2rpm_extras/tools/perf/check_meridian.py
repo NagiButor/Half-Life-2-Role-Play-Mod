@@ -663,6 +663,55 @@ def check_wire_perf(timeline, log):
                 late=sum(t["late_frames"] for t in normal))
 
 
+def measure_steps(images):
+    """Compare flat pavement and 12-unit treads with the same material."""
+    from math import radians, sin, cos
+    w, h = images['full'].size
+    a = radians(89)
+    groups = {"top": [], "near": [], "flat": []}
+    # Project the ray onto both candidate planes. Stay inside the raised
+    # strip or outside its silhouette to exclude risers, edges and feet.
+    for y in range(0, h, 3):
+        yn = (.5*h-y-.5)/(h*2/3)
+        top = 360 / (sin(a)-cos(a)*yn)
+        floor = 368 / (sin(a)-cos(a)*yn)
+        if not 14 < top * (cos(a)+sin(a)*yn) < 265:
+            continue
+        for x in range(0, w, 3):
+            xn = (x+.5-.5*w)/(h*2/3)
+            # Keep samples inside the full-strength area of a 1024-unit map.
+            if top**2*((cos(a)+sin(a)*yn)**2 + xn**2) >= 289**2:
+                continue
+            dt = abs((top*xn+36) % 72-36)
+            df = abs((floor*xn+36) % 72-36)
+            if dt < 3.1:
+                groups["top"].append((x, y))
+            elif dt > 13 and 12 < df < 19:
+                groups["near"].append((x, y))
+            elif df > 25 and dt > 15:
+                groups["flat"].append((x, y))
+    def coverage(label):
+        # Green is the pool mask. The cover check is neutral white.
+        channel = images[label].getchannel("G").load()
+        return {name: round(100 * sum(channel[x, y] > 191 for x, y in pts) / len(pts), 2)
+                for name, pts in groups.items()}
+    return {k: coverage(k) for k in ("cover", "full", "half", "tight", "large", "widest", "smallest", "return")}
+
+
+def verify_steps(m):
+    require(min(m["cover"].values()) > 91, "Drainage fixture is in shelter")
+    for k in ("full", "tight", "large", "widest", "smallest", "return"):
+        p = m[k]
+        require(20 < p["flat"] < 62 and p["top"] < .2 * p["flat"] and p["near"] > .4 * p["flat"],
+                f"Pooling on narrow raised strips ({k}): {p}")
+    require(1 < m["half"]["flat"] < m["full"]["flat"] - 3,
+            "Water level did not recede over the same surface")
+    flat = [row["flat"] for k, row in m.items() if k not in ("cover", "half")]
+    require(max(flat) - min(flat) < 3,
+            "Changing rain projection altered the original pool footprint")
+    return m
+
+
 def measure_canopy(images, log):
     """Compare the two floor patches. Ignore the player and the roof posts."""
     from PIL import ImageStat
@@ -1009,10 +1058,11 @@ def check(folder):
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
     prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
+    steps_map = level == "rpm_lab_steps"
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (water_edge or metal or canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (water_edge or metal or canopy or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1061,6 +1111,8 @@ def check(folder):
         fixture = f"meridian_backdrop_{backdrop}.txt"
     if prison:
         fixture = f"meridian_{level}.txt"
+    if steps_map:
+        fixture = "meridian_steps.txt"
     if canopy:
         fixture = "meridian_canopy.txt"
     if water_edge:
@@ -1088,7 +1140,7 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if cavity or wire:
+            if cavity or wire or steps_map:
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
@@ -1106,6 +1158,8 @@ def check(folder):
         return dict(map=level, **verify_moving_edge(measure_moving_edge(values, log)))
     if metal:
         return dict(map=level, **verify_canals_metal(measure_canals_metal(values, log)))
+    if steps_map:
+        return dict(map=level, **verify_steps(measure_steps(values)))
     if canopy:
         return dict(map=level, **verify_canopy(measure_canopy(values, log)))
     if prison:
