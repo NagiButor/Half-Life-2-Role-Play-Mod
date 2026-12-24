@@ -566,6 +566,16 @@ class AtmosphereChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_canals_metal({**good, key: value})
 
+    def test_near_plane_at_moving_water_edge(self):
+        from check_meridian import verify_moving_edge
+        m = dict(bottom=[[14, 4.1]] * 5, steep=[[24, 6], [4.2, 1.6]], far=.4,
+                 manual=[16, 16], distances={"lipv1": .118, "clearv1": 6.95})
+        verify_moving_edge(m)
+        for invalid in (dict(bottom=[[12.6, 10.3]]), dict(steep=[[4, 4]]), dict(far=8),
+                        dict(manual=[16, 5]), dict(distances={})):
+            with self.assertRaises(ValueError):
+                verify_moving_edge({**m, **invalid})
+
     def test_skybox_motion_does_not_invalidate_local_cover(self):
         from check_meridian import check_wire_perf
         log = "[wire-perf] crossed 72\n[wire-perf] crossed -72\n"

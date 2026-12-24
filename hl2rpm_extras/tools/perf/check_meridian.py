@@ -808,6 +808,51 @@ def verify_flare(m):
     return m
 
 
+def measure_moving_edge(images, log):
+    from PIL import ImageStat, ImageChops
+
+    def spread(i, box, flipped):
+        im = images[f"{i}v{flipped}"].crop(box).convert("L")
+        return round(ImageStat.Stat(im).stddev[0], 2)
+
+    def pair(i, box):
+        return [spread(i, box, j) for j in (0, 1)]
+
+    def shift(i):
+        # Compare the part of the grating at risk of clipping. Flowing
+        # reflections at the far wall change even with an identical view.
+        a, b = [images[f"{i}v{j}"].crop((112, 209, 444, 285)).convert("L") for j in (0, 1)]
+        return round(ImageStat.Stat(ImageChops.difference(a, b)).mean[0], 2)
+
+    # The hardware near plane exposes the high-frequency grating in a
+    # horizontal strip below the player's eye. Water refraction obscures it.
+    bottom = (200, 266, 463, 287)
+    above = (140, 16, 453, 82)
+    steps = re.split(r"^BENCH_(\w+)", log, flags=re.M)
+    distances = {}
+    for label, text in zip(steps[1::2], steps[2::2]):
+        near = re.findall(r"^\[water-edge\].* near ([\d.]+)", text, flags=re.M)
+        if near:
+            distances[label] = float(near[-1])
+    return dict(bottom=[pair(i, bottom) for i in ("high", "one", "lip", "flat", "skim")],
+                steep=[pair(i, above) for i in ("steep", "reverse", "down", "up")],
+                far=shift("clear"), manual=pair("manual", bottom), distances=distances)
+
+
+def verify_moving_edge(m):
+    for old, new in m["bottom"]:
+        require(old > 10 and new < 8 and new < .66 * old, "Near clip revealed a strip of bare grating")
+    for old, new in m["steep"]:
+        require(new < old * .7, "Water line clipped at a steep or reverse angle")
+    require(m["far"] < 2, "Unnecessary near-plane change away from the water")
+    require(min(m["manual"]) > 10 and abs(m["manual"][0] - m["manual"][1]) < 1.5,
+            "The automatic clip plane superseded a manual r_nearz")
+    near = m["distances"]
+    require(0 < near.get("lipv1", 10) < .20 and near.get("clearv1", 0) > 6.2,
+            "The near plane must follow the moving water surface")
+    return m
+
+
 def measure_canals_metal(images, log):
     from PIL import ImageChops, ImageStat
     rows = re.findall(r"^\[pbr\] (.+)", log, re.M)
@@ -965,8 +1010,9 @@ def check(folder):
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
     prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
     canopy = level == "rpm_lab_canopy"
+    water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (metal or canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (water_edge or metal or canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1017,6 +1063,8 @@ def check(folder):
         fixture = f"meridian_{level}.txt"
     if canopy:
         fixture = "meridian_canopy.txt"
+    if water_edge:
+        fixture = "meridian_canals_edge.txt"
     if metal:
         fixture = "meridian_canals_metal.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
@@ -1054,6 +1102,8 @@ def check(folder):
         return dict(map=level, **verify_flood(measure_flood(values, log)))
     if flare:
         return dict(map=level, **verify_flare(measure_flare(values)))
+    if water_edge:
+        return dict(map=level, **verify_moving_edge(measure_moving_edge(values, log)))
     if metal:
         return dict(map=level, **verify_canals_metal(measure_canals_metal(values, log)))
     if canopy:

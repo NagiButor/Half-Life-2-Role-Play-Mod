@@ -8322,6 +8322,59 @@ void CDeferredViewRender::DrawViewModels( const CViewSetup &view, bool drawViewm
 static ConVar r_deferred_intro( "r_deferred_intro", "1", 0,
 	"Composite script_intro camera layers with the map's blend modes" );
 
+static ConVar r_deferred_moving_water_clip( "r_deferred_moving_water_clip", "1", 0,
+	"Protect the edge of a moving water brush at eye level from near-plane clipping" );
+
+// Static water gets its own surface intersection fix in the water views.
+// A func_water_analog is an ordinary renderable outside the BSP water
+// leaves. Fit the near plane to it only while crossing the top face.
+static void FitMovingWaterClip( CViewSetup &view )
+{
+	if ( !r_deferred_moving_water_clip.GetBool() || view.m_bOrtho || view.m_bViewToProjectionOverride ||
+		view.zNear <= 0.05f || g_pIntroData )
+		return;
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+	if ( !player || player->GetWaterLevel() < WL_Waist )
+		return;
+	static ConVarRef manual( "r_nearz" );
+	if ( manual.IsValid() && manual.GetFloat() > 0.0f )
+		return;
+
+	trace_t tr;
+	const Vector up( 0, 0, 16 );
+	UTIL_TraceLine( view.origin + up, view.origin - up, MASK_SOLID_BRUSHONLY | CONTENTS_WATER,
+		player, COLLISION_GROUP_NONE, &tr );
+	if ( tr.startsolid || !( tr.contents & CONTENTS_WATER ) || tr.plane.normal.z < 0.999f ||
+		!tr.m_pEnt || tr.m_pEnt->entindex() <= 0 || !tr.m_pEnt->IsBrushModel() ||
+		!tr.m_pEnt->IsSolidFlagSet( FSOLID_VOLUME_CONTENTS ) )
+		return;
+
+	Vector forward, right, vertical;
+	AngleVectors( view.angles, &forward, &right, &vertical );
+	const float aspect = view.m_flAspectRatio > 0.0f ? view.m_flAspectRatio : (float)view.width / Max( 1, view.height );
+	const float height = view.origin.z - tr.endpos.z;
+	const float extent = tanf( DEG2RAD( view.fov * 0.5f ) ) * ( fabsf( right.z ) + fabsf( vertical.z ) / aspect );
+	const float reach = extent + ( height < 0.0f ? forward.z : -forward.z );
+	if ( reach > 0.001f )
+	{
+		// The trace stops just short of contact. Include the collision
+		// epsilon even on the submerged side. The floor on the near
+		// distance limits precision loss while the eye crosses the plane.
+		const float fit = Max( 0.05f, ( fabsf( height ) - 0.04f ) / reach );
+		view.zNear = Min( view.zNear, fit );
+	}
+	if ( r_deferred_water_debug.GetInt() > 1 )
+	{
+		static double nextLog;
+		double now = Plat_FloatTime();
+		if ( now >= nextLog )
+		{
+			Msg( "[water-edge] %.3f reach %.3f near %.3f\n", height, reach, view.zNear );
+			nextLog = now + 0.25;
+		}
+	}
+}
+
 void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, int whatToDraw )
 {
 	m_UnderWaterOverlayMaterial.Shutdown();					// underwater view will set
@@ -8352,6 +8405,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	bool bHDRScene = false;
 	if ( bProfFrame && saveRenderTarget == NULL && !building_cubemaps.GetBool() && view.m_eStereoEye == STEREO_EYE_MONO )
 	{
+		FitMovingWaterClip( worldView );
 		if ( DeferredHDRScene_IsActive() && DeferredPostFX_IsActive() )
 		{
 			int iFrameW, iFrameH;

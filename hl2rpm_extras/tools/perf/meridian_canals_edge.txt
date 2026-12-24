@@ -1,0 +1,27 @@
+# Compare pairs at eye heights around a moving surface, with extreme pitch and a high-water control.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;ent_fire underground_water_mhroom01 SetSpeed 600;setpos -2388 -823 -1132;setang 43 -140 0;r_hl2rpm_exposure_debug 0;cl_weather_tour_step 1.6;r_nearz -1;r_deferred_water_debug 2
+shot|setpos -2388 -823 -1132;setang 43 -140 0;ent_fire underground_water_mhroom01 Open;echo BENCH_risingLip
+shot|setpos -2468 -871 -1253;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_highv0
+shot|setpos -2468 -871 -1253;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_highv1
+shot|setpos -2468 -871 -1255;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_onev0
+shot|setpos -2468 -871 -1255;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_onev1
+shot|setpos -2468 -871 -1255.8;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_lipv0
+shot|setpos -2468 -871 -1255.8;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_lipv1
+shot|setpos -2468 -871 -1256;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_levelv0
+shot|setpos -2468 -871 -1256;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_levelv1
+shot|setpos -2468 -871 -1248;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_clearv0
+shot|setpos -2468 -871 -1248;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_clearv1
+shot|setpos -2468 -871 -1254;setang 58 -150 0;r_deferred_moving_water_clip 0;echo BENCH_steepv0
+shot|setpos -2468 -871 -1254;setang 58 -150 0;r_deferred_moving_water_clip 1;echo BENCH_steepv1
+shot|setpos -2468 -871 -1253;setang 3 -150 0;r_deferred_moving_water_clip 0;echo BENCH_flatv0
+shot|setpos -2468 -871 -1253;setang 3 -150 0;r_deferred_moving_water_clip 1;echo BENCH_flatv1
+shot|setpos -2468 -871 -1258;setang -31 -150 0;r_deferred_moving_water_clip 0;echo BENCH_reversev0
+shot|setpos -2468 -871 -1258;setang -31 -150 0;r_deferred_moving_water_clip 1;echo BENCH_reversev1
+shot|setpos -2468 -871 -1255.9375;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_skimv0
+shot|setpos -2468 -871 -1255.9375;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_skimv1
+shot|setpos -2468 -871 -1254.5;setang 73 -150 0;r_deferred_moving_water_clip 0;echo BENCH_downv0
+shot|setpos -2468 -871 -1254.5;setang 73 -150 0;r_deferred_moving_water_clip 1;echo BENCH_downv1
+shot|setpos -2468 -871 -1257.5;setang -75 -150 0;r_deferred_moving_water_clip 0;echo BENCH_upv0
+shot|setpos -2468 -871 -1257.5;setang -75 -150 0;r_deferred_moving_water_clip 1;echo BENCH_upv1
+shot|r_nearz 7;setpos -2468 -871 -1253;setang 29 -150 0;r_deferred_moving_water_clip 0;echo BENCH_manualv0
+shot|r_nearz 7;setpos -2468 -871 -1253;setang 29 -150 0;r_deferred_moving_water_clip 1;echo BENCH_manualv1
