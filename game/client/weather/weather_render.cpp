@@ -2677,10 +2677,11 @@ enum ForwardLight_t
 	FORWARD_BAKED,
 	FORWARD_AEROSOL,
 	FORWARD_FIELD,
+	FORWARD_BARRIER,
 	FORWARD_PROJECTION,
 };
 
-static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "projection" };
+static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection" };
 static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 {
 	const char *name = mat->GetName();
@@ -2688,6 +2689,10 @@ static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 		return FORWARD_BAKED;
 	if ( V_stristr( shader, "UnlitTwoTexture" ) )
 	{
+		// The long perimeter fence fades to a sparse secondary texture
+		// over terrain. Preserve enough light to see its collision plane.
+		if ( V_stristr( name, "effects/combineshield/comshieldwall3" ) )
+			return FORWARD_BARRIER;
 		if ( V_stristr( name, "effects/combineshield/" ) || V_stristr( name, "effects/com_shield" )
 			|| V_stristr( name, "/combine_fenceglow" ) )
 			return FORWARD_FIELD;
@@ -3106,6 +3111,7 @@ static void UpdateForwardMaterials( float flScale )
 	// A powered field remains luminous in shadow. Retain a fixed emission
 	// floor and let the brighter frosted edge respond to the ambient light.
 	const float wall = powf( 0.21f + 0.79f * day, 1.0f / 2.2f );
+	const float perimeter = powf( 0.43f + 0.57f * day, 1.0f / 2.2f );
 	const float screen = 0.43f + 0.57f * sqrtf( day );
 
 	// The variables are colors in gamma space - the shaders turn them into linear ones (or work
@@ -3126,7 +3132,8 @@ static void UpdateForwardMaterials( float flScale )
 			continue;
 		if ( v.response != FORWARD_BAKED )
 		{
-			const float value = v.response == FORWARD_FIELD ? wall : screen;
+			const float value = v.response == FORWARD_FIELD ? wall :
+				v.response == FORWARD_BARRIER ? perimeter : screen;
 			WriteLightVar( pVar, v, v.response == FORWARD_AEROSOL ?
 				( v.scalar ? particle : scatter ) : Vector( value, value, value ) );
 			s_bForwardVarsDirtyQueued = true;
