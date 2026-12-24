@@ -588,6 +588,36 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_convergence_needs_two_stationary_tracks_and_one_border(self):
+        from meridian_convergence import validate_run, CLIPS
+        entries = [{"label": "prepare"} for _ in range(7)]
+        meta = dict(map="ep2_outland_07", mode="960m", width=1920, height=1080, fov_desired=90, steps=entries)
+        route = prepare_route((HERE / "meridian_convergence.txt").read_text(encoding="utf-8"), False, False, 4)
+        log = ""
+        for name, (step, angle) in CLIPS.items():
+            entries[step - 1]["label"] = name
+            for n in (0, 80):
+                log += f"BENCH_{name} [tour-spin] step={step} sample={n} fps=60 yaw={angle:.6f}\n"
+        validate_run(meta, log, route)
+        for bad in (log.replace("sample=80", "sample=73"), log.replace("yaw=160", "yaw=161"),
+                    log.replace("fps=60", "fps=30"), log.replace("step=3", "step=8")):
+            with self.assertRaises(ValueError):
+                validate_run(meta, bad, route)
+        with self.assertRaises(ValueError):
+            validate_run(meta, log, route.replace("r_deferred_motion_sway 0", "r_deferred_motion_sway 1"))
+
+    def test_convergence_rejects_flicker_and_blur(self):
+        from meridian_convergence import verify, REGIONS
+        ok = {name: dict(delta=.26, detail=6, luma=132) for name in REGIONS}
+        edge = dict(delta=.17, p999=8, peak=33, flashes=3)
+        verify(dict(plain=ok, zero=ok, border=edge))
+        for change in (dict(detail=5), dict(delta=.35), dict(luma=126)):
+            with self.assertRaises(ValueError):
+                verify(dict(plain=ok, zero={**ok, "base": {**ok["base"], **change}}, border=edge))
+        for change in (dict(flashes=72), dict(delta=1.89), dict(peak=168), dict(p999=68)):
+            with self.assertRaisesRegex(ValueError, "border"):
+                verify(dict(plain=ok, zero=ok, border={**edge, **change}))
+
     def test_rotation_is_invariant_under_translation(self):
         try:
             from PIL import Image

@@ -341,6 +341,18 @@ Get-ChildItem "$work/steps" -Directory -Filter "*lab_steps_960m" | ForEach-Objec
 
 Создайте VMF командой `python hl2rpm_extras/tools/make_meridian_rotation.py "$work/rotation"`. Соберите `rpm_lab_rotation.vmf` обычными VBSP, VVIS и VRAD. На карте `rpm_lab_rotation` укажите `--bsp "$work/rotation/rpm_lab_rotation.bsp" --tour "$perf/meridian_rotation.txt"`. Настройки теста включают профиль 960M, 1920×1080, FOV 90, захват JPEG и фиксированный шаг камеры. Скрипт `check_meridian.py` сравнивает центральные участки шести пар кадров в режиме визуализации скорости для обоих вариантов TAA. Это проверка точности, скорость игры измеряется отдельно.
 
+### Сглаживание тонких веток и края экрана
+
+Тест на `ep2_outland_07` останавливает анимацию деревьев и дважды снимает один ракурс. В первом дубле материал передаёт нулевой вектор движения, во втором пропускает запись. В обоих случаях TAA должен одинаково стабилизировать хвою. Третий дубль показывает стык крыши сарая и неба у верхней кромки кадра. Для разбора нужны NumPy и OpenCV, для трёх серий TGA около 1,5 ГиБ.
+
+```powershell
+python "$perf/meridian.py" ep2_outland_07 --mod "$game" --mode 960m --tour "$perf/meridian_convergence.txt" --out "$work/convergence" --seconds 4 --timing-only --timeout 1650
+$clip = Get-ChildItem "$work/convergence" -Directory -Filter "*_ep2_outland_07_960m" | Sort-Object Name | Select-Object -Last 1
+python "$perf/meridian_convergence.py" $clip.FullName
+```
+
+Скрипт сравнивает 64 кадра после прогрева. В трёх областях кроны он проверяет стабильность яркости и сохранность мелких деталей. На периметре из 5996 пикселей отдельно считает точки, где яркость хотя бы раз изменилась больше чем на 20 уровней из 255 за кадр. Скорость при записи TGA зависит от диска. Производительность измеряйте отдельным проходом без захвата.
+
 ### Контрольные сцены для материалов и тумана
 
 Прогоны используют профиль 960M при 1920 × 1080, горизонтальный FOV 90. Для стены потребуется `materials/pbr/concrete/concretewall032d_mrao.vtf`. Маршрут на каналах сам поднимает воду.

@@ -1,0 +1,10 @@
+# ep2_outland_07. Stationary wind geometry, identical coverage with and without a motion record.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;host_framerate 60;snd_musicvolume 0;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -6;cl_weather_tour_step 1.32;setpos -7170 -11747 245;setang -6 160 0;r_deferred_aa 4;r_deferred_taa_debug 0;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 1;r_deferred_treesway 1;r_deferred_treesway_strength 0;r_deferred_treesway_leaves 0;r_deferred_motion_sway 1
+shot|setpos -7170 -11747 245;setang -6 160 0;cl_weather_cloud_phase 0 0 0;echo BENCH_prepare
+shot|setang -6 160 0;r_deferred_motion_sway 1;echo BENCH_on
+shot,spin|setang -6 160 0;startmovie mdn_zero tga;echo BENCH_zero
+shot|endmovie;host_framerate 60;setang -6 160 0;r_deferred_motion_sway 0;echo BENCH_off
+shot,spin|setang -6 160 0;startmovie mdn_plain tga;echo BENCH_plain
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang -12 22 0;cl_weather_tour_spin_pitch -12;r_deferred_motion_sway 1;echo BENCH_pack
+shot,spin|setang -12 22 0;startmovie mdn_border tga;echo BENCH_border
+shot|endmovie;host_framerate 0;cl_weather_tour_spin_fps 0;r_deferred_treesway_strength 1;r_deferred_treesway_leaves 0.55;echo BENCH_done

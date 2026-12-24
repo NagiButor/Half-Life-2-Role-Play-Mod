@@ -201,8 +201,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	// bilinear lookup here would mix surfaces before the depth test.
 	const float2 jitter = g_matCurW2S[2].zw;
 	const float2 pixel = displayUV * g_vecFrameSize.xy - jitter;
-	const float2 displacement = frac( pixel ) - 0.5f;
-	const float2 uv = ( pixel - displacement ) * texel;
+	// Projection jitter can put the first display pixel just beyond the
+	// scene. Reconstruct from the clamped texel the sampler really reads.
+	const float2 rasterCentre = clamp( floor( pixel ) + 0.5f, 0.5f, g_vecFrameSize.xy - 0.5f );
+	const float2 displacement = pixel - rasterCentre;
+	const float2 uv = rasterCentre * texel;
 	const bool upsample = historyTexel.x < 0.9999f * texel.x;
 #else
 	const float2 uv = displayUV;
@@ -351,7 +354,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	const float2 historyUV = displayUV - velocity;
-	const bool bInBounds = bProjValid && all( historyUV >= 0.0005f ) && all( historyUV <= 0.9995f );
+	// The history textures clamp at the edges. Keep valid border pixels
+	// at every resolution, and reject rays leaving the previous viewport.
+	const bool bInBounds = bProjValid && all( historyUV >= 0.0f ) && all( historyUV <= 1.0f );
 
 	[branch] if ( g_vecTAAParams1.w > 3.5f )
 		return float4( moving && inMotionBounds ? 1.0f : 0.0f, inMotionBounds ? 0.5f : 0.0f,
@@ -536,7 +541,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	alpha *= 1.0f - 0.25f * max( stableBias, support );
 	// Let a stationary scene converge after a few jitter cycles. Depth
 	// changes and content outside the neighbourhood retain a fast reset.
-	const float steady = moving ? 0.0f : g_vecPrevCamPos.w * ( 1.0f - disocc );
+	// Wind support covers an entire material. Roots,
+	// trunks and distant leaves can stay still while adjacent tips move.
+	// Keep the longer stationary history there and release it smoothly
+	// over the first eighth of a scene pixel per frame.
+	const float steady = saturate( 1.0f - speedPx * 8.0f ) * g_vecPrevCamPos.w * ( 1.0f - disocc );
 	if ( !bIsViewmodel )
 		alpha *= 1.0f - steady * ( 0.36f + 0.38f * coverageEdge );
 
