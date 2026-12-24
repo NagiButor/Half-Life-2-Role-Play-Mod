@@ -150,7 +150,7 @@ static bool EnsureSSGIMaterials()
 			}
 		}
 
-		// Reuses HL2RPM_DEPTH_MIP (MODE 1 = point copy, SRC 1 = DepthMip Atlas Mip 1) to save prev half-res depth!
+		// Point-copy the mip 2 rectangle of the depth atlas for next frame.
 		KeyValues *pKVCopy = new KeyValues( "HL2RPM_DEPTH_MIP" );
 		pKVCopy->SetInt( "$mode", 1 );
 		pKVCopy->SetInt( "$src", 1 );
@@ -200,8 +200,39 @@ void ShutdownGI()
 	g_bHavePrevMatrix = false;
 }
 
+// A switch is a real change in incident light. One frame of low SSGI
+// samples is normally treated as noise. Give the filter an explicit
+// spatial hint instead of dropping history throughout the view.
+static Vector s_SwitchCentre( 0, 0, 0 );
+static float s_flSwitchRadius = 0.0f;
+
+void DeferredGI_LightSwitched( const Vector &origin, float radius )
+{
+	if ( !g_bSSGIHistoryValid || !( radius > 0.0f ) || !IsFinite( radius ) || !origin.IsValid() )
+		return;
+
+	// Merge switches received before the next SSGI pass into one sphere.
+	if ( s_flSwitchRadius > 0.0f )
+	{
+		const Vector offset = origin - s_SwitchCentre;
+		const float distance = offset.Length();
+		if ( distance + radius <= s_flSwitchRadius )
+			return;
+		if ( distance + s_flSwitchRadius > radius && distance > 0.001f )
+		{
+			const float combined = ( distance + radius + s_flSwitchRadius ) * 0.5f;
+			s_SwitchCentre += offset * ( ( combined - s_flSwitchRadius ) / distance );
+			s_flSwitchRadius = combined;
+			return;
+		}
+	}
+	s_SwitchCentre = origin;
+	s_flSwitchRadius = radius;
+}
+
 void DeferredGI_Reset()
 {
+	s_flSwitchRadius = 0.0f;
 	s_flCameraSky = 1.0f;
 	for ( int i = 0; i < 9; i++ )
 		s_flSkySamples[i] = 1.0f;
@@ -339,6 +370,15 @@ void DeferredGI_Render( const CViewSetup &view )
 	gi.vecPrevCamPos.Init( g_vecPrevCamPos.x, g_vecPrevCamPos.y, g_vecPrevCamPos.z, 0.0f );
 	gi.vecPrevCamFwd.Init( g_vecPrevCamFwd.x, g_vecPrevCamFwd.y, g_vecPrevCamFwd.z, 0.0f );
 	gi.matPrevViewToScreenTex = bHistValid ? g_matPrevW2S : g_matCurW2S;
+
+	// Row 2 is unused by UV reprojection (rows 0, 1 and 3). The
+	// temporal pass uses it for the switch sphere, in world units.
+	const float reach = s_flSwitchRadius + Min( gi.vecParams1.x * 0.5f, 256.0f );
+	gi.matPrevViewToScreenTex[2][0] = s_SwitchCentre.x;
+	gi.matPrevViewToScreenTex[2][1] = s_SwitchCentre.y;
+	gi.matPrevViewToScreenTex[2][2] = s_SwitchCentre.z;
+	gi.matPrevViewToScreenTex[2][3] = bHistValid && s_flSwitchRadius > 0.0f ? reach * reach : 0.0f;
+	s_flSwitchRadius = 0.0f;
 
 	QUEUE_FIRE( CommitGIData, gi );
 	QUEUE_FIRE( CommitTexture_SSGI, pRaw, pHistPrev, pHistCur, pDepthPrev, pDenoised );

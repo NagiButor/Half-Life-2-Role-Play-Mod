@@ -49,11 +49,11 @@ sampler sSSGIDenoised			: register( s6 ); // Quarter-Res A-Trous denoised SSGI
 const float3 g_vecViewOrigin		: register( c0 );
 const float4 g_vecCamFwd			: register( c1 ); // xyz current unit forward, w SSAO UV scale
 const float4 g_vecDepthMipInfo		: register( c2 ); // (wHalf, hHalf, atlasW, atlasH)
-const float4 g_vecGI0				: register( c3 ); // x intensity, y multi-bounce, z window-sky bounce, w numRays (4/6/8)
+const float4 g_vecGI0				: register( c3 ); // x intensity, y multi-bounce, z window-sky bounce, w numRays
 const float4 g_vecGI1				: register( c4 ); // x maxDist, y marchSteps, z frameIdx, w historyValid (0/1)
-const float4 g_vecGI2				: register( c5 ); // x invHalfW, y invHalfH, z debugMode, w minTemporalAlpha
+const float4 g_vecGI2				: register( c5 ); // x invQuarterW, y invQuarterH, z debugMode, w minTemporalAlpha
 const float4 g_matWorldToScreen[4]	: register( c6 ); // Current world -> screen UVW (c6..c9)
-const float4 g_matPrevW2S[4]		: register( c10 ); // Previous world -> screen UVW (c10..c13)
+const float4 g_matPrevW2S[4]		: register( c10 ); // Previous UVW in rows 0,1,3. Row 2 = light transition sphere.
 const float4 g_vecPrevCamPos		: register( c14 ); // xyz previous frame camera origin
 const float4 g_vecPrevCamFwd		: register( c15 ); // xyz previous frame camera forward
 const float4 g_vecMip1SB			: register( c16 ); // precomputed Mip 1 (scaleXY, biasXY)
@@ -314,7 +314,6 @@ float4 main( const PS_INPUT In ) : COLOR
 		const bool bHistFinite = all( hist.rgb >= 0.0f ) && all( hist.rgb < 65000.0f ) && ( hist.a >= 0.0f && hist.a < 65000.0f );
 		if ( !bHistFinite )
 			return float4( mu, 1.0f );
-		// Variance box clamp kills ghosting on lighting changes while staying wide enough for 2-ray/px Monte Carlo convergence!
 		// One frame's 3x3 sample can miss a small opening. A hard clamp
 		// to the neighbourhood variance turned those misses into dark
 		// flashes. Accumulate the depth-weighted estimate, and store its
@@ -335,7 +334,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float coherent = saturate( ( nowY - dev * 0.56f ) * inv );
 		const float rise = saturate( ( nowY - pastY * 1.8f ) * inv );
 		const float weight = max( g_vecGI2.w, 0.43f * coherent * rise );
-		const float alpha = max( weight, max( motion * 0.115f, faded * 0.68f ) );
+		float alpha = max( weight, max( motion * 0.115f, faded * 0.68f ) );
+		// When the game confirms a light switch we can respond to the
+		// very first dark frame. Only affected surfaces need to catch up.
+		const float4 change = g_matPrevW2S[2];
+		[branch] if ( change.w > 1.0f )
+		{
+			const float3 delta = worldPos - change.xyz;
+			const float influence = saturate( ( 1.0f - dot( delta, delta ) / change.w ) * 3.0f );
+			const float off = saturate( ( 0.65f - ratio ) * 2.0f );
+			alpha = max( alpha, influence * max( off * 0.87f, rise * 0.43f ) );
+		}
 		const float3 width = 2.35f * sigma + mu * 0.35f + 0.016f;
 		const float3 inside = clamp( hist.rgb, mu - width, mu + width );
 		const float3 past = lerp( hist.rgb, inside, max( 0.13f, motion ) );

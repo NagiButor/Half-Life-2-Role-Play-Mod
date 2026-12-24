@@ -18,6 +18,9 @@ void ShutdownGI();
 void DeferredGI_Reset();
 void DeferredGI_OnRTContentLost();
 
+// Notify the temporal filter when a named light changes registration.
+void DeferredGI_LightSwitched( const Vector &origin, float radius );
+
 // Updates camera sky visibility (1 trace/frame) and commits vecParams2.x for volumetrics.
 void DeferredGI_UpdateCameraSky( const Vector &origin );
 float DeferredGI_GetCameraSky();

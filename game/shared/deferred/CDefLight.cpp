@@ -6,6 +6,7 @@
 #include "deferred/deferred_shadowcache.h"
 #include "deferred/deferred_lightreach.h"
 #include "deferred/deferred_map_lighting.h"
+#include "deferred/deferred_gi.h"
 #endif
 
 #include "tier0/memdbgon.h"
@@ -527,6 +528,8 @@ void CDeferredLight::UpdateLightRegistration()
 	if ( bOn == m_bLightRegistered )
 		return;
 
+	DeferredGI_LightSwitched( m_pLight->pos, m_pLight->flRadius );
+
 	if ( bOn )
 	{
 		m_pLight->MakeDirtyAll();
@@ -602,6 +605,8 @@ void CDeferredLight::UpdateOnRemove()
 		if ( DeferredVerboseLevel() >= 1 )
 			DevMsg( "light_deferred[%d] UpdateOnRemove\n", entindex() );
 
+		if ( m_bLightRegistered )
+			DeferredGI_LightSwitched( m_pLight->pos, m_pLight->flRadius );
 		GetLightingManager()->RemoveLight( m_pLight );
 		GetLightingManager()->NotifyLightDestroyed( m_pLight );
 		m_bLightRegistered = false;
