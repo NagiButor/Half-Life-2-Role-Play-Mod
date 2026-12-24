@@ -295,6 +295,9 @@ struct ProbeSH_t
 // ---------------------------------------------------------------------------
 #define FPGI_MAGIC   0x49475046u // 'FPGI' little-endian
 #define FPGI_VERSION 1u
+// Optional v1 marker. The SH layout is unchanged. Older readers already
+// combine the time-of-day and fixed layers and can ignore this tag.
+static const uint32 kWindowLayers = 0x314c5944u; // DYL1
 
 #pragma pack(push, 1)
 struct FPGIFileHeader_t
@@ -318,6 +321,7 @@ struct FPGIFileHeader_t
 struct GIVolumeData_t
 {
 	bool   bLoaded;
+	bool   windowLayers;
 	Vector vecOrigin;
 	Vector vecMax;
 	int    nDims[3];
@@ -334,6 +338,7 @@ struct GIVolumeData_t
 	void Clear()
 	{
 		bLoaded = false;
+		windowLayers = false;
 		vecOrigin.Init();
 		vecMax.Init();
 		nDims[0] = nDims[1] = nDims[2] = 0;
@@ -422,6 +427,9 @@ struct GIBakeState_t
 	CUtlDict< Vector, int > materialAlbedoCache;
 
 	GIBakeSlotLighting_t slotLights[FPLUS_GI_TOD_SLOTS];
+	CUtlVector<byte> windowLamp;
+	int windowCount;
+	float windowScale[FPLUS_GI_TOD_SLOTS];
 
 	void Reset()
 	{
@@ -441,6 +449,8 @@ struct GIBakeState_t
 		diffuseScratch.Purge();
 		vecFibDirs.Purge();
 		bspLamps.Purge();
+		windowLamp.Purge();
+		windowCount = 0;
 		materialAlbedoCache.Purge();
 	}
 };
@@ -776,6 +786,7 @@ static bool SaveFPGIToDisk( const char *pszMapName )
 	hdr.nDims[2] = s_GIVolume.nDims[2];
 	hdr.nSlots = FPLUS_GI_TOD_SLOTS;
 	hdr.nValidProbes = s_GIVolume.nValidProbes;
+	hdr.uReserved[0] = s_GIVolume.windowLayers ? kWindowLayers : 0;
 
 	bool complete = true;
 	auto WriteBytes = [&]( const void *src, int size )
@@ -901,6 +912,7 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 	s_GIVolume.nDims[2] = hdr.nDims[2];
 	s_GIVolume.nTotalProbes = nTotal;
 	s_GIVolume.nValidProbes = hdr.nValidProbes;
+	s_GIVolume.windowLayers = hdr.uReserved[0] == kWindowLayers;
 
 	s_GIVolume.vecMeta.SetCount( nTotal );
 	s_GIVolume.staticLamps.SetCount( nTotal );
@@ -960,6 +972,25 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 // ---------------------------------------------------------------------------
 // Baker Helpers: BSP worldlights, surface albedo lookup, Fibonacci sphere
 // ---------------------------------------------------------------------------
+// Use the same incident sky and sun as the rest of the bake. Normalise
+// to the map's daylight strength. Do not multiply it by the sun twice.
+static void WindowScales( float *out, const GIBakeSlotLighting_t *slots )
+{
+	for ( int s = 0; s < FPLUS_GI_TOD_SLOTS; ++s )
+	{
+		GIBakeSlotLighting_t tmp;
+		if ( !slots )
+			ForwardPlusSky_GetLightingForToD( s_GISlotHours[s], s_GISlotOvercast[s],
+				tmp.vecSunDir, tmp.vecSunColor, tmp.vecSkyZenith, tmp.vecSkyHorizon, tmp.vecGround );
+		const GIBakeSlotLighting_t &sl = slots ? slots[s] : tmp;
+		const float sky = GILuminance( sl.vecSkyZenith + sl.vecSkyHorizon ) * 0.5f;
+		out[s] = Max( 0.0f, sky + 0.25f * GILuminance( sl.vecSunColor ) * Max( sl.vecSunDir.z, 0.0f ) );
+	}
+	const float noon = Max( out[3], 0.01f );
+	for ( int s = 0; s < FPLUS_GI_TOD_SLOTS; ++s )
+		out[s] = clamp( out[s] / noon, 0.0f, 1.0f );
+}
+
 static void LoadBSPStaticLamps( CUtlVector< dworldlight_t > &outLamps )
 {
 	outLamps.Purge();
@@ -1178,6 +1209,23 @@ static void BeginGIBakeInternal( bool bChainPCC )
 		ForwardPlusSky_GetLightingForToD(
 			s_GISlotHours[s], s_GISlotOvercast[s],
 			sl.vecSunDir, sl.vecSunColor, sl.vecSkyZenith, sl.vecSkyHorizon, sl.vecGround );
+	}
+
+	const bool deferred = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	s_GIBake.windowCount = 0;
+	s_GIBake.windowLamp.SetCount( s_GIBake.bspLamps.Count() );
+	for ( int k = 0; k < s_GIBake.bspLamps.Count(); ++k )
+	{
+		const bool window = deferred && DeferredIsWindowEmitter( s_GIBake.bspLamps[k] );
+		s_GIBake.windowLamp[k] = window;
+		if ( window )
+			++s_GIBake.windowCount;
+	}
+	if ( s_GIBake.windowCount )
+	{
+		WindowScales( s_GIBake.windowScale, s_GIBake.slotLights );
+		Msg( "[deferred] GI moved %d window emitters to sky layers, midnight %.4f, overcast %.4f\n",
+			s_GIBake.windowCount, s_GIBake.windowScale[0], s_GIBake.windowScale[7] );
 	}
 
 	s_GIBake.ePhase = GIBAKE_PLACE_PROBES;
@@ -1532,6 +1580,8 @@ static void StepGIBake( double flBudgetMs )
 
 					const Vector &p0 = s_GIBake.vecProbePos[idx];
 					ProbeSH_t &lampSH = s_GIBake.staticLamps[idx];
+					ProbeSH_t windowSH;
+					windowSH.Zero();
 
 					for ( int l = 0; l < nLamps; ++l )
 					{
@@ -1614,9 +1664,23 @@ static void StepGIBake( double flBudgetMs )
 						if ( tr.DidHit() && ( tr.endpos - wl.origin ).LengthSqr() > 24.0f * 24.0f )
 							continue;
 
-						lampSH.AddDirectIrradiance( dirToLamp, E );
+						ProbeSH_t &target = s_GIBake.windowLamp[l] ? windowSH : lampSH;
+						target.AddDirectIrradiance( dirToLamp, E );
 					}
 					lampSH.ClampFinite();
+					if ( s_GIBake.windowCount )
+					{
+						windowSH.ClampFinite();
+						for ( int s = 0; s < FPLUS_GI_TOD_SLOTS; ++s )
+						{
+							ProbeSH_t &sky = s_GIBake.todSlots[s * nTotal + idx];
+							const float f = s_GIBake.windowScale[s];
+							sky.shR += windowSH.shR * f;
+							sky.shG += windowSH.shG * f;
+							sky.shB += windowSH.shB * f;
+							sky.ClampFinite();
+						}
+					}
 				}
 				if ( Plat_FloatTime() >= flDeadline )
 					return;
@@ -1723,6 +1787,7 @@ static void StepGIBake( double flBudgetMs )
 			s_GIVolume.nDims[2] = s_GIBake.nDims[2];
 			s_GIVolume.nTotalProbes = s_GIBake.nTotalProbes;
 			s_GIVolume.nValidProbes = s_GIBake.nValidProbes;
+			s_GIVolume.windowLayers = s_GIBake.windowCount > 0;
 
 			s_GIVolume.vecMeta.Swap( s_GIBake.vecMeta );
 			s_GIVolume.staticLamps.Swap( s_GIBake.staticLamps );
@@ -3027,31 +3092,58 @@ static void ApplyDeferredAmbientField()
 	{
 		return Max( 0.0f, p.shR.x * 0.2126f + p.shG.x * 0.7152f + p.shB.x * 0.0722f );
 	};
+	const bool legacy = !s_GIVolume.windowLayers && DeferredGetBakeField().daylight
+		&& s_GIVolume.nDims[0] > 1 && s_GIVolume.nDims[1] > 1 && s_GIVolume.nDims[2] > 1;
+	float slotScale[FPLUS_GI_TOD_SLOTS] = {};
+	if ( legacy )
+		WindowScales( slotScale, NULL );
+	int corrected = 0;
+	const int nx = s_GIVolume.nDims[0], ny = s_GIVolume.nDims[1];
+	const Vector span = s_GIVolume.vecMax - s_GIVolume.vecOrigin;
 	for ( int i = 0; i < n; ++i )
 	{
 		const float sky = s_GIVolume.vecMeta[i].w;
 		if ( !( sky >= 0.0f && sky <= 1.0f ) )
 			continue;
+		float daylight = 0.0f;
+		const ProbeSH_t &fixed = s_GIVolume.staticLamps[i];
+		if ( legacy && Energy( fixed ) > 0.0f )
+		{
+			const Vector pos = s_GIVolume.vecOrigin + Vector(
+				span.x * ( i % nx ) / ( nx - 1 ),
+				span.y * ( ( i / nx ) % ny ) / ( ny - 1 ),
+				span.z * ( i / ( nx * ny ) ) / ( s_GIVolume.nDims[2] - 1 ) );
+			daylight = DeferredWindowProbeFraction( pos );
+			if ( daylight > 0.0f )
+				++corrected;
+		}
 		for ( int slot = 0; slot <= FPLUS_GI_TOD_SLOTS; ++slot )
 		{
 			const int idx = slot * n + i;
 			const bool lamp = slot == FPLUS_GI_TOD_SLOTS;
 			const ProbeSH_t &p = lamp ? s_GIVolume.staticLamps[i] : s_GIVolume.todSlots[idx];
 			color32 &dst = layers[idx];
-			dst.r = Pack( p.shR.x );
-			dst.g = Pack( p.shG.x );
-			dst.b = Pack( p.shB.x );
+			// Move the window share, preserving noon energy. No texture
+			// updates or extra shader samples when weather or time changes.
+			const float transfer = lamp ? -daylight : daylight * slotScale[slot];
+			dst.r = Pack( p.shR.x + transfer * fixed.shR.x );
+			dst.g = Pack( p.shG.x + transfer * fixed.shG.x );
+			dst.b = Pack( p.shB.x + transfer * fixed.shB.x );
 			dst.a = 255;
 			if ( lamp )
 			{
 				// Approximate how much of a daytime lightmap survives
 				// sunset using the separate lamp and noon solutions.
-				const float local = Energy( p );
-				const float noon = Energy( s_GIVolume.todSlots[3 * n + i] );
+				const float source = Energy( p );
+				const float local = source * ( 1.0f - daylight );
+				const float noon = Energy( s_GIVolume.todSlots[3 * n + i] ) + daylight * source;
 				dst.a = (unsigned char)( 255.0f * local / ( local + noon + 0.0001f ) + 0.5f );
 			}
 		}
 	}
+	if ( corrected )
+		Msg( "[deferred] GI separated daylight in %d legacy probes, midnight %.4f, overcast %.4f\n",
+			corrected, slotScale[0], slotScale[7] );
 	DeferredBuildAmbientField( s_GIVolume.vecOrigin, s_GIVolume.vecMax, s_GIVolume.nDims, layers.Base() );
 	s_GIVolume.Clear();
 	SyncGIGridInfoStruct();

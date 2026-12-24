@@ -381,6 +381,38 @@ void DeferredReleaseBakeField()
 	s_Atlas.daylight.Purge();
 }
 
+// Legacy probe files combine lamp and window bounce in the same SH
+// layer. Estimate the window share once, on upload. The two volume
+// grids use different origins and spacings. Keep probes outside the
+// window field unchanged, including probes in sealed rooms.
+float DeferredWindowProbeFraction( const Vector &p )
+{
+	if ( !s_Field.daylight || s_Atlas.daylight.Count() != SLICE * DEPTH || !p.IsValid() )
+		return 0.0f;
+	Vector frac;
+	int cell[3];
+	for ( int k = 0; k < 3; ++k )
+	{
+		const float pos = ( p[k] - s_Field.origin[k] ) * s_Field.scale[k];
+		if ( pos < 0.0f || pos >= ( k == 2 ? DEPTH : WIDTH ) - 1.0f )
+			return 0.0f;
+		cell[k] = (int)pos;
+		frac[k] = pos - cell[k];
+	}
+	float sky = 0, fixed = 0;
+	for ( int z = 0; z <= 1; ++z )
+	for ( int y = 0; y <= 1; ++y )
+	for ( int x = 0; x <= 1; ++x )
+	{
+		const int i = ( cell[2] + z ) * SLICE + ( cell[1] + y ) * WIDTH + cell[0] + x;
+		const float weight = ( z ? frac.z : 1.0f - frac.z ) * ( y ? frac.y : 1.0f - frac.y ) *
+			( x ? frac.x : 1.0f - frac.x ) * ( 1.0f / 255.0f );
+		sky += weight * s_Atlas.daylight[i];
+		fixed += weight * s_Atlas.voxels[i];
+	}
+	return SimpleSplineRemapValClamped( sky, 0.015f, 0.38f, 0.0f, 1.0f ) * ( 1.0f - fixed );
+}
+
 void DeferredBuildAmbientField( const Vector &mins, const Vector &maxs, const int *dims, const color32 *layers )
 {
 	if ( !layers || !mins.IsValid() || !maxs.IsValid() )

@@ -140,6 +140,28 @@ def verify_storm(metrics):
                 storm_min_contrast=min(p[1] for p in samples), phases=len(samples))
 
 
+def measure_station_gi(images, log):
+    """The north roof should respond to time even with the old station volume."""
+    from PIL import ImageStat
+    require(re.search(r'\[deferred\] \.fpgi: .*7 hours \+ overcast \+ fixed lights', log),
+            'The station GI check requires a loaded .fpgi file')
+    roof, doorway = (135, 9, 161, 45), (192, 178, 199, 194)
+    def green(tag, box=roof):
+        return round(ImageStat.Stat(images[tag].crop(box)).mean[1], 2)
+    return dict(gi=green('skyNight'), off=green('skyRef'), noon=green('skyDay'),
+                dusk=green('skyDusk'), back=green('skyBack'), lamp=green('skyNight', doorway))
+
+
+def verify_station_gi(m):
+    require(8 < m['off'] and m['off'] + 2 < m['gi'] < m['off'] + 32,
+            'Roof probes are absent or retain full-strength daylight after sunset')
+    require(m['noon'] > m['gi'] + 55 and m['gi'] - 5 <= m['dusk'] <= m['noon'] + 5,
+            'Station roof stopped following the time of day')
+    require(abs(m['back'] - m['gi']) < 6, 'Stale light remained after returning to night')
+    require(m['lamp'] > 42, 'The electric light at the exit went dark with the roof')
+    return m
+
+
 def measure_windows(images, log):
     from PIL import ImageStat
     def region(label, box):
@@ -375,6 +397,9 @@ def measure_glazing(level, images):
         "d3_c17_10b": [(1, center), (4, center), (7, (374, 106, 408, 178))],
     }[level]
     if level == "d3_c17_10b":
+        wall = green("pane4N", (288, 168, 320, 191))
+        near = green("pane4N", (276, 151, 288, 171))
+        require(wall < near + 32, "Invisible window emitter still shines through the adjacent wall")
         for phase in ("N", "D"):
             require(green("pane7" + phase, (327, 106, 341, 133)) > 175,
                     "Powered Combine lamp went dark with the window")
@@ -462,6 +487,7 @@ def check(folder):
         fixture = 'meridian_ravenholm.txt'
     if station:
         fixture = {'rain': 'meridian_station_windows.txt',
+                   'skyNight': 'meridian_station_gi.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
     if fx:
         fixture = f'meridian_night_{fx}.txt'
@@ -508,6 +534,8 @@ def check(folder):
         return dict(map=level, **verify_corridor(measure_corridor(values)))
     if ravenholm:
         return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
+    if fixture == 'meridian_station_gi.txt':
+        return dict(map=level, **verify_station_gi(measure_station_gi(values, log)))
     if fixture == 'meridian_station_windows.txt':
         return dict(map=level, **verify_windows(measure_windows(values, log)))
     if fixture == 'meridian_storm_banks.txt':

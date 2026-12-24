@@ -592,10 +592,62 @@ static bool IsDaylightMaterial( const char *name )
 	return false;
 }
 
+enum DaylightFace_t : byte
+{
+	DAY_NONE, DAY_SELFILLUM, DAY_OPENING, DAY_EMITTER
+};
+
+// Only the first category can modulate a visible self-illuminated VMT.
+// A transparent window, a portal proxy or a lamp material alone is not
+// evidence of a window light. Match their world-space faces at map load.
+static DaylightFace_t DaylightFace( const char *name )
+{
+	if ( !name || !*name )
+		return DAY_NONE;
+	if ( IsDaylightMaterial( name ) )
+		return DAY_SELFILLUM;
+	if ( !V_strnicmp( name, "maps/", 5 ) )
+	{
+		const char *end = V_strstr( name + 5, "/" );
+		if ( !end )
+			return DAY_NONE;
+		name = end + 1;
+	}
+	if ( !V_strnicmp( name, "glass/glasswindow", 17 ) || !V_strnicmp( name, "dev/dev_windowportal", 20 ) )
+		return DAY_OPENING;
+	if ( !V_strnicmp( name, "lights/white", 12 ) || !V_stricmp( name, "lights/blue001" ) )
+		return DAY_EMITTER;
+	return DAY_NONE;
+}
+
 struct DaylightPane_t
 {
 	Vector mins, maxs, normal;
 	float distance, area;
+
+	// Older maps often bake from a thin invisible light brush just
+	// inside the window. A portal spans all panes of a multi-light unit.
+	// Test containment in the plane of a vertical rectangular opening,
+	// allowing a small inset around its border, not just proximity.
+	bool FitsOpening( const DaylightPane_t &opening ) const
+	{
+		if ( fabsf( normal.z ) > 0.05f || fabsf( DotProduct( normal, opening.normal ) ) < 0.99995f )
+			return false;
+		const int widthAxis = fabsf( normal.x ) > 0.999f ? 1 : fabsf( normal.y ) > 0.999f ? 0 : -1;
+		if ( widthAxis < 0 || area < 256.0f || area < 0.44f * opening.area || area > 1.06f * opening.area )
+			return false;
+		if ( fabsf( mins[1 - widthAxis] - opening.mins[1 - widthAxis] ) > 24.0f )
+			return false;
+		for ( int i = 0; i < 2; ++i )
+		{
+			const int k = i ? 2 : widthAxis;
+			const float span = opening.maxs[k] - opening.mins[k];
+			if ( span < 12.0f || maxs[k] - mins[k] < 0.55f * span
+				|| mins[k] < opening.mins[k] - 2.0f || maxs[k] > opening.maxs[k] + 2.0f )
+				return false;
+		}
+		return true;
+	}
 
 	bool Contains( const Vector &p, float margin ) const
 	{
@@ -637,14 +689,15 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 		|| !ReadBspLumpSafe( file, size, header, LUMP_SURFEDGES, surfedges ) )
 		return;
 
-	CUtlVector<byte> daylight;
+	CUtlVector<DaylightPane_t> openings, helpers;
+	CUtlVector<DaylightFace_t> daylight;
 	daylight.SetCount( info.Count() );
 	for ( int i = 0; i < info.Count(); ++i )
 	{
 		const int data = info[i].texdata;
 		const int id = texdata.IsValidIndex( data ) ? texdata[data].nameStringTableID : -1;
 		const int offset = table.IsValidIndex( id ) ? table[id] : -1;
-		daylight[i] = names.IsValidIndex( offset ) && IsDaylightMaterial( names.Base() + offset );
+		daylight[i] = names.IsValidIndex( offset ) ? DaylightFace( names.Base() + offset ) : DAY_NONE;
 	}
 
 	CUtlVector<matrix3x4_t> transforms;
@@ -717,11 +770,49 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 				continue;
 			pane.normal = normal;
 			pane.distance = DotProduct( normal, start );
-			s_DaylightPanes.AddToTail( pane );
-			if ( s_DaylightPanes.Count() == 2048 )
-				return;
+			const DaylightFace_t kind = daylight[f.texinfo];
+			if ( kind == DAY_SELFILLUM && s_DaylightPanes.Count() < 2048 )
+				s_DaylightPanes.AddToTail( pane );
+			CUtlVector<DaylightPane_t> &dest = kind == DAY_EMITTER ? helpers : openings;
+			if ( dest.Count() < 2048 )
+				dest.AddToTail( pane );
 		}
 	}
+
+	// Keep the actual emitter position for tracing. A window on the
+	// outside of a thick wall would otherwise start in solid.
+	const int direct = s_DaylightPanes.Count();
+	for ( int k = 0; k < helpers.Count() && s_DaylightPanes.Count() < 2048; ++k )
+	{
+		for ( int j = 0; j < openings.Count(); ++j )
+		{
+			if ( !helpers[k].FitsOpening( openings[j] ) )
+				continue;
+			s_DaylightPanes.AddToTail( helpers[k] );
+			break;
+		}
+	}
+	if ( s_DaylightPanes.Count() > direct )
+		Msg( "[bake] window helpers=%d of %d light faces\n", s_DaylightPanes.Count() - direct, helpers.Count() );
+}
+
+static int WindowForEmitter( const dworldlight_t &light )
+{
+	if ( light.type == emit_surface && light.origin.IsValid() && light.normal.IsValid() )
+	{
+		for ( int k = 0; k < s_DaylightPanes.Count(); ++k )
+		{
+			const DaylightPane_t &pane = s_DaylightPanes[k];
+			if ( pane.Contains( light.origin, 1.125f ) && fabsf( DotProduct( pane.normal, light.normal ) ) > 0.98f )
+				return k;
+		}
+	}
+	return -1;
+}
+
+bool DeferredIsWindowEmitter( const dworldlight_t &light )
+{
+	return s_bMapLightmaps && WindowForEmitter( light ) >= 0;
 }
 
 static void SeparateDaylightEmitters( CUtlVector<dworldlight_t> &lights,
@@ -736,37 +827,27 @@ static void SeparateDaylightEmitters( CUtlVector<dworldlight_t> &lights,
 	for ( int i = 0; i < lights.Count(); ++i )
 	{
 		const dworldlight_t &light = lights[i];
-		bool daylight = false;
-		if ( light.type == emit_surface && light.origin.IsValid() && light.normal.IsValid() )
+		const int k = WindowForEmitter( light );
+		if ( k >= 0 )
 		{
-			for ( int k = 0; k < s_DaylightPanes.Count(); ++k )
+			// Many VRAD patches can describe the same pane. Project
+			// one diffuse source per emitting side into the light field.
+			const DaylightPane_t &pane = s_DaylightPanes[k];
+			const bool front = DotProduct( pane.normal, light.normal ) > 0;
+			const byte side = front ? 1 : 2;
+			if ( !( seen[k] & side ) && pane.area >= 256.0f )
 			{
-				const DaylightPane_t &pane = s_DaylightPanes[k];
-				if ( pane.Contains( light.origin, 1.125f ) && fabsf( DotProduct( pane.normal, light.normal ) ) > 0.98f )
-				{
-					// Many VRAD patches can describe the same pane. Project
-					// one diffuse source per emitting side into the light field.
-					const bool front = DotProduct( pane.normal, light.normal ) > 0;
-					const byte side = front ? 1 : 2;
-					if ( !( seen[k] & side ) && pane.area >= 256.0f )
-					{
-						seen[k] |= side;
-						DeferredDaylightSource_t source;
-						source.center = ( pane.mins + pane.maxs ) * 0.5f;
-						source.normal = front ? pane.normal : -pane.normal;
-						source.area = pane.area;
-						windows.AddToTail( source );
-					}
-					daylight = true;
-					break;
-				}
+				seen[k] |= side;
+				DeferredDaylightSource_t source;
+				source.center = ( pane.mins + pane.maxs ) * 0.5f;
+				source.normal = front ? pane.normal : -pane.normal;
+				source.area = pane.area;
+				windows.AddToTail( source );
 			}
+			continue;
 		}
-		if ( !daylight )
-		{
-			if ( keep != i ) lights[keep] = light;
-			++keep;
-		}
+		if ( keep != i ) lights[keep] = light;
+		++keep;
 	}
 	Msg( "[bake] daylight panes=%d emitters=%d retained=%d\n", s_DaylightPanes.Count(), lights.Count() - keep, keep );
 	lights.SetCount( keep );
@@ -802,7 +883,7 @@ float DeferredDaylightBeam( IClientRenderable *renderable )
 static void DetectMapLighting()
 {
 	s_DaylightPanes.Purge();
-	bool hasDaylight = false;
+	bool hasDaylight = false, hasOpening = false, hasHelper = false;
 	s_bMapWater = false;
 	s_bMountainPanorama = false;
 	s_MapProbes.Purge();
@@ -832,7 +913,10 @@ static void DetectMapLighting()
 				{
 					if ( V_stristr( p, "nature/mountainrange_far_" ) )
 						s_bMountainPanorama = true;
-					hasDaylight |= IsDaylightMaterial( p );
+					const DaylightFace_t kind = DaylightFace( p );
+					hasDaylight |= kind == DAY_SELFILLUM;
+					hasOpening |= kind == DAY_OPENING;
+					hasHelper |= kind == DAY_EMITTER;
 				}
 			}
 			CUtlVector<dcubemapsample_t> samples;
@@ -861,9 +945,9 @@ static void DetectMapLighting()
 				entities.AddToTail( '\0' );
 				bUseBake = !V_stristr( entities.Base(), "\"light_deferred\"" )
 					&& !V_stristr( entities.Base(), "\"light_deferred_spot\"" );
-				if ( bUseBake && hasDaylight )
-				CollectDaylightPanes( file, size, header, names, entities.Base() );
-			const char *end = Q_strstr( entities.Base(), "\n}" );
+				if ( bUseBake && ( hasDaylight || ( hasOpening && hasHelper ) ) )
+					CollectDaylightPanes( file, size, header, names, entities.Base() );
+				const char *end = Q_strstr( entities.Base(), "\n}" );
 				const char *split = Q_strstr( entities.Base(), "\"_meridian_lights\" \"2\"" );
 				if ( bUseBake && split && end && split < end )
 				{

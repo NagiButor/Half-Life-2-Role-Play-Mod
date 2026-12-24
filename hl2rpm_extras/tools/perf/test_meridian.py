@@ -401,6 +401,14 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_upper_window_and_indirect_light(self):
+        from check_meridian import verify_station_gi
+        good = dict(gi=34, off=20, noon=170, dusk=115, back=35, lamp=61)
+        verify_station_gi(good)
+        for field, value in [('gi', 92), ('off', 33), ('noon', 40), ('dusk', 253), ('back', 91), ('lamp', 14)]:
+            with self.assertRaises(ValueError):
+                verify_station_gi({**good, field: value})
+
     def test_window_light_and_fixture(self):
         from check_meridian import verify_windows
         good = dict(lamps=32, panes=23, pane_day=185, pane_night=47, pane_blue=71, sun=82, rain=45,
