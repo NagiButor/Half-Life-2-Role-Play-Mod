@@ -262,8 +262,12 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				pWeatherMap = GetDeferredExt()->GetTexture_CloudRaw();
 				pCloudNoise = GetDeferredExt()->GetTexture_CloudHistory();
 			}
+			// VRAD already captures the map's reference weather. Fade the
+			// additional cloud extinction with the live share of direct light,
+			// while keeping the full geometric sun shadow on both components.
+			const float cloudShadow = w.vecCloudParams2.y * ( 1.0f - clamp( GetDeferredExt()->GetBakeField().authored, 0.0f, 1.0f ) );
 			const bool bCloudShadows = w.bEnabled && pWeatherMap && pCloudNoise
-				&& ( w.vecCloudParams2.y > 0.001f ) && ( w.vecCloudParams0.x > 0.01f ) && ( bSunLit || bAnyDebug );
+				&& ( cloudShadow > 0.001f ) && ( w.vecCloudParams0.x > 0.01f ) && ( bSunLit || bAnyDebug );
 
 			const bool bContact = ( iShadowMode > 0 )
 				&& r_deferred_contact_shadows.GetBool()
@@ -456,7 +460,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 5, w.vecCloudParams1.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 6, w.vecWind.Base(), 1, true );
 			// (z: the contact shadow march, in texels of the cascade at the point; w: close-up softness min scale)
-			float flWeatherFlags[4] = { bCloudShadows ? w.vecCloudParams2.y : 0.0f, w.vecCloudParams3.z, r_deferred_contact_shadows_texels.GetFloat(), r_csm_closeup_softness.GetFloat() };
+			float flWeatherFlags[4] = { bCloudShadows ? cloudShadow : 0.0f, w.vecCloudParams3.z, r_deferred_contact_shadows_texels.GetFloat(), r_csm_closeup_softness.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 7, flWeatherFlags, 1, true );
 
 			// HL2RPM: ambient occlusion (SSAO) and sky visibility (top-down occlusion map)

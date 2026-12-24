@@ -2558,7 +2558,10 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 	if ( bPanorama )
 	{
 		const char *tex = msg->GetString( "$basetexture", "" );
-		msg->SetFloat( "$panoramagain", bMidRange ? 1.0f : V_stristr( tex, "_dark" ) ? 6.0f : 1.38f );
+		// The lower-key HDR mountain plates already contain painted snow
+		// highlights. Keep them inside the same range as the procedural sky.
+		const float farGain = V_stristr( tex, "_dark" ) ? 2.15f : 1.38f;
+		msg->SetFloat( "$panoramagain", bMidRange ? 1.0f : farGain );
 		msg->SetInt( "$midrange", bMidRange );
 	}
 	CopyVar( "$color" );
