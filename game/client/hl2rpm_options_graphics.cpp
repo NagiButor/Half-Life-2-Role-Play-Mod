@@ -971,7 +971,6 @@ enum FxDefSetting_e
 	FXD_PUDDLE_PLANAR,		// r_weather_puddle_planar 0/1
 	FXD_CONTACT,			// r_deferred_contact_shadows 0/1
 	FXD_SOFTPARTICLES,		// r_deferred_soft_particles 0/1
-	FXD_MOTES,				// r_weather_motes 0/1
 	FXD_POST,				// r_hl2rpm_post 0/1
 	FXD_TONEMAP,			// r_hl2rpm_tonemap 0 Legacy / 1 AgX / 2 ACES / 3 PBR Neutral / 4 Meridian
 	FXD_EXPOSURE,			// r_hl2rpm_exposure 0/1
@@ -1002,7 +1001,6 @@ static const char *s_pszFxDefConVars[FXD_SETTING_COUNT] =
 	"r_weather_puddle_planar",
 	"r_deferred_contact_shadows",
 	"r_deferred_soft_particles",
-	"r_weather_motes",
 	"r_hl2rpm_post",
 	"r_hl2rpm_tonemap",
 	"r_hl2rpm_exposure",
@@ -1028,7 +1026,6 @@ static const char *s_pszFxDefLabels[FXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_PuddlePlanar",
 	"#HL2RPM_Gfx_Contact",
 	"#HL2RPM_Gfx_SoftParticles",
-	"#HL2RPM_Gfx_Motes",
 	"#HL2RPM_Gfx_Post",
 	"#HL2RPM_Gfx_Tonemap",
 	"#HL2RPM_Gfx_Exposure",
@@ -1054,7 +1051,6 @@ static const char *s_pszFxDefDescs[FXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_PuddlePlanar",
 	"#HL2RPM_Gfx_Desc_Contact",
 	"#HL2RPM_Gfx_Desc_SoftParticles",
-	"#HL2RPM_Gfx_Desc_Motes",
 	"#HL2RPM_Gfx_Desc_Post",
 	"#HL2RPM_Gfx_Desc_Tonemap",
 	"#HL2RPM_Gfx_Desc_Exposure",
@@ -1081,7 +1077,6 @@ static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
 	CHOICES( s_TonemapChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
@@ -1095,13 +1090,13 @@ static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 
 static const float s_flFxDefPresets[GFX_PRESET_COUNT + 1][FXD_PRESET_SETTINGS] =
 {
-	// sky cld shf fog rain wet puddles ssr planar contact soft motes post tm exp bloom grade lens dof sharp
-	{ 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0     },
-	{ 0, 1, 1, 1, 0.5f, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0.2f  },
-	{ 0, 2, 1, 1, 1.0f, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0.4f  },
-	{ 0, 2, 2, 1, 1.0f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.4f  },
-	{ 0, 3, 3, 1, 1.5f, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.65f },
-	{ 0, 2, 1, 1, 1.0f, 1, 1, 0, 0, 0, 1, 1, 1, 4, 1, 1, 1, 0, 1, 0.4f  }, // GTX 960M
+	// sky cld shf fog rain wet puddles ssr planar contact soft post tm exp bloom grade lens dof sharp
+	{ 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0     },
+	{ 0, 1, 1, 1, 0.5f, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0.2f  },
+	{ 0, 2, 1, 1, 1.0f, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 0, 1, 0.4f  },
+	{ 0, 2, 2, 1, 1.0f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.4f  },
+	{ 0, 3, 3, 1, 1.5f, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.65f },
+	{ 0, 2, 1, 1, 1.0f, 1, 1, 0, 0, 0, 1, 1, 4, 1, 1, 1, 0, 1, 0.4f  }, // GTX 960M
 };
 
 static const GfxPageDesc_t s_EffectsDeferredPage =

@@ -133,7 +133,7 @@ class TourTests(unittest.TestCase):
             "__hl2rpm_rain": cfg["r_weather_rain"] * cfg["r_weather_rain_density"],
             "__hl2rpm_ssr": max(cfg["r_deferred_reflections"], cfg["r_weather_ssr"], cfg["r_deferred_glass_ssr"]),
         })
-        for tab, start, count in (("Gfx", 1, 19), ("Fx", 0, 20)):
+        for tab, start, count in (("Gfx", 1, 19), ("Fx", 0, 19)):
             table = src.split(f"s_psz{tab}DefConVars[", 1)[1].split("};", 1)[0]
             keys = re.findall(r'"([_a-zA-Z0-9]+)"', table)
             presets = src.split(f"s_fl{tab}DefPresets[", 1)[1].split("};", 1)[0]
@@ -144,6 +144,17 @@ class TourTests(unittest.TestCase):
             for key, value in zip(keys[start:start + count], numbers, strict=True):
                 self.assertEqual(cfg[key], value, key)
         self.assertEqual(cfg["mat_motion_blur_enabled"], 0)
+        self.assertNotIn("r_weather_motes", cfg)
+        self.assertNotIn("FXD_MOTES", src)
+
+    def test_no_camera_dust(self):
+        root = HERE.parents[2] / "game/client"
+        for name in ("deferred/viewrender_deferred.cpp", "weather/weather_render.cpp"):
+            src = (root / name).read_text(encoding="utf-8", errors="replace")
+            self.assertNotIn("WeatherRender_Motes", src)
+            self.assertNotIn("g_pMatMotes", src)
+        for path in HERE.glob("meridian_*.txt"):
+            self.assertNotIn("r_weather_motes", path.read_text(), path.name)
 
     def test_materials(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,5 +1,5 @@
 # d1_town_02a. Keep the monk still while turning through the light with the flashlight.
-|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; ai_disable; give item_suit; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; cl_weather_set_wetness 0.75 0.6; r_weather_cloud_wind_scale 0; r_weather_motes 0; mat_info
+|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; ai_disable; give item_suit; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; cl_weather_set_wetness 0.75 0.6; r_weather_cloud_wind_scale 0; mat_info
 shot|setpos -5257.7 1863 -3233.7; setang 0 90 0; r_deferred_bake_info; echo BENCH_gate
 shot|setpos -5257.7 1863 -3233.7; setang 0 90 0; impulse 100; echo BENCH_flashlight
 shot,spin|setpos -5257.7 1863 -3233.7; setang 0 90 0; cl_weather_tour_spin_speed 165; cl_weather_tour_spin_pitch 0; echo BENCH_spin

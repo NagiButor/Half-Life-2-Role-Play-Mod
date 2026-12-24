@@ -1,7 +1,7 @@
 # ep2_outland_06. Overlay 42 projects onto both the displacement and the road.
 # Reloading materials changes batching order. Test the UV gradient and the base
 # texture separately, under normal frustum culling and primitive batching.
-|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; r_weather_cloud_wind_scale 0; r_weather_motes 0; r_deferred_surface_debug 1; mat_bufferprimitives 1; r_frustumcullworld 1; r_novis 0; setpos -240 960 848; setang 13 72 0
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; r_weather_cloud_wind_scale 0; r_deferred_surface_debug 1; mat_bufferprimitives 1; r_frustumcullworld 1; r_novis 0; setpos -240 960 848; setang 13 72 0
 shot|setpos -240 960 848; setang 13 72 0; r_renderoverlayfragment 1; r_deferred_overlay_debug 2; echo BENCH_overlay
 shot|setpos -240 960 848; setang 13 72 0; r_renderoverlayfragment 0; echo BENCH_base
 shot|setpos -240 960 848; setang 13 72 0; r_renderoverlayfragment 1; r_deferred_overlay_debug 0; cl_weather_tour_step 22; echo BENCH_colour

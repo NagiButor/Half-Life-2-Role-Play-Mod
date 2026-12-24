@@ -61,8 +61,6 @@ static float RainMeshFraction( float intensity )
 
 ConVar r_weather_puddles( "r_weather_puddles", "1", FCVAR_ARCHIVE, "Allow standing water to collect on level ground" );
 static ConVar r_weather_wetness( "r_weather_wetness", "1", FCVAR_ARCHIVE, "Wet surfaces and puddles after rain" );
-static ConVar r_weather_motes( "r_weather_motes", "1", FCVAR_ARCHIVE,
-	"Dust motes in the air: specks floating around the camera, lit where the sun reaches them - the beams through the windows of a room" );
 static ConVar r_weather_fog( "r_weather_fog", "1", FCVAR_ARCHIVE, "Weather height fog and atmospheric aerial perspective" );
 static ConVar r_weather_fog_aerial( "r_weather_fog_aerial", "1.0", FCVAR_ARCHIVE,
 	"Atmospheric aerial perspective strength (0 = off, 1 = realistic default)", true, 0.0f, true, 3.0f );
@@ -248,7 +246,6 @@ static ConVar r_deferred_map_fog_gain( "r_deferred_map_fog_gain", "1", 0,
 	"Linear intensity of authored fog in the deferred scene", true, 0, true, 8 );
 static IMaterial *g_pMatPost = NULL;
 static IMaterial *g_pMatRain = NULL;
-static IMaterial *g_pMatMotes = NULL;
 static IMaterial *g_pMatSunShafts = NULL;
 static IMaterial *s_ShaftColumns = NULL;
 static IMaterial *s_ShaftPass[3] = {};
@@ -458,7 +455,6 @@ static void EnsureWeatherMaterials()
 	}
 	g_pMatPost = CreateWeatherMaterial( "__hl2rpm_weather_post", "WEATHER_POST" );
 	g_pMatRain = CreateWeatherMaterial( "__hl2rpm_weather_rain", "WEATHER_RAIN" );
-	g_pMatMotes = CreateWeatherMaterial( "__hl2rpm_weather_motes", "WEATHER_MOTES" );
 	g_pMatSunShafts = CreateWeatherMaterial( "__hl2rpm_volume_sun", "VOLUME_SUN" );
 	s_ShaftColumns = CreateWeatherMaterial( "__meridian_volume_sun", "VOLUME_SUN", "$layered", 1 );
 	for ( int i = 0; i < ARRAYSIZE( s_ShaftPass ); ++i )
@@ -2193,93 +2189,6 @@ void WeatherRender_Rain( const CViewSetup &view )
 }
 
 // ---------------------------------------------------------------------------
-// Dust motes: as the rain, a static mesh of quads placed and moved in the vertex
-// shader (weather_motes_vs30) - specks floating around the camera. The pixel shader
-// lights them with the sun through its cascaded shadows: they show in the beams
-// that come through the windows of a room, hardly outdoors.
-// ---------------------------------------------------------------------------
-#define MOTES_MAX 6000
-
-static IMesh *g_pMotesMesh = NULL;
-
-static void BuildMotesMesh()
-{
-	if ( g_pMotesMesh || !g_pMatMotes )
-		return;
-
-	RPM_CRUMB( "weather: build motes mesh" );
-	CMatRenderContextPtr pRenderContext( materials );
-	const VertexFormat_t fmt = VERTEX_POSITION | VERTEX_TEXCOORD_SIZE( 0, 2 ) | VERTEX_TEXCOORD_SIZE( 1, 4 );
-	g_pMotesMesh = pRenderContext->CreateStaticMesh( fmt, TEXTURE_GROUP_STATIC_VERTEX_BUFFER_OTHER, g_pMatMotes );
-	if ( !g_pMotesMesh )
-		return;
-
-	CMeshBuilder meshBuilder;
-	meshBuilder.Begin( g_pMotesMesh, MATERIAL_QUADS, MOTES_MAX );
-
-	static const float s_flCorners[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
-	CUniformRandomStream dust;
-	dust.SetSeed( 12948 );
-	for ( int i = 0; i < MOTES_MAX; i++ )
-	{
-		// position in the unit box, plus per-mote random values
-		const Vector vecSeed( dust.RandomFloat( 0, 1 ), dust.RandomFloat( 0, 1 ), dust.RandomFloat( 0, 1 ) );
-		const float flOrder = ( i + 0.5f ) / MOTES_MAX;	// motes are enabled in order (density)
-		// a few larger specks among many small ones
-		const float flRnd = dust.RandomFloat( 0, 1 );
-		const float flSize = 0.6f + 1.6f * flRnd * flRnd * flRnd;
-		const float flPhase = dust.RandomFloat( 0, 1 );
-		const float flBright = dust.RandomFloat( 0.35f, 1.0f );
-
-		for ( int c = 0; c < 4; c++ )
-		{
-			meshBuilder.Position3fv( vecSeed.Base() );
-			meshBuilder.TexCoord2f( 0, s_flCorners[c][0], s_flCorners[c][1] );
-			meshBuilder.TexCoord4f( 1, flOrder, flSize, flPhase, flBright );
-			meshBuilder.AdvanceVertex();
-		}
-	}
-
-	meshBuilder.End();
-}
-
-static void DestroyMotesMesh()
-{
-	if ( g_pMotesMesh )
-	{
-		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->DestroyStaticMesh( g_pMotesMesh );
-		g_pMotesMesh = NULL;
-	}
-}
-
-void WeatherRender_Motes( const CViewSetup &view )
-{
-	C_WeatherSystem *pSys = GetWeatherSystem();
-	if ( !r_weather_motes.GetBool() || !pSys || !pSys->IsActive() || !g_pMatMotes || g_pMatMotes->IsErrorMaterial() )
-		return;
-
-	// Skip all 6000 quads when global sun/moon shadows are disabled (avoids sampling stale CSM depth)
-	if ( !s_bSkyLightEnabled || !s_bSkyLightShadow || ( s_vecSkyLightDiff.x + s_vecSkyLightDiff.y + s_vecSkyLightDiff.z ) < 1e-4f )
-		return;
-
-	BuildMotesMesh();
-	if ( !g_pMotesMesh )
-		return;
-
-	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->MatrixMode( MATERIAL_MODEL );
-	pRenderContext->PushMatrix();
-	pRenderContext->LoadIdentity();
-
-	pRenderContext->Bind( g_pMatMotes );
-	g_pMotesMesh->Draw();
-
-	pRenderContext->MatrixMode( MATERIAL_MODEL );
-	pRenderContext->PopMatrix();
-}
-
-// ---------------------------------------------------------------------------
 // Lightning channel: a branching bolt drawn far away in the strike direction,
 // sized so that it spans from the horizon to the cloud base as seen from the
 // camera. Depth tested: buildings and terrain hide its lower part.
@@ -3134,8 +3043,6 @@ public:
 		DeferredSkyArt_Shutdown();
 		DestroyRainMesh();
 		s_bRainReady = false;
-		DestroyMotesMesh();
-		if ( g_pMatMotes ) { g_pMatMotes->DecrementReferenceCount(); g_pMatMotes = NULL; }
 		if ( g_pMatClouds ) { g_pMatClouds->DecrementReferenceCount(); g_pMatClouds = NULL; }
 		if ( s_pCloudBake ) { s_pCloudBake->DecrementReferenceCount(); s_pCloudBake = NULL; }
 		if ( s_pCloudVolumeBake ) { s_pCloudVolumeBake->DecrementReferenceCount(); s_pCloudVolumeBake = NULL; }

@@ -5485,7 +5485,6 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 		DrawPrecipitation();
 		WeatherRender_Lightning( view );
 		WeatherRender_Rain( view );
-		WeatherRender_Motes( view );
 	}
 
 	// Make sure sound doesn't stutter
@@ -7123,7 +7122,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		DeferredBuildDepthPyramid( lightingView );
 	}
 
-	// HL2RPM: camera sky visibility for indoor dust motes / sunshaft dust, plus ambient
+	// HL2RPM: camera sky visibility for indoor sunshafts, plus ambient
 	// occlusion & sky visibility (SSAO + SkyVis), read by the global light pass.
 	DeferredGI_UpdateCameraSky( lightingView.origin );
 	{

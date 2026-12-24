@@ -68,7 +68,6 @@ bool WeatherRender_UsesMapFog();
 bool WeatherRender_CanFusePostOpaque();
 void WeatherRender_PostOpaque( const CViewSetup &view );
 void WeatherRender_Rain( const CViewSetup &view );
-void WeatherRender_Motes( const CViewSetup &view );		// dust motes in the sun's beams
 // where the sun (or the moon) is in the main view this frame (screen uv, y down) and its
 // direction; false when it is behind the camera or there is no weather
 bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir );

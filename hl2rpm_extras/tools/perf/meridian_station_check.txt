@@ -1,4 +1,4 @@
-|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0;sv_weather_skyprofile;sv_world_status;cl_weather_state;mat_info;r_weather_cloud_wind_scale 0;r_weather_motes 0; cl_drawmonitors 0; r_deferred_facade_detail 1; r_deferred_pcc 1; r_deferred_sky_style 0
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0;sv_weather_skyprofile;sv_world_status;cl_weather_state;mat_info;r_weather_cloud_wind_scale 0; cl_drawmonitors 0; r_deferred_facade_detail 1; r_deferred_pcc 1; r_deferred_sky_style 0
 shot|setpos -2237 -2274 536; setang -14 61 0; r_deferred_sky_verify; echo BENCH_monitor_off
 shot|setpos -2237 -2274 536; setang -14 61 0; cl_drawmonitors 1; echo BENCH_monitor_on
 shot|setpos -2237 -2274 536; setang -14 61 0; echo BENCH_monitor_next
