@@ -609,7 +609,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 			// c1 is set dynamically per-draw below so r_deferred_glass_facades toggles live without material reload.
 
-			// c2: roughParams (x=roughness1, y=roughness2, z=bumpAlphaGlossMask, w=baseAlphaRoughMask)
+			// c2: roughParams (x=roughness1, y=roughness2, z=bumpAlphaGlossMask, w=baseAlphaRoughMask or paint weight for single-layer MRAO)
 			{
 				const float flRough1 = clamp( 1.0f - clamp( PARM_FLOAT( info.iPhongExp ), 0.0f, 1.0f ), 0.04f, 1.0f );
 				float flRough2 = flRough1;
@@ -632,6 +632,10 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					else if ( bBaseAlphaEnvmap )
 						flBaseAlphaMaskMode = 1.0f;
 				}
+				// A packed map replaces the base alpha workflow, so c2.w is
+				// free here. Keep authored layers and non-model surfaces intact.
+				if ( bModel && bMRAOPass && PARM_VALID( info.iAgedPaint ) )
+					flBaseAlphaMaskMode = clamp( PARM_FLOAT( info.iAgedPaint ), 0.0f, 1.0f ) * 0.34f;
 				tmpBuf.SetPixelShaderConstant4( 2, flRough1, flRough2, flBumpMask, flBaseAlphaMaskMode );
 			}
 

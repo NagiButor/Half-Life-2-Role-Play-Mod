@@ -395,6 +395,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float3 layerA = lerp( float3( 1, g_vecRoughParams.x, flMetalness ), vecMRAO, g_vecPackedLayers.x );
 	const float3 layerB = lerp( float3( 1, g_vecRoughParams.y, flMetalness ), packed2, g_vecPackedLayers.y );
 	vecMRAO = lerp( layerA, layerB, flBlendfactor );
+#elif !DECAL
+	// Old paint is a dielectric over metal. A bright patch in the baked
+	// albedo alone is insufficient evidence for polished bare steel.
+	// c2.w is zero on ordinary packed maps. Leave AO and detail intact.
+	vecMRAO.gb += float2( 1.0f - vecMRAO.g, -2.0f * vecMRAO.b ) * g_vecRoughParams.w;
 #endif
 	flMaterialAO *= vecMRAO.r;
 	flRoughness = clamp( vecMRAO.g, 0.04f, 1.0f );

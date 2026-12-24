@@ -413,6 +413,31 @@ def verify_glazing(values):
     return dict(night=round(values["N"], 2), day=round(values["D"], 2))
 
 
+def measure_paint(images, log):
+    for texture in ("car003b_01", "car002a_01"):
+        require(f"MRAO=pbr/models/props_vehicles/{texture}_mrao" in log,
+                f"Missing auto-packed material for {texture}")
+
+    def p99(name):
+        # Hood in two views, and a second car roof beside the farm.
+        box = (184, 160, 261, 189) if name.endswith("5") else (
+            (251, 139, 299, 165) if name.endswith("1") else (221, 154, 317, 209))
+        levels = sorted(images[name].crop(box).convert("L").tobytes())
+        return levels[int(.99 * (len(levels) - 1))]
+    return {key: p99(key) for key in images}
+
+
+def verify_paint(m):
+    for name in ("hood", "night1", "night5", "after1"):
+        require(42 < m[name] < 147, f"Missing highlight or excessive moon reflection on {name}")
+    for name in ("day0", "day1", "day5"):
+        require(155 < m[name] < 249, f"Dim or clipped paint in daylight on {name}")
+    for key in ("0", "1", "5"):
+        require(3 < m["wet" + key] < m["rain" + key] < 132, f"Unexpected wet paint on view {key}")
+    require(abs(m["after1"] - m["night1"]) < 25, "Car failed to recover after rain")
+    return m
+
+
 def wire_area(image):
     mask = image.getchannel("G").point([0]*120 + [255]*136)
     area = mask.histogram()[255] / (image.width * image.height)
@@ -577,7 +602,8 @@ def check(folder):
     overlay = level == "ep2_outland_06" and first == "overlay"
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
-    inspect_images = wire or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    paint = level == "ep2_outland_10" and first == "hood"
+    inspect_images = wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -600,6 +626,8 @@ def check(folder):
     if wire:
         require((meta["width"], meta["height"]) == (1920, 1080), "Wire coverage requires 1920x1080")
         fixture = "meridian_wire.txt"
+    if paint:
+        fixture = "meridian_paint.txt"
     if trail:
         fixture = "meridian_smoke_trail.txt"
     if perimeter:
@@ -637,6 +665,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if wire:
         return dict(map=level, **verify_wire(values))
+    if paint:
+        return dict(map=level, **verify_paint(measure_paint(values, log)))
     if trail:
         return dict(map=level, **verify_trail(measure_trail(values)))
     if perimeter:

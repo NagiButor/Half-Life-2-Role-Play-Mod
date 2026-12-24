@@ -75,6 +75,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 
 		// HL2RPM (Phase 2): packed PBR map (R=AO, G=Roughness, B=Metalness) & ShadingModel override
 		SHADER_PARAM( MRAOTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "packed PBR map: R=AO, G=Roughness, B=Metalness" )
+		SHADER_PARAM( PBR_AGEDPAINT, SHADER_PARAM_TYPE_FLOAT, "0", "0..1: weathered paint response on packed model surfaces" )
 		SHADER_PARAM( PBR_SHADINGMODEL, SHADER_PARAM_TYPE_INTEGER, "-1", "G-Buffer shading model ID (-1=auto, 0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)" )
 
 	END_SHADER_PARAMS
@@ -89,6 +90,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		p.iPhongmap = PHONG_MAP;
 		p.iPhongExpTex = PHONGEXPONENTTEXTURE;
 		p.iMRAO = MRAOTEXTURE;
+		p.iAgedPaint = PBR_AGEDPAINT;
 		p.iDetail = DETAIL;
 		p.iDetailScale = DETAILSCALE;
 		p.iDetailBlendFactor = DETAILBLENDFACTOR;

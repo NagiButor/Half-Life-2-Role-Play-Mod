@@ -30,6 +30,7 @@ struct defParms_gBuffer
 	int iBumpmap4;
 	int iPhongmap;
 	int iPhongExpTex;	// HL2RPM (Phase 7): legacy Source $phongexponenttexture (Blinn-Phong n/150 -> GGX!)
+	int iAgedPaint;
 	int iMRAO2;
 	int iMRAO;			// HL2RPM (Phase 2): packed R=AO, G=Roughness, B=Metalness
 	int iBlendmodulate;

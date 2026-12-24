@@ -1,0 +1,15 @@
+# ep2_outland_10, 960m. Requires generated PBR for stock vehicles.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;cl_weather_tour_step 1.32;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;r_weather_ssr 0;ai_disable;cl_weather_state;setpos 3432 99.5 -135.8;setang 12 -171 0
+shot|setpos 3432 99.5 -135.8;setang 12 -171 0;sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_set_wetness 0 0;r_hl2rpm_exposure_bias 3;echo BENCH_hood
+shot|setpos 3484 127 -138;setang 11 -164 0;r_deferred_material_info /car00;echo BENCH_night1
+shot|setpos 1530 -1517 145;setang 28 170 0;echo BENCH_night5
+shot|setpos 3432 99.5 -135.8;setang 12 -171 0;sv_timecycle_set_time 13;sv_weather clear 0;cl_weather_set_wetness 0 0;r_hl2rpm_exposure_bias 1;echo BENCH_day0
+shot|setpos 3484 127 -138;setang 11 -164 0;r_deferred_material_info /car00;echo BENCH_day1
+shot|setpos 1530 -1517 145;setang 28 170 0;echo BENCH_day5
+shot|setpos 3432 99.5 -135.8;setang 12 -171 0;sv_timecycle_set_time 14;sv_weather rain 0;cl_weather_set_wetness 1 1;r_hl2rpm_exposure_bias 1;echo BENCH_rain0
+shot|setpos 3484 127 -138;setang 11 -164 0;r_deferred_material_info /car00;echo BENCH_rain1
+shot|setpos 1530 -1517 145;setang 28 170 0;echo BENCH_rain5
+shot|setpos 3432 99.5 -135.8;setang 12 -171 0;sv_timecycle_set_time 23;sv_weather rain 0;cl_weather_set_wetness 1 1;r_hl2rpm_exposure_bias 3;echo BENCH_wet0
+shot|setpos 3484 127 -138;setang 11 -164 0;r_deferred_material_info /car00;echo BENCH_wet1
+shot|setpos 1530 -1517 145;setang 28 170 0;echo BENCH_wet5
+shot|setpos 3484 127 -138;setang 11 -164 0;sv_timecycle_set_time 23;sv_weather clear 0;cl_weather_set_wetness 0 0;r_hl2rpm_exposure_bias 3;r_deferred_material_info /car00;echo BENCH_after1

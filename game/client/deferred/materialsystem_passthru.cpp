@@ -375,6 +375,35 @@ static void ApplyAutoDetail( KeyValues *pMsg, const char *pszMatname )
 
 // Copied from cdeferred_manager_client.cpp
 //-----------------------------------------------------------------------------
+// Stock civilian wrecks share one sheet for faded paint, rust and tyres.
+// Recognise the body textures only, not chrome trim, glass, APCs or the
+// player's vehicles. The automatic MRAO estimates steel from brightness.
+static bool IsGeneratedWreckPaint( const char *texture )
+{
+	const char prefix[] = "models/props_vehicles/";
+	if ( V_strnicmp( texture, prefix, sizeof( prefix ) - 1 ) )
+		return false;
+	const char *name = texture + sizeof( prefix ) - 1;
+	static const char *const families[] = { "car", "truck", "van", "wagon" };
+	for ( const char *family : families )
+	{
+		const int len = V_strlen( family );
+		if ( V_strnicmp( name, family, len ) )
+			continue;
+		name += len;
+		for ( int i = 0; i < 3; ++i, ++name )
+			if ( *name < '0' || *name > '9' )
+				return false;
+
+		if ( !V_stricmp( name, "_hatchback" ) || !V_stricmp( name, "_hatchback_02" ) )
+			return true;
+		if ( ( *name >= 'a' && *name <= 'z' ) || ( *name >= 'A' && *name <= 'Z' ) )
+			++name;
+		return !V_stricmp( name, "_01" ) || !V_stricmp( name, "_02" );
+	}
+	return false;
+}
+
 // HL2RPM (PBR): what single materials are made of, where the guess of the shaders
 // (stdshaders/hl2rpm_pbr.cpp: $surfaceprop, folder, name) is wrong or too coarse.
 // scripts/hl2rpm_pbr.txt:  "<text in the material's name>"  "<roughness> <metalness> <specular> [no_puddle]"
@@ -2077,7 +2106,11 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 					msg->SetString( key, path );
 			};
 
+			const bool autoPaint = bDeferredModel && !msg->FindKey( "$mraotexture" ) &&
+				!msg->FindKey( "$pbr_agedpaint" ) && IsGeneratedWreckPaint( clean );
 			Attach( layer ? "$mraotexture2" : "$mraotexture", "mrao" );
+			if ( autoPaint && msg->FindKey( "$mraotexture" ) )
+				msg->SetFloat( "$pbr_agedpaint", 1.0f );
 			if ( !bAlphaTesting )
 				Attach( layer ? "$hdtexture2" : "$hdtexture", "delit" );
 			// Layer 2 tangent space requires a first normal. Non-bump

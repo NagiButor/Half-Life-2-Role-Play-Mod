@@ -445,6 +445,16 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_paint_does_not_clip_or_lose_its_highlights(self):
+        from check_meridian import verify_paint
+        good = dict(hood=73, night1=94, night5=106, day0=211, day1=230, day5=217,
+                    rain0=58, rain1=33, rain5=55, wet0=33, wet1=14, wet5=33, after1=85)
+        verify_paint(good)
+        for key, value in (("hood", 213), ("night5", 181), ("night1", 12),
+                           ("day1", 255), ("wet0", 66), ("rain1", 244), ("after1", 54)):
+            with self.assertRaises(ValueError):
+                verify_paint({**good, key: value})
+
     def test_wire_checks_sampling_region_and_coverage(self):
         from check_meridian import check_wire
         good = dict(left=.101, right=.102, x=.566, y=.433, clear=0, wind=.42, coverage=.152)
