@@ -105,6 +105,7 @@ const float4 g_LampOrigin : register( c94 ); // w = remaining exterior light
 const float4 g_LampScale : register( c95 );
 const float4 g_ViewBounce : register( c112 );  // local diffuse irradiance on viewmodels
 const float4 g_ViewLobe : register( c113 );    // first moment, scaled by anisotropy
+const float4 g_CoverSky : register( c117 ); // rgb diffuse sky correction, w maximum contributing bake
 const float4 g_ModelLight : register( c116 ); // sky bounce, Half-Lambert, skin tint, foliage diffuse
 const float4 g_NativeSun : register( c115 ); // blocked share, diffuse floor, direct luminance, lamp bounce
 const float4 g_BakedSky : register( c114 ); // sky occlusion weight, IBL tint, reciprocal sky level, GI weight
@@ -1885,6 +1886,11 @@ PS_OUTPUT main( const PS_INPUT In )
 		float indirect = min( baked, lampBound + g_vecPBRWet.z * g_DayEmitters.w );
 		float3 skyLit = bakedTint * lerp( baked, indirect, g_DayEmitters.z );
 		float3 indoorLight = skyLit * g_LampOrigin.w + ( 0.035f * skyAccess ) * ambientIrr;
+		// Use the detail in the original luxels. No added light on a zero
+		// luxel, no duplication of a powered lamp or daylight pane, no
+		// change in the open-sky branch below.
+		float diffuseSupport = min( baked, g_CoverSky.w ) * ( 1.0f - lamps ) * ( 1.0f - paneLight );
+		indoorLight += g_CoverSky.rgb * ( bakedTint * diffuseSupport );
 		// Replace the direct streak on an overcast or moonlit floor with
 		// broad diffuse illumination from the visible solid angle of glass.
 		// Neither lamp power nor the original clear day is scaled up.

@@ -1,0 +1,26 @@
+# d1_trainstation_02. Fixed exposure and identical cameras, toggling diffuse sky recovery per pair.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;cl_weather_tour_step 2.75;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;sv_timecycle_set_time 23;sv_weather clear 0;setpos -1070.4 -2069.8 0;setang 4.1 -84.2 0
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_booth23clearref
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_booth23clearfill
+shot|setpos -1650 -2165.5 -3.7;setang 5.1 -31.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_kiosk23clearref
+shot|setpos -1650 -2165.5 -3.7;setang 5.1 -31.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_kiosk23clearfill
+shot|setpos -995.9 -1750.1 -3.7;setang -3.9 -118.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_gate23clearref
+shot|setpos -995.9 -1750.1 -3.7;setang -3.9 -118.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_gate23clearfill
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_eaves23clearref
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_eaves23clearfill
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_booth23rainref
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_booth23rainfill
+shot|setpos -3778.5 -2253.3 64.3;setang -17 14 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_flux23clearref
+shot|setpos -3778.5 -2253.3 64.3;setang -17 14 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_flux23clearfill
+shot|setpos -3747 -1667 64.3;setang -12 -90 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_hall23clearref
+shot|setpos -3747 -1667 64.3;setang -12 -90 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_hall23clearfill
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 2;r_deferred_baked_diffuse_sky 0;echo BENCH_booth13rainref
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 2;r_deferred_baked_diffuse_sky 1;echo BENCH_booth13rainfill
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;r_deferred_baked_diffuse_sky 0;echo BENCH_booth13clearref
+shot|setpos -1070.4 -2069.8 0.3;setang 4.1 -84.2 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;r_deferred_baked_diffuse_sky 1;echo BENCH_booth13clearfill
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 2;r_deferred_baked_diffuse_sky 0;echo BENCH_eaves13rainref
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 2;r_deferred_baked_diffuse_sky 1;echo BENCH_eaves13rainfill
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;r_deferred_baked_diffuse_sky 0;echo BENCH_eaves13clearref
+shot|setpos -3075.6 -1571.9 64.3;setang 6 -109 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;r_deferred_baked_diffuse_sky 1;echo BENCH_eaves13clearfill
+shot|setpos -1881.5 -2182.8 0.3;setang 3 14 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 0;echo BENCH_arch23clearref
+shot|setpos -1881.5 -2182.8 0.3;setang 3 14 0;sv_weather clear 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;r_deferred_baked_diffuse_sky 1;echo BENCH_arch23clearfill

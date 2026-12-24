@@ -61,6 +61,8 @@ static ConVar r_deferred_baked_probe_fill( "r_deferred_baked_probe_fill", "0.22"
 	"Sky probe fill on lightmapped surfaces already carrying indirect light. Does not scale dynamic props.", true, 0.0f, true, 1.0f );
 static ConVar r_deferred_leaf_diffuse( "r_deferred_leaf_diffuse", "0.78", 0,
 	"Diffuse fraction of the map bake retained on vegetation as the sky changes", true, 0, true, 1.5f );
+static ConVar r_deferred_baked_diffuse_sky( "r_deferred_baked_diffuse_sky", "1", 0,
+	"Recover the diffuse skylight component of covered daylight BSP surfaces at night and under cloud cover", true, 0.0f, true, 2.0f );
 static ConVar r_deferred_baked_sky( "r_deferred_baked_sky", "0.85", 0,
 	"Preserve diffuse occlusion and colour from legacy VRAD when relighting outdoors", true, 0.0f, true, 1.0f );
 static ConVar r_deferred_baked_sun_filter( "r_deferred_baked_sun_filter", "1", 0,
@@ -616,6 +618,30 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				float modelLight[4] = { r_deferred_model_sky.GetFloat(), r_deferred_model_wrap.GetFloat(),
 					r_deferred_skin_tint.GetFloat(), leaf };
 				pShaderAPI->SetPixelShaderConstant( 116, modelLight, 1, true );
+				// The exterior multiplier mixes the sun and sky. At night or
+				// under heavy clouds it can suppress nearly all of a shaded
+				// luxel even though there is still substantial diffuse light.
+				// Estimate only the missing fraction and bound it by both
+				// live skylight and the original diffuse budget. Fixed maps
+				// and split lightmaps keep their existing lighting model.
+				float cover[4] = { 0, 0, 0, 0 };
+				if ( sunFilter > 0.0f && skyLevel > 0.001f && liveSky > 0.0f && origin.w < 1.0f )
+				{
+					const float moon = clamp( w.vecSunColor.w, 0.0f, 1.0f );
+					const float cloud = clamp( ( w.vecCloudParams0.x - 0.64f ) * ( 1.0f / 0.27f ), 0.0f, 1.0f );
+					const float indirect = Max( moon, cloud * cloud * ( 3.0f - 2.0f * cloud ) );
+					const float skyRef = Max( 0.065f, skyLevel * r_deferred_baked_gain.GetFloat() );
+					const float available = Min( Lerp( moon, 0.40f, 0.16f ), 0.78f * sqrtf( liveSky / skyRef ) );
+					const float fill = Max( 0.0f, available - origin.w ) * indirect * sunFilter *
+						( 1.0f - field.authored ) * r_deferred_baked_diffuse_sky.GetFloat();
+					if ( fill > 0.0001f )
+					{
+						cover[3] = Min( 0.14f * skyRef, 0.65f * liveSky / fill );
+						for ( int k = 0; k < 3; ++k )
+							cover[k] = fill * Lerp( 0.50f, 1.0f, clamp( ambh[k] / liveSky, 0.5f, 1.65f ) );
+					}
+				}
+				pShaderAPI->SetPixelShaderConstant( 117, cover, 1, true );
 				// Attenuate a daytime BSP sample when the live sky darkens.
 				// Split lightmaps already carry the correct diffuse sky.
 				const float daylightWeight = field.scale.w < 0 ? 1.0f :

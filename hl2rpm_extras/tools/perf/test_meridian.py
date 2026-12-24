@@ -588,6 +588,22 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_sheltered_surfaces_track_diffuse_light(self):
+        from check_meridian import verify_shelter
+        values = {}
+        for key in ("gate23clear", "kiosk23clear", "booth23clear", "booth23rain", "booth13rain"):
+            values[key + "ref"] = dict(face=1, black=95, stone=2)
+            values[key + "fill"] = dict(face=6, black=16, stone=21)
+        for key in ("flux23clear", "hall23clear", "arch23clear", "eaves23clear",
+                    "eaves13rain", "eaves13clear", "booth13clear"):
+            values[key + "ref"] = values[key + "fill"] = dict(face=30)
+        verify_shelter(values)
+        for label, change in (("booth23clearfill", dict(black=88)), ("booth23rainfill", dict(stone=100)),
+                              ("booth13rainfill", dict(face=2)), ("gate23clearfill", dict(face=1)),
+                              ("eaves13clearfill", dict(face=39)), ("hall23clearfill", dict(face=60))):
+            with self.assertRaises(ValueError):
+                verify_shelter({**values, label: {**values[label], **change}})
+
     def test_clock_cut_checks_daylight_and_silhouettes(self):
         from check_meridian import verify_clock_cut
         good = {mode + step: dict(wall=135 if step in ("day", "hold") else 39, pole=6, branches=18)

@@ -663,6 +663,44 @@ def check_wire_perf(timeline, log):
                 late=sum(t["late_frames"] for t in normal))
 
 
+def measure_shelter(image, label):
+    from PIL import ImageStat
+
+    def sample(rect):
+        grey = image.crop(rect).convert("L")
+        return ImageStat.Stat(grey).median[0], round(sum(grey.histogram()[:3]) * 100 / (grey.width * grey.height), 2)
+
+    if label.startswith("booth"):
+        face, black = sample((350, 260, 1000, 750))
+        return dict(face=face, black=black, stone=sample((1290, 282, 1525, 606))[0])
+    region = {"kiosk": (783, 385, 1227, 546), "gate": (583, 537, 835, 676),
+              "eaves": (1194, 515, 1776, 676), "flux": (920, 344, 1350, 705),
+              "hall": (915, 537, 1280, 792), "arch": (423, 195, 598, 445)}
+    rect = next(bounds for name, bounds in region.items() if label.startswith(name))
+    return dict(face=sample(rect)[0])
+
+
+def verify_shelter(values):
+    report = {}
+    for key in ("booth23clear", "booth23rain", "booth13rain"):
+        a, b = values[key + "ref"], values[key + "fill"]
+        require(a["face"] + 2 <= b["face"] <= (19 if "13" in key else 12),
+                f"{key}: lost detail or raised black level {a} {b}")
+        require(a["stone"] + 6 <= b["stone"] <= (53 if "13" in key else 33),
+                f"{key}: unexpected diffuse stone response {a} {b}")
+        if "23" in key:
+            require(a["black"] >= 72 and b["black"] < 43, f"{key}: crushed shadows {a} {b}")
+        report[key] = [a, b]
+    for key in ("gate23clear", "kiosk23clear"):
+        a, b = values[key + "ref"]["face"], values[key + "fill"]["face"]
+        require(2 <= b - a <= 15, f"{key}: missing or excessive indirect light {a} {b}")
+    for key, limit in (("flux23clear", 5), ("hall23clear", 6), ("arch23clear", 6),
+                       ("eaves23clear", 6), ("eaves13rain", 7), ("eaves13clear", 2), ("booth13clear", 2)):
+        a, b = values[key + "ref"], values[key + "fill"]
+        require(a["face"] > 8 and abs(a["face"] - b["face"]) <= limit, f"{key}: unstable control {a} {b}")
+    return report
+
+
 def measure_clock_cut(image):
     from PIL import ImageChops, ImageFilter, ImageStat
     # The pole silhouettes against a brick wall, away from the bright sky.
@@ -1067,6 +1105,7 @@ def check(folder):
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
     clock_cut = station and first == "basenight"
+    sheltered = station and first == "booth23clearref"
     if level == "ep2_outland_07" and first == "empty":
         log = (root / 'hl2rpm' / 'console.log').read_text(encoding='utf-8', errors='replace')
         return dict(map=level, **check_wire_perf(meta.get("timeline", []), log))
@@ -1115,7 +1154,8 @@ def check(folder):
     if ravenholm:
         fixture = 'meridian_ravenholm.txt'
     if station:
-        fixture = {'basenight': 'meridian_clock_cut.txt',
+        fixture = {'booth23clearref': 'meridian_shelter.txt',
+                   'basenight': 'meridian_clock_cut.txt',
                    'rain': 'meridian_station_windows.txt',
                    'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
@@ -1150,8 +1190,8 @@ def check(folder):
         fixture = "meridian_canals_edge.txt"
     if metal:
         fixture = "meridian_canals_metal.txt"
-    if clock_cut:
-        require((meta["width"], meta["height"]) == (1920, 1080), "Clock cut requires 1920x1080")
+    if clock_cut or sheltered:
+        require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -1173,7 +1213,9 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if clock_cut:
+            if sheltered:
+                values[label] = measure_shelter(image, label)
+            elif clock_cut:
                 values[label] = measure_clock_cut(image)
             elif cavity or wire or steps_map:
                 values[label] = image
@@ -1181,6 +1223,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if sheltered:
+        return dict(map=level, **verify_shelter(values))
     if clock_cut:
         return dict(map=level, **verify_clock_cut(values))
     if aa_modes:
