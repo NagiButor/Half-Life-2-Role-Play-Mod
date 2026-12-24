@@ -510,6 +510,15 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify_cavity({**good, **change})
 
+    def test_tunnel_halo_is_for_daylight_only(self):
+        from check_meridian import verify_flare
+        good = dict(arrival13=46, tunnel13=75, past13=5, near13=.1,
+                    arrival23=.4, tunnel23=.3, past23=.5, near23=.1)
+        verify_flare(good)
+        for key in good:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_flare({**good, key: 82 if key.endswith("23") or key == "near13" else 0})
+
     def test_unlit_backdrops_follow_the_sky(self):
         from check_meridian import verify_backdrop
         for target, noon, night in (("tunnel", 248, 25), ("rubble", 85, 16)):

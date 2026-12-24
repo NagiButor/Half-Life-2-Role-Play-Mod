@@ -8,6 +8,7 @@
 #include "glow_overlay.h"
 #include "view.h"
 #include "c_pixel_visibility.h"
+#include "weather/weather_render.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -46,6 +47,18 @@ public:
 		}
 		
 		*vColor = pSprite->m_vColor * fade * m_flGlowObstructionScale;
+
+		// Valve's tunnel exits use a pair of very wide, one-sided blue-white
+		// halos. They are env_lightglow, independent of both the sky material
+		// and the window lightmaps. The near end can have no sky face at all.
+		if ( m_bOneSided && m_nMaxDist >= 768 && fabsf( m_vecDirection.z ) < 0.05f
+			&& pSprite->m_flVertSize == 48.0f
+			&& ( pSprite->m_flHorzSize == 96.0f || pSprite->m_flHorzSize == 128.0f ) )
+		{
+			const Vector &c = pSprite->m_vColor;
+			if ( c.z >= 0.80f && c.z >= c.y && c.y >= c.x && c.x > 0.72f && c.z - c.x > 0.06f )
+				*vColor *= WeatherRender_TunnelGlow();
+		}
 	}
 
 	void SetOrigin( const Vector &origin ) { m_vecOrigin = origin; }
@@ -141,6 +154,7 @@ m_nHorizontalSize( 0 ), m_nVerticalSize( 0 ), m_nMinDist( 0 ), m_nMaxDist( 0 )
 {
 	m_Glow.m_bDirectional = false;
 	m_Glow.m_bInSky = false;
+	m_Glow.SetOneSided( false );
 }
 
 void C_LightGlow::Simulate( void )

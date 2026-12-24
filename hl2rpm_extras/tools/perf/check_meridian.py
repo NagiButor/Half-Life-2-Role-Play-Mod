@@ -676,6 +676,27 @@ def verify_cavity(m):
     return m
 
 
+def measure_flare(images):
+    from PIL import ImageChops, ImageStat
+    values = {}
+    for pos in ("arrival", "tunnel", "past", "near"):
+        for hour in (13, 23):
+            key = f"{pos}{hour}"
+            a, b = (images[f"{key}glow{i}"].convert("L").crop((225, 126, 287, 156))
+                    for i in (1, 0))
+            values[key] = round(ImageStat.Stat(ImageChops.difference(a, b)).mean[0], 2)
+    return values
+
+
+def verify_flare(m):
+    require(m["tunnel13"] > 45 and m["arrival13"] > 20 and m["past13"] > 1,
+            "The authored daytime halo is gone")
+    require(max(m[p + "23"] for p in ("arrival", "tunnel", "past", "near")) < 8,
+            "Daylight halo visible against the night sky")
+    require(m["near13"] < 2, "Exit glow is no longer fading with distance")
+    return m
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -697,9 +718,10 @@ def check(folder):
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
+    flare = level == "ep2_outland_10" and first == "arrival23glow1"
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
-    inspect_images = cavity or bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    inspect_images = cavity or flare or bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -736,6 +758,8 @@ def check(folder):
         fixture = f'meridian_night_{fx}.txt'
     if glazing:
         fixture = f'meridian_panes_{level}.txt'
+    if flare:
+        fixture = "meridian_tunnel_flare.txt"
     if backdrop:
         fixture = f"meridian_backdrop_{backdrop}.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
@@ -767,6 +791,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if cavity:
         return dict(map=level, **verify_cavity(measure_cavity(values, log)))
+    if flare:
+        return dict(map=level, **verify_flare(measure_flare(values)))
     if backdrop:
         return dict(map=level, **verify_backdrop(measure_backdrop(values, log, backdrop), backdrop))
     if wire:

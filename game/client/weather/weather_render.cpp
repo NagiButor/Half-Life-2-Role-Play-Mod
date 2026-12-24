@@ -2834,6 +2834,12 @@ static int s_nForwardMatCount = -1;
 static int s_nForwardPrecached = -1;
 static float s_flForwardScale = 1.0f;
 static Vector s_vSmokeTint( 1, 1, 1 );
+static float s_flTunnelGlow = 1.0f;
+
+float WeatherRender_TunnelGlow()
+{
+	return s_flTunnelGlow;
+}
 
 void WeatherRender_RelightSmoke( const Vector &pos, Vector &color )
 {
@@ -2973,6 +2979,7 @@ static void RestoreForwardMaterials()
 	s_nForwardPrecached = -1;
 	s_flForwardScale = 1.0f;
 	s_vSmokeTint.Init( 1, 1, 1 );
+	s_flTunnelGlow = 1.0f;
 }
 
 static void ScanForwardMaterials()
@@ -3224,6 +3231,9 @@ static void UpdateForwardMaterials( float flScale )
 	// The reference exposure in a dark tunnel can be several times the
 	// exterior exposure. Account for that even at the 3% ambient floor.
 	const float plate = Min( flGamma, 1.0f );
+	// Additive sprites are drawn after opacity. Keep a dim adaptation
+	// halo at a moonlit exit, using the same daylight as the sky plate.
+	s_flTunnelGlow = active ? plate * ( 1.0f - 0.82f * night ) : 1.0f;
 	const Vector skyPlate( plate * ( 1.0f - 0.63f * night ),
 		plate * ( 1.0f - 0.52f * night ), plate * ( 1.0f - 0.32f * night ) );
 	// Diffuse plates already have their own albedo. Preserve detail in the

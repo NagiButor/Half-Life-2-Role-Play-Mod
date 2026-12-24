@@ -1,0 +1,18 @@
+# ep2_outland_10. Compare each exit with and without env_lightglow, both at night and in daylight.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;setpos 4736 -11248 -1016;setang 0 -90 0
+shot|setpos 4736 -11248 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 1;echo BENCH_arrival23glow1
+shot|setpos 4736 -11248 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 0;echo BENCH_arrival23glow0
+shot|setpos 4736 -11248 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 1;echo BENCH_arrival13glow1
+shot|setpos 4736 -11248 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 0;echo BENCH_arrival13glow0
+shot|setpos 4736 -13210 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 1;echo BENCH_tunnel23glow1
+shot|setpos 4736 -13210 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 0;echo BENCH_tunnel23glow0
+shot|setpos 4736 -13210 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 1;echo BENCH_tunnel13glow1
+shot|setpos 4736 -13210 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 0;echo BENCH_tunnel13glow0
+shot|setpos 4736 -14500 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 1;echo BENCH_past23glow1
+shot|setpos 4736 -14500 -1016;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 0;echo BENCH_past23glow0
+shot|setpos 4736 -14500 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 1;echo BENCH_past13glow1
+shot|setpos 4736 -14500 -1016;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 0;echo BENCH_past13glow0
+shot|setpos 4736 -15585 -946;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 1;echo BENCH_near23glow1
+shot|setpos 4736 -15585 -946;setang 0 -90 0;sv_timecycle_set_time 23;r_drawsprites 0;echo BENCH_near23glow0
+shot|setpos 4736 -15585 -946;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 1;echo BENCH_near13glow1
+shot|setpos 4736 -15585 -946;setang 0 -90 0;sv_timecycle_set_time 13;r_drawsprites 0;echo BENCH_near13glow0
