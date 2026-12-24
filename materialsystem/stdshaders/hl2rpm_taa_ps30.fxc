@@ -190,13 +190,6 @@ float3 SampleHistoryCatmullRom( float2 uv, float2 texel )
 	return SanitizeColor( cubic );
 }
 
-float2 ProjectUnjittered( float4 matW2S[4], float4 p4, out float outW )
-{
-	outW = dot( matW2S[3], p4 );
-	const float invW = 1.0f / max( abs( outW ), 1e-4f );
-	return float2( dot( matW2S[0], p4 ), dot( matW2S[1], p4 ) ) * invW;
-}
-
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 displayUV = In.vTexCoord;
@@ -329,7 +322,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// 2. Exact Unjittered Reprojection (zero camera-static swimming!)
 	float2 velocity = float2( 0.0f, 0.0f );
 	bool bProjValid = true;
-	float3 worldPosP = g_vecViewOrigin;
+	float prevExpectedZ = bestDepth;
 	const bool bIsSky = ( bestDepth <= 0.1f ) || bSkybox;
 
 	[branch] if ( bIsViewmodel || stationary )
@@ -342,17 +335,19 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float2 rayOffset = ( bestUV - displayUV ) * g_vecFrameSize.zw;
 		const float3 bestRay = In.vecWorldRay + dRayDx * rayOffset.x + dRayDy * rayOffset.y;
-		worldPosP = g_vecViewOrigin + bestRay * bestDepth;
-		// Direction (w=0) ignores translation for sky pixels. Share the
-		// projection path across the silhouette instead of branching twice.
-		const float4 samplePoint = bIsSky ? float4( In.vecWorldRay, 0.0f ) : float4( worldPosP, 1.0f );
-		float wCur, wPrev;
-		const float2 uCur = ProjectUnjittered( g_matCurW2S, samplePoint, wCur );
-		float4 prevSample = samplePoint + float4( deltaWorld, 0 );
-		worldPosP += deltaWorld;
-		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, prevSample, wPrev );
-		bProjValid = min( wCur, wPrev ) > ( bIsSky ? 1e-4f : 0.5f );
-		velocity = uCur - uPrev;
+		// Work relative to the eye. Adding a short ray to a large world
+		// origin loses subpixel motion as we approach a wall.
+		// The perspective frustum rays have unit forward depth, so current
+		// UV only needs two dot products. Previous clip W is also the exact
+		// depth required by the occlusion test below.
+		const float3 ray = bIsSky ? In.vecWorldRay : bestRay;
+		const float3 translation = ( g_vecViewOrigin - g_vecPrevCamPos.xyz ) + deltaWorld;
+		const float3 prev = bIsSky ? ray : ray * bestDepth + translation;
+		const float2 curUV = float2( dot( g_matCurW2S[0].xyz, ray ), dot( g_matCurW2S[1].xyz, ray ) );
+		const float2 prevXY = float2( dot( g_matPrevW2S[0].xyz, prev ), dot( g_matPrevW2S[1].xyz, prev ) );
+		prevExpectedZ = dot( g_matPrevW2S[3].xyz, prev );
+		bProjValid = prevExpectedZ > ( bIsSky ? 1e-4f : 0.5f );
+		velocity = curUV - prevXY / max( prevExpectedZ, 1e-4f );
 	}
 
 	const float2 historyUV = displayUV - velocity;
@@ -380,7 +375,6 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float speedPx = length( velPx );
 	if ( !bIsViewmodel && !bIsSky )
 	{
-		const float prevExpectedZ = stationary ? bestDepth : dot( worldPosP - g_vecPrevCamPos.xyz, g_vecPrevCamFwd.xyz );
 		const float zTol = max( prevExpectedZ * g_vecTAAParams1.z, 3.0f );
 
 #if DEPTH_ALPHA

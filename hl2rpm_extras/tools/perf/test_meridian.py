@@ -588,6 +588,19 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire_perf(steps, failed)
 
+    def test_rotation_is_invariant_under_translation(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Image checks require Pillow")
+        from check_meridian import verify_rotation
+        values = {f"{tag}{i}": Image.new("RGB", (10, 10), (r, 14, 0))
+                  for i, r in enumerate((69, 69, 120, 147, 69, 112)) for tag in ("near", "far")}
+        verify_rotation(values)
+        for label, rgb in (("far0", (73, 11, 0)), ("near1", (0, 0, 0)), ("far5", (114, 19, 0))):
+            with self.assertRaises(ValueError):
+                verify_rotation({**values, label: Image.new("RGB", (10, 10), rgb)})
+
     def test_sheltered_surfaces_track_diffuse_light(self):
         from check_meridian import verify_shelter
         values = {}

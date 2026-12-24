@@ -1,0 +1,14 @@
+# rpm_lab_rotation. Perspective velocity on the same wall at different map coordinates.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 99;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 1;r_hl2rpm_grade 0;r_hl2rpm_bloom 0;r_hl2rpm_sharpen 0;r_weather_sunshafts 0;r_weather_clouds 0;r_weather_fog 0;cl_weather_tour_step 1.4;host_framerate 60;cl_weather_tour_spin_fps 60;setpos 244 0 64;setang 0 0 0
+shot,spin|setpos 244 0 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_near0
+shot,spin|setpos 12532 -11264 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_far0
+shot,spin|setpos 208 0 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_near1
+shot,spin|setpos 12496 -11264 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_far1
+shot,spin|setpos 248 0 64;setang 10 0 0;cl_weather_tour_spin_speed 8;cl_weather_tour_spin_pitch 10;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_near2
+shot,spin|setpos 12536 -11264 64;setang 10 0 0;cl_weather_tour_spin_speed 8;cl_weather_tour_spin_pitch 10;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_far2
+shot,spin|setpos 240 0 64;setang -12 0 0;cl_weather_tour_spin_speed 12;cl_weather_tour_spin_pitch -12;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_near3
+shot,spin|setpos 12528 -11264 64;setang -12 0 0;cl_weather_tour_spin_speed 12;cl_weather_tour_spin_pitch -12;r_deferred_taa_debug 1;r_deferred_aa 4;echo BENCH_far3
+shot,spin|setpos 244 0 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 3;echo BENCH_near4
+shot,spin|setpos 12532 -11264 64;setang 0 0 0;cl_weather_tour_spin_speed 3;cl_weather_tour_spin_pitch 0;r_deferred_taa_debug 1;r_deferred_aa 3;echo BENCH_far4
+shot,spin|setpos 232 0 64;setang 10 0 0;cl_weather_tour_spin_speed 7;cl_weather_tour_spin_pitch 10;r_deferred_taa_debug 1;r_deferred_aa 3;echo BENCH_near5
+shot,spin|setpos 12520 -11264 64;setang 10 0 0;cl_weather_tour_spin_speed 7;cl_weather_tour_spin_pitch 10;r_deferred_taa_debug 1;r_deferred_aa 3;echo BENCH_far5

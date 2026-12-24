@@ -663,6 +663,22 @@ def check_wire_perf(timeline, log):
                 late=sum(t["late_frames"] for t in normal))
 
 
+def verify_rotation(images):
+    """Pure rotation cannot depend on how far the wall is from the BSP origin."""
+    from PIL import ImageChops, ImageStat
+    rms = []
+    for index, red in enumerate((69, 69, 120, 147, 69, 112)):
+        a = images[f"near{index}"]
+        b = images[f"far{index}"]
+        channel = ImageStat.Stat(a).median
+        require(abs(channel[0] - red) < 18 and 2 < channel[1] < 50 and channel[2] < 4,
+                f"rotation {index}: expected velocity debug view, got {channel}")
+        diff = ImageStat.Stat(ImageChops.difference(a, b))
+        rms.append(round((sum(x*x for x in diff.rms)/3) ** .5, 3))
+        require(rms[-1] < 1.2, f"rotation {index}: location-dependent motion {rms[-1]}")
+    return dict(velocity_rms=rms)
+
+
 def measure_shelter(image, label):
     from PIL import ImageStat
 
@@ -1128,10 +1144,11 @@ def check(folder):
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
     prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
     steps_map = level == "rpm_lab_steps"
+    rotation = level == "rpm_lab_rotation"
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (water_edge or metal or canopy or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1190,7 +1207,9 @@ def check(folder):
         fixture = "meridian_canals_edge.txt"
     if metal:
         fixture = "meridian_canals_metal.txt"
-    if clock_cut or sheltered:
+    if rotation:
+        fixture = "meridian_rotation.txt"
+    if clock_cut or sheltered or rotation:
         require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
@@ -1213,7 +1232,10 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if sheltered:
+            if rotation:
+                w, h = image.size
+                values[label] = image.crop((w//5, h//5, w*4//5, h*4//5))
+            elif sheltered:
                 values[label] = measure_shelter(image, label)
             elif clock_cut:
                 values[label] = measure_clock_cut(image)
@@ -1223,6 +1245,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if rotation:
+        return dict(map=level, **verify_rotation(values))
     if sheltered:
         return dict(map=level, **verify_shelter(values))
     if clock_cut:
