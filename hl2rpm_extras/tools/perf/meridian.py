@@ -413,7 +413,7 @@ def run(opts):
     for p in (root / "initial.cfg", game / "cfg/config.cfg"):
         p.write_text(cfg, encoding="utf-8")
     (game / "cfg/meridian.txt").write_text(route, encoding="utf-8")
-    if opts.tour and opts.tour.resolve() == HERE / "meridian_wire.txt":
+    if opts.tour and opts.tour.resolve() in (HERE / "meridian_wire.txt", HERE / "meridian_wire_perf.txt"):
         scripts = game / "scripts/vscripts"
         scripts.mkdir(exist_ok=True, parents=True)
         shutil.copy2(HERE / "meridian_wire.nut", scripts)

@@ -1093,6 +1093,9 @@ void CRainOcclusionView::CommitData()
 
 	VMatrix matWorldToTexture;
 	MatrixMultiply( screenToTexture, c, matWorldToTexture );
+	const float halfSize = m_flSize * 0.5f;
+	ClientWatchOpaqueBrushRegion( origin - Vector( halfSize, halfSize, RAINMAP_ZFAR ),
+		origin + Vector( halfSize, halfSize, 0 ) );
 	WeatherRender_OnRainMapRendered( matWorldToTexture, m_vecCenter, m_flSize, RAINMAP_ZFAR );
 	static ConVarRef debugCover( "r_deferred_skyvis_log", true );
 	if ( debugCover.IsValid() && debugCover.GetBool() )

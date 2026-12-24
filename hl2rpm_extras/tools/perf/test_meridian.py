@@ -566,6 +566,18 @@ class AtmosphereChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     verify_canals_metal({**good, key: value})
 
+    def test_skybox_motion_does_not_invalidate_local_cover(self):
+        from check_meridian import check_wire_perf
+        log = "[wire-perf] crossed 72\n[wire-perf] crossed -72\n"
+        change = "[rain-cover] 3.300 revision 123 -> 130\n"
+        steps = [dict(label=label, seconds=7, frames=630, late_frames=2)
+                 for label in ("empty", "right", "debug", "normal", "clear", "left", "rain", "rainClear")]
+        self.assertEqual(check_wire_perf(steps, log + 7 * change),
+                         dict(refreshes=7, frames=4410, fps=90, late=14))
+        for failed in (log, change, log + 317 * change):
+            with self.assertRaises(ValueError):
+                check_wire_perf(steps, failed)
+
     def test_rain_map_reacts_to_hidden_and_moving_cover(self):
         from check_meridian import verify_canopy
         left, right = [255, 0], [0, 255]

@@ -222,6 +222,7 @@ public:
 //-----------------------------------------------------------------------------
 // Monotonic change stamp for caches of opaque brush geometry. Sample on
 // the main thread, after the leaf system has committed the current frame.
+void ClientWatchOpaqueBrushRegion( const Vector &mins, const Vector &maxs );
 unsigned int ClientOpaqueBrushRevision();
 
 extern IClientLeafSystem *g_pClientLeafSystem;

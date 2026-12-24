@@ -20,6 +20,8 @@
 #include "engine/ivdebugoverlay.h"
 #include "vstdlib/jobthread.h"
 #include "tier1/utllinkedlist.h"
+#include "tier1/utlmap.h"
+#include "collisionutils.h"
 #include "datacache/imdlcache.h"
 #include "view.h"
 #include "viewrender.h"
@@ -64,16 +66,75 @@ static void CallComputeFXBlend( IClientRenderable *&pRenderable )
 // Increment in the serial part of leaf updates, outside threaded tree
 // insertion. No extra entity walk is needed to catch a door or roof that
 // has just become visible and did not exist in the previous draw list.
+static Vector s_BrushRegionMins, s_BrushRegionMaxs;
+static bool s_bBrushRegionActive;
+void ClientWatchOpaqueBrushRegion( const Vector &mins, const Vector &maxs )
+{
+	s_BrushRegionMins = mins;
+	s_BrushRegionMaxs = maxs;
+	s_bBrushRegionActive = true;
+}
+
 static unsigned int s_nOpaqueBrushRevision;
 unsigned int ClientOpaqueBrushRevision()
 {
 	return s_nOpaqueBrushRevision;
 }
 
-static void NoteBrushGroupChange( int before, int after )
+// Some maps relink stationary brushes each frame. Leaf dirtiness alone
+// does not mean that the rain or skylight projection changed. Retain only
+// transforms of the opaque brushes; level teardown removes all handles.
+struct OpaqueBrushPose_t
+{
+	Vector origin;
+	QAngle angles;
+	const model_t *model;
+	Vector mins, maxs;
+
+	bool IntersectsRegion() const
+	{
+		return s_bBrushRegionActive && IsBoxIntersectingBox( mins, maxs, s_BrushRegionMins, s_BrushRegionMaxs );
+	}
+};
+static CUtlMap<ClientRenderHandle_t, OpaqueBrushPose_t> s_BrushPoses( DefLessFunc( ClientRenderHandle_t ) );
+
+static void UpdateBrushPose( ClientRenderHandle_t handle, IClientRenderable *renderable )
+{
+	const Vector origin = renderable->GetRenderOrigin();
+	const QAngle angles = renderable->GetRenderAngles();
+	const model_t *model = renderable->GetModel();
+	bool previousOverlap = false;
+	int idx = s_BrushPoses.Find( handle );
+	if ( idx == s_BrushPoses.InvalidIndex() )
+		idx = s_BrushPoses.Insert( handle );
+	else
+	{
+		const OpaqueBrushPose_t &prev = s_BrushPoses[idx];
+		if ( model == prev.model && origin.DistToSqr( prev.origin ) < 0.0625f &&
+			( angles - prev.angles ).LengthSqr() < 0.01f )
+			return;
+		previousOverlap = prev.IntersectsRegion();
+	}
+	OpaqueBrushPose_t &out = s_BrushPoses[idx];
+	out.origin = origin;
+	out.angles = angles;
+	out.model = model;
+	renderable->GetRenderBoundsWorldspace( out.mins, out.maxs );
+	// Test both locations: a door moving out of the map must clear its
+	// old shadow. Remote animations such as 3D skybox rotors do not
+	// affect this projection.
+	if ( previousOverlap || out.IntersectsRegion() )
+		++s_nOpaqueBrushRevision;
+}
+
+static void NoteBrushGroupChange( ClientRenderHandle_t handle, int before, int after )
 {
 	if ( before != after && ( before == RENDER_GROUP_OPAQUE_BRUSH || after == RENDER_GROUP_OPAQUE_BRUSH ) )
+	{
+		if ( before == RENDER_GROUP_OPAQUE_BRUSH )
+			s_BrushPoses.Remove( handle );
 		++s_nOpaqueBrushRevision;
+	}
 }
 
 class CClientLeafSystem : public IClientLeafSystem, public ISpatialLeafEnumerator
@@ -551,6 +612,8 @@ void CClientLeafSystem::LevelShutdownPreEntity()
 
 void CClientLeafSystem::LevelShutdownPostEntity()
 {
+	s_BrushPoses.Purge();
+	s_bBrushRegionActive = false;
 	m_ViewModels.Purge();
 	m_Renderables.Purge();
 	m_RenderablesInLeaf.Purge();
@@ -643,7 +706,7 @@ void CClientLeafSystem::PreRender()
 			RenderableInfo_t& renderable = m_Renderables[ handle ];
 
 			if ( renderable.m_RenderGroup == RENDER_GROUP_OPAQUE_BRUSH )
-				++s_nOpaqueBrushRevision;
+				UpdateBrushPose( handle, renderable.m_pRenderable );
 			renderable.m_Flags &= ~RENDER_FLAGS_HASCHANGED;
 			m_Renderables[handle].m_Area = GetRenderableArea( handle );
 		}
@@ -736,7 +799,7 @@ void CClientLeafSystem::CreateRenderableHandle( IClientRenderable* pRenderable, 
 void CClientLeafSystem::ChangeRenderableRenderGroup( ClientRenderHandle_t handle, RenderGroup_t group )
 {
 	RenderableInfo_t &info = m_Renderables[handle];
-	NoteBrushGroupChange( info.m_RenderGroup, group );
+	NoteBrushGroupChange( handle, info.m_RenderGroup, group );
 	info.m_RenderGroup = (unsigned char)group;
 }
 
@@ -784,7 +847,7 @@ void CClientLeafSystem::RemoveRenderable( ClientRenderHandle_t handle )
 		return;
 
 	// Reset the render handle in the entity.
-	NoteBrushGroupChange( m_Renderables[handle].m_RenderGroup, -1 );
+	NoteBrushGroupChange( handle, m_Renderables[handle].m_RenderGroup, -1 );
 	IClientRenderable *pRenderable = m_Renderables[handle].m_pRenderable;
 	Assert( handle == pRenderable->RenderHandle() );
 	pRenderable->RenderHandle() = INVALID_CLIENT_RENDER_HANDLE;
@@ -1347,7 +1410,7 @@ void CClientLeafSystem::SetRenderGroup( ClientRenderHandle_t handle, RenderGroup
 		}
 	}
 
-	NoteBrushGroupChange( pInfo->m_RenderGroup, group );
+	NoteBrushGroupChange( handle, pInfo->m_RenderGroup, group );
 	pInfo->m_RenderGroup = group;
 
 }

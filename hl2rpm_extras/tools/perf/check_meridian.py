@@ -644,6 +644,25 @@ def verify_meter(samples):
                 street_drop=round(luma["streetMean"] - luma["streetArea"], 2))
 
 
+def check_wire_perf(timeline, log):
+    # A rotating skybox effect is outside the projection on this map.
+    # Allow for map startup, the rain transition and ordinary refreshes.
+    require([t["label"] for t in timeline] ==
+            ["empty", "right", "debug", "normal", "clear", "left", "rain", "rainClear"],
+            "Record meridian_wire_perf.txt with --frames")
+    require(all(t["seconds"] > 1 and t["frames"] > 0 for t in timeline), "Partial wire capture")
+    for direction in (72, -72):
+        require(f"[wire-perf] crossed {direction}" in log, f"Fence never crossed at {direction}")
+    times = [float(x) for x in re.findall(r"^\[rain-cover\] ([\d.]+) revision \d+ -> \d+", log, re.M)]
+    duration = sum(t["seconds"] for t in timeline)
+    require(1 <= len(times) <= 5 + duration * .27,
+            f"Expected infrequent refreshes for a fixed camera, got {len(times)} in {duration:.1f} seconds")
+    normal = [t for t in timeline if t["label"] != "debug"]
+    frames = sum(t["frames"] for t in normal)
+    return dict(refreshes=len(times), frames=frames, fps=round(frames / sum(t["seconds"] for t in normal), 2),
+                late=sum(t["late_frames"] for t in normal))
+
+
 def measure_canopy(images, log):
     """Compare the two floor patches. Ignore the player and the roof posts."""
     from PIL import ImageStat
@@ -924,6 +943,9 @@ def check(folder):
     station = level == 'd1_trainstation_02'
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
+    if level == "ep2_outland_07" and first == "empty":
+        log = (root / 'hl2rpm' / 'console.log').read_text(encoding='utf-8', errors='replace')
+        return dict(map=level, **check_wire_perf(meta.get("timeline", []), log))
     aa_modes = level == "ep2_outland_06" and first in ("aacompact", "aaldr3step0")
     cavity = level == "ep2_outland_06" and first == "cavity"
     corridor = level == 'ep2_outland_06' and first == 'lit'
