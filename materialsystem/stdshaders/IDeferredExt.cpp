@@ -59,6 +59,9 @@ CDeferredExtension::CDeferredExtension()
 	m_pTexSceneCopy = NULL;
 	m_pTexDepthMip = NULL;
 	for ( ITexture *&layer : m_pTexShaftLayers ) layer = NULL;
+	m_vecShaftFrame.Init( 0, 0, 0, 0 );
+	m_matPreviousShaft.Identity();
+	m_matCurrentShaft.Identity();
 	m_pTexDepthQuarter = NULL;
 	m_vecDepthMipAtlasInfo.Init( 1, 1, 1, 1 );
 	m_pTexSkyIBLSrc = NULL;
@@ -368,9 +371,26 @@ void CDeferredExtension::CommitTexture_SceneCopy( ITexture *pSceneCopy )
 	m_pTexSceneCopy = pSceneCopy;
 }
 
+void CDeferredExtension::CommitShaftFrame( const Vector4D &frame, const Vector &delta )
+{
+	// Ordered on the same render queue as the main camera, even when
+	// mat_queue_mode is threaded or a reflection precedes this view.
+	m_matPreviousShaft = m_matCurrentShaft;
+	// Previous clip transform for points relative to the current eye.
+	// In the perspective matrix the UV and homogeneous W rows vanish
+	// at the eye. Use the view displacement to avoid world-space drift.
+	for ( int row = 0; row < 4; ++row )
+	{
+		float *r = m_matPreviousShaft[row];
+		r[3] = r[0] * delta.x + r[1] * delta.y + r[2] * delta.z;
+	}
+	m_matCurrentShaft = m_matMainViewToScreenTex;
+	m_vecShaftFrame = frame;
+}
+
 void CDeferredExtension::CommitTexture_ShaftLayer( int index, ITexture *pTexture )
 {
-	Assert( index >= 0 && index < 4 );
+	Assert( index >= 0 && index < ARRAYSIZE( m_pTexShaftLayers ) );
 	m_pTexShaftLayers[index] = pTexture;
 }
 

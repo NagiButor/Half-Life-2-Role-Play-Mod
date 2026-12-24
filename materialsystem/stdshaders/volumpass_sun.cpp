@@ -17,11 +17,13 @@ static ConVar r_weather_sunshafts_distance( "r_weather_sunshafts_distance", "350
 static ConVar r_weather_sunshafts_dust( "r_weather_sunshafts_dust", "0.00023", FCVAR_ARCHIVE,
 	"Sun shafts: dust in the air indoors (extinction per unit) - beams through windows", true, 0.0f, true, 0.01f );
 
-static ConVar r_weather_sunshafts_width( "r_weather_sunshafts_width", "0.43", 0,
+static ConVar r_weather_sunshafts_width( "r_weather_sunshafts_width", "0.34", 0,
 	"Spatial filter radius across shafts, in multiples of the original blur", true, 0.1f, true, 1.5f );
-static ConVar r_weather_sunshafts_axis( "r_weather_sunshafts_axis", "0.85", 0,
+static ConVar r_weather_sunshafts_axis( "r_weather_sunshafts_axis", "0.81", 0,
 	"Filter radius along sun shafts. Zero selects the old horizontal and vertical axes.", true, 0, true, 2.0f );
 static ConVar r_weather_sunshafts_temporal( "r_weather_sunshafts_temporal", "1", 0, "Stratify in-scattering along the ray when temporal AA is active" );
+static ConVar r_weather_sunshafts_history( "r_weather_sunshafts_history", "0.83", 0,
+	"Reproject illuminated air from the last main view, per depth interval (0 = spatial only)", true, 0, true, 0.93f );
 static ConVar r_weather_sunshafts_samples( "r_weather_sunshafts_samples", "0", 0,
 	"Override samples per shaft interval (0 = quality preset)", true, 0, true, 4 );
 
@@ -137,7 +139,7 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			float flParams[4] = { layered ? 8.0f * stratified : s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
 				shift, w.vecMoonDir.w };
 			pShaderAPI->SetPixelShaderConstant( 63, flParams, 1, true );
-			float flCloudSpace[4] = { w.vecCloudParams3.z, (float)pShaderAPI->CurrentTime(), 0.0f, 0.0f };
+			float flCloudSpace[4] = { w.vecCloudParams3.z, 0.0f, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 64, flCloudSpace, 1, true );
 			if ( bHaveDepthMip )
 			{
@@ -194,7 +196,8 @@ BEGIN_VS_SHADER( MERIDIAN_SHAFT, "" )
 			pShaderShadow->EnableSRGBWrite( resolve );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER2, resolve );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER3, !resolve );
 			if ( resolve )
 				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
@@ -214,7 +217,9 @@ BEGIN_VS_SHADER( MERIDIAN_SHAFT, "" )
 			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_shaft_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER( meridian_shaft_ps30 );
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
-			const int source = ( pass == 1 ) ? 2 : 0;
+			const Vector4D &frame = GetDeferredExt()->GetShaftFrame();
+			const int target = frame.x > 1.0f ? 4 : 0;
+			const int source = pass == 1 ? 2 : target;
 			ITexture *nearField = GetDeferredExt()->GetTexture_ShaftLayer( source );
 			BindTexture( SHADER_SAMPLER0, nearField );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_ShaftLayer( source + 1 ) );
@@ -251,6 +256,28 @@ BEGIN_VS_SHADER( MERIDIAN_SHAFT, "" )
 				const float direction[4] = { x * project( 0 ), y * project( 1 ), x * project( 3 ), y * project( 3 ) };
 				const float fallback[4] = { 1, 0, 0, 0 };
 				pShaderAPI->SetPixelShaderConstant( 2, axis > 0 ? direction : fallback, 1, true );
+
+				// Read the previous pair only during the last spatial filter.
+				// Neither history sampler aliases the active MRTs.
+				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_ShaftLayer( 4 - target ) );
+				BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_ShaftLayer( 5 - target ) );
+				scale[3] = pass == 1 ? r_weather_sunshafts_history.GetFloat() * frame.y : 0.0f;
+				if ( scale[3] > 0.0f )
+				{
+					const VMatrix &prev = GetDeferredExt()->GetPreviousShaftMatrix();
+					float rows[3][4];
+					for ( int row = 0; row < 3; ++row )
+					{
+						const float *p = prev[row == 2 ? 3 : row];
+						const float bias = row < 2 ? frame[row + 2] : 0.0f;
+						for ( int k = 0; k < 4; ++k )
+							rows[row][k] = p[k] + prev[3][k] * bias;
+					}
+					pShaderAPI->SetPixelShaderConstant( 3, rows[0], 3, true );
+					const float history[4] = { x, y, clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
+						fabsf( rows[0][3] ) + fabsf( rows[1][3] ) + fabsf( rows[2][3] ) < 0.0001f ? 1.0f : 0.0f };
+					pShaderAPI->SetPixelShaderConstant( 6, history, 1, true );
+				}
 			}
 			pShaderAPI->SetPixelShaderConstant( 0, scale, 1, true );
 		}

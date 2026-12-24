@@ -774,6 +774,7 @@ public:
 	// HL2RPM (Phase 3): Depth Pyramid, Dynamic Prefiltered Sky IBL, Unified 2-Tier SSR, Local Cubemap
 	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter ) = 0;
 	virtual void CommitTexture_ShaftLayer( int index, ITexture *pTexture ) = 0;
+	virtual void CommitShaftFrame( const Vector4D &frame, const Vector &delta ) = 0;
 	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo ) = 0;
 	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL ) = 0;
 	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur ) = 0;
@@ -808,7 +809,7 @@ public:
 	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion043"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion044"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -897,6 +898,9 @@ public:
 
 	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter );
 	virtual void CommitTexture_ShaftLayer( int index, ITexture *pTexture );
+	virtual void CommitShaftFrame( const Vector4D &frame, const Vector &delta );
+	inline const Vector4D &GetShaftFrame() const { return m_vecShaftFrame; }
+	inline const VMatrix &GetPreviousShaftMatrix() const { return m_matPreviousShaft; }
 	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo );
 	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL );
 	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur );
@@ -1101,7 +1105,9 @@ private:
 	ITexture *m_pTexSceneCopy;
 
 	ITexture *m_pTexDepthMip;
-	ITexture *m_pTexShaftLayers[4]; // two RGBA interval buffers and a separable blur scratch pair
+	ITexture *m_pTexShaftLayers[6]; // two interval pairs plus one scratch pair
+	Vector4D m_vecShaftFrame; // destination, temporal confidence, quarter-to-full texel offset
+	VMatrix m_matPreviousShaft, m_matCurrentShaft;
 	ITexture *m_pTexDepthQuarter;
 	Vector4D m_vecDepthMipAtlasInfo;
 	ITexture *m_pTexSkyIBLSrc;

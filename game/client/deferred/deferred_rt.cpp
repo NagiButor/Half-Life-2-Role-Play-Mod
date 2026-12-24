@@ -31,7 +31,7 @@ static CTextureReference g_tex_Specular;
 
 static CTextureReference g_tex_VolumePrepass;
 static CTextureReference g_tex_VolumetricsBuffer[ 2 ];
-static CTextureReference g_tex_ShaftLayers[4];
+static CTextureReference g_tex_ShaftLayers[6];
 
 static CTextureReference g_tex_ShadowColor_Ortho[ MAX_SHADOW_ORTHO ];
 static bool g_bShadowRawDepth = false;	// HL2RPM: g_tex_ShadowColor_Ortho holds the caster depth (R32F)
@@ -758,7 +758,7 @@ const ImageFormat fmt_gbuffer0 =
 				MATERIAL_RT_DEPTH_NONE,
 				volumAccumFlags ) );
 
-		// 2.2 MiB at 1440 x 810. Keep these separate from additive RGB
+		// 3.4 MiB at 1440 x 810. Keep these separate from additive RGB
 		// spotlight fog and crepuscular rays. Those can coexist with the sun.
 		for ( int i = 0; i < ARRAYSIZE( g_tex_ShaftLayers ); ++i )
 			g_tex_ShaftLayers[i].Init( CreateFrameSizedRT( VarArgs( "_rt_meridian_shaft_%d", i ),

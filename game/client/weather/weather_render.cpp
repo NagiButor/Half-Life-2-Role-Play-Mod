@@ -150,8 +150,11 @@ static CTextureReference g_tex_RainDummy;
 static bool g_bCloudHistoryValid = false;
 static bool g_bHavePrevViewProj = false;
 
+static int s_nShaftFrame = -1;
+
 void InitWeatherRTs()
 {
+	s_nShaftFrame = -1;
 	const unsigned int cloudFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 
 	// Allocate at divisor 2 (1/2 res) so r_weather_clouds 3 and r_weather_clouds_res_div 2/3/4
@@ -2487,15 +2490,25 @@ float WeatherRender_GetSunShaftNightFade( const CViewSetup &view )
 
 // Filter each depth interval independently. Blending a single quarter-size
 // colour by minimum depth produces dark blocks at roof gaps and power lines.
+// The interval buffers store optical energy, independent of the exposure
+// and light colour. Only consecutive main views may exchange that energy.
+static int s_nShaftTarget = 0;
+static Vector s_ShaftEye, s_ShaftSun, s_ShaftLook;
+static int s_nShaftWidth = 0, s_nShaftHeight = 0;
+static float s_flShaftDistance = 0.0f;
+static float s_flShaftDensity = 0.0f;
+static float s_flShaftFov = 0.0f;
+static float s_flShaftExtinction = 0.0f;
+
 static bool DrawShaftLayers( IMatRenderContext *rc, const CViewSetup &view, int w, int h )
 {
 	static ConVarRef debug( "r_weather_sunshafts_debug", true );
 	if ( !r_weather_sunshafts_depth.GetBool() || ( debug.IsValid() && debug.GetBool() )
-		|| !s_ShaftColumns || s_ShaftColumns->IsErrorMaterial() )
+		|| !s_ShaftColumns || s_ShaftColumns->IsErrorMaterial() || view.m_bOrtho || view.width <= 0 || view.height <= 0 )
 		return false;
 	for ( IMaterial *pass : s_ShaftPass )
 		if ( !pass || pass->IsErrorMaterial() ) return false;
-	ITexture *layers[4];
+	ITexture *layers[6];
 	for ( int i = 0; i < ARRAYSIZE( layers ); ++i )
 	{
 		ITexture *tex = GetDefRT_ShaftLayer( i );
@@ -2513,11 +2526,50 @@ static bool DrawShaftLayers( IMatRenderContext *rc, const CViewSetup &view, int 
 		rc->DrawScreenSpaceRectangle( material, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
 		rc->PopRenderTargetAndViewport();
 	};
-	write( s_ShaftColumns, 0 );
-	if ( r_deferred_volumetrics_blur.GetBool() )
+	static ConVarRef distance( "r_weather_sunshafts_distance", true );
+	const float range = distance.IsValid() ? distance.GetFloat() : 3500.0f;
+	static ConVarRef medium( "r_weather_sunshafts_dust", true );
+	const float extinction = medium.IsValid() ? medium.GetFloat() : 0.0f;
+	const float density = GetWeatherSystem()->GetParams().flVolumetricDensity;
+	const bool blur = r_deferred_volumetrics_blur.GetBool();
+	const Vector sun = s_vecSkyLightDir.AsVector3D();
+	Vector forward;
+	AngleVectors( view.angles, &forward );
+	const bool consecutive = s_nShaftFrame > 0 && gpGlobals->framecount == s_nShaftFrame + 1;
+	const Vector delta = consecutive ? view.origin - s_ShaftEye : vec3_origin;
+	const bool compatible = consecutive && blur && view.width == s_nShaftWidth && view.height == s_nShaftHeight
+		&& fabsf( view.fov - s_flShaftFov ) < 6.0f && extinction == s_flShaftExtinction
+		&& fabsf( range - s_flShaftDistance ) < 0.01f
+		&& DotProduct( s_ShaftLook, forward ) > 0.92f && delta.LengthSqr() < 48.0f * 48.0f;
+	float confidence = 0.0f;
+	if ( compatible )
+	{
+		// The depth interval projection handles camera motion. Sun and
+		// weather jumps instead move the actual luminous volume.
+		confidence = clamp( 1.0f - 55.0f * ( sun - s_ShaftSun ).Length()
+			- 5.0f * fabsf( density - s_flShaftDensity ), 0.0f, 1.0f );
+	}
+	s_nShaftFrame = blur ? gpGlobals->framecount : -1;
+	s_nShaftWidth = view.width;
+	s_nShaftHeight = view.height;
+	s_flShaftDistance = range;
+	s_flShaftDensity = density;
+	s_flShaftFov = view.fov;
+	s_flShaftExtinction = extinction;
+	s_ShaftEye = view.origin;
+	s_ShaftLook = forward;
+	s_ShaftSun = sun;
+	s_nShaftTarget = 4 - s_nShaftTarget;
+	// D3D9 raster centres lie on integer coordinates. Reprojecting quarter
+	// resolution rays through the scene matrix needs its half texel removed.
+	const Vector4D frame( (float)s_nShaftTarget, confidence,
+		0.5f / w - 0.5f / view.width, 0.5f / h - 0.5f / view.height );
+	QUEUE_FIRE( CommitShaftFrame, frame, delta );
+	write( s_ShaftColumns, s_nShaftTarget );
+	if ( blur )
 	{
 		write( s_ShaftPass[0], 2 );
-		write( s_ShaftPass[1], 0 );
+		write( s_ShaftPass[1], s_nShaftTarget );
 	}
 	rc->DrawScreenSpaceRectangle( s_ShaftPass[2], view.x, view.y, view.width, view.height,
 		0, 0, view.width - 1, view.height - 1, view.width, view.height );
@@ -3018,6 +3070,7 @@ static void ScanForwardMaterials()
 // mat_reloadallmaterials & co / device reset: RTs come back empty and variables are as files say again
 void WeatherRender_OnMaterialsRestored()
 {
+	s_nShaftFrame = -1;
 	s_bRainReady = false;
 	s_CloudCache.valid = false;
 	s_flForwardScale = -1.0f;
@@ -3171,6 +3224,7 @@ public:
 
 	virtual void LevelInitPostEntity()
 	{
+		s_nShaftFrame = -1;
 		WeatherRender_LevelInit();
 		ScanForwardMaterials();
 		s_flForwardLateScanTime = gpGlobals->realtime + 2.5f;

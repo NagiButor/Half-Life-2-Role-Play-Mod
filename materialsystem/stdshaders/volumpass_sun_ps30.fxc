@@ -97,9 +97,11 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float steps = max( g_vecParams.x, 4.0 );
 #if SLICED
-	// A fixed rank-1 lattice. The 49/128 and 57/128 steps spread
-	// the samples across each interval inside the spatial filter.
-	float jitter = dot( In.vScreenPos, float2( 49, -57 ) / 128.0 ) + 0.5 + g_vecParams.z;
+	// Distribute adjacent samples over all four quarters of each interval.
+	// The temporal sequence adds substeps to this stratification under TAA.
+	const float2 pixel = floor( In.vScreenPos );
+	const float tile = frac( dot( floor( pixel * 0.5 ), float2( 0.3283, 0.5347 ) ) );
+	const float jitter = dot( frac( pixel * 0.5 ), float2( 1.0, 0.5 ) ) + 0.25 * tile + g_vecParams.z;
 #else
 	// Static Interleaved Gradient Noise (no unfiltered 60 Hz temporal shimmer without TAA)
 	float jitter = frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) );
@@ -212,13 +214,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float3 ruvz = rainStart + rainStep * t;
 		if ( all( ruvz.xy >= 0.0 ) && all( ruvz.xy <= 1.0 ) && ruvz.z >= 0.0 && ruvz.z <= 1.0 )
 			covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
-		[branch]
-		if ( covered > 0.001f )
-		{
-			const float3 worldP = g_vecViewOrigin + rd * t;
-			const float dustSwirl = 1.0f + 0.10f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
-			sigmaDust = g_vecDust.y * covered * dustSwirl;
-		}
+		// Only the roof and weather affect indoor extinction. A time-driven
+		// sine here made the beam pulse even with a stationary sun.
+		sigmaDust = g_vecDust.y * covered;
 #endif
 		// Select the tightest CSM cascade covering this march sample (atlas UVTransform, bias, and tile bounds pre-baked!)
 		float lit = 1.0;

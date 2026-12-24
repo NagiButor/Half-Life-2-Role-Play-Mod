@@ -43,6 +43,38 @@ struct ShaftPair
 	float4 farField : COLOR1;
 };
 
+sampler sHistoryFar : register(s3); // s2 is history near in the spatial passes
+const float4 g_PrevU : register(c3);
+const float4 g_PrevV : register(c4);
+const float4 g_PrevW : register(c5);
+const float4 g_History : register(c6); // layer dimensions, range, rotation only
+
+// The eight entries are concentric ray intervals. A single history UV
+// would attach the light to the opaque receiver as the camera strafes.
+// Reproject each centre separately, then read the corresponding channel.
+float4 GatherHistory( sampler field, float3 eye, float3 dir, float4 distance,
+	float4 current, float2 uvMotion )
+{
+	float4 w = eye.z + dir.z * distance;
+	float4 inv = rcp( max( w, 0.001 ) );
+	float4 u = ( eye.x + dir.x * distance ) * inv;
+	float4 v = ( eye.y + dir.y * distance ) * inv;
+	float4 coverage = min( min( u, 1.0 - u ) * g_History.x, min( v, 1.0 - v ) * g_History.y );
+	float4 prev;
+	prev.x = tex2Dlod( field, float4( u.x, v.x, 0, 0 ) ).x;
+	prev.y = tex2Dlod( field, float4( u.y, v.y, 0, 0 ) ).y;
+	prev.z = tex2Dlod( field, float4( u.z, v.z, 0, 0 ) ).z;
+	prev.w = tex2Dlod( field, float4( u.w, v.w, 0, 0 ) ).w;
+	// Locally turn off history for disocclusions and high parallax. Keep
+	// stochastic lit/unlit changes in penumbrae, which are small in energy.
+	float4 shift = max( abs( u - uvMotion.x ) * g_History.x, abs( v - uvMotion.y ) * g_History.y );
+	float4 difference = abs( prev - current );
+	float4 mismatch = difference / max( 0.008 + 0.94 * max( current, prev ), 1e-5 );
+	float4 weight = g_vecParams.w * saturate( coverage - 0.5 ) * saturate( w );
+	weight *= saturate( 1.25 - mismatch * mismatch ) * rcp( 1.0 + shift * 0.038 );
+	return lerp( current, prev, weight );
+}
+
 // Nine-tap symmetric Gaussian (sigma 2), paired bilinear samples.
 float4 FilterShaft( sampler s, float2 uv, float2 stride )
 {
@@ -63,6 +95,32 @@ ShaftPair main( const PS_IN i )
 	float2 stride = g_vecParams.xy * ( g_vecParams.z > 0.5 ? float2( -axis.y, axis.x ) : axis );
 	value.nearField = FilterShaft( sNear, i.uv, stride );
 	value.farField = FilterShaft( sFar, i.uv, stride );
+	[branch] if ( g_vecParams.w > 0 )
+	{
+		float3 rd = normalize( i.ray );
+		float3 direction = float3( dot( g_PrevU.xyz, rd ), dot( g_PrevV.xyz, rd ), dot( g_PrevW.xyz, rd ) );
+		float3 eye = float3( g_PrevU.w, g_PrevV.w, g_PrevW.w );
+		float2 uvMotion = direction.xy / max( direction.z, 0.0001 );
+		// With no eye translation all interval centres land in the same
+		// pixel, even for a pan. One RGBA fetch per layer is then enough.
+		[branch] if ( g_History.w > 0.5 )
+		{
+			float2 edge = min( uvMotion, 1.0 - uvMotion ) * g_History.xy;
+			float gain = g_vecParams.w * saturate( min( edge.x, edge.y ) - 0.5 ) * saturate( direction.z * 64.0 );
+			float4 a = tex2Dlod( sDepth, float4( uvMotion, 0, 0 ) );
+			float4 b = tex2Dlod( sHistoryFar, float4( uvMotion, 0, 0 ) );
+			float4 ma = abs( a - value.nearField ) / ( 0.008 + 0.94 * max( a, value.nearField ) );
+			float4 mb = abs( b - value.farField ) / ( 0.008 + 0.94 * max( b, value.farField ) );
+			value.nearField = lerp( value.nearField, a, gain * saturate( 1.25 - ma * ma ) );
+			value.farField = lerp( value.farField, b, gain * saturate( 1.25 - mb * mb ) );
+			return value;
+		}
+		float4 base = ( SHAFT_INV_GROWTH + 0.5 ) * exp2( float4( 0, 1, 2, 3 ) * SHAFT_LOG_STRIDE );
+		float4 nearD = ( base - SHAFT_INV_GROWTH ) * ( SHAFT_FIRST * g_History.z );
+		float4 farD = ( base * exp2( SHAFT_LOG_STRIDE * 4 ) - SHAFT_INV_GROWTH ) * ( SHAFT_FIRST * g_History.z );
+		value.nearField = GatherHistory( sDepth, eye, direction, nearD, value.nearField, uvMotion );
+		value.farField = GatherHistory( sHistoryFar, eye, direction, farD, value.farField, uvMotion );
+	}
 	return value;
 }
 #endif
