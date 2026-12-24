@@ -413,6 +413,49 @@ def verify_glazing(values):
     return dict(night=round(values["N"], 2), day=round(values["D"], 2))
 
 
+def wire_area(image):
+    mask = image.getchannel("G").point([0]*120 + [255]*136)
+    area = mask.histogram()[255] / (image.width * image.height)
+    box = mask.getbbox()
+    u = (box[0] + box[2]) / (2 * image.width) if box else 0
+    return area, u
+
+
+def wire_coverage(image, u):
+    from PIL import ImageFilter
+    # Dark wire over the bright sky at the top of the moving gate.
+    # The local closing estimates the background without assuming a
+    # particular sky colour or exposure. Use the unscaled capture here.
+    w, h = image.size
+    region = image.getchannel("G").crop((int(w * (u - .048)), int(h * .366),
+                                         int(w * (u + .048)), int(h * .39)))
+    sky = region.filter(ImageFilter.MaxFilter(7)).filter(ImageFilter.MinFilter(7))
+    samples = [1 - min(1, a / b) ** 2.2 for a, b in zip(region.tobytes(), sky.tobytes()) if b > 80]
+    return sum(samples) / max(1, len(samples))
+
+
+def verify_wire(images):
+    right, x = wire_area(images["rectRight"])
+    left, y = wire_area(images["rectLeft"])
+    # A tree still sways after the gate is removed. Green must disappear
+    # without disabling the wind vectors (blue outside the rigid bounds).
+    tree = images["clearWire"]
+    wind = sum(tree.getchannel("B").histogram()[60:]) / (tree.width * tree.height)
+    return check_wire(dict(left=round(left, 4), right=round(right, 4), x=round(x, 4), y=round(y, 4),
+                           wind=round(wind, 4), clear=round(wire_area(tree)[0], 4),
+                           coverage=round(wire_coverage(images["crossRight"], x), 4)))
+
+
+def check_wire(m):
+    require(.085 < min(m["left"], m["right"]) and max(m["left"], m["right"]) < .126,
+            "Moving surface mask is absent, clipped, or extends outside the gate")
+    require(.54 < m["x"] < .61 and .39 < m["y"] < .46 and m["clear"] < .002,
+            "Motion bounds did not follow the gate or persisted after removal")
+    require(.12 < m["wind"] < .7, "Missing or excessive wind coverage outside the rigid bounds")
+    require(.117 < m["coverage"] < .186, "Thin wire coverage is too weak or too strong against the sky")
+    return m
+
+
 def measure_trail(images):
     from PIL import ImageStat
     # Green in a patch inside the trail. The first/last frames show the
@@ -528,12 +571,13 @@ def check(folder):
     fx = {("ep2_outland_06", "projector23v1"): "barrier",
           ("ep2_outland_07", "farm23v1"): "smoke"}.get((level, first))
     glazing = first.startswith("pane") and level in ("ep2_outland_06", "ep1_c17_02", "d3_c17_10b")
-    shafts = level == 'ep2_outland_07' and not fx
+    wire = level == 'ep2_outland_07' and first == 'wireSky'
+    shafts = level == 'ep2_outland_07' and not fx and not wire
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
-    inspect_images = trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    inspect_images = wire or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -553,6 +597,9 @@ def check(folder):
         fixture = {'rain': 'meridian_station_windows.txt',
                    'skyNight': 'meridian_station_gi.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
+    if wire:
+        require((meta["width"], meta["height"]) == (1920, 1080), "Wire coverage requires 1920x1080")
+        fixture = "meridian_wire.txt"
     if trail:
         fixture = "meridian_smoke_trail.txt"
     if perimeter:
@@ -582,10 +629,14 @@ def check(folder):
         with Image.open(path) as jpeg:
             require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
             image = jpeg.convert('RGB')
-            if inspect_images:
+            if wire:
+                values[label] = image
+            elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if wire:
+        return dict(map=level, **verify_wire(values))
     if trail:
         return dict(map=level, **verify_trail(measure_trail(values)))
     if perimeter:

@@ -1,0 +1,9 @@
+# ep2_outland_07, 960m. Within each spin step the scripted fence moves at 72 HU/s.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_step 1.16;setpos -3055 -12267 912;setang 0 180 0;r_deferred_aa 4;r_deferred_taa_debug 0
+shot|setang 0 180 0;script_execute meridian_wire;echo BENCH_wireSky
+shot,spin|setang 0 180 0;script MeridianWire(72);echo BENCH_crossRight
+shot|setang 0 180 0;ent_fire mdn_wire kill;r_deferred_taa_debug 4;echo BENCH_uncovered
+shot,spin|setang 0 180 0;script MeridianWire(72);echo BENCH_rectRight
+shot|setang 0 180 0;ent_fire mdn_wire kill;echo BENCH_clearWire
+shot,spin|setang 0 180 0;script MeridianWire(-72);echo BENCH_rectLeft
+shot|setang 0 180 0;ent_fire mdn_wire kill;r_deferred_taa_debug 0;cl_weather_tour_spin_fps 0;host_framerate 0;echo BENCH_wireEnd

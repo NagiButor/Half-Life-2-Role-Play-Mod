@@ -401,6 +401,15 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_wire_checks_sampling_region_and_coverage(self):
+        from check_meridian import check_wire
+        good = dict(left=.101, right=.102, x=.566, y=.433, clear=0, wind=.42, coverage=.152)
+        check_wire(good)
+        for field, value in [("left", 1), ("right", .02), ("x", .43), ("y", .5), ("clear", .1),
+                             ("wind", 0), ("wind", 1), ("coverage", .097), ("coverage", .25)]:
+            with self.assertRaises(ValueError):
+                check_wire({**good, field: value})
+
     def test_legacy_smoke_needs_day_and_night_coverage(self):
         from check_meridian import verify_trail
         good = dict(clearNight=23, startNight=58, night=66, afternoon=174, day=175, again=60, empty=22)

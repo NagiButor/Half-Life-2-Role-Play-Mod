@@ -15,6 +15,9 @@ enum {
 	VECTOR_RENDERPARM_PREV_Y,
 	VECTOR_RENDERPARM_PREV_Z,
 	VECTOR_RENDERPARM_PREV_OFFSET,
-	VECTOR_RENDERPARM_OBJECT_MOTION
+	VECTOR_RENDERPARM_OBJECT_MOTION,
+	// UV bounds of this view's moving opaque surfaces, used during TAA.
+	VECTOR_RENDERPARM_MOTION_MIN,
+	VECTOR_RENDERPARM_MOTION_MAX
 };
-static_assert( int( VECTOR_RENDERPARM_OBJECT_MOTION ) < int( MAX_VECTOR_RENDER_PARMS ), "Object motion parameters outside engine array" );
+static_assert( int( VECTOR_RENDERPARM_MOTION_MAX ) < int( MAX_VECTOR_RENDER_PARMS ), "Object motion parameters outside engine array" );

@@ -52,6 +52,7 @@ const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera uni
 const float4 g_vecTAAParams0     : register( c11 ); // x = static alpha, y = variance gamma, z = historyValid, w = isHDR
 const float4 g_vecTAAParams1     : register( c12 ); // xy = 1/w, 1/h, z = disocclusion rel tol, w = debug mode
 
+const float4 g_vecMotionBounds : register( c14 ); // min.xy, max.xy in scene UV
 const float4 g_vecFrameSize : register( c13 ); // scene pixels.xy, history pixels.zw
 
 struct PS_INPUT
@@ -224,6 +225,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	//    Ensures foreground silhouettes (pipes, railings, poles) own their motion vector cleanly!
 	const bool bIsViewmodel = ( dC > 0.1f && dC < 2.5f );
 
+#if COMPACT && REPROJECT == 0
+	const bool inMotionBounds = all( uv >= g_vecMotionBounds.xy ) && all( uv <= g_vecMotionBounds.zw );
+#else
+	const bool inMotionBounds = false;
+#endif
 	float coverageEdge = 0.0f;
 	float bestDepth = dC;
 	float2 bestOff = float2( 0.0f, 0.0f );
@@ -249,6 +255,28 @@ float4 main( const PS_INPUT In ) : COLOR
 		float2 offset = pair.x <= pair.y ? float2( side.x, -1 ) : float2( side.y, 1 );
 		bestOff = nearest < centre ? offset : 0.0f;
 		bestDepth = nearest < centre ? nearest : dC;
+#if COMPACT && REPROJECT == 0
+		// A wire may only hit one axial neighbour. In that case the
+		// diagonal test would reproject a moving wire with the static sky.
+		[branch] if ( inMotionBounds )
+		{
+			float4 crossZ;
+			crossZ.x = tex2Dlod( sDepth, float4( uv + float2( -texel.x, 0 ), 0, 0 ) ).x;
+			crossZ.y = tex2Dlod( sDepth, float4( uv + float2(  texel.x, 0 ), 0, 0 ) ).x;
+			crossZ.z = tex2Dlod( sDepth, float4( uv + float2( 0, -texel.y ), 0, 0 ) ).x;
+			crossZ.w = tex2Dlod( sDepth, float4( uv + float2( 0,  texel.y ), 0, 0 ) ).x;
+			crossZ = ( crossZ < 2.5f ) ? 1e8f : crossZ;
+			const float2 axial = min( crossZ.xz, crossZ.yw );
+			const float front = min( axial.x, axial.y );
+			const float2 signXY = crossZ.xz <= crossZ.yw ? -1.0f : 1.0f;
+			const float2 stepXY = axial.x <= axial.y ? float2( signXY.x, 0 ) : float2( 0, signXY.y );
+			bestOff = front < nearZ ? stepXY : bestOff;
+			bestDepth = front < nearZ ? front : bestDepth;
+			nearZ = min( nearZ, front );
+			farthest = max( farthest, max( max( crossZ.x, crossZ.y ), max( crossZ.z, crossZ.w ) ) );
+			coverageEdge = saturate( ( farthest - nearZ ) / max( nearZ * 0.12f, 4.0f ) - 0.50f );
+		}
+#endif
 #if DEPTH_ALPHA
 		depthOut = min( bestDepth, 65504.0f );
 #endif
@@ -258,6 +286,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 deltaWorld = 0;
 	bool moving = false;
 #if DEPTH_ALPHA && REPROJECT == 0
+	// Wind vectors may be present anywhere, even in views without a
+	// moving entity. Bounds only govern the additional axial samples.
 	[branch] if ( g_matPrevW2S[2].x > 0.5f && bestDepth >= 2.5f )
 	{
 		float4 raw = tex2Dlod( sMotion, float4( bestUV, 0, 0 ) );
@@ -317,6 +347,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 historyUV = displayUV - velocity;
 	const bool bInBounds = bProjValid && all( historyUV >= 0.0005f ) && all( historyUV <= 0.9995f );
 
+	[branch] if ( g_vecTAAParams1.w > 3.5f )
+		return float4( moving && inMotionBounds ? 1.0f : 0.0f, inMotionBounds ? 0.5f : 0.0f,
+			moving && !inMotionBounds ? 0.35f : 0.0f, depthOut );
 	// Debug mode 1: visualize motion vectors
 	[branch]
 	if ( g_vecTAAParams1.w > 2.5f )

@@ -8,6 +8,7 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "materialsystem/deferred_coverage.h"
 
 #include "defconstruct_vs30.inc"
 #include "hl2rpm_smaa_vs30.inc"
@@ -334,6 +335,14 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 					floorf( 1.0f / taa.vecParams1.x + 0.5f ), floorf( 1.0f / taa.vecParams1.y + 0.5f ),
 					floorf( 1.0f / taa.matCurW2S[2][0] + 0.5f ), floorf( 1.0f / taa.matCurW2S[2][1] + 0.5f ) };
 				pShaderAPI->SetPixelShaderConstant( 13, size, 1, true );
+				if ( compact && reproject == 0 )
+				{
+					const Vector lo = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MIN );
+					const Vector hi = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MAX );
+					const float bounds[4] = { lo.x, lo.y, hi.x, hi.y };
+					const float empty[4] = { 1, 1, -1, -1 };
+					pShaderAPI->SetPixelShaderConstant( 14, hi.z > 0.5f ? bounds : empty, 1, true );
+				}
 			}
 		}
 

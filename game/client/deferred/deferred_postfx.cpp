@@ -165,7 +165,7 @@ static ConVar r_deferred_taa_jitter( "r_deferred_taa_jitter", "1.0", FCVAR_ARCHI
 static ConVar r_deferred_taa_disocc( "r_deferred_taa_disocc", "0.04", FCVAR_ARCHIVE,
 	"TAA relative depth mismatch threshold for disocclusion / moving-object rejection", true, 0.005f, true, 0.25f );
 static ConVar r_deferred_taa_debug( "r_deferred_taa_debug", "0", 0,
-	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask, 3 = rigid object coverage", true, 0.0f, true, 3.0f );
+	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask, 3 = rigid object coverage, 4 = rigid depth region (green) and motion outside (blue)", true, 0.0f, true, 4.0f );
 
 // History is indexed by network slot and guarded by handle serial, model
 // and frame. Never borrow a pose from another instance or a reflection.
@@ -178,6 +178,8 @@ struct DeferredObjectPose
 };
 static bool s_bMotionEnabled = false;
 static bool s_bMotionDraw = false;
+static VMatrix s_matTAACurW2S;
+static Vector2D s_MotionMin, s_MotionMax;
 static int s_nMoved = 0;
 static DeferredObjectPose s_Poses[MAX_EDICTS];
 
@@ -187,7 +189,12 @@ void DeferredMotion_Enable( bool enabled )
 		GetDefRT_Specular()->GetImageFormat() == IMAGE_FORMAT_RGBA16161616;
 	// Disabling object capture ends the draw scope. Keep its count until
 	// the resolve later in the same frame.
-	if ( enabled ) s_nMoved = 0;
+	if ( enabled )
+	{
+		s_nMoved = 0;
+		s_MotionMin.Init( 1, 1 );
+		s_MotionMax.Init( 0, 0 );
+	}
 }
 
 void DeferredMotion_BeginGBuffer()
@@ -198,6 +205,44 @@ void DeferredMotion_BeginGBuffer()
 void DeferredMotion_EndGBuffer()
 {
 	s_bMotionDraw = false;
+}
+
+// The centre and corners do not always catch a single-pixel moving
+// wire. Restrict the four extra depth taps to the union of the objects'
+// current projected bounds. The projection here precedes jitter.
+static void IncludeMotionBounds( IClientRenderable *renderable )
+{
+	if ( s_MotionMin.x <= 0 && s_MotionMin.y <= 0 && s_MotionMax.x >= 1 && s_MotionMax.y >= 1 )
+		return;
+
+	Vector lo, hi;
+	renderable->GetRenderBoundsWorldspace( lo, hi );
+	if ( lo.IsValid() && hi.IsValid() && hi.x >= lo.x && hi.y >= lo.y && hi.z >= lo.z )
+	{
+		int i = 0;
+		for ( ; i < 8; ++i )
+		{
+			Vector4D corner( i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z, 1 );
+			Vector4D clip;
+			s_matTAACurW2S.V4Mul( corner, clip );
+			if ( clip.w < 1.0f || !clip.IsValid() )
+				break;
+
+			const float invW = 1.0f / clip.w;
+			const float u = clamp( clip.x * invW, 0.0f, 1.0f );
+			const float v = clamp( clip.y * invW, 0.0f, 1.0f );
+			s_MotionMin.x = Min( s_MotionMin.x, u );
+			s_MotionMin.y = Min( s_MotionMin.y, v );
+			s_MotionMax.x = Max( s_MotionMax.x, u );
+			s_MotionMax.y = Max( s_MotionMax.y, v );
+		}
+		if ( i == 8 )
+			return;
+	}
+
+	// Invalid bounds or across the eye plane. Be conservative.
+	s_MotionMin.Init( 0, 0 );
+	s_MotionMax.Init( 1, 1 );
 }
 
 bool DeferredMotion_PushObject( IClientRenderable *renderable )
@@ -227,6 +272,7 @@ bool DeferredMotion_PushObject( IClientRenderable *renderable )
 	pose.model = model;
 	MatrixCopy( current, pose.transform );
 	if ( !changed ) return false;
+	IncludeMotionBounds( renderable );
 
 	// RenderableToWorldTransform is rigid. Store previous minus current.
 	CMatRenderContextPtr rc( materials );
@@ -259,7 +305,7 @@ static bool s_bHaveTAAPrevMat = false;
 static Vector s_vecTAACurCamPos( 0, 0, 0 ), s_vecTAACurCamFwd( 1, 0, 0 );
 static Vector s_vecTAAPrevCamPos( 0, 0, 0 ), s_vecTAAPrevCamFwd( 1, 0, 0 );
 static float s_flTAACurFov = 90.0f, s_flTAAPrevFov = 90.0f;
-static VMatrix s_matTAACurW2S, s_matTAAPrevW2S;
+static VMatrix s_matTAAPrevW2S;
 
 //-----------------------------------------------------------------------------
 // Lens dirt: generated once (soft smudges and specks, more toward the edges)
@@ -1638,6 +1684,20 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	CMatRenderContextPtr pRC( materials );
 	ITexture *pSavedCopy = pRC->GetFrameBufferCopyTexture( 0 );
 	pRC->SetFrameBufferCopyTexture( pSourceScene, 0 );
+
+	if ( s_nMoved > 0 )
+	{
+		// Include jitter, reconstruction and the whole depth footprint.
+		const float x = 4.0f / w, y = 4.0f / h;
+		pRC->SetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MIN, Vector( s_MotionMin.x - x, s_MotionMin.y - y, 0 ) );
+		pRC->SetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MAX, Vector( s_MotionMax.x + x, s_MotionMax.y + y, 1 ) );
+	}
+	else
+	{
+		// Wind is discovered in the queued G-buffer draws. It can select
+		// the motion shader even after the last rigid object disappeared.
+		pRC->SetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MAX, vec3_origin );
+	}
 
 	// Pass 0: TAA Resolve -> pHistCur (Linear FP16 HDR)
 	pRC->PushRenderTargetAndViewport( pHistCur, 0, 0, outW, outH );

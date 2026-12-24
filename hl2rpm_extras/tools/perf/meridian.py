@@ -377,6 +377,10 @@ def run(opts):
     for p in (root / "initial.cfg", game / "cfg/config.cfg"):
         p.write_text(cfg, encoding="utf-8")
     (game / "cfg/meridian.txt").write_text(route, encoding="utf-8")
+    if opts.tour and opts.tour.resolve() == HERE / "meridian_wire.txt":
+        scripts = game / "scripts/vscripts"
+        scripts.mkdir(exist_ok=True, parents=True)
+        shutil.copy2(HERE / "meridian_wire.nut", scripts)
     args = [str(exe), "-game", str(game), "-window", "-noborder", "-w", str(opts.width),
             "-h", str(opts.height), "-novid", "-nojoy", "-nomouse", "-insecure", "-nopause", "-condebug", "-conclearlog"]
     if mode.startswith("forward"):
