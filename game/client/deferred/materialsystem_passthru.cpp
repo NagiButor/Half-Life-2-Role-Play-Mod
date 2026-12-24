@@ -562,11 +562,34 @@ static bool IsDaylightMaterial( const char *name )
 		name += 10;
 	if ( !V_strnicmp( name, "meridian/daylight/", 18 ) )
 		return true;
-	// The brush can have a different VMT on its inside and outside.
-	return !V_stricmp( name, "building_template/building_trainstation_window002d" )
-		|| !V_stricmp( name, "building_template/building_trainstation_window002e" )
-		|| !V_stricmp( name, "building_template/building_trainstation_template001d" )
-		|| !V_stricmp( name, "building_template/building_trainstation_template001e" );
+	// VBSP generates a maps/<map>/<material>_x_y_z patch for each baked
+	// cubemap. Match the original path, including its directory. Glass is
+	// also used by screens, lamps and monitors, which retain their emission.
+	if ( !V_strnicmp( name, "maps/", 5 ) )
+	{
+		const char *end = V_strstr( name + 5, "/" );
+		if ( !end )
+			return false;
+		name = end + 1;
+	}
+	static const char *const panes[] = {
+		"building_template/building_trainstation_window002d",
+		"building_template/building_trainstation_window002e",
+		"building_template/building_trainstation_template001d",
+		"building_template/building_trainstation_template001e",
+		"building_template/building_template029o", "building_template/building_template029p",
+		"building_template/building_template029r",
+		"glass/glasswindow002e", "glass/glasswindow005b", "glass/glasswindow015b",
+		"glass/glasswindow015c", "glass/glasswindow032b", "glass/glasswindow044a",
+		"glass/glasswindow044b", "glass/glasswindow045a"
+	};
+	for ( int i = 0; i < ARRAYSIZE( panes ); ++i )
+	{
+		const int len = V_strlen( panes[i] );
+		if ( !V_strnicmp( name, panes[i], len ) && ( !name[len] || name[len] == '_' ) )
+			return true;
+	}
+	return false;
 }
 
 struct DaylightPane_t

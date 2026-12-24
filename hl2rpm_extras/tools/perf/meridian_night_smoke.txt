@@ -1,0 +1,8 @@
+# ep2_outland_07 at 23:00, 13:00 and 23:00 again. Check smoke at FOV 90 and 16:9.
+|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; r_weather_cloud_wind_scale 0;  mat_info; sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_debug 1;setpos -10860 -12545 256;setang -5 -61 0
+shot|setpos -10860 -12545 256;setang -5 -61 0;sv_timecycle_set_time 23;r_deferred_material_info window;mat_crosshair;echo BENCH_farm23v1
+shot|setpos -10853 -13110 297;setang -7 -44 0;sv_timecycle_set_time 23;r_deferred_light_response;mat_crosshair;echo BENCH_puffs23v1
+shot|setpos -10189 -12769 225;setang -8 -114 0;sv_timecycle_set_time 23;mat_crosshair;echo BENCH_plume23v1
+shot|setpos -9392 -10577 157;setang -4 -95 0;sv_timecycle_set_time 23;mat_crosshair;echo BENCH_factory23v1
+shot|setpos -10860 -12545 256;setang -5 -61 0;sv_timecycle_set_time 13;mat_crosshair;echo BENCH_farm13v1
+shot|setpos -10860 -12545 256;setang -5 -61 0;sv_timecycle_set_time 23;r_deferred_light_response;mat_crosshair;echo BENCH_farm23v2

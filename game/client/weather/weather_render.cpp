@@ -2669,8 +2669,70 @@ void WeatherRender_OnRainMapRendered( const VMatrix &matWorldToTexture, const Ve
 // after this scan, when a model first uses it) and materials are freed on map changes -
 // the next update wrote into freed memory (heap corruption: crashes on map change, in
 // mat_reloadallmaterials, in GameUI...).
+// Preserve material animation, entity alpha and secondary UVs. A force
+// field generates light; a smoke sheet scatters light from the environment.
+// Both are forward draws into the same linear HDR target as the opaque world.
+enum ForwardLight_t
+{
+	FORWARD_BAKED,
+	FORWARD_AEROSOL,
+	FORWARD_FIELD,
+	FORWARD_PROJECTION,
+};
+
+static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "projection" };
+static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
+{
+	const char *name = mat->GetName();
+	if ( !name || !name[0] )
+		return FORWARD_BAKED;
+	if ( V_stristr( shader, "UnlitTwoTexture" ) )
+	{
+		if ( V_stristr( name, "effects/combineshield/" ) || V_stristr( name, "effects/com_shield" )
+			|| V_stristr( name, "/combine_fenceglow" ) )
+			return FORWARD_FIELD;
+		if ( V_stristr( name, "effects/fogcards/" ) || V_stristr( name, "nature/cloud" ) )
+			return FORWARD_AEROSOL;
+		if ( V_stristr( name, "dev/dev_combinemonitor" ) || V_stristr( name, "effects/combinedisplay" ) )
+			return FORWARD_PROJECTION;
+		return FORWARD_BAKED;
+	}
+	if ( !V_stricmp( shader, "DEFERRED_MODEL" ) && mat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM )
+		&& V_stristr( name, "models/props_combine/combine_fence01" ) )
+		return FORWARD_PROJECTION;
+	// C_SteamJet, C_FuncSmokeVolume and C_SmokeStack can already
+	// colour these particles on the CPU, including lights under a roof.
+	if ( !V_strnicmp( name, "particle/particle_smokegrenade", 30 )
+		|| !V_strnicmp( name, "particle/smokestack", 19 ) )
+		return FORWARD_BAKED;
+	if ( !V_stristr( shader, "SpriteCard" ) && !V_stristr( shader, "UnlitGeneric" )
+		&& !V_stristr( shader, "SDK_Sprite" ) )
+		return FORWARD_BAKED;
+	if ( !V_stristr( name, "particle/" ) && !V_stristr( name, "particles/" )
+		&& !V_stristr( name, "sprites/" ) && !V_stristr( name, "effects/" ) )
+		return FORWARD_BAKED;
+	if ( mat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM )
+		|| mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		|| V_stristr( name, "glow" ) || V_stristr( name, "flare" )
+		|| V_stristr( name, "spark" ) || V_stristr( name, "heatwave" )
+		|| V_stristr( name, "muzzle" ) || V_stristr( name, "flame" )
+		|| V_stristr( name, "_add" ) || V_stristr( name, "fireball" ) )
+		return FORWARD_BAKED;
+	// Smoke grenades, exhaust, ambient haze, debris and PCF billboards.
+	// Keep UI sprites, beams and explicitly emissive particle cards intact.
+	static const char *const diffuse[] = { "smoke", "steam", "dust", "mist", "plume",
+		"exhaust", "ashfleck", "concrete_fleck", "fleck_", "snowflake", "water_splash",
+		"watersplash", "waterfall", "water_spray", "splashwake", "waterspray", "seaspray" };
+	for ( int i = 0; i < ARRAYSIZE( diffuse ); ++i )
+		if ( V_stristr( name, diffuse[i] ) )
+			return FORWARD_AEROSOL;
+	return FORWARD_BAKED;
+}
+
 struct ForwardMatVar_t
 {
+	ForwardLight_t response;
+	bool scalar; // gain acts on RGB in linear space, never on alpha
 	IMaterial *pMat;
 	const char *pszVar;		// a string literal
 	Vector vecOrig;
@@ -2703,11 +2765,28 @@ static int CountPrecachedMaterials()
 	return nCount;
 }
 
+static bool ScalarLightVar( const char *name )
+{
+	return !V_strcmp( name, "$overbrightfactor" ) || !V_strcmp( name, "$hdrcolorscale" );
+}
+
+static void WriteLightVar( IMaterialVar *var, const ForwardMatVar_t &v, const Vector &gain )
+{
+	if ( v.scalar )
+		var->SetFloatValue( v.vecOrig.x * gain.y );
+	else
+		var->SetVecValue( v.vecOrig.x * gain.x, v.vecOrig.y * gain.y, v.vecOrig.z * gain.z );
+}
+
 static IMaterialVar *FindForwardVar( IMaterial *pMat, const char *pszVar )
 {
 	bool bFound = false;
 	IMaterialVar *pVar = pMat->FindVar( pszVar, &bFound, false );
-	if ( !bFound || !pVar || pVar->GetType() != MATERIAL_VAR_TYPE_VECTOR )
+	if ( !bFound || !pVar )
+		return NULL;
+	if ( ScalarLightVar( pszVar ) )
+		return ( pVar->GetType() == MATERIAL_VAR_TYPE_FLOAT || pVar->GetType() == MATERIAL_VAR_TYPE_INT ) ? pVar : NULL;
+	if ( pVar->GetType() != MATERIAL_VAR_TYPE_VECTOR )
 		return NULL;
 	return pVar;
 }
@@ -2719,14 +2798,18 @@ static IMaterialVar *FindForwardVar( IMaterial *pMat, const char *pszVar )
 // loaded, a shader replaced by the passthru) while the light was not 1 - the weather blending in
 // after a map load, an evening - multiplied the colors once more: the water's own color went
 // to black, "all the water is just transparent".
-static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector< ForwardMatVar_t > *pKnown = NULL, bool bAllowDeferred = false )
+static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector< ForwardMatVar_t > *pKnown = NULL, bool bAllowDeferred = false, ForwardLight_t response = FORWARD_BAKED )
 {
 	IMaterialVar *pVar = FindForwardVar( pMat, pszVar );
 	if ( !pVar )
 		return;
 
 	float flVec[3] = { 1.0f, 1.0f, 1.0f };
-	pVar->GetVecValue( flVec, 3 );
+	const bool scalar = ScalarLightVar( pszVar );
+	if ( scalar )
+		flVec[0] = flVec[1] = flVec[2] = pVar->GetFloatValue();
+	else
+		pVar->GetVecValue( flVec, 3 );
 	// A photographed fog gradient in the coastal 3D sky was authored
 	// against one fixed sky. Leave the landscape geometry intact and
 	// allow the procedural atmosphere behind that gradient to show.
@@ -2753,6 +2836,8 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 	v.pszVar = pszVar;
 	v.vecOrig.Init( flVec[0], flVec[1], flVec[2] );
 	v.bAllowDeferred = bAllowDeferred;
+	v.scalar = scalar;
+	v.response = response;
 	v.flHorizonAlpha = horizonAlpha;
 }
 
@@ -2771,7 +2856,7 @@ static void RestoreForwardMaterials()
 			const ForwardMatVar_t &v = s_ForwardVars[i];
 			IMaterialVar *pVar = FindForwardVar( v.pMat, v.pszVar );
 			if ( pVar )
-				pVar->SetVecValue( v.vecOrig.x, v.vecOrig.y, v.vecOrig.z );
+				WriteLightVar( pVar, v, Vector( 1, 1, 1 ) );
 			if ( v.flHorizonAlpha >= 0.0f )
 				v.pMat->AlphaModulate( v.flHorizonAlpha );
 			v.pMat->DecrementReferenceCount();
@@ -2795,7 +2880,7 @@ static void ScanForwardMaterials()
 		IMaterialVar *pVar = FindForwardVar( known[i].pMat, known[i].pszVar );
 		if ( pVar )
 		{
-			pVar->SetVecValue( known[i].vecOrig.x, known[i].vecOrig.y, known[i].vecOrig.z );
+			WriteLightVar( pVar, known[i], Vector( 1, 1, 1 ) );
 			s_bForwardVarsDirtyQueued = true;
 		}
 	}
@@ -2815,7 +2900,19 @@ static void ScanForwardMaterials()
 		if ( !pszShader )
 			continue;
 
-		if ( V_stristr( pszShader, "Water" ) )
+		const ForwardLight_t response = ClassifyForwardLight( pMat, pszShader );
+		if ( response != FORWARD_BAKED )
+		{
+			// SpriteCard reads its overbright factor after dual-frame sampling.
+			// Models set $color on every draw. $color2 preserves that modulation.
+			const bool deferredModel = !V_stricmp( pszShader, "DEFERRED_MODEL" );
+			const char *var = deferredModel ? "$selfillumtint" :
+				V_stristr( pszShader, "SpriteCard" ) ? "$overbrightfactor" :
+				V_stristr( pszShader, "SDK_Sprite" ) ? "$hdrcolorscale" :
+				pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) ? "$color2" : "$color";
+			AddForwardVar( pMat, var, &known, deferredModel, response );
+		}
+		else if ( V_stristr( pszShader, "Water" ) )
 		{
 			// the water's own color (not of a glowing one - radioactive: its light is its own)
 			bool bGlowFound = false;
@@ -2939,6 +3036,23 @@ static bool IsDeferredShaderMaterial( IMaterial *pMat )
 	return pszShader && V_strnicmp( pszShader, "DEFERRED_", 9 ) == 0;
 }
 
+CON_COMMAND( r_deferred_light_response, "List material light response and current modulation, optionally filter by name" )
+{
+	const char *filter = args.ArgC() > 1 ? args[1] : "";
+	for ( int i = 0; i < s_ForwardVars.Count(); ++i )
+	{
+		const ForwardMatVar_t &v = s_ForwardVars[i];
+		if ( *filter && !V_stristr( v.pMat->GetName(), filter ) )
+			continue;
+		IMaterialVar *var = FindForwardVar( v.pMat, v.pszVar );
+		if ( !var )
+			continue;
+		const float gain = v.scalar ? var->GetFloatValue() : var->GetVecValue()[1];
+		Msg( "[response] %s %s %s %s %.4f -> %.4f\n", v.pMat->GetName(),
+			v.pMat->GetShaderName(), s_ForwardLightNames[v.response], v.pszVar, v.vecOrig.y, gain );
+	}
+}
+
 static void UpdateForwardMaterials( float flScale )
 {
 	// a scanned material the passthru has since replaced by a deferred shader (it copied
@@ -2971,9 +3085,28 @@ static void UpdateForwardMaterials( float flScale )
 		s_flForwardScale = -1.0f;
 	}
 	// (relative: the scale is a few % at night - a step of 0.01 was a third of it)
+	const float night = active ? clamp( GetWeatherSystem()->GetNightFactor(), 0.0f, 1.0f ) : 0.0f;
+	static float lastNight = -1.0f;
+	if ( fabsf( night - lastNight ) >= 0.01f )
+	{
+		lastNight = night;
+		s_flForwardScale = -1.0f;
+	}
 	if ( fabsf( flScale - s_flForwardScale ) < 0.01f * Max( flScale, 0.05f ) )
 		return;
 	s_flForwardScale = flScale;
+
+	// Translucents go to the linear HDR target before exposure. Unlit colour
+	// parameters are sRGB, but SpriteCard and SDK_Sprite have linear gains.
+	const float day = active ? clamp( flScale, 0.0f, 1.0f ) : 1.0f;
+	const float aerosol = 0.082f + 0.918f * day;
+	const float mist = powf( aerosol, 1.0f / 2.2f );
+	const Vector scatter( mist * ( 1.0f - 0.20f * night ), mist * ( 1.0f - 0.09f * night ), mist );
+	const Vector particle( aerosol, aerosol, aerosol );
+	// A powered field remains luminous in shadow. Retain a fixed emission
+	// floor and let the brighter frosted edge respond to the ambient light.
+	const float wall = powf( 0.21f + 0.79f * day, 1.0f / 2.2f );
+	const float screen = 0.43f + 0.57f * sqrtf( day );
 
 	// The variables are colors in gamma space - the shaders turn them into linear ones (or work
 	// in gamma space altogether: cheap water without HDR): scaled so that the light they stand
@@ -2991,6 +3124,14 @@ static void UpdateForwardMaterials( float flScale )
 		IMaterialVar *pVar = FindForwardVar( v.pMat, v.pszVar );
 		if ( !pVar )
 			continue;
+		if ( v.response != FORWARD_BAKED )
+		{
+			const float value = v.response == FORWARD_FIELD ? wall : screen;
+			WriteLightVar( pVar, v, v.response == FORWARD_AEROSOL ?
+				( v.scalar ? particle : scatter ) : Vector( value, value, value ) );
+			s_bForwardVarsDirtyQueued = true;
+			continue;
+		}
 		const float f = !V_strcmp( v.pszVar, "$envmaptint" ) ? flGammaEnv : flGamma;
 		if ( v.flHorizonAlpha >= 0.0f )
 		{

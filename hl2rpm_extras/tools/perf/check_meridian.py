@@ -361,6 +361,73 @@ def verify_overlay(means):
     return means
 
 
+def measure_glazing(level, images):
+    """Compare night and day for each pane, and guard the lamp beside the last one."""
+    from PIL import ImageStat
+
+    def green(label, rect):
+        return ImageStat.Stat(images[label].crop(rect)).mean[1]
+
+    center = (240, 105, 271, 179)
+    zones = {
+        "ep2_outland_06": [(0, (173, 131, 199, 157)), (0, (240, 130, 268, 153))],
+        "ep1_c17_02": [(0, center), (1, center), (2, (103, 109, 135, 172))],
+        "d3_c17_10b": [(1, center), (4, center), (7, (374, 106, 408, 178))],
+    }[level]
+    if level == "d3_c17_10b":
+        for phase in ("N", "D"):
+            require(green("pane7" + phase, (327, 106, 341, 133)) > 175,
+                    "Powered Combine lamp went dark with the window")
+    return [verify_glazing({p: green(f"pane{index}{p}", rect) for p in ("N", "D")})
+            for index, rect in zones]
+
+
+def verify_glazing(values):
+    require(values["D"] > 70, "Sunlit pane lost its daytime light")
+    require(values["N"] < values["D"] * .5, "Baked daylight still glows on night glass")
+    return dict(night=round(values["N"], 2), day=round(values["D"], 2))
+
+
+def measure_fx(images, log, kind):
+    from PIL import ImageChops, ImageStat
+    barrier = kind == "barrier"
+    if barrier:
+        pattern = r"[\w/.-]*/combineshield/comshieldwall\S*\s+\S+\s+field\s+\$color"
+        label = "projector"
+    else:
+        pattern = r"particle/\S*smoke\S*\s+Spritecard\s+scatter\s+\$overbrightfactor"
+        label = "farm"
+    samples = re.findall(r"^\[response\] " + pattern + r" (\S+) -> (\S+)$", log, re.M | re.I)
+    gains = [float(b) / float(a) for a, b in samples if float(a) > .001]
+    require(gains, f"Missing {kind} material measurements")
+
+    def feature(im):
+        red, green, blue = im.split()
+        if barrier:
+            cyan = ImageChops.subtract(green, red)
+            return ImageStat.Stat(cyan.crop((180, 65, 235, 200))).mean[0]
+        # A moving column can change shape. Compare its dark tail to a
+        # patch of clear sky immediately to its left, over both night views.
+        bg = ImageStat.Stat(green.crop((150, 8, 183, 55))).mean[0]
+        return bg - ImageStat.Stat(green.crop((224, 12, 269, 112))).mean[0]
+
+    return dict(gain=min(gains), start=feature(images[label + "23v1"]),
+                end=feature(images[label + "23v2"]), day=feature(images[label + "13v1"]))
+
+
+def verify_fx(m, kind):
+    require(.01 < m["gain"] < .85, f"Missing or excessive night correction on {kind}")
+    if kind == "barrier":
+        require(min(m["start"], m["end"]) > 6, "Shield no longer visible")
+        require(max(m["start"], m["end"]) < 40, "Shield masks the doorway")
+        require(m["day"] > 12, "Daytime shield vanished")
+        require(abs(m["start"] - m["end"]) < 9, "Field brightness drifted over a day/night cycle")
+    else:
+        require(max(m["start"], m["end"]) > 3 and min(m["start"], m["end"]) > -6,
+                "Night plume is brighter than the sky")
+    return {key: round(value, 3) for key, value in m.items()}
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -371,10 +438,13 @@ def check(folder):
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
     corridor = level == 'ep2_outland_06' and first == 'lit'
-    shafts = level == 'ep2_outland_07'
+    fx = {("ep2_outland_06", "projector23v1"): "barrier",
+          ("ep2_outland_07", "farm23v1"): "smoke"}.get((level, first))
+    glazing = first.startswith("pane") and level in ("ep2_outland_06", "ep1_c17_02", "d3_c17_10b")
+    shafts = level == 'ep2_outland_07' and not fx
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
-    inspect_images = station or ravenholm or corridor or shafts or tunnels or overlay
+    inspect_images = station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -393,6 +463,10 @@ def check(folder):
     if station:
         fixture = {'rain': 'meridian_station_windows.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
+    if fx:
+        fixture = f'meridian_night_{fx}.txt'
+    if glazing:
+        fixture = f'meridian_panes_{level}.txt'
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -418,6 +492,10 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if fx:
+        return dict(map=level, **verify_fx(measure_fx(values, log, fx), fx))
+    if glazing:
+        return dict(map=level, windows=measure_glazing(level, values))
     if tunnels:
         return dict(map=level, **verify_tunnels(measure_tunnels(values)))
     if fixture == 'meridian_pitch.txt':

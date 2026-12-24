@@ -412,6 +412,24 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 verify_windows({**good, field: value})
 
+    def test_material_response(self):
+        from check_meridian import verify_fx, verify_glazing
+        for folder in ("barrier", "smoke"):
+            seq = steps((HERE / f"meridian_night_{folder}.txt").read_text())
+            self.assertEqual(sum("r_deferred_light_response" in commands for _, commands in seq), 2)
+            base = dict(start=14, end=18, day=32, gain=.4)
+            verify_fx(base, folder)
+            for bad in (dict(gain=1), dict(start=62, end=62) if folder == "barrier" else dict(start=-10)):
+                with self.assertRaises(ValueError):
+                    verify_fx({**base, **bad}, folder)
+        for field, v in (("start", 1), ("end", 29), ("day", 5)):
+            with self.assertRaises(ValueError):
+                verify_fx({**base, field: v}, "barrier")
+        verify_glazing(dict(N=27, D=127))
+        for v in (dict(N=89, D=90), dict(N=60, D=100), dict(N=2, D=7)):
+            with self.assertRaises(ValueError):
+                verify_glazing(v)
+
     def test_storm_openings_and_relief(self):
         from check_meridian import verify_storm
         good = {f'b{i}': (.001, 24) for i in range(8)}
