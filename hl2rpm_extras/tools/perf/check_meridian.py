@@ -697,6 +697,37 @@ def verify_flare(m):
     return m
 
 
+def measure_flood(images, log):
+    from PIL import ImageChops, ImageStat
+    require(re.search(r"^\[FogView\].*\bpl 3 leaf -1 eye 0 fog 0 600 .*usesMap 1", log, re.M),
+            "The player never entered moving water outside a BSP water leaf")
+    require(re.search(r"^\[FogView\].*\bpl 0 .*fog 512 10000 .*usesMap 0", log, re.M),
+            "Weather fog never returned")
+
+    def channels(key):
+        return [round(x, 2) for x in ImageStat.Stat(images[key].crop((190, 34, 301, 79))).mean]
+
+    def difference(a, b):
+        delta = ImageChops.difference(images[a], images[b])
+        return round(max(ImageStat.Stat(delta).mean), 2)
+
+    return dict(dive=channels("dive"), ladder=channels("ladder"), boundary=channels("boundary"),
+                surface=channels("surface"), auto=difference("dive", "authored"),
+                reset=difference("again", "authored"), air=difference("dry", "air"),
+                mismatch=difference("weather", "authored"))
+
+
+def verify_flood(m):
+    for side in ("dive", "ladder", "boundary"):
+        r, g, b = m[side]
+        require(24 < g < 88 and r + 14 < min(g, b), f"Missing immersion fog at {side}")
+    require(max(m["surface"]) < 79, "White fog leaked into the moving water surface")
+    require(m["mismatch"] > 10 and max(m["auto"], m["reset"]) < 4,
+            "Automatic fog does not match the local fog controller")
+    require(m["air"] < 6, "Underwater haze survived surfacing")
+    return m
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -718,10 +749,12 @@ def check(folder):
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
+    flood = level == "d1_canals_03" and first == "flood"
     flare = level == "ep2_outland_10" and first == "arrival23glow1"
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
-    inspect_images = cavity or flare or bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    inspect_images = (flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+                      or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -758,6 +791,8 @@ def check(folder):
         fixture = f'meridian_night_{fx}.txt'
     if glazing:
         fixture = f'meridian_panes_{level}.txt'
+    if flood:
+        fixture = "meridian_flood.txt"
     if flare:
         fixture = "meridian_tunnel_flare.txt"
     if backdrop:
@@ -791,6 +826,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if cavity:
         return dict(map=level, **verify_cavity(measure_cavity(values, log)))
+    if flood:
+        return dict(map=level, **verify_flood(measure_flood(values, log)))
     if flare:
         return dict(map=level, **verify_flare(measure_flare(values)))
     if backdrop:

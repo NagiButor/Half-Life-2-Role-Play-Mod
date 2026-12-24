@@ -510,6 +510,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify_cavity({**good, **change})
 
+    def test_moving_water_preserves_local_fog_and_restores_weather(self):
+        from check_meridian import verify_flood
+        good = dict(dive=(10, 47, 47), boundary=(21, 52, 53), ladder=(11, 58, 59),
+                    surface=(21, 39, 41), auto=.2, reset=.3, air=1.2, mismatch=41)
+        verify_flood(good)
+        for key in good:
+            bad = ((220, 222, 225) if isinstance(good[key], tuple) else
+                   0 if key == "mismatch" else 20)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_flood({**good, key: bad})
+
     def test_tunnel_halo_is_for_daylight_only(self):
         from check_meridian import verify_flare
         good = dict(arrival13=46, tunnel13=75, past13=5, near13=.1,

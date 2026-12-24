@@ -1,0 +1,12 @@
+# d1_canals_03, 16:9, FOV 90. This is a moving brush with trigger-driven immersion fog.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;r_deferred_water_debug 1;ent_fire underground_water_mhroom01 SetSpeed 600;setpos -2388 -823 -1132;setang 43 -140 0
+shot|setpos -2388 -823 -1132;setang 43 -140 0;ent_fire underground_water_mhroom01 Open;echo BENCH_flood
+shot|setpos -2750 -627 -1156;setang 23 -32 0;echo BENCH_dry
+shot|setpos -2413 -849 -1516;setang -43 -71 0;echo BENCH_dive
+shot|setpos -2413 -849 -1516;setang -43 -71 0;r_deferred_map_fog 2;echo BENCH_authored
+shot|setpos -2413 -849 -1516;setang -43 -71 0;r_deferred_map_fog 0;echo BENCH_weather
+shot|setpos -2413 -849 -1516;setang -43 -71 0;r_deferred_map_fog 1;echo BENCH_again
+shot|setpos -2388 -823 -1132;setang 43 -140 0;ent_fire relay_setfog_water Trigger;echo BENCH_boundary
+shot|setpos -2388 -823 -1132;setang 43 -140 0;ent_fire relay_setfog_sky Trigger;echo BENCH_surface
+shot|setpos -2501 -89 -1531;setang -55 40 0;echo BENCH_ladder
+shot|setpos -2750 -627 -1156;setang 23 -32 0;echo BENCH_air

@@ -236,7 +236,7 @@ static IMaterial *g_pMatCloudResolve = NULL;
 static IMaterial *g_pMatCloudResolveChecker = NULL;
 static IMaterial *g_pMatMapFog = NULL;
 static ConVar r_deferred_map_fog( "r_deferred_map_fog", "1", 0,
-	"Use map range fog: 0 weather only, 1 automatic with sky profile, 2 force authored fog", true, 0, true, 2 );
+	"Use map range fog: 0 weather only, 1 sky profile and local effects, 2 force authored fog", true, 0, true, 2 );
 static ConVar r_deferred_map_fog_match( "r_deferred_map_fog_match", "0.92", 0,
 	"Blend towards the BSP fog controllers near the authored weather and time", true, 0, true, 1 );
 static ConVar r_deferred_panorama_twilight( "r_deferred_panorama_twilight", "0.52", 0,
@@ -1980,7 +1980,20 @@ bool WeatherRender_UsesMapFog()
 	if ( overrideFog.IsValid() && overrideFog.GetBool() )
 		return true;
 	const int mode = r_deferred_map_fog.GetInt();
-	return mode == 2 || ( mode == 1 && !GetWeatherSystem()->IsActive() );
+	if ( mode != 1 )
+		return mode == 2;
+	if ( !GetWeatherSystem()->IsActive() )
+		return true;
+
+	// Maps can drive a short fog bank directly with trigger inputs. A
+	// func_water_analog moves independently of the BSP water leaves. Its
+	// immersion fog can also start before the player is entirely wet or
+	// persist until the exit trigger fires. Obey the active fog controller,
+	// not the water level. This also keeps scripted teleport effects intact.
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+	const fogparams_t *fog = player ? player->GetFogParams() : NULL;
+	return fog && fog->enable && fog->maxdensity > 0.0f && fog->start <= 32.0f
+		&& fog->end > fog->start && fog->end <= 1024.0f;
 }
 
 // The effects of fog controllers are not part of a regular weather preset.

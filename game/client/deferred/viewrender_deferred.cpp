@@ -6410,6 +6410,25 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	WaterRenderInfo_t waterInfo;
 	DetermineWaterRenderInfo( fogVolumeInfo, waterInfo );
 
+	if ( viewID == VIEW_MAIN && r_deferred_water_debug.GetBool() )
+	{
+		static float nextFog = 0.0f;
+		if ( nextFog <= gpGlobals->realtime || nextFog > gpGlobals->realtime + 1.0f )
+		{
+			nextFog = gpGlobals->realtime + 0.67f;
+			DeferredMapFog_t fog;
+			ReadDeferredMapFog( fog );
+			C_BasePlayer *pl = C_BasePlayer::GetLocalPlayer();
+			float start = 0, end = 0, cap = 0;
+			const bool weather = WeatherRender_GetForwardFog( start, end, cap );
+			Msg( "[FogView] at %.0f %.0f %.0f contents %x pl %d leaf %d eye %d fog %.0f %.0f rgb %.4f %.4f %.4f cap %.2f weather %d %.0f %.0f usesMap %d\n",
+				view.origin.x, view.origin.y, view.origin.z, enginetrace->GetPointContents( view.origin ), pl ? (int)pl->GetWaterLevel() : -1,
+				fogVolumeInfo.m_nVisibleFogVolume, fogVolumeInfo.m_bEyeInFogVolume ? 1 : 0,
+				fog.spans[1] > 0 ? fog.spans[0] / fog.spans[1] : 0.0f, fog.spans[1] > 0 ? ( fog.spans[0] + 1 ) / fog.spans[1] : 0.0f,
+				fog.color[0], fog.color[1], fog.color[2], fog.color[3], weather ? 1 : 0, start, end, WeatherRender_UsesMapFog() ? 1 : 0 );
+		}
+	}
+
 	if ( r_deferred_water_views.GetBool() && r_deferred_water_all_targets.GetBool()
 		&& fogVolumeInfo.m_nVisibleFogVolume != -1 && fogVolumeInfo.m_pFogVolumeMaterial
 		&& waterInfo.m_bDrawWaterSurface && engine->GetDXSupportLevel() >= 90 )
