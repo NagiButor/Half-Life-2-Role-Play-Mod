@@ -5442,6 +5442,7 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 	// HL2RPM: volumetric clouds, read by the sky shader during the composite
 	{
 		GPUPROF_SCOPE( "clouds" );
+		CPUPROF_SCOPE( "clouds" );
 		WeatherRender_Clouds( view );
 	}
 
@@ -6513,6 +6514,7 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	static Vector s_vecEnvProbeOrigin = vec3_origin;
 	{
 		GPUPROF_SCOPE( "postopaque" );
+		CPUPROF_SCOPE( "postopaque" );
 
 		// HL2RPM: Half-Res Linear HDR Planar Wet/Puddle Reflection pass (active from the first seconds of rain!)
 		// Copy lit opaque scene -> _rt_hl2rpm_scenecopy and commit active point/spot lights first so
@@ -6838,6 +6840,7 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	if ( bDrew3dSkybox )
 	{
 		GPUPROF_SCOPE( "sky3d_fwd" );
+		CPUPROF_SCOPE( "sky3d_fwd" );
 		const bool bRestoreSkyZ = r_deferred_sky3d_restore_depth.GetBool() && !building_cubemaps.GetBool() && s_bSky3dProjValid;
 		if ( bRestoreSkyZ )
 			DeferredRestoreSky3dHWDepth( view.width, view.height, false );
@@ -6865,6 +6868,7 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 	// 7) Translucent & effect ViewModels (opaque weapon already lit in _rt_hl2rpm_scene!)
 	{
 		GPUPROF_SCOPE( "viewmodel" );
+		CPUPROF_SCOPE( "viewmodel" );
 		DrawViewModels( view, bDrawViewModel, false );
 	}
 	return fogVolumeInfo.m_bEyeInFogVolume;
@@ -7194,6 +7198,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 		// The dome also supplies incident sunlight. Looking down must not
 		// change the position or the colour of the shadows on the ground.
 		GPUPROF_SCOPE( "clouds" );
+		CPUPROF_SCOPE( "clouds" );
 		const bool visible = nSkyboxVisible != SKYBOX_NOT_VISIBLE && !bSteepDownSkipClouds;
 		WeatherRender_Clouds( lightingView, visible, s_SkyCoverage.Interval( visible ) );
 	}
@@ -7228,6 +7233,7 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 	//    and tags mixed/penumbra/edge pixels into stencil bit 0x02 (preserving bit 0x01 for downstream passes).
 	{
 		GPUPROF_SCOPE( "sun_pbr" );
+		CPUPROF_SCOPE( "sun_pbr" );
 		const bool bShowDebug = !bResetLightAccum && bDrawDebugShadow;
 		const bool bStencilSkySkip = ( CurrentViewID() == VIEW_MAIN && !building_cubemaps.GetBool() );
 
@@ -8866,6 +8872,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	if ( !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping )
 	{
 		GPUPROF_SCOPE( "enginepost" );
+		CPUPROF_SCOPE( "enginepost" );
 		pRenderContext.GetFrom( materials );
 		{
 			PIXEVENT( pRenderContext, "DoEnginePostProcessing" );

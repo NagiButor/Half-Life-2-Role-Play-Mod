@@ -291,6 +291,15 @@ static double s_flCpuMs[ GPUPROF_MAX_NAMES ];
 static int s_nCpuCalls[ GPUPROF_MAX_NAMES ];
 static int s_nCpuNames = 0;
 
+// The render thread and GPU can be several frames behind the main thread.
+// Keep the CPU scopes from a single view, tagged with its submission number.
+// Scopes are inclusive (e.g. lighting contains csm). Never sum them.
+static double s_flViewStart = 0.0;
+static double s_flViewPass[ GPUPROF_MAX_NAMES ];
+static double s_flPeakViewPass[ GPUPROF_MAX_NAMES ];
+static double s_flPeakViewMs = 0.0;
+static int s_nPeakViewSeq = 0;
+
 template < typename FN, typename... ARGS >
 static void QueueOrRun( FN pfn, ARGS... args )
 {
@@ -358,6 +367,17 @@ static void PrintResults()
 		Msg( "%s\n", szLine );
 	}
 
+	if ( r_hl2rpm_gpuprof.GetInt() == 2 && s_flPeakViewMs > 0.0 )
+	{
+		int len = V_snprintf( szLine, sizeof( szLine ), "[view-peak] seq=%d ms=%.3f",
+			s_nPeakViewSeq, s_flPeakViewMs );
+		for ( int i = 0; i < s_nCpuNames && len < (int)sizeof( szLine ) - 64; ++i )
+			if ( s_flPeakViewPass[i] >= 0.05 )
+				len += V_snprintf( szLine + len, sizeof( szLine ) - len, " | %s %.2f", s_pszCpuNames[i], s_flPeakViewPass[i] );
+		Msg( "%s\n", szLine );
+	}
+	s_flPeakViewMs = 0.0;
+
 	if ( s_nCpuNames > 0 && s_nCpuFrames > 0 )
 	{
 		int nLen = V_snprintf( szLine, sizeof( szLine ), "[cpuprof] %d fr:", s_nCpuFrames );
@@ -390,6 +410,9 @@ void GPUProf_FrameBegin()
 
 	const bool bEnabled = r_hl2rpm_gpuprof.GetBool();
 	s_bCadence = r_hl2rpm_gpuprof.GetInt() == 3;
+	s_flViewStart = 0.0;
+	if ( r_hl2rpm_gpuprof.GetInt() != 2 )
+		s_flPeakViewMs = 0.0;
 	if ( !bEnabled )
 	{
 		if ( s_bWasEnabled )
@@ -447,6 +470,11 @@ void GPUProf_FrameBegin()
 		PrintResults();
 	}
 
+	if ( r_hl2rpm_gpuprof.GetInt() == 2 )
+	{
+		memset( s_flViewPass, 0, sizeof( s_flViewPass ) );
+		s_flViewStart = flNow;
+	}
 	s_iFrameSeq++;
 	s_bActive = true;
 	QueueOrRun( RT_BeginFrame, s_iFrameSeq, false, Plat_FloatTime() );
@@ -458,6 +486,17 @@ void GPUProf_FrameEnd()
 	MeridianCapture_EndView( s_bActive && ( s_bCadence || r_hl2rpm_gpuprof.GetInt() == 2 ) ? s_iFrameSeq : 0 );
 	if ( !s_bActive )
 		return;
+	if ( s_flViewStart > 0.0 )
+	{
+		const double viewMs = ( Plat_FloatTime() - s_flViewStart ) * 1000.0;
+		s_flViewStart = 0.0;
+		if ( viewMs > s_flPeakViewMs )
+		{
+			s_flPeakViewMs = viewMs;
+			s_nPeakViewSeq = s_iFrameSeq;
+			memcpy( s_flPeakViewPass, s_flViewPass, sizeof( s_flPeakViewPass ) );
+		}
+	}
 	QueueOrRun( RT_EndFrame, s_iFrameSeq );
 	s_bActive = false;
 	s_nStack = 0;
@@ -504,6 +543,8 @@ void CPUProf_Add( const char *pszName, double flSeconds )
 		s_nCpuNames++;
 	}
 	s_flCpuMs[ i ] += flSeconds * 1000.0;
+	if ( s_flViewStart > 0.0 )
+		s_flViewPass[ i ] += flSeconds * 1000.0;
 	s_nCpuCalls[ i ]++;
 }
 

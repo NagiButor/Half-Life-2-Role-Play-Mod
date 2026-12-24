@@ -286,11 +286,17 @@ class TourTests(unittest.TestCase):
             self.assertEqual(rows[-1]["worker_ms"], 4)
             markers = ("[gpu-peak] seq=117 ms=50.123 | warmup 17.23/12.34\n"
                        "[gpu-peak] seq=122 ms=8.000 over60=1/70 | csm0 1.23/2.34 | sky 3.00/3.05\n"
-                       "[render-peak] seq=121 ms=4.000 | gbuffer 1.78\n")
+                       "[render-peak] seq=121 ms=4.000 | gbuffer 1.78\n"
+                       "[view-peak] seq=110 ms=36.000 | early 17.12\n"
+                       "[view-peak] seq=121 ms=5.000 | lighting 1.78\n"
+                       "[view-peak] seq=123 ms=19.345 | lighting 12.00 | csm 10.00\n")
             peaks = collect_pass_peaks(markers, rows)
             self.assertEqual(len(peaks["gpu"]), 1)
             self.assertEqual(peaks["gpu"][0]["passes"]["csm0"], 1.23)
             self.assertEqual(peaks["render"][0]["frame"], 1)
+            self.assertEqual([x["frame"] for x in peaks["view"]], [3, 1])
+            self.assertEqual(peaks["view"][0]["passes"], {"lighting": 12., "csm": 10.})
+            self.assertEqual(peaks["view"][0]["ms"], 19.345)
             with self.assertRaises(RuntimeError):
                 collect_pass_peaks(markers, [])
             path.write_text(path.read_text().replace(",122,", ",192,"))

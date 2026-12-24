@@ -321,8 +321,8 @@ def read_materials(path: Path, log: str) -> dict:
 def collect_pass_peaks(log: str, rows: list[dict]) -> dict:
     """Associate each one-second peak with its submitted view when available."""
     samples = {r["gpu_sequence"]: r for r in rows if r.get("gpu_sequence")}
-    peaks = {"gpu": [], "render": []}
-    for match in re.finditer(r"\[(gpu|render)-peak\] seq=(\d+) ms=(\d+\.\d+)([^\r\n]*)", log):
+    peaks = {"gpu": [], "render": [], "view": []}
+    for match in re.finditer(r"\[(gpu|render|view)-peak\] seq=(\d+) ms=(\d+\.\d+)([^\r\n]*)", log):
         kind, key, ms, line = match.groups()
         row = samples.get(int(key))
         if not row:
