@@ -9051,29 +9051,23 @@ void CDeferredViewRender::ProcessDeferredGlobals( const CViewSetup &view )
 
 	GetLightingManager()->SetRenderConstants( screen2world, view );
 
-	Vector frustum_c0, frustum_cc, frustum_1c;
-	float projDistance = 1.0f;
-	Vector3DMultiplyPositionProjective( screen2world, Vector(0,projDistance,projDistance), frustum_c0 );
-	Vector3DMultiplyPositionProjective( screen2world, Vector(0,0,projDistance), frustum_cc );
-	Vector3DMultiplyPositionProjective( screen2world, Vector(projDistance,0,projDistance), frustum_1c );
-
-	frustum_c0 -= view.origin;
-	frustum_cc -= view.origin;
-	frustum_1c -= view.origin;
-
-	Vector frustum_up = frustum_c0 - frustum_cc;
-	Vector frustum_right = frustum_1c - frustum_cc;
-
-	frustum_cc /= view.zFar;
-	frustum_right /= view.zFar;
-	frustum_up /= view.zFar;
+	// The G-buffer stores forward distance. At unit depth a point in
+	// device view space has z = -1. Solve for x and y directly, including
+	// off-centre projections. Subtracting two large world positions at
+	// zFar after a homogeneous divide amplifies the camera's rounding error.
+	const Vector axisX( matView[0][0], matView[0][1], matView[0][2] );
+	const Vector axisY( matView[1][0], matView[1][1], matView[1][2] );
+	const Vector axisZ( matView[2][0], matView[2][1], matView[2][2] );
+	const Vector rayRight = axisX * ( 1.0f / matPerspective[0][0] );
+	const Vector rayUp = axisY * ( 1.0f / matPerspective[1][1] );
+	const Vector rayCenter = rayRight * matPerspective[0][2] + rayUp * matPerspective[1][2] - axisZ;
 
 	Vector fwd;
 	AngleVectors( view.angles, &fwd );
 
 	VMatrix frustumDeltas;
 	frustumDeltas.Identity();
-	frustumDeltas.SetBasisVectors( frustum_cc, frustum_right, frustum_up );
+	frustumDeltas.SetBasisVectors( rayCenter, rayRight, rayUp );
 
 	// HL2RPM: world -> screen texture coords of this (main) view (+ exact D3D9 half-texel center alignment!)
 	{
