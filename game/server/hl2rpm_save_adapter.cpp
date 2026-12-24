@@ -184,6 +184,7 @@ void CRPMStringSymbolTable::Reset()
 {
 	m_Strings.RemoveAll();
 	m_Lookup.RemoveAll();
+	m_FieldCache.RemoveAll();
 	m_Strings.AddToTail( CUtlString( "" ) );
 	m_Lookup.Insert( "", 0u );
 }
@@ -193,14 +194,29 @@ uint32 CRPMStringSymbolTable::FindOrAdd( const char *pszStr )
 	if ( !pszStr || !pszStr[0] )
 		return 0u;
 
-	int idx = m_Lookup.Find( pszStr );
-	if ( idx != m_Lookup.InvalidIndex() )
-		return m_Lookup[idx];
+	// Most callers are walking a datamap or writing a block tag. Hash
+	// the address for locality but compare the owned text as the authority.
+	// Save callbacks can and do reuse a scratch buffer for different keys.
+	if ( !m_FieldCache.Count() )
+	{
+		m_FieldCache.SetCount( FIELD_CACHE );
+		V_memset( m_FieldCache.Base(), 0, FIELD_CACHE * sizeof( uint32 ) );
+	}
+	const uintptr_t address = (uintptr_t)pszStr;
+	uint32 &cached = m_FieldCache[( ( address >> 2 ) ^ ( address >> 16 ) ) & ( FIELD_CACHE - 1 )];
+	if ( cached && !strcmp( m_Strings[cached].Get(), pszStr ) )
+		return cached;
 
-	uint32 newId = (uint32)m_Strings.Count();
-	m_Strings.AddToTail( CUtlString( pszStr ) );
-	m_Lookup.Insert( pszStr, newId );
-	return newId;
+	const int idx = m_Lookup.Find( pszStr );
+	if ( idx != m_Lookup.InvalidIndex() )
+		cached = m_Lookup[idx];
+	else
+	{
+		cached = (uint32)m_Strings.Count();
+		m_Strings.AddToTail( CUtlString( pszStr ) );
+		m_Lookup.Insert( pszStr, cached );
+	}
+	return cached;
 }
 
 const char *CRPMStringSymbolTable::GetString( uint32 symbolId ) const
@@ -228,6 +244,7 @@ bool CRPMStringSymbolTable::Deserialize( CUtlBuffer &buf )
 {
 	m_Strings.RemoveAll();
 	m_Lookup.RemoveAll();
+	m_FieldCache.RemoveAll();
 
 	if ( buf.GetBytesRemaining() < (int)sizeof( uint32 ) )
 		return false;
@@ -362,7 +379,8 @@ edict_t *CRPMEntityRemapTable::ResolveEdict( uint32 persistId ) const
 // CHL2RPMSaveAdapter
 //=============================================================================
 CHL2RPMSaveAdapter::CHL2RPMSaveAdapter( CUtlBuffer *pBuffer, CRPMStringSymbolTable *pSymbols, const CRPMEntityRemapTable *pRemap )
-	: m_pBuf( pBuffer ),
+	: m_Layouts( DefLessFunc( uintptr_t ) ),
+	  m_pBuf( pBuffer ),
 	  m_pSymbols( pSymbols ),
 	  m_pRemap( pRemap ),
 	  m_bUseLandmark( false ),
@@ -384,14 +402,85 @@ void CHL2RPMSaveAdapter::SetSavedTimeBase( float flCurtime, int nTickCount )
 	m_GameInfo.levelInfo.time = flCurtime;
 }
 
+// Binary entity blobs are written to an owned, non-streaming CUtlBuffer.
+// A typical map contains hundreds of thousands of very small records. Keep
+// a byte cursor while the object calls ISave and commit the final size once.
+// Save headers, transition/history records and external buffers use CUtlBuffer
+// directly. Backpatch positions remain relative to byte zero of this entity.
+void CHL2RPMSaveAdapter::BeginEntity( CBaseEntity *entity )
+{
+	// Append directly into the world record stream. ISave callbacks still
+	// see offsets starting at zero and cannot seek into a preceding entity.
+	m_BlockStack.RemoveAll();
+	m_EntityBase = m_EntityPos = m_EntityEnd = m_pBuf->TellPut();
+	m_GameInfo.SetCurrentEntityContext( entity );
+}
+
+bool CHL2RPMSaveAdapter::EndEntity()
+{
+	m_GameInfo.SetCurrentEntityContext( NULL );
+	m_pBuf->SeekPut( CUtlBuffer::SEEK_HEAD, m_EntityEnd );
+	m_EntityPos = -1;
+	return m_pBuf->IsValid() && !m_BlockStack.Count();
+}
+
+inline void CHL2RPMSaveAdapter::PutBytes( const void *data, int size )
+{
+	if ( m_EntityPos < 0 )
+	{
+		m_pBuf->Put( data, size );
+		return;
+	}
+	if ( size <= 0 ) return;
+	if ( size >= INT_MAX - m_EntityPos )
+		Error( "HL2RPM: entity snapshot exceeds binary buffer limit\n" );
+	const int next = m_EntityPos + size;
+	if ( next >= m_pBuf->Size() )
+		m_pBuf->EnsureCapacity( next + 1 );
+	byte *dst = static_cast<byte *>( m_pBuf->Base() ) + m_EntityPos;
+	// Offsets need not be naturally aligned.
+	switch ( size )
+	{
+	case 1:  *dst = *static_cast<const byte *>( data ); break;
+	case 2:  memcpy( dst, data, 2 ); break;
+	case 4:  memcpy( dst, data, 4 ); break;
+	case 8:  memcpy( dst, data, 8 ); break;
+	case 12: memcpy( dst, data, 12 ); break;
+	default: memcpy( dst, data, size ); break;
+	}
+	m_EntityPos = next;
+	if ( m_EntityEnd < next ) m_EntityEnd = next;
+}
+
+inline void CHL2RPMSaveAdapter::PutU32( uint32 value )
+{
+	PutBytes( &value, sizeof( value ) );
+}
+
 int CHL2RPMSaveAdapter::GetWritePos() const
 {
+	if ( m_EntityPos >= 0 )
+		return m_EntityPos - m_EntityBase;
 	return m_pBuf ? m_pBuf->TellPut() : 0;
 }
 
 void CHL2RPMSaveAdapter::SetWritePos( int pos )
 {
-	if ( m_pBuf )
+	if ( m_EntityPos >= 0 )
+	{
+		// ISave callers normally backpatch a size, then return to the end.
+		if ( pos < 0 || pos >= INT_MAX - m_EntityBase )
+			Error( "HL2RPM: invalid entity snapshot position\n" );
+		pos += m_EntityBase;
+		if ( pos > m_EntityEnd )
+		{
+			m_pBuf->EnsureCapacity( pos + 1 );
+			memset( static_cast<byte *>( m_pBuf->Base() ) + m_EntityEnd, 0, pos - m_EntityEnd );
+			m_EntityEnd = pos;
+		}
+		m_EntityPos = pos;
+	}
+	else if ( m_pBuf )
 		m_pBuf->SeekPut( CUtlBuffer::SEEK_HEAD, pos );
 }
 
@@ -399,23 +488,23 @@ void CHL2RPMSaveAdapter::WriteRecordHeader( const char *pname, int byteSize )
 {
 	const uint32 sym = m_pSymbols->FindOrAdd( pname ? pname : "" );
 	const uint32 sz = ( byteSize > 0 ) ? (uint32)byteSize : 0u;
-	m_pBuf->PutUnsignedInt( sym );
-	m_pBuf->PutUnsignedInt( sz );
+	const uint32 header[] = { sym, sz };
+	PutBytes( header, sizeof( header ) );
 }
 
 void CHL2RPMSaveAdapter::WriteNamedField( const char *pname, const void *pData, int byteSize )
 {
 	WriteRecordHeader( pname, byteSize );
 	if ( byteSize > 0 && pData )
-		m_pBuf->Put( pData, byteSize );
+		PutBytes( pData, byteSize );
 }
 
 void CHL2RPMSaveAdapter::StartBlock( const char *pszBlockName )
 {
 	const uint32 sym = m_pSymbols->FindOrAdd( pszBlockName ? pszBlockName : "" );
-	m_pBuf->PutUnsignedInt( sym );
+	PutU32( sym );
 	const int sizePos = GetWritePos();
-	m_pBuf->PutUnsignedInt( 0u ); // 32-bit block payload size placeholder (>64KB safe)
+	PutU32( 0u ); // 32-bit block payload size placeholder (>64KB safe)
 	m_BlockStack.AddToTail( sizePos );
 }
 
@@ -436,7 +525,7 @@ void CHL2RPMSaveAdapter::EndBlock()
 
 	const uint32 payloadBytes = (uint32)Max( 0, endPos - ( sizePos + (int)sizeof( uint32 ) ) );
 	SetWritePos( sizePos );
-	m_pBuf->PutUnsignedInt( payloadBytes );
+	PutU32( payloadBytes );
 	SetWritePos( endPos );
 }
 
@@ -470,6 +559,178 @@ int CHL2RPMSaveAdapter::WriteAll( const void *pLeafObject, datamap_t *pLeafMap )
 	return DoWriteAll( pLeafObject, pLeafMap, pLeafMap );
 }
 
+// A datamap is shared by all instances of a class. Compile its static layout
+// once per snapshot. Offsets and symbol IDs are cached, never field values.
+// Variable-sized, custom and pointer-backed fields still pass through ISave.
+struct CHL2RPMSaveAdapter::ClassLayout_t
+{
+	// Positive sizes copy the data directly. All other unclassified fields
+	// pass through the normal ISave callbacks and validation.
+	enum : int { STRING_ONE = -1, HANDLE_ONE = -2, EVENT_OUT = -3 };
+	struct Field
+	{
+		typedescription_t *desc;
+		int offset;
+		uint32 symbol;
+		int bytes;
+	};
+	uint32 name;
+	CUtlVector<Field> fields;
+};
+
+CHL2RPMSaveAdapter::~CHL2RPMSaveAdapter()
+{
+	m_Layouts.PurgeAndDeleteElements();
+}
+
+static int BinaryFieldBytes( const typedescription_t &d )
+{
+	const int n = d.fieldSize;
+	switch ( d.fieldType )
+	{
+	case FIELD_INTEGER: return n == 1 && d.fieldSizeInBytes == 8 ? 8 : 4 * n;
+	case FIELD_FLOAT: case FIELD_TIME: case FIELD_TICK:
+	case FIELD_COLOR32: case FIELD_INPUT: return 4 * n;
+	case FIELD_BOOLEAN: case FIELD_CHARACTER: return n;
+	case FIELD_SHORT: return 2 * n;
+	case FIELD_VECTOR: case FIELD_POSITION_VECTOR: return sizeof( Vector ) * n;
+	case FIELD_VECTOR2D: return sizeof( Vector2D ) * n;
+	case FIELD_QUATERNION: return sizeof( Quaternion ) * n;
+	case FIELD_INTERVAL: return sizeof( interval_t ) * n;
+	case FIELD_VMATRIX: case FIELD_VMATRIX_WORLDSPACE: return sizeof( VMatrix ) * n;
+	case FIELD_MATRIX3X4_WORLDSPACE: return sizeof( matrix3x4_t ) * n;
+	default: return 0;
+	}
+}
+
+int CHL2RPMSaveAdapter::WriteEntityClass( const void *object, datamap_t *leaf, datamap_t *map )
+{
+	const uintptr_t key = reinterpret_cast<uintptr_t>( map );
+	const unsigned short index = m_Layouts.Find( key );
+	ClassLayout_t *layout;
+	if ( index != m_Layouts.InvalidIndex() )
+		layout = m_Layouts[index];
+	else
+	{
+		layout = new ClassLayout_t;
+		m_Layouts.Insert( key, layout );
+		layout->name = m_pSymbols->FindOrAdd( map->dataClassName );
+		layout->fields.EnsureCapacity( map->dataNumFields );
+		for ( int i = 0; i < map->dataNumFields; ++i )
+		{
+			typedescription_t &d = map->dataDesc[i];
+			if ( !( d.flags & FTYPEDESC_SAVE ) || d.fieldType == FIELD_VOID )
+				continue;
+			ClassLayout_t::Field &field = layout->fields[layout->fields.AddToTail()];
+			field.desc = &d;
+			field.offset = d.fieldOffset[TD_OFFSET_NORMAL];
+			field.bytes = BinaryFieldBytes( d );
+			if ( d.fieldSize == 1 )
+			{
+				switch ( d.fieldType )
+				{
+				case FIELD_STRING:
+				case FIELD_MODELNAME:
+				case FIELD_SOUNDNAME:
+					field.bytes = ClassLayout_t::STRING_ONE;
+					break;
+				case FIELD_EHANDLE:
+					field.bytes = ClassLayout_t::HANDLE_ONE;
+					break;
+				case FIELD_CUSTOM:
+					if ( d.pSaveRestoreOps && d.pSaveRestoreOps == eventFuncs )
+						field.bytes = ClassLayout_t::EVENT_OUT;
+					break;
+				default:
+					break;
+				}
+			}
+			field.symbol = 0;
+		}
+	}
+	PutU32( layout->name );
+	const int countPos = m_EntityPos;
+	PutU32( 0 );
+	uint32 count = 0;
+	for ( int i = 0; i < layout->fields.Count(); ++i )
+	{
+		ClassLayout_t::Field &f = layout->fields[i];
+		void *data = (byte *)object + f.offset;
+		int size = f.bytes;
+		if ( size != 0 )
+		{
+			const void *payload = data;
+			// Resolve the name only once, in wire order. Strings and handles
+			// still need conversion on each entity, even in a cached layout.
+			if ( !f.symbol )
+				f.symbol = m_pSymbols->FindOrAdd( f.desc->fieldName );
+
+			uint32 id;
+			if ( size == ClassLayout_t::STRING_ONE )
+			{
+				const string_t &s = *static_cast<const string_t *>( data );
+				const char *text = s == NULL_STRING ? "" : STRING( s );
+				if ( !text ) text = "";
+				size = *text ? Q_strlen( text ) + 1 : 1;
+				payload = text;
+			}
+			else if ( size == ClassLayout_t::HANDLE_ONE )
+			{
+				const EHANDLE &handle = *static_cast<const EHANDLE *>( data );
+				id = m_pRemap && handle.IsValid() ? m_pRemap->GetPersistIdForEntity( handle.Get() ) : RPM_PERSIST_ID_INVALID;
+				size = sizeof( id );
+				payload = &id;
+			}
+			else if ( size == ClassLayout_t::EVENT_OUT )
+			{
+				// An output must be present even if empty, so restoring it
+				// can remove actions that were in the original map. Only a
+				// void value without actions has an invariant payload.
+				CBaseEntityOutput *output = static_cast<CBaseEntityOutput *>( data );
+				const bool empty = !output->GetActionList() && output->ValueFieldType() == FIELD_VOID;
+				if ( !empty || !m_EmptyOutput.Count() )
+				{
+					const int header = m_EntityPos;
+					if ( WriteSingleField( f.desc->fieldName, data, leaf, f.desc ) )
+					{
+						++count;
+						// Keep the actual encoded payload. Nested symbol IDs
+						// depend on the current save's registration order.
+						if ( empty && m_EntityPos - header > 8 )
+							m_EmptyOutput.AddMultipleToTail( m_EntityPos - header - 8, (byte *)m_pBuf->Base() + header + 8 );
+					}
+					continue;
+				}
+				size = m_EmptyOutput.Count();
+				payload = m_EmptyOutput.Base();
+			}
+			if ( size >= INT_MAX - m_EntityPos - 8 )
+				Error( "HL2RPM: entity field exceeds snapshot limit\n" );
+			const int next = m_EntityPos + 8 + size;
+			if ( next >= m_pBuf->Size() )
+				m_pBuf->EnsureCapacity( next + 1 );
+			byte *out = (byte *)m_pBuf->Base() + m_EntityPos;
+			memcpy( out, &f.symbol, 4 );
+			memcpy( out + 4, &size, 4 );
+			switch ( size )
+			{
+			case 1: out[8] = *(const byte *)payload; break;
+			case 4: memcpy( out + 8, payload, 4 ); break;
+			case 8: memcpy( out + 8, payload, 8 ); break;
+			case 12: memcpy( out + 8, payload, 12 ); break;
+			default: memcpy( out + 8, payload, size ); break;
+			}
+			m_EntityPos = next;
+			if ( next > m_EntityEnd ) m_EntityEnd = next;
+			++count;
+		}
+		else if ( ShouldSaveField( data, f.desc ) && WriteSingleField( f.desc->fieldName, data, leaf, f.desc ) )
+			++count;
+	}
+	memcpy( static_cast<byte *>( m_pBuf->Base() ) + countPos, &count, sizeof( count ) );
+	return 1;
+}
+
 int CHL2RPMSaveAdapter::DoWriteAll( const void *pLeafObject, datamap_t *pLeafMap, datamap_t *pCurMap )
 {
 	if ( pCurMap->baseMap )
@@ -477,16 +738,18 @@ int CHL2RPMSaveAdapter::DoWriteAll( const void *pLeafObject, datamap_t *pLeafMap
 		if ( !DoWriteAll( pLeafObject, pLeafMap, pCurMap->baseMap ) )
 			return 0;
 	}
+	if ( m_EntityPos >= 0 && !m_bUseLandmark )
+		return WriteEntityClass( pLeafObject, pLeafMap, pCurMap );
 	return WriteFields( pCurMap->dataClassName, pLeafObject, pLeafMap, pCurMap->dataDesc, pCurMap->dataNumFields );
 }
 
 int CHL2RPMSaveAdapter::WriteFields( const char *pname, const void *pBaseData, datamap_t *pMap, typedescription_t *pFields, int fieldCount )
 {
 	const uint32 classSym = m_pSymbols->FindOrAdd( pname ? pname : "" );
-	m_pBuf->PutUnsignedInt( classSym );
+	PutU32( classSym );
 
 	const int countPos = GetWritePos();
-	m_pBuf->PutInt( 0 );
+	PutU32( 0 );
 
 	int savedCount = 0;
 	for ( int i = 0; i < fieldCount; ++i )
@@ -502,7 +765,7 @@ int CHL2RPMSaveAdapter::WriteFields( const char *pname, const void *pBaseData, d
 
 	const int endPos = GetWritePos();
 	SetWritePos( countPos );
-	m_pBuf->PutInt( savedCount );
+	PutU32( savedCount );
 	SetWritePos( endPos );
 	return 1;
 }
@@ -704,37 +967,37 @@ bool CHL2RPMSaveAdapter::WriteSingleField( const char *pname, void *pData, datam
 void CHL2RPMSaveAdapter::WriteShort( const short *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( short ) );
+		PutBytes( value, count * (int)sizeof( short ) );
 }
 
 void CHL2RPMSaveAdapter::WriteInt( const int *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( int ) );
+		PutBytes( value, count * (int)sizeof( int ) );
 }
 
 void CHL2RPMSaveAdapter::WriteBool( const bool *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( bool ) );
+		PutBytes( value, count * (int)sizeof( bool ) );
 }
 
 void CHL2RPMSaveAdapter::WriteFloat( const float *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( float ) );
+		PutBytes( value, count * (int)sizeof( float ) );
 }
 
 void CHL2RPMSaveAdapter::WriteData( const char *pdata, int size )
 {
 	if ( size > 0 && pdata )
-		m_pBuf->Put( pdata, size );
+		PutBytes( pdata, size );
 }
 
 void CHL2RPMSaveAdapter::WriteString( const char *pstring )
 {
 	const char *s = pstring ? pstring : "";
-	m_pBuf->Put( s, Q_strlen( s ) + 1 );
+	PutBytes( s, Q_strlen( s ) + 1 );
 }
 
 void CHL2RPMSaveAdapter::WriteString( const string_t *stringId, int count )
@@ -744,30 +1007,30 @@ void CHL2RPMSaveAdapter::WriteString( const string_t *stringId, int count )
 		const char *s = ( stringId && stringId[i] != NULL_STRING ) ? STRING( stringId[i] ) : "";
 		if ( !s )
 			s = "";
-		m_pBuf->Put( s, Q_strlen( s ) + 1 );
+		PutBytes( s, Q_strlen( s ) + 1 );
 	}
 }
 
 void CHL2RPMSaveAdapter::WriteVector( const Vector &value )
 {
-	m_pBuf->Put( &value, sizeof( Vector ) );
+	PutBytes( &value, sizeof( Vector ) );
 }
 
 void CHL2RPMSaveAdapter::WriteVector( const Vector *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( Vector ) );
+		PutBytes( value, count * (int)sizeof( Vector ) );
 }
 
 void CHL2RPMSaveAdapter::WriteQuaternion( const Quaternion &value )
 {
-	m_pBuf->Put( &value, sizeof( Quaternion ) );
+	PutBytes( &value, sizeof( Quaternion ) );
 }
 
 void CHL2RPMSaveAdapter::WriteQuaternion( const Quaternion *value, int count )
 {
 	if ( count > 0 )
-		m_pBuf->Put( value, count * (int)sizeof( Quaternion ) );
+		PutBytes( value, count * (int)sizeof( Quaternion ) );
 }
 
 void CHL2RPMSaveAdapter::WriteShort( const char *pname, const short *value, int count )
@@ -803,6 +1066,11 @@ void CHL2RPMSaveAdapter::WriteString( const char *pname, const char *pstring )
 
 void CHL2RPMSaveAdapter::WriteString( const char *pname, const string_t *stringId, int count )
 {
+	if ( count == 1 )
+	{
+		WriteString( pname, stringId && *stringId != NULL_STRING ? STRING( *stringId ) : "" );
+		return;
+	}
 	int totalBytes = 0;
 	for ( int i = 0; i < count; ++i )
 	{
@@ -897,7 +1165,7 @@ void CHL2RPMSaveAdapter::WriteEntityPtr( CBaseEntity **ppEntity, int count )
 	for ( int i = 0; i < count; ++i )
 	{
 		uint32 id = m_pRemap ? m_pRemap->GetPersistIdForEntity( ppEntity[i] ) : RPM_PERSIST_ID_INVALID;
-		m_pBuf->PutUnsignedInt( id );
+		PutU32( id );
 	}
 }
 
@@ -912,7 +1180,7 @@ void CHL2RPMSaveAdapter::WriteEdictPtr( edict_t **ppEdict, int count )
 	for ( int i = 0; i < count; ++i )
 	{
 		uint32 id = m_pRemap ? m_pRemap->GetPersistIdForEdict( ppEdict[i] ) : RPM_PERSIST_ID_INVALID;
-		m_pBuf->PutUnsignedInt( id );
+		PutU32( id );
 	}
 }
 
@@ -928,7 +1196,7 @@ void CHL2RPMSaveAdapter::WriteEHandle( const EHANDLE *pEHandle, int count )
 	{
 		const CBaseEntity *pEnt = pEHandle[i].Get();
 		uint32 id = m_pRemap ? m_pRemap->GetPersistIdForEntity( pEnt ) : RPM_PERSIST_ID_INVALID;
-		m_pBuf->PutUnsignedInt( id );
+		PutU32( id );
 	}
 }
 

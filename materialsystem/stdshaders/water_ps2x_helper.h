@@ -1,3 +1,4 @@
+#include "meridian_water_fxc.h"
 //========= Copyright Valve Corporation, All rights reserved. ============//
 #include "common_ps_fxc.h"
 
@@ -10,6 +11,7 @@ struct DrawWater_params_t
 	float4 vReflectXY_vRefractYX;
 	float w;
 	float4 vReflectRefractScale;
+	float4 vRainWave;
 	float fReflectOverbright;
 	float4 vReflectTint;
 	float4 vRefractTint;
@@ -26,7 +28,6 @@ struct DrawWater_params_t
 	float3 vEyePos;
 	float3 vWorldPos;
 	float fRefractDepthEncoded;	// HL2RPM: 1 = the refraction alpha is the depth under the surface (deferred)
-	float4 vFoamColor;			// HL2RPM: rgb foam in the current light (linear), a its strength (0 = none)
 	float4 vBodyLight;			// HL2RPM: x 1 / the light of the open sky and sun of the moment, y the most the water's own color is lit by (x that light), z density of the water's fog (1 = the material's), w 1 = by the path of the view ray, 0 = by the depth alone
 	float4 vBodyAmbient;		// HL2RPM: rgb the least light of the water's own color where the sky is in sight (x the same: the sky light and what the water passes on from where the sun reaches it), w uv scale of the sky visibility target
 	float4 vWaterKind;			// HL2RPM: xyz how much faster than the average each color fades on the way through the water, w how much its own color glows (radioactive)
@@ -132,6 +133,21 @@ void DrawWater( in DrawWater_params_t i,
 
 	float2 unwarpedRefractTexCoord = i.vReflectXY_vRefractYX.wz * ooW;
 
+#if ABOVEWATER && !FLOWMAP && !BLURRY_REFRACT
+	// Rain roughens open water. Two small, oppositely moving ripples in
+	// world space keep a still camera stable. Mips and distance gate the
+	// high frequencies, and the sky visibility mask shelters indoor pools.
+	if ( i.vRainWave.z > 0.0f )
+	{
+		const float2 uv = i.vWorldPos.xy * ( 1.0f / 115.0f );
+		const float2 a = tex2D( NormalSampler, uv + i.vRainWave.xy ).xy;
+		const float2 b = tex2D( NormalSampler, uv.yx * 1.37f - i.vRainWave.yx ).xy;
+		const float sky = tex2D( SkySampler, unwarpedRefractTexCoord * i.vBodyAmbient.w ).g;
+		const float weight = i.vRainWave.z * saturate( 1.0f - i.w * i.vRainWave.w * ( 1.0f / 2000.0f ) ) * sky;
+		vNormal.xy += ( a + b - 1.0f ) * weight;
+	}
+#endif
+
 	// HL2RPM: what lies straight under this pixel of the surface (no wave offset)
 #if REFRACT
 	const float4 vUnwarpedRefract = tex2D( RefractSampler, unwarpedRefractTexCoord );
@@ -165,6 +181,10 @@ void DrawWater( in DrawWater_params_t i,
 #if !BASETEXTURE
 #if ( BLURRY_REFRACT == 0 )
 	reflectRefractScale *= waterFogDepthValue;
+#if ABOVEWATER && REFRACT && !FLOWMAP
+	if ( i.fRefractDepthEncoded > 0.5f )
+		reflectRefractScale.xy *= 1.0f + i.vRainWave.z;
+#endif
 #endif
 #endif
 
@@ -177,12 +197,47 @@ void DrawWater( in DrawWater_params_t i,
 	vN.xy = vNormal.xy;
 	vN.w = vNormal.x;
 	vN.z = vNormal.y;
+#if defined( MERIDIAN_SEA )
+	// A horizon wave may cover less than one pixel. Keep the same
+	// footprint on both sides of a world / 3D sky ocean boundary.
+	float seaDistance = abs( i.w ) * ( i.vRainWave.w * g_Sea.x );
+	float farWater = smoothstep( 0.0f, 1.0f, seaDistance + g_Sea.z );
+	vNormal.xy *= 1.0f - 0.8f * farWater;
+	vN *= 1.0f - 0.8f * farWater;
+#endif
 	float4 vDependentTexCoords = vN * vNormal.a * reflectRefractScale;
+#if ABOVEWATER && !FLOWMAP
+	// At a grazing angle a constant screen-space distortion crosses the
+	// far bank. Taper the offset as the refracted footprint gets thinner.
+	if ( i.fRefractDepthEncoded > 0.5f )
+		vDependentTexCoords *= lerp( 0.15f, 1.0f, saturate( abs( vEyeVectN.z ) * 3.0f ) );
+#endif
 
+#if !FLOWMAP && !BLURRY_REFRACT
+	// Keep surface distortion inside the projection. Clamping the final
+	// texture coordinates stretches a single border texel into a stripe.
+	if ( i.fRefractDepthEncoded > 0.5f )
+	{
+		const float2 edge = min( unwarpedRefractTexCoord, 1.0f - unwarpedRefractTexCoord );
+		vDependentTexCoords *= saturate( min( edge.x, edge.y ) * 12.0f );
+	}
+#endif
 	vDependentTexCoords += ( i.vReflectXY_vRefractYX * ooW );
 	vReflectTexCoord = vDependentTexCoords.xy;
 	vRefractTexCoord = vDependentTexCoords.wz;
 
+#if REFLECT && ABOVEWATER && !FLOWMAP && !BLURRY_REFRACT
+	// With scene views disabled s2 holds the sharp octahedral sky.
+	// Project in world space, including the scrolling wave normals.
+	if ( i.fRefractDepthEncoded > 1.5f )
+	{
+		float3 n = normalize( float3( vNormal.x, -vNormal.y, max( vNormal.z, 0.05f ) ) );
+		float3 r = reflect( i.vWorldPos - i.vEyePos, n );
+		r.z = max( r.z, 0.012f * abs( i.w ) );
+		float2 oct = r.xy / max( abs( r.x ) + abs( r.y ) + r.z, 0.01f );
+		vReflectTexCoord = 0.5f + oct * ( 63.5f / 128.0f );
+	}
+#endif
 	HALF4 vReflectColor = tex2D( ReflectSampler, vReflectTexCoord );
 #if BLURRY_REFRACT
 	// Sample reflection and refraction
@@ -254,8 +309,19 @@ void DrawWater( in DrawWater_params_t i,
 	// of the one water it picked.)
 	// (the light further down is read at the offset place all the same: making its coordinates
 	// depend on this sample is one dependent texture read more than ps_2_b takes, X4018)
-	if ( i.fRefractDepthEncoded > 0.5f && vRefractColor.a < ( 0.5f / 255.0f ) )
-		vRefractColor = vUnwarpedRefract;
+	if ( i.fRefractDepthEncoded > 0.5f )
+	{
+#if FLOWMAP
+		// ps_2_b flow materials use all constant registers.
+		if ( vRefractColor.a < ( 0.5f / 255.0f ) )
+			vRefractColor = vUnwarpedRefract;
+#else
+		// Reject a warp crossing onto much shallower geometry, including
+		// bilinear footprints straddling the cleared refraction target.
+		const float valid = saturate( ( vRefractColor.a - vUnwarpedRefract.a * 0.35f ) * 16.0f );
+		vRefractColor = lerp( vUnwarpedRefract, vRefractColor, valid );
+#endif
+	}
 	vRefractColor.rgb *= i.vRefractTint.rgb;
 #else
 	HALF4 vRefractColor = float4( 0.0f, 0.0f, 0.0f, 1.0f );
@@ -268,8 +334,8 @@ void DrawWater( in DrawWater_params_t i,
 #	endif
 #endif
 
-	// HL2RPM: the light the water's own color (its fog - what the water scatters back) and the
-	// foam are seen in. The deferred light buffer under the pixel (where the refracted ray ends:
+	// Light scattered back from the water body. Sample the deferred
+	// light buffer under the pixel (where the refracted ray ends:
 	// the shadow of a wall lies on the water as it lies on the bottom, moving with the waves; four
 	// samples around the place - a shadow in a volume has no sharp edge) - the sun, a shadow, a
 	// lamp at night - but no less than the light of the open sky plus a part of the sun's (the
@@ -316,7 +382,16 @@ void DrawWater( in DrawWater_params_t i,
 
 #if !BASETEXTURE
 	// fFresnel == 1.0f means full reflection
+#if ABOVEWATER && REFRACT && !FLOWMAP && !BLURRY_REFRACT
+	// Fade reflections by actual water depth. A threshold in the fog
+	// amount exposed the straight displacement triangles along the surf.
+	const float waterDepth = flRefractAlpha * flRefractAlpha;
+	const float waveDepth = waterDepth * clamp( 1.0f + ( vNormal.x - vNormal.y ) * 2.0f, 0.5f, 1.5f );
+	fFresnel *= i.fRefractDepthEncoded > 0.5f ? smoothstep( 0.0f, 0.057f, waveDepth )
+		: saturate( ( waterFogDepthValue - 0.05f ) * 20.0f );
+#else
 	fFresnel *= saturate( ( waterFogDepthValue - 0.05f ) * 20.0f );
+#endif
 #endif
 
 
@@ -361,7 +436,19 @@ void DrawWater( in DrawWater_params_t i,
 #endif
 #else
 	float waterFogFactor = saturate( ( i.vProjPos.z - i.fWaterFogStart ) / i.fWaterFogEndMinusStart );
-	vRefractColor = lerp( vRefractColor, i.waterFogColor * LINEAR_LIGHT_SCALE, waterFogFactor );
+#if !FLOWMAP && !BLURRY_REFRACT
+	if ( i.fRefractDepthEncoded > 0.5f )
+	{
+		const float3 segment = i.vWorldPos - i.vEyePos;
+		const float len = max( length( segment ), 0.001f );
+		const float depth = ( len - i.fWaterFogStart ) / max( i.fWaterFogEndMinusStart, 1.0f );
+		const float3 T = MeridianTransmission( depth * i.vBodyLight.z, i.vWaterKind.xyz );
+		const float3 scatter = MeridianScatter( g_LinearFogColor.rgb, segment.z / len, i.vWaterKind.w );
+		vRefractColor.rgb = lerp( scatter, vRefractColor.rgb, T );
+	}
+	else
+#endif
+		vRefractColor = lerp( vRefractColor, i.waterFogColor * LINEAR_LIGHT_SCALE, waterFogFactor );
 #endif
 
 #if BASETEXTURE
@@ -419,6 +506,14 @@ void DrawWater( in DrawWater_params_t i,
 #endif
 
 #if ABOVEWATER
+#if defined( MERIDIAN_SEA )
+	// Planar views already include the distance to the reflected
+	// geometry and sky. Near the horizon prefer that view over an
+	// increasingly unreliable depth from the end of the world mesh.
+	float3 seaColor = result.rgb;
+	float seaBlend = farWater * saturate( 1.5f - 12.0f * abs( vEyeVectN.z ) );
+	result.rgb = lerp( result.rgb, vReflectColor.rgb, seaBlend * saturate( g_Sea.y - 1.0f ) );
+#endif
 	// HL2RPM (Phase 6): Direct Linear HDR GGX Sun/Moon Specular Sparkle on sunlit ripples (gated by SkyVis!)
 #if !defined(SHADER_MODEL_PS_2_0)
 	if ( i.vSunLightDir.w > 0.001f )
@@ -445,20 +540,6 @@ void DrawWater( in DrawWater_params_t i,
 		result.rgb += min( i.vSunLightCol.rgb * ( D * Fspec * NdotL * 0.25f * flSkyVis * flSunShadowGate * shoreMask ), 12.0f );
 	}
 #endif
-	// HL2RPM: foam where the water is shallow - along the shore and around whatever stands in it
-	// (with the deferred renderer the refraction alpha is the depth under the surface), broken up
-	// by the waves (the slopes of the normal map, which scrolls with the water)
-	// (its color is the sky and sun light of the moment, in the light under the surface here -
-	// vBodyLight; it used to take the reflection tint - a register nobody sets on water without
-	// a reflection: red rims around every puddle of demo_map)
-	if ( i.fRefractDepthEncoded > 0.5f )
-	{
-		const float flDepthUnits = flRefractAlpha * flRefractAlpha * 1024.0f;
-		const float flShore = saturate( 1.0f - flDepthUnits / 8.0f );
-		const float flTurb = saturate( length( vNormal.xy ) * 4.0f );
-		const float flFoam = flShore * saturate( flTurb + flShore * 0.5f - 0.3f );
-		result.rgb = lerp( result.rgb, i.vFoamColor.rgb * saturate( dot( vBodyLight, float3( 0.3f, 0.59f, 0.11f ) ) ), flFoam * i.vFoamColor.a );
-	}
 #endif
 
 	// HL2RPM: r_deferred_water_debugview (2 = the reflection's share, 3 = N.V / normal z / eye z,
@@ -466,11 +547,29 @@ void DrawWater( in DrawWater_params_t i,
 	if ( i.vBodyLight.w > 1.5f )
 		result.rgb = ( i.vBodyLight.w > 4.5f ) ? waterFogDepthValue : ( ( i.vBodyLight.w > 3.5f ) ? vBodyLight * 0.5f
 			: ( ( i.vBodyLight.w > 2.5f ) ? float3( fNdotV, vNormal.z, vEyeVect.z ) : fFresnel ) );
+#if defined( MERIDIAN_SEA )
+	if ( g_Sea.w > 0.5f )
+		result.rgb = ( g_Sea.w > 4.5f ) ? seaColor :
+			( g_Sea.w > 3.5f ) ? seaBlend.xxx : ( g_Sea.w > 2.5f ) ?
+			float3( saturate( seaDistance * 0.5f ), i.vRainWave.w > 1.0f ? 1.0f : 0.0f, 0 ) :
+			( g_Sea.w > 1.5f ) ? vUnwarpedRefract.aaa : vReflectColor.rgb;
+#endif
 
 #if (PIXELFOGTYPE == PIXEL_FOG_TYPE_RANGE)
 	fogFactor = CalcRangeFogFactorNonFixedFunction( i.vWorldPos, i.vEyePos, i.pixelFogParams.z, i.pixelFogParams.x, i.pixelFogParams.w );
 	if ( i.fRefractDepthEncoded > 0.5f )
+#if !ABOVEWATER && !FLOWMAP && !BLURRY_REFRACT
+		// The underwater optical path has already been integrated up to
+		// the exit point. A second layer produces a flat, dark horizon.
+		fogFactor = 0.0f;
+#else
 		fogFactor *= fogFactor;
+#if defined( MERIDIAN_SEA )
+	// Fog must not restart at the edge of world water. At glancing
+	// angles the fogged reflection already covers the entire pixel.
+	fogFactor *= 1.0f - seaBlend * saturate( g_Sea.y );
+#endif
+#endif
 #elif ABOVEWATER
 	fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, i.pixelFogParams, i.vEyePos, i.vWorldPos, 0 );
 #else

@@ -60,10 +60,13 @@ VS_OUTPUT main( const VS_INPUT In )
 	// streak = motion blur of a falling drop; far drops get at least ~1 pixel wide
 	// and fade instead, so they don't shimmer
 	float width = g_vecWind.w * In.vRandom.y;
-	float minWidth = dist * 0.0016;
+	// Bound angular width and shutter length close to the camera. A
+	// droplet centimetres from the eye must not span the whole screen.
+	width = min( width, dist * 0.0042 );
+	float minWidth = dist * 0.00185;
 	float widthFade = saturate( width / max( minWidth, 1e-3 ) );
 	width = max( width, minWidth );
-	float len = speed * g_vecWind.z * In.vRandom.y + 6.0;
+	float len = min( speed * g_vecWind.z * In.vRandom.y + 2.6, dist * 0.060 );
 
 	float3 pos = p + side * ( In.vCorner.x - 0.5 ) * width + axis * ( In.vCorner.y - 0.5 ) * len;
 
@@ -71,7 +74,10 @@ VS_OUTPUT main( const VS_INPUT In )
 	Out.vCorner = In.vCorner;
 	Out.vWorldPos = pos;
 
-	float nearFade = saturate( ( dist - 24.0 ) / 60.0 );
+	float nearFade = smoothstep( 42.0, 116.0, dist );
+	// The top lid lies closer than the horizontal cutoff. Fade there too.
+	float lid = ( p.z - boxMin.z ) / boxSize.z;
+	nearFade *= smoothstep( 0.0, 0.12, min( lid, 1.0 - lid ) );
 	float farFade = saturate( ( g_vecRain.y * 0.48 - dist ) / ( g_vecRain.y * 0.2 ) );
 	Out.vFade = float2( nearFade * farFade * widthFade, In.vRandom.w );
 

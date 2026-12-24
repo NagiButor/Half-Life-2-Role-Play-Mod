@@ -14,7 +14,7 @@ static ConVar r_weather_motes_box( "r_weather_motes_box", "360", 0, "Dust motes:
 static ConVar r_weather_motes_size( "r_weather_motes_size", "0.22", 0, "Dust motes: size of a mote (units)", true, 0.02f, true, 4.0f );
 static ConVar r_weather_motes_minsize( "r_weather_motes_minsize", "0.0036", 0, "Dust motes: smallest size on screen, per unit of distance (0.0036 is about 2 pixels at 1600 wide)", true, 0.0005f, true, 0.05f );
 static ConVar r_weather_motes_intensity( "r_weather_motes_intensity", "0.8", 0, "Dust motes: brightness in the sun", true, 0.0f, true, 10.0f );
-static ConVar r_weather_motes_outdoor( "r_weather_motes_outdoor", "0.08", 0, "Dust motes: brightness outdoors relative to indoors (the bright air hides them)", true, 0.0f, true, 1.0f );
+static ConVar r_weather_motes_outdoor( "r_weather_motes_outdoor", "0.012", 0, "Dust motes: brightness outdoors relative to indoors (the bright air hides them)", true, 0.0f, true, 1.0f );
 static ConVar r_weather_motes_speed( "r_weather_motes_speed", "1", 0, "Dust motes: drift speed", true, 0.0f, true, 10.0f );
 static ConVar r_weather_motes_g( "r_weather_motes_g", "0.55", 0, "Dust motes: forward scattering (0 = the same from every side, toward 1 = only looking toward the sun)", true, 0.0f, true, 0.95f );
 static ConVar r_weather_motes_density( "r_weather_motes_density", "1", 0, "Dust motes: share of the motes drawn (0..1)", true, 0.0f, true, 1.0f );
@@ -44,7 +44,7 @@ BEGIN_VS_SHADER( WEATHER_MOTES, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		SHADOW_STATE
 		{
@@ -106,7 +106,10 @@ BEGIN_VS_SHADER( WEATHER_MOTES, "" )
 			CommitShadowProjectionConstants_Ortho_Composite( pShaderAPI, SHADOW_NUM_CASCADES, 2 );
 			pShaderAPI->SetPixelShaderConstant( 58, light.diff.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 65, w.matRainMap.Base(), 3, true );
-			const float flLight[4] = { 24.0f / GetRainMapDepthRangeMotes( w ) + w.vecRainMapParams.x, r_weather_motes_intensity.GetFloat(),
+			// Moist air and bright overcast hide airborne dust. Keep the
+			// visible specks in shafts through covered windows.
+			const float mist = 1.0f - clamp( w.vecRainParams.x * 1.6f, 0.0f, 1.0f );
+			const float flLight[4] = { 24.0f / GetRainMapDepthRangeMotes( w ) + w.vecRainMapParams.x, r_weather_motes_intensity.GetFloat() * mist,
 				bRainMap ? 1.0f : 0.0f, r_weather_motes_outdoor.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( 68, flLight, 1, true );
 			// (the sky in sight at the camera, from the GI probes: 1 in the open, 0 in a closed room)

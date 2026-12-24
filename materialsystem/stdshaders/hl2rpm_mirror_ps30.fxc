@@ -16,8 +16,10 @@
 // DYNAMIC:		"HAS_PUDDLE"			"0..1"
 // DYNAMIC:		"HAS_SSGI"				"0..1"
 // DYNAMIC:		"HAS_FOG"				"0..1"
-// SKIP:		($PASS != 2) && ($HAS_LOCAL_CUBEMAP || $HAS_SSR || $HAS_PUDDLE || $HAS_SSGI || $HAS_FOG)
+// DYNAMIC:		"PACKED_DEPTH"			"0..1"
+// SKIP:		($PASS != 2) && ($HAS_LOCAL_CUBEMAP || $HAS_SSR || $HAS_PUDDLE || $HAS_SSGI || $HAS_FOG || $PACKED_DEPTH)
 
+#include "meridian_coverage_fxc.h"
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ibl_fxc.h"
@@ -50,7 +52,18 @@ sampler sSSRRaw					: register( s7 ); // Half-Res Unblurred Premultiplied SSR (_
 sampler sSSRBlur				: register( s8 ); // Half-Res Blurred Premultiplied Glossy SSR (_rt_hl2rpm_ssr_blur)
 #endif
 #if HAS_LOCAL_CUBEMAP
-samplerCUBE sLocalCube			: register( s9 ); // Local env_cubemap (HW sRGB read)
+samplerCUBE sLocalCube			: register( s9 ); // BSP or first time slot
+samplerCUBE sLocalCubeB			: register( s13 );
+const float4 g_probeOrigin		: register( c48 ); // blend between times
+const float4 g_probeMin			: register( c49 ); // parallax correction
+const float4 g_probeMax			: register( c50 ); // confidence
+const float4 g_probeOptions		: register( c51 ); // LDR, max mip, debug, time slots
+samplerCUBE sPreviousCube		: register( s14 );
+samplerCUBE sPreviousCubeB		: register( s15 );
+const float4 g_prevOrigin		: register( c52 );
+const float4 g_prevMin			: register( c53 );
+const float4 g_prevMax			: register( c54 );
+const float4 g_prevOptions		: register( c55 );
 #endif
 #if HAS_PUDDLE
 sampler sPuddleRefl				: register( s10 ); // Half-Res Linear FP16 HDR Planar Puddle Reflection
@@ -75,7 +88,7 @@ const float4 g_matWorldToScreen[4]	: register( c8 ); // world -> main view scree
 const float4 g_vecSSR				: register( c12 ); // x steps (0=off), y mirrorRough, z maxGlossyRough, w PBR debug
 const float4 g_vecMirror			: register( c13 ); // x strength, y glassFacade F0, z refl debug, w time
 const float4 g_matWorldToPuddleRefl[4] : register( c14 ); // world -> planar puddle refl UV (c14..c17)
-const float4 g_vecPuddlePlanar		: register( c18 ); // x planeZ, y valid (0/1), z invW, w invH
+const float4 g_vecPuddlePlanar		: register( c18 ); // x planeZ, y reflection weight (0..1), z invW, w invH
 const float4 g_vecSSGI				: register( c19 ); // x intensity (0=off), yz 1/wQuarter 1/hQuarter, w unused
 const float4 g_vecMip1SB			: register( c20 ); // xy scale, zw bias for Mip 1 (or 1,1,0,0 fallback)
 const float4 g_vecMip1Lim			: register( c21 ); // xy min, zw max clamp for Mip 1
@@ -91,6 +104,12 @@ const float4 g_vecFogLightDir		: register( c36 ); // xyz pre-lightning sky light
 const float4 g_vecFogLightCol		: register( c37 ); // rgb pre-lightning sky light diff, w flNightFactor
 const float4 g_vecAerialParams		: register( c38 ); // x density/1000u, y falloff/1000u, z start dist, w 1/ramp
 const float4 g_vecAerialCtrl		: register( c39 ); // x camSky, y ssaoUVScale (0 if skyvis off), z flSkyMatch, w indoorFloor
+const float4 g_Panorama : register( c56 );
+const float4 g_MapColor : register( c57 );
+const float4 g_MapSky   : register( c58 );
+const float4 g_MapSpans : register( c59 );
+const float4 g_MapMix   : register( c60 );
+#include "meridian_fog_fxc.h"
 const float4 g_vecSkyAtmo0			: register( c40 ); // xy lightH, z skyExposure, w skyViewValid
 const float4 g_vecSkyAtmo1			: register( c41 ); // rgb skyColorScale, w flSkyDesaturation
 const float4 g_vecSkyAtmo2			: register( c42 ); // rgb skyAmbientHorizon, w flSkyBrightness
@@ -219,6 +238,7 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 
 	const float wAerial = tauAerial / tauTotal;
 	float3 fogColor = lerp( heightColor, aerialColor, wAerial );
+	fogColor = g_Panorama.w > 0.0 ? g_Panorama.xyz * 1.45 : fogColor;
 	fogColor *= lerp( 0.16f, 1.0f, outdoorMask );
 
 	outFogColor = fogColor;
@@ -266,7 +286,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
 	// Ground pixels >=90% covered by Planar Puddle reflection (incl. gentle raindrop ripples) skip Half-Res SSR
-	if ( g_vecPuddlePlanar.y > 0.5f && !IsGBufferNoPuddle( vecNormalCtrl.a ) && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && flRough < 0.088f && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
+	if ( g_vecPuddlePlanar.y >= 0.95f && !IsGBufferNoPuddle( vecNormalCtrl.a ) && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && vecNormalCtrl.b <= ( 3.5f / 255.0f ) && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
 		clip( -1 );
 
 	const float3 V = normalize( -In.vecWorldRay );
@@ -313,7 +333,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			const float2 hUVHalf = min( hitUV, 1.0f - 0.5f * g_vecAux.yz ) * g_vecAux.x;
 			hAOSky = tex2Dlod( sSSAO, float4( hUVHalf, 0.0f, 0.0f ) ).rg;
 		}
-		const float hSpecOcc = ComputeSpecularOcclusion( hNdotV, saturate( hAOSky.x * hAlb.a ), hRough );
+		const float hSpecOcc = ComputeSpecularOcclusion( hNdotV, saturate( hAOSky.x * GBufferAO( hNormCtrl.a, hAlb.a, hMat.b ) ), hRough );
 		float3 hSkySpec;
 		if ( g_vecIndoorEnv.w > 0.5f )
 		{
@@ -427,6 +447,10 @@ float4 main( const PS_INPUT In ) : COLOR
 
 #else
 // ============================================================================
+#if HAS_LOCAL_CUBEMAP
+#include "deferred_local_probe_fxc.h"
+#endif
+
 // PASS 2: Full-Res Unified Specular IBL + Local Cubemap + 2-Tier SSR Resolve
 //         (Blend ONE, ONE directly onto _rt_hl2rpm_scene!)
 // ============================================================================
@@ -455,8 +479,10 @@ float4 main( const PS_INPUT In ) : COLOR
 			float3 skyFogCol;
 			float skyFogA;
 			EvalFusedWeatherFog( In.vecWorldRay, depth, true, 1.0f, skyFogCol, skyFogA );
-			clip( skyFogA - 1e-5f );
-			return float4( skyFogCol * skyFogA, 1.0f - skyFogA );
+			const float4 layer = MeridianBlendFog( float4( skyFogCol * skyFogA, 1.0f - skyFogA ),
+				length( In.vecWorldRay ) * depth, true );
+			clip( ( 1.0f - layer.a ) - 1e-5f );
+			return layer;
 		}
 #endif
 		clip( -1 );
@@ -465,24 +491,24 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	// Wet micro-bump damping & Specular AA already execute in weather_wet_gbuf_ps30; keeping PASS=2 free of
 	// pre-clip ddx/ddy gradients preserves full GM107 warp occupancy (<= r20).
-	const float flRough = clamp( vecNormalCtrl.b, 0.025f, 1.0f );
+	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
 
 	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0.0f, 0.0f ) ); // Linear Albedo + Material AO
 	const float3 flAlbedo = gbufA.rgb;
-	const float flMatAO = gbufA.a;
 
 	const float4 gbufM = tex2Dlod( sMaterial, float4( In.vTexCoord, 0.0f, 0.0f ) );
+	const float flMatAO = GBufferAO( vecNormalCtrl.a, gbufA.a, gbufM.b );
 	const float flMetalness = gbufM.r;
 	const float flBaseF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? g_vecMirror.y : ( gbufM.g * 0.08f );
-#if HAS_PUDDLE
+	// The water film stays on the surface when the dominant plane changes
+	// or when planar reflections are disabled on lower-end hardware.
 	// Standing water puddles use physically plausible water reflectance (IOR 1.33 -> F0 = 0.02..0.03)
-	const float flPuddleMask = ( iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.05f )
-		? ( smoothstep( 0.085f, 0.042f, flRough ) * smoothstep( 0.92f, 0.97f, N.z ) )
+	// Codes 3..9 are emitted only by WEATHER_WET_GBUF. Polished indoor
+	// floors must never pick up the outdoor planar render target.
+	const float flPuddleMask = ( !bNoPuddle && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.25f )
+		? saturate( ( 10.0f - vecNormalCtrl.b * 255.0f ) / 7.0f ) * smoothstep( 0.94f, 0.98f, N.z )
 		: 0.0f;
 	const float flDielectricF0 = lerp( flBaseF0, 0.022f, flPuddleMask );
-#else
-	const float flDielectricF0 = flBaseF0;
-#endif
 
 	const bool bViewmodel = ( depth < 2.5f );
 	float2 aoSky = float2( 1.0f, 1.0f );
@@ -490,6 +516,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float2 hTex = g_vecAux.yz;
 		const float2 uvHalf = min( In.vTexCoord, 1.0f - 0.5f * hTex ) * g_vecAux.x;
+#if PACKED_DEPTH
+		if ( !bViewmodel )
+			aoSky = MeridianCoverage( sSSAO, In.vTexCoord, depth, hTex, g_vecAux.x );
+		else
+			aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0, 0 ) ).rg;
+#else
 		[branch]
 		if ( !bViewmodel && g_vecDepthMipInfo.z > 4.0f )
 		{
@@ -552,6 +584,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		{
 			aoSky = tex2Dlod( sSSAO, float4( uvHalf, 0.0f, 0.0f ) ).rg;
 		}
+#endif
 	}
 	const float flSkyVis = bViewmodel ? max( aoSky.y, g_vecCamFwd.w ) : aoSky.y;
 	const float flTotalAO = saturate( aoSky.x * flMatAO );
@@ -583,40 +616,34 @@ float4 main( const PS_INPUT In ) : COLOR
 		skySpec = lerp( g_vecGround.rgb, skyFb, smoothstep( -flSoft, flSoft, R.z ) );
 	}
 
-	// 2. Indoor Specular IBL + Local env_cubemap (when live 360° EnvProbe IBL is active, g_vecIndoorEnv.w > 1.5,
-	//    skySpec already holds the true real-time 360° room/wall/floor/sky environment!)
-	float3 envSpec;
-	if ( g_vecIndoorEnv.w > 1.5f )
-	{
-		envSpec = skySpec;
-	}
-	else
-	{
-		float3 indoorSpec = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( R.z * 0.5f + 0.5f ) );
-		envSpec = lerp( indoorSpec, skySpec, flSkyVis );
+	// 2. Indirect specular. The camera probe, local box and SSR are
+	// independent layers. Outside the measured room fall back to the sky.
+	const float3 indoorSpec = g_vecIndoorEnv.rgb * lerp( 0.55f, 1.15f, saturate( R.z * 0.5f + 0.5f ) );
+	float3 envSpec = lerp( indoorSpec, skySpec, g_vecIndoorEnv.w > 1.5f ? 1.0f : flSkyVis );
 #if HAS_LOCAL_CUBEMAP
+	{
+		const float3 P = g_vecViewOrigin + In.vecWorldRay * depth;
+		float4 local = LocalReflection( P, R, flRough, flSkyVis, sLocalCube, sLocalCubeB,
+			g_probeOrigin, g_probeMin, g_probeMax, g_probeOptions,
+			g_vecSkyZenith.w, g_vecIndoorEnv.w > 1.5f ? 0.35f : 0.82f );
+		[branch] if ( g_prevMax.w > 0.001f )
 		{
-			const float3 rawCube = texCUBElod( sLocalCube, float4( R, flRough * 5.0f ) ).rgb;
-			// Guard against unbuilt/missing-material Source error-magenta (#FF00FF), dim linear & grey-blended mip averages
-			const float flCubeMinRB = min( rawCube.r, rawCube.b );
-			if ( !( flCubeMinRB > rawCube.g * 1.80f + 0.03f ) )
-			{
-				const float3 localCube = rawCube * g_vecSkyZenith.w;
-				const float flCubeWeight = lerp( 0.78f, ( 1.0f - smoothstep( 0.15f, 0.55f, R.z ) ) * 0.72f, flSkyVis );
-				envSpec = lerp( envSpec, localCube, flCubeWeight );
-			}
+			local += LocalReflection( P, R, flRough, flSkyVis, sPreviousCube, sPreviousCubeB,
+				g_prevOrigin, g_prevMin, g_prevMax, g_prevOptions,
+				g_vecSkyZenith.w, g_vecIndoorEnv.w > 1.5f ? 0.35f : 0.82f );
 		}
-#endif
+		if ( g_probeOptions.z > 0.5f )
+			return float4( local.rgb, 1.0f );
+		envSpec = envSpec * ( 1.0f - saturate( local.a ) ) + local.rgb;
 	}
+#endif
 
 	// 2.5. Half-Res Linear HDR Planar Reflection for standing puddles & slick puddle rims ONLY!
 	float flPlanarMask = 0.0f;
 	float flPlanarHit = 0.0f;
 #if HAS_PUDDLE
 	float3 planarEnv = envSpec;
-	const float flHorizGround = smoothstep( 0.90f, 0.97f, N.z );
-	const float flWetGroundRough = 1.0f - smoothstep( 0.065f, 0.22f, flRough );
-	const float flGroundPlanarCand = ( !bNoPuddle && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.35f ) ? ( flHorizGround * flWetGroundRough ) : 0.0f;
+	const float flGroundPlanarCand = flPuddleMask * g_vecPuddlePlanar.y;
 	[branch]
 	if ( flGroundPlanarCand > 0.005f && !bViewmodel )
 	{
@@ -635,32 +662,15 @@ float4 main( const PS_INPUT In ) : COLOR
 				const float2 uvRaw = float2(
 					dot( g_matWorldToPuddleRefl[0], p4 ),
 					dot( g_matWorldToPuddleRefl[1], p4 ) ) / wRefl;
-				if ( all( uvRaw >= -0.05f ) && all( uvRaw <= 1.05f ) )
+				if ( all( uvRaw >= 0 ) && all( uvRaw <= 1 ) )
 				{
-					const float2 uvRefl = saturate( uvRaw );
-					float4 pTap;
-					[branch]
-					if ( flRough <= 0.055f )
-					{
-						pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) );
-					}
-					else
-					{
-						// Deterministic compact 5-tap bilinear diagonal cross (max 5.0 half-res px, zero IGN rotation boil on wet puddle rims)
-						const float flBlurRad = saturate( ( flRough - 0.045f ) * ( 1.0f / 0.36f ) );
-						const float2 blurUV = g_vecPuddlePlanar.zw * ( flBlurRad * flBlurRad * 3.5f + flBlurRad * 1.5f ) * 0.7071f;
-						const float2 ax = float2(  blurUV.x, blurUV.y );
-						const float2 ay = float2( -blurUV.x, blurUV.y );
-						pTap = tex2Dlod( sPuddleRefl, float4( uvRefl, 0.0f, 0.0f ) ) * 0.32f
-							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl + ax ), 0.0f, 0.0f ) ) * 0.17f
-							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl - ax ), 0.0f, 0.0f ) ) * 0.17f
-							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl + ay ), 0.0f, 0.0f ) ) * 0.17f
-							+ tex2Dlod( sPuddleRefl, float4( saturate( uvRefl - ay ), 0.0f, 0.0f ) ) * 0.17f;
-					}
+					const float2 edge = min( uvRaw, 1.0f - uvRaw );
+					const float fade = smoothstep( 0.0f, 0.04f, min( edge.x, edge.y ) );
+					float4 pTap = tex2Dlod( sPuddleRefl, float4( uvRaw, 0, 0 ) );
 					const float a = saturate( pTap.a );
 					// Premultiplied-over blend onto linear FP16 Sky IBL (zero dark halo on bilinear rooftop edges!)
 					planarEnv = envSpec * ( 1.0f - a ) + min( max( pTap.rgb, 0.0f ), 12.0f );
-					flPlanarMask = flGroundPlanarCand * flHeightMatch;
+					flPlanarMask = flGroundPlanarCand * flHeightMatch * fade;
 					flPlanarHit = a;
 				}
 			}
@@ -758,14 +768,13 @@ float4 main( const PS_INPUT In ) : COLOR
 #endif
 #if HAS_PUDDLE
 	const float3 finalEnv = lerp( ssrEnv, planarEnv, flPlanarMask );
+#else
+	const float3 finalEnv = ssrEnv;
+#endif
 	const float flOm = saturate( 1.0f - NdotV );
 	const float flGrazing3 = flOm * flOm * flOm;
 	const float flPuddleBoost = flPuddleMask * ( 0.06f * flGrazing3 );
 	const float3 F_eff = lerp( F_env, saturate( F_env + flPuddleBoost ), flPuddleMask );
-#else
-	const float3 finalEnv = ssrEnv;
-	const float3 F_eff = F_env;
-#endif
 	float3 specOut = ( g_vecSSR.w > 1.5f ) ? 0.0f : ( finalEnv * F_eff * energyComp * flSpecOcc * g_vecMirror.x );
 
 #if HAS_SSGI
@@ -842,8 +851,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		float3 fogCol;
 		float fogA;
 		EvalFusedWeatherFog( In.vecWorldRay, depth, false, aoSky.y, fogCol, fogA );
-		const float invFog = 1.0f - fogA;
-		return float4( outSpec * invFog + fogCol * fogA, invFog );
+		const float4 layer = MeridianBlendFog( float4( fogCol * fogA, 1.0f - fogA ),
+			length( In.vecWorldRay ) * depth, false );
+		return float4( outSpec * layer.a + layer.rgb, layer.a );
 	}
 #endif
 	return float4( outSpec, 1.0f );

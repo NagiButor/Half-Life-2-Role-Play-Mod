@@ -1,0 +1,9 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather_skyprofile; sv_world_status; cl_weather_state; r_hl2rpm_exposure_debug 0; setpos -276 -8828 -268; setang 0 180 0; mat_info; sv_world_status
+shot|setpos -276 -8828 -268; setang 0 180 0; echo BENCH_arrival
+shot|setpos -704 -7744 -255; setang 0 90 0; echo BENCH_base
+shot|setpos 744 -2992 55; setang 0 90 0; echo BENCH_gate
+shot|setpos 3168 -32 145; setang 0 170 0; echo BENCH_supply
+shot|setpos 3153 390 182; setang 0 94 0; echo BENCH_ramp
+shot|setpos -664 5178 188; setang 0 268 0; echo BENCH_yard
+shot|setpos -3176 2672 206; setang 3 20 0; echo BENCH_drive
+shot|setpos 1000 -2300 790; setang 7 90 0; echo BENCH_fly

@@ -43,11 +43,6 @@ enum
 };
 bool DeferredPOM_GetDecalRelief( const char *pszBaseTexture, int iKind, const char **ppszNormalHeight );
 
-// Glass in a texture (the windows of a facade texture): a gloss map ($phong_map) of its envmap mask -
-// the alpha of the texture (inverted: $basealphaenvmapmask) or its red ($envmapmask) - flGlass where
-// it mirrors, flGloss elsewhere. False = no glass in the mask, or unreadable.
-bool DeferredPOM_GetGlassGloss( const char *pszTexture, bool bAlpha, bool bInvert, float flGloss, float flGlass, const char **ppszGloss );
-
 // (the textures and their regenerators; before the material system goes)
 void DeferredPOM_Shutdown();
 

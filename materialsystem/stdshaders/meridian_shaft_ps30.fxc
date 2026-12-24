@@ -1,0 +1,68 @@
+// Static branches have different output layouts. The blur works in
+// optical distance layers, before either side of a silhouette is selected.
+// STATIC: "RESOLVE" "0..1"
+
+#include "common_ps_fxc.h"
+#include "meridian_shaft_ranges.h"
+
+sampler sNear : register(s0);
+sampler sFar : register(s1);
+sampler sDepth : register(s2);
+
+const float4 g_vecParams : register(c0); // texel step xy (filter) or reciprocal distance x (resolve)
+const float3 g_vecRadiance : register(c1);
+const float4 g_vecSunClip : register(c2); // pixel xy, scaled homogeneous w for each axis
+
+struct PS_IN
+{
+	float2 uv : TEXCOORD0;
+	float3 ray : TEXCOORD1;
+};
+
+#if RESOLVE
+float4 main( const PS_IN i ) : COLOR
+{
+	float depth = tex2Dlod( sDepth, float4( i.uv, 0, 0 ) ).x;
+	// The weapon uses a compressed depth range. Only open sky sees
+	// the complete column. Nearer surfaces receive partial intervals.
+	float fraction = ( depth <= 0.1 ) ? 1.0 : saturate( depth * length( i.ray ) * g_vecParams.x );
+	float4 invSize = exp2( -SHAFT_LOG_STRIDE * float4( 0, 1, 2, 3 ) ) / SHAFT_FIRST;
+	float distance = ( fraction + SHAFT_FIRST * SHAFT_INV_GROWTH );
+	float4 a = saturate( distance * invSize - SHAFT_INV_GROWTH );
+	float4 b = saturate( distance * ( invSize * exp2( -4 * SHAFT_LOG_STRIDE ) ) - SHAFT_INV_GROWTH );
+	float4 nearField = tex2Dlod( sNear, float4( i.uv, 0, 0 ) );
+	float4 farField = tex2Dlod( sFar, float4( i.uv, 0, 0 ) );
+	float3 light = ( dot( a, nearField ) + dot( b, farField ) ) * g_vecRadiance;
+	float lum = dot( light, float3( 0.2126, 0.7152, 0.0722 ) );
+	return float4( light / ( 1.0 + 0.32 * lum ), 0 );
+}
+#else
+struct ShaftPair
+{
+	float4 nearField : COLOR0;
+	float4 farField : COLOR1;
+};
+
+// Nine-tap symmetric Gaussian (sigma 2), paired bilinear samples.
+float4 FilterShaft( sampler s, float2 uv, float2 stride )
+{
+	float2 d0 = 1.4073334 * stride;
+	float2 d1 = 3.2942150 * stride;
+	float4 a = tex2Dlod( s, float4( uv + d0, 0, 0 ) ) + tex2Dlod( s, float4( uv - d0, 0, 0 ) );
+	float4 b = tex2Dlod( s, float4( uv + d1, 0, 0 ) ) + tex2Dlod( s, float4( uv - d1, 0, 0 ) );
+	return a * 0.3040054 + b * 0.0939128 + tex2Dlod( s, float4( uv, 0, 0 ) ) * 0.2041636;
+}
+ShaftPair main( const PS_IN i )
+{
+	ShaftPair value;
+	// Longitudinal filtering reduces sampling noise without smearing
+	// light over the silhouettes of the neighbouring rafters.
+	float2 axis = g_vecSunClip.xy - i.uv * g_vecSunClip.zw;
+	float len2 = dot( axis, axis );
+	axis = len2 > 1e-6 ? axis * rsqrt( max( len2, 1e-6 ) ) : float2( 1, 0 );
+	float2 stride = g_vecParams.xy * ( g_vecParams.z > 0.5 ? float2( -axis.y, axis.x ) : axis );
+	value.nearField = FilterShaft( sNear, i.uv, stride );
+	value.farField = FilterShaft( sFar, i.uv, stride );
+	return value;
+}
+#endif

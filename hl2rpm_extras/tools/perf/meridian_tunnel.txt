@@ -1,0 +1,12 @@
+# ep2_outland_12, 4 s per angle. Walk on foot with normal collisions.
+|sv_cheats 1; cl_drawhud 1; cl_showfps 0; r_drawviewmodel 1; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; setpos -704 -7744 -318; setang 1 90 0; mat_info
+shot|setang 1 90 0; +forward; echo BENCH_mouth
+shot|setang -4 74 0; echo BENCH_fence
+shot,spin|-forward; setang -4 74 0; cl_weather_tour_spin_speed -40; cl_weather_tour_spin_pitch -4; sv_weather thunderstorm 8; echo BENCH_tree_turn
+shot|setang 6 -106 0; +forward; echo BENCH_return_rain
+shot|setang 4 -90 0; echo BENCH_shelter
+shot,spin|-forward; setang 4 -90 0; cl_weather_tour_spin_pitch 4; echo BENCH_tunnel_turn
+shot|setang -5 90 0; +forward; echo BENCH_storm_exit
+shot|setang -8 74 0; echo BENCH_storm_fence
+shot,spin|-forward; setang -8 74 0; cl_weather_tour_spin_speed 22; cl_weather_tour_spin_pitch -8; sv_timecycle_set_time 18.2; sv_weather fair 6; echo BENCH_after_storm
+shot,spin|setang 4 173 0; cl_weather_tour_spin_speed -22; cl_weather_tour_spin_pitch 4; echo BENCH_wet_sunset

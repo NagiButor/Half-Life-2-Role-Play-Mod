@@ -26,6 +26,8 @@
 #include "hl2rpm_save_format.h"
 #include "hl2rpm_save_adapter.h"
 
+struct RPMWorldParts;
+class RPMCachedMap;
 class CBaseEntity;
 class CBasePlayer;
 class CBaseTrigger;
@@ -169,7 +171,8 @@ private:
 	bool WriteGlobalChunk( CUtlBuffer &outBuf );
 	bool RestoreGlobalChunk( CUtlBuffer &inBuf );
 
-	bool WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVector<EHANDLE> *pExcludeCarried = NULL );
+	bool WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVector<EHANDLE> *pExcludeCarried = NULL,
+		RPMWorldParts *separate = NULL );
 	bool RestoreMapState( CUtlBuffer &inBuf );
 
 	bool WritePlayerStateToStruct( CBasePlayer *pPlayer, SavedPlayerBlob_t &outPlayer, const CRPMEntityRemapTable *pMapRemap );
@@ -177,7 +180,6 @@ private:
 	bool DeserializePlayerStruct( CUtlBuffer &inBuf, SavedPlayerBlob_t &outPlayer );
 	void ApplyPlayerStructToLivePlayer( CBasePlayer *pPlayer, const SavedPlayerBlob_t &inPlayer );
 
-	void WriteHistoryChunk( CUtlBuffer &outBuf, const char *pszExcludeCurrentMap );
 	bool ReadHistoryChunk( CUtlBuffer &inBuf );
 
 	void SaveMapBlobToSessionDisk( const char *pszMapName, const CUtlBuffer &blob );
@@ -216,7 +218,7 @@ private:
 	bool								m_bCapturedBSPEntitiesThisLevel;
 
 	// Session cache of visited maps (<bareMapName> -> .rpmhl1 bytes)
-	CUtlDict<CUtlBuffer *, int>			m_SessionMapCache;
+	CUtlDict<RPMCachedMap *, int>			m_SessionMapCache;
 
 	// Playtime tracking
 	float								m_flAccumulatedPlaytimeSec;

@@ -7,6 +7,10 @@
 //=============================================================================//
 #include "cbase.h"
 #include "hl2rpm_save_client.h"
+#include "bitmap/tgawriter.h"
+#include "tier1/callqueue.h"
+#include "hl2rpm_gpuprof_d3d.h"
+#include "deferred/cdeferred_manager_client.h"
 #include "igamesystem.h"
 #include "iviewrender.h"
 #include "ienginevgui.h"
@@ -199,20 +203,13 @@ void HL2RPMSaveClient_OnEnterPauseMenu()
 	s_bPauseThumbValid = true;
 }
 
-static void SaveActiveShellsToSlot( const char *pszSlot )
+static void CollectActiveShells( CUtlBuffer &outBuf )
 {
-	if ( !pszSlot || !pszSlot[0] || !g_pFullFileSystem || !tempents || !engine )
+	if ( !tempents || !engine )
 		return;
-
-	CFmtStr relShells( "SAVE/%s%s", pszSlot, HL2RPM_SHELLS_EXT );
 	CUtlVector<RPMSavedShell_t> shells;
 	tempents->CollectActiveShells( shells );
-	if ( shells.Count() <= 0 )
-	{
-		if ( g_pFullFileSystem->FileExists( relShells.Access(), "MOD" ) )
-			g_pFullFileSystem->RemoveFile( relShells.Access(), "MOD" );
-		return;
-	}
+	if ( !shells.Count() ) return;
 
 	char szMap[64];
 	memset( szMap, 0, sizeof( szMap ) );
@@ -223,14 +220,193 @@ static void SaveActiveShellsToSlot( const char *pszSlot )
 		Q_strlower( szMap );
 	}
 
-	CUtlBuffer outBuf;
 	outBuf.PutUnsignedInt( HL2RPM_SHELLS_REPLAY_MAGIC );
 	outBuf.PutUnsignedInt( 1u );
 	outBuf.Put( szMap, sizeof( szMap ) );
 	outBuf.PutUnsignedInt( (uint32)shells.Count() );
 	outBuf.Put( shells.Base(), shells.Count() * (int)sizeof( RPMSavedShell_t ) );
+}
 
-	g_pFullFileSystem->WriteFile( relShells.Access(), "MOD", outBuf );
+// Only two checkpoint types can be outstanding: an ordinary save and a
+// dangerous one waiting for the server to confirm survival. Hold their sidecar
+// data in memory so a slow disk cannot shift a thumbnail by several seconds.
+struct SavePreview_t
+{
+	int serial;
+	bool requested;
+	char slot[128];
+	CUtlBuffer shells;
+	CUtlBuffer tga;
+
+	void Reset()
+	{
+		serial = 0;
+		requested = false;
+		slot[0] = 0;
+		shells.Purge();
+		tga.Purge();
+	}
+
+	void PublishImage()
+	{
+		const int bytes = tga.TellPut();
+		if ( slot[0] && bytes > 0 )
+		{
+			CFmtStr name( "//MOD/SAVE/%s.tga", slot );
+			g_pFullFileSystem->AsyncWrite( name.Access(), tga.Detach(), bytes, true );
+		}
+	}
+};
+static SavePreview_t s_previews[2];
+
+static SavePreview_t &BeginPreview( int serial, uint32 flags )
+{
+	SavePreview_t &p = s_previews[( flags & RPMSAVE_FLAG_DANGEROUS ) ? 1 : 0];
+	p.Reset();
+	p.serial = serial;
+	CollectActiveShells( p.shells );
+	p.requested = engine->IsInGame() && !engine->IsPaused() &&
+		GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	return p;
+}
+
+CON_COMMAND_F( rpm_save_stage, "Stage the frame belonging to this checkpoint", FCVAR_HIDDEN )
+{
+	if ( args.ArgC() == 3 && Q_atoi( args[1] ) > 0 && engine->IsInGame() )
+		BeginPreview( Q_atoi( args[1] ), Q_atoi( args[2] ) );
+}
+
+static bool ValidThumbSlot( const char *name )
+{
+	if ( !name || !name[0] )
+		return false;
+	for ( size_t i = 0; name[i]; ++i )
+	{
+		const char c = name[i];
+		if ( i >= sizeof( s_previews[0].slot ) - 1 || !( ( c >= '0' && c <= '9' ) ||
+			( c >= 'a' && c <= 'z' ) || ( c >= 'A' && c <= 'Z' ) || c == '-' || c == '_' ) )
+			return false;
+	}
+	return true;
+}
+
+static ConVar r_hl2rpm_thumbnail_async( "r_hl2rpm_thumbnail_async", "1", FCVAR_NONE,
+	"Capture save thumbnails with a nonblocking D3D9 readback. 0 uses the material system." );
+
+namespace
+{
+enum CaptureState { CAPTURE_IDLE, CAPTURE_QUEUED, CAPTURE_POLL, CAPTURE_READY, CAPTURE_FALLBACK };
+struct ThumbnailRead_t
+{
+	CInterlockedInt status;
+	int step;
+	Rect_t src;
+	unsigned char rgb[HL2RPM_THUMB_WIDTH * HL2RPM_THUMB_HEIGHT * 3];
+	double readMS;
+	int index, serial;
+	bool discard;
+};
+static ThumbnailRead_t s_read;
+
+// The render queue has exclusive use of step, src, rgb and readMS until it
+// publishes a result. Save filenames and engine calls stay on the main thread.
+void RT_ThumbnailStep()
+{
+	const double start = Plat_FloatTime();
+	const Rect_t &r = s_read.src;
+	const int result = GPUThumbD3D_Step( s_read.step++, r.x, r.y, r.width, r.height,
+		HL2RPM_THUMB_WIDTH, HL2RPM_THUMB_HEIGHT, s_read.rgb );
+	s_read.readMS += 1000 * ( Plat_FloatTime() - start );
+	s_read.status = result < 0 ? CAPTURE_FALLBACK : result > 0 ? CAPTURE_READY : CAPTURE_POLL;
+}
+
+void QueueThumbTask( void ( *fn )() )
+{
+	CMatRenderContextPtr ctx( materials );
+	ICallQueue *queue = ctx->GetCallQueue();
+	if ( queue )
+		queue->QueueCall( fn );
+	else
+		fn();
+}
+
+void CancelThumbnail()
+{
+	s_previews[0].Reset();
+	s_previews[1].Reset();
+	if ( s_read.status != CAPTURE_IDLE )
+	{
+		s_read.discard = true;
+		QueueThumbTask( GPUThumbD3D_Release );
+	}
+}
+}
+
+void HL2RPMSaveClient_CaptureFrame( int x, int y, int width, int height )
+{
+	const int state = s_read.status;
+	if ( state == CAPTURE_QUEUED || ( state == CAPTURE_IDLE && !s_previews[0].requested && !s_previews[1].requested ) || width <= 0 || height <= 0 )
+		return;
+
+	const int w = HL2RPM_THUMB_WIDTH, h = HL2RPM_THUMB_HEIGHT;
+	Rect_t src = { x, y, width, height };
+	if ( s_read.discard )
+	{
+		s_read.discard = false;
+		s_read.status = CAPTURE_IDLE;
+		return;
+	}
+	if ( state == CAPTURE_IDLE )
+	{
+		s_read.index = s_previews[0].requested ? 0 : 1;
+		SavePreview_t &p = s_previews[s_read.index];
+		p.requested = false;
+		s_read.serial = p.serial;
+		s_read.readMS = 0;
+		s_read.step = 0;
+		s_read.src = src;
+		static bool tried = false;
+		if ( r_hl2rpm_thumbnail_async.GetBool() && !GPUProfD3D_HasDevice() && !tried )
+		{
+			tried = true;
+			char info[256];
+			GPUProfD3D_FindDevice( info, sizeof( info ) );
+		}
+		if ( r_hl2rpm_thumbnail_async.GetBool() && GPUProfD3D_HasDevice() )
+		{
+			s_read.status = CAPTURE_QUEUED;
+			QueueThumbTask( RT_ThumbnailStep );
+			return;
+		}
+	}
+	else if ( state == CAPTURE_POLL )
+	{
+		s_read.status = CAPTURE_QUEUED;
+		QueueThumbTask( RT_ThumbnailStep );
+		return;
+	}
+	if ( state != CAPTURE_READY )
+	{
+		const double start = Plat_FloatTime();
+		CMatRenderContextPtr ctx( materials );
+		Rect_t dst = { 0, 0, w, h };
+		V_memset( s_read.rgb, 0, sizeof( s_read.rgb ) );
+		ctx->ReadPixelsAndStretch( &src, &dst, s_read.rgb, IMAGE_FORMAT_RGB888, w * 3 );
+		s_read.readMS += 1000 * ( Plat_FloatTime() - start );
+	}
+	const double copied = Plat_FloatTime();
+	SavePreview_t &p = s_previews[s_read.index];
+	if ( p.serial == s_read.serial )
+	{
+		p.tga.EnsureCapacity( w * h * 3 + 1024 );
+		if ( TGAWriter::WriteToBuffer( s_read.rgb, p.tga, w, h, IMAGE_FORMAT_RGB888, IMAGE_FORMAT_RGB888 ) )
+			p.PublishImage();
+	}
+	static ConVarRef debug( "sv_rpm_save_debug", true );
+	if ( debug.IsValid() && debug.GetBool() )
+		Msg( "[rpm-capture] %d read=%.2f tga=%.2f async=%d steps=%d\n", s_read.serial,
+			s_read.readMS, 1000 * ( Plat_FloatTime() - copied ), (int)( state == CAPTURE_READY ), s_read.step );
+	s_read.status = CAPTURE_IDLE;
 }
 
 CON_COMMAND_F( rpm_save_capture_thumb, "Internal: capture or copy .tga thumbnail for a saved slot", FCVAR_HIDDEN )
@@ -239,10 +415,27 @@ CON_COMMAND_F( rpm_save_capture_thumb, "Internal: capture or copy .tga thumbnail
 		return;
 
 	const char *pszSlot = args[1];
+	if ( !ValidThumbSlot( pszSlot ) )
+		return;
 	const uint32 saveFlags = ( args.ArgC() >= 3 ) ? (uint32)Q_atoi( args[2] ) : 0u;
 
 	g_pFullFileSystem->CreateDirHierarchy( HL2RPM_SAVE_DIR, "MOD" );
-	SaveActiveShellsToSlot( pszSlot );
+	const double startCapture = Plat_FloatTime();
+	const int serial = args.ArgC() > 3 ? Q_atoi( args[3] ) : 0;
+	SavePreview_t *preview = NULL;
+	if ( serial > 0 )
+	{
+		for ( int i = 0; i < ARRAYSIZE( s_previews ); ++i )
+			if ( s_previews[i].serial == serial ) preview = &s_previews[i];
+	}
+	if ( !preview ) preview = &BeginPreview( serial, saveFlags );
+	V_strncpy( preview->slot, pszSlot, sizeof( preview->slot ) );
+	CFmtStr relShells( "SAVE/%s%s", pszSlot, HL2RPM_SHELLS_EXT );
+	if ( preview->shells.TellPut() > 0 )
+		g_pFullFileSystem->WriteFile( relShells.Access(), "MOD", preview->shells );
+	else if ( g_pFullFileSystem->FileExists( relShells.Access(), "MOD" ) )
+		g_pFullFileSystem->RemoveFile( relShells.Access(), "MOD" );
+	preview->shells.Purge();
 	CFmtStr relTga( "SAVE/%s.tga", pszSlot );
 
 	bool bCopiedPauseThumb = false;
@@ -255,11 +448,19 @@ CON_COMMAND_F( rpm_save_capture_thumb, "Internal: capture or copy .tga thumbnail
 		}
 	}
 
-	if ( !bCopiedPauseThumb && view && engine->IsInGame() )
+	const double startDraw = Plat_FloatTime();
+	if ( bCopiedPauseThumb )
+		preview->Reset();
+	else if ( preview->tga.TellPut() > 0 )
+		preview->PublishImage();
+	else if ( !preview->requested && !( s_read.status != CAPTURE_IDLE && s_read.serial == serial ) &&
+		view && engine->IsInGame() )
 	{
+		// The Forward renderer and paused menu do not produce a live Deferred frame.
 		view->WriteSaveGameScreenshotOfSize( relTga.Access(), HL2RPM_THUMB_WIDTH, HL2RPM_THUMB_HEIGHT, false, false );
 	}
 
+	const double startRefresh = Plat_FloatTime();
 	if ( saveFlags & RPMSAVE_FLAG_QUICKSAVE )
 	{
 		TriggerSaveToast( IsClientRussian() ? "БЫСТРОЕ СОХРАНЕНИЕ" : "QUICKSAVED" );
@@ -273,7 +474,12 @@ CON_COMMAND_F( rpm_save_capture_thumb, "Internal: capture or copy .tga thumbnail
 		TriggerSaveToast( IsClientRussian() ? "ИГРА СОХРАНЕНА" : "GAME SAVED" );
 	}
 
-	s_MenuSaveLoadView.RefreshSlots();
+	if ( engine->IsPaused() )
+		s_MenuSaveLoadView.RefreshSlots();
+	static ConVarRef debug( "sv_rpm_save_debug", true );
+	if ( debug.IsValid() && debug.GetBool() )
+		Msg( "[rpm-thumb] %s shells=%.2f draw=%.2f refresh=%.2f\n", pszSlot,
+			1000 * (startDraw - startCapture), 1000 * (startRefresh - startDraw), 1000 * (Plat_FloatTime() - startRefresh) );
 }
 
 struct PendingClientDecal_t
@@ -547,6 +753,7 @@ public:
 	virtual bool Init() override
 	{
 		HL2RPMSaveClient_EnforceSingleplayerNetConfig( true );
+		materials->AddReleaseFunc( GPUThumbD3D_Release );
 		return true;
 	}
 
@@ -564,6 +771,7 @@ public:
 
 	virtual void LevelShutdownPreEntity() override
 	{
+		CancelThumbnail();
 		s_PendingDecals.RemoveAll();
 		s_PendingShells.RemoveAll();
 		s_nPendingShellReadyFrames = 0;
@@ -571,6 +779,8 @@ public:
 
 	virtual void Shutdown() override
 	{
+		materials->RemoveReleaseFunc( GPUThumbD3D_Release );
+		CancelThumbnail();
 		s_PendingDecals.RemoveAll();
 		s_PendingShells.RemoveAll();
 		s_nPendingShellReadyFrames = 0;

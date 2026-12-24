@@ -1,7 +1,11 @@
 
 // STATIC:		"PASS"				"0..4"
+// DYNAMIC:		"FUSED_IBL"		"0..1"
+// SKIP:		$FUSED_IBL && ( $PASS != 2 && $PASS != 3 )
+// DYNAMIC:		"PACKED_DEPTH"		"0..1"
+// SKIP:		$PACKED_DEPTH && ( $PASS != 2 && $PASS != 3 )
 // DYNAMIC:		"SHADOW_MODE"		"0..2"
-// DYNAMIC:		"HAS_CLOUD"			"0..1"
+// DYNAMIC:		"HAS_CLOUD"			"0..2"
 // DYNAMIC:		"HAS_CONTACT"		"0..1"
 // DYNAMIC:		"DEBUG_MODE"		"0..1"
 // DYNAMIC:		"HAS_CLOUD_MASK"	"0..1"
@@ -15,6 +19,7 @@
 #define HAS_SHADOW ( SHADOW_MODE > 0 )
 
 
+#include "meridian_coverage_fxc.h"
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ibl_fxc.h"
@@ -47,7 +52,7 @@ const float3 g_vecLightVec_Forward			: register( c1 );
 
 // ---- cascade shadow arrays (4 active cascades; g_vecUVTransform moved to c86..c89 to keep engine c28..c31 / c29.w free!) ----
 const float4x3 g_matOrtho[4]				: register( c2 );
-const float3 g_vecSlopeData[4]				: register( c34 );
+const float4 g_vecSlopeData[4]				: register( c34 );
 const float4 g_vecFilterConfig_A[4]			: register( c42 );
 const float4 g_vecFilterConfig_B[4]			: register( c50 );
 const float4 g_vecProjAlpha					: register( c85 ); // x=zFar/(zFar-zNear), y=zNear, z=1/wMask, w=1/hMask
@@ -95,12 +100,64 @@ const float4 g_vecMip1B						: register( c82 ); // xy=max, z=valid (0/1)
 const float4 g_vecCloudPre0					: register( c83 ); // x=midH, y=invLightZ, z=zSpan, w=deck
 const float4 g_vecCloudPre1					: register( c84 ); // xy=windDir*420, z=cloudScaleXY, w=time*0.00022
 
+sampler2D sLampField : register( s12 );
+const float4 g_LampOrigin : register( c94 ); // w = remaining exterior light
+const float4 g_LampScale : register( c95 );
+const float4 g_ViewBounce : register( c112 );  // local diffuse irradiance on viewmodels
+const float4 g_ViewLobe : register( c113 );    // first moment, scaled by anisotropy
+const float4 g_ModelLight : register( c116 ); // sky bounce, Half-Lambert, skin tint, foliage diffuse
+const float4 g_NativeSun : register( c115 ); // blocked share, diffuse floor, direct luminance, lamp bounce
+const float4 g_BakedSky : register( c114 ); // sky occlusion weight, IBL tint, reciprocal sky level, GI weight
+const float4 g_DayEmitters : register( c111 ); // x exterior ceiling, y retained lamp light, z sun filter, w diffuse sky bound
+const float4 g_WindowTerms : register( c110 ); // rgb diffuse light from window panes, w removal of daylight in the bake (-1 if absent)
+sampler2D sTimeGI : register( s13 );
+const float4 g_GridOrigin : register( c96 );
+const float4 g_GridScale : register( c97 );
+const float4 g_GridMax : register( c98 );
+const float4 g_TimeSlots : register( c99 );
+
+#if FUSED_IBL
+#include "deferred_local_probe_fxc.h"
+samplerCUBE sBSP : register( s14 );
+samplerCUBE sBSPTime : register( s15 );
+const float4 g_IBLRoom : register( c100 ); // attenuated indoor radiance and camera visibility
+const float4 g_IBLScale : register( c101 ); // ambient strength, facade F0, exposure, local enabled
+const float4 g_BoxOrigin : register( c102 );
+const float4 g_BoxMin : register( c103 );
+const float4 g_BoxMax : register( c104 );
+const float4 g_BoxOptions : register( c105 );
+const float4 g_PrevBoxOrigin : register( c106 );
+const float4 g_PrevBoxMin : register( c107 );
+const float4 g_PrevBoxMax : register( c108 );
+const float4 g_PrevBoxOptions : register( c109 );
+#endif
+
 #if HAS_CLOUD && ( PASS == 0 || ( PASS == 3 && !HAS_CLOUD_MASK ) )
 // Density of the cloud column above a point, looking toward the light.
 // Uses the same weather map / shape noise as the volumetric clouds so the
 // shadows on the ground match the clouds in the sky.
+#include "weather_cloudprojection_fxc.h"
+const float4 g_vecDomeParams : register( c91 ); // parallax, half texel
+const float4 g_vecDomeA : register( c92 );
+const float4 g_vecDomeB : register( c93 );
+
 float CloudShadow( float3 worldPos, float3 lightDir )
 {
+#if HAS_CLOUD == 2
+	{
+		// Intersect the sun ray from the surface with the mean layer.
+		// Relative to the observer the hit is again a sky direction.
+		float3 d = worldPos - g_vecViewOrigin;
+		float3 ray = float3( lightDir.xy + d.xy * ( lightDir.z * g_vecDomeParams.x ), max( 0.01, lightDir.z ) );
+		float2 uvA = ProjectSky( ray, g_vecDomeA, g_vecDomeParams.yy );
+		float2 uvB = ProjectSky( ray, g_vecDomeB, g_vecDomeParams.yy );
+		float ta = tex2Dlod( sWeatherMap, float4( uvA, 0, 0 ) ).a;
+		float tb = tex2Dlod( sCloudNoise, float4( uvB, 0, 0 ) ).a;
+		float transmittance = saturate( lerp( ta, tb, g_vecDomeB.w ) );
+		return lerp( 1.0, transmittance, g_vecWeatherFlags.x );
+	}
+
+#else
 	const float3 pm = float3( worldPos.xy * g_vecCloudPre1.z, worldPos.z * 0.0254 );
 	const float tMid = ( g_vecCloudPre0.x - pm.z ) * g_vecCloudPre0.y;
 	const float2 cxy = pm.xy + lightDir.xy * tMid + g_vecWind.xy;
@@ -140,6 +197,7 @@ float CloudShadow( float3 worldPos, float3 lightDir )
 	density = max( density, g_vecCloudPre0.w * ( 0.12 + 0.38 * shape * ( 0.45 + 0.85 * wm.r ) ) );
 	const float opticalDepth = density * g_vecCloud0.y * 5.2;
 	return 1.0 - g_vecWeatherFlags.x * ( 1.0 - exp2( -opticalDepth * 1.44269504 ) );
+#endif
 }
 #endif
 
@@ -207,7 +265,8 @@ float3 SunShadowUVZ( float3 worldPos, float3 normalOffsetDir, int c )
 
 bool InsideCascade( float3 uvz )
 {
-	return !any( floor( ( uvz.xy - 0.0015f ) * 1.003f ) );
+	// Same half-open tile as floor((uv - 0.0015) * 1.003) == 0.
+	return min( uvz.x, uvz.y ) >= 0.0015f && max( uvz.x, uvz.y ) < ( 0.0015f + 1.0f / 1.003f );
 }
 
 // Exact texel-snapped 4-tap zero-gap hardware 2x2 PCF pre-screen for Cascade 1 (and scale <= 1.50).
@@ -634,8 +693,85 @@ float SunShadowCascade( float3 uvz, float3 flNormal, float NdotL, float extraBia
 #define SUN_SHADOW_CASCADES 4
 
 // flNormal: the geometric normal (see main), NdotL: its dot with the direction to the sun
+#if SHADOW_MODE == 1
+// A relative array lookup in ps_3_0 expands into a tree of compares for
+// every matrix row. Keep the cascade index literal at each projection.
+// The cached cascades may have slightly different sun directions.
+struct PCFReceiver
+{
+	float3 uvz;
+	float3 projectedNormal;
+	float4 tile;
+	float texelDepth;
+};
+
+PCFReceiver ProjectPCFReceiver( int c, float3 P, float3 N, float3 offset )
+{
+	PCFReceiver r;
+	r.uvz = SunShadowUVZ( P, offset, c );
+	r.projectedNormal = mul( N, (float3x3)g_matOrtho[c] );
+	r.tile = g_vecUVTransform[c];
+	r.texelDepth = 2.0f * g_vecSlopeData[c].x;
+	return r;
+}
+
+float ResolvePCFReceiver( PCFReceiver r, float slope, float extraBias, float minScale, float radius )
+{
+	// For an orthographic cascade |gu| = 1 / (tileWidth * worldTexel).
+	// Hence the conversion from projected plane slope to depth per
+	// shadow texel is tileWidth * texelDepth^2, also for the V axis.
+	const float2 atlasTexel = g_vecFilterConfig_A[0].xy;
+	const float2 extent = r.tile.zw * g_vecFilterConfig_B[0].xy;
+	const float nz = r.projectedNormal.z;
+	const float safeZ = nz < 0.0f ? min( nz, -1e-5f ) : max( nz, 1e-5f );
+	const float2 dz = r.projectedNormal.xy * extent * ( -r.texelDepth / safeZ );
+	const float2 dzTexel = minScale > 1.5f ? 0.0f.xx : clamp( dz, -2.5f, 2.5f ) * r.texelDepth;
+	const float2 atlasUV = r.uvz.xy * r.tile.zw + r.tile.xy;
+	return EvalFastPCF4( atlasUV, r.uvz.z - r.texelDepth * slope - extraBias,
+		dzTexel, atlasTexel, r.tile.xy + atlasTexel, r.tile.xy + r.tile.zw - atlasTexel, radius );
+}
+#endif
+
 float SunShadowPCSS( float3 worldPos, float3 flNormal, float NdotL, float extraBias, float3 footX, float3 footY, out int outCascade, float flFoliage, float minScale )
 {
+#if SHADOW_MODE == 1
+	const float l = saturate( NdotL );
+	const float3 offset = flNormal * sqrt( saturate( 1.0f - l * l ) );
+	const PCFReceiver a = ProjectPCFReceiver( 0, worldPos, flNormal, offset );
+	const PCFReceiver b = ProjectPCFReceiver( 1, worldPos, flNormal, offset );
+	const PCFReceiver d = ProjectPCFReceiver( 2, worldPos, flNormal, offset );
+	const PCFReceiver e = ProjectPCFReceiver( 3, worldPos, flNormal, offset );
+	const bool in0 = InsideCascade( a.uvz );
+	const bool in1 = InsideCascade( b.uvz );
+	const bool in2 = InsideCascade( d.uvz );
+	const int c = in0 ? 0 : in1 ? 1 : in2 ? 2 : InsideCascade( e.uvz ) ? 3 : -1;
+	outCascade = c;
+	if ( c < 0 )
+		return 1.0f;
+
+	PCFReceiver r = e;
+	[flatten] if ( in2 ) r = d;
+	[flatten] if ( in1 ) r = b;
+	[flatten] if ( in0 ) r = a;
+	const float cosA = clamp( abs( NdotL ), 0.05f, 1.0f );
+	const float slope = 0.1f + g_vecAmbientCtrl.z * min( sqrt( 1.0f - cosA * cosA ) / cosA, 8.0f );
+	const float2 edge = abs( r.uvz.xy * 2.0f - 1.0f );
+	const float blend = smoothstep( 0.84f, 0.995f, max( edge.x, edge.y ) );
+	// Each cascade has its own depth range. Convert extraBias from
+	// world units independently at a blend boundary.
+	const float invSpan = in0 ? g_vecSlopeData[0].w : in1 ? g_vecSlopeData[1].w : in2 ? g_vecSlopeData[2].w : g_vecSlopeData[3].w;
+	float shadow = ResolvePCFReceiver( r, slope, extraBias * invSpan, minScale, in0 ? 1.45f : 1.15f );
+	[branch] if ( blend > 0.0f && c < 3 )
+	{
+		PCFReceiver next = e;
+		[flatten] if ( in1 ) next = d;
+		[flatten] if ( in0 ) next = b;
+		const float nextInv = in0 ? g_vecSlopeData[1].w : in1 ? g_vecSlopeData[2].w : g_vecSlopeData[3].w;
+		if ( InsideCascade( next.uvz ) )
+			shadow = lerp( shadow, ResolvePCFReceiver( next, slope, extraBias * nextInv, minScale, 1.15f ), blend );
+	}
+	return shadow;
+#else
 	int c = -1;
 	float3 uvz = 0;
 	{
@@ -686,6 +822,7 @@ float SunShadowPCSS( float3 worldPos, float3 flNormal, float NdotL, float extraB
 	}
 
 	return shadow;
+#endif
 }
 #elif PASS == 2
 const float4 g_vecPCSS						: register( c71 );
@@ -894,7 +1031,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float transMax = max(
 			max( tex2Dlod( sMaterial, float4( uv00, 0, 0 ) ).b, tex2Dlod( sMaterial, float4( uv10, 0, 0 ) ).b ),
 			max( tex2Dlod( sMaterial, float4( uv01, 0, 0 ) ).b, tex2Dlod( sMaterial, float4( uv11, 0, 0 ) ).b ) );
-		if ( transMax <= 0.02f )
+		if ( HasBakedColor( n00.a ) || transMax <= 0.02f )
 		{
 			Out.vColor_0 = float4( 0.25f, cloudVis, 1.0f, 1.0f );
 			return Out;
@@ -1010,6 +1147,23 @@ PS_OUTPUT main( const PS_INPUT In )
 // Both passes fold SoftParticleDepth(flProjZ) into .a to eliminate HL2RPM_DEPTHALPHA!
 // ============================================================================
 
+// Bilinear XY within each 48x48 slice. Clamp to texel centres before
+// adding the tile origin. Z and time interpolation are independent.
+void UnpackLightMeta( float meta, out int model, out bool wrap, out bool body, out bool sky )
+{
+	const float4 field = frac( ( meta * 255.0f + 0.5f ) * float4( 0.125f, 0.0625f, 0.03125f, 0.015625f ) );
+	model = (int)floor( field.x * 8.0f );
+	wrap = field.y >= 0.5f;
+	body = field.z >= 0.5f && IsGBufferRestricted( meta );
+	sky = field.w >= 0.5f;
+}
+
+float4 ReadGI( float4 st, float z, float2 layer, float2 invSize )
+{
+	float4 uv = ( st + layer.xyxy ) * invSize.xyxy;
+	return lerp( tex2Dlod( sTimeGI, float4( uv.xy, 0, 0 ) ), tex2Dlod( sTimeGI, float4( uv.zw, 0, 0 ) ), z );
+}
+
 PS_OUTPUT main( const PS_INPUT In )
 {
 	PS_OUTPUT Out = (PS_OUTPUT)0;
@@ -1053,7 +1207,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float3 flNormal = DecodeOctNormal( flNormalCtrl.rg );
 		int iShadingModel;
 		bool half_lambert, bBody, bSkybox;
-		UnpackGBufferMeta( flNormalCtrl.a, iShadingModel, half_lambert, bBody, bSkybox );
+		UnpackLightMeta( flNormalCtrl.a, iShadingModel, half_lambert, bBody, bSkybox );
 		const bool bFoliage = ( !bSkybox && iShadingModel == SHADINGMODEL_FOLIAGE );
 		const bool bViewmodel = ( flDepth < 2.5f );
 		const float rawNdotL = dot( flNormal, sunDir );
@@ -1211,7 +1365,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	#if HAS_SHADOW
 		// Only read sMaterial in Block 1 on backfacing non-foliage pixels to check backlit thin-cloth transmission
 		bool bBacklitTrans = false;
-		if ( !bSkybox && !bFoliage && rawNdotL <= 0.0f )
+		if ( !bSkybox && !bFoliage && rawNdotL <= 0.0f && !HasBakedColor( flNormalCtrl.a ) )
 			bBacklitTrans = ( tex2Dlod( sMaterial, float4( In.vTexCoord, 0, 0 ) ).b > 0.02f );
 		const float needsSun = ( bFoliage || bBacklitTrans ) ? 1.0f : ( ( iShadingModel == SHADINGMODEL_SKIN || half_lambert ) ? saturate( rawNdotL + 0.35f ) : saturate( rawNdotL ) );
 	#if DEBUG_MODE
@@ -1448,19 +1602,9 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float flRoughness = clamp( flNormalCtrl2.b, 0.04f, 1.0f );
 	int iShadingModel;
 	bool half_lambert, bBody, bSkybox;
-	UnpackGBufferMeta( flNormalCtrl2.a, iShadingModel, half_lambert, bBody, bSkybox );
+	UnpackLightMeta( flNormalCtrl2.a, iShadingModel, half_lambert, bBody, bSkybox );
 	const bool bFoliage = ( !bSkybox && iShadingModel == SHADINGMODEL_FOLIAGE );
 	const float rawNdotL = dot( flNormal, sunDir );
-
-	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0, 0 ) ); // Linear via HW sRGB read!
-	const float3 flAlbedo = gbufA.rgb;
-	const float flMaterialAO = gbufA.a;
-
-	const float4 gbufM = tex2Dlod( sMaterial, float4( In.vTexCoord, 0, 0 ) );
-	const float flMetalness = gbufM.r;
-	const float flDielectricF0 = gbufM.g * 0.08f;
-	const float flTransmission = gbufM.b;
-	const float flEmissive = DecodeGBufferEmissive( gbufM.a );
 
 	const float2 uvHalfRes = min( In.vTexCoord, 1.0f - ssaoHalfStep * 0.5f );
 
@@ -1472,6 +1616,12 @@ PS_OUTPUT main( const PS_INPUT In )
 	if ( g_vecAmbientCtrl.w > 0.0f )
 	{
 		const float2 ssaoUV = uvHalfRes * g_vecAmbientCtrl.w;
+#if PACKED_DEPTH
+		if ( !bSkybox && flDepth >= 2.5f )
+			aoSky = MeridianCoverage( sSSAO, In.vTexCoord, flDepth, ssaoHalfStep, g_vecAmbientCtrl.w );
+		else
+			aoSky = tex2Dlod( sSSAO, float4( ssaoUV, 0, 0 ) ).rg;
+#else
 		float4 ssaoTap;
 		bool bUseBilateral = false;
 #if ( PASS == 2 ) || ( PASS == 3 )
@@ -1570,6 +1720,7 @@ PS_OUTPUT main( const PS_INPUT In )
 			if ( dot( rawBent, flNormal ) > 0.0f )
 				bentNormal = normalize( lerp( flNormal, rawBent, 0.65f ) );
 		}
+#endif
 		if ( bSkybox )
 			aoSky.y = 1.0f;
 
@@ -1599,7 +1750,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		{
 			const float flAmbHiLum = max( dot( g_light_ambient_high, float3( 0.2126f, 0.7152f, 0.0722f ) ), 1e-4f );
 			const float flScale = min( flAmbHiLum / flIblUpLum, 28.0f );
-			const float flBlend = 0.70f * smoothstep( 0.0003f, 0.0025f, flIblUpLum );
+			const float flBlend = g_BakedSky.y * smoothstep( 0.0003f, 0.0025f, flIblUpLum );
 			ambientIrr = lerp( ambientIrr, iblDiff * flScale, flBlend );
 		}
 	}
@@ -1611,6 +1762,189 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	if ( g_vecAmbientCtrl.w > 0.0f )
 		ambientIrr *= lerp( g_vecAmbientCtrl.y, 1.0f, aoSky.y );
+
+	// VRAD stores direct sun as well as bounce. Keep the detailed solution
+	// under roofs. In the open use only a limited fill, so moving CSM and
+	// weather control the sun and day lighting cannot persist at night.
+	// Keep material values out of the register-heavy 2x2 bilateral filter above.
+	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0, 0 ) ); // Linear via HW sRGB read!
+	const float3 flAlbedo = gbufA.rgb;
+
+	const float4 gbufM = tex2Dlod( sMaterial, float4( In.vTexCoord, 0, 0 ) );
+	const float flMetalness = gbufM.r;
+	const float flDielectricF0 = gbufM.g * 0.08f;
+	const bool separate = HasBakedColor( flNormalCtrl2.a );
+	const float flMaterialAO = GBufferAO( flNormalCtrl2.a, gbufA.a, gbufM.b );
+	const float flTransmission = separate ? 0.0f : gbufM.b;
+	const float flEmissive = DecodeGBufferEmissive( gbufM.a );
+
+	const bool bBaked = gbufM.a > ( 95.5f / 255.0f );
+	const bool vertexLit = IsGBufferVertexLit( flNormalCtrl2.a );
+	const float residue = separate ? 0.25f * gbufM.b - BakedCavity( gbufM.b ) * ( 1.0f / 255.0f )
+		: ( gbufM.b < ( 3.5f / 255.0f ) ? 0.25f * gbufM.b : 0.0f );
+	const float3 bakedTint = separate ? UnpackBakedColor( gbufA.a ) : 1.0f.xxx;
+	const float baked = DecodeBakedIrradiance( gbufM.a + residue ) * g_vecPBRWet.z;
+	// The overhead projection cannot distinguish a thin roof from the top
+	// of a wall, and falls back to open sky outside the atlas. Near black
+	// VRAD receivers on daylight maps provide local evidence of enclosure.
+	// Filter indirect skylight only. CSM, lamps, the flashlight and actual
+	// local reflections must still be able to light a dark surface.
+	const float skyAccess = ( bBaked && !bSkybox && flDepth >= 2.5f )
+		? lerp( 1.0f, smoothstep( 0.0f, 0.12f, baked * g_BakedSky.z ), g_DayEmitters.z )
+		: 1.0f;
+	aoSky.y *= skyAccess;
+	float outdoor = smoothstep( 0.06f, 0.86f, aoSky.y );
+	float lamps = 0.0f;
+	float lampEnergy = 0.0f;
+	float paneLight = 0.0f;
+	float3 skyBounce = 0.0f;
+	float3 lampBounce = 0.0f;
+	float lampFraction = 0;
+	float probeTrust = 0;
+	float shadowedBake = 0;
+	[branch] if ( g_GridMax.w > 0.0f && !bSkybox )
+	{
+		float3 p = ( g_vecViewOrigin + In.vecWorldRay * flDepth + flNormal * 14.0f - g_GridOrigin.xyz ) * g_GridScale.xyz;
+		float3 edge = min( p, g_GridMax.xyz - p );
+		p = clamp( p, 0.0f, g_GridMax.xyz );
+		float2 z = min( floor( p.z ) + float2( 0, 1 ), g_GridMax.z );
+		float2 row = floor( z * 0.25f );
+		float2 col = z - 4 * row;
+		float4 st = p.xyxy + 0.5f + float4( col.x, row.x, col.y, row.y ) * 48.0f;
+		const bool mixed = g_GridOrigin.w < 0.0f;
+		const float2 k = mixed ? ( 1.0f / float2( 384, 192 ) ) : ( 1.0f / float2( 1024, 512 ) );
+		float4 sky = ReadGI( st, frac( p.z ), g_TimeSlots.xy, k );
+		[branch] if ( !mixed )
+		{
+			sky = lerp( sky, ReadGI( st, frac( p.z ), g_TimeSlots.zw, k ), g_GridOrigin.w );
+			[branch] if ( g_GridScale.w > 0.001f )
+				sky = lerp( sky, ReadGI( st, frac( p.z ), float2( 576, 192 ), k ), g_GridScale.w );
+		}
+		float4 local = ReadGI( st, frac( p.z ), float2( mixed ? 192 : 768, 0 ), k );
+		// No brightness loss at solid cells. Fall back to VRAD along
+		// unsupported edges and where the valid contribution is tiny.
+		probeTrust = saturate( 1.0f + min( min( edge.x, edge.y ), edge.z ) )
+			* smoothstep( 0.10f, 0.70f, sky.w ) * g_GridMax.w;
+		float norm = rcp( max( sky.w, 0.35f ) );
+		skyBounce = sky.rgb * sky.rgb * ( norm * norm );
+		lampBounce = local.rgb * local.rgb * ( norm * norm );
+		lampFraction = saturate( local.w * norm );
+	}
+	if ( bBaked )
+	{
+		[branch] if ( g_LampOrigin.w < 0.999f || g_DayEmitters.z > 0.0f || g_vecPBRWet.w > 3.5f )
+		{
+			// Clamp to the zero border, never to a neighbouring tile.
+			float3 grid = clamp( ( g_vecViewOrigin + In.vecWorldRay * flDepth - g_LampOrigin.xyz )
+				* g_LampScale.xyz + flNormal * g_LampScale.w, 0.0f, float3( 127.0f, 127.0f, 31.0f ) );
+			float z = floor( grid.z );
+			float2 tile = float2( frac( z * 0.125f ), floor( z * 0.125f ) * 0.25f );
+			float2 uv = tile + ( grid.xy + 0.5f ) * float2( 1.0f / 1024.0f, 1.0f / 512.0f );
+			float4 slices = tex2Dlod( sLampField, float4( uv, 0, 0 ) );
+			[branch] if ( g_WindowTerms.w >= 0.0f )
+			{
+				// Only maps with emissive windows use RGB per layer. In
+				// the usual layout both slices fit in a single bilinear tap.
+				float next = min( z + 1, 31.0f );
+				float2 uvNext = float2( frac( next * 0.125f ), floor( next * 0.125f ) * 0.25f )
+					+ ( grid.xy + 0.5f ) * float2( 1.0f / 1024.0f, 1.0f / 512.0f );
+				float3 light = lerp( slices.rgb, tex2Dlod( sLampField, float4( uvNext, 0, 0 ) ).rgb, grid.z - z );
+				lamps = light.x;
+				lampEnergy = light.y;
+				paneLight = light.z;
+			}
+			else
+			{
+				float2 lamp = lerp( slices.rb, slices.ga, grid.z - z );
+				lamps = lamp.x;
+				lampEnergy = lamp.y;
+			}
+			lampEnergy = 4.0f * lampEnergy * lampEnergy;
+		}
+		// The static probe solution already contains the lamp bounce.
+		// Use its ratio to refine the BSP estimate instead of adding the
+		// same light twice. Keep VRAD's detailed indoor contrast.
+		lamps *= lerp( 1.0f, 0.18f + 0.82f * lampFraction, saturate( probeTrust ) );
+		// The local fraction belongs to the lamps, even directly below
+		// a hole in a roof. Fading it by sky visibility at night turned
+		// every skylight into a black rectangle on the floor.
+		// A lamp painted into the lightmap contributes its own colour to
+		// the indirect light. The dynamic sun, flashlight, projected decals,
+		// and probe BRDF see the original reflectance.
+
+		// A point light near an opening does not explain a sun patch on
+		// the floor or on the underside of the roof. Its local energy is
+		// estimated by the BSP lamp field including distance and cut-off.
+		// Preserve hard shadows in that term, not the old sun direction.
+		float lampBound = g_vecPBRWet.z * ( 0.002f + 1.5f * lampEnergy );
+		float outdoorLamp = min( baked, lampBound );
+		float localBake = min( baked, lampBound + g_vecPBRWet.z * 0.035f );
+		float retained = lerp( baked, localBake, g_DayEmitters.z );
+		retained = lerp( retained, outdoorLamp, g_vecGIApply.y * outdoor );
+		float3 localLight = bakedTint * ( retained * ( 1.0f - g_LampOrigin.w ) * lamps );
+		float indirect = min( baked, lampBound + g_vecPBRWet.z * g_DayEmitters.w );
+		float3 skyLit = bakedTint * lerp( baked, indirect, g_DayEmitters.z );
+		float3 indoorLight = skyLit * g_LampOrigin.w + ( 0.035f * skyAccess ) * ambientIrr;
+		// Replace the direct streak on an overcast or moonlit floor with
+		// broad diffuse illumination from the visible solid angle of glass.
+		// Neither lamp power nor the original clear day is scaled up.
+		indoorLight += paneLight * ( g_WindowTerms.rgb - skyLit * ( g_WindowTerms.w * ( 1.0f - lamps ) ) );
+		// Only use the diffuse part of the baked sky. A bright sun patch
+		// saturates access to the sky but cannot become an extra light.
+		float openness = baked * g_BakedSky.z;
+		float3 skyTint = lerp( 1.0f, bakedTint, 0.45f * saturate( 2.0f - openness ) );
+		float3 access = skyTint * ( 0.14f + 0.86f * saturate( openness ) );
+		float legacy = lerp( 0.62f, 1.15f, saturate( baked * 2.0f ) );
+		float3 openLight = ambientIrr * lerp( legacy.xxx, access, g_BakedSky.x );
+		// Keep the high-contrast lamp footprint painted into a dim BSP
+		// in daylight, complementary to the night term in localLight.
+		openLight += bakedTint * ( max( 0, baked - g_DayEmitters.x ) * g_DayEmitters.y );
+		ambientIrr = lerp( indoorLight, openLight, outdoor ) + localLight;
+		// Split maps already contain the diffuse sky at the current time
+		// and lamp-only luxels. Their direct sun is exclusively dynamic.
+		if ( g_LampScale.w < 0.0f )
+			ambientIrr = indoorLight + 0.13f * outdoor * openLight;
+		// A moving object can cover sunlight that was present in VRAD.
+		// Preserve indirect sky and lamp energy. Never add a second sun
+		// or subtract more than the local normal could have received.
+		const float floorLight = g_NativeSun.y * ( 0.86f + 0.24f * flNormal.z ) + lampBound * lamps;
+		const float sunBudget = min( max( 0.0f, baked - floorLight ), saturate( rawNdotL ) * g_NativeSun.z );
+		shadowedBake = ( vertexLit ? 0.0f : g_NativeSun.x ) * outdoor * sunBudget * ( 1.0f - saturate( sunVis ) );
+		// A downward-facing cutout sees a dark underside in the sky map.
+		// Preserve its irradiance pattern from the opposite hemisphere,
+		// retaining some response to moving shadows. No second sun lobe.
+		if ( bFoliage && !vertexLit )
+		{
+			const float ambientLeaf = min( baked, g_DayEmitters.x * 1.4f ) *
+				( g_ModelLight.w * ( 0.86f + 0.14f * saturate( sunVis ) ) );
+			ambientIrr = max( ambientIrr, ambientLeaf * bakedTint );
+		}
+		ambientIrr = lerp( ambientIrr, bakedTint * ( baked - shadowedBake ), g_vecGIApply.x );
+	}
+
+	// Time-varying diffuse fill in the shade. Keep the original local
+	// irradiance on lightmapped walls and give movable props the low
+	// frequency contribution of lamps when they lack a static bake.
+	ambientIrr += probeTrust * ( skyBounce * ( ( 0.14f + 0.20f * ( 1.0f - outdoor ) ) * ( bBaked ? g_BakedSky.w * skyAccess : 1.0f ) )
+		+ lampBounce * ( bBaked ? ( vertexLit ? g_NativeSun.w : 0.0f ) : 0.42f ) );
+
+	// Unlike a luxel the dynamic model's ambient cube lacks the local
+	// time-varying sky. Preserve contact and directional shadow detail
+	// and reduce the extra fill as the model goes indoors.
+	if ( vertexLit )
+	{
+		float fill = g_ModelLight.x * probeTrust * outdoor * ( 1.0f - 0.26f * flNormal.z );
+		ambientIrr += fill * skyBounce;
+	}
+
+	// A viewmodel is drawn at compressed depth. Its normals still
+	// face the light reflected by the actual surroundings. Let the
+	// directional sample fill dark sides only, never add a second key.
+	[branch] if ( flDepth < 2.5f )
+	{
+		float3 indirect = g_ViewBounce.rgb * ( 1.0f + dot( flNormal, g_ViewLobe.xyz ) );
+		ambientIrr = max( ambientIrr, indirect );
+	}
 
 	const float flTotalAO = saturate( aoSky.x * flMaterialAO );
 	const float3 vecMultiBounceAO = MultiBounceAO( flTotalAO, flAlbedo );
@@ -1629,7 +1963,16 @@ PS_OUTPUT main( const PS_INPUT In )
 	float3 directDiffuse = 0.0f;
 	float3 directSpec = 0.0f;
 	const float NdotL = saturate( rawNdotL );
-	const float3 sunLight = g_light_diffuse.rgb * sunVis;
+	// Fade out before the same terminator used in the coarse and
+	// full-rate shadow tests. A skipped lookup must never add light.
+	const float wrapLobe = ( 0.5f + 0.5f * rawNdotL ) * ( 0.5f + 0.5f * rawNdotL )
+		* smoothstep( -0.35f, -0.04f, rawNdotL );
+	// Sunlight is missing from ambient cubes plus local vertex lights,
+	// even when the BSP itself is at its authored hour.
+	const float authored = bBaked && !vertexLit ? g_vecGIApply.x : 0.0f;
+	const float3 sunLight = g_light_diffuse.rgb * ( sunVis * ( 1.0f - authored ) );
+	const float3 sunSpec = g_light_diffuse.rgb * ( sunVis * g_vecPBR.x *
+		( 1.0f - authored * ( 1.0f - g_NativeSun.x * outdoor ) ) );
 
 	[branch]
 	if ( sunVis > 0.001f )
@@ -1638,7 +1981,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		if ( iShadingModel == SHADINGMODEL_SKIN )
 		{
 			const float skinCurv = flSkinCurv;
-			const float3 skinDiff = EvaluateSkinDiffuse( rawNdotL, skinCurv );
+			const float3 skinDiff = lerp( EvaluateSkinDiffuse( rawNdotL, skinCurv ), wrapLobe.xxx, g_ModelLight.y );
 			// Energy-conserving skin Fresnel (1 - F) prevents over-bright grazing rims on sunlit faces
 			const float3 Hskin = normalize( vecV + sunDir );
 			const float omVH = 1.0f - saturate( dot( vecV, Hskin ) );
@@ -1648,11 +1991,13 @@ PS_OUTPUT main( const PS_INPUT In )
 			const float eb = saturate( dot( -vecV, sunDir ) );
 			const float eb2 = eb * eb;
 			const float earBack = saturate( -rawNdotL ) * ( eb2 * eb2 );
-			directDiffuse = flAlbedo * sunLight * ( skinDiff * ( 1.0f - flSkinF ) + float3( 0.14f, 0.03f, 0.01f ) * ( earBack * skinCurv ) );
+			float3 skinLight = sunLight * ( skinDiff * ( 1.0f - flSkinF ) + float3( 0.14f, 0.03f, 0.01f ) * ( earBack * skinCurv ) );
+			const float diffuseY = dot( skinLight, float3( 0.2126f, 0.7152f, 0.0722f ) );
+			directDiffuse = flAlbedo * lerp( skinLight, diffuseY.xxx, g_ModelLight.z * ( 1.0f - NdotL ) );
 			if ( NdotL > 0.0f )
 			{
 				const float flSunRough = max( flRoughness, g_vecPBR.w );
-				directSpec = EvaluateSkinDualLobeSpec( flSunRough, flNormal, vecV, sunDir, NdotL, 0.0f, 0.0f ) * sunLight * g_vecPBR.x;
+				directSpec = EvaluateSkinDualLobeSpec( flSunRough, flNormal, vecV, sunDir, NdotL, 0.0f, 0.0f ) * sunSpec;
 			}
 		}
 		else
@@ -1662,34 +2007,19 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				const float flSunRough = max( flRoughness, g_vecPBR.w );
 				// Reuse dfg when flRoughness >= g_vecPBR.w (~95% of dry scene -> 100% bit-exact!)
-				const float2 dfgSun = ( flRoughness >= g_vecPBR.w ) ? dfg : EnvBRDFApprox( NdotV, flSunRough );
-				const float3 vecFull = EvaluatePBRDirect( flAlbedo, flSunRough, flMetalness, flEffDielectricF0,
-					flNormal, vecV, sunDir, sunLight, NdotL, dfgSun );
-			#if DEBUG_MODE
-				if ( g_vecPBRWet.x < 0.5f && abs( g_vecPBR.x - 1.0f ) < 0.001f )
-				{
-					directDiffuse = vecFull;
-				}
-				else
-				{
-					const float3 Hraw = vecV + sunDir;
-					const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
-					const float omVH = 1.0f - saturate( dot( vecV, H ) );
-					const float omVH2 = omVH * omVH;
-					const float fc = omVH2 * omVH2 * omVH;
-					const float3 F = F0 + ( F90 - F0 ) * fc;
-					const float3 kD = ( 1.0f - F ) * ( 1.0f - flMetalness );
-					directDiffuse = kD * flAlbedo * sunLight * NdotL;
-					directSpec = max( vecFull - directDiffuse, 0.0f ) * g_vecPBR.x;
-				}
-			#else
-				directDiffuse = vecFull;
-			#endif
+				const float2 dfgSun = EnvBRDFApprox( NdotV, flSunRough );
+				float3 diffuse, specular;
+				PBRDirectFactors( flAlbedo, flSunRough, flMetalness, flEffDielectricF0,
+					flNormal, vecV, sunDir, NdotL, dfgSun, diffuse, specular );
+				directDiffuse = diffuse * sunLight * NdotL;
+				directSpec = specular * sunSpec * NdotL;
 			}
 
-			if ( half_lambert && !bFoliage && NdotL > 0.0f )
+			if ( half_lambert && !bFoliage )
 			{
-				const float wrapBonus = max( NdotL * ( 1.12f - 0.12f * NdotL ) - NdotL, 0.0f );
+				float wrapBonus = 0.12f * NdotL * ( 1.0f - NdotL );
+				if ( vertexLit )
+					wrapBonus = lerp( wrapBonus, wrapLobe - NdotL, g_ModelLight.y );
 				directDiffuse += ( 1.0f - flMetalness ) * flAlbedo * sunLight * wrapBonus;
 			}
 		}
@@ -1716,24 +2046,88 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float3 ambDiffuse = kD_env * flAlbedo * ambientIrr * vecMultiBounceAO;
 
 	float3 ambSpec = 0.0f;
+	const float3 R = reflect( -vecV, flNormal );
+	const float specAO = ComputeSpecularOcclusion( NdotV, flTotalAO, flRoughness );
+#if FUSED_IBL
+	const float sky = flDepth < 2.5f ? max( aoSky.y, g_IBLRoom.w ) : aoSky.y;
+	float3 envSky = 0.0f;
+	[branch] if ( sky > 0.0001f )
+		envSky = SampleSkyIBL_Spec( sSkyIBL, R, flRoughness );
+#endif
 	[branch]
 	if ( bSkybox )
 	{
-		const float3 vecR = reflect( -vecV, flNormal );
-		const float flSpecOcc = ComputeSpecularOcclusion( NdotV, flTotalAO, flRoughness );
 		float3 envSpec;
 		if ( g_vecPBRWet.y > 0.5f )
-			envSpec = SampleSkyIBL_Spec( sSkyIBL, vecR, flRoughness ) * g_vecPBR.z * 0.55f;
+#if FUSED_IBL
+			envSpec = envSky * g_vecPBR.z * 0.55f;
+#else
+			envSpec = SampleSkyIBL_Spec( sSkyIBL, R, flRoughness ) * g_vecPBR.z * 0.55f;
+#endif
 		else
-			envSpec = lerp( ambientLow * g_vecPBR.y, g_light_ambient_high * g_vecPBR.z, saturate( vecR.z * 0.5f + 0.5f ) );
-		ambSpec = envSpec * F_env * energyComp * flSpecOcc;
+			envSpec = lerp( ambientLow * g_vecPBR.y, g_light_ambient_high * g_vecPBR.z, saturate( R.z * 0.5f + 0.5f ) );
+		ambSpec = envSpec * F_env * energyComp * specAO;
 	}
 
 	// 3. Emissive ($selfillum)
+#if FUSED_IBL
+	// The additive mirror pass already uses the same G-buffer, AO taps,
+	// DFG and sky atlas. Keep that pass for screen-space and planar rays,
+	// SSGI, four-cube cross-fades and reflections in other views.
+	else
+	{
+		const float3 indoor = g_IBLRoom.rgb * ( 0.85f + R.z * 0.30f ) * skyAccess;
+		float3 env = lerp( indoor, envSky, sky > 0.0001f ? sky : 0.0f );
+		[branch] if ( g_IBLScale.w > 0.5f )
+		{
+			const float3 P = g_vecViewOrigin + In.vecWorldRay * flDepth;
+			float4 sampleIBL = LocalReflection( P, R, flRoughness, sky, sBSP, sBSPTime,
+				g_BoxOrigin, g_BoxMin, g_BoxMax, g_BoxOptions, g_IBLScale.z, 0.82f );
+			[branch] if ( g_PrevBoxMax.w > 0.001f )
+			{
+				// Neighbouring rooms may have different origins, extents,
+				// HDR formats and mip counts. Project and decode separately.
+				sampleIBL += LocalReflection( P, R, flRoughness, sky, sBSPTime, sBSPTime,
+					g_PrevBoxOrigin, g_PrevBoxMin, g_PrevBoxMax, g_PrevBoxOptions, g_IBLScale.z, 0.82f );
+			}
+			env = env * ( 1.0f - saturate( sampleIBL.a ) ) + sampleIBL.rgb;
+		}
+
+		const float guard = 1.0f - 0.14f * saturate( ( flRoughness - 0.25f ) * 2.5f ) * ( 1.0f - flTotalAO );
+		const float occ = specAO * guard;
+		float3 response = F_env * energyComp;
+		const float pool = ( !IsGBufferNoPuddle( flNormalCtrl2.a ) && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.25f )
+			? saturate( ( 10.0f - flNormalCtrl2.b * 255.0f ) / 7.0f ) * smoothstep( 0.94f, 0.98f, flNormal.z ) : 0.0f;
+		[branch] if ( pool > 0.0f || iShadingModel == SHADINGMODEL_GLASS_FACADE )
+		{
+			float base = iShadingModel == SHADINGMODEL_GLASS_FACADE ? g_IBLScale.y : lerp( flDielectricF0, 0.022f, pool );
+			float3 f0 = lerp( base.xxx, flAlbedo, flMetalness );
+			float3 f = f0 * dfg.x + saturate( dot( f0, float3( 16.666f, 16.666f, 16.666f ) ) ) * dfg.y;
+			const float grazing = saturate( 1.0f - NdotV );
+			f = lerp( f, saturate( f + pool * ( 0.06f * grazing * grazing * grazing ) ), pool );
+			response = f * ( 1.0f + f0 * ( ( 1.0f - Ess ) / Ess ) );
+		}
+		ambSpec = max( env * response * ( occ * g_IBLScale.x ), 0.0f );
+	}
+#endif
+
 	const float3 vecEmissive = flAlbedo * flEmissive;
 
 	float3 finalColor = directDiffuse + ambDiffuse + directSpec + ambSpec + vecEmissive;
 #if DEBUG_MODE
+	if ( g_vecPBRWet.w > 0.5f )
+	{
+		finalColor = bBaked ? baked.xxx : float3( 0.5f, 0.0f, 0.5f );
+		if ( g_vecPBRWet.w > 1.5f ) finalColor = aoSky.yyy;
+		if ( g_vecPBRWet.w > 2.5f ) finalColor = bBaked ? float3( 0.1f, 0.65f, 0.2f ) : float3( 0.8f, 0.0f, 0.0f );
+		if ( g_vecPBRWet.w > 3.5f ) finalColor = lamps.xxx;
+		if ( g_vecPBRWet.w > 4.5f ) finalColor = skyBounce * probeTrust;
+		if ( g_vecPBRWet.w > 5.5f ) finalColor = lampBounce * probeTrust;
+		if ( g_vecPBRWet.w > 6.5f ) finalColor = lampEnergy.xxx;
+		if ( g_vecPBRWet.w > 7.5f ) finalColor = paneLight.xxx;
+		if ( g_vecPBRWet.w > 8.5f ) finalColor = ( shadowedBake * g_vecGIApply.x ).xxx;
+		if ( g_vecPBRWet.w > 9.5f ) finalColor = vertexLit ? 1.0f.xxx : 0.0f.xxx;
+	}
 	if ( g_vecPBRWet.x > 1.5f )
 		finalColor = directDiffuse + ambDiffuse + vecEmissive;
 	else if ( g_vecPBRWet.x > 0.5f )

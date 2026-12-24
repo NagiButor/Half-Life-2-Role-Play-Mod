@@ -17,6 +17,14 @@
 #include "common_ps_fxc.h"
 #include "common_pbr_fxc.h"
 #include "hl2rpm_sky_fxc.h"
+#if LEVEL == 0
+#include "weather_cloudprojection_fxc.h"
+#include "deferred_sky_art_fxc.h"
+sampler sDomeA : register( s2 );
+sampler sDomeB : register( s3 );
+const float4 g_DomeA : register( c7 );
+const float4 g_DomeB : register( c8 );
+#endif
 
 sampler sSkyView				: register( s0 ); // LEVEL 0: SkyView LUT; LEVEL 1..4: _rt_hl2rpm_{sky,env}_ibl_src (128x128)
 #if PROBE && LEVEL == 0
@@ -183,7 +191,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float flFullOvercast = smoothstep( 0.80f, 0.96f, g_vecSkySeen.y );
 		const float flCloudElev = lerp( smoothstep( 0.02f, 0.35f, max( N.z, 0.0f ) ), 1.0f, flFullOvercast );
 		const float flCloudMask = saturate( g_vecSkySeen.y * lerp( g_vecSkySeen.z, 1.0f, flFullOvercast ) ) * flCloudElev;
-		skyCol = lerp( skyHDR, cloudDeck, flCloudMask );
+		skyCol = g_DomeB.z > 0 ? skyHDR : lerp( skyHDR, cloudDeck, flCloudMask );
 
 		// Warm sunset / twilight horizon glow matching procsky_atmo (golden-amber toward sun, subtle violet away)
 		const float flHz = saturate( 1.0f - max( N.z, 0.0f ) );
@@ -211,8 +219,26 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	// Ground hemisphere: smoothly transitions from horizon haze into grounded bounce color (prevents bright blue floor bounce!)
+	// Project the two completed skies into the sharp octahedron once.
+	// All roughness levels and the water fallback share the same result.
+	[branch] if ( g_DomeB.z > 0 && N.z > 0 )
+	{
+		float2 inset = ( 0.5f / 1280.0f ).xx;
+		float4 a = tex2Dlod( sDomeA, float4( ProjectSky( N, g_DomeA, inset ), 0, 0 ) );
+		float4 b = tex2Dlod( sDomeB, float4( ProjectSky( N, g_DomeB, inset ), 0, 0 ) );
+		float4 c = lerp( a, b, g_DomeB.w );
+		// Cloud radiance is premultiplied, before the 0.42 sky scale
+		// and shoulder used by the sky shader. Keep it premultiplied.
+		float3 cloud = max( c.rgb, 0.0f ) * ( 0.42f * g_vecSkySeen.x );
+		float3 straight = cloud / max( 1.0f - c.a, 0.005f );
+		skyCol = skyCol * saturate( c.a ) + cloud * ( 1.0f + straight * 0.05f ) / ( 1.0f + straight * 0.20f );
+	}
 	const float3 groundCol = lerp( g_vecGroundColor.rgb * 1.15f, g_vecGroundColor.rgb * 0.45f, saturate( -N.z * 1.3f ) );
 	const float flUpMask = smoothstep( -0.06f, 0.06f, N.z );
+	[branch] if ( g_SkyArt.w > 0 )
+		skyCol = lerp( skyCol, AuthoredRadiance( N ), g_SkyArt.w );
+	else if ( g_SkyArt.w < 0 )
+		skyCol = ApplyMapPalette( N, skyCol, true );
 	float3 finalEnv = lerp( groundCol, skyCol, flUpMask );
 #if PROBE
 	{

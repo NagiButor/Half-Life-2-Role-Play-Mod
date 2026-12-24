@@ -16,6 +16,33 @@
 #include "hl2rpm_gpuprof_d3d.h"
 #include "../shared/hl2rpm_crashdebug.h"
 
+// The normal G-buffer uses 32 bits per target. A 64-bit fourth attachment
+// requires independent MRT bit depths and a renderable UNORM16x4 format.
+// Query the same adapter through the runtime already loaded by Source.
+bool DeferredD3D_CanStoreMotion( int adapter )
+{
+	HMODULE module = GetModuleHandleA( "d3d9.dll" );
+	if ( !module || adapter < 0 )
+		return false;
+	typedef IDirect3D9 *(WINAPI *Create9Fn)( UINT );
+	Create9Fn create = (Create9Fn)GetProcAddress( module, "Direct3DCreate9" );
+	IDirect3D9 *api = create ? create( D3D_SDK_VERSION ) : NULL;
+	if ( !api )
+		return false;
+
+	D3DCAPS9 caps;
+	D3DDISPLAYMODE mode;
+	const bool supported = (UINT)adapter < api->GetAdapterCount()
+		&& SUCCEEDED( api->GetDeviceCaps( adapter, D3DDEVTYPE_HAL, &caps ) )
+		&& caps.NumSimultaneousRTs >= 4
+		&& ( caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS )
+		&& SUCCEEDED( api->GetAdapterDisplayMode( adapter, &mode ) )
+		&& SUCCEEDED( api->CheckDeviceFormat( adapter, D3DDEVTYPE_HAL, mode.Format,
+			D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, D3DFMT_A16B16G16R16 ) );
+	api->Release();
+	return supported;
+}
+
 static IDirect3DDevice9 *s_pDevice = NULL;
 
 struct GPUProfFrameQueries_t
@@ -312,6 +339,82 @@ int GPUProfD3D_Collect( int iSlot, int nMarks, unsigned __int64 *pTicks, unsigne
 	*pFreq = uFreq;
 	f.bIssued = false;
 	return 1;
+}
+
+// Small independent surface rather than a D3DUSAGE_RENDERTARGET texture:
+// the latter cannot be locked. Capture only the displayed color buffer. Do
+// not change render states or hold a reference to the engine back buffer.
+static IDirect3DSurface9 *s_thumb = NULL;
+static IDirect3DQuery9 *s_thumbFence = NULL;
+
+void GPUThumbD3D_Release()
+{
+	if ( s_thumbFence ) s_thumbFence->Release();
+	if ( s_thumb ) s_thumb->Release();
+	s_thumbFence = NULL;
+	s_thumb = NULL;
+}
+
+static bool GPUThumbD3D_Start( int x, int y, int width, int height, int w, int h )
+{
+	IDirect3DSurface9 *src = NULL;
+	if ( !s_pDevice || FAILED( s_pDevice->GetRenderTarget( 0, &src ) ) || !src )
+		return false;
+	D3DSURFACE_DESC desc;
+	const RECT rect = { x, y, x + width, y + height };
+	const bool ok = SUCCEEDED( src->GetDesc( &desc ) ) &&
+		( desc.Format == D3DFMT_X8R8G8B8 || desc.Format == D3DFMT_A8R8G8B8 ) &&
+		desc.MultiSampleType == D3DMULTISAMPLE_NONE &&
+		x >= 0 && y >= 0 && rect.right <= (int)desc.Width && rect.bottom <= (int)desc.Height &&
+		SUCCEEDED( s_pDevice->CreateRenderTarget( w, h, desc.Format, D3DMULTISAMPLE_NONE,
+			0, TRUE, &s_thumb, NULL ) ) &&
+		SUCCEEDED( s_pDevice->CreateQuery( D3DQUERYTYPE_EVENT, &s_thumbFence ) ) &&
+		SUCCEEDED( s_pDevice->StretchRect( src, &rect, s_thumb, NULL, D3DTEXF_LINEAR ) ) &&
+		SUCCEEDED( s_thumbFence->Issue( D3DISSUE_END ) );
+	src->Release();
+	return ok;
+}
+
+int GPUThumbD3D_Step( int step, int x, int y, int width, int height, int w, int h, unsigned char *rgb )
+{
+	if ( step == 0 )
+	{
+		GPUThumbD3D_Release();
+		if ( GPUThumbD3D_Start( x, y, width, height, w, h ) )
+			return 0;
+	}
+	else if ( s_thumb && s_thumbFence && step <= 30 )
+	{
+		// No D3DGETDATA_FLUSH. Let presentation advance the GPU.
+		const HRESULT hr = s_thumbFence->GetData( NULL, 0, 0 );
+		if ( hr == S_FALSE )
+			return 0;
+		if ( hr == S_OK )
+		{
+			D3DLOCKED_RECT lock;
+			const HRESULT result = s_thumb->LockRect( &lock, NULL, D3DLOCK_READONLY | D3DLOCK_DONOTWAIT );
+			if ( result == D3DERR_WASSTILLDRAWING )
+				return 0;
+			if ( SUCCEEDED( result ) )
+			{
+				for ( int row = 0; row < h; ++row )
+				{
+					const unsigned char *src = (const unsigned char *)lock.pBits + row * lock.Pitch;
+					for ( int col = 0; col < w; ++col, src += 4 )
+					{
+						*rgb++ = src[2];
+						*rgb++ = src[1];
+						*rgb++ = src[0];
+					}
+				}
+				s_thumb->UnlockRect();
+				GPUThumbD3D_Release();
+				return 1;
+			}
+		}
+	}
+	GPUThumbD3D_Release();
+	return -1;
 }
 
 void GPUProfD3D_Release()

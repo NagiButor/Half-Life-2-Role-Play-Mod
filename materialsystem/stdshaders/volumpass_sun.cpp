@@ -5,15 +5,25 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "materialsystem/deferred_coverage.h"
 
 #include "defconstruct_vs30.inc"
 #include "volumpass_sun_ps30.inc"
+#include "meridian_shaft_ps30.inc"
 
 static ConVar r_weather_sunshafts_distance( "r_weather_sunshafts_distance", "3500", FCVAR_ARCHIVE, "How far the sun shafts are raymarched (units)" );
 // HL2RPM: dust in the air under roofs (the rain map knows them): the sun through a window draws a
 // visible beam in a dark room; outdoors only the weather's haze
-static ConVar r_weather_sunshafts_dust( "r_weather_sunshafts_dust", "0.0015", FCVAR_ARCHIVE,
+static ConVar r_weather_sunshafts_dust( "r_weather_sunshafts_dust", "0.00023", FCVAR_ARCHIVE,
 	"Sun shafts: dust in the air indoors (extinction per unit) - beams through windows", true, 0.0f, true, 0.01f );
+
+static ConVar r_weather_sunshafts_width( "r_weather_sunshafts_width", "0.43", 0,
+	"Spatial filter radius across shafts, in multiples of the original blur", true, 0.1f, true, 1.5f );
+static ConVar r_weather_sunshafts_axis( "r_weather_sunshafts_axis", "0.85", 0,
+	"Filter radius along sun shafts. Zero selects the old horizontal and vertical axes.", true, 0, true, 2.0f );
+static ConVar r_weather_sunshafts_temporal( "r_weather_sunshafts_temporal", "1", 0, "Stratify in-scattering along the ray when temporal AA is active" );
+static ConVar r_weather_sunshafts_samples( "r_weather_sunshafts_samples", "0", 0,
+	"Override samples per shaft interval (0 = quality preset)", true, 0, true, 4 );
 
 static ConVar r_weather_sunshafts_debug( "r_weather_sunshafts_debug", "0", FCVAR_CHEAT,
 	"Sun shafts debug: 1 = constant red (the buffer reaches the screen), 2 = indoor dust coverage (green), 3 = lit part of the samples (blue)" );
@@ -26,6 +36,7 @@ static float GetRainMapDepthRangeSun( const weatherData_t &w )
 
 BEGIN_VS_SHADER( VOLUME_SUN, "" )
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( LAYERED, SHADER_PARAM_TYPE_INTEGER, "0", "Accumulate a column of illuminated air" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -41,16 +52,17 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
+		const bool layered = params[LAYERED]->GetIntValue() != 0;
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableAlphaWrites( layered );
 
-			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true ); // _rt_hl2rpm_depth_mip (Quarter-Res Mip 2!)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true ); // CSM shadow depth
 			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER1 );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // weather map
@@ -59,7 +71,8 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderShadow->EnableSRGBWrite( false ); // Linear FP16 into _rt_VolumAccum_0
 
 			// adds to whatever point/spot volumetrics are already in the buffer
-			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+			if ( !layered )
+				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -69,6 +82,7 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( volumpass_sun_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( SLICED, layered ? 1 : 0 );
 			SET_STATIC_PIXEL_SHADER( volumpass_sun_ps30 );
 		}
 		DYNAMIC_STATE
@@ -90,10 +104,9 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 
 			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
 			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
-			if ( bHaveDepthMip )
-				BindTexture( SHADER_SAMPLER0, pDepthMip );
-			else
-				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
+			// Stop the visible portion of a slab at the centre ray's own hit.
+			// A min pyramid would let a wire or leaf stop the whole 4x4 tile.
+			BindTexture( SHADER_SAMPLER0, ( bHaveDepthMip && !layered ) ? pDepthMip : GetDeferredExt()->GetTexture_Depth() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 ) );
 			if ( GetDeferredExt()->GetTexture_WeatherMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_WeatherMap() );
@@ -114,8 +127,15 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			static const float s_flSteps[4] = { 0.0f, 8.0f, 11.0f, 14.0f };
 			static ConVarRef r_weather_sunshafts( "r_weather_sunshafts" );
 			const int iQuality = r_weather_sunshafts.IsValid() ? clamp( r_weather_sunshafts.GetInt(), 0, 3 ) : 2;
-			float flParams[4] = { s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
-				w.vecScreenParams.w, w.vecMoonDir.w };
+			const int overrideSteps = r_weather_sunshafts_samples.GetInt();
+			const int stratified = overrideSteps > 0 ? overrideSteps : clamp( iQuality + 1, 2, 4 );
+			const int phase = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_COVERAGE ) & 31;
+			// Eight slots spread shadow tests between frames. Keep the
+			// spatial pattern fixed in non-temporal/reflection views.
+			const float shift = layered && phase && r_weather_sunshafts_temporal.GetBool() ?
+				( ( ( phase - 1 ) * 5 ) & 7 ) * ( 1.0f / 8.0f ) : 0;
+			float flParams[4] = { layered ? 8.0f * stratified : s_flSteps[iQuality], clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f ),
+				shift, w.vecMoonDir.w };
 			pShaderAPI->SetPixelShaderConstant( 63, flParams, 1, true );
 			float flCloudSpace[4] = { w.vecCloudParams3.z, (float)pShaderAPI->CurrentTime(), 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 64, flCloudSpace, 1, true );
@@ -145,6 +165,95 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderAPI->SetPixelShaderConstant( 68, flDust, 1, true );
 		}
 
+		Draw();
+	}
+END_SHADER
+
+
+// Passes 0/1 filter the depth intervals horizontally/vertically. Pass 2
+// adds only the illuminated air between the camera and each scene pixel.
+BEGIN_VS_SHADER( MERIDIAN_SHAFT, "" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( SHAFTPASS, SHADER_PARAM_TYPE_INTEGER, "0", "0 = horizontal, 1 = vertical, 2 = resolve" )
+	END_SHADER_PARAMS
+
+	SHADER_INIT_PARAMS() {}
+	SHADER_INIT {}
+	SHADER_FALLBACK { return 0; }
+
+	HL2RPM_EXTENDED_DRAW
+	{
+		const int pass = params[SHAFTPASS]->GetIntValue();
+		const bool resolve = pass == 2;
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( false );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( !resolve );
+			pShaderShadow->EnableSRGBWrite( resolve );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, resolve );
+			if ( resolve )
+				EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( SENDWORLDPOS, 0 );
+			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_shaft_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( RESOLVE, resolve ? 1 : 0 );
+			SET_STATIC_PIXEL_SHADER( meridian_shaft_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_shaft_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_shaft_ps30 );
+			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
+			const int source = ( pass == 1 ) ? 2 : 0;
+			ITexture *nearField = GetDeferredExt()->GetTexture_ShaftLayer( source );
+			BindTexture( SHADER_SAMPLER0, nearField );
+			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_ShaftLayer( source + 1 ) );
+			float scale[4] = {};
+			if ( resolve )
+			{
+				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Depth() );
+				const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+				const float night = clamp( GetDeferredExt()->GetWeatherData().vecMoonDir.w, 0.0f, 1.0f );
+				const float colour[4] = { light.diff.x * ( 1.0f - 0.22f * night ),
+					light.diff.y * ( 1.0f - 0.10f * night ), light.diff.z * ( 1.0f + 0.20f * night ), 0 };
+				scale[0] = 1.0f / clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f );
+				pShaderAPI->SetPixelShaderConstant( 1, colour, 1, true );
+			}
+			else
+			{
+				// In texture space rays intersect at the homogeneous projection
+				// of the sun. Avoid dividing by w (sun at the side of the view).
+				const Vector4D &dir = GetDeferredExt()->GetLightData_Global().vecLight;
+				const float *mat = GetDeferredExt()->GetMainViewToScreenTexBase();
+				auto project = [&]( int row )
+				{
+					const float *m = mat + row * 4;
+					return dir.x * m[0] + dir.y * m[1] + dir.z * m[2];
+				};
+				const float x = (float)Max( 1, nearField->GetActualWidth() );
+				const float y = (float)Max( 1, nearField->GetActualHeight() );
+				const float axis = r_weather_sunshafts_axis.GetFloat();
+				const float width = r_weather_sunshafts_width.GetFloat();
+				const float radius = ( !pass && axis > 0 ) ? axis : width;
+				scale[0] = radius / x;
+				scale[1] = radius / y;
+				scale[2] = (float)pass;
+				const float direction[4] = { x * project( 0 ), y * project( 1 ), x * project( 3 ), y * project( 3 ) };
+				const float fallback[4] = { 1, 0, 0, 0 };
+				pShaderAPI->SetPixelShaderConstant( 2, axis > 0 ? direction : fallback, 1, true );
+			}
+			pShaderAPI->SetPixelShaderConstant( 0, scale, 1, true );
+		}
 		Draw();
 	}
 END_SHADER

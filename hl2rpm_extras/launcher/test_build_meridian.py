@@ -1,0 +1,53 @@
+from pathlib import Path
+import tempfile
+import stat
+import unittest
+from unittest.mock import patch
+
+import build_meridian as build
+
+
+class RuntimePackageTests(unittest.TestCase):
+    def test_profiles_and_target_names(self):
+        cases = {"SDK_water_ps2x": ("20b", "SDK_water_ps20b"),
+                 "SDK_Water_vs20": ("20b", "SDK_Water_vs20"),
+                 "procsky_atmo_ps20b": ("30", "procsky_atmo_ps30"),
+                 "procsky_atmo_vs20": ("30", "procsky_atmo_vs30"),
+                 "gbuffer_vs30": ("30", "gbuffer_vs30")}
+        for name, result in cases.items():
+            self.assertEqual(build.target(name), result)
+        names = [build.target(name)[1].lower() for name in build.PROGRAMS]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_bad_gi_name(self):
+        with self.assertRaises(ValueError):
+            build.prepare_assets(Path(), None, False, ["../map"])
+
+    def test_failed_compile_restores_previous_binaries_and_headers(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            programs = ["gbuffer_vs30", "SDK_water_ps2x"]
+            old = {}
+            for name in programs:
+                _, stem = build.target(name)
+                (root / (name + ".fxc")).write_text("test")
+                for p in [root / "include" / (stem + ".inc"), root / "shaders/fxc" / (stem + ".vcs")]:
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    old[p] = p.name.encode("ascii") * 4
+                    p.write_bytes(old[p])
+            def broken(args, cwd, log):
+                self.assertIn("-force", args)
+                for p in old:
+                    p.write_bytes(b"")
+                    if p.suffix == ".inc":
+                        p.chmod(stat.S_IREAD)
+                raise RuntimeError("FXC failed")
+            with patch.object(build, "SHADERS", root), patch.object(build, "run_logged", broken):
+                with self.assertRaisesRegex(RuntimeError, "FXC failed"):
+                    build.compile_shaders(programs, 1, root)
+                for p in old:
+                    self.assertEqual(p.read_bytes(), old[p])
+
+
+if __name__ == "__main__":
+    unittest.main()

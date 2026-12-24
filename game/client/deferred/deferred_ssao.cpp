@@ -6,11 +6,8 @@
 //    (deferred_ssao_ps30), depth-aware separable blur (deferred_ssaoblur_ps30).
 //  - Sky visibility: the top-down occlusion map of the weather (the rain map)
 //    tells how much sky a point sees; under roofs and inside buildings the
-//    sky light drops to a dim bounce level instead of lighting interiors like
-//    the open street. Each render of the map is turned into a 128x128 map of
-//    how much of the area around every point is open (DEFERRED_SKYVIS, 192 taps
-//    per texel in world space): one smooth lookup per pixel, no steps where
-//    binary taps crossed walls, nothing that changes from frame to frame.
+//    sky light drops to a dim bounce level inside. Filter into two
+//    256x256 world-space maps. Both are published together.
 //
 // Both only affect the sky / bounce light of the global light
 // (lightingpass_global_ps30); lamps and the sun keep their own shadows.
@@ -20,6 +17,7 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_ssao.h"
+#include "weather/weather_render.h"
 
 #include "materialsystem/itexture.h"
 #include "view_shared.h"
@@ -28,7 +26,10 @@
 
 #include "tier0/memdbgon.h"
 
-static ConVar r_deferred_ssao( "r_deferred_ssao", "1", FCVAR_ARCHIVE, "Ground-Truth Ambient Occlusion (GTAO) + Bent Normals" );
+ConVar r_deferred_ssao( "r_deferred_ssao", "1", FCVAR_ARCHIVE,
+	"Ambient occlusion: 0 off, 1 GTAO with bent normals and movable contacts, 2 movable contacts only", true, 0, true, 2 );
+static ConVar r_deferred_ao_compact( "r_deferred_ao_compact", "1", FCVAR_NONE,
+	"Reuse the bent normal channels for joint depth reconstruction when GTAO is disabled." );
 static ConVar r_deferred_ssao_radius( "r_deferred_ssao_radius", "56", FCVAR_ARCHIVE, "GTAO world radius (units)" );
 static ConVar r_deferred_ssao_intensity( "r_deferred_ssao_intensity", "1.15", FCVAR_ARCHIVE, "GTAO contrast power" );
 static ConVar r_deferred_skyvis( "r_deferred_skyvis", "1", FCVAR_ARCHIVE, "Sky light dims under roofs and indoors (top-down occlusion map)" );
@@ -38,6 +39,23 @@ static ConVar r_deferred_skyvis_indoor( "r_deferred_skyvis_indoor", "0.35", FCVA
 
 static CTextureReference g_tex_SSAO;
 static CTextureReference g_tex_SSAOBlur;
+static ConVar r_deferred_skyvis_frames( "r_deferred_skyvis_frames", "4", FCVAR_ARCHIVE,
+	"Frames per sky visibility refresh after moving, 1 runs synchronously", true, 1, true, 8 );
+static ConVar r_deferred_skyvis_log( "r_deferred_skyvis_log", "0", 0,
+	"Log the sky visibility refresh band and previous UVZ offset" );
+static CTextureReference g_tex_SkyWork[2];
+static bool s_SkyReady;
+static int s_SkyRow = -1;
+static Vector4D s_Published;
+static Vector4D s_SkyOffset;
+
+static void ResetSkyVisibility()
+{
+	s_SkyReady = false;
+	s_SkyRow = -1;
+	s_SkyOffset.Init();
+}
+
 static CTextureReference g_tex_SkyVis;
 static CTextureReference g_tex_SkyVisWide;	// the same with a 512 unit disk (high covers)
 static IMaterial *g_pMatSSAO = NULL;
@@ -48,6 +66,7 @@ static IMaterial *g_pMatSkyVisWide = NULL;
 
 void InitSSAORTs()
 {
+	ResetSkyVisibility();
 	const unsigned int flags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 
 	// HL2RPM: allocate SSAO buffers at exact half resolution (saves ~12 MB VRAM at 1080p
@@ -74,6 +93,15 @@ void InitSSAORTs()
 		IMAGE_FORMAT_RGBA16161616F,
 		MATERIAL_RT_DEPTH_NONE,
 		flags, 0 ) );
+	// Extra 1 MiB for two staging surfaces. Rain itself continues to
+	// read the most recent depth map even during a long sky refresh.
+	for ( int i = 0; i < 2; ++i )
+	{
+		g_tex_SkyWork[i].Init( materials->CreateNamedRenderTargetTextureEx2(
+			i ? "_rt_hl2rpm_skyvis_build_wide" : "_rt_hl2rpm_skyvis_build",
+			SKYVIS_RES, SKYVIS_RES, RT_SIZE_NO_CHANGE,
+			IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags, 0 ) );
+	}
 }
 
 static IMaterial *CreateSSAOMaterial( const char *pszName, const char *pszShader, int iDirection,
@@ -128,6 +156,8 @@ ITexture *GetDefRT_SSAOBlur()
 
 void ShutdownSSAO()
 {
+	DeferredGround_Shutdown();
+	ResetSkyVisibility();
 	if ( g_pMatSSAO ) { g_pMatSSAO->DecrementReferenceCount(); g_pMatSSAO = NULL; }
 	if ( g_pMatSSAOBlurH ) { g_pMatSSAOBlurH->DecrementReferenceCount(); g_pMatSSAOBlurH = NULL; }
 	if ( g_pMatSSAOBlurV ) { g_pMatSSAOBlurV->DecrementReferenceCount(); g_pMatSSAOBlurV = NULL; }
@@ -135,21 +165,74 @@ void ShutdownSSAO()
 	if ( g_pMatSkyVisWide ) { g_pMatSkyVisWide->DecrementReferenceCount(); g_pMatSkyVisWide = NULL; }
 }
 
-void DeferredSSAO_UpdateSkyVisibility()
+bool DeferredSSAO_RefreshPending()
 {
-	if ( !r_deferred_skyvis.GetBool() || !g_tex_SkyVis.IsValid() || !g_tex_SkyVisWide.IsValid() || !EnsureSSAOMaterials()
+	return s_SkyRow >= 0 || ( r_deferred_skyvis.GetBool() != s_SkyReady );
+}
+
+void DeferredSSAO_UpdateSkyVisibility( bool bRainMapUpdated )
+{
+	Vector4D projection;
+	if ( !r_deferred_skyvis.GetBool() || !WeatherRender_RainProjection( projection )
+		|| !g_tex_SkyVis.IsValid() || !g_tex_SkyVisWide.IsValid() || !EnsureSSAOMaterials()
 		|| !IsMaterialOk( g_pMatSkyVis ) || !IsMaterialOk( g_pMatSkyVisWide ) )
+	{
+		ResetSkyVisibility();
 		return;
+	}
 
-	CMatRenderContextPtr pRenderContext( materials );
+	// The top-down projection has a fixed orientation and depth range.
+	// A recenter changes only translation. Preserve the previous lighting
+	// in world space up to the point where both radii are ready to swap.
+	if ( s_SkyReady )
+	{
+		s_SkyOffset = s_Published - projection;
+		if ( fabsf( s_SkyOffset.x ) > 0.155f || fabsf( s_SkyOffset.y ) > 0.155f ||
+			fabsf( s_SkyOffset.z ) > 0.08f || fabsf( s_SkyOffset.w ) > 0.1f )
+			ResetSkyVisibility(); // teleport or changed scale
+	}
+
+	const int frames = r_deferred_skyvis_frames.GetInt();
+	const bool stagger = s_SkyReady && frames > 1 && g_tex_SkyWork[0].IsValid() && g_tex_SkyWork[1].IsValid()
+		&& !g_tex_SkyWork[0]->IsError() && !g_tex_SkyWork[1]->IsError();
+	if ( bRainMapUpdated && stagger )
+	{
+		// Avoid the costly top-down scene draw and disk filtering in the
+		// same frame. Supersede unfinished work if the raw map changes.
+		s_SkyRow = 0;
+		return;
+	}
 	const int r = SKYVIS_RES;
-	pRenderContext->PushRenderTargetAndViewport( g_tex_SkyVis, 0, 0, r, r );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSkyVis, 0, 0, r, r, 0, 0, r - 1, r - 1, r, r );
-	pRenderContext->PopRenderTargetAndViewport();
-
-	pRenderContext->PushRenderTargetAndViewport( g_tex_SkyVisWide, 0, 0, r, r );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSkyVisWide, 0, 0, r, r, 0, 0, r - 1, r - 1, r, r );
-	pRenderContext->PopRenderTargetAndViewport();
+	const int first = stagger ? Max( s_SkyRow, 0 ) : 0;
+	const int count = stagger ? Min( ( r + frames - 1 ) / frames, r - first ) : r;
+	const bool finish = first + count >= r;
+	CMatRenderContextPtr ctx( materials );
+	for ( int i = 0; i < 2; ++i )
+	{
+		ITexture *dest = i ? (ITexture *)g_tex_SkyVisWide : (ITexture *)g_tex_SkyVis;
+		ITexture *work = stagger ? (ITexture *)g_tex_SkyWork[i] : dest;
+		// Keep the whole viewport for the shader's texel footprint, but
+		// visit only the corresponding rows of the integration domain.
+		ctx->PushRenderTargetAndViewport( work, 0, 0, r, r );
+		ctx->DrawScreenSpaceRectangle( i ? g_pMatSkyVisWide : g_pMatSkyVis, 0, first, r, count,
+			0, first, r - 1, first + count - 1, r, r );
+		if ( stagger && finish )
+		{
+			Rect_t rect = { 0, 0, r, r };
+			ctx->CopyRenderTargetToTextureEx( dest, 0, &rect, &rect );
+		}
+		ctx->PopRenderTargetAndViewport();
+	}
+	if ( r_deferred_skyvis_log.GetBool() )
+		Msg( "[skyvis] frame=%d first=%d count=%d complete=%d offset=%.4f %.4f %.4f\n",
+			gpGlobals->framecount, first, count, finish, s_SkyOffset.x, s_SkyOffset.y, s_SkyOffset.z );
+	s_SkyRow = finish ? -1 : first + count;
+	if ( finish )
+	{
+		s_SkyReady = true;
+		s_Published = projection;
+		s_SkyOffset.Init();
+	}
 }
 
 bool DeferredSSAO_WantsSkyVisibility()
@@ -167,8 +250,8 @@ void DeferredSSAO_Render( const CViewSetup &view )
 	ssaoData_t data;
 
 	// one half resolution pass for both: r = SSAO, g = sky visibility (see deferred_ssao_ps30)
-	const bool bSSAO = r_deferred_ssao.GetBool();
-	const bool bAO = ( bSSAO || r_deferred_skyvis.GetBool() ) && g_tex_SSAO.IsValid() && g_tex_SSAOBlur.IsValid() && EnsureSSAOMaterials();
+	const bool bSSAO = r_deferred_ssao.GetInt() == 1;
+	const bool bAO = ( r_deferred_ssao.GetBool() || r_deferred_skyvis.GetBool() ) && g_tex_SSAO.IsValid() && g_tex_SSAOBlur.IsValid() && EnsureSSAOMaterials();
 	const int texW = bAO ? Max( 1, g_tex_SSAO->GetActualWidth() ) : 1;
 	const int texH = bAO ? Max( 1, g_tex_SSAO->GetActualHeight() ) : 1;
 	const int w = bAO ? clamp( view.width / 2, 1, texW ) : Max( 1, view.width / 2 );
@@ -176,7 +259,8 @@ void DeferredSSAO_Render( const CViewSetup &view )
 	const float flUVScale = bAO ? (float)w / (float)texW : 0.0f;
 
 	data.bEnabled = bAO;
-	data.vecApply.Init( r_deferred_skyvis.GetBool() ? 1.0f : 0.0f,
+	data.vecSkyOffset = s_SkyOffset;
+	data.vecApply.Init( s_SkyReady && r_deferred_skyvis.GetBool() ? 1.0f : 0.0f,
 		clamp( r_deferred_skyvis_indoor.GetFloat(), 0.0f, 1.0f ),
 		0.0f,
 		flUVScale );
@@ -190,7 +274,7 @@ void DeferredSSAO_Render( const CViewSetup &view )
 		data.vecParams0.Init( flRadius, bSSAO ? Max( 0.0f, r_deferred_ssao_intensity.GetFloat() ) : 0.0f, 0.08f, flProjScale );
 		// (the noise is fixed on the screen: turned every frame without a temporal filter,
 		// what the blur leaves of it boiled on every corner)
-		data.vecParams1.Init( 1.0f / w, 1.0f / h, h * 0.15f, 0.0f );
+		data.vecParams1.Init( 1.0f / w, 1.0f / h, h * 0.15f, !bSSAO && r_deferred_ao_compact.GetBool() ? 1.0f : 0.0f );
 		data.vecBlurH.Init( 1.0f / w, 0.0f, 0.04f, flUVScale );
 		data.vecBlurV.Init( 0.0f, 1.0f / h, 0.04f, flUVScale );
 	}
@@ -208,6 +292,8 @@ void DeferredSSAO_Render( const CViewSetup &view )
 
 	pRenderContext->PushRenderTargetAndViewport( g_tex_SSAO, 0, 0, w, h );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatSSAO, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+	if ( r_deferred_ssao.GetBool() )
+		DeferredGround_Draw( pRenderContext );
 	pRenderContext->PopRenderTargetAndViewport();
 
 	// SkyVis is already pre-filtered in the smooth 256x256 bilinear map; only run the separable

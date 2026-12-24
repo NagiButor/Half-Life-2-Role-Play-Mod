@@ -1,5 +1,6 @@
 
 #include "deferred_includes.h"
+#include "deferred_local_probe.h"
 #include "hl2rpm_pbr.h"
 
 #include "defconstruct_vs30.inc"
@@ -40,6 +41,34 @@ static ConVar r_csm_footprint( "r_csm_footprint", "0.5", 0,
 	"Sun shadows: filter scale per shadow map texel a pixel covers (0 = off; the B-spline of scale s averages ~2s texels)", true, 0.0f, true, 2.0f );
 // HL2RPM: contact shadows (see lightingpass_global_ps30)
 // HL2RPM (PBR): what the surfaces mirror (lightingpass_global_ps30, composite_ps30)
+static ConVar r_deferred_baked_gain( "r_deferred_baked_gain", "1.78", FCVAR_ARCHIVE,
+	"Intensity of the map's baked lighting in hybrid deferred shading", true, 0.0f, true, 3.0f );
+static ConVar r_deferred_baked_emitters( "r_deferred_baked_emitters", "0.32", 0,
+	"Daytime contribution of lamps above the native sky level on low-light BSPs", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_baked_lamp_limit( "r_deferred_baked_lamp_limit", "1", 0,
+	"Limit outdoor VRAD contribution by the local lamp attenuation and cone", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_model_sky( "r_deferred_model_sky", "0.78", 0,
+	"Indirect sky strength on ambient cube receivers", true, 0, true, 2 );
+static ConVar r_deferred_model_wrap( "r_deferred_model_wrap", "0.84", 0,
+	"Match the diffuse Half-Lambert response on moving models", true, 0, true, 1 );
+static ConVar r_deferred_skin_tint( "r_deferred_skin_tint", "0.24", 0,
+	"Reduce excess colour cast at grazing angles on skin", true, 0, true, 1 );
+static ConVar r_deferred_model_bounce( "r_deferred_model_bounce", "1.25", 0,
+	"Indirect lamp lighting from valid local probes on vertex-lit models", true, 0.0f, true, 2.0f );
+static ConVar r_deferred_baked_dynamic( "r_deferred_baked_dynamic", "0.80", 0,
+	"Remove an occluded share of direct light from the authored daytime bake. Preserve lamp and sky bounce.", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_baked_probe_fill( "r_deferred_baked_probe_fill", "0.22", 0,
+	"Sky probe fill on lightmapped surfaces already carrying indirect light. Does not scale dynamic props.", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_leaf_diffuse( "r_deferred_leaf_diffuse", "0.78", 0,
+	"Diffuse fraction of the map bake retained on vegetation as the sky changes", true, 0, true, 1.5f );
+static ConVar r_deferred_baked_sky( "r_deferred_baked_sky", "0.85", 0,
+	"Preserve diffuse occlusion and colour from legacy VRAD when relighting outdoors", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_baked_sun_filter( "r_deferred_baked_sun_filter", "1", 0,
+	"Separate bright direct sunlight from the fixed lamp term on legacy VRAD maps", true, 0.0f, true, 1.0f );
+static ConVar r_deferred_window_bounce( "r_deferred_window_bounce", "1", 0,
+	"Diffuse skylight scattered from emissive daylight panes", true, 0.0f, true, 2.0f );
+static ConVar r_deferred_baked_debug( "r_deferred_baked_debug", "0", 0,
+	"Inspect lightmaps: 1 = irradiance, 2 = sky visibility, 3 = baked surface mask, 4 = local lamp influence, 5 = time GI, 6 = lamp GI, 7 = estimated outdoor lamp irradiance, 8 = window irradiance, 9 = sun removed by CSM, 10 = vertex-lit receiver", true, 0, true, 10 );
 static ConVar r_deferred_pbr_sun( "r_deferred_pbr_sun", "1.0", 0, "PBR: the sun's (moon's) mirror reflection", true, 0.0f, true, 4.0f );
 static ConVar r_deferred_pbr_sun_roughness( "r_deferred_pbr_sun_roughness", "0.16", 0,
 	"PBR: least roughness for the sun's reflection (a perfect mirror of the sun's disk is a few pixels of pure white)", true, 0.05f, true, 1.0f );
@@ -88,7 +117,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 4 );
 
@@ -163,6 +192,14 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // PASS 3: DepthMip, PASS 2: $masktex
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER12, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER12, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
 				if ( iPass == 3 )
 				{
 					pShaderShadow->EnableTexture( SHADER_SAMPLER11, true ); // PASS 3 optional $masktex (.g cloud shadow)
@@ -217,6 +254,14 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 
 			ITexture *pWeatherMap = GetDeferredExt()->GetTexture_WeatherMap();
 			ITexture *pCloudNoise = GetDeferredExt()->GetTexture_CloudNoise();
+			// Cached transmittance can be sampled directly along the sun ray.
+			// Reuse the two legacy shadow noise samplers in this mode.
+			const bool bCloudDome = w.vecCloudCacheB.z > 0.0f && w.vecCloudCacheA.z > 0.0f;
+			if ( bCloudDome )
+			{
+				pWeatherMap = GetDeferredExt()->GetTexture_CloudRaw();
+				pCloudNoise = GetDeferredExt()->GetTexture_CloudHistory();
+			}
 			const bool bCloudShadows = w.bEnabled && pWeatherMap && pCloudNoise
 				&& ( w.vecCloudParams2.y > 0.001f ) && ( w.vecCloudParams0.x > 0.01f ) && ( bSunLit || bAnyDebug );
 
@@ -256,6 +301,8 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CONTACT, 0 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUG_MODE, 0 );
 				SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD_MASK, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( PACKED_DEPTH, 0 );
+				SET_DYNAMIC_PIXEL_SHADER_COMBO( FUSED_IBL, 0 );
 				SET_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
 
 				CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
@@ -269,21 +316,29 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			}
 			else
 			{
+			const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
 			const int iComboShadow = ( iPass == 0 ) ? 1 : ( ( iPass == 2 ) ? ( ( iShadowMode > 0 ) ? 1 : 0 ) : iShadowMode );
-			const int iComboCloud = bCloudShadows ? 1 : 0;
+			// Cloud strength already reaches zero continuously. Do not
+			// compile three new sunlight shaders on the first clear frame.
+			// The dome projection returns exactly one at zero strength.
+			const int iComboCloud = ( w.bEnabled && bCloudDome ) ? 2 : ( bCloudShadows ? 1 : 0 );
 			const int iComboContact = ( iPass == 0 ) ? 0 : ( ( bContact && iComboShadow > 0 ) ? 1 : 0 );
-			const int iComboDebug = ( iPass == 0 ) ? 0 : ( bAnyDebug ? 1 : 0 );
+			const int iComboDebug = ( iPass == 0 ) ? 0 : ( bAnyDebug || r_deferred_baked_debug.GetInt() > 0 ? 1 : 0 );
 			const int iComboCloudMask = ( iPass == 3 && iComboCloud && pMaskTex && !pMaskTex->IsError() ) ? 1 : 0;
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
+			const deferredLocalProbe_t &probe = GetDeferredExt()->GetLocalProbe();
+			const bool combined = ( iPass == 2 || iPass == 3 ) && probe.combinedIBL;
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( FUSED_IBL, combined ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( SHADOW_MODE, iComboShadow );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD, iComboCloud );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CONTACT, iComboContact );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEBUG_MODE, iComboDebug );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_CLOUD_MASK, iComboCloudMask );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PACKED_DEPTH, ( iPass == 2 || iPass == 3 ) && ao.bEnabled && ao.vecParams1.w > 0.5f ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( lightingpass_global_ps30 );
 
 			if ( iPass == 2 || iPass == 3 )
@@ -350,7 +405,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 				const bool bPCSS = ( iShadowMode == 2 ) || ( bPCSSRaw && bAnyDebug );
 				if ( iPass == 3 )
 				{
-					if ( pRaw != NULL && ( bPCSS || iShadowMode > 0 ) )
+					if ( pRaw != NULL && bPCSS )
 						BindTexture( SHADER_SAMPLER8, pRaw );
 					else
 						pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_WHITE );
@@ -405,7 +460,6 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 7, flWeatherFlags, 1, true );
 
 			// HL2RPM: ambient occlusion (SSAO) and sky visibility (top-down occlusion map)
-			const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
 			ITexture *pSSAO = GetDeferredExt()->GetTexture_SSAO();
 			const bool bAO = ao.bEnabled && pSSAO != NULL && ao.vecApply.w > 0.0f;
 			if ( iPass != 0 )
@@ -421,7 +475,9 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 12, flAmbientCtrl, 1, true );
 
 			// HL2RPM: contact shadows debug flag (c72.z) + coarse classify edge viz (c72.w)
-			float flGIApply[4] = { 0.0f, 0.0f, r_deferred_contact_shadows_debug.GetBool() ? 1.0f : 0.0f, bCoarseDebug ? 1.0f : 0.0f };
+			float flGIApply[4] = { GetDeferredExt()->GetBakeField().authored,
+				GetDeferredExt()->GetBakeField().texture ? r_deferred_baked_lamp_limit.GetFloat() : 0.0f,
+				r_deferred_contact_shadows_debug.GetBool() ? 1.0f : 0.0f, bCoarseDebug ? 1.0f : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 14, flGIApply, 1, true );
 
 			// HL2RPM: contact shadows - this view's world -> screen texture coords (c73 - c76)
@@ -445,7 +501,7 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER9, TEXTURE_BLACK );
 			}
 
-			float flPBRDebug[4] = { (float)clamp( r_deferred_pbr_debug.GetInt(), 0, 2 ), bSkyIBL ? 1.0f : 0.0f, 0.0f, 0.0f };
+			float flPBRDebug[4] = { (float)clamp( r_deferred_pbr_debug.GetInt(), 0, 2 ), bSkyIBL ? 1.0f : 0.0f, r_deferred_baked_gain.GetFloat(), (float)r_deferred_baked_debug.GetInt() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 21, flPBRDebug, 1, true );
 
 			// HL2RPM: the sun through the leaves of a crown (c80)
@@ -474,6 +530,129 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			const float flCloudPre1[4] = { flWx * flInvW * 420.0f, flWy * flInvW * 420.0f, flCloudScaleXY, w.vecCloudParams1.w * 0.00022f };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 25, flCloudPre0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 26, flCloudPre1, 1, true );
+			const float height = Max( 100.0f, w.vecCloudParams1.x + 0.20f * w.vecCloudParams1.y );
+			const float cloudDome[4] = { bCloudDome ? flCloudScaleXY / height : 0.0f,
+				( bCloudDome && pWeatherMap ) ? 0.5f / Max( 1, pWeatherMap->GetActualWidth() ) : 0.0f,
+				0.0f, 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 91, cloudDome, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 92, w.vecCloudCacheA.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 93, w.vecCloudCacheB.Base(), 1, true );
+			if ( iPass == 2 || iPass == 3 )
+			{
+				if ( combined )
+				{
+					const bool local = probe.pA && !probe.pA->IsError();
+					CommitDeferredEnvironment( pShaderAPI, true, local );
+					if ( local )
+					{
+						CommitDeferredProbe( pShaderAPI, 102, probe, 0 );
+						BindTexture( SHADER_SAMPLER14, probe.pA );
+						// The second sampler is shared between animation in time
+						// and transitions between adjacent single-slot probes.
+						CommitDeferredProbe( pShaderAPI, 106, probe.previous, 0 );
+						ITexture *pair = probe.previous.pA ? probe.previous.pA : probe.pB;
+						BindTexture( SHADER_SAMPLER15, pair ? pair : probe.pA );
+					}
+					else
+					{
+						pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_NORMALIZATION_CUBEMAP );
+						pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, TEXTURE_NORMALIZATION_CUBEMAP );
+					}
+				}
+				const deferredBakeField_t &field = GetDeferredExt()->GetBakeField();
+				if ( field.texture )
+					BindTexture( SHADER_SAMPLER12, field.texture );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, TEXTURE_BLACK );
+				Vector4D origin = field.origin;
+				const float sky = clamp( w.vecSkyZenith.w, 0.03f, 1.0f );
+				origin.w = ( w.bEnabled && origin.w > 0.0f ) ? Lerp( field.authored, sky * sqrtf( sky ), 1.0f ) : 1.0f;
+				pShaderAPI->SetPixelShaderConstant( 94, origin.Base(), 1, true );
+				// Night maps contain little direct sky in their VRAD bake. The
+				// bright excess is local lighting, even when the player switches
+				// to noon. Do not treat it as a second sun on daylight maps.
+				const float dim = clamp( ( 0.45f - field.origin.w ) * 3.3333333f, 0.0f, 1.0f );
+				const float emissionWeight = field.origin.w > 0 && field.scale.w >= 0 && w.bEnabled
+					? dim * dim * ( 3.0f - 2.0f * dim ) * r_deferred_baked_emitters.GetFloat() : 0.0f;
+				// On old BSPs the same luxel includes the sky, direct sun and lamps.
+				// Split BSPs, unlit maps, native night lighting and fixed interiors
+				// already have the appropriate local component.
+				const float sunFilter = w.bEnabled && field.scale.w >= 0 && field.authored < 1.0f
+					? ( 1.0f - dim ) * r_deferred_baked_sun_filter.GetFloat() : 0.0f;
+				const float skyFloor = clamp( field.origin.w * 0.105f, 0.067f, 0.19f );
+				float emission[4] = { field.origin.w * 1.50f * r_deferred_baked_gain.GetFloat(),
+					emissionWeight * origin.w, sunFilter, skyFloor };
+				pShaderAPI->SetPixelShaderConstant( 111, emission, 1, true );
+				// Normalize by the map's compiled sky illuminance. The lightmap
+				// remains useful under a moving sun as a measure of sky access.
+				const float skyLevel = field.viewLobe.w;
+				const float preserve = skyLevel > 0 ? r_deferred_baked_sky.GetFloat() * sunFilter : 0.0f;
+				const float daylight[4] = { preserve, 0.70f - 0.48f * preserve,
+					1.0f / Max( 0.045f, 1.35f * skyLevel * r_deferred_baked_gain.GetFloat() ),
+					( 1.0f - 0.40f * preserve ) * r_deferred_baked_probe_fill.GetFloat() };
+				pShaderAPI->SetPixelShaderConstant( 114, daylight, 1, true );
+
+				const float direct = data.diff.x * 0.2126f + data.diff.y * 0.7152f + data.diff.z * 0.0722f;
+				float nativeSun[4] = { r_deferred_baked_dynamic.GetFloat() * sunFilter,
+					Max( 0.035f, skyLevel ) * r_deferred_baked_gain.GetFloat(), Max( direct, 0.0f ), r_deferred_model_bounce.GetFloat() };
+				pShaderAPI->SetPixelShaderConstant( 115, nativeSun, 1, true );
+				// A crown receives light from both hemispheres. Model the sun
+				// reaching the many differently oriented, partly occluded cards
+				// as a diffuse component. Adapt the prop's baked irradiance to
+				// the current sun, skylight and weather. Never brighten a night
+				// map on account of its low reference energy.
+				const float liveSky = Max( 0.0f, ambh.x * 0.2126f + ambh.y * 0.7152f + ambh.z * 0.0722f );
+				const float live = liveSky * 1.35f + Max( direct, 0.0f ) * 0.50f;
+				const float reference = Max( 0.12f, skyLevel * r_deferred_baked_gain.GetFloat() + field.origin.w * 0.43f );
+				// At grazing sun angles only the upper canopy sees the source.
+				// Reduce scattering along with the map's environment lighting.
+				const float daylightShare = 0.36f + 0.64f * Min( 1.0f, 2.0f * sky );
+				const float leaf = sunFilter * r_deferred_leaf_diffuse.GetFloat() *
+					daylightShare * Min( 1.05f, live / reference );
+				float modelLight[4] = { r_deferred_model_sky.GetFloat(), r_deferred_model_wrap.GetFloat(),
+					r_deferred_skin_tint.GetFloat(), leaf };
+				pShaderAPI->SetPixelShaderConstant( 116, modelLight, 1, true );
+				// Attenuate a daytime BSP sample when the live sky darkens.
+				// Split lightmaps already carry the correct diffuse sky.
+				const float daylightWeight = field.scale.w < 0 ? 1.0f :
+					Lerp( dim, 0.06f + 0.94f * origin.w, 1.0f );
+				float bounce[4] = { 0, 0, 0, 0 };
+				for ( int k = 0; k < 3; ++k )
+				{
+					const float v = field.viewBounce[k] * daylightWeight;
+					// Visibility of the foreground is adapted to the surfaces in
+					// view. Lift deep shade smoothly, cap the reflected key.
+					bounce[k] = field.viewBounce.w * ( v / ( 0.021f + v * 3.65f ) );
+				}
+				pShaderAPI->SetPixelShaderConstant( 112, bounce, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 113, field.viewLobe.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 95, field.scale.Base(), 1, true );
+				float window[4] = { 0, 0, 0, -1 };
+				if ( field.daylight )
+				{
+					// The legacy lightmap contains hard sun streaks even on
+					// cloudy days. The visible area of the windows provides
+					// a softer replacement. No changes to lamp-only maps.
+					const float night = clamp( w.vecSunColor.w, 0.0f, 1.0f );
+					const float wet = clamp( ( w.vecCloudParams0.x - 0.74f ) * 4.76f, 0.0f, 1.0f );
+					const float diffuse = Max( night, wet * wet * ( 3.0f - 2.0f * wet ) );
+					const float weight = w.bEnabled ? diffuse * ( 1.0f - field.authored ) : 0.0f;
+					const float gain = weight * r_deferred_window_bounce.GetFloat();
+					window[0] = gain * Lerp( night, 0.18f, 0.055f );
+					window[1] = gain * Lerp( night, 0.20f, 0.081f );
+					window[2] = gain * Lerp( night, 0.24f, 0.125f );
+					window[3] = weight * origin.w;
+				}
+				pShaderAPI->SetPixelShaderConstant( 110, window, 1, true );
+				if ( field.irradiance && field.gridMax.w > 0.0f )
+					BindTexture( SHADER_SAMPLER13, field.irradiance );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER13, TEXTURE_BLACK );
+				pShaderAPI->SetPixelShaderConstant( 96, field.gridOrigin.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 97, field.gridScale.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 98, field.gridMax.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 99, field.timeSlots.Base(), 1, true );
+			}
 
 			// c85: SoftParticleDepth projection + mask inv dims; c90: half-res dims + 0.5/fullRes
 			pShaderAPI->SetPixelShaderConstant( 85, flProjAlpha, 1, true );

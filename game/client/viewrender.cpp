@@ -51,6 +51,7 @@
 #include "c_func_reflective_glass.h"
 #include "KeyValues.h"
 #include "renderparm.h"
+#include "deferred/deferred_render_stage.h"
 #include "studio_stats.h"
 #include "con_nprint.h"
 #include "clientmode_shared.h"
@@ -93,9 +94,12 @@
 #include "hl2rpm_fplus_gi.h"
 #include "hl2rpm_fplus_sky.h"
 #include "deferred/deferred_worldmesh.h"
+#include "deferred/deferred_map_lighting.h"
 #include "deferred/deferred_worldlists.h"
 #include "deferred/deferred_occlusion.h"
 #include "deferred/deferred_gpuprof.h"
+#include "deferred/deferred_postfx.h"
+#include "deferred/cdeferred_manager_client.h"
 #include "bsptreedata.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -110,6 +114,8 @@ static ConCommand test_freezeframe( "test_freezeframe", testfreezeframe_f, "Test
 
 //-----------------------------------------------------------------------------
 
+static ConVar r_hl2rpm_profile_casters( "r_hl2rpm_profile_casters", "0", FCVAR_NONE,
+	"Split shadow draws into BSP entities, studio entities, static props and NPCs in the GPU profiler." );
 static ConVar r_visocclusion( "r_visocclusion", "0", FCVAR_CHEAT );
 extern ConVar r_flashlightdepthtexture;
 extern ConVar vcollide_wireframe;
@@ -1899,7 +1905,7 @@ static float GetFogMaxDensity( fogparams_t *pFogParams )
 //-----------------------------------------------------------------------------
 // Purpose: Returns the skybox fog color to use in rendering the current frame.
 //-----------------------------------------------------------------------------
-static void GetSkyboxFogColor( float *pColor )
+static void GetSkyboxFogColor( float *pColor, bool original = false )
 {			   
 	C_BasePlayer *pbp = C_BasePlayer::GetLocalPlayer();
 	if( !pbp )
@@ -1945,7 +1951,7 @@ static void GetSkyboxFogColor( float *pColor )
 
 	VectorScale( pColor, 1.0f / 255.0f, pColor );
 
-	if ( !fog_override.GetInt() )
+	if ( !original && !fog_override.GetInt() )
 	{
 		if ( ForwardPlus_IsEnabled() && ForwardPlusSky_IsActive() )
 		{
@@ -2048,6 +2054,41 @@ static float GetSkyboxFogMaxDensity()
 		return local->m_skybox3d.fog.maxdensity;
 }
 
+
+static void PackDeferredMapFog( float *rgba, float *span, float start, float end, float cap )
+{
+	if ( end <= start || cap <= 0.0f )
+		return;
+	for ( int channel = 0; channel < 3; ++channel )
+		rgba[channel] = GammaToLinear( clamp( rgba[channel], 0.0f, 1.0f ) );
+	rgba[3] = clamp( cap, 0.0f, 1.0f );
+	span[1] = 1.0f / ( end - start );
+	span[0] = start * span[1];
+}
+
+// Per-view, never cached across triggers, colour transitions or portals.
+// Keep this by GetFog* so both renderers follow the same game rules.
+bool ReadDeferredMapFog( DeferredMapFog_t &out )
+{
+	Q_memset( &out, 0, sizeof( out ) );
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+	if ( !player || cl_leveloverview.GetFloat() > 0.0f || !g_pClientMode->ShouldDrawFog() )
+		return false;
+	fogparams_t *fog = player->GetFogParams();
+	if ( fog && GetFogEnable( fog ) )
+	{
+		GetFogColor( fog, out.color );
+		const float start = GetFogStart( fog );
+		const float end = GetFogEnd( fog );
+		PackDeferredMapFog( out.color, out.spans, start, end, GetFogMaxDensity( fog ) );
+	}
+	if ( fog_override.GetInt() ? fog_enableskybox.GetBool() : !!player->m_Local.m_skybox3d.fog.enable )
+	{
+		GetSkyboxFogColor( out.sky, true );
+		PackDeferredMapFog( out.sky, out.spans + 2, GetSkyboxFogStart(), GetSkyboxFogEnd(), GetSkyboxFogMaxDensity() );
+	}
+	return out.color[3] > 0.0f || out.sky[3] > 0.0f;
+}
 
 void CViewRender::DisableFog( void )
 {
@@ -3291,6 +3332,7 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, const IntroData_t &introData )
 #endif
 {
+	const bool cameraReady = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
 	VPROF( "CViewRender::ViewDrawScene" );
 
 	CMatRenderContextPtr pRenderContext( materials );
@@ -3311,8 +3353,12 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 	// -----------------------------------------------------------------------	
 	unsigned int visFlags;
 
-	// NOTE: We only increment this once since time doesn't move forward.
-	ParticleMgr()->IncrementFrameCode();
+	// The deferred camera has already run through exposure, AA and upscaling.
+	// Save it at display resolution before drawing the other side of the blend.
+	if ( cameraReady )
+		UpdateScreenEffectTexture( 1, view.x, view.y, view.width, view.height );
+	else
+		ParticleMgr()->IncrementFrameCode();
 
 	if( introData.m_bDrawPrimary  )
 	{
@@ -3331,6 +3377,15 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 		if ( introData.m_playerViewFOV )
 		{
 			playerView.fov = ScaleFOVByWidthRatio( introData.m_playerViewFOV, engine->GetScreenAspectRatio() / ( 4.0f / 3.0f ) );
+		}
+
+		if ( cameraReady )
+		{
+			Vector light = engine->GetLightForPoint( playerView.origin, true );
+			for ( int i = 0; i < 3; ++i )
+				light[i] = clamp( 0.18f + 0.9f * light[i], 0.18f, 1.05f );
+			pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT, light );
+			DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_COMPOSITION );
 		}
 
 #ifdef MAPBASE
@@ -3367,7 +3422,8 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 		SetupCurrentView( playerView.origin, playerView.angles, VIEW_INTRO_PLAYER );
 
 		// Invoke pre-render methods
-		IGameSystem::PreRenderAllSystems();
+		if ( !cameraReady )
+			IGameSystem::PreRenderAllSystems();
 
 		// Start view, clear frame/z buffer if necessary
 #ifdef MAPBASE
@@ -3403,6 +3459,11 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 		DrawWorldAndEntities( true /* drawSkybox */, playerView, VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH  );
 #endif
 		render->PopView( GetFrustum() );
+		if ( cameraReady )
+		{
+			DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_INVALID );
+			pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT, vec3_origin );
+		}
 
 		// Free shadow depth textures for use in future view
 		if ( r_flashlightdepthtexture.GetBool() )
@@ -3417,81 +3478,90 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 	Rect_t actualRect;
 	UpdateScreenEffectTexture( 0, view.x, view.y, view.width, view.height, false, &actualRect );
 
-#ifdef MAPBASE
-	if (introData.m_bDrawSky)
+	if ( cameraReady )
 	{
-		// if the 3d skybox world is drawn, then don't draw the normal skybox
-		CSkyboxView *pSkyView = new CSkyboxView( this );
-		if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible ) ) != false )
-		{
-			AddViewToScene( pSkyView );
-		}
-		SafeRelease( pSkyView );
-	}
-#endif
-
-	g_pClientShadowMgr->PreRender();
-
-	// Shadowed flashlights supported on ps_2_b and up...
-	if ( r_flashlightdepthtexture.GetBool() )
-	{
-		g_pClientShadowMgr->ComputeShadowDepthTextures( view );
-#ifdef ASW_PROJECTED_TEXTURES
-		CMatRenderContextPtr pRenderContext( materials );
-#endif
-	}
-
-	// -----------------------------------------------------------------------
-	// Draw the secondary scene and copy it to the second framebuffer texture
-	// -----------------------------------------------------------------------
-	SetupCurrentView( view.origin, view.angles, VIEW_INTRO_CAMERA );
-
-	// Invoke pre-render methods
-	IGameSystem::PreRenderAllSystems();
-
-	// Start view, clear frame/z buffer if necessary
-	SetupVis( view, visFlags );
-
-	// Clear alpha to 255 so that masking with the vortigaunts (0) works properly.
-	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
-
-#ifdef MAPBASE
-	bool drawSkybox;
-	int nViewFlags;
-	if (introData.m_bDrawSky)
-	{
-		drawSkybox = r_skybox.GetBool();
-		nViewFlags = VIEW_CLEAR_DEPTH;
-
-		if ( !bDrew3dSkybox && 
-			( nSkyboxVisible == SKYBOX_NOT_VISIBLE ) /*&& ( visFlags & IVRenderView::VIEW_SETUP_VIS_EX_RETURN_FLAGS_USES_RADIAL_VIS )*/ )
-		{
-			// This covers the case where we don't see a 3dskybox, yet radial vis is clipping
-			// the far plane.  Need to clear to fog color in this case.
-			nViewFlags |= VIEW_CLEAR_COLOR;
-			//SetClearColorToFogColor( );
-		}
-
-		if ( bDrew3dSkybox || ( nSkyboxVisible == SKYBOX_NOT_VISIBLE ) )
-		{
-			drawSkybox = false;
-		}
+		SetupCurrentView( view.origin, view.angles, VIEW_MAIN );
+		SetupVis( view, visFlags );
 	}
 	else
 	{
-		drawSkybox = false;
-		nViewFlags = (VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH);
-	}
-
-	DrawWorldAndEntities( drawSkybox, view, nViewFlags );
-
-	// Solution for viewmodels not drawing in script_intro
-	DrawViewModels( view, bDrawViewModel );
-#else
-	DrawWorldAndEntities( true /* drawSkybox */, view, VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH  );
+#ifdef MAPBASE
+		if (introData.m_bDrawSky)
+		{
+			// if the 3d skybox world is drawn, then don't draw the normal skybox
+			CSkyboxView *pSkyView = new CSkyboxView( this );
+			if ( ( bDrew3dSkybox = pSkyView->Setup( view, &nClearFlags, &nSkyboxVisible ) ) != false )
+			{
+				AddViewToScene( pSkyView );
+			}
+			SafeRelease( pSkyView );
+		}
 #endif
 
-	UpdateScreenEffectTexture( 1, view.x, view.y, view.width, view.height );
+		g_pClientShadowMgr->PreRender();
+
+		// Shadowed flashlights supported on ps_2_b and up...
+		if ( r_flashlightdepthtexture.GetBool() )
+		{
+			g_pClientShadowMgr->ComputeShadowDepthTextures( view );
+#ifdef ASW_PROJECTED_TEXTURES
+			CMatRenderContextPtr pRenderContext( materials );
+#endif
+		}
+
+		// -----------------------------------------------------------------------
+		// Draw the secondary scene and copy it to the second framebuffer texture
+		// -----------------------------------------------------------------------
+		SetupCurrentView( view.origin, view.angles, VIEW_INTRO_CAMERA );
+
+		// Invoke pre-render methods
+		IGameSystem::PreRenderAllSystems();
+
+		// Start view, clear frame/z buffer if necessary
+		SetupVis( view, visFlags );
+
+		// Clear alpha to 255 so that masking with the vortigaunts (0) works properly.
+		pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
+
+#ifdef MAPBASE
+		bool drawSkybox;
+		int nViewFlags;
+		if (introData.m_bDrawSky)
+		{
+			drawSkybox = r_skybox.GetBool();
+			nViewFlags = VIEW_CLEAR_DEPTH;
+
+			if ( !bDrew3dSkybox &&
+				( nSkyboxVisible == SKYBOX_NOT_VISIBLE ) /*&& ( visFlags & IVRenderView::VIEW_SETUP_VIS_EX_RETURN_FLAGS_USES_RADIAL_VIS )*/ )
+			{
+				// This covers the case where we don't see a 3dskybox, yet radial vis is clipping
+				// the far plane.  Need to clear to fog color in this case.
+				nViewFlags |= VIEW_CLEAR_COLOR;
+				//SetClearColorToFogColor( );
+			}
+
+			if ( bDrew3dSkybox || ( nSkyboxVisible == SKYBOX_NOT_VISIBLE ) )
+			{
+				drawSkybox = false;
+			}
+		}
+		else
+		{
+			drawSkybox = false;
+			nViewFlags = (VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH);
+		}
+
+		DrawWorldAndEntities( drawSkybox, view, nViewFlags );
+
+		// Solution for viewmodels not drawing in script_intro
+		DrawViewModels( view, bDrawViewModel );
+#else
+		DrawWorldAndEntities( true /* drawSkybox */, view, VIEW_CLEAR_COLOR | VIEW_CLEAR_DEPTH  );
+#endif
+
+		UpdateScreenEffectTexture( 1, view.x, view.y, view.width, view.height );
+	}
+
 
 	// -----------------------------------------------------------------------
 	// Draw quads on the screen for each screenspace pass.
@@ -3550,6 +3620,10 @@ void CViewRender::ViewDrawScene_Intro( const CViewSetup &view, int nClearFlags, 
 	// Disable fog for the rest of the stuff
 	DisableFog();
 	
+	// Remaining post effects and the HUD belong to the original view.
+	if ( cameraReady )
+		return;
+
 	// Here are the overlays...
 	CGlowOverlay::DrawOverlays( view.m_bCacheFullSceneState );
 
@@ -3658,6 +3732,26 @@ bool CViewRender::DrawOneMonitor( ITexture *pRenderTarget, int cameraNum, C_Poin
 #endif
 	monitorView.m_flAspectRatio = pCameraEnt->UseScreenAspectRatio() ? 0.0f : 1.0f;
 	monitorView.m_bViewToProjectionOverride = false;
+	// Recorded dialogue often plays in a sealed room, far outside the main
+	// scene and its light grid. Use map lighting for that feed even at night.
+	// Leave outdoor monitors on the normal time-of-day composition path.
+	bool studio = false;
+	if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+	{
+		trace_t hit;
+		UTIL_TraceLine( monitorView.origin, monitorView.origin + Vector( 0, 0, MAX_TRACE_LENGTH ),
+			MASK_SOLID_BRUSHONLY, pCameraEnt, COLLISION_GROUP_NONE, &hit );
+		if ( hit.DidHit() && !( hit.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) )
+		{
+			Vector ambient = engine->GetLightForPoint( monitorView.origin, true );
+			for ( int i = 0; i < 3; ++i )
+				ambient[i] = clamp( 0.32f + 0.58f * ambient[i], 0.32f, 0.9f );
+			CMatRenderContextPtr ctx( materials );
+			ctx->SetVectorRenderingParameter( VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT, ambient );
+			studio = true;
+		}
+	}
+
 
 #ifdef MAPBASE
 	// 
@@ -3717,6 +3811,12 @@ bool CViewRender::DrawOneMonitor( ITexture *pRenderTarget, int cameraNum, C_Poin
 	ViewDrawScene( false, SKYBOX_2DSKYBOX_VISIBLE, monitorView, 0, VIEW_MONITOR );
  	render->PopView( frustum );
 #endif
+
+	if ( studio )
+	{
+		CMatRenderContextPtr ctx( materials );
+		ctx->SetVectorRenderingParameter( VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT, vec3_origin );
+	}
 
 	// Reset the world fog parameters.
 	if ( fogEnabled )
@@ -4757,6 +4857,7 @@ static void DrawClippedDepthBox( IClientRenderable *pEnt, float *pClipPlane )
 static inline void DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass, ERenderDepthMode DepthMode, int nDefaultFlags = 0 )
 {
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
+	const bool motion = DeferredMotion_PushObject( pEnt );
 
 	float color[3];
 
@@ -4803,6 +4904,7 @@ static inline void DrawOpaqueRenderable( IClientRenderable *pEnt, bool bTwoPass,
 		pEnt->DrawModel( flags );
 		view->SetCurrentlyDrawingEntity( NULL );
 	}
+	if ( motion ) DeferredMotion_PopObject();
 }
 
 //-------------------------------------
@@ -4905,12 +5007,18 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 
 	
 	//
+	// Optional sub-pass markers for diagnosing long shadow updates.
+	const bool traceCasters = r_hl2rpm_profile_casters.GetBool() && GPUProf_IsActive()
+		&& CurrentViewID() == VIEW_DEFERRED_SHADOW;
+
+	//
 	// First do the brush models
 	//
 	{
 		CClientRenderablesList::CEntry *pEntitiesBegin, *pEntitiesEnd;
 		pEntitiesBegin = m_pRenderablesList->m_RenderGroups[RENDER_GROUP_OPAQUE_BRUSH];
 		pEntitiesEnd = pEntitiesBegin + m_pRenderablesList->m_RenderGroupCounts[RENDER_GROUP_OPAQUE_BRUSH];
+		GPUPROF_SCOPE_IF( "caster_bsp", traceCasters && pEntitiesBegin != pEntitiesEnd );
 		DrawOpaqueRenderables_DrawBrushModels( pEntitiesBegin, pEntitiesEnd, DepthMode );
 	}
 
@@ -5074,7 +5182,11 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 			// when needed.
 			//if ( bDrawopaquestaticpropslast )
 			{
+				GPUPROF_SCOPE_IF( "caster_ent", traceCasters && pEnts[bucket][0] != pEnts[bucket][1] );
 				DrawOpaqueRenderables_Range( pEnts[bucket][0], pEnts[bucket][1], DepthMode );
+			}
+			{
+				GPUPROF_SCOPE_IF( "caster_prop", traceCasters && pProps[bucket][0] != pProps[bucket][1] );
 				DrawOpaqueRenderables_DrawStaticProps( pProps[bucket][0], pProps[bucket][1], DepthMode );
 			}
 			/*else
@@ -5090,7 +5202,10 @@ void CRendering3dView::DrawOpaqueRenderables( ERenderDepthMode DepthMode )
 	//
 	// Draw NPCs now
 	//
-	DrawOpaqueRenderables_Range( arrRenderEntsNpcsFirst.Base(), arrRenderEntsNpcsFirst.Base() + numNpcs, DepthMode );
+	{
+		GPUPROF_SCOPE_IF( "caster_npc", traceCasters && numNpcs );
+		DrawOpaqueRenderables_Range( arrRenderEntsNpcsFirst.Base(), arrRenderEntsNpcsFirst.Base() + numNpcs, DepthMode );
+	}
 
 	//
 	// Ropes and particles
@@ -5280,6 +5395,13 @@ static inline void DrawTranslucentRenderable( IClientRenderable *pEnt, int twoPa
 
 	if ( pEnt->IgnoresZBuffer() != bIgnoreDepth )
 		return;
+
+	if ( !bShadowDepth && GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+	{
+		blend *= DeferredDaylightBeam( pEnt );
+		if ( blend <= 0.0f )
+			return;
+	}
 
 	// Tell engine
 	render->SetBlend( blend );
@@ -5547,7 +5669,7 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 				DetailObjectSystem()->RenderTranslucentDetailObjects( CurrentViewOrigin(), CurrentViewForward(), CurrentViewRight(), CurrentViewUp(), nDetailLeafCount, pDetailLeafList );
 
 				// Draw translucent renderables in the leaf interspersed with detail props
-				for( ;pEntities[iCurTranslucentEntity].m_iWorldListInfoLeaf == iThisLeaf && iCurTranslucentEntity >= 0; --iCurTranslucentEntity )
+				for( ; iCurTranslucentEntity >= 0 && pEntities[iCurTranslucentEntity].m_iWorldListInfoLeaf == iThisLeaf; --iCurTranslucentEntity )
 				{
 					IClientRenderable *pRenderable = pEntities[iCurTranslucentEntity].m_pRenderable;
 
@@ -5593,7 +5715,7 @@ void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowD
 				// Therefore no fixup on nDetailLeafCount is required as in the above section
 				DetailObjectSystem()->RenderTranslucentDetailObjects( CurrentViewOrigin(), CurrentViewForward(), CurrentViewRight(), CurrentViewUp(), nDetailLeafCount, pDetailLeafList );
 
-				for( ;pEntities[iCurTranslucentEntity].m_iWorldListInfoLeaf == iThisLeaf && iCurTranslucentEntity >= 0; --iCurTranslucentEntity )
+				for( ; iCurTranslucentEntity >= 0 && pEntities[iCurTranslucentEntity].m_iWorldListInfoLeaf == iThisLeaf; --iCurTranslucentEntity )
 				{
 					IClientRenderable *pRenderable = pEntities[iCurTranslucentEntity].m_pRenderable;
 

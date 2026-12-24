@@ -1,7 +1,4 @@
-// HL2RPM (Phase 2): Full 4-RT Deferred PBR G-Buffer pixel shader for DEFERRED_EYES.
-// Writes sclera + iris albedo, exact linear depth, smooth spherical cornea normal,
-// wet roughness (0.08), SHADINGMODEL_EYE, and gentle HDR glint emissive.
-
+// Corneal shading with studio irradiance in the standard G-buffer.
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 
@@ -13,6 +10,8 @@ const float4 cEyeScalars            : register( c0 ); // x=dilation, y=glintDamp
 const float4 g_vecCamOrigin         : register( c1 ); // xyz=cam origin
 const float4 g_vecCamForward        : register( c2 ); // xyz=cam forward, w=zScale
 const float4 g_vecEyeOrigin         : register( c3 ); // xyz=world EYEORIGIN
+
+const float4 g_EyeModel : register( c4 ); // studio light, separate chroma, moving, effective F0 / 0.08
 
 struct PS_INPUT
 {
@@ -63,18 +62,26 @@ PS_OUTPUT main( PS_INPUT i )
 	if ( cEyeScalars.w > 0.5f )
 		flLinearDepth = clamp( flLinearDepth * 0.03f + 0.5f, 0.25f, 2.4f );
 
-	// Moist refractive cornea (rough=0.045, F0=3.8% -> crisp crystalline HDR catchlights from sky & lamps!)
-	// Inject white glint into albedo so catchlights stay crisp & white even over pitch-black pupils!
-	const float flGlintLum = dot( glintSample.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) * cEyeScalars.y * 0.20f;
-	const float flGlintMask = saturate( flGlintLum * 4.0f );
-	flAlbedoLinear = lerp( flAlbedoLinear, float3( 1.0f, 1.0f, 1.0f ), flGlintMask * 0.85f );
-	const float flRoughness = ApplyGeometricSpecularAA( worldNormal, 0.045f );
-	const float flPackedMeta = PackGBufferMetaEx( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false, true );
-
-	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), 0.92f );
+	// The precomputed glint already carries the bright point. A full sky
+	// reflection over the entire eye would obscure the pupil in daylight.
+	const float glint = dot( glintSample.rgb, float3( 0.2126f, 0.7152f, 0.0722f ) ) * cEyeScalars.y;
+	flAlbedoLinear = lerp( flAlbedoLinear, 1.0f.xxx, saturate( glint ) * 0.86f );
+	const float roughness = ApplyGeometricSpecularAA( worldNormal, 0.165f );
+	float meta = PackGBufferMetaEx( SHADINGMODEL_EYE, true, cEyeScalars.z > 0.5f, false, true );
+	float aoOrTint = 0.92f;
+	float light = EncodeGBufferEmissive( glint * 0.12f );
+	float transmission = 0.0f;
+	if ( g_EyeModel.x > 0.5f )
+	{
+		if ( g_EyeModel.z > 0.5f )
+			meta += ( GBUF_FLAG_VERTEX_LIT - GBUF_FLAG_NO_PUDDLE ) * ( 1.0f / 255.0f );
+		StoreBakedLighting( i.vertAtten, false, g_EyeModel.y > 0.5f, 0.92f,
+			flAlbedoLinear, aoOrTint, meta, transmission, light );
+	}
+	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), aoOrTint );
 	Out.vColor_1 = float4( flLinearDepth, 0.0f, 0.0f, 1.0f );
-	Out.vColor_2 = float4( EncodeOctNormal( worldNormal ), flRoughness, flPackedMeta );
-	Out.vColor_3 = float4( 0.0f, 0.48f, 0.20f, EncodeGBufferEmissive( flGlintLum ) );
+	Out.vColor_2 = float4( EncodeOctNormal( worldNormal ), roughness, meta );
+	Out.vColor_3 = float4( 0.0f, g_EyeModel.w, transmission, light );
 
 	return Out;
 }

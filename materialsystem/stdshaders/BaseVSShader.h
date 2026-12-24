@@ -31,12 +31,10 @@ extern ConVar mat_specular_disable_on_missing;
 #endif
 
 //-----------------------------------------------------------------------------
-// HL2RPM: the shader API keeps only 32 pixel shader constants and writes the
-// ones above c31 past the end of its arrays (heap corruption). Every draw of a
-// shader of this DLL first makes sure the arrays have room for all 224 ps_3_0
-// registers (hl2rpm_psconstants.cpp).
-//-----------------------------------------------------------------------------
-void HL2RPM_EnsurePixelShaderConstants( IShaderDynamicAPI *pShaderAPI );
+// Source 2013 on PC may cache only c0..c31. Opt in ONLY for shaders using
+// c29/c30 for their own data, or writing above c31. In particular, the
+// standard Forward path keeps the SDK's unmodified SHADER_DRAW macro.
+bool HL2RPM_EnsurePixelShaderConstants( IShaderDynamicAPI *pShaderAPI );
 
 //-----------------------------------------------------------------------------
 // HL2RPM: c29-c31 belong to the engine (fog colour, light scales, flashlight scale).
@@ -44,8 +42,8 @@ void HL2RPM_EnsurePixelShaderConstants( IShaderDynamicAPI *pShaderAPI );
 // that keeps its own data there (the cascade constants of the deferred passes
 // run from c2 to c33) would leave that data to the stock shaders drawn next:
 // the VGUI's UnlitGeneric multiplies by c30.x (black interface), water and
-// particles read their light and cubemap scales from it. Every draw of a shader
-// of this DLL hands the three registers back the way it found them.
+// particles read their light and cubemap scales from it. Extended passes must
+// restore these registers before returning control to the engine.
 //-----------------------------------------------------------------------------
 struct HL2RPM_EngineConstants_t
 {
@@ -55,14 +53,13 @@ struct HL2RPM_EngineConstants_t
 void HL2RPM_SaveEngineConstants( IShaderDynamicAPI *pShaderAPI, HL2RPM_EngineConstants_t &saved );
 void HL2RPM_RestoreEngineConstants( IShaderDynamicAPI *pShaderAPI, const HL2RPM_EngineConstants_t &saved );
 
-#undef SHADER_DRAW
-#define SHADER_DRAW \
+#define HL2RPM_EXTENDED_DRAW \
 	void OnDrawElements( IMaterialVar **params, IShaderShadow* pShaderShadow, IShaderDynamicAPI* pShaderAPI, VertexCompressionType_t vertexCompression, CBasePerMaterialContextData **pContextDataPtr ) \
 	{ \
 		HL2RPM_EngineConstants_t engineConstants; \
 		if ( pShaderAPI ) \
 		{ \
-			HL2RPM_EnsurePixelShaderConstants( pShaderAPI ); \
+			if ( !HL2RPM_EnsurePixelShaderConstants( pShaderAPI ) ) { Draw( false ); return; } \
 			HL2RPM_SaveEngineConstants( pShaderAPI, engineConstants ); \
 		} \
 		OnDrawElements_HL2RPM( params, pShaderShadow, pShaderAPI, vertexCompression, pContextDataPtr ); \

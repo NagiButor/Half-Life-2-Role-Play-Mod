@@ -2458,7 +2458,33 @@ static ConVar r_queued_post_processing( "r_queued_post_processing", "0" );
 static ConVar mat_postprocess_x( "mat_postprocess_x", "4" );
 static ConVar mat_postprocess_y( "mat_postprocess_y", "1" );
 
-void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui )
+static ConVar r_hl2rpm_combine_lut( "r_hl2rpm_combine_lut", "1", 0,
+	"Apply map color correction while resolving the final Deferred HDR image" );
+
+static bool UseMapColorCorrection()
+{
+	return mat_colorcorrection.GetInt() && g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90 &&
+		g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT &&
+		g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights();
+}
+
+bool CanCombineMapColorCorrection()
+{
+#if defined( _X360 )
+	return false;
+#else
+	// Only combine a color-only pass. Post-process controllers, debug
+	// views, fades and lens effects still need the engine's original input.
+	const PostProcessParameters_t defaults;
+	return r_hl2rpm_combine_lut.GetBool() && r_hl2rpm_engine_post_skip.GetBool() &&
+		DeferredPostFX_OwnsExposure() && DeferredPostFX_OwnsBloom() &&
+		!mat_show_histogram.GetInt() && !mat_debug_bloom.GetInt() && !mat_show_ab_hdr.GetInt() &&
+		!mat_dump_rts.GetBool() && !( s_LocalPostProcessParameters != defaults ) &&
+		s_viewFadeColor[3] <= 0.0f && UseMapColorCorrection();
+#endif
+}
+
+void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, bool bPostVGui, bool bColorCombined )
 {
 	tmZone( TELEMETRY_LEVEL0, TMZF_NONE, "%s", __FUNCTION__ );
 
@@ -2487,7 +2513,7 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 		ICallQueue *pCallQueue = pRenderContext->GetCallQueue();
 		if ( pCallQueue )
 		{
-			pCallQueue->QueueCall( DoEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui );
+			pCallQueue->QueueCall( DoEnginePostProcessing, x, y, w, h, bFlashlightIsOn, bPostVGui, bColorCombined );
 			return;
 		}
 	}
@@ -2579,11 +2605,7 @@ void DoEnginePostProcessing( int x, int y, int w, int h, bool bFlashlightIsOn, b
 				if ( !( s_LocalPostProcessParameters != defaults ) && s_viewFadeColor[3] <= 0.0f )
 					bPerformBloom = false;
 			}
-			bool  bPerformColCorrect	= !bPostVGui && 
-										  ( g_pMaterialSystemHardwareConfig->GetDXSupportLevel() >= 90) &&
-										  ( g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT ) &&
-										  g_pColorCorrectionMgr->HasNonZeroColorCorrectionWeights() &&
-										  mat_colorcorrection.GetInt();
+			bool  bPerformColCorrect = !bPostVGui && !bColorCombined && UseMapColorCorrection();
 			bool  bSplitScreenHDR		= mat_show_ab_hdr.GetInt();
 			pRenderContext->EnableColorCorrection( bPerformColCorrect );
 			if ( bPerformBloom || bPerformSoftwareAA || bPerformColCorrect )
@@ -2906,6 +2928,7 @@ private:
 CMotionBlurMaterialProxy::CMotionBlurMaterialProxy()
 {
 	m_pMaterialParam = NULL;
+	m_pMaterialParamViewport = NULL;
 }
 
 CMotionBlurMaterialProxy::~CMotionBlurMaterialProxy()
@@ -2921,9 +2944,10 @@ bool CMotionBlurMaterialProxy::Init( IMaterial *pMaterial, KeyValues *pKeyValues
 	if ( bFoundVar == false)
 		return false;
 
+	// The MP single-viewport shader only declares $MotionBlurInternal.
 	m_pMaterialParamViewport = pMaterial->FindVar( "$MotionBlurViewportInternal", &bFoundVar, false );
-	if ( bFoundVar == false)
-		return false;
+	if ( !bFoundVar )
+		m_pMaterialParamViewport = NULL;
 
 	return true;
 }

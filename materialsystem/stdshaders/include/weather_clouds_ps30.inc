@@ -11,14 +11,14 @@
 #include "shaderlib/cshader.h"
 class weather_clouds_ps30_Static_Index
 {
-	unsigned int m_nCHECKER : 2;
+	unsigned int m_nCHECKER : 3;
 #ifdef _DEBUG
 	bool m_bCHECKER : 1;
 #endif	// _DEBUG
 public:
 	void SetCHECKER( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 3 );
 		m_nCHECKER = i;
 #ifdef _DEBUG
 		m_bCHECKER = true;

@@ -23,6 +23,9 @@
 //  SKIP: $USE_STATIC_CONTROL_FLOW && ( $NUM_LIGHTS > 0 ) [vs20]
 
 #include "vortwarp_vs20_helper.h"
+#ifdef DEFERRED_MODEL_LIGHTING
+#include "deferred_model_vs.h"
+#endif
 
 static const int  g_bSkinning		= SKINNING ? true : false;
 static const int  g_FogType			= DOWATERFOG;
@@ -124,7 +127,9 @@ VS_OUTPUT main( const VS_INPUT v )
 	worldNormal = normalize(normalDotUp * cHalfEyeballUp + worldNormal);
 
 	// Vertex lighting
-#if ( USE_STATIC_CONTROL_FLOW || defined ( SHADER_MODEL_VS_3_0 ) )
+#ifdef DEFERRED_MODEL_LIGHTING
+	o.vColor = DeferredModelLighting( worldPos, worldNormal, g_bHalfLambert );
+#elif ( USE_STATIC_CONTROL_FLOW || defined ( SHADER_MODEL_VS_3_0 ) )
 	o.vColor = DoLighting( worldPos, worldNormal, float3(0.0f, 0.0f, 0.0f), bStaticLight, bDynamicLight, g_bHalfLambert );
 #else
 	o.vColor = DoLightingUnrolled( worldPos, worldNormal, float3(0.0f, 0.0f, 0.0f), bStaticLight, bDynamicLight, g_bHalfLambert, NUM_LIGHTS );

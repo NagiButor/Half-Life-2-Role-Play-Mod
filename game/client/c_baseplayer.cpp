@@ -12,6 +12,7 @@
 #include "deferred/flashlighteffect_deferred.h"
 #include "hl2rpm_forwardplus.h"
 #include "renderparm.h"
+#include "deferred/deferred_render_stage.h"
 #include "weapon_selection.h"
 #include "history_resource.h"
 #include "iinput.h"
@@ -1788,9 +1789,9 @@ int C_BasePlayer::DrawModel( int flags )
 		// whole model (head and arms included) while this view scales them away, and the
 		// hidden head and shoulders shadowed the visible torso and legs (defpass_gbuffer)
 		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 1 );
+		DeferredSetLocalBody( pRenderContext, 1 );
 		const int nDrawn = BaseClass::DrawModel( flags );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 0 );
+		DeferredSetLocalBody( pRenderContext, 0 );
 		return nDrawn;
 	}
 

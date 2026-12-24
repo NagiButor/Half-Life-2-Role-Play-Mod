@@ -238,7 +238,7 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 			pShaderShadow->EnableAlphaWrites( true );
 			pShaderShadow->EnableSRGBWrite( false );
 
-			const int nSamplers = ( iPass == 0 ) ? 5 : 1;
+			const int nSamplers = ( iPass == 0 ) ? 6 : 1;
 			for ( int i = 0; i < nSamplers; i++ )
 			{
 				pShaderShadow->EnableTexture( (Sampler_t)( SHADER_SAMPLER0 + i ), true );
@@ -264,6 +264,19 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
+			static ConVarRef aaMode( "r_deferred_aa", true );
+			const bool compact = iPass == 0 && !GetDeferredExt()->GetTexture_TAADepthPrev() &&
+				aaMode.IsValid() && aaMode.GetInt() == 4;
+			int reproject = 0;
+			if ( compact )
+			{
+				const taaData_t &data = GetDeferredExt()->GetTAAData();
+				if ( data.matPrevW2S[2][0] < 0.5f )
+					reproject = data.vecPrevCamFwd.w > 0.5f ? 2 : 1;
+			}
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( COMPACT, compact );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( REPROJECT, reproject );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( DEPTH_ALPHA, iPass == 0 && !GetDeferredExt()->GetTexture_TAADepthPrev() );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_taa_ps30 );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
@@ -305,6 +318,11 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
 
 				const taaData_t &taa = GetDeferredExt()->GetTAAData();
+				ITexture *motion = GetDeferredExt()->GetTexture_Specular();
+				if ( taa.matPrevW2S[2][0] > 0.5f && motion && !motion->IsError() )
+					BindTexture( SHADER_SAMPLER5, motion );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
 				CommitBaseDeferredConstants_Origin( pShaderAPI, 0 );
 				pShaderAPI->SetPixelShaderConstant( 1, taa.matCurW2S.Base(), 4, true );
 				pShaderAPI->SetPixelShaderConstant( 5, taa.matPrevW2S.Base(), 4, true );
@@ -312,6 +330,10 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 				pShaderAPI->SetPixelShaderConstant( 10, taa.vecPrevCamFwd.Base(), 1, true );
 				pShaderAPI->SetPixelShaderConstant( 11, taa.vecParams0.Base(), 1, true );
 				pShaderAPI->SetPixelShaderConstant( 12, taa.vecParams1.Base(), 1, true );
+				const float size[4] = {
+					floorf( 1.0f / taa.vecParams1.x + 0.5f ), floorf( 1.0f / taa.vecParams1.y + 0.5f ),
+					floorf( 1.0f / taa.matCurW2S[2][0] + 0.5f ), floorf( 1.0f / taa.matCurW2S[2][1] + 0.5f ) };
+				pShaderAPI->SetPixelShaderConstant( 13, size, 1, true );
 			}
 		}
 

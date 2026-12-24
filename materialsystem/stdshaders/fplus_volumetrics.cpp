@@ -50,7 +50,7 @@ BEGIN_VS_SHADER( FPLUS_VOLUMETRICS, "HL2RPM Forward+ Quarter-Res Sun & Dynamic L
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		const int iMode = clamp( params[ MODE ]->GetIntValue(), 0, 4 );
 		const bool bRayVS = ( iMode == 0 || iMode == 1 );

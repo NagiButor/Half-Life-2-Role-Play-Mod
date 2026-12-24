@@ -23,10 +23,14 @@ struct defParms_gBuffer
 
 	int iBumpmap;
 	int iBumpmap2;
+	int iBumpMask;
+	int iBumpTransform;
+	int iBumpTransform2;
 	int iBumpmap3;
 	int iBumpmap4;
 	int iPhongmap;
 	int iPhongExpTex;	// HL2RPM (Phase 7): legacy Source $phongexponenttexture (Blinn-Phong n/150 -> GGX!)
+	int iMRAO2;
 	int iMRAO;			// HL2RPM (Phase 2): packed R=AO, G=Roughness, B=Metalness
 	int iBlendmodulate;
 	int iBlendmodulate2;
@@ -58,6 +62,9 @@ struct defParms_gBuffer
 	int iPhongExp2;
 	int iGlossMask;		// HL2RPM (PBR): the alpha of the bump map scales it
 	int iSSBump;
+	int iNoPuddle;
+	int iDaylight;
+	int iDetailProp;
 	// HL2RPM: the relief of a brush material (hl2rpm_pom_fxc.h), the wind in a tree (hl2rpm_sway_fxc.h)
 	int iPomHeightmap;
 	int iPomScale;

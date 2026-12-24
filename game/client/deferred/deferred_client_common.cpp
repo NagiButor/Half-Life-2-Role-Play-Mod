@@ -39,10 +39,15 @@ static const pointspot_shadow_quality_preset_t g_PointSpotShadowPresets[] =
 	{ 2048, 1024,  512, 1024,  512,  256 }, // Ultra
 };
 
+// One preset writes up to six cvars. Request a single rebuild only after the
+// last one, including in the menu where the callback otherwise rebuilds immediately.
+static bool s_bApplyingLampPreset = false;
+
 static void ApplyPointSpotShadowQualityPreset( int quality )
 {
 	quality = clamp( quality, 0, ARRAYSIZE( g_PointSpotShadowPresets ) - 1 );
 	const pointspot_shadow_quality_preset_t &preset = g_PointSpotShadowPresets[quality];
+	s_bApplyingLampPreset = true;
 
 	r_deferred_rt_shadowspot_res.SetValue( preset.iSpotRes );
 	r_deferred_rt_shadowpoint_res.SetValue( preset.iPointRes );
@@ -53,6 +58,7 @@ static void ApplyPointSpotShadowQualityPreset( int quality )
 	r_deferred_rt_shadowpoint_lod1_res.SetValue( preset.iPointLod1Res );
 	r_deferred_rt_shadowpoint_lod2_res.SetValue( preset.iPointLod2Res );
 #endif
+	s_bApplyingLampPreset = false;
 }
 
 static void OnPointSpotShadowQualityChanged( IConVar *var, const char *pOldValue, float flOldValue );
@@ -65,20 +71,8 @@ ConVar r_deferred_shadowpoint_legacy( "r_deferred_shadowpoint_legacy", "0", FCVA
 
 static void OnShadowRTResolutionChanged( IConVar *var, const char *pOldValue, float flOldValue )
 {
-	static float s_flLastRestartWarningTime = -1000.0f;
-	const int oldValue = (int)flOldValue;
-	const int newValue = static_cast<ConVar *>( var )->GetInt();
-
-	if ( oldValue == newValue )
-		return;
-
-	RequestDeferredRTRefresh();
-
-	if ( engine->IsInGame() && gpGlobals && gpGlobals->curtime - s_flLastRestartWarningTime > 1.0f )
-	{
-		Warning( "Shadow quality changes will fully apply after restarting the game.\n" );
-		s_flLastRestartWarningTime = gpGlobals->curtime;
-	}
+	if ( !s_bApplyingLampPreset && static_cast<ConVar *>( var )->GetInt() != (int)flOldValue )
+		RequestDeferredRTRefresh( true );
 }
 
 static void OnPointSpotShadowQualityChanged( IConVar *var, const char *pOldValue, float flOldValue )
@@ -91,7 +85,7 @@ static void OnPointSpotShadowQualityChanged( IConVar *var, const char *pOldValue
 		return;
 
 	ApplyPointSpotShadowQualityPreset( newQuality );
-	RequestDeferredRTRefresh();
+	RequestDeferredRTRefresh( true );
 }
 
 static bool g_bPointSpotQualityInitialized = false;

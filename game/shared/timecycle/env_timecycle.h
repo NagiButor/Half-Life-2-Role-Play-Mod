@@ -35,6 +35,7 @@ public:
 
 	void SetTimeOfDayHours( float hours );
 	void SetTimeScale( float scale );
+	void ResumeCellClock( float hours, float scale, float dayLength );
 	void SetAutoSpawned( bool bAuto ) { m_bAutoSpawned = bAuto; }
 	void ApplySkyProfileTime( float flStartHour, bool bUseSunDir, float flSunYawDeg );
 

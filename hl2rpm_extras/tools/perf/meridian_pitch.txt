@@ -1,0 +1,10 @@
+# ep2_outland_07. Same camera, with and without culling off-screen clouds.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; setpos -10054 -9667 192; setang 0 0 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; mat_info;r_weather_motes 0;r_weather_cloud_wind_scale 0;r_weather_sunshafts 1
+shot|setpos -10054 -9667 192; setang 39 0 0; r_deferred_steep_down_sky_cull 1; echo BENCH_tilt39_1
+shot|setpos -10054 -9667 192; setang 39 0 0; r_deferred_steep_down_sky_cull 0; echo BENCH_tilt39_0
+shot|setpos -10054 -9667 192; setang 43 0 0; r_deferred_steep_down_sky_cull 1; echo BENCH_tilt43_1
+shot|setpos -10054 -9667 192; setang 43 0 0; r_deferred_steep_down_sky_cull 0; echo BENCH_tilt43_0
+shot|setpos -10054 -9667 192; setang 59 0 0; r_deferred_steep_down_sky_cull 1; echo BENCH_tilt59_1
+shot|setpos -10054 -9667 192; setang 59 0 0; r_deferred_steep_down_sky_cull 0; echo BENCH_tilt59_0
+shot|setpos -10054 -9667 192; setang 82 0 0; r_deferred_steep_down_sky_cull 1; echo BENCH_tilt82_1
+shot|setpos -10054 -9667 192; setang 82 0 0; r_deferred_steep_down_sky_cull 0; echo BENCH_tilt82_0

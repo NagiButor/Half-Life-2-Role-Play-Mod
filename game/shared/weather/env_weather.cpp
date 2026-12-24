@@ -59,6 +59,7 @@ IMPLEMENT_NETWORKCLASS_DT( CEnvWeather, CEnvWeather_DT )
 	SendPropFloat( SENDINFO( m_flWindYaw ), 0, SPROP_NOSCALE ),
 	SendPropInt( SENDINFO( m_iSkyProfile ), SKYPROFILE_BITS, SPROP_UNSIGNED ),
 	SendPropBool( SENDINFO( m_bSkyPresetLocked ) ),
+	SendPropBool( SENDINFO( m_bCellArrival ) ),
 #else
 	RecvPropInt( RECVINFO( m_iTargetPreset ) ),
 	RecvPropFloat( RECVINFO( m_flTransitionStartTime ) ),
@@ -68,6 +69,7 @@ IMPLEMENT_NETWORKCLASS_DT( CEnvWeather, CEnvWeather_DT )
 	RecvPropFloat( RECVINFO( m_flWindYaw ) ),
 	RecvPropInt( RECVINFO( m_iSkyProfile ) ),
 	RecvPropBool( RECVINFO( m_bSkyPresetLocked ) ),
+	RecvPropBool( RECVINFO( m_bCellArrival ) ),
 #endif
 END_NETWORK_TABLE();
 
@@ -84,6 +86,7 @@ CEnvWeather::CEnvWeather()
 	m_iTransitionSerial = 0;
 	m_bAutomatic = true;
 	m_flWindYaw = 45.0f;
+	m_bCellArrival = false;
 	m_iSkyProfile = SKYPROFILE_NONE;
 	m_bSkyPresetLocked = false;
 
@@ -209,6 +212,33 @@ void CEnvWeather::StoreWorldWeather()
 	s_WorldWeather.flSecondsToNextChange = Max( 0.0f, m_flNextChangeTime - gpGlobals->curtime );
 	s_WorldWeather.iSkyProfile = m_iSkyProfile;
 	s_WorldWeather.bSkyPresetLocked = m_bSkyPresetLocked;
+}
+
+// Keep the departing state separate while the destination creates its own
+// entities and possibly restores an old copy of the map from the session.
+static WorldWeather_t s_CellWeather;
+void CEnvWeather::SnapshotCellWeather()
+{
+	StoreWorldWeather();
+	s_CellWeather = s_WorldWeather;
+}
+
+void CEnvWeather::ResumeCellWeather()
+{
+	if ( !s_CellWeather.bValid || ( SkyProfile_Get( m_iSkyProfile ).uFlags & SKYPROF_STATIC_INTERIOR ) )
+		return;
+
+	m_iTargetPreset = s_CellWeather.iPreset;
+	m_flTransitionStartTime = gpGlobals->curtime;
+	m_flTransitionDuration = 0.0f;
+	m_iTransitionSerial = ( m_iTransitionSerial + 1 ) & 0xFFFF;
+	m_bAutomatic = s_CellWeather.bAutomatic;
+	m_bSkyPresetLocked = s_CellWeather.bSkyPresetLocked && m_iSkyProfile == s_CellWeather.iSkyProfile;
+	m_flWindYaw = m_flWindYawTarget = s_CellWeather.flWindYaw;
+	m_flNextChangeTime = gpGlobals->curtime + s_CellWeather.flSecondsToNextChange;
+	m_bCellArrival = true;
+	s_CellWeather.bValid = false;
+	StoreWorldWeather();
 }
 
 void WorldWeather_GetSnapshot( bool &bValid, int &iPreset, bool &bAutomatic, float &flWindYaw, float &flSecondsToNextChange )

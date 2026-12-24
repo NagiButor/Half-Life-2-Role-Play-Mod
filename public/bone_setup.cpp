@@ -3226,11 +3226,15 @@ CIKContext::CIKContext()
 void CIKContext::Init( const CStudioHdr *pStudioHdr, const QAngle &angles, const Vector &pos, float flTime, int iFramecounter, int boneMask )
 {
 	m_pStudioHdr = pStudioHdr;
-	m_ikChainRule.RemoveAll(); // m_numikrules = 0;
-	if (pStudioHdr->numikchains())
+	// SetupBones can run several times per frame (views, shadow maps). Do
+	// not free every rule list and grow it from scratch on the next pose.
+	// Only the live rules are transient. Each chain owns its own storage.
+	const int chains = pStudioHdr->numikchains();
+	m_ikChainRule.SetCountNonDestructively( chains );
+	for ( int i = 0; i < chains; ++i )
+		m_ikChainRule[i].RemoveAll();
+	if ( chains )
 	{
-		m_ikChainRule.SetSize( pStudioHdr->numikchains() );
-
 		// FIXME: Brutal hackery to prevent a crash
 		if (m_target.Count() == 0)
 		{
@@ -3297,8 +3301,16 @@ void CIKContext::AddDependencies( mstudioseqdesc_t &seqdesc, int iSequence, floa
 		if ( !Studio_IKSequenceError( m_pStudioHdr, seqdesc, iSequence, flCycle, i, poseParameters, panim, weight, ikrule ) )
 			continue;
 
-		// don't add rule if the bone isn't going to be calculated
-		int bone = m_pStudioHdr->pIKChain( ikrule.chain )->pLink( 2 )->bone;
+		// Included sequences may refer to a different rig. Never index a
+		// chain, link or target slot that does not exist on this model.
+		if ( !m_ikChainRule.IsValidIndex( ikrule.chain ) )
+			continue;
+		const mstudioikchain_t *chain = m_pStudioHdr->pIKChain( ikrule.chain );
+		if ( chain->numlinks < 3 )
+			continue;
+		const int bone = chain->pLink( 2 )->bone;
+		if ( bone < 0 || bone >= m_pStudioHdr->numbones() || ikrule.bone >= m_pStudioHdr->numbones() )
+			continue;
 		if ( !(m_pStudioHdr->boneFlags( bone ) & m_boneMask))
 			continue;
 
@@ -3329,7 +3341,12 @@ void CIKContext::AddDependencies( mstudioseqdesc_t &seqdesc, int iSequence, floa
 			}
 		}
 
- 		int nIndex = m_ikChainRule.Element( ikrule.chain ).AddToTail( );
+		if ( ( ikrule.type == IK_ATTACHMENT || ikrule.type == IK_GROUND ||
+			ikrule.type == IK_UNLATCH || ikrule.type == IK_RELEASE ) &&
+			!m_target.IsValidIndex( ikrule.slot ) )
+			continue;
+
+		int nIndex = m_ikChainRule.Element( ikrule.chain ).AddToTail( );
   		m_ikChainRule.Element( ikrule.chain ).Element( nIndex ) = ikrule;
 	}
 }
@@ -4050,7 +4067,9 @@ void CIKContext::SolveDependencies( Vector pos[], Quaternion q[], matrix3x4_t bo
 	matrix3x4_t worldTarget;
 	int i, j;
 
-	ikchainresult_t chainResult[32]; // allocate!!!
+	// Keep normal rigs on the stack. Support models with more than 32 chains.
+	CUtlVectorFixedGrowable<ikchainresult_t, 32> chainResult;
+	chainResult.SetCount( m_pStudioHdr->numikchains() );
 
 	// init chain rules
 	for (i = 0; i < m_pStudioHdr->numikchains(); i++)
@@ -4166,6 +4185,8 @@ void CIKContext::SolveDependencies( Vector pos[], Quaternion q[], matrix3x4_t bo
 			matrix3x4_t worldFootpad;
 			matrix3x4_t local;
 			//mstudioikchain_t *pchain = m_pStudioHdr->pIKChain( m_target[i].chain );
+			if ( !chainResult.IsValidIndex( pTarget->chain ) )
+				continue;
 			ikchainresult_t *pChainResult = &chainResult[ pTarget->chain ];
 
 			AngleMatrix(pTarget->offset.q, pTarget->offset.pos, local );

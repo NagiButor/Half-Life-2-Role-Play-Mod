@@ -13,6 +13,7 @@
 
 // DYNAMIC: "HAS_SKYVIS" "0..1"
 
+#include "meridian_coverage_fxc.h"
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
@@ -27,11 +28,12 @@ sampler sSkyMapWide		: register( s4 ); // Wide-radius SkyVis map (512u), bilinea
 sampler sDepthMip		: register( s5 ); // Depth Pyramid Atlas (R32F, Mip 1/2/3)
 
 const float4 g_vecAO			: register( c0 ); // x radius (units), y power/intensity (0 = off), z thickness falloff, w proj scale
-const float4 g_vecAO2			: register( c1 ); // x 1/wHalf, y 1/hHalf, z max radius (px), w frame
+const float4 g_vecAO2			: register( c1 ); // x 1/wHalf, y 1/hHalf, z max radius (px), w store depth instead of bent normals
 const float3 g_vecViewOrigin	: register( c2 );
 const float4 g_matRainMap[3]	: register( c3 ); // rows of world -> rain map texture (c3 - c5)
 const float4 g_vecRainMap		: register( c6 ); // x open scale outdoor, y size (units), z texel size, w valid
 const float4 g_vecSky			: register( c7 ); // x sky visibility on, y depth range (units), z 1 / disk radius, w open scale cover
+const float4 g_vecSkyOffset		: register( c15 ); // UVZ shift while a new filtered pair is in progress
 const float4 g_vecDepthMipInfo	: register( c8 ); // (wHalf, hHalf, atlasW, atlasH)
 const float4 g_vecMip1SB		: register( c9 ); // precomputed Mip 1 (scaleXY, biasXY)
 const float4 g_vecMip2SB		: register( c10 ); // precomputed Mip 2 (scaleXY, biasXY)
@@ -62,11 +64,10 @@ float FastAcos( float x )
 #if HAS_SKYVIS
 float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 {
-	// HL2RPM: Push horizontal lookups away from solid walls using the surface normal (vertical walls)
-	// or GTAO bent normal (floor/ceiling corners). This moves interior wall/floor/ceiling corners cleanly
-	// INWARD under the roof and outdoor sidewalks cleanly OUTWARD into the open street!
+	// Sample on the air side of the wall. Use a consistent direction across
+	// bevels: bending the lookup back through a sloped soffit exposes its top.
 	const float flHorizBias = max( 8.0f, g_vecRainMap.z * 2.0f );
-	const float2 rawBiasXY = ( abs( normal.z ) < 0.7f ) ? normal.xy : ( bentNormal.xy * 1.8f );
+	const float2 rawBiasXY = ( normal.z < 0.7f ) ? normal.xy : ( bentNormal.xy * 1.8f );
 	const float rawBiasLen = length( rawBiasXY );
 	const float2 pushXY = ( rawBiasLen > 0.05f ) ? ( rawBiasXY / max( rawBiasLen, 1.0f ) * flHorizBias ) : float2( 0.0f, 0.0f );
 	float4 wp = float4( worldPos + float3( pushXY, normal.z * 2.5f ), 1.0f );
@@ -74,14 +75,18 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 
 	float distCam = length( wp.xy - g_vecViewOrigin.xy );
 	float insideCam = 1.0f - smoothstep( g_vecRainMap.y * 0.27f, g_vecRainMap.y * 0.38f, distCam );
-	float2 edge = abs( uvz.xy * 2.0f - 1.0f );
+	// The rain depth is always current. The filtered sky maps may
+	// still use the previous snapped projection for a few frames.
+	float2 skyUV = uvz.xy + g_vecSkyOffset.xy;
+	float2 edge = max( abs( uvz.xy * 2.0f - 1.0f ), abs( skyUV * 2.0f - 1.0f ) );
 	float insideMap = saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f );
 	float inside = min( insideCam, insideMap );
 	[branch]
 	if ( inside <= 0.001f && g_vecSky.x <= 1.5f )
 		return 1.0f;
 
-	const float4 vis = tex2Dlod( sSkyMap, float4( uvz.xy, 0.0f, 0.0f ) );
+	float4 vis = tex2Dlod( sSkyMap, float4( skyUV, 0.0f, 0.0f ) );
+	vis.zw -= g_vecSkyOffset.z;
 	const float dCenter = tex2Dlod( sRainRaw, float4( uvz.xy, 0.0f, 0.0f ) ).x;
 	const float flRoofThresh = uvz.z - ( 6.0f / max( g_vecSky.y, 1.0f ) );
 
@@ -119,9 +124,13 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	}
 
 	const float below = ( uvz.z - dColumn ) * g_vecSky.y;
-	// Any downward-facing ceiling surface can never see open sky overhead directly!
-	const float ceilingCover = saturate( ( -normal.z - 0.25f ) * 3.0f );
-	const float cover = max( saturate( ( below - 4.0f ) / 10.0f ), ceilingCover );
+	// A horizontal receiver needs a generous self-shadow bias. On a wall
+	// the same bias would expose the last 14 units directly below a ceiling.
+	const float groundBias = smoothstep( 0.32f, 0.86f, normal.z );
+	const float ceilingCover = saturate( ( -normal.z - 0.10f ) * 3.5f );
+	const float wallCover = saturate( ( below - 0.25f ) * 0.5f );
+	const float floorCover = saturate( ( below - 4.0f ) * 0.1f );
+	const float cover = max( lerp( wallCover, floorCover, groundBias ), ceilingCover );
 
 	float vTop = saturate( vis.x * g_vecRainMap.x );
 	vTop = lerp( vTop, 1.0f, saturate( ( vis.z - uvz.z ) * g_vecSky.y * g_vecSky.z ) );
@@ -142,7 +151,8 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 		[branch]
 		if ( wideBlend > 0.001f )
 		{
-			const float4 visWide = tex2Dlod( sSkyMapWide, float4( uvz.xy, 0.0f, 0.0f ) );
+			float4 visWide = tex2Dlod( sSkyMapWide, float4( skyUV, 0.0f, 0.0f ) );
+			visWide.zw -= g_vecSkyOffset.z;
 			const float flVisWide = smoothstep( 0.28f, 0.82f, visWide.y );
 			const float vLowWide = flVisWide
 				* saturate( 1.0f - ( ( uvz.z - visWide.w ) * g_vecSky.y - 24.0f ) / 24.0f )
@@ -152,7 +162,7 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 
 		// Directional front-hemisphere check: verify open sky actually exists in the direction the wall or
 		// GTAO-unoccluded corner faces (NEVER behind a solid exterior wall!).
-		const bool bWall = ( abs( normal.z ) < 0.7f );
+		const bool bWall = ( normal.z < 0.7f );
 		const float2 checkRaw = bWall ? normal.xy : bentNormal.xy;
 		const float checkLen = length( checkRaw );
 		if ( bWall || checkLen > 0.12f )
@@ -162,7 +172,7 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 			const float2 uvDir = float2(
 				dot( g_matRainMap[0].xy, dirXY ),
 				dot( g_matRainMap[1].xy, dirXY ) );
-			const float flOpenD = uvz.z - ( 16.0f / max( g_vecSky.y, 1.0f ) );
+			const float flOpenD = uvz.z - ( lerp( 1.0f, 16.0f, groundBias ) / max( g_vecSky.y, 1.0f ) );
 			const float dF1 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 32.0f, 0.0f, 0.0f ) ).x;
 			const float dF2 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 72.0f, 0.0f, 0.0f ) ).x;
 			const float dF3 = tex2Dlod( sRainRaw, float4( uvz.xy + uvDir * 116.0f, 0.0f, 0.0f ) ).x;
@@ -190,7 +200,27 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	const float flLowOpenProp = ( normal.z > 0.7f )
 		? ( smoothstep( 0.55f, 0.85f, vis.y ) * ( 1.0f - smoothstep( 26.0f, 56.0f, below ) ) )
 		: 0.0f;
-	const float v = lerp( vTop, saturate( vCover * min( g_vecSky.w, 1.5f ) ), cover * ( 1.0f - flLowOpenProp ) );
+	float v = lerp( vTop, saturate( vCover * min( g_vecSky.w, 1.5f ) ), cover * ( 1.0f - flLowOpenProp ) );
+	// A zenith test is appropriate for rain, but creates a second,
+	// vertical shadow map on floors below skylights. At ground level
+	// use the visible fraction of the 128-unit disk instead. Do not
+	// project visibility from a different floor through a solid wall.
+	const float2 dz = ( uvz.z - vis.zw ) * g_vecSky.y;
+	const float ground = ( 1.0f - smoothstep( 18.0f, 67.0f, abs( dz.y ) ) )
+		* smoothstep( 0.46f, 0.83f, normal.z );
+	// The lower disk is multiplied by hasLower in deferred_skyvis.
+	// On an exposed slope this is a height delta, not occlusion.
+	// Use the unmasked top disk when its floor agrees with the pixel,
+	// retaining the lower disk for real roofs and the edge of a skylight.
+	const float sameFloor = 1.0f - smoothstep( 4.0f, 22.0f, abs( dz.x ) );
+	const float opening = lerp( vis.y, max( vis.y, vis.x ), sameFloor );
+	const float aperture = smoothstep( 0.05f, 0.74f, opening );
+	const float validLow = smoothstep( 0.012f, 0.15f, vis.y );
+	const float nearHole = 1.0f - smoothstep( 46.0f, 210.0f, dz.x );
+	float diffuse = aperture * lerp( 0.20f, 1.0f, nearHole );
+	// With no overhead discontinuity openLow equals zero. In that
+	// case the top disk is the actual ground (or we are under a slab).
+	v = lerp( v, diffuse, ground * validLow );
 	if ( g_vecSky.x > 1.5f )
 		return ( g_vecSky.x > 3.5f ) ? cover : ( ( g_vecSky.x > 2.5f ) ? vCover : vis.x );
 
@@ -209,7 +239,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Read center depth from L2-resident Half-Res Depth Pyramid Mip 1 (precomputed uniform scale/clamp!)
 	const float depth = tex2Dlod( sDepthMip, float4( clamp( uv * g_vecMip1SB.xy, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 	if ( depth < 0.1f )
-		return float4( 1.0f, 1.0f, EncodeOctNormal( float3( 0.0f, 0.0f, 1.0f ) ) );
+		return g_vecAO2.w > 0.5f ? float4( 1, 1, 0, 0 ) : float4( 1, 1, 0.5f, 0.5f );
 
 	const float3 P = ray * depth;
 	// Match full-res normal to the exact subpixel of the 2x2 quad that supplied Mip-1 min depth
@@ -406,5 +436,5 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float sky = 1.0f;
 #endif
 
-	return float4( ao, sky, EncodeOctNormal( finalBent ) );
+	return float4( ao, sky, g_vecAO2.w > 0.5f ? MeridianEncodeDepth( depth ) : EncodeOctNormal( finalBent ) );
 }

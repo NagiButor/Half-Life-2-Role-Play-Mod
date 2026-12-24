@@ -42,6 +42,7 @@ struct def_light_t
 	float flFalloffPower;
 
 	uint8 iLighttype;
+	bool bFireLight; // particle emitters have an explicit, possibly zero, shadow distance
 	uint16 iFlags;
 	uint8 iCookieIndex;
 

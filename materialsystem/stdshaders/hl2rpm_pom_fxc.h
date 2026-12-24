@@ -68,26 +68,37 @@ float2 ParallaxOcclusionUVGrad( sampler sHeight, float2 uv, float2 duvdx, float2
 	const float flStep = 1.0f / flSteps;
 	const float2 uvStep = vecShiftEff * flStep;
 
-	float flRay = 1.0f;
-	float2 curUV = uv;
-	float flPrevRay = 1.0f;
-	float flPrevHeight = flHeight;
+	// Independent height reads hide texture latency on long grazing rays.
+	// Keep the same step count, first crossing and interpolation as a
+	// scalar march. A later hit in the group must not hide a nearer ledge.
+	float above = 1.0f - flHeight;
+	float flCross = 1.0f;
 	[loop]
-	for ( int i = 0; i < POM_MAX_STEPS; i++ )
+	for ( int i = 0; i < POM_MAX_STEPS; i += 4 )
 	{
-		if ( flHeight >= flRay || i >= (int)flSteps )
+		if ( above <= 0.0f )
 			break;
-		flPrevRay = flRay;
-		flPrevHeight = flHeight;
-		flRay -= flStep;
-		curUV += uvStep;
-		flHeight = tex2Dlod( sHeight, float4( curUV, 0, 0 ) ).r;
+		const float2 start = uv + (float)i * uvStep;
+		const float4 taps = float4(
+			tex2Dlod( sHeight, float4( start + uvStep, 0, 0 ) ).r,
+			tex2Dlod( sHeight, float4( start + uvStep * 2.0f, 0, 0 ) ).r,
+			tex2Dlod( sHeight, float4( start + uvStep * 3.0f, 0, 0 ) ).r,
+			tex2Dlod( sHeight, float4( start + uvStep * 4.0f, 0, 0 ) ).r );
+		const float4 steps = (float)i + float4( 1, 2, 3, 4 );
+		const float4 ray = max( ( flSteps - steps ) * flStep, 0.0f );
+		const float4 difference = ray - taps;
+		[branch] if ( any( difference <= 0.0f ) )
+		{
+			// (ray at hit, clearance before hit, signed clearance at hit)
+			float3 hit = difference.z <= 0.0f ? float3( ray.z, difference.y, difference.z ) :
+				float3( ray.w, difference.z, difference.w );
+			hit = difference.y <= 0.0f ? float3( ray.y, difference.x, difference.y ) : hit;
+			hit = difference.x <= 0.0f ? float3( ray.x, above, difference.x ) : hit;
+			flCross = hit.x + flStep * saturate( -hit.z / max( hit.y - hit.z, 1e-5f ) );
+			break;
+		}
+		above = difference.w;
 	}
-
-	// where the ray went into the relief between the last two samples
-	const float flAbove = flPrevRay - flPrevHeight;
-	const float flBelow = flHeight - flRay;
-	const float flCross = flRay + ( flPrevRay - flRay ) * saturate( flBelow / max( flAbove + flBelow, 1e-5f ) );
 	// Fade flHit smoothly with flGlance so Material AO never pops discontinuously at v.z == 0.1!
 	flHit = lerp( 1.0f, saturate( flCross ), flGlance );
 	return uv + vecShiftEff * ( 1.0f - flCross );

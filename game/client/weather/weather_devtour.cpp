@@ -12,6 +12,8 @@
 #include "cbase.h"
 #include "igamesystem.h"
 #include "weather/c_weather_system.h"
+#include "materialsystem/imaterialsystem.h"
+#include "materialsystem/materialsystem_config.h"
 #include "filesystem.h"
 #include "tier1/utlbuffer.h"
 
@@ -20,6 +22,12 @@
 static ConVar cl_weather_tour_map( "cl_weather_tour_map", "", 0, "Dev: load this map at startup, run the weather photo tour, then quit" );
 static ConVar cl_weather_tour_load( "cl_weather_tour_load", "", 0, "Dev: load this .rpmsav save slot at startup, run the tour/script, then quit" );
 static ConVar cl_weather_tour_angles( "cl_weather_tour_angles", "-14 40 0", 0, "Dev: camera angles used by the weather photo tour" );
+static ConVar cl_weather_tour_spin_pitch( "cl_weather_tour_spin_pitch", "-20", 0, "Dev: pitch of a moving tour step", true, -89, true, 89 );
+static ConVar cl_weather_tour_spin_speed( "cl_weather_tour_spin_speed", "40", 0, "Dev: pan speed in degrees / second", true, -360, true, 360 );
+static ConVar cl_weather_tour_spin_fps( "cl_weather_tour_spin_fps", "0", 0,
+	"Dev: sample a camera turn at a fixed FPS for frame-by-frame comparisons. 0 follows real time.", true, 0, true, 240 );
+static ConVar cl_weather_tour_capture( "cl_weather_tour_capture", "1", 0, "Dev: 0 = log timing without encoding screenshots" );
+static ConVar cl_weather_tour_trace( "cl_weather_tour_trace", "0", 0, "Dev: tag each camera cut and stop rpm_record_frames before leaving the map" );
 static ConVar cl_weather_tour_step( "cl_weather_tour_step", "6", 0, "Dev: seconds between weather photo tour steps" );
 static ConVar cl_weather_tour_first( "cl_weather_tour_first", "0", 0, "Dev: first step of the weather photo tour" );
 static ConVar cl_weather_tour_delay( "cl_weather_tour_delay", "4", 0, "Dev: seconds after startup before the tour loads its map" );
@@ -219,8 +227,31 @@ public:
 		{
 			QAngle ang;
 			engine->GetViewAngles( ang );
-			ang.x = -20.0f;
-			ang.y += 40.0f * gpGlobals->absoluteframetime;
+			ang.x = cl_weather_tour_spin_pitch.GetFloat();
+			// Offline capture can block for much longer than one display
+			// interval. Derive yaw from the frame index, avoiding drift and
+			// variable turn speeds between renderers. Timed traces stay live.
+			const int fps = cl_weather_tour_trace.GetBool() ? 0 : cl_weather_tour_spin_fps.GetInt();
+			if ( fps <= 0 )
+				ang.y += cl_weather_tour_spin_speed.GetFloat() * gpGlobals->absoluteframetime;
+			else if ( !m_bShotTaken )
+			{
+				if ( m_nSpinFrame == 0 )
+				{
+					m_flSpinYaw = ang.y;
+					const char *start = V_stristr( s_TourSteps[m_iStep].pszCommands, "setang " );
+					float pitch, yaw;
+					if ( start && sscanf( start + 7, "%f %f", &pitch, &yaw ) == 2 )
+						m_flSpinYaw = yaw;
+				}
+				const float elapsed = (float)m_nSpinFrame++ / fps;
+				const float duration = Max( 1.0f, cl_weather_tour_step.GetFloat() );
+				ang.y = AngleNormalize( m_flSpinYaw + elapsed * cl_weather_tour_spin_speed.GetFloat() );
+				m_flMeasureStart = gpGlobals->realtime + ( Min( 3.0f, duration * 0.5f ) - elapsed );
+				m_flNextTime = gpGlobals->realtime + ( duration - elapsed );
+				if ( m_nSpinFrame == 1 || elapsed >= duration )
+					Msg( "[tour-spin] step=%d sample=%d fps=%d yaw=%.6f\n", m_iStep, m_nSpinFrame - 1, fps, ang.y );
+			}
 			engine->SetViewAngles( ang );
 		}
 
@@ -231,12 +262,21 @@ public:
 			AimView();
 		}
 
-		// frame time of the settled step (after the camera aimed and the clouds accumulated)
+		// Wall-clock intervals include stalls longer than Source's frametime
+		// clamp. Do not count scene setup, the first boundary sample, JPEG
+		// encoding or work performed by the profiler after the capture.
 		if ( !m_bShotTaken && m_iStep >= 0 && gpGlobals->realtime >= m_flMeasureStart )
 		{
-			m_flMeasureSum += gpGlobals->absoluteframetime;
-			m_flMeasureWorst = Max( m_flMeasureWorst, gpGlobals->absoluteframetime );
-			m_nMeasureFrames++;
+			const double now = Plat_FloatTime();
+			if ( m_flLastSample > 0.0 && now > m_flLastSample )
+			{
+				const double dt = now - m_flLastSample;
+				m_flMeasureSum += dt;
+				if ( dt > 1.0 / 60.0 )
+					++m_nOverBudget;
+				m_FrameTimes.AddToTail( (float)( dt * 1000.0 ) );
+			}
+			m_flLastSample = now;
 		}
 
 		// lightning a moment before the screenshot
@@ -256,13 +296,36 @@ public:
 		// later frame and must not see the next step's camera snap (motion blur)
 		if ( !m_bShotTaken && m_iStep >= 0 && m_iStep < s_TourSteps.Count() && s_TourSteps[m_iStep].bScreenshot )
 		{
-			if ( m_nMeasureFrames > 0 )
+			const int count = m_FrameTimes.Count();
+			// Rebuilding every lightmap can outlast a short photo step.
+			// Report the missed window and collect samples from now on. Never
+			// reset or discard an interval which already contains frame times.
+			if ( !count && m_flLastSample > 0.0 )
 			{
-				const float flAvg = m_flMeasureSum / m_nMeasureFrames;
-				Msg( "[tour] step %d \"%s\": %.2f ms avg (%.1f fps), worst %.2f ms, %d frames\n", m_iStep,
-					s_TourSteps[m_iStep].pszCommands, flAvg * 1000.0f, 1.0f / Max( flAvg, 1e-4f ), m_flMeasureWorst * 1000.0f, m_nMeasureFrames );
+				const float window = clamp( m_flNextTime - m_flMeasureStart, 0.5f, 3.0f );
+				Msg( "[tour-warmup] step=%d missed_window=%.3f extension=%.3f\n",
+					m_iStep, gpGlobals->realtime - m_flMeasureStart, window );
+				m_flNextTime = gpGlobals->realtime + window;
+				return;
 			}
-			engine->ClientCmd_Unrestricted( "jpeg" );
+			if ( count > 0 )
+			{
+				m_FrameTimes.Sort( CompareFrameTimes );
+				const double avg = m_flMeasureSum / count;
+				const MaterialSystem_Config_t &config = materials->GetCurrentConfigForVideoCard();
+				int backW, backH;
+				materials->GetBackBufferDimensions( backW, backH );
+				Msg( "[tour-aa] step=%d samples=%d quality=%d back=%dx%d\n",
+					m_iStep, config.m_nAASamples, config.m_nAAQuality, backW, backH );
+				Msg( "[tour] step %d \"%s\": %.2f ms avg (%.1f fps), worst %.2f ms, %d frames\n", m_iStep,
+					s_TourSteps[m_iStep].pszCommands, avg * 1000.0, 1.0 / avg, m_FrameTimes.Tail(), count );
+				Msg( "[tour-times] step=%d frames=%d seconds=%.6f fps=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f worst_ms=%.3f over60=%d\n",
+					m_iStep, count, m_flMeasureSum, 1.0 / avg,
+					m_FrameTimes[( count * 50 - 1 ) / 100], m_FrameTimes[( count * 95 - 1 ) / 100],
+					m_FrameTimes[( count * 99 - 1 ) / 100], m_FrameTimes.Tail(), m_nOverBudget );
+			}
+			if ( cl_weather_tour_capture.GetBool() )
+				engine->ClientCmd_Unrestricted( "jpeg" );
 			m_bShotTaken = true;
 			m_flNextTime = gpGlobals->realtime + 0.5f;
 			return;
@@ -270,10 +333,13 @@ public:
 		m_bShotTaken = false;
 
 		m_iStep++;
+		m_nSpinFrame = 0;
 		if ( m_iStep >= s_TourSteps.Count() || ( cl_weather_tour_last.GetInt() >= 0 && m_iStep > cl_weather_tour_last.GetInt() ) )
 		{
 			m_bRunning = false;
 			engine->ClientCmd_Unrestricted( "cl_drawhud 1" );
+			if ( cl_weather_tour_trace.GetBool() )
+				engine->ClientCmd_Unrestricted( "rpm_record_frames stop" );
 			static ConVarRef mat_motion_blur_enabled( "mat_motion_blur_enabled" );
 			if ( mat_motion_blur_enabled.IsValid() && m_iSavedMotionBlur >= 0 )
 				mat_motion_blur_enabled.SetValue( m_iSavedMotionBlur );
@@ -283,6 +349,8 @@ public:
 			return;
 		}
 
+		if ( cl_weather_tour_trace.GetBool() )
+			Msg( "[tour-cut] step=%d frame=%d\n", m_iStep, gpGlobals->framecount );
 		engine->ClientCmd_Unrestricted( s_TourSteps[m_iStep].pszCommands );
 		if ( !V_stristr( s_TourSteps[m_iStep].pszCommands, "setang" ) )
 			engine->ClientCmd_Unrestricted( VarArgs( "setang %s", cl_weather_tour_angles.GetString() ) );
@@ -290,8 +358,9 @@ public:
 		m_flNextTime = gpGlobals->realtime + flStep;
 		m_flMeasureStart = gpGlobals->realtime + Min( 3.0f, flStep * 0.5f );
 		m_flMeasureSum = 0.0f;
-		m_flMeasureWorst = 0.0f;
-		m_nMeasureFrames = 0;
+		m_flLastSample = 0.0;
+		m_nOverBudget = 0;
+		m_FrameTimes.RemoveAll();
 		m_bFlashFired = false;
 	}
 
@@ -340,6 +409,8 @@ public:
 	bool m_bRunning;
 	bool m_bQuitWhenDone;
 	int m_iStep;
+	int m_nSpinFrame = 0;
+	float m_flSpinYaw = 0.0f;
 	float m_flNextTime;
 	float m_flAimTime;
 	float m_flNextDebug = 0.0f;
@@ -347,9 +418,15 @@ public:
 	float m_flMeasureStart = 0.0f;
 	float m_flQuitTime = -1.0f;
 	int m_iSavedMotionBlur = -1;
-	float m_flMeasureSum = 0.0f;
-	float m_flMeasureWorst = 0.0f;
-	int m_nMeasureFrames = 0;
+	static int __cdecl CompareFrameTimes( const float *a, const float *b )
+	{
+		return ( *a > *b ) - ( *a < *b );
+	}
+
+	double m_flMeasureSum = 0.0;
+	double m_flLastSample = 0.0;
+	int m_nOverBudget = 0;
+	CUtlVector<float> m_FrameTimes;
 	bool m_bShotTaken = false;
 	bool m_bFlashFired = false;
 };

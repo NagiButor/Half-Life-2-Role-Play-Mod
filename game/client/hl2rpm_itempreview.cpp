@@ -39,6 +39,7 @@
 #include "datacache/imdlcache.h"
 #include "studio.h"
 #include "renderparm.h"
+#include "deferred/deferred_render_stage.h"
 #include "deferred/cdeferred_manager_client.h"
 #include "model_types.h"
 #include "filesystem.h"
@@ -375,7 +376,7 @@ void RPMItemPreview_Render()
 
 	if ( bDeferred )
 	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_PREVIEW );
+		DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_PREVIEW );
 		pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM, s.vecRim );
 	}
 
@@ -414,7 +415,7 @@ void RPMItemPreview_Render()
 	}
 	else
 	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
+		DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_INVALID );
 	}
 
 	modelrender->SuppressEngineLighting( false );

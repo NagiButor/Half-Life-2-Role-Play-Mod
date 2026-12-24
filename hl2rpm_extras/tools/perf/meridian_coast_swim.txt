@@ -1,0 +1,10 @@
+|sv_cheats 1; cl_drawhud 1; cl_showfps 0; r_drawviewmodel 1; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; setpos 6656 311 315; setang 8 160 0; mat_info
+shot|setang 8 160 0; +forward; echo BENCH_ramp
+shot|setang 10 -170 0; echo BENCH_beach
+shot|setang 20 -151 0; +speed; sv_weather rain 15; echo BENCH_pier
+shot|setang 25 -150 0; -speed; echo BENCH_swim
+shot|setang 30 -157 0; echo BENCH_dive
+shot|setang -14 30 0; echo BENCH_bottom
+shot|setang -30 28 0; +jump; echo BENCH_air
+shot|setang 0 4 0; -jump; sv_weather partlycloudy 12; echo BENCH_shore
+shot|-forward;setang 2 -161 0; echo BENCH_return

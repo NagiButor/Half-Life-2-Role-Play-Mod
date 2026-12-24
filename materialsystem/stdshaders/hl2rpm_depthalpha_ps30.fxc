@@ -13,7 +13,7 @@
 sampler sDepth				: register( s0 );	// G-buffer linear depth (distance along the view direction)
 sampler sNormals			: register( s1 );	// G-buffer normals + packed meta (.a = Skybox3D flag)
 
-const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear, z debug / isHDR / sky3d zScale (MODE 3), w clipSky (MODE 1)
+const float4 g_vecProj		: register( c0 );	// x zFar / ( zFar - zNear ), y zNear, z debug / distance up to water (MODE 2) / sky3d zScale (MODE 3), w clipSky (MODE 1)
 const float4 g_vecFogParams : register( c1 );	// Source PSREG_FOG_PARAMS (PixelFog)
 
 struct PS_INPUT
@@ -78,23 +78,49 @@ PS_DEPTH_OUT main( const PS_INPUT In )
 	return Out;
 }
 #elif MODE == 2
+#include "meridian_water_fxc.h"
+#include "meridian_caustics_fxc.h"
+
+sampler sScene				: register( s2 );
+sampler sAlbedo				: register( s3 );
+const float4 g_Absorption	: register( c2 ); // rgb extinction, w density
+const float4 g_EyeGlow		: register( c3 ); // xyz world eye, w glow
+const float4 g_Sun			: register( c4 ); // light vector, w daylight
+const float4 g_Pattern		: register( c5 ); // caustics strength, time, scale, has copied color
+
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float d = tex2D( sDepth, In.vTexCoord ).x;
-	const float flMeta = tex2D( sNormals, In.vTexCoord ).a;
-	// Do not fog sky, 3D skybox, or viewmodel hands with deep water fog? Viewmodel IS underwater too!
-	clip( d - 0.1f );
-	if ( IsGBufferSkybox3D( flMeta ) )
-		clip( -1 );
+	const float4 n = tex2D( sNormals, In.vTexCoord );
+	const float3 scene = tex2D( sScene, In.vTexCoord ).rgb;
+	const float3 albedo = tex2D( sAlbedo, In.vTexCoord ).rgb;
+	const bool sky = d <= 0.1f || IsGBufferSkybox3D( n.a );
+	const float3 ray = normalize( In.vecWorldRay );
+	// Match CalcRangeFogFactorNonFixedFunction: x is fogStart / range.
+	// At the waterline the hardware near plane can clip the surface. Limit
+	// the remaining upward rays to the submerged part of the view ray.
+	const float flZ = sky ? 1e5f : ( d < 2.5f ? max( ( d - 0.5f ) / 0.03f, 0.0f ) : d );
+	const float flSubmergedZ = ( In.vecWorldRay.z > 0.0f )
+		? min( flZ, g_vecProj.z / max( In.vecWorldRay.z, 1e-6f ) ) : flZ;
+	const float flViewDist = flSubmergedZ * length( In.vecWorldRay );
+	const float optical = max( flViewDist * g_vecFogParams.w - g_vecFogParams.x, 0.0f );
+	const float3 tint = MeridianScatter( g_LinearFogColor.rgb, ray.z, g_EyeGlow.w );
+	if ( g_Pattern.w < 0.5f )
+		return float4( tint, min( g_vecFogParams.z, saturate( optical ) ) );
 
-	// Standard Source linear range fog using exact engine fogParams layout:
-	// x = fogEnd / range, z = maxDensity, w = 1 / range
-	const float flViewDist = ( d < 2.5f ) ? max( ( d - 0.5f ) / 0.03f, 0.0f ) : ( d * length( In.vecWorldRay ) );
-	const float flFogFactor = clamp( flViewDist * g_vecFogParams.w + ( 1.0f - g_vecFogParams.x ), 0.0f, g_vecFogParams.z );
-	clip( flFogFactor - 0.001f );
+	const float3 T = MeridianTransmission( optical * g_Absorption.w, g_Absorption.xyz );
+	const float3 pos = g_EyeGlow.xyz + In.vecWorldRay * d;
+	float3 lit = scene;
+	[branch]
+	if ( !sky && d >= 2.5f && optical < 1.2f && g_Pattern.x > 0.0f )
+		lit = MeridianCaustics( lit, albedo, pos, DecodeOctNormal( n.rg ), g_vecProj.z - In.vecWorldRay.z * d, g_Pattern.xyz );
 
-	// g_LinearFogColor is already linear (from DefaultFog() / c29)
-	return float4( g_LinearFogColor.rgb, flFogFactor );
+	// Directional in-scattering in the water replaces aerial sun shafts
+	// which otherwise use the entire landscape depth behind the surface.
+	const float facing = saturate( dot( ray, g_Sun.xyz ) );
+	const float phase = facing * facing;
+	const float3 scatter = tint * ( 1.0f + phase * phase * g_Sun.w );
+	return float4( lerp( scatter, lit, T ), saturate( g_vecFogParams.z ) );
 }
 #else
 float4 main( const PS_INPUT In ) : COLOR

@@ -11,7 +11,8 @@
 
 BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 	BEGIN_SHADER_PARAMS
-		SHADER_PARAM( CHECKER, SHADER_PARAM_TYPE_INTEGER, "0", "1 = 2x2 temporal checkerboard quarter-area sub-viewport march" )
+		SHADER_PARAM( CHECKER, SHADER_PARAM_TYPE_INTEGER, "0", "0 screen, 1 checkerboard, 2 angular atlas, 3 angular volume" )
+		SHADER_PARAM( VOLUMENOISE, SHADER_PARAM_TYPE_TEXTURE, "", "Optional filtered 3D shape field" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -22,6 +23,8 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 
 	SHADER_INIT
 	{
+		if ( params[CHECKER]->GetIntValue() == 3 && params[VOLUMENOISE]->IsDefined() )
+			LoadTexture( VOLUMENOISE );
 	}
 
 	SHADER_FALLBACK
@@ -31,7 +34,13 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 
 	SHADER_DRAW
 	{
-		const int iChecker = ( params[CHECKER]->GetIntValue() != 0 ) ? 1 : 0;
+		int iChecker = clamp( params[CHECKER]->GetIntValue(), 0, 3 );
+		if ( iChecker == 3 )
+		{
+			ITexture *vol = params[VOLUMENOISE]->IsTexture() ? params[VOLUMENOISE]->GetTextureValue() : NULL;
+			if ( !vol || vol->IsError() || !vol->IsVolumeTexture() || vol->GetActualDepth() < 32 )
+				iChecker = 2;
+		}
 
 		SHADOW_STATE
 		{
@@ -44,6 +53,8 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
+			if ( iChecker == 3 )
+				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -74,6 +85,8 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
 			BindTexture( SHADER_SAMPLER0, pDepth );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_CloudNoise() );
+			if ( iChecker == 3 )
+				BindTexture( SHADER_SAMPLER4, VOLUMENOISE );
 			BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_WeatherMap() );
 			BindTexture( SHADER_SAMPLER3, bHaveDepthMip ? pDepthMip : pDepth );
 
@@ -119,7 +132,7 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 			const float c13[4] = { flZSpan, flDeck, flLightZ, 1.0f / flThickH };
 			pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 14, w.vecLightning.Base(), 1, true );
-			if ( iChecker )
+			if ( iChecker == 1 )
 			{
 				static const float s_flBayerX[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
 				static const float s_flBayerY[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
@@ -202,6 +215,31 @@ BEGIN_VS_SHADER( WEATHER_CLOUDS, "" )
 			pShaderAPI->SetPixelShaderConstant( 20, c20, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 21, c21, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 22, c22, 1, true );
+			if ( iChecker >= 2 )
+			{
+				// Constants for the full hemisphere remain fixed during
+				// the sweep. Keep them out of the SM3 loop's live registers.
+				const float cover = w.vecCloudParams0.x;
+				const float f = clamp( ( cover - 0.69f ) / 0.27f, 0.0f, 1.0f );
+				const float deck = f * f * ( 3.0f - 2.0f * f );
+				const float loft = ( 1.0f - deck ) * w.vecCloudParams0.z;
+				const float zSpan = 0.16f + 0.13f * w.vecCloudParams0.z;
+				const float step = Min( Max( 43.0f, flThickH * 0.033f ),
+					Max( 50.0f, Min( flThickH, 2300.0f ) / 36.0f ) * ( 32.0f / Max( 1.0f, w.vecCloudParams2.z ) ) );
+				const float shape[] = { deck, loft, zSpan, 0.868f - 0.69f * cover + deck * 0.040f };
+				const float grid[] = { step, 1.0f / step, clamp( 1.26f - 0.008f * step, 0.0f, 1.0f ), w.vecCloudParams1.w * 0.00018f };
+				const float shearX = 0.18f * loft * flThickH;
+				const float shearY = 0.105f * loft * flThickH;
+				const float hz = Max( w.vecSkyLightDir.z, 0.0f ) / flThickH;
+				const float x = w.vecSkyLightDir.x + shearX * hz;
+				const float y = w.vecSkyLightDir.y + shearY * hz;
+				const float local[] = { shearX, shearY, 0.0068f * w.vecCloudParams0.y, 4.12f + 3.63f * loft };
+				const float lightStep[] = { ( 0.8f*x - 0.6f*y ) / 8000.0f, ( 0.6f*x + 0.8f*y ) / 8000.0f, hz * zSpan, hz };
+				pShaderAPI->SetPixelShaderConstant( 23, shape, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 24, grid, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 25, local, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 26, lightStep, 1, true );
+			}
 		}
 
 		Draw();

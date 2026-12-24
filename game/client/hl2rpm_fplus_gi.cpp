@@ -33,6 +33,7 @@
 #include "hl2rpm_forwardplus.h"
 
 #include "deferred/deferred_shared_common.h"
+#include "deferred/deferred_map_lighting.h"
 #include "deferred/deferred_occlusion.h"
 
 #include "bspfile.h"
@@ -453,6 +454,7 @@ struct PCCProbeRuntime_t
 	ForwardPlus_PCCProbe_t info;
 	ITexture *pToDTex[FPLUS_PCC_TOD_SLOTS];
 	bool      bSlotTriedLoad[FPLUS_PCC_TOD_SLOTS];
+	int       iLastDeferredFrame;
 };
 
 static CUtlVector< PCCProbeRuntime_t > s_PCCProbes;
@@ -527,7 +529,7 @@ static bool ComputeCurrentBSPIdentity( uint32 &outSize, uint32 &outHash )
 		outHash = h;
 	}
 	g_pFullFileSystem->Close( fh );
-	return outSize > 0;
+	return outSize >= sizeof( hdr ) && outHash != 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -737,13 +739,20 @@ static bool SaveFPGIToDisk( const char *pszMapName )
 		return false;
 
 	uint32 uBspSize = 0, uBspHash = 0;
-	ComputeCurrentBSPIdentity( uBspSize, uBspHash );
+	if ( !ComputeCurrentBSPIdentity( uBspSize, uBspHash ) )
+		return false;
 
-	g_pFullFileSystem->CreateDirHierarchy( "maps/fpgi", "MOD" );
+	// Stage locally. A short write or an interrupted bake must not
+	// truncate the previous map solution or a cache from a mounted game.
+	const char *pathID = "MOD_WRITE";
+	g_pFullFileSystem->CreateDirHierarchy( "maps/fpgi", pathID );
 
 	char szPath[MAX_PATH];
 	Q_snprintf( szPath, sizeof( szPath ), "maps/fpgi/%s.fpgi", pszMapName );
-	FileHandle_t fh = g_pFullFileSystem->Open( szPath, "wb", "MOD" );
+	char staging[MAX_PATH], backup[MAX_PATH];
+	Q_snprintf( staging, sizeof( staging ), "%s.tmp", szPath );
+	Q_snprintf( backup, sizeof( backup ), "%s.bak", szPath );
+	FileHandle_t fh = g_pFullFileSystem->Open( staging, "wb", pathID );
 	if ( !fh )
 	{
 		Warning( "[HL2RPM Forward+ GI] Failed to open '%s' for writing.\n", szPath );
@@ -768,11 +777,16 @@ static bool SaveFPGIToDisk( const char *pszMapName )
 	hdr.nSlots = FPLUS_GI_TOD_SLOTS;
 	hdr.nValidProbes = s_GIVolume.nValidProbes;
 
-	g_pFullFileSystem->Write( &hdr, sizeof( hdr ), fh );
+	bool complete = true;
+	auto WriteBytes = [&]( const void *src, int size )
+	{
+		complete = complete && g_pFullFileSystem->Write( src, size, fh ) == size;
+	};
+	WriteBytes( &hdr, sizeof( hdr ) );
 
 	const int nTotal = s_GIVolume.nTotalProbes;
 	// Write meta (float4 per probe, uncompressed for exact openDir/valid/skyVis)
-	g_pFullFileSystem->Write( s_GIVolume.vecMeta.Base(), nTotal * sizeof( Vector4D ), fh );
+	WriteBytes( s_GIVolume.vecMeta.Base(), nTotal * sizeof( Vector4D ) );
 
 	// Pack Static Lamps + 8 ToD slots as compact IEEE FP16 (12 uint16s per probe per layer)
 	CUtlVector< uint16 > packed;
@@ -789,7 +803,7 @@ static bool SaveFPGIToDisk( const char *pszMapName )
 			pDst[8]  = FloatToHalf( s.shB.x ); pDst[9]  = FloatToHalf( s.shB.y ); pDst[10] = FloatToHalf( s.shB.z ); pDst[11] = FloatToHalf( s.shB.w );
 			pDst += 12;
 		}
-		g_pFullFileSystem->Write( packed.Base(), packed.Count() * sizeof( uint16 ), fh );
+		WriteBytes( packed.Base(), packed.Count() * sizeof( uint16 ) );
 	};
 
 	WriteSHLayer( s_GIVolume.staticLamps.Base() );
@@ -799,6 +813,26 @@ static bool SaveFPGIToDisk( const char *pszMapName )
 	}
 
 	g_pFullFileSystem->Close( fh );
+	const int expected = sizeof( hdr ) + nTotal * ( sizeof( Vector4D ) + ( 1 + FPLUS_GI_TOD_SLOTS ) * 12 * sizeof( uint16 ) );
+	if ( !complete || (int)g_pFullFileSystem->Size( staging, pathID ) != expected )
+	{
+		g_pFullFileSystem->RemoveFile( staging, pathID );
+		return false;
+	}
+	const bool replace = g_pFullFileSystem->FileExists( szPath, pathID );
+	if ( replace )
+	{
+		if ( g_pFullFileSystem->FileExists( backup, pathID ) )
+			g_pFullFileSystem->RemoveFile( backup, pathID );
+		if ( !g_pFullFileSystem->RenameFile( szPath, backup, pathID ) )
+			return false;
+	}
+	if ( !g_pFullFileSystem->RenameFile( staging, szPath, pathID ) )
+	{
+		if ( replace )
+			g_pFullFileSystem->RenameFile( backup, szPath, pathID );
+		return false;
+	}
 	Msg( "[HL2RPM Forward+ GI] Saved '%s' (%dx%dx%d, %d/%d valid probes, %d ToD slots).\n",
 		szPath, hdr.nDims[0], hdr.nDims[1], hdr.nDims[2], hdr.nValidProbes, nTotal, hdr.nSlots );
 	return true;
@@ -830,14 +864,12 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 	}
 
 	uint32 uBspSize = 0, uBspHash = 0;
-	if ( ComputeCurrentBSPIdentity( uBspSize, uBspHash ) )
+	if ( !ComputeCurrentBSPIdentity( uBspSize, uBspHash ) ||
+		hdr.uBspFileSize != uBspSize || hdr.uBspHash != uBspHash )
 	{
-		if ( hdr.uBspFileSize != uBspSize || hdr.uBspHash != uBspHash )
-		{
-			Warning( "[HL2RPM Forward+ GI] BSP changed since '%s' was baked; invalidating cache.\n", szPath );
-			g_pFullFileSystem->Close( fh );
-			return false;
-		}
+		Warning( "[GI] BSP identity mismatch for '%s', using map lighting.\n", szPath );
+		g_pFullFileSystem->Close( fh );
+		return false;
 	}
 
 	if ( hdr.nDims[0] <= 0 || hdr.nDims[0] > kGIMaxDimX ||
@@ -849,6 +881,18 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 	}
 
 	const int nTotal = hdr.nDims[0] * hdr.nDims[1] * hdr.nDims[2];
+	const int expected = sizeof( hdr ) + nTotal * ( sizeof( Vector4D ) + ( 1 + FPLUS_GI_TOD_SLOTS ) * 12 * sizeof( uint16 ) );
+	bool valid = (int)g_pFullFileSystem->Size( fh ) == expected &&
+		hdr.nValidProbes > 0 && hdr.nValidProbes <= nTotal;
+	for ( int k = 0; k < 3; ++k )
+		valid = valid && IsFinite( hdr.flGridOrigin[k] ) && IsFinite( hdr.flGridMax[k] ) &&
+			hdr.flGridMax[k] - hdr.flGridOrigin[k] >= 1.0f;
+	if ( !valid )
+	{
+		Warning( "[GI] Invalid dimensions or incomplete cache '%s', using map lighting.\n", szPath );
+		g_pFullFileSystem->Close( fh );
+		return false;
+	}
 	s_GIVolume.Clear();
 	s_GIVolume.vecOrigin.Init( hdr.flGridOrigin[0], hdr.flGridOrigin[1], hdr.flGridOrigin[2] );
 	s_GIVolume.vecMax.Init( hdr.flGridMax[0], hdr.flGridMax[1], hdr.flGridMax[2] );
@@ -884,6 +928,8 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 			s.shR.Init( HalfToFloat( pSrc[0] ), HalfToFloat( pSrc[1] ), HalfToFloat( pSrc[2] ),  HalfToFloat( pSrc[3] ) );
 			s.shG.Init( HalfToFloat( pSrc[4] ), HalfToFloat( pSrc[5] ), HalfToFloat( pSrc[6] ),  HalfToFloat( pSrc[7] ) );
 			s.shB.Init( HalfToFloat( pSrc[8] ), HalfToFloat( pSrc[9] ), HalfToFloat( pSrc[10] ), HalfToFloat( pSrc[11] ) );
+			if ( !s.shR.IsValid() || !s.shG.IsValid() || !s.shB.IsValid() )
+				return false;
 			pSrc += 12;
 		}
 		return true;
@@ -935,19 +981,29 @@ static void LoadBSPStaticLamps( CUtlVector< dworldlight_t > &outLamps )
 			? hdr.lumps[LUMP_WORLDLIGHTS_HDR]
 			: hdr.lumps[LUMP_WORLDLIGHTS];
 
-		if ( lump.filelen > 0 && ( lump.filelen % sizeof( dworldlight_t ) ) == 0 )
+		const int size = g_pFullFileSystem->Size( fh );
+		if ( hdr.ident == IDBSPHEADER && lump.filelen > 0 && lump.fileofs >= 0 &&
+			lump.filelen <= size && lump.fileofs <= size - lump.filelen &&
+			lump.filelen <= MAX_MAP_WORLDLIGHTS * (int)sizeof( dworldlight_t ) &&
+			( lump.filelen % sizeof( dworldlight_t ) ) == 0 )
 		{
 			const int nCount = lump.filelen / sizeof( dworldlight_t );
 			CUtlVector< dworldlight_t > raw;
 			raw.SetCount( nCount );
 			g_pFullFileSystem->Seek( fh, lump.fileofs, FILESYSTEM_SEEK_HEAD );
-			g_pFullFileSystem->Read( raw.Base(), lump.filelen, fh );
+			if ( g_pFullFileSystem->Read( raw.Base(), lump.filelen, fh ) != lump.filelen )
+			{
+				g_pFullFileSystem->Close( fh );
+				return;
+			}
 
 			for ( int i = 0; i < nCount; ++i )
 			{
 				const dworldlight_t &wl = raw[i];
-				// Exclude emit_skylight and emit_skyambient (dynamic sun/sky replaces those!)
-				if ( wl.type == emit_skylight || wl.type == emit_skyambient )
+				// VRAD light styles follow I/O. A permanently baked copy
+				// would keep a switched-off lamp visible on moving objects.
+				if ( wl.style != 0 || ( wl.type != emit_surface && wl.type != emit_point && wl.type != emit_spotlight ) ||
+					!wl.intensity.IsValid() || !wl.origin.IsValid() || !wl.normal.IsValid() )
 					continue;
 				if ( GILuminance( wl.intensity ) < 0.005f )
 					continue;
@@ -1174,6 +1230,8 @@ static bool TrySnapProbeOutOfSolid( const Vector &vecCenter, const Vector &vecSp
 	}
 	return false;
 }
+
+static void ApplyDeferredAmbientField();
 
 static void StepGIBake( double flBudgetMs )
 {
@@ -1674,14 +1732,16 @@ static void StepGIBake( double flBudgetMs )
 			SyncGIGridInfoStruct();
 			ForwardPlusGI_OnRTContentLost();
 
-			if ( s_GIVolume.bLoaded )
-				SaveFPGIToDisk( s_szCurrentMapName );
+			if ( s_GIVolume.bLoaded && !SaveFPGIToDisk( s_szCurrentMapName ) )
+				Warning( "[GI] Could not save maps/fpgi/%s.fpgi. This bake is only in memory.\n", s_szCurrentMapName );
 
 			const double flElapsed = Plat_FloatTime() - s_GIBake.flStartTime;
 			const bool bChainPCC = s_GIBake.bChainPCCAfterGI;
 			Msg( "[HL2RPM Forward+ GI] GI bake finished in %.2fs (%d/%d valid probes).\n",
 				flElapsed, s_GIVolume.nValidProbes, s_GIVolume.nTotalProbes );
 
+			if ( s_GIVolume.bLoaded && GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() )
+				ApplyDeferredAmbientField();
 			s_GIBake.Reset();
 
 			if ( bChainPCC )
@@ -1698,7 +1758,7 @@ static void StepGIBake( double flBudgetMs )
 // ---------------------------------------------------------------------------
 // 1-Pass GPU Blend of Bracketing GI ToD Slots into _rt_FPlusGIActive
 // ---------------------------------------------------------------------------
-static void PickGIBracketSlots( float flHour, int &outSlotA, int &outSlotB, float &outTimeAlpha )
+void PickGIBracketSlots( float flHour, int &outSlotA, int &outSlotB, float &outTimeAlpha )
 {
 	flHour = fmodf( flHour, 24.0f );
 	if ( flHour < 0.0f )
@@ -2230,6 +2290,26 @@ static ITexture *GetOrLoadProbeSlotTexture( PCCProbeRuntime_t &pr, int iSlot )
 	if ( !g_pFullFileSystem || !g_pFullFileSystem->FileExists( szDisk, "GAME" ) )
 		return NULL;
 
+	// A 128^2 FP16 cube is over 1 MiB. In Deferred the fullscreen
+	// resolve only needs the current room. Release stale slot references
+	// on a cache miss, allowing for queued frames and short backtracking.
+	// Forward+ still retains its per-material bindings for the entire map.
+	if ( !ForwardPlus_IsEnabled() )
+	{
+		for ( int i = 0; i < s_PCCProbes.Count(); ++i )
+		{
+			PCCProbeRuntime_t &old = s_PCCProbes[i];
+			if ( &old == &pr || gpGlobals->framecount - old.iLastDeferredFrame < 120 )
+				continue;
+			for ( int j = 0; j < FPLUS_PCC_TOD_SLOTS; ++j )
+				if ( old.pToDTex[j] )
+				{
+					old.pToDTex[j]->DecrementReferenceCount();
+					old.pToDTex[j] = NULL;
+					old.bSlotTriedLoad[j] = false;
+				}
+		}
+	}
 	ITexture *pTex = materials->FindTexture( szTexName, TEXTURE_GROUP_CUBE_MAP, false );
 	if ( pTex && !pTex->IsError() )
 	{
@@ -2303,6 +2383,7 @@ bool ForwardPlus_GetToDCubemaps(
 		flBlend = flOvWeight;
 	}
 
+	pr.iLastDeferredFrame = gpGlobals->framecount;
 	ITexture *pA = GetOrLoadProbeSlotTexture( pr, iSlotA );
 	ITexture *pB = GetOrLoadProbeSlotTexture( pr, iSlotB );
 	if ( !pA && !pB )
@@ -2927,6 +3008,55 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 // ---------------------------------------------------------------------------
 // Public Lifecycle, Per-Frame Update & Programmatic Bake API
 // ---------------------------------------------------------------------------
+// Export only the diffuse (L0) term needed to supplement VRAD. Keep all
+// hours on the GPU so clouds and clock changes require no texture uploads.
+// The original coefficient arrays are released once the atlas is packed.
+static void ApplyDeferredAmbientField()
+{
+	if ( !s_GIVolume.bLoaded )
+		return;
+	const int n = s_GIVolume.nTotalProbes;
+	CUtlVector<color32> layers;
+	layers.SetCount( n * ( FPLUS_GI_TOD_SLOTS + 1 ) );
+	V_memset( layers.Base(), 0, layers.Count() * sizeof( color32 ) );
+	auto Pack = []( float value ) -> unsigned char
+	{
+		return (unsigned char)( 255.0f * sqrtf( clamp( value, 0.0f, 1.0f ) ) + 0.5f );
+	};
+	auto Energy = []( const ProbeSH_t &p )
+	{
+		return Max( 0.0f, p.shR.x * 0.2126f + p.shG.x * 0.7152f + p.shB.x * 0.0722f );
+	};
+	for ( int i = 0; i < n; ++i )
+	{
+		const float sky = s_GIVolume.vecMeta[i].w;
+		if ( !( sky >= 0.0f && sky <= 1.0f ) )
+			continue;
+		for ( int slot = 0; slot <= FPLUS_GI_TOD_SLOTS; ++slot )
+		{
+			const int idx = slot * n + i;
+			const bool lamp = slot == FPLUS_GI_TOD_SLOTS;
+			const ProbeSH_t &p = lamp ? s_GIVolume.staticLamps[i] : s_GIVolume.todSlots[idx];
+			color32 &dst = layers[idx];
+			dst.r = Pack( p.shR.x );
+			dst.g = Pack( p.shG.x );
+			dst.b = Pack( p.shB.x );
+			dst.a = 255;
+			if ( lamp )
+			{
+				// Approximate how much of a daytime lightmap survives
+				// sunset using the separate lamp and noon solutions.
+				const float local = Energy( p );
+				const float noon = Energy( s_GIVolume.todSlots[3 * n + i] );
+				dst.a = (unsigned char)( 255.0f * local / ( local + noon + 0.0001f ) + 0.5f );
+			}
+		}
+	}
+	DeferredBuildAmbientField( s_GIVolume.vecOrigin, s_GIVolume.vecMax, s_GIVolume.nDims, layers.Base() );
+	s_GIVolume.Clear();
+	SyncGIGridInfoStruct();
+}
+
 void ForwardPlusGI_LevelInit()
 {
 	s_GIBake.Reset();
@@ -2938,7 +3068,12 @@ void ForwardPlusGI_LevelInit()
 	ForwardPlus_SyncPCCProbesFromMap();
 
 	if ( !ForwardPlus_IsEnabled() )
+	{
+		if ( GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled() &&
+			LoadFPGIFromDisk( s_szCurrentMapName ) )
+			ApplyDeferredAmbientField();
 		return;
+	}
 
 	if ( !LoadFPGIFromDisk( s_szCurrentMapName ) )
 	{
@@ -3156,6 +3291,46 @@ bool ForwardPlus_GetBakeProgress( float *pflFraction, char *pszStatusOut, int nS
 // ---------------------------------------------------------------------------
 // Console commands
 // ---------------------------------------------------------------------------
+// The same file works for both renderers. In Deferred, the lightmap
+// stays visible while the baker builds and validates its replacement.
+CON_COMMAND_F( r_deferred_bake_gi, "Bake diffuse GI for this BSP: [sync|status|cancel]. Default: update over several frames.", FCVAR_CHEAT )
+{
+	if ( !engine || !engine->IsInGame() || !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+	{
+		Warning( "[GI] Load a map in Deferred first.\n" );
+		return;
+	}
+	if ( args.ArgC() >= 2 && !Q_stricmp( args[1], "status" ) )
+	{
+		char status[128] = "idle";
+		float fraction = DeferredGetBakeField().irradiance ? 1.0f : 0.0f;
+		if ( s_GIBake.ePhase != GIBAKE_IDLE )
+			ForwardPlus_GetBakeProgress( &fraction, status, sizeof( status ) );
+		const deferredBakeField_t &field = DeferredGetBakeField();
+		Msg( "[GI] %s %s %.1f%%, VRAD: %d, time GI: %d (%dx%dx%d), strength %.2f\n",
+			s_szCurrentMapName, status, fraction * 100, DeferredMapUsesLightmaps() ? 1 : 0, field.irradiance ? 1 : 0,
+			field.irradiance ? (int)field.gridMax.x + 1 : 0, field.irradiance ? (int)field.gridMax.y + 1 : 0,
+			field.irradiance ? (int)field.gridMax.z + 1 : 0, field.gridMax.w );
+		return;
+	}
+	if ( args.ArgC() >= 2 && !Q_stricmp( args[1], "cancel" ) )
+	{
+		ForwardPlus_CancelBake();
+		return;
+	}
+	if ( args.ArgC() > 2 || ( args.ArgC() == 2 && Q_stricmp( args[1], "sync" ) ) || ForwardPlus_IsBaking() )
+	{
+		Warning( "[GI] r_deferred_bake_gi [sync|status|cancel]. Cancel an active bake before starting a new one.\n" );
+		return;
+	}
+	BeginGIBakeInternal( false );
+	if ( args.ArgC() == 2 )
+	{
+		while ( s_GIBake.ePhase != GIBAKE_IDLE )
+			StepGIBake( 5000.0 );
+	}
+}
+
 CON_COMMAND( fplus_bake_gi, "Forward+: bake Per-ToD 3D SH Irradiance Volume (.fpgi) for current map (optional 'sync' arg)" )
 {
 	ForwardPlus_StartBakeGI();
@@ -3207,10 +3382,16 @@ CON_COMMAND( fplus_gi_info, "Forward+: print .fpgi irradiance volume and Per-ToD
 // ---------------------------------------------------------------------------
 // Auto-lifecycle GameSystem
 // ---------------------------------------------------------------------------
-class CForwardPlusGIGameSystem : public CAutoGameSystem
+class CForwardPlusGIGameSystem : public CAutoGameSystemPerFrame
 {
 public:
-	CForwardPlusGIGameSystem() : CAutoGameSystem( "CForwardPlusGIGameSystem" ) {}
+	CForwardPlusGIGameSystem() : CAutoGameSystemPerFrame( "CForwardPlusGIGameSystem" ) {}
+	virtual void Update( float frametime )
+	{
+		if ( s_GIBake.ePhase != GIBAKE_IDLE && !ForwardPlus_IsEnabled() && GetDeferredManager() &&
+			GetDeferredManager()->IsDeferredRenderingEnabled() )
+			StepGIBake( Min( 3.0, (double)r_forwardplus_gi_budget_ms.GetFloat() ) );
+	}
 	virtual void Shutdown()
 	{
 		ForwardPlusGI_LevelShutdown();

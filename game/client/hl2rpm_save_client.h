@@ -28,6 +28,7 @@ void HL2RPMSaveClient_EnforceSingleplayerNetConfig( bool bEarlyInit = false );
 // Call when CRPMMainMenu transitions into ST_PAUSE (before pause blur ramps up):
 // captures a clean 512x288 3D world screenshot to SAVE/_pause_thumb.tga.
 void HL2RPMSaveClient_OnEnterPauseMenu();
+void HL2RPMSaveClient_CaptureFrame( int x, int y, int width, int height );
 
 // Scan SAVE/*.rpmsav for CRPMMainMenu "Continue" button & footer hint.
 // Returns true if at least one valid save exists.

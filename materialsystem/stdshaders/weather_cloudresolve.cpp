@@ -32,7 +32,7 @@ BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 
 	SHADER_DRAW
 	{
-		const int iChecker = ( params[CHECKER]->GetIntValue() != 0 ) ? 1 : 0;
+		const int iChecker = clamp( params[CHECKER]->GetIntValue(), 0, 2 );
 
 		SHADOW_STATE
 		{
@@ -86,7 +86,12 @@ BEGIN_VS_SHADER( WEATHER_CLOUDRESOLVE, "" )
 			pShaderAPI->SetPixelShaderConstant( 0, flResolve, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, w.matPrevViewProj.Base(), 4, true );
 			pShaderAPI->SetPixelShaderConstant( 5, w.vecCloudUVRect.Base(), 1, true );
-			if ( iChecker )
+			if ( iChecker == 2 )
+			{
+				pShaderAPI->SetPixelShaderConstant( 6, w.vecCloudCacheA.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 7, w.vecCloudCacheB.Base(), 1, true );
+			}
+			else if ( iChecker )
 			{
 				static const float s_flBayerX[4] = { 0.0f, 1.0f, 1.0f, 0.0f };
 				static const float s_flBayerY[4] = { 0.0f, 1.0f, 0.0f, 1.0f };

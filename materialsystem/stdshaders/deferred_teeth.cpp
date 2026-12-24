@@ -39,6 +39,10 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 	SHADER_INIT_PARAMS()
 	{
 		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+		// Mouth groups can be software skinned even on SM3. Ask for
+		// the DX8 vertex with a tangent rather than the x64 DX7 batch.
+		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
+		SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
 
 		if ( !params[INTRO]->IsDefined() )
 			params[INTRO]->SetIntValue( 0 );
@@ -135,7 +139,7 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
-			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 4 );
 
 			DECLARE_STATIC_VERTEX_SHADER( sdk_teeth_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
@@ -209,7 +213,7 @@ BEGIN_VS_SHADER( DEFERRED_TEETH, "Deferred PBR version of SDK_Teeth" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
-			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
+			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 4 );
 
 			pShaderShadow->EnableAlphaWrites( true );
 			pShaderShadow->EnableDepthWrites( true );

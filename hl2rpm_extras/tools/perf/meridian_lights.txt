@@ -1,0 +1,13 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; setpos 0 265 8; setang 0 -90 0; mat_info
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_dump_lights; echo BENCH_pair
+shot|setpos 0 265 8; setang -12 90 0; echo BENCH_away
+shot|setpos 0 265 8; setang 0 -90 0; echo BENCH_back
+shot|ent_fire lab_cold TurnOff; setang 0 -90 0; echo BENCH_coldoff
+shot|ent_fire lab_cold TurnOn; ent_fire lab_warm TurnOff; setang 0 -90 0; echo BENCH_warmoff
+shot|ent_fire lab_warm TurnOn; setang 0 -90 0; r_deferred_dump_lights; echo BENCH_bothon
+shot|setpos 0 -242 8; setang 0 90 0; sv_timecycle_set_time 15; echo BENCH_gateoff
+shot|setang 0 90 0; sv_timecycle_set_time 21; echo BENCH_gateon
+shot|setang 0 90 0; sv_timecycle_set_time 3; r_deferred_dump_lights; echo BENCH_gate3
+shot|setang 0 90 0; sv_timecycle_set_time 8; echo BENCH_gate8
+shot|setpos 0 120 8; setang 14 90 0; sv_weather rain 0; cl_weather_set_wetness 1 1; sv_timecycle_set_time 13; echo BENCH_threshold
+shot|setpos 0 584 8; setang 12 -90 0; echo BENCH_outside

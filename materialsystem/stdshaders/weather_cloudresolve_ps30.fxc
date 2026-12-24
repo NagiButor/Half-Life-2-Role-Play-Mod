@@ -11,7 +11,7 @@
 //
 //=============================================================================//
 
-// STATIC: "CHECKER" "0..1"
+// STATIC: "CHECKER" "0..2"
 
 #include "common_ps_fxc.h"
 
@@ -35,6 +35,19 @@ struct PS_INPUT
 #endif
 };
 
+#if CHECKER == 2
+#include "weather_cloudprojection_fxc.h"
+
+float4 main( const PS_INPUT In ) : COLOR
+{
+	float3 dir = In.vecWorldRay;
+	if ( dir.z <= 0.0 )
+		return float4( 0, 0, 0, 1 );
+	float4 a = tex2Dlod( sRaw, float4( ProjectSky( dir, g_vecChecker0, g_vecResolve.xy * 0.5 ), 0, 0 ) );
+	float4 b = tex2Dlod( sHistory, float4( ProjectSky( dir, g_vecChecker1, g_vecResolve.xy * 0.5 ), 0, 0 ) );
+	return lerp( a, b, saturate( g_vecChecker1.w ) );
+}
+#else
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 texel = g_vecResolve.xy;
@@ -279,3 +292,4 @@ float4 main( const PS_INPUT In ) : COLOR
 	return lerp( cur, hist, g_vecResolve.w );
 #endif
 }
+#endif

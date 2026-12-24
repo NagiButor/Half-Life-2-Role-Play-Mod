@@ -14,6 +14,7 @@ public:
 	~CDeferredLightContainer();
 
 #ifdef GAME_DLL
+	DECLARE_DATADESC();
 	virtual void Activate();
 
 	virtual int UpdateTransmitState();

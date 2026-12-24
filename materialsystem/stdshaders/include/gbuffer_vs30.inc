@@ -1,4 +1,7 @@
 // ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
+// $DECALMODE && ($MULTIBLEND || $BUMPMAP2 || $BLENDMODULATE || $STATIC_LIGHT)
+// ($DECALMODE == 2) && $MODEL
+// !$MODEL && $STATIC_LIGHT && ($MULTIBLEND || $BUMPMAP2 || $BLENDMODULATE)
 // !$BUMPMAP2 && !$MULTIBLEND && $BLENDMODULATE
 // $MODEL && $BUMPMAP2
 // $MODEL && $MULTIBLEND
@@ -14,6 +17,7 @@
 #include "shaderlib/cshader.h"
 class gbuffer_vs30_Static_Index
 {
+	unsigned int m_nDECALMODE : 2;
 	unsigned int m_nMODEL : 2;
 	unsigned int m_nTANGENTSPACE : 2;
 	unsigned int m_nMORPHING_VTEX : 2;
@@ -22,6 +26,7 @@ class gbuffer_vs30_Static_Index
 	unsigned int m_nMULTIBLEND : 2;
 	unsigned int m_nTREESWAY : 2;
 #ifdef _DEBUG
+	bool m_bDECALMODE : 1;
 	bool m_bMODEL : 1;
 	bool m_bTANGENTSPACE : 1;
 	bool m_bMORPHING_VTEX : 1;
@@ -31,6 +36,15 @@ class gbuffer_vs30_Static_Index
 	bool m_bTREESWAY : 1;
 #endif	// _DEBUG
 public:
+	void SetDECALMODE( int i )
+	{
+		Assert( i >= 0 && i <= 2 );
+		m_nDECALMODE = i;
+#ifdef _DEBUG
+		m_bDECALMODE = true;
+#endif	// _DEBUG
+	}
+
 	void SetMODEL( int i )
 	{
 		Assert( i >= 0 && i <= 1 );
@@ -96,6 +110,7 @@ public:
 
 	gbuffer_vs30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
+		m_nDECALMODE = 0;
 		m_nMODEL = 0;
 		m_nTANGENTSPACE = 0;
 		m_nMORPHING_VTEX = 0;
@@ -104,6 +119,7 @@ public:
 		m_nMULTIBLEND = 0;
 		m_nTREESWAY = 0;
 #ifdef _DEBUG
+		m_bDECALMODE = false;
 		m_bMODEL = false;
 		m_bTANGENTSPACE = false;
 		m_bMORPHING_VTEX = false;
@@ -116,7 +132,8 @@ public:
 
 	int GetIndex() const
 	{
-		Assert( m_bMODEL && m_bTANGENTSPACE && m_bMORPHING_VTEX && m_bBUMPMAP2 && m_bBLENDMODULATE && m_bMULTIBLEND && m_bTREESWAY );
+		Assert( m_bDECALMODE && m_bMODEL && m_bTANGENTSPACE && m_bMORPHING_VTEX && m_bBUMPMAP2 && m_bBLENDMODULATE && m_bMULTIBLEND && m_bTREESWAY );
+		AssertMsg( !( ( m_nDECALMODE == 2 ) && m_nMODEL ), "Invalid combo combination ( ( DECALMODE == 2 ) && MODEL )" );
 		AssertMsg( !( !m_nBUMPMAP2 && ( !m_nMULTIBLEND && m_nBLENDMODULATE ) ), "Invalid combo combination ( !BUMPMAP2 && ( !MULTIBLEND && BLENDMODULATE ) )" );
 		AssertMsg( !( m_nMODEL && m_nBUMPMAP2 ), "Invalid combo combination ( MODEL && BUMPMAP2 )" );
 		AssertMsg( !( m_nMODEL && m_nMULTIBLEND ), "Invalid combo combination ( MODEL && MULTIBLEND )" );
@@ -124,11 +141,11 @@ public:
 		AssertMsg( !( !m_nMODEL && m_nTREESWAY ), "Invalid combo combination ( !MODEL && TREESWAY )" );
 		AssertMsg( !( !m_nMODEL && m_nMORPHING_VTEX ), "Invalid combo combination ( !MODEL && MORPHING_VTEX )" );
 		AssertMsg( !( !m_nMODEL && m_nMORPHING_VTEX ), "Invalid combo combination ( !MODEL && MORPHING_VTEX )" );
-		return ( 8 * m_nMODEL ) + ( 16 * m_nTANGENTSPACE ) + ( 32 * m_nMORPHING_VTEX ) + ( 64 * m_nBUMPMAP2 ) + ( 128 * m_nBLENDMODULATE ) + ( 256 * m_nMULTIBLEND ) + ( 512 * m_nTREESWAY ) + 0;
+		return ( 16 * m_nDECALMODE ) + ( 48 * m_nMODEL ) + ( 96 * m_nTANGENTSPACE ) + ( 192 * m_nMORPHING_VTEX ) + ( 384 * m_nBUMPMAP2 ) + ( 768 * m_nBLENDMODULATE ) + ( 1536 * m_nMULTIBLEND ) + ( 3072 * m_nTREESWAY ) + 0;
 	}
 };
 
-#define shaderStaticTest_gbuffer_vs30 vsh_forgot_to_set_static_MODEL + vsh_forgot_to_set_static_TANGENTSPACE + vsh_forgot_to_set_static_MORPHING_VTEX + vsh_forgot_to_set_static_BUMPMAP2 + vsh_forgot_to_set_static_BLENDMODULATE + vsh_forgot_to_set_static_MULTIBLEND + vsh_forgot_to_set_static_TREESWAY
+#define shaderStaticTest_gbuffer_vs30 vsh_forgot_to_set_static_DECALMODE + vsh_forgot_to_set_static_MODEL + vsh_forgot_to_set_static_TANGENTSPACE + vsh_forgot_to_set_static_MORPHING_VTEX + vsh_forgot_to_set_static_BUMPMAP2 + vsh_forgot_to_set_static_BLENDMODULATE + vsh_forgot_to_set_static_MULTIBLEND + vsh_forgot_to_set_static_TREESWAY
 
 
 class gbuffer_vs30_Dynamic_Index
@@ -136,10 +153,12 @@ class gbuffer_vs30_Dynamic_Index
 	unsigned int m_nCOMPRESSED_VERTS : 2;
 	unsigned int m_nSKINNING : 2;
 	unsigned int m_nMORPHING : 2;
+	unsigned int m_nSTATIC_LIGHT : 2;
 #ifdef _DEBUG
 	bool m_bCOMPRESSED_VERTS : 1;
 	bool m_bSKINNING : 1;
 	bool m_bMORPHING : 1;
+	bool m_bSTATIC_LIGHT : 1;
 #endif	// _DEBUG
 public:
 	void SetCOMPRESSED_VERTS( int i )
@@ -169,24 +188,35 @@ public:
 #endif	// _DEBUG
 	}
 
+	void SetSTATIC_LIGHT( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nSTATIC_LIGHT = i;
+#ifdef _DEBUG
+		m_bSTATIC_LIGHT = true;
+#endif	// _DEBUG
+	}
+
 	gbuffer_vs30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 		m_nCOMPRESSED_VERTS = 0;
 		m_nSKINNING = 0;
 		m_nMORPHING = 0;
+		m_nSTATIC_LIGHT = 0;
 #ifdef _DEBUG
 		m_bCOMPRESSED_VERTS = false;
 		m_bSKINNING = false;
 		m_bMORPHING = false;
+		m_bSTATIC_LIGHT = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bCOMPRESSED_VERTS && m_bSKINNING && m_bMORPHING );
-		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nSKINNING ) + ( 4 * m_nMORPHING ) + 0;
+		Assert( m_bCOMPRESSED_VERTS && m_bSKINNING && m_bMORPHING && m_bSTATIC_LIGHT );
+		return ( 1 * m_nCOMPRESSED_VERTS ) + ( 2 * m_nSKINNING ) + ( 4 * m_nMORPHING ) + ( 8 * m_nSTATIC_LIGHT ) + 0;
 	}
 };
 
-#define shaderDynamicTest_gbuffer_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING
+#define shaderDynamicTest_gbuffer_vs30 vsh_forgot_to_set_dynamic_COMPRESSED_VERTS + vsh_forgot_to_set_dynamic_SKINNING + vsh_forgot_to_set_dynamic_MORPHING + vsh_forgot_to_set_dynamic_STATIC_LIGHT
 

@@ -1,18 +1,21 @@
 //========= HL2RPM ============================================================//
 //
 // Volumetric sun light: raymarch the cascaded sun shadow map through the
-// weather's height fog. Rendered at 1/4 resolution into the volumetrics
-// buffer, blurred and added by the existing volumetrics blend pass.
+// weather's height fog. Store eight scattering intervals at quarter size.
+// Resolve at each receiver before temporal filtering. The RGB path also
+// serves the diagnostics and fallback render targets.
 //
 //=============================================================================//
 
+// STATIC: "SLICED" "0..1"
 // DYNAMIC: "HAS_DUST" "0..1"
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
+#include "meridian_shaft_ranges.h"
 
-sampler sDepthMip					: register( s0 ); // Depth Pyramid Atlas (Mip 2 = Quarter-Res)
+sampler sDepthMip					: register( s0 ); // Full depth when sliced, otherwise the depth pyramid
 sampler sShadowDepth				: register( s1 );	// CSM atlas, hardware compare
 sampler sWeatherMap					: register( s2 );
 sampler sRainDepth					: register( s3 );	// HL2RPM: rain map hardware depth (compare)
@@ -59,6 +62,24 @@ float PhaseHG( float g, float cosTheta )
 	return ( 1.0 - g * g ) / ( denom * sqrt( denom ) ) * ( 1.0 / ( 4.0 * 3.14159265 ) );
 }
 
+#if SLICED
+struct ShaftIntervals
+{
+	float4 nearField : COLOR0;
+	float4 farField : COLOR1;
+};
+
+ShaftIntervals main( const PS_INPUT In )
+{
+	const float rayLen = length( In.vecWorldRay );
+	const float3 rd = In.vecWorldRay / rayLen;
+	const float maxDist = g_vecParams.y;
+	const float dist = maxDist;
+	// The full-resolution resolve clips the integrated range, but cannot
+	// undo a lit sample already taken behind the wall in the last slab.
+	const float depth = tex2Dlod( sDepthMip, float4( In.vTexCoord, 0, 0 ) ).x;
+	const float surface = depth < 2.5 ? maxDist : max( 0.0, depth * rayLen - 2.0 );
+#else
 float4 main( const PS_INPUT In ) : COLOR
 {
 	float depth;
@@ -72,10 +93,17 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float maxDist = g_vecParams.y;
 	float dist = ( depth < 0.1 ) ? maxDist : min( depth * rayLen, maxDist );
+#endif
 
 	const float steps = max( g_vecParams.x, 4.0 );
+#if SLICED
+	// A fixed rank-1 lattice. The 49/128 and 57/128 steps spread
+	// the samples across each interval inside the spatial filter.
+	float jitter = dot( In.vScreenPos, float2( 49, -57 ) / 128.0 ) + 0.5 + g_vecParams.z;
+#else
 	// Static Interleaved Gradient Noise (no unfiltered 60 Hz temporal shimmer without TAA)
 	float jitter = frac( 52.9829189f * frac( dot( In.vScreenPos, float2( 0.06711056f, 0.00583715f ) ) ) );
+#endif
 	// HL2RPM: samples spread over the visible part of the ray, denser near the eye (t = dist * u^2):
 	// a window's beam a few dozen units wide fell between the evenly spaced samples of the whole
 	// distance (100+ units apart) and no beam was ever seen indoors
@@ -109,18 +137,38 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 rainStep = float3( dot( g_matRainMap[0].xyz, rd ), dot( g_matRainMap[1].xyz, rd ), dot( g_matRainMap[2].xyz, rd ) );
 #endif
 
-	// Gentle cloud shadow modulation (keep floor so overcast/broken sky shafts aren't double-darkened with flSunIntensity)
+	// Cloud extinction along the sun ray, distinct from the fog on the view ray.
 	float cloudLit = 1.0;
 	[branch]
 	if ( g_vecCloud0.x > 0.01 )
-		cloudLit = lerp( 0.55, 1.0, CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) ) );
+	{
+		// A fixed 55% floor made the entire scene glow even under
+		// an opaque deck. Keep a small forward lobe for multiple scatter.
+		float transmittance = CloudShadow( g_vecViewOrigin + rd * ( dist * 0.5 ) );
+		float deck = smoothstep( 0.52, 0.90, g_vecCloud0.x ) * saturate( g_vecCloud0.y );
+		cloudLit = lerp( 0.44, 0.065, deck ) + transmittance * ( 0.56 - 0.29 * deck );
+	}
 
 	// (the haze and the indoor dust apart: they scatter differently, see below)
+#if SLICED
+	// All rays use the same interval boundaries. Never consult coarse
+	// scene depth here. A foreground leaf must not truncate the other
+	// 15 rays that can fall into the same low-resolution texel.
+	float4 front = 0;
+	float4 back = 0;
+	const float cosTheta = dot( rd, g_vecLightDir );
+	const float phaseDust = 0.55 * PhaseHG( 0.25, cosTheta ) + 0.45 * PhaseHG( 0.52, cosTheta );
+	const float phaseShaft = 0.25 * PhaseHG( 0.22, cosTheta ) + 0.50 * PhaseHG( 0.58, cosTheta ) + 0.25 * PhaseHG( 0.78, cosTheta );
+	const float phaseSky = 0.20 * PhaseHG( 0.25, cosTheta ) + 0.50 * PhaseHG( 0.60, cosTheta ) + 0.30 * PhaseHG( 0.82, cosTheta );
+	const float invSubsteps = 8.0 * invSteps;
+	float trans = 1.0;
+#else
 	float inscatter = 0.0;
 	float inscatterDust = 0.0;
 	float opticalDepth = 0.0;
 	float litSum = 0.0;
 	float coverSum = 0.0;
+#endif
 	const float kLog2 = k * 1.442695f;
 
 	[loop]
@@ -129,6 +177,21 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( i >= (int)steps )
 			break;
 
+#if SLICED
+		// 1 to 4 stratified shadow tests per interval. Offset the
+		// sampling pattern between slabs to avoid coherent bands.
+		float u = ( i + 0.5 ) * invSubsteps;
+		float band = floor( u );
+		float size = exp2( band * SHAFT_LOG_STRIDE ) * ( SHAFT_FIRST * maxDist );
+		float start = ( size - SHAFT_FIRST * maxDist ) * SHAFT_INV_GROWTH;
+		if ( start >= surface )
+			break;
+		// The slice stores the average for its *visible* length. Leave dt
+		// unchanged because the resolve applies the length fraction once.
+		float dt = size * invSubsteps;
+		float visible = min( size, surface - start );
+		float t = start + visible * ( frac( u ) + ( frac( jitter + band * 0.618034 ) - 0.5 ) * invSubsteps );
+#else
 		const float u0 = i * invSteps;
 		const float u1 = ( i + 1.0 ) * invSteps;
 		const float uj = ( i + jitter ) * invSteps;
@@ -139,6 +202,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float fj = lerp( uj, uj * uj, 0.55 );
 		const float t = dist * fj;
 		const float dt = dist * ( f1 - f0 );
+#endif
 		const float pz = g_vecViewOrigin.z + rd.z * t;
 
 		const float sigmaFog = sigma0 * exp2( -kLog2 * max( pz - g_vecFog.z, 0.0 ) );
@@ -152,7 +216,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( covered > 0.001f )
 		{
 			const float3 worldP = g_vecViewOrigin + rd * t;
-			const float dustSwirl = 1.0f + 0.22f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
+			const float dustSwirl = 1.0f + 0.10f * sin( worldP.x * 0.015f + g_vecCloudSpace.y * 0.14f + cos( worldP.y * 0.018f - worldP.z * 0.014f ) );
 			sigmaDust = g_vecDust.y * covered * dustSwirl;
 		}
 #endif
@@ -192,6 +256,18 @@ float4 main( const PS_INPUT In ) : COLOR
 				}
 			}
 		}
+#if SLICED
+		// Analytic extinction within each sample avoids over-bright
+		// far intervals under a roof. Sun colour is constant along a ray.
+		float extinction = sigmaFog + sigmaDust;
+		float throughput = exp2( -1.442695 * extinction * dt );
+		float phase = lerp( phaseShaft, phaseSky, smoothstep( 0.22, 0.85, ( start + size ) / maxDist ) );
+		float scatter = ( phase * sigmaFog + phaseDust * sigmaDust ) / max( extinction, 1e-7 );
+		float value = ( 1.0 - throughput ) * trans * lit * scatter;
+		trans *= throughput;
+		front += value * saturate( 1.0 - abs( band - float4( 0, 1, 2, 3 ) ) );
+		back  += value * saturate( 1.0 - abs( band - float4( 4, 5, 6, 7 ) ) );
+#else
 		litSum += lit;
 		coverSum += covered;
 
@@ -199,7 +275,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		inscatter += T * sigmaFog * lit * dt;
 		inscatterDust += T * sigmaDust * lit * dt;
 		opticalDepth += ( sigmaFog + sigmaDust ) * dt;
+#endif
 	}
+#if SLICED
+	float fogPresence = saturate( g_vecFog.x * 2.5 + g_vecFog.w * 0.6 );
+	float nightBoost = lerp( 1.0, lerp( 0.55, 3.2, fogPresence ), nightFactor );
+	float strength = 6.5 * nightBoost * cloudLit;
+	ShaftIntervals output;
+	output.nearField = front * strength;
+	output.farField = back * strength;
+	return output;
+#else
 	inscatter *= cloudLit;
 	inscatterDust *= cloudLit;
 	litSum *= cloudLit;
@@ -247,4 +333,5 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( saturate( uvz.xy ) * 0.5, saturate( uvz.z ) * 0.5, 1 );
 	}
 	return float4( light, 1.0 );
+#endif
 }

@@ -179,7 +179,7 @@ BEGIN_VS_SHADER( FPLUS_MODEL, "HL2RPM Forward+ Unified Studio Model Shader" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		const bool bFlashlight = UsingFlashlight( params );
 		const bool bStockBump = params[ BUMPMAP ]->IsTexture();

@@ -13,10 +13,13 @@
 //
 //=============================================================================//
 
-// STATIC: "CHECKER" "0..1"
+// STATIC: "CHECKER" "0..3"
 
 #include "common_ps_fxc.h"
 
+#if CHECKER == 3
+sampler3D sCloudVolume : register( s4 );
+#endif
 sampler sDepth			: register( s0 );	// G-buffer linear depth, 0 = sky
 sampler sNoise			: register( s1 );	// 3D noise atlas (8x8 slices, 62x62 inner + 1px border)
 sampler sWeather		: register( s2 );	// 2D weather map (256x256)
@@ -68,6 +71,9 @@ static const float HF_DETAIL_PERIOD =   500.0;	// 320x in 160 km: high-frequency
 
 float4 Noise3D( float3 p )
 {
+#if CHECKER == 3
+	return tex3Dlod( sCloudVolume, float4( p, 0.0 ) );
+#else
 	p = frac( p );
 	float zs = p.z * 64.0 - 0.5;
 	float z0 = floor( zs );
@@ -80,6 +86,7 @@ float4 Noise3D( float3 p )
 	float4 a = tex2Dlod( sNoise, float4( float2( z0 - r * 8.0, r ) * 0.125 + inTile, 0, 0 ) );
 	r = floor( z1 * 0.125 );
 	return lerp( a, tex2Dlod( sNoise, float4( float2( z1 - r * 8.0, r ) * 0.125 + inTile, 0, 0 ) ), zf );
+#endif
 }
 
 // Slim 2-channel (.rg only) 3D noise for sun self-shadow march (skips 2nd Z-slice on wide steps j >= 2!)
@@ -216,6 +223,9 @@ float HG_Norm( float c, float g )
 	return ( 1.0 - g2 ) / ( denom * sqrt( denom ) );
 }
 
+#if CHECKER >= 2
+#include "weather_clouddome_fxc.h"
+#else
 float4 main( const PS_INPUT In ) : COLOR
 {
 #if CHECKER
@@ -451,3 +461,4 @@ float4 main( const PS_INPUT In ) : COLOR
 	accum.rgb *= lerp( 1.0, 0.45, saturate( g_vecLightColor.w ) );
 	return ( g_vecCloud3.w > 2.5 ) ? float4( ( 1.0 - accum.a ).xxx * 0.3, 0.0 ) : accum;
 }
+#endif

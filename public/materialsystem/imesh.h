@@ -1321,10 +1321,14 @@ inline void CVertexBuilder::Fast4VerticesSSE(
 
 	}
 #else
-	memcpy( &m_pCurrPosition[0 * m_VertexSize_Position], vtx_a, m_VertexSize_Position );
-	memcpy( &m_pCurrPosition[1 * m_VertexSize_Position], vtx_b, m_VertexSize_Position );
-	memcpy( &m_pCurrPosition[2 * m_VertexSize_Position], vtx_c, m_VertexSize_Position );
-	memcpy( &m_pCurrPosition[3 * m_VertexSize_Position], vtx_d, m_VertexSize_Position );
+	// VertexSize is in bytes. Indexing the float position pointer with
+	// that stride skips three vertices for each one written on x64.
+	unsigned char *dst = reinterpret_cast<unsigned char *>( m_pCurrPosition );
+	Assert( m_VertexSize_Position == sizeof( ModelVertexDX7_t ) );
+	memcpy( dst, vtx_a, m_VertexSize_Position );
+	memcpy( dst + m_VertexSize_Position, vtx_b, m_VertexSize_Position );
+	memcpy( dst + 2 * m_VertexSize_Position, vtx_c, m_VertexSize_Position );
+	memcpy( dst + 3 * m_VertexSize_Position, vtx_d, m_VertexSize_Position );
 #endif
 	IncrementFloatPointer( m_pCurrPosition, 4*m_VertexSize_Position );
 

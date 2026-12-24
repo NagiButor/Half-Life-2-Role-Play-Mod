@@ -82,6 +82,7 @@ def_light_t::def_light_t( bool bWorld )
 	iLighttype = DEFLIGHTTYPE_POINT;
 	iFlags = DEFLIGHT_ENABLED | DEFLIGHT_DIRTY_XFORMS | DEFLIGHT_DIRTY_RENDERMESH;
 	bBudgetShadow = false;
+	bFireLight = false;
 	flBudgetFade = 1.0f;
 	flCapLightFade = 1.0f;
 	flCapShadowFade = 0.0f;

@@ -20,6 +20,7 @@ public:
 
 	bool	KeyValue( const char *szKeyName, const char *szValue );
 	void	Spawn( void );
+	void	OnRestore() override;
 	void	FadeThink( void );
 	void	Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value );
 	
@@ -38,6 +39,11 @@ public:
 	DECLARE_DATADESC();
 
 private:
+	void    TimeWindowThink();
+	void    ApplyPattern( const char *pattern );
+	float   m_flEnableFromHour = -1.0f;
+	float   m_flEnableToHour = -1.0f;
+	bool    m_bOutsideHours = false;
 	int		m_iStyle;
 	int		m_iDefaultStyle;
 	string_t m_iszPattern;

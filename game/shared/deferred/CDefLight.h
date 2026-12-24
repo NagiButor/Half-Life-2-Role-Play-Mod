@@ -73,6 +73,10 @@ public:
 
 #ifdef GAME_DLL
 	void SetRadius( float r );
+	// Static lamps may use a container. Lamps with a named lightstyle
+	// stay addressable, even if this client samples that style in VRAD.
+	void MarkLightmapReplica() { m_bLightmapReplica = true; }
+	bool IsLightmapReplica() const { return m_bLightmapReplica; }
 
 	// HL2RPM: switched like the classic light entities (converted lamps keep their I/O)
 	void InputTurnOn( inputdata_t &inputdata );
@@ -95,7 +99,6 @@ private:
 	bool m_bTimeToggleShadows;
 	bool m_bTimeToggleVolumetrics;
 	bool m_bTimeGated;
-	bool m_bLastTimeEnabled;
 	int m_iDefFlagsBase;
 	bool m_bSwitchedOn;
 	bool m_bAutoShadow;		// HL2RPM: shadows even without the flag ("autoshadow 0" opts out)
@@ -103,7 +106,6 @@ private:
 	int GetInitialDefFlags();
 	void UpdateSize();
 	void TimegateThink();
-	bool IsInTimeWindow( float hour ) const;
 	void UpdateEnabledFromTime();
 #else
 	def_light_t *m_pLight;
@@ -113,6 +115,7 @@ private:
 	void UpdateLightRegistration();
 #endif
 
+	CNetworkVar( bool, m_bLightmapReplica );
 	CNetworkVector( m_vecColor_Diff );
 	CNetworkVector( m_vecColor_Ambient );
 

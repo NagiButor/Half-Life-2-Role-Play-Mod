@@ -5,6 +5,7 @@
 #ifdef CLIENT_DLL
 #include "deferred/deferred_shadowcache.h"
 #include "deferred/deferred_lightreach.h"
+#include "deferred/deferred_map_lighting.h"
 #endif
 
 #include "tier0/memdbgon.h"
@@ -13,8 +14,9 @@
 #ifdef GAME_DLL
 
 #include "timecycle/env_timecycle.h"
+#include "timecycle/light_hours.h"
 
-static ConVar r_deferred_force_transmit( "r_deferred_force_transmit", "1", FCVAR_CHEAT, "Force light_deferred transmit to clients" );
+static ConVar r_deferred_force_transmit( "r_deferred_force_transmit", "1", FCVAR_CHEAT, "Transmit individual light_deferred entities (compiled static lamps use containers)" );
 BEGIN_DATADESC( CDeferredLight )
 
 	DEFINE_KEYFIELD( m_str_Diff, FIELD_STRING, GetLightParamName( LPARAM_DIFFUSE ) ),
@@ -57,6 +59,7 @@ BEGIN_DATADESC( CDeferredLight )
 #endif
 
 	DEFINE_FIELD( m_bSwitchedOn, FIELD_BOOLEAN ),
+	DEFINE_FIELD( m_bLightmapReplica, FIELD_BOOLEAN ),
 	// (the think of a lamp switched by the time of day: without it every save of a map with such a
 	// lamp wrote "Invalid function pointer in entity!" and its load "Failed to find function")
 	DEFINE_THINKFUNC( TimegateThink ),
@@ -71,6 +74,7 @@ IMPLEMENT_NETWORKCLASS_DT( CDeferredLight, CDeferredLight_DT )
 
 #ifdef GAME_DLL
 	SendPropVector( SENDINFO( m_vecColor_Diff ), 32 ),
+	SendPropBool( SENDINFO( m_bLightmapReplica ) ),
 	SendPropVector( SENDINFO( m_vecColor_Ambient ), 32 ),
 
 	SendPropFloat( SENDINFO( m_flRadius ) ),
@@ -105,6 +109,7 @@ IMPLEMENT_NETWORKCLASS_DT( CDeferredLight, CDeferredLight_DT )
 #	endif
 #else
 	RecvPropVector( RECVINFO( m_vecColor_Diff ) ),
+	RecvPropBool( RECVINFO( m_bLightmapReplica ) ),
 	RecvPropVector( RECVINFO( m_vecColor_Ambient ) ),
 
 	RecvPropFloat( RECVINFO( m_flRadius ) ),
@@ -162,12 +167,12 @@ CDeferredLight::CDeferredLight()
 {
 #ifdef GAME_DLL
 	m_bShouldTransmit = false;
+	m_bLightmapReplica = false;
 	m_flEnableFromHour = -1.0f;
 	m_flEnableToHour = -1.0f;
 	m_bTimeToggleShadows = true;
 	m_bTimeToggleVolumetrics = true;
 	m_bTimeGated = false;
-	m_bLastTimeEnabled = false;
 	m_iDefFlagsBase = 0;
 	m_bSwitchedOn = true;
 	m_bAutoShadow = true;
@@ -270,7 +275,7 @@ void CDeferredLight::Activate()
 
 	m_bShouldTransmit = GetParent() != NULL ||
 		Q_strlen( GetEntityName().ToCStr() ) > 0 ||
-		r_deferred_force_transmit.GetBool();
+		( !m_bLightmapReplica && r_deferred_force_transmit.GetBool() );
 
 	if ( m_bTimeGated )
 		m_bShouldTransmit = true;
@@ -373,82 +378,26 @@ void CDeferredLight::SetRadius( float r )
 	UpdateSize();
 }
 
-bool CDeferredLight::IsInTimeWindow( float hour ) const
-{
-	if ( !m_bTimeGated )
-		return true;
-
-	while ( hour < 0.0f ) hour += 24.0f;
-	while ( hour >= 24.0f ) hour -= 24.0f;
-
-	float start = m_flEnableFromHour;
-	float end = m_flEnableToHour;
-
-	if ( start < 0.0f )
-		start = 0.0f;
-	if ( end < 0.0f )
-		end = 24.0f;
-
-	while ( start < 0.0f ) start += 24.0f;
-	while ( start >= 24.0f ) start -= 24.0f;
-	while ( end < 0.0f ) end += 24.0f;
-	while ( end >= 24.0f ) end -= 24.0f;
-
-	if ( start == end )
-		return true;
-
-	if ( start < end )
-		return ( hour >= start && hour < end );
-
-	return ( hour >= start || hour < end );
-}
-
 void CDeferredLight::UpdateEnabledFromTime()
 {
+	// Compute the target flags from the authored ones. Shadow/volume bits
+	// alone do not mean that the lamp is on. Never turn a plain lamp into
+	// a shadowed volumetric light just because its time window opened.
 	CEnvTimecycle *tc = GetTimecycle();
-	if ( !tc )
-	{
-		const bool shouldEnable = false;
-		const bool currentlyEnabled = ( m_iDefFlags & ( DEFLIGHT_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_SHADOW_ENABLED ) ) != 0;
-		if ( shouldEnable != m_bLastTimeEnabled || currentlyEnabled != shouldEnable )
-		{
-			m_bLastTimeEnabled = shouldEnable;
-			m_iDefFlags = m_iDefFlagsBase & ~DEFLIGHT_ENABLED;
-			if ( m_bTimeToggleShadows )
-				m_iDefFlags &= ~DEFLIGHT_SHADOW_ENABLED;
-			if ( m_bTimeToggleVolumetrics )
-				m_iDefFlags &= ~DEFLIGHT_VOLUMETRICS_ENABLED;
-			NetworkStateChanged();
-		}
-		return;
-	}
-
-	const float hour = tc->GetTimeOfDayHours();
-	const bool shouldEnable = IsInTimeWindow( hour ) && m_bSwitchedOn;
-	const bool currentlyEnabled = ( m_iDefFlags & ( DEFLIGHT_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_SHADOW_ENABLED ) ) != 0;
-
-	if ( shouldEnable == m_bLastTimeEnabled && ( shouldEnable == currentlyEnabled ) )
-		return;
-
-	m_bLastTimeEnabled = shouldEnable;
-
-	if ( shouldEnable )
-	{
-		m_iDefFlags = m_iDefFlagsBase | DEFLIGHT_ENABLED;
-		if ( m_bTimeToggleShadows )
-			m_iDefFlags |= DEFLIGHT_SHADOW_ENABLED;
-		if ( m_bTimeToggleVolumetrics )
-			m_iDefFlags |= DEFLIGHT_VOLUMETRICS_ENABLED;
-	}
+	const bool bOn = tc && LightHoursEnabled( tc->GetTimeOfDayHours(), m_flEnableFromHour, m_flEnableToHour ) && m_bSwitchedOn;
+	int flags = m_iDefFlagsBase;
+	if ( bOn )
+		flags |= DEFLIGHT_ENABLED;
 	else
 	{
-		m_iDefFlags = m_iDefFlagsBase & ~DEFLIGHT_ENABLED;
+		flags &= ~DEFLIGHT_ENABLED;
 		if ( m_bTimeToggleShadows )
-			m_iDefFlags &= ~DEFLIGHT_SHADOW_ENABLED;
+			flags &= ~DEFLIGHT_SHADOW_ENABLED;
 		if ( m_bTimeToggleVolumetrics )
-			m_iDefFlags &= ~DEFLIGHT_VOLUMETRICS_ENABLED;
+			flags &= ~DEFLIGHT_VOLUMETRICS_ENABLED;
 	}
-	NetworkStateChanged();
+	if ( m_iDefFlags != flags )
+		m_iDefFlags = flags;
 }
 
 void CDeferredLight::TimegateThink()
@@ -468,7 +417,6 @@ void CDeferredLight::SetSwitchedOn( bool bOn )
 	if ( m_bTimeGated )
 	{
 		// re-evaluate the time window with the new switch state
-		m_bLastTimeEnabled = !m_bLastTimeEnabled;
 		UpdateEnabledFromTime();
 		return;
 	}
@@ -574,7 +522,8 @@ void CDeferredLight::UpdateLightRegistration()
 	if ( m_pLight && ( m_pLight->bEditorLocked || GetLightingEditor()->IsEditorLightingActive() ) )
 		return;
 
-	const bool bOn = ( GetLight_Flags() & DEFLIGHT_ENABLED ) != 0;
+	const bool bOn = ( GetLight_Flags() & DEFLIGHT_ENABLED ) != 0 &&
+		!( m_bLightmapReplica && DeferredMapUsesLightmaps() );
 	if ( bOn == m_bLightRegistered )
 		return;
 

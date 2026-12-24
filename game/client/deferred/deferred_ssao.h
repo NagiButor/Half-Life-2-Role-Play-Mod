@@ -10,6 +10,13 @@
 
 class CViewSetup;
 class ITexture;
+class IMatRenderContext;
+class CClientRenderablesList;
+
+extern ConVar r_deferred_ssao;
+void DeferredGround_Collect( const CClientRenderablesList *visible, const CViewSetup &view );
+void DeferredGround_Draw( IMatRenderContext *rc );
+void DeferredGround_Shutdown();
 
 void InitSSAORTs();			// from InitDeferredRTs
 void ShutdownSSAO();
@@ -26,7 +33,9 @@ bool DeferredSSAO_WantsSkyVisibility();
 // resolution of the sky visibility map (weather_render snaps the rainmap to its texel grid)
 int DeferredSSAO_GetSkyVisResolution();
 
-// right after the top-down occlusion map was rendered: filters it for the sky visibility
-void DeferredSSAO_UpdateSkyVisibility();
+// Finish a refresh over several frames. The old filtered pair remains
+// usable until both radii are complete.
+bool DeferredSSAO_RefreshPending();
+void DeferredSSAO_UpdateSkyVisibility( bool bRainMapUpdated );
 
 #endif // DEFERRED_SSAO_H

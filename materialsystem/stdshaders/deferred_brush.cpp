@@ -1,17 +1,29 @@
 
 #include "deferred_includes.h"
 #include "hl2rpm_pbr.h"
+#include "deferred_decal_vs30.inc"
+#include "meridian_facade_ps30.inc"
 
 #include "tier0/memdbgon.h"
 
+
+extern ConVar r_deferred_pbr, r_deferred_glass_facades;
+static ConVar r_deferred_facade_detail( "r_deferred_facade_detail", "1", 0,
+	"Opaque windows: amount of the BSP reflection assigned to that surface", true, 0, true, 6 );
+static ConVar r_deferred_facade_debug( "r_deferred_facade_debug", "0", FCVAR_CHEAT,
+	"Window probes: 1 incident radiance, 2 box projection (green) vs raw (blue)", true, 0, true, 2 );
 
 BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 	BEGIN_SHADER_PARAMS
 
 		SHADER_PARAM( BUMPMAP, SHADER_PARAM_TYPE_TEXTURE, "", "" )
+		SHADER_PARAM( PBR_DAYLIGHT, SHADER_PARAM_TYPE_BOOL, "0", "Sunlit glass: modulate self-illumination by current sky light" )
+		SHADER_PARAM( PBR_NOPUDDLE, SHADER_PARAM_TYPE_INTEGER, "0", "Forbid puddles: 1 = both, 2 = first, 3 = second texture layer" )
 		SHADER_PARAM( SSBUMP, SHADER_PARAM_TYPE_BOOL, "", "" )
 
 		SHADER_PARAM( LITFACE, SHADER_PARAM_TYPE_BOOL, "0", "" )
+		SHADER_PARAM( DETAILPROP, SHADER_PARAM_TYPE_BOOL, "0", "Detail props supply baked vertex colours instead of lightmap UVs" )
+		SHADER_PARAM( BATCHSWAY, SHADER_PARAM_TYPE_INTEGER, "0", "Wind for batched static shadow props" )
 
 		SHADER_PARAM( PHONG_SCALE, SHADER_PARAM_TYPE_FLOAT, "", "" )
 		SHADER_PARAM( PHONG_EXP, SHADER_PARAM_TYPE_FLOAT, "", "" )
@@ -35,6 +47,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 		SHADER_PARAM( BASETEXTURE2, SHADER_PARAM_TYPE_TEXTURE, "", "" )
 		SHADER_PARAM( BUMPMAP2, SHADER_PARAM_TYPE_TEXTURE, "", "" )
+		SHADER_PARAM( BUMPMASK, SHADER_PARAM_TYPE_TEXTURE, "", "Base normal and moving normal weight" )
+		SHADER_PARAM( BUMPTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "First moving normal" )
+		SHADER_PARAM( BUMPTRANSFORM2, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "Second moving normal" )
 		SHADER_PARAM( ENVMAPMASK2, SHADER_PARAM_TYPE_TEXTURE, "shadertest/shadertest_envmask", "envmap mask" )
 		SHADER_PARAM( BLENDMODULATETEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "texture to use r/g channels for blend range for" )
 		SHADER_PARAM( BLENDMASKTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "$blendmodulatetexture texcoord transform" )
@@ -73,7 +88,10 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		SHADER_PARAM( HDTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "a higher resolution $basetexture (sampled with the same coordinates)" )
 		SHADER_PARAM( HDTEXTURE2, SHADER_PARAM_TYPE_TEXTURE, "", "a higher resolution $basetexture2" )
 		SHADER_PARAM( PBR_TRANSMISSION, SHADER_PARAM_TYPE_FLOAT, "0", "0 .. 1: how much light shines through (grass, cloth)" )
-		SHADER_PARAM( PBR_GLASSMASK, SHADER_PARAM_TYPE_BOOL, "0", "glass in the texture where its envmap mask is (set by the client: its gloss map, the weather pass mirrors for it)" )
+		SHADER_PARAM( FACADE_CENTER, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP env_cubemap position" )
+		SHADER_PARAM( FACADE_MIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, minimum" )
+		SHADER_PARAM( FACADE_MAX, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, maximum" )
+		SHADER_PARAM( PBR_GLASSMASK, SHADER_PARAM_TYPE_INTEGER, "0", "Opaque glass: 0 off, 1 roughness, 2 inverted base alpha, 3 bump alpha, 4 envmap mask red, 5 uniform" )
 
 		// HL2RPM: the detail texture of the stock material (composite: blend mode 0, "mod2x")
 		SHADER_PARAM( DETAIL, SHADER_PARAM_TYPE_TEXTURE, "", "detail texture" )
@@ -82,6 +100,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		SHADER_PARAM( DETAILBLENDMODE, SHADER_PARAM_TYPE_INTEGER, "0", "0 = mod2x (the only one done)" )
 
 		// HL2RPM (Phase 2): packed PBR map (R=AO, G=Roughness, B=Metalness) & ShadingModel override
+		SHADER_PARAM( MRAOTEXTURE2, SHADER_PARAM_TYPE_TEXTURE, "", "second layer PBR map: R=AO, G=Roughness, B=Metalness" )
 		SHADER_PARAM( MRAOTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "packed PBR map: R=AO, G=Roughness, B=Metalness" )
 		SHADER_PARAM( PBR_SHADINGMODEL, SHADER_PARAM_TYPE_INTEGER, "-1", "G-Buffer shading model ID (-1=auto, 0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)" )
 
@@ -101,11 +120,15 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 #endif
 		p.iBumpmap = BUMPMAP;
 		p.iBumpmap2 = BUMPMAP2;
+		p.iBumpMask = BUMPMASK;
+		p.iBumpTransform = BUMPTRANSFORM;
+		p.iBumpTransform2 = BUMPTRANSFORM2;
 		p.iBumpmap3 = BUMPMAP3;
 		p.iBumpmap4 = BUMPMAP4;
 
 		p.iPhongmap = PHONG_MAP;
 		p.iMRAO = MRAOTEXTURE;
+		p.iMRAO2 = MRAOTEXTURE2;
 		p.iDetail = DETAIL;
 		p.iDetailScale = DETAILSCALE;
 		p.iDetailBlendFactor = DETAILBLENDFACTOR;
@@ -129,6 +152,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		p.iPhongExp2 = PHONG_EXP2;
 		p.iGlossMask = PBR_GLOSSMASK;
 		p.iSSBump = SSBUMP;
+		p.iNoPuddle = PBR_NOPUDDLE;
+		p.iDaylight = PBR_DAYLIGHT;
+		p.iDetailProp = DETAILPROP;
 		p.iPomHeightmap = POM_HEIGHTMAP;
 		p.iPomScale = POM_SCALE;
 		p.iPomHeightmap2 = POM_HEIGHTMAP2;
@@ -149,14 +175,13 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		p.bModel = false;
 		p.iAlbedo = BASETEXTURE;
 		p.iAlbedo2 = BASETEXTURE2;
-	p.iAlbedo3 = BASETEXTURE3;
-	p.iAlbedo4 = BASETEXTURE4;
 		p.iAlbedo3 = BASETEXTURE3;
 		p.iAlbedo4 = BASETEXTURE4;
 
 		p.iAlphatestRef = ALPHATESTREFERENCE;
 		p.iMultiblend = MULTIBLEND;
 		p.iLitface = LITFACE;
+		p.iTreeSway = BATCHSWAY;
 	}
 
 	void SetupParmsComposite( defParms_composite &p )
@@ -227,11 +252,18 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 	SHADER_INIT_PARAMS()
 	{
-		// for fallback shaders
-		// SWARMS VBSP BETTER FUCKING CALL MODINIT NOW
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_LIGHTMAP );
 		if ( PARM_DEFINED( BUMPMAP ) )
+		{
+			// The G-buffer needs a tangent basis for normal mapping but
+			// samples only the base irradiance tile on TEXCOORD1. Requesting
+			// a directional atlas for synthetic normals wastes three tiles
+			// per face and disagrees with classic maps' SURF_BUMPLIGHT.
+			SET_FLAGS2( MATERIAL_VAR2_NEEDS_TANGENT_SPACES );
+#if DEFCFG_DEFERRED_SHADING != 1
 			SET_FLAGS2( MATERIAL_VAR2_LIGHTING_BUMPED_LIGHTMAP );
+#endif
+		}
 
 		// HL2RPM (PBR): roughness, metalness and specular level of what the material is made of
 		{
@@ -315,15 +347,107 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 		const bool bTranslucent = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
 		const bool bIsDecal = IS_FLAG_SET( MATERIAL_VAR_DECAL );
-		const bool bVertexFadedOverlay = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) && IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
 
-		if ( bTranslucent && ( !bIsDecal || bVertexFadedOverlay ) )
+		// World overlays are drawn while the compact decal MRT is bound.
+		// LightmappedGeneric there wrote an already-lit image into albedo.
+		if ( bTranslucent && !bIsDecal )
 			return "LightmappedGeneric";
 
 		return 0;
 	}
 
-	SHADER_DRAW
+	// Optional detail on opaque, painted panes. This uses the existing world
+	// list in the forward tail of the main view. Depth equality and the material
+	// ID reject hidden fragments and window frames. All other draws skip it.
+	void DrawFacade( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI )
+	{
+		if ( pShaderShadow )
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->DepthFunc( SHADER_DEPTHFUNC_EQUAL );
+			pShaderShadow->EnableBlending( true );
+			pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
+			if ( IS_FLAG_SET( MATERIAL_VAR_NOCULL ) )
+				pShaderShadow->EnableCulling( false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			int dims[] = { 2 };
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL, 1, dims, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, false );
+			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_facade_ps30 );
+			SET_STATIC_PIXEL_SHADER( meridian_facade_ps30 );
+		}
+		else
+		{
+			static ConVarRef enabled( "r_deferred_ibl_local_cubemap" );
+			static ConVarRef corr( "r_deferred_pcc", true );
+			static ConVarRef pccDebug( "r_deferred_pcc_debug" ), debug( "r_deferred_reflections_debug" );
+			static ConVarRef ssr( "r_deferred_reflections" ), reflect( "r_deferred_reflections_strength" );
+			static ConVarRef f0( "r_deferred_reflections_glass_f0" );
+			const bool projected = corr.IsValid() && corr.GetInt() > 0;
+			const float amount = r_deferred_facade_detail.GetFloat() * reflect.GetFloat();
+			ITexture *tex = PARM_TEX( ENVMAP ) ? params[ENVMAP]->GetTextureValue() : NULL;
+			if ( !tex || tex->IsError() || !tex->IsCubeMap() || !r_deferred_pbr.GetBool() || !r_deferred_glass_facades.GetBool()
+				|| !enabled.GetBool() || amount <= 0 || pccDebug.GetBool() || debug.GetBool()
+				|| GetDeferredExt()->GetZScale() > 1.5f || V_strnicmp( tex->GetName(), "maps/", 5 ) )
+			{
+				Draw( false );
+				return;
+			}
+			ITexture *normals = GetDeferredExt()->GetTexture_Normals();
+			if ( !normals || normals->IsError() )
+			{
+				Draw( false );
+				return;
+			}
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_facade_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_facade_ps30 );
+			BindTexture( SHADER_SAMPLER0, ENVMAP );
+			BindTexture( SHADER_SAMPLER1, normals );
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const float exposure = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.04f, 1.15f ) : 1.0f;
+			const bool ldr = tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F &&
+				tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616 && tex->GetImageFormat() != IMAGE_FORMAT_RGBA32323232F;
+			const float mip = clamp( logf( (float)Max( 2, tex->GetActualWidth() ) ) * 1.442695f - 1.0f, 1.0f, 8.0f );
+			float c[7][4] = {};
+			pShaderAPI->GetWorldSpaceCameraPosition( c[0] );
+			c[0][3] = amount;
+			c[1][0] = 1.0f / Max( 1, normals->GetActualWidth() );
+			c[1][1] = 1.0f / Max( 1, normals->GetActualHeight() );
+			c[1][2] = ldr;
+			c[1][3] = mip;
+			for ( int i = 0; i < 3; ++i )
+			{
+				c[2][i] = PARM_DEFINED( ENVMAPTINT ) ? params[ENVMAPTINT]->GetVecValue()[i] * exposure : exposure;
+				c[3][i] = PARM_DEFINED( FACADE_CENTER ) ? params[FACADE_CENTER]->GetVecValue()[i] : 0.0f;
+				c[4][i] = PARM_DEFINED( FACADE_MIN ) ? params[FACADE_MIN]->GetVecValue()[i] : 0.0f;
+				c[5][i] = PARM_DEFINED( FACADE_MAX ) ? params[FACADE_MAX]->GetVecValue()[i] : 0.0f;
+			}
+			c[2][3] = w.bEnabled ? Max( w.vecFogParams.x, 0.0f ) * 0.001442695f : 0.0f;
+			c[3][3] = projected && c[5][0] > c[4][0];
+			c[6][0] = r_deferred_facade_debug.GetInt();
+			c[6][1] = ssr.GetBool() ? 0.65f : 1.0f;
+			c[6][2] = f0.GetFloat();
+			c[6][3] = 5000.0f;
+			pShaderAPI->SetPixelShaderConstant( 0, c[0], 7, true );
+		}
+		Draw();
+	}
+
+	HL2RPM_EXTENDED_DRAW
 	{
 		if ( pShaderAPI != NULL && *pContextDataPtr == NULL )
 			*pContextDataPtr = new CDeferredPerMaterialContextData();
@@ -381,6 +505,14 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		}
 		else
 			Draw(false);
+
+		if ( PARM_SET( PBR_GLASSMASK ) && !bTranslucent && !bIsDecal )
+		{
+			if ( pShaderShadow || iDeferredRenderStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY )
+				DrawFacade( params, pShaderShadow, pShaderAPI );
+			else
+				Draw( false );
+		}
 
 		if ( pShaderAPI != NULL && pDefContext->m_bMaterialVarsChanged )
 			pDefContext->m_bMaterialVarsChanged = false;

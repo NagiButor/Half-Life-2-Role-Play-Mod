@@ -1,0 +1,37 @@
+// Draw all visible contact regions into half-resolution AO in one batch.
+#include "common_vs_fxc.h"
+
+const float3 g_Center  : register( SHADER_SPECIFIC_CONST_0 );
+const float3 g_Right   : register( SHADER_SPECIFIC_CONST_1 );
+const float3 g_Up      : register( SHADER_SPECIFIC_CONST_2 );
+const float2 g_HalfPix : register( SHADER_SPECIFIC_CONST_3 );
+
+struct VS_IN
+{
+	float3 clip : POSITION;
+	float4 relative : TEXCOORD0;
+	float4 axes : TEXCOORD1;
+	float4 support : TEXCOORD2;
+};
+
+struct VS_OUT
+{
+	float4 pos : POSITION;
+	float2 uv : TEXCOORD0;
+	float3 ray : TEXCOORD1;
+	float4 relative : TEXCOORD2;
+	float4 axes : TEXCOORD3;
+	float4 support : TEXCOORD4;
+};
+
+VS_OUT main( VS_IN i )
+{
+	VS_OUT o;
+	o.pos = float4( i.clip.xy + g_HalfPix, 0.5, 1 );
+	o.uv = i.clip.xy * float2( 0.5, -0.5 ) + 0.5;
+	o.ray = g_Center + g_Right * i.clip.x + g_Up * i.clip.y;
+	o.relative = i.relative;
+	o.axes = i.axes;
+	o.support = i.support;
+	return o;
+}

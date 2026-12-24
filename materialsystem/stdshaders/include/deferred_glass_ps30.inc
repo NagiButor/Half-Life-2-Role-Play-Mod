@@ -40,7 +40,7 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bVERTEXALPHA );
-		return ( 2 * m_nVERTEXALPHA ) + 0;
+		return ( 8 * m_nVERTEXALPHA ) + 0;
 	}
 };
 
@@ -50,8 +50,12 @@ public:
 class deferred_glass_ps30_Dynamic_Index
 {
 	unsigned int m_nPIXELFOGTYPE : 2;
+	unsigned int m_nHAS_LOCAL_CUBEMAP : 2;
+	unsigned int m_nHAS_SSR : 2;
 #ifdef _DEBUG
 	bool m_bPIXELFOGTYPE : 1;
+	bool m_bHAS_LOCAL_CUBEMAP : 1;
+	bool m_bHAS_SSR : 1;
 #endif	// _DEBUG
 public:
 	void SetPIXELFOGTYPE( int i )
@@ -63,20 +67,42 @@ public:
 #endif	// _DEBUG
 	}
 
+	void SetHAS_LOCAL_CUBEMAP( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nHAS_LOCAL_CUBEMAP = i;
+#ifdef _DEBUG
+		m_bHAS_LOCAL_CUBEMAP = true;
+#endif	// _DEBUG
+	}
+
+	void SetHAS_SSR( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nHAS_SSR = i;
+#ifdef _DEBUG
+		m_bHAS_SSR = true;
+#endif	// _DEBUG
+	}
+
 	deferred_glass_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 		m_nPIXELFOGTYPE = 0;
+		m_nHAS_LOCAL_CUBEMAP = 0;
+		m_nHAS_SSR = 0;
 #ifdef _DEBUG
 		m_bPIXELFOGTYPE = false;
+		m_bHAS_LOCAL_CUBEMAP = false;
+		m_bHAS_SSR = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bPIXELFOGTYPE );
-		return ( 1 * m_nPIXELFOGTYPE ) + 0;
+		Assert( m_bPIXELFOGTYPE && m_bHAS_LOCAL_CUBEMAP && m_bHAS_SSR );
+		return ( 1 * m_nPIXELFOGTYPE ) + ( 2 * m_nHAS_LOCAL_CUBEMAP ) + ( 4 * m_nHAS_SSR ) + 0;
 	}
 };
 
-#define shaderDynamicTest_deferred_glass_ps30 psh_forgot_to_set_dynamic_PIXELFOGTYPE
+#define shaderDynamicTest_deferred_glass_ps30 psh_forgot_to_set_dynamic_PIXELFOGTYPE + psh_forgot_to_set_dynamic_HAS_LOCAL_CUBEMAP + psh_forgot_to_set_dynamic_HAS_SSR
 

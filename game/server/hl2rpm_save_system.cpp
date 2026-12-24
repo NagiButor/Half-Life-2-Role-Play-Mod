@@ -6,6 +6,8 @@
 //=============================================================================//
 #include "cbase.h"
 #include "hl2rpm_save_system.h"
+#include "hl2rpm_save_io.h"
+#include "tier0/threadtools.h"
 #include "hl2rpm_save_physics.h"
 #include "world.h"
 #include "physconstraint.h"
@@ -33,6 +35,7 @@
 #include "hl2rpm_rpg.h"
 #include "hl2rpm_char.h"
 #include "hl2rpm_world.h"
+#include "hl2rpm_meridian_cell.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_weapons.h"
 #include "quest_system.h"
@@ -55,6 +58,190 @@ extern ISaveRestoreBlockHandler *GetEventQueueSaveRestoreBlockHandler();
 
 static ConVar sv_rpm_save_debug( "sv_rpm_save_debug", "0", FCVAR_GAMEDLL, "HL2RPM: verbose logging for x64 custom save/load & transitions" );
 
+// Copy the live state on one server tick. Only owned byte buffers cross the
+// thread boundary. No entity, engine interface or mounted filesystem access
+// is allowed in the worker.
+static ConVar sv_rpm_save_background( "sv_rpm_save_background", "1", FCVAR_GAMEDLL,
+	"Write saves from active gameplay on a worker. Menu saves wait for completion." );
+
+// One immutable snapshot per visited map. The session and pending saves
+// hold references on the game thread, including an unconfirmed checkpoint
+// that can outlive replacement of the cache entry. The worker only sees
+// const spans and never participates in reference counting.
+class RPMCachedMap
+{
+	int m_Refs;
+	CUtlBuffer m_Data;
+	~RPMCachedMap() {}
+public:
+	struct Prefix
+	{
+		char name[64];
+		uint32 bytes;
+	};
+	const Prefix &Info() const { return m_Prefix; }
+	const void *Data() const { return m_Data.Base(); }
+
+	RPMCachedMap( const char *name, CUtlBuffer &bytes ) : m_Refs( 1 )
+	{
+		COMPILE_TIME_ASSERT( sizeof( Prefix ) == 68 );
+		V_memset( &m_Prefix, 0, sizeof( m_Prefix ) );
+		V_strncpy( m_Prefix.name, name, sizeof( m_Prefix.name ) );
+		m_Prefix.bytes = bytes.TellMaxPut();
+		m_Data.Swap( bytes );
+	}
+	void AddRef() { ++m_Refs; }
+	void Release() { if ( --m_Refs == 0 ) delete this; }
+
+private:
+	Prefix m_Prefix;
+};
+
+// A slot can write these directly after the map header and symbols.
+// Inter-level cache entries still request a contiguous .rpmhl1 image.
+struct RPMWorldParts
+{
+	CUtlBuffer records, tail;
+};
+
+namespace
+{
+struct SnapshotJob_t
+{
+	RPMSaveFileHeader_t header;
+	RPMSaveChunkDesc_t directory[5];
+	CUtlBuffer chunks[4];
+	RPMWorldParts world;
+	CUtlVector<RPMSaveBlock> blocks;
+	CUtlVector<RPMCachedMap *> cells;
+	uint32 historyCount = 0;
+
+	void Block( const void *data, unsigned size )
+	{
+		if ( size )
+		{
+			const RPMSaveBlock block = { data, size };
+			blocks.AddToTail( block );
+		}
+	}
+	~SnapshotJob_t()
+	{
+		FOR_EACH_VEC( cells, i ) cells[i]->Release();
+	}
+	char gameDir[MAX_PATH], slot[128];
+	unsigned long error;
+	double packMS, writeMS;
+	CInterlockedInt finished;
+	unsigned capture = 0;
+	bool promote = false;
+	bool confirmed = false;
+};
+
+SnapshotJob_t *s_saveJob = NULL;
+SnapshotJob_t *s_danger = NULL;
+ThreadHandle_t s_saveThread = NULL;
+unsigned s_capture = 0;
+
+static void ForgetUnconfirmed()
+{
+	delete s_danger;
+	s_danger = NULL;
+}
+
+static uintp WriteSnapshot( void *arg )
+{
+	SnapshotJob_t &job = *static_cast<SnapshotJob_t *>( arg );
+	const double start = Plat_FloatTime();
+	if ( !job.promote )
+	{
+		CRC32_t checksum;
+		CRC32_Init( &checksum );
+		FOR_EACH_VEC( job.blocks, i )
+			CRC32_ProcessBuffer( &checksum, job.blocks[i].data, (int)job.blocks[i].bytes );
+		CRC32_Final( &checksum );
+		job.header.payloadCRC32 = checksum;
+	}
+	const bool rotate = !V_stricmp( job.slot, "quick" ) || !V_stricmp( job.slot, "autosave" );
+	const double packed = Plat_FloatTime();
+	job.error = RPMWriteSnapshot( job.gameDir, job.slot, rotate, &job.header, sizeof( job.header ),
+		job.blocks.Base(), job.blocks.Count(), job.promote );
+	job.packMS = 1000 * ( packed - start );
+	job.writeMS = 1000 * ( Plat_FloatTime() - packed );
+	job.finished = 1;
+	return 0;
+}
+
+static bool FinishSnapshot( bool wait, bool notify = true );
+
+static bool SubmitSnapshot( bool asynchronous, bool notify = true )
+{
+	s_saveJob->finished = 0;
+	if ( asynchronous )
+		s_saveThread = CreateSimpleThread( WriteSnapshot, s_saveJob );
+	if ( s_saveThread )
+		return true;
+	WriteSnapshot( s_saveJob );
+	return FinishSnapshot( true, notify );
+}
+
+// A safety timer may only promote bytes saved on this map in this session,
+// never a stale file left by a death or mounted via another MOD search path.
+// Changing flags leaves the payload and its CRC intact.
+static bool PublishConfirmed( bool asynchronous, bool notify )
+{
+	if ( !s_danger || s_saveJob ) return false;
+	s_saveJob = s_danger;
+	s_danger = NULL;
+	s_saveJob->promote = true;
+	s_saveJob->header.flags &= ~RPMSAVE_FLAG_DANGEROUS;
+	V_strncpy( s_saveJob->slot, "autosave", sizeof( s_saveJob->slot ) );
+	return SubmitSnapshot( asynchronous, notify );
+}
+
+// A load, slot mutation or shutdown is a barrier. No background file job
+// may outlive the game DLL, race a restore or publish an older generation.
+static bool FinishSnapshot( bool wait, bool notify )
+{
+	if ( !s_saveJob )
+		return true;
+	if ( !wait && !s_saveJob->finished )
+		return false;
+	if ( s_saveThread )
+	{
+		if ( !ThreadJoin( s_saveThread ) )
+			Error( "Could not join HL2RPM checkpoint worker\n" );
+		ReleaseThreadHandle( s_saveThread );
+		s_saveThread = NULL;
+	}
+	SnapshotJob_t &job = *s_saveJob;
+	s_saveJob = NULL;
+	const bool ok = !job.error;
+	if ( sv_rpm_save_debug.GetBool() )
+		Msg( "[rpm-write] %s bytes=%llu history=%u pack=%.2f io=%.2f result=%lu\n", job.slot,
+			(unsigned long long)( sizeof( job.header ) + job.header.payloadBytes ), job.historyCount, job.packMS, job.writeMS, job.error );
+	if ( !ok )
+	{
+		Warning( "[hl2rpm_save] Failed to publish '%s' (OS error %lu). Previous save retained.\n",
+			job.slot, job.error );
+		if ( notify && UTIL_GetLocalPlayer() )
+			ClientPrint( UTIL_GetLocalPlayer(), HUD_PRINTCENTER, RPMLogic::IsRussian()
+				? "Ошибка записи сохранения" : "Save failed" );
+	}
+	else if ( job.header.flags & RPMSAVE_FLAG_DANGEROUS )
+	{
+		ForgetUnconfirmed();
+		s_danger = &job;
+		return !job.confirmed || PublishConfirmed( !wait && sv_rpm_save_background.GetBool(), notify );
+	}
+	else if ( notify )
+	{
+		if ( CBasePlayer *player = UTIL_GetLocalPlayer() )
+			engine->ClientCommand( player->edict(), "rpm_save_capture_thumb \"%s\" %u %u\n", job.slot, job.header.flags, job.capture );
+	}
+	delete &job;
+	return ok;
+}
+}
 static CHL2RPMSaveSystem g_HL2RPMSaveSystem;
 
 CHL2RPMSaveSystem *HL2RPMSaveSystem()
@@ -180,6 +367,7 @@ CON_COMMAND( rpm_save_newgame_reset, "HL2RPM x64: clear session map cache before
 
 CON_COMMAND( rpm_save_list, "HL2RPM x64: list all .rpmsav slots in SAVE/" )
 {
+	FinishSnapshot( true );
 	FileFindHandle_t hFind = FILESYSTEM_INVALID_FIND_HANDLE;
 	int count = 0;
 	for ( const char *pszFile = filesystem->FindFirstEx( "SAVE/*.rpmsav", "MOD", &hFind );
@@ -220,7 +408,7 @@ CON_COMMAND_F( rpm_save_test, "HL2RPM x64: run 64-bit datamap & roundtrip save s
 		}
 	}
 	const char *pszTestSlot = ( args.ArgC() >= 2 ) ? args[1] : "_autotest";
-	const bool bSaved = HL2RPMSaveSystem()->SaveGameToSlot( pszTestSlot, RPMSAVE_FLAG_NONE, "Autotest" );
+	const bool bSaved = HL2RPMSaveSystem()->SaveGameToSlot( pszTestSlot, RPMSAVE_FLAG_NONE, "Autotest" ) && FinishSnapshot( true );
 	Msg( "[hl2rpm_save] Self-test: %d live entities validated (%d datamap size warnings), save '%s' = %s\n",
 		nChecked, nMismatches, pszTestSlot, bSaved ? "OK" : "FAILED" );
 }
@@ -246,8 +434,10 @@ CHL2RPMSaveSystem::CHL2RPMSaveSystem()
 
 CHL2RPMSaveSystem::~CHL2RPMSaveSystem()
 {
+	FinishSnapshot( true, false );
+	ForgetUnconfirmed();
 	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
-		delete m_SessionMapCache[i];
+		m_SessionMapCache[i]->Release();
 	m_SessionMapCache.RemoveAll();
 }
 
@@ -713,9 +903,11 @@ void CHL2RPMSaveSystem::StageResolvedDecalsForClient()
 
 void CHL2RPMSaveSystem::Shutdown()
 {
+	FinishSnapshot( true, false );
+	ForgetUnconfirmed();
 	RemoveCommandOverrides();
 	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
-		delete m_SessionMapCache[i];
+		m_SessionMapCache[i]->Release();
 	m_SessionMapCache.RemoveAll();
 }
 
@@ -869,10 +1061,10 @@ void CHL2RPMSaveSystem::OnLevelInitBegin( const char *pszMapName, bool &bInOutLo
 			// Check if target map was previously visited in this playthrough
 			m_PendingWorldChunk.Purge();
 			int cacheIdx = m_SessionMapCache.Find( szBareMap );
-			if ( cacheIdx != m_SessionMapCache.InvalidIndex() && m_SessionMapCache[cacheIdx] && m_SessionMapCache[cacheIdx]->TellMaxPut() > 0 )
+			if ( cacheIdx != m_SessionMapCache.InvalidIndex() )
 			{
-				CUtlBuffer *pCached = m_SessionMapCache[cacheIdx];
-				m_PendingWorldChunk.Put( pCached->Base(), pCached->TellMaxPut() );
+				const RPMCachedMap &cached = *m_SessionMapCache[cacheIdx];
+				m_PendingWorldChunk.Put( cached.Data(), cached.Info().bytes );
 				m_bTransitionTargetWasVisited = true;
 			}
 			else if ( LoadMapBlobFromSessionDisk( szBareMap, m_PendingWorldChunk ) )
@@ -967,6 +1159,8 @@ void CHL2RPMSaveSystem::LevelInitPostEntity()
 
 void CHL2RPMSaveSystem::LevelShutdownPostEntity()
 {
+	FinishSnapshot( true, false );
+	ForgetUnconfirmed();
 	if ( m_bAIDisabledWaitingForPlayer )
 	{
 		if ( ConVar *pAIDisabled = g_pCVar ? g_pCVar->FindVar( "ai_disabled" ) : NULL )
@@ -976,6 +1170,42 @@ void CHL2RPMSaveSystem::LevelShutdownPostEntity()
 	m_PreParseEntityPtrs.RemoveAll();
 	m_InitialBSPEntities.RemoveAll();
 	m_bCapturedBSPEntitiesThisLevel = false;
+}
+
+// A single pending connection in the local single-player session. The save
+// format stays unchanged. A normal map load must never consume the handoff.
+struct MeridianTransition
+{
+	bool active, clock, weather;
+	float hour, scale, dayLength;
+	Vector2D landmark;
+};
+static MeridianTransition s_CellTransition;
+
+static void MeridianPrintPosition( const char *event, const Vector &local, CBasePlayer *player )
+{
+	MeridianCell cell;
+	const char *map = STRING( gpGlobals->mapname );
+	if ( !cell.Load( map ) )
+	{
+		Msg( "[meridian] %s has no cell in scripts/meridian_cells.txt\n", map );
+		return;
+	}
+	const float x = local.x + cell.origin.x, y = local.y + cell.origin.y;
+	const CEnvWeather *weather = GetWeatherEntity();
+	const CEnvTimecycle *tc = GetTimecycle();
+	CBaseCombatWeapon *weapon = player ? player->GetActiveWeapon() : NULL;
+	Msg( "[meridian] %s %s local=%.2f,%.2f,%.2f global=%.2f,%.2f m=%.3f,%.3f hour=%.3f preset=%d hp=%d weapon=%s\n",
+		event, map, local.x, local.y, local.z, x, y, x / cell.unitsPerMeter, y / cell.unitsPerMeter,
+		tc ? tc->GetTimeOfDayHours() : -1.0f, weather ? weather->GetTargetPreset() : -1,
+		player ? player->GetHealth() : -1, weapon ? weapon->GetClassname() : "-" );
+}
+
+CON_COMMAND( rpm_worldpos, "Print local Hammer coordinates and City-27 position in world units and metres" )
+{
+	CBasePlayer *player = UTIL_GetLocalPlayer();
+	if ( player )
+		MeridianPrintPosition( "player", player->GetAbsOrigin(), player );
 }
 
 void CHL2RPMSaveSystem::OnServerActivatePost()
@@ -989,6 +1219,7 @@ void CHL2RPMSaveSystem::OnServerActivatePost()
 
 	if ( m_eActiveRestore == RESTORE_SAVE_GAME )
 	{
+		s_CellTransition.active = false;
 		// Stage 1: Restore Global & RPG state ('GLOB')
 		m_PendingGlobalChunk.SeekGet( CUtlBuffer::SEEK_HEAD, 0 );
 		if ( !RestoreGlobalChunk( m_PendingGlobalChunk ) )
@@ -1052,6 +1283,23 @@ void CHL2RPMSaveSystem::OnServerActivatePost()
 		{
 			m_PendingPlayerState.origin += vecNewLandmark;
 		}
+		if ( s_CellTransition.active && bFoundLandmark )
+		{
+			MeridianCell cell;
+			if ( cell.Load( STRING( gpGlobals->mapname ) ) )
+			{
+				const Vector2D anchor( vecNewLandmark.x + cell.origin.x, vecNewLandmark.y + cell.origin.y );
+				const float error = ( anchor - s_CellTransition.landmark ).Length();
+				if ( error > 0.5f )
+					Warning( "[meridian] %s mismatch %.2f HU, check anchors.csv\n", m_PendingLandmarkName.Get(), error );
+				if ( s_CellTransition.clock && GetTimecycle() )
+					GetTimecycle()->ResumeCellClock( s_CellTransition.hour, s_CellTransition.scale, s_CellTransition.dayLength );
+				if ( s_CellTransition.weather && GetWeatherEntity() )
+					GetWeatherEntity()->ResumeCellWeather();
+				MeridianPrintPosition( "enter", m_PendingPlayerState.origin, NULL );
+			}
+		}
+		s_CellTransition.active = false;
 
 		m_bAwaitingPlayerSpawn = true;
 	}
@@ -1174,6 +1422,7 @@ void CHL2RPMSaveSystem::OnClientActivePost( CBasePlayer *pPlayer )
 
 void CHL2RPMSaveSystem::FrameUpdatePostEntityThink()
 {
+	FinishSnapshot( false );
 	const double now = Plat_FloatTime();
 	if ( m_flLastPlaytimeStamp > 0.0 && engine && !engine->IsPaused() )
 	{
@@ -1400,7 +1649,6 @@ bool CHL2RPMSaveSystem::ShouldSkipMapEntityOnSave( CBaseEntity *pEnt )
 		 !Q_stricmp( pszClass, "soundent" ) ||
 		 !Q_stricmp( pszClass, "ai_network" ) ||
 		 !Q_stricmp( pszClass, "event_queue_saveload_proxy" ) ||
-		 !Q_stricmp( pszClass, "deferred_light_container" ) ||
 		 !Q_stricmp( pszClass, "rpm_seat_actor" ) ||
 		 !Q_stricmp( pszClass, "scene_manager" ) )
 	{
@@ -1413,6 +1661,9 @@ bool CHL2RPMSaveSystem::ShouldSkipMapEntityOnSave( CBaseEntity *pEnt )
 	if ( HL2RPMSaveSystem()->m_PreParseEntityPtrs.HasElement( reinterpret_cast<uintptr_t>( pEnt ) ) )
 	{
 		if ( Q_stricmp( pszClass, "light_deferred" ) != 0 &&
+			 // Static lamp entities retire after packing. Revisited maps
+			 // restore this container instead of rerunning BSP conversion.
+			 Q_stricmp( pszClass, "deferred_light_container" ) != 0 &&
 			 Q_stricmp( pszClass, "light_deferred_global" ) != 0 &&
 			 Q_stricmp( pszClass, "env_timecycle" ) != 0 &&
 			 Q_stricmp( pszClass, "env_weather" ) != 0 )
@@ -1527,8 +1778,10 @@ CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 //-----------------------------------------------------------------------------
 // Full Per-Map World State Serialization ('WRLD' / .rpmhl1)
 //-----------------------------------------------------------------------------
-bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVector<EHANDLE> *pExcludeCarried )
+bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVector<EHANDLE> *pExcludeCarried,
+	RPMWorldParts *separate )
 {
+	const double startWrite = Plat_FloatTime();
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
 
 	CRPMStringSymbolTable syms;
@@ -1650,10 +1903,16 @@ bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVect
 		}
 	}
 
+	const double startEntities = Plat_FloatTime();
 	// Serialize entity records into entBuf
 	CUtlBuffer entBuf;
 	CUtlVector<RPMSavePhysicsTarget_t> physTargets;
 	physTargets.EnsureCapacity( saveList.Count() );
+	// Reuse the binary buffer and ISave adapter across this entity table.
+	// In particular CGameSaveRestoreInfo constructs a 1024-bucket index.
+	// The adapter keeps all offsets relative to the current entity.
+	CHL2RPMSaveAdapter entSave( &entBuf, &syms, &m_LastWorldRemap );
+	entBuf.EnsureCapacity( Min( saveList.Count(), 8192 ) * 3072 );
 
 	for ( int i = 0; i < saveList.Count(); ++i )
 	{
@@ -1703,15 +1962,19 @@ bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVect
 		}
 
 		// Serialize entity datamap via virtual pEnt->Save(entSave)
-		CUtlBuffer singleEntBlob;
-		CHL2RPMSaveAdapter entSave( &singleEntBlob, &syms, &m_LastWorldRemap );
+		const int lengthOffset = entBuf.TellPut();
+		entBuf.PutUnsignedInt( 0u );
+		entSave.BeginEntity( pEnt );
 		entSave.SetSavedTimeBase( gpGlobals->curtime, gpGlobals->tickcount );
 		pEnt->Save( entSave );
 
-		const uint32 blobLen = (uint32)singleEntBlob.TellMaxPut();
-		entBuf.PutUnsignedInt( blobLen );
-		if ( blobLen > 0 )
-			entBuf.Put( singleEntBlob.Base(), (int)blobLen );
+		if ( !entSave.EndEntity() )
+		{
+			Warning( "[hl2rpm_save] Invalid entity data for %s. Checkpoint cancelled.\n", pEnt->GetClassname() );
+			return false;
+		}
+		const uint32 blobLen = (uint32)( entBuf.TellPut() - lengthOffset - sizeof( uint32 ) );
+		memcpy( static_cast<byte *>( entBuf.Base() ) + lengthOffset, &blobLen, sizeof( blobLen ) );
 
 		if ( item.kind != RPM_ENTKIND_WORLDSPAWN )
 		{
@@ -1720,9 +1983,11 @@ bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVect
 		}
 	}
 
+	const double startPhysics = Plat_FloatTime();
 	// Physics & Constraints block
 	CUtlBuffer physBuf;
 	HL2RPMSavePhysics::WritePhysicsBlock( physBuf, physTargets, false, vec3_origin );
+	const double startCallbacks = Plat_FloatTime();
 
 	// AI block (Squads + Enemies + Templates)
 	CUtlBuffer aiBuf;
@@ -1799,6 +2064,7 @@ bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVect
 	CUtlBuffer symBuf;
 	syms.Serialize( symBuf );
 
+	const double startAssemble = Plat_FloatTime();
 	// Assemble RPMMapStateHeader_t + sections
 	RPMMapStateHeader_t hdr;
 	memset( &hdr, 0, sizeof( hdr ) );
@@ -1823,30 +2089,84 @@ bool CHL2RPMSaveSystem::WriteCurrentMapState( CUtlBuffer &outBuf, const CUtlVect
 		outBuf.Put( symBuf.Base(), (int)hdr.symbolTableBytes );
 
 	hdr.entityTableOffset = (uint32)( outBuf.TellPut() - baseOffset );
-	if ( entBuf.TellMaxPut() > 0 )
+	if ( separate )
+		separate->records.Swap( entBuf );
+	else if ( entBuf.TellMaxPut() > 0 )
 		outBuf.Put( entBuf.Base(), entBuf.TellMaxPut() );
 
-	hdr.physicsBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	CUtlBuffer &tail = separate ? separate->tail : outBuf;
+	const int delta = separate ? (int)hdr.entityTableOffset + separate->records.TellMaxPut() : -baseOffset;
+	hdr.physicsBlockOffset = (uint32)( tail.TellPut() + delta );
 	if ( physBuf.TellMaxPut() > 0 )
-		outBuf.Put( physBuf.Base(), physBuf.TellMaxPut() );
+		tail.Put( physBuf.Base(), physBuf.TellMaxPut() );
 
-	hdr.aiBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	hdr.aiBlockOffset = (uint32)( tail.TellPut() + delta );
 	if ( aiBuf.TellMaxPut() > 0 )
-		outBuf.Put( aiBuf.Base(), aiBuf.TellMaxPut() );
+		tail.Put( aiBuf.Base(), aiBuf.TellMaxPut() );
 
-	hdr.eventQueueOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	hdr.eventQueueOffset = (uint32)( tail.TellPut() + delta );
 	if ( evBuf.TellMaxPut() > 0 )
-		outBuf.Put( evBuf.Base(), evBuf.TellMaxPut() );
+		tail.Put( evBuf.Base(), evBuf.TellMaxPut() );
 
-	hdr.vscriptBlockOffset = (uint32)( outBuf.TellPut() - baseOffset );
+	hdr.vscriptBlockOffset = (uint32)( tail.TellPut() + delta );
 	if ( vsBuf.TellMaxPut() > 0 )
-		outBuf.Put( vsBuf.Base(), vsBuf.TellMaxPut() );
+		tail.Put( vsBuf.Base(), vsBuf.TellMaxPut() );
 
 	const int endOffset = outBuf.TellPut();
 	outBuf.SeekPut( CUtlBuffer::SEEK_HEAD, baseOffset );
 	outBuf.Put( &hdr, sizeof( hdr ) );
 	outBuf.SeekPut( CUtlBuffer::SEEK_HEAD, endOffset );
 
+	if ( sv_rpm_save_debug.GetBool() )
+		Msg( "[rpm-snapshot] count=%d prepare=%.2f entities=%.2f physics=%.2f callbacks=%.2f assemble=%.2f\n",
+			saveList.Count(), 1000 * (startEntities - startWrite), 1000 * (startPhysics - startEntities),
+			1000 * (startCallbacks - startPhysics), 1000 * (startAssemble - startCallbacks),
+			1000 * (Plat_FloatTime() - startAssemble) );
+	return true;
+}
+
+// Vehicles create the chassis and controller in Spawn. A restored car cannot
+// wait for the regular Restore pass to receive its VehicleScript: the engine
+// skips physics pointer fields on purpose. Read only the two construction keys
+// from the version-1 entity records, without invoking custom restore handlers
+// or resolving entity references before the complete ID table exists.
+static bool SpawnSavedVehicle( CPropVehicle *car, const void *data, int length, const CRPMStringSymbolTable &symbols )
+{
+	const char *script = NULL;
+	unsigned int type = car->GetVehicleType();
+	CUtlBuffer blob( data, length, CUtlBuffer::READ_ONLY );
+	while ( blob.GetBytesRemaining() >= 8 )
+	{
+		const char *className = symbols.GetString( blob.GetUnsignedInt() );
+		const int fields = blob.GetInt();
+		if ( fields < 0 || fields > blob.GetBytesRemaining() / 8 )
+			return false;
+		const bool vehicle = !V_stricmp( className, "CPropVehicle" );
+		for ( int i = 0; i < fields; ++i )
+		{
+			if ( blob.GetBytesRemaining() < 8 ) return false;
+			const char *name = symbols.GetString( blob.GetUnsignedInt() );
+			const uint32 bytes = blob.GetUnsignedInt();
+			if ( bytes > (uint32)blob.GetBytesRemaining() ) return false;
+			const void *raw = blob.PeekGet();
+			if ( vehicle && !V_stricmp( name, "m_vehicleScript" ) && bytes > 1 &&
+				bytes <= MAX_PATH && ((const char *)raw)[bytes-1] == 0 )
+				script = (const char *)raw;
+			if ( vehicle && !V_stricmp( name, "m_nVehicleType" ) && bytes == sizeof( type ) )
+				memcpy( &type, raw, bytes );
+			blob.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)bytes );
+		}
+		if ( vehicle ) break;
+	}
+	if ( !script || !script[0] || ( type != VEHICLE_TYPE_CAR_WHEELS && type != VEHICLE_TYPE_CAR_RAYCAST &&
+		type != VEHICLE_TYPE_JETSKI_RAYCAST && type != VEHICLE_TYPE_AIRBOAT_RAYCAST ) )
+		return false;
+	car->SetVehicleType( type );
+	car->KeyValue( "VehicleScript", script );
+	if ( DispatchSpawn( car ) < 0 || car->IsMarkedForDeletion() || !car->GetPhysics()->GetVehicle() )
+		return false;
+	if ( sv_rpm_save_debug.GetBool() )
+		Msg( "[rpm-vehicle] %s script=%s type=%u controller=ready\n", car->GetClassname(), script, type );
 	return true;
 }
 
@@ -1991,7 +2311,22 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 					FClassnameIs( pCreated, "ai_relationship" ) ||
 					FClassnameIs( pCreated, "ai_class_relationship" );
 
-				if ( bDeferSpawnInit )
+				if ( CPropVehicle *car = dynamic_cast<CPropVehicle *>( pCreated ) )
+				{
+					// The next word is the byte count shared by all three entity kinds.
+					uint32 bytes = 0;
+					if ( inBuf.GetBytesRemaining() >= 4 )
+						memcpy( &bytes, inBuf.PeekGet(), 4 );
+					if ( bytes && bytes <= (uint32)( inBuf.GetBytesRemaining() - 4 ) &&
+						SpawnSavedVehicle( car, inBuf.PeekGet( 4 ), (int)bytes, syms ) )
+						rec.pEnt = car;
+					else
+					{
+						Warning( "[hl2rpm_save] Could not rebuild physics for '%s' (%s)\n", pszName, pszClass );
+						if ( !car->IsMarkedForDeletion() ) UTIL_Remove( car );
+					}
+				}
+				else if ( bDeferSpawnInit )
 				{
 					rec.bSkippedDispatchSpawn = true;
 					rec.pEnt = pCreated;
@@ -2021,6 +2356,8 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 		}
 
 		rec.blobLen = inBuf.GetUnsignedInt();
+		if ( !inBuf.IsValid() || rec.blobLen > (uint32)inBuf.GetBytesRemaining() )
+			return false;
 		rec.pBlobPtr = ( rec.blobLen > 0 ) ? inBuf.PeekGet() : NULL;
 		inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)rec.blobLen );
 
@@ -2639,8 +2976,10 @@ void CHL2RPMSaveSystem::ClearSessionDiskCache()
 
 void CHL2RPMSaveSystem::ResetSessionForNewGame()
 {
+	FinishSnapshot( true, false );
+	ForgetUnconfirmed();
 	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
-		delete m_SessionMapCache[i];
+		m_SessionMapCache[i]->Release();
 	m_SessionMapCache.RemoveAll();
 	m_ActiveMapDecals.RemoveAll();
 	m_PendingLoadSlot.Clear();
@@ -2652,44 +2991,43 @@ void CHL2RPMSaveSystem::ResetSessionForNewGame()
 	m_PendingTransitionCarried.RemoveAll();
 }
 
-void CHL2RPMSaveSystem::WriteHistoryChunk( CUtlBuffer &outBuf, const char *pszExcludeCurrentMap )
+static bool IsCheckpointMapName( const char *name, size_t capacity )
 {
-	char szCurBare[64];
-	NormalizeBareMapName( pszExcludeCurrentMap, szCurBare, sizeof( szCurBare ) );
-
-	uint32 count = 0;
-	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+	if ( !name[0] ) return false;
+	for ( size_t i = 0; i < capacity; ++i )
 	{
-		if ( Q_stricmp( m_SessionMapCache.GetElementName( i ), szCurBare ) != 0 &&
-			 m_SessionMapCache[i] && m_SessionMapCache[i]->TellMaxPut() > 0 )
-		{
-			++count;
-		}
+		if ( !name[i] ) return true;
+		if ( (unsigned char)name[i] < 32 || strchr( "\\/\";:.<>|?*", name[i] ) )
+			return false;
 	}
-
-	outBuf.PutUnsignedInt( count );
-	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
-	{
-		const char *pszMap = m_SessionMapCache.GetElementName( i );
-		CUtlBuffer *pBlob = m_SessionMapCache[i];
-		if ( !pBlob || pBlob->TellMaxPut() <= 0 || !Q_stricmp( pszMap, szCurBare ) )
-			continue;
-
-		char fixedName[64];
-		memset( fixedName, 0, sizeof( fixedName ) );
-		Q_strncpy( fixedName, pszMap, sizeof( fixedName ) );
-		outBuf.Put( fixedName, sizeof( fixedName ) );
-
-		const uint32 blobBytes = (uint32)pBlob->TellMaxPut();
-		outBuf.PutUnsignedInt( blobBytes );
-		outBuf.Put( pBlob->Base(), (int)blobBytes );
-	}
+	return false;
 }
 
 bool CHL2RPMSaveSystem::ReadHistoryChunk( CUtlBuffer &inBuf )
 {
+	// Do not clear the current playthrough until every visited cell fits
+	// in this history chunk. The preflight reads only the fixed headers.
+	CUtlBuffer check( inBuf.PeekGet(), inBuf.GetBytesRemaining(), CUtlBuffer::READ_ONLY );
+	if ( check.GetBytesRemaining() < 4 ) return false;
+	const uint32 cells = check.GetUnsignedInt();
+	if ( cells > 1024u ) return false;
+	CUtlDict<bool, int> names;
+	for ( uint32 i = 0; i < cells; ++i )
+	{
+		if ( check.GetBytesRemaining() < 68 ) return false;
+		char map[64];
+		check.Get( map, sizeof( map ) );
+		const uint32 bytes = check.GetUnsignedInt();
+		if ( !IsCheckpointMapName( map, sizeof( map ) ) || names.Find( map ) != names.InvalidIndex() ||
+			bytes < sizeof( RPMMapStateHeader_t ) || bytes > (uint32)check.GetBytesRemaining() ||
+			memcmp( check.PeekGet(), HL2RPM_MAPSTATE_MAGIC_STR, 8 ) )
+			return false;
+		names.Insert( map, true );
+		check.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)bytes );
+	}
+
 	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
-		delete m_SessionMapCache[i];
+		m_SessionMapCache[i]->Release();
 	m_SessionMapCache.RemoveAll();
 	ClearSessionDiskCache();
 
@@ -2713,10 +3051,10 @@ bool CHL2RPMSaveSystem::ReadHistoryChunk( CUtlBuffer &inBuf )
 		if ( blobBytes > (uint32)inBuf.GetBytesRemaining() )
 			return false;
 
-		CUtlBuffer *pBuf = new CUtlBuffer( 0, (int)blobBytes, 0 );
+		CUtlBuffer data( 0, (int)blobBytes, 0 );
 		if ( blobBytes > 0 )
 		{
-			pBuf->Put( inBuf.PeekGet(), (int)blobBytes );
+			data.Put( inBuf.PeekGet(), (int)blobBytes );
 			inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)blobBytes );
 		}
 
@@ -2724,12 +3062,8 @@ bool CHL2RPMSaveSystem::ReadHistoryChunk( CUtlBuffer &inBuf )
 		NormalizeBareMapName( fixedName, szBare, sizeof( szBare ) );
 		if ( szBare[0] )
 		{
-			m_SessionMapCache.Insert( szBare, pBuf );
-			SaveMapBlobToSessionDisk( szBare, *pBuf );
-		}
-		else
-		{
-			delete pBuf;
+			SaveMapBlobToSessionDisk( szBare, data );
+			m_SessionMapCache.Insert( szBare, new RPMCachedMap( szBare, data ) );
 		}
 	}
 	return true;
@@ -2740,6 +3074,7 @@ bool CHL2RPMSaveSystem::ReadHistoryChunk( CUtlBuffer &inBuf )
 //-----------------------------------------------------------------------------
 bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlags, const char *pszCustomTitle )
 {
+	FinishSnapshot( true );
 	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 	if ( !pPlayer || !pPlayer->IsAlive() || pPlayer->pl.deadflag )
 	{
@@ -2751,37 +3086,18 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 
 	char szSlot[128];
 	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
+	if ( !V_stricmp( szSlot, "autosavedangerous" ) || !V_stricmp( szSlot, "autosave" ) )
+		ForgetUnconfirmed();
 
-	// Rotate backup slot for quick & autosave
-	if ( !Q_stricmp( szSlot, "quick" ) || !Q_stricmp( szSlot, "autosave" ) )
-	{
-		CFmtStr curSav( "SAVE/%s.rpmsav", szSlot );
-		CFmtStr bakSav( "SAVE/%s01.rpmsav", szSlot );
-		CFmtStr curTga( "SAVE/%s.tga", szSlot );
-		CFmtStr bakTga( "SAVE/%s01.tga", szSlot );
-		CFmtStr curShl( "SAVE/%s%s", szSlot, HL2RPM_SHELLS_EXT );
-		CFmtStr bakShl( "SAVE/%s01%s", szSlot, HL2RPM_SHELLS_EXT );
-
-		CUtlBuffer tmp;
-		if ( filesystem->ReadFile( curSav.Access(), "MOD", tmp ) )
-			filesystem->WriteFile( bakSav.Access(), "MOD", tmp );
-		tmp.Purge();
-		if ( filesystem->ReadFile( curTga.Access(), "MOD", tmp ) )
-			filesystem->WriteFile( bakTga.Access(), "MOD", tmp );
-		tmp.Purge();
-		if ( filesystem->ReadFile( curShl.Access(), "MOD", tmp ) )
-			filesystem->WriteFile( bakShl.Access(), "MOD", tmp );
-		else if ( filesystem->FileExists( bakShl.Access(), "MOD" ) )
-			filesystem->RemoveFile( bakShl.Access(), "MOD" );
-	}
-
-	// Build chunks in deterministic order: WRLD first (populates m_LastWorldRemap), then GLOB, PLYR, HIST
-	CUtlBuffer chunkWrld, chunkGlob, chunkPlyr, chunkHist, chunkSymb;
+	const double startWorld = Plat_FloatTime();
+	CUtlBuffer chunkWrld, chunkGlob, chunkPlyr, chunkSymb;
 	CRPMStringSymbolTable headerSyms;
 	headerSyms.Serialize( chunkSymb );
 
-	if ( !WriteCurrentMapState( chunkWrld, NULL ) )
+	RPMWorldParts world;
+	if ( !WriteCurrentMapState( chunkWrld, NULL, &world ) )
 		return false;
+	const double startGlobals = Plat_FloatTime();
 	if ( !WriteGlobalChunk( chunkGlob ) )
 		return false;
 
@@ -2792,7 +3108,8 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 
 	char szBareMap[64];
 	NormalizeBareMapName( STRING( gpGlobals->mapname ), szBareMap, sizeof( szBareMap ) );
-	WriteHistoryChunk( chunkHist, szBareMap );
+
+	const double startPack = Plat_FloatTime();
 
 	// Populate rich 384-byte RPMSaveFileHeader_t for instant UI browsing
 	RPMSaveFileHeader_t hdr;
@@ -2850,7 +3167,21 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 		Q_strncpy( hdr.saveTitle, hdr.locationName, sizeof( hdr.saveTitle ) );
 
 	// Assemble directory + chunks
-	const CUtlBuffer *pChunks[5] = { &chunkSymb, &chunkGlob, &chunkWrld, &chunkPlyr, &chunkHist };
+	// History remains the last chunk of the original v1 layout. No second
+	// buffer containing the complete world history is allocated per save.
+	CUtlVector<RPMCachedMap *> cells;
+	uint64 historySize = sizeof( uint32 );
+	for ( int i = m_SessionMapCache.First(); i != m_SessionMapCache.InvalidIndex(); i = m_SessionMapCache.Next( i ) )
+	{
+		RPMCachedMap *cell = m_SessionMapCache[i];
+		if ( !V_stricmp( cell->Info().name, szBareMap ) )
+			continue;
+		cells.AddToTail( cell );
+		historySize += sizeof( RPMCachedMap::Prefix ) + (uint64)cell->Info().bytes;
+	}
+	if ( cells.Count() > 1024 ) return false;
+
+	CUtlBuffer *pChunks[4] = { &chunkSymb, &chunkGlob, &chunkWrld, &chunkPlyr };
 	const uint32 chunkIDs[5] = { RPMSAVE_CHUNK_SYMB, RPMSAVE_CHUNK_GLOB, RPMSAVE_CHUNK_WRLD, RPMSAVE_CHUNK_PLYR, RPMSAVE_CHUNK_HIST };
 	hdr.chunkCount = 5u;
 
@@ -2861,47 +3192,67 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 		dir[c].fourCC = chunkIDs[c];
 		dir[c].version = 1u;
 		dir[c].offset = runningOffset;
-		dir[c].byteSize = (uint64)pChunks[c]->TellMaxPut();
+		dir[c].byteSize = c < ARRAYSIZE( pChunks ) ? (uint64)pChunks[c]->TellMaxPut() : historySize;
+		if ( chunkIDs[c] == RPMSAVE_CHUNK_WRLD )
+			dir[c].byteSize += (uint64)world.records.TellMaxPut() + world.tail.TellMaxPut();
 		runningOffset += dir[c].byteSize;
 	}
 
-	CUtlBuffer payloadBuf;
-	payloadBuf.Put( dir, sizeof( dir ) );
-	for ( int c = 0; c < 5; ++c )
-	{
-		if ( pChunks[c]->TellMaxPut() > 0 )
-			payloadBuf.Put( pChunks[c]->Base(), pChunks[c]->TellMaxPut() );
-	}
-
-	hdr.payloadBytes = (uint64)payloadBuf.TellMaxPut();
-	hdr.payloadCRC32 = CRC32_ProcessSingleBuffer( payloadBuf.Base(), payloadBuf.TellMaxPut() );
-
-	char szFileRel[MAX_PATH];
-	Q_snprintf( szFileRel, sizeof( szFileRel ), "%s/%s%s", HL2RPM_SAVE_DIR, szSlot, HL2RPM_SAVE_EXT );
-	FileHandle_t fh = filesystem->Open( szFileRel, "wb", "MOD" );
-	if ( fh == FILESYSTEM_INVALID_HANDLE )
-	{
-		Warning( "[hl2rpm_save] Failed to open '%s' for writing!\n", szFileRel );
+	if ( runningOffset >= INT_MAX )
 		return false;
-	}
-	filesystem->Write( &hdr, sizeof( hdr ), fh );
-	filesystem->Write( payloadBuf.Base(), payloadBuf.TellMaxPut(), fh );
-	filesystem->Close( fh );
-
-	// Request client to capture or copy clean .tga thumbnail & show localized toast if quicksave
-	engine->ClientCommand( pPlayer->edict(), "rpm_save_capture_thumb \"%s\" %u\n", szSlot, saveFlags );
-
-	if ( sv_rpm_save_debug.GetBool() )
+	SnapshotJob_t &job = *( s_saveJob = new SnapshotJob_t );
+	job.finished = 0;
+	job.header = hdr;
+	job.header.payloadBytes = runningOffset - sizeof( hdr );
+	V_memcpy( job.directory, dir, sizeof( dir ) );
+	job.Block( job.directory, sizeof( job.directory ) );
+	for ( int i = 0; i < ARRAYSIZE( pChunks ); ++i )
 	{
-		Msg( "[hl2rpm_save] Saved '%s' (%llu KB, map='%s', ents=%u)\n",
-			szFileRel, (unsigned long long)( ( sizeof( hdr ) + hdr.payloadBytes ) / 1024 ),
-			hdr.mapName, (uint32)m_InitialBSPEntities.Count() );
+		job.chunks[i].Swap( *pChunks[i] );
+		job.Block( job.chunks[i].Base(), job.chunks[i].TellMaxPut() );
+		if ( chunkIDs[i] == RPMSAVE_CHUNK_WRLD )
+		{
+			job.world.records.Swap( world.records );
+			job.world.tail.Swap( world.tail );
+			job.Block( job.world.records.Base(), job.world.records.TellMaxPut() );
+			job.Block( job.world.tail.Base(), job.world.tail.TellMaxPut() );
+		}
 	}
-	return true;
+	job.cells.Swap( cells );
+	job.historyCount = job.cells.Count();
+	job.Block( &job.historyCount, sizeof( job.historyCount ) );
+	FOR_EACH_VEC( job.cells, i )
+	{
+		RPMCachedMap *cell = job.cells[i];
+		cell->AddRef();
+		job.Block( &cell->Info(), sizeof( RPMCachedMap::Prefix ) );
+		job.Block( cell->Data(), cell->Info().bytes );
+	}
+	char gameDir[MAX_PATH];
+	engine->GetGameDir( gameDir, sizeof( gameDir ) );
+	V_MakeAbsolutePath( job.gameDir, sizeof( job.gameDir ), gameDir );
+	V_strncpy( job.slot, szSlot, sizeof( job.slot ) );
+
+	const bool background = sv_rpm_save_background.GetBool() && !engine->IsPaused();
+	if ( !engine->IsPaused() )
+	{
+		// Ask for the current client frame and casings before disk I/O.
+		// The client holds them until this generation has been published.
+		if ( ++s_capture > INT_MAX ) s_capture = 1;
+		job.capture = s_capture;
+		engine->ClientCommand( pPlayer->edict(), "rpm_save_stage %u %u\n", job.capture, saveFlags );
+	}
+	const bool ok = SubmitSnapshot( background );
+	if ( sv_rpm_save_debug.GetBool() )
+		Msg( "[rpm-slot] %s world=%.2f global=%.2f handoff=%.2f async=%d\n", szSlot,
+			1000 * ( startGlobals - startWorld ), 1000 * ( startPack - startGlobals ),
+			1000 * ( Plat_FloatTime() - startPack ), (int)( s_saveThread != NULL ) );
+	return ok;
 }
 
 bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 {
+	FinishSnapshot( true );
 	char szSlot[128];
 	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
 
@@ -2930,7 +3281,9 @@ bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 	}
 
 	const int remainingBytes = fileBuf.GetBytesRemaining();
-	if ( (uint64)remainingBytes < hdr.payloadBytes || hdr.chunkCount > 32u )
+	if ( !IsCheckpointMapName( hdr.mapName, sizeof( hdr.mapName ) ) ||
+		(uint64)remainingBytes < hdr.payloadBytes || !hdr.chunkCount || hdr.chunkCount > 32u ||
+		hdr.payloadBytes < hdr.chunkCount * sizeof( RPMSaveChunkDesc_t ) )
 	{
 		Warning( "[hl2rpm_save] Save file '%s' payload size mismatch.\n", szFileRel );
 		return false;
@@ -2947,18 +3300,36 @@ bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 	dir.SetCount( (int)hdr.chunkCount );
 	fileBuf.Get( dir.Base(), (int)( hdr.chunkCount * sizeof( RPMSaveChunkDesc_t ) ) );
 
+	// The payload length in the header is the validated range. Reject
+	// truncated/overlapping chunks before touching any existing world state.
+	const uint64 dataStart = sizeof( hdr ) + dir.Count() * sizeof( RPMSaveChunkDesc_t );
+	const uint64 end = sizeof( hdr ) + hdr.payloadBytes;
+	bool hasWorld = false, hasPlayer = false, hasGlobal = false;
+	for ( int i = 0; i < dir.Count(); ++i )
+	{
+		const RPMSaveChunkDesc_t &chunk = dir[i];
+		if ( chunk.offset < dataStart || chunk.offset > end || chunk.byteSize > end - chunk.offset )
+			return false;
+		for ( int j = 0; j < i; ++j )
+		{
+			if ( chunk.fourCC == dir[j].fourCC || ( chunk.offset < dir[j].offset + dir[j].byteSize &&
+				dir[j].offset < chunk.offset + chunk.byteSize ) )
+				return false;
+		}
+		if ( chunk.fourCC == RPMSAVE_CHUNK_WRLD ) hasWorld = chunk.byteSize >= sizeof( RPMMapStateHeader_t );
+		if ( chunk.fourCC == RPMSAVE_CHUNK_PLYR ) hasPlayer = chunk.byteSize > 0;
+		if ( chunk.fourCC == RPMSAVE_CHUNK_GLOB ) hasGlobal = chunk.byteSize > 0;
+	}
+	if ( !hasWorld || !hasPlayer || !hasGlobal ) return false;
+
 	m_PendingGlobalChunk.Purge();
 	m_PendingWorldChunk.Purge();
 
 	const uint8 *pRawFile = (const uint8 *)fileBuf.Base();
-	const uint64 totalFileBytes = (uint64)fileBuf.TellMaxPut();
 
 	for ( uint32 c = 0; c < hdr.chunkCount; ++c )
 	{
 		const RPMSaveChunkDesc_t &cd = dir[(int)c];
-		if ( cd.offset + cd.byteSize > totalFileBytes )
-			return false;
-
 		const void *pChunkData = pRawFile + cd.offset;
 		if ( cd.fourCC == RPMSAVE_CHUNK_GLOB )
 		{
@@ -2977,7 +3348,7 @@ bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 		else if ( cd.fourCC == RPMSAVE_CHUNK_HIST )
 		{
 			CUtlBuffer histBuf( pChunkData, (int)cd.byteSize, CUtlBuffer::READ_ONLY );
-			ReadHistoryChunk( histBuf );
+			if ( !ReadHistoryChunk( histBuf ) ) return false;
 		}
 	}
 
@@ -2987,12 +3358,14 @@ bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 
 	// Ensure server is unpaused and issue clean 'map <mapName>'
 	engine->SetPausedForced( false, -1.0f );
-	engine->ServerCommand( CFmtStr( "unpause nomsg\ndeathmatch 0\nmaxplayers 1\nmap %s\n", hdr.mapName ).Access() );
+	engine->ServerCommand( CFmtStr( "unpause nomsg\ndeathmatch 0\n%smap \"%s\"\n",
+		gpGlobals->maxClients == 1 ? "" : "maxplayers 1\n", hdr.mapName ).Access() );
 	return true;
 }
 
 bool CHL2RPMSaveSystem::ReloadMostRecentSaveOrRestart()
 {
+	FinishSnapshot( true );
 	FileFindHandle_t hFind = FILESYSTEM_INVALID_FIND_HANDLE;
 	uint64 bestTimestamp = 0;
 	char szBestSlot[128] = "";
@@ -3047,56 +3420,24 @@ bool CHL2RPMSaveSystem::PerformAutoSave( bool bDangerous )
 
 bool CHL2RPMSaveSystem::CommitDangerousAutoSave()
 {
-	CUtlBuffer buf;
-	if ( !filesystem->ReadFile( "SAVE/autosavedangerous.rpmsav", "MOD", buf ) )
-		return false;
-
-	if ( buf.TellMaxPut() >= (int)sizeof( RPMSaveFileHeader_t ) )
+	if ( s_saveJob && ( s_saveJob->header.flags & RPMSAVE_FLAG_DANGEROUS ) )
 	{
-		RPMSaveFileHeader_t *pHdr = (RPMSaveFileHeader_t *)buf.Base();
-		pHdr->flags &= ~RPMSAVE_FLAG_DANGEROUS;
+		// Only the main thread reads or writes confirmed. If the worker
+		// fails, the existing autosave still must not be replaced.
+		s_saveJob->confirmed = true;
+		return true;
 	}
-
-	CUtlBuffer prev;
-	if ( filesystem->ReadFile( "SAVE/autosave.rpmsav", "MOD", prev ) )
-		filesystem->WriteFile( "SAVE/autosave01.rpmsav", "MOD", prev );
-
-	const bool bOk = filesystem->WriteFile( "SAVE/autosave.rpmsav", "MOD", buf );
-	filesystem->RemoveFile( "SAVE/autosavedangerous.rpmsav", "MOD" );
-
-	CUtlBuffer thumb;
-	if ( filesystem->ReadFile( "SAVE/autosavedangerous.tga", "MOD", thumb ) )
-	{
-		filesystem->WriteFile( "SAVE/autosave.tga", "MOD", thumb );
-		filesystem->RemoveFile( "SAVE/autosavedangerous.tga", "MOD" );
-	}
-
-	CFmtStr autoShl( "SAVE/autosave%s", HL2RPM_SHELLS_EXT );
-	CFmtStr autoBakShl( "SAVE/autosave01%s", HL2RPM_SHELLS_EXT );
-	CFmtStr dangerShl( "SAVE/autosavedangerous%s", HL2RPM_SHELLS_EXT );
-	CUtlBuffer prevShl;
-	if ( filesystem->ReadFile( autoShl.Access(), "MOD", prevShl ) )
-		filesystem->WriteFile( autoBakShl.Access(), "MOD", prevShl );
-	else if ( filesystem->FileExists( autoBakShl.Access(), "MOD" ) )
-		filesystem->RemoveFile( autoBakShl.Access(), "MOD" );
-
-	CUtlBuffer shl;
-	if ( filesystem->ReadFile( dangerShl.Access(), "MOD", shl ) )
-	{
-		filesystem->WriteFile( autoShl.Access(), "MOD", shl );
-		filesystem->RemoveFile( dangerShl.Access(), "MOD" );
-	}
-	else if ( filesystem->FileExists( autoShl.Access(), "MOD" ) )
-	{
-		filesystem->RemoveFile( autoShl.Access(), "MOD" );
-	}
-	return bOk;
+	if ( !s_danger ) return false;
+	FinishSnapshot( true );
+	return PublishConfirmed( sv_rpm_save_background.GetBool() && !engine->IsPaused(), true );
 }
 
 bool CHL2RPMSaveSystem::DeleteSaveSlot( const char *pszSlotName )
 {
+	FinishSnapshot( true );
 	char szSlot[128];
 	SanitizeSaveSlotName( pszSlotName, szSlot, sizeof( szSlot ) );
+	if ( !V_stricmp( szSlot, "autosavedangerous" ) ) ForgetUnconfirmed();
 	CFmtStr savPath( "SAVE/%s.rpmsav", szSlot );
 	CFmtStr tgaPath( "SAVE/%s.tga", szSlot );
 	CFmtStr shlPath( "SAVE/%s%s", szSlot, HL2RPM_SHELLS_EXT );
@@ -3287,7 +3628,18 @@ void CHL2RPMSaveSystem::SpawnTransitionCarriedEntities( const Vector &vecNewLand
 		const bool bDeferCarriedSpawn =
 			( dynamic_cast<CLogicalEntity *>( pCreated ) != NULL ) ||
 			FClassnameIs( pCreated, "ambient_generic" );
-		if ( !bDeferCarriedSpawn )
+		if ( CPropVehicle *car = dynamic_cast<CPropVehicle *>( pCreated ) )
+		{
+			const int prefix = sizeof( float ) + sizeof( int );
+			const int len = ce.entityDataBlob.TellMaxPut() - prefix;
+			if ( len <= 0 || !SpawnSavedVehicle( car, (const byte *)ce.entityDataBlob.Base() + prefix, len, transitionSyms ) )
+			{
+				Warning( "[hl2rpm_save] Vehicle transfer failed for %s\n", ce.classname.Get() );
+				if ( !car->IsMarkedForDeletion() ) UTIL_Remove( car );
+				continue;
+			}
+		}
+		else if ( !bDeferCarriedSpawn )
 		{
 			DispatchSpawn( pCreated );
 			if ( pCreated->IsMarkedForDeletion() )
@@ -3330,6 +3682,7 @@ void CHL2RPMSaveSystem::SpawnTransitionCarriedEntities( const Vector &vecNewLand
 
 bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger )
 {
+	FinishSnapshot( true );
 	if ( !pszNextMap || !pszNextMap[0] )
 		return false;
 
@@ -3367,20 +3720,26 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	char szCurBare[64];
 	NormalizeBareMapName( STRING( gpGlobals->mapname ), szCurBare, sizeof( szCurBare ) );
 
-	CUtlBuffer *pOutgoingBlob = new CUtlBuffer();
-	WriteCurrentMapState( *pOutgoingBlob, &carriedHandles );
+	CUtlBuffer outgoing;
+	if ( !WriteCurrentMapState( outgoing, &carriedHandles ) )
+	{
+		m_PendingTransitionCarried.RemoveAll();
+		Warning( "[hl2rpm_save] Could not capture source map. Transition cancelled.\n" );
+		return false;
+	}
 
+	SaveMapBlobToSessionDisk( szCurBare, outgoing );
+	RPMCachedMap *pOutgoingBlob = new RPMCachedMap( szCurBare, outgoing );
 	int existingIdx = m_SessionMapCache.Find( szCurBare );
 	if ( existingIdx != m_SessionMapCache.InvalidIndex() )
 	{
-		delete m_SessionMapCache[existingIdx];
+		m_SessionMapCache[existingIdx]->Release();
 		m_SessionMapCache[existingIdx] = pOutgoingBlob;
 	}
 	else
 	{
 		m_SessionMapCache.Insert( szCurBare, pOutgoingBlob );
 	}
-	SaveMapBlobToSessionDisk( szCurBare, *pOutgoingBlob );
 
 	// Capture player state with origin stored relative to vecOldLandmark
 	WritePlayerStateToStruct( pPlayer, m_PendingPlayerState, NULL );
@@ -3393,6 +3752,17 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	m_ePendingMode = PENDING_TRANSITION;
 	m_PendingTargetMap = szNextBare;
 	m_PendingLandmarkName = pszLandmarkName ? pszLandmarkName : "";
+	MeridianCell cell;
+	s_CellTransition.active = cell.Load( szCurBare, pszLandmarkName, szNextBare );
+	if ( s_CellTransition.active )
+	{
+		WorldClock_GetSnapshot( s_CellTransition.clock, s_CellTransition.hour, s_CellTransition.scale, s_CellTransition.dayLength );
+		s_CellTransition.weather = GetWeatherEntity() != NULL;
+		if ( s_CellTransition.weather )
+			GetWeatherEntity()->SnapshotCellWeather();
+		s_CellTransition.landmark.Init( vecOldLandmark.x + cell.origin.x, vecOldLandmark.y + cell.origin.y );
+		MeridianPrintPosition( "leave", pPlayer->GetAbsOrigin(), pPlayer );
+	}
 
 	if ( sv_rpm_save_debug.GetBool() )
 	{

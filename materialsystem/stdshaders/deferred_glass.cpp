@@ -15,6 +15,7 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "deferred_local_probe.h"
 #include "hl2rpm_pbr.h"
 
 #include "deferred_decal_vs30.inc"
@@ -30,7 +31,7 @@ static ConVar r_deferred_glass_room( "r_deferred_glass_room", "0.12", 0,
 	"Glass under a roof: what it mirrors, of the light of the open sky", true, 0.0f, true, 2.0f );
 static ConVar r_deferred_glass_frame( "r_deferred_glass_frame", "0.85", 0,
 	"Glass: the opacity of the texture from which it is a frame painted into it (stays opaque)", true, 0.2f, true, 1.0f );
-static ConVar r_deferred_glass_debug( "r_deferred_glass_debug", "0", FCVAR_CHEAT, "Glass: 1 = outdoors (green) / under a roof (red), 2 = the sun on it, 3 = how much it mirrors" );
+static ConVar r_deferred_glass_debug( "r_deferred_glass_debug", "0", FCVAR_CHEAT, "Glass: 1 = outdoors (green) / under a roof (red), 2 = the sun on it, 3 = Fresnel, 4 = local cubemap contribution before Fresnel" );
 static ConVar r_deferred_glass_ssr( "r_deferred_glass_ssr", "1", FCVAR_ARCHIVE, "Glass mirrors the scene around it (screen space reflections; the sky where the trace misses)" );
 static ConVar r_deferred_glass_ssr_steps( "r_deferred_glass_ssr_steps", "16", 0, "Glass reflections: steps of the trace", true, 4.0f, true, 20.0f );
 static ConVar r_deferred_glass_ssr_thickness( "r_deferred_glass_ssr_thickness", "24", 0, "Glass reflections: how thick a surface is taken to be (units)", true, 1.0f, true, 256.0f );
@@ -76,7 +77,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			LoadTexture( SKYVIEWLUT );
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		// only where the scene gets its colors: nothing of a pane in the G-buffer or the shadow maps
 		const int iStage = pShaderAPI ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE )
@@ -119,6 +120,11 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+			for ( int i = SHADER_SAMPLER7; i <= SHADER_SAMPLER10; ++i )
+			{
+				pShaderShadow->EnableTexture( (Sampler_t)i, true );
+				pShaderShadow->EnableSRGBRead( (Sampler_t)i, false );
+			}
 
 			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
 			if ( bVertexAlpha )
@@ -146,14 +152,27 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 
-			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-			SET_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
-
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
 			const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
 			// (the 3D skybox: its own coordinates - no shadow maps or rain map of it)
 			const bool bSkybox = GetDeferredExt()->GetZScale() > 1.5f;
+
+			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
+			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
+			ITexture *pSceneCopy = GetDeferredExt()->IsHDRSceneActive() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
+			const bool bHaveSceneCopy = ( pSceneCopy != NULL && !pSceneCopy->IsError() );
+			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && bHaveSceneCopy && !bSkybox && !GetDeferredExt()->IsReflectionView();
+
+			static ConVarRef localCubemap( "r_deferred_ibl_local_cubemap" );
+			const deferredLocalProbe_t &probe = GetDeferredExt()->GetLocalProbe();
+			const bool bLocal = !bSkybox && !GetDeferredExt()->IsReflectionView() && localCubemap.GetBool()
+				&& probe.pA && !probe.pA->IsError();
+
+			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_LOCAL_CUBEMAP, bLocal ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SSR, bSSR ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
 			ITexture *pShadowTex = GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 );
@@ -218,19 +237,16 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 			// the rain map: is there a roof above (24 units of margin, as the motes take)
 			pShaderAPI->SetPixelShaderConstant( 64, w.matRainMap.Base(), 3, true );
-			const float flRainRange = ( w.vecRainMapParams.x > 1e-9f ) ? ( 2.0f * w.vecRainMapParams.z / w.vecRainMapParams.x ) : 14000.0f;
-			const float c67[4] = { 24.0f / flRainRange + w.vecRainMapParams.x, bRainMap ? 1.0f : 0.0f, r_deferred_glass_room.GetFloat(),
+			// The query already starts on the viewer's side of the glass.
+			// A second 24-unit vertical bias let the sky leak through the
+			// top of a window even when its entire room was covered.
+			const float c67[4] = { w.vecRainMapParams.x, bRainMap ? 1.0f : 0.0f, r_deferred_glass_room.GetFloat(),
 				(float)r_deferred_glass_debug.GetInt() };
 			pShaderAPI->SetPixelShaderConstant( 67, c67, 1, true );
 			const float c68[4] = { r_deferred_glass_glint.GetFloat(), r_deferred_glass_frame.GetFloat(), 1.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 68, c68, 1, true );
 
 			// HL2RPM (Phase 3): Unified Depth-Pyramid SSR + Dynamic Prefiltered Sky IBL
-			ITexture *pDepthMip = GetDeferredExt()->GetTexture_DepthMip();
-			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
-			ITexture *pSceneCopy = GetDeferredExt()->IsHDRSceneActive() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
-			const bool bHaveSceneCopy = ( pSceneCopy != NULL && !pSceneCopy->IsError() );
-			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && bHaveSceneCopy && !bSkybox && !GetDeferredExt()->IsReflectionView();
 			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
 			if ( bSSR )
 				BindTexture( SHADER_SAMPLER4, pSceneCopy );
@@ -258,7 +274,18 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 			const Vector4D &atlasInfo = GetDeferredExt()->GetDepthMipAtlasInfo();
 			pShaderAPI->SetPixelShaderConstant( 75, atlasInfo.Base(), 1, true );
-			const float c76[4] = { bSkyIBL ? 1.0f : 0.0f, bHaveDepthMip ? 1.0f : 0.0f, 0.0f, 0.0f };
+			if ( bLocal )
+			{
+				const deferredProbeSample_t &from = probe.previous;
+				BindTexture( SHADER_SAMPLER7, probe.pA );
+				BindTexture( SHADER_SAMPLER8, probe.pB ? probe.pB : probe.pA );
+				BindTexture( SHADER_SAMPLER9, from.pA ? from.pA : probe.pA );
+				BindTexture( SHADER_SAMPLER10, from.pB ? from.pB : probe.pA );
+				CommitDeferredProbe( pShaderAPI, 48, probe, 0 );
+				CommitDeferredProbe( pShaderAPI, 52, from, 0 );
+			}
+			const float exposure = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.05f, 1.35f ) : 0.75f;
+			const float c76[4] = { bSkyIBL ? 1.0f : 0.0f, bHaveDepthMip ? 1.0f : 0.0f, exposure * 0.65f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 76, c76, 1, true );
 		}
 		Draw();

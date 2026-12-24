@@ -2,7 +2,15 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 
+#ifdef CLIENT_DLL
+#include "deferred/deferred_map_lighting.h"
+#endif
 #include "tier0/memdbgon.h"
+
+// One extra bit above the random seed. Keep all previous fields at
+// their old offsets so older saves decode as untagged lights.
+static const int kReplicaSeedBit = 1 << DEFLIGHT_SEED_MAX_BITS;
+static const int kReplicaBit = kReplicaSeedBit << ( MAX_COOKIE_TEXTURES_BITS + DEFLIGHT_FLAGS_MAX_SHARED_BITS + MAX_DEFLIGHTTYPE_BITS );
 
 static CUtlVector< CDeferredLightContainer* >__g_pLightContainerDict;
 
@@ -47,7 +55,7 @@ IMPLEMENT_NETWORKCLASS_DT( CDeferredLightContainer, CDeferredLightContainer_DT )
 
 	SendPropArray3( SENDINFO_ARRAY3( m_type_flags_cookieindex_seed ),
 	SendPropInt( SENDINFO_ARRAY( m_type_flags_cookieindex_seed ),
-		(DEFLIGHT_SEED_MAX_BITS + MAX_COOKIE_TEXTURES_BITS + DEFLIGHT_FLAGS_MAX_SHARED_BITS + MAX_DEFLIGHTTYPE_BITS), SPROP_UNSIGNED ) ),
+		(1 + DEFLIGHT_SEED_MAX_BITS + MAX_COOKIE_TEXTURES_BITS + DEFLIGHT_FLAGS_MAX_SHARED_BITS + MAX_DEFLIGHTTYPE_BITS), SPROP_UNSIGNED ) ),
 #else
 	RecvPropInt( RECVINFO( m_iLightCount ) ),
 
@@ -90,6 +98,22 @@ CDeferredLightContainer::~CDeferredLightContainer()
 }
 
 #ifdef GAME_DLL
+// The server removes the original anonymous entities after packing them.
+// Persist the packed data so saving in hybrid mode and loading in dynamic
+// mode (or the reverse) does not lose the map's lights.
+BEGIN_DATADESC( CDeferredLightContainer )
+	DEFINE_FIELD( m_iLightCount, FIELD_INTEGER ),
+	DEFINE_ARRAY( m_pos, FIELD_POSITION_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_ang, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_col_diff, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_col_amb, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_style_amt_speed_smooth, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_ranges_vdist_vrange_sdist, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_style_ran_radius_power, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_ranges_srange_cinner_couter, FIELD_VECTOR, DEFLIGHTCONTAINER_MAXLIGHTS ),
+	DEFINE_ARRAY( m_type_flags_cookieindex_seed, FIELD_INTEGER, DEFLIGHTCONTAINER_MAXLIGHTS ),
+END_DATADESC()
+
 void CDeferredLightContainer::Activate()
 {
 	BaseClass::Activate();
@@ -133,6 +157,10 @@ void CDeferredLightContainer::AddWorldLight( CDeferredLight *l )
 	m_ranges_srange_cinner_couter.Set( targetIndex,
 		Vector( l->GetShadow_FadeRange(), spotConeInnerDot, spotConeOuterDot ) );
 
+	styleSeed &= DEFLIGHT_SEED_MAX;
+	if ( l->IsLightmapReplica() )
+		styleSeed |= kReplicaSeedBit;
+
 	SetEncodedDataInt( targetIndex,
 		styleSeed, l->GetCookieIndex(),
 		l->GetLight_Flags(), l->GetLight_Type() );
@@ -172,11 +200,13 @@ void CDeferredLightContainer::PostDataUpdate( DataUpdateType_t type )
 
 		for ( int i = 0; i < GetLightsAmount(); i++ )
 		{
+			// r_deferred_force_transmit 0 can also pack non-VRAD lamps.
+			if ( DeferredMapUsesLightmaps() && ( m_type_flags_cookieindex_seed.Get( i ) & kReplicaBit ) )
+				continue;
+
 			def_light_t *l = new def_light_t( true );
-			m_hLights.AddToTail( l );
-
 			ReadWorldLight( i, *l );
-
+			m_hLights.AddToTail( l );
 			l->MakeDirtyAll();
 
 			GetLightingManager()->AddLight( l );
@@ -256,5 +286,5 @@ void CDeferredLightContainer::ReadEncodedDataInt( const int index,
 	cookie = val & NETWORK_MASK_COOKIE;
 	val >>= MAX_COOKIE_TEXTURES_BITS;
 
-	seed = val & NETWORK_MASK_SEED;
+	seed = val & DEFLIGHT_SEED_MAX;
 }

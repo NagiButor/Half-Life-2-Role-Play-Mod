@@ -8,6 +8,8 @@
 #include "cbase.h"
 #include "lights.h"
 #include "world.h"
+#include "timecycle/env_timecycle.h"
+#include "timecycle/light_hours.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -15,6 +17,11 @@
 LINK_ENTITY_TO_CLASS( light, CLight );
 
 BEGIN_DATADESC( CLight )
+	DEFINE_THINKFUNC( TimeWindowThink ),
+	DEFINE_KEYFIELD( m_flEnableFromHour, FIELD_FLOAT, "enable_from_hour" ),
+	DEFINE_KEYFIELD( m_flEnableToHour, FIELD_FLOAT, "enable_to_hour" ),
+	DEFINE_FIELD( m_bOutsideHours, FIELD_BOOLEAN ),
+
 
 	DEFINE_FIELD( m_iCurrentFade, FIELD_CHARACTER),
 	DEFINE_FIELD( m_iTargetFade, FIELD_CHARACTER),
@@ -42,6 +49,11 @@ END_DATADESC()
 //
 bool CLight::KeyValue( const char *szKeyName, const char *szValue )
 {
+	if ( !Q_stricmp( szKeyName, "enable_from" ) )
+		szKeyName = "enable_from_hour";
+	else if ( !Q_stricmp( szKeyName, "enable_to" ) )
+		szKeyName = "enable_to_hour";
+
 	if (FStrEq(szKeyName, "pitch"))
 	{
 		QAngle angles = GetAbsAngles();
@@ -73,15 +85,45 @@ void CLight::Spawn( void )
 			m_iszPattern = MAKE_STRING(GetDefaultLightstyleString(m_iDefaultStyle));
 		}
 
-		if (FBitSet(m_spawnflags, SF_LIGHT_START_OFF))
-			engine->LightStyle(m_iStyle, "a");
-		else if (m_iszPattern != NULL_STRING)
-			engine->LightStyle(m_iStyle, (char *)STRING( m_iszPattern ));
-		else
-			engine->LightStyle(m_iStyle, "m");
+		if ( m_flEnableFromHour >= 0.0f || m_flEnableToHour >= 0.0f )
+			TimeWindowThink();
+		ApplyPattern( m_iszPattern != NULL_STRING ? STRING( m_iszPattern ) : "m" );
 	}
 }
 
+void CLight::OnRestore()
+{
+	BaseClass::OnRestore();
+
+	// A custom .rpmsav restores the entity datamap after BSP Spawn().
+	// Engine lightstyles live outside that datamap, so the default
+	// pattern installed at spawn must be explicitly replaced.
+	if ( m_iStyle >= 32 && GetEntityName() != NULL_STRING )
+	{
+		if ( m_flEnableFromHour >= 0.0f || m_flEnableToHour >= 0.0f )
+			TimeWindowThink();
+		ApplyPattern( m_iszPattern != NULL_STRING ? STRING( m_iszPattern ) : "m" );
+	}
+}
+
+void CLight::ApplyPattern( const char *pattern )
+{
+	engine->LightStyle( m_iStyle, m_bOutsideHours || FBitSet( m_spawnflags, SF_LIGHT_START_OFF ) ? "a" : pattern );
+}
+
+void CLight::TimeWindowThink()
+{
+	// The switch state is independent of the clock. Never restart a
+	// running fade or a flickering lightstyle on every clock tick.
+	CEnvTimecycle *tc = GetTimecycle();
+	const bool closed = !tc || !LightHoursEnabled( tc->GetTimeOfDayHours(), m_flEnableFromHour, m_flEnableToHour );
+	if ( m_bOutsideHours != closed )
+	{
+		m_bOutsideHours = closed;
+		ApplyPattern( m_iszPattern != NULL_STRING ? STRING( m_iszPattern ) : "m" );
+	}
+	SetContextThink( &CLight::TimeWindowThink, gpGlobals->curtime + 0.25f, "LightHours" );
+}
 
 void CLight::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
 {
@@ -99,16 +141,8 @@ void CLight::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useTyp
 //-----------------------------------------------------------------------------
 void CLight::TurnOn( void )
 {
-	if ( m_iszPattern != NULL_STRING )
-	{
-		engine->LightStyle( m_iStyle, (char *) STRING( m_iszPattern ) );
-	}
-	else
-	{
-		engine->LightStyle( m_iStyle, "m" );
-	}
-
 	CLEARBITS( m_spawnflags, SF_LIGHT_START_OFF );
+	ApplyPattern( m_iszPattern != NULL_STRING ? STRING( m_iszPattern ) : "m" );
 }
 
 //-----------------------------------------------------------------------------
@@ -169,12 +203,8 @@ void CLight::InputToggle( inputdata_t &inputdata )
 void CLight::InputSetPattern( inputdata_t &inputdata )
 {
 	m_iszPattern = inputdata.value.StringID();
-	engine->LightStyle(m_iStyle, (char *)STRING( m_iszPattern ));
-
-	// Light is on if pattern is set
-	CLEARBITS(m_spawnflags, SF_LIGHT_START_OFF);
+	TurnOn();
 }
-
 
 //-----------------------------------------------------------------------------
 // Purpose: Input handler for fading from first value in old pattern to 
@@ -182,7 +212,7 @@ void CLight::InputSetPattern( inputdata_t &inputdata )
 //-----------------------------------------------------------------------------
 void CLight::InputFadeToPattern( inputdata_t &inputdata )
 {
-	m_iCurrentFade	= (STRING(m_iszPattern))[0];
+	m_iCurrentFade	= m_iszPattern != NULL_STRING ? STRING( m_iszPattern )[0] : 'm';
 	m_iTargetFade	= inputdata.value.String()[0];
 	m_iszPattern	= inputdata.value.StringID();
 	SetThink(&CLight::FadeThink);
@@ -210,7 +240,7 @@ void CLight::FadeThink(void)
 	// If we're done fading instantiate our light pattern and stop thinking
 	if (m_iCurrentFade == m_iTargetFade)
 	{
-		engine->LightStyle(m_iStyle, (char *)STRING( m_iszPattern ));
+		ApplyPattern( STRING( m_iszPattern ) );
 		SetNextThink( TICK_NEVER_THINK );
 	}
 	// Otherwise instantiate our current fade value and keep thinking
@@ -219,7 +249,7 @@ void CLight::FadeThink(void)
 		char sCurString[2];
 		sCurString[0] = m_iCurrentFade;
 		sCurString[1] = 0;
-		engine->LightStyle(m_iStyle, sCurString);
+		ApplyPattern( sCurString );
 
 		// UNDONE: Consider making this settable war to control fade speed
 		SetNextThink( gpGlobals->curtime + 0.1f );

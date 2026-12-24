@@ -33,6 +33,9 @@ enum RenderParamVector_t
 	// HL2RPM: the color of the window a model is shown in (hl2rpm_itempreview_ps30)
 	VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM,
 
+	// Ambient light at the active indoor point_camera. Zero outside its view.
+	VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT,
+
 	MAX_VECTOR_RENDER_PARMS = 20
 };
 
@@ -97,6 +100,7 @@ enum RenderParamFloat_t
 	FLOAT_RENDERPARM_MINIMUMLIGHTING = 0,
 	FLOAT_RENDERPARM_DEFERRED_SHADOW_RADIOSITY,
 	FLOAT_RENDERPARM_DEFERRED_RADIOSITY_CASCADE,
+	FLOAT_RENDERPARM_DEFERRED_SKY_SCALE,
 };
 
 enum

@@ -1,0 +1,6 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; setpos -436 0 837; setang 20 180 0; mat_info
+shot|setpos -436 0 837; setang 20 180 0; getpos; echo BENCH_hall
+shot|setpos -240 960 848; setang 10 72 0; getpos; echo BENCH_garage
+shot|setpos -240 960 848; setang -20 72 0; echo BENCH_sky
+shot|sv_weather rain 0; cl_weather_set_wetness 1 1; setpos -240 960 848; setang 10 72 0; echo BENCH_rain
+shot|sv_weather clear 0; cl_weather_set_wetness 0 0; sv_timecycle_set_time 22; setpos -240 960 848; setang 10 72 0; echo BENCH_night

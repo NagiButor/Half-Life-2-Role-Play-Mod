@@ -6,12 +6,14 @@
 
 #include "cbase.h"
 #include "weather/c_weather_system.h"
+#include "weather/weather_render.h"
 #include "weather/env_weather.h"
 #include "timecycle/env_timecycle.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/skybox_presets.h"
 #include "hl2rpm_forwardplus.h"
 #include "hl2rpm_fplus_sky.h"
+#include "hl2rpm_meridian_cell.h"
 
 #include "engine/IEngineSound.h"
 #include "soundflags.h"
@@ -21,6 +23,17 @@
 #include "tier0/memdbgon.h"
 
 static C_WeatherSystem g_WeatherSystem;
+
+// Level changes reset curtime and reload network entities. The simulator
+// survives, including m_From, the advected wind and cloud evolution phase.
+static MeridianCell s_WeatherCell;
+static struct
+{
+	bool valid;
+	int preset, profile;
+	float wet, puddles, duration, elapsed, skyWeightFrom;
+} s_Arrival;
+
 
 CON_COMMAND_F( cl_weather_set_wetness, "Dev: set the ground's wetness and puddles now: cl_weather_set_wetness <0..1> [puddles 0..1]", FCVAR_CHEAT )
 {
@@ -57,7 +70,7 @@ static ConVar r_weather_time( "r_weather_time", "-1", 0,
 static ConVar cl_weather_volume( "cl_weather_volume", "1.0", FCVAR_ARCHIVE, "Rain / wind / thunder volume" );
 static ConVar cl_weather_debug( "cl_weather_debug", "0", 0, "Show weather state on screen" );
 static ConVar cl_weather_moonlight( "cl_weather_moonlight", "0.045", FCVAR_ARCHIVE, "Moonlight strength relative to the map's sunlight" );
-static ConVar cl_weather_night_ambient( "cl_weather_night_ambient", "0.095", FCVAR_ARCHIVE, "Night sky light relative to the map's day ambient" );
+static ConVar cl_weather_night_ambient( "cl_weather_night_ambient", "0.16", FCVAR_ARCHIVE, "Night sky light relative to the map's day ambient" );
 // HL2RPM: a map is a few hundred meters wide and real clouds are 1-2 km up: walking
 // across it they would not move at all. The clouds live in a scaled space instead
 // (walking moves you 'parallax' times further under them) and drift faster.
@@ -202,6 +215,7 @@ void C_WeatherSystem::LevelInitPreEntity()
 
 void C_WeatherSystem::LevelInitPostEntity()
 {
+	s_WeatherCell.Load( engine->GetLevelName() );
 	m_iLastSerial = -1;
 	m_iSkyProfile = SKYPROFILE_NONE;
 	m_bSkyPresetLocked = false;
@@ -228,6 +242,14 @@ void C_WeatherSystem::LevelInitPostEntity()
 
 void C_WeatherSystem::LevelShutdownPreEntity()
 {
+	s_Arrival.valid = s_WeatherCell.active && m_iLastSerial >= 0;
+	s_Arrival.preset = m_iTargetPreset;
+	s_Arrival.profile = m_iSkyProfile;
+	s_Arrival.wet = m_flWetness;
+	s_Arrival.puddles = m_flPuddles;
+	s_Arrival.duration = m_flBlendDuration;
+	s_Arrival.elapsed = m_flBlendDuration * m_flBlend;
+	s_Arrival.skyWeightFrom = m_flSkyWeightFrom;
 	StopAudio();
 	m_bActive = false;
 	m_bPendingInitialTimeSync = false;
@@ -400,6 +422,29 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 	}
 	m_flBlendStart = pWeather->GetTransitionStartTime();
 	m_flBlendDuration = pWeather->GetTransitionDuration();
+
+	if ( bFirst )
+	{
+		const bool resume = s_Arrival.valid && s_WeatherCell.active && pWeather->IsCellArrival()
+			&& s_Arrival.preset == m_iTargetPreset && s_Arrival.profile == iProfile;
+		s_Arrival.valid = false;
+		if ( resume )
+		{
+			m_flBlendDuration = s_Arrival.duration;
+			m_flBlendStart = gpGlobals->curtime - s_Arrival.elapsed;
+			m_flSkyWeightFrom = s_Arrival.skyWeightFrom;
+			m_flWetness = s_Arrival.wet;
+			m_flPuddles = s_Arrival.puddles;
+			Msg( "[meridian] weather wet=%.3f puddles=%.3f blend=%.2f/%.2f wind=%.1f,%.1f\n",
+				m_flWetness, m_flPuddles, s_Arrival.elapsed, m_flBlendDuration, m_vecCloudOffset.x, m_vecCloudOffset.y );
+			return;
+		}
+		if ( s_WeatherCell.active )
+		{
+			m_vecCloudOffset.Init();
+			m_flCloudTime = 0.0f;
+		}
+	}
 
 	if ( bFirst || m_flBlendDuration <= 0.0f )
 	{
@@ -649,6 +694,32 @@ float WeatherPrecip_GetParticleLightScale( const Vector &vecPos )
 // ---------------------------------------------------------------------------
 // Wind
 // ---------------------------------------------------------------------------
+// Reproduce a cloud bank independently of the time spent loading the map.
+// Set r_weather_cloud_wind_scale 0 to inspect a stationary phase.
+void C_WeatherSystem::SetCloudPhase( float x, float y, float age )
+{
+	if ( !IsFinite( x ) || !IsFinite( y ) || !IsFinite( age ) ||
+		fabsf( x ) > 160000.f || fabsf( y ) > 160000.f || age < 0 || age > 86400.f )
+	{
+		Warning( "Invalid cloud phase (wind +/-160000 m, age 0..86400 seconds)\n" );
+		return;
+	}
+	m_vecCloudOffset.Init( x, y );
+	m_flCloudTime = age;
+}
+
+CON_COMMAND_F( cl_weather_cloud_phase, "Set the local cloud offset (x y in metres) and age in seconds", FCVAR_CHEAT )
+{
+	float x, y, age;
+	if ( args.ArgC() != 4 || !GetWeatherSystem() ||
+		sscanf( args[1], "%f", &x ) != 1 || sscanf( args[2], "%f", &y ) != 1 || sscanf( args[3], "%f", &age ) != 1 )
+	{
+		Msg( "cl_weather_cloud_phase x y age\n" );
+		return;
+	}
+	GetWeatherSystem()->SetCloudPhase( x, y, age );
+}
+
 void C_WeatherSystem::UpdateWind( float dt )
 {
 	CEnvWeather *pWeather = GetWeatherEntity();
@@ -671,7 +742,8 @@ void C_WeatherSystem::UpdateWind( float dt )
 	m_vecCloudOffset.y = fmodf( m_vecCloudOffset.y, flPeriod );
 
 	// clouds slowly change shape
-	m_flCloudTime += dt * ( 0.5f + m_Current.flWind );
+	// A stopped wind is also useful when authoring a still lighting rig.
+	m_flCloudTime += dt * ( 0.5f + m_Current.flWind ) * Min( 1.0f, r_weather_cloud_wind_scale.GetFloat() );
 }
 
 // ---------------------------------------------------------------------------
@@ -684,7 +756,8 @@ void C_WeatherSystem::UpdateWetness( float dt )
 	{
 		m_flWetness = Min( 1.0f, m_flWetness + dt * ( 0.015f + 0.06f * flRain ) );
 		if ( m_flWetness > 0.5f )
-			m_flPuddles = Min( flRain, m_flPuddles + dt * 0.02f * flRain );
+			// A receding shower must not instantly drain a puddle.
+			m_flPuddles = Max( m_flPuddles, Min( flRain, m_flPuddles + dt * 0.02f * flRain ) );
 	}
 	else
 	{
@@ -1047,7 +1120,12 @@ Vector2D C_WeatherSystem::GetRainSlant() const
 void C_WeatherSystem::UpdatePrecipitation()
 {
 	WeatherPrecipInput_t in;
-	in.flRain = m_Current.flRain;
+	// Only one emitter owns falling rain. The PCF systems carry their
+	// own rain streaks as well as splash children. Running them over
+	// the depth-tested mesh doubled drops and bypassed the rain slider.
+	const bool deferred = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	const bool particleRain = !deferred || WeatherRender_UseParticleRain();
+	in.flRain = particleRain ? m_Current.flRain : 0.0f;
 	in.flSnow = m_Current.flSnow;
 	in.flAsh = m_Current.flAsh;
 	in.flInnerExposure = m_flSkyExposure;
@@ -1057,7 +1135,7 @@ void C_WeatherSystem::UpdatePrecipitation()
 	if ( in.flSnow + in.flAsh > in.flRain )
 		in.vecSlant *= 2.0f;
 
-	m_Precip.Update( true, in );
+	m_Precip.Update( particleRain || in.flSnow > 0 || in.flAsh > 0, in );
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,7 +1156,9 @@ void C_WeatherSystem::FillRenderData( weatherData_t &data, const CViewSetup &vie
 		0.0254f * r_weather_cloud_parallax.GetFloat(), (float)r_weather_cloud_debug.GetInt() );
 
 	const Vector2D vecSlant = GetRainSlant();
-	data.vecWind.Init( m_vecCloudOffset.x, m_vecCloudOffset.y, vecSlant.x, vecSlant.y );
+	const Vector2D cellWind = m_vecCloudOffset + s_WeatherCell.origin * data.vecCloudParams3.z;
+	data.vecWind.Init( cellWind.x, cellWind.y, vecSlant.x, vecSlant.y );
+	data.vecCellOrigin.Init( s_WeatherCell.origin.x, s_WeatherCell.origin.y, 0.0f, 0.0f );
 
 	data.vecAtmoParams.Init( p.flHaze, p.flSkyDesaturation, p.flSkyBrightness, m_flFlash );
 	data.vecFogParams.Init( p.flFogDensity, p.flFogHeightFalloff, view.origin.z - 96.0f, p.flVolumetricDensity );

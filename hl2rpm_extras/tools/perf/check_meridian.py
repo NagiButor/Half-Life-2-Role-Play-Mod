@@ -1,0 +1,452 @@
+"""Image checks for Meridian's fixed-camera and gameplay fixtures.
+Feed this command one or more run directories produced by meridian.py.
+The checks use Pillow for JPEG decoding. No perceptual model or network.
+"""
+import argparse
+import json
+import re
+from pathlib import Path
+
+from meridian import HERE, steps
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def measure_lamps(image):
+    # Rectangles on the cold lamp's pool and the wall behind the warm lamp,
+    # away from the shadow edges. Fractions assume a 16:9 view, FOV 90.
+    from PIL import ImageStat
+    w, h = image.size
+
+    def average(x, y, dx, dy):
+        box = (round(w*x), round(h*y), round(w*(x+dx)), round(h*(y+dy)))
+        return ImageStat.Stat(image.crop(box)).mean
+    return (average(.12, .50, .13, .145), average(.754, .349, .084, .18))
+
+
+def verify_lamps(values):
+    cold_off, warm_off = values['coldoff'], values['warmoff']
+    first = values['pair0Lamp2']
+    drop = (first[0][2] - cold_off[0][2], first[1][0] - warm_off[1][0])
+    require(min(drop) > 20, 'Each lamp must darken its own side when disabled')
+    require(abs(cold_off[1][0] - first[1][0]) < 12 and abs(warm_off[0][2] - first[0][2]) < 12,
+            'One of the lights disappeared when the other one was disabled')
+    for label, (cold, warm) in values.items():
+        if label in ('coldoff', 'warmoff', 'away'):
+            continue
+        require(cold[2] - cold[0] > 10 and warm[0] - warm[2] > 35, f'Lamp colour missing at {label}')
+        require(abs(first[0][2] - cold[2]) < 15 and abs(first[1][0] - warm[0]) < 15,
+                f'Brightness changed at {label}')
+    return {'cold_drop_blue': round(drop[0], 2), 'warm_drop_red': round(drop[1], 2),
+            'checks': len(values) - 1}
+
+
+def blue_pixels(image):
+    # In this locked view the opening between the steel beams contains a
+    # patch of sky. Empty scattering LUTs yield grey gaps between clouds.
+    tile = image.resize((640, 360)).crop((29, 56, 289, 191))
+    pixels = tile.get_flattened_data() if hasattr(tile, 'get_flattened_data') else tile.getdata()
+    return sum(1 for r, g, b in pixels if g > 130 and b > 165 and g > r + 3 and b > r + 17)
+
+
+def verify_sky(values):
+    counts = [value for label, value in values.items() if 'H1P1' in label]
+    require(len(counts) == 3, 'Missing HDR reference or return view')
+    require(min(counts) > 350 and min(counts) > .33 * max(counts),
+            f'Atmosphere did not survive a resize at a fixed time of day, blue samples {counts}')
+    return {'blue_samples': counts}
+
+
+def verify_frame_sizes(sizes, width, height):
+    native = (str(width), str(height))
+    scaled = tuple(str(max(64, int(n * .75 + .5) & ~1)) for n in (width, height))
+    require(len(sizes) >= 2 and sizes[-2:] == [native, scaled],
+            f'Expected native frame then 75% resolution, observed {sizes[-2:]}')
+
+
+def verify_station_metrics(report):
+    require(report['sky_texels'] == 6144 and not report['sky_misses'],
+            'Sky palette differs from the full-face reference')
+    require(report['screen_std'] > 7 and report['screen_delta'] > 1,
+            'The monitor is blank or did not advance')
+    require(report['glass_pixels'] > 650, 'No glass material at the test facade')
+    require(report['pcc_fraction'] > .4 and report['raw_fraction'] > .6,
+            'No parallax projection, or the raw probe did not bypass it')
+    require(report['reflection_delta'] > 1 and report['projection_delta'] > .5,
+            'The actual facade reflection did not change')
+    require(report['fog_delta'] > 1, 'Authored fog did not reach the distant street')
+    require(report['storm_delta'] > 2 and report['night_delta'] > 10,
+            'The sky did not change with weather and clock')
+    return report
+
+
+def measure_station(images, log):
+    from PIL import ImageChops, ImageStat
+    verify = re.search(r'^\[sky-art\] verified \S+ hdr=[01] samples=1088 texels=(\d+) mismatches=(\d+)', log, re.M)
+    require(verify, 'Sky reference check did not run')
+    def diff(a, b, crop=None):
+        delta = ImageChops.difference(images[a], images[b]).convert('L')
+        return ImageStat.Stat(delta.crop(crop) if crop else delta).mean[0]
+    # Camera panel on the pillar, far half of the plaza, strip of open sky.
+    panel = (265, 128, 278, 171)
+    plaza = (285, 106, 454, 195)
+    sky = (212, 6, 351, 81)
+    screen_delta = diff('monitor_on', 'monitor_next', panel)
+    screen_std = ImageStat.Stat(images['monitor_on'].crop(panel).convert('L')).stddev[0]
+    # Pick only pixels that the G-buffer explicitly tags as facade glass.
+    def pixels(key):
+        return images[key].crop((51, 0, 277, 224)).tobytes()
+    mask = pixels('glass_mask')
+    ids = [k for k in range(0, len(mask), 3)
+           if mask[k] > 215 and mask[k+1] < 45 and mask[k+2] < 45]
+    box, cube = pixels('pcc_box'), pixels('cube')
+    count = max(1, len(ids))
+    projected = sum(box[i+1] > box[i+2]+70 for i in ids) / count
+    raw = sum(cube[i+2] > cube[i+1]+70 for i in ids) / count
+    def change(key):
+        before, after = pixels(key), pixels('projected')
+        return sum(abs(before[i+j]-after[i+j]) for i in ids for j in range(3))/(3*count)
+    return dict(sky_texels=int(verify[1]), sky_misses=int(verify[2]), screen_std=screen_std,
+                screen_delta=screen_delta, glass_pixels=len(ids), pcc_fraction=projected,
+                raw_fraction=raw, reflection_delta=change('disabled'), projection_delta=change('raw'),
+                fog_delta=diff('weather','original',plaza), storm_delta=diff('rain','original',sky),
+                night_delta=diff('rain','night',sky))
+
+
+def measure_storm(images):
+    """Fixed sky patch away from the tower. Exclude rain streaks via the route."""
+    import statistics
+    result = {}
+    for label in [f'b{i}' for i in range(8)] + ['partlycloudy', 'cumulus']:
+        sky = images[label].crop((114, 14, 299, 163))
+        data = sky.get_flattened_data() if hasattr(sky, 'get_flattened_data') else sky.getdata()
+        values = [sum(pixel) / 3 for pixel in data]
+        result[label] = (round(sum(l > 211 for l in values) / len(values), 5),
+                         round(statistics.pstdev(values), 2))
+    return result
+
+
+def verify_storm(metrics):
+    samples = [metrics[f'b{i}'] for i in range(8)]
+    require(max(fraction for fraction, _ in samples) < .017,
+            'Bright gaps in the thunderstorm bank')
+    require(min(contrast for _, contrast in samples) > 7, 'Flat or missing storm clouds')
+    require(min(metrics[k][0] for k in ('partlycloudy', 'cumulus')) > .045,
+            'The storm layer also obscured the fair-weather highlights')
+    return dict(storm_max_bright=max(p[0] for p in samples),
+                storm_min_contrast=min(p[1] for p in samples), phases=len(samples))
+
+
+def measure_windows(images, log):
+    from PIL import ImageStat
+    def region(label, box):
+        return ImageStat.Stat(images[label].crop(box)).mean
+
+    pane, floor, ceiling = (236, 38, 257, 85), (196, 146, 217, 168), (201, 23, 309, 67)
+    out = {}
+    for label in ['rain', 'sun', 'night', 'unlit', 'default', 'double', 'diffuse', 'debugL']:
+        out[label] = round(region(label, floor)[1], 2)
+    out['pane_day'] = round(region('sun', pane)[0], 2)
+    night = region('night', pane)
+    out['pane_night'] = round(night[0], 2)
+    out['pane_blue'] = round(night[2], 2)
+    for label in ['tubeD', 'tubeN']:
+        out[label] = round(region(label, ceiling)[0], 2)
+    fields = re.findall(r'\[deferred\] VRAD lamp field: (\d+) sources, (\d+) window faces', log)
+    require(bool(fields), 'Daylight field was not generated')
+    out['lamps'], out['panes'] = map(int, fields[-1])
+    return out
+
+
+def verify_windows(m):
+    require(min(m['lamps'], m['panes']) > 0, 'Lost electric lights or daylight sources')
+    require(m['pane_day'] > m['pane_night'] + 70 and m['pane_blue'] > m['pane_night'] + 6,
+            'Sunlit glass still emits white light at night')
+    require(m['sun'] > 1.35 * m['rain'] > 1.8 * m['night'] and m['sun'] > 45,
+            'Sunlight on the floor did not track weather and time')
+    require(m['diffuse'] > 85 and m['debugL'] < 42, 'The window is still classified as a lamp')
+    require(m['tubeN'] > .67 * m['tubeD'] > 45, 'The lamp in the other passage went dark')
+    require(m['unlit'] + 3 < m['default'] < m['double'] - 2,
+            'Window bounce control did not affect the floor')
+    return m
+
+
+def measure_pitch(images):
+    """Sky culling must not remove light between the viewer and the floor."""
+    from PIL import ImageChops, ImageStat
+    out = {}
+    for pitch in (39, 43, 59, 82):
+        first, second = (images[f'tilt{pitch}_{flag}'].convert("L") for flag in (1, 0))
+        difference = ImageChops.difference(first, second).crop((60, 0, 380, 124))
+        out[f'tilt{pitch}_mean'] = round(ImageStat.Stat(difference).mean[0], 3)
+        out[f'tilt{pitch}_changed'] = round(sum(difference.histogram()[12:]) / (320 * 124), 4)
+    return out
+
+
+def verify_pitch(m):
+    for pitch in (39, 43, 59, 82):
+        require(m[f'tilt{pitch}_mean'] < 3 and m[f'tilt{pitch}_changed'] < .05,
+                f'Light depends on off-screen sky culling at {pitch} degrees')
+    return m
+
+
+def measure_shafts(images):
+    """Compare the same barn with legacy, layered and disabled scattering."""
+    from PIL import ImageChops, ImageFilter, ImageStat
+
+    def average(img, box):
+        return round(ImageStat.Stat(img.crop(box).convert('L')).mean[0], 2)
+
+    def pit(img, box):
+        # Closing on the downsampled image separates small black holes from
+        # continuous beams and broad changes in brightness or exposure.
+        roi = img.crop(box).convert('L')
+        closed = roi.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.MinFilter(5))
+        return ImageChops.subtract(closed, roi).getextrema()[1]
+
+    rays = (140, 104, 217, 167)
+    mesh = (268, 166, 318, 190)
+    wood = (181, 30, 296, 50)
+    out = {name: average(images[label], rays) for name, label in (
+        ('low', 'view0_1'), ('medium', 'alt1'), ('high', 'alt2'),
+        ('off', 'alt0'), ('spatial', 'alt3'), ('night', 'alt4'))}
+    out['foreground'] = average(images['view0_1'], wood)
+    out['mesh_peak'] = pit(images['view1_1'], mesh)
+    out['legacy_mesh_peak'] = pit(images['view1_0'], mesh)
+    patch = images['view1_1'].crop(mesh).convert('L')
+    out['mesh_min'] = patch.getextrema()[0]
+    out['mesh_median'] = ImageStat.Stat(patch).median[0]
+    return out
+
+
+def verify_shafts(m):
+    for key in ('low', 'medium', 'high', 'spatial'):
+        require(m[key] > m['off'] + 22, f'Missing light through the barn roof on {key}')
+    require(m['foreground'] < .55 * m['low'], 'Scattering leaked onto the foreground beam')
+    require(m['night'] < .45 * m['low'], 'Stale daylight at night')
+    # Dust changes the overall pedestal. Check both the local closing
+    # residual and the darkest receiver relative to its neighbourhood.
+    require(m['mesh_peak'] < 30 and m['mesh_min'] > max(26, .69 * m['mesh_median']),
+            'Black blocks beside the wire fence')
+    return m
+
+
+def measure_corridor(images):
+    """Sample adjacent BSP faces 10510 and 10627 clear of debris."""
+    from PIL import ImageStat
+    def mean(key, x):
+        region = images[key].crop((x, 209, x + 25, 254)).convert("L")
+        return round(ImageStat.Stat(region).mean[0], 2)
+    result = {}
+    for label in ("lit", "irradiance", "all_leaves", "sky_pass", "back"):
+        result[label + "_right"] = mean(label, 358)
+        result[label + "_left"] = mean(label, 171)
+    result["sky_visibility"] = mean("exposure", 358)
+    green = images["lightmaps"].getchannel("G")
+    result["baked_fraction"] = round(sum(green.crop((358, 209, 383, 254)).histogram()[110:]) / (25 * 45), 5)
+    return result
+
+
+def verify_corridor(m):
+    require(m["baked_fraction"] > .98, "The floor no longer receives BSP lightmaps")
+    require(m["sky_visibility"] < 20, "Direct sky contribution in the sealed hallway")
+    for label in ("lit", "irradiance", "all_leaves", "sky_pass", "back"):
+        a, b = m[label + "_right"], m[label + "_left"]
+        require(min(a, b) > (65 if label == "irradiance" else 25)
+                and min(a, b) > .5 * max(a, b), f"Uneven lightmap on the corridor floor in {label}")
+    return m
+
+
+def measure_ravenholm(images):
+    """Fixed 16:9 view. The gable is clear of the halo and the slope contains no actors."""
+    from PIL import ImageStat
+    def gray(label):
+        return images[label].convert("L")
+
+    def mean(label, box):
+        return round(ImageStat.Stat(gray(label).crop(box)).mean[0], 2)
+
+    slope = gray("visibility").crop((200, 201, 344, 266))
+    grass = (210, 218, 302, 261)
+    gate = (238, 203, 299, 232)
+    return dict(
+        slope_dark_fraction=round(sum(slope.histogram()[:97]) / (slope.width * slope.height), 5),
+        gate_day=mean("gate", gate), gate_return=mean("return", gate),
+        gate_rock=mean("gate", (201, 164, 233, 191)),
+        gable_night=mean("moon", (215, 80, 261, 129)),
+        pool_night=mean("moon", grass), pool_day=mean("church", grass),
+        wall_night=mean("moon", (106, 144, 130, 183)))
+
+
+def verify_ravenholm(m, log):
+    require("Deferred lights summary:" in log, "Missing light inventory")
+    require(not re.search(r"spot pos=\(-4915\.9 529\.7 -2963\.0\)", log),
+            "A visual-only beam became a second light")
+    require(m["slope_dark_fraction"] < .006, "False roof detected on open ground")
+    require(m["gate_day"] > m["gate_rock"] + 15 and m["gate_return"] > m["gate_rock"] + 15,
+            "Lamp at the entrance is missing after a camera turn")
+    require(55 < m["pool_day"] < 185, "Daylight has removed or saturated the pool of light")
+    require(m["pool_night"] > 85 and m["pool_night"] > m["wall_night"] + 45,
+            "The compiled light no longer reaches the ground")
+    require(m["gable_night"] < 60, "Duplicated spotlight fog covers the gable")
+    return m
+
+
+def measure_tunnels(images):
+    """Two sloping soffits beside the player, with and without the sky mask."""
+    from statistics import median
+    from PIL import ImageStat
+
+    # Rectangles at 512x288 exclude the white tunnel mouth, pickup glows,
+    # vehicle and wall below the bevel. Check each side independently.
+    def y(label, rect):
+        return round(ImageStat.Stat(images[label].crop(rect).convert("L")).mean[0], 2)
+
+    bevels = ((68, 61, 100, 98), (392, 105, 436, 123))
+    def ridge(label):
+        # The thinner direct-sun leak can be less than 2 pixels wide.
+        # Walk the two perspective lines and compare peak to the local
+        # median. Ignore isolated specular pixels and JPEG outliers.
+        pixels = images[label].convert("L").load()
+
+        def line(first, stop, slope, offset):
+            def prominence(x):
+                centre = round(slope * x + offset)
+                band = [pixels[x, centre + dy] for dy in range(-7, 8)]
+                return max(band) - median(band)
+            return median(prominence(x) for x in range(first, stop))
+
+        return [line(100, 172, .95, -73), line(363, 475, -.316, 214)]
+
+    labels = ("spawn", "access", "rain", "clear")
+    return dict(daylight=y("spawn", (224, 132, 261, 145)),
+                far_exit=y("out", (114, 169, 186, 191)),
+                seams={label: [y(label, box) for box in bevels] for label in labels},
+                lines={label: ridge(label) for label in labels},
+                vault=[y(label, (285, 30, 432, 103)) for label in ("vault", "entrance")])
+
+
+def verify_tunnels(m):
+    require(m["daylight"] > 105 and m["far_exit"] > 90, "Tunnel exit was lost")
+    for label in ("spawn", "access", "rain", "clear"):
+        limit = 12 if label == "access" else 16
+        require(max(m["seams"][label]) < limit,
+                f"Skylight leak at the tunnel ceiling in {label}: {m['seams'][label]}")
+        require(max(m["lines"][label]) < 8,
+                f"Bright line along the ceiling in {label}: {m['lines'][label]}")
+    require(max(m["vault"]) < 13, f"Scattering behind the vault: {m['vault']}")
+    return m
+
+
+def measure_overlay(images):
+    from PIL import ImageStat
+    # Interior of a single overlay, avoiding the ragdoll and the edge
+    # shared with the neighbouring displacement.
+    return {label: [round(v, 2) for v in ImageStat.Stat(im.crop((172, 186, 236, 248))).mean]
+            for label, im in images.items()}
+
+
+def verify_overlay(means):
+    for key in ("overlay", "reloaded", "restored"):
+        red, green, blue = means[key]
+        require(blue > 238 and red < 180 and green < 190, f"Missing UV gradient at {key}")
+    require(means["base"][2] < 145, "Overlay remained visible when disabled")
+    for key in ("colour", "colour2", "colour3"):
+        require(means["base"][1] - means[key][1] > 15, f"Missing dirt layer at {key}")
+        require(max(abs(x - y) for x, y in zip(means[key], means["colour"])) < 8,
+                f"Overlay changed at {key}")
+    return means
+
+
+def check(folder):
+    from PIL import Image
+    root = folder.resolve(strict=True)
+    meta = json.loads((root / 'summary.json').read_bytes())
+    level = meta['map']
+    lights = level == 'rpm_lab_dynamic'
+    station = level == 'd1_trainstation_02'
+    ravenholm = level == 'd1_town_02a'
+    first = meta["steps"][0]["label"] if meta["steps"] else ""
+    corridor = level == 'ep2_outland_06' and first == 'lit'
+    shafts = level == 'ep2_outland_07'
+    tunnels = level == 'd2_coast_05'
+    overlay = level == "ep2_outland_06" and first == "overlay"
+    inspect_images = station or ravenholm or corridor or shafts or tunnels or overlay
+    require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
+    require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
+    fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
+    if tunnels:
+        fixture = 'meridian_coast_tunnels.txt'
+    if shafts:
+        fixture = 'meridian_shafts.txt'
+        if first == 'tilt39_1':
+            fixture = 'meridian_pitch.txt'
+    if overlay:
+        fixture = "meridian_overlays.txt"
+    if corridor:
+        fixture = 'meridian_corridor.txt'
+    if ravenholm:
+        fixture = 'meridian_ravenholm.txt'
+    if station:
+        fixture = {'rain': 'meridian_station_windows.txt',
+                   'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
+    route = steps((HERE / fixture).read_text(encoding='utf-8'))
+    labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
+    require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
+    require(len(meta.get('images', [])) == len(labels), 'Requires screenshots, omit --frames')
+    log = (root / 'hl2rpm' / 'console.log').read_text(encoding='utf-8', errors='replace')
+    matches = re.findall(r'^\[deferred\] Resize complete in ([\d.]+) ms, lamps (\d+)/(\d+)', log, re.M)
+    require(inspect_images or len(matches) >= (8 if lights else 4), 'The render targets did not change')
+    if lights:
+        sizes = [(int(s), int(p)) for _, s, p in matches]
+        require((128,128) in sizes and (2048,1024) in sizes and sizes[-1] == (512,256),
+                'Shadow map dimensions did not follow the selected quality')
+    elif not inspect_images:
+        sizes = re.findall(r'^\[deferred\] screen RTs resized: back=\S+ frame=(\d+)x(\d+)', log, re.M)
+        verify_frame_sizes(sizes, meta['width'], meta['height'])
+    values = {}
+    for label, file in zip(labels, meta['images']):
+        path = (root / file).resolve(strict=True)
+        require(path.is_relative_to(root) and path.suffix.lower() == '.jpg', f'Unexpected image path at {label}')
+        with Image.open(path) as jpeg:
+            require(jpeg.size == (meta['width'], meta['height']), f'Unexpected resolution at {label}')
+            image = jpeg.convert('RGB')
+            if inspect_images:
+                values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
+            else:
+                values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if tunnels:
+        return dict(map=level, **verify_tunnels(measure_tunnels(values)))
+    if fixture == 'meridian_pitch.txt':
+        return dict(map=level, **verify_pitch(measure_pitch(values)))
+    if shafts:
+        return dict(map=level, **verify_shafts(measure_shafts(values)))
+    if overlay:
+        return dict(map=level, **verify_overlay(measure_overlay(values)))
+    if corridor:
+        return dict(map=level, **verify_corridor(measure_corridor(values)))
+    if ravenholm:
+        return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
+    if fixture == 'meridian_station_windows.txt':
+        return dict(map=level, **verify_windows(measure_windows(values, log)))
+    if fixture == 'meridian_storm_banks.txt':
+        return dict(map=level, **verify_storm(measure_storm(values)))
+    if station:
+        return dict(map=level, **verify_station_metrics(measure_station(values, log)))
+    result = verify_lamps(values) if lights else verify_sky(values)
+    return dict(map=level, changes=len(matches), **result)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('runs', nargs='+', type=Path)
+    opts = ap.parse_args()
+    for path in opts.runs:
+        print(json.dumps(check(path)))
+
+
+if __name__ == '__main__':
+    main()

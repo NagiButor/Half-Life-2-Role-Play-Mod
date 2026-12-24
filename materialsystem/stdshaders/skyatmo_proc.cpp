@@ -25,12 +25,16 @@ static FORCEINLINE float SkyRemap01( float x, float a, float b )
 	return SkyClamp01( ( x - a ) / ( b - a ) );
 }
 
+static ConVar r_weather_cloud_detail( "r_weather_cloud_detail", "1", FCVAR_ARCHIVE,
+	"Wind-locked fine silhouettes on the directional cloud cache", true, 0, true, 1 );
+
 static ConVar r_deferred_sky_skip_covered( "r_deferred_sky_skip_covered", "1", FCVAR_NONE,
 	"HL2RPM: the procedural sky skips the pixels the G-buffer has geometry in (main view only; 0 = shades every pixel)" );
 
 BEGIN_VS_SHADER( SkyAtmoProc, "" )
 
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( SCREENSKY, SHADER_PARAM_TYPE_BOOL, "0", "Procedural full-screen atmosphere" )
 		SHADER_PARAM( SKYFACE, SHADER_PARAM_TYPE_INTEGER, "0", "" )
 		SHADER_PARAM( EXPOSURE, SHADER_PARAM_TYPE_FLOAT, "20.0", "" )
 		SHADER_PARAM( STARSINTENSITY, SHADER_PARAM_TYPE_FLOAT, "1.0", "" )
@@ -67,7 +71,7 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 		LoadTexture( SKYVIEWLUT );
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		SHADOW_STATE
 		{
@@ -81,6 +85,12 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );	// HL2RPM clouds
 			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );	// HL2RPM weather map
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );	// HL2RPM G-buffer depth
+			for ( int i = 7; i <= 9; ++i )
+			{
+				pShaderShadow->EnableTexture( (Sampler_t)i, true );
+				pShaderShadow->EnableSRGBRead( (Sampler_t)i, true );
+			}
+			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // second cloud dome
 
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
 
@@ -99,6 +109,12 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 
 			BindTexture( SHADER_SAMPLER1, TRANSMITTANCELUT, -1 );
 			BindTexture( SHADER_SAMPLER2, SKYVIEWLUT, -1 );
+
+			const bool screen = params[SCREENSKY]->IsDefined() && params[SCREENSKY]->GetIntValue() != 0;
+			const float projection[4] = { screen ? 1.0f : 0.0f, 0, 0, 0 };
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, projection, 1 );
+			if ( screen )
+				CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( procsky_atmo_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( procsky_atmo_vs30 );
@@ -123,8 +139,9 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 			procParams1[1] = ( params[AEROSOL]->IsDefined() ) ? params[AEROSOL]->GetFloatValue() : 1.0f;
 			const float starSpeed = ( params[STARROTATIONSPEED]->IsDefined() ) ? params[STARROTATIONSPEED]->GetFloatValue() : 0.00001157f;
 			procParams1[2] = pShaderAPI->CurrentTime() * starSpeed;
-			// w = 1 when rendering into Linear FP16 HDR scene target (skip per-shader Reinhard tonemap)
-			procParams1[3] = ( GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView() ) ? 1.0f : 0.0f;
+			// Water reads the sRGB reflection in linear space. Its parent HDR
+			// scene will tone-map it along with the directly visible sky.
+			procParams1[3] = ( GetDeferredExt()->IsHDRSceneActive() || GetDeferredExt()->IsHDRReflection() ) ? 1.0f : 0.0f;
 			pShaderAPI->SetPixelShaderConstant( 3, procParams1, 1, true );
 
 			const Vector4D vecHalfAmb = MakeHalfAmbient( data.ambl, data.ambh );
@@ -132,13 +149,40 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 
 			// HL2RPM: dynamic weather
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const bool art = w.bEnabled && w.vecSkyArt.w != 0 && w.skyArt[0] && w.skyArt[1] && w.skyArt[2];
+			for ( int i = 0; i < 3; ++i )
+			{
+				const Sampler_t sampler = (Sampler_t)( 7 + i );
+				if ( art )
+					BindTexture( sampler, w.skyArt[i] );
+				else
+					pShaderAPI->BindStandardTexture( sampler, TEXTURE_NORMALIZATION_CUBEMAP );
+			}
+			const float noArt[4] = { 0, 0, 0, 0 };
+			pShaderAPI->SetPixelShaderConstant( 35, art ? w.vecSkyArt.Base() : noArt, 1, true );
 			ITexture *pClouds = GetDeferredExt()->GetTexture_Clouds();
 			ITexture *pWeatherMap = GetDeferredExt()->GetTexture_WeatherMap();
 			const bool bCloudsValid = w.bEnabled && w.bCloudTextureValid && pClouds != NULL;
 
-			if ( bCloudsValid )
-				BindTexture( SHADER_SAMPLER3, pClouds );
+			// Resolve a cached hemisphere directly in sky pixels. Resampling
+			// the half-size shafts texture would filter the cloud twice.
+			// Reflections use their own rays into the same dome.
+			ITexture *domeA = GetDeferredExt()->GetTexture_CloudRaw();
+			ITexture *domeB = GetDeferredExt()->GetTexture_CloudHistory();
+			const bool sampleDome = w.bEnabled && ( bCloudsValid || GetDeferredExt()->IsReflectionView() )
+				&& w.vecCloudCacheA.z > 0 && w.vecCloudCacheB.z > 0 && domeA && domeB;
+			if ( sampleDome )
+			{
+				BindTexture( SHADER_SAMPLER3, domeA );
+				BindTexture( SHADER_SAMPLER6, domeB );
+			}
 			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_BLACK );
+			}
+			if ( !sampleDome && bCloudsValid )
+				BindTexture( SHADER_SAMPLER3, pClouds );
+			else if ( !sampleDome )
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 
 			if ( w.bEnabled && pWeatherMap )
@@ -162,7 +206,7 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 			const float flOvercastDim = 1.0f - flOvercast * SkyClamp01( w.vecCloudParams0.w ) * 0.42f;
 			const float flOpenSky = SkyClamp01( ( 1.0f - flOvercast * 0.82f ) * ( flFogSkyColor / 0.85f ) );
 			const float flSkyMatch = 0.55f + flOpenSky * 0.45f;
-			float flFlags[4] = { w.bEnabled ? 1.0f : 0.0f, bCloudsValid ? 1.0f : 0.0f, flSkyMatch, flOvercastDim };
+			float flFlags[4] = { w.bEnabled ? 1.0f : 0.0f, sampleDome ? 2.0f : ( bCloudsValid ? 1.0f : 0.0f ), flSkyMatch, flOvercastDim };
 			pShaderAPI->SetPixelShaderConstant( 15, flFlags, 1, true );
 
 			// HL2RPM: precompute frame-invariant twilight, ambient, sun transmittance, wind & moon constants
@@ -344,14 +388,26 @@ BEGIN_VS_SHADER( SkyAtmoProc, "" )
 				pShaderAPI->SetPixelShaderConstant( 18, w.vecCloudUVRect.Base(), 1, true );
 
 				static const float s_idTint[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
-				pShaderAPI->SetPixelShaderConstant( 28, w.bEnabled ? w.vecSkyZenithTint.Base() : s_idTint, 1, true );
-				pShaderAPI->SetPixelShaderConstant( 29, w.bEnabled ? w.vecSkyHorizonTint.Base() : s_idTint, 1, true );
-				ITexture *pCloudTex = GetDeferredExt()->GetTexture_Clouds();
+				// c29 is overwritten by the fog state during the D3D9 draw.
+				pShaderAPI->SetPixelShaderConstant( 36, w.bEnabled ? w.vecSkyZenithTint.Base() : s_idTint, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 37, w.bEnabled ? w.vecSkyHorizonTint.Base() : s_idTint, 1, true );
+				ITexture *pCloudTex = sampleDome ? domeA : pClouds;
 				const float flCloudW = ( pCloudTex && !pCloudTex->IsError() && pCloudTex->GetActualWidth() > 0 ) ? (float)pCloudTex->GetActualWidth() : 640.0f;
 				const float flCloudH = ( pCloudTex && !pCloudTex->IsError() && pCloudTex->GetActualHeight() > 0 ) ? (float)pCloudTex->GetActualHeight() : 360.0f;
 				const float flCloudSharpen = 0.22f - 0.14f * SkySmooth01( SkyRemap01( SkyClamp01( w.vecCloudParams0.x ), 0.50f, 0.82f ) );
-				const float c30[4] = { 1.0f / flCloudW, 1.0f / flCloudH, w.bEnabled ? w.vecCloudDarkTint.w : 0.0f, flCloudSharpen };
-				pShaderAPI->SetPixelShaderConstant( 30, c30, 1, true );
+				const float presetCtrl[4] = { 1.0f / flCloudW, 1.0f / flCloudH, w.bEnabled ? w.vecCloudDarkTint.w : 0.0f, sampleDome ? r_weather_cloud_detail.GetFloat() : flCloudSharpen };
+				pShaderAPI->SetPixelShaderConstant( 38, presetCtrl, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 39, w.vecCloudCacheA.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 32, w.vecCloudCacheB.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 33, w.vecPanorama.Base(), 1, true );
+				// Use the same projection height and origin as CloudProjection().
+				// The 400 m repeat divides the 160 km wind wrap exactly.
+				const float layer = Max( 100.0f, w.vecCloudParams1.x + 0.20f * w.vecCloudParams1.y );
+				const float offset[] = {
+					( w.vecWind.x + w.vecCameraParams.x * w.vecCloudParams3.z ) / 400.0f,
+					( w.vecWind.y + w.vecCameraParams.y * w.vecCloudParams3.z ) / 400.0f,
+					layer / 400.0f, w.vecCameraParams.w };
+				pShaderAPI->SetPixelShaderConstant( 34, offset, 1, true );
 			}
 
 			// HL2RPM: the main view - drawn to the back buffer or scaled scene RT over the whole

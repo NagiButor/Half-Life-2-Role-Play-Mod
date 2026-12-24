@@ -37,7 +37,7 @@ BEGIN_VS_SHADER( LIGHTING_VOLUME, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		lightPassParms parms;
 		SetupParmsLightPass( parms );

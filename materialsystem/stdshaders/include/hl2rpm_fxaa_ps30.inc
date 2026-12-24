@@ -13,7 +13,7 @@
 class hl2rpm_fxaa_ps30_Static_Index
 {
 public:
-	hl2rpm_fxaa_ps30_Static_Index(  )
+	hl2rpm_fxaa_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 	}
 
@@ -28,7 +28,7 @@ public:
 
 class hl2rpm_fxaa_ps30_Dynamic_Index
 {
-	unsigned int m_nFXAA : 2;
+	unsigned int m_nFXAA : 3;
 	unsigned int m_nHAS_PACKED_LUMA : 2;
 #ifdef _DEBUG
 	bool m_bFXAA : 1;
@@ -37,7 +37,7 @@ class hl2rpm_fxaa_ps30_Dynamic_Index
 public:
 	void SetFXAA( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 3 );
 		m_nFXAA = i;
 #ifdef _DEBUG
 		m_bFXAA = true;
@@ -53,7 +53,7 @@ public:
 #endif	// _DEBUG
 	}
 
-	hl2rpm_fxaa_ps30_Dynamic_Index(  )
+	hl2rpm_fxaa_ps30_Dynamic_Index( IShaderDynamicAPI* pShaderAPI )
 	{
 		m_nFXAA = 0;
 		m_nHAS_PACKED_LUMA = 0;
@@ -67,7 +67,7 @@ public:
 	{
 		Assert( m_bFXAA && m_bHAS_PACKED_LUMA );
 		AssertMsg( !( !m_nFXAA && m_nHAS_PACKED_LUMA ), "Invalid combo combination ( !FXAA && HAS_PACKED_LUMA )" );
-		return ( 1 * m_nFXAA ) + ( 2 * m_nHAS_PACKED_LUMA ) + 0;
+		return ( 1 * m_nFXAA ) + ( 4 * m_nHAS_PACKED_LUMA ) + 0;
 	}
 };
 

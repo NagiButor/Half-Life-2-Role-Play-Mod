@@ -6,13 +6,13 @@
 // hardware (mat_info: m_NumPixelShaderConstants 32). Its SetPixelShaderConstant
 // sends the values to D3D and then copies them into two internal arrays of 32
 // registers (dynamic and desired state) without any range check. Every constant at
-// c32 and above - the deferred passes use up to c71 - was written past the end of
+// c32 and above - the deferred passes use registers beyond c90 - was written past the end of
 // these heap blocks into whatever lay behind them: random heap corruption that
 // crashed the game on map change, on quit and in mat_reloadallmaterials (often in the
 // file system, whose VPK find cache happened to follow), and a constant cache that
 // compared new values with foreign memory (skipped uploads, stale constants).
 //
-// Before the first draw of any shader of this DLL (SHADER_DRAW in BaseVSShader.h)
+// Before the first extended draw (HL2RPM_EXTENDED_DRAW in BaseVSShader.h)
 // the two arrays are found - a marker written to the last register is looked up
 // through the pointers of the shader API object - and replaced by arrays of 224
 // registers (ps_3_0). The shader API frees and re-allocates them only when it
@@ -144,42 +144,45 @@ namespace
 	}
 }
 
-void HL2RPM_EnsurePixelShaderConstants( IShaderDynamicAPI *pShaderAPI )
+bool HL2RPM_EnsurePixelShaderConstants( IShaderDynamicAPI *pShaderAPI )
 {
 	if ( pShaderAPI == s_pAPI )
 	{
 		if ( ArraySlot( pShaderAPI, s_nSlot[0] ) == s_pArray[0] && ArraySlot( pShaderAPI, s_nSlot[1] ) == s_pArray[1] )
-			return;
+			return true;
 
 		// the device was re-created: the shader API has small arrays again
 		if ( ReplaceArrays( pShaderAPI ) )
 		{
 			DevMsg( "[HL2RPM] shader API pixel shader constants enlarged again (device re-created)\n" );
-			return;
+			return true;
 		}
 		s_pAPI = NULL;
 	}
 
 	if ( s_bGaveUp )
-		return;
+		return false;
 
 	s_nEngineCount = g_pHardwareConfig->NumPixelShaderConstants();
-	if ( s_nEngineCount <= 0 || s_nEngineCount >= HL2RPM_PS_CONSTANTS )
+	if ( s_nEngineCount >= HL2RPM_PS_CONSTANTS )
+		return true;
+	if ( s_nEngineCount < 32 )
 	{
-		s_bGaveUp = true;	// the engine allocates enough itself
-		return;
+		s_bGaveUp = true;
+		Warning( "[HL2RPM] only %d pixel constants. Skipping extended draws.\n", s_nEngineCount );
+		return false;
 	}
 
 	if ( !FindArrays( pShaderAPI ) || !ReplaceArrays( pShaderAPI ) )
 	{
 		s_bGaveUp = true;
-		Warning( "[HL2RPM] can't enlarge the shader API's %d pixel shader constants: constants above c%d corrupt memory!\n",
-			s_nEngineCount, s_nEngineCount - 1 );
-		return;
+		Warning( "[HL2RPM] unable to prepare extended pixel constants. Skipping extended draws.\n" );
+		return false;
 	}
 
 	Msg( "[HL2RPM] shader API pixel shader constants: %d -> %d (arrays at +0x%x, +0x%x)\n",
 		s_nEngineCount, HL2RPM_PS_CONSTANTS, s_nSlot[0], s_nSlot[1] );
+	return true;
 }
 
 //-----------------------------------------------------------------------------

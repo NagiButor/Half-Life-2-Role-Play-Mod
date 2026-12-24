@@ -21,8 +21,13 @@
 #include "cbase.h"
 #include "ienginevgui.h"
 #include "materialsystem/imaterialsystem.h"
+#include "materialsystem/materialsystem_config.h"
+#include "igamesystem.h"
 #include "hl2rpm_forwardplus.h"
 #include "deferred/cdeferred_manager_client.h"
+#include "deferred/deferred_inspect.h"
+#include "deferred/deferred_map_lighting.h"
+#include "deferred/deferred_rt.h"
 
 #include <vgui/IVGui.h>
 #include <vgui/IPanel.h>
@@ -36,6 +41,100 @@
 #include <vgui_controls/CheckButton.h>
 
 #include "tier0/memdbgon.h"
+
+// On the TF2 x64 runtime a live software-lighting change redownloads all
+// lightmaps while a queued render context can still own the old targets.
+// This happens even in stock Forward. Let the engine finish switching to a
+// synchronous context *before* it sees the new flag. Do not stall draw calls
+// or change the normal launch / map-load settings.
+namespace
+{
+class CLightingModeChange : public CAutoGameSystemPerFrame
+{
+public:
+	void LevelInitPostEntity() override
+	{
+		m_lighting = cvar->FindVar( "mat_softwarelighting" );
+		m_queue = cvar->FindVar( "mat_queue_mode" );
+		if ( m_lighting && m_queue )
+			cvar->InstallGlobalChangeCallback( OnChanged );
+	}
+
+	void LevelShutdownPreEntity() override
+	{
+		if ( m_lighting && m_queue )
+			cvar->RemoveGlobalChangeCallback( OnChanged );
+		if ( m_pending )
+			Restore();
+		m_lighting = m_queue = nullptr;
+	}
+	void Shutdown() override { LevelShutdownPreEntity(); }
+
+	void Update( float ) override
+	{
+		if ( !m_pending )
+			return;
+
+		if ( --m_timeout == 0 )
+		{
+			Warning( "Could not change mat_softwarelighting safely. Keeping current lighting.\n" );
+			Restore();
+			return;
+		}
+		if ( materials->GetThreadMode() != MATERIAL_SINGLE_THREADED )
+			return;
+		if ( m_lighting->GetBool() != m_target )
+		{
+			m_internal = true;
+			m_lighting->SetValue( m_target ? 1 : 0 );
+			m_internal = false;
+			return;
+		}
+		if ( materials->GetCurrentConfigForVideoCard().bSoftwareLighting == m_target && --m_frames == 0 )
+			Restore();
+	}
+
+private:
+	static void OnChanged( IConVar *var, const char *, float oldValue );
+
+	void Restore()
+	{
+		m_pending = false;
+		if ( m_queue->GetInt() == 0 && m_oldMode != 0 )
+			m_queue->SetValue( m_oldMode );
+	}
+
+	ConVar *m_lighting = nullptr;
+	ConVar *m_queue = nullptr;
+	int m_oldMode = 0, m_frames = 0, m_timeout = 0;
+	bool m_pending = false, m_target = false, m_internal = false;
+};
+
+CLightingModeChange s_lightChange;
+void CLightingModeChange::OnChanged( IConVar *var, const char *, float oldValue )
+{
+	CLightingModeChange &s = s_lightChange;
+	if ( var != static_cast<IConVar *>( s.m_lighting ) || !ThreadInMainThread() || s.m_internal )
+		return;
+
+	const bool requested = s.m_lighting->GetBool();
+	if ( requested == ( oldValue != 0.0f ) )
+		return;
+	if ( !s.m_pending && s.m_queue->GetInt() == 0 && materials->GetThreadMode() == MATERIAL_SINGLE_THREADED )
+		return;
+	if ( !s.m_pending || s.m_queue->GetInt() != 0 )
+		s.m_oldMode = s.m_queue->GetInt();
+	s.m_pending = true;
+	s.m_target = requested;
+	s.m_frames = 3;
+	s.m_timeout = 120;
+	s.m_internal = true;
+	s.m_lighting->SetValue( oldValue != 0.0f ? 1 : 0 );
+	s.m_queue->SetValue( 0 );
+	s.m_internal = false;
+	DevMsg( "Deferring mat_softwarelighting %d until the material queue is idle.\n", requested ? 1 : 0 );
+}
+}
 
 using namespace vgui;
 
@@ -75,9 +174,33 @@ static const GfxChoice_t s_RainChoices[] =
 {
 	{ "#HL2RPM_Gfx_Rain_Low", 0.5f }, { "#HL2RPM_Gfx_Rain_Medium", 1.0f }, { "#HL2RPM_Gfx_Rain_High", 1.5f },
 };
+static const GfxChoice_t s_DeferredSkyChoices[] =
+{
+	{ "#HL2RPM_Gfx_Sky_Volume", 0 },
+	{ "#HL2RPM_Gfx_Sky_Map", 1 },
+	{ "#HL2RPM_Gfx_Sky_DayCycle", 2 },
+};
+static const GfxChoice_t s_DeferredRainChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 },
+	{ "#HL2RPM_Gfx_Rain_Low", 0.5f }, { "#HL2RPM_Gfx_Rain_Medium", 1.0f }, { "#HL2RPM_Gfx_Rain_High", 1.5f },
+	{ "#HL2RPM_Gfx_Rain_Particles", 2.0f },
+};
 static const GfxChoice_t s_SSRChoices[] =
 {
 	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_Q_Medium", 1 }, { "#HL2RPM_Gfx_Q_High", 2 },
+};
+static const GfxChoice_t s_DeferredAOChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 }, { "#HL2RPM_Gfx_AOObjects", 2 }, { "#HL2RPM_Gfx_AOFull", 1 },
+};
+static const GfxChoice_t s_DeferredWaterChoices[] =
+{
+	{ "#HL2RPM_Gfx_WaterSky", 0 }, { "#HL2RPM_Gfx_WaterLit", 1 }, { "#HL2RPM_Gfx_WaterFull", 2 },
+};
+static const GfxChoice_t s_MonitorChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 }, { "FPS", 1 }, { "#HL2RPM_Gfx_Inspect", 2 }, { "#HL2RPM_Gfx_InspectFPS", 3 },
 };
 static const GfxChoice_t s_DeferredAAChoices[] =
 {
@@ -85,6 +208,14 @@ static const GfxChoice_t s_DeferredAAChoices[] =
 	{ "#HL2RPM_Gfx_AA_FXAA", 1 },
 	{ "#HL2RPM_Gfx_AA_SMAA", 2 },
 	{ "#HL2RPM_Gfx_AA_TAA", 3 },
+	{ "#HL2RPM_Gfx_AA_TAACompact", 4 },
+};
+static const GfxChoice_t s_LocalProbeChoices[] =
+{
+	{ "#HL2RPM_Gfx_Off", 0 },
+	{ "#HL2RPM_Gfx_ProbeRaw", 1 },
+	{ "#HL2RPM_Gfx_ProbeBox", 2 },
+	{ "#HL2RPM_Gfx_ProbeTime", 3 },
 };
 static const GfxChoice_t s_EnvProbeChoices[] =
 {
@@ -103,6 +234,7 @@ static const GfxChoice_t s_TonemapChoices[] =
 	{ "#HL2RPM_Gfx_Tonemap_AgX", 1 },
 	{ "#HL2RPM_Gfx_Tonemap_ACES", 2 },
 	{ "#HL2RPM_Gfx_Tonemap_PBRNeutral", 3 },
+	{ "#HL2RPM_Gfx_Tonemap_Meridian", 4 },
 };
 static const GfxChoice_t s_DoFChoices[] =
 {
@@ -110,7 +242,7 @@ static const GfxChoice_t s_DoFChoices[] =
 };
 static const GfxChoice_t s_RenderScaleChoices[] =
 {
-	{ "100%", 1.0f }, { "85%", 0.85f }, { "75%", 0.75f }, { "67%", 0.667f }, { "50%", 0.5f },
+	{ "100%", 1.0f }, { "85%", 0.85f }, { "80%", 0.8f }, { "75%", 0.75f }, { "67%", 0.667f }, { "50%", 0.5f },
 };
 static const GfxChoice_t s_SharpenChoices[] =
 {
@@ -205,8 +337,10 @@ static const char *s_pszPresetLabels[] =
 	"#HL2RPM_Gfx_Q_Ultra",
 };
 #define GFX_PRESET_COUNT ARRAYSIZE( s_pszPresetLabels )
-#define GFX_PRESET_CUSTOM GFX_PRESET_COUNT
+#define GFX_PRESET_CUSTOM -1
+#define GFX_PRESET_960M GFX_PRESET_COUNT
 #define GFX_MAX_SETTINGS 24
+COMPILE_TIME_ASSERT( GFX_MAX_SETTINGS <= sizeof( unsigned int ) * 8 );
 
 struct GfxPageDesc_t
 {
@@ -480,16 +614,19 @@ enum GfxDefSetting_e
 	GFXD_SUN_SHADOWS,		// r_csm_quality 0..5
 	GFXD_LAMP_SHADOWS,		// r_deferred_shadow_quality_pointspot 0..5
 	GFXD_SOFT_SHADOWS,		// r_csm_pcss 0/1
-	GFXD_SSAO,				// r_deferred_ssao 0/1 (GTAO + Bent Normals)
+	GFXD_BAKED,				// BSP lightmaps, map reload
+	GFXD_PROBE_GI,			// time-dependent diffuse probes (.fpgi)
+	GFXD_SSAO,				// 2 contacts on movable objects, 1 also GTAO + bent normals
 	GFXD_GI,				// r_deferred_gi_quality 0..3 (Temporal Multi-Bounce SSGI)
 	GFXD_BOUNCE,			// r_deferred_bounce 0/1
 	GFXD_PBR,				// r_deferred_pbr 0/1
 	GFXD_POM,				// r_deferred_pom 0/1 (Parallax Occlusion Mapping)
+	GFXD_LOCAL_PROBE,		// BSP / box projected / time of day
 	GFXD_ENV_PROBE,			// __hl2rpm_env_probe (0 Off / 1 Balanced / 2 Real-time 360°)
-	GFXD_WATER,				// r_deferred_water_views 0/1
-	GFXD_AA,				// r_deferred_aa 0 Off / 1 FXAA / 2 SMAA 1x / 3 TAA
+	GFXD_WATER,				// sky only / scene refraction / geometry refraction
+	GFXD_AA,				// r_deferred_aa 0 Off / 1 FXAA / 2 SMAA 1x / 3 TAA / 4 compact TAA
 	GFXD_HDR_SCENE,			// r_hl2rpm_hdr_scene 0 8-bit LDR / 1 Linear FP16 HDR
-	GFXD_RENDERSCALE,		// r_hl2rpm_renderscale 1 / 0.85 / 0.75 / 0.667 / 0.5
+	GFXD_RENDERSCALE,		// r_hl2rpm_renderscale 1 / 0.85 / 0.8 / 0.75 / 0.667 / 0.5
 	GFXD_TEXTURES,			// mat_picmip 2 / 1 / 0 / -1
 	GFXD_MODELS,			// r_rootlod 2 / 1 / 0
 	GFXD_FILTERING,			// mat_trilinear / mat_forceaniso (0..16)
@@ -508,13 +645,16 @@ static const char *s_pszGfxDefConVars[GFXD_SETTING_COUNT] =
 	"r_csm_quality",
 	"r_deferred_shadow_quality_pointspot",
 	"r_csm_pcss",
+	"r_deferred_baked_lighting",
+	"r_deferred_probe_gi",
 	"r_deferred_ssao",
 	"r_deferred_gi_quality",
 	"r_deferred_bounce",
 	"r_deferred_pbr",
 	"r_deferred_pom",
+	"__hl2rpm_local_probe",
 	"__hl2rpm_env_probe",
-	"r_deferred_water_views",
+	"__hl2rpm_water",
 	"r_deferred_aa",
 	"r_hl2rpm_hdr_scene",
 	"r_hl2rpm_renderscale",
@@ -531,11 +671,14 @@ static const char *s_pszGfxDefLabels[GFXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_SunShadows",
 	"#HL2RPM_Gfx_LampShadows",
 	"#HL2RPM_Gfx_SoftShadows",
+	"#HL2RPM_Gfx_Baked",
+	"#HL2RPM_Gfx_ProbeGI",
 	"#HL2RPM_Gfx_SSAO",
 	"#HL2RPM_Gfx_GI",
 	"#HL2RPM_Gfx_Bounce",
 	"#HL2RPM_Gfx_PBR",
 	"#HL2RPM_Gfx_POM",
+	"#HL2RPM_Gfx_ProbeLocal",
 	"#HL2RPM_Gfx_EnvProbe",
 	"#HL2RPM_Gfx_WaterReflect",
 	"#HL2RPM_Gfx_AA",
@@ -554,11 +697,14 @@ static const char *s_pszGfxDefDescs[GFXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_SunShadows",
 	"#HL2RPM_Gfx_Desc_LampShadows",
 	"#HL2RPM_Gfx_Desc_SoftShadows",
+	"#HL2RPM_Gfx_Desc_Baked",
+	"#HL2RPM_Gfx_Desc_ProbeGI",
 	"#HL2RPM_Gfx_Desc_SSAO",
 	"#HL2RPM_Gfx_Desc_GI",
 	"#HL2RPM_Gfx_Desc_Bounce",
 	"#HL2RPM_Gfx_Desc_PBR",
 	"#HL2RPM_Gfx_Desc_POM",
+	"#HL2RPM_Gfx_Desc_ProbeLocal",
 	"#HL2RPM_Gfx_Desc_EnvProbe",
 	"#HL2RPM_Gfx_Desc_WaterReflect",
 	"#HL2RPM_Gfx_Desc_AA",
@@ -578,12 +724,15 @@ static const GfxChoiceList_t s_GfxDefChoices[GFXD_SETTING_COUNT] =
 	CHOICES( s_ShadowChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
+	CHOICES( s_OnOffChoices ),
+	CHOICES( s_DeferredAOChoices ),
 	CHOICES( s_EffectChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
+	CHOICES( s_LocalProbeChoices ),
 	CHOICES( s_EnvProbeChoices ),
-	CHOICES( s_OnOffChoices ),
+	CHOICES( s_DeferredWaterChoices ),
 	CHOICES( s_DeferredAAChoices ),
 	CHOICES( s_HDRSceneChoices ),
 	CHOICES( s_RenderScaleChoices ),
@@ -594,21 +743,22 @@ static const GfxChoiceList_t s_GfxDefChoices[GFXD_SETTING_COUNT] =
 	CHOICES( s_MulticoreChoices ),
 };
 
-static const float s_flGfxDefPresets[GFX_PRESET_COUNT][GFXD_PRESET_SETTINGS] =
+static const float s_flGfxDefPresets[GFX_PRESET_COUNT + 1][GFXD_PRESET_SETTINGS] =
 {
-	//	sun	lamp soft ssao gi	bnc	pbr	pom	env	wtr	aa	hdr	scale	tex	mdl	filt
-	{	0,	1,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0,	0.5f,	2,	2,	0	},	// very low
-	{	1,	2,	0,	0,	1,	1,	1,	0,	1,	0,	1,	1,	0.667f,	1,	1,	1	},	// low
-	{	2,	3,	1,	1,	2,	1,	1,	1,	1,	1,	2,	1,	0.75f,	0,	0,	4	},	// medium
-	{	3,	4,	1,	1,	2,	1,	1,	1,	2,	1,	3,	1,	0.85f,	0,	0,	8	},	// high
-	{	5,	5,	1,	1,	3,	1,	1,	1,	2,	1,	3,	1,	1.0f,	-1,	0,	16	},	// ultra
+	// sun lamp soft baked probeGI ao gi bounce pbr pom local live water aa hdr scale tex mdl filter
+	{ 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5f,   2, 2, 0  },
+	{ 1, 2, 0, 1, 1, 0, 0, 0, 1, 0, 2, 0, 0, 1, 1, 0.667f, 1, 1, 2  },
+	{ 2, 3, 0, 1, 1, 1, 0, 0, 1, 1, 2, 0, 1, 1, 1, 0.85f,  0, 0, 4  },
+	{ 3, 4, 1, 1, 1, 1, 1, 1, 1, 1, 3, 0, 1, 2, 1, 1.0f,   0, 0, 8  },
+	{ 5, 5, 1, 1, 1, 1, 3, 1, 1, 1, 3, 1, 2, 3, 1, 1.0f,  -1, 0, 16 },
+	{ 2, 2, 0, 1, 1, 2, 0, 0, 1, 1, 2, 0, 1, 4, 1, 0.75f, -1, 0, 8 }, // GTX 960M
 };
 
 static const GfxPageDesc_t s_GraphicsDeferredPage =
 {
 	"HL2RPMGraphicsPage", "#HL2RPM_Options_Graphics", "#HL2RPM_Gfx_Preset",
 	GFXD_SETTING_COUNT, GFXD_SUN_SHADOWS, GFXD_PRESET_SETTINGS, s_pszGfxDefConVars, s_pszGfxDefLabels, s_pszGfxDefDescs, s_GfxDefChoices, &s_flGfxDefPresets[0][0],
-	( 1u << GFXD_LAMP_SHADOWS ), "#HL2RPM_Gfx_Hint",
+	0, "#HL2RPM_Gfx_Hint",
 };
 
 // ---------------------------------------------------------------------------
@@ -810,18 +960,20 @@ static const GfxPageDesc_t s_EffectsForwardPlusPage =
 // ---------------------------------------------------------------------------
 enum FxDefSetting_e
 {
-	FXD_CLOUDS = 0,			// r_weather_clouds 0..3
+	FXD_SKY = 0,             // r_deferred_sky_style 0..2
+	FXD_CLOUDS,			// r_weather_clouds 0..3
 	FXD_SHAFTS,				// r_weather_sunshafts 0..3
 	FXD_ATMO_FOG,			// r_weather_fog 0/1
-	FXD_RAIN,				// r_weather_rain_density (0.5 / 1 / 1.5)
+	FXD_RAIN,				// off, GPU density 0.5/1/1.5, PCF with splashes
 	FXD_WETNESS,			// r_weather_wetness 0/1
+	FXD_PUDDLES,
 	FXD_SSR,				// __hl2rpm_ssr (r_deferred_reflections + r_weather_ssr + r_deferred_glass_ssr)
 	FXD_PUDDLE_PLANAR,		// r_weather_puddle_planar 0/1
 	FXD_CONTACT,			// r_deferred_contact_shadows 0/1
 	FXD_SOFTPARTICLES,		// r_deferred_soft_particles 0/1
 	FXD_MOTES,				// r_weather_motes 0/1
 	FXD_POST,				// r_hl2rpm_post 0/1
-	FXD_TONEMAP,			// r_hl2rpm_tonemap 0 Legacy / 1 AgX / 2 ACES / 3 PBR Neutral
+	FXD_TONEMAP,			// r_hl2rpm_tonemap 0 Legacy / 1 AgX / 2 ACES / 3 PBR Neutral / 4 Meridian
 	FXD_EXPOSURE,			// r_hl2rpm_exposure 0/1
 	FXD_BLOOM,				// r_hl2rpm_bloom 0/1
 	FXD_GRADE,				// r_hl2rpm_grade 0/1
@@ -830,7 +982,7 @@ enum FxDefSetting_e
 	FXD_SHARPEN,			// r_hl2rpm_sharpen 0..0.65
 	// Non-preset settings below
 	FXD_MOTIONBLUR,			// mat_motion_blur_enabled 0/1
-	FXD_FPS,				// cl_rpm_fps 0/1
+	FXD_FPS,				// FPS and material inspector
 
 	FXD_SETTING_COUNT
 };
@@ -839,11 +991,13 @@ COMPILE_TIME_ASSERT( FXD_SETTING_COUNT <= GFX_MAX_SETTINGS );
 
 static const char *s_pszFxDefConVars[FXD_SETTING_COUNT] =
 {
+	"r_deferred_sky_style",
 	"r_weather_clouds",
 	"r_weather_sunshafts",
 	"r_weather_fog",
-	"r_weather_rain_density",
+	"__hl2rpm_rain",
 	"r_weather_wetness",
+	"r_weather_puddles",
 	"__hl2rpm_ssr",
 	"r_weather_puddle_planar",
 	"r_deferred_contact_shadows",
@@ -858,16 +1012,18 @@ static const char *s_pszFxDefConVars[FXD_SETTING_COUNT] =
 	"r_hl2rpm_dof",
 	"r_hl2rpm_sharpen",
 	"mat_motion_blur_enabled",
-	"cl_rpm_fps",
+	"__hl2rpm_monitor",
 };
 
 static const char *s_pszFxDefLabels[FXD_SETTING_COUNT] =
 {
+	"#HL2RPM_Gfx_SkyStyle",
 	"#HL2RPM_Gfx_Clouds",
 	"#HL2RPM_Gfx_SunShafts",
 	"#HL2RPM_Gfx_AtmoFog",
 	"#HL2RPM_Gfx_Rain",
 	"#HL2RPM_Gfx_Wetness",
+	"#HL2RPM_Gfx_Puddles",
 	"#HL2RPM_Gfx_SSR",
 	"#HL2RPM_Gfx_PuddlePlanar",
 	"#HL2RPM_Gfx_Contact",
@@ -882,16 +1038,18 @@ static const char *s_pszFxDefLabels[FXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_DoF",
 	"#HL2RPM_Gfx_Sharpen",
 	"#HL2RPM_Gfx_MotionBlur",
-	"#HL2RPM_Gfx_FPS",
+	"#HL2RPM_Gfx_Monitor",
 };
 
 static const char *s_pszFxDefDescs[FXD_SETTING_COUNT] =
 {
+	"#HL2RPM_Gfx_Desc_SkyStyle",
 	"#HL2RPM_Gfx_Desc_Clouds",
 	"#HL2RPM_Gfx_Desc_SunShafts",
 	"#HL2RPM_Gfx_Desc_AtmoFog",
-	"#HL2RPM_Gfx_Desc_Rain",
+	"#HL2RPM_Gfx_Desc_RainDeferred",
 	"#HL2RPM_Gfx_Desc_Wetness",
+	"#HL2RPM_Gfx_Desc_Puddles",
 	"#HL2RPM_Gfx_Desc_SSR",
 	"#HL2RPM_Gfx_Desc_PuddlePlanar",
 	"#HL2RPM_Gfx_Desc_Contact",
@@ -906,15 +1064,17 @@ static const char *s_pszFxDefDescs[FXD_SETTING_COUNT] =
 	"#HL2RPM_Gfx_Desc_DoF",
 	"#HL2RPM_Gfx_Desc_Sharpen",
 	"#HL2RPM_Gfx_Desc_MotionBlur",
-	"#HL2RPM_Gfx_Desc_FPS",
+	"#HL2RPM_Gfx_Desc_Monitor",
 };
 
 static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 {
+	CHOICES( s_DeferredSkyChoices ),
 	CHOICES( s_EffectChoices ),
 	CHOICES( s_EffectChoices ),
 	CHOICES( s_OnOffChoices ),
-	CHOICES( s_RainChoices ),
+	CHOICES( s_DeferredRainChoices ),
+	CHOICES( s_OnOffChoices ),
 	CHOICES( s_OnOffChoices ),
 	CHOICES( s_SSRChoices ),
 	CHOICES( s_OnOffChoices ),
@@ -930,17 +1090,18 @@ static const GfxChoiceList_t s_FxDefChoices[FXD_SETTING_COUNT] =
 	CHOICES( s_DoFChoices ),
 	CHOICES( s_SharpenChoices ),
 	CHOICES( s_OnOffChoices ),
-	CHOICES( s_OnOffChoices ),
+	CHOICES( s_MonitorChoices ),
 };
 
-static const float s_flFxDefPresets[GFX_PRESET_COUNT][FXD_PRESET_SETTINGS] =
+static const float s_flFxDefPresets[GFX_PRESET_COUNT + 1][FXD_PRESET_SETTINGS] =
 {
-	//	cld	shf	fog	rain	wet	ssr	pln	cnt	spt	mot	pst	tm	exp	blm	grd	lns	dof	shrp
-	{	0,	0,	0,	0.5f,	0,	0,	0,	0,	0,	0,	0,	1,	0,	0,	0,	0,	0,	0		},	// very low
-	{	1,	1,	1,	0.5f,	1,	0,	0,	0,	1,	0,	1,	1,	1,	0,	1,	0,	0,	0.2f	},	// low
-	{	2,	1,	1,	1.0f,	1,	1,	0,	0,	1,	1,	1,	1,	1,	1,	1,	0,	1,	0.4f	},	// medium
-	{	2,	2,	1,	1.0f,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.4f	},	// high
-	{	3,	3,	1,	1.5f,	1,	2,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	1,	0.65f	},	// ultra
+	// sky cld shf fog rain wet puddles ssr planar contact soft motes post tm exp bloom grade lens dof sharp
+	{ 0, 0, 0, 0, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0     },
+	{ 0, 1, 1, 1, 0.5f, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 0, 0, 0.2f  },
+	{ 0, 2, 1, 1, 1.0f, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0.4f  },
+	{ 0, 2, 2, 1, 1.0f, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.4f  },
+	{ 0, 3, 3, 1, 1.5f, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0.65f },
+	{ 0, 2, 1, 1, 1.0f, 1, 1, 0, 0, 0, 1, 1, 1, 4, 1, 1, 1, 0, 1, 0.4f  }, // GTX 960M
 };
 
 static const GfxPageDesc_t s_EffectsDeferredPage =
@@ -1089,6 +1250,15 @@ static float ReadWaterDetailValue()
 	return ( reflEnts.IsValid() && reflEnts.GetBool() ) ? 2.0f : 1.0f;
 }
 
+static float ReadLocalProbeValue()
+{
+	ConVarRef local( "r_deferred_ibl_local_cubemap" );
+	ConVarRef mode( "r_deferred_pcc" );
+	if ( !local.IsValid() || !local.GetBool() || !mode.IsValid() )
+		return 0.0f;
+	return 1.0f + clamp( mode.GetInt(), 0, 2 );
+}
+
 static float ReadEnvProbeValue()
 {
 	ConVarRef probe( "r_deferred_env_probe" );
@@ -1139,7 +1309,11 @@ class CHL2RPMGraphicsPage : public PropertyPage
 public:
 	CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &forwardDesc, const GfxPageDesc_t *pForwardPlusDesc = NULL, const GfxPageDesc_t *pDeferredDesc = NULL );
 
-	void SetLinkedPage( CHL2RPMGraphicsPage *pLinked ) { m_hLinkedPage = pLinked; }
+	void SetLinkedPage( CHL2RPMGraphicsPage *pLinked )
+	{
+		m_hLinkedPage = pLinked;
+		RefreshPresetLabels();
+	}
 	void SwitchRendererMode( RendererMode_e eMode, bool bPreserveRendererChoice );
 	RendererMode_e GetRendererMode() const { return m_eRendererMode; }
 
@@ -1168,7 +1342,13 @@ private:
 	void PopulateRows();
 	void LoadFromConVars();
 	void SelectPreset( int iPreset );
+	void UpdateDependencies();
+	int PresetCount() const
+	{
+		return GFX_PRESET_COUNT + ( m_pDesc == &s_GraphicsDeferredPage || m_pDesc == &s_EffectsDeferredPage ? 1 : 0 );
+	}
 	int DetectPreset() const;
+	void RefreshPresetLabels();
 	float GetChoiceValue( int iSetting ) const;
 	bool HasRestartChange() const;
 	void SetDirty();
@@ -1190,13 +1370,20 @@ private:
 	Label *m_pHintLabel;
 
 	bool m_bLoading;
+	double m_flNextMapStatus;
 	float m_flLoadedValues[GFX_MAX_SETTINGS];
+	// Keep the actual configuration separate from the nearest combo row.
+	// E.g. changing the FPS display must not round manual rain density.
+	float m_flPresetValues[GFX_MAX_SETTINGS];
+	unsigned int m_nEdited;
+	bool m_bLaptopProfilePending;
 };
 
 CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &forwardDesc, const GfxPageDesc_t *pForwardPlusDesc, const GfxPageDesc_t *pDeferredDesc )
 	: BaseClass( pParent, forwardDesc.pszPanelName ),
 	  m_pDesc( &forwardDesc )
 {
+	m_flNextMapStatus = 0.0;
 	m_bLoading = true;
 	m_pDescs[REND_FORWARD] = &forwardDesc;
 	m_pDescs[REND_FORWARDPLUS] = pForwardPlusDesc;
@@ -1221,16 +1408,16 @@ CHL2RPMGraphicsPage::CHL2RPMGraphicsPage( Panel *pParent, const GfxPageDesc_t &f
 	Assert( m_nAllocatedSettings <= GFX_MAX_SETTINGS );
 
 	Q_memset( m_flLoadedValues, 0, sizeof( m_flLoadedValues ) );
+	Q_memset( m_flPresetValues, 0, sizeof( m_flPresetValues ) );
+	m_nEdited = 0;
+	m_bLaptopProfilePending = false;
 	Q_memset( m_pCombos, 0, sizeof( m_pCombos ) );
 	Q_memset( m_pLabels, 0, sizeof( m_pLabels ) );
 	Q_memset( m_pDescLabels, 0, sizeof( m_pDescLabels ) );
 
 	m_pPresetLabel = new CGfxLabel( this, "PresetLabel", m_pDesc->pszPresetLabel ? m_pDesc->pszPresetLabel : "" );
-	m_pPreset = new CGfxComboBox( this, "PresetCombo", GFX_PRESET_COUNT + 1, false );
+	m_pPreset = new CGfxComboBox( this, "PresetCombo", GFX_PRESET_COUNT + 2, false );
 	m_pPreset->AddActionSignalTarget( this );
-	for ( int i = 0; i < GFX_PRESET_COUNT; i++ )
-		m_pPreset->AddItem( s_pszPresetLabels[i], new KeyValues( "preset", "index", i ) );
-	m_pPreset->AddItem( "#HL2RPM_Gfx_Q_Custom", new KeyValues( "preset", "index", GFX_PRESET_CUSTOM ) );
 
 	for ( int s = 0; s < m_nAllocatedSettings; s++ )
 	{
@@ -1322,6 +1509,17 @@ static const wchar_t *LookupRussianOptionsText( const char *pszText )
 
 void CHL2RPMGraphicsPage::PopulateRows()
 {
+	m_pPreset->RemoveAll();
+	for ( int i = 0; i <= PresetCount(); ++i )
+	{
+		const bool custom = i == PresetCount();
+		const char *label = custom ? "#HL2RPM_Gfx_Q_Custom" :
+			i == GFX_PRESET_960M ? "#HL2RPM_Gfx_Q_960M" : s_pszPresetLabels[i];
+		KeyValues *kv = new KeyValues( "preset", "index", custom ? GFX_PRESET_CUSTOM : i );
+		m_pPreset->AddItem( label, kv );
+		kv->deleteThis();
+	}
+
 	for ( int s = 0; s < m_nAllocatedSettings; s++ )
 	{
 		if ( s < m_pDesc->nSettings )
@@ -1430,7 +1628,7 @@ void CHL2RPMGraphicsPage::PerformLayout()
 
 	const int iHeader = m_pDesc->pflPresets ? 28 : 0;
 	const int iFooter = ( m_pDesc->pflPresets ? 40 : 22 ) + 6;
-	const int iRow = clamp( ( GetTall() - 8 - iHeader - iFooter ) / Max( 1, m_pDesc->nSettings ), 20, 30 );
+	const int iRow = clamp( ( GetTall() - 8 - iHeader - iFooter ) / Max( 1, m_pDesc->nSettings ), 17, 30 );
 	const int iCtrlH = Min( 20, iRow - 1 );
 	int y = 8;
 
@@ -1464,6 +1662,8 @@ void CHL2RPMGraphicsPage::PerformLayout()
 void CHL2RPMGraphicsPage::OnPageShow()
 {
 	BaseClass::OnPageShow();
+	if ( m_pDesc && !m_bLoading )
+		UpdateDependencies();
 	SetAlpha( 255 );
 	InvalidateLayout();
 }
@@ -1471,6 +1671,12 @@ void CHL2RPMGraphicsPage::OnPageShow()
 void CHL2RPMGraphicsPage::OnThink()
 {
 	BaseClass::OnThink();
+	if ( IsVisible() && !m_bLoading && m_pDesc == &s_GraphicsDeferredPage && engine->IsInGame()
+		&& Plat_FloatTime() >= m_flNextMapStatus )
+	{
+		m_flNextMapStatus = Plat_FloatTime() + 0.5;
+		UpdateDependencies();
+	}
 	if ( IsVisible() && GetAlpha() < 255 )
 		SetAlpha( 255 );
 }
@@ -1478,6 +1684,8 @@ void CHL2RPMGraphicsPage::OnThink()
 void CHL2RPMGraphicsPage::LoadFromConVars()
 {
 	m_bLoading = true;
+	m_nEdited = 0;
+	m_bLaptopProfilePending = false;
 	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
 		float flValue = 0.0f;
@@ -1494,6 +1702,32 @@ void CHL2RPMGraphicsPage::LoadFromConVars()
 		{
 			flValue = ReadWaterDetailValue();
 		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_rain" ) )
+		{
+			ConVarRef rain( "r_weather_rain" ), density( "r_weather_rain_density" );
+			const int mode = rain.IsValid() ? rain.GetInt() : 0;
+			flValue = mode == 1 && density.IsValid() ? clamp( density.GetFloat(), 0.5f, 1.5f ) : (float)mode;
+		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_water" ) )
+		{
+			ConVarRef views( "r_deferred_water_views" ), reuse( "r_deferred_water_reuse" );
+			flValue = views.IsValid() && views.GetBool() ? ( reuse.IsValid() && !reuse.GetBool() ? 2.0f : 1.0f ) : 0.0f;
+		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_monitor" ) )
+		{
+			ConVarRef fps( "cl_rpm_fps" ), inspect( "r_deferred_inspect" );
+			flValue = ( fps.IsValid() && fps.GetBool() ? 1.0f : 0.0f ) + ( inspect.IsValid() && inspect.GetBool() ? 2.0f : 0.0f );
+		}
+		else if ( !Q_stricmp( pszName, "__hl2rpm_local_probe" ) )
+		{
+			flValue = ReadLocalProbeValue();
+		}
+		else if ( !Q_stricmp( pszName, "r_deferred_gi_quality" ) )
+		{
+			ConVarRef master( "r_deferred_gi" );
+			ConVarRef quality( pszName );
+			flValue = master.IsValid() && master.GetBool() && quality.IsValid() ? quality.GetFloat() : 0.0f;
+		}
 		else if ( !Q_stricmp( pszName, "__hl2rpm_env_probe" ) )
 		{
 			flValue = ReadEnvProbeValue();
@@ -1509,9 +1743,10 @@ void CHL2RPMGraphicsPage::LoadFromConVars()
 		}
 		m_pCombos[s]->SilentActivateItemByRow( FindChoice( s, flValue ) );
 		m_flLoadedValues[s] = GetChoiceValue( s );
+		m_flPresetValues[s] = flValue;
 	}
-	if ( m_pDesc->pflPresets )
-		m_pPreset->SilentActivateItemByRow( DetectPreset() );
+	RefreshPresetLabels();
+	UpdateDependencies();
 	m_pNoteLabel->SetVisible( HasRestartChange() );
 	m_bLoading = false;
 }
@@ -1525,27 +1760,128 @@ float CHL2RPMGraphicsPage::GetChoiceValue( int iSetting ) const
 	return list.pChoices[iChoice].flValue;
 }
 
+// The controls on both pages account for all visible preset choices.
+// Keep the non-widget defaults in sync with cfg/meridian_960m.cfg. Never
+// execute an arbitrary cfg from the options dialog or change VSync here.
+struct DeferredLaptopSetting_t
+{
+	const char *name;
+	float value;
+};
+
+static const DeferredLaptopSetting_t s_DeferredLaptopDefaults[] =
+{
+	{ "r_deferred_taau", 1.0f },
+	{ "r_deferred_motion", 1.0f },
+	{ "r_deferred_taa_alpha", 0.065f },
+	{ "r_deferred_taa_jitter", 1.0f },
+	{ "r_weather_sunshafts_dust", 0.00023f },
+	{ "r_deferred_fxaa_quality", 0.0f },
+	{ "r_deferred_upscale", 1.0f },
+	{ "r_hl2rpm_exposure_bias", 1.0f },
+	{ "r_hl2rpm_bloom_quarter", 1.0f },
+	{ "r_csm_coarse_classify", 1.0f },
+	{ "r_csm_static_batches", 2.0f },
+	{ "r_csm_receiver_cull", 2.0f },
+	{ "r_csm_static_reuse", 1.0f },
+	{ "r_deferred_ibl_fused", 1.0f },
+	{ "r_weather_fog_fused", 0.0f },
+	{ "r_deferred_hd_textures", 1.0f },
+	{ "r_deferred_skyvis", 1.0f },
+	{ "r_deferred_skyvis_frames", 4.0f },
+	{ "r_deferred_baked_gain", 1.78f },
+	{ "r_deferred_viewmodel_bounce", 1.0f },
+	{ "cl_weather_night_ambient", 0.16f },
+	{ "r_weather_cloud_cache", 1.0f },
+	{ "r_weather_cloud_budget", 2.0f },
+	{ "r_weather_cloud_temporal", 1.0f },
+	{ "r_weather_cloud_detail", 1.0f },
+};
+
+static bool DeferredLaptopDefaults( bool apply )
+{
+	for ( int i = 0; i < ARRAYSIZE( s_DeferredLaptopDefaults ); ++i )
+	{
+		const DeferredLaptopSetting_t &setting = s_DeferredLaptopDefaults[i];
+		ConVarRef option( setting.name, true );
+		if ( !option.IsValid() || fabsf( option.GetFloat() - setting.value ) < 0.000001f )
+			continue;
+		if ( !apply )
+			return false;
+		option.SetValue( setting.value );
+	}
+	return true;
+}
+
 int CHL2RPMGraphicsPage::DetectPreset() const
 {
-	for ( int p = 0; m_pDesc->pflPresets && p < GFX_PRESET_COUNT; p++ )
+	for ( int p = 0; m_pDesc->pflPresets && p < PresetCount(); p++ )
 	{
 		bool bMatch = true;
 		for ( int s = m_pDesc->iPresetStart; s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings && bMatch; s++ )
-			bMatch = fabsf( GetChoiceValue( s ) - GetPreset( p, s ) ) < 0.01f;
+		{
+			const float value = ( m_nEdited & ( 1u << s ) ) ? GetChoiceValue( s ) : m_flPresetValues[s];
+			bMatch = fabsf( value - GetPreset( p, s ) ) < 0.001f;
+		}
+		if ( p == GFX_PRESET_960M && m_pDesc == &s_EffectsDeferredPage && GetChoiceValue( FXD_MOTIONBLUR ) > 0.5f )
+			bMatch = false;
+		if ( bMatch && p == GFX_PRESET_960M && m_pDesc == &s_GraphicsDeferredPage )
+			bMatch = GetChoiceValue( GFXD_MULTICORE ) == 2.0f && ( m_bLaptopProfilePending || DeferredLaptopDefaults( false ) );
 		if ( bMatch )
 			return p;
 	}
-	return GFX_PRESET_CUSTOM;
+	return PresetCount();
+}
+
+void CHL2RPMGraphicsPage::RefreshPresetLabels()
+{
+	if ( !m_pDesc->pflPresets )
+		return;
+
+	int preset = DetectPreset();
+	CHL2RPMGraphicsPage *other = m_hLinkedPage.Get();
+	// A profile covering both tabs cannot remain selected on one of
+	// them after an edit to the other. VGUI sends no TextChanged event
+	// for clicking the already active row to restore its settings.
+	if ( PresetCount() > GFX_PRESET_960M && other && other->PresetCount() > GFX_PRESET_960M )
+	{
+		int peer = other->DetectPreset();
+		if ( preset != peer )
+		{
+			if ( preset == GFX_PRESET_960M )
+				preset = PresetCount();
+			if ( peer == GFX_PRESET_960M )
+				peer = other->PresetCount();
+		}
+		other->m_pPreset->SilentActivateItemByRow( peer );
+	}
+	m_pPreset->SilentActivateItemByRow( preset );
 }
 
 void CHL2RPMGraphicsPage::SelectPreset( int iPreset )
 {
-	if ( iPreset < 0 || iPreset >= GFX_PRESET_COUNT || !m_pDesc->pflPresets )
+	if ( iPreset < 0 || iPreset >= PresetCount() || !m_pDesc->pflPresets )
 		return;
 
 	m_bLoading = true;
 	for ( int s = m_pDesc->iPresetStart; s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings; s++ )
+	{
+		m_nEdited |= 1u << s;
 		m_pCombos[s]->SilentActivateItemByRow( FindChoice( s, GetPreset( iPreset, s ) ) );
+	}
+	m_bLaptopProfilePending = iPreset == GFX_PRESET_960M && m_pDesc == &s_GraphicsDeferredPage;
+	if ( m_bLaptopProfilePending )
+	{
+		m_nEdited |= 1u << GFXD_MULTICORE;
+		m_pCombos[GFXD_MULTICORE]->SilentActivateItemByRow( FindChoice( GFXD_MULTICORE, 2 ) );
+	}
+	// Keep the existing presets independent of the player's preference.
+	// The laptop preset has an explicit budget for moving the camera.
+	if ( iPreset == GFX_PRESET_960M && m_pDesc == &s_EffectsDeferredPage )
+	{
+		m_nEdited |= 1u << FXD_MOTIONBLUR;
+		m_pCombos[FXD_MOTIONBLUR]->SilentActivateItemByRow( FindChoice( FXD_MOTIONBLUR, 0 ) );
+	}
 	m_bLoading = false;
 }
 
@@ -1571,8 +1907,116 @@ bool CHL2RPMGraphicsPage::HasRestartChange() const
 	return false;
 }
 
+// Report both the proposed resolution and the actual size when they
+// differ. During a game the renderer can still own the old buffers.
+static bool SetScaleDescription( Label *label, float scale, bool inLevel )
+{
+	int w = 0, h = 0;
+	materials->GetBackBufferDimensions( w, h );
+	if ( w < 64 || h < 64 || !g_pVGuiLocalize )
+		return false;
+	const int targetW = scale >= 0.995f ? w : Max( 64, (int)( w * scale + 0.5f ) & ~1 );
+	const int targetH = scale >= 0.995f ? h : Max( 64, (int)( h * scale + 0.5f ) & ~1 );
+	int actualW = targetW, actualH = targetH;
+	if ( inLevel )
+		DeferredRenderScale_GetFrameSize( actualW, actualH );
+	const bool pending = actualW != targetW || actualH != targetH;
+	const wchar_t *format = g_pVGuiLocalize->Find( pending ? "#HL2RPM_Gfx_FramePending" : "#HL2RPM_Gfx_Frame" );
+	if ( !format )
+		return false;
+	wchar_t target[32], second[32], text[180];
+	V_snwprintf( target, ARRAYSIZE( target ), L"%d \u00d7 %d", targetW, targetH );
+	V_snwprintf( second, ARRAYSIZE( second ), L"%d \u00d7 %d", pending ? actualW : w, pending ? actualH : h );
+	g_pVGuiLocalize->ConstructString( text, sizeof( text ), format, 2, target, second );
+	label->SetText( text );
+	return true;
+}
+
+static bool SetLocalProbeDescription( Label *label, const DeferredInspection &info )
+{
+	if ( !g_pVGuiLocalize )
+		return false;
+	if ( info.local <= 0 )
+	{
+		label->SetText( info.probes > 0 ? "#HL2RPM_Gfx_ProbeOutside" : "#HL2RPM_Gfx_ProbeNone" );
+		return true;
+	}
+	const wchar_t *format = g_pVGuiLocalize->Find( info.timed ? "#HL2RPM_Gfx_CurrentTimeProbe" :
+		( info.parallax ? "#HL2RPM_Gfx_CurrentBoxProbe" : "#HL2RPM_Gfx_CurrentRawProbe" ) );
+	if ( !format )
+		return false;
+	wchar_t index[32], size[24], text[180];
+	V_snwprintf( index, ARRAYSIZE( index ), L"%d/%d", info.local, info.probes );
+	V_snwprintf( size, ARRAYSIZE( size ), L"%d \u00d7 %d", info.texels, info.texels );
+	g_pVGuiLocalize->ConstructString( text, sizeof( text ), format, 2, index, size );
+	label->SetText( text );
+	return true;
+}
+
+void CHL2RPMGraphicsPage::UpdateDependencies()
+{
+	const bool inLevel = m_pDesc == &s_GraphicsDeferredPage && engine->IsInGame() && ReadActiveRendererMode() == REND_DEFERRED;
+	DeferredInspection info = {};
+	const CHL2RPMGraphicsPage *effects = m_hLinkedPage.Get();
+	const bool post = !effects || effects->m_bLoading || effects->m_pDesc != &s_EffectsDeferredPage ||
+		effects->GetChoiceValue( FXD_POST ) > 0.5f;
+	if ( inLevel )
+	{
+		DeferredInspectLightmaps( info );
+		DeferredInspectLocalProbe( info );
+	}
+	for ( int s = 0; s < m_pDesc->nSettings; ++s )
+	{
+		bool enabled = true;
+		if ( m_pDesc == &s_EffectsDeferredPage )
+		{
+			if ( s == FXD_CLOUDS )
+				enabled = GetChoiceValue( FXD_SKY ) != 2;
+			if ( s == FXD_PUDDLES || s == FXD_PUDDLE_PLANAR )
+				enabled = GetChoiceValue( FXD_WETNESS ) > 0 &&
+					( s == FXD_PUDDLES || GetChoiceValue( FXD_PUDDLES ) > 0 );
+			if ( s >= FXD_TONEMAP && s <= FXD_SHARPEN )
+				enabled = GetChoiceValue( FXD_POST ) > 0;
+		}
+		m_pCombos[s]->SetEnabled( enabled );
+		m_pLabels[s]->SetEnabled( enabled );
+		// Keep the stored value so re-enabling a parent restores the user's
+		// choices, but show the condition instead of an ambiguous "On".
+		if ( m_pDescLabels[s] && ( m_pDesc == &s_GraphicsDeferredPage || m_pDesc == &s_EffectsDeferredPage ) )
+		{
+			const char *reason = NULL;
+			if ( m_pDesc == &s_GraphicsDeferredPage )
+			{
+				if ( s == GFXD_RENDERSCALE && SetScaleDescription( m_pDescLabels[s], GetChoiceValue( s ), inLevel ) )
+					continue;
+				if ( s == GFXD_AA && GetChoiceValue( s ) >= 3 && ( !post || GetChoiceValue( GFXD_HDR_SCENE ) < 0.5f ) &&
+					GetChoiceValue( GFXD_RENDERSCALE ) >= 0.995f )
+					reason = "#HL2RPM_Gfx_AAFallback";
+				if ( s == GFXD_HDR_SCENE && GetChoiceValue( s ) > 0.0f && !post )
+					reason = "#HL2RPM_Gfx_NeedPost";
+				if ( inLevel && s == GFXD_LOCAL_PROBE && GetChoiceValue( s ) > 0.0f &&
+					GetChoiceValue( s ) == ReadLocalProbeValue() && SetLocalProbeDescription( m_pDescLabels[s], info ) )
+					continue;
+				if ( inLevel && s == GFXD_PROBE_GI )
+					reason = info.hasField ? "#HL2RPM_Gfx_FieldPresent" : "#HL2RPM_Gfx_FieldMissing";
+				if ( inLevel && s == GFXD_BAKED && GetChoiceValue( s ) > 0.0f && DeferredMapRequestedLightmaps() )
+					reason = info.baked ? ( info.split ? "#HL2RPM_Gfx_Layers" : "#HL2RPM_Gfx_Hybrid" ) : "#HL2RPM_Gfx_BakeUnavailable";
+			}
+			else if ( !enabled )
+			{
+				if ( s == FXD_CLOUDS ) reason = "#HL2RPM_Gfx_NeedSky";
+				else if ( s == FXD_PUDDLES ) reason = "#HL2RPM_Gfx_NeedRainSurface";
+				else if ( s == FXD_PUDDLE_PLANAR ) reason = "#HL2RPM_Gfx_NeedWet";
+				else reason = "#HL2RPM_Gfx_NeedPost";
+			}
+			m_pDescLabels[s]->SetText( reason ? reason : m_pDesc->ppszDescs[s] );
+		}
+	}
+}
+
 void CHL2RPMGraphicsPage::SetDirty()
 {
+	UpdateDependencies();
 	m_pNoteLabel->SetVisible( HasRestartChange() );
 	PostActionSignal( new KeyValues( "ApplyButtonEnable" ) );
 }
@@ -1588,6 +2032,17 @@ void CHL2RPMGraphicsPage::OnTextChanged( Panel *panel )
 		const int iPreset = pData ? pData->GetInt( "index", GFX_PRESET_CUSTOM ) : GFX_PRESET_CUSTOM;
 		if ( iPreset != GFX_PRESET_CUSTOM )
 			SelectPreset( iPreset );
+		// Only the laptop profile spans both tabs. Stage both sides in
+		// the dialog so Cancel and Apply still work like regular presets.
+		if ( iPreset == GFX_PRESET_960M && m_hLinkedPage.Get() &&
+			m_hLinkedPage->PresetCount() > GFX_PRESET_960M )
+		{
+			m_hLinkedPage->SelectPreset( iPreset );
+			m_hLinkedPage->m_pPreset->SilentActivateItemByRow( iPreset );
+			m_hLinkedPage->SetDirty();
+		}
+		if ( iPreset != GFX_PRESET_CUSTOM && PresetCount() > GFX_PRESET_960M )
+			RefreshPresetLabels();
 		SetDirty();
 		return;
 	}
@@ -1601,6 +2056,7 @@ void CHL2RPMGraphicsPage::OnTextChanged( Panel *panel )
 			if ( m_hLinkedPage.Get() )
 				m_hLinkedPage->SwitchRendererMode( eNewMode, false );
 		}
+		m_nEdited |= 1u;
 		SetDirty();
 		return;
 	}
@@ -1609,8 +2065,11 @@ void CHL2RPMGraphicsPage::OnTextChanged( Panel *panel )
 	{
 		if ( panel == m_pCombos[s] )
 		{
-			if ( m_pDesc->pflPresets && s >= m_pDesc->iPresetStart && s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings )
-				m_pPreset->SilentActivateItemByRow( DetectPreset() );
+			m_nEdited |= 1u << s;
+			if ( m_pDesc->pflPresets && ( ( s >= m_pDesc->iPresetStart && s < m_pDesc->iPresetStart + m_pDesc->nPresetSettings )
+				|| ( m_pDesc == &s_EffectsDeferredPage && s == FXD_MOTIONBLUR )
+				|| ( m_pDesc == &s_GraphicsDeferredPage && s == GFXD_MULTICORE ) ) )
+				RefreshPresetLabels();
 			SetDirty();
 			return;
 		}
@@ -1639,11 +2098,18 @@ void CHL2RPMGraphicsPage::OnResetData()
 
 void CHL2RPMGraphicsPage::OnApplyChanges()
 {
+	if ( !m_nEdited )
+		return;
+	if ( m_bLaptopProfilePending && m_pDesc == &s_GraphicsDeferredPage )
+		DeferredLaptopDefaults( true );
 	bool bVideoChanged = false;
 	for ( int s = 0; s < m_pDesc->nSettings; s++ )
 	{
+		if ( !( m_nEdited & ( 1u << s ) ) )
+			continue;
 		const char *pszName = m_pDesc->ppszConVars[s];
 		const float flValue = GetChoiceValue( s );
+		m_flPresetValues[s] = flValue;
 
 		if ( !Q_stricmp( pszName, "__hl2rpm_renderer_mode" ) )
 		{
@@ -1700,6 +2166,47 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			continue;
 		}
 
+		if ( !Q_stricmp( pszName, "__hl2rpm_rain" ) )
+		{
+			ConVarRef rain( "r_weather_rain" ), density( "r_weather_rain_density" );
+			const int mode = flValue <= 0.0f ? 0 : ( flValue >= 2.0f ? 2 : 1 );
+			if ( rain.IsValid() ) rain.SetValue( mode );
+			if ( mode == 1 && density.IsValid() ) density.SetValue( flValue );
+			if ( mode == 2 )
+			{
+				ConVarRef precip( "cl_weather_precip" );
+				if ( precip.IsValid() ) precip.SetValue( 1 );
+			}
+			continue;
+		}
+		if ( !Q_stricmp( pszName, "__hl2rpm_water" ) )
+		{
+			ConVarRef views( "r_deferred_water_views" ), reuse( "r_deferred_water_reuse" );
+			if ( views.IsValid() ) views.SetValue( flValue > 0.0f ? 1 : 0 );
+			if ( flValue > 0.0f && reuse.IsValid() ) reuse.SetValue( flValue < 2.0f ? 1 : 0 );
+			continue;
+		}
+		if ( !Q_stricmp( pszName, "__hl2rpm_monitor" ) )
+		{
+			ConVarRef fps( "cl_rpm_fps" ), inspect( "r_deferred_inspect" );
+			if ( fps.IsValid() ) fps.SetValue( (int)flValue & 1 );
+			if ( inspect.IsValid() ) inspect.SetValue( ( (int)flValue & 2 ) ? 1 : 0 );
+			continue;
+		}
+		if ( !Q_stricmp( pszName, "__hl2rpm_local_probe" ) )
+		{
+			ConVarRef local( "r_deferred_ibl_local_cubemap" );
+			ConVarRef mode( "r_deferred_pcc" );
+			if ( local.IsValid() ) local.SetValue( flValue > 0.0f ? 1 : 0 );
+			if ( flValue > 0.0f && mode.IsValid() ) mode.SetValue( (int)flValue - 1 );
+			continue;
+		}
+		if ( !Q_stricmp( pszName, "r_deferred_gi_quality" ) && flValue > 0.0f )
+		{
+			ConVarRef master( "r_deferred_gi" );
+			if ( master.IsValid() && !master.GetBool() ) master.SetValue( 1 );
+		}
+
 		if ( !Q_stricmp( pszName, "__hl2rpm_env_probe" ) )
 		{
 			const float flCur = ReadEnvProbeValue();
@@ -1734,25 +2241,21 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 
 		if ( !Q_stricmp( pszName, "__hl2rpm_ssr" ) )
 		{
-			const float flCur = ReadDeferredSSRValue();
-			if ( fabsf( flCur - flValue ) > 0.01f )
+			const int iVal = (int)( flValue + 0.5f );
+			ConVarRef refl( "r_deferred_reflections" );
+			ConVarRef ssr( "r_weather_ssr" );
+			ConVarRef glassSsr( "r_deferred_glass_ssr" );
+			if ( iVal <= 0 )
 			{
-				const int iVal = (int)( flValue + 0.5f );
-				ConVarRef refl( "r_deferred_reflections" );
-				ConVarRef ssr( "r_weather_ssr" );
-				ConVarRef glassSsr( "r_deferred_glass_ssr" );
-				if ( iVal <= 0 )
-				{
-					if ( refl.IsValid() ) refl.SetValue( 0 );
-					if ( ssr.IsValid() ) ssr.SetValue( 0 );
-					if ( glassSsr.IsValid() ) glassSsr.SetValue( 0 );
-				}
-				else
-				{
-					if ( refl.IsValid() ) refl.SetValue( 1 );
-					if ( ssr.IsValid() ) ssr.SetValue( iVal >= 2 ? 2 : 1 );
-					if ( glassSsr.IsValid() ) glassSsr.SetValue( 1 );
-				}
+				if ( refl.IsValid() ) refl.SetValue( 0 );
+				if ( ssr.IsValid() ) ssr.SetValue( 0 );
+				if ( glassSsr.IsValid() ) glassSsr.SetValue( 0 );
+			}
+			else
+			{
+				if ( refl.IsValid() ) refl.SetValue( 1 );
+				if ( ssr.IsValid() ) ssr.SetValue( iVal >= 2 ? 2 : 1 );
+				if ( glassSsr.IsValid() ) glassSsr.SetValue( 1 );
 			}
 			continue;
 		}
@@ -1821,6 +2324,8 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 			}
 		}
 	}
+	m_nEdited = 0;
+	m_bLaptopProfilePending = false;
 	m_pNoteLabel->SetVisible( HasRestartChange() );
 	if ( bVideoChanged )
 		engine->ClientCmd_Unrestricted( "mat_savechanges\n" );
@@ -1843,7 +2348,6 @@ public:
 		SetParent( parent );
 		SetVisible( false );
 		SetSize( 0, 0 );
-		m_hLastDialog = 0;
 		ivgui()->AddTickSignal( GetVPanel(), 250 );
 	}
 
@@ -1855,22 +2359,26 @@ public:
 			return;
 
 		VPANEL hDialog = FindPanel( enginevgui->GetPanel( PANEL_GAMEUIDLL ), "OptionsDialog", 0 );
-		if ( !hDialog || hDialog == m_hLastDialog )
+		if ( !hDialog )
 			return;
-
-		// already has our pages (the dialog handle can be reused after a re-create)
-		if ( FindPanel( hDialog, s_GraphicsForwardPage.pszPanelName, 0 ) )
-		{
-			m_hLastDialog = hDialog;
-			return;
-		}
 
 		Panel *pPanel = ipanel()->GetPanel( hDialog, s_szGameUIModule );
 		if ( !pPanel )
 			return;
 
-		m_hLastDialog = hDialog;
+		// Cancel deletes OptionsDialog. The allocator can give the next
+		// dialog the identical VPANEL. Check the sheet that actually owns
+		// the tabs, including pages that are currently hidden.
 		PropertyDialog *pDialog = static_cast< PropertyDialog * >( pPanel );
+		PropertySheet *sheet = pDialog->GetPropertySheet();
+		if ( !sheet )
+			return;
+		for ( int i = 0; i < sheet->GetNumPages(); ++i )
+		{
+			Panel *page = sheet->GetPage( i );
+			if ( page && !Q_stricmp( page->GetName(), s_GraphicsForwardPage.pszPanelName ) )
+				return;
+		}
 		CHL2RPMGraphicsPage *pPage = new CHL2RPMGraphicsPage( NULL, s_GraphicsForwardPage, &s_GraphicsForwardPlusPage, &s_GraphicsDeferredPage );
 		pPage->AddActionSignalTarget( hDialog );
 		pDialog->AddPage( pPage, s_GraphicsForwardPage.pszTitle );
@@ -1894,7 +2402,7 @@ public:
 			surface()->GetScreenSize( sw, sh );
 			ipanel()->GetSize( hDialog, dw, dh );
 			const int iNewW = Min( sw - 32, dw + 520 );
-			const int iNewH = Min( sh - 32, dh + 225 );
+			const int iNewH = Min( sh - 32, dh + 265 );
 			ipanel()->SetSize( hDialog, iNewW, iNewH );
 			ipanel()->SetPos( hDialog, Max( 0, ( sw - iNewW ) / 2 ), Max( 0, ( sh - iNewH ) / 2 ) );
 			pPanel->InvalidateLayout( true );
@@ -1929,7 +2437,6 @@ private:
 		return 0;
 	}
 
-	VPANEL m_hLastDialog;
 };
 
 static CHL2RPMOptionsInjector *g_pOptionsInjector = NULL;

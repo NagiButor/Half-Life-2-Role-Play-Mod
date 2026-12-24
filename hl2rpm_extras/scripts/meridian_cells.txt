@@ -1,0 +1,217 @@
+"Meridian"
+{
+	"version" "1"
+	"hu_per_m" "52.49"
+	"c27_station"
+	{
+		"x" "-28869"
+		"y" "4199"
+		"links"
+		{
+			"rpm_t01" "c27_plaza"
+			"rpm_t02" "c27_centre"
+			"rpm_t03" "c27_apartments"
+			"rpm_t09" "c27_industrial"
+		}
+	}
+	"c27_centre"
+	{
+		"x" "-28869"
+		"y" "-18109"
+		"links"
+		{
+			"rpm_t02" "c27_station"
+			"rpm_t04" "c27_apartments"
+			"rpm_t05" "c27_plaza"
+			"rpm_t06" "c27_quarantine"
+		}
+	}
+	"c27_plaza"
+	{
+		"x" "-6824"
+		"y" "-2624"
+		"links"
+		{
+			"rpm_t01" "c27_station"
+			"rpm_t05" "c27_centre"
+			"rpm_t10" "c27_road"
+		}
+	}
+	"c27_apartments"
+	{
+		"x" "-46716"
+		"y" "-5511"
+		"links"
+		{
+			"rpm_t03" "c27_station"
+			"rpm_t04" "c27_centre"
+			"rpm_t07" "c27_canals"
+		}
+	}
+	"c27_quarantine"
+	{
+		"x" "-26245"
+		"y" "-46716"
+		"links"
+		{
+			"rpm_t06" "c27_centre"
+			"rpm_t23" "c27_budahills"
+			"rpm_t24" "c27_gellert"
+		}
+	}
+	"c27_industrial"
+	{
+		"x" "-34643"
+		"y" "27557"
+		"links"
+		{
+			"rpm_t09" "c27_station"
+			"rpm_t11" "c27_outskirts"
+			"rpm_t12" "c27_road"
+			"rpm_t16" "c27_fields"
+		}
+	}
+	"c27_canals"
+	{
+		"x" "-67187"
+		"y" "-2624"
+		"links"
+		{
+			"rpm_t07" "c27_apartments"
+			"rpm_t08" "c27_outskirts"
+		}
+	}
+	"c27_outskirts"
+	{
+		"x" "-60888"
+		"y" "27557"
+		"links"
+		{
+			"rpm_t08" "c27_canals"
+			"rpm_t11" "c27_industrial"
+			"rpm_t15" "c27_north_hills"
+		}
+	}
+	"c27_kobanya"
+	{
+		"x" "20996"
+		"y" "27557"
+		"links"
+		{
+			"rpm_t13" "c27_road"
+			"rpm_t20" "c27_airbase"
+			"rpm_t21" "c27_dunes"
+		}
+	}
+	"c27_road"
+	{
+		"x" "-8398"
+		"y" "27557"
+		"links"
+		{
+			"rpm_t10" "c27_plaza"
+			"rpm_t12" "c27_industrial"
+			"rpm_t13" "c27_kobanya"
+			"rpm_t14" "c27_m0"
+		}
+	}
+	"c27_m0"
+	{
+		"x" "-2100"
+		"y" "56689"
+		"links"
+		{
+			"rpm_t14" "c27_road"
+			"rpm_t18" "c27_fields"
+			"rpm_t19" "c27_airbase"
+		}
+	}
+	"c27_fields"
+	{
+		"x" "-31494"
+		"y" "56689"
+		"links"
+		{
+			"rpm_t16" "c27_industrial"
+			"rpm_t17" "c27_north_hills"
+			"rpm_t18" "c27_m0"
+		}
+	}
+	"c27_north_hills"
+	{
+		"x" "-60888"
+		"y" "56689"
+		"links"
+		{
+			"rpm_t15" "c27_outskirts"
+			"rpm_t17" "c27_fields"
+		}
+	}
+	"c27_airbase"
+	{
+		"x" "27295"
+		"y" "56689"
+		"links"
+		{
+			"rpm_t19" "c27_m0"
+			"rpm_t20" "c27_kobanya"
+			"rpm_t22" "c27_dunes"
+		}
+	}
+	"c27_dunes"
+	{
+		"x" "50390"
+		"y" "27557"
+		"links"
+		{
+			"rpm_t21" "c27_kobanya"
+			"rpm_t22" "c27_airbase"
+		}
+	}
+	"c27_danube_flats"
+	{
+		"x" "31494"
+		"y" "-37268"
+		"links"
+		{
+			"rpm_t25" "c27_gellert"
+		}
+	}
+	"c27_budahills"
+	{
+		"x" "-55114"
+		"y" "-53540"
+		"links"
+		{
+			"rpm_t23" "c27_quarantine"
+		}
+	}
+	"c27_gellert"
+	{
+		"x" "2100"
+		"y" "-51703"
+		"links"
+		{
+			"rpm_t24" "c27_quarantine"
+			"rpm_t25" "c27_danube_flats"
+		}
+	}
+	"rpm_gate_station"
+	{
+		"x" "-28869"
+		"y" "4199"
+		"links"
+		{
+			"rpm_t01" "rpm_gate_plaza"
+		}
+	}
+	"rpm_gate_plaza"
+	{
+		"x" "-6824"
+		"y" "-2624"
+		"links"
+		{
+			"rpm_t01" "rpm_gate_station"
+		}
+	}
+}

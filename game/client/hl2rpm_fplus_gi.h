@@ -25,6 +25,8 @@ static const int FPLUS_GI_SLOT_OVERCAST = 7;
 static const int FPLUS_PCC_TOD_SLOTS = 5;
 static const int FPLUS_PCC_SLOT_OVERCAST = 4;
 
+void PickGIBracketSlots( float flHour, int &outSlotA, int &outSlotB, float &outTimeAlpha );
+
 struct ForwardPlus_GIGridInfo_t
 {
 	bool   bValid;              // true when baked .fpgi atlas is loaded/baked and active

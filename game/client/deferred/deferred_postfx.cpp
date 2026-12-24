@@ -22,8 +22,10 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "viewrender.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_postfx.h"
+#include "materialsystem/deferred_coverage.h"
 #include "deferred/deferred_rt.h"
 
 #include "materialsystem/itexture.h"
@@ -40,10 +42,20 @@
 
 #include "tier0/memdbgon.h"
 
+extern bool g_bUseCustomAutoExposureMin;
+extern bool g_bUseCustomAutoExposureMax;
+extern bool g_bUseCustomBloomScale;
+extern float g_flCustomAutoExposureMin;
+extern float g_flCustomAutoExposureMax;
+extern float g_flCustomBloomScale;
+
+static ConVar r_hl2rpm_map_tonemap( "r_hl2rpm_map_tonemap", "1", 0,
+	"Follow the map exposure limits and bloom at its original sky settings in Meridian mode", true, 0, true, 1 );
+
 static ConVar r_hl2rpm_post( "r_hl2rpm_post", "1", FCVAR_ARCHIVE,
 	"Post-processing of the frame (deferred renderer): eye adaptation, bloom, filmic tonemapping, grading, lens effects" );
 static ConVar r_hl2rpm_tonemap( "r_hl2rpm_tonemap", "1", FCVAR_ARCHIVE,
-	"Filmic HDR tonemapper: 0 = Legacy Soft-Shoulder, 1 = AgX Punchy (default), 2 = ACES Filmic, 3 = Khronos PBR Neutral", true, 0.0f, true, 3.0f );
+	"Filmic HDR tonemapper: 0 = Legacy Soft-Shoulder, 1 = AgX Punchy (default), 2 = ACES Filmic, 3 = Khronos PBR Neutral, 4 = Meridian", true, 0.0f, true, 4.0f );
 static ConVar r_hl2rpm_exposure_bias( "r_hl2rpm_exposure_bias", "1.0", FCVAR_ARCHIVE,
 	"Manual exposure multiplier before filmic tonemapping", true, 0.25f, true, 4.0f );
 static ConVar r_hl2rpm_exposure( "r_hl2rpm_exposure", "1", FCVAR_ARCHIVE,
@@ -56,7 +68,7 @@ static ConVar r_hl2rpm_exposure_min( "r_hl2rpm_exposure_min", "0.55", 0,
 	"Eye adaptation: lowest exposure (bright scenes)", true, 0.1f, true, 1.0f );
 static ConVar r_hl2rpm_exposure_max( "r_hl2rpm_exposure_max", "3.5", 0,
 	"Eye adaptation: highest exposure (dark rooms by day)", true, 1.0f, true, 16.0f );
-static ConVar r_hl2rpm_exposure_max_night( "r_hl2rpm_exposure_max_night", "2.4", 0,
+static ConVar r_hl2rpm_exposure_max_night( "r_hl2rpm_exposure_max_night", "3.0", 0,
 	"Eye adaptation: highest exposure when the whole world is dark (night) - the night stays night", true, 1.0f, true, 16.0f );
 static ConVar r_hl2rpm_exposure_tau_bright( "r_hl2rpm_exposure_tau_bright", "0.7", 0,
 	"Eye adaptation: seconds to get used to a brighter scene", true, 0.01f, true, 30.0f );
@@ -65,6 +77,9 @@ static ConVar r_hl2rpm_exposure_tau_dark( "r_hl2rpm_exposure_tau_dark", "2.5", 0
 static ConVar r_hl2rpm_exposure_debug( "r_hl2rpm_exposure_debug", "0", 0,
 	"Eye adaptation: print the measured / adapted luminance and the exposure twice a second" );
 
+extern ConVar r_deferred_volumetrics_blur;
+static ConVar r_hl2rpm_packed_shafts( "r_hl2rpm_packed_shafts", "1", FCVAR_NONE,
+	"Store quarter-resolution depth with volumetric light during the bilateral blur" );
 static ConVar r_hl2rpm_bloom( "r_hl2rpm_bloom", "1", FCVAR_ARCHIVE, "Bloom: the glow around bright light" );
 static ConVar r_hl2rpm_bloom_strength( "r_hl2rpm_bloom_strength", "0.045", 0, "Bloom strength", true, 0.0f, true, 2.0f );
 static ConVar r_hl2rpm_bloom_threshold( "r_hl2rpm_bloom_threshold", "1.55", 0, "Bloom: linear HDR brightness (after exposure) it starts at", true, 0.0f, true, 8.0f );
@@ -121,7 +136,7 @@ static IMaterial *g_pMatBloomPreFull[2][2] = { { NULL, NULL }, { NULL, NULL } };
 static IMaterial *g_pMatBloomPreHalf[2][2] = { { NULL, NULL }, { NULL, NULL } };	// [curLumSlot][fuseVol]
 static IMaterial *g_pMatBloomDown[ POSTFX_LEVELS ];
 static IMaterial *g_pMatBloomUp[ POSTFX_LEVELS ];
-static IMaterial *g_pMatFinal[2][2] = { { NULL, NULL }, { NULL, NULL } };			// [curLumSlot][fuseVol]
+static IMaterial *g_pMatFinal[2][3] = {};			// [curLumSlot][fuseVol]
 static IMaterial *g_pMatDoF = NULL;
 static IMaterial *g_pMatHDRBlit = NULL;
 static IMaterial *g_pMatSMAAEdge = NULL;
@@ -132,6 +147,7 @@ static IMaterial *g_pMatTAADepthCopy = NULL;
 static bool g_bMaterialsTried = false;
 static bool g_bSMAATried = false;
 static bool g_bTAATried = false;
+static unsigned g_nPreparedShaftVariants = 0;
 static bool g_bHasVolTexture = false;
 
 static int s_iLumCur = 1;
@@ -141,7 +157,7 @@ static float s_flDoFDialog = 0.0f;
 
 // HL2RPM TAA state (16-sample Halton(2,3) subpixel jitter + ping-pong FP16 HDR history)
 static ConVar r_deferred_taa_alpha( "r_deferred_taa_alpha", "0.09", FCVAR_ARCHIVE,
-	"TAA static frame blend factor (lower = smoother multi-frame SSAA; 0.07..0.12 recommended)", true, 0.03f, true, 0.5f );
+	"TAA static frame blend factor (lower = smoother multi-frame SSAA; 0.06..0.12 recommended)", true, 0.03f, true, 0.5f );
 static ConVar r_deferred_taa_gamma( "r_deferred_taa_gamma", "1.25", FCVAR_ARCHIVE,
 	"TAA YCoCg variance clipping width (lower = stricter anti-ghosting, higher = smoother edges)", true, 0.5f, true, 2.5f );
 static ConVar r_deferred_taa_jitter( "r_deferred_taa_jitter", "1.0", FCVAR_ARCHIVE,
@@ -149,10 +165,93 @@ static ConVar r_deferred_taa_jitter( "r_deferred_taa_jitter", "1.0", FCVAR_ARCHI
 static ConVar r_deferred_taa_disocc( "r_deferred_taa_disocc", "0.04", FCVAR_ARCHIVE,
 	"TAA relative depth mismatch threshold for disocclusion / moving-object rejection", true, 0.005f, true, 0.25f );
 static ConVar r_deferred_taa_debug( "r_deferred_taa_debug", "0", 0,
-	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask", true, 0.0f, true, 2.0f );
+	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask, 3 = rigid object coverage", true, 0.0f, true, 3.0f );
+
+// History is indexed by network slot and guarded by handle serial, model
+// and frame. Never borrow a pose from another instance or a reflection.
+struct DeferredObjectPose
+{
+	int serial;
+	int frame;
+	const model_t *model;
+	matrix3x4_t transform;
+};
+static bool s_bMotionEnabled = false;
+static bool s_bMotionDraw = false;
+static int s_nMoved = 0;
+static DeferredObjectPose s_Poses[MAX_EDICTS];
+
+void DeferredMotion_Enable( bool enabled )
+{
+	s_bMotionEnabled = enabled && GetDefRT_Specular() &&
+		GetDefRT_Specular()->GetImageFormat() == IMAGE_FORMAT_RGBA16161616;
+	// Disabling object capture ends the draw scope. Keep its count until
+	// the resolve later in the same frame.
+	if ( enabled ) s_nMoved = 0;
+}
+
+void DeferredMotion_BeginGBuffer()
+{
+	s_bMotionDraw = s_bMotionEnabled;
+}
+
+void DeferredMotion_EndGBuffer()
+{
+	s_bMotionDraw = false;
+}
+
+bool DeferredMotion_PushObject( IClientRenderable *renderable )
+{
+	if ( !s_bMotionDraw || !renderable ) return false;
+	IClientUnknown *unknown = renderable->GetIClientUnknown();
+	C_BaseEntity *ent = unknown ? unknown->GetBaseEntity() : NULL;
+	if ( !ent || ent->entindex() <= 0 || ent->entindex() >= MAX_EDICTS ) return false;
+	const model_t *model = renderable->GetModel();
+	if ( !model ) return false;
+
+	DeferredObjectPose &pose = s_Poses[ent->entindex()];
+	const int serial = ent->GetRefEHandle().ToInt();
+	const int frame = gpGlobals->framecount;
+	const matrix3x4_t &current = renderable->RenderableToWorldTransform();
+	const bool continuous = pose.model == model && pose.serial == serial && frame == pose.frame + 1;
+	const bool changed = continuous && memcmp( &current, &pose.transform, sizeof( current ) ) != 0;
+	matrix3x4_t delta;
+	if ( changed )
+	{
+		matrix3x4_t inverse;
+		MatrixInvert( current, inverse );
+		ConcatTransforms( pose.transform, inverse, delta );
+	}
+	pose.serial = serial;
+	pose.frame = frame;
+	pose.model = model;
+	MatrixCopy( current, pose.transform );
+	if ( !changed ) return false;
+
+	// RenderableToWorldTransform is rigid. Store previous minus current.
+	CMatRenderContextPtr rc( materials );
+	for ( int i = 0; i < 3; ++i )
+	{
+		delta[i][i] -= 1.0f;
+		rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_X + i,
+			Vector( delta[i][0], delta[i][1], delta[i][2] ) );
+	}
+	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_OFFSET, Vector( delta[0][3], delta[1][3], delta[2][3] ) );
+	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION, Vector( 1, 0, 0 ) );
+	++s_nMoved;
+	return true;
+}
+
+void DeferredMotion_PopObject()
+{
+	CMatRenderContextPtr rc( materials );
+	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION, vec3_origin );
+}
 
 static int s_iTAAJitterIdx = 0;
 static int s_iTAAHistCur = 0;
+static int s_nTAAStillFrames = 0;
+static int s_iPrevTAADebug = 0;
 static int s_iTAALastFrame = -100;
 static int s_iTAALastW = 0, s_iTAALastH = 0;
 static bool s_bTAAHistoryValid = false;
@@ -430,7 +529,7 @@ static bool EnsureMaterials()
 
 		for ( int s = 0; s < 2; s++ )
 		{
-			for ( int v = 0; v < 2; v++ )
+			for ( int v = 0; v < ARRAYSIZE( g_pMatFinal[s] ); v++ )
 			{
 				KeyValues *pKV = new KeyValues( "HL2RPM_POSTFX" );
 				pKV->SetString( "$bloomtexture", "_rt_hl2rpm_bloomA" );
@@ -439,7 +538,7 @@ static bool EnsureMaterials()
 				if ( v && g_bHasVolTexture )
 				{
 					pKV->SetString( "$voltexture", pszVolName );
-					pKV->SetInt( "$fusevol", 1 );
+					pKV->SetInt( "$fusevol", v );
 				}
 				else
 				{
@@ -459,8 +558,10 @@ static bool EnsureMaterials()
 	{
 		for ( int v = 0; v < 2; v++ )
 		{
-			bOk = bOk && IsOk( g_pMatBloomPreFull[s][v] ) && IsOk( g_pMatFinal[s][v] );
+			bOk = bOk && IsOk( g_pMatBloomPreFull[s][v] );
 		}
+		for ( int v = 0; v < ARRAYSIZE( g_pMatFinal[s] ); ++v )
+			bOk = bOk && IsOk( g_pMatFinal[s][v] );
 	}
 	for ( int k = 2; k < POSTFX_LEVELS; k++ )
 		bOk = bOk && IsOk( g_pMatBloomDown[k] ) && IsOk( g_pMatBloomUp[k] );
@@ -472,6 +573,8 @@ void DeferredPostFX_ResetTAA()
 	s_bTAAHistoryValid = false;
 	s_bHaveTAAPrevMat = false;
 	s_iTAALastFrame = -100;
+	memset( s_Poses, 0, sizeof( s_Poses ) );
+	s_nMoved = 0;
 }
 
 void DeferredPostFX_Reset()
@@ -492,6 +595,9 @@ void DeferredPostFX_Shutdown()
 		{
 			if ( g_pMatBloomPreFull[i][v] ) { g_pMatBloomPreFull[i][v]->DecrementReferenceCount(); g_pMatBloomPreFull[i][v] = NULL; }
 			if ( g_pMatBloomPreHalf[i][v] ) { g_pMatBloomPreHalf[i][v]->DecrementReferenceCount(); g_pMatBloomPreHalf[i][v] = NULL; }
+		}
+		for ( int v = 0; v < ARRAYSIZE( g_pMatFinal[i] ); ++v )
+		{
 			if ( g_pMatFinal[i][v] ) { g_pMatFinal[i][v]->DecrementReferenceCount(); g_pMatFinal[i][v] = NULL; }
 		}
 	}
@@ -512,6 +618,7 @@ void DeferredPostFX_Shutdown()
 	g_bSMAATried = false;
 	g_bTAATried = false;
 	g_bHasVolTexture = false;
+	g_nPreparedShaftVariants = 0;
 	DeferredPostFX_ResetTAA();
 
 	// (the material system outlives the client DLL: a texture still pointing at a regenerator
@@ -550,14 +657,17 @@ bool DeferredPostFX_WantsBloom( int nSrcW, int nSrcH )
 		&& lw2 <= bwTex && lh2 + 4 + lh4 <= bhTex );
 }
 
+// The Deferred view pins the engine's tonemap scale to 1. An inactive
+// colour pass must not turn the Source HDR histogram and additive bloom
+// back on over the LDR image. Keep map fades and colour correction.
 bool DeferredPostFX_OwnsExposure()
 {
-	return IsPostFXActive();
+	return GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
 }
 
 bool DeferredPostFX_OwnsBloom()
 {
-	return IsPostFXActive();
+	return DeferredPostFX_OwnsExposure();
 }
 
 //-----------------------------------------------------------------------------
@@ -578,24 +688,38 @@ static float HalfToFloat( unsigned short h )
 	return s ? -f : f;
 }
 
+// ReadPixels must run on the hardware context. In a queued frame it can
+// force a mid-frame drain while more work (including a jpeg command) is
+// still being submitted. Never retain a pointer to the game thread's stack.
+static void ReadAdaptation( Vector4D p )
+{
+	CMatRenderContextPtr pRenderContext( materials );
+	if ( pRenderContext->GetCallQueue() )
+		return;
+
+	unsigned short buf[4] = {};
+	pRenderContext->ReadPixels( 0, 0, 1, 1, (unsigned char *)buf, IMAGE_FORMAT_RGBA16161616F );
+
+	const float flAdapted = HalfToFloat( buf[0] );
+	const float flCurrent = HalfToFloat( buf[1] );
+	const float flExposure = clamp( powf( p.x / Max( expf( flAdapted ), 1e-4f ), p.y ), p.z, p.w );
+	Msg( "[postfx] luminance now %.4f, adapted %.4f -> exposure %.2f\n", expf( flCurrent ), expf( flAdapted ), flExposure );
+}
+
 static void PrintAdaptation( const postfxData_t &data )
 {
 	static float s_flNext = 0.0f;
-	if ( gpGlobals->realtime < s_flNext )
+	if ( gpGlobals->realtime < s_flNext && s_flNext - gpGlobals->realtime <= 0.5f )
 		return;
 	s_flNext = gpGlobals->realtime + 0.5f;
 
 	CMatRenderContextPtr pRenderContext( materials );
-	unsigned short buf[4] = { 0, 0, 0, 0 };
 	pRenderContext->PushRenderTargetAndViewport( g_tex_Lum[s_iLumCur], 0, 0, 1, 1 );
-	pRenderContext->ReadPixels( 0, 0, 1, 1, (unsigned char *)buf, IMAGE_FORMAT_RGBA16161616F );
+	if ( ICallQueue *pQueue = pRenderContext->GetCallQueue() )
+		pQueue->QueueCall( &ReadAdaptation, data.vecExposure );
+	else
+		ReadAdaptation( data.vecExposure );
 	pRenderContext->PopRenderTargetAndViewport();
-
-	const float flAdapted = HalfToFloat( buf[0] );
-	const float flCurrent = HalfToFloat( buf[1] );
-	const Vector4D &p = data.vecExposure;
-	const float flExposure = clamp( powf( p.x / Max( expf( flAdapted ), 1e-4f ), p.y ), p.z, p.w );
-	Msg( "[postfx] luminance now %.4f, adapted %.4f -> exposure %.2f\n", expf( flCurrent ), expf( flAdapted ), flExposure );
 }
 
 //-----------------------------------------------------------------------------
@@ -631,13 +755,13 @@ bool DeferredPostFX_WillDrawDoF()
 	return ( flFactor > 0.001f );
 }
 
-void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
+bool DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene, ITexture *pResolved )
 {
 	const int iMode = r_hl2rpm_dof.GetInt();
 	if ( iMode <= 0 || !IsPostFXActive() || !EnsureMaterials() || !IsOk( g_pMatDoF ) )
 	{
 		s_flDoFDialog = 0.0f;
-		return;
+		return false;
 	}
 
 	const float flDt = clamp( gpGlobals->absoluteframetime, 0.0f, 0.1f );
@@ -660,13 +784,13 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 
 	const bool bDebug = r_hl2rpm_dof_debug.GetBool();
 	if ( flFactor <= 0.001f && !bDebug )
-		return;
+		return false;
 
-	ITexture *pFrame = GetDefRT_SceneCopy();
+	ITexture *pFrame = pResolved ? pResolved : GetDefRT_SceneCopy();
 	if ( !pFrame || pFrame->IsError() )
 		pFrame = materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	if ( !pFrame || pFrame->IsError() )
-		return;
+		return false;
 
 	const int vx = view.x, vy = view.y;
 	const int vw = Max( 2, view.width ), vh = Max( 2, view.height );
@@ -713,12 +837,16 @@ void DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene )
 	rect.y = vy;
 	rect.width = vw;
 	rect.height = vh;
-	pRenderContext->CopyRenderTargetToTextureEx( pFrame, 0, &rect, &rect );
+	ITexture *pSaved = pRenderContext->GetFrameBufferCopyTexture( 0 );
+	if ( !pResolved )
+		pRenderContext->CopyRenderTargetToTextureEx( pFrame, 0, &rect, &rect );
 	// (the shader binds "the frame buffer copy": make it this copy - whatever refracted last
 	// (a weapon, a particle) may have left the slot pointing at _rt_PowerOfTwoFB)
 	pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
 	pRenderContext->DrawScreenSpaceRectangle( g_pMatDoF, vx, vy, vw, vh,
 		vx, vy, vx + vw - 1, vy + vh - 1, fbw, fbh );
+	pRenderContext->SetFrameBufferCopyTexture( pSaved, 0 );
+	return true;
 }
 
 bool DeferredPostFX_IsActive()
@@ -733,6 +861,11 @@ bool DeferredPostFX_WantsSharpen()
 
 bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect )
 {
+	return DeferredPostFX_BlitHDRToLDR( pRenderContext, pDestTex, pSrcRect, pDstRect, NULL );
+}
+
+bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *pDestTex, const Rect_t *pSrcRect, const Rect_t *pDstRect, ITexture *pResolved )
+{
 	if ( !pRenderContext || ( pDestTex && pDestTex->IsError() ) )
 		return false;
 	if ( !EnsureMaterials() || !IsOk( g_pMatHDRBlit ) )
@@ -745,7 +878,7 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 	if ( pDestTex == NULL )
 	{
 		// Blitting directly to currently bound backbuffer from _rt_hl2rpm_scene (no intermediate copy needed!)
-		pSourceTex = pSceneRT;
+		pSourceTex = pResolved ? pResolved : pSceneRT;
 	}
 	else if ( pSceneRT && !pSceneRT->IsError() && pCurRT == pSceneRT && pDestTex != pSceneRT )
 	{
@@ -802,16 +935,66 @@ bool DeferredPostFX_BlitHDRToLDR( IMatRenderContext *pRenderContext, ITexture *p
 //-----------------------------------------------------------------------------
 // Frame
 //-----------------------------------------------------------------------------
-void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
-	bool bHDRInput, bool bPostPassHandlesGrain, bool bFuseVol, ITexture *pHalfScene )
+// Consume map controls in the HDR resolve. The later LDR pass uses a
+// unit scale to keep it from applying exposure twice.
+static void ApplyMapResponse( postfxData_t &data, bool exposure, bool grade )
+{
+	if ( r_hl2rpm_tonemap.GetInt() != 4 || g_pIntroData )
+		return;
+	const C_WeatherSystem *weather = GetWeatherSystem();
+	const float native = weather && weather->IsActive() ? weather->GetEffectiveSkyProfileWeight() : 1.0f;
+	const float weight = clamp( native * r_hl2rpm_map_tonemap.GetFloat(), 0.0f, 1.0f );
+	if ( weight <= 0.0f )
+		return;
+
+	float low = g_bUseCustomAutoExposureMin ? g_flCustomAutoExposureMin : -1.0f;
+	float high = g_bUseCustomAutoExposureMax ? g_flCustomAutoExposureMax : -1.0f;
+	float bloom = g_bUseCustomBloomScale ? g_flCustomBloomScale : -1.0f;
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+	if ( player && gpGlobals->maxClients > 1 )
+	{
+		const tonemap_params_t &p = player->m_Local.m_TonemapParams;
+		if ( p.m_flAutoExposureMin > 0.0f ) low = p.m_flAutoExposureMin;
+		if ( p.m_flAutoExposureMax > 0.0f ) high = p.m_flAutoExposureMax;
+		if ( p.m_flBloomScale >= 0.0f ) bloom = p.m_flBloomScale;
+	}
+	if ( exposure )
+	{
+		if ( high > 0.0f )
+			data.vecExposure.w = Lerp( weight, data.vecExposure.w, clamp( high, 0.02f, 12.0f ) );
+		if ( low > 0.0f )
+			data.vecExposure.z = Lerp( weight, data.vecExposure.z, clamp( low, 0.02f, 12.0f ) );
+		data.vecExposure.z = Min( data.vecExposure.z, data.vecExposure.w );
+	}
+	// The bloom pyramid accumulates several octaves in linear colour.
+	// Match typical Source scale .4 at .14, while honouring an explicit zero.
+	data.vecBloom.x *= Lerp( weight, 1.0f, 7.78f * clamp( bloom < 0.0f ? 0.4f : bloom, 0.0f, 1.4f ) );
+	data.vecBloom.z *= Lerp( weight, 1.0f, 0.48f );
+	data.vecGrade.z = Lerp( weight, data.vecGrade.z, Min( 1.0f, data.vecGrade.z + 0.16f ) );
+	if ( grade )
+		data.vecGrade.x += weight * 0.042f * ( 1.0f - data.vecGrade.x );
+	if ( r_hl2rpm_exposure_debug.GetBool() )
+	{
+		static float nextLog;
+		if ( gpGlobals->realtime >= nextLog || gpGlobals->realtime < nextLog - 2.0f )
+		{
+			nextLog = gpGlobals->realtime + 1.0f;
+			Msg( "[map-tone] weight=%.3f authored=(%.2f %.2f %.2f) limits=(%.2f %.2f) bloom=%.3f\n",
+				weight, low, high, bloom, data.vecExposure.z, data.vecExposure.w, data.vecBloom.x );
+		}
+	}
+}
+
+bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
+	bool bHDRInput, bool bPostPassHandlesGrain, bool bFuseVol, ITexture *pHalfScene, DeferredResolve_t resolve, bool bCombineColor )
 {
 	if ( !IsPostFXActive() || !EnsureMaterials() )
-		return;
+		return false;
 
 	const bool bUseSource = ( pSourceScene != NULL && !pSourceScene->IsError() && nSrcW >= 2 && nSrcH >= 2 );
 	ITexture *pFrame = bUseSource ? pSourceScene : materials->FindTexture( "_rt_FullFrameFB", TEXTURE_GROUP_RENDER_TARGET );
 	if ( !pFrame || pFrame->IsError() )
-		return;
+		return false;
 
 	const int vx = view.x, vy = view.y;
 	const int vw = Max( 2, view.width ), vh = Max( 2, view.height );
@@ -861,7 +1044,10 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		if ( pWeather && pWeather->IsActive() )
 			flWorld = pWeather->GetEnvLightScale();
 		const float flDay = clamp( ( flWorld - 0.05f ) / 0.45f, 0.0f, 1.0f );
-		const float flMax = Lerp( flDay * flDay * ( 3.0f - 2.0f * flDay ), r_hl2rpm_exposure_max_night.GetFloat(), r_hl2rpm_exposure_max.GetFloat() );
+		// script_intro can fill most of the screen with a black matte.
+		// Do not expose the visible actor for the brightness of that matte.
+		const float ceiling = Lerp( flDay * flDay * ( 3.0f - 2.0f * flDay ), r_hl2rpm_exposure_max_night.GetFloat(), r_hl2rpm_exposure_max.GetFloat() );
+		const float flMax = g_pIntroData ? Min( 1.0f, ceiling ) : ceiling;
 		data.vecExposure.Init( r_hl2rpm_exposure_key.GetFloat(), r_hl2rpm_exposure_adapt.GetFloat(),
 			Min( r_hl2rpm_exposure_min.GetFloat(), flMax ), flMax );
 	}
@@ -871,12 +1057,13 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	data.vecAdapt.Init( flRateUp, flRateDown, s_bResetAdaptation ? 1.0f : 0.0f, 1.0f - expf( -flDt / 0.25f ) );
 	s_bResetAdaptation = false;
 
-	data.vecBloom.Init( bBloom ? r_hl2rpm_bloom_strength.GetFloat() : 0.0f, bBloom ? r_hl2rpm_lensdirt.GetFloat() : 0.0f,
+	data.vecBloom.Init( bBloom ? r_hl2rpm_bloom_strength.GetFloat() : 0.0f, bBloom && bLens ? r_hl2rpm_lensdirt.GetFloat() : 0.0f,
 		r_hl2rpm_bloom_threshold.GetFloat(), r_hl2rpm_bloom_knee.GetFloat() );
 	if ( bGrade )
 		data.vecGrade.Init( r_hl2rpm_contrast.GetFloat(), r_hl2rpm_saturation.GetFloat(), r_hl2rpm_shoulder.GetFloat(), r_hl2rpm_sharpen.GetFloat() );
 	else
 		data.vecGrade.Init( 0.0f, 1.0f, r_hl2rpm_shoulder.GetFloat(), r_hl2rpm_sharpen.GetFloat() );
+	ApplyMapResponse( data, bExposure, bGrade );
 
 	static int s_iFrame = 0;
 	s_iFrame = ( s_iFrame + 1 ) & 1023;
@@ -953,6 +1140,10 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	s_iLumCur = iCurLum;
 
 	const int iFuseVol = ( bFuseVol && bHDRInput && g_bHasVolTexture ) ? 1 : 0;
+	// Use a separate material for the packed input so outstanding
+	// queued draws keep the right shader even as settings change.
+	const int iResolve = ( iFuseVol && r_hl2rpm_packed_shafts.GetBool()
+		&& r_deferred_volumetrics_blur.GetBool() ) ? 2 : iFuseVol;
 	const bool bUseHalfScene = ( bUseSource && pHalfScene != NULL && !pHalfScene->IsError()
 		&& pHalfScene->GetActualWidth() >= 2 && pHalfScene->GetActualHeight() >= 2
 		&& IsOk( g_pMatBloomPreHalf[iCurLum][iFuseVol] ) );
@@ -967,7 +1158,7 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)vw, (float)vh );
 	const float flBx = (float)lw[1] / sw / aw, flBy = (float)lh[1] / sh / ah;
 	data.vecFrameToBloom.Init( fbw * flBx, fbh * flBy, -sx * flBx, -sy * flBy );
-	data.vecHDR.Init( bHDRInput ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), bPostPassHandlesGrain ? 1.0f : 0.0f );
+	data.vecHDR.Init( bHDRInput ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), bPostPassHandlesGrain ? 1.0f : -(float)resolve );
 
 	data.vecLevelTexel[0].Init( 1.0f / halfTexW, 1.0f / halfTexH, 1.0f, 1.0f );
 	data.vecLevelRect[0].Init( ( halfX + 0.5f ) / halfTexW, ( halfY + 0.5f ) / halfTexH, ( halfX + halfW - 0.5f ) / halfTexW, ( halfY + halfH - 0.5f ) / halfTexH );
@@ -1086,7 +1277,7 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		Vector4D vGradeHigh( 1.0f, 1.0f, 1.0f, 1.0f );
 		if ( bGrade )
 			Weather_GetColorGradeParams( vGradeShadow, vGradeMid, vGradeHigh );
-		IMaterial *pMatFinal = g_pMatFinal[iCurLum][iFuseVol];
+		IMaterial *pMatFinal = g_pMatFinal[iCurLum][iResolve];
 		bool bFound = false;
 		IMaterialVar *pVarShadow = pMatFinal->FindVar( "$grade_shadow", &bFound, false );
 		if ( bFound && pVarShadow )
@@ -1098,14 +1289,43 @@ void DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		if ( bFound && pVarHigh )
 			pVarHigh->SetVecValue( vGradeHigh.Base(), 4 );
 	}
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal[iCurLum][iFuseVol], vx, vy, vw, vh,
+	// The first transition into water or out of a dark room switches
+	// three dynamic shader combinations. In D3D9 creation is lazy. Issue
+	// an alternate 8x8 draw at startup, only after exposure is valid.
+	// Never touch the adaptation history or the user's framebuffer.
+	static ConVarRef warm( "r_deferred_prewarm", true );
+	const unsigned slot = 1u << iCurLum;
+	if ( !( g_nPreparedShaftVariants & slot ) && bHDRInput && g_bHasVolTexture
+		&& warm.IsValid() && warm.GetBool() )
+	{
+		ITexture *scratch = GetDefRT_SSRBlur();
+		if ( scratch && !scratch->IsError() && scratch->GetActualWidth() >= 8 && scratch->GetActualHeight() >= 8 )
+		{
+			g_nPreparedShaftVariants |= slot;
+			const int alternate = 1 - iFuseVol;
+			const int resolve = ( alternate && r_hl2rpm_packed_shafts.GetBool()
+				&& r_deferred_volumetrics_blur.GetBool() ) ? 2 : alternate;
+			pRenderContext->PushRenderTargetAndViewport( scratch, 0, 0, 8, 8 );
+			pRenderContext->DrawScreenSpaceRectangle( g_pMatLum0[alternate], 0, 0, 8, 8, 0, 0, 7, 7, fbw, fbh );
+			pRenderContext->DrawScreenSpaceRectangle( g_pMatBloomPreFull[iCurLum][alternate], 0, 0, 8, 8, 0, 0, 7, 7, fbw, fbh );
+			pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal[iCurLum][resolve], 0, 0, 8, 8, 0, 0, 7, 7, fbw, fbh );
+			pRenderContext->PopRenderTargetAndViewport();
+		}
+	}
+	// Explicitly set this state on every final draw. The previous frame
+	// may have ended with a separate color pass (underwater, intro, ...).
+	pRenderContext->EnableColorCorrection( bCombineColor );
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatFinal[iCurLum][iResolve], vx, vy, vw, vh,
 		sx, sy, sx + sw - 1, sy + sh - 1, fbw, fbh );
+	if ( bCombineColor )
+		pRenderContext->EnableColorCorrection( false );
 
 	if ( bUseSource )
 		pRenderContext->SetFrameBufferCopyTexture( pSavedCopy, 0 );
 
 	if ( r_hl2rpm_exposure_debug.GetBool() )
 		PrintAdaptation( data );
+	return bCombineColor;
 }
 
 //-----------------------------------------------------------------------------
@@ -1269,11 +1489,42 @@ static bool EnsureTAAMaterials()
 	return IsOk( g_pMatTAAResolve ) && IsOk( g_pMatTAADepthCopy );
 }
 
-void DeferredPostFX_ApplyTAAJitter( CViewSetup &worldView )
+// Switching off post-processing leaves scaled views in an FP16 target
+// even though the *colour* is LDR. Storage and tone weighting are distinct.
+static bool TAAStoresDepthInAlpha()
+{
+	ITexture *a = GetDefRT_TAAHist( 0 );
+	ITexture *b = GetDefRT_TAAHist( 1 );
+	return a && b && a->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F &&
+		b->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F;
+}
+
+bool DeferredPostFX_CanDrawTAA( int w, int h, bool hdr )
+{
+	// The projection must not jitter if AA falls back to FXAA.
+	if ( w < 2 || h < 2 )
+		return false;
+	for ( int i = 0; i < 2; ++i )
+	{
+		ITexture *p = GetDefRT_TAAHist( i );
+		if ( !p || p->GetActualWidth() < w || p->GetActualHeight() < h ||
+			( hdr && p->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F ) )
+			return false;
+	}
+	if ( !TAAStoresDepthInAlpha() )
+	{
+		ITexture *z = GetDefRT_TAADepthPrev();
+		if ( !z || z->GetActualWidth() < w || z->GetActualHeight() < h )
+			return false;
+	}
+	return EnsureTAAMaterials();
+}
+
+int DeferredPostFX_ApplyTAAJitter( CViewSetup &worldView )
 {
 	const float flScale = r_deferred_taa_jitter.GetFloat();
 	if ( flScale <= 0.0001f || worldView.width < 2 || worldView.height < 2 )
-		return;
+		return 0;
 
 	// 16-sample Halton(2, 3) sequence centered in [-0.5, +0.5] px (well-stratified in both 8 and 16 frames)
 	static const float kHalton16[16][2] = {
@@ -1306,6 +1557,7 @@ void DeferredPostFX_ApplyTAAJitter( CViewSetup &worldView )
 	worldView.m_flOffCenterRight  = 1.0f + dx;
 	worldView.m_flOffCenterBottom = dy;
 	worldView.m_flOffCenterTop    = 1.0f + dy;
+	return idx + 1;
 }
 
 void DeferredPostFX_SetTAAViewMatrices( const Vector &origin, const Vector &fwd, float flFov, const VMatrix &matUnjitteredW2S )
@@ -1323,38 +1575,52 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 
 	const int w = view.width;
 	const int h = view.height;
-	if ( w < 2 || h < 2 )
+	if ( !DeferredPostFX_CanDrawTAA( w, h, bHDRScene ) )
 		return NULL;
 
-	ITexture *pHist0 = GetDefRT_TAAHist( 0 );
-	ITexture *pHist1 = GetDefRT_TAAHist( 1 );
-	ITexture *pDepthPrev = GetDefRT_TAADepthPrev();
-	if ( !pHist0 || !pHist1 || !pDepthPrev )
-		return NULL;
-	if ( pHist0->GetActualWidth() < w || pHist0->GetActualHeight() < h
-		|| pHist1->GetActualWidth() < w || pHist1->GetActualHeight() < h
-		|| pDepthPrev->GetActualWidth() < w || pDepthPrev->GetActualHeight() < h )
-		return NULL;
-
-	if ( !EnsureTAAMaterials() )
-		return NULL;
-
+	const bool alphaDepth = TAAStoresDepthInAlpha();
+	ITexture *pDepthPrev = alphaDepth ? NULL : GetDefRT_TAADepthPrev();
+	static bool lastHDR = false, lastAlphaDepth = false;
 	const int curFrame = gpGlobals->framecount;
 	const bool bConsecutive = ( abs( curFrame - s_iTAALastFrame ) <= 2 );
 	const bool bSameSize = ( w == s_iTAALastW && h == s_iTAALastH );
 	const bool bTeleported = s_bHaveTAAPrevMat && ( ( s_vecTAACurCamPos - s_vecTAAPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bFovChanged = s_bHaveTAAPrevMat && ( fabsf( s_flTAACurFov - s_flTAAPrevFov ) > 0.5f );
-	const bool bHistoryValid = s_bTAAHistoryValid && s_bHaveTAAPrevMat && bConsecutive && bSameSize && !bTeleported && !bFovChanged;
+	const bool bHistoryValid = s_bTAAHistoryValid && s_bHaveTAAPrevMat && bConsecutive && bSameSize && !bTeleported &&
+		lastHDR == bHDRScene && lastAlphaDepth == alphaDepth &&
+		!bFovChanged && s_iPrevTAADebug == r_deferred_taa_debug.GetInt() && DotProduct( s_vecTAAPrevCamFwd, s_vecTAACurCamFwd ) > 0.5f;
+	const bool stationary = bHistoryValid && s_vecTAAPrevCamPos == s_vecTAACurCamPos && s_matTAAPrevW2S == s_matTAACurW2S;
+	s_nTAAStillFrames = stationary ? Min( 64, s_nTAAStillFrames + 1 ) : 0;
+	const float steady = clamp( ( s_nTAAStillFrames - 8 ) / 32.0f, 0.0f, 1.0f );
 
 	s_iTAAHistCur ^= 1;
 	ITexture *pHistPrev = GetDefRT_TAAHist( 1 - s_iTAAHistCur );
 	ITexture *pHistCur  = GetDefRT_TAAHist( s_iTAAHistCur );
+	const int outW = pHistCur->GetActualWidth(), outH = pHistCur->GetActualHeight();
+	const bool reconstruct = outW > w || outH > h;
 
 	taaData_t taa;
 	taa.matCurW2S = s_matTAACurW2S;
+	// ProjectUnjittered only uses X, Y and W. Use the unused Z row of
+	// this private copy for the display grid and Source's y-up jitter.
+	taa.matCurW2S[2][0] = 1.0f / outW;
+	taa.matCurW2S[2][1] = 1.0f / outH;
+	taa.matCurW2S[2][2] = reconstruct && view.m_bOffCenter ? view.m_flOffCenterLeft * w : 0.0f;
+	taa.matCurW2S[2][3] = reconstruct && view.m_bOffCenter ? -view.m_flOffCenterBottom * h : 0.0f;
 	taa.matPrevW2S = bHistoryValid ? s_matTAAPrevW2S : s_matTAACurW2S;
-	taa.vecPrevCamPos.Init( s_vecTAAPrevCamPos.x, s_vecTAAPrevCamPos.y, s_vecTAAPrevCamPos.z, 1.0f );
-	taa.vecPrevCamFwd.Init( s_vecTAAPrevCamFwd.x, s_vecTAAPrevCamFwd.y, s_vecTAAPrevCamFwd.z, 0.0f );
+	taa.matPrevW2S[2][0] = s_nMoved > 0 ? 1.0f : 0.0f;
+	// The combined TAA upscale skips the separate post-tonemap CAS pass.
+	// Set this in the queued view, only when the history reaches display size.
+	static ConVarRef upscale( "r_deferred_upscale", true );
+	const int filter = upscale.IsValid() ? upscale.GetInt() : 0;
+	taa.matPrevW2S[2][1] = reconstruct && ( filter == 1 || filter == 3 ) && IsPostFXActive() ?
+		r_hl2rpm_sharpen.GetFloat() : 0.0f;
+
+	// Translation gives a conservative screen-space parallax bound for
+	// history clipping. Pure rotation does not uncover foreground edges.
+	taa.matPrevW2S[2][2] = bHistoryValid ? ( s_vecTAACurCamPos - s_vecTAAPrevCamPos ).Length() * w : 0.0f;
+	taa.vecPrevCamPos.Init( s_vecTAAPrevCamPos.x, s_vecTAAPrevCamPos.y, s_vecTAAPrevCamPos.z, steady );
+	taa.vecPrevCamFwd.Init( s_vecTAAPrevCamFwd.x, s_vecTAAPrevCamFwd.y, s_vecTAAPrevCamFwd.z, stationary ? 1.0f : 0.0f );
 	taa.vecParams0.Init(
 		r_deferred_taa_alpha.GetFloat(),
 		r_deferred_taa_gamma.GetFloat(),
@@ -1374,14 +1640,14 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	pRC->SetFrameBufferCopyTexture( pSourceScene, 0 );
 
 	// Pass 0: TAA Resolve -> pHistCur (Linear FP16 HDR)
-	pRC->PushRenderTargetAndViewport( pHistCur, 0, 0, w, h );
-	pRC->DrawScreenSpaceRectangle( g_pMatTAAResolve, 0, 0, w, h,
-		0, 0, w - 1, h - 1, pSourceScene->GetActualWidth(), pSourceScene->GetActualHeight() );
+	pRC->PushRenderTargetAndViewport( pHistCur, 0, 0, outW, outH );
+	pRC->DrawScreenSpaceRectangle( g_pMatTAAResolve, 0, 0, outW, outH,
+		0, 0, outW - 1, outH - 1, outW, outH );
 	pRC->PopRenderTargetAndViewport();
 
-	// Pass 1: Copy current R32F linear depth -> pDepthPrev for next-frame disocclusion check
+	// Separate depth history only when the scene lacks FP16 alpha.
 	ITexture *pDepthCur = GetDefRT_Depth();
-	if ( pDepthCur && !pDepthCur->IsError() )
+	if ( pDepthPrev && pDepthCur && !pDepthCur->IsError() )
 	{
 		pRC->PushRenderTargetAndViewport( pDepthPrev, 0, 0, w, h );
 		pRC->DrawScreenSpaceRectangle( g_pMatTAADepthCopy, 0, 0, w, h,
@@ -1398,6 +1664,9 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	s_iTAALastFrame = curFrame;
 	s_iTAALastW = w;
 	s_iTAALastH = h;
+	s_iPrevTAADebug = r_deferred_taa_debug.GetInt();
+	lastHDR = bHDRScene;
+	lastAlphaDepth = alphaDepth;
 	s_bTAAHistoryValid = true;
 	s_bHaveTAAPrevMat = true;
 

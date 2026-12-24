@@ -1,0 +1,74 @@
+// Draw only the glass pixels of an opaque BSP facade. The main IBL supplies
+// sky and room light. The texture assigned to this face supplies the reflected
+// buildings. It stays fixed even when the camera crosses into the next probe.
+#include "common_pbr_fxc.h"
+
+samplerCUBE sFacade : register( s0 );
+sampler sNormals : register( s1 );
+const float4 g_Eye : register( c0 );     // w = viewing-angle strength
+const float4 g_UV : register( c1 );      // inverse size, sRGB, maximum mip
+const float4 g_Light : register( c2 );   // tint * exposure, fog density
+const float4 g_Center : register( c3 );  // w = project to this volume
+const float4 g_Min : register( c4 );
+const float4 g_Max : register( c5 );
+const float4 g_Mode : register( c6 );    // debug, SSR share, F0, far fade
+
+float4 main( float3 P : TEXCOORD1, float2 pixel : VPOS ) : COLOR
+{
+	float4 packed = tex2D( sNormals, ( pixel + 0.5f ) * g_UV.xy );
+	int model;
+	bool halfLambert, body, sky;
+	UnpackGBufferMeta( packed.a, model, halfLambert, body, sky );
+	if ( model != SHADINGMODEL_GLASS_FACADE || sky )
+		return 0;
+
+	float3 N = DecodeOctNormal( packed.rg );
+	float3 V = g_Eye.xyz - P;
+	float range = max( length( V ), 0.001f );
+	V /= range;
+	float3 R = reflect( -V, N );
+	float3 dir = R;
+	float project = 0;
+	[branch] if ( g_Center.w > 0.5f )
+	{
+		// BSP planes sit just beyond the radius traced to their own back wall.
+		// Intersect from inside a slightly inflated box. Blend to the original
+		// direction for surfaces extending across several building facades.
+		float3 mn = g_Min.xyz - 6.0f;
+		float3 mx = g_Max.xyz + 6.0f;
+		float3 edge = min( P - mn, mx - P );
+		project = saturate( 1.0f + min( min( edge.x, edge.y ), edge.z ) * ( 1.0f / 48.0f ) );
+		float3 start = clamp( P, mn, mx );
+		float3 d = abs( lerp( mn, mx, step( 0, R ) ) - start ) / max( abs( R ), 0.0001f );
+		float t = min( d.x, min( d.y, d.z ) );
+		float3 hit = start + t * R - g_Center.xyz;
+		float size2 = dot( hit, hit );
+		project *= step( 0.01f, size2 );
+		dir = lerp( R, hit * rsqrt( max( size2, 0.01f ) ), project );
+	}
+
+	float rough = max( 0.04f, packed.b );
+	float4 uv = float4( dot( dir, dir ) > 0.01f ? dir : R, rough * g_UV.w );
+	float3 env = max( texCUBElod( sFacade, uv ).rgb, 0.0f );
+	env *= lerp( 1.0f, env, g_UV.z );
+	if ( g_Mode.x > 1.5f )
+		return float4( 0, project, 1.0f - project, 0 );
+	if ( g_Mode.x > 0.5f )
+		return float4( env, 0 );
+
+	float nv = saturate( dot( N, V ) );
+	float v = 1.0f - nv;
+	float gain = lerp( 0.86f, 1.06f, v*v*v*v*v ) * saturate( g_Mode.z / 0.14f );
+	float weight = ( 1.0f - smoothstep( 0.16f, 0.52f, rough ) ) * g_Eye.w;
+	weight *= exp2( -g_Light.a * range ) * ( 1.0f - smoothstep( 0.52f * g_Mode.w, g_Mode.w, range ) );
+	// Suppress the generic missing-texture checker without dropping sky highlights.
+	float valid = step( min( env.r, env.b ), env.g * 2.0f + 0.08f );
+	// A BSP capture has already gone through the map's light scale. Apply
+	// the VMT mirror strength to it and attenuate the painted backing once.
+	// A second Fresnel multiplication hides virtually all distant detail.
+	float lum = dot( env, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	float contrast = lerp( 1.20f, 9.0f, smoothstep( 0.004f, 0.063f, lum ) );
+	float3 radiance = min( min( env, 4.0f ) * g_Light.rgb * contrast, 3.4f );
+	float opacity = 0.58f * saturate( weight ) * valid * g_Mode.y * gain;
+	return float4( radiance * ( weight * gain * valid * g_Mode.y ), opacity );
+}

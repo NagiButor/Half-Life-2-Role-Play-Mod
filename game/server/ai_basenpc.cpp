@@ -13190,10 +13190,12 @@ struct AIExtendedSaveHeader_t
 		flags(0),
 		scheduleCrc(0)
 	{
-		szSchedule[0] = 0;
-		szIdealSchedule[0] = 0;
-		szFailSchedule[0] = 0;
-		szSequence[0] = 0;
+		// FIELD_CHARACTER serializes the entire fixed array, including
+		// bytes beyond the string terminator. Do not save stack data.
+		V_memset( szSchedule, 0, sizeof( szSchedule ) );
+		V_memset( szIdealSchedule, 0, sizeof( szIdealSchedule ) );
+		V_memset( szFailSchedule, 0, sizeof( szFailSchedule ) );
+		V_memset( szSequence, 0, sizeof( szSequence ) );
 	}
 
 	short version;

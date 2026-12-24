@@ -7,6 +7,8 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CDeferredExtension, IDeferredExtension, DEFER
 CDeferredExtension::CDeferredExtension()
 {
 	m_bDefLightingEnabled = false;
+	m_vecSwayPrevious.Init();
+	m_vecSwayCurrent.Init();
 
 	m_vecOrigin.Init();
 	m_vecForward.Init();
@@ -14,6 +16,7 @@ CDeferredExtension::CDeferredExtension()
 	m_matTFrustumD.Identity();
 	m_matMainViewToScreenTex.Identity();
 	m_bReflectionView = false;
+	m_bReflectionHDR = false;
 	m_bMainViewSkySkip = false;
 	Q_memset( m_dataOrtho, 0, sizeof( m_dataOrtho ) );
 	Q_memset( m_dataProj, 0, sizeof( m_dataProj ) );
@@ -55,13 +58,13 @@ CDeferredExtension::CDeferredExtension()
 	m_bHDRSceneActive = false;
 	m_pTexSceneCopy = NULL;
 	m_pTexDepthMip = NULL;
+	for ( ITexture *&layer : m_pTexShaftLayers ) layer = NULL;
 	m_pTexDepthQuarter = NULL;
 	m_vecDepthMipAtlasInfo.Init( 1, 1, 1, 1 );
 	m_pTexSkyIBLSrc = NULL;
 	m_pTexSkyIBL = NULL;
 	m_pTexSSR = NULL;
 	m_pTexSSRBlur = NULL;
-	m_pTexLocalCubemap = NULL;
 	m_pTexSSGIRaw = NULL;
 	m_pTexSSGIHistPrev = NULL;
 	m_pTexSSGIHistCur = NULL;
@@ -323,6 +326,9 @@ void CDeferredExtension::CommitMainViewToScreenTex( const VMatrix &matWorldToScr
 
 void CDeferredExtension::CommitReflectionView( const bool &bReflection )
 {
+	// The planar target itself is LDR. Preserve the parent camera's scale so
+	// reflected sky can be decoded as radiance before the main tonemap.
+	m_bReflectionHDR = bReflection && m_bHDRSceneActive;
 	m_bReflectionView = bReflection;
 }
 
@@ -362,6 +368,12 @@ void CDeferredExtension::CommitTexture_SceneCopy( ITexture *pSceneCopy )
 	m_pTexSceneCopy = pSceneCopy;
 }
 
+void CDeferredExtension::CommitTexture_ShaftLayer( int index, ITexture *pTexture )
+{
+	Assert( index >= 0 && index < 4 );
+	m_pTexShaftLayers[index] = pTexture;
+}
+
 void CDeferredExtension::CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter )
 {
 	m_pTexDepthMip = pDepthMip;
@@ -385,9 +397,14 @@ void CDeferredExtension::CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur )
 	m_pTexSSRBlur = pSSRBlur;
 }
 
-void CDeferredExtension::CommitTexture_LocalCubemap( ITexture *pLocalCube )
+void CDeferredExtension::CommitBakeField( const deferredBakeField_t &field )
 {
-	m_pTexLocalCubemap = pLocalCube;
+	m_BakeField = field;
+}
+
+void CDeferredExtension::CommitLocalProbe( const deferredLocalProbe_t &probe )
+{
+	m_LocalProbe = probe;
 }
 
 void CDeferredExtension::CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised )
@@ -419,9 +436,35 @@ void CDeferredExtension::CommitTexture_EnvProbe( ITexture *pEnvFaces, ITexture *
 	m_bEnvProbeValid = bValid;
 }
 
+// Render thread only. Keep the wind used by the main G-buffer. The
+// weather cache and shadow views can upload other states between frames.
+bool CDeferredExtension::PrepareTreeMotion( const float *pWind, float *pPrevious )
+{
+	if ( m_vecSwayCurrent.w == 0 )
+	{
+		const float elapsed = pWind[2] - m_vecSwayPrevious.z;
+		const bool valid = m_vecSwayPrevious.w > 0.0f && elapsed > 0 && elapsed < 0.30f;
+		m_vecSwayCurrent.Init( pWind[0], pWind[1], pWind[2], valid ? 2.0f : 1.0f );
+	}
+	if ( m_vecSwayCurrent.w < 1.5f )
+		return false;
+	pPrevious[0] = m_vecSwayPrevious.x;
+	pPrevious[1] = m_vecSwayPrevious.y;
+	pPrevious[2] = m_vecSwayPrevious.z;
+	pPrevious[3] = 1;
+	return true;
+}
+
 void CDeferredExtension::CommitTAAData( const taaData_t &data )
 {
 	m_dataTAA = data;
+	// Draws for the main view have now finished. Mark this resolve for the
+	// motion variant even if no rigid models moved. An invisible frame,
+	// pause or time discontinuity must not reuse stale wind vectors.
+	if ( m_vecSwayCurrent.w > 1.5f )
+		m_dataTAA.matPrevW2S[2][0] = 1.0f;
+	m_vecSwayPrevious = m_vecSwayCurrent;
+	m_vecSwayCurrent.w = 0.0f;
 }
 
 void CDeferredExtension::CommitTexture_TAA( ITexture *pHistPrev, ITexture *pDepthPrev )

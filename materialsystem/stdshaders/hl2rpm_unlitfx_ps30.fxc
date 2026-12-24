@@ -16,7 +16,10 @@
 
 #include "common_ps_fxc.h"
 #include "shader_constant_register_map.h"
+#include "meridian_foothills_fxc.h"
 
+const float4 g_Panorama : register( c32 );
+const float4 g_HorizonPlane : register( c33 );
 const float4 g_Color					: register( c0 );
 const float4 g_HDRColorScale			: register( c1 );
 // x: 1 = apply additive alpha curve, y: 1 = Linear FP16 HDR scene active,
@@ -51,6 +54,25 @@ float4 main( PS_INPUT i ) : COLOR
 #endif
 
 	sample *= g_Color;
+	// A backdrop is already clipped to the sky by the sky3D draw. Its
+	// coordinates are in the miniature world and cannot be compared with
+	// the depth of a first-person sprite.
+	[branch] if ( g_Panorama.w < 0 )
+		return float4( sample.rgb * ( -g_Panorama.w ) + g_Panorama.rgb, sample.a );
+
+	[branch] if ( g_Panorama.w > 0 )
+	{
+		// These strips have an integral V at the bottom, with a 10-23%
+		// fade intended to reveal the dark stock sky. Replace that part
+		// of the background only. Keep the upper silhouette's own alpha.
+		float height = frac( 0.02 - i.baseTexCoord_projW.y ) - 0.02;
+		float cover = 1.0 - smoothstep( 0.237, 0.269, height );
+		float3 ray = normalize( i.worldPos_projPosZ.xyz - g_EyePos_SpecExponent.xyz );
+		float3 valley = MeridianValley( ray, g_HorizonPlane.w, g_Panorama );
+		float3 colour = lerp( sample.rgb * g_Panorama.w + g_Panorama.rgb, valley, cover * ( 1.0 - sample.a ) );
+		return float4( colour, max( sample.a, cover * smoothstep( 0.0, 0.012, height ) ) );
+	}
+
 
 #if HDRENABLED
 	sample.rgb *= g_HDRColorScale.x;

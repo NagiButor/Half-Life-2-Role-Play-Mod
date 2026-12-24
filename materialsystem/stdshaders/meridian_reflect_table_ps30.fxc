@@ -1,0 +1,11 @@
+// A single 16x4 draw transposes the selected lights for all planar views.
+// VPOS is in pixel coordinates with a (0,0) viewport. Position, diffuse,
+// ambient/reach and spotlight parameters remain full precision.
+const float4 g_Light[64] : register( c40 );
+
+float4 main( float2 pixel : VPOS ) : COLOR0
+{
+	int column = (int)floor( pixel.x );
+	int row = (int)floor( pixel.y );
+	return g_Light[4 * column + row];
+}

@@ -1,0 +1,41 @@
+// Deferred water refraction. The two-sided G-buffer has exactly the
+// projection of the refraction view. Reject samples on the eye's side
+// before the water shader distorts the projected coordinates.
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "meridian_caustics_fxc.h"
+
+sampler sDepth   : register( s0 );
+sampler sNormal  : register( s1 );
+sampler sAlbedo  : register( s2 );
+sampler sScene   : register( s3 );
+const float4 g_EyePlane : register( c0 );
+const float4 g_Water    : register( c1 );
+
+struct PS_INPUT
+{
+	float2 uv : TEXCOORD0;
+	float3 ray : TEXCOORD1;
+};
+
+float4 main( const PS_INPUT i ) : COLOR
+{
+	const float depth = tex2D( sDepth, i.uv ).x;
+	const float4 normal = tex2D( sNormal, i.uv );
+	const float3 scene = tex2D( sScene, i.uv ).rgb;
+	const float3 albedo = tex2D( sAlbedo, i.uv ).rgb;
+	const float3 pos = g_EyePlane.xyz + i.ray * depth;
+	const float under = g_EyePlane.w - pos.z;
+	const bool sky = depth <= 0.1f || IsGBufferSkybox3D( normal.a );
+	// Keep the same zero-alpha rejection as the geometry path at foreground edges.
+	if ( g_Water.w > 0.5f )
+		return float4( scene, ( sky || ( depth > 2.5f && under < 0.0f ) ) ? 1.0f : 0.0f );
+	// Beyond the submerged terrain some BSPs end directly in a sky face.
+	// Encode deep water there. Alpha zero would expose the sky as the bottom.
+	if ( sky )
+		return float4( scene, i.ray.z < 0.0f ? 1.0f : 0.0f );
+	if ( depth <= 2.5f || under <= 0.0f )
+		return float4( scene, 0.0f );
+	const float3 lit = MeridianCaustics( scene, albedo, pos, DecodeOctNormal( normal.rg ), under, g_Water.xyz );
+	return float4( lit, sqrt( saturate( ( under - 2.0f ) / 1024.0f ) ) );
+}

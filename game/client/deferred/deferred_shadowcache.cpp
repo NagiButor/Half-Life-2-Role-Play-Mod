@@ -267,6 +267,11 @@ static void CastersSignature( const CClientRenderablesList *pList, const Vector 
 	const float flCamDistSqrMax = ( flCycleDist > 0.0f ) ? ( flCycleDist * flCycleDist ) : 0.0f;
 	const float flLightDist = flCycleDist * 0.75f;
 	const float flLightDistSqrMax = ( flLightDist > 0.0f ) ? ( flLightDist * flLightDist ) : 0.0f;
+	// Within talking distance the spot map resolves individual facial
+	// movements, even while sequence/cycle and root transforms stand still.
+	// Let the existing light budget schedule distant or off-camera lamps.
+	const float closeRange = Min( r_deferred_shadow_cache_dyn_dist_near.GetFloat(), 256.0f );
+	const float closeRangeSqr = closeRange * closeRange;
 	const float flCycleBuckets = r_deferred_shadow_cache_npc_cycle_buckets.GetFloat();
 
 	for ( int g = 0; g < RENDER_GROUP_COUNT; g++ )
@@ -348,6 +353,13 @@ static void CastersSignature( const CClientRenderablesList *pList, const Vector 
 				continue;
 			if ( pAnimating->IsRagdoll() )
 				bDynamic = true;
+			if ( bCharacter && !bIsLocalPlayer && flCamDistSqr < closeRangeSqr )
+			{
+				// Look-at IK, facial flex and procedural bones aren't captured by
+				// the cycle buckets below. Never reuse an old head for this frame.
+				bDynamic = true;
+				continue;
+			}
 			h = Mix( h, (unsigned int)pAnimating->GetSequence() );
 			h = Mix( h, (unsigned int)pAnimating->GetSkin() );
 			h = Mix( h, (unsigned int)pAnimating->GetBody() );

@@ -1,0 +1,20 @@
+// Interpolate the valid, premultiplied probe grid in time once per view.
+// Filtering the 3D grid in space is linear and commutes with this step.
+// Keep the original valid weights, including the zeros at solid cells.
+sampler2D sSource : register( s0 );
+const float4 g_Slots : register( c0 );
+const float4 g_Factors : register( c1 ); // time, overcast
+
+float4 ProbeLayer( float2 texel, float2 offset )
+{
+	return tex2Dlod( sSource, float4( ( texel + offset ) / float2( 1024, 512 ), 0, 0 ) );
+}
+
+float4 main( float2 pixel : VPOS ) : COLOR0
+{
+	float2 st = floor( pixel ) + 0.5f;
+	[branch] if ( st.x >= 192.0f )
+		return ProbeLayer( st, float2( 768 - 192, 0 ) ); // lamps + fraction
+	float4 sky = lerp( ProbeLayer( st, g_Slots.xy ), ProbeLayer( st, g_Slots.zw ), g_Factors.x );
+	return lerp( sky, ProbeLayer( st, float2( 576, 192 ) ), g_Factors.y );
+}

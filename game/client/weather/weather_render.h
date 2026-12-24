@@ -37,6 +37,7 @@ int GetWeatherRainMapResolution();
 // quality (driven by the graphics settings)
 int WeatherRender_GetCloudQuality();	// 0 off .. 3 high
 int WeatherRender_GetSunShaftQuality();	// 0 off .. 3 high
+bool WeatherRender_UseParticleRain();
 bool WeatherRender_WantsRain();
 bool WeatherRender_WantsRainMap();
 // illuminance of the light the sky LUT is built for (untinted sun, or the moon at night)
@@ -47,14 +48,23 @@ float WeatherRender_GetSkyLightIlluminance();
 void WeatherRender_SetSkyLight( const lightData_Global_t &light );
 Vector WeatherRender_GetSkyLightDiffuse();
 void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t &light );
+void WeatherRender_PrepareRain();
 void WeatherRender_WetGBuffer( const CViewSetup &view );
+void WeatherRender_SurfaceDebug( const CViewSetup &view );
 void DeferredBuildDepthPyramid( const CViewSetup &view );
-void DeferredUpdateSkyIBL( bool bForce = false );
+void DeferredUpdateSkyIBL();
 void DeferredUpdateEnvProbeIBL();
 void DeferredRenderIBLSSR( const CViewSetup &view, bool bFuseFog = false, bool bUseSceneHalf = false );
-void WeatherRender_Clouds( const CViewSetup &view );
+void WeatherRender_Clouds( const CViewSetup &view, bool bProjectSky = true, int interval = 1 );
 void WeatherRender_SetCloudTextureValid( bool bValid );
 bool WeatherRender_IsCloudTextureValid();
+// Uses the same transitions, direction blend and fog_override values as Forward.
+struct DeferredMapFog_t
+{
+	float color[4], sky[4], spans[4];
+};
+bool ReadDeferredMapFog( DeferredMapFog_t &out );
+bool WeatherRender_UsesMapFog();
 bool WeatherRender_CanFusePostOpaque();
 void WeatherRender_PostOpaque( const CViewSetup &view );
 void WeatherRender_Rain( const CViewSetup &view );
@@ -66,14 +76,17 @@ bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir );
 // is looked up in the depth buffer (deferred_postfx.cpp)
 Vector2D WeatherRender_GetSunScreenScale();
 void WeatherRender_Lightning( const CViewSetup &view );	// visible channel of a strike
-void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget );
+// True if the shared RGB volume buffer received light and still needs blending.
+bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget );
 bool WeatherRender_IsGodRaysVisible();
 float WeatherRender_GetSunShaftNightFade( const CViewSetup &view );
 void WeatherRender_SetCommittedGlobalLight( const lightData_Global_t &light );
-void WeatherRender_SetSkyVisible( bool bVisible );
-bool WeatherRender_IsSkyVisible();
+void WeatherRender_SetShaftsVisible( bool bVisible );
+bool WeatherRender_IsShaftsVisible();
 
 // rain occlusion map (top-down depth), rendered by CDeferredViewRender
+bool WeatherRender_RainProjection( Vector4D &translationAndSize );
+void WeatherRender_InvalidateRainMap();
 bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCenter, float &flSize );
 void WeatherRender_OnRainMapRendered( const VMatrix &matWorldToTexture, const Vector &vecCenter, float flSize, float flZFar );
 

@@ -17,7 +17,7 @@
 
 BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 	BEGIN_SHADER_PARAMS
-		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0=compute to scratch, 1=write normals, 2=darken albedo" )
+		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0=compute to scratch, 1=write normals, 2=darken albedo, 3=inspect" )
 		SHADER_PARAM( SCRATCHTEX, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_scene", "scratch RT" )
 	END_SHADER_PARAMS
 
@@ -31,7 +31,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 
 	SHADER_INIT
 	{
-		if ( params[PASS]->GetIntValue() > 0 && params[SCRATCHTEX]->IsDefined() )
+		if ( params[PASS]->GetIntValue() > 0 && params[PASS]->GetIntValue() < 3 && params[SCRATCHTEX]->IsDefined() )
 			LoadTexture( SCRATCHTEX );
 	}
 
@@ -42,7 +42,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 
 	SHADER_DRAW
 	{
-		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 2 );
+		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 3 );
 
 		SHADOW_STATE
 		{
@@ -54,7 +54,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
 
-			if ( iPass == 0 )
+			if ( iPass == 0 || iPass == 3 )
 			{
 				pShaderShadow->EnableAlphaWrites( true );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
@@ -66,6 +66,13 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 				pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER3 );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
+				if ( iPass == 3 )
+				{
+					pShaderShadow->EnableTexture( SHADER_SAMPLER5, true );
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
+					pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );
+					pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+				}
 			}
 			else if ( iPass == 1 )
 			{
@@ -103,7 +110,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
 
-			if ( iPass == 0 )
+			if ( iPass == 0 || iPass == 3 )
 			{
 				const weatherData_t &w = GetDeferredExt()->GetWeatherData();
 
@@ -127,6 +134,23 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 
 				float flRainMap[4] = { w.vecRainMapParams.x, w.vecRainMapParams.y, w.vecRainMapParams.z, w.bRainMapValid ? 1.0f : 0.0f };
 				pShaderAPI->SetPixelShaderConstant( 5, flRainMap, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 6, w.vecCellOrigin.Base(), 1, true );
+				if ( iPass == 3 )
+				{
+					static ConVarRef debug( "r_deferred_surface_debug" );
+					const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
+					ITexture *pAO = GetDeferredExt()->GetTexture_SSAO();
+					const bool haveAO = ao.bEnabled && pAO && !pAO->IsError();
+					BindTexture( SHADER_SAMPLER5, GetDeferredExt()->GetTexture_Albedo() );
+					if ( haveAO )
+						BindTexture( SHADER_SAMPLER6, pAO );
+					else
+						pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_WHITE );
+					const Vector4D &plane = GetDeferredExt()->GetPuddlePlanarParams();
+					const float ctrl[4] = { debug.IsValid() ? (float)debug.GetInt() : 0,
+						plane.x, plane.y, haveAO ? ao.vecApply.w : 0.0f };
+					pShaderAPI->SetPixelShaderConstant( 7, ctrl, 1, true );
+				}
 			}
 			else
 			{

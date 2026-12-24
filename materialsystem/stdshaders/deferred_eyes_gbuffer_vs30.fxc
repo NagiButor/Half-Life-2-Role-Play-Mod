@@ -1,0 +1,4 @@
+// Use the SDK eye projection and morph format. Omit unused combinations.
+// SKIP: $DOWATERFOG || $DYNAMIC_LIGHT || $STATIC_LIGHT || $MORPHING
+#define DEFERRED_MODEL_LIGHTING 1
+#include "SDK_eyes_vs20.fxc"

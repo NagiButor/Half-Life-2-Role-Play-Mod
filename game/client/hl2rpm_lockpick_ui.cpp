@@ -32,6 +32,7 @@
 #include "istudiorender.h"
 #include "datacache/imdlcache.h"
 #include "renderparm.h"
+#include "deferred/deferred_render_stage.h"
 #include "model_types.h"
 #include "filesystem.h"
 #include "KeyValues.h"
@@ -308,7 +309,7 @@ static void DrawLockpickScene( int vx, int vy, int vw, int vh, ITexture *pRT, bo
 	pRenderContext->FogMode( MATERIAL_FOG_NONE );
 	if ( bDeferred )
 	{
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_PREVIEW );
+		DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_PREVIEW );
 		pRenderContext->SetVectorRenderingParameter( VECTOR_RENDERPARM_HL2RPM_PREVIEW_RIM, s_3D.vecRim * 0.55f );
 	}
 
@@ -371,7 +372,7 @@ static void DrawLockpickScene( int vx, int vy, int vw, int vh, ITexture *pRT, bo
 	modelrender->SuppressEngineLighting( false );
 	g_pStudioRender->SetLocalLights( 0, NULL );
 	if ( bDeferred )
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE, DEFERRED_RENDER_STAGE_INVALID );
+		DeferredSetRenderStage( pRenderContext, DEFERRED_RENDER_STAGE_INVALID );
 
 	render->PopView( dummyFrustum );
 }

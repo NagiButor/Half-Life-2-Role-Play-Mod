@@ -1,0 +1,16 @@
+# ep2_outland_07 barn. The four matching views toggle the depth layers.
+# Alternatives in order: off, medium, high, FXAA only, night.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; setpos -10054 -9667 192; setang 0 0 0; sv_timecycle_set_time 13; sv_weather partlycloudy 0; mat_info;r_weather_motes 0;r_weather_cloud_wind_scale 0;r_weather_sunshafts 1
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts_depth 0;echo BENCH_view0_0
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts_depth 1;echo BENCH_view0_1
+shot|setpos -10054 -9667 192;setang -12 36 0;r_weather_sunshafts_depth 0;echo BENCH_view1_0
+shot|setpos -10054 -9667 192;setang -12 36 0;r_weather_sunshafts_depth 1;echo BENCH_view1_1
+shot|setpos -9851 -9667 148;setang 12 28 0;r_weather_sunshafts_depth 0;echo BENCH_view2_0
+shot|setpos -9851 -9667 148;setang 12 28 0;r_weather_sunshafts_depth 1;echo BENCH_view2_1
+shot|setpos -9952 -9581 212;setang -17 -29 0;r_weather_sunshafts_depth 0;echo BENCH_view3_0
+shot|setpos -9952 -9581 212;setang -17 -29 0;r_weather_sunshafts_depth 1;echo BENCH_view3_1
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts 0;echo BENCH_alt0
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts 2;echo BENCH_alt1
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts 3;echo BENCH_alt2
+shot|setpos -10054 -9667 192; setang 0 0 0;r_weather_sunshafts 1; r_deferred_aa 1;echo BENCH_alt3
+shot|setpos -10054 -9667 192; setang 0 0 0;r_deferred_aa 4; sv_timecycle_set_time 23; sv_weather clear 0;echo BENCH_alt4

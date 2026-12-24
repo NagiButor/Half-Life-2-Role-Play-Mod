@@ -9,9 +9,9 @@
 // surroundings with an engine dlight - for a tenth of a second, and the call
 // was commented out in C_BaseExplosionEffect ("FIXME").
 //
-// Here every particle system of fire is a point light while it burns: orange,
-// as large as its flames, flickering with its own noise (the position too: its
-// shadows move). These are ordinary lights - the shadow budget of the lighting
+// Nearby emitters attached to one burning entity share an orange point
+// light with animated intensity and a stable shadow projection.
+// These are ordinary lights - the shadow budget of the lighting
 // manager gives the nearest ones shadows. An explosion - a particle system of
 // one, or the engine's te_explosion (env_explosion, grenades, barrels, rockets)
 // - is a flash: very bright for an instant, fading over half a second into the
@@ -36,6 +36,8 @@ static ConVar r_deferred_firelights_radius( "r_deferred_firelights_radius", "3.2
 static ConVar r_deferred_firelights_flicker( "r_deferred_firelights_flicker", "1.0", 0, "Fire lights: how much they flicker", true, 0.0f, true, 4.0f );
 static ConVar r_deferred_firelights_shadow_dist( "r_deferred_firelights_shadow_dist", "1100", 0, "Fire lights: the distance to the camera within which a fire may get a shadow from the shadow budget (0 = never)", true, 0.0f, true, 8000.0f );
 static ConVar r_deferred_firelights_flash_shadows( "r_deferred_firelights_flash_shadows", "2", 0, "Explosion flashes: the most of them that get a shadow at once (their light comes through walls without)", true, 0.0f, true, 8.0f );
+static ConVar r_deferred_firelights_merge( "r_deferred_firelights_merge", "1", FCVAR_ARCHIVE,
+	"Share a stable point shadow between nearby particles of the same fire" );
 static ConVar r_deferred_firelights_debug( "r_deferred_firelights_debug", "0", 0, "Print the fire lights" );
 
 enum FireKind_t
@@ -59,10 +61,10 @@ static FireKind_t ClassifyEffect( const char *pszName )
 	}
 	if ( V_stristr( pszName, "explosion" ) || V_stristr( pszName, "explode" ) || V_stristr( pszName, "turret_break" ) )
 		return FIREKIND_EXPLOSION;
-	if ( V_stristr( pszName, "fire" ) || V_stristr( pszName, "flame" ) || V_stristr( pszName, "burn" ) || V_stristr( pszName, "bonfire" ) )
-		return FIREKIND_FIRE;
 	if ( V_stristr( pszName, "ember" ) )
 		return FIREKIND_EMBERS;
+	if ( V_stristr( pszName, "fire" ) || V_stristr( pszName, "flame" ) || V_stristr( pszName, "burn" ) || V_stristr( pszName, "bonfire" ) )
+		return FIREKIND_FIRE;
 	return FIREKIND_NONE;
 }
 
@@ -82,6 +84,10 @@ struct FireLight_t
 	float flStrength;				// this frame (for the choice of the strongest)
 	Vector vecLastTracedPos;		// last pos/radius where full UpdateXForms() ran
 	float flLastTracedRadius;
+	Vector vecLightOrigin;			// current cluster, independent of particle simulation
+	float flLightSize;
+	float flLightLevel;
+	bool bContained; // a pilot flame inside its housing
 };
 
 static CUtlVector< FireLight_t > s_Fires;
@@ -109,12 +115,7 @@ bool DeferredFireLights_Enabled()
 
 bool DeferredFireLights_IsFireLight( const def_light_t *l )
 {
-	for ( int i = 0; i < s_Fires.Count(); i++ )
-	{
-		if ( s_Fires[i].pLight == l )
-			return true;
-	}
-	return false;
+	return l && l->bFireLight;
 }
 
 void DeferredFireLights_AddFlash( const Vector &vecOrigin, float flScale )
@@ -256,6 +257,47 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		}
 		flAge = Max( flAge, 0.0f );
 		f.flStrength = FireLevel( f, flAge );
+		f.vecLightOrigin = f.vecPos;
+		f.flLightSize = f.flSize;
+		f.flLightLevel = f.flStrength;
+		// The burner, flames and embers on a Magnusson dispenser
+		// sit inside a metal case. They illuminate the device itself.
+		// Treating them as a bonfire projects the slots onto walls.
+		f.bContained = f.pEffect && V_stristr( f.pEffect->GetEffectName(), "magnusson_burner" ) != NULL;
+	}
+
+	// A fire can spawn a flame, several sub-flames and drifting embers.
+	// For example the Magnusson burner created three overlapping shadow
+	// cubes for one entity. Use a stable owner and one radiance estimate,
+	// independent of view ranking. Do not group unowned effects, distant
+	// attachment points or explosion flashes.
+	const bool merge = r_deferred_firelights_merge.GetBool();
+	if ( merge )
+	{
+		for ( int i = 0; i < s_Fires.Count(); ++i )
+		{
+			FireLight_t &f = s_Fires[i];
+			if ( f.iEntity <= 0 || f.kind == FIREKIND_EXPLOSION || f.flStrength <= 0.001f )
+				continue;
+			float energy = f.flStrength * f.flStrength;
+			float total = f.flStrength;
+			Vector center = f.vecPos * total;
+			for ( int j = i + 1; j < s_Fires.Count(); ++j )
+			{
+				FireLight_t &other = s_Fires[j];
+				if ( other.iEntity != f.iEntity || other.kind == FIREKIND_EXPLOSION ||
+					other.flStrength <= 0.001f || f.vecPos.DistToSqr( other.vecPos ) > 48.0f * 48.0f )
+					continue;
+				energy += other.flStrength * other.flStrength;
+				total += other.flStrength;
+				center += other.vecPos * other.flStrength;
+				f.flLightSize = Max( f.flLightSize, other.flSize );
+				f.bContained |= other.bContained;
+				other.flStrength = 0.0f;
+			}
+			f.flLightLevel = f.flStrength = sqrtf( energy );
+			f.vecLightOrigin = center / total;
+		}
 	}
 
 	// the strongest for this view keep a light
@@ -263,8 +305,9 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 	for ( int i = 0; i < s_Fires.Count(); i++ )
 	{
 		FireLight_t &f = s_Fires[i];
-		const float flRadius = f.flSize * r_deferred_firelights_radius.GetFloat() * ( f.kind == FIREKIND_EXPLOSION ? 1.6f : 1.0f );
-		const float flDist = f.vecPos.DistTo( vecViewOrigin );
+		const float flRadius = f.bContained ? 24.0f :
+			f.flLightSize * r_deferred_firelights_radius.GetFloat() * ( f.kind == FIREKIND_EXPLOSION ? 1.6f : 1.0f );
+		const float flDist = f.vecLightOrigin.DistTo( vecViewOrigin );
 		f.flStrength *= flRadius / ( 1.0f + flDist / Max( flRadius, 1.0f ) );
 		if ( f.flStrength > 1e-3f )
 			order.AddToTail( i );
@@ -291,6 +334,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		if ( bNewLight )
 		{
 			f.pLight = new def_light_t();
+			f.pLight->bFireLight = true;
 			GetLightingManager()->AddLight( f.pLight );
 			f.flLastTracedRadius = -1.0f;
 		}
@@ -298,31 +342,46 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		const float flAge = flNow - f.flBorn;
 		const bool bExplosion = f.kind == FIREKIND_EXPLOSION;
 
-		const float flLevel = FireLevel( f, flAge ) * Flicker( flNow, f.flSeed ) * flScale;
+		const float flLevel = f.flLightLevel * Flicker( flNow, f.flSeed ) * flScale;
 
 		// the color of a flame: deep orange in the glow, yellow white in the flash
 		const float flHot = bExplosion ? clamp( 6.0f * expf( -flAge / 0.12f ) / 6.0f, 0.0f, 1.0f ) : 0.0f;
 		const Vector vecColor = Lerp( flHot, Vector( 1.0f, 0.47f, 0.16f ), Vector( 1.0f, 0.82f, 0.55f ) );
 		l->col_diffuse = vecColor * ( 2.1f * flLevel );
 		l->col_ambient.Init();
-		const float flRadius = f.flSize * r_deferred_firelights_radius.GetFloat() * ( bExplosion ? ( 1.6f + 0.6f * flHot ) : 1.0f );
-		l->flRadius = clamp( flRadius, 96.0f, 1400.0f );
+		const float flRadius = f.flLightSize * r_deferred_firelights_radius.GetFloat() * ( bExplosion ? ( 1.6f + 0.6f * flHot ) : 1.0f );
 		l->flFalloffPower = 1.8f;
-		// (a few units of wander: the shadows of what stands by a fire move with its flames)
-		const float t = flNow + f.flSeed;
-		const float flWander = bExplosion ? 0.0f : Min( f.flSize * 0.06f, 4.0f ) * r_deferred_firelights_flicker.GetFloat();
-		l->pos = f.vecPos + Vector( sinf( t * 7.1f ), cosf( t * 5.3f ), sinf( t * 9.7f ) * 0.5f ) * flWander;
+		const float radius = f.bContained ? 24.0f : clamp( flRadius, 96.0f, 1400.0f );
+		if ( f.bContained )
+			l->col_diffuse *= 0.24f;
+		if ( merge && !bExplosion )
+		{
+			// Animate brightness every frame. Keep the same projection for
+			// sub-texel breathing of the emitter, preserving the depth cache.
+			// A moving attachment and a growing fire still update normally.
+			if ( bNewLight || l->pos.DistToSqr( f.vecLightOrigin ) >= 2.0f * 2.0f )
+				l->pos = f.vecLightOrigin;
+			if ( bNewLight || fabsf( radius - l->flRadius ) > Max( 4.0f, radius * 0.04f ) )
+				l->flRadius = radius;
+		}
+		else
+		{
+			l->flRadius = radius;
+			const float t = flNow + f.flSeed;
+			const float flWander = bExplosion ? 0.0f : Min( f.flSize * 0.06f, 4.0f ) * r_deferred_firelights_flicker.GetFloat();
+			l->pos = f.vecPos + Vector( sinf( t * 7.1f ), cosf( t * 5.3f ), sinf( t * 9.7f ) * 0.5f ) * flWander;
+		}
 		l->ang.Init();
 		l->iLighttype = DEFLIGHTTYPE_POINT;
 		l->iVisible_Dist = (uint16)Min( (int)( l->flRadius * 5.0f + 1024.0f ), 0xFFFF );
 		l->iVisible_Range = (uint16)Min( (int)( l->flRadius * 2.0f + 512.0f ), 0xFFFF );
-		const float flShadowDist = r_deferred_firelights_shadow_dist.GetFloat();
+		const float flShadowDist = f.bContained ? 0.0f : r_deferred_firelights_shadow_dist.GetFloat();
 		l->iShadow_Dist = (uint16)clamp( (int)flShadowDist, 0, 0xFFFF );
 		l->iShadow_Range = (uint16)( flShadowDist > 0.0f ? 300 : 0 );
 		l->iShadowExcludeEntIndex = f.iEntity;
 		l->iFlags &= ~( DEFLIGHT_SHADOW_ENABLED | DEFLIGHT_VOLUMETRICS_ENABLED | DEFLIGHT_COOKIE_ENABLED | DEFLIGHT_LIGHTSTYLE_ENABLED );
 		// (a flash has no time for the budget's fade in: it takes a shadow of its own, a few at once)
-		if ( bExplosion && flAge < 0.8f && nFlashShadows < r_deferred_firelights_flash_shadows.GetInt()
+		if ( bExplosion && flShadowDist > 0.0f && flAge < 0.8f && nFlashShadows < r_deferred_firelights_flash_shadows.GetInt()
 			&& f.vecPos.DistTo( vecViewOrigin ) < Max( flShadowDist, 1.0f ) + l->flRadius )
 		{
 			l->iFlags |= DEFLIGHT_SHADOW_ENABLED;

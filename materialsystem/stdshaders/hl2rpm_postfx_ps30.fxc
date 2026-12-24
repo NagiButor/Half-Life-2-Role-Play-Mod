@@ -10,22 +10,32 @@
 //       1 = AgX (Punchy, default)
 //       2 = ACES Filmic (Stephen Hill RRT+ODT)
 //       3 = Khronos PBR Neutral
+//       4 = Meridian
 //       0 = Legacy Soft-Shoulder
 //   - Post-tonemap saturation, exact IEC 61966-2-1 Linear->sRGB, optional S-curve
 //   - Optional film grain (only when post-tonemap FXAA/CAS pass is inactive)
 //
 //=============================================================================//
 
-// DYNAMIC: "TONEMAP_MODE"  "0..3"
+// DYNAMIC: "TONEMAP_MODE"  "0..4"
 // DYNAMIC: "SKIN_SSS"      "0..1"
 // DYNAMIC: "OPTICAL_FX"    "0..1"
 // DYNAMIC: "IS_HDR"        "0..1"
-// DYNAMIC: "HAS_VOL_BLEND" "0..1"
+// DYNAMIC: "HAS_VOL_BLEND" "0..2"
+// DYNAMIC: "MAP_LOOKUPS" "0..3"
+// SKIP: !$IS_HDR && $MAP_LOOKUPS
 // SKIP: !$IS_HDR && $HAS_VOL_BLEND
 
 #include "common_ps_fxc.h"
 #include "common_pbr_fxc.h"
 #include "hl2rpm_post_common.h"
+
+#if MAP_LOOKUPS > 0
+sampler3D sMapGrade0 : register( s8 );
+sampler3D sMapGrade1 : register( s9 );
+sampler3D sMapGrade2 : register( s10 );
+const float4 g_MapWeights : register( c18 );
+#endif
 
 sampler sFrame			: register( s0 );	// linear FP16 HDR scene (or fallback LDR)
 sampler sBloom			: register( s1 );	// bloom, half resolution (top left of its target)
@@ -51,8 +61,8 @@ const float4 g_vecTint		: register( c5 );	// rgb color balance, w aspect ratio
 const float4 g_vecUV		: register( c6 );	// xy bloom uv offset, zw output pixel dimensions
 const float4 g_vecFlare		: register( c7 );	// lens flare of the sun: xy screen uv, z strength (0 = off), w threshold
 const float4 g_vecGlare		: register( c8 );	// glare of the sun: rgb light x strength
-const float4 g_vecHDR		: register( c9 );	// x 1 = linear FP16 HDR input, y tonemap mode (0..3), z exposure bias, w 1 = post-tonemap FXAA/CAS runs
-const float4 g_vecSkinSSS	: register( c10 );	// x SSSSS strength (0 = off), y 1 / aspect ratio
+const float4 g_vecHDR		: register( c9 );	// x 1 = linear FP16 HDR input, y tonemap mode (0..4), z exposure bias, w 1 = post-tonemap FXAA/CAS runs
+const float4 g_vecSkinSSS	: register( c10 );	// x SSS strength, y 1 / aspect ratio, z resolution filter
 #if HAS_VOL_BLEND
 const float4 g_vecVolQTex	: register( c11 );	// xy = 1/wQ, 1/hQ, zw = wQ, hQ
 const float4 g_vecVolMip2SB	: register( c12 );	// xy = mip2Scale, zw = mip2Bias
@@ -76,6 +86,52 @@ float Hash12( float2 p )
 	return frac( ( p3.x + p3.y ) * p3.z );
 }
 
+const float4 g_vecResolve : register( c17 ); // subpixel, edge, edge min, debug
+
+#if IS_HDR
+// Reconstruct and filter silhouettes in the same pass that maps the
+// HDR buffer to the display. Luminance is compressed for edge decisions
+// only. Bilinear samples are taken in linear space, before the tone curve.
+float3 ResolveEdge( float2 uv, float2 stepUV )
+{
+	const float3 rgbM = tex2Dlod( sFrame, float4( uv, 0, 0 ) ).rgb;
+	const float3 rgbN = tex2Dlod( sFrame, float4( uv - float2( 0, stepUV.y ), 0, 0 ) ).rgb;
+	const float3 rgbS = tex2Dlod( sFrame, float4( uv + float2( 0, stepUV.y ), 0, 0 ) ).rgb;
+	const float3 rgbW = tex2Dlod( sFrame, float4( uv - float2( stepUV.x, 0 ), 0, 0 ) ).rgb;
+	const float3 rgbE = tex2Dlod( sFrame, float4( uv + float2( stepUV.x, 0 ), 0, 0 ) ).rgb;
+	float4 y = float4( dot( rgbN, g_vecLumWeights ), dot( rgbS, g_vecLumWeights ),
+		dot( rgbE, g_vecLumWeights ), dot( rgbW, g_vecLumWeights ) );
+	y = y / ( 0.28f + y );
+	float m = dot( rgbM, g_vecLumWeights );
+	m = m / ( 0.28f + m );
+	float2 a = min( y.xz, y.yw ), b = max( y.xz, y.yw );
+	float hi = max( max( b.x, b.y ), m );
+	float delta = hi - min( min( a.x, a.y ), m );
+	float threshold = max( g_vecResolve.z, hi * g_vecResolve.y ) * 1.35f;
+	float gate = saturate( ( delta - threshold ) / max( 0.001f, 1.75f * threshold ) );
+	float3 mean = ( rgbN + rgbS + rgbE + rgbW ) * 0.25f;
+	// Avoid restoring high-frequency grain on the bright side of an edge.
+	float3 sharpened = rgbM + ( rgbM - mean ) * ( 0.26f + 0.58f * g_vecGrade.w );
+	sharpened = clamp( sharpened, 0.84f * rgbM, 1.19f * rgbM );
+	[branch] if ( gate > 0.001f )
+	{
+		// Use the tangent instead of following the axis with largest contrast.
+		// Thin lines have an unreliable direction, so fade the search out.
+		float2 v = float2( y.x - y.y, y.z - y.w );
+		float mag = max( abs( v.x ), abs( v.y ) );
+		float diagonal = min( abs( v.x ), abs( v.y ) ) / max( mag, 0.0001f );
+		float2 ofs = ( 0.79f * stepUV ) * v / max( mag, 0.0001f );
+		float3 along = 0.5f * ( tex2Dlod( sFrame, float4( uv + ofs, 0, 0 ) ).rgb
+			+ tex2Dlod( sFrame, float4( uv - ofs, 0, 0 ) ).rgb );
+		float isolated = saturate( 1.0f - mag / delta );
+		float3 aa = lerp( rgbM, along, ( 0.22f + 0.37f * diagonal ) * ( 1.0f - isolated ) );
+		aa = lerp( aa, mean, 0.31f * g_vecResolve.x * isolated * isolated );
+		sharpened = lerp( sharpened, clamp( aa, 0.74f * rgbM, 1.3f * rgbM + 0.028f ), gate );
+	}
+	return sharpened;
+}
+#endif
+
 float3 DecodeSceneTap( float3 c )
 {
 	const float3 safe = ( c >= 0.0 ) ? c : float3( 0.0, 0.0, 0.0 );
@@ -86,6 +142,46 @@ float3 DecodeSceneTap( float3 c )
 #endif
 }
 
+// Reconstruct linear radiance before exposure and tone mapping. The GPU
+// performs the four positive kernel taps in one bilinear fetch. Reweight
+// the four axial pairs after omitting the small products at the corners.
+// The lower bound prevents a bright emitter from drawing a dark outline.
+float3 ReadScene( float2 uv )
+{
+#if IS_HDR
+	[branch] if ( g_vecSkinSSS.z > 2.5f )
+		return DecodeSceneTap( ResolveEdge( uv, g_vecTexel.xy ) );
+	[branch] if ( g_vecSkinSSS.z > 0.5f )
+	{
+		const float2 step = g_vecTexel.xy;
+		const float2 f = frac( uv / step - 0.5f );
+		const float2 b = 0.5f * f * ( 1.0f - f );
+		const float2 w12 = 1.0f + b;
+		const float2 t = f + b * ( 2.0f * f - 1.0f ) / w12;
+		const float2 st = uv - step * f;
+		const float2 center = st + step * t;
+		float3 c = tex2Dlod( sFrame, float4( center, 0, 0 ) ).rgb;
+		[branch] if ( g_vecSkinSSS.z < 1.5f )
+		{
+			const float3 l = tex2Dlod( sFrame, float4( st.x - step.x, center.y, 0, 0 ) ).rgb;
+			const float3 r = tex2Dlod( sFrame, float4( st.x + 2.0f * step.x, center.y, 0, 0 ) ).rgb;
+			const float3 u = tex2Dlod( sFrame, float4( center.x, st.y - step.y, 0, 0 ) ).rgb;
+			const float3 d = tex2Dlod( sFrame, float4( center.x, st.y + 2.0f * step.y, 0, 0 ) ).rgb;
+			// For scaled TAA the temporal resolve already filtered silhouettes.
+			// Add a bounded detail term here and skip the display-size CAS pass.
+			float2 gain = b * w12.yx / ( 1.0f - b.x * b.y );
+			if ( g_vecHDR.w < -1.5f )
+				gain += 0.098f * g_vecGrade.w;
+			const float3 detail = ( c - lerp( l, r, f.x ) ) * gain.x
+				+ ( c - lerp( u, d, f.y ) ) * gain.y;
+			c = max( 0.78f * c, c + detail );
+		}
+		return DecodeSceneTap( c );
+	}
+#endif
+	return DecodeSceneTap( tex2Dlod( sFrame, float4( uv, 0, 0 ) ).rgb );
+}
+
 float4 main( const PS_INPUT In ) : COLOR
 {
 	const float2 uv = In.vTexCoord;
@@ -94,7 +190,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float dc2 = dot( dc, dc );
 
 	// Scene fetch in linear space (compile-time HDR/LDR decode avoids 3x dead pow(2.4)/px!)
-	const float3 linOrig = DecodeSceneTap( tex2D( sFrame, uv ).rgb );
+	const float3 linOrig = ReadScene( uv );
 	float3 lin = linOrig;
 
 #if SKIN_SSS
@@ -176,7 +272,51 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 #endif
 
-#if HAS_VOL_BLEND
+#if HAS_VOL_BLEND == 2
+	// The second blur pass has the depth already. Combining both
+	// signals in one FP16 fetch replaces four separate atlas lookups
+	// and guarantees identical sampling at edges of the viewport.
+	{
+		float2 q = uv * g_vecVolQTex.zw - 0.5f;
+		float2 f = frac( q );
+		float2 lo = ( floor( q ) + 0.5f ) * g_vecVolQTex.xy;
+		float2 hi = lo + g_vecVolQTex.xy;
+		float4 c0 = tex2Dlod( sVolTex, float4( lo, 0, 0 ) );
+		float4 c1 = tex2Dlod( sVolTex, float4( hi.x, lo.y, 0, 0 ) );
+		float4 c2 = tex2Dlod( sVolTex, float4( lo.x, hi.y, 0, 0 ) );
+		float4 c3 = tex2Dlod( sVolTex, float4( hi, 0, 0 ) );
+		float4 taps = float4( c0.w, c1.w, c2.w, c3.w );
+		float depth = tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x;
+		float4 delta = taps - depth;
+		float4 skys = step( taps, 0.1f );
+		float4 bilinear = float4( 1 - f.x, f.x, 1 - f.x, f.x ) * float4( 1 - f.y, 1 - f.y, f.y, f.y );
+		float4 weights = bilinear;
+		[branch] if ( any( abs( delta ) > max( 4.0f, 0.035f * depth ) ) ||
+			( depth > 0.1f && any( skys ) ) )
+		{
+			float4 d = abs( delta ) + 0.60f * max( delta, 0 );
+			float4 r = d / max( 4.5f, depth * 0.03f );
+			float4 visibility = ( depth <= 0.1f ) ? skys : ( 1 - skys ) * exp2( -1.442695f * r * r );
+			weights *= visibility;
+			float sum = dot( weights, 1.0f );
+			[branch] if ( sum > 1e-4f )
+				weights /= sum;
+			else if ( depth <= 0.1f )
+				weights = bilinear;
+			else
+			{
+				// A thin foreground fragment with no match must not inherit
+				// an arbitrarily bright sample from the sky behind it.
+				float4 dist = abs( delta ) + 1.5f * max( delta, 0 ) + skys * 1e8f;
+				float best = min( min( dist.x, dist.y ), min( dist.z, dist.w ) );
+				weights = step( dist, best ) * ( 1 - skys );
+				weights /= max( dot( weights, 1.0f ), 1.0f );
+			}
+		}
+		float3 vol = c0.rgb * weights.x + c1.rgb * weights.y + c2.rgb * weights.z + c3.rgb * weights.w;
+		lin += PostSanitizeHDR( vol, 64.0 );
+	}
+#elif HAS_VOL_BLEND == 1
 	// Fused full-res asymmetric quadratic cross-bilateral volumetric upsample (matches volume_blend_ps30.fxc)
 	{
 		const float3 rawVolBilin = tex2Dlod( sVolTex, float4( uv, 0.0f, 0.0f ) ).rgb;
@@ -380,7 +520,15 @@ float4 main( const PS_INPUT In ) : COLOR
 		o = PostLinearToSRGB( saturate( lerp( L.xxx, lin, g_vecGrade.y ) ) );
 	}
 #else
-#if TONEMAP_MODE == 3
+#if TONEMAP_MODE == 4
+	// The original lightmaps use a brighter paper white than a long
+	// filmic shoulder gives them. Both rational curves are monotone.
+	// Vary the coefficients, not the images, to keep this to one resolve.
+	const float w = saturate( ( g_vecGrade.z - 0.3 ) * ( 1.0 / 0.7 ) );
+	const float3 p = lerp( float3( 5.67, 5.67, 2.0 ), float3( 3.30, 2.92, 0.78 ), w );
+	const float3 m = max( lin, 0.0 );
+	lin = saturate( m * ( p.x * m + 0.72 ) / ( m * ( p.y * m + p.z ) + 1.0 ) );
+#elif TONEMAP_MODE == 3
 	lin = PostTonemapPBRNeutral( lin );
 #elif TONEMAP_MODE == 2
 	lin = PostTonemapACES( lin );
@@ -429,6 +577,20 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float lum = dot( o, g_vecLumWeights );
 		o = saturate( o + ( nGrain - 0.5 ) * g_vecLens.y * ( 0.35 + 2.6 * lum * ( 1.0 - lum ) ) );
 	}
+
+#if MAP_LOOKUPS > 0
+	// Map LUTs use display RGB in the engine's 32^3 volumes. Reproduce
+	// the UNORM8 rounding of the backbuffer between the original passes.
+	const float3 rgb8 = floor( saturate( o ) * 255.0f + 0.5f ) * ( 1.0f / 255.0f );
+	const float3 cell = ( rgb8 * 31.0f + 0.5f ) * ( 1.0f / 32.0f );
+	o = rgb8 * g_MapWeights.x + tex3D( sMapGrade0, cell ).rgb * g_MapWeights.y;
+#if MAP_LOOKUPS >= 2
+	o += tex3D( sMapGrade1, cell ).rgb * g_MapWeights.z;
+#endif
+#if MAP_LOOKUPS >= 3
+	o += tex3D( sMapGrade2, cell ).rgb * g_MapWeights.w;
+#endif
+#endif
 
 	// Pack perceptual Rec.601 sRGB luma into alpha for post-tonemap FXAA 3.11 (matches hl2rpm_fxaa_ps30)
 	const float flPackedLuma = dot( o, float3( 0.299, 0.587, 0.114 ) );

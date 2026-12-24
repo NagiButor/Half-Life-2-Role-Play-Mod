@@ -19,6 +19,8 @@ bool GPUProf_IsActive();
 
 void GPUProf_FrameBegin();
 void GPUProf_FrameEnd();
+// Resolved D3D9 duration and consecutive end-to-end period. Never waits on the GPU.
+bool GPUProf_ReadInterval( int sequence, float &frameMs, float &periodMs, float &queueMs, float &workerMs );
 
 // pszName: a string literal (the pointer is kept until the frame is collected)
 void GPUProf_Push( const char *pszName );

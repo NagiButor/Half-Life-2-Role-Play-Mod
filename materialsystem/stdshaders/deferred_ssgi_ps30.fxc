@@ -467,9 +467,9 @@ float4 main( const PS_INPUT In ) : COLOR
 	// PBR Energy-Conserving Diffuse Apply (metals get 0 diffuse GI; crevices get Jimenez Multi-Bounce AO!)
 	const float4 gbufA = tex2D( sAlbedo, In.vTexCoord );
 	const float3 flAlbedo = gbufA.rgb;
-	const float flMatAO = gbufA.a;
 
 	const float4 gbufM = tex2D( sMaterial, In.vTexCoord );
+	const float flMatAO = GBufferAO( nCtrl.a, gbufA.a, gbufM.b );
 	const float flMetalness = gbufM.r;
 	const float flDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : ( gbufM.g * 0.08f );
 

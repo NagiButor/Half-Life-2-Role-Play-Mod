@@ -31,11 +31,14 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "deferred/deferred_shadow_receiver.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_worldmesh.h"
+#include "weather/weather_render.h"
 
 #include "bspfile.h"
 #include "bspflags.h"
+#include "mapentities_shared.h"
 #include "filesystem.h"
 #include "materialsystem/imesh.h"
 #include "materialsystem/imaterialvar.h"
@@ -47,6 +50,8 @@
 
 static ConVar r_deferred_shadow_worldmesh( "r_deferred_shadow_worldmesh", "2", FCVAR_ARCHIVE,
 	"The world in the shadow maps comes from the renderer's own meshes of the map: 0 = from the engine's world lists (drops materials on maps with hundreds of them), 1 = the sun's cascades and the rain map, 2 = the lamps' shadows too" );
+static ConVar r_deferred_shadow_solids( "r_deferred_shadow_solids", "1", 0,
+	"Seal non-visible brush sides in sunlight and rain projections (0 = draw visible faces only)" );
 static ConVar r_deferred_shadow_worldmesh_add( "r_deferred_shadow_worldmesh_add", "0", 0,
 	"Dev: the engine's world on top of the meshes (for A/B)" );
 static ConVar r_deferred_shadow_worldmesh_cull( "r_deferred_shadow_worldmesh_cull", "1", 0,
@@ -59,7 +64,9 @@ static ConVar r_deferred_shadow_worldmesh_debug( "r_deferred_shadow_worldmesh_de
 // the grid the meshes are cut on (units): a near cascade or a lamp touches a few cells
 #define WORLDMESH_CELL			1024.0f
 #define WORLDMESH_MAX_VERTS		32000
-#define WORLDMESH_CASTER_FORMAT	( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TEXCOORD_SIZE( 0, 2 ) )
+// DEFERRED_BRUSH shares one vertex declaration between its lightmapped
+// G-buffer and depth snapshots. Supply both UV sets even for depth batches.
+#define WORLDMESH_CASTER_FORMAT	( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_TEXCOORD_SIZE( 0, 2 ) | VERTEX_TEXCOORD_SIZE( 1, 2 ) )
 
 struct WMVertex_t
 {
@@ -112,7 +119,7 @@ struct WMFaceBasis_t
 };
 
 static CUtlVector< WMMesh_t > s_Meshes;
-// HL2RPM Forward+: watertight solid convex brush shadow hulls (from LUMP_BRUSHES/LUMP_BRUSHSIDES
+// Watertight solid convex brush shadow hulls (from LUMP_BRUSHES/LUMP_BRUSHSIDES
 // of dmodels[0], including SURF_NODRAW backsides, hidden end-caps & TOOLSBLOCKLIGHT, matching VRAD!)
 static CUtlVector< WMMesh_t > s_ShadowHullMeshes;
 // what a group is drawn with: [0] everything opaque (the material of our own), then one per
@@ -143,6 +150,27 @@ static int s_nDebugViews = 0, s_nDebugMeshes = 0, s_nDebugTris = 0;
 // (a triangle of a displacement: they come in hundreds, the frame's budget of walls takes the largest on screen)
 #define WORLD_OCCLUDER_MIN_DISP_AREA 1024.0f
 static CUtlVector< WorldOccluder_t > s_Occluders;
+static unsigned int s_OccluderVersion;
+static CUtlVector<Vector> s_PanoramaBase;
+
+// Angle, not screen height: the stock sky camera scales and translates
+// with the eye. White Forest and the trip to it share materials but mount
+// those cards at different heights relative to their respective horizons.
+float DeferredWorldMesh_PanoramaBase( const Vector &skyEye )
+{
+	float height = -1.0f;
+	for ( int i = 0; i < s_PanoramaBase.Count(); ++i )
+	{
+		const Vector delta = s_PanoramaBase[i] - skyEye;
+		const float sine = delta.z / Max( delta.Length(), 1.0f );
+		// Disregard geometry in other BSP areas (e.g. cinematic rooms).
+		if ( fabsf( sine ) < 0.25f )
+			height = Max( height, sine );
+	}
+	return height > -1.0f ? height : 0.0f;
+}
+
+unsigned int DeferredWorldMesh_OccluderRevision() { return s_OccluderVersion; }
 
 const WorldOccluder_t *DeferredWorldMesh_GetOccluders( int &nCount )
 {
@@ -274,6 +302,8 @@ static void DestroyWorldMeshes()
 	s_GroupSceneDepthMaterials.RemoveAll();
 	s_nDepthCloneGen++;
 	s_Occluders.Purge();
+	s_PanoramaBase.Purge();
+	++s_OccluderVersion;
 	s_bReady = false;
 }
 
@@ -1000,6 +1030,8 @@ static bool BuildWorldMeshes()
 	// the occluders: which face each edge of the map belongs to, per wall (plane and side) - an
 	// edge two faces of one wall share is no silhouette
 	s_Occluders.RemoveAll();
+	s_PanoramaBase.RemoveAll();
+	++s_OccluderVersion;
 	CUtlVector< int > occluderEdges;		// the map edges of each occluder's sides, in order
 	CUtlVector< int > occluderEdgeStart;	// per occluder: where its edges start in occluderEdges
 	CUtlVector< int > occluderEdgeSides;	// per side of each occluder (in order): how many edges it is made of
@@ -1008,6 +1040,100 @@ static bool BuildWorldMeshes()
 	// 65535 entries, and a big map has more edges ("CUtlRBTree overflow!" - the game closed while
 	// loading rpm_trainstation_testoptimization with 89 000 edges)
 	CUtlMap< uint64, int, int > edgeUse( DefLessFunc( uint64 ) );
+
+	// A translucent mountain panorama may belong to a brush entity.
+	// Its vertices and texture planes are in model space. Apply the
+	// brush transform only after checking the original material UV.
+	auto AddPanoramaEdge = [&]( const dface_t &face, const texinfo_t &ti, const matrix3x4_t *toWorld )
+	{
+		if ( ti.texdata >= 0 && ti.texdata < texdatas.Count() && ( ti.flags & SURF_TRANS ) && s_PanoramaBase.Count() < 256 )
+		{
+			const dtexdata_t &t = texdatas[ti.texdata];
+			const int name = t.nameStringTableID;
+			const int off = name >= 0 && name < stringTable.Count() ? stringTable[name] : -1;
+			if ( off >= 0 && off < stringData.Count() && t.height > 0 &&
+				V_stristr( &stringData[off], "nature/mountainrange_far_" ) )
+			{
+				const float *v = ti.textureVecsTexelsPerWorldUnits[1];
+				for ( int k = 0; k < face.numedges && s_PanoramaBase.Count() < 256; ++k )
+				{
+					const int se = surfedges[face.firstedge+k];
+					if ( se <= -edges.Count() || se >= edges.Count() )
+						continue;
+					const int idx = edges[abs( se )].v[se >= 0 ? 0 : 1];
+					if ( idx >= vertexes.Count() )
+						continue;
+					const Vector &p = vertexes[idx].point;
+					const float uv = ( v[0] * p.x + v[1] * p.y + v[2] * p.z + v[3] ) / t.height;
+					if ( fabsf( uv - floorf( uv + 0.5f ) ) < 0.012f )
+					{
+						Vector worldPos;
+						if ( toWorld )
+							VectorTransform( p, *toWorld, worldPos );
+						else
+							worldPos = p;
+						s_PanoramaBase.AddToTail( worldPos );
+					}
+				}
+			}
+		}
+	};
+
+	// Work only on models with these surfaces. Usually the strips are
+	// part of worldspawn. Episode Two also ships a translated func_brush.
+	CUtlVector<int> backdropModels;
+	for ( int m = 1; m < models.Count(); ++m )
+	{
+		const dmodel_t &model = models[m];
+		if ( model.firstface < 0 || model.numfaces <= 0 || model.firstface > faces.Count() - model.numfaces )
+			continue;
+		for ( int i = 0; i < model.numfaces; ++i )
+		{
+			const int idx = faces[model.firstface+i].texinfo;
+			if ( idx < 0 || idx >= texinfos.Count() )
+				continue;
+			const texinfo_t &ti = texinfos[idx];
+			if ( !( ti.flags & SURF_TRANS ) || ti.texdata < 0 || ti.texdata >= texdatas.Count() )
+				continue;
+			const int name = texdatas[ti.texdata].nameStringTableID;
+			const int off = name >= 0 && name < stringTable.Count() ? stringTable[name] : -1;
+			if ( off >= 0 && off < stringData.Count() && V_stristr( &stringData[off], "nature/mountainrange_far_" ) )
+			{
+				backdropModels.AddToTail( m );
+				break;
+			}
+		}
+	}
+	if ( backdropModels.Count() )
+	{
+		char token[MAPKEY_MAXLENGTH];
+		for ( const char *p = engine->GetMapEntitiesString(); p; p = MapEntity_SkipToNextEntity( p, token ) )
+		{
+			p = MapEntity_ParseToken( p, token );
+			if ( !p || token[0] != '{' )
+				break;
+			if ( !MapEntity_ExtractValue( p, "model", token ) || token[0] != '*' )
+				continue;
+			const int m = V_atoi( token + 1 );
+			if ( backdropModels.Find( m ) < 0 )
+				continue;
+			Vector origin( 0, 0, 0 );
+			QAngle angles( 0, 0, 0 );
+			if ( MapEntity_ExtractValue( p, "origin", token ) ) UTIL_StringToVector( origin.Base(), token );
+			if ( MapEntity_ExtractValue( p, "angles", token ) ) UTIL_StringToVector( angles.Base(), token );
+			matrix3x4_t tx;
+			AngleMatrix( angles, origin, tx );
+			const dmodel_t &model = models[m];
+			for ( int i = 0; i < model.numfaces; ++i )
+			{
+				const dface_t &f = faces[model.firstface+i];
+				if ( f.texinfo < 0 || f.texinfo >= texinfos.Count() || f.numedges < 3 ||
+					f.firstedge < 0 || f.firstedge > surfedges.Count() - f.numedges )
+					continue;
+				AddPanoramaEdge( f, texinfos[f.texinfo], &tx );
+			}
+		}
+	}
 
 	const dmodel_t &world = models[0];
 	const int iLastFace = Min( world.firstface + world.numfaces, faces.Count() );
@@ -1020,6 +1146,9 @@ static bool BuildWorldMeshes()
 			continue;
 
 		const texinfo_t &ti = texinfos[ face.texinfo ];
+
+		if ( ti.flags & SURF_TRANS )
+			AddPanoramaEdge( face, ti, NULL );
 		if ( ( ti.flags & ( SURF_SKY | SURF_SKY2D | SURF_NODRAW | SURF_HINT | SURF_SKIP | SURF_TRIGGER | SURF_WARP | SURF_TRANS ) ) != 0
 			|| ti.texdata < 0 || ti.texdata >= texdatas.Count() )
 		{
@@ -1457,7 +1586,7 @@ static bool BuildWorldMeshes()
 	return true;
 }
 
-bool DeferredWorldMesh_DrawShadowCasters()
+bool DeferredWorldMesh_DrawShadowCasters( const CDeferredShadowReceivers *pReceivers, bool bOrtho )
 {
 	// (built ahead of the frame's views - CDeferredWorldMeshSystem::PreRender)
 	if ( !s_bReady )
@@ -1471,11 +1600,19 @@ bool DeferredWorldMesh_DrawShadowCasters()
 	IMaterial *pBound = NULL;
 	int nMeshes = 0, nTris = 0;
 	const bool bCull = r_deferred_shadow_worldmesh_cull.GetBool();
-	for ( int i = 0; i < s_Meshes.Count(); i++ )
+	// A light-space depth test against only the visible BSP faces is
+	// effectively testing against the *inside* of a roof. PCF and bias
+	// expose the wall/roof join. Include closed solids in the same draw
+	// list, under the same receiver/frustum culling and opaque material.
+	// Local lights still use the original face list.
+	const int nHulls = ( bOrtho && r_deferred_shadow_solids.GetBool() ) ? s_ShadowHullMeshes.Count() : 0;
+	for ( int i = 0; i < nHulls + s_Meshes.Count(); ++i )
 	{
-		const WMMesh_t &mesh = s_Meshes[i];
-		// (the engine's frustum of the view pushed last - this shadow view's)
+		const WMMesh_t &mesh = i < nHulls ? s_ShadowHullMeshes[i] : s_Meshes[i - nHulls];
+
 		if ( bCull && engine->CullBox( mesh.vecMins, mesh.vecMaxs ) )
+			continue;
+		if ( pReceivers && pReceivers->Cull( mesh.vecMins, mesh.vecMaxs ) )
 			continue;
 		if ( pBound != mesh.pMaterial )
 		{
@@ -1507,7 +1644,7 @@ bool DeferredWorldMesh_DrawShadowCasters()
 		{
 			s_flNext = gpGlobals->realtime + 1.0f;
 			Msg( "[worldmesh] %d shadow views in the last second: %.1f of %d meshes, %.0f triangles a view\n",
-				s_nDebugViews, (float)s_nDebugMeshes / s_nDebugViews, s_Meshes.Count(), (float)s_nDebugTris / s_nDebugViews );
+				s_nDebugViews, (float)s_nDebugMeshes / s_nDebugViews, nHulls + s_Meshes.Count(), (float)s_nDebugTris / s_nDebugViews );
 			s_nDebugViews = s_nDebugMeshes = s_nDebugTris = 0;
 		}
 	}
@@ -1695,6 +1832,10 @@ public:
 			s_bFormatChanged = false;
 			s_flNextRebuild = gpGlobals->realtime + 2.0f;
 			s_bReady = BuildWorldMeshes();
+			// Early views can populate the overhead texture from the engine
+			// before the closed casters exist. Do not reuse it for 15 seconds.
+			if ( s_bReady )
+				WeatherRender_InvalidateRainMap();
 		}
 	}
 

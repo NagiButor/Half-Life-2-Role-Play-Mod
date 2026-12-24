@@ -15,9 +15,13 @@
 #include "defconstruct_vs30.inc"
 #include "deferred_ssao_ps30.inc"
 #include "deferred_ssaoblur_ps30.inc"
+#include "meridian_ground_vs30.inc"
+#include "meridian_ground_ps30.inc"
 #include "deferred_skyvis_ps30.inc"
 
 // HL2RPM: sky visibility (see deferred_skyvis_ps30)
+static ConVar r_deferred_skyvis_taps( "r_deferred_skyvis_taps", "0", FCVAR_ARCHIVE,
+	"Sky disk samples (0 auto, 32..128 in steps of four), on the next rain map refresh", true, 0, true, 128 );
 static ConVar r_deferred_skyvis_area( "r_deferred_skyvis_area", "128", 0,
 	"Sky visibility: radius of the area around a point that decides how much sky it sees (units)", true, 32.0f, true, 512.0f );
 static ConVar r_deferred_skyvis_cover( "r_deferred_skyvis_cover", "24", 0,
@@ -181,6 +185,7 @@ BEGIN_VS_SHADER( DEFERRED_SSAO, "" )
 			pShaderAPI->SetPixelShaderConstant( 6, flRainMap, 1, true );
 			float flSky[4] = { bSkyVis ? 1.0f + r_deferred_skyvis_debug.GetInt() : 0.0f, GetRainMapDepthRange( w ), 1.0f / r_deferred_skyvis_area.GetFloat(), r_deferred_skyvis_open.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( 7, flSky, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 15, data.vecSkyOffset.Base(), 1, true );
 		}
 
 		Draw();
@@ -353,10 +358,64 @@ BEGIN_VS_SHADER( DEFERRED_SKYVIS, "" )
 			const float flRadius = ( params[RADIUS]->GetFloatValue() > 0.0f ) ? params[RADIUS]->GetFloatValue() : r_deferred_skyvis_area.GetFloat();
 			float flParams[4] = { 0.25f / Max( 1, iTargetW ), flRange, flRadius / flMapSize, 512.0f / flRange };
 			pShaderAPI->SetPixelShaderConstant( 0, flParams, 1, true );
-			float flLevels[4] = { 16.0f, r_deferred_skyvis_cover.GetFloat(), 0, 0 };
+			static ConVarRef scale( "r_hl2rpm_renderscale" );
+			const int requested = r_deferred_skyvis_taps.GetInt();
+			const int taps = requested ? clamp( requested / 4, 8, 32 ) * 4
+				: ( ( scale.IsValid() && scale.GetFloat() <= 0.85f ) ? 64 : 128 );
+			// Sum of squared radial weights at the midpoints of N equal strata.
+			const float sum = taps / 3.0f - 1.0f / ( 12.0f * taps );
+			float flLevels[4] = { 16.0f, r_deferred_skyvis_cover.GetFloat(), (float)taps, 1.0f / sum };
 			pShaderAPI->SetPixelShaderConstant( 1, flLevels, 1, true );
 		}
 
+		Draw();
+	}
+END_SHADER
+
+// A single dynamic mesh of projected bounds, depth tested in world
+// space against the actual receivers. Never write depth or the BA pair.
+BEGIN_VS_SHADER( MERIDIAN_GROUND, "" )
+	BEGIN_SHADER_PARAMS
+	END_SHADER_PARAMS
+
+	SHADER_INIT {}
+
+	SHADER_FALLBACK { return 0; }
+
+	SHADER_DRAW
+	{
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( false );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableCulling( false );
+			pShaderShadow->EnableBlending( true );
+			pShaderShadow->BlendFunc( SHADER_BLEND_ZERO, SHADER_BLEND_SRC_COLOR );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			int dims[] = { 4, 4, 4 };
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, ARRAYSIZE( dims ), dims, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( meridian_ground_vs30 );
+			SET_STATIC_VERTEX_SHADER( meridian_ground_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_ground_ps30 );
+			SET_STATIC_PIXEL_SHADER( meridian_ground_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( meridian_ground_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( meridian_ground_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_ground_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_ground_ps30 );
+			const ssaoData_t &data = GetDeferredExt()->GetSSAOData();
+			const float center[] = { -data.vecParams1.x, data.vecParams1.y, 0, 0 };
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, center, 1, true );
+			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
+			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Depth() );
+			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Normals() );
+		}
 		Draw();
 	}
 END_SHADER

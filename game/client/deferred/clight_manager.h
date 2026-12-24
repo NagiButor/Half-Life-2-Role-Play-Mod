@@ -75,7 +75,7 @@ public:
 
 	// add volumes to scene after composition (returns true when volumetrics were rendered into buffer 0;
 	// when bSkipBlend is true, caller fuses buffer 0 into HL2RPM_POSTFX instead of running volume_blend)
-	bool RenderVolumetrics( const CViewSetup &view, bool bSkipBlend = false );
+	bool RenderVolumetrics( const CViewSetup &view, bool bSkipBlend = false, bool bSubmerged = false );
 
 	// debugging crap
 	void DoSceneDebug();

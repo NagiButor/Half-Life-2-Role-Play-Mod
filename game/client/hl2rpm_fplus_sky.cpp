@@ -14,6 +14,7 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "deferred/deferred_sky_art.h"
 #include "hl2rpm_fplus_sky.h"
 #include "hl2rpm_forwardplus.h"
 
@@ -1574,6 +1575,25 @@ static bool EvaluateStockFamilyCrossfade(
 	}
 
 	return true;
+}
+
+bool DeferredReadSkyFamily( int profile, float hour, DeferredSkyFamily &out )
+{
+	COMPILE_TIME_ASSERT( (int)ART_COUNT == (int)STOCKSLOT_COUNT );
+	const int index = ( profile > SKYPROFILE_NONE && profile < SKYPROFILE_COUNT )
+		? FindStockFamilyForSkyName( SkyProfile_Get( profile ).pszCanonicalSky )
+		: s_iMapStockFamilyIdx;
+	if ( index < 0 || index >= s_nStockFamilyCount )
+		return false;
+	const StockSkyFamily_t &family = s_StockFamilies[index];
+	// Use the same wrapping clock as Forward+. Storm intensity comes
+	// from the interpolated weather, not a discrete target preset.
+	if ( !EvaluateStockFamilyCrossfade( family, hour, 0, -1, 0, out.current, out.next, out.fraction ) )
+		return false;
+	out.native = family.iNativeSlot;
+	for ( int i = 0; i < ART_COUNT; ++i )
+		out.faceBase[i] = family.slots[i].bPresent ? family.slots[i].szSkyName : NULL;
+	return out.native >= 0 && out.native < ART_COUNT && out.faceBase[out.native];
 }
 
 static Vector EvaluatePaletteSkyAvg( float flHour, float flOvercast )

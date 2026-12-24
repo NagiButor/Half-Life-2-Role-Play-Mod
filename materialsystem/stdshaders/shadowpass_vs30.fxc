@@ -11,7 +11,7 @@
 // DYNAMIC:		"SHADOW_MODE"			"0..2"
 // DYNAMIC:		"RADIOSITY"				"0..1"
 
-// SKIP:		!$MODEL && $TREESWAY
+// SKIP:		!$MODEL && $TREESWAY && ( $MULTITEXTURE || $MORPHING_VTEX || $SKINNING || $MORPHING || $COMPRESSED_VERTS )
 
 #include "common_vs_fxc.h"
 #include "common_deferred_fxc.h"
@@ -63,6 +63,10 @@ struct VS_INPUT
 #endif
 
 	float2 vTexCoord_0				: TEXCOORD0;
+#if TREESWAY && !MODEL
+	float2 trunk : TEXCOORD1;
+	float2 branch : TEXCOORD2;
+#endif
 
 #if MODEL
 
@@ -136,11 +140,15 @@ VS_OUTPUT main( const VS_INPUT In )
 
 	DecompressVertex_Normal( In.vNormal, vNormal );
 
-// HL2RPM: shadow maps never need sub-inch facial flex morphs; skipping Stream 1 ApplyMorph
-// avoids any uninitialized/stale flex stream from casting corrupted shadow spikes or blotches.
+	// A near spotlight resolves the difference between a flexed face and
+	// its bind pose. Match the G-buffer expression before skinning. Keep
+	// the stream guard, and leave the rigid prop path entirely unchanged.
 #if MORPHING && MORPHING_VTEX
 	ApplyMorph( morphSampler, cMorphTargetTextureDim, cMorphSubrect,
 		In.vVertexID, In.vTexCoord2, vPos.xyz, vNormal );
+#elif SKINNING
+	float3 flex = ( abs( In.vPosFlex.xyz ) < 6.0f ) ? In.vPosFlex.xyz : 0.0f;
+	ApplyMorph( flex, vPos.xyz );
 #endif
 
 #if TREESWAY
@@ -157,6 +165,19 @@ VS_OUTPUT main( const VS_INPUT In )
 	float3 vPos = In.vPos;
 
 	worldPos = mul( float4( vPos, 1 ), cModel[0] );
+#if TREESWAY
+	// Pre-transformed rigid props. Keep the two dominant components of
+	// TreeSway in phase with studio geometry even as CSM LOD changes.
+	const float strength = length( g_vecSwayWind.xy );
+	const float2 dir = strength > 1e-4 ? g_vecSwayWind.xy / strength : float2( 1, 0 );
+	const float wind = g_vecSwayParams.y + strength;
+	const float t = g_vecSwayWind.z * g_vecSwayParams.z;
+	const float swing = 0.55 + 0.45 * sin( t * 0.83 + In.trunk.x ) + 0.3 * sin( t * 2.17 + In.trunk.x * 1.7 );
+	const float gust = 0.6 * sin( t * 1.37 + In.branch.x ) + 0.4 * sin( t * 2.71 + In.branch.x * 1.3 );
+	const float branch = g_vecSwayParams.w * wind * In.branch.y;
+	worldPos.xy += dir * ( wind * g_vecSwayParams.x * In.trunk.y * swing + branch * ( 0.5 + 0.5 * gust ) );
+	worldPos.z += branch * 0.35 * gust;
+#endif
 	worldNormal = mul( In.vNormal, ( float3x3 )cModel[0] );
 
 #endif // NOT MODEL

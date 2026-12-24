@@ -29,6 +29,9 @@ BEGIN_DATADESC( CDeferredLightGlobal )
 	DEFINE_FIELD( m_vecColor_Diff, FIELD_VECTOR ),
 	DEFINE_FIELD( m_vecColor_Ambient_High, FIELD_VECTOR ),
 	DEFINE_FIELD( m_vecColor_Ambient_Low, FIELD_VECTOR ),
+	DEFINE_FIELD( m_flMapSunTime, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flMapSunYaw, FIELD_FLOAT ),
+	DEFINE_FIELD( m_flMapSunAltitude, FIELD_FLOAT ),
 	DEFINE_FIELD( m_iDefFlags, FIELD_INTEGER ),
 
 END_DATADESC()
@@ -54,6 +57,9 @@ LINK_ENTITY_TO_CLASS( light_deferred_global, CDeferredLightGlobal );
 
 CDeferredLightGlobal::CDeferredLightGlobal()
 {
+#ifdef GAME_DLL
+	m_flMapSunTime = m_flMapSunYaw = m_flMapSunAltitude = 0;
+#endif
 	Assert( __g_pGlobalLight == NULL );
 	__g_pGlobalLight = this;
 

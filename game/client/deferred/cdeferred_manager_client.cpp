@@ -15,7 +15,7 @@
 
 static ConVar r_deferred( "r_deferred", "1", FCVAR_ARCHIVE | FCVAR_REPLICATED, "Enable deferred renderer (requires SM3)." );
 static ConVar r_deferred_disable_msaa( "r_deferred_disable_msaa", "1", FCVAR_ARCHIVE,
-	"Turn the engine's MSAA (Video -> anti-aliasing) off while the deferred renderer runs: it smooths nothing there and costs about 2 ms a frame at 8x. FXAA (r_deferred_aa) does the anti-aliasing." );
+	"Turn the engine's MSAA (Video -> anti-aliasing) off while the deferred renderer runs: it smooths nothing there and costs about 2 ms a frame at 8x. Use r_deferred_aa to select temporal or post-process AA." );
 
 static CDeferredManagerClient __g_defmanager;
 CDeferredManagerClient *GetDeferredManager()
@@ -142,7 +142,7 @@ bool CDeferredManagerClient::Init()
 			{
 				if ( r_deferred_disable_msaa.GetBool() )
 				{
-					Msg( "[deferred] MSAA x%d smooths nothing in the deferred renderer and costs frame time: off for this session (mat_antialias 0; r_deferred_disable_msaa 0 keeps it). FXAA does the anti-aliasing.\n", nSamples );
+					Msg( "[deferred] MSAA x%d smooths nothing in the deferred renderer and costs frame time: off for this session (mat_antialias 0; r_deferred_disable_msaa 0 keeps it). Use r_deferred_aa for temporal or post-process AA.\n", nSamples );
 					engine->ClientCmd_Unrestricted( "mat_antialias 0\n" );
 				}
 				else

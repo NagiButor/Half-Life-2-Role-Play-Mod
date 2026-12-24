@@ -1,6 +1,4 @@
-// DEFERRED_EYES shader (HL2RPM Phase 2: Full 4-RT Deferred PBR G-Buffer)
-// GBuffer pass: writes sclera+iris albedo, exact linear depth, smooth spherical cornea normal,
-//               wet roughness 0.08, SHADINGMODEL_EYE, and gentle HDR glint emissive.
+// DEFERRED_EYES uses the same studio irradiance and solar visibility as the face.
 // Shadow pass: outputs depth for shadow casting.
 // Composite pass: forward Sun+Sky fallback used only in planar water/glass reflection sub-views.
 
@@ -10,10 +8,17 @@
 #include "shadowpass_ps30.inc"
 
 #include "SDK_eyes_vs30.inc"
+#include "deferred_eyes_gbuffer_vs30.inc"
 #include "deferred_eyes_gbuffer_ps30.inc"
 #include "deferred_eyes_composite_ps30.inc"
 
 #include "tier0/memdbgon.h"
+
+extern ConVar mat_hl2rpm_baked_active;
+extern ConVar r_deferred_baked_chroma;
+extern ConVar r_deferred_model_light;
+static ConVar r_deferred_eye_reflection( "r_deferred_eye_reflection", "0.005", 0,
+	"Corneal F0 after eyelid and socket occlusion", true, 0.0f, true, 0.08f );
 
 BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 
@@ -147,10 +152,10 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
 			pShaderShadow->VertexShaderVertexFormat( flags, 1, NULL, 0 );
 
-			DECLARE_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			DECLARE_STATIC_VERTEX_SHADER( deferred_eyes_gbuffer_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( HALFLAMBERT, IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) );
 			SET_STATIC_VERTEX_SHADER_COMBO( INTRO, params[INTRO]->GetIntValue() ? 1 : 0 );
-			SET_STATIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			SET_STATIC_VERTEX_SHADER( deferred_eyes_gbuffer_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
 			SET_STATIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
@@ -171,14 +176,14 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, GLINTU );
 			SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, GLINTV );
 
-			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_eyes_gbuffer_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( DYNAMIC_LIGHT, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( STATIC_LIGHT, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
-			SET_DYNAMIC_VERTEX_SHADER( sdk_eyes_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( deferred_eyes_gbuffer_vs30 );
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER( deferred_eyes_gbuffer_ps30 );
@@ -219,6 +224,17 @@ BEGIN_VS_SHADER( DEFERRED_EYES, "Deferred PBR version of SDK_Eyes" )
 			float vEyeOrig[4] = { 0, 0, 0, 0 };
 			params[EYEORIGIN]->GetVecValue( vEyeOrig, 3 );
 			pShaderAPI->SetPixelShaderConstant( 3, vEyeOrig, 1 );
+
+			LightState_t lights = {};
+			if ( mat_hl2rpm_baked_active.GetBool() )
+				pShaderAPI->GetDX9LightState( &lights );
+			const bool bLit = lights.m_bAmbientLight || lights.m_nNumLights > 0;
+			const float model[4] = {
+				bLit ? 1.0f : 0.0f, r_deferred_baked_chroma.GetBool() ? 1.0f : 0.0f,
+				r_deferred_model_light.GetBool() && iLocalBody == 0 ? 1.0f : 0.0f,
+				r_deferred_eye_reflection.GetFloat() / 0.08f
+			};
+			pShaderAPI->SetPixelShaderConstant( 4, model, 1 );
 
 			if ( params[INTRO]->GetIntValue() )
 			{

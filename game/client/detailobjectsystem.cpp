@@ -42,10 +42,18 @@
 
 #include "tier0/memdbgon.h"
 
-// HL2RPM: detail props carry the lighting baked for the map's daylight; outdoors
-// they follow the current time of day and weather like the particles do
-static float DetailLightScale()
+// Forward uses time-of-day modulation here. In the deferred brush
+// shader COLOR0 carries the reference irradiance and the lighting pass
+// already applies the weather. Scaling it twice makes night grass black.
+static float DetailLightScale( bool sprites = true )
 {
+	if ( sprites )
+	{
+		IMaterial *mat = DetailObjectSystem()->GetDetailSpriteMaterial();
+		const char *name = mat ? mat->GetShaderName() : NULL;
+		if ( name && !V_stricmp( name, "DEFERRED_BRUSH" ) )
+			return 1.0f;
+	}
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	return pSys->IsActive() ? pSys->GetParticleLightScale() : 1.0f;
 }
@@ -951,7 +959,7 @@ void CDetailModel::GetColorModulation( float *color )
 		}
 	}
 
-	const float flScale = DetailLightScale();
+	const float flScale = DetailLightScale( m_Type != DETAIL_PROP_TYPE_MODEL );
 	color[0] *= flScale;
 	color[1] *= flScale;
 	color[2] *= flScale;

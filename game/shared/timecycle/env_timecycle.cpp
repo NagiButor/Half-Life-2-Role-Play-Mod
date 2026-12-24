@@ -4,6 +4,7 @@
 
 #ifdef GAME_DLL
 #include "deferred/CDefLightGlobal.h"
+#include "weather/env_weather.h"
 #endif
 
 #include "tier0/memdbgon.h"
@@ -13,6 +14,9 @@
 // hour day - it was 8640 s / 10 = 14.4 minutes: the sun crawled across the sky visibly
 static ConVar sv_timecycle_speed_scale( "sv_timecycle_speed_scale", "0.1", FCVAR_ARCHIVE,
 	"Multiplies the time_scale of every map (0.1: time_scale 10 = a day of day_length_seconds = 2.4 hours)", true, 0.0f, true, 100.0f );
+
+static ConVar sv_deferred_map_sun( "sv_deferred_map_sun", "2", 0,
+	"Automatic daylight: 0 sky profile, 1 map directions, 2 allow a longer day around a sunrise or sunset authored in the BSP", true, 0, true, 2 );
 
 float TimecycleSpeedScale()
 {
@@ -176,6 +180,16 @@ public:
 };
 static CWorldClockSystem g_WorldClockSystem;
 
+void CEnvTimecycle::ResumeCellClock( float hours, float scale, float dayLength )
+{
+	m_flTimeOfDayHours = hours;
+	m_flTimeScale = scale;
+	if ( dayLength > 0.0f )
+		m_flDayLengthSeconds = dayLength;
+	WorldClock_Store( m_flTimeOfDayHours, m_flTimeScale, m_flDayLengthSeconds );
+	UpdateSun();
+}
+
 void CEnvTimecycle::OnRestore()
 {
 	BaseClass::OnRestore();
@@ -298,6 +312,19 @@ static QAngle AnglesFromDirNegated( const Vector &vecLight )
 	return ang;
 }
 
+// Match the authored direction without freezing the sun. A sine arc
+// through a low-elevation morning or afternoon reference may have to
+// peak above 90 degrees. In that case warp the daily phase monotonically,
+// keeping both endpoints and the BSP reference point on the curve.
+static float MapSunAltitude( float phase, float referencePhase, float elevation )
+{
+	const float peak = elevation / referencePhase;
+	if ( peak <= 85.0f )
+		return phase * peak;
+	const float k = ( 85.0f - elevation ) * referencePhase / ( elevation * ( 1.0f - referencePhase ) );
+	return 85.0f * phase / ( phase + k * ( 1.0f - phase ) );
+}
+
 void CEnvTimecycle::UpdateSun()
 {
 	CDeferredLightGlobal *pGlobal = GetGlobalLight();
@@ -305,22 +332,56 @@ void CEnvTimecycle::UpdateSun()
 		return;
 
 	const float t = m_flTimeOfDayHours;
-	const float daySpan = m_flSunsetHour - m_flSunriseHour;
+	float rise = m_flSunriseHour;
+	float set = m_flSunsetHour;
+	const float refHour = pGlobal->MapSunTime();
+	// A stock interior has a static sky. Time can keep running for
+	// quests and adjacent cells without rotating its lighting rig.
+	if ( m_bAutoSpawned && refHour < 0.0f )
+		return;
+	const float refAlt = pGlobal->MapSunAltitude();
+	// The sky preset and light_environment may use opposite azimuth
+	// conventions. Keep the BSP azimuth even when the reference is too
+	// close to the horizon to scale a whole day by its sine.
+	const int anchor = sv_deferred_map_sun.GetInt();
+	const bool useYaw = m_bAutoSpawned && anchor > 0 && sv_weather_match_skybox.GetBool()
+		&& refHour >= 4.0f && refHour <= 20.0f && refAlt > 0.0f && refAlt < 90.0f;
+	if ( useYaw && anchor == 2 && refAlt < 85.0f )
+	{
+		// Choose the smallest daylight extension which can fit the
+		// reference without demanding an almost vertical noon sun.
+		// Local variables leave map keys, saves and the RPG clock intact.
+		const float arc = asinf( Min( 1.0f, refAlt / 72.0f ) ) / M_PI_F;
+		if ( refHour >= ( rise + set ) * 0.5f )
+			set = Max( set, Min( 22.5f, rise + ( refHour - rise ) / ( 1.0f - arc ) ) );
+		else
+			rise = Min( rise, Max( 1.5f, set - ( set - refHour ) / ( 1.0f - arc ) ) );
+	}
+	const bool useMap = useYaw && refHour > rise + 0.5f && refHour < set - 0.5f
+		&& refAlt >= 5.0f && refAlt < 85.0f;
+	const float daySpan = set - rise;
 
 	float altitudeDeg = 0.0f;
-	if ( t >= m_flSunriseHour && t <= m_flSunsetHour )
+	if ( t >= rise && t <= set )
 	{
-		float day01 = ( t - m_flSunriseHour ) / daySpan;
+		float day01 = ( t - rise ) / daySpan;
 		day01 = clamp( day01, 0.0f, 1.0f );
-		altitudeDeg = sinf( day01 * M_PI_F ) * m_flMaxAltitudeDeg;
+		const float phase = clamp( sinf( day01 * M_PI_F ), 0.0f, 1.0f );
+		if ( useMap )
+		{
+			const float refPhase = sinf( M_PI_F * ( refHour - rise ) / daySpan );
+			altitudeDeg = MapSunAltitude( phase, refPhase, refAlt );
+		}
+		else
+			altitudeDeg = phase * m_flMaxAltitudeDeg;
 	}
 	else
 	{
 		float delta = 0.0f;
-		if ( t < m_flSunriseHour )
-			delta = m_flSunriseHour - t;
+		if ( t < rise )
+			delta = rise - t;
 		else
-			delta = t - m_flSunsetHour;
+			delta = t - set;
 
 		float x = ( m_flTwilightHours > 0.0f ) ? clamp( delta / m_flTwilightHours, 0.0f, 1.0f ) : 1.0f;
 		x = x * x * ( 3.0f - 2.0f * x );
@@ -330,7 +391,8 @@ void CEnvTimecycle::UpdateSun()
 		altitudeDeg = Lerp( x, 0.0f, m_flNightAltitudeDeg );
 	}
 
-	const float azimuthDeg = m_flAzimuthOffsetDeg + ( t / 24.0f ) * 360.0f;
+	const float azimuthDeg = useYaw ? pGlobal->MapSunYaw() + ( t - refHour ) * 15.0f
+		: m_flAzimuthOffsetDeg + ( t / 24.0f ) * 360.0f;
 
 	float sa, ca, sz, cz;
 	SinCos( DEG2RAD( altitudeDeg ), &sa, &ca );

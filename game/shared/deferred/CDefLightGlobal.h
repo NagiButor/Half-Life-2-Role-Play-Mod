@@ -22,6 +22,18 @@ public:
 	virtual void Activate();
 
 	virtual int UpdateTransmitState();
+	// Only set on a converted light_environment. Keep the reference
+	// separate from the entity's live angles, which change each tick.
+	void SetMapSun( const QAngle &angles, float hour )
+	{
+		m_flMapSunTime = hour;
+		m_flMapSunYaw = AngleNormalize( angles.y + 180.0f );
+		m_flMapSunAltitude = angles.x;
+	}
+	float MapSunTime() const { return m_flMapSunTime; }
+	float MapSunYaw() const { return m_flMapSunYaw; }
+	float MapSunAltitude() const { return m_flMapSunAltitude; }
+
 	// HL2RPM: world lighting/weather belongs to its map: never carried through a
 	// changelevel landmark (point entities are by default -> doubled suns and lamps)
 	virtual int ObjectCaps() { return BaseClass::ObjectCaps() & ~FCAP_ACROSS_TRANSITION; }
@@ -43,6 +55,9 @@ public:
 private:
 
 #ifdef GAME_DLL
+	float m_flMapSunTime;
+	float m_flMapSunYaw;
+	float m_flMapSunAltitude;
 	string_t m_str_Diff;
 	string_t m_str_Ambient_High;
 	string_t m_str_Ambient_Low;

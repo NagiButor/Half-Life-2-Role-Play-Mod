@@ -35,6 +35,7 @@ public:
 	bool IsAutomatic() const { return m_bAutomatic; }
 	float GetWindYaw() const { return m_flWindYaw; }
 	int GetSkyProfile() const { return m_iSkyProfile; }
+	bool IsCellArrival() const { return m_bCellArrival; }
 	bool IsSkyPresetLocked() const { return m_bSkyPresetLocked; }
 
 #ifdef GAME_DLL
@@ -49,6 +50,8 @@ public:
 	// HL2RPM: weather continuity across level transitions
 	void StoreWorldWeather();
 	bool ApplyWorldWeather();
+	void SnapshotCellWeather();
+	void ResumeCellWeather();
 
 	void SetWeather( int iPreset, float flTransitionSeconds );
 	void SetSkyProfile( int iProfile, float flTransitionSeconds );
@@ -79,6 +82,7 @@ private:
 	CNetworkVar( bool, m_bAutomatic );
 	CNetworkVar( float, m_flWindYaw );
 	CNetworkVar( int, m_iSkyProfile );				// index into s_SkyProfiles (0 = none / custom procedural)
+	CNetworkVar( bool, m_bCellArrival ); // transient. A landmark crossing, never a savegame load
 	CNetworkVar( bool, m_bSkyPresetLocked );		// true while using the map's initial skybox-matched cloud preset
 };
 

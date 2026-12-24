@@ -2,14 +2,21 @@
 //
 // Linear FP16 HDR Temporal Anti-Aliasing (hl2rpm_taa_ps30.fxc):
 //   STATIC "PASS" "0..1":
-//     0 = AAA TAA Resolve (Depth-Dilated Unjittered Velocity + 5-Tap Catmull-Rom
+//     0 = TAA resolve (Depth-Dilated Unjittered Velocity + 5-Tap Catmull-Rom
 //         History + Disocclusion Depth Check + Karis-Weighted YCoCg Variance Clip
 //         + Viewmodel/Sky Special Handling) -> ping-pong FP16 HDR history RT
-//     1 = Exact R32F Linear Depth History Copy (_rt_defProjDepth -> _rt_hl2rpm_taa_depth_prev)
+//     1 = LDR only: R32F linear depth history copy (_rt_defProjDepth -> _rt_hl2rpm_taa_depth_prev)
 //
 //=============================================================================//
 
 // STATIC: "PASS" "0..1"
+// DYNAMIC: "DEPTH_ALPHA" "0..1"
+// DYNAMIC: "COMPACT" "0..1"
+// DYNAMIC: "REPROJECT" "0..2"
+// SKIP: $REPROJECT && !$COMPACT
+// 0 includes moving surfaces, 1 camera motion only, 2 identical cameras.
+// SKIP: $COMPACT && (!$DEPTH_ALPHA || $PASS)
+// SKIP: $PASS && $DEPTH_ALPHA
 
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
@@ -35,14 +42,17 @@ sampler sHistory   : register( s1 ); // Previous frame resolved unjittered histo
 sampler sDepth     : register( s2 ); // Current frame full-res linear depth (R32F)
 sampler sPrevDepth : register( s3 ); // Previous frame full-res linear depth (R32F)
 sampler sNormals   : register( s4 ); // Current frame G-Buffer normals/meta (skybox flag)
+sampler sMotion    : register( s5 ); // Object displacement packed into the material RT
 
 const float3 g_vecViewOrigin     : register( c0 );  // Current camera origin
-const float4 g_matCurW2S[4]      : register( c1 );  // c1..c4:  Current UNJITTERED world -> screen tex UV
-const float4 g_matPrevW2S[4]     : register( c5 );  // c5..c8:  Previous UNJITTERED world -> screen tex UV
-const float4 g_vecPrevCamPos     : register( c9 );  // xyz = previous camera origin
-const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera unit forward
+const float4 g_matCurW2S[4]      : register( c1 );  // c1..c4: current unjittered projection. Row 2 = history texel.xy, raster jitter.zw
+const float4 g_matPrevW2S[4]     : register( c5 );  // c5..c8: previous unjittered projection. Row 2 carries object motion, detail and translation times render width.
+const float4 g_vecPrevCamPos     : register( c9 );  // xyz = previous camera origin, w = still frame confidence
+const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera unit forward, w = identical projection and origin
 const float4 g_vecTAAParams0     : register( c11 ); // x = static alpha, y = variance gamma, z = historyValid, w = isHDR
 const float4 g_vecTAAParams1     : register( c12 ); // xy = 1/w, 1/h, z = disocclusion rel tol, w = debug mode
+
+const float4 g_vecFrameSize : register( c13 ); // scene pixels.xy, history pixels.zw
 
 struct PS_INPUT
 {
@@ -50,10 +60,27 @@ struct PS_INPUT
 	float3 vecWorldRay : TEXCOORD1;
 };
 
+// Reproject and test the same surface on both frames. Snap alpha
+// reads to the display grid to avoid interpolating two unrelated depths.
+float HistoryZ( float2 uv )
+{
+#if DEPTH_ALPHA
+	const float2 texel = g_matCurW2S[2].xy;
+	const float2 snapped = ( floor( uv / texel ) + 0.5f ) * texel;
+	return tex2Dlod( sHistory, float4( snapped, 0, 0 ) ).a;
+#else
+	return tex2Dlod( sPrevDepth, float4( uv, 0, 0 ) ).x;
+#endif
+}
+
 float3 SanitizeColor( float3 c )
 {
+#if COMPACT
+	return saturate( c * ( 1.0f / 64.0f ) ) * 64.0f;
+#else
 	c = ( c >= 0.0f ) ? c : float3( 0.0f, 0.0f, 0.0f );
 	return min( c, float3( 64.0f, 64.0f, 64.0f ) );
+#endif
 }
 
 float TAALuma( float3 c )
@@ -65,24 +92,26 @@ float TAALuma( float3 c )
 // prevents bright specular highlights / fireflies from dominating temporal accumulation or causing flicker.
 float3 ToWorkingSpace( float3 c )
 {
-	if ( g_vecTAAParams0.w > 0.5f )
-		return c / ( 1.0f + TAALuma( c ) );
-	return c;
+#if !COMPACT
+	if ( g_vecTAAParams0.w <= 0.5f ) return c;
+#endif
+	return c / ( 1.0f + TAALuma( c ) );
 }
 
 float3 FromWorkingSpace( float3 c )
 {
-	if ( g_vecTAAParams0.w > 0.5f )
-		return c / max( 1.0f - TAALuma( c ), 0.015f );
-	return saturate( c );
+#if !COMPACT
+	if ( g_vecTAAParams0.w <= 0.5f ) return saturate( c );
+#endif
+	return c / max( 1.0f - TAALuma( c ), 0.015f );
 }
 
 float3 RGBToYCoCg( float3 rgb )
 {
 	return float3(
-		 0.25f * rgb.r + 0.50f * rgb.g + 0.25f * rgb.b,
-		 0.50f * rgb.r                 - 0.50f * rgb.b,
-		-0.25f * rgb.r + 0.50f * rgb.g - 0.25f * rgb.b );
+		dot( rgb, float3( 0.25f, 0.5f, 0.25f ) ),
+		dot( rgb, float3( 0.5f, 0.0f, -0.5f ) ),
+		dot( rgb, float3( -0.25f, 0.5f, -0.25f ) ) );
 }
 
 float3 YCoCgToRGB( float3 ycocg )
@@ -110,32 +139,43 @@ float3 ClipAABB( float3 aabbMin, float3 aabbMax, float3 center, float3 history )
 // preserves crisp high-frequency textures during camera motion instead of bilinear smearing.
 float3 SampleHistoryCatmullRom( float2 uv, float2 texel )
 {
-	const float2 texSize = 1.0f / texel;
+	const float2 texSize = g_vecFrameSize.zw;
 	const float2 samplePos = uv * texSize;
 	const float2 texPos1 = floor( samplePos - 0.5f ) + 0.5f;
 	const float2 f = samplePos - texPos1;
 
-	const float2 w0 = f * ( -0.5f + f * ( 1.0f - 0.5f * f ) );
-	const float2 w1 = 1.0f + f * f * ( -2.5f + 1.5f * f );
+	// The sum of the inner cubic weights is 1 + f*(1-f)/2. All of
+	// the outer weights and the normalization share this factor.
+	const float2 outer = 0.5f * f * ( 1.0f - f );
+	const float2 w0 = outer * ( f - 1.0f );
+	const float2 w3 = -outer * f;
+	const float2 w12 = 1.0f + outer;
 	const float2 w2 = f * ( 0.5f + f * ( 2.0f - 1.5f * f ) );
-	const float2 w3 = f * f * ( -0.5f + 0.5f * f );
+	const float2 offset12 = w2 / w12;
 
-	const float2 w12 = w1 + w2;
-	const float2 offset12 = w2 / max( w12, 1e-4f );
-
-	const float2 texPos0  = clamp( ( texPos1 - 1.0f ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
-	const float2 texPos3  = clamp( ( texPos1 + 2.0f ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
-	const float2 texPos12 = clamp( ( texPos1 + offset12 ) * texel, 0.5f * texel, 1.0f - 0.5f * texel );
+	// Both FP16 history textures use CLAMPS|CLAMPT. All history values
+	// were range-checked before storage, so only clamp the reconstruction.
+	const float2 texPos0  = ( texPos1 - 1.0f ) * texel;
+	const float2 texPos3  = ( texPos1 + 2.0f ) * texel;
+	const float2 texPos12 = ( texPos1 + offset12 ) * texel;
 
 	float3 result = 0.0f;
-	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos0.y,  0.0f, 0.0f ) ).rgb ) * ( w12.x * w0.y  );
-	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos0.x,  texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w0.x  * w12.y );
-	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w12.x * w12.y );
-	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos3.x,  texPos12.y, 0.0f, 0.0f ) ).rgb ) * ( w3.x  * w12.y );
-	result += SanitizeColor( tex2Dlod( sHistory, float4( texPos12.x, texPos3.y,  0.0f, 0.0f ) ).rgb ) * ( w12.x * w3.y  );
+	result += tex2Dlod( sHistory, float4( texPos12.x, texPos0.y,  0.0f, 0.0f ) ).rgb * ( w12.x * w0.y  );
+	result += tex2Dlod( sHistory, float4( texPos0.x,  texPos12.y, 0.0f, 0.0f ) ).rgb * ( w0.x  * w12.y );
+	const float3 central = tex2Dlod( sHistory, float4( texPos12.xy, 0.0f, 0.0f ) ).rgb;
+	result += central * ( w12.x * w12.y );
+	result += tex2Dlod( sHistory, float4( texPos3.x,  texPos12.y, 0.0f, 0.0f ) ).rgb * ( w3.x  * w12.y );
+	result += tex2Dlod( sHistory, float4( texPos12.x, texPos3.y,  0.0f, 0.0f ) ).rgb * ( w12.x * w3.y  );
 
-	const float wNorm = ( w12.x * w0.y ) + ( w0.x * w12.y ) + ( w12.x * w12.y ) + ( w3.x * w12.y ) + ( w12.x * w3.y );
-	return max( result / max( wNorm, 1e-4f ), 0.0f );
+	float3 cubic = result / ( 1.0f - outer.x * outer.y );
+#if COMPACT
+	// Bound the negative cubic lobes where a very dark silhouette
+	// crosses HDR sky. Retain the cubic response on textured surfaces.
+	float span = abs( TAALuma( cubic - central ) ) / ( TAALuma( central ) + 0.004f );
+	float limit = saturate( ( span - 0.17f ) * 3.0f );
+	cubic = lerp( cubic, central, 0.62f * limit );
+#endif
+	return SanitizeColor( cubic );
 }
 
 float2 ProjectUnjittered( float4 matW2S[4], float4 p4, out float outW )
@@ -147,45 +187,103 @@ float2 ProjectUnjittered( float4 matW2S[4], float4 p4, out float outW )
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	const float2 uv = In.vTexCoord;
+	const float2 displayUV = In.vTexCoord;
 	const float2 texel = g_vecTAAParams1.xy;
+	const float2 historyTexel = g_matCurW2S[2].xy;
+#if DEPTH_ALPHA
+	// Reconstruct on the display grid. The nearest jittered *source*
+	// sample supplies a matched set of colour, depth and metadata. A
+	// bilinear lookup here would mix surfaces before the depth test.
+	const float2 jitter = g_matCurW2S[2].zw;
+	const float2 pixel = displayUV * g_vecFrameSize.xy - jitter;
+	const float2 displacement = frac( pixel ) - 0.5f;
+	const float2 uv = ( pixel - displacement ) * texel;
+	const bool upsample = historyTexel.x < 0.9999f * texel.x;
+#else
+	const float2 uv = displayUV;
+#endif
 	// Screen-space ray derivatives hoisted ahead of all dynamic branches
 	const float3 dRayDx = ddx( In.vecWorldRay );
 	const float3 dRayDy = ddy( In.vecWorldRay );
 
 	const float3 curM_lin = SanitizeColor( tex2Dlod( sScene, float4( uv, 0.0f, 0.0f ) ).rgb );
 
+	const float dC = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
+#if DEPTH_ALPHA
+	float depthOut = min( dC, 65504.0f );
+#else
+	const float depthOut = 1.0f;
+#endif
+
 	// First frame / teleport / RT reset: seed history cleanly with current frame
 	[branch]
 	if ( g_vecTAAParams0.z < 0.5f )
-		return float4( curM_lin, 1.0f );
+		return float4( curM_lin, depthOut );
 
 	// 1. Depth-Dilated Closest Depth (center + 4 diagonal corners):
 	//    Ensures foreground silhouettes (pipes, railings, poles) own their motion vector cleanly!
-	const float dC = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
 	const bool bIsViewmodel = ( dC > 0.1f && dC < 2.5f );
 
+	float coverageEdge = 0.0f;
 	float bestDepth = dC;
 	float2 bestOff = float2( 0.0f, 0.0f );
 	if ( !bIsViewmodel )
 	{
-		const float dNW = tex2Dlod( sDepth, float4( uv + float2( -texel.x, -texel.y ), 0.0f, 0.0f ) ).x;
-		const float dNE = tex2Dlod( sDepth, float4( uv + float2(  texel.x, -texel.y ), 0.0f, 0.0f ) ).x;
-		const float dSW = tex2Dlod( sDepth, float4( uv + float2( -texel.x,  texel.y ), 0.0f, 0.0f ) ).x;
-		const float dSE = tex2Dlod( sDepth, float4( uv + float2(  texel.x,  texel.y ), 0.0f, 0.0f ) ).x;
+		float4 d;
+		d.x = tex2Dlod( sDepth, float4( uv - texel, 0, 0 ) ).x;
+		d.y = tex2Dlod( sDepth, float4( uv + float2( texel.x, -texel.y ), 0, 0 ) ).x;
+		d.z = tex2Dlod( sDepth, float4( uv + float2( -texel.x, texel.y ), 0, 0 ) ).x;
+		d.w = tex2Dlod( sDepth, float4( uv + texel, 0, 0 ) ).x;
 
-		// Prefer closest valid WORLD surface (>= 2.5); ignore sky (<= 0.1) and viewmodel (< 2.5)
-		if ( dNW >= 2.5f && ( bestDepth <= 0.1f || dNW < bestDepth ) ) { bestDepth = dNW; bestOff = float2( -1.0f, -1.0f ); }
-		if ( dNE >= 2.5f && ( bestDepth <= 0.1f || dNE < bestDepth ) ) { bestDepth = dNE; bestOff = float2(  1.0f, -1.0f ); }
-		if ( dSW >= 2.5f && ( bestDepth <= 0.1f || dSW < bestDepth ) ) { bestDepth = dSW; bestOff = float2( -1.0f,  1.0f ); }
-		if ( dSE >= 2.5f && ( bestDepth <= 0.1f || dSE < bestDepth ) ) { bestDepth = dSE; bestOff = float2(  1.0f,  1.0f ); }
+		// A thin foreground sample can move from centre to corner on the
+		// next jitter phase. Use the nearest *world* depth on both frames.
+		// Break ties in centre / NW / NE / SW / SE order.
+		d = ( d < 2.5f ) ? 1e8f : d;
+		float2 pair = min( d.xz, d.yw );
+		float nearest = min( pair.x, pair.y );
+		float centre = dC > 0.1f ? dC : 1e8f;
+		float farthest = max( centre, max( max( d.x, d.y ), max( d.z, d.w ) ) );
+		float nearZ = min( nearest, centre );
+		coverageEdge = saturate( ( farthest - nearZ ) / max( nearZ * 0.12f, 4.0f ) - 0.50f );
+		float2 side = ( d.xz <= d.yw ) ? -1.0f : 1.0f;
+		float2 offset = pair.x <= pair.y ? float2( side.x, -1 ) : float2( side.y, 1 );
+		bestOff = nearest < centre ? offset : 0.0f;
+		bestDepth = nearest < centre ? nearest : dC;
+#if DEPTH_ALPHA
+		depthOut = min( bestDepth, 65504.0f );
+#endif
 	}
 
 	const float2 bestUV = uv + bestOff * texel;
-	const float4 nMeta = tex2Dlod( sNormals, float4( bestUV, 0.0f, 0.0f ) );
-	int iModel;
-	bool bHL, bBody, bSkybox;
-	UnpackGBufferMeta( nMeta.a, iModel, bHL, bBody, bSkybox );
+	float3 deltaWorld = 0;
+	bool moving = false;
+#if DEPTH_ALPHA && REPROJECT == 0
+	[branch] if ( g_matPrevW2S[2].x > 0.5f && bestDepth >= 2.5f )
+	{
+		float4 raw = tex2Dlod( sMotion, float4( bestUV, 0, 0 ) );
+		float4 code = abs( raw * 65535.0f - floor( raw * 255.0f + 0.5f ) * 257.0f );
+		moving = abs( code.w - 8.0f ) < 0.75f && all( code.xyz > 0.5f ) && !bIsViewmodel;
+		float3 q = ( code.xyz - 64.0f ) / 224.0f;
+		deltaWorld = q * abs( q ) * bestDepth;
+	}
+#endif
+	#if REPROJECT == 0
+	const bool fixedCamera = g_vecPrevCamFwd.w > 0.5f;
+#else
+	const bool fixedCamera = ( REPROJECT == 2 );
+#endif
+	bool bSkybox = false;
+	[branch] if ( !fixedCamera || moving )
+	{
+		const float meta = tex2Dlod( sNormals, float4( bestUV, 0, 0 ) ).a;
+		bSkybox = frac( ( meta * 255.0f + 0.5f ) * ( 1.0f / 64.0f ) ) >= 0.5f;
+	}
+
+	// The sky pass can legitimately leave the material RT unwritten.
+	// Depth and the sky bit determine ownership before consuming it.
+	moving = moving && !bSkybox;
+	deltaWorld = moving ? deltaWorld : 0.0f;
+	const bool stationary = fixedCamera && !moving;
 
 	// 2. Exact Unjittered Reprojection (zero camera-static swimming!)
 	float2 velocity = float2( 0.0f, 0.0f );
@@ -193,92 +291,114 @@ float4 main( const PS_INPUT In ) : COLOR
 	float3 worldPosP = g_vecViewOrigin;
 	const bool bIsSky = ( bestDepth <= 0.1f ) || bSkybox;
 
-	if ( bIsViewmodel )
+	[branch] if ( bIsViewmodel || stationary )
 	{
-		// First-person weapon is camera-locked (screen-stationary)
+		// Without camera motion, keep the exact texel even far from
+		// the map origin. Disocclusion is still tested below.
 		velocity = float2( 0.0f, 0.0f );
-	}
-	else if ( bIsSky )
-	{
-		// Pure rotation reprojection (w = 0 cancels camera translation automatically!)
-		const float4 dir4 = float4( In.vecWorldRay, 0.0f );
-		float wCur, wPrev;
-		const float2 uCur  = ProjectUnjittered( g_matCurW2S,  dir4, wCur  );
-		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, dir4, wPrev );
-		if ( wCur > 1e-4f && wPrev > 1e-4f )
-			velocity = uCur - uPrev;
-		else
-			bProjValid = false;
 	}
 	else
 	{
-		const float3 bestRay = In.vecWorldRay + dRayDx * bestOff.x + dRayDy * bestOff.y;
+		const float2 rayOffset = ( bestUV - displayUV ) * g_vecFrameSize.zw;
+		const float3 bestRay = In.vecWorldRay + dRayDx * rayOffset.x + dRayDy * rayOffset.y;
 		worldPosP = g_vecViewOrigin + bestRay * bestDepth;
-		const float4 p4 = float4( worldPosP, 1.0f );
+		// Direction (w=0) ignores translation for sky pixels. Share the
+		// projection path across the silhouette instead of branching twice.
+		const float4 samplePoint = bIsSky ? float4( In.vecWorldRay, 0.0f ) : float4( worldPosP, 1.0f );
 		float wCur, wPrev;
-		const float2 uCur  = ProjectUnjittered( g_matCurW2S,  p4, wCur  );
-		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, p4, wPrev );
-		if ( wCur > 0.5f && wPrev > 0.5f )
-			velocity = uCur - uPrev;
-		else
-			bProjValid = false;
+		const float2 uCur = ProjectUnjittered( g_matCurW2S, samplePoint, wCur );
+		float4 prevSample = samplePoint + float4( deltaWorld, 0 );
+		worldPosP += deltaWorld;
+		const float2 uPrev = ProjectUnjittered( g_matPrevW2S, prevSample, wPrev );
+		bProjValid = min( wCur, wPrev ) > ( bIsSky ? 1e-4f : 0.5f );
+		velocity = uCur - uPrev;
 	}
 
-	const float2 historyUV = uv - velocity;
+	const float2 historyUV = displayUV - velocity;
 	const bool bInBounds = bProjValid && all( historyUV >= 0.0005f ) && all( historyUV <= 0.9995f );
 
 	// Debug mode 1: visualize motion vectors
 	[branch]
+	if ( g_vecTAAParams1.w > 2.5f )
+		return float4( moving ? 1.0f : 0.0f, abs( velocity * g_vecFrameSize.xy ) * 0.1f, depthOut );
+	[branch]
 	if ( g_vecTAAParams1.w > 0.5f && g_vecTAAParams1.w < 1.5f )
-		return float4( abs( velocity / texel ) * 0.12f, bInBounds ? 0.0f : 1.0f, 1.0f );
+		return float4( abs( velocity * g_vecFrameSize.xy ) * 0.12f, bInBounds ? 0.0f : 1.0f, depthOut );
 
 	if ( !bInBounds )
-		return float4( curM_lin, 1.0f );
+		return float4( curM_lin, depthOut );
 
 	// 3. Disocclusion & Moving-Object Rejection via Previous-Frame Linear Depth
 	//    Check full 3x3 neighborhood (+-1.25 px) around historyUV so +-0.5 px Halton jitter
 	//    across static/moving silhouettes NEVER falsely triggers disocclusion right on the edge!
 	float disocc = 0.0f;
-	const float2 velPx = velocity / texel;
+	const float2 velPx = velocity * g_vecFrameSize.xy;
 	const float speedPx = length( velPx );
 	if ( !bIsViewmodel && !bIsSky )
 	{
-		const float prevExpectedZ = dot( worldPosP - g_vecPrevCamPos.xyz, g_vecPrevCamFwd.xyz );
+		const float prevExpectedZ = stationary ? bestDepth : dot( worldPosP - g_vecPrevCamPos.xyz, g_vecPrevCamFwd.xyz );
 		const float zTol = max( prevExpectedZ * g_vecTAAParams1.z, 3.0f );
 
-		const float pz0 = tex2Dlod( sPrevDepth, float4( historyUV, 0.0f, 0.0f ) ).x;
-		float minErr = ( pz0 >= 2.5f ) ? abs( prevExpectedZ - pz0 ) : 1e6f;
-		[branch]
-		if ( minErr > zTol )
+#if DEPTH_ALPHA
+		// One snap for the whole cross. History contains the same dilated
+		// depth as bestDepth, so most pixels need just the centre tap.
+		const float2 centreUV = ( floor( historyUV * g_vecFrameSize.zw ) + 0.5f ) * historyTexel;
+		const float pz0 = tex2Dlod( sHistory, float4( centreUV, 0, 0 ) ).a;
+		float minErr = abs( prevExpectedZ - pz0 );
+		[branch] if ( minErr > zTol )
 		{
-			const float2 dOff = texel * 1.25f;
-			const float pz1 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x,  0.0f   ) ), 0.0f, 0.0f ) ).x;
-			const float pz2 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x,  0.0f   ) ), 0.0f, 0.0f ) ).x;
-			const float pz3 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  0.0f,    dOff.y ) ), 0.0f, 0.0f ) ).x;
-			const float pz4 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  0.0f,   -dOff.y ) ), 0.0f, 0.0f ) ).x;
-			const float pz5 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x,  dOff.y ) ), 0.0f, 0.0f ) ).x;
-			const float pz6 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x,  dOff.y ) ), 0.0f, 0.0f ) ).x;
-			const float pz7 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2(  dOff.x, -dOff.y ) ), 0.0f, 0.0f ) ).x;
-			const float pz8 = tex2Dlod( sPrevDepth, float4( saturate( historyUV + float2( -dOff.x, -dOff.y ) ), 0.0f, 0.0f ) ).x;
-			if ( pz1 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz1 ) );
-			if ( pz2 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz2 ) );
-			if ( pz3 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz3 ) );
-			if ( pz4 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz4 ) );
-			if ( pz5 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz5 ) );
-			if ( pz6 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz6 ) );
-			if ( pz7 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz7 ) );
-			if ( pz8 >= 2.5f ) minErr = min( minErr, abs( prevExpectedZ - pz8 ) );
+			float4 crossZ;
+			const float2 dx = float2( historyTexel.x, 0 );
+			const float2 dy = float2( 0, historyTexel.y );
+			crossZ.x = tex2Dlod( sHistory, float4( centreUV + dx, 0, 0 ) ).a;
+			crossZ.y = tex2Dlod( sHistory, float4( centreUV - dx, 0, 0 ) ).a;
+			crossZ.z = tex2Dlod( sHistory, float4( centreUV + dy, 0, 0 ) ).a;
+			crossZ.w = tex2Dlod( sHistory, float4( centreUV - dy, 0, 0 ) ).a;
+			float4 err = abs( crossZ - prevExpectedZ );
+			float2 e = min( err.xy, err.zw );
+			minErr = min( minErr, min( e.x, e.y ) );
+#if !COMPACT
+			float4 diagZ;
+			diagZ.x = tex2Dlod( sHistory, float4( centreUV + dx + dy, 0, 0 ) ).a;
+			diagZ.y = tex2Dlod( sHistory, float4( centreUV - dx + dy, 0, 0 ) ).a;
+			diagZ.z = tex2Dlod( sHistory, float4( centreUV + dx - dy, 0, 0 ) ).a;
+			diagZ.w = tex2Dlod( sHistory, float4( centreUV - dx - dy, 0, 0 ) ).a;
+			err = abs( diagZ - prevExpectedZ );
+			e = min( err.xy, err.zw );
+			minErr = min( minErr, min( e.x, e.y ) );
+#endif
 		}
+#else
+		const float pz0 = HistoryZ( historyUV );
+		float minErr = abs( prevExpectedZ - pz0 );
+		[branch] if ( minErr > zTol )
+		{
+			const float2 dx = float2( texel.x, 0 );
+			const float2 dy = float2( 0, texel.y );
+			minErr = min( minErr, abs( prevExpectedZ - HistoryZ( historyUV + dx ) ) );
+			minErr = min( minErr, abs( prevExpectedZ - HistoryZ( historyUV - dx ) ) );
+			minErr = min( minErr, abs( prevExpectedZ - HistoryZ( historyUV + dy ) ) );
+			minErr = min( minErr, abs( prevExpectedZ - HistoryZ( historyUV - dy ) ) );
+		}
+#endif
 		const float rawDisocc = saturate( ( minErr - zTol ) / max( zTol * 1.5f, 3.0f ) );
-		// On a static camera, only reject when an actual moving object shifts depth far outside 3x3 tolerance
-		const float staticGate = max( saturate( speedPx * 0.75f ), step( zTol * 2.5f, minErr ) );
-		disocc = rawDisocc * staticGate;
+		// A shifted coverage test at a discontinuity is not necessarily
+		// motion. Keep the hard rejection for newly exposed backgrounds.
+		const float entering = pz0 < 0.1f || pz0 > prevExpectedZ + zTol ? coverageEdge : 0.0f;
+		disocc = rawDisocc * ( 1.0f - entering * saturate( 0.96f - 0.24f * speedPx ) );
+#if COMPACT
+		// Rotation moves the entire image. Only parallax and object motion
+		// uncover surfaces behind subpixel geometry.
+		float parallaxPx = g_matPrevW2S[2].z / max( bestDepth, 2.5f );
+		float coherence = saturate( 1.20f - parallaxPx - 0.22f * speedPx );
+		disocc *= 1.0f - coverageEdge * coherence;
+#endif
 	}
 
 	// Debug mode 2: visualize disocclusion / history rejection (red = rejected)
 	[branch]
 	if ( g_vecTAAParams1.w > 1.5f )
-		return float4( disocc, 1.0f - disocc, bIsViewmodel ? 1.0f : 0.0f, 1.0f );
+		return float4( disocc, 1.0f - disocc, bIsViewmodel ? 1.0f : 0.0f, depthOut );
 
 	// 4. 3x3 Neighborhood Statistics in Karis-Weighted YCoCg Space (Salvi 2016 Variance Clipping)
 	const float3 cTL = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2( -texel.x, -texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
@@ -291,6 +411,15 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 cBC = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  0.0f,     texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
 	const float3 cBR = RGBToYCoCg( ToWorkingSpace( SanitizeColor( tex2Dlod( sScene, float4( uv + float2(  texel.x,  texel.y ), 0.0f, 0.0f ) ).rgb ) ) );
 
+#if COMPACT
+	// The five-tap resolve keeps a channel box around the neighbourhood.
+	// A thin wire can occupy just one member of the cross. At a depth
+	// edge it is safer to preserve that support than to shrink all three
+	// axes when only chroma changes.
+	const float3 minBox = min( cMC, min( min( cTC, cBC ), min( cML, cMR ) ) );
+	const float3 maxBox = max( cMC, max( max( cTC, cBC ), max( cML, cMR ) ) );
+	const float3 m1 = ( cTC + cML + cMC + cMR + cBC ) * 0.2f;
+#else
 	const float3 m1 = ( cTL + cTC + cTR + cML + cMC + cMR + cBL + cBC + cBR ) * ( 1.0f / 9.0f );
 	const float3 m2 = ( cTL*cTL + cTC*cTC + cTR*cTR + cML*cML + cMC*cMC + cMR*cMR + cBL*cBL + cBC*cBC + cBR*cBR ) * ( 1.0f / 9.0f );
 	const float3 sigma = sqrt( max( m2 - m1 * m1, 0.0f ) );
@@ -302,12 +431,14 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 maxBox = max( maxCross, max( max( cTL, cTR ), max( cBL, cBR ) ) );
 	const float3 softMin = 0.5f * ( minCross + minBox );
 	const float3 softMax = 0.5f * ( maxCross + maxBox );
+#endif
 
-	const float motionT = saturate( speedPx * 0.14f );
+	const float motionT = saturate( speedPx * ( moving ? 0.035f : 0.14f ) );
 	const float strictT = max( motionT, disocc );
 
 	// Static edges use full 3x3 AABB so 16-sample Halton supersampling builds smooth sub-pixel gradients
 	// without clipping away the silhouette blend; motion/disocclusion/viewmodel smoothly tighten to Salvi variance box!
+#if !COMPACT
 	float gamma = lerp( g_vecTAAParams0.y, 0.85f, strictT );
 	if ( bIsViewmodel )
 		gamma = min( gamma, 0.85f );
@@ -317,17 +448,39 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float clampBlend = bIsViewmodel ? 1.0f : saturate( strictT * 1.5f );
 	const float3 vMin = lerp( minBox, varMin, clampBlend );
 	const float3 vMax = lerp( maxBox, varMax, clampBlend );
+#endif
 
 	// 5. Crisp 5-Tap Catmull-Rom History Fetch (fast 1-tap when completely static!)
 	float3 histLin;
 	[branch]
-	if ( speedPx < 0.02f )
+	if ( speedPx < 0.01f )
 		histLin = SanitizeColor( tex2Dlod( sHistory, float4( historyUV, 0.0f, 0.0f ) ).rgb );
 	else
-		histLin = SampleHistoryCatmullRom( historyUV, texel );
+		histLin = SampleHistoryCatmullRom( historyUV, historyTexel );
 
 	const float3 histYCoCgRaw = RGBToYCoCg( ToWorkingSpace( histLin ) );
-	const float3 histYCoCg = ClipAABB( vMin, vMax, m1, histYCoCgRaw );
+	// Near a fence or a leaf, one almost constant chroma channel used to
+	// clamp *all* channels back to this frame. Bound each one separately
+	// where there is evidence of multiple surfaces. Smooth interiors and
+	// viewmodels retain the tighter ray-to-box clipping.
+	const float support = coverageEdge * ( 1.0f - disocc ) * ( 1.0f - 0.6f * motionT );
+#if COMPACT
+	const float3 range = maxBox - minBox;
+	float clipT = bIsViewmodel ? 0.48f : strictT * 0.29f;
+	float3 margin = ( 0.16f * range + 0.005f + 0.025f * maxBox.x ) *
+		( 1.0f - strictT ) * ( 0.12f + 0.88f * coverageEdge ) * g_vecTAAParams0.y;
+	// A wire or needle can miss all five colour taps even when the
+	// depth diagonals still straddle its silhouette. Keep a wider box
+	// for that case. Restore strict clipping during fast movement.
+	const float widen = support * saturate( 1.48f - 0.28f * speedPx );
+	margin += widen * float3( 0.088f, 0.011f, 0.011f );
+	const float3 histYCoCg = clamp( histYCoCgRaw, lerp( minBox, m1, clipT ) - margin,
+		lerp( maxBox, m1, clipT ) + margin );
+#else
+	const float3 margin = ( maxBox - minBox ) * 0.05f + ( 0.0015f + 0.008f * maxBox.x );
+	const float3 boxed = clamp( histYCoCgRaw, vMin - margin, vMax + margin );
+	const float3 histYCoCg = lerp( ClipAABB( vMin, vMax, m1, histYCoCgRaw ), boxed, support );
+#endif
 
 	// 6. Subpixel-Aware Adaptive Blend Weight (alpha)
 	//    Static camera: ~0.08..0.10 (10-12 frame Halton accumulation = 8x-16x SSAA quality!)
@@ -342,10 +495,48 @@ float4 main( const PS_INPUT In ) : COLOR
 	// bias slightly toward stability so thin pipe gaps & wires never shimmer.
 	const float lumaDiff = abs( cMC.x - histYCoCg.x ) / max( max( cMC.x, histYCoCg.x ), 0.15f );
 	const float stableBias = ( 1.0f - saturate( lumaDiff * 2.5f ) ) * ( 1.0f - motionT ) * ( 1.0f - disocc );
-	alpha *= lerp( 1.0f, 0.75f, stableBias );
+	alpha *= 1.0f - 0.25f * max( stableBias, support );
+	// Let a stationary scene converge after a few jitter cycles. Depth
+	// changes and content outside the neighbourhood retain a fast reset.
+	const float steady = moving ? 0.0f : g_vecPrevCamPos.w * ( 1.0f - disocc );
+	if ( !bIsViewmodel )
+		alpha *= 1.0f - steady * ( 0.36f + 0.38f * coverageEdge );
 
-	const float3 resolvedYCoCg = lerp( histYCoCg, cMC, saturate( alpha ) );
+#if DEPTH_ALPHA
+	if ( upsample )
+	{
+		// Normalized radial reconstruction weight. Reuse nearer subpixel
+		// samples for longer, but keep fast response at actual disocclusion.
+#if COMPACT
+		float kernel = 2.78f * exp2( -12.4f * dot( displacement, displacement ) );
+#else
+		float kernel = 1.94f * exp2( -6.8f * dot( displacement, displacement ) );
+#endif
+		float trust = saturate( 1.0f - 0.6f * motionT - disocc );
+		alpha *= lerp( 1.0f, kernel, trust );
+	}
+#endif
+	float3 current = cMC;
+#if COMPACT
+	// The history buffer already matches the screen. Reuse our five source
+	// taps here instead of running a separate post filter over all pixels.
+	// Sharpen only the arriving sample; sharpening history causes feedback.
+	if ( upsample )
+	{
+		float gain = 1.72f * g_matPrevW2S[2].y;
+		float detail = ( cMC.x - m1.x ) * gain;
+		float gate = ( 1.0f - 0.78f * coverageEdge ) * ( 1.0f - disocc );
+		// Strong local contrast needs less sharpening. In particular avoid
+		// amplifying the grain in the coarse, scanned concrete textures.
+		gate *= saturate( ( 0.53f * m1.x + 0.002f ) / ( range.x + 0.002f ) );
+		// Inverse tone weighting has a pole at luminance 1. Keep
+		// highlights below it, including on saturated bloom edges.
+		float highlight = 0.28f / ( 1.0f + TAALuma( curM_lin ) );
+		current.x += gate * clamp( detail, -0.14f * cMC.x, min( 0.18f * cMC.x, highlight ) );
+	}
+#endif
+	const float3 resolvedYCoCg = lerp( histYCoCg, current, saturate( alpha ) );
 	const float3 resolvedLin = FromWorkingSpace( YCoCgToRGB( resolvedYCoCg ) );
-	return float4( SanitizeColor( resolvedLin ), 1.0f );
+	return float4( SanitizeColor( resolvedLin ), depthOut );
 }
 #endif

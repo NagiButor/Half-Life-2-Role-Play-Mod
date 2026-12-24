@@ -22,7 +22,8 @@ bool DeferredWorldMesh_AlsoEngine();
 // Draws what casts a shadow in the current view (the view pushed - its frustum is the engine's
 // current one - and the render stage the shadow pass). False = no meshes for this map: the
 // caller draws the world the engine's way.
-bool DeferredWorldMesh_DrawShadowCasters();
+class CDeferredShadowReceivers;
+bool DeferredWorldMesh_DrawShadowCasters( const CDeferredShadowReceivers *pReceivers, bool bOrtho );
 // HL2RPM Forward+: draws static world + displacement shadow casters via SDK_DepthWrite
 // ($color_depth 0; opaque batch uses one shared SDK_DepthWrite material, each alpha-tested
 // material lazily caches one SDK_DepthWrite clone preserving $basetexture/$alphatest/$nocull).
@@ -62,5 +63,7 @@ struct WorldOccluder_t
 };
 // (NULL while there is no map; the list lives until the map is left)
 const WorldOccluder_t *DeferredWorldMesh_GetOccluders( int &nCount );
+unsigned int DeferredWorldMesh_OccluderRevision();
+float DeferredWorldMesh_PanoramaBase( const Vector &skyEye );
 
 #endif // DEFERRED_WORLDMESH_H

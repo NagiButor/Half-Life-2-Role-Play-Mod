@@ -25,6 +25,8 @@
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
 
+static ConVar r_deferred_panorama_mid( "r_deferred_panorama_mid", "1", 0,
+	"Amount of atmospheric light on middle distance cards", true, 0.0f, true, 2.0f );
 static ConVar r_deferred_unlitfx_hdr_gain( "r_deferred_unlitfx_hdr_gain", "0.70", 0,
 	"HL2RPM: linear HDR intensity scale for additive 3D UnlitGeneric effects (sparks, halos, muzzleflashes)", true, 0.05f, true, 4.0f );
 static ConVar r_deferred_unlitfx_hdr_alpha_exp( "r_deferred_unlitfx_hdr_alpha_exp", "1.45", 0,
@@ -37,6 +39,8 @@ static ConVar r_deferred_unlitfx_vm_feather( "r_deferred_unlitfx_vm_feather", "0
 BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( PANORAMAGAIN, SHADER_PARAM_TYPE_FLOAT, "0", "Mountain card HDR scale" )
+		SHADER_PARAM( MIDRANGE, SHADER_PARAM_TYPE_BOOL, "0", "Foreground ridge with authored transparency" )
 		SHADER_PARAM( HDRCOLORSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "hdr color scale" )
 	END_SHADER_PARAMS
 
@@ -64,7 +68,7 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		if ( pShaderAPI != NULL && pShaderShadow == NULL )
 		{
@@ -193,6 +197,34 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 				vCol[1] *= vCol[3];
 				vCol[2] *= vCol[3];
 			}
+			float panorama[4] = {};
+			if ( params[PANORAMAGAIN]->IsDefined() && params[PANORAMAGAIN]->GetFloatValue() > 0 && GetDeferredExt() )
+			{
+				const Vector4D &mist = GetDeferredExt()->GetWeatherData().vecPanorama;
+				pShaderAPI->SetPixelShaderConstant( 33, GetDeferredExt()->GetWeatherData().vecCameraParams.Base(), 1, true );
+				panorama[0] = mist.x;
+				panorama[1] = mist.y;
+				panorama[2] = mist.z;
+				panorama[3] = mist.w;
+				if ( mist.w > 0.0f )
+				{
+					// Gain converts the authored texture only. The backing
+					// colour and haze are already in scene-linear radiance.
+					const float scale = params[PANORAMAGAIN]->GetFloatValue();
+					for ( int i = 0; i < 3; ++i )
+						vCol[i] *= scale;
+					if ( params[MIDRANGE]->IsDefined() && params[MIDRANGE]->GetIntValue() )
+					{
+						// A negative transmission distinguishes the intermediate layer.
+						// It has no lower-edge gap to fill and must retain its alpha.
+						panorama[3] = -mist.w;
+						for ( int i = 0; i < 3; ++i )
+							panorama[i] *= r_deferred_panorama_mid.GetFloat();
+					}
+				}
+			}
+			pShaderAPI->SetPixelShaderConstant( 32, panorama, 1, true );
+
 			pShaderAPI->SetPixelShaderConstant( 0, vCol, 1 );
 
 			if ( IsHDREnabled() )

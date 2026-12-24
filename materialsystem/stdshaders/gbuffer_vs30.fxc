@@ -1,3 +1,4 @@
+// STATIC:		"DECALMODE"				"0..2"
 // STATIC:		"MODEL"					"0..1"
 // STATIC:		"TANGENTSPACE"			"0..1"
 // STATIC:		"MORPHING_VTEX"			"0..1"
@@ -10,6 +11,11 @@
 // DYNAMIC:		"SKINNING"				"0..1"
 // DYNAMIC:		"MORPHING"				"0..1"
 
+// DYNAMIC:		"STATIC_LIGHT"			"0..1"
+
+// SKIP:		$DECALMODE && ($MULTIBLEND || $BUMPMAP2 || $BLENDMODULATE || $STATIC_LIGHT)
+// SKIP:		($DECALMODE == 2) && $MODEL
+// SKIP:		!$MODEL && $STATIC_LIGHT && ($MULTIBLEND || $BUMPMAP2 || $BLENDMODULATE)
 // SKIP:		!$BUMPMAP2 && !$MULTIBLEND && $BLENDMODULATE
 // SKIP:		$MODEL && $BUMPMAP2
 
@@ -18,19 +24,37 @@
 // SKIP:		!$MODEL && $TREESWAY
 
 #include "common_vs_fxc.h"
+#include "deferred_model_vs.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_sway_fxc.h"
 
 static const bool g_bSkinning		= SKINNING ? true : false;
 
+// VERTEX_SHADER_SHADER_SPECIFIC_CONST_13..14 follow the last bone slot.
+const float4 g_vecBaseTransform[2] : register( c217 );
 const float3 g_vecOrigin					: register( SHADER_SPECIFIC_CONST_0 );
 const float3 g_vecForward					: register( SHADER_SPECIFIC_CONST_1 );
 
-const float2 g_flDepthScale					: register( SHADER_SPECIFIC_CONST_2 ); // x = depth scale, y > 0.5 = viewmodel
+const float4 g_flDepthScale					: register( SHADER_SPECIFIC_CONST_2 ); // depth scale, viewmodel, baked lighting, Half-Lambert
 
 #if TREESWAY
 const float4 g_vecSwayWind					: register( SHADER_SPECIFIC_CONST_8 );
 const float4 g_vecSwayParams				: register( SHADER_SPECIFIC_CONST_9 );
+const float4 g_vecPrevWind : register( SHADER_SPECIFIC_CONST_3 ); // previous xy, time, valid
+float3 SwayGBuffer( float3 p, out float3 worldDelta )
+{
+	const float3 current = TreeSway( p, cModel[0], g_vecSwayWind, g_vecSwayParams );
+	worldDelta = 0;
+#if !DECALMODE
+	[branch] if ( g_vecPrevWind.w > 0.5f )
+	{
+		const float4 oldWind = float4( g_vecPrevWind.xyz, g_vecSwayWind.w );
+		const float3 previous = TreeSway( p, cModel[0], oldWind, g_vecSwayParams );
+		worldDelta = mul( previous - current, (float3x3)cModel[0] );
+	}
+#endif
+	return current;
+}
 #endif
 
 #if MODEL
@@ -65,6 +89,9 @@ struct VS_INPUT
 	float4 vBoneWeights				: BLENDWEIGHT;
 	float4 vBoneIndices				: BLENDINDICES;
 	float4 vUserData				: TANGENT;
+#if STATIC_LIGHT
+	float3 vStaticLight				: COLOR1;
+#endif
 
 	float4 vTexCoord2				: TEXCOORD2;
 	float4 vPosFlex					: POSITION1;
@@ -73,10 +100,11 @@ struct VS_INPUT
 
 #else
 
+	float2 vLightmapUV				: TEXCOORD1;
 	float3 vTangentS				: TANGENT;
 	float3 vTangentT				: BINORMAL;
 
-#if BUMPMAP2
+#if BUMPMAP2 || ( DECALMODE == 2 ) || STATIC_LIGHT
 	float4 vColor_0					: COLOR0;
 #endif
 
@@ -101,6 +129,14 @@ struct VS_OUTPUT
 #endif
 
 	float4 worldNormal_Depth		: TEXCOORD1;
+#if !DECALMODE && !MULTIBLEND
+	float3 worldPoint : TEXCOORD6;
+#endif
+#if DECALMODE
+	float4 vOverlay					: TEXCOORD5;
+#elif !MULTIBLEND
+	float3 vBaked					: TEXCOORD5;
+#endif
 
 #if TANGENTSPACE
 	float3 worldTangentS			: TEXCOORD2;
@@ -141,6 +177,9 @@ VS_OUTPUT main( const VS_INPUT In )
 
 #if MODEL
 	float4 vPos = In.vPos;
+#if TREESWAY
+	float3 swayDelta;
+#endif
 	float3 vNormal = 0;
 
 #if TANGENTSPACE
@@ -166,7 +205,7 @@ VS_OUTPUT main( const VS_INPUT In )
 
 #if TREESWAY
 	// HL2RPM: trees and bushes in the wind (the same in the shadow and composite passes)
-	vPos.xyz = TreeSway( vPos.xyz, cModel[0], g_vecSwayWind, g_vecSwayParams );
+	vPos.xyz = SwayGBuffer( vPos.xyz, swayDelta );
 #endif
 
 	SkinPositionNormalAndTangentSpace( g_bSkinning, vPos, vNormal, vTangentMixed,
@@ -197,7 +236,7 @@ VS_OUTPUT main( const VS_INPUT In )
 
 #if TREESWAY
 	// HL2RPM: trees and bushes in the wind (the same in the shadow and composite passes)
-	vPos.xyz = TreeSway( vPos.xyz, cModel[0], g_vecSwayWind, g_vecSwayParams );
+	vPos.xyz = SwayGBuffer( vPos.xyz, swayDelta );
 #endif
 
 	SkinPositionAndNormal( g_bSkinning, vPos, vNormal,
@@ -242,8 +281,40 @@ VS_OUTPUT main( const VS_INPUT In )
 
 #endif // NOT MODEL
 
+#if DECALMODE == 2
+	Out.vOverlay = In.vColor_0;
+#elif DECALMODE == 1
+	Out.vOverlay = 1.0f;
+#elif MODEL
+#if STATIC_LIGHT
+	Out.vBaked = GammaToLinear( max( In.vStaticLight, 0.0f ) * cOverbright );
+#else
+	// The engine ambient cube contains the bounced component for moving
+	// models. Direct local lamps are added per vertex, excluding the sun.
+	Out.vBaked = 0;
+	if ( g_flDepthScale.z > 0.5f )
+	{
+		Out.vBaked = DeferredModelLighting( worldPos, worldNormal, g_flDepthScale.w > 0.5f );
+	}
+#endif
+#elif STATIC_LIGHT
+	// Detail sprites: the client converted dprp lighting to gamma COLOR0.
+	// It does not apply the studio stream's cOverbright factor.
+	Out.vBaked = GammaToLinear( In.vColor_0.rgb );
+#elif !MULTIBLEND
+	Out.vBaked = float3( In.vLightmapUV, 0 );
+#endif
+
 	Out.vProjPos = mul( float4( worldPos, 1 ), cViewProj );
-	Out.vTexCoord.xy = In.vTexCoord_0;
+#if !DECALMODE && !MULTIBLEND
+#if TREESWAY
+	Out.worldPoint = g_vecPrevWind.w > 0.5f ? swayDelta : worldPos;
+#else
+	Out.worldPoint = worldPos;
+#endif
+#endif
+	Out.vTexCoord.xy = float2( dot( In.vTexCoord_0, g_vecBaseTransform[0].xy ) + g_vecBaseTransform[0].w,
+		dot( In.vTexCoord_0, g_vecBaseTransform[1].xy ) + g_vecBaseTransform[1].w );
 
 	Out.worldNormal_Depth.xyz = worldNormal;
 	const float flLinearDepth = WriteDepth( worldPos, g_vecOrigin, g_vecForward, g_flDepthScale.x );

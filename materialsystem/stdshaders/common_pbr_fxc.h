@@ -8,7 +8,7 @@
 //   RT0 (_rt_defAlbedo,   RGBA8): sRGB Albedo (RGB) + Material AO / Cavity (A)
 //   RT1 (_rt_defProjDepth, R32F): Linear View-Forward Depth (<0.1 sky, [0.25,2.4] viewmodel)
 //   RT2 (_rt_defNormals,  RGBA8): 16-bit Octahedral World Normal (RG) + Roughness (B) + Meta/Flags (A)
-//   RT3 (_rt_defMaterial, RGBA8): Metalness (R) + Specular F0 (G, 0.5=4%) + Subsurface/Transmission (B) + Emissive (A)
+//   RT3 (_rt_defMaterial, RGBA8): Metalness (R) + Specular F0 (G, 0.5=4%) + Subsurface/Transmission (B) + Emissive or VRAD intensity (A)
 //
 //=============================================================================//
 #ifndef COMMON_PBR_FXC_H
@@ -25,17 +25,63 @@
 #define SHADINGMODEL_GLASS_FACADE  5
 
 #define GBUF_FLAG_HALFLAMBERT      8.0f
-#define GBUF_FLAG_LOCAL_BODY      16.0f
+// Bits 4 and 6 share four states. World (0), world without puddles
+// (64), vertex-lit model (16), local body (80). Models cannot form
+// puddles. Decals preserve this alpha byte and all 6 bits of cavity
+// and both sub-luxel bits remain available in material.b.
+#define GBUF_FLAG_VERTEX_LIT      16.0f
 #define GBUF_FLAG_SKYBOX3D        32.0f
 #define GBUF_FLAG_NO_PUDDLE       64.0f
+
+// Opaque surfaces with a bake need both irradiance and a material colour.
+// The top meta bit reassigns Albedo.a to chroma (R4 B4), Material.b to
+// inverse AO (6 bits) plus two low irradiance bits. A zero in Material.b
+// means a flat decal, with no extra occlusion. Transmissive surfaces and
+// all other layouts retain their original channel assignments.
+#define GBUF_FLAG_BAKED_COLOR 128.0f
+
+bool HasBakedColor( float meta )
+{
+	return meta >= 0.5f;
+}
+float BakedCavity( float packed )
+{
+	return floor( packed * ( 255.0f / 4.0f ) + 0.125f );
+}
+float GBufferAO( float meta, float albedoAlpha, float materialBlue )
+{
+	return HasBakedColor( meta ) ? 1.0f - BakedCavity( materialBlue ) * ( 1.0f / 63.0f ) : albedoAlpha;
+}
+// Store two chroma ratios beside the unmodified material albedo. The
+// original uniform 4:4 encoding clipped saturated lamps and blue skylight.
+// A rational curve puts the smallest steps near neutral, retaining an
+// exact code for gray while extending the gamut to warm and cold lights.
+static const float2 BAKED_CHROMA_STEP = float2( 0.062f, 0.074f );
+static const float2 BAKED_CHROMA_CURVE = float2( 0.063f, 0.064f );
+float PackBakedColor( float2 rb )
+{
+	const float2 x = rb - 1.0f;
+	const float2 c = x / ( BAKED_CHROMA_STEP + BAKED_CHROMA_CURVE * abs( x ) );
+	const float2 code = clamp( floor( c + 7.5f ), 0.0f, 15.0f );
+	return dot( code, float2( 1.0f / 255.0f, 16.0f / 255.0f ) );
+}
+float3 UnpackBakedColor( float alpha )
+{
+	const float packed = floor( alpha * 255.0f + 0.5f );
+	const float blue = floor( packed * ( 1.0f / 16.0f ) );
+	const float2 code = float2( packed - blue * 16.0f, blue ) - 7.0f;
+	const float2 rb = 1.0f + BAKED_CHROMA_STEP * code / ( 1.0f - BAKED_CHROMA_CURVE * abs( code ) );
+	const float g = ( 1.0f - dot( rb, float2( 0.2126f, 0.0722f ) ) ) * ( 1.0f / 0.7152f );
+	return float3( rb.x, g, rb.y );
+}
 
 float PackGBufferMetaEx( int iShadingModel, bool bHalfLambert, bool bLocalBody, bool bSkybox3D, bool bNoPuddle )
 {
 	float v = (float)iShadingModel
 		+ ( bHalfLambert ? GBUF_FLAG_HALFLAMBERT : 0.0f )
-		+ ( bLocalBody ? GBUF_FLAG_LOCAL_BODY : 0.0f )
+		+ ( bLocalBody ? GBUF_FLAG_VERTEX_LIT : 0.0f )
 		+ ( bSkybox3D ? GBUF_FLAG_SKYBOX3D : 0.0f )
-		+ ( bNoPuddle ? GBUF_FLAG_NO_PUDDLE : 0.0f );
+		+ ( ( bLocalBody || bNoPuddle ) ? GBUF_FLAG_NO_PUDDLE : 0.0f );
 	return v * ( 1.0f / 255.0f );
 }
 
@@ -47,11 +93,14 @@ float PackGBufferMeta( int iShadingModel, bool bHalfLambert, bool bLocalBody, bo
 void UnpackGBufferMeta( float encoded, out int iShadingModel, out bool bHalfLambert, out bool bLocalBody, out bool bSkybox3D )
 {
 	float v = floor( encoded * 255.0f + 0.5f );
-	if ( v >= 64.0f ) v -= 64.0f;
+	if ( v >= 128.0f ) v -= 128.0f;
+	const bool restricted = ( v >= 64.0f );
+	if ( restricted ) v -= 64.0f;
 	bSkybox3D = ( v >= 32.0f );
 	if ( bSkybox3D ) v -= 32.0f;
-	bLocalBody = ( v >= 16.0f );
-	if ( bLocalBody ) v -= 16.0f;
+	const bool vertexLit = ( v >= 16.0f );
+	bLocalBody = vertexLit && restricted;
+	if ( vertexLit ) v -= 16.0f;
 	bHalfLambert = ( v >= 8.0f );
 	if ( bHalfLambert ) v -= 8.0f;
 	iShadingModel = (int)( v + 0.5f );
@@ -59,14 +108,22 @@ void UnpackGBufferMeta( float encoded, out int iShadingModel, out bool bHalfLamb
 
 bool IsGBufferSkybox3D( float encodedMeta )
 {
-	float v = floor( encodedMeta * 255.0f + 0.5f );
-	if ( v >= 64.0f ) v -= 64.0f;
-	return ( v >= 32.0f );
+	return frac( ( encodedMeta * 255.0f + 0.5f ) * ( 1.0f / 64.0f ) ) >= 0.5f;
+}
+
+bool IsGBufferVertexLit( float encodedMeta )
+{
+	return frac( ( encodedMeta * 255.0f + 0.5f ) * ( 1.0f / 32.0f ) ) >= 0.5f;
+}
+
+bool IsGBufferRestricted( float encodedMeta )
+{
+	return frac( ( encodedMeta * 255.0f + 0.5f ) * ( 1.0f / 128.0f ) ) >= 0.5f;
 }
 
 bool IsGBufferNoPuddle( float encodedMeta )
 {
-	return ( floor( encodedMeta * 255.0f + 0.5f ) >= 64.0f );
+	return IsGBufferRestricted( encodedMeta ) || IsGBufferVertexLit( encodedMeta );
 }
 
 //-----------------------------------------------------------------------------
@@ -106,16 +163,58 @@ float3 LinearToGBufSRGB( float3 c )
 }
 
 //-----------------------------------------------------------------------------
-// Emissive HDR intensity packing in RT3.a (0..1 -> 0..16.0 linear HDR)
-//-----------------------------------------------------------------------------
+// RT3 alpha is preserved by both decal and rain passes. Share it between
+// self illumination (codes 0..95, 0..16) and VRAD (codes 96..255, 0..6.25).
+// Square-root coding preserves dark tones without another full-screen RT.
 float EncodeGBufferEmissive( float linearIntensity )
 {
-	return saturate( sqrt( max( linearIntensity, 0.0f ) * ( 1.0f / 16.0f ) ) );
+	return saturate( sqrt( max( linearIntensity, 0.0f ) * ( 1.0f / 16.0f ) ) ) * ( 95.0f / 255.0f );
 }
 
 float DecodeGBufferEmissive( float encoded )
 {
-	return encoded * encoded * 16.0f;
+	float e = encoded * ( 4.0f * 255.0f / 95.0f );
+	return encoded < ( 95.5f / 255.0f ) ? e * e : 0.0f;
+}
+
+float EncodeBakedIrradiance( float irradiance )
+{
+	return ( 96.0f + 159.0f * saturate( sqrt( max( irradiance, 0.0f ) ) * 0.4f ) ) / 255.0f;
+}
+
+// Keep the same albedo/irradiance contract on studio, eye and brush passes.
+void StoreBakedLighting( float3 light, bool worldLightmap, bool useChroma, float flMaterialAO,
+	inout float3 flAlbedoLinear, inout float aoOrTint, inout float flPackedMeta,
+	inout float transmission, inout float encodedLight )
+{
+	light = max( light, 0.0f );
+	float lum = dot( light, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	// Fade chroma only for nearly black luxels.
+	float3 tint = ( light + 0.002f ) / ( lum + 0.002f );
+	encodedLight = EncodeBakedIrradiance( lum );
+	const bool opaque = transmission < ( 0.5f / 255.0f );
+	const bool separate = opaque && useChroma;
+	if ( separate )
+	{
+		flPackedMeta += GBUF_FLAG_BAKED_COLOR * ( 1.0f / 255.0f );
+		aoOrTint = PackBakedColor( tint.rb );
+	}
+	else
+		flAlbedoLinear *= clamp( tint, 0.42f, 1.68f );
+
+	if ( opaque && ( separate || worldLightmap ) )
+	{
+		const float high = encodedLight * 255.0f + 0.125f;
+		const float cavity = separate ? floor( saturate( 1.0f - flMaterialAO ) * 63.0f + 0.5f ) : 0.0f;
+		transmission = ( 4.0f * cavity + floor( frac( high ) * 4.0f ) ) * ( 1.0f / 255.0f );
+		encodedLight = floor( high ) / 255.0f;
+	}
+}
+
+float DecodeBakedIrradiance( float encoded )
+{
+	float x = ( encoded * 255.0f - 96.0f ) * ( 2.5f / 159.0f );
+	return x * x;
 }
 
 //-----------------------------------------------------------------------------
@@ -155,9 +254,11 @@ float ComputeSpecularOcclusion( float NdotV, float ao, float roughness )
 // Light units in HL2RPM: lightColor represents (irradiance / PI), so the 1/PI
 // shared by Lambert diffuse and GGX NDF cancels cleanly on both terms.
 //-----------------------------------------------------------------------------
-float3 EvaluatePBRDirect( float3 albedo, float roughness, float metalness, float dielectricF0,
-                          float3 N, float3 V, float3 L, float3 lightColor,
-                          float NdotL, float2 dfg )
+// Lambertian light can already be present in a lightmap. Specular
+// reflections always depend on the current camera and light.
+void PBRDirectFactors( float3 albedo, float roughness, float metalness, float dielectricF0,
+                       float3 N, float3 V, float3 L, float NdotL, float2 dfg,
+                       out float3 diffuse, out float3 specular )
 {
 	float3 F0 = lerp( dielectricF0.xxx, albedo, metalness );
 	float NdotV = max( dot( N, V ), 1e-3f );
@@ -189,10 +290,17 @@ float3 EvaluatePBRDirect( float3 albedo, float roughness, float metalness, float
 	float Ess = max( dfg.x + dfg.y, 1e-3f );
 	float3 energyComp = 1.0f + F0 * ( ( 1.0f - Ess ) / Ess );
 
-	float3 specular = min( D * Vis, 96.0f ) * F * energyComp;
-	float3 kD = ( 1.0f - F ) * ( 1.0f - metalness );
+	specular = min( D * Vis, 96.0f ) * F * energyComp;
+	diffuse = ( 1.0f - F ) * ( 1.0f - metalness ) * albedo;
+}
 
-	return ( kD * albedo + specular ) * lightColor * NdotL;
+float3 EvaluatePBRDirect( float3 albedo, float roughness, float metalness, float dielectricF0,
+                          float3 N, float3 V, float3 L, float3 lightColor,
+                          float NdotL, float2 dfg )
+{
+	float3 diffuse, specular;
+	PBRDirectFactors( albedo, roughness, metalness, dielectricF0, N, V, L, NdotL, dfg, diffuse, specular );
+	return ( diffuse + specular ) * lightColor * NdotL;
 }
 
 // Karis Sphere Area Light variant for Point & Spot lamps (eliminates pinpoint specular aliasing)

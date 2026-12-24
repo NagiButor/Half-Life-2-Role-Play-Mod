@@ -46,6 +46,7 @@ public:
 
 	// state
 	bool IsActive() const { return m_bActive; }
+	void SetCloudPhase( float x, float y, float age );
 	const WeatherParams_t &GetParams() const { return m_Current; }
 	int GetTargetPreset() const { return m_iTargetPreset; }
 	int GetSkyProfile() const { return m_iSkyProfile; }

@@ -1,0 +1,9 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather_skyprofile; sv_world_status; cl_weather_state; r_hl2rpm_exposure_debug 0; setpos -1272 2139 -27; setang 0 187 0; mat_info; r_deferred_probe_info
+shot|setpos -1272 2139 -27; setang 0 187 0; echo BENCH_ep1_street
+shot|setpos -1651 2138 -90; setang -9 178 0; echo BENCH_ep1_drive
+shot|setpos -2057 1351 -214; setang 0 0 0; echo BENCH_ep1_alley
+shot|setpos 1824 -329 28; setang 0 135 0; echo BENCH_ep1_hall
+shot|setpos 1267 -247 70; setang 0 96 0; echo BENCH_ep1_spawn
+shot|setpos 320 8 70; setang 0 272 0; echo BENCH_ep1_door
+shot|setpos 320 216 48; setang 0 90 0; echo BENCH_ep1_room
+shot|setpos -1001 444 5; setang 0 0 0; echo BENCH_ep1_ruins

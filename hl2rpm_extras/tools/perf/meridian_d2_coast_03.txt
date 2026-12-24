@@ -1,0 +1,8 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; setpos -4914 -1778 281; setang -16 0 0; mat_info
+shot|setpos -4445 3996 524; setang -9 0 0; echo BENCH_coast
+shot|setpos -4914 -1778 281; setang -16 0 0; echo BENCH_east
+shot|setpos 6656 311 315; setang -10 160 0; echo BENCH_ocean
+shot|setpos -4914 -1778 281; setang -19 0 0; sv_weather cumulus 0; echo BENCH_cumulus
+shot|setang -9 0 0; sv_weather rain 0; cl_weather_set_wetness 1 1; echo BENCH_squall
+shot|setang -9 0 0; sv_weather partlycloudy 0; cl_weather_set_wetness 0 0; sv_timecycle_set_time 18.5; echo BENCH_evening
+shot|setang -9 0 0; sv_timecycle_set_time 23; echo BENCH_night

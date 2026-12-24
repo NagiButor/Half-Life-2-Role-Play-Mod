@@ -9,8 +9,8 @@
 #include "weather_rain_vs30.inc"
 #include "weather_rain_ps30.inc"
 
-static ConVar r_weather_rain_box( "r_weather_rain_box", "1500", 0, "Width of the rain volume around the camera (units)" );
-static ConVar r_weather_rain_alpha( "r_weather_rain_alpha", "0.22", 0, "Rain streak opacity" );
+static ConVar r_weather_rain_box( "r_weather_rain_box", "1100", 0, "Width of the rain volume around the camera (units)" );
+static ConVar r_weather_rain_alpha( "r_weather_rain_alpha", "0.40", 0, "Rain streak opacity" );
 
 BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 	BEGIN_SHADER_PARAMS
@@ -42,6 +42,7 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			pShaderShadow->EnableCulling( false );
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER0 );
 			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 
 			int nTexCoordDims[2] = { 2, 4 };
@@ -77,6 +78,9 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			const float flBox = clamp( r_weather_rain_box.GetFloat(), 400.0f, 4000.0f );
 			const float flFallSpeed = 360.0f;
 			// Integrate wind+fall displacement incrementally so gusting wind never causes vel * curtime whipping/teleporting!
+			// Match the wrapping period to the volume and the discrete per-drop
+			// speeds. A fixed 16384-unit reset teleported the whole shower.
+			const float period = 32.0f * flBox;
 			static float s_flLastRainTime = -1.0f;
 			static float s_flRainDispX = 0.0f;
 			static float s_flRainDispY = 0.0f;
@@ -90,15 +94,15 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			{
 				const float dt = flNow - s_flLastRainTime;
 				s_flLastRainTime = flNow;
-				s_flRainDispX = fmodf( s_flRainDispX + w.vecWind.z * flFallSpeed * dt, 16384.0f );
-				s_flRainDispY = fmodf( s_flRainDispY + w.vecWind.w * flFallSpeed * dt, 16384.0f );
-				s_flRainDispZ = fmodf( s_flRainDispZ - flFallSpeed * dt, 16384.0f );
+				s_flRainDispX = fmodf( s_flRainDispX + w.vecWind.z * flFallSpeed * dt, period );
+				s_flRainDispY = fmodf( s_flRainDispY + w.vecWind.w * flFallSpeed * dt, period );
+				s_flRainDispZ = fmodf( s_flRainDispZ - flFallSpeed * dt, 0.75f * period );
 			}
 
 			float vCamera[4] = { w.vecCameraParams.x, w.vecCameraParams.y, w.vecCameraParams.z, flNow };
 			// vecRainMapParams.w = fraction of the drops to draw (rain intensity x density setting)
 			float vRain[4] = { clamp( w.vecRainMapParams.w, 0.0f, 1.0f ), flBox, flBox * 0.75f, flFallSpeed };
-			float vWind[4] = { w.vecWind.z, w.vecWind.w, 0.020f, 0.62f };
+			float vWind[4] = { w.vecWind.z, w.vecWind.w, 0.016f, 0.46f };
 			float vDisp[4] = { s_flRainDispX, s_flRainDispY, s_flRainDispZ, 0.0f };
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vCamera, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, vRain, 1, true );
@@ -113,7 +117,7 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			pShaderAPI->SetPixelShaderConstant( 5, w.vecSkyZenith.Base(), 1, true );
 			float flLight[4] = { light.diff.x, light.diff.y, light.diff.z, w.vecLightning.w };
 			pShaderAPI->SetPixelShaderConstant( 6, flLight, 1, true );
-			float flAlpha[4] = { r_weather_rain_alpha.GetFloat(), 0, 0, 0 };
+			float flAlpha[4] = { clamp( r_weather_rain_alpha.GetFloat(), 0.0f, 1.0f ), 0, 0, 0 };
 			pShaderAPI->SetPixelShaderConstant( 7, flAlpha, 1, true );
 		}
 

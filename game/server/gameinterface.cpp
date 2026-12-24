@@ -1281,7 +1281,7 @@ static void SvProf_Print()
 	const double flNow = Plat_FloatTime();
 	if ( flNow < s_flSvProfNext )
 		return;
-	if ( r_hl2rpm_gpuprof.IsValid() && r_hl2rpm_gpuprof.GetBool() && s_flSvProfNext > 0.0 )
+	if ( r_hl2rpm_gpuprof.IsValid() && r_hl2rpm_gpuprof.GetBool() && r_hl2rpm_gpuprof.GetInt() != 3 && s_flSvProfNext > 0.0 )
 	{
 		const double flSpan = flNow - ( s_flSvProfNext - 1.0 );
 		const double k = 1000.0 / Max( flSpan, 0.001 );

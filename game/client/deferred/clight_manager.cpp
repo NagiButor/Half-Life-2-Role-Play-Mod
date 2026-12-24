@@ -29,7 +29,11 @@
 
 #include "tier0/memdbgon.h"
 
-ConVar r_deferred_light_visleaf_cull( "r_deferred_light_visleaf_cull", "1", 0, "Culling based on map visleaves - buggy, improves performance" );
+// Register before config.cfg is read, including on startup in the main menu.
+static ConVar r_weather_sunshafts_overcast_cull( "r_weather_sunshafts_overcast_cull", "1", FCVAR_ARCHIVE,
+	"Skip invisible atmospheric sun-shaft raymarch under opaque heavy storm/rain overcast decks" );
+
+ConVar r_deferred_light_visleaf_cull( "r_deferred_light_visleaf_cull", "1", 0, "Cull lamps outside the camera PVS with a short visibility grace period" );
 ConVar r_deferred_sun_volumetrics( "r_deferred_sun_volumetrics", "0" );
 ConVar r_deferred_sun_volumetrics_intensity( "r_deferred_sun_volumetrics_intensity", "0.06" );
 ConVar r_deferred_sun_volumetrics_radius( "r_deferred_sun_volumetrics_radius", "4096" );
@@ -756,7 +760,8 @@ static ConVar r_deferred_light_dark_cull( "r_deferred_light_dark_cull", "0.035",
 static inline bool IsLightDark( const def_light_t *l )
 {
 	const float flDark = r_deferred_light_dark_cull.GetFloat();
-	return l->col_diffuse.x < flDark && l->col_diffuse.y < flDark && l->col_diffuse.z < flDark;
+	return l->col_diffuse.x < flDark && l->col_diffuse.y < flDark && l->col_diffuse.z < flDark
+		&& l->col_ambient.x < flDark && l->col_ambient.y < flDark && l->col_ambient.z < flDark;
 }
 
 // HL2RPM: BSP-converted lights used to inherit very short shadow/visibility cutoffs
@@ -770,6 +775,11 @@ static inline void GetEffectiveLightDistances( const def_light_t *l, float &flVi
 	flVisRange = Max( (float)l->iVisible_Range, 768.0f );
 	flShadowDist = Max( (float)l->iShadow_Dist, Max( 1536.0f, l->flRadius * 2.0f ) );
 	flShadowRange = Max( (float)l->iShadow_Range, 512.0f );
+	if ( l->bFireLight )
+	{
+		flShadowDist = (float)l->iShadow_Dist;
+		flShadowRange = (float)l->iShadow_Range;
+	}
 }
 
 void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
@@ -824,6 +834,7 @@ void CLightingManager::UpdateShadowBudget( const Vector &vecViewOrigin )
 			!IsLightDark( l ) &&
 			!( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) &&
 			l->flRadius >= flMinRadius &&
+			( !l->bFireLight || l->iShadow_Dist > 0 ) &&
 			!IsTempLight( l ) &&
 			!DeferredBounce_IsBounceLight( l ) &&
 			!DeferredDLights_IsMirrored( l ) &&
@@ -963,6 +974,16 @@ static void UpdateLightRoomLOS( def_light_t *l, const Vector &vecEye, const Vect
 
 void CLightingManager::CullLights()
 {
+	// Leaving the frustum is unrelated to occlusion. Illumination must
+	// already be present when the camera turns back.
+	auto SkipOffscreenLight = []( def_light_t *l )
+	{
+		l->iOccludedFrames = 0;
+		l->flOccLightFade = 1.0f;
+		l->bWasLightActive = false;
+		l->bWasShadowActive = false;
+	};
+
 	Assert( m_hRenderLights.Count() == 0 );
 	const float flCullDt = Max( gpGlobals->frametime, 0.0f );
 	const float flOccFadeStep = ( flCullDt > 0.0f ) ? ( flCullDt / 0.20f ) : 1.0f;
@@ -983,30 +1004,19 @@ void CLightingManager::CullLights()
 		const Vector vecPad( 32.0f, 32.0f, 32.0f );
 		const Vector vecPaddedMins = l->bounds_min_naive - vecPad;
 		const Vector vecPaddedMaxs = l->bounds_max_naive + vecPad;
-		if ( r_deferred_light_visleaf_cull.GetBool() )
-		{
-			if ( !engine->IsBoxInViewCluster( vecPaddedMins, vecPaddedMaxs ) )
-			{
-				l->bWasLightActive = false;
-				l->bWasShadowActive = false;
-				continue;
-			}
-		}
-
 		if ( engine->CullBox( vecPaddedMins, vecPaddedMaxs ) )
 		{
-			l->iOccludedFrames = 5;
-			l->flOccLightFade = 0.0f;
-			l->bWasLightActive = false;
-			l->bWasShadowActive = false;
+			SkipOffscreenLight( l );
 			continue;
 		}
 
-		// Software wall occlusion culling is disabled by default (r_deferred_light_occlusion_cull 0)
-		// because the coarse 256x144 depth buffer falsely turned off lights whose glow spilled around
-		// doorways, pillars, or corners. BSP PVS + frustum culling handle unseen rooms cleanly.
-		const bool bOccluded = r_deferred_light_occlusion_cull.GetBool()
-			&& DeferredOcclusion_IsBoxHidden( vecPaddedMins, vecPaddedMaxs );
+		// PVS changes abruptly at cluster and area portal boundaries.
+		// Use the existing occlusion grace period for a lost cluster too.
+		const bool outsidePVS = r_deferred_light_visleaf_cull.GetBool()
+			&& !IsPointInBox( m_vecViewOrigin, vecPaddedMins, vecPaddedMaxs )
+			&& !engine->IsBoxInViewCluster( vecPaddedMins, vecPaddedMaxs );
+		const bool bOccluded = outsidePVS || ( r_deferred_light_occlusion_cull.GetBool()
+			&& DeferredOcclusion_IsBoxHidden( vecPaddedMins, vecPaddedMaxs ) );
 		if ( bOccluded )
 		{
 			if ( !l->bWasLightActive )
@@ -1043,12 +1053,10 @@ void CLightingManager::CullLights()
 		// planes (tan(85 deg) = 11.4) can falsely cull them at oblique angles; padded AABB CullBox covers them safely.
 		if ( l->IsSpot() && l->GetFOV() < 120.0f )
 		{
-			if ( IntersectFrustumWithFrustum( m_matScreenToWorld, l->spotMVPInv ) )
+			if ( !IsPointInBox( m_vecViewOrigin, vecPaddedMins, vecPaddedMaxs )
+				&& IntersectFrustumWithFrustum( m_matScreenToWorld, l->spotMVPInv ) )
 			{
-				l->iOccludedFrames = 5;
-				l->flOccLightFade = 0.0f;
-				l->bWasLightActive = false;
-				l->bWasShadowActive = false;
+				SkipOffscreenLight( l );
 				continue;
 			}
 		}
@@ -1061,9 +1069,7 @@ void CLightingManager::CullLights()
 
 		if ( veclightDelta.LengthSqr() > flMaxDistSqr )
 		{
-			l->flOccLightFade = 0.0f;
-			l->bWasLightActive = false;
-			l->bWasShadowActive = false;
+			SkipOffscreenLight( l );
 			continue;
 		}
 
@@ -1110,7 +1116,9 @@ void CLightingManager::CullLights()
 			const bool bIsBounce = DeferredBounce_IsBounceLight( l );
 			const bool bPinned = ( bEditorActive && ( l->bEditorLocked || l->IsDirty() ) )
 				|| IsTempLight( l )
-				|| ( l->iShadowExcludeEntIndex >= 0 )
+				// A fire excludes its owner just like a headlight, but
+				// does not require a high-priority shadow on every frame.
+				|| ( l->iShadowExcludeEntIndex >= 0 && !DeferredFireLights_IsFireLight( l ) )
 				|| ( !l->bWorldLight && l->HasCookie() )
 				|| DeferredWeaponLights_IsWeaponLight( l );
 			l->bHighPriorityShadow = bPinned;
@@ -1184,10 +1192,8 @@ void CLightingManager::CullLights()
 				}
 				else if ( nNonPinnedKept < nNonPinnedBudget )
 				{
-					if ( flDt <= 0.0f || ( bFirstEver && r.l->flCapLightFade >= 0.999f ) )
+					if ( flDt <= 0.0f || bFirstEver || !bSeenRecently )
 						r.l->flCapLightFade = 1.0f;
-					else if ( !r.l->bWasLightActive && !bSeenRecently )
-						r.l->flCapLightFade = Min( 1.0f, flLightFadeStep );
 					else
 						r.l->flCapLightFade = Min( 1.0f, r.l->flCapLightFade + flLightFadeStep );
 					r.l->bWasLightActive = true;
@@ -1211,6 +1217,9 @@ void CLightingManager::CullLights()
 					else
 					{
 						r.l->flCapLightFade = 0.0f;
+						// Still in view, just outside the budget. Unlike a
+						// returning off-screen lamp this one must fade in.
+						r.l->iLastLightSeenFrame = iCurFrame;
 						r.l->bWasShadowActive = false;
 						r.l->flCapShadowFade = 1.0f;
 					}
@@ -1222,7 +1231,7 @@ void CLightingManager::CullLights()
 			for ( int i = 0; i < nVisible; i++ )
 			{
 				def_light_t *l = ranked[ i ].l;
-				if ( ranked[ i ].bPinned || flDt <= 0.0f )
+				if ( ranked[ i ].bPinned || flDt <= 0.0f || iCurFrame - l->iLastLightSeenFrame > 2 )
 					l->flCapLightFade = 1.0f;
 				else if ( l->flCapLightFade < 0.999f )
 					l->flCapLightFade = Min( 1.0f, l->flCapLightFade + flLightFadeStep );
@@ -1233,12 +1242,9 @@ void CLightingManager::CullLights()
 			}
 		}
 
-		FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
-		{
-			if ( !l->bHighPriorityShadow )
-				l->flCapLightFade *= l->flOccLightFade;
-		}
-		FOR_EACH_VEC_FAST_END
+		// Budget and visibility are independent state. Multiply once on
+		// upload. Feeding their product into next frame's fade produced
+		// frame-rate-dependent dips even at a constant visibility.
 
 		// 2) Two-tier local shadow caps: top N dynamic updating spots (default 4) + overflow cached
 		//    spots up to r_deferred_max_cached_spot_shadows (default 6, backed by the 12-slot LRU pool
@@ -1481,7 +1487,7 @@ void CLightingManager::SortLights()
 
 	FOR_EACH_VEC_FAST( def_light_t*, m_hRenderLights, l )
 	{
-		if ( l->flCapLightFade <= 0.001f )
+		if ( l->flCapLightFade * l->flOccLightFade <= 0.001f )
 			continue;
 		// Point sphere mesh is 1.05x radius at vertices; spot cone mesh also gets a small margin so camera crossing
 		// the shell never cuts a hole or turns the lamp off for a frame!
@@ -1643,7 +1649,7 @@ FORCEINLINE int CLightingManager::WriteLight( def_light_t* l, float* pfl4 )
 	float flVisDist, flVisRange, flShadowDist, flShadowRange;
 	GetEffectiveLightDistances( l, flVisDist, flVisRange, flShadowDist, flShadowRange );
 	const float flVisFade    = ( flVisRange > 0.0f ) ? SATURATE( ( flDistance - flVisDist ) / flVisRange ) : ( ( flDistance > flVisDist ) ? 1.0f : 0.0f );
-	const float flMasterFade = flLightstyle * ( 1.0f - flVisFade ) * l->flCapLightFade;
+	const float flMasterFade = flLightstyle * ( 1.0f - flVisFade ) * l->flCapLightFade * l->flOccLightFade;
 
 	const int iFloatSize = sizeof( float );
 
@@ -2564,7 +2570,7 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 	}
 }
 
-bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlend )
+bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlend, bool bSubmerged )
 {
 	ITexture* pVolumBuffer0 = GetDefRT_VolumetricsBuffer( 0 );
 	ITexture* pVolumBuffer1 = GetDefRT_VolumetricsBuffer( 1 );
@@ -2574,10 +2580,8 @@ bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlen
 	// HL2RPM: raymarched sun/moon volumetric shafts through the atmosphere (see weather_render).
 	// Skip clear dry nights looking away from the moon AND opaque heavy rain/storm overcast decks
 	// where direct sun is dimmed to <=0.08 behind 95%+ dark clouds (sub-1/255 contribution; keeps local lamp volumetrics & sunbreaks intact!).
-	static ConVar r_weather_sunshafts_overcast_cull( "r_weather_sunshafts_overcast_cull", "1", FCVAR_ARCHIVE,
-		"Skip invisible atmospheric sun-shaft raymarch under opaque heavy storm/rain overcast decks" );
 	bool bSunShafts = false;
-	if ( WeatherRender_GetSunShaftQuality() > 0 && WeatherRender_IsSkyVisible() && GetWeatherSystem()->IsActive() && GetGlobalLight() )
+	if ( !bSubmerged && WeatherRender_GetSunShaftQuality() > 0 && WeatherRender_IsShaftsVisible() && GetWeatherSystem()->IsActive() && GetGlobalLight() )
 	{
 		const lightData_Global_t globalState = GetGlobalLight()->GetState();
 		const WeatherParams_t &wp = GetWeatherSystem()->GetParams();
@@ -2609,18 +2613,13 @@ bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlen
 	if ( !m_bDrawVolumetrics && !bSunShafts )
 		return false;
 
-	if ( !m_bDrawVolumetrics )
-	{
-		pRenderContext->PushRenderTargetAndViewport( pVolumBuffer0 );
-		pRenderContext->ClearColor3ub( 0, 0, 0 );
-		pRenderContext->ClearBuffers( true, false );
-		pRenderContext->PopRenderTargetAndViewport();
-	}
-
 	if ( bSunShafts )
 	{
 		GPUPROF_SCOPE( "vol_sun" );
-		WeatherRender_SunShafts( view, pVolumBuffer0 );
+		// Depth-layered sunlight has already been resolved into the scene.
+		bSunShafts = WeatherRender_SunShafts( view, pVolumBuffer0, !m_bDrawVolumetrics );
+		if ( !m_bDrawVolumetrics && !bSunShafts )
+			return false;
 	}
 
 	const bool doBlur = r_deferred_volumetrics_blur.GetBool() && ( m_bDrawVolumetrics || bSunShafts );

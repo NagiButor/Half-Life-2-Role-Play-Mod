@@ -1,5 +1,5 @@
 // ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
-// !$MODEL && $TREESWAY
+// !$MODEL && $TREESWAY && ( $MULTITEXTURE || $MORPHING_VTEX || $SKINNING || $MORPHING || $COMPRESSED_VERTS )
 // defined $LIGHTING_PREVIEW && defined $FASTPATH && $LIGHTING_PREVIEW && $FASTPATH
 // !$MODEL && $MORPHING_VTEX
 // !$MODEL && $COMPRESSED_VERTS
@@ -74,7 +74,6 @@ public:
 	int GetIndex() const
 	{
 		Assert( m_bMODEL && m_bMORPHING_VTEX && m_bMULTITEXTURE && m_bTREESWAY );
-		AssertMsg( !( !m_nMODEL && m_nTREESWAY ), "Invalid combo combination ( !MODEL && TREESWAY )" );
 		AssertMsg( !( !m_nMODEL && m_nMORPHING_VTEX ), "Invalid combo combination ( !MODEL && MORPHING_VTEX )" );
 		AssertMsg( !( !m_nMODEL && m_nMORPHING_VTEX ), "Invalid combo combination ( !MODEL && MORPHING_VTEX )" );
 		return ( 48 * m_nMODEL ) + ( 96 * m_nMORPHING_VTEX ) + ( 192 * m_nMULTITEXTURE ) + ( 576 * m_nTREESWAY ) + 0;

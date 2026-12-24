@@ -7,8 +7,9 @@ float GetDepthMapDepthResolution( float zDelta );
 float GetProjShadowDepthStep();
 void DefRTsOnModeChanged();
 void InitDeferredRTs( bool bInitial = false );
-void RequestDeferredRTRefresh();
+void RequestDeferredRTRefresh( bool bFrameSetting = false );
 void ServiceDeferredRTRefresh();
+void DeferredRTContentsInvalidated();
 
 // HL2RPM: render scale & Linear FP16 HDR scene target (_rt_hl2rpm_scene / _rt_hl2rpm_scenecopy).
 // When HDR scene is active (default), the 3D view renders in linear RGBA16F both at 1.0x native
@@ -38,6 +39,7 @@ ITexture *GetDefRT_Lightaccum();
 
 ITexture *GetDefRT_VolumePrepass();
 ITexture *GetDefRT_VolumetricsBuffer( int index );
+ITexture *GetDefRT_ShaftLayer( int index );
 
 ITexture *GetDefRT_SkyAtmoLUT();
 ITexture *GetDefRT_SkyAtmoTransmittanceLUT();
@@ -50,6 +52,8 @@ ITexture *GetDefRT_DepthQuarter();
 ITexture *GetDefRT_SkyIBLSrc();
 ITexture *GetDefRT_SkyIBL();
 ITexture *GetDefRT_SSR();
+ITexture *GetDefRT_ProbeMix();
+ITexture *GetDefRT_ReflectTable();
 ITexture *GetDefRT_SSRBlur();
 ITexture *GetDefRT_PuddleRefl();
 ITexture *GetDefRT_EnvFace();

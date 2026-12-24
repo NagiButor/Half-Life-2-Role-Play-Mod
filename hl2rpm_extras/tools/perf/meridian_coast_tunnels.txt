@@ -1,0 +1,13 @@
+# d2_coast_05. Both tunnels, both directions. 16:9, FOV 90.
+|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; r_weather_cloud_wind_scale 0; r_weather_motes 0; mat_info; setpos 7829.86 -12137.6 1818.72; setang 0 171 0
+shot|setpos 7829.86 -12137.6 1818.72; setang 0 171 0; cl_weather_state;getpos; r_deferred_bake_info; echo BENCH_spawn
+shot|setpos 8140 -12028 1800; setang -12 203 0; r_deferred_bake_info; echo BENCH_west
+shot|setpos 7330 -12050 1804; setang -12 23 0; r_deferred_bake_info; echo BENCH_east
+shot|setpos 9215 -12032 1805; setang -8 175 0; r_deferred_bake_info; echo BENCH_far
+shot|setpos 1280 2710 1352; setang -11 75 0; r_deferred_bake_info; echo BENCH_turn
+shot|setpos 1280 2950 1352; setang -14 242 0; r_deferred_bake_info; echo BENCH_out
+shot|setpos 7829.86 -12137.6 1818.72; setang 0 171 0; r_deferred_baked_debug 2; echo BENCH_access
+shot|setpos 7829.86 -12137.6 1818.72; setang 0 171 0; r_deferred_baked_debug 0; sv_timecycle_set_time 13; sv_weather rain 0; cl_weather_set_wetness 1 1; echo BENCH_rain
+shot|setpos 7829.86 -12137.6 1818.72; setang 0 171 0; sv_weather clear 0; cl_weather_set_wetness 0 0; echo BENCH_clear
+shot|setpos 1280 2710 1352; setang -11 75 0; echo BENCH_vault
+shot|setpos 1306 1851 1344; setang -8 95 0; echo BENCH_entrance

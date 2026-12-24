@@ -50,7 +50,7 @@ void DrawPassShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IM
 	const bool bMultiBlend = PARM_SET( info.iMultiblend ) && bAlbedo && bAlbedo2 && bAlbedo3;
 	const bool bBaseTexture2 = !bMultiBlend && bAlbedo2;
 	// HL2RPM: the wind (the shadow of a tree moves with it)
-	const int iTreeSway = ( bModel && PARM_VALID( info.iTreeSway ) && PARM_DEFINED( info.iTreeSway ) ) ? PARM_INT( info.iTreeSway ) : 0;
+	const int iTreeSway = ( PARM_VALID( info.iTreeSway ) && PARM_DEFINED( info.iTreeSway ) ) ? PARM_INT( info.iTreeSway ) : 0;
 	// HL2RPM: a leaf - the sun shines through it (see shadowpass_ps30, c1)
 	const bool bLeaf = PARM_VALID( info.iLitface ) && PARM_SET( info.iLitface );
 
@@ -78,6 +78,12 @@ void DrawPassShadowPass( const defParms_shadow &info, CBaseVSShader *pShader, IM
 		int iTexCoordNum;
 		GetTexcoordSettings( ( bModel && bIsDecal && bFastVTex ), bMultiBlend,
 			iTexCoordNum, &pTexCoordDim );
+		if ( !bModel && iTreeSway > 0 )
+		{
+			static int dims[] = { 2, 2, 2 };
+			pTexCoordDim = dims;
+			iTexCoordNum = 3;
+		}
 
 		if ( bModel )
 		{

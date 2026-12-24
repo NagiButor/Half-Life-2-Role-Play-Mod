@@ -1,0 +1,562 @@
+import csv
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+import frames
+from meridian import HERE, collect_pass_peaks, collect_timeline, read_materials, prepare_route, profile, parse_metrics, steps
+
+TOUR = """// unused|ignored
+# shot|ignored
+|sv_cheats 1; r_hl2rpm_gpuprof 2
+shot,spin|echo BENCH_test
+|wait
+shot|setang 0 10 0
+"""
+LOG = "[tour-times] step={} frames=2 seconds=0.040000 fps=50.00 p50_ms=10.000 p95_ms=30.000 p99_ms=30.000 worst_ms=30.000 over60=1\n"
+
+
+class TourTests(unittest.TestCase):
+    def test_unknown_renderer_switch_invalidates_a_comparison(self):
+        from meridian import check_tour_commands
+        route = "|sv_cheats 1; R_DEFERRED_MODEL_LIGHT 0\nshot|r_deferred_model_bounce .45; echo BENCH_model"
+        check_tour_commands("Unknown command: old_bind\n", route)
+        check_tour_commands("Unknown command: r_csm_other", route + "\n// shot|r_csm_other 0")
+        log = 'Unknown command: r_deferred_model_light\nUnknown command: "r_deferred_model_bounce"\n'
+        with self.assertRaisesRegex(RuntimeError, "r_deferred_model_bounce, r_deferred_model_light"):
+            check_tour_commands(log, route)
+
+    def test_window_size_can_differ_from_desktop(self):
+        from meridian import check_output_size
+        desktop = "Display mode : 1920 x 1080 (BGRX8888)\n"
+        info = dict(width=1600, height=900, backbuffer=[1600, 900])
+        check_output_size(desktop, info)
+        self.assertEqual(info["display"], [1920, 1080])
+        self.assertEqual(info["backbuffer"], [1600, 900])
+        forward = dict(width=1600, height=900)
+        ok = "[tour-aa] step=1 samples=8 quality=0 back=1600x900\n"
+        check_output_size(desktop + ok, forward)
+        self.assertEqual(forward["backbuffer"], [1600, 900])
+        with self.assertRaises(RuntimeError):
+            check_output_size(ok + "[tour-aa] step=2 samples=8 quality=0 back=1600x1000\n", forward)
+
+    def test_measure_lightmaps(self):
+        from meridian import read_lightmaps
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "unrelated.pfm").write_bytes(b"ignore")
+            with self.assertRaises(RuntimeError):
+                read_lightmaps(root)
+            def write(page, w, h, length, scale=b"-1.0"):
+                path = root / f"lightmap-page-{page}.pfm"
+                path.write_bytes(f"PF\n{w} {h}\n".encode() + scale + b"\n" + bytes(length))
+            write(10, 4, 2, 96)
+            write(2, 2, 2, 48)
+            pages = read_lightmaps(root)
+            self.assertEqual([p["page"] for p in pages["pages"]], [2, 10])
+            self.assertEqual(pages["texels"], 12)
+            for w, h, n, scale in [(1, 1, 11, b"1"), (0, 1, 0, b"1"), (1, 1, 12, b"nan")]:
+                write(2, w, h, n, scale)
+                with self.assertRaises(ValueError):
+                    read_lightmaps(root)
+
+    def test_capture(self):
+        route = prepare_route(TOUR, True, False, 7)
+        self.assertNotIn("gpuprof 2", route)
+        self.assertIn("rpm_record_frames 300", steps(route)[1][1])
+        report = parse_metrics(LOG.format(1) + LOG.format(3), route)
+        self.assertEqual([m["label"] for m in report], ["test", "step3"])
+        self.assertEqual(report[0]["over60_pct"], 50)
+
+    def test_prefixed_metric(self):
+        text = LOG.format(1) + "BENCH_draining " + LOG.format(3)
+        self.assertEqual([r["step"] for r in parse_metrics(text, TOUR)], [1, 3])
+
+    def test_timeline(self):
+        rows = [dict(frame=10+i, seconds=t, frame_ms=dt) for i, (t, dt) in enumerate(
+            ((.01, 10), (.03, 20), (.07, 40), (.08, 10)))]
+        stats = [{"step": 1, "label": "day"}, {"step": 2, "label": "night"}]
+        log = "".join(f"[tour-cut] step={k} frame={v}\n" for k, v in enumerate([5, 9, 11]))
+        a, b = collect_timeline(log, rows, stats)
+        self.assertEqual(a["frames"], 2)
+        self.assertEqual(b["label"], "night")
+        self.assertEqual(b["peak_after_cut"], .04)
+        self.assertEqual(b["worst"]["frame"], 12)
+        self.assertEqual(collect_timeline("", rows, stats), [])
+        with self.assertRaises(ValueError):
+            collect_timeline(log + log, rows, stats)
+
+    def test_builtin_tours(self):
+        for path in HERE.glob("meridian_*.txt"):
+            tour = path.read_text(encoding="utf-8")
+            route = prepare_route(tour, True, False, 11)
+            self.assertEqual(route.count("rpm_record_frames"), 1)
+            self.assertNotRegex(route, r"gpuprof\s+[12]")
+            self.assertNotIn("rpm_record_frames", prepare_route(tour, False, False, 11))
+
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            prepare_route("not a route", False, True, 10)
+        with self.assertRaises(ValueError):
+            prepare_route(TOUR, True, True, 200)
+        with self.assertRaises(ValueError):
+            parse_metrics(LOG.format(3) + LOG.format(1), TOUR)
+        with self.assertRaises(RuntimeError):
+            parse_metrics(LOG.format(1), TOUR)
+        with self.assertRaises(ValueError):
+            parse_metrics(LOG.format(1).replace("fps=50", "fps=nan"), TOUR)
+
+    def test_profile(self):
+        self.assertIn("r_hl2rpm_renderscale 0.75000", profile("960m", None, .75))
+        self.assertIn("r_hl2rpm_renderscale 1\n", profile("native", None))
+        self.assertIn("r_forwardplus 1\n", profile("forwardplus", None))
+        self.assertIn("r_deferred 0\n", profile("forward", None))
+        with self.assertRaises(ValueError):
+            profile("960m", None, 2.0)
+
+    def test_laptop_profile_matches_menu(self):
+        """The standalone launcher and both VGUI tabs use the same settings."""
+        path = HERE.parents[2] / "game/client/hl2rpm_options_graphics.cpp"
+        src = path.read_text(encoding="utf-8", errors="replace")
+        cfg = {}
+        for line in (HERE / "meridian_960m.cfg").read_text().splitlines():
+            if not line.strip() or line.startswith("//"):
+                continue
+            key, value = line.split()
+            self.assertNotIn(key, cfg)
+            cfg[key] = float(value)
+        cfg.update({
+            "__hl2rpm_local_probe": cfg["r_deferred_ibl_local_cubemap"] * (1 + cfg["r_deferred_pcc"]),
+            "__hl2rpm_env_probe": cfg["r_deferred_env_probe"],
+            "__hl2rpm_water": cfg["r_deferred_water_views"] * (2 - cfg["r_deferred_water_reuse"]),
+            "__hl2rpm_rain": cfg["r_weather_rain"] * cfg["r_weather_rain_density"],
+            "__hl2rpm_ssr": max(cfg["r_deferred_reflections"], cfg["r_weather_ssr"], cfg["r_deferred_glass_ssr"]),
+        })
+        for tab, start, count in (("Gfx", 1, 19), ("Fx", 0, 20)):
+            table = src.split(f"s_psz{tab}DefConVars[", 1)[1].split("};", 1)[0]
+            keys = re.findall(r'"([_a-zA-Z0-9]+)"', table)
+            presets = src.split(f"s_fl{tab}DefPresets[", 1)[1].split("};", 1)[0]
+            values = re.findall(r"\{([^{}]*)\},\s*// GTX 960M", presets)
+            self.assertEqual(len(values), 1)
+            numbers = [float(s.strip().rstrip("f")) for s in values[0].split(",")]
+            self.assertEqual(len(numbers), count)
+            for key, value in zip(keys[start:start + count], numbers, strict=True):
+                self.assertEqual(cfg[key], value, key)
+        self.assertEqual(cfg["mat_motion_blur_enabled"], 0)
+
+    def test_materials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "materials.tsv"
+            file.write_text("material\tworkflow\tmrao\tnormal\theight\thd\n"
+                            "brick\tmrao\tbrick_mrao\tbrick_n\t\t\nwood\tscalar\t\t\t\t\n", encoding="utf-8")
+            msg = "[pbr-summary] enabled=1 surfaces=2 MRAO=1"
+            result = read_materials(file, msg)
+            self.assertEqual((result["mrao"], result["scalar"], result["normal"]), (1, 1, 1))
+            with self.assertRaises(RuntimeError):
+                read_materials(file, msg.replace("surfaces=2", "surfaces=3"))
+
+    def test_packed_layers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "materials.tsv"
+            log = "[pbr-summary] enabled=1 surfaces=3 MRAO=3"
+            table = ("material\tworkflow\tmrao\tnormal\theight\thd\tbase2\tmrao2\tno_puddle\n"
+                     "grass\tmrao\troad_mat\t\t\t\tgrass_t\tgrass_mat\t3\n"
+                     "dune\tmrao\t\t\t\t\tsand_t\tsand_mat\t1\n"
+                     "road\tmrao\troad_mat\t\t\t\troad_t\t\t0\n")
+            file.write_text(table, encoding="utf-8")
+            result = read_materials(file, log)
+            self.assertEqual((result["mrao"], result["blends"], result["packed_second"], result["packed_pairs"]),
+                             (3, 3, 2, 1))
+            for invalid in (table.replace("sand_t", ""), table.replace("sand_mat", ""), table.replace("\t3\n", "\t4\n")):
+                file.write_text(invalid, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    read_materials(file, log)
+
+    def test_previous_model_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "materials.tsv"
+            log = "[pbr-summary] enabled=1 surfaces=1 MRAO=0"
+            row = ("material\tshader\tworkflow\tmrao\tnormal\theight\thd\tno_puddle\n"
+                   "car\tDEFERRED_MODEL\tscalar\t\t\t\t\t-1\n")
+            file.write_text(row, encoding="utf-8")
+            self.assertEqual(read_materials(file, log)["surfaces"], 1)
+            file.write_text(row.replace("_MODEL", "_BRUSH"), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_materials(file, log)
+
+    def test_glass_masks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "materials.tsv"
+            log = "[pbr-summary] enabled=1 surfaces=3 MRAO=1"
+            params = ("material\tworkflow\tmrao\tnormal\theight\thd\tglass_mask\n"
+                      "panes\tmrao\tpanes_mrao\t\t\t\t2\n"
+                      "pane\tscalar\t\t\t\t\t5\n"
+                      "metal\tscalar\t\t\t\t\t0\n")
+            file.write_text(params, encoding="utf-8")
+            result = read_materials(file, log)
+            self.assertEqual((result["glass"], result["mrao"], result["surfaces"]), (2, 1, 3))
+            file.write_text(params.replace("\t2\n", "\t6\n"), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                read_materials(file, log)
+
+    def test_view_timings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "view.csv"
+            header = ",".join(frames.VIEW_FIELDS)
+            f.write_text(header + "\n7,.015,15,0,0,0,0,0,0,.3,10.2\n", encoding="ascii")
+            self.assertEqual(frames.read_capture(f)[0]["after_view_ms"], 4.5)
+            f.write_text(header + "\n7,.015,15,0,0,0,0,0,0,4,14\n", encoding="ascii")
+            with self.assertRaises(ValueError):
+                frames.read_capture(f)
+
+    def test_pass_diagnostic(self):
+        route = prepare_route(TOUR.replace("gpuprof 2", "gpuprof 0"), True, False, 8, passes=True)
+        self.assertIn("gpuprof 2", route)
+        self.assertNotIn("gpuprof 0", route)
+        self.assertEqual(route.count("rpm_record_frames 300"), 1)
+        with self.assertRaises(ValueError):
+            prepare_route(TOUR, True, False, 8, gpu=True, passes=True)
+
+    def test_pass_peaks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "example.csv"
+            with path.open("w", newline="") as stream:
+                w = csv.writer(stream)
+                w.writerow(frames.QUEUE_FIELDS)
+                for i in range(1, 4):
+                    w.writerow([i, i*.01, 10, 1, 2, 3, 0, 70, 0, 1, 7,
+                                8, 10 if i > 1 else 0, i+120, .6, 4])
+            rows = frames.read_capture(path)
+            self.assertEqual(rows[-1]["worker_ms"], 4)
+            markers = ("[gpu-peak] seq=117 ms=50.123 | warmup 17.23/12.34\n"
+                       "[gpu-peak] seq=122 ms=8.000 over60=1/70 | csm0 1.23/2.34 | sky 3.00/3.05\n"
+                       "[render-peak] seq=121 ms=4.000 | gbuffer 1.78\n")
+            peaks = collect_pass_peaks(markers, rows)
+            self.assertEqual(len(peaks["gpu"]), 1)
+            self.assertEqual(peaks["gpu"][0]["passes"]["csm0"], 1.23)
+            self.assertEqual(peaks["render"][0]["frame"], 1)
+            with self.assertRaises(RuntimeError):
+                collect_pass_peaks(markers, [])
+            path.write_text(path.read_text().replace(",122,", ",192,"))
+            with self.assertRaises(ValueError):
+                frames.read_capture(path)
+
+    def test_gpu_clock(self):
+        route = prepare_route(TOUR, True, True, 7, gpu=True)
+        self.assertIn("gpuprof 3", route)
+        self.assertNotIn("gpuprof 2", route)
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "paired.csv"
+            with f.open("w", newline="") as stream:
+                w = csv.writer(stream)
+                w.writerow(frames.GPU_FIELDS)
+                for i in range(1, 102):
+                    w.writerow([i, i * .01, 10, 1, 2, 3, 0, 90, 0, 1, 7,
+                                9, 0 if i == 51 else 20 if i == 21 else 10])
+            result = frames.summarize(frames.read_capture(f))
+            self.assertEqual(result["slowest_60"]["fps"], 100)
+            self.assertIsNone(result["gpu"]["slowest_60"])
+            self.assertEqual(result["gpu"]["periods"], 100)
+            self.assertEqual(result["gpu"]["worst_frame"], 21)
+            self.assertEqual(result["gpu"]["late_pct"], 1)
+            self.assertEqual(result["gpu"]["fps"], 99.01)
+            with f.open("a") as stream:
+                stream.write("102,1.02,10,1,2,3,0,90,0,1,7,12,9\n")
+            with self.assertRaises(ValueError):
+                frames.read_capture(f)
+
+    def test_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "frames.csv"
+            with file.open("w", newline="") as f:
+                rows = csv.writer(f)
+                rows.writerow(frames.FIELDS)
+                for n, seconds, ms in [(1, .01, 10), (2, .03, 20), (3, .06, 30), (4, .07, 10)]:
+                    rows.writerow([n, seconds, ms, 0, 0, 0, 10, 45, 0])
+            stats = frames.summarize(frames.read_capture(file))
+            self.assertEqual(stats["fps"], 57.14)
+            self.assertEqual(stats["p50_ms"], 10.)
+            self.assertEqual(stats["p99_ms"], 30.)
+            self.assertEqual(stats["longest_late_run"], 2)
+            with file.open("a") as f:
+                f.write("4,0.08,10,0,0,0,10,45,0\n")
+            with self.assertRaises(ValueError):
+                frames.read_capture(file)
+
+
+class RenderChecks(unittest.TestCase):
+    def test_air_transmittance(self):
+        from check_meridian import verify_sky
+        sky = {"S75H1P1v0": 2400, "S100H1P1v6": 2090, "S75H1P1v7": 2350}
+        self.assertEqual(verify_sky(sky)["blue_samples"][-1], 2350)
+        sky["S75H1P1v7"] = 0
+        with self.assertRaises(ValueError):
+            verify_sky(sky)
+
+    def test_resize_must_end_with_exact_pair(self):
+        from check_meridian import verify_frame_sizes
+        native = ('1366', '768')
+        low = ('1024', '576')
+        verify_frame_sizes([native, low], 1366, 768)
+        for sizes in ([], [native], [low, native], [native, ('1364', '768')]):
+            with self.subTest(sizes=sizes), self.assertRaises(ValueError):
+                verify_frame_sizes(sizes, 1366, 768)
+
+    def test_both_lamps_survive_the_turn(self):
+        from check_meridian import verify_lamps
+        cold, warm, dark = (73, 89, 95), (153, 126, 92), (52, 52, 52)
+        scene = {"pair0Lamp2": (cold, warm), "coldoff": (dark, warm),
+                 "warmoff": (cold, dark), "back": (cold, warm)}
+        self.assertEqual(verify_lamps(scene)["cold_drop_blue"], 43)
+        for label in ("coldoff", "back"):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                verify_lamps(dict(scene, **{label: (dark, dark)}))
+
+
+class LaptopPresetTests(unittest.TestCase):
+    def test_preset_matches_cfg(self):
+        # Compare all numerical choices to the launch file, including
+        # grouped controls such as SSR, local cubemaps and water reuse.
+        cpp = (HERE.parents[2] / "game/client/hl2rpm_options_graphics.cpp").read_text(
+            encoding="utf-8", errors="replace")
+        def body(name):
+            return cpp.split(name+"[", 1)[1].split("{", 1)[1].split("};", 1)[0]
+        defaults = re.findall(r'\{\s*"(\w+)",\s*([\d.]+)f\s*\}', body("s_DeferredLaptopDefaults"))
+        expected = {name:float(value) for name, value in defaults}
+        self.assertEqual(len(defaults),len(expected))
+        for mode, start, end in (("Gfx",1,-2),("Fx",0,-2)):
+            keys = re.findall(r'"(\w+)"', body("s_psz"+mode+"DefConVars"))[start:end]
+            row = re.findall(r'\{([^}]+)\},\s*// GTX 960M',body("s_fl"+mode+"DefPresets"))
+            self.assertEqual(len(row), 1)
+            values = [float(v.strip().rstrip("f")) for v in row[0].split(",")]
+            self.assertEqual(len(keys),len(values))
+            self.assertFalse(set(keys).intersection(expected))
+            expected.update(zip(keys,values))
+        expected.update(mat_queue_mode=2,mat_motion_blur_enabled=0)
+        probe = expected.pop("__hl2rpm_local_probe")
+        water = expected.pop("__hl2rpm_water")
+        rain = expected.pop("__hl2rpm_rain")
+        ssr = expected.pop("__hl2rpm_ssr")
+        expected.update(r_deferred_env_probe=expected.pop("__hl2rpm_env_probe"),
+                        r_deferred_ibl_local_cubemap=int(probe>0), r_deferred_pcc=probe-1,
+                        r_deferred_water_views=int(water>0), r_deferred_water_reuse=int(water==1),
+                        r_weather_rain=int(rain>0), r_weather_rain_density=rain, r_weather_ssr=ssr,
+                        r_deferred_reflections=int(ssr>0), r_deferred_glass_ssr=int(ssr>0))
+        # The launcher explicitly chooses the renderer and hardware HDR.
+        # Deferred needs MSAA disabled when the device is created.
+        expected.update(r_forwardplus=0, r_deferred=1, mat_hdr_level=2, mat_antialias=0, mat_aaquality=0)
+        cfg = (HERE / "meridian_960m.cfg").read_text(encoding="utf-8")
+        rows = [s.split() for s in cfg.splitlines() if s.strip() and not s.startswith("//")]
+        self.assertEqual(len(set(k for k,v in rows)),len(rows))
+        self.assertEqual(expected,{k:float(v) for k,v in rows})
+
+
+class StationTests(unittest.TestCase):
+    def test_negative_controls(self):
+        from check_meridian import verify_station_metrics
+        good = dict(sky_texels=6144, sky_misses=0, screen_std=20, screen_delta=5,
+                    glass_pixels=5120, pcc_fraction=.91, raw_fraction=.89,
+                    reflection_delta=13, projection_delta=6, fog_delta=22,
+                    storm_delta=18, night_delta=126)
+        self.assertEqual(verify_station_metrics(good), good)
+        for metric in good:
+            bad = dict(good)
+            bad[metric] = 1 if metric == "sky_misses" else 0
+            with self.subTest(metric=metric), self.assertRaises(ValueError):
+                verify_station_metrics(bad)
+
+    def test_station_steps(self):
+        script = (HERE / "meridian_station_check.txt").read_text(encoding="utf-8")
+        rows = steps(prepare_route(script, False, False, 4))
+        labels = [re.search(r"BENCH_(\w+)", cmd)[1] for flags, cmd in rows if "shot" in flags]
+        self.assertEqual(len(labels), 14)
+        self.assertEqual(len(set(labels)), len(labels))
+        self.assertIn("r_deferred_sky_verify", script)
+        self.assertIn("r_deferred_facade_debug 2", script)
+        poses = []
+        for flags, command in rows:
+            if "shot" not in flags:
+                continue
+            with self.subTest(label=command.split("BENCH_")[-1]):
+                pos = re.search(r"(?:^|;)[ ]*setpos ([^;]+);", command)
+                angle = re.search(r"(?:^|;)[ ]*setang ([^;]+);", command)
+                self.assertIsNotNone(pos)
+                self.assertIsNotNone(angle)
+                poses.append((pos[1], angle[1]))
+        for group in (poses[:3], poses[3:9], poses[9:]):
+            self.assertEqual(len(set(group)), 1)
+        self.assertEqual(len(set(poses)), 3)
+
+
+class AtmosphereChecks(unittest.TestCase):
+    def test_window_light_and_fixture(self):
+        from check_meridian import verify_windows
+        good = dict(lamps=32, panes=23, pane_day=185, pane_night=47, pane_blue=71, sun=82, rain=45,
+                    night=15, diffuse=187, debugL=8, tubeD=155, tubeN=129, unlit=3, default=14, double=25)
+        self.assertEqual(verify_windows(good), good)
+        for field, value in [('panes', 0), ('lamps', 0), ('pane_night', 178), ('pane_blue', 47),
+                             ('rain', 85), ('night', 42), ('tubeN', 54), ('diffuse', 3),
+                             ('debugL', 170), ('double', 14), ('unlit', 14)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_windows({**good, field: value})
+
+    def test_storm_openings_and_relief(self):
+        from check_meridian import verify_storm
+        good = {f'b{i}': (.001, 24) for i in range(8)}
+        good.update(partlycloudy=(.28, 31), cumulus=(.23, 32))
+        self.assertEqual(verify_storm(good)['phases'], 8)
+        for label, value in [('b3', (.08, 25)), ('b7', (0, 3)), ('cumulus', (.01, 19))]:
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                verify_storm({**good, label: value})
+
+    def test_station_banks_and_pose(self):
+        study = steps((HERE / 'meridian_storm_banks.txt').read_text(encoding='utf-8'))
+        self.assertIn('r_weather_cloud_wind_scale 0', study[0][1])
+        self.assertEqual(len({s.split('cl_weather_cloud_phase ')[1].split(';')[0]
+                              for _, s in study[1:9]}), 8)
+        self.assertTrue(all('setang ' in s and 'setpos ' in s for _, s in study[1:]))
+        windows = steps((HERE / 'meridian_station_windows.txt').read_text(encoding='utf-8'))
+        self.assertEqual(len({s.split(' 0;')[0] for _, s in windows[1:9]}), 1)
+        self.assertIn('r_deferred_baked_debug 8', windows[14][1])
+
+    def test_ravenholm_rejects_missing_light_and_false_roofs(self):
+        from check_meridian import verify_ravenholm
+        sample = dict(slope_dark_fraction=0, gate_day=75, gate_return=69, gate_rock=28,
+                      gable_night=19, pool_night=154, pool_day=107, wall_night=33)
+        log = "Deferred lights summary: point=2 spot=0 shadow=0 cookie=0"
+        self.assertEqual(verify_ravenholm(sample, log), sample)
+        for failure in [dict(slope_dark_fraction=.029), dict(gable_night=153), dict(pool_day=52),
+                        dict(gate_day=13), dict(pool_night=37), dict(gate_return=22)]:
+            with self.assertRaises(ValueError):
+                verify_ravenholm({**sample, **failure}, log)
+        with self.assertRaises(ValueError):
+            verify_ravenholm(sample, log + "\n  spot pos=(-4915.9 529.7 -2963.0) rad=768.0")
+
+    def test_ravenholm_exercises_mouth_shadow_and_ground(self):
+        route = steps((HERE / 'meridian_ravenholm.txt').read_text(encoding='utf-8'))
+        self.assertEqual(len(route), 13)
+        self.assertEqual(sum('impulse 100' in line for _, line in route), 2)
+        self.assertEqual(sum('cl_weather_tour_spin_speed' in line for _, line in route), 2)
+        church = [6, 7, 8, 12]
+        self.assertEqual(len({route[i][1].split(' 0;')[0] for i in church}), 1)
+        self.assertIn('r_deferred_baked_debug 2', route[7][1])
+        self.assertIn('r_deferred_baked_debug 0', route[8][1])
+        self.assertIn('sv_timecycle_set_time 22.5', route[8][1])
+
+    def test_shafts_reject_missing_light_and_dark_blocks(self):
+        from check_meridian import verify_shafts
+        route = steps((HERE / 'meridian_shafts.txt').read_text(encoding='utf-8'))
+        self.assertEqual(len(route), 14)
+        for n in (1, 3, 5, 7):
+            before = route[n][1].split('echo')[0]
+            after = route[n+1][1].split('echo')[0]
+            self.assertIn('sunshafts_depth 0', before)
+            self.assertEqual(before.replace('shafts_depth 0', 'shafts_depth 1'), after)
+        sample = dict(low=90, medium=105, high=106, off=35, spatial=95, night=10,
+                      foreground=23, mesh_peak=20, legacy_mesh_peak=80, mesh_min=70, mesh_median=79)
+        self.assertEqual(verify_shafts(sample), sample)
+        # Lower density at the same exposure and a local dropout at
+        # high density must remain distinguishable.
+        self.assertTrue(verify_shafts({**sample, "mesh_min": 35, "mesh_median": 44, "mesh_peak": 22}))
+        for minimum, median, peak in ((4, 46, 49), (47, 75, 31), (48, 82, 25), (58, 75, 32)):
+            with self.subTest(minimum=minimum, median=median, peak=peak), self.assertRaises(ValueError):
+                verify_shafts({**sample, "mesh_min": minimum, "mesh_median": median, "mesh_peak": peak})
+        for key, v in dict(low=40, high=42, off=80, night=70, foreground=68,
+                           mesh_peak=58, mesh_min=26, spatial=28).items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_shafts({**sample, key: v})
+
+    def test_sky_culling_does_not_switch_off_shafts(self):
+        from check_meridian import verify_pitch
+        route = steps((HERE / 'meridian_pitch.txt').read_text(encoding='utf-8'))
+        self.assertEqual(len(route), 9)
+        sample = {}
+        for n, angle in enumerate((39, 43, 59, 82)):
+            a, b = (route[2*n+i][1].split('echo')[0] for i in (1, 2))
+            self.assertIn(f'setang {angle} 0 0', a)
+            self.assertIn('sky_cull 1', a)
+            self.assertEqual(a.replace('sky_cull 1', 'sky_cull 0'), b)
+            sample[f'tilt{angle}_mean'] = .7
+            sample[f'tilt{angle}_changed'] = .012
+        self.assertEqual(verify_pitch(sample), sample)
+        for change in (dict(tilt59_mean=4), dict(tilt43_changed=.18)):
+            with self.assertRaises(ValueError):
+                verify_pitch({**sample, **change})
+
+    def test_last_overlay_batch_survives_material_reload(self):
+        from check_meridian import verify_overlay
+        route = steps((HERE / "meridian_overlays.txt").read_text(encoding="utf-8"))
+        self.assertEqual(sum("mat_reloadallmaterials" in cmd for _, cmd in route), 2)
+        self.assertTrue(all("setang 13 72 0" in cmd for _, cmd in route))
+        uv, base, dirt = (108, 137, 255), (95, 92, 83), (58, 55, 54)
+        values = dict(overlay=uv, base=base, colour=dirt, reloaded=uv, colour2=dirt,
+                      restored=uv, colour3=dirt)
+        self.assertEqual(verify_overlay(values), values)
+        for key in values:
+            with self.assertRaises(ValueError):
+                verify_overlay({**values, key: uv if key == "base" else base})
+
+    def test_corridor_lightmaps_and_translucents(self):
+        from check_meridian import verify_corridor
+        route = steps((HERE / "meridian_corridor.txt").read_text(encoding="utf-8"))
+        self.assertIn("r_novis 1", route[5][1])
+        self.assertIn("r_frustumcullworld 0", route[5][1])
+        self.assertIn("r_drawtranslucentworld 0", route[6][1])
+        self.assertIn("r_novis 0", route[-1][1])
+        self.assertTrue(all("setang 20 180 0" in cmd for _, cmd in route))
+        m = dict(lit_left=61, lit_right=49, irradiance_left=160, irradiance_right=147,
+                 all_leaves_left=58, all_leaves_right=46, back_left=61, back_right=49,
+                 sky_pass_left=58, sky_pass_right=46, sky_visibility=1.5, baked_fraction=1)
+        self.assertEqual(verify_corridor(m), m)
+        for field, value in [("lit_right", 7), ("irradiance_right", 1), ("all_leaves_left", 12),
+                             ("sky_visibility", 67), ("baked_fraction", .26), ("back_left", 100)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                verify_corridor({**m, field: value})
+
+    def test_coast_tunnel_lighting(self):
+        from check_meridian import verify_tunnels
+        route = steps((HERE / 'meridian_coast_tunnels.txt').read_text(encoding='utf-8'))
+        labels = ('spawn', 'access', 'rain', 'clear')
+        for label in labels + ('out', 'vault', 'entrance'):
+            self.assertEqual(sum('BENCH_' + label in cmd for _, cmd in route), 1)
+        good = dict(daylight=210, far_exit=233, vault=[1, 5],
+                    seams={key: [1, 2] for key in labels},
+                    lines={key: [2, 1] for key in labels})
+        self.assertEqual(verify_tunnels(good), good)
+        for change in (dict(far_exit=0), dict(daylight=0), dict(vault=[27, 4]),
+                       dict(seams={**good["seams"], "spawn": [24, 39]}),
+                       dict(lines={**good["lines"], "clear": [75, 0]}),
+                       dict(lines={**good["lines"], "rain": [1, 19]})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_tunnels({**good, **change})
+
+    def test_coast_one_pixel_streaks(self):
+        from check_meridian import measure_tunnels
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Image checks require Pillow")
+        frames = {k: Image.new("RGB", (512, 288)) for k in
+                  ("spawn", "access", "rain", "clear", "out", "vault", "entrance")}
+        for x in range(100, 172):
+            frames["clear"].putpixel((x, round(.95 * x - 73)), (71, 71, 71))
+        for x in range(363, 475):
+            frames["rain"].putpixel((x, round(-.316 * x + 214)), (23, 23, 23))
+        frames["spawn"].putpixel((120, 40), (255, 255, 255))
+        result = measure_tunnels(frames)
+        self.assertEqual(result["lines"]["clear"], [71, 0])
+        self.assertEqual(result["lines"]["rain"], [0, 23])
+        self.assertEqual(result["lines"]["spawn"], [0, 0])
+
+    def test_tunnel_uses_player_movement(self):
+        route = steps((HERE / 'meridian_tunnel.txt').read_text(encoding='utf-8'))
+        self.assertNotIn('noclip', route[0][1])
+        self.assertEqual(sum('setpos ' in line for _, line in route), 1)
+        self.assertEqual(sum('+forward' in line for _, line in route), 3)
+        self.assertEqual(sum('-forward' in line for _, line in route), 3)
+        self.assertTrue(all('setang ' in s for _, s in route))
+
+
+if __name__ == "__main__":
+    unittest.main()

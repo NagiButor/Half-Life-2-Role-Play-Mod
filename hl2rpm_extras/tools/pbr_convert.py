@@ -17,7 +17,9 @@ Usage:
   python pbr_convert.py --prefix models/humans/group01/ models/police/ --normal
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+import tempfile
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import os
 import re
 import struct
@@ -415,8 +417,15 @@ def write_vtf(path, rgba_u8, is_srgb=True, with_alpha=False, is_normal=False, fl
         body += _encode_dxt(lv, with_alpha)
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "wb") as f:
-        f.write(header + body)
+    # Leave the last complete file usable if compression or a write is interrupted.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".vtf.tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(header + body)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 # ---------------------------------------------------------------------------
@@ -783,27 +792,122 @@ def find_source_vtf_bytes(rel_tex, src_resolver):
     return None, rel_clean
 
 
+def texture_name(raw):
+    """Normalize a material-relative VTF reference before any input or output access."""
+    path = raw.strip().replace("\\", "/").lower()
+    if ":" in path or path.startswith("//") or any(ord(c) < 32 or c in '*?"<>|' for c in path):
+        return None
+    path = path.lstrip("/")
+    if path.startswith("materials/"):
+        path = path[len("materials/"):]
+    if path.endswith(".vtf"):
+        path = path[:-4]
+    parts = [p for p in path.split("/") if p]
+    if not parts or any(p in (".", "..") or p.endswith((" ", ".")) for p in parts):
+        return None
+    return "/".join(parts)
+
+
+def _vmt_parameters(raw, resolver=None, chain=()):
+    """Read root scalar keys. A texture name mentioned inside a proxy is not a layer."""
+    text = raw.removeprefix(b"\xef\xbb\xbf").decode("latin-1")
+    tokens = iter(t[1:-1] if t.startswith('"') else t
+                  for t in re.findall(r'//[^\r\n]*|"[^"]*"|[{}]|[^\s{}"]+', text)
+                  if not t.startswith("//"))
+    shader = next(tokens, "").lower()
+    if next(tokens, "") != "{":
+        return "", {}
+    values, inserts, replacements = {}, {}, {}
+    depth = 1
+    group = ""
+    while depth:
+        key = next(tokens, None)
+        if key is None:
+            break
+        if key == "}":
+            depth -= 1
+            continue
+        if key.startswith("["):
+            continue
+        value = next(tokens, None)
+        if value in (None, "}"):
+            break
+        key = key.lower()
+        if value == "{":
+            if depth == 1:
+                group = key
+            depth += 1
+        elif depth == 1:
+            values.setdefault(key, value)
+        elif depth == 2 and shader == "patch" and group in ("insert", "replace"):
+            (inserts if group == "insert" else replacements)[key] = value
+    if shader == "patch" and resolver is not None:
+        path = texture_name(values.get("include", ""))
+        if not path or path in chain or len(chain) >= 12:
+            return "", {}
+        source = resolver.read_bytes("materials/" + path + ("" if path.endswith(".vmt") else ".vmt"))
+        if not source:
+            return "", {}
+        shader, values = _vmt_parameters(source, resolver, chain + (path,))
+        # Match the two patch operators. Inserting defaults must preserve an authored key.
+        for key, value in inserts.items():
+            values.setdefault(key, value)
+        for key, value in replacements.items():
+            if key in values:
+                values[key] = value
+    return shader, values
+
+
+def _enabled(value):
+    try:
+        return float(value) != 0
+    except (ValueError, TypeError):
+        return False
+
+
+def extract_vmt_layers(vmt_bytes, resolver=None):
+    """Return eligible base textures in layer order, plus alpha-test state."""
+    shader, kv = _vmt_parameters(vmt_bytes, resolver)
+    if shader in ("", "unlitgeneric", "sprite", "water", "refract", "sky", "modulate",
+                  "eyes", "eyerefract", "teeth", "cable", "multiblend"):
+        return [], False
+    if any(_enabled(kv.get(k)) for k in ("$translucent", "$additive", "$decal", "$multiblend")):
+        return [], False
+    test = _enabled(kv.get("$alphatest"))
+    keys = ["$basetexture"]
+    if not test and not _enabled(kv.get("$nocull")):
+        keys.append("$basetexture2")
+    layers = []
+    for key in keys:
+        bt = texture_name(kv.get(key, ""))
+        if not bt or bt in layers or any(k in bt for k in (
+                "tools/", "dev/", "skybox/", "effects/", "sprites/", "particle",
+                "lights/", "vgui/", "hud/")):
+            continue
+        layers.append(bt)
+    return layers, test
+
+
 def extract_vmt_basetexture(vmt_bytes):
-    """Parse opaque/alphatest material VMT for $basetexture (skipping sky/water/particles/effects/translucent)."""
-    txt = re.sub(r"//[^\n]*", "", vmt_bytes.decode("latin-1", errors="ignore"))
-    # Skip non-opaque or special shaders
-    shader_m = re.match(r'\s*"?([A-Za-z0-9_]+)"?', txt)
-    if shader_m:
-        sh = shader_m.group(1).lower()
-        if sh in ("unlitgeneric", "sprite", "water", "refract", "sky", "modulate", "eyes", "eyerefract", "teeth", "cable"):
-            return None, False
-    if re.search(r'"?\$translucent"?\s+"?1"?|"?\$additive"?\s+"?1"?|"?\$decal"?\s+"?1"?', txt, re.I):
-        return None, False
-    is_alphatest = bool(re.search(r'"?\$alphatest"?\s+"?1"?', txt, re.I))
-    hit = re.search(r'"?\$basetexture"?\s+"([^"]+)"', txt, re.I) or re.search(r'"?\$basetexture"?\s+(\S+)', txt, re.I)
-    if not hit:
-        return None, False
-    bt = hit.group(1).replace("\\", "/").strip("/").lower()
-    if bt.endswith(".vtf"):
-        bt = bt[:-4]
-    if any(k in bt for k in ("tools/", "dev/", "skybox/", "effects/", "sprites/", "particle", "lights/", "vgui/", "hud/")):
-        return None, False
-    return bt, is_alphatest
+    """Compatible single-layer reader for callers outside the BSP converter."""
+    layers, test = extract_vmt_layers(vmt_bytes)
+    return (layers[0], test) if layers else (None, False)
+
+
+def catalog_gaps(filename):
+    """Fill only missing packed maps on two-layer terrain selected by the runtime."""
+    with open(filename, encoding="utf-8-sig", newline="") as file:
+        rows = csv.DictReader(file, delimiter="\t", quoting=csv.QUOTE_NONE)
+        if not {"base", "mrao", "base2", "mrao2"}.issubset(rows.fieldnames or ()):
+            raise ValueError(f"{filename} needs a two-layer r_deferred_material_export table")
+        for row in rows:
+            if not row["base2"]:
+                continue
+            for suffix in ("", "2"):
+                if row["base"+suffix] and not row["mrao"+suffix]:
+                    path = texture_name(row["base"+suffix])
+                    if path:
+                        yield path
 
 
 def extract_mdl_materials(mdl_bytes):
@@ -878,10 +982,11 @@ def extract_bsp_basetextures(bsp_path, src_resolver, include_models=True):
         raw_vmt = src_resolver.read_bytes(f"materials/{m}.vmt")
         if not raw_vmt:
             continue
-        bt, _at = extract_vmt_basetexture(raw_vmt)
-        if bt and bt not in seen:
-            seen.add(bt)
-            basetexs.append(bt)
+        layers, _at = extract_vmt_layers(raw_vmt, src_resolver)
+        for bt in layers:
+            if bt not in seen:
+                seen.add(bt)
+                basetexs.append(bt)
     return basetexs
 
 
@@ -897,18 +1002,24 @@ def extract_prefix_basetextures(prefixes, src_resolver):
             raw_vmt = src_resolver.read_bytes(vmt_rel)
             if not raw_vmt:
                 continue
-            bt, _at = extract_vmt_basetexture(raw_vmt)
-            if bt and bt not in seen:
-                seen.add(bt)
-                basetexs.append(bt)
+            layers, _at = extract_vmt_layers(raw_vmt, src_resolver)
+            for bt in layers:
+                if bt not in seen:
+                    seen.add(bt)
+                    basetexs.append(bt)
     return basetexs
+
+
+def _outputs_exist(rel, out_root, normal):
+    suffixes = ("delit", "mrao", "normal") if normal else ("delit", "mrao")
+    return all(os.path.isfile(os.path.join(out_root, f"{rel}_{name}.vtf")) for name in suffixes)
 
 
 def _convert_one(raw_vtf, rel, out_root, args):
     delit_out = os.path.join(out_root, rel + "_delit.vtf")
     mrao_out = os.path.join(out_root, rel + "_mrao.vtf")
     norm_out = os.path.join(out_root, rel + "_normal.vtf")
-    if not args.force and os.path.exists(delit_out) and os.path.exists(mrao_out) and (not args.normal or os.path.exists(norm_out)):
+    if not args.force and _outputs_exist(rel, out_root, args.normal):
         return ("exists", rel, "")
 
     rgba, fmt, (orig_w, orig_h) = decode_vtf_bytes(raw_vtf, max_size=args.max_size)
@@ -918,9 +1029,11 @@ def _convert_one(raw_vtf, rel, out_root, args):
     with_alpha = fmt in ("DXT5", "DXT3", "RGBA8888", "BGRA8888") and (rgba[..., 3].min() < 250)
     delit_rgba, mrao_rgba, normal_rgba = delight_and_generate_pbr(rgba, rel, delit_override=args.delit)
 
-    write_vtf(delit_out, delit_rgba, is_srgb=True, with_alpha=with_alpha)
-    write_vtf(mrao_out, mrao_rgba, is_srgb=False, with_alpha=False)
-    if args.normal:
+    if args.force or not os.path.exists(delit_out):
+        write_vtf(delit_out, delit_rgba, is_srgb=True, with_alpha=with_alpha)
+    if args.force or not os.path.exists(mrao_out):
+        write_vtf(mrao_out, mrao_rgba, is_srgb=False, with_alpha=False)
+    if args.normal and (args.force or not os.path.exists(norm_out)):
         write_vtf(norm_out, normal_rgba, is_srgb=False, with_alpha=False, is_normal=True)
 
     if args.preview:
@@ -938,6 +1051,8 @@ def main():
     ap.add_argument("--bsp", nargs="*", help="Scan one or more .bsp maps and convert their brush & model textures")
     ap.add_argument("--no-models", action="store_true", help="When scanning --bsp, skip entity/static-prop models")
     ap.add_argument("--prefix", nargs="*", help="Convert all VMTs under material prefixes (e.g. models/humans/group01/)")
+    ap.add_argument("--catalog", action="append", help="Convert missing terrain layers in an exported materials.tsv (repeatable)")
+    ap.add_argument("--list-only", action="store_true", help="Print input texture names without generating any VTF files")
     ap.add_argument("--file", help="Single loose .vtf file path to convert")
     ap.add_argument("--mod", default=DEFAULT_MOD, help="Target mod directory (default: hl2rpm)")
     ap.add_argument("--ref", default=DEFAULT_REF, help="Optional unpacked HL2/EP2 directory")
@@ -958,10 +1073,19 @@ def main():
     seen = set()
 
     def _add_bt(bt):
+        bt = texture_name(bt)
+        if not bt:
+            ap.error("Expected a material-relative texture name")
         if bt not in seen:
             seen.add(bt)
             wanted.append(bt)
 
+    for table in args.catalog or ():
+        try:
+            for texture in catalog_gaps(table):
+                _add_bt(texture)
+        except (OSError, ValueError) as problem:
+            ap.error(str(problem))
     if args.bsp:
         for bsp in args.bsp:
             if os.path.isfile(bsp):
@@ -978,43 +1102,71 @@ def main():
     if args.limit > 0:
         wanted = wanted[:args.limit]
 
-    items = []
+    # Keep at most two source images per worker in flight. A whole episode
+    # may reference thousands of VTFs, especially with a second layer.
     if args.file:
-        rel = os.path.splitext(os.path.basename(args.file))[0]
-        items.append((open(args.file, "rb").read(), rel))
-    for bt in wanted:
-        raw, rel = find_source_vtf_bytes(bt, resolver)
-        if raw:
-            items.append((raw, rel))
-        else:
-            print(f"[MISS] {bt}")
-
-    if not items:
+        name = texture_name(os.path.basename(args.file))
+        if not name:
+            ap.error("Missing texture name")
+        if name in wanted:
+            wanted.remove(name)
+        wanted.insert(0, name)
+    if not wanted:
+        if args.catalog:
+            print("No missing terrain layers.")
+            return 0
         print("No input textures found.")
         return 1
+    if args.list_only:
+        for name in wanted:
+            print(name)
+        return 0
 
-    print(f"Converting {len(items)} textures (normal={args.normal}, force={args.force}, jobs={args.jobs})...")
-    ok_cnt = exists_cnt = skip_cnt = err_cnt = 0
+    print(f"Converting {len(wanted)} textures (normal={args.normal}, force={args.force}, jobs={args.jobs})...")
+    ok_cnt = exists_cnt = skip_cnt = err_cnt = miss_cnt = 0
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        futs = {ex.submit(_convert_one, raw, rel, out_root, args): rel for raw, rel in items}
-        for fut in as_completed(futs):
-            rel = futs[fut]
-            try:
-                status, _, info = fut.result()
-                if status == "ok":
-                    ok_cnt += 1
-                    if ok_cnt <= 25 or ok_cnt % 25 == 0:
-                        print(f"[OK {ok_cnt}] {rel} ({info})")
-                elif status == "exists":
+        requests = iter(enumerate(wanted))
+        pending = {}
+        while True:
+            while len(pending) < 2 * max(1, args.jobs):
+                item = next(requests, None)
+                if item is None:
+                    break
+                index, rel = item
+                if not args.force and _outputs_exist(rel, out_root, args.normal):
                     exists_cnt += 1
+                    continue
+                if index == 0 and args.file:
+                    with open(args.file, "rb") as source:
+                        raw = source.read()
                 else:
-                    skip_cnt += 1
-            except Exception as exc:
-                err_cnt += 1
-                print(f"[ERR] {rel}: {exc}")
+                    raw, rel = find_source_vtf_bytes(rel, resolver)
+                if not raw:
+                    print(f"[MISS] {rel}")
+                    miss_cnt += 1
+                    continue
+                pending[ex.submit(_convert_one, raw, rel, out_root, args)] = rel
+            if not pending:
+                break
+            for fut in wait(pending, return_when=FIRST_COMPLETED).done:
+                rel = pending.pop(fut)
+                try:
+                    status, _, info = fut.result()
+                    if status == "ok":
+                        ok_cnt += 1
+                        if ok_cnt <= 25 or ok_cnt % 25 == 0:
+                            print(f"[OK {ok_cnt}] {rel} ({info})")
+                    elif status == "exists":
+                        exists_cnt += 1
+                    else:
+                        skip_cnt += 1
+                except Exception as exc:
+                    err_cnt += 1
+                    print(f"[ERR] {rel}: {exc}")
 
-    print(f"Done: {ok_cnt} converted, {exists_cnt} existing, {skip_cnt} skipped, {err_cnt} errors -> {out_root}")
-    return 0
+    print(f"Done: {ok_cnt} converted, {exists_cnt} existing, {skip_cnt} skipped, "
+          f"{miss_cnt} missing, {err_cnt} errors -> {out_root}")
+    return int(bool(err_cnt or (miss_cnt and not ok_cnt + exists_cnt)))
 
 
 if __name__ == "__main__":

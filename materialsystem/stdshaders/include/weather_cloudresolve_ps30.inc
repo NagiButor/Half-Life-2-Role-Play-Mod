@@ -18,7 +18,7 @@ class weather_cloudresolve_ps30_Static_Index
 public:
 	void SetCHECKER( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nCHECKER = i;
 #ifdef _DEBUG
 		m_bCHECKER = true;

@@ -5,6 +5,8 @@
 //=============================================================================//
 
 #include "cbase.h"
+#include "deferred/deferred_sky_art.h"
+#include "filesystem.h"
 #include "weather/weather_render.h"
 #include "weather/c_weather_system.h"
 #include "deferred/deferred_ssao.h"
@@ -12,6 +14,8 @@
 #include "deferred/deferred_postfx.h"
 #include "deferred/deferred_pom.h"
 #include "deferred/deferred_rt.h"
+#include "deferred/deferred_map_lighting.h"
+#include "deferred/deferred_worldmesh.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_gpuprof.h"
 #include "deferred/skybox_presets.h"
@@ -34,13 +38,28 @@
 // Quality settings (driven by the graphics options page)
 // ---------------------------------------------------------------------------
 static ConVar r_weather_clouds( "r_weather_clouds", "2", FCVAR_ARCHIVE,
-	"Volumetric clouds: 0 = off, 1 = low (1/4 res), 2 = medium (1/3 res), 3 = high (1/2 res, more steps)", true, 0, true, 3 );
+	"Volumetric clouds: 0 off, 1/2/3 use 640/960/1280 texel hemispheres by default", true, 0, true, 3 );
+static ConVar r_weather_cloud_cache( "r_weather_cloud_cache", "1", FCVAR_ARCHIVE,
+	"Amortize volumetric cloud lighting over a direction-locked sky (0 = screen-space raymarch)" );
+extern ConVar r_weather_cloud_budget;
+static ConVar r_weather_cloud_cache_frames( "r_weather_cloud_cache_frames", "0", 0,
+	"Frames per sky update (0 = quality preset). More frames reduce GPU time.", true, 0, true, 96 );
 static ConVar r_weather_clouds_res_div( "r_weather_clouds_res_div", "0", FCVAR_ARCHIVE,
-	"Volumetric cloud resolution divisor (0 = auto: 4 low / 3 med+high; 2 = 1/2 res opt-in, 3 = 1/3 res, 4 = 1/4 res)", true, 0, true, 4 );
+	"Volumetric cloud resolution divisor (0 = auto, 2 = half, 3 = third, 4 = quarter)", true, 0, true, 4 );
 static ConVar r_weather_sunshafts( "r_weather_sunshafts", "2", FCVAR_ARCHIVE,
 	"Volumetric sun light shafts: 0 = off, 1 = low, 2 = medium, 3 = high", true, 0, true, 3 );
-static ConVar r_weather_rain( "r_weather_rain", "1", FCVAR_ARCHIVE, "Draw rain" );
+static ConVar r_weather_rain( "r_weather_rain", "1", FCVAR_ARCHIVE,
+	"Deferred rain: 0 no falling drops, 1 depth-tested GPU streaks, 2 particle rain with impact splashes",
+	true, 0, true, 2 );
 static ConVar r_weather_rain_density( "r_weather_rain_density", "1.0", FCVAR_ARCHIVE, "Rain drop count multiplier", true, 0.1f, true, 2.0f );
+// Reserve a third of the mesh for High. At full rain Medium must
+// still emit fewer drops than High. Draw count and VS cutoff must agree.
+static float RainMeshFraction( float intensity )
+{
+	return clamp( intensity * r_weather_rain_density.GetFloat() * ( 2.0f / 3.0f ), 0.0f, 1.0f );
+}
+
+ConVar r_weather_puddles( "r_weather_puddles", "1", FCVAR_ARCHIVE, "Allow standing water to collect on level ground" );
 static ConVar r_weather_wetness( "r_weather_wetness", "1", FCVAR_ARCHIVE, "Wet surfaces and puddles after rain" );
 static ConVar r_weather_motes( "r_weather_motes", "1", FCVAR_ARCHIVE,
 	"Dust motes in the air: specks floating around the camera, lit where the sun reaches them - the beams through the windows of a room" );
@@ -53,7 +72,9 @@ static ConVar r_weather_fog_aerial_falloff( "r_weather_fog_aerial_falloff", "0.1
 	"Height falloff (per 1000 units) of atmospheric aerial perspective", true, 0.0f, true, 2.0f );
 static ConVar r_weather_fog_aerial_indoor( "r_weather_fog_aerial_indoor", "0.0", 0,
 	"Fraction of atmospheric aerial perspective kept deep indoors (0..1)", true, 0.0f, true, 1.0f );
-static ConVar r_weather_cloud_temporal( "r_weather_cloud_temporal", "1", FCVAR_ARCHIVE, "Temporal accumulation for clouds (less noise)" );
+static ConVar r_weather_cloud_temporal( "r_weather_cloud_temporal", "1", FCVAR_ARCHIVE, "Crossfade completed cloud sweeps, or reproject screen-space clouds in fallback mode" );
+static ConVar r_weather_cloud_volume( "r_weather_cloud_volume", "1", FCVAR_NONE,
+	"Use the native 3D shape texture for cached clouds when available" );
 static ConVar r_weather_clouds_checker( "r_weather_clouds_checker", "0", FCVAR_ARCHIVE,
 	"2x2 temporal checkerboard reprojection for volumetric clouds: 0=off, 1=always on, 2=auto on opaque overcast (coverage >= 0.92)",
 	true, 0.0f, true, 2.0f );
@@ -80,10 +101,15 @@ int WeatherRender_GetSunShaftQuality()
 	return r_weather_sunshafts.GetInt();
 }
 
+bool WeatherRender_UseParticleRain()
+{
+	return r_weather_rain.GetInt() == 2;
+}
+
 bool WeatherRender_WantsRain()
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
-	return r_weather_rain.GetBool() && pSys->IsActive() && pSys->GetParams().flRain > 0.005f;
+	return r_weather_rain.GetInt() == 1 && pSys->IsActive() && pSys->GetParams().flRain > 0.005f;
 }
 
 bool WeatherRender_WantsRainMap()
@@ -102,6 +128,25 @@ bool WeatherRender_WantsRainMap()
 
 static CTextureReference g_tex_Clouds[2];		// resolved clouds, ping-pong history
 static CTextureReference g_tex_CloudRaw;		// this frame's raymarch
+// Two completed hemispheres and a distinct build target. Never sample
+// partially updated strips, including on the first frame after a teleport.
+static const int CLOUD_DOME_SIZE = 1280;
+static CTextureReference s_CloudDome[3];
+struct CloudCacheState_t
+{
+	weatherData_t frame, snapshot[3];
+	Vector4D lastShape;
+	Vector lastObserver, lastLight;
+	int resolution[3];
+	bool useVolume[3];
+	int previous, current, building, slice, frames, quality, lastFrame;
+	int bandsPerStep;
+	float partialSlice;
+	float lastTime;
+	bool valid;
+};
+static CloudCacheState_t s_CloudCache;
+
 static CTextureReference g_tex_RainDepth;
 static CTextureReference g_tex_RainDummy;
 static bool g_bCloudHistoryValid = false;
@@ -123,6 +168,15 @@ void InitWeatherRTs()
 	g_tex_CloudRaw.Shutdown();
 	g_tex_CloudRaw.Init( CreateFrameSizedRT( "_rt_hl2rpm_clouds_raw", 2,
 		IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags | TEXTUREFLAGS_POINTSAMPLE ) );
+
+	s_CloudCache.valid = false;
+	for ( int i = 0; i < 3; ++i )
+	{
+		s_CloudDome[i].Shutdown();
+		s_CloudDome[i].Init( materials->CreateNamedRenderTargetTextureEx2(
+			VarArgs( "_rt_hl2rpm_dome%d", i ), CLOUD_DOME_SIZE, CLOUD_DOME_SIZE,
+			RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags, 0 ) );
+	}
 
 	// Drop temporal cloud history whenever cloud render targets are (re)allocated on mode change
 	g_bCloudHistoryValid = false;
@@ -172,15 +226,41 @@ int GetWeatherRainMapResolution()
 // Materials
 // ---------------------------------------------------------------------------
 static IMaterial *g_pMatClouds = NULL;
+static IMaterial *s_pCloudBake = NULL;
+static IMaterial *s_pCloudVolumeBake = NULL;
+static int s_iCloudVolumeDepth = 0;
+static IMaterial *s_pCloudProject = NULL;
 static IMaterial *g_pMatCloudsChecker = NULL;
 static IMaterial *g_pMatCloudResolve = NULL;
 static IMaterial *g_pMatCloudResolveChecker = NULL;
+static IMaterial *g_pMatMapFog = NULL;
+static ConVar r_deferred_map_fog( "r_deferred_map_fog", "1", 0,
+	"Use map range fog: 0 weather only, 1 automatic with sky profile, 2 force authored fog", true, 0, true, 2 );
+static ConVar r_deferred_map_fog_match( "r_deferred_map_fog_match", "0.92", 0,
+	"Blend towards the BSP fog controllers near the authored weather and time", true, 0, true, 1 );
+static ConVar r_deferred_panorama_twilight( "r_deferred_panorama_twilight", "0.52", 0,
+	"Scattering from the lit atmosphere on distant panorama layers near sunset and sunrise", true, 0, true, 2 );
+static ConVar r_deferred_panorama_mist( "r_deferred_panorama_mist", "0.85", 0,
+	"Fade the translucent horizon into the same authored fog as the foreground", true, 0, true, 1 );
+static ConVar r_deferred_panorama_ground( "r_deferred_panorama_ground", "0.82", 0, "Landscape distance fog", true, 0, true, 1 );
+static ConVar r_deferred_panorama_sky( "r_deferred_panorama_sky", "0.75", 0, "Opaque skyline fog", true, 0, true, 1 );
+static ConVar r_deferred_map_fog_gain( "r_deferred_map_fog_gain", "1", 0,
+	"Linear intensity of authored fog in the deferred scene", true, 0, true, 8 );
 static IMaterial *g_pMatPost = NULL;
 static IMaterial *g_pMatRain = NULL;
 static IMaterial *g_pMatMotes = NULL;
 static IMaterial *g_pMatSunShafts = NULL;
+static IMaterial *s_ShaftColumns = NULL;
+static IMaterial *s_ShaftPass[3] = {};
+extern ConVar r_deferred_volumetrics_blur;
+static ConVar r_weather_sunshafts_depth( "r_weather_sunshafts_depth", "1", FCVAR_NONE,
+	"Integrate light in eight depth layers and resolve against the full scene before TAA." );
 static IMaterial *g_pMatGodRays = NULL;
-static IMaterial *g_pMatWetGBuf[3] = { NULL, NULL, NULL };
+static IMaterial *g_pMatWetGBuf[4] = {};
+static ConVar r_deferred_surface_debug( "r_deferred_surface_debug", "0", FCVAR_CHEAT,
+	"Opaque buffer: 1 albedo, 2 world normal, 3 metal/roughness/AO, 4 exposure, "
+	"5 pooled water/planar coverage, 6 contact shadows/sky, 7 reflectance/transmission/emission, "
+	"8 separate baked hue, 9 baked irradiance, 10 glass/foliage/skin", true, 0, true, 10 );
 
 // Phase 3: Depth Pyramid, Dynamic Prefiltered Sky IBL, Unified 2-Tier IBL+SSR (always available, even without weather!)
 static IMaterial *g_pMatDepthMip[4] = { NULL, NULL, NULL, NULL };
@@ -317,9 +397,12 @@ static void EnsurePhase3Materials()
 	}
 }
 
-static IMaterial *CreateWeatherMaterial( const char *pszName, const char *pszShader )
+static IMaterial *CreateWeatherMaterial( const char *pszName, const char *pszShader,
+	const char *option = NULL, int value = 0 )
 {
 	KeyValues *pKV = new KeyValues( pszShader );
+	if ( option )
+		pKV->SetInt( option, value );
 	IMaterial *pMat = materials->CreateMaterial( pszName, pKV );
 	if ( pMat )
 	{
@@ -347,13 +430,42 @@ static void EnsureWeatherMaterials()
 		g_pMatCloudResolveChecker = materials->CreateMaterial( "__hl2rpm_weather_cloudresolve_chk", pKVR );
 		if ( g_pMatCloudResolveChecker ) { g_pMatCloudResolveChecker->IncrementReferenceCount(); g_pMatCloudResolveChecker->Refresh(); }
 	}
+	{
+		KeyValues *bake = new KeyValues( "WEATHER_CLOUDS" );
+		bake->SetInt( "$checker", 2 );
+		s_pCloudBake = materials->CreateMaterial( "__hl2rpm_weather_dome_bake", bake );
+		if ( s_pCloudBake ) { s_pCloudBake->IncrementReferenceCount(); s_pCloudBake->Refresh(); }
+		// Missing optional data, unsupported hardware and old installs use
+		// the 2-D atlas generated on demand by weather_noise.cpp.
+		const char *volumeName = "hl2rpm/weather/meridian_noise";
+		if ( filesystem->FileExists( "materials/hl2rpm/weather/meridian_noise.vtf", "GAME" ) )
+		{
+			ITexture *tex = materials->FindTexture( volumeName, TEXTURE_GROUP_OTHER, false );
+			if ( tex && !tex->IsError() && tex->IsVolumeTexture() && tex->GetActualDepth() >= 32 )
+			{
+				s_iCloudVolumeDepth = tex->GetActualDepth();
+				KeyValues *vol = new KeyValues( "WEATHER_CLOUDS" );
+				vol->SetInt( "$checker", 3 );
+				vol->SetString( "$volumenoise", volumeName );
+				s_pCloudVolumeBake = materials->CreateMaterial( "__hl2rpm_weather_dome_volume", vol );
+				if ( s_pCloudVolumeBake ) { s_pCloudVolumeBake->IncrementReferenceCount(); s_pCloudVolumeBake->Refresh(); }
+			}
+		}
+		KeyValues *resolve = new KeyValues( "WEATHER_CLOUDRESOLVE" );
+		resolve->SetInt( "$checker", 2 );
+		s_pCloudProject = materials->CreateMaterial( "__hl2rpm_weather_dome_project", resolve );
+		if ( s_pCloudProject ) { s_pCloudProject->IncrementReferenceCount(); s_pCloudProject->Refresh(); }
+	}
 	g_pMatPost = CreateWeatherMaterial( "__hl2rpm_weather_post", "WEATHER_POST" );
 	g_pMatRain = CreateWeatherMaterial( "__hl2rpm_weather_rain", "WEATHER_RAIN" );
 	g_pMatMotes = CreateWeatherMaterial( "__hl2rpm_weather_motes", "WEATHER_MOTES" );
 	g_pMatSunShafts = CreateWeatherMaterial( "__hl2rpm_volume_sun", "VOLUME_SUN" );
+	s_ShaftColumns = CreateWeatherMaterial( "__meridian_volume_sun", "VOLUME_SUN", "$layered", 1 );
+	for ( int i = 0; i < ARRAYSIZE( s_ShaftPass ); ++i )
+		s_ShaftPass[i] = CreateWeatherMaterial( VarArgs( "__meridian_shafts_%d", i ), "MERIDIAN_SHAFT", "$shaftpass", i );
 	g_pMatGodRays = CreateWeatherMaterial( "__hl2rpm_godrays", "WEATHER_GODRAYS" );
 
-	for ( int i = 0; i < 3; i++ )
+	for ( int i = 0; i < ARRAYSIZE( g_pMatWetGBuf ); ++i )
 	{
 		KeyValues *pKV = new KeyValues( "WEATHER_WET_GBUF" );
 		pKV->SetInt( "$pass", i );
@@ -445,9 +557,14 @@ static void BuildRotationViewProj( const CViewSetup &view, VMatrix &out )
 static Vector4D s_vecSkyLightDir( 0, 0, 1, 0 );
 static Vector s_vecWeatherFogColor( 0.5f, 0.5f, 0.5f );
 static bool s_bWeatherFogColorValid = false;
+static float s_flMapFogWeight = 0.0f;
+static DeferredMapFog_t s_MapFog = {};
+
 
 bool WeatherRender_GetSkyboxFogColor( float *pColor )
 {
+	if ( WeatherRender_UsesMapFog() )
+		return false;
 	if ( !GetWeatherSystem()->IsActive() || !s_bWeatherFogColorValid )
 		return false;
 	// the fog color is linear scene light, the engine fog wants gamma space
@@ -459,7 +576,7 @@ static Vector4D s_vecSkyLightDiff( 0, 0, 0, 0 );
 static bool s_bGodRaysVisible = false;	// this frame's sun / moon is on (or near) the screen
 static lightData_Global_t s_committedGlobalLight;
 static bool s_bCommittedGlobalLightValid = false;
-static bool s_bMainViewSkyVisible = true;
+static bool s_bMainViewShaftsVisible = true;
 
 // The height fog of the weather pass (weather_post_ps30) is exponential: along a level ray at
 // the eye its optical depth is sigma * distance. The pixel fog of the stock shaders (and of the
@@ -481,6 +598,7 @@ float WeatherRender_GetSkyboxFogMaxDensity()
 
 void WeatherRender_LevelInit()
 {
+	s_CloudCache.valid = false;
 	s_bSunScreenValid = false;
 	g_bCloudHistoryValid = false;
 	g_bHavePrevViewProj = false;
@@ -498,7 +616,7 @@ void WeatherRender_LevelInit()
 	s_vecWeatherFogParams.Init();
 	s_flWeatherAerialDensity = 0.0f;
 	s_bCommittedGlobalLightValid = false;
-	s_bMainViewSkyVisible = true;
+	s_bMainViewShaftsVisible = true;
 }
 
 Vector WeatherRender_GetSkyLightDiffuse()
@@ -509,6 +627,8 @@ static float s_flWeatherAerialStart = 150.0f;
 
 bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDensity )
 {
+	if ( WeatherRender_UsesMapFog() )
+		return false;
 	if ( !GetWeatherSystem()->IsActive() || !s_bWeatherFogColorValid )
 		return false;
 
@@ -539,6 +659,16 @@ bool WeatherRender_GetForwardFog( float &flStart, float &flEnd, float &flMaxDens
 	flStart = Max( flStartOffset, 0.0f );
 	flEnd = flStart + flSpan / flSigmaTotal;
 	flMaxDensity = s_flWeatherFogMaxDensity;
+	if ( s_flMapFogWeight > 0.0f && s_MapFog.spans[1] > 0.0f )
+	{
+		// Source applies one range function to glass, water and particles.
+		// Match optical depth, rather than linearly blending end distances.
+		const float inv = 1.0f / Max( 1.0f, flEnd - flStart );
+		const float slope = Lerp( s_flMapFogWeight, inv, s_MapFog.spans[1] );
+		flStart = Lerp( s_flMapFogWeight, flStart * inv, s_MapFog.spans[0] ) / slope;
+		flEnd = flStart + 1.0f / slope;
+		flMaxDensity = Lerp( s_flMapFogWeight, flMaxDensity, s_MapFog.color[3] );
+	}
 	return true;
 }
 
@@ -557,6 +687,7 @@ static void UpdateForwardMaterials( float flScale );
 
 void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t &light )
 {
+	s_flMapFogWeight = 0.0f;
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	weatherData_t data;
 
@@ -801,6 +932,82 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	const float flHeightEff = r_weather_fog.GetBool() ? Max( data.vecFogParams.x, 0.0f ) : 0.0f;
 	const float flAerialFrac = ( flAerialDensity > 0.0f ) ? ( flAerialDensity / ( flHeightEff + flAerialDensity ) ) : 0.0f;
 	s_vecWeatherFogColor = Lerp( flAerialFrac, vecHeightApprox, vecAerialApprox );
+	// A mountain panorama is an unlit translucent plate with no meaningful
+	// depth. Give it the same in-scattering as the distant landscape. Also
+	// pass this colour to the bottom of the sky where the plate fades out.
+	static ConVarRef r_3dsky( "r_3dsky" );
+	if ( DeferredMapHasMountainPanorama() && ( !r_3dsky.IsValid() || r_3dsky.GetInt() != 0 ) )
+	{
+		const float mist = r_weather_fog.GetBool() ? Clamp( 1.55f * flHeightEff + p.flRain * 0.52f, 0.0f, 1.0f ) : 0.0f;
+		const float day = Max( 0.025f, pSys->GetEnvLightScale() );
+		Vector scatter = Lerp( mist, Vector( 0.016f, 0.030f, 0.061f ), Vector( 0.37f, 0.44f, 0.56f ) ) * day;
+		// The sun vanishes from the ground before the atmosphere is dark.
+		// Scatter horizon light along the view path independently of the
+		// mountain texture. Fade out on both sides of civil twilight.
+		const float elevation = pSys->GetSunAltitude();
+		const float dusk = WeatherSmoothStep01( ( elevation + 11.5f ) / 8.0f )
+			* WeatherSmoothStep01( ( 14.0f - elevation ) / 12.0f );
+		if ( dusk > 0.0f && r_weather_fog.GetBool() )
+		{
+			const float energy = Max( 0.001f, Luminance( vecAerialApprox ) );
+			const Vector haze = Lerp( 0.55f, vecAerialApprox, Vector( 0.82f, 0.91f, 1.18f ) * energy );
+			scatter += haze * ( ( 0.12f / ( 0.28f + energy ) ) * dusk * ( 1.0f - mist * 0.56f )
+				* r_deferred_panorama_twilight.GetFloat() );
+		}
+		data.vecPanorama.Init( scatter.x, scatter.y, scatter.z, day * ( 1.0f - 0.94f * mist ) );
+		s_vecWeatherFogColor = scatter * 1.45f;
+		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+		if ( player )
+		{
+			const sky3dparams_t &sky = player->m_Local.m_skybox3d;
+			data.vecCameraParams.w = DeferredWorldMesh_PanoramaBase( sky.origin.Get() + view.origin / Max( (float)sky.scale, 1.0f ) );
+		}
+	}
+	// Keep moving weather, but recover the level's authored aerial
+	// perspective while the clock and preset agree with light_environment.
+	// Read the active controller each view, including trigger transitions.
+	if ( r_deferred_map_fog.GetInt() == 1 && r_weather_fog.GetBool() && flSkyW > 0.001f
+		&& !WeatherRender_UsesMapFog() && ReadDeferredMapFog( s_MapFog ) )
+	{
+		const float gain = r_deferred_map_fog_gain.GetFloat();
+		// A short shared cutoff on outdoor geometry and its scaled terrain
+		// would replace the entire skyline with the colour of one fog entity.
+		// Keep some of the continuous atmospheric pass on both sides of the
+		// seam. Long-view and indoor controllers retain their full range.
+		float match = flSkyW * r_deferred_map_fog_match.GetFloat();
+		if ( s_MapFog.spans[3] > 0.0f && s_MapFog.sky[3] > 0.0f && !DeferredMapHasMountainPanorama() )
+		{
+			const float endSky = ( 1.0f + s_MapFog.spans[2] ) / s_MapFog.spans[3];
+			const float wide = WeatherSmoothStep01( ( endSky - 6000.0f ) / 8500.0f );
+			match *= 1.0f - 0.61f * ( 1.0f - wide ) * s_MapFog.sky[3];
+		}
+		const bool panorama = data.vecPanorama.w > 0.0f;
+		const float world = s_MapFog.color[3] > 0.0f ? match * ( panorama ? r_deferred_panorama_ground.GetFloat() : 1.0f ) : 0.0f;
+		const float sky = s_MapFog.sky[3] > 0.0f ? match * ( panorama ? r_deferred_panorama_sky.GetFloat() : 1.0f ) : 0.0f;
+		for ( int i = 0; i < 4; ++i )
+		{
+			data.vecMapFog[0][i] = s_MapFog.color[i] * ( i < 3 ? gain : 1.0f );
+			data.vecMapFog[1][i] = s_MapFog.sky[i] * ( i < 3 ? gain : 1.0f );
+			data.vecMapFog[2][i] = s_MapFog.spans[i];
+		}
+		data.vecMapFog[3].Init( world, sky, 0, 0 );
+		s_flMapFogWeight = world;
+		if ( panorama )
+		{
+			// Translucent panorama cards do not write depth. Their scattering
+			// cannot end up darker than opaque trees already at fog distance.
+			const float w = match * r_deferred_panorama_mist.GetFloat();
+			const Vector4D &reference = s_MapFog.sky[3] > 0 ? data.vecMapFog[1] : data.vecMapFog[0];
+			for ( int i = 0; i < 3; ++i )
+			{
+				data.vecPanorama[i] = Lerp( w, data.vecPanorama[i], 1.27f * reference[i] );
+				s_vecWeatherFogColor[i] = 1.45f * data.vecPanorama[i];
+			}
+			data.vecPanorama.w *= 1.0f - w * 0.37f;
+		}
+		for ( int i = 0; i < 3; ++i )
+			s_vecWeatherFogColor[i] = Lerp( world, s_vecWeatherFogColor[i], data.vecMapFog[0][i] );
+	}
 	s_bWeatherFogColorValid = true;
 
 	if ( !r_weather_fog.GetBool() )
@@ -820,13 +1027,17 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 		data.vecRainParams.z = 0.0f;
 	}
 
+	if ( !r_weather_puddles.GetBool() )
+		data.vecRainParams.z = 0.0f;
+
 	// --- clouds: quality / resolution / temporal (divisor 2=1/2 res, 3=1/3 res, 4=1/4 res)
 	const int iQuality = r_weather_clouds.GetInt();
 	const int iDivOverride = r_weather_clouds_res_div.GetInt();
 	if ( iDivOverride >= 2 && iDivOverride <= 4 )
 		g_iCloudDivisor = iDivOverride;
 	else
-		g_iCloudDivisor = ( iQuality >= 2 ) ? 3 : 4;
+		g_iCloudDivisor = r_weather_cloud_cache.GetBool() ? ( ( iQuality >= 2 ) ? 2 : 3 )
+			: ( iQuality >= 3 ? 2 : ( iQuality == 2 ? 3 : 4 ) );
 	static int s_iPrevSkyProfile = -1;
 	static float s_flPrevSkyWeight = -1.0f;
 	const int iCurSkyProfile = pSys->GetSkyProfile();
@@ -881,9 +1092,11 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	data.bRainMapValid = g_bRainMapValid;
 	data.matRainMap = g_matRainMap;
 	const float flTexel = g_flRainMapSize / RAINMAP_RES;
-	const float flDropFraction = clamp( p.flRain * r_weather_rain_density.GetFloat(), 0.0f, 1.0f );
+	const float flDropFraction = RainMeshFraction( p.flRain );
 	data.vecRainMapParams.Init( ( flTexel * 2.0f ) / g_flRainMapZFar, g_flRainMapSize, flTexel, flDropFraction );
 
+	DeferredSkyArt_Update( data );
+	s_CloudCache.frame = data;
 	QUEUE_FIRE( CommitWeatherData, data );
 
 	// ping-pong: this frame renders into [cur], reads history from [1-cur]
@@ -1014,11 +1227,208 @@ void Weather_GetColorGradeParams( Vector4D &outShadowLift, Vector4D &outMidVibra
 // ---------------------------------------------------------------------------
 // Volumetric clouds (screen space, reduced resolution, temporally accumulated)
 // ---------------------------------------------------------------------------
-void WeatherRender_Clouds( const CViewSetup &view )
+static bool UseCloudVolume()
+{
+	return r_weather_cloud_volume.GetBool() && s_pCloudVolumeBake && !s_pCloudVolumeBake->IsErrorMaterial();
+}
+
+static void DrawDomeSlice( int slot, int slice, int count, int span = 1 )
+{
+	const int n = s_CloudCache.resolution[slot];
+	// Freeze the camera, sun, wind and lighting for the entire sweep.
+	// Queued render contexts copy this state before the next strip.
+	QUEUE_FIRE( CommitWeatherData, s_CloudCache.snapshot[slot] );
+	CMatRenderContextPtr ctx( materials );
+	ctx->PushRenderTargetAndViewport( s_CloudDome[slot], 0, 0, n, n );
+	// The long, near-horizontal rays are concentrated near the four
+	// edges. Spread the work across elevations in the same GPU frame.
+	IMaterial *bake = s_CloudCache.useVolume[slot] ? s_pCloudVolumeBake : s_pCloudBake;
+	const int parts = count > 1 ? 3 : 1;
+	for ( int part = 0; part < parts; ++part )
+	{
+		const int band = part * count + slice;
+		const int y = n * band / ( count * parts );
+		const int next = n * ( band + span ) / ( count * parts );
+		ctx->DrawScreenSpaceRectangle( bake, 0, y, n, next - y,
+			0, y, n - 1, next - 1, n, n );
+	}
+	ctx->PopRenderTargetAndViewport();
+}
+
+static Vector4D CloudProjection( int slot, float blend )
+{
+	const weatherData_t &frame = s_CloudCache.frame;
+	const weatherData_t &baked = s_CloudCache.snapshot[slot];
+	const float height = Max( baked.vecCloudParams1.x + 0.20f * baked.vecCloudParams1.y, 100.0f );
+	Vector4D result( 0, 0, (float)s_CloudCache.resolution[slot] / s_CloudDome[slot]->GetActualWidth(), blend );
+	for ( int a = 0; a < 2; ++a )
+	{
+		float delta = frame.vecWind[a] - baked.vecWind[a];
+		// Wind offsets wrap at 160 km. Take the shorter difference.
+		delta -= 160000.0f * floorf( delta / 160000.0f + 0.5f );
+		delta += ( frame.vecCameraParams[a] - baked.vecCameraParams[a] ) * frame.vecCloudParams3.z;
+		result[a] = delta / height;
+	}
+	return result;
+}
+
+static bool RenderCloudDome( int q, int w, int h, bool bProjectSky, int interval )
+{
+	if ( !r_weather_cloud_cache.GetBool() || !s_pCloudBake || !s_pCloudProject
+		|| s_pCloudBake->IsErrorMaterial() || s_pCloudProject->IsErrorMaterial() )
+		return false;
+	for ( int i = 0; i < 3; ++i )
+		if ( !s_CloudDome[i].IsValid() || s_CloudDome[i]->IsError()
+			|| s_CloudDome[i]->GetActualWidth() < CLOUD_DOME_SIZE || s_CloudDome[i]->GetActualHeight() < CLOUD_DOME_SIZE )
+			return false;
+
+	CloudCacheState_t &cache = s_CloudCache;
+	const weatherData_t &frame = cache.frame;
+	const weatherData_t &current = cache.snapshot[cache.current];
+	const float now = gpGlobals->realtime;
+	// Seed an inexpensive complete panorama instead of exhibiting strips or
+	// blocking the frame to march several million rays at once.
+	// The current texture is a completed sweep and can be several seconds
+	// behind a fast storm. Compare adjacent input frames for camera cuts
+	// and instantaneous preset changes, not the accumulated sweep error.
+	const bool jump = !cache.valid || q != cache.quality || now - cache.lastTime > 1.0f ||
+		fabsf( frame.vecCloudParams0.x - cache.lastShape.x ) > 0.22f ||
+		fabsf( frame.vecCloudParams0.w - cache.lastShape.w ) > 0.22f ||
+		fabsf( frame.vecCloudParams3.w - current.vecCloudParams3.w ) > 0.5f ||
+		DotProduct( frame.vecSkyLightDir.AsVector3D(), cache.lastLight ) < 0.95f ||
+		frame.vecCameraParams.AsVector3D().DistToSqr( cache.lastObserver ) > 1536.0f * 1536.0f;
+	cache.lastShape = frame.vecCloudParams0;
+	cache.lastObserver = frame.vecCameraParams.AsVector3D();
+	cache.lastLight = frame.vecSkyLightDir.AsVector3D();
+	if ( jump )
+	{
+		cache.previous = cache.current = 0;
+		cache.building = 1;
+		cache.quality = q;
+		cache.partialSlice = 0.0f;
+		cache.slice = 0;
+		cache.frames = 1;
+		cache.bandsPerStep = 1;
+		cache.snapshot[0] = frame;
+		cache.resolution[0] = 176;
+		cache.snapshot[0].vecCloudParams2.w = 1.0f / cache.resolution[0];
+		cache.snapshot[0].vecCloudParams2.z = 18.0f;
+		cache.useVolume[0] = UseCloudVolume();
+		DrawDomeSlice( 0, 0, 1 );
+		cache.valid = true;
+	}
+	else if ( cache.lastFrame != gpGlobals->framecount )
+	{
+		const int slot = cache.building;
+		if ( !cache.slice )
+		{
+			const int resolution[] = { 0, 640, 960, CLOUD_DOME_SIZE };
+			const int defaultFrames[] = { 0, 30, 44, 54 };
+			const float steps[] = { 0, 24, 32, 44 };
+			cache.frames = r_weather_cloud_cache_frames.GetInt();
+			// Keep this partition fixed until the sweep finishes. Vary the
+			// number of complete rows per draw, never the resolution or the ray.
+			cache.bandsPerStep = 1;
+			if ( cache.frames == 0 )
+			{
+				static ConVarRef baking( "building_cubemaps", true );
+				if ( q <= 2 && r_weather_cloud_budget.GetInt() == 2 && ( !baking.IsValid() || !baking.GetBool() ) )
+					cache.bandsPerStep = 2;
+				cache.frames = defaultFrames[q] * cache.bandsPerStep;
+			}
+			cache.snapshot[slot] = frame;
+			cache.useVolume[slot] = UseCloudVolume();
+			cache.resolution[slot] = resolution[q];
+			cache.snapshot[slot].vecCloudParams2.z = steps[q];
+			cache.snapshot[slot].vecCloudParams2.w = 1.0f / resolution[q];
+		}
+		// Preserve the resolution, ray count, two complete panoramas and
+		// per-frame wind reprojection. Never throttle the initial fill, an
+		// explicit refresh rate, abrupt changes or high-quality capture.
+		int span = cache.bandsPerStep;
+		if ( q >= 3 || cache.resolution[cache.previous] == 176 ||
+			r_weather_cloud_cache_frames.GetInt() || !r_weather_cloud_temporal.GetBool() ||
+			fabsf( frame.vecCloudParams0.x - current.vecCloudParams0.x ) > 0.02f ||
+			fabsf( frame.vecCloudParams0.w - current.vecCloudParams0.w ) > 0.025f ||
+			DotProduct( frame.vecSkyLightDir.AsVector3D(), current.vecSkyLightDir.AsVector3D() ) < 0.9996f )
+			interval = 1;
+		else if ( span == 2 && r_weather_cloud_budget.GetInt() == 2 && interval == 1 )
+		{
+			// Advect both completed layers every frame. Catch up at normal
+			// speed in vehicles, strong winds and fast changes in skylight.
+			const Vector4D drift = CloudProjection( cache.current, 0.0f );
+			const Vector change = frame.vecSkyZenith.AsVector3D() - current.vecSkyZenith.AsVector3D();
+			if ( drift.x * drift.x + drift.y * drift.y < 0.045f * 0.045f &&
+				change.LengthSqr() < 0.05f * 0.05f )
+				span = 1;
+		}
+		// If a transition outruns an ordinary sweep, complete it sooner.
+		// Both displayed textures remain intact until the last band.
+		if ( q <= 2 && !r_weather_cloud_cache_frames.GetInt() &&
+			( fabsf( frame.vecCloudParams0.x - current.vecCloudParams0.x ) > 0.085f ||
+			  fabsf( frame.vecCloudParams0.w - current.vecCloudParams0.w ) > 0.085f ) )
+			span *= 2;
+		cache.partialSlice += (float)span / clamp( interval, 1, 4 );
+		const int work = Min( cache.frames - cache.slice, (int)cache.partialSlice );
+		if ( work > 0 )
+		{
+			cache.partialSlice -= work;
+			DrawDomeSlice( slot, cache.slice, cache.frames, work );
+			cache.slice += work;
+			if ( cache.slice == cache.frames )
+			{
+				cache.partialSlice = 0.0f;
+				cache.previous = cache.current;
+				cache.current = slot;
+				cache.building = ( slot + 1 ) % 3;
+				cache.slice = 0;
+			}
+		}
+	}
+	cache.lastFrame = gpGlobals->framecount;
+	cache.lastTime = now;
+	weatherData_t projected = frame;
+	float blend = ( cache.slice + cache.partialSlice ) / cache.frames;
+	if ( !r_weather_cloud_temporal.GetBool() || cache.previous == cache.current )
+		blend = 1.0f;
+	else if ( cache.resolution[cache.previous] == 176 )
+		blend = Min( 1.0f, blend * 4.0f );
+	projected.vecCloudCacheA = CloudProjection( cache.previous, blend );
+	projected.vecCloudCacheB = CloudProjection( cache.current, blend );
+	QUEUE_FIRE( CommitWeatherData, projected );
+	ITexture *resolved = g_tex_Clouds[g_iCloudCurrent];
+	ITexture *a = s_CloudDome[cache.previous];
+	ITexture *b = s_CloudDome[cache.current];
+	ITexture *rain = g_tex_RainDepth;
+	QUEUE_FIRE( CommitTexture_Weather, resolved, b, a, GetWeatherTexture_CloudNoise(), GetWeatherTexture_WeatherMap(), rain );
+	// The main sky and reflected sky both use the angular cache.
+	// Only screen-space shafts still need a projected texture.
+	if ( !bProjectSky || !s_bGodRaysVisible )
+		return true;
+	CMatRenderContextPtr ctx( materials );
+	ctx->PushRenderTargetAndViewport( resolved, 0, 0, w, h );
+	ctx->DrawScreenSpaceRectangle( s_pCloudProject, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+	ctx->PopRenderTargetAndViewport();
+	return true;
+}
+
+CON_COMMAND( r_weather_cloud_info, "Cloud lighting, cache dimensions and update cadence" )
+{
+	const CloudCacheState_t &c = s_CloudCache;
+	Msg( "[cloud-noise] %s depth=%d\n", UseCloudVolume() ? "volume" : "atlas", s_iCloudVolumeDepth );
+	Msg( "[cloud] cache=%d res=%d slot=%d slice=%d/%d sun=(%.3f %.3f %.3f) zenith=(%.3f %.3f %.3f) horizon=(%.3f %.3f %.3f) dirZ=%.3f wind=(%.2f %.2f) age=%.3f coverage=%.3f env=%.4f night=%.3f\n",
+		c.valid, c.valid ? c.resolution[c.current] : 0, c.current, c.slice, c.frames,
+		c.frame.vecSunColor.x, c.frame.vecSunColor.y, c.frame.vecSunColor.z, c.frame.vecSkyZenith.x,
+		c.frame.vecSkyZenith.y, c.frame.vecSkyZenith.z, c.frame.vecSkyHorizon.x, c.frame.vecSkyHorizon.y,
+		c.frame.vecSkyHorizon.z, c.frame.vecSkyLightDir.z, c.frame.vecWind.x, c.frame.vecWind.y,
+		c.frame.vecCloudParams1.w, c.frame.vecCloudParams0.x, c.frame.vecSkyZenith.w, c.frame.vecSunColor.w );
+}
+
+void WeatherRender_Clouds( const CViewSetup &view, bool bProjectSky, int interval )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	const int iQuality = r_weather_clouds.GetInt();
-	if ( !pSys->IsActive() || iQuality <= 0 || !g_pMatClouds || pSys->GetParams().flCloudCoverage < 0.005f )
+	if ( !pSys->IsActive() || iQuality <= 0 || !g_pMatClouds || s_CloudCache.frame.vecSkyArt.w >= 0.9999f || pSys->GetParams().flCloudCoverage < 0.005f )
 	{
 		g_bCloudHistoryValid = false;
 		WeatherRender_SetCloudTextureValid( false );
@@ -1029,6 +1439,19 @@ void WeatherRender_Clouds( const CViewSetup &view )
 	const int cloudTexH = ( g_tex_CloudRaw.IsValid() && g_tex_CloudRaw->GetActualHeight() > 0 ) ? g_tex_CloudRaw->GetActualHeight() : Max( 2, view.height / g_iCloudDivisor );
 	const int w = Max( 2, Clamp( view.width / g_iCloudDivisor, 2, cloudTexW ) & ~1 );
 	const int h = Max( 2, Clamp( view.height / g_iCloudDivisor, 2, cloudTexH ) & ~1 );
+	if ( RenderCloudDome( clamp( iQuality, 1, 3 ), w, h, bProjectSky, interval ) )
+	{
+		g_bCloudHistoryValid = false;
+		WeatherRender_SetCloudTextureValid( bProjectSky );
+		return;
+	}
+	s_CloudCache.valid = false;
+	if ( !bProjectSky )
+	{
+		g_bCloudHistoryValid = false;
+		WeatherRender_SetCloudTextureValid( false );
+		return;
+	}
 	const bool bChecker = s_bCloudUseCheckerThisFrame && ( w >= 4 ) && ( h >= 4 )
 		&& g_pMatCloudsChecker && !g_pMatCloudsChecker->IsErrorMaterial()
 		&& g_pMatCloudResolveChecker && !g_pMatCloudResolveChecker->IsErrorMaterial();
@@ -1067,6 +1490,14 @@ void WeatherRender_Clouds( const CViewSetup &view )
 // ---------------------------------------------------------------------------
 // Pre-lighting G-Buffer Rain Wetness & Puddles Modifier (0 extra VRAM!)
 // ---------------------------------------------------------------------------
+// Draw directly to the final viewport. Never read the GPU back to the
+// game thread or modify the values that are being inspected.
+void WeatherRender_SurfaceDebug( const CViewSetup &view )
+{
+	if ( r_deferred_surface_debug.GetInt() && g_pMatWetGBuf[3] && !g_pMatWetGBuf[3]->IsErrorMaterial() )
+		DrawLightPassFullscreen( g_pMatWetGBuf[3], view.width, view.height );
+}
+
 void WeatherRender_WetGBuffer( const CViewSetup &view )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
@@ -1225,11 +1656,8 @@ void DeferredBuildDepthPyramid( const CViewSetup &view )
 // ---------------------------------------------------------------------------
 // Phase 3: Dynamic Prefiltered Sky IBL (256x128 RGBA16F 5-Level Octahedral Atlas)
 // ---------------------------------------------------------------------------
-void DeferredUpdateSkyIBL( bool bForce )
+void DeferredUpdateSkyIBL()
 {
-	if ( bForce )
-		g_bForceSkyIBLRebuild = true;
-
 	EnsurePhase3Materials();
 
 	ITexture *pSrc = GetDefRT_SkyIBLSrc();
@@ -1543,8 +1971,56 @@ void DeferredRenderIBLSSR( const CViewSetup &view, bool bFuseFog, bool bUseScene
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_HL2RPM_SSR, 0 );
 }
 
+bool WeatherRender_UsesMapFog()
+{
+	// Authored camera rooms can use black or deliberately disabled fog.
+	// Outdoor atmospheric scattering would turn their black matte grey.
+	if ( g_pIntroData )
+		return true;
+	static ConVarRef overrideFog( "fog_override" );
+	if ( overrideFog.IsValid() && overrideFog.GetBool() )
+		return true;
+	const int mode = r_deferred_map_fog.GetInt();
+	return mode == 2 || ( mode == 1 && !GetWeatherSystem()->IsActive() );
+}
+
+// The effects of fog controllers are not part of a regular weather preset.
+// In particular, sky_ep01_citadel_int shuts weather down completely.
+static void RenderDeferredMapFog( const CViewSetup &view )
+{
+	DeferredMapFog_t fog;
+	if ( !ReadDeferredMapFog( fog ) )
+		return;
+	if ( !g_pMatMapFog )
+	{
+		KeyValues *kv = new KeyValues( "WEATHER_POST" );
+		kv->SetInt( "$mapfog", 1 );
+		g_pMatMapFog = materials->CreateMaterial( "__hl2rpm_map_fog", kv );
+		if ( g_pMatMapFog )
+		{
+			g_pMatMapFog->IncrementReferenceCount();
+			g_pMatMapFog->Refresh();
+		}
+	}
+	if ( !g_pMatMapFog || g_pMatMapFog->IsErrorMaterial() )
+		return;
+	GPUPROF_SCOPE( "map_fog" );
+	const float gain = r_deferred_map_fog_gain.GetFloat();
+	for ( int i = 0; i < 3; ++i )
+	{
+		fog.color[i] *= gain;
+		fog.sky[i] *= gain;
+	}
+	g_pMatMapFog->FindVar( "$mapcolor", NULL )->SetVecValue( fog.color, 4 );
+	g_pMatMapFog->FindVar( "$mapsky", NULL )->SetVecValue( fog.sky, 4 );
+	g_pMatMapFog->FindVar( "$mapspans", NULL )->SetVecValue( fog.spans, 4 );
+	DrawLightPassFullscreen( g_pMatMapFog, view.width, view.height );
+}
+
 bool WeatherRender_CanFusePostOpaque()
 {
+	if ( WeatherRender_UsesMapFog() )
+		return false;
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys || !pSys->IsActive() )
 		return false;
@@ -1559,6 +2035,11 @@ bool WeatherRender_CanFusePostOpaque()
 // ---------------------------------------------------------------------------
 void WeatherRender_PostOpaque( const CViewSetup &view )
 {
+	if ( WeatherRender_UsesMapFog() && r_weather_debug_view.GetInt() == 0 )
+	{
+		RenderDeferredMapFog( view );
+		return;
+	}
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() || !g_pMatPost )
 		return;
@@ -1614,14 +2095,19 @@ static void BuildRainMesh()
 	meshBuilder.Begin( g_pRainMesh, MATERIAL_QUADS, RAIN_MAX_DROPS );
 
 	static const float s_flCorners[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	// Isolate precipitation from gameplay RNG and keep it stable across
+	// render target recreation (video settings, device reset).
+	CUniformRandomStream drops;
+	drops.SetSeed( 17431 );
 	for ( int i = 0; i < RAIN_MAX_DROPS; i++ )
 	{
 		// position in the unit box, plus per-drop random values
-		const Vector vecSeed( RandomFloat( 0, 1 ), RandomFloat( 0, 1 ), RandomFloat( 0, 1 ) );
+		const Vector vecSeed( drops.RandomFloat( 0, 1 ), drops.RandomFloat( 0, 1 ), drops.RandomFloat( 0, 1 ) );
 		const float flOrder = ( i + 0.5f ) / RAIN_MAX_DROPS;	// drops are enabled in order as rain increases
-		const float flSize = RandomFloat( 0.75f, 1.25f );
-		const float flSpeed = RandomFloat( 0.85f, 1.15f );
-		const float flBright = RandomFloat( 0.6f, 1.0f );
+		const float flSize = drops.RandomFloat( 0.75f, 1.25f );
+		// Multiples of 1/32 make wrapping at 32 volumes exact for every drop.
+		const float flSpeed = drops.RandomInt( 27, 37 ) * ( 1.0f / 32.0f );
+		const float flBright = drops.RandomFloat( 0.6f, 1.0f );
 
 		for ( int c = 0; c < 4; c++ )
 		{
@@ -1645,9 +2131,48 @@ static void DestroyRainMesh()
 	}
 }
 
+// The first wet draw and the 64k-vertex upload used to stall the
+// first rainstorm. Submit one clipped quad and a tiny wet pass while the
+// first view is being prepared. None of the live G-buffer targets are
+// modified. Weather constants and the rain projection have already arrived.
+static bool s_bRainReady = false;
+void WeatherRender_PrepareRain()
+{
+	if ( s_bRainReady || !GetWeatherSystem()->IsActive() || !g_pMatRain || !g_pMatWetGBuf[0] )
+		return;
+	ITexture *scratch = GetDefRT_PostLDR();
+	if ( !scratch || scratch->IsError() || scratch->GetActualWidth() < 8 || scratch->GetActualHeight() < 8 )
+		return;
+	s_bRainReady = true;
+	const bool meshRain = r_weather_rain.GetInt() == 1;
+	if ( meshRain )
+		BuildRainMesh();
+	CMatRenderContextPtr rc( materials );
+	rc->PushRenderTargetAndViewport( scratch, 0, 0, 8, 8 );
+	if ( r_weather_wetness.GetBool() )
+		DrawLightPassFullscreen( g_pMatWetGBuf[0], 8, 8 );
+	if ( meshRain && g_pRainMesh )
+	{
+		rc->MatrixMode( MATERIAL_MODEL );
+		rc->PushMatrix();
+		rc->LoadIdentity();
+		rc->Bind( g_pMatRain );
+		g_pRainMesh->Draw( 0, 6 );
+		rc->PopMatrix();
+	}
+	rc->PopRenderTargetAndViewport();
+}
+
 void WeatherRender_Rain( const CViewSetup &view )
 {
 	if ( !WeatherRender_WantsRain() || !g_pMatRain )
+		return;
+
+	if ( !g_bRainMapValid )
+		return;
+	const float fraction = RainMeshFraction( GetWeatherSystem()->GetParams().flRain );
+	const int dropCount = (int)( RAIN_MAX_DROPS * fraction + 0.5f );
+	if ( !dropCount )
 		return;
 
 	BuildRainMesh();
@@ -1660,7 +2185,8 @@ void WeatherRender_Rain( const CViewSetup &view )
 	pRenderContext->LoadIdentity();
 
 	pRenderContext->Bind( g_pMatRain );
-	g_pRainMesh->Draw();
+	// Sorted by flOrder. Don't submit thousands of hidden quads in drizzle.
+	g_pRainMesh->Draw( 0, dropCount * 6 );
 
 	pRenderContext->MatrixMode( MATERIAL_MODEL );
 	pRenderContext->PopMatrix();
@@ -1692,16 +2218,18 @@ static void BuildMotesMesh()
 	meshBuilder.Begin( g_pMotesMesh, MATERIAL_QUADS, MOTES_MAX );
 
 	static const float s_flCorners[4][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	CUniformRandomStream dust;
+	dust.SetSeed( 12948 );
 	for ( int i = 0; i < MOTES_MAX; i++ )
 	{
 		// position in the unit box, plus per-mote random values
-		const Vector vecSeed( RandomFloat( 0, 1 ), RandomFloat( 0, 1 ), RandomFloat( 0, 1 ) );
+		const Vector vecSeed( dust.RandomFloat( 0, 1 ), dust.RandomFloat( 0, 1 ), dust.RandomFloat( 0, 1 ) );
 		const float flOrder = ( i + 0.5f ) / MOTES_MAX;	// motes are enabled in order (density)
 		// a few larger specks among many small ones
-		const float flRnd = RandomFloat( 0, 1 );
+		const float flRnd = dust.RandomFloat( 0, 1 );
 		const float flSize = 0.6f + 1.6f * flRnd * flRnd * flRnd;
-		const float flPhase = RandomFloat( 0, 1 );
-		const float flBright = RandomFloat( 0.35f, 1.0f );
+		const float flPhase = dust.RandomFloat( 0, 1 );
+		const float flBright = dust.RandomFloat( 0.35f, 1.0f );
 
 		for ( int c = 0; c < 4; c++ )
 		{
@@ -2016,14 +2544,14 @@ void WeatherRender_SetCommittedGlobalLight( const lightData_Global_t &light )
 	s_bCommittedGlobalLightValid = true;
 }
 
-void WeatherRender_SetSkyVisible( bool bVisible )
+void WeatherRender_SetShaftsVisible( bool bVisible )
 {
-	s_bMainViewSkyVisible = bVisible;
+	s_bMainViewShaftsVisible = bVisible;
 }
 
-bool WeatherRender_IsSkyVisible()
+bool WeatherRender_IsShaftsVisible()
 {
-	return s_bMainViewSkyVisible;
+	return s_bMainViewShaftsVisible;
 }
 
 float WeatherRender_GetSunShaftNightFade( const CViewSetup &view )
@@ -2048,26 +2576,65 @@ float WeatherRender_GetSunShaftNightFade( const CViewSetup &view )
 	return Lerp( flDryNight, 1.0f, flMoonFacing );
 }
 
-void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget )
+// Filter each depth interval independently. Blending a single quarter-size
+// colour by minimum depth produces dark blocks at roof gaps and power lines.
+static bool DrawShaftLayers( IMatRenderContext *rc, const CViewSetup &view, int w, int h )
+{
+	static ConVarRef debug( "r_weather_sunshafts_debug", true );
+	if ( !r_weather_sunshafts_depth.GetBool() || ( debug.IsValid() && debug.GetBool() )
+		|| !s_ShaftColumns || s_ShaftColumns->IsErrorMaterial() )
+		return false;
+	for ( IMaterial *pass : s_ShaftPass )
+		if ( !pass || pass->IsErrorMaterial() ) return false;
+	ITexture *layers[4];
+	for ( int i = 0; i < ARRAYSIZE( layers ); ++i )
+	{
+		ITexture *tex = GetDefRT_ShaftLayer( i );
+		if ( !tex || tex->IsError() || tex->GetActualWidth() != w || tex->GetActualHeight() != h )
+			return false;
+		layers[i] = tex;
+	}
+
+	// The layers always store linear fp16, including on an LDR main view.
+	// The additive resolve uses the same sRGB write state as volume_blend.
+	auto write = [&]( IMaterial *material, int dst )
+	{
+		rc->PushRenderTargetAndViewport( layers[dst] );
+		rc->SetRenderTargetEx( 1, layers[dst + 1] );
+		rc->DrawScreenSpaceRectangle( material, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+		rc->PopRenderTargetAndViewport();
+	};
+	write( s_ShaftColumns, 0 );
+	if ( r_deferred_volumetrics_blur.GetBool() )
+	{
+		write( s_ShaftPass[0], 2 );
+		write( s_ShaftPass[1], 0 );
+	}
+	rc->DrawScreenSpaceRectangle( s_ShaftPass[2], view.x, view.y, view.width, view.height,
+		0, 0, view.width - 1, view.height - 1, view.width, view.height );
+	return true;
+}
+
+bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() || r_weather_sunshafts.GetInt() <= 0 || !g_pMatSunShafts || !pTarget )
-		return;
-	if ( !s_bMainViewSkyVisible )
-		return;
+		return false;
+	if ( !s_bMainViewShaftsVisible )
+		return false;
 
 	const WeatherParams_t &wp = pSys->GetParams();
 	if ( wp.flVolumetricDensity <= 0.001f )
-		return;
+		return false;
 	const float flNightFade = WeatherRender_GetSunShaftNightFade( view );
 	if ( flNightFade <= 0.001f )
-		return;
+		return false;
 	// Opaque heavy rain/storm overcast decks (direct sun <=0.08 behind 95%+ dark clouds): skip invisible raymarch
 	static ConVarRef r_weather_sunshafts_overcast_cull_ref( "r_weather_sunshafts_overcast_cull" );
 	if ( ( !r_weather_sunshafts_overcast_cull_ref.IsValid() || r_weather_sunshafts_overcast_cull_ref.GetBool() )
 		&& wp.flCloudCoverage >= 0.93f && wp.flCloudDarkness >= 0.45f
 		&& ( wp.flSunIntensity * wp.flVolumetricDensity ) < 0.025f )
-		return;
+		return false;
 
 	const int w = pTarget->GetActualWidth();
 	const int h = pTarget->GetActualHeight();
@@ -2094,29 +2661,49 @@ void WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget )
 		QUEUE_FIRE( CommitLightData_Global, scaledLight );
 	}
 	CMatRenderContextPtr pRenderContext( materials );
-	pRenderContext->PushRenderTargetAndViewport( pTarget );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatSunShafts,
-		0, 0, w, h,
-		0, 0, w - 1, h - 1,
-		w, h );
+	const bool layered = DrawShaftLayers( pRenderContext, view, w, h );
+	const bool rays = s_bGodRaysVisible && r_weather_godrays.GetBool() && g_pMatGodRays && !g_pMatGodRays->IsErrorMaterial();
+	if ( !layered || rays )
+	{
+		pRenderContext->PushRenderTargetAndViewport( pTarget );
+		// The common layered path never reads this texture. Preserve
+		// local fog when present and avoid a redundant RT switch/clear.
+		if ( clearTarget )
+		{
+			pRenderContext->ClearColor3ub( 0, 0, 0 );
+			pRenderContext->ClearBuffers( true, false );
+		}
+	}
+	if ( !layered )
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatSunShafts, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
 	if ( bScaleGlobalLight )
 	{
 		QUEUE_FIRE( CommitLightData_Global, s_committedGlobalLight );
 	}
-	// crepuscular rays through the cloud gaps, added on top (only with the sun / moon in view)
-	if ( s_bGodRaysVisible && r_weather_godrays.GetBool() && g_pMatGodRays && !g_pMatGodRays->IsErrorMaterial() )
-	{
-		pRenderContext->DrawScreenSpaceRectangle( g_pMatGodRays,
-			0, 0, w, h,
-			0, 0, w - 1, h - 1,
-			w, h );
-	}
-	pRenderContext->PopRenderTargetAndViewport();
+	// Crepuscular rays are a separate screen-space contribution.
+	if ( rays )
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatGodRays, 0, 0, w, h, 0, 0, w - 1, h - 1, w, h );
+	if ( !layered || rays )
+		pRenderContext->PopRenderTargetAndViewport();
+	return !layered || rays;
 }
 
 // ---------------------------------------------------------------------------
 // Rain occlusion map scheduling
 // ---------------------------------------------------------------------------
+bool WeatherRender_RainProjection( Vector4D &translationAndSize )
+{
+	if ( !g_bRainMapValid )
+		return false;
+	translationAndSize.Init( g_matRainMap[0][3], g_matRainMap[1][3], g_matRainMap[2][3], g_flRainMapSize );
+	return true;
+}
+
+void WeatherRender_InvalidateRainMap()
+{
+	g_bRainMapValid = false;
+}
+
 bool WeatherRender_ShouldUpdateRainMap( const CViewSetup &view, Vector &vecCenter, float &flSize )
 {
 	if ( !WeatherRender_WantsRainMap() )
@@ -2178,6 +2765,7 @@ struct ForwardMatVar_t
 	IMaterial *pMat;
 	const char *pszVar;		// a string literal
 	Vector vecOrig;
+	float flHorizonAlpha; // negative for ordinary materials
 	bool bAllowDeferred;	// true for translucent DEFERRED_BRUSH cards falling back to forward LightmappedGeneric
 };
 static CUtlVector< ForwardMatVar_t > s_ForwardVars;
@@ -2230,6 +2818,11 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 
 	float flVec[3] = { 1.0f, 1.0f, 1.0f };
 	pVar->GetVecValue( flVec, 3 );
+	// A photographed fog gradient in the coastal 3D sky was authored
+	// against one fixed sky. Leave the landscape geometry intact and
+	// allow the procedural atmosphere behind that gradient to show.
+	const bool coastFog = V_stristr( pMat->GetName(), "effects/fog_d2_coast_" ) != NULL;
+	float horizonAlpha = coastFog ? pMat->GetAlphaModulation() : -1.0f;
 	if ( pKnown )
 	{
 		for ( int i = 0; i < pKnown->Count(); i++ )
@@ -2240,6 +2833,7 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 				flVec[0] = k.vecOrig.x;
 				flVec[1] = k.vecOrig.y;
 				flVec[2] = k.vecOrig.z;
+				horizonAlpha = k.flHorizonAlpha;
 				break;
 			}
 		}
@@ -2250,6 +2844,7 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 	v.pszVar = pszVar;
 	v.vecOrig.Init( flVec[0], flVec[1], flVec[2] );
 	v.bAllowDeferred = bAllowDeferred;
+	v.flHorizonAlpha = horizonAlpha;
 }
 
 static bool s_bForwardVarsDirtyQueued = false;
@@ -2268,6 +2863,8 @@ static void RestoreForwardMaterials()
 			IMaterialVar *pVar = FindForwardVar( v.pMat, v.pszVar );
 			if ( pVar )
 				pVar->SetVecValue( v.vecOrig.x, v.vecOrig.y, v.vecOrig.z );
+			if ( v.flHorizonAlpha >= 0.0f )
+				v.pMat->AlphaModulate( v.flHorizonAlpha );
 			v.pMat->DecrementReferenceCount();
 		}
 		s_bForwardVarsDirtyQueued = false;
@@ -2386,6 +2983,7 @@ static void ScanForwardMaterials()
 					|| V_stristr( pszName, "nature/mountain" )
 					|| V_stristr( pszName, "citadel_destroyed_card" )
 					|| V_stristr( pszName, "effects/fake_fog" )
+					|| V_stristr( pszName, "effects/fog_" )
 					|| V_stristr( pszName, "cit_cloud" )
 					|| V_stristr( pszName, "skybox_card" )
 					|| V_stristr( pszName, "sky_card" )
@@ -2409,6 +3007,8 @@ static void ScanForwardMaterials()
 // mat_reloadallmaterials & co / device reset: RTs come back empty and variables are as files say again
 void WeatherRender_OnMaterialsRestored()
 {
+	s_bRainReady = false;
+	s_CloudCache.valid = false;
 	s_flForwardScale = -1.0f;
 	s_bForwardForceRescan = true;
 	g_bRainMapValid = false;
@@ -2454,6 +3054,13 @@ static void UpdateForwardMaterials( float flScale )
 	if ( bRescan )
 		ScanForwardMaterials();
 
+	static bool wasActive = false;
+	const bool active = GetWeatherSystem()->IsActive();
+	if ( wasActive != active )
+	{
+		wasActive = active;
+		s_flForwardScale = -1.0f;
+	}
 	// (relative: the scale is a few % at night - a step of 0.01 was a third of it)
 	if ( fabsf( flScale - s_flForwardScale ) < 0.01f * Max( flScale, 0.05f ) )
 		return;
@@ -2476,6 +3083,24 @@ static void UpdateForwardMaterials( float flScale )
 		if ( !pVar )
 			continue;
 		const float f = !V_strcmp( v.pszVar, "$envmaptint" ) ? flGammaEnv : flGamma;
+		if ( v.flHorizonAlpha >= 0.0f )
+		{
+			v.pMat->AlphaModulate( active ? 0.0f : v.flHorizonAlpha );
+			s_bForwardVarsDirtyQueued = true;
+			continue;
+		}
+		// Authors used translucent, unlit horizon strips in the 3D skybox.
+		// They are a second fog layer, so keep the texture's gradient, but
+		// follow the current light level instead of painting white at night.
+		if ( V_stristr( v.pMat->GetName(), "effects/fog_" ) )
+		{
+			const float day = clamp( flScale, 0.0f, 1.0f );
+			const float scatter = 0.008f + 0.72f * day;
+			pVar->SetVecValue( v.vecOrig.x * scatter * ( 0.55f + 0.45f * day ),
+				v.vecOrig.y * scatter * ( 0.75f + 0.25f * day ), v.vecOrig.z * scatter );
+			s_bForwardVarsDirtyQueued = true;
+			continue;
+		}
 		pVar->SetVecValue( v.vecOrig.x * f, v.vecOrig.y * f, v.vecOrig.z * f );
 		s_bForwardVarsDirtyQueued = true;
 	}
@@ -2496,6 +3121,7 @@ public:
 
 	virtual void LevelShutdownPreEntity()
 	{
+		DeferredSkyArt_Shutdown();
 		// the materials outlive the map: leave them as they were loaded
 		RestoreForwardMaterials();
 		s_flForwardLateScanTime = -1.0f;
@@ -2505,17 +3131,27 @@ public:
 	virtual void Shutdown()
 	{
 		RestoreForwardMaterials();
+		DeferredSkyArt_Shutdown();
 		DestroyRainMesh();
+		s_bRainReady = false;
 		DestroyMotesMesh();
 		if ( g_pMatMotes ) { g_pMatMotes->DecrementReferenceCount(); g_pMatMotes = NULL; }
 		if ( g_pMatClouds ) { g_pMatClouds->DecrementReferenceCount(); g_pMatClouds = NULL; }
+		if ( s_pCloudBake ) { s_pCloudBake->DecrementReferenceCount(); s_pCloudBake = NULL; }
+		if ( s_pCloudVolumeBake ) { s_pCloudVolumeBake->DecrementReferenceCount(); s_pCloudVolumeBake = NULL; }
+		s_iCloudVolumeDepth = 0;
+		if ( s_pCloudProject ) { s_pCloudProject->DecrementReferenceCount(); s_pCloudProject = NULL; }
 		if ( g_pMatCloudsChecker ) { g_pMatCloudsChecker->DecrementReferenceCount(); g_pMatCloudsChecker = NULL; }
 		if ( g_pMatCloudResolve ) { g_pMatCloudResolve->DecrementReferenceCount(); g_pMatCloudResolve = NULL; }
 		if ( g_pMatCloudResolveChecker ) { g_pMatCloudResolveChecker->DecrementReferenceCount(); g_pMatCloudResolveChecker = NULL; }
+		if ( g_pMatMapFog ) { g_pMatMapFog->DecrementReferenceCount(); g_pMatMapFog = NULL; }
 		if ( g_pMatPost ) { g_pMatPost->DecrementReferenceCount(); g_pMatPost = NULL; }
-		for ( int i = 0; i < 3; i++ )
+		for ( int i = 0; i < ARRAYSIZE( g_pMatWetGBuf ); ++i )
 		{
 			if ( g_pMatWetGBuf[i] ) { g_pMatWetGBuf[i]->DecrementReferenceCount(); g_pMatWetGBuf[i] = NULL; }
+		}
+		for ( int i = 0; i < ARRAYSIZE( g_pMatIBLSSR ); ++i )
+		{
 			if ( g_pMatIBLSSR[i] ) { g_pMatIBLSSR[i]->DecrementReferenceCount(); g_pMatIBLSSR[i] = NULL; }
 		}
 		if ( g_pMatIBLSSR0Half ) { g_pMatIBLSSR0Half->DecrementReferenceCount(); g_pMatIBLSSR0Half = NULL; }
@@ -2551,6 +3187,12 @@ public:
 		g_bPhase3MatsInit = false;
 		if ( g_pMatRain ) { g_pMatRain->DecrementReferenceCount(); g_pMatRain = NULL; }
 		if ( g_pMatSunShafts ) { g_pMatSunShafts->DecrementReferenceCount(); g_pMatSunShafts = NULL; }
+		if ( s_ShaftColumns ) { s_ShaftColumns->DecrementReferenceCount(); s_ShaftColumns = NULL; }
+		for ( IMaterial *&pass : s_ShaftPass )
+		{
+			if ( pass ) pass->DecrementReferenceCount();
+			pass = NULL;
+		}
 		if ( g_pMatGodRays ) { g_pMatGodRays->DecrementReferenceCount(); g_pMatGodRays = NULL; }
 		if ( g_pMatLightning ) { g_pMatLightning->DecrementReferenceCount(); g_pMatLightning = NULL; }
 		if ( g_pMatLightningFPlus ) { g_pMatLightningFPlus->DecrementReferenceCount(); g_pMatLightningFPlus = NULL; }
@@ -2559,6 +3201,9 @@ public:
 		DeferredPostFX_Shutdown();
 		DeferredPOM_Shutdown();
 		ShutdownWeatherTextures();
+		for ( int i = 0; i < 3; ++i )
+			s_CloudDome[i].Shutdown();
+		s_CloudCache.valid = false;
 		g_tex_Clouds[0].Shutdown();
 		g_tex_Clouds[1].Shutdown();
 		g_tex_CloudRaw.Shutdown();

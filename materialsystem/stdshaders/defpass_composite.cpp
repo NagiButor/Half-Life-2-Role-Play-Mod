@@ -68,7 +68,7 @@ static ConVar r_deferred_reflect_debug( "r_deferred_reflect_debug", "0", FCVAR_C
 	"Dev: planar reflection views (water, glass) show where they find their light in the main view (red = found, green = depth mismatch, blue = on its screen)" );
 ConVar r_deferred_debug_lighting_only( "r_deferred_debug_lighting_only", "0", FCVAR_CHEAT, "Dev: draw the deferred composite with a white albedo (lighting only)" );
 // HL2RPM: caustics on what lies under the water (the refraction views, composite_ps30)
-static ConVar r_deferred_water_caustics( "r_deferred_water_caustics", "0.9", FCVAR_ARCHIVE, "Caustics under the water: strength (0 = off)", true, 0.0f, true, 4.0f );
+ConVar r_deferred_water_caustics( "r_deferred_water_caustics", "0.9", FCVAR_ARCHIVE, "Caustics under the water: strength (0 = off)", true, 0.0f, true, 4.0f );
 
 void InitParmsComposite( const defParms_composite &info, CBaseVSShader *pShader, IMaterialVar **params )
 {
@@ -273,13 +273,13 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 		pShaderShadow->EnableTexture( SHADER_SAMPLER11, true );
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, false );
 
+		// The deferred composite never samples a local envmap. Specular
+		// IBL is evaluated before this pass. Reuse s3 for planar lights.
+		pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
+		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
+
 		if ( bEnvmap )
 		{
-			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
-
-			if( g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE )
-				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, true );
-
 			if ( bEnvmapMask )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
@@ -393,17 +393,6 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 			if ( bEnvmap )
 			{
-				if ( building_cubemaps.GetBool() )
-					tmpBuf.BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
-				else
-				{
-					if ( PARM_TEX( info.iEnvmap ) && !bModel )
-						tmpBuf.BindTexture( pShader, SHADER_SAMPLER3, info.iEnvmap );
-					else
-						//tmpBuf.BindStandardTexture( SHADER_SAMPLER3, TEXTURE_LOCAL_ENV_CUBEMAP );
-						tmpBuf.BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
-				}
-
 				if ( bEnvmapMask )
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER4, bNormalAlphaEnvmapMask ? info.iBumpmap : info.iEnvmapMask );
 
@@ -677,6 +666,15 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 				flFallback[i] = light.bEnabled ? ( ( light.ambh[i] * 0.65f + light.ambl[i] * 0.35f ) * flSkyBoost * flAmbScale ) : 0.25f;
 				flFallbackSun[i] = light.bEnabled ? ( light.diff[i] * flSunScale * flSunUp ) : 0.0f;
 			}
+			const Vector studio = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_DEFERRED_CAMERA_LIGHT );
+			if ( studio.x > 0.0f )
+			{
+				for ( int i = 0; i < 3; ++i )
+				{
+					flFallback[i] = studio[i];
+					flFallbackSun[i] = 0.0f;
+				}
+			}
 			flFallback[3] = ( bReflectView && r_deferred_reflect_debug.GetBool() ) ? 1.0f : 0.0f;
 			// Disable main-world SceneCopy reprojection during 3D skybox reflection draws (coordinate spaces differ 16x!)
 			flFallbackSun[3] = ( pSceneCopy != NULL && GetDeferredExt()->GetZScale() <= 1.5f ) ? 1.0f : 0.0f;
@@ -718,14 +716,17 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			}
 
 			const reflectLightsData_t &reflLights = GetDeferredExt()->GetReflectLights();
-			const int iCount = clamp( reflLights.iCount, 0, MAX_REFLECT_LIGHTS );
+			const int iCount = reflLights.table ? clamp( reflLights.iCount, 0, MAX_REFLECT_LIGHTS ) : 0;
 			const float flReflMeta[4] = { (float)iCount, bHaveReach ? 1.0f : 0.0f, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 40, flReflMeta, 1, false );
-			if ( iCount > 0 )
-				pShaderAPI->SetPixelShaderConstant( 41, reflLights.lights[0].posRadius.Base(), iCount * 4, false );
+			if ( iCount )
+				pShader->BindTexture( SHADER_SAMPLER3, reflLights.table );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 		}
 		else
 		{
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_BLACK );
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 		}

@@ -28,8 +28,8 @@ public:
 									 bool bDrawViewModel );
 	void			ViewDrawComposite( const CViewSetup &view, bool &bDrew3dSkybox, SkyboxVisibility_t &nSkyboxVisible,
 									   int nClearFlags, view_id_t viewID, bool bDrawViewModel );
-	void			ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
-											 view_id_t viewID, bool bDrawViewModel );
+	bool			ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
+											 view_id_t viewID, bool bDrawViewModel, bool combinedIBL );
 
 	void			Draw2DSkyboxDeferred( const CViewSetup &view, SkyboxVisibility_t nSkyboxVisible );
 	void			DrawSkyboxComposite( const CViewSetup &view, const bool &bDrew3dSkybox );
@@ -44,7 +44,7 @@ private:
 
 	void ProcessDeferredGlobals( const CViewSetup &view );
 
-	void PerformLighting( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible );
+	void PerformLighting( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible, const deferredLocalProbe_t &probe );
 
 	void BeginRadiosity( const CViewSetup &view );
 	void UpdateRadiosityPosition();
@@ -52,7 +52,7 @@ private:
 	void EndRadiosity( const CViewSetup &view );
 	void DebugRadiosity( const CViewSetup &view );
 
-	void RenderCascadedShadows( const CViewSetup &view, bool bEnableRadiosity );
+	void RenderCascadedShadows( const CViewSetup &view, bool bEnableRadiosity, bool bRainMapUpdated );
 	bool RenderRainOcclusion( const CViewSetup &view );	// HL2RPM
 
 	float m_flRenderDelay[SHADOW_NUM_CASCADES];

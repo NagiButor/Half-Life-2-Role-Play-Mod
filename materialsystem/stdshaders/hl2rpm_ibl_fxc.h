@@ -21,52 +21,26 @@ float2 SkyIBL_TileUV( float2 octUV, float2 tileOriginPx, float tileSizePx )
 	return px * float2( 1.0f / 256.0f, 1.0f / 128.0f );
 }
 
-float3 SkyIBL_SampleLevel( sampler sSkyIBL, float2 octUV, int level )
-{
-	float2 uv;
-	if ( level <= 0 )
-		uv = SkyIBL_TileUV( octUV, float2( 0.0f, 0.0f ), 128.0f );
-	else if ( level == 1 )
-		uv = SkyIBL_TileUV( octUV, float2( 128.0f, 0.0f ), 64.0f );
-	else if ( level == 2 )
-		uv = SkyIBL_TileUV( octUV, float2( 192.0f, 0.0f ), 64.0f );
-	else if ( level == 3 )
-		uv = SkyIBL_TileUV( octUV, float2( 128.0f, 64.0f ), 64.0f );
-	else
-		uv = SkyIBL_TileUV( octUV, float2( 192.0f, 64.0f ), 64.0f );
-
-	return tex2Dlod( sSkyIBL, float4( uv, 0.0f, 0.0f ) ).rgb;
-}
-
-// Trilinear roughness-convolved specular IBL lookup from the 256x128 FP16 octahedral atlas
+// The five roughness stops occupy one large tile and a 2x2 block
+// of small tiles. Compute both locations from the same thresholds.
+// EncodeOctNormal already divides by L1 length, so no L2 normalization.
 float3 SampleSkyIBL_Spec( sampler sSkyIBL, float3 R, float perceptualRoughness )
 {
-	const float2 octUV = EncodeOctNormal( normalize( R ) );
-	// Exact piecewise-linear mapping to the 5 GGX prefilter levels (0.00, 0.18, 0.44, 0.74, 1.00)
-	// so satin/brushed metals (rough 0.25..0.40) keep crisp environment contrast instead of over-blurring!
+	const float2 oct = saturate( EncodeOctNormal( R ) );
 	const float r = saturate( perceptualRoughness );
-	float flMip;
-	if ( r <= 0.18f )
-		flMip = r * ( 1.0f / 0.18f );
-	else if ( r <= 0.44f )
-		flMip = 1.0f + ( r - 0.18f ) * ( 1.0f / 0.26f );
-	else if ( r <= 0.74f )
-		flMip = 2.0f + ( r - 0.44f ) * ( 1.0f / 0.30f );
-	else
-		flMip = 3.0f + ( r - 0.74f ) * ( 1.0f / 0.26f );
-	flMip = clamp( flMip, 0.0f, 4.0f );
-	const int iLo = (int)floor( flMip );
-	const int iHi = min( iLo + 1, 4 );
-	const float flFrac = frac( flMip );
-
-	const float3 cLo = SkyIBL_SampleLevel( sSkyIBL, octUV, iLo );
-	if ( flFrac < 0.005f || iLo == iHi )
-		return cLo;
-	const float3 cHi = SkyIBL_SampleLevel( sSkyIBL, octUV, iHi );
-	return lerp( cLo, cHi, flFrac );
+	const float3 stops = step( float3( 0.18f, 0.44f, 0.74f ), r.xxx );
+	const float4 ramps = saturate( ( r.xxxx - float4( 0.0f, 0.18f, 0.44f, 0.74f ) )
+		* float4( 1.0f / 0.18f, 1.0f / 0.26f, 1.0f / 0.30f, 1.0f / 0.26f ) );
+	const float t = dot( ramps, 1.0f.xxxx ) - dot( stops, 1.0f.xxx );
+	const float2 u = oct * 63.0f + 0.5f;
+	const float2 lo = lerp( oct * 127.0f + 0.5f, u + 64.0f * float2( 2.0f + stops.y - stops.z, stops.z ), stops.x );
+	const float2 hi = u + 64.0f * float2( 2.0f + stops.x - stops.y + stops.z, stops.y );
+	const float2 inv = float2( 1.0f / 256.0f, 1.0f / 128.0f );
+	const float3 a = tex2Dlod( sSkyIBL, float4( lo * inv, 0, 0 ) ).rgb;
+	const float3 b = tex2Dlod( sSkyIBL, float4( hi * inv, 0, 0 ) ).rgb;
+	return lerp( a, b, t < 0.005f ? 0.0f : saturate( t ) );
 }
 
-// Cosine-weighted hemisphere diffuse sky+ground irradiance lookup (Tile 4, 64x64 @ (192, 64))
 float3 SampleSkyIBL_Diffuse( sampler sSkyIBL, float3 N )
 {
 	const float2 octUV = EncodeOctNormal( normalize( N ) );

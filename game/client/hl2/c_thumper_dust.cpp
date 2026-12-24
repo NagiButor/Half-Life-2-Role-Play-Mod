@@ -13,6 +13,8 @@
 #include "fx_quad.h"
 #include "c_te_effect_dispatch.h"
 #include "view.h"
+#include "weather/weather_precip.h"
+#include "weather/c_weather_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -118,6 +120,16 @@ void FX_ThumperDust( const CEffectData &data )
 	// Setup the color for these particles
 	engine->ComputeLighting( data.m_vOrigin, NULL, true, vecColor );
 	VectorLerp( vecColor, vecDustColor, 0.5, vecColor );
+	// Sample one point on the dust ring, outside the thumper's own
+	// solid base. ComputeLighting returns the static BSP illumination.
+	const C_WeatherSystem *weather = GetWeatherSystem();
+	float opacity = 1.0f;
+	if ( weather && weather->IsActive() )
+	{
+		const Vector sample = data.m_vOrigin + Vector( 90, 0, 24 );
+		vecColor *= clamp( WeatherPrecip_GetParticleLightScale( sample ), 0.03f, 1.0f );
+		opacity -= 0.80f * clamp( weather->GetWetness(), 0.0f, 1.0f );
+	}
 	vecColor *= 255;
 
 	for ( i = 0; i < numPuffs; i++ )
@@ -145,7 +157,7 @@ void FX_ThumperDust( const CEffectData &data )
 			pParticle->m_uchColor[1]	= vecColor[1];
 			pParticle->m_uchColor[2]	= vecColor[2];
 
-			pParticle->m_uchStartAlpha	= random->RandomInt( 64, 96 );
+			pParticle->m_uchStartAlpha	= (unsigned char)( random->RandomInt( 64, 96 ) * opacity );
 			pParticle->m_uchEndAlpha	= 0;
 
 			pParticle->m_uchStartSize	= flScale * 0.25f;

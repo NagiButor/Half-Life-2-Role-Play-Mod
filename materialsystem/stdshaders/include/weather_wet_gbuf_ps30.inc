@@ -15,14 +15,14 @@
 #include "shaderlib/cshader.h"
 class weather_wet_gbuf_ps30_Static_Index
 {
-	unsigned int m_nPASS : 2;
+	unsigned int m_nPASS : 3;
 #ifdef _DEBUG
 	bool m_bPASS : 1;
 #endif	// _DEBUG
 public:
 	void SetPASS( int i )
 	{
-		Assert( i >= 0 && i <= 2 );
+		Assert( i >= 0 && i <= 3 );
 		m_nPASS = i;
 #ifdef _DEBUG
 		m_bPASS = true;

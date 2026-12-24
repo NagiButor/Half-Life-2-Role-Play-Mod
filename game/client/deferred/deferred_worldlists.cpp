@@ -26,8 +26,9 @@
 // The list is found in the engine's world list object and each group pointer is
 // checked before anything is moved; the meshes of the sort IDs are read from the
 // engine's own table (g_WorldStaticMeshes), found once in engine.dll's data by
-// its shape. Without it the groups are ordered by vertex format and sort ID -
-// the order the engine fills its meshes in, nearly the same thing.
+// its shape. If the table isn't available, use the sort IDs alone. Rebuilding
+// the material system's lightmap sort table after map load can corrupt the
+// heap when the set of cached materials changes.
 //
 //=============================================================================//
 
@@ -46,7 +47,7 @@ static ConVar r_deferred_worldlists_sort( "r_deferred_worldlists_sort", "1", 0,
 static ConVar r_deferred_worldlists_debug( "r_deferred_worldlists_debug", "0", 0,
 	"Dev: print the mesh changes of the engine's world batches before and after the sort, once a second" );
 
-// The engine's structures (32 bit; checked on the objects before use)
+// The engine's structures (layout checked on both x86 and x64)
 struct EngineUtlVector_t
 {
 	unsigned char *pMemory;
@@ -101,7 +102,7 @@ COMPILE_TIME_ASSERT( sizeof( EngineSortList_t ) == 176 );
 static int s_nSortListOffset = -1;				// -1 not looked for, -2 not found
 static const EngineUtlVector_t *s_pWorldMeshes;	// g_WorldStaticMeshes
 static int s_nWorldMeshesState;					// 0 not looked for, 1 found, -1 not found
-static CUtlVector<uint64> s_FallbackKeys;		// by sort ID: vertex format rank, sort ID
+
 static bool s_bWarned;
 
 // stats of the last second
@@ -223,25 +224,7 @@ static void FindWorldMeshes( int nSortIDs )
 	}
 	else
 	{
-		DevMsg( "[worldlists] the engine's world meshes were not found (%d candidates): the lists are ordered by vertex format\n", nFound );
-	}
-}
-
-// By sort ID: the rank of the vertex format of its material, then the sort ID
-static void BuildFallbackKeys( int nSortIDs )
-{
-	s_FallbackKeys.SetCount( nSortIDs );
-	CUtlVector<MaterialSystem_SortInfo_t> info;
-	info.SetCount( nSortIDs );
-	materials->GetSortInfo( info.Base() );
-	CUtlVector<VertexFormat_t> formats;
-	for ( int i = 0; i < nSortIDs; i++ )
-	{
-		VertexFormat_t format = info[i].material ? ( info[i].material->GetVertexFormat() & ~(VertexFormat_t)VERTEX_FORMAT_COMPRESSED ) : 0;
-		int nRank = formats.Find( format );
-		if ( nRank < 0 )
-			nRank = formats.AddToTail( format );
-		s_FallbackKeys[i] = ( (uint64)nRank << 32 ) | (uint64)i;
+		DevMsg( "[worldlists] the engine's world meshes were not found (%d candidates): the lists are ordered by sort ID\n", nFound );
 	}
 }
 
@@ -306,10 +289,6 @@ void DeferredWorldLists_SortByMesh( IWorldRenderList *pList )
 		pMeshes = (const unsigned char * const *)s_pWorldMeshes->pMemory;
 		nMeshes = s_pWorldMeshes->nSize;
 	}
-	else if ( s_FallbackKeys.Count() != nSortIDs )
-	{
-		BuildFallbackKeys( nSortIDs );
-	}
 
 	const bool bDebug = r_deferred_worldlists_debug.GetBool();
 	EngineSortGroup_t *pGroups = (EngineSortGroup_t *)pSortList->groups.pMemory;
@@ -345,7 +324,7 @@ void DeferredWorldLists_SortByMesh( IWorldRenderList *pList )
 			if ( pMeshes )
 				e.nKey = nSortID < nMeshes ? (uint64)(uintp)pMeshes[ nSortID ] : ~(uint64)0;
 			else
-				e.nKey = nSortID < s_FallbackKeys.Count() ? s_FallbackKeys[ nSortID ] : ~(uint64)0;
+				e.nKey = (uint64)nSortID;
 		}
 
 		if ( bDebug )
@@ -374,7 +353,7 @@ void DeferredWorldLists_SortByMesh( IWorldRenderList *pList )
 		{
 			Msg( "[worldlists] %d lists, %d groups; most mesh changes of a batch %d -> %d (limit %d, over it: %d sort groups); meshes %s\n",
 				s_nStatLists, s_nStatGroups, s_nStatBefore, s_nStatAfter, ENGINE_BATCH_MESHES, s_nStatOver,
-				pMeshes ? "of the engine" : "by vertex format" );
+				pMeshes ? "of the engine" : "by sort ID" );
 			s_flStatTime = gpGlobals->realtime;
 			s_nStatLists = s_nStatGroups = s_nStatBefore = s_nStatAfter = s_nStatOver = 0;
 		}
@@ -387,7 +366,6 @@ public:
 	CWorldListsLevelSystem() : CAutoGameSystem( "CWorldListsLevelSystem" ) {}
 	virtual void LevelShutdownPostEntity()
 	{
-		s_FallbackKeys.Purge();
 		// (the table of a map that had more sort IDs than it at first is looked for again)
 		if ( s_nWorldMeshesState < 0 )
 			s_nWorldMeshesState = 0;

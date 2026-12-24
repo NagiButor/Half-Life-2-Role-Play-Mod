@@ -1,0 +1,5 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; setpos -664 5178 188; setang 4 90 0; cl_weather_tour_spin_speed 45; cl_weather_tour_spin_pitch 4; r_hl2rpm_renderscale; sv_skyname
+shot,spin|setang 4 90 0; echo BENCH_yard_dry
+shot,spin|setang 4 90 0; sv_weather rain 0; cl_weather_set_wetness 1 1;echo BENCH_yard_rain
+shot,spin|setang 4 90 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; cl_weather_set_wetness 0 0;echo BENCH_midday
+shot,spin|setang 4 90 0; sv_timecycle_set_time 23;echo BENCH_yard_night

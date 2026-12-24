@@ -182,7 +182,7 @@ BEGIN_VS_SHADER( FPLUS_BRUSH, "HL2RPM Forward+ Unified Brush / World / Displacem
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		const bool bFlashlight = UsingFlashlight( params );
 		const bool bBase2 = params[ BASETEXTURE2 ]->IsTexture() || params[ HDTEXTURE2 ]->IsTexture();

@@ -1,4 +1,5 @@
 // ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
+// $DUALNORMAL && ( $BUMPMAP != 1 || $POM || $TWOTEXTURE || $MULTIBLEND || $ALPHATEST || $NOCULL || $DECAL )
 // $POM && !$BUMPMAP
 // $POM && $MULTIBLEND
 // $POM && $ALPHATEST
@@ -47,6 +48,7 @@ class gbuffer_defshading_ps30_Static_Index
 	unsigned int m_nDETAIL : 2;
 	unsigned int m_nMRAO : 2;
 	unsigned int m_nDECAL : 2;
+	unsigned int m_nDUALNORMAL : 2;
 #ifdef _DEBUG
 	bool m_bALPHATEST : 1;
 	bool m_bBUMPMAP : 1;
@@ -59,6 +61,7 @@ class gbuffer_defshading_ps30_Static_Index
 	bool m_bDETAIL : 1;
 	bool m_bMRAO : 1;
 	bool m_bDECAL : 1;
+	bool m_bDUALNORMAL : 1;
 #endif	// _DEBUG
 public:
 	void SetALPHATEST( int i )
@@ -160,6 +163,15 @@ public:
 #endif	// _DEBUG
 	}
 
+	void SetDUALNORMAL( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nDUALNORMAL = i;
+#ifdef _DEBUG
+		m_bDUALNORMAL = true;
+#endif	// _DEBUG
+	}
+
 	gbuffer_defshading_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
 		m_nALPHATEST = 0;
@@ -173,6 +185,7 @@ public:
 		m_nDETAIL = 0;
 		m_nMRAO = 0;
 		m_nDECAL = 0;
+		m_nDUALNORMAL = 0;
 #ifdef _DEBUG
 		m_bALPHATEST = false;
 		m_bBUMPMAP = false;
@@ -185,12 +198,14 @@ public:
 		m_bDETAIL = false;
 		m_bMRAO = false;
 		m_bDECAL = false;
+		m_bDUALNORMAL = false;
 #endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		Assert( m_bALPHATEST && m_bBUMPMAP && m_bNOCULL && m_bPHONGMAP && m_bTWOTEXTURE && m_bBLENDMODULATE && m_bMULTIBLEND && m_bPOM && m_bDETAIL && m_bMRAO && m_bDECAL );
+		Assert( m_bALPHATEST && m_bBUMPMAP && m_bNOCULL && m_bPHONGMAP && m_bTWOTEXTURE && m_bBLENDMODULATE && m_bMULTIBLEND && m_bPOM && m_bDETAIL && m_bMRAO && m_bDECAL && m_bDUALNORMAL );
+		AssertMsg( !( m_nDUALNORMAL && ( ( m_nBUMPMAP != 1 ) || ( m_nPOM || ( m_nTWOTEXTURE || ( m_nMULTIBLEND || ( m_nALPHATEST || ( m_nNOCULL || m_nDECAL ) ) ) ) ) ) ), "Invalid combo combination ( DUALNORMAL && ( ( BUMPMAP != 1 ) || ( POM || ( TWOTEXTURE || ( MULTIBLEND || ( ALPHATEST || ( NOCULL || DECAL ) ) ) ) ) ) )" );
 		AssertMsg( !( m_nPOM && !m_nBUMPMAP ), "Invalid combo combination ( POM && !BUMPMAP )" );
 		AssertMsg( !( m_nPOM && m_nMULTIBLEND ), "Invalid combo combination ( POM && MULTIBLEND )" );
 		AssertMsg( !( m_nPOM && m_nALPHATEST ), "Invalid combo combination ( POM && ALPHATEST )" );
@@ -212,11 +227,11 @@ public:
 		AssertMsg( !( m_nDECAL && m_nNOCULL ), "Invalid combo combination ( DECAL && NOCULL )" );
 		AssertMsg( !( m_nDECAL && m_nPHONGMAP ), "Invalid combo combination ( DECAL && PHONGMAP )" );
 		AssertMsg( !( m_nDECAL && m_nDETAIL ), "Invalid combo combination ( DECAL && DETAIL )" );
-		return ( 1 * m_nALPHATEST ) + ( 2 * m_nBUMPMAP ) + ( 6 * m_nNOCULL ) + ( 12 * m_nPHONGMAP ) + ( 24 * m_nTWOTEXTURE ) + ( 48 * m_nBLENDMODULATE ) + ( 96 * m_nMULTIBLEND ) + ( 192 * m_nPOM ) + ( 384 * m_nDETAIL ) + ( 768 * m_nMRAO ) + ( 1536 * m_nDECAL ) + 0;
+		return ( 1 * m_nALPHATEST ) + ( 2 * m_nBUMPMAP ) + ( 6 * m_nNOCULL ) + ( 12 * m_nPHONGMAP ) + ( 24 * m_nTWOTEXTURE ) + ( 48 * m_nBLENDMODULATE ) + ( 96 * m_nMULTIBLEND ) + ( 192 * m_nPOM ) + ( 384 * m_nDETAIL ) + ( 768 * m_nMRAO ) + ( 1536 * m_nDECAL ) + ( 3072 * m_nDUALNORMAL ) + 0;
 	}
 };
 
-#define shaderStaticTest_gbuffer_defshading_ps30 psh_forgot_to_set_static_ALPHATEST + psh_forgot_to_set_static_BUMPMAP + psh_forgot_to_set_static_NOCULL + psh_forgot_to_set_static_PHONGMAP + psh_forgot_to_set_static_TWOTEXTURE + psh_forgot_to_set_static_BLENDMODULATE + psh_forgot_to_set_static_MULTIBLEND + psh_forgot_to_set_static_POM + psh_forgot_to_set_static_DETAIL + psh_forgot_to_set_static_MRAO + psh_forgot_to_set_static_DECAL
+#define shaderStaticTest_gbuffer_defshading_ps30 psh_forgot_to_set_static_ALPHATEST + psh_forgot_to_set_static_BUMPMAP + psh_forgot_to_set_static_NOCULL + psh_forgot_to_set_static_PHONGMAP + psh_forgot_to_set_static_TWOTEXTURE + psh_forgot_to_set_static_BLENDMODULATE + psh_forgot_to_set_static_MULTIBLEND + psh_forgot_to_set_static_POM + psh_forgot_to_set_static_DETAIL + psh_forgot_to_set_static_MRAO + psh_forgot_to_set_static_DECAL + psh_forgot_to_set_static_DUALNORMAL
 
 
 class gbuffer_defshading_ps30_Dynamic_Index

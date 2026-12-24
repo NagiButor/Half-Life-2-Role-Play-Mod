@@ -1119,8 +1119,8 @@ static CVisibleShadowList			s_VisibleShadowList;
 //-----------------------------------------------------------------------------
 //
 //-----------------------------------------------------------------------------
-static CUtlVector<C_BaseAnimating *> s_NPCShadowBoneSetups;
-static CUtlVector<C_BaseAnimating *> s_NonNPCShadowBoneSetups;
+static CUtlVector<C_BaseAnimating *> s_SerialShadowBoneSetups;
+static CUtlVector<C_BaseAnimating *> s_ParallelShadowBoneSetups;
 
 //-----------------------------------------------------------------------------
 // CVisibleShadowList - Constructor and Accessors
@@ -4043,14 +4043,17 @@ void CClientShadowMgr::SetRenderToTextureShadowTexCoords( ShadowHandle_t handle,
 //-----------------------------------------------------------------------------
 bool CClientShadowMgr::BuildSetupShadowHierarchy( IClientRenderable *pRenderable, const ClientShadow_t &shadow, bool bChild )
 {
+	if ( !pRenderable )
+		return false;
+
 	bool bDrewTexture = false;
 
 	// Stop traversing when we hit a blobby shadow
 	ShadowType_t shadowType = GetActualShadowCastType( pRenderable );
-	if ( pRenderable && shadowType == SHADOWS_SIMPLE )
+	if ( shadowType == SHADOWS_SIMPLE )
 		return false;
 
-	if ( !pRenderable || shadowType != SHADOWS_NONE )
+	if ( shadowType != SHADOWS_NONE )
 	{
 		bool bDrawModelShadow;
 		if ( !bChild )
@@ -4066,24 +4069,21 @@ bool CClientShadowMgr::BuildSetupShadowHierarchy( IClientRenderable *pRenderable
 		if ( bDrawModelShadow )
 		{
 			C_BaseEntity *pEntity = pRenderable->GetIClientUnknown()->GetBaseEntity();
-			if ( pEntity )
+			C_BaseAnimating *anim = pEntity ? pEntity->GetBaseAnimating() : NULL;
+			// An attachment may visit its parent while setting up bones.
+			// Let normal rendering resolve dependent models after the roots.
+			// IK and NPC flex/pose callbacks must stay on the main thread.
+			if ( anim && !anim->GetMoveParent() )
 			{
-				if ( pEntity->IsNPC() )
-				{
-					s_NPCShadowBoneSetups.AddToTail( assert_cast<C_BaseAnimating *>( pEntity ) );
-				}
-				else if ( pEntity->GetBaseAnimating() )
-				{
-					s_NonNPCShadowBoneSetups.AddToTail( assert_cast<C_BaseAnimating *>( pEntity ) );
-				}
-
+				CStudioHdr *hdr = anim->GetModelPtr();
+				const bool serial = pEntity->IsNPC() || !hdr || hdr->numikchains() != 0;
+				CUtlVector<C_BaseAnimating *> &list = serial ? s_SerialShadowBoneSetups : s_ParallelShadowBoneSetups;
+				if ( list.Find( anim ) < 0 )
+					list.AddToTail( anim );
 			}
 			bDrewTexture = true;
 		}
 	}
-
-	if ( !pRenderable )
-		return bDrewTexture;
 
 	IClientRenderable *pChild;
 	for ( pChild = pRenderable->FirstShadowChild(); pChild; pChild = pChild->NextShadowPeer() )
@@ -4101,14 +4101,17 @@ bool CClientShadowMgr::BuildSetupShadowHierarchy( IClientRenderable *pRenderable
 //-----------------------------------------------------------------------------
 bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, const ClientShadow_t &shadow, bool bChild )
 {
+	if ( !pRenderable )
+		return false;
+
 	bool bDrewTexture = false;
 
 	// Stop traversing when we hit a blobby shadow
 	ShadowType_t shadowType = GetActualShadowCastType( pRenderable );
-	if ( pRenderable && shadowType == SHADOWS_SIMPLE )
+	if ( shadowType == SHADOWS_SIMPLE )
 		return false;
 
-	if ( !pRenderable || shadowType != SHADOWS_NONE )
+	if ( shadowType != SHADOWS_NONE )
 	{
 		bool bDrawModelShadow;
 		bool bDrawBrushShadow;
@@ -4140,9 +4143,6 @@ bool CClientShadowMgr::DrawShadowHierarchy( IClientRenderable *pRenderable, cons
 			bDrewTexture = true;
 		}
 	}
-
-	if ( !pRenderable )
-		return bDrewTexture;
 
 	IClientRenderable *pChild;
 	for ( pChild = pRenderable->FirstShadowChild(); pChild; pChild = pChild->NextShadowPeer() )
@@ -4676,6 +4676,10 @@ void CClientShadowMgr::ComputeShadowDepthTextures( const CViewSetup &viewSetup )
 //-----------------------------------------------------------------------------
 // Re-renders all shadow textures for shadow casters that lie in the leaf list
 //-----------------------------------------------------------------------------
+// Mirror C_BaseAnimating::ThreadedBoneSetup's per-worker cache scope.
+static void BeginShadowBoneSetups() { mdlcache->BeginLock(); }
+static void EndShadowBoneSetups() { mdlcache->EndLock(); }
+
 static void SetupBonesOnBaseAnimating( C_BaseAnimating *&pBaseAnimating )
 {
 	pBaseAnimating->SetupBones( NULL, -1, -1, gpGlobals->curtime );
@@ -4739,10 +4743,13 @@ void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &view, int leafCo
 	int nModelsRendered = 0;
 	int i;
 
-	if ( m_bThreaded && g_pThreadPool->NumIdleThreads() )
+	// UseTexture must run once, even if workers became busy between
+	// deciding on the prepass and reaching it. ParallelProcess can fall
+	// back to the calling thread; the draw pass uses this same decision.
+	if ( m_bThreaded )
 	{
-		s_NPCShadowBoneSetups.RemoveAll();
-		s_NonNPCShadowBoneSetups.RemoveAll();
+		s_SerialShadowBoneSetups.RemoveAll();
+		s_ParallelShadowBoneSetups.RemoveAll();
 
 		for (i = 0; i < nCount; ++i)
 		{
@@ -4756,8 +4763,11 @@ void CClientShadowMgr::ComputeShadowTextures( const CViewSetup &view, int leafCo
 			}
 		}
 
-		ParallelProcess( "NPCShadowBoneSetups", s_NPCShadowBoneSetups.Base(), s_NPCShadowBoneSetups.Count(), &SetupBonesOnBaseAnimating );
-		ParallelProcess( "NonNPCShadowBoneSetups", s_NonNPCShadowBoneSetups.Base(), s_NonNPCShadowBoneSetups.Count(), &SetupBonesOnBaseAnimating );
+		for ( int k = 0; k < s_SerialShadowBoneSetups.Count(); ++k )
+			SetupBonesOnBaseAnimating( s_SerialShadowBoneSetups[k] );
+		ParallelProcess( "ShadowBoneSetups", s_ParallelShadowBoneSetups.Base(),
+			s_ParallelShadowBoneSetups.Count(), &SetupBonesOnBaseAnimating,
+			&BeginShadowBoneSetups, &EndShadowBoneSetups );
 
 		nModelsRendered = 0;
 	}

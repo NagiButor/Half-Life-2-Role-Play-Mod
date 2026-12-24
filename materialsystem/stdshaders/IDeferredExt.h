@@ -111,6 +111,7 @@ struct radiosityData_t
 };
 
 // HL2RPM: dynamic weather / sky state, committed by the client once per frame.
+class ITexture;
 struct weatherData_t
 {
 	weatherData_t()
@@ -121,11 +122,14 @@ struct weatherData_t
 		vecCloudParams0.Init();
 		vecCloudParams1.Init();
 		vecCloudParams2.Init();
+		vecCloudCacheA.Init();
+		vecCloudCacheB.Init();
 		vecWind.Init();
 		vecAtmoParams.Init( 1, 0, 1, 0 );
 		vecFogParams.Init();
 		vecFogColor.Init();
 		vecRainParams.Init();
+		vecCellOrigin.Init();
 		vecSunColor.Init();
 		vecSkyZenith.Init();
 		vecSkyHorizon.Init();
@@ -133,6 +137,11 @@ struct weatherData_t
 		vecSunDir.Init( 0, 0, 1, 90 );
 		vecLightning.Init();
 		vecCameraParams.Init();
+		vecPanorama.Init();
+		for ( int i = 0; i < 4; ++i )
+			vecMapFog[i].Init();
+		vecSkyArt.Init();
+		skyArt[0] = skyArt[1] = skyArt[2] = NULL;
 		vecScreenParams.Init();
 		matPrevViewProj.Identity();
 		matRainMap.Identity();
@@ -162,6 +171,7 @@ struct weatherData_t
 	Vector4D vecAtmoParams;		// x haze, y sky desaturation, z sky brightness, w lightning flash
 	Vector4D vecFogParams;		// x density /1000u, y falloff /1000u, z base height (units), w volumetric density
 	Vector4D vecFogColor;		// rgb fog color (linear), w max opacity
+	Vector4D vecCellOrigin;		// xy offset for world-space surface effects. Zero on stock maps.
 	Vector4D vecRainParams;		// x rain, y wetness, z puddles, w time (s)
 	Vector4D vecSunColor;		// rgb direct light color reaching the clouds, w night factor
 	Vector4D vecSkyZenith;		// rgb sky ambient from above, w cubemap reflection scale (world brightness now / daylight)
@@ -169,7 +179,11 @@ struct weatherData_t
 	Vector4D vecMoonDir;		// xyz moon direction, w moon brightness
 	Vector4D vecSunDir;			// xyz real sun direction (the global light may be the moon), w sun altitude (deg)
 	Vector4D vecLightning;		// xyz flash direction, w flash intensity
-	Vector4D vecCameraParams;	// xyz camera world pos, w camera altitude (m)
+	Vector4D vecCameraParams;	// xyz camera world pos, w sine of panorama base elevation
+	Vector4D vecSkyArt;           // xyz = two local hours + storm, w = artist sky weight
+	ITexture *skyArt[3];
+	Vector4D vecMapFog[4];   // world and 3D sky scatter, range parameters, weights
+	Vector4D vecPanorama;		// rgb mountain airlight, w transmission * scene light (0 without a panorama)
 	Vector4D vecScreenParams;	// x 1/w, y 1/h, z cloud RT uv scale, w frame index
 	VMatrix matPrevViewProj;	// rotation-only view projection of the previous frame (cloud reprojection)
 	VMatrix matRainMap;			// world -> rain occlusion map texture space
@@ -181,6 +195,9 @@ struct weatherData_t
 	Vector4D vecSkyLightDiff;	// rgb its diffuse color (global light without the flash)
 	Vector4D vecGodRays0;		// xy sun position (screen uv), z strength (0 = off), w aspect
 	Vector4D vecGodRays1;		// rgb light color, w decay per step
+	// World-direction cloud cache. xy = advected offset / layer height,
+	// z = active fraction of the texture, w = transition weight.
+	Vector4D vecCloudCacheA, vecCloudCacheB;
 	Vector4D vecCloudUVRect;	// xy active cloud RT uv scale (w/texW, h/texH), zw max sample uv ((w-0.5)/texW, (h-0.5)/texH)
 	Vector4D vecSkyZenithTint;	// rgb zenith tint, w = EP1 zenith radial glow (0..1), default (1,1,1,0)
 	Vector4D vecSkyHorizonTint;	// rgb horizon tint, w = EP2 inverted horizon darken (0..1), default (1,1,1,0)
@@ -199,6 +216,7 @@ struct ssaoData_t
 		vecBlurH.Init();
 		vecBlurV.Init();
 		vecApply.Init( 0, 0.35f, 256.0f, 0.5f );
+		vecSkyOffset.Init();
 	}
 
 	bool bEnabled;
@@ -206,6 +224,7 @@ struct ssaoData_t
 	Vector4D vecParams1;	// x 1/viewport w, y 1/viewport h, z max radius (px), w frame
 	Vector4D vecBlurH;		// xy step (screen uv), z depth tolerance, w AO uv scale
 	Vector4D vecBlurV;
+	Vector4D vecSkyOffset;	// current occlusion UVZ -> last completed pair of sky maps
 	Vector4D vecApply;		// x sky visibility on, y indoor ambient, z sky visibility radius (units), w AO uv scale (0 = no AO)
 };
 
@@ -340,9 +359,11 @@ struct reflectLightsData_t
 	reflectLightsData_t()
 	{
 		iCount = 0;
+		table = NULL;
 		Q_memset( lights, 0, sizeof( lights ) );
 	}
 	int iCount;
+	ITexture *table;
 	reflectLight_t lights[ MAX_REFLECT_LIGHTS ];
 };
 
@@ -595,6 +616,60 @@ struct forwardPlusGIBlendData_t
 
 #include "tier0/memdbgon.h"
 
+// The lamp field weights the two components of a single VRAD bake.
+// Keep the texture alive on the client through the end of the level.
+struct deferredBakeField_t
+{
+	deferredBakeField_t() : texture( NULL ), irradiance( NULL ), authored( 0.0f ), daylight( false )
+	{
+		origin.Init( 0, 0, 0, 0 );
+		scale.Init( 0, 0, 0, 0 );
+		gridOrigin.Init( 0, 0, 0, 0 );
+		gridScale.Init( 0, 0, 0, 0 );
+		gridMax.Init( 0, 0, 0, 0 );
+		timeSlots.Init( 0, 0, 0, 0 );
+		viewBounce.Init( 0, 0, 0, 0 );
+		viewLobe.Init( 0, 0, 0, 0 );
+	}
+	ITexture *texture;
+	Vector4D origin; // w = peak baked exterior light (0 for interior-only)
+	Vector4D scale;  // world units to lattice coordinates
+	ITexture *irradiance; // optional map-matched .fpgi, immutable while the level runs
+	Vector4D gridOrigin; // w = time fraction
+	Vector4D gridScale;  // w = overcast fraction
+	Vector4D gridMax;    // w = probe intensity
+	float authored; // blend to the map's own indoor or low-light VRAD reference
+	Vector4D timeSlots;  // offsets of the two adjacent times, in pixels
+	bool daylight; // RGB is coverage / power / window instead of packed neighbour pairs
+	Vector4D viewBounce; // rgb = light on surrounding surfaces, w = strength
+	Vector4D viewLobe;   // xyz viewmodel first moment, w legacy BSP sky luminance
+};
+
+// One render-thread snapshot for the local reflection probe. Texture
+// references are held by the map or the shared time-of-day probe cache.
+struct deferredProbeSample_t
+{
+	deferredProbeSample_t() : pA( NULL ), pB( NULL ), timed( false )
+	{
+		origin.Init( 0, 0, 0, 0 );
+		mins.Init( 0, 0, 0, 0 );
+		maxs.Init( 0, 0, 0, 0 );
+	}
+	ITexture *pA;
+	ITexture *pB;
+	Vector4D origin; // w = blend between the two time slots
+	Vector4D mins;   // w = parallax correction
+	Vector4D maxs;   // w = confidence
+	bool timed;
+};
+
+struct deferredLocalProbe_t : public deferredProbeSample_t
+{
+	deferredLocalProbe_t() : combinedIBL( false ) {}
+	deferredProbeSample_t previous;
+	bool combinedIBL; // per-view decision, sent through the same queue as the probe
+};
+
 struct lightDataCommon_t
 {
 	lightDataCommon_t( size_t dataCount )
@@ -698,10 +773,12 @@ public:
 
 	// HL2RPM (Phase 3): Depth Pyramid, Dynamic Prefiltered Sky IBL, Unified 2-Tier SSR, Local Cubemap
 	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter ) = 0;
+	virtual void CommitTexture_ShaftLayer( int index, ITexture *pTexture ) = 0;
 	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo ) = 0;
 	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL ) = 0;
 	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur ) = 0;
-	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube ) = 0;
+	virtual void CommitBakeField( const deferredBakeField_t &field ) = 0;
+	virtual void CommitLocalProbe( const deferredLocalProbe_t &probe ) = 0;
 
 	// HL2RPM (Phase 4): Half-Res Temporal Multi-Bounce SSGI render targets
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised ) = 0;
@@ -731,7 +808,7 @@ public:
 	virtual void CommitForwardPlusSkyTextures( ITexture *const pSkyA[ FPLUS_SKYFACE_COUNT ], ITexture *const pSkyB[ FPLUS_SKYFACE_COUNT ] ) = 0;
 };
 
-#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion027"
+#define DEFERRED_EXTENSION_VERSION "DeferredExtensionVersion043"
 
 #ifdef STDSHADER_DX9_DLL_EXPORT
 
@@ -798,6 +875,7 @@ public:
 	virtual void CommitMainViewSkySkip( const bool &bSkip );
 	inline float *GetMainViewToScreenTexBase() { return m_matMainViewToScreenTex.Base(); }
 	inline bool IsReflectionView() const { return m_bReflectionView; }
+	inline bool IsHDRReflection() const { return m_bReflectionHDR; }
 	inline bool IsMainViewSkySkip() const { return m_bMainViewSkySkip; }
 
 	virtual void CommitTexture_CascadedDepthRaw( const int &index, ITexture *pTexDepthRaw );
@@ -818,10 +896,12 @@ public:
 	inline ITexture *GetTexture_SceneCopy() { return m_pTexSceneCopy; }
 
 	virtual void CommitTexture_DepthPyramid( ITexture *pDepthMip, ITexture *pDepthQuarter );
+	virtual void CommitTexture_ShaftLayer( int index, ITexture *pTexture );
 	virtual void CommitDepthMipAtlasInfo( const Vector4D &vecInfo );
 	virtual void CommitTexture_SkyIBL( ITexture *pSkyIBLSrc, ITexture *pSkyIBL );
 	virtual void CommitTexture_SSR( ITexture *pSSR, ITexture *pSSRBlur );
-	virtual void CommitTexture_LocalCubemap( ITexture *pLocalCube );
+	virtual void CommitBakeField( const deferredBakeField_t &field );
+	virtual void CommitLocalProbe( const deferredLocalProbe_t &probe );
 	virtual void CommitTexture_SSGI( ITexture *pRaw, ITexture *pHistPrev, ITexture *pHistCur, ITexture *pDepthPrev, ITexture *pDenoised );
 	virtual void CommitPuddlePlanarData( ITexture *pTexPuddleRefl, const VMatrix &matWorldToPuddleRefl, const Vector4D &vecPuddlePlane );
 	virtual void CommitReflectLights( const reflectLightsData_t &data );
@@ -862,17 +942,20 @@ public:
 	inline ITexture *GetTexture_FPlusSkyB( int iFace ) { return ( iFace >= 0 && iFace < FPLUS_SKYFACE_COUNT ) ? m_pTexFPlusSkyB[ iFace ] : NULL; }
 
 	inline const taaData_t &GetTAAData() const { return m_dataTAA; }
+	bool PrepareTreeMotion( const float *pWind, float *pPrevious );
 	inline ITexture *GetTexture_TAAHistPrev() { return m_pTexTAAHistPrev; }
 	inline ITexture *GetTexture_TAADepthPrev() { return m_pTexTAADepthPrev; }
 
 	inline ITexture *GetTexture_DepthMip() { return m_pTexDepthMip; }
+	inline ITexture *GetTexture_ShaftLayer( int index ) { return m_pTexShaftLayers[index]; }
 	inline ITexture *GetTexture_DepthQuarter() { return m_pTexDepthQuarter; }
 	inline const Vector4D &GetDepthMipAtlasInfo() const { return m_vecDepthMipAtlasInfo; }
 	inline ITexture *GetTexture_SkyIBLSrc() { return m_pTexSkyIBLSrc; }
 	inline ITexture *GetTexture_SkyIBL() { return m_pTexSkyIBL; }
 	inline ITexture *GetTexture_SSR() { return m_pTexSSR; }
 	inline ITexture *GetTexture_SSRBlur() { return m_pTexSSRBlur; }
-	inline ITexture *GetTexture_LocalCubemap() { return m_pTexLocalCubemap; }
+	inline const deferredBakeField_t &GetBakeField() const { return m_BakeField; }
+	inline const deferredLocalProbe_t &GetLocalProbe() const { return m_LocalProbe; }
 	inline ITexture *GetTexture_SSGIRaw() { return m_pTexSSGIRaw; }
 	inline ITexture *GetTexture_SSGIHistPrev() { return m_pTexSSGIHistPrev; }
 	inline ITexture *GetTexture_SSGIHistCur() { return m_pTexSSGIHistCur; }
@@ -955,6 +1038,7 @@ private:
 	VMatrix m_matTFrustumD;
 	VMatrix m_matMainViewToScreenTex;
 	bool m_bReflectionView;
+	bool m_bReflectionHDR;
 	bool m_bMainViewSkySkip;
 #if DEFCFG_BILATERAL_DEPTH_TEST
 	VMatrix m_matWorldCameraDepthTex;
@@ -1017,13 +1101,15 @@ private:
 	ITexture *m_pTexSceneCopy;
 
 	ITexture *m_pTexDepthMip;
+	ITexture *m_pTexShaftLayers[4]; // two RGBA interval buffers and a separable blur scratch pair
 	ITexture *m_pTexDepthQuarter;
 	Vector4D m_vecDepthMipAtlasInfo;
 	ITexture *m_pTexSkyIBLSrc;
 	ITexture *m_pTexSkyIBL;
 	ITexture *m_pTexSSR;
 	ITexture *m_pTexSSRBlur;
-	ITexture *m_pTexLocalCubemap;
+	deferredBakeField_t m_BakeField;
+	deferredLocalProbe_t m_LocalProbe;
 	ITexture *m_pTexSSGIRaw;
 	ITexture *m_pTexSSGIHistPrev;
 	ITexture *m_pTexSSGIHistCur;
@@ -1038,6 +1124,8 @@ private:
 	ITexture *m_pTexEnvIBL;
 	bool m_bEnvProbeValid;
 	taaData_t m_dataTAA;
+	// XY wind, Z animation clock. W = 0 absent, 1 first sample, 2 with motion.
+	Vector4D m_vecSwayPrevious, m_vecSwayCurrent;
 	ITexture *m_pTexTAAHistPrev;
 	ITexture *m_pTexTAADepthPrev;
 

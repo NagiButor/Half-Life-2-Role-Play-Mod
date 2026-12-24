@@ -469,7 +469,7 @@ bool PBR_TreeSwayEnabled()
 	return r_deferred_treesway.GetBool();
 }
 
-void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode )
+void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode, float *pFrameWind )
 {
 	// the wind of the weather: the slant of the rain (0 .. 0.5 of a unit sideways per unit down)
 	const weatherData_t &w = GetDeferredExt()->GetWeatherData();
@@ -481,7 +481,9 @@ void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode )
 	}
 	if ( !r_deferred_treesway.GetBool() )
 		flWind[0] = flWind[1] = 0.0f;
-	flWind[2] = pShaderAPI->CurrentTime();
+	// Use the same simulation time as rain and the weather field. Wall time
+	// would move the silhouette on pause or while writing a demo frame.
+	flWind[2] = w.bEnabled ? w.vecRainParams.w : pShaderAPI->CurrentTime();
 	flWind[3] = ( iMode >= 2 && r_deferred_treesway.GetBool() ) ? r_deferred_treesway_leaves.GetFloat() : 0.0f;
 	// (the trunk hardly moves - it only leans in a strong wind; what moves are the branches, the
 	// more the farther out from the trunk: a material of leaves and branches, $treesway 2)
@@ -490,6 +492,8 @@ void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode )
 		r_deferred_treesway.GetBool() ? r_deferred_treesway_calm.GetFloat() : 0.0f,
 		r_deferred_treesway_speed.GetFloat(), ( iMode >= 2 ) ? r_deferred_treesway_branches.GetFloat() * flStrength : 0.0f };
 	pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_8, flWind );
+	if ( pFrameWind )
+		V_memcpy( pFrameWind, flWind, sizeof( flWind ) );
 	pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_9, flParams );
 }
 

@@ -21,6 +21,9 @@
 
 // DYNAMIC:		"PIXELFOGTYPE"			"0..1"
 
+// DYNAMIC:		"HAS_LOCAL_CUBEMAP"		"0..1"
+// DYNAMIC:		"HAS_SSR"				"0..1"
+
 #include "common_ps_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ibl_fxc.h"
@@ -33,6 +36,22 @@ sampler sDepth						: register( s3 );	// the G-buffer depth of the main view
 sampler sScene						: register( s4 );	// linear FP16 HDR opaque scene copy
 sampler sSkyIBL						: register( s5 );	// 256x128 FP16 Dynamic Prefiltered Sky IBL atlas
 sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
+
+#if HAS_LOCAL_CUBEMAP
+#include "deferred_local_probe_fxc.h"
+samplerCUBE sLocalCube : register( s7 );
+samplerCUBE sLocalCubeB : register( s8 );
+samplerCUBE sPreviousCube : register( s9 );
+samplerCUBE sPreviousCubeB : register( s10 );
+const float4 g_probeOrigin : register( c48 );
+const float4 g_probeMin : register( c49 );
+const float4 g_probeMax : register( c50 );
+const float4 g_probeOptions : register( c51 );
+const float4 g_prevOrigin : register( c52 );
+const float4 g_prevMin : register( c53 );
+const float4 g_prevMax : register( c54 );
+const float4 g_prevOptions : register( c55 );
+#endif
 
 const float3 g_vecEye				: register( c0 );
 const float3 g_vecLightDir			: register( c1 );	// direction to the sun (the moon at night)
@@ -133,8 +152,25 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 vecEnvBRDF = EnvBRDFApprox( saturate( dot( N, V ) ), flRoughness );
 	const float flFresnel = saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
 
+#if HAS_LOCAL_CUBEMAP
+	// The room in a reflection extends beyond the visible screen.
+	// Use the same box and time interpolation as the surrounding wall.
+	float4 local = LocalReflection( In.vWorldPos, R, flRoughness, flOpen, sLocalCube, sLocalCubeB,
+		g_probeOrigin, g_probeMin, g_probeMax, g_probeOptions, g_vecIBLFlags.z, 0.78f );
+	[branch] if ( g_prevMax.w > 0.001f )
+		local += LocalReflection( In.vWorldPos, R, flRoughness, flOpen, sPreviousCube, sPreviousCubeB,
+			g_prevOrigin, g_prevMin, g_prevMax, g_prevOptions, g_vecIBLFlags.z, 0.78f );
+	if ( g_vecRain.w > 3.5f && g_vecRain.w < 4.5f )
+		return float4( local.rgb, 1.0f );
+	vecEnv = vecEnv * ( 1.0f - saturate( local.a ) ) + local.rgb;
+#else
+	if ( g_vecRain.w > 3.5f && g_vecRain.w < 4.5f )
+		return float4( 0, 0, 0, 1 );
+#endif
+
+#if HAS_SSR
 	[branch]
-	if ( g_vecForward.w > 0.5f && g_vecIBLFlags.y > 0.5f && flFresnel * g_vecGlass.z > 0.02f )
+	if ( flFresnel * g_vecGlass.z > 0.02f )
 	{
 		float flConf;
 		const float3 vecScene = TraceSSR_DepthPyramid(
@@ -146,6 +182,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			min( (int)g_vecSSR.x, 24 ), g_vecSSR.w, max( g_vecSSR.z, 0.5f ), 12.0f, flConf );
 		vecEnv = lerp( vecEnv, vecScene, flConf * g_vecSSR.y );
 	}
+#endif
 
 	// the sun: its glint (GGX, the growth toward glancing angles included) in the shadow of the cascades
 	const float flSunN = dot( N, g_vecLightDir );

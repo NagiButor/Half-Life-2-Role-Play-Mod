@@ -42,7 +42,7 @@ BEGIN_VS_SHADER( GAUSSIAN_BLUR_6, "" )
 			pShaderShadow->SetDefaultState();
 			pShaderShadow->EnableDepthTest( false );
 			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableAlphaWrites( true ); // stash the center depth for the full-resolution resolve
 			pShaderShadow->EnableSRGBWrite( false );
 			pShaderShadow->EnableCulling( false );
 

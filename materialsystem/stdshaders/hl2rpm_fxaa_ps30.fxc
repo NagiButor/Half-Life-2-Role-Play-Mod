@@ -4,14 +4,16 @@
 // Film Grain (hl2rpm_fxaa.cpp):
 //   - Runs STRICTLY AFTER AgX/ACES tonemapping & sRGB encoding on the backbuffer
 //     at full native display resolution (both 1.0x and <1.0x renderscale)
-//   - DYNAMIC "FXAA" "0..1":
+//   - DYNAMIC "FXAA" "0..3":
+//       3 = bounded edge search for native resolution
+//       2 = short tangential reconstruction for scaled inputs
 //       1 = 5-tap cross shared between FXAA (edges) and ring-free CAS (non-edges)
 //       0 = CAS sharpening + film grain only (when r_deferred_aa 0)
 //   - Film grain applied LAST so anti-aliasing never blurs or smears grain
 //
 //=============================================================================//
 
-// DYNAMIC: "FXAA"            "0..1"
+// DYNAMIC: "FXAA"            "0..3"
 // DYNAMIC: "HAS_PACKED_LUMA" "0..1"
 // SKIP: !$FXAA && $HAS_PACKED_LUMA
 
@@ -106,6 +108,22 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( g_vecFxaa1.y > 0.5f )
 			return float4( lerp( rgbM, float3( 1, 0, 0 ), 0.7f ), 1 );
 
+#if FXAA == 2
+		// A scaled image has already been bilinearly reconstructed. For
+		// oblique edges, follow the local tangent on both sides. Never
+		// smooth an axis-aligned step across its normal. Reduce contrast
+		// of sub-pixel dots with no usable gradient by a bounded amount.
+		const float2 tangent = float2( lumaN - lumaS, lumaE - lumaW );
+		const float2 mag = abs( tangent );
+		const float span = max( mag.x, mag.y );
+		const float diagonal = min( mag.x, mag.y ) / max( span, 0.0001 );
+		const float2 offset = rcpFrame * tangent * ( 0.89 / max( span, 0.0001 ) );
+		const float3 along = 0.5 * ( FxaaTap( pos + offset ) + FxaaTap( pos - offset ) );
+		const float3 surround = ( rgbN + rgbS + rgbE + rgbW ) * 0.25;
+		const float subpixel = saturate( 1.0 - span / lumaRange );
+		const float3 result = lerp( rgbM, along, ( 0.32 + 0.41 * diagonal ) * ( 1.0 - subpixel ) );
+		c = lerp( result, surround, subpixel * subpixel * g_vecFxaa0.z * 0.42 );
+#else
 		const float lumaNW = FxaaLuma( pos + float2( -1, -1 ) * rcpFrame );
 		const float lumaSE = FxaaLuma( pos + float2(  1,  1 ) * rcpFrame );
 		const float lumaNE = FxaaLuma( pos + float2(  1, -1 ) * rcpFrame );
@@ -137,6 +155,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		const bool horzSpan = edgeHorz >= edgeVert;
 		const float subpixA = subpixNSWE * 2.0f + subpixNWSWNESE;
 
+#if FXAA == 3
+		const float2 axisLuma = horzSpan ? float2( lumaW, lumaE ) : float2( lumaN, lumaS );
+#endif
 		if ( !horzSpan )
 		{
 			lumaN = lumaW;
@@ -180,6 +201,25 @@ float4 main( const PS_INPUT In ) : COLOR
 		const bool lumaMLTZero = lumaMM < 0.0f;
 
 		// Unrolled FXAA 3.11 6-step search {1, 1.5, 2, 2, 4, 8} (18.5 px/side = 37 px span; >2x Q12 w/ zero [loop] overhead!)
+#if FXAA == 3
+		// The first pair of bilinear samples are midpoints of the cross
+		// and the diagonals we already read. Probe both remaining spans
+		// in parallel and stop at the nearest end in each direction.
+		const float2 outerN = horzSpan ? float2( lumaNW, lumaNE ) : float2( lumaNW, lumaSW );
+		const float2 outerP = horzSpan ? float2( lumaSW, lumaSE ) : float2( lumaNE, lumaSE );
+		const float2 ends1 = ( axisLuma + ( pairN ? outerN : outerP ) ) * 0.5f - lumaNNHalf;
+		const float2 ends2 = float2( FxaaLuma( posB - offNP * 2.5f ), FxaaLuma( posB + offNP * 2.5f ) ) - lumaNNHalf;
+		const float2 ends3 = float2( FxaaLuma( posB - offNP * 6.0f ), FxaaLuma( posB + offNP * 6.0f ) ) - lumaNNHalf;
+		const bool2 at1 = abs( ends1 ) >= gradientScaled;
+		const bool2 at2 = abs( ends2 ) >= gradientScaled;
+		const bool2 at3 = abs( ends3 ) >= gradientScaled;
+		const float2 reach = at1 ? 1.0f.xx : ( at2 ? 2.5f.xx : ( at3 ? 6.0f.xx : 12.0f.xx ) );
+		const float2 ends = at1 ? ends1 : ( at2 ? ends2 : ends3 );
+		const float lumaEndN = ends.x;
+		const float lumaEndP = ends.y;
+		const float dstN = reach.x;
+		const float dstP = reach.y;
+#else
 		float lumaEndN = FxaaLuma( posN ) - lumaNNHalf;
 		float lumaEndP = FxaaLuma( posP ) - lumaNNHalf;
 		bool doneN = abs( lumaEndN ) >= gradientScaled;
@@ -246,6 +286,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			dstP = posP.y - pos.y;
 		}
 
+#endif
 		const bool goodSpanN = ( lumaEndN < 0.0f ) != lumaMLTZero;
 		const float spanLength = ( dstP + dstN );
 		const bool goodSpanP = ( lumaEndP < 0.0f ) != lumaMLTZero;
@@ -260,6 +301,11 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float pixelOffsetGood = goodSpan ? pixelOffset : 0.0f;
 		const float pixelOffsetSubpix = max( pixelOffsetGood, subpixH );
+#if FXAA == 3
+		// The final offset is always along one axis and within one texel.
+		const float3 side = horzSpan ? ( pairN ? rgbN : rgbS ) : ( pairN ? rgbW : rgbE );
+		c = lerp( rgbM, side, pixelOffsetSubpix );
+#else
 		c = rgbM;
 		if ( pixelOffsetSubpix > 0.01f )
 		{
@@ -270,6 +316,8 @@ float4 main( const PS_INPUT In ) : COLOR
 				aaUV.y += pixelOffsetSubpix * lengthSign;
 			c = FxaaTap( aaUV );
 		}
+#endif
+#endif
 	}
 	else
 	{

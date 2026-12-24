@@ -22,6 +22,7 @@
 #include "toolframework_client.h"
 #include "deferred/materialsystem_passthru.h"
 #include "renderparm.h"
+#include "deferred/deferred_render_stage.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -475,7 +476,7 @@ int C_SpriteRenderer::DrawSprite(
 	if ( bAttachedToViewModel )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 2 );
+		DeferredSetLocalBody( pRenderContext, 2 );
 	}
 	DrawSpriteModel( 
 		entity,
@@ -493,7 +494,7 @@ int C_SpriteRenderer::DrawSprite(
 	if ( bAttachedToViewModel )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
-		pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY, 0 );
+		DeferredSetLocalBody( pRenderContext, 0 );
 	}
 
 	return 1;

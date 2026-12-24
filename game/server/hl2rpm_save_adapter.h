@@ -41,6 +41,10 @@ public:
 private:
 	CUtlVector<CUtlString>	m_Strings;
 	CUtlDict<uint32, int>	m_Lookup;
+	// A per-snapshot cache for the same datamap names in many entities.
+	// Values are symbol indices, not borrowed strings or entity pointers.
+	enum { FIELD_CACHE = 8192 };
+	CUtlVector<uint32> m_FieldCache;
 };
 
 //-----------------------------------------------------------------------------
@@ -85,10 +89,12 @@ class CHL2RPMSaveAdapter : public ISave
 {
 public:
 	CHL2RPMSaveAdapter( CUtlBuffer *pBuffer, CRPMStringSymbolTable *pSymbols, const CRPMEntityRemapTable *pRemap );
-	virtual ~CHL2RPMSaveAdapter() {}
+	virtual ~CHL2RPMSaveAdapter();
 
 	void SetLandmarkOffset( bool bUseLandmark, const Vector &vecLandmarkOrigin );
 	void SetSavedTimeBase( float flCurtime, int nTickCount );
+	void BeginEntity( CBaseEntity *entity );
+	bool EndEntity();
 
 	// ISave interface
 	virtual void	StartLogging( const char *pszLogName ) override {}
@@ -151,9 +157,19 @@ public:
 	virtual CGameSaveRestoreInfo *GetGameSaveRestoreInfo() override { return &m_GameInfo; }
 
 private:
+	struct ClassLayout_t;
+	CUtlMap<uintptr_t, ClassLayout_t *> m_Layouts;
+	// Captured from eventFuncs, scoped to one snapshot and its symbol table.
+	CUtlVector<byte> m_EmptyOutput;
+	int		WriteEntityClass( const void *object, datamap_t *leaf, datamap_t *map );
 	int		DoWriteAll( const void *pLeafObject, datamap_t *pLeafMap, datamap_t *pCurMap );
 	bool	ShouldSaveField( const void *pData, typedescription_t *pField ) const;
 	bool	WriteSingleField( const char *pname, void *pData, datamap_t *pRootMap, typedescription_t *pField );
+	void	PutBytes( const void *data, int size );
+	void	PutU32( uint32 value );
+	int		m_EntityBase = 0;
+	int		m_EntityPos = -1;
+	int		m_EntityEnd = 0;
 	void	WriteRecordHeader( const char *pname, int byteSize );
 	void	WriteNamedField( const char *pname, const void *pData, int byteSize );
 

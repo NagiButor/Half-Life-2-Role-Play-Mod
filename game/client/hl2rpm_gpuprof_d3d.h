@@ -17,8 +17,11 @@
 #define HL2RPM_GPUPROF_D3D_H
 #pragma once
 
+// Capability query only. Works without a profiling session or a device pointer.
+bool DeferredD3D_CanStoreMotion( int adapter );
+
 #define GPUPROF_MAX_FRAMES	8
-#define GPUPROF_MAX_MARKS	128
+#define GPUPROF_MAX_MARKS	192
 
 // Look for the device (main thread, once). pszInfo receives a line for the console.
 bool GPUProfD3D_FindDevice( char *pszInfo, int nInfoLen );
@@ -34,5 +37,9 @@ bool GPUProfD3D_EndFrame( int iSlot );
 int GPUProfD3D_Collect( int iSlot, int nMarks, unsigned __int64 *pTicks, unsigned __int64 *pFreq );
 
 void GPUProfD3D_Release();
+
+// Render thread only, single in-flight thumbnail. 0=pending, 1=RGB ready, -1=fallback.
+int GPUThumbD3D_Step( int step, int x, int y, int width, int height, int w, int h, unsigned char *rgb );
+void GPUThumbD3D_Release();
 
 #endif // HL2RPM_GPUPROF_D3D_H

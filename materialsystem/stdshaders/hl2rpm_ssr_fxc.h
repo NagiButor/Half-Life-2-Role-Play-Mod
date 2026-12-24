@@ -88,6 +88,8 @@ float3 TraceSSR_DepthPyramid(
 	int mipLevel = 0;
 	int maxMip = 2;
 
+	// One increment per mip refinement. A SM3 loop with 'continue'
+	// charged refinement twice and faded valid reflections too early.
 	[loop]
 	for ( int i = 0; i < 32 && i < maxSteps; i++ )
 	{
@@ -117,64 +119,65 @@ float3 TraceSSR_DepthPyramid(
 				t = tPrev + ( t - tPrev ) * 0.5f;
 				stepSize = max( stepSize * 0.5f, baseStep * 0.75f );
 				mipLevel = ( mipLevel > 1 ) ? ( mipLevel - 1 ) : 0;
-				continue;
 			}
-
-			// True front-to-back crossing test for BOTH zR >= 0 and camera-facing zR < 0 rays:
-			// Include surface depth change (surfDZ) so rays running nearly parallel to the screen (zR ~ 0)
-			// still catch slanted walls/floors/props before binary refinement!
-			const float stepDZ = abs( ( t - tPrev ) * zR );
-			const float surfDZ = ( prevD > 2.5f ) ? min( abs( mipD - prevD ), 80.0f ) : 48.0f;
-			const float flCrossMargin = ( 3.0f + rayZ * 0.012f ) * thicknessScale;
-			const bool bCrossed = ( prevBehind < flCrossMargin );
-			if ( bCrossed && behind < stepDZ * 1.25f + surfDZ * 0.85f + flCrossMargin )
+			else
 			{
-				// 4-step binary refinement on Full-Res _rt_defProjDepth (unified sign for both forward & camera-facing rays!)
-				float a = tPrev;
-				float b = t;
-				float2 uvHit = uv;
-				[unroll]
-				for ( int k = 0; k < 4; k++ )
+				// True front-to-back crossing test for BOTH zR >= 0 and camera-facing zR < 0 rays:
+				// Include surface depth change (surfDZ) so rays running nearly parallel to the screen (zR ~ 0)
+				// still catch slanted walls/floors/props before binary refinement!
+				const float stepDZ = abs( ( t - tPrev ) * zR );
+				const float surfDZ = ( prevD > 2.5f ) ? min( abs( mipD - prevD ), 80.0f ) : 48.0f;
+				const float flCrossMargin = ( 3.0f + rayZ * 0.012f ) * thicknessScale;
+				const bool bCrossed = ( prevBehind < flCrossMargin );
+				if ( bCrossed && behind < stepDZ * 1.25f + surfDZ * 0.85f + flCrossMargin )
 				{
-					const float m = ( a + b ) * 0.5f;
-					const float3 cm = clipP + clipR * m;
-					const float2 uvm = cm.xy / max( cm.z, 1.0f );
-					const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
-					const float diffM = ( zP + zR * m ) - dm;
-					if ( dm > 2.5f && diffM > 0.0f )
+					// 4-step binary refinement on Full-Res _rt_defProjDepth (unified sign for both forward & camera-facing rays!)
+					float a = tPrev;
+					float b = t;
+					[unroll]
+					for ( int k = 0; k < 4; k++ )
 					{
-						b = m;
-						uvHit = uvm;
+						const float m = ( a + b ) * 0.5f;
+						const float3 cm = clipP + clipR * m;
+						const float2 uvm = cm.xy / max( cm.z, 1.0f );
+						const float dm = tex2Dlod( sDepthFull, float4( uvm, 0.0f, 0.0f ) ).x;
+						const float diffM = ( zP + zR * m ) - dm;
+						if ( dm > 2.5f && diffM > 0.0f )
+						{
+							b = m;
+						}
+						else
+						{
+							a = m;
+						}
 					}
-					else
-					{
-						a = m;
-					}
-				}
-				const float tFinal = b;
+					const float tFinal = b;
+					const float3 hitClip = clipP + clipR * tFinal;
+					const float2 uvHit = hitClip.xy / max( hitClip.z, 1.0f );
 
-				const float rayZf = zP + zR * tFinal;
-				const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
-				const float behindFinal = rayZf - dFinal;
-				const float flFinalThick = clamp( 5.0f + rayZf * 0.020f, 5.0f, 28.0f ) * thicknessScale + stepDZ * 0.12f;
-				if ( dFinal > 2.5f && behindFinal > -3.0f && behindFinal < flFinalThick )
-				{
-					const float2 edge = min( uvHit, 1.0f - uvHit );
-					const float edgeFade = smoothstep( 0.0f, 0.06f, edge.x ) * smoothstep( 0.0f, 0.06f, edge.y );
-					const float distFade = saturate( 1.0f - (float)i / max( (float)maxSteps, 1.0f ) * 0.25f );
-					outConf = edgeFade * distFade * flDirFade;
-					const float3 hitCol = tex2Dlod( sScene, float4( uvHit, 0.0f, 0.0f ) ).rgb;
-					return min( max( hitCol, 0.0f ), flMaxHDR.xxx );
+					const float rayZf = zP + zR * tFinal;
+					const float dFinal = tex2Dlod( sDepthFull, float4( uvHit, 0.0f, 0.0f ) ).x;
+					const float behindFinal = rayZf - dFinal;
+					const float flFinalThick = clamp( 5.0f + rayZf * 0.020f, 5.0f, 28.0f ) * thicknessScale + stepDZ * 0.12f;
+					if ( dFinal > 2.5f && behindFinal > -3.0f && behindFinal < flFinalThick )
+					{
+						const float2 edge = min( uvHit, 1.0f - uvHit );
+						const float edgeFade = smoothstep( 0.0f, 0.06f, edge.x ) * smoothstep( 0.0f, 0.06f, edge.y );
+						const float distFade = saturate( 1.0f - (float)i / max( (float)maxSteps, 1.0f ) * 0.25f );
+						outConf = edgeFade * distFade * flDirFade;
+						const float3 hitCol = tex2Dlod( sScene, float4( uvHit, 0.0f, 0.0f ) ).rgb;
+						return min( max( hitCol, 0.0f ), flMaxHDR.xxx );
+					}
 				}
+
+				// Passed behind foreground object: step forward cleanly
+				tPrev = t;
+				prevBehind = behind;
+				prevD = mipD;
+				stepSize = min( stepSize * 1.20f + 1.5f, 48.0f );
+				t += stepSize;
+				mipLevel = 0;
 			}
-
-			// Passed behind foreground object: step forward cleanly
-			tPrev = t;
-			prevBehind = behind;
-			prevD = mipD;
-			stepSize = min( stepSize * 1.20f + 1.5f, 48.0f );
-			t += stepSize;
-			mipLevel = 0;
 		}
 		else
 		{

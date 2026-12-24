@@ -24,7 +24,7 @@ static ConVar r_waterforceexpensive( "r_waterforceexpensive", "0", FCVAR_ARCHIVE
 #endif
 
 // HL2RPM: the water's own color with the deferred renderer (water_ps2x_helper.h)
-static ConVar r_deferred_water_density( "r_deferred_water_density", "1.0", FCVAR_ARCHIVE,
+ConVar r_deferred_water_density( "r_deferred_water_density", "1.0", FCVAR_ARCHIVE,
 	"Water: density of its fog compared to what the material says ($fogstart / $fogend)", true, 0.1f, true, 4.0f );
 static ConVar r_deferred_water_viewangle( "r_deferred_water_viewangle", "1", 0,
 	"Water: its fog goes by the path of the view ray through the water (clearer from above, murkier from the bank); 0 = by the depth alone, like the stock shader" );
@@ -51,8 +51,10 @@ static void WaterReflectAllChanged( IConVar *pVar, const char *pszOldValue, floa
 static ConVar r_deferred_water_reflect_all( "r_deferred_water_reflect_all", "1", FCVAR_ARCHIVE,
 	"Water: the waters that only refract get the real-time reflection too (instead of their baked cubemap)", WaterReflectAllChanged );
 
+static ConVar r_deferred_water_horizon( "r_deferred_water_horizon", "4", 0,
+	"Distant water: 0 legacy, 1 match 3D sky scale, 2 filter waves, 3 correct range fog, 4 prefer distant planar reflection", true, 0, true, 4 );
 static ConVar r_deferred_water_debugview( "r_deferred_water_debugview", "0", FCVAR_CHEAT,
-	"Water: 1 = the reflection's share (fresnel), 2 = N.V / normal z / eye z, 3 = the light of the water's own color (x 0.5), 4 = its fog" );
+	"Water: 1 = the reflection's share (fresnel), 2 = N.V / normal z / eye z, 3 = local light, 4 = fog, 5 = reflection, 6 = depth, 7 = distance, 8 = horizon weight, 9 = unmodified surface" );
 static ConVar r_deferred_water_scatter( "r_deferred_water_scatter", "0.25", FCVAR_ARCHIVE,
 	"Water: how much of the open daylight its own color keeps in a shadow under the open sky (the light a murky water passes on inside itself)", true, 0.0f, true, 1.0f );
 
@@ -61,7 +63,7 @@ static ConVar r_deferred_water_scatter( "r_deferred_water_scatter", "0.25", FCVA
 // loses the blue and browns - how dense it is, and whether its own color glows (radioactive). A
 // material may say it itself ($water_absorb, $water_glow); the stock ones are told by their name,
 // then by their fog distance.
-static ConVar r_deferred_water_types( "r_deferred_water_types", "1", 0, "Water: kinds of water (clear, murky, the sea, radioactive) - the colors fade at their own rates, density, glow" );
+ConVar r_deferred_water_types( "r_deferred_water_types", "1", 0, "Water: kinds of water (clear, murky, the sea, radioactive) - the colors fade at their own rates, density, glow" );
 
 static void ClassifyWater( const char *pszName, float flFogEnd, float *pAbsorb, float &flGlow )
 {
@@ -403,6 +405,7 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 			// water's color is seen in)
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER7, true );
+
 			// HL2RPM: the flow map, its noise and the color layer carried by it
 			const bool bFlow = UsesFlowMap( params );
 			if ( bFlow )
@@ -482,14 +485,44 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 		DYNAMIC_STATE
 		{
 			pShaderAPI->SetDefaultState();
-			if( bRefraction )
+			static ConVarRef waterViews( "r_deferred_water_views", true );
+			const bool fallback = GetDeferredExt()->IsDeferredLightingEnabled() && waterViews.IsValid()
+				&& !waterViews.GetBool();
+			ITexture *sky = fallback && bReflection && params[ABOVEWATER]->GetIntValue() &&
+				!UsesFlowMap( params ) && !params[BLURREFRACT]->GetIntValue() ?
+				GetDeferredExt()->GetTexture_SkyIBLSrc() : NULL;
+			if ( sky && sky->IsError() )
+				sky = NULL;
+			const bool deferred = GetDeferredExt()->IsDeferredLightingEnabled();
+			const int ocean = deferred ? r_deferred_water_horizon.GetInt() : 0;
+			const float seaScale = ocean ? Max( 1.0f, pShaderAPI->GetFloatRenderingParameter(
+				FLOAT_RENDERPARM_DEFERRED_SKY_SCALE ) ) : 1.0f;
+			if ( bReflection && params[ABOVEWATER]->GetIntValue() && g_pHardwareConfig->SupportsPixelShaders_2_b() )
 			{
-				// HDRFIXME: add comment about binding.. Specify the number of MRTs in the enable
-				BindTexture( SHADER_SAMPLER0, REFRACTTEXTURE, -1 );
+				// Source units in the main world, also for the scaled sky.
+				// Finish the transition while the depth buffer still has
+				// samples on both sides of distant water silhouettes.
+				const float edge = 7600.0f;
+				const float begin = 0.35f * edge;
+				float c10[4] = { ocean >= 2 ? 1.0f / ( edge - begin ) : 0.0f, (float)( ocean - 2 ), -begin / ( edge - begin ),
+					deferred ? (float)r_deferred_water_debugview.GetInt() - 4.0f : 0.0f };
+				pShaderAPI->SetPixelShaderConstant( 10, c10, 1 );
 			}
-			if( bReflection )
+			if ( bRefraction )
 			{
-				BindTexture( SHADER_SAMPLER2, REFLECTTEXTURE, -1 );
+				if ( fallback )
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_WHITE );
+				else
+					BindTexture( SHADER_SAMPLER0, REFRACTTEXTURE, -1 );
+			}
+			if ( bReflection )
+			{
+				if ( sky )
+					BindTexture( SHADER_SAMPLER2, sky );
+				else if ( fallback )
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_WHITE );
+				else
+					BindTexture( SHADER_SAMPLER2, REFLECTTEXTURE, -1 );
 			}
 			BindTexture( SHADER_SAMPLER4, NORMALMAP, BUMPFRAME );
 			if( params[BASETEXTURE]->IsTexture() )
@@ -528,6 +561,21 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 				}
 			}
 
+			if ( fallback )
+			{
+				// Never reuse the last rendered view when reflection rendering
+				// is disabled. Approximate distant water with a lit sky tint.
+				const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
+				const Vector horizon = weather.bEnabled ? weather.vecSkyHorizon.AsVector3D() : Vector( 0.28f, 0.33f, 0.36f );
+				// The sky texture already follows the weather and the moon.
+				// Only the white fallback needs an absolute radiance tint.
+				const Vector reflection = sky ? Vector( 0.59f, 0.69f, 0.74f ) : horizon;
+				const float skyTint[4] = { reflection.x, reflection.y, reflection.z, 1.0f };
+				const float underTint[4] = { horizon.x * 0.1f, horizon.y * 0.15f, horizon.z * 0.18f, 1.0f };
+				if ( bReflection ) pShaderAPI->SetPixelShaderConstant( 4, skyTint, 1 );
+				if ( bRefraction ) pShaderAPI->SetPixelShaderConstant( 1, underTint, 1 );
+			}
+
 			SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, BUMPTRANSFORM );
 			
 			float curtime=pShaderAPI->CurrentTime();
@@ -547,8 +595,17 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 			float c2[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
 			pShaderAPI->SetPixelShaderConstant( 2, c2, 1 );
 			
-			// fresnel constants
-			float c3[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+			// Small ripples use the same rain clock and strength as land.
+			float c3[4] = {};
+			if ( GetDeferredExt()->IsDeferredLightingEnabled() )
+			{
+				const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
+				const Vector4D &rain = weather.vecRainParams;
+				c3[0] = rain.w * 0.115f;
+				c3[1] = rain.w * 0.073f;
+				c3[2] = weather.bEnabled ? clamp( rain.x, 0.0f, 1.0f ) * 0.78f : 0.0f;
+				c3[3] = seaScale;
+			}
 			pShaderAPI->SetPixelShaderConstant( 3, c3, 1 );
 
 			float c5[4] = { params[REFLECTAMOUNT]->GetFloatValue(), params[REFLECTAMOUNT]->GetFloatValue(), 
@@ -571,39 +628,9 @@ BEGIN_VS_SHADER( SDK_Water_DX90,
 			}
 			// HL2RPM: the deferred refraction view writes the depth under the surface to its
 			// alpha, not the fog of one water (composite_ps30, water_ps2x_helper.h)
-			c7[3] = GetDeferredExt()->IsDeferredLightingEnabled() ? 1.0f : 0.0f;
+			c7[3] = sky ? 2.0f : ( GetDeferredExt()->IsDeferredLightingEnabled() ? 1.0f : 0.0f );
 			pShaderAPI->SetPixelShaderConstant( 7, c7, 1 );
 
-			// HL2RPM: the foam along the shore, in the light of the moment (sky + sun)
-			float c10[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			if ( GetDeferredExt()->IsDeferredLightingEnabled() )
-			{
-				const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
-				const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
-				Vector vecFoam( 0.55f, 0.6f, 0.65f );
-				if ( weather.bEnabled )
-				{
-					const float flSun = clamp( light.vecLight.z, 0.0f, 1.0f ) * 0.3f;
-					vecFoam = weather.vecSkyHorizon.AsVector3D() * 0.85f + light.diff.AsVector3D() * flSun;
-				}
-				const float flMax = MAX( vecFoam.x, MAX( vecFoam.y, vecFoam.z ) );
-				if ( flMax > 0.9f )
-					vecFoam *= 0.9f / flMax;
-				c10[0] = vecFoam.x;
-				c10[1] = vecFoam.y;
-				c10[2] = vecFoam.z;
-				// (off: the user found the shore foam out of place in the setting - 2026-10-24)
-				c10[3] = 0.0f;
-			}
-			pShaderAPI->SetPixelShaderConstant( 10, c10, 1 );
-
-			// HL2RPM: the water's own color ($fogcolor - what the water scatters back) in the light
-			// at the place: the deferred light buffer under the pixel, and no less than the light of
-			// the sky where the sky is in sight (the sky visibility of the SSAO target), compared to
-			// the light of the open sky and sun on level ground at the moment (without a lightning
-			// flash: the water lights up with it). $fogcolor itself follows the time of day
-			// (weather_render.cpp), so that light is "1"; a lamp at night can light the water up to
-			// its daylight color.
 			float c11[4] = { 1.0f, 1.0f, 1.0f, 0.0f };
 			float c12[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 			float flWorld = 1.0f;

@@ -24,6 +24,10 @@
 #include "hl2rpm_lowhealth_ps30.inc"
 #include "hl2rpm_hdrblit_ps30.inc"
 
+extern void HL2RPM_GetFXAAParams( float out4[4] );
+static ConVar r_deferred_upscale( "r_deferred_upscale", "1", FCVAR_ARCHIVE,
+	"Scaling filter before tone mapping (0 bilinear, 1 bounded Catmull-Rom, 2 soft cubic, 3 integrated directional AA for scaled HDR + FXAA)", true, 0, true, 3 );
+
 static void SetupPostShadowState( IShaderShadow *pShaderShadow, int nSamplers )
 {
 	pShaderShadow->SetDefaultState();
@@ -277,7 +281,7 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 		SHADER_PARAM( LUMTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "adapted log luminance" )
 		SHADER_PARAM( DIRTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "lens dirt" )
 		SHADER_PARAM( VOLTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "optional quarter-res blurred volumetrics" )
-		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fuse quarter-res bilateral volumetric upsample" )
+		SHADER_PARAM( FUSEVOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 = fused bilateral upsample, 2 = depth in alpha" )
 		SHADER_PARAM( GRADE_SHADOW, SHADER_PARAM_TYPE_VEC4, "[1 1 1 0]", "3-way weather/skybox shadow RGB tint, W lift" )
 		SHADER_PARAM( GRADE_MID, SHADER_PARAM_TYPE_VEC4, "[1 1 1 0]", "3-way weather/skybox midtone RGB tint, W selective vibrance" )
 		SHADER_PARAM( GRADE_HIGH, SHADER_PARAM_TYPE_VEC4, "[1 1 1 1]", "3-way weather/skybox highlight RGB tint, W linear pivot contrast" )
@@ -308,7 +312,7 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 	{
 		SHADOW_STATE
 		{
-			SetupPostShadowState( pShaderShadow, 8 );
+			SetupPostShadowState( pShaderShadow, 11 );
 			// Pack perceptual Rec.601 sRGB luma into alpha for post-tonemap FXAA 3.11
 			pShaderShadow->EnableAlphaWrites( true );
 
@@ -336,7 +340,7 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			const bool bHaveDepth = ( pDepth && !pDepth->IsError() );
 			const bool bHaveDepthMip = ( pDepthMip && !pDepthMip->IsError() );
 			const bool bSkinSSS = ( bHaveDepth && pNormals && !pNormals->IsError() && r_deferred_skin_sss.GetFloat() > 0.001f );
-			const int iTonemapMode = clamp( (int)( data.vecHDR.y + 0.5f ), 0, 3 );
+			const int iTonemapMode = clamp( (int)( data.vecHDR.y + 0.5f ), 0, 4 );
 			const bool bOpticalFX = ( data.vecLens.z > 0.0001f ) || ( data.vecFlare.z > 0.0001f )
 				|| ( ( data.vecGlare.x + data.vecGlare.y + data.vecGlare.z ) > 0.0005f );
 			const bool bIsHDR = ( data.vecHDR.x > 0.5f );
@@ -345,12 +349,28 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
 
+			// Read the queued color state on the render thread, just as
+			// engine_post does. No main-thread copy of animated LUT weights.
+			ShaderColorCorrectionInfo_t cc = {};
+			if ( bIsHDR )
+				pShaderAPI->GetCurrentColorCorrection( &cc );
+			const int maps = cc.m_bIsEnabled ? clamp( cc.m_nLookupCount, 0, 3 ) : 0;
+			if ( maps )
+			{
+				const float weights[4] = { cc.m_flDefaultWeight, cc.m_pLookupWeights[0],
+					cc.m_pLookupWeights[1], cc.m_pLookupWeights[2] };
+				pShaderAPI->SetPixelShaderConstant( 18, weights, 1, true );
+				for ( int i = 0; i < maps; ++i )
+					pShaderAPI->BindStandardTexture( (Sampler_t)( SHADER_SAMPLER8 + i ),
+						(StandardTextureId_t)( TEXTURE_COLOR_CORRECTION_VOLUME_0 + i ) );
+			}
 			DECLARE_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( TONEMAP_MODE, iTonemapMode );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( SKIN_SSS, bSkinSSS ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( OPTICAL_FX, bOpticalFX ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( IS_HDR, bIsHDR ? 1 : 0 );
-			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_VOL_BLEND, bFuseVol ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_VOL_BLEND, bFuseVol ? ( bHaveDepthMip && params[FUSEVOL]->GetIntValue() == 2 ? 2 : 1 ) : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( MAP_LOOKUPS, maps );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_postfx_ps30 );
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
@@ -404,7 +424,11 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			pShaderAPI->SetPixelShaderConstant( 8, data.vecGlare.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( 9, data.vecHDR.Base(), 1, true );
 			const float flInvAspect = 1.0f / Max( data.vecTint.w, 0.25f );
-			const float c10[4] = { bSkinSSS ? r_deferred_skin_sss.GetFloat() : 0.0f, flInvAspect, 0.0f, 0.0f };
+			const bool bUpscale = bIsHDR && data.vecFrameTexel.z * data.vecFrameTexel.x > 1.001f
+				&& data.vecFrameTexel.w * data.vecFrameTexel.y > 1.001f;
+			const float c10[4] = { bSkinSSS ? r_deferred_skin_sss.GetFloat() : 0.0f, flInvAspect,
+				( data.vecHDR.w < -0.5f && data.vecHDR.w > -1.5f ) ? 3.0f :
+					( bUpscale ? ( r_deferred_upscale.GetInt() == 3 ? 1.0f : (float)r_deferred_upscale.GetInt() ) : 0.0f ), 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 10, c10, 1, true );
 
 			if ( bFuseVol )
@@ -447,6 +471,12 @@ BEGIN_VS_SHADER( HL2RPM_POSTFX, "" )
 			pShaderAPI->SetPixelShaderConstant( 14, c14, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 15, c15, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 16, c16, 1, true );
+			if ( data.vecHDR.w < -0.5f && data.vecHDR.w > -1.5f )
+			{
+				float resolve[4];
+				HL2RPM_GetFXAAParams( resolve );
+				pShaderAPI->SetPixelShaderConstant( 17, resolve, 1, true );
+			}
 		}
 
 		Draw();

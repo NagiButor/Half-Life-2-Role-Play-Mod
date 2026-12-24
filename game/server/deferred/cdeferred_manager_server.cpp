@@ -47,6 +47,73 @@ void CDeferredManagerServer::Shutdown()
 {
 }
 
+// Only BSPs built by meridian_bake.py reserve these styles. The original
+// lightstyles of named lights are preserved, and normal maps are untouched.
+static ConVar sv_meridian_lightmaps( "sv_meridian_lightmaps", "-1", FCVAR_CHEAT,
+	"Split VRAD preview: -1 automatic, 0 lamps, 1 lamps + sky, 2 classic daylight", true, -1, true, 2 );
+
+class CMeridianSkyStyles : public CAutoGameSystemPerFrame
+{
+public:
+	CMeridianSkyStyles() : CAutoGameSystemPerFrame( "MeridianSkyStyles" ), m_active( false ) {}
+
+	void LevelInitPostEntity() OVERRIDE
+	{
+		const char *ent = engine->GetMapEntitiesString();
+		const char *end = ent ? Q_strstr( ent, "\n}" ) : NULL;
+		const char *tag = ent ? Q_strstr( ent, "\"_meridian_lights\" \"2\"" ) : NULL;
+		m_active = end && tag && tag < end;
+		if ( !m_active )
+			return;
+		m_diffuse = m_direct = -1;
+		m_skyScale = -1.0f;
+		UpdateLayers();
+	}
+	void LevelShutdownPreEntity() OVERRIDE { m_active = false; }
+	void FrameUpdatePostEntityThink() OVERRIDE
+	{
+		if ( m_active && gpGlobals->curtime >= m_next )
+			UpdateLayers();
+	}
+
+private:
+	bool m_active;
+	float m_next, m_skyScale;
+	int m_diffuse, m_direct;
+	void UpdateLayers()
+	{
+		m_next = gpGlobals->curtime + 0.2f;
+		const int mode = sv_meridian_lightmaps.GetInt();
+		const bool classic = !GetDeferredManager()->IsDeferredRenderingEnabled() || mode == 2;
+		const int direct = classic ? 12 : 0;
+		int diffuse = 12;
+		if ( !classic && mode != 1 )
+		{
+			const CEnvTimecycle *tc = GetTimecycle();
+			const CEnvWeather *w = GetWeatherEntity();
+			const float hour = tc ? tc->GetTimeOfDayHours() : 12.0f;
+			const float rise = tc ? tc->GetSunriseHour() : 6.0f;
+			const float set = tc ? tc->GetSunsetHour() : 18.0f;
+			const float day = clamp( ( Min( hour - rise, set - hour ) + 0.8f ) / 3.5f, 0.0f, 1.0f );
+			const float weather = w ? GetWeatherPresetInfo( w->GetTargetPreset() ).params.flAmbientIntensity : 1.0f;
+			m_skyScale = !w || m_skyScale < 0.0f || w->GetTransitionDuration() <= 0.0f
+				? weather : Approach( weather, m_skyScale, 0.2f / Max( 0.2f, w->GetTransitionDuration() ) );
+			diffuse = mode == 0 ? 0 : clamp( (int)( day * m_skyScale * 12.0f + 0.5f ), 0, 12 );
+		}
+		if ( m_diffuse == diffuse && m_direct == direct )
+			return;
+		const char sky[2] = { (char)( 'a' + diffuse ), 0 };
+		const char sun[2] = { (char)( 'a' + direct ), 0 };
+		if ( m_diffuse != diffuse ) engine->LightStyle( 62, sky );
+		if ( m_direct != direct ) engine->LightStyle( 63, sun );
+		if ( m_diffuse == -1 || mode >= 0 )
+			Msg( "[meridian] Split VRAD sky=%d/12 direct=%d/12\n", diffuse, direct );
+		m_diffuse = diffuse;
+		m_direct = direct;
+	}
+};
+static CMeridianSkyStyles s_MeridianSkyStyles;
+
 #define LIGHT_MIN_LIGHT_VALUE 0.03f
 float ComputeLightRadius( float radius, float intensity, float constant_attn, float linear_attn, float quadratic_attn )
 {
@@ -478,6 +545,8 @@ static void ConvertWorldLights( const dworldlight_t *lights, int lightCount, con
 		lightEntity->KeyValue( "spawnflags", UTIL_VarArgs( "%d", iFlags ) );
 		lightEntity->KeyValue( "autoshadow", "0" );	// shadows chosen above (CDeferredLight::GetInitialDefFlags)
 
+		if ( iStyle >= 0 && iStyle < 32 )
+			lightEntity->MarkLightmapReplica();
 		DispatchSpawn( lightEntity );
 
 		if ( bSurface )
@@ -867,6 +936,15 @@ void CDeferredManagerServer::LevelInitPreEntity()
 			}
 			while ( entData.GetNextKey( keyName, value ) );
 		}
+		// SF_SPOTLIGHT_NO_DYNAMIC_LIGHT is an authored beam only. The
+		// original CPointSpotlight owns the beam, sprite and inputs.
+		// Leave the accompanying light_spot on its own VRAD / style path.
+		// Joining the two invents a second cone, shadow view and fog pass.
+		if ( iType == 2 && ( pSubKey->GetInt( "spawnflags" ) & 2 ) )
+		{
+			pSubKey->deleteThis();
+			continue;
+		}
 		pSubKey->SetInt( "light_type", iType );
 		vmfFile->AddSubKey( pSubKey );
 	}
@@ -946,6 +1024,12 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		}
 	}
 
+	static const char *const timeKeys[] =
+	{
+		"enable_from", "enable_to", "enable_from_hour", "enable_to_hour",
+		"time_toggle_shadows", "time_toggle_volumetrics"
+	};
+
 #define COPY_LIGHT_DATA( name ) pair.spotlight->SetString( name, pair.light->GetString( name ) )
 
 	const int numPairs = spotLightPairs.Count();
@@ -960,6 +1044,9 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		COPY_LIGHT_DATA( "_constant_attn" );
 		COPY_LIGHT_DATA( "_linear_attn" );
 		COPY_LIGHT_DATA( "_quadratic_attn" );
+		for ( int k = 0; k < ARRAYSIZE( timeKeys ); ++k )
+			if ( pair.light->FindKey( timeKeys[k] ) && !pair.spotlight->FindKey( timeKeys[k] ) )
+				COPY_LIGHT_DATA( timeKeys[k] );
 		pair.spotlight->SetInt( "light_type", 5 );
 		pair.light->deleteThis();
 	}
@@ -999,10 +1086,20 @@ void CDeferredManagerServer::LevelInitPreEntity()
 
 		if ( type == 3 )
 		{
-			rot.x = -entity->GetInt( "pitch" );
+			rot.x = -entity->GetFloat( "pitch" );
 			CDeferredLightGlobal* lightEntity = static_cast<CDeferredLightGlobal*>( CBaseEntity::CreateNoSpawn( "light_deferred_global", pos, rot ) );
 			if ( !lightEntity )
 				break;
+
+			const int sky = SkyProfile_FindByName( Weather_GetOriginalMapSkyname() );
+			if ( sky != SKYPROFILE_NONE )
+			{
+				const SkyProfile_t &ref = SkyProfile_Get( sky );
+				if ( ref.uFlags & SKYPROF_STATIC_INTERIOR )
+					lightEntity->SetMapSun( rot, -1.0f );
+				else if ( !( ref.uFlags & SKYPROF_MOONLIT_NIGHT ) )
+					lightEntity->SetMapSun( rot, ref.flStartHour );
+			}
 
 			int color[4] = { 255, 255, 255, 200 };
 			int ambient[4] = { 255, 255, 255, 20 };
@@ -1038,6 +1135,11 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		{
 			const dworldlight_t& light = lights[i];
 			if ( light.type != emit_spotlight && light.type != emit_point )
+				continue;
+			// Co-located fill, beam and switchable sources can have
+			// different radii and independently animated lightstyles.
+			if ( ( type == 0 ) != ( light.type == emit_point ) ||
+				( type <= 1 && light.style != entity->GetInt( "style" ) ) )
 				continue;
 			if ( light.origin.DistToSqr( pos ) > 4.0f * 4.0f )
 				continue;
@@ -1173,6 +1275,16 @@ void CDeferredManagerServer::LevelInitPreEntity()
 		lightEntity->KeyValue( szParamShadowDist, radius * ( 5.f / 6.f ) );
 		lightEntity->KeyValue( szParamShadowRange, radius * ( 2.f / 3.f ) );
 
+		bool hasSchedule = false;
+		for ( int k = 0; k < ARRAYSIZE( timeKeys ); ++k )
+		{
+			if ( KeyValues *key = entity->FindKey( timeKeys[k] ) )
+			{
+				lightEntity->KeyValue( timeKeys[k], key->GetString() );
+				hasSchedule |= !Q_strnicmp( timeKeys[k], "enable_", 7 );
+			}
+		}
+
 		if ( KeyValues* targetname = entity->FindKey( "targetname" ) )
 			lightEntity->KeyValue( "targetname", targetname->GetString() );
 
@@ -1189,6 +1301,15 @@ void CDeferredManagerServer::LevelInitPreEntity()
 				(type == 2 || type == 5) ? "11" : "3" );
 		}
 
+		// The engine recomposes lightmaps on style changes. Keep the
+		// original style authoritative for I/O, fade and flicker. Parents,
+		// volumetrics and lights absent from VRAD stay fully dynamic.
+		const bool named = entity->GetString( "targetname" )[0] != 0;
+		const bool styleControlled = named && iStyle >= 32 && iStyle < MAX_LIGHTSTYLES;
+		const bool fixed = !named && !hasSchedule && bStartOn && iStyle < 32;
+		if ( type <= 1 && ( fixed || styleControlled ) && entity->GetInt( "_hl2rpm_compiled", 0 )
+			&& !entity->GetString( "parentname" )[0] )
+			lightEntity->MarkLightmapReplica();
 		DispatchSpawn( lightEntity );
 		convertedPositions.AddToTail( pos );
 	}

@@ -44,9 +44,19 @@ const float4 g_skyPre6						: register( c26 );	// rgb venusAnti, w windDir.x
 const float4 g_skyPre7						: register( c27 );	// rgb skyColorScale, w windDir.y
 const float4 g_skyPre8						: register( c17 );	// rgb moonRight, w moonFade
 const float4 g_skyCloudUVRect				: register( c18 );	// xy uvScale, zw maxUV
-const float4 g_skyZenithTint				: register( c28 );	// rgb preset zenith tint, w EP1 zenith radial glow
-const float4 g_skyHorizonTint				: register( c29 );	// rgb preset horizon tint, w EP2 inverted horizon darken
-const float4 g_skyPresetCtrl				: register( c30 );	// xy cloud texel size (1/w, 1/h), z preset blend weight (0..1)
+// Source updates c28..c31 at draw time (flashlight, linear fog, light scale).
+const float4 g_skyZenithTint				: register( c36 );	// rgb preset zenith tint, w EP1 zenith radial glow
+const float4 g_skyHorizonTint				: register( c37 );	// rgb preset horizon tint, w EP2 inverted horizon darken
+const float4 g_skyPresetCtrl				: register( c38 );	// xy cloud texel size (1/w, 1/h), z preset blend weight (0..1)
+
+#include "weather_cloudprojection_fxc.h"
+#include "deferred_sky_art_fxc.h"
+#include "meridian_foothills_fxc.h"
+const float4 g_DomeA : register( c39 );
+const float4 g_DomeB : register( c32 );
+const float4 g_HorizonPlane : register( c34 ); // xy wind + camera, z cloud height (400 m), w sine of the highest bottom edge
+const float4 g_Ground : register( c33 ); // panorama in-scattering, direct light
+sampler2D sCloudsB : register( s6 );
 
 sampler2D sTransmittanceLut : register( s1 );
 sampler2D sSkyViewLut : register( s2 );
@@ -124,18 +134,6 @@ float2 hash22( float2 p )
 	return frac( sin( q ) * 43758.5453 );
 }
 
-float smoothValue2D( float2 p )
-{
-	float2 i = floor( p );
-	float2 f = frac( p );
-	f = f * f * ( 3.0 - 2.0 * f );
-	float a = hash12( i );
-	float b = hash12( i + float2( 1.0, 0.0 ) );
-	float c = hash12( i + float2( 0.0, 1.0 ) );
-	float d = hash12( i + float2( 1.0, 1.0 ) );
-	return lerp( lerp( a, b, f.x ), lerp( c, d, f.x ), f.y );
-}
-
 float remap01_clamped( float x, float a, float b )
 {
 	return saturate( ( x - a ) / ( b - a ) );
@@ -168,8 +166,10 @@ float3 MoonDisk( float3 rayDir, float3 moonDir, float3 sunDir )
 	float3 n = normalize( local.x * right + local.y * up - sqrt( 1.0 - r2 ) * moonDir );
 	float lit = saturate( dot( n, sunDir ) * 0.9 + 0.12 );
 
-	float maria = smoothValue2D( local * 2.8 + float2( 7.3, 4.1 ) ) * 0.28
-	            + smoothValue2D( local * 6.5 + float2( 3.1, 9.7 ) ) * 0.12;
+	// Fixed lunar coordinates, independent of the weather/wind. Reuse
+	// the filtered Perlin noise instead of evaluating eight sin hashes.
+	float maria = tex2Dlod( sWeatherMap, float4( local * 0.426 + 0.69, 0, 0 ) ).b * 0.28
+	            + tex2Dlod( sWeatherMap, float4( local * 1.04 + 0.17, 0, 0 ) ).b * 0.12;
 	float limb = 0.75 + 0.25 * sqrt( 1.0 - r2 );
 	return float3( 0.92, 0.94, 1.0 ) * ( lit * ( 1.0 - maria ) * limb + glow );
 }
@@ -277,7 +277,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		float2 uv = float2( frac( starU + 0.37 + starRot ), saturate( starV ) );
 		float2x2 rot = float2x2( 0.9659, -0.2588, 0.2588, 0.9659 );
 
-		float starMask = saturate( rayDir.z * 2.0 );
+		// Small fixed-angle stars. Keep both distributions away from
+		// the horizon and below the HDR bloom shoulder at night.
+		float starMask = smoothstep( 0.045, 0.60, rayDir.z );
 		float starSum = 0.0;
 
 		{
@@ -287,8 +289,8 @@ float4 main( const PS_INPUT In ) : COLOR
 			float2 jitter = ( hash22( cell + 11.7 ) - 0.5 ) * 0.95;
 			float2 f = frac( p ) - ( 0.5 + jitter * 0.30 );
 			float rnd = hash12( cell + 19.19 );
-			float bright = smooth01( remap01_clamped( rnd, 0.9975, 1.0 ) );
-			float size = lerp( 0.16, 0.05, rnd );
+			float bright = smooth01( remap01_clamped( rnd, 0.993, 1.0 ) );
+			float size = 0.068;
 			starSum += bright * exp2( -dot( f, f ) / max( size * size, 1e-4 ) );
 		}
 		{
@@ -299,11 +301,11 @@ float4 main( const PS_INPUT In ) : COLOR
 			float2 f = frac( p ) - ( 0.5 + jitter * 0.35 );
 			float rnd = hash12( cell + 71.77 );
 			float bright = smooth01( remap01_clamped( rnd, 0.9955, 1.0 ) );
-			float size = lerp( 0.22, 0.07, rnd );
+			float size = 0.043;
 			starSum += bright * exp2( -dot( f, f ) / max( size * size, 1e-4 ) ) * 0.65;
 		}
 
-		stars = ( starSum * g_skyPre0.w * pow( starMask, 0.92 ) ).xxx;
+		stars = ( starSum * min( g_skyPre0.w, 0.016 ) * starMask ).xxx;
 	}
 
 	float3 moon = 0.0;
@@ -336,6 +338,21 @@ float4 main( const PS_INPUT In ) : COLOR
 			lum += g_skyZenithTint.rgb * ( saturate( g_skyZenithTint.w ) * presetW * 1.15 * pow( zElev, 2.6 ) * max( skyLum, 0.12 ) );
 			skyLum = dot( lum, float3( 0.2126, 0.7152, 0.0722 ) );
 		}
+		// Around civil twilight the sun falls below the LUT horizon before
+		// the moon takes over. Keep a cool upper sky and confine the warm
+		// aerosol lobe to the solar horizon. Limit the horizon luminance at
+		// night, including the value picked up by the aerial fog below.
+		float twilight = ( 1.0 - smoothstep( 0.00, 0.19, sunDir.z ) ) * smoothstep( -0.23, -0.065, sunDir.z );
+		float night = smoothstep( 0.10, 0.26, -sunDir.z );
+		float skyHigh = smoothstep( 0.0, 0.76, lutDir.z );
+		float solar = pow( saturate( dot( lutDir, sunDir ) ), 3.0 );
+		float3 twilightTop = float3( 0.016, 0.033, 0.081 );
+		float3 twilightLow = lerp( float3( 0.081, 0.074, 0.107 ), float3( 0.228, 0.093, 0.051 ), solar );
+		float3 twilightSky = lerp( twilightLow, twilightTop, skyHigh ) * g_wAtmo.z;
+		lum = lerp( lum, lum / ( 1.0 + 6.0 * skyLum ) * ( 0.62 - 0.34 * skyHigh ) + twilightSky, twilight );
+		float3 nightLow = float3( 0.0038, 0.0062, 0.013 );
+		lum = lerp( lum, lum / ( 1.0 + 125.0 * skyLum ) * 0.70 + nightLow * ( 1.0 - skyHigh * 0.90 ), night );
+		skyLum = dot( lum, float3( 0.2126, 0.7152, 0.0722 ) );
 		clearSkyRaw = lum;
 
 		// ---- moon
@@ -351,16 +368,46 @@ float4 main( const PS_INPUT In ) : COLOR
 			stars *= 1.0 - cirrus.a;
 		}
 
-		// ---- volumetric clouds (screen space, only valid for the main view)
+		// Angular cache or screen-space fallback.
 		if ( g_wFlags.y > 0.5 )
 		{
 			float2 cuv = min( ( In.vScreenPos + 0.5 ) * g_wScreen.xy * g_skyCloudUVRect.xy, g_skyCloudUVRect.zw );
-			float4 clouds = tex2Dlod( sClouds, float4( cuv, 0, 0 ) );
+			float4 clouds = float4( 0, 0, 0, 1 );
+			[branch] if ( g_wFlags.y > 1.5 )
+			{
+				if ( rayDir.z > 0 )
+				{
+					float2 halfPixel = g_skyPresetCtrl.xy * 0.5;
+					// The cache is lower resolution than the eye and its two
+					// samples are already filtered. Recover small edge curls at
+					// display resolution from a continuous field in metres.
+					// Offset both projections together. In particular, never
+					// reseed the noise at a cache swap, camera cut or BSP edge.
+					float scale = max( 0.25, g_HorizonPlane.z );
+					float2 cell = rayDir.xy * ( scale / max( rayDir.z, 0.10 ) ) + g_HorizonPlane.xy;
+					float gain = smoothstep( 0.10, 0.49, rayDir.z ) * g_skyPresetCtrl.w;
+					float4 billow = tex2Dlod( sWeatherMap, float4( cell, 0, 0 ) ) - 0.5;
+					float4 fine = tex2Dlod( sWeatherMap, float4( cell * 3.0 + 0.32 * billow.ba, 0, 0 ) ) - 0.5;
+					float2 curl = 0.047 * billow.ba + 0.019 * fine.ab;
+					float3 d = float3( rayDir.xy + curl * ( gain * rayDir.z / scale ), rayDir.z );
+					float2 uvA = ProjectSky( d, g_DomeA, halfPixel );
+					float2 uvB = ProjectSky( d, g_DomeB, halfPixel );
+					clouds = lerp( tex2Dlod( sClouds, float4( uvA, 0, 0 ) ),
+						tex2Dlod( sCloudsB, float4( uvB, 0, 0 ) ), g_DomeB.w );
+					// Vary optical thickness at the transition. Scale scattered
+					// radiance with opacity so clear pixels never get a halo.
+					float delta = gain * clouds.a * ( 0.42 * ( 0.5 - clouds.a ) + 0.70 * billow.r + 0.32 * fine.r );
+					clouds.rgb *= 1.0 + delta;
+					clouds.a -= ( 1.0 - clouds.a ) * delta;
+				}
+			}
+			else
+				clouds = tex2Dlod( sClouds, float4( cuv, 0, 0 ) );
 			if ( clouds.a >= 0.0 )
 			{
 				// 5-tap validity-checked clamped unsharp-bilinear upscale strictly on semi-transparent cloud edges (1 tap on clear sky & opaque cores!)
 				[branch]
-				if ( clouds.a > 0.015 && clouds.a < 0.985 )
+				if ( g_wFlags.y < 1.5 && clouds.a > 0.015 && clouds.a < 0.985 )
 				{
 					const float2 ct = g_skyPresetCtrl.xy;
 					const float2 cMax = g_skyCloudUVRect.zw;
@@ -423,6 +470,15 @@ float4 main( const PS_INPUT In ) : COLOR
 		lum = jodieReinhardTonemap( ( lum + sunLum + stars + moon ) * exposure );
 	}
 
+	// The plates already contain a sun/moon. Crossfade the complete
+	// dome before haze, including water reflections and the night sky.
+	[branch] if ( g_SkyArt.w > 0 )
+	{
+		float3 art = AuthoredRadiance( rayDir );
+		art += g_wLightning.w * float3( 0.52, 0.58, 0.8 );
+		lum = lerp( lum, bHDRScene ? art : jodieReinhardTonemap( art ), g_SkyArt.w );
+	}
+
 	// ---- unified atmospheric aerial haze & weather height fog (exact parity with weather_post_ps30)
 	if ( bWeather && ( g_wFog.x > 0.0 || aerialDens > 0.0 ) )
 	{
@@ -450,7 +506,8 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tauTotal = tauSkyHeight + tauSkyAerial;
 		if ( tauTotal > 1e-5 )
 		{
-			float fogSky = ( 1.0 - exp( -tauTotal ) ) * g_wFogColor.a;
+			// Painted skies already contain their horizon haze.
+			float fogSky = ( 1.0 - exp( -tauTotal ) ) * g_wFogColor.a * ( 1.0 - 0.84 * saturate( g_SkyArt.w ) );
 
 			// Unified HDR sky compression (0.42 / 0.05 / 0.20) matching clear sky, weather_post & Sky IBL 1:1 (zero horizon band seam!)
 			float3 skyFogRaw = clearSkyRaw * g_wFlags.w * exposure;
@@ -474,6 +531,21 @@ float4 main( const PS_INPUT In ) : COLOR
 			float3 fogCol = lerp( heightColor, aerialColor, wAerial );
 			lum = lerp( lum, fogCol, saturate( fogSky ) );
 		}
+	}
+
+	// The original panorama has an alpha fade into the dark lower part
+	// of the 2D sky. Continue it with distant terrain in linear HDR.
+	[branch] if ( g_SkyArt.w < 0 )
+		lum = ApplyMapPalette( rayDir, lum, bHDRScene );
+
+	[branch] if ( g_Ground.w > 0.0 )
+	{
+		float3 valley = MeridianValley( rayDir, g_HorizonPlane.w, g_Ground );
+		// Only the narrow strip at the foot of the ridge needs this
+		// backing. Occlude the sky in the plate itself to avoid a band
+		// over the lower peaks when the 3D sky camera is off-centre.
+		float above = smoothstep( 0.016, 0.034, rayDir.z - g_HorizonPlane.w );
+		lum = lerp( valley, lum, above );
 	}
 
 	float alphaOut = 1.0;

@@ -20,6 +20,7 @@
 #include "common_deferred_fxc.h"
 #include "common_lighting_fxc.h"
 #include "hl2rpm_pom_fxc.h"
+#include "meridian_caustics_fxc.h"
 
 sampler sAlbedo							: register( s0 );
 sampler sLightAccum						: register( s2 ); // SceneCopy (Linear FP16 HDR) when available
@@ -52,7 +53,7 @@ const float4 g_vecDetail				: register( c37 );
 const float4 g_vecMainToScreen[4]		: register( c16 );
 const float4 g_vecMainEye				: register( c20 );
 const float4 g_vecReflectLightMeta		: register( c40 ); // x = count (0..16), y = hasLightReach
-const float4 g_vecReflectLights[64]		: register( c41 ); // 16 lights * 4 float4s (c41..c104)
+sampler sReflectTable : register( s3 );
 const float4x3 g_matReflOrtho[4]		: register( c105 ); // CSM cascades 0..3 world->shadow (c105..c116)
 const float4 g_vecReflUVTransform[4]	: register( c117 ); // CSM cascades 0..3 atlas xy offset, zw scale (c117..c120)
 const float4 g_vecReflSlope[4]			: register( c121 ); // x=halfTexelDepth, z=halfTexelWorld, w=1 valid (c121..c124)
@@ -309,8 +310,8 @@ PS_OUTPUT main( const PS_INPUT In )
 			if ( li >= iNumReflLights )
 				break;
 
-			const int idx = li * 4;
-			const float4 posRad = g_vecReflectLights[ idx ];
+			const float u = ( li + 0.5f ) * ( 1.0f / 16.0f );
+			const float4 posRad = tex2Dlod( sReflectTable, float4( u, 0.125f, 0, 0 ) );
 			const float3 vecDelta = In.vWorldPos - posRad.xyz;
 			const float distSqr = dot( vecDelta, vecDelta );
 			[branch]
@@ -318,9 +319,9 @@ PS_OUTPUT main( const PS_INPUT In )
 			{
 				const float dist = sqrt( distSqr );
 				const float3 L = -vecDelta / max( dist, 1e-4f );
-				const float4 diffPow = g_vecReflectLights[ idx + 1 ];
-				const float4 ambAux = g_vecReflectLights[ idx + 2 ];
-				const float4 spotDirIn = g_vecReflectLights[ idx + 3 ];
+				const float4 diffPow = tex2Dlod( sReflectTable, float4( u, 0.375f, 0, 0 ) );
+				const float4 ambAux = tex2Dlod( sReflectTable, float4( u, 0.625f, 0, 0 ) );
+				const float4 spotDirIn = tex2Dlod( sReflectTable, float4( u, 0.875f, 0, 0 ) );
 
 				float flFade = DeferredLightFalloff( dist, posRad.w, diffPow.w );
 				flFade *= DeferredLightPeak( diffPow.xyz, flFade );
@@ -369,45 +370,8 @@ PS_OUTPUT main( const PS_INPUT In )
 #if !TRANSLUCENT
 	Out.vColor_0.w = sqrt( flDepthUnder );
 #endif
-	[branch]
-	if ( g_vecCaustics.x > 0.0f )
-	{
-		const float flUnder = g_vecFogParams.y - In.vWorldPos.z;
-		const float flFade = saturate( flUnder / 6.0f ) * saturate( 1.0f - flUnder / 320.0f )
-			* saturate( abs( vecFace.z ) * 2.5f - 0.75f );
-		const float flRefLum = dot( Out.vColor_0.xyz, float3( 0.3f, 0.59f, 0.11f ) ) / max( dot( flAlbedoSample.rgb, float3( 0.3f, 0.59f, 0.11f ) ), 0.15f );
-		const float flSunlit = saturate( ( flRefLum - 0.25f ) * 1.5f );
-		[branch]
-		if ( flFade * flSunlit > 0.001f )
-		{
-			const float2 q = In.vWorldPos.xy * g_vecCaustics.z;
-			const float2 pA = frac( q ) * 6.2831853f;
-			const float2 pB = frac( float2( q.x * 0.4364f + q.y * 0.3289f, q.y * 0.4364f - q.x * 0.3289f ) + 0.37f ) * 6.2831853f;
-			float2 wA = pA;
-			float2 wB = pB;
-			float cA = 1.0f;
-			float cB = 1.0f;
-			[unroll]
-			for ( int n = 0; n < 4; n++ )
-			{
-				const float ttA = g_vecCaustics.y * ( 1.0f - 3.5f / ( n + 1.0f ) );
-				wA = pA + float2( cos( ttA - wA.x ) + sin( ttA + wA.y ), sin( ttA - wA.y ) + cos( ttA + wA.x ) );
-				const float sA = sin( wA.x + ttA );
-				const float kA = cos( wA.y + ttA );
-				cA += abs( sA * kA ) * rsqrt( sA * sA + kA * kA + 1e-6f ) * 0.8f;
-
-				const float ttB = ( g_vecCaustics.y * 0.71f + 11.3f ) * ( 1.0f - 3.5f / ( n + 1.0f ) );
-				wB = pB + float2( cos( ttB - wB.x ) + sin( ttB + wB.y ), sin( ttB - wB.y ) + cos( ttB + wB.x ) );
-				const float sB = sin( wB.x + ttB );
-				const float kB = cos( wB.y + ttB );
-				cB += abs( sB * kB ) * rsqrt( sB * sB + kB * kB + 1e-6f ) * 0.8f;
-			}
-			cA = 1.17f - pow( cA * 0.25f, 1.4f );
-			cB = 1.17f - pow( cB * 0.25f, 1.4f );
-			const float flCaustic = pow( cA, 8.0f ) * 0.6f + pow( cB, 8.0f ) * 0.4f;
-			Out.vColor_0.xyz *= max( 1.0f + ( flCaustic * 2.0f - 0.26f ) * ( g_vecCaustics.x * flFade * flSunlit ), 0.0f );
-		}
-	}
+	Out.vColor_0.xyz = MeridianCaustics( Out.vColor_0.xyz, flAlbedoSample.rgb, In.vWorldPos, vecFace,
+		g_vecFogParams.y - In.vWorldPos.z, g_vecCaustics.xyz );
 #endif
 
 	return Out;

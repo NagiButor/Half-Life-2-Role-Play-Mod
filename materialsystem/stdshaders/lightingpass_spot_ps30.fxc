@@ -300,12 +300,12 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float4 gbufA = tex2D( sAlbedo, vecTexcoords ); // Linear via HW sRGB read!
 	const float3 flAlbedo = gbufA.rgb;
-	const float flAO = gbufA.a;
 
 	const float4 gbufM = tex2D( sMaterial, vecTexcoords );
 	const float flMetalness = gbufM.r;
 	const float flDielectricF0 = ( iShadingModel == SHADINGMODEL_GLASS_FACADE ) ? 0.14f : ( gbufM.g * 0.08f );
-	const float flTransmission = gbufM.b;
+	const float flAO = GBufferAO( gbufN.a, gbufA.a, gbufM.b );
+	const float flTransmission = HasBakedColor( gbufN.a ) ? 0.0f : gbufM.b;
 
 	const float3 worldRayInv = normalize( -vecWorldRay );
 	const float NdotV = max( dot( flNormal, worldRayInv ), 1e-3f );

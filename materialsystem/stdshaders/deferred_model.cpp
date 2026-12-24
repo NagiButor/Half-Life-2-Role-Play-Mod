@@ -310,6 +310,9 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 	SHADER_INIT_PARAMS()
 	{
 		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+		// Request the same prop_static COLOR1 stream and ambient cube as
+		// VertexLitGeneric. The deferred pass consumes them only on VRAD maps.
+		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
 
 		// HL2RPM (PBR): roughness, metalness and specular level of what the material is made of
 		{
@@ -388,7 +391,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		if ( pShaderAPI != NULL && *pContextDataPtr == NULL )
 			*pContextDataPtr = new CDeferredPerMaterialContextData();

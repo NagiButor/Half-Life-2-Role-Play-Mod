@@ -15,18 +15,36 @@
 #include "shaderlib/cshader.h"
 class volumpass_sun_ps30_Static_Index
 {
+	unsigned int m_nSLICED : 2;
+#ifdef _DEBUG
+	bool m_bSLICED : 1;
+#endif	// _DEBUG
 public:
+	void SetSLICED( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nSLICED = i;
+#ifdef _DEBUG
+		m_bSLICED = true;
+#endif	// _DEBUG
+	}
+
 	volumpass_sun_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
+		m_nSLICED = 0;
+#ifdef _DEBUG
+		m_bSLICED = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bSLICED );
+		return ( 2 * m_nSLICED ) + 0;
 	}
 };
 
-#define shaderStaticTest_volumpass_sun_ps30 1
+#define shaderStaticTest_volumpass_sun_ps30 psh_forgot_to_set_static_SLICED
 
 
 class volumpass_sun_ps30_Dynamic_Index

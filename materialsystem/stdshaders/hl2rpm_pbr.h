@@ -74,7 +74,7 @@ void PBR_GetReliefConstants( float flMaterialDepth, bool bReflectionView, float 
 //-----------------------------------------------------------------------------
 class IShaderDynamicAPI;
 bool PBR_TreeSwayEnabled();
-void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode );
+void PBR_SetTreeSwayConstants( IShaderDynamicAPI *pShaderAPI, int iMode, float *pFrameWind = NULL );
 
 //-----------------------------------------------------------------------------
 // Thin things the light shines through (leaves, grass, cloth): $pbr_transmission 0 .. 1.

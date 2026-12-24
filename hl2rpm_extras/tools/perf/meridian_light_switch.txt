@@ -1,0 +1,15 @@
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_weather partlycloudy 0; sv_timecycle_set_time 13; setpos 0 265 8; setang 0 -90 0; mat_info;mat_queue_mode; r_deferred_live_resize;r_deferred_aa 3
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 2;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair0Lamp2
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 0;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair1Lamp0
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 5;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair2Lamp5
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 3;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 0;r_deferred_dump_lights;echo BENCH_pair3Lamp3
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 1;r_hl2rpm_renderscale 0.85;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair4Lamp1
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 4;r_hl2rpm_renderscale 0.5;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair5Lamp4
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 2;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair6Lamp2
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 0;r_hl2rpm_renderscale 1;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair7Lamp0
+shot|setpos 0 265 8; setang 0 -90 0; r_deferred_shadow_quality_pointspot 2;r_hl2rpm_renderscale 0.75;r_hl2rpm_hdr_scene 1;r_deferred_dump_lights;echo BENCH_pair8Lamp2
+shot|setang 0 90 0;sv_timecycle_set_time 23; echo BENCH_away
+shot|setang 0 -90 0;sv_timecycle_set_time 13; echo BENCH_back
+shot|ent_fire lab_cold TurnOff; setang 0 -90 0; echo BENCH_coldoff
+shot|ent_fire lab_cold TurnOn; ent_fire lab_warm TurnOff; setang 0 -90 0; echo BENCH_warmoff
+shot|ent_fire lab_warm TurnOn; setang 0 -90 0; r_deferred_dump_lights; echo BENCH_bothon

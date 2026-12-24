@@ -342,10 +342,158 @@ struct OccPick_t
 	int iOccluder;
 };
 
-static int __cdecl ComparePicks( const void *pA, const void *pB )
+// Only centres, areas and bounds are needed for broad phase rejection. BSP
+// displacement triangles each carry twelve vertex slots, making a sequential
+// scan several MiB per view on outdoor maps. Partition the immutable candidates
+// once. Leaves retain the original indices used by the software rasterizer.
+struct OccFace_t
 {
-	const float a = ( (const OccPick_t *)pA )->flScore, b = ( (const OccPick_t *)pB )->flScore;
-	return ( a > b ) ? -1 : ( a < b ) ? 1 : 0;
+	Vector center;
+	float area;
+	Vector normal;
+	int id;
+};
+
+struct OccNode_t
+{
+	Vector mins, maxs;
+	int begin, end, skip; // pre-order: next node when the whole subtree is rejected
+	float area;
+};
+
+static ConVar r_deferred_occlusion_index( "r_deferred_occlusion_index", "1", FCVAR_CHEAT,
+	"Static wall broad phase (0 exhaustive, 1 indexed, 2 validate against exhaustive)" );
+static CUtlVector<OccFace_t> s_Faces;
+static CUtlVector<OccNode_t> s_Nodes;
+static CUtlVector<float> s_Scores;
+static unsigned int s_OccluderRevision;
+
+static void BuildNode( const WorldOccluder_t *walls, int first, int end, int depth )
+{
+	const int index = s_Nodes.AddToTail();
+	OccNode_t node;
+	node.begin = first;
+	node.end = end;
+	node.area = 0;
+	Vector lo, hi;
+	ClearBounds( lo, hi );
+	ClearBounds( node.mins, node.maxs );
+	for ( int k = first; k < end; ++k )
+	{
+		const OccFace_t &face = s_Faces[k];
+		const WorldOccluder_t &wall = walls[face.id];
+		AddPointToBounds( face.center, lo, hi );
+		AddPointToBounds( wall.vecMins, node.mins, node.maxs );
+		AddPointToBounds( wall.vecMaxs, node.mins, node.maxs );
+		node.area = Max( node.area, face.area );
+	}
+	AddPointToBounds( lo, node.mins, node.maxs );
+	AddPointToBounds( hi, node.mins, node.maxs );
+	if ( end - first > 32 && depth < 24 )
+	{
+		const Vector span = hi - lo;
+		int axis = span.x >= span.y ? 0 : 1;
+		if ( span.z > span[axis] ) axis = 2;
+		const float mid = 0.5f * ( lo[axis] + hi[axis] );
+		int split = first;
+		for ( int k = first; k < end; ++k )
+		{
+			if ( s_Faces[k].center[axis] < mid )
+			{
+				const OccFace_t swap = s_Faces[split];
+				s_Faces[split++] = s_Faces[k];
+				s_Faces[k] = swap;
+			}
+		}
+		if ( split > first && split < end )
+		{
+			BuildNode( walls, first, split, depth + 1 );
+			BuildNode( walls, split, end, depth + 1 );
+			node.end = first;
+		}
+	}
+	node.skip = s_Nodes.Count();
+	s_Nodes[index] = node;
+}
+
+static float WallScore( const Vector &center, const Vector &normal, float area,
+	const WorldOccluder_t &wall, const Vector &origin, float maxDistanceSq, const Frustum_t &frustum )
+{
+	const Vector to = center - origin;
+	const float facing = -DotProduct( to, normal );
+	if ( facing <= 4.0f )
+		return 0.0f;
+	const float d2 = to.LengthSqr();
+	if ( d2 > maxDistanceSq )
+		return 0.0f;
+	const float f = area * facing;
+	const float distance = Max( d2, 1.0f );
+	const float score = ( f * f ) / ( distance * distance * distance );
+	if ( score < 2.25e-6f || R_CullBox( wall.vecMins, wall.vecMaxs, frustum ) )
+		return 0.0f;
+	return score;
+}
+
+static void PickWalls( const WorldOccluder_t *walls, int count, const Vector &origin, float distanceSq,
+	const Frustum_t &frustum, CUtlVector<OccPick_t> &picks )
+{
+	const int mode = r_deferred_occlusion_index.GetInt();
+	if ( mode )
+	{
+		if ( s_Faces.Count() != count || s_OccluderRevision != DeferredWorldMesh_OccluderRevision() )
+		{
+			s_Nodes.RemoveAll();
+			s_Faces.SetCount( count );
+			s_Scores.SetCount( count );
+			for ( int i = 0; i < count; ++i )
+			{
+				const WorldOccluder_t &wall = walls[i];
+				OccFace_t face = { wall.vecCenter, wall.flArea, wall.vecNormal, i };
+				s_Faces[i] = face;
+			}
+			BuildNode( walls, 0, count, 0 );
+			s_OccluderRevision = DeferredWorldMesh_OccluderRevision();
+		}
+		V_memset( s_Scores.Base(), 0, s_Scores.Count() * sizeof( float ) );
+		for ( int n = 0; n < s_Nodes.Count(); )
+		{
+			const OccNode_t &node = s_Nodes[n];
+			// Solid angle <= area / distance^2. Allow a margin for normalization.
+			const float nearSq = CalcSqrDistanceToAABB( node.mins, node.maxs, origin );
+			if ( nearSq > distanceSq || nearSq * 0.00145f > node.area || R_CullBox( node.mins, node.maxs, frustum ) )
+			{
+				n = node.skip;
+				continue;
+			}
+			for ( int j = node.begin; j < node.end; ++j )
+			{
+				const OccFace_t &face = s_Faces[j];
+				s_Scores[face.id] = WallScore( face.center, face.normal, face.area, walls[face.id], origin, distanceSq, frustum );
+			}
+			++n;
+		}
+	}
+	// Preserve the order and tie breaking of the exhaustive quickselect.
+	int mismatches = 0;
+	for ( int i = 0; i < count; ++i )
+	{
+		float score = mode ? s_Scores[i] : 0;
+		if ( mode != 1 )
+		{
+			const WorldOccluder_t &o = walls[i];
+			const float exact = WallScore( o.vecCenter, o.vecNormal, o.flArea, o, origin, distanceSq, frustum );
+			if ( mode == 2 && score != exact )
+				++mismatches;
+			score = exact;
+		}
+		if ( score > 0 )
+		{
+			OccPick_t pick = { score, i };
+			picks.AddToTail( pick );
+		}
+	}
+	if ( mode == 2 && ( mismatches > 0 || gpGlobals->framecount % 60 == 0 ) )
+		Msg( "[occlusion-index] candidates=%d/%d mismatches=%d\n", picks.Count(), count, mismatches );
 }
 
 void DeferredOcclusion_Setup( const CViewSetup &view )
@@ -354,6 +502,7 @@ void DeferredOcclusion_Setup( const CViewSetup &view )
 	if ( s_nFrame == gpGlobals->framecount && view.origin == s_vecOrigin && view.angles == s_angView
 		&& fabsf( view.fov - s_flFov ) <= 1e-3f && fabsf( view.m_flAspectRatio - s_flAspect ) <= 1e-3f )
 		return;
+	const bool wasValid = s_bValid;
 	s_nFrame = gpGlobals->framecount;
 	s_bValid = false;
 	if ( !r_deferred_occlusion.GetBool() || view.m_bOrtho )
@@ -367,7 +516,24 @@ void DeferredOcclusion_Setup( const CViewSetup &view )
 	const double flStart = Plat_FloatTime();
 
 	VMatrix matWorldToView, matViewToProj, matWorldToPixels;
+	const VMatrix previous = s_matWorldToProj;
 	render->GetMatricesForView( view, &matWorldToView, &matViewToProj, &s_matWorldToProj, &matWorldToPixels );
+	// Only static BSP polygons enter the buffer. Preserve it across repeated
+	// identical projections. A second view, jitter, or a rebuild invalidates it.
+	static unsigned int lastRevision = 0;
+	static float lastDistance;
+	static int lastMax;
+	if ( wasValid && !r_deferred_occlusion_debug.GetBool() && r_deferred_occlusion_index.GetInt() == 1 &&
+		lastRevision == DeferredWorldMesh_OccluderRevision() && lastMax == r_deferred_occlusion_max.GetInt() &&
+		lastDistance == r_deferred_occlusion_distance.GetFloat() && s_vecOrigin == view.origin && s_angView == view.angles &&
+		s_flAspect == view.m_flAspectRatio && s_flFov == view.fov && !memcmp( &previous, &s_matWorldToProj, sizeof( VMatrix ) ) )
+	{
+		s_bValid = true;
+		return;
+	}
+	lastDistance = r_deferred_occlusion_distance.GetFloat();
+	lastMax = r_deferred_occlusion_max.GetInt();
+	lastRevision = DeferredWorldMesh_OccluderRevision();
 	s_vecOrigin = view.origin;
 	s_angView = view.angles;
 	s_flFov = view.fov;
@@ -383,28 +549,7 @@ void DeferredOcclusion_Setup( const CViewSetup &view )
 		: ( ( view.height > 0 ) ? (float)view.width / (float)view.height : 1.0f );
 	Frustum_t viewFrustum;
 	GeneratePerspectiveFrustum( view.origin, view.angles, OCC_NEAR, Max( flMaxDist, OCC_NEAR + 1.0f ), view.fov, flAspect, viewFrustum );
-	for ( int i = 0; i < nOccluders; i++ )
-	{
-		const WorldOccluder_t &o = pOccluders[i];
-		const Vector vecTo = o.vecCenter - view.origin;
-		const float flFacing = -DotProduct( vecTo, o.vecNormal );
-		if ( flFacing <= 4.0f )
-			continue;
-		const float flDistSqr = vecTo.LengthSqr();
-		if ( flDistSqr > flMaxDistSqr )
-			continue;
-		if ( R_CullBox( o.vecMins, o.vecMaxs, viewFrustum ) )
-			continue;
-		// (squared solid angle proxy: avoids sqrtf per occluder; 0.0015^2 = 2.25e-6)
-		const float flAF = o.flArea * flFacing;
-		const float flD2 = Max( flDistSqr, 1.0f );
-		const float flScoreSqr = ( flAF * flAF ) / ( flD2 * flD2 * flD2 );
-		if ( flScoreSqr < 2.25e-6f )
-			continue;
-		OccPick_t &pick = s_Picks[ s_Picks.AddToTail() ];
-		pick.flScore = flScoreSqr;
-		pick.iOccluder = i;
-	}
+	PickWalls( pOccluders, nOccluders, view.origin, flMaxDistSqr, viewFrustum, s_Picks );
 	const int nMax = r_deferred_occlusion_max.GetInt();
 	if ( s_Picks.Count() > nMax && nMax > 0 )
 	{
@@ -1018,6 +1163,9 @@ public:
 private:
 	void Reset()
 	{
+		s_Nodes.Purge();
+		s_Faces.Purge();
+		s_Scores.Purge();
 		s_WorldLeaves.Purge();
 		s_HiddenLeaves.Purge();
 		s_nLeavesReadState = 0;

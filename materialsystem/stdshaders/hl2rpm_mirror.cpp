@@ -10,13 +10,14 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "deferred_local_probe.h"
 #include "hl2rpm_pbr.h"
 
 #include "defconstruct_vs30.inc"
 #include "hl2rpm_mirror_ps30.inc"
 
 ConVar r_deferred_reflections( "r_deferred_reflections", "1", FCVAR_ARCHIVE,
-	"Unified PBR Specular IBL + 2-Tier Depth-Pyramid SSR reflections (0 = IBL only)" );
+	"Screen-space reflection rays. IBL and planar puddle reflections are controlled independently." );
 static ConVar r_deferred_reflections_room( "r_deferred_reflections_room", "0.38", 0,
 	"Indoor specular IBL intensity scale when no local env_cubemap is active", true, 0.0f, true, 2.0f );
 static ConVar r_deferred_reflections_strength( "r_deferred_reflections_strength", "1.0", FCVAR_ARCHIVE,
@@ -29,6 +30,8 @@ static ConVar r_deferred_ssr_max_roughness( "r_deferred_ssr_max_roughness", "0.2
 	"Maximum perceptual roughness that traces Half-Res Glossy SSR (higher uses 360° EnvProbe IBL)", true, 0.12f, true, 0.85f );
 static ConVar r_deferred_ssr_mirror_roughness( "r_deferred_ssr_mirror_roughness", "0.14", 0,
 	"Perceptual roughness threshold for Tier 1 Full-Res crisp mirror/puddle SSR", true, 0.04f, true, 0.30f );
+static ConVar r_deferred_pcc_debug( "r_deferred_pcc_debug", "0", 0,
+	"Local probe visualization: 1 = reflected radiance, 2 = projected box coverage", true, 0, true, 2 );
 static ConVar r_deferred_ibl_local_cubemap( "r_deferred_ibl_local_cubemap", "1", FCVAR_ARCHIVE,
 	"Blend local env_cubemap reflections indoors where sky visibility is low" );
 
@@ -58,6 +61,55 @@ bool HL2RPM_GetSkySeenConstants( float *pLightDir4, float *pParams4 )
 static FORCEINLINE float MirClamp01( float x ) { return ( x < 0.0f ) ? 0.0f : ( ( x > 1.0f ) ? 1.0f : x ); }
 static FORCEINLINE float MirSmooth01( float x ) { x = MirClamp01( x ); return x * x * ( 3.0f - 2.0f * x ); }
 static FORCEINLINE float MirRemap01( float x, float a, float b ) { return MirClamp01( ( x - a ) / ( b - a ) ); }
+
+void CommitDeferredEnvironment( IShaderDynamicAPI *pShaderAPI, bool combined, bool local )
+{
+	const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+	const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+	const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
+	const giData_t &gi = GetDeferredExt()->GetGIData();
+	// c1..c3: Fallback Sky Zenith, Sky Horizon, Ground bounce + Local Cubemap exposure scale in c1.w
+	const float flSkyBoost = GetGISkyBoost( gi, w );
+	const float flEnvScale = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.05f, 1.35f ) : 0.75f;
+	float c1[4] = { 0.45f, 0.52f, 0.62f, flEnvScale * 0.65f };
+	float c2[4] = { 0.55f, 0.58f, 0.62f, 0.0f };
+	float c3[4] = { 0.14f, 0.14f, 0.14f, 0.0f };
+	if ( light.bEnabled )
+	{
+		for ( int i = 0; i < 3; i++ )
+		{
+			c1[i] = light.ambh[i] * flSkyBoost;
+			c2[i] = ( light.ambh[i] * 0.6f + light.ambl[i] * 0.4f ) * flSkyBoost * 1.15f;
+			c3[i] = ( light.ambl[i] * flSkyBoost + light.diff[i] * 0.25f ) * 0.20f;
+		}
+	}
+	// c4: Indoor ambient fallback RGB + w = IBL mode (0 = none, 1 = SkyIBL only, 2 = live 360° EnvProbe IBL!)
+	const float flRoomScale = r_deferred_reflections_room.GetFloat();
+	const float flIndoorFloor = Max( ao.vecApply.y, 0.08f );
+	ITexture *pEnvProbeCheck = GetDeferredExt()->IsEnvProbeValid() ? GetDeferredExt()->GetTexture_EnvIBL() : NULL;
+	const bool bEnvProbeValid = ( pEnvProbeCheck != NULL && !pEnvProbeCheck->IsError() );
+	ITexture *pSkyIBLCheck = GetDeferredExt()->GetTexture_SkyIBL();
+	const bool bSkyIBLValid = ( pSkyIBLCheck != NULL && !pSkyIBLCheck->IsError() );
+	float c4[4] = {
+		Max( ( c1[0] * 0.40f + c3[0] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
+		Max( ( c1[1] * 0.40f + c3[1] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
+		Max( ( c1[2] * 0.40f + c3[2] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
+		bEnvProbeValid ? 2.0f : ( bSkyIBLValid ? 1.0f : 0.0f )
+	};
+	if ( combined )
+	{
+		c4[3] = clamp( gi.vecParams2.x, 0.0f, 1.0f );
+		const float settings[4] = { r_deferred_reflections_strength.GetFloat(), r_deferred_reflections_glass_f0.GetFloat(),
+			c1[3], local ? 1.0f : 0.0f };
+		pShaderAPI->SetPixelShaderConstant( 100, c4, 1, true );
+		pShaderAPI->SetPixelShaderConstant( 101, settings, 1, true );
+		return;
+	}
+	pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
+	pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
+}
 
 BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 	BEGIN_SHADER_PARAMS
@@ -93,7 +145,7 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 		return 0;
 	}
 
-	SHADER_DRAW
+	HL2RPM_EXTENDED_DRAW
 	{
 		const int iPass = clamp( params[PASS]->GetIntValue(), 0, 2 );
 
@@ -132,7 +184,15 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER8, true ); // _rt_hl2rpm_ssr_blur (FP16)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER8, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER9, true ); // Local env_cubemap (when active)
-				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
+				// A map may contain both FP16 time slots and LDR BSP probes.
+				// Use the bound texture's format for decoding in the shader.
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER9, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER10, true ); // _rt_hl2rpm_puddle_refl (Linear FP16 HDR)
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER10, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER11, true ); // _rt_hl2rpm_ssgi_denoised (Quarter-Res FP16 fused SSGI!)
@@ -202,20 +262,21 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 
 			ITexture *pPuddleRefl = GetDeferredExt()->GetTexture_PuddleRefl();
 			const Vector4D &vecPuddlePlane = GetDeferredExt()->GetPuddlePlanarParams();
-			const bool bPuddleValid = ( pPuddleRefl != NULL && !pPuddleRefl->IsError() && vecPuddlePlane.y > 0.5f );
+			const bool bPuddleTarget = pPuddleRefl != NULL && !pPuddleRefl->IsError();
 
 			ITexture *pSSGIDen = GetDeferredExt()->GetTexture_SSGIDenoised();
 			const bool bFusedSSGI = ( iPass == 2 ) && gi.bEnabled && gi.vecParams0.x > 0.001f && gi.vecParams2.z < 0.5f
 				&& pSSGIDen != NULL && !pSSGIDen->IsError() && bHaveDepthMip;
 			const bool bForceNoSSR = ( params[FORCESSR]->GetIntValue() == 0 );
 			const bool bDoSSR = ( iPass == 2 ) && !bForceNoSSR && r_deferred_reflections.GetBool() && bHaveDepthMip && ( iSSRSteps > 0 );
-			const bool bHavePuddleRefl = ( iPass == 2 ) && bPuddleValid;
+			const bool bHavePuddleRefl = ( iPass == 2 ) && bPuddleTarget;
 			const float flAerialDensity = Max( w.vecSkyHorizon.w, 0.0f );
 			const bool bFuseFog = ( iPass == 2 ) && ( params[FUSEFOG]->GetIntValue() != 0 )
 				&& ( w.vecDebug.x <= 0.5f ) && ( ( w.vecFogParams.x > 0.0f ) || ( flAerialDensity > 0.0f ) );
 
+			const deferredLocalProbe_t &probe = GetDeferredExt()->GetLocalProbe();
 			ITexture *pLocalCube = ( iPass == 2 && r_deferred_ibl_local_cubemap.GetBool() )
-				? GetDeferredExt()->GetTexture_LocalCubemap() : NULL;
+				? probe.pA : NULL;
 			const bool bHasLocalCube = ( pLocalCube != NULL && !pLocalCube->IsError() );
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
@@ -227,6 +288,7 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_PUDDLE, bHavePuddleRefl ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_SSGI, bFusedSSGI ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_FOG, bFuseFog ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( PACKED_DEPTH, iPass == 2 && ao.bEnabled && ao.vecParams1.w > 0.5f ? 1 : 0 );
 			SET_DYNAMIC_PIXEL_SHADER( hl2rpm_mirror_ps30 );
 
 			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
@@ -317,7 +379,15 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER8, TEXTURE_BLACK );
 
 				if ( bHasLocalCube )
+				{
 					BindTexture( SHADER_SAMPLER9, pLocalCube );
+					BindTexture( SHADER_SAMPLER13, probe.pB ? probe.pB : pLocalCube );
+					const deferredProbeSample_t &from = probe.previous;
+					BindTexture( SHADER_SAMPLER14, from.pA ? from.pA : pLocalCube );
+					BindTexture( SHADER_SAMPLER15, from.pB ? from.pB : pLocalCube );
+					CommitDeferredProbe( pShaderAPI, 48, probe, r_deferred_pcc_debug.GetInt() );
+					CommitDeferredProbe( pShaderAPI, 52, from, r_deferred_pcc_debug.GetInt() );
+				}
 
 				if ( bHavePuddleRefl )
 					BindTexture( SHADER_SAMPLER10, pPuddleRefl );
@@ -335,39 +405,7 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER12, TEXTURE_BLACK );
 			}
 
-			// c1..c3: Fallback Sky Zenith, Sky Horizon, Ground bounce + Local Cubemap exposure scale in c1.w
-			const float flSkyBoost = GetGISkyBoost( gi, w );
-			const float flEnvScale = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.05f, 1.35f ) : 0.75f;
-			float c1[4] = { 0.45f, 0.52f, 0.62f, flEnvScale * 0.65f };
-			float c2[4] = { 0.55f, 0.58f, 0.62f, 0.0f };
-			float c3[4] = { 0.14f, 0.14f, 0.14f, 0.0f };
-			if ( light.bEnabled )
-			{
-				for ( int i = 0; i < 3; i++ )
-				{
-					c1[i] = light.ambh[i] * flSkyBoost;
-					c2[i] = ( light.ambh[i] * 0.6f + light.ambl[i] * 0.4f ) * flSkyBoost * 1.15f;
-					c3[i] = ( light.ambl[i] * flSkyBoost + light.diff[i] * 0.25f ) * 0.20f;
-				}
-			}
-			pShaderAPI->SetPixelShaderConstant( 1, c1, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
-			pShaderAPI->SetPixelShaderConstant( 3, c3, 1, true );
-
-			// c4: Indoor ambient fallback RGB + w = IBL mode (0 = none, 1 = SkyIBL only, 2 = live 360° EnvProbe IBL!)
-			const float flRoomScale = r_deferred_reflections_room.GetFloat();
-			const float flIndoorFloor = Max( ao.vecApply.y, 0.08f );
-			ITexture *pEnvProbeCheck = GetDeferredExt()->IsEnvProbeValid() ? GetDeferredExt()->GetTexture_EnvIBL() : NULL;
-			const bool bEnvProbeValid = ( pEnvProbeCheck != NULL && !pEnvProbeCheck->IsError() );
-			ITexture *pSkyIBLCheck = GetDeferredExt()->GetTexture_SkyIBL();
-			const bool bSkyIBLValid = ( pSkyIBLCheck != NULL && !pSkyIBLCheck->IsError() );
-			const float c4[4] = {
-				Max( ( c1[0] * 0.40f + c3[0] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
-				Max( ( c1[1] * 0.40f + c3[1] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
-				Max( ( c1[2] * 0.40f + c3[2] * 0.60f ) * flRoomScale * ( 0.65f + flIndoorFloor ), 0.004f ),
-				bEnvProbeValid ? 2.0f : ( bSkyIBLValid ? 1.0f : 0.0f )
-			};
-			pShaderAPI->SetPixelShaderConstant( 4, c4, 1, true );
+			CommitDeferredEnvironment( pShaderAPI, false, bHasLocalCube );
 
 			// c5: Main camera forward xyz (exact WriteDepth basis!) + w = camera SkyVis fallback for viewmodels
 			const float *pFwd = GetDeferredExt()->GetForwardBase();
@@ -410,11 +448,11 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 			};
 			pShaderAPI->SetPixelShaderConstant( 13, c13, 1, true );
 
-			// c14..c17: World -> Planar Puddle Reflection UV matrix; c18: (planeZ, valid, invW, invH)
+			// c14..c17: World -> Planar Puddle Reflection UV matrix; c18: (planeZ, reflection weight, invW, invH)
 			pShaderAPI->SetPixelShaderConstant( 14, GetDeferredExt()->GetPuddleReflWorldToTexBase(), 4, true );
 			const float c18[4] = {
 				vecPuddlePlane.x,
-				bPuddleValid ? 1.0f : 0.0f,
+				bPuddleTarget ? vecPuddlePlane.y : 0.0f,
 				vecPuddlePlane.z,
 				vecPuddlePlane.w
 			};
@@ -561,6 +599,8 @@ BEGIN_VS_SHADER( HL2RPM_MIRROR, "" )
 				pShaderAPI->SetPixelShaderConstant( 45, c45, 1, true );
 				pShaderAPI->SetPixelShaderConstant( 46, c46, 1, true );
 				pShaderAPI->SetPixelShaderConstant( 47, c47, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 56, w.vecPanorama.Base(), 1, true );
+				pShaderAPI->SetPixelShaderConstant( 57, w.vecMapFog[0].Base(), 4, true );
 			}
 		}
 

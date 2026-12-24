@@ -19,7 +19,7 @@
 // (a floating block, a high hall roof) is seen through the gaps around it, so
 // deferred_ssao_ps30 takes the wide one for covers high over the point.
 //
-// The disk is sampled densely (192 taps, Vogel, weights falling smoothly to
+// The disk is sampled densely (up to 128 taps, Vogel, weights falling smoothly to
 // zero at its rim - with a hard rim every wall entering the disk drew a
 // polygonal step) once per render of the rain map, in world space: the result
 // is smooth and the same every frame. The 25 binary taps per pixel it replaces
@@ -30,10 +30,10 @@
 
 #include "common_ps_fxc.h"
 
-sampler sRaw		: register( s0 );	// raw top-down depth (1024x1024), point sampled
+sampler sRaw		: register( s0 );	// raw top-down depth, point sampled
 
 const float4 g_vecParams	: register( c0 );	// x this map's texel / 4 (uv), y depth range (units), z disk radius (uv), w lowest level allowed below the own top (depth units)
-const float4 g_vecLevels	: register( c1 );	// x cover softness (units), y cover height (units): taller covers hide the sky
+const float4 g_vecLevels	: register( c1 );	// x cover softness (units), y cover height (units): taller covers hide the sky, z tap count, w normalization
 
 struct PS_INPUT
 {
@@ -41,7 +41,24 @@ struct PS_INPUT
 };
 
 static const int NUM_TAPS_LOW = 32;
-static const int NUM_TAPS = 128;
+// Four consecutive golden-angle directions. Rotate the basis once per
+// group instead of evaluating sincos for each of the two radii and levels.
+static const float4 kCos = float4( 1, -0.737368878, 0.087425725, 0.608438860 );
+static const float4 kSin = float4( 0, 0.675490294, -0.996171041, 0.793600752 );
+float2 RotateQuartet( float2 d )
+{
+	return d * -0.984713485 + d.yx * float2( 0.174181951, -0.174181951 );
+}
+float4 DiskDepths( float2 uv, float2 basis, float4 r2 )
+{
+	float4 reach = sqrt( r2 );
+	float4 u = uv.x + reach * ( basis.x * kCos - basis.y * kSin );
+	float4 v = uv.y + reach * ( basis.x * kSin + basis.y * kCos );
+	return float4( tex2Dlod( sRaw, float4( u.x, v.x, 0, 0 ) ).r,
+		tex2Dlod( sRaw, float4( u.y, v.y, 0, 0 ) ).r,
+		tex2Dlod( sRaw, float4( u.z, v.z, 0, 0 ) ).r,
+		tex2Dlod( sRaw, float4( u.w, v.w, 0, 0 ) ).r );
+}
 static const float VOID_DEPTH = 0.99999;
 
 float4 main( const PS_INPUT In ) : COLOR
@@ -98,45 +115,35 @@ float4 main( const PS_INPUT In ) : COLOR
 	// the lowest level around (void doesn't count, and not much below the own top: a pit
 	// or the end of the map nearby doesn't make the ground under a cover a cellar)
 	float dLow = dSelf;
+	const float4 offsets = float4( 0.5, 1.5, 2.5, 3.5 );
+	float2 basis = float2( radius, 0 );
 	[loop]
-	for ( int i = 0; i < NUM_TAPS_LOW; i++ )
+	for ( int i = 0; i < NUM_TAPS_LOW; i += 4 )
 	{
-		float2 dir;
-		sincos( i * 2.39996323, dir.y, dir.x );
-		const float2 off = dir * ( radius * sqrt( ( i + 0.5 ) / NUM_TAPS_LOW ) );
-		const float d = tex2Dlod( sRaw, float4( uv + off, 0, 0 ) ).x;
-		if ( d < VOID_DEPTH )
-			dLow = max( dLow, d );
+		float4 d = DiskDepths( uv, basis, ( offsets + i ) / NUM_TAPS_LOW );
+		d = ( d < VOID_DEPTH ) ? d : 0.0;
+		dLow = max( dLow, max( max( d.x, d.y ), max( d.z, d.w ) ) );
+		basis = RotateQuartet( basis );
 	}
 	dLow = min( dLow, dSelf + g_vecParams.w );
 
-	// open part of the disk at the own top and at the lowest level: a tap is covered when
-	// its top is higher than the level by more than g_vecLevels.y (soft over .x)
 	float openTop = 0.0;
 	float openLow = 0.0;
-	float wsum = 0.0;
+	float gain = range / g_vecLevels.x;
+	float intercept = 1.0 + g_vecLevels.y / g_vecLevels.x;
+	float invTaps = 1.0 / g_vecLevels.z;
+	basis = float2( radius, 0 );
 	[loop]
-	for ( int j = 0; j < NUM_TAPS; j++ )
+	for ( int j = 0; j < (int)g_vecLevels.z; j += 4 )
 	{
-		float2 dir;
-		sincos( j * 2.39996323, dir.y, dir.x );
-		const float r = sqrt( ( j + 0.5 ) / NUM_TAPS );
-		const float d = tex2Dlod( sRaw, float4( uv + dir * ( radius * r ), 0, 0 ) ).x;
-		// (nearer taps weigh more, down to nothing at the rim)
-		const float w = ( 1.0 - r * r ) * ( 1.0 - r * r );
-		if ( d >= VOID_DEPTH )
-		{
-			// Outside the sealed BSP hull: outdoor tops still see open sky, but under a
-			// roof void behind an outer map wall must NOT leak sky light through the wall.
-			openTop += w;
-		}
-		else
-		{
-			// height of the tap's top above the level = ( level depth - tap depth ) * range
-			openTop += w * saturate( ( g_vecLevels.y - ( dSelf - d ) * range ) / g_vecLevels.x + 1.0 );
-			openLow += w * saturate( ( g_vecLevels.y - ( dLow - d ) * range ) / g_vecLevels.x + 1.0 );
-		}
-		wsum += w;
+		float4 r2 = ( offsets + j ) * invTaps;
+		float4 w = ( 1.0 - r2 ) * ( 1.0 - r2 );
+		float4 d = DiskDepths( uv, basis, r2 );
+		// Void behind an outer wall is open at the top but cannot
+		// contribute to indoor visibility under cover.
+		openTop += dot( w, saturate( intercept + ( d - dSelf ) * gain ) );
+		openLow += dot( w, ( d < VOID_DEPTH ) ? saturate( intercept + ( d - dLow ) * gain ) : 0.0 );
+		basis = RotateQuartet( basis );
 	}
 
 	// openLow is used under covers: if no ground significantly below dNearHigh exists anywhere in
@@ -144,5 +151,5 @@ float4 main( const PS_INPUT In ) : COLOR
 	// itself and openLow jumped to 1.0 - lighting up the middle of ceilings under thin roofs;
 	// using dNearHigh preserves openLow on open ground right outside a roof edge for smooth bilinear)
 	const float hasLower = saturate( ( ( dLow - dNearHigh ) * range - 24.0 ) / 24.0 );
-	return float4( openTop / wsum, ( openLow * hasLower ) / wsum, dSelf, dLow );
+	return float4( openTop * g_vecLevels.w, ( openLow * hasLower ) * g_vecLevels.w, dSelf, dLow );
 }
