@@ -510,6 +510,22 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 verify_cavity({**good, **change})
 
+    def test_inactive_aa_targets_are_released(self):
+        from check_meridian import verify_aa_cache
+        empty = "[aa-cache] hist=00 depth=0 smaa=00\n"
+        smaa = "[aa-cache] hist=00 depth=0 smaa=11\n"
+        taa = "[aa-cache] hist=11 depth=0 smaa=00\n"
+        ldr = "[aa-cache] hist=11 depth=1 smaa=00\n"
+        for mode in (0, 1):
+            verify_aa_cache(smaa + empty, "fx", mode, 1)
+        verify_aa_cache(taa + smaa, "smaa", 2, 1)
+        verify_aa_cache(ldr, "ldr", 3, 0)
+        verify_aa_cache(taa, "taa", 4, 1)
+        for log, mode in ((smaa, 0), (taa, 1), (empty, 2), (ldr, 3),
+                          (taa.replace("11", "10"), 4), ("", 0)):
+            with self.assertRaises(ValueError):
+                verify_aa_cache(log, "retained", mode, 1)
+
     def test_temporal_history_tracks_the_actual_mode(self):
         from check_meridian import aa_layout
         for mode in (0, 1, 2):

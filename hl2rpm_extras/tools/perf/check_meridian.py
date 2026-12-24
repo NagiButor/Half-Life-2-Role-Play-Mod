@@ -762,6 +762,15 @@ def aa_layout(mode, scale, hdr, motion, upsample, width, height):
             int(temporal and not hdr), int(temporal and hdr and motion))
 
 
+def verify_aa_cache(block, tag, mode, hdr):
+    """Check actual named textures, including those still held by cached materials."""
+    readings = re.findall(r"\[aa-cache\] hist=([01]{2}) depth=([01]) smaa=([01]{2})", block)
+    require(readings, f"Missing AA texture cache diagnostics at {tag}")
+    expected = ("11" if mode >= 3 else "00", str(int(mode >= 3 and not hdr)),
+                "11" if mode == 2 else "00")
+    require(readings[-1] == expected, f"{tag} expected AA textures {expected}, got {readings[-1]}")
+
+
 def measure_aa_modes(images, log, route, width, height):
     from PIL import ImageStat
 
@@ -782,6 +791,7 @@ def measure_aa_modes(images, log, route, width, height):
         require(len(samples) >= 2, f"Missing AA diagnostics at {tag}")
         actual = tuple(map(int, samples[-1]))
         require(expected == actual, f"{tag} expected {expected}, got {actual}")
+        verify_aa_cache(by_tag[tag], tag, actual[1], int(options["r_hl2rpm_hdr_scene"]))
         stats = ImageStat.Stat(images[tag].convert("L"))
         if options.get("r_deferred_taa_debug") == "1":
             # At rest the vectors should be nearly black. In particular, an

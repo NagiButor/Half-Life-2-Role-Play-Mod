@@ -27,6 +27,7 @@ void DeferredPostFX_Shutdown();	// the client goes away: the procedural texture 
 
 // new map: the eye starts adapted to the first frame
 void DeferredPostFX_Reset();
+void DeferredPostFX_SetSMAAInputs( ITexture *edges, ITexture *blend );
 void DeferredPostFX_ResetTAA();
 
 // Linear FP16 HDR Temporal Anti-Aliasing (TAA):

@@ -1393,6 +1393,28 @@ bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 // and shares the main backbuffer D24S8 stencil buffer to skip pass-1 weight search on non-edge pixels.
 // Returns false if RTs, LUT VTFs, shader, or viewport dimensions do not match so caller falls back to FXAA.
 //-----------------------------------------------------------------------------
+// Named texture variables own references. A cached weight or blend
+// material must not keep the full-size targets alive when SMAA is off.
+static void SetSMAAInput( IMaterial *material, const char *name, ITexture *target )
+{
+	if ( !IsOk( material ) )
+		return;
+	bool found = false;
+	IMaterialVar *var = material->FindVar( name, &found, false );
+	if ( !found || !var )
+		return;
+	if ( target )
+		var->SetTextureValue( target );
+	else
+		var->SetUndefined();
+}
+
+void DeferredPostFX_SetSMAAInputs( ITexture *edges, ITexture *blend )
+{
+	SetSMAAInput( g_pMatSMAAWeight, "$edgetexture", edges );
+	SetSMAAInput( g_pMatSMAABlend, "$blendtexture", blend );
+}
+
 static bool EnsureSMAAMaterials()
 {
 	if ( !g_bSMAATried )

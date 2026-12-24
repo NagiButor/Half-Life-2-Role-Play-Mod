@@ -8738,6 +8738,10 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 				r_deferred_aa.GetInt(), s_nResolvedAA, worldView.width, worldView.height,
 				history ? history->GetActualWidth() : 0, history ? history->GetActualHeight() : 0,
 				GetDefRT_TAADepthPrev() ? 1 : 0, spec && spec->GetImageFormat() == IMAGE_FORMAT_RGBA16161616 ? 1 : 0 );
+			Msg( "[aa-cache] hist=%d%d depth=%d smaa=%d%d\n",
+				materials->IsTextureLoaded( "_rt_hl2rpm_taa_hist0" ), materials->IsTextureLoaded( "_rt_hl2rpm_taa_hist1" ),
+				materials->IsTextureLoaded( "_rt_hl2rpm_taa_depth_prev" ), materials->IsTextureLoaded( "_rt_hl2rpm_smaa_edges" ),
+				materials->IsTextureLoaded( "_rt_hl2rpm_smaa_blend" ) );
 		}
 	}
 

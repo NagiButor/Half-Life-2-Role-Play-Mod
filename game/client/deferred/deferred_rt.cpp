@@ -15,6 +15,7 @@
 #include "hl2rpm_gpuprof_d3d.h"
 #endif
 
+extern void DeferredWaterTargets_Invalidate();
 extern void InitTerminalScreenRT();
 extern void InitLockpickRT( IMaterialSystem *pMatSys = NULL );
 
@@ -139,11 +140,12 @@ static void OnRenderScaleChanged( IConVar *var, const char *pOldValue, float flO
 		return;
 	RequestDeferredRTRefresh( true );
 }
-// Only TAA needs frame history. Switching modes within the spatial or
-// temporal family does not require a device allocation.
+// FXAA and the unfiltered path need no AA scratch memory. TAA and
+// compact TAA share both histories. Only SMAA needs the two edge passes.
 static void OnAAModeChanged( IConVar *var, const char *, float oldValue )
 {
-	if ( ( static_cast<ConVar *>( var )->GetInt() >= 3 ) != ( oldValue >= 3.0f ) )
+	const int mode = static_cast<ConVar *>( var )->GetInt();
+	if ( clamp( mode, 1, 3 ) != clamp( (int)oldValue, 1, 3 ) )
 		RequestDeferredRTRefresh( true );
 }
 ConVar r_deferred_aa( "r_deferred_aa", "3", FCVAR_ARCHIVE,
@@ -161,6 +163,7 @@ static ConVar r_deferred_taau( "r_deferred_taau", "1", FCVAR_ARCHIVE,
 static ConVar r_deferred_motion( "r_deferred_motion", "1", FCVAR_ARCHIVE,
 	"Per-object temporal reprojection for moving deferred entities", true, 0, true, 1, OnRenderScaleChanged );
 static bool g_bScreenRTsMotion = false;
+static bool g_bScreenRTsSMAA = false;
 static bool g_bScreenRTsTemporal = false;
 static bool g_bScreenRTsTAAU = false;
 static bool g_bRenderScaled = false;
@@ -370,6 +373,17 @@ void RequestDeferredRTRefresh( bool bFrameSetting )
 	g_bDeferredRTRefreshPending = true;
 }
 
+// Timings apply to explicit changes at a frame boundary only. Logging
+// synchronisation separately matters on queued D3D9: Lock may have to
+// wait for a whole outstanding frame before any target is touched.
+static ConVar r_deferred_resize_info( "r_deferred_resize_info", "0", 0,
+	"Measure render-thread sync and resource allocation during live changes" );
+struct DeferredRTTimes_t
+{
+	double lock, begin, scene, buffers, end, finish;
+};
+static DeferredRTTimes_t s_ResizeTimes;
+
 void ServiceDeferredRTRefresh()
 {
 	if ( g_bInDeferredRTInit )
@@ -401,8 +415,18 @@ void ServiceDeferredRTRefresh()
 		// Finish the preceding view before releasing anything it sampled.
 		const double started = Plat_FloatTime();
 		MaterialLock_t lock = materials->Lock();
+		s_ResizeTimes.lock = Plat_FloatTime();
 		InitDeferredRTs();
+		s_ResizeTimes.finish = Plat_FloatTime();
 		materials->Unlock( lock );
+		if ( r_deferred_resize_info.GetBool() )
+		{
+			const DeferredRTTimes_t &t = s_ResizeTimes;
+			Msg( "[rt-ms] sync=%.2f release=%.2f scene=%.2f other=%.2f submit=%.2f reset=%.2f unlock=%.2f\n",
+				( t.lock - started ) * 1000.0, ( t.begin - t.lock ) * 1000.0, ( t.scene - t.begin ) * 1000.0,
+				( t.buffers - t.scene ) * 1000.0, ( t.end - t.buffers ) * 1000.0, ( t.finish - t.end ) * 1000.0,
+				( Plat_FloatTime() - t.finish ) * 1000.0 );
+		}
 		ITexture *spot = g_tex_ShadowDepth_Proj[0];
 		ITexture *point = g_tex_ShadowDepth_DP[0];
 		Msg( "[deferred] Resize complete in %.1f ms, lamps %d/%d, cache %d/%d\n",
@@ -467,10 +491,19 @@ void InitDeferredRTs( bool bInitial )
 		&& g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT;
 	const bool objectMotion = temporal && g_bHDRScene && r_deferred_motion.GetBool() && SupportsObjectMotion();
 	const bool upsampleHistory = temporal && g_bRenderScaled && g_bHDRScene && r_deferred_taau.GetBool();
-	const bool bScreenRTs = bInitial || g_iFrameW != g_iScreenRTsW || g_iFrameH != g_iScreenRTsH
-		|| g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR
-		|| temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion
-		|| iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH;
+	// A mode change at a fixed resolution should not replace the scene,
+	// shadow caches, luminance or weather buffers. Native LDR is an
+	// exception: its offscreen scene is needed only for temporal AA.
+	const bool smaa = r_deferred_aa.GetInt() == 2 && iBackW > 0 && iBackH > 0;
+	const bool haveScene = g_bScreenRTsHDR || g_bScreenRTsScaled || g_bScreenRTsTemporal;
+	const bool wantScene = g_bHDRScene || g_bRenderScaled || temporal;
+	const bool backChanged = bInitial || iBackW != g_iScreenRTsBackW || iBackH != g_iScreenRTsBackH;
+	const bool bScaleModeChanged = g_bRenderScaled != g_bScreenRTsScaled;
+	const bool bScreenRTs = backChanged || bScaleModeChanged || g_iFrameW != g_iScreenRTsW || g_iFrameH != g_iScreenRTsH;
+	const bool sceneChanged = bScreenRTs || g_bHDRScene != g_bScreenRTsHDR || wantScene != haveScene;
+	const bool historyChanged = sceneChanged || temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU;
+	const bool motionChanged = bScreenRTs || objectMotion != g_bScreenRTsMotion;
+	const bool smaaChanged = backChanged || smaa != g_bScreenRTsSMAA;
 	if ( !bInitial && bScreenRTs )
 		DevMsg( "[deferred] screen render targets rebuilt for %d x %d (backbuffer %d x %d, scaled %d, hdr %d)\n",
 			g_iFrameW, g_iFrameH, iBackW, iBackH, g_bRenderScaled ? 1 : 0, g_bHDRScene ? 1 : 0 );
@@ -573,8 +606,34 @@ const ImageFormat fmt_gbuffer0 =
 	const unsigned int radBufferFlags	=		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 	const unsigned int radNormalFlags	=		TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET | TEXTUREFLAGS_POINTSAMPLE;
 
-	const bool bScaleModeChanged = ( g_bRenderScaled != g_bScreenRTsScaled || g_bHDRScene != g_bScreenRTsHDR
-		|| temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU || objectMotion != g_bScreenRTsMotion );
+	// The previous frame is drained under the material-system lock.
+	// Clear raw shader references and material variables before the last
+	// owner releases a target. Reuse named targets when merely resizing.
+	if ( historyChanged )
+	{
+		GetDeferredExt()->CommitTexture_TAA( NULL, NULL );
+		if ( temporal )
+		{
+			g_tex_TAAHist[0].Shutdown();
+			g_tex_TAAHist[1].Shutdown();
+			if ( !g_bHDRScene )
+				g_tex_TAADepthPrev.Shutdown();
+		}
+	}
+	if ( smaaChanged && !smaa )
+		DeferredPostFX_SetSMAAInputs( NULL, NULL );
+#if DEFCFG_LIGHTCTRL_PACKING && DEFCFG_DEFERRED_SHADING == 1
+	if ( motionChanged && !bInitial )
+		g_tex_Specular.Shutdown();
+#endif
+	// Native LDR bypasses the scene targets without changing the G-buffer.
+	// The atlas, GI and weather do not depend on the scene colour format.
+	if ( sceneChanged && !bInitial )
+	{
+		g_tex_Scene.Shutdown( !wantScene );
+		g_tex_SceneCopy.Shutdown( !wantScene );
+		g_tex_SceneHalf.Shutdown( !wantScene );
+	}
 	const bool bNeedLiteralDrop = !bInitial && bScreenRTs;
 	if ( bNeedLiteralDrop )
 	{
@@ -582,26 +641,18 @@ const ImageFormat fmt_gbuffer0 =
 		// so Source's texture manager destroys the old dimensions instead of handing back stale sizes.
 		if ( g_bRenderScaled || bScaleModeChanged )
 		{
-			g_tex_Scene.Shutdown();
-			g_tex_SceneCopy.Shutdown();
 			g_tex_Normals.Shutdown();
-			GetDeferredExt()->CommitTexture_TAA( NULL, NULL );
-			g_tex_TAAHist[0].Shutdown();
-			g_tex_TAAHist[1].Shutdown();
-			g_tex_TAADepthPrev.Shutdown();
 			g_tex_Lightaccum.Shutdown();
 			g_tex_Depth.Shutdown();
 #if ( DEFCFG_LIGHTCTRL_PACKING == 0 )
 			g_tex_LightCtrl.Shutdown();
 #elif DEFCFG_DEFERRED_SHADING == 1
 			g_tex_Albedo.Shutdown();
-			g_tex_Specular.Shutdown();
 #endif
 			for ( int i = 0; i < 2; i++ )
 				g_tex_VolumetricsBuffer[ i ].Shutdown();
 			for ( CTextureReference &layer : g_tex_ShaftLayers ) layer.Shutdown();
 		}
-		g_tex_SceneHalf.Shutdown();
 		g_tex_DepthMip.Shutdown();
 		g_tex_DepthQuarter.Shutdown();
 		g_tex_SSR.Shutdown();
@@ -623,6 +674,7 @@ const ImageFormat fmt_gbuffer0 =
 	}
 
 	materials->BeginRenderTargetAllocation();
+	s_ResizeTimes.begin = Plat_FloatTime();
 
 	shadowData_general_t generalShadowData;
 	const bool bPointShadowLegacy = r_deferred_shadowpoint_legacy.GetBool();
@@ -632,65 +684,88 @@ const ImageFormat fmt_gbuffer0 =
 		|| ( fmt_depthOrtho != g_fmtLastDepthOrtho )
 		|| ( r_deferred_radiosity.GetBool() != g_bLastRadiosity );
 
-	if ( bScreenRTs )
+	// Linear FP16 scene for HDR. Scaled and temporal LDR match the
+	// backbuffer format. All three cases share the main depth stencil.
+	if ( sceneChanged && wantScene )
 	{
-		g_iScreenRTsW = g_iFrameW;
-		g_iScreenRTsH = g_iFrameH;
-		g_bScreenRTsScaled = g_bRenderScaled;
-		g_bScreenRTsHDR = g_bHDRScene;
-		g_bScreenRTsTemporal = temporal;
-		g_bScreenRTsTAAU = upsampleHistory;
-		g_bScreenRTsMotion = objectMotion;
-		g_iScreenRTsBackW = iBackW;
-		g_iScreenRTsBackH = iBackH;
-
-		// HL2RPM: the 3D scene target & copy - Linear FP16 HDR (RGBA16F) when HDR scene is enabled
-		// (both at native 1.0x and <1.0x render scale), or backbuffer format when only render-scaled.
-		// Shares the backbuffer's depth-stencil surface (zero extra depth VRAM).
-		if ( g_bHDRScene || g_bRenderScaled || temporal )
+		const ImageFormat fmtScene = g_bHDRScene ? IMAGE_FORMAT_RGBA16161616F : materials->GetBackBufferFormat();
+		const unsigned int sceneFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
+		g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
+		g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+		g_tex_SceneHalf.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene_half", 2, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
+	}
+	if ( historyChanged )
+	{
+		if ( temporal )
 		{
 			const ImageFormat fmtScene = g_bHDRScene ? IMAGE_FORMAT_RGBA16161616F : materials->GetBackBufferFormat();
 			const unsigned int sceneFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
-			g_tex_Scene.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene", 1, fmtScene, MATERIAL_RT_DEPTH_SHARED, sceneFlags ) );
-			g_tex_SceneCopy.Init( CreateFrameSizedRT( "_rt_hl2rpm_scenecopy", 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
-			g_tex_SceneHalf.Init( CreateFrameSizedRT( "_rt_hl2rpm_scene_half", 2, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
-			if ( temporal )
+			// Keep the G-buffer, shading, CSM, weather and HDR scene at the
+			// selected render scale. Only the two colour/depth histories grow.
+			const char *histNames[] = { "_rt_hl2rpm_taa_hist0", "_rt_hl2rpm_taa_hist1" };
+			for ( int i = 0; i < 2; ++i )
 			{
-				// Keep the G-buffer, shading, CSM, weather and HDR scene at the
-				// selected render scale. Only the two colour/depth histories grow.
-				const char *histNames[] = { "_rt_hl2rpm_taa_hist0", "_rt_hl2rpm_taa_hist1" };
-				for ( int i = 0; i < 2; ++i )
-				{
-					g_tex_TAAHist[i].Init( upsampleHistory
-						? materials->CreateNamedRenderTargetTextureEx2( histNames[i], 128, 128,
-							RT_SIZE_FULL_FRAME_BUFFER, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags, 0 )
-						: CreateFrameSizedRT( histNames[i], 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
-				}
-				if ( g_tex_TAAHist[0].IsValid() )
-					Msg( "[deferred] temporal input %dx%d history %dx%d\n", g_iFrameW, g_iFrameH,
-						g_tex_TAAHist[0]->GetActualWidth(), g_tex_TAAHist[0]->GetActualHeight() );
+				g_tex_TAAHist[i].Init( upsampleHistory
+					? materials->CreateNamedRenderTargetTextureEx2( histNames[i], 128, 128,
+						RT_SIZE_FULL_FRAME_BUFFER, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags, 0 )
+					: CreateFrameSizedRT( histNames[i], 1, fmtScene, MATERIAL_RT_DEPTH_NONE, sceneFlags ) );
 			}
-		}
-		else
-		{
-			g_tex_Scene.Shutdown();
-			g_tex_SceneCopy.Shutdown();
-			g_tex_SceneHalf.Shutdown();
-		}
-		if ( !temporal )
-		{
-			GetDeferredExt()->CommitTexture_TAA( NULL, NULL );
-			g_tex_TAAHist[0].Shutdown();
-			g_tex_TAAHist[1].Shutdown();
+			if ( g_tex_TAAHist[0].IsValid() )
+				Msg( "[deferred] temporal input %dx%d history %dx%d\n", g_iFrameW, g_iFrameH,
+					g_tex_TAAHist[0]->GetActualWidth(), g_tex_TAAHist[0]->GetActualHeight() );
 		}
 		// FP16 history stores depth in alpha. LDR history requires a separate
 		// depth copy, including at native resolution.
 		if ( temporal && !g_bHDRScene )
 			g_tex_TAADepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_depth_prev", 1, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE,
 				TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE | TEXTUREFLAGS_RENDERTARGET ) );
-		else
-			g_tex_TAADepthPrev.Shutdown();
+	}
+	if ( historyChanged || motionChanged )
 		DeferredPostFX_ResetTAA();
+
+	if ( smaaChanged && smaa )
+	{
+		const unsigned int postFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
+		// HL2RPM (Phase 6): SMAA 1x edge and blending-weight targets (RGBA8888, sharing the main
+		// backbuffer D24S8 surface so pass 0 stamps stencil=1 on detected edges and pass 1 skips non-edges).
+		g_tex_SMAAEdges.Init( materials->CreateNamedRenderTargetTextureEx2(
+			"_rt_hl2rpm_smaa_edges", 128, 128,
+			RT_SIZE_FULL_FRAME_BUFFER,
+			IMAGE_FORMAT_RGBA8888,
+			MATERIAL_RT_DEPTH_SHARED,
+			postFlags, 0 ) );
+		g_tex_SMAABlend.Init( materials->CreateNamedRenderTargetTextureEx2(
+			"_rt_hl2rpm_smaa_blend", 128, 128,
+			RT_SIZE_FULL_FRAME_BUFFER,
+			IMAGE_FORMAT_RGBA8888,
+			MATERIAL_RT_DEPTH_SHARED,
+			postFlags, 0 ) );
+	}
+#if DEFCFG_LIGHTCTRL_PACKING && DEFCFG_DEFERRED_SHADING == 1
+	if ( motionChanged )
+	{
+		g_tex_Specular.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER3, 1,
+			fmt_gbuffer3,
+			MATERIAL_RT_DEPTH_NONE,
+			gbufferFlags ) );
+		if ( objectMotion && g_tex_Specular.IsValid() )
+			Msg( "[taa] material motion format %d (requested %d)\n", (int)g_tex_Specular->GetImageFormat(), (int)fmt_gbuffer3 );
+	}
+#endif
+	g_bScreenRTsHDR = g_bHDRScene;
+	g_bScreenRTsTemporal = temporal;
+	g_bScreenRTsTAAU = upsampleHistory;
+	g_bScreenRTsMotion = objectMotion;
+	g_bScreenRTsSMAA = smaa;
+	s_ResizeTimes.scene = Plat_FloatTime();
+
+	if ( bScreenRTs )
+	{
+		g_iScreenRTsW = g_iFrameW;
+		g_iScreenRTsH = g_iFrameH;
+		g_bScreenRTsScaled = g_bRenderScaled;
+		g_iScreenRTsBackW = iBackW;
+		g_iScreenRTsBackH = iBackH;
 
 		{
 			// Unconditional 32-bit RGBA8888 RT sharing the main backbuffer depth-stencil surface (0 extra depth VRAM):
@@ -699,20 +774,6 @@ const ImageFormat fmt_gbuffer0 =
 			const unsigned int postFlags = TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_RENDERTARGET;
 			g_tex_PostLDR.Init( materials->CreateNamedRenderTargetTextureEx2(
 				"_rt_hl2rpm_post_ldr", 128, 128,
-				RT_SIZE_FULL_FRAME_BUFFER,
-				IMAGE_FORMAT_RGBA8888,
-				MATERIAL_RT_DEPTH_SHARED,
-				postFlags, 0 ) );
-			// HL2RPM (Phase 6): SMAA 1x edge and blending-weight targets (RGBA8888, sharing the main
-			// backbuffer D24S8 surface so pass 0 stamps stencil=1 on detected edges and pass 1 skips non-edges).
-			g_tex_SMAAEdges.Init( materials->CreateNamedRenderTargetTextureEx2(
-				"_rt_hl2rpm_smaa_edges", 128, 128,
-				RT_SIZE_FULL_FRAME_BUFFER,
-				IMAGE_FORMAT_RGBA8888,
-				MATERIAL_RT_DEPTH_SHARED,
-				postFlags, 0 ) );
-			g_tex_SMAABlend.Init( materials->CreateNamedRenderTargetTextureEx2(
-				"_rt_hl2rpm_smaa_blend", 128, 128,
 				RT_SIZE_FULL_FRAME_BUFFER,
 				IMAGE_FORMAT_RGBA8888,
 				MATERIAL_RT_DEPTH_SHARED,
@@ -752,13 +813,6 @@ const ImageFormat fmt_gbuffer0 =
 			fmt_gbuffer2,
 			MATERIAL_RT_DEPTH_SHARED,
 			gbufferFlags ) );
-
-		g_tex_Specular.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER3, 1,
-			fmt_gbuffer3,
-			MATERIAL_RT_DEPTH_NONE,
-			gbufferFlags ) );
-		if ( objectMotion && g_tex_Specular.IsValid() )
-			Msg( "[taa] material motion format %d (requested %d)\n", (int)g_tex_Specular->GetImageFormat(), (int)fmt_gbuffer3 );
 #endif
 
 #if ( DEFCFG_DEFERRED_SHADING == 0 )
@@ -1265,7 +1319,26 @@ const ImageFormat fmt_gbuffer0 =
 
 
 
+	s_ResizeTimes.buffers = Plat_FloatTime();
 	materials->EndRenderTargetAllocation();
+	s_ResizeTimes.end = Plat_FloatTime();
+
+	// Destroy unused named targets outside Source's allocation batch.
+	// No more references may reach the following view.
+	if ( historyChanged && !temporal )
+	{
+		g_tex_TAAHist[0].Shutdown( true );
+		g_tex_TAAHist[1].Shutdown( true );
+	}
+	if ( historyChanged && ( !temporal || g_bHDRScene ) )
+		g_tex_TAADepthPrev.Shutdown( true );
+	if ( smaaChanged && !smaa )
+	{
+		g_tex_SMAAEdges.Shutdown( true );
+		g_tex_SMAABlend.Shutdown( true );
+	}
+	if ( smaaChanged && smaa )
+		DeferredPostFX_SetSMAAInputs( GetDefRT_SMAAEdges(), GetDefRT_SMAABlend() );
 
 	// Read back ACTUAL allocated surface sizes after EndRenderTargetAllocation() so shaders
 	// and viewports never exceed a target or sample stale UV extents on resolution changes.
@@ -1377,6 +1450,12 @@ const ImageFormat fmt_gbuffer0 =
 #endif
 	if ( !bInitial && bScreenRTs )
 		DeferredRTContentsInvalidated();
+	else if ( !bInitial && sceneChanged )
+	{
+		// The exposure meter and reflections depend on the radiance format.
+		DeferredPostFX_Reset();
+		DeferredWaterTargets_Invalidate();
+	}
 	g_bInDeferredRTInit = false;
 }
 
