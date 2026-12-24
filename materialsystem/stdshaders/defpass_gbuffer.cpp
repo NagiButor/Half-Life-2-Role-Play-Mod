@@ -19,6 +19,8 @@ static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0
 ConVar mat_hl2rpm_baked_active( "mat_hl2rpm_baked_active", "0", FCVAR_HIDDEN,
 	"Current level uses VRAD lightmaps and static prop lighting" );
 
+static ConVar r_deferred_generated_metal( "r_deferred_generated_metal", "1", 0,
+	"Recover legacy gloss masks and coated grates on automatically attached metallic maps", true, 0, true, 1 );
 static ConVar r_deferred_generated_ao( "r_deferred_generated_ao", "0.30", 0,
 	"Contrast of AO estimated from albedo on baked world surfaces (1 = original, 0 = material mean)", true, 0, true, 1 );
 static ConVar r_deferred_motion_sway( "r_deferred_motion_sway", "1", 0, "Include wind deformation in TAA reprojection" );
@@ -659,7 +661,10 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				// free here. Keep authored layers and non-model surfaces intact.
 				if ( bModel && bMRAOPass && PARM_VALID( info.iAgedPaint ) )
 					flBaseAlphaMaskMode = clamp( PARM_FLOAT( info.iAgedPaint ), 0.0f, 1.0f ) * 0.34f;
-				tmpBuf.SetPixelShaderConstant4( 2, flRough1, flRough2, flBumpMask, flBaseAlphaMaskMode );
+				// The source gloss map indicates polish, not raw metalness.
+				// Mixing at half strength prevents black chips where it is white.
+				tmpBuf.SetPixelShaderConstant4( 2, flRough1, flRough2,
+					bMRAOPass ? 0.5f * flBumpMask : flBumpMask, flBaseAlphaMaskMode );
 			}
 
 			// c10: selfIllum (rgb = tint, w = mode: 0=off, 1=baseAlpha, 2=sSelfIllumMask.r, 3=sEnvmapMask.a)
@@ -764,7 +769,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		{
 			const bool bPBROn = r_deferred_pbr.GetBool();
 			const bool bGlassMask = PARM_VALID( info.iGlassMask ) && PARM_SET( info.iGlassMask ) && r_deferred_glass_facades.GetBool();
-			const float flMetal = ( bPBROn && PARM_VALID( info.iMetalness ) && PARM_DEFINED( info.iMetalness ) )
+			float flMetal = ( bPBROn && PARM_VALID( info.iMetalness ) && PARM_DEFINED( info.iMetalness ) )
 				? clamp( PARM_FLOAT( info.iMetalness ), 0.0f, 1.0f ) : 0.0f;
 			const float flSpec = ( bPBROn && PARM_VALID( info.iSpecular ) && PARM_DEFINED( info.iSpecular ) )
 				? clamp( PARM_FLOAT( info.iSpecular ), 0.0f, 4.0f ) : ( bPBROn ? 1.0f : 0.0f );
@@ -779,6 +784,12 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					? PARM_FLOAT( info.iGeneratedAO ) : 0.0f;
 				flCavity = mean > 0.0f ? r_deferred_generated_ao.GetFloat() : 1.0f;
 				flCavityWhite = ( 1.0f - flCavity ) * clamp( mean, 0.0f, 1.0f );
+				// On a single packed layer metalness comes from the texture.
+				// Reuse c9.x as the amount of exposed coating. c2.z still
+				// indicates the original normal map's gloss mask.
+				const bool generated = !bGlassMask && !bModel && PARM_VALID( info.iGeneratedMetal ) && PARM_SET( info.iGeneratedMetal );
+				const bool masked = bBumpmap && !bSSBump && PARM_VALID( info.iGlossMask ) && PARM_SET( info.iGlossMask );
+				flMetal = generated ? ( masked ? 0.5f : 0.30f ) * r_deferred_generated_metal.GetFloat() : 0.0f;
 			}
 			const float flPBRMat[4] = { flMetal, flF0Enc, flCavity, flCavityWhite };
 			pShaderAPI->SetPixelShaderConstant( 9, flPBRMat, 1, true );

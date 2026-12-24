@@ -1371,11 +1371,12 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f );
 			continue;
 		}
-		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d\n",
+		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d\n",
 			name, shader, mrao ? mrao : "-", nrm ? nrm : "-", hd ? hd : "-",
 			MaterialScalar( mat, "$pbr_roughness" ), MaterialScalar( mat, "$pbr_metalness" ),
 			MaterialScalar( mat, "$pbr_specular" ), glow, mat->HasProxy(), transform, noPuddle, max( 0, (int)MaterialScalar( mat, "$pbr_glassmask" ) ),
-			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f );
+			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f,
+			brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f );
 		if ( inputs.base2 )
 		{
 			const char *nrm2 = LoadedTextureName( mat, "$bumpmap2" );
@@ -2038,6 +2039,9 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NO_DRAW ) )
 		msg->SetInt( "$nodraw", 1 );
 
+	// The name rules supply fallback scalars too. Only the value
+	// already present in the VMT is an explicit artist override.
+	const bool authoredMetal = msg->FindKey( "$pbr_metalness" ) != NULL;
 	ApplyPBROverride( msg, pszMatname );
 
 	const bool bDeferredModel = !V_stricmp( szNewShadername, "DEFERRED_MODEL" );
@@ -2049,6 +2053,11 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		!msg->GetString( "$basetexture2", "" )[0];
 	const bool bLiquid = bMovingNormals || !V_stricmp( msg->GetString( "$surfaceprop", "" ), "slime" );
 
+	// Water runs through a cutout even when the PBR texture is missing
+	// or its coating makes it a dielectric. Honour explicit overrides.
+	const char *primary = msg->GetString( "$basetexture", "" );
+	const bool openMetal = *primary && bDeferredBrush && bAlphaTesting &&
+		( V_stristr( primary, "metalgrate" ) || V_stristr( primary, "chainlink" ) || V_stristr( primary, "metalmesh" ) );
 	if ( bDeferredBrush && !bDecal && !msg->FindKey( "$pbr_nopuddle" ) )
 	{
 		const char *base = msg->GetString( "$basetexture", "" );
@@ -2060,7 +2069,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		if ( !*other || *prop2 )
 			first = first || DrainsWater( msg->GetString( "$surfaceprop", "" ) );
 		if ( !*other )
-			first = first || bLiquid || bVegetation;
+			first = first || bLiquid || bVegetation || openMetal;
 		const bool second = *other ? ( DrainsWater( other ) || DrainsWater( prop2 ) ) : first;
 		msg->SetInt( "$pbr_nopuddle", first == second ? (int)first : ( first ? 2 : 3 ) );
 	}
@@ -2106,12 +2115,25 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 					msg->SetString( key, path );
 			};
 
+			// Preserve the original specular mask on single-layer conversions.
+			// A cutout uses its base alpha for coverage; it has no surface
+			// there from which the converter could infer a metal fraction.
+			const bool legacyMask = bHadOriginalBumpmap && !msg->GetInt( "$ssbump", 0 ) &&
+				msg->GetFloat( "$pbr_metalness", 0.0f ) > 0.10f &&
+				msg->GetInt( "$normalmapalphaenvmapmask", 0 );
+			const bool autoMetal = !layer && bDeferredBrush && !bVegetation && !bSelfillum &&
+				!bMovingNormals && !bLiquid &&
+				( legacyMask || openMetal ) && !msg->FindKey( "$mraotexture" ) &&
+				!msg->FindKey( "$pbr_generated_metal" ) && !authoredMetal &&
+				!msg->GetString( "$basetexture2", "" )[0] && !msg->GetInt( "$multiblend", 0 );
 			const bool autoCavity = !layer && bDeferredBrush && !bAlphaTesting && !bVegetation &&
 				!msg->FindKey( "$mraotexture" ) && !msg->FindKey( "$pbr_generated_ao" ) &&
 				!msg->GetString( "$basetexture2", "" )[0] && !msg->GetInt( "$multiblend", 0 );
 			const bool autoPaint = bDeferredModel && !msg->FindKey( "$mraotexture" ) &&
 				!msg->FindKey( "$pbr_agedpaint" ) && IsGeneratedWreckPaint( clean );
 			Attach( layer ? "$mraotexture2" : "$mraotexture", "mrao" );
+			if ( autoMetal && msg->FindKey( "$mraotexture" ) )
+				msg->SetInt( "$pbr_generated_metal", 1 );
 			if ( autoCavity && msg->FindKey( "$mraotexture" ) )
 				msg->SetFloat( "$pbr_generated_ao", 1.0f );
 			if ( autoPaint && msg->FindKey( "$mraotexture" ) )

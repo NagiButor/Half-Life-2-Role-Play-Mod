@@ -269,6 +269,12 @@ python "$perf/meridian.py" rpm_lab_canopy --mod "$game" --mode 960m --bsp "$cano
 python "$perf/check_meridian.py" @runs
 ```
 
+### Металл и подвижная вода
+
+`r_deferred_material_info metalpipe009a` выводит `legacyMetal=1` для автоматически подобранной карты MRAO старой трубы с маской отражения в альфе нормали. В матовых областях сохраняется больше рассеянного света. Явно заданные `$mraotexture` и `$pbr_metalness` имеют приоритет. Решётки и сетки с вырезами получают запрет луж, если материал не указывает собственное значение `$pbr_nopuddle`. Для сравнения с исходной конверсией есть `r_deferred_generated_metal 0`. Обычное значение равно 1.
+
+`r_hl2rpm_exposure_max_submerged` ограничивает усиление тёмных участков в плотном подводном тумане и у поверхности `func_water_analog`. По умолчанию используется 2,25. Ноль снимает ограничение. Между 120 и 192 единицами над подвижной водой влияние плавно спадает. Непрозрачный пол прерывает проверку. Ограничения `env_tonemap_controller` применяются после неё. Режим `r_hl2rpm_exposure_debug 2` дополнительно сообщает расстояние до найденной подвижной поверхности.
+
 ### Контрольные сцены для материалов и тумана
 
 Прогоны используют профиль 960M при 1920 × 1080, горизонтальный FOV 90. Для стены потребуется `materials/pbr/concrete/concretewall032d_mrao.vtf`. Маршрут на каналах сам поднимает воду.
@@ -283,6 +289,7 @@ python "$perf/check_meridian.py" @runs
 | `d1_canals_03` | `meridian_flood.txt` | Погружение, выход и смена контроллера у подвижной поверхности |
 | `d2_prison_06` | `meridian_d2_prison_06.txt` | Яркость белого проёма в переходе от полудня к ночи и обратно |
 | `d2_prison_08` | `meridian_d2_prison_08.txt` | Окно и лампа в шахте подъёмника с одним материалом `skybox/sky_fake_white` |
+| `d1_canals_03` | `meridian_canals_metal.txt` | Исходная маска трубы, решётка, отключение PBR, экспозиция при всплытии |
 
 ```powershell
 python "$perf/meridian.py" d1_canals_03 --mod "$game" --mode 960m --tour "$perf/meridian_flood.txt" --out "$work/flood" --seconds 4

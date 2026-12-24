@@ -72,6 +72,8 @@ static ConVar r_hl2rpm_exposure_min( "r_hl2rpm_exposure_min", "0.55", 0,
 	"Eye adaptation: lowest exposure (bright scenes)", true, 0.1f, true, 1.0f );
 static ConVar r_hl2rpm_exposure_max( "r_hl2rpm_exposure_max", "3.5", 0,
 	"Eye adaptation: highest exposure (dark rooms by day)", true, 1.0f, true, 16.0f );
+static ConVar r_hl2rpm_exposure_max_submerged( "r_hl2rpm_exposure_max_submerged", "2.25", 0,
+	"Maximum exposure in dense immersion fog and near moving water (0 = use normal ceiling)", true, 0, true, 16 );
 static ConVar r_hl2rpm_exposure_max_night( "r_hl2rpm_exposure_max_night", "3.0", 0,
 	"Eye adaptation: highest exposure when the whole world is dark (night) - the night stays night", true, 1.0f, true, 16.0f );
 static ConVar r_hl2rpm_exposure_tau_bright( "r_hl2rpm_exposure_tau_bright", "0.7", 0,
@@ -1036,6 +1038,32 @@ static float ApplyMapResponse( postfxData_t &data, bool exposure, bool grade )
 	return weight;
 }
 
+// A func_water_analog has no BSP water leaf. Retain the same exposure
+// budget across its surface, including when the eye has crossed it but
+// the player is still swimming. A solid floor must block this query.
+static float MovingWaterInfluence( const Vector &eye, C_BasePlayer *player )
+{
+	static Vector sampled( 0, 0, 0 );
+	static float last = -1.0f;
+	static float influence = 0.0f;
+	const float now = gpGlobals->curtime;
+	if ( !s_bResetAdaptation && now >= last && now - last < 0.125f && sampled.DistToSqr( eye ) < 32 * 32 )
+		return influence;
+
+	sampled = eye;
+	last = now;
+	const Vector end = eye - Vector( 0, 0, 192 );
+	trace_t tr;
+	UTIL_TraceLine( eye, end, MASK_SOLID_BRUSHONLY | CONTENTS_WATER, player, COLLISION_GROUP_NONE, &tr );
+	C_BaseEntity *water = tr.m_pEnt;
+	const bool dynamic = water && water->entindex() > 0 && water->IsBrushModel() &&
+		water->IsSolidFlagSet( FSOLID_VOLUME_CONTENTS ) && ( tr.contents & CONTENTS_WATER );
+	influence = dynamic ? SimpleSplineRemapValClamped( tr.fraction * 192.0f, 120.0f, 192.0f, 1.0f, 0.0f ) : 0.0f;
+	if ( r_hl2rpm_exposure_debug.GetInt() > 1 && dynamic )
+		Msg( "[water-meter] id %d distance %.2f weight %.2f\n", water->entindex(), tr.fraction * 192.0f, influence );
+	return influence;
+}
+
 bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nSrcW, int nSrcH,
 	bool bHDRInput, bool bPostPassHandlesGrain, bool bFuseVol, ITexture *pHalfScene, DeferredResolve_t resolve, bool bCombineColor )
 {
@@ -1098,7 +1126,21 @@ bool DeferredPostFX_Draw( const CViewSetup &view, ITexture *pSourceScene, int nS
 		// script_intro can fill most of the screen with a black matte.
 		// Do not expose the visible actor for the brightness of that matte.
 		const float ceiling = Lerp( flDay * flDay * ( 3.0f - 2.0f * flDay ), r_hl2rpm_exposure_max_night.GetFloat(), r_hl2rpm_exposure_max.GetFloat() );
-		const float flMax = g_pIntroData ? Min( 1.0f, ceiling ) : ceiling;
+		// Close-range immersion fog stands in for light absorption. Recovering
+		// the full indoor exposure through it washes out the water column.
+		// A moving water brush can put the camera below its surface even
+		// when the BSP visibility leaf reports no water.
+		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+		const fogparams_t *fog = player && player->GetWaterLevel() >= WL_Eyes ? player->GetFogParams() : NULL;
+		const bool submerged = fog &&
+			fog->enable && fog->maxdensity > 0.0f && fog->start <= 32.0f && fog->end > fog->start && fog->end <= 1024.0f;
+		const float limit = r_hl2rpm_exposure_max_submerged.GetFloat();
+		const float target = limit <= 0.0f || limit >= ceiling || !player || g_pIntroData ? 0.0f :
+			( submerged ? 1.0f : MovingWaterInfluence( view.origin, player ) );
+		static float immersion = 0.0f;
+		immersion = s_bResetAdaptation ? target : Lerp( target > immersion ? flRateUp : flRateDown, immersion, target );
+		const float adapted = Lerp( immersion, ceiling, limit > 0.0f ? Min( limit, ceiling ) : ceiling );
+		const float flMax = g_pIntroData ? Min( 1.0f, adapted ) : adapted;
 		data.vecExposure.Init( r_hl2rpm_exposure_key.GetFloat(), r_hl2rpm_exposure_adapt.GetFloat(),
 			Min( r_hl2rpm_exposure_min.GetFloat(), flMax ), flMax );
 	}

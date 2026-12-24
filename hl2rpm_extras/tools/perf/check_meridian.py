@@ -789,6 +789,49 @@ def verify_flare(m):
     return m
 
 
+def measure_canals_metal(images, log):
+    from PIL import ImageChops, ImageStat
+    rows = re.findall(r"^\[pbr\] (.+)", log, re.M)
+    for material, puddles in (("metalgrate016a", 1), ("metalpipe009a", 0)):
+        require(any(material in row and "DEFERRED_BRUSH" in row and "MRAO=pbr/" in row
+                    and f"noPuddle={puddles}" in row and "legacyMetal=1" in row for row in rows),
+                f"Missing converted gloss mask or drainage for {material}")
+    air = re.findall(r"-> exposure ([\d.]+)", log.split("BENCH_air")[-1])
+    require(air and float(air[-1]) > 3.2, "Moving-water exposure did not release on the ramp")
+
+    def average(key, box=None):
+        target = images[key].convert("L")
+        return round(ImageStat.Stat(target.crop(box) if box else target).mean[0], 2)
+
+    def difference(a, b):
+        return round(max(ImageStat.Stat(ImageChops.difference(images[a], images[b])).mean), 2)
+
+    def black(key):
+        h = images[key].convert("L").histogram()
+        return round(sum(h[:8]) * 100 / sum(h), 2)
+
+    pipe = (6, 195, 99, 262)
+    m = {k: average(k, pipe) for k in ("packed", "converted", "legacy", "reset")}
+    m.update(rawBlack=black("packed"), black=black("converted"),
+             resetDelta=difference("reset", "converted"), legacyDelta=difference("legacy", "legacyCoat"))
+    for name in ("ladder", "edge", "pool"):
+        m[name] = [average(name + mode) for mode in ("local", "free", "restore")]
+    return m
+
+
+def verify_canals_metal(m):
+    require(7 < m["converted"] < 14 and m["converted"] > m["packed"] + 4,
+            "The dark pipe lost its original gloss signal")
+    require(m["black"] < 17 and m["black"] < 0.6 * m["rawBlack"], "Excessive black clipping below the grate")
+    require(m["legacyDelta"] < 1.5 and m["resetDelta"] < 1.5 and abs(m["reset"] - m["converted"]) < 1.0,
+            "Conversion leaked into legacy shading or did not reset")
+    for key in ("ladder", "edge", "pool"):
+        active, off, back = m[key]
+        require(15 < active < 40 and off - active > 4 and abs(active - back) < 2.8,
+                f"Moving-water exposure inconsistent at {key}")
+    return m
+
+
 def measure_flood(images, log):
     from PIL import ImageChops, ImageStat
     require(re.search(r"^\[FogView\].*\bpl 3 leaf -1 eye 0 fog 0 600 .*usesMap 1", log, re.M),
@@ -900,7 +943,8 @@ def check(folder):
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
     prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
     canopy = level == "rpm_lab_canopy"
-    inspect_images = (canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    metal = level == "d1_canals_03" and first == "rising"
+    inspect_images = (metal or canopy or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -951,6 +995,8 @@ def check(folder):
         fixture = f"meridian_{level}.txt"
     if canopy:
         fixture = "meridian_canopy.txt"
+    if metal:
+        fixture = "meridian_canals_metal.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -986,6 +1032,8 @@ def check(folder):
         return dict(map=level, **verify_flood(measure_flood(values, log)))
     if flare:
         return dict(map=level, **verify_flare(measure_flare(values)))
+    if metal:
+        return dict(map=level, **verify_canals_metal(measure_canals_metal(values, log)))
     if canopy:
         return dict(map=level, **verify_canopy(measure_canopy(values, log)))
     if prison:

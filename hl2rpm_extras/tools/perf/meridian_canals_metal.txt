@@ -1,0 +1,18 @@
+# d1_canals_03, 16:9 FOV 90. Pipe, grate, water and return to the ramp.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;r_deferred_water_debug 1;ent_fire underground_water_mhroom01 SetSpeed 600;setpos -2388 -823 -1132;setang 43 -140 0;r_hl2rpm_exposure_debug 1;cl_weather_tour_step 2.6
+shot|setpos -2388 -823 -1132;setang 43 -140 0;ent_fire underground_water_mhroom01 Open;echo BENCH_rising
+shot|setpos -2387 -808 -1382;setang -78 54 0;r_deferred_pbr 1;r_deferred_generated_metal 0;echo BENCH_packed
+shot|setpos -2387 -808 -1382;setang -78 54 0;r_deferred_pbr 1;r_deferred_generated_metal 1;r_deferred_material_info metalgrate016a;r_deferred_material_info metalpipe009a;echo BENCH_converted
+shot|setpos -2387 -808 -1382;setang -78 54 0;r_deferred_pbr 0;r_deferred_generated_metal 0;echo BENCH_legacy
+shot|setpos -2387 -808 -1382;setang -78 54 0;r_deferred_pbr 0;r_deferred_generated_metal 1;echo BENCH_legacyCoat
+shot|setpos -2387 -808 -1382;setang -78 54 0;r_deferred_pbr 1;r_deferred_generated_metal 1;echo BENCH_reset
+shot|setpos -2415 -850 -1526;setang -36 -71 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_ladderlocal
+shot|setpos -2415 -850 -1526;setang -36 -71 0;r_hl2rpm_exposure_max_submerged 0;echo BENCH_ladderfree
+shot|setpos -2415 -850 -1526;setang -36 -71 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_ladderrestore
+shot|setpos -2468 -871 -1253;setang 29 -150 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_edgelocal
+shot|setpos -2468 -871 -1253;setang 29 -150 0;r_hl2rpm_exposure_max_submerged 0;echo BENCH_edgefree
+shot|setpos -2468 -871 -1253;setang 29 -150 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_edgerestore
+shot|setpos -2388 -823 -1165;setang 12 -155 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_poollocal
+shot|setpos -2388 -823 -1165;setang 12 -155 0;r_hl2rpm_exposure_max_submerged 0;echo BENCH_poolfree
+shot|setpos -2388 -823 -1165;setang 12 -155 0;r_hl2rpm_exposure_max_submerged 2.25;echo BENCH_poolrestore
+shot|setpos -2750 -627 -1156;setang 23 -32 0;echo BENCH_air

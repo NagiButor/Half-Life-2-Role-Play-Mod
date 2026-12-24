@@ -555,6 +555,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_flare({**good, key: 82 if key.endswith("23") or key == "near13" else 0})
 
+    def test_converted_metal_and_water_exposure(self):
+        from check_meridian import verify_canals_metal
+        good = dict(packed=2, converted=10.6, legacy=14.7, reset=10.8, rawBlack=34, black=5,
+                    resetDelta=.22, legacyDelta=.2, ladder=[27, 36, 27], edge=[34, 45, 34], pool=[22, 29, 22])
+        verify_canals_metal(good)
+        for key, value in (("converted", 2), ("reset", 8), ("legacyDelta", 4), ("black", 27),
+                           ("edge", [44, 45, 44]), ("ladder", [27, 35, 31]), ("pool", [1, 29, 1])):
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):
+                    verify_canals_metal({**good, key: value})
+
     def test_rain_map_reacts_to_hidden_and_moving_cover(self):
         from check_meridian import verify_canopy
         left, right = [255, 0], [0, 255]
