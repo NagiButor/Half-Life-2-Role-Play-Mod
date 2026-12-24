@@ -2731,14 +2731,47 @@ enum ForwardLight_t
 	FORWARD_FIELD,
 	FORWARD_BARRIER,
 	FORWARD_PROJECTION,
+	FORWARD_BACKDROP,
+	FORWARD_SKY_PLATE,
 };
 
-static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection" };
+static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection", "backdrop", "sky_plate" };
 static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 {
 	const char *name = mat->GetName();
 	if ( !name || !name[0] )
 		return FORWARD_BAKED;
+	// Legacy set dressing can be a flat plate embedded in the BSP, not
+	// part of the skybox. Some plates even have $selfillum to mimic a
+	// daytime opening. Restrict this to scenery; the adjacent blue_light,
+	// portal vortex and the Citadel's effects are real light sources.
+	if ( V_stristr( shader, "UnlitGeneric" ) && !mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+	{
+		static const char *const scenery[] = {
+			"nature/clifftrees_cardboard05a",
+			"nature/tree_card_clump", "nature/forest_fog01",
+			"effects/rubble_card01", "effects/building_card01", "effects/building_card02",
+			"models/props_combine/citadelcard"
+		};
+		const char *key = name;
+		if ( !V_strnicmp( key, "maps/", 5 ) )
+		{
+			const char *end = V_strstr( key + 5, "/" );
+			if ( end )
+				key = end + 1;
+		}
+		if ( !V_stricmp( key, "nature/blue_sky01" ) || !V_stricmp( key, "nature/blue_sky02" )
+			|| !V_strnicmp( key, "meridian/sky_plate/", 19 ) )
+			return FORWARD_SKY_PLATE;
+		if ( !V_strnicmp( key, "meridian/backdrop/", 18 ) )
+			return FORWARD_BACKDROP;
+		for ( int i = 0; i < ARRAYSIZE( scenery ); ++i )
+		{
+			const int len = V_strlen( scenery[i] );
+			if ( !V_strnicmp( key, scenery[i], len ) && ( !key[len] || key[len] == '_' ) )
+				return FORWARD_BACKDROP;
+		}
+	}
 	if ( V_stristr( shader, "UnlitTwoTexture" ) )
 	{
 		// The long perimeter fence fades to a sparse secondary texture
@@ -3188,6 +3221,15 @@ static void UpdateForwardMaterials( float flScale )
 	// for is scaled by flScale. Multiplied by the scale itself they went with its power of 2.2:
 	// at 0.6 of the daylight the water's own color was a third of itself, and at night black.
 	const float flGamma = powf( Max( flScale, 0.0f ), 1.0f / 2.2f );
+	// The reference exposure in a dark tunnel can be several times the
+	// exterior exposure. Account for that even at the 3% ambient floor.
+	const float plate = Min( flGamma, 1.0f );
+	const Vector skyPlate( plate * ( 1.0f - 0.63f * night ),
+		plate * ( 1.0f - 0.52f * night ), plate * ( 1.0f - 0.32f * night ) );
+	// Diffuse plates already have their own albedo. Preserve detail in the
+	// shadows by using the ambient level of the adjacent distant geometry.
+	const Vector backdrop( plate * ( 1.0f - 0.22f * night ),
+		plate * ( 1.0f - 0.09f * night ), plate );
 	// (a map without cubemaps of its own: what these materials mirror is the engine's default
 	// cubemap - a greenish blur that has nothing to do with the place. Much less of it.)
 	static ConVarRef mat_hl2rpm_map_cubemaps( "mat_hl2rpm_map_cubemaps" );
@@ -3203,8 +3245,12 @@ static void UpdateForwardMaterials( float flScale )
 		{
 			const float value = v.response == FORWARD_FIELD ? wall :
 				v.response == FORWARD_BARRIER ? perimeter : screen;
-			WriteLightVar( pVar, v, v.response == FORWARD_AEROSOL ?
-				( v.scalar ? particle : scatter ) : Vector( value, value, value ) );
+			if ( v.response == FORWARD_SKY_PLATE || v.response == FORWARD_BACKDROP )
+				WriteLightVar( pVar, v, v.response == FORWARD_SKY_PLATE ? skyPlate : backdrop );
+			else if ( v.response == FORWARD_AEROSOL )
+				WriteLightVar( pVar, v, v.scalar ? particle : scatter );
+			else
+				WriteLightVar( pVar, v, Vector( value, value, value ) );
 			s_bForwardVarsDirtyQueued = true;
 			continue;
 		}

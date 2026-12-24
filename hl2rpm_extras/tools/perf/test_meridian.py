@@ -501,6 +501,23 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_perimeter({**good, field: value})
 
+    def test_unlit_backdrops_follow_the_sky(self):
+        from check_meridian import verify_backdrop
+        for target, noon, night in (("tunnel", 248, 25), ("rubble", 85, 16)):
+            good = dict(day=noon, noon=noon, night=night, back=night, dusk=21,
+                        low=.15, high=.91, reference=32)
+            verify_backdrop(good, target)
+            for change in (dict(day=0, noon=0), dict(night=noon, back=noon), dict(night=0, back=0),
+                           dict(low=.89), dict(noon=int(noon / 2)), dict(back=3), dict(dusk=noon)):
+                with self.subTest(scene=target, change=change), self.assertRaises(ValueError):
+                    verify_backdrop({**good, **change}, target)
+
+    def test_rubble_cannot_be_brighter_than_the_nearby_ground(self):
+        from check_meridian import verify_backdrop
+        with self.assertRaisesRegex(ValueError, "adjacent terrain"):
+            verify_backdrop(dict(day=85, noon=84, night=31, back=32, dusk=12,
+                                 reference=8, low=.18, high=.96), "rubble")
+
     def test_upper_window_and_indirect_light(self):
         from check_meridian import verify_station_gi
         good = dict(gi=34, off=20, noon=170, dusk=115, back=35, lamp=61)

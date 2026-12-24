@@ -619,6 +619,43 @@ def verify_meter(samples):
                 street_drop=round(luma["streetMean"] - luma["streetArea"], 2))
 
 
+def measure_backdrop(images, log, target):
+    from PIL import ImageStat
+    mouth = target == "tunnel"
+    prefix = "mouth" if mouth else "ruin"
+    material = "nature/blue_sky02" if mouth else "effects/rubble_card01"
+    gains = re.findall(r"^\[response\] " + re.escape(material) +
+                       r"\s+\S+\s+" + ("sky_plate" if mouth else "backdrop") +
+                       r"\s+\$color ([\d.]+) -> ([\d.]+)\s*$", log, re.M | re.I)
+    gain = [float(b) / float(a) for a, b in gains if float(a) > .001]
+    require(gain, f"Missing backdrop response for {material}")
+    bounds = (210, 116, 308, 192) if mouth else (146, 103, 230, 144)
+
+    def sample(key, rect=bounds):
+        patch = images[prefix + key].convert("L").crop(rect)
+        return round(ImageStat.Stat(patch).mean[0], 2)
+
+    return dict(day=sample("Day"), night=sample("Night"), back=sample("Back"),
+                noon=sample("Noon"), dusk=sample("Dusk"),
+                reference=sample("Night", (320, 132, 408, 184)),
+                low=round(min(gain), 4), high=round(max(gain), 4))
+
+
+def verify_backdrop(m, target):
+    mouth = target == "tunnel"
+    require(m["high"] > .7 and .025 < m["low"] < .36, "Backdrop did not follow ambient lighting")
+    require(abs(m["day"] - m["noon"]) < 9 and abs(m["night"] - m["back"]) < 5,
+            "Backdrop failed to recover after a time change")
+    require(m["day"] > (194 if mouth else 55), "Backdrop too dark at noon")
+    require((10 if mouth else 6) < m["night"] < m["day"] * .47,
+            "Night scenery is either missing or still daylit")
+    require(2 < m["dusk"] < m["day"] * .86, "Evening still displays the midday background")
+    if not mouth:
+        require(.22 * m["reference"] < m["night"] < 1.3 * m["reference"],
+                "Rubble plate does not match adjacent terrain")
+    return m
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -639,7 +676,9 @@ def check(folder):
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
-    inspect_images = wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
+                ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
+    inspect_images = bool(backdrop) or wire or paint or trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -673,6 +712,8 @@ def check(folder):
         fixture = f'meridian_night_{fx}.txt'
     if glazing:
         fixture = f'meridian_panes_{level}.txt'
+    if backdrop:
+        fixture = f"meridian_backdrop_{backdrop}.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -700,6 +741,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if backdrop:
+        return dict(map=level, **verify_backdrop(measure_backdrop(values, log, backdrop), backdrop))
     if wire:
         return dict(map=level, **verify_wire(values))
     if paint:

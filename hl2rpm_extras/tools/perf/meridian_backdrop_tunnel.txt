@@ -1,0 +1,7 @@
+# 16:9, FOV 90. Day, night, dusk, night again, day. Check the cutout against its environment.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;r_hl2rpm_exposure_debug 1;setpos 4736 -15585.7 -947;setang 0 -90 0
+shot|setpos 4736 -15585.7 -947;setang 0 -90 0;sv_timecycle_set_time 13;r_deferred_light_response blue_sky02;r_deferred_material_info blue_sky02;echo BENCH_mouthDay
+shot|setpos 4736 -15585.7 -947;setang 0 -90 0;sv_timecycle_set_time 23.5;r_deferred_light_response blue_sky02;r_deferred_material_info blue_sky02;echo BENCH_mouthNight
+shot|setpos 4736 -15585.7 -947;setang 0 -90 0;sv_timecycle_set_time 19;r_deferred_light_response blue_sky02;r_deferred_material_info blue_sky02;echo BENCH_mouthDusk
+shot|setpos 4736 -15585.7 -947;setang 0 -90 0;sv_timecycle_set_time 23.5;r_deferred_light_response blue_sky02;r_deferred_material_info blue_sky02;echo BENCH_mouthBack
+shot|setpos 4736 -15585.7 -947;setang 0 -90 0;sv_timecycle_set_time 13;r_deferred_light_response blue_sky02;r_deferred_material_info blue_sky02;echo BENCH_mouthNoon
