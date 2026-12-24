@@ -261,6 +261,8 @@ python "$perf/check_meridian.py" @effects
 | `ep1_c17_01` | `meridian_backdrop_rubble.txt` | Яркость рисованных руин относительно земли |
 | `d1_trainstation_02` | `meridian_station_flux.txt` | Ночь, дождь и прямое солнце у окон, лампа в другом коридоре |
 | `d1_canals_03` | `meridian_flood.txt` | Погружение, выход и смена контроллера у подвижной поверхности |
+| `d2_prison_06` | `meridian_d2_prison_06.txt` | Яркость белого проёма в переходе от полудня к ночи и обратно |
+| `d2_prison_08` | `meridian_d2_prison_08.txt` | Окно и лампа в шахте подъёмника с одним материалом `skybox/sky_fake_white` |
 
 ```powershell
 python "$perf/meridian.py" d1_canals_03 --mod "$game" --mode 960m --tour "$perf/meridian_flood.txt" --out "$work/flood" --seconds 4

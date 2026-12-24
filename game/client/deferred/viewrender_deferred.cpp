@@ -4342,7 +4342,9 @@ void CMainForwardViewDeferred::Draw()
 		// Skip pure DEFERRED_* studio models already drawn into the G-buffer (avoids 2x CPU static-prop submission)
 		GPUPROF_SCOPE_IF( "tail_models", profile );
 		m_bFilterForwardOnlyOpaque = true;
+		WeatherRender_SetBrushPlateLighting( true );
 		DrawOpaqueRenderablesDeferred( false );
+		WeatherRender_SetBrushPlateLighting( false );
 		m_bFilterForwardOnlyOpaque = false;
 	}
 

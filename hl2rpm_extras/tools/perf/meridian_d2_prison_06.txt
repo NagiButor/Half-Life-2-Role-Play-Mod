@@ -1,0 +1,9 @@
+# d2_prison_06, 16:9, FOV 90. Test the white sky card. The last two frames show the opposite exit.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;r_hl2rpm_exposure_tau_dark .35;r_hl2rpm_exposure_tau_bright .3;r_hl2rpm_exposure_debug 1;setpos 8362 576 -370;setang 0 0 0
+shot|setpos 8362 576 -370;setang 0 0 0;sv_timecycle_set_time 13;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_plateDay
+shot|setpos 8362 576 -370;setang 0 0 0;sv_timecycle_set_time 23;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_plateNight
+shot|setpos 8362 576 -370;setang 0 0 0;sv_timecycle_set_time 19;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_plateDusk
+shot|setpos 8362 576 -370;setang 0 0 0;sv_timecycle_set_time 23;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_plateBack
+shot|setpos 8362 576 -370;setang 0 0 0;sv_timecycle_set_time 13;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_plateNoon
+shot|setpos -12096 152 -432;setang 0 180 0;sv_timecycle_set_time 13;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_nearDay
+shot|setpos -12096 152 -432;setang 0 180 0;sv_timecycle_set_time 23;r_deferred_light_response skybox/sky_fake_white;mat_crosshair;echo BENCH_nearNight

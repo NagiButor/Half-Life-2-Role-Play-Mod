@@ -644,6 +644,37 @@ def verify_meter(samples):
                 street_drop=round(luma["streetMean"] - luma["streetArea"], 2))
 
 
+def measure_prison(images, log, lift):
+    """The ceiling aperture and the powered lift share a similar silhouette."""
+    from PIL import ImageStat
+    effect = "sky_plate_world" if lift else "sky_plate"
+    changes = re.findall(r"\[response\] skybox/sky_fake_white\s+\S+\s+" + effect +
+                         r"\s+\$color ([\d.]+) -> ([\d.]+)", log)
+    gain = [float(b) / float(a) for a, b in changes if float(a) > .001]
+    require(gain and min(gain) < .25 and max(gain) > .72, "Missing daylight response on prison sky cards")
+
+    def mean(key, rect):
+        return round(ImageStat.Stat(images[key].convert("L").crop(rect)).mean[0], 2)
+
+    result = {key: mean("plate" + key, (247, 90, 265, 168)) for key in ("Day", "Night", "Dusk", "Back", "Noon")}
+    patch = (249, 93, 263, 112) if lift else (250, 136, 261, 149)
+    result.update({key: mean(key, patch) for key in ("nearDay", "nearNight")})
+    return result
+
+
+def verify_prison(m, lift):
+    require(m["Day"] > 190 and 7 < m["Night"] < .48 * m["Day"], "Prison opening missing or still white at night")
+    require(abs(m["Back"] - m["Night"]) < 6 and abs(m["Day"] - m["Noon"]) < 6,
+            "Prison opening retained an earlier light level")
+    require(m["Night"] + 5 < m["Dusk"] <= m["Day"] + 2, "No light left in the evening")
+    require(m["nearDay"] > 175, "Missing second light source in prison")
+    if lift:
+        require(m["nearNight"] > .85 * m["nearDay"], "Powered lift darkened with daylight")
+    else:
+        require(7 < m["nearNight"] < .48 * m["nearDay"], "Far exit retained the white sky card")
+    return m
+
+
 def measure_backdrop(images, log, target):
     from PIL import ImageStat
     mouth = target == "tunnel"
@@ -831,7 +862,8 @@ def check(folder):
     flare = level == "ep2_outland_10" and first == "arrival23glow1"
     backdrop = {("ep2_outland_10", "mouthDay"): "tunnel",
                 ("ep1_c17_01", "ruinDay"): "rubble"}.get((level, first))
-    inspect_images = (aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    prison = level in ("d2_prison_06", "d2_prison_08") and first == "plateDay"
+    inspect_images = (prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -878,6 +910,8 @@ def check(folder):
         fixture = "meridian_tunnel_flare.txt"
     if backdrop:
         fixture = f"meridian_backdrop_{backdrop}.txt"
+    if prison:
+        fixture = f"meridian_{level}.txt"
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
     require([s['label'] for s in meta['steps']] == labels, f'Expected {fixture}')
@@ -913,6 +947,9 @@ def check(folder):
         return dict(map=level, **verify_flood(measure_flood(values, log)))
     if flare:
         return dict(map=level, **verify_flare(measure_flare(values)))
+    if prison:
+        lift = level == "d2_prison_08"
+        return dict(map=level, **verify_prison(measure_prison(values, log, lift), lift))
     if backdrop:
         return dict(map=level, **verify_backdrop(measure_backdrop(values, log, backdrop), backdrop))
     if wire:

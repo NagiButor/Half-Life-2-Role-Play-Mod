@@ -555,6 +555,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_flare({**good, key: 82 if key.endswith("23") or key == "near13" else 0})
 
+    def test_only_exterior_openings_should_follow_prison_sky(self):
+        from check_meridian import verify_prison
+        plate = dict(Day=252, Night=41, Dusk=218, Back=42, Noon=251, nearDay=253)
+        for lift, light in ((False, 43), (True, 249)):
+            good = dict(plate, nearNight=light)
+            verify_prison(good, lift)
+            for change in (dict(Night=250), dict(Night=0), dict(Back=117), dict(Noon=11),
+                           dict(nearNight=39 if lift else 240)):
+                with self.assertRaises(ValueError):
+                    verify_prison({**good, **change}, lift)
+
     def test_unlit_backdrops_follow_the_sky(self):
         from check_meridian import verify_backdrop
         for target, noon, night in (("tunnel", 248, 25), ("rubble", 85, 16)):

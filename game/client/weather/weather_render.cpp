@@ -2746,9 +2746,10 @@ enum ForwardLight_t
 	FORWARD_PROJECTION,
 	FORWARD_BACKDROP,
 	FORWARD_SKY_PLATE,
+	FORWARD_WORLD_SKY_PLATE,
 };
 
-static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection", "backdrop", "sky_plate" };
+static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection", "backdrop", "sky_plate", "sky_plate_world" };
 static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 {
 	const char *name = mat->GetName();
@@ -2772,6 +2773,24 @@ static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 			const char *end = V_strstr( key + 5, "/" );
 			if ( end )
 				key = end + 1;
+		}
+		// The same white card is used for both exterior openings and
+		// powered Citadel machinery. The BSP owns its meaning, even
+		// if the player changes the sky or weather preset at runtime.
+		if ( !V_stricmp( key, "skybox/sky_fake_white" ) )
+		{
+			const char *level = engine->GetLevelName();
+			if ( level && *level )
+			{
+				char map[MAX_PATH];
+				V_FileBase( level, map, sizeof( map ) );
+				if ( !V_stricmp( map, "d2_prison_06" ) )
+					return FORWARD_SKY_PLATE;
+				// The four window faces belong to the world, but the shaft
+				// light above the pod is a separate func_illusionary.
+				if ( !V_stricmp( map, "d2_prison_08" ) )
+					return FORWARD_WORLD_SKY_PLATE;
+			}
 		}
 		if ( !V_stricmp( key, "nature/blue_sky01" ) || !V_stricmp( key, "nature/blue_sky02" )
 			|| !V_strnicmp( key, "meridian/sky_plate/", 19 ) )
@@ -2847,6 +2866,8 @@ static int s_nForwardMatCount = -1;
 static int s_nForwardPrecached = -1;
 static float s_flForwardScale = 1.0f;
 static Vector s_vSmokeTint( 1, 1, 1 );
+static int s_iWorldPlate = -1;
+static Vector s_vWorldPlateGain( 1, 1, 1 );
 static float s_flTunnelGlow = 1.0f;
 
 float WeatherRender_TunnelGlow()
@@ -2966,6 +2987,21 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 
 static bool s_bForwardVarsDirtyQueued = false;
 
+// The stock world and movable brush renderer bind the same material.
+// Keep the lamp white only for the separate entity list. Both writes
+// are queued in order on the same material context as the draws.
+void WeatherRender_SetBrushPlateLighting( bool entities )
+{
+	if ( s_iWorldPlate < 0 )
+		return;
+	const ForwardMatVar_t &v = s_ForwardVars[s_iWorldPlate];
+	if ( IMaterialVar *var = FindForwardVar( v.pMat, v.pszVar ) )
+	{
+		WriteLightVar( var, v, entities ? Vector( 1, 1, 1 ) : s_vWorldPlateGain );
+		s_bForwardVarsDirtyQueued = true;
+	}
+}
+
 static void RestoreForwardMaterials()
 {
 	if ( ( s_ForwardVars.Count() > 0 || s_bForwardVarsDirtyQueued ) && materials )
@@ -2987,6 +3023,7 @@ static void RestoreForwardMaterials()
 		s_bForwardVarsDirtyQueued = false;
 		materials->Unlock( hLock );
 	}
+	s_iWorldPlate = -1;
 	s_ForwardVars.RemoveAll();
 	s_nForwardMatCount = -1;
 	s_nForwardPrecached = -1;
@@ -3009,6 +3046,7 @@ static void ScanForwardMaterials()
 			s_bForwardVarsDirtyQueued = true;
 		}
 	}
+	s_iWorldPlate = -1;
 	s_ForwardVars.RemoveAll();
 
 	int nPrecached = 0;
@@ -3268,7 +3306,13 @@ static void UpdateForwardMaterials( float flScale )
 		{
 			const float value = v.response == FORWARD_FIELD ? wall :
 				v.response == FORWARD_BARRIER ? perimeter : screen;
-			if ( v.response == FORWARD_SKY_PLATE || v.response == FORWARD_BACKDROP )
+			if ( v.response == FORWARD_WORLD_SKY_PLATE )
+			{
+				s_iWorldPlate = active ? i : -1;
+				s_vWorldPlateGain = skyPlate;
+				WriteLightVar( pVar, v, skyPlate );
+			}
+			else if ( v.response == FORWARD_SKY_PLATE || v.response == FORWARD_BACKDROP )
 				WriteLightVar( pVar, v, v.response == FORWARD_SKY_PLATE ? skyPlate : backdrop );
 			else if ( v.response == FORWARD_AEROSOL )
 				WriteLightVar( pVar, v, v.scalar ? particle : scatter );
