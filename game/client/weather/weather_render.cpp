@@ -2800,6 +2800,20 @@ static CUtlVector< ForwardMatVar_t > s_ForwardVars;
 static int s_nForwardMatCount = -1;
 static int s_nForwardPrecached = -1;
 static float s_flForwardScale = 1.0f;
+static Vector s_vSmokeTint( 1, 1, 1 );
+
+void WeatherRender_RelightSmoke( const Vector &pos, Vector &color )
+{
+	if ( s_vSmokeTint.x == 1.0f )
+		return;
+
+	// The same texture also draws CPU-lit jets and volumes. Apply the
+	// daylight response to the old unlit emitter's RGB only. In the
+	// footprint of a powered light keep its authored colour.
+	const float lamp = DeferredLampCoverage( pos );
+	color *= Lerp( lamp, s_vSmokeTint, Vector( 1, 1, 1 ) );
+}
+
 static bool s_bForwardForceRescan = false;
 static float s_flForwardLateScanTime = -1.0f;
 
@@ -2925,6 +2939,7 @@ static void RestoreForwardMaterials()
 	s_nForwardMatCount = -1;
 	s_nForwardPrecached = -1;
 	s_flForwardScale = 1.0f;
+	s_vSmokeTint.Init( 1, 1, 1 );
 }
 
 static void ScanForwardMaterials()
@@ -3160,6 +3175,7 @@ static void UpdateForwardMaterials( float flScale )
 	const float aerosol = 0.082f + 0.918f * day;
 	const float mist = powf( aerosol, 1.0f / 2.2f );
 	const Vector scatter( mist * ( 1.0f - 0.20f * night ), mist * ( 1.0f - 0.09f * night ), mist );
+	s_vSmokeTint = scatter;
 	const Vector particle( aerosol, aerosol, aerosol );
 	// A powered field remains luminous in shadow. Retain a fixed emission
 	// floor and let the brighter frosted edge respond to the ambient light.

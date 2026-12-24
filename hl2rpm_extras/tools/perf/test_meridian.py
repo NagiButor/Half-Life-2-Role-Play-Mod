@@ -401,6 +401,15 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_legacy_smoke_needs_day_and_night_coverage(self):
+        from check_meridian import verify_trail
+        good = dict(clearNight=23, startNight=58, night=66, afternoon=174, day=175, again=60, empty=22)
+        verify_trail(good)
+        for key, value in [("night", 182), ("again", 23), ("startNight", 12), ("empty", 40),
+                           ("afternoon", 87), ("day", 5), ("again", 102)]:
+            with self.assertRaises(ValueError):
+                verify_trail({**good, key: value})
+
     def test_perimeter_and_window_distance(self):
         from check_meridian import verify_perimeter
         good = dict(near=56, mid=54, far=57, noon=180, fence=25, side=24, back=25, night_gain=.697, day_gain=.956)

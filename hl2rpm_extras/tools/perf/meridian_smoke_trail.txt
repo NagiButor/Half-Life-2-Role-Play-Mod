@@ -1,0 +1,10 @@
+# ep2_outland_10. Server smoke trail between the player and the farmhouse.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 98;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;ai_disable;cl_weather_tour_step 3;setpos 3673 -735 -48;setang -4.266 174.024 0;
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;echo BENCH_clearNight
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;ent_create env_smoketrail targetname mdn_smoke startcolor "205 201 195" opacity 0.67 spawnrate 26 lifetime 2.65 minspeed 2 maxspeed 5 mindirectedspeed 19 maxdirectedspeed 26 startsize 27 endsize 45 spawnradius 4;ent_fire mdn_smoke AddOutput "origin 3430 -710 -21";ent_fire mdn_smoke AddOutput "angles -90 0 0";echo BENCH_startNight
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;echo BENCH_night
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 13;echo BENCH_afternoon
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 13;echo BENCH_day
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;echo BENCH_again
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;ent_fire mdn_smoke Kill;echo BENCH_remove
+shot|setpos 3673 -735 -48;setang -4.266 174.024 0;sv_timecycle_set_time 23;echo BENCH_empty

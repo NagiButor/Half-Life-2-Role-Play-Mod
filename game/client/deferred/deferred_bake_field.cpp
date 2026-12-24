@@ -381,13 +381,12 @@ void DeferredReleaseBakeField()
 	s_Atlas.daylight.Purge();
 }
 
-// Legacy probe files combine lamp and window bounce in the same SH
-// layer. Estimate the window share once, on upload. The two volume
-// grids use different origins and spacings. Keep probes outside the
-// window field unchanged, including probes in sealed rooms.
-float DeferredWindowProbeFraction( const Vector &p )
+// Trilinear sample of the immutable CPU copy of the VRAD field. No
+// render-thread readback or sky ray per particle. Lamps and daylight
+// enter different channels even where translucent smoke crosses a window.
+static float LampCoverage( const Vector &p, float *sky )
 {
-	if ( !s_Field.daylight || s_Atlas.daylight.Count() != SLICE * DEPTH || !p.IsValid() )
+	if ( s_Atlas.voxels.Count() != SLICE * DEPTH || !p.IsValid() )
 		return 0.0f;
 	Vector frac;
 	int cell[3];
@@ -399,7 +398,7 @@ float DeferredWindowProbeFraction( const Vector &p )
 		cell[k] = (int)pos;
 		frac[k] = pos - cell[k];
 	}
-	float sky = 0, fixed = 0;
+	float fixed = 0;
 	for ( int z = 0; z <= 1; ++z )
 	for ( int y = 0; y <= 1; ++y )
 	for ( int x = 0; x <= 1; ++x )
@@ -407,9 +406,28 @@ float DeferredWindowProbeFraction( const Vector &p )
 		const int i = ( cell[2] + z ) * SLICE + ( cell[1] + y ) * WIDTH + cell[0] + x;
 		const float weight = ( z ? frac.z : 1.0f - frac.z ) * ( y ? frac.y : 1.0f - frac.y ) *
 			( x ? frac.x : 1.0f - frac.x ) * ( 1.0f / 255.0f );
-		sky += weight * s_Atlas.daylight[i];
+		if ( sky )
+			*sky += weight * s_Atlas.daylight[i];
 		fixed += weight * s_Atlas.voxels[i];
 	}
+	return fixed;
+}
+
+float DeferredLampCoverage( const Vector &p )
+{
+	return LampCoverage( p, NULL );
+}
+
+// Legacy probe files combine lamp and window bounce in the same SH
+// layer. Estimate the window share once, on upload. The two volume
+// grids use different origins and spacings. Keep probes outside the
+// window field unchanged, including probes in sealed rooms.
+float DeferredWindowProbeFraction( const Vector &p )
+{
+	if ( !s_Field.daylight || s_Atlas.daylight.Count() != SLICE * DEPTH )
+		return 0.0f;
+	float sky = 0.0f;
+	const float fixed = LampCoverage( p, &sky );
 	return SimpleSplineRemapValClamped( sky, 0.015f, 0.38f, 0.0f, 1.0f ) * ( 1.0f - fixed );
 }
 

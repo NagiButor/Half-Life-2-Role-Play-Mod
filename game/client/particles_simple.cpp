@@ -6,6 +6,8 @@
 //===========================================================================//
 #include "cbase.h"
 #include "particles_simple.h"
+#include "fx.h"
+#include "weather/weather_render.h"
 #include "env_wind_shared.h"
 #include "KeyValues.h"
 #include "toolframework_client.h"
@@ -400,10 +402,16 @@ void CSimpleEmitter::RenderParticles( CParticleRenderIterator *pIterator )
 		float sortKey = (int) tPos.z;
 
 		//Render it
+		Vector color = UpdateColor( pParticle );
+		// Impacts, vehicle dust and smoke trails share these subtextures
+		// with other particle systems. Do not tint the whole atlas.
+		if ( pParticle->m_pSubTexture == g_Mat_DustPuff[0] || pParticle->m_pSubTexture == g_Mat_DustPuff[1] )
+			WeatherRender_RelightSmoke( pParticle->m_Pos, color );
+
 		RenderParticle_ColorSizeAngle(
 			pIterator->GetParticleDraw(),
 			tPos,
-			UpdateColor( pParticle ),
+			color,
 			UpdateAlpha( pParticle ) * GetAlphaDistanceFade( tPos, m_flNearClipMin, m_flNearClipMax ),
 			UpdateScale( pParticle ),
 			pParticle->m_flRoll

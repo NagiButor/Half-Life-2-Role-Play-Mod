@@ -14,6 +14,7 @@ class IClientRenderable;
 float DeferredDaylightBeam( IClientRenderable *renderable );
 struct dworldlight_t;
 bool DeferredIsWindowEmitter( const dworldlight_t &light );
+float DeferredLampCoverage( const Vector &p );
 float DeferredWindowProbeFraction( const Vector &p );
 struct deferredBakeField_t;
 void DeferredUseSplitBake();

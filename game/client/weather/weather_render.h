@@ -38,6 +38,7 @@ int GetWeatherRainMapResolution();
 int WeatherRender_GetCloudQuality();	// 0 off .. 3 high
 int WeatherRender_GetSunShaftQuality();	// 0 off .. 3 high
 bool WeatherRender_UseParticleRain();
+void WeatherRender_RelightSmoke( const Vector &pos, Vector &color );
 bool WeatherRender_WantsRain();
 bool WeatherRender_WantsRainMap();
 // illuminance of the light the sky LUT is built for (untinted sun, or the moon at night)

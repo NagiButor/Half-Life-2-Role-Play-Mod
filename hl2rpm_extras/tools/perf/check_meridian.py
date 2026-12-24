@@ -413,6 +413,24 @@ def verify_glazing(values):
     return dict(night=round(values["N"], 2), day=round(values["D"], 2))
 
 
+def measure_trail(images):
+    from PIL import ImageStat
+    # Green in a patch inside the trail. The first/last frames show the
+    # same part of the house without particles. A missing emitter fails too.
+    return {label: round(ImageStat.Stat(image.crop((245, 157, 266, 183))).mean[1], 1)
+            for label, image in images.items()}
+
+
+def verify_trail(m):
+    night = [m[key] for key in ("startNight", "night", "again")]
+    day = min(m["afternoon"], m["day"])
+    require(abs(m["empty"] - m["clearNight"]) < 8, "Smoke or lighting persisted after removing the emitter")
+    require(min(night) > max(m["clearNight"], m["empty"]) + 8, "Trail disappeared at night")
+    require(day > 120 and max(night) < 0.66 * day, "Legacy smoke kept its daylight colour")
+    require(max(night) - min(night) < 32, "Trail did not recover after a day/night cycle")
+    return m
+
+
 def measure_perimeter(images, log):
     from PIL import ImageChops
     def bright(channel, box, fraction):
@@ -514,7 +532,8 @@ def check(folder):
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
     perimeter = level == "ep2_outland_10" and first == "forest"
-    inspect_images = perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
+    trail = level == "ep2_outland_10" and first == "clearNight"
+    inspect_images = trail or perimeter or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx)
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
     fixture = 'meridian_light_switch.txt' if lights else 'meridian_resize.txt'
@@ -534,6 +553,8 @@ def check(folder):
         fixture = {'rain': 'meridian_station_windows.txt',
                    'skyNight': 'meridian_station_gi.txt',
                    'b0': 'meridian_storm_banks.txt'}.get(first, 'meridian_station_check.txt')
+    if trail:
+        fixture = "meridian_smoke_trail.txt"
     if perimeter:
         fixture = "meridian_night_perimeter.txt"
     if fx:
@@ -565,6 +586,8 @@ def check(folder):
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
             else:
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
+    if trail:
+        return dict(map=level, **verify_trail(measure_trail(values)))
     if perimeter:
         return dict(map=level, **verify_perimeter(measure_perimeter(values, log)))
     if fx:
