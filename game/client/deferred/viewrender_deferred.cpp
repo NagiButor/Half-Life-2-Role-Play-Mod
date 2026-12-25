@@ -1544,7 +1544,7 @@ static ConVar r_deferred_shadow_worldlists( "r_deferred_shadow_worldlists", "1",
 static ConVar r_deferred_shadow_leaflists( "r_deferred_shadow_leaflists", "1", FCVAR_NONE,
 	"HL2RPM: shadow views drawing the world from the renderer's meshes collect their renderables from the leaves "
 	"in their frustum - no engine world lists, no visibility setup per lamp (0 = the engine's world lists)" );
-extern void ClientLeafSystem_SetNoPortalTest( bool bNoTest );
+extern void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest );
 
 static bool ShadowLeafListsUsable( bool bOrtho )
 {
@@ -1620,9 +1620,9 @@ void CBaseWorldViewDeferred::DrawSetup( float waterHeight, int nSetupFlags, floa
 		// HL2RPM: what the walls of the map hide from this camera is left out of the lists (not
 		// in the shadow views: what the eye can't see still casts its shadow into view)
 		DeferredOcclusion_SetCollecting( !IsShadowMapView() && DeferredOcclusion_IsForView( origin, angles, fov, m_flAspectRatio ) );
-		ClientLeafSystem_SetNoPortalTest( bLeafLists );
+		ClientLeafSystem_SetDeferredPass( true, bLeafLists );
 		BuildRenderableRenderLists( bOptimized ? VIEW_SHADOW_DEPTH_TEXTURE : savedViewID );
-		ClientLeafSystem_SetNoPortalTest( false );
+		ClientLeafSystem_SetDeferredPass( false, false );
 		DeferredOcclusion_SetCollecting( false );
 
 		// HL2RPM (Phase 6): ensure the local player cannot vanish from nearby shadow depth passes

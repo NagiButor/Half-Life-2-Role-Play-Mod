@@ -75,6 +75,10 @@ void ClientWatchOpaqueBrushRegion( const Vector &mins, const Vector &maxs )
 	s_bBrushRegionActive = true;
 }
 
+static ConVar r_deferred_compact_lists( "r_deferred_compact_lists", "1", FCVAR_NONE,
+	"Skip empty opaque leaf records and assign translucent leaves during the visibility walk" );
+static bool s_bCompactDeferredLists;
+
 static unsigned int s_nOpaqueBrushRevision;
 unsigned int ClientOpaqueBrushRevision()
 {
@@ -1447,6 +1451,37 @@ void CClientLeafSystem::ComputeTranslucentRenderLeaf( int count, const LeafIndex
 	ASSERT_NO_REENTRY();
 	VPROF_BUDGET( "CClientLeafSystem::ComputeTranslucentRenderLeaf", "ComputeTranslucentRenderLeaf"  );
 
+	if ( s_bCompactDeferredLists )
+	{
+		// The main-thread walk already visits leaves in draw order. Remember
+		// the first leaf (last for alternate sorting) directly on its handle.
+		// Alpha calculation can change an object's render group mid-walk.
+		// Record the leaf for every group and use it only if translucent at
+		// collation, as in the two-pass implementation below.
+		const int frame = gpGlobals->framecount;
+		for ( int i = 0; i < count; ++i )
+		{
+			const int leaf = pLeafList[i];
+			for ( unsigned short index = m_RenderablesInLeaf.FirstElement( leaf );
+				index != m_RenderablesInLeaf.InvalidIndex(); index = m_RenderablesInLeaf.NextElement( index ) )
+			{
+				RenderableInfo_t &info = m_Renderables[m_RenderablesInLeaf.Element( index )];
+				if ( info.m_TranslucencyCalculated != frame || info.m_TranslucencyCalculatedView != viewID )
+				{
+					info.m_pRenderable->ComputeFxBlend();
+					info.m_TranslucencyCalculated = frame;
+					info.m_TranslucencyCalculatedView = viewID;
+				}
+				if ( info.m_RenderFrame != frameNumber || ( info.m_Flags & RENDER_FLAGS_ALTERNATE_SORTING ) )
+				{
+					info.m_RenderLeaf = leaf;
+					info.m_RenderFrame = frameNumber;
+				}
+			}
+		}
+		return;
+	}
+
 	#define LeafToMarker( leaf ) reinterpret_cast<RenderableInfo_t *>(( (intp)(leaf) << 1 ) | 1)
 	#define IsLeafMarker( p ) (bool)((reinterpret_cast<size_t>(p)) & 1)
 	#define MarkerToLeaf( p ) (int)((reinterpret_cast<size_t>(p)) >> 1)
@@ -1631,18 +1666,23 @@ static RenderGroup_t DetectBucketedRenderGroup( RenderGroup_t group, float fDime
 // collects its renderables from the leaves in its frustum - CRendering3dView::BuildLeafListsOnly):
 // the area portal frustums the engine has are another view's - the main frustum test only
 static bool s_bNoPortalTestEnts = false;
-void ClientLeafSystem_SetNoPortalTest( bool bNoTest )
+void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest )
 {
 	s_bNoPortalTestEnts = bNoTest;
+	s_bCompactDeferredLists = active && r_deferred_compact_lists.GetBool();
 }
 
 void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafIndex,	const SetupRenderInfo_t &info )
 {
 	bool portalTestEnts = r_PortalTestEnts.GetBool() && !r_portalsopenall.GetBool() && !s_bNoPortalTestEnts;
 	
-	// Place a fake entity for static/opaque ents in this leaf
-	AddRenderableToRenderList( *info.m_pRenderList, NULL, worldListLeafIndex, RENDER_GROUP_OPAQUE_STATIC, NULL );
-	AddRenderableToRenderList( *info.m_pRenderList, NULL, worldListLeafIndex, RENDER_GROUP_OPAQUE_ENTITY, NULL );
+	// The deferred paths skip null records. Two placeholders per leaf
+	// also count towards the per-group cap and can crowd out real models.
+	if ( !s_bCompactDeferredLists )
+	{
+		AddRenderableToRenderList( *info.m_pRenderList, NULL, worldListLeafIndex, RENDER_GROUP_OPAQUE_STATIC, NULL );
+		AddRenderableToRenderList( *info.m_pRenderList, NULL, worldListLeafIndex, RENDER_GROUP_OPAQUE_ENTITY, NULL );
+	}
 
 	// Collate everything.
 	unsigned short idx = m_RenderablesInLeaf.FirstElement(leaf);
