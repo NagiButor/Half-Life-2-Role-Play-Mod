@@ -58,8 +58,10 @@ bool WeatherPrecip_IsOpenSky( const Vector &vecPos );
 // The same test, exact and uncached.
 bool WeatherPrecip_TraceOpenSky( const Vector &vecPos );
 
-// Multiplier for the (baked) particle lighting at a point: outdoors it follows the
-// current time of day and weather, indoors and without dynamic weather it is 1.
+// Scale baked particle lighting with daylight. In deferred VRAD mode
+// retain the contribution from nearby lamps, even outside a building.
 float WeatherPrecip_GetParticleLightScale( const Vector &vecPos );
+// Pass irradiance before the authored render colour, never an emission.
+void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light );
 
 #endif // WEATHER_PRECIP_H

@@ -100,6 +100,7 @@ private:
 
 	// We sample the world to get these colors and ramp the particles.
 	Vector			m_Ramps[STEAMJET_NUMRAMPS];
+	Vector			m_RampTint;
 
 	CParticleMgr		*m_pParticleMgr;
 	PMaterialHandle	m_MaterialHandle;
@@ -404,9 +405,11 @@ void C_SteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 		
 		Vector vRampColor = m_Ramps[iRamp] + (m_Ramps[iRamp+1] - m_Ramps[iRamp]) * fraction;
 
-		if ( m_nType != STEAM_HEATWAVE && !IsEmissive() )
+		if ( !IsEmissive() )
 		{
-			vRampColor *= clamp( WeatherPrecip_GetParticleLightScale( pParticle->m_Pos ), 0.0f, 1.0f );
+			if ( m_nType != STEAM_HEATWAVE )
+				WeatherPrecip_RelightParticle( pParticle->m_Pos, vRampColor );
+			vRampColor *= m_RampTint;
 		}
 
 		vRampColor[0] = MIN( 1.0f, vRampColor[0] );
@@ -494,6 +497,7 @@ void C_SteamJet::UpdateLightingRamp()
 	Vector startPos = GetAbsOrigin();
 	Vector endPos = GetAbsOrigin() + forward * (m_Speed * m_Lifetime);
 
+	m_RampTint.Init( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
 	for(int iRamp=0; iRamp < STEAMJET_NUMRAMPS; iRamp++)
 	{
 		float t = (float)iRamp / (STEAMJET_NUMRAMPS-1);
@@ -512,15 +516,11 @@ void C_SteamJet::UpdateLightingRamp()
 			pRamp->y = clamp( pRamp->y, 0.0f, 1.0f );
 			pRamp->z = clamp( pRamp->z, 0.0f, 1.0f );
 		}
-		else
-		{
-			pRamp->x *= (m_clrRender->r/255.0f);
-			pRamp->y *= (m_clrRender->g/255.0f);
-			pRamp->z *= (m_clrRender->b/255.0f);
-		}
 
-		// Renormalize?
-		float maxVal = MAX(pRamp->x, MAX(pRamp->y, pRamp->z));
+		// Keep the legacy peak normalization while storing the incident
+		// light separately from the colour selected by the level author.
+		const Vector colored = IsEmissive() ? *pRamp : ( *pRamp * m_RampTint );
+		const float maxVal = MAX( colored.x, MAX( colored.y, colored.z ) );
 		if(maxVal > 1)
 		{
 			*pRamp = *pRamp / maxVal;

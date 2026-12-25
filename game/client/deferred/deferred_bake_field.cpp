@@ -418,6 +418,18 @@ float DeferredLampCoverage( const Vector &p )
 	return LampCoverage( p, NULL );
 }
 
+// Steam, dust and smoke volumes read the original BSP light. A canopy can
+// block the zenith while most of that light is still coming from the sky.
+// Use the same fixed sources as the walls, including lamps in the open.
+// The field is absent on split bakes and outside deferred rendering.
+bool DeferredBakedParticleCoverage( const Vector &p, float &fixed )
+{
+	if ( s_Field.origin.w <= 0.0f || s_Field.scale.w < 0.0f )
+		return false;
+	fixed = Lerp( s_Field.authored, LampCoverage( p, NULL ), 1.0f );
+	return true;
+}
+
 // Legacy probe files combine lamp and window bounce in the same SH
 // layer. Estimate the window share once, on upload. The two volume
 // grids use different origins and spacings. Keep probes outside the

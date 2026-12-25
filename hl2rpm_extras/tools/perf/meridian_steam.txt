@@ -1,0 +1,27 @@
+# d1_trainstation_02. Test a steam jet crossing from under the station canopy into the open square.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 100;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;ai_disable;cl_weather_tour_step 2.4;setpos -2718 -1772 4;setang -7 -163 0
+shot|setpos -3018 -1574 55;setang 2 -90 0;r_deferred_bake_info;echo BENCH_emptyCanopy
+shot|setpos -2718 -1772 4;setang -7 -163 0;ent_create env_steam targetname jetx StartSize 16 EndSize 28 InitialState 1 Type 0 Rate 72 Speed 85 JetLength 310 SpreadSpeed 4 RollSpeed 6 rendercolor "255 255 255" renderamt 214;ent_fire jetx AddOutput "origin -3154 -1823 112";ent_fire jetx AddOutput "angles 0 0 0";ent_fire jetx TurnOn;echo BENCH_open
+shot|setpos -3018 -1574 55;setang 2 -90 0;cl_weather_particle_light -3140 -1823 112;cl_weather_particle_light -3090 -1823 112;cl_weather_particle_light -3040 -1823 112;cl_weather_particle_light -3010 -1823 112;cl_weather_particle_light -2990 -1823 112;cl_weather_particle_light -2970 -1823 112;cl_weather_particle_light -2940 -1823 112;cl_weather_particle_light -2900 -1823 112;echo BENCH_side
+shot|setpos -2898 -1600 76;setang 5 -115 0;echo BENCH_profile
+shot|setpos -2994 -1630 64;setang 4 -90 0;echo BENCH_under
+shot|setpos -3018 -1574 55;setang 2 -90 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;echo BENCH_noon
+shot|setpos -2994 -1630 64;setang 4 -90 0;cl_weather_particle_light -3140 -1823 112;cl_weather_particle_light -3090 -1823 112;cl_weather_particle_light -3040 -1823 112;cl_weather_particle_light -3010 -1823 112;cl_weather_particle_light -2990 -1823 112;cl_weather_particle_light -2970 -1823 112;cl_weather_particle_light -2940 -1823 112;cl_weather_particle_light -2900 -1823 112;echo BENCH_lit
+shot|setpos -3018 -1574 55;setang 2 -90 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;echo BENCH_night
+shot|setpos -3018 -1574 55;setang 2 -90 0;ent_fire jetx Kill;echo BENCH_end
+shot|setpos -3337 -1716 98;setang -1 -91 0;cl_weather_particle_light -3341 -1955 100;cl_weather_particle_light -3341 -1955 130;cl_weather_particle_light -3341 -1955 160;cl_weather_particle_light -3341 -1955 190;cl_weather_particle_light -3341 -1955 220;echo BENCH_emptyHall
+shot|setpos -3337 -1716 98;setang -1 -91 0;ent_create env_steam targetname halljet StartSize 16 EndSize 28 InitialState 1 Type 0 Rate 72 Speed 85 JetLength 170 SpreadSpeed 4 RollSpeed 6 rendercolor "255 255 255" renderamt 214;ent_fire halljet AddOutput "origin -3426 -1955 167";ent_fire halljet AddOutput "angles 0 0 0";ent_fire halljet TurnOn;echo BENCH_hallStart
+shot|setpos -3337 -1716 98;setang -1 -91 0;cl_weather_particle_light -3341 -1955 100;cl_weather_particle_light -3341 -1955 130;cl_weather_particle_light -3341 -1955 160;cl_weather_particle_light -3341 -1955 190;cl_weather_particle_light -3341 -1955 220;echo BENCH_hall
+shot|setpos -3337 -1776 102;setang -1 -91 0;echo BENCH_hallClose
+shot|setpos -3337 -1716 98;setang -1 -91 0;sv_timecycle_set_time 13;echo BENCH_litHall
+shot|setpos -3337 -1716 98;setang -1 -91 0;cl_weather_particle_light -3341 -1955 100;cl_weather_particle_light -3341 -1955 130;cl_weather_particle_light -3341 -1955 160;cl_weather_particle_light -3341 -1955 190;cl_weather_particle_light -3341 -1955 220;echo BENCH_hallDay
+shot|setpos -3337 -1716 98;setang -1 -91 0;sv_timecycle_set_time 23;echo BENCH_unlitHall
+shot|setpos -3337 -1716 98;setang -1 -91 0;cl_weather_particle_light -3341 -1955 100;cl_weather_particle_light -3341 -1955 130;cl_weather_particle_light -3341 -1955 160;cl_weather_particle_light -3341 -1955 190;cl_weather_particle_light -3341 -1955 220;echo BENCH_again
+shot|setpos -3337 -1716 98;setang -1 -91 0;ent_fire halljet Kill;echo BENCH_clean
+shot|setpos -2898 -1600 76;setang 5 -115 0;echo BENCH_noJet
+shot|setpos -2898 -1600 76;setang 5 -115 0;ent_create env_steam targetname tintedjet StartSize 16 EndSize 28 InitialState 1 Type 0 Rate 72 Speed 85 JetLength 310 SpreadSpeed 4 RollSpeed 6 rendercolor "58 255 64" renderamt 214;ent_fire tintedjet AddOutput "origin -3154 -1823 112";ent_fire tintedjet AddOutput "angles 0 0 0";ent_fire tintedjet TurnOn;echo BENCH_colorStart
+shot|setpos -2898 -1600 76;setang 5 -115 0;echo BENCH_tinted
+shot|setpos -2898 -1600 76;setang 5 -115 0;ent_fire tintedjet Kill;echo BENCH_bringHeat
+shot|setpos -2898 -1600 76;setang 5 -115 0;ent_create env_steam targetname brightjet StartSize 16 EndSize 28 InitialState 1 Type 0 Rate 72 Speed 85 JetLength 310 SpreadSpeed 4 RollSpeed 6 rendercolor "210 231 255" spawnflags 1 renderamt 214;ent_fire brightjet AddOutput "origin -3154 -1823 112";ent_fire brightjet AddOutput "angles 0 0 0";ent_fire brightjet TurnOn;echo BENCH_glowStart
+shot|setpos -2898 -1600 76;setang 5 -115 0;echo BENCH_emissive
+shot|setpos -2898 -1600 76;setang 5 -115 0;ent_fire brightjet Kill;echo BENCH_stock

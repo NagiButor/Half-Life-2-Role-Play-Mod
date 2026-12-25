@@ -489,6 +489,21 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_wire({**good, field: value})
 
+    def test_steam_crosses_roof_and_keeps_lamps_tint_and_emission(self):
+        from check_meridian import verify_steam
+        observations = dict(outside=[37, 45, 59], inside=[31, 37, 49], noon=[146, 121, 43],
+                            lamp=[95, 61, 16], lamp_day=[102, 61, 10], lamp_return=[97, 62, 16],
+                            tint=[2, 41, 4], background=[19, 22, 26], emission=[249, 250, 251],
+                            probes=[(0, 0, .287), (1, 0, .287), (0, .999, .999)])
+        verify_steam(observations)
+        bad = [("inside", [201, 174, 45]), ("outside", [2, 2, 0]), ("inside", [41, 37, 10]),
+               ("noon", [32, 40, 60]), ("lamp", [33, 28, 17]), ("lamp_return", [30, 38, 49]),
+               ("tint", [35, 42, 54]), ("emission", [45, 47, 53]),
+               ("probes", [(0, 0, .287), (1, 0, .05), (0, .999, .999)])]
+        for key, value in bad:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_steam({**observations, key: value})
+
     def test_legacy_smoke_needs_day_and_night_coverage(self):
         from check_meridian import verify_trail
         good = dict(clearNight=23, startNight=58, night=66, afternoon=174, day=175, again=60, empty=22)

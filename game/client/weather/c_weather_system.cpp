@@ -7,6 +7,7 @@
 #include "cbase.h"
 #include "weather/c_weather_system.h"
 #include "weather/weather_render.h"
+#include "deferred/deferred_map_lighting.h"
 #include "weather/env_weather.h"
 #include "timecycle/env_timecycle.h"
 #include "deferred/deferred_shared_common.h"
@@ -190,6 +191,7 @@ C_WeatherSystem::C_WeatherSystem() : CAutoGameSystemPerFrame( "C_WeatherSystem" 
 	m_flSkyExposure = 1.0f;
 	m_flOuterExposure = 1.0f;
 	m_flParticleLightScale = 1.0f;
+	m_vecParticleSkyColor.Init( 1, 1, 1 );
 	m_flEnvLightScale = 1.0f;
 	m_flNextExposureTrace = 0.0f;
 	m_flRainVolumeOut = m_flRainVolumeIn = m_flWindVolume = 0.0f;
@@ -337,6 +339,7 @@ void C_WeatherSystem::Update( float frametime )
 	if ( !m_bActive )
 	{
 		m_flParticleLightScale = 1.0f;
+		m_vecParticleSkyColor.Init( 1, 1, 1 );
 		m_flEnvLightScale = 1.0f;
 		if ( bWasActive )
 		{
@@ -705,11 +708,16 @@ void C_WeatherSystem::ModifyGlobalLight( lightData_Global_t &data, const Vector 
 	const float flBase = Luminance( vecBaseAmbHigh ) + flBaseLum * 0.8f;
 	// softened: splashes and drops also catch the sky, without turning glowing white at night
 	m_flParticleLightScale = powf( Clamp( flNow / Max( flBase, 0.001f ), 0.005f, 1.8f ), 0.85f );
+	// Convert the chromaticity of the live sky to vertex colour once per view.
+	// The energy is handled separately by the baked particle scale.
+	const Vector incident = ambH * 0.6f + ambL * 0.4f + diff * flLightUp;
+	for ( int channel = 0; channel < 3; ++channel )
+		m_vecParticleSkyColor[channel] = sqrtf( clamp( incident[channel] / Max( flNow, 0.001f ), 0.40f, 2.56f ) );
 	// cubemap reflections: linear, a reflection at night is really dark (but never quite black)
 	m_flEnvLightScale = Clamp( flNow / Max( flBase, 0.001f ), 0.03f, 1.2f );
 }
 
-float WeatherPrecip_GetParticleLightScale( const Vector &vecPos )
+static float SampleParticleLight( const Vector &vecPos, Vector *baked )
 {
 	const C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() )
@@ -717,10 +725,55 @@ float WeatherPrecip_GetParticleLightScale( const Vector &vecPos )
 	const float flScale = pSys->GetParticleLightScale();
 	if ( fabsf( flScale - 1.0f ) < 0.01f )
 		return 1.0f;
-	// indoors the lightmaps are right (lamps)
+	float fixed;
+	if ( DeferredBakedParticleCoverage( vecPos, fixed ) )
+	{
+		// Legacy particle colours go to the mesh in display space. Zero
+		// direct sunlight still leaves the diffuse sky to light a plume.
+		const float sky = sqrtf( 0.025f + 0.975f * clamp( flScale, 0.0f, 1.0f ) );
+		const float scale = Lerp( fixed, sky, 1.0f );
+		if ( baked && pSys->GetNightFactor() > 0.0f )
+		{
+			// Recolour only the sky contribution. A warm lamp stays warm
+			// and a coloured jet gets its material tint after this step.
+			const float blend = ( 1.0f - fixed ) * sky * pSys->GetNightFactor() / scale;
+			*baked = Lerp( blend, *baked, pSys->GetParticleSkyColor() * Luminance( *baked ) );
+		}
+		return scale;
+	}
+
+	// Maps with no lamp field still use the weather sky test.
 	if ( !WeatherPrecip_IsOpenSky( vecPos + Vector( 0, 0, 16 ) ) )
 		return 1.0f;
 	return flScale;
+}
+
+float WeatherPrecip_GetParticleLightScale( const Vector &vecPos )
+{
+	return SampleParticleLight( vecPos, NULL );
+}
+
+void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light )
+{
+	const float scale = SampleParticleLight( vecPos, &light );
+	light *= clamp( scale, 0.0f, 1.0f );
+}
+
+CON_COMMAND_F( cl_weather_particle_light, "Inspect baked particle lighting at x y z.", FCVAR_CHEAT )
+{
+	if ( args.ArgC() != 4 )
+	{
+		Msg( "cl_weather_particle_light x y z\n" );
+		return;
+	}
+	Vector p( atof( args[1] ), atof( args[2] ), atof( args[3] ) );
+	if ( !p.IsValid() || fabsf( p.x ) > 32768 || fabsf( p.y ) > 32768 || fabsf( p.z ) > 32768 )
+		return;
+	float fixed = -1.0f;
+	const bool field = DeferredBakedParticleCoverage( p, fixed );
+	Msg( "[particle-light] xyz=%.1f,%.1f,%.1f sky=%d field=%d fixed=%.3f outdoor=%.3f gain=%.3f\n",
+		XYZ( p ), (int)WeatherPrecip_IsOpenSky( p + Vector( 0, 0, 16 ) ), (int)field,
+		fixed, GetWeatherSystem()->GetParticleLightScale(), WeatherPrecip_GetParticleLightScale( p ) );
 }
 
 // ---------------------------------------------------------------------------

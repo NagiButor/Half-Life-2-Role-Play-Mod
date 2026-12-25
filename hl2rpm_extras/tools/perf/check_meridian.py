@@ -506,6 +506,49 @@ def check_wire(m):
     return m
 
 
+def measure_steam(images, log):
+    from PIL import ImageStat
+
+    def rgb(frame, x=255):
+        return [round(c, 1) for c in ImageStat.Stat(images[frame].crop((x-11, 138, x+11, 152))).mean]
+
+    # The plume flows towards the square (screen left). Keep both samples
+    # off the post in the foreground and clear of the feathered end.
+    probes = {}
+    for xyz, sky, field, fixed, outdoor, gain in re.findall(
+            r"\[particle-light\] xyz=([0-9.,-]+) sky=(\d) field=(\d) fixed=([.0-9-]+) "
+            r"outdoor=([.0-9]+) gain=([.0-9]+)", log):
+        if float(outdoor) < 0.18 and field == "1":
+            probes[xyz] = (int(sky), float(fixed), float(gain))
+    points = ("-3010.0,-1823.0,112.0", "-2970.0,-1823.0,112.0", "-3341.0,-1955.0,160.0")
+    require(all(p in probes for p in points), "Missing night particle lighting samples")
+    return dict(outside=rgb("profile", 168), inside=rgb("profile", 284), noon=rgb("lit"),
+                lamp=rgb("hall"), lamp_day=rgb("hallDay"), lamp_return=rgb("again"),
+                background=rgb("noJet"), tint=rgb("tinted"), emission=rgb("emissive"),
+                probes=[probes[p] for p in points])
+
+
+def verify_steam(m):
+    roof, street, lamp = m["probes"]
+    require(roof[0] == 0 and street[0] == 1, "The fixture no longer crosses the canopy edge")
+    require(0.08 < roof[2] < 0.48 and abs(street[2]-roof[2]) < 0.04,
+            "Baked daylight or a hard lighting cut remained at the edge")
+    require(lamp[1] > 0.65 and lamp[2] > 0.78, "A lamp was classified as daylight")
+    a, b = m["outside"], m["inside"]
+    require(abs(a[1]-b[1]) < 22 and min(a[1], b[1]) > m["background"][1]+6,
+            "Smoke went black or changed abruptly at the edge")
+    require(all(12 < g < 76 and blue > red+6 for red, g, blue in (a, b)),
+            "White steam still has a daytime tint at night")
+    require(m["noon"][1] > 85 and m["noon"][0] > m["noon"][2]+25,
+            "Sunlit steam lost the original warm light")
+    r, g, blue = m["lamp"]
+    require(r > 55 and r > blue+28 and abs(m["lamp_day"][0]-r) < 33 and
+            abs(m["lamp_return"][0]-r) < 20, "Steam under the lamp lost colour or changed with the clock")
+    require(m["tint"][1] > max(m["tint"][0], m["tint"][2])+16, "Lost authored steam colour")
+    require(min(m["emission"]) > 180, "An explicitly emissive steam jet was dimmed")
+    return m
+
+
 def measure_trail(images):
     from PIL import ImageStat
     # Green in a patch inside the trail. The first/last frames show the
@@ -1122,6 +1165,7 @@ def check(folder):
     first = meta["steps"][0]["label"] if meta["steps"] else ""
     clock_cut = station and first == "basenight"
     sheltered = station and first == "booth23clearref"
+    steam = station and first == "emptyCanopy"
     if level == "ep2_outland_07" and first == "empty":
         log = (root / 'hl2rpm' / 'console.log').read_text(encoding='utf-8', errors='replace')
         return dict(map=level, **check_wire_perf(meta.get("timeline", []), log))
@@ -1209,7 +1253,9 @@ def check(folder):
         fixture = "meridian_canals_metal.txt"
     if rotation:
         fixture = "meridian_rotation.txt"
-    if clock_cut or sheltered or rotation:
+    if steam:
+        fixture = "meridian_steam.txt"
+    if clock_cut or sheltered or steam or rotation:
         require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
@@ -1247,6 +1293,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if rotation:
         return dict(map=level, **verify_rotation(values))
+    if steam:
+        return dict(map=level, **verify_steam(measure_steam(values, log)))
     if sheltered:
         return dict(map=level, **verify_shelter(values))
     if clock_cut:

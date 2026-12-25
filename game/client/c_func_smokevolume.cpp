@@ -517,10 +517,10 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 		}
 		else
 		{
-			const float flWeatherScale = clamp( WeatherPrecip_GetParticleLightScale( renderPos ), 0.0f, 1.0f );
-			color.x *= ( pParticle->m_Color[0] / 255.0f ) * flWeatherScale;
-			color.y *= ( pParticle->m_Color[1] / 255.0f ) * flWeatherScale;
-			color.z *= ( pParticle->m_Color[2] / 255.0f ) * flWeatherScale;
+			Vector light( pParticle->m_Color[0], pParticle->m_Color[1], pParticle->m_Color[2] );
+			light *= 1.0f / 255.0f;
+			WeatherPrecip_RelightParticle( renderPos, light );
+			color *= light;
 		}
 		
 		Vector tRenderPos;
