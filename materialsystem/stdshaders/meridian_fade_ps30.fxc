@@ -1,0 +1,18 @@
+// Use the base image and the map's light for a fading brush. There is no
+// specular surface here. Alpha on an opaque texture may be a material mask.
+sampler2D sBase : register( s0 );
+sampler2D sLightmap : register( s1 );
+const float4 g_Tint : register( c0 );
+const float4 g_Eye : register( c1 );
+const float4 g_Fog : register( c2 );
+const float4 g_Light : register( c3 );
+
+float4 main( float4 uv : TEXCOORD0, float3 world : TEXCOORD1 ) : COLOR
+{
+	float4 base = tex2D( sBase, uv.xy );
+	clip( base.a - g_Light.w );
+	float3 baked = tex2D( sLightmap, uv.zw ).rgb * g_Light.x;
+	float3 color = base.rgb * lerp( g_Light.zzz, baked, g_Light.y ) * g_Tint.rgb;
+	float fog = min( g_Fog.w, 1.0f - exp2( -length( g_Eye.xyz - world ) * g_Eye.w ) );
+	return float4( lerp( color, g_Fog.rgb, fog ), g_Tint.a >= 0.996f ? 1.0f : g_Tint.a );
+}

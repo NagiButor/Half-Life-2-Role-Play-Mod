@@ -567,6 +567,47 @@ def verify_trail(m):
     return m
 
 
+def measure_panels(images):
+    from PIL import ImageChops, ImageStat
+    # Right roof opening well inside the tile edge. The seam between
+    # the boards is part of the geometry, not a black placeholder.
+    aperture = (1008, 348, 1051, 377)
+    beam = (992, 344, 1002, 398)
+    boards = (888, 529, 1010, 593)
+    roof = (955, 344, 1050, 390)
+
+    def patch(label, box):
+        return images[label].crop(box).convert('L')
+
+    def mean(label, box):
+        return ImageStat.Stat(patch(label, box)).mean[0]
+
+    def contrast(label, box):
+        return ImageStat.Stat(patch(label, box)).stddev[0]
+
+    def change(first, second):
+        return max(ImageStat.Stat(ImageChops.difference(patch(first, box), patch(second, box))).mean[0]
+                   for box in [roof, boards])
+
+    return dict(shine=mean('openRoof', aperture), boards=contrast('openRoof', boards),
+                gap=contrast('openRoof', beam), half=contrast('halfRoof', beam),
+                closed=contrast('shutRoof', beam), dark=mean('hiddenLoft', aperture),
+                cut=change('shutRoof', 'hiddenLoft'), noon=change('shutNoon', 'hiddenNoon'),
+                reopen=change('openRoof', 'reopenRoof'), daylight=mean('openNoon', aperture),
+                rafters=contrast('loft', (740, 219, 1230, 691)))
+
+
+def verify_panels(m):
+    require(6 < m['shine'] < 55 and m['boards'] > 2.0 and m['gap'] > 5.5 and m['rafters'] > 4,
+            "Open portal hid the boards / rafters or became a bright mirror")
+    require(m['closed'] + 1 < m['half'] < m['gap'] - 1.5,
+            "The opaque side of a two-pass window popped in or failed to fade")
+    require(m['dark'] < 38 and m['cut'] < 3 and m['noon'] < 7,
+            "Sky or sun leaked through when the engine hid the area behind the portal")
+    require(m['reopen'] < 3 and m['daylight'] > m['shine'] + 10, "Panel failed to reopen after lighting changed")
+    return m
+
+
 def measure_perimeter(images, log):
     from PIL import ImageChops
     def bright(channel, box, fraction):
@@ -1176,7 +1217,8 @@ def check(folder):
           ("ep2_outland_07", "farm23v1"): "smoke"}.get((level, first))
     glazing = first.startswith("pane") and level in ("ep2_outland_06", "ep1_c17_02", "d3_c17_10b")
     wire = level == 'ep2_outland_07' and first == 'wireSky'
-    shafts = level == 'ep2_outland_07' and not fx and not wire
+    panels = level == 'ep2_outland_07' and first == 'openRoof'
+    shafts = level == 'ep2_outland_07' and not fx and not wire and not panels
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
     perimeter = level == "ep2_outland_10" and first == "forest"
@@ -1192,7 +1234,7 @@ def check(folder):
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1255,7 +1297,9 @@ def check(folder):
         fixture = "meridian_rotation.txt"
     if steam:
         fixture = "meridian_steam.txt"
-    if clock_cut or sheltered or steam or rotation:
+    if panels:
+        fixture = "meridian_window_panels.txt"
+    if clock_cut or sheltered or steam or rotation or panels:
         require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
@@ -1285,7 +1329,7 @@ def check(folder):
                 values[label] = measure_shelter(image, label)
             elif clock_cut:
                 values[label] = measure_clock_cut(image)
-            elif cavity or wire or steps_map:
+            elif cavity or wire or steps_map or panels:
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
@@ -1293,6 +1337,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if rotation:
         return dict(map=level, **verify_rotation(values))
+    if panels:
+        return dict(map=level, **verify_panels(measure_panels(values)))
     if steam:
         return dict(map=level, **verify_steam(measure_steam(values, log)))
     if sheltered:

@@ -1,0 +1,26 @@
+// Translucent BSP brush drawn after the opaque deferred scene.
+#include "common_vs_fxc.h"
+const float4 g_BaseUV[2] : register( SHADER_SPECIFIC_CONST_0 );
+
+struct VS_INPUT
+{
+	float3 pos : POSITION;
+	float2 uv : TEXCOORD0;
+	float2 lm : TEXCOORD1;
+};
+struct VS_OUTPUT
+{
+	float4 pos : POSITION;
+	float4 uv : TEXCOORD0;
+	float3 world : TEXCOORD1;
+};
+
+VS_OUTPUT main( VS_INPUT v )
+{
+	VS_OUTPUT o;
+	o.world = mul( float4( v.pos, 1.0f ), cModel[0] );
+	o.pos = mul( float4( o.world, 1.0f ), cViewProj );
+	float4 uv = float4( v.uv, 0.0f, 1.0f );
+	o.uv = float4( dot( uv, g_BaseUV[0] ), dot( uv, g_BaseUV[1] ), v.lm );
+	return o;
+}

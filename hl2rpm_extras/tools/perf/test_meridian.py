@@ -470,6 +470,17 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_opening_and_both_ends_of_the_portal_fade(self):
+        from check_meridian import verify_panels
+        good = dict(shine=24, boards=3.3, gap=10., half=6., closed=.7, dark=22,
+                    cut=.5, noon=1.3, reopen=1, daylight=75, rafters=14.)
+        verify_panels(good)
+        for key, value in [('shine', 170), ('boards', .8), ('gap', 1), ('half', 1),
+                           ('half', 9.8), ('closed', 6), ('dark', 49), ('cut', 19),
+                           ('noon', 80), ('reopen', 8), ('daylight', 24), ('rafters', 0)]:
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                verify_panels({**good, key: value})
+
     def test_paint_does_not_clip_or_lose_its_highlights(self):
         from check_meridian import verify_paint
         good = dict(hood=73, night1=94, night5=106, day0=211, day1=230, day5=217,

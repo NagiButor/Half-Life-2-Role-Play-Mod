@@ -1,0 +1,12 @@
+# ep2_outland_07, 960m. One camera on a roof opening, one above it.
+# Move the two bounds around the fixed camera with the stock portal inputs.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;cl_weather_tour_step 1.58;setpos -9392 -10577 157;setang -4 -95 0
+shot|setpos -9392 -10577 157;setang -4 -95 0;echo BENCH_openRoof
+shot|setpos -9566 -10923 368;setang 34 -86 0;echo BENCH_loft
+shot|setpos -9392 -10577 157;setang -4 -95 0;ent_fire func_areaportalwindow SetFadeStartDistance 260;ent_fire func_areaportalwindow SetFadeEndDistance 660;echo BENCH_halfRoof
+shot|setpos -9392 -10577 157;setang -4 -95 0;ent_fire func_areaportalwindow SetFadeStartDistance 60;ent_fire func_areaportalwindow SetFadeEndDistance 460;echo BENCH_shutRoof
+shot|setpos -9392 -10577 157;setang -4 -95 0;ent_fire func_areaportalwindow SetFadeStartDistance 100;ent_fire func_areaportalwindow SetFadeEndDistance 300;echo BENCH_hiddenLoft
+shot|setpos -9392 -10577 157;setang -4 -95 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;echo BENCH_hiddenNoon
+shot|setpos -9392 -10577 157;setang -4 -95 0;ent_fire func_areaportalwindow SetFadeStartDistance 60;ent_fire func_areaportalwindow SetFadeEndDistance 460;echo BENCH_shutNoon
+shot|setpos -9392 -10577 157;setang -4 -95 0;ent_fire func_areaportalwindow SetFadeStartDistance 1500;ent_fire func_areaportalwindow SetFadeEndDistance 2000;echo BENCH_openNoon
+shot|setpos -9392 -10577 157;setang -4 -95 0;sv_timecycle_set_time 23;r_hl2rpm_exposure_bias 3;echo BENCH_reopenRoof

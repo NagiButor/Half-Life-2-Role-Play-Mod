@@ -3,6 +3,8 @@
 #include "hl2rpm_pbr.h"
 #include "deferred_decal_vs30.inc"
 #include "meridian_facade_ps30.inc"
+#include "meridian_fade_vs30.inc"
+#include "meridian_fade_ps30.inc"
 
 #include "tier0/memdbgon.h"
 
@@ -451,6 +453,61 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		Draw();
 	}
 
+
+	// Modulated brush models are sorted with translucent entities. They
+	// need a late colour pass: a G-buffer pixel has no fractional opacity.
+	void DrawFade( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI )
+	{
+		if ( pShaderShadow )
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
+			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			if ( IS_FLAG_SET( MATERIAL_VAR_NOCULL ) )
+				pShaderShadow->EnableCulling( false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 2, NULL, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( meridian_fade_vs30 );
+			SET_STATIC_VERTEX_SHADER( meridian_fade_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_fade_ps30 );
+			SET_STATIC_PIXEL_SHADER( meridian_fade_ps30 );
+		}
+		else
+		{
+			static ConVarRef baked( "mat_hl2rpm_baked_active" );
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( meridian_fade_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( meridian_fade_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_fade_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_fade_ps30 );
+			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, baked.GetBool() ? TEXTURE_LIGHTMAP : TEXTURE_WHITE );
+			SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, BASETEXTURETRANSFORM );
+			SetModulationPixelShaderDynamicState_LinearColorSpace( 0 );
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			float c[3][4] = {};
+			pShaderAPI->GetWorldSpaceCameraPosition( c[0] );
+			if ( w.bEnabled )
+			{
+				c[0][3] = Max( w.vecFogParams.x, 0.0f ) * 0.001442695f;
+				for ( int i = 0; i < 4; ++i )
+					c[1][i] = w.vecFogColor[i];
+			}
+			c[2][0] = pShaderAPI->GetLightMapScaleFactor();
+			c[2][1] = baked.GetBool() ? 1.0f : 0.0f;
+			c[2][2] = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.04f, 1.15f ) : 1.0f;
+			if ( IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) )
+				c[2][3] = PARM_DEFINED( ALPHATESTREFERENCE ) ? params[ALPHATESTREFERENCE]->GetFloatValue() : 0.5f;
+			pShaderAPI->SetPixelShaderConstant( 1, c[0], 3, true );
+		}
+		Draw();
+	}
+
 	HL2RPM_EXTENDED_DRAW
 	{
 		if ( pShaderAPI != NULL && *pContextDataPtr == NULL )
@@ -498,9 +555,19 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			}
 		}
 
-		// Kept active for planar water/glass reflection & refraction sub-views (never called for main opaque world)
-		if ( pShaderShadow != NULL ||
-			iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
+		// Reuse the composition snapshot for the alpha-modulated variant.
+		// The opaque variant is used only in water and glass subviews.
+		const bool fade = !bTranslucent && !bIsDecal && IsAlphaModulating() && PARM_TEX( BASETEXTURE )
+			&& !PARM_SET( MULTIBLEND ) && !PARM_SET( DETAILPROP );
+		if ( fade )
+		{
+			if ( pShaderShadow || iDeferredRenderStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY ||
+				iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
+				DrawFade( params, pShaderShadow, pShaderAPI );
+			else
+				Draw( false );
+		}
+		else if ( pShaderShadow || iDeferredRenderStage == DEFERRED_RENDER_STAGE_COMPOSITION )
 		{
 			defParms_composite parms_composite;
 			SetupParmsComposite( parms_composite );
@@ -508,9 +575,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 				vertexCompression, pDefContext );
 		}
 		else
-			Draw(false);
+			Draw( false );
 
-		if ( PARM_SET( PBR_GLASSMASK ) && !bTranslucent && !bIsDecal )
+		if ( !fade && PARM_SET( PBR_GLASSMASK ) && !bTranslucent && !bIsDecal )
 		{
 			if ( pShaderShadow || iDeferredRenderStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY )
 				DrawFacade( params, pShaderShadow, pShaderAPI );

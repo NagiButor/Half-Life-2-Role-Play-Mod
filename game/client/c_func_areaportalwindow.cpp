@@ -7,6 +7,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "view.h"
+#include "viewrender.h"
 #include "model_types.h"
 #include "ivrenderview.h"
 #include "engine/ivmodelinfo.h"
@@ -18,6 +19,8 @@
 #include "tier0/memdbgon.h"
 
 #define VIEWER_PADDING	80.0f
+
+extern int DeferredMaterials_GetReplaceGeneration();
 
 class C_FuncAreaPortalWindow : public C_BaseEntity
 {
@@ -31,6 +34,7 @@ public:
 
 	virtual void	ComputeFxBlend();
 	virtual bool	IsTransparent();
+	virtual RenderGroup_t GetRenderGroup() OVERRIDE;
 	virtual int		DrawModel( int flags );
 	virtual void	GetColorModulation( float *color ) OVERRIDE;
 	virtual bool	ShouldReceiveProjectedTextures( int flags );
@@ -38,10 +42,13 @@ public:
 private:
 
 	float			GetDistanceBlend();
-	bool			HasWindowProxy();
+	void			ClassifyPanel();
+	bool			IsDeferredPanel();
 
 	const model_t	*m_pProxyModel = NULL;
+	int				m_nMaterialGeneration = -1;
 	bool			m_bWindowProxy = false;
+	bool			m_bDeferredBrush = false;
 
 
 
@@ -86,13 +93,16 @@ bool C_FuncAreaPortalWindow::IsTransparent()
 
 // Mappers also use an areaportalwindow for doors, shutters and light
 // panels. Classify the target brush once, at the point it can be drawn.
-bool C_FuncAreaPortalWindow::HasWindowProxy()
+void C_FuncAreaPortalWindow::ClassifyPanel()
 {
 	const model_t *model = GetModel();
-	if ( model && model != m_pProxyModel )
+	const int generation = DeferredMaterials_GetReplaceGeneration();
+	if ( model && ( model != m_pProxyModel || generation != m_nMaterialGeneration ) )
 	{
 		m_bWindowProxy = false;
 		m_pProxyModel = model;
+		m_nMaterialGeneration = generation;
+		m_bDeferredBrush = false;
 		IMaterial *mats[64] = {};
 		const int count = modelinfo->GetModelMaterialCount( model );
 		if ( count > 0 && count <= ARRAYSIZE( mats ) )
@@ -104,17 +114,26 @@ bool C_FuncAreaPortalWindow::HasWindowProxy()
 					continue;
 				const char *name = mats[i]->GetName();
 				const char *shader = mats[i]->GetShaderName();
+				if ( shader && !V_stricmp( shader, "DEFERRED_BRUSH" ) )
+					m_bDeferredBrush = true;
 				if ( ( shader && V_stristr( shader, "WindowImposter" ) ) ||
 					( name && ( V_stristr( name, "dev/dev_windowportal" ) || V_stristr( name, "dev/reflectivity_" ) ||
 						V_stristr( name, "nature/blue_sky" ) || V_stristr( name, "glass/glasswindow" ) ) ) )
 				{
 					m_bWindowProxy = true;
-					break;
 				}
 			}
 		}
 	}
-	return model && m_bWindowProxy;
+}
+
+bool C_FuncAreaPortalWindow::IsDeferredPanel()
+{
+	if ( !GetModel() || m_iBackgroundModelIndex >= 0 || !GetDeferredManager() ||
+		!GetDeferredManager()->IsDeferredRenderingEnabled() )
+		return false;
+	ClassifyPanel();
+	return m_bDeferredBrush;
 }
 
 
@@ -126,7 +145,10 @@ void C_FuncAreaPortalWindow::GetColorModulation( float *color )
 {
 	BaseClass::GetColorModulation( color );
 	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() ||
-		!GetWeatherSystem() || !GetWeatherSystem()->IsActive() || !HasWindowProxy() )
+		!GetWeatherSystem() || !GetWeatherSystem()->IsActive() || !GetModel() )
+		return;
+	ClassifyPanel();
+	if ( !m_bWindowProxy )
 		return;
 	const float day = clamp( GetWeatherSystem()->GetEnvLightScale(), 0.0f, 1.0f );
 	const float gain = 0.44f + 0.56f * day;
@@ -134,6 +156,14 @@ void C_FuncAreaPortalWindow::GetColorModulation( float *color )
 		color[k] *= gain;
 }
 
+
+// The engine normally submits a single-material window only as a
+// translucent entity. A closed area also needs a depth surface so the
+// volumetric pass cannot illuminate it from the landscape behind it.
+RenderGroup_t C_FuncAreaPortalWindow::GetRenderGroup()
+{
+	return IsDeferredPanel() ? RENDER_GROUP_TWOPASS : BaseClass::GetRenderGroup();
+}
 
 int C_FuncAreaPortalWindow::DrawModel( int flags )
 {
@@ -148,13 +178,29 @@ int C_FuncAreaPortalWindow::DrawModel( int flags )
 	if( modelType != mod_brush )
 		return 0;
 
-	// Draw the fading version.
-	render->SetBlend( GetDistanceBlend() );
+	const bool panel = IsDeferredPanel();
+	const bool solidPass = ( flags & STUDIO_TWOPASS ) && !( flags & STUDIO_TRANSPARENCY );
+	const float blend = GetDistanceBlend();
+	if ( panel )
+	{
+		// The panel conceals an area removed from the eye's visibility set.
+		// Never turn that occlusion helper into a physical sun or rain caster.
+		if ( blend <= 0.0f || ( solidPass && blend < 1.0f ) ||
+			CurrentViewID() == VIEW_DEFERRED_SHADOW || CurrentViewID() == VIEW_SHADOW_DEPTH_TEXTURE )
+			return 0;
+	}
 
+	// Both the solid and WindowImposter faces fade in the sorted colour
+	// pass. Keep the alpha-modulated material snapshot at the endpoint,
+	// where the colour shader maps 254/255 to full coverage.
+	render->SetBlend( panel && !solidPass ? Min( blend, 254.0f / 255.0f ) : blend );
 	DrawBrushModelMode_t mode = DBM_DRAW_ALL;
 	if ( flags & STUDIO_TWOPASS )
 	{
-		mode = ( flags & STUDIO_TRANSPARENCY ) ? DBM_DRAW_TRANSLUCENT_ONLY : DBM_DRAW_OPAQUE_ONLY;
+		if ( solidPass )
+			mode = DBM_DRAW_OPAQUE_ONLY;
+		else if ( !panel )
+			mode = DBM_DRAW_TRANSLUCENT_ONLY;
 	}
 
 	render->DrawBrushModelEx( 
