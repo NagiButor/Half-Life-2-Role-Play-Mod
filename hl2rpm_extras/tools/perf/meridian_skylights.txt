@@ -1,0 +1,15 @@
+# ep2_outland_06a. Roof panels, their spill on the floor and the lit basement fixtures.
+# Fixed exposure. The night row is amplified to make broad spill visible.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;cl_weather_tour_step 1.4;setpos -2378 -7730 -1509;setang -22 -92 0
+shot|setpos -2378 -7730 -1509;setang -22 -92 0;echo BENCH_roofNight
+shot|setpos -2378 -7730 -1509;setang 11 -92 0;echo BENCH_tileNight
+shot|setpos -3258 -9828 -1504;setang -26 0 0;echo BENCH_shedNight
+shot|setpos -3186 -9742 -1526;setang 12 -67 0;echo BENCH_benchNight
+shot|setpos -3264 -9772 -1634;setang 0 -90 0;echo BENCH_wallNight
+shot|setpos -3264 -9670 -1634;setang 8 -90 0;echo BENCH_bunkerNight
+shot|setpos -2378 -7730 -1509;setang -22 -92 0;sv_timecycle_set_time 13;r_hl2rpm_exposure_bias 1;echo BENCH_roofDay
+shot|setpos -2378 -7730 -1509;setang 11 -92 0;echo BENCH_tileDay
+shot|setpos -3258 -9828 -1504;setang -26 0 0;echo BENCH_shedDay
+shot|setpos -3186 -9742 -1526;setang 12 -67 0;echo BENCH_benchDay
+shot|setpos -3264 -9772 -1634;setang 0 -90 0;echo BENCH_wallDay
+shot|setpos -3264 -9670 -1634;setang 8 -90 0;echo BENCH_bunkerDay

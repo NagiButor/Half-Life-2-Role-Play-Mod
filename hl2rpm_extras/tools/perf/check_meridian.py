@@ -608,6 +608,38 @@ def verify_panels(m):
     return m
 
 
+def measure_skylights(images):
+    from PIL import ImageStat
+    areas = {"roof": (174, 45, 330, 105), "tile": (180, 185, 354, 271),
+             "shed": (172, 28, 328, 126), "bench": (15, 181, 210, 275),
+             "wall": (104, 109, 388, 154), "bunker": (96, 197, 410, 266)}
+
+    def sample(name, time):
+        green = images[name + time].crop(areas[name]).getchannel("G")
+        if name in ("tile", "bench", "bunker"):
+            return round(ImageStat.Stat(green).mean[0], 2)
+        remaining = green.width * green.height * .98
+        for value, count in enumerate(green.histogram()):
+            remaining -= count
+            if remaining <= 0:
+                return value
+        return 255
+
+    return {k: [sample(k, t) for t in ("Night", "Day")] for k in areas}
+
+
+def verify_skylights(m):
+    for key in ("roof", "shed"):
+        night, day = m[key]
+        require(12 < night < 75 and day > 100 and day > 2 * night,
+                f"Missing or permanently lit roof panel ({key})")
+    require(12 < m["tile"][0] < 46 and 5 < m["bench"][0] < 24, "Skylight spill kept the room lit at night")
+    require(m["tile"][1] > 20 and m["bench"][1] > 8, "Daylight disappeared below the roof")
+    require(m["wall"][0] > 165 and m["wall"][1] > 110 and m["bunker"][0] > 26 and m["bunker"][1] > 14,
+            "Powered basement lights using the same texture were relit as skylights")
+    return m
+
+
 def measure_rooms(images):
     from PIL import ImageChops, ImageStat
     # Inside the three window frames. The server still sends the room at
@@ -1268,6 +1300,7 @@ def check(folder):
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
     rooms = level == "ep2_outland_10" and first == "roomOpen"
+    skylights = level == "ep2_outland_06a" and first == "roofNight"
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
@@ -1281,7 +1314,7 @@ def check(folder):
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (skylights or rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1346,6 +1379,8 @@ def check(folder):
         fixture = "meridian_steam.txt"
     if panels:
         fixture = "meridian_window_panels.txt"
+    if skylights:
+        fixture = "meridian_skylights.txt"
     if rooms:
         fixture = "meridian_window_rooms.txt"
     if clock_cut or sheltered or steam or rotation or panels or rooms:
@@ -1386,6 +1421,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if rotation:
         return dict(map=level, **verify_rotation(values))
+    if skylights:
+        return dict(map=level, **verify_skylights(measure_skylights(values)))
     if rooms:
         return dict(map=level, **verify_rooms(measure_rooms(values)))
     if panels:

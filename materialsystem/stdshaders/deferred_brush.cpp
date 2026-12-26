@@ -19,7 +19,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 	BEGIN_SHADER_PARAMS
 
 		SHADER_PARAM( BUMPMAP, SHADER_PARAM_TYPE_TEXTURE, "", "" )
-		SHADER_PARAM( PBR_DAYLIGHT, SHADER_PARAM_TYPE_BOOL, "0", "Sunlit glass: modulate self-illumination by current sky light" )
+		SHADER_PARAM( PBR_DAYLIGHT, SHADER_PARAM_TYPE_INTEGER, "0", "Sky modulation of self-illumination: 1 = all faces, 2 = overhead panels" )
 		SHADER_PARAM( PBR_NOPUDDLE, SHADER_PARAM_TYPE_INTEGER, "0", "Forbid puddles: 1 = both, 2 = first, 3 = second texture layer" )
 		SHADER_PARAM( SSBUMP, SHADER_PARAM_TYPE_BOOL, "", "" )
 

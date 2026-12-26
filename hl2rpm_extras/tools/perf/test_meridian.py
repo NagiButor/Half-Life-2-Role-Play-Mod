@@ -481,6 +481,17 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 verify_rooms({**good, key: value})
 
+    def test_skylights_and_wall_lamps_using_the_same_material(self):
+        from check_meridian import verify_skylights
+        good = dict(roof=[48, 148], shed=[35, 151], tile=[29, 30], bench=[12, 14],
+                    wall=[223, 159], bunker=[41, 22])
+        verify_skylights(good)
+        for key, value in (("roof", [229, 169]), ("shed", [232, 174]), ("tile", [74, 38]),
+                           ("bench", [38, 19]), ("tile", [29, 4]), ("shed", [36, 45]),
+                           ("wall", [38, 145]), ("bunker", [7, 22])):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                verify_skylights({**good, key: value})
+
     def test_opening_and_both_ends_of_the_portal_fade(self):
         from check_meridian import verify_panels
         good = dict(shine=24, boards=3.3, gap=10., half=6., closed=.7, dark=22,

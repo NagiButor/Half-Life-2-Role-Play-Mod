@@ -929,9 +929,16 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				const float factor = clamp( sky.vecSkyZenith.w, 0.03f, 1.0f );
 				const float night = clamp( sky.vecSunColor.w, 0.0f, 1.0f );
 				const float brightness = factor * ( 1.0f - 0.64f * night );
-				emit[0] *= brightness * ( 1.0f - 0.36f * night );
-				emit[1] *= brightness * ( 1.0f - 0.15f * night );
-				emit[2] *= brightness;
+				// The stock roof panel uses base alpha on every face, including
+				// the artificial lights on the walls. Select by geometric normal.
+				if ( PARM_INT( info.iDaylight ) == 2 && emit[3] == 1.0f )
+					emit[3] = 5.0f + brightness;
+				else
+				{
+					emit[0] *= brightness * ( 1.0f - 0.36f * night );
+					emit[1] *= brightness * ( 1.0f - 0.15f * night );
+					emit[2] *= brightness;
+				}
 			}
 			pShaderAPI->SetPixelShaderConstant( 10, emit, 1, true );
 		}

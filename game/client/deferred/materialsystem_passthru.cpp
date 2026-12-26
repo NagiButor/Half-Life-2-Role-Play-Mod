@@ -622,9 +622,16 @@ static bool IsDaylightMaterial( const char *name )
 	return false;
 }
 
+// The same ribbed plastic is used for skylights and for lamp housings.
+// Only overhead faces get sky modulation. The exterior _noglow is diffuse.
+static bool IsRoofPanel( const char *name )
+{
+	return name && !V_stricmp( name, "lights/lightpanel_01" );
+}
+
 enum DaylightFace_t : byte
 {
-	DAY_NONE, DAY_SELFILLUM, DAY_OPENING, DAY_EMITTER
+	DAY_NONE, DAY_SELFILLUM, DAY_OPENING, DAY_EMITTER, DAY_ROOF
 };
 
 // Only the first category can modulate a visible self-illuminated VMT.
@@ -636,6 +643,8 @@ static DaylightFace_t DaylightFace( const char *name )
 		return DAY_NONE;
 	if ( IsDaylightMaterial( name ) )
 		return DAY_SELFILLUM;
+	if ( IsRoofPanel( name ) )
+		return DAY_ROOF;
 	if ( !V_strnicmp( name, "maps/", 5 ) )
 	{
 		const char *end = V_strstr( name + 5, "/" );
@@ -654,6 +663,7 @@ struct DaylightPane_t
 {
 	Vector mins, maxs, normal;
 	float distance, area;
+	bool roof;
 
 	// Older maps often bake from a thin invisible light brush just
 	// inside the window. A portal spans all panes of a multi-light unit.
@@ -801,7 +811,10 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 			pane.normal = normal;
 			pane.distance = DotProduct( normal, start );
 			const DaylightFace_t kind = daylight[f.texinfo];
-			if ( kind == DAY_SELFILLUM && s_DaylightPanes.Count() < 2048 )
+			pane.roof = kind == DAY_ROOF;
+			if ( pane.roof && fabsf( normal.z ) < 0.80f )
+				continue;
+			if ( ( kind == DAY_SELFILLUM || pane.roof ) && s_DaylightPanes.Count() < 2048 )
 				s_DaylightPanes.AddToTail( pane );
 			CUtlVector<DaylightPane_t> &dest = kind == DAY_EMITTER ? helpers : openings;
 			if ( dest.Count() < 2048 )
@@ -828,12 +841,20 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 
 static int WindowForEmitter( const dworldlight_t &light )
 {
-	if ( light.type == emit_surface && light.origin.IsValid() && light.normal.IsValid() )
+	// A downward, very wide cone close to the underside of a skylight
+	// stands in for the sun in VRAD. Keep narrow cones, styled lights and
+	// ceiling fixtures on the artificial light channel.
+	const bool skySpot = light.type == emit_spotlight && light.style == 0 &&
+		light.normal.z < -0.80f && light.stopdot2 >= 0.0f && light.stopdot2 < 0.20f;
+	if ( ( light.type == emit_surface || skySpot ) && light.origin.IsValid() && light.normal.IsValid() )
 	{
 		for ( int k = 0; k < s_DaylightPanes.Count(); ++k )
 		{
 			const DaylightPane_t &pane = s_DaylightPanes[k];
-			if ( pane.Contains( light.origin, 1.125f ) && fabsf( DotProduct( pane.normal, light.normal ) ) > 0.98f )
+			if ( skySpot && ( !pane.roof || light.origin.z > ( pane.mins.z + pane.maxs.z ) * 0.5f ) )
+				continue;
+			if ( pane.Contains( light.origin, skySpot ? 16.0f : 1.125f ) &&
+				fabsf( DotProduct( pane.normal, light.normal ) ) > 0.98f )
 				return k;
 		}
 	}
@@ -946,7 +967,7 @@ static void DetectMapLighting()
 					if ( V_stristr( p, "nature/mountainrange_far_" ) )
 						s_bMountainPanorama = true;
 					const DaylightFace_t kind = DaylightFace( p );
-					hasDaylight |= kind == DAY_SELFILLUM;
+					hasDaylight |= kind == DAY_SELFILLUM || kind == DAY_ROOF;
 					hasOpening |= kind == DAY_OPENING;
 					hasHelper |= kind == DAY_EMITTER;
 				}
@@ -2045,6 +2066,8 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		msg->SetInt( "$selfillum", 1 );
 		if ( IsDaylightMaterial( pszMatname ) )
 			msg->SetInt( "$pbr_daylight", 1 );
+		else if ( IsRoofPanel( pszMatname ) )
+			msg->SetInt( "$pbr_daylight", 2 );
 	}
 
 	// HL2RPM: where the envmap mask comes from - flags too, lost with them: the deferred composite
