@@ -46,9 +46,19 @@ enum FireKind_t
 	FIREKIND_FIRE,
 	FIREKIND_EMBERS,
 	FIREKIND_EXPLOSION,
+	FIREKIND_FLECHETTE,
 };
 
-// what a particle system is by its name
+static bool IsBurst( FireKind_t kind )
+{
+	return kind == FIREKIND_EXPLOSION || kind == FIREKIND_FLECHETTE;
+}
+
+static float ImpactRadius( float size )
+{
+	return clamp( size * r_deferred_firelights_radius.GetFloat(), 32.0f, 160.0f );
+}
+
 static FireKind_t ClassifyEffect( const char *pszName )
 {
 	if ( !pszName || !pszName[0] )
@@ -59,6 +69,9 @@ static FireKind_t ClassifyEffect( const char *pszName )
 		if ( V_stristr( pszName, psz ) )
 			return FIREKIND_NONE;
 	}
+	// This projectile emits a short blue pulse. Its trails are not flames.
+	if ( !V_stricmp( pszName, "hunter_projectile_explosion_1" ) )
+		return FIREKIND_FLECHETTE;
 	if ( V_stristr( pszName, "explosion" ) || V_stristr( pszName, "explode" ) || V_stristr( pszName, "turret_break" ) )
 		return FIREKIND_EXPLOSION;
 	if ( V_stristr( pszName, "ember" ) )
@@ -75,6 +88,7 @@ struct FireLight_t
 	FireKind_t kind;
 	float flSeed;
 	float flBorn;
+	float flEffectTime;
 	int iFrame;
 	float flPeakParticles;
 	float flSize;					// smoothed size of the flames
@@ -128,6 +142,7 @@ void DeferredFireLights_AddFlash( const Vector &vecOrigin, float flScale )
 	f.kind = FIREKIND_EXPLOSION;
 	f.flSeed = RandomFloat( 0.0f, 100.0f );
 	f.flBorn = gpGlobals->curtime;
+	f.flEffectTime = 0.0f;
 	f.iFrame = gpGlobals->framecount;
 	f.flPeakParticles = 1.0f;
 	f.flFlashScale = clamp( flScale, 0.25f, 4.0f );
@@ -153,6 +168,8 @@ static float FireLevel( const FireLight_t &f, float flAge )
 {
 	if ( !f.pEffect )
 		return ( 6.0f * expf( -flAge / 0.12f ) + 1.0f * expf( -flAge / 0.6f ) ) * Min( 1.0f, f.flFlashScale );
+	if ( f.kind == FIREKIND_FLECHETTE )
+		return flAge < 0.34f ? expf( -flAge / 0.068f ) : 0.0f;
 	const float flAlive = ( f.flPeakParticles > 0.0f )
 		? clamp( f.pEffect->m_nActiveParticles / Max( f.flPeakParticles * 0.5f, 1.0f ), 0.0f, 1.0f ) : 0.0f;
 	if ( f.kind == FIREKIND_EXPLOSION )
@@ -196,7 +213,12 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		{
 			if ( s_Fires[j].pEffect == pEffect )
 			{
-				iSlot = j;
+				// The particle allocator may reuse an address between frames.
+				// A new burst must not inherit the old anchor or decay clock.
+				if ( kind != s_Fires[j].kind || pEffect->m_flCurTime < s_Fires[j].flEffectTime )
+					RemoveFire( j );
+				else
+					iSlot = j;
 				break;
 			}
 		}
@@ -219,6 +241,18 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		}
 		FireLight_t &f = s_Fires[iSlot];
 		f.iFrame = iFrame;
+		f.flEffectTime = pEffect->m_flCurTime;
+		f.flPeakParticles = Max( f.flPeakParticles, (float)pEffect->m_nActiveParticles );
+		C_BaseEntity *pOwner = pEffect->GetControlPointEntity( 0 ).Get();
+		f.iEntity = pOwner ? pOwner->entindex() : -1;
+		if ( IsBurst( kind ) )
+		{
+			// CP0 at birth marks the blast. Particle bounds can span the whole
+			// trail and subsequent debris, thousands of units from the origin.
+			// Keep the light fixed so the reach map can also be reused.
+			f.flSize = kind == FIREKIND_FLECHETTE ? 40.0f : 64.0f;
+			continue;
+		}
 
 		// where the flames are and how big: the bounds of the particles (smoothed - they jump as
 		// particles are born and die)
@@ -238,11 +272,6 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		const float flBlend = ( f.flSize <= 0.0f ) ? 1.0f : clamp( gpGlobals->frametime * 4.0f, 0.0f, 1.0f );
 		f.vecPos = Lerp( flBlend, f.vecPos, vecCenter );
 		f.flSize = Lerp( flBlend, f.flSize, clamp( flSize, 16.0f, 400.0f ) );
-		f.flPeakParticles = Max( f.flPeakParticles, (float)pEffect->m_nActiveParticles );
-
-		// what burns: the entity the effect follows
-		C_BaseEntity *pOwner = pEffect->GetControlPointEntity( 0 ).Get();
-		f.iEntity = pOwner ? pOwner->entindex() : -1;
 	}
 
 	// strength of each now; the gone ones go
@@ -277,7 +306,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		for ( int i = 0; i < s_Fires.Count(); ++i )
 		{
 			FireLight_t &f = s_Fires[i];
-			if ( f.iEntity <= 0 || f.kind == FIREKIND_EXPLOSION || f.flStrength <= 0.001f )
+			if ( f.iEntity <= 0 || IsBurst( f.kind ) || f.flStrength <= 0.001f )
 				continue;
 			float energy = f.flStrength * f.flStrength;
 			float total = f.flStrength;
@@ -285,7 +314,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 			for ( int j = i + 1; j < s_Fires.Count(); ++j )
 			{
 				FireLight_t &other = s_Fires[j];
-				if ( other.iEntity != f.iEntity || other.kind == FIREKIND_EXPLOSION ||
+				if ( other.iEntity != f.iEntity || IsBurst( other.kind ) ||
 					other.flStrength <= 0.001f || f.vecPos.DistToSqr( other.vecPos ) > 48.0f * 48.0f )
 					continue;
 				energy += other.flStrength * other.flStrength;
@@ -306,6 +335,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 	{
 		FireLight_t &f = s_Fires[i];
 		const float flRadius = f.bContained ? 24.0f :
+			f.kind == FIREKIND_FLECHETTE ? ImpactRadius( f.flLightSize ) :
 			f.flLightSize * r_deferred_firelights_radius.GetFloat() * ( f.kind == FIREKIND_EXPLOSION ? 1.6f : 1.0f );
 		const float flDist = f.vecLightOrigin.DistTo( vecViewOrigin );
 		f.flStrength *= flRadius / ( 1.0f + flDist / Max( flRadius, 1.0f ) );
@@ -341,20 +371,28 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		def_light_t *l = f.pLight;
 		const float flAge = flNow - f.flBorn;
 		const bool bExplosion = f.kind == FIREKIND_EXPLOSION;
+		const bool impact = f.kind == FIREKIND_FLECHETTE;
 
-		const float flLevel = f.flLightLevel * Flicker( flNow, f.flSeed ) * flScale;
+		const float flLevel = f.flLightLevel * ( impact ? 1.0f : Flicker( flNow, f.flSeed ) ) * flScale;
 
 		// the color of a flame: deep orange in the glow, yellow white in the flash
-		const float flHot = bExplosion ? clamp( 6.0f * expf( -flAge / 0.12f ) / 6.0f, 0.0f, 1.0f ) : 0.0f;
-		const Vector vecColor = Lerp( flHot, Vector( 1.0f, 0.47f, 0.16f ), Vector( 1.0f, 0.82f, 0.55f ) );
+		const float flHot = bExplosion ? expf( -Max( flAge, 0.0f ) / 0.12f ) : 0.0f;
+		const Vector vecColor = impact ? Vector( 0.18f, 0.65f, 1.0f ) : Lerp( flHot, Vector( 1.0f, 0.47f, 0.16f ), Vector( 1.0f, 0.82f, 0.55f ) );
 		l->col_diffuse = vecColor * ( 2.1f * flLevel );
 		l->col_ambient.Init();
 		const float flRadius = f.flLightSize * r_deferred_firelights_radius.GetFloat() * ( bExplosion ? ( 1.6f + 0.6f * flHot ) : 1.0f );
 		l->flFalloffPower = 1.8f;
-		const float radius = f.bContained ? 24.0f : clamp( flRadius, 96.0f, 1400.0f );
+		// A flechette's impact radius is 128 units at the normal scale.
+		const float radius = f.bContained ? 24.0f : impact ?
+			ImpactRadius( f.flLightSize ) : clamp( flRadius, 96.0f, 1400.0f );
 		if ( f.bContained )
 			l->col_diffuse *= 0.24f;
-		if ( merge && !bExplosion )
+		if ( IsBurst( f.kind ) )
+		{
+			l->flRadius = radius;
+			l->pos = f.vecLightOrigin;
+		}
+		else if ( merge )
 		{
 			// Animate brightness every frame. Keep the same projection for
 			// sub-texel breathing of the emitter, preserving the depth cache.
@@ -368,14 +406,16 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		{
 			l->flRadius = radius;
 			const float t = flNow + f.flSeed;
-			const float flWander = bExplosion ? 0.0f : Min( f.flSize * 0.06f, 4.0f ) * r_deferred_firelights_flicker.GetFloat();
+			const float flWander = Min( f.flSize * 0.06f, 4.0f ) * r_deferred_firelights_flicker.GetFloat();
 			l->pos = f.vecPos + Vector( sinf( t * 7.1f ), cosf( t * 5.3f ), sinf( t * 9.7f ) * 0.5f ) * flWander;
 		}
 		l->ang.Init();
 		l->iLighttype = DEFLIGHTTYPE_POINT;
 		l->iVisible_Dist = (uint16)Min( (int)( l->flRadius * 5.0f + 1024.0f ), 0xFFFF );
 		l->iVisible_Range = (uint16)Min( (int)( l->flRadius * 2.0f + 512.0f ), 0xFFFF );
-		const float flShadowDist = f.bContained ? 0.0f : r_deferred_firelights_shadow_dist.GetFloat();
+		// Small sparks use world occlusion only. Do not displace a
+		// persistent lamp or redraw six shadow faces for each projectile.
+		const float flShadowDist = ( f.bContained || impact ) ? 0.0f : r_deferred_firelights_shadow_dist.GetFloat();
 		l->iShadow_Dist = (uint16)clamp( (int)flShadowDist, 0, 0xFFFF );
 		l->iShadow_Range = (uint16)( flShadowDist > 0.0f ? 300 : 0 );
 		l->iShadowExcludeEntIndex = f.iEntity;
@@ -409,10 +449,10 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 
 		if ( r_deferred_firelights_debug.GetBool() )
 		{
-			Msg( "[firelight] %s %s pos %.0f %.0f %.0f size %.0f r %.0f level %.2f%s%s\n",
-				f.pEffect ? f.pEffect->GetEffectName() : "te_explosion", bExplosion ? "(explosion)" : "", XYZ( l->pos ),
+			Msg( "[firelight] %s %s pos %.0f %.0f %.0f size %.0f r %.0f level %.2f%s%s age %.3f rgb %.2f %.2f %.2f\n",
+				f.pEffect ? f.pEffect->GetEffectName() : "te_explosion", bExplosion ? "(explosion)" : impact ? "(impact)" : "", XYZ( l->pos ),
 				f.flSize, l->flRadius, flLevel, ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) ? " shadow" : "",
-				f.iEntity >= 0 ? CFmtStr( " ent %d", f.iEntity ).Access() : "" );
+				f.iEntity >= 0 ? CFmtStr( " ent %d", f.iEntity ).Access() : "", flAge, XYZ( l->col_diffuse ) );
 		}
 	}
 	// the ones out of the choice now have no light

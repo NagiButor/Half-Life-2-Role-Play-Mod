@@ -608,6 +608,60 @@ def verify_panels(m):
     return m
 
 
+def measure_impacts(images, log):
+    from PIL import ImageChops, ImageStat
+    anchors = {"impactPane": (3324, -577, -82), "impactRepeat": (3324, -577, -82),
+               "impactDoor": (3360, -735, -94), "fire": (3360, -735, -94)}
+    pulses = {key: [] for key in anchors}
+    phase = None
+    # The hit lasts much less than one tour step. Observe every emitted
+    # light in the log, then use the final images to check recovery.
+    pattern = re.compile(r"^\[firelight\] (\S+) \(\w+\) pos (-?\d+) (-?\d+) (-?\d+) size \d+ "
+                         r"r (\d+) level (\S+)( shadow)? ent 1 age (\S+) rgb (\S+) (\S+) (\S+)$")
+    for line in log.splitlines():
+        if line.startswith("BENCH_"):
+            phase = line.split()[0][6:]
+        m = pattern.match(line)
+        if not m or phase not in pulses:
+            continue
+        effect = "explosion_turret_break" if phase == "fire" else "hunter_projectile_explosion_1"
+        if m[1] != effect:
+            continue
+        drift = max(abs(int(m[i + 2]) - v) for i, v in enumerate(anchors[phase]))
+        pulses[phase].append((float(m[6]), drift, int(m[5]), bool(m[7]), float(m[8]),
+                              float(m[9]), float(m[10]), float(m[11])))
+    result = {}
+    for key, rows in pulses.items():
+        require(len(rows) >= 3, f"Missing samples for {key}. Enable particle effects and fire lights")
+        peak = max(rows)
+        result[key] = dict(peak=peak[0], drift=max(v[1] for v in rows), radius=max(v[2] for v in rows),
+                           shadow=any(v[3] for v in rows), duration=max(v[4] for v in rows),
+                           color=list(peak[5:]))
+
+    def delta(a, b):
+        diff = ImageChops.difference(images[a].convert("L"), images[b].convert("L"))
+        return ImageStat.Stat(diff).mean[0]
+
+    result["recovery"] = max(delta("impactAmbient", "impactEnd"), delta("impactFront", "impactFinish"))
+    return result
+
+
+def verify_impacts(m):
+    for key in ("impactPane", "impactRepeat", "impactDoor"):
+        hit = m[key]
+        require(hit["drift"] <= 1 and 120 <= hit["radius"] <= 136 and not hit["shadow"],
+                "Impact followed debris or consumed a cubemap shadow")
+        r, g, b = hit["color"]
+        require(.85 < hit["peak"] < 1.15 and b > g > r > 0 and .16 < hit["duration"] <= .34,
+                "Flechette produced a fireball, vanished or left a lingering light")
+    fire = m["fire"]
+    r, g, b = fire["color"]
+    require(fire["drift"] <= 1 and 300 < fire["radius"] < 520 and r > g > b > 0 and fire["peak"] > 3,
+            "A conventional explosion lost its warm flash or followed debris")
+    require(m["recovery"] < 3.0, "Illumination did not settle after a hit")
+    return m
+
+
 def measure_skylights(images):
     from PIL import ImageStat
     areas = {"roof": (174, 45, 330, 105), "tile": (180, 185, 354, 271),
@@ -1301,6 +1355,7 @@ def check(folder):
     overlay = level == "ep2_outland_06" and first == "overlay"
     rooms = level == "ep2_outland_10" and first == "roomOpen"
     skylights = level == "ep2_outland_06a" and first == "roofNight"
+    impacts = level == "ep2_outland_10" and first == "impactAmbient"
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
@@ -1314,7 +1369,7 @@ def check(folder):
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (skylights or rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (impacts or skylights or rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1379,6 +1434,8 @@ def check(folder):
         fixture = "meridian_steam.txt"
     if panels:
         fixture = "meridian_window_panels.txt"
+    if impacts:
+        fixture = "meridian_impacts.txt"
     if skylights:
         fixture = "meridian_skylights.txt"
     if rooms:
@@ -1421,6 +1478,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if rotation:
         return dict(map=level, **verify_rotation(values))
+    if impacts:
+        return dict(map=level, **verify_impacts(measure_impacts(values, log)))
     if skylights:
         return dict(map=level, **verify_skylights(measure_skylights(values)))
     if rooms:

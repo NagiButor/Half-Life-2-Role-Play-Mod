@@ -481,6 +481,22 @@ class AtmosphereChecks(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 verify_rooms({**good, key: value})
 
+    def test_impacts_drift_light_color_decay_and_shadow_cost(self):
+        from check_meridian import verify_impacts
+        hit = dict(peak=1, drift=0, radius=128, shadow=False, duration=.328, color=[.38, 1.36, 2.1])
+        fire = dict(peak=6.2, drift=0, radius=451, shadow=True, duration=1.5, color=[13, 11, 7])
+        good = dict(impactPane=hit, impactRepeat=hit, impactDoor=hit, fire=fire, recovery=.2)
+        verify_impacts(good)
+        for phase, change in (("impactPane", dict(radius=1400)), ("impactDoor", dict(peak=0)),
+                              ("impactRepeat", dict(drift=98)), ("impactPane", dict(shadow=True)),
+                              ("impactRepeat", dict(color=fire["color"])), ("impactDoor", dict(duration=.67)),
+                              ("fire", dict(radius=128)), ("fire", dict(drift=40)),
+                              ("fire", dict(color=hit["color"]))):
+            with self.subTest(phase=phase, change=change), self.assertRaises(ValueError):
+                verify_impacts({**good, phase: {**good[phase], **change}})
+        with self.assertRaises(ValueError):
+            verify_impacts({**good, "recovery": 8})
+
     def test_skylights_and_wall_lamps_using_the_same_material(self):
         from check_meridian import verify_skylights
         good = dict(roof=[48, 148], shed=[35, 151], tile=[29, 30], bench=[12, 14],

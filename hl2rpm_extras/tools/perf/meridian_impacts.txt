@@ -1,0 +1,12 @@
+# ep2_outland_10. Use the local player's feet as an immobile particle anchor.
+# Log the pulse between captures, then check the view after it decays.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 90;jpeg_quality 99;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 2;cl_weather_tour_step 1.35;ai_disable;setpos 3324 -577 -82;setang 25 193 0;particle_test_file hunter_projectile_explosion_1;particle_test_attach_mode start_at_origin;r_deferred_firelights_debug 1;r_deferred_firelights_radius 3.2;r_deferred_firelights_scale 1
+shot|setpos 3324 -577 -82;setang 25 193 0;echo BENCH_impactAmbient
+shot|setang 25 193 0;echo BENCH_impactPane;particle_test_start 1
+shot|setang 25 193 0;echo BENCH_impactRepeat;particle_test_start 1
+shot|setang 25 193 0;echo BENCH_impactEnd
+shot|setpos 3360 -735 -94;setang 0 170 0;echo BENCH_impactFront
+shot|setang 0 170 0;echo BENCH_impactDoor;particle_test_start 1
+shot|setang 0 170 0;echo BENCH_impactFinish
+shot|setang 0 170 0;echo BENCH_fire;particle_test_file explosion_turret_break;particle_test_start 1
+shot|setang 0 170 0;echo BENCH_tail
