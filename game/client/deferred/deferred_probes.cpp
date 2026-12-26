@@ -165,8 +165,10 @@ static void ReadProbe( int index, int mode, float weight, deferredProbeSample_t 
 // raw pointer to an IMaterial or a VMT variable survives the map.
 bool DeferredBindFacadeVolume( IMaterial *mat )
 {
-	if ( s_Cache.Count() == 0 || !mat || !mat->IsPrecached() || mat->IsErrorMaterial() ||
-		V_stricmp( mat->GetShaderName(), "DEFERRED_BRUSH" ) )
+	if ( s_Cache.Count() == 0 || !mat || !mat->IsPrecached() || mat->IsErrorMaterial() )
+		return false;
+	const bool portal = !V_stricmp( mat->GetShaderName(), "DEFERRED_WINDOWPORTAL" );
+	if ( !portal && V_stricmp( mat->GetShaderName(), "DEFERRED_BRUSH" ) )
 		return false;
 	auto Var = [&]( const char *key ) -> IMaterialVar *
 	{
@@ -174,9 +176,12 @@ bool DeferredBindFacadeVolume( IMaterial *mat )
 		IMaterialVar *v = mat->FindVar( key, &found, false );
 		return found ? v : NULL;
 	};
-	IMaterialVar *glass = Var( "$pbr_glassmask" );
-	if ( !glass || !glass->GetIntValue() )
-		return false;
+	if ( !portal )
+	{
+		IMaterialVar *glass = Var( "$pbr_glassmask" );
+		if ( !glass || !glass->GetIntValue() )
+			return false;
+	}
 	IMaterialVar *env = Var( "$envmap" );
 	ITexture *cube = ( env && env->IsTexture() ) ? env->GetTextureValue() : NULL;
 	if ( !cube || cube->IsError() || !cube->IsCubeMap() )

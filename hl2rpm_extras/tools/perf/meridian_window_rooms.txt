@@ -1,0 +1,24 @@
+# ep2_outland_10. Change which side of the PVS cut we see without moving the eye.
+# The same view must still show a lit window and must follow the sky.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;r_weather_cloud_wind_scale 0;sv_weather clear 0;sv_timecycle_set_time 23;r_hl2rpm_exposure 0;r_hl2rpm_exposure_bias 3;r_deferred_pcc 1;cl_weather_tour_step 1.38;setpos 3418 -735 -48;setang -7.003 170.128 0
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_roomOpen
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 290;ent_fire func_areaportalwindow SetFadeEndDistance 480;echo BENCH_roomHalf
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 100;ent_fire func_areaportalwindow SetFadeEndDistance 380;echo BENCH_roomOpaque
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_roomHidden
+shot|setpos 3380 -992 -110;setang 3.625 -170.272 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_groundOpen
+shot|setpos 3380 -992 -110;setang 3.625 -170.272 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_groundHidden
+shot|setpos 3380 -992 -110;setang 3.625 -170.272 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;r_deferred_pcc 0;echo BENCH_groundFlat
+shot|setpos 3555 -992 -110;setang -13.393 -170.028 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;r_deferred_pcc 1;echo BENCH_gableOpen
+shot|setpos 3555 -992 -110;setang -13.393 -170.028 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_gableHidden
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_roomNoon
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 100;ent_fire func_areaportalwindow SetFadeEndDistance 380;echo BENCH_roomShutNoon
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_roomHiddenNoon
+shot|setpos 3380 -992 -110;setang 3.625 -170.272 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_groundNoon
+shot|setpos 3380 -992 -110;setang 3.625 -170.272 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_groundHiddenNoon
+shot|setpos 3555 -992 -110;setang -13.393 -170.028 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_gableNoon
+shot|setpos 3555 -992 -110;setang -13.393 -170.028 0;sv_timecycle_set_time 13;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_gableHiddenNoon
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 6;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_roomDawn
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 6;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_roomHiddenDawn
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 18;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_roomDusk
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 18;ent_fire func_areaportalwindow SetFadeStartDistance 120;ent_fire func_areaportalwindow SetFadeEndDistance 230;echo BENCH_roomHiddenDusk
+shot|setpos 3418 -735 -48;setang -7.003 170.128 0;sv_timecycle_set_time 23;ent_fire func_areaportalwindow SetFadeStartDistance 1800;ent_fire func_areaportalwindow SetFadeEndDistance 2200;echo BENCH_roomReopen

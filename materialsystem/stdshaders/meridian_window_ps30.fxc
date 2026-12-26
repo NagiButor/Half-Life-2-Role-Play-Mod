@@ -1,0 +1,57 @@
+// A closed func_areaportalwindow hides the room from the BSP visibility
+// set. Record the panel itself before computing fog and volumetric light.
+// STATIC: "DEPTHPASS" "0..1"
+
+#include "common_pbr_fxc.h"
+
+#if DEPTHPASS
+struct PanelDepth
+{
+	float4 albedo  : COLOR0;
+	float4 depth   : COLOR1;
+	float4 normal  : COLOR2;
+	float4 surface : COLOR3;
+};
+
+PanelDepth main( float4 normalDepth : TEXCOORD2 )
+{
+	PanelDepth o;
+	o.albedo = float4( 0, 0, 0, 1 );
+	o.depth = float4( normalDepth.w, 0, 0, 1 );
+	o.normal = float4( EncodeOctNormal( normalDepth.xyz ), 1.0f, GBUF_FLAG_NO_PUDDLE / 255.0f );
+	o.surface = 0;
+	return o;
+}
+#else
+#include "meridian_window_fxc.h"
+
+samplerCUBE sRoom : register( s0 );
+const float4 g_Modulation : register( c0 );
+const float4 g_Eye : register( c1 );
+const float4 g_Fog : register( c2 );
+
+const float4 g_Center : register( c3 );  // w = project to the room's box
+const float4 g_Min : register( c4 );     // w = LDR cubemap
+const float4 g_Max : register( c5 );     // w = night
+
+// A window shows the continuation of the view ray into the hidden room.
+// Any Fresnel reflection belongs to the separate pane in front of it.
+float4 main( float3 world : TEXCOORD1 ) : COLOR0
+{
+	float3 ray = world - g_Eye.xyz;
+	float3 viewRay = ray * rsqrt( max( dot( ray, ray ), 0.0001f ) );
+	float3 dir = viewRay;
+	[branch] if ( g_Center.w > 0.5f )
+	{
+		float project;
+		dir = ProjectWindowRay( world, viewRay, g_Center.xyz, g_Min.xyz, g_Max.xyz, project );
+	}
+	float3 room = max( texCUBE( sRoom, dot( dir, dir ) > 0.01f ? dir : viewRay ).rgb, 0.0f );
+	room *= lerp( 1.0f, room, g_Min.w );
+	float lum = dot( room, float3( 0.2126f, 0.7152f, 0.0722f ) );
+	room = room * rsqrt( max( lum, 0.0008f ) ) * 0.72f + 0.023f;
+	room *= lerp( 1.0f, float3( 0.78f, 0.93f, 1.14f ), g_Max.w ) * g_Modulation.rgb;
+	float fog = min( g_Fog.w, 1.0f - exp2( -length( ray ) * g_Eye.w ) );
+	return float4( lerp( room, g_Fog.rgb, fog ), g_Modulation.a >= 0.996f ? 1.0f : g_Modulation.a );
+}
+#endif

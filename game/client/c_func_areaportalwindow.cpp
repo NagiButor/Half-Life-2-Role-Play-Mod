@@ -13,6 +13,7 @@
 #include "engine/ivmodelinfo.h"
 #include "materialsystem/imaterial.h"
 #include "deferred/deferred_shared_common.h"
+#include "deferred/deferred_map_lighting.h"
 #include "weather/c_weather_system.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -49,6 +50,7 @@ private:
 	int				m_nMaterialGeneration = -1;
 	bool			m_bWindowProxy = false;
 	bool			m_bDeferredBrush = false;
+	bool			m_bRoomPass = false;
 
 
 
@@ -102,6 +104,7 @@ void C_FuncAreaPortalWindow::ClassifyPanel()
 		m_bWindowProxy = false;
 		m_pProxyModel = model;
 		m_nMaterialGeneration = generation;
+		m_bRoomPass = false;
 		m_bDeferredBrush = false;
 		IMaterial *mats[64] = {};
 		const int count = modelinfo->GetModelMaterialCount( model );
@@ -114,6 +117,8 @@ void C_FuncAreaPortalWindow::ClassifyPanel()
 					continue;
 				const char *name = mats[i]->GetName();
 				const char *shader = mats[i]->GetShaderName();
+				if ( shader && !V_stricmp( shader, "DEFERRED_WINDOWPORTAL" ) )
+					m_bRoomPass = true;
 				if ( shader && !V_stricmp( shader, "DEFERRED_BRUSH" ) )
 					m_bDeferredBrush = true;
 				if ( ( shader && V_stristr( shader, "WindowImposter" ) ) ||
@@ -133,7 +138,7 @@ bool C_FuncAreaPortalWindow::IsDeferredPanel()
 		!GetDeferredManager()->IsDeferredRenderingEnabled() )
 		return false;
 	ClassifyPanel();
-	return m_bDeferredBrush;
+	return m_bDeferredBrush || m_bRoomPass;
 }
 
 
@@ -151,7 +156,19 @@ void C_FuncAreaPortalWindow::GetColorModulation( float *color )
 	if ( !m_bWindowProxy )
 		return;
 	const float day = clamp( GetWeatherSystem()->GetEnvLightScale(), 0.0f, 1.0f );
-	const float gain = 0.44f + 0.56f * day;
+	float gain = 0.44f + 0.56f * day;
+	if ( m_bRoomPass && !m_bDeferredBrush )
+	{
+		// The room texture, unlike the legacy fade, is sampled in linear
+		// space. Follow the same exterior fill + local light split as the
+		// near room. The moon fill fades before the sun has risen.
+		const Vector center = WorldSpaceCenter();
+		const float lamp = clamp( DeferredLampCoverage( center ), 0.0f, 1.0f );
+		const float opening = DeferredWindowProbeFraction( center );
+		const float night = clamp( GetWeatherSystem()->GetNightFactor(), 0.0f, 1.0f );
+		const float sky = day * ( 1.0f + 0.18f * opening ) + night * ( 0.10f + 0.05f * opening );
+		gain = sqrtf( clamp( Lerp( lamp, sky, 0.75f + 0.25f * day ), 0.0f, 1.0f ) );
+	}
 	for ( int k = 0; k < 3; ++k )
 		color[k] *= gain;
 }
@@ -197,10 +214,12 @@ int C_FuncAreaPortalWindow::DrawModel( int flags )
 	DrawBrushModelMode_t mode = DBM_DRAW_ALL;
 	if ( flags & STUDIO_TWOPASS )
 	{
-		if ( solidPass )
+		// A closed room proxy is flagged translucent. In the solid pass
+		// its shader writes the panel depth and leaves colour to the fade.
+		if ( !panel )
+			mode = solidPass ? DBM_DRAW_OPAQUE_ONLY : DBM_DRAW_TRANSLUCENT_ONLY;
+		else if ( solidPass && !m_bRoomPass )
 			mode = DBM_DRAW_OPAQUE_ONLY;
-		else if ( !panel )
-			mode = DBM_DRAW_TRANSLUCENT_ONLY;
 	}
 
 	render->DrawBrushModelEx( 

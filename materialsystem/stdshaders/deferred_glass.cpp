@@ -20,6 +20,7 @@
 
 #include "deferred_decal_vs30.inc"
 #include "deferred_glass_ps30.inc"
+#include "meridian_window_ps30.inc"
 
 static ConVar r_deferred_glass( "r_deferred_glass", "1", 0, "Panes of glass as glass: see-through, mirroring the sky by the angle of the view, the sun glinting on them (0 = drawn as the stock material)" );
 static ConVar r_deferred_glass_reflect( "r_deferred_glass_reflect", "1", 0, "Glass: scale of what it mirrors", true, 0.0f, true, 4.0f );
@@ -289,5 +290,126 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderAPI->SetPixelShaderConstant( 76, c76, 1, true );
 		}
 		Draw();
+	}
+END_SHADER
+
+// Stock dev_windowportal has no diffuse surface. At full opacity the
+// portal is the last visible surface along the ray, including for fog,
+// SSAO, and volumetric occlusion. The sorted pass supplies room colour.
+BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( ENVMAP, SHADER_PARAM_TYPE_TEXTURE, "", "BSP room cubemap" )
+		SHADER_PARAM( FACADE_CENTER, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP env_cubemap position" )
+		SHADER_PARAM( FACADE_MIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, minimum" )
+		SHADER_PARAM( FACADE_MAX, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, maximum" )
+	END_SHADER_PARAMS
+
+	SHADER_INIT_PARAMS()
+	{
+		SET_FLAGS( MATERIAL_VAR_TRANSLUCENT );
+		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
+	}
+
+	SHADER_FALLBACK
+	{
+		if ( !GetDeferredExt()->IsDeferredLightingEnabled() )
+			return "WindowImposter";
+		return 0;
+	}
+
+	SHADER_INIT
+	{
+		LoadCubeMap( ENVMAP );
+	}
+
+	void DrawWindow( IMaterialVar **params, IShaderShadow *pShaderShadow,
+		IShaderDynamicAPI *pShaderAPI, bool depth )
+	{
+		if ( pShaderShadow )
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthWrites( depth );
+			pShaderShadow->EnableAlphaWrites( depth );
+			pShaderShadow->EnableSRGBWrite( !depth && DEFCFG_USE_SRGB_CONVERSION != 0 );
+			if ( IS_FLAG_SET( MATERIAL_VAR_NOCULL ) )
+				pShaderShadow->EnableCulling( false );
+			if ( !depth )
+			{
+				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			}
+			int dims[] = { 2 };
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL, 1, dims, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, 0 );
+			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_window_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( DEPTHPASS, depth );
+			SET_STATIC_PIXEL_SHADER( meridian_window_ps30 );
+		}
+		else
+		{
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_window_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_window_ps30 );
+			float eye[4] = {};
+			pShaderAPI->GetWorldSpaceCameraPosition( eye );
+			const float scale[4] = { GetDeferredExt()->GetZScale(), 0, 0, 0 };
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, eye );
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, scale );
+			if ( !depth )
+			{
+				BindTexture( SHADER_SAMPLER0, ENVMAP );
+				SetModulationPixelShaderDynamicState_LinearColorSpace( 0 );
+				const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+				float fog[4] = {};
+				if ( w.bEnabled )
+				{
+					eye[3] = Max( w.vecFogParams.x, 0.0f ) * 0.001442695f;
+					for ( int i = 0; i < 4; ++i )
+						fog[i] = w.vecFogColor[i];
+				}
+				pShaderAPI->SetPixelShaderConstant( 1, eye, 1, true );
+				pShaderAPI->SetPixelShaderConstant( 2, fog, 1, true );
+
+				static ConVarRef pcc( "r_deferred_pcc", true );
+				float box[3][4] = {};
+				for ( int i = 0; i < 3; ++i )
+				{
+					box[0][i] = params[FACADE_CENTER]->GetVecValue()[i];
+					box[1][i] = params[FACADE_MIN]->GetVecValue()[i];
+					box[2][i] = params[FACADE_MAX]->GetVecValue()[i];
+				}
+				box[0][3] = pcc.IsValid() && pcc.GetInt() && box[2][0] > box[1][0];
+				ITexture *tex = params[ENVMAP]->GetTextureValue();
+				box[1][3] = tex && tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F &&
+					tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616 && tex->GetImageFormat() != IMAGE_FORMAT_RGBA32323232F;
+				box[2][3] = w.bEnabled ? clamp( w.vecSunColor.w, 0.0f, 1.0f ) : 0.0f;
+				pShaderAPI->SetPixelShaderConstant( 3, box[0], 3, true );
+			}
+		}
+		Draw();
+	}
+
+	HL2RPM_EXTENDED_DRAW
+	{
+		const int stage = pShaderAPI ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE )
+			: DEFERRED_RENDER_STAGE_INVALID;
+		if ( pShaderShadow || stage == DEFERRED_RENDER_STAGE_GBUFFER )
+			DrawWindow( params, pShaderShadow, pShaderAPI, true );
+		else
+			Draw( false );
+		if ( pShaderShadow || stage == DEFERRED_RENDER_STAGE_FORWARD_ONLY ||
+			stage == DEFERRED_RENDER_STAGE_COMPOSITION || stage == DEFERRED_RENDER_STAGE_INVALID )
+			DrawWindow( params, pShaderShadow, pShaderAPI, false );
+		else
+			Draw( false );
 	}
 END_SHADER

@@ -566,6 +566,7 @@ bool DeferredMapHasWater()
 }
 
 static bool s_bMountainPanorama = false;
+static bool s_bHasWindowPortals = false;
 
 bool DeferredMapHasMountainPanorama()
 {
@@ -911,6 +912,8 @@ float DeferredDaylightBeam( IClientRenderable *renderable )
 
 static void DetectMapLighting()
 {
+	const char *mapEntities = engine->GetMapEntitiesString();
+	s_bHasWindowPortals = mapEntities && V_stristr( mapEntities, "\"func_areaportalwindow\"" );
 	s_DaylightPanes.Purge();
 	bool hasDaylight = false, hasOpening = false, hasHelper = false;
 	s_bMapWater = false;
@@ -2343,7 +2346,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	CopyMaterialProxies( pMat, msg );
 	pMat->SetShaderAndParams( msg );
 	pMat->RefreshPreservingMaterialVars();
-	if ( bDeferredBrush && ThreadInMainThread() )
+	if ( ( bDeferredBrush || !V_stricmp( szNewShadername, "DEFERRED_WINDOWPORTAL" ) ) && ThreadInMainThread() )
 		DeferredBindFacadeVolume( pMat );
 }
 
@@ -2753,6 +2756,22 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 	}
 
 	// HL2RPM: blended panes of glass as glass (see IsGlassMaterial)
+	// Use the depth-aware pass only on compiled room proxy materials.
+	// Keep authored imposter shaders and unbuilt/missing probes intact.
+	if ( s_bHasWindowPortals && V_stristr( pShaderName, "WindowImposter" ) &&
+		V_stristr( pMat->GetName(), "/dev/dev_windowportal_" ) )
+	{
+		bool found = false;
+		IMaterialVar *env = pMat->FindVar( "$envmap", &found, false );
+		ITexture *cube = found && env && env->GetType() == MATERIAL_VAR_TYPE_TEXTURE ? env->GetTextureValue() : NULL;
+		if ( cube && !cube->IsError() && cube->IsCubeMap() && !V_strnicmp( cube->GetName(), "maps/", 5 ) )
+		{
+			ShaderReplaceReplMat( "DEFERRED_WINDOWPORTAL", pMat );
+			matCount++;
+			return true;
+		}
+	}
+
 	if ( IsGlassMaterial( pMat, pShaderName ) )
 	{
 		ShaderReplaceReplMat( "DEFERRED_GLASS", pMat );
@@ -3011,6 +3030,7 @@ public:
 		s_bMapLightmaps = false;
 		s_bMapRequestedLightmaps = false;
 		s_bMountainPanorama = false;
+		s_bHasWindowPortals = false;
 		ConVarRef cubes( "mat_hl2rpm_map_cubemaps", true );
 		if ( cubes.IsValid() )
 			cubes.SetValue( 0 );

@@ -2,6 +2,7 @@
 // sky and room light. The texture assigned to this face supplies the reflected
 // buildings. It stays fixed even when the camera crosses into the next probe.
 #include "common_pbr_fxc.h"
+#include "meridian_window_fxc.h"
 
 samplerCUBE sFacade : register( s0 );
 sampler sNormals : register( s1 );
@@ -31,20 +32,7 @@ float4 main( float3 P : TEXCOORD1, float2 pixel : VPOS ) : COLOR
 	float project = 0;
 	[branch] if ( g_Center.w > 0.5f )
 	{
-		// BSP planes sit just beyond the radius traced to their own back wall.
-		// Intersect from inside a slightly inflated box. Blend to the original
-		// direction for surfaces extending across several building facades.
-		float3 mn = g_Min.xyz - 6.0f;
-		float3 mx = g_Max.xyz + 6.0f;
-		float3 edge = min( P - mn, mx - P );
-		project = saturate( 1.0f + min( min( edge.x, edge.y ), edge.z ) * ( 1.0f / 48.0f ) );
-		float3 start = clamp( P, mn, mx );
-		float3 d = abs( lerp( mn, mx, step( 0, R ) ) - start ) / max( abs( R ), 0.0001f );
-		float t = min( d.x, min( d.y, d.z ) );
-		float3 hit = start + t * R - g_Center.xyz;
-		float size2 = dot( hit, hit );
-		project *= step( 0.01f, size2 );
-		dir = lerp( R, hit * rsqrt( max( size2, 0.01f ) ), project );
+		dir = ProjectWindowRay( P, R, g_Center.xyz, g_Min.xyz, g_Max.xyz, project );
 	}
 
 	float rough = max( 0.04f, packed.b );

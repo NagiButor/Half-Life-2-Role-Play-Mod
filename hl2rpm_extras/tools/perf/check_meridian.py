@@ -608,6 +608,52 @@ def verify_panels(m):
     return m
 
 
+def measure_rooms(images):
+    from PIL import ImageChops, ImageStat
+    # Inside the three window frames. The server still sends the room at
+    # fade end + 10 units. Measure that final cull independently of fading.
+    boxes = {"room": (915, 484, 995, 574), "ground": (887, 466, 1032, 604),
+             "gable": (943, 512, 975, 576)}
+
+    def patch(label):
+        key = next(k for k in boxes if label.startswith(k))
+        return images[label].crop(boxes[key]).getchannel("G")
+
+    def value(label):
+        region = patch(label)
+        target = region.width * region.height * .94
+        for level, count in enumerate(region.histogram()):
+            target -= count
+            if target <= 0:
+                return level
+        return 255
+
+    def change(first, second):
+        return ImageStat.Stat(ImageChops.difference(patch(first), patch(second))).mean[0]
+
+    def trio(suffix):
+        return [value(k + suffix) for k in boxes]
+
+    return dict(near=trio("Open"), far=trio("Hidden"), day=trio("Noon"), proxy=trio("HiddenNoon"),
+                half=value("roomHalf"), dawn=[value("room" + x + "Dawn") for x in ("", "Hidden")],
+                dusk=[value("room" + x + "Dusk") for x in ("", "Hidden")],
+                cut=change("roomOpaque", "roomHidden"), sun=change("roomShutNoon", "roomHiddenNoon"),
+                pcc=change("groundHidden", "groundFlat"), reopen=change("roomOpen", "roomReopen"))
+
+
+def verify_rooms(m):
+    for near, far in zip(m["near"], m["far"]):
+        require(18 < near < 58 and abs(near - far) < 11, "Closed room brightened or went black at night")
+    for near, far in zip(m["day"], m["proxy"]):
+        require(min(near, far) > 82 and abs(near - far) < 36, "Daylit room lost its interior lighting")
+    for near, far in (m["dawn"], m["dusk"]):
+        require(min(near, far) > 10 and abs(near - far) < 10, "Window flashed at twilight")
+    require(abs(m["half"] - m["near"][0]) < 8, "Room brightness jumped during the fade")
+    require(max(m["cut"], m["sun"], m["reopen"]) < 3.0, "PVS change leaked light or left a stale image")
+    require(1.0 < m["pcc"] < 12.0, "Room did not respond to box projection or used the wrong cubemap")
+    return m
+
+
 def measure_perimeter(images, log):
     from PIL import ImageChops
     def bright(channel, box, fraction):
@@ -1221,6 +1267,7 @@ def check(folder):
     shafts = level == 'ep2_outland_07' and not fx and not wire and not panels
     tunnels = level == 'd2_coast_05'
     overlay = level == "ep2_outland_06" and first == "overlay"
+    rooms = level == "ep2_outland_10" and first == "roomOpen"
     perimeter = level == "ep2_outland_10" and first == "forest"
     trail = level == "ep2_outland_10" and first == "clearNight"
     paint = level == "ep2_outland_10" and first == "hood"
@@ -1234,7 +1281,7 @@ def check(folder):
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1299,7 +1346,9 @@ def check(folder):
         fixture = "meridian_steam.txt"
     if panels:
         fixture = "meridian_window_panels.txt"
-    if clock_cut or sheltered or steam or rotation or panels:
+    if rooms:
+        fixture = "meridian_window_rooms.txt"
+    if clock_cut or sheltered or steam or rotation or panels or rooms:
         require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
@@ -1329,7 +1378,7 @@ def check(folder):
                 values[label] = measure_shelter(image, label)
             elif clock_cut:
                 values[label] = measure_clock_cut(image)
-            elif cavity or wire or steps_map or panels:
+            elif cavity or wire or steps_map or panels or rooms:
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
@@ -1337,6 +1386,8 @@ def check(folder):
                 values[label] = measure_lamps(image) if lights else blue_pixels(image)
     if rotation:
         return dict(map=level, **verify_rotation(values))
+    if rooms:
+        return dict(map=level, **verify_rooms(measure_rooms(values)))
     if panels:
         return dict(map=level, **verify_panels(measure_panels(values)))
     if steam:

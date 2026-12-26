@@ -470,6 +470,17 @@ class StationTests(unittest.TestCase):
 
 
 class AtmosphereChecks(unittest.TestCase):
+    def test_room_visibility_is_independent_of_daylight_and_probes(self):
+        from check_meridian import verify_rooms
+        good = dict(near=[33, 35, 38], far=[30, 32, 36], day=[143, 129, 140], proxy=[141, 103, 154],
+                    half=31, dawn=[23, 24], dusk=[21, 24], cut=.3, sun=.4, pcc=2.6, reopen=.5)
+        verify_rooms(good)
+        for key, value in (("far", [54, 32, 36]), ("far", [30, 4, 36]), ("proxy", [143, 51, 145]),
+                           ("half", 58), ("dawn", [23, 45]), ("dusk", [22, 6]), ("cut", 8.0),
+                           ("sun", 23.0), ("reopen", 10.0), ("pcc", 0.0), ("pcc", 60.0)):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                verify_rooms({**good, key: value})
+
     def test_opening_and_both_ends_of_the_portal_fade(self):
         from check_meridian import verify_panels
         good = dict(shine=24, boards=3.3, gap=10., half=6., closed=.7, dark=22,
