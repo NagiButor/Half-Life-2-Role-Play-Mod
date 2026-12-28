@@ -153,6 +153,11 @@
 	output OnPlayerPickup(void) : "The player picked it up"
 ]
 
+@PointClass base(Targetname) iconsprite("editor/info_target.vmt") = rpm_signal : "Send a named signal to Creation Kit events during play. Match this entity's name in the signal event."
+[
+	input Trigger(void) : "Deliver the signal. The map activator is available to the event as !other."
+]
+
 @PointClass base(Targetname) iconsprite("editor/info_target.vmt") sphere(radius) = rpm_spawner : "Spawn point: keeps NPCs alive around itself while the player is near"
 [
 	npcs(string) : "NPCs" : "" : "def_or_class[:weight];... - NPC definitions of the Creation Kit (templates) or classnames"

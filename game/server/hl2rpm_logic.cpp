@@ -1194,6 +1194,36 @@ namespace RPMLogic
 
 using namespace RPMLogic;
 
+// Map outputs (including touches by physical objects) can settle a story
+// event without a player pressing Use. The relay name is the only key.
+// Conditions, counters, once-only handling and saves stay in RPMLogic.
+class CRPMSignal : public CPointEntity
+{
+public:
+	DECLARE_CLASS( CRPMSignal, CPointEntity );
+	DECLARE_DATADESC();
+
+	void InputTrigger( inputdata_t &data )
+	{
+		if ( GetEntityName() == NULL_STRING )
+			return;
+		Ctx_t ctx;
+		ctx.pSelf = this;
+		ctx.pOther = data.pActivator;
+		ctx.pPlayer = ToBasePlayer( data.pActivator );
+		if ( !ctx.pPlayer )
+			ctx.pPlayer = UTIL_GetLocalPlayer();
+		if ( ctx.pPlayer )
+			RPMLogic::Fire( "signal", this, GetEntityName().ToCStr(), INT_MIN, ctx );
+	}
+};
+
+LINK_ENTITY_TO_CLASS( rpm_signal, CRPMSignal );
+
+BEGIN_DATADESC( CRPMSignal )
+	DEFINE_INPUTFUNC( FIELD_VOID, "Trigger", InputTrigger ),
+END_DATADESC()
+
 //-----------------------------------------------------------------------------
 // The tick: delayed actions, zones, hours, "when" events, quest objectives,
 // globals of a new game, the test state

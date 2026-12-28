@@ -107,6 +107,39 @@ class TravellingNPC(unittest.TestCase):
         self.assertTrue(any("общим здоровьем" in i.message for i in validate.validate(self.p, check_files=False)))
 
 
+class MapSignal(unittest.TestCase):
+    def setUp(self):
+        self.project = model.Project()
+        self.event = model.Event("energize")
+        self.event.on = "signal"
+        self.event.map = "yard"
+        self.event.target = "contact"
+        self.event.once = True
+        self.event.conditions = [{"type": "flag", "name": "powered", "not": True}]
+        self.event.actions = [{"type": "flag", "name": "powered", "value": 1}]
+        self.project.events.append(self.event)
+
+    def test_named_input_round_trip(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "scripts" / "rpg" / "events.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(exporter.Exporter(self.project).events_kv()), encoding="utf-8")
+            self.project.events.clear()
+            world_import.import_rpg_logic(self.project, root, [])
+        signal, = self.project.events
+        self.assertEqual((signal.on, signal.target, signal.map, signal.once), ("signal", "contact", "yard", True))
+        state = logic.SimState()
+        self.assertTrue(logic.eval_conds(signal.conditions, state))
+        logic.run_actions(signal.actions, state, self.project)
+        self.assertFalse(logic.eval_conds(signal.conditions, state))
+
+    def test_unaddressed_relay(self):
+        self.assertFalse(any(i.severity == "error" for i in validate.validate_logic(self.project)))
+        self.event.target = "   "
+        errors = [i.message for i in validate.validate_logic(self.project) if i.severity == "error"]
+        self.assertTrue(any("rpm_signal" in message for message in errors))
+
+
 class UseConfirmation(unittest.TestCase):
     def setUp(self):
         self.project = model.Project()
