@@ -321,12 +321,28 @@ def kiosk(m):
     x, y = NEWS
     e = Elevation(m, (x, y, WALK), "north")
     b, t = e.band, m.trim
-    # The public counter opens to the station. The service door is at
-    # the back. One additional strip of glass looks south to the tracks.
+    # The public counter faces the station.
     b(-96, 96, -152, -143, 0, 121, PINE, world=True)
-    for a, c in ((-96, -87), (87, 96)):
-        b(a, c, -143, 0, 0, 121, TIN, world=True)
-        b(a-2, c+2, -146, 4, 0, 13, IRON)
+    b(87, 96, -143, 0, 0, 121, TIN, world=True)
+    b(85, 98, -146, 4, 0, 13, IRON)
+    # The east wall faces the tram shelter. A pocket door opens sideways,
+    # leaving floor space between the sleeping mat and the service hatch.
+    for a, c in ((-143, -126), (-54, 0)):
+        b(-96, -87, a, c, 13, 121, TIN, world=True)
+        b(-96, -87, a, c, 0, 13, IRON, world=True)
+    b(-96, -87, -122, -58, 94, 121, TIN, world=True)
+    for d in (-126, -58):
+        b(-96, -87, d, d+4, 0, 121, NAVY, world=True)
+    b(-101, -96, -127, 8, 96, 101, STEEL)
+    b(-99, -87, -122, -58, 0, 2, IRON)
+    door = [m.brush((x+99, y-123, WALK+2), (x+103, y-57, WALK+95), PINE)]
+    for z in (6, 48, 90):
+        door.append(m.brush((x+103, y-123, WALK+z), (x+105, y-57, WALK+z+3), STEEL))
+    door.append(m.brush((x+103, y-117, WALK+30), (x+107, y-113, WALK+46), IRON))
+    m.entity("func_door", (x+101, y-90, WALK+49), targetname="sq_news_door",
+             children=door, speed=75, lip=-2, wait=-1, dmg=0, movedir="0 90 0",
+             spawnflags=32+256+2048+65536, locked_sound=2,
+             noise1="doors/wood_move1.wav", noise2="doors/wood_stop1.wav")
     b(-87, 87, -11, 0, 0, 39, SEAM, world=True)
     b(-87, 87, -20, 15, 39, 43, TIMBER)
     b(-87, 87, 13, 17, 39, 42, STEEL)
@@ -350,29 +366,38 @@ def kiosk(m):
         u = x+sign*87
         m.girder("yz", (y+3, WALK+69), (y+38, WALK+86), u-2, u+2, 3, IRON)
     b(-91, 91, 48, 54, 80, 87, STEEL)
-    b(-87, 87, -135, -115, 39, 43, PINE)
-    for shelf in (66, 95):
-        b(-86, 86, -138, -116, shelf, shelf+3, PINE)
+    # The boards nearest the back wall take the mattress off the cold stone.
+    b(41, 85, -134, -51, 0, 3, TIMBER)
+    m.prop("props_c17/furnituremattress001a", (x-63, y-92, WALK+6.5), 90,
+           kind="dynamic_override", solid=0, DisableBoneFollowers=1)
+    b(-35, 25, -143, -125, 39, 43, PINE)
+    for a in (-33, 21):
+        b(a, a+3, -143, -126, 0, 39, IRON)
+    for shelf in (76, 99):
+        b(-86, 86, -143, -126, shelf, shelf+3, PINE)
     for i, book in enumerate(("graylabel01a", "graylabel01a", "greenlabel", "graylabel01b")):
-        m.prop("props_lab/binder"+book, (x-25+i*4, y-128, WALK+69), 90, solid=0,
+        m.prop("props_lab/binder"+book, (x-25+i*4, y-134, WALK+79), 90, solid=0,
                kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1, fademindist=450, fademaxdist=615)
-    for u, v, rot in ((-63, -124, -8), (-30, -127, 1), (55, -125, 12)):
-        m.prop("props_junk/garbage_newspaper001a", (x+u, y+v, WALK+46), rot, solid=0,
+    for u, h, rot in ((-62, 79, -8), (7, 43, 1), (54, 79, 12)):
+        m.prop("props_junk/garbage_newspaper001a", (x+u, y-134, WALK+h+2), rot, solid=0,
                kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
     m.prop("props_lab/desklamp01", (x+65, y-7, WALK+52), -144, solid=0,
            kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
-    m.prop(NINE+"chair_stool01a", (x-39, y-84, WALK), 90, kind="dynamic_override")
+    m.prop(NINE+"chair_stool01a", (x+53, y-37, WALK), 90, kind="dynamic_override")
     m.prop(NINE+"light_domelight02_on", (x, y-82, WALK+116), solid=0)
-    m.lamp((x+13, y-74, WALK+81), WARM, 46, 127)
-    m.lamp((x+37, y+12, WALK+70), NEUTRAL, 9, 105)
+    m.lamp((x+13, y-74, WALK+81), WARM, 32, 127)
+    m.lamp((x+31, y+19, WALK+71), NEUTRAL, 24, 128)
     m.node(x, y-67, WALK+5)
     m.finish()
     # An old customer rail and a low stone seat define the space in
     # front of the shop. Neither obstructs the trace to the vendor.
     rail(m, "x", x-105, x-56, y+104, WALK, color=STEEL, wood=False)
+    # Mira and her brother agreed on a marker before the train left.
+    m.prop("city27/rail_sock", (x-72, y+104, WALK+37), solid=0, disableshadows=1,
+           fademindist=880, fademaxdist=1230)
     rail(m, "x", x+62, x+140, y+104, WALK, color=STEEL, wood=False)
-    m.prop(POST+"benchoutdoor01a", (x+155, y-107, WALK+12), 0)
-    m.prop(POST+"trashcan_indoor001b", (x+154, y-24, WALK+20))
+    m.prop(POST+"benchoutdoor01a", (x+10, y-189, WALK+12), 90)
+    m.prop(POST+"trashcan_indoor001b", (x+82, y-193, WALK+20))
     m.finish()
 
 FOREMAN = (581, 422, WALK+4)
@@ -485,7 +510,7 @@ def station_square():
     bridge(m)
     kiosk(m)
     dock(m)
-    repair(m, WALK)
+    repair(m, WALK, LANE)
     lines(m)
     initial_paths(m)
     setting(m)

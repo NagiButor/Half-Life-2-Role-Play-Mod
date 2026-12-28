@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 
+import rail_sock
 from luggage import left_luggage
 from west import western_station
 from square import station_square
@@ -31,12 +32,14 @@ def check(stage, stdout):
         raise RuntimeError(stage + " failed\n" + "\n".join(errors[:30]))
 
 
-def pack_plates(bsp, report, bindir, game, env):
-    """Pack only locally designed enamel artwork used by the level."""
+def pack_local(bsp, report, bindir, game, env):
+    """Include only the campaign artwork and models used here."""
     import io
     import struct
     import zipfile
     files = {}
+    if rail_sock.MODEL+".mdl" in report["models"]:
+        files.update({rel: game / rel for rel in rail_sock.FILES})
     for name in report["materials"]:
         if not name.startswith("city27/rail/"):
             continue
@@ -91,6 +94,8 @@ def compile_map(key, folder, sdk, game, quality, threads):
         raise ValueError("Provide the path to Source SDK Base 2013 Multiplayer")
     binpath = sdk / "bin/x64"
     env = dict(os.environ, VPROJECT=str(game))
+    if rail_sock.MODEL+".mdl" in report["models"]:
+        rail_sock.build(folder / "rail_sock", game, binpath, env)
     for tool, flags in (
         ("vbsp", []),
         ("vvis", ["-fast"] if quality == "draft" else []),
@@ -118,7 +123,7 @@ def compile_map(key, folder, sdk, game, quality, threads):
             raise RuntimeError("No current BSP")
         if tool == "vbsp" and not vmf.with_suffix(".prt").is_file():
             raise RuntimeError("No portals. Check the pointfile before running visibility.")
-    pack_plates(bsp, report, binpath, game, env)
+    pack_local(bsp, report, binpath, game, env)
     report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
     record.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"{bsp.name}  {bsp.stat().st_size/1048576:.1f} MiB  {time.monotonic()-start:.1f} s")

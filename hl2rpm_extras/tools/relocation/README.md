@@ -165,4 +165,20 @@ bank. Reserve the mixed files for local testing with the game.
 * Reload with the book and offer it uncut. Withdraw it, then hand it
   over. Check the meal, the different standing with the residents,
   Lev's reaction, the warning and the empty bench after a round trip.
-  Sleep, the van and the next district need separate gameplay checks.
+  The service entrance should still be locked.
+
+### A place to sleep
+
+* From the stairs, look towards the counter. The white sock over
+  the rail is the signal the two passengers agreed on. Its model is
+  built by StudioMDL from `rail_sock.py` and packed with the square.
+* Try the side door at the east end of the kiosk before and after
+  either invitation. Aim at the mattress, use it, change the duration
+  and cancel. Try again, saving a slot before sleeping past midnight.
+  Confirm the choice. Check the time, day and place of a new save.
+  Return through the station and check the door and the bed again.
+* Rest markers test the guest conditions and trace from the player at
+  both ends of the interaction. An accepted stay advances the clock
+  in hourly steps, then sends `rest` to the marker. Its value is the
+  number of hours slept. The first accepted night sets `sq_slept`.
+  The van and canteen still need their own playable routes.

@@ -20,6 +20,8 @@
 #include "ai_behavior_actbusy.h"
 #include "in_buttons.h"
 #include "hl2rpm_world.h"
+#include "hl2rpm_logic.h"
+#include "timecycle/env_timecycle.h"
 #include "hl2rpm_items.h"
 #include "tier1/fmtstr.h"
 
@@ -31,7 +33,7 @@ extern bool ActBusy_GetAnimParts( const char *pszName, Activity *pActs, string_t
 static ConVar rpm_seat( "rpm_seat", "1", FCVAR_GAMEDLL, "HL2RPM: the player sits / lies / leans on the markers of the Creation Kit (E)" );
 static ConVar rpm_seat_debug( "rpm_seat_debug", "0", FCVAR_GAMEDLL, "HL2RPM: print the animations the player's seat uses" );
 
-enum { SEAT_VERB_SIT = 8, SEAT_VERB_LIE = 9, SEAT_VERB_LEAN = 10, SEAT_VERB_STAND = 11 };
+enum { SEAT_VERB_SIT = 8, SEAT_VERB_LIE = 9, SEAT_VERB_LEAN = 10, SEAT_VERB_STAND = 11, SEAT_VERB_REST = 12 };
 
 static bool IsRussian() { return !Q_stricmp( RPMItems::Language(), "russian" ); }
 
@@ -39,6 +41,8 @@ static int SeatVerb( const char *kind )
 {
 	if ( !Q_stricmp( kind, "sit" ) || !Q_stricmp( kind, "eat" ) || !Q_stricmp( kind, "ground" ) )
 		return SEAT_VERB_SIT;
+	if ( !Q_stricmp( kind, "rest" ) )
+		return SEAT_VERB_REST;
 	if ( !Q_stricmp( kind, "sleep" ) )
 		return SEAT_VERB_LIE;
 	if ( !Q_stricmp( kind, "lean" ) )
@@ -52,7 +56,7 @@ static const char *SeatName( const char *kind )
 	if ( !Q_stricmp( kind, "sit" ) ) return ru ? "Стул" : "Chair";
 	if ( !Q_stricmp( kind, "eat" ) ) return ru ? "Стол" : "Table";
 	if ( !Q_stricmp( kind, "ground" ) ) return ru ? "Место" : "Spot";
-	if ( !Q_stricmp( kind, "sleep" ) ) return ru ? "Кровать" : "Bed";
+	if ( !Q_stricmp( kind, "sleep" ) || !Q_stricmp( kind, "rest" ) ) return ru ? "Кровать" : "Bed";
 	if ( !Q_stricmp( kind, "lean" ) ) return ru ? "Стена" : "Wall";
 	return "";
 }
@@ -178,6 +182,15 @@ static CAI_Hint *FindSeat( CBasePlayer *pPlayer )
 		// the seat: a column 0..56 units above the marker
 		float dz = aim.z < hp.z ? hp.z - aim.z : ( aim.z > hp.z + 56.0f ? aim.z - hp.z - 56.0f : 0.0f );
 		float d = ( aim - hp ).Length2D() + dz;
+		if ( SeatVerb( m->kind ) == SEAT_VERB_REST )
+		{
+			if ( d > 36.0f || ( eye - hp ).LengthSqr() > 118.0f * 118.0f )
+				continue;
+			trace_t vis;
+			UTIL_TraceLine( eye, hp + Vector( 0, 0, 6 ), MASK_SOLID, pPlayer, COLLISION_GROUP_NONE, &vis );
+			if ( vis.DidHit() )
+				continue;
+		}
 		if ( d < flBest )
 		{
 			flBest = d;
@@ -326,6 +339,81 @@ static bool SitDown( CBasePlayer *pPlayer, CAI_Hint *pHint )
 }
 
 // CHL2_Player::PlayerUse: E on a seat (or while seated) - true if it was handled here
+// A rest marker is an opt-in property of a bed. Ordinary sleep markers
+// retain the original third-person lie-down and stand-up interaction.
+static CHandle<CAI_Hint> s_RestBed;
+static CHandle<CBasePlayer> s_RestPlayer;
+static int s_iRestToken;
+static int s_iRestHealth;
+
+static bool CanRest( CBasePlayer *player, CAI_Hint *bed )
+{
+	float hour;
+	if ( !player || !bed || !player->IsAlive() || bed->IsMarkedForDeletion() ||
+		 player->GetWaterLevel() >= 2 || !WorldClock_GetHours( hour ) || bed->User() )
+		return false;
+	for ( CEntitySphereQuery nearby( player->GetAbsOrigin(), 1200, FL_NPC ); nearby.GetCurrentEntity(); nearby.NextEntity() )
+	{
+		CAI_BaseNPC *npc = nearby.GetCurrentEntity()->MyNPCPointer();
+		if ( npc && npc->IsAlive() && npc->GetEnemy() == player && npc->IRelationType( player ) == D_HT )
+			return false;
+	}
+	return true;
+}
+
+static void RestUnavailable( CBasePlayer *p )
+{
+	engine->ClientCommand( p->edict(), "ui_toast \"inventory\" \"%s\" \"buttons/button10.wav\"\n",
+						   IsRussian() ? "Сейчас отдохнуть нельзя" : "You can't rest here right now." );
+}
+
+static bool OfferRest( CBasePlayer *p, CAI_Hint *bed )
+{
+	if ( !CanRest( p, bed ) )
+	{
+		RestUnavailable( p );
+		return true;
+	}
+	s_RestPlayer = p;
+	s_RestBed = bed;
+	s_iRestHealth = p->GetHealth();
+	s_iRestToken = s_iRestToken >= 1000000 ? 1 : s_iRestToken + 1;
+	engine->ClientCommand( p->edict(), "rpm_rest_open %d %.6f\n", s_iRestToken, RPMWorld::GetHours() );
+	return true;
+}
+
+CON_COMMAND_F( rpm_rest_choose, "HL2RPM: answer a current bedside prompt", FCVAR_HIDDEN )
+{
+	CBasePlayer *p = UTIL_GetCommandClient();
+	if ( !p || args.ArgC() != 3 || s_RestPlayer.Get() != p || atoi( args[1] ) != s_iRestToken )
+		return;
+	CAI_Hint *bed = s_RestBed.Get();
+	s_RestBed = NULL;
+	s_RestPlayer = NULL;
+	const int hours = atoi( args[2] );
+	if ( hours <= 0 || hours > 12 )
+		return;
+
+	if ( !CanRest( p, bed ) || FindSeat( p ) != bed || s_iRestHealth > p->GetHealth() ||
+		 !RPMLogic::RestHours( p, hours, STRING( bed->GetEntityName() ) ) )
+	{
+		RestUnavailable( p );
+		return;
+	}
+	color32 black = { 0, 0, 0, 255 };
+	UTIL_ScreenFade( p, black, 0.65f, 0.25f, FFADE_IN );
+}
+
+static bool TrySeat( CBasePlayer *pPlayer, CAI_Hint *pHint )
+{
+	if ( !pHint )
+		return false;
+	const RPMMarker_t *m = RPMWorld::FindMarker( pHint->GetEntityName().ToCStr() );
+	if ( m && SeatVerb( m->kind ) == SEAT_VERB_REST )
+		return OfferRest( pPlayer, pHint );
+	return SitDown( pPlayer, pHint );
+}
+
 bool RPMSeat_OnUse( CBasePlayer *pPlayer )
 {
 	if ( RPMSeat_IsSeated( pPlayer ) )
@@ -335,7 +423,7 @@ bool RPMSeat_OnUse( CBasePlayer *pPlayer )
 		return true;
 	}
 	CAI_Hint *pHint = FindSeat( pPlayer );
-	return pHint && SitDown( pPlayer, pHint );
+	return TrySeat( pPlayer, pHint );
 }
 
 // the name of the furniture by the nearest model with a known word in its name (within 64 units of the seat)
@@ -439,6 +527,8 @@ public:
 
 	virtual void LevelShutdownPreEntity()
 	{
+		s_RestPlayer = NULL;
+		s_RestBed = NULL;
 		s_Seat.hActor = NULL;
 		s_Seat.hPlayer = NULL;
 		s_Seat.hHint = NULL;
@@ -499,7 +589,7 @@ CON_COMMAND_F( rpm_seat_at, "HL2RPM: rpm_seat_at <marker name> - sit on a marker
 		return;
 	}
 	CAI_Hint *h = dynamic_cast<CAI_Hint *>( gEntList.FindEntityByName( NULL, args[1] ) );
-	if ( !h || !SitDown( pPlayer, h ) )
+	if ( !TrySeat( pPlayer, h ) )
 		Msg( "rpm_seat_at: no marker %s\n", args[1] );
 }
 

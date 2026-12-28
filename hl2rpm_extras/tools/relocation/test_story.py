@@ -1,9 +1,13 @@
 """Exercise authored choices using the same data that drives the CK preview."""
+from collections import Counter
 from pathlib import Path
 import json
 import tempfile
 import unittest
 
+import numpy as np
+
+import rail_sock
 import story as west
 from cast import BEATS, CAST, LANG, PA, TAKES, take_id
 from dlgedit import audio, logic, model, validate
@@ -183,6 +187,61 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.s.items[west.STUB], 1)
         self.assertNotIn(22, [o.next for o in self.replies(west.ZORA, 0)])
 
+    def find_cot(self):
+        return [r for r in self.p.maps[west.SQUARE].refs if r.type == "marker"
+                and r.kind == "rest" and logic.eval_conds(r.conditions, self.s)]
+
+    def test_locked_without_an_invitation(self):
+        self.s.map = west.SQUARE
+        self.assertFalse(self.find_cot())
+        self.assertFalse(self.fire("sq_latch"))
+        self.assertFalse(self.fire("sq_return"))
+
+    def check_stay(self):
+        self.assertEqual([r.name for r in self.find_cot()], ["sq_news_cot"])
+        self.assertTrue(self.fire("sq_latch"))
+        self.assertFalse(self.fire("sq_latch"))
+        self.assertTrue(self.fire("sq_return"))
+        self.assertTrue(self.fire("sq_return"))
+        e = self.events["sq_night"]
+        self.assertEqual((e.on, e.target), ("rest", "sq_news_cot"))
+        self.assertNotIn("sq_slept", self.s.flags)
+        self.assertTrue(self.fire(e.id))
+        self.assertIn("sq_slept", self.s.flags)
+        self.assertFalse(self.fire(e.id))
+
+    def test_saves_use_local_names(self):
+        for cell, layer in self.p.maps.items():
+            self.assertEqual(len(layer.refs), len({r.id for r in layer.refs}), cell)
+
+        def place(cell, x, y, z):
+            for r in self.p.maps[cell].refs:
+                if r.type != "zone":
+                    continue
+                if (abs(x-r.pos[0]) <= r.size[0]/2 and abs(y-r.pos[1]) <= r.size[1]/2
+                        and -16 <= z-r.pos[2] <= r.size[2]):
+                    return r.display_name["english"]
+        self.assertEqual(place(west.STATION, 0, -900, 0), "Ticket hall")
+        self.assertEqual(place(west.LUGGAGE, -182, -320, 0), "Left Luggage")
+        self.assertEqual(place(west.SQUARE, -354, -326, -42), "Evening Post")
+        self.assertEqual(place(west.SQUARE, -1494, -477, -42), "Tram repair yard")
+        self.assertEqual(place(west.SQUARE, 0, 268, 228), "Terez Overpass")
+        self.assertEqual(place(west.SQUARE, 0, 268, -48), "West Station Square")
+
+    def test_marker_mesh(self):
+        p, normals, uv, tri = rail_sock.mesh()
+        self.assertLessEqual(len(tri), 1000)
+        self.assertTrue(np.isfinite(uv).all())
+        np.testing.assert_allclose(np.linalg.norm(normals, axis=1), 1.)
+        # Close the UV cut in position space. Each half-edge must have a twin.
+        _, indices = np.unique(p.round(5), axis=0, return_inverse=True)
+        faces = indices.reshape(-1)[tri]
+        edges = Counter((x, y) for face in faces for x, y in zip(face, np.roll(face, -1)))
+        self.assertTrue(all(x != y and count == 1 and edges[y, x] == 1
+                            for (x, y), count in edges.items()))
+        a, b, c = p[tri].transpose(1, 0, 2)
+        self.assertGreater(np.sum(a*np.cross(b, c)), 0)
+
     def test_square_handover_from_carts(self):
         self.s.map = west.SQUARE
         self.s.items[west.PASS] = 1
@@ -211,6 +270,7 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.s.items[west.PAY], 1)
         self.choose(west.LEV, 0, 26)
         self.assertIn("sq_cot", self.s.flags)
+        self.check_stay()
         self.assertNotIn(26, [o.next for o in self.replies(west.LEV, 0)])
 
     def test_found_on_walk_and_reported(self):
@@ -264,6 +324,7 @@ class Transfer(unittest.TestCase):
         self.assertFalse(present(west.STATION))
         self.assertEqual(len(present(west.SQUARE)), 1)
         self.choose(west.LEV, 0, 10)
+        self.check_stay()
         self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
         self.assertTrue(self.fire("sq_lost"))
         self.assertFalse(present(west.STATION))

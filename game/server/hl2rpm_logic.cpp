@@ -1311,6 +1311,44 @@ public:
 
 static CRPMLogicSystem g_RPMLogicSystem;
 
+// A bed advances civil time, never simulation time or raw engine timers.
+// Step through the intervening hours so scheduled deliveries and shifts
+// run once. Write both parts of the clock together even at midnight.
+bool RPMLogic::RestHours( CBasePlayer *pPlayer, int hours, const char *marker )
+{
+	bool valid;
+	float now, scale, dayLength;
+	WorldClock_GetSnapshot( valid, now, scale, dayLength );
+	if ( !valid || !pPlayer || !pPlayer->IsAlive() || hours < 1 || hours > 12 )
+		return false;
+
+	KeyValues *clock = RPMState::Section( "clock" );
+	g_RPMLogicSystem.UpdateHours( pPlayer );
+	const float start = now;
+	int elapsed = 0;
+	while ( elapsed < hours && pPlayer->IsAlive() && !HL2RPMSaveSystem()->HasPendingRestore() )
+	{
+		now += 1.0f;
+		if ( now >= 24.0f )
+		{
+			now -= 24.0f;
+			clock->SetInt( "day", clock->GetInt( "day", 0 ) + 1 );
+		}
+		clock->SetFloat( "hours", now );
+		WorldClock_SetSnapshot( true, now, scale, dayLength );
+		++elapsed;
+		g_RPMLogicSystem.UpdateHours( pPlayer );
+	}
+	if ( !elapsed )
+		return false;
+	Ctx_t ctx;
+	ctx.pPlayer = pPlayer;
+	Fire( "rest", NULL, marker, elapsed, ctx );
+	if ( rpm_logic_debug.GetBool() )
+		Msg( "[logic] rest %s %.3f + %d = %.3f day %d\n", marker, start, elapsed, now, clock->GetInt( "day", 0 ) + 1 );
+	return true;
+}
+
 //-----------------------------------------------------------------------------
 // Console
 //-----------------------------------------------------------------------------

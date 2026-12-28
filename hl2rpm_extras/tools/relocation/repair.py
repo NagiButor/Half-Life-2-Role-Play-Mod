@@ -12,12 +12,14 @@ CITY = "props_c17/"
 TOOLS = "props_junk/"
 
 
-def repair(m, z):
+def repair(m, z, gutter):
     # Street elevations are centred on the shutter. The wide apron before
     # it is kept clear all the way to the tram lines.
     x, y = -1494, -295
     a = Elevation(m, (x, y, z), "south")
     b = a.band
+    # The shop carries on past the kerb. Return its plinth to the tarmac.
+    b(434, 490, -332, 0, gutter-z, 0, BASE, world=True)
     a.plinth(490, 332, 191, RUST)
     b(-208, 0, -332, 0, 0, 191, RUST, world=True)
     b(-209, 494, -325, 10, 187, 196, ZINC)
@@ -41,6 +43,20 @@ def repair(m, z):
         b(u-65, u+65, 0, 4, 0, 150, a.front(fit("brick/brickwall034b")))
         b(u-52, u+52, 0, 10, 20, 26, ASHLAR)
     b(149, 490, 1, 15, 152, 174, RED)
+    # Turn the cornice and the blocked-up workshop bay round the corner.
+    # The downpipe separates the shop front from the electrical shop.
+    lane = Elevation(m, (x+490, y, z), "east")
+    lane.band(-13, 332, 0, 12, 152, 174, RED)
+    lane.band(-15, 334, -1, 14, 174, 178, IRON)
+    lane.band(0, 332, 0, 6, gutter-z, 23, BASE)
+    lane.band(189, 319, 1, 5, 0, 151, lane.front(fit("brick/brickwall034b")))
+    lane.band(202, 306, 4, 10, 20, 26, ASHLAR)
+    lane.band(0, 179, 1, 4, 33, 142, RUST)
+    lane.band(22, 150, 4, 9, 74, 117, STEEL)
+    lane.sign("workshop_turn", 86, 12, 96, 119, 34, 4)
+    for u in (6, 169, 325):
+        lane.band(u-6, u+6, 0, 9, 0, 152, RUST)
+        lane.band(u-9, u+9, 0, 12, gutter-z, 32, BASE)
     for u in (-188, 455):
         a.pipes(u, 262)
     m.finish()

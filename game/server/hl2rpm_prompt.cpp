@@ -14,6 +14,8 @@
 #include "player.h"
 #include "ai_basenpc.h"
 #include "BasePropDoor.h"
+#include "basetoggle.h"
+#include "doors.h"
 #include "loot_container.h"
 #include "dialog_definitions.h"
 #include "hl2rpm_world.h"
@@ -166,6 +168,21 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	}
 
 	// things to take: items of the database, weapons and items of HL2
+	// Sliding grilles and wooden shutters are Hammer brush doors. Unlike
+	// prop doors they have a toggle state and no separate RPG key slot.
+	CBaseDoor *brush = dynamic_cast<CBaseDoor *>( pEnt );
+	if ( brush && brush->HasSpawnFlags( SF_DOOR_PUSE ) )
+	{
+		const bool canClose = brush->HasSpawnFlags( SF_DOOR_NO_AUTO_RETURN );
+		const bool open = brush->m_toggle_state == TS_AT_TOP || brush->m_toggle_state == TS_GOING_UP;
+		if ( open && !canClose )
+			return;
+		p.verb = open ? PV_CLOSE_DOOR : PV_OPEN_DOOR;
+		if ( brush->m_bLocked )
+			p.flags |= 1;
+		return;
+	}
+
 	int count = 1;
 	const char *pszItem = RPMItemEntity_GetItem( pEnt, count );
 	if ( !pszItem && ( !Q_strnicmp( pEnt->GetClassname(), "weapon_", 7 ) || !Q_strnicmp( pEnt->GetClassname(), "item_", 5 ) ) && !pEnt->GetOwnerEntity() )

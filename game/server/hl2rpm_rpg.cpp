@@ -476,7 +476,7 @@ CON_COMMAND( rpm_state_dump, "HL2RPM: print the RPG state (flags, variables, clo
 	CUtlBuffer buf( 0, 0, CUtlBuffer::TEXT_BUFFER );
 	State()->RecursiveSaveToFile( buf, 0 );
 	buf.PutChar( 0 );
-	Msg( "%s\nRPMState: game time %.1f h (day %d)\n", (const char *)buf.Base(), RPMState::GameHours(), (int)( RPMState::GameHours() / 24.0 ) );
+	Msg( "%s\nRPMState: game time %.1f h (%d complete days)\n", (const char *)buf.Base(), RPMState::GameHours(), (int)( RPMState::GameHours() / 24.0 ) );
 }
 
 CON_COMMAND( rpm_loot_roll, "HL2RPM: rpm_loot_roll <list id> - roll a loot list and print what drops (test)" )

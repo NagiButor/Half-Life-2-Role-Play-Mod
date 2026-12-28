@@ -3199,7 +3199,8 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 	hdr.flags = saveFlags;
 	hdr.saveTimestampUTC = (uint64)time( NULL );
 	hdr.totalPlaytimeSec = m_flAccumulatedPlaytimeSec;
-	hdr.worldDay = Max( 1, RPMState::Section( "clock" )->GetInt( "day", 1 ) );
+	// The clock stores elapsed midnights. The player starts on Day 1.
+	hdr.worldDay = clamp( RPMState::Section( "clock" )->GetInt( "day", 0 ), 0, INT_MAX - 1 ) + 1;
 	hdr.worldHours = RPMWorld::GetHours();
 	hdr.playerLevel = Max( 1, RPMChar::Level() );
 	hdr.playerHealth = pPlayer->GetHealth();

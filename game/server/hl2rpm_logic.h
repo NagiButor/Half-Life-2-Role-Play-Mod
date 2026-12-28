@@ -23,6 +23,7 @@ namespace RPMLogic
 {
 	// the target weather preset of env_weather ("" - none): clear, rain, thunderstorm...
 	const char *CurrentWeatherName();
+	bool RestHours( CBasePlayer *pPlayer, int hours, const char *marker );
 	struct Ctx_t
 	{
 		Ctx_t() : pPlayer( NULL ), pSelf( NULL ), pOther( NULL ), pszQuest( NULL ) {}

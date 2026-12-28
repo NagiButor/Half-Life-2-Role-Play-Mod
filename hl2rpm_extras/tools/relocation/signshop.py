@@ -196,6 +196,7 @@ def designs():
     yield "counter", pointer("CLAIMS")
     yield "hall", pointer("HALL", "left")
     yield "workshop", pointer("REPAIRS", dark=True)
+    yield "workshop_turn", pointer("REPAIRS", "left", dark=True)
     yield "paper", pointer("EVENING POST", dark=True)
     yield "canal", pointer("CANAL 9")
     yield "mail", pointer("MAIL DEPOT")

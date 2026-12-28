@@ -111,9 +111,9 @@ def event(p, key, on, *actions, where="", target="", needs=(), once=True):
     p.events.append(e)
 
 
-def place(p, cell, rid, kind, xyz, yaw=0, **values):
+def place(p, cell, rid, ref_type, xyz, yaw=0, **values):
     layer = p.maps.setdefault(cell, MapLayer(cell))
-    ref = Ref(rid, kind, xyz)
+    ref = Ref(rid, ref_type, xyz)
     ref.angles = [0.0, float(yaw), 0.0]
     for key, val in values.items():
         if not hasattr(ref, key):
@@ -574,6 +574,15 @@ def evening_mail(p):
 
 
 def newsagent(p):
+    # Only the holder of Lev's invitation has a reason to use his back
+    # door. The cot marker and door are separate from the vendor's spot.
+    place(p, SQUARE, 32, "marker", (-426, -327, -30), 0, name="sq_news_cot", kind="rest",
+          conditions=[is_set("sq_cot")])
+    event(p, "sq_night", "rest", flag("sq_slept"), where=SQUARE, target="sq_news_cot")
+    event(p, "sq_latch", "when", fire("sq_news_door", "Unlock"),
+          where=SQUARE, needs=[is_set("sq_cot")])
+    event(p, "sq_return", "map_enter", fire("sq_news_door", "Unlock"),
+          where=SQUARE, needs=[is_set("sq_cot")], once=False)
     fresh = [is_set("sq_told", False), is_set("sq_lost", False)]
     in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
     def show():
@@ -687,6 +696,20 @@ def foreman(p):
           ], "What is it?")
 
 
+def districts(p):
+    # First matching display name wins in the save browser. Keep local
+    # rooms ahead of the larger ground-level and district footprints.
+    for cell, rid, tag, title, foot, span in (
+        (SQUARE, 41, "sq_kiosk", "Evening Post", (-363, -305, -43), [210, 174, 135]),
+        (SQUARE, 42, "sq_yard", "Tram repair yard", (-1464, -488, -54), [740, 574, 202]),
+        (SQUARE, 43, "sq_over", "Terez Overpass", (0, 268, 226), [4776, 580, 330]),
+        (SQUARE, 49, "sq_square", "West Station Square", (0, -480, -64), [4800, 3584, 1370]),
+        (STATION, 49, "ws_station", "West Station", (0, 0, -192), [8600, 8600, 1600]),
+        (LUGGAGE, 49, "lg_parcels", "Left Luggage", (0, 0, -192), [2500, 2500, 640]),
+    ):
+        place(p, cell, rid, "zone", foot, name=tag, size=span, display_name=en(title))
+
+
 def make_project(game, *, create=True):
     p = model.Project()
     p.settings.game_dir = p.settings.mod_dir = str(game)
@@ -704,4 +727,5 @@ def make_project(game, *, create=True):
     evening_mail(p)
     newsagent(p)
     foreman(p)
+    districts(p)
     return p

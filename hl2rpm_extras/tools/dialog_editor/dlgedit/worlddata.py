@@ -37,7 +37,8 @@ LOCATIONS = [("self", "Своё место (где поставлен)"), ("ref"
 LOCATION_NAMES = dict(LOCATIONS)
 
 # --- markers (furniture / idle markers of GECK) -------------------------------------------
-MARKER_KINDS = [("sleep", "Кровать", "#5b6fd6"), ("sit", "Стул / диван", "#b98bd6"), ("eat", "Стол (еда)", "#d68a3a"),
+MARKER_KINDS = [("rest", "Ночлег (выбор времени)", "#634a92"),
+                ("sleep", "Кровать", "#5b6fd6"), ("sit", "Стул / диван", "#b98bd6"), ("eat", "Стол (еда)", "#d68a3a"),
                 ("lean", "Стена (облокотиться)", "#4aa3b8"), ("ground", "Сидеть на земле", "#7cb35a"),
                 ("work", "Работа", "#d6c34a"), ("guard", "Пост", "#c9534f"), ("idle", "Точка ожидания", "#8a96a6")]
 MARKER_NAMES = {k: n for k, n, _ in MARKER_KINDS}

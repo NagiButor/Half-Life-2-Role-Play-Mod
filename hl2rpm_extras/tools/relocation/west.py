@@ -440,7 +440,7 @@ def checkpoint(m):
         solids.append(m.brush((u-4, -454, 22), (u+4, -442, 104), steel))
     m.entity("func_door", (0, -447, 63), children=solids, targetname="ws_control_gate",
              movedir="0 0 0", lip=-7, speed=127, wait=-1, dmg=0, spawnflags=0,
-             noise1="Doors.Move7", noise2="Doors.FullOpen7")
+             noise1="Doors.Move7", noise2="Doors.FullClose7")
     # The release behind the desk remains accessible on a return trip.
     t((-98, -369, 30), (-80, -350, 40), steel)
     t((-94, -354, 0), (-84, -342, 34), cheek)
