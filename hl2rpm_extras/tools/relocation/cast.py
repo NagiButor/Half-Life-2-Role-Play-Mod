@@ -13,13 +13,13 @@ import wave
 
 import numpy as np
 
-from story import HERE, IVO, MIRA, WARD, ZORA, make_project
+from story import HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, make_project
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
 RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
-CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora"}
+CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -144,6 +144,26 @@ BEATS = {
     "mira_013": ("g_left_openhand", .12, 2.23),
     "mira_015": ("g_left_openhand", .24, 2.04),
     "mira_016": ("hg_headshake", 1.84, 2.92),
+    "mira_020": ("hg_nod_right", .66, 1.61),
+    "mira_021": ("g_display_left", .47, 2.20),
+    "mira_022": ("hg_headshake", .05, 1.22),
+    "mira_024": ("hg_nod_right", 2.59, 3.44),
+    # Lev works behind a narrow hatch. Keep his elbows off the counter.
+    "lev_000": ("hg_headshake", .99, 2.09),
+    "lev_010": ("hg_nod_right", 2.22, 3.07),
+    "lev_011": ("hg_nod_left", 3.63, 4.54),
+    "lev_015": ("hg_headshake", .09, 1.18),
+    "lev_021": ("hg_nod_left", 2.05, 2.88),
+    "lev_023": ("hg_headshake", 2.63, 3.67),
+    "lev_025": ("hg_headshake", .00, 1.18),
+    "lev_026": ("hg_nod_left", .88, 1.69),
+    "bela_000": ("hg_nod_right", 1.38, 2.25),
+    "bela_011": ("G_righthandmotion", .13, 1.52),
+    "bela_021": ("hg_nod_left", 1.83, 2.69),
+    "bela_022": ("G_shrug", 1.88, 3.29),
+    "bela_023": ("G_righthandmotion", 2.74, 4.10),
+    "bela_024": ("hg_headshake", 4.14, 5.39),
+    "bela_025": ("G_righthandmotion", 1.16, 2.66),
     "ivo_023": ("G_noway_small", .40, 1.65),
     "ivo_024": ("hg_nod_right", 1.74, 2.41),
     "ivo_010": ("G_look_small", 2.96, 4.64),

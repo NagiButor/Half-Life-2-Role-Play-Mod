@@ -13,6 +13,7 @@ from civic import enamel, rail, stairs, skyline
 from doorways import portal
 from terez import control, ramp
 from canal import substation
+from repair import repair
 from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT
 from hall import landing, head, DATUM, SIDE_AXIS
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
@@ -484,6 +485,7 @@ def station_square():
     bridge(m)
     kiosk(m)
     dock(m)
+    repair(m, WALK)
     lines(m)
     initial_paths(m)
     setting(m)

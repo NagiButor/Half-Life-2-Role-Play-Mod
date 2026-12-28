@@ -147,3 +147,22 @@ bank. Reserve the mixed files for local testing with the game.
 * Walk the gallery and the sorting stair. Give the health vial to Zora
   without registering. Re-enter parcels and reload a manual save to
   check that the tray stays empty and precisely one stub is retained.
+
+### Return to Sender
+
+* Walk from the station to the evening paper kiosk at the west stair.
+  After a successful crossing, check the passenger on the customer
+  side of the counter, save, re-enter the station and repeat. Search
+  for the passenger by name on each side. Check both a held passenger
+  and a corrected report. A dead passenger must never move.
+* Compare asking the loading foreman first with taking the dispatch
+  book directly from the bench beside handcart three. Save with the
+  book and reload. The book should be absent from the bench.
+* Take the book to Lev. Leave the addresses with him, give the signed
+  receipt to Bela and return to the kiosk. Check the single meal
+  ticket, the completed quest, the invitation and the immediate option
+  to ask for directions. Test the same invitation after a reunion.
+* Reload with the book and offer it uncut. Withdraw it, then hand it
+  over. Check the meal, the different standing with the residents,
+  Lev's reaction, the warning and the empty bench after a round trip.
+  Sleep, the van and the next district need separate gameplay checks.

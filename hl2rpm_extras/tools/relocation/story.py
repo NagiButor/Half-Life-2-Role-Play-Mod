@@ -16,6 +16,13 @@ from dlgedit.worlddata import Faction, MapLayer, Package, Ref
 
 STATION = "c27_station"
 LUGGAGE = "c27_luggage"
+SQUARE = "c27_square"
+LEV = "c27_lev"
+BELA = "c27_bela"
+RUN = "c27_cart"
+BOOK = "c27_book"
+RECEIPT = "c27_receipt"
+PAY = "c27_meal"
 MIRA = "c27_mira"
 IVO = "c27_ivo"
 WARD = "c27_guard"
@@ -271,13 +278,21 @@ def carbon(p):
 
 
 def passenger(p):
-    # Her brother's improvised signal is visible on the square later.
+    # Her arrival at the kiosk depends on a living actor actually reaching
+    # the hall. Keep the old ref on the platform until the street loads.
+    event(p, "sq_cross", "map_enter", flag("sq_arrived"), where=SQUARE,
+          needs=[is_set("ws_mira_safe"), is_set("sq_lost", False)])
+    event(p, "sq_lost", "kill", flag("sq_lost"), target=MIRA)
+    outside = action("map", value=SQUARE)
+
     def handover():
         return choice("Here. Give them my half as well. I'll find my own way out.", 12,
                       needs=[carrying(SLIP), is_set("ws_settled", False)],
                       apply=[take(SLIP), flag("ws_given"), reputation(RESIDENTS, 2)])
     actor(p, MIRA, "Mira", RESIDENTS, "humans/group01/female_04",
-          [(STATION, 10, (-218, -68, 4), 143, [])], [
+          [(STATION, 10, (-218, -68, 4), 143, [is_set("sq_arrived", False)]),
+           (SQUARE, 10, (-505, -193, -38), 46, [is_set("ws_mira_safe"), is_set("sq_lost", False)])], [
+              duty("m_paper", "Look for Lev by the customer rail", yaw=46, needs=[outside]),
               duty("m_amend", "Answer the corrected allocation", at=(-345, -860, 4), yaw=20,
                    needs=[is_set("ws_amended")]),
               duty("m_cross", "Wait in the ticket hall", at=(-345, -860, 4), yaw=20,
@@ -320,6 +335,16 @@ def passenger(p):
                    greeting=[is_set("ws_reported"), is_set("ws_amended", False)]),
               line(17, "I'll take the next train. Just don't let them put you in the room over the pump.",
                    greeting=[is_set("ws_mira_held"), is_set("ws_reported", False), is_set("ws_amended", False)]),
+              line(20, "I told him that was my good sock. [short pause] Have you found somewhere to stay?",
+                   choice("No. The bed was yours.", 21, needs=[carrying(BUNK, False), is_set("sq_cot", False)]),
+                   choice("[Show book] Do you know these people?", 22, needs=[carrying(BOOK)]),
+                   choice("Any news from Canal Nine?", 23, needs=[is_set("sq_listed")]),
+                   choice("How are you doing?", 24), choice("See you, Mira."),
+                   greeting=[outside]),
+              line(21, "We could put you up behind the kiosk. Ask Lev. He owes you as much as I do."),
+              line(22, "Don't show that to anybody in uniform. I know three of those names.", apply=[flag("sq_warned")]),
+              line(23, "They're putting a man on the landing at Canal Nine. Somebody gave them a list."),
+              line(24, "I thought I'd be back on the train by now. [short pause] Thank you."),
           ], "Is the line moving yet?")
 
 
@@ -492,6 +517,176 @@ def allocation(p):
           ], "Yes, dear?")
 
 
+def evening_mail(p):
+    for item, label, desc, body in (
+        (PAY, "Mail crew meal ticket", "One portion at the Canal Nine canteen.",
+         "EVENING MAIL   Cart 3\nRedeem once before the morning collection.\n\nB."),
+        (BOOK, "Cart three delivery book", "Four bags received. The back page is folded in.",
+         "WEST PARCELS    No. 3\nPump house. Four sacks in good order.\n"
+         "Signed, duty mechanic.\n\n"
+         "Under the fold, in pencil\n"
+         "Malin, Canal Nine, landing C. Two knocks.\n"
+         "G. Barta, rooms above the chemist.\n"
+         "Rosa has moved. Keep hers at the stand.\n\n"
+         "Please don't send this page back to the office. L."),
+        (RECEIPT, "Pump house receipt", "The names are safe with Lev.",
+         "WEST PARCELS    No. 3\nPump house. Four sacks in good order.\n"
+         "Signed, duty mechanic.\n\n"
+         "A line of little holes along the edge shows where another leaf used to be.")):
+        p.items.append(rpgdata.ItemDef(id=item, base="note", category="note", name=en(label),
+                       desc=en(desc), text=en(body), weight=0., value=0,
+                       model="models/props_lab/clipboard.mdl" if item == BOOK else "models/props_c17/paper01.mdl", quest=True))
+
+    q = model.Quest(RUN)
+    q.title = en("Return to Sender")
+    q.desc = en("A handcart is missing from the evening post. The crew won't get paid without a signature.")
+    missing = model.Stage()
+    missing.title = en("Handcart three")
+    missing.desc = en("Follow the tram lines west, past the iron stairs. Look in the repair yard by the red shutter.")
+    missing.objectives = [
+        task("find", "Find the book on cart three.", "cond", "sq_mail_book", checks=[is_set("sq_found")]),
+    ]
+    stamp = model.Stage()
+    stamp.title = en("The names on the back")
+    stamp.desc = en("Bela needs the pump house stamp. Somebody has pencilled private addresses on the last page.")
+    stamp.objectives = [
+        task("check", "Ask Lev at the newsstand about the addresses.", "cond", LEV, optional=True,
+             checks=[is_set("sq_checked")]),
+        task("settle", "Settle the count with Bela at the loading steps.", "cond", BELA,
+             checks=[is_set("sq_paid")]),
+    ]
+    stamp.final = True
+    q.stages = [missing, stamp]
+    q.xp = 50
+    q.fail_on_kill = [BELA]
+    p.quests.append(q)
+    place(p, SQUARE, 31, "item", (-1494, -477, -2), 90, name="sq_mail_book", classname=BOOK,
+          conditions=[is_set("sq_found", False)])
+    # A book found before the foreman must also work. Keep the objective
+    # true after separating the receipt and after surrendering the paper.
+    event(p, "sq_pickup", "when", flag("sq_found"), where=SQUARE, needs=[carrying(BOOK)])
+    event(p, "sq_request", "when", flag("sq_hired"), action("quest_start", quest=RUN),
+          where=SQUARE, needs=[is_set("sq_found"), is_set("sq_hired", False),
+                               is_set("sq_paid", False), action("alive", target=BELA)])
+    event(p, "sq_attest", "when", take(PASS),
+          needs=[is_set("sq_paid"), carrying(PASS)])
+    event(p, "sq_stand_closed", "kill", flag("sq_no_vendor"), target=LEV)
+
+
+def newsagent(p):
+    fresh = [is_set("sq_told", False), is_set("sq_lost", False)]
+    in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
+    def show():
+        return choice("[Open book] Who wrote these addresses?", 21, needs=in_hand)
+    def room(*, invited=False):
+        # The dialog server filters replies before running the line's entry
+        # actions. These two invitations themselves grant permission.
+        return choice("Where do I sleep?", 31, needs=[] if invited else [is_set("sq_cot")])
+    def phone():
+        return choice("The clerk mentioned a telephone.", 30,
+                      needs=[is_set("ws_phone"), is_set("sq_ring", False)])
+    actor(p, LEV, "Lev", RESIDENTS, "humans/group01/male_07",
+          [(SQUARE, 11, (-363, -279, -37), 90, [])], [
+              duty("l_paper", "Keep the messages dry", yaw=90),
+          ], [
+              line(0, "What, the paper? You're about six years late. [short pause] Just messages now.",
+                   choice("Mira got off the train. She's right outside.", 10, needs=[*fresh, is_set("sq_arrived")]),
+                   choice("Your sister didn't get through.", 11,
+                          needs=[*fresh, is_set("ws_mira_held"), is_set("ws_amended", False)]),
+                   choice("Who are you waiting for?", 13, needs=[*fresh, is_set("sq_arrived", False),
+                                                                 is_set("ws_mira_held", False)]),
+                   choice("I'm sorry. It's about Mira.", 15, needs=[is_set("sq_lost"), is_set("sq_grief", False)]),
+                   show(),
+                   choice("Bela took the receipt.", 26, needs=[is_set("sq_spared"), is_set("sq_thanked", False)]),
+                   choice("I gave the whole book to Bela.", 25, needs=[is_set("sq_listed"), is_set("sq_alarm", False)]),
+                   choice("Will this satisfy the foreman?", 28, needs=[carrying(RECEIPT)]),
+                   choice("What kind of messages?", 20), room(), phone(), choice("Goodbye.")),
+              line(10, "Mira? She made it? [short pause] Oh, thank God. I owe you. Come round the side later, there's room on the floor.",
+                   choice("She told me about the sock.", 14), room(invited=True), choice("We had the same ticket."),
+                   apply=[flag("sq_told"), flag("sq_cot"), reputation(RESIDENTS, 1)]),
+              line(11, "They kept her? Did she have her slip? [short pause] Wait. Let me write down which train.", choice("The one that came in at seven sixteen.", 12),
+                   choice("I didn't see the platform."), apply=[flag("sq_told")]),
+              line(12, "See the sock? Last winter I had a proper flag. They made me take it down.", apply=[flag("ws_sock")]),
+              line(13, "My sister was on the morning train. [short pause] Dark hair, one little suitcase. They won't let me in to meet her.", choice("How will she know you're here?", 12), choice("I hope she made it.")),
+              line(14, "If she tells you she wasn't scared, ask her which foot's gone cold."),
+              line(15, "Don't tell me how it happened. [short pause] Please. Just leave me alone.", apply=[flag("sq_grief"), flag("sq_told")]),
+              line(20, "The postman brings me letters. People write here when they can't give an address. I keep them until somebody asks.", show(),
+                   choice("Where does the postman leave his cart?", 27, needs=[is_set("sq_found", False)]),
+                   phone(), choice("I see.")),
+              line(21, "The list is for the mail office. See the pencil marks on the back? Those are mine. Which door to knock on. Which ones to leave alone.",
+                   choice("How do I get the crew paid?", 22, needs=in_hand),
+                   choice("He'll want the whole book.", 24), choice("Give me a minute."),
+                   apply=[flag("sq_checked")]),
+              line(22, "Let me have the back page. You still get your receipt, and the people on it get to sleep tonight.",
+                   choice("[Leave the names] Just the receipt, then.", 23, needs=in_hand,
+                          apply=[take(BOOK), give(RECEIPT), flag("sq_found"), flag("sq_torn"),
+                                 reputation(RESIDENTS, 2)]),
+                   choice("No. I'm keeping it.", 24)),
+              line(23, "There. [short pause] He'll count the bags twice, but he never counts the pages.", choice("Who do I give this to?", 28), choice("Thank you.")),
+              line(24, "Then take it back to the loading steps. I'd do it myself, but he knows my handwriting."),
+              line(25, "You gave them the whole book? [short pause] I have to get word to those houses. Now.", apply=[flag("sq_alarm")]),
+              line(26, "He took it? Good. I'll have a bed made up for you behind the counter.", room(invited=True), choice("I appreciate it."),
+                   apply=[flag("sq_thanked"), flag("sq_cot")]),
+              line(27, "The postman usually comes past here. Last I saw, his cart had lost a wheel. Try the repair yard, past the iron stairs."),
+              line(28, "You kept the receipt? Give it to the foreman under the bridge. I can manage the rest."),
+              line(30, "There's a phone on the wall by the mail office. Pick it up if it rings twice. Any more than that, let it ring.", apply=[flag("sq_ring")]),
+              line(31, "You can sleep here. Take your boots off when you come in. I sleep under that shelf."),
+          ], "Any word?")
+
+
+def foreman(p):
+    looking = [is_set("sq_found", False), is_set("sq_hired", False),
+               carrying(BOOK, False), carrying(RECEIPT, False)]
+    owed = [is_set("sq_paid", False)]
+    whole = [*owed, carrying(BOOK), is_set("sq_torn", False)]
+    cut = [*owed, carrying(RECEIPT), is_set("sq_torn")]
+    def offer():
+        return choice("I'll look for it.", 12, needs=looking,
+                      apply=[flag("sq_hired"), action("quest_start", quest=RUN)])
+    def hired():
+        return choice("Where do I start looking?", 11, needs=[*owed, is_set("sq_found", False)])
+    def close(item, outcome):
+        return [take(item), flag("sq_found"), flag("sq_paid"), flag(outcome), give(PAY),
+                reputation(PORTERS, 2)]
+    actor(p, BELA, "Bela", PORTERS, "humans/group02/male_09",
+          [(SQUARE, 12, (581, 422, -38), 148, [])],
+          [duty("b_count", "Count the carts", yaw=148)], [
+              line(0, "You with parcels? Good. Tell me what happened to number three.",
+                   choice("What's number three?", 10, needs=looking),
+                   choice("[Show chit] Ivo put me on the evening run.", 14, needs=[carrying(PASS), *looking]),
+                   choice("[Show book] Is this your stamp?", 20, needs=whole),
+                   choice("[Show receipt] Four bags at the pump house.", 22, needs=cut),
+                   choice("Remind me where to look.", 11, needs=[is_set("sq_hired"), is_set("sq_found", False)]),
+                   choice("What's so important about the count?", 15, needs=owed),
+                   choice("Where can I use the ticket?", 24, needs=[is_set("sq_paid")]), choice("Good luck.")),
+              line(10, "One, two. There should be three handcarts up here. The one from the pump house never came back.", hired(),
+                   choice("What's it worth to you?", 13, needs=[carrying(PASS, False)]),
+                   offer(), choice("I'm not with the post.")),
+              line(11, "Walk past the newspaper stand. Keep the tracks on your left. You'll see a yard with a red shutter.", offer(), choice("All right.")),
+              line(12, "If you find the cart, leave it. Bring me the delivery book. I need the stamp on the front.", hired(), choice("Leave it to me.")),
+              line(13, "I can put you on the shift if you bring it in. That's a meal and a place in the van till morning.", offer(), choice("No deal.")),
+              line(14, "A chit from the station, eh? You've got the job. Go and find that book.", hired(), offer(), choice("I'll be back.")),
+              line(15, "If I don't close this run by the count, the whole crew goes short a day's rations. Including you.", offer(), choice("Understood.")),
+              line(20, "Let me see. [short pause] Pump house, four bags, all signed for. What's this on the back?",
+                   choice("See for yourself.", 21, needs=whole),
+                   choice("Wait. I need that back.", 26)),
+              line(21, "Names and house numbers. That's the kiosk man's writing. The boys at the post will want a look at this.",
+                   choice("[Hand over book] Give them the names.", 25, needs=whole,
+                          apply=[*close(BOOK, "sq_listed"), reputation(CONTROL, 2), reputation(RESIDENTS, -4)]),
+                   choice("[Keep book] I haven't finished reading.", 26)),
+              line(22, "All I need's the stamp. Now where's the rest of the book?",
+                   choice("[Hand over receipt] Lev needed the addresses.", 23, needs=cut,
+                          apply=[*close(RECEIPT, "sq_spared"), reputation(RESIDENTS, 1)]),
+                   choice("[Keep receipt] Give me a minute.", 26)),
+              line(23, "Well, you can tell him he owes me one. Here's your share. There's room in the van if you need it.", choice("Where do we eat?", 24), choice("Thanks, Bela.")),
+              line(24, "Take your ticket to the canteen across the canal. Tell them you're with me. Don't go back for seconds."),
+              line(25, "Fair enough. Here, these are yours. I'll take the book up to the post.", choice("Where can I eat?", 24), choice("Good.")),
+              line(26, "Bring me the paper when you've made up your mind. I'll be here."),
+              line(27, "That's you paid up. If you want a lift in the morning, get in the van before six.", choice("What about food?", 24), choice("All right."),
+                   greeting=[is_set("sq_paid")]),
+          ], "What is it?")
+
+
 def make_project(game, *, create=True):
     p = model.Project()
     p.settings.game_dir = p.settings.mod_dir = str(game)
@@ -506,4 +701,7 @@ def make_project(game, *, create=True):
     porter(p)
     officer(p)
     allocation(p)
+    evening_mail(p)
+    newsagent(p)
+    foreman(p)
     return p

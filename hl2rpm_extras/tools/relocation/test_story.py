@@ -183,6 +183,92 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.s.items[west.STUB], 1)
         self.assertNotIn(22, [o.next for o in self.replies(west.ZORA, 0)])
 
+    def test_square_handover_from_carts(self):
+        self.s.map = west.SQUARE
+        self.s.items[west.PASS] = 1
+        self.choose(west.BELA, 0, 14)
+        self.choose(west.BELA, 14, 12)
+        self.assertEqual(self.s.quests[west.RUN], ["active", 0])
+        self.assertNotIn(14, [r.next for r in self.replies(west.BELA, 0)])
+        self.s.items[west.BOOK] = 1
+        self.assertTrue(self.fire("sq_pickup"))
+        self.assertFalse(self.fire("sq_request"))
+        self.choose(west.LEV, 0, 21)
+        self.choose(west.LEV, 21, 22)
+        self.choose(west.LEV, 22, 23)
+        self.assertEqual(self.s.items[west.RECEIPT], 1)
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.assertNotIn(21, [o.next for o in self.replies(west.LEV, 0)])
+        self.assertNotIn(20, [o.next for o in self.replies(west.BELA, 0)])
+        self.choose(west.BELA, 0, 22)
+        self.choose(west.BELA, 22, 23)
+        self.assertTrue(self.fire("sq_attest"))
+        self.assertFalse(self.fire("sq_attest"))
+        for item in (west.PASS, west.RECEIPT, west.BOOK):
+            self.assertEqual(self.s.items[item], 0)
+        self.assertIn("sq_spared", self.s.flags)
+        self.assertNotIn("sq_listed", self.s.flags)
+        self.assertEqual(self.s.items[west.PAY], 1)
+        self.choose(west.LEV, 0, 26)
+        self.assertIn("sq_cot", self.s.flags)
+        self.assertNotIn(26, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_found_on_walk_and_reported(self):
+        self.s.map = west.SQUARE
+        self.s.items[west.BOOK] = 1
+        book = next(r for r in self.p.maps[west.SQUARE].refs if r.name == "sq_mail_book")
+        self.assertTrue(logic.eval_conds(book.conditions, self.s))
+        self.assertTrue(self.fire("sq_pickup"))
+        self.assertFalse(logic.eval_conds(book.conditions, self.s))
+        self.assertTrue(self.fire("sq_request"))
+        self.choose(west.BELA, 0, 20)
+        self.choose(west.BELA, 20, 21)
+        self.choose(west.BELA, 21, 26)
+        self.assertEqual(self.s.items[west.BOOK], 1)
+        self.assertNotIn(west.PAY, self.s.items)
+        self.choose(west.BELA, 0, 20)
+        self.choose(west.BELA, 20, 21)
+        self.choose(west.BELA, 21, 25)
+        self.assertIn("sq_listed", self.s.flags)
+        self.assertNotIn("sq_spared", self.s.flags)
+        self.assertEqual(self.s.items[west.PAY], 1)
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.assertNotIn(20, [o.next for o in self.replies(west.BELA, 0)])
+        self.assertNotIn(25, [o.next for o in self.replies(west.BELA, 21)])
+        self.choose(west.LEV, 0, 25)
+        self.assertNotIn(25, [o.next for o in self.replies(west.LEV, 0)])
+        self.assertNotIn("sq_cot", self.s.flags)
+
+    def test_invitation_does_not_require_restarting_dialog(self):
+        self.assertNotIn(31, [o.next for o in self.replies(west.LEV, 0)])
+        for offer in (10, 26):
+            self.assertIn(31, [o.next for o in self.replies(west.LEV, offer)])
+        self.s.flags.add("sq_cot")
+        self.assertIn(31, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_passenger_moves_only_after_arrival(self):
+        def present(cell):
+            self.s.map = cell
+            return [r for r in self.p.maps[cell].refs if r.npc == west.MIRA
+                    and logic.eval_conds(r.conditions, self.s)]
+        self.choose(west.MIRA, 0, 12)
+        self.fire("ws_crossed")
+        self.assertFalse(self.fire("ws_honour"))
+        self.assertFalse(present(west.SQUARE))
+        self.assertFalse(self.fire("sq_cross"))
+        self.assertTrue(present(west.STATION))
+        self.s.npc_zones.add((west.MIRA, "ws_hall"))
+        self.assertTrue(self.fire("ws_honour"))
+        self.assertEqual(len(present(west.SQUARE)), 1)
+        self.assertTrue(self.fire("sq_cross"))
+        self.assertFalse(present(west.STATION))
+        self.assertEqual(len(present(west.SQUARE)), 1)
+        self.choose(west.LEV, 0, 10)
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.assertTrue(self.fire("sq_lost"))
+        self.assertFalse(present(west.STATION))
+        self.assertFalse(present(west.SQUARE))
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

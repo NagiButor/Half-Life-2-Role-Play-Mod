@@ -3,6 +3,70 @@
     "pcm": "4c5b17cf00d75aad",
     "text": "Attention, arrivals. Keep your transfer slip until you leave the station."
   },
+  "bela_000": {
+    "pcm": "ed6578633e69a1c3",
+    "text": "You with parcels? Good. Tell me what happened to number three."
+  },
+  "bela_010": {
+    "pcm": "280758de10b07e6e",
+    "text": "One, two. There should be three handcarts up here. The one from the pump house never came back."
+  },
+  "bela_011": {
+    "pcm": "e138cc1433595d9a",
+    "text": "Walk past the newspaper stand. Keep the tracks on your left. You'll see a yard with a red shutter."
+  },
+  "bela_012": {
+    "pcm": "0da68cd0f1c30600",
+    "text": "If you find the cart, leave it. Bring me the delivery book. I need the stamp on the front."
+  },
+  "bela_013": {
+    "pcm": "a2a0a04c62c2e6b4",
+    "text": "I can put you on the shift if you bring it in. That's a meal and a place in the van till morning."
+  },
+  "bela_014": {
+    "pcm": "4ddfb78d99b877cb",
+    "text": "A chit from the station, eh? You've got the job. Go and find that book."
+  },
+  "bela_015": {
+    "pcm": "2b501e9f6200a465",
+    "text": "If I don't close this run by the count, the whole crew goes short a day's rations. Including you."
+  },
+  "bela_020": {
+    "pcm": "67eb5971e5c0197c",
+    "text": "Let me see. Pump house, four bags, all signed for. What's this on the back?"
+  },
+  "bela_021": {
+    "pcm": "11c51aff1b8eb82a",
+    "text": "Names and house numbers. That's the kiosk man's writing. The boys at the post will want a look at this."
+  },
+  "bela_022": {
+    "pcm": "4e93329e51e5f762",
+    "text": "All I need's the stamp. Now where's the rest of the book?"
+  },
+  "bela_023": {
+    "pcm": "a7990fbf728d5ca7",
+    "text": "Well, you can tell him he owes me one. Here's your share. There's room in the van if you need it."
+  },
+  "bela_024": {
+    "pcm": "2a1f3c61c1e17292",
+    "text": "Take your ticket to the canteen across the canal. Tell them you're with me. Don't go back for seconds."
+  },
+  "bela_025": {
+    "pcm": "99d40681888f6bbc",
+    "text": "Fair enough. Here, these are yours. I'll take the book up to the post."
+  },
+  "bela_026": {
+    "pcm": "2c590ca052d5307a",
+    "text": "Bring me the paper when you've made up your mind. I'll be here."
+  },
+  "bela_027": {
+    "pcm": "69553ef32ef6d161",
+    "text": "That's you paid up. If you want a lift in the morning, get in the van before six."
+  },
+  "bela_999": {
+    "pcm": "0a82f7abbbe7d2b0",
+    "text": "What is it?"
+  },
   "confirm": {
     "pcm": "a17ead6912054f4d",
     "text": "Protection team. Confirm the second identity. Hold both transfer records."
@@ -55,6 +119,82 @@
     "pcm": "0be0fbbd3e964980",
     "text": "What is it now?"
   },
+  "lev_000": {
+    "pcm": "79796e5ecae89088",
+    "text": "What, the paper? You're about six years late. Just messages now."
+  },
+  "lev_010": {
+    "pcm": "da565ebb7bae1709",
+    "text": "Mira? She made it? Oh, thank God. I owe you. Come round the side later, there's room on the floor."
+  },
+  "lev_011": {
+    "pcm": "8c86da821dfd2e64",
+    "text": "They kept her? Did she have her slip? Wait. Let me write down which train."
+  },
+  "lev_012": {
+    "pcm": "4cf0fe1a9895e264",
+    "text": "See the sock? Last winter I had a proper flag. They made me take it down."
+  },
+  "lev_013": {
+    "pcm": "28ca4adcbfeb89d1",
+    "text": "My sister was on the morning train. Dark hair, one little suitcase. They won't let me in to meet her."
+  },
+  "lev_014": {
+    "pcm": "f37765833b446a4d",
+    "text": "If she tells you she wasn't scared, ask her which foot's gone cold."
+  },
+  "lev_015": {
+    "pcm": "3cdd7cdb8e53b4fc",
+    "text": "Don't tell me how it happened. Please. Just leave me alone."
+  },
+  "lev_020": {
+    "pcm": "b7a337e6cf5b6821",
+    "text": "The postman brings me letters. People write here when they can't give an address. I keep them until somebody asks."
+  },
+  "lev_021": {
+    "pcm": "9ed810da60243ce5",
+    "text": "The list is for the mail office. See the pencil marks on the back? Those are mine. Which door to knock on. Which ones to leave alone."
+  },
+  "lev_022": {
+    "pcm": "017f8c89f49c4083",
+    "text": "Let me have the back page. You still get your receipt, and the people on it get to sleep tonight."
+  },
+  "lev_023": {
+    "pcm": "1d090cedd81bc453",
+    "text": "There. He'll count the bags twice, but he never counts the pages."
+  },
+  "lev_024": {
+    "pcm": "a46f3851fce9c056",
+    "text": "Then take it back to the loading steps. I'd do it myself, but he knows my handwriting."
+  },
+  "lev_025": {
+    "pcm": "4542ab4fb16fd1f6",
+    "text": "You gave them the whole book? I have to get word to those houses. Now."
+  },
+  "lev_026": {
+    "pcm": "d75932847c615fa3",
+    "text": "He took it? Good. I'll have a bed made up for you behind the counter."
+  },
+  "lev_027": {
+    "pcm": "7a51de69bb604704",
+    "text": "The postman usually comes past here. Last I saw, his cart had lost a wheel. Try the repair yard, past the iron stairs."
+  },
+  "lev_028": {
+    "pcm": "658ff09cef5d5044",
+    "text": "You kept the receipt? Give it to the foreman under the bridge. I can manage the rest."
+  },
+  "lev_030": {
+    "pcm": "74eb70eead23ad94",
+    "text": "There's a phone on the wall by the mail office. Pick it up if it rings twice. Any more than that, let it ring."
+  },
+  "lev_031": {
+    "pcm": "82a510c1deaa486c",
+    "text": "You can sleep here. Take your boots off when you come in. I sleep under that shelf."
+  },
+  "lev_999": {
+    "pcm": "e6367221358c0e72",
+    "text": "Any word?"
+  },
   "mira_000": {
     "pcm": "a09bc20e7ddc57bc",
     "text": "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine."
@@ -90,6 +230,26 @@
   "mira_017": {
     "pcm": "c39becc752c8d7b8",
     "text": "I'll take the next train. Just don't let them put you in the room over the pump."
+  },
+  "mira_020": {
+    "pcm": "7e3804ac22d9e1bc",
+    "text": "I told him that was my good sock. Have you found somewhere to stay?"
+  },
+  "mira_021": {
+    "pcm": "1dc0a53a83e9877c",
+    "text": "We could put you up behind the kiosk. Ask Lev. He owes you as much as I do."
+  },
+  "mira_022": {
+    "pcm": "caecb3bab76109f3",
+    "text": "Don't show that to anybody in uniform. I know three of those names."
+  },
+  "mira_023": {
+    "pcm": "07e35e367910727b",
+    "text": "They're putting a man on the landing at Canal Nine. Somebody gave them a list."
+  },
+  "mira_024": {
+    "pcm": "a64027ba713fd89e",
+    "text": "I thought I'd be back on the train by now. Thank you."
   },
   "mira_999": {
     "pcm": "c686ae7fed316659",
