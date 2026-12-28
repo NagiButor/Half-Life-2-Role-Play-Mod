@@ -1038,29 +1038,74 @@ static void __Cmd_Dialog_Open_Begin(const CCommand &args)
         panel->BeginDialog(ename);
 }
 
+// The payload can span several console commands. Split at the protocol
+// separators without imposing a second fixed field length on the client.
+static void SplitDialogFields(const char *text, char delimiter, CUtlVector<CUtlString> &out)
+{
+    const char *first = text;
+    for (const char *s = text; ; ++s)
+    {
+        if (*s != delimiter && *s)
+            continue;
+        out[out.AddToTail()].SetDirect(first, (int)(s - first));
+        if (!*s)
+            return;
+        first = s + 1;
+    }
+}
+
+static void AddDialogOptions(CVGuiDialogPanel *panel, const char *opts)
+{
+    if (!opts || !opts[0])
+        return;
+    CUtlVector<CUtlString> rows;
+    SplitDialogFields(opts, ';', rows);
+    for (int i = 0; i < rows.Count(); ++i)
+    {
+        CUtlVector<CUtlString> fields;
+        SplitDialogFields(rows[i].Get(), '~', fields);
+        if (fields.Count() < 2)
+            continue;
+        panel->AddOption(atoi(fields[0].Get()), fields[1].Get(),
+                         fields.Count() > 2 ? atoi(fields[2].Get()) : -1,
+                         fields.Count() > 3 ? atoi(fields[3].Get()) : 0);
+    }
+}
+
+void CVGuiDialogPanel::RefreshOptions(const char *entity, int entIndex, int nodeId, const char *opts)
+{
+    if (!IsVisible() || entIndex != m_entityEntIndex || nodeId != m_currentNodeId ||
+        Q_stricmp(entity, m_entityName.Get()) != 0)
+        return;
+    for (int i = 0; i < m_Options.Count(); ++i)
+    {
+        m_Options[i]->SetEnabled(false);
+        m_Options[i]->SetVisible(false);
+        m_Options[i]->MarkForDeletion();
+    }
+    m_Options.RemoveAll();
+    // Do not let Enter select a different reply in the same row by accident.
+    m_iKeySel = m_iLastHighlight = -1;
+    m_nOptionsOffset = 0;
+    AddDialogOptions(this, opts);
+    LayoutDialog();
+    if (m_bOptionsRevealed)
+        RevealOptions();
+    Repaint();
+}
+
 static void HandleDialogPayloadString(const char *payloadStr)
 {
     if (!payloadStr || !payloadStr[0])
         return;
 
-    CUtlString payload(payloadStr);
-
-    // Split by '|'
     CUtlVector<CUtlString> parts;
-    int last = 0;
-    const char *s = payload.Get();
-    int len = Q_strlen(s);
-    for (int i = 0; i <= len; ++i)
+    SplitDialogFields(payloadStr, '|', parts);
+    if (parts.Count() && !Q_strcmp(parts[0].Get(), "@replies"))
     {
-        if (s[i] == '|' || s[i] == '\0')
-        {
-            int chunkLen = i - last;
-            char tmp[2048];
-            Q_memcpy(tmp, s + last, chunkLen);
-            tmp[chunkLen] = '\0';
-            parts.AddToTail(CUtlString(tmp));
-            last = i + 1;
-        }
+        if (parts.Count() == 5 && s_pDialogPanel)
+            s_pDialogPanel->RefreshOptions(parts[1].Get(), atoi(parts[2].Get()), atoi(parts[3].Get()), parts[4].Get());
+        return;
     }
 
     const char *entity = parts.Count() > 0 ? parts[0].Get() : "";
@@ -1154,50 +1199,7 @@ static void HandleDialogPayloadString(const char *payloadStr)
     // Only play the separate .wav when no choreo is supplied.
     else if (sound && sound[0]) panel->PlaySound(sound);
 
-    // parse options separated by ';' and fields by '~'
-    if (opts && opts[0])
-    {
-        CUtlVector<CUtlString> olist;
-        int lastO = 0;
-        int olen = Q_strlen(opts);
-        for (int i = 0; i <= olen; ++i)
-        {
-            if (opts[i] == ';' || opts[i] == '\0')
-            {
-                int chunkLen = i - lastO;
-                char tmp[1024];
-                Q_memcpy(tmp, opts + lastO, chunkLen);
-                tmp[chunkLen] = '\0';
-                olist.AddToTail(CUtlString(tmp));
-                lastO = i + 1;
-            }
-        }
-        for (int oi = 0; oi < olist.Count(); ++oi)
-        {
-            const char *o = olist[oi].Get();
-            // parse id~text~next~flags
-            CUtlVector<CUtlString> fields;
-            int lastF = 0;
-            int flen = Q_strlen(o);
-            for (int j = 0; j <= flen; ++j)
-            {
-                if (o[j] == '~' || o[j] == '\0')
-                {
-                    int chunkLen = j - lastF;
-                    char tmpf[512];
-                    Q_memcpy(tmpf, o + lastF, chunkLen);
-                    tmpf[chunkLen] = '\0';
-                    fields.AddToTail(CUtlString(tmpf));
-                    lastF = j + 1;
-                }
-            }
-            int id = fields.Count() > 0 ? atoi(fields[0].Get()) : -1;
-            const char *text = fields.Count() > 1 ? fields[1].Get() : "";
-            int nextId = fields.Count() > 2 ? atoi(fields[2].Get()) : -1;
-            int flags = fields.Count() > 3 ? atoi(fields[3].Get()) : 0;
-            panel->AddOption(id, text, nextId, flags);
-        }
-    }
+    AddDialogOptions(panel, opts);
 }
 
 // New payload-based opening (server sends full node in one argument)

@@ -20,6 +20,7 @@ public:
     CVGuiDialogPanel(vgui::Panel *parent);
     ~CVGuiDialogPanel() override;
     void BeginDialog(const char *entityName, int entIndex = -1);
+    void RefreshOptions(const char *entity, int entIndex, int nodeId, const char *opts);
     void SetCurrentNodeId(int nodeId);
     void SetAutoAdvance(int autoNextId, bool autoClose);
     void SetPayloadFlags(bool autoFaceNPC, bool pendingSpoil);

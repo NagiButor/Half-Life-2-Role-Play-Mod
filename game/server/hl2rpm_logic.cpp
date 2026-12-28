@@ -1338,6 +1338,8 @@ public:
 		UpdateHours( pPlayer );
 		UpdateWhen( pPlayer );
 		QuestSystem().Think( pPlayer );
+		if ( s_bDialogOpen )
+			DialogDefinitions::UpdateDialogOptions( pPlayer );
 	}
 
 	bool m_bNewGame = false;

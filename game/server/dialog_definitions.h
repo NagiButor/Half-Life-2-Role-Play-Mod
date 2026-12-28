@@ -76,6 +76,7 @@ namespace DialogDefinitions
     };
 
     void ReloadDialogs();
+    void UpdateDialogOptions(CBasePlayer *pPlayer);
     void SendDialogToPlayer(CBasePlayer *pPlayer, const DSDialog *dialog, int entIndex = -1);
     // Send a specific node (by id) from the dialog to the player
     // entIndex: optional server entity index for the NPC (client-side lookup)

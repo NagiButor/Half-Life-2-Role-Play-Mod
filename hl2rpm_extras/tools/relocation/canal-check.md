@@ -79,3 +79,26 @@ point for both runs.
 The early and late tickets were also checked with the same save from the
 first run. The alternate pump circuits and other arrival choices require
 their own play checks.
+
+## Reply refresh during a conversation
+
+Before the UI change, showing the meal ticket at 05:59 then setting the
+clock to 06:00 left the old option on screen. Pressing 1 still sent option
+id 1. The server refused it and retained the ticket.
+
+Repeat on the rebuilt x64 client and server with the same isolated save,
+seven credits and one ticket. The client included an input driver for this
+check. Use the canteen window and select the first response to Hana.
+
+1. At 5.99 game hours, stay on the second line. Set the clock to 6.00
+   while the answers are visible. The first row changes to the expired
+   ticket (id 2). The log contains one scene start for line 10. Choosing
+   the new answer and leaving the ticket pays one ration and no soup.
+2. Reload and change to 6.00 while line 10 is still playing. The new row
+   appears after speech. Escape keeps the ticket and gives no ration.
+3. Reload and stay at 5.99. The early ticket (id 1) gives one bean soup
+   and no ration. The seven credits survive all three checks.
+
+Only lists with a time, day, deadline or weather condition are watched.
+Nodes with a chance condition keep their initial roll. The server still
+checks the chosen reply at selection. The check above exercises deadlines.

@@ -907,6 +907,199 @@ namespace DialogDefinitions
         return true;
     }
 
+    // Keep the original greeting, speech and entry actions running during a
+    // shift change. Only replace the reply buttons if the visible list changed.
+    static struct
+    {
+        bool active;
+        int entIndex;
+        EHANDLE speaker;
+        CUtlString shown;
+    } s_TimedReplies;
+
+    static bool HasLiveConditions(const DSDialogNode *node)
+    {
+        bool timed = false;
+        for (int i = 0; i < node->options.Count(); ++i)
+        {
+            KeyValues *conditions = node->options[i].pConds;
+            for (KeyValues *c = conditions ? conditions->GetFirstTrueSubKey() : NULL; c; c = c->GetNextTrueSubKey())
+            {
+                const char *type = c->GetString("type");
+                // Never roll a chance condition more than once to display a line.
+                if (!Q_stricmp(type, "chance"))
+                    return false;
+                if (!Q_stricmp(type, "expired") || !Q_stricmp(type, "time") ||
+                    !Q_stricmp(type, "day") || !Q_stricmp(type, "weather"))
+                    timed = true;
+            }
+        }
+        return timed;
+    }
+
+    static void WriteOptions(CUtlString &payload, CBasePlayer *pPlayer, CBaseEntity *pOwner,
+                             const DSDialog *dialog, const DSDialogNode *node)
+    {
+        if (node->options.Count() > 0)
+        {
+            bool firstOpt = true;
+            for (int optIndex = 0; optIndex < node->options.Count(); ++optIndex)
+            {
+                const DSDialogOption &opt = node->options[optIndex];
+                if (opt.requireReputation != INT_MIN)
+                {
+                    if (QuestSystem().GetReputation(pPlayer) < opt.requireReputation)
+                        continue;
+                }
+                if (opt.requireQuestId[0] && opt.requireQuestStage != INT_MIN)
+                {
+                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.requireQuestId);
+                    if (!st || st->state != kQuestState_Active || st->stage < opt.requireQuestStage)
+                        continue;
+                }
+                if (opt.requireQuestStateId[0] && opt.requireQuestState != INT_MIN)
+                {
+                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.requireQuestStateId);
+                    const int state = st ? (int)st->state : (int)kQuestState_Inactive;
+                    if (state != opt.requireQuestState)
+                        continue;
+                }
+                if (opt.grantQuestId[0])
+                {
+                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.grantQuestId);
+                    if (st && (st->state == kQuestState_Active || st->state == kQuestState_Completed))
+                        continue;
+                }
+                // HL2RPM (Creation Kit): conditions and the skill check of the option. Flags to the client:
+                // 2 - shown greyed (conditions unmet, show_unmet), 4 / 8 - a check the player passes / fails
+                char label[96] = "";
+                int extraFlags = 0;
+#if defined( GAME_DLL )
+                RPMLogic::Ctx_t lctx;
+                lctx.pPlayer = pPlayer;
+                lctx.pSelf = pOwner;
+                if (opt.pConds && !RPMLogic::Check(opt.pConds, lctx))
+                {
+                    if (!opt.showUnmet)
+                        continue;
+                    extraFlags |= 2;
+                }
+                if (opt.pCheck)
+                {
+                    if (opt.checkOnce && RPMState::Section("checks")->GetInt(CFmtStr("%s.%d.%d", dialog->entityName.Get(), node->id, optIndex), 0))
+                        continue;
+                    extraFlags |= RPMLogic::CheckPasses(opt.pCheck, pPlayer, label, sizeof(label)) ? 4 : 8;
+                }
+#endif
+                const char *optText = opt.text[0] ? opt.text : "";
+                if (!firstOpt) payload.Append(";");
+                firstOpt = false;
+                char tmp[640];
+                int sendFlags = opt.flags;
+                if (opt.completeQuestId[0] || opt.pCheck)
+                    sendFlags &= ~1;		// the server decides where it goes (after_*, a failed check)
+                Q_snprintf(tmp, sizeof(tmp), "%d~%s%s~%d~%d", optIndex, label, optText, opt.nextId, sendFlags | extraFlags);
+                payload.Append(tmp);
+            }
+        }
+    }
+
+    static void SendPayload(CBasePlayer *pPlayer, const char *entity, const CUtlString &payload)
+    {
+        CUtlString safePayload = EscapeForQuotedArg(payload.Get());
+        char testCmd[1024];
+        Q_snprintf(testCmd, sizeof(testCmd), "dialog_open_payload \"%s\"", safePayload.Get());
+
+        if ((int)Q_strlen(testCmd) < CCommand::MaxCommandLength())
+        {
+            SendClientCommandSafe(pPlayer, "%s", testCmd);
+        }
+        else
+        {
+            CUtlString safeEntity = EscapeForQuotedArg(entity);
+            char beginCmd[1024];
+            Q_snprintf(beginCmd, sizeof(beginCmd), "dialog_open_payload_begin \"%s\"", safeEntity.Get());
+            SendClientCommandSafe(pPlayer, "%s", beginCmd);
+
+            const char *raw = payload.Get();
+            int rawLen = Q_strlen(raw);
+            int pos = 0;
+            while (pos < rawLen)
+            {
+                int remaining = rawLen - pos;
+                int chunkLen = remaining;
+                if (chunkLen > 384) chunkLen = 384;
+                while (chunkLen > 1)
+                {
+                    unsigned char c = (unsigned char)raw[pos + chunkLen];
+                    if ((c & 0xC0) != 0x80) break;
+                    --chunkLen;
+                }
+                if (chunkLen < 1) chunkLen = 1;
+
+                char chunkBuf[512];
+                if (chunkLen >= (int)sizeof(chunkBuf))
+                    chunkLen = sizeof(chunkBuf) - 1;
+                Q_memcpy(chunkBuf, raw + pos, chunkLen);
+                chunkBuf[chunkLen] = '\0';
+
+                CUtlString safeChunk = EscapeForQuotedArg(chunkBuf);
+                char chunkCmd[1024];
+                Q_snprintf(chunkCmd, sizeof(chunkCmd), "dialog_open_payload_chunk \"%s\"", safeChunk.Get());
+                while ((int)Q_strlen(chunkCmd) >= CCommand::MaxCommandLength() && chunkLen > 8)
+                {
+                    chunkLen -= 8;
+                    while (chunkLen > 1 && (raw[pos + chunkLen] & 0xc0) == 0x80)
+                        --chunkLen;
+                    Q_memcpy(chunkBuf, raw + pos, chunkLen);
+                    chunkBuf[chunkLen] = '\0';
+                    safeChunk = EscapeForQuotedArg(chunkBuf);
+                    Q_snprintf(chunkCmd, sizeof(chunkCmd), "dialog_open_payload_chunk \"%s\"", safeChunk.Get());
+                }
+                SendClientCommandSafe(pPlayer, "%s", chunkCmd);
+                pos += chunkLen;
+            }
+
+            SendClientCommandSafe(pPlayer, "dialog_open_payload_end");
+        }
+    }
+
+    void UpdateDialogOptions(CBasePlayer *pPlayer)
+    {
+        if (!s_TimedReplies.active || !pPlayer || !RPMLogic::IsDialogOpen())
+            return;
+        CBaseEntity *speaker = s_TimedReplies.speaker.Get();
+        const DSDialog *dialog = speaker ? FindDialogForEntity(s_LastScreen.entity) : NULL;
+        // Look up the current node by id. Reloading a dialogue invalidates all
+        // old node and KeyValues pointers.
+        const DSDialogNode *node = NULL;
+        for (int i = 0; dialog && i < dialog->nodes.Count(); ++i)
+        {
+            if (dialog->nodes[i] && dialog->nodes[i]->id == s_LastScreen.nodeId)
+            {
+                node = dialog->nodes[i];
+                break;
+            }
+        }
+        if (!node || !HasLiveConditions(node))
+        {
+            s_TimedReplies.active = false;
+            return;
+        }
+        CUtlString choices;
+        WriteOptions(choices, pPlayer, speaker, dialog, node);
+        if (!Q_strcmp(choices.Get(), s_TimedReplies.shown.Get()))
+            return;
+        s_TimedReplies.shown = choices;
+        // Share the normal chunk transport. A delayed packet must not reopen a
+        // closed conversation or replace another actor's choices on the client.
+        CUtlString payload("@replies|");
+        payload.Append(s_LastScreen.entity);
+        payload.Append(CFmtStr("|%d|%d|", s_TimedReplies.entIndex, node->id));
+        payload.Append(choices.Get());
+        SendPayload(pPlayer, s_LastScreen.entity, payload);
+    }
+
     void SendDialogNodeToPlayerEx(CBasePlayer *pPlayer, const DSDialog *dialog, int nodeId, int entIndex, const char *overrideLine, const char *overrideChoreo, const char *overrideSound, const char *overrideSequence, bool forceNoOptions, bool forcePendingSpoil, int forcedAutoNextId, int forcedAutoClose)
     {
         if (!pPlayer || !dialog) return;
@@ -1100,126 +1293,22 @@ namespace DialogDefinitions
         payload.Append("|");
         payload.Append(pendingSpoil ? "1" : "0");
         payload.Append("|");
-        // options
+        s_TimedReplies.active = false;
         if (!suppressOptions && node->options.Count() > 0)
         {
-            bool firstOpt = true;
-            for (int optIndex = 0; optIndex < node->options.Count(); ++optIndex)
+            CUtlString choices;
+            WriteOptions(choices, pPlayer, pOwner, dialog, node);
+            payload.Append(choices.Get());
+            if (pOwner && HasLiveConditions(node))
             {
-                const DSDialogOption &opt = node->options[optIndex];
-                if (opt.requireReputation != INT_MIN)
-                {
-                    if (QuestSystem().GetReputation(pPlayer) < opt.requireReputation)
-                        continue;
-                }
-                if (opt.requireQuestId[0] && opt.requireQuestStage != INT_MIN)
-                {
-                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.requireQuestId);
-                    if (!st || st->state != kQuestState_Active || st->stage < opt.requireQuestStage)
-                        continue;
-                }
-                if (opt.requireQuestStateId[0] && opt.requireQuestState != INT_MIN)
-                {
-                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.requireQuestStateId);
-                    const int state = st ? (int)st->state : (int)kQuestState_Inactive;
-                    if (state != opt.requireQuestState)
-                        continue;
-                }
-                if (opt.grantQuestId[0])
-                {
-                    const PlayerQuestState *st = QuestSystem().FindPlayerQuest(pPlayer, opt.grantQuestId);
-                    if (st && (st->state == kQuestState_Active || st->state == kQuestState_Completed))
-                        continue;
-                }
-                // HL2RPM (Creation Kit): conditions and the skill check of the option. Flags to the client:
-                // 2 - shown greyed (conditions unmet, show_unmet), 4 / 8 - a check the player passes / fails
-                bool bMet = true;
-                char label[96] = "";
-                int extraFlags = 0;
-#if defined( GAME_DLL )
-                RPMLogic::Ctx_t lctx;
-                lctx.pPlayer = pPlayer;
-                lctx.pSelf = pOwner;
-                if (opt.pConds && !RPMLogic::Check(opt.pConds, lctx))
-                {
-                    if (!opt.showUnmet)
-                        continue;
-                    bMet = false;
-                    extraFlags |= 2;
-                }
-                if (opt.pCheck)
-                {
-                    if (opt.checkOnce && RPMState::Section("checks")->GetInt(CFmtStr("%s.%d.%d", dialog->entityName.Get(), node->id, optIndex), 0))
-                        continue;
-                    extraFlags |= RPMLogic::CheckPasses(opt.pCheck, pPlayer, label, sizeof(label)) ? 4 : 8;
-                }
-#endif
-                const char *optText = opt.text[0] ? opt.text : "";
-                if (!firstOpt) payload.Append(";");
-                firstOpt = false;
-                char tmp[640];
-                int sendFlags = opt.flags;
-                if (opt.completeQuestId[0] || opt.pCheck)
-                    sendFlags &= ~1;		// the server decides where it goes (after_*, a failed check)
-                Q_snprintf(tmp, sizeof(tmp), "%d~%s%s~%d~%d", optIndex, label, optText, opt.nextId, sendFlags | extraFlags);
-                payload.Append(tmp);
+                s_TimedReplies.entIndex = entIndex;
+                s_TimedReplies.speaker = pOwner;
+                s_TimedReplies.shown = choices;
+                s_TimedReplies.active = true;
             }
         }
+        SendPayload(pPlayer, dialog->entityName.Get(), payload);
 
-        CUtlString safePayload = EscapeForQuotedArg(payload.Get());
-        char testCmd[1024];
-        Q_snprintf(testCmd, sizeof(testCmd), "dialog_open_payload \"%s\"", safePayload.Get());
-
-        if ((int)Q_strlen(testCmd) < CCommand::MaxCommandLength())
-        {
-            SendClientCommandSafe(pPlayer, "%s", testCmd);
-        }
-        else
-        {
-            CUtlString safeEntity = EscapeForQuotedArg(dialog->entityName.Get());
-            char beginCmd[1024];
-            Q_snprintf(beginCmd, sizeof(beginCmd), "dialog_open_payload_begin \"%s\"", safeEntity.Get());
-            SendClientCommandSafe(pPlayer, "%s", beginCmd);
-
-            const char *raw = payload.Get();
-            int rawLen = Q_strlen(raw);
-            int pos = 0;
-            while (pos < rawLen)
-            {
-                int remaining = rawLen - pos;
-                int chunkLen = remaining;
-                if (chunkLen > 384) chunkLen = 384;
-                while (chunkLen > 1)
-                {
-                    unsigned char c = (unsigned char)raw[pos + chunkLen - 1];
-                    if ((c & 0xC0) != 0x80) break;
-                    --chunkLen;
-                }
-                if (chunkLen < 1) chunkLen = 1;
-
-                char chunkBuf[512];
-                if (chunkLen >= (int)sizeof(chunkBuf))
-                    chunkLen = sizeof(chunkBuf) - 1;
-                Q_memcpy(chunkBuf, raw + pos, chunkLen);
-                chunkBuf[chunkLen] = '\0';
-
-                CUtlString safeChunk = EscapeForQuotedArg(chunkBuf);
-                char chunkCmd[1024];
-                Q_snprintf(chunkCmd, sizeof(chunkCmd), "dialog_open_payload_chunk \"%s\"", safeChunk.Get());
-                while ((int)Q_strlen(chunkCmd) >= CCommand::MaxCommandLength() && chunkLen > 8)
-                {
-                    chunkLen -= 8;
-                    Q_memcpy(chunkBuf, raw + pos, chunkLen);
-                    chunkBuf[chunkLen] = '\0';
-                    safeChunk = EscapeForQuotedArg(chunkBuf);
-                    Q_snprintf(chunkCmd, sizeof(chunkCmd), "dialog_open_payload_chunk \"%s\"", safeChunk.Get());
-                }
-                SendClientCommandSafe(pPlayer, "%s", chunkCmd);
-                pos += chunkLen;
-            }
-
-            SendClientCommandSafe(pPlayer, "dialog_open_payload_end");
-        }
 
 #if defined( GAME_DLL )
         // Also try to load and start the scene on the server so server-side VCD events run
