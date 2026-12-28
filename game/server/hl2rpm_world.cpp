@@ -280,9 +280,6 @@ public:
 	KeyValues *m_pLayer;		// scripts/world/<map>.txt (refs to spawn)
 	float m_flNextPresence;
 	RPMNavFile_t m_Nav;
-
-	struct DialogNote_t { EHANDLE hEnt; float flTime; };
-	CUtlVector<DialogNote_t> m_DialogNotes;
 };
 
 static CRPMWorldSystem g_RPMWorld;
@@ -818,7 +815,6 @@ void CRPMWorldSystem::LevelInitPreEntity()
 {
 	s_bTransitionsSpawned = false;
 	m_bSpawnLayer = ( gpGlobals->eLoadType != MapLoad_LoadGame ) && ( gpGlobals->eLoadType != MapLoad_Background ) && !g_bHL2RPMRestoringLevel;
-	m_DialogNotes.Purge();
 	m_flNextTick = 0;
 	m_flNextPresence = 0;
 	LoadDefinitions();
@@ -839,7 +835,6 @@ void CRPMWorldSystem::LevelInitPostEntity()
 void CRPMWorldSystem::LevelShutdownPostEntity()
 {
 	ClearDefinitions();
-	m_DialogNotes.Purge();
 }
 
 static void FormatVec( char *psz, int n, const Vector &v )
@@ -2027,39 +2022,6 @@ CAI_Hint *RPMWorld::FindFreeMarker( CAI_BaseNPC *pNPC, const char *pszKinds, con
 	if ( bRandom )
 		return candidates[random->RandomInt( 0, candidates.Count() - 1 )];
 	return pNearest;
-}
-
-void RPMWorld::NoteDialogActivity( CBaseEntity *pNPC )
-{
-	if ( !pNPC )
-		return;
-	CUtlVector<CRPMWorldSystem::DialogNote_t> &notes = g_RPMWorld.m_DialogNotes;
-	for ( int i = notes.Count() - 1; i >= 0; i-- )
-	{
-		if ( notes[i].hEnt == pNPC || !notes[i].hEnt )
-			notes.FastRemove( i );
-	}
-	CRPMWorldSystem::DialogNote_t note;
-	note.hEnt = pNPC;
-	note.flTime = gpGlobals->curtime;
-	notes.AddToTail( note );
-}
-
-bool RPMWorld::IsInDialog( CBaseEntity *pNPC )
-{
-	CUtlVector<CRPMWorldSystem::DialogNote_t> &notes = g_RPMWorld.m_DialogNotes;
-	for ( int i = 0; i < notes.Count(); i++ )
-	{
-		if ( notes[i].hEnt != pNPC )
-			continue;
-		const float flAge = gpGlobals->curtime - notes[i].flTime;
-		if ( flAge < 0 || flAge < 8.0f )
-			return true;
-		// the window is open as long as the player reads it, standing close
-		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
-		return flAge < 90.0f && pPlayer && ( pPlayer->GetAbsOrigin() - pNPC->GetAbsOrigin() ).LengthSqr() < 200.0f * 200.0f;
-	}
-	return false;
 }
 
 //-----------------------------------------------------------------------------

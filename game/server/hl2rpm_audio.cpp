@@ -522,10 +522,7 @@ static void BarkTick( CBasePlayer *pPlayer )
 	CAI_BaseNPC **ppAIs = g_AI_Manager.AccessAIs();
 	const Vector eye = pPlayer->EyePosition();
 	// while the player talks to somebody the street does not talk over the dialog
-	bool bDialogOpen = false;
-	for ( int i = 0; i < g_AI_Manager.NumAIs() && !bDialogOpen; i++ )
-		if ( ppAIs[i] && ppAIs[i]->IsAlive() && RPMWorld::IsInDialog( ppAIs[i] ) )
-			bDialogOpen = true;
+	const bool bDialogOpen = RPMLogic::IsDialogOpen();
 	CUtlVector<CAI_BaseNPC *> idlers;		// who could say an idle line now: one of them, picked at random
 	for ( int i = 0; i < g_AI_Manager.NumAIs(); i++ )
 	{
@@ -542,14 +539,13 @@ static void BarkTick( CBasePlayer *pPlayer )
 		BarkNPC_t *st = BarkState( p );
 		const bool bHostile = p->IRelationType( pPlayer ) == D_HT;
 		const bool bCombat = p->GetState() == NPC_STATE_COMBAT;
-		const bool bTalking = RPMWorld::IsInDialog( p );
 		if ( p->GetHealth() < st->lastHealth )
 			RPMAudio::Bark( p, "hurt", "" );
 		st->lastHealth = p->GetHealth();
 		if ( bCombat && !st->bCombat )
 			RPMAudio::Bark( p, "combat", "" );
 		st->bCombat = bCombat;
-		if ( bTalking || bCombat || bDialogOpen )
+		if ( bCombat || bDialogOpen )
 			continue;
 		if ( dist > 520.0f )
 			st->bGreetArmed = true;

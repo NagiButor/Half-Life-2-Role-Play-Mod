@@ -453,6 +453,7 @@ namespace RPMLogic
 	};
 	static CUtlVector<Pending_t> s_Pending;
 	static bool s_bDialogOpen = false;
+	static EHANDLE s_hDialogNPC;
 	static float s_flDialogOpenSince = 0.0f;
 
 	static bool NeedsClosedDialog( const char *type )
@@ -867,11 +868,17 @@ namespace RPMLogic
 		}
 	}
 
-	void NoteDialogOpen( CBasePlayer *pPlayer )
+	void NoteDialogOpen( CBaseEntity *pSpeaker )
 	{
 		if ( !s_bDialogOpen )
 			s_flDialogOpenSince = gpGlobals->curtime;
+		s_hDialogNPC = pSpeaker;
 		s_bDialogOpen = true;
+	}
+
+	bool IsDialogPartner( CBaseEntity *pSpeaker )
+	{
+		return s_bDialogOpen && pSpeaker && s_hDialogNPC.Get() == pSpeaker;
 	}
 
 	bool IsDialogOpen()
@@ -986,8 +993,6 @@ namespace RPMLogic
 			}
 		}
 	}
-
-	static EHANDLE s_hDialogNPC;
 
 	void DialogClosed( CBasePlayer *pPlayer )
 	{
@@ -1172,7 +1177,6 @@ namespace RPMLogic
 		ctx.pPlayer = pPlayer;
 		ctx.pSelf = pNPC;
 		s_UsePrompt.Reset();
-		s_hDialogNPC = pNPC;
 		Fire( "talk", pNPC, pNPC->GetEntityName().ToCStr(), INT_MIN, ctx );
 		QuestSystem().OnTalk( pPlayer, pNPC );
 	}
@@ -1215,6 +1219,7 @@ public:
 		m_flNextTick = 0;
 		m_flLastHours = -1;
 		s_bDialogOpen = false;
+		s_hDialogNPC = NULL;
 	}
 
 	virtual void LevelInitPostEntity()
@@ -1230,6 +1235,7 @@ public:
 		s_Pending.RemoveAll();
 		m_ZoneInside.RemoveAll();
 		s_bDialogOpen = false;
+		s_hDialogNPC = NULL;
 	}
 
 	void ApplyGlobals()

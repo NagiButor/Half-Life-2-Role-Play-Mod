@@ -41,7 +41,8 @@ namespace RPMLogic
 	// Actions in order. While the player's dialog window is open the actions that need it closed
 	// (the NPC attacks, teleport, trade, another dialog) wait until it closes.
 	void Run( KeyValues *pActions, const Ctx_t &ctx );
-	void NoteDialogOpen( CBasePlayer *pPlayer );
+	void NoteDialogOpen( CBaseEntity *pSpeaker );
+	bool IsDialogPartner( CBaseEntity *pSpeaker );
 	void DialogClosed( CBasePlayer *pPlayer );
 	bool IsDialogOpen();
 

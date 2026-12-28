@@ -47,12 +47,14 @@ public:
 		SCHED_RPM_YIELD,
 		SCHED_RPM_FAILED,
 		SCHED_RPM_TALK,
+		SCHED_RPM_LISTEN,
 		NEXT_SCHEDULE,
 
 		TASK_RPM_GET_PATH = BaseClass::NEXT_TASK,
 		TASK_RPM_SET_YAW,
 		TASK_RPM_WAIT,
 		TASK_RPM_TALK,
+		TASK_RPM_LISTEN,
 		NEXT_TASK,
 
 		COND_RPM_REEVALUATE = BaseClass::NEXT_CONDITION,
@@ -83,6 +85,7 @@ private:
 	bool			WantsControl();
 	bool			BlockedByOtherAI();
 	const char		*BlockedReason();
+	bool			ListeningToPlayer();
 	void			MaintainDelegatedBusy();
 	void			StopDelegatedBusy();
 	Vector			ResolveLocation( const RPMPackage_t &pkg, bool *pbHasYaw = NULL, float *pflYaw = NULL );

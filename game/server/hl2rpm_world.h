@@ -207,10 +207,6 @@ namespace RPMWorld
 	bool	NPCMayPickupWeapons( CAI_BaseNPC *pNPC );
 	int		NPCWeaponLaw( CAI_BaseNPC *pNPC );
 
-	// dialog activity: NPCs stand still while the player talks to them
-	void	NoteDialogActivity( CBaseEntity *pNPC );
-	bool	IsInDialog( CBaseEntity *pNPC );
-
 	bool	IsDebugEnabled();
 	int		DebugLevel();
 	const char *PackageTypeName( int type );

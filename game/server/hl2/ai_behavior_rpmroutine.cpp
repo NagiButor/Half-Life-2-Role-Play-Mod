@@ -8,6 +8,7 @@
 #include "ai_navigator.h"
 #include "ai_motor.h"
 #include "hl2rpm_world.h"
+#include "hl2rpm_logic.h"
 #include "hl2rpm_audio.h"
 #include "dialogsystem_server.h"
 #include "dialog_definitions.h"
@@ -181,9 +182,20 @@ const char *CAI_RPMRoutineBehavior::BlockedReason()
 		return "script";
 	if ( pOuter->IsInPlayerSquad() )
 		return "player squad";
-	if ( RPMWorld::IsInDialog( pOuter ) )
-		return "dialog";
 	return NULL;
+}
+
+// A conversation temporarily takes the place of the current routine. Leave
+// distant scripted lines, combat and actbusy animations under normal AI control.
+bool CAI_RPMRoutineBehavior::ListeningToPlayer()
+{
+	if ( !RPMLogic::IsDialogPartner( GetOuter() ) )
+		return false;
+	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+	return pPlayer && pPlayer->IsAlive() &&
+		( pPlayer->GetAbsOrigin() - GetOuter()->GetAbsOrigin() ).LengthSqr() < 200.0f * 200.0f &&
+		!HasCondition( COND_HEAR_DANGER ) && !HasCondition( COND_SEE_FEAR ) &&
+		!HasCondition( COND_HEAVY_DAMAGE ) && !HasCondition( COND_LIGHT_DAMAGE );
 }
 
 bool CAI_RPMRoutineBehavior::BlockedByOtherAI()
@@ -268,7 +280,7 @@ void CAI_RPMRoutineBehavior::GatherConditions()
 	BaseClass::GatherConditions();
 	Evaluate( false );
 	MaintainDelegatedBusy();
-	if ( BlockedByOtherAI() )
+	if ( BlockedByOtherAI() || ListeningToPlayer() != IsCurSchedule( SCHED_RPM_LISTEN, false ) )
 		SetCondition( COND_RPM_REEVALUATE );
 
 	if ( RPMWorld::IsDebugEnabled() && gpGlobals->curtime >= m_flNextDebug )
@@ -560,6 +572,9 @@ int CAI_RPMRoutineBehavior::ScheduleSandboxStep( const RPMPackage_t &pkg, const 
 //-----------------------------------------------------------------------------
 int CAI_RPMRoutineBehavior::SelectSchedule()
 {
+	if ( ListeningToPlayer() && WantsControl() )
+		return SCHED_RPM_LISTEN;
+
 	const RPMPackage_t *pPkg = GetPackage();
 	if ( !pPkg )
 		return SCHED_RPM_FAILED;
@@ -720,6 +735,7 @@ void CAI_RPMRoutineBehavior::StartTask( const Task_t *pTask )
 		break;
 
 	case TASK_RPM_WAIT:
+	case TASK_RPM_LISTEN:
 		break;
 
 	case TASK_RPM_TALK:
@@ -730,7 +746,6 @@ void CAI_RPMRoutineBehavior::StartTask( const Task_t *pTask )
 				MarkDone( *pPkg );
 			if ( pPlayer && DialogDefinitions::FindDialogForEntity( GetOuter()->GetEntityName().ToCStr() ) )
 			{
-				RPMWorld::NoteDialogActivity( GetOuter() );
 				DialogSystemServer::StartDialogForEntity( pPlayer, GetOuter() );
 			}
 			Evaluate( true );
@@ -748,6 +763,21 @@ void CAI_RPMRoutineBehavior::RunTask( const Task_t *pTask )
 {
 	switch ( pTask->iTask )
 	{
+	case TASK_RPM_LISTEN:
+		{
+			if ( !ListeningToPlayer() || !WantsControl() )
+			{
+				TaskComplete();
+				break;
+			}
+			CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
+			GetOuter()->AddLookTarget( pPlayer, 1.0f, 0.4f );
+			const Vector delta = pPlayer->GetAbsOrigin() - GetOuter()->GetAbsOrigin();
+			if ( delta.Length2DSqr() > 1.0f && fabsf( AngleDiff( UTIL_VecToYaw( delta ), GetAbsAngles().y ) ) > 5.0f )
+				GetMotor()->SetIdealYawToTargetAndUpdate( pPlayer->GetAbsOrigin() );
+		}
+		break;
+
 	case TASK_RPM_WAIT:
 		if ( gpGlobals->curtime >= m_flWaitUntil )
 			TaskComplete();
@@ -821,6 +851,7 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER( CAI_RPMRoutineBehavior )
 	DECLARE_TASK( TASK_RPM_SET_YAW )
 	DECLARE_TASK( TASK_RPM_WAIT )
 	DECLARE_TASK( TASK_RPM_TALK )
+	DECLARE_TASK( TASK_RPM_LISTEN )
 
 	DECLARE_CONDITION( COND_RPM_REEVALUATE )
 
@@ -914,6 +945,27 @@ AI_BEGIN_CUSTOM_SCHEDULE_PROVIDER( CAI_RPMRoutineBehavior )
 		"		COND_NEW_ENEMY"
 		"		COND_LIGHT_DAMAGE"
 		"		COND_HEAVY_DAMAGE"
+	)
+
+	DEFINE_SCHEDULE
+	(
+		SCHED_RPM_LISTEN,
+
+		"	Tasks"
+		"		TASK_STOP_MOVING			0"
+		"		TASK_FACE_PLAYER			0"
+		"		TASK_SET_ACTIVITY			ACTIVITY:ACT_IDLE"
+		"		TASK_RPM_LISTEN				0"
+		""
+		"	Interrupts"
+		"		COND_NEW_ENEMY"
+		"		COND_SEE_ENEMY"
+		"		COND_SEE_FEAR"
+		"		COND_LIGHT_DAMAGE"
+		"		COND_HEAVY_DAMAGE"
+		"		COND_HEAR_DANGER"
+		"		COND_PROVOKED"
+		"		COND_RPM_REEVALUATE"
 	)
 
 AI_END_CUSTOM_SCHEDULE_PROVIDER()

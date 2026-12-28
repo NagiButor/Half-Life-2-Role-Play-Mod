@@ -1413,7 +1413,7 @@ namespace DialogDefinitions
 
 #if defined( GAME_DLL )
         // HL2RPM: the window is open (actions that need it closed wait), the actions of the line
-        RPMLogic::NoteDialogOpen(pPlayer);
+        RPMLogic::NoteDialogOpen(pOwner);
         // HL2RPM: the speaker gestures through the line (hl2rpm_talkgest.cpp)
         {
             CBaseEntity *pSpeaker = pOwner;
