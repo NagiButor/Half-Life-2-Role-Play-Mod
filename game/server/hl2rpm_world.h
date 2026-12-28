@@ -101,6 +101,7 @@ struct RPMNPCDef_t
 	int			health;
 	bool		essential;
 	bool		commandable;	// citizens: may join the player's squad (HL2 autosquad / USE)
+	bool		sharedVitals;	// unique across layers, carry health on interior transitions
 	// variation (templates of the Creation Kit): a random pick per spawned NPC
 	CUtlStringList models;		// "models" "a.mdl;b.mdl"
 	CUtlStringList weapons;		// "weapons" "weapon_pistol;weapon_smg1;" (empty entry = no weapon)
@@ -175,6 +176,9 @@ namespace RPMWorld
 	bool	ReachedDoor( const char *npc );
 	void	NoteArrival( const char *pszLandmark );
 	void	ReapplyPlayerRelationsOnRestore();
+	void	RememberTravellers();
+	void	NoteActorDeath( CBaseEntity *actor );
+	void	ReconcileTravellers( CBasePlayer *player );
 
 	// world clock (env_timecycle or the world clock of maps without it)
 	float	GetHours();

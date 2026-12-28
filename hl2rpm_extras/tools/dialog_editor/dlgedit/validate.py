@@ -526,8 +526,13 @@ def validate_world(p):
     from .worlddata import MARKER_NAMES
     seen = {}
     for m, layer in sorted(p.maps.items()):
+        travellers = set()
         for r in layer.refs:
             w = ("ref", m, r.id)
+            if r.type == "npc" and p.npc(r.npc) and p.npc(r.npc).actor.resolved(p).shared_vitals:
+                if r.npc in travellers:
+                    out.append(Problem("error", "", w, f"На карте {m} у персонажа {r.npc} две точки с общим здоровьем"))
+                travellers.add(r.npc)
             if r.type == "npc" and not p.npc(r.npc):
                 out.append(Problem("error", "", w, "%s: объект NPC «%s» — такого NPC нет в проекте" % (m, r.npc)))
             if r.type == "marker":

@@ -147,6 +147,8 @@ def npc_kv(project, npc, bark_media=None):
         r.add("health", str(a.health))
     if a.essential:
         r.add("essential", "1")
+    if a.shared_vitals:
+        r.add("shared_vitals", "1")
     if a.commandable:
         r.add("commandable", "1")
     _texts(r, "display_name", names, base)

@@ -529,6 +529,7 @@ void CRPMWorldSystem::LoadDefinitions()
 		pDef->health = pKV->GetInt( "health", 0 );
 		pDef->essential = pKV->GetBool( "essential" );
 		pDef->commandable = pKV->GetBool( "commandable" );
+		pDef->sharedVitals = pKV->GetBool( "shared_vitals" );
 		V_SplitString( pKV->GetString( "models" ), ";", pDef->models );
 		{
 			// keep empty entries of weapons: "no weapon" is a valid pick
@@ -1247,6 +1248,106 @@ static CUtlString PresenceKey( const char *pszRefId )
 	return k;
 }
 
+// A layer can contain references to the same named character on
+// different maps. Presence is still authored by the layer conditions.
+// Carry only the vitals that cannot be owned by an inactive BSP.
+static void RememberVitals( CBaseEntity *actor, bool died )
+{
+	if ( !actor || !actor->MyNPCPointer() || actor->GetEntityName() == NULL_STRING ||
+		 actor->FindContextByName( "rpmref" ) == -1 || ( !died && ( !actor->IsAlive() || actor->IsMarkedForDeletion() ) ) )
+		return;
+	const char *id = actor->GetEntityName().ToCStr();
+	const RPMNPCDef_t *def = RPMWorld::FindNPCDef( id );
+	if ( !def || !def->sharedVitals )
+		return;
+	KeyValues *v = RPMState::Section( "actor_vitals" )->FindKey( id, true );
+	if ( v->GetBool( "dead" ) )
+		return;
+	v->SetString( "source", STRING( gpGlobals->mapname ) );
+	v->SetInt( "hp", died ? 0 : actor->GetHealth() );
+	v->SetInt( "maxhp", MAX( 1, actor->GetMaxHealth() ) );
+	if ( died )
+		v->SetBool( "dead", true );
+	if ( rpm_logic_debug.GetBool() )
+		Msg( "[travel] recorded %s hp=%d on %s\n", id, v->GetInt( "hp" ), STRING( gpGlobals->mapname ) );
+}
+
+void RPMWorld::NoteActorDeath( CBaseEntity *actor )
+{
+	RememberVitals( actor, true );
+}
+
+void RPMWorld::RememberTravellers()
+{
+	// Called only after a successful snapshot, never on a rejected trip.
+	CAI_BaseNPC **actors = g_AI_Manager.AccessAIs();
+	for ( int i = 0; i < g_AI_Manager.NumAIs(); ++i )
+		RememberVitals( actors[i], false );
+}
+
+static KeyValues *ActorVitals( const RPMNPCDef_t *def )
+{
+	return def && def->sharedVitals ? RPMState::Section( "actor_vitals" )->FindKey( def->targetname.Get() ) : NULL;
+}
+
+static void ApplyVitals( CBaseEntity *actor, KeyValues *v )
+{
+	if ( !v || !actor->IsAlive() || v->GetBool( "dead" ) )
+		return;
+	const int cap = MAX( 1, v->GetInt( "maxhp", actor->GetMaxHealth() ) );
+	actor->SetMaxHealth( cap );
+	actor->SetHealth( clamp( v->GetInt( "hp", cap ), 1, cap ) );
+	if ( rpm_logic_debug.GetBool() )
+		Msg( "[travel] applied %s hp=%d/%d from %s\n", v->GetName(), actor->GetHealth(), cap, v->GetString( "source" ) );
+}
+
+void RPMWorld::ReconcileTravellers( CBasePlayer *player )
+{
+	// The map snapshot may predate the character's change of assignment.
+	// Do this before the first rendered frame, including for a stale NPC
+	// in full view. A same-map slot load owns its own, newer health.
+	KeyValues *refs = g_RPMWorld.m_pLayer ? g_RPMWorld.m_pLayer->FindKey( "refs" ) : NULL;
+	for ( KeyValues *ref = refs ? refs->GetFirstTrueSubKey() : NULL; ref; ref = ref->GetNextTrueSubKey() )
+	{
+		if ( Q_stricmp( ref->GetString( "type" ), "npc" ) )
+			continue;
+		const char *id = ref->GetString( "npc" );
+		const RPMNPCDef_t *def = FindNPCDef( id );
+		if ( !def || !def->sharedVitals )
+			continue;
+		KeyValues *v = ActorVitals( def );
+		const bool dead = v && v->GetBool( "dead" );
+		CBaseEntity *actor = gEntList.FindEntityByName( NULL, id );
+		if ( actor && ( !actor->MyNPCPointer() || actor->FindContextByName( "rpmref" ) == -1 ||
+			Q_stricmp( actor->GetContextValue( "rpmref" ), ref->GetName() ) || actor->IsMarkedForDeletion() ) )
+			continue;
+		RPMLogic::Ctx_t ctx;
+		ctx.pSelf = actor;
+		ctx.pPlayer = player;
+		if ( dead || !RPMLogic::Check( ref->FindKey( "conditions" ), ctx ) )
+		{
+			if ( actor && actor->IsAlive() )
+			{
+				actor->AddEffects( EF_NODRAW );
+				actor->SetSolid( SOLID_NONE );
+				UTIL_Remove( actor );
+				if ( rpm_logic_debug.GetBool() )
+					Msg( "[travel] retired %s on %s\n", id, STRING( gpGlobals->mapname ) );
+			}
+			PresenceState()->SetInt( PresenceKey( ref->GetName() ), dead ? 0 : 1 );
+		}
+		else if ( actor )
+			ApplyVitals( actor, v );
+		else if ( !Journey( id ) )
+		{
+			int kind;
+			if ( g_RPMWorld.SpawnRef( ref, kind ) )
+				PresenceState()->SetInt( PresenceKey( ref->GetName() ), 0 );
+		}
+	}
+}
+
+
 void CRPMWorldSystem::SpawnLayer()
 {
 	KeyValues *pRefs = m_pLayer ? m_pLayer->FindKey( "refs" ) : NULL;
@@ -1297,6 +1398,12 @@ CBaseEntity *CRPMWorldSystem::SpawnRef( KeyValues *pRef, int &kind )
 				Warning( "RPMWorld: ref %s - no NPC definition '%s'\n", pszId, pRef->GetString( "npc" ) );
 				return NULL;
 			}
+			KeyValues *vitals = ActorVitals( pDef );
+			if ( vitals && vitals->GetBool( "dead" ) )
+			{
+				kind = -2;
+				return NULL;
+			}
 			KeyValues *trip = Journey( pDef->targetname.Get() );
 			if ( trip && ( !RPMWorld::ReachedDoor( pDef->targetname.Get() ) || trip->GetBool( "entered" ) ||
 				!CanEnter( origin, UTIL_GetLocalPlayer() ) ) )
@@ -1308,6 +1415,7 @@ CBaseEntity *CRPMWorldSystem::SpawnRef( KeyValues *pRef, int &kind )
 			CBaseEntity *pEnt = SpawnNPCFromDef( *pDef, origin, angles, pszId );
 			if ( pEnt )
 			{
+				ApplyVitals( pEnt, vitals );
 				if ( trip )
 				{
 					const int hp = MAX( 1, trip->GetInt( "maxhp" ) );

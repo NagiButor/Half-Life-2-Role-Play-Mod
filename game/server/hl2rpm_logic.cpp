@@ -1112,6 +1112,7 @@ namespace RPMLogic
 
 	void NoteMapLeave( CBasePlayer *pPlayer, const char *pszNextMap, CBaseEntity *pEntry )
 	{
+		RPMWorld::RememberTravellers();
 		if ( !pEntry || !pPlayer || !pszNextMap || !pszNextMap[0] )
 			return;
 		Ctx_t ctx;
@@ -1129,6 +1130,7 @@ namespace RPMLogic
 		ctx.pPlayer = ToBasePlayer( pAttacker );
 		ctx.pSelf = pVictim;
 		ctx.pOther = pAttacker;
+		RPMWorld::NoteActorDeath( pVictim );
 		Fire( "kill", pVictim, pVictim->GetEntityName().ToCStr(), INT_MIN, ctx );
 		RPMAudio::NoteDeath( pVictim, pAttacker );
 		// experience for an NPC of the Creation Kit killed by the player
@@ -1484,6 +1486,7 @@ void RPMLogic::NoteArrival( CBasePlayer *pPlayer, const char *landmark, int arri
 	Ctx_t ctx;
 	ctx.pPlayer = pPlayer;
 	Fire( "arrival", NULL, landmark, INT_MIN, ctx );
+	RPMWorld::ReconcileTravellers( pPlayer );
 }
 
 //-----------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """Condition coverage shared by the Creation Kit preview and City 27."""
 import unittest
-from dlgedit import exporter, importer, kv, layout, logic, model, simulate, validate, world_import
+from dlgedit import exporter, importer, kv, layout, logic, model, simulate, validate, world_export, world_import, worlddata
 from pathlib import Path
 import tempfile
 
@@ -72,6 +72,39 @@ class Deadlines(unittest.TestCase):
         for value in (-1, 24., "wrong"):
             a.actions = [dict(self.mark, value=value)]
             self.assertTrue(any("задайте срок" in i.message for i in validate.validate(p, check_files=False)))
+
+
+class TravellingNPC(unittest.TestCase):
+    def setUp(self):
+        self.p = model.Project()
+        self.actor = model.NPC("driver")
+        self.p.npcs.append(self.actor)
+
+    def test_single_map_npc_keeps_old_format(self):
+        self.assertNotIn("shared_vitals", self.actor.actor.to_dict())
+        self.assertNotIn("shared_vitals", kv.dumps(world_export.npc_kv(self.p, self.actor)))
+
+    def test_named_actor_definition_round_trip(self):
+        self.actor.actor.shared_vitals = True
+        clone = model.NPC.from_dict(self.actor.to_dict())
+        self.assertTrue(clone.actor.shared_vitals)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scripts" / "npcs" / "driver.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(world_export.npc_kv(self.p, clone)), encoding="utf8")
+            result = model.Project()
+            world_import.import_world(result, folder, [])
+        self.assertTrue(result.npc("driver").actor.shared_vitals)
+
+    def test_reject_two_active_copies_in_same_layer(self):
+        self.actor.actor.shared_vitals = True
+        layer = worlddata.MapLayer("street")
+        self.p.maps["street"] = layer
+        for i in (1, 2):
+            r = worlddata.Ref(i, "npc")
+            r.npc = "driver"
+            layer.refs.append(r)
+        self.assertTrue(any("общим здоровьем" in i.message for i in validate.validate(self.p, check_files=False)))
 
 
 class UseConfirmation(unittest.TestCase):

@@ -289,6 +289,7 @@ class Actor:
         self.health = 0
         self.essential = False
         self.commandable = False
+        self.shared_vitals = False     # one named traveller across several map layers
         self.hate_on_dmg = True
         self.spoil_on_dmg = False
         self.loot_items = []          # [[classname, amount], ...]
@@ -321,7 +322,7 @@ class Actor:
     def is_default(self):
         return (self.classname == "npc_citizen" and not self.model and not self.weapon and not self.faction
                 and not self.relation and not self.packages and not self.essential and not self.health
-                and not self.loot_items and not self.keyvalues and not self.squad and not self.commandable
+                and not self.loot_items and not self.keyvalues and not self.squad and not self.commandable and not self.shared_vitals
                 and not self.citizen_type and self.hate_on_dmg and not self.spoil_on_dmg and not self.skin
                 and not self.template and not self.is_template and not self.models and not self.weapons and not self.names and not self.names_female
                 and not self.skin_max and self.proficiency < 0 and self.aggression < 0 and self.confidence < 0 and not self.xp and not self.vendor
@@ -336,7 +337,7 @@ class Actor:
         for k in ("skin", "health"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
-        for k in ("essential", "commandable", "spoil_on_dmg"):
+        for k in ("essential", "commandable", "spoil_on_dmg", "shared_vitals"):
             if getattr(self, k):
                 d[k] = True
         if not self.hate_on_dmg:
@@ -383,6 +384,7 @@ class Actor:
         a.health = int(d.get("health", 0))
         a.essential = bool(d.get("essential", False))
         a.commandable = bool(d.get("commandable", False))
+        a.shared_vitals = bool(d.get("shared_vitals", False))
         a.hate_on_dmg = bool(d.get("hate_on_dmg", True))
         a.spoil_on_dmg = bool(d.get("spoil_on_dmg", False))
         a.loot_items = [[x[0], int(x[1])] for x in d.get("loot_items", [])]
@@ -429,7 +431,7 @@ class Actor:
                 setattr(r, k, getattr(base, k))
         if r.classname == dflt.classname:
             r.classname = base.classname
-        for k in ("essential", "commandable", "spoil_on_dmg"):
+        for k in ("essential", "commandable", "spoil_on_dmg", "shared_vitals"):
             if getattr(r, k) == getattr(dflt, k):
                 setattr(r, k, getattr(base, k))
         if r.hate_on_dmg == dflt.hate_on_dmg:
