@@ -282,7 +282,7 @@ def validate_logic(p, mapindex=None):
                 out.append(Problem("error", "", ("logic",), "%s: не выбрано задание" % where))
             if x.get("item") and items and x["item"].lower() not in items and not x["item"].startswith(("weapon_", "item_", "rpm_")):
                 out.append(Problem("warning", "", ("logic",), "%s: предмета «%s» нет в базе предметов" % (where, x["item"])))
-            if t == "zone" and x.get("name") and x["name"] not in zones:
+            if t in ("zone", "npc_zone") and x.get("name") and x["name"] not in zones:
                 out.append(Problem("warning", "", ("logic",), "%s: зоны «%s» нет ни на одной карте" % (where, x["name"])))
             if t in ("flag", "var") and not x.get("name"):
                 out.append(Problem("error", "", ("logic",), "%s: не указано имя %s" % (where, "флага" if t == "flag" else "переменной")))

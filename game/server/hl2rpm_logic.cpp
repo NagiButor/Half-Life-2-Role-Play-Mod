@@ -329,6 +329,15 @@ namespace RPMLogic
 			int z = RPMWorld::FindZone( c->GetString( "name" ) );
 			return pPlayer && z >= 0 && RPMWorld::IsInZone( z, pPlayer->GetAbsOrigin() );
 		}
+		if ( !Q_stricmp( type, "npc_zone" ) )
+		{
+			const int z = RPMWorld::FindZone( c->GetString( "name" ) );
+			if ( z < 0 )
+				return false;
+			CBaseEntity *pActor = FindTarget( c->GetString( "target" ), ctx );
+			return pActor && pActor->MyNPCPointer() && pActor->IsAlive() &&
+				!pActor->IsMarkedForDeletion() && RPMWorld::IsInZone( z, pActor->GetAbsOrigin() );
+		}
 		if ( !Q_stricmp( type, "talked" ) )
 			return DialogDefinitions::IsEntitySpoken( c->GetString( "target" ) );
 		if ( !Q_stricmp( type, "event" ) )

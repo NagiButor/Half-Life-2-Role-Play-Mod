@@ -51,6 +51,7 @@ COND_TYPES = [
     ("weather", "Погода", [("value", "weather", "Погода (через ;)", "rain")]),
     ("map", "Карта", [("value", "map", "Карта", "")]),
     ("zone", "Игрок в зоне", [("name", "zone", "Зона", "")]),
+    ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", "")]),
     ("near", "Игрок рядом с", [("target", "target", "Что", ""), ("value", "int", "Ближе, ед.", 256)]),
     ("alive", "NPC жив", [("target", "npc", "NPC", "")]),
     ("hostile", "NPC враждебен игроку", [("target", "npc", "NPC", "")]),
@@ -237,6 +238,8 @@ def describe_cond(c, project=None, lang="russian"):
         s = "карта %s" % (c.get("value") or "?")
     elif t == "zone":
         s = "игрок в зоне %s" % (c.get("name") or "?")
+    elif t == "npc_zone":
+        s = "%s в зоне %s" % (c.get("target") or "этот NPC", c.get("name") or "?")
     elif t == "near":
         s = "игрок ближе %s ед. к %s" % (v, c.get("target") or "?")
     elif t == "alive":
@@ -520,6 +523,7 @@ class SimState:
         self.talked = set()
         self.events = set()
         self.zone = ""
+        self.npc_zones = set()   # (actor, zone), possibly several per actor
         self.health = 100
         self.suit = False
         self.checks = set()      # "node.option" tried once
@@ -578,6 +582,9 @@ def eval_cond(c, s, self_npc=""):
         r = not s.map or s.map == c.get("value")
     elif t == "zone":
         r = s.zone == c.get("name")
+    elif t == "npc_zone":
+        actor = c.get("target") or self_npc
+        r = actor not in s.dead and (actor, c.get("name")) in s.npc_zones
     elif t == "near":
         r = True
     elif t == "alive":
