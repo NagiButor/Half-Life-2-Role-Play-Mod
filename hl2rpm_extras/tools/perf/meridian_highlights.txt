@@ -1,0 +1,17 @@
+# ep2_outland_06, 1600x900. Compare 960m captures at the same hour and camera.
+# Use the second JPEG of each pair after exposure has adapted. On the sky
+# view compare highlight clipping (max RGB >= 254) and shadow luminance
+# (5th percentile). The last two pairs cover the wet road and night.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 99;r_hl2rpm_gpuprof 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_tour_step 2;r_hl2rpm_tonemap
+shot|setpos -436 0 837;setang 20 180 0;cl_weather_cloud_phase 0 0 0;echo BENCH_start_hall
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_probe_info;echo BENCH_hall
+shot|setpos -240 960 848;setang 10 72 0;cl_weather_cloud_phase 0 0 0;echo BENCH_start_road
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_probe_info;echo BENCH_road
+shot|setpos -240 960 848;setang -20 72 0;cl_weather_cloud_phase 0 0 0;echo BENCH_start_sky
+shot|setpos -240 960 848;setang -20 72 0;r_deferred_probe_info;echo BENCH_sky
+shot|setpos -240 960 848;setang 11 72 0;sv_weather clear 0;sv_timecycle_set_time 17.6;cl_weather_cloud_phase 0 0 0;echo BENCH_start_even
+shot|setpos -240 960 848;setang 11 72 0;r_deferred_probe_info;echo BENCH_even
+shot|setpos -240 960 848;setang 10 72 0;sv_weather rain 0;sv_timecycle_set_time 13;cl_weather_set_wetness 1 1;cl_weather_cloud_phase 0 0 0;echo BENCH_start_rain
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_probe_info;echo BENCH_rain
+shot|setpos -240 960 848;setang 10 72 0;sv_weather clear 0;sv_timecycle_set_time 22;cl_weather_set_wetness 0 0;cl_weather_cloud_phase 0 0 0;echo BENCH_start_night
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_probe_info;echo BENCH_night
