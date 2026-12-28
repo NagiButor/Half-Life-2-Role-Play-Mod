@@ -31,6 +31,7 @@ class RPMCachedMap;
 class CBaseEntity;
 class CBasePlayer;
 class CBaseTrigger;
+namespace RPMCheckpoint { struct Door; }
 class ConCommand;
 
 class CHL2RPMSaveSystem : public CAutoGameSystemPerFrame
@@ -186,7 +187,8 @@ private:
 	bool LoadMapBlobFromSessionDisk( const char *pszMapName, CUtlBuffer &outBlob );
 	void ClearSessionDiskCache();
 
-	CBaseEntity *MatchInitialBSPEntity( const RPMEntityMatchKey_t &key, const CRPMStringSymbolTable &syms, CUtlVector<bool> &usedMask );
+	CBaseEntity *MatchInitialBSPEntity( const RPMEntityMatchKey_t &key, const CRPMStringSymbolTable &syms, CUtlVector<bool> &usedMask,
+		const RPMCheckpoint::Door *door = NULL, bool *rehung = NULL );
 	static bool ShouldSkipMapEntityOnSave( CBaseEntity *pEnt );
 	static RPMDynamicSpawnTier_t ClassifyDynamicSpawnTier( CBaseEntity *pEnt );
 

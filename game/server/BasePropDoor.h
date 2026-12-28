@@ -57,6 +57,9 @@ public:
 	inline bool IsDoorOpen();
 	inline bool IsDoorAjar();
 	inline bool IsDoorOpening();
+	// A saved, named door was moved in Hammer. Keep the new hinge and travel.
+	bool RestoreRehungDoor( int state, bool locked, bool backward );
+
 	inline bool IsDoorClosed();
 	inline bool IsDoorClosing();
 	inline bool IsDoorLocked();

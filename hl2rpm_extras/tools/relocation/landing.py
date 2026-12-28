@@ -253,6 +253,24 @@ def flights(m):
     m.finish()
 
 
+def door_guides(m, across, centre, front, back, hinge):
+    """Splay the approach to a 50 HU opening for the standing 32 HU hull.
+
+    A door leaf takes a few units on the hinge side. Ease the player
+    past the raised trim without clipping the swing, AI or use traces.
+    The closed leaf still seals the full width of the opening.
+    """
+    # Each side is continuous through the reveal. Separate triangles
+    # leave a lip behind the player when walking diagonally out.
+    for side in (-1, 1):
+        inner = centre + side * (20 if side == hinge else 24)
+        outer = centre + side * 47
+        profile = [(inner, front), (outer, front-32), (outer, back+32), (inner, back)]
+        if across == "y":
+            profile = [(v, u) for u, v in profile]
+        m.detail.append(m.prism("xy", profile, UP, UP+107, CLIP))
+
+
 def joinery(m):
     t = m.trim
     # One thin pane per opening with a painted frame either side. Keep
@@ -278,16 +296,29 @@ def joinery(m):
     for x in (762, 818):
         t((x-3, -30, UP), (x+3, 4, 269), TRIM)
     t((759, -30, 269), (821, 4, 275), TRIM)
-    for name, at, yaw, skin in (("dorm", (170, 377, 214), 0, 1),
-                                ("malin", (813, -12, 214), 90, 2)):
+    # Hang both leaves on the room edge of their reveals. Let them rest
+    # clear of the path from the flat. Both swing into the room.
+    for name, at, yaw, skin in (("dorm", (182, 377, 214), 0, 1),
+                                ("malin", (813, 4, 214), 90, 2)):
         m.prop(CITY+"door01_left", at, yaw, kind="door_rotating", name="ls_"+name,
-               spawnflags=2048 | 8192, hardware=1, skin=skin, speed=104,
-               distance=91, returndelay=-1)
-    # Worn brass push on the jamb beside Malin's door.
-    t((829, -31, 209), (842, -24, 230), PINE)
-    m.entity("func_button", (835, -33, 219), targetname="ls_call", wait=1, sounds=0,
+               spawnflags=2048 | 8192, hardware=1, skin=skin, speed=136,
+               distance=134, opendir=1, returndelay=-1)
+    door_guides(m, "x", 790, -30, 4, 1)
+    door_guides(m, "y", 400, 158, 182, -1)
+    # Doorbell made from a salvaged switch. Keep its use trace clear
+    # of the player clips around the jamb. Two hand-cut marks match
+    # the signal you learn over the parcels line.
+    t((839, -26, 207), (862, -24, 230), TIMBER)
+    for x in (841, 844):
+        slash = [(x, 216), (x+1, 216), (x+2, 222), (x+1, 222)]
+        m.detail.append(m.prism("xz", slash, -26.3, -26, LIME, 4))
+    m.prop("props_citizen_tech/firetrap_buttonpad", (854, -29, 218), 270, solid=0)
+    m.prop("props_citizen_tech/firetrap_button01a", (854, -30, 218.75), 270,
+           kind="dynamic", solid=0, parentname="ls_call")
+    m.entity("func_button", (854, -30, 219), targetname="ls_call", wait=1, sounds=0,
              events=[out("OnPressed", "ls_knock1", "PlaySound")],
-             spawnflags=1025, children=[m.brush((831, -35, 214), (839, -31, 224), ZINC)])
+             spawnflags=1024, movedir="0 90 0", speed=12, lip=5,
+             children=[m.brush((848, -34, 210), (860, -26, 226), ND)])
     m.finish()
 
 def commons(m):
@@ -631,7 +662,7 @@ def signals(m):
     # The first tap is physical. The address on the back of the cart
     # book gives the caller the rhythm for the second tap.
     for i in (1, 2):
-        m.entity("ambient_generic", (832, -37, 219), targetname=f"ls_knock{i}",
+        m.entity("ambient_generic", (854, -37, 219), targetname=f"ls_knock{i}",
                  message=f"physics/wood/wood_box_impact_soft{i}.wav", health=10, pitch=86,
                  pitchstart=86, radius=745, spawnflags=16 | 32)
     m.entity("ambient_generic", (-356, 137, 192), targetname="ls_water",
@@ -690,7 +721,7 @@ def routes(m):
                  (-3, -103), (-257, -89), (-542, -102), (-545, -339), (-543, -535),
                  (-532, -776), (-303, -776), (-80, -776), (150, -776), (388, -776),
                  (613, -776), (894, -681), (1074, -771), (1060, -552), (1066, -317),
-                 (1056, -96), (796, -99), (580, -99), (328, -97), (180, -105)):
+                 (1056, -96), (789, -99), (580, -99), (328, -97), (180, -105)):
         m.node(x, y, UP+6)
     for x, y, h in ((-270, 482, 8), (-364, 482, 50), (-536, 485, 80),
                     (-536, 302, 80), (-395, 303, 105), (-306, 303, 144),
@@ -700,7 +731,7 @@ def routes(m):
     # Keep a straight link either side of the door. Door state is
     # checked at run time. Angled traces cut the jamb and can leave
     # the whole room disconnected.
-    for x, y in ((240, 399), (419, 393), (552, 365), (801, 75),
+    for x, y in ((240, 399), (419, 393), (552, 365), (789, 75),
                  (872, 262), (883, 480), (1055, 516)):
         m.node(x, y, UP+6)
 

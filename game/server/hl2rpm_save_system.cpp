@@ -6,6 +6,8 @@
 //=============================================================================//
 #include "cbase.h"
 #include "hl2rpm_save_system.h"
+#include "hl2rpm_door_checkpoint.h"
+#include "BasePropDoor.h"
 #include "hl2rpm_save_io.h"
 #include "tier0/threadtools.h"
 #include "hl2rpm_save_physics.h"
@@ -1804,10 +1806,60 @@ RPMDynamicSpawnTier_t CHL2RPMSaveSystem::ClassifyDynamicSpawnTier( CBaseEntity *
 CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 	const RPMEntityMatchKey_t &key,
 	const CRPMStringSymbolTable &syms,
-	CUtlVector<bool> &usedMask )
+	CUtlVector<bool> &usedMask,
+	const RPMCheckpoint::Door *door, bool *rehung )
 {
 	const char *pszClass = syms.GetString( key.classnameSym );
 	const char *pszModel = syms.GetString( key.initialModelSym );
+
+	// A door is a fixed map fixture. A generated Hammer ID can be reused
+	// by a different door after a rebuild. Match the original anchor and
+	// model first, then allow only a unique named match to move a hinge.
+	// Tombstones have no name and cannot remove a relocated fixture.
+	if ( !Q_stricmp( pszClass, "prop_door_rotating" ) )
+	{
+		int same = -1, named = -1, names = 0;
+		for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
+		{
+			const InitialBSPEntry_t &cand = m_InitialBSPEntities[i];
+			CBaseEntity *entity = cand.hEntity.Get();
+			if ( !entity || Q_stricmp( cand.classname.Get(), pszClass ) ||
+				 Q_stricmp( cand.initialModel.Get(), pszModel ) )
+				continue;
+			if ( door )
+			{
+				if ( entity->GetEntityName() == NULL_STRING || Q_stricmp( STRING( entity->GetEntityName() ), door->name ) )
+					continue;
+				++names;
+				named = i;
+			}
+			if ( usedMask[i] || abs( cand.qOriginX - key.qOriginX ) > 2 ||
+				 abs( cand.qOriginY - key.qOriginY ) > 2 || abs( cand.qOriginZ - key.qOriginZ ) > 2 )
+				continue;
+			if ( same < 0 || i == key.spawnOrderIndex )
+				same = i;
+			if ( key.hammerId && cand.hammerId == key.hammerId )
+			{
+				same = i;
+				break;
+			}
+		}
+		if ( same >= 0 )
+		{
+			usedMask[same] = true;
+			return m_InitialBSPEntities[same].hEntity.Get();
+		}
+		if ( !door || !rehung || names != 1 || usedMask[named] )
+			return NULL;
+		CBasePropDoor *target = dynamic_cast<CBasePropDoor *>( m_InitialBSPEntities[named].hEntity.Get() );
+		if ( !target || !target->RestoreRehungDoor( door->state, door->locked, door->backward ) )
+			return NULL;
+		*rehung = true;
+		usedMask[named] = true;
+		if ( sv_rpm_save_debug.GetBool() )
+			Msg( "[hl2rpm_save] Rehung door %s, state=%d locked=%d\n", door->name, door->state, (int)door->locked );
+		return target;
+	}
 
 	// Pass 1: Exact HammerID + classname match
 	if ( key.hammerId != 0 )
@@ -2326,6 +2378,7 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 	for ( uint32 i = 0; i < hdr.entityCount; ++i )
 	{
 		RestoredEntRecord_t rec;
+		RPMEntityMatchKey_t mk = {};
 		rec.persistId = inBuf.GetUnsignedInt();
 		rec.kind = (RPMEntityKind_t)inBuf.GetUnsignedChar();
 		rec.tier = (RPMDynamicSpawnTier_t)inBuf.GetUnsignedChar();
@@ -2338,9 +2391,7 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 		}
 		else if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
 		{
-			RPMEntityMatchKey_t mk;
 			inBuf.Get( &mk, sizeof( mk ) );
-			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP );
 		}
 		else if ( rec.kind == RPM_ENTKIND_DYNAMIC_SPAWNED )
 		{
@@ -2448,6 +2499,17 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 			return false;
 		rec.pBlobPtr = ( rec.blobLen > 0 ) ? inBuf.PeekGet() : NULL;
 		inBuf.SeekGet( CUtlBuffer::SEEK_CURRENT, (int)rec.blobLen );
+
+		if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
+		{
+			RPMCheckpoint::Door door;
+			const bool namedDoor = !Q_stricmp( syms.GetString( mk.classnameSym ), "prop_door_rotating" ) &&
+				RPMCheckpoint::ReadDoor( rec.pBlobPtr, rec.blobLen, syms, door );
+			bool rehung = false;
+			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP, namedDoor ? &door : NULL, &rehung );
+			if ( rehung )
+				rec.pBlobPtr = NULL; // Keep the new map's geometry, I/O and motion data.
+		}
 
 		if ( rec.pEnt && !rec.pEnt->IsMarkedForDeletion() )
 			m_LastWorldRemap.RegisterRestoreEntity( rec.persistId, rec.pEnt );

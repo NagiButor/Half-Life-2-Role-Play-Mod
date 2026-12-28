@@ -5612,6 +5612,7 @@ class CPropDoorRotating : public CBasePropDoor
 public:
 
 	~CPropDoorRotating();
+	void SnapRehungLeaf( bool open, bool backward );
 
 	int		DrawDebugTextOverlays(void);
 
@@ -5715,6 +5716,32 @@ BEGIN_DATADESC(CPropDoorRotating)
 END_DATADESC()
 
 LINK_ENTITY_TO_CLASS(prop_door_rotating, CPropDoorRotating);
+
+// A rebuilt map can keep the same named door at a new hinge. Its saved
+// origin, rotation limits, physics shadow and motion callbacks describe
+// the former opening. Snap to the matching endpoint on this fresh leaf.
+// Moving doors complete in their saved direction without replaying I/O.
+bool CBasePropDoor::RestoreRehungDoor( int state, bool locked, bool backward )
+{
+	CPropDoorRotating *door = dynamic_cast<CPropDoorRotating *>( this );
+	if ( !door || GetMoveParent() || state < DOOR_STATE_CLOSED || state > DOOR_STATE_AJAR )
+		return false;
+
+	const bool open = state == DOOR_STATE_OPEN || state == DOOR_STATE_OPENING || state == DOOR_STATE_AJAR;
+	door->SnapRehungLeaf( open, backward );
+	SetDoorState( open ? DOOR_STATE_OPEN : DOOR_STATE_CLOSED );
+	m_bLocked = locked;
+	UpdateAreaPortals( open );
+	return true;
+}
+
+void CPropDoorRotating::SnapRehungLeaf( bool open, bool backward )
+{
+	if ( m_eOpenDirection != DOOR_ROTATING_OPEN_BOTH_WAYS )
+		backward = m_eOpenDirection == DOOR_ROTATING_OPEN_BACKWARD;
+	m_angGoal = !open ? m_angRotationClosed : ( backward ? m_angRotationOpenBack : m_angRotationOpenForward );
+	SetLocalAngles( m_angGoal );
+}
 
 //-----------------------------------------------------------------------------
 // Destructor
