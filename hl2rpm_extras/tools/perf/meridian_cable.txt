@@ -1,0 +1,8 @@
+# d2_coast_05. Restore the line between the two roadside poles without touching the stock VMT.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 90;jpeg_quality 99;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_drawropes 1;echo BENCH_base
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_rope_debug_cull 1;echo BENCH_spline
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_drawropes 0;echo BENCH_hidden
+shot|r_drawropes 1;setpos -3744 256 1094;setang -29 149 0;echo BENCH_power
+shot|setpos -5507 -10893 753;setang -26 117 0;echo BENCH_hook
+shot|setpos 7829.86 -12137.6 1818.72;setang 0 171 0;echo BENCH_tunnel

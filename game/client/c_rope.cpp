@@ -23,6 +23,8 @@
 #include <bitbuf.h>
 #include "utllinkedlist.h"
 #include "materialsystem/imaterialsystemhardwareconfig.h"
+#include "materialsystem/imaterialvar.h"
+#include "materialsystem/itexture.h"
 #include "tier1/callqueue.h"
 #include "tier1/memstack.h"
 #include "weather/c_weather_system.h"
@@ -44,7 +46,7 @@ static FORCEINLINE float GetRopeWeatherColorScale()
 #ifdef MAPBASE
 static void PrecacheCable( void* )
 {
-	PrecacheMaterial( "cable/rope_shadowdepth" );
+	PrecacheMaterial( "cable/cable" );
 }
 PRECACHE_REGISTER_FN( PrecacheCable );
 #endif
@@ -528,14 +530,6 @@ void CRopeManager::DrawRenderCache_NonQueued( bool bShadowDepth, RopeRenderData_
 	if( pRopeDataMutex == NULL )
 		pRopeDataMutex = &dummyMutex;
 
-	if ( bShadowDepth && !m_pDepthWriteMaterial && g_pMaterialSystem )
-	{
-		KeyValues *pVMTKeyValues = new KeyValues( "SDK_DepthWrite" );
-		pVMTKeyValues->SetInt( "$no_fullbright", 1 );
-		pVMTKeyValues->SetInt( "$alphatest", 0 );
-		pVMTKeyValues->SetInt( "$nocull", 1 );
-		m_pDepthWriteMaterial = g_pMaterialSystem->FindProceduralMaterial( "__DepthWrite01", TEXTURE_GROUP_OTHER, pVMTKeyValues );
-	}
 	CMatRenderContextPtr pRenderContext( materials );
 
 	{
@@ -997,13 +991,15 @@ void CRopeManager::EnsureMainViewRopesInCache( void )
 			{
 				const Vector &obbMin = pRope->CollisionProp()->OBBMins();
 				const Vector &obbMax = pRope->CollisionProp()->OBBMaxs();
-				Msg( "[rope_cull] ent=%d initCache=%d added=%d dorm=%d nodraw=%d should=%d ready=%d mat=%d init=%d n=%d flags=0x%x endH=%d/%d cull=%d pvs=%d p0=(%.0f,%.0f,%.0f) p1=(%.0f,%.0f,%.0f) obb=(%.0f,%.0f,%.0f)..(%.0f,%.0f,%.0f)\n",
+				Msg( "[rope_cull] ent=%d initCache=%d added=%d dorm=%d nodraw=%d should=%d ready=%d mat=%d init=%d n=%d flags=0x%x endH=%d/%d cull=%d pvs=%d p0=(%.0f,%.0f,%.0f) p1=(%.0f,%.0f,%.0f) obb=(%.0f,%.0f,%.0f)..(%.0f,%.0f,%.0f) shader=%s material=%s\n",
 					pRope->entindex(), bInInitial ? 1 : 0, bAdded ? 1 : 0, bDormant ? 1 : 0, bNoDraw ? 1 : 0,
 					bShouldDraw ? 1 : 0, bReady ? 1 : 0, bHasMat ? 1 : 0, bInitted ? 1 : 0, nNodes, pRope->m_RopeFlags,
 					pRope->m_hEndPoint.IsValid() ? 1 : 0, pRope->m_hEndPoint.Get() ? pRope->m_hEndPoint->entindex() : -1,
 					bCulled ? 1 : 0, bInPVS ? 1 : 0,
 					vStart.x, vStart.y, vStart.z, vEnd.x, vEnd.y, vEnd.z,
-					obbMin.x, obbMin.y, obbMin.z, obbMax.x, obbMax.y, obbMax.z );
+					obbMin.x, obbMin.y, obbMin.z, obbMax.x, obbMax.y, obbMax.z,
+					bHasMat ? pRope->GetSolidMaterial()->GetShaderName() : "-",
+					bHasMat ? pRope->GetSolidMaterial()->GetName() : "-" );
 			}
 		}
 	}
@@ -1653,7 +1649,10 @@ C_RopeKeyframe::~C_RopeKeyframe()
 	s_RopeManager.RemoveRopeFromQueuedRenderCaches( this );	
 	g_Ropes.FindAndRemove( this );
 
-#ifndef MAPBASE
+#ifdef MAPBASE
+	if ( m_pMaterial )
+		m_pMaterial->DecrementReferenceCount();
+#else
 	if ( m_pBackMaterial )
 	{
 		m_pBackMaterial->DecrementReferenceCount();
@@ -1921,6 +1920,45 @@ void C_RopeKeyframe::OnDataChanged( DataUpdateType_t updateType )
 }
 
 
+#ifdef MAPBASE
+// This client submits spline parameters in POSITION and four control points
+// in TEXCOORD0..3. HL2's stock Cable consumes an already expanded ribbon.
+// Give only the rope mesh a compatible shader; keep the source VMT untouched
+// for any other renderables that share the same material.
+static const char *RopeTexture( IMaterial *pSource, const char *pKey, const char *pDefault )
+{
+	bool found = false;
+	IMaterialVar *pVar = pSource->FindVar( pKey, &found, false );
+	if ( found && pVar && pVar->GetType() == MATERIAL_VAR_TYPE_TEXTURE )
+	{
+		ITexture *pTex = pVar->GetTextureValue();
+		if ( pTex && !pTex->IsError() )
+			return pTex->GetName();
+	}
+	return pDefault;
+}
+
+static IMaterial *SplineMaterial( IMaterial *pSource )
+{
+	if ( IsErrorMaterial( pSource ) || !Q_strnicmp( pSource->GetShaderName(), "SDK_Cable", 9 ) )
+		return pSource;
+
+	// Sample the resolved resources (including Patch/conditional VMTs), once
+	// at rope creation. Sharing the procedural name keeps batching intact.
+	KeyValues *pKV = new KeyValues( "SDK_Cable" );
+	pKV->SetString( "$basetexture", RopeTexture( pSource, "$basetexture", "cable/black" ) );
+	pKV->SetString( "$bumpmap", RopeTexture( pSource, "$bumpmap", "cable/cablenormalmap" ) );
+	pKV->SetInt( "$vertexcolor", 1 );
+	pKV->SetInt( "$nocull", 1 );
+	pKV->SetInt( "$alphatest", pSource->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) );
+	pKV->SetInt( "$translucent", pSource->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) );
+
+	char name[512];
+	V_snprintf( name, sizeof( name ), "__meridian/spline/%s", pSource->GetName() );
+	return g_pMaterialSystem->FindProceduralMaterial( name, TEXTURE_GROUP_OTHER, pKV );
+}
+#endif
+
 void C_RopeKeyframe::FinishInit( const char *pMaterialName )
 {
 	// Get the material from the material system.	
@@ -1929,9 +1967,15 @@ void C_RopeKeyframe::FinishInit( const char *pMaterialName )
 #ifdef MAPBASE
 	if ( !g_pSplineCableShadowdepth )
 	{
-		g_pSplineCableShadowdepth = g_pMaterialSystem->FindMaterial( "cable/rope_shadowdepth", TEXTURE_GROUP_OTHER );
+		KeyValues *pDepth = new KeyValues( "SDK_Cable" );
+		pDepth->SetInt( "$shadowdepth", 1 );
+		pDepth->SetString( "$basetexture", "cable/black" );
+		g_pSplineCableShadowdepth = g_pMaterialSystem->FindProceduralMaterial( "__meridian/spline_depth", TEXTURE_GROUP_OTHER, pDepth );
 		g_pSplineCableShadowdepth->IncrementReferenceCount();
 	}
+	m_pMaterial = SplineMaterial( m_pMaterial );
+	if ( m_pMaterial )
+		m_pMaterial->IncrementReferenceCount();
 #endif
 
 	if( m_pMaterial )

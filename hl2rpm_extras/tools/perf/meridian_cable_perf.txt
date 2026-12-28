@@ -1,0 +1,10 @@
+# ep2_outland_06. Repeated yard pan. Use 1440x810, --seconds 4. Keep frame recording and map compilers off.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;setpos 881 943 67;setang -12 68 0;cl_weather_tour_step 3
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 0;echo BENCH_off0
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 1;echo BENCH_on1
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 1;echo BENCH_on2
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 0;echo BENCH_off3
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 1;echo BENCH_on4
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 0;echo BENCH_off5
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 0;echo BENCH_off6
+shot,spin|setang -12 68 0;cl_weather_tour_spin_speed -12;cl_weather_tour_spin_pitch -12;r_drawropes 1;echo BENCH_on7
