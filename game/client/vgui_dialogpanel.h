@@ -18,6 +18,7 @@ class CVGuiDialogPanel : public vgui::Frame
     DECLARE_CLASS_SIMPLE(CVGuiDialogPanel, vgui::Frame);
 public:
     CVGuiDialogPanel(vgui::Panel *parent);
+    ~CVGuiDialogPanel() override;
     void BeginDialog(const char *entityName, int entIndex = -1);
     void SetCurrentNodeId(int nodeId);
     void SetAutoAdvance(int autoNextId, bool autoClose);
@@ -28,7 +29,7 @@ public:
     void SetChoreo(const char *choreo, const char *extraSequence = NULL);
     void PlaySound(const char *soundName);
     void AddOption(int id, const char *text, int nextId, int flags);
-    void EndDialog();
+    void EndDialog(bool notifyServer = true);
     // Set a delay (seconds) after which option buttons become active/visible
     void SetOptionDelay(float seconds);
 

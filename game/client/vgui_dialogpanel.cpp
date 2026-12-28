@@ -1,5 +1,6 @@
 #include "cbase.h"
 #include "clientmode.h"
+#include "igamesystem.h"
 #include "vgui_dialogpanel.h"
 #include <vgui_controls/Panel.h>
 #include <vgui_controls/EditablePanel.h>
@@ -186,6 +187,12 @@ void CVGuiDialogPanel::ApplySchemeSettings(vgui::IScheme *pScheme)
     SetBgColor(Color(0, 0, 0, 0));
     SetBorder(NULL);
     LayoutDialog();
+}
+
+CVGuiDialogPanel::~CVGuiDialogPanel()
+{
+    if (s_pDialogPanel == this)
+        s_pDialogPanel = nullptr;
 }
 
 // the window: the name of the NPC in a tab on the top right, under it the box with the
@@ -653,11 +660,34 @@ void CVGuiDialogPanel::OnMouseWheeled(int delta)
     Repaint();
 }
 
-void CVGuiDialogPanel::EndDialog()
+void CVGuiDialogPanel::EndDialog(bool notifyServer)
 {
     // HL2RPM: tell the server - actions that waited for the window to close run now (the NPC attacks...)
-    if (IsVisible())
+    if (notifyServer && IsVisible())
         engine->ClientCmd("dialog_closed\n");
+    // A pending tick must never advance dialog or reorient the camera after
+    // escape, a map change, or a quickload to a different conversation.
+    if (m_hSceneEntity.Get())
+    {
+        m_hSceneEntity->StopClientOnlyScene();
+        m_hSceneEntity->Remove();
+        m_hSceneEntity = NULL;
+    }
+    m_waitForSceneEnd = m_sceneWasPlaying = false;
+    m_autoClose = m_autoFaceActive = m_autoFaceNPC = m_pendingSpoil = false;
+    m_autoNextId = m_currentNodeId = m_entityEntIndex = -1;
+    m_entityName.Clear();
+    m_Line.Clear();
+    m_Speaker.Clear();
+    for (int i = 0; i < m_Options.Count(); ++i)
+    {
+        if (m_Options[i])
+        {
+            m_Options[i]->SetEnabled(false);
+            m_Options[i]->MarkForDeletion();
+        }
+    }
+    m_Options.RemoveAll();
     // Hide and release input capture
     SetVisible(false);
     SetKeyBoardInputEnabled(false);
@@ -686,6 +716,8 @@ void CVGuiDialogPanel::SetOptionDelay(float seconds)
 
 void CVGuiDialogPanel::OnTick()
 {
+    if (!IsVisible())
+        return;
     float now = gpGlobals ? gpGlobals->curtime : 0.0f;
 
     if (m_autoFaceActive)
@@ -965,6 +997,8 @@ void CVGuiDialogPanel::OnCommand(const char *command)
     // Intercept dialog_choose commands and forward to server explicitly
     if (command && Q_strnicmp(command, "dialog_choose", Q_strlen("dialog_choose")) == 0)
     {
+        if (!IsVisible())
+            return; // button message queued on the previous map
         Msg("CVGuiDialogPanel: OnCommand -> forwarding dialog_choose to server: %s\n", command);
         int flags = 0;
         const char *closing = strrchr(command, '"');
@@ -1180,6 +1214,22 @@ static void __Cmd_Dialog_Open_Payload(const CCommand &args)
 }
 
 static CUtlString s_DialogPayloadAccum;
+
+// The VGUI viewport outlives its level. Discard client-only UI before
+// the actor handles can be reused. This is *not* a completed dialog:
+// dialog_closed would flush deferred actions on the next server.
+class CDialogLifetime final : public CAutoGameSystem
+{
+public:
+    CDialogLifetime() : CAutoGameSystem("CDialogLifetime") {}
+    void LevelShutdownPreEntity() override
+    {
+        s_DialogPayloadAccum.Clear();
+        if (s_pDialogPanel && s_pDialogPanel->IsVisible())
+            s_pDialogPanel->EndDialog(false);
+    }
+};
+static CDialogLifetime s_DialogLifetime;
 
 static void __Cmd_Dialog_Open_Payload_Begin(const CCommand &args)
 {
