@@ -202,7 +202,7 @@ def court(m):
     for x0, x1, y0, y1 in ((-621, 1140, -184, -24), (-621, -484, -720, -184),
                            (1000, 1140, -720, -184), (-621, 1140, -846, -720),
                            (799, 1000, -720, -615)):
-        b((x0, y0, 145), (x1, y1, UP), sides(CONC, bottom=WASH, top=STONEWARE))
+        b((x0, y0, 145), (x1, y1, UP), sides(CONC, bottom=WASH, top=Surface(SLABS, .22, .22)))
     stairs(m, "y", -295, -615, 840, 978, 0, UP, 20, decking=IRONSTEP, handrail=848, outer=True, overlap=7, square_ends=True)
     rail(m, "y", -295, -615, 970, 4, UP+4, posts=5, color=IRON, wood=False)
     for axis, u, v, at, posts in (("x", -478, 995, -178, 12), ("y", -714, -178, -490, 5),
@@ -286,6 +286,7 @@ def joinery(m):
     # Worn brass push on the jamb beside Malin's door.
     t((829, -31, 209), (842, -24, 230), PINE)
     m.entity("func_button", (835, -33, 219), targetname="ls_call", wait=1, sounds=0,
+             events=[out("OnPressed", "ls_knock1", "PlaySound")],
              spawnflags=1025, children=[m.brush((831, -35, 214), (839, -31, 224), ZINC)])
     m.finish()
 
@@ -296,8 +297,8 @@ def commons(m):
         t((x0, y0, 0), (x1, y1, 13), STONE)
     t((-117, -585, 0), (48, -438, 9), "nature/dirtfloor001a")
     m.prop("props_foliage/tree_deciduous_01a", (-32, -511, 8), 17)
-    t((143, 391, 40), (204, 569, 44), TIMBER)
-    t((962, 214, 39), (1017, 540, 43), STEEL)
+    t((151, 391, 40), (191, 569, 44), TIMBER)
+    t((969, 214, 39), (1004, 540, 43), STEEL)
     enamel(m, "porter", (155, 478, 124), "west", 105, 22, thickness=7)
     enamel(m, "gallery", (-133, 320, 79), "east", 96, 22, thickness=5)
     enamel(m, "cant", (751, -35, 128), "south", 84, 18, thickness=11)
@@ -318,7 +319,7 @@ def lodge(m):
     t((154, 398, 44), (168, 562, 46), PINE)
     for z in (55, 88):
         for y in (398, 562):
-            t((145, y-3, z), (160, y+3, z+3), IRON)
+            t((151, y-3, z), (160, y+3, z+3), IRON)
     # Cabinet of two dozen pigeonholes on the far wall, under the list
     # of allocations. Some slots have telegrams awaiting collection.
     t((398, 426, 42), (411, 565, 119), PINE)
@@ -332,7 +333,7 @@ def lodge(m):
     for y in (378, 584):
         t((138, y-4, 0), (162, y+4, 6), TIMBER)
         t((155, y-3, 6), (162, y+3, 38), TIMBER)
-    for x in (214, 335):
+    for x in (237, 335):
         t((x-4, 221, 43), (x+4, 248, 111), PINE)
     t((226, 223, 43), (344, 248, 47), TIMBER)
     for z in (0, 160):
@@ -346,8 +347,8 @@ def lodge(m):
         t((-165, y-3, 0), (-133, y+3, 119 if y < 190 else 130), PLASTER)
     for y in (250, 565):
         t((-138, y-5, 133), (162, y+5, 142), LIME)
-    t((-678, 596, 0), (-162, 650, 56), TIMBER)
-    t((-678, 588, 54), (-162, 650, 59), PINE)
+    t((-676, 596, 0), (-162, 650, 56), TIMBER)
+    t((-676, 588, 54), (-162, 650, 59), PINE)
     # Fluted surround and the lower mail slot on the return table.
     t((259, 200, 0), (310, 224, 44), PINE)
     t((251, 194, 43), (318, 223, 47), TIMBER)
@@ -388,18 +389,19 @@ def canteen(m):
     loose(m, JUNK+"garbage_milkcarton002a", (541, 264, 41), 28)
     loose(m, HOUSE+"pot02a", (560, 298, 35), 29)
     loose(m, JUNK+"garbage_metalcan002a", (556, 319, 37), 6)
-    t((817, 210, 0), (831, 451, 4), BASE)
-    rail(m, "y", 218, 443, 824, 4, posts=4, wood=False)
+    for a, b in ((162, 277), (443, 544)):
+        t((817, a-4, 0), (831, b+4, 4), BASE)
+        rail(m, "y", a, b, 824, 4, posts=3, wood=False)
     for y in (223, 450, 528):
         t((968, y-4, 42), (1002, y+4, 111), IRON)
     t((981, 228, 97), (996, 526, 111), STEEL)
     for y in (298, 304, 415, 421):
         t((982, y-1, 43), (985, y+1, 97), IRON)
-    for x in (949, 960):
+    for x in (962, 967):
         t((x-2, 231, 41), (x+2, 532, 44), ZINC)
     for y in (239, 390, 522):
-        t((945, y-3, 34), (981, y+3, 37), STEEL)
-        t((945, y-3, 37), (951, y+3, 41), STEEL)
+        t((959, y-3, 34), (981, y+3, 37), STEEL)
+        t((959, y-3, 37), (964, y+3, 41), STEEL)
     enamel(m, "return_tray", (975, 492, 119), "west", 69, 17, thickness=6)
     enamel(m, "staff", (976, 119, 123), "west", 85, 19, thickness=5)
     m.finish()
@@ -420,7 +422,7 @@ def canteen(m):
     loose(m, JUNK+"cardboard_box002a", (1144, 95, 12), 2)
     for y in (469, 483, 497):
         loose(m, JUNK+"garbage_coffeemug001a", (987, y, 46), y)
-    fixed(m, CITY+"metalpot001a", (1001, 268, 50), 106)
+    fixed(m, CITY+"metalpot001a", (989, 268, 50), 106)
     t((1116, 328, 99), (1176, 408, 106), STEEL)
     t((1129, 339, 106), (1176, 397, 117), ZINC)
     t((1140, 354, 117), (1175, 385, 144), STEEL)
@@ -473,6 +475,8 @@ def upstairs(m):
     loose(m, JUNK+"metalbucket01a", (-370, 168, 168), -1)
     loose(m, JUNK+"metalbucket01a", (-398, 155, 168), 61)
     enamel(m, "wash", (-233, 108, 278), "east", 82, 16, thickness=6)
+    m.entity("infodecal", (305, 471, UP+1), texture="decals/decalrug004a")
+    m.entity("infodecal", (635, 353, UP+80), texture="decals/decal_posters006a")
     m.finish()
 
 
@@ -591,6 +595,46 @@ def drying_yard(m):
     loose(m, JUNK+"wood_pallet001a", (501, -794, 6), 5)
     m.finish()
 
+def wear(m):
+    # The boiler wash, public notices, doorstep mats and the runner
+    # under Malin's feet have different causes. Keep the workbench and
+    # the silhouette of the stair free of competing detail.
+    for pt, tex in (((1, 565, 1), "decalrug005a"), ((748, 564, 1), "decalrug005a"),
+                    ((111, 649, 74), "decal_posters001a"), ((434, 562, 84), "decal_posters003a"),
+                    ((-549, 649, 118), "decal_signfire002a"), ((-463, 649, 212), "decal_posters005a"),
+                    ((-287, -25, 67), "decalgraffiti005a"), ((-620, -626, 59), "decalgraffiti007a"),
+                    ((-182, -25, 216), "decal_posters002a"), ((378, -25, 53), "decalconcretedrain002a"),
+                    ((273, -845, 220), "decal_posters001a"), ((798, 236, 161), "decalrug001a"),
+                    ((869, 522, 161), "decalrug003a"), ((977, 386, 238), "decal_posters001a")):
+        m.entity("infodecal", pt, texture="decals/"+tex)
+
+    # The stair light switch and the small electrical cupboard share
+    # the same conduit.
+    t = m.trim
+    t((-140, 186, 51), (-128, 201, 73), IRON)
+    t((-137, 192, 73), (-133, 195, 141), STEEL)
+    t((-129, 188, 58), (-126, 198, 67), ZINC)
+    for z in (136, 141):
+        t((-138, 5, z-2), (401, 9, z), IRON)
+    t((659, 646, UP), (1175, 650, UP+8), PINE)
+    m.finish()
+
+def signals(m):
+    # The first tap is physical. The address on the back of the cart
+    # book gives the caller the rhythm for the second tap.
+    for i in (1, 2):
+        m.entity("ambient_generic", (832, -37, 219), targetname=f"ls_knock{i}",
+                 message=f"physics/wood/wood_box_impact_soft{i}.wav", health=10, pitch=86,
+                 pitchstart=86, radius=745, spawnflags=16 | 32)
+    m.entity("ambient_generic", (-356, 137, 192), targetname="ls_water",
+             message="ambient/water/drip_loop1.wav", health=6, pitch=101, pitchstart=101,
+             radius=285, spawnflags=16)
+    # The residents collect the first water. The baskets appear under
+    # the sinks only once the block is back on the main.
+    for x in (-428, -521):
+        fixed(m, JUNK+"plasticbucket001a", (x, 141, 166), 27, name="ls_buckets",
+              StartDisabled=1, solid=0)
+
 def lighting(m):
     m.entity("light_environment", (53, -367, 538), angles="0 142 0", pitch=-47,
              _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
@@ -665,6 +709,8 @@ def landing_c():
     upstairs(m)
     flat(m)
     drying_yard(m)
+    wear(m)
+    signals(m)
     lighting(m)
     routes(m)
     return m

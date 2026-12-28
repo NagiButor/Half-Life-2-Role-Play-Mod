@@ -230,15 +230,15 @@ def machinery(m):
              events=[out("OnPressed", "pw_spindle", "Open"),
                      out("OnPressed", "pw_leak", "TurnOff", delay=.69),
                      out("OnPressed", "pw_hiss", "StopSound", delay=.81)])
-    m.entity("env_steam", (777, -464, -72), targetname="pw_leak", angles="-27 68 0",
-             InitialState=1, Type=0, SpreadSpeed=10, Speed=100, StartSize=5,
-             EndSize=21, JetLength=81, Rate=19, rendercolor="186 199 203", renderamt=82,
+    m.entity("env_steam", (764, -458, -75), targetname="pw_leak", angles="-54 45 0",
+             InitialState=1, Type=0, SpreadSpeed=8, Speed=105, StartSize=4,
+             EndSize=18, JetLength=104, Rate=33, rendercolor="171 225 254", renderamt=171,
              RollSpeed=5)
     m.entity("ambient_generic", (777, -445, -76), targetname="pw_hiss",
              message="ambient/levels/canals/waterleak_loop1.wav", health=6,
              pitch=100, pitchstart=100, radius=526, spawnflags=0)
     m.prop(CITY+"light_cagelight01_on", (715, -522, -2), 90, solid=0)
-    m.lamp((740, -453, -18), WARM, 157, 227)
+    m.lamp((740, -453, -18), NEUTRAL, 143, 227)
     m.finish()
 
 
@@ -326,12 +326,42 @@ def duty_room(m):
     for y in (-364, -201):
         t((-284, y-6, 0), (-223, y+6, 39), STEEL)
     t((-287, -375, 37), (-216, -190, 42), TIMBER)
-    m.prop(PIPE+"valvewheel002", (-244, -227, 42), 31, kind="physics", spawnflags=1)
+    m.prop(PIPE+"valvewheel002", (-244, -227, 45), 31, solid=0)
     m.prop(CITY+"powerbox_damaged", (-288, -308, 49), solid=0, kind="dynamic_override")
     t((-269, -369, 43), (-262, -201, 49), IRON)
     m.prop(CITY+"light_cagelight01_on", (-288, -247, 113), solid=0)
     m.lamp((-236, -240, 97), PUBLIC, 68, 168)
     m.finish()
+
+def spares(m):
+    # A drop-front bin under the centre contactor. The pinion itself
+    # is a saved inventory reference so it cannot respawn with the BSP.
+    t = m.trim
+    t((550, 321, LOW), (609, 367, -94), NAVY)
+    t((547, 309, -94), (612, 370, -90), STEEL)
+    t((547, 344, -90), (612, 357, -74), IRON)
+    for x in (548, 609):
+        t((x-1, 310, -90), (x+2, 344, -84), ZINC)
+    for h in (-114, -103):
+        t((553, 318, h-4), (606, 321, h+4), STEEL)
+        t((567, 315, h-1), (590, 318, h+1), IRON)
+    enamel(m, "tie", (579, 342, -82), "south", 36, 10)
+    t((541, 361, -53), (554, 398, -39), STEEL)
+    m.prop(CITY+"light_cagelight01_on", (547, 360, -44), 270, solid=0)
+    m.lamp((557, 322, -61), WARM, 65, 173)
+    m.finish()
+    # Keep the duty ledger and the measuring tools by the shutter.
+    for name, at, yaw in (("props_junk/garbage_coffeemug001a", (-404, 141, 44), 6),
+                          (CITY+"tools_wrench01a", (-249, -337, 43), -63),
+                          (CITY+"tools_pliers01a", (-243, -307, 43), 50)):
+        m.prop(name, at, yaw, kind="physics", spawnflags=1)
+    m.prop(LAB+"clipboard", (-428, 131, 41), -10, kind="dynamic_override", solid=0)
+    m.prop(LAB+"binderblue", (-436, 121, 41), -2, kind="physics", spawnflags=1)
+    m.prop("props_junk/trashbin01a", (-354, 91, 20), 26, kind="dynamic_override")
+    m.prop(CITY+"gasmeterpipes001a", (-531, 368, 66))
+    for at, name in (((-455, 56, 93), "decal_posters001a"), ((-287, -141, 90), "decal_signfire001a"),
+                     ((811, -521, -35), "decalconcretedrain002a"), ((-395, 330, 1), "decalrug005a")):
+        m.entity("infodecal", at, texture="decals/"+name)
 
 
 def setup(m):
@@ -371,5 +401,6 @@ def pumping_station():
     machinery(m)
     switchboard(m)
     duty_room(m)
+    spares(m)
     setup(m)
     return m
