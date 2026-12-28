@@ -12,6 +12,7 @@
 #include "cbase.h"
 #include "igamesystem.h"
 #include "weather/c_weather_system.h"
+#include "deferred/deferred_probe_bake.h"
 #include "materialsystem/imaterialsystem.h"
 #include "materialsystem/materialsystem_config.h"
 #include "filesystem.h"
@@ -290,6 +291,22 @@ public:
 		if ( gpGlobals->realtime < m_flNextTime )
 			return;
 
+		// Captures settle in frames. Under load the timer can expire
+		// before the GPU has returned all six faces. Don't change the
+		// clock, camera or probe until the current readback completes.
+		if ( DeferredProbe_Pending() && m_iStep >= 0 && m_iStep < s_TourSteps.Count() &&
+			 V_stristr( s_TourSteps[m_iStep].pszCommands, "r_deferred_capture_probe " ) )
+		{
+			if ( !m_bWaitingForCube )
+				Msg( "[tour] waiting for cubemap at step %d\n", m_iStep );
+			m_bWaitingForCube = true;
+			if ( gpGlobals->realtime - m_flNextTime < 30.0f )
+				return;
+
+			Warning( "[tour] cubemap timed out at step %d\n", m_iStep );
+			engine->ClientCmd_Unrestricted( "r_deferred_capture_probe cancel" );
+		}
+		m_bWaitingForCube = false;
 		const float flStep = Max( 1.0f, cl_weather_tour_step.GetFloat() );
 
 		// screenshot first, move on a moment later: the capture happens at the end of a
@@ -428,6 +445,7 @@ public:
 	int m_nOverBudget = 0;
 	CUtlVector<float> m_FrameTimes;
 	bool m_bShotTaken = false;
+	bool m_bWaitingForCube = false;
 	bool m_bFlashFired = false;
 };
 

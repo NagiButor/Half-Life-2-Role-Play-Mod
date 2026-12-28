@@ -2880,6 +2880,11 @@ CON_COMMAND_F( r_deferred_capture_probe, "Offline linear HDR cubemap. x y z slot
 	Warning( "[pcc-bake] No env_cubemap at requested coordinates.\n" );
 }
 
+bool DeferredProbe_Pending()
+{
+	return s_DeferredCapture.index >= 0;
+}
+
 bool DeferredProbe_BeginFace( CViewSetup &view, bool hdr )
 {
 	DeferredCubeCapture &c = s_DeferredCapture;
