@@ -63,14 +63,14 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
-    offset = 3 if outer else 0
+    offset = 1 if outer else 0
     for v in (left-offset, right+offset):
         m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)
     # A ramp from the first nosing to the last avoids a bumpy camera.
     clip = [(start, z0-2), (end-run, z1-2), (end-run, z1), (start, z0+rise)]
     m.detail.append(m.prism(plane, clip, left, right, CLIP))
     if handrail is not None:
-        rail(m, axis, start, end, handrail, z0+4, z1+4, 4)
+        rail(m, axis, start, end, handrail, z0+4, z1+4, 4, wood=not outer)
     m.finish()
 
 
@@ -113,3 +113,18 @@ def skyline(m, city_east=0, city_north=0, floor=0):
     ):
         m.prop("props_buildings/"+model, xyz(x, y, z), yaw, solid=0,
                disableshadows=1, disableselfshadowing=1)
+    # The broadcast mast is a fixed bearing across the station quarter.
+    # Its base remains beyond the tenements, visible from both cells.
+    m.prop("props_radiostation/radio_antenna01_skybox", xyz(-152, -491, 1),
+           128, solid=0, disableshadows=1, disableselfshadowing=1)
+    for y in (-160, -109, -51):
+        m.prop("props_buildings/row_res_2", xyz(242, y, -5), -90, solid=0,
+               disableshadows=1, disableselfshadowing=1)
+    for u in (-1, 1):
+        x0, x1 = sorted((150*u, 310*u))
+        m.structural(xyz(x0, -130, 11), xyz(x1, -111, 14), SLAB, 32)
+        for y in (-130, -112):
+            m.trim(xyz(x0, y, 14), xyz(x1, y+1, 17), IRON)
+        for x in range(x0+32, x1, 40):
+            m.trim(xyz(x, -125, -15), xyz(x+4, -116, 11), SLAB)
+    m.finish()

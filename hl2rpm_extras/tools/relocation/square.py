@@ -11,6 +11,8 @@ from __future__ import annotations
 from architecture import District, Surface, fit, sides, out, vec, ND, SKY, CLIP
 from civic import enamel, rail, stairs, skyline
 from doorways import portal
+from terez import control, ramp
+from canal import substation
 from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT
 from hall import landing, head, DATUM, SIDE_AXIS
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
@@ -67,9 +69,15 @@ def perimeter(m):
             m.trim((-2112, y-4, LANE+1), (2112, y+4, LANE+1.5), IRON)
             m.trim((-2112, y-2, LANE+1.5), (2112, y+2, LANE+2), STEEL)
     # Traces of the old zebra crossing. One end lands on the island.
-    for i in range(11):
-        y = -1302+i*34
-        m.trim((-51, y, LANE+2), (82, y+16, LANE+2.5), sides(top=WHITE))
+    # Paint follows the raised track bed, stopping either side of the steel rails.
+    for a, c, height in ((-1331, -1278, 0), (-1278, -1254, 1), (-1246, -1192, 1),
+                         (-1184, -1160, 1), (-1160, -1112, 0), (-1112, -1088, 1),
+                         (-1080, -1026, 1), (-1018, -994, 1), (-994, -941, 0)):
+        for i in range(11):
+            y = -1302+i*34
+            lo, hi = max(a, y), min(c, y+16)
+            if hi-lo >= 2:
+                m.trim((-51, lo, LANE-1), (82, hi, LANE+height+.25), sides(top=WHITE))
     m.finish()
 
 
@@ -239,15 +247,7 @@ def streets(m):
     b((-1006, 936, WALK), (-992, NORTH, 279), BRICK)
     b((992, 976, WALK), (1100, NORTH, 279), BRICK)
     b((-2400, 980, WALK), (-2180, NORTH, 315), BRICK)
-    b((-268, -2212, LANE), (268, -2156, 152), CONC)
-    b((-416, -2236, WALK), (-242, -1788, 241), BRICK)
-    b((242, -2236, WALK), (430, -1788, 271), BRICK)
-    b((-280, -2157, 147), (274, -1831, 181), BASE)
-    t((-224, -2156, LANE), (224, -2151, 124), Surface("metal/metaldoor032a", .4, .33))
-    for x in (-222, 0, 222):
-        t((x-6, -2156, LANE), (x+6, -2138, 137), STEEL)
-    t((-242, -2155, 121), (242, -2137, 143), BRICK)
-    m.finish()
+    substation(m, LANE, WALK)
 
 
 def bridge(m):
@@ -281,9 +281,8 @@ def bridge(m):
                 rail(m, "x", prev+2, lo-2, y, DECK+10, posts=(lo-prev)//102+1, wood=False)
             prev = hi
         m.finish()
-    for a, c in ((WEST, -1851), (1851, EAST)):
-        b((a, 117, DECK), (c, 436, 366), BASE, 32)
-        t((a, 110, 355), (c, 441, 374), CONC)
+    control(m, DECK)
+    ramp(m, DECK)
     for i in range(-10, 11):
         t((i*153-31, 274, DECK), (i*153+31, 280, DECK+.75), sides(top=WHITE))
     m.finish()
@@ -458,6 +457,7 @@ def initial_paths(m):
             m.node(x, y, WALK+5)
     for y in (-1498, -1710, -1902, -2086):
         m.node(0, y, LANE+5)
+    m.node(112, -2076, LANE+6)
 
 
 def setting(m):
