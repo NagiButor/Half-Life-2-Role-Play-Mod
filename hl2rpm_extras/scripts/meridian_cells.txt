@@ -12,6 +12,8 @@
 			"rpm_t02" "c27_centre"
 			"rpm_t03" "c27_apartments"
 			"rpm_t09" "c27_industrial"
+			"rpm_d_baggage" "c27_luggage"
+			"rpm_d_sorting" "c27_luggage"
 		}
 	}
 	"c27_centre"
@@ -194,6 +196,16 @@
 		{
 			"rpm_t24" "c27_quarantine"
 			"rpm_t25" "c27_danube_flats"
+		}
+	}
+	"c27_luggage"
+	{
+		"x" "-30229"
+		"y" "4199"
+		"links"
+		{
+			"rpm_d_baggage" "c27_station"
+			"rpm_d_sorting" "c27_station"
 		}
 	}
 	"rpm_gate_station"

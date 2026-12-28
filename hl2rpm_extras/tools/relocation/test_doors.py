@@ -1,0 +1,61 @@
+"""Regression checks for both sides of the West Station doors."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from build_campaign import MAPS
+from doorways import atlas
+
+
+class Doors(unittest.TestCase):
+    def test_compiled_sources_agree_with_atlas(self):
+        graph = atlas()
+        checked = 0
+        for cell, spec in graph["cells"].items():
+            name = spec["map"]
+            if name not in MAPS:
+                continue
+            room = MAPS[name]()
+            room.finish()
+            for link in spec["links"]:
+                if graph["links"][link["id"]]["kind"] != "interior":
+                    continue
+                self.assertIn(link["to"], MAPS)
+                lm = link["landmark"]
+
+                def ent(kind, suffix=""):
+                    entities = [e for e in room.entities if f'"classname" "{kind}"' in e
+                                and f'"targetname" "{lm}{suffix}"' in e]
+                    self.assertEqual(len(entities), 1, (name, lm, kind))
+                    return entities[0]
+
+                x, y = link["xy"]
+                self.assertIn(f'"origin" "{x} {y} 48"', ent("info_landmark"))
+                ent("trigger_transition")
+                mark = ent("info_target", "_entry")
+                self.assertRegex(mark, r'"origin" "-?\d+ -?\d+ 5"')
+                self.assertRegex(mark, r'"angles" "0 (?:0|90|180|270) 0"')
+                travel = ent("trigger_changelevel", "_travel")
+                self.assertIn(f'"landmark" "{lm}"', travel)
+                self.assertIn(f'"map" "{link["to"]}"', travel)
+                self.assertIn('"spawnflags" "2"', travel)
+                self.assertIn(f'"OnPressed" "{lm}_travel,ChangeLevel,', ent("func_button", "_use"))
+                checked += 1
+        self.assertGreaterEqual(checked, 4)
+
+    def test_luggage_is_standalone_and_repeatable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            f = Path(folder, "c27_luggage.vmf")
+            first = MAPS["c27_luggage"]().write(f)
+            text = f.read_text(encoding="ascii")
+            self.assertEqual(text.count('"classname" "info_player_start"'), 1)
+            self.assertEqual(text.count('"targetname" "lg_left_case"'), 1)
+            self.assertEqual(text.count('"targetname" "lg_vial"'), 1)
+            self.assertNotIn("rpm_gate_", text)
+            self.assertGreater(first["nodes"], 0)
+            self.assertEqual(first, MAPS["c27_luggage"]().write(f))
+            self.assertEqual(text, f.read_text(encoding="ascii"))
+
+
+if __name__ == "__main__":
+    unittest.main()

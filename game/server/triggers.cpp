@@ -1843,7 +1843,8 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	// If we're debugging, don't actually change level
 	if ( g_debug_transitions.GetInt() == 0 )
 	{
-		HL2RPMSaveSystem()->BeginLevelTransition( st_szNextMap, st_szNextSpot, this );
+		if ( !HL2RPMSaveSystem()->BeginLevelTransition( st_szNextMap, st_szNextSpot, this ) )
+			m_bTouched = false;
 	}
 	else
 	{

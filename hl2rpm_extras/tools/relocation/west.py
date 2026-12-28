@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from architecture import (District, Surface, fit, sides, out, vec, ND, SKY,
                           CLIP, NPC_CLIP, BLACK, TRIGGER)
+from doorways import portal
 from civic import enamel, rail, stairs, skyline
 import math
 
@@ -134,7 +135,7 @@ def iron_and_glass(m):
         for length in (120, 256, 392, 524):
             x = s * length
             hi = pitch(x)
-            t((x-4, -522, hi-10), (x+4, 1546, hi+6), IRON)
+            t((x-4, -522, hi-10), (x+4, 1546, hi+14), IRON)
         for x0, x1, finish in [(0, 120, ZINC), (120, 524, GLAZING), (524, 590, ZINC)]:
             l, r = pair(s, x0, x1)
             lo, hi = pitch(l)+6, pitch(r)+6
@@ -195,7 +196,14 @@ def side_arcades(m):
                 t((a, mid-98, 31), (c, mid+98, 40), STONE)
                 a, c = pair(s, 588, 600)
                 t((a, y, 0), (c, y+256, 19), RUBBLE)
-            elif mid != -384:
+            elif mid == 128 and s < 0:
+                b((-640, 66, 0), (-624, 190, 128), BRICK)
+                for a, c in ((66, 71), (185, 190)):
+                    t((-624, a, 0), (-600, c, 128), ASHLAR)
+                t((-624, 71, 118), (-600, 185, 128), ASHLAR)
+                portal(m, "station", "baggage", "east", distance=125)
+                m.lamp((-553, 123, 96), WARM, 93, 186)
+            elif mid == 128:
                 a, c = pair(s, 627, 636)
                 t((a, mid-64, 0), (c, mid+64, 129), NAVY)
             m.finish()
@@ -335,6 +343,7 @@ def gallery_stairs(m):
     b((-600, -964, 202), (-576, -512, 326), ASHLAR)
     t((-832, -534, 183), (-700, -496, 202), sides(IRON, top=TILES))
     stairs(m, "y", -846, -534, -828, -704, 0, 202, 26, handrail=-714)
+    portal(m, "station", "sorting", "east", narrow=True, label="parcels", distance=121)
     # Flank the service opening in heavier stone than the public doors.
     for y in (-857, -955):
         t((-574, y-6, 0), (-548, y+6, 141), STONE)
@@ -429,7 +438,7 @@ def checkpoint(m):
     m.finish()
     # Permanent service booth and reader. A second mechanism controls the
     # central wicket, with a clear passage of 98 HU when it is retracted.
-    m.prop(gate+"combine_booth_short01a", (119, -426, 1), 90)
+    m.prop(gate+"combine_booth_short01a", (123, -350, 1), -90)
     t((54, -459, 0), (176, -427, 128), steel)
     t((-149, -460, 0), (-61, -388, 123), steel)
     t((-155, -462, 119), (-59, -377, 129), cheek)
@@ -441,8 +450,7 @@ def checkpoint(m):
         m.prop(gate+"combine_barricade_bracket01b", (u, -411, 89), 90, solid=0)
     t((-174, -477, 129), (181, -413, 152), steel)
     t((-88, -444, 152), (91, -399, 167), cheek)
-    t((-64, -416, 119), (64, -404, 149),
-      sides(IRON, north=fit("props/sign_trainstation02", 128, 64)))
+    enamel(m, "inspection", (0, -403, 137), "north", 121, 31, thickness=12)
     solids = [m.brush((-50, -452, 1), (50, -443, 24), cheek),
               m.brush((-50, -452, 102), (50, -443, 125), cheek),
               m.brush((-50, -448, 24), (50, -446, 102), sides(north=wire, south=wire))]
@@ -452,9 +460,15 @@ def checkpoint(m):
              movedir="0 0 0", lip=-7, speed=127, wait=-1, dmg=0, spawnflags=0,
              noise1="Doors.Move4", noise2="Doors.FullClose4")
     # The release behind the desk remains accessible on a return trip.
+    t((-98, -369, 30), (-80, -350, 40), steel)
+    t((-94, -354, 0), (-84, -342, 34), cheek)
     m.prop(gate+"combine_interface001a", (-89, -346, 0), 89, solid=6)
-    m.prop(gate+"combine_light001a", (132, -390, 125), 90, solid=0)
-    m.lamp((117, -314, 111), (169, 212, 246), 139, 215)
+    m.prop(gate+"combine_light001a", (122, -373, 127), 90, solid=0)
+    m.lamp((125, -293, 98), (169, 212, 246), 184, 221)
+    m.lamp((121, -364, 76), PUBLIC, 56, 128)
+    m.lamp((-88, -310, 91), PUBLIC, 74, 164)
+    m.prop("props_c17/light_domelight02_on", (0, -488, 181), solid=0)
+    m.lamp((0, -495, 123), WARM, 145, 243)
     m.lamp((-345, -417, 96), PUBLIC, 86, 157)
     m.prop("props_c17/light_domelight02_on", (-345, -420, 163), 0, solid=0)
     m.finish()
@@ -468,6 +482,59 @@ def checkpoint(m):
         for s in (-1, 1):
             t((s*35-10, y, 1), (s*35+10, y+3, 1.5), WHITE)
     m.finish()
+
+
+
+def platform_safety(m):
+    # The mail track has no end platform. A low service stair beside the
+    # buffers lets a passenger who jumps the rail get back up unaided.
+    rail(m, "x", 220, 372, -10, 1, posts=3, wood=False)
+    for x in (218, 375):
+        rail(m, "y", -9, 137, x, 2, posts=3, wood=False)
+    m.trim((235, 67, -64), (358, 106, -54), STEEL)
+    stairs(m, "y", 106, 190, 239, 354, -54, 2, 7, decking="metal/metalfloor007a")
+    m.trim((222, 190, -9), (370, 217, 2), STEEL)
+    m.finish()
+    # Keep the service path below the tracks for scenery and maintenance.
+    # The buffers, rolling stock and platform already stop the player.
+    for s in (-1, 1):
+        a, c = pair(s, 224, 368)
+        top = 91 if s > 0 else -19
+        m.trim((a, 218, -80), (c, 1968, top), CLIP)
+        m.trim((a, 218, -80), (c, 1968, top+2), NPC_CLIP)
+    m.finish()
+
+
+def paths(m):
+    # Walkable lines on each platform, with a node on either side of
+    # every moving barrier. The loft and the service stair are continuous.
+    for y in (-36, -192, -322):
+        xs = [-490, -342, -168, 0, 283, 494]
+        if y == -192:
+            xs += [152]
+        for x in xs:
+            m.node(x, y, 8)
+    for x in (-478, -119, 119, 481):
+        for y in (127, 323, 578, 831, 1070, 1306, 1471):
+            m.node(x, y, 6)
+    for x in (-345, 0, 342):
+        m.node(x, -554, 6)
+    for y in (-644, -798, -915, -1062):
+        for x in (-352, -80, 129, 354):
+            m.node(x, y, 6)
+    m.node(-498, -909, 6)
+    m.node(-662, -904, 6)
+    m.node(-781, -896, 6)
+    for y, h in ((-817, 26), (-741, 77), (-654, 130), (-578, 179)):
+        m.node(-773, y, h+9)
+    for x in range(-759, 644, 169):
+        m.node(x, -454, 208)
+    m.node(646, -454, 208)
+    m.node(756, -454, 159)
+    m.node(878, -454, 110)
+    m.node(878, -344, 110)
+    m.node(756, -344, 69)
+    m.node(641, -344, 6)
 
 
 def rolling_stock(m):
@@ -672,6 +739,8 @@ def western_station():
     side_arcades(m)
     concourse(m)
     rolling_stock(m)
+    platform_safety(m)
+    paths(m)
     environment(m)
     clock_end(m)
     station_lighting(m)

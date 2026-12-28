@@ -56,12 +56,10 @@ def project(layout: dict) -> dict:
         if any(abs(d) >= limit for d in local) or any(abs(x) > 2**23 for x in rect):
             raise ValueError(f"Out of bounds on {name}")
         cells[name] = dict(map=bsp, origin=origin, local_bounds=local, links=[])
-    for edge in layout["transitions"]:
-        key, a, b = (symbol(edge[k]) for k in ("id", "a", "b"))
+
+    def connect(key, a, b, point, kind):
         if key in links or a not in cells or b not in cells or a == b:
             raise ValueError(f"Invalid transition {key}")
-        x, y = edge["at"]
-        point = [lattice(d * units) for d in (x, y)]
         anchors = {}
         landmark = symbol("rpm_" + key)
         for start, end in ((a, b), (b, a)):
@@ -72,7 +70,41 @@ def project(layout: dict) -> dict:
                 raise ValueError(f"Landmark {key} outside {start}")
             anchors[start] = local
             info["links"].append(dict(id=key, to=cells[end]["map"], landmark=landmark, xy=local))
-        links[key] = dict(a=a, b=b, landmark=landmark, at=point, anchors=anchors, kind=symbol(edge["type"]))
+        links[key] = dict(a=a, b=b, landmark=landmark, at=point, anchors=anchors, kind=symbol(kind))
+
+    for edge in layout["transitions"]:
+        key, a, b = (symbol(edge[k]) for k in ("id", "a", "b"))
+        if key.startswith("d_"):
+            raise ValueError("The d_ prefix is reserved for discrete doorways")
+        x, y = edge["at"]
+        connect(key, a, b, [lattice(d * units) for d in (x, y)], edge["type"])
+
+    # Rooms share the parent's Hammer lattice. Their footprints may overlap
+    # the parent cell, and each exit may return to a different street door.
+    def hammer(values, n=2):
+        if (not isinstance(values, list) or len(values) != n
+                or any(type(v) is not int or abs(v) >= limit for v in values)):
+            raise ValueError(f"Expected {n} local Hammer coordinates, got {values!r}")
+        return values
+
+    for room in layout.get("interiors", []):
+        name, bsp, parent = (symbol(room[k]) for k in ("id", "bsp", "parent"))
+        if parent not in cells or name in cells or bsp in used or not room["entrances"]:
+            raise ValueError(f"Invalid interior {name}/{bsp}")
+        used.add(bsp)
+        bounds = hammer(room["bounds_hu"], 4)
+        if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+            raise ValueError(f"Non-positive dimensions for {name}")
+        outer = cells[parent]["origin"]
+        origin = [o + v for o, v in zip(outer, hammer(room["offset_hu"]))]
+        if any(abs(v + origin[i % 2]) > 2**23 for i, v in enumerate(bounds)):
+            raise ValueError(f"Out of bounds on {name}")
+        cells[name] = dict(map=bsp, origin=origin, local_bounds=bounds, links=[])
+        for door in room["entrances"]:
+            key = "d_" + symbol(door["id"])
+            symbol("rpm_" + key + "_entry")
+            point = [o + v for o, v in zip(outer, hammer(door["xy_hu"]))]
+            connect(key, parent, name, point, "interior")
     if not cells:
         raise ValueError("Empty world")
     reached = {next(iter(cells))}

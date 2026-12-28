@@ -10,10 +10,11 @@ import re
 import subprocess
 import time
 
+from luggage import left_luggage
 from west import western_station
 
 
-MAPS = {"c27_station": western_station}
+MAPS = {"c27_station": western_station, "c27_luggage": left_luggage}
 
 
 def check(stage, stdout):

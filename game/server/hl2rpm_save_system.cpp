@@ -1182,6 +1182,61 @@ struct MeridianTransition
 };
 static MeridianTransition s_CellTransition;
 
+// Discrete interiors opt in with an rpm_d_* landmark and a matching
+// info_target named <landmark>_entry on each side. Keep ordinary HL2
+// changelevels continuous, including entities crossing their PVS.
+static bool IsInteriorLink( const char *landmark )
+{
+	return landmark && !Q_strnicmp( landmark, "rpm_d_", 6 );
+}
+
+static CBaseEntity *InteriorEntry( const char *landmark )
+{
+	CFmtStr name( "%s_entry", landmark );
+	CBaseEntity *entry = NULL;
+	while ( ( entry = gEntList.FindEntityByName( entry, name.Access() ) ) != NULL )
+		if ( FClassnameIs( entry, "info_target" ) )
+			return entry;
+	return NULL;
+}
+
+static bool InteriorLanding( CBasePlayer *player, CBaseEntity *entry, Vector &landing )
+{
+	// Find a standing hull on the destination floor after restoring the
+	// room. Loose props or a wandering resident may now occupy the mark.
+	const Vector origin = entry->GetAbsOrigin();
+	const Vector mins = VEC_HULL_MIN;
+	const Vector maxs = VEC_HULL_MAX;
+	Vector front, right;
+	AngleVectors( QAngle( 0, entry->GetAbsAngles().y, 0 ), &front, &right, NULL );
+	const Vector2D choices[] = {
+		Vector2D( 0, 0 ), Vector2D( 40, 0 ), Vector2D( 0, 40 ), Vector2D( 0, -40 ),
+		Vector2D( 40, 40 ), Vector2D( 40, -40 ), Vector2D( 80, 0 ),
+		Vector2D( 72, 32 ), Vector2D( 72, -32 )
+	};
+	for ( int i = 0; i < ARRAYSIZE( choices ); ++i )
+	{
+		const Vector spot = origin + front * choices[i].x + right * choices[i].y;
+		trace_t tr;
+		if ( i )
+		{
+			// Never recover through a wall, railing or closed gate.
+			const Vector lift( 0, 0, 32 );
+			UTIL_TraceLine( origin + lift, spot + lift, MASK_PLAYERSOLID_BRUSHONLY, player, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+			if ( tr.startsolid || tr.fraction < 1.0f )
+				continue;
+		}
+		UTIL_TraceHull( spot, spot - Vector( 0, 0, 22 ), mins, maxs, MASK_PLAYERSOLID,
+			player, COLLISION_GROUP_PLAYER_MOVEMENT, &tr );
+		if ( !tr.startsolid && !tr.allsolid && tr.fraction < 1.0f && tr.plane.normal.z >= 0.7f )
+		{
+			landing = tr.endpos + Vector( 0, 0, 0.1f );
+			return true;
+		}
+	}
+	return false;
+}
+
 static void MeridianPrintPosition( const char *event, const Vector &local, CBasePlayer *player )
 {
 	MeridianCell cell;
@@ -1296,7 +1351,8 @@ void CHL2RPMSaveSystem::OnServerActivatePost()
 					GetTimecycle()->ResumeCellClock( s_CellTransition.hour, s_CellTransition.scale, s_CellTransition.dayLength );
 				if ( s_CellTransition.weather && GetWeatherEntity() )
 					GetWeatherEntity()->ResumeCellWeather();
-				MeridianPrintPosition( "enter", m_PendingPlayerState.origin, NULL );
+				if ( !IsInteriorLink( m_PendingLandmarkName.Get() ) )
+					MeridianPrintPosition( "enter", m_PendingPlayerState.origin, NULL );
 			}
 		}
 		s_CellTransition.active = false;
@@ -1344,6 +1400,30 @@ void CHL2RPMSaveSystem::OnClientActivePost( CBasePlayer *pPlayer )
 
 	// Stage restored map decals BEFORE ApplyPlayerStructToLivePlayer sends rpm_save_client_restored!
 	StageResolvedDecalsForClient();
+
+	if ( m_eActiveRestore == RESTORE_TRANSITION && IsInteriorLink( m_PendingLandmarkName.Get() ) )
+	{
+		CBaseEntity *entry = InteriorEntry( m_PendingLandmarkName.Get() );
+		Vector point;
+		if ( entry && InteriorLanding( pPlayer, entry, point ) )
+		{
+			m_PendingPlayerState.origin = point;
+			m_PendingPlayerState.absAngles.Init( 0, entry->GetAbsAngles().y, 0 );
+			m_PendingPlayerState.eyeAngles = m_PendingPlayerState.absAngles;
+			if ( sv_rpm_save_debug.GetBool() )
+				Msg( "[meridian] entry %s at %.1f %.1f %.1f yaw %.1f\n",
+					m_PendingLandmarkName.Get(), point.x, point.y, point.z, m_PendingPlayerState.eyeAngles.y );
+		}
+		else
+		{
+			Warning( "[meridian] %s entry blocked or missing, using the local player start\n", m_PendingLandmarkName.Get() );
+			m_PendingPlayerState.origin = pPlayer->GetAbsOrigin();
+			m_PendingPlayerState.absAngles = pPlayer->GetAbsAngles();
+			m_PendingPlayerState.eyeAngles = pPlayer->EyeAngles();
+		}
+		m_PendingPlayerState.velocity.Init();
+		MeridianPrintPosition( "enter", m_PendingPlayerState.origin, NULL );
+	}
 
 	// 1. Restore exact saved player position, angles, health, suit, weapons, and ammo
 	//    AFTER ::ClientActive -> pPlayer->Spawn() (EntSelectSpawnPoint) has completed!
@@ -3690,6 +3770,32 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	if ( !pPlayer || !pPlayer->IsAlive() )
 		return false;
 
+	if ( HasPendingRestore() )
+		return false;
+	char szCurBare[64], szNextBare[64];
+	NormalizeBareMapName( STRING( gpGlobals->mapname ), szCurBare, sizeof( szCurBare ) );
+	NormalizeBareMapName( pszNextMap, szNextBare, sizeof( szNextBare ) );
+
+	MeridianCell cell;
+	const bool linked = cell.Load( szCurBare, pszLandmarkName, szNextBare );
+	const bool interior = IsInteriorLink( pszLandmarkName );
+	if ( interior )
+	{
+		// A one-way/missing cell record would silently lose the clock and
+		// weather hand-off. Fail here, before dropping props or saving.
+		if ( !linked || !InteriorEntry( pszLandmarkName ) )
+		{
+			Warning( "[meridian] Missing reciprocal link or %s_entry for %s -> %s\n",
+				pszLandmarkName, szCurBare, szNextBare );
+			return false;
+		}
+		if ( !engine->IsMapValid( CFmtStr( "maps/%s.bsp", szNextBare ) ) )
+		{
+			Warning( "[meridian] Unavailable interior maps/%s.bsp\n", szNextBare );
+			return false;
+		}
+	}
+
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
 
 	// Sync world clock & weather into cross-level static snapshots before leaving
@@ -3714,12 +3820,19 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 
 	// Capture FCAP_ACROSS_TRANSITION entities (and exclude them from outgoing map snapshot so they don't duplicate!)
 	CUtlVector<EHANDLE> carriedHandles;
-	CollectTransitionCarriedEntities( pszLandmarkName, vecOldLandmark, carriedHandles, m_PendingTransitionCarried, m_PendingTransitionSymbols );
+	if ( interior )
+	{
+		// Bags on the counter and everyone waiting by the door belong to
+		// this room. Keep them in its snapshot. Inventory is saved below.
+		m_PendingTransitionCarried.RemoveAll();
+		m_PendingTransitionSymbols.Reset();
+	}
+	else
+	{
+		CollectTransitionCarriedEntities( pszLandmarkName, vecOldLandmark, carriedHandles, m_PendingTransitionCarried, m_PendingTransitionSymbols );
+	}
 
 	// Save outgoing map snapshot into m_SessionMapCache + SAVE/_session/<curMap>.rpmhl1
-	char szCurBare[64];
-	NormalizeBareMapName( STRING( gpGlobals->mapname ), szCurBare, sizeof( szCurBare ) );
-
 	CUtlBuffer outgoing;
 	if ( !WriteCurrentMapState( outgoing, &carriedHandles ) )
 	{
@@ -3746,14 +3859,10 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	m_PendingPlayerState.origin -= vecOldLandmark;
 	m_PendingPlayerState.vehiclePersistId = RPM_PERSIST_ID_INVALID; // Unless vehicle transition is explicitly wired
 
-	char szNextBare[64];
-	NormalizeBareMapName( pszNextMap, szNextBare, sizeof( szNextBare ) );
-
 	m_ePendingMode = PENDING_TRANSITION;
 	m_PendingTargetMap = szNextBare;
 	m_PendingLandmarkName = pszLandmarkName ? pszLandmarkName : "";
-	MeridianCell cell;
-	s_CellTransition.active = cell.Load( szCurBare, pszLandmarkName, szNextBare );
+	s_CellTransition.active = linked;
 	if ( s_CellTransition.active )
 	{
 		WorldClock_GetSnapshot( s_CellTransition.clock, s_CellTransition.hour, s_CellTransition.scale, s_CellTransition.dayLength );
