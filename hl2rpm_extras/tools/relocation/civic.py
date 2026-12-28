@@ -48,7 +48,7 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
-def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6):
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6, square_ends=False):
     """Flight with a continuous stringer and player clip over the nosings."""
     if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
         raise ValueError("Unsafe stair dimensions")
@@ -63,9 +63,20 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
-    offset = 1 if outer else 0
+    offset = 2 if square_ends else int(outer)
     for v in (left-offset, right+offset):
-        m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)
+        if square_ends:
+            # End a stringer against a masonry landing with a vertical
+            # cut. Keeping both arrises on the stair grid also prevents
+            # hairline BSP cuts at the nosings of a long iron flight.
+            for i in range(0, count, 5):
+                j = min(count, i+5)
+                a, h = start+run*i, z0+rise*i
+                b, k = start+run*j, z0+rise*j
+                line = [(a, h-6), (b, k-6), (b, k+5), (a, h+5)]
+                m.detail.append(m.prism(plane, line, v-2, v+2, IRON))
+        else:
+            m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)
     # A ramp from the first nosing to the last avoids a bumpy camera.
     clip = [(start, z0-2), (end-run, z1-2), (end-run, z1), (start, z0+rise)]
     m.detail.append(m.prism(plane, clip, left, right, CLIP))

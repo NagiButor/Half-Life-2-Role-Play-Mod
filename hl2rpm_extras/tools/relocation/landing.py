@@ -109,7 +109,8 @@ def north_wing(m):
           (765, 815, UP, 269), (913, 985, 200, 274), (1060, 1132, 200, 274)])
     # Porter, serving hall, scullery. Leave a 156 HU transverse route
     # behind the south row of windows so the block has no dead corridor.
-    painted = sides(WASH, east=SKIRT, west=SKIRT)
+    skirt = Surface(SKIRT, .28125, 144/512)
+    painted = sides(WASH, east=skirt, west=skirt)
     wall(m, "y", (-160, -138), 0, 650, 0, 144, painted,
          [(69, 165, 0, 112), (400, 550, 0, 126)])
     wall(m, "y", (162, 182), 0, 650, 0, 144, painted,
@@ -123,11 +124,13 @@ def north_wing(m):
 
     # Residents above the hall. Rooms open inwards so the gallery and
     # the staircase stay clear during a conversation at either door.
+    upper = Surface(SKIRT, .28125, 140/512, sy=UP*512/140)
+    painted = sides(WASH, east=upper, west=upper)
     wall(m, "y", (162, 178), 0, 650, UP, 300, painted,
          [(55, 160, UP, 274), (375, 425, UP, 269)])
     wall(m, "x", (217, 233), 178, 636, UP, 300, WASH)
     wall(m, "y", (636, 654), 0, 650, UP, 300, OCHRE)
-    wall(m, "x", (387, 403), 654, 1176, UP, 300, ROSE,
+    wall(m, "x", (387, 403), 654, 1176, UP, 300, Surface(ROSE, .29, 140/512, sy=UP*512/140),
          [(838, 932, UP, 272)])
     wall(m, "y", (-255, -239), 0, 210, UP, 300, WASH,
          [(68, 148, UP, 265)])
@@ -198,8 +201,8 @@ def court(m):
                            (1000, 1140, -720, -184), (-621, 1140, -846, -720),
                            (799, 1000, -720, -615)):
         b((x0, y0, 145), (x1, y1, UP), sides(CONC, bottom=WASH, top=STONEWARE))
-    stairs(m, "y", -315, -615, 840, 978, 0, UP, 20, decking=IRONSTEP, handrail=843, outer=True)
-    rail(m, "y", -315, -615, 975, 4, UP+4, posts=5, color=IRON, wood=False)
+    stairs(m, "y", -295, -615, 840, 978, 0, UP, 20, decking=IRONSTEP, handrail=848, outer=True, overlap=7, square_ends=True)
+    rail(m, "y", -295, -615, 970, 4, UP+4, posts=5, color=IRON, wood=False)
     for axis, u, v, at, posts in (("x", -478, 995, -178, 12), ("y", -714, -178, -490, 5),
                                    ("x", -486, 795, -726, 10), ("y", -726, -621, 805, 2),
                                    ("y", -608, -178, 1006, 4)):
@@ -328,7 +331,7 @@ def lighting(m):
         m.lamp((x+v[0], y+v[1], 104), WARM, 98, 280)
 
 def routes(m):
-    for x, y in ((0, 537), (0, 378), (0, 245), (0, 101), (0, -111),
+    for x, y in ((0, 537), (0, 378), (88, 307), (219, 307), (0, 245), (0, 101), (0, -111),
                  (-230, 480), (-209, 309), (-234, 114), (-464, 114),
                  (218, 135), (339, 135), (532, 126), (751, 121), (915, 123),
                  (747, 332), (765, 539), (913, 336), (908, 542),
@@ -340,7 +343,7 @@ def routes(m):
                  (-549, -498), (-550, -244), (-301, -527), (191, -527), (472, -531),
                  (717, -531)):
         m.node(x, y, 6)
-    for x, y in ((-185, 301), (-28, 452), (59, 278), (-21, 108), (-169, 103),
+    for x, y in ((-185, 301), (-28, 452), (92, 400), (59, 278), (-21, 108), (-169, 103),
                  (-390, 108), (-549, 109), (236, 105), (465, 111),
                  (-3, -103), (-257, -89), (-542, -102), (-545, -339), (-543, -535),
                  (-532, -776), (-303, -776), (-80, -776), (150, -776), (388, -776),
@@ -352,12 +355,12 @@ def routes(m):
                     (905, -341, 18), (905, -433, 72), (905, -532, 120),
                     (905, -609, 160)):
         m.node(x, y, h+6)
-    # Residents behind locked doors need their own navigation even
-    # before either room has been opened by the player.
-    for zone, places in (("dorm", ((240, 398), (419, 393), (552, 365))),
-                         ("flat", ((801, 75), (872, 262), (883, 480), (1055, 516)))):
-        for x, y in places:
-            m.node(x, y, UP+6, zone=zone)
+    # Keep a straight link either side of the door. Door state is
+    # checked at run time. Angled traces cut the jamb and can leave
+    # the whole room disconnected.
+    for x, y in ((240, 399), (419, 393), (552, 365), (801, 75),
+                 (872, 262), (883, 480), (1055, 516)):
+        m.node(x, y, UP+6)
 
 
 def landing_c():
