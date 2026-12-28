@@ -28,6 +28,9 @@ HEADER = struct.Struct("<4I6f5i4I")
 BSP_HEADER = 8 + 64 * 16 + 4
 COLUMNS = "step frames seconds fps p50_ms p95_ms p99_ms worst_ms over60".split()
 DLLS = ("client.dll", "server.dll", "game_shader_dx9.dll")
+# Test folders can inherit older loose content through the mod search path.
+# Pin these dependencies when available and compare them like shader binaries.
+RENDER_INPUTS = ("scripts/hl2rpm_pbr.txt", "materials/hl2rpm/weather/meridian_noise.vtf")
 MODES = ("forward", "forwardplus", "deferred", "960m", "native")
 
 
@@ -35,6 +38,7 @@ def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
     """Fingerprint actual files in the sandbox, before launching the engine."""
     files = [game / "bin/x64" / name for name in DLLS]
     files.extend(sorted((game / "shaders/fxc").glob("*.vcs")))
+    files.extend(game / rel for rel in RENDER_INPUTS if (game / rel).is_file())
     actual = {}
     for file in files:
         with file.open("rb") as stream:
@@ -45,7 +49,7 @@ def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
 
     if manifest is not None:
         # Never resolve paths supplied by a manifest. The sandbox contains
-        # just the DLLs and shader bytecode relevant to rendering this run.
+        # a fixed set of tables, textures, DLLs and shader bytecode.
         expected = json.loads(manifest.read_text(encoding="utf-8"))
         if not isinstance(expected, dict):
             raise ValueError("Expected a renderer.json or files.json object")
@@ -55,7 +59,9 @@ def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
         programs = [k for k in expected if k.startswith("shaders/fxc/") and k.endswith(".vcs")]
         if not programs:
             raise ValueError(f"No shader bytecode specified in {manifest}")
-        for name in [*programs, *("bin/x64/" + name for name in DLLS)]:
+        # Manifests from older tests may only have DLLs and .vcs files.
+        inputs = [rel for rel in RENDER_INPUTS if rel in expected]
+        for name in [*inputs, *programs, *("bin/x64/" + name for name in DLLS)]:
             if name not in actual or expected[name] != actual[name]:
                 raise ValueError(f"Missing or stale renderer file {name} compared with {manifest}")
     return actual
@@ -506,6 +512,11 @@ def run(opts):
         for src in (stage / folder).glob(glob):
             (game / folder).mkdir(exist_ok=True, parents=True)
             shutil.copy2(src, game / folder / src.name)
+    for rel in RENDER_INPUTS:
+        if not (game / rel).is_file() and (mod / rel).is_file():
+            (game / rel).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy2(mod / rel, game / rel)
+            print(f"Using installed renderer input {rel}", flush=True)
     manifest = opts.renderer_manifest
     if not manifest and opts.stage and (stage / "files.json").is_file():
         manifest = stage / "files.json"
@@ -650,7 +661,7 @@ def arguments(argv=None):
     ap.add_argument("--sdk", type=Path, help="MP SDK directory, defaults to this Steam library")
     ap.add_argument("--stage", type=Path, help="Use DLLs, shaders and localization from a staged build")
     ap.add_argument("--renderer-manifest", type=Path,
-                    help="Match DLLs and compiled shaders to a previous renderer.json or package files.json")
+                    help="Check renderer files against a previous renderer.json or package files.json")
     ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
     ap.add_argument("--mode", default="960m", choices=MODES)
     ap.add_argument("--hdr-level", type=int, choices=(0, 1, 2), help="Override mat_hdr_level before map load")

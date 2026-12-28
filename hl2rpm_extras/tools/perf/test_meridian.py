@@ -130,6 +130,33 @@ class TourTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "client.dll"):
                 renderer_files(root, manifest)
 
+    def test_material_and_weather_inputs_are_pinned_when_present(self):
+        import json
+        from meridian import DLLS, RENDER_INPUTS, renderer_files
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in [*("bin/x64/" + n for n in DLLS), "shaders/fxc/test.vcs"]:
+                path = root / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(name.encode("ascii"))
+            manifest = root / "renderer.json"
+            binaries = renderer_files(root)
+            manifest.write_text(json.dumps(binaries))
+            for name in RENDER_INPUTS:
+                path = root / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.write_bytes(b"current")
+                full = renderer_files(root, manifest)
+                self.assertIn(name, full)
+                manifest.write_text(json.dumps(full))
+                path.write_bytes(b"stale")
+                with self.assertRaisesRegex(ValueError, path.stem):
+                    renderer_files(root, manifest)
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, path.stem):
+                    renderer_files(root, manifest)
+                manifest.write_text(json.dumps(binaries))
+
     def test_flicker_runs_need_matching_camera_tracks(self):
         from meridian_flicker import validate_run, CLIPS
         entries = [{"label": "prepare"} for _ in range(9)]
