@@ -89,7 +89,13 @@ def project(layout: dict) -> dict:
 
     rooms = [(item, "interior") for item in layout.get("interiors", [])]
     rooms.extend((item, "outdoor") for item in layout.get("subareas", []))
-    for room, kind in rooms:
+    # An apartment can belong to a canal bank reached through another
+    # street. Resolve local origins only after resolving their parents.
+    while rooms:
+        ready = next((i for i, (r, _) in enumerate(rooms) if symbol(r["parent"]) in cells), None)
+        if ready is None:
+            raise ValueError(f"Unknown or cyclic parent for {[r['id'] for r, _ in rooms]}")
+        room, kind = rooms.pop(ready)
         name, bsp, parent = (symbol(room[k]) for k in ("id", "bsp", "parent"))
         if parent not in cells or name in cells or bsp in used or not room["entrances"]:
             raise ValueError(f"Invalid room or subarea {name}/{bsp}")
@@ -107,6 +113,8 @@ def project(layout: dict) -> dict:
             symbol("rpm_" + key + "_entry")
             point = [o + v for o, v in zip(outer, hammer(door["xy_hu"]))]
             connect(key, parent, name, point, kind)
+            outer_z, inner_z = hammer(door.get("z_hu", [0, 0]))
+            links[key]["floor"] = {parent: outer_z, name: inner_z}
     if not cells:
         raise ValueError("Empty world")
     reached = {next(iter(cells))}

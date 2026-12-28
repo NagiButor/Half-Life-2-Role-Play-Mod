@@ -30,10 +30,11 @@ class Doors(unittest.TestCase):
                     return entities[0]
 
                 x, y = link["xy"]
-                self.assertIn(f'"origin" "{x} {y} 48"', ent("info_landmark"))
+                z = graph["links"][link["id"]]["floor"][cell]
+                self.assertIn(f'"origin" "{x} {y} {z + 48}"', ent("info_landmark"))
                 ent("trigger_transition")
                 mark = ent("info_target", "_entry")
-                self.assertRegex(mark, r'"origin" "-?\d+ -?\d+ 5"')
+                self.assertRegex(mark, rf'"origin" "-?\d+ -?\d+ {z + 5}"')
                 self.assertRegex(mark, r'"angles" "0 (?:0|90|180|270) 0"')
                 travel = ent("trigger_changelevel", "_travel")
                 self.assertIn(f'"landmark" "{lm}"', travel)

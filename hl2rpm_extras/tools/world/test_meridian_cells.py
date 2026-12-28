@@ -67,6 +67,28 @@ class MeridianCells(unittest.TestCase):
         with self.assertRaises(ValueError):
             project(self.layout)
 
+    def test_access_via_other_outdoor_cells(self):
+        self.layout["interiors"].append(dict(
+            id="test_apartment", bsp="test_nested", parent="test_court",
+            offset_hu=[-16, 72], bounds_hu=[-640, -640, 640, 640],
+            entrances=[dict(id="test_stairs", xy_hu=[144, -128], z_hu=[-48, 96])]))
+        self.layout["subareas"].insert(0, dict(
+            id="test_court", bsp="test_court", parent="square", offset_hu=[64, 0],
+            bounds_hu=[-640, -640, 640, 640], entrances=[dict(id="test_arcade", xy_hu=[64, 288])]))
+        w = project(self.layout)
+        self.assertEqual(w["links"]["d_test_stairs"]["anchors"],
+                         {"test_court": [144, -128], "test_apartment": [160, -200]})
+        self.assertEqual(w["links"]["d_test_stairs"]["floor"],
+                         {"test_court": -48, "test_apartment": 96})
+        self.assertEqual(w["links"]["d_baggage"]["floor"], {"station": 0, "luggage": 0})
+        for z in ([0], [0, True], [0, 16384], [0, 1.5]):
+            self.layout["interiors"][-1]["entrances"][0]["z_hu"] = z
+            with self.assertRaises(ValueError):
+                project(self.layout)
+        self.layout["subareas"][0]["parent"] = "test_apartment"
+        with self.assertRaisesRegex(ValueError, "cyclic"):
+            project(self.layout)
+
     def test_invalid_data(self):
         def rejects(section, field, bad):
             row = self.layout[section][0]

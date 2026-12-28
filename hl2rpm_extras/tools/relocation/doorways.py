@@ -16,7 +16,7 @@ def atlas():
     return project(json.loads(path.read_text(encoding="utf-8-sig")))
 
 
-def portal(m, cell, door, facing, *, z=0, narrow=False, label=None, distance=116, locked=False):
+def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, locked=False):
     """Place the moving parts on the playable side of a structural return.
 
     The face lies exactly at the shared XY anchor. +u is right while facing
@@ -25,6 +25,7 @@ def portal(m, cell, door, facing, *, z=0, narrow=False, label=None, distance=116
     world = atlas()
     edge = world["links"]["d_" + door]
     x, y = edge["anchors"][cell]
+    z = edge["floor"][cell]
     dest = edge["b"] if edge["a"] == cell else edge["a"]
     landmark = edge["landmark"]
     angle = CARDINAL.index(facing)
