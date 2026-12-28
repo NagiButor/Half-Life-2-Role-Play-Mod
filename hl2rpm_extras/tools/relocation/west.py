@@ -81,10 +81,13 @@ def ground(m):
         t((x-49, 49, -35), (x+49, 57, -23), TIMBER)
         m.prop(POST+"trackends01", (x, 61, -29), 180, solid=0)
         m.finish()
-    # An apron of small, dark ceramic tile marks the control line.
-    t((-560, -292, 0), (560, -150, 1), "tile/tilefloor007b")
-    for y in (-302, -150):
-        t((-560, y, 0), (560, y+10, 1), STEEL)
+    # A glazed green tile inlay marks the control line.
+    for x0, x1 in ((-543, -252), (-246, 246), (252, 543)):
+        t((x0, -283, 0), (x1, -155, 1), Surface("tile/tilefloor008a", .17, .17))
+        for y in (-288, -155):
+            t((x0, y, 0), (x1, y+5, 1), STEEL)
+    for x in (-249, 249):
+        t((x-3, -288, 0), (x+3, -150, 1), STEEL)
     m.finish()
 
 
@@ -202,7 +205,7 @@ def side_arcades(m):
                     t((-624, a, 0), (-600, c, 128), ASHLAR)
                 t((-624, 71, 118), (-600, 185, 128), ASHLAR)
                 portal(m, "station", "baggage", "east", distance=125)
-                m.lamp((-553, 123, 96), WARM, 93, 186)
+                m.lamp((-516, 125, 104), WARM, 65, 202)
             elif mid == 128:
                 a, c = pair(s, 627, 636)
                 t((a, mid-64, 0), (c, mid+64, 129), NAVY)
@@ -464,8 +467,8 @@ def checkpoint(m):
     t((-94, -354, 0), (-84, -342, 34), cheek)
     m.prop(gate+"combine_interface001a", (-89, -346, 0), 89, solid=6)
     m.prop(gate+"combine_light001a", (122, -373, 127), 90, solid=0)
-    m.lamp((125, -293, 98), (169, 212, 246), 184, 221)
-    m.lamp((121, -364, 76), PUBLIC, 56, 128)
+    m.lamp((125, -293, 98), (169, 212, 246), 71, 205)
+    m.lamp((164, -340, 105), PUBLIC, 15, 105)
     m.lamp((-88, -310, 91), PUBLIC, 74, 164)
     m.prop("props_c17/light_domelight02_on", (0, -488, 181), solid=0)
     m.lamp((0, -495, 123), WARM, 145, 243)
@@ -514,6 +517,8 @@ def paths(m):
             xs += [152]
         for x in xs:
             m.node(x, y, 8)
+    m.node(-302, 57, 8)
+    m.node(-412, 45, 8)
     for x in (-478, -119, 119, 481):
         for y in (127, 323, 578, 831, 1070, 1306, 1471):
             m.node(x, y, 6)
@@ -598,10 +603,13 @@ def rolling_stock(m):
     t((-374, -17, -8), (-218, 56, 0), STEEL)
     for s in (-1, 1):
         p = x+s*68
-        for y in (2, 86, 163):
+        # The level concourse carries on to the left luggage entrance.
+        # Leave a full-width exit here, retain the return at the car end.
+        start = 105 if s < 0 else 2
+        for y in ((start, 163) if s < 0 else (start, 86, 163)):
             t((p-2, y-2, 0), (p+2, y+2, 42), IRON)
         for z in (21, 41):
-            t((p-2, 0, z), (p+2, 166, z+3), STEEL)
+            t((p-2, start-2, z), (p+2, 166, z+3), STEEL)
     m.finish()
 
     # The transit authority has locked the remaining coaches. This door
@@ -695,6 +703,22 @@ def clock_end(m):
     m.finish()
 
 
+def public_address(m):
+    # One signal for the first passenger on the end platform. The other
+    # speaker is inside control and only plays after a report is filed.
+    for name, track, at, radius in (
+        ("ws_pa", "arrival", (-261, 8, 132), 837),
+        ("ws_pa_work", "work", (-501, 174, 140), 594),
+        ("ws_discrepancy", "hold", (97, -377, 79), 440),
+    ):
+        m.entity("ambient_generic", at, targetname=name, health=8, radius=radius,
+                 message="city27/west/"+track+".wav", spawnflags=48)
+    m.entity("trigger_once", children=[m.brush((-333, 143, 1), (-258, 168, 105), TRIGGER)],
+             spawnflags=1, events=[out("OnStartTouch", "ws_pa", "PlaySound", delay=.12)])
+    # The side platform announcement plays after returning from the luggage
+    # room only if the player has accepted a job. It is fired by the story.
+
+
 def station_lighting(m):
     # The pendants are hung from the ridge beam. One former platform has
     # been taken out of service, only the arrival side is fully powered.
@@ -725,7 +749,7 @@ def environment(m):
     for x in (-286, 0, 286):
         for y in (-978, -692):
             m.prop("props_c17/light_domelight02_on", (x, y, 184), 0, solid=0)
-            m.lamp((x, y, 149), WARM, 211, 336)
+            m.lamp((x, y, 142), WARM, 157, 299)
     for y in (-256, 424, 1136):
         m.entity("env_cubemap", (0, y, 67), cubemapsize=0)
     m.entity("env_cubemap", (72, -812, 67), cubemapsize=0)
@@ -744,6 +768,7 @@ def western_station():
     environment(m)
     clock_end(m)
     station_lighting(m)
+    public_address(m)
     gallery_stairs(m)
     checkpoint(m)
     wayfinding(m)

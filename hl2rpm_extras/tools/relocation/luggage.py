@@ -118,7 +118,11 @@ def counter(m):
         t((206, a, 40), (209, b, 112), sides(east=GRILLE, west=GRILLE))
         t((203, a, 77), (213, b, 81), STEEL)
     t((195, 89, 0), (224, 165, 40), PLANKS)
-    t((178, 40, 39), (243, 275, 43), sides(IRON, top=TIMBER))
+    # Keep the eye trace to the porter within the 80 HU Use radius.
+    # The returns carry the cash register and checked luggage.
+    for a, b in ((40, 89), (165, 275)):
+        t((178, a, 39), (243, b, 43), sides(IRON, top=TIMBER))
+    t((190, 89, 39), (227, 165, 43), sides(IRON, top=TIMBER))
     t((206, 89, 82), (209, 165, 112), sides(east=GRILLE, west=GRILLE))
     t((201, 89, 79), (218, 165, 83), STEEL)
     # A narrow opening below a raised shutter. Leave 49 HU clear above
@@ -274,14 +278,14 @@ def records(m):
     for y in (-193, -242, -536):
         fixed(m, FITTING+"furniture_cabinetdrawer02a", (-354, y, 39), 0)
     fixed(m, LAB+"desklamp01", (-173, -348, 48.2), 178, solid=0)
-    fixed(m, LAB+"clipboard", (-182, -320, 39.1), 78, name="lg_counterfoil", solid=0)
+    # The carbon copy is a takeable CK item. Leave this part of the desk bare.
     m.lamp((-188, -341, 60), (255, 190, 119), 28, 106)
     m.prop(BOUND+"light_domelight02_on", (-246, -364, 156), solid=0)
     m.lamp((-246, -364, 132), WARM, 132, 277)
     for j, tint in enumerate(("blue", "redlabel", "blue", "greenlabel", "graylabel01b")):
         fixed(m, LAB+"binder"+tint, (-350, -229-j*3.9, 78), 0, solid=0)
     fixed(m, BOUND+"furnitureradiator001a", (-148, -509, 19), 180)
-    m.entity("item_healthvial", (-173, -305, 42), targetname="lg_vial", angles="0 140 0")
+    m.entity("item_healthvial", (-356, -193, 85), targetname="lg_vial", angles="0 140 0")
     m.finish()
 
 

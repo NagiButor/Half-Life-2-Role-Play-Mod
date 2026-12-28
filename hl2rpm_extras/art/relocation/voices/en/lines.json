@@ -1,0 +1,118 @@
+{
+  "arrival": {
+    "pcm": "4c5b17cf00d75aad",
+    "text": "Attention, arrivals. Keep your transfer slip until you leave the station."
+  },
+  "confirm": {
+    "pcm": "a17ead6912054f4d",
+    "text": "Protection team. Confirm the second identity. Hold both transfer records."
+  },
+  "hold": {
+    "pcm": "a0883b959d9133ed",
+    "text": "Civil Protection units. Investigate and report. Discrepancy at West Terminal."
+  },
+  "ivo_000": {
+    "pcm": "3684cdcdaff8589e",
+    "text": "Put the number under the grille. Fold it once, so they can't read it from the door."
+  },
+  "ivo_010": {
+    "pcm": "1076afcb5d0563ea",
+    "text": "Six one seven? Give me a second. Oh, you poor sods. He's run the same roll through twice."
+  },
+  "ivo_011": {
+    "pcm": "f3795d2dde39244b",
+    "text": "Through the little gate. Office on the right. Blue paper under the lamp. Just the top sheet, if you please."
+  },
+  "ivo_012": {
+    "pcm": "0ddc6ed1c44fec5d",
+    "text": "There. That's your whole evening gone. That's my whole evening saved. Take it back to control."
+  },
+  "ivo_013": {
+    "pcm": "828ab275a9832792",
+    "text": "Show the officer. He'll open the parcels gate. Ask for the foreman on the square."
+  },
+  "ivo_020": {
+    "pcm": "6bffcc30858482ec",
+    "text": "One of my lads didn't turn up. Bring me the carbon sheet from the mail office, I'll put you on his cart."
+  },
+  "ivo_021": {
+    "pcm": "6f1e4de3b8e2eb24",
+    "text": "And he'll want the sheet with my name on it. Last time that happened we lost a very good clerk."
+  },
+  "ivo_022": {
+    "pcm": "6022fc2619111b37",
+    "text": "You're good at this. All right. But I want that signature before the last bell."
+  },
+  "ivo_999": {
+    "pcm": "0be0fbbd3e964980",
+    "text": "What is it now?"
+  },
+  "mira_000": {
+    "pcm": "a09bc20e7ddc57bc",
+    "text": "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine."
+  },
+  "mira_010": {
+    "pcm": "177413d43f278e2b",
+    "text": "They punch a hole in yours, that's it. Mine goes in the bin and I go back on the train."
+  },
+  "mira_011": {
+    "pcm": "4f25eb0b4241fe31",
+    "text": "My brother. He ties a white sock to the railings so I can find him in a crowd. Last time it was my good one."
+  },
+  "mira_012": {
+    "pcm": "6caf950576a88a9d",
+    "text": "Are you sure? Here, write this down. The old newspaper kiosk. If my brother's there, tell him Mira got off the train."
+  },
+  "mira_013": {
+    "pcm": "5e2f5904d9f9488c",
+    "text": "See the blue doors on platform one? Ask for Ivo. He's the one with the ink on his fingers."
+  },
+  "mira_014": {
+    "pcm": "654c115a38997517",
+    "text": "He put you on the carts? Mind the slope by the canal. My brother lost two teeth that way."
+  },
+  "mira_999": {
+    "pcm": "c686ae7fed316659",
+    "text": "Is the line moving yet?"
+  },
+  "ward_000": {
+    "pcm": "60abbd34a8fbdb1a",
+    "text": "Citizen. Read the number on your transfer slip. Slowly."
+  },
+  "ward_010": {
+    "pcm": "a301d2417021a545",
+    "text": "Six one seven. Confirmed. Take the centre gate. Keep moving."
+  },
+  "ward_011": {
+    "pcm": "db83ca74473ab8ff",
+    "text": "Identify the other passenger."
+  },
+  "ward_012": {
+    "pcm": "1d1085ffc3799edc",
+    "text": "Work detail. Use the side gate. Report at the loading steps."
+  },
+  "ward_013": {
+    "pcm": "56dbf9efc2d9792b",
+    "text": "No paper, no allocation. Try the baggage desk."
+  },
+  "ward_014": {
+    "pcm": "378b3cb010b9f911",
+    "text": "Through the hall. Keep to the marked exits."
+  },
+  "ward_020": {
+    "pcm": "a96c20faa4a38f6b",
+    "text": "Copy. You can go. Dispatch, we have a second six one seven."
+  },
+  "ward_021": {
+    "pcm": "3df6ad7347d0fd4b",
+    "text": "Step away from the window."
+  },
+  "ward_999": {
+    "pcm": "144611907060cd74",
+    "text": "Papers."
+  },
+  "work": {
+    "pcm": "e7227894e2bc470a",
+    "text": "Attention. Citizens assigned to a work detail will report to the parcels window. Have your papers ready."
+  }
+}

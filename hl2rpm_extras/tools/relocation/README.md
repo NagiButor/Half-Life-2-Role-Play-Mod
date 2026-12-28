@@ -8,7 +8,7 @@ office are independent of the old transition tests.
 
 Use a throwaway game directory with the HL2, Episode One, Episode Two and
 HL2RPM content mounted. Keep your existing saves and development VMFs
-elsewhere. Run these commands from `src` with Python 3 and Pillow.
+elsewhere. Run these commands from `src` with Python 3, NumPy and Pillow.
 
 ```powershell
 $tools = 'hl2rpm_extras/tools/relocation'
@@ -61,12 +61,12 @@ after each crossing. Record the screen throughout the run.
    the cream door by the red lamp. Expect (-831, -904) facing east in
    the stairwell south of control.
 3. Return through PARCELS to (289, -904) facing west. Cross records,
-   take the vial beside the desk lamp, release the wicket and walk
+   take the vial in the office, release the wicket and walk
    through it. Use TRAINS to reach (-491, 128) on platform one.
 4. Save to a new slot. Consume the vial with damaged health, change
    time and weather, then reload the slot. Check the original health,
    hour, weather and one vial in inventory. Return to left luggage.
-   The desk should have no vial, the wicket should be open, and only
+   The office should have no vial, the wicket should be open, and only
    one suitcase should exist at its new position.
 5. Block the office entry at (614, 128) with a physics prop, leave,
    and enter again. Check for a safe landing, the intact prop, and
@@ -74,3 +74,52 @@ after each crossing. Record the screen throughout the run.
 6. Separately test the attached NPCs, dispositions and quest state.
    A passing object round trip alone cannot establish narrative
    continuity or the performance benefit of splitting the maps.
+
+## English campaign
+
+`story.py` is the source for the playable transfer roll, the dynamic
+checkpoint, the two linked quests, factions, items and NPC schedules.
+`cast.py` takes approved, synthetic English performances from
+`hl2rpm_extras/art/relocation/voices/en`. The unprocessed takes were
+made with Fish Audio using the requested `s2.1-pro-free` endpoint. The
+endpoint did not report its internal model revision. No external voice
+references, API account or network connection are needed to build.
+
+```powershell
+python "$tools/cast.py" --hl2 "$hl2" --output "$out/story"
+```
+
+`$hl2` is the installed game's `Half-Life 2/hl2` directory. The export
+writes a Creation Kit project (`West.hl2dlg`) and the game-relative
+`scripts`, `scenes` and `sound` trees below `story/hl2rpm`. Use a
+separate staging directory, since the export owns campaign tables.
+Install these into the isolated preview together with the BSPs, the
+updated server, client and other mod dependencies. For repeatable
+automated runs, `--skip-character` starts as Citizen. Otherwise the
+campaign requests character creation. `--text-only` validates script
+output in a new staging tree without the speech files.
+
+The source takes only contain the original speech. Radio clicks come
+from the player's installed English HL2 content when mixing. The two
+station announcements use a separate PA response. Re-exporting checks
+the English script and the PCM fingerprints, builds voice data and
+VCD scenes, and applies the directed gesture timings in `BEATS`.
+No game textures, models, or Valve recordings are part of the voice
+bank. Reserve the mixed files for local testing with the game.
+
+## Narrative checks
+
+* Give Mira your transfer slip, ask Ivo about the duplicate number
+  and accept a work detail. Take the carbon copy from the lamp-lit
+  desk, then sign for the mail cart. Return through TRAINS. Confirm
+  the loudspeaker actually plays once, then use the mail chit. The
+  officer opens the parcels gate. Neither returning nor reloading
+  should add a second slip, chit, announcement or reward.
+* Walk down the passage and turn back in the ticket hall. Wait until
+  Mira physically crosses the threshold. Only then is the second
+  reputation increment due. Test a blocked route separately.
+* Compare a normal claim, identifying the other passenger and slipping
+  around the checkpoint by the gallery. The slip must never grant a
+  second berth. Compare the consequences for the passenger and crew.
+* Keep an intermediate save in the office. Reload it after finishing,
+  check the sheet and the active journal stage, then try another choice.
