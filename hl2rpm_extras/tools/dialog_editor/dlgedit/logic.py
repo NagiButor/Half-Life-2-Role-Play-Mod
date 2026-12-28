@@ -53,6 +53,7 @@ COND_TYPES = [
     ("zone", "Игрок в зоне", [("name", "zone", "Зона", "")]),
     ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", "")]),
     ("near", "Игрок рядом с", [("target", "target", "Что", ""), ("value", "int", "Ближе, ед.", 256)]),
+    ("arrived", "NPC дошёл до перехода", [("target", "npc", "NPC", "")]),
     ("alive", "NPC жив", [("target", "npc", "NPC", "")]),
     ("hostile", "NPC враждебен игроку", [("target", "npc", "NPC", "")]),
     ("talked", "Игрок уже говорил с", [("target", "npc", "NPC", "")]),
@@ -87,6 +88,7 @@ ACTION_TYPES = [
     ("teleport", "Перенести игрока", [("target", "target", "К чему", "")]),
     ("dialog", "Начать диалог", [("target", "npc", "NPC", "")]),
     ("trade", "Открыть торговлю", [("target", "npc", "NPC (пусто — этот)", "")]),
+    ("depart", "NPC идёт к переходу", [("target", "npc", "NPC", ""), ("value", "int", "Скорость в ед/с", 72)]),
     ("kill", "Убить NPC", [("target", "npc", "NPC (пусто — этот)", "")]),
     ("remove", "Убрать объект", [("target", "target", "Что", "")]),
     ("fade", "Затемнение экрана", [("value", "float", "Секунд", 1.0), ("hold", "float", "Темно, сек", 0.5)]),
@@ -106,6 +108,7 @@ ACTION_TYPES = [
 EVENT_TYPES = [
     # id, label, target kind ("" - none), value label ("" - none)
     ("map_enter", "Игрок пришёл на карту", "", ""),
+    ("map_leave", "Выход через дверь", "map", ""),
     ("zone_enter", "Игрок вошёл в зону", "zone", ""),
     ("zone_leave", "Игрок вышел из зоны", "zone", ""),
     ("kill", "Убит NPC", "npc", ""),
@@ -243,6 +246,8 @@ def describe_cond(c, project=None, lang="russian"):
         s = "%s в зоне %s" % (c.get("target") or "этот NPC", c.get("name") or "?")
     elif t == "near":
         s = "игрок ближе %s ед. к %s" % (v, c.get("target") or "?")
+    elif t == "arrived":
+        s = "%s дошёл до перехода на эту карту" % (c.get("target") or "?")
     elif t == "alive":
         s = "%s жив" % (c.get("target") or "этот NPC")
     elif t == "hostile":
@@ -316,6 +321,8 @@ def describe_action(a, project=None, lang="russian"):
         s = "%s: фраза «%s»" % (a.get("target") or "NPC", BARK_EVENT_NAMES.get(ev, ev).lower())
     elif t == "teleport":
         s = "перенести игрока к %s" % (a.get("target") or "?")
+    elif t == "depart":
+        s = "%s идёт следом до двери (%s ед/с)" % (a.get("target") or "?", a.get("value", 72))
     elif t == "dialog":
         s = "диалог с %s" % (a.get("target") or "?")
     elif t == "trade":
@@ -524,6 +531,7 @@ class SimState:
         self.talked = set()
         self.events = set()
         self.zone = ""
+        self.arrivals = set()    # (actor, map), supplied once the route has been walked
         self.npc_zones = set()   # (actor, zone), possibly several per actor
         self.health = 100
         self.suit = False
@@ -586,6 +594,9 @@ def eval_cond(c, s, self_npc=""):
     elif t == "npc_zone":
         actor = c.get("target") or self_npc
         r = actor not in s.dead and (actor, c.get("name")) in s.npc_zones
+    elif t == "arrived":
+        actor = c.get("target")
+        r = actor not in s.dead and (actor, s.map) in s.arrivals
     elif t == "near":
         r = True
     elif t == "alive":

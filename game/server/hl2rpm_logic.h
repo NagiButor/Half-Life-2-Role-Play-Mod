@@ -26,10 +26,11 @@ namespace RPMLogic
 	bool RestHours( CBasePlayer *pPlayer, int hours, const char *marker );
 	struct Ctx_t
 	{
-		Ctx_t() : pPlayer( NULL ), pSelf( NULL ), pOther( NULL ), pszQuest( NULL ) {}
+		Ctx_t() : pPlayer( NULL ), pSelf( NULL ), pOther( NULL ), pszNextMap( NULL ), pszQuest( NULL ) {}
 		CBasePlayer	*pPlayer;		// NULL - the local player
 		CBaseEntity	*pSelf;			// "this": the NPC of the dialog, the object of an event
 		CBaseEntity	*pOther;		// the victim of a kill, the used object...
+		const char	*pszNextMap;	// valid only for synchronous actions at a committed doorway
 		const char	*pszQuest;		// "this quest" (actions of a quest stage)
 	};
 
@@ -54,6 +55,7 @@ namespace RPMLogic
 	void FreePool( int iPool );
 
 	// what happens in the game: events of the "Logic" tab and quest objectives
+	void NoteMapLeave( CBasePlayer *pPlayer, const char *pszNextMap, CBaseEntity *pEntry );
 	void NoteKill( CBaseEntity *pVictim, CBaseEntity *pAttacker );
 	void NoteUse( CBasePlayer *pPlayer, CBaseEntity *pUsed );
 	void NoteTalk( CBasePlayer *pPlayer, CBaseEntity *pNPC );

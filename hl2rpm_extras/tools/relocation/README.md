@@ -225,6 +225,33 @@ bank. Reserve the mixed files for local testing with the game.
   Lev's reaction, the warning and the empty bench after a round trip.
   The service entrance should still be locked.
 
+### A passenger between maps
+
+A committed interior door emits `map_leave` for the destination. Its
+synchronous `depart` action starts one journey for a named civilian
+with a reference on each map. The navigator must find a way to the
+door. Walking speed is in Hammer units per second. The journey saves
+the remaining time and health, including maximum health. This does
+not transfer equipment or support a travelling squad.
+
+`arrived` means enough game time has passed to reach the exit. Wait for
+a clear hull out of the player's view to admit the actor. Only credit
+the reunion once `npc_zone` detects Mira by the rail. The editor can
+simulate an arrival but the game must verify the route and clearance.
+
+* Correct the record, take the south doors and save before she arrives.
+  Check the stairs and the walk to Lev twice, including after a reload.
+  Re-enter the hall, then return to the kiosk. Count her on both maps.
+* Retry from before leaving and return immediately. The actor should
+  resume her path on the station side. Let her finish, then go outside.
+  Watch the doors, turn away, then watch her walk. Check health and
+  reputation on both sides. Finishing in the hall precludes a second
+  reputation award in the square.
+* In the x64 playthrough the first path measured 1,226 units. A quick
+  return let her finish in the hall, leaving 559 units for the next
+  departure. In a separate health check the same actor left and arrived
+  with 23 HP. Use `rpm_logic_debug 1` for the route and arrival log.
+
 ### A place to sleep
 
 * From the stairs, look towards the counter. The white sock over

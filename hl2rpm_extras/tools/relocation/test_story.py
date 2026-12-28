@@ -319,7 +319,17 @@ class Transfer(unittest.TestCase):
         self.assertTrue(present(west.STATION))
         self.s.npc_zones.add((west.MIRA, "ws_hall"))
         self.assertTrue(self.fire("ws_honour"))
+        self.assertTrue(self.fire("ws_follow"))
+        self.assertFalse(present(west.SQUARE))
+        self.assertFalse(self.fire("sq_pass"))
+        self.s.arrivals.add((west.MIRA, west.SQUARE))
         self.assertEqual(len(present(west.SQUARE)), 1)
+        self.assertTrue(self.fire("sq_pass"))
+        self.assertFalse(self.fire("sq_pair"))
+        self.assertFalse(self.fire("sq_cross"))
+        self.assertFalse(present(west.STATION))
+        self.s.npc_zones.add((west.MIRA, "sq_rail"))
+        self.s.map = west.SQUARE
         self.assertTrue(self.fire("sq_cross"))
         self.assertFalse(present(west.STATION))
         self.assertEqual(len(present(west.SQUARE)), 1)
@@ -329,6 +339,61 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("sq_lost"))
         self.assertFalse(present(west.STATION))
         self.assertFalse(present(west.SQUARE))
+
+    def test_fast_crossing_and_sibling_greeting(self):
+        self.choose(west.MIRA, 0, 12)
+        self.assertFalse(self.fire("ws_follow"))
+        self.fire("ws_crossed")
+        self.assertTrue(self.fire("ws_follow"))
+        # The event may run again after going back for her.
+        self.assertTrue(self.fire("ws_follow"))
+        self.s.map = west.SQUARE
+        self.assertFalse(self.fire("sq_pass"))
+        self.assertFalse(self.fire("sq_pair"))
+        self.s.arrivals.add((west.MIRA, west.SQUARE))
+        self.assertTrue(self.fire("sq_pass"))
+        rep = self.s.rep
+        self.assertTrue(self.fire("sq_pair"))
+        self.assertFalse(self.fire("sq_amend"))
+        self.assertFalse(self.fire("sq_pair"))
+        self.assertEqual(self.s.rep, rep + 2)
+        self.assertFalse(self.fire("sq_cross"))
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.npc_zones.add((west.MIRA, "sq_rail"))
+        self.assertTrue(self.fire("sq_cross"))
+        self.assertIn(10, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_walk_refused_without_papers_or_after_death(self):
+        self.fire("ws_crossed")
+        self.assertFalse(self.fire("ws_follow"))
+        self.s.flags.add("ws_amended")
+        self.assertTrue(self.fire("ws_follow"))
+        self.s.dead.add(west.MIRA)
+        self.assertFalse(self.fire("ws_follow"))
+        self.s.arrivals.add((west.MIRA, west.SQUARE))
+        self.s.map = west.SQUARE
+        self.assertFalse(self.fire("sq_pass"))
+        self.assertFalse(self.fire("sq_amend"))
+
+    def test_corrected_papers_on_the_street(self):
+        self.s.flags.update(("ws_through", "ws_amended", "ws_reported", "ws_mira_held"))
+        self.assertTrue(self.fire("ws_follow"))
+        self.s.map = west.SQUARE
+        self.s.arrivals.add((west.MIRA, west.SQUARE))
+        self.assertTrue(self.fire("sq_pass"))
+        self.assertTrue(self.fire("sq_amend"))
+        self.assertEqual(self.s.rep, 3)
+        self.s.map = west.STATION
+        self.s.npc_zones.add((west.MIRA, "ws_hall"))
+        self.assertFalse(self.fire("ws_recall"))
+        self.assertFalse(self.fire("ws_follow"))
+
+    def test_reject_invalid_departures(self):
+        event = self.events["ws_follow"]
+        original = event.actions[0]
+        for change in (dict(value=0), dict(target="no_such_actor"), dict(delay=1), dict(target=west.BELA)):
+            event.actions[0] = dict(original, **change)
+            self.assertTrue(any(i.severity == "error" for i in validate.validate(self.p, check_files=False)))
 
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]

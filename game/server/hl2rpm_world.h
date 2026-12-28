@@ -171,6 +171,8 @@ namespace RPMWorld
 	// transitions between maps (layer refs "transition"): spawned during a level change before the
 	// engine looks for the landmark; the player arriving through one faces its arrival direction
 	void	SpawnTransitionsEarly();
+	void	BeginWalk( const char *npc, const char *destination, const Vector &door, float speed );
+	bool	ReachedDoor( const char *npc );
 	void	NoteArrival( const char *pszLandmark );
 	void	ReapplyPlayerRelationsOnRestore();
 

@@ -257,6 +257,13 @@ def validate(project, mapindex=None, check_files=True):
     return out
 
 
+def _walk_speed(value):
+    try:
+        return 0 < float(value) < float("inf")
+    except (TypeError, ValueError):
+        return False
+
+
 def validate_logic(p, mapindex=None):
     """References of conditions / actions / events (Creation Kit logic)."""
     from . import logic
@@ -269,6 +276,7 @@ def validate_logic(p, mapindex=None):
         names |= {t.lower() for t in mapindex.targetnames()}
     items = {it.id.lower() for it in p.items}
     events = {e.id for e in p.events}
+    departures = {id(a): e for e in p.events if e.on == "map_leave" for a in e.actions}
     for where, kind, lst in logic.iter_logic(p):
         for x in lst or []:
             t = x.get("type", "")
@@ -292,6 +300,18 @@ def validate_logic(p, mapindex=None):
             if t == "event" and x.get("name") and x["name"] not in events:
                 out.append(Problem("warning", "", ("logic",), "%s: события «%s» нет во вкладке «Логика»" % (where, x["name"])))
             tgt = x.get("target")
+            if t in ("depart", "arrived") and (tgt or "").lower() not in npcs:
+                out.append(Problem("error", "", ("logic",), f"{where} — нужен конкретный NPC"))
+            if t == "depart":
+                e = departures.get(id(x))
+                if not e or e.delay or x.get("delay"):
+                    out.append(Problem("error", "", ("logic",), f"{where} — путь начинается при выходе через дверь без задержки"))
+                elif e.map == e.target or not all(m in p.maps for m in (e.map, e.target)):
+                    out.append(Problem("error", "", ("event", e.id), "Нужны две разные карты с размещённым персонажем"))
+                elif any(sum(r.type == "npc" and r.npc == tgt for r in p.maps[m].refs) != 1 for m in (e.map, e.target)):
+                    out.append(Problem("error", "", ("event", e.id), "Поместите одного и того же NPC по одному разу на каждой карте"))
+                if not _walk_speed(x.get("value", 72)):
+                    out.append(Problem("error", "", ("logic",), f"{where} — укажите положительную скорость ходьбы"))
             if tgt and t not in ("fire",) and "*" not in tgt and not tgt.startswith("!") and tgt.lower() not in names and tgt not in zones:
                 out.append(Problem("info", "", ("logic",), "%s: «%s» не найден среди NPC, объектов и зон" % (where, tgt)))
     for e in p.events:

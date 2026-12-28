@@ -331,6 +331,8 @@ namespace RPMLogic
 			int z = RPMWorld::FindZone( c->GetString( "name" ) );
 			return pPlayer && z >= 0 && RPMWorld::IsInZone( z, pPlayer->GetAbsOrigin() );
 		}
+		if ( !Q_stricmp( type, "arrived" ) )
+			return RPMWorld::ReachedDoor( c->GetString( "target" ) );
 		if ( !Q_stricmp( type, "npc_zone" ) )
 		{
 			const int z = RPMWorld::FindZone( c->GetString( "name" ) );
@@ -643,7 +645,12 @@ namespace RPMLogic
 		if ( rpm_logic_debug.GetBool() )
 			Msg( "[logic] action %s %s\n", type, a->GetString( "item", a->GetString( "name", a->GetString( "target", pszQuest ) ) ) );
 
-		if ( !Q_stricmp( type, "give" ) )
+		if ( !Q_stricmp( type, "depart" ) )
+		{
+			if ( ctx.pszNextMap && ctx.pOther )
+				RPMWorld::BeginWalk( a->GetString( "target" ), ctx.pszNextMap, ctx.pOther->GetAbsOrigin(), a->GetFloat( "value", 72.0f ) );
+		}
+		else if ( !Q_stricmp( type, "give" ) )
 			GiveItems( pPlayer, a->GetString( "item" ), a->GetInt( "count", 1 ) );
 		else if ( !Q_stricmp( type, "take" ) )
 			TakeItems( pPlayer, a->GetString( "item" ), a->GetInt( "count", 1 ) );
@@ -1022,6 +1029,17 @@ namespace RPMLogic
 			else
 				Run( pActions, ctx );
 		}
+	}
+
+	void NoteMapLeave( CBasePlayer *pPlayer, const char *pszNextMap, CBaseEntity *pEntry )
+	{
+		if ( !pEntry || !pPlayer || !pszNextMap || !pszNextMap[0] )
+			return;
+		Ctx_t ctx;
+		ctx.pPlayer = pPlayer;
+		ctx.pOther = pEntry;
+		ctx.pszNextMap = pszNextMap;
+		Fire( "map_leave", NULL, pszNextMap, INT_MIN, ctx );
 	}
 
 	void NoteKill( CBaseEntity *pVictim, CBaseEntity *pAttacker )

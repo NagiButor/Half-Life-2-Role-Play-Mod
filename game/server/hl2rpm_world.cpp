@@ -11,6 +11,8 @@
 #include "utlmap.h"
 #include "checksum_crc.h"
 #include "ai_basenpc.h"
+#include "ai_pathfinder.h"
+#include "ai_waypoint.h"
 #include "ai_hint.h"
 #include "ai_network.h"
 #include "ai_networkmanager.h"
@@ -1049,6 +1051,124 @@ void RPMWorld::NoteArrival( const char *pszLandmark )
 	}
 }
 
+// A trip joins two references of one named civilian. The origin cell stays
+// intact until the destination actually admits the actor. A fast return
+// therefore resumes the saved NPC, including its existing schedule.
+static KeyValues *Journey( const char *id )
+{
+	return id && id[0] ? RPMState::Section( "journeys" )->FindKey( id ) : NULL;
+}
+
+void RPMWorld::BeginWalk( const char *id, const char *destination, const Vector &door, float speed )
+{
+	if ( !id || !id[0] || !destination || !destination[0] || Journey( id ) || speed <= 0 )
+		return;
+	CBaseEntity *ent = gEntList.FindEntityByName( NULL, id );
+	CAI_BaseNPC *npc = ent ? ent->MyNPCPointer() : NULL;
+	if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || !npc->GetPathfinder() ||
+		Q_stricmp( npc->GetEntityName().ToCStr(), id ) || npc->FindContextByName( "rpmref" ) == -1 ||
+		gEntList.FindEntityByName( ent, id ) || npc->GetState() == NPC_STATE_COMBAT || npc->GetState() == NPC_STATE_SCRIPT )
+		return;
+
+	// Use the actual hull and current links, including closed gates. Do
+	// not replace the navigator's live path while probing a second one.
+	Vector v = npc->GetAbsOrigin();
+	AI_Waypoint_t *path = npc->GetPathfinder()->BuildRoute( v, door, UTIL_GetLocalPlayer(), 18, NAV_GROUND, true );
+	if ( !path )
+	{
+		if ( rpm_logic_debug.GetBool() )
+			Msg( "[travel] %s has no route to %s\n", id, destination );
+		return;
+	}
+	float distance = 0;
+	for ( AI_Waypoint_t *p = path; p; p = p->GetNext() )
+	{
+		distance += v.DistTo( p->GetPos() );
+		v = p->GetPos();
+	}
+	DeleteAll( path );
+	if ( v.AsVector2D().DistToSqr( door.AsVector2D() ) > Square( 36.0f ) || fabsf( v.z - door.z ) > 36.0f )
+		return;
+
+	KeyValues *j = RPMState::Section( "journeys" )->FindKey( id, true );
+	j->SetString( "from", STRING( gpGlobals->mapname ) );
+	j->SetString( "to", destination );
+	j->SetInt( "hp", npc->GetHealth() );
+	j->SetInt( "maxhp", npc->GetMaxHealth() );
+	j->SetFloat( "seconds", distance / speed );
+	j->SetFloat( "clock", (float)RPMState::GameHours() );
+	if ( rpm_logic_debug.GetBool() )
+		Msg( "[travel] %s -> %s, %.1f units, %.2f seconds, hp=%d\n", id, destination, distance, distance / speed, npc->GetHealth() );
+}
+
+// Do not charge for loading time. A night spent sleeping advances the
+// walk as well. A stopped sun does not stop NPCs moving in game time.
+static void AdvanceJourneys( float seconds )
+{
+	KeyValues *journeys = RPMState::Section( "journeys" );
+	for ( KeyValues *j = journeys->GetFirstTrueSubKey(); j; j = j->GetNextTrueSubKey() )
+	{
+		const float left = j->GetFloat( "seconds" );
+		if ( left <= 0 || j->GetBool( "entered" ) )
+			continue;
+		const float now = (float)RPMState::GameHours();
+		const float elapsed = MAX( seconds, ( now - j->GetFloat( "clock", now ) ) * 360.0f );
+		j->SetFloat( "seconds", MAX( 0.0f, left - elapsed ) );
+		j->SetFloat( "clock", now );
+	}
+}
+
+bool RPMWorld::ReachedDoor( const char *id )
+{
+	KeyValues *j = Journey( id );
+	return j && !Q_stricmp( STRING( gpGlobals->mapname ), j->GetString( "to" ) ) && j->GetFloat( "seconds" ) <= 0;
+}
+
+static bool CanEnter( const Vector &origin, CBasePlayer *viewer )
+{
+	if ( !viewer || viewer->GetAbsOrigin().DistToSqr( origin ) < Square( 72.0f ) )
+		return false;
+	const Vector chest = origin + Vector( 0, 0, 50 );
+	if ( viewer->FInViewCone( chest ) && viewer->FVisible( chest ) )
+		return false;
+
+	trace_t tr;
+	UTIL_TraceHull( origin, origin, NAI_Hull::Mins( HULL_HUMAN ), NAI_Hull::Maxs( HULL_HUMAN ),
+		MASK_NPCSOLID, NULL, COLLISION_GROUP_NPC, &tr );
+	return !tr.startsolid && !tr.allsolid;
+}
+
+static void ResolveJourneys()
+{
+	KeyValues *journeys = RPMState::Section( "journeys" );
+	for ( KeyValues *j = journeys->GetFirstTrueSubKey(), *next; j; j = next )
+	{
+		next = j->GetNextTrueSubKey();
+		if ( Q_stricmp( STRING( gpGlobals->mapname ), j->GetString( "from" ) ) )
+			continue;
+		if ( !j->GetBool( "entered" ) )
+		{
+			if ( rpm_logic_debug.GetBool() )
+				Msg( "[travel] %s resumes the source schedule\n", j->GetName() );
+			journeys->RemoveSubKey( j );
+			j->deleteThis();
+			continue;
+		}
+
+		// Cached maps restore before the next presence tick. Retire the
+		// old reference here, including when it would be in the camera.
+		CBaseEntity *old = gEntList.FindEntityByName( NULL, j->GetName() );
+		if ( old && old->MyNPCPointer() && old->FindContextByName( "rpmref" ) != -1 )
+		{
+			old->AddEffects( EF_NODRAW );
+			old->SetSolid( SOLID_NONE );
+			UTIL_Remove( old );
+			if ( rpm_logic_debug.GetBool() )
+				Msg( "[travel] %s retired on source map\n", j->GetName() );
+		}
+	}
+}
+
 // presence of layer objects ("conditions" of a ref): objects the conditions removed or kept from spawning
 // are marked in the RPG state, so an NPC killed or an item taken by the player doesn't come back
 static KeyValues *PresenceState()
@@ -1113,9 +1233,28 @@ CBaseEntity *CRPMWorldSystem::SpawnRef( KeyValues *pRef, int &kind )
 				Warning( "RPMWorld: ref %s - no NPC definition '%s'\n", pszId, pRef->GetString( "npc" ) );
 				return NULL;
 			}
+			KeyValues *trip = Journey( pDef->targetname.Get() );
+			if ( trip && ( !RPMWorld::ReachedDoor( pDef->targetname.Get() ) || trip->GetBool( "entered" ) ||
+				!CanEnter( origin, UTIL_GetLocalPlayer() ) ) )
+			{
+				PresenceState()->SetInt( PresenceKey( pszId ), 1 );
+				kind = -2;
+				return NULL;
+			}
 			CBaseEntity *pEnt = SpawnNPCFromDef( *pDef, origin, angles, pszId );
 			if ( pEnt )
+			{
+				if ( trip )
+				{
+					const int hp = MAX( 1, trip->GetInt( "maxhp" ) );
+					pEnt->SetMaxHealth( hp );
+					pEnt->SetHealth( clamp( trip->GetInt( "hp" ), 1, hp ) );
+					trip->SetBool( "entered", true );
+					if ( rpm_logic_debug.GetBool() )
+						Msg( "[travel] %s entered %s, hp=%d\n", trip->GetName(), STRING( gpGlobals->mapname ), pEnt->GetHealth() );
+				}
 				kind = 0;
+			}
 			return pEnt;
 		}
 		else if ( !Q_stricmp( pszType, "marker" ) )
@@ -1500,6 +1639,8 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 		m_nPlayerRelAI = -1;
 	if ( gpGlobals->curtime >= m_flNextPresence && gpGlobals->curtime > 1.0f )
 	{
+		if ( pPlayer )
+			AdvanceJourneys( m_flNextPresence > 0 ? clamp( gpGlobals->curtime - m_flNextPresence + 0.5f, 0.0f, 1.0f ) : 0.0f );
 		m_flNextPresence = gpGlobals->curtime + 0.5f;
 		UpdatePresence();
 	}
@@ -1517,6 +1658,7 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 
 void RPMWorld::ReapplyPlayerRelationsOnRestore()
 {
+	ResolveJourneys();
 	g_RPMWorld.ApplyRelations( true );
 	g_RPMWorld.m_nPlayerRelAI = g_AI_Manager.NumAIs();
 }

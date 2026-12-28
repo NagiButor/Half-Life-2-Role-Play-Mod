@@ -278,21 +278,38 @@ def carbon(p):
 
 
 def passenger(p):
-    # Her arrival at the kiosk depends on a living actor actually reaching
-    # the hall. Keep the old ref on the platform until the street loads.
-    event(p, "sq_cross", "map_enter", flag("sq_arrived"), where=SQUARE,
-          needs=[is_set("ws_mira_safe"), is_set("sq_lost", False)])
-    event(p, "sq_lost", "kill", flag("sq_lost"), target=MIRA)
+    # On both valid routes she can keep walking to the exit if the
+    # player crosses first. The server measures her remaining path only
+    # when the station actually unloads. Walking back may cancel it.
+    event(p, "ws_follow", "map_leave", action("depart", target=MIRA, value=72),
+          where=STATION, target=SQUARE, once=False,
+          needs=[is_set("ws_through"), {**is_set("ws_given"), "or": True}, is_set("ws_amended"),
+                 is_set("sq_lost", False), is_set("sq_passed", False), action("alive", target=MIRA)])
+    # The berth can already have been credited in the hall. Respect both
+    # amounts and do not award the same reputation again in the street.
     outside = action("map", value=SQUARE)
+    reached = action("arrived", target=MIRA)
+    event(p, "sq_pass", "when", flag("sq_passed"), where=SQUARE,
+          needs=[reached, action("alive", target=MIRA)])
+    for name, earlier, reward in (("sq_pair", "ws_given", 2), ("sq_amend", "ws_amended", 3)):
+        event(p, name, "when", flag("ws_mira_safe"), reputation(RESIDENTS, reward),
+              where=SQUARE, needs=[is_set("sq_passed"), is_set(earlier), is_set("ws_mira_safe", False),
+                                   is_set("sq_lost", False)])
+    place(p, SQUARE, 34, "zone", (-504, -186, -50), name="sq_rail", size=[146, 140, 126])
+    event(p, "sq_cross", "when", flag("sq_arrived"), where=SQUARE,
+          needs=[is_set("ws_mira_safe"), is_set("sq_lost", False),
+                 action("npc_zone", name="sq_rail", target=MIRA)])
+    event(p, "sq_lost", "kill", flag("sq_lost"), target=MIRA)
 
     def handover():
         return choice("Here. Give them my half as well. I'll find my own way out.", 12,
                       needs=[carrying(SLIP), is_set("ws_settled", False)],
                       apply=[take(SLIP), flag("ws_given"), reputation(RESIDENTS, 2)])
     actor(p, MIRA, "Mira", RESIDENTS, "humans/group01/female_04",
-          [(STATION, 10, (-218, -68, 4), 143, [is_set("sq_arrived", False)]),
-           (SQUARE, 10, (-505, -193, -38), 46, [is_set("ws_mira_safe"), is_set("sq_lost", False)])], [
-              duty("m_paper", "Look for Lev by the customer rail", yaw=46, needs=[outside]),
+          [(STATION, 10, (-218, -68, 4), 143, [is_set("sq_passed", False), is_set("sq_arrived", False)]),
+           (SQUARE, 10, (35, 1004, 4), -90, [{**reached, "or": True}, is_set("sq_arrived"),
+                                            is_set("sq_lost", False)])], [
+              duty("m_paper", "Look for Lev by the customer rail", at=(-505, -193, -38), yaw=46, needs=[outside]),
               duty("m_amend", "Answer the corrected allocation", at=(-345, -860, 4), yaw=20,
                    needs=[is_set("ws_amended")]),
               duty("m_cross", "Wait in the ticket hall", at=(-345, -860, 4), yaw=20,
@@ -330,7 +347,7 @@ def passenger(p):
               line(14, "He put you on the carts? Mind the slope by the canal. My brother lost two teeth that way."),
               line(15, "See the little kiosk across the street? That's where I'll wait. "
                        "If you get a bed tonight, bolt the door.",
-                   greeting=[is_set("ws_mira_safe"), action("map", value=STATION)]),
+                   greeting=[is_set("ws_mira_safe"), is_set("sq_arrived", False)]),
               line(16, "You told him? I showed you because I thought you ought to know.",
                    greeting=[is_set("ws_reported"), is_set("ws_amended", False)]),
               line(17, "I'll take the next train. Just don't let them put you in the room over the pump.",
@@ -340,7 +357,7 @@ def passenger(p):
                    choice("[Show book] Do you know these people?", 22, needs=[carrying(BOOK)]),
                    choice("Any news from Canal Nine?", 23, needs=[is_set("sq_listed")]),
                    choice("How are you doing?", 24), choice("See you, Mira."),
-                   greeting=[outside]),
+                   greeting=[outside, is_set("sq_arrived")]),
               line(21, "We could put you up behind the kiosk. Ask Lev. He owes you as much as I do."),
               line(22, "Don't show that to anybody in uniform. I know three of those names.", apply=[flag("sq_warned")]),
               line(23, "They're putting a man on the landing at Canal Nine. Somebody gave them a list."),

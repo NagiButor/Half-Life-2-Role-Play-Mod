@@ -3853,6 +3853,11 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 		return false;
 	}
 
+	// A cancelled crossing must not start any journeys. The old map
+	// blob stays a snapshot of the moment before the party split.
+	if ( interior )
+		RPMLogic::NoteMapLeave( pPlayer, szNextBare, InteriorEntry( pszLandmarkName ) );
+
 	SaveMapBlobToSessionDisk( szCurBare, outgoing );
 	RPMCachedMap *pOutgoingBlob = new RPMCachedMap( szCurBare, outgoing );
 	int existingIdx = m_SessionMapCache.Find( szCurBare );
