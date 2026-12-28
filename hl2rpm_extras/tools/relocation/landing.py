@@ -175,11 +175,13 @@ def court(m):
                 if pattern == "002" and ((face == "south" and j in (0, 3, 8))
                                          or (face != "south" and j in (1, 3))):
                     code = "e"
+                if face == "north" and j in (1, 5, 8):
+                    code = "d"
+                if face == "north" and level == 0 and j in (4, 6):
+                    code = "a"
                 if face == "east" and level == 2 and j == 2:
                     code = "k"
                 d(l, r, 0, 2, a, z, e.front(fit(CT+pattern+code), DRY), 24)
-                if face == "north" and level in (1, 2) and j in (2, 7):
-                    e.balcony((l+r)//2, a+3, 131)
             d(0, n, 2, 6, a+2, a+9, LIME, 32)
         if face != "south":
             d(0, n, 2, 8, 0, 25, BASE)
@@ -301,6 +303,294 @@ def commons(m):
     enamel(m, "cant", (751, -35, 128), "south", 84, 18, thickness=11)
     m.finish()
 
+def lodge(m):
+    """Residents leave their papers at the grille and their cases on
+    the bench. The ledger and the row of pigeonholes must be visible through
+    the opening at an adult eye height from the queue."""
+    t = m.trim
+    # The gatekeeper can reach the hall through a side door. No moving
+    # leaf in the queue. A bent rail guides traffic clear of the desks.
+    for y in (400, 560):
+        t((157, y-4, 44), (186, y+4, 107), PINE)
+    for y in (422, 444, 514, 536):
+        t((165, y-1, 44), (168, y+1, 102), IRON)
+    t((156, 400, 102), (188, 560, 107), PINE)
+    t((154, 398, 44), (168, 562, 46), PINE)
+    for z in (55, 88):
+        for y in (398, 562):
+            t((145, y-3, z), (160, y+3, z+3), IRON)
+    # Cabinet of two dozen pigeonholes on the far wall, under the list
+    # of allocations. Some slots have telegrams awaiting collection.
+    t((398, 426, 42), (411, 565, 119), PINE)
+    for y in range(429, 565, 22):
+        t((380, y-1, 42), (398, y+1, 119), TIMBER)
+    for z in range(42, 120, 19):
+        t((380, 427, z), (398, 563, z+2), TIMBER)
+    for y, z in ((441, 63), (462, 82), (526, 44), (549, 63), (503, 101), (441, 82)):
+        t((383, y-7, z), (397, y+7, z+3), LIME)
+    t((379, 422, 119), (411, 568, 123), PINE)
+    for y in (378, 584):
+        t((138, y-4, 0), (162, y+4, 6), TIMBER)
+        t((155, y-3, 6), (162, y+3, 38), TIMBER)
+    for x in (214, 335):
+        t((x-4, 221, 43), (x+4, 248, 111), PINE)
+    t((226, 223, 43), (344, 248, 47), TIMBER)
+    for z in (0, 160):
+        # Simple kick plates, picture rails and door jambs. The old
+        # paint follows the stair upwards instead of tiling at the lintels.
+        for x, a, b in ((-138, 0, 69), (-138, 165, 400), (-138, 550, 650),
+                        (159, 0, 52), (159, 209, 270), (159, 344, 650)) if z == 0 else (
+                        (159, 0, 55), (159, 160, 370), (159, 430, 650)):
+            t((x, a, z), (x+3, b, z+7), PINE)
+    for y in (63, 167, 395, 553):
+        t((-165, y-3, 0), (-133, y+3, 119 if y < 190 else 130), PLASTER)
+    for y in (250, 565):
+        t((-138, y-5, 133), (162, y+5, 142), LIME)
+    t((-678, 596, 0), (-162, 650, 56), TIMBER)
+    t((-678, 588, 54), (-162, 650, 59), PINE)
+    # Fluted surround and the lower mail slot on the return table.
+    t((259, 200, 0), (310, 224, 44), PINE)
+    t((251, 194, 43), (318, 223, 47), TIMBER)
+    m.finish()
+    fixed(m, HOUSE+"furniture_desk01a", (306, 628, 20), 270)
+    loose(m, HOUSE+"furniture_chair01a", (300, 589, 21), 99)
+    fixed(m, LAUNDRY+"controlroom_filecabinet002a", (204, 611, 35), 0)
+    fixed(m, LAUNDRY+"controlroom_filecabinet002a", (204, 583, 35), 0)
+    fixed(m, LAB+"clipboard", (178, 445, 44.6), 8, solid=0)
+    loose(m, JUNK+"garbage_coffeemug001a", (184, 539, 47), -22)
+    fixed(m, LAB+"desklamp01", (157, 554, 54), -72, solid=0)
+    m.lamp((157, 539, 62), WARM, 23, 89)
+    for y in (359, 294):
+        fixed(m, CITY+"lockers001a", (397, y, 36), 180)
+    fixed(m, CITY+"bench01a", (-118, 264, 20))
+    loose(m, CITY+"suitcase001a", (-115, 241, 31), 88)
+    fixed(m, CITY+"furnitureradiator001a", (-129, 609, 19))
+    fixed(m, HOUSE+"radiator01a", (271, 11, 18), 90)
+    loose(m, CITY+"suitcase001a", (-372, 611, 70), 9)
+    loose(m, CITY+"suitcase001a", (-420, 628, 70), -14)
+    loose(m, JUNK+"cardboard_box001a", (-200, 619, 72), 2)
+    for x in (-467, -401, -335):
+        m.prop(LAB+"lockers", (x, 637, UP), 270)
+    fixed(m, CITY+"bench01a", (27, 628, UP+20), 270)
+    fixed(m, CITY+"furnitureradiator001a", (149, 524, UP+19), 180)
+
+def canteen(m):
+    t = m.trim
+    # Allocate the left of the hall to people eating and leave the
+    # centre aisle in line with the rear door for those cutting through.
+    # A low rail has one break for collecting the pot and one at trays.
+    for y in (540, 316):
+        fixed(m, LAUNDRY+"cafeteria_table001a", (550, y, 16))
+        for x in (511, 589):
+            fixed(m, LAUNDRY+"cafeteria_bench001a", (x, y, 10))
+    loose(m, JUNK+"garbage_newspaper001a", (548, 573, 34), 9)
+    loose(m, JUNK+"garbage_coffeemug001a", (562, 551, 35), 9)
+    loose(m, JUNK+"garbage_milkcarton002a", (541, 264, 41), 28)
+    loose(m, HOUSE+"pot02a", (560, 298, 35), 29)
+    loose(m, JUNK+"garbage_metalcan002a", (556, 319, 37), 6)
+    t((817, 210, 0), (831, 451, 4), BASE)
+    rail(m, "y", 218, 443, 824, 4, posts=4, wood=False)
+    for y in (223, 450, 528):
+        t((968, y-4, 42), (1002, y+4, 111), IRON)
+    t((981, 228, 97), (996, 526, 111), STEEL)
+    for y in (298, 304, 415, 421):
+        t((982, y-1, 43), (985, y+1, 97), IRON)
+    for x in (949, 960):
+        t((x-2, 231, 41), (x+2, 532, 44), ZINC)
+    for y in (239, 390, 522):
+        t((945, y-3, 34), (981, y+3, 37), STEEL)
+        t((945, y-3, 37), (951, y+3, 41), STEEL)
+    enamel(m, "return_tray", (975, 492, 119), "west", 69, 17, thickness=6)
+    enamel(m, "staff", (976, 119, 123), "west", 85, 19, thickness=5)
+    m.finish()
+
+    # Kettle, two pots on the hot side, stack of returned tin cups on
+    # the cold side. Keep the two clear staff paths along the scullery.
+    m.prop(LAUNDRY+"kitchen_fridge001a", (1144, 600, 0), 180)
+    m.prop(LAUNDRY+"kitchen_stove001a", (1150, 368, 0), 180)
+    fixed(m, LAUNDRY+"kitchen_shelf002a", (1153, 193, 0), 180)
+    fixed(m, LAUNDRY+"kitchen_counter001a", (1139, 297, 20), 180)
+    fixed(m, LAUNDRY+"kitchen_counter001b", (1139, 449, 20), 180)
+    fixed(m, LAUNDRY+"kitchen_shelf001a", (1093, 24, 0), 0)
+    fixed(m, HOUSE+"sinkkitchen01a", (1155, 514, 19), 180)
+    loose(m, CITY+"metalpot001a", (1144, 355, 54), 33)
+    loose(m, CITY+"metalpot002a", (1148, 386, 49), -96)
+    loose(m, HOUSE+"pot01a", (1129, 300, 46), 100)
+    loose(m, JUNK+"garbage_milkcarton001a", (1130, 282, 48), -20)
+    loose(m, JUNK+"cardboard_box002a", (1144, 95, 12), 2)
+    for y in (469, 483, 497):
+        loose(m, JUNK+"garbage_coffeemug001a", (987, y, 46), y)
+    fixed(m, CITY+"metalpot001a", (1001, 268, 50), 106)
+    t((1116, 328, 99), (1176, 408, 106), STEEL)
+    t((1129, 339, 106), (1176, 397, 117), ZINC)
+    t((1140, 354, 117), (1175, 385, 144), STEEL)
+    fixed(m, CITY+"furnitureradiator001a", (532, 11, 19), 90)
+    fixed(m, CITY+"furnitureradiator001a", (912, 12, 19), 90)
+    m.finish()
+
+def upstairs(m):
+    t = m.trim
+    # Beds, sprung mattresses and personal lockers are separate parts
+    # of the same model set. The nearest lower berth still has its tag.
+    for x in (258, 403, 547):
+        fixed(m, "props_forest/bunkbed", (x, 577, UP))
+        fixed(m, "props_forest/bunkbed2", (x, 577, UP), solid=0)
+        fixed(m, "props_forest/footlocker01_closed", (x, 506, 173), 90)
+    for x in (330, 476):
+        m.prop(LAB+"lockers", (x, 635, UP), 270)
+    t((246, 524, 186), (270, 529, 198), LIME)
+    enamel(m, "lower617", (258, 522, 192), "south", 23, 10, thickness=2)
+    enamel(m, "bunks", (154, 400, 283), "west", 72, 14, thickness=8)
+    fixed(m, HOUSE+"furniture_desk01a", (351, 255, 180), 90)
+    loose(m, HOUSE+"furniture_chair03a", (374, 293, 181), -110)
+    loose(m, JUNK+"garbage_newspaper001a", (369, 254, 202), -15)
+    loose(m, JUNK+"garbage_coffeemug001a", (326, 267, 204), -14)
+    loose(m, CITY+"suitcase001a", (503, 595, 171), 91)
+    fixed(m, CITY+"furnituredrawer001a", (618, 400, 180), 180)
+    fixed(m, LAB+"citizenradio", (613, 398, 201), 180)
+    loose(m, JUNK+"shoe001a", (299, 536, 165), 127)
+    loose(m, JUNK+"shoe001a", (296, 526, 165), 158)
+    fixed(m, CITY+"furnitureradiator001a", (513, 13, 179), 90)
+    fixed(m, CITY+"bench01a", (295, 194, 180), 270)
+    fixed(m, CITY+"bench01a", (405, 194, 180), 270)
+    for x in (222, 357, 557):
+        t((x-6, 207, 183), (x+6, 217, 246), PINE)
+        for z in (230, 236):
+            t((x-1, 201, z), (x+1, 207, z+2), IRON)
+    # The hot pipe is interrupted just above the row of basins. The
+    # residents have set out cans for as long as the riser is dry.
+    for x in (-338, -427, -516):
+        fixed(m, CITY+"furnituresink001a", (x, 178, 183), 270)
+        t((x-9, 189, 171), (x-6, 192, 240), ZINC)
+        t((x-9, 182, 214), (x-6, 189, 217), ZINC)
+    for y in (154, 170):
+        t((-671, y-2, 276), (-294, y+2, 280), ZINC)
+    for y in (43, 105):
+        fixed(m, CITY+"furnituretoilet001a", (-654, y, 207))
+    for y in (73, 137):
+        t((-676, y-2, 169), (-600, y+2, 250), PINE)
+        t((-606, y-3, 160), (-600, y+3, 251), PINE)
+    loose(m, JUNK+"metalbucket01a", (-370, 168, 168), -1)
+    loose(m, JUNK+"metalbucket01a", (-398, 155, 168), 61)
+    enamel(m, "wash", (-233, 108, 278), "east", 82, 16, thickness=6)
+    m.finish()
+
+
+def flat(m):
+    # Malin has stopped unpacking. The near half of the table is kept
+    # clear for callers. In the back room a small bench faces the wall.
+    t = m.trim
+    fixed(m, HOUSE+"furniture_couch01a", (684, 231, UP+22))
+    fixed(m, CITY+"furnituretable003a", (748, 230, UP+11), 5)
+    loose(m, JUNK+"garbage_newspaper001a", (750, 245, 184), 19)
+    fixed(m, HOUSE+"furniture_lamp01a", (681, 307, 194))
+    m.lamp((693, 308, 225), WARM, 35, 165)
+    fixed(m, CITY+"furnitureshelf001a", (762, 372, 204), 90)
+    fixed(m, CITY+"furniturefridge001a", (1162, 315, 197), 180)
+    fixed(m, CITY+"furniturestove001a", (1154, 201, 180), 180)
+    fixed(m, CITY+"furnituresink001a", (1161, 138, 183), 180)
+    loose(m, HOUSE+"pot01a", (1153, 206, 206), 31)
+    fixed(m, CITY+"furnituretable002a", (1023, 126, 178), 0)
+    loose(m, HOUSE+"furniture_chair03a", (1057, 143, 181), 161)
+    loose(m, HOUSE+"furniture_chair03a", (989, 112, 181), -7)
+    loose(m, JUNK+"garbage_coffeemug001a", (1036, 115, 200), 49)
+    loose(m, JUNK+"garbage_glassbottle001a", (1022, 151, 207), 73)
+    fixed(m, CITY+"furnitureradiator001a", (938, 11, 179), 90)
+    fixed(m, CITY+"furniturebed001a", (733, 580, 178))
+    fixed(m, CITY+"furnituremattress001a", (733, 580, 174), 90, solid=0)
+    fixed(m, HOUSE+"furniture_cabinetdrawer02a", (669, 461, 199))
+    fixed(m, HOUSE+"furniture_desk01a", (1020, 628, 180), 270)
+    loose(m, HOUSE+"furniture_chair01a", (1014, 579, 181), 118)
+    fixed(m, CITY+"light_magnifyinglamp02", (1042, 638, 200), 180)
+    m.lamp((1040, 609, 228), NEUTRAL, 33, 153)
+    loose(m, CITY+"tools_pliers01a", (1003, 622, 201), -39)
+    loose(m, CITY+"tools_wrench01a", (1017, 624, 201), 16)
+    fixed(m, CITY+"frame002a", (842, 648, 231), 270, solid=0)
+    loose(m, JUNK+"cardboard_box002b", (1146, 544, 174), 2)
+    loose(m, JUNK+"cardboard_box004a", (1139, 552, 191), 3)
+    loose(m, CITY+"suitcase001a", (1103, 537, 171), 86)
+    for x in (833, 937):
+        t((x-5, 384, UP), (x+5, 406, 274), PINE)
+    t((828, 384, 272), (942, 406, 280), PINE)
+    m.finish()
+
+def drying_yard(m):
+    t = m.trim
+    # Dryers backed against the flues, front handles turned towards
+    # the passage. The trolley fits through the 96 HU side opening.
+    for x in (-621, -535):
+        m.prop(LAUNDRY+"laundry_dryer002", (x, 159, 53), 270)
+        t((x-6, 169, 100), (x+6, 181, 144), ZINC)
+    m.prop(LAUNDRY+"laundry_washer001a", (-336, 142, 35))
+    fixed(m, CITY+"furniturewashingmachine001a", (-204, 175, 22), 270)
+    fixed(m, LAUNDRY+"laundry_cart002", (-456, 27, 22), 0)
+    m.prop(CITY+"gasmeterpipes001a", (-454, 185, 70), 270)
+    loose(m, JUNK+"plasticbucket001a", (-248, 41, 7), 21)
+    enamel(m, "laundry", (-132, 115, 126), "east", 83, 18, thickness=6)
+    # The pulley line sits just beyond the head of the gallery, with
+    # its hem high enough to clear the return route under the stair.
+    for y in (-182, -718):
+        t((-258, y-4, UP), (-250, y+4, 304), IRON)
+        t((-260, y-6, 280), (-248, y+6, 295), ZINC)
+        t((-261, y-6, 182), (-247, y+6, 189), STEEL)
+    m.prop("city27/washline", (-254, -182, 288), 270, solid=0)
+    fixed(m, LAUNDRY+"laundry_basket001", (-363, -154, 184))
+    loose(m, JUNK+"metalbucket01a", (-403, -153, 168))
+
+    # A closed service door, a lift and the old boiler stack mark
+    # the far side. The steel bands tie the annexe to the house.
+    d = Elevation(m, (0, -846, 0), "north")
+    for side in (-1, 1):
+        x = 255*side+18
+        t((x-34, -841, 0), (x+34, -820, 6), GRANITE)
+        t((x-36, -841, 6), (x+36, -838, 117), PLASTER)
+        t((x-27, -838, 6), (x+27, -834, 112), sides(IRON, north=fit("metal/metaldoor042a", 256)))
+        for a, dz in ((36, 19), (69, -22)):
+            m.girder("xz", (x-36, a), (x+36, a+dz), -833, -830, 8, TIMBER)
+    enamel(m, "closed", (273, -826, 86), "north", 62, 15, thickness=4)
+    for x in (-530, 885):
+        t((x-26, -843, 0), (x+26, -816, 632), BRICK, 32)
+        for z in range(49, 632, 106):
+            t((x-28, -844, z), (x+28, -813, z+4), STEEL)
+        t((x-22, -850, 632), (x+22, -821, 729), BRICK)
+        t((x-26, -855, 729), (x+26, -816, 737), STONE)
+        t((x-20, -850, 737), (x+20, -820, 741), IRON)
+    for height in (320, 480):
+        # Loggias shade the kitchen windows in the rear house.
+        for u0, u1 in ((-730, -214), (137, 482)):
+            d.band(u0, u1, 2, 65, height-10, height, CONC, 24)
+            d.band(u0-2, u1+2, 60, 69, height-10, height, LIME, 24)
+            rail(m, "x", -u1+3, -u0-3, -784, height, posts=7, color=IRON, wood=False)
+            for a in (-u0-3, -u1+3):
+                rail(m, "y", -840, -785, a, height, color=IRON, wood=False)
+            for u in range(u0+15, u1, 108):
+                d.band(u-6, u+6, 2, 51, height-21, height-10, STONE)
+    for x in (743, -244):
+        m.prop("props_rooftop/antenna03a", (x, -910, 770), 97, solid=0)
+    m.prop("props_rooftop/chimneypipe_cluster02a", (-648, -247, 708), 0, solid=0)
+
+    # A little east-facing repair stall under the return, with
+    # a worklight and a gas meter. Under the kitchen the boiler is vented
+    # above head height instead of into the tenement.
+    m.prop(CITY+"gasmeterpipes002a", (1013, -34, 74), 270)
+    for x in (975, 990):
+        t((x-2, -42, 8), (x+2, -38, 318), STEEL)
+    m.prop(CITY+"gaspipes001a", (984, -45, 41), 270)
+    fixed(m, CITY+"bench01a", (141, -510, 20), 0)
+    fixed(m, JUNK+"trashbin01a", (143, -573, 20), -11)
+    loose(m, JUNK+"garbage_newspaper001a", (146, -534, 33), -11)
+    m.prop("props_forest/table_shed", (-581, -336, 0))
+    m.prop(CITY+"gasmeterpipes001a", (-608, -335, 89))
+    loose(m, CITY+"tools_wrench01a", (-572, -343, 36), 113)
+    loose(m, CITY+"tools_pliers01a", (-576, -315, 36), 33)
+    fixed(m, JUNK+"gascan001a", (-580, -417, 16), 4)
+    m.prop(CITY+"light_cagelight02_on", (-616, -285, 111), 0, solid=0)
+    m.lamp((-595, -274, 102), WARM, 51, 176)
+    for x in (575, 625):
+        loose(m, CITY+"oildrum001", (x, -818, 1))
+    loose(m, JUNK+"wood_pallet001a", (501, -794, 6), 5)
+    m.finish()
+
 def lighting(m):
     m.entity("light_environment", (53, -367, 538), angles="0 142 0", pitch=-47,
              _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
@@ -317,10 +607,10 @@ def lighting(m):
             (-418, 109, 144, PUBLIC, 95, 300), (312, 463, 144, WARM, 224, 331),
             (283, 108, 144, NEUTRAL, 107, 250), (593, 467, 144, WARM, 248, 438),
             (832, 467, 144, WARM, 215, 369), (660, 158, 144, WARM, 185, 313),
-            (1090, 258, 144, NEUTRAL, 225, 402), (1090, 524, 144, NEUTRAL, 159, 320),
+            (1090, 258, 144, PUBLIC, 112, 335), (1090, 524, 144, NEUTRAL, 88, 300),
             (-517, 405, 300, WARM, 326, 476), (-418, 98, 300, NEUTRAL, 132, 300),
             (-91, 457, 300, WARM, 174, 365), (48, 138, 300, WARM, 145, 330),
-            (411, 392, 300, WARM, 237, 449), (345, 125, 300, WARM, 128, 355),
+            (411, 392, 300, NEUTRAL, 204, 396), (345, 125, 300, WARM, 128, 355),
             (882, 229, 300, WARM, 165, 392), (912, 529, 300, PUBLIC, 194, 363)):
         m.prop(CITY+"lamp_bell_on", (x, y, h-17), 0, solid=0)
         m.lamp((x, y, h-39), c, power, radius)
@@ -332,7 +622,7 @@ def lighting(m):
 
 def routes(m):
     for x, y in ((0, 537), (0, 378), (88, 307), (219, 307), (0, 245), (0, 101), (0, -111),
-                 (-230, 480), (-209, 309), (-234, 114), (-464, 114),
+                 (-230, 480), (-209, 309), (-212, 104), (-337, 68), (-488, 75), (-578, 77),
                  (218, 135), (339, 135), (532, 126), (751, 121), (915, 123),
                  (747, 332), (765, 539), (913, 336), (908, 542),
                  (1085, 125), (1088, 319), (1086, 513), (274, 307), (333, 455),
@@ -340,7 +630,7 @@ def routes(m):
                  (-337, -281), (-64, -281), (190, -297), (468, -302), (730, -275), (886, -244),
                  (1062, -299), (1064, -532), (1065, -788), (875, -785), (688, -785),
                  (469, -762), (244, -772), (-43, -771), (-265, -760), (-554, -774),
-                 (-549, -498), (-550, -244), (-301, -527), (191, -527), (472, -531),
+                 (-549, -498), (-536, -218), (-301, -527), (191, -527), (472, -531),
                  (717, -531)):
         m.node(x, y, 6)
     for x, y in ((-185, 301), (-28, 452), (92, 400), (59, 278), (-21, 108), (-169, 103),
@@ -370,6 +660,11 @@ def landing_c():
     flights(m)
     joinery(m)
     commons(m)
+    lodge(m)
+    canteen(m)
+    upstairs(m)
+    flat(m)
+    drying_yard(m)
     lighting(m)
     routes(m)
     return m

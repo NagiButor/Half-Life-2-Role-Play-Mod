@@ -6,19 +6,14 @@ and darker, mended toe use a single small diffuse texture.
 """
 from __future__ import annotations
 
-from pathlib import Path
-import struct
-import subprocess
-
 import numpy as np
 
-from signshop import write_vtf
+import cloth
 
 
 MODEL = "models/city27/rail_sock"
 FABRIC = "materials/models/city27/stocking"
-MODEL_FILES = (".mdl", ".vvd", ".dx90.vtx")
-FILES = [MODEL+s for s in MODEL_FILES] + [FABRIC+s for s in (".vtf", ".vmt")]
+FILES = cloth.files(MODEL, FABRIC)
 
 
 def knit():
@@ -132,53 +127,5 @@ def mesh(sides=16):
     return p, n, np.array(uv), idx
 
 
-def cut(work):
-    work.mkdir(parents=True, exist_ok=True)
-    rest = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
-    p, n, uv, tris = mesh()
-    with (work / "rail_sock.smd").open("w", encoding="ascii", newline="\n") as out:
-        out.write(rest+"triangles\n")
-        for tri in tris:
-            out.write("stocking\n")
-            for i in reversed(tri):
-                out.write("0 %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f\n" %
-                          (*p[i], *n[i], uv[i, 0], 1-uv[i, 1]))
-        out.write("end\n")
-    (work / "still.smd").write_text(rest, encoding="ascii")
-    qc = work / "rail_sock.qc"
-    qc.write_text('''$modelname "city27/rail_sock.mdl"
-$staticprop
-$origin 0 0 0 -90
-$body "cloth" "rail_sock.smd"
-$surfaceprop "cloth"
-$cdmaterials "models/city27"
-$sequence "idle" "still.smd" fps 1
-''', encoding="ascii")
-    return qc
-
-
 def build(work, game, bindir, env):
-    qc = cut(work)
-    fabric = game / FABRIC
-    fabric.parent.mkdir(parents=True, exist_ok=True)
-    write_vtf(str(fabric.with_suffix(".vtf")), knit(), 0x10, False)
-    fabric.with_suffix(".vmt").write_text('''"VertexLitGeneric"
-{
-    "$basetexture" "models/city27/stocking"
-    "$surfaceprop" "cloth"
-}
-''', encoding="ascii")
-    cmd = [str(bindir / "studiomdl.exe"), "-game", str(game), "-nop4", str(qc.resolve())]
-    log = qc.with_suffix(".log")
-    with log.open("wb") as out:
-        status = subprocess.run(cmd, env=env, cwd=work, stdout=out, stderr=subprocess.STDOUT)
-    if status.returncode or not all((game / i).is_file() for i in FILES):
-        raise RuntimeError(log.read_text(errors="replace")[-1600:])
-    # Check that all three compiled pieces belong to this mesh.
-    sums = []
-    for suffix, offset in zip(MODEL_FILES, (8, 8, 16)):
-        with (game / (MODEL+suffix)).open("rb") as src:
-            src.seek(offset)
-            sums.append(struct.unpack("<I", src.read(4))[0])
-    if len(set(sums)) != 1:
-        raise RuntimeError(f"StudioMDL mismatch {sums} in {work}")
+    cloth.build(work, game, bindir, env, MODEL, FABRIC, mesh(), knit())

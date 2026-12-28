@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import rail_sock
+import washline
 from luggage import left_luggage
 from west import western_station
 from landing import landing_c
@@ -19,6 +20,7 @@ from nine import canal_nine
 from square import station_square
 
 
+CLOTH = (rail_sock, washline)
 MAPS = {"c27_station": western_station, "c27_luggage": left_luggage,
         "c27_square": station_square, "c27_nine": canal_nine,
         "c27_pump": pumping_station, "c27_landing": landing_c}
@@ -42,8 +44,9 @@ def pack_local(bsp, report, bindir, game, env):
     import struct
     import zipfile
     files = {}
-    if rail_sock.MODEL+".mdl" in report["models"]:
-        files.update({rel: game / rel for rel in rail_sock.FILES})
+    for prop in CLOTH:
+        if prop.MODEL+".mdl" in report["models"]:
+            files.update({rel: game / rel for rel in prop.FILES})
     for name in report["materials"]:
         if not name.startswith("city27/rail/"):
             continue
@@ -98,8 +101,9 @@ def compile_map(key, folder, sdk, game, quality, threads):
         raise ValueError("Provide the path to Source SDK Base 2013 Multiplayer")
     binpath = sdk / "bin/x64"
     env = dict(os.environ, VPROJECT=str(game))
-    if rail_sock.MODEL+".mdl" in report["models"]:
-        rail_sock.build(folder / "rail_sock", game, binpath, env)
+    for prop in CLOTH:
+        if prop.MODEL+".mdl" in report["models"]:
+            prop.build(folder / Path(prop.MODEL).name, game, binpath, env)
     for tool, flags in (
         ("vbsp", []),
         ("vvis", ["-fast"] if quality == "draft" else []),
