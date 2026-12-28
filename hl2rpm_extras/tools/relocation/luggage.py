@@ -148,7 +148,7 @@ def counter(m):
         solids.append(m.brush((200, y-3, 30), (207, y+3, 106), STEEL))
     m.entity("func_door", (204, -16, 55), targetname="lg_wicket", children=solids,
              speed=81, wait=-1, lip=-2, dmg=0, movedir="0 -90 0", spawnflags=0,
-             noise1="Doors.Move4", noise2="Doors.FullClose4")
+             noise1="Doors.Move8", noise2="Doors.FullOpen8")
     t((175, 46, 46), (196, 56, 66), IRON)
     m.entity("func_button", (174, 51, 54), targetname="lg_unlock", spawnflags=1025,
              wait=.8, sounds=3, children=[m.brush((172, 47, 48), (178, 55, 60),
@@ -285,7 +285,15 @@ def records(m):
     for j, tint in enumerate(("blue", "redlabel", "blue", "greenlabel", "graylabel01b")):
         fixed(m, LAB+"binder"+tint, (-350, -229-j*3.9, 78), 0, solid=0)
     fixed(m, BOUND+"furnitureradiator001a", (-148, -509, 19), 180)
-    m.entity("item_healthvial", (-356, -193, 85), targetname="lg_vial", angles="0 140 0")
+    # Recessed supply tray by the back door, away from the document trace.
+    t((-368, -484, 42), (-339, -417, 45), TIMBER)
+    t((-341, -484, 45), (-339, -417, 48), STEEL)
+    for y in (-483, -418):
+        t((-368, y-1, 45), (-339, y+1, 48), STEEL)
+        t((-368, y-1, 27), (-364, y+1, 42), IRON)
+        t((-368, y-1, 39), (-343, y+1, 42), IRON)
+    fixed(m, LAB+"box01a", (-353, -430, 49.1), 21, solid=0)
+    m.entity("item_healthvial", (-353, -460, 53), targetname="lg_vial", angles="0 145 0")
     m.finish()
 
 

@@ -78,10 +78,11 @@ def choice(text, to=-1, *, needs=(), apply=()):
     return option
 
 
-def line(i, words, *options, apply=()):
+def line(i, words, *options, apply=(), greeting=()):
     n = model.Node(i)
     n.line = en(words)
     n.pos = [float(470*(i//10 + 1)), float(460*(i % 10))]
+    n.greeting = list(greeting)
     n.options = list(options)
     n.actions = list(apply)
     n.end = not bool(options)
@@ -298,6 +299,13 @@ def passenger(p):
               line(13, "See the blue doors on platform one? Ask for Ivo. He's the one with the ink on his fingers.",
                    apply=[flag("ws_ask_ivo")]),
               line(14, "He put you on the carts? Mind the slope by the canal. My brother lost two teeth that way."),
+              line(15, "See the little kiosk across the street? That's where I'll wait. "
+                       "If you get a bed tonight, bolt the door.",
+                   greeting=[is_set("ws_mira_safe"), action("map", value=STATION)]),
+              line(16, "You told him? I showed you because I thought you ought to know.",
+                   greeting=[is_set("ws_reported")]),
+              line(17, "I'll take the next train. Just don't let them put you in the room over the pump.",
+                   greeting=[is_set("ws_mira_held"), is_set("ws_reported", False)]),
           ], "Is the line moving yet?")
 
 
@@ -312,6 +320,14 @@ def porter(p):
         return choice("[Give carbon sheet] Put me on the evening mail.", 12, needs=sheet,
                       apply=[take(COPY), give(PASS), flag("ws_working"), fire("lg_wicket", "Open"),
                              reputation(PORTERS, 3), action("xp", value=15)])
+    def promise():
+        offer = choice("Give me a name to use. I'll sign when the cart comes in.", 22,
+                       needs=[*asking, carrying(COPY, False)],
+                       apply=[give(PASS), flag("ws_working"), flag("ws_credit"), fire("lg_wicket", "Open")])
+        offer.check = dict(skill="speech", value=25)
+        offer.fail_next = 23
+        return offer
+
     actor(p, IVO, "Ivo Varga", PORTERS, "humans/group02/male_08",
           [(LUGGAGE, 11, (170, 125, 4), 0, [])],
           [duty("i_clerk", "Claims window", yaw=0)], [
@@ -323,7 +339,10 @@ def porter(p):
                    choice("Where did you say the sheet was?", 11,
                           needs=[is_set("ws_sent"), carrying(COPY, False), is_set("ws_settled", False),
                                  is_set("ws_working", False)]),
-                   choice("Where do I take this chit?", 13, needs=[carrying(PASS)]),
+                   choice("I owe you a signature.", 24,
+                          needs=[is_set("ws_credit"), is_set("ws_signed", False)],
+                          apply=[flag("ws_signed"), reputation(PORTERS, 2)]),
+                   choice("Where do I take this chit?", 13, needs=[carrying(PASS), is_set("ws_through", False)]),
                    choice("Just looking for my things.")),
               line(10, "Six one seven? Give me a second. [short pause] Oh, you poor sods. He's run the same roll through twice.",
                    choice("Can you get us both out?", 20),
@@ -337,15 +356,15 @@ def porter(p):
               line(20, "One of my lads didn't turn up. Bring me the carbon sheet from the mail office, "
                        "I'll put you on his cart.",
                    fetch(), sign(),
-                   choice("[Speech 25] Give me a name to use. I'll sign when the cart comes in.", 22,
-                          needs=[action("skill", name="speech", op=">=", value=25),
-                                 *asking, carrying(COPY, False)],
-                          apply=[give(PASS), flag("ws_working"), flag("ws_credit"), fire("lg_wicket", "Open")]),
+                   promise(),
                    choice("Where's the office?", 11, needs=[is_set("ws_sent")]),
                    choice("I should think about it.")),
               line(21, "And he'll want the sheet with my name on it. Last time that happened we lost a very good clerk.",
                    fetch(), sign(), choice("I'll keep that in mind.")),
               line(22, "You're good at this. All right. But I want that signature before the last bell."),
+              line(23, "You think they count the carts? They count the hands. Paper first.",
+                   fetch(), choice("I'll find another way.")),
+              line(24, "Sign just there. Good. Now if anyone asks, I never let you through that gate."),
           ], "What is it now?")
     place(p, LUGGAGE, 20, "item", (-182, -320, 41), 78, name="lg_counterfoil", classname=COPY)
 
@@ -366,7 +385,7 @@ def officer(p):
                           apply=[flag("ws_cleared"), flag("ws_settled"), flag("ws_shift"),
                                  fire("ws_parcel_gate", "Open"), reputation(PORTERS, 1)]),
                    choice("I don't have a ticket.", 13,
-                          needs=[carrying(SLIP, False), is_set("ws_settled", False)]),
+                          needs=[carrying(SLIP, False), carrying(PASS, False), is_set("ws_settled", False)]),
                    choice("Which way is the street?", 14, needs=[is_set("ws_settled")]),
                    choice("One moment.")),
               line(10, "Six one seven. Confirmed. Take the centre gate. Keep moving."),
@@ -377,7 +396,7 @@ def officer(p):
                    choice("My mistake. I read it upside down.", 21)),
               line(12, "Work detail. Use the side gate. Report at the loading steps."),
               line(13, "No paper, no allocation. Try the baggage desk."),
-              line(14, "Through the hall. Keep to the marked exits."),
+              line(14, "Through the hall. Keep to the marked exits.", greeting=[is_set("ws_cleared")]),
               line(20, "Copy. You can go. [short pause] Dispatch, we have a second six one seven.",
                    apply=[fire("ws_discrepancy", "PlaySound", delay=6.5)]),
               line(21, "Step away from the window."),

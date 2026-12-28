@@ -116,6 +116,24 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("ws_crossed"))
         self.assertFalse(self.fire("ws_honour"))
 
+    def test_speech_24(self):
+        self.s.skills["speech"] = 24
+        self.assertEqual(self.choose(west.IVO, 20, 22), 23)
+        self.assertNotIn("ws_working", self.s.flags)
+        self.assertNotIn(west.PASS, self.s.items)
+        self.assertEqual(self.choose(west.IVO, 23, 11), 11)
+        self.assertIn("ws_sent", self.s.flags)
+
+    def test_speech_25(self):
+        self.s.skills["speech"] = 25
+        self.assertEqual(self.choose(west.IVO, 20, 22), 22)
+        self.assertIn("ws_credit", self.s.flags)
+        self.assertEqual(self.s.items[west.PASS], 1)
+        self.assertNotIn(22, [o.next for o in self.replies(west.IVO, 20)])
+        self.choose(west.IVO, 0, 24)
+        self.assertIn("ws_signed", self.s.flags)
+        self.assertNotIn(24, [o.next for o in self.replies(west.IVO, 0)])
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

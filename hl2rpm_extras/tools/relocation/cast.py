@@ -137,6 +137,10 @@ BEATS = {
     "mira_011": ("hg_nod_right", .21, 1.11),
     "mira_012": ("g_display_left", 1.58, 3.29),   # "here, write this down"
     "mira_013": ("g_left_openhand", .12, 2.23),
+    "mira_015": ("g_left_openhand", .24, 2.04),
+    "mira_016": ("hg_headshake", 1.84, 2.92),
+    "ivo_023": ("G_noway_small", .40, 1.65),
+    "ivo_024": ("hg_nod_right", 1.74, 2.41),
     "ivo_010": ("G_look_small", 2.96, 4.64),
     "ivo_011": ("G_righthandmotion", .16, 1.46),
     "ivo_012": ("hg_nod_left", .05, .86),

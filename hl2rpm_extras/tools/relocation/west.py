@@ -433,7 +433,7 @@ def checkpoint(m):
     m.entity("func_door", (-345, -466, 59),
              children=[m.brush((-407, -471, 0), (-283, -461, 119), "tools/toolsinvisible")],
              targetname="ws_parcel_gate", movedir="0 180 0", lip=-4,
-             speed=107, wait=-1, dmg=0, spawnflags=0, noise1="Doors.Move4", noise2="Doors.FullClose4")
+             speed=107, wait=-1, dmg=0, spawnflags=0, noise1="Doors.Move6", noise2="Doors.FullOpen6")
     m.prop("props_c17/gate_door02a", (-345, -468, 63), 90, solid=0, kind="dynamic_override",
            name="ws_parcel_leaf", DisableBoneFollowers=1)
     m.entity("logic_auto", (-315, -418, 77),
@@ -461,7 +461,7 @@ def checkpoint(m):
         solids.append(m.brush((u-4, -454, 22), (u+4, -442, 104), steel))
     m.entity("func_door", (0, -447, 63), children=solids, targetname="ws_control_gate",
              movedir="0 0 0", lip=-7, speed=127, wait=-1, dmg=0, spawnflags=0,
-             noise1="Doors.Move4", noise2="Doors.FullClose4")
+             noise1="Doors.Move7", noise2="Doors.FullOpen7")
     # The release behind the desk remains accessible on a return trip.
     t((-98, -369, 30), (-80, -350, 40), steel)
     t((-94, -354, 0), (-84, -342, 34), cheek)
@@ -476,12 +476,11 @@ def checkpoint(m):
     m.prop("props_c17/light_domelight02_on", (-345, -420, 163), 0, solid=0)
     m.finish()
 
-    # The old queue swings round the baggage platform instead of turning
-    # the inspection area into a maze. The centre lane fits an NPC pair.
-    for x, start in ((-60, -105), (63, -156)):
-        rail(m, "y", -333, start, x, 1, posts=4, color=STEEL, wood=False)
-    rail(m, "x", -231, -69, -107, 1, posts=3, color=STEEL, wood=False)
-    for y in (-263, -205, -147):
+    # Both lines end short of the inspection windows. Leave room to turn
+    # from the officer across to either gate, including room to pass an NPC.
+    for x in (-63, 63):
+        rail(m, "y", -226, -125, x, 1, posts=3, color=STEEL, wood=False)
+    for y in (-236, -186, -136):
         for s in (-1, 1):
             t((s*35-10, y, 1), (s*35+10, y+3, 1.5), WHITE)
     m.finish()
