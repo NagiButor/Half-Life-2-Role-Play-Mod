@@ -30,9 +30,14 @@ class WavInfo:
         self.has_phonemes = False
         self.data_offset = 0
         self.data_size = 0
+        self.streaming = False
 
     def source_ready(self):
         """True if the engine plays the file as is and lip sync works (mono)."""
+        return not self.streaming and self.source_format()
+
+    def source_format(self):
+        """Whether PCM can be used without decoding or resampling."""
         return self.ok and self.fmt == 1 and self.bits == 16 and self.rate in SOURCE_RATES and self.channels == 1
 
     def describe(self):
@@ -64,20 +69,42 @@ def wav_info(path):
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         info.error = "не RIFF/WAVE"
         return info
+    riff_size = struct.unpack_from("<I", data, 4)[0]
+    # Streaming TTS writers put near-UINT32_MAX lengths in BOTH headers.
+    # The last data chunk runs to EOF. Never infer that for a truncated file
+    # with genuine lengths: Source allocates using these fields, not EOF.
     for cid, off, size in _chunks(data):
+        if off + size > len(data):
+            if cid != b"data" or min(size, riff_size) < 0xfff00000:
+                info.error = "обрезан блок WAV"
+                return info
+            size = len(data) - off
+            info.streaming = True
         if cid == b"fmt ":
+            if size < 16:
+                info.error = "короткий блок fmt"
+                return info
             fmt, ch, rate, _br, _ba, bits = struct.unpack("<HHIIHH", data[off:off + 16])
             if fmt == 0xFFFE and size >= 26:  # WAVE_FORMAT_EXTENSIBLE: real format in the GUID
                 fmt = struct.unpack("<H", data[off + 24:off + 26])[0]
+            if not ch or (fmt in (1, 3) and (not bits or bits % 8 or _ba != ch * bits // 8)):
+                info.error = "неверный размер кадра WAV"
+                return info
             info.fmt, info.channels, info.rate, info.bits = fmt, ch, rate, bits
         elif cid == b"data":
-            info.data_offset, info.data_size = off, min(size, len(data) - off)
+            if info.data_offset:
+                info.error = "несколько блоков data"
+                return info
+            info.data_offset, info.data_size = off, size
         elif cid == b"VDAT":
             info.has_phonemes = True
     if not info.rate or not info.data_size:
         info.error = "нет fmt/data"
         return info
     bpf = max(1, info.channels * info.bits // 8)
+    if (not info.streaming and riff_size > len(data) - 8) or (info.fmt in (1, 3) and info.data_size % bpf):
+        info.error = "неполный WAV"
+        return info
     info.frames = info.data_size // bpf
     info.duration = info.frames / float(info.rate)
     info.ok = True
@@ -165,10 +192,30 @@ def find_ffmpeg(hint=""):
     return ""
 
 
+def _finish_stream(src, dst, info):
+    """Finalize lengths atomically, preserving samples and ancillary metadata."""
+    with open(src, "rb") as f:
+        data = bytearray(f.read())
+    if len(data) != info.data_offset + info.data_size:
+        raise ValueError("WAV изменился во время чтения")
+    struct.pack_into("<I", data, 4, len(data) - 8)
+    struct.pack_into("<I", data, info.data_offset - 4, info.data_size)
+    fd, tmp = tempfile.mkstemp(suffix=".wav", dir=os.path.dirname(os.path.abspath(dst)))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        if not wav_info(tmp).source_ready():
+            raise ValueError("ошибка завершения WAV")
+        os.replace(tmp, dst)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def convert_for_source(src, dst, ffmpeg_hint=""):
     """Copy/convert any audio file into a Source-ready WAV at dst.
     Returns (ok, message). Phoneme data (VDAT) of a ready WAV is kept."""
-    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
     ext = os.path.splitext(src)[1].lower()
     tmp_from_ffmpeg = None
     try:
@@ -187,6 +234,12 @@ def convert_for_source(src, dst, ffmpeg_hint=""):
         info = wav_info(src)
         if not info.ok:
             return False, "файл не читается как WAV: " + info.error
+        if info.streaming and info.source_format():
+            try:
+                _finish_stream(src, dst, info)
+            except (OSError, ValueError) as e:
+                return False, str(e)
+            return True, "обновлены размеры блоков WAV (%s)" % info.describe()
         if info.source_ready():
             if os.path.abspath(src) != os.path.abspath(dst):
                 shutil.copyfile(src, dst)
@@ -267,7 +320,7 @@ def play(path):
     import winsound
     src = path
     info = wav_info(path)
-    if not info.ok or info.fmt not in (1,) or info.bits not in (8, 16):
+    if not info.ok or info.streaming or info.fmt not in (1,) or info.bits not in (8, 16):
         # winsound plays PCM only: make a temporary PCM copy
         fd, tmp = tempfile.mkstemp(suffix=".wav")
         os.close(fd)
