@@ -413,7 +413,7 @@ static bool IsGeneratedWreckPaint( const char *texture )
 struct PBROverride_t
 {
 	char szKey[128];
-	float flRoughness, flMetalness, flSpecular;
+	float flRoughness, flMetalness, flSpecular, flAutoCoat;
 	int nNoPuddle;
 };
 static CUtlVector< PBROverride_t > s_PBROverrides;
@@ -431,9 +431,9 @@ static void LoadPBROverrides()
 			PBROverride_t o;
 			V_strncpy( o.szKey, pSub->GetName(), sizeof( o.szKey ) );
 			V_FixSlashes( o.szKey, '/' );
-			o.flRoughness = o.flMetalness = o.flSpecular = -1.0f;
+			o.flRoughness = o.flMetalness = o.flSpecular = o.flAutoCoat = -1.0f;
 			o.nNoPuddle = -1;
-			sscanf( pSub->GetString(), "%f %f %f %d", &o.flRoughness, &o.flMetalness, &o.flSpecular, &o.nNoPuddle );
+			sscanf( pSub->GetString(), "%f %f %f %d %f", &o.flRoughness, &o.flMetalness, &o.flSpecular, &o.nNoPuddle, &o.flAutoCoat );
 			if ( o.szKey[0] )
 				s_PBROverrides.AddToTail( o );
 		}
@@ -442,13 +442,13 @@ static void LoadPBROverrides()
 	DevMsg( "[pbr] %d material overrides (scripts/hl2rpm_pbr.txt)\n", s_PBROverrides.Count() );
 }
 
-static void ApplyPBROverride( KeyValues *pMsg, const char *pszMatname )
+static float ApplyPBROverride( KeyValues *pMsg, const char *pszMatname )
 {
 	// (read at the first material: the world's materials are loaded before any level init)
 	if ( !s_bPBROverridesLoaded )
 		LoadPBROverrides();
 	if ( !pszMatname || s_PBROverrides.Count() == 0 )
-		return;
+		return -1.0f;
 	char szName[MAX_PATH];
 	V_strncpy( szName, pszMatname, sizeof( szName ) );
 	V_FixSlashes( szName, '/' );
@@ -465,8 +465,11 @@ static void ApplyPBROverride( KeyValues *pMsg, const char *pszMatname )
 			pMsg->SetFloat( "$pbr_specular", o.flSpecular );
 		if ( o.nNoPuddle >= 0 && o.nNoPuddle <= 3 && !pMsg->FindKey( "$pbr_nopuddle" ) )
 			pMsg->SetInt( "$pbr_nopuddle", o.nNoPuddle );
-		return;
+		// A finish describes one known sheet. A substring match could
+		// otherwise colour its sight, core or a different weapon skin.
+		return !V_stricmp( szName, o.szKey ) ? o.flAutoCoat : -1.0f;
 	}
+	return -1.0f;
 }
 
 CON_COMMAND( r_deferred_pbr_reload, "Read scripts/hl2rpm_pbr.txt again and load the materials anew" )
@@ -1342,7 +1345,7 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 	static ConVarRef pbr( "r_deferred_pbr" );
 	int surfaces = 0, packed = 0, normal = 0, delit = 0, emissive = 0, other = 0;
 	if ( output )
-		output->Printf( "material\tshader\tworkflow\tbase\tmrao\tnormal\tphong\theight\thd\tenvmap\tbase2\tmrao2\tnormal2\theight2\thd2\troughness2\troughness\tmetalness\tspecular\tselfillum\tproxy\tuv_transform\tno_puddle\tglass_mask\tdaylight\tlegacy_metal\n" );
+		output->Printf( "material\tshader\tworkflow\tbase\tmrao\tnormal\tphong\theight\thd\tenvmap\tbase2\tmrao2\tnormal2\theight2\thd2\troughness2\troughness\tmetalness\tspecular\tselfillum\tproxy\tuv_transform\tno_puddle\tglass_mask\tdaylight\tlegacy_metal\tcoating\n" );
 	if ( separate )
 		separate->Printf( "material\tshader\tgroup\tbase\tenvmap\ttranslucent\tadditive\tselfillum\talpha_test\tdecal\tmodel\tproxy\n" );
 	for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
@@ -1381,6 +1384,7 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 		const char *mrao = inputs.mrao;
 		const char *nrm = inputs.normal;
 		const char *hd = inputs.hd;
+		const float coat = model && mrao ? clamp( MaterialScalar( mat, "$pbr_agedpaint" ), 0.0f, 1.0f ) : 0.0f;
 		const int noPuddle = brush ? clamp( (int)MaterialScalar( mat, "$pbr_nopuddle" ), 0, 3 ) : 1;
 		const float rough2 = inputs.base2 ? clamp( 1.0f - MaterialScalar( mat, "$phong_exp2" ), 0.04f, 1.0f ) : -1.0f;
 		const bool glow = mat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM );
@@ -1411,20 +1415,20 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 			WriteMaterialField( *output, LoadedTextureName( mat, "$bumpmap2" ) );
 			WriteMaterialField( *output, inputs.base2 && inputs.height ? LoadedTextureName( mat, "$pom_heightmap2" ) : NULL );
 			WriteMaterialField( *output, LoadedTextureName( mat, "$hdtexture2" ) );
-			output->Printf( "%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\n", rough2,
+			output->Printf( "%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%.3f\n", rough2,
 				MaterialScalar( mat, "$pbr_roughness" ), MaterialScalar( mat, "$pbr_metalness" ),
 				MaterialScalar( mat, "$pbr_specular" ), glow, mat->HasProxy(), transform,
 				noPuddle, max( 0, (int)MaterialScalar( mat, "$pbr_glassmask" ) ),
 				brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f,
-				brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f );
+				brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f, coat );
 			continue;
 		}
-		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d\n",
+		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d coating=%.3f\n",
 			name, shader, mrao ? mrao : "-", nrm ? nrm : "-", hd ? hd : "-",
 			MaterialScalar( mat, "$pbr_roughness" ), MaterialScalar( mat, "$pbr_metalness" ),
 			MaterialScalar( mat, "$pbr_specular" ), glow, mat->HasProxy(), transform, noPuddle, max( 0, (int)MaterialScalar( mat, "$pbr_glassmask" ) ),
 			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f,
-			brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f );
+			brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f, coat );
 		if ( inputs.base2 )
 		{
 			const char *nrm2 = LoadedTextureName( mat, "$bumpmap2" );
@@ -2097,7 +2101,8 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	// The name rules supply fallback scalars too. Only the value
 	// already present in the VMT is an explicit artist override.
 	const bool authoredMetal = msg->FindKey( "$pbr_metalness" ) != NULL;
-	ApplyPBROverride( msg, pszMatname );
+	const bool authoredFinish = authoredMetal || msg->FindKey( "$pbr_roughness" ) || msg->FindKey( "$pbr_specular" );
+	const float modelCoat = ApplyPBROverride( msg, pszMatname );
 
 	const bool bDeferredModel = !V_stricmp( szNewShadername, "DEFERRED_MODEL" );
 	const bool bDeferredBrush = !V_stricmp( szNewShadername, "DEFERRED_BRUSH" );
@@ -2184,15 +2189,21 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 			const bool autoCavity = !layer && bDeferredBrush && !bAlphaTesting && !bVegetation &&
 				!msg->FindKey( "$mraotexture" ) && !msg->FindKey( "$pbr_generated_ao" ) &&
 				!msg->GetString( "$basetexture2", "" )[0] && !msg->GetInt( "$multiblend", 0 );
-			const bool autoPaint = bDeferredModel && !msg->FindKey( "$mraotexture" ) &&
-				!msg->FindKey( "$pbr_agedpaint" ) && IsGeneratedWreckPaint( clean );
+			float coat = 0.0f;
+			if ( bDeferredModel && !msg->FindKey( "$mraotexture" ) && !msg->FindKey( "$pbr_agedpaint" ) )
+			{
+				if ( !authoredFinish && modelCoat >= 0.0f && modelCoat <= 1.0f && !V_stricmp( clean, pszMatname ) )
+					coat = modelCoat;
+				else if ( IsGeneratedWreckPaint( clean ) )
+					coat = 1.0f;
+			}
 			Attach( layer ? "$mraotexture2" : "$mraotexture", "mrao" );
 			if ( autoMetal && msg->FindKey( "$mraotexture" ) )
 				msg->SetInt( "$pbr_generated_metal", 1 );
 			if ( autoCavity && msg->FindKey( "$mraotexture" ) )
 				msg->SetFloat( "$pbr_generated_ao", 1.0f );
-			if ( autoPaint && msg->FindKey( "$mraotexture" ) )
-				msg->SetFloat( "$pbr_agedpaint", 1.0f );
+			if ( coat > 0.0f && msg->FindKey( "$mraotexture" ) )
+				msg->SetFloat( "$pbr_agedpaint", coat );
 			if ( !bAlphaTesting )
 				Attach( layer ? "$hdtexture2" : "$hdtexture", "delit" );
 			// Layer 2 tangent space requires a first normal. Non-bump

@@ -306,6 +306,10 @@ def read_materials(path: Path, log: str) -> dict:
             raise ValueError(f"Invalid glass mask in {path}")
         if row.get("legacy_metal", "0") not in ("0", "1"):
             raise ValueError(f"Invalid legacy metal flag in {path}")
+        coating = float(row.get("coating", 0))
+        if not 0 <= coating <= 1 or (coating and (row.get("shader", "").upper() != "DEFERRED_MODEL"
+                                                  or not row["mrao"])):
+            raise ValueError(f"Invalid finish on {row['material']} in {path}")
         if row.get("daylight", "0") not in ("0", "1"):
             raise ValueError(f"Invalid daylight flag in {path}")
         if row.get("daylight") == "1" and row.get("selfillum") != "1":
@@ -322,6 +326,7 @@ def read_materials(path: Path, log: str) -> dict:
                 packed_second=sum(bool(r.get("mrao2")) for r in rows),
                 **{k: sum(bool(r[k] or (r.get("base2") and r.get(k+"2"))) for r in rows)
                    for k in ("normal", "height", "hd")},
+                coated=sum(float(r["coating"]) > 0 for r in rows) if "coating" in rows[0] else None,
                 legacy_metal=sum(r["legacy_metal"] == "1" for r in rows) if "legacy_metal" in rows[0] else None,
                 glass=sum(r["glass_mask"] != "0" for r in rows) if "glass_mask" in rows[0] else None,
                 daylight=sum(r["daylight"] == "1" for r in rows) if "daylight" in rows[0] else None,
@@ -436,7 +441,7 @@ def run(opts):
     for dll in DLLS:
         shutil.copy2(stage / "bin/x64" / dll, game / "bin/x64" / dll)
     for folder, glob in (("shaders/fxc", "*.vcs"), ("resource", "hl2rpm_*.txt"),
-                         ("scripts", "meridian_cells.txt"),
+                         ("scripts", "meridian_cells.txt"), ("scripts", "hl2rpm_pbr.txt"),
                          ("materials/vgui/hl2rpm/menu", "transfer_echo.v*"),
                          ("materials/vgui/hl2rpm/menu", "wall.vmt"),
                          ("materials/hl2rpm/weather", "meridian_noise.vtf")):

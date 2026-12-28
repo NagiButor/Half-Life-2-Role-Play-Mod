@@ -15,6 +15,15 @@
 // $pbr_specular in its own .vmt keeps its own. After a change: r_deferred_pbr_reload in the console.
 "hl2rpm_pbr"
 {
+	// The optional fourth value is the puddle mask. The fifth controls
+	// finish on an automatically generated model MRAO (0..1). It requires
+	// an exact material and base texture match. Authored PBR takes priority.
+	"models/weapons/v_pistol/v_pistol_sheet"    "-1 -1 -1 -1 0.64"
+	"models/weapons/v_smg1/v_smg1_sheet"        "-1 -1 -1 -1 0.50"
+	"models/weapons/v_357/357_sheet"            "-1 -1 -1 -1 0.40"
+	"models/weapons/v_shotgun/vshotgun_albedo"  "-1 -1 -1 -1 0.58"
+	"models/weapons/v_irifle/v_irifle"          "-1 -1 -1 -1 0.38"
+
 	// polished stone and glazed surfaces (their $surfaceprop says "concrete" or "tile")
 	"marble"				"0.22 0 1.3"
 	"tileroof"				"0.60 0 1.0"

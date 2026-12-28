@@ -1,0 +1,13 @@
+# c27_luggage. Use --materials, 1280x720. Check the idle frames of each weapon.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 1;mat_vsync 0;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;fps_max 0;jpeg_quality 100
+shot|r_drawviewmodel 1;cl_rpm_vmhands_force citizen;sv_weather clear 0;sv_timecycle_set_time 12;cl_weather_tour_step 1.7;getpos;weapon_dump;echo BENCH_setup
+shot|inventory_unequip_weapon;rpm_give weapon_pistol;inventory_use weapon_pistol;weapon_dump;echo BENCH_eqpistol
+shot|weapon_dump;r_deferred_probe_info;echo BENCH_wpistol_idle
+shot|inventory_unequip_weapon;rpm_give weapon_smg1;inventory_use weapon_smg1;weapon_dump;echo BENCH_eqsmg1
+shot|weapon_dump;r_deferred_probe_info;echo BENCH_wsmg1_idle
+shot|inventory_unequip_weapon;rpm_give weapon_357;inventory_use weapon_357;weapon_dump;echo BENCH_eq357
+shot|weapon_dump;r_deferred_probe_info;echo BENCH_w357_idle
+shot|inventory_unequip_weapon;rpm_give weapon_shotgun;inventory_use weapon_shotgun;weapon_dump;echo BENCH_eqshotgun
+shot|weapon_dump;r_deferred_probe_info;echo BENCH_wshotgun_idle
+shot|inventory_unequip_weapon;rpm_give weapon_ar2;inventory_use weapon_ar2;weapon_dump;echo BENCH_eqar2
+shot|weapon_dump;r_deferred_probe_info;echo BENCH_war2_idle

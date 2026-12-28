@@ -35,3 +35,19 @@ class CatalogTest(unittest.TestCase):
             p.write_text(header + obj[:-2] + "2\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 read_materials(p, log)
+
+
+    def test_only_models_with_an_active_map_have_a_finish(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "materials.tsv"
+            header = "material\tworkflow\tmrao\tnormal\theight\thd\tshader\tcoating\n"
+            model = "slide\tmrao\tnew_mrao\t\t\t\tDEFERRED_MODEL\t0.44\n"
+            empty = "wall\tscalar\t\t\t\t\tDEFERRED_BRUSH\t0\n"
+            log = "[pbr-summary] enabled=1 surfaces=2 MRAO=1"
+            p.write_text(header + model + empty, encoding="utf-8")
+            self.assertEqual(read_materials(p, log)["coated"], 1)
+            for bad in (model.replace("0.44", "nan"), model.replace("0.44", "1.1"),
+                        model.replace("MODEL", "BRUSH"), model.replace("mrao\tnew_mrao", "scalar\t")):
+                p.write_text(header + bad + empty, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    read_materials(p, log)
