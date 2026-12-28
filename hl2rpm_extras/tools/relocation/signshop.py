@@ -266,6 +266,23 @@ def filing():
     return img
 
 
+def extension_card():
+    """The numbers of public desks, typed on a replacement exchange card."""
+    img = Image.new("RGB", (512, 384), (200, 191, 158))
+    ink = (55, 54, 48)
+    g = ImageDraw.Draw(img)
+    g.rectangle((12, 12, 499, 371), outline=ink, width=5)
+    g.rectangle((16, 14, 496, 82), fill=ink)
+    inscription(img, (75, 28, 437, 68), "WEST EXCHANGE", CREAM, gap=11)
+    for y, name, number in ((111, "ALLOCATIONS", "14"), (192, "LEFT LUGGAGE", "41"), (282, "CONTROL", "03")):
+        inscription(img, (39, y, 39+27*len(name), y+39), name, ink, family="courbd.ttf")
+        inscription(img, (415, y-1, 474, y+40), number, ink, family="courbd.ttf")
+    for y in (242, 249):
+        g.line([(36, y), (214, y-3), (292, y-2), (374, y-4)], fill=(49, 65, 93), width=4)
+    # Store a power-of-two mip chain. The face fits the original 4:3 card.
+    return img.resize((512, 512), Image.Resampling.LANCZOS)
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -318,6 +335,7 @@ def designs():
     yield "shed_clock", shed_clock()
     yield "returns_box", filing()
     yield "pit", pointer("PIT", "down", dark=True)
+    yield "extension", extension_card()
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
     yield "registry", window_plate()

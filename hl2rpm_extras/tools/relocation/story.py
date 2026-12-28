@@ -335,7 +335,8 @@ def passenger(p):
                    needs=[is_set("ws_amended")]),
               duty("m_cross", "Wait in the ticket hall", at=(-345, -860, 4), yaw=20,
                    needs=[is_set("ws_given"), is_set("ws_through")]),
-              duty("m_line", "Wait beside control", at=(-186, -268, 5), yaw=-65,
+              # Keep the cross-aisle from the baggage doors to the guard clear.
+              duty("m_line", "Wait beside control", at=(-203, -376, 5), yaw=18,
                    needs=[is_set("ws_given")]),
               duty("m_hold", "Wait at the shutter", at=(-475, -306, 5), yaw=-110,
                    needs=[is_set("ws_reported")]),
@@ -935,6 +936,10 @@ def party_line(p):
     # from hearing Lev's hint. People who double back after control can
     # also find the live line without meeting him. Nothing on this route
     # is required to make sense of the book, the bunk note or Emil.
+    # The public phone has no live pair. The pencilled extension is a
+    # second way to find the sorting office without inventing a conversation.
+    event(p, "ws_extension", "use", journal("No dial tone. Someone underlined Left Luggage twice."),
+          where=STATION, target="ws_payphone", needs=[is_set("lg_answered", False)])
     place(p, LUGGAGE, 31, "zone", (-62, 6, -3), size=[526, 203, 142],
           name="lg_exchange", display_name=en("Sorting floor"))
     # Malin is in another BSP. The local alive test cannot see her.

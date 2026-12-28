@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from architecture import Surface, fit, sides, ND
+from architecture import Surface, fit, out, sides, ND
 from civic import enamel, rail
 from doorways import portal
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
@@ -278,9 +278,27 @@ def waiting(m):
         t((-560, start, 139), (-552, end, 151), STONE)
     # Street phones. Only the first retains a handset.
     for x in (-511, -463):
-        m.prop(POST+"payphone001a", (x, -1128, 36.25), 90)
-    fixed(m, POST+"payphone_reciever001a", (-515, -1126, 34), 90, solid=0)
-    t((-541, -1151, 82), (-436, -1118, 86), TIMBER)
+        base = (x, -1128, 36.25)
+        m.prop(POST+"payphone001a", base, 90)
+        if x == -511:
+            # The offset to the cradle is already in the handset mesh.
+            fixed(m, POST+"payphone_reciever001a", base, 90, solid=0, name="ws_receiver")
+            m.entity("func_button", (x, -1116, 51), targetname="ws_payphone",
+                     spawnflags=1025, sounds=0, wait=1.4,
+                     children=[m.brush((x-10, -1119, 34), (x+10, -1115, 68), "tools/toolsinvisible")],
+                     events=[out("OnPressed", "ws_receiver", "Disable"),
+                             out("OnPressed", "ws_receiver", "Enable", delay=1.1)])
+    # Low reading light under the directory shelf. The projecting stone
+    # pier ends at x=-443 and the sign above has its own line of sight.
+    t((-540, -1152, 82), (-446, -1102, 86), TIMBER)
+    t((-540, -1105, 80), (-446, -1101, 86), IRON)
+    for x in (-538, -452):
+        t((x, -1152, 56), (x+4, -1148, 82), IRON)
+        m.detail.append(m.prism("yz", [(-1148, 59), (-1148, 82), (-1111, 82)], x, x+4, STEEL))
+    m.prop("props_c17/light_domelight02_on", (-488, -1115, 82), solid=0)
+    m.lamp((-488, -1107, 68), NEUTRAL, 23, 123)
+    t((-500, -1152, 42), (-474, -1149, 62), IRON)
+    enamel(m, "extension", (-487, -1148, 52), "north", 24, 18, thickness=1)
     enamel(m, "phones", (-489, -1148, 107), "north", 84, 19, thickness=4)
     # Back-to-back seats form an island. Leave 96 HU for the line to
     # the parcels door, plus a direct route to the foot of the stair.

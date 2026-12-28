@@ -1,5 +1,6 @@
 """Source construction invariants. These tests don't need an SDK installation."""
 import math
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -59,6 +60,17 @@ class Geometry(unittest.TestCase):
             self.assertIn('"classname" "sky_camera"', data)
             self.assertIn('"classname" "func_movelinear"', data)
             self.assertNotIn("rpm_gate_", data)
+            # The receiver model already contains the offset to the hook.
+            # The station keeps just one handset for the two street phones.
+            phones = {}
+            for prop in re.findall(r'(?ms)^entity\s*\{(.*?)^\}', data):
+                kv = dict(re.findall(r'"(model|origin|angles)"\s+"([^"]+)"', prop))
+                model = kv.get("model", "")
+                if "/payphone" in model:
+                    phones.setdefault(model.split("/")[-1], []).append((kv["origin"], kv["angles"]))
+            self.assertEqual(len(phones["payphone001a.mdl"]), 2)
+            self.assertEqual(len(phones["payphone_reciever001a.mdl"]), 1)
+            self.assertIn(phones["payphone_reciever001a.mdl"][0], phones["payphone001a.mdl"])
             self.assertIn("city27/rail/west", report["materials"])
             self.assertEqual(report, western_station().write(file))
             self.assertEqual(data, file.read_text(encoding="ascii"))

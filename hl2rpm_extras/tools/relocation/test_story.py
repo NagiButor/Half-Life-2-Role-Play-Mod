@@ -563,6 +563,18 @@ class Transfer(unittest.TestCase):
         self.choose(west.HANA, 10, 14)
         self.assertEqual(self.s.items["rpm_credits"], before-3)
 
+    def test_dead_extension_does_not_answer_the_live_line(self):
+        self.assertTrue(self.fire("ws_extension"))
+        self.assertFalse(self.fire("ws_extension"))
+        self.assertFalse({"ws_phone", "sq_ring", "lg_answered", "ls_signal"} & self.s.flags)
+        self.s.map = west.LUGGAGE
+        self.s.flags.add("ws_through")
+        self.assertTrue(self.fire("lg_ringing"))
+        self.assertTrue(self.fire("lg_receive"))
+        self.s.map = west.STATION
+        self.s.events.discard("ws_extension")
+        self.assertFalse(self.fire("ws_extension"))
+
     def test_caller_not_lev_gives_the_signal(self):
         self.s.map = west.LUGGAGE
         self.assertTrue(self.fire("lg_dead_line"))
