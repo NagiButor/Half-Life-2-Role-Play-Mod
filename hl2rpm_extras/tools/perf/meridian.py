@@ -67,6 +67,26 @@ def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
     return actual
 
 
+def stage_story(source: Path, game: Path, name: str) -> dict[str, str]:
+    """Include exported actors and quest state in an otherwise isolated tour."""
+    required = {"rpg/rpg.txt", "rpg/events.txt", "world/factions.txt", f"world/{name}.txt"}
+    root = source / "scripts"
+    tables = {}
+    for folder in ("dialogs", "npcs", "rpg", "world"):
+        for path in sorted((root / folder).glob("*.txt")):
+            if path.is_file() and re.fullmatch(r"[a-zA-Z0-9_-]+\.txt", path.name):
+                tables[f"{folder}/{path.name}"] = path
+    if missing := required - tables.keys():
+        raise ValueError(f"Missing story tables in {root}: {', '.join(sorted(missing))}")
+    copied = {}
+    for rel, path in tables.items():
+        dest = game / "scripts" / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+        copied["scripts/" + rel] = hashlib.sha256(dest.read_bytes()).hexdigest()
+    return copied
+
+
 def check_output_size(log: str, info: dict) -> None:
     """In a window mat_info reports the desktop mode, even at a smaller resolution."""
     desktop = re.findall(r"Display mode\s*:\s*(\d+)\s*x\s*(\d+)", log)
@@ -454,6 +474,8 @@ def run(opts):
         raise ValueError("Use --fpgi on Deferred or Forward+ tours")
     if opts.timed and (not opts.fpgi or opts.bake or mode.startswith("forward")):
         raise ValueError("Use --timed with --fpgi on a Deferred tour")
+    if opts.story and opts.bake:
+        raise ValueError("Do not include dynamic actors in a static lighting bake")
     if opts.bake and mode.startswith("forward"):
         raise ValueError("--bake needs Deferred")
     if not exe.is_file():
@@ -520,6 +542,9 @@ def run(opts):
     manifest = opts.renderer_manifest
     if not manifest and opts.stage and (stage / "files.json").is_file():
         manifest = stage / "files.json"
+    if opts.story:
+        tables = stage_story(opts.story, game, name)
+        (root / "story.json").write_text(json.dumps(tables, indent=2, sort_keys=True), encoding="utf-8")
     renderer = renderer_files(game, manifest)
     (root / "renderer.json").write_text(json.dumps(renderer, indent=2, sort_keys=True), encoding="utf-8")
     if opts.bsp or stage != mod and bsp.parent.parent == stage:
@@ -583,6 +608,8 @@ def run(opts):
     stats = parse_metrics(log, route)
     info = dict(map=name, mode=mode, width=opts.width, height=opts.height, fov_desired=opts.fov,
                 elapsed=round(duration, 2), steps=stats, renderer_manifest="renderer.json")
+    if opts.story:
+        info["story_manifest"] = "story.json"
     sizes = re.findall(r"\[deferred\] screen RTs resized: back=(\d+)x(\d+) frame=(\d+)x(\d+)", log)
     if sizes and not mode.startswith("forward"):
         w, h, iw, ih = map(int, sizes[-1])
@@ -660,6 +687,8 @@ def arguments(argv=None):
     ap.add_argument("--mod", type=Path, required=True, help="Installed hl2rpm directory")
     ap.add_argument("--sdk", type=Path, help="MP SDK directory, defaults to this Steam library")
     ap.add_argument("--stage", type=Path, help="Use DLLs, shaders and localization from a staged build")
+    ap.add_argument("--story", type=Path,
+                    help="Load the exported hl2rpm directory's NPC, dialogue, RPG and world tables")
     ap.add_argument("--renderer-manifest", type=Path,
                     help="Check renderer files against a previous renderer.json or package files.json")
     ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
