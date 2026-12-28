@@ -22,6 +22,7 @@ struct ProbeCache_t
 {
 	bool bBuilt;
 	bool bTried;
+	float skyFraction;
 	ITexture *texture;
 };
 CUtlVector<ProbeCache_t> s_Cache;
@@ -58,6 +59,31 @@ ITexture *GetBSPTexture( const ForwardPlus_PCCProbe_t &p, ProbeCache_t &cache )
 	return NULL;
 }
 
+// The AABB found by horizontal traces can extend well out of a covered
+// passage. Its cubemap then darkens wet streets even in direct view of
+// the sky. Sample a small footprint so crossing a cable or a lintel is
+// not an instant toggle. Ignore dynamic traffic and foliage.
+float SkyFraction( const Vector &point )
+{
+	static const Vector offsets[] =
+	{
+		Vector( 0, 0, 0 ), Vector( -22, -18, 0 ), Vector( 18, -22, 0 ),
+		Vector( 22, 18, 0 ), Vector( -18, 22, 0 )
+	};
+	CTraceFilterWorldOnly filter;
+	int open = 0, total = 0;
+	for ( int i = 0; i < ARRAYSIZE( offsets ); ++i )
+	{
+		const Vector start = point + offsets[i];
+		trace_t tr;
+		UTIL_TraceLine( start, start + Vector( 0, 0, 4096 ), MASK_SOLID_BRUSHONLY, &filter, &tr );
+		if ( tr.startsolid ) continue;
+		if ( !tr.DidHit() || ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) ) ++open;
+		++total;
+	}
+	return total ? float( open ) / total : 0.5f;
+}
+
 // Test the closest few candidates only after moving. Bounding boxes are
 // measured once during the shared BSP probe discovery, including in Deferred.
 int ChooseProbe( const Vector &eye, int mode )
@@ -65,6 +91,7 @@ int ChooseProbe( const Vector &eye, int mode )
 	// At a wall or below a bridge the four best boxes can all be
 	// behind the same obstruction. Keep alternatives, tracing only
 	// until the first visible one at the normal throttled cadence.
+	float sky = -1.0f;
 	const int maxCandidates = 12;
 	int candidates[maxCandidates];
 	float best[maxCandidates];
@@ -89,6 +116,16 @@ int ChooseProbe( const Vector &eye, int mode )
 		}
 		if ( i == s_iActive )
 			score *= 0.72f; // hysteresis when crossing a bisector
+		if ( score >= best[maxCandidates - 1] )
+			continue;
+		// Resolve near ties in favour of a roof like the viewer's. A
+		// nearby indoor probe can still win at an exposed doorway. Only
+		// sample after distance culling, once per probe per map.
+		float &probeSky = s_Cache[i].skyFraction;
+		if ( probeSky < 0.0f ) probeSky = SkyFraction( p->vecOrigin );
+		if ( sky < 0.0f ) sky = SkyFraction( eye );
+		const float delta = sky - probeSky;
+		score += 384.0f * 384.0f * delta * delta;
 		for ( int k = 0; k < maxCandidates; ++k )
 		{
 			if ( score >= best[k] )
@@ -222,6 +259,7 @@ deferredLocalProbe_t DeferredSelectLocalProbe( const Vector &eye )
 			const ForwardPlus_PCCProbe_t *p = ForwardPlus_GetPCCProbe( i );
 			s_Cache[i].bBuilt = p && DeferredHasMapProbe( p->ix, p->iy, p->iz );
 			s_Cache[i].bTried = false;
+			s_Cache[i].skyFraction = -1.0f;
 			s_Cache[i].texture = NULL;
 		}
 		int windows = 0;
