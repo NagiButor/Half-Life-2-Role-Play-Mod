@@ -67,6 +67,15 @@ class TourTests(unittest.TestCase):
         order = re.findall(r"r_deferred_motion_pose (\d);", script)
         self.assertEqual("".join(order), "01101001")
 
+    def test_copied_tours_keep_their_bundled_scripts(self):
+        from meridian import tour_scripts
+        route = (HERE / "meridian_pose_pan.txt").read_text()
+        self.assertEqual(tour_scripts(route), ["meridian_temporal.nut"])
+        route += '\nshot|SCRIPT_EXECUTE "meridian_wire.nut"; script_execute meridian_temporal\n'
+        self.assertEqual(tour_scripts(route), ["meridian_temporal.nut", "meridian_wire.nut"])
+        self.assertEqual(tour_scripts("// |script_execute meridian_temporal\n"
+                                      "|echo script_execute meridian_wire;script_execute ../other"), [])
+
     def test_pan_requires_five_animated_models_in_the_actual_log(self):
         from meridian import check_tour_commands
         route = (HERE / "meridian_pose_pan.txt").read_text()

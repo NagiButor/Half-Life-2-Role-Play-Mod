@@ -246,6 +246,18 @@ def steps(tour: str) -> list[tuple[str, str]]:
     return rows
 
 
+def tour_scripts(route: str) -> list[str]:
+    """Stage bundled probes even when a tour is copied for an experiment."""
+    files = set()
+    for _, commands in steps(route):
+        for command in commands.split(";"):
+            match = re.fullmatch(r'script_execute\s+("?)(meridian_temporal|meridian_wire)(?:\.nut)?\1',
+                                 command.strip(), re.I)
+            if match:
+                files.add(match[2].lower() + ".nut")
+    return sorted(files)
+
+
 def prepare_route(route: str, capture: bool, timing_only: bool, seconds: int, gpu=False,
                   passes=False) -> str:
     if passes and gpu:
@@ -580,16 +592,10 @@ def run(opts):
     for p in (root / "initial.cfg", game / "cfg/config.cfg"):
         p.write_text(cfg, encoding="utf-8")
     (game / "cfg/meridian.txt").write_text(route, encoding="utf-8")
-    if opts.tour and opts.tour.resolve() in (HERE / "meridian_wire.txt", HERE / "meridian_wire_perf.txt"):
+    for script in tour_scripts(route):
         scripts = game / "scripts/vscripts"
         scripts.mkdir(exist_ok=True, parents=True)
-        shutil.copy2(HERE / "meridian_wire.nut", scripts)
-    if temporal or (opts.tour and opts.tour.resolve() in (
-            HERE / "meridian_temporal_perf.txt", HERE / "meridian_pose_perf.txt",
-            HERE / "meridian_pose_pan.txt")):
-        scripts = game / "scripts/vscripts"
-        scripts.mkdir(exist_ok=True, parents=True)
-        shutil.copy2(HERE / "meridian_temporal.nut", scripts)
+        shutil.copy2(HERE / script, scripts)
     args = [str(exe), "-game", str(game), "-window", "-noborder", "-w", str(opts.width),
             "-h", str(opts.height), "-novid", "-nojoy", "-nomouse", "-insecure", "-nopause", "-condebug", "-conclearlog"]
     if mode.startswith("forward"):
