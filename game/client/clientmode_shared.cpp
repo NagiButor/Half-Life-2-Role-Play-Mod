@@ -641,6 +641,7 @@ bool ClientModeShared::CreateMove( float flInputSampleTime, CUserCmd *cmd )
 //-----------------------------------------------------------------------------
 extern void RPMTerminal_OverrideView( CViewSetup *pSetup );	// HL2RPM: the camera at the screen of a terminal
 extern bool RPMTerminal_HidesHud();
+extern bool HL2RPM_IsDialogOpen();
 extern void RPMSeat_OverrideView( CViewSetup *pSetup );		// HL2RPM: third person while sitting (hl2rpm_seat_cam.cpp)
 extern void RPMTP_OverrideView( CViewSetup *pSetup );		// HL2RPM: third person like Fallout 4 (hl2rpm_tpcam.cpp)
 extern bool RPMSeat_IsSeatedClient();
@@ -733,7 +734,9 @@ void ClientModeShared::OverrideMouseInput( float *x, float *y )
 //-----------------------------------------------------------------------------
 bool ClientModeShared::ShouldDrawViewModel()
 {
-	return !RPMTerminal_HidesHud() && !RPMSeat_IsSeatedClient();
+	// A head-and-shoulders conversation uses the normal player camera.
+	// Suppress the first-person pass only while the panel owns the view.
+	return !RPMTerminal_HidesHud() && !RPMSeat_IsSeatedClient() && !HL2RPM_IsDialogOpen();
 }
 
 bool ClientModeShared::ShouldDrawDetailObjects( )
