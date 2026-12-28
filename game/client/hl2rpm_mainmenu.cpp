@@ -1,16 +1,12 @@
 //========= HL2RPM ============================================================//
 //
-// The main menu and the pause menu, after the user's concept (Portal 2 style): a dark worn
-// wall, a painted lambda in a ring, "Relocation: City 27", a column of items with a
-// grey bar under the one the mouse is on, nested pages (new game -> difficulty, "are you
-// sure?"), a footer with a hint, our own loading screen and the menu music.
+// City 27 title screen, pause menu and loading screen.
 //
 // The panel lives in GameUI's root panel, above GameUI's own (hidden) menu and title and
 // below its dialogs (options, load, save - they are popups). Its items run GameUI's
 // commands ("gamemenucommand OpenOptionsDialog") or engine commands.
 //
-// Art: hl2rpm_extras/tools/make_menu_assets.py -> materials/vgui/hl2rpm/menu/*.
-// Music: sound/music/hl2rpm/menu/hl2rpm_menu_theme.mp3 (hl2rpm_extras/tools/make_menu_music.py).
+// Art: hl2rpm_extras/tools/compile_transit_menu.py and make_menu_assets.py.
 // cl_rpm_mainmenu 0 brings the stock menu back.
 //
 //=============================================================================//
@@ -26,17 +22,13 @@
 #include "inputsystem/iinputsystem.h"
 #include "filesystem.h"
 #include "tier1/fmtstr.h"
-#include "engine/IEngineSound.h"
 #include "hl2rpm_items.h"
 #include "GameUI/IGameUI.h"
 #include "tier0/icommandline.h"
 #include "cdll_client_int.h"
-#include "video/ivideoservices.h"
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
-#include "materialsystem/imesh.h"
 #include "hl2rpm_save_client.h"
-#include <time.h>
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -44,20 +36,16 @@
 using namespace vgui;
 
 static ConVar cl_rpm_mainmenu( "cl_rpm_mainmenu", "1", FCVAR_ARCHIVE, "HL2RPM: the new main / pause menu (0 = the stock GameUI menu)" );
-static ConVar snd_rpm_menu_music( "snd_rpm_menu_music", "1", FCVAR_ARCHIVE, "HL2RPM: broadcast audio in the main menu" );
-static ConVar snd_rpm_menu_music_volume( "snd_rpm_menu_music_volume", "0.9", FCVAR_ARCHIVE, "HL2RPM: the volume of the menu broadcast audio" );
+// Accept settings from old config.cfg files once. No archive flags: the
+// engine will omit them on the next config write.
+static ConVar snd_rpm_menu_music( "snd_rpm_menu_music", "0", FCVAR_HIDDEN | FCVAR_DONTRECORD, "Legacy config import only" );
+static ConVar snd_rpm_menu_music_volume( "snd_rpm_menu_music_volume", "0", FCVAR_HIDDEN | FCVAR_DONTRECORD, "Legacy config import only" );
 static ConVar cl_rpm_mainmenu_debug( "cl_rpm_mainmenu_debug", "0", 0, "HL2RPM: the main menu prints its state and the GameUI panels it hides" );
 static ConVar cl_rpm_mainmenu_loading( "cl_rpm_mainmenu_loading", "1", FCVAR_ARCHIVE, "HL2RPM: our loading screen instead of GameUI's loading dialog" );
 
-static ConVar cl_rpm_mainmenu_grain( "cl_rpm_mainmenu_grain", "4", 0, "HL2RPM: the strength of the film grain of the menu (0..255)" );
+static ConVar cl_rpm_mainmenu_motion( "cl_rpm_mainmenu_motion", "1", FCVAR_ARCHIVE, "Move the soft lettering behind the City 27 title" );
 static ConVar cl_rpm_mainmenu_spinner_speed( "cl_rpm_mainmenu_spinner_speed", "0.75", 0, "HL2RPM: the turns per second of the loading lambda ring" );
 
-#define MENU_MUSIC		"music/hl2rpm/menu/hl2rpm_menu_theme.mp3"
-#ifdef PLATFORM_64BITS
-#define MENU_VIDEO		"media/hl2rpm_menu_bg.webm"
-#else
-#define MENU_VIDEO		"media/hl2rpm_menu_bg.bik"
-#endif
 static bool IsRussian() { return !Q_stricmp( RPMItems::Language(), "russian" ); }
 #define TR( en, ru ) ( IsRussian() ? ( ru ) : ( en ) )
 
@@ -82,28 +70,11 @@ struct MenuItem_t
 	float hover;		// 0..1, eases toward the mouse
 };
 
-// the lines of the wall (fractions of the screen: the concept, 1672 x 941)
-struct GridLine_t { float x0, y0, x1, y1; int alpha; };
-static const GridLine_t s_GridLines[] =
-{
-	{ 0.057f, 0.035f, 0.057f, 0.965f, 20 },
-	{ 0.565f, 0.115f, 0.565f, 0.835f, 13 },
-	{ 0.560f, 0.083f, 0.985f, 0.083f, 17 },
-	{ 0.030f, 0.792f, 0.985f, 0.792f, 19 },
-	{ 0.075f, 0.335f, 0.470f, 0.335f, 9 },
-	{ 0.985f, 0.060f, 0.985f, 0.940f, 10 },
-};
-static const float s_GridCrosses[][2] = { { 0.933f, 0.083f }, { 0.446f, 0.792f }, { 0.933f, 0.792f }, { 0.057f, 0.083f }, { 0.565f, 0.835f } };
-
-#define NUM_MOTES 70
-struct Mote_t { float x, y, depth, size, speed, phase, drift; };
-
 class CRPMMainMenu : public Panel
 {
 	DECLARE_CLASS_SIMPLE( CRPMMainMenu, Panel );
 public:
 	CRPMMainMenu( VPANEL parent );
-	virtual ~CRPMMainMenu();
 
 	virtual void ApplySchemeSettings( IScheme *pScheme );
 	virtual void OnTick();
@@ -134,19 +105,10 @@ private:
 	void HideStockPanels( bool bHide );
 	void UpdateDialogs();
 	void UpdateKeys();
-	void UpdateMusic( float dt );
 	float LoadingProgress( bool bHideDialog );
 
-	void EnsureVideo();
-	IVideoMaterial *OpenVideoSlot( int slot, IMaterial **ppMat );
-	void SwapToNextVideo( float now );
-	void DestroyRetiringVideo();
-	void ShutdownVideo();
-	void EnsureHudFonts( int h );
-
 	int Tex( int &id, const char *name );
-	void DrawWall( int w, int h, float t );
-	void DrawBroadcastHUD( int w, int h, float t );
+	void DrawStation( int w, int h, float t );
 	void DrawPause( int w, int h );
 	void DrawItems( int w, int h, float t );
 	void DrawFooter( int w, int h, float t );
@@ -156,7 +118,6 @@ private:
 	int TextWide( HFont font, const char *utf8, int tracking = 0 );
 
 	State_t m_eState;
-	bool m_bWasVisible;
 	bool m_bDialogOpen;
 	bool m_bStockHidden;
 	float m_flShowTime;		// the menu came up (fade in)
@@ -167,7 +128,6 @@ private:
 	int m_iHover;			// item under the mouse / chosen with the keys, -1 none
 	bool m_bKeyNav;			// the keys moved the selection: the mouse doesn't take it back until it moves
 	int m_iMouseX, m_iMouseY;
-	float m_flParX, m_flParY;	// parallax (smoothed mouse)
 	CUtlVector< MenuItem_t > m_Items;
 	char m_szHeader[128];
 
@@ -179,46 +139,15 @@ private:
 	char m_szNewestSave[MAX_PATH];
 	char m_szNewestHint[192];
 
-	// flicker of the emblem
-	float m_flNextFlicker, m_flFlickerEnd;
-
-	// background video (native IVideoServices; 3-slot crossfading ring with deferred retirement on x64)
-	IVideoMaterial *m_pBgVideo;
-	IMaterial *m_pBgVideoMat;
-	IVideoMaterial *m_pBgVideoNext;
-	IMaterial *m_pBgVideoNextMat;
-	IVideoMaterial *m_pBgVideoRetiring;
-	IMaterial *m_pBgVideoRetiringMat;
-	int m_iBgVideoSlot;
-	bool m_bBgVideoHasFrame;
-	int m_nBgVideoFrames;
-	bool m_bBgVideoNextHasFrame;
-	int m_nBgVideoNextFrames;
-	float m_flBgVideoNextSpawnTime;
-	float m_flBgVideoCrossfadeStart;
-	float m_flBgVideoCrossfadeAlpha;
-	float m_flBgVideoRetireTime;
-	float m_flVideoU, m_flVideoV;
-	int m_iVideoW, m_iVideoH;
-	bool m_bVideoTried;
-
-	// broadcast audio
-	float m_flMusicVol;
-	float m_flMusicStarted;
-	float m_flMusicLength;
-	bool m_bMusicOn;
+	bool m_bHasStation, m_bHasEcho;
 
 	// loading
 	float m_flLoadShown;
 	float m_flLoadProgress;
 	int m_iTip;
 
-	Mote_t m_Motes[NUM_MOTES];
-
 	HFont m_hFontItem, m_hFontSmall, m_hFontHeader, m_hFontLoading;
-	HFont m_hFontHudLg, m_hFontHudSm;
-	int m_iHudFontScreenH;
-	int m_iTexBg, m_iTexEmblem, m_iTexValve, m_iTexLambda, m_iTexTitle, m_iTexGrain, m_iTexVignette, m_iTexMote, m_iTexIcon, m_iTexWhite;
+	int m_iTexBg, m_iTexEcho, m_iTexLambda, m_iTexTitle, m_iTexIcon;
 };
 
 static CRPMMainMenu *s_pMainMenu = NULL;
@@ -237,7 +166,6 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	SetVisible( false );
 
 	m_eState = ST_HIDDEN;
-	m_bWasVisible = false;
 	m_bDialogOpen = false;
 	m_bStockHidden = false;
 	m_flShowTime = m_flPageTime = m_flLastThink = m_flPauseFade = 0.0f;
@@ -245,231 +173,18 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	m_iHover = -1;
 	m_bKeyNav = false;
 	m_iMouseX = m_iMouseY = 0;
-	m_flParX = m_flParY = 0.0f;
 	m_szHeader[0] = 0;
 	memset( m_bKeyDown, 0, sizeof( m_bKeyDown ) );
 	m_flKeyRepeat = 0.0f;
 	m_szNewestSave[0] = m_szNewestHint[0] = 0;
-	m_flNextFlicker = 8.0f;
-	m_flFlickerEnd = 0.0f;
-	m_pBgVideo = NULL;
-	m_pBgVideoMat = NULL;
-	m_pBgVideoNext = NULL;
-	m_pBgVideoNextMat = NULL;
-	m_pBgVideoRetiring = NULL;
-	m_pBgVideoRetiringMat = NULL;
-	m_iBgVideoSlot = 0;
-	m_bBgVideoHasFrame = false;
-	m_nBgVideoFrames = 0;
-	m_bBgVideoNextHasFrame = false;
-	m_nBgVideoNextFrames = 0;
-	m_flBgVideoNextSpawnTime = 0.0f;
-	m_flBgVideoCrossfadeStart = 0.0f;
-	m_flBgVideoCrossfadeAlpha = 0.0f;
-	m_flBgVideoRetireTime = 0.0f;
-	m_flVideoU = m_flVideoV = 1.0f;
-	m_iVideoW = 1920;
-	m_iVideoH = 1080;
-	m_bVideoTried = false;
-	m_flMusicVol = 0.0f;
-	m_flMusicStarted = 0.0f;
-	m_flMusicLength = 0.0f;
-	m_bMusicOn = false;
+	m_bHasStation = m_bHasEcho = false;
 	m_flLoadShown = 0.0f;
 	m_flLoadProgress = 0.0f;
 	m_iTip = 0;
 	m_hFontItem = m_hFontSmall = m_hFontHeader = m_hFontLoading = INVALID_FONT;
-	m_hFontHudLg = m_hFontHudSm = INVALID_FONT;
-	m_iHudFontScreenH = 0;
-	m_iTexBg = m_iTexEmblem = m_iTexValve = m_iTexLambda = m_iTexTitle = m_iTexGrain = m_iTexVignette = m_iTexMote = m_iTexIcon = m_iTexWhite = -1;
-
-	for ( int i = 0; i < NUM_MOTES; i++ )
-	{
-		Mote_t &m = m_Motes[i];
-		m.x = RandomFloat( 0, 1 );
-		m.y = RandomFloat( 0, 1 );
-		m.depth = RandomFloat( 0.25f, 1.0f );
-		m.size = RandomFloat( 0.6f, 1.6f ) * ( i % 9 == 0 ? 3.5f : 1.0f );		// a few near, out of focus
-		m.speed = RandomFloat( 0.004f, 0.012f );
-		m.phase = RandomFloat( 0, 6.283f );
-		m.drift = RandomFloat( -0.004f, 0.006f );
-	}
+	m_iTexBg = m_iTexEcho = m_iTexLambda = m_iTexTitle = m_iTexIcon = -1;
 
 	ivgui()->AddTickSignal( GetVPanel(), 0 );
-}
-
-CRPMMainMenu::~CRPMMainMenu()
-{
-	ShutdownVideo();
-	if ( m_bMusicOn )
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, 0.0f, PITCH_NORM, SND_STOP );
-}
-
-IVideoMaterial *CRPMMainMenu::OpenVideoSlot( int slot, IMaterial **ppMat )
-{
-	*ppMat = NULL;
-	if ( !g_pVideo || !g_pFullFileSystem->FileExists( MENU_VIDEO, "GAME" ) )
-		return NULL;
-
-	static const char *s_pszSlotNames[3] = { "RPMMenuBgVideo0", "RPMMenuBgVideo1", "RPMMenuBgVideo2" };
-	const int slotIdx = ( slot >= 0 ? slot : 0 ) % 3;
-	const char *pszMatName = s_pszSlotNames[slotIdx];
-	IVideoMaterial *pVid = g_pVideo->CreateVideoMaterial(
-		pszMatName, MENU_VIDEO, "GAME",
-		VideoPlaybackFlags::LOOP_VIDEO | VideoPlaybackFlags::NO_AUDIO,
-#ifdef PLATFORM_64BITS
-		VideoSystem::DETERMINE_FROM_FILE_EXTENSION,
-#else
-		VideoSystem::BINK,
-#endif
-		false );
-	if ( pVid )
-	{
-		pVid->SetLooping( true );
-		pVid->SetMuted( true );
-		pVid->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
-		pVid->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
-		*ppMat = pVid->GetMaterial();
-		if ( *ppMat )
-		{
-			( *ppMat )->AddRef();
-			( *ppMat )->AlphaModulate( 1.0f );
-		}
-		pVid->StartVideo();
-		if ( cl_rpm_mainmenu_debug.GetBool() )
-			Msg( "[mainmenu] Video slot %d opened: %s (%dx%d, dur=%.2fs, uv %.3f %.3f, shader=%s, translucent=%d)\n",
-				slotIdx, MENU_VIDEO, m_iVideoW, m_iVideoH, pVid->GetVideoDuration(), m_flVideoU, m_flVideoV,
-				( *ppMat ) ? ( *ppMat )->GetShaderName() : "null",
-				( *ppMat ) ? ( ( *ppMat )->IsTranslucent() ? 1 : 0 ) : 0 );
-	}
-	return pVid;
-}
-
-void CRPMMainMenu::DestroyRetiringVideo()
-{
-	if ( m_pBgVideoRetiringMat )
-	{
-		m_pBgVideoRetiringMat->AlphaModulate( 1.0f );
-		m_pBgVideoRetiringMat->Release();
-		m_pBgVideoRetiringMat = NULL;
-	}
-	if ( m_pBgVideoRetiring && g_pVideo )
-	{
-		g_pVideo->DestroyVideoMaterial( m_pBgVideoRetiring );
-		m_pBgVideoRetiring = NULL;
-	}
-	m_flBgVideoRetireTime = 0.0f;
-}
-
-void CRPMMainMenu::SwapToNextVideo( float now )
-{
-	if ( !m_pBgVideoNext )
-		return;
-
-	// Defer synchronous DestroyVideoMaterial(old) off the transition frame so FFmpeg worker-thread
-	// teardown never hitches the render loop on the 12s boundary.
-	DestroyRetiringVideo();
-	if ( m_pBgVideo )
-	{
-		if ( !m_pBgVideo->IsFinishedPlaying() && m_pBgVideo->IsVideoPlaying() )
-			m_pBgVideo->SetPaused( true );
-		m_pBgVideoRetiring = m_pBgVideo;
-		m_pBgVideoRetiringMat = m_pBgVideoMat;
-		m_flBgVideoRetireTime = now + 0.65f;
-		m_pBgVideo = NULL;
-		m_pBgVideoMat = NULL;
-	}
-	else if ( m_pBgVideoMat )
-	{
-		m_pBgVideoMat->Release();
-		m_pBgVideoMat = NULL;
-	}
-
-	m_pBgVideo = m_pBgVideoNext;
-	m_pBgVideoMat = m_pBgVideoNextMat;
-	if ( m_pBgVideoMat )
-		m_pBgVideoMat->AlphaModulate( 1.0f );
-	m_bBgVideoHasFrame = m_bBgVideoNextHasFrame;
-	m_nBgVideoFrames = m_nBgVideoNextFrames;
-	m_pBgVideoNext = NULL;
-	m_pBgVideoNextMat = NULL;
-	m_bBgVideoNextHasFrame = false;
-	m_nBgVideoNextFrames = 0;
-	m_flBgVideoNextSpawnTime = 0.0f;
-	m_flBgVideoCrossfadeStart = 0.0f;
-	m_flBgVideoCrossfadeAlpha = 0.0f;
-	m_iBgVideoSlot = ( m_iBgVideoSlot + 1 ) % 3;
-
-	const bool bShouldPlay = IsVisible() && ( m_eState == ST_MAIN || m_eState == ST_LOADING );
-	m_pBgVideo->SetPaused( !bShouldPlay );
-	m_pBgVideo->GetVideoImageSize( &m_iVideoW, &m_iVideoH );
-	m_pBgVideo->GetVideoTexCoordRange( &m_flVideoU, &m_flVideoV );
-	if ( bShouldPlay )
-		m_pBgVideo->Update();
-}
-
-void CRPMMainMenu::EnsureVideo()
-{
-	if ( m_pBgVideo || m_bVideoTried || !g_pVideo )
-		return;
-	m_bVideoTried = true;
-	m_iBgVideoSlot = 0;
-	m_bBgVideoHasFrame = false;
-	m_nBgVideoFrames = 0;
-	m_flBgVideoCrossfadeStart = 0.0f;
-	m_flBgVideoCrossfadeAlpha = 0.0f;
-	m_pBgVideo = OpenVideoSlot( m_iBgVideoSlot, &m_pBgVideoMat );
-}
-
-void CRPMMainMenu::ShutdownVideo()
-{
-	DestroyRetiringVideo();
-
-	if ( m_pBgVideoNextMat )
-	{
-		m_pBgVideoNextMat->AlphaModulate( 1.0f );
-		m_pBgVideoNextMat->Release();
-		m_pBgVideoNextMat = NULL;
-	}
-	if ( m_pBgVideoNext && g_pVideo )
-	{
-		g_pVideo->DestroyVideoMaterial( m_pBgVideoNext );
-		m_pBgVideoNext = NULL;
-	}
-	m_bBgVideoNextHasFrame = false;
-	m_nBgVideoNextFrames = 0;
-	m_flBgVideoNextSpawnTime = 0.0f;
-	m_flBgVideoCrossfadeStart = 0.0f;
-	m_flBgVideoCrossfadeAlpha = 0.0f;
-
-	if ( m_pBgVideoMat )
-	{
-		m_pBgVideoMat->AlphaModulate( 1.0f );
-		m_pBgVideoMat->Release();
-		m_pBgVideoMat = NULL;
-	}
-	if ( m_pBgVideo && g_pVideo )
-	{
-		g_pVideo->DestroyVideoMaterial( m_pBgVideo );
-		m_pBgVideo = NULL;
-	}
-	m_bBgVideoHasFrame = false;
-	m_nBgVideoFrames = 0;
-	m_bVideoTried = false;
-}
-
-void CRPMMainMenu::EnsureHudFonts( int h )
-{
-	if ( m_iHudFontScreenH == h && m_hFontHudLg != INVALID_FONT && m_hFontHudSm != INVALID_FONT )
-		return;
-	m_iHudFontScreenH = h;
-	const float sc = h / 1080.0f;
-	if ( m_hFontHudLg == INVALID_FONT )
-		m_hFontHudLg = surface()->CreateFont();
-	if ( m_hFontHudSm == INVALID_FONT )
-		m_hFontHudSm = surface()->CreateFont();
-	surface()->SetFontGlyphSet( m_hFontHudLg, "Consolas", MAX( 14, (int)( 27.0f * sc ) ), 700, 0, 0, ISurface::FONTFLAG_ANTIALIAS | ISurface::FONTFLAG_DROPSHADOW );
-	surface()->SetFontGlyphSet( m_hFontHudSm, "Consolas", MAX( 12, (int)( 19.0f * sc ) ), 500, 0, 0, ISurface::FONTFLAG_ANTIALIAS | ISurface::FONTFLAG_DROPSHADOW );
 }
 
 void CRPMMainMenu::ApplySchemeSettings( IScheme *pScheme )
@@ -795,48 +510,6 @@ void CRPMMainMenu::UpdateKeys()
 }
 
 //-----------------------------------------------------------------------------
-// the music of the main menu: plays while the main menu is up, fades out when a game loads
-//-----------------------------------------------------------------------------
-void CRPMMainMenu::UpdateMusic( float dt )
-{
-	const bool bWant = snd_rpm_menu_music.GetBool() && m_eState == ST_MAIN && IsVisible();
-	const float target = bWant ? 1.0f : 0.0f;
-	const float before = m_flMusicVol;
-	m_flMusicVol = MenuApproach( m_flMusicVol, target, dt / ( bWant ? 2.5f : 1.2f ) );
-	const float vol = m_flMusicVol * snd_rpm_menu_music_volume.GetFloat();
-
-	if ( bWant && !m_bMusicOn )
-	{
-		if ( !g_pFullFileSystem->FileExists( "sound/" MENU_MUSIC, "GAME" ) )
-			return;
-		enginesound->PrecacheSound( "#" MENU_MUSIC, true );
-		m_flMusicLength = enginesound->GetSoundDuration( MENU_MUSIC );
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, MAX( vol, 0.01f ), PITCH_NORM, 0 );
-		m_flMusicStarted = Now();
-		m_bMusicOn = true;
-		return;
-	}
-	if ( !m_bMusicOn )
-		return;
-	if ( m_flMusicVol <= 0.0f && !bWant )
-	{
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, 0.0f, PITCH_NORM, SND_STOP );
-		m_bMusicOn = false;
-		return;
-	}
-	// the track ended: once more (it is written to loop)
-	if ( m_flMusicLength > 1.0f && Now() - m_flMusicStarted > m_flMusicLength + 0.05f )
-	{
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, 0.0f, PITCH_NORM, SND_STOP );
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, MAX( vol, 0.01f ), PITCH_NORM, 0 );
-		m_flMusicStarted = Now();
-		return;
-	}
-	if ( fabs( before - m_flMusicVol ) > 0.0001f )
-		enginesound->EmitAmbientSound( "#" MENU_MUSIC, MAX( vol, 0.001f ), PITCH_NORM, SND_CHANGE_VOL );
-}
-
-//-----------------------------------------------------------------------------
 // GameUI's loading dialog: its progress bar is read (the bar of vgui_controls of the same
 // SDK) and the dialog is hidden - our loading screen draws the bar
 //-----------------------------------------------------------------------------
@@ -883,7 +556,6 @@ void CRPMMainMenu::OnTick()
 		if ( IsVisible() )
 			SetVisible( false );
 		m_eState = ST_HIDDEN;
-		UpdateMusic( dt );
 		return;
 	}
 
@@ -957,40 +629,11 @@ void CRPMMainMenu::OnTick()
 				m_flLoadProgress = MAX( m_flLoadProgress, p );
 		}
 		// parallax follows the mouse, slowly
-		const float tx = sw > 0 ? ( m_iMouseX / (float)sw - 0.5f ) : 0.0f;
-		const float ty = sh > 0 ? ( m_iMouseY / (float)sh - 0.5f ) : 0.0f;
-		const float k = 1.0f - expf( -dt * 2.2f );
-		m_flParX += ( tx - m_flParX ) * k;
-		m_flParY += ( ty - m_flParY ) * k;
 		for ( int i = 0; i < m_Items.Count(); i++ )
 			m_Items[i].hover = MenuApproach( m_Items[i].hover, i == m_iHover && !m_bDialogOpen ? 1.0f : 0.0f, dt * ( i == m_iHover ? 9.0f : 5.0f ) );
-		for ( int i = 0; i < NUM_MOTES; i++ )
-		{
-			Mote_t &m = m_Motes[i];
-			m.y -= m.speed * dt * m.depth;
-			m.x += ( m.drift + 0.003f * sinf( now * 0.4f + m.phase ) ) * dt;
-			if ( m.y < -0.05f ) { m.y = 1.05f; m.x = RandomFloat( 0, 1 ); }
-			if ( m.x < -0.05f ) m.x = 1.05f;
-			if ( m.x > 1.05f ) m.x = -0.05f;
-		}
-		if ( now > m_flNextFlicker )
-		{
-			m_flFlickerEnd = now + RandomFloat( 0.12f, 0.35f );
-			m_flNextFlicker = now + RandomFloat( 7.0f, 16.0f );
-		}
 	}
 	const bool bPause = ( st == ST_PAUSE && bShow );
 	m_flPauseFade = MenuApproach( m_flPauseFade, bPause ? 1.0f : 0.0f, dt / ( bPause ? 0.28f : 0.18f ) );
-	const bool bPlayVideo = bShow && ( st == ST_MAIN || st == ST_LOADING );
-	if ( m_pBgVideo && !m_pBgVideo->IsFinishedPlaying() && m_pBgVideo->IsVideoPlaying() )
-		m_pBgVideo->SetPaused( !bPlayVideo && m_bBgVideoHasFrame );
-	if ( m_pBgVideoNext && !m_pBgVideoNext->IsFinishedPlaying() && m_pBgVideoNext->IsVideoPlaying() )
-		m_pBgVideoNext->SetPaused( !bPlayVideo && m_bBgVideoNextHasFrame );
-	if ( m_pBgVideoRetiring && now >= m_flBgVideoRetireTime )
-		DestroyRetiringVideo();
-
-	UpdateMusic( dt );
-	m_bWasVisible = bShow;
 }
 
 float CRPMMainMenu::ItemY( int index, int sh ) const
@@ -1086,251 +729,57 @@ void CRPMMainMenu::OnMousePressed( MouseCode code )
 //-----------------------------------------------------------------------------
 // painting
 //-----------------------------------------------------------------------------
-static void DrawVideoMaterialQuad( IMatRenderContext *pRenderContext, IMaterial *pMat, float flLeftX, float flTopY, float flRightX, float flBottomY, float flRightU, float flBottomV, float flAlpha )
+void CRPMMainMenu::DrawStation( int w, int h, float t )
 {
-	if ( !pRenderContext || !pMat || flAlpha <= 0.0f )
+	if ( w <= 0 || h <= 0 )
 		return;
 
-	pMat->AlphaModulate( MenuClamp01( flAlpha ) );
-	pRenderContext->Bind( pMat, NULL );
-
-	CMeshBuilder meshBuilder;
-	IMesh *pMesh = pRenderContext->GetDynamicMesh( true );
-	meshBuilder.Begin( pMesh, MATERIAL_QUADS, 1 );
-	for ( int corner = 0; corner < 4; corner++ )
+	// The old mod may still be installed while the VGUI package is staged.
+	// Never spin up a video decoder or start an audio channel here.
+	if ( m_iTexBg < 0 )
 	{
-		const bool bLeft = ( corner == 0 ) || ( corner == 3 );
-		meshBuilder.Position3f( bLeft ? flLeftX : flRightX, ( corner & 2 ) ? flBottomY : flTopY, 0.0f );
-		meshBuilder.Normal3f( 0.0f, 0.0f, 1.0f );
-		meshBuilder.TexCoord2f( 0, bLeft ? 0.0f : flRightU, ( corner & 2 ) ? flBottomV : 0.0f );
-		meshBuilder.TangentS3f( 0.0f, 1.0f, 0.0f );
-		meshBuilder.TangentT3f( 0.0f, 0.0f, 1.0f );
-		meshBuilder.Color4f( 1.0f, 1.0f, 1.0f, 1.0f );
-		meshBuilder.AdvanceVertex();
-	}
-	meshBuilder.End();
-	pMesh->Draw();
-}
-
-void CRPMMainMenu::DrawWall( int w, int h, float t )
-{
-	EnsureVideo();
-	if ( m_pBgVideoRetiring && t >= m_flBgVideoRetireTime )
-		DestroyRetiringVideo();
-
-	const float aspect = ( m_iVideoH > 0 ) ? ( (float)m_iVideoW / (float)m_iVideoH ) : ( 16.0f / 9.0f );
-	float bw = (float)w, bh = bw / aspect;
-	if ( bh < h ) { bh = (float)h; bw = bh * aspect; }
-	float bx = ( w - bw ) * 0.5f, by = ( h - bh ) * 0.5f;
-
-	if ( m_pBgVideo && m_pBgVideoMat )
-	{
-#ifdef PLATFORM_64BITS
-		// Seamless WebM loop on 2025 x64:
-		// The 61.0s menu WebM packs 5 full 12.0s loops + a 1.0s exact duplicate overlap tail (60.0s..61.0s == 0.0s..1.0s).
-		// 1) Open m_pBgVideoNext right before the 60.0s overlap tail so its playback starts in phase with the tail.
-		// 2) Once >= 2 live frames have decoded on the overlap tail, run a smooth 0.30s smoothstep alpha crossfade
-		//    over pixel-identical in-phase frames (60.08s..60.38s vs ~0.08s..0.38s), finishing well before EOF.
-		// 3) Promote m_pBgVideoNext -> m_pBgVideo and defer DestroyVideoMaterial(old) off the transition frame.
-		if ( !m_bBgVideoHasFrame )
-		{
-			m_pBgVideo->SetPaused( false );
-			if ( m_pBgVideo->IsNewFrameReady() )
-				m_nBgVideoFrames++;
-			m_pBgVideo->Update();
-			if ( m_nBgVideoFrames >= 2 && m_pBgVideo->GetCurrentVideoTime() > 0.0f )
-				m_bBgVideoHasFrame = true;
-		}
-
-		const bool bShouldAdvance = IsVisible() && ( m_eState == ST_MAIN || m_eState == ST_LOADING );
-		const bool bCurEnded = m_pBgVideo->IsFinishedPlaying() || !m_pBgVideo->IsVideoPlaying();
-		const float flDur = m_pBgVideo->GetVideoDuration();
-		const float flCur = m_pBgVideo->GetCurrentVideoTime();
-		const bool bHasOverlapTail = ( flDur >= 20.0f );
-		const float flLoopPeriod = bHasOverlapTail ? ( flDur - 1.0f ) : flDur;
-		const float flPrewarmAt = bHasOverlapTail ? ( flLoopPeriod - 0.23f ) : ( flDur - 0.55f );
-		const float flFadeAt = bHasOverlapTail ? ( flLoopPeriod + 0.08f ) : ( flDur - 0.42f );
-		const float flFadeDur = bHasOverlapTail ? 0.30f : 0.36f;
-		const bool bPrewarmWindow = ( flDur > 1.0f && flCur >= flPrewarmAt );
-
-		if ( bShouldAdvance && !m_pBgVideoNext && ( bPrewarmWindow || bCurEnded ) )
-		{
-			m_pBgVideoNext = OpenVideoSlot( ( m_iBgVideoSlot + 1 ) % 3, &m_pBgVideoNextMat );
-			m_bBgVideoNextHasFrame = false;
-			m_nBgVideoNextFrames = 0;
-			m_flBgVideoNextSpawnTime = t;
-			m_flBgVideoCrossfadeStart = 0.0f;
-			m_flBgVideoCrossfadeAlpha = 0.0f;
-		}
-
-		if ( m_pBgVideoNext && bShouldAdvance )
-		{
-			m_pBgVideoNext->SetPaused( false );
-			if ( m_pBgVideoNext->IsNewFrameReady() )
-				m_nBgVideoNextFrames++;
-			m_pBgVideoNext->Update();
-			if ( !m_bBgVideoNextHasFrame && m_nBgVideoNextFrames >= 2 && m_pBgVideoNext->GetCurrentVideoTime() >= 0.03f )
-				m_bBgVideoNextHasFrame = true;
-		}
-
-		if ( !bCurEnded )
-			m_pBgVideo->Update();
-
-		if ( m_pBgVideoNext && m_bBgVideoNextHasFrame && ( ( flDur > 1.0f && flCur >= flFadeAt ) || bCurEnded ) )
-		{
-			if ( m_flBgVideoCrossfadeStart <= 0.0f )
-			{
-				m_flBgVideoCrossfadeStart = t;
-				if ( cl_rpm_mainmenu_debug.GetBool() )
-					Msg( "[mainmenu] Crossfade start: cur=%.3fs (tail=%.3fs) next=%.3fs phaseErr=%.3fs\n",
-						flCur, flCur - flLoopPeriod, m_pBgVideoNext->GetCurrentVideoTime(),
-						( flCur - flLoopPeriod ) - m_pBgVideoNext->GetCurrentVideoTime() );
-			}
-			const float flRaw = bCurEnded ? 1.0f : MenuClamp01( ( t - m_flBgVideoCrossfadeStart ) / flFadeDur );
-			m_flBgVideoCrossfadeAlpha = flRaw * flRaw * ( 3.0f - 2.0f * flRaw );
-			if ( flRaw >= 1.0f )
-				SwapToNextVideo( t );
-		}
-		else if ( m_pBgVideoNext && bCurEnded && ( t - m_flBgVideoNextSpawnTime ) > 2.0f )
-		{
-			SwapToNextVideo( t );
-		}
-#else
-		m_bBgVideoHasFrame = true;
-		m_pBgVideo->Update();
-#endif
-
-		if ( !m_bBgVideoHasFrame )
-		{
-			// Instant City 27 keyframe while async decoder produces frame 1 on initial menu open
-			surface()->DrawSetColor( 255, 255, 255, 255 );
-			surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/bg" ) );
-			surface()->DrawTexturedRect( (int)bx, (int)by, (int)( bx + bw ), (int)( by + bh ) );
-		}
-		else
-		{
-			CMatRenderContextPtr pRenderContext( materials );
-			pRenderContext->MatrixMode( MATERIAL_VIEW );
-			pRenderContext->PushMatrix();
-			pRenderContext->LoadIdentity();
-
-			pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-			pRenderContext->PushMatrix();
-			pRenderContext->LoadIdentity();
-
-			int vx, vy, vw, vh;
-			pRenderContext->GetViewport( vx, vy, vw, vh );
-			const float flLeftX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx );
-			const float flRightX = FLerp( -1.0f, 1.0f, 0.0f, (float)vw, bx + bw );
-			const float flTopY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by );
-			const float flBottomY = FLerp( 1.0f, -1.0f, 0.0f, (float)vh, by + bh );
-			const float flRightU = m_flVideoU - ( 1.0f / MAX( 1.0f, (float)m_iVideoW ) );
-			const float flBottomV = m_flVideoV - ( 1.0f / MAX( 1.0f, (float)m_iVideoH ) );
-
-			DrawVideoMaterialQuad( pRenderContext, m_pBgVideoMat, flLeftX, flTopY, flRightX, flBottomY, flRightU, flBottomV, 1.0f );
-#ifdef PLATFORM_64BITS
-			if ( m_pBgVideoNext && m_pBgVideoNextMat && m_bBgVideoNextHasFrame && m_flBgVideoCrossfadeAlpha > 0.001f )
-			{
-				DrawVideoMaterialQuad( pRenderContext, m_pBgVideoNextMat, flLeftX, flTopY, flRightX, flBottomY, flRightU, flBottomV, m_flBgVideoCrossfadeAlpha );
-			}
-#endif
-
-			pRenderContext->MatrixMode( MATERIAL_VIEW );
-			pRenderContext->PopMatrix();
-			pRenderContext->MatrixMode( MATERIAL_PROJECTION );
-			pRenderContext->PopMatrix();
-		}
-	}
-	else
-	{
-		// Instant fallback before Bink opens: identical City 27 keyframe
-		surface()->DrawSetColor( 255, 255, 255, 255 );
-		surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/bg" ) );
-		surface()->DrawTexturedRect( (int)bx, (int)by, (int)( bx + bw ), (int)( by + bh ) );
+		m_bHasStation = g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer.vtf", "GAME" )
+			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer.vmt", "GAME" );
+		m_bHasEcho = m_bHasStation
+			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer_echo.vtf", "GAME" )
+			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer_echo.vmt", "GAME" );
+		if ( cl_rpm_mainmenu_debug.GetBool() )
+			Msg( "[mainmenu] station=%d echo=%d\n", m_bHasStation, m_bHasEcho );
 	}
 
-	// Clean left-side dark gradient scrim for razor-sharp RELOCλTION title & menu readability
-	surface()->DrawSetColor( 6, 8, 10, 255 );
-	surface()->DrawFilledRectFade( 0, 0, (int)( w * 0.58f ), h, 190, 0, true );
-
-	if ( m_eState == ST_MAIN )
-		DrawBroadcastHUD( w, h, t );
-}
-
-// Top-right archival TV broadcast block ONLY (bottom-right banner removed per user request)
-void CRPMMainMenu::DrawBroadcastHUD( int w, int h, float t )
-{
-	EnsureHudFonts( h );
-	const float sc = h / 1080.0f;
-	const float fade = EaseOut( ( t - m_flShowTime ) / 0.55f ) * ( m_bDialogOpen ? 0.30f : 1.0f );
-	if ( fade <= 0.01f )
-		return;
-
-	const int pw = (int)( 456.0f * sc );
-	const int ph = (int)( 142.0f * sc );
-	const int rx = w - pw - (int)( 44.0f * sc );
-	const int ty = (int)( 42.0f * sc );
-
-	// Translucent dark CRT backing box
-	surface()->DrawSetColor( 8, 10, 12, (int)( 108 * fade ) );
-	surface()->DrawFilledRect( rx, ty, rx + pw, ty + ph );
-
-	// Subtle corner brackets (all four corners)
-	const int br = MAX( 8, (int)( 16.0f * sc ) );
-	const int bw = MAX( 1, (int)( 2.0f * sc ) );
-	surface()->DrawSetColor( 185, 192, 188, (int)( 130 * fade ) );
-	surface()->DrawFilledRect( rx, ty, rx + br, ty + bw );
-	surface()->DrawFilledRect( rx, ty, rx + bw, ty + br );
-	surface()->DrawFilledRect( rx + pw - br, ty, rx + pw, ty + bw );
-	surface()->DrawFilledRect( rx + pw - bw, ty, rx + pw, ty + br );
-	surface()->DrawFilledRect( rx, ty + ph - bw, rx + br, ty + ph );
-	surface()->DrawFilledRect( rx, ty + ph - br, rx + bw, ty + ph );
-	surface()->DrawFilledRect( rx + pw - br, ty + ph - bw, rx + pw, ty + ph );
-	surface()->DrawFilledRect( rx + pw - bw, ty + ph - br, rx + pw, ty + ph );
-
-	// Sync tape counter to broadcast audio clock (168.0s loop: T+06:57:12:00 -> 07:00:00:00)
-	const float elapsed = ( m_bMusicOn && m_flMusicStarted > 0.0f ) ? fmodf( MAX( 0.0f, t - m_flMusicStarted ), 168.0f ) : fmodf( t, 168.0f );
-	const int startSec = 7 * 3600 - 168;
-	const int curTotalSec = startSec + (int)elapsed;
-	const int hh = curTotalSec / 3600;
-	const int mm = ( curTotalSec % 3600 ) / 60;
-	const int ss = curTotalSec % 60;
-	const int ff = ( (int)( elapsed * 30.0f ) ) % 30;
-
-	// Blinking red REC indicator (1 Hz)
-	const bool bRecOn = sinf( t * 6.283185f ) > -0.15f;
-	const int dotSz = MAX( 8, (int)( 18.0f * sc ) );
-	const int dotX = rx + (int)( 22.0f * sc );
-	const int dotY = ty + (int)( 20.0f * sc );
-	if ( bRecOn )
+	const int imageW = MIN( w, ( h * 16 + 4 ) / 9 );
+	const int left = w - imageW;
+	if ( left > 0 )
 	{
-		surface()->DrawSetColor( 222, 52, 42, (int)( 235 * fade ) );
-		surface()->DrawFilledRect( dotX, dotY, dotX + dotSz, dotY + dotSz );
+		surface()->DrawSetColor( 13, 14, 13, 255 );
+		surface()->DrawFilledRect( 0, 0, left, h );
 	}
-	else
+	// On narrow screens crop mostly from the dark side of the print. On
+	// ultrawide, extend the paper to the left, keeping the station in frame.
+	const float fraction = MIN( 1.0f, ( 9.0f * imageW ) / ( 16.0f * h ) );
+	const float u = ( 1.0f - fraction ) * 0.88f;
+	surface()->DrawSetColor( 255, 255, 255, 255 );
+	surface()->DrawSetTexture( Tex( m_iTexBg, m_bHasStation ? "vgui/hl2rpm/menu/transfer" : "vgui/hl2rpm/menu/bg" ) );
+	surface()->DrawTexturedSubRect( left, 0, w, h, u, 0, u + fraction, 1 );
+	if ( left > 0 )
 	{
-		surface()->DrawSetColor( 185, 50, 42, (int)( 120 * fade ) );
-		surface()->DrawOutlinedRect( dotX, dotY, dotX + dotSz, dotY + dotSz );
+		surface()->DrawSetColor( 13, 14, 13, 255 );
+		surface()->DrawFilledRectFade( left, 0, left + imageW / 5, h, 255, 0, true );
 	}
 
-	DrawText( m_hFontHudLg, rx + (int)( 52.0f * sc ), ty + (int)( 14.0f * sc ), Color( 232, 234, 226, (int)( 225 * fade ) ), "REC" );
-	DrawText( m_hFontHudLg, rx + (int)( 138.0f * sc ), ty + (int)( 14.0f * sc ), Color( 214, 220, 214, (int)( 210 * fade ) ), "CH-04  INTL-FEED" );
-
-	char szTime[64];
-	Q_snprintf( szTime, sizeof( szTime ), "T+%02d:%02d:%02d:%02d", hh, mm, ss, ff );
-	DrawText( m_hFontHudLg, rx + (int)( 22.0f * sc ), ty + (int)( 56.0f * sc ), Color( 238, 234, 216, (int)( 228 * fade ) ), szTime );
-
-	// EM interference flicker synced to the 12s portal storm flashes (3.15s & 8.65s)
-	const float t12 = fmodf( elapsed, 12.0f );
-	const bool bEm = ( t12 > 3.05f && t12 < 3.60f ) || ( t12 > 8.55f && t12 < 9.15f );
-	if ( bEm )
+	// One soft registration copy moves behind the sharp, stationary title.
+	// Pan UVs rather than snapping a quad to integer pixels. The strip wraps
+	// in S, with the seam in the gap between the last and first glyphs.
+	if ( m_eState == ST_MAIN && m_bHasEcho && cl_rpm_mainmenu_motion.GetBool() )
 	{
-		DrawText( m_hFontHudSm, rx + (int)( 22.0f * sc ), ty + (int)( 100.0f * sc ), Color( 138, 228, 245, (int)( 230 * fade ) ), "SIG: [.    ] EM INTERFERENCE" );
-	}
-	else
-	{
-		const char *sig = ( ( (int)( t * 4.0f ) ) % 3 == 0 ) ? "SIG: [||   ] ARCHIVE TAPE 27-A" : "SIG: [|||  ] ARCHIVE TAPE 27-A";
-		DrawText( m_hFontHudSm, rx + (int)( 22.0f * sc ), ty + (int)( 100.0f * sc ), Color( 190, 198, 192, (int)( 195 * fade ) ), sig );
+		const float age = MAX( 0.0f, t - m_flShowTime );
+		const float opacity = EaseOut( age / 1.2f ) * ( m_bDialogOpen ? 0.3f : 1.0f );
+		const float phase = fmodf( age / 48.0f, 1.0f );
+		const int y = (int)( h * 0.103f );
+		const int height = MAX( 1, (int)( h * 0.204f ) );
+		surface()->DrawSetTexture( Tex( m_iTexEcho, "vgui/hl2rpm/menu/transfer_echo" ) );
+		surface()->DrawSetColor( 199, 205, 192, (int)( 40 * opacity ) );
+		surface()->DrawTexturedSubRect( 0, y, w, y + height, phase, 0, phase + w / ( 8.0f * height ), 1 );
 	}
 }
 
@@ -1351,7 +800,7 @@ void CRPMMainMenu::DrawItems( int w, int h, float t )
 	const float dim = m_bDialogOpen ? 0.22f : 1.0f;
 
 	// Mod logo: RELOCλTION / —— CITY 27 —— (identical in Main Menu AND Pause Menu!)
-	const int tw = (int)( w * 0.35f ), th = tw / 4;
+	const int tw = (int)MIN( w * 0.35f, h * 0.74f ), th = tw / 4;
 	const int tx = (int)( w * 0.056f ), ty = (int)( h * 0.145f ) - (int)( ( 1.0f - show ) * h * 0.008f );
 	surface()->DrawSetColor( 255, 255, 255, (int)( 255 * show * ( m_bDialogOpen ? 0.38f : 1.0f ) ) );
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
@@ -1440,7 +889,7 @@ void CRPMMainMenu::DrawLoading( int w, int h, float t )
 {
 	const float a = EaseOut( ( t - m_flLoadShown ) / 0.35f );
 	// RELOCλTION / CITY 27 logo stays on top-left; sleek orange-accented progress bar & gameplay tip below
-	const int tw = (int)( w * 0.35f ), th = tw / 4;
+	const int tw = (int)MIN( w * 0.35f, h * 0.74f ), th = tw / 4;
 	surface()->DrawSetColor( 255, 255, 255, 255 );
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
 	surface()->DrawTexturedRect( (int)( w * 0.056f ), (int)( h * 0.145f ), (int)( w * 0.056f ) + tw, (int)( h * 0.145f ) + th );
@@ -1527,7 +976,7 @@ void CRPMMainMenu::Paint()
 	if ( m_eState == ST_PAUSE )
 		DrawPause( w, h );
 	else
-		DrawWall( w, h, t );
+		DrawStation( w, h, t );
 
 	if ( m_eState == ST_LOADING )
 		DrawLoading( w, h, t );
