@@ -32,7 +32,7 @@ static const bool g_bSkinning		= SKINNING ? true : false;
 
 // VERTEX_SHADER_SHADER_SPECIFIC_CONST_13..14 follow the last bone slot.
 const float4 g_vecBaseTransform[2] : register( c217 );
-const float3 g_vecOrigin					: register( SHADER_SPECIFIC_CONST_0 );
+const float4 g_vecOrigin					: register( SHADER_SPECIFIC_CONST_0 );
 const float3 g_vecForward					: register( SHADER_SPECIFIC_CONST_1 );
 
 const float4 g_flDepthScale					: register( SHADER_SPECIFIC_CONST_2 ); // depth scale, viewmodel, baked lighting, Half-Lambert
@@ -71,6 +71,30 @@ const float4 flBlendModTransform[2]			: register( SHADER_SPECIFIC_CONST_3 ); // 
 const float4 flBlendModTransform2[2]			: register( SHADER_SPECIFIC_CONST_5 ); // up to 6
 const float4 flBlendModTransform3[2]			: register( SHADER_SPECIFIC_CONST_7 ); // up to 8
 #endif
+#endif
+
+// Model hitboxes are indexed with studio bones, unlike the remapped
+// hardware palette of each strip. Evaluate the queued motion field once
+// per skinned vertex and reuse the worldPoint interpolator.
+#if MODEL && SKINNING && !DECALMODE && !TREESWAY && !MULTIBLEND
+const float4 g_poseCentres[17] : register( c219 );
+const float4 g_poseSteps[17] : register( c236 );
+
+float3 PoseMotion( float3 p )
+{
+	float3 sum = 0;
+	float weight = 0;
+	[unroll]
+	for ( int i = 0; i < 17; ++i )
+	{
+		float3 offset = p - g_poseCentres[i].xyz;
+		float w = g_poseCentres[i].w / ( 2.25f + dot( offset, offset ) );
+		w = w * w;
+		sum += g_poseSteps[i].xyz * w;
+		weight += w;
+	}
+	return sum / max( weight, 1.0e-12f );
+}
 #endif
 
 struct VS_INPUT
@@ -311,13 +335,17 @@ VS_OUTPUT main( const VS_INPUT In )
 	Out.worldPoint = g_vecPrevWind.w > 0.5f ? swayDelta : worldPos;
 #else
 	Out.worldPoint = worldPos;
+#if MODEL && SKINNING && !DECALMODE && !MULTIBLEND
+	[branch] if ( g_vecOrigin.w > 0.5f )
+		Out.worldPoint = PoseMotion( worldPos );
+#endif
 #endif
 #endif
 	Out.vTexCoord.xy = float2( dot( In.vTexCoord_0, g_vecBaseTransform[0].xy ) + g_vecBaseTransform[0].w,
 		dot( In.vTexCoord_0, g_vecBaseTransform[1].xy ) + g_vecBaseTransform[1].w );
 
 	Out.worldNormal_Depth.xyz = worldNormal;
-	const float flLinearDepth = WriteDepth( worldPos, g_vecOrigin, g_vecForward, g_flDepthScale.x );
+	const float flLinearDepth = WriteDepth( worldPos, g_vecOrigin.xyz, g_vecForward, g_flDepthScale.x );
 	// HL2RPM: map first-person viewmodel depth monotonically into [0.25, 2.4] (above 0.1 sky cutoff,
 	// strictly below world zNear >= 6.0) so lighting/SSAO identify viewmodel pixels while keeping full PBR gloss.
 	Out.worldNormal_Depth.w = ( g_flDepthScale.y > 0.5f ) ? clamp( flLinearDepth * 0.03f + 0.5f, 0.25f, 2.4f ) : flLinearDepth;

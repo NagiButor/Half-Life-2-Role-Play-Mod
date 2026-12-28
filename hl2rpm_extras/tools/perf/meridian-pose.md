@@ -47,3 +47,41 @@ and joint motion in opposite orders, with AA active throughout.
 ```powershell
 python "$perf/meridian.py" ep2_outland_07 --mod $mod --stage $stage --out "$out/timing" --mode 960m --tour "$perf/meridian_pose_perf.txt" --width 1920 --height 1080 --seconds 8 --profile-passes --frames --hdr-level 2
 ```
+
+
+## First local comparison on the GTX 960M 2 GiB
+
+Each cell is the share over 80, followed by mean absolute error. These are
+measurements of the raised-arm clip, not estimates for every scene.
+
+| Mode | Newly exposed sky | Interior of the moving character |
+| --- | --- | --- |
+| TAAU root transform | 1.280% / 3.873 | 3.720% / 9.713 |
+| TAAU joint motion | 0.067% / 5.954 | 0.000% / 2.203 |
+| Native root transform | 1.076% / 8.461 | 0.134% / 2.681 |
+| Native joint motion | 0.028% / 1.577 | 0.000% / 1.515 |
+
+The large trailing errors fell in both modes. Small deviations in the
+upscaled sky actually increased. Keep watching the subpixel edge. Two
+variants that saved cross-shaped depth reads for animated models regressed
+to 0.772% and 0.850% severe errors on the sky. Both were dropped.
+
+The separate five-actor run at 1920 × 1080 output with the 960m preset
+used seven seconds per block, discarding three seconds. The means of
+two windows per condition were 81.44 to 78.82 FPS while stationary and
+78.00 to 75.90 during the pan. From 5.36% to 10.70% of the frames in
+the four pose windows missed 16.67 ms. Use longer windows for retests.
+Fixed-step movie frame rate says nothing about rendering throughput.
+
+### Limits and safeguards
+
+The draw queue binds a 23-bit token to each packet. Source can remap
+bone indices per hardware strip, so the vertex shader estimates the
+displacement field from the current hitbox centres and their preceding
+positions. It uses up to 17 samples and does not have exact previous
+vertex positions. Small appendages, crossed limbs and attachments can
+move differently. Only nearby skinned geometry is eligible. The local
+player, unsupported hitbox counts, stale entity handles, skipped frames,
+model or hitbox set changes and discontinuous joint motion are excluded.
+The existing transform motion and history checks still run on the
+fallback path. No additional frame-sized velocity texture is allocated.

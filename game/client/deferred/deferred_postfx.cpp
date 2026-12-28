@@ -26,6 +26,9 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_postfx.h"
 #include "materialsystem/deferred_coverage.h"
+#include "materialsystem/deferred_pose_motion.h"
+#include "c_baseanimating.h"
+#include "bone_setup.h"
 #include "deferred/deferred_rt.h"
 
 #include "materialsystem/itexture.h"
@@ -251,6 +254,89 @@ static void IncludeMotionBounds( IClientRenderable *renderable )
 	s_MotionMax.Init( 1, 1 );
 }
 
+static ConVar r_deferred_motion_pose( "r_deferred_motion_pose", "1", FCVAR_NONE,
+	"Use nearby animated hitboxes for skinned TAA motion (0: model transform only)" );
+
+struct DeferredJointHistory
+{
+	Vector centres[DeferredPosePacket::COUNT];
+	int count;
+	int set;
+};
+
+static DeferredJointHistory s_Joints[MAX_EDICTS];
+
+static void SubmitPoseMotion( const DeferredPosePacket &packet )
+{
+	IDeferredPoseMotion *out = GetDeferredPoseMotion();
+	if ( out )
+		out->Submit( packet );
+}
+
+static bool CapturePoseMotion( C_BaseEntity *ent, bool continuous, const matrix3x4_t *rigid,
+	DeferredPosePacket &out )
+{
+	DeferredJointHistory &history = s_Joints[ent->entindex()];
+	const int previous = history.count;
+	history.count = 0;
+	if ( !GetDeferredPoseMotion() || !r_deferred_motion_pose.GetBool() )
+		return false;
+
+	C_BaseAnimating *anim = ent->GetBaseAnimating();
+	C_BasePlayer *viewer = C_BasePlayer::GetLocalPlayer();
+	if ( !anim || !viewer || ent == viewer ||
+		ent->GetRenderOrigin().DistToSqr( viewer->EyePosition() ) > 768.0f * 768.0f )
+		return false;
+
+	CStudioHdr *studio = anim->GetModelPtr();
+	const int set = anim->GetHitboxSet();
+	if ( !studio || set < 0 || set >= studio->numhitboxsets() ) return false;
+	const int count = studio->iHitboxCount( set );
+	if ( count < 3 || count > DeferredPosePacket::COUNT ) return false;
+	CBoneCache *bones = anim->GetBoneCache( studio );
+	if ( !bones ) return false;
+
+	const bool valid = continuous && previous == count && set == history.set;
+	float maxError = 0;
+	memset( &out, 0, sizeof( out ) );
+	for ( int i = 0; i < count; ++i )
+	{
+		const mstudiobbox_t *box = studio->pHitbox( i, set );
+		if ( box->bone < 0 || box->bone >= studio->numbones() ) return false;
+		const matrix3x4_t *bone = bones->GetCachedBone( box->bone );
+		if ( !bone ) return false;
+		Vector p;
+		VectorTransform( 0.5f * ( box->bbmin + box->bbmax ), *bone, p );
+		if ( !p.IsValid() ) return false;
+		if ( valid )
+		{
+			Vector predicted = p;
+			if ( rigid )
+				VectorTransform( p, *rigid, predicted );
+			maxError = Max( maxError, history.centres[i].DistToSqr( predicted ) );
+			const Vector step = history.centres[i] - p;
+			for ( int k = 0; k < 3; ++k )
+			{
+				out.centres[i][k] = p[k];
+				out.steps[i][k] = step[k];
+			}
+			const Vector size = box->bbmax - box->bbmin;
+			out.centres[i][3] = clamp( ( size.x + size.y + size.z ) / 6.0f, 2.0f, 9.0f );
+		}
+		history.centres[i] = p;
+	}
+	history.count = count;
+	history.set = set;
+	// A single rigid transfer is exact for frozen poses and translations.
+	// Never derive a limb velocity across a teleport or a sequence snap.
+	if ( !valid || maxError < 0.015625f * 0.015625f || maxError > 48.0f * 48.0f )
+		return false;
+	static int counter;
+	counter = counter % 0x7fffff + 1;
+	out.token = counter;
+	return true;
+}
+
 bool DeferredMotion_PushObject( IClientRenderable *renderable )
 {
 	if ( !s_bMotionDraw || !renderable ) return false;
@@ -273,23 +359,36 @@ bool DeferredMotion_PushObject( IClientRenderable *renderable )
 		MatrixInvert( current, inverse );
 		ConcatTransforms( pose.transform, inverse, delta );
 	}
+	DeferredPosePacket packet;
+	const bool joints = CapturePoseMotion( ent, continuous, changed ? &delta : NULL, packet );
 	pose.serial = serial;
 	pose.frame = frame;
 	pose.model = model;
 	MatrixCopy( current, pose.transform );
-	if ( !changed ) return false;
+	if ( !changed && !joints ) return false;
 	IncludeMotionBounds( renderable );
 
 	// RenderableToWorldTransform is rigid. Store previous minus current.
 	CMatRenderContextPtr rc( materials );
-	for ( int i = 0; i < 3; ++i )
+	if ( joints )
 	{
-		delta[i][i] -= 1.0f;
-		rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_X + i,
-			Vector( delta[i][0], delta[i][1], delta[i][2] ) );
+		if ( ICallQueue *queue = rc->GetCallQueue() )
+			queue->QueueCall( &SubmitPoseMotion, packet );
+		else
+			SubmitPoseMotion( packet );
 	}
-	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_OFFSET, Vector( delta[0][3], delta[1][3], delta[2][3] ) );
-	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION, Vector( 1, 0, 0 ) );
+	if ( changed )
+	{
+		for ( int i = 0; i < 3; ++i )
+		{
+			delta[i][i] -= 1.0f;
+			rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_X + i,
+				Vector( delta[i][0], delta[i][1], delta[i][2] ) );
+		}
+		rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_OFFSET, Vector( delta[0][3], delta[1][3], delta[2][3] ) );
+	}
+	rc->SetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION,
+		Vector( changed ? 1.0f : 0.0f, joints ? float( packet.token ) : 0.0f, 0 ) );
 	++s_nMoved;
 	return true;
 }

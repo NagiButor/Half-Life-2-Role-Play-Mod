@@ -3,12 +3,23 @@
 #include "deferred_albedo.h"
 #include "materialsystem/deferred_coverage.h"
 #include "hl2rpm_pbr.h"
+#include "materialsystem/deferred_pose_motion.h"
 
 #include "gbuffer_vs30.inc"
 #include "gbuffer_ps30.inc"
 #include "gbuffer_defshading_ps30.inc"
 
 #include "tier0/memdbgon.h"
+
+class CDeferredPoseMotion : public IDeferredPoseMotion
+{
+public:
+	void Submit( const DeferredPosePacket &packet ) OVERRIDE { data = packet; }
+	DeferredPosePacket data;
+};
+
+static CDeferredPoseMotion s_PoseMotion;
+EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CDeferredPoseMotion, IDeferredPoseMotion, DEFERRED_POSE_INTERFACE, s_PoseMotion );
 
 static CCommandBufferBuilder< CFixedCommandStorageBuffer< 2048 > > tmpBuf;
 
@@ -717,6 +728,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 		float vPos[4] = { 0, 0, 0, 0 };
 		pShaderAPI->GetWorldSpaceCameraPosition( vPos );
+		vPos[3] = 0.0f;
 		const float flZScale = GetDeferredExt()->GetZScale();
 		const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
 		const bool bMark = flZScale > 1.5f && !r_deferred_skybox_sunshadow.GetBool();
@@ -724,6 +736,20 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		const bool bViewmodel = !bMark && ( iLocalBody == 2 );
 		const bool wrap = bModel && IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) && r_deferred_baked_wrap.GetBool();
 		float zScale[4] = { flZScale, bViewmodel ? 1.0f : 0.0f, bBaked ? 1.0f : 0.0f, wrap ? 1.0f : 0.0f };
+		const bool motionEligible = bDeferredShading && bModel && !bIsDecal && !bMultiBlendPass &&
+			iLocalBody == 0 && !bMark && !iTreeSway;
+		const DeferredPosePacket &packet = s_PoseMotion.data;
+		// The token is part of the draw, so a queued draw can never use the
+		// preceding model's bones. Skip the extra constants on rigid meshes.
+		const bool poseMotion = motionEligible && packet.token && pShaderAPI->GetCurrentNumBones() > 0 &&
+			pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION ).y == float( packet.token ) &&
+			g_pHardwareConfig->NumVertexShaderConstants() >= 253;
+		if ( poseMotion )
+		{
+			vPos[3] = 1.0f;
+			pShaderAPI->SetVertexShaderConstant( 219, packet.centres[0], DeferredPosePacket::COUNT );
+			pShaderAPI->SetVertexShaderConstant( 236, packet.steps[0], DeferredPosePacket::COUNT );
+		}
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vPos );
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
 		pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, zScale );
@@ -885,7 +911,14 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 					}
 				}
 			}
-			if ( bDeferredShading && !bIsDecal && !bMultiBlendPass && iLocalBody == 0 &&
+			if ( poseMotion )
+			{
+				// The vertex shader has already supplied a world-space delta.
+				const float identity[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+				pShaderAPI->SetPixelShaderConstant( 16, identity, 3, true );
+				mask[3] = 1.0f;
+			}
+			else if ( bDeferredShading && !bIsDecal && !bMultiBlendPass && iLocalBody == 0 &&
 				pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION ).x > 0.5f )
 			{
 				const Vector shift = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_PREV_OFFSET );
