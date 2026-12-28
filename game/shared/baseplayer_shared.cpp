@@ -1273,6 +1273,14 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 	{
 		pNearest = DoubleCheckUseNPC( pNearest, searchCenter, forward );
 	}
+
+	// A handover window may be wider than the standard pickup radius.
+	// Do not override any normal use target or a map's script hook.
+	if ( !pNearest )
+	{
+		extern CBaseEntity *RPM_FindConversation( CBasePlayer *, const Vector &, const Vector & );
+		pNearest = RPM_FindConversation( this, searchCenter, forward );
+	}
 	
 #ifdef MAPBASE_VSCRIPT
 	if (m_ScriptScope.IsInitialized() && g_Hook_FindUseEntity.CanRunInScope(m_ScriptScope))

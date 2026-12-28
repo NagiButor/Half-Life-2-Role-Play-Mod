@@ -44,6 +44,59 @@ struct RPMPrompt_t
 	}
 };
 
+static bool CanTalkTo( CBasePlayer *pPlayer, CBaseEntity *pEnt )
+{
+	CAI_BaseNPC *pNPC = pEnt ? pEnt->MyNPCPointer() : NULL;
+	if ( !pNPC || !pNPC->IsAlive() || pNPC->IRelationType( pPlayer ) == D_HT )
+		return false;
+	const char *tn = STRING( pEnt->GetEntityName() );
+	return tn[0] && DialogDefinitions::FindDialogForEntity( tn ) && !DialogDefinitions::IsEntitySpoiled( tn );
+}
+
+// Used for both the HUD and the USE press. Standard Source targeting runs
+// first, so a pickup on the counter or a usable door always has priority.
+// Give an author-placed speaker a little more reach across a service hatch.
+// Aim at the visible head or upper chest, never the feet behind a counter.
+CBaseEntity *RPM_FindConversation( CBasePlayer *pPlayer, const Vector &eye, const Vector &forward )
+{
+	if ( !pPlayer->IsAlive() || pPlayer->IsInAVehicle() || pPlayer->GetUseEntity() )
+		return NULL;
+
+	const float reach = PLAYER_USE_RADIUS + 24.0f;
+	const float minDot = 0.9563f; // 17 degrees
+	float best = 1.0f;
+	CBaseEntity *pBest = NULL;
+	for ( CEntitySphereQuery nearNPC( eye, reach, FL_NPC ); nearNPC.GetCurrentEntity(); nearNPC.NextEntity() )
+	{
+		CBaseEntity *pEnt = nearNPC.GetCurrentEntity();
+		if ( !pPlayer->IsUseableEntity( pEnt, 0 ) || !CanTalkTo( pPlayer, pEnt ) )
+			continue;
+
+		const Vector head = pEnt->EyePosition();
+		const Vector targets[] = { head, head + 0.4f * ( pEnt->WorldSpaceCenter() - head ) };
+		for ( int i = 0; i < ARRAYSIZE( targets ); ++i )
+		{
+			Vector dir = targets[i] - eye;
+			const float dist = VectorNormalize( dir );
+			const float dot = DotProduct( dir, forward );
+			if ( dist > reach || dot < minDot || dist * dist * ( 1.0f - dot * dot ) > 24.0f * 24.0f )
+				continue;
+			const float score = 1.0f - dot + 0.012f * ( dist / reach );
+			if ( score >= best )
+				continue;
+
+			trace_t tr;
+			UTIL_TraceLine( eye, targets[i], MASK_SOLID | CONTENTS_DEBRIS | CONTENTS_PLAYERCLIP,
+							pPlayer, COLLISION_GROUP_NONE, &tr );
+			if ( tr.startsolid || tr.allsolid || ( tr.fraction < 1.0f && tr.m_pEnt != pEnt ) )
+				continue;
+			pBest = pEnt;
+			best = score;
+		}
+	}
+	return pBest;
+}
+
 static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 {
 	p.verb = PV_NONE;
@@ -57,11 +110,9 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	// a living NPC with a dialog that is not hostile: talk
 	if ( pEnt->IsNPC() )
 	{
-		CAI_BaseNPC *pNPC = pEnt->MyNPCPointer();
-		const char *tn = STRING( pEnt->GetEntityName() );
-		if ( !pNPC || !pNPC->IsAlive() || !tn[0] || !DialogDefinitions::FindDialogForEntity( tn ) || DialogDefinitions::IsEntitySpoiled( tn )
-			|| pNPC->IRelationType( pPlayer ) == D_HT )
+		if ( !CanTalkTo( pPlayer, pEnt ) )
 			return;
+		const char *tn = STRING( pEnt->GetEntityName() );
 		p.verb = PV_TALK;
 		const char *n = DialogDefinitions::GetDisplayNameForEntity( tn );
 		if ( !n || !n[0] )
