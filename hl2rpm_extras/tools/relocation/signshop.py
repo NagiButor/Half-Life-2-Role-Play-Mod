@@ -1,0 +1,191 @@
+"""Paint the railway's missing wayfinding plates and export stock-compatible materials.
+
+Run with a separate staging game, e.g. python signshop.py --game E:/Build/hl2rpm.
+Glyphs are rasterised at build time. No font files are redistributed.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+import zlib
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hd_textures import write_vtf
+
+
+BLUE = (38, 63, 72)
+CREAM = (218, 213, 187)
+OCHRE = (220, 161, 65)
+CHARCOAL = (34, 35, 33)
+RED = (128, 54, 40)
+SERIES = "city27/rail"
+TYPE = "bahnschrift.ttf"
+
+
+def inscription(image, frame, value, ink=CREAM, family=TYPE, gap=0, style="Bold"):
+    """Fit the painted letterform rather than its nominal font metrics."""
+    font = ImageFont.truetype(family, 216)
+    if family == TYPE:
+        font.set_variation_by_name(style)
+    advances = [int(font.getlength(c)+gap) for c in value]
+    src = Image.new("L", (sum(advances)+80, 340))
+    p = ImageDraw.Draw(src)
+    x = 35
+    for char, advance in zip(value, advances):
+        p.text((x, 20), char, font=font, fill=255)
+        x += advance
+    left, top, right, bottom = frame
+    mask = src.crop(src.getbbox()).resize((right-left, bottom-top), Image.Resampling.LANCZOS)
+    image.paste(ink, frame, mask)
+
+
+def aging(image, seed):
+    """Small chips around fasteners, enamel blooms and rain deposits."""
+    rng = np.random.default_rng(zlib.crc32(seed.encode()))
+    w, h = image.size
+    def field(dx, dy):
+        table = rng.normal(128, 27, (dy, dx)).clip(0, 255).astype(np.uint8)
+        a = Image.fromarray(table).resize((w, h), Image.Resampling.BICUBIC)
+        return (np.asarray(a).astype(float)-128)/27.0
+    y, x = np.ogrid[0:h, 0:w]
+    dist = np.minimum(np.minimum(x, w-1-x), np.minimum(y, h-1-y))
+    grit = field(w, h)
+    streak = field(w//9, 3)
+    stain = field(w//56, 5)
+    img = np.asarray(image, dtype=np.float32)
+    falloff = np.maximum(1.0-dist/12, 0)
+    scuff = (grit+stain*.6+field(w//2, h//3)*.64) > 4.25-3.0*falloff
+    rust = np.array([88, 63, 42]) + grit[..., None]*10
+    img = (img*(1.0 + (.048*streak+.05*stain+.026*grit-.29*falloff)[..., None])
+           + (2.5*grit+2*streak)[..., None])
+    return Image.fromarray(np.where(scuff[..., None], rust, img).clip(0, 255).astype(np.uint8))
+
+
+def plate(w, h, col=BLUE, line=CREAM):
+    img = Image.new("RGB", (w, h), col)
+    g = ImageDraw.Draw(img)
+    edge = max(6, int(h/19))
+    if line:
+        g.rounded_rectangle((edge, edge, w-1-edge, h-1-edge),
+                            radius=edge, outline=line, width=max(2, edge//4))
+    # Countersunk heads have a thin highlight opposite the seat.
+    for x in (2*edge, w-1-2*edge):
+        for y in (2*edge, h-1-2*edge):
+            g.ellipse((x-4, y-4, x+5, y+5), (21, 26, 28))
+            g.ellipse((x-4, y-4, x+3, y+3), (115, 110, 92))
+            g.line((x-2, y-2, x+1, y+1), fill=(58, 56, 45), width=2)
+    return img
+
+
+def arrow(img, at, direction, color):
+    x, y = at
+    s = min(img.height/128, 1.7)
+    coords = [(-21, -5), (4, -5), (-6, -15), (1, -22),
+              (23, 0), (1, 22), (-6, 15), (4, 5), (-21, 5)]
+    def rotate(i, j):
+        for _ in range({"right": 0, "down": 1, "left": 2, "up": 3}[direction]):
+            i, j = -j, i
+        return x+s*i, y+s*j
+    ImageDraw.Draw(img).polygon([rotate(*xy) for xy in coords], fill=color)
+
+
+def title():
+    img = plate(1024, 256)
+    g = ImageDraw.Draw(img)
+    g.rectangle((34, 32, 214, 223), fill=OCHRE)
+    inscription(img, (51, 58, 196, 199), "27", CHARCOAL, gap=12)
+    inscription(img, (258, 68, 971, 189), "WEST STATION", gap=8)
+    return img
+
+
+def pointer(text, direction=None, dark=False):
+    bg, fg = (CREAM, CHARCOAL) if dark else (BLUE, CREAM)
+    img = plate(512, 128, bg, fg)
+    if direction:
+        arrow(img, (61, 64), direction, RED if dark else OCHRE)
+    left = 110 if direction else 45
+    width = 472-left
+    tw = min(width, int((len(text)+.2)*53))
+    left += (width-tw)//2
+    inscription(img, (left, 32, left+tw, 96), text, fg, gap=14)
+    return img
+
+
+def number(n):
+    img = plate(256, 256)
+    inscription(img, (64, 41, 192, 215), str(n), gap=5)
+    return img
+
+
+def departure_board():
+    img = plate(1024, 512, (39, 41, 38), None)
+    dr = ImageDraw.Draw(img)
+    # Mechanical split flaps on a board which no longer publishes destinations.
+    for x, w, text in ((44, 117, "TIME"), (267, 159, "SERVICE"), (600, 150, "STATUS"), (898, 70, "PL.")):
+        inscription(img, (x, 31, x+w, 60), text, OCHRE, gap=35)
+    dr.line((26, 79, 992, 79), OCHRE, width=4)
+    for i, (time, train, state, track) in enumerate((
+            ("06:30", "POST", "HELD", "3"),
+            ("07:16", "TRANSFER", "ARRIVED", "2"),
+            ("07:40", "FREIGHT", "HELD", "4"),
+            ("09:10", "LOCAL", "CANCELLED", "1"),
+            ("11:55", "LOCAL", "CANCELLED", "1"))):
+        y = 102+i*79
+        for start, count, msg in ((41, 5, time), (256, 9, train), (589, 9, state), (945, 1, track)):
+            for j in range(count):
+                x = start+35*j
+                dr.rectangle((x, y, x+31, y+58), (17, 20, 20))
+                dr.rectangle((x, y, x+31, y+27), (26, 27, 27))
+                if j < len(msg):
+                    char = msg[j]
+                    dx = 10 if char in "I1:" else 4
+                    ink = OCHRE if i == 1 else (177, 176, 154)
+                    inscription(img, (x+dx, y+8, x+31-dx, y+48), char, ink, "consolab.ttf")
+                dr.line((x, y+30, x+31, y+30), (12, 12, 11), width=2)
+    return img
+
+
+def designs():
+    yield "west", title()
+    yield "baggage", pointer("BAGGAGE")
+    yield "gallery", pointer("GALLERY", "up")
+    yield "exit", pointer("EXIT", "down")
+    yield "inspection", pointer("CONTROL", "down", dark=True)
+    yield "platforms", pointer("TRAINS", "down")
+    yield "parcels", pointer("PARCELS")
+    yield "staff", pointer("STAFF ONLY", None, dark=True)
+    yield "counter", pointer("CLAIMS")
+    yield "time", departure_board()
+    for i in range(1, 5):
+        yield f"platform{i}", number(i)
+
+
+def build(game, preview=None):
+    out = game / "materials" / SERIES
+    out.mkdir(parents=True, exist_ok=True)
+    if preview:
+        preview.mkdir(parents=True, exist_ok=True)
+    for key, panel in designs():
+        panel = aging(panel, key)
+        if preview:
+            panel.save(preview / (key + ".png"))
+        # Hammer reduces shifts modulo the texture size. A clamped
+        # sampler would turn the whole sign into its first border texel.
+        write_vtf(str(out / (key+".vtf")), np.array(panel.convert("RGBA")), 0x10, False)
+        path = f"{SERIES}/{key}"
+        mat = ('"LightmappedGeneric"\n{\n'
+               f'    "$basetexture" "{path}"\n'
+               '    "$surfaceprop" "metal"\n}\n')
+        (out / (key+".vmt")).write_text(mat, encoding="ascii", newline="\n")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--game", required=True, type=Path)
+    p.add_argument("--preview", type=Path)
+    args = p.parse_args()
+    build(args.game, args.preview)

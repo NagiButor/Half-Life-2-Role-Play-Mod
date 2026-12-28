@@ -1,0 +1,139 @@
+"""Export a campaign map and run Valve's 64-bit BSP toolchain."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+
+from west import western_station
+
+
+MAPS = {"c27_station": western_station}
+
+
+def check(stage, stdout):
+    errors = []
+    for s in stdout.splitlines():
+        if re.search(r"(?i)\*+\s*leaked|^error[!: ]|^fatal|brush \d+.*(?:degenerate|no visible|no volume|outside)|"
+                     r"\b[1-9]\d* degenerate faces|material .*not found|couldn.t find material|missing material|can't load .*mdl|"
+                     r"empty brush|^findportal|^portalflow.*error|too many (?:t-junction|planes|brushes)|"
+                     r"static prop .*outside|model .*must be used on|is not allowed to be used as a static prop", s):
+            errors.append(s.strip())
+    if errors:
+        raise RuntimeError(stage + " failed\n" + "\n".join(errors[:30]))
+
+
+def pack_plates(bsp, report, bindir, game, env):
+    """Pack only locally designed enamel artwork used by the level."""
+    import io
+    import struct
+    import zipfile
+    files = {}
+    for name in report["materials"]:
+        if not name.startswith("city27/rail/"):
+            continue
+        if not re.fullmatch(r"city27/rail/[a-z0-9_]+", name):
+            raise ValueError(name)
+        for ext in ("vmt", "vtf"):
+            src = f"materials/{name}.{ext}"
+            if not (game / src).is_file():
+                raise FileNotFoundError(f"Missing {src}. Run signshop.py --game on this staging mod.")
+            files[src] = game / src
+    if not files:
+        return
+    manifest = bsp.with_suffix(".pack.txt")
+    manifest.write_text("".join(f"{key}\n{path}\n" for key, path in sorted(files.items())),
+                        encoding="mbcs" if os.name == "nt" else "utf8")
+    tmp = bsp.with_suffix(".packed.bsp")
+    log = bsp.with_suffix(".bspzip.txt")
+    with log.open("wb") as sink:
+        subprocess.run([str(bindir / "bspzip.exe"), "-addlist", str(bsp), str(manifest), str(tmp)],
+                       cwd=bindir, env=env, stdout=sink, stderr=subprocess.STDOUT, check=True)
+    # BSP v20. BSPZIP can exit successfully after skipping a bad filename.
+    with tmp.open("rb") as src:
+        src.seek(8+40*16)
+        start, length = struct.unpack("<ii", src.read(8))
+        src.seek(start)
+        archive = io.BytesIO(src.read(length))
+    with zipfile.ZipFile(archive) as pak:
+        for key, path in files.items():
+            if pak.read(key) != path.read_bytes():
+                raise ValueError(f"Packing failed for {key}")
+    tmp.replace(bsp)
+    report["packed"] = sorted(files)
+
+
+def compile_map(key, folder, sdk, game, quality, threads):
+    folder.mkdir(parents=True, exist_ok=True)
+    vmf = (folder / key).with_suffix(".vmf")
+    bsp = vmf.with_suffix(".bsp")
+    start = time.monotonic()
+    report = MAPS[key]().write(vmf)
+    print(key, {k: v for k, v in report.items() if isinstance(v, int)}, flush=True)
+    report["sha256_vmf"] = hashlib.sha256(vmf.read_bytes()).hexdigest()
+    report["quality"] = quality
+    report["times"] = {}
+    record = vmf.with_suffix(".report.json")
+    record.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if quality == "source":
+        return
+    if not game or not (game / "gameinfo.txt").is_file():
+        raise ValueError("Choose the staging game directory with gameinfo.txt")
+    if not sdk:
+        raise ValueError("Provide the path to Source SDK Base 2013 Multiplayer")
+    binpath = sdk / "bin/x64"
+    env = dict(os.environ, VPROJECT=str(game))
+    for tool, flags in (
+        ("vbsp", []),
+        ("vvis", ["-fast"] if quality == "draft" else []),
+        ("vrad", ["-hdr", "-bounce", "2", "-fast"] if quality == "draft" else
+         ["-both", "-bounce", "6", "-StaticPropLighting", "-StaticPropPolys",
+          "-textureshadows", "-final", "-game", str(game)]),
+    ):
+        exe = binpath / (tool + ".exe")
+        if not exe.is_file():
+            raise FileNotFoundError(exe)
+        if "-game" not in flags:
+            flags += ["-game", str(game)]
+        cmd = [str(exe), "-threads", str(threads), *flags, str(vmf if tool == "vbsp" else bsp)]
+        log = vmf.with_suffix("." + tool + ".txt")
+        tic = time.monotonic()
+        with log.open("wb") as sink:
+            result = subprocess.run(cmd, env=env, cwd=binpath, stdout=sink, stderr=subprocess.STDOUT)
+        content = log.read_bytes().decode("utf-8", "replace")
+        report["times"][tool] = round(time.monotonic()-tic, 2)
+        print(tool, report["times"][tool], "seconds", log, flush=True)
+        if result.returncode:
+            raise RuntimeError(f"{tool} returned {result.returncode}\n{content[-1600:]}")
+        check(tool, content)
+        if not bsp.exists() or bsp.stat().st_mtime_ns < vmf.stat().st_mtime_ns:
+            raise RuntimeError("No current BSP")
+        if tool == "vbsp" and not vmf.with_suffix(".prt").is_file():
+            raise RuntimeError("No portals. Check the pointfile before running visibility.")
+    pack_plates(bsp, report, binpath, game, env)
+    report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
+    record.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(f"{bsp.name}  {bsp.stat().st_size/1048576:.1f} MiB  {time.monotonic()-start:.1f} s")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("maps", nargs="+", choices=sorted(MAPS))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--game", type=Path, help="Local staging game directory")
+    parser.add_argument("--sdk", type=Path, help="Source SDK Base 2013 Multiplayer")
+    parser.add_argument("--quality", choices=("source", "draft", "final"), default="draft")
+    parser.add_argument("--threads", type=int, choices=range(1, 33), default=4)
+    args = parser.parse_args()
+    for key in args.maps:
+        compile_map(key, args.output.resolve(), args.sdk.resolve() if args.sdk else None,
+                    args.game.resolve() if args.game else None, args.quality, args.threads)
+
+
+if __name__ == "__main__":
+    main()

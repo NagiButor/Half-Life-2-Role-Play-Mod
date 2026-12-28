@@ -1,0 +1,114 @@
+"""Shared painted plates, staircase geometry and distant City 27 skyline."""
+from __future__ import annotations
+
+from architecture import SKY, CLIP, fit, sides
+
+IRON = "metal/metalwall074a"
+STEEL = "metal/metalwall085a"
+TIMBER = "wood/woodfloor005a"
+RISER = "concrete/concretestair004a"
+SLAB = "concrete/concretefloor039a"
+INVISIBLE = "tools/toolsinvisible"
+PLATES = "city27/rail/"
+PROFILES = {"west": (1024, 256), "time": (1024, 512),
+            **{f"platform{i}": (256, 256) for i in range(1, 5)}}
+
+
+def enamel(m, name, origin, face, width, height, back=False, thickness=2):
+    """origin is at the centre of the exposed face, signs extend back."""
+    x, y, z = origin
+    w, h = width/2, height/2
+    if face in ("north", "south"):
+        lo, hi = (y-thickness, y) if face == "north" else (y, y+thickness)
+        a, b = (x-w, lo, z-h), (x+w, hi, z+h)
+        other = "south" if face == "north" else "north"
+    elif face in ("east", "west"):
+        lo, hi = (x-thickness, x) if face == "east" else (x, x+thickness)
+        a, b = (lo, y-w, z-h), (hi, y+w, z+h)
+        other = "west" if face == "east" else "east"
+    else:
+        raise ValueError(face)
+    tex = fit(PLATES+name, *PROFILES.get(name, (512, 128)))
+    material = {face: tex}
+    if back:
+        material[other] = tex
+    m.trim(a, b, sides(IRON, **material), 8)
+
+
+def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
+    """Tubular guardrail. z and z2 are finished floor heights at the ends."""
+    z2 = z if z2 is None else z2
+    def point(u, v, h):
+        return (u, v, h) if axis == "x" else (v, u, h)
+    for off, size, mat in ((18, 2, color), (37, 3.5, TIMBER if wood else color)):
+        m.girder(axis+"z", (u0, z+off), (u1, z2+off), at-size/2, at+size/2, size, mat)
+    for i in range(posts):
+        u = u0+(u1-u0)*i/(posts-1)
+        h = z+(z2-z)*i/(posts-1)
+        m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
+
+
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None):
+    """Flight with a continuous stringer and player clip over the nosings."""
+    if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
+        raise ValueError("Unsafe stair dimensions")
+    def point(u, v, h):
+        return (u, v, h) if axis == "x" else (v, u, h)
+    rise = (z1-z0)/count
+    run = (end-start)/count
+    for i in range(count):
+        a, b = sorted((start+i*run, start+(i+1)*run))
+        z = z0+i*rise
+        m.trim(point(a, left, z-6), point(b, right, z+rise), sides(RISER, top=decking), 8)
+    plane = axis + "z"
+    m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
+                                    (end, z1-6), (start, z0-6)], left, right, STEEL))
+    for v in (left, right):
+        m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)
+    # A ramp from the first nosing to the last avoids a bumpy camera.
+    clip = [(start, z0-2), (end-run, z1-2), (end-run, z1), (start, z0+rise)]
+    m.detail.append(m.prism(plane, clip, left, right, CLIP))
+    if handrail is not None:
+        rail(m, axis, start, end, handrail, z0+4, z1+4, 4)
+    m.finish()
+
+
+def skyline(m, city_east=0, city_north=0, floor=0):
+    """A consistent 1:16 view of the rail quarter across outdoor cells.
+
+    The real station occupies the origin. The industrial district sits
+    beyond the rail bridge to the north, flats are east of the terminal,
+    and the tram square runs past lower offices to the south.
+    """
+    a, b, c = 4096, 0, -2048
+    def xyz(x, y, z):
+        return a+x, b+y, c+z
+    def wall(p, q):
+        m.structural(xyz(*p), xyz(*q), SKY, 64)
+    wall((-736, -664, -24), (736, 720, -16))
+    wall((-736, -664, 272), (736, 720, 280))
+    for u0, u1 in ((-736, -728), (728, 736)):
+        wall((u0, -664, -16), (u1, 720, 272))
+    for v0, v1 in ((-664, -656), (712, 720)):
+        wall((-728, v0, -16), (728, v1, 272))
+    m.entity("sky_camera", xyz(city_east/16, city_north/16, floor/16),
+             scale=16, fogenable=1, fogblend=1, angles="0 145 0",
+             fogcolor="150 172 192", fogcolor2="203 209 202",
+             fogstart=1580, fogend=10950, fogmaxdensity=.88, use_angles=1)
+    # These scenery models were authored at skybox scale. Full-size
+    # props always go in the playable level, never in this cluster.
+    for model, x, y, z, yaw in (
+        ("row_industrial_cluster", -49, 470, -7, 180),
+        ("row_res_2", -21, 252, 0, 0),
+        ("row_corner_1", -204, 273, -3, 180),
+        ("row_corner_2", 165, 245, -1, 90),
+        ("project_building01_skybox", 206, 364, -9, 158),
+        ("project_building03_skybox", -232, 414, -3, 90),
+        ("row_upscale", -55, -315, 0, 180),
+        ("row_corner_1", 148, -352, 0, 0),
+        ("row_res_2", 277, 78, 0, -90),
+        ("row_res_2", -248, 73, 1, 90),
+        ("long_building001a", -410, 116, 60, 180),
+    ):
+        m.prop("props_buildings/"+model, xyz(x, y, z), yaw, solid=0,
+               disableshadows=1, disableselfshadowing=1)
