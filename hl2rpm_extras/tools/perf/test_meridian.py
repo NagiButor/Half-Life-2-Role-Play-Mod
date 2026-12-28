@@ -35,6 +35,38 @@ class TourTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 temporal_route(original, "native", scale, w, 720, 90, map_name, image)
 
+    def test_pose_fixture_pairs_motion_debug_and_fresh_samples(self):
+        from meridian import temporal_route
+        original = (HERE / "meridian_temporal_pose.txt").read_text()
+        raw = (HERE / "meridian_pose_reference.txt").read_text()
+        self.assertIn("r_deferred_aa 0;", raw)
+        self.assertEqual(temporal_route(raw, "native", None, 1280, 720, 90, "ep2_outland_07",
+                                        True, reference=True), raw)
+        with self.assertRaises(ValueError):
+            temporal_route(raw, "960m", None, 1280, 720, 90, "ep2_outland_07", True, reference=True)
+        for mode, quality in (("960m", 4), ("native", 3)):
+            tour = temporal_route(original, mode, None, 1280, 720, 90, "ep2_outland_07", True)
+            self.assertIn(f"r_deferred_aa {quality};", tour)
+            self.assertEqual(len(steps(tour)), 14)
+            self.assertEqual(len(steps(raw)), 10)
+            self.assertIn("r_deferred_taa_debug 3;", tour)
+            self.assertIn("r_deferred_taa_debug 2;", tour)
+            for script in (tour, raw):
+                self.assertEqual(script.count("startmovie "), script.count("endmovie;"))
+                self.assertIn("script_execute meridian_temporal;", script)
+            for command in raw.splitlines():
+                if "startmovie " in command:
+                    self.assertIn(command, tour)
+
+    def test_pose_benchmark_pairs_the_same_animation_and_camera(self):
+        script = (HERE / "meridian_pose_perf.txt").read_text()
+        self.assertNotIn("host_framerate", script)
+        self.assertNotIn("startmovie", script)
+        self.assertEqual(script.count("aaCrew()"), 1)
+        self.assertEqual(script.count("cl_weather_tour_spin_speed 6;"), 4)
+        order = re.findall(r"r_deferred_motion_pose (\d);", script)
+        self.assertEqual("".join(order), "01101001")
+
     def test_unknown_renderer_switch_invalidates_a_comparison(self):
         from meridian import check_tour_commands
         route = "|sv_cheats 1; R_DEFERRED_MODEL_LIGHT 0\nshot|r_deferred_model_bounce .45; echo BENCH_model"

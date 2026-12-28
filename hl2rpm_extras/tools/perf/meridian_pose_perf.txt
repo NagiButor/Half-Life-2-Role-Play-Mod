@@ -1,0 +1,11 @@
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;setpos -3055 -12267 615;setang -5 165 0
+shot|setang -5 165 0;script_execute meridian_temporal;echo BENCH_idle
+shot|script aaCrew();echo BENCH_crew
+shot|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;echo BENCH_fixedRigid0
+shot|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;echo BENCH_fixedPose1
+shot|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;echo BENCH_fixedPose2
+shot|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;echo BENCH_fixedRigid3
+shot,spin|setang -5 145 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;echo BENCH_panPose0
+shot,spin|setang -5 145 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;echo BENCH_panRigid1
+shot,spin|setang -5 145 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;echo BENCH_panRigid2
+shot,spin|setang -5 145 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;echo BENCH_panPose3

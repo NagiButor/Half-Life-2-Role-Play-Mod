@@ -209,12 +209,16 @@ def profile(mode: str, settings: Path | None, scale: float | None = None) -> str
 
 
 def temporal_route(route: str, mode: str, scale: float | None, width: int, height: int,
-                   fov: int, name: str, capture_movie: bool) -> str:
+                   fov: int, name: str, capture_movie: bool, *, reference: bool = False) -> str:
     """The temporal fixture measures fixed-step frames, never performance."""
     if not capture_movie or name != "ep2_outland_07" or mode not in ("960m", "native"):
         raise ValueError("Temporal test needs a Deferred image tour of ep2_outland_07")
     if (width, height, fov) != (1280, 720, 90) or scale is not None:
         raise ValueError("Use --width 1280 --height 720 --fov 90 and select scale via --mode")
+    if reference:
+        if mode != "native" or route.count("r_deferred_aa 0;") != 1:
+            raise ValueError("The pose reference requires raw frames at native resolution")
+        return route
     if route.count("r_deferred_aa 4;") != 1:
         raise ValueError("Missing temporal AA setup")
     return route.replace("r_deferred_aa 4;", "r_deferred_aa 3;") if mode == "native" else route
@@ -497,10 +501,13 @@ def run(opts):
     if opts.frames and opts.bake:
         raise ValueError("--frames is for benchmarks, not --bake")
     opts.timing_only |= opts.frames or opts.bake
-    temporal = opts.tour and opts.tour.resolve() == HERE / "meridian_temporal.txt"
+    temporal = opts.tour and opts.tour.resolve() in (
+        HERE / "meridian_temporal.txt", HERE / "meridian_temporal_pose.txt",
+        HERE / "meridian_pose_reference.txt")
     if temporal:
         route = temporal_route(route, mode, opts.scale, opts.width, opts.height, opts.fov, name,
-                               not (opts.timing_only or opts.materials or opts.lightmaps))
+                               not (opts.timing_only or opts.materials or opts.lightmaps),
+                               reference=opts.tour.name == "meridian_pose_reference.txt")
     route = prepare_route(route, opts.frames, opts.timing_only, opts.seconds, opts.gpu_periods, opts.profile_passes)
     if opts.materials:
         if opts.frames or opts.bake or mode.startswith("forward"):
@@ -568,7 +575,8 @@ def run(opts):
         scripts = game / "scripts/vscripts"
         scripts.mkdir(exist_ok=True, parents=True)
         shutil.copy2(HERE / "meridian_wire.nut", scripts)
-    if temporal or (opts.tour and opts.tour.resolve() == HERE / "meridian_temporal_perf.txt"):
+    if temporal or (opts.tour and opts.tour.resolve() in (
+            HERE / "meridian_temporal_perf.txt", HERE / "meridian_pose_perf.txt")):
         scripts = game / "scripts/vscripts"
         scripts.mkdir(exist_ok=True, parents=True)
         shutil.copy2(HERE / "meridian_temporal.nut", scripts)
