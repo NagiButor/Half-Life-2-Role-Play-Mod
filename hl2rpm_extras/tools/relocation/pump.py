@@ -306,14 +306,32 @@ def duty_room(m):
     m.prop("props_interiors/furniture_desk01a", (-427, 135, 20), 90, kind="dynamic_override")
     m.prop(CITY+"chair_office01a", (-431, 88, 0), 84, kind="dynamic_override")
     m.prop(LAB+"desklamp01", (-453, 129, 49), 6, solid=0, kind="dynamic_override")
-    m.lamp((-445, 145, 59), WARM, 22, 114)
-    for y in (219, 266, 313):
+    m.lamp((-445, 145, 59), WARM, 34, 128)
+    for y in (219, 266):
         m.prop("props_interiors/furniture_cabinetdrawer02a", (-529, y, 39), kind="dynamic_override")
-    m.prop(CITY+"shelfunit01a", (-419, 426, 0), 0, kind="dynamic_override")
+    # Years of shift logs on top of the cabinet. The current sheet
+    # sits under the little desk lamp on its own side of the hatch.
+    for y, cover in ((201, "graylabel01a"), (205, "graylabel01b"), (209, "blue"),
+                     (213, "bluelabel"), (217, "greenlabel"), (221, "redlabel")):
+        m.prop(LAB+"binder"+cover, (-529, y+3, 78), solid=0, kind="dynamic_override")
+    enamel(m, "circuit", (-541, 258, 121), "east", 112, 56, thickness=3)
+    m.prop(LAB+"citizenradio", (-410, 136, 39.7), 258, solid=0, kind="dynamic_override")
+    # Leave the existing supply conduit accessible between the cabinet
+    # and the shift files.
+    m.prop(WASTE+"controlroom_filecabinet002a", (-524, 315, 35), kind="dynamic_override")
+    m.prop(CITY+"shelfunit01a", (-419, 426, 0), 180, kind="dynamic_override")
+    # One old receiver and spare parts, within reach of the switch fitter.
+    # Shelf tops in the stock model are at 22.8, 42.2, 59.8 and 77.1.
+    for model, at, yaw in ((LAB+"reciever01a", (-405, 426, 45.2), 270),
+                           (LAB+"reciever01c", (-404, 426, 50.5), 272),
+                           (LAB+"box01b", (-441, 426, 63.1), -5),
+                           (LAB+"jar01b", (-428, 426, 65), 12),
+                           ("props_junk/cardboard_box004a", (-438, 425, 26.8), 6)):
+        m.prop(model, at, yaw, solid=0, kind="dynamic_override")
     m.prop(CITY+"light_domelight02_on", (-415, 224, 158), solid=0)
-    m.lamp((-417, 217, 133), NEUTRAL, 182, 282)
-    # Service entrance and an open maintenance bench. The packing ring
-    # is stowed in a drawer just below the power circuit on the low walk.
+    m.lamp((-417, 217, 133), NEUTRAL, 110, 255)
+    # Service entrance and maintenance bench. The timer pinion is
+    # kept near the isolator on the low walk.
     for y in (-416, -124, 184, 393):
         t((-288, y-6, 179), (195, y+6, 196), CONC)
         m.prop(CITY+"light_industrialbell01_on", (-66, y, 180), solid=0)
@@ -351,14 +369,14 @@ def spares(m):
     m.lamp((557, 322, -61), WARM, 65, 173)
     m.finish()
     # Keep the duty ledger and the measuring tools by the shutter.
-    for name, at, yaw in (("props_junk/garbage_coffeemug001a", (-404, 141, 44), 6),
+    for name, at, yaw in (("props_junk/garbage_coffeemug001a", (-450, 144, 43), 36),
                           (CITY+"tools_wrench01a", (-249, -337, 43), -63),
                           (CITY+"tools_pliers01a", (-243, -307, 43), 50)):
         m.prop(name, at, yaw, kind="physics", spawnflags=1)
-    m.prop(LAB+"clipboard", (-428, 131, 41), -10, kind="dynamic_override", solid=0)
-    m.prop(LAB+"binderblue", (-436, 121, 41), -2, kind="physics", spawnflags=1)
+    m.prop(LAB+"clipboard", (-435, 140, 39.7), -7, kind="dynamic_override", solid=0)
+    m.prop(LAB+"binderblue", (-437, 131, 41.4), angles=(0, -4, 90), kind="physics", spawnflags=1)
     m.prop("props_junk/trashbin01a", (-354, 91, 20), 26, kind="dynamic_override")
-    m.prop(CITY+"gasmeterpipes001a", (-531, 368, 66))
+    m.prop(CITY+"gasmeterpipes001a", (-538, 372, 66))
     for at, name in (((-455, 56, 93), "decal_posters001a"), ((-287, -141, 90), "decal_signfire001a"),
                      ((811, -521, -35), "decalconcretedrain002a"), ((-395, 330, 1), "decalrug005a")):
         m.entity("infodecal", at, texture="decals/"+name)

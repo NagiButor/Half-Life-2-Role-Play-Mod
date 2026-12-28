@@ -195,6 +195,30 @@ def service_number():
     return image
 
 
+def water_board():
+    """Original switch order, seen from the operators' gallery."""
+    img = plate(1024, 512, BLUE, CREAM)
+    g = ImageDraw.Draw(img)
+    inscription(img, (90, 62, 508, 100), "Nº 9   PUMP HOUSE", gap=9)
+    inscription(img, (712, 68, 932, 93), "DELIVERY  /  2", OCHRE, "consolab.ttf")
+    g.line((76, 125, 948, 125), CREAM, 3)
+    # One live feeder and three mechanically interlocked positions.
+    inscription(img, (411, 147, 613, 176), "MAIN", OCHRE, gap=69)
+    g.line((512, 188, 512, 257), OCHRE, 9)
+    g.line((210, 210, 814, 210), OCHRE, 9)
+    for x, caption, detail, w in ((210, "YARD", "RAIL WASH", 172),
+                                  (512, "TIE", "60 s   /   60 s", 105),
+                                  (814, "RISER C", "DOMESTIC", 204)):
+        g.line((x, 210, x, 253), OCHRE, 9)
+        g.ellipse((x-12, 240, x+12, 264), CREAM)
+        g.ellipse((x-12, 281, x+12, 305), CREAM)
+        g.line((x, 294, x+33, 244), CREAM, 7)
+        g.line((x, 294, x, 320), CREAM, 7)
+        inscription(img, (x-w//2, 335, x+w//2, 380), caption, gap=5)
+        inscription(img, (x-100, 404, x+100, 434), detail, OCHRE, "consolab.ttf", gap=5)
+    return img
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -219,6 +243,7 @@ def designs():
     yield "yard", pointer("YARD", dark=True)
     yield "riser", pointer("RISER C", dark=True)
     yield "tie", pointer("TIE", dark=True)
+    yield "circuit", water_board()
     yield "shift", pointer("DUTY ROOM", dark=True)
     yield "footway", pointer("FOOTBRIDGE", "left", dark=True)
     yield "cant", pointer("CANTEEN", dark=True)
