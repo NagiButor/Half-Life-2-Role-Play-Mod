@@ -402,6 +402,40 @@ def collect_timeline(log: str, rows: list[dict], stats: list[dict]) -> list[dict
     return segments
 
 
+def timed_paths(bsp: Path):
+    """Expected five HDR captures per BSP probe, independent of file names on disk."""
+    with bsp.open("rb") as f:
+        header = f.read(BSP_HEADER)
+        if len(header) != BSP_HEADER or header[:4] != b"VBSP":
+            raise ValueError(f"Not a Source BSP: {bsp}")
+        offset, size, _, compressed = struct.unpack_from("<4I", header, 8 + 42*16)
+        if not size or size % 16 or compressed or offset + size > bsp.stat().st_size:
+            raise ValueError("Need uncompressed env_cubemap records")
+        f.seek(offset)
+        probes = list(struct.iter_unpack("<iii4x", f.read(size)))
+    if len(set(probes)) != len(probes):
+        raise ValueError(f"Duplicate probe positions in {bsp.name}")
+    base = Path("materials/maps") / bsp.stem / "fplus_tod"
+    return [base / f"c{x}_{y}_{z}_t{slot}.vtf" for x, y, z in probes for slot in range(5)]
+
+
+def checked_timed(folder: Path, bsp: Path, gi: Path):
+    """Read a lighting build. Copy only the files baked with this exact map and GI."""
+    report = json.loads((folder / "lighting.json").read_bytes())
+    if (report["map"] != bsp.stem or report["sha256_bsp"] != hashlib.sha256(bsp.read_bytes()).hexdigest()
+            or report["gi"]["sha256"] != hashlib.sha256(gi.read_bytes()).hexdigest()):
+        raise ValueError("Mismatched time-of-day reflections, GI or map")
+    entries = report.get("timed", {}).get("textures", {})
+    paths = timed_paths(bsp)
+    if set(entries) != {p.as_posix() for p in paths}:
+        raise ValueError(f"Incomplete time-of-day set for {bsp.stem}")
+    for p in paths:
+        data = (folder / p).read_bytes()
+        if hashlib.sha256(data).hexdigest() != entries[p.as_posix()]["sha256"]:
+            raise ValueError(f"Changed cubemap {p}")
+    return {p: folder / p for p in paths}
+
+
 def run(opts):
     mod = opts.mod.resolve()
     stage = (opts.stage or mod).resolve()
@@ -410,8 +444,10 @@ def run(opts):
     mode, name = opts.mode, opts.map
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", name):
         raise ValueError("Use a map name without extension or directory")
-    if opts.fpgi and (opts.bake or mode.startswith("forward")):
-        raise ValueError("Use --fpgi only on regular Deferred tours")
+    if opts.fpgi and (opts.bake or mode == "forward"):
+        raise ValueError("Use --fpgi on Deferred or Forward+ tours")
+    if opts.timed and (not opts.fpgi or opts.bake or mode.startswith("forward")):
+        raise ValueError("Use --timed with --fpgi on a Deferred tour")
     if opts.bake and mode.startswith("forward"):
         raise ValueError("--bake needs Deferred")
     if not exe.is_file():
@@ -484,6 +520,10 @@ def run(opts):
     if supplied:
         check_fpgi(supplied, bsp)
         shutil.copy2(supplied, game / cache)
+    if opts.timed:
+        for rel, file in checked_timed(opts.timed, bsp, supplied).items():
+            (game / rel).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy2(file, game / rel)
     (game / "gameinfo.txt").write_text(mounts, encoding="utf-8")
     for p in (root / "initial.cfg", game / "cfg/config.cfg"):
         p.write_text(cfg, encoding="utf-8")
@@ -636,6 +676,7 @@ def arguments(argv=None):
                     help="Dump BSP lightmap pages to RGB PFM on level exit and count their texels")
     ap.add_argument("--materials", action="store_true",
                     help="Export resident Deferred and separate-pass material catalogs after an image tour")
+    ap.add_argument("--timed", type=Path, help="Per-map lighting build with verified fplus_tod data")
     ap.add_argument("--fpgi", type=Path, help="Load a checked GI cache for the chosen BSP")
     ap.add_argument("--bake", action="store_true", help="Generate a .fpgi in the isolated mod and validate it")
     ap.add_argument("--timing-only", action="store_true", help="Measure without writing screenshots")

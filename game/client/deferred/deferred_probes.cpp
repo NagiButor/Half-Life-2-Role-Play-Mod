@@ -291,10 +291,13 @@ void DeferredInspectLocalProbe( DeferredInspection &out )
 
 CON_COMMAND( r_deferred_probe_info, "Print the current deferred reflection source, bounds and blend" )
 {
-	Msg( "[deferred] PCC mode=%d, probe=%d/%d, source=%s, second=%s, blend=%.3f, previous=%d, weight=%.3f\n",
-		r_deferred_pcc.GetInt(), DisplayProbeID(), ForwardPlus_GetPCCProbeCount(),
+	// A command issued alongside r_deferred_pcc runs before the next view.
+	// Report the selection that supplied these textures, then the request.
+	Msg( "[deferred] PCC mode=%d, probe=%d/%d, source=%s, second=%s, blend=%.3f, previous=%d, weight=%.3f, timed=%d, requested=%d\n",
+		s_iMode, DisplayProbeID(), ForwardPlus_GetPCCProbeCount(),
 		s_LastProbe.pA ? s_LastProbe.pA->GetName() : "none",
-		s_LastProbe.pB ? s_LastProbe.pB->GetName() : "none", s_LastProbe.origin.w, s_iPrevious + 1, s_LastProbe.maxs.w );
+		s_LastProbe.pB ? s_LastProbe.pB->GetName() : "none", s_LastProbe.origin.w, s_iPrevious + 1, s_LastProbe.maxs.w,
+		(int)s_LastProbe.timed, r_deferred_pcc.GetInt() );
 	if ( s_LastProbe.pA )
 		Msg( "[deferred] origin=(%.0f %.0f %.0f) bounds=(%.0f %.0f %.0f)..(%.0f %.0f %.0f) size=%d format=%d\n",
 			s_LastProbe.origin.x, s_LastProbe.origin.y, s_LastProbe.origin.z,

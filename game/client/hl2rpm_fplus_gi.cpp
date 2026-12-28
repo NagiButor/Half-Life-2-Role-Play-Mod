@@ -29,6 +29,7 @@
 
 #include "cbase.h"
 #include "hl2rpm_fplus_gi.h"
+#include "hl2rpm_pcc_cycle.h"
 #include "hl2rpm_fplus_sky.h"
 #include "hl2rpm_forwardplus.h"
 
@@ -1891,9 +1892,10 @@ static void ExecuteGIBlendPass( float flHour, float flOvercast )
 	float flTimeAlpha = 0.0f;
 	PickGIBracketSlots( flHour, iSlotA, iSlotB, flTimeAlpha );
 
-	// Modulate overcast blend by daylight so overcast night stays dark instead of taking midday overcast!
-	const float flNight = GISmoothStep01( ( fabsf( flHour - 12.0f ) - 6.5f ) / 2.5f );
-	const float flEffOvercast = clamp( flOvercast, 0.0f, 1.0f ) * ( 1.0f - flNight * 0.72f );
+	// The overcast SH layer was captured at noon. Use the same
+	// daylight window as the Deferred irradiance field.
+	const float daylight = clamp( ( 6.4f - fabsf( flHour - 12.0f ) ) * 0.45f, 0.0f, 1.0f );
+	const float flEffOvercast = clamp( flOvercast, 0.0f, 1.0f ) * daylight;
 
 	// Upload static overcast + static BSP lamp layers once per load / RT reset
 	if ( !s_bUploadedStatic )
@@ -2404,53 +2406,12 @@ bool ForwardPlus_GetToDCubemaps(
 	if ( !pr.info.bHasToDCubemaps )
 		return false;
 
-	flHour = fmodf( flHour, 24.0f );
-	if ( flHour < 0.0f )
-		flHour += 24.0f;
-	flOvercast = clamp( flOvercast, 0.0f, 1.0f );
-
-	// 4 diurnal clear slots: 0 (00:00), 1 (05:30), 2 (12:00), 3 (18:15)
-	static const int kDiurnalSlots = FPLUS_PCC_SLOT_OVERCAST; // 4
-	int iSlotA = 3, iSlotB = 0;
-	for ( int i = 0; i < kDiurnalSlots; ++i )
-	{
-		const int iNext = ( i + 1 ) % kDiurnalSlots;
-		const float h0 = s_PCCSlotHours[i];
-		const float h1 = s_PCCSlotHours[iNext];
-		if ( iNext > i )
-		{
-			if ( flHour >= h0 && flHour <= h1 ) { iSlotA = i; iSlotB = iNext; break; }
-		}
-		else
-		{
-			if ( flHour >= h0 || flHour <= h1 ) { iSlotA = i; iSlotB = iNext; break; }
-		}
-	}
-
-	const float hA = s_PCCSlotHours[iSlotA];
-	float hB = s_PCCSlotHours[iSlotB];
-	float hQ = flHour;
-	if ( hB <= hA )
-	{
-		hB += 24.0f;
-		if ( hQ < hA ) hQ += 24.0f;
-	}
-	float flBlend = GISmoothStep01( ( hQ - hA ) / Max( hB - hA, 0.01f ) );
-
-	// Blend toward Overcast slot (slot 4) during daytime overcast/storm/rain
-	const float flNight = GISmoothStep01( ( fabsf( flHour - 12.0f ) - 6.5f ) / 2.5f );
-	const float flOvWeight = clamp( ( flOvercast - 0.35f ) / 0.50f, 0.0f, 1.0f ) * ( 1.0f - flNight * 0.85f );
-	if ( flOvWeight > 0.05f )
-	{
-		// Pair closer diurnal slot with Overcast slot
-		iSlotA = ( flBlend < 0.5f ) ? iSlotA : iSlotB;
-		iSlotB = FPLUS_PCC_SLOT_OVERCAST;
-		flBlend = flOvWeight;
-	}
-
+	static_assert( PCCCycle::CLOUDY == FPLUS_PCC_SLOT_OVERCAST, "Unexpected PCC slot order" );
+	const PCCCycle::Pair slots = PCCCycle::Select( flHour, flOvercast );
+	float flBlend = slots.weight;
 	pr.iLastDeferredFrame = gpGlobals->framecount;
-	ITexture *pA = GetOrLoadProbeSlotTexture( pr, iSlotA );
-	ITexture *pB = GetOrLoadProbeSlotTexture( pr, iSlotB );
+	ITexture *pA = GetOrLoadProbeSlotTexture( pr, slots.a );
+	ITexture *pB = slots.b == slots.a ? pA : GetOrLoadProbeSlotTexture( pr, slots.b );
 	if ( !pA && !pB )
 		return false;
 	if ( !pA ) { pA = pB; flBlend = 0.0f; }

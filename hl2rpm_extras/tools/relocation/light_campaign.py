@@ -156,7 +156,40 @@ def check_log(log, level, count):
         raise ValueError("Not all env_cubemap locations were captured")
 
 
-def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timeout=900):
+def timed_capture(folder, current, cache, launch):
+    # fplus_bake_pcc advances one capture per game frame. Give the most
+    # expensive maps headroom, then require positive completion in the log.
+    name = current.path.stem
+    count = len(current.probes)
+    route = folder / "timed.txt"
+    route.write_text(
+        "|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 80;noclip;notarget;god;"
+        "sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;r_drawothermodels 0\n"
+        "shot|fplus_gi_info;echo BENCH_ready\n"
+        "shot|fplus_bake_pcc;echo BENCH_pcc\n" +
+        "".join(f"shot|fplus_gi_info;echo BENCH_wait{i}\n" for i in range(max(6, count))), "utf-8")
+    run = launch("--mode", "forwardplus", "--timing-only", "--tour", str(route),
+                 "--hdr-level", "2", "--fpgi", str(cache))
+    game = run / "hl2rpm"
+    log = (game / "console.log").read_text("latin1")
+    if (f"Loaded 'maps/fpgi/{name}.fpgi'" not in log or
+            f"Baked all {count} probes x 5 ToD slots ({5*count} cubemaps)" not in log):
+        raise ValueError(f"Incomplete time-of-day capture for {name}")
+    rows = {}
+    for path in meridian.timed_paths(current.path):
+        source = game / path
+        data = source.read_bytes()
+        peaks = validate_cube(data, 128, True, path.name)
+        rows[path.as_posix()] = dict(sha256=sha(data), peaks=peaks)
+        (folder / path).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copy2(source, folder / path)
+    print(f"{name} {len(rows)} time-of-day probes checked", flush=True)
+    return dict(run=run.name, textures=rows)
+
+
+def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timed=False, timeout=900):
+    if timed and not gi:
+        raise ValueError("Time-of-day captures require a GI bake")
     # Each pass gets private config, maps, materials and save directories.
     # buildcubemaps rewrites its BSP in place and reloads it before we exit.
     original = current = Map(bsp)
@@ -192,6 +225,8 @@ def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timeout=900):
         cache = run / "hl2rpm/maps/fpgi" / (name + ".fpgi")
         report["gi"] = dict(run=run.name, sha256=sha(cache.read_bytes()),
                             grid=meridian.check_fpgi(cache, current.path))
+    if timed:
+        report["timed"] = timed_capture(folder, current, cache, launch)
     if sha(bsp.read_bytes()) != original.sha:
         raise RuntimeError(f"{bsp} changed while baking")
     staging = folder / "pending"
@@ -201,6 +236,8 @@ def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timeout=900):
         (staging / "fpgi").mkdir()
         shutil.copy2(cache, staging / "fpgi" / cache.name)
     (folder / "lighting.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if timed:
+        meridian.checked_timed(folder, current.path, cache)
     staging.rename(folder / "maps")
     return report
 
@@ -214,13 +251,14 @@ def main():
     parser.add_argument("--sdk", type=Path, help="Source SDK Base 2013 Multiplayer directory")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--reflections-only", action="store_true", help="Skip the time-of-day GI pass")
+    parser.add_argument("--timed", action="store_true", help="Bake five time-of-day HDR reflections per probe")
     args = parser.parse_args()
     for path in args.bsp:
         if path.suffix.lower() != ".bsp" or not re.fullmatch("c27_[a-z0-9_]+", path.stem):
             parser.error(f"Expected a campaign BSP, got {path}")
         folder = args.out.resolve() / path.stem
         light_map(path.resolve(), folder, args.mod, args.stage, args.sdk,
-                  gi=not args.reflections_only, timeout=args.timeout)
+                  gi=not args.reflections_only, timed=args.timed, timeout=args.timeout)
         print(f"Checked {folder / 'maps' / path.name}", flush=True)
 
 

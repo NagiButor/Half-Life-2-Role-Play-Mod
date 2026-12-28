@@ -1,13 +1,14 @@
 """Baking must not change the map or accept VBSP placeholder skies."""
 
 import io
+import json
 from pathlib import Path
 import struct
 import tempfile
 import unittest
 import zipfile
 
-from light_campaign import Map, check_log, validate_cube
+from light_campaign import Map, check_log, validate_cube, meridian, sha
 
 
 def vtf(hdr=True, light=.25):
@@ -50,6 +51,40 @@ class ProbeTests(unittest.TestCase):
                 validate_cube(payload, 64, hdr, "c")
         with self.assertRaisesRegex(ValueError, "Non-finite"):
             validate_cube(vtf(light=float("nan")), 32, True, "c")
+
+    def test_timed_table_is_bound_to_map_and_gi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            level = bsp(tmp, "lit", {})
+            gi = out / "c27_station.fpgi"
+            gi.write_bytes(b"test only")
+            paths = meridian.timed_paths(level)
+            self.assertEqual(len(paths), 10)
+            self.assertEqual(paths[-1].as_posix(), "materials/maps/c27_station/fplus_tod/c-9_2_3_t4.vtf")
+            report = out / "lighting.json"
+            rows = {}
+            state = dict(map=level.stem, sha256_bsp=sha(level.read_bytes()), gi=dict(sha256=sha(gi.read_bytes())),
+                         timed=dict(textures=rows))
+            for i, path in enumerate(paths):
+                payload = str(i).encode()
+                (out/path).parent.mkdir(parents=True, exist_ok=True)
+                (out/path).write_bytes(payload)
+                rows[path.as_posix()] = dict(sha256=sha(payload))
+            report.write_text(json.dumps(state))
+            self.assertEqual(meridian.checked_timed(out, level, gi), {p: out/p for p in paths})
+            gi.write_bytes(b"different")
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                meridian.checked_timed(out, level, gi)
+            gi.write_bytes(b"test only")
+            with self.assertRaisesRegex(ValueError, "Mismatched"):
+                meridian.checked_timed(out, bsp(tmp, "edited", {}, entity=b"changed"), gi)
+            (out/paths[-1]).write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Changed cubemap"):
+                meridian.checked_timed(out, level, gi)
+            rows.pop(paths[-1].as_posix())
+            report.write_text(json.dumps(state))
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                meridian.checked_timed(out, level, gi)
 
     def test_missing_or_repeated(self):
         a = vtf()

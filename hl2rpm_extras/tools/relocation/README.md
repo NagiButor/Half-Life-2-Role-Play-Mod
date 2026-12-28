@@ -29,7 +29,7 @@ other revisions of the maps or scripts.
 ## Reflections and indirect light
 
 Build the VMFs above with `--quality final` for this pass. Close the client
-and choose a new work directory for each revision. The game runs three
+and choose a new work directory for each revision. The normal build runs the game three
 times per map. In the example, `$mod` contains the installed game content
 and `$game` contains the compiled DLLs, settings and shaders.
 
@@ -50,8 +50,8 @@ states. The two families of local cubemaps are static. The game adjusts
 their brightness with the active environment. Dynamic actors and screen
 space reflections are separate.
 
-Only the checked pair under `$out/lit/<map>/maps` belongs in the
-playable build, including the `fpgi` subfolder. Each map has a separate
+For the normal build install the checked pair under
+`$out/lit/<map>/maps`, including the `fpgi` subfolder. Each map has a separate
 `lighting.json` and the source BSP stays untouched. Repack or recompile
 a BSP and its lighting must be rebuilt. `--reflections-only` is useful
 when checking probe placement while iterating. All timings printed
@@ -59,6 +59,30 @@ during capture and baking include blocking work. Use a normal gameplay
 run with `--frames` for performance measurements. Test the packaged
 pair in isolation with `meridian.py` by passing both `--bsp` and
 `--fpgi` along with the tour. A stale grid stops the run before startup.
+
+### Optional time-of-day reflections
+
+Pass `--timed` to `light_campaign.py` for a fourth run. Forward+ reads
+the verified GI grid and captures five 128 px HDR cubemaps at every
+probe. This adds about 5.8 MiB per probe on disk. The staging tool
+includes the exact files listed in the verified lighting build. Keep
+the material paths relative to the game directory. To test just this
+map, pass `--timed "$out/lit/c27_station"` to `meridian.py` alongside
+its matching `--bsp` and `--fpgi`.
+
+In Deferred set `r_deferred_ibl_local_cubemap 1` and `r_deferred_pcc 2`.
+Check `r_deferred_probe_info` after rendering the next frame. The first
+mode belongs to the view, `requested` to the console. Check for
+`timed=1` and paths ending in `t0` at midnight in rain, `t4` at
+overcast noon and `t2` at clear noon. A probe lacking its five files
+falls back to its regular BSP texture. Test this on a stock level as
+well. For reflection debugging `r_deferred_pcc_debug 1` displays local
+radiance and `2` shows the influence box. Restore it to `0` for timing.
+
+The two available cubemap samplers meet at a shared day image during
+twilight. Time and weather transitions stay continuous, with no noon
+capture visible at night. Compile `../perf/pcc_cycle_test.cpp` as a
+standalone host program to sweep the complete cycle and cloud coverage.
 
 ## Local campaign preview
 

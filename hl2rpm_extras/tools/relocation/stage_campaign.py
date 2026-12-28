@@ -79,8 +79,11 @@ def campaign_map(name, compiled, lit):
     graph = folder / run / "hl2rpm/maps/graphs" / f"{name}.ain"
     links = check_graph(graph.read_bytes(), build["revision"], build["nodes"], build["node_zones"])
     print(f"{name} rev {current.revision} with {build['nodes']} nodes and {links} links")
-    return {Path("maps") / current.path.name: current.path, Path("maps/fpgi") / gi.name: gi,
-            Path("maps/graphs") / graph.name: graph}
+    payload = {Path("maps") / current.path.name: current.path, Path("maps/fpgi") / gi.name: gi,
+               Path("maps/graphs") / graph.name: graph}
+    if "timed" in bake:
+        payload.update(meridian.checked_timed(folder, current.path, gi))
+    return payload
 
 
 def collect(stage, story, compiled, lit):
