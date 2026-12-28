@@ -266,6 +266,15 @@ def event_page(insp, e):
     row.addStretch(1)
     f.addRow("", row)
     lay.addLayout(f)
+    if e.on == "confirm_use":
+        g, gl = _group("Предупреждение при первом нажатии")
+        pt = LangTexts(ctx, e.prompt, None, multiline=False, byte_limit=172,
+                       placeholder="Нажмите ещё раз, чтобы подтвердить.")
+        pt.changed.connect(lambda: changed())
+        gl.addWidget(pt)
+        gl.addWidget(hint("Укажите объект и последствия выбора. На повторное нажатие есть 4 секунды. "
+                          "Если игрок отойдёт, отвернётся или загрузит игру, появится новое предупреждение."))
+        lay.addWidget(g)
     if e.on == "when":
         lay.addWidget(hint("Срабатывает в тот момент, когда условия становятся верными (проверка 4 раза в секунду). "
                            "Без «Один раз» — каждый раз, когда они снова становятся верными."))

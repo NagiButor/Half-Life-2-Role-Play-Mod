@@ -647,6 +647,7 @@ class Event:
     def __init__(self, eid="event"):
         self.id = eid
         self.on = "when"
+        self.prompt = {}
         self.target = ""
         self.value = ""
         self.map = ""
@@ -658,6 +659,8 @@ class Event:
 
     def to_dict(self):
         d = {"id": self.id, "on": self.on, "once": self.once}
+        if self.prompt:
+            d["prompt"] = dict(self.prompt)
         for k in ("target", "value", "map", "note"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
@@ -673,6 +676,7 @@ class Event:
     def from_dict(d):
         e = Event(d.get("id", "event"))
         e.on = d.get("on", "when")
+        e.prompt = dict(d.get("prompt") or {})
         e.target = d.get("target", "")
         e.value = str(d.get("value", ""))
         e.map = d.get("map", "")

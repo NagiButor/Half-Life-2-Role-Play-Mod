@@ -1,6 +1,6 @@
 """Condition coverage shared by the Creation Kit preview and City 27."""
 import unittest
-from dlgedit import exporter, importer, layout, logic, model, simulate, validate
+from dlgedit import exporter, importer, kv, layout, logic, model, simulate, validate, world_import
 from pathlib import Path
 import tempfile
 
@@ -72,6 +72,40 @@ class Deadlines(unittest.TestCase):
         for value in (-1, 24., "wrong"):
             a.actions = [dict(self.mark, value=value)]
             self.assertTrue(any("задайте срок" in i.message for i in validate.validate(p, check_files=False)))
+
+
+class UseConfirmation(unittest.TestCase):
+    def setUp(self):
+        self.project = model.Project()
+        self.project.settings.languages = ["english", "russian"]
+        self.project.settings.base_language = "english"
+        self.event = model.Event("seal")
+        self.event.on = "confirm_use"
+        self.event.target = "deposit"
+        self.event.prompt = {"english": "Use again to seal.", "russian": "Нажмите ещё раз, чтобы запечатать."}
+        self.event.actions = [{"type": "flag", "name": "sealed", "value": 1}]
+        self.project.events.append(self.event)
+
+    def test_localized_event_round_trip(self):
+        saved = model.Event.from_dict(self.event.to_dict())
+        self.assertEqual(saved.prompt, self.event.prompt)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "scripts" / "rpg" / "events.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(exporter.Exporter(self.project).events_kv()), encoding="utf-8")
+            self.project.events.clear()
+            world_import.import_rpg_logic(self.project, root, [])
+        loaded, = self.project.events
+        self.assertEqual(loaded.prompt, saved.prompt)
+        self.assertEqual(loaded.target, "deposit")
+        self.assertEqual(loaded.on, "confirm_use")
+        self.assertEqual(loaded.actions, saved.actions)
+
+    def test_missing_object_or_warning(self):
+        for target, prompt in (("", "Post?"), ("slot", "   ")):
+            self.event.target, self.event.prompt = target, {"english": prompt}
+            issues = validate.validate(self.project, check_files=False)
+            self.assertTrue(any("подтверждения" in i.message and i.severity == "error" for i in issues))
 
 
 class Greetings(unittest.TestCase):

@@ -427,6 +427,8 @@ class Exporter:
         for e in self.p.events:
             b = root.add(e.id, None, e.note)
             b.add("on", e.on)
+            if e.on == "confirm_use":
+                self._texts(b, "prompt", e.prompt)
             if e.target and logic.EVENT_BY_ID.get(e.on, ("", "", "", ""))[2]:
                 b.add("target", e.target)
             if str(e.value) != "" and logic.EVENT_BY_ID.get(e.on, ("", "", "", ""))[3]:

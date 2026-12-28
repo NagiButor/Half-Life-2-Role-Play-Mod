@@ -398,6 +398,7 @@ def import_rpg_logic(project, game_dir, log):
             e = Event(b.name)
             e.note = b.comment
             e.on = b.get("on", "when")
+            e.prompt = _loc_texts(b, "prompt", base)
             e.target = b.get("target", "") or ""
             e.value = b.get("value", "") or ""
             e.map = b.get("map", "") or ""

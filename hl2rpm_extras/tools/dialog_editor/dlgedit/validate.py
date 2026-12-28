@@ -329,6 +329,9 @@ def validate_logic(p, mapindex=None):
             out.append(Problem("warning", "", w, "событие «%s»: зоны «%s» нет ни на одной карте" % (e.id, e.target)))
         if e.on.startswith("quest_") and e.target and e.target not in quests:
             out.append(Problem("error", "", w, "событие «%s»: задания «%s» нет в проекте" % (e.id, e.target)))
+        if e.on == "confirm_use":
+            if not e.target.strip() or not any(t.strip() for t in e.prompt.values()):
+                out.append(Problem("error", "", w, "для подтверждения «%s» укажите объект и предупреждение" % e.id))
         if e.on == "when" and not e.conditions:
             out.append(Problem("warning", "", w, "событие «%s» «когда условия верны» без условий — сработает сразу" % e.id))
     seen = set()

@@ -1013,7 +1013,54 @@ namespace RPMLogic
 			s_pEvents->Clear();
 	}
 
-	static void Fire( const char *pszOn, CBaseEntity *pTargetEnt, const char *pszTarget, int iValue, const Ctx_t &ctx )
+	// A warning is local to the player and the prop in front of them. Never
+	// serialize permission to commit a choice: the warning itself is transient.
+	struct UsePrompt_t
+	{
+		EHANDLE player, object;
+		CUtlString event;
+		Vector origin, look;
+		float posted;
+
+		void Reset()
+		{
+			event.Clear();
+			player = NULL;
+			object = NULL;
+		}
+
+		bool Active( CBasePlayer *p ) const
+		{
+			if ( event.IsEmpty() || !p || player.Get() != p || !p->IsAlive() || !object.Get() )
+				return false;
+			const float age = gpGlobals->curtime - posted;
+			if ( age < 0 || age > 4.0f || ( p->GetAbsOrigin() - origin ).LengthSqr() > 56.0f * 56.0f )
+				return false;
+			Vector forward;
+			p->EyeVectors( &forward );
+			return DotProduct( forward, look ) > 0.5f;
+		}
+
+		void Ask( CBasePlayer *p, CBaseEntity *ent, KeyValues *e )
+		{
+			const char *prompt = Localized( e, "prompt" );
+			if ( !p || !ent || !prompt[0] || !e->GetString( "target" )[0] )
+				return;
+			player = p;
+			object = ent;
+			event = e->GetName();
+			origin = p->GetAbsOrigin();
+			p->EyeVectors( &look );
+			posted = gpGlobals->curtime;
+			Toast( p, "ui", prompt, "" );
+			if ( rpm_logic_debug.GetBool() )
+				Msg( "[logic] prompt %s (confirm_use %d)\n", event.Get(), ent->entindex() );
+		}
+	};
+
+	static UsePrompt_t s_UsePrompt;
+
+	static void Fire( const char *pszOn, CBaseEntity *pTargetEnt, const char *pszTarget, int iValue, const Ctx_t &ctx, const char *pszConfirmed = NULL )
 	{
 		if ( !s_pEvents )
 			return;
@@ -1039,6 +1086,13 @@ namespace RPMLogic
 				continue;
 			if ( !Check( e->FindKey( "conditions" ), ctx ) )
 				continue;
+			// Only the first eligible confirmation may consume this press.
+			// The event count and delayed actions start on acceptance.
+			if ( pszConfirmed && Q_stricmp( id, pszConfirmed ) )
+			{
+				s_UsePrompt.Ask( ctx.pPlayer, pTargetEnt, e );
+				return;
+			}
 			pFired->SetInt( id, pFired->GetInt( id, 0 ) + 1 );
 			if ( rpm_logic_debug.GetBool() )
 				Msg( "[logic] event %s (%s %s)\n", id, pszOn, pszTarget ? pszTarget : "" );
@@ -1051,6 +1105,8 @@ namespace RPMLogic
 			}
 			else
 				Run( pActions, ctx );
+			if ( pszConfirmed )
+				return;
 		}
 	}
 
@@ -1092,7 +1148,17 @@ namespace RPMLogic
 		Ctx_t ctx;
 		ctx.pPlayer = pPlayer;
 		ctx.pSelf = pUsed;
+		CUtlString ticket;
+		if ( s_UsePrompt.Active( pPlayer ) && s_UsePrompt.object.Get() == pUsed )
+		{
+			// Ignore contact bounce and a duplicate callback from the same press.
+			if ( gpGlobals->curtime - s_UsePrompt.posted < 0.30f )
+				return;
+			ticket = s_UsePrompt.event;
+		}
+		s_UsePrompt.Reset();
 		Fire( "use", pUsed, pUsed->GetEntityName().ToCStr(), INT_MIN, ctx );
+		Fire( "confirm_use", pUsed, pUsed->GetEntityName().ToCStr(), INT_MIN, ctx, ticket.Get() );
 		QuestSystem().OnUse( pPlayer, pUsed );
 	}
 
@@ -1103,6 +1169,7 @@ namespace RPMLogic
 		Ctx_t ctx;
 		ctx.pPlayer = pPlayer;
 		ctx.pSelf = pNPC;
+		s_UsePrompt.Reset();
 		s_hDialogNPC = pNPC;
 		Fire( "talk", pNPC, pNPC->GetEntityName().ToCStr(), INT_MIN, ctx );
 		QuestSystem().OnTalk( pPlayer, pNPC );
@@ -1138,6 +1205,7 @@ public:
 
 	virtual void LevelInitPreEntity()
 	{
+		s_UsePrompt.Reset();
 		ReloadEvents();
 		m_bNewGame = ( gpGlobals->eLoadType == MapLoad_NewGame );
 		m_bMapEnter = ( gpGlobals->eLoadType != MapLoad_LoadGame && gpGlobals->eLoadType != MapLoad_Background );
@@ -1315,6 +1383,8 @@ public:
 	virtual void FrameUpdatePostEntityThink()
 	{
 		RunPending( false );
+		if ( !s_UsePrompt.event.IsEmpty() && ( s_bDialogOpen || !s_UsePrompt.Active( UTIL_GetLocalPlayer() ) ) )
+			s_UsePrompt.Reset();
 		// a dialog window the client never reported closed (level change, crash of the panel)
 		if ( s_bDialogOpen && gpGlobals->curtime - s_flDialogOpenSince > 600.0f )
 			DialogClosed( NULL );
