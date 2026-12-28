@@ -25,6 +25,7 @@
 #include "materialsystem/imaterial.h"
 #include "materialsystem/imaterialvar.h"
 #include "materialsystem/itexture.h"
+#include "materialsystem/materialsystemutil.h"
 #include "tier1/fmtstr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -46,8 +47,11 @@ public:
 
 	virtual void LevelInitPostEntity()
 	{
-		m_strWant.Clear();
+		ReleaseHands();
 	}
+
+	virtual void LevelShutdownPreEntity() { ReleaseHands(); }
+	virtual void Shutdown() { ReleaseHands(); }
 
 	virtual void Update( float frametime )
 	{
@@ -71,21 +75,19 @@ public:
 		// the textures of that suit (the H.E.V. - the originals); found once per change
 		if ( Q_stricmp( m_strWant.Get(), name ) )
 		{
+			ReleaseHands();
 			m_strWant = name;
-			m_pBase = m_pBump = NULL;
 			if ( Q_stricmp( name, "hev" ) )
 			{
-				ITexture *b = materials->FindTexture( CFmtStr( "models/weapons/v_hand/hl2rpm/v_hand_sheet_%s", name ), TEXTURE_GROUP_MODEL, false );
-				ITexture *n = materials->FindTexture( CFmtStr( "models/weapons/v_hand/hl2rpm/v_hand_sheet_%s_normal", name ), TEXTURE_GROUP_MODEL, false );
-				m_pBase = ( b && !b->IsError() ) ? b : NULL;
-				m_pBump = ( n && !n->IsError() ) ? n : NULL;
+				m_pBase.Init( CFmtStr( "models/weapons/v_hand/hl2rpm/v_hand_sheet_%s", name ), TEXTURE_GROUP_MODEL, false );
+				m_pBump.Init( CFmtStr( "models/weapons/v_hand/hl2rpm/v_hand_sheet_%s_normal", name ), TEXTURE_GROUP_MODEL, false );
 			}
-			if ( !m_pBase )
-				m_pBase = materials->FindTexture( "models/weapons/v_hand/v_hand_sheet", TEXTURE_GROUP_MODEL, false );
-			if ( !m_pBump )
-				m_pBump = materials->FindTexture( "models/weapons/v_hand/v_hand_sheet_normal", TEXTURE_GROUP_MODEL, false );
+			if ( !m_pBase.IsValid() || m_pBase->IsError() )
+				m_pBase.Init( VMHANDS_MATERIAL, TEXTURE_GROUP_MODEL, false );
+			if ( !m_pBump.IsValid() || m_pBump->IsError() )
+				m_pBump.Init( VMHANDS_MATERIAL "_normal", TEXTURE_GROUP_MODEL, false );
 			if ( cl_rpm_vmhands_debug.GetBool() )
-				Msg( "[vmhands] %s: %s / %s\n", name, m_pBase ? m_pBase->GetName() : "-", m_pBump ? m_pBump->GetName() : "-" );
+				Msg( "[vmhands] %s: %s / %s\n", name, m_pBase.IsValid() ? m_pBase->GetName() : "-", m_pBump.IsValid() ? m_pBump->GetName() : "-" );
 		}
 
 		SetTexture( pMat, "$basetexture", m_pBase );
@@ -93,6 +95,16 @@ public:
 	}
 
 private:
+	// Material reloads can drop the last engine reference to either texture,
+	// especially when the current shader never uses $bumpmap. Keep our own
+	// references while the suit is active and release before level teardown.
+	void ReleaseHands()
+	{
+		m_strWant.Clear();
+		m_pBase.Shutdown();
+		m_pBump.Shutdown();
+	}
+
 	static void SetTexture( IMaterial *pMat, const char *var, ITexture *pTex )
 	{
 		if ( !pTex || pTex->IsError() )
@@ -110,8 +122,8 @@ private:
 	}
 
 	CUtlString m_strWant;
-	ITexture *m_pBase = NULL;
-	ITexture *m_pBump = NULL;
+	CTextureReference m_pBase;
+	CTextureReference m_pBump;
 };
 
 static CRPMViewModelHands g_RPMViewModelHands;

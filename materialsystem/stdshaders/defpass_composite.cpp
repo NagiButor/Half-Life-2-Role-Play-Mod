@@ -1,5 +1,6 @@
 
 #include "deferred_includes.h"
+#include "deferred_albedo.h"
 #include "hl2rpm_pbr.h"
 
 #include "composite_vs30.inc"
@@ -387,7 +388,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 			// (the higher resolution version of the texture, if the client found one: same coordinates)
 			if ( bAlbedo )
-				tmpBuf.BindTexture( pShader, SHADER_SAMPLER0, ( PARM_VALID( info.iAlbedoHD ) && PARM_TEX( info.iAlbedoHD ) ) ? info.iAlbedoHD : info.iAlbedo );
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER0, DeferredAlbedoSlot( params, info.iAlbedo, info.iAlbedoHD ) );
 			else
 				tmpBuf.BindStandardTexture( SHADER_SAMPLER0, TEXTURE_GREY );
 
@@ -437,7 +438,7 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 
 			if ( bAlbedo2 )
 			{
-				tmpBuf.BindTexture( pShader, SHADER_SAMPLER5, ( PARM_VALID( info.iAlbedo2HD ) && PARM_TEX( info.iAlbedo2HD ) ) ? info.iAlbedo2HD : info.iAlbedo2 );
+				tmpBuf.BindTexture( pShader, SHADER_SAMPLER5, DeferredAlbedoSlot( params, info.iAlbedo2, info.iAlbedo2HD ) );
 
 				if ( bBlendmodulate )
 				{

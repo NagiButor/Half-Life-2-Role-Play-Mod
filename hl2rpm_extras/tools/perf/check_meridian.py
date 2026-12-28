@@ -1327,6 +1327,41 @@ def measure_aa_modes(images, log, route, width, height):
     return report
 
 
+def check_visible_hands(paths):
+    from PIL import Image, ImageStat
+    require(len(paths) == 9, "Use the full meridian_hands.txt capture")
+    # Compare red/green chromaticity of the grip under the same light.
+    # A stale generated albedo used to override all suit changes even
+    # while the material variables in the console were correct.
+    samples = []
+    for path in paths:
+        with Image.open(path) as image:
+            require(image.size == (1280, 720), "Use the 1280x720 viewmodel fixture")
+            r, g, b = ImageStat.Stat(image.crop((788, 612, 960, 716))).mean
+            samples.append((r-g) / max(r+g+b, 1.0))
+    bare = [samples[i] for i in (0, 1, 7, 8)]
+    work = samples[2:4]
+    hazmat = samples[4:6]
+    require(min(bare) > max(work) + .04, "Citizen arms still use the worker or HEV sheet")
+    require(min(work) > max(hazmat) + .06 and max(hazmat) < -.02, "Hazmat arms did not change")
+    require(max(hazmat) + .06 < samples[6] < min(bare) - .03, "HEV arms did not return")
+    require(max(bare)-min(bare) < .045, "Suit did not survive a full material reload")
+    return [round(v, 3) for v in samples]
+
+
+def check_hands(log):
+    expected = ("citizen", "citizen", "worker", "worker", "hazmat", "hazmat", "hev", "citizen")
+    names = ["models/weapons/v_hand/" + ("v_hand_sheet" if key == "hev"
+             else "hl2rpm/v_hand_sheet_" + key) for key in expected]
+    for key, suffix in (("basetexture", ""), ("bumpmap", "_normal")):
+        textures = re.findall(rf"(?m)^\s*\${key}: found 1 type 3 texture (\S+)", log)
+        require(textures == [path + suffix for path in names],
+                f"Check {key} after specular switch and material reload")
+    require(len(re.findall(r"\[weapon\] active 'weapon_pistol', vm drawn 1", log)) == 9,
+            "Check viewmodel visibility through reloads")
+    return dict(suit_samples=len(names), weapon="weapon_pistol")
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -1336,6 +1371,10 @@ def check(folder):
     station = level == 'd1_trainstation_02'
     ravenholm = level == 'd1_town_02a'
     first = meta["steps"][0]["label"] if meta["steps"] else ""
+    if level == "c27_luggage" and first == "citizen":
+        log = (root / 'hl2rpm' / 'console.log').read_text(encoding="utf-8", errors="replace")
+        paths = sorted((root / 'hl2rpm/screenshots').glob('c27_luggage*.jpg'))
+        return dict(map=level, grip=check_visible_hands(paths), **check_hands(log))
     clock_cut = station and first == "basenight"
     sheltered = station and first == "booth23clearref"
     steam = station and first == "emptyCanopy"

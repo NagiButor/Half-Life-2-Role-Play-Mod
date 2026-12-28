@@ -170,6 +170,20 @@ class TourTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_run({**meta, **wrong}, log)
 
+    def test_hands_survive_specular_switch_and_material_reload(self):
+        from check_meridian import check_hands
+        log = "[weapon] active 'weapon_pistol', vm drawn 1\n" * 9
+        for key in ("citizen", "citizen", "worker", "worker", "hazmat", "hazmat", "hev", "citizen"):
+            path = "models/weapons/v_hand/"
+            path += "v_hand_sheet" if key == "hev" else "hl2rpm/v_hand_sheet_" + key
+            log += f"    $basetexture: found 1 type 3 texture {path}\n"
+            log += f"    $bumpmap: found 1 type 3 texture {path}_normal\n"
+        self.assertEqual(check_hands(log)["suit_samples"], 8)
+        for bad in (log.replace("drawn 1", "drawn 0", 1), log.replace("worker_normal", "citizen_normal", 1),
+                    log.replace("found 1", "found 0", 1)):
+            with self.assertRaises(ValueError):
+                check_hands(bad)
+
     def test_builtin_tours(self):
         for path in HERE.glob("meridian_*.txt"):
             tour = path.read_text(encoding="utf-8")

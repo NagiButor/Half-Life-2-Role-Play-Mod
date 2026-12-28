@@ -1,0 +1,12 @@
+# c27_luggage, 1280x720, FOV 90. Keep the nine JPEGs for check_meridian.py.
+# Switch specular, reload materials and change the viewmodel suit on an isolated map.
+|sv_cheats 1;cl_rpm_vmhands 1;cl_rpm_vmhands_debug 1;cl_rpm_vmhands_force citizen;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 1;notarget;god;mat_vsync 0;fps_max 100;cl_weather_tour_step 2;sv_weather_auto 0;sv_weather clear 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 12
+shot|rpm_give weapon_pistol;inventory_use weapon_pistol;weapon_dump;cl_rpm_vmhands_dump;echo BENCH_citizen
+shot|weapon_dump;mat_specular 0;echo BENCH_spec0
+shot|weapon_dump;cl_rpm_vmhands_dump;cl_rpm_vmhands_force worker;echo BENCH_citizen_reloaded
+shot|weapon_dump;cl_rpm_vmhands_dump;mat_specular 1;echo BENCH_worker
+shot|weapon_dump;cl_rpm_vmhands_dump;cl_rpm_vmhands_force hazmat;echo BENCH_worker_reloaded
+shot|weapon_dump;cl_rpm_vmhands_dump;mat_reloadallmaterials;echo BENCH_hazmat
+shot|weapon_dump;cl_rpm_vmhands_dump;cl_rpm_vmhands_force hev;echo BENCH_hazmat_reloaded
+shot|weapon_dump;cl_rpm_vmhands_dump;cl_rpm_vmhands_force citizen;echo BENCH_hev
+shot|weapon_dump;cl_rpm_vmhands_dump;echo BENCH_return

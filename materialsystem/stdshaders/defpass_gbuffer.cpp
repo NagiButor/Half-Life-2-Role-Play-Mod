@@ -1,5 +1,6 @@
 
 #include "deferred_includes.h"
+#include "deferred_albedo.h"
 #include "materialsystem/deferred_coverage.h"
 #include "hl2rpm_pbr.h"
 
@@ -497,7 +498,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			// s0: HD albedo if provided, else $basetexture
 			if ( bAlbedo )
 			{
-				const int iAlbTex = ( PARM_VALID( info.iAlbedoHD ) && PARM_TEX( info.iAlbedoHD ) ) ? info.iAlbedoHD : info.iAlbedo;
+				const int iAlbTex = DeferredAlbedoSlot( params, info.iAlbedo, info.iAlbedoHD );
 				tmpBuf.BindTexture( pShader, SHADER_SAMPLER0, iAlbTex );
 			}
 			else
@@ -538,7 +539,7 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 
 				if ( bAlbedo2 )
 				{
-					const int iAlb2Tex = ( PARM_VALID( info.iAlbedo2HD ) && PARM_TEX( info.iAlbedo2HD ) ) ? info.iAlbedo2HD : info.iAlbedo2;
+					const int iAlb2Tex = DeferredAlbedoSlot( params, info.iAlbedo2, info.iAlbedo2HD );
 					tmpBuf.BindTexture( pShader, SHADER_SAMPLER9, iAlb2Tex );
 				}
 				else
