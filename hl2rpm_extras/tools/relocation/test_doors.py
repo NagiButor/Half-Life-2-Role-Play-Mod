@@ -18,7 +18,7 @@ class Doors(unittest.TestCase):
             room = MAPS[name]()
             room.finish()
             for link in spec["links"]:
-                if graph["links"][link["id"]]["kind"] != "interior":
+                if graph["links"][link["id"]]["kind"] not in ("interior", "outdoor"):
                     continue
                 self.assertIn(link["to"], MAPS)
                 lm = link["landmark"]
@@ -41,7 +41,14 @@ class Doors(unittest.TestCase):
                 self.assertIn('"spawnflags" "2"', travel)
                 self.assertIn(f'"OnPressed" "{lm}_travel,ChangeLevel,', ent("func_button", "_use"))
                 checked += 1
-        self.assertGreaterEqual(checked, 4)
+        self.assertGreaterEqual(checked, 6)
+
+    def test_registered_square(self):
+        g = atlas()
+        link = g["links"]["d_westexit"]
+        self.assertEqual(link["kind"], "outdoor")
+        self.assertEqual(link["anchors"], {"station": [0, -1152], "square": [0, 1056]})
+        self.assertIn("c27_square", MAPS)
 
     def test_luggage_is_standalone_and_repeatable(self):
         with tempfile.TemporaryDirectory() as folder:

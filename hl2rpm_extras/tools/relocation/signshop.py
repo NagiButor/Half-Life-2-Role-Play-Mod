@@ -149,6 +149,41 @@ def departure_board():
     return img
 
 
+def window_plate():
+    img = plate(512, 128)
+    g = ImageDraw.Draw(img)
+    g.rectangle((26, 22, 101, 105), fill=OCHRE)
+    inscription(img, (41, 34, 84, 93), "2", CHARCOAL)
+    inscription(img, (130, 36, 475, 92), "HOUSING", gap=14)
+    return img
+
+
+def ledger():
+    """The cast-iron slot board above the seats has one new paper order."""
+    img = plate(1024, 256)
+    g = ImageDraw.Draw(img)
+    inscription(img, (44, 35, 530, 66), "WEST TERMINAL    /    ALLOCATIONS", gap=18)
+    g.line((41, 83, 590, 83), OCHRE, 3)
+    for i, (code, detail) in enumerate((("001 - 299", "CANAL   6"), ("300 - 549", "YARD    1"),
+                                       ("550 - 720", "CANAL   9"))):
+        y = 96+i*42
+        g.rectangle((41, y, 589, y+36), fill=(24, 32, 32))
+        inscription(img, (64, y+6, 221, y+29), code, OCHRE, "consolab.ttf")
+        inscription(img, (349, y+6, 543, y+29), detail, CREAM, "consolab.ttf")
+    card = Image.new("RGB", (344, 177), (196, 184, 151))
+    d = ImageDraw.Draw(card)
+    inscription(card, (22, 17, 258, 45), "NOTICE   27 / 6", RED, gap=12)
+    d.line((22, 55, 318, 55), RED, 3)
+    inscription(card, (24, 69, 300, 87), "ONLY ONE ISSUE PER NUMBER", CHARCOAL, "consolab.ttf")
+    inscription(card, (24, 101, 279, 119), "SURRENDER UNUSED SLIPS", CHARCOAL, "consolab.ttf")
+    inscription(card, (24, 133, 191, 151), "AT WINDOW TWO", CHARCOAL, "consolab.ttf")
+    for x in (10, 326):
+        d.ellipse((x, 7, x+8, 15), (43, 47, 39))
+    card = card.convert("RGBA").rotate(2, Image.Resampling.BICUBIC, expand=True)
+    img.paste(card, (619, 37), card)
+    return img
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -159,6 +194,13 @@ def designs():
     yield "parcels", pointer("PARCELS")
     yield "staff", pointer("STAFF ONLY", None, dark=True)
     yield "counter", pointer("CLAIMS")
+    yield "hall", pointer("HALL", "left")
+    yield "paper", pointer("EVENING POST", dark=True)
+    yield "mail", pointer("MAIL DEPOT")
+    yield "phones", pointer("TELEPHONE")
+    yield "closed", pointer("CLOSED", dark=True)
+    yield "registry", window_plate()
+    yield "ledger", ledger()
     yield "time", departure_board()
     for i in range(1, 5):
         yield f"platform{i}", number(i)

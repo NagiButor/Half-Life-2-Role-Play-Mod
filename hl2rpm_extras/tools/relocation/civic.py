@@ -10,7 +10,7 @@ RISER = "concrete/concretestair004a"
 SLAB = "concrete/concretefloor039a"
 INVISIBLE = "tools/toolsinvisible"
 PLATES = "city27/rail/"
-PROFILES = {"west": (1024, 256), "time": (1024, 512),
+PROFILES = {"ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
             **{f"platform{i}": (256, 256) for i in range(1, 5)}}
 
 
@@ -48,7 +48,7 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
-def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None):
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False):
     """Flight with a continuous stringer and player clip over the nosings."""
     if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
         raise ValueError("Unsafe stair dimensions")
@@ -63,7 +63,8 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
-    for v in (left, right):
+    offset = 3 if outer else 0
+    for v in (left-offset, right+offset):
         m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)
     # A ramp from the first nosing to the last avoids a bumpy camera.
     clip = [(start, z0-2), (end-run, z1-2), (end-run, z1), (start, z0+rise)]

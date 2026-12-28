@@ -1,0 +1,490 @@
+"""West Station Square, City 27.
+
+Terez runs east-west over the old tram stop. The street descends the
+opposite way, between the kiosks and the boarding houses. An iron stair
+and a service stair put the player on the bridge, while the loading crew
+use the sheltered ground below. Station and street share the south doors
+and the same Hammer lattice in the campaign atlas.
+"""
+from __future__ import annotations
+
+from architecture import District, Surface, fit, sides, out, vec, ND, SKY, CLIP
+from civic import enamel, rail, stairs, skyline
+from doorways import portal
+from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT
+from hall import landing, head, DATUM, SIDE_AXIS
+from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
+                     GRANITE, IRON, LIME, NAVY, NEUTRAL, PLASTER, POST,
+                     PUBLIC, RUBBLE, SLABS, STATION, STEEL, STONE, TILES,
+                     TIMBER, WARM, WHITE, ZINC)
+
+STEP = 1056
+WALK = -42
+LANE = -48
+DECK = 228
+WEST, EAST, SOUTH, NORTH = -2400, 2400, -2272, 1312
+ROAD = "concrete/concretefloor036a"
+ASPHALT = "concrete/concretefloor026a"
+SETTS = "brick/brickfloor001a"
+PAVERS = "concrete/concretefloor023a"
+GRID = "metal/metalfloor007a"
+NINE = "props_c17/"
+
+
+def perimeter(m):
+    """World solids stop all the way at the skyline and under the service lanes."""
+    b = m.structural
+    b((WEST-16, SOUTH-16, 1272), (EAST+16, NORTH+16, 1288), SKY, 64)
+    b((WEST-16, SOUTH-16, -112), (WEST, NORTH+16, 1272), SKY, 64)
+    b((EAST, SOUTH-16, -112), (EAST+16, NORTH+16, 1272), SKY, 64)
+    b((WEST, SOUTH-16, -112), (EAST, SOUTH, 1272), SKY, 64)
+    b((WEST, NORTH, -112), (EAST, NORTH+16, 1272), SKY, 64)
+    # The former tram circle has two surviving straight rails. Cars
+    # approach the station along side lanes, leaving a pedestrian island.
+    b((WEST, SOUTH, -112), (EAST, NORTH, LANE), sides(top=Surface(ASPHALT, .34, .34)), 32)
+    def pavement(x0, y0, x1, y1, mat=PAVERS):
+        b((x0, y0, LANE), (x1, y1, WALK), sides(CURB, top=mat))
+    pavement(-768, -941, 676, 752, Surface(SLABS, .28, .28))
+    for a, c in ((WEST, -1060), (1060, EAST)):
+        pavement(a, -941, c, NORTH)
+    for a, c in ((WEST, -270), (270, EAST)):
+        pavement(a, SOUTH, c, -1331, SETTS)
+    for s in (-1, 1):
+        a, c = sorted((-768 if s < 0 else 676, s*1060))
+        pavement(a, 607, c, NORTH)
+        a, c = sorted((s*1006, s*1060))
+        pavement(a, 300, c, 607)
+    for x in (-768, 665):
+        m.trim((x, -941, WALK), (x+11, 606, WALK+1), GRANITE)
+    for y in (-1343, -943):
+        for a, c in ((-2088, -270), (270, 2088)):
+            m.trim((a, y, WALK), (c, y+12, WALK+1), GRANITE)
+    for i in range(2):
+        track = -1136+(i-.5)*166
+        m.trim((-2112, track-59, LANE), (2112, track+59, LANE+1),
+               sides(top=Surface("concrete/concretefloor038a", .19, .21)))
+        for y in (track-31, track+31):
+            m.trim((-2112, y-4, LANE+1), (2112, y+4, LANE+1.5), IRON)
+            m.trim((-2112, y-2, LANE+1.5), (2112, y+2, LANE+2), STEEL)
+    # Traces of the old zebra crossing. One end lands on the island.
+    for i in range(11):
+        y = -1302+i*34
+        m.trim((-51, y, LANE+2), (82, y+16, LANE+2.5), sides(top=WHITE))
+    m.finish()
+
+
+def terminal(m):
+    """Glazed train shed between two pavilion roofs, on the street axis."""
+    b, t = m.structural, m.trim
+    e = Elevation(m, (0, STEP, 0), "south")
+    # The plinth continues right under the station. Outside the double
+    # doors the passenger looks down the same stairs as through the glass.
+    b((-992, STEP-32, LANE), (992, NORTH, 0), sides(BASE, top=GRANITE))
+    b((-992, STEP+8, 0), (992, NORTH, 391), BRICK)
+    for lo, hi in ((-992, -57), (57, 992)):
+        e.band(lo, hi, -8, 0, 0, 194, ASHLAR, world=True)
+    e.band(-57, 57, -8, 0, 118, 194, ASHLAR, world=True)
+    portal(m, "square", "westexit", "south", distance=118)
+    for axis, half in ((-SIDE_AXIS, 87), (0, 112), (SIDE_AXIS, 87)):
+        x0, x1 = axis-half, axis+half
+        bottom = 49 if axis else 5
+        # The exterior faces carry the stock dark, dusty glazing. The
+        # travel plane covers the opaque central leaf.
+        glass = e.front(fit(STATION+"003a"), IRON)
+        if axis:
+            e.band(x0-9, x1+9, 0, 19, 0, 44, RUBBLE)
+            e.band(x0-14, x1+14, 0, 24, 43, 49, STONE)
+            e.band(x0, x1, 0, 2, 49, DATUM, glass)
+        else:
+            for a, c in ((-112, -57), (57, 112)):
+                e.band(a, c, 0, 4, 0, 32, NAVY)
+                e.band(a, c, 0, 2, 32, DATUM, glass)
+        e.band(x0, x1, 0, 2, DATUM, 167, glass)
+        e.band(x0, x1, 0, 7, DATUM-4, DATUM, IRON)
+        # Same geometry as the concourse seen from the other side.
+        head(m, axis, STEP-20, half, 1, outside=True)
+        for x in (x0-7, x1+7):
+            e.band(x-7, x+7, 0, 26, 0, 115, LIME)
+            e.band(x-10, x+10, 1, 28, 0, 33, RUBBLE)
+        for dx in (-.5, 0, .5):
+            if not axis and not dx:
+                continue
+            x = axis+round(dx*half) if axis else (84 if dx > 0 else -84)
+            e.band(x-3, x+3, 2, 9, bottom, DATUM, IRON)
+        for off in (-.82, -.46, 0, .46, .82):
+            m.girder("xz", (axis, DATUM), (axis+round(half*off),
+                     DATUM+round(47*(1-off**2)**.5)), STEP-9, STEP-4, 3, IRON)
+    e.band(-992, 992, -8, 17, 180, 194, STONE)
+    e.band(-992, 992, -7, 26, 193, 199, LIME)
+    e.band(-445, 445, -8, 12, 198, 244, RUBBLE)
+    for x in (-423, -168, 168, 423):
+        e.band(x-17, x+17, 0, 25, 0, 182, STONE)
+        e.band(x-26, x+26, 0, 32, 0, 28, RUBBLE)
+        e.band(x-23, x+23, 0, 31, 163, 182, LIME)
+    # The shed has one deep glass wall with continuous iron uprights.
+    # The central clock is on the same axis as the platform clock.
+    e.band(-449, 449, -8, 4, 244, 437, e.front(Surface(STATION+"003a", .28, .27), IRON))
+    for x in range(-448, 449, 56):
+        s = 6 if not x%112 else 3
+        e.band(x-s, x+s, 6, s*2+10, 240, 441, STEEL)
+    for z in (238, 317, 430):
+        e.band(-453, 453, 5, 24, z, z+9, IRON)
+    e.band(-213, 213, 10, 31, 210, 300, NAVY)
+    e.band(-218, 218, 8, 37, 292, 303, IRON)
+    e.sign("west", 0, 33, 254, 403, 78)
+    for s in (-1, 1):
+        poly = [(0, 434), (s*478, 434), (0, 571)]
+        m.detail.append(m.prism("xz", poly, STEP-10, NORTH,
+                                Surface(STATION+"003a", .29, .27), 32, edge=SEAM))
+        m.girder("xz", (0, 574), (s*473, 438), STEP-28, STEP-6, 17, IRON)
+        for x in (108, 216, 324):
+            e.band(s*x-4, s*x+4, 10, 23, 437, 562-x*.29, STEEL)
+        for x in (s*215, s*395):
+            m.prop(NINE+"light_cagelight01_on", (x, STEP-17, 225), -90, solid=0)
+    e.band(-19, 19, 9, 31, 300, 553, IRON)
+    m.prop(POST+"trainstation_clock001", (0, STEP-39, 429), -90, solid=0)
+    m.finish()
+    for sign in (-1, 1):
+        middle = sign*567
+        # Masonry towers project forward of the glazing. They stand
+        # between the low freight wing and the iron roof of the trainshed.
+        e.band(middle-119, middle+119, 0, 73, 0, 492, BRICK, world=True)
+        e.band(middle-119, middle+119, -243, 0, 391, 492, BRICK, world=True)
+        e.band(middle-119, middle+119, 73, 84, 0, 47, RUBBLE)
+        for dx in (-104, 104):
+            e.band(middle+dx-14, middle+dx+14, 73, 89, 44, 455, ASHLAR)
+        for level, code in enumerate(("002f", "002c", "002f")):
+            z = (49, 184, 318)[level]
+            e.band(middle-90, middle+90, 73, 77, z, z+129, e.front(fit(STATION+code)))
+        for z in (43, 173, 309, 452, 480):
+            e.band(middle-127, middle+127, -3, 97, z, z+9, STONE)
+        e.band(middle-135, middle+135, -245, 100, 489, 501, ASHLAR)
+        e.pitch(middle-139, middle+139, -244, 105, 501, 122, 104, SEAM)
+        e.band(middle-37, middle+37, -146, 6, 621, 633, STEEL)
+        for v in (-133, -10):
+            e.band(middle-4, middle+4, v-4, v+4, 633, 668, IRON)
+        # The smaller windows here look into the protected parcels desks.
+        left, right = sorted((sign*687, sign*992))
+        for x in (left+78, right-78):
+            e.band(x-74, x+74, 0, 5, 34, 170, e.front(fit(STATION+"002c")))
+            e.band(x-78, x+78, 0, 11, 26, 34, STONE)
+            e.band(x-74, x+74, -7, 0, 223, 357, e.front(fit(STATION+"002b")))
+        e.band(left, right, -12, 19, 367, 380, STONE)
+        e.pitch(left-2, right+2, -241, 18, 389, 69, 83, PITCH)
+        m.finish()
+    landing(m, STEP)
+    # A shallow continuous ramp underfoot allows the camera to settle.
+    m.detail.append(m.prism("yz", [(STEP-388, WALK), (STEP-304, -5),
+                                  (STEP-304, 0), (STEP-388, -36)], -188, 188, CLIP))
+    m.finish()
+    m.lamp((0, STEP-76, 151), NEUTRAL, 130, 295)
+    m.prop(NINE+"light_domelight02_on", (0, STEP-92, 213), solid=0)
+
+def streets(m):
+    # Different frontage depths reveal the broken alignment of the old
+    # street against the concrete bridge. The ground-floor arcade runs
+    # towards the canal, between the ministry and the boarding house.
+    plots = [
+        # street corner, outward normal, family, plots, floors, entrance,
+        # bay in HU, crown, living balconies and chimneys
+        ((-1740, -980), "east", "mustard", 7, 4, 2, 146, 410, (1, 5), (2, 5)),
+        ((1640, 24), "west", "office", 4, 3, 2, 144, 416, (), (1,)),
+        ((1840, -552), "west", "apricot", 3, 5, 1, 140, 340, (2,), (1,)),
+        ((-270, -1560), "north", "limestone", 4, 5, 2, 152, 416, (1,), (1,)),
+        ((-878, -1712), "north", "apricot", 6, 3, 1, 145, 370, (0, 3), (2, 4)),
+        ((-1748, -1570), "north", "office", 4, 4, 0, 146, 412, (), (0,)),
+        ((1050, -1536), "north", "ministry", 5, 5, 2, 156, 511, (), (0, 4)),
+        ((1682, -1688), "north", "mustard", 4, 4, 2, 158, 381, (2,), (0, 3)),
+        ((2354, -1568), "north", "limestone", 4, 4, 1, 168, 464, (0, 3), (1, 2)),
+        ((-2294, 772), "south", "office", 5, 4, 1, 148, 502, (), (1,)),
+        ((-1554, 940), "south", "limestone", 4, 3, 2, 140, 352, (1,), (2,)),
+        ((1100, 984), "south", "apricot", 4, 3, 2, 147, 313, (1,), (2,)),
+        ((1688, 656), "south", "limestone", 4, 4, 2, 162, 580, (2,), (1,)),
+    ]
+    for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in plots:
+        Elevation(m, (x, y, WALK), face).tenement(family, bays, floors,
+                                                door=door, bay_width=width, depth=depth,
+                                                balcony=balconies, smoke=flues)
+
+    b, t = m.structural, m.trim
+    # Retaining walls turn back beside the road cut and under the bridge.
+    # Service courts and back alleys stop at solid shutters, not at sky.
+    for s in (-1, 1):
+        a, c = sorted((s*2224, s*2400))
+        for ay, by in ((-1664, 76), (470, 1242)):
+            b((a, ay, WALK), (c, by, 310), BRICK, 32)
+            t((a-5, ay-4, 301), (c, by+4, 320), ASHLAR)
+        # Rail repair yard. Keep the loading bay out of the play space.
+        a, c = sorted((s*1982, s*2010))
+        b((a, 72, WALK), (c, 482, 202), BRICK)
+        a, c = sorted((s*1640, s*2200))
+        b((a, 453, WALK), (c, 484, 184), BRICK)
+        # Far ends of the original road tunnel become sight lines to
+        # additional districts when the respective routes are reopened.
+        gate = Elevation(m, (s*1977, 274, WALK), "east" if s < 0 else "west")
+        gate.band(-139, 139, -4, 3, 0, 146, gate.front(fit("metal/metaldoor032a")))
+        for x in (-140, 140):
+            gate.band(x-12, x+12, 0, 12, 0, 153, BASE)
+        gate.band(-164, 164, 0, 19, 150, 166, STEEL)
+        # A hoarding separates the former tram depot from the active line.
+        face = Elevation(m, (s*2126, -1172, WALK), "east" if s < 0 else "west")
+        face.band(-512, 512, -12, 0, -6, 160, BRICK, world=True)
+        face.band(-236, 236, 0, 6, -6, 140, face.front(Surface("metal/metalwall074a", .25, .25)))
+        face.band(-237, 237, 3, 10, 140, 162, STEEL)
+        for u in (-229, -77, 77, 229):
+            face.band(u-5, u+5, 4, 15, -6, 156, IRON)
+        m.finish()
+    b((-2350, -983, WALK), (-1740, -951, 231), BRICK)
+    b((1822, -976, WALK), (2274, -946, 209), BRICK)
+    b((-1006, 936, WALK), (-992, NORTH, 279), BRICK)
+    b((992, 976, WALK), (1100, NORTH, 279), BRICK)
+    b((-2400, 980, WALK), (-2180, NORTH, 315), BRICK)
+    b((-268, -2212, LANE), (268, -2156, 152), CONC)
+    b((-416, -2236, WALK), (-242, -1788, 241), BRICK)
+    b((242, -2236, WALK), (430, -1788, 271), BRICK)
+    b((-280, -2157, 147), (274, -1831, 181), BASE)
+    t((-224, -2156, LANE), (224, -2151, 124), Surface("metal/metaldoor032a", .4, .33))
+    for x in (-222, 0, 222):
+        t((x-6, -2156, LANE), (x+6, -2138, 137), STEEL)
+    t((-242, -2155, 121), (242, -2137, 143), BRICK)
+    m.finish()
+
+
+def bridge(m):
+    b, t = m.structural, m.trim
+    # A post-war flyover carried traffic away from the tram interchange.
+    # The kerb, balusters and the lamp shelters expose the thickness of
+    # its slab. The horizontal world mass also cuts the sight line above.
+    b((WEST, 117, 202), (EAST, 436, DECK), sides(BASE, top=Surface(ASPHALT, .31, .31)))
+    for y in (122, 424):
+        t((WEST, y-11, 199), (EAST, y+10, 218), CONC, 32)
+        t((WEST, y-11, 218), (EAST, y+10, 225), STEEL, 32)
+    for y in (164, 236, 315, 388):
+        t((WEST, y-6, 193), (EAST, y+6, 202), BASE, 32)
+    # Bracketed piers support the longest clear span across the plaza.
+    for x in (-1824, -1260, -676, 484, 1328, 1810):
+        b((x-32, 200, WALK), (x+32, 340, 182), CONC)
+        t((x-42, 190, WALK), (x+42, 350, 3), BASE)
+        t((x-46, 187, 3), (x+46, 353, 9), GRANITE)
+        t((x-74, 161, 169), (x+74, 384, 194), BASE)
+        for s in (-1, 1):
+            m.detail.append(m.prism("xz", [(x+s*30, 118), (x+s*69, 169),
+                                            (x+s*30, 169)], 206, 333, CONC))
+        t((x-66, 167, 194), (x+66, 378, 202), STEEL)
+        m.finish()
+    # Railings stop before each stair. No hard cut just above eye height.
+    for y, gaps in ((125, ((-735, -611), (1065, 1189))), (427, ())):
+        prev = WEST
+        for lo, hi in (*gaps, (EAST, EAST+1)):
+            if lo > prev:
+                t((prev, y-10, DECK), (lo, y+10, DECK+10), BASE)
+                rail(m, "x", prev+2, lo-2, y, DECK+10, posts=(lo-prev)//102+1, wood=False)
+            prev = hi
+        m.finish()
+    for a, c in ((WEST, -1851), (1851, EAST)):
+        b((a, 117, DECK), (c, 436, 366), BASE, 32)
+        t((a, 110, 355), (c, 441, 374), CONC)
+    for i in range(-10, 11):
+        t((i*153-31, 274, DECK), (i*153+31, 280, DECK+.75), sides(top=WHITE))
+    m.finish()
+    # Both staircases rise from pedestrian refuges on the south side of
+    # the viaduct. The side nearest the kiosk has a clear line to the door.
+    for x in (-673, 1127):
+        a, c = x-57, x+57
+        stairs(m, "y", -407, -191, a, c, WALK, 93, 18, decking=GRID, handrail=a+5, outer=True)
+        rail(m, "y", -407, -191, c-5, WALK+4, 97, 5, wood=False)
+        t((a, -191, 80), (c, -99, 93), GRID)
+        for u in (a+4, c-4):
+            t((u-4, -183, WALK), (u+4, -174, 83), STEEL)
+            t((u-4, -116, WALK), (u+4, -107, 83), STEEL)
+            rail(m, "y", -191, -99, u, 97, color=STEEL, wood=False)
+        stairs(m, "y", -99, 117, a, c, 93, DECK, 18, decking=GRID, handrail=a+5, outer=True)
+        rail(m, "y", -99, 117, c-5, 97, DECK+4, 5, wood=False)
+        for u in (a, c):
+            m.girder("yz", (-104, 62), (77, 186), u-4, u+4, 7, STEEL)
+        m.finish()
+    for x in (-1022, -196, 284, 735, 1514):
+        m.prop(NINE+"light_industrialbell01_on", (x, 277, 202), solid=0)
+        m.lamp((x, 277, 137), WARM if x < 500 else PUBLIC, 132, 292)
+    for x in (-1508, -427, 637, 1572):
+        m.prop(NINE+"lamppost03a_off", (x, 413, DECK), 180, solid=0)
+    m.finish()
+
+NEWS = -363, -235
+NEWS_STAND = (NEWS[0], NEWS[1]-44, WALK+5)
+OLD_METAL = "metal/metalwall077a"
+PINE = "wood/woodwall002a"
+
+
+def kiosk(m):
+    """Disused newspaper stand, still selling cigarettes and messages."""
+    x, y = NEWS
+    e = Elevation(m, (x, y, WALK), "north")
+    b, t = e.band, m.trim
+    # The public counter opens to the station. The service door is at
+    # the back. One additional strip of glass looks south to the tracks.
+    b(-96, 96, -152, -143, 0, 121, PINE, world=True)
+    for a, c in ((-96, -87), (87, 96)):
+        b(a, c, -143, 0, 0, 121, TIN, world=True)
+        b(a-2, c+2, -146, 4, 0, 13, IRON)
+    b(-87, 87, -11, 0, 0, 39, SEAM, world=True)
+    b(-87, 87, -20, 15, 39, 43, TIMBER)
+    b(-87, 87, 13, 17, 39, 42, STEEL)
+    for a, c in ((-87, -46), (46, 87)):
+        b(a, c, -7, 1, 43, 97, e.front(fit(STATION+"003a"), PINE))
+    for u in (-91, -46, 46, 91):
+        b(u-4, u+4, -13, 5, 0, 103, NAVY)
+        b(u-6, u+6, -14, 8, 94, 104, IRON)
+        b(u-6, u+6, -14, 7, 0, 8, STEEL)
+    b(-99, 99, -12, 7, 97, 123, TIN)
+    b(-96, 96, -146, 4, 116, 127, PINE, world=True)
+    for z, s in ((117, 15), (121, 20), (126, 23)):
+        b(-96-s, 96+s, -150-s, s+4, z, z+5, STEEL if z == 121 else COPPER)
+    e.pitch(-119, 119, -173, 27, 131, 37, 77, COPPER)
+    b(-45, 45, -102, -48, 167, 174, TIN)
+    e.sign("paper", 0, 11, 107, 145, 25, 5)
+    # The awning projects farther than the till. Its paint was once
+    # striped, like the border of the old newspaper sign.
+    m.girder("yz", (y+11, WALK+94), (y+52, WALK+86), x-92, x+92, 4, TIN)
+    for sign in (-1, 1):
+        u = x+sign*87
+        m.girder("yz", (y+3, WALK+69), (y+38, WALK+86), u-2, u+2, 3, IRON)
+    b(-91, 91, 48, 54, 80, 87, STEEL)
+    b(-87, 87, -135, -115, 39, 43, PINE)
+    for shelf in (66, 95):
+        b(-86, 86, -138, -116, shelf, shelf+3, PINE)
+    for i, book in enumerate(("graylabel01a", "graylabel01a", "greenlabel", "graylabel01b")):
+        m.prop("props_lab/binder"+book, (x-25+i*4, y-128, WALK+69), 90, solid=0,
+               kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1, fademindist=450, fademaxdist=615)
+    for u, v, rot in ((-63, -124, -8), (-30, -127, 1), (55, -125, 12)):
+        m.prop("props_junk/garbage_newspaper001a", (x+u, y+v, WALK+46), rot, solid=0,
+               kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
+    m.prop("props_lab/desklamp01", (x+65, y-7, WALK+52), -144, solid=0,
+           kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
+    m.prop(NINE+"chair_stool01a", (x-39, y-84, WALK), 90, kind="dynamic_override")
+    m.prop(NINE+"light_domelight02_on", (x, y-82, WALK+116), solid=0)
+    m.lamp((x+13, y-74, WALK+81), WARM, 46, 127)
+    m.lamp((x+37, y+12, WALK+70), NEUTRAL, 9, 105)
+    m.node(x, y-67, WALK+5)
+    m.finish()
+    # An old customer rail and a low stone seat define the space in
+    # front of the shop. Neither obstructs the trace to the vendor.
+    rail(m, "x", x-105, x-56, y+104, WALK, color=STEEL, wood=False)
+    rail(m, "x", x+62, x+140, y+104, WALK, color=STEEL, wood=False)
+    m.prop(POST+"benchoutdoor01a", (x+155, y-107, WALK+12), 0)
+    m.prop(POST+"trashcan_indoor001b", (x+154, y-24, WALK+20))
+    m.finish()
+
+FOREMAN = (581, 422, WALK+4)
+
+
+def dock(m):
+    """A low mail platform fills the north-east bay under the flyover."""
+    t, b = m.trim, m.structural
+    # Hand carts reach the shelter along a concrete ramp. Steps face
+    # the station. A missing third cart is the reason Ivo needs a runner.
+    b((735, 318, LANE), (989, 488, -14), sides(BASE, top=GRANITE))
+    for i in range(4):
+        edge = 488+14*i
+        t((751, edge, LANE), (862, edge+14, -21-7*i), sides(BASE, top=CURB), 8)
+    m.detail.append(m.prism("xz", [(617, LANE), (735, LANE),
+                                   (735, -14), (617, WALK)], 349, 457, CONC))
+    for x in (751, 969):
+        t((x-4, 315, -15), (x+4, 323, 106), STEEL)
+    t((743, 313, 105), (978, 327, 119), IRON)
+    enamel(m, "mail", (858, 329, 111), "north", 131, 27, thickness=4)
+    m.prop("props_vehicles/van001a_nodoor", (844, 164, LANE+35), 91)
+    m.prop("props_junk/pushcart01a", (785, 407, 20), -81, kind="dynamic_override")
+    m.prop("props_junk/pushcart01a", (897, 398, 20), -90, kind="dynamic_override")
+    m.prop("props_junk/cardboard_box001a", (895, 405, 16), 2, kind="dynamic_override")
+    m.prop("props_junk/cardboard_box002a", (924, 468, 0), -19, kind="physics",
+           name="sq_mail_sack", spawnflags=256)
+    m.prop(NINE+"light_cagelight01_on", (486, 340, 94), 90, solid=0)
+    m.lamp((487, 401, 71), PUBLIC, 52, 184)
+    m.finish()
+
+
+def lines(m):
+    # Tramway catenary, tensioned across both tracks on surviving poles.
+    def anchor(at, key, other, slack=17):
+        m.entity("move_rope" if other else "keyframe_rope", at, targetname=key,
+                 NextKey=other, Slack=slack, Subdiv=2, MoveSpeed=64, Dangling=0, Breakable=0,
+                 Type=0, RopeMaterial="cable/cable", Width=2, TextureScale=1,
+                 PositionInterpolator=2, Collide=0, Barbed=0)
+    for i, x in enumerate((-1932, -913, 418, 1527)):
+        for sign in (-1, 1):
+            y = -1136+sign*281
+            a = x-5
+            m.trim((a-8, y-8, WALK), (a+8, y+8, 9), BASE)
+            m.trim((a-4, y-4, 8), (a+4, y+4, 243), STEEL)
+            m.trim((a-7, y-7, 226), (a+7, y+7, 234), IRON)
+        for j, y in enumerate((-1417, -1219, -1053, -855)):
+            key = f"sq_b{i}_{j}"
+            at = (x-5, y, 230 if j in (0, 3) else 199)
+            anchor(at, key, f"sq_b{i}_{j+1}" if j != 3 else "", 6)
+            if j in (1, 2):
+                anchor((x-5, y, 194), f"sq_w{i}_{j}", f"sq_w{i+1}_{j}" if i < 3 else "", 17)
+                m.trim((x-7, y-6, 191), (x-3, y+6, 202), IRON)
+    m.finish()
+
+
+def initial_paths(m):
+    for x in (-287, 0, 282):
+        m.node(x, 918, 6)
+    for y, z in ((791, 4), (711, -17), (628, WALK+5)):
+        m.node(0, y, z)
+    for x in (-508, -222, 76, 301, 557):
+        for y in (550, 301, 72, -82, -548, -788):
+            if x == 557 and y == 301:
+                continue
+            m.node(x, y, WALK+5)
+    m.node(-365, -166, WALK+5)
+    m.node(-547, -236, WALK+5)
+    m.node(-542, -386, WALK+5)
+    for y in (-233, -432):
+        for x in (-91, 248, 553):
+            m.node(x, y, WALK+5)
+    m.node(591, 425, WALK+5)
+    m.node(743, 548, LANE+7)
+    for x in (-673, 1127):
+        m.node(x, -446, WALK+8)
+        for y, h in ((-353, -6), (-258, 55), (-145, 93), (-14, 150), (81, 206)):
+            m.node(x, y, h+9)
+        m.node(x, 190, DECK+6)
+    for x in range(-1696, 1750, 250):
+        m.node(x, 269, DECK+7)
+    for x in (-1512, -1064, -660, -397, -125, 112, 430, 917, 1245, 1489):
+        for y in (-1443, -1024):
+            m.node(x, y, WALK+5)
+    for y in (-1498, -1710, -1902, -2086):
+        m.node(0, y, LANE+5)
+
+
+def setting(m):
+    m.entity("info_player_start", (0, STEP-118, 6), angles="0 270 0")
+    m.entity("light_environment", (31, 788, 385), angles="0 142 0", pitch=-47,
+             _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
+             _ambientHDR="-1 -1 -1 1", _lightscaleHDR=1, _AmbientScaleHDR=1, SunSpreadAngle=3)
+    m.entity("env_fog_controller", (61, 733, 147), fogenable=1, fogstart=636, fogend=5270,
+             fogmaxdensity=.65, fogcolor="153 174 186", fogcolor2="202 207 205",
+             use_angles=1, angles="0 142 0", farz=9520, spawnflags=1)
+    m.entity("env_tonemap_controller", (86, 785, 298), targetname="city_tone")
+    for x, y, z in ((0, 904, 64), (210, 218, 32), (-179, -481, 33),
+                    (80, -1204, 37), (42, 278, 299)):
+        m.entity("env_cubemap", (x, y, z), cubemapsize=0)
+    m.entity("env_soundscape", (-22, -494, 61), soundscape="d1_trainstation.Plaza", radius=4200)
+    skyline(m, city_north=-2208)
+
+
+def station_square():
+    m = District("sky_day01_04")
+    perimeter(m)
+    streets(m)
+    terminal(m)
+    bridge(m)
+    kiosk(m)
+    dock(m)
+    lines(m)
+    initial_paths(m)
+    setting(m)
+    return m

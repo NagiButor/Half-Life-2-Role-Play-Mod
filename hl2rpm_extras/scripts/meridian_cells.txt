@@ -14,6 +14,7 @@
 			"rpm_t09" "c27_industrial"
 			"rpm_d_baggage" "c27_luggage"
 			"rpm_d_sorting" "c27_luggage"
+			"rpm_d_westexit" "c27_square"
 		}
 	}
 	"c27_centre"
@@ -206,6 +207,15 @@
 		{
 			"rpm_d_baggage" "c27_station"
 			"rpm_d_sorting" "c27_station"
+		}
+	}
+	"c27_square"
+	{
+		"x" "-28869"
+		"y" "1991"
+		"links"
+		{
+			"rpm_d_westexit" "c27_station"
 		}
 	}
 	"rpm_gate_station"

@@ -13,38 +13,11 @@ from doorways import portal
 from civic import enamel, rail, stairs, skyline
 import math
 
-STONE = "stone/stonewall050a"
-ASHLAR = "stone/stonewall050c"
-RUBBLE = "stone/stonewall050d"
-CORNICE = "stone/stonewall050b"
-LIME = "stone/stonewall050e"
-BRICK = "brick/brickwall034a"
-IRON = "metal/metalwall074a"
-STEEL = "metal/metalwall085a"
-ZINC = "metal/metalwall077a"
-NAVY = "metal/metalwall076a"
-WHITE = "metal/metalwall086a"
-GRANITE = "concrete/concretefloor039a"
-SLABS = "concrete/concretefloor019a"
-TILES = "tile/tilefloor010a"
-CONC = "concrete/concretewall004a"
-BASE = "concrete/concretewall004b"
-CMU = "concrete/concretewall071a"
-PLASTER = "plaster/plasterwall003a"
-CEILING = "plaster/plasterceiling008a"
-TRIM = "metal/metalbeam001a"
-TIMBER = "wood/woodfloor005a"
-BALLAST = "nature/gravelfloor004a"
-RAIL = "metal/metaltrack001a"
-CURB = "concrete/concretefloor039b"
-STATION = "building_template/building_trainstation_template"
-GLAZING = STATION + "001a"
-FANLIGHT = STATION + "003b"
-POST = "props_trainstation/"
-IRONWORK = "building_template/building_trainstation_truss_template"
-WARM = (255, 202, 141)
-NEUTRAL = (237, 232, 212)
-PUBLIC = (170, 207, 228)
+from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, ZINC,
+                     NAVY, WHITE, GRANITE, SLABS, TILES, CONC, BASE, CMU, PLASTER,
+                     CEILING, TRIM, TIMBER, BALLAST, RAIL, CURB, STATION, GLAZING,
+                     FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
+from hall import street_front, ticket_hall
 
 
 def pair(sign, a, b):
@@ -95,16 +68,16 @@ def outside(m):
     # Seal at the built perimeter. The sky beyond the iron roof and
     # the uncovered end of the tracks share a continuous sun direction.
     b = m.structural
-    b((-1008, -1200, 752), (1008, 2288, 768), SKY, 64)
-    b((-1008, -1200, -112), (1008, -1184, 752), SKY, 64)
+    b((-1008, -2112, 752), (1008, 2288, 768), SKY, 64)
+    b((-1008, -2112, -112), (1008, -2096, 752), SKY, 64)
     b((-1008, 2272, -112), (1008, 2288, 752), SKY, 64)
     for s in (-1, 1):
         a, c = pair(s, 992, 1008)
-        b((a, -1184, -112), (c, 2272, 752), SKY, 64)
+        b((a, -2096, -112), (c, 2272, 752), SKY, 64)
         a, c = pair(s, 960, 992)
         b((a, -1184, 0), (c, 2272, 367), BRICK, 32)
     viaduct(m)
-    b((-960, -1184, 0), (960, -1152, 352), BRICK)
+    street_front(m)
     m.finish()
 
 
@@ -167,9 +140,10 @@ def side_arcades(m):
         b((a, -254, 200), (c, 1536, 214), sides(ZINC, bottom=CEILING))
         a, c = pair(s, 600, 624)
         # Interrupt the lower wall only for the platform services entrances.
-        for y0, y1 in [(-512, -432), (-336, 66), (190, 1536)]:
+        stair_edge = -315 if s > 0 else -336
+        for y0, y1 in [(-512, -432), (stair_edge, 66), (190, 1536)]:
             b((a, y0, 0), (c, y1, 200), ASHLAR)
-        for y0, y1 in [(-432, -336), (66, 190)]:
+        for y0, y1 in [(-432, stair_edge), (66, 190)]:
             b((a, y0, 128), (c, y1, 200), ASHLAR)
         # Arcade offices have an inner return wall behind each door.
         a, c = pair(s, 624, 960)
@@ -252,12 +226,10 @@ def concourse(m):
     for s in (-1, 1):
         a, c = pair(s, 560, 600)
         if s < 0:
-            b((a, -1152, 0), (c, -954, 202), ASHLAR)
-            b((a, -858, 0), (c, -512, 202), ASHLAR)
-            b((a, -954, 135), (c, -858, 202), ASHLAR)
-        else:
-            b((a, -1152, 0), (c, -512, 202), ASHLAR)
-            b((600, -1152, 0), (960, -512, 202), BRICK)
+            b((a, -1152, 0), (c, -958, 202), ASHLAR)
+            b((a, -837, 0), (c, -512, 202), ASHLAR)
+            b((a, -958, 135), (c, -837, 202), ASHLAR)
+
         for start, stop in ((174, 270), (458, 560)):
             a, c = pair(s, start, stop)
             b((a, -552, 0), (c, -512, 202), ASHLAR)
@@ -346,11 +318,18 @@ def gallery_stairs(m):
     b((-600, -964, 202), (-576, -512, 326), ASHLAR)
     t((-832, -534, 183), (-700, -496, 202), sides(IRON, top=TILES))
     stairs(m, "y", -846, -534, -828, -704, 0, 202, 26, handrail=-714)
+    # Refuge landing. A small directions plate is on axis from above,
+    # out of sight from the platforms.
+    t((-832, -964, 0), (-600, -959, 37), RUBBLE)
+    t((-832, -964, 37), (-600, -957, 42), STONE)
+    t((-832, -964, 42), (-600, -961, 116), PLASTER)
+    t((-832, -964, 116), (-600, -958, 122), TIMBER)
+    enamel(m, "hall", (-766, -957, 84), "north", 90, 22, thickness=4)
     portal(m, "station", "sorting", "east", narrow=True, label="parcels", distance=121)
     # Flank the service opening in heavier stone than the public doors.
-    for y in (-857, -955):
+    for y in (-836, -959):
         t((-574, y-6, 0), (-548, y+6, 141), STONE)
-    t((-570, -955, 133), (-548, -857, 146), ASHLAR)
+    t((-570, -959, 133), (-548, -836, 146), ASHLAR)
     m.prop("props_c17/light_domelight02_on", (-771, -419, 330), solid=0)
     m.lamp((-773, -419, 301), NEUTRAL, 167, 265)
     for y in (-604, -885):
@@ -745,10 +724,7 @@ def environment(m):
              fogmaxdensity=.68, fogcolor="153 174 186", fogcolor2="202 207 205",
              use_angles=1, angles="0 142 0", farz=7200, spawnflags=1)
     m.entity("env_tonemap_controller", (54, -164, 212), targetname="city_tone")
-    for x in (-286, 0, 286):
-        for y in (-978, -692):
-            m.prop("props_c17/light_domelight02_on", (x, y, 184), 0, solid=0)
-            m.lamp((x, y, 142), WARM, 157, 299)
+
     for y in (-256, 424, 1136):
         m.entity("env_cubemap", (0, y, 67), cubemapsize=0)
     m.entity("env_cubemap", (72, -812, 67), cubemapsize=0)
@@ -761,6 +737,7 @@ def western_station():
     iron_and_glass(m)
     side_arcades(m)
     concourse(m)
+    ticket_hall(m)
     rolling_stock(m)
     platform_safety(m)
     paths(m)

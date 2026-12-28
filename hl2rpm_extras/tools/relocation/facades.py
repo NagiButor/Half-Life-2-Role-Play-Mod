@@ -1,0 +1,156 @@
+"""Street elevations for City 27. Coordinates are in Hammer units.
+
+Use one structural mass per occupied frontage. Cornices, alternating
+window surrounds, lintels and rainwater goods share its local grid.
+The street face is v=0 and positive v projects towards a pedestrian.
+"""
+from __future__ import annotations
+
+from architecture import CARDINAL, ND, Surface, fit, sides
+from civic import enamel
+from railway import ASHLAR, BASE, BRICK, CORNICE, IRON, LIME, RUBBLE, STEEL, STONE
+
+BT = "building_template/building_template"
+PITCH = "metal/metalroof006a"
+SEAM = "metal/metalroof002a"
+TIN = "metal/metalroof008a"
+COPPER = "metal/metalroof003a"
+PARAPET = "brick/brickwall036a"
+
+
+def bay(code, w=512, h=512, nx=1):
+    return fit(BT+code, w, h, repeats=nx)
+
+
+class Elevation:
+    """u increases to the viewer's right. v points out of the wall."""
+    def __init__(self, m, origin, direction):
+        self.m, self.xyz, self.face = m, origin, direction
+        self.x, self.y = ((1, 0), (0, 1), (-1, 0), (0, -1))[CARDINAL.index(direction)]
+
+    def p(self, u, v, z):
+        x, y, h = self.xyz
+        return x+self.x*v-self.y*u, y+self.y*v+self.x*u, h+z
+
+    def front(self, tex, others=ND):
+        return sides(others, **{self.face: tex})
+
+    def band(self, start, end, back, front, a, b, mat, lm=16, *, world=False):
+        if start >= end or back >= front or a >= b:
+            raise ValueError((start, end, back, front, a, b))
+        edge = self.p(start, back, a), self.p(end, front, b)
+        fn = self.m.structural if world else self.m.trim
+        fn(tuple(map(min, *edge)), tuple(map(max, *edge)), mat, lm)
+
+    def sign(self, name, u, v, z, width, height, d=3):
+        enamel(self.m, name, self.p(u, v, z), self.face, width, height, thickness=d)
+
+    def pitch(self, u0, u1, v0, v1, z, height, inset, material=PITCH, *, end=None, top=TIN):
+        """Hipped roof, including a real ridge and a continuous roof edge."""
+        shrink = inset if end is None else end
+        if 2*shrink >= u1-u0 or 2*inset >= v1-v0 or height <= 0:
+            raise ValueError("roof crosses its ridge")
+        def rim(u, v, dz):
+            return [self.p(x, y, z+dz) for x, y in
+                    ((u0+u, v0+v), (u1-u, v0+v), (u1-u, v1-v), (u0+u, v1-v))]
+        base, crown = rim(0, 0, 0), rim(shrink, inset, height)
+        faces = [base, crown] + [[base[i-1], base[i], crown[i], crown[i-1]] for i in range(4)]
+        mat = Surface(material, .25, .25, align=True)
+        self.m.detail.append(self.m.polyhedron(faces, [ND, top]+[mat]*4, 32))
+
+    def stack(self, u, v, z, width=28, length=38, height=94):
+        """Chimney group with a cap and a dark flue."""
+        b = self.band
+        l, r, f, t = u-width/2, u+width/2, v-length/2, v+length/2
+        b(l, r, f, t, z, z+height-8, BRICK, 32)
+        b(l-4, r+4, f-4, t+4, z+height-8, z+height, STONE, 32)
+        b(l+3, r-3, f+3, t-3, z+height, z+height+3, IRON, 32)
+
+    def plinth(self, width, depth, height, wall, side=None):
+        self.band(0, width, -depth, 0, 0, height,
+                  self.front(wall, side or wall), 32, world=True)
+
+    def pipes(self, u, top):
+        self.band(u-3, u+3, 11, 17, 4, top, STEEL, 32)
+        for z in range(31, top-7, 165):
+            self.band(u-4, u+4, 0, 19, z, z+5, IRON, 32)
+        self.band(u-4, u+4, 10, 20, 6, 64, IRON)
+
+    def balcony(self, centre, floor, width=125):
+        lo, hi = centre-width/2, centre+width/2
+        self.band(lo, hi, 0, 40, floor-8, floor, LIME)
+        self.band(lo-1, hi+1, 38, 42, floor, floor+36,
+                  self.front(Surface("metal/metalfence007a", .14, .14)))
+        self.band(lo-3, hi+3, 36, 43, floor+34, floor+39, STEEL)
+        for x in (lo, hi):
+            self.band(x-2, x+2, 0, 38, floor+34, floor+39, STEEL)
+            self.band(x-2, x+2, 36, 42, floor, floor+36, IRON)
+            self.band(x-6, x+6, 0, 22, floor-26, floor-8, STONE)
+
+    def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=()):
+        """One plot with a unique stair, service frontage and street number.
+
+        The VMTs here are Valve's matched component sets, each has its
+        own sill and cornice height. Preserve a single light direction.
+        """
+        # wall, raised ground floor, street door, first, middle,
+        # attic (half storey), roof, trim
+        families = {
+            "mustard": ("005a", "005c", "005h", "005b", "005d", "005e", PITCH, STONE),
+            "limestone": ("002a", "002c", "002e", "002b", "002l", "002d", TIN, ASHLAR),
+            "apricot": ("012a", "012g", "012l", "012b", "012c", "012f", SEAM, LIME),
+            "ministry": ("004a", "004c", "002e", "004d", "004b", "004e", PITCH, LIME),
+            "office": ("014a", "014l", "014i", "014b", "014n", "014h", TIN, STONE),
+        }
+        wall, foot, entrance, noble, windows, attic, roof, trim = families[code]
+        if not 0 <= door < bays or floors < 2 or bays < 2:
+            raise ValueError("invalid street plot")
+        pitch = bay_width
+        w, h = bays*pitch, 160+138*(floors-1)
+        b = self.band
+        self.plinth(w, depth, h+82, BT+wall)
+        b(-3, w+3, -3, 12, 145, 156, trim)
+        b(-4, w+4, -3, 17, 156, 161, STONE)
+        b(-4, w+4, -3, 15, h, h+7, trim)
+        b(-8, w+8, -3, 18, h+72, h+80, trim)
+        b(-9, w+9, -5, 24, h+80, h+87, STONE)
+        b(-11, w+11, -7, 26, h+87, h+91, STEEL)
+        for i in range(bays):
+            lo, hi = i*pitch, (i+1)*pitch
+            l, r = lo+7, hi-7
+            if i == door:
+                b(l, r, 0, 4, 0, 145, self.front(bay(entrance), BT+wall))
+                b(l-5, r+5, 0, 22, 119, 124, trim)
+                b(l-4, r+4, 0, 27, 124, 128, STEEL)
+                for x in (l+9, r-9):
+                    b(x-3, x+3, 0, 18, 106, 119, IRON)
+                b(l-2, r+2, 0, 26, 0, 5, ASHLAR)
+            else:
+                b(lo, hi, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
+                b(lo, hi, 4, 10, 0, 23, RUBBLE)
+                b(lo, hi, 4, 12, 23, 28, trim)
+            # Stepped plaster resists a strong directional sun without
+            # asking a distant baked window texture to do all the work.
+            for level in range(1, floors):
+                base = 160+138*(level-1)
+                mat = noble if level == 1 else windows
+                if code == "limestone" and i in smoke and level >= floors-2:
+                    mat = "002m"
+                if code == "apricot" and i in balcony:
+                    mat = "012e"
+                b(lo, hi, 0, 4, base, base+138, self.front(bay(mat), BT+wall), 24)
+                if i in balcony and level < 3:
+                    self.balcony((lo+hi)/2, base+3)
+                if level == 1 and i not in balcony:
+                    b(l, r, 3, 9, base+23, base+27, trim)
+            b(lo, hi, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
+        for u in (7, w-7):
+            b(u-6, u+6, 2, 11, 28, 145, ASHLAR)
+            b(u-6, u+6, 4, 9, 161, h-5, BT+wall)
+            b(u-9, u+9, 0, 14, h-6, h, trim)
+        self.pipes(w-19, h+87)
+        slope = min(112, depth//2-9)
+        self.pitch(-10, w+10, -depth-7, 24, h+91, slope*.82, slope, roof)
+        for slot in smoke:
+            self.stack((slot+.5)*pitch, -depth/2, h+95, width=42, height=slope+62)
+        self.m.finish()

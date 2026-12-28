@@ -87,10 +87,12 @@ def project(layout: dict) -> dict:
             raise ValueError(f"Expected {n} local Hammer coordinates, got {values!r}")
         return values
 
-    for room in layout.get("interiors", []):
+    rooms = [(item, "interior") for item in layout.get("interiors", [])]
+    rooms.extend((item, "outdoor") for item in layout.get("subareas", []))
+    for room, kind in rooms:
         name, bsp, parent = (symbol(room[k]) for k in ("id", "bsp", "parent"))
         if parent not in cells or name in cells or bsp in used or not room["entrances"]:
-            raise ValueError(f"Invalid interior {name}/{bsp}")
+            raise ValueError(f"Invalid room or subarea {name}/{bsp}")
         used.add(bsp)
         bounds = hammer(room["bounds_hu"], 4)
         if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
@@ -104,7 +106,7 @@ def project(layout: dict) -> dict:
             key = "d_" + symbol(door["id"])
             symbol("rpm_" + key + "_entry")
             point = [o + v for o, v in zip(outer, hammer(door["xy_hu"]))]
-            connect(key, parent, name, point, "interior")
+            connect(key, parent, name, point, kind)
     if not cells:
         raise ValueError("Empty world")
     reached = {next(iter(cells))}

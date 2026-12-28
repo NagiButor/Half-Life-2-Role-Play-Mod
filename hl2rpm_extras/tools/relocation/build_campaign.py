@@ -12,9 +12,11 @@ import time
 
 from luggage import left_luggage
 from west import western_station
+from square import station_square
 
 
-MAPS = {"c27_station": western_station, "c27_luggage": left_luggage}
+MAPS = {"c27_station": western_station, "c27_luggage": left_luggage,
+        "c27_square": station_square}
 
 
 def check(stage, stdout):

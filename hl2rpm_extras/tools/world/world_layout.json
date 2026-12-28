@@ -225,6 +225,15 @@
     "wild": {"name": "Проход в преграде", "about": "Пустошь: разрыв в гряде, насыпи, заборе или лесу."},
     "open": {"name": "Открытый край", "about": "Переход вдоль всего края клетки с мёртвой зоной ~1024 ед. против прыжков туда-обратно."}
   },
+  "subareas": [
+    {
+      "id": "square", "bsp": "c27_square", "parent": "station",
+      "offset_hu": [0, -2208], "bounds_hu": [-2752, -2704, 2752, 1312],
+      "entrances": [
+        {"id": "westexit", "xy_hu": [0, -1152]}
+      ]
+    }
+  ],
   "interiors": [
     {
       "id": "luggage", "bsp": "c27_luggage", "parent": "station",
