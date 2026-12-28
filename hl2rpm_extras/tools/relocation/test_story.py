@@ -228,6 +228,190 @@ class Transfer(unittest.TestCase):
         self.assertEqual(place(west.SQUARE, 0, 268, 228), "Terez Overpass")
         self.assertEqual(place(west.SQUARE, 0, 268, -48), "West Station Square")
 
+        self.assertEqual(place(west.PUMP, -420, 200, 2), "Duty office")
+        self.assertEqual(place(west.PUMP, 548, 200, -126), "Intake")
+        self.assertEqual(place(west.LANDING, 990, 240, 165), "Front room")
+        self.assertEqual(place(west.LANDING, 990, 240, 5), "Canteen")
+        self.assertEqual(place(west.NINE, 440, 0, -48), "Canal bridge")
+        self.assertEqual(place(west.NINE, 440, 0, -264), "Canal Nine")
+
+    def test_bunk_stub_unlock_and_return(self):
+        self.test_accept_one_bunk_and_one_meal()
+        self.s.map = west.LANDING
+        self.assertFalse(self.fire("ls_dorm_back"))
+        self.assertFalse(self.fire("ls_spare"))
+        self.choose(west.OSKAR, 0, 10)
+        self.assertEqual(self.s.items[west.BUNK], 0)
+        self.assertTrue(self.fire("ls_dorm_key"))
+        self.assertFalse(self.fire("ls_dorm_key"))
+        self.assertTrue(self.fire("ls_dorm_back"))
+        self.assertTrue(self.fire("ls_slept"))
+        self.choose(west.HANA, 0, 10)
+        self.choose(west.HANA, 10, 11)
+        self.assertEqual(self.s.items[west.SOUP], 1)
+        self.assertEqual(self.s.items[west.STUB], 0)
+        self.assertFalse(any(r.next == 11 for r in self.replies(west.HANA, 10)))
+        self.assertFalse(any(r.next == 15 for r in self.replies(west.HANA, 13)))
+
+    def deliver_book(self):
+        self.s.map = west.SQUARE
+        self.s.items[west.BOOK] = 1
+        self.assertTrue(self.fire("sq_pickup"))
+        self.assertTrue(self.fire("sq_request"))
+        self.choose(west.BELA, 0, 20)
+        self.choose(west.BELA, 20, 21)
+        self.choose(west.BELA, 21, 25)
+        self.assertTrue(self.fire("ls_lead_sq_found"))
+        self.s.map = west.LANDING
+
+    def test_collection_cannot_be_renewed_at_midnight(self):
+        self.s.day, self.s.hour = 6, 21.
+        self.deliver_book()
+        deadline = self.s.vars["sq_collection"]
+        self.assertEqual(deadline, 7*1440+360)
+        self.s.day, self.s.hour = 7, 5.99
+        self.assertFalse(self.fire("sq_expiry"))
+        self.assertIn(12, [o.next for o in self.replies(west.HANA, 10)])
+        self.s.hour = 6.
+        self.assertFalse(self.fire("sq_old_ticket"))
+        self.assertTrue(self.fire("sq_expiry"))
+        self.assertNotIn(12, [o.next for o in self.replies(west.HANA, 10)])
+        before = self.s.items.get("rpm_ration", 0)
+        self.choose(west.HANA, 10, 16)
+        self.choose(west.HANA, 16, 17)
+        self.assertEqual(self.s.items["rpm_ration"], before+1)
+        self.assertEqual(self.s.items[west.PAY], 0)
+        self.assertFalse(any(o.next == 17 for o in self.replies(west.HANA, 16)))
+
+    def landing_at_door(self):
+        return {r.npc or r.name for r in self.p.maps[west.LANDING].refs
+                if (r.type == "npc" or r.name == "ls_letter") and logic.eval_conds(r.conditions, self.s)}
+
+    def test_police_or_letter_on_the_landing(self):
+        self.deliver_book()
+        self.assertTrue(self.fire("ls_lock"))
+        self.assertFalse(self.fire("ls_reply"))
+        self.assertFalse(self.fire("ls_evacuated"))
+        common = {west.HANA, west.OSKAR}
+        self.assertEqual(self.landing_at_door(), common | {west.CONSTABLE})
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 25)
+        self.s.map = west.LANDING
+        self.assertEqual(self.landing_at_door(), common | {"ls_letter"})
+        self.assertTrue(self.fire("ls_evacuated"))
+        self.assertIn("ls_resolved", self.s.flags)
+
+    def test_inspection_is_paid_only_once(self):
+        self.deliver_book()
+        before = self.s.items.get("rpm_credits", 0)
+        self.choose(west.CONSTABLE, 0, 12)
+        self.assertTrue(self.fire("ls_outcome"))
+        self.assertFalse(any(o.next == 12 for o in self.replies(west.CONSTABLE, 0)))
+        self.assertEqual(self.s.items["rpm_credits"], before+7)
+        self.assertNotIn(west.CONSTABLE, self.landing_at_door())
+
+    def bleed(self):
+        self.s.map = west.NINE
+        self.assertTrue(self.fire("n9_off"))
+        self.assertTrue(self.fire("pw_take_job"))
+        self.assertFalse(self.fire("n9_bottle"))
+        self.s.map = west.PUMP
+        self.assertTrue(self.fire("pw_locked_yard"))
+        self.assertTrue(self.fire("pw_vent"))
+        self.assertFalse(self.fire("pw_vent"))
+        self.assertFalse(self.fire("pw_feed_yard"))
+
+    def test_repair_gate_and_exclusive_feed(self):
+        self.bleed()
+        self.choose(west.EMIL, 19, 20)
+        self.assertTrue(self.fire("pw_no_parts"))
+        self.s.items[west.PATCH] = 1
+        self.s.skills["repair"] = 39
+        self.assertTrue(self.fire("pw_spare"))
+        self.assertTrue(self.fire("pw_no_skill"))
+        self.assertFalse(self.fire("pw_rebuild"))
+        self.s.skills["repair"] = 40
+        self.assertTrue(self.fire("pw_rebuild"))
+        self.assertEqual(self.s.items[west.PATCH], 0)
+        self.assertTrue({"pw_rail", "pw_house", "pw_tie"}.issubset(self.s.flags))
+        for event in ("pw_feed_c", "pw_feed_yard", "pw_relay", "pw_no_parts"):
+            self.assertFalse(self.fire(event))
+        before = self.s.items.get("rpm_credits", 0)
+        self.choose(west.EMIL, 33, 41)
+        self.assertEqual(self.s.items["rpm_credits"], before+18)
+        self.assertFalse(any(o.next == 41 for o in self.replies(west.EMIL, 33)))
+        self.s.map = west.NINE
+        before = self.s.items.get("rpm_water", 0)
+        self.assertTrue(self.fire("n9_flow"))
+        self.assertTrue(self.fire("n9_bottle"))
+        self.assertTrue(self.fire("n9_flow"))
+        self.assertFalse(self.fire("n9_bottle"))
+        self.assertEqual(self.s.items["rpm_water"], before+1)
+        self.s.map = west.LANDING
+        self.choose(west.OSKAR, 0, 13)
+        self.assertTrue(self.fire("ls_dorm_key"))
+        before = self.s.items["rpm_credits"]
+        self.choose(west.HANA, 10, 14)
+        self.assertEqual(self.s.items["rpm_credits"], before-3)
+
+    def test_safe_address_and_relay_trade(self):
+        self.bleed()
+        self.choose(west.EMIL, 19, 20)
+        self.choose(west.EMIL, 20, 24)
+        self.choose(west.EMIL, 24, 25)
+        self.assertTrue(self.fire("ls_lead_pw_address"))
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_reply"))
+        self.assertTrue(self.fire("ls_malin_key"))
+        self.assertTrue(self.fire("ls_visit"))
+        self.assertFalse(self.fire("ls_lead_sq_found"))
+        self.s.items[west.BOOK] = 1
+        self.choose(west.MALIN, 0, 12)
+        self.assertEqual(self.s.items[west.RECEIPT], 1)
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.choose(west.MALIN, 12, 20)
+        self.choose(west.MALIN, 20, 21)
+        self.assertEqual(self.s.items[west.WIRE], 1)
+        self.assertNotIn(20, [o.next for o in self.replies(west.MALIN, 0)])
+        self.s.map = west.PUMP
+        self.s.skills["repair"] = 50
+        self.s.items[west.PATCH] = 1
+        self.assertFalse(self.fire("pw_rebuild"))
+        self.assertTrue(self.fire("pw_relay"))
+        self.assertEqual(self.s.items[west.WIRE], 0)
+        self.assertEqual(self.s.items[west.PATCH], 1)
+
+    def test_loss_of_operators_does_not_break_access(self):
+        self.bleed()
+        self.s.zone = "pw_desk"
+        self.assertFalse(self.fire("pw_office"))
+        self.s.dead.update((west.EMIL, west.OSKAR))
+        self.s.zone = ""
+        self.assertFalse(self.fire("pw_office"))
+        self.s.zone = "pw_desk"
+        self.assertTrue(self.fire("pw_office"))
+        self.assertTrue(self.fire("pw_feed_c"))
+        self.assertFalse(self.fire("pw_feed_yard"))
+        self.s.map = west.LANDING
+        self.s.items[west.BUNK] = 1
+        self.assertTrue(self.fire("ls_spare"))
+        self.assertTrue(self.fire("ls_dorm_key"))
+        self.assertEqual(self.s.items[west.BUNK], 0)
+
+    def test_yard_cuts_supply(self):
+        self.bleed()
+        self.choose(west.EMIL, 19, 20)
+        self.assertTrue(self.fire("pw_feed_yard"))
+        self.assertNotIn("pw_house", self.s.flags)
+        self.s.map = west.NINE
+        self.assertTrue(self.fire("n9_cut"))
+        self.assertFalse(self.fire("n9_flow"))
+        self.assertFalse(self.fire("n9_bottle"))
+        self.s.map = west.LANDING
+        self.s.items["rpm_credits"] = 4
+        self.assertFalse(any(o.next == 14 for o in self.replies(west.HANA, 10)))
+        self.assertFalse(any(o.next == 13 for o in self.replies(west.OSKAR, 0)))
+
     def test_marker_mesh(self):
         p, normals, uv, tri = rail_sock.mesh()
         self.assertLessEqual(len(tri), 1000)

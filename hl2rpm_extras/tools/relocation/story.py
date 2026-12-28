@@ -17,6 +17,19 @@ from dlgedit.worlddata import Faction, MapLayer, Package, Ref
 STATION = "c27_station"
 LUGGAGE = "c27_luggage"
 SQUARE = "c27_square"
+NINE = "c27_nine"
+LANDING = "c27_landing"
+PUMP = "c27_pump"
+OSKAR = "c27_oskar"
+HANA = "c27_hana"
+MALIN = "c27_malin"
+EMIL = "c27_emil"
+CONSTABLE = "c27_detail"
+SOUP = "c27_soup"
+PATCH = "c27_lug"
+COLD = "c27_cold"
+LOOP = "c27_two_knocks"
+WIRE = "c27_relay"
 LEV = "c27_lev"
 BELA = "c27_bela"
 RUN = "c27_cart"
@@ -673,6 +686,7 @@ def foreman(p):
         return choice("Where do I start looking?", 11, needs=[*owed, is_set("sq_found", False)])
     def close(item, outcome):
         return [take(item), flag("sq_found"), flag("sq_paid"), flag(outcome), give(PAY),
+                action("deadline", name="sq_collection", value=6),
                 reputation(PORTERS, 2)]
     actor(p, BELA, "Bela", PORTERS, "humans/group02/male_09",
           [(SQUARE, 12, (581, 422, -38), 148, [])],
@@ -713,10 +727,392 @@ def foreman(p):
           ], "What is it?")
 
 
+def tokens(price):
+    return action("item", item="rpm_credits", op=">=", value=price)
+
+
+def journal(text):
+    return action("message", text=en(text))
+
+
+def house(p):
+    # Each invitation has a source. Apply it to the brush state on
+    # first issue and also when returning to a saved copy of this BSP.
+    for door, latch in (("ls_dorm", "ls_key"), ("ls_malin", "ls_invited")):
+        allowed = [is_set(latch)]
+        if door == "ls_malin":
+            allowed.append(is_set("sq_listed", False))
+        event(p, door+"_key", "when", fire(door, "Unlock"),
+              where=LANDING, needs=allowed)
+        event(p, door+"_back", "map_enter", fire(door, "Unlock"),
+              where=LANDING, needs=allowed, once=False)
+    place(p, LANDING, 31, "marker", (259, 542, 182), 0, name="ls_lower", kind="rest",
+          conditions=[is_set("ls_key")])
+    event(p, "ls_slept", "rest", flag("ls_night"), where=LANDING, target="ls_lower")
+    # A dead porter mustn't make the tag useless to a resident.
+    event(p, "ls_spare", "use", flag("ls_key"), take(BUNK),
+          journal("The number on the tag fits the lock."), where=LANDING, target="ls_dorm",
+          needs=[carrying(BUNK), action("alive", target=OSKAR, **{"not": True}), is_set("ls_key", False)])
+    event(p, "ls_laundry", "when", fire("ls_water", "PlaySound"), fire("ls_buckets", "Enable"),
+          where=LANDING, needs=[is_set("pw_house")])
+    event(p, "ls_return_water", "map_enter", fire("ls_buckets", "Enable"),
+          fire("ls_water", "PlaySound"), where=LANDING, needs=[is_set("pw_house")], once=False)
+    def open_room():
+        return [flag("ls_key")]
+    def bunk():
+        return choice("[Show tag] Lower berth. Six one seven.", 10,
+                      needs=[carrying(BUNK), is_set("ls_key", False)], apply=[take(BUNK), *open_room()])
+    actor(p, OSKAR, "Oskar", RESIDENTS, "humans/group01/male_02",
+          [(LANDING, 11, (214, 478, 5), 180, [])],
+          [duty("ls_desk", "Watch the front gate", yaw=180)], [
+              line(0, "Wipe your feet. [short pause] Yes, both of them. Have you got a tag?",
+                   bunk(),
+                   choice("No. Is there a bed going spare?", 11,
+                          needs=[carrying(BUNK, False), is_set("ls_key", False)]),
+                   choice("The taps are running. About that bed...", 13,
+                          needs=[is_set("pw_house"), is_set("ls_key", False), carrying(BUNK, False)],
+                          apply=open_room()),
+                   choice("Where do I sleep again?", 10, needs=[is_set("ls_key")]),
+                   choice("Who's up on the landing?", 21, needs=[is_set("sq_listed"), is_set("sq_alarm", False)]),
+                   choice("Does Malin live here?", 20, needs=[is_set("sq_found"), is_set("sq_listed", False)]),
+                   choice("Where's the canteen?", 14), choice("Just passing through.")),
+              line(10, "Up those steps, door marked bunks. First one on the left as you go in. The box at the foot sticks. Give it a kick.",
+                   choice("Any hot water?", 12), choice("Thanks.")),
+              line(11, "My boy's out on the coast. You can have his bed if you can get us some water.",
+                   choice("What's wrong with the water?", 12), choice("I'll manage.")),
+              line(12, "Three flights with a bucket, and now even the tap outside is dry. Ask Emil at the pump house.",
+                   choice("Where'll I find him?", 15, needs=[is_set("pw_set", False)],
+                          apply=[flag("pw_asked")]),
+                   choice("I should go.")),
+              line(13, "I heard it come through the pipes. [short pause] Take the lower one, by the door. Bring the sheet down on Friday."),
+              line(14, "Straight down to the arch. Turn left before you get outside. Follow the smell."),
+              line(15, "Over the bridge. Go in by the big motor. You'll hear him swearing before you see him."),
+              line(20, "Round the gallery, past the sheets. She won't open up to just anybody.",
+                   choice("I know the signal.", 22), choice("I see.")),
+              line(21, "They had a piece of paper with names on it. [short pause] I told them I couldn't read."),
+              line(22, "Then you don't need me. And you certainly haven't been asking me questions."),
+          ], "Still here, are you?")
+
+
+def dining_room(p):
+    p.items.append(rpgdata.ItemDef(id=SOUP, base="generic", category="food", name=en("Bean soup"),
+                   desc=en("A little barley, a great many beans. Restores 20 health."), weight=.5, value=4,
+                   model="models/props_interiors/pot01a.mdl", stackable=True, heal=20))
+    # Older saves can already have the chit but no departure written.
+    # Never move the deadline forward on entry to the canteen.
+    event(p, "sq_old_ticket", "when", action("deadline", name="sq_collection", value=6),
+          needs=[carrying(PAY), action("var", name="sq_collection", op="==", value=0)])
+    event(p, "sq_expiry", "when", flag("sq_van_left"),
+          needs=[is_set("sq_paid"), action("expired", name="sq_collection")])
+
+    def portion(token):
+        return [take(token), give(SOUP), flag("ls_ate")]
+
+    stub = [carrying(STUB)]
+    crew = [carrying(PAY), {"type": "expired", "name": "sq_collection", "not": True}]
+    def redeem():
+        return choice("[Blue stub] One bowl, please.", 11, needs=stub, apply=portion(STUB))
+    def cart():
+        return choice("[Mail crew ticket] I'm with the evening post.", 12, needs=crew, apply=portion(PAY))
+    def buy(price, when):
+        return choice(f"[{price} tokens] What can I get for these?", 14, needs=[*when, tokens(price)],
+                      apply=[action("money", value=-price), give(SOUP), flag("ls_ate")])
+
+    actor(p, HANA, "Hana", RESIDENTS, "humans/group01/female_02",
+          [(LANDING, 12, (1024, 357, 5), 180, [])],
+          [duty("ls_kitchen", "Serve the line", yaw=180)], [
+              line(0, "Did you bring a spoon? [short pause] Oh, don't give me that look. I ask everybody.",
+                   choice("Yes, of course.", 10), choice("I haven't got one.", 13),
+                   choice("Have you got any water?", 20, needs=[is_set("pw_house", False)]),
+                   choice("How's the pressure now?", 21, needs=[is_set("pw_house")]),
+                   choice("What time do you close?", 24), choice("I'm just looking.")),
+              line(10, "Then let's see the stub.", redeem(), cart(),
+                   choice("[Show expired ticket] I'm a little late.", 16,
+                          needs=[carrying(PAY), action("expired", name="sq_collection")]),
+                   buy(5, [is_set("pw_house", False)]), buy(3, [is_set("pw_house")]),
+                   choice("I'll come back.")),
+              line(11, "Careful. Hottest bit's the tin. [short pause] Funny, I don't see that spoon of yours. Here. Bring it back."),
+              line(12, "So that's where that cart got to. I saved you the thick bit at the bottom."),
+              line(13, "A token to borrow one. Or drink it out of the bowl like everybody else.",
+                   choice("[Blue stub and 1 token] Soup with a spoon, please.", 15,
+                          needs=[*stub, tokens(1)], apply=[action("money", value=-1), *portion(STUB)]),
+                   choice("The bowl will do.", 10), choice("Maybe later.")),
+              line(14, "Same as everyone else. Beans."),
+              line(15, "It used to be silver. Or so my mother said. You can eat around the rust."),
+              line(16, "They collect those at six. Can't put it in yesterday's count. [short pause] Leave it here anyway.",
+                   choice("All right.", 17, needs=[carrying(PAY)], apply=[take(PAY), flag("ls_crust"), give("rpm_ration")]),
+                   choice("Keep it? No, thanks.")),
+              line(17, "Here. Half my breakfast. Don't let him see you eating it."),
+              line(20, "Two buckets for the entire house. And the laundry's got the nerve to ask for one.",
+                   choice("Who runs the pump?", 22, needs=[is_set("pw_set", False)], apply=[flag("pw_asked")]),
+                   choice("How are you cooking?", 23), choice("I'll let you work.")),
+              line(21, "Try the tap outside. Stand back when you open it. I got soaked.",
+                   choice("Do we get a discount?", 25), choice("Never mind.")),
+              line(22, "Emil. Thin man, looks like he lives in there. Other side of the canal."),
+              line(23, "Very slowly. And no seconds."),
+              line(24, "When the pot's empty. Post tickets go back at six in the morning. Blue ones keep."),
+              line(25, "Three tokens a bowl. Now that I don't have to pay somebody to fetch the water."),
+          ], "Next, please.")
+
+
+def two_knocks(p):
+    q = model.Quest(LOOP)
+    q.title = en("Two Knocks")
+    q.desc = en("The names on the back of the delivery book are private. One belongs to a woman on Canal Nine.")
+    visit = model.Stage()
+    visit.title = en("The gallery")
+    visit.desc = en("Use the brass plate by the red door facing the courtyard. Malin used to repair electrical relays.")
+    visit.objectives = [
+        task("flat", "Check on Malin at Stair C.", "cond", "ls_call", checks=[is_set("ls_resolved")]),
+    ]
+    visit.final = True
+    q.stages, q.xp = [visit], 35
+    p.quests.append(q)
+    p.items.append(rpgdata.ItemDef(id=WIRE, base="generic", category="misc", name=en("Rewound relay"),
+                   desc=en("One minute to each line. Fits the middle contactor on the pump switchboard."),
+                   weight=.3, value=0, model="models/props_lab/tpplug.mdl", quest=True))
+    for clue in ("sq_found", "sq_ring", "pw_address"):
+        event(p, "ls_lead_"+clue, "when", flag("ls_signal"), action("quest_start", quest=LOOP),
+              needs=[is_set(clue), is_set("ls_signal", False)])
+    # The plate can be pressed first as an experiment. A stranger
+    # produces only the first tap. No magic admission from out on the quay.
+    event(p, "ls_unknown", "use", journal("No answer. Two scratches on the plate."),
+          where=LANDING, target="ls_call", needs=[is_set("ls_signal", False)], once=False)
+    event(p, "ls_pattern", "use", fire("ls_knock2", "PlaySound", delay=.32),
+          where=LANDING, target="ls_call", needs=[is_set("ls_signal")], once=False)
+    event(p, "ls_reply", "use", flag("ls_invited"), journal("The latch clicks."),
+          where=LANDING, target="ls_call", needs=[is_set("ls_signal"), is_set("sq_listed", False),
+                                                 action("alive", target=MALIN)])
+    event(p, "ls_visit", "talk", flag("ls_resolved"), where=LANDING, target=MALIN)
+    place(p, LANDING, 21, "prop", (808, -34, 162), 16, name="ls_letter",
+          model="models/props_c17/paper01.mdl", conditions=[is_set("sq_alarm"), is_set("sq_listed")])
+    event(p, "ls_evacuated", "use", journal("An envelope is wedged in the door.  L. called. Gone to my brother's."),
+          flag("ls_resolved"), flag("ls_gone"), where=LANDING, target="ls_call",
+          needs=[is_set("sq_alarm"), is_set("sq_listed")])
+    event(p, "ls_outcome", "when", flag("ls_resolved"), needs=[is_set("ls_clear")])
+    event(p, "ls_quiet", "kill", flag("ls_clear"), flag("ls_resolved"), target=CONSTABLE)
+    event(p, "ls_end", "kill", flag("ls_resolved"), target=MALIN)
+    event(p, "ls_lock", "map_enter", fire("ls_malin", "Close"), fire("ls_malin", "Lock", delay=1.25),
+          where=LANDING, needs=[is_set("sq_listed")], once=False)
+
+
+def inspection(p):
+    # The book was handed in intact. Warning Lev before returning to
+    # Canal Nine makes the difference between a visit and an empty room.
+    actor(p, CONSTABLE, "Civil Protection", CONTROL, "police",
+          [(LANDING, 14, (676, -90, 164), 178,
+            [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_clear", False)])],
+          [duty("ls_search", "Check the address", yaw=178)], [
+              line(0, "You. Hold it. Confirm the occupant of this room.",
+                   choice("[Speech 30] She moved to the yard. Check the shift roll.", 10,
+                          needs=[is_set("ls_clear", False), action("skill", name="speech", op=">=", value=30)],
+                          apply=[flag("ls_bluff"), reputation(RESIDENTS, 2)]),
+                   choice("[Show tag] I'm assigned to the room inside.", 11,
+                          needs=[is_set("ls_clear", False), carrying(BUNK)], apply=[flag("ls_bluff")]),
+                   choice("The name in the book was Malin.", 12, needs=[is_set("ls_clear", False)],
+                          apply=[flag("ls_confirm"), action("money", value=7), reputation(CONTROL, 2),
+                                 reputation(RESIDENTS, -3)]),
+                   choice("I just got off the train.", 13)),
+              line(10, "Dispatch. Update location. Rail depot. Moving to verify.",
+                   apply=[flag("ls_clear")]),
+              line(11, "Wrong address. Get inside. Stay there.", apply=[flag("ls_clear")]),
+              line(12, "Identity confirmed. Log one voluntary contribution. Citizen, move along.",
+                   apply=[flag("ls_clear")]),
+              line(13, "Then get back downstairs.", greeting=[is_set("ls_clear")]),
+          ], "Citizen. Answer.", police=True)
+
+
+def relay_repair(p):
+    owned = [is_set("ls_relay", False), is_set("pw_set", False)]
+    def spare():
+        return choice("Emil says you used to build relays.", 20, needs=[*owned, is_set("pw_ready")])
+    def clean():
+        return choice("Your name stayed out of the office.", 14,
+                      needs=[is_set("sq_torn"), is_set("ls_warned", False)],
+                      apply=[flag("ls_warned"), reputation(RESIDENTS, 2)])
+    def remove():
+        return choice("[Open book] Help me get these names out.", 12, needs=[carrying(BOOK), is_set("sq_torn", False)],
+                      apply=[take(BOOK), give(RECEIPT), flag("sq_torn"), flag("sq_found"),
+                             flag("ls_warned"), flag("sq_checked"), reputation(RESIDENTS, 2)])
+    def tools():
+        return [flag("ls_relay"), give(WIRE)]
+    actor(p, MALIN, "Malin", RESIDENTS, "humans/group01/female_07",
+          [(LANDING, 13, (862, 250, 165), 250, [is_set("sq_listed", False)])],
+          [duty("ls_work", "Keep the front room in sight", yaw=250)], [
+              line(0, "Don't say my name out there. [short pause] All right. Come in. Close it behind you.",
+                   choice("Whose names are in that book?", 10, needs=[is_set("sq_found")]),
+                   remove(), clean(), spare(),
+                   choice("What's the second knock for?", 11),
+                   choice("I'll go."), apply=[flag("ls_inside")]),
+              line(10, "People at the other end of a letter. That used to be all it meant. Now you've got a list of people who know each other.",
+                   remove(), clean(), choice("I won't say anything.", 13), choice("Let's leave it.")),
+              line(11, "My brother lost his voice at the works. That's how he let me know he was home. [short pause] Everybody does it now.",
+                   choice("Where is he?", 15), spare(), choice("I should be going.")),
+              line(12, "Hold that end down. There. The man upstairs gets his signature, I get enough paper to light the stove.",
+                   spare(), choice("Are we square?", 14), choice("I'll take it back.")),
+              line(13, "Neither will the paper. Until somebody reads it."),
+              line(14, "Thank you. [short pause] I'd been sleeping in my shoes.", spare(), choice("Get some sleep.")),
+              line(15, "I keep sending the letters. The last one came back with somebody else's thumbprint on it."),
+              line(20, "I still do. One of these will run both pumps. What's in it for me?",
+                   choice("[Return the gear] You can have the spare pinion.", 22,
+                          needs=[carrying(PATCH), *owned], apply=[take(PATCH), *tools()]),
+                   choice("[6 tokens] Take this for the wire.", 22,
+                          needs=[tokens(6), *owned], apply=[action("money", value=-6), *tools()]),
+                   choice("I kept your name out of the office.", 21,
+                          needs=[is_set("ls_warned"), *owned], apply=tools()),
+                   choice("No deal.")),
+              line(21, "We can call it even. The middle switch takes this. There's a slot just behind the handle."),
+              line(22, "Push this into the middle switch before you throw it. The smell's just the varnish."),
+          ], "Did you lose something?")
+
+
+def cold_tap(p):
+    # Residents lack water this morning. A player can hear about the
+    # problem at either address, try the public tap, or fix the leak
+    # before hearing Emil's explanation.
+    p.items.append(rpgdata.ItemDef(id=PATCH, base="generic", category="misc", name=en("Timer pinion"),
+                   desc=en("A six-tooth gear wrapped in oil paper. Fits the timer on the middle contactor."),
+                   weight=.1, value=0, model="models/props_wasteland/gear02.mdl", quest=True))
+    place(p, PUMP, 21, "item", (578, 324, -83), 0, name="pw_pinion", classname=PATCH,
+          conditions=[is_set("pw_spare", False), is_set("pw_set", False)])
+    event(p, "pw_spare", "when", flag("pw_spare"), where=PUMP, needs=[carrying(PATCH)])
+    q = model.Quest(COLD)
+    q.title = en("Cold Tap")
+    q.desc = en("The house on Canal Nine has been living out of buckets since the pumps stopped.")
+    air = model.Stage()
+    air.title = en("An air lock")
+    air.desc = en("The intake door is on the low walk. Follow the sound of the leak. "
+                  "Emil's office is upstairs, across from the motors.")
+    air.objectives = [
+        task("wheel", "Bleed the intake by the red wheel.", "cond", "pw_bleed", checks=[is_set("pw_bleed")]),
+        task("permit", "Get the power board released.", "cond", EMIL, checks=[is_set("pw_ready")]),
+    ]
+    feed = model.Stage()
+    feed.title = en("Who gets the water?")
+    feed.desc = en("The rail crew needs a full head of water for the wash line. Riser C feeds the tenement. "
+                   "The timer can alternate the two, if I can get it working.")
+    feed.objectives = [
+        task("spare", "Check the parts bin below the board for a pinion.", "cond", "pw_pinion",
+             optional=True, checks=[is_set("pw_spare")]),
+        task("feed", "On the upper walk, select Yard, Riser C or repair the Tie.", "cond", "pw_tie",
+             checks=[is_set("pw_set")]),
+    ]
+    feed.final = True
+    q.stages, q.xp = [air, feed], 65
+    p.quests.append(q)
+    event(p, "pw_take_job", "when", action("quest_start", quest=COLD), needs=[is_set("pw_asked")])
+    event(p, "pw_vent", "use", flag("pw_asked"), flag("pw_bleed"),
+          journal("Air out. The office is on the upper level."), where=PUMP, target="pw_bleed")
+    # In the absence of the operator the key is by the shift ledger.
+    event(p, "pw_office", "when", flag("pw_ready"), journal("The isolator was left unlocked."),
+          where=PUMP, needs=[is_set("pw_bleed"), is_set("pw_ready", False),
+                             action("alive", target=EMIL, **{"not": True}), action("zone", name="pw_desk")])
+    pending = [is_set("pw_set", False), is_set("pw_ready"), is_set("pw_bleed")]
+    for tag in ("yard", "tie", "riser"):
+        event(p, "pw_locked_"+tag, "use", flag("pw_asked"), journal("Locked out. Check the intake and the duty office."),
+              where=PUMP, target="pw_"+tag, needs=[is_set("pw_ready", False)], once=False)
+
+    def select(tag, text, *extra):
+        return [flag("pw_set"), flag("pw_"+tag), fire("pw_"+tag+"_release", "Trigger"),
+                journal(text), *extra]
+
+    event(p, "pw_feed_yard", "use", *select("yard", "Yard main open. Collect payment from Emil.",
+          flag("pw_rail"), reputation(PORTERS, 3), reputation(RESIDENTS, -2)),
+          where=PUMP, target="pw_yard", needs=pending)
+    event(p, "pw_feed_c", "use", *select("riser", "Water restored to Stair C. Tell the porter.",
+          flag("pw_house"), reputation(RESIDENTS, 4), reputation(PORTERS, -2)),
+          where=PUMP, target="pw_riser", needs=pending)
+
+    def alternate():
+        return select("tie", "Timer running. Both lines will take turns.",
+                      flag("pw_house"), flag("pw_rail"), reputation(RESIDENTS, 2), reputation(PORTERS, 1))
+
+    # A canny mechanic can rebuild the mechanical timer. Malin can
+    # supply a wound relay for anyone who went to speak to her instead.
+    event(p, "pw_no_parts", "use", journal("No drive. Find the gear underneath or ask Malin about a relay."),
+          where=PUMP, target="pw_tie", needs=[*pending, carrying(PATCH, False), carrying(WIRE, False)], once=False)
+    event(p, "pw_no_skill", "use", journal("Repair 40 needed to fit this gear. Malin may have a spare relay."),
+          where=PUMP, target="pw_tie", needs=[*pending, carrying(PATCH), carrying(WIRE, False),
+                                              action("skill", name="repair", op="<", value=40)], once=False)
+    event(p, "pw_rebuild", "use", take(PATCH), *alternate(), where=PUMP, target="pw_tie",
+          needs=[*pending, carrying(PATCH), carrying(WIRE, False), action("skill", name="repair", op=">=", value=40)])
+    event(p, "pw_relay", "use", take(WIRE), *alternate(), where=PUMP, target="pw_tie",
+          needs=[*pending, carrying(WIRE)])
+    # A local visual effect can repeat. Water to carry away is limited
+    # to a single fill of the provided bottle, also across save/restore.
+    event(p, "n9_off", "use", flag("pw_asked"), journal("No pressure. The pump house is across the bridge."),
+          where=NINE, target="n9_tap", needs=[is_set("pw_set", False)], once=False)
+    event(p, "n9_cut", "use", journal("The main is feeding the rail yard."), where=NINE, target="n9_tap",
+          needs=[is_set("pw_yard")], once=False)
+    event(p, "n9_flow", "use", fire("n9_fill", "Trigger"), where=NINE, target="n9_tap",
+          needs=[is_set("pw_house")], once=False)
+    event(p, "n9_bottle", "use", give("rpm_water"), flag("n9_drink"), where=NINE, target="n9_tap",
+          needs=[is_set("pw_house")])
+
+
+def mechanic(p):
+    start = [flag("pw_asked")]
+    def route():
+        return choice("Where do I bleed the line?", 11, apply=start)
+    def board():
+        return choice("The hiss stopped. What now?", 20, needs=[is_set("pw_ready", False)],
+                      apply=[flag("pw_ready"), *start])
+    def pay():
+        return choice("The yard's getting water. What about my pay?", 41,
+                      needs=[is_set("pw_pay", False)], apply=[flag("pw_pay"), action("money", value=18)])
+    def tie():
+        return choice("Why not feed both?", 24)
+    actor(p, EMIL, "Emil", PORTERS, "humans/group02/male_04",
+          [(PUMP, 11, (-416, 273, 6), 325, [])],
+          [duty("pw_shift", "Listen to the pump sets", yaw=325)], [
+              line(0, "It's that knock again. [short pause] Hear it? There's air in the line. Go down and bleed it.",
+                   choice("People are carrying buckets over the bridge.", 10),
+                   route(), choice("I don't work here.", 12), choice("I'll leave you to it."), apply=start),
+              line(10, "The yard's got a contract. The house hasn't. Guess which one they pay me to look after.",
+                   route(), choice("Do I get paid?", 12), choice("Nice arrangement.")),
+              line(11, "Take the stairs opposite the bench. Down by the intake there's a red wheel. Open it till the hissing stops."),
+              line(12, "Get the yard main running, I'll give you eighteen tokens out of the float.",
+                   route(), choice("Find somebody else.")),
+              line(19, "Quiet. [short pause] That was you, was it?", board(), choice("I'll be back."),
+                   greeting=[is_set("pw_bleed"), is_set("pw_ready", False), is_set("pw_set", False)]),
+              line(20, "Up to the board. Left handle, the yard. Once it's in, it stays in.",
+                   choice("What's the right one?", 21), tie(), choice("Left. Got it.")),
+              line(21, "Riser C. Kitchens, baths, the tap on the quay. Throw that and the yard misses a shift.",
+                   tie(), choice("That's my call.")),
+              line(22, "Go on, then. I've taken the lock off the board.",
+                   choice("Which one was the yard?", 20), choice("How do I get water to the house?", 21),
+                   tie(), choice("Right."), greeting=[is_set("pw_ready"), is_set("pw_set", False)]),
+              line(24, "The middle handle used to alternate them. Stripped a tooth on the timer. Half pressure's better than none.",
+                   choice("Can it be fixed?", 25), choice("One line will do.")),
+              line(25, "There's a spare gear under the board. Down on the low walk. Or try Malin. She used to wind relays for us.",
+                   apply=[flag("pw_address")]),
+              line(31, "They're washing down the yard right now. You'll get your share.", pay(),
+                   choice("What about the house?", 35), choice("Later."), greeting=[is_set("pw_yard")]),
+              line(32, "I can hear the pipes in the house from here. [short pause] You know whose wages that's coming out of?",
+                   choice("At least they can drink.", 36), choice("I'm sorry, Emil."), greeting=[is_set("pw_riser")]),
+              line(33, "One minute on, one minute off. Nobody's going to like it. I love it.", pay(),
+                   choice("Think it'll hold?", 37), choice("Listen to that."), greeting=[is_set("pw_tie")]),
+              line(35, "They'll have to wait for the water cart. Same as yesterday."),
+              line(36, "Go and tell the boys on the platform why they got sent home."),
+              line(37, "Ask me at the end of the week. Bring a spare pair of socks."),
+              line(41, "Eighteen. Count them. If you're one short it's on the floor somewhere."),
+          ], "I can hear you. Just.")
+
+
 def districts(p):
     # First matching display name wins in the save browser. Keep local
     # rooms ahead of the larger ground-level and district footprints.
     for cell, rid, tag, title, foot, span in (
+        (PUMP, 41, "pw_desk", "Duty office", (-428, 247, 0), [232, 386, 176]),
+        (PUMP, 42, "pw_well", "Intake", (148, -137, -128), [1384, 1154, 104]),
+        (PUMP, 49, "pw_main", "Pump house", (148, -137, -136), [1550, 1300, 532]),
+        (LANDING, 41, "ls_canteen", "Canteen", (804, 324, 0), [744, 652, 128]),
+        (LANDING, 42, "ls_bunks", "Bunk room", (407, 442, 160), [458, 418, 172]),
+        (LANDING, 43, "ls_flat", "Front room", (915, 325, 160), [522, 650, 172]),
+        (LANDING, 44, "ls_court", "Laundry yard", (259, -435, -8), [1762, 822, 144]),
+        (LANDING, 49, "ls_stairs", "Stair C", (245, -130, -56), [2070, 1720, 620]),
+        (NINE, 41, "n9_span", "Canal bridge", (440, 0, -48), [256, 1088, 186]),
+        (NINE, 49, "n9_quay", "Canal Nine", (0, 0, -312), [5100, 3880, 1600]),
         (SQUARE, 41, "sq_kiosk", "Evening Post", (-363, -305, -43), [210, 174, 135]),
         (SQUARE, 42, "sq_yard", "Tram repair yard", (-1464, -488, -54), [740, 574, 202]),
         (SQUARE, 43, "sq_over", "Terez Overpass", (0, 268, 226), [4776, 580, 330]),
@@ -748,5 +1144,12 @@ def make_project(game, *, create=True):
     evening_mail(p)
     newsagent(p)
     foreman(p)
+    house(p)
+    dining_room(p)
+    two_knocks(p)
+    inspection(p)
+    relay_repair(p)
+    cold_tap(p)
+    mechanic(p)
     districts(p)
     return p

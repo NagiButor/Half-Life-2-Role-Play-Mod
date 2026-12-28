@@ -71,6 +71,166 @@
     "pcm": "a17ead6912054f4d",
     "text": "Protection team. Confirm the second identity. Hold both transfer records."
   },
+  "detail_000": {
+    "pcm": "059ec0f16e362f28",
+    "text": "You. Hold it. Confirm the occupant of this room."
+  },
+  "detail_010": {
+    "pcm": "a0b8c524221c82b1",
+    "text": "Dispatch. Update location. Rail depot. Moving to verify."
+  },
+  "detail_011": {
+    "pcm": "488c3b178f597554",
+    "text": "Wrong address. Get inside. Stay there."
+  },
+  "detail_012": {
+    "pcm": "cddb3e6d5ee10d89",
+    "text": "Identity confirmed. Log one voluntary contribution. Citizen, move along."
+  },
+  "detail_013": {
+    "pcm": "47f67eda665f2cc1",
+    "text": "Then get back downstairs."
+  },
+  "detail_999": {
+    "pcm": "17a70e932d23c624",
+    "text": "Citizen. Answer."
+  },
+  "emil_000": {
+    "pcm": "dc1943cf594a11e3",
+    "text": "It's that knock again. Hear it? There's air in the line. Go down and bleed it."
+  },
+  "emil_010": {
+    "pcm": "b7a679f3dc5b4721",
+    "text": "The yard's got a contract. The house hasn't. Guess which one they pay me to look after."
+  },
+  "emil_011": {
+    "pcm": "c1b5ae5773143bc9",
+    "text": "Take the stairs opposite the bench. Down by the intake there's a red wheel. Open it till the hissing stops."
+  },
+  "emil_012": {
+    "pcm": "dc747bcf57cfb4a0",
+    "text": "Get the yard main running, I'll give you eighteen tokens out of the float."
+  },
+  "emil_019": {
+    "pcm": "ef8b6ac717d4c715",
+    "text": "Quiet. That was you, was it?"
+  },
+  "emil_020": {
+    "pcm": "9c9d30f008c652b2",
+    "text": "Up to the board. Left handle, the yard. Once it's in, it stays in."
+  },
+  "emil_021": {
+    "pcm": "50f191993b268c3d",
+    "text": "Riser C. Kitchens, baths, the tap on the quay. Throw that and the yard misses a shift."
+  },
+  "emil_022": {
+    "pcm": "55aea7a9f14e198a",
+    "text": "Go on, then. I've taken the lock off the board."
+  },
+  "emil_024": {
+    "pcm": "c3bc33b6c4618d67",
+    "text": "The middle handle used to alternate them. Stripped a tooth on the timer. Half pressure's better than none."
+  },
+  "emil_025": {
+    "pcm": "300e704857192cbb",
+    "text": "There's a spare gear under the board. Down on the low walk. Or try Malin. She used to wind relays for us."
+  },
+  "emil_031": {
+    "pcm": "67af977375034db9",
+    "text": "They're washing down the yard right now. You'll get your share."
+  },
+  "emil_032": {
+    "pcm": "601014ed3e11a6fc",
+    "text": "I can hear the pipes in the house from here. You know whose wages that's coming out of?"
+  },
+  "emil_033": {
+    "pcm": "40f53374c7e93832",
+    "text": "One minute on, one minute off. Nobody's going to like it. I love it."
+  },
+  "emil_035": {
+    "pcm": "6266433596ed16e6",
+    "text": "They'll have to wait for the water cart. Same as yesterday."
+  },
+  "emil_036": {
+    "pcm": "3d55b110a5d77e4d",
+    "text": "Go and tell the boys on the platform why they got sent home."
+  },
+  "emil_037": {
+    "pcm": "bd9eec664d4b6415",
+    "text": "Ask me at the end of the week. Bring a spare pair of socks."
+  },
+  "emil_041": {
+    "pcm": "794eed988b71cb85",
+    "text": "Eighteen. Count them. If you're one short it's on the floor somewhere."
+  },
+  "emil_999": {
+    "pcm": "1cdc12513b650016",
+    "text": "I can hear you. Just."
+  },
+  "hana_000": {
+    "pcm": "93477887215d406b",
+    "text": "Did you bring a spoon? Oh, don't give me that look. I ask everybody."
+  },
+  "hana_010": {
+    "pcm": "d02472f8a40a2ed8",
+    "text": "Then let's see the stub."
+  },
+  "hana_011": {
+    "pcm": "f19a57e6b22fc729",
+    "text": "Careful. Hottest bit's the tin. Funny, I don't see that spoon of yours. Here. Bring it back."
+  },
+  "hana_012": {
+    "pcm": "51cd77e61511c32a",
+    "text": "So that's where that cart got to. I saved you the thick bit at the bottom."
+  },
+  "hana_013": {
+    "pcm": "12b5afd6d1eeabba",
+    "text": "A token to borrow one. Or drink it out of the bowl like everybody else."
+  },
+  "hana_014": {
+    "pcm": "7adf426158708e22",
+    "text": "Same as everyone else. Beans."
+  },
+  "hana_015": {
+    "pcm": "1c12b5c308be75c1",
+    "text": "It used to be silver. Or so my mother said. You can eat around the rust."
+  },
+  "hana_016": {
+    "pcm": "c72dc8b50f62e49d",
+    "text": "They collect those at six. Can't put it in yesterday's count. Leave it here anyway."
+  },
+  "hana_017": {
+    "pcm": "2e51066632eb7dff",
+    "text": "Here. Half my breakfast. Don't let him see you eating it."
+  },
+  "hana_020": {
+    "pcm": "da0fe2bfe840668a",
+    "text": "Two buckets for the entire house. And the laundry's got the nerve to ask for one."
+  },
+  "hana_021": {
+    "pcm": "11abb2300e4cbf42",
+    "text": "Try the tap outside. Stand back when you open it. I got soaked."
+  },
+  "hana_022": {
+    "pcm": "4332f6d0c570be6a",
+    "text": "Emil. Thin man, looks like he lives in there. Other side of the canal."
+  },
+  "hana_023": {
+    "pcm": "31eab66d250c8593",
+    "text": "Very slowly. And no seconds."
+  },
+  "hana_024": {
+    "pcm": "9b527f2756d56f0d",
+    "text": "When the pot's empty. Post tickets go back at six in the morning. Blue ones keep."
+  },
+  "hana_025": {
+    "pcm": "021abdd97c576cc9",
+    "text": "Three tokens a bowl. Now that I don't have to pay somebody to fetch the water."
+  },
+  "hana_999": {
+    "pcm": "0f2dc73f25614f27",
+    "text": "Next, please."
+  },
   "hold": {
     "pcm": "a0883b959d9133ed",
     "text": "Civil Protection units. Investigate and report. Discrepancy at West Terminal."
@@ -195,6 +355,50 @@
     "pcm": "e6367221358c0e72",
     "text": "Any word?"
   },
+  "malin_000": {
+    "pcm": "cbee070847e7e628",
+    "text": "Don't say my name out there. All right. Come in. Close it behind you."
+  },
+  "malin_010": {
+    "pcm": "b99e5bf8ddf92f87",
+    "text": "People at the other end of a letter. That used to be all it meant. Now you've got a list of people who know each other."
+  },
+  "malin_011": {
+    "pcm": "41fb1d02fb4b6c08",
+    "text": "My brother lost his voice at the works. That's how he let me know he was home. Everybody does it now."
+  },
+  "malin_012": {
+    "pcm": "c45e9c89f9feff19",
+    "text": "Hold that end down. There. The man upstairs gets his signature, I get enough paper to light the stove."
+  },
+  "malin_013": {
+    "pcm": "900ee47c773a2bc4",
+    "text": "Neither will the paper. Until somebody reads it."
+  },
+  "malin_014": {
+    "pcm": "68b4f3d6905eb272",
+    "text": "Thank you. I'd been sleeping in my shoes."
+  },
+  "malin_015": {
+    "pcm": "5da84e7f41f3915c",
+    "text": "I keep sending the letters. The last one came back with somebody else's thumbprint on it."
+  },
+  "malin_020": {
+    "pcm": "e4db8a8d586c8d1e",
+    "text": "I still do. One of these will run both pumps. What's in it for me?"
+  },
+  "malin_021": {
+    "pcm": "19d849892af32ca0",
+    "text": "We can call it even. The middle switch takes this. There's a slot just behind the handle."
+  },
+  "malin_022": {
+    "pcm": "ff8475a007d4447d",
+    "text": "Push this into the middle switch before you throw it. The smell's just the varnish."
+  },
+  "malin_999": {
+    "pcm": "45bff4c027d910e7",
+    "text": "Did you lose something?"
+  },
   "mira_000": {
     "pcm": "a09bc20e7ddc57bc",
     "text": "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine."
@@ -254,6 +458,50 @@
   "mira_999": {
     "pcm": "c686ae7fed316659",
     "text": "Is the line moving yet?"
+  },
+  "oskar_000": {
+    "pcm": "31c270706b82090b",
+    "text": "Wipe your feet. Yes, both of them. Have you got a tag?"
+  },
+  "oskar_010": {
+    "pcm": "fd05f1867bf8c7d3",
+    "text": "Up those steps, door marked bunks. First one on the left as you go in. The box at the foot sticks. Give it a kick."
+  },
+  "oskar_011": {
+    "pcm": "2877a872becbc3e1",
+    "text": "My boy's out on the coast. You can have his bed if you can get us some water."
+  },
+  "oskar_012": {
+    "pcm": "947c82a6fed85fb0",
+    "text": "Three flights with a bucket, and now even the tap outside is dry. Ask Emil at the pump house."
+  },
+  "oskar_013": {
+    "pcm": "f0560a10777167f8",
+    "text": "I heard it come through the pipes. Take the lower one, by the door. Bring the sheet down on Friday."
+  },
+  "oskar_014": {
+    "pcm": "e84e9e321b57d2e7",
+    "text": "Straight down to the arch. Turn left before you get outside. Follow the smell."
+  },
+  "oskar_015": {
+    "pcm": "6a7e76a35804e10b",
+    "text": "Over the bridge. Go in by the big motor. You'll hear him swearing before you see him."
+  },
+  "oskar_020": {
+    "pcm": "ce960182445e3c4a",
+    "text": "Round the gallery, past the sheets. She won't open up to just anybody."
+  },
+  "oskar_021": {
+    "pcm": "db84052f2e74ce88",
+    "text": "They had a piece of paper with names on it. I told them I couldn't read."
+  },
+  "oskar_022": {
+    "pcm": "7f2445be1de3c0d8",
+    "text": "Then you don't need me. And you certainly haven't been asking me questions."
+  },
+  "oskar_999": {
+    "pcm": "bac8288e3ae33c96",
+    "text": "Still here, are you?"
   },
   "ward_000": {
     "pcm": "60abbd34a8fbdb1a",

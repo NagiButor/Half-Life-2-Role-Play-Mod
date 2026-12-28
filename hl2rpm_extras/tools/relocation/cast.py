@@ -13,13 +13,15 @@ import wave
 
 import numpy as np
 
-from story import HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, make_project
+from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA,
+                   OSKAR, HANA, MALIN, CONSTABLE, EMIL, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
 RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
-CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela"}
+CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
+        OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -105,6 +107,7 @@ def take_id(role, key):
 def generate(p, game, hl2, bank=TAKES):
     manifest = json.loads((bank / "lines.json").read_text(encoding="utf-8"))
     clicks = squelches(hl2)
+    clicks["detail"] = clicks["ward"]
 
     def write(tag, role, rel, words=None):
         path = bank / (tag + ".wav")
@@ -183,7 +186,7 @@ def direct_scene(path, tag, duration):
     text = path.read_text(encoding="utf-8")
     start = text.index('\n  channel "facial"')
     close = text.index("\n}\n", start)
-    keep = '' if tag.startswith("ward_") else text[start:close].split('\n  channel "Gesture"')[0]
+    keep = '' if tag.startswith(("ward_", "detail_")) else text[start:close].split('\n  channel "Gesture"')[0]
     if tag in BEATS:
         seq, a, b = BEATS[tag]
         if not 0 <= a < b <= duration:
