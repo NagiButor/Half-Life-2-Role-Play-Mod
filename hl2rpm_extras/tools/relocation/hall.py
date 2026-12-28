@@ -258,9 +258,9 @@ def allocation(m):
     m.prop("props_c17/light_domelight02_on", (667, -828, 145), solid=0)
     m.lamp((676, -831, 108), WARM, 98, 241)
     m.prop("props_trainstation/trainstation_clock001", (770, -834, 110), 180, solid=0)
-    m.node(612, -830, 6)
-    m.node(657, -694, 6)
-    m.node(657, -965, 6)
+    m.node(612, -830, 6, zone="allocation_counter")
+    m.node(657, -694, 6, zone="allocation_counter")
+    m.node(657, -965, 6, zone="allocation_counter")
     m.node(483, -832, 6)
     # Non-slip tiled area in place of the worn floor along the counter.
     t((391, -952, 0), (552, -711, 1), sides(IRON, top=RAIL_TILES))

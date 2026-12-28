@@ -60,6 +60,30 @@ run with `--frames` for performance measurements. Test the packaged
 pair in isolation with `meridian.py` by passing both `--bsp` and
 `--fpgi` along with the tour. A stale grid stops the run before startup.
 
+## Local campaign preview
+
+Use the full map reports, the GI bake run (including its nodegraph) and
+the normal character-creation export from `cast.py`. Choose a new preview
+directory so a recompile cannot invalidate existing saves.
+
+```powershell
+python "$tools/stage_campaign.py" --mod $mod --sdk $sdk --compiled $out --lit "$out/lit" --stage $game --story "$story/hl2rpm" --out $preview
+```
+
+The launcher `Play_City27.bat` mounts the local content and starts the
+menu. Choose New Game to arrive at West Station. This preview uses
+English voices and the Meridian 960M settings. Its own `chapter1.cfg`
+selects the station. Other installations keep their current starting map.
+The output references local game files and is for playtesting on this PC.
+
+The tool checks the VMF build identity, reflection data, GI grid and
+AIN v37 graph. Node connections must support a standing human and allow
+ground movement. Hammer node IDs identify the intended public routes and
+private work areas. The cashier's booth and the inside of the newsstand
+are separate AI zones. A break in the public route or a link through a
+closed counter stops packaging. Check actual NPC movement, moving doors,
+prop collisions and quest gates separately in the game.
+
 ## Discrete doorways
 
 The outdoor grid remains in metres in `../world/world_layout.json`.

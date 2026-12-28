@@ -1,0 +1,64 @@
+"""Validate the playable campaign before staging local files."""
+
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from story import make_project
+from stage_campaign import check_graph, assemble
+
+
+def ain(edges, ids=(3, 1, 2)):
+    data = bytearray(struct.pack("<iii", 37, 41, len(ids)))
+    data.extend(bytes(61 * len(ids)))
+    data.extend(struct.pack("<i", len(edges)))
+    for a, b, flags in edges:
+        data.extend(struct.pack("<hhB9x", a, b, flags))
+    for i in ids:
+        data.extend(struct.pack("<i", i))
+    return bytes(data)
+
+
+class PlaythroughTest(unittest.TestCase):
+    zones = dict(public=[1, 2], booth=[3])
+
+    def test_match_hammer_ids_and_ground_connections(self):
+        graph = ain([(2, 1, 1), (0, 1, 2)])
+        self.assertEqual(check_graph(graph, 41, 3, self.zones), 2)
+        for data in (ain([(2, 1, 2)]), ain([(1, 2, 1), (1, 0, 1)]),
+                     ain([(1, 2, 1)], (1, 2, 3)), ain([(2, 1, 1)], (3, 2, 2))):
+            with self.assertRaises(ValueError):
+                check_graph(data, 41, 3, self.zones)
+
+    def test_reject_bad_graph_before_copy(self):
+        data = ain([(1, 2, 1)])
+        for broken in (b"", data[:12], data[:100], data[:-1], data + b"x",
+                       ain([(2, 3, 1)]), ain([(1, 1, 1)]), ain([(-1, 2, 1)])):
+            with self.assertRaises(ValueError):
+                check_graph(broken, 41, 3, self.zones)
+        with self.assertRaises(ValueError):
+            check_graph(data, 42, 3, self.zones)
+        with self.assertRaises(ValueError):
+            check_graph(data, 41, 4, self.zones)
+
+    def test_character_definitions_are_in_both_exports(self):
+        normal = make_project(Path("hl2rpm"))
+        test = make_project(Path("hl2rpm"), create=False)
+        self.assertTrue(normal.newgame["create"])
+        self.assertFalse(test.newgame["create"])
+        for build in (normal, test):
+            self.assertEqual(len(build.traits), 8)
+            self.assertEqual(len(build.perks), 20)
+        self.assertIsNot(normal.traits[0].effects, test.traits[0].effects)
+        self.assertIsNot(normal.perks[0].effects, test.perks[0].effects)
+
+    def test_keep_previous_save_tree(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            save = folder / "hl2rpm/save/quick.sav"
+            save.parent.mkdir(parents=True)
+            save.write_bytes(b"local playthrough")
+            with self.assertRaises(FileExistsError):
+                assemble(*(folder,) * 7)
+            self.assertEqual(save.read_bytes(), b"local playthrough")

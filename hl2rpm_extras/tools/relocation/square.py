@@ -387,7 +387,7 @@ def kiosk(m):
     m.prop(NINE+"light_domelight02_on", (x, y-82, WALK+116), solid=0)
     m.lamp((x+13, y-74, WALK+81), WARM, 32, 127)
     m.lamp((x+31, y+19, WALK+71), NEUTRAL, 24, 128)
-    m.node(x, y-67, WALK+5)
+    m.node(x, y-67, WALK+5, zone="news_counter")
     m.finish()
     # An old customer rail and a low stone seat define the space in
     # front of the shop. Neither obstructs the trace to the vendor.
@@ -476,7 +476,9 @@ def initial_paths(m):
         for y, h in ((-353, -6), (-258, 55), (-145, 93), (-14, 150), (81, 206)):
             m.node(x, y, h+9)
         m.node(x, 190, DECK+6)
-    for x in range(-1696, 1750, 250):
+    # Stay east of the welded barrier at x=-1664. There is no walkable
+    # route back from the wreck on the other side.
+    for x in range(-1446, 1750, 250):
         m.node(x, 269, DECK+7)
     for x in (-1512, -1064, -660, -397, -125, 112, 430, 917, 1245, 1489):
         for y in (-1443, -1024):

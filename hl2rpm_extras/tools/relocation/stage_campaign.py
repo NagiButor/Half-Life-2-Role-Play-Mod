@@ -1,0 +1,198 @@
+"""Assemble a local City 27 playthrough alongside an installed HL2RPM mod.
+
+Use a new folder for each independent build. The installed mod supplies
+mounted content. The preview owns its configs, cache, maps and saves.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import re
+import shutil
+import struct
+import tempfile
+
+from light_campaign import Map, meridian, sha
+
+
+def check_graph(data, revision, count, zones):
+    # AIN 37 uses a 61-byte record with ten hull heights and a uint16 zone.
+    if len(data) < 12 or count <= 0 or struct.unpack_from("<iii", data) != (37, revision, count):
+        raise ValueError("Wrong nodegraph version, revision or count")
+    links = 12 + count * 61
+    if len(data) < links + 4:
+        raise ValueError("Truncated nodegraph")
+    nlinks, = struct.unpack_from("<i", data, links)
+    if nlinks < 0 or len(data) != links + 4 + nlinks * 14 + count * 4:
+        raise ValueError("Unexpected nodegraph size")
+    edges = [set() for _ in range(count)]
+    for i in range(nlinks):
+        a, b, human = struct.unpack_from("<hhB", data, links + 4 + 14*i)
+        if a == b or not 0 <= a < count or not 0 <= b < count:
+            raise ValueError("Invalid node link")
+        if human & 1:  # HULL_HUMAN, bits_CAP_MOVE_GROUND
+            edges[a].add(b)
+            edges[b].add(a)
+    # AI_NetworkManager writes Hammer node IDs after the link table.
+    ids = struct.unpack_from(f"<{count}i", data, len(data) - 4 * count)
+    declared = [i for zone in zones.values() for i in zone]
+    if len(set(ids)) != count or sorted(ids) != sorted(declared):
+        raise ValueError("Hammer nodes disagree with the compiled graph")
+    pending = set(range(count))
+    groups = []
+    while pending:
+        seed = pending.pop()
+        part, work = {seed}, [seed]
+        while work:
+            for i in edges[work.pop()] - part:
+                part.add(i)
+                work.append(i)
+        pending -= part
+        groups.append({ids[i] for i in part})
+    for zone, members in zones.items():
+        if set(members) not in groups:
+            raise ValueError(f"Check human walking links in {zone}, found "
+                             f"{[sorted(g & set(members)) for g in groups if g.intersection(members)]}")
+    return nlinks
+
+
+def campaign_map(name, compiled, lit):
+    if not re.fullmatch(r"c27_[a-z0-9_]+", name):
+        raise ValueError("Expected a City 27 map")
+    build = json.loads((compiled / f"{name}.report.json").read_bytes())
+    folder = lit / name
+    bake = json.loads((folder / "lighting.json").read_bytes())
+    current = Map(folder / "maps" / f"{name}.bsp")
+    gi = folder / "maps/fpgi" / f"{name}.fpgi"
+    if (build["quality"] != "final" or bake["map"] != name or build["sha256_bsp"] != bake["input"]
+            or current.sha != bake["sha256_bsp"] or current.revision != bake["revision"]
+            or current.revision != build["revision"] or bake["gi"]["sha256"] != sha(gi.read_bytes())):
+        raise ValueError(f"Map and lighting build mismatch for {name}")
+    for kind, ext in (("ldr", ".vtf"), ("hdr", ".hdr.vtf")):
+        if current.verify(ext) != bake["captures"][kind]["textures"]:
+            raise ValueError(f"Reflection table mismatch for {name}")
+    meridian.check_fpgi(gi, current.path)
+    run = bake["gi"]["run"]
+    if not re.fullmatch(r"[\w-]+", run):
+        raise ValueError("Bad GI run name")
+    graph = folder / run / "hl2rpm/maps/graphs" / f"{name}.ain"
+    links = check_graph(graph.read_bytes(), build["revision"], build["nodes"], build["node_zones"])
+    print(f"{name} rev {current.revision} with {build['nodes']} nodes and {links} links")
+    return {Path("maps") / current.path.name: current.path, Path("maps/fpgi") / gi.name: gi,
+            Path("maps/graphs") / graph.name: graph}
+
+
+def collect(stage, story, compiled, lit):
+    menu = Path("materials/vgui/hl2rpm/menu")
+    fixed = [menu / f for f in ("wall.vmt", "transfer_echo.vmt", "transfer_echo.vtf")]
+    fixed.extend(Path("bin/x64") / n for n in meridian.DLLS)
+    fixed.extend(Path(f) for f in ("materials/hl2rpm/weather/meridian_noise.vtf",
+                                   "scripts/meridian_cells.txt", "scripts/hl2rpm_pbr.txt",
+                                   "resource/hl2rpm_russian.txt",
+                                   "resource/hl2rpm_english.txt", "shaders/fxc/hl2rpm_postfx_ps30.vcs"))
+    files = {f: stage / f for f in fixed}
+    for f in (stage / "shaders/fxc").glob("*.vcs"):
+        files[f.relative_to(stage)] = f
+    for mask in ("scripts/**/*.txt", "sound/**/*.wav", "scenes/**/*.vcd"):
+        found = [f for f in story.glob(mask) if f.is_file()]
+        if not found:
+            raise ValueError(f"Missing story input {mask}")
+        for f in found:
+            key = f.relative_to(story)
+            if key in files:
+                raise ValueError(f"Conflicting story input {key}")
+            files[key] = f
+    newgame = (story / "scripts/rpg/newgame.txt").read_text(encoding="utf-8-sig")
+    if not re.search(r'"map"\s+"c27_station"', newgame) or not re.search(r'"create"\s+"1"', newgame):
+        raise ValueError("Export the West Station campaign with character creation enabled")
+    data = (story / "scripts/rpg/rpg.txt").read_text(encoding="utf-8-sig")
+    for section in ("traits", "perks"):
+        if not re.search(rf'"{section}"\s*\{{\s*"[^"]+"\s*\{{', data):
+            raise ValueError(f"Missing character {section}")
+    cells = files[Path("scripts/meridian_cells.txt")].read_text(encoding="utf-8-sig")
+    maps = {p.stem for p in (story / "scripts/world").glob("c27_*.txt")}
+    if not {"c27_station", "c27_luggage", "c27_square"} <= maps:
+        raise ValueError("Incomplete West Station campaign")
+    for name in sorted(maps):
+        if f'"{name}"' not in cells:
+            raise ValueError(f"Missing cell for {name}")
+        files.update(campaign_map(name, compiled, lit))
+    files[Path("cfg/meridian_960m.cfg")] = meridian.HERE / "meridian_960m.cfg"
+    return files
+
+
+def assemble(mod, sdk, stage, story, compiled, lit, out):
+    if out.exists():
+        raise FileExistsError(f"Use a new preview folder, existing saves are kept in {out}")
+    if any(out.resolve().is_relative_to(root.resolve()) for root in (sdk, mod, stage, story, compiled, lit)):
+        raise ValueError("Keep the preview outside the input directories")
+    if not (sdk / "hl2_win64.exe").is_file():
+        raise FileNotFoundError(sdk / "hl2_win64.exe")
+    files = collect(stage, story, compiled, lit)
+    files.update(meridian.bootstrap_files(mod))
+    for rel in ("cfg/valve.rc", "cfg/skill_manifest.cfg", "cfg/skill.cfg", "cfg/skill_episodic.cfg"):
+        if Path(rel) not in files:
+            raise FileNotFoundError(f"Missing startup file in mod or Mapbase: {rel}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        candidate = Path(tmp) / "preview"
+        game = candidate / "hl2rpm"
+        for folder in ("save", "cfg", "screenshots"):
+            (game / folder).mkdir(parents=True)
+        for key, source in files.items():
+            dst = game / key
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, dst)
+            if sha(dst.read_bytes()) != sha(source.read_bytes()):
+                raise IOError(dst)
+        (game / "gameinfo.txt").write_text(meridian.mount_game(mod), encoding="utf-8")
+        cfg = game / "cfg"
+        (cfg / "chapter1.cfg").write_text("map c27_station\n", encoding="ascii")
+        # Start with local controls only. The installed config may contain
+        # hardware overrides, secrets or console commands from a test run.
+        controls = mod / "cfg/config.cfg"
+        keys = []
+        if controls.is_file():
+            keys = [line for line in controls.read_bytes().splitlines() if line.lower().startswith(b"bind ")]
+        initial = b"\r\n".join(keys) + b"\r\n" + (cfg / "meridian_960m.cfg").read_bytes()
+        (cfg / "config.cfg").write_bytes(initial + b"\r\ncl_cloud_settings 0\r\ncl_rpm_language 2\r\n")
+        # MOD_WRITE is local. Save manifests identify only managed content.
+        manifest = sorted([*files, Path("cfg/chapter1.cfg"), Path("gameinfo.txt")])
+        with (candidate / "content.sha256").open("w", encoding="utf-8") as stream:
+            for key in manifest:
+                stream.write(f"{sha((game/key).read_bytes())}  hl2rpm/{key.as_posix()}\n")
+        launcher = r'''@echo off
+setlocal DisableDelayedExpansion
+set "SDK=@@SDK@@"
+if not exist "%SDK%\hl2_win64.exe" goto missing
+if not exist "%~dp0hl2rpm\maps\c27_station.bsp" goto missing
+tasklist /fi "imagename eq hl2_win64.exe" /nh | find /i "hl2_win64.exe" >nul
+if not errorlevel 1 goto busy
+pushd "%SDK%" || goto missing
+start "" "%SDK%\hl2_win64.exe" -game "%~dp0hl2rpm" -novid -insecure -condebug +cl_cloud_settings 0 +sv_lan 1 +r_deferred 1 +r_forwardplus 0 +cl_rpm_language 2
+popd
+exit /b 0
+:busy
+echo A Source game is already running.
+pause
+exit /b 1
+:missing
+echo Check the preview directory and Source SDK Base 2013 Multiplayer.
+pause
+exit /b 1
+'''
+        (candidate / "Play_City27.bat").write_text(launcher.replace("@@SDK@@", str(sdk).replace("%", "%%")),
+                                                   encoding="utf-8", newline="\r\n")
+        candidate.rename(out)
+    print(f"Local preview {out} with {len(manifest)} verified files")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option, hint in (("mod", "Installed hl2rpm root"), ("sdk", "Source SDK Base 2013 Multiplayer root"),
+                         ("stage", "Staged renderer, scripts and UI"), ("story", "Cast export's hl2rpm folder"),
+                         ("compiled", "Full map build with reports"), ("lit", "light_campaign output"),
+                         ("out", "New directory for the standalone playthrough")):
+        parser.add_argument("--" + option, required=True, type=Path, help=hint)
+    assemble(**{key: path.resolve() for key, path in vars(parser.parse_args()).items()})

@@ -11,7 +11,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "dialog_editor"))
-from dlgedit import model, rpgdata
+from dlgedit import model, rpgchar, rpgdata
 from dlgedit.worlddata import Faction, MapLayer, Package, Ref
 
 STATION = "c27_station"
@@ -717,6 +717,10 @@ def make_project(game, *, create=True):
     p.settings.base_language = "english"
     p.settings.test_map = STATION
     p.newgame = dict(map=STATION, name="Citizen", time=7.28, weather="partlycloudy", create=create)
+    # The editor exports scripts/rpg/rpg.txt only for a campaign with
+    # character definitions. Keep fresh instances for independent builds.
+    p.traits = rpgchar.stock_traits()
+    p.perks = rpgchar.stock_perks()
     ledger(p)
     arrival(p)
     carbon(p)

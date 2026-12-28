@@ -125,16 +125,36 @@ def check_fpgi(cache: Path, bsp: Path) -> dict:
                 valid=valid, total=n, bsp_tag=f"{tag:08x}")
 
 
+def bootstrap_files(mod: Path) -> dict[Path, Path]:
+    # The engine only executes startup and difficulty scripts from MOD.
+    # Match the order of the mod's loose roots, including Mapbase overrides.
+    roots = (mod, mod.parent / "mapbase_episodic", mod.parent / "mapbase_hl2",
+             mod.parent / "mapbase_shared/shared_misc")
+    result = {}
+    for name in ("valve.rc", "autoexec.cfg", "joystick.cfg",
+                 "skill_manifest.cfg", "skill_episodic.cfg", "skill.cfg"):
+        rel = Path("cfg") / name
+        source = next((root / rel for root in roots if (root / rel).is_file()), None)
+        if source:
+            result[rel] = source
+    return result
+
+
 def mount_game(mod: Path) -> str:
-    # Only MOD_WRITE and gamebin move into the test directory. Original
-    # relative paths must be interpreted relative to the installed mod.
+    # The RPG save manager enumerates and opens files using MOD, including
+    # Continue and quickload. Mount other roots for assets only. Preserve
+    # MOD and MOD_WRITE on the local preview directory.
     txt = (mod / "gameinfo.txt").read_text(encoding="utf-8-sig")
     def expand(m):
         return '"' + Path(os.path.normpath(mod / m[1])).as_posix() + '"'
     txt = re.sub(r'"\|gameinfo_path\|(\.\./[^"]+|testmaps|custom/\*)"', expand, txt, flags=re.I)
-    main = f'\n\t\t\tgame+mod\t"{mod.as_posix()}"'
+    txt = re.sub(r'(?im)^([ \t]*)game\+mod(?=\+addon\b|[ \t])', r'\1game', txt)
+    main = f'\n\t\t\tgame\t"{mod.as_posix()}"'
     txt, n = re.subn(r'(?im)^\s*gamebin\s+"\|gameinfo_path\|bin"\s*$', lambda m: m[0].rstrip() + main, txt)
-    if n != 1 or "default_write_path" not in txt.lower():
+    local = re.findall(r'(?im)^[ \t]*([\w+]+)[ \t]+"([^"]+)"', txt)
+    owners = [(group.lower().split("+"), root.lower()) for group, root in local if "mod" in group.lower().split("+")]
+    if (n != 1 or len(owners) != 1 or owners[0][1] != "|gameinfo_path|."
+            or not {"game", "mod_write", "default_write_path"}.issubset(owners[0][0])):
         raise ValueError("Unexpected gameinfo.txt layout")
     return txt
 
@@ -438,6 +458,8 @@ def run(opts):
     game.mkdir(parents=True)
     for path in ("cfg", "bin/x64", "screenshots", "maps/fpgi", "save"):
         (game / path).mkdir(parents=True)
+    for rel, source in bootstrap_files(mod).items():
+        shutil.copy2(source, game / rel)
     for dll in DLLS:
         shutil.copy2(stage / "bin/x64" / dll, game / "bin/x64" / dll)
     for folder, glob in (("shaders/fxc", "*.vcs"), ("resource", "hl2rpm_*.txt"),

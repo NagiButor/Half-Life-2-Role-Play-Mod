@@ -144,6 +144,7 @@ class District(Level):
         self._boxes = set()
         self._lights = []
         self._nodes = set()
+        self._node_zones = {}
 
     def polyhedron(self, faces, materials, lightmap):
         if len(faces) != len(materials):
@@ -249,10 +250,12 @@ class District(Level):
             kwargs["targetname"] = name
         self.entity("prop_"+kind, at, model=model, solid=solid, angles=vec(angles or (0, yaw, 0)), **kwargs)
 
-    def node(self, *at):
+    def node(self, *at, zone="public"):
+        """Declare the walkable NPC zone for this Hammer node ID."""
         if at in self._nodes:
             raise ValueError(f"duplicate node {at}")
         self._nodes.add(at)
+        self._node_zones.setdefault(zone, []).append(len(self._nodes))
         self.entity("info_node", at, nodeid=len(self._nodes))
 
     def lamp(self, at, rgb, intensity, radius=300, **kwargs):
@@ -271,4 +274,5 @@ class District(Level):
         super().write(path, revision=revision)
         return {"revision": revision, "world": len(self.solids), "detail": self.detail_count, "entities": len(self.entities),
                 "static": self.static_count, "other_props": self.dynamic_count, "nodes": len(self._nodes),
+                "node_zones": self._node_zones,
                 "materials": sorted(self.materials), "models": sorted(self.props)}
