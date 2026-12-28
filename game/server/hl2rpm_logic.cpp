@@ -513,12 +513,20 @@ namespace RPMLogic
 		}
 	}
 
+	// CEventQueue uses MAKE_STRING for both names, even for zero delay.
+	// A pending action owns temporary KeyValues that RunPending releases
+	// before Source dispatches the input. Keep names alive for the map.
+	static const char *InputName( const char *pszName )
+	{
+		return STRING( AllocPooledString( pszName ? pszName : "" ) );
+	}
+
 	static void Fire( CBaseEntity *pEnt, const char *pszInput, const char *pszValue, float flDelay, const Ctx_t &ctx )
 	{
 		variant_t v;
 		v.SetString( AllocPooledString( pszValue ? pszValue : "" ) );
 		CBasePlayer *pPlayer = Player( ctx );
-		g_EventQueue.AddEvent( pEnt, pszInput, v, flDelay, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
+		g_EventQueue.AddEvent( pEnt, InputName( pszInput ), v, flDelay, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
 	}
 
 	// machines a terminal works: doors, force fields, turrets and cameras ("op")
@@ -717,9 +725,9 @@ namespace RPMLogic
 			const char *pszInput = a->GetString( "input" );
 			CBaseEntity *pSpecial = ( pszTarget[0] == '!' || !pszTarget[0] ) ? FindTarget( pszTarget, ctx ) : NULL;
 			if ( pSpecial )
-				g_EventQueue.AddEvent( pSpecial, pszInput, v, 0.0f, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
+				g_EventQueue.AddEvent( pSpecial, InputName( pszInput ), v, 0.0f, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
 			else if ( pszTarget[0] )
-				g_EventQueue.AddEvent( pszTarget, pszInput, v, 0.0f, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
+				g_EventQueue.AddEvent( InputName( pszTarget ), InputName( pszInput ), v, 0.0f, pPlayer, ctx.pSelf ? ctx.pSelf : pPlayer );
 		}
 		else if ( !Q_stricmp( type, "door" ) || !Q_stricmp( type, "field" ) || !Q_stricmp( type, "turret" ) )
 			RunMachine( a, type, ctx );
