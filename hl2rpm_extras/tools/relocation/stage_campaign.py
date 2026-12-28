@@ -12,8 +12,14 @@ import re
 import shutil
 import struct
 import tempfile
+import sys
 
+from build_campaign import MAPS
+from doorways import atlas
 from light_campaign import Map, meridian, sha
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dialog_editor"))
+from dlgedit import kv
 
 
 def check_graph(data, revision, count, zones):
@@ -86,6 +92,36 @@ def campaign_map(name, compiled, lit):
     return payload
 
 
+def check_routes(maps, catalog):
+    """Validate actual cell blocks, including both sides of each playable door."""
+    world = atlas()
+    current = kv.parse(catalog).block("Meridian")
+    if not current or current.get("version") != "1" or current.get("hu_per_m") != str(world["hu_per_m"]):
+        raise ValueError("Wrong Meridian catalog or coordinate scale")
+    missing = set(MAPS) - maps
+    if missing:
+        raise ValueError(f"Missing story layers for {sorted(missing)}")
+    by_name = {c["map"]: c for c in world["cells"].values()}
+    for name in sorted(maps):
+        cell = by_name.get(name)
+        blocks = [c for c in current.blocks() if c.name.lower() == name]
+        if not cell or len(blocks) != 1:
+            raise ValueError(f"Missing or ambiguous cell for {name}")
+        actual = blocks[0]
+        for key, wanted in zip(("x", "y"), cell["origin"]):
+            if actual.get(key) != str(wanted):
+                raise ValueError(f"Wrong {key} origin for {name}")
+        links = [c for c in actual.blocks() if c.name.lower() == "links"]
+        if len(links) != 1:
+            raise ValueError(f"Missing or ambiguous links for {name}")
+        # The tNN street connections are reserved on the district plan.
+        # Only d_ links are usable by players in the current campaign.
+        expected = sorted((r["landmark"], r["to"]) for r in cell["links"] if r["id"].startswith("d_"))
+        found = sorted((r.name, r.value) for r in links[0].values() if r.name.lower().startswith("rpm_d_"))
+        if found != expected or any(target not in maps for _, target in expected):
+            raise ValueError(f"Stale or incomplete door links for {name}")
+
+
 def collect(stage, story, compiled, lit):
     menu = Path("materials/vgui/hl2rpm/menu")
     fixed = [menu / f for f in ("wall.vmt", "transfer_echo.vmt", "transfer_echo.vtf")]
@@ -115,11 +151,8 @@ def collect(stage, story, compiled, lit):
             raise ValueError(f"Missing character {section}")
     cells = files[Path("scripts/meridian_cells.txt")].read_text(encoding="utf-8-sig")
     maps = {p.stem for p in (story / "scripts/world").glob("c27_*.txt")}
-    if not {"c27_station", "c27_luggage", "c27_square"} <= maps:
-        raise ValueError("Incomplete West Station campaign")
+    check_routes(maps, cells)
     for name in sorted(maps):
-        if f'"{name}"' not in cells:
-            raise ValueError(f"Missing cell for {name}")
         files.update(campaign_map(name, compiled, lit))
     files[Path("cfg/meridian_960m.cfg")] = meridian.HERE / "meridian_960m.cfg"
     return files

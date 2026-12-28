@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 
 from story import make_project
-from stage_campaign import check_graph, assemble, menu_startup
+from stage_campaign import check_graph, assemble, menu_startup, check_routes
+from doorways import atlas
+from world.meridian_cells import manifest
 
 
 def ain(edges, ids=(3, 1, 2)):
@@ -57,6 +59,25 @@ class PlaythroughTest(unittest.TestCase):
         rc = b'// startupmenu\r\nexec autoexec.cfg\r\nstuffcmds\r\n'
         self.assertEqual(menu_startup(rc + b' startupmenu \r\n'), rc)
         self.assertEqual(menu_startup(rc), rc)
+
+    def test_each_house_door_needs_both_maps_and_both_directions(self):
+        world = atlas()
+        maps = set(make_project(Path("hl2rpm")).maps)
+        live = manifest(world, False)
+        check_routes(maps, live)
+        check_routes(maps, manifest(world, True))
+        with self.assertRaisesRegex(ValueError, "c27_pump"):
+            check_routes(maps - {"c27_pump"}, live)
+        exit_link = '"rpm_d_stairc" "c27_nine"'
+        x = world["cells"]["landing"]["origin"][0]
+        for broken in (live.replace(exit_link, ""),
+                       live.replace(exit_link, exit_link+"\n"+exit_link),
+                       live.replace(exit_link, '"rpm_d_stairc" "c27_station"'),
+                       live.replace('"c27_landing"\n\t{', '"other_block"\n\t{'),
+                       live.replace(f'"x" "{x}"', f'"x" "{x+1}"')):
+            self.assertNotEqual(broken, live)
+            with self.assertRaises(ValueError):
+                check_routes(maps, broken)
 
     def test_keep_previous_save_tree(self):
         with tempfile.TemporaryDirectory() as root:

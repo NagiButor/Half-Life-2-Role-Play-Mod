@@ -437,7 +437,15 @@ def upstairs(m):
     for x in (258, 403, 547):
         fixed(m, "props_forest/bunkbed", (x, 577, UP))
         fixed(m, "props_forest/bunkbed2", (x, 577, UP), solid=0)
-        fixed(m, "props_forest/footlocker01_closed", (x, 506, 173), 90)
+        if x == 258:
+            # One personal box, shared by both house entrances. Restock
+            # would destroy a player's belongings after a long absence.
+            m.entity("prop_loot_container", (x, 506, 173), angles="0 90 0",
+                     targetname="ls_box617", model="models/props_forest/footlocker01_closed.mdl",
+                     solid=6, restock_hours=0, loot_items="c27_fold",
+                     loot_displayname="Locker 617")
+        else:
+            fixed(m, "props_forest/footlocker01_closed", (x, 506, 173), 90)
     for x in (330, 476):
         m.prop(LAB+"lockers", (x, 635, UP), 270)
     t((246, 524, 186), (270, 529, 198), LIME)

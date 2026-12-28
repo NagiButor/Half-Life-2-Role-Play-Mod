@@ -736,6 +736,17 @@ def journal(text):
 
 
 def house(p):
+    # The locker is not restocked. The note is an optional way to
+    # hear about the signal without taking a job at the depot or pumps.
+    p.items.append(rpgdata.ItemDef(id="c27_fold", base="note", category="note", name=en("A letter on a tide table"),
+                   desc=en("Dried salt in the fold. The return address has been cut out."),
+                   text=en("Dad,\n\nThe red coat turned up. Tell Malin she was right about the lining. "
+                           "Two knocks on the brass plate, same as always. She won't hear one over that radio.\n\n"
+                           "I finally got a bed by a window. When the tide's out I can see the screws on the ships. "
+                           "Let the lower one to somebody off the train. Please don't charge them for the view.\n\n"
+                           "Anton"),
+                   weight=0., value=0, model="models/props_c17/paper01.mdl"))
+    event(p, "ls_tide", "when", flag("ls_letter_found"), needs=[carrying("c27_fold")])
     # Each invitation has a source. Apply it to the brush state on
     # first issue and also when returning to a saved copy of this BSP.
     for door, latch in (("ls_dorm", "ls_key"), ("ls_malin", "ls_invited")):
@@ -858,7 +869,7 @@ def dining_room(p):
 def two_knocks(p):
     q = model.Quest(LOOP)
     q.title = en("Two Knocks")
-    q.desc = en("The names on the back of the delivery book are private. One belongs to a woman on Canal Nine.")
+    q.desc = en("Malin lives on Canal Nine. Her address is on a list that shouldn't be in circulation.")
     visit = model.Stage()
     visit.title = en("The gallery")
     visit.desc = en("Use the brass plate by the red door facing the courtyard. Malin used to repair electrical relays.")
@@ -870,8 +881,8 @@ def two_knocks(p):
     p.quests.append(q)
     p.items.append(rpgdata.ItemDef(id=WIRE, base="generic", category="misc", name=en("Rewound relay"),
                    desc=en("One minute to each line. Fits the middle contactor on the pump switchboard."),
-                   weight=.3, value=0, model="models/props_lab/tpplug.mdl", quest=True))
-    for clue in ("sq_found", "sq_ring", "pw_address"):
+                   weight=.3, value=4, model="models/props_lab/tpplug.mdl"))
+    for clue in ("sq_found", "sq_ring", "pw_address", "ls_letter_found"):
         event(p, "ls_lead_"+clue, "when", flag("ls_signal"), action("quest_start", quest=LOOP),
               needs=[is_set(clue), is_set("ls_signal", False)])
     # The plate can be pressed first as an experiment. A stranger
@@ -972,7 +983,7 @@ def cold_tap(p):
     # before hearing Emil's explanation.
     p.items.append(rpgdata.ItemDef(id=PATCH, base="generic", category="misc", name=en("Timer pinion"),
                    desc=en("A six-tooth gear wrapped in oil paper. Fits the timer on the middle contactor."),
-                   weight=.1, value=0, model="models/props_wasteland/gear02.mdl", quest=True))
+                   weight=.1, value=2, model="models/props_wasteland/gear02.mdl"))
     place(p, PUMP, 21, "item", (578, 324, -83), 0, name="pw_pinion", classname=PATCH,
           conditions=[is_set("pw_spare", False), is_set("pw_set", False)])
     event(p, "pw_spare", "when", flag("pw_spare"), where=PUMP, needs=[carrying(PATCH)])
@@ -1008,7 +1019,11 @@ def cold_tap(p):
           where=PUMP, needs=[is_set("pw_bleed"), is_set("pw_ready", False),
                              action("alive", target=EMIL, **{"not": True}), action("zone", name="pw_desk")])
     pending = [is_set("pw_set", False), is_set("pw_ready"), is_set("pw_bleed")]
+    # Evaluate this first so the event that starts a line cannot
+    # immediately print a second message saying the board is locked.
     for tag in ("yard", "tie", "riser"):
+        event(p, "pw_held_"+tag, "use", journal("The interlock is in. The lit circuit is carrying the load."),
+              where=PUMP, target="pw_"+tag, needs=[is_set("pw_set")], once=False)
         event(p, "pw_locked_"+tag, "use", flag("pw_asked"), journal("Locked out. Check the intake and the duty office."),
               where=PUMP, target="pw_"+tag, needs=[is_set("pw_ready", False)], once=False)
 

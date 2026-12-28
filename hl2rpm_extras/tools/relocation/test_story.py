@@ -398,10 +398,26 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("ls_dorm_key"))
         self.assertEqual(self.s.items[west.BUNK], 0)
 
+    def test_letter_is_an_independent_lead(self):
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_unknown"))
+        self.assertFalse(self.fire("ls_reply"))
+        self.s.items["c27_fold"] = 1
+        self.assertTrue(self.fire("ls_tide"))
+        self.s.items["c27_fold"] = 0
+        self.assertTrue(self.fire("ls_lead_ls_letter_found"))
+        self.assertTrue(self.fire("ls_reply"))
+        self.assertNotIn("pw_asked", self.s.flags)
+        self.assertNotIn("sq_found", self.s.flags)
+        self.assertTrue(self.fire("ls_visit"))
+        self.assertFalse(self.fire("ls_tide"))
+
     def test_yard_cuts_supply(self):
         self.bleed()
         self.choose(west.EMIL, 19, 20)
+        self.assertFalse(self.fire("pw_held_yard"))
         self.assertTrue(self.fire("pw_feed_yard"))
+        self.assertTrue(self.fire("pw_held_tie"))
         self.assertNotIn("pw_house", self.s.flags)
         self.s.map = west.NINE
         self.assertTrue(self.fire("n9_cut"))
