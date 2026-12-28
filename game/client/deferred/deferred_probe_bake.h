@@ -1,0 +1,15 @@
+// A development capture uses the actual main Deferred view, including VRAD,
+// the clock, cascades and the sky. Only armed views can incur a readback.
+#ifndef MERIDIAN_DEFERRED_PROBE_BAKE_H
+#define MERIDIAN_DEFERRED_PROBE_BAKE_H
+#ifdef _WIN32
+#pragma once
+#endif
+
+class CViewSetup;
+class ITexture;
+
+bool DeferredProbe_BeginFace( CViewSetup &view, bool hdr );
+void DeferredProbe_ReadFace( ITexture *pScene );
+
+#endif

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from story import make_project
-from stage_campaign import check_graph, assemble, menu_startup, check_routes
+from stage_campaign import check_graph, assemble, menu_startup, check_routes, preview_profile
 from doorways import atlas
 from world.meridian_cells import manifest
 
@@ -78,6 +78,18 @@ class PlaythroughTest(unittest.TestCase):
             self.assertNotEqual(broken, live)
             with self.assertRaises(ValueError):
                 check_routes(maps, broken)
+
+    def test_only_complete_deferred_bakes_enable_timed_probes(self):
+        base = (b"// r_deferred_pcc 1\r\nr_deferred_pcc_debug 0\r\n"
+                b"r_deferred_pcc 1 // local\r\nr_deferred_ibl_local_cubemap 1\r\n")
+        for modes in ([], [None], ["forwardplus"], ["deferred", None], ["deferred", "forwardplus"]):
+            self.assertEqual(preview_profile(base, modes), base)
+        self.assertEqual(preview_profile(base, ["deferred"] * 6),
+                         base.replace(b"1 // local", b"2 // local"))
+        self.assertEqual(preview_profile(b"r_deferred_pcc 1\n", ["deferred"]), b"r_deferred_pcc 2\n")
+        for bad in (b"", base * 2):
+            with self.assertRaises(ValueError):
+                preview_profile(bad, ["deferred"])
 
     def test_keep_previous_save_tree(self):
         with tempfile.TemporaryDirectory() as root:

@@ -38,6 +38,58 @@ def bsp(directory, filename, textures, entity=b"station", ldr=b"light"):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_deferred_route_keeps_presence_and_all_five_hours(self):
+        import light_campaign as light
+        points = [(14, -5, 32), (-7, 71, 241)]
+        tour = light.deferred_route(points)
+        steps = meridian.steps(tour)
+        self.assertEqual(len(steps), 1+5*(1+len(points)))
+        self.assertIn("r_deferred_ibl_local_cubemap 0", steps[0][1])
+        self.assertIn("mat_queue_mode 0", steps[0][1])
+        self.assertIn("r_deferred_aa 0", steps[0][1])
+        self.assertIn("r_drawothermodels 0", steps[0][1])
+        self.assertIn("r_weather_cloud_cache 1", steps[0][1])
+        self.assertIn("r_weather_cloud_temporal 0", steps[0][1])
+        self.assertIn("setpos 14 -5 -32;", steps[2][1])
+        self.assertIn("r_deferred_capture_probe -7 71 241 0", steps[3][1])
+        self.assertIn("sv_weather overcast 0;sv_timecycle_set_time 12", steps[-3][1])
+        self.assertIn("r_deferred_capture_probe -7 71 241 4", steps[-1][1])
+        for bad in ([], points*2):
+            with self.assertRaises(ValueError):
+                light.deferred_route(bad)
+
+    def test_capture_requires_success_for_each_face_set_at_the_right_slot(self):
+        import light_campaign as light
+        points = [(-71, 52, -8)]
+        done = [f"[pcc-bake] saved -71 52 -8 slot {n} samples 9" for n in range(5)]
+        light.check_deferred_captures("\n".join(done), points)
+        for bad in (done[:4], done+[done[1]], done[:4]+[done[1]],
+                    [k.replace("samples 9", "samples 1") for k in done],
+                    [k.replace("saved", "failed") for k in done]):
+            with self.assertRaises(ValueError):
+                light.check_deferred_captures("\n".join(bad), points)
+
+    def test_published_slots_come_from_the_current_capture(self):
+        import light_campaign as light
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            level = Map(bsp(tmp, "source", {}))
+            work = root / "run"
+            out = root / "out"
+            files = meridian.timed_paths(level.path)
+            for idx, rel in enumerate(files):
+                p = work / "hl2rpm" / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(bytes([idx]))
+            with patch.object(light, "validate_cube", return_value=[.5]*6) as validate:
+                result = light.store_probes(out, level, work, "deferred")
+            self.assertEqual(result["renderer"], "deferred")
+            self.assertEqual(validate.call_count, len(files))
+            for idx, rel in enumerate(files):
+                self.assertEqual((out / rel).read_bytes(), bytes([idx]))
+                self.assertEqual(result["textures"][rel.as_posix()]["sha256"], sha(bytes([idx])))
+
     def test_faces(self):
         for hdr in (False, True):
             payload = vtf(hdr)

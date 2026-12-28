@@ -63,13 +63,27 @@ pair in isolation with `meridian.py` by passing both `--bsp` and
 
 ### Optional time-of-day reflections
 
-Pass `--timed` to `light_campaign.py` for a fourth run. Forward+ reads
-the verified GI grid and captures five 128 px HDR cubemaps at every
-probe. This adds about 5.8 MiB per probe on disk. The staging tool
-includes the exact files listed in the verified lighting build. Keep
-the material paths relative to the game directory. To test just this
-map, pass `--timed "$out/lit/c27_station"` to `meridian.py` alongside
-its matching `--bsp` and `--fpgi`.
+For a Meridian campaign, add `--deferred-probes` to `light_campaign.py`.
+After baking both BSP versions and the GI grid, the tool schedules
+one more launch of the game. The renderer looks in six directions
+at every env_cubemap at midnight, dawn, clear noon, dusk and overcast
+noon. Each face uses the middle 384 × 384 pixels of a 640 × 480
+view. It averages 3 × 3 linear samples per texel before GGX filtering.
+The resulting 128 px FP16 files use about 5.8 MiB per probe on disk.
+
+This run needs the matching client DLL. It uses a private map folder,
+synchronous rendering, no player model or local reflections, and a
+high-quality cloud sweep. Its timing includes graphics readback and
+disk writes. Use a separate play run for performance figures. The tool
+rejects missing captures, wrong slot order or resolution and stale
+input files. The original `--timed` path remains available for a
+Forward+ comparison. Select only one of these two build options.
+
+When all staged BSPs have verified Deferred captures, the new preview
+starts in timed mode. Mixed and ordinary builds keep the original
+profile. The graphics menu can change local reflections as usual.
+For individual tests, pass `--timed "$out/lit/c27_station"` to
+`meridian.py` with the matching `--bsp` and `--fpgi`.
 
 In Deferred set `r_deferred_ibl_local_cubemap 1` and `r_deferred_pcc 2`.
 Check `r_deferred_probe_info` after rendering the next frame. The first
@@ -321,9 +335,11 @@ simulate an arrival but the game must verify the route and clearance.
   Return without visiting the pump room and verify she cannot sell a
   second relay.
 * Hand the book in intact in another run. Check the patrol and compare
-  the tag, bluff and informant routes. Repeat after alerting Lev. A
-  message should be left by the door instead of the patrol. Check both
-  loading an existing house snapshot and the first arrival.
+  the tag, bluff and informant routes. Alert Lev before the visit or
+  after a successful bluff. Check for a message by the door, read it
+  at the plate and ask Lev where Malin went. After a positive
+  identification only the other households can still be warned.
+  Save and restore on both paths. See [the play checks](canal-check.md).
 
 ### Cold Tap
 

@@ -165,6 +165,18 @@ def menu_startup(contents):
                     if line.strip().lower() != b"startupmenu")
 
 
+def preview_profile(contents, renderers):
+    """Select the existing time-of-day mode for a fully baked campaign."""
+    modes = set(renderers)
+    if modes != {"deferred"}:
+        return contents
+    updated, count = re.subn(rb"(?m)^r_deferred_pcc[ \t]+1(?=[ \t]*(?:\r?$|//))",
+                             b"r_deferred_pcc 2", contents)
+    if count != 1:
+        raise ValueError("Expected a single BSP probe setting in the base profile")
+    return updated
+
+
 def assemble(mod, sdk, stage, story, compiled, lit, out):
     if out.exists():
         raise FileExistsError(f"Use a new preview folder, existing saves are kept in {out}")
@@ -173,6 +185,9 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
     if not (sdk / "hl2_win64.exe").is_file():
         raise FileNotFoundError(sdk / "hl2_win64.exe")
     files = collect(stage, story, compiled, lit)
+    # collect() has already verified the hashes of each slot, BSP and grid.
+    probes = [json.loads((lit / key.stem / "lighting.json").read_bytes()).get("timed", {}).get("renderer")
+              for key in files if key.parent == Path("maps") and key.suffix == ".bsp"]
     files.update(meridian.bootstrap_files(mod))
     for rel in ("cfg/valve.rc", "cfg/skill_manifest.cfg", "cfg/skill.cfg", "cfg/skill_episodic.cfg"):
         if Path(rel) not in files:
@@ -189,6 +204,9 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
             expected = source.read_bytes()
             if key == Path("cfg/valve.rc"):
                 expected = menu_startup(expected)
+                dst.write_bytes(expected)
+            elif key == Path("cfg/meridian_960m.cfg"):
+                expected = preview_profile(expected, probes)
                 dst.write_bytes(expected)
             else:
                 shutil.copy2(source, dst)

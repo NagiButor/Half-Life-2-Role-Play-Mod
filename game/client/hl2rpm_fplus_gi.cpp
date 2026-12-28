@@ -36,6 +36,8 @@
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_map_lighting.h"
 #include "deferred/deferred_occlusion.h"
+#include "deferred/deferred_probe_bake.h"
+#include "timecycle/env_timecycle.h"
 
 #include "bspfile.h"
 #include "filesystem.h"
@@ -2163,8 +2165,38 @@ static bool ParseCubemapCoordsFromName( const char *pszEnvmap, int &outX, int &o
 	return true;
 }
 
+// ---------------------------------------------------------------------------
+// Offline Deferred reflection capture. A single set of six faces is recorded
+// at a fixed time. The caller controls the clock and keeps the player near
+// the probe for network visibility. There is no second scene render.
+// ---------------------------------------------------------------------------
+static const QAngle s_ProbeAngles[6] =
+{
+	QAngle( 0, 0, 0 ), QAngle( 0, 180, 0 ), QAngle( 0, 90, 0 ),
+	QAngle( 0, -90, 0 ), QAngle( -90, 0, 0 ), QAngle( 90, 0, 0 )
+};
+
+struct DeferredCubeCapture
+{
+	int index, slot, face, settle, side, x, y;
+	CUtlVector< Vector > faces[6];
+	CUtlVector< uint16 > pixels;
+
+	DeferredCubeCapture() : index( -1 ), slot( 0 ), face( 0 ), settle( 0 ), side( 0 ), x( 0 ), y( 0 ) {}
+	void Cancel()
+	{
+		index = -1;
+		for ( int n = 0; n < 6; ++n )
+			faces[n].Purge();
+		pixels.Purge();
+	}
+};
+
+static DeferredCubeCapture s_DeferredCapture;
+
 static void ReleasePCCProbes()
 {
+	s_DeferredCapture.Cancel();
 	for ( int i = 0; i < s_PCCProbes.Count(); ++i )
 	{
 		for ( int k = 0; k < FPLUS_PCC_TOD_SLOTS; ++k )
@@ -2464,7 +2496,7 @@ static inline Vector D3D9CubemapDir( int iFace, float s, float t )
 
 // Sample captured camera faces (6 x NxN linear RGB, matching CEnvProbeViewDeferred QAngles):
 //   0:+X (0,0,0), 1:-X (0,180,0), 2:+Y (0,90,0), 3:-Y (0,-90,0), 4:+Z (-90,0,0), 5:-Z (90,0,0)
-static Vector SampleLinearCamCube( const Vector *const pFaces[6], int nSize, const Vector &d )
+static Vector SampleLinearCamCube( const Vector *const pFaces[6], int nSize, const Vector &d, bool centres )
 {
 	const float ax = fabsf( d.x ), ay = fabsf( d.y ), az = fabsf( d.z );
 	int iFace = 0;
@@ -2489,8 +2521,14 @@ static Vector SampleLinearCamCube( const Vector *const pFaces[6], int nSize, con
 		else               { iFace = 5; u = 0.5f - d.y * inv; v = 0.5f - d.x * inv; }
 	}
 
-	const float fx = clamp( u, 0.0f, 1.0f ) * (float)( nSize - 1 );
-	const float fy = clamp( v, 0.0f, 1.0f ) * (float)( nSize - 1 );
+	// A Deferred pixel at (i + 0.5) / N is already centred on texel i.
+	// Scaling by N - 1 a second time pulls the two faces apart by up to
+	// one texel and blurs features near the edges. Keep the original
+	// Forward+ sampler for the legacy capture path.
+	const float span = centres ? (float)nSize : (float)( nSize - 1 );
+	const float offset = centres ? -0.5f : 0.0f;
+	const float fx = clamp( u * span + offset, 0.0f, (float)( nSize - 1 ) );
+	const float fy = clamp( v * span + offset, 0.0f, (float)( nSize - 1 ) );
 	const int x0 = clamp( (int)fx, 0, nSize - 1 );
 	const int y0 = clamp( (int)fy, 0, nSize - 1 );
 	const int x1 = Min( x0 + 1, nSize - 1 );
@@ -2527,9 +2565,11 @@ static inline void BuildONBFrisvad( const Vector &N, Vector &T, Vector &B )
 	B.Init( b, s + N.y * N.y * a, -N.y );
 }
 
-// Prefilters 6 captured 128x128 RGBA8888 faces into GGX mips 0..7 and saves VTF to disk.
+// Both capture paths feed the same GGX filter. Deferred passes linear RGB
+// directly. Forward+ supplies 8-bit faces and the inverse capture exposure.
 // flInvCaptureTone = 1.0 / flCaptureTone recovers true scene-linear HDR radiance from fixed-exposure RT capture.
-static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot, const unsigned char *pCapturedRGBA[6], float flInvCaptureTone )
+static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot, const unsigned char *pCapturedRGBA[6], float flInvCaptureTone,
+	const Vector *const *pLinear = NULL )
 {
 	if ( !g_pFullFileSystem || !s_szCurrentMapName[0] )
 		return false;
@@ -2544,9 +2584,14 @@ static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot,
 	for ( int f = 0; f < 6; ++f )
 	{
 		pyr[0][f].SetCount( 128 * 128 );
-		const unsigned char *pSrc = pCapturedRGBA[f];
+		const unsigned char *pSrc = pCapturedRGBA ? pCapturedRGBA[f] : NULL;
 		for ( int i = 0; i < 128 * 128; ++i )
 		{
+			if ( pLinear )
+			{
+				pyr[0][f][i] = pLinear[f][i];
+				continue;
+			}
 			pyr[0][f][i].Init(
 				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 0 ] ) * flInvCaptureTone ),
 				SanitizeCubemapLinear( SRGBByteToLin( pSrc[ i * 4 + 1 ] ) * flInvCaptureTone ),
@@ -2674,7 +2719,7 @@ static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot,
 					Vector col;
 					if ( iMip == 0 || nValidSamples == 0 )
 					{
-						col = SampleLinearCamCube( pPyrPtrs[0], 128, N );
+						col = SampleLinearCamCube( pPyrPtrs[0], kPCCCubeRes, N, pLinear != NULL );
 						if ( iMip == 0 )
 						{
 							vecReflAccum += col;
@@ -2694,7 +2739,7 @@ static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot,
 							const float hy = T.y * gs.hx + B.y * gs.hy + N.y * gs.hz;
 							const float hz = T.z * gs.hx + B.z * gs.hy + N.z * gs.hz;
 							const Vector L( hx * gs.twoHz - N.x, hy * gs.twoHz - N.y, hz * gs.twoHz - N.z );
-							accum += SampleLinearCamCube( pSrcCube, nSrcN, L ) * gs.w;
+							accum += SampleLinearCamCube( pSrcCube, nSrcN, L, pLinear != NULL ) * gs.w;
 						}
 						col = accum * flInvTotalW;
 					}
@@ -2772,9 +2817,152 @@ static bool PrefilterAndWriteCubemapVTF( const PCCProbeRuntime_t &pr, int iSlot,
 		Warning( "[HL2RPM Forward+ PCC] Failed to write '%s'.\n", szDiskPath );
 		return false;
 	}
-	g_pFullFileSystem->Write( outBuf.Base(), outBuf.TellPut(), fh );
+	const int written = g_pFullFileSystem->Write( outBuf.Base(), outBuf.TellPut(), fh );
 	g_pFullFileSystem->Close( fh );
+	return written == outBuf.TellPut();
+}
+
+CON_COMMAND_F( r_deferred_capture_probe, "Offline linear HDR cubemap. x y z slot (0..4), or cancel.", FCVAR_CHEAT )
+{
+	DeferredCubeCapture &c = s_DeferredCapture;
+	if ( args.ArgC() == 2 && !Q_stricmp( args[1], "cancel" ) )
+	{
+		c.Cancel();
+		return;
+	}
+	if ( args.ArgC() != 5 || !engine->IsInGame() || !GetDeferredManager() ||
+		!GetDeferredManager()->IsDeferredRenderingEnabled() || s_GIBake.ePhase != GIBAKE_IDLE ||
+		s_PCCBake.bActive || c.index >= 0 )
+	{
+		Warning( "[pcc-bake] Need an idle Deferred view and x y z slot.\n" );
+		return;
+	}
+	int values[4];
+	for ( int k = 0; k < 4; ++k )
+	{
+		char *end = NULL;
+		const long n = strtol( args[k+1], &end, 10 );
+		if ( !end || *end || end == args[k+1] || n < -32768 || n > 32768 )
+		{
+			Warning( "[pcc-bake] Invalid probe coordinates or slot.\n" );
+			return;
+		}
+		values[k] = (int)n;
+	}
+	if ( values[3] < 0 || values[3] >= FPLUS_PCC_TOD_SLOTS )
+		return;
+	for ( int i = 0; i < s_PCCProbes.Count(); ++i )
+	{
+		const ForwardPlus_PCCProbe_t &p = s_PCCProbes[i].info;
+		if ( p.ix == values[0] && p.iy == values[1] && p.iz == values[2] )
+		{
+			c.index = i;
+			c.slot = values[3];
+			c.face = 0;
+			c.settle = 5;
+			return;
+		}
+	}
+	Warning( "[pcc-bake] No env_cubemap at requested coordinates.\n" );
+}
+
+bool DeferredProbe_BeginFace( CViewSetup &view, bool hdr )
+{
+	DeferredCubeCapture &c = s_DeferredCapture;
+	if ( c.index < 0 )
+		return false;
+	static ConVarRef local( "r_deferred_ibl_local_cubemap" );
+	static ConVarRef aa( "r_deferred_aa" );
+	static ConVarRef actors( "r_drawothermodels", true );
+	CMatRenderContextPtr ctx( materials );
+	c.side = Min( 4, Min( view.width, view.height ) / kPCCCubeRes ) * kPCCCubeRes;
+	if ( !hdr || c.side < kPCCCubeRes || ctx->GetCallQueue() || c.index >= s_PCCProbes.Count() ||
+		local.GetBool() || aa.GetInt() >= 3 || !actors.IsValid() || actors.GetInt() != 0 || s_PCCBake.bActive )
+	{
+		Warning( "[pcc-bake] Use FP16 Deferred, mat_queue_mode 0, r_drawothermodels 0, no local IBL and no temporal AA.\n" );
+		c.Cancel();
+		return false;
+	}
+
+	// The centre square spans exactly 90 degrees. The guard band keeps
+	// screen-space filters and culling off the six final face borders.
+	c.x = ( view.width - c.side ) / 2;
+	c.y = ( view.height - c.side ) / 2;
+	view.origin = s_PCCProbes[c.index].info.vecOrigin;
+	view.angles = s_ProbeAngles[c.face];
+	view.fov = RAD2DEG( 2.0f * atanf( (float)view.width / c.side ) );
+	view.m_flAspectRatio = (float)view.width / view.height;
+	view.m_bOrtho = false;
+	view.m_bOffCenter = false;
+	view.zNear = 2.0f;
 	return true;
+}
+
+void DeferredProbe_ReadFace( ITexture *pScene )
+{
+	DeferredCubeCapture &c = s_DeferredCapture;
+	if ( c.index < 0 )
+		return;
+	if ( c.settle > 0 )
+	{
+		--c.settle;
+		return;
+	}
+	CMatRenderContextPtr ctx( materials );
+	if ( !pScene || ctx->GetCallQueue() || pScene->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F ||
+		c.x + c.side > pScene->GetActualWidth() || c.y + c.side > pScene->GetActualHeight() )
+	{
+		Warning( "[pcc-bake] Missing linear HDR target or graphics context.\n" );
+		c.Cancel();
+		return;
+	}
+
+	CEnvTimecycle *clock = GetTimecycle();
+	const float hours = clock ? fabsf( clock->GetTimeOfDayHours() - s_PCCSlotHours[c.slot] ) : 12.0f;
+	if ( Min( hours, fabsf( 24.0f - hours ) ) > 0.10f )
+	{
+		Warning( "[pcc-bake] Wrong time for slot %d.\n", c.slot );
+		c.Cancel();
+		return;
+	}
+
+	c.pixels.SetCount( c.side * c.side * 4 );
+	ctx->PushRenderTargetAndViewport( pScene );
+	ctx->ReadPixels( c.x, c.y, c.side, c.side, (unsigned char *)c.pixels.Base(), IMAGE_FORMAT_RGBA16161616F );
+	ctx->PopRenderTargetAndViewport();
+	ctx.SafeRelease();
+
+	const int taps = c.side / kPCCCubeRes;
+	const float weight = 1.0f / ( taps * taps );
+	CUtlVector< Vector > &face = c.faces[c.face];
+	face.SetCount( kPCCCubeRes * kPCCCubeRes );
+	for ( int y = 0; y < kPCCCubeRes; ++y )
+		for ( int x = 0; x < kPCCCubeRes; ++x )
+		{
+			Vector sum( 0, 0, 0 );
+			for ( int j = 0; j < taps; ++j )
+			{
+				const uint16 *src = c.pixels.Base() + 4 * ( ( y * taps + j ) * c.side + x * taps );
+				for ( int i = 0; i < taps; ++i, src += 4 )
+					for ( int k = 0; k < 3; ++k )
+						sum[k] += SanitizeCubemapLinear( HalfToFloat( src[k] ) );
+			}
+			face[y * kPCCCubeRes + x] = sum * weight;
+		}
+
+	if ( ++c.face < 6 )
+	{
+		c.settle = 2;
+		return;
+	}
+	const Vector *samples[6];
+	for ( int f = 0; f < 6; ++f )
+		samples[f] = c.faces[f].Base();
+	const PCCProbeRuntime_t &probe = s_PCCProbes[c.index];
+	bool ok = PrefilterAndWriteCubemapVTF( probe, c.slot, NULL, 1.0f, samples );
+	Msg( "[pcc-bake] %s %d %d %d slot %d samples %d\n", ok ? "saved" : "failed",
+		probe.info.ix, probe.info.iy, probe.info.iz, c.slot, taps * taps );
+	c.Cancel();
 }
 
 // ---------------------------------------------------------------------------
@@ -2823,16 +3011,6 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 	// Suppress envmap reflections during capture so zero recursive feedback!
 	s_bIsCapturingCubemapNow = true;
 
-	static const QAngle s_FaceAngles[6] =
-	{
-		QAngle(   0.0f,   0.0f, 0.0f ), // 0: +X
-		QAngle(   0.0f, 180.0f, 0.0f ), // 1: -X
-		QAngle(   0.0f,  90.0f, 0.0f ), // 2: +Y
-		QAngle(   0.0f, -90.0f, 0.0f ), // 3: -Y
-		QAngle( -90.0f,   0.0f, 0.0f ), // 4: +Z
-		QAngle(  90.0f,   0.0f, 0.0f ), // 5: -Z
-	};
-
 	if ( !s_pCubeRenderablesList )
 		s_pCubeRenderablesList = new CClientRenderablesList;
 
@@ -2872,7 +3050,7 @@ void ForwardPlus_RenderCubemapCaptureStep( const CViewSetup &mainView )
 		faceView.zNear = 4.0f;
 		faceView.zFar = 16384.0f;
 		faceView.origin = pr.info.vecOrigin;
-		faceView.angles = s_FaceAngles[f];
+		faceView.angles = s_ProbeAngles[f];
 
 		// Commit per-face Forward+ constants so HL2RPM_FPLUS_SKY + FPLUS_BRUSH/MODEL match this face & ToD!
 		if ( pExt )

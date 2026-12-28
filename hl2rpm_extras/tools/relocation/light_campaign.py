@@ -156,6 +156,68 @@ def check_log(log, level, count):
         raise ValueError("Not all env_cubemap locations were captured")
 
 
+# Hours match the original on-disk slot order and PCCCycle::Select.
+PCC_STATES = ((0, "clear"), (5.5, "clear"), (12, "clear"), (18.25, "clear"), (12, "overcast"))
+
+
+def deferred_route(positions, seconds=1.5):
+    """Capture static scenes from the main Deferred view in a clean sandbox."""
+    points = list(positions)
+    if not points or len(points) != len(set(points)):
+        raise ValueError("Need unique env_cubemap positions")
+    if not 1 <= seconds <= 10:
+        raise ValueError("Use 1 to 10 seconds per probe")
+    steps = [
+        "|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 125;noclip;god;notarget;"
+        "sv_weather_auto 0;sv_timecycle_set_speed 0;r_drawothermodels 0;r_drawparticles 0;mat_queue_mode 0;"
+        "r_hl2rpm_renderscale 1;r_deferred_aa 0;r_deferred_taau 0;r_deferred_pcc 0;"
+        "r_deferred_ibl_local_cubemap 0;r_deferred_env_probe 0;r_deferred_reflections 0;r_deferred_glass_ssr 0;"
+        "r_weather_sunshafts 0;r_weather_puddles 0;r_weather_wetness 0;r_deferred_skyvis_frames 1;"
+        # A facing-dependent fallback bakes soft dots and mismatched cloud edges.
+        # Reuse a single high-resolution sky through the six rotations.
+        "r_csm_static_reuse 0;r_weather_cloud_cache 1;r_weather_clouds 3;r_weather_cloud_budget 0;"
+        "r_weather_cloud_wind_scale 0;r_weather_cloud_parallax 1;r_weather_godrays 0;"
+        "r_weather_cloud_cache_frames 2;r_weather_cloud_temporal 0;r_hl2rpm_dof 0;"
+        f"cl_weather_tour_step {seconds}",
+    ]
+    for slot, (hour, weather) in enumerate(PCC_STATES):
+        steps.append(f"shot|sv_weather {weather} 0;sv_timecycle_set_time {hour};echo BENCH_light{slot}")
+        for i, (x, y, z) in enumerate(points):
+            # Keep the player near the probe so server visibility includes local entities.
+            steps.append(f"shot|setpos {x} {y} {z-64};setang 0 0 0;"
+                         f"r_deferred_capture_probe {x} {y} {z} {slot};echo BENCH_cube{slot}_{i}")
+    return "\n".join(steps)+"\n"
+
+
+def check_deferred_captures(log, positions):
+    found = [tuple(map(int, m)) for m in re.findall(
+        r"\[pcc-bake\] saved (-?\d+) (-?\d+) (-?\d+) slot (\d+) samples (\d+)", log)]
+    expected = [(*p, k, 9) for k in range(len(PCC_STATES)) for p in positions]
+    if found != expected:
+        raise ValueError(f"Check Deferred HDR captures. Expected {len(expected)}, recorded {len(found)}.")
+
+
+def deferred_capture(folder, current, cache, launch):
+    points = []
+    for key in current.probes:
+        xyz = key.rsplit("/c", 1)[1]
+        points.append(tuple(map(int, xyz.split("_"))))
+    route = folder / "deferred_probes.txt"
+    route.write_text(deferred_route(points), encoding="ascii")
+    # Use the stable HDR preset and an unqueued material context for the
+    # offline readback. The shipping profile remains queued.
+    overrides = folder / "probe_capture.cfg"
+    base = (meridian.HERE / "meridian_960m.cfg").read_text(encoding="utf-8")
+    overrides.write_text(base+"\nmat_queue_mode 0\nr_deferred_aa 0\nr_deferred_ibl_local_cubemap 0\n"
+                         "r_hl2rpm_renderscale 1\n", encoding="utf-8")
+    run = launch("--mode", "deferred", "--timing-only", "--tour", str(route), "--hdr-level", "2",
+                 "--settings", str(overrides), "--width", "640", "--height", "480", "--fpgi", str(cache))
+    game = run / "hl2rpm"
+    log = (game / "console.log").read_text("latin1")
+    check_deferred_captures(log, points)
+    return store_probes(folder, current, run, "deferred")
+
+
 def timed_capture(folder, current, cache, launch):
     # fplus_bake_pcc advances one capture per game frame. Give the most
     # expensive maps headroom, then require positive completion in the log.
@@ -175,6 +237,11 @@ def timed_capture(folder, current, cache, launch):
     if (f"Loaded 'maps/fpgi/{name}.fpgi'" not in log or
             f"Baked all {count} probes x 5 ToD slots ({5*count} cubemaps)" not in log):
         raise ValueError(f"Incomplete time-of-day capture for {name}")
+    return store_probes(folder, current, run, "forwardplus")
+
+
+def store_probes(folder, current, run, renderer):
+    game = run / "hl2rpm"
     rows = {}
     for path in meridian.timed_paths(current.path):
         source = game / path
@@ -183,11 +250,12 @@ def timed_capture(folder, current, cache, launch):
         rows[path.as_posix()] = dict(sha256=sha(data), peaks=peaks)
         (folder / path).parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(source, folder / path)
-    print(f"{name} {len(rows)} time-of-day probes checked", flush=True)
-    return dict(run=run.name, textures=rows)
+    print(f"{current.path.stem} {len(rows)} time-of-day probes checked", flush=True)
+    return dict(run=run.name, renderer=renderer, textures=rows)
 
 
-def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timed=False, timeout=900):
+def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timed=False, deferred_probes=False, timeout=900):
+    timed = timed or deferred_probes
     if timed and not gi:
         raise ValueError("Time-of-day captures require a GI bake")
     # Each pass gets private config, maps, materials and save directories.
@@ -226,7 +294,8 @@ def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timed=False, timeout=900
         report["gi"] = dict(run=run.name, sha256=sha(cache.read_bytes()),
                             grid=meridian.check_fpgi(cache, current.path))
     if timed:
-        report["timed"] = timed_capture(folder, current, cache, launch)
+        capture = deferred_capture if deferred_probes else timed_capture
+        report["timed"] = capture(folder, current, cache, launch)
     if sha(bsp.read_bytes()) != original.sha:
         raise RuntimeError(f"{bsp} changed while baking")
     staging = folder / "pending"
@@ -251,14 +320,18 @@ def main():
     parser.add_argument("--sdk", type=Path, help="Source SDK Base 2013 Multiplayer directory")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--reflections-only", action="store_true", help="Skip the time-of-day GI pass")
-    parser.add_argument("--timed", action="store_true", help="Bake five time-of-day HDR reflections per probe")
+    reflections = parser.add_mutually_exclusive_group()
+    reflections.add_argument("--timed", action="store_true", help="Bake five Forward+ HDR reflections per probe")
+    reflections.add_argument("--deferred-probes", action="store_true",
+                             help="Capture five time-of-day reflections directly from linear Deferred HDR")
     args = parser.parse_args()
     for path in args.bsp:
         if path.suffix.lower() != ".bsp" or not re.fullmatch("c27_[a-z0-9_]+", path.stem):
             parser.error(f"Expected a campaign BSP, got {path}")
         folder = args.out.resolve() / path.stem
         light_map(path.resolve(), folder, args.mod, args.stage, args.sdk,
-                  gi=not args.reflections_only, timed=args.timed, timeout=args.timeout)
+                  gi=not args.reflections_only, timed=args.timed, deferred_probes=args.deferred_probes,
+                  timeout=args.timeout)
         print(f"Checked {folder / 'maps' / path.name}", flush=True)
 
 

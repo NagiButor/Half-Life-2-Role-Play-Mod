@@ -46,6 +46,7 @@
 #include "deferred/deferred_worldmesh.h"
 #include "deferred/deferred_shadow_receiver.h"
 #include "deferred/deferred_map_lighting.h"
+#include "deferred/deferred_probe_bake.h"
 #include "deferred/deferred_occlusion.h"
 #include "deferred/deferred_gpuprof.h"
 #include "deferred/deferred_shadowcache.h"
@@ -8460,9 +8461,11 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		}
 	}
 
+	const bool bProbeCapture = bProfFrame && !saveRenderTarget && !building_cubemaps.GetBool() &&
+		DeferredProbe_BeginFace( worldView, bHDRScene );
 	CLightingEditor *pLightEditor = GetLightingEditor();
 
-	if ( pLightEditor->IsEditorActive() && !building_cubemaps.GetBool() )
+	if ( !bProbeCapture && pLightEditor->IsEditorActive() && !building_cubemaps.GetBool() )
 		pLightEditor->GetEditorView( &worldView.origin, &worldView.angles );
 	else
 		pLightEditor->SetEditorView( &worldView.origin, &worldView.angles );
@@ -8640,6 +8643,8 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 	// 0.5) Linear FP16 HDR Temporal Anti-Aliasing (TAA: Halton jitter + Catmull-Rom + YCoCg variance clip)
 	//      Runs BEFORE Bloom & Tonemapping to eliminate geometric + specular aliasing & shimmer in HDR!
 	const bool bAllowPost = bProfFrame && !building_cubemaps.GetBool() && worldView.m_bDoBloomAndToneMapping;
+	if ( bProbeCapture )
+		DeferredProbe_ReadFace( pSceneRT );
 	ITexture *pPostSceneRT = pSceneRT;
 	bool bTAARan = false;
 	if ( bAllowPost && bWantTAA && pSceneRT )
