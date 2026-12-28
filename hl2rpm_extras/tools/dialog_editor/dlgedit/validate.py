@@ -73,6 +73,7 @@ def validate(project, mapindex=None, check_files=True):
         # reachability
         reach = set()
         stack = [npc.start_node]
+        stack.extend(n.id for n in npc.nodes if n.greeting)
         r = npc.returning
         if r.enabled():
             stack.append(npc.returning_target())
@@ -119,6 +120,8 @@ def validate(project, mapindex=None, check_files=True):
                         add("warning" if o.text else "error", npc, ow, "%s: нет текста (%s)" % (label, _lname(lg)))
                     elif len(tx.encode("utf-8")) > 255:
                         add("error", npc, ow, "%s (%s): %d байт, игра обрежет до 255" % (label, _lname(lg), len(tx.encode("utf-8"))))
+                if o.check and o.fail_next != -1 and o.fail_next not in ids:
+                    add("error", npc, ow, "%s ведёт при провале проверки на несуществующую реплику #%d" % (label, o.fail_next))
                 if o.next != -1 and o.next not in ids:
                     add("error", npc, ow, "%s ведёт на несуществующую #%d" % (label, o.next))
                 if not o.leads_somewhere():

@@ -9,6 +9,7 @@
 #include <KeyValues.h>
 // Use shared choreo loader to measure .vcd duration
 #include "choreoscene.h"
+#include "choreoactor.h"
 
 // BlockingLoadScene is defined in the shared SceneCache implementation; declare here.
 extern CChoreoScene *BlockingLoadScene( const char *filename );
@@ -21,6 +22,7 @@ extern void RPMTalkGesture_OnLine( CBaseEntity *pSpeaker, const char *pszText, f
 #include "ai_basenpc.h"
 // Scene helpers (InstancedScriptedScene, etc.)
 #include "sceneentity.h"
+#include "recipientfilter.h"
 #include "quest_system.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_rpg.h"
@@ -485,6 +487,7 @@ namespace DialogDefinitions
         outNode.autoClose = IsTrueString(pNodeKV->GetString("end", "0")) || IsTrueString(pNodeKV->GetString("close", "0")) ||
             IsTrueString(pNodeKV->GetString("auto_close", "0"));
 #if defined( GAME_DLL )
+        outNode.pGreeting = RPMLogic::Keep(pNodeKV->FindKey("greeting"), RPMLogic::POOL_DIALOGS);
         outNode.pActions = RPMLogic::Keep(pNodeKV->FindKey("actions"), RPMLogic::POOL_DIALOGS);
 #endif
 
@@ -576,6 +579,7 @@ namespace DialogDefinitions
             pNode->autoNextId = -1;
             pNode->autoClose = false;
             pNode->spoils = false;
+            pNode->pGreeting = NULL;
             pNode->pActions = NULL;
             ParseNodeKV(pNodeKV, *pNode);
             pDialog->nodes.AddToTail(pNode);
@@ -759,6 +763,30 @@ namespace DialogDefinitions
         if (IsEntitySpoiled(dialog->entityName.Get()))
             return;
         int firstNodeId = dialog->startNodeId;
+#if defined( GAME_DLL )
+        // A conditional greeting replaces only the opening of a conversation.
+        // The lowest matching node number wins, including on a repeat visit.
+        // Links chosen in an existing conversation still lead to their own nodes.
+        const DSDialogNode *greeting = NULL;
+        RPMLogic::Ctx_t ctx;
+        ctx.pPlayer = pPlayer;
+        ctx.pSelf = entIndex > 0 ? UTIL_EntityByIndex(entIndex) : NULL;
+        if (!ctx.pSelf)
+            ctx.pSelf = gEntList.FindEntityByName(NULL, dialog->entityName.Get());
+        for (int i = 0; i < dialog->nodes.Count(); ++i)
+        {
+            const DSDialogNode *candidate = dialog->nodes[i];
+            if (candidate && candidate->pGreeting && candidate->pGreeting->GetFirstTrueSubKey()
+                && (!greeting || candidate->id < greeting->id) && RPMLogic::Check(candidate->pGreeting, ctx))
+                greeting = candidate;
+        }
+        if (greeting)
+        {
+            SendDialogNodeToPlayer(pPlayer, dialog, greeting->id, entIndex);
+            return;
+        }
+#endif
+
         // If this entity was already spoken to, allow the dialog to override the first-line
         if (IsEntitySpoken(dialog->entityName.Get()) && dialog->returningLine.Length() > 0)
         {
@@ -1222,7 +1250,16 @@ namespace DialogDefinitions
                     if (pFlexOwner)
                     {
                         EHANDLE hSceneEnt;
-                        InstancedScriptedScene( pFlexOwner, scenefile, &hSceneEnt, 0.0f, false, NULL, false, NULL );
+                        // The dialog panel plays a single-speaker VCD on the client
+                        // for its timing, animation and speech. Keep the server scene
+                        // for AI, face targets and bystanders, without restarting
+                        // CHAN_VOICE on the client that owns this dialog.
+                        CBroadcastNonOwnerRecipientFilter bystanders( pPlayer );
+                        const bool bLocalVoice = pFlexOwner->entindex() == entIndex &&
+                            scene->GetNumActors() == 1 && scene->GetActor( 0 ) &&
+                            !Q_stricmp( scene->GetActor( 0 )->GetName(), dialog->entityName.Get() );
+                        InstancedScriptedScene( pFlexOwner, scenefile, &hSceneEnt, 0.0f, false, NULL, false,
+                            bLocalVoice ? &bystanders : NULL );
                         DevMsg("DialogSystem: instanced server choreo scene '%s' started on owner %p\n", scenefile, pOwner);
                         // original scene pointer is not needed; ensure we don't leak
                         delete scene;

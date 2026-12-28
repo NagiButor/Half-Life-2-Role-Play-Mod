@@ -277,11 +277,14 @@ class Node:
         self.end = False
         self.spoils = False
         self.options = []
+        self.greeting = []           # entry conditions for a contextual greeting
         self.actions = []            # run when the line is shown (Creation Kit logic)
         self.note = ""
 
     def to_dict(self):
         d = {"id": self.id, "pos": [round(self.pos[0], 1), round(self.pos[1], 1)], "line": self.line}
+        if self.greeting:
+            d["greeting"] = self.greeting
         if self.actions:
             d["actions"] = self.actions
         if self.voice:
@@ -317,6 +320,7 @@ class Node:
         n.end = bool(d.get("end", False))
         n.spoils = bool(d.get("spoils", False))
         n.options = [Option.from_dict(o) for o in d.get("options", [])]
+        n.greeting = list(d.get("greeting", []))
         n.actions = list(d.get("actions", []))
         n.note = d.get("note", "")
         return n
@@ -465,6 +469,8 @@ class NPC:
             for o in x.options:
                 if o.next == old:
                     o.next = new
+                if o.fail_next == old:
+                    o.fail_next = new
                 if o.after_next == old:
                     o.after_next = new
         return True
@@ -479,6 +485,8 @@ class NPC:
             for o in x.options:
                 if o.next == nid:
                     o.next = -1
+                if o.fail_next == nid:
+                    o.fail_next = -1
                 if o.after_next == nid:
                     o.after_next = -1
 

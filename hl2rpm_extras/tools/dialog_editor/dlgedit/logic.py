@@ -701,6 +701,7 @@ def iter_logic(project):
     """(where, kind, list) over every condition / action list of the project - kind "cond" / "action"."""
     for npc in project.npcs:
         for n in npc.nodes:
+            yield ("%s #%d" % (npc.targetname, n.id), "cond", getattr(n, "greeting", []))
             yield ("%s #%d" % (npc.targetname, n.id), "action", getattr(n, "actions", []))
             for i, o in enumerate(n.options):
                 w = "%s #%d вариант %d" % (npc.targetname, n.id, i + 1)

@@ -162,6 +162,10 @@ class Simulator:
         if self.spoiled:
             self.current = None
             return None
+        self._sync_in()
+        for node in sorted(npc.nodes, key=lambda n: n.id):
+            if node.greeting and logic.eval_conds(node.greeting, self.state, npc.targetname):
+                return self._send(node.id)
         r = npc.returning
         if self.spoken and r.enabled():
             line = self._text(r.line)

@@ -24,6 +24,8 @@ def successors(n):
     for o in n.options:
         if o.next != -1:
             out.append(o.next)
+        if o.check and o.fail_next != -1:
+            out.append(o.fail_next)
         if o.has_after():
             out.append(o.after_next)
     return [x for x in out if x != -1]
@@ -43,6 +45,7 @@ def _chains(npc):
     by_id = {n.id: n for n in npc.nodes}
     inc = _incoming(npc)
     roots = {npc.start_node}
+    roots.update(n.id for n in npc.nodes if n.greeting)
     if npc.returning.next != -1:
         roots.add(npc.returning.next)
     cont = set()

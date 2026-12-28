@@ -56,6 +56,7 @@ namespace DialogDefinitions
         bool autoClose;
         CUtlString serverSequenceName;
         bool spoils;
+        KeyValues *pGreeting;       // optional entry conditions, owned by POOL_DIALOGS
         KeyValues *pActions;        // HL2RPM: run when the line is shown (RPMLogic::POOL_DIALOGS)
     };
 

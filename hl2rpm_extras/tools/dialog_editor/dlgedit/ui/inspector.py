@@ -491,6 +491,15 @@ class Inspector(QScrollArea):
         gl.addLayout(f)
         lay.addWidget(g)
 
+        g, gl = _group("Начинать разговор с этой реплики")
+        gl.addWidget(hint("Если заданы условия и они выполнены, эта реплика заменит приветствие "
+                          "при первом и повторных разговорах. Из подходящих реплик выбирается "
+                          "реплика с наименьшим номером. Для обычной реплики оставьте список пустым."))
+        entry = LogicList(self.ctx, n.greeting)
+        entry.changed.connect(lambda: self.changed(True))
+        gl.addWidget(entry)
+        lay.addWidget(g)
+
         g, gl = _group("Действия при реплике")
         gl.addWidget(hint("Выполняются, когда NPC говорит эту реплику: выдать предмет, поставить флаг, этап задания… "
                           "«NPC нападает» и подобные — после закрытия окна диалога."))

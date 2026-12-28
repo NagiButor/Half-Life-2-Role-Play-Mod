@@ -355,6 +355,7 @@ class Exporter:
                 b.add("end", "1")
             if n.spoils:
                 b.add("spoils", "1")
+            logic.write_conds(b, "greeting", n.greeting, p)
             logic.write_actions(b, "actions", n.actions, p)
             if n.options:
                 ob = b.add("options")

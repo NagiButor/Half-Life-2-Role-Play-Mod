@@ -74,8 +74,10 @@ namespace RPMLogic
 	{
 		if ( !pPlayer || !pszText || !pszText[0] )
 			return;
+		// A single choice can change several factions while the next line
+		// starts. Keep the text, but don't stack long UI cues over dialogue.
 		engine->ClientCommand( pPlayer->edict(), "ui_toast \"%s\" \"%s\" \"%s\"\n", pszCategory ? pszCategory : "ui",
-			Escape( pszText ).Get(), Escape( pszSound ).Get() );
+			Escape( pszText ).Get(), IsDialogOpen() ? "" : Escape( pszSound ).Get() );
 	}
 
 	void AddXP( CBasePlayer *pPlayer, int xp )

@@ -1129,9 +1129,7 @@ void CQuestSystem::NotifyQuestStateChanged( CBasePlayer *player, const char *que
 	char msg[512];
 	Q_snprintf( msg, sizeof( msg ), "%s%s", prefix, def->title.Get() );
 
-	CUtlString safeMsg = EscapeForQuotedArg(msg);
-	CUtlString safeSound = EscapeForQuotedArg(sound);
-	engine->ClientCommand( player->edict(), UTIL_VarArgs("ui_toast \"quest\" \"%s\" \"%s\"\n", safeMsg.Get(), safeSound.Get()) );
+	RPMLogic::Toast( player, "quest", msg, sound );
 }
 
 CQuestSystem &QuestSystem()

@@ -149,6 +149,7 @@ def read_dialog(path, langs, default_lang="english"):
         n.auto_next = _int(nkv.get("auto_next"), -1)
         n.end = _true(nkv.get("end")) or _true(nkv.get("close")) or _true(nkv.get("auto_close"))
         n.spoils = _true(nkv.get("spoils"))
+        n.greeting = logic.read_conds(nkv.block("greeting"), _langs(all_langs, base))
         n.actions = logic.read_actions(nkv.block("actions"), _langs(all_langs, base))
         ob = nkv.block("options")
         if ob:
