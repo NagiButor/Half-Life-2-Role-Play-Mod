@@ -295,7 +295,14 @@ def validate_logic(p, mapindex=None):
                 out.append(Problem("warning", "", ("logic",), "%s: предмета «%s» нет в базе предметов" % (where, x["item"])))
             if t in ("zone", "npc_zone") and x.get("name") and x["name"] not in zones:
                 out.append(Problem("warning", "", ("logic",), "%s: зоны «%s» нет ни на одной карте" % (where, x["name"])))
-            if t in ("flag", "var") and not x.get("name"):
+            if t == "deadline":
+                try:
+                    valid = 0 <= float(x.get("value", -1)) < 24
+                except (ValueError, TypeError):
+                    valid = False
+                if not valid:
+                    out.append(Problem("error", "", ("logic",), f"{where} — задайте срок от 00:00 до 23:59"))
+            if t in ("flag", "var", "deadline", "expired") and not x.get("name"):
                 out.append(Problem("error", "", ("logic",), "%s: не указано имя %s" % (where, "флага" if t == "flag" else "переменной")))
             if t == "event" and x.get("name") and x["name"] not in events:
                 out.append(Problem("warning", "", ("logic",), "%s: события «%s» нет во вкладке «Логика»" % (where, x["name"])))

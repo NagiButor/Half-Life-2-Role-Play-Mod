@@ -47,6 +47,7 @@ COND_TYPES = [
     ("perk", "У игрока перк", [("name", "perk", "Перк", "")]),
     ("created", "Персонаж создан", []),
     ("time", "Время суток", [("from", "hour", "С", 8.0), ("to", "hour", "До", 20.0)]),
+    ("expired", "Срок истёк", [("name", "var", "Срок", "")]),
     ("day", "День игры", [("op", "op", "", ">="), ("value", "int", "День", 1)]),
     ("weather", "Погода", [("value", "weather", "Погода (через ;)", "rain")]),
     ("map", "Карта", [("value", "map", "Карта", "")]),
@@ -92,6 +93,7 @@ ACTION_TYPES = [
     ("kill", "Убить NPC", [("target", "npc", "NPC (пусто — этот)", "")]),
     ("remove", "Убрать объект", [("target", "target", "Что", "")]),
     ("fade", "Затемнение экрана", [("value", "float", "Секунд", 1.0), ("hold", "float", "Темно, сек", 0.5)]),
+    ("deadline", "Назначить срок", [("name", "var", "Срок", ""), ("value", "hour", "Следующее наступление", 6.0)]),
     ("time", "Поставить время", [("value", "hour", "Час", 8.0)]),
     ("weather", "Сменить погоду", [("value", "weather", "Погода", "rain"), ("seconds", "int", "За секунд", 20)]),
     ("skill", "Навык ±", [("name", "skill", "Навык", "speech"), ("value", "int", "На сколько", 5)]),
@@ -234,6 +236,8 @@ def describe_cond(c, project=None, lang="russian"):
         s = "персонаж создан"
     elif t == "time":
         s = "время с %s до %s" % (_hour(c.get("from", 0)), _hour(c.get("to", 24)))
+    elif t == "expired":
+        s = "срок «%s» истёк" % (c.get("name") or "?")
     elif t == "day":
         s = "день %s %s" % (op, v)
     elif t == "weather":
@@ -284,6 +288,8 @@ def describe_action(a, project=None, lang="russian"):
         s = ("поставить флаг %s" if int(a.get("value", 1) or 0) else "снять флаг %s") % (a.get("name") or "?")
     elif t == "var":
         s = "%s %s %s" % (a.get("name") or "?", dict(VAR_OPS).get(a.get("op", "set"), "="), v)
+    elif t == "deadline":
+        s = "назначить срок «%s» на ближайшие %s" % (a.get("name") or "?", _hour(a.get("value", 6)))
     elif t == "quest_start":
         s = "выдать задание %s" % _qname(project, a.get("quest"), lang)
     elif t == "quest_stage":
@@ -583,6 +589,9 @@ def eval_cond(c, s, self_npc=""):
     elif t == "time":
         f, to = float(c.get("from", 0)), float(c.get("to", 24))
         r = (f <= s.hour < to) if f <= to else (s.hour >= f or s.hour < to)
+    elif t == "expired":
+        due = s.vars.get(c.get("name"), 0)
+        r = due > 0 and _world_minutes(s) >= due
     elif t == "day":
         r = _cmp(op, s.day, v)
     elif t == "weather":
@@ -645,6 +654,10 @@ def check_passes(check, s):
     return False, "[%s %d/%d] " % (name, have, need)
 
 
+def _world_minutes(s):
+    return s.day * 1440 + int(s.hour * 60 + .0001)
+
+
 def run_actions(actions, s, project=None, self_npc=""):
     """Apply what can be simulated; returns readable lines of everything."""
     lines = []
@@ -661,6 +674,12 @@ def run_actions(actions, s, project=None, self_npc=""):
             s.xp += int(a.get("value", 0) or 0)
         elif t == "flag":
             (s.flags.add if int(a.get("value", 1) or 0) else s.flags.discard)(a.get("name"))
+        elif t == "deadline":
+            name, hour = a.get("name"), float(a.get("value", -1))
+            if name and 0 <= hour < 24:
+                now = _world_minutes(s)
+                due = now - now % 1440 + min(1439, int(hour * 60 + .5))
+                s.vars[name] = due if due > now else due + 1440
         elif t == "var":
             cur = s.vars.get(a.get("name"), 0)
             val = int(a.get("value", 0) or 0)
@@ -760,7 +779,7 @@ def known_names(project):
         for x in lst or []:
             if x.get("type") == "flag" and x.get("name"):
                 flags.add(x["name"])
-            elif x.get("type") == "var" and x.get("name"):
+            elif x.get("type") in ("var", "deadline", "expired") and x.get("name"):
                 vars_.add(x["name"])
             elif x.get("type") == "event" and x.get("name"):
                 events.add(x["name"])

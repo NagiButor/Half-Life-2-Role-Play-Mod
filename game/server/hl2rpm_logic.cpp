@@ -280,6 +280,13 @@ namespace RPMLogic
 			float from = c->GetFloat( "from", 0 ), to = c->GetFloat( "to", 24 );
 			return ( from <= to ) ? ( h >= from && h < to ) : ( h >= from || h < to );
 		}
+		if ( !Q_stricmp( type, "expired" ) )
+		{
+			// Absolute campaign minutes. Missing entries predate the deadline
+			// or have not been issued yet. They never expire by themselves.
+			const int due = RPMState::GetVar( c->GetString( "name" ) );
+			return due > 0 && RPMState::GameHours() * 60.0 + 0.0001 >= due;
+		}
 		if ( !Q_stricmp( type, "day" ) )
 			return Compare( op, (int)( RPMState::GameHours() / 24.0 ), c->GetFloat( "value" ) );
 		if ( !Q_stricmp( type, "weather" ) )
@@ -666,6 +673,20 @@ namespace RPMLogic
 			AddXP( pPlayer, a->GetInt( "value" ) );
 		else if ( !Q_stricmp( type, "flag" ) )
 			RPMState::SetFlag( a->GetString( "name" ), a->GetInt( "value", 1 ) != 0 );
+		else if ( !Q_stricmp( type, "deadline" ) )
+		{
+			const char *name = a->GetString( "name" );
+			const float h = a->GetFloat( "value", -1 );
+			if ( *name && h >= 0 && h < 24 )
+			{
+				// First matching minute strictly after issue. This survives
+				// a map change or a rest that skips over the entire shift.
+				const int now = (int)( RPMState::GameHours() * 60.0 + 0.0001 );
+				const int mark = Min( 1439, (int)( h * 60.0 + 0.5 ) );
+				const int today = now - now % 1440 + mark;
+				RPMState::SetVar( name, today > now ? today : today + 1440 );
+			}
+		}
 		else if ( !Q_stricmp( type, "var" ) )
 		{
 			const char *op = a->GetString( "op", "set" );

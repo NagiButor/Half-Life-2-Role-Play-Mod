@@ -26,6 +26,54 @@ class ActorPosition(unittest.TestCase):
         self.assertFalse(logic.eval_cond(self.goal, self.state))
 
 
+class Deadlines(unittest.TestCase):
+    def setUp(self):
+        self.s = logic.SimState()
+        self.mark = dict(type="deadline", name="van", value=6.)
+        self.late = dict(type="expired", name="van")
+
+    def test_rest_and_travel(self):
+        s = self.s
+        s.day, s.hour = 4, 22.
+        self.assertFalse(logic.eval_cond(self.late, s))
+        logic.run_actions([self.mark], s)
+        self.assertEqual(s.vars["van"], 5*1440 + 360)
+        s.map, s.day, s.hour = "kitchen", 5, 5+59/60
+        self.assertFalse(logic.eval_cond(self.late, s))
+        s.hour = 6.
+        self.assertTrue(logic.eval_cond(self.late, s))
+        s.day, s.hour = 6, .4
+        self.assertTrue(logic.eval_cond(self.late, s))
+
+    def test_issue_before_or_at_collection(self):
+        for hour, due in ((5+59/60, 360), (6., 1800), (6.01, 1800)):
+            self.s.hour = hour
+            logic.run_actions([self.mark], self.s)
+            self.assertEqual(self.s.vars["van"], due)
+        logic.run_actions([dict(self.mark, value=0.)], self.s)
+        self.assertEqual(self.s.vars["van"], 1440)
+        logic.run_actions([dict(self.mark, value=6.5)], self.s)
+        self.assertEqual(self.s.vars["van"], 390)
+
+    def test_round_trip(self):
+        p = model.Project()
+        n = model.NPC("worker")
+        p.npcs.append(n)
+        a, b = model.Node(0), model.Node(1)
+        a.actions = [dict(self.mark, value=6.25)]
+        b.greeting = [self.late]
+        n.nodes = [a, b]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.txt"
+            path.write_text(exporter.Exporter(p).dialog_text(n), encoding="utf-8")
+            loaded = importer.read_dialog(str(path), ["english"]).npc
+            self.assertEqual(loaded.node(1).greeting, b.greeting)
+            self.assertEqual(loaded.node(0).actions, a.actions)
+        for value in (-1, 24., "wrong"):
+            a.actions = [dict(self.mark, value=value)]
+            self.assertTrue(any("задайте срок" in i.message for i in validate.validate(p, check_files=False)))
+
+
 class Greetings(unittest.TestCase):
     def setUp(self):
         self.p = model.Project()
