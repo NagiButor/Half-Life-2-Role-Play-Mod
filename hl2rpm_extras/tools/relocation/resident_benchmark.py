@@ -60,6 +60,10 @@ def resident():
             kv = dict(PROPERTY.findall(ent))
             if kv["classname"] == "info_target" and kv["targetname"].endswith("_entry"):
                 pairs.setdefault(kv["targetname"][:-6], []).append(name)
+    # Canal Nine is outside the three-room fixture. Leave the door skin
+    # in place and convert its button to a static brush in the copy only.
+    if pairs.pop("rpm_d_towpath", ["square"]) != ["square"]:
+        raise ValueError("Unexpected external exit")
     if len(pairs) != 3 or any(len(cells) != 2 for cells in pairs.values()):
         raise ValueError(pairs)
     for name, level in maps.items():
@@ -77,6 +81,12 @@ def resident():
             kind = kv["classname"]
             if kind in REMOVE or (name != "square" and kind in SHARED):
                 continue
+            if kv.get("targetname") == "rpm_d_towpath_entry":
+                continue
+            if kv.get("targetname") == "rpm_d_towpath_use":
+                ent = ent.replace('"func_button"', '"func_brush"')
+                ent = re.sub(r'"OnPressed" "rpm_d_towpath_travel,[^"]*"', "", ent)
+                ent = ent.replace('"spawnflags" "1025"', '"spawnflags" "0"')
             for door, cells in pairs.items():
                 if name not in cells:
                     continue

@@ -5,7 +5,7 @@ shutters, set back far enough to hide a map transition around the bend.
 The bell on the street side picked up calls from the overhead line crew.
 """
 from architecture import CLIP, ND, Surface, fit, sides
-from civic import enamel
+from doorways import portal
 from facades import COPPER, PITCH, Elevation
 from hall import head, segment
 from railway import (ASHLAR, BASE, BRICK, CONC, CORNICE, GRANITE, IRON, LIME,
@@ -48,14 +48,10 @@ def substation(m, lane, walk):
     t((-178, DOOR-10, lane), (52, DOOR+6, 107), sides(IRON, north=fit(SHUTTER, 512, 512)))
     t((-182, DOOR-10, 107), (56, DOOR+18, 130), IRON)
     t((-178, DOOR+5, lane), (52, DOOR+10, lane+7), ZINC)
-    t((52, DOOR-10, lane), (80, DOOR+16, 122), BASE)
-    t((144, DOOR-10, lane), (180, DOOR+16, 122), BASE)
-    t((77, DOOR-10, 54), (149, DOOR+16, 122), BASE)
-    t((80, DOOR-10, lane+4), (144, DOOR-1, 54),
-      sides(IRON, north=fit("metal/metaldoor034a", 256, 512)))
-    t((80, DOOR-10, lane), (144, DOOR+30, lane+4), GRANITE)
-    t((78, DOOR+14, 62), (146, DOOR+20, 86), NAVY)
-    enamel(m, "canal", (112, DOOR+23, 74), "north", 63, 18)
+    t((52, DOOR-10, lane), (78, DOOR+12, 122), BASE)
+    t((146, DOOR-10, lane), (180, DOOR+12, 122), BASE)
+    t((78, DOOR-10, 63), (146, DOOR-7, 122), BASE)
+    portal(m, "square", "towpath", "north", label="canal", narrow=True, distance=126)
     m.prop(CITY+"light_cagelight01_on", (112, DOOR+16, 99), 90, solid=0)
     m.lamp((113, DOOR+49, 79), WARM, 74, 218)
     m.prop(CITY+"light_industrialbell01_on", (0, -1893, 143), solid=0)

@@ -44,6 +44,8 @@ class Comparison(unittest.TestCase):
             for name in ("sky_camera", "info_player_start", "light_environment"):
                 self.assertEqual(text.count(f'"classname" "{name}"'), 1)
             self.assertNotIn("trigger_changelevel", text)
+            self.assertNotIn(",ChangeLevel,", text)
+            self.assertNotIn("rpm_d_towpath_entry", text)
             switches = re.findall(r'"OnPressed" "(rpm_d_\w+),Teleport,', text)
             self.assertEqual(len(set(switches)), 6)
             for switch in switches:

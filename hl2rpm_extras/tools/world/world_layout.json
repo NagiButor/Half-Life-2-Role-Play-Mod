@@ -1,7 +1,7 @@
 {
   "version": 3,
   "world": "City-27",
-  "updated": "2026-11-17",
+  "updated": "2026-12-28",
   "frame": {
     "units": "m",
     "hu_per_m": 52.49,
@@ -232,6 +232,13 @@
       "entrances": [
         {"id": "westexit", "xy_hu": [0, -1152]}
       ]
+    },
+    {
+      "id": "nine", "bsp": "c27_nine", "parent": "square",
+      "offset_hu": [0, -3834], "bounds_hu": [-2656, -2048, 2656, 1936],
+      "entrances": [
+        {"id": "towpath", "xy_hu": [112, -2154], "z_hu": [-48, -48]}
+      ]
     }
   ],
   "interiors": [
@@ -241,6 +248,22 @@
       "entrances": [
         {"id": "baggage", "xy_hu": [-616, 128]},
         {"id": "sorting", "xy_hu": [-952, -904]}
+      ]
+    },
+    {
+      "id": "landing", "bsp": "c27_landing", "parent": "nine",
+      "offset_hu": [-544, -2032], "bounds_hu": [-1088, -1248, 1344, 736],
+      "entrances": [
+        {"id": "stairc", "xy_hu": [-544, -1392], "z_hu": [-48, 0]},
+        {"id": "canteen", "xy_hu": [208, -1392], "z_hu": [-48, 0]}
+      ]
+    },
+    {
+      "id": "pump", "bsp": "c27_pump", "parent": "nine",
+      "offset_hu": [968, 1184], "bounds_hu": [-640, -816, 928, 704],
+      "entrances": [
+        {"id": "motor", "xy_hu": [968, 672], "z_hu": [-48, 0]},
+        {"id": "grille", "xy_hu": [1504, 480], "z_hu": [-176, -128]}
       ]
     }
   ],

@@ -1,0 +1,932 @@
+"""Canal Nine. The upper footbridge and the pipe walk share the same reach.
+
+North is the station. The water board's intake follows the low quay to
+the east. Paired flights descend from the street to the old towpaths.
+The drain is still chest deep and has a way out on each bank.
+"""
+from __future__ import annotations
+
+from architecture import District, ND, SKY, CLIP, Surface, fit, sides, out
+from civic import rail, stairs, enamel, skyline
+from doorways import portal
+from hall import head, segment as arch_point
+from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT, bay
+from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, ZINC,
+                     NAVY, GRANITE, SLABS, TILES, CONC, BASE, CMU, TIMBER, CURB,
+                     PUBLIC, WARM, NEUTRAL, TRIM)
+
+CITY = "props_c17/"
+DOCK = "props_docks/"
+PORT = "props_canal/"
+WASTE = "props_wasteland/"
+POST = "props_trainstation/"
+RED = "brick/brickwall014a"
+SOOT = "brick/brickwall031a"
+CEMENT = "concrete/concretefloor011a"
+SETS = "brick/brickfloor001a"
+DRAIN = "concrete/concretefloor019a"
+MESH = "metal/metalgrate013a"
+TREAD = "metal/metalfloor007a"
+OXIDE = "metal/metalwall032a"
+LAMP = (236, 183, 112)
+BANK, LOW, WATER, BED = -48, -176, -240, -296
+EDGE, BANK_EDGE, END = 320, 480, 2496
+NORTH, SOUTH = 1840, -1808
+BRIDGE, PIPE = 440, -1440
+
+
+def segment(sign, a, b):
+    return (a, b) if sign > 0 else (-b, -a)
+
+
+def basin(m):
+    b, t = m.structural, m.trim
+    # One coplanar water surface. Only the upper face is water and the
+    # bed continues under the lower landing blocks.
+    b((-END, SOUTH, BED-48), (END, NORTH, BED), sides(top=Surface("nature/gravelfloor001a", .33, .33)), 32)
+    b((-END, -EDGE, BED), (END, EDGE, WATER), sides(top="nature/water_riverbed02"), 32)
+    b((-END-24, SOUTH-24, 1232), (END+24, NORTH+24, 1256), SKY, 64)
+    for sign in (-1, 1):
+        a, c = segment(sign, END, END+24)
+        b((a, SOUTH, BED-48), (c, NORTH, 1232), SKY, 64)
+        y = NORTH if sign > 0 else SOUTH-24
+        b((-END-24, y, BED-48), (END+24, y+24, 1232), SKY, 64)
+        lo, hi = segment(sign, EDGE, BANK_EDGE)
+        b((-END, lo, BED), (END, hi, LOW), sides(BASE, top=SLABS), 24)
+        lo, hi = segment(sign, BANK_EDGE, NORTH if sign > 0 else -SOUTH)
+        surface = sides(BRICK, top=Surface(SETS if sign < 0 else DRAIN, .31, .31))
+        if sign < 0:
+            b((-END, lo, BED), (END, hi, BANK), surface, 24)
+        else:
+            # A real rebate below street level, with a 12 HU stone lintel.
+            b((-END, lo, BED), (1432, hi, BANK), surface, 24)
+            b((1432, lo+10, BED), (1576, hi, BANK), surface, 24)
+            b((1576, lo, BED), (END, hi, BANK), surface, 24)
+            b((1432, lo, BANK-12), (1576, lo+10, BANK), surface, 24)
+        lo, hi = segment(sign, EDGE-4, EDGE+13)
+        t((-2096, lo, LOW-18), (2096, hi, LOW+1), GRANITE)
+        lo, hi = segment(sign, BANK_EDGE-5, BANK_EDGE+23)
+        # The coping follows the upper bank. A break over the intake
+        # leaves head room for the lintel over its door.
+        for x0, x1 in ([(-2152, 1432), (1576, 2152)] if sign > 0 else [(-2152, 2152)]):
+            t((x0, lo, BANK-26), (x1, hi, BANK-9), ASHLAR)
+            t((x0, lo-2, BANK-9), (x1, hi+2, BANK+1.5), STONE)
+        lo, hi = segment(sign, 472, 480)
+        for x0, x1 in ([(-2120, 1432), (1576, 2120)] if sign > 0 else [(-2120, 2120)]):
+            t((x0, lo, LOW), (x1, hi, LOW+21), BASE)
+        # Tie rings and the surviving cleats mark the working side.
+        for x in ((-1759, -353, 693, 1811) if sign > 0 else (-1675, -527, 205, 1685)):
+            m.prop("props_borealis/mooring_cleat01", (x, 336*sign, LOW+1), 90)
+        m.finish()
+
+    m.entity("water_lod_control", (133, 593, 34), cheapwaterstartdistance=380, cheapwaterenddistance=970)
+    # Keep characters out of the two flood gates. Metal bars and the
+    # plant doors conceal both ends of the wet brush beyond the piers.
+    for sign in (-1, 1):
+        lo, hi = segment(sign, 2336, END)
+        b((lo, -EDGE, BED), (hi, EDGE, -81), SOOT, 32)
+        lo, hi = segment(sign, 2136, END)
+        b((lo, -784, -81), (hi, 784, 74), BRICK, 32)
+        for bank in (-1, 1):
+            y0, y1 = segment(bank, 291, BANK_EDGE)
+            b((lo, y0, LOW), (hi, y1, -81), BASE, 24)
+        lo, hi = segment(sign, 2102, 2142)
+        t((lo, -800, 57), (hi, 800, 80), CORNICE)
+        lo, hi = segment(sign, 2111, 2137)
+        t((lo, -792, 80), (hi, 792, 122), RUBBLE)
+        t((lo-4, -797, 122), (hi+4, 797, 130), ASHLAR)
+        # The old road ends in a pair of segmental arches. Water stains
+        # and a collar under the coping give the openings real thickness.
+        lo, hi = segment(sign, 2096, 2280)
+        b((lo, -25, BED), (hi, 25, -68), RUBBLE)
+        for j in (-1, 1):
+            y0, y1 = segment(j, 273, 325)
+            t((lo, y0, BED), (hi, y1, -78), RUBBLE)
+            for y in (j*87, j*211):
+                m.prop(PORT+"canal_bars002", (sign*2196, y, -143), solid=0)
+                m.prop(PORT+"canal_bars002", (sign*2196, y, -256), solid=0)
+            for k in range(6):
+                p, q = (arch(149*j, -127, 124, 43, n, 6) for n in (k, k+1))
+                m.detail.append(m.prism("yz", (p, q, (q[0], -80), (p[0], -80)), lo, hi, RED, 24))
+        x0, x1 = segment(sign, 2188, 2200)
+        t((x0, -EDGE, BED), (x1, EDGE, -80), CLIP)
+        m.finish()
+
+
+def arch(mid, bottom, radius, rise, step, count):
+    import math
+    angle = math.pi * (step/count-0.5)
+    return round(mid + radius*math.sin(angle)), round(bottom + rise*math.cos(angle))
+
+
+def footbridge(m):
+    x = BRIDGE
+    b, t = m.structural, m.trim
+    # Original canal truss, with bearing shoes on each wall. Its MDL
+    # origin is at the bottom of the arch, 188 below the upper chord.
+    # The walk surface, guardrails and collisions are separate.
+    m.prop(PORT+"canal_bridge03a", (x, 0, -246), 90, solid=0)
+    b((x-104, -BANK_EDGE, -63), (x+104, BANK_EDGE, BANK),
+      sides(IRON, top=Surface(TIMBER, .24, .24, rotate=True)))
+    for side in (-1, 1):
+        a, c = segment(side, EDGE-11, EDGE+17)
+        for u in (-83, 83):
+            t((x+u-23, a, BED), (x+u+23, c, -63), RUBBLE)
+            t((x+u-25, a-2, -94), (x+u+25, c+2, -79), ASHLAR)
+        a, c = segment(side, EDGE, BANK_EDGE)
+        for u in (-87, 87):
+            t((x+u-6, a, -81), (x+u+6, c, -63), TRIM)
+        # A fascia with cast gussets, the low quay passes underneath.
+        near, far = segment(side, 460, 478)
+        t((x-106, near, -71), (x+106, far, -63), TRIM)
+        m.prop(CITY+"light_domelight02_on", (x, 406*side, -63), solid=0)
+        m.lamp((x, 409*side, -89), WARM, 58, 185)
+    for side in (-1, 1):
+        r = x + side*99
+        t((r-5, -491, BANK-2), (r+5, 491, BANK+4), IRON)
+        t((r-3, -494, BANK+42), (r+3, 494, BANK+46), STEEL)
+        t((r-2, -490, BANK+4), (r+2, 490, BANK+42), CLIP)
+        for i in range(-4, 5):
+            y = i*122
+            t((r-3, y-3, BANK), (r+3, y+3, BANK+48), IRON)
+            if i == 4:
+                continue
+            for a, z in ((8, 41), (41, 8)):
+                m.girder("yz", (y, BANK+a), (y+122, BANK+z), r-1.6, r+1.6, 2.8, STEEL)
+        for y in (-485, 485):
+            t((r-12, y-12, BANK), (r+12, y+12, BANK+36), ASHLAR)
+            t((r-13, y-13, BANK+36), (r+13, y+13, BANK+40), STONE)
+            t((r-5, y-5, BANK+40), (r+5, y+5, BANK+54), IRON)
+        m.finish()
+    # The lamps on the bridge are high enough to read the rail at night.
+    for r, y in ((x+99, 485), (x-99, -485)):
+        t((r-2.5, y-2.5, 0), (r+2.5, y+2.5, 144), IRON)
+        a, c = sorted((x, r))
+        t((a-6, y-2, 140), (c+6, y+2, 145), STEEL)
+        m.girder("xz", (r, 98), ((x+r)/2, 143), y-2, y+2, 3.5, IRON)
+        m.prop(CITY+"light_industrialbell01_on", (x, y, 140), solid=0)
+        m.lamp((x, y, 111), PUBLIC, 224, 388)
+    m.finish()
+
+def guard(m, y, runs):
+    for a, b in runs:
+        rail(m, "x", a, b, y, BANK, posts=max(2, 1+(b-a)//104), color=STEEL, wood=False)
+
+
+def walks(m):
+    t = m.trim
+    guard(m, 497, ((-2132, -1006), (-853, 322), (556, 1261), (1404, 2132)))
+    guard(m, -497, ((-2132, -997), (-831, 322), (556, 842), (1001, 2132)))
+    for bank, start, end in ((1, -664, -888), (1, 1056, 1280),
+                             (-1, -1192, -968), (-1, 1192, 968)):
+        y0, y1 = segment(bank, 386, 478)
+        stairs(m, "x", start, end, y0, y1, LOW, BANK, 16, decking=TREAD,
+               handrail=381*bank, outer=True)
+        for i in range(4):
+            x = start+(end-start)*i/3
+            z = LOW + 128*i/3
+            u, v = segment(bank, 380, 386)
+            t((x-2, u, z-3), (x+2, v, z+4), IRON)
+        # The player hull is 72 high. Without this continuous return a
+        # shoulder against the wall catches the underside of the coping
+        # when the feet reach LOW+30, even though the centre line is clear.
+        near, far = segment(bank, 470, 480)
+        a, c = sorted((start, end))
+        t((a-83, near, LOW), (c+83, far, BANK+1), CLIP)
+        a, c = sorted((end, end + (99 if end > start else -99)))
+        t((a, y0, BANK-11), (c, y1, BANK), sides(IRON, top=TREAD))
+        for x in (a+9, c-9):
+            t((x-3, y0, LOW), (x+3, y1, BANK-11), IRON)
+        rail(m, "x", a+2, c-2, bank*381, BANK, posts=2, wood=False)
+        r = a if end == c else c
+        rail(m, "y", y0+4, y1-4, r, BANK, wood=False)
+        # The warm lamp is visible from the water, even looking back
+        # from underneath the road arch.
+        m.prop(CITY+"light_domelight02_on", ((a+c)/2, bank*430, BANK-11), solid=0)
+        m.lamp(((a+c)/2, bank*385, BANK-43), LAMP, 64, 179)
+        m.finish()
+    # Masonry landing steps south of the market and below the intake.
+    # The lowest step is below the waterline and level with the bed.
+    for bank, start, end in ((1, 1622, 1442), (-1, -268, -88), (1, -1004, -1184)):
+        a, c = segment(bank, 228, 320)
+        # Solid granite steps, no hollow underside to trap a swimmer.
+        run = (end-start)//15
+        for i in range(15):
+            x = start + run*i
+            l, r = sorted((x, x+run))
+            t((l, a, BED), (r, c, BED+(i+1)*8), sides(ASHLAR, top=GRANITE))
+        ramp = [(start, BED), (end-run, LOW-2), (end-run, LOW), (start, BED+8)]
+        m.detail.append(m.prism("xz", ramp, a, c, CLIP))
+        # A runner can land in the water again before the turn. Give
+        # each set of steps a real return with a waist-high end rail.
+        outer = end + (120 if end > start else -120)
+        l, r = sorted((end, outer))
+        m.structural((l, a, BED), (r, c, LOW), sides(BASE, top=GRANITE))
+        rail(m, "y", a+6, c-6, outer - (6 if end > start else -6),
+             LOW, posts=3, color=STEEL, wood=False)
+        # Two white paint marks are a rescue cue for the swimmer.
+        for x in (l+10, r-15):
+            t((x, a, LOW), (x+5, c, LOW+1), "metal/metalwall086a")
+    m.finish()
+
+
+def pipe_walk(m):
+    # One gate at the dry end of the old steam line. The local shunt
+    # releases it from either side. Its actual position is in the BSP
+    # snapshot, so there is no script reissuing Open when the player returns.
+    x = PIPE
+    t = m.trim
+    for a in (-48, 48):
+        t((x+a-6, -325, -198), (x+a+6, 325, -180), STEEL)
+    for y in (-256, -96, 96, 256):
+        t((x-62, y-4, -202), (x+62, y+4, -181), IRON)
+    for y in (-251, 251):
+        for r in (-51, 51):
+            t((x+r-5, y-6, BED), (x+r+5, y+6, -201), IRON)
+    t((x-61, -EDGE, -181), (x+61, EDGE, LOW), sides(IRON, top=Surface(MESH, .19, .19)))
+    for r in (-60, 60):
+        rail(m, "y", -320, 320, x+r, LOW, posts=7, color=STEEL, wood=False)
+    # Insulated main, octagonal in section. The couplings line up with
+    # the supports. Two elbows dive into ducts under each coping.
+    # No pipe or collar crosses the dry path along either bank.
+    octagon = [(-15,-7), (-7,-15), (7,-15), (15,-7), (15,7), (7,15), (-7,15), (-15,7)]
+    for dx, h in ((-81, -152), (-81, -187)):
+        section = [(x+dx+u, h+v) for u, v in octagon]
+        m.detail.append(m.prism("xz", section, -307, 307, ZINC, 16))
+        for y in (-298, -96, 96, 298):
+            collar = [(x+dx+u*1.2, h+v*1.2) for u, v in octagon]
+            m.detail.append(m.prism("xz", collar, y-4, y+4, STEEL, 16))
+    for bank in (-1, 1):
+        a, c = segment(bank, 303, 321)
+        t((x-106, a, BED), (x-60, c, LOW+48), IRON)
+        t((x-110, a-1, LOW+48), (x-56, c+1, LOW+53), ZINC)
+    for r in (-56, 56):
+        t((x+r-4, 202, LOW-5), (x+r+4, 213, LOW+213), STEEL)
+    t((x-66, 195, LOW+212), (x+66, 219, LOW+224), IRON)
+    for r in (-45, 45):
+        t((x+r-2, 207, -81), (x+r+2, 211, LOW+212), ZINC)
+    m.prop(CITY+"light_cagelight02_on", (x, 219, 47), 90, solid=0)
+    m.lamp((x, 242, 26), LAMP, 83, 245)
+    m.finish()
+    grille = [m.brush((x-52, 204, LOW), (x+52, 208, LOW+102),
+              sides(IRON, north=Surface("metal/metalfence007a", .14, .14),
+                    south=Surface("metal/metalfence007a", .14, .14)))]
+    for h in (1, 41, 99):
+        grille.append(m.brush((x-52, 201, LOW+h-2), (x+52, 211, LOW+h+3), STEEL))
+    m.entity("func_door", (x, 206, LOW+50), children=grille, targetname="n9_shunt",
+             speed=66, wait=-1, lip=-3, dmg=0, movedir="-90 0 0", spawnflags=0,
+             noise1="Doors.Move8", noise2="Doors.FullOpen8")
+    for i, side in enumerate((-1, 1)):
+        y = 206 + side*14
+        t((x+42, y-3, LOW+33), (x+58, y+3, LOW+61), IRON)
+        y += side*5
+        m.entity("func_button", (x+50, y, LOW+48), targetname=f"n9_switch{i}", spawnflags=1025,
+                 wait=.7, sounds=3, children=[m.brush((x+44, y-2, LOW+40), (x+56, y+2, LOW+56),
+                                                     "metal/metalwall004a")],
+                 events=[out("OnPressed", "n9_shunt", "Open")])
+    m.finish()
+
+
+def converter(m):
+    # The reverse of the traction substation at the far end of the
+    # square. The island on the right is raised clear of the cart ruts.
+    b, t = m.structural, m.trim
+    y = 1270
+    b((-312, 1690, BANK), (312, 1762, 192), RED, 24)
+    b((-312, y, 168), (312, 1762, 357), RED, 32)
+    for sign in (-1, 1):
+        a, c = segment(sign, 180, 312)
+        b((a, y, BANK), (c, 1690, 168), BRICK, 24)
+        t((a-5, y-8, BANK), (c+5, y, 19), RUBBLE)
+        t((a-11, y-14, 19), (c+11, y+4, 28), ASHLAR)
+        t((a-4, y-6, 28), (c+4, y, 68), RED)
+        t((a-6, y-10, 77), (c+6, y, 168), RED)
+        t((a-13, y-17, 68), (c+13, y+6, 78), CORNICE)
+        a, c = segment(sign, 151, 180)
+        t((a, y, BANK), (c, 1683, BANK+9), GRANITE)
+    head(m, 0, y, 180, 1, base=78, rise=66, width=18, outside=True, body=RED)
+    for i in range(12):
+        p, q = (arch_point(0, 78, 180, 66, j, 12) for j in (i, i+1))
+        m.detail.append(m.prism("xz", (p, q, (q[0], 168), (p[0], 168)), y+22, 1690, CONC, 24))
+    t((-316, y-14, 168), (316, y+5, 181), CORNICE)
+    t((-318, y-17, 181), (318, y+6, 190), STONE)
+    t((-180, 1673, BANK), (54, 1690, 106), sides(IRON, south=fit("metal/metaldoor032a")))
+    t((-180, 1667, 106), (57, 1690, 127), IRON)
+    t((-178, 1669, BANK), (52, 1673, BANK+6), STEEL)
+    t((54, 1669, BANK), (78, 1690, 126), BASE)
+    t((146, 1669, BANK), (180, 1690, 126), BASE)
+    t((78, 1687, 63), (146, 1690, 126), BASE)
+    portal(m, "nine", "towpath", "south", label="station", narrow=True, distance=126)
+    m.prop(CITY+"light_cagelight01_on", (112, 1686, 99), -90, solid=0)
+    m.lamp((112, 1649, 80), WARM, 95, 218)
+    m.prop(CITY+"light_industrialbell01_on", (0, 1409, 143), solid=0)
+    m.lamp((5, 1414, 105), PUBLIC, 126, 277)
+    enamel(m, "station", (-245, 1251, 42), "south", 99, 23, thickness=14)
+    enamel(m, "footway", (0, 1297, 109), "north", 124, 24, thickness=4)
+    for x in (-51, 51):
+        t((x-2, 1293, 118), (x+2, 1297, 149), STEEL)
+    # Louvres, rather than flats, above the arch. The gantry stays
+    # on this same axis when seen across the water.
+    e = Elevation(m, (0, y, 0), "south")
+    for x in (-226, -76, 76, 226):
+        e.band(x-60, x+60, 0, 6, 196, 328, e.front(fit("brick/brickwall014b"), RED))
+        e.band(x-57, x+57, 6, 15, 217, 224, CORNICE)
+    for x in (-303, -151, 0, 151, 303):
+        e.band(x-10, x+10, 0, 12, 189, 344, BRICK)
+        e.band(x-14, x+14, 0, 18, 322, 337, CORNICE)
+    e.band(-318, 318, -5, 19, 337, 349, ASHLAR)
+    e.band(-321, 321, -5, 24, 349, 357, STONE)
+    e.pitch(-320, 320, -503, 22, 357, 108, 175, COPPER, end=143)
+    for x in (-83, 83):
+        t((x-6, 1435, 434), (x+6, 1446, 551), STEEL)
+        for h in (501, 541):
+            t((x-18, 1430, h), (x+18, 1452, h+6), ZINC)
+        t((x-2, 1439, 550), (x+2, 1443, 611), IRON)
+    for x in (-83, 0):
+        for z0, z1 in ((499, 541), (541, 499)):
+            m.girder("xz", (x, z0), (x+83, z1), 1436, 1444, 5, STEEL)
+    for z in (495, 538):
+        t((-84, 1435, z), (84, 1446, z+6), STEEL)
+    m.finish()
+
+
+def stack(m, x, y, base):
+    """The valve house used to run a stationary engine."""
+    def ring(radius, z):
+        r, s = radius, radius*.4
+        return [(x+dx, y+dy, z) for dx, dy in
+                ((r, s), (s, r), (-s, r), (-r, s), (-r, -s), (-s, -r), (s, -r), (r, -s))]
+
+    def flue(z0, z1, r0, r1, material):
+        a, c = ring(r0, base+z0), ring(r1, base+z1)
+        faces = [a, c, *([a[i-1], a[i], c[i], c[i-1]] for i in range(8))]
+        m.detail.append(m.polyhedron(faces, [ND, IRON]+[material]*8, 32))
+
+    flue(0, 102, 87, 87, BRICK)
+    flue(102, 119, 92, 92, CORNICE)
+    flue(119, 706, 75, 45, SOOT)
+    for i in (233, 359, 482, 603):
+        r = round(75-30*(i-119)/587)+3
+        flue(i, i+8, r, r, STEEL)
+    flue(706, 719, 50, 52, RED)
+    flue(719, 749, 51, 51, BRICK)
+    flue(749, 759, 55, 55, ASHLAR)
+    flue(759, 763, 44, 44, IRON)
+    m.finish()
+
+
+def headworks(m):
+    # The older annex carries the street door. Beyond it the hall has
+    # five arched bays below a clerestory. The intake follows the fourth
+    # bay down to the foot of the retaining wall.
+    t, b = m.trim, m.structural
+    front = 682
+    b((630, front, BANK), (1092, 1485, 272), RED, 24)
+    b((1092, front, BANK), (1848, 1656, 365), SOOT, 24)
+    b((630, 1485, BANK), (1092, 1656, 488), RED, 32)
+    b((380, 1199, BANK), (630, 1656, 353), BRICK, 32)
+    b((630, 1656, BANK), (1850, 1763, 268), RED, 32)
+    t((1092, 676, BANK), (1848, front, BANK+31), RUBBLE)
+    t((1092, 667, BANK+31), (1848, front, BANK+39), ASHLAR)
+    for u in range(5):
+        x = 1166+152*u
+        t((x-64, 675, 8), (x+64, front, 222), sides(SOOT, south=bay("011d")))
+        t((x-67, 664, 3), (x+67, front, 10), ASHLAR)
+        t((x-48, 671, 97), (x+48, 675, 101), IRON)
+        t((x-62, 675, 248), (x+62, front, 347), sides(BRICK, south=bay("011c")))
+        t((x-43, 666, 262), (x+43, 675, 267), CORNICE)
+    for x in range(1090, 1851, 152):
+        t((x-12, 662, BANK), (x+12, 682, 355), RED)
+        t((x-15, 654, BANK), (x+15, 678, 16), RUBBLE)
+        t((x-17, 652, 16), (x+17, 679, 23), STONE)
+        t((x-15, 658, 193), (x+15, 673, 207), ASHLAR)
+        t((x-19, 651, 337), (x+19, 680, 350), CORNICE)
+    hall = Elevation(m, (1092, front, 0), "south")
+    hall.band(-8, 765, 0, 26, 224, 239, ASHLAR)
+    hall.band(-12, 773, 0, 31, 239, 243, STONE)
+    hall.band(-14, 771, -6, 32, 350, 367, CORNICE)
+    hall.band(-17, 775, -6, 36, 365, 372, STEEL)
+    hall.pitch(-20, 779, -995, 36, 372, 131, 208, SEAM, end=57)
+    # Roof monitor above the pump trains. The flue is a skyline bearing
+    # across both streets, the smaller vents sit under its silhouette.
+    t((1260, 926, 501), (1672, 1302, 566), OXIDE, 32)
+    t((1251, 915, 566), (1681, 1312, 576), STEEL)
+    for x in (1330, 1466, 1602):
+        t((x-62, 923, 506), (x+62, 928, 560), sides(IRON, south=fit(MESH, 256, 256)))
+    stack(m, 846, 1563, 456)
+    annex = Elevation(m, (630, front, 0), "south")
+    annex.band(-11, 466, 0, 26, 109, 128, CORNICE)
+    annex.band(-14, 469, 0, 31, 127, 134, STONE)
+    annex.band(-11, 473, 0, 26, 253, 272, CORNICE)
+    annex.pitch(-12, 467, -803, 31, 272, 106, 148, PITCH)
+    for x in (715, 859, 1003):
+        t((x-63, 676, 140), (x+63, 682, 251), sides(RED, south=bay("011c")))
+        t((x-45, 669, 153), (x+45, 676, 157), STONE)
+    for x in (637, 790, 932, 1080):
+        t((x-9, 664, 134), (x+9, 682, 253), BRICK)
+    t((630, 671, BANK), (888, 682, BANK+20), RUBBLE)
+    t((645, 674, -13), (870, 682, 86), sides(RED, south=fit("brick/brickwall014b", repeats=2)))
+    t((653, 668, -24), (872, 682, -13), STONE)
+    for x in (638, 880, 1058):
+        t((x-12, 662, BANK), (x+12, front, 110), BRICK)
+        t((x-15, 656, BANK), (x+15, front, 4), RUBBLE)
+    portal(m, "nine", "motor", "south", label="pumps", distance=97)
+    # Wrought fan brackets and a shallow sheet metal rain hood.
+    for x in (888, 1048):
+        m.girder("yz", (678, 47), (592, 100), x-3, x+3, 6, IRON)
+        t((x-5, 585, 97), (x+5, 682, 103), STEEL)
+    t((872, 574, 103), (1064, 682, 109), SEAM)
+    m.prop(CITY+"light_domelight02_on", (968, 624, 103), solid=0)
+    m.lamp((968, 610, 81), NEUTRAL, 120, 237)
+    m.finish()
+
+    # A working side elevation, visible all the way from the converter.
+    side = Elevation(m, (630, 1199, BANK), "west")
+    for i in range(4):
+        u = 67+i*128
+        side.band(u-59, u+59, 0, 6, 37, 181, side.front(bay("011c"), RED))
+        side.band(u-53, u+53, 6, 14, 53, 60, STONE)
+        side.band(u-59, u+59, 0, 6, 203, 299, side.front(bay("011c"), RED))
+        side.band(u-62, u-55, 0, 13, 31, 297, BRICK)
+    side.band(-1, 524, 0, 18, 0, 33, RUBBLE)
+    side.band(-4, 529, 0, 22, 181, 197, ASHLAR)
+    side.band(-6, 537, 0, 25, 296, 320, CORNICE)
+    side.pipes(14, 316)
+    annex.pipes(19, 262)
+    t((369, 1172, 336), (639, 1201, 353), STONE)
+    t((369, 1193, 353), (388, 1661, 360), STEEL)
+    enamel(m, "works", (496, 1187, 153), "south", 156, 156, thickness=12)
+    for x in (395, 596):
+        t((x-12, 1179, BANK), (x+12, 1199, 343), SOOT)
+    # Main runs disappear into the pavement at the motor bay. The
+    # gauges down on the towpath share their axis.
+    for x in (1329, 1644):
+        t((x-22, 615, BANK), (x+22, 668, BANK+8), IRON)
+        t((x-15, 626, BANK), (x+15, 656, BANK+80), OXIDE)
+        t((x-15, 626, BANK+65), (x+15, 682, BANK+95), OXIDE)
+        for z in (BANK+16, BANK+59):
+            t((x-18, 623, z-3), (x+18, 659, z+3), IRON)
+        m.prop("props_pipes/valvewheel001", (x, 626, BANK+42), angles=(90, -90, 0), solid=0)
+        t((x-22, 464, LOW), (x+22, 481, LOW+72), BRICK)
+        m.prop("props_pipes/valve001", (x, 455, LOW+2), solid=0)
+    for x in (1446, 1562):
+        t((x-13, 467, LOW), (x+13, 490, -60), ASHLAR)
+    t((1475, 473, -65), (1533, 489, -60), STEEL)
+    t((1430, 461, -60), (1579, 489, BANK+1), STONE)
+    portal(m, "nine", "grille", "south", narrow=True, distance=92)
+    enamel(m, "intake", (1756, 470, -106), "south", 105, 25, thickness=10)
+    m.prop(CITY+"light_cagelight02_on", (1566, 466, -80), -90, solid=0)
+    m.lamp((1533, 430, -91), LAMP, 108, 221)
+    m.finish()
+
+
+def landing_front(m):
+    # Eleven 3.58 m bays, a pair of shallow projecting end pavilions
+    # and a sheltered communal canteen spanning the eastern shopfront.
+    # Every stair occupies a full bay. The leased rooms are above C.
+    west, east, y = -1390, 678, -1402
+    e = Elevation(m, (0, y, BANK), "north")
+    d = e.band
+    stucco = BT+"027a"
+    d(-east, -west, -371, 0, 0, 763, stucco, 32, world=True)
+    for u0, u1 in ((-east, -302), (1014, -west)):
+        d(u0, u1, 0, 8, 160, 765, stucco, 32)
+    for i in range(11):
+        c = 1296-188*i
+        a, h = c-94, c+94
+        depth = 8 if i in (0, 1, 9, 10) else 0
+        if i == 0:
+            d(a, h, 0, 5, 0, 157, e.front(bay("027i"), LIME))
+            # B is condemned. The door is visibly timbered up.
+            for z, dz in ((28, 18), (67, -32), (91, -18)):
+                m.girder("xz", (-c-67, BANK+z), (-c+64, BANK+z+dz),
+                         y+6, y+12, 10, TIMBER)
+            e.sign("stairb", c, 12, 139, 87, 18, 8)
+            e.sign("closed", c, 17, 79, 82, 17, 9)
+        elif i in (4, 8):
+            # Portals align with the column grid. Their own enamel
+            # plates sit 137 HU above the pavement.
+            for side in (-1, 1):
+                u0, u1 = sorted((c+59*side, c+94*side))
+                d(u0, u1, 0, 17, 0, 153, ASHLAR)
+                d(u0-3, u1+3, 0, 24, 0, 29, RUBBLE)
+                d(u0+8, u1-8, 17, 26, 29, 132, LIME)
+                d(u0+4, u1-4, 17, 34, 132, 145, CORNICE)
+            d(c-59, c+59, 0, 3, 118, 153, LIME)
+            portal(m, "nine", "stairc" if i == 4 else "canteen", "north",
+                   label="stairc" if i == 4 else "cant")
+        elif i in (6, 7, 9):
+            # Frosted street panes. Lower transoms follow the seating
+            # height and the facade continues past the side of the door.
+            d(a, h, 0, 5, 0, 150, ASHLAR)
+            d(a, h, 5, 16, 0, 27, RUBBLE)
+            d(a-2, h+2, 5, 20, 27, 32, STONE)
+            for u in (c-52, c, c+52):
+                d(u-26, u+26, 5, 11, 32, 124,
+                  e.front(fit("glass/glasswindow026a", 128, 256), IRON))
+            d(c-81, c+81, 5, 18, 124, 129, ZINC)
+            for u in (c-83, c+83):
+                d(u-5, u+5, 4, 19, 32, 149, CORNICE)
+            m.prop(CITY+"awning001a", (-c, y+27, BANK+127), 90, solid=0)
+        else:
+            d(a, h, 0, 6, 0, 152, e.front(bay("027b"), LIME))
+            d(a, h, 6, 14, 0, 25, RUBBLE)
+            d(a, h, 6, 18, 25, 31, ASHLAR)
+            # Bars below habitation level on the intake-facing shops.
+            for u in (c-48, c+48):
+                d(u-31, u+31, 6, 9, 38, 53, e.front(fit(MESH, 256, 256), STEEL))
+        for j, z in enumerate((164, 301, 438, 575)):
+            texture = "027c" if j == 0 else ("027b" if j == 1 else "027n")
+            d(a, h, depth, depth+5, z, z+137, e.front(bay(texture), stucco), 24)
+            if i in (0, 4, 8, 10) and j in (0, 1):
+                e.balcony(c, z+6, 162)
+            elif j <= 2:
+                for u in (c-49, c+49):
+                    d(u-36, u+36, depth+4, depth+12, z+19, z+23, LIME)
+        d(a, h, depth, depth+6, 712, 750, e.front(bay("027k", h=128), stucco))
+        if i % 2 == 0:
+            m.finish()
+
+    for c in (1380, 1019, 451, -114, -308, -669):
+        d(c-7, c+7, 2, 16, 164, 712, stucco)
+        d(c-10, c+10, 4, 22, 682, 712, CORNICE)
+        for z in (164, 298, 435, 572):
+            d(c-9, c+9, 0, 20, z, z+8, ASHLAR)
+    for a, c in ((-693, -295), (-295, 1009), (1009, 1404)):
+        off = 7 if a != -295 else 0
+        d(a, c, -3, 20+off, 149, 159, CORNICE)
+        d(a, c, -3, 27+off, 159, 164, STONE)
+        d(a, c, 0, 17+off, 706, 713, STONE)
+        d(a, c, -2, 23+off, 749, 758, CORNICE)
+        d(a, c, -2, 29+off, 758, 766, ASHLAR)
+        d(a, c, -2, 33+off, 766, 770, STEEL)
+    for c in (-649, -100, 438, 1031):
+        e.pipes(c, 765)
+    e.pitch(-692, 1404, -385, 34, 770, 121, 137, PITCH)
+    for a in (-682, 1011):
+        e.pitch(a, a+386, -306, 40, 770, 169, 129, COPPER, end=128)
+        d(a+85, a+302, -242, -111, 885, 909, SEAM)
+    for c in (-291, 521, 690, 1242):
+        e.stack(c, -162, 871, 48, 57, 120)
+    m.prop("props_rooftop/antenna02a", (-492, -1594, 955), 47, solid=0)
+    # Cantilever over C. Two diagonal strap brackets, no post where a
+    # handcart would turn. Canteen had its awnings but lost the middle one.
+    for x in (-544, 208):
+        for u in (x-80, x+80):
+            m.girder("yz", (y+19, 48), (y+91, 102), u-2, u+2, 5, IRON)
+            m.trim((u-4, y+9, 99), (u+4, y+98, 104), IRON)
+        m.trim((x-93, y+5, 104), (x+93, y+102, 110), COPPER if x < 0 else SEAM)
+        m.trim((x-94, y+98, 98), (x+94, y+103, 109), STEEL)
+        m.prop(CITY+"light_domelight02_on", (x, y+64, 104), solid=0)
+        m.lamp((x, y+65, 80), WARM if x > 0 else NEUTRAL, 146, 251)
+    # The delivery hatch has a line of containers from the soup round.
+    # The carter uses the cross passage rather than the public balcony.
+    m.prop(WASTE+"laundry_cart001", (-166, -1335, BANK+20), -7, kind="physics", spawnflags=1)
+    m.prop("props_junk/bicycle01a", (-707, -1343, BANK+22), angles=(0, -3, 7), solid=6, kind="physics", spawnflags=1)
+    m.prop(CITY+"bench01a", (-932, -1349, BANK+20), 90, kind="dynamic_override")
+    m.prop(CITY+"suitcase001a", (-984, -1349, BANK+10), -12, kind="physics", spawnflags=1)
+    m.prop(CITY+"bench01a", (407, -1349, BANK+20), 90, kind="dynamic_override")
+    m.finish()
+
+
+def flanks(m):
+    """The lock gates join two raised streets at the limits of the reach."""
+    b, t = m.structural, m.trim
+    # Street volumes. The old apartment wing turns into the delivery yard
+    # and the tramway workshops meet the rear of the converter.
+    for origin, face, family, count, height, width, depth, door, decks, vents in (
+        ((-1390, -1160, BANK), "north", "limestone", 5, 4, 166, 518, 2, (1, 3), (0, 1)),
+        ((2194, -1043, BANK), "north", "ministry", 5, 4, 151, 638, 1, (1,), (2,)),
+        ((-2228, 948, BANK), "south", "office", 6, 3, 166, 574, 3, (), (2,)),
+        ((-1232, 1299, BANK), "south", "mustard", 5, 4, 184, 417, 2, (0, 1), (2, 4)),
+    ):
+        Elevation(m, origin, face).tenement(family, count, height, door=door,
+                                           depth=depth, bay_width=width,
+                                           balcony=decks, smoke=vents)
+    # Window returns on the three exposed party walls. These are service
+    # stairs and side entrances: narrow glazing and plated basement vents.
+    for x, y, face, span, floors in ((-1232, 948, "east", 350, 3),
+                                     (-1390, -1402, "east", 242, 4),
+                                     (1439, -1043, "west", 309, 4)):
+        wall = Elevation(m, (x, y, BANK), face)
+        d = wall.band
+        d(0, span, 0, 7, 0, 41, RUBBLE)
+        for z in (41, 144, 160+138*(floors-1)):
+            d(-3, span+2, 0, 16, z, z+10, LIME)
+        for u in (span*.22, span*.71):
+            d(u-36, u+36, 0, 6, 56, 114, wall.front(fit("brick/brickwall014b"), ASHLAR))
+            for j in range(floors-1):
+                z = 163 + j*138
+                d(u-52, u+52, 0, 4, z, z+132, wall.front(bay("013c"), ASHLAR))
+                d(u-31, u+31, 4, 15, z+21, z+25, LIME)
+        wall.pipes(span-12, 204+138*(floors-1))
+        m.finish()
+    b((312, 1288, BANK), (380, 1656, 285), RED, 32)
+    for h in (42, 216):
+        t((309, 1267, h), (388, 1288, h+9), CORNICE)
+    # Disused carriage shed between the canteen and the eastern flats.
+    b((678, -1758, BANK), (1439, -1352, 258), BRICK, 32)
+    e = Elevation(m, (1439, -1352, BANK), "north")
+    e.band(-1, 761, 0, 7, 0, 29, BASE)
+    e.band(-5, 764, 0, 19, 181, 193, STONE)
+    e.band(-6, 768, 0, 21, 292, 307, CORNICE)
+    for u in (127, 381, 635):
+        e.band(u-102, u+102, 0, 10, 0, 160, e.front(fit("metal/metaldoor032a"), STEEL))
+        e.band(u-108, u+108, 0, 22, 160, 179, IRON)
+        e.band(u-103, u+103, 0, 6, 200, 286, e.front(bay("011c", nx=2), RED))
+        for x in (u-113, u+113):
+            e.band(x-5, x+5, 0, 20, 0, 160, IRON)
+    e.pitch(-11, 772, -416, 28, 307, 83, 165, SEAM, end=64)
+    for x in (904, 937, 973):
+        m.prop("props_rooftop/roof_vent001", (x, -1540, 338), solid=0)
+    m.finish()
+    # Both transverse streets pass over the canal. The parapets look
+    # through to street elevations instead of terminating in empty sky.
+    for sign in (-1, 1):
+        a, c = segment(sign, 2184, 2226)
+        b((a, -1700, BANK), (c, -784, 74), BRICK, 32)
+        b((a, 784, BANK), (c, 1656, 74), BRICK, 32)
+        a, c = segment(sign, 2136, 2184)
+        for bank, stop in ((-1, 1312), (1, 1288 if sign > 0 else 1120)):
+            p, q = segment(bank, 780, stop)
+            b((a, p, BANK), (c, q, 74), BASE, 32)
+            t((a-7, p, 74), (c+7, q, 126), RUBBLE)
+            t((a-11, p, 126), (c+11, q, 136), STONE)
+        # A street crossing the arch breaks the parapet silhouette
+        # into party walls, dormers and a lower building at its centre.
+        plots = (
+            ("office", 5, 3, 160, 2267, 1, (), (0, 3)),
+            ("apricot", 4, 5, 156, 2245, 2, (2, 3), (1,)),
+            ("limestone", 3, 3, 160, 2304, 1, (1,), (0,)),
+            ("mustard", 4, 4, 161, 2230, 2, (1, 2), (3,)),
+            ("ministry", 5, 5, 162, 2258, 2, (), (1, 3)),
+        )
+        if sign < 0:
+            plots = (plots[4], plots[2], plots[0], plots[3], plots[1])
+        y = 1679*sign
+        for family, bays, floors, wide, offset, door, decks, vents in plots:
+            facade = Elevation(m, (sign*offset, y, 74), "west" if sign > 0 else "east")
+            facade.tenement(family, bays, floors, bay_width=wide, door=door,
+                            depth=END-offset-18, balcony=decks, smoke=vents)
+            y -= sign*bays*wide
+
+    # Transformer siding. Keep an actual 140 HU gap along the intake
+    # wall where crew pass the grinder cart to the relay house.
+    b((1848, 1006, BANK), (2136, 1656, 206), BASE, 32)
+    b((1848, 812, BANK), (2136, 1006, BANK+38), CONC, 32)
+    for x in (1917, 2051):
+        m.prop(CITY+"substation_stripebox01a", (x, 933, BANK+131), -90)
+        for z in (4, 98):
+            t((x-17, 1003, z), (x+17, 1009, z+34), STEEL)
+        m.prop(CITY+"fence01a", (x, 824, BANK+91), 90)
+    for x in (1853, 1990, 2132):
+        t((x-4, 817, BANK), (x+4, 828, BANK+187), IRON)
+    t((1848, 818, BANK+176), (2136, 827, BANK+187), STEEL)
+    m.finish()
+
+
+def street(m):
+    t = m.trim
+    # The side used by residents has an old double kerb and pollarded
+    # trees. Two broad breaks face the footbridge and stair C.
+    for x0, x1 in ((-2090, -658), (-425, 259), (625, 2022)):
+        for y in (-1180, -868):
+            t((x0, y-7, BANK-.5), (x1, y+7, BANK+1), CURB)
+    for x, model, angle in ((-1560, "01a", 54), (-776, "03a", -93),
+                            (-102, "01a", 194), (1244, "01a", 21),
+                            (1768, "03a", 138)):
+        y = -749
+        t((x-55, y-55, BANK-2), (x+55, y+55, BANK+3), "nature/gravelfloor004a")
+        for u in (x-58, x+58):
+            t((u-4, y-62, BANK), (u+4, y+62, BANK+7), GRANITE)
+        for v in (y-58, y+58):
+            t((x-54, v-4, BANK), (x+54, v+4, BANK+7), GRANITE)
+        m.prop("props_foliage/tree_deciduous_"+model, (x, y, BANK+2), angle)
+    # Parked on the dead side, outside the truck gates. Keep the centre
+    # exercise yard clear of props so it can take the relocation queue.
+    m.prop("props_vehicles/truck001a", (1189, -1123, BANK+59), 9)
+    m.prop("props_vehicles/car002b", (-1683, -952, BANK+20), 171)
+    m.prop("props_junk/garbage128_composite001b", (-1775, -988, BANK+1), 76, solid=0)
+    m.prop(CITY+"bench01a", (-1616, -550, BANK+20), -90, kind="dynamic_override")
+    m.prop(CITY+"bench01a", (1220, -550, BANK+20), -90, kind="dynamic_override")
+    # A municipal patrol has taken over the loading bays. Side plates
+    # are sunk to the same datum as their concrete bases.
+    for x, y, yaw in ((-1050, 851, -136), (-548, 894, 41)):
+        m.prop("props_combine/combine_barricade_med01a", (x, y, BANK+29), yaw)
+    m.prop("props_combine/combine_booth_short01a", (-846, 1087, BANK+29), -90)
+    m.prop("props_vehicles/apc001", (-1675, 738, BANK+46), 95, kind="dynamic_override")
+    m.finish()
+    # Tram feeders run to the pump station. The line across to the
+    # houses uses the old insulators above the carriage shed.
+    def sag(name, points, slack):
+        for i, p in enumerate(points):
+            nxt = i+1 < len(points)
+            m.entity("move_rope" if nxt else "keyframe_rope", p, targetname=f"n9_{name}{i}",
+                     NextKey=f"n9_{name}{i+1}" if nxt else "", Slack=slack, Subdiv=3,
+                     Type=0, RopeMaterial="cable/cable", Width=2, TextureScale=1,
+                     PositionInterpolator=2, Collide=0, Breakable=0, Dangling=0)
+    for i in (-1, 1):
+        x = 83*i
+        sag("volts"+str(i+2), [(x, 1441, 546), (846+x, 1024, 380), (1390+x, 892, 503)], 24)
+        sag("house"+str(i+2), [(1390+x, 892, 503), (1390+x, 484, 423),
+                               (1390+x, -656, 423), (1390+x, -1351, 304)], 33)
+    for y in (484, -656):
+        t((1384, y-6, BANK), (1396, y+6, 427), IRON)
+        t((1299, y-5, 409), (1481, y+5, 416), STEEL)
+        for x in (1307, 1473):
+            t((x-6, y-6, 416), (x+6, y+6, 426), ZINC)
+    for x, y, angle in ((-1249, -608, 0), (937, -676, 0),
+                        (-1225, 606, 180), (-401, 661, 180)):
+        m.prop(CITY+"lamppost03a_on", (x, y, BANK), angle, solid=0)
+        t((x-6, y-6, BANK), (x+6, y+6, BANK+178), CLIP)
+        m.lamp((x, y+(88 if angle == 0 else -88), 358), PUBLIC, 480, 612)
+    m.finish()
+
+
+def standpipe(m):
+    # The first dry tap is outside, in sight of stair C. The empty jugs
+    # belong to a public wash stand converted into a filling point.
+    t = m.trim
+    x, y = -1092, -734
+
+    def block(a, c, p, q, h, k, mat):
+        t((x+a, y+p, BANK+h), (x+c, y+q, BANK+k), mat)
+
+    block(-114, 114, -98, 46, 0, 4, GRANITE)
+    block(-101, 101, -14, 11, 4, 112, TILES)
+    block(-108, 108, -20, 18, 109, 118, CORNICE)
+    block(-110, 110, -22, 21, 118, 122, ASHLAR)
+    block(-95, 95, -62, -14, 4, 15, BASE)
+    block(-86, 86, -57, -14, 15, 17, TREAD)
+    block(-93, 93, -65, -57, 14, 23, STONE)
+    for side in (-1, 1):
+        u = 92*side
+        block(u-5, u+5, -62, -12, 14, 23, STONE)
+        block(u-8, u+8, -25, 16, 23, 109, LIME)
+        u = 63*side
+        block(u-4, u+4, -24, -16, 17, 56, ZINC)
+        block(u-4, u+4, -37, -16, 50, 57, ZINC)
+        block(u-4, u+4, -37, -30, 45, 50, ZINC)
+    block(-5, 5, -24, -14, 17, 89, IRON)
+    block(-63, 63, -24, -16, 33, 39, IRON)
+    m.prop("props_pipes/valvewheel001", (x, y-24, BANK+61), angles=(90, -90, 0), solid=0)
+    enamel(m, "fill", (x, y-27, BANK+94), "south", 83, 20, thickness=6)
+    block(-113, 113, 11, 16, 28, 95, TIMBER)
+    m.entity("infodecal", (x-11, y+17, BANK+60), texture="decals/decal_posters001a")
+    m.prop("props_junk/metalbucket01a", (x-58, y-38, BANK+26), 2, kind="physics", spawnflags=1)
+    for u, v in ((-94, -73), (-74, -84)):
+        m.prop("props_junk/glassjug01", (x+u, y+v, BANK+5), kind="physics", spawnflags=1)
+    m.entity("func_button", (x, y-46, BANK+62), targetname="n9_tap", spawnflags=1025, wait=2, sounds=3,
+             children=[m.brush((x-23, y-51, BANK+43), (x+23, y-29, BANK+81),
+                               "tools/toolsinvisible")])
+    for u in (-63, 63):
+        m.entity("env_steam", (x+u, y-34, BANK+44), targetname="n9_stream", angles="89 270 0",
+                 InitialState=0, Type=0, SpreadSpeed=2, Speed=78, StartSize=1.4, EndSize=3,
+                 JetLength=28, Rate=42, rendercolor="164 182 196", renderamt=178, RollSpeed=0)
+    m.entity("ambient_generic", (x, y-35, BANK+35), targetname="n9_spill",
+             message="ambient/levels/canals/water_rivulet_loop2.wav", health=5, pitch=100,
+             pitchstart=100, radius=313, spawnflags=16)
+    m.entity("logic_relay", (x, y-77, BANK+56), targetname="n9_fill",
+             events=[out("OnTrigger", "n9_stream", "TurnOn"), out("OnTrigger", "n9_spill", "PlaySound"),
+                     out("OnTrigger", "n9_stream", "TurnOff", delay=2),
+                     out("OnTrigger", "n9_spill", "StopSound", delay=2)])
+    m.finish()
+
+
+def moorings(m):
+    # Two working craft. Static moorings support the ropes. Leave the
+    # rescue stairs completely free and enough water for a crouched swim.
+    t = m.trim
+    for i, (boat, x, y, z, yaw, at) in enumerate((
+        ("boat001a", -1854, 248, 10, 0, (-1759, 336)),
+        ("boat002b", 1746, -258, 8, 178, (1685, -336)),
+    )):
+        m.prop(PORT+boat, (x, y, WATER+z), yaw, kind="dynamic_override")
+        dx = 100 if not i else -63
+        m.entity("move_rope", (x+dx, y, WATER+z+16), targetname=f"line{i}",
+                 NextKey=f"cleat{i}", Slack=11, Subdiv=3, MoveSpeed=64, Dangling=0, Breakable=0,
+                 Type=0, RopeMaterial="cable/rope", Width=1.8, TextureScale=1, Collide=0, Barbed=0)
+        m.entity("keyframe_rope", (*at, LOW+14), targetname=f"cleat{i}",
+                 Type=0, RopeMaterial="cable/rope", Width=1.8, TextureScale=1, Collide=0)
+    # Low outfalls discharge into the reach on the quieter side. Rust
+    # blooms radiate down from the holes, well below normal foot level.
+    for x, bank in ((-903, -1), (972, 1), (-156, 1)):
+        m.entity("infodecal", (x, bank*479, -112), texture="decals/decalconcretedrain002a")
+    for x, y, h, decal in ((-441, -479, -122, "decalgraffiti005a"),
+                            (-1337, 479, -104, "decalgraffiti012a"),
+                            (-87, 1672, 62, "decal_posters005a"),
+                            (-156, -1395, 49, "decal_posters003a"),
+                            (-308, 1259, 122, "decal_signfire001a"),
+                            (505, 1198, 19, "decal_posters001a"),
+                            (1106, -1341, 24, "decalgraffiti007a"),
+                            (1019, -1341, 62, "decal_posters001a")):
+        m.entity("infodecal", (x, y, h), texture="decals/"+decal)
+    # A dry crate of spares for the pump and a pallet ready for the van.
+    m.prop("props_junk/wood_pallet001a", (350, 1132, BANK+6), -5, kind="physics", spawnflags=1)
+    m.prop("props_junk/plasticcrate01a", (345, 1134, BANK+18), -7, kind="physics", spawnflags=1)
+    for x, y in ((1282, -1308), (1222, -1297)):
+        m.prop(CITY+"oildrum001", (x, y, BANK+1), kind="physics", spawnflags=1)
+    # A pipe rack at the loading shed puts a low foreground shape in
+    # front of the shutters while keeping the handcart route walkable.
+    for x in (804, 1108):
+        t((x-10, -1311, BANK), (x+10, -1258, BANK+12), TIMBER)
+        for y in (-1309, -1260):
+            t((x-5, y-4, BANK+7), (x+5, y+4, BANK+46), STEEL)
+    for y, h in ((-1295, 22), (-1274, 22), (-1284, 39)):
+        section = [(y+u, BANK+h+v) for u, v in
+                   ((-10,-4), (-4,-10), (4,-10), (10,-4), (10,4), (4,10), (-4,10), (-10,4))]
+        m.detail.append(m.prism("yz", section, 781, 1140, ZINC, 16))
+    m.finish()
+
+
+def paths(m):
+    def point(x, y, z=BANK):
+        m.node(x, y, z+6)
+
+    # Approaches via the driver arch and the two entrances to the pump.
+    for y in (1561, 1348, 1118, 892, 678):
+        point(68, y)
+    for x in (-1052, -793, -287, 315, 467):
+        point(x, 1010 if x not in (-1052, -793) else 1183)
+    for x in (-1921, -1662, -1433, -1160, -918, -695, -466, -234, 262, 434):
+        point(x, 572)
+    for x in (664, 814, 968, 1122, 1323, 1512, 1712, 1914):
+        point(x, 565)
+    for x, y in ((-382, 1097), (-677, 761), (-868, 748), (-1111, 804),
+                 (-1367, 795), (-1931, 799), (324, 833), (545, 1055), (555, 793)):
+        point(x, y)
+    # Upper and lower crossings. No path uses the water bed. The dry
+    # pipe walk remains optional while the grille is shut.
+    for y in (-566, -347, -162, 22, 233, 408):
+        point(BRIDGE, y)
+    for y in (-266, -86, 123, 298):
+        point(PIPE, y, LOW)
+    for bank in (-1, 1):
+        # Pass landward of each mooring and outboard of the stairs.
+        # A loaded character can clear the stringer even at high water.
+        for x in (-1980, -1782, -1585, -1440, -1262, -1081, -913, -747, -626, -432,
+                  -205, 20, 242, 440, 646, 810, 982, 1150, 1302, 1432, 1607, 1810, 1998):
+            gap = (-1081 <= x <= -626 or 982 <= x <= 1432) if bank > 0 else (
+                    -1262 <= x <= -747 or 810 <= x <= 1302)
+            point(x, bank*(352 if gap else 406), LOW)
+        for start, end in (((-664, -888), (1056, 1280)) if bank > 0 else
+                           ((-1192, -968), (1192, 968))):
+            sign = 1 if end > start else -1
+            for u, z in ((-53, LOW), (11, LOW+11), (87, LOW+58),
+                         (164, LOW+105), (219, BANK+1), (270, BANK+2)):
+                point(start+u*sign, 433*bank, z)
+    point(1504, 407, LOW)
+    for x in (-1946, -1712, -1438, -1221, -1028, -852, -628, -423, -186,
+              62, 254, 619, 846, 1022, 1234, 1447, 1644, 1857, 2013):
+        point(x, -598)
+    for x in (-1956, -1751, -1493, -1271, -1032, -781, -544, -288, -69,
+              207, 433, 675, 851, 1060, 1274, 1436, 1652, 1864, 2030):
+        point(x, -887 if x > -1593 else -778)
+    for x in (-1930, -1483, -1258, -1003, -787, -544, -299, -93, 209, 416, 670, 873, 1382):
+        point(x, -1079)
+    for x in (-1264, -993, -721, -544, -348, -73, 208, 420, 653, 878, 1086, 1321):
+        point(x, -1246 if x < 770 else -1211)
+
+
+def canal_sun(m):
+    m.entity("info_player_start", (112, 1554, BANK+6), angles="0 270 0")
+    m.entity("light_environment", (52, -409, 330), angles="0 142 0", pitch=-47,
+             _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
+             _ambientHDR="-1 -1 -1 1", _lightscaleHDR=1, _AmbientScaleHDR=1, SunSpreadAngle=3)
+    m.entity("env_fog_controller", (61, 733, 147), fogenable=1, fogstart=636, fogend=5270,
+             fogmaxdensity=.65, fogcolor="153 174 186", fogcolor2="202 207 205",
+             use_angles=1, angles="0 142 0", farz=9520, spawnflags=1)
+    m.entity("env_tonemap_controller", (86, 785, 298), targetname="city_tone")
+    for x, y, z in ((0, 1385, 24), (529, 777, 42), (440, -12, 26), (1431, 382, -115),
+                    (-1312, 87, -99), (-654, -1025, 32), (621, -800, 25)):
+        m.entity("env_cubemap", (x, y, z), cubemapsize=0)
+    m.entity("env_soundscape", (10, 1433, 53), soundscape="canals_tunnel_dry", radius=280)
+    for x in (-1020, 711):
+        m.entity("env_soundscape", (x, 0, 46), soundscape="canals_canal_water_industrial", radius=2600)
+    m.entity("env_soundscape", (-272, -1262, 33), soundscape="d1_trainstation.QuietCourtyard", radius=568)
+    for file, position, volume, radius in (
+        ("dam_water_loop2", (2062, -120, -137), 4, 1160),
+        ("water_rivulet_loop2", (-2034, 91, -146), 5, 1200),
+        ("generator_ambience_loop1", (1042, 653, 16), 4, 576),
+    ):
+        m.entity("ambient_generic", position, message=f"ambient/levels/canals/{file}.wav",
+                 health=volume, pitch=100, pitchstart=100, radius=radius, spawnflags=0)
+    skyline(m, city_north=-6042)
+
+
+def canal_nine():
+    m = District("sky_day01_04")
+    basin(m)
+    footbridge(m)
+    walks(m)
+    pipe_walk(m)
+    converter(m)
+    headworks(m)
+    landing_front(m)
+    flanks(m)
+    street(m)
+    standpipe(m)
+    moorings(m)
+    paths(m)
+    canal_sun(m)
+    return m

@@ -10,7 +10,7 @@ RISER = "concrete/concretestair004a"
 SLAB = "concrete/concretefloor039a"
 INVISIBLE = "tools/toolsinvisible"
 PLATES = "city27/rail/"
-PROFILES = {"ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
+PROFILES = {"works": (512, 512), "ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
             **{f"platform{i}": (256, 256) for i in range(1, 5)}}
 
 
@@ -48,7 +48,7 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
-def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False):
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6):
     """Flight with a continuous stringer and player clip over the nosings."""
     if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
         raise ValueError("Unsafe stair dimensions")
@@ -59,7 +59,7 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     for i in range(count):
         a, b = sorted((start+i*run, start+(i+1)*run))
         z = z0+i*rise
-        m.trim(point(a, left, z-6), point(b, right, z+rise), sides(RISER, top=decking), 8)
+        m.trim(point(a, left, z-overlap), point(b, right, z+rise), sides(RISER, top=decking), 8)
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
@@ -111,6 +111,10 @@ def skyline(m, city_east=0, city_north=0, floor=0):
         ("row_res_2", -248, 73, 1, 90),
         ("long_building001a", -410, 116, 60, 180),
     ):
+        # The back row in the square skyline is now full-scale
+        # playable canal frontage. Show the next block behind it.
+        if city_north < -5000 and y in (-315, -352):
+            y -= 241
         m.prop("props_buildings/"+model, xyz(x, y, z), yaw, solid=0,
                disableshadows=1, disableselfshadowing=1)
     # The broadcast mast is a fixed bearing across the station quarter.

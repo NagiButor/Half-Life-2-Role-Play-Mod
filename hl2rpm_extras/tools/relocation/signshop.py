@@ -184,6 +184,17 @@ def ledger():
     return img
 
 
+def service_number():
+    # The water board kept its old district plate when the pump hall
+    # was requisitioned. No new station or Combine branding here.
+    ink, field = (232, 223, 191), (108, 50, 42)
+    image = plate(512, 512, field, ink)
+    inscription(image, (86, 53, 426, 103), "DRAINAGE", ink, gap=18)
+    ImageDraw.Draw(image).line((47, 136, 464, 136), ink, width=4)
+    inscription(image, (94, 180, 418, 438), "09", ink, gap=8)
+    return image
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -199,6 +210,23 @@ def designs():
     yield "workshop_turn", pointer("REPAIRS", "left", dark=True)
     yield "paper", pointer("EVENING POST", dark=True)
     yield "canal", pointer("CANAL 9")
+    yield "works", service_number()
+    yield "station", pointer("STATION")
+    yield "pumps", pointer("PUMP ROOM", dark=True)
+    yield "intake", pointer("INTAKE", dark=True)
+    yield "fill", pointer("WATER", dark=True)
+    yield "bleed", pointer("BLEED", dark=True)
+    yield "yard", pointer("YARD", dark=True)
+    yield "riser", pointer("RISER C", dark=True)
+    yield "tie", pointer("TIE", dark=True)
+    yield "shift", pointer("DUTY ROOM", dark=True)
+    yield "footway", pointer("FOOTBRIDGE", "left", dark=True)
+    yield "cant", pointer("CANTEEN", dark=True)
+    yield "stairc", pointer("STAIR  C", dark=True)
+    yield "stairb", pointer("STAIR  B", dark=True)
+    yield "towpath", pointer("QUAY")
+    yield "porter", pointer("PORTER", dark=True)
+    yield "return_tray", pointer("TRAYS", "down", dark=True)
     yield "mail", pointer("MAIL DEPOT")
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
