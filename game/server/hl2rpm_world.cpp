@@ -43,6 +43,70 @@ ConVar rpm_start( "rpm_start", "", FCVAR_GAMEDLL, "'x y z pitch yaw [hour]': put
 
 extern bool g_bHL2RPMRestoringLevel;
 
+// A brush pair pivoting at the centre of a vertical dial. Time comes
+// from the same clock as the jobs, including sleep, travel and saves.
+// The minute hand steps once per civil minute. No client timer can drift.
+class CRPMWallClock : public CLogicalEntity
+{
+public:
+	DECLARE_CLASS( CRPMWallClock, CLogicalEntity );
+	DECLARE_DATADESC();
+
+	void Activate() OVERRIDE
+	{
+		BaseClass::Activate();
+		m_hHour = gEntList.FindEntityByName( NULL, m_iszHour );
+		m_hMinute = gEntList.FindEntityByName( NULL, m_iszMinute );
+		if ( !m_hHour || !m_hMinute || m_hHour == m_hMinute )
+		{
+			Warning( "[clock] Expected two hands for %s and %s\n", STRING( m_iszHour ), STRING( m_iszMinute ) );
+			SetThink( NULL );
+			return;
+		}
+		m_iShown = -1;
+		SetThink( &CRPMWallClock::Tick );
+		Tick();
+	}
+
+private:
+	void Tick()
+	{
+		if ( !m_hHour || !m_hMinute )
+			return;
+		float hours;
+		if ( WorldClock_GetHours( hours ) )
+		{
+			const int minute = (int)floorf( hours * 60.0f + 0.0001f ) % 720;
+			if ( minute != m_iShown )
+			{
+				m_iShown = minute;
+				// The unrotated face looks north (+Y). Twelve points up.
+				m_hHour->SetLocalAngles( QAngle( -minute * 0.5f, m_flYaw, 0 ) );
+				m_hMinute->SetLocalAngles( QAngle( -( minute % 60 ) * 6.0f, m_flYaw, 0 ) );
+			}
+		}
+		SetNextThink( gpGlobals->curtime + 0.25f );
+	}
+
+	string_t m_iszHour, m_iszMinute;
+	EHANDLE m_hHour, m_hMinute;
+	int m_iShown;
+	float m_flYaw;
+};
+
+LINK_ENTITY_TO_CLASS( rpm_wall_clock, CRPMWallClock );
+
+BEGIN_DATADESC( CRPMWallClock )
+	DEFINE_KEYFIELD( m_iszHour, FIELD_STRING, "hour_hand" ),
+	DEFINE_KEYFIELD( m_iszMinute, FIELD_STRING, "minute_hand" ),
+	DEFINE_KEYFIELD( m_flYaw, FIELD_FLOAT, "dial_yaw" ),
+	DEFINE_FIELD( m_hHour, FIELD_EHANDLE ),
+	DEFINE_FIELD( m_hMinute, FIELD_EHANDLE ),
+	DEFINE_FIELD( m_iShown, FIELD_INTEGER ),
+	DEFINE_THINKFUNC( Tick ),
+END_DATADESC()
+
+
 static const char *s_pszPackageTypes[RPMPKG_COUNT] =
 {
 	"none", "wait", "travel", "guard", "patrol", "wander", "sandbox", "sleep", "eat", "use_marker", "follow", "talk",
