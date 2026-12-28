@@ -35,22 +35,25 @@ def validate_run(meta, log):
             raise ValueError(f"Unexpected camera speed or duration in {clip}")
 
 
-def read_luma(path, index, box):
+def read_luma(path, index, box, size=(1920, 1080)):
     import cv2 as cv
     import numpy as np
 
     if not path.stem.endswith(f"{index:04d}"):
         raise ValueError(f"Frame sequence gap at {path.name}")
+    width, rows = size
     left, top, right, bottom = box
+    if not (0 <= top < bottom <= rows and 0 <= left < right <= width):
+        raise ValueError(f"Bad crop {box} for TGA {size}")
     height = bottom - top
     with path.open("rb") as stream:
         header = stream.read(18)
         if (len(header) != 18 or header[:3] != bytes((0, 0, 2)) or
-                struct.unpack_from("<HHB", header, 12) != (1920, 1080, 24) or header[17] & 16):
-            raise ValueError(f"Expected uncompressed 1920x1080 BGR24 TGA in {path.name}")
-        y = top if header[17] & 32 else 1080 - bottom
-        stream.seek(18 + y * 1920 * 3)
-        pixels = np.frombuffer(stream.read(height * 1920 * 3), np.uint8).reshape(height, 1920, 3)
+                struct.unpack_from("<HHB", header, 12) != (width, rows, 24) or header[17] & 16):
+            raise ValueError(f"Expected uncompressed {width}x{rows} BGR24 TGA in {path.name}")
+        y = top if header[17] & 32 else rows - bottom
+        stream.seek(18 + y * width * 3)
+        pixels = np.frombuffer(stream.read(height * width * 3), np.uint8).reshape(height, width, 3)
         crop = pixels[:, left:right] if header[17] & 32 else pixels[::-1, left:right]
         return cv.cvtColor(crop, cv.COLOR_BGR2GRAY).astype(np.float32)
 

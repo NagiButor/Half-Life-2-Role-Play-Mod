@@ -27,6 +27,7 @@
 // SKIP: !$IS_HDR && $HAS_VOL_BLEND
 
 #include "common_ps_fxc.h"
+#include "meridian_volume_fxc.h"
 #include "common_pbr_fxc.h"
 #include "hl2rpm_post_common.h"
 
@@ -291,9 +292,11 @@ float4 main( const PS_INPUT In ) : COLOR
 		float4 skys = step( taps, 0.1f );
 		float4 bilinear = float4( 1 - f.x, f.x, 1 - f.x, f.x ) * float4( 1 - f.y, 1 - f.y, f.y, f.y );
 		float4 weights = bilinear;
+		float4 foreground = 0.0f;
 		[branch] if ( any( abs( delta ) > max( 4.0f, 0.035f * depth ) ) ||
 			( depth > 0.1f && any( skys ) ) )
 		{
+			foreground = MeridianFrontScatter( depth, taps, bilinear, c0.rgb, c1.rgb, c2.rgb, c3.rgb );
 			float4 d = abs( delta ) + 0.60f * max( delta, 0 );
 			float4 r = d / max( 4.5f, depth * 0.03f );
 			float4 visibility = ( depth <= 0.1f ) ? skys : ( 1 - skys ) * exp2( -1.442695f * r * r );
@@ -314,7 +317,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			}
 		}
 		float3 vol = c0.rgb * weights.x + c1.rgb * weights.y + c2.rgb * weights.z + c3.rgb * weights.w;
-		lin += PostSanitizeHDR( vol, 64.0 );
+		lin += PostSanitizeHDR( MeridianCombineScatter( vol, foreground ), 64.0 );
 	}
 #elif HAS_VOL_BLEND == 1
 	// Fused full-res asymmetric quadratic cross-bilateral volumetric upsample (matches volume_blend_ps30.fxc)
@@ -401,6 +404,7 @@ float4 main( const PS_INPUT In ) : COLOR
 					if ( diff4.w < bestDiff ) { bestDiff = diff4.w; bestCol = c11; }
 					finalVol = ( bestDiff < 1e7f ) ? bestCol : float3( 0.0f, 0.0f, 0.0f );
 				}
+				finalVol = MeridianCombineScatter( finalVol, MeridianFrontScatter( dFull, dQ4, wBilin, c00, c10, c01, c11 ) );
 			}
 			lin += ( finalVol >= 0.0f ) ? min( finalVol, float3( 64.0f, 64.0f, 64.0f ) ) : float3( 0.0f, 0.0f, 0.0f );
 		}

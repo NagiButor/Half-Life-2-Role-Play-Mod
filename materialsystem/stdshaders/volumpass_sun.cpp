@@ -17,12 +17,12 @@ static ConVar r_weather_sunshafts_distance( "r_weather_sunshafts_distance", "350
 static ConVar r_weather_sunshafts_dust( "r_weather_sunshafts_dust", "0.00023", FCVAR_ARCHIVE,
 	"Sun shafts: dust in the air indoors (extinction per unit) - beams through windows", true, 0.0f, true, 0.01f );
 
-static ConVar r_weather_sunshafts_width( "r_weather_sunshafts_width", "0.34", 0,
+static ConVar r_weather_sunshafts_width( "r_weather_sunshafts_width", "0.22", 0,
 	"Spatial filter radius across shafts, in multiples of the original blur", true, 0.1f, true, 1.5f );
-static ConVar r_weather_sunshafts_axis( "r_weather_sunshafts_axis", "0.81", 0,
+static ConVar r_weather_sunshafts_axis( "r_weather_sunshafts_axis", "0.68", 0,
 	"Filter radius along sun shafts. Zero selects the old horizontal and vertical axes.", true, 0, true, 2.0f );
 static ConVar r_weather_sunshafts_temporal( "r_weather_sunshafts_temporal", "1", 0, "Stratify in-scattering along the ray when temporal AA is active" );
-static ConVar r_weather_sunshafts_history( "r_weather_sunshafts_history", "0.83", 0,
+static ConVar r_weather_sunshafts_history( "r_weather_sunshafts_history", "0.85", 0,
 	"Reproject illuminated air from the last main view, per depth interval (0 = spatial only)", true, 0, true, 0.93f );
 static ConVar r_weather_sunshafts_samples( "r_weather_sunshafts_samples", "0", 0,
 	"Override samples per shaft interval (0 = quality preset)", true, 0, true, 4 );

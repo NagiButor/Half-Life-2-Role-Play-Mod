@@ -1,0 +1,17 @@
+# ep2_outland_07. Compare the fallback and the eight depth intervals on the same wire fence.
+# Use 1280x720, 960m and --timing-only. The fixed-step TGA capture cannot measure performance.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;host_framerate 60;snd_musicvolume 0;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_step 1.07;setpos -10054 -9667 192;setang 0 0 0;r_deferred_aa 4;r_deferred_taa_debug 0;r_hl2rpm_exposure 1;r_weather_sunshafts_depth 0;r_hl2rpm_exposure_bias 1.0;r_deferred_treesway_strength 0;r_deferred_treesway_leaves 0;r_deferred_motion_sway 1
+shot|setpos -10054 -9667 192;setang 0 0 0;cl_weather_cloud_phase 0 0 0;echo BENCH_init
+shot|setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;echo BENCH_single_ready_hold
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 0;startmovie mdn_single_hold tga;echo BENCH_single_hold
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 4;cl_weather_tour_spin_pitch 0;echo BENCH_single_ready_pan
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 4;startmovie mdn_single_pan tga;echo BENCH_single_pan
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 19;cl_weather_tour_spin_pitch 0;echo BENCH_single_ready_turn
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 19;startmovie mdn_single_turn tga;echo BENCH_single_turn
+shot|endmovie;host_framerate 60;r_weather_sunshafts_depth 1;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;echo BENCH_layers_ready_hold
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 0;startmovie mdn_layers_hold tga;echo BENCH_layers_hold
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 4;cl_weather_tour_spin_pitch 0;echo BENCH_layers_ready_pan
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 4;startmovie mdn_layers_pan tga;echo BENCH_layers_pan
+shot|endmovie;host_framerate 60;setpos -10054 -9667 192;setang 0 0 0;cl_weather_tour_spin_speed 19;cl_weather_tour_spin_pitch 0;echo BENCH_layers_ready_turn
+shot,spin|setang 0 0 0;cl_weather_tour_spin_speed 19;startmovie mdn_layers_turn tga;echo BENCH_layers_turn
+shot|endmovie;host_framerate 0;cl_weather_tour_spin_fps 0;r_deferred_treesway_strength 1;r_deferred_treesway_leaves 0.55;echo BENCH_done

@@ -8,6 +8,7 @@
 //=============================================================================//
 
 #include "common_ps_fxc.h"
+#include "meridian_volume_fxc.h"
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
 
@@ -125,6 +126,7 @@ PS_OUTPUT main( const PS_INPUT In )
 			if ( diff4.w < bestDiff ) { bestDiff = diff4.w; bestCol = c11; }
 			finalVol = ( bestDiff < 1e7f ) ? bestCol : float3( 0.0f, 0.0f, 0.0f );
 		}
+		finalVol = MeridianCombineScatter( finalVol, MeridianFrontScatter( dFull, dQ4, wBilin, c00, c10, c01, c11 ) );
 	}
 
 	PS_OUTPUT Out;

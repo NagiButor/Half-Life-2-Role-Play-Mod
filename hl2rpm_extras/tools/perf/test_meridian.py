@@ -148,6 +148,28 @@ class TourTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_run({**meta, "steps": entries[:-1]}, log)
 
+    def test_chainlink_requires_both_passes_and_the_recorded_pan(self):
+        from meridian_chainlink import validate_run
+        entries = [{"label": "setup"} for _ in range(13)]
+        meta = dict(map="ep2_outland_07", mode="960m", width=1280, height=720,
+                    fov_desired=90, steps=entries)
+        lines = []
+        for offset, name in enumerate(("single", "layers")):
+            for i, (clip, speed) in enumerate((("hold", 0), ("pan", 4), ("turn", 19))):
+                step = 3 + offset * 6 + i * 2
+                entries[step - 1]["label"] = f"{name}_{clip}"
+                for tick in (0, 30, 65):
+                    lines.append(f"[tour-spin] step={step} sample={tick} fps=60 yaw={tick * speed/60:.6f}")
+        log = "\n".join(lines)
+        validate_run(meta, log)
+        for bad in (log.replace("fps=60", "fps=30"), log.replace("9.500000", "8.0"),
+                    log[:log.rfind("\n")]):
+            with self.assertRaises(ValueError):
+                validate_run(meta, bad)
+        for wrong in (dict(steps=entries[:-1]), dict(width=1920), dict(fov_desired=75)):
+            with self.assertRaises(ValueError):
+                validate_run({**meta, **wrong}, log)
+
     def test_builtin_tours(self):
         for path in HERE.glob("meridian_*.txt"):
             tour = path.read_text(encoding="utf-8")
