@@ -67,6 +67,23 @@ class TourTests(unittest.TestCase):
         order = re.findall(r"r_deferred_motion_pose (\d);", script)
         self.assertEqual("".join(order), "01101001")
 
+    def test_pan_requires_five_animated_models_in_the_actual_log(self):
+        from meridian import check_tour_commands
+        route = (HERE / "meridian_pose_pan.txt").read_text()
+        self.assertNotIn("host_framerate", route)
+        self.assertNotIn("startmovie", route)
+        self.assertIn("cl_weather_tour_spin_speed 24;", route)
+        self.assertEqual(route.count("cl_weather_tour_spin_speed 6;"), 3)
+        self.assertNotIn("r_deferred_motion_pose 0", route)
+        actor = "Pose probe cheer1 index 1181\r\n"
+        check_tour_commands(actor * 5, route)
+        for log in ("", actor * 4, actor * 6, actor * 4 + actor.replace("1181", "90"),
+                    actor * 5 + "Pose probe failed", actor * 5 + "Pose sequence missing",
+                    actor.replace("cheer1", "other") * 5, actor.replace("1181", "-1") * 5):
+            with self.assertRaisesRegex(RuntimeError, "matching pose probes"):
+                check_tour_commands(log, route)
+        check_tour_commands("", "// shot|script aaCrew()\nshot|echo BENCH_idle")
+
     def test_unknown_renderer_switch_invalidates_a_comparison(self):
         from meridian import check_tour_commands
         route = "|sv_cheats 1; R_DEFERRED_MODEL_LIGHT 0\nshot|r_deferred_model_bounce .45; echo BENCH_model"

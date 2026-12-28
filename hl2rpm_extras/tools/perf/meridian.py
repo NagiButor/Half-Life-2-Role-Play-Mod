@@ -105,13 +105,22 @@ def check_output_size(log: str, info: dict) -> None:
 def check_tour_commands(log: str, route: str) -> None:
     """Do not compare two captures if the game ignored a renderer switch."""
     requested = set()
+    crew = 0
     for line in route.splitlines():
         if line.lstrip().startswith(("//", "#")) or "|" not in line:
             continue
         for part in line.split("|", 1)[1].split(";"):
             words = part.strip().lower().split()
+            if re.fullmatch(r"script\s+aaCrew\(\)", part.strip()):
+                crew += 1
             if words and words[0].startswith(("r_deferred", "r_hl2rpm_", "r_csm_", "r_weather_", "cl_weather_")):
                 requested.add(words[0])
+    if crew:
+        poses = [line.strip() for line in log.splitlines()
+                 if line.strip().startswith(("Pose probe ", "Pose sequence "))]
+        if (len(poses) != crew * 5 or len(set(poses)) != 1
+                or not re.fullmatch(r"Pose probe cheer1 index [0-9]+", poses[0])):
+            raise RuntimeError(f"Expected {crew * 5} matching pose probes, got {poses!r}")
     unknown = set(re.findall(r'(?im)^\s*Unknown command:\s*"?(\w+)', log.lower()))
     failures = sorted(requested & unknown)
     if failures:
@@ -576,7 +585,8 @@ def run(opts):
         scripts.mkdir(exist_ok=True, parents=True)
         shutil.copy2(HERE / "meridian_wire.nut", scripts)
     if temporal or (opts.tour and opts.tour.resolve() in (
-            HERE / "meridian_temporal_perf.txt", HERE / "meridian_pose_perf.txt")):
+            HERE / "meridian_temporal_perf.txt", HERE / "meridian_pose_perf.txt",
+            HERE / "meridian_pose_pan.txt")):
         scripts = game / "scripts/vscripts"
         scripts.mkdir(exist_ok=True, parents=True)
         shutil.copy2(HERE / "meridian_temporal.nut", scripts)
