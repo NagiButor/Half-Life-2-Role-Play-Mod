@@ -4,6 +4,7 @@
 #include "cbase.h"
 #include "c_baseanimating.h"
 #include "c_baseplayer.h"
+#include "c_props.h"
 #include "deferred/deferred_shared_common.h"
 #include "clientleafsystem.h"
 #include "view_shared.h"
@@ -29,7 +30,7 @@ namespace
 	int s_Frame = -1;
 	CMaterialReference s_Shadow;
 	static ConVar r_deferred_ground_debug( "r_deferred_ground_debug", "0", FCVAR_NONE,
-		"Report visible movable contact regions once a second" );
+		"1 reports visible contacts, -1 isolates the original movable set for timing" );
 
 	bool ClipRegion( const VMatrix &m, const Vector &center, const Vector &extent, Vector4D &bounds )
 	{
@@ -106,7 +107,41 @@ namespace
 		++s_Count;
 	}
 
-	void Append( C_BaseEntity *ent, const CViewSetup &view, const VMatrix &matrix, bool log )
+	// A non-solid prop_dynamic can still rest on the floor. Collect these
+	// separately so a room full of furniture never displaces an actor or
+	// a suspension contact. Keep the nearest candidates in fixed storage.
+	struct Fixtures
+	{
+		C_BaseEntity *entities[24];
+		float distances[24];
+		int count, farthest;
+
+		void Offer( C_BaseEntity *ent, const Vector &eye )
+		{
+			const float d = ent->GetRenderOrigin().DistToSqr( eye );
+			if ( d > 1080.0f * 1080.0f || r_deferred_ground_debug.GetInt() < 0 )
+				return;
+			ClientClass *type = ent->GetClientClass();
+			if ( !type || type->m_pRecvTable != C_DynamicProp::m_pClassRecvTable )
+				return;
+			if ( count < ARRAYSIZE( entities ) )
+			{
+				entities[count] = ent;
+				distances[count] = d;
+				if ( d > distances[farthest] ) farthest = count;
+				++count;
+			}
+			else if ( d < distances[farthest] )
+			{
+				entities[farthest] = ent;
+				distances[farthest] = d;
+				for ( int i = 0; i < count; ++i )
+					if ( distances[i] > distances[farthest] ) farthest = i;
+			}
+		}
+	};
+
+	void Append( C_BaseEntity *ent, const CViewSetup &view, const VMatrix &matrix, bool log, Fixtures *later )
 	{
 		if ( !ent || ent->IsEffectActive( EF_NODRAW | EF_NOSHADOW ) || ent->IsDormant() || !ent->GetBaseAnimating() )
 			return;
@@ -115,15 +150,32 @@ namespace
 			return;
 		const bool vehicle = ent->GetClientVehicle() != NULL;
 		const bool actor = ent->IsNPC() || ent->IsPlayer();
-		if ( !vehicle && !actor && ent->GetMoveType() != MOVETYPE_VPHYSICS && !ent->GetBaseAnimating()->IsRagdoll() )
+		if ( later && !vehicle && !actor && ent->GetMoveType() != MOVETYPE_VPHYSICS && !ent->GetBaseAnimating()->IsRagdoll() )
+		{
+			later->Offer( ent, view.origin );
 			return;
+		}
+		const bool fixture = later == NULL;
 		CCollisionProperty *box = ent->CollisionProp();
 		if ( !box )
 			return;
-		const Vector half = box->OBBSize() * 0.5f;
+		// SOLID_NONE may have an empty or world-aligned collision box.
+		// Transform model-space bounds with the actual render pose.
+		const matrix3x4_t &transform = fixture ? ent->RenderableToWorldTransform() : box->CollisionToWorldTransform();
+		Vector half, center, lo, hi;
+		if ( fixture )
+		{
+			ent->GetRenderBounds( lo, hi );
+			half = ( hi - lo ) * 0.5f;
+			VectorTransform( ( hi + lo ) * 0.5f, transform, center );
+		}
+		else
+		{
+			half = box->OBBSize() * 0.5f;
+			center = box->WorldSpaceCenter();
+		}
 		if ( Min( half.x, half.y ) < 2.0f || half.z < 1.0f || half.LengthSqr() > 400.0f * 400.0f )
 			return;
-		const Vector center = box->WorldSpaceCenter();
 		const float limit = vehicle ? 2050.0f : ( actor ? 1250.0f : 830.0f );
 		const float dist = ( center - view.origin ).LengthSqr();
 		if ( dist >= limit * limit )
@@ -133,7 +185,6 @@ namespace
 		if ( opacity <= 0.01f )
 			return;
 		Vector axis( 1, 0, 0 ), up( 0, 0, 1 );
-		const matrix3x4_t &transform = box->CollisionToWorldTransform();
 		MatrixGetColumn( transform, 0, axis );
 		MatrixGetColumn( transform, 2, up );
 		Vector bottom = center - up * half.z;
@@ -142,7 +193,10 @@ namespace
 		{
 			// A fallen prop or an overturned car rests on another face.
 			Vector mins, maxs;
-			box->WorldSpaceAABB( &mins, &maxs );
+			if ( fixture )
+				TransformAABB( transform, lo, hi, mins, maxs );
+			else
+				box->WorldSpaceAABB( &mins, &maxs );
 			bottom.z = mins.z;
 			up.Init( 0, 0, 1 );
 			axis.Init( 1, 0, 0 );
@@ -152,7 +206,7 @@ namespace
 		const float radius = clamp( ( x + y ) * 0.5f, 3.0f, 100.0f );
 		if ( log )
 			Msg( "[contact] id=%d kind=%s center=(%.0f %.0f %.0f) half=(%.0f %.0f %.0f) bottom=%.1f a=%.2f\n",
-				ent->entindex(), vehicle ? "vehicle" : ( actor ? "actor" : "prop" ),
+				ent->entindex(), vehicle ? "vehicle" : ( actor ? "actor" : ( fixture ? "fixture" : "prop" ) ),
 				center.x, center.y, center.z, x, y, half.z, bottom.z, opacity );
 		if ( vehicle )
 		{
@@ -184,8 +238,9 @@ namespace
 		else
 		{
 			const float spread = Min( 13.0f, radius * 0.56f );
-			AddContact( view, matrix, bottom, axis, up, x * 1.23f + spread, y * 1.23f + spread,
-				clamp( radius * 0.85f, 6.0f, 44.0f ), opacity * 0.56f );
+			const float width = fixture ? 1.38f : 1.23f;
+			AddContact( view, matrix, bottom, axis, up, x * width + spread, y * width + spread,
+				clamp( radius * 0.85f, 6.0f, 44.0f ), opacity * ( fixture ? 0.74f : 0.56f ) );
 		}
 	}
 }
@@ -199,10 +254,11 @@ void DeferredGround_Collect( const CClientRenderablesList *visible, const CViewS
 	VMatrix a, b, matrix, d;
 	render->GetMatricesForView( view, &a, &b, &matrix, &d );
 	static double next = 0;
-	const bool log = r_deferred_ground_debug.GetBool() && Plat_FloatTime() >= next;
+	const bool log = r_deferred_ground_debug.GetInt() > 0 && Plat_FloatTime() >= next;
 	if ( log )
 		next = Plat_FloatTime() + 1;
 	int count = 0;
+	Fixtures later = {};
 	// The leaf system interleaves static props with size buckets. Cars
 	// with glass may instead be on the translucent list. A two-pass
 	// renderable already has an entry in an opaque group.
@@ -218,9 +274,11 @@ void DeferredGround_Collect( const CClientRenderablesList *visible, const CViewS
 				continue;
 			IClientRenderable *r = entry.m_pRenderable;
 			if ( r && r->GetIClientUnknown() )
-				Append( r->GetIClientUnknown()->GetBaseEntity(), view, matrix, log );
+				Append( r->GetIClientUnknown()->GetBaseEntity(), view, matrix, log, &later );
 		}
 	}
+	for ( int i = 0; i < later.count && s_Count < ARRAYSIZE( s_Contacts ); ++i )
+		Append( later.entities[i], view, matrix, log, NULL );
 	if ( log )
 		Msg( "[contact] %d/%d\n", s_Count, count );
 }

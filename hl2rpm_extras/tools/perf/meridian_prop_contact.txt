@@ -1,0 +1,14 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;r_deferred_probe_gi 0;r_deferred_ibl_local_cubemap 0;r_deferred_ground_debug 0
+shot|setpos -436 0 837;setang 20 180 0;echo BENCH_sp1
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_ground_debug -1;echo BENCH_sp2
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_ground_debug 0;echo BENCH_sp3
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_ground_debug 0;echo BENCH_sp4
+shot|setpos -436 0 837;setang 20 180 0;r_deferred_ground_debug -1;echo BENCH_sp5
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_ground_debug -1;echo BENCH_sp6
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_ground_debug 0;echo BENCH_sp7
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_ground_debug 0;echo BENCH_sp8
+shot|setpos -240 960 848;setang 10 72 0;r_deferred_ground_debug -1;echo BENCH_sp9
+shot|setpos -240 960 848;setang 10 72 0;sv_weather rain 0;cl_weather_set_wetness 1 1;r_deferred_ground_debug -1;echo BENCH_sp10
+shot|setpos -240 960 848;setang 10 72 0;sv_weather rain 0;cl_weather_set_wetness 1 1;r_deferred_ground_debug 0;echo BENCH_sp11
+shot|setpos -240 960 848;setang 10 72 0;sv_weather rain 0;cl_weather_set_wetness 1 1;r_deferred_ground_debug 0;echo BENCH_sp12
+shot|setpos -240 960 848;setang 10 72 0;sv_weather rain 0;cl_weather_set_wetness 1 1;r_deferred_ground_debug -1;echo BENCH_sp13
