@@ -90,15 +90,99 @@ def speaker(x, radio):
     return match_level(y, .19 if radio else .16)
 
 
+def telephone(x):
+    # Long copper pair and a small earpiece. No police squelch.
+    n = len(x) + 4096
+    f = np.fft.rfftfreq(n, 1/RATE)
+    line = (1 - np.exp(-(f/395.)**4)) / np.sqrt(1 + (f/3040.)**14)
+    line *= 1 + .45*np.exp(-.5*((f-1620.)/465.)**2)
+    y = np.fft.irfft(np.fft.rfft(np.pad(x, (2048, 2048))) * line, n=n)[2048:-2048]
+    y = np.pad(np.tanh(match_level(y, .27, peak=1.5)), (round(.075*RATE), round(.13*RATE)))
+    # The first contact bounces as the handset comes off the hook.
+    t = np.arange(len(y))/RATE
+    rng = np.random.default_rng(2707)
+    y += .0025*rng.standard_normal(len(t)) + .002*np.sin(2*np.pi*100*t)
+    for at, gain in ((.006, .55), (.029, .23), (t[-1]-.090, .39)):
+        u = np.maximum(t-at, 0.)
+        y += gain*np.exp(-165*u)*(np.sin(2*np.pi*718*u)+.5*np.sin(2*np.pi*1617*u))
+    y *= np.clip((t[-1]-t)*55., 0., 1.)
+    return match_level(y, .19)
+
+
+def double_ring():
+    # Polarised striker alternating between the two steel gongs. Slightly
+    # inharmonic resonances decay through the gap between the two bursts.
+    t = np.arange(round(3.08 * RATE))/RATE
+    y = np.zeros_like(t)
+    for start in (.03, 1.56):
+        for i in range(24):
+            u = np.maximum(t-start-.026*i, 0.)
+            pitch = 1086 if i % 2 else 1321
+            strike = np.clip(u*4600., 0., 1.)
+            for ratio, level, decay in ((1., .82, 11), (1.59, .7, 14), (2.32, .5, 23), (3.76, .31, 56)):
+                y += level*strike*np.exp(-u*decay)*np.sin(2*np.pi*pitch*ratio*u)
+    return match_level(y, .13, peak=.74)
+
+
 def mix(x, role, switches):
     x = x - np.mean(x)
     if role in switches:
         start, end = switches[role]
         silence = np.zeros(round(.028*RATE))
         return np.concatenate([start, silence, speaker(x, True), silence, end])
+    if role == "handset":
+        return telephone(x)
     if role == "pa":
         return speaker(x, False)
     return match_level(x, .165)
+
+
+def notice_sounds():
+    """Short paper and ticket-punch sounds for the local HUD, all mono."""
+    rng = np.random.default_rng(270617)
+
+    def card(seconds, centre, peak):
+        # The edge flexes, brushes the next card, then falls back.
+        n = round(RATE*seconds)
+        t = np.arange(n)/RATE
+        f = np.fft.rfftfreq(n, 1/RATE)
+        noise = np.fft.rfft(rng.standard_normal(n))
+        noise *= (1-np.exp(-(f/490.)**4)) / (1 + (f/4300.)**4)
+        noise *= 1 + 1.6*np.exp(-.5*((f-centre)/390.)**2)
+        steps = np.arange(0., seconds+.006, .006)
+        flutter = np.interp(t, steps, rng.uniform(.12, 1, len(steps)))
+        drag = np.fft.irfft(noise, n=n) * flutter * np.sin(np.pi*t/seconds)**1.4
+        return drag*(peak/max(.001, abs(drag).max()))
+
+    def key(seconds, strikes):
+        # Decay times are those of a damped pressed-steel lever, with a
+        # much shorter impact at the stop. The return stroke is lighter.
+        t = np.arange(round(RATE*seconds))/RATE
+        y = np.zeros_like(t)
+        for when, force, base in strikes:
+            u = np.maximum(t-when, 0.)
+            impact = np.clip(u*7300., 0., 1.)*force
+            y += impact*rng.standard_normal(len(t))*np.exp(-u*590.)*.41
+            for ratio, level, decay in ((1., .9, 79), (1.87, .56, 96), (4.15, .39, 139), (7.2, .32, 228)):
+                y += impact*level*np.sin(2*np.pi*base*ratio*u)*np.exp(-decay*u)
+        return y
+
+    def cut(y, ceiling):
+        y = y - y.mean()
+        y[-256:] *= np.linspace(1., 0., 256)
+        return y*min(1., ceiling/max(.001, abs(y).max()))
+
+    page = card(.23, 1850, .09) + key(.23, ((.127, .024, 467),))
+    punch = card(.33, 1120, .039) + key(.33, ((.019, .053, 660), (.065, .127, 257),
+                                             (.075, .043, 483), (.189, .046, 809), (.203, .024, 532)))
+    jam = key(.28, ((.008, .07, 289), (.028, .035, 592), (.089, .094, 184), (.108, .039, 230)))
+    fold = card(.32, 920, .071) + key(.32, ((.061, .023, 280), (.081, .026, 330)))
+    return {
+        "quest_started": cut(page, .085),
+        "quest_completed_or_good_karma": cut(punch, .155),
+        "relations_ruined_or_bad_karma": cut(jam, .126),
+        "area_discovered": cut(fold, .075),
+    }
 
 
 def take_id(role, key):
@@ -131,6 +215,16 @@ def generate(p, game, hl2, bank=TAKES):
                 voices[LANG] = voice
     for tag, role in PA.items():
         write(tag, role, f"sound/city27/west/{tag}.wav")
+    from luggage import LINE_WORDS
+    write("malin_line", "handset", "sound/city27/west/line.wav",
+          " ".join(words for _, _, words in LINE_WORDS))
+    audio.write_wav16_mono(game / "sound/city27/west/bell.wav", double_ring(), RATE)
+    # These files are mounted ahead of the optional long legacy sounds.
+    # The export directory guard excludes an installed game.
+    folder = game / "sound/hl2rpm/ui"
+    folder.mkdir(parents=True, exist_ok=True)
+    for cue, signal in notice_sounds().items():
+        audio.write_wav16_mono(folder / (cue+".wav"), signal, RATE)
 
 
 # Deliberate accents in seconds, checked against the model's own gesture

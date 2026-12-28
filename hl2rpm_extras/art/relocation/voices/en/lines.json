@@ -479,6 +479,10 @@
     "pcm": "5da84e7f41f3915c",
     "text": "I keep sending the letters. The last one came back with somebody else's thumbprint on it."
   },
+  "malin_016": {
+    "pcm": "374a297902178613",
+    "text": "They cut the switchboard. The clocks still work, don't they? I borrowed a pair of wires."
+  },
   "malin_020": {
     "pcm": "e4db8a8d586c8d1e",
     "text": "I still do. One of these will run both pumps. What's in it for me?"
@@ -494,6 +498,10 @@
   "malin_999": {
     "pcm": "45bff4c027d910e7",
     "text": "Did you lose something?"
+  },
+  "malin_line": {
+    "pcm": "015d942e30509d4a",
+    "text": "Parcels? Canal Nine. Stair C, red door. Two knocks. You haven't put my name in that book, have you?"
   },
   "mira_000": {
     "pcm": "a09bc20e7ddc57bc",

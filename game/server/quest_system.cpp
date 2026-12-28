@@ -1,6 +1,7 @@
 #include "cbase.h"
 #include "dialog_definitions.h"
 #include "quest_system.h"
+#include "filesystem.h"
 #include "isaverestore.h"
 
 #include "inventory_system.h"
@@ -569,7 +570,7 @@ bool CQuestSystem::CompleteQuest( CBasePlayer *player, const char *questId )
 	}
 	if ( quest_reward_debug.GetBool() )
 	{
-		SendToastToPlayer( player, "quest", UTIL_VarArgs( "Quest completed: %s", questId ? questId : "" ), "hl2rpm/ui/quest_completed_or_good_karma.wav" );
+		SendToastToPlayer( player, "quest", UTIL_VarArgs( "Quest completed: %s", questId ? questId : "" ), "" );
 		DevMsg( "QuestSystem: CompleteQuest id='%s' def=%p\n", questId ? questId : "", def );
 	}
 	if ( def )
@@ -1113,7 +1114,11 @@ void CQuestSystem::NotifyQuestStateChanged( CBasePlayer *player, const char *que
 	if ( newState == kQuestState_Active )
 	{
 		prefix = ru ? "Новое задание: " : "Quest started: ";
-		sound = "hl2rpm/ui/quest_completed_or_good_karma.wav";
+		// An in-world voice can trigger this outside a dialogue panel.
+		// Keep the reward sound for completion. Campaigns can provide a
+		// short start cue in their own game folder.
+		if ( filesystem->FileExists( "sound/hl2rpm/ui/quest_started.wav", "MOD" ) )
+			sound = "hl2rpm/ui/quest_started.wav";
 	}
 	else if ( newState == kQuestState_Completed )
 	{

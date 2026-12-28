@@ -71,6 +71,21 @@ class Doors(unittest.TestCase):
             room.trim((10, 14, 220), (32, 38, 241), "tools/toolsplayerclip")
             self.assertNotEqual(room.write(vmf)["revision"], new)
 
+    def test_claims_counter_is_walkable_directly_from_the_window(self):
+        # Sweep the standing 32x32x72 hull through both sidesteps, then
+        # across the entire width of the window back towards the entry.
+        # This catches counter returns, rail posts and other square trim.
+        # Models, sloped rails and sliding gates still need an in-game walk.
+        room = MAPS["c27_luggage"]()
+        for lo, hi in (((227.1, -32, 1), (267, 217, 72)),
+                       ((227.1, 73, 1), (627, 181, 72)),
+                       ((120, -32, 1), (267, 0, 72))):
+            blocked = {b for b in room._boxes if all(
+                b[i+3] > lo[i] and b[i] < hi[i] for i in range(3))}
+            self.assertFalse(blocked, blocked)
+        for label in ("mail_office", "mail_turn", "loading"):
+            self.assertIn("city27/rail/" + label, room.materials)
+
     def test_luggage_is_standalone_and_repeatable(self):
         with tempfile.TemporaryDirectory() as folder:
             f = Path(folder, "c27_luggage.vmf")

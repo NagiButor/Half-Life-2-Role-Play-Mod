@@ -276,6 +276,11 @@ def designs():
     yield "parcels", pointer("PARCELS")
     yield "staff", pointer("STAFF ONLY", None, dark=True)
     yield "counter", pointer("CLAIMS")
+    yield "mail_turn", pointer("OFFICE", "left", dark=True)
+    yield "mail_office", pointer("MAIL OFFICE", dark=True)
+    yield "loading", pointer("LOADING", dark=True)
+    for bank in range(4):
+        yield f"rack{bank}", pointer(f"{bank*12+1:02} - {(bank+1)*12:02}", dark=True)
     yield "hall", pointer("HALL", "left")
     yield "workshop", pointer("REPAIRS", dark=True)
     yield "workshop_turn", pointer("REPAIRS", "left", dark=True)

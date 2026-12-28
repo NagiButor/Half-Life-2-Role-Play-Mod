@@ -118,11 +118,12 @@ def counter(m):
         t((206, a, 40), (209, b, 112), sides(east=GRILLE, west=GRILLE))
         t((203, a, 77), (213, b, 81), STEEL)
     t((195, 89, 0), (224, 165, 40), PLANKS)
-    # Keep the eye trace to the porter within the 80 HU Use radius.
-    # The returns carry the cash register and checked luggage.
+    # A single flush nosing. From the closest talking position a player
+    # can turn toward the wicket or slide along the counter in either
+    # direction. All of the extra depth for the till is on Ivo's side.
+    t((190, 40, 39), (227, 275, 43), sides(IRON, top=TIMBER))
     for a, b in ((40, 89), (165, 275)):
-        t((178, a, 39), (243, b, 43), sides(IRON, top=TIMBER))
-    t((190, 89, 39), (227, 165, 43), sides(IRON, top=TIMBER))
+        t((178, a, 39), (190, b, 43), sides(IRON, top=TIMBER))
     t((206, 89, 82), (209, 165, 112), sides(east=GRILLE, west=GRILLE))
     t((201, 89, 79), (218, 165, 83), STEEL)
     # A narrow opening below a raised shutter. Leave 49 HU clear above
@@ -186,7 +187,12 @@ def arrivals(m):
         t((x, 64, 0), (x+7, 240, .5), NAVY)
     t((268, 235, 0), (387, 241, .5), NAVY)
     rail(m, "x", 270, 383, 238, 0, posts=3)
-    rail(m, "y", 149, 235, 383, 0, posts=2)
+    # The last post must clear the full 76 HU window, plus the hull,
+    # so a visitor can reverse towards the trains after using the desk.
+    # Share the corner post with the long leg.
+    t((381.75, 184.75, -7), (384.25, 187.25, 36), IRON)
+    t((382, 186, 17), (384, 237, 19), IRON)
+    t((381.25, 186, 35.25), (384.75, 236.25, 38.75), TIMBER)
     m.finish()
     # Fixed seats on both sides of the radiator. Everything left on
     # the floor by the passengers is a real movable object.
@@ -223,31 +229,86 @@ def racks(m):
     # from the conveyor to the bay so a loaded hand truck can turn in it.
     for x in (-305, -224, -143, -62, 19):
         fixed(m, BOUND+"shelfunit01a", (x, 399, 0), 180)
-    for y in (40, 121, 202, 283):
+    # Four banks of numbered deposits, each with a pair of stalls per
+    # shelf. The enamel strip is screwed into the wall above the top bags.
+    for bank, y in enumerate((40, 121, 202, 283)):
         fixed(m, BOUND+"shelfunit01a", (-354, y, 0), -90)
+        enamel(m, f"rack{bank}", (-366, y, 128), "east", 54, 13)
+    # Mount the lamps between the numbered plates, on steel brackets
+    # which bring the light out into the aisle, clear of the top bags.
+    for y in (80, 243):
+        m.trim((-368, y-1, 141), (-320, y+1, 144), STEEL)
+        m.trim((-324, y-3, 124), (-320, y+3, 142), STEEL)
+        m.prop(BOUND+"light_cagelight02_on", (-324, y, 134), 180, solid=0)
+        m.lamp((-328, y, 112), WARM, 96, 205)
     for x, yaw, case in ((-319, 5, "suitcase"), (-286, -5, "briefcase"),
                          (-209, 4, "briefcase"), (-153, -2, "suitcase"), (27, 7, "suitcase")):
         fixed(m, BOUND+case+"001a", (x, 399, 103 if case == "suitcase" else 101.6),
               yaw, solid=0)
-    for y, roll, height in ((28, 89, 3), (104, 92, 23), (218, 90, 42), (278, 89, 3)):
-        fixed(m, BOUND+"suitcase001a", (-354, y, height+6), angles=(0, roll, 90), solid=0)
+    # Upper stalls hold the late train's checked cases. The fourth
+    # bank has already been collected except for two unclaimed pieces.
+    for y, height in ((23, 3), (57, 3), (55, 42), (23, 60),
+                      (104, 23), (139, 23), (137, 77), (103, 42),
+                      (187, 60), (219, 42), (187, 3), (266, 3)):
+        fixed(m, BOUND+"suitcase001a", (-354, y, height+6), angles=(0, 90, 90), solid=0)
+    for y, height in ((24, 23), (56, 60), (100, 77), (220, 60), (297, 42)):
+        fixed(m, BOUND+"briefcase001a", (-354, y, height+4), angles=(0, 90, 90), solid=0)
+    for y, name in ((44, "suitcase"), (102, "briefcase"), (144, "suitcase")):
+        fixed(m, BOUND+name+"001a", (-354, y, 103 if name == "suitcase" else 101.6),
+              90, solid=0)
     for x, height in ((-311, 23), (-272, 60), (-221, 42), (-203, 23),
                       (-137, 3), (-51, 3), (-38, 3), (-80, 42), (4, 77)):
         fixed(m, JUNK+"cardboard_box004a", (x, 398, height+4), solid=0)
     # An unclaimed parcel on the serving side of the counter.
     fixed(m, BOUND+"cashregister01a", (195, 198, 55.2), -92)
-    m.prop(JUNK+"cardboard_box004a", (232, 223, 48), 8, kind="physics",
+    m.prop(JUNK+"cardboard_box004a", (218, 223, 48), 8, kind="physics",
            name="lg_package", spawnflags=256)
     # Site of the document hand-off. The shutter above the sign was bent
     # up to get the larger cases back from the loading platform.
-    fixed(m, BOUND+"briefcase001a", (222, 68, 51.6), -81, solid=0)
-    m.prop(BOUND+"light_cagelight01_on", (-367, 328, 125), solid=0)
-    m.lamp((-342, 328, 109), WARM, 91, 222)
+    fixed(m, BOUND+"briefcase001a", (218, 68, 51.6), -81, solid=0)
     m.lamp((97, 298, 110), PUBLIC, 67, 214)
-    m.prop(BOUND+"light_cagelight01_on", (-367, 17, 120), solid=0)
-    m.lamp((-321, 17, 103), WARM, 128, 255)
     m.prop(BOUND+"light_cagelight02_on", (-42, -72, 117), 90, solid=0)
     m.lamp((-42, -36, 89), NEUTRAL, 76, 210)
+
+
+# Timed to the two pauses in the telephone take. No character name is
+# printed before the caller has actually given one.
+LINE_WORDS = (
+    (0.00, 2.78, "Parcels? Canal Nine. Stair C, red door."),
+    (2.94, 1.46, "Two knocks."),
+    (4.56, 3.28, "You haven't put my name in that book, have you?"),
+)
+
+
+def parcels_line(m):
+    """Live extension on the pier between the office and the cart lane."""
+    # The hook shares the cabinet origin in the supplied model. The
+    # button follows the handset face, just clear of the coin box.
+    x = -177
+    at = (x, -60, 36.25)
+    t = m.trim
+    t((x-18, -72, 28), (x+18, -69, 84), TIMBER)
+    t((x-20, -72, 82), (x+20, -47, 85), STEEL)
+    # Old clock conduit diverted at the splice above the timber board.
+    t((x-1, -71, 85), (x+1, -69, 146), ZINC)
+    t((x-4, -72, 142), (x+4, -66, 150), STEEL)
+    t((x+4, -71, 145), (189, -69, 147), ZINC)
+    for u in (-105, -25, 67, 159):
+        t((u-1, -72, 143), (u+1, -68, 149), STEEL)
+    m.prop(STATION+"payphone001a", at, 90)
+    m.prop(STATION+"payphone_reciever001a", at, 90, solid=0, kind="dynamic_override",
+           name="lg_handset")
+    m.entity("func_button", (x, -48, 51), targetname="lg_phone", spawnflags=1025,
+             sounds=0, wait=.6, children=[m.brush((x-11, -51, 34), (x+11, -47, 68),
+                                                  "tools/toolsinvisible")])
+    for tag, radius, volume in (("bell", 642, 8), ("line", 292, 10)):
+        m.entity("ambient_generic", (x, -45, 57), targetname="lg_"+tag, radius=radius,
+                 health=volume, message="city27/west/"+tag+".wav", spawnflags=48)
+    for i, (_, hold, words) in enumerate(LINE_WORDS):
+        m.entity("game_text", (x, -47, 61+i), targetname=f"lg_words{i}",
+                 message=words, color="245 230 187", x=-1, y=.71, effect=0,
+                 channel=3, fadein=.04, fadeout=.09, holdtime=hold, spawnflags=1)
+    m.finish()
 
 
 def records(m):
@@ -272,7 +333,16 @@ def records(m):
         for x in (a+1, c-1):
             t((x-4, y-11, 0), (x+4, y+11, 110), STEEL)
         t((a, y-11, 104), (c, y+11, 111), STEEL)
-    enamel(m, "staff", (-278, -69, 129), "north", 90, 21)
+    # Look west through the staff wicket. The office entrance is almost
+    # edge-on from here. Hang its projecting sign above head height on
+    # the corner of the return. From the aisle, label both lintels.
+    t((-233, -72, 139), (-227, -65, 150), IRON)
+    t((-232, -66, 142), (-228, 26, 146), STEEL)
+    for y in (-55, 14):
+        t((-231, y-1, 129), (-229, y+1, 143), IRON)
+    enamel(m, "mail_turn", (-229, -20, 122), "east", 88, 21)
+    enamel(m, "mail_office", (-278, -69, 126), "north", 90, 21)
+    enamel(m, "loading", (43, -69, 126), "north", 91, 21)
     fixed(m, FITTING+"furniture_desk01a", (-175, -327, 19.6), 180)
     fixed(m, BOUND+"chair_office01a", (-222, -332, 0), 21)
     for y in (-193, -242, -536):
@@ -374,6 +444,7 @@ def left_luggage():
     counter(m)
     arrivals(m)
     racks(m)
+    parcels_line(m)
     records(m)
     loading(m)
     setting(m)

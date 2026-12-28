@@ -224,7 +224,9 @@ class Transfer(unittest.TestCase):
                         and -16 <= z-r.pos[2] <= r.size[2]):
                     return r.display_name["english"]
         self.assertEqual(place(west.STATION, 0, -900, 0), "Ticket hall")
-        self.assertEqual(place(west.LUGGAGE, -182, -320, 0), "Left Luggage")
+        self.assertEqual(place(west.LUGGAGE, -182, -320, 0), "Mail office")
+        self.assertEqual(place(west.LUGGAGE, -173, -11, 0), "Sorting floor")
+        self.assertEqual(place(west.LUGGAGE, 580, 129, 0), "Left Luggage")
         self.assertEqual(place(west.SQUARE, -354, -326, -42), "Evening Post")
         self.assertEqual(place(west.SQUARE, -1494, -477, -42), "Tram repair yard")
         self.assertEqual(place(west.SQUARE, 0, 268, 228), "Terez Overpass")
@@ -561,6 +563,65 @@ class Transfer(unittest.TestCase):
         self.choose(west.HANA, 10, 14)
         self.assertEqual(self.s.items["rpm_credits"], before-3)
 
+    def test_caller_not_lev_gives_the_signal(self):
+        self.s.map = west.LUGGAGE
+        self.assertTrue(self.fire("lg_dead_line"))
+        self.assertFalse(self.fire("lg_ringing"))
+        self.assertFalse(self.fire("lg_receive"))
+        self.s.flags.update(("ws_phone", "ws_through"))
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 30)
+        self.assertIn("sq_ring", self.s.flags)
+        self.assertNotIn("ls_lead_sq_ring", self.events)
+        self.assertNotIn("ls_signal", self.s.flags)
+        self.assertNotIn(16, [o.next for o in self.replies(west.MALIN, 0)])
+        self.s.map = west.LUGGAGE
+        self.assertFalse(self.fire("lg_receive"))
+        self.assertTrue(self.fire("lg_ringing"))
+        self.assertTrue(self.fire("lg_receive"))
+        self.assertFalse(self.fire("lg_receive"))
+        self.assertFalse(self.fire("lg_ringing"))
+        self.assertTrue(self.fire("ls_lead_lg_answered"))
+        self.assertTrue(self.fire("lg_hook"))
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_reply"))
+        self.assertEqual(self.choose(west.MALIN, 0, 16), 16)
+        self.assertNotIn(16, [o.next for o in self.replies(west.MALIN, 0)])
+
+    def test_wrong_time_or_empty_flat_does_not_call(self):
+        self.s.map = west.LUGGAGE
+        self.s.flags.add("ws_through")
+        self.assertTrue(self.fire("lg_ringing"))
+        for blocked in ("ls_signal", "ls_resolved", "ls_lost", "sq_listed"):
+            self.s.flags.add(blocked)
+            self.assertFalse(self.fire("lg_ringing"), blocked)
+            self.assertFalse(self.fire("lg_receive"), blocked)
+            self.s.flags.remove(blocked)
+        self.assertTrue(self.fire("lg_receive"))
+        self.assertTrue(self.fire("ls_lead_lg_answered"))
+
+    def test_pickup_subtitles_and_bell_match_the_phone(self):
+        import cast
+        from luggage import LINE_WORDS, left_luggage
+        room = left_luggage()
+        entities = "\n".join(room.entities)
+        for tag in ("lg_phone", "lg_handset", "lg_line", "lg_bell"):
+            self.assertEqual(entities.count(f'"targetname" "{tag}"'), 1)
+        for i, (t, length, text) in enumerate(LINE_WORDS):
+            self.assertIn(f'"targetname" "lg_words{i}"', entities)
+            self.assertGreater(length, 1)
+            self.assertTrue(any(a.get("target") == f"lg_words{i}" and a["delay"] == t
+                                for a in self.events["lg_receive"].actions))
+        record = json.loads((TAKES / "lines.json").read_bytes())["malin_line"]
+        self.assertEqual(record["text"], " ".join(row[-1] for row in LINE_WORDS))
+        self.assertEqual(record["pcm"], audio.audio_hash(TAKES / "malin_line.wav"))
+        bell = cast.double_ring()
+        self.assertLess(np.abs(bell).max(), .95)
+        for start in (0., 1.56):
+            burst = bell[int(start*cast.RATE):int((start+.6)*cast.RATE)]
+            self.assertGreater(np.std(burst), .06)
+        self.assertLess(np.std(bell[int(1.26*cast.RATE):int(1.54*cast.RATE)]), .003)
+
     def test_safe_address_and_relay_trade(self):
         self.bleed()
         self.choose(west.EMIL, 19, 20)
@@ -807,6 +868,19 @@ class Transfer(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(len(self.p.events), len(self.events))
         self.assertEqual(len(self.p.npcs), len(self.npcs))
+
+    def test_notices_leave_room_for_speech(self):
+        from cast import RATE, notice_sounds
+        notices = notice_sounds()
+        self.assertEqual(set(notices), {"area_discovered", "quest_started",
+                                        "quest_completed_or_good_karma", "relations_ruined_or_bad_karma"})
+        for cue, samples in notices.items():
+            self.assertLess(len(samples), RATE*.4, cue)
+            self.assertGreater(np.std(samples), .002, cue)
+            self.assertLess(np.std(samples), .025, cue)
+            self.assertLess(np.max(np.abs(samples)), .16, cue)
+            self.assertAlmostEqual(samples[-1], 0, places=5)
+        self.assertLess(len(notices["quest_started"]), len(notices["quest_completed_or_good_karma"]))
 
     def test_english_bank(self):
         manifest = json.loads((TAKES / "lines.json").read_text(encoding="utf-8"))

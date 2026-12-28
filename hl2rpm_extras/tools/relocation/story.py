@@ -274,7 +274,7 @@ def carbon(p):
     q.desc = en("A porter can put me on the evening mail. The pay is a way past control.")
     fetch = model.Stage()
     fetch.title = en("The mail office")
-    fetch.desc = en("Beyond the little gate, the first door on the right leads to the office. "
+    fetch.desc = en("Through the staff gate, follow the OFFICE sign. "
                     "Ivo wants the top blue sheet under the desk lamp.")
     fetch.objectives = [
         task("sheet", "Take the top sheet from the desk in the mail office.", "cond",
@@ -639,7 +639,8 @@ def newsagent(p):
         return choice("Where do I sleep?", 31, needs=[] if invited else [is_set("sq_cot")])
     def phone():
         return choice("The clerk mentioned a telephone.", 30,
-                      needs=[is_set("ws_phone"), is_set("sq_ring", False)])
+                      needs=[is_set("ws_phone"), is_set("sq_ring", False),
+                             is_set("ls_signal", False), is_set("ls_resolved", False)])
     actor(p, LEV, "Lev", RESIDENTS, "humans/group01/male_07",
           [(SQUARE, 11, (-363, -279, -37), 90, [])], [
               duty("l_paper", "Keep the messages dry", yaw=90),
@@ -929,10 +930,39 @@ def dining_room(p):
           ], "Next, please.")
 
 
+def party_line(p):
+    # Lev describes the signal. The address comes from the caller, never
+    # from hearing Lev's hint. People who double back after control can
+    # also find the live line without meeting him. Nothing on this route
+    # is required to make sense of the book, the bunk note or Emil.
+    place(p, LUGGAGE, 31, "zone", (-62, 6, -3), size=[526, 203, 142],
+          name="lg_exchange", display_name=en("Sorting floor"))
+    # Malin is in another BSP. The local alive test cannot see her.
+    # Use the same persistent outcomes as the patrol and the landing.
+    available = [is_set("ws_through"), is_set("ls_signal", False),
+                 is_set("sq_listed", False), is_set("ls_resolved", False),
+                 is_set("ls_lost", False), is_set("lg_answered", False)]
+    event(p, "lg_ringing", "zone_enter", flag("lg_rang"), fire("lg_bell", "PlaySound"),
+          journal("[Telephone rings twice]"), where=LUGGAGE, target="lg_exchange",
+          needs=available, once=False)
+    event(p, "lg_dead_line", "use", journal("No dial tone. Two wires run up to the clock conduit."),
+          where=LUGGAGE, target="lg_phone", needs=[is_set("ws_through", False)])
+    from luggage import LINE_WORDS
+    captions = [fire(f"lg_words{i}", "Display", delay=t)
+                for i, (t, _, _) in enumerate(LINE_WORDS)]
+    event(p, "lg_receive", "use", flag("lg_answered"), fire("lg_bell", "StopSound"),
+          fire("lg_handset", "Disable"), fire("lg_line", "PlaySound"), *captions,
+          fire("lg_handset", "Enable", delay=8.15), where=LUGGAGE, target="lg_phone",
+          needs=[*available, is_set("lg_rang")])
+    # Do not leave the hook bare if a transition interrupts the sound.
+    event(p, "lg_hook", "map_enter", fire("lg_handset", "Enable"),
+          where=LUGGAGE, needs=[is_set("lg_answered")], once=False)
+
+
 def two_knocks(p):
     q = model.Quest(LOOP)
     q.title = en("Two Knocks")
-    q.desc = en("Malin lives on Canal Nine. Her address is on a list that shouldn't be in circulation.")
+    q.desc = en("A woman at Canal Nine knows how to repair relays. Two knocks at the red door.")
     visit = model.Stage()
     visit.title = en("The gallery")
     visit.desc = en("Use the brass plate by the red door facing the courtyard. Malin used to repair electrical relays.")
@@ -945,7 +975,7 @@ def two_knocks(p):
     p.items.append(rpgdata.ItemDef(id=WIRE, base="generic", category="misc", name=en("Rewound relay"),
                    desc=en("One minute to each line. Fits the middle contactor on the pump switchboard."),
                    weight=.3, value=4, model="models/props_lab/tpplug.mdl"))
-    for clue in ("sq_found", "sq_ring", "pw_address", "ls_letter_found"):
+    for clue in ("sq_found", "lg_answered", "pw_address", "ls_letter_found"):
         event(p, "ls_lead_"+clue, "when", flag("ls_signal"), action("quest_start", quest=LOOP),
               needs=[is_set(clue), is_set("ls_signal", False)])
     # The plate can be pressed first as an experiment. A stranger
@@ -1016,6 +1046,8 @@ def relay_repair(p):
               line(0, "Don't say my name out there. [short pause] All right. Come in. Close it behind you.",
                    choice("Whose names are in that book?", 10, needs=[is_set("sq_found")]),
                    remove(), clean(), spare(),
+                   choice("I took your call. I thought they'd cut the lines.", 16,
+                          needs=[is_set("lg_answered"), is_set("ls_clocks", False)]),
                    choice("What's the second knock for?", 11),
                    choice("I'll go."), apply=[flag("ls_inside")]),
               line(10, "People at the other end of a letter. That used to be all it meant. Now you've got a list of people who know each other.",
@@ -1027,6 +1059,9 @@ def relay_repair(p):
               line(13, "Neither will the paper. Until somebody reads it."),
               line(14, "Thank you. [short pause] I'd been sleeping in my shoes.", spare(), choice("Get some sleep.")),
               line(15, "I keep sending the letters. The last one came back with somebody else's thumbprint on it."),
+              line(16, "They cut the switchboard. [short pause] The clocks still work, don't they? I borrowed a pair of wires.",
+                   choice("What's the second knock for?", 11), spare(), choice("I'll keep it to myself."),
+                   apply=[flag("ls_clocks")]),
               line(20, "I still do. One of these will run both pumps. What's in it for me?",
                    choice("[Return the gear] You can have the spare pinion.", 22,
                           needs=[carrying(PATCH), *owned], apply=[take(PATCH), *tools()]),
@@ -1426,6 +1461,8 @@ def districts(p):
         (SQUARE, 43, "sq_over", "Terez Overpass", (0, 268, 226), [4776, 580, 330]),
         (SQUARE, 49, "sq_square", "West Station Square", (0, -480, -64), [4800, 3584, 1370]),
         (STATION, 49, "ws_station", "West Station", (0, 0, -192), [8600, 8600, 1600]),
+        (LUGGAGE, 41, "lg_desk", "Mail office", (-248, -355, -3), [240, 531, 152]),
+        (LUGGAGE, 42, "lg_dock", "Loading bay", (24, -840, -3), [780, 400, 181]),
         (LUGGAGE, 49, "lg_parcels", "Left Luggage", (0, 0, -192), [2500, 2500, 640]),
     ):
         place(p, cell, rid, "zone", foot, name=tag, size=span, display_name=en(title))
@@ -1454,6 +1491,7 @@ def make_project(game, *, create=True):
     foreman(p)
     house(p)
     dining_room(p)
+    party_line(p)
     two_knocks(p)
     inspection(p)
     relay_repair(p)
