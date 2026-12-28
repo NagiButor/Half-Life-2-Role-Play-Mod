@@ -3331,6 +3331,15 @@ bool CHL2RPMSaveSystem::SaveGameToSlot( const char *pszSlotName, uint32 saveFlag
 	return ok;
 }
 
+// Source consumes progress_enable once per map. In-game doors, quickload
+// and death reload do not go through the New Game or Load menu actions.
+// A listen server shares the command buffer with the local GameUI.
+static void EnableLocalLoadingScreen()
+{
+	if ( !engine->IsDedicatedServer() )
+		engine->ServerCommand( "progress_enable\n" );
+}
+
 bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 {
 	FinishSnapshot( true );
@@ -3439,6 +3448,7 @@ bool CHL2RPMSaveSystem::BeginLoadGameFromSlot( const char *pszSlotName )
 
 	// Ensure server is unpaused and issue clean 'map <mapName>'
 	engine->SetPausedForced( false, -1.0f );
+	EnableLocalLoadingScreen();
 	engine->ServerCommand( CFmtStr( "unpause nomsg\ndeathmatch 0\n%smap \"%s\"\n",
 		gpGlobals->maxClients == 1 ? "" : "maxplayers 1\n", hdr.mapName ).Access() );
 	return true;
@@ -3486,6 +3496,7 @@ bool CHL2RPMSaveSystem::ReloadMostRecentSaveOrRestart()
 	if ( pszCurMap && pszCurMap[0] )
 	{
 		engine->SetPausedForced( false, -1.0f );
+		EnableLocalLoadingScreen();
 		engine->ServerCommand( CFmtStr( "map %s\n", pszCurMap ).Access() );
 		return true;
 	}
@@ -3881,6 +3892,7 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	}
 
 	// Use standard MP-clean 'changelevel <nextMap>' (keeps loopback client connected, bypasses broken .HL1!)
+	EnableLocalLoadingScreen();
 	engine->ServerCommand( CFmtStr( "changelevel %s\n", szNextBare ).Access() );
 	return true;
 }

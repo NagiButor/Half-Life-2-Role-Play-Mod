@@ -88,6 +88,7 @@ public:
 	}
 
 	void RestoreStockMenu();
+	void PaintLoadingScreen( int w, int h );
 	float PauseFade() const { return m_flPauseFade; }
 
 private:
@@ -535,6 +536,7 @@ void CRPMMainMenu::UpdateLoadingDialog( bool suppress )
 }
 
 static void UpdateEngineLoadingTextures( float t );
+static void SetLoadingBackground( bool enable, int w, int h );
 
 void CRPMMainMenu::OnTick()
 {
@@ -547,10 +549,11 @@ void CRPMMainMenu::OnTick()
 	surface()->GetScreenSize( sw, sh );
 	SetBounds( 0, 0, sw, sh );
 
+	SetLoadingBackground( cl_rpm_mainmenu.GetBool() && cl_rpm_mainmenu_loading.GetBool(), sw, sh );
 	if ( engine->IsDrawingLoadingImage() )
 		UpdateEngineLoadingTextures( now );
 
-	if ( !cl_rpm_mainmenu.GetBool() )
+	if ( !cl_rpm_mainmenu.GetBool() || CommandLine()->FindParm( "-stockmenu" ) )
 	{
 		if ( m_LoadDialog )
 			UpdateLoadingDialog( false );
@@ -942,31 +945,81 @@ static void UpdateEngineLoadingTextures( float t )
 
 void CRPMMainMenu::Paint()
 {
-	const int w = GetWide(), h = GetTall();
-	const float t = Now();
-	if ( m_eState == ST_HIDDEN )
+	// During a load GameUI may traverse both panels or the background
+	// alone. Only its registered background owns the loading indicator.
+	if ( m_eState == ST_HIDDEN || m_eState == ST_LOADING )
 		return;
 
+	const int w = GetWide(), h = GetTall();
+	const float t = Now();
 	if ( m_eState == ST_PAUSE )
 		DrawPause( w, h );
 	else
 		DrawBackdrop( w, h, t );
+	DrawItems( w, h, t );
+	DrawFooter( w, h, t );
+}
 
-	if ( m_eState == ST_LOADING )
+void CRPMMainMenu::PaintLoadingScreen( int w, int h )
+{
+	const float t = Now();
+	DrawBackdrop( w, h, t );
+	DrawLoading( w, h );
+	DrawLoadingLambdaSpinner( m_iTexLambda, w, h, t );
+}
+
+// LoadingDialog restricts painting to its own subtree while the engine
+// loads. GameUI handles the visibility and lifetime of that subtree.
+// Keep ownership here as the client can go away before GameUI.
+class CRPMLoadingBackground : public Panel
+{
+	DECLARE_CLASS_SIMPLE( CRPMLoadingBackground, Panel );
+public:
+	CRPMLoadingBackground( VPANEL parent ) : BaseClass( NULL, "RPMLoadingBackground" )
 	{
-		DrawLoading( w, h );
-		if ( cl_rpm_mainmenu_loading.GetBool() )
-			DrawLoadingLambdaSpinner( m_iTexLambda, w, h, t );
+		SetParent( parent );
+		SetAutoDelete( false );
+		SetProportional( false );
+		SetPaintBackgroundEnabled( false );
+		SetPaintBorderEnabled( false );
+		SetKeyBoardInputEnabled( false );
+		SetMouseInputEnabled( false );
+		SetVisible( false );
 	}
-	else
+
+	virtual void Paint()
 	{
-		DrawItems( w, h, t );
-		DrawFooter( w, h, t );
+		if ( s_pMainMenu && engine->IsDrawingLoadingImage() )
+			s_pMainMenu->PaintLoadingScreen( GetWide(), GetTall() );
+	}
+};
+
+static CRPMLoadingBackground *s_pLoadingBackground = NULL;
+
+static void SetLoadingBackground( bool enable, int w, int h )
+{
+	if ( !s_pGameUI )
+		return;
+
+	if ( enable && !s_pLoadingBackground )
+	{
+		s_pLoadingBackground = new CRPMLoadingBackground( enginevgui->GetPanel( PANEL_GAMEUIDLL ) );
+		s_pLoadingBackground->SetBounds( 0, 0, w, h );
+		s_pGameUI->SetLoadingBackgroundDialog( s_pLoadingBackground->GetVPanel() );
+	}
+	else if ( !enable && s_pLoadingBackground )
+	{
+		s_pGameUI->SetLoadingBackgroundDialog( 0 );
+		s_pLoadingBackground->SetParent( (VPANEL)NULL );
+		delete s_pLoadingBackground;
+		s_pLoadingBackground = NULL;
+	}
+	else if ( s_pLoadingBackground && ( w != s_pLoadingBackground->GetWide() || h != s_pLoadingBackground->GetTall() ) )
+	{
+		s_pLoadingBackground->SetBounds( 0, 0, w, h );
 	}
 }
 
-// Global overlay on PANEL_TOOLS so the bottom-right rotating Orange Lambda appears on EVERY loading
-// screen in the game (including in-game changelevel transitions and quickloads when GameUI is hidden).
 float RPMMainMenu_GetPauseFade()
 {
 	return ( s_pMainMenu && cl_rpm_mainmenu.GetBool() ) ? s_pMainMenu->PauseFade() : 0.0f;
@@ -993,6 +1046,9 @@ void RPMMainMenu_Create()
 	{
 		pGameUI->SetMainMenuOverride( s_pMainMenu->GetVPanel() );
 		s_pGameUI = pGameUI;
+		int sw, sh;
+		surface()->GetScreenSize( sw, sh );
+		SetLoadingBackground( cl_rpm_mainmenu_loading.GetBool(), sw, sh );
 		DevMsg( "[mainmenu] GameUI menu replaced\n" );
 	}
 }
@@ -1004,6 +1060,7 @@ void RPMMainMenu_Destroy()
 	// GameUI outlives client.dll: it must forget our panel, or it calls into it at exit (EIP 0)
 	if ( s_pGameUI )
 	{
+		SetLoadingBackground( false, 0, 0 );
 		s_pGameUI->SetMainMenuOverride( 0 );
 		s_pGameUI = NULL;
 	}

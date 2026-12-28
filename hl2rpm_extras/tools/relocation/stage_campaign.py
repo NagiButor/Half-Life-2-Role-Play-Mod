@@ -122,6 +122,13 @@ def collect(stage, story, compiled, lit):
     return files
 
 
+def menu_startup(contents):
+    # The installed chapterbackgrounds.txt maps both chapters to an absent
+    # default.bsp. Relocation opens its VGUI menu without a background map.
+    return b"".join(line for line in contents.splitlines(keepends=True)
+                    if line.strip().lower() != b"startupmenu")
+
+
 def assemble(mod, sdk, stage, story, compiled, lit, out):
     if out.exists():
         raise FileExistsError(f"Use a new preview folder, existing saves are kept in {out}")
@@ -143,8 +150,13 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
         for key, source in files.items():
             dst = game / key
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, dst)
-            if sha(dst.read_bytes()) != sha(source.read_bytes()):
+            expected = source.read_bytes()
+            if key == Path("cfg/valve.rc"):
+                expected = menu_startup(expected)
+                dst.write_bytes(expected)
+            else:
+                shutil.copy2(source, dst)
+            if sha(dst.read_bytes()) != sha(expected):
                 raise IOError(dst)
         (game / "gameinfo.txt").write_text(meridian.mount_game(mod), encoding="utf-8")
         cfg = game / "cfg"

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from story import make_project
-from stage_campaign import check_graph, assemble
+from stage_campaign import check_graph, assemble, menu_startup
 
 
 def ain(edges, ids=(3, 1, 2)):
@@ -52,6 +52,11 @@ class PlaythroughTest(unittest.TestCase):
             self.assertEqual(len(build.perks), 20)
         self.assertIsNot(normal.traits[0].effects, test.traits[0].effects)
         self.assertIsNot(normal.perks[0].effects, test.perks[0].effects)
+
+    def test_startup_keeps_configuration_and_command_line(self):
+        rc = b'// startupmenu\r\nexec autoexec.cfg\r\nstuffcmds\r\n'
+        self.assertEqual(menu_startup(rc + b' startupmenu \r\n'), rc)
+        self.assertEqual(menu_startup(rc), rc)
 
     def test_keep_previous_save_tree(self):
         with tempfile.TemporaryDirectory() as root:
