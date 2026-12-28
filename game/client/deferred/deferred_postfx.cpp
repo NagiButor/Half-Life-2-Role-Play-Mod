@@ -1713,7 +1713,9 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	ITexture *pDepthPrev = alphaDepth ? NULL : GetDefRT_TAADepthPrev();
 	static bool lastHDR = false, lastAlphaDepth = false;
 	const int curFrame = gpGlobals->framecount;
-	const bool bConsecutive = ( abs( curFrame - s_iTAALastFrame ) <= 2 );
+	// Object transforms are valid only for the immediately preceding frame.
+	// A skipped view or a second draw of the same frame cannot reuse them.
+	const bool bConsecutive = curFrame == s_iTAALastFrame + 1;
 	const bool bSameSize = ( w == s_iTAALastW && h == s_iTAALastH );
 	const bool bTeleported = s_bHaveTAAPrevMat && ( ( s_vecTAACurCamPos - s_vecTAAPrevCamPos ).LengthSqr() > ( 256.0f * 256.0f ) );
 	const bool bFovChanged = s_bHaveTAAPrevMat && ( fabsf( s_flTAACurFov - s_flTAAPrevFov ) > 0.5f );
@@ -1740,8 +1742,11 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	// this private copy for the display grid and Source's y-up jitter.
 	taa.matCurW2S[2][0] = 1.0f / outW;
 	taa.matCurW2S[2][1] = 1.0f / outH;
-	taa.matCurW2S[2][2] = reconstruct && view.m_bOffCenter ? view.m_flOffCenterLeft * w : 0.0f;
-	taa.matCurW2S[2][3] = reconstruct && view.m_bOffCenter ? -view.m_flOffCenterBottom * h : 0.0f;
+	// Fresh samples need the real projection offset even at native resolution.
+	// The radial history kernel and sharpening remain exclusive to upscaling.
+	const bool jittered = view.m_bOffCenter && ( reconstruct || ( alphaDepth && jitter > 0.0001f ) );
+	taa.matCurW2S[2][2] = jittered ? view.m_flOffCenterLeft * w : 0.0f;
+	taa.matCurW2S[2][3] = jittered ? -view.m_flOffCenterBottom * h : 0.0f;
 	taa.matPrevW2S = bHistoryValid ? s_matTAAPrevW2S : s_matTAACurW2S;
 	taa.matPrevW2S[2][0] = s_nMoved > 0 ? 1.0f : 0.0f;
 	// The combined TAA upscale skips the separate post-tonemap CAS pass.

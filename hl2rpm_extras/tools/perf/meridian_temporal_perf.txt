@@ -1,0 +1,9 @@
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;setpos -3055 -12267 615;setang -5 165 0
+shot|setang -5 165 0;script_execute meridian_temporal;echo BENCH_idle
+shot,spin|setang -5 165 0;cl_weather_tour_spin_speed 9;cl_weather_tour_spin_pitch -5;echo BENCH_pan
+shot|setang -5 165 0;script aaWire();echo BENCH_wire
+shot,spin|setang -5 -147 0;cl_weather_tour_spin_speed -20;cl_weather_tour_spin_pitch -5;echo BENCH_wirepan
+shot|setang -5 165 0;ent_fire mdn_temporal_target kill;script aaDrum();echo BENCH_drum
+shot|setang -5 165 0;r_deferred_aa 3;echo BENCH_full
+shot,spin|setang -5 -147 0;cl_weather_tour_spin_speed -20;cl_weather_tour_spin_pitch -5;echo BENCH_fullpan
+shot|setang -5 165 0;r_deferred_aa 4;ent_fire mdn_temporal_target kill;echo BENCH_end

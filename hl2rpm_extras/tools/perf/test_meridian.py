@@ -18,6 +18,23 @@ LOG = "[tour-times] step={} frames=2 seconds=0.040000 fps=50.00 p50_ms=10.000 p9
 
 
 class TourTests(unittest.TestCase):
+    def test_temporal_capture_selects_aa_and_has_paired_recordings(self):
+        from meridian import temporal_route
+        original = (HERE / "meridian_temporal.txt").read_text()
+        for mode, quality in (("960m", 4), ("native", 3)):
+            tour = temporal_route(original, mode, None, 1280, 720, 90, "ep2_outland_07", True)
+            self.assertIn(f"r_deferred_aa {quality};", tour)
+            self.assertEqual(tour.count("startmovie "), tour.count("endmovie;"))
+            self.assertEqual(len(steps(tour)), 22)
+            self.assertIn("script_execute meridian_temporal;", tour)
+            self.assertTrue((HERE / "meridian_temporal.nut").is_file())
+        for scale, w, map_name, image in ((1, 1280, "ep2_outland_07", True),
+                                          (None, 1024, "ep2_outland_07", True),
+                                          (None, 1280, "ep2_outland_06", True),
+                                          (None, 1280, "ep2_outland_07", False)):
+            with self.assertRaises(ValueError):
+                temporal_route(original, "native", scale, w, 720, 90, map_name, image)
+
     def test_unknown_renderer_switch_invalidates_a_comparison(self):
         from meridian import check_tour_commands
         route = "|sv_cheats 1; R_DEFERRED_MODEL_LIGHT 0\nshot|r_deferred_model_bounce .45; echo BENCH_model"
