@@ -1,0 +1,11 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 90;jpeg_quality 99;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;fps_max 0;jpeg_quality 100;r_deferred_probe_trace 1;r_deferred_pcc 2;r_weather_puddle_planar 1;r_weather_puddle_reuse 0;cl_weather_set_wetness 0 0;noclip;setpos 259 -268 -32;setang 16 139 0;
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_planar 1;echo BENCH_init
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_planar 0;echo BENCH_dry0
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_planar 1;echo BENCH_dry1
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_planar 1;echo BENCH_dry2
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_planar 0;echo BENCH_dry3
+shot|setpos 259 -268 -32;setang 16 139 0;sv_weather rain 0;cl_weather_set_wetness 1 1;r_weather_puddle_planar 1;echo BENCH_startRain
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_reuse 1;echo BENCH_rain1
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_reuse 0;echo BENCH_rain2
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_reuse 0;echo BENCH_rain3
+shot|setpos 259 -268 -32;setang 16 139 0;r_weather_puddle_reuse 1;echo BENCH_rain4

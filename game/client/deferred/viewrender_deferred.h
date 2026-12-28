@@ -6,6 +6,8 @@
 #include "viewrender.h"
 #include "deferred/deferred_shared_common.h"
 
+struct DeferredPuddleRequest;
+
 class CDeferredViewRender : public CViewRender
 {
 	DECLARE_CLASS( CDeferredViewRender, CViewRender );
@@ -29,7 +31,8 @@ public:
 	void			ViewDrawComposite( const CViewSetup &view, bool &bDrew3dSkybox, SkyboxVisibility_t &nSkyboxVisible,
 									   int nClearFlags, view_id_t viewID, bool bDrawViewModel );
 	bool			ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
-											 view_id_t viewID, bool bDrawViewModel, bool combinedIBL );
+											 view_id_t viewID, bool bDrawViewModel, bool combinedIBL,
+											 const DeferredPuddleRequest &puddle );
 
 	void			Draw2DSkyboxDeferred( const CViewSetup &view, SkyboxVisibility_t nSkyboxVisible );
 	void			DrawSkyboxComposite( const CViewSetup &view, const bool &bDrew3dSkybox );

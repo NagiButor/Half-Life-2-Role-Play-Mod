@@ -91,6 +91,15 @@ class PlaythroughTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preview_profile(bad, ["deferred"])
 
+    def test_planar_water_is_scoped_to_baked_preview(self):
+        base = (b"r_deferred_pcc 1\n// r_weather_puddle_planar 0\nr_weather_puddles 1\n"
+                b"r_weather_puddle_planar 0 // wet ground\n")
+        target = base.replace(b"pcc 1", b"pcc 2").replace(b"0 // wet", b"1 // wet")
+        self.assertEqual(preview_profile(base, ["deferred"] * 6), target)
+        self.assertEqual(preview_profile(base, ["deferred", None]), base)
+        with self.assertRaises(ValueError):
+            preview_profile(base + b"r_weather_puddle_planar 0\n", ["deferred"])
+
     def test_keep_previous_save_tree(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

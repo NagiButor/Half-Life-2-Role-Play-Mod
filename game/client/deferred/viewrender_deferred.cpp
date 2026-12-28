@@ -3080,6 +3080,9 @@ void CEnvProbeViewDeferred::Draw()
 	pRenderContext->ClearColor4ub( 0, 0, 0, 255 );
 }
 
+static int s_iWaterTargetsEpoch = 1;
+static int s_iPreparedPuddle = -1;
+
 // World-space lock for the single planar target. A one-frame probe loss
 // (thin rails, the crest of a slope, etc.) must neither shift the reflected
 // horizon nor swap between planar and screen-space reflections.
@@ -3116,6 +3119,14 @@ struct PuddlePlane_t
 			// Fall back to the same water BRDF and cubemap during the
 			// handoff. Never interpolate a plane through empty space.
 			weight = Max( 0.0f, weight - 8.0f * dt );
+			// On stairs the next horizontal surface is already in view.
+			// Begin its fade immediately when the old lock has faded out.
+			// A one-frame gap would toggle the full lighting path twice.
+			if ( hit && weight <= 0.0f )
+			{
+				z = target;
+				weight = 8.0f * dt;
+			}
 		}
 		return weight > 0.0f;
 	}
@@ -3123,17 +3134,6 @@ struct PuddlePlane_t
 
 static bool FindDominantPuddlePlaneZ( const CViewSetup &view, int epoch, PuddlePlane_t &plane )
 {
-	static ConVarRef r_weather_wetness( "r_weather_wetness" );
-	// The menu toggles screen-space rays independently of the mirrored camera.
-	if ( !r_weather_puddles.GetBool() || !r_weather_puddle_planar.GetBool() )
-		return false;
-	if ( r_weather_wetness.IsValid() && !r_weather_wetness.GetBool() )
-		return false;
-
-	C_WeatherSystem *pWeather = GetWeatherSystem();
-	if ( !pWeather || !pWeather->IsActive() || pWeather->GetPuddles() <= 0.40f )
-		return false;
-
 	Vector vecFwd;
 	AngleVectors( view.angles, &vecFwd );
 	// Looking steep upward into the sky pushes horizontal ground puddles out of the viewport
@@ -3222,6 +3222,42 @@ static bool FindDominantPuddlePlaneZ( const CViewSetup &view, int epoch, PuddleP
 	}
 
 	return plane.Update( view, epoch, true, buckets[iBest].zSum / (float)buckets[iBest].weight );
+}
+
+// Decide before lighting whether any pixels can use the planar view.
+// An enabled menu switch on a dry street should not force an extra scene
+// copy and fullscreen IBL pass. Update the plane lock only once per view.
+struct DeferredPuddleRequest
+{
+	bool prepare = false;
+	float z = 0.0f;
+	float weight = 0.0f;
+};
+
+static DeferredPuddleRequest PlanPuddle( const CViewSetup &view, view_id_t id, bool sky )
+{
+	DeferredPuddleRequest request;
+	static ConVarRef wet( "r_weather_wetness" );
+	if ( id != VIEW_MAIN || !sky || building_cubemaps.GetBool() ||
+		!r_weather_puddle_planar.GetBool() || !r_weather_puddles.GetBool() ||
+		( wet.IsValid() && !wet.GetBool() ) )
+		return request;
+
+	C_WeatherSystem *weather = GetWeatherSystem();
+	ITexture *rt = GetDefRT_PuddleRefl();
+	if ( !weather || !weather->IsActive() || !rt || rt->IsError() )
+		return request;
+
+	// Keep the first offscreen draw on the separate path so it warms
+	// the mirrored geometry and its matching resolve permutation.
+	request.prepare = r_deferred_prewarm.GetBool() && s_iPreparedPuddle != s_iWaterTargetsEpoch;
+	static PuddlePlane_t plane;
+	if ( weather->GetPuddles() > 0.40f && FindDominantPuddlePlaneZ( view, s_iWaterTargetsEpoch, plane ) )
+	{
+		request.z = plane.z;
+		request.weight = plane.weight;
+	}
+	return request;
 }
 
 void CGBufferView::Setup( const CViewSetup &view, bool bDrewSkybox )
@@ -5363,7 +5399,7 @@ static bool CanCombineReflections( view_id_t id, const deferredLocalProbe_t &pro
 {
 	if ( id != VIEW_MAIN || !s_bHDRSceneActive || !r_deferred_ibl_fused.GetBool() ||
 		building_cubemaps.GetBool() || r_deferred_env_probe.GetBool() ||
-		r_weather_fog_fused.GetBool() || r_weather_puddle_planar.GetBool() ||
+		r_weather_fog_fused.GetBool() ||
 		r_deferred_debug_shadow.GetBool() )
 		return false;
 	// Two available cube samplers support a pair of spatial probes or a
@@ -5411,7 +5447,9 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 	// A render context can still point at the last model's cubemap here.
 	// Select a real map probe for the main camera before queueing the resolve.
 	deferredLocalProbe_t probe = DeferredSelectLocalProbe( view.origin );
-	probe.combinedIBL = CanCombineReflections( viewID, probe );
+	const bool sky = nSkyboxVisible != SKYBOX_NOT_VISIBLE || bDrew3dSkybox || !r_deferred_indoor_sky_skip.GetBool();
+	const DeferredPuddleRequest puddle = PlanPuddle( view, viewID, sky );
+	probe.combinedIBL = !puddle.prepare && puddle.weight <= 0.0f && CanCombineReflections( viewID, probe );
 	if ( probeTrace.GetBool() && viewID == VIEW_MAIN )
 	{
 		static const ITexture *last = NULL, *previous = NULL;
@@ -5437,7 +5475,7 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 #if DEFCFG_DEFERRED_SHADING == 1
 	{
 		CPUPROF_SCOPE( "forward" );
-		bSubmerged = ViewDrawForwardDeferred( view, bDrew3dSkybox, nSkyboxVisible, viewID, bDrawViewModel, probe.combinedIBL );
+		bSubmerged = ViewDrawForwardDeferred( view, bDrew3dSkybox, nSkyboxVisible, viewID, bDrawViewModel, probe.combinedIBL, puddle );
 	}
 #else
 	// HL2RPM: volumetric clouds, read by the sky shader during the composite
@@ -5734,8 +5772,6 @@ static ConVar r_deferred_water_all_targets( "r_deferred_water_all_targets", "1",
 	"Draw the water reflection and refraction targets whenever a water is in sight, not only when the closest water's material asks for them" );
 // which water targets the expensive waters loaded with the map use (cached across the level,
 // invalidated on level load, material restore, material count change, or r_waterforceexpensive change)
-static int s_iWaterTargetsEpoch = 1;
-
 void DeferredWaterTargets_Invalidate()
 {
 	s_iWaterTargetsEpoch++;
@@ -6420,7 +6456,7 @@ void CDeferredViewRender::DrawWorldComposite( const CViewSetup &view, int nClear
 }
 
 bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool bDrew3dSkybox, SkyboxVisibility_t nSkyboxVisible,
-	view_id_t viewID, bool bDrawViewModel, bool combinedIBL )
+	view_id_t viewID, bool bDrawViewModel, bool combinedIBL, const DeferredPuddleRequest &puddle )
 {
 	g_viewscene_refractUpdateFrame = gpGlobals->framecount - 1;
 	m_BaseDrawFlags = 0;
@@ -6528,20 +6564,9 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 
 		bool bStep1SubViewRan = false;
 		ITexture *pPuddleReflRT = GetDefRT_PuddleRefl();
-		static PuddlePlane_t plane;
-		const bool bSkyVisibleFwd = ( nSkyboxVisible != SKYBOX_NOT_VISIBLE ) || bDrew3dSkybox || !r_deferred_indoor_sky_skip.GetBool();
-		const bool canReflect = bSkyVisibleFwd && !fogVolumeInfo.m_bEyeInFogVolume && viewID == VIEW_MAIN &&
-			pPuddleReflRT && !pPuddleReflRT->IsError() && !building_cubemaps.GetBool();
-		const bool havePlane = canReflect && FindDominantPuddlePlaneZ( view, s_iWaterTargetsEpoch, plane );
-		const float flPuddlePlaneZ = havePlane ? plane.z : view.origin.z - 64.0f;
-		// Reflection views use different brush and studio permutations. Avoid
-		// compiling the common ones on the first frame with standing water.
-		// The initial dry draw is off-screen, and never published as a plane.
-		static int preparedPuddle = -1;
-		static ConVarRef wet( "r_weather_wetness" );
-		const bool preparePuddle = canReflect && preparedPuddle != s_iWaterTargetsEpoch &&
-			r_deferred_prewarm.GetBool() && r_weather_puddle_planar.GetBool() && r_weather_puddles.GetBool() &&
-			( !wet.IsValid() || wet.GetBool() ) && GetWeatherSystem()->IsActive();
+		const bool havePlane = !fogVolumeInfo.m_bEyeInFogVolume && puddle.weight > 0.0f;
+		const bool preparePuddle = !fogVolumeInfo.m_bEyeInFogVolume && puddle.prepare;
+		const float flPuddlePlaneZ = havePlane ? puddle.z : view.origin.z - 64.0f;
 		// Reprojection is exact for a rotation around a stationary eye.
 		// Reuse *both* the target and its original world-to-texture matrix.
 		// Update animated objects every other frame at minimum.
@@ -6560,7 +6585,7 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 			fabsf( AngleDiff( view.angles.z, cachedAngles.z ) ) < 1.5f;
 		if ( ( havePlane || preparePuddle ) && !reuse )
 		{
-			preparedPuddle = s_iWaterTargetsEpoch;
+			s_iPreparedPuddle = s_iWaterTargetsEpoch;
 			if ( !bSceneCopyFresh )
 			{
 				CopySceneToSceneCopy( view );
@@ -6584,7 +6609,7 @@ bool CDeferredViewRender::ViewDrawForwardDeferred( const CViewSetup &view, bool 
 		}
 		if ( havePlane || preparePuddle )
 		{
-			const Vector4D vecPlane( flPuddlePlaneZ, havePlane ? plane.weight : 0.0f,
+			const Vector4D vecPlane( flPuddlePlaneZ, havePlane ? puddle.weight : 0.0f,
 				1.0f / Max( pPuddleReflRT->GetActualWidth(), 1 ),
 				1.0f / Max( pPuddleReflRT->GetActualHeight(), 1 ) );
 			// Warm up the matching resolve permutation too. A weight of zero
@@ -7281,14 +7306,14 @@ void CDeferredViewRender::PerformLighting( const CViewSetup &view, bool bDrew3dS
 				if ( scratch && !scratch->IsError() && scratch->GetActualWidth() >= 8 && scratch->GetActualHeight() >= 8 )
 				{
 					twilightReady = true;
-					// Mixing two local probes may require a separate specular
-					// pass. Compile the matching sunlight paths on an 8x8
-					// surface before the player first crosses a probe boundary.
-					if ( combinedIBL )
+					// A probe boundary or visible water can require a separate
+					// specular pass. When the first view is warming the planar
+					// path, also prepare the dry permutation for the next frame.
+					if ( combinedIBL || ( r_weather_puddle_planar.GetBool() && CanCombineReflections( VIEW_MAIN, probe ) ) )
 					{
-						deferredLocalProbe_t separate = probe;
-						separate.combinedIBL = false;
-						QUEUE_FIRE( CommitLocalProbe, separate );
+						deferredLocalProbe_t alternate = probe;
+						alternate.combinedIBL = !combinedIBL;
+						QUEUE_FIRE( CommitLocalProbe, alternate );
 						pRC->PushRenderTargetAndViewport( scratch, 0, 0, 8, 8 );
 						DrawLightPassFullscreen( pMatFlat, 8, 8 );
 						DrawLightPassFullscreen( pMatEdge, 8, 8 );

@@ -1,0 +1,10 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 90;jpeg_quality 99;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;fps_max 0;jpeg_quality 100;
+shot|noclip;setpos 68 880 -40;setang 16 -53 0;r_deferred_pcc 2;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;r_weather_puddle_planar 1;r_weather_puddle_reuse 0;echo BENCH_rain
+shot|setpos 68 880 -40;setang 16 -53 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 0;echo BENCH_flatOff0
+shot|setpos 68 880 -40;setang 16 -53 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 1;echo BENCH_flatOn1
+shot|setpos 68 880 -40;setang 16 -53 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 1;echo BENCH_flatOn2
+shot|setpos 68 880 -40;setang 16 -53 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 0;echo BENCH_flatOff3
+shot,spin|setpos 68 880 -40;setang 16 -77 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 1;echo BENCH_turnOn0
+shot,spin|setpos 68 880 -40;setang 16 -77 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 0;echo BENCH_turnOff1
+shot,spin|setpos 68 880 -40;setang 16 -77 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 0;echo BENCH_turnOff2
+shot,spin|setpos 68 880 -40;setang 16 -77 0;cl_weather_tour_spin_speed 6;cl_weather_tour_spin_pitch 16;r_weather_puddle_planar 1;echo BENCH_turnOn3

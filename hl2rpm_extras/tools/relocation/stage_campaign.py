@@ -166,7 +166,7 @@ def menu_startup(contents):
 
 
 def preview_profile(contents, renderers):
-    """Select the existing time-of-day mode for a fully baked campaign."""
+    """Use local HDR probes and the dominant wet plane in the baked campaign."""
     modes = set(renderers)
     if modes != {"deferred"}:
         return contents
@@ -174,6 +174,12 @@ def preview_profile(contents, renderers):
                              b"r_deferred_pcc 2", contents)
     if count != 1:
         raise ValueError("Expected a single BSP probe setting in the base profile")
+    # City-27 has a measured budget for the extra view. Keep the base
+    # benchmark profile intact for stock maps and partial bakes.
+    updated, count = re.subn(rb"(?m)^r_weather_puddle_planar[ \t]+0(?=[ \t]*(?:\r?$|//))",
+                             b"r_weather_puddle_planar 1", updated)
+    if count > 1:
+        raise ValueError("Duplicate planar reflection settings")
     return updated
 
 
