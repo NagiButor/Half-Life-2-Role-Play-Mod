@@ -1784,7 +1784,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float residue = separate ? 0.25f * gbufM.b - BakedCavity( gbufM.b ) * ( 1.0f / 255.0f )
 		: ( gbufM.b < ( 3.5f / 255.0f ) ? 0.25f * gbufM.b : 0.0f );
 	const float3 bakedTint = separate ? UnpackBakedColor( gbufA.a ) : 1.0f.xxx;
-	const float baked = DecodeBakedIrradiance( gbufM.a + residue ) * g_vecPBRWet.z;
+	const float sampleLight = DecodeBakedIrradiance( gbufM.a + residue ) * g_vecPBRWet.z;
+	// Bright local lights are included in the vertex stream at studio
+	// scale. Roll off only that stream, preserving shadow detail and
+	// the original response of lightmaps and static props.
+	const float baked = vertexLit ? sampleLight / ( 1.0f + 0.22f * max( sampleLight - 0.45f, 0.0f ) ) : sampleLight;
 	// The overhead projection cannot distinguish a thin roof from the top
 	// of a wall, and falls back to open sky outside the atlas. Near black
 	// VRAD receivers on daylight maps provide local evidence of enclosure.
@@ -1931,8 +1935,12 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Time-varying diffuse fill in the shade. Keep the original local
 	// irradiance on lightmapped walls and give movable props the low
 	// frequency contribution of lamps when they lack a static bake.
+	// The studio ambient cube and local vertex lights already carry
+	// indirect lamp energy. Use the probe to fill the deficit, preserving
+	// the directional component even in a dark corner of the model.
+	const float3 lampFill = max( 0.0f, lampBounce * ( 0.48f * g_NativeSun.w ) - 0.50f * ambientIrr );
 	ambientIrr += probeTrust * ( skyBounce * ( ( 0.14f + 0.20f * ( 1.0f - outdoor ) ) * ( bBaked ? g_BakedSky.w * skyAccess : 1.0f ) )
-		+ lampBounce * ( bBaked ? ( vertexLit ? g_NativeSun.w : 0.0f ) : 0.42f ) );
+		+ ( bBaked ? ( vertexLit ? lampFill : 0.0f.xxx ) : lampBounce * 0.42f ) );
 
 	// Unlike a luxel the dynamic model's ambient cube lacks the local
 	// time-varying sky. Preserve contact and directional shadow detail
