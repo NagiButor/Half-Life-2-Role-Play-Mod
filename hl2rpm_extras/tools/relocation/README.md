@@ -26,6 +26,40 @@ three BSPs in `maps`, the matching server DLL and the generated catalog
 `scripts/meridian_cells.txt` together. Avoid testing a save made with
 other revisions of the maps or scripts.
 
+## Reflections and indirect light
+
+Build the VMFs above with `--quality final` for this pass. Close the client
+and choose a new work directory for each revision. The game runs three
+times per map. In the example, `$mod` contains the installed game content
+and `$game` contains the compiled DLLs, settings and shaders.
+
+```powershell
+python "$tools/light_campaign.py" "$out/c27_station.bsp" "$out/c27_luggage.bsp" "$out/c27_square.bsp" --mod $mod --stage $game --sdk $sdk --out "$out/lit"
+```
+
+The first two launches use the engine's `buildcubemaps` command in
+Forward, first at HDR level 0, then at level 2. Each launch writes its
+own copy of the BSP. The tool checks the logged sample count, each VTF's
+format, dimensions, mip chain and six faces. Repeated default skies,
+empty cubes, changed geometry and lost packed content stop the build.
+This validation targets the current x64 toolchain's PC VTF output.
+
+The third launch runs Deferred's `r_deferred_bake_gi sync` after the
+archive is complete. The GI grid includes fixed lights and eight sky
+states. The two families of local cubemaps are static. The game adjusts
+their brightness with the active environment. Dynamic actors and screen
+space reflections are separate.
+
+Only the checked pair under `$out/lit/<map>/maps` belongs in the
+playable build, including the `fpgi` subfolder. Each map has a separate
+`lighting.json` and the source BSP stays untouched. Repack or recompile
+a BSP and its lighting must be rebuilt. `--reflections-only` is useful
+when checking probe placement while iterating. All timings printed
+during capture and baking include blocking work. Use a normal gameplay
+run with `--frames` for performance measurements. Test the packaged
+pair in isolation with `meridian.py` by passing both `--bsp` and
+`--fpgi` along with the tour. A stale grid stops the run before startup.
+
 ## Discrete doorways
 
 The outdoor grid remains in metres in `../world/world_layout.json`.

@@ -385,6 +385,8 @@ def run(opts):
     mode, name = opts.mode, opts.map
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", name):
         raise ValueError("Use a map name without extension or directory")
+    if opts.fpgi and (opts.bake or mode.startswith("forward")):
+        raise ValueError("Use --fpgi only on regular Deferred tours")
     if opts.bake and mode.startswith("forward"):
         raise ValueError("--bake needs Deferred")
     if not exe.is_file():
@@ -449,9 +451,12 @@ def run(opts):
     if opts.bsp or stage != mod and bsp.parent.parent == stage:
         shutil.copy2(bsp, game / "maps" / bsp.name)
     cache = Path("maps/fpgi") / f"{name}.fpgi"
-    if stage != mod and not opts.bake and (stage / cache).is_file():
-        check_fpgi(stage / cache, bsp)
-        shutil.copy2(stage / cache, game / cache)
+    supplied = opts.fpgi
+    if not supplied and stage != mod and not opts.bake and not mode.startswith("forward") and (stage / cache).is_file():
+        supplied = stage / cache
+    if supplied:
+        check_fpgi(supplied, bsp)
+        shutil.copy2(supplied, game / cache)
     (game / "gameinfo.txt").write_text(mounts, encoding="utf-8")
     for p in (root / "initial.cfg", game / "cfg/config.cfg"):
         p.write_text(cfg, encoding="utf-8")
@@ -476,6 +481,10 @@ def run(opts):
                    cl_weather_tour_capture=int(not opts.timing_only), cl_weather_tour_trace=int(opts.frames))
     if opts.scale is not None:
         options["r_hl2rpm_renderscale"] = f"{opts.scale:.5f}"
+    if opts.hdr_level is not None:
+        # config.cfg can be superseded by the game's hardware defaults.
+        # Apply before the first BSP load, without saving video settings.
+        options["mat_hdr_level"] = opts.hdr_level
     for key, value in options.items():
         args.extend(["+" + key, str(value)])
     (root / "args.json").write_text(json.dumps(args, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -564,8 +573,10 @@ def run(opts):
         print(f"{r['label']:20} {r['fps']:6.2f} FPS   p95 {r['p95_ms']:5.2f} ms   "
               f"p99 {r['p99_ms']:5.2f} ms   >16.67 ms {r['over60_pct']:5.2f}%")
 
+    return root
 
-def main():
+
+def arguments(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("map", nargs="?", default="ep2_outland_06")
     ap.add_argument("--mod", type=Path, required=True, help="Installed hl2rpm directory")
@@ -575,6 +586,7 @@ def main():
                     help="Match DLLs and compiled shaders to a previous renderer.json or package files.json")
     ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
     ap.add_argument("--mode", default="960m", choices=MODES)
+    ap.add_argument("--hdr-level", type=int, choices=(0, 1, 2), help="Override mat_hdr_level before map load")
     ap.add_argument("--settings", type=Path, help="Trusted cfg to load before applying the selected preset")
     ap.add_argument("--tour", type=Path, help="Trusted local devtour file, defaults to meridian_<map>.txt")
     ap.add_argument("--out", type=Path, default=Path.cwd() / "meridian_tests")
@@ -597,13 +609,18 @@ def main():
                     help="Dump BSP lightmap pages to RGB PFM on level exit and count their texels")
     ap.add_argument("--materials", action="store_true",
                     help="Export resident Deferred and separate-pass material catalogs after an image tour")
+    ap.add_argument("--fpgi", type=Path, help="Load a checked GI cache for the chosen BSP")
     ap.add_argument("--bake", action="store_true", help="Generate a .fpgi in the isolated mod and validate it")
     ap.add_argument("--timing-only", action="store_true", help="Measure without writing screenshots")
-    opts = ap.parse_args()
+    opts = ap.parse_args(argv)
     if opts.seconds < 4 or opts.timeout < 1 or opts.width < 640 or opts.height < 480:
         ap.error("Use at least 640x480, 4s steps and a positive timeout")
+    return opts
+
+
+def main():
     try:
-        run(opts)
+        run(arguments())
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Meridian: {exc}", file=sys.stderr)
         return 1
