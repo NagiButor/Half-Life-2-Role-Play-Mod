@@ -730,7 +730,7 @@ def environment(m):
     m.entity("env_cubemap", (72, -812, 67), cubemapsize=0)
 
 
-def western_station():
+def western_station(*, include_skyline=True):
     m = District("sky_day01_04")
     outside(m)
     ground(m)
@@ -748,5 +748,6 @@ def western_station():
     gallery_stairs(m)
     checkpoint(m)
     wayfinding(m)
-    skyline(m)
+    if include_skyline:
+        skyline(m)
     return m
