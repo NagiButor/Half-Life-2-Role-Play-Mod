@@ -419,7 +419,8 @@ def run(opts):
         shutil.copy2(stage / "bin/x64" / dll, game / "bin/x64" / dll)
     for folder, glob in (("shaders/fxc", "*.vcs"), ("resource", "hl2rpm_*.txt"),
                          ("scripts", "meridian_cells.txt"),
-                         ("materials/vgui/hl2rpm/menu", "transfer*.v*"),
+                         ("materials/vgui/hl2rpm/menu", "transfer_echo.v*"),
+                         ("materials/vgui/hl2rpm/menu", "wall.vmt"),
                          ("materials/hl2rpm/weather", "meridian_noise.vtf")):
         for src in (stage / folder).glob(glob):
             (game / folder).mkdir(exist_ok=True, parents=True)

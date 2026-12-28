@@ -19,8 +19,8 @@ DLLS = ("client", "server", "game_shader_dx9")
 RESOURCE = ("hl2rpm_english.txt", "hl2rpm_russian.txt")
 FIXED = {"cfg/meridian_960m.cfg", "scripts/meridian_cells.txt",
          "materials/hl2rpm/weather/meridian_noise.vtf", "Play_Deferred_960M.bat",
-         *(f"materials/vgui/hl2rpm/menu/{n}.{ext}" for n in ("transfer", "transfer_echo")
-           for ext in ("vmt", "vtf")),
+         "materials/vgui/hl2rpm/menu/wall.vmt",
+         *(f"materials/vgui/hl2rpm/menu/transfer_echo.{ext}" for ext in ("vmt", "vtf")),
          *("resource/" + n for n in RESOURCE),
          *(f"bin/x64/{n}.{ext}" for n in DLLS for ext in ("dll", "pdb"))}
 

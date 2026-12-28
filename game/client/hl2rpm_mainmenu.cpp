@@ -89,7 +89,6 @@ public:
 
 	void RestoreStockMenu();
 	float PauseFade() const { return m_flPauseFade; }
-	bool IsDrawingLoadingWheel() { return IsVisible() && ( m_eState == ST_LOADING || engine->IsDrawingLoadingImage() ); }
 
 private:
 	enum State_t { ST_HIDDEN, ST_MAIN, ST_PAUSE, ST_LOADING };
@@ -105,15 +104,14 @@ private:
 	void HideStockPanels( bool bHide );
 	void UpdateDialogs();
 	void UpdateKeys();
-	float LoadingProgress( bool bHideDialog );
+	void UpdateLoadingDialog( bool suppress );
 
 	int Tex( int &id, const char *name );
-	void DrawStation( int w, int h, float t );
+	void DrawBackdrop( int w, int h, float t );
 	void DrawPause( int w, int h );
 	void DrawItems( int w, int h, float t );
 	void DrawFooter( int w, int h, float t );
-	void DrawLoading( int w, int h, float t );
-	void DrawLoadingWheel( int w, int h, float t );
+	void DrawLoading( int w, int h );
 	void DrawText( HFont font, int x, int y, Color c, const char *utf8, int tracking = 0 );
 	int TextWide( HFont font, const char *utf8, int tracking = 0 );
 
@@ -139,15 +137,15 @@ private:
 	char m_szNewestSave[MAX_PATH];
 	char m_szNewestHint[192];
 
-	bool m_bHasStation, m_bHasEcho;
+	bool m_bHasWall, m_bHasEcho;
 
 	// loading
-	float m_flLoadShown;
-	float m_flLoadProgress;
+	VPANEL m_LoadDialog;
+	int m_iDialogX, m_iDialogY;
 	int m_iTip;
 
-	HFont m_hFontItem, m_hFontSmall, m_hFontHeader, m_hFontLoading;
-	int m_iTexBg, m_iTexEcho, m_iTexLambda, m_iTexTitle, m_iTexIcon;
+	HFont m_hFontItem, m_hFontSmall, m_hFontHeader;
+	int m_iTexBg, m_iTexEcho, m_iTexMark, m_iTexLambda, m_iTexTitle, m_iTexIcon;
 };
 
 static CRPMMainMenu *s_pMainMenu = NULL;
@@ -177,12 +175,12 @@ CRPMMainMenu::CRPMMainMenu( VPANEL parent ) : BaseClass( NULL, "HL2RPMMainMenu" 
 	memset( m_bKeyDown, 0, sizeof( m_bKeyDown ) );
 	m_flKeyRepeat = 0.0f;
 	m_szNewestSave[0] = m_szNewestHint[0] = 0;
-	m_bHasStation = m_bHasEcho = false;
-	m_flLoadShown = 0.0f;
-	m_flLoadProgress = 0.0f;
+	m_bHasWall = m_bHasEcho = false;
+	m_LoadDialog = 0;
+	m_iDialogX = m_iDialogY = 0;
 	m_iTip = 0;
-	m_hFontItem = m_hFontSmall = m_hFontHeader = m_hFontLoading = INVALID_FONT;
-	m_iTexBg = m_iTexEcho = m_iTexLambda = m_iTexTitle = m_iTexIcon = -1;
+	m_hFontItem = m_hFontSmall = m_hFontHeader = INVALID_FONT;
+	m_iTexBg = m_iTexEcho = m_iTexMark = m_iTexLambda = m_iTexTitle = m_iTexIcon = -1;
 
 	ivgui()->AddTickSignal( GetVPanel(), 0 );
 }
@@ -193,7 +191,6 @@ void CRPMMainMenu::ApplySchemeSettings( IScheme *pScheme )
 	m_hFontItem = pScheme->GetFont( "RPMMenu_Item", true );
 	m_hFontSmall = pScheme->GetFont( "RPMMenu_Small", true );
 	m_hFontHeader = pScheme->GetFont( "RPMMenu_Header", true );
-	m_hFontLoading = pScheme->GetFont( "RPMMenu_Loading", true );
 	SetPaintBackgroundEnabled( false );
 }
 
@@ -510,35 +507,35 @@ void CRPMMainMenu::UpdateKeys()
 }
 
 //-----------------------------------------------------------------------------
-// GameUI's loading dialog: its progress bar is read (the bar of vgui_controls of the same
-// SDK) and the dialog is hidden - our loading screen draws the bar
-//-----------------------------------------------------------------------------
-float CRPMMainMenu::LoadingProgress( bool bHideDialog )
+// GameUI schedules repaints from its live progress dialog. Hiding it
+// stops notifications. Move only the progress form, and put it back if
+// the same instance becomes an error or confirmation dialog.
+void CRPMMainMenu::UpdateLoadingDialog( bool suppress )
 {
 	VPANEL base = FindChild( GetVParent(), "BaseGameUIPanel" );
 	VPANEL dlg = FindChild( base, "LoadingDialog" );
 	if ( !dlg )
 		dlg = FindChild( GetVParent(), "LoadingDialog" );
-	if ( !dlg )
-		return -1.0f;
-	float progress = -1.0f;
 	VPANEL bar = FindChild( dlg, "Progress" );
-	Panel *pBar = bar ? ipanel()->GetPanel( bar, "GameUI" ) : NULL;
-	if ( pBar )
+	if ( suppress && bar && ipanel()->IsVisible( dlg ) && ipanel()->IsVisible( bar ) )
 	{
-		KeyValues *kv = new KeyValues( "settings" );
-		pBar->GetSettings( kv );
-		progress = kv->GetFloat( "progress", -1.0f );
-		kv->deleteThis();
-		if ( progress < 0.0f || progress > 1.0f )
-			progress = -1.0f;
+		if ( m_LoadDialog != dlg )
+		{
+			ipanel()->GetPos( dlg, m_iDialogX, m_iDialogY );
+			m_LoadDialog = dlg;
+		}
+		ipanel()->SetPos( dlg, -16000, -16000 );
 	}
-	if ( bHideDialog && progress >= 0.0f && ipanel()->IsVisible( dlg ) )
-		ipanel()->SetVisible( dlg, false );
-	return progress;
+	else if ( m_LoadDialog )
+	{
+		if ( dlg == m_LoadDialog )
+			ipanel()->SetPos( dlg, m_iDialogX, m_iDialogY );
+		m_LoadDialog = 0;
+	}
 }
 
-//-----------------------------------------------------------------------------
+static void UpdateEngineLoadingTextures( float t );
+
 void CRPMMainMenu::OnTick()
 {
 	const float now = Now();
@@ -550,8 +547,13 @@ void CRPMMainMenu::OnTick()
 	surface()->GetScreenSize( sw, sh );
 	SetBounds( 0, 0, sw, sh );
 
+	if ( engine->IsDrawingLoadingImage() )
+		UpdateEngineLoadingTextures( now );
+
 	if ( !cl_rpm_mainmenu.GetBool() )
 	{
+		if ( m_LoadDialog )
+			UpdateLoadingDialog( false );
 		RestoreStockMenu();
 		if ( IsVisible() )
 			SetVisible( false );
@@ -570,6 +572,8 @@ void CRPMMainMenu::OnTick()
 		else
 			st = ST_MAIN;
 	}
+	if ( st == ST_LOADING || m_LoadDialog )
+		UpdateLoadingDialog( st == ST_LOADING && cl_rpm_mainmenu_loading.GetBool() );
 	if ( bUI )
 		HideStockPanels( true );
 
@@ -601,11 +605,7 @@ void CRPMMainMenu::OnTick()
 			GoPage( PAGE_ROOT );
 		}
 		if ( st == ST_LOADING )
-		{
-			m_flLoadShown = now;
-			m_flLoadProgress = 0.0f;
 			m_iTip = RandomInt( 0, 1000 );
-		}
 	}
 	// the language may change in the options: the page follows
 	static bool s_bRussian = IsRussian();
@@ -622,13 +622,7 @@ void CRPMMainMenu::OnTick()
 	{
 		UpdateDialogs();
 		UpdateKeys();
-		if ( st == ST_LOADING )
-		{
-			float p = LoadingProgress( cl_rpm_mainmenu_loading.GetBool() );
-			if ( p >= 0.0f )
-				m_flLoadProgress = MAX( m_flLoadProgress, p );
-		}
-		// parallax follows the mouse, slowly
+
 		for ( int i = 0; i < m_Items.Count(); i++ )
 			m_Items[i].hover = MenuApproach( m_Items[i].hover, i == m_iHover && !m_bDialogOpen ? 1.0f : 0.0f, dt * ( i == m_iHover ? 9.0f : 5.0f ) );
 	}
@@ -729,43 +723,40 @@ void CRPMMainMenu::OnMousePressed( MouseCode code )
 //-----------------------------------------------------------------------------
 // painting
 //-----------------------------------------------------------------------------
-void CRPMMainMenu::DrawStation( int w, int h, float t )
+void CRPMMainMenu::DrawBackdrop( int w, int h, float t )
 {
 	if ( w <= 0 || h <= 0 )
 		return;
 
-	// The old mod may still be installed while the VGUI package is staged.
-	// Never spin up a video decoder or start an audio channel here.
-	if ( m_iTexBg < 0 )
+	if ( m_iTexMark < 0 )
 	{
-		m_bHasStation = g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer.vtf", "GAME" )
-			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer.vmt", "GAME" );
-		m_bHasEcho = m_bHasStation
-			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer_echo.vtf", "GAME" )
+		m_bHasWall = g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/wall.vmt", "GAME" );
+		m_bHasEcho = g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer_echo.vtf", "GAME" )
 			&& g_pFullFileSystem->FileExists( "materials/vgui/hl2rpm/menu/transfer_echo.vmt", "GAME" );
 		if ( cl_rpm_mainmenu_debug.GetBool() )
-			Msg( "[mainmenu] station=%d echo=%d\n", m_bHasStation, m_bHasEcho );
+			Msg( "[mainmenu] wall=%d echo=%d\n", m_bHasWall, m_bHasEcho );
 	}
 
-	const int imageW = MIN( w, ( h * 16 + 4 ) / 9 );
-	const int left = w - imageW;
-	if ( left > 0 )
+	// The stencil is the existing Relocation graffiti. Keep it round
+	// at every aspect ratio and leave the controls on quiet plaster.
+	surface()->DrawSetColor( 14, 16, 16, 255 );
+	surface()->DrawFilledRect( 0, 0, w, h );
+	if ( m_bHasWall )
 	{
-		surface()->DrawSetColor( 13, 14, 13, 255 );
-		surface()->DrawFilledRect( 0, 0, left, h );
+		const float scale = 1.0f / ( h * 1.12f );
+		surface()->DrawSetTexture( Tex( m_iTexBg, "vgui/hl2rpm/menu/wall" ) );
+		surface()->DrawSetColor( 139, 142, 132, 255 );
+		surface()->DrawTexturedSubRect( 0, 0, w, h, 1.0f - w * scale, 0.025f, 1.0f, 0.025f + h * scale );
 	}
-	// On narrow screens crop mostly from the dark side of the print. On
-	// ultrawide, extend the paper to the left, keeping the station in frame.
-	const float fraction = MIN( 1.0f, ( 9.0f * imageW ) / ( 16.0f * h ) );
-	const float u = ( 1.0f - fraction ) * 0.88f;
-	surface()->DrawSetColor( 255, 255, 255, 255 );
-	surface()->DrawSetTexture( Tex( m_iTexBg, m_bHasStation ? "vgui/hl2rpm/menu/transfer" : "vgui/hl2rpm/menu/bg" ) );
-	surface()->DrawTexturedSubRect( left, 0, w, h, u, 0, u + fraction, 1 );
-	if ( left > 0 )
-	{
-		surface()->DrawSetColor( 13, 14, 13, 255 );
-		surface()->DrawFilledRectFade( left, 0, left + imageW / 5, h, 255, 0, true );
-	}
+	const int size = (int)MIN( w * 0.52f, h * 0.82f );
+	const int left = (int)( w * 0.737f ) - size / 2;
+	const int top = ( h - size ) / 2;
+	surface()->DrawSetTexture( Tex( m_iTexMark, "vgui/hl2rpm/menu/emblem" ) );
+	surface()->DrawSetColor( 210, 191, 147, m_eState == ST_LOADING ? 38 : 85 );
+	surface()->DrawTexturedRect( left, top, left + size, top + size );
+	surface()->DrawSetColor( 7, 9, 10, 255 );
+	surface()->DrawFilledRectFade( 0, 0, (int)( w * 0.74f ), h, 216, 0, true );
+	surface()->DrawFilledRectFade( 0, h / 2, w, h, 0, 130, false );
 
 	// One soft registration copy moves behind the sharp, stationary title.
 	// Pan UVs rather than snapping a quad to integer pixels. The strip wraps
@@ -778,7 +769,7 @@ void CRPMMainMenu::DrawStation( int w, int h, float t )
 		const int y = (int)( h * 0.103f );
 		const int height = MAX( 1, (int)( h * 0.204f ) );
 		surface()->DrawSetTexture( Tex( m_iTexEcho, "vgui/hl2rpm/menu/transfer_echo" ) );
-		surface()->DrawSetColor( 199, 205, 192, (int)( 40 * opacity ) );
+		surface()->DrawSetColor( 199, 205, 192, (int)( 31 * opacity ) );
 		surface()->DrawTexturedSubRect( 0, y, w, y + height, phase, 0, phase + w / ( 8.0f * height ), 1 );
 	}
 }
@@ -885,26 +876,14 @@ void CRPMMainMenu::DrawFooter( int w, int h, float t )
 	DrawText( m_hFontSmall, ix + is + (int)( w * 0.008f ), iy + ( is - th ) / 2, Color( 185, 188, 184, (int)( 235 * show ) ), hint );
 }
 
-void CRPMMainMenu::DrawLoading( int w, int h, float t )
+void CRPMMainMenu::DrawLoading( int w, int h )
 {
-	const float a = EaseOut( ( t - m_flLoadShown ) / 0.35f );
-	// RELOCλTION / CITY 27 logo stays on top-left; sleek orange-accented progress bar & gameplay tip below
 	const int tw = (int)MIN( w * 0.35f, h * 0.74f ), th = tw / 4;
 	surface()->DrawSetColor( 255, 255, 255, 255 );
 	surface()->DrawSetTexture( Tex( m_iTexTitle, "vgui/hl2rpm/menu/title" ) );
 	surface()->DrawTexturedRect( (int)( w * 0.056f ), (int)( h * 0.145f ), (int)( w * 0.056f ) + tw, (int)( h * 0.145f ) + th );
 
 	const int x = (int)( w * 0.062f ), by = (int)( h * 0.74f );
-	const int bw = (int)( w * 0.34f ), bh = MAX( 3, (int)( h * 0.0045f ) );
-	surface()->DrawSetColor( 255, 255, 255, (int)( 32 * a ) );
-	surface()->DrawFilledRect( x, by, x + bw, by + bh );
-	const float p = MenuClamp01( m_flLoadProgress );
-	surface()->DrawSetColor( 226, 120, 52, (int)( 235 * a ) );
-	surface()->DrawFilledRect( x, by, x + (int)( bw * p ), by + bh );
-	const float run = fmodf( t * 0.45f, 1.0f );
-	const int rx = x + (int)( bw * run );
-	surface()->DrawSetColor( 255, 220, 185, (int)( 95 * a ) );
-	surface()->DrawFilledRectFade( MAX( x, rx - (int)( w * 0.04f ) ), by, rx, by + bh, 0, 255, true );
 
 	static const char *s_Tips[][2] =
 	{
@@ -919,8 +898,8 @@ void CRPMMainMenu::DrawLoading( int w, int h, float t )
 	};
 	const int tip = m_iTip % ARRAYSIZE( s_Tips );
 	const char *s = IsRussian() ? s_Tips[tip][1] : s_Tips[tip][0];
-	DrawText( m_hFontSmall, x + 1, by + (int)( h * 0.024f ) + 1, Color( 0, 0, 0, (int)( 200 * a ) ), s );
-	DrawText( m_hFontSmall, x, by + (int)( h * 0.024f ), Color( 195, 198, 192, (int)( 245 * a ) ), s );
+	DrawText( m_hFontSmall, x + 1, by + (int)( h * 0.024f ) + 1, Color( 0, 0, 0, 200 ), s );
+	DrawText( m_hFontSmall, x, by + (int)( h * 0.024f ), Color( 195, 198, 192, 245 ), s );
 }
 
 // Bottom-right global rotating Orange Lambda segmented ring spinner (matches startup_loading.vtf across the entire game)
@@ -961,11 +940,6 @@ static void UpdateEngineLoadingTextures( float t )
 	}
 }
 
-void CRPMMainMenu::DrawLoadingWheel( int w, int h, float t )
-{
-	DrawLoadingLambdaSpinner( m_iTexLambda, w, h, t );
-}
-
 void CRPMMainMenu::Paint()
 {
 	const int w = GetWide(), h = GetTall();
@@ -976,83 +950,23 @@ void CRPMMainMenu::Paint()
 	if ( m_eState == ST_PAUSE )
 		DrawPause( w, h );
 	else
-		DrawStation( w, h, t );
+		DrawBackdrop( w, h, t );
 
 	if ( m_eState == ST_LOADING )
-		DrawLoading( w, h, t );
+	{
+		DrawLoading( w, h );
+		if ( cl_rpm_mainmenu_loading.GetBool() )
+			DrawLoadingLambdaSpinner( m_iTexLambda, w, h, t );
+	}
 	else
 	{
 		DrawItems( w, h, t );
 		DrawFooter( w, h, t );
 	}
-
-	if ( m_eState == ST_LOADING || engine->IsDrawingLoadingImage() )
-		DrawLoadingWheel( w, h, t );
 }
 
 // Global overlay on PANEL_TOOLS so the bottom-right rotating Orange Lambda appears on EVERY loading
 // screen in the game (including in-game changelevel transitions and quickloads when GameUI is hidden).
-class CRPMLoadingOverlay : public Panel
-{
-	DECLARE_CLASS_SIMPLE( CRPMLoadingOverlay, Panel );
-public:
-	CRPMLoadingOverlay( VPANEL parent ) : BaseClass( NULL, "HL2RPMLoadingOverlay" ), m_iTexLambda( -1 )
-	{
-		SetParent( parent );
-		SetProportional( false );
-		SetZPos( 999 );
-		SetPaintBackgroundEnabled( false );
-		SetPaintBorderEnabled( false );
-		SetKeyBoardInputEnabled( false );
-		SetMouseInputEnabled( false );
-		SetVisible( false );
-		ivgui()->AddTickSignal( GetVPanel(), 0 );
-	}
-
-	virtual void OnTick()
-	{
-		const float t = Now();
-		UpdateEngineLoadingTextures( t );
-
-		int sw, sh;
-		surface()->GetScreenSize( sw, sh );
-		SetBounds( 0, 0, sw, sh );
-
-		bool bLoadingDisc = false;
-		static const VGuiPanel_t s_Roots[] = { PANEL_ROOT, PANEL_INGAMESCREENS, PANEL_GAMEUIDLL };
-		for ( int r = 0; r < ARRAYSIZE( s_Roots ); r++ )
-		{
-			VPANEL pRoot = enginevgui->GetPanel( s_Roots[r] );
-			if ( !pRoot )
-				continue;
-			VPANEL disc = FindChild( pRoot, "CLoadingDiscPanel" );
-			if ( !disc )
-				disc = FindChild( pRoot, "LoadingDiscPanel" );
-			if ( disc && ipanel()->IsVisible( disc ) )
-			{
-				bLoadingDisc = true;
-				break;
-			}
-		}
-
-		const bool bEngineLoading = engine->IsDrawingLoadingImage() || bLoadingDisc;
-		const bool bMenuAlreadyDraws = s_pMainMenu && s_pMainMenu->IsDrawingLoadingWheel();
-		const bool bWant = bEngineLoading && !bMenuAlreadyDraws;
-		if ( bWant != IsVisible() )
-			SetVisible( bWant );
-	}
-
-	virtual void Paint()
-	{
-		DrawLoadingLambdaSpinner( m_iTexLambda, GetWide(), GetTall(), Now() );
-	}
-
-private:
-	int m_iTexLambda;
-};
-
-static CRPMLoadingOverlay *s_pLoadingOverlay = NULL;
-
 float RPMMainMenu_GetPauseFade()
 {
 	return ( s_pMainMenu && cl_rpm_mainmenu.GetBool() ) ? s_pMainMenu->PauseFade() : 0.0f;
@@ -1063,12 +977,6 @@ float RPMMainMenu_GetPauseFade()
 //-----------------------------------------------------------------------------
 void RPMMainMenu_Create()
 {
-	if ( !s_pLoadingOverlay )
-	{
-		VPANEL tools = enginevgui->GetPanel( PANEL_TOOLS );
-		if ( tools )
-			s_pLoadingOverlay = new CRPMLoadingOverlay( tools );
-	}
 	if ( s_pMainMenu )
 		return;
 	VPANEL root = enginevgui->GetPanel( PANEL_GAMEUIDLL );
@@ -1091,12 +999,6 @@ void RPMMainMenu_Create()
 
 void RPMMainMenu_Destroy()
 {
-	if ( s_pLoadingOverlay )
-	{
-		s_pLoadingOverlay->SetParent( (VPANEL)NULL );
-		delete s_pLoadingOverlay;
-		s_pLoadingOverlay = NULL;
-	}
 	if ( !s_pMainMenu )
 		return;
 	// GameUI outlives client.dll: it must forget our panel, or it calls into it at exit (EIP 0)
