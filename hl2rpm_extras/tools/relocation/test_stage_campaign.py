@@ -60,6 +60,30 @@ class PlaythroughTest(unittest.TestCase):
         self.assertEqual(menu_startup(rc + b' startupmenu \r\n'), rc)
         self.assertEqual(menu_startup(rc), rc)
 
+    def test_vehicle_catalog_requires_exact_stops_and_times(self):
+        from unittest.mock import patch
+        import copy
+        world = copy.deepcopy(atlas())
+        maps = set(make_project(Path("hl2rpm")).maps)
+        # Synthetic route between ordinary cells also covers a catalog
+        # with more than one service from the same stop.
+        world["links"]["d_ride_test"] = dict(
+            kind="ride", landmark="rpm_d_ride_test", a="square", b="pump",
+            ticket="fake_pass", departure="fake_time", at=[34, 5], arrive=[-150, 881],
+            minutes=33)
+        for start, end in (("square", "pump"), ("pump", "square")):
+            world["cells"][start]["links"].append(dict(
+                id="d_ride_test", landmark="rpm_d_ride_test", to=world["cells"][end]["map"]))
+        with patch("stage_campaign.atlas", return_value=world):
+            catalog = manifest(world, False)
+            check_routes(maps, catalog)
+            for field in ('"ticket" "fake_pass"', '"departure" "fake_time"', '"minutes" "33"',
+                          '"dx" "-184"', '"dy" "876"'):
+                self.assertIn(field, catalog)
+                for new in ("", field+"\n"+field, field[:-1]+"1\""):
+                    with self.assertRaises(ValueError):
+                        check_routes(maps, catalog.replace(field, new))
+
     def test_each_house_door_needs_both_maps_and_both_directions(self):
         world = atlas()
         maps = set(make_project(Path("hl2rpm")).maps)

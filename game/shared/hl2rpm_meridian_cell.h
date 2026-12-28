@@ -7,13 +7,48 @@
 #include "filesystem.h"
 #include "tier1/KeyValues.h"
 
+// A one-way vehicle may use two different global endpoints. The
+// destination still needs a reciprocal link for save/restore validation.
+// Only the boarding map declares the fare and timetable.
+struct MeridianService
+{
+	MeridianService() : minutes( 0 ), offset( 0, 0 )
+	{
+		ticket[0] = departure[0] = 0;
+	}
+
+	bool Load( KeyValues *cell, const char *landmark )
+	{
+		KeyValues *table = cell->FindKey( "departures" );
+		KeyValues *row = table ? table->FindKey( landmark ) : NULL;
+		if ( !row || !row->FindKey( "dx" ) || !row->FindKey( "dy" ) )
+			return false;
+		const char *pass = row->GetString( "ticket" );
+		const char *when = row->GetString( "departure" );
+		const int duration = row->GetInt( "minutes" );
+		if ( !*pass || !*when || V_strlen( pass ) >= sizeof( ticket ) ||
+			V_strlen( when ) >= sizeof( departure ) || duration < 1 || duration > 1440 )
+			return false;
+		V_strncpy( ticket, pass, sizeof( ticket ) );
+		V_strncpy( departure, when, sizeof( departure ) );
+		minutes = duration;
+		offset.Init( float( row->GetInt( "dx" ) ), float( row->GetInt( "dy" ) ) );
+		return true;
+	}
+
+	int minutes;
+	char ticket[32], departure[32];
+	Vector2D offset;
+};
+
 struct MeridianCell
 {
 	MeridianCell() : origin( 0.0f, 0.0f ), unitsPerMeter( 1.0f ), active( false ) {}
 
-	bool Load( const char *map, const char *landmark = NULL, const char *target = NULL )
+	bool Load( const char *map, const char *landmark = NULL, const char *target = NULL, MeridianService *service = NULL )
 	{
 		active = false;
+		if ( service ) *service = MeridianService();
 		origin.Init();
 		unitsPerMeter = 1.0f;
 		if ( !map || !map[0] || !filesystem )
@@ -37,6 +72,8 @@ struct MeridianCell
 			if ( !here || !there || !landmark || !landmark[0] ||
 				Q_stricmp( here->GetString( landmark, "" ), target ) ||
 				Q_stricmp( there->GetString( landmark, "" ), bare ) )
+				return false;
+			if ( !V_strnicmp( landmark, "rpm_d_ride_", 11 ) && ( !service || !service->Load( cell, landmark ) ) )
 				return false;
 		}
 		const float scale = catalog->GetFloat( "hu_per_m" );

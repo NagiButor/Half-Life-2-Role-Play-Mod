@@ -857,7 +857,9 @@ namespace RPMLogic
 		for ( KeyValues *a = pActions->GetFirstTrueSubKey(); a; a = a->GetNextTrueSubKey() )
 		{
 			float flDelay = a->GetFloat( "delay", 0.0f );
-			bool bAfter = s_bDialogOpen && NeedsClosedDialog( a->GetString( "type" ) );
+			const char *type = a->GetString( "type" );
+			const bool transfer = !Q_stricmp( type, "fire" ) && !Q_stricmp( a->GetString( "input" ), "ChangeLevel" );
+			bool bAfter = s_bDialogOpen && ( transfer || NeedsClosedDialog( type ) );
 			if ( flDelay > 0.0f || bAfter )
 				Queue( a, ctx, flDelay, bAfter );
 			else
@@ -1352,42 +1354,66 @@ public:
 
 static CRPMLogicSystem g_RPMLogicSystem;
 
-// A bed advances civil time, never simulation time or raw engine timers.
-// Step through the intervening hours so scheduled deliveries and shifts
-// run once. Write both parts of the clock together even at midnight.
-bool RPMLogic::RestHours( CBasePlayer *pPlayer, int hours, const char *marker )
+// Beds and vehicle journeys advance civil time, never engine timers.
+// Step by at most one hour so scheduled deliveries run once. Commit the
+// day and hour together at midnight. A ride targets an absolute minute,
+// a bed advances relative to the time the player used it.
+static bool AdvanceClock( CBasePlayer *pPlayer, int rest, int arrivalMinute, const char *marker )
 {
 	bool valid;
 	float now, scale, dayLength;
 	WorldClock_GetSnapshot( valid, now, scale, dayLength );
-	if ( !valid || !pPlayer || !pPlayer->IsAlive() || hours < 1 || hours > 12 )
+	if ( !valid || !pPlayer || !pPlayer->IsAlive() )
 		return false;
 
 	KeyValues *clock = RPMState::Section( "clock" );
+	const int firstDay = clock->GetInt( "day", 0 );
+	const double start = firstDay * 24.0 + now;
+	const double end = arrivalMinute > 0 ? arrivalMinute / 60.0 : start + rest;
+	if ( end <= start || end - start > 48.0 )
+		return false;
+
 	g_RPMLogicSystem.UpdateHours( pPlayer );
-	const float start = now;
-	int elapsed = 0;
-	while ( elapsed < hours && pPlayer->IsAlive() && !HL2RPMSaveSystem()->HasPendingRestore() )
+	double current = start;
+	while ( current < end && pPlayer->IsAlive() && !HL2RPMSaveSystem()->HasPendingRestore() )
 	{
-		now += 1.0f;
-		if ( now >= 24.0f )
-		{
-			now -= 24.0f;
-			clock->SetInt( "day", clock->GetInt( "day", 0 ) + 1 );
-		}
+		current = Min( end, current + 1.0 );
+		const int day = (int)( current / 24.0 );
+		now = float( current - day * 24.0 );
+		clock->SetInt( "day", day );
 		clock->SetFloat( "hours", now );
 		WorldClock_SetSnapshot( true, now, scale, dayLength );
-		++elapsed;
 		g_RPMLogicSystem.UpdateHours( pPlayer );
 	}
-	if ( !elapsed )
+	if ( current <= start )
 		return false;
+	if ( rest )
+	{
+		Ctx_t ctx;
+		ctx.pPlayer = pPlayer;
+		Fire( "rest", NULL, marker, (int)( current - start ), ctx );
+	}
+	if ( rpm_logic_debug.GetBool() )
+		Msg( "[logic] %s %s %.3f + %.3f = %.3f day %d\n", rest ? "rest" : "ride", marker,
+			start - firstDay * 24.0, current - start, now, clock->GetInt( "day", 0 ) + 1 );
+	return current >= end;
+}
+
+bool RPMLogic::RestHours( CBasePlayer *pPlayer, int hours, const char *marker )
+{
+	return hours >= 1 && hours <= 12 && AdvanceClock( pPlayer, hours, 0, marker );
+}
+
+void RPMLogic::NoteArrival( CBasePlayer *pPlayer, const char *landmark, int arrivalMinute )
+{
+	if ( arrivalMinute > 0 && !AdvanceClock( pPlayer, 0, arrivalMinute, landmark ) )
+	{
+		Warning( "[logic] Could not advance %s to minute %d\n", landmark, arrivalMinute );
+		return;
+	}
 	Ctx_t ctx;
 	ctx.pPlayer = pPlayer;
-	Fire( "rest", NULL, marker, elapsed, ctx );
-	if ( rpm_logic_debug.GetBool() )
-		Msg( "[logic] rest %s %.3f + %d = %.3f day %d\n", marker, start, elapsed, now, clock->GetInt( "day", 0 ) + 1 );
-	return true;
+	Fire( "arrival", NULL, landmark, INT_MIN, ctx );
 }
 
 //-----------------------------------------------------------------------------

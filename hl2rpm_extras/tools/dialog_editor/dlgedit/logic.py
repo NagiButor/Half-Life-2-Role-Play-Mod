@@ -111,6 +111,7 @@ EVENT_TYPES = [
     # id, label, target kind ("" - none), value label ("" - none)
     ("map_enter", "Игрок пришёл на карту", "", ""),
     ("map_leave", "Выход через дверь", "map", ""),
+    ("arrival", "Прибытие через переход", "Имя info_landmark", ""),
     ("zone_enter", "Игрок вошёл в зону", "zone", ""),
     ("zone_leave", "Игрок вышел из зоны", "zone", ""),
     ("kill", "Убит NPC", "npc", ""),

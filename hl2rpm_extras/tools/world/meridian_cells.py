@@ -57,14 +57,15 @@ def project(layout: dict) -> dict:
             raise ValueError(f"Out of bounds on {name}")
         cells[name] = dict(map=bsp, origin=origin, local_bounds=local, links=[])
 
-    def connect(key, a, b, point, kind):
+    def connect(key, a, b, point, kind, *, destination=None):
         if key in links or a not in cells or b not in cells or a == b:
             raise ValueError(f"Invalid transition {key}")
         anchors = {}
         landmark = symbol("rpm_" + key)
         for start, end in ((a, b), (b, a)):
             info = cells[start]
-            local = [p - q for p, q in zip(point, info["origin"])]
+            anchor = destination if destination is not None and start == b else point
+            local = [p - q for p, q in zip(anchor, info["origin"])]
             lo, hi = info["local_bounds"][:2], info["local_bounds"][2:]
             if not all(i <= v <= j for i, v, j in zip(lo, local, hi)):
                 raise ValueError(f"Landmark {key} outside {start}")
@@ -76,6 +77,8 @@ def project(layout: dict) -> dict:
         key, a, b = (symbol(edge[k]) for k in ("id", "a", "b"))
         if key.startswith("d_"):
             raise ValueError("The d_ prefix is reserved for discrete doorways")
+        if edge["type"] == "ride":
+            raise ValueError("Vehicle travel belongs in services")
         x, y = edge["at"]
         connect(key, a, b, [lattice(d * units) for d in (x, y)], edge["type"])
 
@@ -110,6 +113,8 @@ def project(layout: dict) -> dict:
         cells[name] = dict(map=bsp, origin=origin, local_bounds=bounds, links=[])
         for door in room["entrances"]:
             key = "d_" + symbol(door["id"])
+            if key.startswith("d_ride_"):
+                raise ValueError("The ride_ prefix is reserved for a scheduled service")
             symbol("rpm_" + key + "_entry")
             point = [o + v for o, v in zip(outer, hammer(door["xy_hu"]))]
             connect(key, parent, name, point, kind)
@@ -125,6 +130,24 @@ def project(layout: dict) -> dict:
                 reached.update(pair)
     if reached != cells.keys():
         raise ValueError(f"Unreachable cells {sorted(cells.keys() - reached)}")
+    # A lift is one way and may skip a stretch of city. Reachability on
+    # foot above must still hold if the player misses the last departure.
+    for service in layout.get("services", []):
+        a, b = symbol(service["from"]), symbol(service["to"])
+        key = "d_ride_" + symbol(service["id"])
+        symbol("rpm_" + key + "_entry")
+        minutes = service["minutes"]
+        if a not in cells or b not in cells or type(minutes) is not int or not 1 <= minutes <= 1440:
+            raise ValueError(f"Invalid service {key}")
+        def stop(cell, stop_name):
+            local = hammer(service[stop_name], 3)
+            return [v + u for v, u in zip(local[:2], cells[cell]["origin"])], local[2]
+        start, floor_a = stop(a, "board_hu")
+        end, floor_b = stop(b, "arrive_hu")
+        connect(key, a, b, start, "ride", destination=end)
+        links[key].update(arrive=end, floor={a: floor_a, b: floor_b},
+                          ticket=symbol(service["ticket"]), departure=symbol(service["departure"]),
+                          minutes=minutes)
     return dict(version=1, hu_per_m=units, coordinate_limit=limit, cells=cells, links=links)
 
 
@@ -143,7 +166,21 @@ def manifest(world: dict, include_demo: bool) -> str:
                     continue
                 target = DEMO["plaza" if key == "station" else "station"] if demo else link["to"]
                 rows.append(f'\t\t\t"{link["landmark"]}" "{target}"')
-            rows.extend(['\t\t}', '\t}'])
+            rows.append('\t\t}')
+            departures = [edge for edge in world["links"].values()
+                          if not demo and edge["kind"] == "ride" and edge["a"] == key]
+            if departures:
+                rows.extend(['\t\t"departures"', '\t\t{'])
+                for edge in departures:
+                    dx, dy = (to - start for to, start in zip(edge["arrive"], edge["at"]))
+                    rows.extend([f'\t\t\t"{edge["landmark"]}"', '\t\t\t{',
+                                 f'\t\t\t\t"ticket" "{edge["ticket"]}"',
+                                 f'\t\t\t\t"departure" "{edge["departure"]}"',
+                                 f'\t\t\t\t"minutes" "{edge["minutes"]}"',
+                                 f'\t\t\t\t"dx" "{dx}"',
+                                 f'\t\t\t\t"dy" "{dy}"', '\t\t\t}'])
+                rows.append('\t\t}')
+            rows.append('\t}')
     return '\n'.join([*rows, '}', ''])
 
 

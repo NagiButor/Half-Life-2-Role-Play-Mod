@@ -114,6 +114,23 @@ def check_routes(maps, catalog):
         links = [c for c in actual.blocks() if c.name.lower() == "links"]
         if len(links) != 1:
             raise ValueError(f"Missing or ambiguous links for {name}")
+        tables = [c for c in actual.blocks() if c.name.lower() == "departures"]
+        routes = [e for e in world["links"].values() if e["kind"] == "ride"
+                  and world["cells"][e["a"]]["map"] == name]
+        if len(tables) != int(bool(routes)):
+            raise ValueError(f"Missing or unexpected departure table for {name}")
+        if routes:
+            rows = list(tables[0].blocks())
+            if (sorted(r.name for r in rows) != sorted(e["landmark"] for e in routes)
+                    or list(tables[0].values())):
+                raise ValueError(f"Wrong services for {name}")
+            for e in routes:
+                row = next(r for r in rows if r.name == e["landmark"])
+                dx, dy = (b-a for a, b in zip(e["at"], e["arrive"]))
+                fields = [(k, str(e[k])) for k in ("ticket", "departure", "minutes")]
+                fields.extend([("dx", str(dx)), ("dy", str(dy))])
+                if list(row.blocks()) or sorted((r.name, r.value) for r in row.values()) != sorted(fields):
+                    raise ValueError(f"Stale service {row.name} on {name}")
         # The tNN street connections are reserved on the district plan.
         # Only d_ links are usable by players in the current campaign.
         expected = sorted((r["landmark"], r["to"]) for r in cell["links"] if r["id"].startswith("d_"))

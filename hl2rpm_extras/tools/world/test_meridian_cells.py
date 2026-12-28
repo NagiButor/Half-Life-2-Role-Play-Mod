@@ -17,8 +17,45 @@ class MeridianCells(unittest.TestCase):
             for link in cell["links"]:
                 edge = w["links"][link["id"]]
                 self.assertEqual(edge["anchors"][cell_id], link["xy"])
-                self.assertEqual(edge["at"], [a + b for a, b in zip(cell["origin"], link["xy"])])
+                point = edge["arrive"] if edge["kind"] == "ride" and edge["b"] == cell_id else edge["at"]
+                self.assertEqual(point, [a + b for a, b in zip(cell["origin"], link["xy"])])
                 self.assertTrue(all(abs(x) < 16384 for x in link["xy"]))
+
+    def mail(self):
+        return dict(id="extra", minutes=12, departure="call", ticket="on_duty",
+                    board_hu=[740, 130, -48], arrive_hu=[-210, 95, 0],
+                    **{"from": "square", "to": "landing"})
+
+    def test_ride_preserves_both_stops_and_one_departure(self):
+        self.layout["services"] = [self.mail()]
+        world = project(self.layout)
+        route = world["links"]["d_ride_extra"]
+        self.assertEqual(route["anchors"], {"square": [740, 130], "landing": [-210, 95]})
+        self.assertEqual(route["floor"], {"square": -48, "landing": 0})
+        self.assertNotEqual(route["arrive"], route["at"])
+        text = manifest(world, True)
+        self.assertEqual(text.count('"rpm_d_ride_extra"'), 3)
+        self.assertEqual(text.count('"departures"'), 1)
+        self.assertIn('"ticket" "on_duty"', text)
+        self.assertIn('"minutes" "12"', text)
+        for axis, a, b in zip("xy", route["at"], route["arrive"]):
+            self.assertIn(f'"d{axis}" "{b-a}"', text)
+
+    def test_reject_invalid_service_and_reserved_door(self):
+        for bad in ({"from": "missing"}, {"to": "square"}, {"departure": ""},
+                    {"ticket": 'bad"key'}, {"minutes": 0}, {"minutes": 1441},
+                    {"minutes": True}, {"board_hu": [10000, 10000, 0]},
+                    {"arrive_hu": [20, 20, 0.8]}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.layout["services"] = [dict(self.mail(), **bad)]
+                project(self.layout)
+        self.layout["services"] = [self.mail(), self.mail()]
+        with self.assertRaises(ValueError):
+            project(self.layout)
+        self.layout["services"] = []
+        self.layout["interiors"][0]["entrances"][0]["id"] = "ride_extra"
+        with self.assertRaises(ValueError):
+            project(self.layout)
 
     def test_assembled_catalog_is_current(self):
         checked_in = ROOT.parents[1] / "scripts" / "meridian_cells.txt"

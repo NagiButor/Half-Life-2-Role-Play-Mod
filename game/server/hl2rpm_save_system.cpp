@@ -1177,6 +1177,7 @@ void CHL2RPMSaveSystem::LevelShutdownPostEntity()
 struct MeridianTransition
 {
 	bool active, clock, weather;
+	int arrivalMinute;
 	float hour, scale, dayLength;
 	Vector2D landmark;
 };
@@ -1493,11 +1494,18 @@ void CHL2RPMSaveSystem::OnClientActivePost( CBasePlayer *pPlayer )
 		m_nPostTransitionAutoSaveTicks = 12; // ~180 ms after arrival so client renders 1 frame for thumbnail
 	}
 
+	// Commit arrival once the player is live. A slot load never replays
+	// an arrival event, including the autosave taken immediately after it.
+	const bool crossing = m_eActiveRestore == RESTORE_TRANSITION && IsInteriorLink( m_PendingLandmarkName.Get() );
 	m_eActiveRestore = RESTORE_NONE;
+	const int arrival = s_CellTransition.arrivalMinute;
+	s_CellTransition.arrivalMinute = 0;
 	m_PendingGlobalChunk.Purge();
 	m_PendingWorldChunk.Purge();
 	m_PendingTransitionCarried.RemoveAll();
 	m_PendingPlayerRelations.RemoveAll();
+	if ( crossing )
+		RPMLogic::NoteArrival( pPlayer, m_PendingLandmarkName.Get(), arrival );
 }
 
 void CHL2RPMSaveSystem::FrameUpdatePostEntityThink()
@@ -3789,7 +3797,8 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	NormalizeBareMapName( pszNextMap, szNextBare, sizeof( szNextBare ) );
 
 	MeridianCell cell;
-	const bool linked = cell.Load( szCurBare, pszLandmarkName, szNextBare );
+	MeridianService service;
+	const bool linked = cell.Load( szCurBare, pszLandmarkName, szNextBare, &service );
 	const bool interior = IsInteriorLink( pszLandmarkName );
 	if ( interior )
 	{
@@ -3806,6 +3815,24 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 			Warning( "[meridian] Unavailable interior maps/%s.bsp\n", szNextBare );
 			return false;
 		}
+	}
+
+	// Recheck the timetable at the transition itself. A dialog may have
+	// stayed open, a map may be missing or an input may have been delayed.
+	// Never consume any game time or mutate the source on refusal.
+	int arrival = 0;
+	if ( service.minutes )
+	{
+		const int due = RPMState::GetVar( service.departure );
+		const double now = RPMState::GameHours() * 60.0 + 0.0001;
+		float hours;
+		if ( !RPMState::GetFlag( service.ticket ) || !WorldClock_GetHours( hours ) ||
+			due <= now || due > now + 1440.0 || due > INT_MAX - service.minutes )
+		{
+			Warning( "[meridian] Service %s unavailable or already departed\n", pszLandmarkName );
+			return false;
+		}
+		arrival = due + service.minutes;
 	}
 
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();
@@ -3880,6 +3907,7 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	m_PendingTargetMap = szNextBare;
 	m_PendingLandmarkName = pszLandmarkName ? pszLandmarkName : "";
 	s_CellTransition.active = linked;
+	s_CellTransition.arrivalMinute = arrival;
 	if ( s_CellTransition.active )
 	{
 		WorldClock_GetSnapshot( s_CellTransition.clock, s_CellTransition.hour, s_CellTransition.scale, s_CellTransition.dayLength );
@@ -3887,6 +3915,7 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 		if ( s_CellTransition.weather )
 			GetWeatherEntity()->SnapshotCellWeather();
 		s_CellTransition.landmark.Init( vecOldLandmark.x + cell.origin.x, vecOldLandmark.y + cell.origin.y );
+		s_CellTransition.landmark += service.offset;
 		MeridianPrintPosition( "leave", pPlayer->GetAbsOrigin(), pPlayer );
 	}
 
