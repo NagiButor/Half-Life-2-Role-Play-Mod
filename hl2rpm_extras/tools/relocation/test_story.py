@@ -310,6 +310,68 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.s.items["rpm_credits"], before+7)
         self.assertNotIn(west.CONSTABLE, self.landing_at_door())
 
+    def test_lev_after_a_confirmation_cannot_evac_malin(self):
+        self.deliver_book()
+        self.choose(west.CONSTABLE, 0, 12)
+        self.assertTrue(self.fire("ls_outcome"))
+        self.assertIn(23, [o.next for o in self.replies(west.OSKAR, 0)])
+        self.s.map = west.SQUARE
+        self.assertFalse({25, 34, 35}.intersection(o.next for o in self.replies(west.LEV, 0)))
+        self.choose(west.LEV, 0, 32)
+        self.choose(west.LEV, 32, 33)
+        self.assertTrue({"ls_others", "ls_admitted"} <= self.s.flags)
+        self.assertNotIn("sq_alarm", self.s.flags)
+        self.assertNotIn(32, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.map = west.LANDING
+        # A legacy save can have both flags. No paper, no rescue, no second patrol.
+        for alarm in (False, True):
+            if alarm:
+                self.s.flags.update(("sq_alarm", "ls_gone"))
+            self.assertFalse(self.fire("ls_evacuated"))
+            self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR})
+            self.assertNotIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
+            self.assertNotIn(35, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_tag_buys_time_for_the_laundry_route(self):
+        self.deliver_book()
+        self.s.items[west.BUNK] = 1
+        self.choose(west.CONSTABLE, 0, 11)
+        self.assertTrue(self.fire("ls_outcome"))
+        self.assertNotIn(21, [o.next for o in self.replies(west.OSKAR, 0)])
+        self.assertNotIn("ls_letter", self.landing_at_door())
+        self.s.map = west.SQUARE
+        self.assertNotIn(25, [o.next for o in self.replies(west.LEV, 0)])
+        self.choose(west.LEV, 0, 34)
+        self.assertNotIn(34, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.map = west.LANDING
+        self.assertIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
+        self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, "ls_letter"})
+        self.assertTrue(self.fire("ls_evacuated"))
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 35)
+        self.assertIn("ls_safe", self.s.flags)
+        self.assertNotIn(35, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_no_letters_from_the_dead(self):
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_end"))
+        self.deliver_book()
+        self.assertNotIn(25, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.add("sq_alarm")
+        self.assertNotIn("ls_letter", self.landing_at_door())
+        self.assertFalse(self.fire("ls_evacuated"))
+
+    def test_bela_does_not_offer_a_departed_van(self):
+        self.s.hour = 2.
+        self.deliver_book()
+        def greetings():
+            return [n.id for n in self.npcs[west.BELA].nodes
+                    if n.greeting and logic.eval_conds(n.greeting, self.s)]
+        self.assertEqual(greetings(), [27])
+        self.s.hour = 6.
+        self.assertTrue(self.fire("sq_expiry"))
+        self.assertEqual(greetings(), [28])
+
     def bleed(self):
         self.s.map = west.NINE
         self.assertTrue(self.fire("n9_off"))

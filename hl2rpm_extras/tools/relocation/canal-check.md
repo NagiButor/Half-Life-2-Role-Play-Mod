@@ -51,6 +51,31 @@ A second switch could not change the outcome. Save and restore kept
 the lit indicators and both quest states. The room test used console
 repositioning for the office and switchboard.
 
-The alternate circuits, the different patrol outcomes and ticket
-expiration are covered in the logic tests. They require their own
-in-game checks, including transitions and interrupted conversations.
+## Two Knocks and the canteen deadline
+
+This check used a fresh local stage. Test movement placed the character at the
+cart, counters and doors. The use key, dialogue keys, physical door transitions
+and .rpmsav loads went through the game. The game clock was held at 05:55
+(5.920 hours) and then advanced manually for the expiry checks.
+
+The player took the book from the cart, gave Bela the whole book and received
+one meal ticket. The paid job reached state 2. The route crossed the towpath
+and Stair C. A save before answering the patrol supplied the same starting
+point for both runs.
+
+* **Confirm the name.** The patrol paid seven tokens. Lev offered to warn the
+  other households. After two more crossings each way, the door remained
+  locked with no letter. Repeating the knock after save and reload left
+  `ls_confirm`, `ls_admitted` and `ls_others` set, one ticket, seven tokens
+  and the finished quest. Oskar described the patrol asking for the key.
+* **Show a berth tag.** Restoring the same save, this time with a test tag
+  added, sent the patrol away. Lev gave the escape route. On return, Oskar
+  mentioned the laundry. The envelope at the door was visible and using the
+  plate ran `ls_evacuated`. Back at the kiosk, Lev confirmed Malin's arrival.
+  At 06:00 Bela confirmed the van had left. Trading the late ticket at the
+  canteen, then saving and loading, left one ration and the tag. No patrol
+  payment or ticket remained.
+
+The early and late tickets were also checked with the same save from the
+first run. The alternate pump circuits and other arrival choices require
+their own play checks.

@@ -63,6 +63,10 @@
     "pcm": "69553ef32ef6d161",
     "text": "That's you paid up. If you want a lift in the morning, get in the van before six."
   },
+  "bela_028": {
+    "pcm": "880420b254ef3ee2",
+    "text": "The van went at six. Sorry. I had them wait as long as I could."
+  },
   "bela_999": {
     "pcm": "0a82f7abbbe7d2b0",
     "text": "What is it?"
@@ -351,6 +355,22 @@
     "pcm": "82a510c1deaa486c",
     "text": "You can sleep here. Take your boots off when you come in. I sleep under that shelf."
   },
+  "lev_032": {
+    "pcm": "c45f2b981712a6d7",
+    "text": "At her door? You stood at her door and gave them her name?"
+  },
+  "lev_033": {
+    "pcm": "a29f857bffe11320",
+    "text": "I'll get word to the others. From now on, you leave the letters to me."
+  },
+  "lev_034": {
+    "pcm": "39d44b28ea1a3b3d",
+    "text": "Good. I'll get her out through the laundry. There's a gate behind the boilers."
+  },
+  "lev_035": {
+    "pcm": "a986ffe33d11bdb0",
+    "text": "Her brother sent a boy round. She's with him now. He wants his radio back."
+  },
   "lev_999": {
     "pcm": "e6367221358c0e72",
     "text": "Any word?"
@@ -498,6 +518,14 @@
   "oskar_022": {
     "pcm": "7f2445be1de3c0d8",
     "text": "Then you don't need me. And you certainly haven't been asking me questions."
+  },
+  "oskar_023": {
+    "pcm": "b335760410039f85",
+    "text": "They asked me for the spare key. Funny time to ask. On their way out."
+  },
+  "oskar_024": {
+    "pcm": "f738b4bf5c12deeb",
+    "text": "Wet footprints all the way down to the laundry. She got out."
   },
   "oskar_999": {
     "pcm": "bac8288e3ae33c96",

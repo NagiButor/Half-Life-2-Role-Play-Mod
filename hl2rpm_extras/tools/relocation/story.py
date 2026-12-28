@@ -559,7 +559,7 @@ def evening_mail(p):
          "G. Barta, rooms above the chemist.\n"
          "Rosa has moved. Keep hers at the stand.\n\n"
          "Please don't send this page back to the office. L."),
-        (RECEIPT, "Pump house receipt", "The names are safe with Lev.",
+        (RECEIPT, "Pump house receipt", "The stamp is still legible. The last page is gone.",
          "WEST PARCELS    No. 3\nPump house. Four sacks in good order.\n"
          "Signed, duty mechanic.\n\n"
          "A line of little holes along the edge shows where another leaf used to be.")):
@@ -603,6 +603,12 @@ def evening_mail(p):
     event(p, "sq_stand_closed", "kill", flag("sq_no_vendor"), target=LEV)
 
 
+def escape_conditions():
+    # Old saves may have both sq_alarm and ls_confirm. The patrol has
+    # already taken the name in that case. Nobody can undo that visit.
+    return [is_set("sq_listed"), is_set("sq_alarm"), is_set("ls_confirm", False), is_set("ls_lost", False)]
+
+
 def newsagent(p):
     # Only the holder of Lev's invitation has a reason to use his back
     # door. The cot marker and door are separate from the vendor's spot.
@@ -615,6 +621,8 @@ def newsagent(p):
           where=SQUARE, needs=[is_set("sq_cot")], once=False)
     fresh = [is_set("sq_told", False), is_set("sq_lost", False)]
     in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
+    warn = [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_confirm", False),
+            is_set("ls_lost", False)]
     def show():
         return choice("[Open book] Who wrote these addresses?", 21, needs=in_hand)
     def room(*, invited=False):
@@ -637,7 +645,11 @@ def newsagent(p):
                    choice("I'm sorry. It's about Mira.", 15, needs=[is_set("sq_lost"), is_set("sq_grief", False)]),
                    show(),
                    choice("Bela took the receipt.", 26, needs=[is_set("sq_spared"), is_set("sq_thanked", False)]),
-                   choice("I gave the whole book to Bela.", 25, needs=[is_set("sq_listed"), is_set("sq_alarm", False)]),
+                   choice("I gave the whole book to Bela.", 25, needs=[*warn, is_set("ls_bluff", False)]),
+                   choice("I gave them Malin's name.", 32, needs=[is_set("ls_confirm"), is_set("ls_admitted", False)]),
+                   choice("I sent the patrol away from Malin.", 34, needs=[*warn, is_set("ls_bluff")]),
+                   choice("Did Malin get there?", 35,
+                          needs=[*escape_conditions(), is_set("ls_gone"), is_set("ls_safe", False)]),
                    choice("Will this satisfy the foreman?", 28, needs=[carrying(RECEIPT)]),
                    choice("What kind of messages?", 20), room(), phone(), choice("Goodbye.")),
               line(10, "Mira? She made it? [short pause] Oh, thank God. I owe you. Come round the side later, there's room on the floor.",
@@ -670,6 +682,14 @@ def newsagent(p):
               line(28, "You kept the receipt? Give it to the foreman under the bridge. I can manage the rest."),
               line(30, "There's a phone on the wall by the mail office. Pick it up if it rings twice. Any more than that, let it ring.", apply=[flag("sq_ring")]),
               line(31, "You can sleep here. Take your boots off when you come in. I sleep under that shelf."),
+              line(32, "At her door? [short pause] You stood at her door and gave them her name?",
+                   choice("Can you warn the others?", 33), choice("Forget I came."), apply=[flag("ls_admitted")]),
+              line(33, "I'll get word to the others. [short pause] From now on, you leave the letters to me.",
+                   apply=[flag("ls_others")]),
+              line(34, "Good. I'll get her out through the laundry. There's a gate behind the boilers.",
+                   apply=[flag("sq_alarm")]),
+              line(35, "Her brother sent a boy round. She's with him now. [short pause] He wants his radio back.",
+                   apply=[flag("ls_safe")]),
           ], "Any word?")
 
 
@@ -723,7 +743,10 @@ def foreman(p):
               line(25, "Fair enough. Here, these are yours. I'll take the book up to the post.", choice("Where can I eat?", 24), choice("Good.")),
               line(26, "Bring me the paper when you've made up your mind. I'll be here."),
               line(27, "That's you paid up. If you want a lift in the morning, get in the van before six.", choice("What about food?", 24), choice("All right."),
-                   greeting=[is_set("sq_paid")]),
+                   greeting=[is_set("sq_paid"), is_set("sq_van_left", False)]),
+              line(28, "The van went at six. [short pause] Sorry. I had them wait as long as I could.",
+                   choice("What about the canteen?", 24, needs=[carrying(PAY)]), choice("I'll walk."),
+                   greeting=[is_set("sq_paid"), is_set("sq_van_left")]),
           ], "What is it?")
 
 
@@ -784,7 +807,10 @@ def house(p):
                           needs=[is_set("pw_house"), is_set("ls_key", False), carrying(BUNK, False)],
                           apply=open_room()),
                    choice("Where do I sleep again?", 10, needs=[is_set("ls_key")]),
-                   choice("Who's up on the landing?", 21, needs=[is_set("sq_listed"), is_set("sq_alarm", False)]),
+                   choice("Who's up on the landing?", 21,
+                          needs=[is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_clear", False)]),
+                   choice("What did the patrol want?", 23, needs=[is_set("ls_confirm")]),
+                   choice("Did you see Malin leave?", 24, needs=escape_conditions()),
                    choice("Does Malin live here?", 20, needs=[is_set("sq_found"), is_set("sq_listed", False)]),
                    choice("Where's the canteen?", 14), choice("Just passing through.")),
               line(10, "Up those steps, door marked bunks. First one on the left as you go in. The box at the foot sticks. Give it a kick.",
@@ -802,6 +828,8 @@ def house(p):
                    choice("I know the signal.", 22), choice("I see.")),
               line(21, "They had a piece of paper with names on it. [short pause] I told them I couldn't read."),
               line(22, "Then you don't need me. And you certainly haven't been asking me questions."),
+              line(23, "They asked me for the spare key. [short pause] Funny time to ask. On their way out."),
+              line(24, "Wet footprints all the way down to the laundry. [short pause] She got out."),
           ], "Still here, are you?")
 
 
@@ -896,13 +924,13 @@ def two_knocks(p):
                                                  action("alive", target=MALIN)])
     event(p, "ls_visit", "talk", flag("ls_resolved"), where=LANDING, target=MALIN)
     place(p, LANDING, 21, "prop", (808, -34, 162), 16, name="ls_letter",
-          model="models/props_c17/paper01.mdl", conditions=[is_set("sq_alarm"), is_set("sq_listed")])
+          model="models/props_c17/paper01.mdl", conditions=escape_conditions())
     event(p, "ls_evacuated", "use", journal("An envelope is wedged in the door.  L. called. Gone to my brother's."),
           flag("ls_resolved"), flag("ls_gone"), where=LANDING, target="ls_call",
-          needs=[is_set("sq_alarm"), is_set("sq_listed")])
+          needs=escape_conditions())
     event(p, "ls_outcome", "when", flag("ls_resolved"), needs=[is_set("ls_clear")])
     event(p, "ls_quiet", "kill", flag("ls_clear"), flag("ls_resolved"), target=CONSTABLE)
-    event(p, "ls_end", "kill", flag("ls_resolved"), target=MALIN)
+    event(p, "ls_end", "kill", flag("ls_resolved"), flag("ls_lost"), target=MALIN)
     event(p, "ls_lock", "map_enter", fire("ls_malin", "Close"), fire("ls_malin", "Lock", delay=1.25),
           where=LANDING, needs=[is_set("sq_listed")], once=False)
 
