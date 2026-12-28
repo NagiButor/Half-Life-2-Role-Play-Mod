@@ -2139,15 +2139,29 @@ static void ComputePCCOBBFromAABB( const Vector &vecBoxMin, const Vector &vecBox
 	obb3[0] = 0.0f; obb3[1] = 0.0f; obb3[2] = invZ; obb3[3] = -vecBoxMin.z * invZ;
 }
 
-static bool ParseCubemapCoordsFromName( const char *pszEnvmap, int &outX, int &outY, int &outZ )
+bool ForwardPlus_ParseMapCubemap( const char *pszEnvmap, int &outX, int &outY, int &outZ )
 {
-	if ( !pszEnvmap || !pszEnvmap[0] )
+	if ( !pszEnvmap || !*pszEnvmap )
 		return false;
-	const char *pSlash = strrchr( pszEnvmap, '/' );
-	const char *pBack = strrchr( pszEnvmap, '\\' );
-	const char *pName = ( pBack && ( !pSlash || pBack > pSlash ) ) ? ( pBack + 1 ) : ( pSlash ? pSlash + 1 : pszEnvmap );
-	if ( pName[0] != 'c' && pName[0] != 'C' )
+
+	const char *pName = V_UnqualifiedFileName( pszEnvmap );
+	if ( !pName || ( pName[0] != 'c' && pName[0] != 'C' ) )
 		return false;
+
+	// FirstMaterial walks the material system, including cached materials
+	// from the last BSP. Reject other maps before room traces or VTF loads.
+	// Retain standalone custom textures without a map-qualified path.
+	const char *path = pszEnvmap;
+	if ( !V_strnicmp( path, "materials", 9 ) && ( path[9] == '/' || path[9] == '\\' ) )
+		path += 10;
+	if ( !V_strnicmp( path, "maps", 4 ) && ( path[4] == '/' || path[4] == '\\' ) )
+	{
+		path += 5;
+		const int len = V_strlen( s_szCurrentMapName );
+		if ( len <= 0 || V_strnicmp( path, s_szCurrentMapName, len ) ||
+			( path[len] != '/' && path[len] != '\\' ) )
+			return false;
+	}
 
 	const char *p = pName + 1;
 	char *pEnd = NULL;
@@ -2321,7 +2335,7 @@ void ForwardPlus_SyncPCCProbesFromMap()
 				pszEnv = pVar->GetTextureValue()->GetName();
 
 			int cx = 0, cy = 0, cz = 0;
-			if ( ParseCubemapCoordsFromName( pszEnv, cx, cy, cz ) )
+			if ( ForwardPlus_ParseMapCubemap( pszEnv, cx, cy, cz ) )
 				FindOrAddPCCProbe( cx, cy, cz );
 		}
 	}

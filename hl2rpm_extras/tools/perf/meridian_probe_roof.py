@@ -37,12 +37,43 @@ def shelter(log: str) -> dict[str, tuple[int, int, int]]:
     return samples
 
 
+def check_handoffs(log: str) -> list[str]:
+    """Check a trip through at least two fully baked City-27 BSPs."""
+    marker = re.compile(r"\[deferred\] (c27_\w+): VRAD hybrid, (\d+) of (\d+) cubemap probes have textures")
+    rows = list(marker.finditer(log))
+    route = [row[1] for row in rows]
+    if len(set(route)) < 2:
+        raise ValueError("Need a map transition in the captured game log")
+    for n, row in enumerate(rows):
+        segment = log[row.end():rows[n+1].start() if n+1 < len(rows) else None]
+        samples = re.findall(r"Synced (\d+) env_cubemap probes \((\d+) have baked ToD cubemaps\)", segment)
+        total = int(row[3])
+        if (not samples or total == 0 or row[2] != row[3]
+                or any(int(a) != total or int(b) != total for a, b in samples)):
+            raise ValueError(f"{row[1]}: expected {total} baked probes, got {samples}")
+        views = re.findall(r"\[probe-view\] f\d+ combined=\d first=(\S+) second=(\S+)", segment)
+        textures = [name for pair in views for name in pair if name != "-"]
+        if not textures:
+            raise ValueError(f"{row[1]}: no local views, enable r_deferred_probe_trace 1")
+        for texture in textures:
+            path = texture.replace("\\", "/").lower()
+            if not path.startswith(f"maps/{row[1]}/fplus_tod/"):
+                raise ValueError(f"{row[1]}: unexpected time-of-day texture {texture}")
+    return route
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument("--handoffs", action="store_true",
+                        help="Check City-27 door travel with r_deferred_probe_trace 1")
     args = parser.parse_args()
     try:
-        selection = shelter(args.log.read_text(encoding="utf-8", errors="replace"))
+        log = args.log.read_text(encoding="utf-8", errors="replace")
+        if args.handoffs:
+            print(" -> ".join(check_handoffs(log)))
+            raise SystemExit(0)
+        selection = shelter(log)
     except ValueError as e:
         parser.error(str(e))
     print(f"Under the bridge {selection['under']}, street {selection['from_street']}")

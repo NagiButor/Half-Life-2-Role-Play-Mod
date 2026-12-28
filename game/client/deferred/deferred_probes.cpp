@@ -223,9 +223,8 @@ bool DeferredBindFacadeVolume( IMaterial *mat )
 	ITexture *cube = ( env && env->IsTexture() ) ? env->GetTextureValue() : NULL;
 	if ( !cube || cube->IsError() || !cube->IsCubeMap() )
 		return false;
-	const char *name = V_UnqualifiedFileName( cube->GetName() );
 	int x, y, z;
-	if ( !name || sscanf( name, "c%d_%d_%d", &x, &y, &z ) != 3 )
+	if ( !ForwardPlus_ParseMapCubemap( cube->GetName(), x, y, z ) )
 		return false;
 	const int index = ForwardPlus_FindPCCProbeByCoords( x, y, z );
 	const ForwardPlus_PCCProbe_t *p = ForwardPlus_GetPCCProbe( index );

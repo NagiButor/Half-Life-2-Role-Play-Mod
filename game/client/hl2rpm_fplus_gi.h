@@ -88,6 +88,8 @@ bool ForwardPlus_GetBakeProgress( float *pflFraction, char *pszStatusOut, int nS
 void ForwardPlus_SyncPCCProbesFromMap();
 int  ForwardPlus_GetPCCProbeCount();
 const ForwardPlus_PCCProbe_t *ForwardPlus_GetPCCProbe( int iProbeIdx );
+// A material can outlive the level that patched its $envmap.
+bool ForwardPlus_ParseMapCubemap( const char *texture, int &x, int &y, int &z );
 int  ForwardPlus_FindPCCProbeByCoords( int ix, int iy, int iz );
 int  ForwardPlus_FindNearestPCCProbe( const Vector &vecPos );
 
