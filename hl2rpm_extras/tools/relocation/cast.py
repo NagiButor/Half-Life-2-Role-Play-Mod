@@ -13,13 +13,13 @@ import wave
 
 import numpy as np
 
-from story import HERE, IVO, MIRA, WARD, make_project
+from story import HERE, IVO, MIRA, WARD, ZORA, make_project
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
 RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
-CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward"}
+CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -132,6 +132,11 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "zora_000": ("hg_nod_right", 1.80, 2.65),
+    "zora_010": ("hg_headshake", 4.70, 5.78),
+    "zora_012": ("hg_nod_right", 2.45, 3.41),
+    "zora_013": ("hg_headshake", 2.07, 3.53),
+    "zora_031": ("hg_nod_right", 2.21, 3.07),
     "mira_000": ("g_right_openhand", .14, 2.47),  # "can I see the number"
     "mira_010": ("hg_headshake", 1.72, 2.78),
     "mira_011": ("hg_nod_right", .21, 1.11),

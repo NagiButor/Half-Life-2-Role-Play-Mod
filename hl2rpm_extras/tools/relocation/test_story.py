@@ -134,6 +134,55 @@ class Transfer(unittest.TestCase):
         self.assertIn("ws_signed", self.s.flags)
         self.assertNotIn(24, [o.next for o in self.replies(west.IVO, 0)])
 
+    def test_accept_one_bunk_and_one_meal(self):
+        self.choose(west.WARD, 0, 10)
+        self.assertFalse(self.fire("ws_allocation"))
+        self.fire("ws_crossed")
+        self.assertTrue(self.fire("ws_allocation"))
+        self.assertEqual(self.s.quests[west.HOUSING], ["active", 0])
+        self.choose(west.ZORA, 0, 14)
+        self.choose(west.ZORA, 14, 15)
+        self.choose(west.ZORA, 15, 10)
+        self.assertEqual(self.s.items[west.BUNK], 1)
+        self.assertEqual(self.s.items[west.STUB], 1)
+        self.assertFalse(self.fire("ws_allocation"))
+        self.assertFalse(self.fire("ws_recall"))
+        for node in (0, 12, 14, 15):
+            self.assertFalse({10, 13}.intersection(o.next for o in self.replies(west.ZORA, node)))
+
+    def test_correct_the_report(self):
+        self.talk(west.MIRA)
+        self.choose(west.WARD, 0, 11)
+        self.choose(west.WARD, 11, 20)
+        self.fire("ws_crossed")
+        self.assertTrue(self.fire("ws_left_behind"))
+        self.assertTrue(self.fire("ws_allocation"))
+        self.choose(west.ZORA, 0, 12)
+        self.choose(west.ZORA, 12, 13)
+        self.assertIn("ws_reported", self.s.flags)
+        self.assertIn("ws_amended", self.s.flags)
+        self.assertNotIn(west.BUNK, self.s.items)
+        self.assertNotIn(10, [o.next for o in self.replies(west.ZORA, 0)])
+        self.assertFalse(self.fire("ws_recall"))
+        self.s.npc_zones.add((west.MIRA, "ws_hall"))
+        self.assertTrue(self.fire("ws_recall"))
+        self.assertIn("ws_mira_safe", self.s.flags)
+        self.assertFalse(self.fire("ws_honour"))
+        self.assertFalse(self.fire("ws_recall"))
+
+    def test_back_stairs_and_trade_once(self):
+        self.fire("ws_crossed")
+        self.fire("ws_unlisted")
+        self.assertFalse(self.fire("ws_allocation"))
+        for to in (10, 12, 14, 22):
+            self.assertNotIn(to, [o.next for o in self.replies(west.ZORA, 0)])
+        self.choose(west.ZORA, 0, 21)
+        self.s.items["item_healthvial"] = 2
+        self.choose(west.ZORA, 0, 22)
+        self.assertEqual(self.s.items["item_healthvial"], 1)
+        self.assertEqual(self.s.items[west.STUB], 1)
+        self.assertNotIn(22, [o.next for o in self.replies(west.ZORA, 0)])
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

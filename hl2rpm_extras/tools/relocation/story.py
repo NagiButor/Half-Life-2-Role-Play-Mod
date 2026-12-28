@@ -19,6 +19,10 @@ LUGGAGE = "c27_luggage"
 MIRA = "c27_mira"
 IVO = "c27_ivo"
 WARD = "c27_guard"
+ZORA = "c27_zora"
+BUNK = "c27_bunk"
+STUB = "c27_stub"
+HOUSING = "c27_allocation"
 SLIP = "c27_slip617"
 COPY = "c27_sheet"
 PASS = "c27_cartpass"
@@ -167,6 +171,14 @@ def ledger(p):
          "A note in the margin reads, 'Roll jammed. Started it again. One hand short on the evening mail. "
          "Clear a name through parcels before the count.'\n\nI. Varga",
          "props_lab/clipboard"),
+        (BUNK, "Canal Nine key tag", "Lower bunk, stair C. The porter has the key.",
+         "WEST TERMINAL    617\nCANAL 9    C    LOWER\n\n"
+         "The duty porter will admit the bearer on presentation of this tag.\n"
+         "Lending this tag voids the allocation.\n\n"
+         "On the back someone has scratched, 'Push in, then turn.'", "props_c17/paper01"),
+        (STUB, "Blue meal stub", "Valid for one hot meal.",
+         "CANTEEN    9\nOne portion. Return your bowl.\n\nThe date has been corrected in pencil.",
+         "props_c17/paper01"),
         (PASS, "Evening mail chit", "A shift on the platform in place of a bed.",
          "HAND CART    3\nWest parcels to the pump house.\n"
          "Report to the loading foreman before the evening count.\n\n"
@@ -266,6 +278,8 @@ def passenger(p):
                       apply=[take(SLIP), flag("ws_given"), reputation(RESIDENTS, 2)])
     actor(p, MIRA, "Mira", RESIDENTS, "humans/group01/female_04",
           [(STATION, 10, (-218, -68, 4), 143, [])], [
+              duty("m_amend", "Answer the corrected allocation", at=(-345, -860, 4), yaw=20,
+                   needs=[is_set("ws_amended")]),
               duty("m_cross", "Wait in the ticket hall", at=(-345, -860, 4), yaw=20,
                    needs=[is_set("ws_given"), is_set("ws_through")]),
               duty("m_line", "Wait beside control", at=(-186, -268, 5), yaw=-65,
@@ -303,9 +317,9 @@ def passenger(p):
                        "If you get a bed tonight, bolt the door.",
                    greeting=[is_set("ws_mira_safe"), action("map", value=STATION)]),
               line(16, "You told him? I showed you because I thought you ought to know.",
-                   greeting=[is_set("ws_reported")]),
+                   greeting=[is_set("ws_reported"), is_set("ws_amended", False)]),
               line(17, "I'll take the next train. Just don't let them put you in the room over the pump.",
-                   greeting=[is_set("ws_mira_held"), is_set("ws_reported", False)]),
+                   greeting=[is_set("ws_mira_held"), is_set("ws_reported", False), is_set("ws_amended", False)]),
           ], "Is the line moving yet?")
 
 
@@ -403,6 +417,81 @@ def officer(p):
           ], "Papers.", police=True)
 
 
+def allocation(p):
+    q = model.Quest(HOUSING)
+    q.title = en("The Other Half")
+    q.desc = en("Control called my number. Window Two has the last word on who sleeps in that bed.")
+    slot = model.Stage()
+    slot.title = en("Window Two")
+    slot.desc = en("The housing desk is opposite the waiting area. Once the book closes, the name stays.")
+    slot.objectives = [
+        task("decide", "Settle the claim on number 617.", "cond", ZORA, checks=[is_set("ws_allocated")]),
+    ]
+    slot.final = True
+    q.stages = [slot]
+    q.fail_on_kill = [ZORA]
+    q.xp = 10
+    p.quests.append(q)
+    event(p, "ws_allocation", "when", action("quest_start", quest=HOUSING),
+          where=STATION, needs=[is_set("ws_through"), is_set("ws_claimed"), action("alive", target=ZORA)])
+    # The ledger amendment and the passenger making it back are different
+    # facts. Keep the report and the original reputations on the record.
+    event(p, "ws_recall", "when", flag("ws_mira_safe"), reputation(RESIDENTS, 3),
+          where=STATION, needs=[is_set("ws_amended"), is_set("ws_mira_safe", False),
+                                action("npc_zone", name="ws_hall", target=MIRA)])
+    event(p, "ws_reopen", "map_enter", fire("ws_control_gate", "Open"), where=STATION,
+          needs=[is_set("ws_amended")], once=False)
+
+    pending = [is_set("ws_through"), is_set("ws_claimed"), is_set("ws_allocated", False)]
+    other = [*pending, action("alive", target=MIRA)]
+    def keep():
+        return choice("Put my name down.", 10, needs=pending,
+                      apply=[flag("ws_allocated"), flag("ws_bunk"), give(BUNK), give(STUB), flag("ws_meal")])
+
+    def amend():
+        return choice("[Give up the bed] Call the other passenger back. She can have it.", 13,
+                      needs=other, apply=[flag("ws_allocated"), flag("ws_amended"), flag("ws_sock"),
+                                         fire("ws_control_gate", "Open"), reputation(CONTROL, -2)])
+
+    def kiosk():
+        return choice("Which kiosk?", 24, apply=[flag("ws_kiosk")])
+
+    actor(p, ZORA, "Zora Farkas", RESIDENTS, "humans/group01/female_06",
+          [(STATION, 13, (599, -832, 3), 180, [])],
+          [duty("z_window", "Housing register", yaw=180)], [
+              line(0, "One at a time, please. Just you? Oh. I thought there were two of you.",
+                   choice("Six one seven. Where am I staying?", 14, needs=other),
+                   keep(),
+                   choice("What happens to the other passenger?", 12, needs=other),
+                   choice("[Show mail chit] Do I eat here?", 20, needs=[is_set("ws_shift"), carrying(PASS)]),
+                   choice("Can I use the slip if I missed control?", 21,
+                          needs=[is_set("ws_unlisted"), carrying(SLIP)]),
+                   choice("I don't have a number anymore.", 23, needs=[is_set("ws_claimed", False)]),
+                   choice("[Give health vial] That hand needs looking at.", 22,
+                          needs=[carrying("item_healthvial"), is_set("ws_meal", False),
+                                 is_set("ws_claimed", False)],
+                          apply=[take("item_healthvial"), flag("ws_meal"), give(STUB), reputation(RESIDENTS, 1)]),
+                   choice("Can I make a call from here?", 32, needs=[is_set("ws_phone", False)]),
+                   choice("How do I get to Canal Nine?", 31, needs=[is_set("ws_bunk")]),
+                   choice("I've changed the allocation. Where can I go?", 30, needs=[is_set("ws_amended")]),
+                   choice("I'll come back.")),
+              line(10, "Canal Nine. Stair C. You get the lower bunk. If somebody's in it, don't wake them. Fetch the porter.", choice("What about food?", 11), choice("Where's Canal Nine?", 31), choice("Thanks.")),
+              line(11, "Take the blue stub to the canteen. They'll ask if you brought a spoon. Say yes, or they'll charge you for one."),
+              line(12, "Then she's on the next train. [short pause] You can give up the bed. Up to you. I have to close the book.", amend(), keep(), choice("I need to think.")),
+              line(13, "All right. I'll get her through. You didn't hear me say that, and you didn't see which key I pressed.", choice("Where am I going to sleep?", 30), choice("Thank you.")),
+              line(14, "Six one seven? Control rang about that. Two people, one bed. I can put you down, but I can't put you both down.", choice("So what happens if I sign?", 15), keep(), amend(), choice("Hold the page.")),
+              line(15, "If I put your name here, the one behind you is going back. Think a minute.", keep(), amend(), choice("Don't close the book yet.")),
+              line(20, "That's a work chit. They'll feed you at the loading steps, under the bridge. Don't lose it."),
+              line(21, "There's no punch mark. You came down the back stairs, didn't you? [short pause] Put that away.", choice("Then what do I do?", 23), choice("You never saw me.")),
+              line(22, "Chemist's been shut all week. My hand's twice the size it ought to be. [short pause] Take this. It'll get you a hot meal."),
+              line(23, "Nothing in the book for you. Ask at the kiosk. The man there sometimes needs a hand taking down the shutters.", kiosk(), choice("I'll manage.")),
+              line(24, "Across the square. Green roof, next to the iron steps. He used to print the evening paper in there."),
+              line(30, "You gave up your place. That's more than I'd have done. Try the kiosk across the square.", kiosk(), choice("I'll find it.")),
+              line(31, "Canal Nine is on the far bank. You want the footbridge behind the pump house."),
+              line(32, "The telephones? They cut the lines years ago. [short pause] There's one still rings sometimes. Don't ask me how.", apply=[flag("ws_phone")]),
+          ], "Yes, dear?")
+
+
 def make_project(game, *, create=True):
     p = model.Project()
     p.settings.game_dir = p.settings.mod_dir = str(game)
@@ -416,4 +505,5 @@ def make_project(game, *, create=True):
     passenger(p)
     porter(p)
     officer(p)
+    allocation(p)
     return p

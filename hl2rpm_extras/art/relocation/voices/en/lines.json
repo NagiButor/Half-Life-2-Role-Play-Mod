@@ -134,5 +134,69 @@
   "work": {
     "pcm": "e7227894e2bc470a",
     "text": "Attention. Citizens assigned to a work detail will report to the parcels window. Have your papers ready."
+  },
+  "zora_000": {
+    "pcm": "d48c6039033d70f0",
+    "text": "One at a time, please. Just you? Oh. I thought there were two of you."
+  },
+  "zora_010": {
+    "pcm": "3192227d8671bef9",
+    "text": "Canal Nine. Stair C. You get the lower bunk. If somebody's in it, don't wake them. Fetch the porter."
+  },
+  "zora_011": {
+    "pcm": "c866c159abcb4890",
+    "text": "Take the blue stub to the canteen. They'll ask if you brought a spoon. Say yes, or they'll charge you for one."
+  },
+  "zora_012": {
+    "pcm": "a9b5cd89306e4379",
+    "text": "Then she's on the next train. You can give up the bed. Up to you. I have to close the book."
+  },
+  "zora_013": {
+    "pcm": "6fbe68d848d5c9bb",
+    "text": "All right. I'll get her through. You didn't hear me say that, and you didn't see which key I pressed."
+  },
+  "zora_014": {
+    "pcm": "b152b15cf5d034dd",
+    "text": "Six one seven? Control rang about that. Two people, one bed. I can put you down, but I can't put you both down."
+  },
+  "zora_015": {
+    "pcm": "9929a641231b96b9",
+    "text": "If I put your name here, the one behind you is going back. Think a minute."
+  },
+  "zora_020": {
+    "pcm": "5444e9862db08a76",
+    "text": "That's a work chit. They'll feed you at the loading steps, under the bridge. Don't lose it."
+  },
+  "zora_021": {
+    "pcm": "f216911d2d31bc46",
+    "text": "There's no punch mark. You came down the back stairs, didn't you? Put that away."
+  },
+  "zora_022": {
+    "pcm": "4571c80268ec3efe",
+    "text": "Chemist's been shut all week. My hand's twice the size it ought to be. Take this. It'll get you a hot meal."
+  },
+  "zora_023": {
+    "pcm": "5d4e410f7e18f544",
+    "text": "Nothing in the book for you. Ask at the kiosk. The man there sometimes needs a hand taking down the shutters."
+  },
+  "zora_024": {
+    "pcm": "97a877fcf4c1a218",
+    "text": "Across the square. Green roof, next to the iron steps. He used to print the evening paper in there."
+  },
+  "zora_030": {
+    "pcm": "535e5e1afd22057f",
+    "text": "You gave up your place. That's more than I'd have done. Try the kiosk across the square."
+  },
+  "zora_031": {
+    "pcm": "fb8baa3c47a022b2",
+    "text": "Canal Nine is on the far bank. You want the footbridge behind the pump house."
+  },
+  "zora_032": {
+    "pcm": "62a5b05336bfd381",
+    "text": "The telephones? They cut the lines years ago. There's one still rings sometimes. Don't ask me how."
+  },
+  "zora_999": {
+    "pcm": "65128ce947967726",
+    "text": "Yes, dear?"
   }
 }
