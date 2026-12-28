@@ -20,6 +20,12 @@ SQUARE = "c27_square"
 NINE = "c27_nine"
 LANDING = "c27_landing"
 PUMP = "c27_pump"
+DISPATCH = "c27_dispatch"
+KAREL = "c27_karel"
+TIBOR = "c27_tibor"
+ROSA = "c27_rosa"
+LETTER = "c27_rosa_letter"
+LOST_POST = "c27_number"
 OSKAR = "c27_oskar"
 HANA = "c27_hana"
 MALIN = "c27_malin"
@@ -113,12 +119,14 @@ def line(i, words, *options, apply=(), greeting=()):
     return n
 
 
-def event(p, key, on, *actions, where="", target="", needs=(), once=True):
+def event(p, key, on, *actions, where="", target="", needs=(), once=True, prompt=""):
     e = model.Event(key)
     e.on = on
     e.map = where
     e.target = target
     e.once = once
+    if prompt:
+        e.prompt = en(prompt)
     e.conditions = list(needs)
     e.actions = list(actions)
     p.events.append(e)
@@ -637,6 +645,10 @@ def newsagent(p):
               duty("l_paper", "Keep the messages dry", yaw=90),
           ], [
               line(0, "What, the paper? You're about six years late. [short pause] Just messages now.",
+                   choice("[Show letter] It's addressed to Rosa Kadar.", 36,
+                          needs=[*letter_in_hand(), is_set("sq_listed", False)]),
+                   choice("[Show letter] Can you still get this to Rosa?", 38,
+                          needs=[*letter_in_hand(), is_set("sq_listed")]),
                    choice("Mira got off the train. She's right outside.", 10, needs=[*fresh, is_set("sq_arrived")]),
                    choice("Your sister didn't get through.", 11,
                           needs=[*fresh, is_set("ws_mira_held"), is_set("ws_amended", False)]),
@@ -690,6 +702,15 @@ def newsagent(p):
                    apply=[flag("sq_alarm")]),
               line(35, "Her brother sent a boy round. She's with him now. [short pause] He wants his radio back.",
                    apply=[flag("ls_safe")]),
+              line(36, "She comes by on Thursdays. The one day I keep a paper under the counter.",
+                   choice("[Leave with Lev] Slip it inside.", 37,
+                          needs=[*letter_in_hand(), is_set("sq_listed", False)],
+                          apply=settle_letter("ds_kiosk")),
+                   choice("I'll give it to her myself.")),
+              line(37, "I'll see she gets it. If you're staying overnight, the door round the side is open."),
+              line(38, "They've got the page with my handwriting. Who do you suppose picks up the mail here now?",
+                   choice("Where can I find her?", 39), choice("I'll keep it.")),
+              line(39, "Across the canal. Stair C. Follow the noise of the dryers."),
           ], "Any word?")
 
 
@@ -720,7 +741,8 @@ def foreman(p):
                    choice("What's so important about the count?", 15, needs=owed),
                    choice("Where can I use the ticket?", 24, needs=[is_set("sq_paid")]), choice("Good luck.")),
               line(10, "One, two. There should be three handcarts up here. The one from the pump house never came back.", hired(),
-                   choice("What's it worth to you?", 13, needs=[carrying(PASS, False)]),
+                   choice("What's it worth to you?", 13, needs=[carrying(PASS, False), is_set("sq_cancelled", False)]),
+                   choice("What's it worth to you?", 32, needs=[carrying(PASS, False), is_set("sq_cancelled")]),
                    offer(), choice("I'm not with the post.")),
               line(11, "Walk past the newspaper stand. Keep the tracks on your left. You'll see a yard with a red shutter.", offer(), choice("All right.")),
               line(12, "If you find the cart, leave it. Bring me the delivery book. I need the stamp on the front.", hired(), choice("Leave it to me.")),
@@ -735,7 +757,9 @@ def foreman(p):
                           apply=[*close(BOOK, "sq_listed"), reputation(CONTROL, 2), reputation(RESIDENTS, -4)]),
                    choice("[Keep book] I haven't finished reading.", 26)),
               line(22, "All I need's the stamp. Now where's the rest of the book?",
-                   choice("[Hand over receipt] Lev needed the addresses.", 23, needs=cut,
+                   choice("[Hand over receipt] Lev needed the addresses.", 23, needs=[*cut, is_set("sq_cancelled", False)],
+                          apply=[*close(RECEIPT, "sq_spared"), reputation(RESIDENTS, 1)]),
+                   choice("[Hand over receipt] Lev needed the addresses.", 31, needs=[*cut, is_set("sq_cancelled")],
                           apply=[*close(RECEIPT, "sq_spared"), reputation(RESIDENTS, 1)]),
                    choice("[Keep receipt] Give me a minute.", 26)),
               line(23, "Well, you can tell him he owes me one. Here's your share. There's room in the van if you need it.", choice("Where do we eat?", 24), choice("Thanks, Bela.")),
@@ -743,10 +767,21 @@ def foreman(p):
               line(25, "Fair enough. Here, these are yours. I'll take the book up to the post.", choice("Where can I eat?", 24), choice("Good.")),
               line(26, "Bring me the paper when you've made up your mind. I'll be here."),
               line(27, "That's you paid up. If you want a lift in the morning, get in the van before six.", choice("What about food?", 24), choice("All right."),
-                   greeting=[is_set("sq_paid"), is_set("sq_van_left", False)]),
+                   greeting=[is_set("sq_paid"), is_set("sq_van_left", False), is_set("sq_cancelled", False)]),
               line(28, "The van went at six. [short pause] Sorry. I had them wait as long as I could.",
                    choice("What about the canteen?", 24, needs=[carrying(PAY)]), choice("I'll walk."),
-                   greeting=[is_set("sq_paid"), is_set("sq_van_left")]),
+                   greeting=[is_set("sq_paid"), is_set("sq_away"), is_set("ds_lift", False)]),
+              line(29, "Back on foot? [short pause] Karel wouldn't give his own mother a lift on the way back.",
+                   choice("Where do I use my meal ticket?", 24, needs=[carrying(PAY)]), choice("See you, Bela."),
+                   greeting=[is_set("ds_lift")]),
+              line(30, "Six is six. [short pause] He's tied off the bags. No more passengers.",
+                   choice("Where's the canteen?", 24, needs=[carrying(PAY)]), choice("I'll walk."),
+                   greeting=[is_set("sq_paid"), is_set("sq_van_left"), is_set("sq_away", False),
+                             is_set("sq_cancelled", False)]),
+              line(31, "We've nobody to drive the van. Try the footbridge. It comes out by the canteen.",
+                   choice("Where do we eat?", 24, needs=[carrying(PAY)]), choice("Thanks, Bela."),
+                   greeting=[is_set("sq_paid"), is_set("sq_cancelled")]),
+              line(32, "A hot meal. I could use one myself.", offer(), choice("No deal.")),
           ], "What is it?")
 
 
@@ -842,7 +877,7 @@ def dining_room(p):
     event(p, "sq_old_ticket", "when", action("deadline", name="sq_collection", value=6),
           needs=[carrying(PAY), action("var", name="sq_collection", op="==", value=0)])
     event(p, "sq_expiry", "when", flag("sq_van_left"),
-          needs=[is_set("sq_paid"), action("expired", name="sq_collection")])
+          needs=[is_set("sq_paid"), is_set("sq_cancelled", False), action("expired", name="sq_collection")])
 
     def portion(token):
         return [take(token), give(SOUP), flag("ls_ate")]
@@ -1142,10 +1177,240 @@ def mechanic(p):
           ], "I can hear you. Just.")
 
 
+def morning_run(p):
+    # A place on the roll and the food ticket are separate. Eating at
+    # Hana's does not consume the ride. Only the transfer itself can
+    # advance the clock, after the receiver has restored the player.
+    ready = [is_set("sq_paid"), is_set("sq_van_left", False), is_set("sq_cancelled", False),
+             action("var", name="sq_collection", op=">", value=0),
+             {"type": "expired", "name": "sq_collection", "not": True}]
+    board = choice("[Ride] Wait until 06:00. Arrive at Canal Nine at 06:12.",
+                   needs=ready, apply=[fire("rpm_d_ride_mail_travel", "ChangeLevel")])
+    # The driver and the van move together on a boundary, not while
+    # somebody is standing in the sliding door. A late passenger still
+    # gets a refusal on the square after the roll closes.
+    home = action("map", value=SQUARE)
+    away = action("map", value=DISPATCH)
+    driver = actor(p, KAREL, "Karel", PORTERS, "humans/group02/male_05",
+          [(SQUARE, 15, (735, 121, -43), 164, [is_set("sq_away", False)]),
+           (DISPATCH, 13, (-90, 766, 4), 327, [is_set("ds_parked")])],
+          [duty("sq_crew", "Check the crew roll", yaw=164, needs=[home]),
+           duty("ds_unload", "Check the seals", yaw=327, needs=[away])], [
+              line(0, "Watch your sleeve. That door's liable to take it off. [short pause] You riding with us?",
+                   choice("Bela put my name down.", 12, needs=ready),
+                   choice("Where are you headed?", 10),
+                   choice("Can I get a seat?", 11, needs=[is_set("sq_paid", False)]),
+                   choice("I'll walk.")),
+              line(10, "Post office. Old tram shed, across the canal. Go over the footbridge and follow the rails to the shutters.",
+                   choice("What time do you leave?", 12, needs=ready),
+                   choice("Room for one more?", 11, needs=[is_set("sq_paid", False)]),
+                   choice("See you there.")),
+              line(11, "Crew only. Ask the fellow up by the carts. If he puts you on the roll, I'll find room."),
+              line(12, "Six sharp. Takes twelve minutes if the barrier's up. No stops, no ride back. Still coming?",
+                   board, choice("No. I've got things to do here.")),
+              line(13, "The roll's closed. You'll have to walk it.",
+                   greeting=[home, is_set("sq_van_left")]),
+              line(14, "Twelve minutes. [short pause] And we didn't lose a wheel this time.",
+                   choice("Where do I clock in?", 16), choice("Any chance of a ride back?", 17),
+                   choice("Thanks for the lift."), greeting=[away, is_set("ds_lift"), is_set("ds_met", False)],
+                   apply=[flag("ds_met")]),
+              line(15, "That's the lot. [short pause] Have you seen my pencil?",
+                   choice("Who signs for these?", 16), choice("Going back to the square?", 17),
+                   choice("Try your pocket."), greeting=[away, is_set("ds_met")]),
+              line(16, "Tibor, at the window. He used to drive the tram on this line. Still wears the same shoes."),
+              line(17, "Back to the square? No. I've got to take the empties down to freight. Take the footbridge."),
+              line(18, "Well, you caught up. [short pause] How was the walk?",
+                   choice("Who do I see about work?", 16), choice("Long. Can you take me back?", 17),
+                   choice("Fine."), greeting=[away, is_set("ds_lift", False), is_set("ds_met", False)],
+                   apply=[flag("ds_met")]),
+          ], "Mind the step.")
+    driver.actor.shared_vitals = True
+    event(p, "ds_ride", "arrival", flag("ds_lift"), flag("sq_van_left"), flag("sq_away"), flag("ds_parked"),
+          action("field", target="ds_mail_van_*", op="on"),
+          journal("06:12. Canal Nine dispatch. Return to the square on foot."),
+          where=DISPATCH, target="rpm_d_ride_mail")
+    # The roll can close while the player is still standing beside
+    # the van. Move people and collision together between visits.
+    event(p, "sq_cancel_run", "kill", flag("sq_cancelled"), where=SQUARE, target=KAREL,
+          needs=[is_set("sq_away", False)])
+    departed = [is_set("sq_van_left"), is_set("sq_cancelled", False)]
+    event(p, "sq_no_van", "map_enter", flag("sq_away"), action("field", target="sq_mail_van_*", op="off"),
+          where=SQUARE, needs=departed, once=False)
+    event(p, "ds_vehicle", "map_enter", flag("sq_away"), flag("ds_parked"),
+          action("field", target="ds_mail_van_*", op="on"),
+          where=DISPATCH, needs=departed, once=False)
+
+
+def unclaimed(p):
+    """Return, deliver privately, or use Lev's unofficial address."""
+    p.items.append(rpgdata.ItemDef(id=LETTER, base="note", category="note",
+                   name=en("Letter for Rosa Kadar"),
+                   desc=en("The envelope has already been steamed open. Four different return stamps."),
+                   text=en("Rosa,\n\nI'm on late bags again. The old sorting room has a line on the floor "
+                           "where our kitchen used to be. I found Mother's little blue tiles under the boards.\n\n"
+                           "If you get this, send a button from that coat. No message or address. "
+                           "I just want to know you made it across.\n\nEszter\n\n"
+                           "In pencil on the envelope\n"
+                           "R. Kadar. Try the wash house through Stair C. Leave at the stand if she's gone."),
+                   model="models/props_c17/paper01.mdl", quest=True, weight=0., value=0))
+    q = model.Quest(LOST_POST)
+    q.title = en("No Such Number")
+    q.desc = en("A letter has come back to the tram shed four times. Someone at the freight yard is waiting for an answer.")
+    find = model.Stage()
+    find.title = en("The returns desk")
+    find.desc = en("Find the open letter on the desk behind the upstairs window. "
+                   "The steps by the counter lead to the gallery. The old inspection trench runs under the gate.")
+    find.objectives = [
+        task("letter", "Collect the fourth return from Records.", "cond", "ds_letter",
+             checks=[is_set("ds_found")])]
+    send = model.Stage()
+    send.title = en("A button from a coat")
+    send.desc = en("Rosa works in the laundry off Stair C. Lev takes private letters at his kiosk on the square. "
+                   "I can also hand this back at the counter or file it in the red return box. "
+                   "The district office gets a copy of every address on a paid return.")
+    send.objectives = [
+        task("home", "Ask Rosa in the laundry what she wants.", "cond", ROSA,
+             optional=True, checks=[is_set("ds_asked")]),
+        task("choice", "Deliver to Rosa, leave with Lev or file with the post.", "cond",
+             checks=[is_set("ds_closed")])]
+    send.final = True
+    q.stages = [find, send]
+    q.xp = 60
+    p.quests.append(q)
+    place(p, DISPATCH, 21, "item", (177, -756, 188), 82,
+          name="ds_letter", classname=LETTER, conditions=[is_set("ds_found", False)])
+    # Getting in early through the maintenance trench must not require
+    # a living clerk or a quest already active in the journal.
+    event(p, "ds_pickup", "when", flag("ds_found"), where=DISPATCH, needs=[carrying(LETTER)])
+    event(p, "ds_job", "when", flag("ds_hired"), action("quest_start", quest=LOST_POST),
+          needs=[is_set("ds_found"), is_set("ds_hired", False)])
+    # Give the summons time to travel. Rosa cannot appear in front of
+    # the player at the instant the envelope goes into the box.
+    event(p, "ds_summons", "map_leave", flag("ds_called"), where=DISPATCH,
+          target=NINE, needs=[is_set("ds_filed")])
+    event(p, "ds_shortcut", "use", flag("ds_open"), where=DISPATCH, target="ds_exit")
+    event(p, "ds_reopen", "map_enter", fire("ds_release", "Trigger"),
+          where=DISPATCH, needs=[is_set("ds_open")], once=False)
+    # The second press belongs to this object and this visit. Nothing in a
+    # save slot authorises a paid return, even if the warning was visible.
+    event(p, "ds_file", "confirm_use", *settle_letter("ds_filed"),
+          journal("Return registered. The address goes to the district office."),
+          where=DISPATCH, target="ds_box", needs=letter_in_hand(),
+          prompt="The district will get Rosa's address. Use again to file for nine tokens.")
+    event(p, "ds_empty", "use", journal("Paid returns. Every address will be copied."),
+          where=DISPATCH, target="ds_box", needs=[carrying(LETTER, False), is_set("ds_closed", False)],
+          once=False)
+
+
+def letter_in_hand():
+    return [carrying(LETTER), is_set("ds_closed", False)]
+
+
+def settle_letter(result):
+    end = [take(LETTER), flag("ds_found"), flag("ds_closed"), flag(result)]
+    if result == "ds_filed":
+        end += [action("money", value=9), reputation(CONTROL, 1), reputation(PORTERS, 2),
+                reputation(RESIDENTS, -2)]
+    elif result == "ds_private":
+        end += [flag("ls_key"), reputation(RESIDENTS, 3)]
+    elif result == "ds_kiosk":
+        end += [flag("sq_cot"), reputation(RESIDENTS, 1)]
+    return end
+
+
+def returns_counter(p):
+    # A paid worker can use the stairs. The public may talk their way
+    # past the counter or look for the tug of air below the decking.
+    free = [is_set("ds_closed", False)]
+    offer = [is_set("ds_hired", False), is_set("ds_found", False), *free]
+    locked = [is_set("ds_open", False), *free]
+    def file():
+        return choice("What if I can't deliver it?", 20, needs=letter_in_hand())
+    def open_gate():
+        return [flag("ds_open"), fire("ds_release", "Trigger")]
+
+    actor(p, TIBOR, "Tibor", PORTERS, "humans/group02/male_06",
+          [(DISPATCH, 11, (246, 440, 5), 90, [])],
+          [duty("ds_returns", "Clear the returns", yaw=90)], [
+              line(0, "Returns go on the left. [short pause] Oh. I thought you had a parcel.",
+                   choice("I came in with the morning crew.", 14, needs=[is_set("ds_lift"), *locked]),
+                   choice("What are you sorting?", 10, needs=offer),
+                   choice("I'm looking for the letter.", 12,
+                          needs=[is_set("ds_hired"), is_set("ds_found", False), *free]),
+                   choice("[Show envelope] Four stamps. Same name.", 16, needs=letter_in_hand()),
+                   file(), choice("Just passing through.")),
+              line(10, "The ones that come back. There's one upstairs I've had four times. Every time I put it out she moves again.",
+                   choice("Who keeps moving?", 11), choice("Then stop sending it.")),
+              line(11, "Rosa Kadar. If you see her, tell her to write to her sister. Better yet, take the thing yourself.",
+                   choice("I'll see if I can find her.", 12, needs=offer,
+                          apply=[flag("ds_hired"), action("quest_start", quest=LOST_POST)]),
+                   choice("I don't carry other people's letters.")),
+              line(12, "Look through the window up there. It's the one on the desk. Mind the hole in the floor.",
+                   choice("[Rail crew] Bela put me on the roll. Open up.", 13,
+                          needs=[*locked, is_set("sq_paid")], apply=open_gate()),
+                   choice("[Speech 30] Holding the letter makes this your fifth return.", 13,
+                          needs=[*locked, is_set("sq_paid", False),
+                                 action("skill", name="speech", op=">=", value=30)], apply=open_gate()),
+                   choice("How do I get upstairs?", 15, needs=locked),
+                   choice("I'll have a look.")),
+              line(13, "Go on, then. You've got the run of the place."),
+              line(14, "You're early for sorting. Here, I'll let you through.",
+                   choice("Any work going?", 10, needs=offer), file(), choice("Thanks."),
+                   apply=open_gate()),
+              line(15, "Crew only past the gate. [short pause] If you see my wrench down in the pit, leave it on the other side."),
+              line(16, "That's the one. The wash house is off the courtyard, through Stair C. I never catch her there.",
+                   file(), choice("I'll try the laundry.")),
+              line(20, "Nine tokens if you file it. Her new address goes in the district ledger. Then they send for her.",
+                   choice("[Register the laundry] Put it on the record.", 21, needs=letter_in_hand(),
+                          apply=settle_letter("ds_filed")),
+                   choice("She can decide that for herself.")),
+              line(21, "Copy for the district, copy for me. [short pause] Here. Nine."),
+              line(22, "One less for the tray. Come back when you've got a cart.",
+                   greeting=[is_set("ds_closed")]),
+          ], "Have you got it?")
+
+
+def laundress(p):
+    # A filed form sends Rosa to the depot. Stop offering the job once
+    # she has accepted the letter, even on a restored copy of Stair C.
+    rosa = actor(p, ROSA, "Rosa Kadar", RESIDENTS, "humans/group01/female_01",
+          [(LANDING, 16, (-337, 76, 5), 279, [is_set("ds_called", False)]),
+           (DISPATCH, 12, (276, 712, 5), 255, [is_set("ds_called")])],
+          [duty("ds_wash", "Wait by the dryer", yaw=279, needs=[is_set("ds_called", False)]),
+           duty("ds_queue", "Report at dispatch", yaw=255, needs=[is_set("ds_called")])], [
+              line(0, "I've had four beds in six weeks. [short pause] If you're here about this one, I'm paid up till Monday.",
+                   choice("Do you know someone called Eszter?", 10, needs=letter_in_hand()),
+                   choice("Any word from your sister?", 16, needs=[is_set("ds_kiosk")]),
+                   choice("Why so many beds?", 11), choice("Sorry. Wrong person.")),
+              line(10, "My sister. [short pause] Is that her writing? Let me see.",
+                   choice("[Give letter] She wants a button off your coat.", 12, needs=letter_in_hand(),
+                          apply=settle_letter("ds_private")),
+                   choice("I could register this address at the post.", 13),
+                   choice("Give me a moment."), apply=[flag("ds_asked")]),
+              line(11, "I take in washing. You start getting regular work and they change your block. It's quite a system.",
+                   choice("A letter came back for you.", 10, needs=letter_in_hand()),
+                   choice("I'll let you work.")),
+              line(12, "She sewed them on for me. [short pause] I can spare one. Take the lower bunk if you need it. I'll speak to Oskar."),
+              line(13, "If you do, they'll send for me again. I've just got the machines working.",
+                   choice("[Give letter] All right. I'll leave this with you.", 12, needs=letter_in_hand(),
+                          apply=settle_letter("ds_private")),
+                   choice("I'll think about it.")),
+              line(14, "They pulled me off my shift for one envelope. I suppose I ought to thank you.",
+                   greeting=[is_set("ds_called")]),
+              line(15, "I sent the button. [short pause] A blue one. She'll know.", greeting=[is_set("ds_private")]),
+              line(16, "Lev slipped it inside a newspaper. I didn't know he still had any."),
+          ], "Yes?")
+    rosa.actor.shared_vitals = True
+
+
 def districts(p):
     # First matching display name wins in the save browser. Keep local
     # rooms ahead of the larger ground-level and district footprints.
     for cell, rid, tag, title, foot, span in (
+        (DISPATCH, 41, "ds_records", "Records", (206, -770, 139), [330, 361, 140]),
+        (DISPATCH, 42, "ds_trench", "Inspection pit", (0, -302, -96), [68, 1080, 97]),
+        (DISPATCH, 43, "ds_store", "Sorting floor", (0, -673, 0), [745, 550, 129]),
+        (DISPATCH, 49, "ds_main", "West Parcels", (0, 42, -104), [820, 2140, 518]),
         (PUMP, 41, "pw_desk", "Duty office", (-428, 247, 0), [232, 386, 176]),
         (PUMP, 42, "pw_well", "Intake", (148, -137, -128), [1384, 1154, 104]),
         (PUMP, 49, "pw_main", "Pump house", (148, -137, -136), [1550, 1300, 532]),
@@ -1194,5 +1459,9 @@ def make_project(game, *, create=True):
     relay_repair(p)
     cold_tap(p)
     mechanic(p)
+    morning_run(p)
+    unclaimed(p)
+    returns_counter(p)
+    laundress(p)
     districts(p)
     return p

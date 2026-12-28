@@ -46,6 +46,8 @@ class Comparison(unittest.TestCase):
             self.assertNotIn("trigger_changelevel", text)
             self.assertNotIn(",ChangeLevel,", text)
             self.assertNotIn("rpm_d_towpath_entry", text)
+            self.assertNotIn("rpm_d_ride_mail", text)
+            self.assertIn("sq_mail_van_chassis", text)
             switches = re.findall(r'"OnPressed" "(rpm_d_\w+),Teleport,', text)
             self.assertEqual(len(set(switches)), 6)
             for switch in switches:

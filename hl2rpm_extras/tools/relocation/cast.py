@@ -14,14 +14,15 @@ import wave
 import numpy as np
 
 from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA,
-                   OSKAR, HANA, MALIN, CONSTABLE, EMIL, make_project)
+                   OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
 RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
 CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
-        OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil"}
+        OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
+        KAREL: "karel", TIBOR: "tibor", ROSA: "rosa"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -171,6 +172,14 @@ BEATS = {
     "bela_024": ("hg_headshake", 4.14, 5.39),
     "bela_025": ("G_righthandmotion", 1.16, 2.66),
     "bela_028": ("G_shrug", 1.32, 2.32),
+    "bela_029": ("hg_headshake", 1.22, 2.48),
+    "bela_030": ("hg_headshake", .21, .94),
+    "bela_031": ("G_righthandmotion", 1.59, 2.64),
+    "karel_014": ("hg_nod_left", .18, .96),
+    "karel_015": ("G_shrug", 1.44, 2.51),
+    "karel_016": ("G_righthandmotion", .52, 1.66),
+    "karel_017": ("hg_headshake", 1.36, 2.22),
+    "karel_018": ("hg_nod_right", 1.98, 2.74),
     "ivo_023": ("G_noway_small", .40, 1.65),
     "ivo_024": ("hg_nod_right", 1.74, 2.41),
     "ivo_010": ("G_look_small", 2.96, 4.64),

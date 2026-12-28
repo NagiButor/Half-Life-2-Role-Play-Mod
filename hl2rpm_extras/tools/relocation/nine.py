@@ -6,7 +6,7 @@ The drain is still chest deep and has a way out on each bank.
 """
 from __future__ import annotations
 
-from architecture import District, ND, SKY, CLIP, Surface, fit, sides, out
+from architecture import District, ND, SKY, CLIP, Surface, fit, sides, out, vec
 from civic import rail, stairs, enamel, skyline
 from doorways import portal
 from hall import head, segment as arch_point
@@ -589,6 +589,67 @@ def landing_front(m):
     m.finish()
 
 
+def shed_roof(m, shed):
+    """The carriage shed was built in the gap between the two blocks.
+
+    The western house kept its kitchen flue when the sheds were added.
+    Only windows with a sill above the new ridge can still open. Align
+    the masonry courses with the two street elevations.
+    """
+    e = Elevation(m, (678, -1773, BANK), "east")
+    b = e.band
+    b(-2, 371, 0, 9, 705, 714, STONE)
+    b(-2, 386, 0, 19, 749, 759, CORNICE)
+    b(-2, 392, 0, 25, 758, 766, ASHLAR)
+    b(-2, 394, 0, 29, 766, 770, STEEL)
+    for lo, hi in ((4, 143), (174, 352)):
+        for z, mat in ((438, "027b"), (575, "027n")):
+            b(lo, hi, 0, 5, z, z+137, e.front(bay(mat), BT+"027a"), 24)
+            for c in (lo+(hi-lo)*.24, lo+(hi-lo)*.76):
+                b(c-27, c+27, 5, 12, z+18, z+22, LIME)
+        b(lo, hi, 0, 6, 712, 749, e.front(bay("027k", h=128), BT+"027a"))
+    # A stepped brick flue with cement weathering and a covered pot.
+    b(135, 185, 0, 24, 301, 725, SOOT)
+    b(139, 181, -11, 20, 725, 833, RED)
+    for z, v in ((427, 29), (715, 29), (825, 27)):
+        b(131, 189, -4, v, z, z+8, STONE)
+    b(142, 178, -6, 17, 833, 848, SOOT)
+    b(134, 186, -12, 24, 848, 854, IRON)
+    b(350, 365, 0, 12, 304, 714, BT+"027a")
+    for z in (434, 571, 684):
+        b(346, 369, 0, 16, z, z+7, ASHLAR)
+    m.finish()
+
+    e = Elevation(m, (1439, -1352, BANK), "west")
+    b = e.band
+    b(2, 331, 0, 12, 574, 583, LIME)
+    b(0, 335, 0, 18, 646, 654, CORNICE)
+    b(-2, 340, 0, 24, 654, 662, STONE)
+    for u in (81, 255):
+        b(u-67, u+67, 0, 5, 436, 574, e.front(bay("004b"), BT+"004a"), 24)
+        b(u-42, u+42, 5, 14, 454, 459, STONE)
+        b(u-68, u+68, 0, 5, 583, 646, e.front(bay("004e", h=256), BT+"004a"), 32)
+    b(150, 183, 0, 12, 312, 646, ASHLAR)
+    b(146, 188, 0, 19, 548, 568, LIME)
+    for z in (357, 475, 601):
+        b(5, 13, 0, 24, z, z+6, IRON)
+    b(6, 12, 14, 20, 307, 651, ZINC)
+    m.finish()
+
+    # The north light follows the centre rail into the sorting hall.
+    # Set the base below the hip at both ends so no sky can show through.
+    b = shed.band
+    b(285, 477, -381, -55, 313, 421, SEAM, 32)
+    b(278, 484, -387, -47, 416, 426, IRON)
+    for u in (333, 429):
+        b(u-45, u+45, -56, -51, 354, 412, shed.front(bay("011c"), IRON), 24)
+    b(282, 480, -70, -42, 346, 355, ZINC)
+    for u in (286, 381, 476):
+        b(u-3, u+3, -55, -47, 352, 418, STEEL)
+    shed.pitch(275, 487, -390, -44, 426, 27, 68, TIN, end=83)
+    m.finish()
+
+
 def flanks(m):
     """The lock gates join two raised streets at the limits of the reach."""
     b, t = m.structural, m.trim
@@ -624,7 +685,7 @@ def flanks(m):
     b((312, 1288, BANK), (380, 1656, 285), RED, 32)
     for h in (42, 216):
         t((309, 1267, h), (388, 1288, h+9), CORNICE)
-    # Disused carriage shed between the canteen and the eastern flats.
+    # Former carriage shed between the canteen and the eastern flats.
     b((678, -1758, BANK), (1439, -1352, 258), BRICK, 32)
     e = Elevation(m, (1439, -1352, BANK), "north")
     e.band(-1, 761, 0, 7, 0, 29, BASE)
@@ -636,8 +697,26 @@ def flanks(m):
         e.band(u-103, u+103, 0, 6, 200, 286, e.front(bay("011c", nx=2), RED))
         for x in (u-113, u+113):
             e.band(x-5, x+5, 0, 20, 0, 160, IRON)
+    # A pedestrian wicket has been let into the eastern rolling door.
+    # Keep the centre bay usable to a van all the way to the carriageway.
+    for x in (1262, 1362):
+        t((x-3, -1343, BANK), (x+3, -1333, 112), STEEL)
+        m.girder("yz", (-1337, 55), (-1287, 98), x-2, x+2, 4, IRON)
+        t((x-3, -1342, 96), (x+3, -1271, 101), IRON)
+    t((1251, -1345, 101), (1373, -1271, 107), SEAM)
+    t((1251, -1273, 96), (1373, -1269, 107), STEEL)
+    m.prop(CITY+"light_domelight02_on", (1312, -1301, 101), solid=0)
+    m.lamp((1312, -1300, 76), WARM, 103, 226)
+    enamel(m, "mailband", (1058, -1327, 128), "north", 131, 27, thickness=5)
+    t((1277, -1342, BANK), (1347, -1337, 86), IRON)
+    portal(m, "nine", "dispatch", "north", narrow=True, distance=96, label="dispatch")
+    # Old tram gauge, interrupted where the canal road was repaved.
+    for x in (1027, 1089):
+        t((x-4, -1342, BANK), (x+4, -878, BANK+1.4), IRON)
+        t((x-2, -1342, BANK+1.4), (x+2, -878, BANK+2), STEEL)
     e.pitch(-11, 772, -416, 28, 307, 83, 165, SEAM, end=64)
-    for x in (904, 937, 973):
+    shed_roof(m, e)
+    for x in (878, 905):
         m.prop("props_rooftop/roof_vent001", (x, -1540, 338), solid=0)
     m.finish()
     # Both transverse streets pass over the canal. The parapets look
@@ -704,7 +783,7 @@ def street(m):
         m.prop("props_foliage/tree_deciduous_"+model, (x, y, BANK+2), angle)
     # Parked on the dead side, outside the truck gates. Keep the centre
     # exercise yard clear of props so it can take the relocation queue.
-    m.prop("props_vehicles/truck001a", (1189, -1123, BANK+59), 9)
+    m.prop("props_vehicles/truck001a", (782, -1062, BANK+60), 88)
     m.prop("props_vehicles/car002b", (-1683, -952, BANK+20), 171)
     m.prop("props_junk/garbage128_composite001b", (-1775, -988, BANK+1), 76, solid=0)
     m.prop(CITY+"bench01a", (-1616, -550, BANK+20), -90, kind="dynamic_override")
@@ -739,7 +818,12 @@ def street(m):
                         (-1225, 606, 180), (-401, 661, 180)):
         m.prop(CITY+"lamppost03a_on", (x, y, BANK), angle, solid=0)
         t((x-6, y-6, BANK), (x+6, y+6, BANK+178), CLIP)
-        m.lamp((x, y+(88 if angle == 0 else -88), 358), PUBLIC, 480, 612)
+        # The hood masks the upper shaft. Keep the pool on the handrail
+        # instead of baking an unshielded point source into the arm.
+        m.entity("light_spot", (x, y+(88 if angle == 0 else -88), 358),
+                 angles=f"0 {90+angle} 0", pitch=-69, _inner_cone=21, _cone=49, _exponent=1,
+                 _light=vec([*PUBLIC, 700]), _lightHDR="-1 -1 -1 1", _lightscaleHDR=1,
+                 _quadratic_attn=1, _linear_attn=0, _constant_attn=0, _distance=761)
     m.finish()
 
 
@@ -824,18 +908,18 @@ def moorings(m):
     # A dry crate of spares for the pump and a pallet ready for the van.
     m.prop("props_junk/wood_pallet001a", (350, 1132, BANK+6), -5, kind="physics", spawnflags=1)
     m.prop("props_junk/plasticcrate01a", (345, 1134, BANK+18), -7, kind="physics", spawnflags=1)
-    for x, y in ((1282, -1308), (1222, -1297)):
+    for x, y in ((1220, -1308), (1184, -1298)):
         m.prop(CITY+"oildrum001", (x, y, BANK+1), kind="physics", spawnflags=1)
     # A pipe rack at the loading shed puts a low foreground shape in
     # front of the shutters while keeping the handcart route walkable.
-    for x in (804, 1108):
+    for x in (738, 888):
         t((x-10, -1311, BANK), (x+10, -1258, BANK+12), TIMBER)
         for y in (-1309, -1260):
             t((x-5, y-4, BANK+7), (x+5, y+4, BANK+46), STEEL)
     for y, h in ((-1295, 22), (-1274, 22), (-1284, 39)):
         section = [(y+u, BANK+h+v) for u, v in
                    ((-10,-4), (-4,-10), (4,-10), (10,-4), (10,4), (4,10), (-4,10), (-10,4))]
-        m.detail.append(m.prism("yz", section, 781, 1140, ZINC, 16))
+        m.detail.append(m.prism("yz", section, 710, 917, ZINC, 16))
     m.finish()
 
 
@@ -882,9 +966,9 @@ def paths(m):
     for x in (-1956, -1751, -1493, -1271, -1032, -781, -544, -288, -69,
               207, 433, 675, 851, 1060, 1274, 1436, 1652, 1864, 2030):
         point(x, -887 if x > -1593 else -778)
-    for x in (-1930, -1483, -1258, -1003, -787, -544, -299, -93, 209, 416, 670, 873, 1382):
+    for x in (-1930, -1483, -1258, -1003, -787, -544, -299, -93, 209, 416, 667, 914, 1102, 1327):
         point(x, -1079)
-    for x in (-1264, -993, -721, -544, -348, -73, 208, 420, 653, 878, 1086, 1321):
+    for x in (-1264, -993, -721, -544, -348, -73, 208, 420, 653, 878, 1058, 1321):
         point(x, -1246 if x < 770 else -1211)
 
 

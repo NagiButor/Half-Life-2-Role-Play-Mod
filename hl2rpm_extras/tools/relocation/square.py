@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from architecture import District, Surface, fit, sides, out, vec, ND, SKY, CLIP
 from civic import enamel, rail, stairs, skyline
-from doorways import portal
+from doorways import platform, portal
+from postvan import mail_van
 from terez import control, ramp
 from canal import substation
 from repair import repair
@@ -418,7 +419,9 @@ def dock(m):
         t((x-4, 315, -15), (x+4, 323, 106), STEEL)
     t((743, 313, 105), (978, 327, 119), IRON)
     enamel(m, "mail", (858, 329, 111), "north", 131, 27, thickness=4)
-    m.prop("props_vehicles/van001a_nodoor", (844, 164, LANE+35), 91)
+    enamel(m, "collection", (858, 311, 111), "south", 125, 25, thickness=3)
+    mail_van(m, "sq", 844, 179, LANE, parked=True)
+    platform(m, "square", "mail", 180)
     m.prop("props_junk/pushcart01a", (785, 407, 20), -81, kind="dynamic_override")
     m.prop("props_junk/pushcart01a", (897, 398, 20), -90, kind="dynamic_override")
     m.prop("props_junk/cardboard_box001a", (895, 405, 16), 2, kind="dynamic_override")
@@ -470,6 +473,8 @@ def initial_paths(m):
         for x in (-91, 248, 553):
             m.node(x, y, WALK+5)
     m.node(591, 425, WALK+5)
+    m.node(703, 168, LANE+6)
+    m.node(728, 26, LANE+6)
     m.node(743, 548, LANE+7)
     for x in (-673, 1127):
         m.node(x, -446, WALK+8)

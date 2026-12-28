@@ -219,6 +219,53 @@ def water_board():
     return img
 
 
+def parcels():
+    """A mail round has a colour as well as a number, visible from the stairs."""
+    img = plate(512, 128, col=RED)
+    g = ImageDraw.Draw(img)
+    g.rectangle((36, 27, 141, 98), outline=CREAM, width=5)
+    g.line([(39, 30), (89, 69), (139, 30)], fill=CREAM, width=6)
+    inscription(img, (180, 26, 477, 100), "WEST  3", gap=14)
+    return img
+
+
+def collection():
+    img = plate(512, 128, col=BLUE)
+    g = ImageDraw.Draw(img)
+    g.line((249, 22, 249, 106), CREAM, 3)
+    inscription(img, (35, 27, 220, 101), "06.00", gap=7)
+    inscription(img, (278, 28, 468, 56), "CANAL IX", OCHRE, gap=13)
+    inscription(img, (278, 71, 470, 99), "CREW ONLY", gap=13)
+    return img
+
+
+def shed_clock():
+    # Fixed enamel only. Both hands are small moving brushes.
+    img = plate(512, 512, BLUE, None)
+    g = ImageDraw.Draw(img)
+    g.ellipse((12, 12, 500, 500), CREAM, CHARCOAL, width=5)
+    for i in range(60):
+        a = i * np.pi/30
+        def pt(r):
+            return 256+round(r*np.sin(a)), 256-round(r*np.cos(a))
+        main = not i % 5
+        g.line([pt(225), pt(197 if main else 211)], CHARCOAL, width=9 if main else 3)
+        if main:
+            x, y = pt(161)
+            number = str((i//5) or 12)
+            h = 18 if len(number) == 1 else 29
+            inscription(img, (x-h, y-23, x+h, y+23), number, CHARCOAL, gap=3)
+    inscription(img, (220, 175, 292, 194), "WEST", RED, gap=28)
+    g.ellipse((240, 240, 272, 272), RED)
+    return img
+
+
+def filing():
+    img = plate(512, 128, RED)
+    inscription(img, (31, 31, 477, 94), "PAID RETURNS", gap=11)
+    return img
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -257,6 +304,15 @@ def designs():
     yield "porter", pointer("PORTER", dark=True)
     yield "return_tray", pointer("TRAYS", "down", dark=True)
     yield "mail", pointer("MAIL DEPOT")
+    yield "dispatch", pointer("DISPATCH", dark=True)
+    yield "returns", pointer("RETURNS")
+    yield "records", pointer("RECORDS", dark=True)
+    yield "quayexit", pointer("CANAL  IX")
+    yield "collection", collection()
+    yield "mailband", parcels()
+    yield "shed_clock", shed_clock()
+    yield "returns_box", filing()
+    yield "pit", pointer("PIT", "down", dark=True)
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
     yield "registry", window_plate()

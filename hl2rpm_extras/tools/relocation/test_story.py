@@ -24,8 +24,10 @@ class Transfer(unittest.TestCase):
         self.events = {e.id: e for e in self.p.events}
         self.assertTrue(self.fire("ws_arrival"))
 
-    def fire(self, name):
+    def fire(self, name, confirmed=False):
         e = self.events[name]
+        if e.on == "confirm_use" and not confirmed:
+            return False
         if e.once and name in self.s.events or e.map and e.map != self.s.map:
             return False
         if not logic.eval_conds(e.conditions, self.s):
@@ -292,7 +294,7 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("ls_lock"))
         self.assertFalse(self.fire("ls_reply"))
         self.assertFalse(self.fire("ls_evacuated"))
-        common = {west.HANA, west.OSKAR}
+        common = {west.HANA, west.OSKAR, west.ROSA}
         self.assertEqual(self.landing_at_door(), common | {west.CONSTABLE})
         self.s.map = west.SQUARE
         self.choose(west.LEV, 0, 25)
@@ -328,7 +330,7 @@ class Transfer(unittest.TestCase):
             if alarm:
                 self.s.flags.update(("sq_alarm", "ls_gone"))
             self.assertFalse(self.fire("ls_evacuated"))
-            self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR})
+            self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, west.ROSA})
             self.assertNotIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
             self.assertNotIn(35, [o.next for o in self.replies(west.LEV, 0)])
 
@@ -345,7 +347,7 @@ class Transfer(unittest.TestCase):
         self.assertNotIn(34, [o.next for o in self.replies(west.LEV, 0)])
         self.s.map = west.LANDING
         self.assertIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
-        self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, "ls_letter"})
+        self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, west.ROSA, "ls_letter"})
         self.assertTrue(self.fire("ls_evacuated"))
         self.s.map = west.SQUARE
         self.choose(west.LEV, 0, 35)
@@ -370,7 +372,150 @@ class Transfer(unittest.TestCase):
         self.assertEqual(greetings(), [27])
         self.s.hour = 6.
         self.assertTrue(self.fire("sq_expiry"))
+        self.assertEqual(greetings(), [30])
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("sq_no_van"))
         self.assertEqual(greetings(), [28])
+        self.s.flags.add("ds_lift")
+        self.assertEqual(greetings(), [29])
+
+    def test_cancelled_run_leaves_car_and_honours_meal(self):
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("sq_cancel_run"))
+        self.s.flags.add("sq_torn")
+        self.s.items[west.RECEIPT] = 1
+        self.assertFalse(any(o.next == 23 for o in self.replies(west.BELA, 22)))
+        self.choose(west.BELA, 22, 31)
+        self.assertEqual(self.s.items[west.PAY], 1)
+        self.assertFalse(any(o.actions for o in self.replies(west.KAREL, 12)))
+        self.s.flags.add("sq_van_left")  # last boarding already passed
+        self.assertFalse(self.fire("sq_no_van"))
+        self.s.map = west.DISPATCH
+        self.assertFalse(self.fire("ds_vehicle"))
+        self.assertNotIn("ds_parked", self.s.flags)
+
+    def test_driver_does_not_wait_in_the_square_after_arrival(self):
+        self.assertTrue(self.npcs[west.KAREL].actor.shared_vitals)
+        self.assertTrue(self.npcs[west.ROSA].actor.shared_vitals)
+        def cells():
+            return [m for m, layer in self.p.maps.items() for ref in layer.refs
+                    if ref.npc == west.KAREL and logic.eval_conds(ref.conditions, self.s)]
+        self.assertEqual(cells(), [west.SQUARE])
+        self.s.map = west.DISPATCH
+        self.assertFalse(self.fire("ds_vehicle"))
+        self.assertTrue(self.fire("ds_ride"))
+        self.assertEqual(cells(), [west.DISPATCH])
+        self.assertTrue(self.fire("ds_vehicle"))
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("sq_no_van"))
+        self.assertEqual(cells(), [west.DISPATCH])
+
+    def test_arrive_on_foot_after_a_missed_run(self):
+        self.s.map = west.DISPATCH
+        self.s.flags.update(("sq_van_left", "sq_paid"))
+        self.assertTrue(self.fire("ds_vehicle"))
+        def greeting():
+            return [n.id for n in self.npcs[west.KAREL].nodes
+                    if n.greeting and logic.eval_conds(n.greeting, self.s)]
+        self.assertEqual(greeting(), [18])
+        self.s.flags.add("ds_lift")
+        self.assertEqual(greeting(), [14])
+        self.s.flags.add("ds_met")
+        self.assertEqual(greeting(), [15])
+
+    def test_vehicle_uses_roll_not_spent_meal(self):
+        self.s.hour = 2.
+        self.assertFalse(any(o.next == 12 for o in self.replies(west.KAREL, 0)))
+        self.deliver_book()
+        self.choose(west.HANA, 10, 12)
+        self.assertEqual(self.s.items[west.PAY], 0)
+        self.s.map = west.SQUARE
+        self.choose(west.KAREL, 0, 12)
+        choices = self.replies(west.KAREL, 12)
+        self.assertEqual(len(choices), 2)
+        self.assertEqual(choices[0].actions, [west.fire("rpm_d_ride_mail_travel", "ChangeLevel")])
+        self.assertFalse(choices[1].actions)
+        self.assertFalse(self.fire("ds_ride"))
+        self.assertNotIn("ds_lift", self.s.flags)
+        self.s.hour = 6.
+        self.assertFalse(any(o.actions for o in self.replies(west.KAREL, 12)))
+        self.s.map = west.DISPATCH
+        self.assertEqual(self.events["ds_ride"].target, "rpm_d_ride_mail")
+        self.assertEqual(self.events["ds_ride"].on, "arrival")
+        self.assertTrue(self.fire("ds_ride"))
+        self.assertFalse(self.fire("ds_ride"))
+        self.assertTrue({"ds_lift", "sq_van_left"} <= self.s.flags)
+
+    def found_envelope(self):
+        self.s.map = west.DISPATCH
+        self.s.items[west.LETTER] = 1
+        self.assertTrue(self.fire("ds_pickup"))
+        self.assertTrue(self.fire("ds_job"))
+        self.assertIn(west.LOST_POST, self.s.quests)
+
+    def test_return_box_needs_a_second_press_and_cannot_pay_twice(self):
+        self.found_envelope()
+        event = self.events["ds_file"]
+        self.assertEqual((event.on, event.target), ("confirm_use", "ds_box"))
+        self.assertIn("address", event.prompt["english"])
+        self.assertEqual(model.Event.from_dict(event.to_dict()).prompt, event.prompt)
+        self.assertFalse(self.fire("ds_file"))
+        self.assertNotIn("ds_file", self.s.events)
+        self.assertEqual(self.s.items[west.LETTER], 1)
+        before = self.s.items.get("rpm_credits", 0)
+        self.assertTrue(self.fire("ds_file", confirmed=True))
+        self.assertFalse(self.fire("ds_file", confirmed=True))
+        self.assertEqual(self.s.items["rpm_credits"], before+9)
+        self.assertEqual(self.s.items[west.LETTER], 0)
+        self.assertFalse(self.replies(west.TIBOR, 20)[0].actions)
+        self.assertNotIn("ds_called", self.s.flags)
+        self.assertTrue(self.fire("ds_summons"))
+        cells = [name for name, layer in self.p.maps.items() for r in layer.refs
+                 if r.npc == west.ROSA and logic.eval_conds(r.conditions, self.s)]
+        self.assertEqual(cells, [west.DISPATCH])
+        self.assertNotIn(west.ROSA, self.landing_at_door())
+
+    def test_mail_worker_or_speech_opens_both_gates(self):
+        self.s.map = west.DISPATCH
+        self.choose(west.TIBOR, 0, 10)
+        self.choose(west.TIBOR, 10, 11)
+        self.choose(west.TIBOR, 11, 12)
+        self.s.skills["speech"] = 29
+        self.assertFalse(any(o.next == 13 for o in self.replies(west.TIBOR, 12)))
+        self.s.skills["speech"] = 30
+        self.choose(west.TIBOR, 12, 13)
+        self.assertTrue(self.fire("ds_reopen"))
+        self.s.items[west.LETTER] = 1
+        self.assertTrue(self.fire("ds_pickup"))
+        self.assertFalse(self.fire("ds_job"))
+        self.choose(west.TIBOR, 0, 20)
+        self.choose(west.TIBOR, 20, 21)
+        self.assertFalse(self.fire("ds_file", confirmed=True))
+        self.assertIn("ds_filed", self.s.flags)
+
+    def test_exposed_kiosk_and_private_delivery(self):
+        self.deliver_book()
+        self.found_envelope()
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 38)
+        self.assertFalse(any(o.next == 37 for o in self.replies(west.LEV, 36)))
+        self.s.map = west.LANDING
+        self.choose(west.ROSA, 0, 10)
+        self.choose(west.ROSA, 10, 12)
+        self.assertTrue({"ds_private", "ds_closed", "ds_asked", "ls_key"} <= self.s.flags)
+        self.assertEqual(self.s.items[west.LETTER], 0)
+        self.s.map = west.DISPATCH
+        self.assertFalse(self.fire("ds_summons"))
+        self.assertFalse(self.fire("ds_file", confirmed=True))
+
+    def test_leave_letter_at_kiosk(self):
+        self.found_envelope()
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 36)
+        self.choose(west.LEV, 36, 37)
+        self.assertTrue({"ds_kiosk", "sq_cot", "ds_closed"} <= self.s.flags)
+        self.assertFalse(any(o.next == 37 for o in self.replies(west.LEV, 36)))
+        self.assertFalse(any(o.next == 10 for o in self.replies(west.ROSA, 0)))
 
     def bleed(self):
         self.s.map = west.NINE

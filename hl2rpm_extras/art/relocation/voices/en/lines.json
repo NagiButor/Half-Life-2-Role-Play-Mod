@@ -67,6 +67,22 @@
     "pcm": "880420b254ef3ee2",
     "text": "The van went at six. Sorry. I had them wait as long as I could."
   },
+  "bela_029": {
+    "pcm": "9bbe9ac0c7731a9e",
+    "text": "Back on foot? Karel wouldn't give his own mother a lift on the way back."
+  },
+  "bela_030": {
+    "pcm": "f92ebcc41f651fa8",
+    "text": "Six is six. He's tied off the bags. No more passengers."
+  },
+  "bela_031": {
+    "pcm": "f500cc4b7f0c6e01",
+    "text": "We've nobody to drive the van. Try the footbridge. It comes out by the canteen."
+  },
+  "bela_032": {
+    "pcm": "e28676ebbf73ca72",
+    "text": "A hot meal. I could use one myself."
+  },
   "bela_999": {
     "pcm": "0a82f7abbbe7d2b0",
     "text": "What is it?"
@@ -283,6 +299,50 @@
     "pcm": "0be0fbbd3e964980",
     "text": "What is it now?"
   },
+  "karel_000": {
+    "pcm": "5db2905367642660",
+    "text": "Watch your sleeve. That door's liable to take it off. You riding with us?"
+  },
+  "karel_010": {
+    "pcm": "8ac16e83ec03ae30",
+    "text": "Post office. Old tram shed, across the canal. Go over the footbridge and follow the rails to the shutters."
+  },
+  "karel_011": {
+    "pcm": "f1feb8c97a014426",
+    "text": "Crew only. Ask the fellow up by the carts. If he puts you on the roll, I'll find room."
+  },
+  "karel_012": {
+    "pcm": "f9e8b02dad4334d0",
+    "text": "Six sharp. Takes twelve minutes if the barrier's up. No stops, no ride back. Still coming?"
+  },
+  "karel_013": {
+    "pcm": "872131c0258316a1",
+    "text": "The roll's closed. You'll have to walk it."
+  },
+  "karel_014": {
+    "pcm": "829935902f1141fe",
+    "text": "Twelve minutes. And we didn't lose a wheel this time."
+  },
+  "karel_015": {
+    "pcm": "afa200c2725051ed",
+    "text": "That's the lot. Have you seen my pencil?"
+  },
+  "karel_016": {
+    "pcm": "50beae12b085e26c",
+    "text": "Tibor, at the window. He used to drive the tram on this line. Still wears the same shoes."
+  },
+  "karel_017": {
+    "pcm": "7a78802ce8cb66c5",
+    "text": "Back to the square? No. I've got to take the empties down to freight. Take the footbridge."
+  },
+  "karel_018": {
+    "pcm": "e7877d407f088f27",
+    "text": "Well, you caught up. How was the walk?"
+  },
+  "karel_999": {
+    "pcm": "b5289fee7d95b491",
+    "text": "Mind the step."
+  },
   "lev_000": {
     "pcm": "79796e5ecae89088",
     "text": "What, the paper? You're about six years late. Just messages now."
@@ -370,6 +430,22 @@
   "lev_035": {
     "pcm": "a986ffe33d11bdb0",
     "text": "Her brother sent a boy round. She's with him now. He wants his radio back."
+  },
+  "lev_036": {
+    "pcm": "9ff8ca0d3af6a731",
+    "text": "She comes by on Thursdays. The one day I keep a paper under the counter."
+  },
+  "lev_037": {
+    "pcm": "5bbfe3be6968d2a9",
+    "text": "I'll see she gets it. If you're staying overnight, the door round the side is open."
+  },
+  "lev_038": {
+    "pcm": "f76dd8a6b8c522c5",
+    "text": "They've got the page with my handwriting. Who do you suppose picks up the mail here now?"
+  },
+  "lev_039": {
+    "pcm": "dddc8b59e8da2e20",
+    "text": "Across the canal. Stair C. Follow the noise of the dryers."
   },
   "lev_999": {
     "pcm": "e6367221358c0e72",
@@ -530,6 +606,90 @@
   "oskar_999": {
     "pcm": "bac8288e3ae33c96",
     "text": "Still here, are you?"
+  },
+  "rosa_000": {
+    "pcm": "788bc2aafc4a0d6d",
+    "text": "I've had four beds in six weeks. If you're here about this one, I'm paid up till Monday."
+  },
+  "rosa_010": {
+    "pcm": "4804c7ecb078fba3",
+    "text": "My sister. Is that her writing? Let me see."
+  },
+  "rosa_011": {
+    "pcm": "02373510ae73232d",
+    "text": "I take in washing. You start getting regular work and they change your block. It's quite a system."
+  },
+  "rosa_012": {
+    "pcm": "10064ca65464c9a6",
+    "text": "She sewed them on for me. I can spare one. Take the lower bunk if you need it. I'll speak to Oskar."
+  },
+  "rosa_013": {
+    "pcm": "b20ee3ecc7fd9f2a",
+    "text": "If you do, they'll send for me again. I've just got the machines working."
+  },
+  "rosa_014": {
+    "pcm": "5ac9bfa41d68f1f7",
+    "text": "They pulled me off my shift for one envelope. I suppose I ought to thank you."
+  },
+  "rosa_015": {
+    "pcm": "26bc83e77a45bde8",
+    "text": "I sent the button. A blue one. She'll know."
+  },
+  "rosa_016": {
+    "pcm": "ce76a9a3d5270831",
+    "text": "Lev slipped it inside a newspaper. I didn't know he still had any."
+  },
+  "rosa_999": {
+    "pcm": "2ff5ff9bcd7faf03",
+    "text": "Yes?"
+  },
+  "tibor_000": {
+    "pcm": "10c36aacfdcd0aa5",
+    "text": "Returns go on the left. Oh. I thought you had a parcel."
+  },
+  "tibor_010": {
+    "pcm": "82e335d418ed61dd",
+    "text": "The ones that come back. There's one upstairs I've had four times. Every time I put it out she moves again."
+  },
+  "tibor_011": {
+    "pcm": "b41e51bcc5175f12",
+    "text": "Rosa Kadar. If you see her, tell her to write to her sister. Better yet, take the thing yourself."
+  },
+  "tibor_012": {
+    "pcm": "26114f6253851d8c",
+    "text": "Look through the window up there. It's the one on the desk. Mind the hole in the floor."
+  },
+  "tibor_013": {
+    "pcm": "f6dcaadb52bb1901",
+    "text": "Go on, then. You've got the run of the place."
+  },
+  "tibor_014": {
+    "pcm": "2c8bc4873af8952c",
+    "text": "You're early for sorting. Here, I'll let you through."
+  },
+  "tibor_015": {
+    "pcm": "11664eb584b48783",
+    "text": "Crew only past the gate. If you see my wrench down in the pit, leave it on the other side."
+  },
+  "tibor_016": {
+    "pcm": "f734b0276c45e5e8",
+    "text": "That's the one. The wash house is off the courtyard, through Stair C. I never catch her there."
+  },
+  "tibor_020": {
+    "pcm": "52142a5846328d74",
+    "text": "Nine tokens if you file it. Her new address goes in the district ledger. Then they send for her."
+  },
+  "tibor_021": {
+    "pcm": "19a269d95c40fda3",
+    "text": "Copy for the district, copy for me. Here. Nine."
+  },
+  "tibor_022": {
+    "pcm": "cadfa69c50732e8c",
+    "text": "One less for the tray. Come back when you've got a cart."
+  },
+  "tibor_999": {
+    "pcm": "99a7c196e8559ed8",
+    "text": "Have you got it?"
   },
   "ward_000": {
     "pcm": "60abbd34a8fbdb1a",

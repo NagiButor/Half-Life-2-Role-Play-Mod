@@ -76,3 +76,25 @@ def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, loc
     m.entity("trigger_changelevel", targetname=landmark+"_travel",
              spawnflags=2, map=world["cells"][dest]["map"], landmark=landmark,
              children=[m.brush(*bounds(-half, half, 0, 8, 0, h), TRIGGER)])
+
+
+
+def platform(m, cell, service, yaw):
+    """A vehicle is boarded by agreement with the driver. Never on touch.
+
+    A receiving stop still has a landmark and a safe place to stand, but
+    cannot initiate a return journey. Return on foot through a normal door.
+    """
+    edge = atlas()["links"]["d_ride_" + service]
+    lm = edge["landmark"]
+    x, y = edge["anchors"][cell]
+    z = edge["floor"][cell]
+    m.entity("info_landmark", (x, y, z+48), targetname=lm)
+    m.entity("info_target", (x, y, z+5), targetname=lm+"_entry",
+             angles=f"0 {yaw} 0")
+    m.entity("trigger_transition", targetname=lm,
+             children=[m.brush((x-56, y-88, z), (x+56, y+88, z+114), TRIGGER)])
+    if cell == edge["a"]:
+        m.entity("trigger_changelevel", targetname=lm+"_travel",
+                 map=atlas()["cells"][edge["b"]]["map"], landmark=lm, spawnflags=2,
+                 children=[m.brush((x-25, y-23, z), (x+25, y+23, z+87), TRIGGER)])

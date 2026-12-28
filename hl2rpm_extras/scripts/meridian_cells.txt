@@ -217,6 +217,18 @@
 		{
 			"rpm_d_westexit" "c27_station"
 			"rpm_d_towpath" "c27_nine"
+			"rpm_d_ride_mail" "c27_dispatch"
+		}
+		"departures"
+		{
+			"rpm_d_ride_mail"
+			{
+				"ticket" "sq_paid"
+				"departure" "sq_collection"
+				"minutes" "12"
+				"dx" "431"
+				"dy" "-5760"
+			}
 		}
 	}
 	"c27_nine"
@@ -230,6 +242,7 @@
 			"rpm_d_canteen" "c27_landing"
 			"rpm_d_motor" "c27_pump"
 			"rpm_d_grille" "c27_pump"
+			"rpm_d_dispatch" "c27_dispatch"
 		}
 	}
 	"c27_landing"
@@ -250,6 +263,16 @@
 		{
 			"rpm_d_motor" "c27_nine"
 			"rpm_d_grille" "c27_nine"
+		}
+	}
+	"c27_dispatch"
+	{
+		"x" "-27811"
+		"y" "-4211"
+		"links"
+		{
+			"rpm_d_dispatch" "c27_nine"
+			"rpm_d_ride_mail" "c27_square"
 		}
 	}
 	"rpm_gate_station"

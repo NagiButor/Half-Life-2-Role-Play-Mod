@@ -18,7 +18,8 @@ class Doors(unittest.TestCase):
             room = MAPS[name]()
             room.finish()
             for link in spec["links"]:
-                if graph["links"][link["id"]]["kind"] not in ("interior", "outdoor"):
+                edge = graph["links"][link["id"]]
+                if edge["kind"] not in ("interior", "outdoor", "ride"):
                     continue
                 self.assertIn(link["to"], MAPS)
                 lm = link["landmark"]
@@ -36,13 +37,19 @@ class Doors(unittest.TestCase):
                 mark = ent("info_target", "_entry")
                 self.assertRegex(mark, rf'"origin" "-?\d+ -?\d+ {z + 5}"')
                 self.assertRegex(mark, r'"angles" "0 (?:0|90|180|270) 0"')
+                if edge["kind"] == "ride":
+                    self.assertFalse(any(f'"targetname" "{lm}_use"' in e for e in room.entities))
+                    if cell == edge["b"]:
+                        self.assertFalse(any(f'"targetname" "{lm}_travel"' in e for e in room.entities))
+                        continue
                 travel = ent("trigger_changelevel", "_travel")
                 self.assertIn(f'"landmark" "{lm}"', travel)
                 self.assertIn(f'"map" "{link["to"]}"', travel)
                 self.assertIn('"spawnflags" "2"', travel)
-                self.assertIn(f'"OnPressed" "{lm}_travel,ChangeLevel,', ent("func_button", "_use"))
+                if edge["kind"] != "ride":
+                    self.assertIn(f'"OnPressed" "{lm}_travel,ChangeLevel,', ent("func_button", "_use"))
                 checked += 1
-        self.assertGreaterEqual(checked, 6)
+        self.assertGreaterEqual(checked, 17)
 
     def test_registered_square(self):
         g = atlas()

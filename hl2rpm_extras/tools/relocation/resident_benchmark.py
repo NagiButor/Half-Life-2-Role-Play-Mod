@@ -60,10 +60,12 @@ def resident():
             kv = dict(PROPERTY.findall(ent))
             if kv["classname"] == "info_target" and kv["targetname"].endswith("_entry"):
                 pairs.setdefault(kv["targetname"][:-6], []).append(name)
-    # Canal Nine is outside the three-room fixture. Leave the door skin
-    # in place and convert its button to a static brush in the copy only.
-    if pairs.pop("rpm_d_towpath", ["square"]) != ["square"]:
-        raise ValueError("Unexpected external exit")
+    # Both Canal Nine and West Parcels are outside this fixture. The
+    # van stays parked here. Only the towpath has a physical use button.
+    external = ("rpm_d_towpath", "rpm_d_ride_mail")
+    for route in external:
+        if pairs.pop(route, None) != ["square"]:
+            raise ValueError(f"Unexpected external exit: {route}")
     if len(pairs) != 3 or any(len(cells) != 2 for cells in pairs.values()):
         raise ValueError(pairs)
     for name, level in maps.items():
@@ -81,7 +83,7 @@ def resident():
             kind = kv["classname"]
             if kind in REMOVE or (name != "square" and kind in SHARED):
                 continue
-            if kv.get("targetname") == "rpm_d_towpath_entry":
+            if kind == "info_target" and kv.get("targetname") in (route + "_entry" for route in external):
                 continue
             if kv.get("targetname") == "rpm_d_towpath_use":
                 ent = ent.replace('"func_button"', '"func_brush"')
