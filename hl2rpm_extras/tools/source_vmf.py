@@ -78,12 +78,12 @@ class Level:
                     _lightHDR="-1 -1 -1 1", _ambientHDR="-1 -1 -1 1",
                     _lightscaleHDR=1, _AmbientScaleHDR=1, SunSpreadAngle=3)
 
-    def write(self, path):
+    def write(self, path, *, revision=1):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         header = section("versioninfo", dict(editorversion=400, editorbuild=10000,
-                         mapversion=1, formatversion=100, prefab=0))
-        world = section("world", dict(id=1, classname="worldspawn", mapversion=1,
+                         mapversion=revision, formatversion=100, prefab=0))
+        world = section("world", dict(id=1, classname="worldspawn", mapversion=revision,
                         skyname=self.sky, detailvbsp="detail.vbsp",
                         detailmaterial="detail/detailsprites"), self.solids)
         path.write_text("\n".join([header, world, *self.entities, ""]), encoding="ascii")

@@ -50,6 +50,19 @@ class Doors(unittest.TestCase):
         self.assertEqual(link["anchors"], {"station": [0, -1152], "square": [0, 1056]})
         self.assertIn("c27_square", MAPS)
 
+    def test_revision_invalidates_edited_ai_graph(self):
+        room = MAPS["c27_luggage"]()
+        with tempfile.TemporaryDirectory() as d:
+            vmf = Path(d, "room.vmf")
+            r = room.write(vmf)["revision"]
+            self.assertEqual(vmf.read_text().count(f'"mapversion" "{r}"'), 2)
+            self.assertEqual(r, MAPS["c27_luggage"]().write(vmf)["revision"])
+            room.node(21, 24, 320)
+            new = room.write(vmf)["revision"]
+            self.assertNotEqual(r, new)
+            room.trim((10, 14, 220), (32, 38, 241), "tools/toolsplayerclip")
+            self.assertNotEqual(room.write(vmf)["revision"], new)
+
     def test_luggage_is_standalone_and_repeatable(self):
         with tempfile.TemporaryDirectory() as folder:
             f = Path(folder, "c27_luggage.vmf")

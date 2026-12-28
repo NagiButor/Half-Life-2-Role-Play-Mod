@@ -11,6 +11,7 @@ from itertools import groupby
 import math
 from pathlib import Path
 import sys
+import zlib
 from typing import Iterable, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -262,7 +263,12 @@ class District(Level):
 
     def write(self, path):
         self.finish()
-        super().write(path)
-        return {"world": len(self.solids), "detail": self.detail_count, "entities": len(self.entities),
+        # Source accepts an old .ain if the BSP map version stays the same,
+        # even when a passage is narrower or a node has moved. Use a stable,
+        # positive revision that survives tools parsing numbers as float32.
+        payload = "\n".join((self.sky, *self.solids, *self.entities))
+        revision = (zlib.crc32(payload.encode("ascii")) & 0xFFFFFF) or 1
+        super().write(path, revision=revision)
+        return {"revision": revision, "world": len(self.solids), "detail": self.detail_count, "entities": len(self.entities),
                 "static": self.static_count, "other_props": self.dynamic_count, "nodes": len(self._nodes),
                 "materials": sorted(self.materials), "models": sorted(self.props)}
