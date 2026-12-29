@@ -3842,7 +3842,7 @@ void CHL2RPMSaveSystem::SpawnTransitionCarriedEntities( const Vector &vecNewLand
 	}
 }
 
-bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger )
+bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger, int expectedArrival )
 {
 	FinishSnapshot( true );
 	if ( !pszNextMap || !pszNextMap[0] )
@@ -3894,6 +3894,13 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 			Warning( "[meridian] Service %s unavailable or already departed\n", pszLandmarkName );
 			return false;
 		}
+	}
+
+	if ( expectedArrival && expectedArrival != arrival )
+	{
+		RPMLogic::Toast( pPlayer, "ui", RPMLogic::IsRussian() ?
+			"Поезд ушёл. Проверьте время следующего рейса." : "Train departed. Check the next departure.", "" );
+		return false;
 	}
 
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();

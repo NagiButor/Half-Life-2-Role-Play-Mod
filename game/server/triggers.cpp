@@ -1490,7 +1490,10 @@ public:
 
 private:
 	void TouchChangeLevel( CBaseEntity *pOther );
-	void ChangeLevelNow( CBaseEntity *pActivator );
+	void ChangeLevelNow( CBaseEntity *pActivator, int expectedArrival = 0 );
+	void InputBoardService( inputdata_t &inputdata );
+	void RequestChange( CBaseEntity *pActivator, int expectedArrival );
+	friend bool RPMBoardingLink( CBaseEntity *trigger, const char *&map, const char *&landmark );
 
 	void InputChangeLevel( inputdata_t &inputdata );
 
@@ -1530,6 +1533,16 @@ private:
 
 LINK_ENTITY_TO_CLASS( trigger_changelevel, CChangeLevel );
 
+bool RPMBoardingLink( CBaseEntity *trigger, const char *&map, const char *&landmark )
+{
+	CChangeLevel *level = dynamic_cast<CChangeLevel *>( trigger );
+	if ( !level || V_strnicmp( level->m_szLandmarkName, "rpm_d_ride_", 11 ) )
+		return false;
+	map = level->m_szMapName;
+	landmark = level->m_szLandmarkName;
+	return true;
+}
+
 // Global Savedata for changelevel trigger
 BEGIN_DATADESC( CChangeLevel )
 
@@ -1542,6 +1555,7 @@ BEGIN_DATADESC( CChangeLevel )
 	DEFINE_FUNCTION( TouchChangeLevel ),
 
 	DEFINE_INPUTFUNC( FIELD_VOID, "ChangeLevel", InputChangeLevel ),
+	DEFINE_INPUTFUNC( FIELD_INTEGER, "BoardService", InputBoardService ),
 
 	// Outputs
 	DEFINE_OUTPUT( m_OnChangeLevel, "OnChangeLevel"),
@@ -1673,6 +1687,20 @@ CBaseEntity *CChangeLevel::FindLandmark( const char *pLandmarkName )
 //-----------------------------------------------------------------------------
 void CChangeLevel::InputChangeLevel( inputdata_t &inputdata )
 {
+	RequestChange( inputdata.pActivator, 0 );
+}
+
+// Preserve the approved trip across the entity I/O queue. A confirmation
+// a tick before departure must never book the following service.
+void CChangeLevel::InputBoardService( inputdata_t &inputdata )
+{
+	const int arrival = inputdata.value.Int();
+	if ( arrival > 0 )
+		RequestChange( inputdata.pActivator, arrival );
+}
+
+void CChangeLevel::RequestChange( CBaseEntity *pActivator, int expectedArrival )
+{
 	// Ignore changelevel transitions if the player's dead or attempting a challenge
 	if ( gpGlobals->maxClients == 1 )
 	{
@@ -1681,7 +1709,7 @@ void CChangeLevel::InputChangeLevel( inputdata_t &inputdata )
 			return;
 	}
 
-	ChangeLevelNow( inputdata.pActivator );
+	ChangeLevelNow( pActivator, expectedArrival );
 }
 
 
@@ -1760,7 +1788,7 @@ void CChangeLevel::WarnAboutActiveLead( void )
 	}
 }
 
-void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
+void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator, int expectedArrival )
 {
 	CBaseEntity	*pLandmark;
 	levellist_t	levels[16];
@@ -1843,7 +1871,7 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator )
 	// If we're debugging, don't actually change level
 	if ( g_debug_transitions.GetInt() == 0 )
 	{
-		if ( !HL2RPMSaveSystem()->BeginLevelTransition( st_szNextMap, st_szNextSpot, this ) )
+		if ( !HL2RPMSaveSystem()->BeginLevelTransition( st_szNextMap, st_szNextSpot, this, expectedArrival ) )
 			m_bTouched = false;
 	}
 	else

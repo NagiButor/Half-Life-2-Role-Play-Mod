@@ -25,6 +25,7 @@
 #include "tier1/fmtstr.h"
 #include "tier1/utlbuffer.h"
 #include "hl2rpm_save_system.h"
+#include "hl2rpm_meridian_cell.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -1018,12 +1019,51 @@ namespace RPMLogic
 			s_pEvents->Clear();
 	}
 
+	// Only an immediate, standalone boarding action can offer a trip. No
+	// fare, time or quest actions may run before the transition succeeds.
+	struct Boarding_t
+	{
+		EHANDLE train;
+		int departure, arrival, wait;
+		Boarding_t() : departure( 0 ), arrival( 0 ), wait( 0 ) {}
+
+		static double Now() { return RPMState::GameHours() * 60.0 + 0.0001; }
+
+		bool Read( KeyValues *e, KeyValues *actions )
+		{
+			KeyValues *first = actions ? actions->GetFirstTrueSubKey() : NULL;
+			for ( KeyValues *a = first; a; a = a->GetNextTrueSubKey() )
+			{
+				if ( Q_stricmp( a->GetString( "type" ), "fire" ) || Q_stricmp( a->GetString( "input" ), "BoardService" ) )
+					continue;
+				if ( a != first || a->GetNextTrueSubKey() || e->GetFloat( "delay" ) || a->GetFloat( "delay" ) || e->GetBool( "once" ) )
+					return false;
+				const char *map, *landmark;
+				train = gEntList.FindEntityByName( NULL, a->GetString( "target" ) );
+				MeridianCell cell;
+				MeridianService service;
+				if ( !RPMBoardingLink( train.Get(), map, landmark ) ||
+					!cell.Load( STRING( gpGlobals->mapname ), landmark, map, &service ) ||
+					!service.minutes || !RPMState::GetFlag( service.ticket ) )
+					return false;
+				const double now = Now();
+				arrival = service.Arrival( now, service.interval ? 0 : RPMState::GetVar( service.departure ) );
+				if ( !arrival )
+					return false;
+				departure = arrival - service.minutes;
+				wait = departure - (int)now;
+			}
+			return true;
+		}
+	};
+
 	// A warning is local to the player and the prop in front of them. Never
 	// serialize permission to commit a choice: the warning itself is transient.
 	struct UsePrompt_t
 	{
 		EHANDLE player, object;
-		CUtlString event;
+		CUtlString event, choice, detail;
+		Boarding_t ride;
 		Vector origin, look;
 		float posted;
 
@@ -1032,6 +1072,7 @@ namespace RPMLogic
 			event.Clear();
 			player = NULL;
 			object = NULL;
+			ride = Boarding_t();
 		}
 
 		bool Active( CBasePlayer *p ) const
@@ -1041,31 +1082,63 @@ namespace RPMLogic
 			const float age = gpGlobals->curtime - posted;
 			if ( age < 0 || age > 4.0f || ( p->GetAbsOrigin() - origin ).LengthSqr() > 56.0f * 56.0f )
 				return false;
+			if ( ride.arrival && ( !ride.train.Get() || Boarding_t::Now() >= ride.departure ) )
+				return false;
 			Vector forward;
 			p->EyeVectors( &forward );
 			return DotProduct( forward, look ) > 0.5f;
 		}
 
-		void Ask( CBasePlayer *p, CBaseEntity *ent, KeyValues *e )
+		void Ask( CBasePlayer *p, CBaseEntity *ent, KeyValues *e, const Boarding_t &offer )
 		{
+			Reset();
 			const char *prompt = Localized( e, "prompt" );
 			if ( !p || !ent || !prompt[0] || !e->GetString( "target" )[0] )
 				return;
+			choice = prompt;
+			detail.Clear();
+			if ( offer.arrival )
+			{
+				const int start = offer.departure, end = offer.arrival;
+				const char *day = end / 1440 > ( start - offer.wait ) / 1440 ? " (+1)" : "";
+				choice.Format( "%s   %02d:%02d - %02d:%02d%s", prompt,
+					start / 60 % 24, start % 60, end / 60 % 24, end % 60, day );
+				detail.Format( IsRussian() ? "Ожидание %d мин   /   В пути %d мин" : "Wait %d min   /   Ride %d min",
+					offer.wait, end - start );
+			}
+			static ConVarRef hints( "rpm_prompt" );
+			// Keep the original fallback for servers with the prompt system
+			// disabled, and for translations beyond the wire string limit.
+			if ( !hints.GetBool() || choice.Length() >= 128 || detail.Length() >= 112 )
+			{
+				Toast( p, "ui", CFmtStr( "%s  %s  %s", choice.Get(), detail.Get(),
+					IsRussian() ? "Ещё раз для подтверждения." : "Use again to confirm." ), "" );
+				choice.Clear();
+			}
 			player = p;
 			object = ent;
 			event = e->GetName();
+			ride = offer;
 			origin = p->GetAbsOrigin();
 			p->EyeVectors( &look );
 			posted = gpGlobals->curtime;
-			Toast( p, "ui", prompt, "" );
 			if ( rpm_logic_debug.GetBool() )
-				Msg( "[logic] prompt %s (confirm_use %d)\n", event.Get(), ent->entindex() );
+				Msg( "[logic] prompt %s (confirm_use %d) %s %s\n", event.Get(), ent->entindex(), choice.Get(), detail.Get() );
 		}
 	};
 
 	static UsePrompt_t s_UsePrompt;
 
-	static void Fire( const char *pszOn, CBaseEntity *pTargetEnt, const char *pszTarget, int iValue, const Ctx_t &ctx, const char *pszConfirmed = NULL )
+	bool PendingUsePrompt( CBasePlayer *p, CBaseEntity *used, const char *&choice, const char *&detail )
+	{
+		if ( s_UsePrompt.object.Get() != used || s_UsePrompt.choice.IsEmpty() || !s_UsePrompt.Active( p ) )
+			return false;
+		choice = s_UsePrompt.choice.Get();
+		detail = s_UsePrompt.detail.Get();
+		return true;
+	}
+
+	static void Fire( const char *pszOn, CBaseEntity *pTargetEnt, const char *pszTarget, int iValue, const Ctx_t &ctx, bool confirmUse = false )
 	{
 		if ( !s_pEvents )
 			return;
@@ -1093,15 +1166,35 @@ namespace RPMLogic
 				continue;
 			// Only the first eligible confirmation may consume this press.
 			// The event count and delayed actions start on acceptance.
-			if ( pszConfirmed && Q_stricmp( id, pszConfirmed ) )
+			KeyValues *pActions = e->FindKey( "actions" );
+			if ( confirmUse )
 			{
-				s_UsePrompt.Ask( ctx.pPlayer, pTargetEnt, e );
-				return;
+				Boarding_t offer;
+				if ( !offer.Read( e, pActions ) )
+				{
+					s_UsePrompt.Reset();
+					Toast( ctx.pPlayer, "ui", IsRussian() ? "Рейс недоступен." : "Service unavailable.", "" );
+					return;
+				}
+				if ( !s_UsePrompt.Active( ctx.pPlayer ) || s_UsePrompt.object.Get() != pTargetEnt ||
+					Q_stricmp( id, s_UsePrompt.event.Get() ) || offer.train != s_UsePrompt.ride.train ||
+					offer.arrival != s_UsePrompt.ride.arrival || offer.departure != s_UsePrompt.ride.departure )
+				{
+					s_UsePrompt.Ask( ctx.pPlayer, pTargetEnt, e, offer );
+					return;
+				}
+				s_UsePrompt.Reset();
+				if ( offer.arrival )
+				{
+					variant_t when;
+					when.SetInt( offer.arrival );
+					g_EventQueue.AddEvent( offer.train.Get(), "BoardService", when, 0, ctx.pPlayer, pTargetEnt );
+					return;
+				}
 			}
 			pFired->SetInt( id, pFired->GetInt( id, 0 ) + 1 );
 			if ( rpm_logic_debug.GetBool() )
 				Msg( "[logic] event %s (%s %s)\n", id, pszOn, pszTarget ? pszTarget : "" );
-			KeyValues *pActions = e->FindKey( "actions" );
 			float flDelay = e->GetFloat( "delay", 0.0f );
 			if ( flDelay > 0.0f && pActions )
 			{
@@ -1110,9 +1203,11 @@ namespace RPMLogic
 			}
 			else
 				Run( pActions, ctx );
-			if ( pszConfirmed )
+			if ( confirmUse )
 				return;
 		}
+		if ( confirmUse )
+			s_UsePrompt.Reset();
 	}
 
 	void NoteMapLeave( CBasePlayer *pPlayer, const char *pszNextMap, CBaseEntity *pEntry )
@@ -1155,17 +1250,16 @@ namespace RPMLogic
 		Ctx_t ctx;
 		ctx.pPlayer = pPlayer;
 		ctx.pSelf = pUsed;
-		CUtlString ticket;
 		if ( s_UsePrompt.Active( pPlayer ) && s_UsePrompt.object.Get() == pUsed )
 		{
 			// Ignore contact bounce and a duplicate callback from the same press.
 			if ( gpGlobals->curtime - s_UsePrompt.posted < 0.30f )
 				return;
-			ticket = s_UsePrompt.event;
 		}
-		s_UsePrompt.Reset();
+		else
+			s_UsePrompt.Reset();
 		Fire( "use", pUsed, pUsed->GetEntityName().ToCStr(), INT_MIN, ctx );
-		Fire( "confirm_use", pUsed, pUsed->GetEntityName().ToCStr(), INT_MIN, ctx, ticket.Get() );
+		Fire( "confirm_use", pUsed, pUsed->GetEntityName().ToCStr(), INT_MIN, ctx, true );
 		QuestSystem().OnUse( pPlayer, pUsed );
 	}
 

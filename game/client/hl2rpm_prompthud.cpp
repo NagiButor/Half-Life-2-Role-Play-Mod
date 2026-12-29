@@ -21,6 +21,7 @@
 #include "usermessages.h"
 #include "hl2rpm_ui.h"
 #include "hl2rpm_items.h"
+#include "hl2rpm_prompt.h"
 #include <vgui_controls/Panel.h>
 #include <vgui/ISurface.h>
 #include <vgui/IScheme.h>
@@ -39,8 +40,6 @@ extern bool RPMLoot_IsOpen();
 extern bool RPMLockpick_IsOpen();
 
 static ConVar cl_rpm_prompt( "cl_rpm_prompt", "1", FCVAR_ARCHIVE, "HL2RPM: the use prompt under the crosshair" );
-
-enum { PV_NONE, PV_TALK, PV_SEARCH, PV_OPEN, PV_OPEN_DOOR, PV_CLOSE_DOOR, PV_TAKE, PV_USE, PV_SIT, PV_LIE, PV_LEAN, PV_STAND, PV_REST };
 
 struct PromptState_t
 {
@@ -80,6 +79,8 @@ static const char *VerbName( int verb )
 	case PV_CLOSE_DOOR: return TR( "Close", "Закрыть" );
 	case PV_TAKE: return TR( "Take", "Взять" );
 	case PV_USE: return TR( "Use", "Использовать" );
+	case PV_CONFIRM: return TR( "Confirm", "Подтвердить" );
+	case PV_BOARD: return TR( "Board train", "Сесть в поезд" );
 	case PV_SIT: return TR( "Sit", "Сесть" );
 	case PV_REST: return TR( "Rest", "Отдохнуть" );
 	case PV_LIE: return TR( "Lie down", "Лечь" );
@@ -134,7 +135,10 @@ public:
 
 	virtual bool ShouldDraw()
 	{
-		if ( !cl_rpm_prompt.GetBool() || !CHudElement::ShouldDraw() || s_Shown.verb == PV_NONE )
+		// Consent to a consequence remains visible if routine hints are off.
+		if ( !cl_rpm_prompt.GetBool() && s_Shown.verb != PV_CONFIRM && s_Shown.verb != PV_BOARD )
+			return false;
+		if ( !CHudElement::ShouldDraw() || s_Shown.verb == PV_NONE )
 			return false;
 		if ( RestIsOpen() || HL2RPM_IsDialogOpen() || RPMMenu_IsOpen() || RPMLoot_IsOpen() || RPMLockpick_IsOpen() )
 			return false;
@@ -167,7 +171,8 @@ public:
 		CUtlString weight;
 		if ( s.verb == PV_TAKE && s.weight > 0.0f )
 			weight.Format( TR( "%.1f kg", "%.1f кг" ), s.weight );
-		CUtlString line3;
+		const bool decision = s.verb == PV_CONFIRM || s.verb == PV_BOARD;
+		CUtlString line3 = s.verb == PV_BOARD ? s.key : "";
 		bool bad = false;
 		if ( s.flags & 1 )
 		{
@@ -198,11 +203,17 @@ public:
 		int w1 = lockedDoor ? verbW : keyW + Sc( 10 ) + verbW;
 		int w2 = line2.Length() ? TextWidth( F_TEXT, line2 ) + ( weight.Length() ? TextWidth( F_SMALL, weight ) + Sc( 14 ) : 0 ) : 0;
 		int w3 = line3.Length() ? TextWidth( F_SMALL, line3 ) : 0;
+		const int maxText = Max( 1, sw - Sc( 96 ) );
+		const bool wrap = decision && w2 > maxText;
+		if ( wrap )
+			w2 = maxText;
 		int boxW = Max( w1, Max( w2, w3 ) ) + Sc( 36 );
 		int hTab = surface()->GetFontTall( Font( F_TAB ) ), hText = surface()->GetFontTall( Font( F_TEXT ) ), hSmall = surface()->GetFontTall( Font( F_SMALL ) );
+		if ( wrap )
+			hText = WrapHeight( F_TEXT, w2, line2 );
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
 		int bx = cx - boxW / 2;
-		Plate( bx, top, boxW, boxH, (int)( 108 * a ), Sc( 7 ) );
+		Plate( bx, top, boxW, boxH, (int)( ( decision ? 212 : 108 ) * a ), Sc( 7 ) );
 
 		int y = top + Sc( 12 );
 		int x = cx - w1 / 2;
@@ -220,13 +231,16 @@ public:
 		if ( line2.Length() )
 		{
 			int nx = cx - w2 / 2;
-			nx += Text( F_TEXT, nx, y, Fade( p.text, a ), line2 );
+			if ( wrap )
+				Wrap( F_TEXT, nx, y, w2, Fade( p.text, a ), line2 );
+			else
+				nx += Text( F_TEXT, nx, y, Fade( p.text, a ), line2 );
 			if ( weight.Length() )
 				Text( F_SMALL, nx + Sc( 14 ), y + ( hText - hSmall ), Fade( p.dim, a ), weight );
 			y += hText + Sc( 4 );
 		}
 		if ( line3.Length() )
-			Text( F_SMALL, cx, y, Fade( bad ? p.bad : p.grey, a ), line3, false, 1 );
+			Text( F_SMALL, cx, y, Fade( bad ? p.bad : decision ? p.text : p.grey, a ), line3, false, 1 );
 	}
 };
 

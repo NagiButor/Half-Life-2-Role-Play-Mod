@@ -26,6 +26,9 @@
 #include "hl2rpm_save_format.h"
 #include "hl2rpm_save_adapter.h"
 
+// Read the real changelevel endpoints when quoting a scheduled ride.
+bool RPMBoardingLink( CBaseEntity *trigger, const char *&map, const char *&landmark );
+
 struct RPMWorldParts;
 class RPMCachedMap;
 class CBaseEntity;
@@ -67,7 +70,7 @@ public:
 	void ResetSessionForNewGame();
 
 	// Deterministic level transition (replaces broken engine changelevel2 / .HL1)
-	bool BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger = NULL );
+	bool BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger = NULL, int expectedArrival = 0 );
 
 	// Runtime gameplay decal recording (blood splatters, bullet impacts, scorch marks, triggered decals)
 	void RecordWorldDecal( const Vector &vecPos, int decalIndex, int flags = 0 );

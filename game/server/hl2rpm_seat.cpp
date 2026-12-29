@@ -21,6 +21,7 @@
 #include "in_buttons.h"
 #include "hl2rpm_world.h"
 #include "hl2rpm_logic.h"
+#include "hl2rpm_prompt.h"
 #include "timecycle/env_timecycle.h"
 #include "hl2rpm_items.h"
 #include "tier1/fmtstr.h"
@@ -33,20 +34,18 @@ extern bool ActBusy_GetAnimParts( const char *pszName, Activity *pActs, string_t
 static ConVar rpm_seat( "rpm_seat", "1", FCVAR_GAMEDLL, "HL2RPM: the player sits / lies / leans on the markers of the Creation Kit (E)" );
 static ConVar rpm_seat_debug( "rpm_seat_debug", "0", FCVAR_GAMEDLL, "HL2RPM: print the animations the player's seat uses" );
 
-enum { SEAT_VERB_SIT = 8, SEAT_VERB_LIE = 9, SEAT_VERB_LEAN = 10, SEAT_VERB_STAND = 11, SEAT_VERB_REST = 12 };
-
 static bool IsRussian() { return !Q_stricmp( RPMItems::Language(), "russian" ); }
 
 static int SeatVerb( const char *kind )
 {
 	if ( !Q_stricmp( kind, "sit" ) || !Q_stricmp( kind, "eat" ) || !Q_stricmp( kind, "ground" ) )
-		return SEAT_VERB_SIT;
+		return PV_SIT;
 	if ( !Q_stricmp( kind, "rest" ) )
-		return SEAT_VERB_REST;
+		return PV_REST;
 	if ( !Q_stricmp( kind, "sleep" ) )
-		return SEAT_VERB_LIE;
+		return PV_LIE;
 	if ( !Q_stricmp( kind, "lean" ) )
-		return SEAT_VERB_LEAN;
+		return PV_LEAN;
 	return 0;
 }
 
@@ -182,7 +181,7 @@ static CAI_Hint *FindSeat( CBasePlayer *pPlayer )
 		// the seat: a column 0..56 units above the marker
 		float dz = aim.z < hp.z ? hp.z - aim.z : ( aim.z > hp.z + 56.0f ? aim.z - hp.z - 56.0f : 0.0f );
 		float d = ( aim - hp ).Length2D() + dz;
-		if ( SeatVerb( m->kind ) == SEAT_VERB_REST )
+		if ( SeatVerb( m->kind ) == PV_REST )
 		{
 			if ( d > 36.0f || ( eye - hp ).LengthSqr() > 118.0f * 118.0f )
 				continue;
@@ -409,7 +408,7 @@ static bool TrySeat( CBasePlayer *pPlayer, CAI_Hint *pHint )
 	if ( !pHint )
 		return false;
 	const RPMMarker_t *m = RPMWorld::FindMarker( pHint->GetEntityName().ToCStr() );
-	if ( m && SeatVerb( m->kind ) == SEAT_VERB_REST )
+	if ( m && SeatVerb( m->kind ) == PV_REST )
 		return OfferRest( pPlayer, pHint );
 	return SitDown( pPlayer, pHint );
 }
@@ -482,7 +481,7 @@ bool RPMSeat_Describe( CBasePlayer *pPlayer, int &verb, CUtlString &name )
 {
 	if ( RPMSeat_IsSeated( pPlayer ) )
 	{
-		verb = SEAT_VERB_STAND;
+		verb = PV_STAND;
 		name.Clear();
 		return true;
 	}

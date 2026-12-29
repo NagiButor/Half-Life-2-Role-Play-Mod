@@ -20,13 +20,13 @@
 #include "dialog_definitions.h"
 #include "hl2rpm_world.h"
 #include "hl2rpm_items.h"
+#include "hl2rpm_logic.h"
+#include "hl2rpm_prompt.h"
 #include "hl2rpm_rpg.h"
 #include "tier1/fmtstr.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
-
-enum RPMPromptVerb_t { PV_NONE, PV_TALK, PV_SEARCH, PV_OPEN, PV_OPEN_DOOR, PV_CLOSE_DOOR, PV_TAKE, PV_USE };
 
 extern bool RPMLoot_DescribeTarget( CBaseEntity *pEnt, const char *&pszName, bool &bCorpse, bool &bEmpty );
 extern const char *RPMLoot_GetOwner( CBaseEntity *pEnt );
@@ -251,6 +251,15 @@ public:
 		if ( rpm_prompt.GetBool() && pPlayer->IsAlive() && !pPlayer->IsInAVehicle() && !pPlayer->GetUseEntity() && !RPMSeat_IsSeated( pPlayer ) )
 			pUse = pPlayer->FindUseEntity();
 		Describe( pPlayer, pUse, p );
+		// Override only the exact entity the next USE press will address.
+		const char *choice, *detail;
+		if ( pUse && RPMLogic::PendingUsePrompt( pPlayer, pUse, choice, detail ) )
+		{
+			Describe( pPlayer, NULL, p );
+			p.verb = detail[0] ? PV_BOARD : PV_CONFIRM;
+			p.name = choice;
+			p.key = detail;
+		}
 		// furniture markers: sit / lie / lean, or stand up while seated (hl2rpm_seat.cpp)
 		extern bool RPMSeat_Describe( CBasePlayer *pPlayer, int &verb, CUtlString &name );
 		int seatVerb = 0;

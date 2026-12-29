@@ -2424,17 +2424,23 @@ public:
             int x = Sc(32) - (int)(Sc(24) * (1.0f - in));
             int textW = TextWidth(F_TEXT, e.text);
             int kindW = e.kind.Length() ? SpacedWidth(F_SMALL, e.kind, Sc(2)) : 0;
-            int w = Max(Sc(240), Max(textW, kindW) + Sc(32));
-            int h = Sc(9) + (e.kind.Length() ? hSmall + Sc(2) : 0) + hText + Sc(9);
-            // Authentic HL2 HUD rounded translucent dark box (matching HudHealth/HudAmmo BgColor)
-            Plate(x, y, w, h, (int)(108 * a), Sc(7));
+            const int available = Max(1, GetWide() - Sc(96));
+            const bool wrap = textW > available;
+            const int body = wrap ? WrapHeight(F_TEXT, available, e.text) : hText;
+            int w = Min(available + Sc(32), Max(Sc(240), Max(textW, kindW) + Sc(32)));
+            int h = Sc(9) + (e.kind.Length() ? hSmall + Sc(2) : 0) + body + Sc(9);
+            // A message can sit over a sunlit roof or a white sky.
+            Plate(x, y, w, h, (int)(184 * a), Sc(7));
             int ty = y + Sc(9);
             if (e.kind.Length())
             {
                 Spaced(F_SMALL, x + Sc(14), ty, Fade(p.accent, a), e.kind, Sc(2), flash > 0.1f);
                 ty += hSmall + Sc(2);
             }
-            Text(F_TEXT, x + Sc(14), ty, Fade(p.accent, a * (0.85f + 0.15f * flash)), e.text, flash > 0.2f);
+            if (wrap)
+                Wrap(F_TEXT, x + Sc(14), ty, available, Fade(p.text, a), e.text);
+            else
+                Text(F_TEXT, x + Sc(14), ty, Fade(p.text, a), e.text);
             y += h + Sc(6);
         }
     }
