@@ -71,11 +71,40 @@ class Surface:
     fit: tuple[int, int] | None = None
     align: bool = False
     rotate: bool = False
+    period: tuple[int, int] | None = None
 
 
 def fit(name, width=512, height=512, repeats=1, vtiles=1):
     """Fit a whole material (or a known number of tiles) across the face."""
     return Surface(name, fit=(width*repeats, height*vtiles))
+
+
+# Actual image bounds in the mounted HL2 textures. The remainder is black
+# packing, not an intentional recess around a doorway. Coordinates are
+# exclusive on the right and bottom. Do not trim the source VTF itself.
+PANEL_RECTS = {
+    # material                     width height   left  top  right bottom
+    "glass/glasswindow010b":        (256, 512,     0, 106, 256, 512),
+    "glass/glasswindow010c":        (256, 512,     0, 106, 256, 512),
+    "glass/glasswindow026a":        (128, 256,     0,  16, 128, 256),
+    "metal/metaldoor001a":          (512, 512,    32,  48, 480, 512),
+    "metal/metaldoor005a":          (512, 512,    32,  64, 480, 512),
+    "metal/metaldoor028b":          (256, 512,     0,  64, 224, 512),
+    "metal/metaldoor042a":          (256, 512,     0,  64, 224, 512),
+    "wood/wooddoor038a":           (256, 512,     0,  64, 224, 512),
+}
+
+
+def fitted_panel(name):
+    """Register a single stock door or window just inside its jambs.
+
+    Keep a small bilinear guard even on edges which wrap back into the
+    empty band. The UV shift still wraps by the *whole* texture size.
+    """
+    w, h, left, top, right, bottom = PANEL_RECTS[name]
+    border = 3 if min(w, h) >= 256 else 2
+    return Surface(name, sx=left+border, sy=top+border,
+                   fit=(right-left-2*border, bottom-top-2*border), period=(w, h))
 
 
 def sides(default=ND, **kwargs):
@@ -105,18 +134,25 @@ def axes(material, n, face):
     if t.rotate:
         u, v = v, tuple(-x for x in u)
 
-    def axis(direction, scale, shift, size):
+    def axis(direction, scale, shift, size, period):
         if size:
             points = [dot(direction, p) for p in face]
             scale = (max(points)-min(points)) / size
             if scale <= 1e-5:
                 raise ValueError(f"invalid UV span for {t.name}")
+            # Hammer stores the written scale. Use that same number when
+            # locating a small cropped panel far from the map origin.
+            if period:
+                scale = float(scalar(scale))
+                if not scale:
+                    raise ValueError(f"panel below VMF precision for {t.name}")
             shift -= min(points)/scale
             # Keep offsets small for Hammer's texture properties.
-            shift %= size
+            shift %= period or size
         return f"[{vec(direction)} {scalar(shift)}] {scalar(scale)}"
     fw, fh = t.fit or (None, None)
-    return t.name, axis(u, t.u, t.sx, fw), axis(v, t.v, t.sy, fh)
+    pu, pv = t.period or (None, None)
+    return t.name, axis(u, t.u, t.sx, fw, pu), axis(v, t.v, t.sy, fh, pv)
 
 
 def outputs(*events):

@@ -38,6 +38,29 @@ class Geometry(unittest.TestCase):
         name, u, v = axes(fit("station/sign", 512, 256), (0, 1, 0), face)
         self.assertEqual((name, u, v), ("station/sign", "[-1 0 0 256] 0.25", "[0 0 -1 0] 0.25"))
 
+    def test_crop_uses_the_full_image_period_on_every_wall(self):
+        from architecture import fitted_panel, PANEL_RECTS
+        from surface_check import Face, panel_bleed
+
+        def map_uv(desc):
+            x, y, z, offset, scale = map(float, desc.replace("[", "").replace("]", "").split())
+            return x/scale, y/scale, z/scale, offset
+        for mat, (w, h, left, top, right, bottom) in PANEL_RECTS.items():
+            for i, (x, y) in enumerate(((1, 0), (0, -1), (-1, 0), (0, 1))):
+                verts = [(2026-y*u, -1842+x*u, z) for u, z in
+                         ((0, -42), (52, -42), (52, 61), (0, 61))]
+                _, u, v = axes(fitted_panel(mat), (x, y, 0), verts)
+                f = Face(i, "world", mat, (x, y, 0), 0, verts,
+                         map_uv(u)+map_uv(v), (w, h))
+                self.assertFalse(panel_bleed([f]), (mat, u, v))
+                uv = [f.at(p) for p in verts]
+                self.assertAlmostEqual(uv[0][0] % w, left+(2 if w == 128 else 3), delta=.4)
+                self.assertAlmostEqual(uv[2][1] % h, top+(2 if w == 128 else 3), delta=.4)
+                # A full fitted image would expose the unpainted strip.
+                _, u, v = axes(fit(mat, w, h), (x, y, 0), verts)
+                f.uv = map_uv(u)+map_uv(v)
+                self.assertEqual(len(panel_bleed([f])), 1)
+
     def test_multiple_actions_from_same_event(self):
         level = District()
         level.entity("logic_relay", (0, 0, 12),

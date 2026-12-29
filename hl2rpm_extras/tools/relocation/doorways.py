@@ -5,7 +5,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 
-from architecture import CARDINAL, Surface, TRIGGER, out, sides
+from architecture import CARDINAL, TRIGGER, out, fitted_panel, sides
 from civic import IRON, STEEL, enamel
 from world.meridian_cells import project
 
@@ -52,16 +52,7 @@ def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, loc
         enamel(m, label, point(0, 2, h+22), facing, 84 if narrow else 117,
                18 if narrow else 27, thickness=11)
     m.finish()
-    if narrow:
-        mat, u0, v0, w, height = "metal/metaldoor042a", 17, 68, 222, 438
-    else:
-        mat, u0, v0, w, height = "metal/metaldoor001a", 29, 50, 454, 459
-    # The original door material includes a black surround. Crop to the
-    # jambs while keeping the absolute texture shift for Hammer.
-    ustart = dx*y-dy*x-half
-    face = Surface(mat, 2*half/w, (h-1.5)/height,
-                   (u0-ustart*w/(2*half)) % (256 if narrow else 512),
-                   (v0+(z+h)*height/(h-1.5)) % 512)
+    face = fitted_panel("metal/metaldoor042a" if narrow else "metal/metaldoor001a")
     plate = sides(IRON, **{facing: face})
     m.entity("func_button", point(0, -3, h/2),
              targetname=landmark+"_use", spawnflags=1025 | (2048 if locked else 0), wait=.65, sounds=0,

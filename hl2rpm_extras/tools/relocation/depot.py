@@ -1,7 +1,7 @@
 """The last short working. A stranded motor car linking the two platforms."""
 from __future__ import annotations
 
-from architecture import Surface, fit, sides
+from architecture import Surface, fit, fitted_panel, sides
 from civic import INVISIBLE
 from facades import BT, COPPER, TIN, Elevation
 from railway import ASHLAR, BASE, BRICK, IRON, LIME, RUBBLE, STEEL, STONE, ZINC
@@ -24,7 +24,8 @@ def motor_car(m):
         # the seal to each sash, avoiding the wired station glazing.
         margin = 10 if a[0] == 263 else (5 if lo == 78 else 7)
         span = 128-2*margin
-        clear = Surface("glass/glasswindow017a", sx=margin, sy=margin, fit=(span, span))
+        clear = Surface("glass/glasswindow017a", sx=margin, sy=margin,
+                        fit=(span, span), period=(128, 128))
         faces = sides(east=clear, west=clear) if a[0] == 263 else sides(north=clear, south=clear)
         pane = m.brush((min(x0, x1), min(y0, y1), z+lo),
                        (max(x0, x1), max(y0, y1), z+hi), faces)
@@ -114,7 +115,7 @@ def shutters(e, side):
     x, y, z = e.xyz
     # Calm green paint survives on the north track. The used entrance
     # lost both of its upper lights and has galvanised patches below.
-    plate = fit("metal/metaldoor001a" if side == 1 else "metal/metaldoor005a")
+    plate = fitted_panel("metal/metaldoor001a" if side == 1 else "metal/metaldoor005a")
     b(c-75, c+75, -21, -13, 2, 149, e.front(plate, IRON))
     for hand in (-1, 1):
         mid = c+hand*37
@@ -171,7 +172,7 @@ def feeder(e):
     # A steel service door below the feeder room. The threshold sits
     # above the cobbles but is low enough to approach in a single step.
     b(-269, -205, 37, 51, 6, 111, IRON)
-    b(-264, -210, 51, 54, 8, 107, e.front(fit("metal/metaldoor028b", 256)))
+    b(-264, -210, 51, 54, 8, 107, e.front(fitted_panel("metal/metaldoor028b")))
     b(-267, -207, 45, 65, 6, 10, BASE)
     b(-270, -204, 44, 79, 110, 115, TIN)
     for u in (-264, -210):

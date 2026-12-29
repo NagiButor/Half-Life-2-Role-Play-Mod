@@ -6,7 +6,7 @@ The drain is still chest deep and has a way out on each bank.
 """
 from __future__ import annotations
 
-from architecture import District, ND, SKY, CLIP, Surface, fit, sides, out, vec
+from architecture import District, ND, SKY, CLIP, Surface, fit, fitted_panel, sides, out, vec
 from civic import rail, stairs, enamel, skyline
 from doorways import portal
 from hall import head, segment as arch_point
@@ -523,7 +523,7 @@ def landing_front(m):
             d(a-2, h+2, 5, 20, 27, 32, STONE)
             for u in (c-52, c, c+52):
                 d(u-26, u+26, 5, 11, 32, 124,
-                  e.front(fit("glass/glasswindow026a", 128, 256), IRON))
+                  e.front(fitted_panel("glass/glasswindow026a"), IRON))
             d(c-81, c+81, 5, 18, 124, 129, ZINC)
             for u in (c-83, c+83):
                 d(u-5, u+5, 4, 19, 32, 149, CORNICE)

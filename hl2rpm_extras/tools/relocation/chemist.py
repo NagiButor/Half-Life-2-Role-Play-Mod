@@ -1,7 +1,7 @@
 """Terez, west of the tram stop. The chemist and its courtyard flats."""
 from __future__ import annotations
 
-from architecture import District, Surface, fit, sides, out, wall, ND, SKY, TRIGGER
+from architecture import District, Surface, fit, fitted_panel, sides, out, wall, ND, SKY, TRIGGER
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation
@@ -471,7 +471,7 @@ def rooms(m):
         t((x-4, 189, 160), (x+4, 213, 266), OAK)
     t((-274, 189, 266), (-186, 213, 271), OAK)
     t((98, 183, 160), (169, 188, 273), PINE)
-    t((106, 182, 160), (161, 183, 266), sides(IRON, south=fit("metal/metaldoor042a", 256, 512)))
+    t((106, 182, 160), (161, 183, 266), sides(IRON, south=fitted_panel("metal/metaldoor042a")))
     for x in (102, 166):
         t((x-4, 179, 160), (x+4, 183, 275), TIMBER)
     fixed(m, CITY+"suitcase001a", (203, 168, 169), -12)

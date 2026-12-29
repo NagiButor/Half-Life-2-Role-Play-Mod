@@ -14,7 +14,7 @@ clear of the shunting road. Only the laundry uses a separate interior.
 from __future__ import annotations
 
 from architecture import (District, BLACK, CLIP, ND, NPC_CLIP, SKY, Surface,
-                          TRIGGER, fit, out, sides)
+                          TRIGGER, fit, fitted_panel, out, sides)
 from civic import INVISIBLE, enamel, rail, stairs
 from doorways import portal
 from pump import main as pipe
@@ -82,7 +82,7 @@ def mill_light(m, x, y, face, w=106, h=131, z=44, colour=FIRE, *, divided=True, 
     if glazed:
         frame(0, w, 0, h, 2, IRON)
         for s in (-1, 1):
-            pane = fit("glass/glasswindow010b" if s < 0 else "glass/glasswindow010c", 256, 512)
+            pane = fitted_panel("glass/glasswindow010b" if s < 0 else "glass/glasswindow010c")
             frame(s*w/4, w/2-2, 1, h-1, 3, sides(ND, **{face: pane}))
     else:
         bays = max(1, round(w/86))
@@ -434,7 +434,7 @@ def tanks(m):
     for dx in (-58, 58):
         m.girder("yz", (y-218, 101), (y-164, 676), x+dx-12, x+dx+12, 18, BRICK)
     t((x-64, y-234, 0), (x+64, y-194, 179), SOOT)
-    t((x-52, y-238, 2), (x+52, y-234, 120), sides(IRON, south=fit(DOOR)))
+    t((x-52, y-238, 2), (x+52, y-234, 120), sides(IRON, south=fitted_panel(DOOR)))
     enamel(m, "fill", (x, y-241, 144), "south", 85, 21, thickness=7)
     t((x-79, y-265, 176), (x+79, y-184, 190), GRANITE)
     t((x-2, y-2, 1306), (x+2, y+2, 1371), IRON)
@@ -662,7 +662,7 @@ def freight_control(m):
         t((2074, y-22, 58), (2150, y+22, 63), GRANITE)
     for y in (-1461, -1239):
         mill_light(m, 2118, y, "west", 83, 95, 260, SOOT, glazed=True)
-    strip(m, 2118, -1350, "west", 82, 114, 233, sides(IRON, west=fit(DOOR)), 3)
+    strip(m, 2118, -1350, "west", 82, 114, 233, sides(IRON, west=fitted_panel(DOOR)), 3)
     # The gate can be bolted from one side. Split the weathered light
     # strip so that the door joint remains visible from the truck.
     for y in (-1441, -1255):

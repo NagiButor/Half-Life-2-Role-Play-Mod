@@ -8,7 +8,7 @@ and the same Hammer lattice in the campaign atlas.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, fit, sides, SKY, ND
+from architecture import District, Surface, fit, fitted_panel, sides, SKY, ND
 from foundry import path as casting, ROSE
 from civic import enamel, rail, stairs, skyline
 from doorways import platform, portal
@@ -441,7 +441,7 @@ def service_doors(m):
         b(a, c, 0, 11, 26, 31, STONE)
     b(0, 108, -16, 0, 103, 433, BRICK, world=True)
     b(24, 76, -16, 9, 0, 4, ASHLAR)
-    b(24, 76, -16, -11, 4, 103, e.front(fit("metal/metaldoor028b", 256, 512), IRON))
+    b(24, 76, -16, -11, 4, 103, e.front(fitted_panel("metal/metaldoor028b"), IRON))
     for u in (21, 79):
         b(u-3, u+3, 0, 5, 31, 103, ASHLAR)
         b(u-4, u+4, 0, 8, 99, 103, STONE)
@@ -647,7 +647,7 @@ def kiosk(m):
     b(-98, -87, -122, -58, 0, 2, IRON)
     b(-97, -96, -126, -122, 2, 96, NAVY)
     b(-97, -96, -58, -54, 2, 96, NAVY)
-    board = sides(TIMBER, east=fit("wood/wooddoor038a", 256, 512))
+    board = sides(TIMBER, east=fitted_panel("wood/wooddoor038a"))
     door = [m.brush((x+97, y-125, WALK+2), (x+101, y-55, WALK+96), board)]
     for z in (4, 91):
         door.append(m.brush((x+101, y-125, WALK+z), (x+103, y-55, WALK+z+3), STEEL))

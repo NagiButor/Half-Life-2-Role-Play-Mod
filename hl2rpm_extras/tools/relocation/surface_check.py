@@ -246,13 +246,44 @@ def audit(faces, gap=.26, min_area=.04):
     return sorted(issues, key=lambda e: (e["kind"], -e["measure"], e["a"][0]))
 
 
+def panel_bleed(faces):
+    """A continuous UV can still land in a stock panel's black margin.
+
+    Use *one* copy of the image per polygon. Wrapping each endpoint
+    independently would miss a whole dark stripe in a repeated interval.
+    Handles fragments cut by VBSP, rotated axes and moving door origins.
+    """
+    from architecture import PANEL_RECTS
+    issues = []
+    for face in faces:
+        bounds = PANEL_RECTS.get(face.mat)
+        if not bounds:
+            continue
+        w, h, left, top, right, bottom = bounds
+        du, dv = zip(*(face.at(v) for v in face.verts))
+
+        def overhang(samples, size, a, b):
+            lo, hi = min(samples), max(samples)
+            origin = (lo+hi)//(size*2)*size
+            return max(0., origin+a-lo, hi-origin-b)
+
+        leak = max(overhang(du, w, left, right), overhang(dv, h, top, bottom))
+        if leak > .35:
+            centre = [round(sum(axis)/len(axis), 3) for axis in zip(*face.verts)]
+            issues.append(dict(at=centre, face=face.describe(), pixels=round(leak, 3)))
+    return issues
+
+
 def report(path, hdr=True, gap=.26):
     bsp = Map(path)
     faces = list(bsp.faces(hdr))
     issues = audit(faces, gap)
     counts = Counter(c["kind"] for c in issues)
+    panels = panel_bleed(faces)
+    if panels:
+        counts["panel_margin"] = len(panels)
     print(path.name, len(faces), "faces", dict(counts), flush=True)
-    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues)
+    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues, panels=panels)
 
 
 if __name__ == "__main__":

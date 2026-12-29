@@ -7,7 +7,7 @@ stair and from an iron return in the laundry yard.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, CLIP, ND, SKY, fit, sides, out, wall
+from architecture import District, Surface, CLIP, ND, SKY, fit, fitted_panel, sides, out, wall
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation, SEAM
@@ -583,7 +583,7 @@ def drying_yard(m):
         x = 255*side+18
         t((x-34, -841, 0), (x+34, -820, 6), GRANITE)
         t((x-36, -841, 6), (x+36, -838, 117), PLASTER)
-        t((x-27, -838, 6), (x+27, -834, 112), sides(IRON, north=fit("metal/metaldoor042a", 256)))
+        t((x-27, -838, 6), (x+27, -834, 112), sides(IRON, north=fitted_panel("metal/metaldoor042a")))
         for a, dz in ((36, 19), (69, -22)):
             m.girder("xz", (x-36, a), (x+36, a+dz), -833, -830, 8, TIMBER)
     enamel(m, "closed", (273, -826, 86), "north", 62, 15, thickness=4)
