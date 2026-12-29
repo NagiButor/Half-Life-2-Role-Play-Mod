@@ -1,0 +1,16 @@
+// Booking hall in side light. No storm or moving solar disk.
+// Additional hero gate must precede setpos. Keep all positions within the hall.
+|sv_cheats 1;mat_vsync 0;fps_max 0;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 15.17;rpm_char_create_apply "Lena" "str=4;per=7;end=5;cha=7;int=6;agi=6;lck=5" "speech;medicine;lockpick" "";rpm_char_open close
+|cl_drawhud 0;r_drawviewmodel 0;r_deferred_pcc 2;setpos 309 -1061 1;setang -12 -93 0;fov_desired;cl_weather_state
+shot|setpos 309 -1061 1;setang -12 -93 0;echo BENCH_glass
+|setpos 12 -1059 1;setang -21 -90 0
+shot|setpos 12 -1059 1;setang -21 -90 0;echo BENCH_latch
+|setpos -57 -921 1;setang -9 1 0
+shot|setpos -57 -921 1;setang -9 1 0;echo BENCH_piers
+|setpos 424 -842 1;setang -2 0 0
+shot|setpos 424 -842 1;setang -2 0 0;echo BENCH_service
+|setpos 1 -284 5;setang -8 -90 0
+shot|setpos 1 -284 5;setang -8 -90 0;echo BENCH_screen
+|setpos -355 -1052 1;setang -6 -90 0;cl_sidespeed 86
+shot|setpos -355 -1052 1;setang -6 -90 0;+moveleft;echo BENCH_cross
+|-moveleft;getpos
