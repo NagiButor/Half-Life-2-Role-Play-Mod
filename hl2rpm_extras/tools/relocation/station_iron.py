@@ -23,7 +23,7 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
+COLOUR = {"armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
           "dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
@@ -1250,6 +1250,77 @@ def bill_column(m):
             u, v = cos(t), sin(t)
             m.round((5*u, 5*v, 156.7), (35.6*u, 35.6*v, 148.44), .85, Z, TIN, 6)
             m.round((30.6*u, 30.6*v, 141.1), (32*u, 32*v, 141.1), 1.38, Z, TIN, 7)
+
+def register_arm(m):
+    """A public unit clamped to two window piers, facing the tramway.
+
+    Origin at the centre of the old ministry door sill. The detachable
+    monitor bay and the lower reader are stock models, independently lit.
+    All this steel is above the pedestrian envelope except for the ribs
+    beside the reader. Their solid backing and sill are Hammer solids.
+    """
+    q = m.lod
+    plate = "armour"
+    m.section("broken vertical")
+    def blade(x, stations):
+        rings = []
+        for height, depth, w, t in stations:
+            rings.append([Vector((x+a, depth+b, height))
+                          for a, b in clip_rect(w, t, min(t, w)*.17 if q < 2 else 0)])
+        m.skin(rings, plate)
+    # The larger shoe carries the cable from the tram stop. Keep the
+    # other one clear of the flue on the office return.
+    for side in (-1, 1):
+        height = 456 if side > 0 else 397
+        x = side*96
+        blade(x, [(117, 23, 9, 22), (155, 35, 24, 46), (216, 36, 24, 44),
+                  (329, 29, 28, 34), (height-25, 36, 25, 48),
+                  (height, 26, 20, 27)])
+        # An offset web against the wall. Its folded flange meets the
+        # plaster between floors and leaves the low cornice intact.
+        for h in (203, 317, height-36):
+            m.box((x, 10, h), (36, 15, 17), TIN, 2)
+        m.beam((x, 36, 171), (side*63, 87, 234), 13, 23, X, plate, 2.25)
+        m.beam((x, 31, 332), (side*56, 83, 304), 14, 18, X, EDGE, 1.7)
+        if q < 2:
+            m.beam((x+side*10, 35, 165), (x+side*10, 31, 334), 7, 13, X, EDGE, 1)
+            m.box((x, 43, height-31), (12, 27, 23), EDGE, 2)
+            m.round((x, 47, height-32), (x, 65, height-32), 9, Z, plate, 8)
+            # Insulators and saddle for the feed from the old switch room.
+            for h in ((height-35, height-27) if q == 0 else (height-32,)):
+                m.round((x, 63, h), (x, 71, h), 3.7, Z, EDGE, 8)
+    m.section("cradle")
+    m.box((0, 47, 276), (211, 31, 45), plate, 4)
+    for h in (230, 307):
+        m.box((0, 66, h), (164, 28, 17), EDGE, 2)
+    # Both cheeks turn outwards to frame the recessed registration unit.
+    m.section("queue side")
+    for side in (-1, 1):
+        blade(side*58, [(5, 19, 9, 14), (32, 19, 15, 15), (92, 21, 15, 18),
+                        (107, 25, 11, 21)])
+        if q < 2:
+            m.beam((side*57, 14, 82), (side*55, 46, 109), 7, 7, X, EDGE, .8)
+            m.box((side*58, 28.5, 51.2), (6, 3, 33), TIN, .72)
+    m.beam((-66, 25, 108), (66, 25, 108), 43, 5, Y, plate, 1.43)
+    if q == 2:
+        return
+    m.section("harness")
+    # Two flexible returns disappear above the lower window. Sweep the
+    # curves as one hose each. They hang clear of the old stone hood.
+    for s in (-1, 1):
+        start = (s*46, 24, 107)
+        lead = [(s*41, 65, 126), (s*104, 68, 112), (s*99, 52, 166)]
+        m.sweep(curve([start, *lead], 14 if not q else 7),
+                circle(2.82, 8 if not q else 5), Y, EDGE)
+    if q == 0:
+        m.section("front louvres")
+        for h in range(82, 100, 3):
+            for s in (-1, 1):
+                m.box((s*58, 30.5, h), (13, 4, 1.1), EDGE)
+        for s in (-1, 1):
+            for h in (16, 26, 74):
+                m.round((s*58, 24, h), (s*58, 28.2, h), 1.4, Z, TIN, 7)
+        m.box((0, 38, 104.6), (89, 6, 2.7), TIN, .84)
 
 
 

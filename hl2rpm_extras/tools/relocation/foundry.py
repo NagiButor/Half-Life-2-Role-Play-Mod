@@ -26,6 +26,7 @@ SURFACES = {
     "enamel": ("models/props_c17/handrailmetal002a", "metal"),
     "newsprint": ("models/props_c17/paper01", "paper"),
     "dressing": ("metal/metalwall086a", "cloth"),
+    "armour": ("metal/metalcombine002", "metal"),
     "union": ("props/paperposter003b", "paper"),
     "herald": ("props/paperposter002b", "paper"),
     "bird": ("props/paperposter001b", "paper"),
@@ -54,6 +55,7 @@ PROFILES = {
     "dressing_case": ("metal", (236, 395), False),
     "field_tray": ("metal", (246, 414), False),
     "bill_column": ("metal", (532, 1410), True),
+    "register_arm": ("metal", (550, 1360), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -82,6 +84,7 @@ def files(keys):
             yield PREFIX + key + ext
     exclusive = {"newsprint": ("sorting_frame", "field_tray"),
                  "dressing": ("dressing_case", "field_tray"),
+                 "armour": ("register_arm",),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):

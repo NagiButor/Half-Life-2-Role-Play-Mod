@@ -16,6 +16,7 @@ from postvan import mail_van
 from terez import control, ramp
 from underpass import courts
 from tram_gardens import gardens
+from labour_exchange import FRONT as OFFICE, exchange
 from canal import feed_wires, substation
 from chemist import street as chemist_front, receiving_case
 from repair import repair
@@ -488,6 +489,7 @@ def streets(m):
         facade = Elevation(m, (x, y, WALK), face)
         facade.tenement(family, bays, floors, door=door, bay_width=width, depth=depth,
                         balcony=balconies, smoke=flues, shop_from=1 if shop else None,
+                        sealed_door=(x, y) == OFFICE,
                         # The two far bays meet the viaduct retaining
                         # walls. Drain into the open street at the other end.
                         drain=19 if x in (-1748, -1740, 1688) else bays*width-19)
@@ -638,6 +640,7 @@ def kiosk(m):
     m.entity("func_door", (x+99, y-90, WALK+49), targetname="sq_news_door",
              children=door, speed=75, lip=-2, wait=-1, dmg=0, movedir="0 90 0",
              spawnflags=32+256+2048+65536, locked_sound=2,
+             rpm_lock_level=25, rpm_lock_owner="c27_lev",
              noise1="doors/wood_move1.wav", noise2="doors/wood_stop1.wav")
     b(-87, 87, -11, 0, 0, 39, SEAM, world=True)
     b(-87, 87, -20, 15, 39, 43, TIMBER)
@@ -675,7 +678,12 @@ def kiosk(m):
         b(a, a+4, -143, -124, 0, 39, IRON)
     m.prop(casting("sorting_frame"), (x, y-143, WALK+43), solid=0,
            fademindist=530, fademaxdist=806)
-    b(-36, 36, -143, -128, 75, 93, e.front(fit("props/mailboxwood01a", 512, 128), TIMBER))
+    # The rack itself takes the use trace. There is no invisible button
+    # covering the window or the player path behind the counter.
+    boxes = m.brush((x-36, y-143, WALK+75), (x+36, y-128, WALK+93),
+                    e.front(fit("props/mailboxwood01a", 512, 128), TIMBER), 8)
+    m.entity("func_button", (x, y-135, WALK+84), targetname="sq_letter_boxes",
+             children=[boxes], spawnflags=1025, wait=.4, sounds=3)
     b(-38, 38, -143, -125, 93, 95, TIMBER)
     # Two little wall cabinets flank the case, not one shelf running
     # through the locked boxes or across the customer's pillow.
@@ -869,6 +877,7 @@ def station_square():
     repair(m, WALK, LANE)
     interchange(m, WALK)
     gardens(m, WALK)
+    exchange(m, WALK)
     lines(m)
     motor_car(m)
     shed(m, LANE)

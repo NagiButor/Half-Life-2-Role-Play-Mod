@@ -48,6 +48,8 @@ BELA = "c27_bela"
 RUN = "c27_cart"
 BOOK = "c27_book"
 RECEIPT = "c27_receipt"
+PIN = "bobby_pin"
+COUNTERFOIL = "c27_alterations"
 PAY = "c27_meal"
 MIRA = "c27_mira"
 IVO = "c27_ivo"
@@ -648,7 +650,8 @@ def evening_mail(p):
     stamp.title = en("The names on the back")
     stamp.desc = en("Bela needs the pump house stamp. Somebody has pencilled private addresses on the last page.")
     stamp.objectives = [
-        task("check", "Ask Lev at the newsstand about the addresses.", "cond", LEV, optional=True,
+        task("check", "Check the addresses with Lev or examine the sorting boxes inside his kiosk.",
+             "cond", "sq_letter_boxes", optional=True,
              checks=[is_set("sq_checked")]),
         task("settle", "Settle the count with Bela at the loading steps.", "cond", BELA,
              checks=[is_set("sq_paid")]),
@@ -665,9 +668,9 @@ def evening_mail(p):
     event(p, "sq_pickup", "when", flag("sq_found"), where=SQUARE, needs=[carrying(BOOK)])
     event(p, "sq_request", "when", flag("sq_hired"), action("quest_start", quest=RUN),
           where=SQUARE, needs=[is_set("sq_found"), is_set("sq_hired", False),
-                               is_set("sq_paid", False), action("alive", target=BELA)])
+                               is_set("sq_paid", False), is_set("sq_filed", False), action("alive", target=BELA)])
     event(p, "sq_attest", "when", take(PASS),
-          needs=[is_set("sq_paid"), carrying(PASS)])
+          needs=[carrying(PASS), {**is_set("sq_paid"), "or": True}, is_set("sq_filed")])
     event(p, "sq_stand_closed", "kill", flag("sq_no_vendor"), target=LEV)
 
 
@@ -677,22 +680,61 @@ def escape_conditions():
     return [is_set("sq_listed"), is_set("sq_alarm"), is_set("ls_confirm", False), is_set("ls_lost", False)]
 
 
+def loose_page(p, in_hand):
+    """The address sheet fits a slot in the back of the kiosk.
+
+    The empty perforations in a discarded receipt explain the sorting
+    system. A careful reader can work it out without finding that copy.
+    """
+    p.items.append(rpgdata.ItemDef(id=PIN, base="generic", category="misc",
+                   name=en("Hairpin"), desc=en("Black spring steel. Fits the small locks on street stalls."),
+                   weight=.01, value=1, model="models/props_lab/box01a.mdl", stackable=True))
+    p.items.append(rpgdata.ItemDef(id=COUNTERFOIL, base="note", category="note",
+                   name=en("Alterations receipt"), desc=en("A row of holes runs along the right edge."),
+                   text=en("WEST PARCELS     114\nTwo coats taken in. Pockets sewn shut as ordered.\n"
+                           "Issued to Civil Protection, Market post.\n\n"
+                           "On the reverse, in dressmaker's chalk\n"
+                           "Marta, you sent both halves back again. That's how they found the woman upstairs. "
+                           "Fold it over the edge of the brass boxes in the kiosk. Send in the stamp. "
+                           "Leave the names with the old letters."),
+                   weight=0., value=0, model="models/props_c17/paper01.mdl"))
+    # At the western end of the bench beside the tree guard, outside
+    # the footpath. A physical container, no owner and no restock timer.
+    place(p, SQUARE, 61, "container", (-477, -772, -33.4), -7, name="sq_alterations", add_to_saves=True,
+          model="models/props_c17/briefcase001a.mdl", display_name=en("Dressmaker's case"),
+          loot_items=[[PIN, 2], [COUNTERFOIL, 1]])
+    at = dict(where=SQUARE, target="sq_letter_boxes")
+    event(p, "sq_lip", "use", journal("Old brass boxes. The lip is worn sharp along one edge."),
+          needs=[carrying(BOOK, False), is_set("sq_torn", False), is_set("sq_paid", False)], **at)
+    event(p, "sq_match", "use", journal("[Intelligence 6] A scrap of chalk on the edge. You need a matching receipt."),
+          needs=[*in_hand, carrying(COUNTERFOIL, False), action("stat", name="int", op="<", value=6)],
+          once=False, **at)
+    event(p, "sq_split", "confirm_use", take(BOOK), give(RECEIPT), flag("sq_found"),
+          flag("sq_checked"), flag("sq_torn"), flag("sq_self_cut"),
+          journal("Only the stamped receipt goes back. The addresses are in the unclaimed mail."),
+          needs=[*in_hand, {**carrying(COUNTERFOIL), "or": True},
+                 action("stat", name="int", op=">=", value=6)],
+          prompt="Tear off the names and slip them into the unclaimed mail?", **at)
+
+
 def newsagent(p):
-    # Only the holder of Lev's invitation has a reason to use his back
-    # door. The cot marker and door are separate from the vendor's spot.
+    # Lockpicking gives physical access only. Losing permission to stay
+    # must not slam the door on a player already inside.
+    guest = [is_set("sq_cot"), is_set("attacked."+LEV, False),
+             is_set("theft."+LEV, False), is_set("sq_no_vendor", False)]
     place(p, SQUARE, 32, "marker", (-426, -327, -30), 0, name="sq_news_cot", kind="rest",
-          conditions=[is_set("sq_cot")])
-    event(p, "sq_night", "rest", flag("sq_slept"), where=SQUARE, target="sq_news_cot")
-    event(p, "sq_latch", "when", fire("sq_news_door", "Unlock"),
-          where=SQUARE, needs=[is_set("sq_cot")])
+          conditions=guest)
+    event(p, "sq_night", "rest", flag("sq_slept"), where=SQUARE, target="sq_news_cot", needs=guest)
+    event(p, "sq_latch", "when", fire("sq_news_door", "Unlock"), where=SQUARE, needs=guest)
     event(p, "sq_return", "map_enter", fire("sq_news_door", "Unlock"),
-          where=SQUARE, needs=[is_set("sq_cot")], once=False)
+          where=SQUARE, needs=guest, once=False)
     fresh = [is_set("sq_told", False), is_set("sq_lost", False)]
     # Old saves set sq_told on bad news too. Only good news also granted
     # shelter. An amended record must allow one correction, never two rewards.
     arrived = [is_set("sq_arrived"), is_set("sq_lost", False),
                {**is_set("sq_told", False), "or": True}, is_set("sq_cot", False)]
     in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
+    loose_page(p, in_hand)
     warn = [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_confirm", False),
             is_set("ls_lost", False)]
     def show():
@@ -802,6 +844,8 @@ def foreman(p):
     owed = [is_set("sq_paid", False)]
     whole = [*owed, carrying(BOOK), is_set("sq_torn", False)]
     cut = [*owed, carrying(RECEIPT), is_set("sq_torn")]
+    credit = [is_set("sq_self_cut", False), is_set("sq_no_vendor", False)]
+    detached = [{**is_set("sq_self_cut"), "or": True}, is_set("sq_no_vendor")]
     def offer():
         return choice("I'll look for it.", 12, needs=looking,
                       apply=[flag("sq_hired"), action("quest_start", quest=RUN)])
@@ -839,10 +883,18 @@ def foreman(p):
                           apply=[*close(BOOK, "sq_listed"), reputation(CONTROL, 2), reputation(RESIDENTS, -4)]),
                    choice("[Keep book] I haven't finished reading.", 26)),
               line(22, "All I need's the stamp. Now where's the rest of the book?",
-                   choice("[Hand over receipt] Lev needed the addresses.", 23, needs=[*cut, is_set("sq_cancelled", False)],
+                   choice("[Hand over receipt] Lev needed the addresses.", 23,
+                          needs=[*cut, *credit, is_set("sq_cancelled", False)],
                           apply=[*close(RECEIPT, "sq_spared"), reputation(RESIDENTS, 1)]),
-                   choice("[Hand over receipt] Lev needed the addresses.", 31, needs=[*cut, is_set("sq_cancelled")],
+                   choice("[Hand over receipt] Lev needed the addresses.", 31,
+                          needs=[*cut, *credit, is_set("sq_cancelled")],
                           apply=[*close(RECEIPT, "sq_spared"), reputation(RESIDENTS, 1)]),
+                   choice("[Hand over receipt] You asked for the stamp. There it is.", 27,
+                          needs=[*cut, *detached, is_set("sq_cancelled", False)],
+                          apply=close(RECEIPT, "sq_spared")),
+                   choice("[Hand over receipt] You asked for the stamp. There it is.", 31,
+                          needs=[*cut, *detached, is_set("sq_cancelled")],
+                          apply=close(RECEIPT, "sq_spared")),
                    choice("[Keep receipt] Give me a minute.", 26)),
               line(23, "Well, you can tell him he owes me one. Here's your share. There's room in the van if you need it.", choice("Where do we eat?", 24), choice("Thanks, Bela.")),
               line(24, "Take your ticket to the canteen across the canal. Tell them you're with me. Don't go back for seconds."),

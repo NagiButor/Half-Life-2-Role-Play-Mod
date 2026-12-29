@@ -20,6 +20,17 @@ def buildings():
 
 
 class Workshop(unittest.TestCase):
+    def test_pocket_door_and_letter_boxes(self):
+        m = District()
+        square.kiosk(m)
+        gate, = [s for s in m.entities if '"targetname" "sq_news_door"' in s]
+        self.assertIn('"rpm_lock_level" "25"', gate)
+        self.assertIn('"rpm_lock_owner" "c27_lev"', gate)
+        rack, = [s for s in m.entities if '"targetname" "sq_letter_boxes"' in s]
+        self.assertIn('"classname" "func_button"', rack)
+        self.assertIn('props/mailboxwood01a', rack.lower())
+        self.assertEqual(rack.count('solid\n'), 1)
+
     def test_inlays_are_a_partition_not_an_overlay(self):
         from unittest.mock import Mock
         m = Mock()

@@ -124,6 +124,22 @@ class Geometry(unittest.TestCase):
             for y, z in ((-1854, 459), (-1692, 346)):
                 t = (y-a[1])/(b[1]-a[1])
                 self.assertGreater(a[2]+t*(b[2]-a[2])-drop, z+8)
+        # The municipal public address lines pass over the live overhead
+        # at both crossings. Allow a full metre of clearance even when
+        # all spare length is concentrated at one point.
+        for i in range(2):
+            feed, end_pin = f"sq_riser_{i}", f"sq_dispatch_{i}"
+            self.assertEqual(ropes[feed]["NextKey"], end_pin)
+            a, b = end(feed), end(end_pin)
+            self.assertEqual(b[:2], (505, -584))
+            length = math.dist(a, b)
+            slack = float(ropes[feed]["Slack"])
+            sag = .5 * math.sqrt((length + slack)**2 - length**2)
+            drop = sag * math.hypot(1, (b[2]-a[2])/(b[1]-a[1]))
+            for wire in ("sq_b2_1", "sq_b2_2"):
+                _, y, z = end(wire)
+                t = (y-a[1]) / (b[1]-a[1])
+                self.assertGreater(a[2]+t*(b[2]-a[2])-drop, z+40)
         self.assertEqual(ropes["sq_stay_0"]["NextKey"], "sq_traction")
         a, b = end("sq_stay_0"), end("sq_traction")
         t = (260-a[0])/(b[0]-a[0])

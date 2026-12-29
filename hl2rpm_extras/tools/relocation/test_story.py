@@ -277,6 +277,67 @@ class Transfer(unittest.TestCase):
         return [r for r in self.p.maps[west.SQUARE].refs if r.type == "marker"
                 and r.kind == "rest" and logic.eval_conds(r.conditions, self.s)]
 
+    def test_mail_at_a_closed_kiosk(self):
+        # Find the book and use the rack even before speaking to the foreman.
+        self.s.map = west.SQUARE
+        case, = [r for r in self.p.maps[west.SQUARE].refs if r.name == "sq_alterations"]
+        self.assertEqual((case.type, dict(case.loot_items)),
+                         ("container", {west.PIN: 2, west.COUNTERFOIL: 1}))
+        self.assertFalse(self.p.item(west.PIN).quest)
+        self.assertTrue(self.p.item(west.PIN).stackable)
+        self.assertTrue(self.fire("sq_stand_closed"))
+        self.assertFalse(self.fire("sq_split", True))
+        self.s.items[west.BOOK] = 1
+        self.s.stats["int"] = 5
+        self.assertTrue(self.fire("sq_match"))
+        self.assertFalse(self.fire("sq_split", True))
+        self.s.items[west.COUNTERFOIL] = 1
+        self.assertFalse(self.fire("sq_match"))
+        self.assertFalse(self.fire("sq_split"))
+        self.assertEqual(self.s.items[west.BOOK], 1)
+        self.assertTrue(self.fire("sq_split", True))
+        self.assertFalse(self.fire("sq_split", True))
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.assertTrue({"sq_self_cut", "sq_checked", "sq_torn", "sq_found"} <= self.s.flags)
+        self.assertTrue(self.fire("sq_request"))
+        self.choose(west.BELA, 0, 22)
+        self.assertEqual([o.next for o in self.replies(west.BELA, 22)], [27, 26])
+        self.choose(west.BELA, 22, 27)
+        self.assertNotIn("sq_listed", self.s.flags)
+        self.assertIn("sq_spared", self.s.flags)
+        self.assertEqual(self.s.items[west.PAY], 1)
+        self.assertEqual(self.s.items[west.RECEIPT], 0)
+        self.assertNotIn(22, [o.next for o in self.replies(west.BELA, 0)])
+        self.assertFalse(self.find_cot())
+
+    def test_read_perforations_without_a_template(self):
+        self.s.map = west.SQUARE
+        self.s.stats["int"] = 6
+        self.s.items[west.BOOK] = 1
+        self.s.flags.add("sq_cancelled")
+        self.assertFalse(self.fire("sq_match"))
+        self.assertTrue(self.fire("sq_split", True))
+        self.assertEqual([o.next for o in self.replies(west.BELA, 22)], [31, 26])
+        self.choose(west.BELA, 22, 31)
+        self.assertIn("sq_paid", self.s.flags)
+        self.assertFalse(self.fire("sq_split", True))
+
+    def test_invalid_invitation_and_death_between_handovers(self):
+        self.s.map = west.SQUARE
+        self.s.flags.add("sq_cot")
+        self.assertTrue(self.find_cot())
+        for reason in ("theft."+west.LEV, "attacked."+west.LEV, "sq_no_vendor"):
+            self.s.flags.add(reason)
+            self.assertFalse(self.find_cot())
+            self.assertFalse(self.fire("sq_return"))
+            self.assertFalse(self.fire("sq_night"))
+            self.s.flags.remove(reason)
+        self.s.items[west.RECEIPT] = 1
+        self.s.flags.add("sq_torn")
+        self.assertEqual([o.next for o in self.replies(west.BELA, 22)], [23, 26])
+        self.assertTrue(self.fire("sq_stand_closed"))
+        self.assertEqual([o.next for o in self.replies(west.BELA, 22)], [27, 26])
+
     def test_locked_without_an_invitation(self):
         self.s.map = west.SQUARE
         self.assertFalse(self.find_cot())
@@ -1638,6 +1699,114 @@ class Transfer(unittest.TestCase):
             self.assertTrue(self.fire("tr_reach_"+stop))
         self.assertEqual(self.greeting_ids(rail.PALI), [13])
         self.assertTrue(self.fire("tr_cab_here"))
+
+    def public_window(self):
+        from work_register import REGISTER
+        return {e.key: e for e in self.p.terminal(REGISTER).entries if logic.eval_conds(e.conditions, self.s)}
+
+    def use_window(self, key):
+        e = self.public_window()[key]
+        self.assertEqual(e.kind(), "action")
+        self.assertTrue(e.once)
+        logic.run_actions(e.actions, self.s, self.p)
+        self.assertNotIn(key, self.public_window())
+
+    def missing_foreman(self):
+        self.s.map = west.SQUARE
+        self.s.items[west.BOOK] = 1
+        self.s.items[west.PASS] = 1
+        self.assertTrue(self.fire("sq_pickup"))
+        self.assertFalse(self.fire("sq_fallback"))
+        self.assertNotIn("11", self.public_window())
+        self.s.dead.add(west.BELA)
+        self.assertFalse(self.fire("sq_request"))
+        self.assertTrue(self.fire("sq_fallback"))
+        self.assertFalse(self.fire("sq_fallback"))
+        self.assertIn("9", self.public_window())
+        self.assertIn("11", self.public_window())
+        self.assertNotIn("10", self.public_window())
+
+    def test_return_only_the_stamp_after_losing_the_foreman(self):
+        self.missing_foreman()
+        self.s.stats["int"] = 6
+        self.assertTrue(self.fire("sq_split", True))
+        self.assertNotIn("11", self.public_window())
+        self.use_window("10")
+        self.assertEqual(self.s.items[west.RECEIPT], 0)
+        self.assertTrue(self.fire("sq_attest"))
+        self.assertEqual(self.s.items[west.PASS], 0)
+        self.assertEqual(set(self.public_window()), {"5", "12"})
+        self.assertFalse(self.s.flags.intersection({"sq_paid", "sq_spared", "sq_listed"}))
+        self.assertNotIn(west.PAY, self.s.items)
+        self.assertEqual(self.s.faction_rep[west.PORTERS], 1)
+        self.assertTrue(self.fire("ls_lead_sq_found"))
+        self.assertEqual(self.s.quests[west.LOOP][0], "active")
+
+    def test_turn_over_whole_book_without_the_foreman(self):
+        self.missing_foreman()
+        self.use_window("11")
+        self.assertTrue({"sq_listed", "sq_filed"} <= self.s.flags)
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.assertFalse(self.fire("sq_split", True))
+        self.assertNotIn(west.PAY, self.s.items)
+        self.assertEqual(self.s.faction_rep[west.CONTROL], 2)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], -4)
+        self.assertNotIn("6", self.public_window())
+        self.assertNotIn("10", self.public_window())
+        self.assertTrue(self.fire("ls_lead_sq_found"))
+
+    def test_substitute_needs_an_unused_chit_and_a_live_fitter(self):
+        self.s.map = west.SQUARE
+        self.assertEqual(set(self.public_window()), {"1", "5"})
+        self.s.items[west.PASS] = 1
+        self.assertNotIn("2", self.public_window())
+        self.meet_fitter()
+        for conflict in ("tr_dead", "tr_decided", "tr_broken", "sq_paid"):
+            self.s.flags.add(conflict)
+            self.assertNotIn("2", self.public_window())
+            self.s.flags.remove(conflict)
+        self.s.faction_rep[west.CONTROL] = -10
+        self.assertEqual(set(self.public_window()), {"1", "5", "8"})
+        self.s.faction_rep[west.CONTROL] = -9
+        self.assertIn(14, [o.next for o in self.replies(west.BELA, 0)])
+        self.use_window("2")
+        self.assertEqual(self.s.items[west.PASS], 0)
+        self.assertNotIn(14, [o.next for o in self.replies(west.BELA, 0)])
+        self.assertIn(10, [o.next for o in self.replies(west.BELA, 0)])
+        self.assertTrue({"tr_pass", "tr_go", "tr_reassigned", "tr_decided"} <= self.s.flags)
+        self.assertEqual(set(self.public_window()), {"3", "5"})
+        self.assertTrue(self.fire("tr_shunt"))
+        self.assertFalse(self.fire("tr_resume"))
+        self.assertFalse(self.fire("tr_photo"))
+        self.board()
+        self.assertFalse(self.fire("tr_shunt"))
+        self.assertTrue(self.fire("tr_resume"))
+        self.assertFalse(self.fire("tr_resume"))
+        self.assertEqual(self.s.faction_rep[west.CONTROL], -9)
+
+    def test_supplement_follows_a_completed_report_and_has_one_receipt(self):
+        self.s.map = west.SQUARE
+        self.s.flags.add("tr_report")
+        self.s.faction_rep[west.CONTROL] = 1
+        self.assertNotIn("6", self.public_window())
+        for report in ("ls_confirm", "tr_held"):
+            self.s.flags.add(report)
+            self.s.faction_rep[west.CONTROL] = 0
+            self.assertNotIn("6", self.public_window())
+            self.s.faction_rep[west.CONTROL] = 1
+            self.assertIn("6", self.public_window())
+            self.s.flags.remove(report)
+        self.s.flags.add("ls_confirm")
+        self.use_window("6")
+        self.assertEqual(self.s.items[west.STUB], 1)
+        self.s.map = west.LANDING
+        self.choose(west.HANA, 0, 10)
+        self.choose(west.HANA, 10, 11)
+        self.assertEqual(self.s.items[west.STUB], 0)
+        self.assertEqual(self.s.items[west.SOUP], 1)
+        self.s.map = west.SQUARE
+        self.s.flags.add("tr_held")
+        self.assertEqual(set(self.public_window()), {"1", "7"})
 
     def test_new_residents_have_persistent_identities(self):
         refs = self.p.maps[west.SQUARE].refs

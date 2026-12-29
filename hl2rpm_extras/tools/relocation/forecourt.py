@@ -10,6 +10,7 @@ from architecture import SKY, Surface, fit, sides
 from facades import Elevation, FAMILIES, bay, BT, SEAM, TIN, COPPER
 from interchange import HUB, EDGE, PIERS
 from tram_gardens import silhouettes
+from labour_exchange import FRONT as OFFICE, exchange
 from railway import BASE, CONC, IRON, NAVY, SLABS, STEEL, WHITE, ZINC
 
 STEP = 1056
@@ -71,7 +72,10 @@ def background(m, offset):
                 surf = bay(pattern, width, height, hi-lo)
                 e.band(lo*pitch, hi*pitch, 0, 4, bottom, top, e.front(surf, BT+wall), 40)
         strip(0, door, 0, 145, foot)
-        strip(door, door+1, 0, 145, entrance)
+        if (x, y) == OFFICE:
+            e.band(door*pitch, (door+1)*pitch, 0, 4, 0, 145, "metal/metalcombine001", 32)
+        else:
+            strip(door, door+1, 0, 145, entrance)
         strip(door+1, n, 0, 145, foot)
         e.band(0, w, 0, 16, 145, 160, trim, 40)
         strip(0, n, 160, 298, first)
@@ -166,3 +170,4 @@ def seen_from_hall(m, entry):
     island(m, offset)
     silhouettes(m, WALK, offset, distant=True)
     background(m, offset)
+    exchange(m, WALK, offset, distant=True)

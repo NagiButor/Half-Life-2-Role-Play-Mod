@@ -130,7 +130,7 @@ class Elevation:
                                               mid-6, mid+6, STONE))
 
     def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=(),
-                 shop_from=None, drain=None):
+                 shop_from=None, drain=None, sealed_door=False):
         """One plot with a unique stair, service frontage and street number.
 
         The VMTs here are Valve's matched component sets, each has its
@@ -154,11 +154,14 @@ class Elevation:
             l, r = lo+7, hi-7
             if shop_from is None or i < shop_from:
                 if i == door:
-                    b(l, r, 0, 4, 0, 145, self.front(bay(entrance), BT+wall))
+                    # The labour office has been sealed behind a steel plate.
+                    # Preserve the head moulding above the newer reader.
+                    panel = "metal/metalcombine001" if sealed_door else bay(entrance)
+                    b(l, r, 0, 4, 0, 145, self.front(panel, BT+wall))
                     b(l-5, r+5, 0, 22, 119, 124, trim)
                     b(l-4, r+4, 0, 27, 124, 128, STEEL)
                     for x in (l+9, r-9):
-                        b(x-3, x+3, 0, 18, 106, 119, IRON)
+                        b(x-3, x+3, 0, 18, 111 if sealed_door else 106, 119, IRON)
                     b(l-2, r+2, 0, 26, 0, 5, ASHLAR)
                 else:
                     b(lo, hi, 0, 4, 0, 145, self.front(bay(foot), BT+wall))

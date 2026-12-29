@@ -32,11 +32,11 @@ def other_rail(p):
     stage = model.Stage()
     stage.title = en("A borrowed number")
     stage.desc = en("The camera follows faces. Let it photograph you on the track nearest the station "
-                    "or speak to Civil Protection at the kerb. Pali wants to get back to the red tram.")
+                    "or speak to Civil Protection at the kerb. A mail chit can be transferred at the public window opposite the stop.")
     stage.objectives = [
-        task("release", "Draw the camera to the station side or speak to the unit at Market.",
+        task("release", "Decide what to do about Pali's borrowed number.",
              "cond", EYE, checks=[is_set("tr_decided")]),
-        task("end", "Follow Pali to the tram or wait for him at the post.", "cond", PALI, checks=[is_set("tr_done")]),
+        task("end", "Meet Pali on tram 412 or wait for him at the post.", "cond", PALI, checks=[is_set("tr_done")]),
     ]
     stage.final = True
     q.stages = [stage]
@@ -230,6 +230,9 @@ def other_rail(p):
     def permit():
         return [*release("pass"), fire(EYE, "Disable"),
                 journal("One man cleared. The eye will go back on as soon as he's past the post.")]
+
+    from work_register import exchange_register
+    exchange_register(p, open_choice, permit)
 
     actor(p, POST, "Civil Protection", CONTROL, "police",
           [(SQUARE, 53, UNIT, -106, [])],
