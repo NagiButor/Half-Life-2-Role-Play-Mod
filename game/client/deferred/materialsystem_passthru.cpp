@@ -20,6 +20,7 @@
 #include "materialsystem_passthru.h"
 #include "deferred_map_lighting.h"
 #include "mapentities_shared.h"
+#include "deferred/deferred_map_mode.h"
 #include "weather/c_weather_system.h"
 #include "weather/env_weather.h"
 #include "materialsystem/imaterialvar.h"
@@ -999,8 +1000,7 @@ static void DetectMapLighting()
 				&& ReadBspLumpSafe( file, size, header, LUMP_ENTITIES, entities ) && entities.Count() )
 			{
 				entities.AddToTail( '\0' );
-				bUseBake = !V_stristr( entities.Base(), "\"light_deferred\"" )
-					&& !V_stristr( entities.Base(), "\"light_deferred_spot\"" );
+				bUseBake = !DeferredMapOwnsLocalLighting( entities.Base() );
 				if ( bUseBake && ( hasDaylight || ( hasOpening && hasHelper ) ) )
 					CollectDaylightPanes( file, size, header, names, entities.Base() );
 				const char *end = Q_strstr( entities.Base(), "\n}" );

@@ -34,6 +34,26 @@ ten BSPs in `maps`, the matching server DLL and the generated catalog
 `scripts/meridian_cells.txt` together. Avoid testing a save made with
 other revisions of the maps or scripts.
 
+## Lighting the checkpoint
+
+West Square uses `"_meridian_hybrid" "1"` on worldspawn. In Hammer, add
+the key to Map Properties with SmartEdit off for a mixed-light map. This
+keeps the existing VRAD lightmaps, generated sunlight and timecycle while
+allowing supplemental `light_deferred` or `light_deferred_spot` fixtures.
+A fully authored deferred map without the key still owns its lighting.
+Avoid placing a live duplicate on top of a baked light with the same aim.
+
+On West Square, the lamps light the masonry and the short live cones rake
+the steel. Walk the tracks towards the green camera at 23:30, then cross
+towards Pali. Check for two named lamps (`sq_inspection_line`,
+`sq_inspection_booth`), readable faces, shadows on both sides of the booth
+and a visible camera LED. Use `r_deferred_dump_lights` and the VRAD map log.
+Repeat after saving and revisiting the map through the chemist. At 10:42
+the sky and cast shadows must change, and the inspection lights stay on.
+
+See [inventory and district save checks](inventory-check.md) for the MP7,
+loose ammunition, grenades and the launcher.
+
 ## Reflections and indirect light
 
 Build the VMFs above with `--quality final` for this pass. Close the client

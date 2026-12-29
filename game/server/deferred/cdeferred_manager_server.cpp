@@ -2,6 +2,7 @@
 #include "cbase.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_verbose.h"
+#include "deferred/deferred_map_mode.h"
 #include "deferred/skybox_presets.h"
 #include "timecycle/env_timecycle.h"
 #include "weather/env_weather.h"
@@ -823,10 +824,9 @@ void CDeferredManagerServer::LevelInitPreEntity()
 
 	const char* entStr = engine->GetMapEntitiesString();
 
-	// HL2RPM: a map lit for the deferred renderer by hand (light_deferred) keeps its lights.
-	// Otherwise the classic lamps are converted even if the map has its own global light
-	// (such maps used to stay dark wherever the lamps were: only the sun was deferred).
-	if ( V_stristr( entStr, "\"light_deferred\"" ) || V_stristr( entStr, "\"light_deferred_spot\"" ) )
+	// An authored local light normally means the map supplies its entire rig.
+	// Mixed maps retain the classic sun and lamps alongside the hand-placed lights.
+	if ( DeferredMapOwnsLocalLighting( entStr ) )
 	{
 		if ( DeferredVerboseLevel() >= 1 )
 			DevMsg( "CDeferredManagerServer: map has light_deferred / light_deferred_spot entities, skipping auto-conversion.\n" );

@@ -100,8 +100,11 @@ class BSP:
             raise ValueError("Not a fresh VRAD source map")
         if re.search(rb'(?i)"style"\s*"6[23]"', text):
             raise ValueError("Styles 62 and 63 must be free")
-        if re.search(rb'(?i)"classname"\s*"light_deferred(?:_spot)?"', text):
-            raise ValueError("This tool expects classic VRAD lights")
+        world = ENTITY.match(text)
+        mixed = (world and re.search(rb'(?im)^[ \t]*"classname"[ \t]+"worldspawn"[ \t]*\r?$', world[0])
+                 and re.search(rb'(?m)^[ \t]*"_meridian_hybrid"[ \t]+"1"[ \t]*\r?$', world[0]))
+        if not mixed and re.search(rb'(?i)"classname"\s*"light_deferred(?:_spot)?"', text):
+            raise ValueError("This tool expects classic VRAD lights or a mixed-light worldspawn")
         self.blocks[0] = text.replace(b"{", b"{\n" + TAG, 1)
 
     def layers(self):

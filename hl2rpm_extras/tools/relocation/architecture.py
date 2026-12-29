@@ -297,6 +297,8 @@ class District(Level):
         # even when a passage is narrower or a node has moved. Use a stable,
         # positive revision that survives tools parsing numbers as float32.
         payload = "\n".join((self.sky, *self.solids, *self.entities))
+        if self.mixed_lights:
+            payload += '\n"_meridian_hybrid" "1"'
         revision = (zlib.crc32(payload.encode("ascii")) & 0xFFFFFF) or 1
         super().write(path, revision=revision)
         return {"revision": revision, "world": len(self.solids), "detail": self.detail_count, "entities": len(self.entities),

@@ -8,6 +8,41 @@ ARMOUR = "metal/metalcombine002"
 COMBINE = "props_combine/"
 
 
+def inspection_lights(m):
+    # Steel outriggers on the pivot housings, above the moving leaves.
+    # Light the passenger queue more strongly than the sealed lane. From
+    # the tram stop the camera LED must read separately from both lamps.
+    t = m.trim
+    for x, y, half, foot in ((1946, -1013, 18, 120), (1922, -1498, 29, 126)):
+        t((x-half-6, y-half, foot-8), (2042, y+half, foot), ARMOUR, 16)
+        t((x-half-7, y-half-1, foot-8), (x-half+4, y+half+1, foot-3), ALIEN, 16)
+        for edge in (y-half+5, y+half-5):
+            m.girder("xz", (x+9, foot-11), (2044, foot-65), edge-3, edge+3, 9, ARMOUR)
+        t((2032, y-half, foot-73), (2045, y+half, foot-56), ALIEN)
+    # The two stock models have different pivots, at 3 and 20 units
+    # above the soles of their feet respectively.
+    m.prop(COMBINE+"combine_light001a", (1946, -1013, 123), 12, solid=0)
+    m.prop(COMBINE+"combine_light001b", (1922, -1498, 146), -13, solid=0)
+    blue = (160, 210, 242)
+    m.lamp((1892, -1027, 125), blue, 78, 253)
+    m.lamp((1847, -1474, 121), blue, 89, 265)
+    # The VRAD pool on the masonry is the fill. Aim the live cones
+    # inwards along the two armoured leaves, away from the flats.
+    m.mixed_lights = True
+    for side, at, aim, strength, fill, radius, inner, outer in (
+            ("line", (1840, -1032, 139), "48 -37 0", 173, 51, 340, 74, 117),
+            ("booth", (1822, -1451, 144), "51 38 0", 180, 54, 333, 75, 111)):
+        m.entity("light_deferred", at, targetname="sq_inspection_"+side,
+                 angles=aim, light_type=1, spawnflags=3, autoshadow=1,
+                 diffuse=f"164 207 245 {strength}", ambient=f"162 209 247 {fill}",
+                 radius=radius, power=2, spot_cone_inner=inner, spot_cone_outer=outer,
+                 vis_dist=940, vis_range=360, shadow_dist=780, shadow_range=192)
+    m.entity("light_spot", (1895, -1033, 141), angles="0 192 0", pitch=-31,
+             _inner_cone=17, _cone=40, _exponent=1,
+             _light="167 211 241 535", _lightHDR="-1 -1 -1 1", _lightscaleHDR=1,
+             _quadratic_attn=1, _linear_attn=0, _constant_attn=0, _distance=597)
+
+
 def throat(m, lane):
     """A piece of the inner wall has sheared through the Market route."""
     # Old track disappears on the other side of the guard house. The
@@ -31,6 +66,7 @@ def throat(m, lane):
         t((2037, y-43, h-26), (2136, y+43, h-4), IRON)
         m.girder("xz", (1928, lane+20), (2049, h-32), y-21, y+21, 41, ARMOUR)
         m.girder("xz", (1911, lane+8), (2032, h-45), y-12, y+12, 9, ALIEN)
+    inspection_lights(m)
     # West-facing booth. One paired barrier spans each former traffic lane.
     m.prop(COMBINE+"combine_booth_med01a", (1948, -1360, lane+5), 180)
     for slot, model in ((-1040, "02b"), (-1168, "02a")):

@@ -22,6 +22,7 @@ class Level:
     def __init__(self, sky="sky_day01_01"):
         self.ids = count(2)
         self.sky = sky
+        self.mixed_lights = False
         self.solids = []
         self.entities = []
 
@@ -85,5 +86,6 @@ class Level:
                          mapversion=revision, formatversion=100, prefab=0))
         world = section("world", dict(id=1, classname="worldspawn", mapversion=revision,
                         skyname=self.sky, detailvbsp="detail.vbsp",
-                        detailmaterial="detail/detailsprites"), self.solids)
+                        detailmaterial="detail/detailsprites",
+                        **({"_meridian_hybrid": 1} if self.mixed_lights else {})), self.solids)
         path.write_text("\n".join([header, world, *self.entities, ""]), encoding="ascii")
