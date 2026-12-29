@@ -1,0 +1,270 @@
+"""Audit rendered brush polygons in uncompressed Source BSP v20/v21 files.
+
+Run on *the packaged map*. VBSP clips or removes many overlapping VMF
+brushes, while separate brush entities can still have competing faces.
+These are spatial candidates. Dynamic models are at rest. Check their
+I/O states and verify visibility from a player camera before fixing.
+
+Requires Shapely 2 and numpy. No game or texture mounts needed.
+"""
+from __future__ import annotations
+
+from argparse import ArgumentParser
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+import json
+from math import isfinite
+from pathlib import Path
+import re
+import struct
+
+
+def dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+@dataclass(slots=True)
+class Face:
+    index: int
+    model: str
+    mat: str
+    normal: tuple
+    depth: float
+    verts: list
+    uv: tuple
+    size: tuple
+    source: int = -1
+
+    def describe(self):
+        return [self.index, self.model, self.mat, self.source]
+
+    def at(self, point):
+        return (dot(self.uv[:3], point)+self.uv[3],
+                dot(self.uv[4:7], point)+self.uv[7])
+
+
+class Map:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = path.read_bytes()
+        ident, version = struct.unpack_from("<4si", self.data)
+        if ident != b"VBSP" or version not in (20, 21):
+            raise ValueError(f"{path}: expected a Source v20/v21 BSP")
+        self.entities = {}
+        for block in bytes(self.read(0)).decode("latin1").split("}"):
+            e = dict(re.findall(r'"([^"]*)"\s*"([^"]*)"', block))
+            if e.get("model", "").startswith("*"):
+                self.entities[e["model"]] = e
+        self.names = bytes(self.read(43))
+        self.tbl = [i for i, in self.rows(44, "i")]
+        self.tex = [(self.string(idx).lower(), (w, h)) for idx, w, h in self.rows(2, "12xiii8x")]
+        self.info = list(self.rows(6, "16fii"))
+        self.v = list(self.rows(3, "3f"))
+        self.edges = list(self.rows(12, "2H"))
+        self.surf = [item for item, in self.rows(13, "i")]
+        self.planes = list(self.rows(1, "4f4x"))
+        self.models = list(self.rows(14, "9f3i"))
+
+    def string(self, idx):
+        offset = self.tbl[idx]
+        return self.names[offset:self.names.index(b"\0", offset)].decode("latin1")
+
+    def read(self, index):
+        a, n, ver, cc = struct.unpack_from("<4i", self.data, 8 + 16*index)
+        if a < 0 or n < 0 or a+n > len(self.data) or cc != 0:
+            raise ValueError(f"{self.path}: invalid or compressed lump {index}")
+        return memoryview(self.data)[a:a+n]
+
+    def rows(self, index, fmt):
+        return struct.iter_unpack("<"+fmt, self.read(index))
+
+    def irradiance(self, index, hdr=True):
+        """Read the primary style, flat part of a ColorRGBExp32 face lightmap.
+
+        Use max RGB for the test of absent light. Indirect light is not
+        required on every luxel of a recessed edge or sill.
+        """
+        faces = (self.read(58) if hdr else None) or self.read(7)
+        light = self.read(53 if hdr else 8)
+        base = index*56
+        offset, = struct.unpack_from("<i", faces, base+20)
+        x, y = struct.unpack_from("<ii", faces, base+36)
+        if offset == -1:
+            return
+        end = offset+4*(x+1)*(y+1)
+        if offset < 0 or min(x, y) < 0 or end > len(light):
+            raise ValueError(f"Invalid lightmap for face {index} in {self.path}")
+        for r, g, b, power in struct.iter_unpack("<BBBb", light[offset:end]):
+            yield max(r, g, b) * (2.0 ** power)
+
+    def faces(self, hdr=False):
+        lump = self.read(58 if hdr else 7)
+        if hdr and not lump:
+            lump = self.read(7)
+        for mi, model in enumerate(self.models):
+            key = f"*{mi}"
+            ent = self.entities.get(key, {})
+            origin = tuple(map(float, ent.get("origin", "0 0 0").split()))
+            name = "world" if mi == 0 else key+":"+ent.get("targetname", ent.get("classname", "?"))
+            first, num = model[-2:]
+            if first < 0 or num < 0 or (first+num)*56 > len(lump):
+                raise ValueError(f"Invalid face range in {name}")
+            for i in range(first, first+num):
+                plane, _, start, count, tex, disp = struct.unpack_from("<HBxihhh", lump, i*56)
+                if count < 3 or tex < 0 or disp >= 0:
+                    continue
+                info = self.info[tex]
+                # sky2d, sky, nodraw and skip are not painted architectural surfaces.
+                if info[16] & (2 | 4 | 128 | 512) or info[17] < 0:
+                    continue
+                mat, size = self.tex[info[17]]
+                if mat.startswith("tools/") or ent.get("classname", "").startswith("trigger_"):
+                    continue
+                # BSPZIP can give the same source material different names for
+                # neighbouring local cubemaps. UV coordinates still have to match.
+                mat = re.sub(r"^maps/[^/]+/(.+)_-?\d+_-?\d+_-?\d+$", r"\1", mat)
+                n = self.planes[plane]
+                # SDK VBSP stores the already oriented plane index. dface.side
+                # describes its side of the splitting plane, not a second flip.
+                normal = n[:3]
+                depth = n[3] + dot(normal, origin)
+                verts = [self.v[self.edges[abs(e)][e < 0]] for e in self.surf[start:start+count]]
+                if not all(isfinite(t) for v in verts for t in v):
+                    raise ValueError(f"Invalid face {i}")
+                uv = list(info[:8])
+                if any(origin):
+                    verts = [tuple(a+b for a, b in zip(v, origin)) for v in verts]
+                    uv[3] -= dot(uv[:3], origin)
+                    uv[7] -= dot(uv[4:7], origin)
+                source = struct.unpack_from("<i", lump, i*56+44)[0]
+                yield Face(i, name, mat, normal, depth, verts, tuple(uv), size, source)
+
+def axis(n):
+    return max(range(3), key=lambda i: abs(n[i]))
+
+
+def project(f):
+    from shapely import Polygon
+    k = axis(f.normal)
+    return Polygon([(v[(k+1) % 3], v[(k+2) % 3]) for v in f.verts])
+
+
+def lift(f, uv):
+    k = axis(f.normal)
+    p = [0., 0., 0.]
+    p[(k+1) % 3], p[(k+2) % 3] = uv
+    p[k] = (f.depth - dot(f.normal, p)) / f.normal[k]
+    return p
+
+
+def texture_jump(a, b, line):
+    if a.mat != b.mat or a.uv == b.uv or min(a.size) <= 0:
+        return 0.
+    # Interior samples distinguish a different repeat count even when
+    # the two ends happen to land on the same texel.
+    error = 0.
+    for t in (0., .38197, 1.):
+        pt = lift(a, line.interpolate(t, normalized=True).coords[0])
+        for x, y, n in zip(a.at(pt), b.at(pt), a.size):
+            error = max(error, abs((x-y+n/2) % n - n/2))
+    return error
+
+
+def audit(faces, gap=.26, min_area=.04):
+    """Compare like-facing polygons including oblique surfaces.
+
+    Centred low intervals are scanned on a sorted depth array, independent
+    of the axis used for polygon intersection. Opposing faces at the seam
+    between two volumes cannot both be front facing.
+    """
+    from shapely import STRtree
+    groups = defaultdict(list)
+    for f in faces:
+        groups[tuple(round(c, 4) for c in f.normal)].append(f)
+    issues = []
+    for group in groups.values():
+        group.sort(key=lambda f: f.depth)
+        if len(group) < 2:
+            continue
+        blocks = []
+        start = 0
+        for j in range(1, len(group)):
+            if group[j].depth-group[j-1].depth > gap:
+                if j > start+1:
+                    blocks.append(group[start:j])
+                start = j
+        if start+1 < len(group):
+            blocks.append(group[start:])
+        for rows in blocks:
+            polys = [project(f) for f in rows]
+            for i, p in enumerate(polys):
+                if not p.is_valid:
+                    # A duplicate or folded edge can survive chopping.
+                    polys[i] = p.buffer(0)
+            left, right = STRtree(polys).query(polys)
+            for i, j in zip(left, right):
+                if i >= j:
+                    continue
+                a, b = rows[i], rows[j]
+                d = b.depth - a.depth
+                if d > gap or abs(dot(a.normal, b.normal)-1) > 1e-5:
+                    continue
+                same = a.mat == b.mat
+                p, q = polys[i], polys[j]
+                if p.is_empty or q.is_empty:
+                    continue
+                l, s, r, t = p.bounds
+                m, u, h, v = q.bounds
+                overlap = min(r, h)-max(l, m), min(t, v)-max(s, u)
+                touch = min(overlap) <= 0
+                if touch and (not same or a.uv == b.uv or d > .002):
+                    continue
+                common = p.intersection(q)
+                if common.is_empty:
+                    continue
+                size = common.area / max(map(abs, a.normal))
+                delta = 0.
+                if size >= min_area:
+                    point = lift(a, common.representative_point().coords[0])
+                    d = abs(dot(point, b.normal)-b.depth)
+                    if d > gap:
+                        continue
+                    kind = "overlap" if d < .002 else "near"
+                elif common.geom_type in ("LineString", "MultiLineString") and common.length > 3.99 and d < .002:
+                    delta = texture_jump(a, b, common)
+                    if delta < .75:
+                        continue
+                    kind = "uv"
+                    size = common.length
+                    point = lift(a, common.interpolate(.5, normalized=True).coords[0])
+                else:
+                    continue
+                issues.append(dict(kind=kind, at=[round(x, 3) for x in point],
+                                   n=[round(x, 5) for x in a.normal], measure=round(size, 3),
+                                   gap=round(d, 5), pixels=round(delta, 3),
+                                   a=a.describe(), b=b.describe()))
+    return sorted(issues, key=lambda e: (e["kind"], -e["measure"], e["a"][0]))
+
+
+def report(path, hdr=True, gap=.26):
+    bsp = Map(path)
+    faces = list(bsp.faces(hdr))
+    issues = audit(faces, gap)
+    counts = Counter(c["kind"] for c in issues)
+    print(path.name, len(faces), "faces", dict(counts), flush=True)
+    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues)
+
+
+if __name__ == "__main__":
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("maps", type=Path, nargs="+")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--ldr", action="store_true")
+    parser.add_argument("--gap", type=float, default=.26)
+    args = parser.parse_args()
+    args.out.mkdir(exist_ok=True, parents=True)
+    for entry in args.maps:
+        for path in (sorted(entry.glob("c27_*.bsp")) if entry.is_dir() else [entry]):
+            result = report(path, not args.ldr, args.gap)
+            (args.out / (path.stem+".json")).write_text(
+                json.dumps(result, ensure_ascii=False, indent=1)+"\n", encoding="utf-8")

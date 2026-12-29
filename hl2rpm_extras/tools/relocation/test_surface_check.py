@@ -1,0 +1,74 @@
+"""Small, measured cases for the BSP and geometry review utilities."""
+import math
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+import unittest
+from importlib.util import find_spec
+
+from surface_check import Face, Map, audit
+
+
+class BakedSamples(unittest.TestCase):
+    def test_flat_and_bump_lighting(self):
+        m = Map.__new__(Map)
+        m.path = "synthetic.bsp"
+        header = bytearray(56)
+        struct.pack_into("<i", header, 20, 4)
+        struct.pack_into("<ii", header, 36, 1, 0)
+        m.read = {58: b"", 7: header, 53: (b"pad!" + bytes([1, 2, 32, 254, 0, 0, 0, 1])
+                                             + bytes([255])*24)}.__getitem__
+        self.assertEqual(list(m.irradiance(0)), [8., 0.])
+        struct.pack_into("<i", header, 20, -1)
+        self.assertEqual(list(m.irradiance(0)), [])
+        struct.pack_into("<i", header, 20, 33)
+        with self.assertRaises(ValueError):
+            list(m.irradiance(0))
+
+    def test_cannot_read_past_lump(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory)/"bad.bsp"
+            data = bytearray(1036)
+            struct.pack_into("<4siii", data, 0, b"VBSP", 20, 1032, 29)
+            file.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "invalid or compressed"):
+                Map(file)
+
+
+@unittest.skipUnless(find_spec("shapely"), "Run with the map audit interpreter (Shapely 2)")
+class ProjectedFaces(unittest.TestCase):
+    @staticmethod
+    def wall(n, left, right, north=0, shift=0, scale=1, mat="brick"):
+        return Face(n, "world", mat, (0, -1, 0), -north,
+                    [(x, north, z) for x, z in ((left, 0), (left, 32), (right, 32), (right, 0))],
+                    (scale, 0, 0, shift, 0, 0, -1, 0), (128, 128))
+
+    def test_overlap_near_and_backface(self):
+        a = self.wall(1, -16, 16)
+        b = self.wall(2, 8, 20, mat="plinth")
+        row, = audit([a, b])
+        self.assertEqual((row["kind"], row["measure"], row["at"]), ("overlap", 256., [12., 0., 16.]))
+        self.assertEqual(audit([a, self.wall(3, 8, 20, -.125)])[0]["kind"], "near")
+        self.assertFalse(audit([a, self.wall(3, 8, 20, 1)]))
+        b.normal = (0, 1, 0)
+        self.assertFalse(audit([a, b]))
+
+    def test_seams_use_period_and_intermediate_samples(self):
+        a = self.wall(1, -32, 0)
+        self.assertFalse(audit([a, self.wall(2, 0, 32, shift=128)]))
+        seam, = audit([a, self.wall(3, 0, 32, shift=4)])
+        self.assertEqual((seam["kind"], seam["pixels"]), ("uv", 4.))
+        b = self.wall(4, 0, 32)
+        # Different scales still meet on the same texture row at both ends.
+        b.uv = (*b.uv[:6], -5, 0)
+        self.assertEqual(audit([a, b])[0]["kind"], "uv")
+
+    def test_sloped_area_is_in_world_units(self):
+        a = self.wall(1, -16, 16)
+        b = self.wall(2, 0, 32)
+        for f in (a, b):
+            f.normal = (0, -math.sqrt(.5), math.sqrt(.5))
+            f.verts = [(x, z, z) for x, _, z in f.verts]
+        item, = audit([a, b])
+        self.assertAlmostEqual(item["measure"], 512*math.sqrt(2), places=3)
+        self.assertEqual(item["at"], [8., 16., 16.])
