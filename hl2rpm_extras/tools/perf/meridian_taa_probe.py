@@ -51,7 +51,20 @@ def raster(axis, size, offset):
     return np.floor(centre).astype(np.int32) - origin * size // OUTPUT[axis]
 
 
-def read_pair(folder, slot):
+def sample_offset(index):
+    """The fixture starts every gesture at Halton sample 1, positive Y down."""
+    def radical_inverse(n, base):
+        value, weight = 0., 1.
+        while n:
+            n, digit = divmod(n, base)
+            weight /= base
+            value += digit * weight
+        return value
+    phase = index % 16 + 1
+    return radical_inverse(phase, 2) - .5, .5 - radical_inverse(phase, 3)
+
+
+def read_pair(folder, slot, *, check_phase=False):
     scene, output = (folder / f"pair{slot:02d}_{side}.f16" for side in range(2))
     values = np.empty((3, FRAME_COUNT, WINDOW[3], WINDOW[2]), dtype=np.float32)
     resolution, previous = None, None
@@ -61,6 +74,10 @@ def read_pair(folder, slot):
             dst, _, result = surface(b, slot, 1, i)
             if src != dst or (previous is not None and src[0] != previous + 1):
                 raise ValueError("Mismatched frame, jitter or simulation time")
+            if check_phase:
+                dx, dy = sample_offset(i)
+                if max(abs(src[1] - dx), abs(src[2] - dy)) > 2e-6:
+                    raise ValueError(f"Unexpected jitter phase in slot {slot}, sample {i}")
             if resolution and size != resolution:
                 raise ValueError("Scene size changed during the take")
             previous, resolution = src[0], size
@@ -139,10 +156,10 @@ def assess_run(root, log, mode):
     for slot, label in enumerate(names, 1):
         if log.count(f"[taa-pair] submitted {FRAME_COUNT} frames for slot {slot}\n") != 1:
             raise RuntimeError(f"Missing or repeated TAA probe {slot}")
-        size, values = read_pair(root / "logs/meridian", slot)
+        size, values = read_pair(root / "logs/meridian", slot, check_phase=True)
         if size != (OUTPUT if mode == "native" else (960, 540)):
             raise RuntimeError("Unexpected TAA input size")
-        reports[label] = dict(resolution=size, frames=FRAME_COUNT, **measure(*values))
+        reports[label] = dict(resolution=size, frames=FRAME_COUNT, halton_start=1, **measure(*values))
         del values
     return reports
 

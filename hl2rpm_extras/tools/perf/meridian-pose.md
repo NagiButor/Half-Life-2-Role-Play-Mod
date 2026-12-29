@@ -94,6 +94,14 @@ number, simulation time and subpixel jitter. The two reads run on the
 hardware context. There is no animation matching between recordings.
 The normal client omits the command, buffers and readbacks.
 
+For every `rpm_lab_pair` the diagnostic client discards warm-up history
+and starts at the first of the 16 Halton offsets. The runner checks the
+recorded X and Y jitter against that sequence for **all 116 frames**
+of each gesture. A shifted take fails before the error percentages are
+reported. This controls the sample pattern across launches. Actor poses,
+visibility and particle timing can still vary. The offline pair reader
+accepts old captures without the phase check unless `check_phase=True`.
+
 Use a **private copy** of a complete stage for this test. From the x64
 MSBuild environment in `src`, set `$stage` to its `hl2rpm` directory.
 Keep the diagnostic DLL out of the distributed stage.
@@ -160,18 +168,20 @@ the previous colour only when depth and local contrast support it. The
 wire, wind and opaque rigid paths retain their own coverage behaviour.
 
 The following local GTX 960M measurements use the same-frame probe above.
-Each mode compares the root-only and joint settings of the revised build.
+Each mode compares the root-only and joint settings of the revised build
+with a verified Halton start. The December 29 captures contain 928 scene
+and resolve pairs across the two input resolutions.
 The figures are percentages of the marked region on the bright background
 and inside the approaching shape. The smaller rim still needs visual review.
 
 | Raster → display | View | Exposed, root → joints | Incoming, root → joints |
 | --- | --- | ---: | ---: |
-| 960 × 540 → 1280 × 720 | Fixed | 0.9661 → 0.0176 | 17.0166 → 0.1447 |
-| 960 × 540 → 1280 × 720 | Pan | 0.3404 → 0.0527 | 1.1352 → 0.7366 |
-| 1280 × 720 | Fixed | 0.0465 → 0.0000 | 0.9372 → 0.0683 |
-| 1280 × 720 | Pan | 0.0161 → 0.0000 | 0.6110 → 0.0740 |
+| 960 × 540 → 1280 × 720 | Fixed | 1.0566 → 0.0363 | 16.9944 → 0.1405 |
+| 960 × 540 → 1280 × 720 | Pan | 0.3641 → 0.0973 | 1.0713 → 0.1866 |
+| 1280 × 720 | Fixed | 0.0439 → 0.0000 | 1.0480 → 0.0747 |
+| 1280 × 720 | Pan | 0.0053 → 0.0000 | 0.5824 → 0.1491 |
 
-Treat zero as no detections in this sample. Jitter phase, pose and the
+Treat zero as no detections in this sample. Pose, timing and the
 small number of interior pixels matter. The hand still softens and thin
 fingers can flicker in a pan. For timing, turn off movie recording, the
 probe and fixed simulation steps. Use the regular frame recorder and a

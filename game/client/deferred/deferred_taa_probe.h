@@ -30,6 +30,11 @@ CON_COMMAND_F( rpm_lab_pair, "Record an HDR pair sequence in a test mod. Argumen
 		return;
 	}
 	g_pFullFileSystem->CreateDirHierarchy( "logs/meridian", "MOD_WRITE" );
+	// Map startup and file I/O can shift a gesture by several Halton
+	// phases even with a fixed simulation step. Start the same phase
+	// and discard the pre-roll history for every isolated QA take.
+	s_iTAAJitterIdx = 0;
+	s_bTAAHistoryValid = false;
 	s_iSlot = slot;
 	s_iSample = 0;
 	s_iCount = count;

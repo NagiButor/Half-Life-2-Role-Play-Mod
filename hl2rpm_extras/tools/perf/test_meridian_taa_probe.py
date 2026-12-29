@@ -38,10 +38,10 @@ class PairTests(unittest.TestCase):
         self.assertEqual(list(probe.raster(1, 540, .25)[:4]), [0, 0, 1, 2])
 
     @staticmethod
-    def raw(i, side, frame, dx=0.0):
+    def raw(i, side, frame, dx=0.0, dy=0.0):
         w, h, x, y, width, height = ((1280, 720, *probe.WINDOW) if side
                                     else (960, 540, 324, 120, 288, 192))
-        header = probe.HEADER.pack(1, side, i, frame, w, h, x, y, width, height, dx, 0, frame / 60.)
+        header = probe.HEADER.pack(1, side, i, frame, w, h, x, y, width, height, dx, dy, frame / 60.)
         return header + np.full((height, width, 4), .5, dtype="<f2").tobytes()
 
     def test_bad_payload(self):
@@ -69,6 +69,27 @@ class PairTests(unittest.TestCase):
             a.write_bytes(self.raw(0, 0, 8) + self.raw(1, 0, 10))
             with self.assertRaises(ValueError):
                 probe.read_pair(root, 1)
+
+    def test_halton_origin_and_wrap(self):
+        np.testing.assert_allclose(probe.sample_offset(0), (0., 1. / 6))
+        np.testing.assert_allclose(probe.sample_offset(15), (-.46875, -5. / 54))
+        self.assertEqual(probe.sample_offset(16), probe.sample_offset(0))
+        self.assertEqual(len({probe.sample_offset(i) for i in range(16)}), 16)
+
+    @patch.object(probe, "FRAME_COUNT", 2)
+    def test_consistent_pairs_cannot_start_one_phase_late(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            for shift in (0, 1):
+                for side in (0, 1):
+                    (root / f"pair01_{side}.f16").write_bytes(b"".join(
+                        self.raw(i, side, 84 + i, *probe.sample_offset(i + shift)) for i in range(2)))
+                if shift:
+                    with self.assertRaisesRegex(ValueError, "jitter phase"):
+                        probe.read_pair(root, 1, check_phase=True)
+                    probe.read_pair(root, 1)  # keep old captures readable
+                else:
+                    probe.read_pair(root, 1, check_phase=True)
 
     def test_validate_the_requested_movement_and_resolution(self):
         log = "".join(f"Pose probe cheer1 index 9\n[taa-pair] submitted 116 frames for slot {n}\n"
