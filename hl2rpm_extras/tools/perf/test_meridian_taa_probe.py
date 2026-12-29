@@ -10,6 +10,26 @@ import meridian_taa_probe as probe
 
 
 class PairTests(unittest.TestCase):
+    def test_neighbour_history_encodes_mixed_surfaces(self):
+        sample = np.array([[0, -124, -151 / 32768, 1.625],
+                           [-65504 / 32768, -2.5 / 32768, -2.5, 8192]], dtype=np.float16)
+        np.testing.assert_array_equal(probe.history_z(sample), [[0, 124, 151, 1.625],
+                                                                [65504, 2.5, 2.5, 8192]])
+
+    def test_motion_payload_keeps_all_256_material_levels(self):
+        # Mirror the UNORM16 path. Alpha uses 0/8/16 for static, rigid or
+        # skeletal motion. RGB steps range from 1 to 127 per component.
+        level = np.arange(256, dtype=np.float32)[:, None]
+        direction = np.where(level < 128, np.float32(1), np.float32(-1))
+        for bits in (np.array([0, 8, 16], dtype=np.float32), np.arange(1, 128, dtype=np.float32)):
+            packed = level * 257 + direction * bits
+            self.assertTrue(np.all((0 <= packed) & (packed <= 65535)))
+            raw = np.rint(packed).astype(np.uint16).astype(np.float32) / 65535.
+            decoded = np.floor(raw * 255 + .5)
+            self.assertTrue(np.all(decoded == level))
+            error = np.abs(np.abs(raw * 65535 - decoded * 257) - bits)
+            self.assertLess(float(error.max()), .01)
+
     def test_raster_addresses(self):
         for axis, count in enumerate((1280, 720)):
             self.assertTrue(np.array_equal(probe.raster(axis, count, .4375),

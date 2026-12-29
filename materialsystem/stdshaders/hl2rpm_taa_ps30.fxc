@@ -62,6 +62,14 @@ struct PS_INPUT
 	float3 vecWorldRay : TEXCOORD1;
 };
 
+// Alpha encodes static edges as -z and moving surfaces as -z/32768.
+// Neighbourhood checks must unpack each tap before comparing depths.
+// A block may contain both signs and several different surfaces.
+float4 UnpackHistoryDepth( float4 raw )
+{
+	return abs( raw ) * ( ( raw < 0.0f && raw > -2.0f ) ? 32768.0f : 1.0f );
+}
+
 // Reproject and test the same surface on both frames. Snap alpha
 // reads to the display grid to avoid interpolating two unrelated depths.
 float HistoryZ( float2 uv )
@@ -69,7 +77,7 @@ float HistoryZ( float2 uv )
 #if DEPTH_ALPHA
 	const float2 texel = g_matCurW2S[2].xy;
 	const float2 snapped = ( floor( uv / texel ) + 0.5f ) * texel;
-	return abs( tex2Dlod( sHistory, float4( snapped, 0, 0 ) ).a );
+	return UnpackHistoryDepth( tex2Dlod( sHistory, float4( snapped, 0, 0 ) ).aaaa ).x;
 #else
 	return tex2Dlod( sPrevDepth, float4( uv, 0, 0 ) ).x;
 #endif
@@ -330,6 +338,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 bestUV = uv + bestOff * texel;
 	float3 deltaWorld = 0;
 	bool moving = false;
+	bool jointMotion = false;
 #if DEPTH_ALPHA && REPROJECT == 0
 	// Wind vectors may be present anywhere, even in views without a
 	// moving entity. Bounds only govern the additional axial samples.
@@ -340,7 +349,10 @@ float4 main( const PS_INPUT In ) : COLOR
 		// Wind-enabled leaves and roots often carry an explicit zero
 		// vector. They can use the exact static camera path too.
 		float3 steps = code.xyz - 64.0f;
-		moving = abs( code.w - 8.0f ) < 0.75f && all( code.xyz > 0.5f ) &&
+		// The approximate motion of a skinned surface can cross the true
+		// contour at a wrist or elbow. Rigid motion and wind use tag 8.
+		jointMotion = abs( code.w - 16.0f ) < 0.75f;
+		moving = ( jointMotion || abs( code.w - 8.0f ) < 0.75f ) && all( code.xyz > 0.5f ) &&
 			any( abs( steps ) > 0.5f ) && !bIsViewmodel;
 		float3 q = steps / 224.0f;
 		deltaWorld = q * abs( q ) * bestDepth;
@@ -425,8 +437,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	// A depth match one pixel away is useful at a static silhouette but
 	// cannot restore a background that was behind a moving occluder.
 	float disocc = 0.0f;
+	bool seedEdge = false;
+#if REPROJECT == 2
+	const float speedPx = 0.0f;
+#else
 	const float2 velPx = velocity * g_vecFrameSize.xy;
 	const float speedPx = length( velPx );
+#endif
 	const float zTol = max( prevExpectedZ * g_vecTAAParams1.z, 3.0f );
 #if DEPTH_ALPHA
 	// Snap alpha to the exact history texel, including when the new
@@ -454,8 +471,18 @@ float4 main( const PS_INPUT In ) : COLOR
 #if !DEPTH_ALPHA
 	const bool wasMoving = false;
 #endif
-	const bool released = wasWeapon != bIsViewmodel || ( oldNear && ( wasMoving || translated ) );
-	if ( !bIsViewmodel && !bIsSky )
+#if DEPTH_ALPHA && REPROJECT == 0
+	// Dilation borrows a nearby hand's motion even for a sky pixel
+	// behind it. A depth match at the projected hand confirms the
+	// motion of the hand, not the colour of the newly revealed pixel.
+	const bool newLimb = pz0 < 0.1f || pz0 > prevExpectedZ + zTol;
+	const bool limbEdge = jointMotion && displaced && speedPx > 0.90f &&
+		( coverageEdge >= 0.80f || newLimb );
+#else
+	const bool limbEdge = false;
+#endif
+	const bool released = limbEdge || wasWeapon != bIsViewmodel || ( oldNear && ( wasMoving || translated ) );
+	if ( !released && !bIsViewmodel && !bIsSky )
 	{
 #if DEPTH_ALPHA
 #if COMPACT
@@ -476,7 +503,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			crossZ.y = tex2Dlod( sHistory, float4( centreUV - dx, 0, 0 ) ).a;
 			crossZ.z = tex2Dlod( sHistory, float4( centreUV + dy, 0, 0 ) ).a;
 			crossZ.w = tex2Dlod( sHistory, float4( centreUV - dy, 0, 0 ) ).a;
-			float4 err = abs( abs( crossZ ) - prevExpectedZ );
+			float4 err = abs( UnpackHistoryDepth( crossZ ) - prevExpectedZ );
 			float2 e = min( err.xy, err.zw );
 			minErr = min( minErr, min( e.x, e.y ) );
 #if !COMPACT
@@ -485,7 +512,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			diagZ.y = tex2Dlod( sHistory, float4( centreUV - dx + dy, 0, 0 ) ).a;
 			diagZ.z = tex2Dlod( sHistory, float4( centreUV + dx - dy, 0, 0 ) ).a;
 			diagZ.w = tex2Dlod( sHistory, float4( centreUV - dx - dy, 0, 0 ) ).a;
-			err = abs( abs( diagZ ) - prevExpectedZ );
+			err = abs( UnpackHistoryDepth( diagZ ) - prevExpectedZ );
 			e = min( err.xy, err.zw );
 			minErr = min( minErr, min( e.x, e.y ) );
 #endif
@@ -514,10 +541,17 @@ float4 main( const PS_INPUT In ) : COLOR
 		float coherence = saturate( 1.20f - parallaxPx - 0.22f * speedPx );
 		silhouette *= coherence;
 		disocc *= 1.0f - coverageEdge * coherence;
+		// A fence may have just appeared against the sky or a distant facade.
+		// Seed on first coverage only when the whole previous footprint
+		// missed. Nearby hits at another jitter phase keep accumulating.
+#if DEPTH_ALPHA
+		seedEdge = fixedCamera && !moving && signedZ >= 0.0f && entering > 0.5f &&
+			silhouette > 0.5f && rawDisocc >= 0.95f;
+#endif
 #endif
 	}
 
-	disocc = released ? 1.0f : disocc;
+	disocc = ( released || seedEdge ) ? 1.0f : disocc;
 	// Debug mode 2: visualize disocclusion / history rejection (red = rejected)
 	[branch]
 	if ( g_vecTAAParams1.w > 1.5f )
@@ -559,15 +593,40 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Reconstruct newly exposed pixels from current samples only.
 	// A single jittered point could itself leave a striped wake as
 	// static accumulation resumes over the revealed background.
-	[branch] if ( released )
+	[branch] if ( released || seedEdge )
 	{
 #if DEPTH_ALPHA
 		float3 xTap = displacement.x >= 0.0f ? cMR : cML;
 		float3 yTap = displacement.y >= 0.0f ? cBC : cTC;
 		float3 fresh = cMC + ( xTap - cMC ) * abs( displacement.x )
 					   + ( yTap - cMC ) * abs( displacement.y );
-		fresh = lerp( fresh, m1, 0.27f * coverageEdge );
-		fresh = lerp( cMC, fresh, bIsViewmodel ? 0.32f : 0.81f );
+#if REPROJECT == 0
+		[branch] if ( limbEdge )
+		{
+			// Reconstruct the current texel in two dimensions. The missing
+			// corner of the cross is significant on diagonal sleeves.
+			float2 f = abs( displacement );
+			float2 dir = displacement >= 0.0f ? 1.0f : -1.0f;
+			float3 diagonal = CurrentNeighbour( uv + dir * texel );
+			fresh += ( cMC + diagonal - xTap - yTap ) * f.x * f.y;
+			// Small changes on the same limb still benefit from subpixel
+			// accumulation. Cut off support after a depth or coverage change.
+			float3 prior = SanitizeColor( tex2Dlod( sHistory, float4( historyUV, 0, 0 ) ).rgb );
+			float3 test = RGBToYCoCg( ToWorkingSpace( prior ) );
+			float contrast = max( maxBox.x - minBox.x, 0.04f );
+			float agree = saturate( 1.0f - abs( test.x - fresh.x ) * 2.1f / contrast );
+			float valid = abs( pz0 - prevExpectedZ ) <= zTol ? 0.45f : 0.0f;
+			fresh = lerp( fresh, clamp( test, minBox, maxBox ), agree * valid );
+		}
+		else
+#endif
+		{
+			fresh = lerp( fresh, m1, 0.27f * coverageEdge );
+			fresh = lerp( cMC, fresh, bIsViewmodel ? 0.32f : 0.81f );
+		}
+		// The first subpixel sample is usually either wire or sky. Start
+		// with a local area estimate so its phase cannot persist for seconds.
+		fresh = seedEdge ? lerp( fresh, m1, 0.42f ) : fresh;
 #else
 		float3 fresh = lerp( cMC, m1, 0.28f );
 #endif
@@ -593,7 +652,9 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// 5. Crisp 5-Tap Catmull-Rom History Fetch (fast 1-tap when completely static!)
 	float3 histLin;
+#if REPROJECT != 2
 	[branch]
+#endif
 	if ( speedPx < 0.01f )
 		histLin = SanitizeColor( tex2Dlod( sHistory, float4( historyUV, 0.0f, 0.0f ) ).rgb );
 	else

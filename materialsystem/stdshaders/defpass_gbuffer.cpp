@@ -913,10 +913,12 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 			}
 			if ( poseMotion )
 			{
-				// The vertex shader has already supplied a world-space delta.
+				// The vertex shader has supplied an approximate joint delta.
+				// Tag it separately from rigid and wind motion so resolving
+				// a moving limb does not change coverage on moving wire.
 				const float identity[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
 				pShaderAPI->SetPixelShaderConstant( 16, identity, 3, true );
-				mask[3] = 1.0f;
+				mask[3] = 2.0f;
 			}
 			else if ( bDeferredShading && !bIsDecal && !bMultiBlendPass && iLocalBody == 0 &&
 				pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_OBJECT_MOTION ).x > 0.5f )

@@ -610,8 +610,10 @@ PS_OUTPUT main( const PS_INPUT In )
 		float3 dp = float3( dot( g_PrevDelta[0], p ), dot( g_PrevDelta[1], p ), dot( g_PrevDelta[2], p ) );
 		float3 units = sqrt( abs( dp ) / max( In.worldNormal_Depth.w, 2.5f ) ) * 224.0f;
 		float3 q = min( floor( units + 0.5f ), 63.0f ) * sign( dp ) + 64.0f;
+		// The alpha remainder is 8 for rigid/wind, 16 for joint motion.
+		// Both decode to the same original eight-bit material value.
 		float4 side = material < 128.0f ? 1.0f : -1.0f;
-		Out.vColor_3 = ( material * 257.0f + side * float4( q, 8.0f ) ) / 65535.0f;
+		Out.vColor_3 = ( material * 257.0f + side * float4( q, 8.0f * g_vecSampling.w ) ) / 65535.0f;
 	}
 #endif
 #endif

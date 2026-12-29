@@ -81,11 +81,15 @@ def recently(mask):
     return prior
 
 
-def bands(current, depth):
-    # A moving surface stores -z/32768. Negative values at or below
-    # -2 instead identify a static silhouette in the compact resolve.
-    distance = np.abs(depth)
+def history_z(depth):
+    """Decode each tap independently, including mixed moving and static edges."""
+    distance = np.abs(np.asarray(depth, dtype=np.float32))
     distance[(depth < 0) & (depth > -2)] *= 32768
+    return distance
+
+
+def bands(current, depth):
+    distance = history_z(depth)
     near = (distance > 60) & (distance < 192)
     actor = near & (current < .16)
     bright = current > .34

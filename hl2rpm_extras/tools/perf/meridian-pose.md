@@ -142,3 +142,37 @@ same-frame percentages at 960 × 540 input and 1280 × 720 output.
 These ratios describe the marked regions of one gesture. They are
 sensitive to jitter phase and animation ticks. Keep the movie test
 for other subjects, the full composition and the final tone mapping.
+
+## Joint contours and history ownership
+
+During the gesture above, each sample has one depth owner.
+The material remainder is 8 for rigid and wind motion and 16 for joint
+motion. Change the shader DLL, G-buffer shader and resolve together.
+The depth history stores moving foreground at −z/32768 and stationary
+silhouette support at −z. Decode **every** candidate in a neighbourhood,
+including when a filter covers both signs. A neighbour cannot vouch for
+a pixel that a moving foreground has just uncovered.
+
+A joint is an estimate of the movement of the skin around it. At a
+moving contour the resolve reconstructs the current footprint, including
+the diagonal across the sleeve. It accepts a limited contribution from
+the previous colour only when depth and local contrast support it. The
+wire, wind and opaque rigid paths retain their own coverage behaviour.
+
+The following local GTX 960M measurements use the same-frame probe above.
+Each mode compares the root-only and joint settings of the revised build.
+The figures are percentages of the marked region on the bright background
+and inside the approaching shape. The smaller rim still needs visual review.
+
+| Raster → display | View | Exposed, root → joints | Incoming, root → joints |
+| --- | --- | ---: | ---: |
+| 960 × 540 → 1280 × 720 | Fixed | 0.9661 → 0.0176 | 17.0166 → 0.1447 |
+| 960 × 540 → 1280 × 720 | Pan | 0.3404 → 0.0527 | 1.1352 → 0.7366 |
+| 1280 × 720 | Fixed | 0.0465 → 0.0000 | 0.9372 → 0.0683 |
+| 1280 × 720 | Pan | 0.0161 → 0.0000 | 0.6110 → 0.0740 |
+
+Treat zero as no detections in this sample. Jitter phase, pose and the
+small number of interior pixels matter. The hand still softens and thin
+fingers can flicker in a pan. For timing, turn off movie recording, the
+probe and fixed simulation steps. Use the regular frame recorder and a
+separate run with `--profile-passes` to identify slow GPU and CPU work.
