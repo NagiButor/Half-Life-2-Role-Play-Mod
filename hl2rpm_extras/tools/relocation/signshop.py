@@ -121,6 +121,53 @@ def number(n):
     return img
 
 
+def repair_ticket():
+    """Paired counterfoils for the two racks in the wash house."""
+    paper, ink = (209, 198, 163), (44, 49, 41)
+    img = Image.new("RGB", (512, 256), paper)
+    d = ImageDraw.Draw(img)
+    for x, mark, shift in ((0, "16", "POINTS"), (256, "61", "DAY")):
+        d.rectangle((x+5, 5, x+250, 250), outline=ink, width=4)
+        d.rectangle((x+15, 15, x+241, 64), fill=ink)
+        inscription(img, (x+36, 23, x+220, 57), "RELIEF", paper, gap=19)
+        inscription(img, (x+45, 82, x+211, 188), mark, ink, "consolab.ttf", gap=6)
+        inscription(img, (x+61, 206, x+195, 234), shift, RED, gap=8)
+        d.line((x+31, 193, x+225, 193), fill=ink, width=3)
+    return img
+
+
+def timetable(first, destination):
+    """The small printed service sheet is readable up close even at night."""
+    ink = (32, 46, 47)
+    img = Image.new("RGB", (512, 768), (207, 196, 164))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, 511, 767), outline=ink, width=14)
+    draw.rectangle((22, 22, 489, 124), fill=ink)
+    inscription(img, (52, 47, 460, 98), destination, CREAM, gap=7)
+    inscription(img, (49, 147, 463, 176), "RELIEF   /   DEPARTURES", ink, gap=19)
+    # Follow the two columns down. The right column starts at midday.
+    for i, minute in enumerate(range(first, 1440, 120)):
+        y = 212+(i % 6)*65
+        x = 66+219*(i//6)
+        inscription(img, (x, y, x+160, y+41), f"{minute//60:02d}:{minute%60:02d}",
+                    ink, "consolab.ttf")
+        if i < 6:
+            draw.line((47, y+51, 465, y+51), (117, 116, 99), width=2)
+    draw.line((256, 205, 256, 589), ink, width=3)
+    inscription(img, (94, 619, 418, 649), "JOURNEY   17 MIN", ink, gap=12)
+    draw.rectangle((23, 680, 488, 745), fill=RED)
+    note = "ROLL OR SLIP" if first == 20 else "RETURN INCLUDED"
+    inscription(img, (79, 695, 433, 730), note, CREAM, gap=8)
+    # Fit restores the paper aspect on a 44 by 64 board.
+    return img.resize((512, 1024), Image.Resampling.LANCZOS)
+
+
+def route_plate(text):
+    img = plate(512, 128, (209, 154, 48), CHARCOAL)
+    inscription(img, (43, 30, 469, 99), text, CHARCOAL, gap=10)
+    return img
+
+
 def departure_board():
     img = plate(1024, 512, (39, 41, 38), None)
     dr = ImageDraw.Draw(img)
@@ -131,7 +178,7 @@ def departure_board():
     for i, (time, train, state, track) in enumerate((
             ("06:30", "POST", "HELD", "3"),
             ("07:16", "TRANSFER", "ARRIVED", "2"),
-            ("07:40", "FREIGHT", "HELD", "4"),
+            ("08:20", "GAS WORKS", "2 HOURLY", "4"),
             ("09:10", "LOCAL", "CANCELLED", "1"),
             ("11:55", "LOCAL", "CANCELLED", "1"))):
         y = 102+i*79
@@ -350,6 +397,20 @@ def designs():
     yield "lower617", pointer("617", dark=True)
     yield "bunks", pointer("BUNKS", dark=True)
     yield "laundry", pointer("LAUNDRY", dark=True)
+    yield "gw_issue", pointer("ISSUE")
+    yield "gw_dry", pointer("DRYING", "right", dark=True)
+    yield "gw_linen", pointer("LINEN", dark=True)
+    yield "gw_jobs", repair_ticket()
+    yield "gw_repair", pointer("REPAIRS", "down", dark=True)
+    yield "gw_eleven", pointer("SIZE  11", dark=True)
+    yield "gw_return", pointer("RETURNS", dark=True)
+    yield "gw_wet", pointer("WASH")
+    yield "gw_yard", pointer("GAS WORKS", dark=True)
+    yield "gw_train", pointer("TRAINS")
+    yield "gw_exit", pointer("YARD")
+    yield "gw_west", pointer("TRAINS", "left")
+    yield "gw_turn", pointer("LAUNDRY", "right")
+    yield "gw_clothes", pointer("LAUNDRY", "left")
     yield "wash", pointer("WASH ROOM", dark=True)
     yield "porter", pointer("PORTER", dark=True)
     yield "return_tray", pointer("TRAYS", "down", dark=True)
@@ -375,6 +436,11 @@ def designs():
     yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
     yield "ledger", ledger()
+    yield "to_works", route_plate("GAS WORKS")
+    yield "to_west", route_plate("WEST STN.")
+    yield "timetable_out", timetable(20, "GAS WORKS")
+    yield "timetable_back", timetable(80, "WEST STATION")
+    yield "ochre", Image.new("RGB", (256, 256), (214, 155, 42))
     yield "time", departure_board()
     for i in range(1, 5):
         yield f"platform{i}", number(i)

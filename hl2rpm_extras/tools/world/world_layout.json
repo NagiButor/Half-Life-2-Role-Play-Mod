@@ -280,6 +280,14 @@
         {"id": "arch", "xy_hu": [-1096, -1704], "z_hu": [-42, 0]},
         {"id": "dispense", "xy_hu": [-1530, -1704], "z_hu": [-42, 0]}
       ]
+    },
+    {
+      "id": "wash", "bsp": "c27_wash", "parent": "industrial",
+      "offset_hu": [1088, -144], "bounds_hu": [-640, -640, 640, 640],
+      "entrances": [
+        {"id": "wash", "xy_hu": [864, -784], "z_hu": [0, 0]},
+        {"id": "linen", "xy_hu": [1344, 496], "z_hu": [0, 0]}
+      ]
     }
   ],
   "services": [
@@ -287,6 +295,16 @@
       "id": "mail", "from": "square", "to": "dispatch",
       "board_hu": [735, 164, -48], "arrive_hu": [108, 606, 0],
       "ticket": "sq_paid", "departure": "sq_collection", "minutes": 12
+    },
+    {
+      "id": "works", "from": "station", "to": "industrial",
+      "board_hu": [436, 1069, 0], "arrive_hu": [-1076, -1355, 0],
+      "ticket": "gw_listed", "interval": 120, "first": 20, "minutes": 17
+    },
+    {
+      "id": "west", "from": "industrial", "to": "station",
+      "board_hu": [-1092, -1355, 0], "arrive_hu": [453, 1069, 0],
+      "ticket": "gw_home", "interval": 120, "first": 80, "minutes": 17
     }
   ],
   "transitions": [

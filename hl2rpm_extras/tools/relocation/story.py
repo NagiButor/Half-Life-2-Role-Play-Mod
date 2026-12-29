@@ -22,6 +22,8 @@ LANDING = "c27_landing"
 PUMP = "c27_pump"
 DISPATCH = "c27_dispatch"
 CHEMIST = "c27_chemist"
+INDUSTRIAL = "c27_industrial"
+WASH = "c27_wash"
 LIDA = "c27_lida"
 BARTA = "c27_barta"
 CASE = "c27_case"
@@ -67,6 +69,11 @@ VIKTOR = "c27_viktor"
 SHIFT_CARD = "c27_timecard"
 CALL_SLIP = "c27_call"
 QUEUE = "c27_queue"
+ANDOR = "c27_andor"
+NELLI = "c27_nelli"
+BOOTS = "c27_lefts"
+PAIR = "c27_boots"
+BOOT_JOB = "c27_feet"
 
 
 def en(text):
@@ -1354,7 +1361,7 @@ def unclaimed(p):
     event(p, "ds_file", "confirm_use", *settle_letter("ds_filed"),
           journal("Return registered. The address goes to the district office."),
           where=DISPATCH, target="ds_box", needs=letter_in_hand(),
-          prompt="The district will get Rosa's address. Use again to file for nine tokens.")
+          prompt="Give the district Rosa's address for nine tokens?")
     event(p, "ds_empty", "use", journal("Paid returns. Every address will be copied."),
           where=DISPATCH, target="ds_box", needs=[carrying(LETTER, False), is_set("ds_closed", False)],
           once=False)
@@ -1526,7 +1533,7 @@ def under_counter(p):
           fire("rx_unbolt", "Trigger"), fire("rx_crab", "Wake", delay=.15),
           target="rx_latch", where=CHEMIST,
           needs=[is_set("rx_clear", False), is_set("rx_loose", False)],
-          prompt="Headcrab inside. Use again to open the shop.")
+          prompt="Open the shop and let the headcrab out?")
     event(p, "rx_crab_out", "map_enter", fire("rx_unbolt", "Trigger"), fire("rx_crab", "Wake", delay=.15),
           where=CHEMIST, needs=[is_set("rx_loose"), is_set("rx_clear", False)], once=False)
     event(p, "rx_fight", "kill", flag("rx_asked"), flag("rx_free"), flag("rx_clear"),
@@ -1690,6 +1697,13 @@ def districts(p):
     # rooms ahead of the larger ground-level and district footprints.
     for cell, rid, tag, title, foot, span in (
         (CHEMIST, 41, "rx_back_room", "Dispensary", (-328, 70, -2), [176, 124, 136]),
+        (WASH, 41, "gw_issue", "Wash house counter", (0, -460, -4), [1280, 350, 208]),
+        (WASH, 42, "gw_drying", "Drying room", (332, 280, -4), [570, 630, 220]),
+        (WASH, 49, "gw_wash", "Municipal wash house", (0, 0, -20), [1344, 1344, 536]),
+        (INDUSTRIAL, 41, "gw_stop", "Works platform", (-1064, -1248, -96), [256, 2156, 320]),
+        (INDUSTRIAL, 42, "gw_weigh", "Weighing yard", (230, -1128, -12), [2403, 1234, 296]),
+        (INDUSTRIAL, 43, "gw_tower", "Water tower", (542, 1184, -64), [1164, 894, 864]),
+        (INDUSTRIAL, 49, "gw_yard", "Municipal gasworks", (0, 0, -512), [5408, 5010, 2056]),
         (CHEMIST, 42, "rx_sales", "Chemist", (-146, 180, -3), [540, 344, 141]),
         (CHEMIST, 43, "rx_upper", "Rooms above the chemist", (-73, 180, 158), [684, 344, 148]),
         (CHEMIST, 44, "rx_yard", "Boiler yard", (0, -283, -9), [832, 550, 280]),
@@ -1740,6 +1754,9 @@ def make_project(game, *, create=True):
     allocation(p)
     from queue_scene import queue_scene
     queue_scene(p)
+    from shift_scene import trains, boots
+    trains(p)
+    boots(p)
     evening_mail(p)
     newsagent(p)
     foreman(p)

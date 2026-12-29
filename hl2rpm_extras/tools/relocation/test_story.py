@@ -1142,6 +1142,167 @@ class Transfer(unittest.TestCase):
         self.assertNotIn(14, [o.next for o in self.replies(west.VIKTOR, 11)])
         self.assertIn("wq_done", self.s.flags)
 
+    def test_train_time_and_duration_come_from_the_boarding_link(self):
+        for key, dest in (("works", "Gasworks"), ("west", "West Station")):
+            e = self.events["gw_ride_"+key]
+            self.assertEqual((e.on, e.once, e.target), ("confirm_use", False, "gw_step"))
+            self.assertEqual(e.prompt["english"], dest)
+            self.assertEqual(e.actions, [west.fire("rpm_d_ride_"+key+"_travel", "BoardService")])
+
+    def test_train_boarding_needs_both_a_roll_and_confirmation(self):
+        self.assertTrue(self.fire("gw_check"))
+        self.assertFalse(self.fire("gw_ride_works", True))
+        self.assertFalse(self.fire("gw_ride_west", True))
+        self.assertFalse(self.fire("gw_book", True))
+        self.assertFalse(self.fire("gw_pass"))
+        self.s.flags.add("ws_relief")
+        self.assertTrue(self.fire("gw_pass"))
+        self.assertFalse(self.fire("gw_check"))
+        self.assertFalse(self.fire("gw_ride_works"))
+        self.assertTrue(self.fire("gw_ride_works", True))
+        self.s.map = west.INDUSTRIAL
+        self.assertFalse(self.fire("gw_ride_works", True))
+        self.assertFalse(self.fire("gw_ride_west", True))
+        self.assertTrue(self.fire("gw_west"))
+        self.assertTrue(self.fire("gw_ride_west", True))
+        self.s.map = west.STATION
+        self.assertTrue(self.fire("gw_ride_works", True))
+        self.assertTrue("gw_arrived" in self.s.flags)
+
+    def test_direct_arrival_always_has_a_return(self):
+        self.s.dead.update((west.ANDOR, west.JUDIT, west.NELLI))
+        self.s.map = west.INDUSTRIAL
+        for _ in range(2):
+            self.assertTrue(self.fire("gw_west"))
+            self.assertFalse(self.fire("gw_ride_west"))
+            self.assertTrue(self.fire("gw_ride_west", True))
+
+    def test_unattended_book_can_be_used_only_once(self):
+        self.assertTrue(self.fire("gw_no_man"))
+        self.assertFalse(self.fire("gw_check"))
+        self.assertFalse(self.fire("gw_book"))
+        self.assertTrue(self.fire("gw_book", True))
+        self.assertFalse(self.fire("gw_book", True))
+        self.assertTrue(self.fire("gw_ride_works", True))
+
+    def test_double_shift_does_not_prevent_boot_job(self):
+        self.s.skills["speech"] = 29
+        self.assertNotIn(13, [o.next for o in self.replies(west.ANDOR, 0)])
+        self.s.skills["speech"] = 30
+        self.choose(west.ANDOR, 0, 13)
+        self.assertTrue(self.fire("gw_ride_works", True))
+        self.assertNotIn(13, [o.next for o in self.replies(west.ANDOR, 0)])
+        self.choose(west.ANDOR, 15, 10)
+        self.choose(west.ANDOR, 10, 12)
+        self.assertEqual(self.s.items[west.BOOTS], 1)
+        self.assertNotIn(12, [o.next for o in self.replies(west.ANDOR, 10)])
+
+    def go_to_counter(self):
+        self.choose(west.ANDOR, 0, 10)
+        self.choose(west.ANDOR, 10, 14)
+        self.choose(west.ANDOR, 14, 12)
+        self.assertTrue(self.fire("gw_ride_works", True))
+        self.assertNotIn(west.CALL_SLIP, self.s.items)
+        self.s.map = west.INDUSTRIAL
+        self.assertTrue(self.fire("gw_west"))
+        self.assertTrue(self.fire("gw_shut"))
+        self.assertFalse(self.fire("gw_outside"))
+        self.s.map = west.WASH
+        self.assertFalse(self.fire("gw_old"))
+        self.choose(west.NELLI, 10, 11)
+        self.choose(west.NELLI, 11, 12)
+        self.assertEqual(self.nelli_greetings(), [12])
+
+    def report_at_station(self, reply, pay):
+        self.assertEqual(self.s.items.get(west.BOOTS, 0), 0)
+        self.assertNotIn(13, [o.next for o in self.replies(west.NELLI, 12)])
+        self.assertFalse(self.fire("gw_old"))
+        self.s.map = west.INDUSTRIAL
+        self.assertTrue(self.fire("gw_ride_west", True))
+        self.s.map = west.STATION
+        before = self.s.items.get("rpm_credits", 0)
+        self.choose(west.ANDOR, 17, reply)
+        self.assertEqual(self.s.items.get("rpm_credits", 0), before + pay)
+        self.assertEqual(self.s.items.get(west.PAIR, 0), 0)
+        self.assertIn("gw_paid", self.s.flags)
+        self.assertEqual([o.next for o in self.replies(west.ANDOR, 17)], [-1])
+
+    def test_recall_the_right_boot(self):
+        self.go_to_counter()
+        self.choose(west.NELLI, 12, 13)
+        self.assertEqual(self.s.items[west.PAIR], 1)
+        self.assertFalse(self.fire("gw_inside"))
+        self.report_at_station(18, 9)
+
+    def test_railway_takes_the_loss(self):
+        self.go_to_counter()
+        self.choose(west.NELLI, 12, 14)
+        self.assertNotIn(west.PAIR, self.s.items)
+        self.assertFalse(self.fire("gw_inside"))
+        self.report_at_station(19, 0)
+
+    def spare_boot(self):
+        self.go_to_counter()
+        self.choose(west.NELLI, 12, 15)
+        self.assertFalse(self.fire("gw_last"))
+        self.assertTrue(self.fire("gw_old"))
+        self.assertFalse(self.fire("gw_old"))
+        self.assertTrue(self.fire("gw_dry"))
+        self.assertIn(west.fire("gw_rail", "Kill"), self.events["gw_old"].actions)
+        self.assertIn(west.fire("gw_rail", "Kill"), self.events["gw_dry"].actions)
+        self.assertEqual(self.nelli_greetings(), [16])
+
+    def nelli_greetings(self):
+        return [n.id for n in self.npcs[west.NELLI].nodes
+                if n.greeting and logic.eval_conds(n.greeting, self.s)]
+
+    def test_can_reconsider_after_finding_the_spare(self):
+        self.spare_boot()
+        self.assertFalse(self.fire("gw_stowed"))
+        self.assertFalse(self.fire("gw_idle_last"))
+        self.choose(west.NELLI, 16, 13)
+        self.assertTrue(self.fire("gw_idle_last"))
+        self.assertEqual(self.nelli_greetings(), [13])
+        self.report_at_station(18, 9)
+
+    def test_can_leave_the_counter_after_fixing_the_boot(self):
+        self.spare_boot()
+        self.assertTrue(self.fire("gw_last"))
+        self.assertTrue(self.fire("gw_stowed"))
+        self.assertFalse(self.fire("gw_idle_last"))
+        self.assertEqual(self.nelli_greetings(), [16])
+        self.assertEqual([o.next for o in self.replies(west.NELLI, 16)], [17, 13, 14, -1])
+        self.choose(west.NELLI, 16, 14)
+        self.assertEqual(self.nelli_greetings(), [14])
+        self.report_at_station(19, 0)
+
+    def test_mend_at_the_cobblers_last(self):
+        self.s.skills["repair"] = 34
+        self.s.map = west.WASH
+        self.assertTrue(self.fire("gw_no_last"))
+        self.assertFalse(self.fire("gw_last"))
+        self.s.map = west.STATION
+        self.s.flags.add("ws_relief")
+        self.assertTrue(self.fire("gw_pass"))
+        self.spare_boot()
+        self.assertNotIn(17, [o.next for o in self.replies(west.NELLI, 16)])
+        self.assertTrue(self.fire("gw_last"))
+        self.assertFalse(self.fire("gw_last"))
+        self.choose(west.NELLI, 16, 17)
+        self.assertTrue(self.fire("gw_inside"))
+        self.s.map = west.INDUSTRIAL
+        self.assertTrue(self.fire("gw_outside"))
+        self.assertFalse(self.fire("gw_shut"))
+        self.report_at_station(20, 12)
+
+    def test_skilled_player_can_set_the_heel_plate_at_the_counter(self):
+        self.s.skills["repair"] = 35
+        self.spare_boot()
+        self.choose(west.NELLI, 16, 17)
+        self.assertFalse(self.fire("gw_last"))
+        self.assertNotIn("gw_mended", self.s.flags)
+        self.report_at_station(20, 12)
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

@@ -13,7 +13,7 @@ import wave
 
 import numpy as np
 
-from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR,
+from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR, NELLI,
                    OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
@@ -23,7 +23,7 @@ TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
 CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
         OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
         KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
-        JUDIT: "judit", VIKTOR: "viktor"}
+        JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -237,6 +237,18 @@ BEATS = {
     "judit_015": ("hg_headshake", .2, 1.36),
     "viktor_010": ("hg_headshake", .08, 1.25),
     "viktor_014": ("hg_nod_left", 1.42, 2.34),
+    "andor_000": ("hg_headshake", 1.25, 2.66),
+    "andor_010": ("g_left_openhand", 2.76, 4.37),
+    "andor_012": ("G_righthandmotion", .36, 1.65),
+    "andor_017": ("G_shrug", .65, 1.95),
+    "andor_019": ("hg_headshake", .84, 2.30),
+    "andor_020": ("hg_nod_left", .23, 1.12),
+    "nelli_010": ("hg_headshake", .27, 1.65),
+    "nelli_012": ("hg_nod_left", .42, 1.28),
+    "nelli_014": ("G_shrug", 1.14, 2.5),
+    "nelli_015": ("g_left_openhand", .07, 1.77),
+    "nelli_017": ("hg_nod_right", .12, 1.04),
+    "nelli_020": ("hg_headshake", .16, 1.62),
     "zora_000": ("hg_nod_right", 1.80, 2.65),
     "zora_010": ("hg_headshake", 4.70, 5.78),
     "zora_012": ("hg_nod_right", 2.45, 3.41),

@@ -1,4 +1,72 @@
 {
+  "andor_000": {
+    "pcm": "df3716f3f664ff0e",
+    "text": "If that's your train, you're standing on the wrong side. This one's for the gasworks."
+  },
+  "andor_010": {
+    "pcm": "e8698dfe21f194b6",
+    "text": "My pointsman came to work in his socks. Look what they sent him from the wash house."
+  },
+  "andor_011": {
+    "pcm": "0838d757904a7017",
+    "text": "Relief workers. Anyone with a call slip, or a name in this book."
+  },
+  "andor_012": {
+    "pcm": "218f81dd8473acd1",
+    "text": "First van behind the engine. Yellow step. Across the yard at the other end, ask for Nelli."
+  },
+  "andor_013": {
+    "pcm": "824e1068ef9329a1",
+    "text": "A double? All yours. First van, yellow step. You can change your mind on the way over."
+  },
+  "andor_014": {
+    "pcm": "6ff7fe3d71a0a726",
+    "text": "Sixteen and sixty-one. Somebody's reading the numbers upside down."
+  },
+  "andor_015": {
+    "pcm": "52503b6784f384aa",
+    "text": "I've got you down for relief. Mind doing something for me while you're over there?"
+  },
+  "andor_016": {
+    "pcm": "ae5cd82cbd3d528f",
+    "text": "I lent him my socks. He's wearing both pairs now."
+  },
+  "andor_017": {
+    "pcm": "a8abada097354cc5",
+    "text": "Well? Are we still walking round in circles?"
+  },
+  "andor_018": {
+    "pcm": "3a5defdd3fd69a3f",
+    "text": "Janos? He's the man who taught me the points."
+  },
+  "andor_019": {
+    "pcm": "828088dd62c22f80",
+    "text": "Six? That's a day's money. I'll tell him to keep the socks."
+  },
+  "andor_020": {
+    "pcm": "9e25689929a6fe9f",
+    "text": "Look at that. You've even put a new plate on the heel."
+  },
+  "andor_021": {
+    "pcm": "571f3bc4a7ac06fc",
+    "text": "I owe you one for that pair. Try the linen door next time. It's round the back."
+  },
+  "andor_022": {
+    "pcm": "3032fb0ecaca4d58",
+    "text": "I'll pay for my own mistakes. Hers too, apparently."
+  },
+  "andor_023": {
+    "pcm": "151f05a0358e9c72",
+    "text": "Funny. Even with the boots, he's still limping."
+  },
+  "andor_024": {
+    "pcm": "27f840f3ab468b7c",
+    "text": "No one at the desk. They're still taking people on for yard work."
+  },
+  "andor_999": {
+    "pcm": "d168038246647a38",
+    "text": "Still here?"
+  },
   "arrival": {
     "pcm": "4c5b17cf00d75aad",
     "text": "Attention, arrivals. Keep your transfer slip until you leave the station."
@@ -762,6 +830,54 @@
   "mira_999": {
     "pcm": "c686ae7fed316659",
     "text": "Is the line moving yet?"
+  },
+  "nelli_000": {
+    "pcm": "3beae63a7e6df65b",
+    "text": "If you've come for a coat, come back on Thursday."
+  },
+  "nelli_010": {
+    "pcm": "63d33bbd5fd1f508",
+    "text": "Don't put those on the shelf. Look at the soles. Those are both left feet."
+  },
+  "nelli_011": {
+    "pcm": "5fa62b72a73f9d97",
+    "text": "I can read. Sixty-one is Janos. How many left boots do you think a man with one leg gets through?"
+  },
+  "nelli_012": {
+    "pcm": "a0024359cb05ed9a",
+    "text": "His was worn through to the sock. I can take Sixteen's back. Or write off the pair. The railway takes it out of Andor's pay. Six tokens."
+  },
+  "nelli_013": {
+    "pcm": "aeb2b39d73fbfb2e",
+    "text": "There you are. Tell Andor he can have his socks back, too."
+  },
+  "nelli_014": {
+    "pcm": "1ff02bcff3cf055d",
+    "text": "Damaged in transit. I'll tell him whose idea it was."
+  },
+  "nelli_015": {
+    "pcm": "655c7ecf114a1a81",
+    "text": "Drying room, past the big press. There's one on the rail at the far end. You'd have to put a sole on it."
+  },
+  "nelli_016": {
+    "pcm": "c0e7da5a2d2d2ec5",
+    "text": "Hold it up. Let's see that heel."
+  },
+  "nelli_017": {
+    "pcm": "0ad227037d074fd4",
+    "text": "That'll hold. I'll stamp it sixteen. Here. Take the linen door. It'll save you the walk round."
+  },
+  "nelli_018": {
+    "pcm": "e0a48e8664d4056d",
+    "text": "Janos came in this morning. First time in weeks I haven't had to hang his sock up to dry."
+  },
+  "nelli_020": {
+    "pcm": "52662f0d063b2de4",
+    "text": "I couldn't tell you. They took the calendar down in March."
+  },
+  "nelli_999": {
+    "pcm": "a6efdfeae05465c2",
+    "text": "Yes?"
   },
   "oskar_000": {
     "pcm": "31c270706b82090b",

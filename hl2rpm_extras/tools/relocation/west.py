@@ -10,6 +10,7 @@ from __future__ import annotations
 from architecture import (District, Surface, fit, sides, out, vec, ND, SKY,
                           CLIP, NPC_CLIP, BLACK, TRIGGER)
 from doorways import portal
+from relief_train import relief_train
 from civic import enamel, rail, stairs, skyline
 import math
 
@@ -370,6 +371,10 @@ def wayfinding(m):
     enamel(m, "gallery", (581, -384, 150), "west", 119, 31, thickness=20)
     enamel(m, "baggage", (-581, 128, 150), "east", 152, 36, thickness=20)
     enamel(m, "staff", (-759, -492, 325), "north", 108, 22, thickness=4)
+    # The smaller works plate is hung at the foot of the departure aisle.
+    for x in (425, 521):
+        t((x-1, 253, 150), (x+1, 255, 351), IRON)
+    enamel(m, "to_works", (473, 252, 138), "south", 112, 27, back=True, thickness=4)
     enamel(m, "platforms", (0, -534, 168), "south", 156, 32, thickness=6)
     for x in (-60, 60):
         t((x-2, -534, 184), (x+2, -529, 202), IRON)
@@ -609,10 +614,7 @@ def rolling_stock(m):
              spawnflags=1, events=[out("OnStartTouch", "coach_latch", "PlaySound"),
                                    out("OnStartTouch", "coach_slide", "Open", delay=.27)])
     m.entity("info_player_start", (x, 455, 5), angles="0 -90 0")
-    for y, model in ((527, "diesel"), (1074, "boxcar"), (1526, "boxcar2"), (1978, "tanker")):
-        m.prop(POST+model, (296, y, -63), 90, disableshadows=0)
-    m.entity("ambient_generic", (289, 337, 63), health=4, radius=605,
-             message="ambient/machines/train_idle.wav", spawnflags=0)
+    relief_train(m, "station")
     for x in (-167, 167):
         m.prop(POST+"light_signal001a", (x, 1610, 96), 180)
     # Benches face the two tracks. The break aligns with the front of

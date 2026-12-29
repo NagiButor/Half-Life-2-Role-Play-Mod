@@ -1,5 +1,7 @@
 """Regression checks for both sides of the West Station doors."""
 from pathlib import Path
+import math
+import re
 import tempfile
 import unittest
 
@@ -35,8 +37,26 @@ class Doors(unittest.TestCase):
                 self.assertIn(f'"origin" "{x} {y} {z + 48}"', ent("info_landmark"))
                 ent("trigger_transition")
                 mark = ent("info_target", "_entry")
-                self.assertRegex(mark, rf'"origin" "-?\d+ -?\d+ {z + 5}"')
-                self.assertRegex(mark, r'"angles" "0 (?:0|90|180|270) 0"')
+                entry = re.search(rf'"origin" "(-?\d+) (-?\d+) {z + 5}"', mark)
+                angles = re.search(r'"angles" "0 (\d+) 0"', mark)
+                self.assertIsNotNone(entry, (name, lm))
+                self.assertIsNotNone(angles, (name, lm))
+                yaw = int(angles[1])
+                self.assertLess(yaw, 360)
+                dx, dy = int(entry[1]) - x, int(entry[2]) - y
+                if edge["kind"] == "ride":
+                    self.assertEqual((dx, dy), (0, 0))
+                    self.assertEqual(yaw % 90, 0)
+                else:
+                    # Looking slightly towards the counter is intentional.
+                    # Check the facing against the actual door normal so a
+                    # reversed entry also fails on a cardinal heading.
+                    self.assertEqual(dx * dy, 0, (name, lm))
+                    distance = math.hypot(dx, dy)
+                    self.assertGreater(distance, 32, (name, lm))
+                    a = math.radians(yaw)
+                    forward = (dx * math.cos(a) + dy * math.sin(a)) / distance
+                    self.assertGreaterEqual(forward, math.cos(math.radians(30)), (name, lm))
                 if edge["kind"] == "ride":
                     self.assertFalse(any(f'"targetname" "{lm}_use"' in e for e in room.entities))
                     if cell == edge["b"]:

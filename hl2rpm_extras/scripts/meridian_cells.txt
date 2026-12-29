@@ -15,6 +15,20 @@
 			"rpm_d_baggage" "c27_luggage"
 			"rpm_d_sorting" "c27_luggage"
 			"rpm_d_westexit" "c27_square"
+			"rpm_d_ride_works" "c27_industrial"
+			"rpm_d_ride_west" "c27_industrial"
+		}
+		"departures"
+		{
+			"rpm_d_ride_works"
+			{
+				"ticket" "gw_listed"
+				"interval" "120"
+				"first" "20"
+				"minutes" "17"
+				"dx" "-7286"
+				"dy" "20934"
+			}
 		}
 	}
 	"c27_centre"
@@ -72,6 +86,22 @@
 			"rpm_t11" "c27_outskirts"
 			"rpm_t12" "c27_road"
 			"rpm_t16" "c27_fields"
+			"rpm_d_wash" "c27_wash"
+			"rpm_d_linen" "c27_wash"
+			"rpm_d_ride_works" "c27_station"
+			"rpm_d_ride_west" "c27_station"
+		}
+		"departures"
+		{
+			"rpm_d_ride_west"
+			{
+				"ticket" "gw_home"
+				"interval" "120"
+				"first" "80"
+				"minutes" "17"
+				"dx" "7319"
+				"dy" "-20934"
+			}
 		}
 	}
 	"c27_canals"
@@ -207,6 +237,16 @@
 		{
 			"rpm_d_baggage" "c27_station"
 			"rpm_d_sorting" "c27_station"
+		}
+	}
+	"c27_wash"
+	{
+		"x" "-33555"
+		"y" "27413"
+		"links"
+		{
+			"rpm_d_wash" "c27_industrial"
+			"rpm_d_linen" "c27_industrial"
 		}
 	}
 	"c27_square"

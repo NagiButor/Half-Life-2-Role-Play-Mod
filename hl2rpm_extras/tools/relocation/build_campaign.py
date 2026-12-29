@@ -20,13 +20,16 @@ from nine import canal_nine
 from square import station_square
 from dispatch import dispatch
 from chemist import chemist
+from wash import wash_house
+from gasworks import gasworks
 
 
 CLOTH = (rail_sock, washline)
 MAPS = {"c27_station": western_station, "c27_luggage": left_luggage,
         "c27_square": station_square, "c27_nine": canal_nine,
         "c27_pump": pumping_station, "c27_landing": landing_c,
-        "c27_dispatch": dispatch, "c27_chemist": chemist}
+        "c27_dispatch": dispatch, "c27_chemist": chemist,
+        "c27_wash": wash_house, "c27_industrial": gasworks}
 
 
 def check(stage, stdout):

@@ -16,7 +16,7 @@ def atlas():
     return project(json.loads(path.read_text(encoding="utf-8-sig")))
 
 
-def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, locked=False):
+def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, locked=False, entry_yaw=None):
     """Place the moving parts on the playable side of a structural return.
 
     The face lies exactly at the shared XY anchor. +u is right while facing
@@ -70,7 +70,7 @@ def portal(m, cell, door, facing, *, narrow=False, label=None, distance=116, loc
              events=[out("OnPressed", landmark+"_travel", "ChangeLevel", delay=.07)])
     m.entity("info_landmark", point(0, 0, 48), targetname=landmark)
     m.entity("info_target", point(0, distance, 5), targetname=landmark+"_entry",
-             angles=f"0 {angle*90} 0")
+             angles=f"0 {angle*90 if entry_yaw is None else entry_yaw} 0")
     m.entity("trigger_transition", targetname=landmark,
              children=[m.brush(*bounds(-half-42, half+42, 0, 152, 0, 128), TRIGGER)])
     m.entity("trigger_changelevel", targetname=landmark+"_travel",
@@ -83,7 +83,8 @@ def platform(m, cell, service, yaw):
     """A vehicle is boarded by agreement with the driver. Never on touch.
 
     A receiving stop still has a landmark and a safe place to stand, but
-    cannot initiate a return journey. Return on foot through a normal door.
+    cannot initiate this service in reverse. A return train has its own
+    timetable and landmark, independently of any route back on foot.
     """
     edge = atlas()["links"]["d_ride_" + service]
     lm = edge["landmark"]
