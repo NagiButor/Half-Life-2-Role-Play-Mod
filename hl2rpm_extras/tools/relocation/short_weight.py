@@ -174,7 +174,9 @@ def short_weight(p):
     reset = duty("sw_back", "Reset the scale at the train arch", at=(-257, -1174, 3), yaw=90,
                  needs=[sent, pending])
     reset.arrival_gesture = "GestureButton"
-    actor(p, DENI, "Deni", RESIDENTS, "hl2_combine_hazmat_cit",
+    # Deni is a tenant tending the return for his own stairwell. The
+    # shift worker at the scale is employed by the works, Deni isn't.
+    actor(p, DENI, "Deni", RESIDENTS, "humans/group02/male_01",
           [(INDUSTRIAL, 15, (112, 914, 43), -42, [])],
           [reset, duty("sw_watch", "Watch the return from the presses", at=(112, 914, 43), yaw=-42)], [
               line(0, "Watch your sleeves there. If that coupling goes, the steam'll go straight through them.",

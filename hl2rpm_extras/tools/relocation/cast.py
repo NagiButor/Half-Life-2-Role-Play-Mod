@@ -127,13 +127,13 @@ def double_ring():
     return match_level(y, .13, peak=.74)
 
 
-def respirator(x, hood):
-    """A close helmet and the heavier hood at the valve platform."""
+def respirator(x):
+    """Sava speaks through the mask of the industrial work helmet."""
     # The diaphragm still carries the consonants. Leave a high band
     # under the soft roll-off, with no radio key clicks or added noise.
     n = len(x) + 4096
     f = np.fft.rfftfreq(n, 1/RATE)
-    cutoff, resonance, bleed = (2600., 930., .19) if hood else (3600., 1260., .34)
+    cutoff, resonance, bleed = 3600., 1260., .34
     response = bleed + (1-bleed) / np.sqrt(1+(f/cutoff)**8)
     response *= 1 + .49*np.exp(-.5*((f-resonance)/295.)**2)
     response *= 1 - .64*np.exp(-.5*(f/190.)**2)
@@ -147,8 +147,8 @@ def mix(x, role, switches):
         start, end = switches[role]
         silence = np.zeros(round(.028*RATE))
         return np.concatenate([start, silence, speaker(x, True), silence, end])
-    if role in ("sava", "deni"):
-        return respirator(x, role == "deni")
+    if role == "sava":
+        return respirator(x)
     if role == "handset":
         return telephone(x)
     if role == "pa":
