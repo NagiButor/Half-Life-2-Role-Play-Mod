@@ -304,7 +304,8 @@ def waiting(m):
     # the parcels door, plus a direct route to the foot of the stair.
     for y in (-637, -745):
         m.prop(POST+"bench_indoor001a", (-531, y, 18.5), 0)
-    m.prop(POST+"trashcan_indoor001b", (-528, -1039, 20))
+    # Keep the approach from the stairs to both receivers clear of solid props.
+    m.prop(POST+"trashcan_indoor001b", (-168, -915, 20))
     m.prop("props_c17/suitcase001a", (-519, -674, 9.7), 3, kind="physics",
            name="ws_left_case", spawnflags=256)
     for x in (-205, -131):

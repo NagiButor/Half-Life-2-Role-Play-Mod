@@ -64,8 +64,16 @@ class Geometry(unittest.TestCase):
             # The station keeps just one handset for the two street phones.
             phones = {}
             for prop in re.findall(r'(?ms)^entity\s*\{(.*?)^\}', data):
-                kv = dict(re.findall(r'"(model|origin|angles)"\s+"([^"]+)"', prop))
+                kv = dict(re.findall(r'"(model|origin|angles|solid|targetname|classname)"\s+"([^"]+)"', prop))
                 model = kv.get("model", "")
+                # Walk from the stair landing to within use range of the call button.
+                # Allow a 16 HU player hull and another 20 for furniture near the aisle.
+                if kv.get("classname", "").startswith("prop_") and kv.get("solid", "6") != "0":
+                    x, y, z = map(float, kv["origin"].split())
+                    self.assertFalse(abs(x+511) < 36 and -1090 < y < -862 and -5 < z < 80,
+                                     f"{model} blocks the payphone walk-up at {kv['origin']}")
+                if kv.get("targetname") == "ws_payphone":
+                    self.assertEqual(kv["origin"], "-511 -1116 51")
                 if "/payphone" in model:
                     phones.setdefault(model.split("/")[-1], []).append((kv["origin"], kv["angles"]))
             self.assertEqual(len(phones["payphone001a.mdl"]), 2)

@@ -728,6 +728,7 @@ def environment(m):
     for y in (-256, 424, 1136):
         m.entity("env_cubemap", (0, y, 67), cubemapsize=0)
     m.entity("env_cubemap", (72, -812, 67), cubemapsize=0)
+    m.entity("env_cubemap", (-360, -879, 66), cubemapsize=0)
 
 
 def western_station(*, include_skyline=True):
