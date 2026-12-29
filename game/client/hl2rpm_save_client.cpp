@@ -13,7 +13,7 @@
 #include "deferred/cdeferred_manager_client.h"
 #include "igamesystem.h"
 #include "iviewrender.h"
-#include "ienginevgui.h"
+#include "vgui_inventorypanel.h"
 #include "filesystem.h"
 #include "inputsystem/iinputsystem.h"
 #include "tier1/fmtstr.h"
@@ -90,105 +90,11 @@ void HL2RPMSaveClient_EnforceSingleplayerNetConfig( bool bEarlyInit )
 //=============================================================================
 // 2. HUD Save Toast Notification
 //=============================================================================
-static float s_flSaveToastUntil = 0.0f;
-static float s_flSaveToastStart = 0.0f;
-static char  s_szSaveToastText[128] = "";
-
 static void TriggerSaveToast( const char *pszText )
 {
-	if ( !cl_rpm_save_toast.GetBool() || !pszText || !pszText[0] )
-		return;
-	const float now = (float)Plat_FloatTime();
-	s_flSaveToastStart = now;
-	s_flSaveToastUntil = now + 2.6f;
-	Q_strncpy( s_szSaveToastText, pszText, sizeof( s_szSaveToastText ) );
+	if ( cl_rpm_save_toast.GetBool() && pszText && pszText[0] )
+		RPMToast_Saved( pszText );
 }
-
-class CRPMSaveToastOverlay : public Panel
-{
-	DECLARE_CLASS_SIMPLE( CRPMSaveToastOverlay, Panel );
-public:
-	CRPMSaveToastOverlay( VPANEL parent ) : BaseClass( NULL, "RPMSaveToastOverlay" )
-	{
-		SetParent( parent );
-		SetProportional( false );
-		SetPaintBackgroundEnabled( false );
-		SetPaintBorderEnabled( false );
-		SetMouseInputEnabled( false );
-		SetKeyBoardInputEnabled( false );
-		SetZPos( 120 );
-		m_hFont = INVALID_FONT;
-		m_iLastScreenH = 0;
-		ivgui()->AddTickSignal( GetVPanel(), 30 );
-	}
-
-	virtual void OnTick() override
-	{
-		const float now = (float)Plat_FloatTime();
-		const bool bShow = ( now < s_flSaveToastUntil ) && engine->IsInGame() && !engine->IsLevelMainMenuBackground();
-		if ( bShow != IsVisible() )
-			SetVisible( bShow );
-		if ( bShow )
-		{
-			int sw, sh;
-			surface()->GetScreenSize( sw, sh );
-			SetBounds( 0, 0, sw, sh );
-		}
-	}
-
-	virtual void Paint() override
-	{
-		const float now = (float)Plat_FloatTime();
-		if ( now >= s_flSaveToastUntil || !s_szSaveToastText[0] )
-			return;
-
-		int sw, sh;
-		surface()->GetScreenSize( sw, sh );
-		if ( m_hFont == INVALID_FONT || m_iLastScreenH != sh )
-		{
-			m_iLastScreenH = sh;
-			if ( m_hFont == INVALID_FONT )
-				m_hFont = surface()->CreateFont();
-			surface()->SetFontGlyphSet( m_hFont, "Tahoma", Max( 13, (int)( sh * 0.0185f ) ), 700, 0, 0, ISurface::FONTFLAG_ANTIALIAS | ISurface::FONTFLAG_DROPSHADOW );
-		}
-
-		float alpha = 1.0f;
-		const float elapsed = now - s_flSaveToastStart;
-		const float remain = s_flSaveToastUntil - now;
-		if ( elapsed < 0.22f )
-			alpha = elapsed / 0.22f;
-		else if ( remain < 0.45f )
-			alpha = remain / 0.45f;
-		alpha = clamp( alpha, 0.0f, 1.0f );
-
-		wchar_t wsz[128];
-		V_UTF8ToUnicode( s_szSaveToastText, wsz, sizeof( wsz ) );
-		int tw = 0, th = 0;
-		surface()->GetTextSize( m_hFont, wsz, tw, th );
-
-		const int padX = RPMUI::Sc( 16 );
-		const int padY = RPMUI::Sc( 10 );
-		const int boxW = tw + padX * 2;
-		const int boxH = th + padY * 2;
-		const int boxX = RPMUI::Sc( 32 );
-		const int boxY = RPMUI::Sc( 32 );
-		const RPMUI::Palette_t &pal = RPMUI::Pal();
-
-		// Standard HL2 HUD rounded translucent box in current suit color
-		RPMUI::Plate( boxX, boxY, boxW, boxH, (int)( 108 * alpha ), RPMUI::Sc( 7 ) );
-
-		surface()->DrawSetTextFont( m_hFont );
-		surface()->DrawSetTextColor( pal.accent.r(), pal.accent.g(), pal.accent.b(), (int)( 255 * alpha ) );
-		surface()->DrawSetTextPos( boxX + padX, boxY + ( boxH - th ) / 2 );
-		surface()->DrawPrintText( wsz, wcslen( wsz ) );
-	}
-
-private:
-	HFont m_hFont;
-	int   m_iLastScreenH;
-};
-
-static CRPMSaveToastOverlay *s_pToastOverlay = NULL;
 
 //=============================================================================
 // 3. Thumbnail Capture (.tga) & Client Commands (F5/F9)
@@ -761,12 +667,6 @@ public:
 	{
 		HL2RPMSaveClient_EnforceSingleplayerNetConfig( false );
 		s_bPauseThumbValid = false;
-		if ( !s_pToastOverlay && enginevgui )
-		{
-			VPANEL clientRoot = enginevgui->GetPanel( PANEL_CLIENTDLL );
-			if ( clientRoot )
-				s_pToastOverlay = new CRPMSaveToastOverlay( clientRoot );
-		}
 	}
 
 	virtual void LevelShutdownPreEntity() override
@@ -784,11 +684,6 @@ public:
 		s_PendingDecals.RemoveAll();
 		s_PendingShells.RemoveAll();
 		s_nPendingShellReadyFrames = 0;
-		if ( s_pToastOverlay )
-		{
-			s_pToastOverlay->MarkForDeletion();
-			s_pToastOverlay = NULL;
-		}
 	}
 
 	virtual void Update( float frametime ) override

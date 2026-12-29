@@ -2342,6 +2342,15 @@ public:
         return "";
     }
 
+    void ShowSave(const char *text)
+    {
+        // Saves can arrive during a quest reward, or while the game is
+        // paused. Keep the latest one without evicting a gameplay notice.
+        m_SaveText = text;
+        m_SaveStart = Plat_FloatTime();
+        Wake();
+    }
+
     void ShowToastMessage(const char *message, const char *soundName, const char *category = "")
     {
         const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
@@ -2390,21 +2399,20 @@ public:
             }
         }
 
-        int sx, sy;
-        surface()->GetScreenSize(sx, sy);
-        SetBounds(0, 0, sx, sy);
-        SetVisible(true);
-        vgui::ivgui()->AddTickSignal(GetVPanel());
+        Wake();
     }
 
     virtual void Paint() OVERRIDE
     {
         using namespace RPMUI;
         const float now = gpGlobals->realtime;
+        const float saveAge = m_SaveText.Length() ? (float)(Plat_FloatTime() - m_SaveStart) : 0.0f;
+        if (m_SaveText.Length() && saveAge >= 2.6f)
+            m_SaveText = "";
         for (int i = m_Entries.Count() - 1; i >= 0; --i)
             if (now - m_Entries[i].showTime > m_Entries[i].duration)
                 m_Entries.Remove(i);
-        if (m_Entries.Count() <= 0)
+        if (!m_Entries.Count() && !m_SaveText.Length())
         {
             SetVisible(false);
             vgui::ivgui()->RemoveTickSignal(GetVPanel());
@@ -2443,15 +2451,51 @@ public:
                 Text(F_TEXT, x + Sc(14), ty, Fade(p.text, a), e.text);
             y += h + Sc(6);
         }
+
+        // Use the actual wrapped height of the stack this frame. A second
+        // top-left panel could paint over both the category and the text.
+        if (m_SaveText.Length() && engine->IsInGame() && !engine->IsLevelMainMenuBackground())
+        {
+            const float fade = clamp(Min(saveAge / 0.22f, (2.6f - saveAge) / 0.45f), 0.0f, 1.0f);
+            const int x = Sc(32);
+            const int w = TextWidth(F_TEXT, m_SaveText) + Sc(28);
+            Plate(x, y, w, hText + Sc(18), (int)(184 * fade), Sc(7));
+            Text(F_TEXT, x + Sc(14), y + Sc(9), Fade(p.accent, fade), m_SaveText);
+        }
     }
 
     virtual void OnTick() OVERRIDE
     {
         if (IsVisible())
+        {
+            FitScreen();
             Repaint();
+        }
     }
 
 private:
+    void FitScreen()
+    {
+        int sx, sy;
+        surface()->GetScreenSize(sx, sy);
+        if (GetWide() != sx || GetTall() != sy)
+            SetBounds(0, 0, sx, sy);
+    }
+
+    void Wake()
+    {
+        FitScreen();
+        if (!IsVisible())
+        {
+            SetVisible(true);
+            vgui::ivgui()->AddTickSignal(GetVPanel());
+        }
+        Repaint();
+    }
+
+    CUtlString m_SaveText;
+    double m_SaveStart = 0.0;
+
     struct ToastEntry
     {
         CUtlString text;
@@ -2474,6 +2518,12 @@ CToastNotificationPanel *GetToastNotificationPanel()
         s_pToastNotification = new CToastNotificationPanel(g_pClientMode->GetViewport());
     }
     return s_pToastNotification;
+}
+
+void RPMToast_Saved(const char *text)
+{
+    if (CToastNotificationPanel *panel = GetToastNotificationPanel())
+        panel->ShowSave(text);
 }
 
 void RPMToast_Show(const char *message, const char *category)

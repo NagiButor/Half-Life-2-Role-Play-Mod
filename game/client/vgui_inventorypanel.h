@@ -121,6 +121,9 @@ private:
 
 CVGuiInventoryPanel *GetGlobalInventoryPanel();
 
+// Save feedback shares the item/quest layout, with a separate lifetime.
+void RPMToast_Saved(const char *text);
+
 // HL2RPM (M6): an inventory entry "<class>:<count>[:...]" for other windows
 void InventoryClient_ParseEntry(const char *raw, char *cls, int clsSize, int &count, bool &hasExplicitCount);
 float InventoryClient_EntryWeight(const char *raw);
