@@ -11,21 +11,23 @@ import math
 from architecture import Surface, fit, out, sides, ND, CLIP
 from civic import enamel
 from foundry import path as casting
+from forecourt import seen_from_hall
 from doorways import portal
-from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
-                     GRANITE, IRON, LIME, NAVY, NEUTRAL, PLASTER, POST,
-                     PUBLIC, RUBBLE, SLABS, STATION, STEEL, STONE, TILES,
-                     TIMBER, WARM, WHITE, ZINC)
+from railway import (ASHLAR, BASE, BRICK, CEILING, CORNICE, GRANITE, IRON, LIME,
+                     NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, STEEL, STONE,
+                     TIMBER, WARM)
 
 FRONT = -1152
 SIDE_AXIS = 294
 DATUM = 118
-GLASS = STATION+"001a"
 SHUTTER = "metal/metaldoor032a"
-RAIL_TILES = Surface("tile/tilefloor008a", .16, .16)
-WOOD = "wood/woodwall002a"
+# The ashlar dado occupies one full 128 HU course, the moulded crown
+# ends at the soffit. Keep the floor joints on the same 32 HU module.
+CAPSTONE = Surface(CORNICE, sy=202*4 % 512)
+HALL_TILE = "tile/tilefloor013a"
+WOOD = "wood/woodfloor007a"
 GREEN = "plaster/plasterwall017a"
-ARCHIVE = "plaster/plasterwall009b"
+ARCHIVE = "plaster/plasterwall017a"
 
 
 def segment(cx, base, rx, rz, i, n):
@@ -55,12 +57,9 @@ def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=1
                                         (p[0], base+rise+width+4)), *depth(0, 22), body))
         mat = STONE if i%2 else LIME
         if dressed:
-            # The yellow plaster contains a cornice at the tile boundary.
-            # Set out each arch stone inside the broad plain course instead.
-            top = max(z for _, z in (p, q, v, u))
-            left = min(right*x for x, _ in (p, q, v, u))
-            mat = Surface(STONE, .26, .26, sx=(19+61*(i % 3)-left/.26) % 512,
-                          sy=(108+top/.26) % 512)
+            # This is one belt of dressed stone. Use the plain field between
+            # two mortar joints, with a single UV origin on all twelve faces.
+            mat = Surface(STONE, .32, .32, sy=(88+(base+rise+width)/.32) % 512)
         m.detail.append(m.prism("xz", (p, q, v, u), *depth(-9, 0), mat, 8,
                                 edge=STONE if dressed else None))
     m.detail.append(m.prism("xz", ((axis-7, base+rise-3), (axis+7, base+rise-3),
@@ -79,22 +78,26 @@ def window(m, axis, half, y, *, street):
     the actual castings, with an uninterrupted piece of glass in the fan."""
     # A passenger sees the porch through the hall window. Street side
     # smoked glazing obscures the separate interior cell beyond the wall.
-    mat = "glass/glasswindow008a" if street else "glass/glasswindow006b"
+    mat = "glass/glasswindow008a" if street else "glass/glasswindow008d"
     side, sign = ("south", 1) if street else ("north", -1)
     bottom = 49 if axis else 32
     front = y-2 if street else y-22
     def pane(a, b, lo, hi, u, v, sx, sy):
         tex = Surface(mat, u, v, (sx-sign*(a if street else b)/u) % 512,
-                      (sy+hi/v) % (128 if street else 512))
+                      (sy+hi/v) % 128)
         m.trim((a, front-(0 if street else 2), lo), (b, front+(2 if street else 0), hi),
                sides(**{side: tex}), 8)
     x0, x1 = axis-half, axis+half
-    # The pitched heads use the middle of a pane on a different row.
-    pane(x0, x1, DATUM+2, 166, 2*half/50, 46/108, 71, 9 if street else 137)
+    # The pitched heads use the middle of a single pane.
+    pane(x0, x1, DATUM+2, 166, 2*half/50, 46/108, 71, 9)
     m.trim((x0, front-(0 if street else 2), DATUM-4),
            (x1, front+(2 if street else 0), DATUM+2), IRON, 8)
     for a, b, n in ([(x0, x1, 6)] if axis else [(x0, -57, 2), (57, x1, 2)]):
-        pane(a, b, bottom, DATUM-4, (b-a)/(64*n), (DATUM-4-bottom)/(128 if street else 256), 0, 0)
+        # The old wired sheet also carried diagonal strips of tape. The
+        # smoked and clear versions of 008 share the actual 64 px lights.
+        # Set a separate sheet above and below the rail on the clear side.
+        for lo, hi in (((bottom, DATUM-4),) if street else ((bottom, 86), (86, DATUM-4))):
+            pane(a, b, lo, hi, (b-a)/(64*n), (hi-lo)/128, 0, 0)
     m.prop(casting("fan"+str(half)), (axis, front, 0), 0 if street else 180, solid=0)
 
 
@@ -170,7 +173,6 @@ def landing(m, y, *, view=False):
             street_steps(m, y, sign)
         m.finish()
     if view:
-        b((-992, y-944, -112), (992, nose, -42), sides(top=SLABS))
         b((-992, nose, -112), (992, y-32, -48), ND)
 
 
@@ -178,38 +180,34 @@ def street_front(m):
     b, t, y = m.structural, m.trim, FRONT
     # Three structural openings with stone returns. The south wall is
     # 32 HU thick. The door recess lies 8 HU ahead of its backing.
-    b((-960, y-32, 175), (960, y, 352), sides(BRICK, north=LIME))
+    b((-960, y-32, 180), (960, y, 352), sides(BRICK, north=CAPSTONE))
     a = -960
     for cx, half in ((-SIDE_AXIS, 87), (0, 112), (SIDE_AXIS, 87)):
         x0, x1 = cx-half, cx+half
-        b((a, y-32, 0), (x0, y, 175), ASHLAR)
+        b((a, y-32, 0), (x0, y, 180), STONE)
         a = x1
         if cx:
-            b((x0, y-32, 0), (x1, y, 45), RUBBLE)
+            b((x0, y-32, 0), (x1, y, 43), RUBBLE)
             t((x0-15, y-34, 43), (x1+15, y+11, 49), STONE)
         else:
-            b((-57, y-32, 0), (57, y-8, 118), STEEL)
+            b((-57, y-32, 0), (57, y-8, 114), STEEL)
+            t((-57, y-13, 114), (57, y-8, 118), STEEL)
             portal(m, "station", "westexit", "north", distance=118)
             m.prop(casting("latch"), (0, y, 0), 180, solid=0)
             for a0, a1 in ((x0, -57), (57, x1)):
                 t((a0, y-18, 0), (a1, y-14, 32), NAVY)
 
         for x in (x0-5, x1+5):
-            t((x-6, y, 0), (x+6, y+8, DATUM-7), LIME)
+            t((x-6, y, 39), (x+6, y+8, DATUM-7), STONE)
             t((x-9, y, 0), (x+9, y+13, 39), RUBBLE)
         head(m, cx, y, half, -1, body=STONE, dressed=True)
-    b((a, y-32, 0), (960, y, 175), ASHLAR)
+    b((a, y-32, 0), (960, y, 180), STONE)
     for a, c in ((-559, -444), (-404, -188), (-148, 148), (188, 404), (444, 559)):
         t((a, y, 185), (c, y+8, 194), CORNICE)
     landing(m, y, view=True)
-    # The first bridge pier is all one can see of the viaduct from a
-    # seated passenger's height behind the wired glass.
-    for x in (-676, 484):
-        t((x-32, y-856, -42), (x+32, y-716, 203), CONC)
-        t((x-74, y-895, 169), (x+74, y-672, 202), BASE)
-    t((-992, y-939, 202), (992, y-620, 228), BASE)
-    t((-992, y-631, 225), (992, y-619, 265), CONC)
     m.finish()
+    seen_from_hall(m, y)
+
 
 def fixed(m, model, at, yaw=0, *, solid=6, **settings):
     """Only for fittings with prop_data that disallows prop_static."""
@@ -270,73 +268,80 @@ def records(m):
     writing_slope(m)
 
 
+def service_ledge(m, a, b, front, back):
+    """One board datum for the centre writing desk and both raised wings."""
+    grain = Surface(WOOD, .25, .25, sx=79, sy=17)
+    # The worn front rolls over a narrow black strip at the knee.
+    section = [(front+1, 37), (back, 37), (back, 42), (front+2, 42),
+               (front, 41), (front, 38)]
+    m.detail.append(m.prism("xz", section, a, b, WOOD, 4,
+                            edge=[STEEL, WOOD, WOOD, grain, WOOD, STEEL]))
+
+
 def allocation(m):
     """The three original ticket windows converted to a single housing desk."""
     b, t = m.structural, m.trim
-    # Morning only. Two shutters down and an empty work bay on each side.
-    b((560, -1152, 0), (960, -1044, 202), ASHLAR)
-    b((560, -620, 0), (960, -512, 202), ASHLAR)
-    b((560, -1044, 145), (808, -620, 202), sides(ASHLAR, bottom=CEILING))
-    b((776, -1044, 0), (960, -620, 145), ARCHIVE)
-    b((560, -1044, 0), (580, -620, 40), BASE)
-    for y0, y1 in ((-1044, -1022), (-914, -886), (-778, -750), (-642, -620)):
-        b((560, y0, 40), (580, y1, 145), WOOD)
-        t((547, y0-1, 0), (561, y1+1, 131), WOOD)
-        t((543, y0-3, 0), (561, y1+3, 13), IRON)
-        t((543, y0-4, 103), (560, y1+4, 111), IRON)
-        t((543, y0-4, 111), (560, y1+4, 119), STEEL)
-        t((541, y0+4, 48), (548, y1-4, 98), TIMBER)
-    t((555, -1046, 1), (560, -618, 37), WOOD)
-    t((550, -1048, 0), (558, -617, 9), IRON)
-    # Service ledge, shoulders of the opening and the box of the blind.
-    for a, c in ((-1051, -864), (-800, -613)):
-        t((537, a, 37), (588, c, 42), TIMBER)
-        t((535, a, 37), (539, c, 41), STEEL)
-    t((546, -864, 37), (580, -800, 42), TIMBER)
-    t((544, -864, 37), (548, -800, 41), STEEL)
-    t((544, -1051, 112), (580, -613, 143), NAVY)
-    t((535, -1054, 142), (582, -610, 149), STEEL)
-    t((540, -1058, 149), (593, -606, 153), IRON)
+    # The frame carries the opening. The solid posts do the blocking behind
+    # the joinery. Keep the upper course clear of the back wall.
+    for a, c in ((-1152, -1044), (-620, -512)):
+        b((560, a, 0), (960, c, 128), ASHLAR)
+        b((560, a, 128), (960, c, 202), CAPSTONE)
+    b((560, -1044, 145), (776, -620, 202), sides(CAPSTONE, bottom=CEILING))
+    b((776, -1044, 0), (960, -620, 202), ARCHIVE)
+    b((560, -1044, 0), (580, -620, 37), WOOD)
+    b((560, -1044, 108), (580, -620, 145), WOOD)
+    for centre in (-1036, -900, -764, -628):
+        a, c = max(-1044, centre-14), min(-620, centre+14)
+        b((560, a, 42), (580, c, 108), WOOD)
+        m.prop(casting("jamb"), (560, centre, 0), solid=0)
+    # The circular occupation mark faces the line for closed Window 3.
+    # The two plates over the open counter still use railway enamel.
+    m.entity("infodecal", (560, -1091, 97), texture="decals/decalposter014a")
+    t((546, -1049, 0), (560, -615, 6), IRON)
+    # Retreat eight units in the centre for the clerk's hull. The height
+    # and position also set the inclination of the working carbon copy.
+    service_ledge(m, -1053, -864, 537, 588)
+    service_ledge(m, -864, -800, 545, 580)
+    service_ledge(m, -800, -611, 537, 588)
+    t((547, -1049, 108), (560, -615, 142), NAVY)
+    t((539, -1052, 142), (560, -612, 145), WOOD)
+    t((536, -1055, 145), (560, -609, 149), STONE)
+    m.finish()
     for i, y in enumerate((-696, -832, -968), 1):
-        for sign in (-1, 1):
-            lo, hi = sorted((y+32*sign, y+54*sign))
-            t((560, lo, 42), (564, hi, 111), sides(west=Surface(GLASS, .16, .19)))
-            t((552, lo, 42), (563, hi, 45), NAVY)
-            p = y+32*sign
-            t((551, p-3, 42), (564, p+3, 112), IRON)
-        t((550, y-55, 91), (565, y+55, 96), IRON)
-        t((554, y-55, 96), (579, y+55, 112), STEEL)
+        m.prop(casting("teller"), (560, y, 0), solid=0)
+        # The glass sits *behind* its mouldings. Keep the outer and inner
+        # faces of each sidelight in register with the leading.
+        for side in (-1, 1):
+            lo, hi = sorted((y+32*side, y+54*side))
+            glazing = "glass/glasswindow008d"
+            def pane(a):
+                return Surface(glazing, (hi-lo)/63, 66/128, (a+64*(i-1)) % 512, 108*128/66)
+            t((560, lo, 42), (562, hi, 108),
+              sides(IRON, west=pane(hi*63/(hi-lo)), east=pane(-lo*63/(hi-lo))), 8)
         if i != 2:
-            t((558, y-32, 43), (561, y+32, 94),
-              sides(IRON, west=fit(SHUTTER)))
-            t((552, y-33, 42), (560, y+33, 47), STEEL)
-            enamel(m, "closed", (552, y, 62), "west", 47, 12, thickness=5)
-            enamel(m, f"platform{i}", (541, y, 127), "west", 23, 23, thickness=5)
+            # Roller shutters slide in the same tracks as the speaking
+            # grilles. Do not leave a thin strip of light below the rail.
+            t((560, y-32, 42), (563, y+32, 108),
+              sides(IRON, west=fit(SHUTTER), east=fit(SHUTTER)), 8)
+            t((551, y-28, 42), (560, y+28, 46), IRON)
+            enamel(m, "closed", (558, y, 62), "west", 47, 12, thickness=2)
+            enamel(m, f"platform{i}", (544, y, 125), "west", 22, 22, thickness=3)
         else:
-            # The unobstructed lower passage is important for the trace
-            # from the customer's eyes to the clerk's chest.
-            for off in (-22, -11, 0, 11, 22):
-                t((557, y+off-1, 78), (559, y+off+1, 91), IRON)
-            t((555, y-32, 76), (560, y+32, 79), STEEL)
-            enamel(m, "registry", (540, y, 126), "west", 104, 24, thickness=6)
-            m.prop("props_c17/light_cagelight02_on", (544, y, 106), 180, solid=0)
-            m.lamp((506, y, 95), NEUTRAL, 56, 164)
+            enamel(m, "registry", (544, y, 126), "west", 104, 24, thickness=3)
+            m.prop("props_c17/light_cagelight02_on", (547, y, 106), 180, solid=0)
+            m.lamp((506, y, 95), NEUTRAL, 48, 164)
             m.lamp((564, y-32, 75), WARM, 8, 110)
         m.finish()
     records(m)
     m.prop("props_c17/light_domelight02_on", (667, -828, 145), solid=0)
-    m.lamp((676, -831, 108), WARM, 98, 241)
+    m.lamp((676, -831, 108), (255, 221, 180), 78, 241)
     # The serving aperture faces west. The low bounce from the glass
     # above the ledge reaches people waiting at the closed shutters too.
-    m.lamp((448, -850, 78), (248, 221, 177), 46, 184)
+    m.lamp((448, -850, 78), (242, 226, 196), 32, 184)
     m.node(612, -830, 6, zone="allocation_counter")
     m.node(657, -694, 6, zone="allocation_counter")
     m.node(657, -965, 6, zone="allocation_counter")
     m.node(483, -832, 6)
-    # Non-slip tiled area in place of the worn floor along the counter.
-    t((391, -952, 0), (552, -711, 1), sides(IRON, top=RAIL_TILES))
-    for y in (-954, -711):
-        t((390, y, 0), (542, y+2, 1), IRON)
     m.finish()
 
 def waiting(m):
@@ -375,8 +380,9 @@ def waiting(m):
     # the parcels door, plus a direct route to the foot of the stair.
     for y in (-637, -745):
         m.prop(POST+"bench_indoor001a", (-531, y, 18.5), 0)
-    # Keep the approach from the stairs to both receivers clear of solid props.
-    m.prop(POST+"trashcan_indoor001b", (-168, -915, 20))
+    # A player leaving the phones cuts diagonally past the south end.
+    # Keep the bin at the far end between the seats and the north pier.
+    m.prop(POST+"trashcan_indoor001b", (-168, -749, 20))
     # The bare cradle on the right is above Judit's luggage. The loose
     # handle is wired to the phone stand. A player can search it without
     # carrying the quest interaction away or obstructing the live phone.
@@ -413,24 +419,24 @@ def ticket_hall(m):
     waiting(m)
     # The sprung brackets are the same casting on each side of the hall.
     for x in (-424, -168, 168, 424):
-        for y, yaw in ((-750, 180), (-918, 0)):
-            m.prop(POST+"ceiling_arch001a", (x, y, 131), yaw, solid=0)
-        for y in (-684, -984):
-            t((x-22, y-22, 15), (x+22, y+22, 21), STONE)
-            t((x-19, y-19, 166), (x+19, y+19, 171), CORNICE)
-            t((x-22, y-22, 180), (x+22, y+22, 185), STONE)
-        t((x-19, -1152, 0), (x+19, -1133, 183), ASHLAR)
+        for y, yaw, side in ((-684, 180, -1), (-984, 0, 1)):
+            m.prop(casting("pier"), (x, y, 0), yaw)
+            # Stock bearing at local y=-48, z=78..184. The pier provides
+            # a 20 HU wide bed at +13 on its axis, the beam starts at 184.
+            m.prop(POST+"ceiling_arch001a", (x, y+side*(13+48), 131), yaw, solid=0)
+        t((x-20, -1152, 184), (x+20, -552, 202), STONE)
+        t((x-19, -1152, 23), (x+19, -1133, 164), STONE)
         t((x-23, -1152, 0), (x+23, -1129, 23), RUBBLE)
-        t((x-24, -1152, 164), (x+24, -1128, 180), STONE)
+        t((x-24, -1152, 164), (x+24, -1128, 184), STONE)
     for y in (-684, -984):
         for a, c in ((-560, -444), (-404, -188), (-148, 148), (188, 404), (444, 560)):
-            t((a, y-10, 188), (c, y+10, 202), ASHLAR)
-            t((a, y-14, 182), (c, y+14, 188), LIME)
+            t((a, y-10, 188), (c, y+10, 202), STONE)
+            t((a, y-14, 182), (c, y+14, 188), CORNICE)
         m.finish()
     # The central light line terminates at a suspended double-sided frame.
     # Each pane gives the direction from its own approach.
     for x in (-53, 53):
-        t((x-1, -985, 155), (x+1, -982, 182), STEEL)
+        t((x-1, -985, 153.5), (x+1, -982, 182), STEEL)
     enamel(m, "exit", (0, -981, 137), "north", 137, 33, thickness=6)
     enamel(m, "platforms", (0, -989, 137), "south", 137, 33, thickness=2)
     for x in (-294, 0, 294):
@@ -444,11 +450,7 @@ def ticket_hall(m):
         m.prop("props_c17/light_domelight02_on", (x, -613, 202), solid=0)
         m.lamp((x, -618, 155), WARM, 95, 246)
     for x in (-115, 115):
-        m.prop("props_c17/light_cagelight01_on", (x, -1143, 104), 90, solid=0)
+        m.prop("props_c17/light_cagelight01_on", (x, -1144, 104), 90, solid=0)
         m.lamp((x, -1089, 103), PUBLIC, 80, 187)
-    # Narrow tile band along the axis connecting control to the exit.
-    for sign in (-1, 1):
-        x = sign*78
-        t((x-6, -1149, 0), (x+6, -514, .75), sides(IRON, top=RAIL_TILES))
-    t((-72, -1150, 0), (72, -1074, 1), sides(IRON, top="metal/metalfloor007a"))
+
     m.finish()

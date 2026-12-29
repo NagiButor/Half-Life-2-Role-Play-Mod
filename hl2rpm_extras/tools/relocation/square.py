@@ -27,11 +27,9 @@ from railway import (ASHLAR, BASE, BRICK, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
                      STEEL, STONE, TIMBER, WARM, WHITE)
 
-STEP = 1056
-WALK = -42
-LANE = -48
-DECK = 228
-WEST, EAST, SOUTH, NORTH = -2400, 2400, -2272, 1312
+from forecourt import (STEP, WALK, LANE, DECK, WEST, EAST, SOUTH, NORTH, NEWS,
+                       PLOTS, SUPPORTS, LAMPS, PARAPET, VIADUCT_STAIRS)
+
 ROAD = "concrete/concretefloor036a"
 ASPHALT = "concrete/concretefloor026a"
 SETTS = "brick/brickfloor001a"
@@ -191,24 +189,7 @@ def streets(m):
     # Different frontage depths reveal the broken alignment of the old
     # street against the concrete bridge. The ground-floor arcade runs
     # towards the canal, between the ministry and the boarding house.
-    plots = [
-        # street corner, outward normal, family, plots, floors, entrance,
-        # bay in HU, crown, living balconies and chimneys
-        ((-1740, -980), "east", "mustard", 7, 4, 2, 146, 410, (1, 5), (2, 5)),
-        ((1640, 24), "west", "office", 4, 3, 2, 144, 416, (), (1,)),
-        ((1840, -552), "west", "apricot", 3, 5, 1, 140, 340, (2,), (1,)),
-        ((-270, -1560), "north", "limestone", 4, 5, 2, 152, 416, (1,), (1,)),
-        ((-878, -1712), "north", "apricot", 6, 3, 1, 145, 370, (0, 3), (2, 4)),
-        ((-1748, -1570), "north", "office", 4, 4, 0, 146, 412, (), (0,)),
-        ((1050, -1536), "north", "ministry", 5, 5, 2, 156, 511, (), (0, 4)),
-        ((1682, -1688), "north", "mustard", 4, 4, 2, 158, 381, (2,), (0, 3)),
-        ((2354, -1568), "north", "limestone", 4, 4, 1, 168, 464, (0, 3), (1, 2)),
-        ((-2294, 772), "south", "office", 5, 4, 1, 148, 502, (), (1,)),
-        ((-1554, 940), "south", "limestone", 4, 3, 2, 140, 352, (1,), (2,)),
-        ((1100, 984), "south", "apricot", 4, 3, 2, 147, 313, (1,), (2,)),
-        ((1688, 656), "south", "limestone", 4, 4, 2, 162, 580, (2,), (1,)),
-    ]
-    for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in plots:
+    for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in PLOTS:
         shop = (x, y) == (-878, -1712)
         facade = Elevation(m, (x, y, WALK), face)
         facade.tenement(family, bays, floors, door=door, bay_width=width, depth=depth,
@@ -277,7 +258,7 @@ def bridge(m):
     for y in (164, 236, 315, 388):
         t((WEST, y-6, 193), (EAST, y+6, 202), BASE, 32)
     # Bracketed piers support the longest clear span across the plaza.
-    for x in (-1824, -1260, -676, 484, 1328, 1810):
+    for x in SUPPORTS:
         b((x-32, 200, WALK), (x+32, 340, 182), CONC)
         t((x-42, 190, WALK), (x+42, 350, 3), BASE)
         t((x-46, 187, 3), (x+46, 353, 9), GRANITE)
@@ -303,7 +284,7 @@ def bridge(m):
     m.finish()
     # Both staircases rise from pedestrian refuges on the south side of
     # the viaduct. The side nearest the kiosk has a clear line to the door.
-    for x in (-673, 1127):
+    for x in VIADUCT_STAIRS:
         a, c = x-57, x+57
         stairs(m, "y", -407, -191, a, c, WALK, 93, 18, decking=GRID, handrail=a+5, outer=True)
         rail(m, "y", -407, -191, c-5, WALK+4, 97, 5, wood=False)
@@ -317,14 +298,13 @@ def bridge(m):
         for u in (a, c):
             m.girder("yz", (-104, 62), (77, 186), u-4, u+4, 7, STEEL)
         m.finish()
-    for x in (-1022, -196, 284, 735, 1514):
+    for x in LAMPS:
         m.prop(NINE+"light_industrialbell01_on", (x, 277, 202), solid=0)
         m.lamp((x, 277, 137), WARM if x < 500 else PUBLIC, 132, 292)
-    for x in (-1508, -427, 637, 1572):
+    for x in PARAPET:
         m.prop(NINE+"lamppost03a_off", (x, 413, DECK), 180, solid=0)
     m.finish()
 
-NEWS = -363, -235
 NEWS_STAND = (NEWS[0], NEWS[1]-44, WALK+5)
 OLD_METAL = "metal/metalwall077a"
 PINE = "wood/woodwall002a"
@@ -522,7 +502,7 @@ def initial_paths(m):
     m.node(703, 168, LANE+6)
     m.node(728, 26, LANE+6)
     m.node(743, 548, LANE+7)
-    for x in (-673, 1127):
+    for x in VIADUCT_STAIRS:
         m.node(x, -446, WALK+8)
         for y, h in ((-353, -6), (-258, 55), (-145, 93), (-14, 150), (81, 206)):
             m.node(x, y, h+9)

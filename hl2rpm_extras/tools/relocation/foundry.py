@@ -18,6 +18,8 @@ import sys
 # geometry share a surface with the adjacent lightmapped world brushes.
 SURFACES = {
     "cutstone": ("stone/stonewall050a", "concrete"),
+    "socle": ("stone/stonewall050d", "concrete"),
+    "walnut": ("models/props_c17/furniturecupboard001a", "wood"),
     "zinc": ("metal/metalroof002a", "metal"),
     "tin": ("metal/metalwall077a", "metal"),
     "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
@@ -35,6 +37,9 @@ PROFILES = {
     "dormer": ("concrete", (940, 1720), False),
     "loge": ("concrete", (900, 1700), False),
     "apron": ("metal", (850, 1700), False),
+    "pier": ("concrete", (420, 830), True),
+    "jamb": ("wood", (330, 710), False),
+    "teller": ("wood", (460, 905), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"

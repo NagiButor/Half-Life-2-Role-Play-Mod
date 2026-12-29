@@ -105,5 +105,34 @@ class Workshop(unittest.TestCase):
             self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
 
 
+    def test_concourse_prop_mounts_and_queue(self):
+        from collections import Counter
+        m = District()
+        hall.ticket_hall(m)
+        items = [dict(re.findall(r'"(model|origin|angles|solid)" "([^"]+)"', e))
+                 for e in m.entities if '"classname" "prop_static"' in e]
+        counts = Counter(it['model'] for it in items)
+        for part, count in (("pier", 8), ("teller", 3), ("jamb", 4)):
+            self.assertEqual(counts[foundry.path(part)], count)
+        mounts = set()
+        brackets = set()
+        for it in items:
+            x, y, z = map(float, it["origin"].split())
+            side = 1 if it["angles"] == "0 0 0" else -1
+            if it["model"] == foundry.path("pier"):
+                mounts.add((x, y+13*side, z+184))
+                self.assertEqual(it["solid"], "6")
+            elif it["model"].endswith("/ceiling_arch001a.mdl"):
+                brackets.add((x, y-48*side, z+53))
+            elif it["model"].endswith("/trashcan_indoor001b.mdl"):
+                # A 32-wide hull must fit along the walk from the phones.
+                self.assertGreater(abs(y+921), 17.1+32)
+        self.assertEqual(len(mounts), 8)
+        self.assertEqual(mounts, brackets)
+        self.assertNotIn("wood/woodwall002a", m.materials)
+        # No raised decorative strips across either walking line.
+        self.assertNotIn("tile/tilefloor008a", m.materials)
+
+
 if __name__ == '__main__':
     unittest.main()

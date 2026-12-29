@@ -22,7 +22,9 @@ from foundry import SURFACES, PROFILES
 REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
-COLOUR = {IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
+PLINTH, WOOD = "socle", "walnut"
+COLOUR = {PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
+          IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
 
 
@@ -52,6 +54,10 @@ def uv(mat, u, v, span_u, span_v):
         return .037 + .615*u/max(80., span_u), .041 + .908*v/max(120., span_v)
     if mat == EDGE:
         return v/70., .14+.67*u/max(17., span_u)
+    if mat == WOOD:
+        # Rotate grain along each part. Sample the stained cupboard
+        # door only, clear of the dark open shelves and drawer pulls.
+        return .019 + .231*u/max(41., span_u), .05 + .563*v/max(69., span_v)
     size = 128. if mat != ZINC else 99.
     return u/size, v/size
 
@@ -616,6 +622,168 @@ def apron(m):
     if q < 2:
         for s in (-1, 1):
             m.beam((0, -18, 280), (s*55, -18, 192), 6, 4, Y, EDGE)
+
+def pier(m):
+    """Concourse pier. The flat +Y bed receives the stock iron bracket.
+
+    In section the bracket projects 48 units behind its origin between
+    z=78 and 184. Keep the capital clear of that full bearing height.
+    The cap widens on the three exposed sides only.
+    """
+    q = m.lod
+
+    def course(stations, mat, *, bearing=False):
+        rings = []
+        for z, w, bevel in stations:
+            front = min(13, w) if bearing else w
+            pts = clip_rect(w*2, w+front, bevel)
+            rings.append([Vector((x, y+(front-w)/2, z)) for x, y in pts])
+        m.skin(rings, mat)
+
+    if q == 3:
+        course([(0, 19, 3), (17, 19, 3), (184, 13, 3)], STONE)
+        return
+    m.section("basalt plinth")
+    foot = [(0, 19, 3), (4, 19, 3), (5.5, 17.5, 3), (16.5, 17.5, 3), (18, 16, 3)]
+    course(foot if not q else [(0, 18, 3), (18, 18, 3)], PLINTH)
+    m.section("base moulding")
+    if q == 0:
+        seat = [(18, 17, 3), (19, 18, 3), (21, 18, 3), (21.75, 16.75, 3),
+                (22.5, 16.5, 3), (23.5, 14, 3), (26, 14, 3), (27, 13, 3)]
+    else:
+        seat = [(18, 17, 3), (21, 17, 3), (27, 13, 3)]
+    course(seat, STONE)
+    # Keep light samples on both sides of the player's eye line.
+    m.section("ashlar stem")
+    zs = ((27, 49, 70, 96, 126, 151, 164), (27, 62, 113, 164), (27, 164))[q]
+    course([(z, 13, 3) for z in zs], STONE)
+    m.section("capital and abacus")
+    if not q:
+        cap = [(164, 13, 3), (165, 14.25, 3), (166.5, 14.25, 3),
+               (167, 13.75, 3), (169, 13.75, 3), (171, 14.5, 3),
+               (174.5, 17.5, 3), (175, 18.5, 3), (177, 18.5, 3),
+               (178, 17, 3), (179, 17, 3), (180, 20, 2), (184, 20, 2)]
+    elif q == 1:
+        cap = [(164, 13, 3), (169, 13, 3), (175, 18, 3),
+               (179, 18, 3), (180, 20, 2), (184, 20, 2)]
+    else:
+        cap = [(164, 13, 3), (180, 20, 2), (184, 20, 2)]
+    course(cap, STONE, bearing=True)
+
+
+def jamb(m):
+    """House joinery against the original 12 inch window partitions.
+
+    The back is x=0, the front faces west. The advertising sign above
+    and the ledge below have independent structural support.
+    """
+    q = m.lod
+    m.section("jamb")
+    # Half columns with a bronze heel where a wet forearm would rest.
+    foot = [(42, 13, 11), (44, 13, 11), (45, 11, 10), (48, 11, 10), (49, 10, 9)]
+    head = [(96, 10, 9), (97, 11, 10), (98, 11, 10), (99, 10.5, 10),
+            (102, 11, 10), (104, 14, 11.5), (105, 14, 12), (107, 16, 13), (108, 16, 13)]
+    def mould(path, mat):
+        rings = []
+        for z, deep, width in path:
+            section = clip_rect(deep, width*2, 1.5 if q != 2 else 0)
+            rings.append([Vector((x-deep/2, y, z)) for x, y in section])
+        m.skin(rings, mat)
+    mould(foot if q == 0 else [foot[0], foot[-1]], IRON)
+    mould([(49, 10, 9), (96, 10, 9)], WOOD)
+    mould(head if q == 0 else [head[0], head[-1]], WOOD)
+    if q < 2:
+        # Pair of turned beads framing the long field. Only the two
+        # ends are pinned, to allow for the movement of the wood.
+        for y in (-7, 7):
+            m.round((-10, y, 49), (-10, y, 96), 1.05, Y, WOOD)
+            if not q:
+                for z in (51, 94):
+                    m.round((-11, y, z), (-11.51, y, z), .61, Y, EDGE)
+        m.box((-10.46, 0, 72.5), (.93, 8.5, 36), WOOD, .25)
+        if not q:
+            m.turn((-11, 0, 91), [(0, 2.6), (.55, 2.6), (.74, 2), (1, 1.1)],
+                   EDGE, 10, axes=(Z, Y, -X))
+
+    m.section("ledger bracket")
+    # Service ledge at x=-21, with a rounded corbel at each division.
+    m.box((-6.1, 0, 21.5), (12.2, 17, 31), WOOD, 1.5)
+    if q != 2:
+        shoulder = [(-20, 37), (-20, 35), (-19, 33), (-16, 31), (-13, 27), (-12.2, 22)]
+        if q:
+            shoulder = [shoulder[0], shoulder[2], shoulder[-1]]
+        m.skin([[Vector((x, y, z)) for x, y in ((a, -6), (-10, -6), (-10, 6), (a, 6))]
+                for a, z in reversed(shoulder)], WOOD)
+    if not q:
+        for y in (-6, 6):
+            m.round((-12.3, y, 9), (-12.3, y, 25), .81, Y, WOOD)
+        m.round((-19, 0, 34.8), (-20.6, 0, 34.8), 1.13, Y, IRON)
+
+
+def teller(m):
+    """One 136 HU bay. Behind the rail are either a blind or the clerk.
+
+    The opening below the speaking grille is unbroken between y=+-29
+    and from the ledge at 42 to the lower rail at 76.
+    """
+    q = m.lod
+    m.section("apron panels")
+    for side in (-1, 1):
+        mid = side*29
+        m.box((-3, mid, 21.5), (6, 58, 30.8), WOOD)
+        if q < 2:
+            for z in (8, 35):
+                m.beam((-7.4, mid-28, z), (-7.4, mid+28, z), 3.2, 3.5, X, WOOD, .65)
+            for y in (mid-26.5, mid+26.5):
+                m.box((-7.27, y, 21.5), (3, 3, 23.5), WOOD, .6)
+        if not q:
+            m.box((-6.53, mid, 21.5), (1.13, 45, 19), WOOD, .5)
+    m.section("screen")
+    for side in (-1, 1):
+        # A central pair of moulded stiles and two narrow sidelights.
+        m.box((-4, side*32, 75), (7.8, 6, 66), WOOD, .8)
+        m.box((-2.9, side*52, 75), (6, 4, 66), WOOD, .65)
+        if q < 2:
+            for z in (44, 77.6, 106):
+                m.beam((-3, side*35, z), (-3, side*50, z), 5, 3.5, X, WOOD, .5)
+            if not q:
+                m.box((-2.1, side*42.5, 75), (3, 1.4, 60), IRON, .28)
+                m.beam((-3.3, side*35, 62), (-3.3, side*50, 62), 4, 1.7, X, IRON)
+                m.round((-7.5, side*32, 43), (-7.5, side*32, 106), 1, Y, EDGE)
+            for z in (44, 77.5):
+                m.box((-4.75, side*32, z), (9.5, 7.25, 4), IRON, .6)
+    m.beam((-4, -29, 77.5), (-4, 29, 77.5), 7, 3, X, WOOD, .65)
+
+    m.section("cast fan")
+    # The smaller booking-office fan follows the rhythm of the entrance
+    # but has a straight spring used to fix the sliding shutter guides.
+    path = [(-4, 29*cos(t), 79+19*sin(t)) for t in arc((18, 12, 8)[q], 0, pi)]
+    m.sweep(path, clip_rect(5.5, 3, .55 if not q else 0), X, WOOD)
+    for t in list(arc((8, 6, 4)[q], 0, pi))[1:-1]:
+        m.beam((-4, 0, 79), (-4, 28*cos(t), 79+18*sin(t)),
+               1.85, 1.35, X, IRON, .23)
+    if q < 2:
+        m.sweep([(-4, 12*cos(t), 79+8*sin(t)) for t in arc(10, 0, pi)],
+                clip_rect(3, 1.8), X, EDGE)
+        for side in (-1, 1):
+            t = side*21
+            m.hoop((-4, t, 100), 5.9, 1.5, X, IRON, (16, 8)[q], depth=3.5)
+            m.round((-4, t, 106), (-4, t, 108), .95, X, IRON)
+        if not q:
+            m.turn((-6, 0, 79), [(0, 3.25), (.6, 3.25), (1.1, 2.2), (1.3, 1.35)],
+                   EDGE, 12, axes=(Z, Y, -X))
+    m.box((-6.5, 0, 103), (13, 9, 10), WOOD, .89)
+
+    m.section("picture rail")
+    m.beam((-16, -68, 141), (-16, 68, 141), 8, 2, X, WOOD, .48)
+    if q < 2:
+        # Recessed fascia gives the fastenings somewhere to land.
+        m.beam((-14, -68, 109.5), (-14, 68, 109.5), 7, 3, X, WOOD, .6)
+        for y in (-63, 63):
+            m.box((-13.7, y, 125.5), (2, 3, 29), WOOD, .38)
+        if not q:
+            m.beam((-15, -68, 112.5), (-15, 68, 112.5), 4.5, 2, X, EDGE, .45)
+
 
 
 def create(folder, keys):

@@ -18,7 +18,8 @@ from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, Z
                      NAVY, WHITE, GRANITE, SLABS, TILES, CONC, BASE, CMU, PLASTER,
                      CEILING, TRIM, TIMBER, BALLAST, RAIL, CURB, STATION, GLAZING,
                      FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
-from hall import street_front, ticket_hall
+from hall import CAPSTONE, HALL_TILE, FRONT, street_front, ticket_hall
+from forecourt import seal
 
 
 def pair(sign, a, b):
@@ -29,7 +30,7 @@ def ground(m):
     # Brick substructure and rail trenches are structural. Coping, rails,
     # sleepers and kerbs do not create visleaves.
     b, t = m.structural, m.trim
-    b((-992, -1184, -112), (992, -512, 0), sides(top=TILES))
+    b((-992, -1184, -112), (992, -512, 0), sides(top=HALL_TILE))
     b((-992, -512, -112), (992, -16, 0), sides(top=SLABS, north=CONC))
     b((-224, -16, -112), (224, 2272, 0), sides(top=GRANITE, west=BASE, east=BASE))
     for s in (-1, 1):
@@ -69,12 +70,12 @@ def outside(m):
     # Seal at the built perimeter. The sky beyond the iron roof and
     # the uncovered end of the tracks share a continuous sun direction.
     b = m.structural
-    b((-1008, -2112, 752), (1008, 2288, 768), SKY, 64)
-    b((-1008, -2112, -112), (1008, -2096, 752), SKY, 64)
+    seal(m, FRONT)
+    b((-1008, FRONT-32, 752), (1008, 2288, 768), SKY, 64)
     b((-1008, 2272, -112), (1008, 2288, 752), SKY, 64)
     for s in (-1, 1):
         a, c = pair(s, 992, 1008)
-        b((a, -2096, -112), (c, 2272, 752), SKY, 64)
+        b((a, FRONT-32, -112), (c, 2272, 752), SKY, 64)
         a, c = pair(s, 960, 992)
         b((a, -1184, 0), (c, 2272, 367), BRICK, 32)
     viaduct(m)
@@ -227,13 +228,16 @@ def concourse(m):
     for s in (-1, 1):
         a, c = pair(s, 560, 600)
         if s < 0:
-            b((a, -1152, 0), (c, -958, 202), ASHLAR)
-            b((a, -837, 0), (c, -512, 202), ASHLAR)
-            b((a, -958, 135), (c, -837, 202), ASHLAR)
+            b((a, -1152, 0), (c, -958, 128), ASHLAR)
+            b((a, -1152, 128), (c, -958, 202), CAPSTONE)
+            b((a, -837, 0), (c, -512, 128), ASHLAR)
+            b((a, -837, 128), (c, -512, 202), CAPSTONE)
+            b((a, -958, 135), (c, -837, 202), CAPSTONE)
 
         for start, stop in ((174, 270), (458, 560)):
             a, c = pair(s, start, stop)
-            b((a, -552, 0), (c, -512, 202), ASHLAR)
+            b((a, -552, 0), (c, -512, 128), ASHLAR)
+            b((a, -552, 128), (c, -512, 202), CAPSTONE)
         for start, stop in ((170, 274), (454, 555)):
             a, c = pair(s, start, stop)
             t((a, -512, 0), (c, -496, 35), RUBBLE)
@@ -263,13 +267,6 @@ def concourse(m):
     m.finish()
     end_glass(m, -512, 319, True)
     end_glass(m, 1536, 319, False)
-    # Two rows of piers divide arrivals, waiting and the street exit.
-    for x in (-424, -168, 168, 424):
-        for y in (-684, -984):
-            t((x-20, y-20, 0), (x+20, y+20, 17), RUBBLE)
-            t((x-13, y-13, 17), (x+13, y+13, 176), ASHLAR)
-            t((x-17, y-17, 170), (x+17, y+17, 184), STONE)
-        t((x-20, -1152, 184), (x+20, -552, 202), ASHLAR)
     m.finish()
 
 
