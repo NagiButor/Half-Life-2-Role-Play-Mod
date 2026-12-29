@@ -875,6 +875,145 @@ class Transfer(unittest.TestCase):
             event.actions[0] = dict(original, **change)
             self.assertTrue(any(i.severity == "error" for i in validate.validate(self.p, check_files=False)))
 
+    def test_battery_does_not_expose_the_shop(self):
+        self.s.map = west.CHEMIST
+        self.assertNotIn(20, [o.next for o in self.replies(west.BARTA, 0)])
+        self.assertEqual(self.events["rx_cell"].on, "signal")
+        self.assertTrue(self.fire("rx_cell"))
+        self.assertFalse(self.fire("rx_cell"))
+        self.assertTrue(self.fire("rx_job"))
+        self.assertTrue(self.fire("rx_back_up"))
+        self.assertFalse(self.fire("rx_manual_up"))
+        self.assertFalse(self.fire("rx_safe"))
+        self.assertFalse(self.fire("rx_repair"))
+        self.assertTrue({"rx_free", "rx_power"} <= self.s.flags)
+        self.assertFalse({"rx_clear", "rx_loose", "rx_unlocked"} & self.s.flags)
+        self.choose(west.BARTA, 0, 20)
+        self.assertNotIn(22, [o.next for o in self.replies(west.BARTA, 20)])
+        self.choose(west.BARTA, 20, 21)
+        self.assertEqual(self.s.items["item_healthkit"], 1)
+        self.assertNotIn(20, [o.next for o in self.replies(west.BARTA, 0)])
+        self.assertTrue(self.fire("rx_no_case"))
+
+    def test_bridge_keeps_the_battery_on_the_bench(self):
+        self.s.map = west.CHEMIST
+        self.s.skills["repair"] = 34
+        self.assertFalse(self.fire("rx_repair"))
+        self.assertTrue(self.fire("rx_empty"))
+        self.s.skills["repair"] = 35
+        self.assertTrue(self.fire("rx_repair"))
+        self.assertFalse(self.fire("rx_cell"))
+        self.assertFalse(self.fire("rx_back_up"))
+        self.assertTrue(self.fire("rx_manual_up"))
+        self.assertTrue(self.fire("rx_manual_up"))
+        self.assertEqual(self.events["rx_manual_up"].actions[0]["target"], "rx_manual")
+        self.assertFalse(self.fire("rx_empty"))
+
+    def test_shop_can_be_cleared_first(self):
+        self.s.map = west.CHEMIST
+        self.assertFalse(self.fire("rx_risk"))
+        self.assertTrue(self.fire("rx_risk", confirmed=True))
+        self.assertTrue(self.fire("rx_crab_out"))
+        self.assertNotIn("rx_free", self.s.flags)
+        self.assertTrue(self.fire("rx_fight"))
+        self.assertFalse(self.fire("rx_crab_out"))
+        self.assertFalse(self.fire("rx_fight"))
+        self.assertTrue(self.fire("rx_safe"))
+        self.assertTrue(self.fire("rx_job"))
+        self.assertNotIn("rx_power", self.s.flags)
+        self.choose(west.BARTA, 0, 20)
+        self.choose(west.BARTA, 20, 22)
+        self.assertTrue(self.fire("rx_sign"))
+        self.assertFalse(self.fire("rx_no_case"))
+        self.s.items["rpm_credits"] = 6
+        self.choose(west.BARTA, 0, 30)
+        self.choose(west.BARTA, 30, 31)
+        self.assertEqual(self.s.items["rpm_credits"], 0)
+        self.assertEqual(self.s.items["item_healthvial"], 1)
+        self.assertNotIn(31, [o.next for o in self.replies(west.BARTA, 30)])
+        self.s.flags.add("sq_listed")
+        self.assertTrue(self.fire("rx_search"))
+        self.assertFalse(self.fire("rx_sign"))
+        self.assertTrue(self.fire("rx_receipt"))
+        self.assertFalse({20, 25, 30} & {o.next for o in self.replies(west.BARTA, 0)})
+
+    def test_early_warning_preserves_the_case_and_window_two(self):
+        self.s.map = west.CHEMIST
+        self.s.flags.update(("sq_listed", "sq_alarm"))
+        self.assertFalse(self.fire("rx_search"))
+        self.assertTrue(self.fire("rx_hide"))
+        self.assertTrue(self.fire("rx_cell"))
+        self.choose(west.BARTA, 0, 20)
+        self.s.skills["medicine"] = 34
+        self.assertNotIn(24, [o.next for o in self.replies(west.BARTA, 20)])
+        self.s.skills["medicine"] = 35
+        self.choose(west.BARTA, 20, 24)
+        self.assertEqual(self.s.items["item_healthvial"], 1)
+        self.assertNotIn("item_healthkit", self.s.items)
+        self.s.map = west.STATION
+        self.assertNotIn(22, [o.next for o in self.replies(west.ZORA, 0)])
+        self.choose(west.ZORA, 0, 33)
+        self.assertNotIn(33, [o.next for o in self.replies(west.ZORA, 0)])
+
+    def test_zora_never_accepts_help_twice(self):
+        self.s.map = west.STATION
+        self.s.items["item_healthvial"] = 1
+        self.choose(west.ZORA, 0, 22)
+        self.assertIn("rx_hand", self.s.flags)
+        self.s.map = west.CHEMIST
+        self.assertTrue(self.fire("rx_fight"))
+        self.s.skills["medicine"] = 40
+        self.assertFalse({23, 24} & {o.next for o in self.replies(west.BARTA, 20)})
+
+    def test_no_till_clatter_after_the_fight(self):
+        self.s.map = west.CHEMIST
+        def entrances(who):
+            return [n.id for n in self.npcs[who].nodes
+                    if n.greeting and logic.eval_conds(n.greeting, self.s, who)]
+        self.assertFalse(entrances(west.LIDA))
+        self.assertTrue(self.fire("rx_risk", confirmed=True))
+        self.assertEqual(entrances(west.LIDA), [21])
+        self.assertTrue(self.fire("rx_fight"))
+        self.assertEqual(entrances(west.LIDA), [20])
+        self.choose(west.BARTA, 20, 22)
+        self.assertEqual(entrances(west.BARTA), [41])
+        self.assertIn(30, [o.next for o in self.replies(west.BARTA, 41)])
+        self.s.flags.add("sq_listed")
+        self.assertTrue(self.fire("rx_search"))
+        self.assertEqual(entrances(west.BARTA), [40])
+        self.assertTrue(self.fire("rx_death"))
+        self.assertEqual(entrances(west.LIDA), [19])
+
+    def test_late_warning_never_restores_the_confiscated_case(self):
+        self.s.map = west.CHEMIST
+        self.s.flags.add("sq_listed")
+        self.assertTrue(self.fire("rx_search"))
+        self.s.flags.add("sq_alarm")
+        self.assertFalse(self.fire("rx_hide"))
+        self.assertTrue(self.fire("rx_receipt"))
+        self.assertTrue(self.fire("rx_fight"))
+        self.assertNotIn(20, [o.next for o in self.replies(west.BARTA, 0)])
+        self.choose(west.BARTA, 0, 25)
+        self.assertEqual(self.s.items["rpm_credits"], 8)
+        self.assertNotIn(25, [o.next for o in self.replies(west.BARTA, 0)])
+
+    def test_deaths_and_shortcuts_outlive_the_quest(self):
+        self.s.map = west.STATION
+        self.assertTrue(self.fire("rx_no_clerk"))
+        self.s.map = west.CHEMIST
+        self.assertTrue(self.fire("rx_cell"))
+        self.s.skills["medicine"] = 50
+        self.assertFalse({23, 24} & {o.next for o in self.replies(west.BARTA, 20)})
+        self.assertTrue(self.fire("rx_death"))
+        self.assertFalse(self.fire("rx_job"))
+        self.s.map = west.SQUARE
+        self.assertFalse(self.fire("rx_front"))
+        self.s.map = west.CHEMIST
+        self.assertTrue(self.fire("rx_exit"))
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("rx_front"))
+        self.assertTrue(self.fire("rx_front"))
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

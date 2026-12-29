@@ -14,6 +14,7 @@ from doorways import platform, portal
 from postvan import mail_van
 from terez import control, ramp
 from canal import substation
+from chemist import street as chemist_front
 from repair import repair
 from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT
 from hall import landing, head, DATUM, SIDE_AXIS
@@ -212,9 +213,12 @@ def streets(m):
         ((1688, 656), "south", "limestone", 4, 4, 2, 162, 580, (2,), (1,)),
     ]
     for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in plots:
-        Elevation(m, (x, y, WALK), face).tenement(family, bays, floors,
-                                                door=door, bay_width=width, depth=depth,
-                                                balcony=balconies, smoke=flues)
+        shop = (x, y) == (-878, -1712)
+        facade = Elevation(m, (x, y, WALK), face)
+        facade.tenement(family, bays, floors, door=door, bay_width=width, depth=depth,
+                        balcony=balconies, smoke=flues, shop_from=1 if shop else None)
+        if shop:
+            chemist_front(facade)
 
     b, t = m.structural, m.trim
     # Retaining walls turn back beside the road cut and under the bridge.

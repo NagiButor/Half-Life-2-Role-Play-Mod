@@ -1,7 +1,7 @@
 {
   "version": 3,
   "world": "City-27",
-  "updated": "2026-12-28",
+  "updated": "2026-12-29",
   "frame": {
     "units": "m",
     "hu_per_m": 52.49,
@@ -271,6 +271,14 @@
       "offset_hu": [1058, -2368], "bounds_hu": [-444, -1040, 450, 1120],
       "entrances": [
         {"id": "dispatch", "xy_hu": [1312, -1332], "z_hu": [-48, 0]}
+      ]
+    },
+    {
+      "id": "chemist", "bsp": "c27_chemist", "parent": "square",
+      "offset_hu": [-1313, -2048], "bounds_hu": [-528, -664, 528, 456],
+      "entrances": [
+        {"id": "arch", "xy_hu": [-1096, -1704], "z_hu": [-42, 0]},
+        {"id": "dispense", "xy_hu": [-1530, -1704], "z_hu": [-42, 0]}
       ]
     }
   ],

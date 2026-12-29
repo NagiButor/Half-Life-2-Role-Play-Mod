@@ -216,6 +216,8 @@
 		"links"
 		{
 			"rpm_d_westexit" "c27_station"
+			"rpm_d_arch" "c27_chemist"
+			"rpm_d_dispense" "c27_chemist"
 			"rpm_d_towpath" "c27_nine"
 			"rpm_d_ride_mail" "c27_dispatch"
 		}
@@ -229,6 +231,16 @@
 				"dx" "431"
 				"dy" "-5760"
 			}
+		}
+	}
+	"c27_chemist"
+	{
+		"x" "-30182"
+		"y" "-57"
+		"links"
+		{
+			"rpm_d_arch" "c27_square"
+			"rpm_d_dispense" "c27_square"
 		}
 	}
 	"c27_nine"

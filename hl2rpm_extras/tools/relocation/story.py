@@ -21,6 +21,10 @@ NINE = "c27_nine"
 LANDING = "c27_landing"
 PUMP = "c27_pump"
 DISPATCH = "c27_dispatch"
+CHEMIST = "c27_chemist"
+LIDA = "c27_lida"
+BARTA = "c27_barta"
+CASE = "c27_case"
 KAREL = "c27_karel"
 TIBOR = "c27_tibor"
 ROSA = "c27_rosa"
@@ -524,6 +528,12 @@ def allocation(p):
           [(STATION, 13, (599, -832, 3), 180, [])],
           [duty("z_window", "Housing register", yaw=180)], [
               line(0, "One at a time, please. Just you? Oh. I thought there were two of you.",
+                   choice("Did Barta get here?", 33,
+                          needs=[is_set("rx_zora"), is_set("rx_reported", False)],
+                          apply=[flag("rx_reported"), reputation(RESIDENTS, 1)]),
+                   choice("Barta says you ought to rest that hand.", 34,
+                          needs=[action("talked", target=BARTA), is_set("rx_zora", False),
+                                 is_set("rx_hand", False), is_set("rx_dead", False)]),
                    choice("Six one seven. Where am I staying?", 14, needs=other),
                    keep(),
                    choice("What happens to the other passenger?", 12, needs=other),
@@ -532,9 +542,9 @@ def allocation(p):
                           needs=[is_set("ws_unlisted"), carrying(SLIP)]),
                    choice("I don't have a number anymore.", 23, needs=[is_set("ws_claimed", False)]),
                    choice("[Give health vial] That hand needs looking at.", 22,
-                          needs=[carrying("item_healthvial"), is_set("ws_meal", False),
+                          needs=[carrying("item_healthvial"), is_set("ws_meal", False), is_set("rx_zora", False),
                                  is_set("ws_claimed", False)],
-                          apply=[take("item_healthvial"), flag("ws_meal"), give(STUB), reputation(RESIDENTS, 1)]),
+                          apply=[take("item_healthvial"), flag("ws_meal"), flag("rx_hand"), give(STUB), reputation(RESIDENTS, 1)]),
                    choice("Can I make a call from here?", 32, needs=[is_set("ws_phone", False)]),
                    choice("How do I get to Canal Nine?", 31, needs=[is_set("ws_bunk")]),
                    choice("I've changed the allocation. Where can I go?", 30, needs=[is_set("ws_amended")]),
@@ -553,6 +563,8 @@ def allocation(p):
               line(30, "You gave up your place. That's more than I'd have done. Try the kiosk across the square.", kiosk(), choice("I'll find it.")),
               line(31, "Canal Nine is on the far bank. You want the footbridge behind the pump house."),
               line(32, "The telephones? They cut the lines years ago. [short pause] There's one still rings sometimes. Don't ask me how.", apply=[flag("ws_phone")]),
+              line(33, "Look. [short pause] I can hold the stamp again. He sent the box over with the morning papers."),
+              line(34, "He sent you, did he? [short pause] I told him I'd stop if it hurt. You can't stop. The queue goes round the corner."),
           ], "Yes, dear?")
 
 
@@ -1443,10 +1455,210 @@ def laundress(p):
     rosa.actor.shared_vitals = True
 
 
+def under_counter(p):
+    """Two entrances to safety, and a separate decision about the stock."""
+    q = model.Quest(CASE)
+    q.title = en("Under the Counter")
+    q.desc = en("A headcrab has got into the closed chemist's on West Station Square. "
+                "The man behind the dispensary grille is alive.")
+    rescue = model.Stage()
+    rescue.title = en("On the wrong side")
+    rescue.desc = en("Get Barta out through the yard shutters. Carry the battery from the bench under the tin roof "
+                     "to the yellow tray or bridge the switch with Repair 35. "
+                     "The brass latch in the passage leads straight to the headcrab. There's a pipe opposite.")
+    rescue.objectives = [
+        task("listen", "Ask the woman upstairs what happened.", "cond", LIDA,
+             optional=True, checks=[is_set("rx_talked")]),
+        task("free", "Open the back shutters or clear the shop.", "cond", checks=[is_set("rx_free")])]
+    stock = model.Stage()
+    stock.title = en("First refusal")
+    stock.desc = en("Barta keeps the supplies behind the small barred window. "
+                    "He won't see patients here while the headcrab is loose.")
+    stock.objectives = [
+        task("keep", "Decide with Barta what to do next.", "cond", BARTA, checks=[is_set("rx_decided")])]
+    stock.final = True
+    q.stages, q.xp = [rescue, stock], 65
+    q.fail_on_kill = [BARTA]
+    p.quests.append(q)
+    place(p, CHEMIST, 22, "item", (250, 246, 48), 91, name="rx_pipe", classname="weapon_rpm_pipe")
+    event(p, "rx_death", "kill", flag("rx_dead"), fire("rx_night_bell", "Disable"),
+          where=CHEMIST, target=BARTA)
+    event(p, "rx_job", "when", action("quest_start", quest=CASE),
+          needs=[is_set("rx_asked"), is_set("rx_dead", False)])
+    # Two doors are never unlocked by the same key. The safe yard route
+    # still leaves a live creature and the side door closed.
+    event(p, "rx_risk", "confirm_use", flag("rx_asked"), flag("rx_loose"),
+          fire("rx_unbolt", "Trigger"), fire("rx_crab", "Wake", delay=.15),
+          target="rx_latch", where=CHEMIST,
+          needs=[is_set("rx_clear", False), is_set("rx_loose", False)],
+          prompt="Headcrab inside. Use again to open the shop.")
+    event(p, "rx_crab_out", "map_enter", fire("rx_unbolt", "Trigger"), fire("rx_crab", "Wake", delay=.15),
+          where=CHEMIST, needs=[is_set("rx_loose"), is_set("rx_clear", False)], once=False)
+    event(p, "rx_fight", "kill", flag("rx_asked"), flag("rx_free"), flag("rx_clear"),
+          fire("rx_clear", "Trigger"), journal("The grille inside the chemist's is open."),
+          target="rx_crab", where=CHEMIST)
+    event(p, "rx_safe", "map_enter", fire("rx_clear", "Trigger"), where=CHEMIST,
+          needs=[is_set("rx_clear")], once=False)
+    # The case may be settled through the shop before anyone touches the
+    # battery. Keep both shortcuts available after the quest has ended.
+    def powered(relay):
+        return [flag("rx_asked"), flag("rx_free"), flag("rx_power"),
+                fire(relay, "Trigger"), journal("The yard shutters are opening.")]
+    dark = [is_set("rx_power", False)]
+    event(p, "rx_cell", "signal", *powered("rx_current"), target="rx_contact", where=CHEMIST, needs=dark)
+    event(p, "rx_repair", "use", *powered("rx_manual"), flag("rx_bypass"), target="rx_bridge", where=CHEMIST,
+          needs=[*dark, action("skill", name="repair", op=">=", value=35)])
+    event(p, "rx_empty", "use", flag("rx_asked"),
+          journal("No power. Bring the battery from under the tin roof or bridge the switch with Repair 35."),
+          target="rx_bridge", where=CHEMIST, needs=[*dark, action("skill", name="repair", op="<", value=35)],
+          once=False)
+    event(p, "rx_back_up", "map_enter", fire("rx_current", "Trigger"),
+          where=CHEMIST, needs=[is_set("rx_power"), is_set("rx_bypass", False)], once=False)
+    event(p, "rx_manual_up", "map_enter", fire("rx_manual", "Trigger"),
+          where=CHEMIST, needs=[is_set("rx_bypass")], once=False)
+    event(p, "rx_exit", "use", flag("rx_unlocked"), target="rpm_d_dispense_use", where=CHEMIST)
+    event(p, "rx_front", "map_enter", fire("rpm_d_dispense_use", "Unlock"), where=SQUARE,
+          needs=[is_set("rx_unlocked")], once=False)
+    # The first local search settles the fate of the medicine. Warning
+    # the houses afterwards cannot retroactively undo a confiscation.
+    event(p, "rx_search", "map_enter", flag("rx_seized"), where=CHEMIST,
+          needs=[is_set("sq_listed"), is_set("sq_alarm", False), is_set("rx_hidden", False)])
+    event(p, "rx_hide", "map_enter", flag("rx_hidden"), where=CHEMIST,
+          needs=[is_set("sq_listed"), is_set("sq_alarm"), is_set("rx_seized", False)])
+    event(p, "rx_receipt", "map_enter", fire("rx_seal", "Enable"), fire("rx_night_bell", "Disable"),
+          fire("rx_reserve", "Disable"), where=CHEMIST,
+          needs=[is_set("rx_seized")], once=False)
+    event(p, "rx_no_case", "map_enter", fire("rx_reserve", "Disable"),
+          where=CHEMIST, needs=[is_set("rx_decided"), is_set("rx_clinic", False)], once=False)
+    event(p, "rx_sign", "map_enter", fire("rx_night_bell", "Enable"), where=CHEMIST,
+          needs=[is_set("rx_clinic"), is_set("rx_seized", False), is_set("rx_dead", False)], once=False)
+
+
+def upstairs_neighbour(p):
+    risk = [is_set("rx_clear", False)]
+    shut = [is_set("rx_power", False)]
+    def yard():
+        return choice("Can I get him out without going in?", 12, needs=shut)
+    def fight():
+        return choice("I'll deal with it. How do I get in?", 13, needs=risk)
+    def news():
+        return [
+            choice("Did you see the man in the back room?", 15,
+                   needs=[is_set("rx_free"), is_set("rx_dead", False)]),
+            choice("Where did it come from?", 14),
+            choice("Has anyone been round with a list?", 16, needs=[is_set("rx_seized")]),
+            choice("The kiosk tried to warn you.", 17, needs=[is_set("rx_hidden")]),
+            choice("He's seeing people again.", 18,
+                   needs=[is_set("rx_clinic"), is_set("rx_seized", False), is_set("rx_dead", False)]),
+            choice("I'll go.")]
+    actor(p, LIDA, "Lida", RESIDENTS, "humans/group01/female_03",
+          [(CHEMIST, 11, (-358, 163, 165), 338, [])],
+          [duty("rx_wait", "Stay clear of the shop windows", yaw=338)], [
+              line(0, "Keep your voice down. I can hear the till from here.",
+                   choice("Something is moving downstairs.", 10, needs=risk),
+                   choice("What's in there?", 11, needs=risk),
+                   *news(), apply=[flag("rx_asked"), flag("rx_talked")]),
+              line(10, "Did you hear that? [short pause] That's the till. Every time it jumps on the counter, the drawer comes out.",
+                   choice("What is it?", 11), choice("I'll look.")),
+              line(11, "A headcrab. It came in with the empties. I ran. Barta got the grille down, but he's on the wrong side of it.",
+                   yard(), fight(), choice("Where did the boxes come from?", 14), choice("Stay up here.")),
+              line(12, "There's a battery on the bench under the tin roof. Put it in the yellow tray by the back shutters. He'll hear the motor.", fight(), choice("I'll try that.")),
+              line(13, "There's a pipe by the stairs. The brass switch opens the side door. [short pause] If you miss, run towards the street. Don't bring it up here.", yard(), choice("Stay here.")),
+              line(14, "We used to take the boxes back up to the hospital. Now we've got orders to leave them outside the fence.", yard(), fight(), choice("Thanks.")),
+              line(15, "He still won't let me count the bottles. Says we're short one. [short pause] I know. I threw it at the thing."),
+              line(16, "They turned out the bed and took the tin. Even the little silver scissors that were in it."),
+              line(17, "Lev got through in time. I've spent all morning sewing packets into the lining of that coat."),
+              line(18, "He'd do that sometimes. Turn the sign round to closed, and keep seeing people till the last tram."),
+              line(19, "I'll finish the inventory. [short pause] You can go now.",
+                   greeting=[is_set("rx_dead")]),
+              line(20, "Funny. I got used to that drawer banging. [short pause] I keep waiting for it.",
+                   *news(), greeting=[is_set("rx_clear"), is_set("rx_dead", False)],
+                   apply=[flag("rx_talked")]),
+              line(21, "You opened the side door? [short pause] Please tell me you know what you're doing.",
+                   yard(), *news(), greeting=[is_set("rx_loose"), *risk, is_set("rx_dead", False)],
+                   apply=[flag("rx_talked")]),
+          ], "Still here?")
+
+
+def dispensary(p):
+    available = [is_set("rx_free"), is_set("rx_decided", False)]
+    sealed = is_set("rx_seized")
+    intact = is_set("rx_seized", False)
+    service = [is_set("rx_clinic"), intact]
+    patient = [*available, intact, is_set("rx_no_clerk", False), is_set("rx_hand", False)]
+    def settle(result):
+        actions = [flag("rx_decided"), flag(result)]
+        if result != "rx_clinic":
+            actions.append(fire("rx_reserve", "Disable"))
+        return actions
+    def supply():
+        return choice("How much for a vial?", 30, needs=service)
+    actor(p, BARTA, "Gabor Barta", RESIDENTS, "humans/group01/male_01",
+          [(CHEMIST, 12, (-275, 99, 5), 226, [])],
+          [duty("rx_dispense", "Guard the dispensary", yaw=226)], [
+              line(0, "Coming through that way? [short pause] Mind the glass. I've got enough to do without stitching you up as well.",
+                   choice("Can you get out?", 33, needs=[is_set("rx_free", False)]),
+                   choice("You're safe. What can you spare?", 20, needs=[*available, intact]),
+                   choice("How did you get trapped?", 10),
+                   choice("I've seen your name in a delivery book.", 11, needs=[is_set("sq_found")]),
+                   choice("Was the warning any use?", 12, needs=[is_set("rx_hidden")]),
+                   choice("Who did this?", 13, needs=[sealed]),
+                   choice("You've nothing left here. Let's settle up.", 25, needs=[*available, sealed],
+                          apply=[*settle("rx_paid"), action("money", value=8)]),
+                   supply(),
+                   choice("Are you still seeing people?", 32, needs=[is_set("rx_clinic"), sealed]),
+                   choice("I'll let you work."), apply=[flag("rx_asked")]),
+              line(10, "Lida swears she got the grille down. She did. [short pause] If I'd been another inch to the right, I'd be a very poor pianist."),
+              line(11, "Cart three? My name's in the back, in pencil. Two boxes a week. [short pause] Until last Tuesday."),
+              line(12, "The boy from the kiosk got word to us. What mattered was upstairs by the time they came."),
+              line(13, "They read me the address. Right down to the spelling mistake. [short pause] Took everything in the cabinet."),
+              line(20, "One field case. I can make that last the whole street a week, or I can give it to you. Your call.",
+                   choice("[Leave the case] Open up again, quietly.", 22, needs=[*available, intact, is_set("rx_clear")],
+                          apply=[*settle("rx_clinic"), reputation(RESIDENTS, 3), fire("rx_night_bell", "Enable")]),
+                   choice("Could you treat people here?", 26, needs=[is_set("rx_clear", False)]),
+                   choice("[Send the case] The clerk at Window Two needs help.", 23,
+                          needs=patient,
+                          apply=[*settle("rx_zora"), reputation(RESIDENTS, 2)]),
+                   choice("[Medicine 35] Pack a dressing for Zora. I'll take the rest.", 24,
+                          needs=[*patient,
+                                 action("skill", name="medicine", op=">=", value=35)],
+                          apply=[*settle("rx_zora"), flag("rx_split"), give("item_healthvial"), reputation(RESIDENTS, 2)]),
+                   choice("[Take the case] I need it myself.", 21, needs=[*available, intact],
+                          apply=[*settle("rx_kept"), give("item_healthkit")]),
+                   choice("Leave it here for now.")),
+              line(21, "Under your coat, then. Bright white box like that, they can see it from the tower."),
+              line(22, "Good. From tomorrow the people on this street will know which door to knock on. You get the old rate.", supply(), choice("Take care.")),
+              line(23, "Zora? [short pause] She signs two hundred names a day with that hand. I'll take it over."),
+              line(24, "You know your way around one of these. Leave me the two little packets for her. Take the vial."),
+              line(25, "I kept the change in my shoe. It's all I've got. [short pause] Sorry about the smell."),
+              line(26, "Sorry. I'm keeping the shutters down till that's dead. It can get through a gap the size of my fist."),
+              line(30, "Six for a vial. Empty ones back to me, please. They count those too.",
+                   choice("[6 tokens] I'll take one.", 31, needs=[*service, tokens(6)],
+                          apply=[action("money", value=-6), give("item_healthvial")]),
+                   choice("Another time.")),
+              line(31, "There you are. Try to keep the label dry."),
+              line(32, "You'll have to come back. I don't have anything left that I'd give another human being."),
+              line(33, "Listen. The side entrance leads straight into the shop. You'll want the back shutters, out in the yard."),
+              line(40, "I'm here to finish the ledger. [short pause] I'll have to turn people away at the door.",
+                   choice("Who came for the supplies?", 13, needs=[sealed]),
+                   choice("I'll go."),
+                   greeting=[is_set("rx_decided"), {**is_set("rx_clinic", False), "or": True}, sealed]),
+              line(41, "I've already had two people in from the square. Word gets round.",
+                   supply(), choice("How did you get trapped?", 10),
+                   choice("I'll let you work."), greeting=service),
+          ], "Let's have a look.")
+    event(p, "rx_no_clerk", "kill", flag("rx_no_clerk"), where=STATION, target=ZORA)
+
+
 def districts(p):
     # First matching display name wins in the save browser. Keep local
     # rooms ahead of the larger ground-level and district footprints.
     for cell, rid, tag, title, foot, span in (
+        (CHEMIST, 41, "rx_back_room", "Dispensary", (-328, 70, -2), [176, 124, 136]),
+        (CHEMIST, 42, "rx_sales", "Chemist", (-146, 180, -3), [540, 344, 141]),
+        (CHEMIST, 43, "rx_upper", "Rooms above the chemist", (-73, 180, 158), [684, 344, 148]),
+        (CHEMIST, 44, "rx_yard", "Boiler yard", (0, -283, -9), [832, 550, 280]),
+        (CHEMIST, 49, "rx_main", "Chemist's passage", (0, -105, -22), [840, 942, 362]),
         (DISPATCH, 41, "ds_records", "Records", (206, -770, 139), [330, 361, 140]),
         (DISPATCH, 42, "ds_trench", "Inspection pit", (0, -302, -96), [68, 1080, 97]),
         (DISPATCH, 43, "ds_store", "Sorting floor", (0, -673, 0), [745, 550, 129]),
@@ -1506,5 +1718,8 @@ def make_project(game, *, create=True):
     unclaimed(p)
     returns_counter(p)
     laundress(p)
+    under_counter(p)
+    upstairs_neighbour(p)
+    dispensary(p)
     districts(p)
     return p

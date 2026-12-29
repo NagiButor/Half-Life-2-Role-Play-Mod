@@ -134,6 +134,33 @@ def out(event, target, command="Trigger", param="", delay=0, times=-1):
     return event, target, command, param, delay, times
 
 
+def wall(m, axis, line, a, c, z0, z1, material, holes=()):
+    """A load-bearing ribbon with non-overlapping doors or windows.
+
+    Each opening is (left, right, sill, head) along the given axis.
+    Preserve actual cuts in the walls for VIS, sunlight and AI traces.
+    """
+    def span(start, stop, low, high):
+        if stop == start or low == high:
+            return
+        if start > stop or low > high:
+            raise ValueError((axis, line, start, stop, low, high))
+        if axis == "x":
+            m.structural((start, line[0], low), (stop, line[1], high), material)
+        else:
+            m.structural((line[0], start, low), (line[1], stop, high), material)
+
+    cursor = a
+    for left, right, sill, top in holes:
+        if not (cursor <= left < right <= c and z0 <= sill < top <= z1):
+            raise ValueError((axis, line, cursor, left, right, c, sill, top))
+        span(cursor, left, z0, z1)
+        span(left, right, z0, sill)
+        span(left, right, top, z1)
+        cursor = right
+    span(cursor, c, z0, z1)
+
+
 class District(Level):
     def __init__(self, sky="sky_day01_01"):
         super().__init__(sky)

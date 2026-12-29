@@ -87,7 +87,8 @@ class Elevation:
             self.band(x-2, x+2, 36, 42, floor, floor+36, IRON)
             self.band(x-6, x+6, 0, 22, floor-26, floor-8, STONE)
 
-    def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=()):
+    def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=(),
+                 shop_from=None):
         """One plot with a unique stair, service frontage and street number.
 
         The VMTs here are Valve's matched component sets, each has its
@@ -118,17 +119,18 @@ class Elevation:
         for i in range(bays):
             lo, hi = i*pitch, (i+1)*pitch
             l, r = lo+7, hi-7
-            if i == door:
-                b(l, r, 0, 4, 0, 145, self.front(bay(entrance), BT+wall))
-                b(l-5, r+5, 0, 22, 119, 124, trim)
-                b(l-4, r+4, 0, 27, 124, 128, STEEL)
-                for x in (l+9, r-9):
-                    b(x-3, x+3, 0, 18, 106, 119, IRON)
-                b(l-2, r+2, 0, 26, 0, 5, ASHLAR)
-            else:
-                b(lo, hi, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
-                b(lo, hi, 4, 10, 0, 23, RUBBLE)
-                b(lo, hi, 4, 12, 23, 28, trim)
+            if shop_from is None or i < shop_from:
+                if i == door:
+                    b(l, r, 0, 4, 0, 145, self.front(bay(entrance), BT+wall))
+                    b(l-5, r+5, 0, 22, 119, 124, trim)
+                    b(l-4, r+4, 0, 27, 124, 128, STEEL)
+                    for x in (l+9, r-9):
+                        b(x-3, x+3, 0, 18, 106, 119, IRON)
+                    b(l-2, r+2, 0, 26, 0, 5, ASHLAR)
+                else:
+                    b(lo, hi, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
+                    b(lo, hi, 4, 10, 0, 23, RUBBLE)
+                    b(lo, hi, 4, 12, 23, 28, trim)
             # Stepped plaster resists a strong directional sun without
             # asking a distant baked window texture to do all the work.
             for level in range(1, floors):

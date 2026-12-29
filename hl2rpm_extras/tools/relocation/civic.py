@@ -10,7 +10,7 @@ RISER = "concrete/concretestair004a"
 SLAB = "concrete/concretefloor039a"
 INVISIBLE = "tools/toolsinvisible"
 PLATES = "city27/rail/"
-PROFILES = {"extension": (512, 512), "circuit": (1024, 512), "works": (512, 512), "ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
+PROFILES = {"chemist": (1024, 128), "extension": (512, 512), "circuit": (1024, 512), "works": (512, 512), "ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
             **{f"platform{i}": (256, 256) for i in range(1, 5)}}
 
 

@@ -7,7 +7,7 @@ stair and from an iron return in the laundry yard.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, CLIP, ND, SKY, fit, sides, out
+from architecture import District, Surface, CLIP, ND, SKY, fit, sides, out, wall
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation, SEAM
@@ -46,33 +46,6 @@ def fixed(m, mdl, at, yaw=0, *, solid=6, **kwargs):
 
 def loose(m, mdl, at, yaw=0):
     m.prop(mdl, at, yaw, kind="physics", spawnflags=1)
-
-
-def wall(m, axis, line, a, c, z0, z1, material, holes=()):
-    """A load-bearing ribbon with non-overlapping doors or windows.
-
-    Each opening is (left, right, sill, head) along the given axis.
-    Preserve actual cuts in the walls for VIS, sunlight and AI traces.
-    """
-    def span(start, stop, low, high):
-        if stop == start or low == high:
-            return
-        if start > stop or low > high:
-            raise ValueError((axis, line, start, stop, low, high))
-        if axis == "x":
-            m.structural((start, line[0], low), (stop, line[1], high), material)
-        else:
-            m.structural((line[0], start, low), (line[1], stop, high), material)
-
-    cursor = a
-    for left, right, sill, top in holes:
-        if not (cursor <= left < right <= c and z0 <= sill < top <= z1):
-            raise ValueError((axis, line, cursor, left, right, c, sill, top))
-        span(cursor, left, z0, z1)
-        span(left, right, z0, sill)
-        span(left, right, top, z1)
-        cursor = right
-    span(cursor, c, z0, z1)
 
 
 def north_wing(m):
@@ -540,7 +513,7 @@ def flat(m):
     loose(m, JUNK+"garbage_glassbottle001a", (1022, 151, 207), 73)
     fixed(m, CITY+"furnitureradiator001a", (938, 11, 179), 90)
     fixed(m, CITY+"furniturebed001a", (733, 580, 178))
-    fixed(m, CITY+"furnituremattress001a", (733, 580, 174), 90, solid=0)
+    fixed(m, CITY+"furnituremattress001a", (733, 580, 174), solid=0)
     fixed(m, HOUSE+"furniture_cabinetdrawer02a", (669, 461, 199))
     fixed(m, HOUSE+"furniture_desk01a", (1020, 628, 180), 270)
     loose(m, HOUSE+"furniture_chair01a", (1014, 579, 181), 118)
@@ -548,7 +521,30 @@ def flat(m):
     m.lamp((1040, 609, 228), NEUTRAL, 33, 153)
     loose(m, CITY+"tools_pliers01a", (1003, 622, 201), -39)
     loose(m, CITY+"tools_wrench01a", (1017, 624, 201), 16)
-    fixed(m, CITY+"frame002a", (842, 648, 231), 270, solid=0)
+    fixed(m, CITY+"frame002a", (842, 648, 231), 270, solid=0, skin=3)
+    # In this flat the board that used to hold the exchange numbers is
+    # pinned above the work light. The other half of the pair is still
+    # connected to the bag room.
+    t((937, 646, 216), (989, 650, 264), PINE)
+    t((940, 644, 219), (986, 646, 261), sides(OCHRE, south=fit("props/papermap002a", 256, 256)))
+    for x in (928, 933):
+        t((x, 646, 160), (x+2, 649, 266), IRON)
+    t((925, 644, 248), (937, 649, 264), ZINC)
+    fixed(m, LAB+"clipboard", (996, 636, 200.6), 172, solid=0)
+    fixed(m, CITY+"furnitureradiator001a", (661, 557, 179), 0)
+    t((655, 637, 160), (1176, 650, 169), PINE)
+    for x in (762, 771):
+        t((x, 643, 169), (x+4, 648, 299), STEEL)
+    for z in (185, 248, 288):
+        t((760, 640, z), (777, 650, z+4), IRON)
+    t((656, 415, 160), (660, 637, 168), PINE)
+    # The last wall by the sink doubles as a pantry.
+    t((1154, 175, 226), (1176, 236, 231), PINE)
+    t((1154, 172, 259), (1176, 238, 264), PINE)
+    for y in (176, 229):
+        t((1156, y, 219), (1176, y+4, 259), STEEL)
+    for y in (185, 195, 206):
+        fixed(m, JUNK+"glassbottle01a", (1163, y, 238), 0, solid=0)
     loose(m, JUNK+"cardboard_box002b", (1146, 544, 174), 2)
     loose(m, JUNK+"cardboard_box004a", (1139, 552, 191), 3)
     loose(m, CITY+"suitcase001a", (1103, 537, 171), 86)
@@ -692,7 +688,7 @@ def lighting(m):
             (832, 467, 144, WARM, 215, 369), (660, 158, 144, WARM, 185, 313),
             (1090, 258, 144, PUBLIC, 112, 335), (1090, 524, 144, NEUTRAL, 88, 300),
             (-517, 405, 300, WARM, 326, 476), (-418, 98, 300, NEUTRAL, 132, 300),
-            (-91, 457, 300, WARM, 174, 365), (48, 138, 300, WARM, 145, 330),
+            (-91, 457, 300, WARM, 133, 354), (48, 138, 300, WARM, 145, 330),
             (411, 392, 300, NEUTRAL, 204, 396), (345, 125, 300, WARM, 128, 355),
             (882, 229, 300, WARM, 165, 392), (912, 529, 300, PUBLIC, 194, 363)):
         m.prop(CITY+"lamp_bell_on", (x, y, h-17), 0, solid=0)
@@ -701,7 +697,7 @@ def lighting(m):
                       (-221, -843, 90), (1135, -318, 180)):
         m.prop(CITY+"light_cagelight02_on", (x, y, 116), yaw, solid=0)
         v = (0, -21) if yaw == 270 else (0, 21) if yaw == 90 else (-21, 0)
-        m.lamp((x+v[0], y+v[1], 104), WARM, 98, 280)
+        m.lamp((x+v[0], y+v[1], 104), WARM, 52, 242)
 
 def routes(m):
     for x, y in ((0, 537), (0, 378), (88, 307), (219, 307), (0, 245), (0, 101), (0, -111),

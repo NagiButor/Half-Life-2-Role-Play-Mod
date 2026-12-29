@@ -45,7 +45,10 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(text.count(f'"classname" "{name}"'), 1)
             self.assertNotIn("trigger_changelevel", text)
             self.assertNotIn(",ChangeLevel,", text)
-            self.assertNotIn("rpm_d_towpath_entry", text)
+            for portal in ("towpath", "arch", "dispense"):
+                self.assertNotIn(f"rpm_d_{portal}_entry", text)
+                self.assertNotIn(f"rpm_d_{portal}_travel", text)
+                self.assertEqual(text.count(f'"targetname" "rpm_d_{portal}_use"'), 1)
             self.assertNotIn("rpm_d_ride_mail", text)
             self.assertIn("sq_mail_van_chassis", text)
             switches = re.findall(r'"OnPressed" "(rpm_d_\w+),Teleport,', text)

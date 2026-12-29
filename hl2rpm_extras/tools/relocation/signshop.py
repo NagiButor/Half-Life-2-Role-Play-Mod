@@ -283,6 +283,34 @@ def extension_card():
     return img.resize((512, 512), Image.Resampling.LANCZOS)
 
 
+PATINA = (39, 77, 69)
+IVORY = (218, 207, 169)
+
+
+def impound():
+    """A duplicate of the inspection docket, fixed to the glass."""
+    img = Image.new("RGB", (512, 512), (218, 208, 177))
+    dr = ImageDraw.Draw(img)
+    dr.rectangle((28, 27, 483, 484), outline=CHARCOAL, width=5)
+    dr.rectangle((29, 28, 482, 95), fill=CHARCOAL)
+    inscription(img, (59, 45, 453, 76), "DISTRICT 27", CREAM, gap=48)
+    inscription(img, (58, 132, 455, 185), "SEIZED", RED, gap=29)
+    inscription(img, (66, 214, 435, 239), "MEDICAL SUPPLIES", CHARCOAL, family="courbd.ttf")
+    for y in (282, 329, 376):
+        dr.line((54, y, 457, y), fill=CHARCOAL, width=1)
+    dr.ellipse((290, 312, 446, 452), outline=RED, width=10)
+    inscription(img, (321, 356, 416, 403), "03", RED)
+    inscription(img, (55, 422, 240, 450), "C - 314", CHARCOAL, family="courbd.ttf")
+    return img
+
+
+def chemist_board():
+    """Pre-war porcelain lettering follows the original shop mullions."""
+    img = plate(1024, 128, PATINA, IVORY)
+    inscription(img, (70, 23, 954, 102), "CHEMIST", IVORY, family="georgiab.ttf", gap=57)
+    return img
+
+
 def designs():
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
@@ -336,6 +364,11 @@ def designs():
     yield "returns_box", filing()
     yield "pit", pointer("PIT", "down", dark=True)
     yield "extension", extension_card()
+    yield "chemist", chemist_board()
+    yield "impound", impound()
+    yield "one_patient", pointer("ONE AT A TIME")
+    yield "volts", pointer("12 V", dark=True)
+    yield "rx_rooms", pointer("ROOMS", dark=True)
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
     yield "registry", window_plate()

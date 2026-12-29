@@ -14,7 +14,7 @@ import wave
 import numpy as np
 
 from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA,
-                   OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, make_project)
+                   OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -22,7 +22,7 @@ RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
 CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
         OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
-        KAREL: "karel", TIBOR: "tibor", ROSA: "rosa"}
+        KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -235,6 +235,20 @@ BEATS = {
     "zora_012": ("hg_nod_right", 2.45, 3.41),
     "zora_013": ("hg_headshake", 2.07, 3.53),
     "zora_031": ("hg_nod_right", 2.21, 3.07),
+    "zora_033": ("hg_nod_right", 1.34, 2.21),
+    "zora_034": ("hg_headshake", 3.68, 4.83),
+    # The pharmacist works between a tray and a grille. Do not let his
+    # hands go through either side of the hatch when giving a warning.
+    "barta_000": ("hg_nod_left", 1.48, 2.35),
+    "barta_020": ("hg_nod_right", .11, .98),
+    "barta_022": ("hg_nod_right", .02, .89),
+    "barta_026": ("hg_headshake", .13, 1.31),
+    "barta_032": ("hg_headshake", 1.20, 2.38),
+    "barta_041": ("hg_nod_left", 2.39, 3.26),
+    "lida_000": ("hg_headshake", .05, 1.22),
+    "lida_011": ("hg_nod_left", .01, .88),
+    "lida_012": ("g_display_left", .22, 1.92),
+    "lida_019": ("hg_headshake", 1.48, 2.65),
     "mira_000": ("g_right_openhand", .14, 2.47),  # "can I see the number"
     "mira_010": ("hg_headshake", 1.72, 2.78),
     "mira_011": ("hg_nod_right", .21, 1.11),

@@ -49,7 +49,26 @@ class Doors(unittest.TestCase):
                 if edge["kind"] != "ride":
                     self.assertIn(f'"OnPressed" "{lm}_travel,ChangeLevel,', ent("func_button", "_use"))
                 checked += 1
-        self.assertGreaterEqual(checked, 17)
+        self.assertGreaterEqual(checked, 21)
+
+    def test_chemist_uses_a_real_battery_contact(self):
+        room = MAPS["c27_chemist"]()
+        room.finish()
+
+        def one(name):
+            row, = [e for e in room.entities if f'"targetname" "{name}"' in e]
+            return row
+        self.assertIn('"classname" "prop_physics"', one("rx_battery"))
+        self.assertIn('"filtername" "rx_battery"', one("rx_correct_cell"))
+        self.assertIn('"filtername" "rx_correct_cell"', one("rx_terminals"))
+        self.assertIn('"OnTrigger" "rx_contact,Trigger,', one("rx_terminals"))
+        self.assertIn('"classname" "rpm_signal"', one("rx_contact"))
+        self.assertIn('"sleepstate" "3"', one("rx_crab"))
+        self.assertNotIn('rx_battery,Kill', one("rx_manual"))
+        self.assertIn('rx_battery,Kill', one("rx_current"))
+        self.assertIn('rx_back,Open', one("rx_manual"))
+        self.assertNotIn('rx_inner,Open', one("rx_current"))
+        self.assertIn('rx_inner,Open', one("rx_clear"))
 
     def test_registered_square(self):
         g = atlas()

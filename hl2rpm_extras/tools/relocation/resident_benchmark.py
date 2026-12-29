@@ -11,6 +11,7 @@ import re
 from itertools import count
 
 from architecture import District, dot, scalar, vec
+from doorways import atlas
 from luggage import left_luggage
 from square import station_square
 from west import western_station
@@ -60,11 +61,15 @@ def resident():
             kv = dict(PROPERTY.findall(ent))
             if kv["classname"] == "info_target" and kv["targetname"].endswith("_entry"):
                 pairs.setdefault(kv["targetname"][:-6], []).append(name)
-    # Both Canal Nine and West Parcels are outside this fixture. The
-    # van stays parked here. Only the towpath has a physical use button.
-    external = ("rpm_d_towpath", "rpm_d_ride_mail")
-    for route in external:
-        if pairs.pop(route, None) != ["square"]:
+    # Seal any route leading outside the three-cell comparison. Each
+    # included entrance must still be present exactly once in the fixture.
+    external = {}
+    for link in atlas()["links"].values():
+        a, b = link["a"], link["b"]
+        if (a in maps) != (b in maps) and link["landmark"].startswith("rpm_d_"):
+            external[link["landmark"]] = a if a in maps else b
+    for route, cell in external.items():
+        if pairs.pop(route, None) != [cell]:
             raise ValueError(f"Unexpected external exit: {route}")
     if len(pairs) != 3 or any(len(cells) != 2 for cells in pairs.values()):
         raise ValueError(pairs)
@@ -85,10 +90,11 @@ def resident():
                 continue
             if kind == "info_target" and kv.get("targetname") in (route + "_entry" for route in external):
                 continue
-            if kv.get("targetname") == "rpm_d_towpath_use":
+            leaf = kv.get("targetname", "").removesuffix("_use")
+            if kind == "func_button" and leaf in external:
                 ent = ent.replace('"func_button"', '"func_brush"')
-                ent = re.sub(r'"OnPressed" "rpm_d_towpath_travel,[^"]*"', "", ent)
-                ent = ent.replace('"spawnflags" "1025"', '"spawnflags" "0"')
+                ent = re.sub(rf'"OnPressed" "{re.escape(leaf)}_travel,[^"]*"', "", ent)
+                ent = re.sub(r'"spawnflags" "[0-9]+"', '"spawnflags" "0"', ent)
             for door, cells in pairs.items():
                 if name not in cells:
                     continue

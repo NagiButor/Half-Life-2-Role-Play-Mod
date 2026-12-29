@@ -3,6 +3,82 @@
     "pcm": "4c5b17cf00d75aad",
     "text": "Attention, arrivals. Keep your transfer slip until you leave the station."
   },
+  "barta_000": {
+    "pcm": "559518127b471879",
+    "text": "Coming through that way? Mind the glass. I've got enough to do without stitching you up as well."
+  },
+  "barta_010": {
+    "pcm": "d0b9e2ec5c1b7d33",
+    "text": "Lida swears she got the grille down. She did. If I'd been another inch to the right, I'd be a very poor pianist."
+  },
+  "barta_011": {
+    "pcm": "2e7a63f60ccc66a0",
+    "text": "Cart three? My name's in the back, in pencil. Two boxes a week. Until last Tuesday."
+  },
+  "barta_012": {
+    "pcm": "669379efcaddbc8d",
+    "text": "The boy from the kiosk got word to us. What mattered was upstairs by the time they came."
+  },
+  "barta_013": {
+    "pcm": "8375108ee6ca61c2",
+    "text": "They read me the address. Right down to the spelling mistake. Took everything in the cabinet."
+  },
+  "barta_020": {
+    "pcm": "131c6a1e6e699c07",
+    "text": "One field case. I can make that last the whole street a week, or I can give it to you. Your call."
+  },
+  "barta_021": {
+    "pcm": "76cd5dbbb63fe92c",
+    "text": "Under your coat, then. Bright white box like that, they can see it from the tower."
+  },
+  "barta_022": {
+    "pcm": "f19ec17ffa5e2b9a",
+    "text": "Good. From tomorrow the people on this street will know which door to knock on. You get the old rate."
+  },
+  "barta_023": {
+    "pcm": "b27ff8d3db5d2348",
+    "text": "Zora? She signs two hundred names a day with that hand. I'll take it over."
+  },
+  "barta_024": {
+    "pcm": "386047b9ddc481f7",
+    "text": "You know your way around one of these. Leave me the two little packets for her. Take the vial."
+  },
+  "barta_025": {
+    "pcm": "dd429bcb59f366f6",
+    "text": "I kept the change in my shoe. It's all I've got. Sorry about the smell."
+  },
+  "barta_026": {
+    "pcm": "092fdaaff6ac60b2",
+    "text": "Sorry. I'm keeping the shutters down till that's dead. It can get through a gap the size of my fist."
+  },
+  "barta_030": {
+    "pcm": "96d40227fa99b8e9",
+    "text": "Six for a vial. Empty ones back to me, please. They count those too."
+  },
+  "barta_031": {
+    "pcm": "7789d67dbdc813af",
+    "text": "There you are. Try to keep the label dry."
+  },
+  "barta_032": {
+    "pcm": "069eacd0bbeed950",
+    "text": "You'll have to come back. I don't have anything left that I'd give another human being."
+  },
+  "barta_033": {
+    "pcm": "127f33a0af1850f7",
+    "text": "Listen. The side entrance leads straight into the shop. You'll want the back shutters, out in the yard."
+  },
+  "barta_040": {
+    "pcm": "84f9d80ba3f812a9",
+    "text": "I'm here to finish the ledger. I'll have to turn people away at the door."
+  },
+  "barta_041": {
+    "pcm": "36d8a8fa35aaa87b",
+    "text": "I've already had two people in from the square. Word gets round."
+  },
+  "barta_999": {
+    "pcm": "9f194fd8dc75143c",
+    "text": "Let's have a look."
+  },
   "bela_000": {
     "pcm": "ed6578633e69a1c3",
     "text": "You with parcels? Good. Tell me what happened to number three."
@@ -451,6 +527,62 @@
     "pcm": "e6367221358c0e72",
     "text": "Any word?"
   },
+  "lida_000": {
+    "pcm": "276fe6eb2015d217",
+    "text": "Keep your voice down. I can hear the till from here."
+  },
+  "lida_010": {
+    "pcm": "53937846a84a39bb",
+    "text": "Did you hear that? That's the till. Every time it jumps on the counter, the drawer comes out."
+  },
+  "lida_011": {
+    "pcm": "44b5c93619a66b33",
+    "text": "A headcrab. It came in with the empties. I ran. Barta got the grille down, but he's on the wrong side of it."
+  },
+  "lida_012": {
+    "pcm": "bce63e227864f339",
+    "text": "There's a battery on the bench under the tin roof. Put it in the yellow tray by the back shutters. He'll hear the motor."
+  },
+  "lida_013": {
+    "pcm": "f60116479114f499",
+    "text": "There's a pipe by the stairs. The brass switch opens the side door. If you miss, run towards the street. Don't bring it up here."
+  },
+  "lida_014": {
+    "pcm": "6bb883050c0dadff",
+    "text": "We used to take the boxes back up to the hospital. Now we've got orders to leave them outside the fence."
+  },
+  "lida_015": {
+    "pcm": "9c5dfd21e4192bde",
+    "text": "He still won't let me count the bottles. Says we're short one. I know. I threw it at the thing."
+  },
+  "lida_016": {
+    "pcm": "2e18487bb0c96006",
+    "text": "They turned out the bed and took the tin. Even the little silver scissors that were in it."
+  },
+  "lida_017": {
+    "pcm": "fc81041d391e96a3",
+    "text": "Lev got through in time. I've spent all morning sewing packets into the lining of that coat."
+  },
+  "lida_018": {
+    "pcm": "0aad60a3fde553d4",
+    "text": "He'd do that sometimes. Turn the sign round to closed, and keep seeing people till the last tram."
+  },
+  "lida_019": {
+    "pcm": "1ae205f7f4d1ce2b",
+    "text": "I'll finish the inventory. You can go now."
+  },
+  "lida_020": {
+    "pcm": "0b4c8881fd69daa3",
+    "text": "Funny. I got used to that drawer banging. I keep waiting for it."
+  },
+  "lida_021": {
+    "pcm": "1decb09eb8b1cfdf",
+    "text": "You opened the side door? Please tell me you know what you're doing."
+  },
+  "lida_999": {
+    "pcm": "add5cbd44210cc09",
+    "text": "Still here?"
+  },
   "malin_000": {
     "pcm": "cbee070847e7e628",
     "text": "Don't say my name out there. All right. Come in. Close it behind you."
@@ -798,6 +930,14 @@
   "zora_032": {
     "pcm": "62a5b05336bfd381",
     "text": "The telephones? They cut the lines years ago. There's one still rings sometimes. Don't ask me how."
+  },
+  "zora_033": {
+    "pcm": "3c830fc45fde5516",
+    "text": "Look. I can hold the stamp again. He sent the box over with the morning papers."
+  },
+  "zora_034": {
+    "pcm": "089b35964d2c04a7",
+    "text": "He sent you, did he? I told him I'd stop if it hurt. You can't stop. The queue goes round the corner."
   },
   "zora_999": {
     "pcm": "65128ce947967726",
