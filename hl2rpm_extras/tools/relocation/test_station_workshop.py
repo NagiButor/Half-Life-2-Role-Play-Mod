@@ -167,6 +167,40 @@ class Workshop(unittest.TestCase):
             self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
 
 
+    def test_post_office_fixtures_and_night_route(self):
+        m = District()
+        square.kiosk(m)
+        x, y = square.NEWS
+        floor = square.WALK
+
+        def fixture(suffix, cls="prop_dynamic_override"):
+            row, = [e for e in m.entities if f'/{suffix}.mdl"' in e]
+            self.assertIn(f'"classname" "{cls}"', row)
+            a, b, z = map(float, re.search(r'"origin" "([^"]+)"', row)[1].split())
+            return a-x, b-y, z-floor
+
+        # Bounds measured from the stock meshes. A sideways mattress
+        # fouls the walking line between the shutter and the rest point.
+        u, v, z = fixture("furnituremattress001a")
+        self.assertAlmostEqual(z-3.2, 3)
+        self.assertTrue(41 <= -u-18.9 < -u+18.9 <= 85)
+        self.assertTrue(-134 <= v-37.6 < v+37.6 <= -51)
+        self.assertIn('"angles" "0 0 0"', next(e for e in m.entities if "mattress" in e))
+        self.assertAlmostEqual(fixture("chair_stool01a")[2]+2.2, 0)
+        self.assertEqual(fixture("west_sorting_frame", "prop_static"), (0, -143, 43))
+        for model, half_height in (("cashregister01a", 12.2), ("desklamp01", 9)):
+            u, v, z = fixture(model)
+            self.assertAlmostEqual(z-half_height, 43)
+            self.assertLess(abs(u), 42)
+        _, v, z = fixture("rail_sock", "prop_static")
+        self.assertEqual(v, 104)
+        self.assertAlmostEqual(z+1.96, 40)
+        # The pocket must cover the entire clear opening and move
+        # towards the street, leaving the sleeping space unobstructed.
+        door, = [e for e in m.entities if '"targetname" "sq_news_door"' in e]
+        self.assertIn('"movedir" "0 90 0"', door)
+        self.assertIn('"lip" "-2"', door)
+
     def test_bridge_posts_and_clear_stair_width(self):
         # The mounting points used in the Blender model are relative to
         # the first riser. One pipe should return over the whole landing.

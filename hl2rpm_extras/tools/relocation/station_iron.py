@@ -23,7 +23,7 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
+COLOUR = {"newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
 
@@ -54,6 +54,10 @@ def uv(mat, u, v, span_u, span_v):
         return .037 + .615*u/max(80., span_u), .041 + .908*v/max(120., span_v)
     if mat == EDGE:
         return v/70., .14+.67*u/max(17., span_u)
+    if mat == "newsprint":
+        # Cut the covers from a used sheet. Edges stay on the narrow
+        # columns of type, away from the two photographs.
+        return .054+.60*u/max(46., span_u), .331+.31*v/max(13., span_v)
     if mat == WOOD:
         # Rotate grain along each part. Sample the stained cupboard
         # door only, clear of the dark open shelves and drawer pulls.
@@ -847,6 +851,70 @@ def bridge_rail(m):
             for side in (-1, 1):
                 for at in (y-5, y+5):
                     m.round((side*5, at, 124.5), (side*6, at, 124.5), 1.28, Y, EDGE, 6)
+
+def sorting_frame(m):
+    """Lev's open letter rack. The street window faces positive Y.
+
+    The six locked boxes above it are the local mail service's older set.
+    The open case underneath was fitted between the window bolts. Three
+    stacks are still banded together. The other slots take loose letters.
+    """
+    q = m.lod
+    m.section("carcase")
+    m.box((0, 1, 15), (71, 2, 30), WOOD)
+    for side in (-1, 1):
+        # Curved return over each cheek. The deep plinth forms a stop
+        # against the back edge of the sorting table.
+        u = 36*side
+        m.box((u, 8, 15.75), (2.45, 16, 31.5), WOOD, .41)
+        if q != 2:
+            cheek = [(u, 16, 2), (u, 16, 24)]
+            cheek += [(u, 10+6*cos(t), 24+6*sin(t)) for t in arc(6 if not q else 3, .08, pi/2)]
+            cheek += [(u, 1, 30)]
+            m.sweep(cheek, clip_rect(2.8, 1.52, .28 if not q else 0), X, WOOD)
+            m.box((u, 15.7, 2), (3, 3, 4), IRON, .26)
+    m.box((0, 8, 31), (76, 16, 2), WOOD, .42)
+    m.box((0, 8.6, 1), (75, 17.2, 2), WOOD, .4)
+    for z in (11, 20):
+        m.box((0, 8.95, z), (70, 14, 1.12), WOOD, .24)
+    for x in (-21, -7, 7, 21):
+        m.box((x, 8.86, 16), (1.05, 13.6, 28), WOOD, .17)
+    if q == 2:
+        return
+
+    m.section("packets")
+    # (column, tier, height, skew, tied). Leave some pigeonholes empty.
+    for col, row, h, angle, tied in (
+            (0, 0, 5.1, -2, True), (1, 0, 1.7, 5, False),
+            (3, 0, 3.2, 1, True), (4, 0, 6.1, -4, True),
+            (0, 1, 1.8, 4, False), (2, 1, 2.8, -6, False),
+            (4, 1, 1.5, -5, False), (1, 2, 4.3, 4, False),
+            (2, 2, 1.2, 0, False), (3, 2, 2.4, -7, False)):
+        floor = (2., 11.56, 20.56)[row]
+        origin = Vector((14*(col-2), 11+angle*.23, floor))
+        t = radians(angle)
+        across, into = Vector((cos(t), sin(t), 0)), Vector((-sin(t), cos(t), 0))
+
+        def wrap(u0, u1, v0, v1, z0, z1, mat):
+            a = origin+across*u0+into*v0+Z*((z0+z1)/2)
+            b = origin+across*u1+into*v0+Z*((z0+z1)/2)
+            m.beam(a+into*((v1-v0)/2), b+into*((v1-v0)/2),
+                   v1-v0, z1-z0, into, mat)
+
+        wrap(-5.54, 5.5, -6.4, 5.7, 0, h, "newsprint")
+        if q == 1:
+            continue
+        wrap(-5.2, 5.66, -6.1, 6.1, h, h+.28, "newsprint")
+        if tied:
+            wrap(-.48, .48, -6.3, 6.24, h+.28, h+.46, WOOD)
+            wrap(-.48, .48, 5.67, 6.24, .02, h+.28, WOOD)
+        else:
+            wrap(-4.8, 5.1, -3.8, 7.6, h+.28, h+.45, "newsprint")
+    if q == 0:
+        m.section("indexes")
+        for x in (-28, -14, 0, 14, 28):
+            m.box((x, 16.6, 1.7), (9, 1.5, 2.2), IRON, .29)
+            m.box((x, 17.42, 1.68), (6.8, .18, 1.43), "newsprint")
 
 
 def create(folder, keys):

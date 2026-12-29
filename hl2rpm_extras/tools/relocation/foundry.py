@@ -24,6 +24,7 @@ SURFACES = {
     "tin": ("metal/metalwall077a", "metal"),
     "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
     "enamel": ("models/props_c17/handrailmetal002a", "metal"),
+    "newsprint": ("models/props_c17/paper01", "paper"),
 }
 PROFILES = {
     "porch": ("metal", (480, 1100), True),
@@ -41,6 +42,7 @@ PROFILES = {
     "jamb": ("wood", (330, 710), False),
     "teller": ("wood", (460, 905), False),
     "bridge_rail": ("metal", (585, 1340), False),
+    "sorting_frame": ("wood", (285, 495), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -68,7 +70,8 @@ def files(keys):
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
     for name in SURFACES:
-        yield "materials/" + PREFIX + name + ".vmt"
+        if name != "newsprint" or "sorting_frame" in keys:
+            yield "materials/" + PREFIX + name + ".vmt"
 
 
 def wrappers(game):

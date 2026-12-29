@@ -481,16 +481,17 @@ def bridge(m):
 
 NEWS_STAND = (NEWS[0], NEWS[1]-44, WALK+5)
 OLD_METAL = "metal/metalwall077a"
-PINE = "wood/woodwall002a"
+PINE = "wood/woodwall009a"
 
 
 def kiosk(m):
-    """Disused newspaper stand, still selling cigarettes and messages."""
+    """Messages waiting for people without an address to give the postman."""
     x, y = NEWS
     e = Elevation(m, (x, y, WALK), "north")
     b, t = e.band, m.trim
     # The public counter faces the station.
-    b(-96, 96, -152, -143, 0, 121, PINE, world=True)
+    b(-96, 96, -152, -143, 0, 121,
+      sides(PINE, north=Surface("wood/woodwall016a", .2, .24, sy=24)), world=True)
     b(87, 96, -143, 0, 0, 121, TIN, world=True)
     b(85, 98, -146, 4, 0, 13, IRON)
     # The east wall faces the tram shelter. A pocket door opens sideways,
@@ -501,13 +502,18 @@ def kiosk(m):
     b(-96, -87, -122, -58, 94, 121, TIN, world=True)
     for d in (-126, -58):
         b(-96, -87, d, d+4, 0, 121, NAVY, world=True)
-    b(-101, -96, -127, 8, 96, 101, STEEL)
-    b(-99, -87, -122, -58, 0, 2, IRON)
-    door = [m.brush((x+99, y-123, WALK+2), (x+103, y-57, WALK+95), PINE)]
-    for z in (6, 48, 90):
-        door.append(m.brush((x+103, y-123, WALK+z), (x+105, y-57, WALK+z+3), STEEL))
-    door.append(m.brush((x+103, y-117, WALK+30), (x+107, y-113, WALK+46), IRON))
-    m.entity("func_door", (x+101, y-90, WALK+49), targetname="sq_news_door",
+    # Rebate the shutter into the two jambs. On the track it passes
+    # clear of the frame with three units of cover on either edge.
+    b(-102, -96, -127, 19, 96, 101, STEEL)
+    b(-98, -87, -122, -58, 0, 2, IRON)
+    b(-97, -96, -126, -122, 2, 96, NAVY)
+    b(-97, -96, -58, -54, 2, 96, NAVY)
+    board = sides(TIMBER, east=fit("wood/wooddoor038a", 256, 512))
+    door = [m.brush((x+97, y-125, WALK+2), (x+101, y-55, WALK+96), board)]
+    for z in (4, 91):
+        door.append(m.brush((x+101, y-125, WALK+z), (x+103, y-55, WALK+z+3), STEEL))
+    door.append(m.brush((x+101, y-117, WALK+34), (x+105, y-114, WALK+48), IRON))
+    m.entity("func_door", (x+99, y-90, WALK+49), targetname="sq_news_door",
              children=door, speed=75, lip=-2, wait=-1, dmg=0, movedir="0 90 0",
              spawnflags=32+256+2048+65536, locked_sound=2,
              noise1="doors/wood_move1.wav", noise2="doors/wood_stop1.wav")
@@ -538,34 +544,53 @@ def kiosk(m):
     e.sign("paper", 0, 56, 93, 170, 18, 2)
     # The boards nearest the back wall take the mattress off the cold stone.
     b(41, 85, -134, -51, 0, 3, TIMBER)
-    m.prop("props_c17/furnituremattress001a", (x-63, y-92, WALK+6.5), 90,
+    m.prop("props_c17/furnituremattress001a", (x-63, y-92, WALK+6.2), 0,
            kind="dynamic_override", solid=0, DisableBoneFollowers=1)
-    b(-35, 25, -143, -125, 39, 43, PINE)
-    for a in (-33, 21):
-        b(a, a+3, -143, -126, 0, 39, IRON)
-    for shelf in (76, 99):
-        b(-86, 86, -143, -126, shelf, shelf+3, PINE)
+    # Worn sorting stand. The old locked boxes still take official post.
+    # Letters without an address stay within Lev's reach in the open rack.
+    b(-39, 39, -143, -123, 39, 43, TIMBER)
+    for a in (-37, 33):
+        b(a, a+4, -143, -124, 0, 39, IRON)
+    m.prop(casting("sorting_frame"), (x, y-143, WALK+43), solid=0,
+           fademindist=530, fademaxdist=806)
+    b(-36, 36, -143, -128, 75, 93, e.front(fit("props/mailboxwood01a", 512, 128), TIMBER))
+    b(-38, 38, -143, -125, 93, 95, TIMBER)
+    # Two little wall cabinets flank the case, not one shelf running
+    # through the locked boxes or across the customer's pillow.
+    b(-86, -39, -143, -126, 55, 58, TIMBER)
+    b(-86, -39, -143, -126, 79, 82, TIMBER)
+    b(39, 86, -143, -126, 75, 78, TIMBER)
+    for u in (-81, -44, 44, 81):
+        z = 75 if u > 0 else 55
+        b(u-1, u+1, -143, -141, z-12, z, IRON)
+        m.girder("yz", (y-142, WALK+z-11), (y-128, WALK+z-1), x-u-1, x-u+1, 1.5, IRON)
+    # These stock models have physics data and disallow prop_static.
+    # Pin the files and the till. Nothing loose should block the serving
+    # hatch or fall through the no-collision paperwork.
+    def fixture(model, origin, yaw, fade=415):
+        m.prop(model, origin, yaw, kind="dynamic_override", solid=0,
+               DisableBoneFollowers=1, disableshadows=1,
+               fademindist=fade, fademaxdist=fade+160)
     for i, book in enumerate(("graylabel01a", "graylabel01a", "greenlabel", "graylabel01b")):
-        m.prop("props_lab/binder"+book, (x-25+i*4, y-134, WALK+79), 90, solid=0,
-               kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1, fademindist=450, fademaxdist=615)
-    for u, h, rot in ((-62, 79, -8), (7, 43, 1), (54, 79, 12)):
-        m.prop("props_junk/garbage_newspaper001a", (x+u, y-134, WALK+h+2), rot, solid=0,
-               kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
-    m.prop("props_lab/desklamp01", (x+65, y-7, WALK+52), -144, solid=0,
-           kind="dynamic_override", DisableBoneFollowers=1, disableshadows=1)
-    m.prop(NINE+"chair_stool01a", (x+53, y-37, WALK), 90, kind="dynamic_override")
+        fixture("props_lab/binder"+book, (x+47+i*3.6, y-134, WALK+58), 90)
+    # The last few issues are no longer for sale. The till is turned
+    # towards the clerk. Keep the centre of the hatch clear for Use.
+    fixture(NINE+"paper01", (x-62, y-134, WALK+79.6), 180)
+    fixture(NINE+"cashregister01a", (x-31, y-2, WALK+55.2), 90, 690)
+    fixture("props_lab/desklamp01", (x+33, y-8, WALK+52), -146, 610)
+    fixture("props_lab/clipboard", (x+17, y+2, WALK+43.04), 196, 330)
+    m.prop(NINE+"chair_stool01a", (x+52, y-39, WALK-2.2), 90, kind="dynamic_override")
     m.prop(NINE+"light_domelight02_on", (x, y-82, WALK+116), solid=0)
-    m.lamp((x+13, y-74, WALK+81), WARM, 32, 127)
-    m.lamp((x+31, y+19, WALK+71), NEUTRAL, 24, 128)
+    m.lamp((x+13, y-74, WALK+81), WARM, 28, 122)
+    m.lamp((x+31, y+19, WALK+71), NEUTRAL, 21, 128)
     m.node(x, y-67, WALK+5, zone="news_counter")
     m.finish()
-    # An old customer rail and a low stone seat define the space in
-    # front of the shop. Neither obstructs the trace to the vendor.
-    rail(m, "x", x-105, x-56, y+104, WALK, color=STEEL, wood=False)
-    # Mira and her brother agreed on a marker before the train left.
-    m.prop("city27/rail_sock", (x-72, y+104, WALK+37), solid=0, disableshadows=1,
+    # Street furniture from the old municipal queue. The top rail is
+    # 40 units above grade. The back fold sits on it between the posts.
+    for dx in (-88, 97):
+        m.prop(NINE+"handrail04_medium", (x+dx, y+104, WALK+20), 90)
+    m.prop("city27/rail_sock", (x-72, y+104, WALK+38.04), solid=0, disableshadows=1,
            fademindist=880, fademaxdist=1230)
-    rail(m, "x", x+62, x+140, y+104, WALK, color=STEEL, wood=False)
     m.prop(POST+"benchoutdoor01a", (x+10, y-189, WALK+12), 90)
     m.prop(POST+"trashcan_indoor001b", (x+82, y-193, WALK+20))
     m.finish()
