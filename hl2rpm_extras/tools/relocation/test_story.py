@@ -546,6 +546,44 @@ class Transfer(unittest.TestCase):
         self.assertFalse(self.fire("ds_file", confirmed=True))
         self.assertIn("ds_filed", self.s.flags)
 
+    def test_winding_room_both_ways_in(self):
+        self.s.map = west.SQUARE
+        self.s.skills["repair"] = 29
+        self.assertTrue(self.fire("sq_dead_fuse"))
+        self.assertFalse(self.fire("sq_rewire"))
+        self.assertFalse(self.fire("sq_reopen"))
+        self.assertTrue(self.fire("sq_release"))
+        self.s.skills["repair"] = 30
+        self.assertFalse(self.fire("sq_rewire"))
+        self.assertTrue(self.fire("sq_reopen"))
+        self.assertIn("sq_inside", self.s.flags)
+        # A second character approaches the control without crawling.
+        self.s = logic.SimState()
+        self.s.map = west.SQUARE
+        self.s.skills["repair"] = 30
+        self.assertFalse(self.fire("sq_dead_fuse"))
+        self.assertTrue(self.fire("sq_rewire"))
+        self.assertFalse(self.fire("sq_release"))
+        self.assertIn("sq_rewired", self.s.flags)
+        for cell in (west.STATION, west.SQUARE, west.SQUARE):
+            self.s.map = cell
+            self.assertEqual(self.fire("sq_reopen"), cell == west.SQUARE)
+
+    def test_winding_room_supply_is_not_inventory_or_gate_state(self):
+        self.s.map = west.SQUARE
+        self.s.items["item_healthvial"] = 1
+        self.assertFalse(self.fire("sq_used_kit"))
+        self.assertFalse(self.fire("sq_last_vial"))
+        self.assertNotIn("sq_vial", self.s.flags)
+        self.assertTrue(self.fire("sq_last_vial", True))
+        self.assertEqual(self.s.items["item_healthvial"], 2)
+        self.assertTrue(self.fire("sq_release"))
+        self.s.items["item_healthvial"] = 0
+        self.assertTrue(self.fire("sq_reopen"))
+        self.assertTrue(self.fire("sq_used_kit"))
+        self.assertFalse(self.fire("sq_last_vial", True))
+        self.assertEqual(self.s.items["item_healthvial"], 0)
+
     def test_exposed_kiosk_and_private_delivery(self):
         self.deliver_book()
         self.found_envelope()

@@ -14,6 +14,7 @@ from civic import enamel, rail, stairs, skyline
 from doorways import platform, portal
 from postvan import mail_van
 from terez import control, ramp
+from underpass import courts
 from canal import feed_wires, substation
 from chemist import street as chemist_front, receiving_case
 from repair import repair
@@ -510,26 +511,7 @@ def streets(m):
     Elevation(m, (1682, -1568, WALK), "west").stair_return(120, 4, "limestone")
 
     b, t = m.structural, m.trim
-    # Retaining walls turn back beside the road cut and under the bridge.
-    # Service courts and back alleys stop at solid shutters, not at sky.
-    for s in (-1, 1):
-        a, c = sorted((s*2224, s*2400))
-        for ay, by in ((-1664, 76), (470, 1242)):
-            b((a, ay, WALK), (c, by, 301), BRICK, 32)
-            t((max(WEST, a-5), ay-4, 301), (min(EAST, c+5), by+4, 320), ASHLAR)
-        # Rail repair yard. Keep the loading bay out of the play space.
-        a, c = sorted((s*1982, s*2010))
-        b((a, 72, WALK), (c, 482, 202), BRICK)
-        a, c = sorted((s*1640, s*2200))
-        b((a, 453, WALK), (c, 484, 184), BRICK)
-        # Far ends of the original road tunnel become sight lines to
-        # additional districts when the respective routes are reopened.
-        gate = Elevation(m, (s*1977, 274, WALK), "east" if s < 0 else "west")
-        gate.band(-139, 139, -4, 3, 0, 146, gate.front(fit("metal/metaldoor032a")))
-        for x in (-140, 140):
-            gate.band(x-12, x+12, 0, 12, 0, 153, BASE)
-        gate.band(-164, 164, 0, 19, 150, 166, STEEL)
-        m.finish()
+    courts(m)
     # A three-unit skin built onto the old tenement. The car barn and
     # checkpoint already close the track ends. Backing walls here used
     # to cut straight through both houses and their corner courses.

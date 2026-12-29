@@ -1518,6 +1518,37 @@ def laundress(p):
     rosa.actor.shared_vitals = True
 
 
+def winding_room(p):
+    """An optional source of medicine even before the chemist opens.
+
+    The street control tests the player. Reaching the internal pull cord
+    through the partly raised gate works regardless of skills or jobs.
+    Both actions latch the same sheet across returns to the square.
+    """
+    opened = is_set("sq_raised")
+    shut = is_set("sq_raised", False)
+    event(p, "sq_dead_fuse", "use",
+          journal("Burnt contact. Repair 30, or try the low gate under the bridge."),
+          target="sq_fuse", where=SQUARE, once=False,
+          needs=[shut, action("skill", name="repair", op="<", value=30)])
+    event(p, "sq_rewire", "use", fire("sq_winding", "Open"), flag("sq_raised"),
+          flag("sq_rewired"), journal("You bridge the burnt contact. The motor catches."),
+          target="sq_fuse", where=SQUARE,
+          needs=[shut, action("skill", name="repair", op=">=", value=30)])
+    event(p, "sq_release", "use", fire("sq_winding", "Open"), flag("sq_raised"),
+          flag("sq_inside"), target="sq_pull", where=SQUARE, needs=[shut])
+    # Open is idempotent. Never toggle a gate over a returning passenger.
+    event(p, "sq_reopen", "map_enter", fire("sq_winding", "Open"),
+          where=SQUARE, once=False, needs=[opened])
+    # This is ordinary aid, usable in the world or at Zora's desk. A
+    # purchase elsewhere must not mark this particular first-aid box looted.
+    event(p, "sq_used_kit", "use", journal("Empty. Only the gauze is left."),
+          target="sq_bandage", where=SQUARE, needs=[is_set("sq_vial")], once=False)
+    event(p, "sq_last_vial", "confirm_use", give("item_healthvial"), flag("sq_vial"),
+          target="sq_bandage", where=SQUARE, needs=[is_set("sq_vial", False)],
+          prompt="One sealed vial under a roll of gauze. Take it?")
+
+
 def returns_window(p):
     """The empty container exists only after a dose actually restored health."""
     p.items.append(rpgdata.ItemDef(id="item_healthvial", category="aid", name=en("Health vial"),
@@ -1831,6 +1862,7 @@ def make_project(game, *, create=True):
     laundress(p)
     under_counter(p)
     returns_window(p)
+    winding_room(p)
     upstairs_neighbour(p)
     dispensary(p)
     districts(p)

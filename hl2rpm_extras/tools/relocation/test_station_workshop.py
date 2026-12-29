@@ -246,6 +246,36 @@ class Workshop(unittest.TestCase):
                 self.assertGreaterEqual(min(abs(u-x) for u in edges), 50.5)
             self.assertEqual(len([s for s in geom.split("solid\n") if CLIP in s]), 2)
 
+    def test_twin_passages_and_a_single_shop_crawl(self):
+        import underpass
+        m = District()
+        underpass.courts(m)
+        base = underpass.WALK
+
+        def occupied(x, y, feet, height):
+            return any(x+16 > a and x-16 < c and y+16 > b and y-16 < d
+                       and base+feet+height > low and base+feet < top
+                       for a, b, low, c, d, top in m._boxes)
+        for sign in (-1, 1):
+            for y in range(380, 558, 8):
+                self.assertFalse(occupied(sign*1741, y, 0, 72))
+            for u in range(1940, 2052, 8):
+                if 1982 <= u <= 2010:
+                    self.assertTrue(occupied(sign*u, 225, 0, 72))
+                if sign < 0:
+                    self.assertFalse(occupied(-u, 225, 0, 36))
+        for y in (204, 256):
+            self.assertFalse(occupied(-1996, y, 0, 36))
+            self.assertTrue(occupied(1996, y, 0, 36))
+        for target in ("sq_pull", "sq_fuse", "sq_bandage", "sq_winding"):
+            self.assertEqual(sum(f'"targetname" "{target}"' in e for e in m.entities), 1)
+        door, = [e for e in m.entities if '"targetname" "sq_winding"' in e]
+        self.assertIn('"movedir" "-90 0 0"', door)
+        self.assertIn('"wait" "-1"', door)
+        geom = '\n'.join(m.entities)
+        self.assertEqual(geom.count(foundry.path("viaduct_bow")), 2)
+        self.assertEqual(geom.count(foundry.path("bridge_vent")), 6)
+
     def test_passenger_deck_clearances(self):
         import west
         m = District()

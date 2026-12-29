@@ -980,6 +980,107 @@ def parcel_light(m):
     m.round((0, -10, 23), (0, -13.8, 23), 1.4, X, EDGE, 8)
     m.round((0, -13.55, 23), (7.43, -13.55, 22.5), .86, Z, EDGE, 8)
 
+def viaduct_bow(m):
+    """Paired flanges on the shallow arch carrying the old tram approach.
+
+    The 12 chord points agree with the load bearing masonry in underpass.
+    A full-width angle seats the concrete repair on the original ironwork.
+    The entrance is unobstructed between x=-82 and +82.
+    """
+    q = m.lod
+    m.section("spring seats")
+    for side in (-1, 1):
+        x = side*94
+        m.box((x, -5.5, 15), (22, 12.5, 30), PLINTH, 1.8)
+        m.box((x, -5.7, 32), (23, 13, 4), STONE, .78)
+        m.box((x, -4.15, 81), (17, 8.8, 94), TIN, .9)
+        m.box((x, -6, 129), (24, 12.5, 7), IRON, 1)
+        if q < 2:
+            for j in (-6, 6):
+                m.box((x+j, -8.8, 80), (2.55, 3, 93), IRON, .35)
+            m.box((x, -6.23, 36.5), (20, 12.9, 6), IRON, .87)
+            m.turn((x, -6.5, 119), [(0, 5), (2, 6), (3, 6), (7, 7.8)], TIN, 10)
+        if not q:
+            for z in (46, 75, 104):
+                for j in (-5.9, 5.9):
+                    m.round((x+j, -10, z), (x+j, -11.5, z), 1.21, Z, EDGE, 7)
+
+    m.section("arch web")
+    def bow(extra, y):
+        return [(round(82*cos(t))+extra*cos(t), y, 130+round(48*sin(t))+extra*sin(t))
+                for t in arc(12, 0, pi)]
+    m.sweep(bow(7, -3.84), clip_rect(8.1, 14), Y, TIN)
+    for d in (.8, 13):
+        m.sweep(bow(d, -5.5), clip_rect(11.75, 3.45, .45 if q == 0 else 0), Y, IRON)
+    m.box((0, -5.2, 198), (222, 11.1, 10), TIN, 1)
+    m.box((0, -7.18, 204), (225, 14.7, 5), IRON, .72)
+    if q == 2:
+        return
+    m.section("radial straps")
+    for a, b in zip(bow(.2, -9.2)[1:-1], bow(13, -9.2)[1:-1]):
+        m.beam(a, b, 3.7, 4.5, Y, IRON, .46)
+    for side in (-1, 1):
+        for i in (0, 1):
+            x = side*(58+i*27)
+            m.beam((x, -4.44, 175-i*18), (x, -4.44, 194),
+                   9.7, 4, Y, IRON, .58)
+    if not q:
+        m.section("rivet rows")
+        for a, b in zip(bow(7, -7.7), bow(7, -7.7)[1:]):
+            for d in (.28, .72):
+                x, y, z = Vector(a).lerp(Vector(b), d)
+                m.round((x, y+.8, z), (x, y-1.75, z), 1.2, Z, EDGE, 7)
+        for x in range(-100, 101, 20):
+            m.round((x, -10.5, 198), (x, -12.1, 198), 1.36, Z, EDGE, 7)
+        # Two rolled braces are held between the flat and the bow.
+        for side in (-1, 1):
+            m.hoop((side*72, -4.3, 182.55), 10.9, 2.4, Y, EDGE, 16, depth=6.2)
+    m.box((0, -6.8, 190), (19, 13.8, 24), TIN, 1.9)
+    m.turn((0, -13, 190), [(0, 6.6), (1.9, 6.6), (3.4, 5.4), (3.9, 3.6)],
+           IRON, (16, 8)[q], axes=(X, Z, -Y))
+
+
+def bridge_vent(m):
+    """Narrow barred upper light and ventilated roundel near the pavement."""
+    q = m.lod
+    m.section("inspection shutters")
+    # A lattice of downward-sloping louvres stands off the dark recess.
+    m.box((0, -1.15, 130), (44, 2.7, 78), IRON)
+    for x in (-25, 25):
+        m.box((x, -3.35, 131), (7.1, 7.3, 93), STONE, .63)
+    for h in (86, 172):
+        m.box((0, -4.5, h), (61, 9.7, 8.5), PLINTH, .85)
+    for x in (-19.5, 0, 19.5):
+        m.box((x, -10.3, 129.25), (3.45, 4.5, 78), TIN, .37)
+    if q < 2:
+        for h in range(95, 168, 9):
+            m.sweep([(-22, -5.54, h), (22, -5.54, h)],
+                    [(-2.53, -3.5), (2.98, 1.52), (2.98, 4.5), (-2.53, -.53)], Y, TIN)
+        for h in (114, 143):
+            m.box((0, -10, h), (45.7, 3.92, 3.6), IRON, .57)
+    m.section("air inlet")
+    n = (24, 14, 10)[q]
+    p = (0, 0, 40)
+    m.turn(p, [(-.65, 18), (1.75, 18)], IRON, n, axes=(X, Z, -Y))
+    m.hoop((0, -3.52, 40), 18.9, 5.4, Y, PLINTH, n, depth=7.45)
+    m.hoop((0, -7.85, 40), 16.6, 2.85, Y, TIN, n, depth=3.62)
+    for x in ((-9, -3, 3, 9) if q != 2 else (-6, 6)):
+        h = sqrt(16.2**2-x**2)
+        m.round((x, -5, 40-h), (x, -5, 40+h), 1.27, X, EDGE, 8)
+    if q:
+        return
+    for t in list(arc(8, pi/8, 2*pi+pi/8))[:-1]:
+        x, z = 19.25*cos(t), 40+19.25*sin(t)
+        m.round((x, -6.5, z), (x, -8.75, z), 1.19, Z, IRON, 7)
+
+    m.section("hangers")
+    for x in (-18, 18):
+        m.box((x, -3.89, 189.5), (6.32, 7.98, 26), TIN, .7)
+        support = curve([(x, -7, 178), (x, -8.4, 192),
+                         (x, -12.2, 196), (x, -21, 198.6)], 6)
+        m.sweep(support, clip_rect(5.15, 4.2, .57), X, IRON)
+    m.box((0, -10.5, 202), (71, 21.53, 6.22), TIN, .62)
+
 
 def create(folder, keys):
     bpy.ops.wm.read_factory_settings(use_empty=True)
