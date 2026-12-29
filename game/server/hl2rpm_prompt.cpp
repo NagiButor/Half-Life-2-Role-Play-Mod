@@ -154,7 +154,7 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	// a living NPC with a dialog that is not hostile: talk
 	if ( pEnt->IsNPC() )
 	{
-		if ( !CanTalkTo( pPlayer, pEnt ) )
+		if ( !CanTalkTo( pPlayer, pEnt ) || !RPMConduct::CanDeal( pEnt, pPlayer ) )
 			return;
 		const char *tn = STRING( pEnt->GetEntityName() );
 		p.verb = PV_TALK;
@@ -209,9 +209,7 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 		return;
 	}
 
-	// things to take: items of the database, weapons and items of HL2
-	// Sliding grilles and wooden shutters are Hammer brush doors. Unlike
-	// prop doors they have a toggle state and no separate RPG key slot.
+	// Map interlocks stay keyless unless the author fitted an RPG lock.
 	CBaseDoor *brush = dynamic_cast<CBaseDoor *>( pEnt );
 	if ( brush && brush->HasSpawnFlags( SF_DOOR_PUSE ) )
 	{
@@ -221,7 +219,14 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 			return;
 		p.verb = open ? PV_CLOSE_DOOR : PV_OPEN_DOOR;
 		if ( brush->m_bLocked )
+		{
 			p.flags |= 1;
+			p.level = brush->m_iRPMLockLevel;
+			if ( brush->m_iszRPMKey != NULL_STRING )
+				p.key = RPMItems::Name( STRING( brush->m_iszRPMKey ) );
+			if ( p.level > 0 && RPMLock::IsJammed( pEnt ) )
+				p.flags |= 4;
+		}
 		return;
 	}
 

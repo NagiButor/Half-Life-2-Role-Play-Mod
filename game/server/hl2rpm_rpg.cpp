@@ -405,9 +405,21 @@ namespace RPMConduct
 		if ( ( player->EyePosition() - eye ).LengthSqr() > 1200.0f * 1200.0f ||
 			 ( target->WorldSpaceCenter() - eye ).LengthSqr() > 1200.0f * 1200.0f )
 			return false;
-		if ( !witness->FInViewCone( player ) || !witness->FVisible( player ) )
-			return false;
-		return target == witness || ( witness->FInViewCone( target ) && witness->FVisible( target ) );
+		// The AI visibility cache is symmetric and can outlive a door
+		// closing. Take a fresh trace in this direction for each incident.
+		const bool facesPlayer = witness->FInViewCone( player );
+		const bool facesTarget = target == witness || witness->FInViewCone( target );
+		const bool seesPlayer = facesPlayer && witness->CBaseEntity::FVisible( player );
+		const bool seesTarget = target == witness ||
+			( seesPlayer && facesTarget && witness->CBaseEntity::FVisible( target ) );
+		if ( RPMWorld::IsDebugEnabled() && witness->GetEntityName() != NULL_STRING )
+		{
+			const Vector dir = witness->EyeDirection2D();
+			Msg( "[sight] %s facing=%.2f,%.2f cone=%d/%d visible=%d/%d\n",
+				 STRING( witness->GetEntityName() ), dir.x, dir.y,
+				 facesPlayer, facesTarget, seesPlayer, seesTarget );
+		}
+		return seesPlayer && seesTarget;
 	}
 
 	static void React( CAI_BaseNPC *actor, CBasePlayer *player, const RPMNPCDef_t *def )
@@ -507,6 +519,10 @@ namespace RPMTheft
 	// the faction behind the owner: the faction itself, or the faction of the owner NPC
 	static const char *OwnerFaction( const char *pszOwner )
 	{
+		// A dead or off-shift shopkeeper still has neighbours.
+		const RPMNPCDef_t *def = RPMWorld::FindNPCDef( pszOwner );
+		if ( def && def->faction.Length() )
+			return def->faction.Get();
 		CBaseEntity *pOwner = gEntList.FindEntityByName( NULL, pszOwner );
 		CAI_BaseNPC *pNPC = pOwner ? pOwner->MyNPCPointer() : NULL;
 		if ( pNPC )
@@ -514,7 +530,7 @@ namespace RPMTheft
 		return pszOwner;
 	}
 
-	void OnTake( CBasePlayer *pPlayer, CBaseEntity *pContainer, const char *pszOwner )
+	void OnTake( CBasePlayer *pPlayer, CBaseEntity *pContainer, const char *pszOwner, bool breakIn )
 	{
 		if ( !pPlayer || !pContainer || !pszOwner || !pszOwner[0] )
 			return;
@@ -556,7 +572,10 @@ namespace RPMTheft
 			return;
 		s_hLast = pContainer;
 		s_flLast = gpGlobals->curtime;
-		RPMLogic::Toast( pPlayer, "rep", !Q_stricmp( RPMItems::Language(), "russian" ) ? "Кражу заметили!" : "Your theft was seen!", "hl2rpm/ui/relations_ruined_or_bad_karma.wav" );
+		const bool ru = !Q_stricmp( RPMItems::Language(), "russian" );
+		const char *warning = breakIn ? ( ru ? "Взлом заметили!" : "You were seen breaking in!" ) :
+			( ru ? "Кражу заметили!" : "Your theft was seen!" );
+		RPMLogic::Toast( pPlayer, "rep", warning, "hl2rpm/ui/relations_ruined_or_bad_karma.wav" );
 		if ( pszFaction && pszFaction[0] && RPMWorld::FactionName( pszFaction )[0] )
 			RPMChar::AddFactionRep( pPlayer, pszFaction, -(int)RPMRPG::Rule( "rep_theft" ) );
 	}
@@ -564,13 +583,16 @@ namespace RPMTheft
 
 namespace RPMLock
 {
-	bool TryOpen( CBaseEntity *pEnt, CBasePlayer *pPlayer, const char *pszKey, int iLevel )
+	bool TryOpen( CBaseEntity *pEnt, CBasePlayer *pPlayer, const char *pszKey, int iLevel, const char *lockOwner )
 	{
 		if ( !pPlayer )
 			return false;
 		// the lockpicking minigame has just opened it
 		if ( RPMLock::TakePass( pEnt ) )
+		{
+			RPMTheft::OnTake( pPlayer, pEnt, lockOwner, true );
 			return true;
+		}
 		bool ru = !Q_stricmp( RPMItems::Language(), "russian" );
 		if ( pszKey && pszKey[0] && PlayerHasItem( pPlayer, pszKey ) )
 		{
@@ -607,6 +629,8 @@ namespace RPMLock
 				engine->ClientCommand( pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"doors/latchunlocked1.wav\"\n",
 					ru ? "Замок взломан" : "Lock picked" );
 				RPMLock::GrantPicked( pEnt, pPlayer, iLevel );
+				RPMState::Section( "unlocked" )->SetInt( id, 1 );
+				RPMTheft::OnTake( pPlayer, pEnt, lockOwner, true );
 				return true;
 			}
 		}

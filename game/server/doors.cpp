@@ -7,6 +7,9 @@
 
 #include "cbase.h"
 #include "doors.h"
+#ifdef HL2_EPISODIC
+#include "hl2rpm_rpg.h"
+#endif
 #include "entitylist.h"
 #include "physics.h"
 #include "ndebugoverlay.h"
@@ -47,6 +50,11 @@ BEGIN_DATADESC( CBaseDoor )
 	DEFINE_KEYFIELD( m_ls.sLockedSound, FIELD_SOUNDNAME, "locked_sound" ),
 	DEFINE_KEYFIELD( m_ls.sUnlockedSound, FIELD_SOUNDNAME, "unlocked_sound" ),
 	DEFINE_FIELD( m_bLocked, FIELD_BOOLEAN ),
+#ifdef HL2_EPISODIC
+	DEFINE_KEYFIELD( m_iszRPMKey, FIELD_STRING, "rpm_key" ),
+	DEFINE_KEYFIELD( m_iszRPMLockOwner, FIELD_STRING, "rpm_lock_owner" ),
+	DEFINE_KEYFIELD( m_iRPMLockLevel, FIELD_INTEGER, "rpm_lock_level" ),
+#endif
 	DEFINE_KEYFIELD( m_flWaveHeight, FIELD_FLOAT, "WaveHeight" ),
 	DEFINE_KEYFIELD( m_flBlockDamage, FIELD_FLOAT, "dmg" ),
 	DEFINE_KEYFIELD( m_eSpawnPosition, FIELD_INTEGER, "spawnpos" ),
@@ -751,6 +759,18 @@ void CBaseDoor::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE use
 
 	if( bAllowUse )
 	{
+#ifdef HL2_EPISODIC
+		// Only explicit RPG locks accept a key or a pick. A map I/O
+		// interlock, an NPC push or a chained leaf is never a pick target.
+		if ( m_bLocked && !m_isChaining && pActivator && pActivator->IsPlayer() &&
+			 ( m_iszRPMKey != NULL_STRING || m_iRPMLockLevel > 0 ) )
+		{
+			if ( !RPMLock::TryOpen( this, ToBasePlayer( pActivator ), STRING( m_iszRPMKey ),
+					m_iRPMLockLevel, STRING( m_iszRPMLockOwner ) ) )
+				return;
+			Unlock();
+		}
+#endif
 		if (m_bLocked)
 		{
 			m_OnLockedUse.FireOutput( pActivator, pCaller );

@@ -113,6 +113,11 @@ public:
 	bool	m_bForceClosed;			// If set, always close, even if we're blocked.
 	bool	m_bDoorGroup;
 	bool	m_bLocked;				// Whether the door is locked
+#ifdef HL2_EPISODIC
+	string_t m_iszRPMKey;
+	string_t m_iszRPMLockOwner;
+	int m_iRPMLockLevel;
+#endif
 	bool	m_bIgnoreDebris;
 	bool	m_bIgnoreNonPlayerEntsOnBlock;	// Non-player entities should never block.  This variable needs more letters.
 	

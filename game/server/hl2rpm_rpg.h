@@ -57,7 +57,7 @@ namespace RPMTheft
 	// the owner of a container: an NPC (targetname) or a faction; what the prompt shows
 	const char *OwnerName( const char *pszOwner );
 	// The owner, a faction mate or a guard must be able to see the theft.
-	void OnTake( CBasePlayer *pPlayer, CBaseEntity *pContainer, const char *pszOwner );
+	void OnTake( CBasePlayer *pPlayer, CBaseEntity *pContainer, const char *pszOwner, bool breakIn = false );
 }
 
 namespace RPMLock
@@ -65,7 +65,8 @@ namespace RPMLock
 	// A locked container / door used by the player: opens with the key item or with the
 	// lockpick skill (the minigame of hl2rpm_lockpick.cpp: it starts here and opens the
 	// lock later by itself). Prints why not. Returns true if it may open now.
-	bool TryOpen( CBaseEntity *pEnt, CBasePlayer *pPlayer, const char *pszKey, int iLevel );
+	bool TryOpen( CBaseEntity *pEnt, CBasePlayer *pPlayer, const char *pszKey, int iLevel,
+		const char *lockOwner = NULL );
 
 	// hl2rpm_lockpick.cpp
 	void LockId( CBaseEntity *pEnt, char *out, int len );	// "<map>.<name / ref / hammer id>" for the state tree
