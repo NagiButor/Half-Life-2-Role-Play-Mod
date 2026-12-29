@@ -63,6 +63,7 @@ def import_package(b):
     p.radius = int(float(b.get("radius", "0") or 0))
     p.run = b.get("run", "0") not in ("0", "")
     p.anim = b.get("anim", "")
+    p.arrival_gesture = b.get("arrival_gesture", "")
     p.markers = [m for m in (b.get("markers", "") or "").split(";") if m]
     p.path = b.get("path", "")
     p.path_mode = b.get("path_mode", "loop") or "loop"

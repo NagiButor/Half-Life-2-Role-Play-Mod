@@ -990,6 +990,12 @@ def package_editor(insp, npc, pk):
         f.addRow("Анимация:" if t != "sleep" else "Без кровати:", an)
         if pk.anim:
             f.addRow("", anim_check(ctx, npc, pk.anim))
+        elif t == "guard":
+            gesture = QLineEdit(pk.arrival_gesture)
+            gesture.setPlaceholderText("Имя жеста модели")
+            gesture.setToolTip("Проигрывается один раз после остановки и поворота на посту.")
+            gesture.editingFinished.connect(lambda: (setattr(pk, "arrival_gesture", gesture.text().strip()), ch()))
+            f.addRow("Жест на посту", gesture)
     if t in ("travel", "guard", "patrol", "wander", "sandbox", "follow", "talk", "sleep", "eat", "use_marker"):
         rn = QCheckBox("бегом")
         rn.setChecked(pk.run)

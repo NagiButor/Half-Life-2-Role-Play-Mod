@@ -50,6 +50,8 @@ def package_kv(parent, idx, p):
         b.add("run", "1")
     if p.anim:
         b.add("anim", p.anim)
+    if p.type == "guard" and p.arrival_gesture and not p.anim:
+        b.add("arrival_gesture", p.arrival_gesture)
     if p.markers:
         b.add("markers", ";".join(p.markers))
     if p.type == "patrol" and p.path:

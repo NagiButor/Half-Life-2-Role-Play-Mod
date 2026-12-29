@@ -17,6 +17,7 @@
 #include "inventory_system.h"
 #include "player.h"
 #include "ai_basenpc.h"
+#include "hl2/ai_behavior_rpmroutine.h"
 #include "eventqueue.h"
 #include "world.h"
 #include "timecycle/env_timecycle.h"
@@ -347,8 +348,14 @@ namespace RPMLogic
 			if ( z < 0 )
 				return false;
 			CBaseEntity *pActor = FindTarget( c->GetString( "target" ), ctx );
-			return pActor && pActor->MyNPCPointer() && pActor->IsAlive() &&
-				!pActor->IsMarkedForDeletion() && RPMWorld::IsInZone( z, pActor->GetAbsOrigin() );
+			CAI_BaseNPC *npc = pActor ? pActor->MyNPCPointer() : NULL;
+			if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || !RPMWorld::IsInZone( z, npc->GetAbsOrigin() ) )
+				return false;
+			const float atPost = c->GetFloat( "at_post", 0.0f );
+			if ( atPost <= 0.0f )
+				return true;
+			CAI_RPMRoutineBehavior *routine = NULL;
+			return npc->GetBehavior( &routine ) && routine && routine->AtPostFor( atPost );
 		}
 		if ( !Q_stricmp( type, "talked" ) )
 			return DialogDefinitions::IsEntitySpoken( c->GetString( "target" ) );

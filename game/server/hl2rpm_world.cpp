@@ -446,6 +446,7 @@ static void ParsePackage( KeyValues *pKV, RPMPackage_t &p )
 	p.radius = pKV->GetFloat( "radius", 0.0f );
 	p.run = pKV->GetBool( "run" );
 	p.anim = pKV->GetString( "anim" );
+	p.arrivalGesture = pKV->GetString( "arrival_gesture" );
 	p.markerKinds = pKV->GetString( "markers" );
 	p.path = pKV->GetString( "path" );
 	const char *pszMode = pKV->GetString( "path_mode" );

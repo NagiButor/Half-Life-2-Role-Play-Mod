@@ -43,12 +43,14 @@ BEGIN_DATADESC( CAI_RPMRoutineBehavior )
 	DEFINE_FIELD( m_iszDone, FIELD_STRING ),
 	DEFINE_FIELD( m_flNextDebug, FIELD_TIME ),
 	DEFINE_FIELD( m_nFailures, FIELD_INTEGER ),
+	DEFINE_FIELD( m_bPlayedArrival, FIELD_BOOLEAN ),
 	DEFINE_FIELD( m_bBusyEntered, FIELD_BOOLEAN ),
 END_DATADESC();
 
 CAI_RPMRoutineBehavior::CAI_RPMRoutineBehavior()
 {
 	m_iPackage = -1;
+	m_bPlayedArrival = false;
 	m_iszPackage = NULL_STRING;
 	m_nState = RS_START;
 	m_flNextEval = 0;
@@ -163,6 +165,7 @@ void CAI_RPMRoutineBehavior::OnPackageChanged()
 	m_iPathDir = 1;
 	m_flWaitUntil = 0;
 	m_nFailures = 0;
+	m_bPlayedArrival = false;
 	m_vecStartPos = GetOuter()->GetAbsOrigin();
 	if ( IsRunning() )
 		SetCondition( COND_RPM_REEVALUATE );
@@ -735,6 +738,35 @@ void CAI_RPMRoutineBehavior::StartTask( const Task_t *pTask )
 		break;
 
 	case TASK_RPM_WAIT:
+		{
+			const RPMPackage_t *pkg = GetPackage();
+			if ( !m_bPlayedArrival && pkg && pkg->type == RPMPKG_GUARD &&
+				!pkg->arrivalGesture.IsEmpty() && m_nState == RS_ARRIVED )
+			{
+				// SCHED_RPM_STAND has already stopped the motor and faced
+				// the post. Don't repeat on each subsequent idle schedule.
+				CAI_BaseNPC *npc = GetOuter();
+				const int seq = npc->LookupSequence( pkg->arrivalGesture.Get() );
+				m_bPlayedArrival = true;
+				if ( seq < 0 )
+				{
+					Warning( "RPM: %s has no arrival gesture %s\n",
+						npc->GetDebugName(), pkg->arrivalGesture.Get() );
+					break;
+				}
+				const int layer = npc->AddGestureSequence( seq, true );
+				if ( npc->IsValidLayer( layer ) )
+				{
+					npc->SetLayerBlendIn( layer, .12f );
+					npc->SetLayerBlendOut( layer, .16f );
+					if ( RPMWorld::IsDebugEnabled() )
+						Msg( "[routine] %s reached %.1f %.1f, yaw %.0f, gesture %s (%.2f s)\n",
+							npc->GetDebugName(), npc->GetAbsOrigin().x, npc->GetAbsOrigin().y,
+							npc->GetAbsAngles().y, pkg->arrivalGesture.Get(), npc->SequenceDuration( seq ) );
+				}
+			}
+			break;
+		}
 	case TASK_RPM_LISTEN:
 		break;
 
@@ -803,6 +835,23 @@ void CAI_RPMRoutineBehavior::GetDebugText( char *psz, int n )
 	Q_snprintf( psz, n, "%s: %s [%s] %s%s%s%s%s", GetOuter()->GetEntityName().ToCStr(), pPkg->name.Get(),
 		RPMWorld::PackageTypeName( pPkg->type ), ( m_nState >= 0 && m_nState < ARRAYSIZE( s_pszStates ) ) ? s_pszStates[m_nState] : "?",
 		m_bDelegated ? " actbusy" : "", pszHint[0] ? " @" : "", pszHint, BlockedByOtherAI() ? CFmtStr( " (blocked: %s)", BlockedReason() ).Access() : "" );
+}
+
+// A crossing pedestrian and a guard in the middle of turning both
+// overlap the zone. Only count time in the actual stationary task.
+bool CAI_RPMRoutineBehavior::AtPostFor( float seconds )
+{
+	CAI_BaseNPC *npc = GetOuter();
+	const Task_t *task = GetCurTask();
+	if ( m_nState != RS_ARRIVED || !IsRunning() || !IsCurSchedule( SCHED_RPM_STAND, false ) ||
+		!task || task->iTask != TASK_RPM_WAIT || npc->GetAbsVelocity().Length2DSqr() > 16.0f )
+		return false;
+	const RPMPackage_t *pkg = GetPackage();
+	if ( !pkg || pkg->type != RPMPKG_GUARD )
+		return false;
+	if ( m_bStandHasYaw && fabsf( AngleDiff( m_flStandYaw, npc->GetAbsAngles().y ) ) > 12.0f )
+		return false;
+	return gpGlobals->curtime - npc->GetTimeTaskStarted() >= seconds;
 }
 
 void CAI_RPMRoutineBehavior::OnSaveSystemRestore()

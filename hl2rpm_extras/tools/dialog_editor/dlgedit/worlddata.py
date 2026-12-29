@@ -191,6 +191,7 @@ class Package:
         self.radius = 0
         self.run = False
         self.anim = ""
+        self.arrival_gesture = ""
         self.markers = []             # sandbox / use_marker kinds
         self.path = ""
         self.path_mode = "loop"
@@ -209,7 +210,7 @@ class Package:
     def to_dict(self):
         d = {"uid": self.uid, "name": self.name, "type": self.type, "start": self.start, "duration": self.duration,
              "location": self.location}
-        for k in ("ref", "point_map", "anim", "path", "target", "note"):
+        for k in ("ref", "point_map", "anim", "arrival_gesture", "path", "target", "note"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
         if self.location == "point" or any(self.point):
@@ -252,6 +253,7 @@ class Package:
         p.radius = int(d.get("radius", 0))
         p.run = bool(d.get("run", False))
         p.anim = d.get("anim", "")
+        p.arrival_gesture = d.get("arrival_gesture", "")
         p.markers = list(d.get("markers", []))
         p.path = d.get("path", "")
         p.path_mode = d.get("path_mode", "loop")

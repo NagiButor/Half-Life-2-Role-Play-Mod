@@ -74,6 +74,7 @@ struct RPMPackage_t
 	float		radius;
 	bool		run;
 	CUtlString	anim;			// actbusy name for the stand-style packages
+	CUtlString	arrivalGesture;	// overlay sequence after a guard reaches and faces its post
 	CUtlString	markerKinds;	// "sit;lean" - sandbox / use marker
 	CUtlString	path;
 	int			pathMode;

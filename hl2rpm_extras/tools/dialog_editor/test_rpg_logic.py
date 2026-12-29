@@ -50,6 +50,35 @@ class ActorPosition(unittest.TestCase):
         self.assertFalse(logic.eval_cond(self.goal, self.state))
         self.assertTrue(logic.eval_cond(dict(self.goal, **{"not": True}), self.state))
 
+    def test_guard_gesture_round_trip(self):
+        guard = worlddata.Package("guard")
+        self.assertNotIn("arrival_gesture", guard.to_dict())
+        guard.arrival_gesture = "GestureButton"
+        copy = worlddata.Package.from_dict(guard.to_dict())
+        root = kv.KV("packages")
+        world_export.package_kv(root, 0, copy)
+        self.assertEqual(world_import.import_package(root.block("0")).arrival_gesture, "GestureButton")
+        # Existing actbusy animations take precedence over the overlay.
+        copy.anim = "BusyRead"
+        world_export.package_kv(root, 1, copy)
+        self.assertFalse(root.block("1").has("arrival_gesture"))
+        copy.anim = ""
+        copy.type = "sleep"
+        world_export.package_kv(root, 2, copy)
+        self.assertFalse(root.block("2").has("arrival_gesture"))
+
+    def test_walk_through_is_not_a_stop(self):
+        self.state.npc_zones.add(("worker", "hall"))
+        goal = dict(self.goal, at_post=1.2)
+        self.assertFalse(logic.eval_cond(goal, self.state))
+        self.state.post_seconds["officer"] = 2.
+        self.state.post_seconds["worker"] = 1.19
+        self.assertFalse(logic.eval_cond(goal, self.state))
+        self.state.post_seconds["worker"] = 1.2
+        self.assertTrue(logic.eval_cond(goal, self.state))
+        self.state.npc_zones.clear()
+        self.assertFalse(logic.eval_cond(goal, self.state))
+
     def test_actor_matches_zone(self):
         self.state.npc_zones.update([("worker", "street"), ("officer", "hall")])
         self.assertFalse(logic.eval_cond(self.goal, self.state))

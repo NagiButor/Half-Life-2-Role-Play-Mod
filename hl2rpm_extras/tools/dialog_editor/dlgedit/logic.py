@@ -52,7 +52,8 @@ COND_TYPES = [
     ("weather", "Погода", [("value", "weather", "Погода (через ;)", "rain")]),
     ("map", "Карта", [("value", "map", "Карта", "")]),
     ("zone", "Игрок в зоне", [("name", "zone", "Зона", "")]),
-    ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", "")]),
+    ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", ""),
+                                    ("at_post", "float", "Стоит на посту, с (0 — достаточно войти)", 0.0)]),
     ("near", "Игрок рядом с", [("target", "target", "Что", ""), ("value", "int", "Ближе, ед.", 256)]),
     ("arrived", "NPC дошёл до перехода", [("target", "npc", "NPC", "")]),
     ("alive", "NPC жив", [("target", "npc", "NPC", "")]),
@@ -251,6 +252,8 @@ def describe_cond(c, project=None, lang="russian"):
         s = "игрок в зоне %s" % (c.get("name") or "?")
     elif t == "npc_zone":
         s = "%s в зоне %s" % (c.get("target") or "этот NPC", c.get("name") or "?")
+        if float(c.get("at_post") or 0) > 0:
+            s += ", на посту %s с" % c["at_post"]
     elif t == "near":
         s = "игрок ближе %s ед. к %s" % (v, c.get("target") or "?")
     elif t == "arrived":
@@ -542,6 +545,7 @@ class SimState:
         self.zone = ""
         self.arrivals = set()    # (actor, map), supplied once the route has been walked
         self.npc_zones = set()   # (actor, zone), possibly several per actor
+        self.post_seconds = {}   # stationary time facing the assigned post, per actor
         self.health = 100
         self.suit = False
         self.checks = set()      # "node.option" tried once
@@ -606,6 +610,8 @@ def eval_cond(c, s, self_npc=""):
     elif t == "npc_zone":
         actor = c.get("target") or self_npc
         r = actor not in s.dead and (actor, c.get("name")) in s.npc_zones
+        if r and float(c.get("at_post") or 0) > 0:
+            r = s.post_seconds.get(actor, 0.) >= float(c["at_post"])
     elif t == "arrived":
         actor = c.get("target")
         r = actor not in s.dead and (actor, s.map) in s.arrivals

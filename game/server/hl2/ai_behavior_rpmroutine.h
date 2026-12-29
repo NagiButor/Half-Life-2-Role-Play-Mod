@@ -39,6 +39,7 @@ public:
 
 	void			GetDebugText( char *psz, int n );
 	void			OnSaveSystemRestore();
+	bool			AtPostFor( float seconds );
 
 	enum
 	{
@@ -126,6 +127,7 @@ private:
 	string_t		m_iszDone;			// ";name;name;" - "once" packages already done
 	float			m_flNextDebug;
 	int				m_nFailures;
+	bool			m_bPlayedArrival;
 };
 
 void RPMRoutine_DumpNPC( CAI_BaseNPC *pNPC );
