@@ -113,7 +113,7 @@ def check_tour_commands(log: str, route: str) -> None:
             words = part.strip().lower().split()
             if re.fullmatch(r"script\s+aaCrew\(\)", part.strip()):
                 crew += 1
-            if words and words[0].startswith(("r_deferred", "r_hl2rpm_", "r_csm_", "r_weather_", "cl_weather_")):
+            if words and words[0].startswith(("r_deferred", "r_hl2rpm_", "r_csm_", "r_weather_", "cl_weather_", "rpm_lab_pair")):
                 requested.add(words[0])
     if crew:
         poses = [line.strip() for line in log.splitlines()
@@ -525,10 +525,15 @@ def run(opts):
     temporal = opts.tour and opts.tour.resolve() in (
         HERE / "meridian_temporal.txt", HERE / "meridian_temporal_pose.txt",
         HERE / "meridian_pose_reference.txt")
-    if temporal:
+    paired = opts.tour and opts.tour.resolve() == HERE / "meridian_taa_probe.txt"
+    if temporal or paired:
         route = temporal_route(route, mode, opts.scale, opts.width, opts.height, opts.fov, name,
                                not (opts.timing_only or opts.materials or opts.lightmaps),
                                reference=opts.tour.name == "meridian_pose_reference.txt")
+    if paired:
+        # The QA client captures FP16 surfaces directly. Skip screenshots
+        # and never publish frame times affected by these readbacks.
+        opts.timing_only = True
     route = prepare_route(route, opts.frames, opts.timing_only, opts.seconds, opts.gpu_periods, opts.profile_passes)
     if opts.materials:
         if opts.frames or opts.bake or mode.startswith("forward"):
@@ -647,6 +652,10 @@ def run(opts):
         if expected is not None and max(abs(iw - w*expected), abs(ih - h*expected)) > 4:
             raise RuntimeError(f"Unexpected render scale {iw}x{ih}")
     check_output_size(log, info)
+    if paired:
+        from meridian_taa_probe import assess_run
+        info["taa_probe"] = assess_run(game, log, mode)
+        del info["steps"]
     if opts.frames:
         csvs = sorted((game / "logs/meridian").glob("frames_*.csv"))
         if len(csvs) != 1:
@@ -694,6 +703,10 @@ def run(opts):
         pages = info["lightmaps"] = read_lightmaps(game)
         print(f"Lightmaps: {pages['count']} pages, {pages['texels']:,} texels")
     (root / "summary.json").write_text(json.dumps(info, indent=2, ensure_ascii=False), encoding="utf-8")
+    if paired:
+        for slot, data in info["taa_probe"].items():
+            print(f"{slot} exposed {data['exposed']['percent']}% incoming {data['incoming']['percent']}%")
+        return root
     with (root / "timings.csv").open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["label"] + COLUMNS + ["over60_pct"])
         writer.writeheader()

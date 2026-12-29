@@ -1,0 +1,10 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;snd_musicvolume 0;jpeg_quality 99;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;cl_weather_tour_step 2.05;setpos -3055 -12267 615;setang -5 165 0;r_deferred_aa 4;
+shot|host_framerate 60;setpos -3055 -12267 615;setang -5 165 0;r_drawviewmodel 0;r_deferred_taa_debug 0;script_execute meridian_temporal;echo BENCH_init0
+shot,spin|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;script aaRaise();rpm_lab_pair 1 116;echo BENCH_pair1
+shot|ent_fire mdn_temporal_target kill;host_framerate 60;setpos -3055 -12267 615;setang -5 155 0;r_drawviewmodel 0;r_deferred_taa_debug 0;echo BENCH_reset2
+shot,spin|setang -5 155 0;cl_weather_tour_spin_speed 10;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 1;script aaRaise();rpm_lab_pair 2 116;echo BENCH_pair2
+shot|ent_fire mdn_temporal_target kill;host_framerate 60;setpos -3055 -12267 615;setang -5 165 0;r_drawviewmodel 0;r_deferred_taa_debug 0;echo BENCH_reset3
+shot,spin|setang -5 165 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;script aaRaise();rpm_lab_pair 3 116;echo BENCH_pair3
+shot|ent_fire mdn_temporal_target kill;host_framerate 60;setpos -3055 -12267 615;setang -5 155 0;r_drawviewmodel 0;r_deferred_taa_debug 0;echo BENCH_reset4
+shot,spin|setang -5 155 0;cl_weather_tour_spin_speed 10;cl_weather_tour_spin_pitch -5;r_deferred_motion_pose 0;script aaRaise();rpm_lab_pair 4 116;echo BENCH_pair4
+shot|host_framerate 0;ent_fire mdn_temporal_target kill;cl_weather_tour_spin_fps 0;echo BENCH_end

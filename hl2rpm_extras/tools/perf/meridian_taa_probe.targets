@@ -1,0 +1,11 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Update="deferred\deferred_postfx.cpp">
+      <PreprocessorDefinitions>MERIDIAN_TAA_PROBE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ObjectFileName>$(OutDir)deferred_taa_probe.obj</ObjectFileName>
+    </ClCompile>
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <Link><ProgramDatabaseFile>$(OutDir)client.pdb</ProgramDatabaseFile></Link>
+  </ItemDefinitionGroup>
+</Project>

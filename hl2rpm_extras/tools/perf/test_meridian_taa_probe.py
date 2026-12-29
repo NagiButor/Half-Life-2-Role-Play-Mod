@@ -1,0 +1,89 @@
+from io import BytesIO
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+import meridian_taa_probe as probe
+
+
+class PairTests(unittest.TestCase):
+    def test_raster_addresses(self):
+        for axis, count in enumerate((1280, 720)):
+            self.assertTrue(np.array_equal(probe.raster(axis, count, .4375),
+                                           np.arange(probe.WINDOW[axis + 2])))
+        self.assertEqual(list(probe.raster(0, 960, -.25)[:4]), [0, 1, 2, 2])
+        self.assertEqual(list(probe.raster(1, 540, .25)[:4]), [0, 0, 1, 2])
+
+    @staticmethod
+    def raw(i, side, frame, dx=0.0):
+        w, h, x, y, width, height = ((1280, 720, *probe.WINDOW) if side
+                                    else (960, 540, 324, 120, 288, 192))
+        header = probe.HEADER.pack(1, side, i, frame, w, h, x, y, width, height, dx, 0, frame / 60.)
+        return header + np.full((height, width, 4), .5, dtype="<f2").tobytes()
+
+    def test_bad_payload(self):
+        raw = self.raw(0, 0, 12)
+        for value in (raw[:10], raw[:-1], raw[:-2] + b"\x00\x7e", self.raw(0, 0, 12, np.inf)):
+            with self.assertRaises(ValueError):
+                probe.surface(BytesIO(value), 1, 0, 0)
+
+    @patch.object(probe, "FRAME_COUNT", 2)
+    def test_one_camera_phase_and_contiguous_game_frames(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            a, b = (root / f"pair01_{i}.f16" for i in (0, 1))
+            a.write_bytes(self.raw(0, 0, 8) + self.raw(1, 0, 9))
+            clean = self.raw(0, 1, 8) + self.raw(1, 1, 9)
+            b.write_bytes(clean)
+            size, values = probe.read_pair(root, 1)
+            self.assertEqual(size, (960, 540))
+            np.testing.assert_allclose(values[:2], .5)
+            for changed in (clean + b"x", self.raw(0, 1, 8) + self.raw(1, 1, 9, .125),
+                            self.raw(0, 1, 8) + self.raw(1, 1, 10)):
+                b.write_bytes(changed)
+                with self.assertRaises(ValueError):
+                    probe.read_pair(root, 1)
+            a.write_bytes(self.raw(0, 0, 8) + self.raw(1, 0, 10))
+            with self.assertRaises(ValueError):
+                probe.read_pair(root, 1)
+
+    def test_validate_the_requested_movement_and_resolution(self):
+        log = "".join(f"Pose probe cheer1 index 9\n[taa-pair] submitted 116 frames for slot {n}\n"
+                      for n in range(1, 5))
+        with patch.object(probe, "read_pair", return_value=((960, 540), (1, 2, 3))), \
+             patch.object(probe, "measure", return_value={}):
+            root = Path("unused")
+            self.assertEqual(len(probe.assess_run(root, log, "960m")), 4)
+            for bad in (log + log, log.replace("slot 4", "slot 3"), log.replace("cheer1", "unknown")):
+                with self.assertRaises(RuntimeError):
+                    probe.assess_run(root, bad, "960m")
+            with self.assertRaises(RuntimeError):
+                probe.assess_run(root, log, "native")
+
+    def test_neither_edge_leaks_into_the_other_band(self):
+        body = np.zeros((72, 88, 190), dtype=bool)
+        for i in range(len(body)):
+            x = 27 + 6 * (i % 16)
+            body[i, 16:77, x:x + 26] = True
+        current = np.where(body, .025, .8)
+        near = probe.expand(body, 1)
+        depth = np.where(near, -125 / 32768., 0.)
+        masks = probe.bands(current, depth)
+        self.assertFalse(np.any(np.sum(list(masks.values()), axis=0) > 1))
+        for z in (depth, np.where(near, -125., 0.), np.where(near, 125., 0.)):
+            self.assertEqual(probe.measure(current, current, z)["exposed"]["percent"], 0)
+        for name, mask in masks.items():
+            trial = current.copy()
+            trial[mask] = .02 if "bright" in name or name == "exposed" else .8
+            scores = probe.measure(current, trial, depth)
+            for key, band in scores.items():
+                self.assertEqual(band["percent"], 100 if key == name else 0)
+        with self.assertRaises(ValueError):
+            probe.measure(current, current, np.zeros_like(current))
+
+
+if __name__ == "__main__":
+    unittest.main()

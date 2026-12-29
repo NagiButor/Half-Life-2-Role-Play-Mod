@@ -85,3 +85,60 @@ player, unsupported hitbox counts, stale entity handles, skipped frames,
 model or hitbox set changes and discontinuous joint motion are excluded.
 The existing transform motion and history checks still run on the
 fallback path. No additional frame-sized velocity texture is allocated.
+
+## Same-frame HDR comparison
+
+The second fixture records a 384 × 256 window of the resolve and the
+corresponding part of the incoming scene. Each record contains a frame
+number, simulation time and subpixel jitter. The two reads run on the
+hardware context. There is no animation matching between recordings.
+The normal client omits the command, buffers and readbacks.
+
+Use a **private copy** of a complete stage for this test. From the x64
+MSBuild environment in `src`, set `$stage` to its `hl2rpm` directory.
+Keep the diagnostic DLL out of the distributed stage.
+
+```powershell
+$perf = "hl2rpm_extras/tools/perf"
+$targets = (Resolve-Path "$perf/meridian_taa_probe.targets").Path
+$diag = (New-Item -ItemType Directory -Path "$out/probe-client").FullName
+MSBuild.exe game/client/client_episodic.vcxproj /t:Build /p:Configuration=Release /p:Platform=x64 /p:PostBuildEventUseInBuild=false "/p:ForceImportAfterCppTargets=$targets" "/p:OutDir=$diag\\" /nodeReuse:false
+if ($LASTEXITCODE) { throw "Diagnostic client failed" }
+Copy-Item -LiteralPath "$diag/client.dll" -Destination "$stage/bin/x64" -Force
+foreach ($mode in "960m", "native") {
+    python "$perf/meridian.py" ep2_outland_07 --mod $mod --stage $stage --mode $mode --tour "$perf/meridian_taa_probe.txt" --out "$out/pairs-$mode" --width 1280 --height 720 --hdr-level 2 --seconds 4
+    if ($LASTEXITCODE) { throw "Capture failed" }
+}
+```
+
+The reader requires NumPy and Pillow. Each pass stores about 544 MiB
+at 960 × 540 input or 696 MiB at native resolution. In `summary.json`,
+`taa_probe` covers four 116-frame gestures. The first two use joint
+motion with a fixed camera and a 10°/s pan. The last two repeat those
+views using the root transform. The recorder intentionally stalls the
+GPU. These runs cannot measure throughput.
+
+The scorer samples the same jittered raster positions as the resolve.
+It tests frames 12 through 104 against the preceding four frames. The
+character is isolated by depth and linear luminance in this scene.
+On the newly visible background, require a bright 3 × 3 neighbourhood
+and depth beyond the character. Inside the approaching silhouette,
+exclude two pixels on every side. Count a residual when the light
+level, with 0.015 added near black, differs by more than a factor of two
+towards the previous surface. The two rim bands include intentional
+antialiasing. Inspect them in motion alongside the movie, especially
+when comparing sharpness against shimmer.
+
+A local GTX 960M run before the contour changes gave the following
+same-frame percentages at 960 × 540 input and 1280 × 720 output.
+
+| Camera | Motion | Exposed background | Incoming silhouette |
+| --- | --- | ---: | ---: |
+| Fixed | Root | 0.9933% | 18.6780% |
+| Fixed | Joints | 0.0510% | 0.2243% |
+| Pan | Root | 0.3261% | 1.0360% |
+| Pan | Joints | 0.0157% | 0.2727% |
+
+These ratios describe the marked regions of one gesture. They are
+sensitive to jitter phase and animation ticks. Keep the movie test
+for other subjects, the full composition and the final tone mapping.

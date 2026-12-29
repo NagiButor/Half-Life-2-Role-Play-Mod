@@ -22,6 +22,9 @@
 //=============================================================================//
 
 #include "cbase.h"
+#ifdef MERIDIAN_TAA_PROBE
+#include "filesystem.h"
+#endif
 #include "viewrender.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_postfx.h"
@@ -1798,6 +1801,10 @@ void DeferredPostFX_SetTAAViewMatrices( const Vector &origin, const Vector &fwd,
 	s_matTAACurW2S = matUnjitteredW2S;
 }
 
+#ifdef MERIDIAN_TAA_PROBE
+#include "deferred_taa_probe.h"
+#endif
+
 ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene, bool bHDRScene )
 {
 	if ( !pSourceScene || pSourceScene->IsError() )
@@ -1897,6 +1904,10 @@ ITexture *DeferredPostFX_DrawTAA( const CViewSetup &view, ITexture *pSourceScene
 	pRC->DrawScreenSpaceRectangle( g_pMatTAAResolve, 0, 0, outW, outH,
 		0, 0, outW - 1, outH - 1, outW, outH );
 	pRC->PopRenderTargetAndViewport();
+
+#ifdef MERIDIAN_TAA_PROBE
+	MeridianTAAProbe::Capture( pRC, pSourceScene, pHistCur, curFrame, taa );
+#endif
 
 	// Separate depth history only when the scene lacks FP16 alpha.
 	ITexture *pDepthCur = GetDefRT_Depth();
