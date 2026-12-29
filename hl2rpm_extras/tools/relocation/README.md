@@ -79,6 +79,24 @@ rejects missing captures, wrong slot order or resolution and stale
 input files. The original `--timed` path remains available for a
 Forward+ comparison. Select only one of these two build options.
 
+Some fixtures (e.g. train shells, chairs, cabinets) use
+`prop_dynamic_override` because the model cannot be compiled into
+`prop_static`. The offline camera matches their model, position and
+rotation against unnamed, unattached fixtures in the BSP. Named doors,
+scripted props, NPCs, held items and loot stay out. Check the
+`[pcc-bake] submitted` lines and inspect faces alongside the scene.
+A prop can be in the visibility set but occluded by a wall.
+
+After a change to the capture pass alone, refresh an unchanged map
+without repeating the engine cubemap or GI passes. Give the tool
+the original unpacked BSP beside its final build report. The output
+uses a fresh root and retains the exact packed BSP, GI grid and AI
+graph. Supply that root to `stage_campaign.py` for the refreshed maps.
+
+```powershell
+python "$tools/refresh_probes.py" "$out/c27_station.bsp" --previous "$out/lit" --mod $mod --stage $game --sdk $sdk --out "$out/recaptured"
+```
+
 When all staged BSPs have verified Deferred captures, the new preview
 starts in timed mode. Mixed and ordinary builds keep the original
 profile. The graphics menu can change local reflections as usual.

@@ -40,6 +40,7 @@
 #include "timecycle/env_timecycle.h"
 
 #include "bspfile.h"
+#include "mapentities_shared.h"
 #include "filesystem.h"
 #include "vtf/vtf.h"
 #include "bitmap/imageformat.h"
@@ -2208,9 +2209,99 @@ struct DeferredCubeCapture
 
 static DeferredCubeCapture s_DeferredCapture;
 
+// Some fixed furnishings and train shells cannot be compiled as prop_static
+// because of their model metadata. During offline captures only, admit a
+// dynamic prop if it still matches an unaddressable, stationary BSP fixture.
+// An idle actor, a dropped weapon or a closed door cannot qualify by velocity.
+struct DeferredProbeFixture
+{
+	int model;
+	Vector origin;
+	QAngle angles;
+	bool seen;
+};
+
+static CUtlVector<DeferredProbeFixture> s_ProbeFixtures;
+static bool s_bReadProbeFixtures = false;
+
+static void BeginProbeFixtures()
+{
+	if ( s_bReadProbeFixtures )
+	{
+		FOR_EACH_VEC( s_ProbeFixtures, i )
+			s_ProbeFixtures[i].seen = false;
+		return;
+	}
+	s_bReadProbeFixtures = true;
+	char token[MAPKEY_MAXLENGTH];
+	for ( const char *p = engine->GetMapEntitiesString(); p; p = MapEntity_SkipToNextEntity( p, token ) )
+	{
+		p = MapEntity_ParseToken( p, token );
+		if ( !p || token[0] != '{' )
+			break;
+		if ( !MapEntity_ExtractValue( p, "classname", token ) || Q_stricmp( token, "prop_dynamic_override" ) )
+			continue;
+		DeferredProbeFixture f;
+		f.model = -1;
+		f.angles.Init();
+		f.seen = false;
+		bool placed = false, controlled = false;
+		CEntityMapData data( const_cast<char *>( p ) );
+		char key[MAPKEY_MAXLENGTH];
+		for ( bool more = data.GetFirstKey( key, token ); more; more = data.GetNextKey( key, token ) )
+		{
+			if ( !token[0] )
+				continue;
+			if ( !Q_stricmp( key, "model" ) )
+				f.model = modelinfo->GetModelIndex( token );
+			else if ( !Q_stricmp( key, "origin" ) )
+			{
+				UTIL_StringToVector( f.origin.Base(), token );
+				placed = true;
+			}
+			else if ( !Q_stricmp( key, "angles" ) )
+				UTIL_StringToVector( f.angles.Base(), token );
+			else if ( !Q_stricmp( key, "targetname" ) || !Q_stricmp( key, "parentname" ) ||
+				!Q_stricmp( key, "DefaultAnim" ) || !Q_stricmp( key, "vscripts" ) ||
+				!Q_strnicmp( key, "On", 2 ) || ( V_atoi( token ) &&
+				( !Q_stricmp( key, "RandomAnimation" ) || !Q_stricmp( key, "StartDisabled" ) ) ) )
+				controlled = true;
+		}
+		if ( placed && f.model > 0 && !controlled )
+			s_ProbeFixtures.AddToTail( f );
+	}
+	Msg( "[pcc-bake] %d stationary prop candidates\n", s_ProbeFixtures.Count() );
+}
+
+bool DeferredProbe_IsFixedProp( C_BaseAnimating *prop )
+{
+	if ( !DeferredProbe_Pending() || !prop || !prop->GetClientClass() ||
+		Q_stricmp( prop->GetClientClass()->m_pNetworkName, "CDynamicProp" ) ||
+		prop->GetEntityName()[0] || prop->GetMoveParent() || prop->GetOwnerEntity() ||
+		prop->GetAbsVelocity().LengthSqr() > 0.01f )
+		return false;
+	const int model = prop->GetModelIndex();
+	FOR_EACH_VEC( s_ProbeFixtures, i )
+	{
+		DeferredProbeFixture &f = s_ProbeFixtures[i];
+		if ( model != f.model || prop->GetAbsOrigin().DistToSqr( f.origin ) > 0.25f )
+			continue;
+		const QAngle &a = prop->GetAbsAngles();
+		if ( fabsf( AngleDiff( a.x, f.angles.x ) ) > 0.5f ||
+			 fabsf( AngleDiff( a.y, f.angles.y ) ) > 0.5f ||
+			 fabsf( AngleDiff( a.z, f.angles.z ) ) > 0.5f )
+			continue;
+		f.seen = true;
+		return true;
+	}
+	return false;
+}
+
 static void ReleasePCCProbes()
 {
 	s_DeferredCapture.Cancel();
+	s_ProbeFixtures.Purge();
+	s_bReadProbeFixtures = false;
 	for ( int i = 0; i < s_PCCProbes.Count(); ++i )
 	{
 		for ( int k = 0; k < FPLUS_PCC_TOD_SLOTS; ++k )
@@ -2870,6 +2961,7 @@ CON_COMMAND_F( r_deferred_capture_probe, "Offline linear HDR cubemap. x y z slot
 		const ForwardPlus_PCCProbe_t &p = s_PCCProbes[i].info;
 		if ( p.ix == values[0] && p.iy == values[1] && p.iz == values[2] )
 		{
+			BeginProbeFixtures();
 			c.index = i;
 			c.slot = values[3];
 			c.face = 0;
@@ -2979,6 +3071,10 @@ void DeferredProbe_ReadFace( ITexture *pScene )
 		samples[f] = c.faces[f].Base();
 	const PCCProbeRuntime_t &probe = s_PCCProbes[c.index];
 	bool ok = PrefilterAndWriteCubemapVTF( probe, c.slot, NULL, 1.0f, samples );
+	int seen = 0;
+	FOR_EACH_VEC( s_ProbeFixtures, i )
+		seen += s_ProbeFixtures[i].seen ? 1 : 0;
+	Msg( "[pcc-bake] submitted %d fixed props\n", seen );
 	Msg( "[pcc-bake] %s %d %d %d slot %d samples %d\n", ok ? "saved" : "failed",
 		probe.info.ix, probe.info.iy, probe.info.iz, c.slot, taps * taps );
 	c.Cancel();

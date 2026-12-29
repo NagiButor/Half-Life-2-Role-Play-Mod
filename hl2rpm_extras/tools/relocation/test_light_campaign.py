@@ -90,6 +90,44 @@ class ProbeTests(unittest.TestCase):
                 self.assertEqual((out / rel).read_bytes(), bytes([idx]))
                 self.assertEqual(result["textures"][rel.as_posix()]["sha256"], sha(bytes([idx])))
 
+    def test_refresh_keeps_graph_and_gi_but_never_inherits_old_slots(self):
+        import refresh_probes as refresh
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = bsp(root, "source", {})
+            prev = root / "old"
+            cell = prev / raw.stem
+            cell.mkdir(parents=True)
+            packed = bsp(cell, "maps", {"extra.txt": b"packed"})
+            cache = cell / "maps/fpgi/c27_station.fpgi"
+            graph = cell / "run/hl2rpm/maps/graphs/c27_station.ain"
+            slot = cell / "materials/old.vtf"
+            for path in (cache, graph, slot):
+                path.parent.mkdir(parents=True)
+                path.write_bytes(path.name.encode())
+            report = {"input": sha(raw.read_bytes()), "sha256_bsp": sha(packed.read_bytes()),
+                      "gi": {"sha256": sha(cache.read_bytes())}, "timed": {"run": "old"}}
+            (cell / "lighting.json").write_text(json.dumps(report), encoding="ascii")
+            files = {Path("maps") / p.name: p for p in (packed, cache, graph)}
+            files[Path("materials/old.vtf")] = slot
+            out = root / "new"
+            with patch.object(refresh, "campaign_map", return_value=files) as verify, \
+                    patch.object(refresh, "deferred_capture", return_value={"run": "new"}) as capture:
+                result = refresh.refresh(raw, prev, out, root, root)
+                self.assertEqual(verify.call_count, 2)
+                self.assertEqual(capture.call_count, 1)
+                self.assertEqual(result["timed"]["run"], "new")
+                for path in (packed, cache, graph):
+                    self.assertEqual((out / path.relative_to(prev)).read_bytes(), path.read_bytes())
+                self.assertFalse((out / slot.relative_to(prev)).exists())
+                with self.assertRaises(FileExistsError):
+                    refresh.refresh(raw, prev, out, root, root)
+                raw.write_bytes(b"changed geometry")
+                with self.assertRaisesRegex(ValueError, "Unpacked BSP"):
+                    refresh.refresh(raw, prev, root / "wrong", root, root)
+                self.assertEqual(capture.call_count, 1)
+
     def test_faces(self):
         for hdr in (False, True):
             payload = vtf(hdr)

@@ -6,11 +6,13 @@
 #pragma once
 #endif
 
+class C_BaseAnimating;
 class CViewSetup;
 class ITexture;
 
 // The offline tour must hold its camera and weather for all six faces.
 bool DeferredProbe_Pending();
+bool DeferredProbe_IsFixedProp( C_BaseAnimating *prop );
 bool DeferredProbe_BeginFace( CViewSetup &view, bool hdr );
 void DeferredProbe_ReadFace( ITexture *pScene );
 

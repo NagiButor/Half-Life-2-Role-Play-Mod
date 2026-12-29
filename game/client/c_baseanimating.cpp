@@ -6,6 +6,7 @@
 //===========================================================================//
 #include "cbase.h"
 #include "c_baseanimating.h"
+#include "deferred/deferred_probe_bake.h"
 #include "c_sprite.h"
 #include "model_types.h"
 #include "bone_setup.h"
@@ -3486,7 +3487,7 @@ int C_BaseAnimating::DrawModel( int flags )
 	ValidateModelIndex();
 #endif
 
-	if ( r_drawothermodels.GetInt() )
+	if ( r_drawothermodels.GetInt() || DeferredProbe_IsFixedProp( this ) )
 	{
 		MDLCACHE_CRITICAL_SECTION();
 
