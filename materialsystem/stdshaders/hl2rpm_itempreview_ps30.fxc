@@ -108,6 +108,7 @@ float4 main( const PS_INPUT In ) : COLOR0
 	float3 N = normalize( In.vWorldNormal_Depth.xyz );
 	if ( dot( N, V ) < 0.0f )
 		N = -N;		// the back of a two-sided surface
+	const float facing = saturate( dot( N, V ) );
 
 	float flBumpAlpha = 1.0f;
 #if BUMPMAP
@@ -144,9 +145,12 @@ float4 main( const PS_INPUT In ) : COLOR0
 
 	float3 color = albedo * ( 1.0f - flMetal * 0.7f ) * diffuse + spec * flReflect;
 
-	// the edge of the object takes the color of the window, a little
-	const float flEdge = 1.0f - NV;
-	color += g_vecRim.rgb * flEdge * flEdge * 0.5f * saturate( N.z * 0.6f + 0.6f );
+	// Use geometric facing so texture detail cannot turn a broad
+	// face yellow while the model rotates through grazing angles.
+	const float grazing = 1.0f - facing;
+	const float rim2 = grazing * grazing;
+	const float3 softRim = lerp( g_vecRim.ggg, g_vecRim.rgb, 0.35f );
+	color += softRim * ( rim2 * rim2 * 0.045f ) * saturate( N.z * 0.6f + 0.6f );
 
 	// glowing parts
 	if ( g_vecSelfIllum.w > 0.5f )
