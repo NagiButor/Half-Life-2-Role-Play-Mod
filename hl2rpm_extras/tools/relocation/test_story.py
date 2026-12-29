@@ -1453,6 +1453,18 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.greeting_ids(rail.PALI), [13])
         self.assertTrue(self.fire("tr_cab_here"))
 
+    def test_new_residents_have_persistent_identities(self):
+        refs = self.p.maps[west.SQUARE].refs
+        for who in (rail.ILKA, rail.PALI, rail.POST):
+            self.assertTrue(self.npcs[who].actor.shared_vitals)
+            self.assertEqual(sum(r.type == "npc" and r.npc == who for r in refs), 1)
+        ref = next(r for r in refs if r.type == "npc" and r.npc == rail.PALI)
+        self.assertTrue(logic.eval_conds(ref.conditions, self.s))
+        for flag in ("tr_taken", "tr_dead"):
+            self.s.flags.add(flag)
+            self.assertFalse(logic.eval_conds(ref.conditions, self.s))
+            self.s.flags.remove(flag)
+
     def test_shutter_needs_the_job_and_the_station_rail(self):
         self.s.map = west.SQUARE
         self.s.zone = "tr_north"

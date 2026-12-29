@@ -188,7 +188,7 @@ def other_rail(p):
                  needs=[is_set("tr_step")])
     catch.arrival_gesture = "GestureButton"
     actor(p, PALI, "Pali", PORTERS, "humans/group01/male_03",
-          [(SQUARE, 52, HIDE, 168, [is_set("tr_taken", False)])], [
+          [(SQUARE, 52, HIDE, 168, [is_set("tr_taken", False), alive])], [
               duty("tr_shop", "Look over the headlamp", at=BAY, yaw=117,
                    needs=[is_set("tr_dismount")]),
               duty("tr_leave", "Leave the booth", at=KERB, yaw=174, needs=[is_set("tr_escaped")]),
@@ -260,3 +260,8 @@ def other_rail(p):
               line(18, "Dispatch, visual down at Market. Request service.",
                    greeting=[no_eye, is_set("tr_report", False), is_set("tr_picture", False), is_set("tr_pass", False)]),
           ], "Citizen.", police=True)
+
+    # These three people joined the square after its first playable build.
+    # The save loader needs individual death records even on a single BSP.
+    for resident in (ILKA, PALI, POST):
+        p.npc(resident).actor.shared_vitals = True

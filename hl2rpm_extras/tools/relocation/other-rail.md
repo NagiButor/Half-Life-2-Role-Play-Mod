@@ -48,3 +48,19 @@ The story conditions are in `other_rail.py`. Run `python -m unittest
 test_story test_car412` from this directory. The tests cover logic and
 geometry. The flash, navigation, physical interaction, voice timing,
 lighting and transitions also need an in-game pass.
+
+## Updating an existing slot
+
+Start with a slot from before the Market residents were placed. Restore
+it right on the square, without taking a door first. Check for one Ilka,
+one Pali and one officer, with the previous inhabitants still present.
+All three opt into `shared_vitals`. This gives each individual a stable
+name and a persistent record of death. A save taken on a new spawn point
+should leave it empty until the player clears it and looks away.
+
+Damage one resident, kill another, then save and restore twice. Cross
+through either chemist entrance and return. Check the exact health,
+equipment, quest state, and that the dead person has stayed dead. Test
+an arrest separately. The officer taking Pali away is a deliberate
+absence even though Pali is alive. Old map snapshots keep their own
+item and door states. A new actor never triggers a replay of the layer.

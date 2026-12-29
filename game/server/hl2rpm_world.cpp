@@ -23,6 +23,7 @@
 #include "hl2rpm_rpg.h"
 #include "hl2rpm_audio.h"
 #include "hl2rpm_rpgdefs.h"
+#include "hl2rpm_save_system.h"
 
 extern ConVar rpm_logic_debug;
 #include "dialog_definitions.h"
@@ -231,6 +232,7 @@ public:
 	void SpawnLayer();
 	CBaseEntity *SpawnRef( KeyValues *pRef, int &kind );
 	void UpdatePresence();
+	void RestoreNewResidents( CBasePlayer *player, bool retry );
 	void SpawnTransitions();
 	int RemoveLayerEntities();
 	void ApplyRelations( bool bForce );
@@ -265,6 +267,7 @@ public:
 
 	int m_iGeneration;
 	bool m_bSpawnLayer;
+	bool m_bWaitForPlacement = false;
 	float m_flNextTick;
 	float m_flNextCourage = 0.0f;
 	void UpdateZoneSoundscapes();
@@ -818,6 +821,7 @@ void CRPMWorldSystem::LevelInitPreEntity()
 	m_bSpawnLayer = ( gpGlobals->eLoadType != MapLoad_LoadGame ) && ( gpGlobals->eLoadType != MapLoad_Background ) && !g_bHL2RPMRestoringLevel;
 	m_flNextTick = 0;
 	m_flNextPresence = 0;
+	m_bWaitForPlacement = false;
 	LoadDefinitions();
 	LoadNavFile( m_Nav );
 	CheckNavStamp( m_Nav );
@@ -1185,6 +1189,14 @@ bool RPMWorld::ReachedDoor( const char *id )
 	return j && !Q_stricmp( STRING( gpGlobals->mapname ), j->GetString( "to" ) ) && j->GetFloat( "seconds" ) <= 0;
 }
 
+static bool PlacementClear( const Vector &origin )
+{
+	trace_t tr;
+	UTIL_TraceHull( origin, origin, NAI_Hull::Mins( HULL_HUMAN ), NAI_Hull::Maxs( HULL_HUMAN ),
+		MASK_NPCSOLID, NULL, COLLISION_GROUP_NPC, &tr );
+	return !tr.startsolid && !tr.allsolid;
+}
+
 static bool CanEnter( const Vector &origin, CBasePlayer *viewer )
 {
 	if ( !viewer || viewer->GetAbsOrigin().DistToSqr( origin ) < Square( 72.0f ) )
@@ -1193,10 +1205,7 @@ static bool CanEnter( const Vector &origin, CBasePlayer *viewer )
 	if ( viewer->FInViewCone( chest ) && viewer->FVisible( chest ) )
 		return false;
 
-	trace_t tr;
-	UTIL_TraceHull( origin, origin, NAI_Hull::Mins( HULL_HUMAN ), NAI_Hull::Maxs( HULL_HUMAN ),
-		MASK_NPCSOLID, NULL, COLLISION_GROUP_NPC, &tr );
-	return !tr.startsolid && !tr.allsolid;
+	return PlacementClear( origin );
 }
 
 static void ResolveJourneys()
@@ -1295,6 +1304,59 @@ static void ApplyVitals( CBaseEntity *actor, KeyValues *v )
 	actor->SetHealth( clamp( v->GetInt( "hp", cap ), 1, cap ) );
 	if ( rpm_logic_debug.GetBool() )
 		Msg( "[travel] applied %s hp=%d/%d from %s\n", v->GetName(), actor->GetHealth(), cap, v->GetString( "source" ) );
+}
+
+// A slot can predate a new placement on this BSP. Only actors with a
+// durable identity opt in. Existing entities, wounds, deaths, journeys and
+// deliberate absences belong to the snapshot. Never replay SpawnLayer here:
+// it also contains pickups, physics objects, doors and one-shot logic.
+void CRPMWorldSystem::RestoreNewResidents( CBasePlayer *player, bool retry )
+{
+	m_bWaitForPlacement = false;
+	KeyValues *refs = m_pLayer ? m_pLayer->FindKey( "refs" ) : NULL;
+	if ( !player || !refs || !rpm_world.GetBool() )
+		return;
+
+	KeyValues *presence = PresenceState();
+	for ( KeyValues *ref = refs->GetFirstTrueSubKey(); ref; ref = ref->GetNextTrueSubKey() )
+	{
+		if ( Q_stricmp( ref->GetString( "type" ), "npc" ) )
+			continue;
+		const char *id = ref->GetString( "npc" );
+		const RPMNPCDef_t *def = FindNPCDef( id );
+		if ( !def || !def->sharedVitals || ActorVitals( def ) || Journey( id ) )
+			continue;
+
+		const CUtlString key = PresenceKey( ref->GetName() );
+		if ( presence->FindKey( key ) || gEntList.FindEntityByName( NULL, id ) )
+			continue;
+
+		RPMLogic::Ctx_t ctx;
+		ctx.pPlayer = player;
+		if ( !RPMLogic::Check( ref->FindKey( "conditions" ), ctx ) )
+		{
+			presence->SetInt( key, 1 );
+			continue;
+		}
+
+		// A player may have saved in a formerly empty doorway. Allow
+		// visible additions during loading only, out of sight thereafter.
+		Vector origin;
+		ParseVector( ref->GetString( "origin" ), origin );
+		if ( retry ? !CanEnter( origin, player ) : !PlacementClear( origin ) )
+		{
+			m_bWaitForPlacement = true;
+			continue;
+		}
+
+		int kind;
+		if ( SpawnRef( ref, kind ) )
+		{
+			presence->SetInt( key, 0 );
+			if ( rpm_logic_debug.GetBool() )
+				Msg( "[travel] introduced %s on %s from updated layer\n", id, STRING( gpGlobals->mapname ) );
+		}
+	}
 }
 
 void RPMWorld::ReconcileTravellers( CBasePlayer *player )
@@ -1810,6 +1872,8 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 		if ( pPlayer )
 			AdvanceJourneys( m_flNextPresence > 0 ? clamp( gpGlobals->curtime - m_flNextPresence + 0.5f, 0.0f, 1.0f ) : 0.0f );
 		m_flNextPresence = gpGlobals->curtime + 0.5f;
+		if ( m_bWaitForPlacement && pPlayer )
+			RestoreNewResidents( pPlayer, true );
 		UpdatePresence();
 	}
 	if ( gpGlobals->curtime >= m_flNextCourage )
@@ -1827,6 +1891,8 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 void RPMWorld::ReapplyPlayerRelationsOnRestore()
 {
 	ResolveJourneys();
+	if ( HL2RPMSaveSystem()->IsRestoringSaveGame() )
+		g_RPMWorld.RestoreNewResidents( UTIL_GetLocalPlayer(), false );
 	g_RPMWorld.ApplyRelations( true );
 	g_RPMWorld.m_nPlayerRelAI = g_AI_Manager.NumAIs();
 }
