@@ -20,6 +20,52 @@ from light_campaign import Map, meridian, sha
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dialog_editor"))
 from dlgedit import kv
+from dlgedit.world.gamefs import GameFS
+from dlgedit.world.mdl import sequence_names
+
+
+def check_gestures(story, fs):
+    """Resolve exported VCD and guard animations on the actor that plays them.
+
+    The same animation may be present on the female citizen rig and absent
+    on a worker using the male gesture library. Check the staged files so
+    stale exports and the final event parameter are covered too.
+    """
+    by_model, models, requested = {}, {}, []
+    for path in sorted((story / "scripts/npcs").glob("c27_*.txt")):
+        npc = kv.parse_file(path).block("NPC")
+        if not npc or not npc.get("model") or npc.get("targetname") != path.stem:
+            raise ValueError(f"Invalid actor for animation check: {path.name}")
+        models[path.stem] = npc.get("model")
+        packages = npc.block("packages")
+        for task in (packages.blocks() if packages else ()):
+            gesture = task.get("arrival_gesture")
+            if gesture:
+                requested.append((path.stem, gesture, path.name + "/" + task.name))
+
+    # Creation Kit scenes contain one named event per gesture. Its display
+    # name is arbitrary. Source looks up the sequence in the param field.
+    for path in sorted((story / "scenes/dialogs").glob("c27_*/*/*.vcd")):
+        text = path.read_text(encoding="utf-8-sig")
+        for event in re.finditer(r'(?im)^\s*event\s+gesture\b', text):
+            body = re.match(r'\s*"[^"]*"\s*\{([^{}]*)\}', text[event.end():])
+            param = body and re.search(r'(?im)^\s*param\s+"([^"]+)"', body[1])
+            if not param:
+                raise ValueError(f"Missing gesture parameter in {path.relative_to(story)}")
+            requested.append((path.parents[1].name, param[1], path.relative_to(story)))
+
+    missing = []
+    for actor, seq, source in requested:
+        model = models.get(actor)
+        if not model:
+            raise ValueError(f"Unknown actor {actor} in {source}")
+        if model not in by_model:
+            by_model[model] = {s.lower() for s, _ in sequence_names(fs, model)}
+        if seq.lower() not in by_model[model]:
+            missing.append(f"{source}: {actor} ({model}) lacks {seq}")
+    if missing:
+        raise ValueError("Unplayable gestures\n" + "\n".join(missing))
+    return len(requested)
 
 
 def check_graph(data, revision, count, zones):
@@ -209,6 +255,14 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
     if not (sdk / "hl2_win64.exe").is_file():
         raise FileNotFoundError(sdk / "hl2_win64.exe")
     files = collect(stage, story, compiled, lit)
+    fs = GameFS(mod, sdk)
+    try:
+        count = check_gestures(story, fs)
+        print(f"Verified {count} scene and task gestures")
+    finally:
+        for kind, source in fs.sources:
+            if kind == "vpk":
+                source.close()
     # collect() has already verified the hashes of each slot, BSP and grid.
     probes = [json.loads((lit / key.stem / "lighting.json").read_bytes()).get("timed", {}).get("renderer")
               for key in files if key.parent == Path("maps") and key.suffix == ".bsp"]

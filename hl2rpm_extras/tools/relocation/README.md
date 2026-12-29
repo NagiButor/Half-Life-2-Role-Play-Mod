@@ -241,6 +241,12 @@ from the player's installed English HL2 content when mixing. The two
 station announcements use a separate PA response. Re-exporting checks
 the English script and the PCM fingerprints, builds voice data and
 VCD scenes, and applies the directed gesture timings in `BEATS`.
+The preview build resolves each exported VCD gesture parameter and
+each guard's arrival gesture against that NPC's model and included
+sequence libraries in the mounted game. Some citizen rigs have a
+different gesture vocabulary. The stage fails with the actor, sequence
+and source file if one is missing. In-game review is still needed for
+contact, blend timing and hand clearance.
 No game textures, models, or Valve recordings are part of the voice
 bank. Reserve the mixed files for local testing with the game.
 

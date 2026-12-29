@@ -4,9 +4,10 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from story import make_project
-from stage_campaign import check_graph, assemble, menu_startup, check_routes, preview_profile
+from stage_campaign import check_gestures, check_graph, assemble, menu_startup, check_routes, preview_profile
 from doorways import atlas
 from world.meridian_cells import manifest
 
@@ -20,6 +21,43 @@ def ain(edges, ids=(3, 1, 2)):
     for i in ids:
         data.extend(struct.pack("<i", i))
     return bytes(data)
+
+
+class GestureTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.story = Path(directory.name)
+        self.script = self.story / "scripts/npcs/c27_worker.txt"
+        self.script.parent.mkdir(parents=True)
+        self.script.write_text(
+            '"NPC" { "targetname" "c27_worker" "model" "models/worker.mdl" '
+            '"packages" { "1" { "arrival_gesture" "GestureButton" } } }', encoding="utf-8")
+        self.vcd = self.story / "scenes/dialogs/c27_worker/english/10.vcd"
+        self.vcd.parent.mkdir(parents=True)
+        self.scene = 'event gesture "an arbitrary label"\n{\n time 0.1 1.0\n param "g_lefthandmotion"\n}'
+        self.vcd.write_text(self.scene, encoding="utf-8")
+        reader = patch("stage_campaign.sequence_names", return_value=[
+            ("G_lefthandmotion", "ACT_IDLE"), ("GestureButton", "")])
+        self.read = reader.start()
+        self.addCleanup(reader.stop)
+
+    def test_validate_params_and_post_in_same_library(self):
+        self.assertEqual(check_gestures(self.story, None), 2)
+        self.read.assert_called_once_with(None, "models/worker.mdl")
+
+    def test_wrong_citizen_rig(self):
+        self.vcd.write_text(self.scene.replace("g_lefthandmotion", "g_left_openhand"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "worker.mdl.*g_left_openhand"):
+            check_gestures(self.story, None)
+
+    def test_bad_post_or_missing_dialog_parameter(self):
+        self.read.return_value = [("G_lefthandmotion", "")]
+        with self.assertRaisesRegex(ValueError, "GestureButton"):
+            check_gestures(self.story, None)
+        self.vcd.write_text(self.scene.replace("param", "param2"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Missing gesture parameter"):
+            check_gestures(self.story, None)
 
 
 class PlaythroughTest(unittest.TestCase):
@@ -61,7 +99,6 @@ class PlaythroughTest(unittest.TestCase):
         self.assertEqual(menu_startup(rc), rc)
 
     def test_vehicle_catalog_requires_exact_stops_and_times(self):
-        from unittest.mock import patch
         import copy
         world = copy.deepcopy(atlas())
         maps = set(make_project(Path("hl2rpm")).maps)
