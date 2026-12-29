@@ -1538,7 +1538,10 @@ def under_counter(p):
     q.stages, q.xp = [rescue, stock], 65
     q.fail_on_kill = [BARTA]
     p.quests.append(q)
-    place(p, CHEMIST, 22, "item", (250, 246, 48), 91, name="rx_pipe", classname="weapon_rpm_pipe")
+    # Lay the pipe along the bench at rest. Dropping it upright lets it
+    # bounce off the near edge and settle with its pickup centre in the wood.
+    place(p, CHEMIST, 22, "item", (251, 246, 40), angles=[-71.7, -5.4, 95.5],
+          name="rx_pipe", classname="weapon_rpm_pipe")
     event(p, "rx_death", "kill", flag("rx_dead"), fire("rx_night_bell", "Disable"),
           where=CHEMIST, target=BARTA)
     event(p, "rx_job", "when", action("quest_start", quest=CASE),

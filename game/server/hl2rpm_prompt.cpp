@@ -12,6 +12,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "player.h"
+#include "items.h"
 #include "ai_basenpc.h"
 #include "BasePropDoor.h"
 #include "basetoggle.h"
@@ -97,6 +98,46 @@ CBaseEntity *RPM_FindConversation( CBasePlayer *pPlayer, const Vector &eye, cons
 		}
 	}
 	return pBest;
+}
+
+// FindUseEntity drives both the HUD and +use. The short 32-unit hull sweeps
+// can touch a weapon well outside the view, including one around a corner.
+// Keep direct hits (e.g. the far end of a pipe) and the radius assist for
+// small items, but only accept an assisted pickup in sight and near the aim.
+static bool IsLoosePickup( CBaseEntity *pEnt )
+{
+	return !pEnt->GetOwnerEntity() && ( pEnt->IsBaseCombatWeapon() ||
+		FClassnameIs( pEnt, "item_rpm" ) || dynamic_cast<CItem *>( pEnt ) );
+}
+
+bool RPM_CanUsePickup( CBasePlayer *pPlayer, CBaseEntity *pEnt, const Vector &eye, const Vector &forward, bool directHit )
+{
+	if ( !IsLoosePickup( pEnt ) )
+		return true;
+	if ( pEnt->IsEffectActive( EF_NODRAW ) )
+		return false;
+	if ( directHit )
+		return true;
+
+	// A dropped weapon's axis-aligned pickup box can put WorldSpaceCenter()
+	// inside the shelf. Test the rotated model centre and its pivot instead.
+	Vector centre;
+	VectorTransform( pEnt->CollisionProp()->OBBCenter(), pEnt->EntityToWorldTransform(), centre );
+	for ( int i = 0; i < 2; ++i )
+	{
+		const Vector &point = i == 0 ? centre : pEnt->GetAbsOrigin();
+		const Vector delta = point - eye;
+		const float along = DotProduct( delta, forward );
+		const float lengthSq = delta.LengthSqr();
+		if ( along <= 0.0f || along * along < 0.5f * lengthSq || lengthSq - along * along > 24.0f * 24.0f )
+			continue;
+
+		trace_t tr;
+		UTIL_TraceLine( eye, point, MASK_SOLID, pPlayer, COLLISION_GROUP_NONE, &tr );
+		if ( !tr.startsolid && ( tr.fraction == 1.0f || tr.m_pEnt == pEnt ) )
+			return true;
+	}
+	return false;
 }
 
 static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
@@ -191,10 +232,13 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	{
 		if ( pEnt->IsEffectActive( EF_NODRAW ) )
 			return;
-		trace_t tr;
-		UTIL_TraceLine( pPlayer->EyePosition(), pEnt->WorldSpaceCenter(), MASK_SOLID_BRUSHONLY, pPlayer, COLLISION_GROUP_NONE, &tr );
-		if ( tr.fraction < 1.0f || tr.startsolid )
-			return;
+		if ( !IsLoosePickup( pEnt ) )
+		{
+			trace_t tr;
+			UTIL_TraceLine( pPlayer->EyePosition(), pEnt->WorldSpaceCenter(), MASK_SOLID_BRUSHONLY, pPlayer, COLLISION_GROUP_NONE, &tr );
+			if ( tr.fraction < 1.0f || tr.startsolid )
+				return;
+		}
 		p.verb = PV_TAKE;
 		p.name = RPMItems::Name( pszItem );
 		const RPMItemDef_t *d = RPMItems::Find( pszItem );

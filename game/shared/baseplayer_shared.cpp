@@ -1080,6 +1080,10 @@ float IntervalDistance( float x, float x0, float x1 )
 extern ScriptHook_t g_Hook_FindUseEntity;
 #endif
 
+#ifndef CLIENT_DLL
+extern bool RPM_CanUsePickup( CBasePlayer *, CBaseEntity *, const Vector &, const Vector &, bool directHit );
+#endif
+
 CBaseEntity *CBasePlayer::FindUseEntity()
 {
 	Vector forward, up;
@@ -1148,6 +1152,8 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 			if ( dist < PLAYER_USE_RADIUS )
 			{
 #ifndef CLIENT_DLL
+				if ( !RPM_CanUsePickup( this, pObject, searchCenter, forward, i == 0 && !tr.startsolid && !tr.allsolid ) )
+					continue;
 
 				if ( sv_debug_player_use.GetBool() )
 				{
@@ -1241,6 +1247,10 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 
 		if ( dist < nearestDist )
 		{
+#ifndef CLIENT_DLL
+			if ( !RPM_CanUsePickup( this, pObject, searchCenter, forward, false ) )
+				continue;
+#endif
 			// Since this has purely been a radius search to this point, we now
 			// make sure the object isn't behind glass or a grate.
 			trace_t trCheckOccluded;

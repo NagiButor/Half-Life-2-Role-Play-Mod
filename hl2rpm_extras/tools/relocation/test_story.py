@@ -877,6 +877,21 @@ class Transfer(unittest.TestCase):
             event.actions[0] = dict(original, **change)
             self.assertTrue(any(i.severity == "error" for i in validate.validate(self.p, check_files=False)))
 
+    def test_rescue_pipe_lies_flat_on_bench_at_spawn(self):
+        pipe, = (r for r in self.p.maps[west.CHEMIST].refs if r.name == "rx_pipe")
+        self.assertEqual((pipe.id, pipe.type, pipe.classname), (22, "item", "weapon_rpm_pipe"))
+        # w_pipe.mdl runs along local Z. Leave room for its 19-unit long end
+        # and 6.5-unit grip all the way down the workbench in chemist.py.
+        pitch, yaw, roll = np.radians(pipe.angles)
+        axis = np.array([np.cos(roll)*np.sin(pitch)*np.cos(yaw) + np.sin(roll)*np.sin(yaw),
+                         np.cos(roll)*np.sin(pitch)*np.sin(yaw) - np.sin(roll)*np.cos(yaw),
+                         np.cos(roll)*np.cos(pitch)])
+        self.assertLess(abs(axis[2]), .05)
+        self.assertTrue(39 <= pipe.pos[2] <= 41)
+        for end in (-19, 14):
+            x, y, _ = pipe.pos + axis * end
+            self.assertTrue(234 + 6.5 < x < 270 - 6.5 and 202 + 6.5 < y < 291 - 6.5)
+
     def test_battery_does_not_expose_the_shop(self):
         self.s.map = west.CHEMIST
         self.assertNotIn(20, [o.next for o in self.replies(west.BARTA, 0)])
