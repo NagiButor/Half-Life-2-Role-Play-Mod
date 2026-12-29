@@ -906,6 +906,52 @@ class Transfer(unittest.TestCase):
         self.assertFalse(self.fire("sq_pass"))
         self.assertFalse(self.fire("sq_amend"))
 
+    def test_clerk_does_not_supply_miras_story(self):
+        self.choose(west.WARD, 0, 10)
+        self.fire("ws_crossed")
+        self.fire("ws_allocation")
+        self.choose(west.ZORA, 0, 12)
+        self.choose(west.ZORA, 12, 13)
+        self.assertNotIn("ws_sock", self.s.flags)
+        self.s.map = west.SQUARE
+        self.s.flags.update(("sq_arrived", "ws_sock"))  # also test old desk saves
+        arrival, = (o for o in self.replies(west.LEV, 0) if o.next == 10)
+        self.assertNotIn("Mira", arrival.text["english"])
+        self.choose(west.LEV, 0, 10)
+        self.assertEqual([o.next for o in self.replies(west.LEV, 10)], [31, -1])
+        self.assertNotIn("ticket", self.replies(west.LEV, 10)[-1].text["english"])
+        self.assertIn("sq_cot", self.s.flags)
+
+    def test_mira_is_the_source_not_her_brother_or_the_handover(self):
+        self.talk(west.MIRA)
+        self.choose(west.MIRA, 0, 12)
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 13)
+        self.choose(west.LEV, 13, 12)
+        self.assertIn("ws_sock", self.s.flags)
+        self.assertNotIn(14, [o.next for o in self.replies(west.LEV, 10)])
+        self.s.flags.add("sq_arrived")
+        logic.run_actions(self.npcs[west.MIRA].node(20).actions, self.s, self.p, west.MIRA)
+        self.choose(west.LEV, 0, 10)
+        self.choose(west.LEV, 10, 14)
+
+    def test_follow_up_after_bad_news_once(self):
+        self.talk(west.MIRA)
+        self.choose(west.MIRA, 0, 11)
+        self.s.map = west.SQUARE
+        self.s.flags.add("ws_mira_held")
+        self.choose(west.LEV, 0, 11)
+        self.assertNotIn(11, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.update(("ws_amended", "sq_told"))  # pre-fix bad news save
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.add("sq_arrived")
+        self.s.flags.add("sq_lost")
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.remove("sq_lost")
+        self.choose(west.LEV, 0, 10)
+        self.choose(west.LEV, 10, 14)
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+
     def test_corrected_papers_on_the_street(self):
         self.s.flags.update(("ws_through", "ws_amended", "ws_reported", "ws_mira_held"))
         self.assertTrue(self.fire("ws_follow"))

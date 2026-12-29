@@ -368,7 +368,7 @@ def passenger(p):
               line(0, "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine.",
                    choice("Suppose I go first?", 10, needs=[carrying(SLIP), is_set("ws_settled", False)]),
                    choice("Who's waiting for you?", 11,
-                          needs=[is_set("ws_reported", False), is_set("ws_sock", False)]),
+                          needs=[is_set("ws_reported", False), is_set("ws_mira_sock", False)]),
                    handover(),
                    choice("Where did you get yours?", 13, needs=[is_set("ws_settled", False)]),
                    choice("I'm on the mail crew. You're clear to go.", 14,
@@ -381,10 +381,9 @@ def passenger(p):
                    handover(), choice("I need that bed.")),
               line(11, "My brother. He ties a white sock to the railings so I can find him in a crowd. "
                        "Last time it was my good one.",
-                   handover(), choice("I'll look for it."), apply=[flag("ws_sock")]),
+                   handover(), choice("I'll look for it."), apply=[flag("ws_sock"), flag("ws_mira_sock")]),
               line(12, "Are you sure? [short pause] Here, write this down. The old newspaper kiosk. "
-                       "If my brother's there, tell him Mira got off the train.",
-                   apply=[flag("ws_sock")]),
+                       "If my brother's there, tell him Mira got off the train."),
               line(13, "See the blue doors on platform one? Ask for Ivo. He's the one with the ink on his fingers.",
                    apply=[flag("ws_ask_ivo")]),
               line(14, "He put you on the carts? Mind the slope by the canal. My brother lost two teeth that way."),
@@ -400,7 +399,7 @@ def passenger(p):
                    choice("[Show book] Do you know these people?", 22, needs=[carrying(BOOK)]),
                    choice("Any news from Canal Nine?", 23, needs=[is_set("sq_listed")]),
                    choice("How are you doing?", 24), choice("See you, Mira."),
-                   greeting=[outside, is_set("sq_arrived")]),
+                   greeting=[outside, is_set("sq_arrived")], apply=[flag("ws_sock"), flag("ws_mira_sock")]),
               line(21, "We could put you up behind the kiosk. Ask Lev. He owes you as much as I do."),
               line(22, "Don't show that to anybody in uniform. I know three of those names.", apply=[flag("sq_warned")]),
               line(23, "They're putting a man on the landing at Canal Nine. Somebody gave them a list."),
@@ -558,7 +557,7 @@ def allocation(p):
 
     def amend():
         return choice("[Give up the bed] Call the other passenger back. She can have it.", 13,
-                      needs=other, apply=[flag("ws_allocated"), flag("ws_amended"), flag("ws_sock"),
+                      needs=other, apply=[flag("ws_allocated"), flag("ws_amended"),
                                          fire("ws_control_gate", "Open"), reputation(CONTROL, -2),
                                          *stamp("amended")])
 
@@ -682,6 +681,10 @@ def newsagent(p):
     event(p, "sq_return", "map_enter", fire("sq_news_door", "Unlock"),
           where=SQUARE, needs=[is_set("sq_cot")], once=False)
     fresh = [is_set("sq_told", False), is_set("sq_lost", False)]
+    # Old saves set sq_told on bad news too. Only good news also granted
+    # shelter. An amended record must allow one correction, never two rewards.
+    arrived = [is_set("sq_arrived"), is_set("sq_lost", False),
+               {**is_set("sq_told", False), "or": True}, is_set("sq_cot", False)]
     in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
     warn = [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_confirm", False),
             is_set("ls_lost", False)]
@@ -704,9 +707,13 @@ def newsagent(p):
                           needs=[*letter_in_hand(), is_set("sq_listed", False)]),
                    choice("[Show letter] Can you still get this to Rosa?", 38,
                           needs=[*letter_in_hand(), is_set("sq_listed")]),
-                   choice("Mira got off the train. She's right outside.", 10, needs=[*fresh, is_set("sq_arrived")]),
-                   choice("Your sister didn't get through.", 11,
-                          needs=[*fresh, is_set("ws_mira_held"), is_set("ws_amended", False)]),
+                   choice("Mira got off the train. She's right outside.", 10,
+                          needs=[*arrived, is_set("ws_compared")]),
+                   choice("There's a woman from the morning train by your rail.", 10,
+                          needs=[*arrived, is_set("ws_compared", False)]),
+                   choice("They held a woman back at the station.", 11,
+                          needs=[*fresh, is_set("sq_held_told", False), is_set("ws_mira_held"),
+                                 is_set("ws_amended", False)]),
                    choice("Who are you waiting for?", 13, needs=[*fresh, is_set("sq_arrived", False),
                                                                  is_set("ws_mira_held", False)]),
                    choice("I'm sorry. It's about Mira.", 15, needs=[is_set("sq_lost"), is_set("sq_grief", False)]),
@@ -720,10 +727,13 @@ def newsagent(p):
                    choice("Will this satisfy the foreman?", 28, needs=[carrying(RECEIPT)]),
                    choice("What kind of messages?", 20), room(), phone(), choice("Goodbye.")),
               line(10, "Mira? She made it? [short pause] Oh, thank God. I owe you. Come round the side later, there's room on the floor.",
-                   choice("She told me about the sock.", 14), room(invited=True), choice("We had the same ticket."),
+                   choice("She told me about the sock.", 14, needs=[is_set("ws_mira_sock")]),
+                   room(invited=True),
+                   choice("We had the same ticket.", needs=[is_set("ws_compared")]),
+                   choice("Thank you, Lev.", needs=[is_set("ws_compared", False)]),
                    apply=[flag("sq_told"), flag("sq_cot"), reputation(RESIDENTS, 1)]),
               line(11, "They kept her? Did she have her slip? [short pause] Wait. Let me write down which train.", choice("The one that came in at seven sixteen.", 12),
-                   choice("I didn't see the platform."), apply=[flag("sq_told")]),
+                   choice("I didn't see the platform."), apply=[flag("sq_held_told")]),
               line(12, "See the sock? Last winter I had a proper flag. They made me take it down.", apply=[flag("ws_sock")]),
               line(13, "My sister was on the morning train. [short pause] Dark hair, one little suitcase. They won't let me in to meet her.", choice("How will she know you're here?", 12), choice("I hope she made it.")),
               line(14, "If she tells you she wasn't scared, ask her which foot's gone cold."),
