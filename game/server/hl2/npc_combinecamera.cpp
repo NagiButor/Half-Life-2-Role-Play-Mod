@@ -138,7 +138,9 @@ public:
 
 	int OnTakeDamage(const CTakeDamageInfo &inputInfo);
 
-	Class_T Classify() { return (m_bEnabled) ? CLASS_MILITARY : CLASS_NONE; }
+	// A checkpoint observes the public without turning every passing citizen
+	// into a combatant. Its own relationship to the player is set in Spawn.
+	Class_T Classify() { return (m_bEnabled && !m_bCheckpoint) ? CLASS_MILITARY : CLASS_NONE; }
 	
 	bool IsValidEnemy( CBaseEntity *pEnemy );
 	bool FVisible(CBaseEntity *pEntity, int traceMask = MASK_BLOCKLOS, CBaseEntity **ppBlocker = NULL);
@@ -163,7 +165,7 @@ protected:
 
 	bool PreThink(cameraState_e state);
 	void SetEyeState(eyeState_t state);
-	void MaintainEye();
+	void MaintainEye( CBaseEntity *pTarget );
 	void Ping();	
 	void Toggle();
 	void Enable();
@@ -178,6 +180,7 @@ protected:
 	int m_iMinHealthDmg;
 
 	int m_nInnerRadius;	// The camera will only lock onto enemies that are within the inner radius.
+	bool m_bCheckpoint;
 	int m_nOuterRadius; // The camera will flash amber when enemies are within the outer radius, but outside the inner radius.
 
 	bool m_bActive;		// The camera is deployed and looking for targets
@@ -187,6 +190,7 @@ protected:
 
 	string_t m_sDefaultTarget;
 
+	COutputEvent m_OnPhotographPlayer;
 	EHANDLE	m_hEnemyTarget;			// Entity we acquired as an enemy.	
 
 	float m_flPingTime;
@@ -211,11 +215,13 @@ BEGIN_DATADESC(CNPC_CombineCamera)
 	DEFINE_KEYFIELD(m_iMinHealthDmg, FIELD_INTEGER, "minhealthdmg"),
 	DEFINE_KEYFIELD(m_nInnerRadius, FIELD_INTEGER, "innerradius"),
 	DEFINE_KEYFIELD(m_nOuterRadius, FIELD_INTEGER, "outerradius"),
+	DEFINE_KEYFIELD(m_bCheckpoint, FIELD_BOOLEAN, "checkpoint"),
 	DEFINE_FIELD(m_bActive, FIELD_BOOLEAN),
 	DEFINE_FIELD(m_bAngry, FIELD_BOOLEAN),
 	DEFINE_FIELD(m_bBlinkState, FIELD_BOOLEAN),
 	DEFINE_FIELD(m_bEnabled, FIELD_BOOLEAN),
 	DEFINE_KEYFIELD(m_sDefaultTarget, FIELD_STRING, "defaulttarget"),
+	DEFINE_OUTPUT( m_OnPhotographPlayer, "OnPhotographPlayer" ),
 	DEFINE_FIELD(m_hEnemyTarget, FIELD_EHANDLE),
 	DEFINE_FIELD(m_flPingTime, FIELD_TIME),
 	DEFINE_FIELD(m_flClickTime, FIELD_TIME),
@@ -258,6 +264,7 @@ CNPC_CombineCamera::CNPC_CombineCamera()
 	m_bBlinkState		= false;
 	m_bEnabled			= false;
 
+	m_bCheckpoint = false;
 	m_vecGoalAngles.Init();
 }
 
@@ -313,6 +320,9 @@ void CNPC_CombineCamera::Spawn()
 	m_pEyeFlash->SetScale(1.0);
 
 	BaseClass::Spawn();
+
+	if (m_bCheckpoint)
+		AddClassRelationship( CLASS_PLAYER, D_HT, 0 );
 
 	m_HackedGunPos	= Vector(0, 0, 12.75);
 	SetViewOffset(EyeOffset(ACT_IDLE));
@@ -409,6 +419,11 @@ int CNPC_CombineCamera::OnTakeDamage(const CTakeDamageInfo &inputInfo)
 	{
 		m_iHealth = 0;
 		m_takedamage = DAMAGE_NO;
+		m_bEnabled = false;
+		m_bActive = false;
+		SetAngry( false );
+		m_hEnemyTarget = NULL;
+		SetEyeState( CAMERA_EYE_DEAD );
 
 		RemoveFlag(FL_NPC); // why are they set in the first place???
 
@@ -435,6 +450,9 @@ int CNPC_CombineCamera::OnTakeDamage(const CTakeDamageInfo &inputInfo)
 //-----------------------------------------------------------------------------
 void CNPC_CombineCamera::Deploy()
 {
+	if (!m_bEnabled || m_iHealth <= 0)
+		return;
+
 	m_vecGoalAngles = GetAbsAngles();
 
 	SetNextThink( gpGlobals->curtime );
@@ -567,6 +585,9 @@ bool CNPC_CombineCamera::FVisible(CBaseEntity *pEntity, int traceMask, CBaseEnti
 //-----------------------------------------------------------------------------
 bool CNPC_CombineCamera::IsValidEnemy( CBaseEntity *pEnemy )
 {
+	if (m_bCheckpoint && !pEnemy->IsPlayer())
+		return false;
+
 	Vector vecDelta = pEnemy->GetAbsOrigin() - GetAbsOrigin();
 	float flDist = vecDelta.Length();
 	if ( (flDist > m_nOuterRadius) || !FInViewCone(pEnemy) )
@@ -695,7 +716,7 @@ void CNPC_CombineCamera::ActiveThink()
 	SetNextThink( gpGlobals->curtime + 0.1f );
 
 	TrackTarget(pTarget);
-	MaintainEye();
+	MaintainEye( pTarget );
 }
 
 
@@ -750,29 +771,31 @@ void CNPC_CombineCamera::TrackTarget( CBaseEntity *pTarget )
 //-----------------------------------------------------------------------------
 // Purpose: 
 //-----------------------------------------------------------------------------
-void CNPC_CombineCamera::MaintainEye()
+void CNPC_CombineCamera::MaintainEye( CBaseEntity *pTarget )
 {
-	// Angry cameras take a few pictures of their target.
-	if ((m_bAngry) && (m_nClickCount <= 3))
+	// A frame can span both timers. Finish a previous flash independently
+	// from the burst, including the final shot and a restored save.
+	if (m_flTurnOffEyeFlashTime && m_flTurnOffEyeFlashTime < gpGlobals->curtime)
 	{
-		if ((m_flClickTime != 0) && (m_flClickTime < gpGlobals->curtime))
-		{
-			m_pEyeFlash->SetScale(1.0);
-			m_pEyeFlash->SetBrightness(255);
-			m_pEyeFlash->SetColor(255,255,255);
-
-			EmitSound("NPC_CombineCamera.Click");
-
-			m_flTurnOffEyeFlashTime = gpGlobals->curtime + 0.1;
-			m_flClickTime = gpGlobals->curtime + CAMERA_CLICK_INTERVAL;
-		}
-		else if ((m_flTurnOffEyeFlashTime != 0) && (m_flTurnOffEyeFlashTime < gpGlobals->curtime))
-		{
-			m_flTurnOffEyeFlashTime = 0;
-			m_pEyeFlash->SetBrightness( 0, 0.25f );
-			m_nClickCount++;
-		}
+		m_flTurnOffEyeFlashTime = 0;
+		m_pEyeFlash->SetBrightness( 0, 0.25f );
 	}
+
+	if (!m_bAngry || m_nClickCount >= 4 || !m_flClickTime || m_flClickTime >= gpGlobals->curtime)
+		return;
+
+	++m_nClickCount;
+	m_flTurnOffEyeFlashTime = gpGlobals->curtime + 0.1f;
+	m_flClickTime = gpGlobals->curtime + CAMERA_CLICK_INTERVAL;
+	m_pEyeFlash->SetScale(1.0);
+	m_pEyeFlash->SetBrightness(255);
+	m_pEyeFlash->SetColor(255,255,255);
+	EmitSound("NPC_CombineCamera.Click");
+
+	// Acquisition precedes the shutter. The subject can break sight
+	// before the first picture, or a bystander can become our target.
+	if ( pTarget && pTarget->IsPlayer() && pTarget == m_hEnemyTarget.Get() )
+		m_OnPhotographPlayer.FireOutput( pTarget, this );
 }
 
 //-----------------------------------------------------------------------------
@@ -820,8 +843,8 @@ bool CNPC_CombineCamera::PreThink(cameraState_e state)
 	MaintainActivity();
 	StudioFrameAdvance();
 
-	// If we're disabled, shut down
-	if ( !m_bEnabled )
+	// Death still has to run the retraction and retire its think.
+	if ( !m_bEnabled && state != CAMERA_DEAD )
 	{
 		SetIdealActivity((Activity) ACT_COMBINE_CAMERA_CLOSED_IDLE);
 		SetNextThink( gpGlobals->curtime + 0.1f );
@@ -985,6 +1008,10 @@ void CNPC_CombineCamera::Toggle()
 //-----------------------------------------------------------------------------
 void CNPC_CombineCamera::Enable()
 {
+	// An enable queued before the damage must never revive a dead eye.
+	if (m_iHealth <= 0)
+		return;
+
 	m_bEnabled = true;
 	SetThink(&CNPC_CombineCamera::Deploy);
 	SetNextThink( gpGlobals->curtime + 0.05f );
@@ -996,8 +1023,14 @@ void CNPC_CombineCamera::Enable()
 //-----------------------------------------------------------------------------
 void CNPC_CombineCamera::Disable()
 {
+	if (m_iHealth <= 0)
+		return;
+
 	m_bEnabled = false;
+	// PreThink skips the flash cleanup once the camera has shut down.
+	SetAngry( false );
 	m_hEnemyTarget = NULL;
+	SetEyeState( CAMERA_EYE_DISABLED );
 	SetNextThink( gpGlobals->curtime + 0.1f );
 }
 
@@ -1035,6 +1068,9 @@ void CNPC_CombineCamera::InputDisable(inputdata_t &inputdata)
 //-----------------------------------------------------------------------------
 void CNPC_CombineCamera::SetAngry(bool bAngry)
 {
+	if (bAngry && !m_bEnabled)
+		return;
+
 	if ((bAngry) && (!m_bAngry))
 	{
 		m_bAngry = true;
@@ -1046,6 +1082,7 @@ void CNPC_CombineCamera::SetAngry(bool bAngry)
 	else if ((!bAngry) && (m_bAngry))
 	{
 		m_bAngry = false;
+		m_flTurnOffEyeFlashTime = 0;
 
 		// make sure the flash is off (we might be in mid-flash)
 		m_pEyeFlash->SetBrightness(0);

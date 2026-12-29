@@ -300,6 +300,11 @@
 		128 : "[128] Start Inactive" : 0
 	]
 	
+	checkpoint(choices) : "Civil checkpoint" : 0 : "Automatically track players only. Civilians treat the camera as neutral. Scripted targets still work." =
+	[
+		0 : "No"
+		1 : "Yes"
+	]
 	innerradius(integer) : "Inner radius" : 300 : "The camera will only lock onto enemies that are within the inner radius."
 	outerradius(integer) : "Outer radius" : 450 : "The camera will flash amber when enemies are within the outer radius, but outside the inner radius."
 
@@ -316,8 +321,9 @@
 	input SetIdle(void) : "Causes the camera to calm down if it is angry."
 	
 	output OnFoundPlayer(string) : "Fired when the player is spotted within the inner radius."
+	output OnPhotographPlayer(void) : "Fires once per exposure with the photographed player as activator. Requires an angry camera with a lock. The player may break sight before the shutter."
 	output OnFoundEnemy(void) : "Fired when a non-player enemy is spotted within the inner radius."
-	output OnLostPlayer(void) : "Fired when the tracked player spotted within the inner radius has been lost. Usually due to the player leaving the inner radius, or because the player was killed."
+	output OnLostPlayer(void) : "Fires when the camera loses the tracked player, for example behind cover or beyond the outer radius."
 	output OnLostEnemy(void) : "Fired when a non-player enemy spotted within the inner radius has been lost. Usually due to the enemy leaving the inner radius, or because the enemy was killed/removed."
 ]
 
