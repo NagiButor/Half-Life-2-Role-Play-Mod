@@ -2299,6 +2299,7 @@ bool DeferredProbe_IsFixedProp( C_BaseAnimating *prop )
 
 static void ReleasePCCProbes()
 {
+	DeferredReleaseLocalProbes();
 	s_DeferredCapture.Cancel();
 	s_ProbeFixtures.Purge();
 	s_bReadProbeFixtures = false;
@@ -2322,6 +2323,11 @@ static void BuildToDCubemapRelPath( const ForwardPlus_PCCProbe_t &p, int iSlot, 
 		Q_snprintf( pszTexName, nTexSize, "maps/%s/fplus_tod/c%d_%d_%d_t%d", s_szCurrentMapName, p.ix, p.iy, p.iz, iSlot );
 	if ( pszDiskPath && nDiskSize > 0 )
 		Q_snprintf( pszDiskPath, nDiskSize, "materials/maps/%s/fplus_tod/c%d_%d_%d_t%d.vtf", s_szCurrentMapName, p.ix, p.iy, p.iz, iSlot );
+}
+
+void ForwardPlus_GetToDCubemapName( int index, int slot, char *name, int size )
+{
+	BuildToDCubemapRelPath( s_PCCProbes[index].info, slot, name, size, NULL, 0 );
 }
 
 static void RefreshProbeToDAvailability( PCCProbeRuntime_t &pr )

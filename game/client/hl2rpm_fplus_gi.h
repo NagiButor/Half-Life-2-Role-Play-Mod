@@ -93,6 +93,8 @@ bool ForwardPlus_ParseMapCubemap( const char *texture, int &x, int &y, int &z );
 int  ForwardPlus_FindPCCProbeByCoords( int ix, int iy, int iz );
 int  ForwardPlus_FindNearestPCCProbe( const Vector &vecPos );
 
+void ForwardPlus_GetToDCubemapName( int index, int slot, char *name, int size );
+
 // Queries bracketing ToD cubemap textures & blend factor [0..1] for probe iProbeIdx.
 // Returns false if probe has no baked ToD cubemaps (caller falls back to stock $envmap).
 bool ForwardPlus_GetToDCubemaps(

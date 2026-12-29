@@ -22,6 +22,54 @@ namespace PCCCycle
 		return x * x * ( 3.0f - 2.0f * x );
 	}
 
+	// If the second image arrives while its neighbour is on screen,
+	// ramp in its contribution. Ordinary clock/weather motion and camera
+	// cuts into an already resident pair must incur no extra filtering.
+	struct Arrival
+	{
+		int a, b;
+		float started, firstWeight;
+
+		float Blend( Pair pair, bool haveA, bool haveB, float now )
+		{
+			if ( haveA != haveB )
+			{
+				a = pair.a;
+				b = pair.b;
+				started = now;
+				firstWeight = haveB ? 1.0f : 0.0f;
+				return firstWeight;
+			}
+			const float t = ( now - started ) / 0.12f;
+			if ( haveA && a != b && pair.a == a && pair.b == b && t >= 0 && t < 1.0f )
+				return firstWeight + ( pair.weight - firstWeight ) * Smooth( t );
+			a = b = 0;
+			return pair.weight;
+		}
+	};
+
+	// Console time jumps and scripted weather changes may skip the
+	// shared endpoint between consecutive pairs. Never extend the life
+	// of the old sample by treating a held read as a fresh arrival.
+	struct RecentPair
+	{
+		Pair value;
+		float time;
+		bool valid;
+
+		void Remember( Pair pair, float now )
+		{
+			value = pair;
+			time = now;
+			valid = true;
+		}
+
+		bool CanHold( float now ) const
+		{
+			return valid && now >= time && now - time < 0.25f;
+		}
+	};
+
 	inline Pair Mix( int a, int b, float t )
 	{
 		// Do not pull a second HDR texture into memory on a plateau.

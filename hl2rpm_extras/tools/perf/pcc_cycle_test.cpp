@@ -17,6 +17,27 @@ static float Weight( const Pair &p, int slot )
 
 int main()
 {
+	Arrival ramp = {};
+	const Pair evening = { DAY, SUNSET, 0.65f };
+	Check( ramp.Blend( evening, true, true, 0.0f ) == evening.weight );
+	Check( ramp.Blend( evening, true, false, 1.0f ) == 0 );
+	Check( ramp.Blend( evening, true, false, 2.0f ) == 0 );
+	Check( fabsf( ramp.Blend( evening, true, true, 2.06f ) - .325f ) < .001f );
+	Check( ramp.Blend( evening, true, true, 2.13f ) == evening.weight );
+	Check( ramp.Blend( evening, false, true, 4.0f ) == 1 );
+	Check( fabsf( ramp.Blend( evening, true, true, 4.06f ) - .825f ) < .001f );
+	const Pair morning = { DAWN, DAY, 0.24f };
+	Check( ramp.Blend( morning, true, true, 4.07f ) == morning.weight );
+	Check( ramp.Blend( morning, false, true, 5.0f ) == 1 );
+	Check( ramp.Blend( morning, true, true, 1.0f ) == morning.weight );
+	RecentPair last = {};
+	Check( !last.CanHold( 0 ) );
+	last.Remember( evening, 1.0f );
+	Check( last.CanHold( 1.0f ) && last.CanHold( 1.249f ) );
+	Check( last.value.a == DAY && last.value.b == SUNSET && last.value.weight == evening.weight );
+	Check( !last.CanHold( 1.25f ) && !last.CanHold( 0.9f ) );
+	last = RecentPair();
+	Check( !last.CanHold( 1.12f ) );
 	int tested = 0;
 	float maxTime = 0.0f, maxClouds = 0.0f;
 	for ( int seconds = -5; seconds <= 86405; seconds += 5 )
