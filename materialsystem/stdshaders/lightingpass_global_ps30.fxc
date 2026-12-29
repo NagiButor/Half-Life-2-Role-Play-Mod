@@ -1984,8 +1984,16 @@ PS_OUTPUT main( const PS_INPUT In )
 	// Sunlight is missing from ambient cubes plus local vertex lights,
 	// even when the BSP itself is at its authored hour.
 	const float authored = bBaked && !vertexLit ? g_vecGIApply.x : 0.0f;
-	const float3 sunLight = g_light_diffuse.rgb * ( sunVis * ( 1.0f - authored ) );
-	const float3 sunSpec = g_light_diffuse.rgb * ( sunVis * g_vecPBR.x *
+	// Convert only the studio key into the exposure range of the
+	// ambient cube. The wrap lobe on cloth and the skin BRDF both
+	// get the full HDR key even on maps with a scaled VRAD lightmap.
+	// Use the visible irradiance so dim weather, penumbrae and moonlight
+	// retain their original response. Keep the color of the source.
+	const bool wrapModel = vertexLit && !bFoliage && ( half_lambert || iShadingModel == SHADINGMODEL_SKIN );
+	const float excessKey = max( 0.0f, g_NativeSun.z * sunVis - 0.65f );
+	const float studioVis = wrapModel ? sunVis * rcp( 1.0f + 0.54f * excessKey ) : sunVis;
+	const float3 sunLight = g_light_diffuse.rgb * ( studioVis * ( 1.0f - authored ) );
+	const float3 sunSpec = g_light_diffuse.rgb * ( studioVis * g_vecPBR.x *
 		( 1.0f - authored * ( 1.0f - g_NativeSun.x * outdoor ) ) );
 
 	[branch]
