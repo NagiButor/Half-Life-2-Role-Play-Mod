@@ -1,0 +1,15 @@
+// Industrial daylight. Use --seconds 8, --story, --fpgi and --timed.
+// Two passes in reverse order keep the long yard views away from either end.
+// Leave clearance for the plate and paving below the player hull.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 8.61667;r_deferred_pcc 2;setpos -986 -1353 6;setang -3 0 0
+shot|setpos -988 -1353 6;setang -3 0 0;getpos;echo BENCH_idle
+shot|setpos -908 -1353 6;setang -3 0 0;getpos;echo BENCH_arch0
+shot,spin|setpos -219 -1227 6;setang -5 37 0;cl_weather_tour_spin_pitch -5;cl_weather_tour_spin_speed 18;getpos;echo BENCH_scale0
+shot|setpos 642 -1338 6;setang -6 7 0;getpos;echo BENCH_crane0
+shot,spin|setpos 108 -640 6;setang -8 22 0;cl_weather_tour_spin_pitch -8;cl_weather_tour_spin_speed 19;getpos;echo BENCH_road0
+shot|setpos 75 -137 6;setang -5 96 0;getpos;echo BENCH_yard0
+shot|setpos 77 -127 6;setang -5 96 0;getpos;echo BENCH_yard1
+shot,spin|setpos 108 -640 6;setang -8 22 0;cl_weather_tour_spin_pitch -8;cl_weather_tour_spin_speed 19;getpos;echo BENCH_road1
+shot|setpos 642 -1338 6;setang -6 7 0;getpos;echo BENCH_crane1
+shot,spin|setpos -219 -1227 6;setang -5 37 0;cl_weather_tour_spin_pitch -5;cl_weather_tour_spin_speed 18;getpos;echo BENCH_scale1
+shot|setpos -908 -1353 6;setang -3 0 0;getpos;echo BENCH_arch1

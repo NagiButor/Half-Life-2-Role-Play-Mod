@@ -77,3 +77,41 @@ canteen entry 11.86. The repeated exit to the square took 2.64. These
 sampled times include I/O and the recording overhead. They are useful
 for spotting slow loads. They do not compare a combined map with
 separate interiors.
+
+## Industrial frame test
+
+Run the [yard tour](../perf/meridian_c27_industrial.txt) on the same
+BSP, graph, time slots and GI grid as the playable campaign. Here
+`$game` is the staged renderer directory, `$kit` the preview's `hl2rpm`
+directory and `$lit` the matching lighting output. Use a new results
+folder. Stop movie recording and close the other client first.
+
+```powershell
+$perf = "hl2rpm_extras/tools/perf"
+python "$perf/meridian.py" c27_industrial --mod $mod --sdk $sdk --stage $game --story $kit --settings "$kit/cfg/meridian_960m.cfg" --bsp "$kit/maps/c27_industrial.bsp" --fpgi "$kit/maps/fpgi/c27_industrial.fpgi" --timed "$lit/c27_industrial" --mode deferred --scale 0.75 --hdr-level 2 --tour "$perf/meridian_c27_industrial.txt" --width 1920 --height 1080 --seconds 8 --frames --timing-only --out "$output/yard"
+```
+
+The December 29 run used the GTX 960M 2 GiB, BSP revision 117856,
+90° FOV, nine timed cubemap probes, 1440 × 810 temporal input and
+1920 × 1080 history. The sun was held at 08:37 under partial cloud.
+The log confirmed the five positions with an eye height of 70 units.
+`getpos` prints the view from the preceding step on this branch. The
+view can also be checked in the frame CSV.
+
+| Scene | Frames | Mean FPS | Higher of two p99s (ms) | Frames over 16.67 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Rail arch | 1053 | 105.26 | 12.77 | 0 |
+| Scale, pan | 878 | 87.86 | 22.96 | 11 |
+| Crane | 1068 | 106.86 | 13.49 | 6 |
+| Haul road, pan | 891 | 89.18 | 16.08 | 3 |
+| Upper yard | 1003 | 100.41 | 13.73 | 0 |
+
+For each pair, divide total frames by total seconds from `summary.json`
+`steps`. Sum `over60` there. These measured intervals exclude settling
+time and end before the next cut. The two intervals are about five seconds
+each. Across those intervals 20 of 4893 frames missed 60 Hz. For the full
+interval between cuts use `timeline` separately. Including settling time,
+56 of 8283 frames missed 60 Hz and the slowest rolling 60 frames ran at
+79 FPS. Both summaries omit the initial idle step. This run covers a
+repeatable daylight sequence. Travel stalls, rain and the stock Episode
+Two maps need separate measurements.
