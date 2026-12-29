@@ -51,7 +51,7 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
-def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6, square_ends=False):
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6, square_ends=False, riser=RISER):
     """Flight with a continuous stringer and player clip over the nosings."""
     if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
         raise ValueError("Unsafe stair dimensions")
@@ -62,7 +62,7 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     for i in range(count):
         a, b = sorted((start+i*run, start+(i+1)*run))
         z = z0+i*rise
-        m.trim(point(a, left, z-overlap), point(b, right, z+rise), sides(RISER, top=decking), 8)
+        m.trim(point(a, left, z-overlap), point(b, right, z+rise), sides(riser, top=decking), 8)
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
@@ -72,11 +72,16 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
             # End a stringer against a masonry landing with a vertical
             # cut. Keeping both arrises on the stair grid also prevents
             # hairline BSP cuts at the nosings of a long iron flight.
-            for i in range(0, count, 5):
-                j = min(count, i+5)
+            # At a half-unit rise six treads give integral end cuts.
+            # Keep the flange flush with the lower corner of each riser
+            # instead of shaving a diagonal sliver off every tread.
+            fractional = not rise.is_integer()
+            length, cap = (6, 0) if fractional else (5, 5)
+            for i in range(0, count, length):
+                j = min(count, i+length)
                 a, h = start+run*i, z0+rise*i
                 b, k = start+run*j, z0+rise*j
-                line = [(a, h-6), (b, k-6), (b, k+5), (a, h+5)]
+                line = [(a, h-6), (b, k-6), (b, k+cap), (a, h+cap)]
                 m.detail.append(m.prism(plane, line, v-2, v+2, IRON))
         else:
             m.girder(plane, (start, z0), (end, z1), v-2, v+2, 11, IRON)

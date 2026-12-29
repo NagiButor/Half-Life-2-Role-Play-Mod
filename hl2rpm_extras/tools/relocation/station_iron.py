@@ -785,6 +785,69 @@ def teller(m):
             m.beam((-15, -68, 112.5), (-15, 68, 112.5), 4.5, 2, X, EDGE, .45)
 
 
+def bridge_rail(m):
+    """Bent steel guard for one side of the two-flight road stair.
+
+    The sole plates sit on actual treads, not on the sloped player hull.
+    The two elbows of the level landing are continuous, leaving one post
+    at each junction. Keep the shoe centres five units in from the edge.
+    """
+    q = m.lod
+    n = (10, 7, 5)[q]
+    bend = (6, 3, 2)[q]
+
+    def level(y):
+        return .625*min(216, max(0, y)) + .625*min(216, max(0, y-308))
+
+    def tube(path, radius, material=IRON):
+        m.sweep(path, circle(radius, n), X, material)
+
+    def roll(h):
+        # Roll off over eight units either side of each tangent point.
+        a = curve([(0, u, level(u)+h) for u in (208, 213, 218, 224)], bend)
+        b = curve([(0, u, level(u)+h) for u in (300, 306, 311, 316)], bend)
+        return a+b
+
+    m.section("pipe")
+    run = [(0, -6, 0), (0, -6, 29)]
+    run += curve([(0, -6, 30), (0, -6, 36), (0, 0, 40), (0, 8, 45)], bend)
+    run += roll(40)
+    run += curve([(0, 516, 305), (0, 524, 310), (0, 534, 316), (0, 534, 303)], bend+1)
+    tube(run+[(0, 534, 270)], 1.55, EDGE)
+    tube([(0, -6, 17.25), *roll(21), (0, 534, 297.25)], 1.05)
+
+    m.section("standards")
+    # y, actual height of that tread at the anchorage. Keep the bases
+    # clear of the noses and land the two long feet over the support.
+    for y, height in ((-6, 0), (66, 45), (138, 90), (224, 135), (300, 135),
+                      (374, 180), (446, 225), (534, 270)):
+        if 0 < y < 524:
+            m.round((0, y, height), (0, y, level(y)+39.9), 1.23, X, IRON, n=n)
+        if q != 2:
+            m.box((0, y, height+.58), (7.5, 8, 1.16), EDGE, .63)
+            m.turn((0, y, height), [(1.14, 2.71), (2.5, 2.71), (3.3, 1.88),
+                                    (6.4, 1.88)], IRON, n=8 if not q else 6)
+        if q == 0:
+            for dx in (-2.54, 2.54):
+                for dy in (-2.65, 2.65):
+                    m.turn((dx, y+dy, height), [(1.14, .58), (1.79, .58)], EDGE, 6)
+            if 0 < y < 524:
+                m.turn((0, y, level(y)), [(18.4, 1.24), (19, 1.78), (23, 1.78),
+                                          (23.6, 1.24)], EDGE, 10)
+    if q == 2:
+        return
+    # The two brackets are cut from angle, bolted to the two supports.
+    # A folded flange in shadow under the landing meets the stringers.
+    m.section("bearing")
+    m.box((0, 262, 124.5), (10, 92, 9), IRON, .7)
+    m.box((0, 262, 119), (14, 94, 2), EDGE, .65)
+    for y in (229, 296):
+        m.box((0, y, 116.5), (12, 17, 3), IRON, .9)
+        if not q:
+            for side in (-1, 1):
+                for at in (y-5, y+5):
+                    m.round((side*5, at, 124.5), (side*6, at, 124.5), 1.28, Y, EDGE, 6)
+
 
 def create(folder, keys):
     bpy.ops.wm.read_factory_settings(use_empty=True)

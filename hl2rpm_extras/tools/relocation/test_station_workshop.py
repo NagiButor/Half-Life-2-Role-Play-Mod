@@ -167,6 +167,24 @@ class Workshop(unittest.TestCase):
             self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
 
 
+    def test_bridge_posts_and_clear_stair_width(self):
+        # The mounting points used in the Blender model are relative to
+        # the first riser. One pipe should return over the whole landing.
+        for x in square.VIADUCT_STAIRS:
+            m = District()
+            square.flyover_steps(m, x)
+            geom = '\n'.join(m.entities)
+            self.assertEqual(geom.count(foundry.path("bridge_rail")), 2)
+            for u in (x-52, x+52):
+                self.assertIn(f'"origin" "{u} -407 -42"', geom)
+            clips = [s for s in geom.split("solid\n") if '"tools/toolsclip"' in s]
+            self.assertEqual(len(clips), 10)
+            for s in clips:
+                edges = [float(q) for q in re.findall(r"\((-?[0-9.]+) ", s)]
+                self.assertTrue(edges)
+                self.assertGreaterEqual(min(abs(u-x) for u in edges), 50.5)
+            self.assertEqual(len([s for s in geom.split("solid\n") if CLIP in s]), 2)
+
     def test_passenger_deck_clearances(self):
         import west
         m = District()

@@ -400,6 +400,31 @@ def streets(m):
     substation(m, LANE, WALK)
 
 
+def flyover_steps(m, x):
+    """Steel flights. The bent rails carry across the intermediate landing."""
+    a, c = x-57, x+57
+    start, lower, upper = -407, -191, -99
+    mid = 93
+    for y, end, z, top in ((start, lower, WALK, mid), (upper, 117, mid, DECK)):
+        stairs(m, "y", y, end, a, c, z, top, 18, decking=GRID, outer=True,
+               square_ends=True, riser=OLD_METAL)
+    # The two support pairs terminate against the model's foot plates.
+    # The made-up deck sits on the long angle between those plates.
+    m.trim((a, lower, 87), (c, upper, mid), sides(STEEL, top=GRID))
+    for u in (a+5, c-5):
+        m.prop(casting("bridge_rail"), (u, start, WALK), solid=0)
+        for y in (-178, -111):
+            m.trim((u-4, y-4, WALK), (u+4, y+4, 73), STEEL)
+        # The walking hull follows the pipe. It stops at the top of the
+        # handrail and leaves the open structure clear to sight and shots.
+        for y0, y1, z0, z1 in ((-413, start, WALK, WALK), (start, lower, WALK, mid),
+                               (lower, upper, mid, mid), (upper, 117, mid, DECK),
+                               (117, 127, DECK, DECK)):
+            edge = [(y0, z0), (y1, z1), (y1, z1+42), (y0, z0+42)]
+            m.detail.append(m.prism("yz", edge, u-1.5, u+1.5, "tools/toolsclip"))
+    m.finish()
+
+
 def bridge(m):
     b, t = m.structural, m.trim
     # A post-war flyover carried traffic away from the tram interchange.
@@ -446,19 +471,7 @@ def bridge(m):
     # Both staircases rise from pedestrian refuges on the south side of
     # the viaduct. The side nearest the kiosk has a clear line to the door.
     for x in VIADUCT_STAIRS:
-        a, c = x-57, x+57
-        stairs(m, "y", -407, -191, a, c, WALK, 93, 18, decking=GRID, handrail=a+5, outer=True)
-        rail(m, "y", -407, -191, c-5, WALK+4, 97, 5, wood=False)
-        t((a, -191, 80), (c, -99, 93), GRID)
-        for u in (a+4, c-4):
-            t((u-4, -183, WALK), (u+4, -174, 83), STEEL)
-            t((u-4, -116, WALK), (u+4, -107, 83), STEEL)
-            rail(m, "y", -191, -99, u, 97, color=STEEL, wood=False)
-        stairs(m, "y", -99, 117, a, c, 93, DECK, 18, decking=GRID, handrail=a+5, outer=True)
-        rail(m, "y", -99, 117, c-5, 97, DECK+4, 5, wood=False)
-        for u in (a, c):
-            m.girder("yz", (-104, 62), (77, 186), u-4, u+4, 7, STEEL)
-        m.finish()
+        flyover_steps(m, x)
     for x in LAMPS:
         m.prop(NINE+"light_industrialbell01_on", (x, 277, 202), solid=0)
         m.lamp((x, 277, 137), WARM if x < 500 else PUBLIC, 132, 292)

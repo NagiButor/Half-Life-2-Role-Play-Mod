@@ -40,6 +40,7 @@ PROFILES = {
     "pier": ("concrete", (420, 830), True),
     "jamb": ("wood", (330, 710), False),
     "teller": ("wood", (460, 905), False),
+    "bridge_rail": ("metal", (585, 1340), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
