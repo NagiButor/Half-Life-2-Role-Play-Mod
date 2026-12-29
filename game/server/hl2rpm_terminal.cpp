@@ -75,21 +75,6 @@ static KeyValues *FindTermDef( const char *id )
 	return TermDefs()->FindKey( id );
 }
 
-// an entry by its path "2.1" (keys of nested "entries")
-static KeyValues *FindEntry( KeyValues *pDef, const char *path )
-{
-	if ( !pDef || !path || !path[0] )
-		return NULL;
-	CUtlStringList parts;
-	V_SplitString( path, ".", parts );
-	KeyValues *e = pDef;
-	for ( int i = 0; i < parts.Count() && e; i++ )
-	{
-		KeyValues *list = e->FindKey( "entries" );
-		e = list ? list->FindKey( parts[i] ) : NULL;
-	}
-	return e;
-}
 
 //-----------------------------------------------------------------------------
 // screens of the stock models (model space): center, angles of the screen normal, size
@@ -310,6 +295,47 @@ static void MarkOnce( const char *stateKey, const char *entry )
 	RPMState::Section( "terminals_once" )->SetInt( CFmtStr( "%s#%s", stateKey, entry ), 1 );
 }
 
+// Walk the same tree the window displays. A nested command is unavailable
+// if the parent has disappeared since the window was opened.
+static KeyValues *VisibleEntry( KeyValues *pDef, const char *path, const RPMLogic::Ctx_t &ctx,
+							   const char *stateKey, bool read )
+{
+	if ( !pDef || !path || !path[0] )
+		return NULL;
+	KeyValues *node = pDef;
+	const char *part = path;
+	for ( ;; )
+	{
+		const char *stop = Q_strstr( part, "." );
+		const int length = stop ? int( stop - part ) : Q_strlen( part );
+		KeyValues *list = node->FindKey( "entries" );
+		if ( !length || !list )
+			return NULL;
+		for ( node = list->GetFirstTrueSubKey(); node; node = node->GetNextTrueSubKey() )
+		{
+			const char *key = node->GetName();
+			if ( length == Q_strlen( key ) && !Q_strncmp( part, key, length ) )
+				break;
+		}
+		if ( !node )
+			return NULL;
+		KeyValues *conditions = node->FindKey( "conditions" );
+		if ( conditions && !RPMLogic::Check( conditions, ctx ) )
+			return NULL;
+		if ( !stop )
+			break;
+		part = stop + 1;
+	}
+	KeyValues *sub = node->FindKey( "entries" );
+	if ( sub && sub->GetFirstTrueSubKey() )
+		return NULL;
+	if ( read != ( RPMLogic::Localized( node, "text" )[0] != 0 ) )
+		return NULL;
+	if ( node->GetBool( "once" ) && UsedOnce( stateKey, path ) )
+		return NULL;
+	return node;
+}
+
 static void AddEntries( KeyValues *pOut, KeyValues *pList, const char *path, const RPMLogic::Ctx_t &ctx, const char *stateKey )
 {
 	if ( !pList )
@@ -469,6 +495,16 @@ CON_COMMAND( rpm_terminal_cmd, "HL2RPM (internal): rpm_terminal_cmd <token> hack
 		EndTermSession();
 		return;
 	}
+	// The reader can still be on screen when a save restores a different
+	// position, a mover carries the player away or the player dies.
+	Vector nearPoint;
+	pTerm->CollisionProp()->CalcNearestPoint( pPlayer->EyePosition(), &nearPoint );
+	const float reach = PLAYER_USE_RADIUS + 24.0f;
+	if ( !pPlayer->IsAlive() || pPlayer->EyePosition().DistToSqr( nearPoint ) > reach * reach )
+	{
+		EndTermSession();
+		return;
+	}
 	KeyValues *pDef = pTerm->Def();
 	char key[160];
 	TermStateKey( pTerm, key, sizeof( key ) );
@@ -503,20 +539,15 @@ CON_COMMAND( rpm_terminal_cmd, "HL2RPM (internal): rpm_terminal_cmd <token> hack
 		if ( LockStatus( pTerm, pPlayer, pDef, msg ) != TLOCK_OPEN )
 			return;
 		const char *id = args[3];
-		KeyValues *e = FindEntry( pDef, id );
-		if ( !e )
-			return;
 		RPMLogic::Ctx_t ctx;
 		ctx.pPlayer = pPlayer;
 		ctx.pSelf = pTerm;
-		KeyValues *c = e->FindKey( "conditions" );
-		if ( c && !RPMLogic::Check( c, ctx ) )
+		const bool bRead = !Q_stricmp( what, "read" );
+		KeyValues *e = VisibleEntry( pDef, id, ctx, key, bRead );
+		if ( !e )
 			return;
-		bool bRead = !Q_stricmp( what, "read" );
-		// a record runs its actions the first time it is read; a command every time (or once)
+		// Records stay readable, but their actions only run on the first visit.
 		if ( bRead && UsedOnce( key, CFmtStr( "%s#read", id ) ) )
-			return;
-		if ( e->GetBool( "once" ) && UsedOnce( key, id ) )
 			return;
 		if ( rpm_terminal_debug.GetBool() )
 			Msg( "[terminal] %s entry %s\n", what, id );

@@ -753,10 +753,11 @@ static void PaintFrame( int W, int H, int style, const TermColors_t &c, float no
 			surface()->DrawFilledRect( 0, y, W, y + 1 );
 		Fill( 0, 0, W, s_iCH + 10, c.bg2 );
 		Fill( 0, s_iCH + 10, W, 2, c.dim );
-		// moving scan bar
-		int sy = (int)( fmodf( now * 60.0f, (float)H + 80 ) ) - 40;
-		surface()->DrawSetColor( c.hi.r(), c.hi.g(), c.hi.b(), 14 );
-		surface()->DrawFilledRect( 0, sy, W, sy + 30 );
+		if ( !bActive )
+		{
+			int sy = (int)( fmodf( now * 60.0f, (float)H + 80 ) ) - 40;
+			Fill( 0, sy, W, 30, Color( c.hi.r(), c.hi.g(), c.hi.b(), 14 ) );
+		}
 		// corner brackets
 		surface()->DrawSetColor( c.dim );
 		int t = 3, L = 22;
@@ -786,17 +787,26 @@ static int PaintBanner( int W, int style, const TermColors_t &c, const char *tit
 {
 	int x = s_iCW, y = 6;
 	bool ru = TermRussian( lang );
+	const int cols = Max( 10, W / s_iCW - 2 );
 	if ( style == TSTYLE_COMBINE )
 	{
-		DrawU( x, y + 2, CFmtStr( "%s // %s", ru ? "СЕТЬ НАДЗОРА" : "OVERWATCH NET", title ), c.text );
+		const char *left = ru ? "СЕТЬ НАДЗОРА" : "OVERWATCH NET";
 		const char *right = ru ? "ДОСТУП: ГРАЖДАНСКИЙ" : "ACCESS: CIVIL";
-		if ( W / s_iCW >= 50 )
-			DrawU( W - s_iCW * ( ULen( right ) + 1 ), y + 2, right, c.dim );
-		return s_iCH + 22;
+		DrawU( x, y + 2, left, c.text, cols, s_hMono );
+		if ( ULen( left ) + ULen( right ) + 2 <= cols )
+			DrawU( W - s_iCW * ( ULen( right ) + 1 ), y + 2, right, c.dim, cols, s_hMono );
+		y += s_iCH + 13;
 	}
-	DrawU( x, y, ru ? "ТЕРМИНАЛ ГОРСЕТИ · ВЕРСИЯ 2.11" : "CITYNET TERMINAL - VERSION 2.11", c.text );
-	DrawU( x, y + s_iCH, title, c.text );
-	return y + s_iCH * 2 + 8;
+	else
+	{
+		DrawU( x, y, ru ? "ТЕРМИНАЛ ГОРСЕТИ · ВЕРСИЯ 2.11" : "CITYNET TERMINAL - VERSION 2.11", c.text, cols );
+		y += s_iCH;
+	}
+	CUtlVector<CUtlString> lines;
+	WrapText( title, cols, lines );
+	for ( int i = 0; i < lines.Count(); ++i, y += s_iCH )
+		DrawU( x, y, lines[i], c.text, cols, s_hMono );
+	return y + 4;
 }
 
 static void PaintIdle( C_RPMTerminal *t, int W, int H, float now )
@@ -827,30 +837,55 @@ static void PaintMenu( int W, int H, int y0, const TermColors_t &c, float now )
 	bool ru = TermRussian( Content()->GetString( "language" ) );
 	int total = n + ( s_T.path.Count() ? 1 : 0 );
 	s_T.sel = clamp( s_T.sel, 0, Max( 0, total - 1 ) );
-	int rowsFree = Max( 3, ( H - y - s_iCH * 3 ) / ( s_iCH + 2 ) );
-	int first = clamp( s_T.sel - rowsFree + 1, 0, Max( 0, total - rowsFree ) );
-	for ( int i = first; i < total && i < first + rowsFree; i++ )
-	{
-		KeyValues *e = i < n ? ListItem( list, i ) : NULL;
-		CUtlString label;
-		if ( e )
-			label.Format( "[%s]", e->GetString( "title" ) );
-		else
-			label = ru ? "[< Назад]" : "[< Back]";
-		int len = ULen( label );
-		bool bSel = i == s_T.sel;
-		if ( bSel )
-		{
-			Fill( x - 4, y - 1, len * s_iCW + 8, s_iCH, c.hi );
-			DrawU( x, y, label, c.hiText, 999, s_hMono, 0 );
-		}
-		else
-			DrawU( x, y, label, c.text );
-		AddHot( x - 4, y - 1, Max( len * s_iCW + 8, W / 2 ), s_iCH, e ? TH_ENTRY : TH_BACK, i );
-		y += s_iCH + 2;
-	}
+	// Measure whole choices. A tall Combine reader may have fewer than
+	// 32 columns. A wrapped action is still one keyboard and mouse target.
+	const int cols = Max( 10, W / s_iCW - 2 );
+	CUtlVector<CUtlString> result, lines;
 	if ( !s_T.message.IsEmpty() )
-		DrawU( x, H - s_iCH * 2 - 4, s_T.message, c.dim );
+		WrapText( s_T.message, cols, result );
+	const int infoRows = Min( 4, result.Count() );
+	const int infoY = H - ( infoRows + 1 ) * s_iCH - 10;
+	const int room = Max( s_iCH, infoY - y - 6 );
+	CUtlVector<int> start;
+	start.EnsureCapacity( total + 1 );
+	for ( int i = 0; i < total; ++i )
+	{
+		start.AddToTail( lines.Count() );
+		KeyValues *e = i < n ? ListItem( list, i ) : NULL;
+		if ( e )
+			WrapText( CFmtStr( "[%s]", e->GetString( "title" ) ), cols, lines );
+		else
+			lines.AddToTail( ru ? "[< Назад]" : "[< Back]" );
+	}
+	start.AddToTail( lines.Count() );
+	int first = 0;
+	const int gap = 4;
+	while ( first < s_T.sel &&
+		( start[s_T.sel + 1] - start[first] ) * s_iCH + ( s_T.sel - first ) * gap > room )
+		++first;
+	for ( int i = first; i < total; ++i )
+	{
+		const int h = ( start[i + 1] - start[i] ) * s_iCH;
+		if ( y + h > y0 + room )
+			break;
+		const bool selected = i == s_T.sel;
+		if ( selected )
+		{
+			Fill( x - 4, y - 1, W - 2 * x + 8, h, c.hi );
+			if ( Style() == TSTYLE_COMBINE )
+				Fill( 2, y - 1, 3, h, c.text );
+		}
+		AddHot( x - 4, y - 1, W - 2 * x + 8, h, i < n ? TH_ENTRY : TH_BACK, i );
+		for ( int line = start[i]; line < start[i + 1]; ++line, y += s_iCH )
+			DrawU( x, y, lines[line], selected ? c.hiText : c.text, cols, s_hMono );
+		y += gap;
+	}
+	if ( infoRows )
+	{
+		Fill( x, infoY - 4, W - 2 * x, 1, c.dim );
+		for ( int i = 0; i < infoRows; ++i )
+			DrawU( x, infoY + i * s_iCH, result[i], c.text, cols, s_hMono );
+	}
 	if ( fmodf( now, 1.0f ) < 0.5f )
 		DrawU( x, H - s_iCH - 4, ">_", c.text );
 }
@@ -866,8 +901,11 @@ static void PaintText( int W, int H, int y0, const TermColors_t &c, float now )
 		SetPage( PG_MENU );
 		return;
 	}
-	DrawU( x, y0, e->GetString( "title" ), c.text );
-	y0 += s_iCH + 6;
+	CUtlVector<CUtlString> title;
+	WrapText( e->GetString( "title" ), cols, title );
+	for ( int i = 0; i < title.Count(); ++i, y0 += s_iCH )
+		DrawU( x, y0, title[i], c.text, cols, s_hMono );
+	y0 += 6;
 	Fill( x, y0 - 3, W - 2 * x, 1, c.dim );
 	CUtlVector<CUtlString> lines;
 	WrapText( e->GetString( "text" ), cols, lines );
@@ -875,7 +913,7 @@ static void PaintText( int W, int H, int y0, const TermColors_t &c, float now )
 	s_T.maxScroll = Max( 0, lines.Count() - rows );
 	s_T.scroll = clamp( s_T.scroll, 0, s_T.maxScroll );
 	for ( int i = 0; i < rows && s_T.scroll + i < lines.Count(); i++ )
-		DrawU( x, y0 + i * s_iCH, lines[s_T.scroll + i], c.text );
+		DrawU( x, y0 + i * s_iCH, lines[s_T.scroll + i], c.text, cols, s_hMono );
 	int by = H - s_iCH - 6;
 	const char *back = ru ? "[< Назад]" : "[< Back]";
 	Fill( x - 4, by - 1, ULen( back ) * s_iCW + 8, s_iCH, c.hi );
@@ -967,11 +1005,21 @@ static void PaintActive( int W, int H, float now )
 	if ( !k || !t )
 		return;
 	int style = Style();
-	float flicker = 0.93f + 0.07f * sinf( now * 13.0f ) * sinf( now * 3.1f );
-	TermColors_t c = ColorsOf( style, flicker );
+	TermColors_t c = ColorsOf( style, 0.94f );
+	// A luminous rectangular selection blooms into thin dark glyphs.
+	// Give the selected reader row its own dark backing instead.
+	if ( style == TSTYLE_COMBINE && s_T.page != PG_HACK )
+	{
+		c.hi = Color( 11, 75, 88, 255 );
+		c.hiText = Color( 193, 244, 242, 255 );
+	}
 	s_T.hot.RemoveAll();
 	s_iReveal = 1 << 30;
 	PaintFrame( W, H, style, c, now, k->GetString( "title" ), true );
+	// The lower corners of a portrait Combine display sit behind a
+	// sloping metal rim. Keep the text and hit boxes above that lip.
+	if ( style == TSTYLE_COMBINE && H > W )
+		H -= 3 * s_iCH;
 	int y = PaintBanner( W, style, c, k->GetString( "title" ), k->GetString( "language" ) );
 	int x = s_iCW;
 	// the welcome text of the terminal (not over the word game)
@@ -981,7 +1029,7 @@ static void PaintActive( int W, int H, float now )
 		CUtlVector<CUtlString> lines;
 		WrapText( header, Max( 10, W / s_iCW - 2 ), lines );
 		for ( int i = 0; i < lines.Count() && i < 4; i++, y += s_iCH )
-			DrawU( x, y, lines[i], c.text );
+			DrawU( x, y, lines[i], c.dim, W / s_iCW - 2, s_hMono );
 	}
 	y += s_iCH / 2;
 	bool ru = TermRussian( k->GetString( "language" ) );
@@ -1449,18 +1497,36 @@ static void TermActivate()
 	}
 }
 
+// Documents and folders may remove themselves on read. Return to the
+// same line if it still exists, without pointing at a different action.
+static void ReturnToList( const char *id )
+{
+	SetPage( PG_MENU );
+	KeyValues *list = CurrentList();
+	int index = 0;
+	for ( KeyValues *e = list ? list->GetFirstTrueSubKey() : NULL; e; e = e->GetNextTrueSubKey(), ++index )
+	{
+		if ( !Q_strcmp( id, e->GetString( "id" ) ) )
+		{
+			s_T.sel = index;
+			break;
+		}
+	}
+}
+
 static void TermBack()
 {
 	if ( s_T.page == PG_TEXT )
 	{
-		SetPage( PG_MENU );
+		ReturnToList( s_T.textId );
 		SndMove();
 		return;
 	}
 	if ( s_T.page == PG_MENU && s_T.path.Count() )
 	{
+		CUtlString id = s_T.path.Tail();
 		s_T.path.RemoveMultipleFromTail( 1 );
-		SetPage( PG_MENU );
+		ReturnToList( id );
 		SndMove();
 		return;
 	}
@@ -1716,6 +1782,7 @@ static void OnContent( KeyValues *k )
 	if ( s_T.pContent )
 		s_T.pContent->deleteThis();
 	s_T.pContent = k;
+	s_T.hot.RemoveAll(); // an action may replace or reorder rows under the pointer
 	s_T.token = k->GetInt( "token" );
 	int lock = k->GetInt( "lock" );
 	const char *msg = k->GetString( "message" );

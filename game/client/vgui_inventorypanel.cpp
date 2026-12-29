@@ -2301,6 +2301,9 @@ static void __Cmd_Inventory_Request_Local(const CCommand &args)
 // HL2RPM (M6): notifications at the top left in the look of hl2rpm_ui.h - a black plate with a bar
 // of the accent color that flashes when it slides in, the kind above in small capitals
 // ("ПОДОБРАНО", "ЗАДАНИЕ"), shown as long as it takes to read the text (2.5-6 s)
+// The terminal owns the view until the camera has returned to the player.
+extern bool RPMTerminal_IsOpen();
+
 class CToastNotificationPanel : public Panel
 {
 public:
@@ -2348,7 +2351,7 @@ public:
         // Saves can arrive during a quest reward, or while the game is
         // paused. Keep the latest one without evicting a gameplay notice.
         m_SaveText = text;
-        m_SaveStart = Plat_FloatTime();
+        m_SaveStart = RPMTerminal_IsOpen() ? -1.0 : Plat_FloatTime();
         Wake();
     }
 
@@ -2357,7 +2360,7 @@ public:
         const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
         const char *msgIn = message ? message : "";
         ToastEntry e;
-        e.showTime = gpGlobals->realtime;
+        e.showTime = RPMTerminal_IsOpen() ? -1.0f : gpGlobals->realtime;
         // "PICKUP|<item>|<count>", "REWARD|<item>|<count>"
         if (!Q_strnicmp(msgIn, "REWARD|", 7) || !Q_strnicmp(msgIn, "PICKUP|", 7))
         {
@@ -2407,6 +2410,16 @@ public:
     {
         using namespace RPMUI;
         const float now = gpGlobals->realtime;
+        // Keep the transaction result on the monitor legible even on narrow
+        // displays. Start the reading time for arrivals in this session only
+        // after leaving it. Older alerts can still expire while we read.
+        if (RPMTerminal_IsOpen())
+            return;
+        for (int i = 0; i < m_Entries.Count(); ++i)
+            if (m_Entries[i].showTime < 0.0f)
+                m_Entries[i].showTime = now;
+        if (m_SaveStart < 0.0)
+            m_SaveStart = Plat_FloatTime();
         const float saveAge = m_SaveText.Length() ? (float)(Plat_FloatTime() - m_SaveStart) : 0.0f;
         if (m_SaveText.Length() && saveAge >= 2.6f)
             m_SaveText = "";
