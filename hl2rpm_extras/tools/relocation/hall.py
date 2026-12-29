@@ -74,16 +74,17 @@ def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=1
 
 
 def window(m, axis, half, y, *, street):
-    """Two sides of the same opening. Keep the etched stock mullions under
-    the actual castings, with an uninterrupted piece of glass in the fan."""
-    # A passenger sees the porch through the hall window. Street side
-    # smoked glazing obscures the separate interior cell beyond the wall.
-    mat = "glass/glasswindow008a" if street else "glass/glasswindow008d"
+    """One clear wired sheet, and a separate street-side distance fade.
+
+    The street sees the actual arcades at short range. At the far end of
+    the fade an opaque panel covers the entire rectangular portal, including
+    the door recess. The cast ironwork stays in front of both layers.
+    """
     side, sign = ("south", 1) if street else ("north", -1)
     bottom = 49 if axis else 32
     front = y-2 if street else y-22
     def pane(a, b, lo, hi, u, v, sx, sy):
-        tex = Surface(mat, u, v, (sx-sign*(a if street else b)/u) % 512,
+        tex = Surface("glass/glasswindow008d", u, v, (sx-sign*(a if street else b)/u) % 512,
                       (sy+hi/v) % 128)
         m.trim((a, front-(0 if street else 2), lo), (b, front+(2 if street else 0), hi),
                sides(**{side: tex}), 8)
@@ -93,12 +94,21 @@ def window(m, axis, half, y, *, street):
     m.trim((x0, front-(0 if street else 2), DATUM-4),
            (x1, front+(2 if street else 0), DATUM+2), IRON, 8)
     for a, b, n in ([(x0, x1, 6)] if axis else [(x0, -57, 2), (57, x1, 2)]):
-        # The old wired sheet also carried diagonal strips of tape. The
-        # smoked and clear versions of 008 share the actual 64 px lights.
-        # Set a separate sheet above and below the rail on the clear side.
-        for lo, hi in (((bottom, DATUM-4),) if street else ((bottom, 86), (86, DATUM-4))):
+        for lo, hi in ((bottom, 86), (86, DATUM-4)):
             pane(a, b, lo, hi, (b-a)/(64*n), (hi-lo)/128, 0, 0)
     m.prop(casting("fan"+str(half)), (axis, front, 0), 0 if street else 180, solid=0)
+    if street:
+        # The target brush must be separated from both the glass and
+        # the plane of the portal. Solidity 1 leaves the button in charge.
+        target = "ws_screen_"+("east" if axis > 0 else "west" if axis < 0 else "centre")
+        opaque = fit("glass/glasswindow008a", 384 if axis else 512, 128)
+        screen = m.brush((x0, y+8, bottom), (x1, y+10, 180),
+                         sides(south=opaque), 16)
+        m.entity("func_brush", targetname=target, solidity=1, disableshadows=1,
+                 children=[screen])
+        aperture = m.brush((x0, y+17, bottom), (x1, y+19, 180), "tools/toolsareaportal")
+        m.entity("func_areaportalwindow", target=target, PortalVersion=1,
+                 FadeStartDist=352, FadeDist=832, TranslucencyLimit=0, children=[aperture])
 
 
 def stone_flight(m, datum, left, right, *, side=0):
@@ -414,43 +424,55 @@ def waiting(m):
 
 
 def ticket_hall(m):
-    t = m.trim
     allocation(m)
     waiting(m)
-    # The sprung brackets are the same casting on each side of the hall.
+    arcade(m, FRONT)
+
+
+def arcade(m, entry, *, reveal=0):
+    """Shared roof loads and lamp positions, measured from the door leaf.
+
+    The hall on the opposite side of the glass has no collision or AI.
+    Leave space for the thicker external face on the square side.
+    """
+    t = m.trim
+    inner, near, far = entry+reveal, entry+168, entry+468
     for x in (-424, -168, 168, 424):
-        for y, yaw, side in ((-684, 180, -1), (-984, 0, 1)):
-            m.prop(casting("pier"), (x, y, 0), yaw)
+        for y, yaw, side in ((far, 180, -1), (near, 0, 1)):
+            m.prop(casting("pier"), (x, y, 0), yaw, solid=0 if reveal else 6)
             # Stock bearing at local y=-48, z=78..184. The pier provides
             # a 20 HU wide bed at +13 on its axis, the beam starts at 184.
             m.prop(POST+"ceiling_arch001a", (x, y+side*(13+48), 131), yaw, solid=0)
-        t((x-20, -1152, 184), (x+20, -552, 202), STONE)
-        t((x-19, -1152, 23), (x+19, -1133, 164), STONE)
-        t((x-23, -1152, 0), (x+23, -1129, 23), RUBBLE)
-        t((x-24, -1152, 164), (x+24, -1128, 184), STONE)
-    for y in (-684, -984):
+        t((x-20, inner, 184), (x+20, entry+600, 202), STONE)
+        t((x-19, inner, 23), (x+19, inner+19, 164), STONE)
+        t((x-23, inner, 0), (x+23, inner+23, 23), RUBBLE)
+        t((x-24, inner, 164), (x+24, inner+24, 184), STONE)
+    for y in (far, near):
         for a, c in ((-560, -444), (-404, -188), (-148, 148), (188, 404), (444, 560)):
             t((a, y-10, 188), (c, y+10, 202), STONE)
             t((a, y-14, 182), (c, y+14, 188), CORNICE)
         m.finish()
-    # The central light line terminates at a suspended double-sided frame.
-    # Each pane gives the direction from its own approach.
+    # One directional plate per approach. No outbound lettering is
+    # visible through the windows to a passenger still in the street.
     for x in (-53, 53):
-        t((x-1, -985, 153.5), (x+1, -982, 182), STEEL)
-    enamel(m, "exit", (0, -981, 137), "north", 137, 33, thickness=6)
-    enamel(m, "platforms", (0, -989, 137), "south", 137, 33, thickness=2)
+        t((x-1, near-1, 153.5), (x+1, near+2, 182), STEEL)
+    if not reveal:
+        enamel(m, "exit", (0, near+3, 137), "north", 137, 33, thickness=6)
+    else:
+        t((-68.5, near-3, 120.5), (68.5, near+3, 153.5), NAVY)
+    enamel(m, "platforms", (0, near-5, 137), "south", 137, 33, thickness=2)
+    y = entry+318
     for x in (-294, 0, 294):
-        t((x-5, -838, 178), (x+5, -830, 202), STEEL)
-        m.prop("props_c17/light_industrialbell01_on", (x, -834, 178), solid=0)
+        t((x-5, y-4, 178), (x+5, y+4, 202), STEEL)
+        m.prop("props_c17/light_industrialbell01_on", (x, y, 178), solid=0)
         if x:
-            m.lamp((x, -834, 129), (255, 210, 160), 140, 288)
+            m.lamp((x, y, 129), (255, 210, 160), 140, 288)
         else:
-            m.lamp((0, -834, 129), NEUTRAL, 106, 251)
+            m.lamp((0, y, 129), NEUTRAL, 106, 251)
     for x in (-293, 293):
-        m.prop("props_c17/light_domelight02_on", (x, -613, 202), solid=0)
-        m.lamp((x, -618, 155), WARM, 95, 246)
+        m.prop("props_c17/light_domelight02_on", (x, entry+539, 202), solid=0)
+        m.lamp((x, entry+534, 155), WARM, 95, 246)
     for x in (-115, 115):
-        m.prop("props_c17/light_cagelight01_on", (x, -1144, 104), 90, solid=0)
-        m.lamp((x, -1089, 103), PUBLIC, 80, 187)
-
+        m.prop("props_c17/light_cagelight01_on", (x, inner+8, 104), 90, solid=0)
+        m.lamp((x, inner+63, 103), PUBLIC, 80, 187)
     m.finish()

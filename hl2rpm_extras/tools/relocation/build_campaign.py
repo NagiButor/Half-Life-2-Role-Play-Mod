@@ -153,6 +153,8 @@ def compile_map(key, folder, sdk, game, quality, threads):
             raise RuntimeError("No portals. Check the pointfile before running visibility.")
     if "apron" in castings:
         report["frontage_hdr"] = foundry.inspect_frontage(bsp, STEP)
+        from surface_check import Map
+        report["booking_hall_visibility"] = foundry.inspect_arcade(Map(bsp))
     pack_local(bsp, report, binpath, game, env)
     report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
     record.write_text(json.dumps(report, indent=2), encoding="utf-8")

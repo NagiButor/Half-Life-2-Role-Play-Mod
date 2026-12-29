@@ -141,6 +141,55 @@ def studio(folder, key, game, bindir, env):
     print(root, high, mid, low, "vertices", "hull" if solid else "detail", flush=True)
 
 
+def inspect_arcade(bsp):
+    """The closed panels must really isolate one room from the street.
+
+    VBSP removes the portal brush models. Match the three numbered controls
+    with the two directional records for each opening in the area lump.
+    """
+    import re
+
+    blocks = [dict(re.findall(r'"([^"]*)"\s*"([^"]*)"', block))
+              for block in bytes(bsp.read(0)).decode("latin1").split("}")]
+    windows = {}
+    for side in ("west", "centre", "east"):
+        name = "ws_screen_"+side
+        panels = [e for e in blocks if e.get("targetname") == name]
+        gates = [e for e in blocks if e.get("target") == name and
+                 e.get("classname") == "func_areaportalwindow"]
+        if (len(panels) != 1 or len(gates) != 1 or panels[0].get("solidity") != "1"
+                or panels[0].get("classname") != "func_brush"
+                or not panels[0].get("model", "").startswith("*")):
+            raise ValueError(f"Missing or obstructed window {name}")
+        gate = gates[0]
+        number = int(gate.get("portalnumber", 0))
+        if (number <= 0 or number in windows or float(gate["TranslucencyLimit"]) != 0
+                or not 0 < float(gate["FadeStartDist"]) < float(gate["FadeDist"])):
+            raise ValueError(f"Invalid fade or portal number for {name}")
+        windows[number] = side
+
+    areas = list(bsp.rows(20, "2i"))
+    portals = list(bsp.rows(21, "4Hi"))
+    points = len(bsp.read(41)) // 12
+    pairs = {number: [] for number in windows}
+    for area, (count, offset) in enumerate(areas):
+        for number, other, start, size, plane in portals[offset:offset+count]:
+            if number not in pairs:
+                continue
+            if (area == other or not 0 < other < len(areas) or not area
+                    or size < 3 or start+size > points):
+                raise ValueError(f"Bad opening for {windows[number]}")
+            pairs[number].append((area, other))
+    rooms = set()
+    for num, edges in pairs.items():
+        if len(edges) != 2 or edges[0] != edges[1][::-1]:
+            raise ValueError(f"Unsealed window at {windows[num]}")
+        rooms.update(edges[0])
+    if len(rooms) != 2:
+        raise ValueError("The three windows do not serve the same two areas")
+    return {"areas": sorted(rooms), "panels": list(windows.values())}
+
+
 def inspect_frontage(path, approach):
     """Detect a solid proxy shadow across a daylight window or door."""
     from statistics import median

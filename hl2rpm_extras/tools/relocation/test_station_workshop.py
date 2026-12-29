@@ -59,6 +59,38 @@ class Workshop(unittest.TestCase):
             for flag in ('-StaticPropPolys', '-StaticPropLighting'):
                 self.assertIn(flag, flags)
 
+    def test_window_visibility(self):
+        from surface_check import Map
+        from unittest.mock import MagicMock
+        # Retain the generator's actual targets and the panel pairing.
+        m, _ = buildings()
+        count = 0
+        entities = []
+        for e in m.entities:
+            if '"classname" "func_areaportalwindow"' in e:
+                count += 1
+                e = e.replace('entity\n{', 'entity\n{\n"portalnumber" "' + str(count) + '"')
+            if '"classname" "func_brush"' in e and 'ws_screen_' in e:
+                e = e.replace('entity\n{', 'entity\n{\n"model" "*' + str(count+1) + '"')
+            if 'ws_screen_' not in e:
+                continue
+            # BSP entity blocks have no nested VMF solid/side keys.
+            entities.append(e.split("solid\n")[0]+"\n}\n")
+        self.assertEqual(count, 3)
+        data = [b"".join(e.encode() for e in entities), bytes(24*12)]
+        bsp = MagicMock(spec=Map)
+        bsp.read.side_effect = lambda i: data[0 if i == 0 else 1]
+        areas = [(0, 0), (3, 0), (3, 3)]
+        portals = [(i+1, other, i*4, 4, 0) for other in (2, 1) for i in range(3)]
+        bsp.rows.side_effect = lambda i, fmt: iter(areas if i == 20 else portals)
+        self.assertEqual(foundry.inspect_arcade(bsp)["areas"], [1, 2])
+        portals[-1] = (3, 1, 0, 0, 0)
+        with self.assertRaisesRegex(ValueError, "Bad opening"):
+            foundry.inspect_arcade(bsp)
+        portals[-1] = (17, 1, 0, 4, 0)
+        with self.assertRaisesRegex(ValueError, "Unsealed"):
+            foundry.inspect_arcade(bsp)
+
     def test_black_proxy_shadow_fails_gate(self):
         from types import SimpleNamespace as Face
         from surface_check import Map
