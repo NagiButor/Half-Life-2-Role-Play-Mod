@@ -66,11 +66,13 @@ def basin(m):
             b((1432, lo, BANK-12), (1576, lo+10, BANK), surface, 24)
         lo, hi = segment(sign, EDGE-4, EDGE+13)
         t((-2096, lo, LOW-18), (2096, hi, LOW+1), GRANITE)
-        lo, hi = segment(sign, BANK_EDGE-5, BANK_EDGE)
+        lo, hi = segment(sign, BANK_EDGE-5, BANK_EDGE+9)
         lip0, lip1 = segment(sign, BANK_EDGE-7, BANK_EDGE+25)
         # The coping follows the upper bank. A break over the intake
-        # leaves head room for the lintel over its door.
-        for x0, x1 in ([(-2152, 1432), (1576, 2152)] if sign > 0 else [(-2152, 2152)]):
+        # ends at the stone jambs (1433..1575). The shallow tail beds
+        # inside masonry so VBSP won't bisect the diagonal stair webs
+        # with the back of the coping on the structural bank plane.
+        for x0, x1 in ([(-2152, 1433), (1575, 2152)] if sign > 0 else [(-2152, 2152)]):
             t((x0, lo, BANK-26), (x1, hi, BANK-9), ASHLAR)
             t((x0, lip0, BANK-9), (x1, lip1, BANK+1.5), STONE)
         lo, hi = segment(sign, 472, 480)

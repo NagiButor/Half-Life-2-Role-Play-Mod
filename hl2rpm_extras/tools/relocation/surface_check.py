@@ -43,6 +43,32 @@ class Face:
                 dot(self.uv[4:7], point)+self.uv[7])
 
 
+def slivers(faces):
+    """Find edges clipped down to a line by BSP subdivision, before lighting.
+
+    A collapsed winding can have many long edges. A test of vertex count
+    or shortest edge alone misses it. Use the signed area in the dominant
+    plane, relative to a local origin to avoid cancellation far from zero.
+    """
+    issues = []
+    for face in faces:
+        verts = face.verts
+        k = max(range(3), key=lambda i: abs(face.normal[i]))
+        a, b = (k+1) % 3, (k+2) % 3
+        first = verts[0]
+        twice = sum((p[a]-first[a])*(q[b]-first[b]) - (p[b]-first[b])*(q[a]-first[a])
+                    for p, q in zip(verts[1:], verts[2:]))
+        area = abs(twice / (2*face.normal[k]))
+        if area >= .1:
+            continue
+        ranges = [(min(axis), max(axis)) for axis in zip(*verts)]
+        if area and area >= .001 * max(hi-lo for lo, hi in ranges):
+            continue
+        issues.append(dict(face=face.describe(), area=round(area, 7),
+                           at=[round((a+b)*.5, 3) for a, b in ranges]))
+    return issues
+
+
 class Map:
     def __init__(self, path: Path):
         self.path = path
@@ -280,10 +306,13 @@ def report(path, hdr=True, gap=.26):
     issues = audit(faces, gap)
     counts = Counter(c["kind"] for c in issues)
     panels = panel_bleed(faces)
+    collapsed = slivers(faces)
+    if collapsed:
+        counts["sliver"] = len(collapsed)
     if panels:
         counts["panel_margin"] = len(panels)
     print(path.name, len(faces), "faces", dict(counts), flush=True)
-    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues, panels=panels)
+    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues, panels=panels, slivers=collapsed)
 
 
 if __name__ == "__main__":

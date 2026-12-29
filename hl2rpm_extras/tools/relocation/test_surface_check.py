@@ -6,10 +6,19 @@ from tempfile import TemporaryDirectory
 import unittest
 from importlib.util import find_spec
 
-from surface_check import Face, Map, audit
+from surface_check import Face, Map, audit, slivers
 
 
 class BakedSamples(unittest.TestCase):
+    def test_collapsed_winding_with_long_edges(self):
+        def test_strip(i, width, reverse=False):
+            verts = [(6000+x, -478, (x*4/7)+z)
+                     for x, z in ((0, 0), (14, 0), (36, 0), (36, width), (14, width), (0, width))]
+            return Face(i, "world", "stringer", (0, -1, 0), 478, verts[::-1] if reverse else verts, (), ())
+        bad = slivers([test_strip(1, .0003), test_strip(2, .5), test_strip(3, 0, True)])
+        self.assertEqual([entry["face"][0] for entry in bad], [1, 3])
+        self.assertAlmostEqual(bad[0]["area"], .0108)
+
     def test_flat_and_bump_lighting(self):
         m = Map.__new__(Map)
         m.path = "synthetic.bsp"

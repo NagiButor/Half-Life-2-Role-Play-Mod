@@ -225,21 +225,22 @@ def issue(m):
 
 def wet_bay(m):
     # The cast iron mains start high up on the west wall and drop
-    # into the two machines. Keep the long drainage trench walkable.
+    # over the dryers. Clear the diagonal ties under the roof beam
+    # and leave the long drainage trench walkable.
     t = m.trim
     for y in (-56, 87, 230):
         m.prop(SHOP+"laundry_dryer001", (-582, y, 60.7))
         t((-620, y-36, 0), (-548, y+36, 4), BASE)
-        t((-615, y-5, 94), (-605, y+5, 169), ZINC)
-        t((-619, y-9, 141), (-600, y+9, 146), IRON)
+        t((-593, y-5, 94), (-583, y+5, 169), ZINC)
+        t((-597, y-9, 141), (-579, y+9, 146), IRON)
     for h, colour in ((171, STEEL), (151, ZINC)):
-        pipe(m, "y", -151, 624, -610, h, 6, colour, (-110, 114, 392, 557))
+        pipe(m, "y", -151, 624, -588, h, 6, colour, (-110, 114, 392, 557))
     for y in (10, 183):
         t((-385, y-54, 0), (-285, y+54, 7), BASE)
         t((-377, y-52, 7), (-293, y+52, 9), TRIM)
         m.prop(SHOP+"laundry_washer001a", (-335, y, 44), 180)
         t((-297, y-6, 57), (-287, y+6, 151), ZINC)
-        pipe(m, "x", -615, -288, y, 151, 5, ZINC, (-533, -299))
+        pipe(m, "x", -591, -288, y, 151, 5, ZINC, (-533, -299))
         m.prop("props_pipes/valve003", (-293, y, 91), angles=(90, 180, 0), solid=0)
     # Recessed channel with transverse grates. Their slots are actually
     # above a dark bed so the drain holds up at a grazing angle.
@@ -298,7 +299,7 @@ def roller(m):
     t((86, 192, 13), (153, 194, 61), OLD)
     t((87, 194, 20), (152, 195, 24), NAVY)
     t((25, 126, 10), (33, 134, 174), STEEL)
-    pipe(m, "x", -614, 30, 130, 173, 4, STEEL, (-492, -90, 20))
+    pipe(m, "x", -591, 30, 130, 173, 4, STEEL, (-492, -90, 20))
     m.prop("props_pipes/valve001", (28, 132, 72), 90, solid=0)
     # One simple convex player hull around the teeth. Retain the open
     # sight lines above both belts, including the sign on the other side.

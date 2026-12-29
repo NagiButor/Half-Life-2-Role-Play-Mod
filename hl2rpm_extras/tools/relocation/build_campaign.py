@@ -151,6 +151,13 @@ def compile_map(key, folder, sdk, game, quality, threads):
             raise RuntimeError("No current BSP")
         if tool == "vbsp" and not vmf.with_suffix(".prt").is_file():
             raise RuntimeError("No portals. Check the pointfile before running visibility.")
+        if tool == "vbsp":
+            # Show where clipping collapsed a polygon while we still have
+            # the source face IDs. VRAD only gives a count after baking.
+            from surface_check import Map, slivers
+            collapsed = slivers(Map(bsp).faces())
+            if collapsed:
+                raise RuntimeError(f"{key}: {len(collapsed)} collapsed windings. Check brush joints: {collapsed[:8]}")
     if "apron" in castings:
         report["frontage_hdr"] = foundry.inspect_frontage(bsp, STEP)
         from surface_check import Map
