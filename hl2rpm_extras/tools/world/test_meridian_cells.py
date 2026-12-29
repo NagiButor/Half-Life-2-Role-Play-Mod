@@ -41,6 +41,25 @@ class MeridianCells(unittest.TestCase):
         for axis, a, b in zip("xy", route["at"], route["arrive"]):
             self.assertIn(f'"d{axis}" "{b-a}"', text)
 
+    def test_recurring_service_has_no_one_shot_deadline(self):
+        ride = self.mail()
+        del ride["departure"]
+        ride.update(interval=120, first=20)
+        self.layout["services"] = [ride]
+        text = manifest(project(self.layout), False)
+        self.assertIn('"interval" "120"', text)
+        self.assertIn('"first" "20"', text)
+        self.assertNotIn('"departure"', text)
+        for bad in (dict(interval=0), dict(interval=95), dict(interval=True), dict(first=-1),
+                    dict(first=120), dict(first=1.5), dict(departure="due"), dict(interval=2880)):
+            self.layout["services"] = [{**ride, **bad}]
+            with self.assertRaises(ValueError):
+                project(self.layout)
+        for missing in ("interval", "first"):
+            self.layout["services"] = [{k: v for k, v in ride.items() if k != missing}]
+            with self.assertRaises(ValueError):
+                project(self.layout)
+
     def test_reject_invalid_service_and_reserved_door(self):
         for bad in ({"from": "missing"}, {"to": "square"}, {"departure": ""},
                     {"ticket": 'bad"key'}, {"minutes": 0}, {"minutes": 1441},

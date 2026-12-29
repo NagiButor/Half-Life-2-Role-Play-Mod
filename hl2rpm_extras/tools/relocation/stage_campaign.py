@@ -127,7 +127,8 @@ def check_routes(maps, catalog):
             for e in routes:
                 row = next(r for r in rows if r.name == e["landmark"])
                 dx, dy = (b-a for a, b in zip(e["at"], e["arrive"]))
-                fields = [(k, str(e[k])) for k in ("ticket", "departure", "minutes")]
+                times = ("interval", "first") if "interval" in e else ("departure",)
+                fields = [(k, str(e[k])) for k in ("ticket", *times, "minutes")]
                 fields.extend([("dx", str(dx)), ("dy", str(dy))])
                 if list(row.blocks()) or sorted((r.name, r.value) for r in row.values()) != sorted(fields):
                     raise ValueError(f"Stale service {row.name} on {name}")

@@ -3885,16 +3885,15 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	int arrival = 0;
 	if ( service.minutes )
 	{
-		const int due = RPMState::GetVar( service.departure );
+		const int due = service.interval ? 0 : RPMState::GetVar( service.departure );
 		const double now = RPMState::GameHours() * 60.0 + 0.0001;
 		float hours;
-		if ( !RPMState::GetFlag( service.ticket ) || !WorldClock_GetHours( hours ) ||
-			due <= now || due > now + 1440.0 || due > INT_MAX - service.minutes )
+		arrival = service.Arrival( now, due );
+		if ( !arrival || !RPMState::GetFlag( service.ticket ) || !WorldClock_GetHours( hours ) )
 		{
 			Warning( "[meridian] Service %s unavailable or already departed\n", pszLandmarkName );
 			return false;
 		}
-		arrival = due + service.minutes;
 	}
 
 	HL2RPMSavePhysics::ForceDropPlayerCarriedObjects();

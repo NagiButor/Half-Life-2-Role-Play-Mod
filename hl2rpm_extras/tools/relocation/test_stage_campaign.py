@@ -83,6 +83,17 @@ class PlaythroughTest(unittest.TestCase):
                 for new in ("", field+"\n"+field, field[:-1]+"1\""):
                     with self.assertRaises(ValueError):
                         check_routes(maps, catalog.replace(field, new))
+            service = world["links"]["d_ride_test"]
+            del service["departure"]
+            service.update(interval=120, first=80)
+            repeated = manifest(world, False)
+            check_routes(maps, repeated)
+            with self.assertRaises(ValueError):
+                check_routes(maps, catalog)
+            for field in ('"first" "80"', '"interval" "120"'):
+                self.assertIn(field, repeated)
+                with self.assertRaises(ValueError):
+                    check_routes(maps, repeated.replace(field, ""))
 
     def test_each_house_door_needs_both_maps_and_both_directions(self):
         world = atlas()

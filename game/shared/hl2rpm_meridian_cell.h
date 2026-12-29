@@ -6,13 +6,14 @@
 
 #include "filesystem.h"
 #include "tier1/KeyValues.h"
+#include "hl2rpm_timetable.h"
 
 // A one-way vehicle may use two different global endpoints. The
 // destination still needs a reciprocal link for save/restore validation.
 // Only the boarding map declares the fare and timetable.
-struct MeridianService
+struct MeridianService : public MeridianTimetable
 {
-	MeridianService() : minutes( 0 ), offset( 0, 0 )
+	MeridianService() : offset( 0, 0 )
 	{
 		ticket[0] = departure[0] = 0;
 	}
@@ -25,18 +26,22 @@ struct MeridianService
 			return false;
 		const char *pass = row->GetString( "ticket" );
 		const char *when = row->GetString( "departure" );
-		const int duration = row->GetInt( "minutes" );
-		if ( !*pass || !*when || V_strlen( pass ) >= sizeof( ticket ) ||
-			V_strlen( when ) >= sizeof( departure ) || duration < 1 || duration > 1440 )
+		const bool repeat = row->FindKey( "interval" ) != NULL;
+		if ( repeat != ( row->FindKey( "first" ) != NULL ) ||
+			repeat == ( row->FindKey( "departure" ) != NULL ) )
+			return false;
+		minutes = row->GetInt( "minutes" );
+		interval = row->GetInt( "interval" );
+		first = row->GetInt( "first" );
+		if ( !*pass || ( repeat ? interval <= 0 : !*when ) ||
+			V_strlen( pass ) >= sizeof( ticket ) || V_strlen( when ) >= sizeof( departure ) || !Valid() )
 			return false;
 		V_strncpy( ticket, pass, sizeof( ticket ) );
 		V_strncpy( departure, when, sizeof( departure ) );
-		minutes = duration;
 		offset.Init( float( row->GetInt( "dx" ) ), float( row->GetInt( "dy" ) ) );
 		return true;
 	}
 
-	int minutes;
 	char ticket[32], departure[32];
 	Vector2D offset;
 };

@@ -146,8 +146,15 @@ def project(layout: dict) -> dict:
         end, floor_b = stop(b, "arrive_hu")
         connect(key, a, b, start, "ride", destination=end)
         links[key].update(arrive=end, floor={a: floor_a, b: floor_b},
-                          ticket=symbol(service["ticket"]), departure=symbol(service["departure"]),
-                          minutes=minutes)
+                          ticket=symbol(service["ticket"]), minutes=minutes)
+        if "interval" in service or "first" in service:
+            period, phase = service.get("interval"), service.get("first")
+            if ("departure" in service or type(period) is not int or not 1 <= period <= 1440
+                    or 1440 % period or type(phase) is not int or not 0 <= phase < period):
+                raise ValueError(f"Invalid repeating timetable for {key}")
+            links[key].update(interval=period, first=phase)
+        else:
+            links[key]["departure"] = symbol(service.get("departure"))
     return dict(version=1, hu_per_m=units, coordinate_limit=limit, cells=cells, links=links)
 
 
@@ -174,9 +181,10 @@ def manifest(world: dict, include_demo: bool) -> str:
                 for edge in departures:
                     dx, dy = (to - start for to, start in zip(edge["arrive"], edge["at"]))
                     rows.extend([f'\t\t\t"{edge["landmark"]}"', '\t\t\t{',
-                                 f'\t\t\t\t"ticket" "{edge["ticket"]}"',
-                                 f'\t\t\t\t"departure" "{edge["departure"]}"',
-                                 f'\t\t\t\t"minutes" "{edge["minutes"]}"',
+                                 f'\t\t\t\t"ticket" "{edge["ticket"]}"'])
+                    times = ("interval", "first") if "interval" in edge else ("departure",)
+                    rows.extend(f'\t\t\t\t"{k}" "{edge[k]}"' for k in times)
+                    rows.extend([f'\t\t\t\t"minutes" "{edge["minutes"]}"',
                                  f'\t\t\t\t"dx" "{dx}"',
                                  f'\t\t\t\t"dy" "{dy}"', '\t\t\t}'])
                 rows.append('\t\t}')
