@@ -22,7 +22,6 @@
 #include "hl2rpm_ui.h"
 #include "hl2rpm_items.h"
 #include "hl2rpm_prompt.h"
-#include <vgui_controls/Panel.h>
 #include <vgui/ISurface.h>
 #include <vgui/IScheme.h>
 #include "tier1/fmtstr.h"
@@ -152,7 +151,7 @@ public:
 		float a = Alpha();
 		int sw, sh;
 		GetSize( sw, sh );
-		const int cx = sw / 2, top = sh / 2 + Sc( 46 );
+		const bool talk = s.verb == PV_TALK;
 
 		// the key bound to +use
 		const char *bind = engine->Key_LookupBinding( "+use" );
@@ -209,7 +208,7 @@ public:
 		int w2 = line2.Length() ? TextWidth( F_TEXT, line2 ) + ( weight.Length() ? TextWidth( F_SMALL, weight ) + Sc( 14 ) : 0 ) : 0;
 		int w3 = line3.Length() ? TextWidth( F_SMALL, line3 ) : 0;
 		const int maxText = Max( 1, sw - Sc( 96 ) );
-		const bool wrap = decision && w2 > maxText;
+		const bool wrap = ( decision || talk ) && w2 > maxText;
 		if ( wrap )
 			w2 = maxText;
 		int boxW = Max( w1, Max( w2, w3 ) ) + Sc( 36 );
@@ -217,7 +216,12 @@ public:
 		if ( wrap )
 			hText = WrapHeight( F_TEXT, w2, line2 );
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
-		int bx = cx - boxW / 2;
+		// Talk can stay active when the player looks down at a counter.
+		// Keep a single steady anchor clear of the speaker's face and
+		// the work surface. Other prompts stay near the item being used.
+		const int cx = talk ? Min( sw / 2 + Sc( 148 ) + boxW / 2, sw - Sc( 24 ) - boxW / 2 ) : sw / 2;
+		const int top = talk ? Max( Sc( 16 ), sh / 3 - boxH / 2 ) : sh / 2 + Sc( 46 );
+		const int bx = cx - boxW / 2;
 		// The key and verb are pale yellow, often over a sunlit shirt or
 		// a metal wagon. Keep a dark backing for ordinary interactions too.
 		Plate( bx, top, boxW, boxH, (int)( ( decision ? 212 : 198 ) * a ), Sc( 7 ) );
