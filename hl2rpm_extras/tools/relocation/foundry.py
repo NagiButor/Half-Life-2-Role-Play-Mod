@@ -25,6 +25,7 @@ SURFACES = {
     "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
     "enamel": ("models/props_c17/handrailmetal002a", "metal"),
     "newsprint": ("models/props_c17/paper01", "paper"),
+    "dressing": ("metal/metalwall086a", "cloth"),
 }
 PROFILES = {
     "porch": ("metal", (480, 1100), True),
@@ -46,6 +47,9 @@ PROFILES = {
     "parcel_light": ("metal", (508, 1150), False),
     "viaduct_bow": ("metal", (586, 1370), False),
     "bridge_vent": ("metal", (492, 1080), False),
+    "winding_gear": ("metal", (330, 595), False),
+    "dressing_case": ("metal", (236, 395), False),
+    "field_tray": ("metal", (246, 414), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -72,8 +76,10 @@ def files(keys):
     for key in keys:
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
+    exclusive = {"newsprint": ("sorting_frame", "field_tray"),
+                 "dressing": ("dressing_case", "field_tray")}
     for name in SURFACES:
-        if name != "newsprint" or "sorting_frame" in keys:
+        if name not in exclusive or any(owner in keys for owner in exclusive[name]):
             yield "materials/" + PREFIX + name + ".vmt"
 
 

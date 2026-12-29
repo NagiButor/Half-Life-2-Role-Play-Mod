@@ -1544,7 +1544,10 @@ def winding_room(p):
     # purchase elsewhere must not mark this particular first-aid box looted.
     event(p, "sq_used_kit", "use", journal("Empty. Only the gauze is left."),
           target="sq_bandage", where=SQUARE, needs=[is_set("sq_vial")], once=False)
+    event(p, "sq_dressing_tray", "map_enter", fire("sq_cover", "Open"),
+          where=SQUARE, once=False, needs=[is_set("sq_vial")])
     event(p, "sq_last_vial", "confirm_use", give("item_healthvial"), flag("sq_vial"),
+          fire("sq_cover", "Open"),
           target="sq_bandage", where=SQUARE, needs=[is_set("sq_vial", False)],
           prompt="One sealed vial under a roll of gauze. Take it?")
 

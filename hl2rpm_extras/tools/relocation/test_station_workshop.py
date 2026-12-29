@@ -69,6 +69,8 @@ class Workshop(unittest.TestCase):
                         self.assertEqual(foundry.PREFIX+key+part in pak, key in keys)
                     self.assertEqual(foundry.PREFIX+key+'.phy' in pak, key in keys and blocks)
                 self.assertEqual('materials/'+foundry.ROSE+'.vmt' in pak, 'apron' in keys)
+                self.assertEqual('materials/'+foundry.PREFIX+'dressing.vmt' in pak,
+                                 'dressing_case' in keys)
         self.assertEqual(list(foundry.files([])), [])
         with self.assertRaises(KeyError):
             foundry.path('unregistered')
@@ -275,6 +277,19 @@ class Workshop(unittest.TestCase):
         geom = '\n'.join(m.entities)
         self.assertEqual(geom.count(foundry.path("viaduct_bow")), 2)
         self.assertEqual(geom.count(foundry.path("bridge_vent")), 6)
+        self.assertEqual(geom.count(foundry.path("winding_gear")), 1)
+        self.assertEqual(geom.count(foundry.path("dressing_case")), 1)
+        self.assertIn('"OnOpen" "sq_arm,SetAnimation,switch,0,-1"', door)
+        tray, = [e for e in m.entities if '"targetname" "sq_cover"' in e]
+        self.assertIn('"classname" "func_door_rotating"', tray)
+        self.assertIn('"distance" "96"', tray)
+        self.assertIn('"wait" "-1"', tray)
+        self.assertIn('"parentname" "sq_cover"', geom)
+        self.assertEqual(geom.count(foundry.path("field_tray")), 1)
+        self.assertIn("models/props_citizen_tech/firetrap_button01a.mdl", geom)
+        self.assertIn("models/props_citizen_tech/firetrap_buttonpad.mdl", geom)
+        self.assertNotIn("props/doorbutton002a", geom)
+        self.assertIn('"texture" "decals/decalsigndanger001c"', geom)
 
     def test_passenger_deck_clearances(self):
         import west

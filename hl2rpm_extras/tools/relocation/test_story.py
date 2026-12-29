@@ -573,6 +573,7 @@ class Transfer(unittest.TestCase):
         self.s.map = west.SQUARE
         self.s.items["item_healthvial"] = 1
         self.assertFalse(self.fire("sq_used_kit"))
+        self.assertFalse(self.fire("sq_dressing_tray"))
         self.assertFalse(self.fire("sq_last_vial"))
         self.assertNotIn("sq_vial", self.s.flags)
         self.assertTrue(self.fire("sq_last_vial", True))
@@ -582,6 +583,9 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("sq_reopen"))
         self.assertTrue(self.fire("sq_used_kit"))
         self.assertFalse(self.fire("sq_last_vial", True))
+        for cell in (west.STATION, west.SQUARE, west.SQUARE):
+            self.s.map = cell
+            self.assertEqual(self.fire("sq_dressing_tray"), cell == west.SQUARE)
         self.assertEqual(self.s.items["item_healthvial"], 0)
 
     def test_exposed_kiosk_and_private_delivery(self):

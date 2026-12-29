@@ -10,9 +10,9 @@ The two abutments remain world solids, including the occupied store.
 """
 from __future__ import annotations
 
-from architecture import fit, sides
-from facades import Elevation
-from forecourt import WALK, WEST, EAST
+from architecture import fit, sides, out, ND
+from facades import Elevation, FAMILIES, BT, bay
+from forecourt import WALK, WEST, EAST, PLOTS
 from foundry import path as casting
 from hall import segment
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, GRANITE, IRON, NAVY,
@@ -55,6 +55,55 @@ def mouth(m, sign):
     m.finish()
 
 
+def court_return(m, sign):
+    """Turn the occupied frontages into the lane. The lower stair windows
+    stop at the blind end of the workshop. Above it the attic runs the
+    full width of the house, clear of the roadway and parapet.
+    """
+    # x0 is always at the right-hand edge in plan. Looking south from
+    # under the arch, the tenement is to the right of the office.
+    west = sign < 0
+    (front, y), _, code, count, floors, _, step, depth, _, _ = PLOTS[0 if west else 1]
+    if west:
+        y += count*step
+    x0 = front if west else front+depth
+    wall, foot, _, noble, windows, attic, _, trim = FAMILIES[code]
+    e = Elevation(m, (x0, y, WALK), "north")
+    b = e.band
+    h = 160+138*(floors-1)
+    first, last = (0, 1982+front) if west else (x0-1982, depth)
+    # Fill the gap behind the old gate post. A 30-unit dead slot looked
+    # open to the pedestrian but caught a walking player by the shoulder.
+    a, c = interval(sign, 1982, 2224)
+    m.structural((a, y, WALK), (c, 72, 202), BRICK, 32)
+    # The upper row follows the hand-built roof profile of the front.
+    def course(lo, hi, projection, z, top, material, start):
+        b(lo+(start if west else 0), hi-(0 if west else start), 0, projection,
+          z, top, material, 24)
+    b(first+5, last-5, 0, 4, 0, 145, e.front(bay(foot, nx=2), BT+wall))
+    b(first, last, 0, 10, 0, 23, RUBBLE)
+    b(first, last, 0, 12, 23, 28, trim)
+    for z, thick, extent, mat in ((145, 11, 12, trim), (156, 5, 17, STONE)):
+        course(first, last, extent, z, z+thick, mat, 3)
+    for level in range(1, floors):
+        base = 160+138*(level-1)
+        lo, hi = (first, last) if level == 1 else (0, depth)
+        pattern = noble if level == 1 else windows
+        b(lo+5, hi-5, 0, 4, base, base+138,
+          e.front(bay(pattern, nx=2 if level == 1 else 3), BT+wall), 24)
+        if level == 1:
+            b(lo+12, hi-12, 4, 9, base+23, base+27, trim)
+    b(5, depth-5, 0, 4, h+7, h+72, e.front(bay(attic, h=256, nx=3), BT+wall), 32)
+    for z, thick, joint, extent, mat in ((h, 7, 3, 15, trim), (h+72, 8, 3, 18, trim),
+                                        (h+80, 7, 5, 24, STONE), (h+87, 4, 7, 26, STEEL)):
+        course(0, depth, extent, z, z+thick, mat, joint)
+    u = 6 if west else depth-6
+    b(u-6, u+6, 0, 10, 28, 145, ASHLAR)
+    b(u-6, u+6, 0, 9, 161, h-5, BT+wall)
+    b(u-8, u+8, 0, 14, h-6, h, trim)
+    m.finish()
+
+
 def return_wall(m, sign):
     """The pavement stops against the old headwall and its storm drain."""
     x = sign*2224
@@ -72,8 +121,15 @@ def return_wall(m, sign):
     t((a, OUTER, WALK), (c, end, WALK+14), RUBBLE)
     a, c = interval(sign, 2212, 2224)
     t((a, OUTER, WALK+14), (c, end, WALK+18), STONE)
-    a, c = interval(sign, 2213, 2224)
-    t((a, OUTER, 165), (c, end, 177), ASHLAR)
+    a, c = interval(sign, 2203, 2224)
+    t((a, OUTER, 163), (c, end, 177), ASHLAR)
+    # Retain the short upper parapet. The wall slot at 251 feeds the
+    # downpipe continuously, even above the second bank of grilles.
+    a, c = interval(sign, 2195, 2224)
+    t((a, OUTER+24, 251), (c, end-19, 259), ZINC)
+    for offset in (OUTER+34, end-31):
+        a, c = interval(sign, 2202, 2224)
+        t((a, offset-4, 244), (c, offset+4, 251), IRON)
     side = Elevation(m, (x, OUTER, WALK), "east" if sign < 0 else "west")
     # Terminate a round shoe over the stone pavement below the flashing.
     side.rainwater(-sign*(end-OUTER-58), 209)
@@ -132,8 +188,14 @@ def rolling_gate(m, sign):
     for x in (-140, 140):
         gate.band(x-12, x+12, -5, 12, 0, 150, BASE)
         gate.band(x-10, x+10, 12, 16, 0, 33, IRON)
-    gate.band(-164, 164, -5, 19, 150, 166, STEEL)
+    gate.band(-155, 155, -5, 19, 150, 166, STEEL)
+    # Light the maintenance strip between the pier and the roll-up
+    # gate. A low cage at the arch end marks the route from the yard.
+    yaw = 0 if sign < 0 else 180
+    m.prop(CITY+"light_cagelight01_on", gate.p(-sign*70, 19, 162), yaw, solid=0)
+    m.lamp(gate.p(-sign*70, 44, 133), WARM if raised else PUBLIC, 84, 212)
     m.finish()
+
 
 def controls(m, inside):
     """Two independent means of moving the roller, one on each side."""
@@ -144,14 +206,19 @@ def controls(m, inside):
         u, v = sorted((y+s*side, y+t*side))
         return m.brush((x+a, u, h+z), (x+b, v, h+q), tex, 8)
     if inside:
-        parts = [part(-6, 6, 0, 5, -15, 15, NAVY),
-                 part(-1, 1, 5, 12, -2, 10, STEEL),
-                 part(-11, 11, 10, 14, -5, -2, "metal/metal_emergencystripe01a")]
+        m.prop("props_lab/tpswitch", (x, y-5.1, h), -90, kind="dynamic_override", solid=0,
+               DisableBoneFollowers=1, name="sq_arm", DefaultAnim="open", HoldAnimation=1)
+        parts = [part(-11, 11, 0, 14, -16, 18, ND)]
     else:
-        parts = [part(-12, 12, 0, 8, -14, 15, IRON),
-                 part(-9, 9, 8, 10, -11, 12,
-                      sides(STEEL, north=fit("props/doorbutton002a", 32, 64)))]
-        m.trim((x-16, y, h+15), (x+16, y+15, h+18), ZINC)
+        # An outdoor contactor under a drip cap. Both the pad and the
+        # switch project past the mounting plate. The hidden hit box
+        # covers the moving hand as well as the painted casting.
+        parts = [part(-9, 9, 0, 5, -11, 12, IRON),
+                 part(-7, 7, 5, 7, -9, 10, STEEL),
+                 part(-6, 6, 7, 15, -9, 10, ND)]
+        m.trim((x-12, y, h+12), (x+12, y+15, h+14), ZINC)
+        m.prop("props_citizen_tech/firetrap_buttonpad", (x, y+10.15, h), 90, solid=0)
+        m.prop("props_citizen_tech/firetrap_button01a", (x, y+11.65, h+.27), 90, solid=0)
     m.entity("func_button", (x, y+side*4, h), targetname=INSIDE if inside else OUTSIDE,
              spawnflags=1025, children=parts, wait=.59, sounds=3)
 
@@ -169,7 +236,9 @@ def service_bay(m, sign):
                     sides(IRON, north=fit(LEAF), south=fit(LEAF)), 12),
             m.brush((a, 464, WALK), (c, 474, WALK+5), STEEL, 8)],
             movedir="-90 0 0", speed=47, wait=-1, lip=4, dmg=0,
-            spawnflags=32768+512, noise1="Doors.Move6", noise2="Doors.FullOpen6")
+            spawnflags=32768+512, noise1="Doors.Move6", noise2="Doors.FullOpen6",
+            events=[out("OnOpen", "sq_arm", "SetAnimation", "switch")])
+        m.prop(casting("winding_gear"), (x, INNER, WALK), solid=0)
         controls(m, False)
         controls(m, True)
     else:
@@ -225,26 +294,30 @@ def service_bay(m, sign):
     furniture(CITY+"tools_wrench01a", (-2157, 171, WALK+36.33), -47, solid=0)
     furniture("props_lab/clipboard", (-2122, 175, WALK+36.38), 9, solid=0)
     furniture(CITY+"chair_stool01a", (-2148, 212, WALK-2.2), 90)
-    t((-2180, 145, WALK+70), (-2106, 150, WALK+110), NAVY)
-    t((-2175, 150, WALK+74), (-2111, 151, WALK+106),
-      sides(IRON, north=fit("wood/woodwall009a")))
+    m.prop("props_lab/corkboard001", (-2132, 145, WALK+87), 90, solid=0)
+    m.prop(CITY+"tools_pliers01a", (-2139, 170, WALK+36.4), 27, kind="dynamic_override",
+           DisableBoneFollowers=1, solid=0)
     furniture("props_wasteland/controlroom_filecabinet002a", (-2206, 328, WALK+34.84), 0)
-    # Leave its two lower drawers alone. A white steel box, well above
-    # the desk and out of the traffic running to the manual release.
-    t((-2217, 238, WALK+39), (-2208, 277, WALK+78), IRON)
-    m.entity("func_button", (-2206, 257, WALK+58), targetname="sq_bandage",
+    # The invisible use surface is independent of the leaf. It stays
+    # reachable when the latter has folded down to become a field tray.
+    m.prop(casting("dressing_case"), (-2219, 257, WALK+58), 90, solid=0)
+    m.entity("func_button", (-2207, 257, WALK+58), targetname="sq_bandage",
              spawnflags=1025, wait=.66, sounds=3, children=[
-                 m.brush((-2208, 240, WALK+41), (-2205, 275, WALK+76),
-                         "metal/metalwall086a", 8),
-                 m.brush((-2205, 254, WALK+48), (-2204, 261, WALK+69), NAVY, 8),
-                 *[m.brush((-2205, j, WALK+55), (-2204, j+7, WALK+62), NAVY, 8)
-                   for j in (247, 261)],
-                 m.brush((-2205, 271, WALK+53), (-2202, 273, WALK+64), IRON, 8)])
+                 m.brush((-2219, 237, WALK+38), (-2201, 277, WALK+78), ND)])
+    m.entity("func_door_rotating", (-2205, 257, WALK+41), targetname="sq_cover",
+             spawnflags=32768+512+128+16+8, distance=96, speed=142, wait=-1, children=[
+                 m.brush((-2207, 240, WALK+41), (-2205, 274, WALK+75), ND)])
+    # A baked brush back face remains black when rotated out of the
+    # shadow of the case. Attach the painted tray to the hinge, so it
+    # samples the room's ambient cube in either position.
+    m.prop(casting("field_tray"), (-2205, 257, WALK+41), 90, solid=0,
+           kind="dynamic_override", parentname="sq_cover", DisableBoneFollowers=1)
     m.finish()
 
 
 def courts(m):
     for sign in (-1, 1):
+        court_return(m, sign)
         abutment(m, sign)
         rolling_gate(m, sign)
         service_bay(m, sign)

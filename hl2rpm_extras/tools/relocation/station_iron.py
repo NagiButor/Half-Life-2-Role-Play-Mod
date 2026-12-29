@@ -23,7 +23,7 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
+COLOUR = {"dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
 
@@ -1080,6 +1080,122 @@ def bridge_vent(m):
                          (x, -12.2, 196), (x, -21, 198.6)], 6)
         m.sweep(support, clip_rect(5.15, 4.2, .57), X, IRON)
     m.box((0, -10.5, 202), (71, 21.53, 6.22), TIN, .62)
+
+
+def winding_gear(m):
+    """Inboard side of the lift. Axle, paired take-up drums and a chain
+    reduction. The sheet and both stops travel on the other side of the
+    wall. The old release feeds into the box on the left bearing.
+    """
+    q = m.lod
+    n = (24, 12, 8)[q]
+    axis = Y, Z, X
+    m.section("cheek brackets")
+    for sign in (-1, 1):
+        x = 47*sign
+        m.box((x, -1.8, 139), (12, 4.4, 47), IRON, .75)
+        m.box((x, -13, 121), (9, 28, 5), EDGE, .52)
+        m.beam((x, -6, 157), (x, -24, 125), 5.5, 4.5, X, EDGE, .72)
+        m.turn((x, -17, 136), [(-4, 14.5), (2.85, 14.5), (4.25, 13)], TIN, n, axes=axis)
+        if q == 0:
+            for z in (119, 158):
+                for side in (-3, 3):
+                    m.round((x+side, -3.5, z), (x+side, -5.35, z), 1.11, X, TIN, 6)
+    m.section("split shaft and drums")
+    m.turn((0, -17, 136), [(-65, 4.65), (58, 4.65)], IRON, n, axes=axis)
+    for x in (-26, 26):
+        centre = x, -17, 136
+        m.turn(centre, [(-14.5, 11), (-13, 12.5), (13, 12.5), (14.5, 11)], ZINC, n,
+               axes=axis)
+        for u in (-15, 15):
+            m.turn(centre, [(u-1, 15.27), (u+1, 15.27)], IRON, n, axes=axis)
+        if not q:
+            # Each winding is a continuous helix, with the free end led
+            # back into the lintel rather than cut in mid air.
+            def coil(t):
+                return (x-11.55+t*3.3/(2*pi), -17+12.71*sin(t), 136+12.71*cos(t))
+            cable = [coil(t) for t in arc(126, 0, 14*pi)]
+            m.sweep(cable+[(x+11.55, .76, 148.71)], circle(1.09, 6), X, EDGE)
+    m.section("ratchet and release")
+    m.turn((-57, -17, 136), [(-3, 12), (1.5, 12), (3, 11)], EDGE, n, axes=axis)
+    m.hoop((-61, -17, 136), 12.3, 3, X, TIN, n, depth=3)
+    if not q:
+        for t in list(arc(14))[:-1]:
+            u, v = cos(t), sin(t)
+            m.beam((-57, -17+11.4*u, 136+11.4*v),
+                   (-57, -17+14.66*u, 136+14.66*v), 4.0, 2.63, X, IRON, .29)
+    m.box((-75, -4.7, 105), (14.6, 10.3, 19), EDGE, 1.56)
+    m.round((-75, -5, 70), (-75, -5, 97), 1.37, X, ZINC, 10)
+    if q != 2:
+        for z in (81, 92):
+            m.box((-75, -3.63, z), (6.5, 7.63, 2.5), IRON, .4)
+        for side in (-1, 1):
+            m.round((-75+side*4.55, -8, 110), (-75+side*4.55, -11, 110),
+                    1.21, Z, TIN, 6)
+    run = curve([(-75, -6, 113), (-75, -6, 130),
+                 (-73, -17, 136), (-64.5, -17, 136)], (10, 7, 4)[q])
+    m.sweep(run, circle(2.2, (10, 8, 6)[q]), Y, IRON)
+
+
+def dressing_case(m):
+    """Old enamel dispensary. The player opens a hinged field tray.
+    Fixed parts stay on the wall, including the last two gauze rolls.
+    """
+    q = m.lod
+    m.section("formed shell")
+    m.box((0, -.85, 0), (39, 2, 39), TIN, .87)
+    for u in (-18.73, 18.73):
+        m.box((u, -6.28, 0), (2.2, 10.6, 40.5), EDGE, .69)
+    for h in (-19.13, 19.13):
+        m.box((0, -6.02, h), (36.58, 11.2, 2.63), EDGE, .72)
+    m.box((0, -6.3, -1.5), (36, 9.8, 1.41), TIN, .35)
+    m.box((0, -10.82, -.16), (35.8, 1.01, 2.23), IRON, .22)
+    m.section("hinges and gauze")
+    for u in (-12, 12):
+        m.round((u-3.51, -12.43, -17.24), (u+3.51, -12.43, -17.24),
+                1.42, Z, IRON, (10, 7, 6)[q])
+        m.box((u, -11.66, -19.21), (5.8, 1.45, 3.18), TIN, .39)
+    if q == 2:
+        return
+    for u, width in ((-11.8, 8.91), (-1.7, 9.1)):
+        # Core and material are distinct at arm's length.
+        m.hoop((u, -6.16, 3.06), 2.43, 2.81, Y, "dressing", (18, 10)[q], depth=7.42)
+        m.hoop((u, -6.16, 3.06), 1.34, .61, Y, WOOD, (14, 8)[q], depth=7.56)
+        if q == 0:
+            m.box((u, -5.97, -12.98), (width, 7.72, 9.5), "dressing", .77)
+    if not q:
+        for u in (-14.75, 14.75):
+            for z in (-14.62, 14.62):
+                m.round((u, -1.58, z), (u, -2.7, z), 1.16, X, IRON, 7)
+
+
+def field_tray(m):
+    """Hinge centre at ground zero. Hinge pin is on the fixed casing.
+    The return lips become stops for ampoules when the tray folds down.
+    """
+    q = m.lod
+    m.section("folding tray")
+    m.box((0, .91, 17), (34.48, 1.81, 34.26), "dressing", .56)
+    m.box((0, -.04, 16.64), (5.88, .46, 19.81), EDGE, .19)
+    for x in (-6.35, 6.35):
+        m.box((x, -.03, 16.64), (6.97, .44, 5.6), EDGE, .18)
+    if q == 2:
+        return
+    m.section("returns")
+    for x in (-16.3, 16.3):
+        m.box((x, 2.49, 17.21), (1.49, 1.64, 32.4), TIN, .4)
+    m.box((0, 2.58, 32.9), (31.5, 1.82, 1.1), TIN, .37)
+    m.box((0, 2.02, 22.2), (23.7, .65, 10.8), TIN, .12)
+    m.box((0, 2.38, 22.2), (22.43, .21, 9.86), "newsprint")
+    m.section("finger pull")
+    path = [(-5, .47, 30.2), (-5, -1.94, 30.2), (-4.27, -2.97, 30.2),
+            (4.27, -2.97, 30.2), (5, -1.94, 30.2), (5, .47, 30.2)]
+    m.sweep(path, circle(.95, 8 if not q else 5), Z, IRON)
+    if not q:
+        for x in (-13.65, 13.65):
+            for z in (3.7, 30.8):
+                m.round((x, .1, z), (x, -.49, z), .8, X, TIN, 7)
+
 
 
 def create(folder, keys):
