@@ -25,7 +25,7 @@ from facades import Elevation, PITCH, SEAM, TIN, COPPER
 from hall import landing, head, window, arcade, SIDE_AXIS, HALL_TILE, WOOD
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
-                     STEEL, STONE, TIMBER, WARM, WHITE)
+                     STEEL, STONE, TIMBER, WARM)
 
 from forecourt import (STEP, WALK, LANE, DECK, WEST, EAST, SOUTH, NORTH, NEWS,
                        PLOTS, SUPPORTS, LAMPS, PARAPET, VIADUCT_STAIRS)
@@ -36,6 +36,104 @@ SETTS = "brick/brickfloor001a"
 PAVERS = "concrete/concretefloor023a"
 GRID = "metal/metalfloor007a"
 NINE = "props_c17/"
+
+
+PAINT = "concrete/concretefloor033y"
+CROSSINGS = range(-1302, -941, 34)
+
+
+def stop_line(p, q, pattern=None):
+    """Keep the weathered paint in the four white bands of the HL2 road.
+
+    A track joint can cut a stripe in half. Use the *uncut* stripe for
+    both sets of UVs so a crack runs through without starting over.
+    """
+    x0, y0 = p
+    x1, y1 = q
+    if pattern:
+        i = (y0-pattern.start)//pattern.step
+        y0, y1 = pattern[i], pattern[i]+16
+    else:
+        i = x0//153 + y0//31
+    rotate = y1-y0 > x1-x0
+    w, h = ((y1-y0, x1-x0) if rotate else (x1-x0, y1-y0))
+    u, v = max(.18, w/424), max(.14, h/78)
+    # The top face basis is +X,-Y or -Y,-X after a quarter turn.
+    s, t = (y1/u, x1/v) if rotate else (-x0/u, y1/v)
+    return Surface(PAINT, u, v, (44+s) % 512, (25+128*(i % 4)+t) % 512, rotate=rotate)
+
+
+def paving(m, start, end, spans, lo, hi, depth, top, material, *, along_x=False, edge=ND, pattern=None):
+    """One level wearing surface with white inlays. No stacked paint faces."""
+    def piece(a, c, finish):
+        if a >= c:
+            return
+        p, q = ((a, lo), (c, hi)) if along_x else ((lo, a), (hi, c))
+        if finish is None:
+            finish = stop_line(p, q, pattern)
+        m.trim((*p, depth), (*q, top), sides(edge, top=finish), 32)
+
+    cursor = start
+    for a, c in spans:
+        if a < cursor or c > end or a >= c:
+            raise ValueError("overlapping or inverted road marking")
+        piece(cursor, a, material)
+        piece(a, c, None)
+        cursor = c
+    piece(cursor, end, material)
+
+
+def tram_crossing(m):
+    """Traces of paint in the tarmac and setts, all at the wearing surface.
+
+    Only the unpainted road and a shallow seat for the crossing cut VIS.
+    The little changes of finish at each rail belong to the same detail.
+    """
+    lo, hi = -51, 82
+    start, end = -1331, -941
+    road = Surface(ASPHALT, .34, .34)
+    concrete = Surface("concrete/concretefloor038a", .19, .21)
+    b, t = m.structural, m.trim
+    b((WEST, SOUTH, -112), (lo, NORTH, LANE), sides(top=road), 32)
+    b((hi, SOUTH, -112), (EAST, NORTH, LANE), sides(top=road), 32)
+    b((lo, SOUTH, -112), (hi, start, LANE), sides(top=road), 32)
+    b((lo, end, -112), (hi, NORTH, LANE), sides(top=road), 32)
+    bed = LANE - 4
+    b((lo, start, -112), (hi, end, bed), ND, 32)
+
+    def inlay(a, c, surface, top):
+        slots = [(max(a, y), min(c, y+16)) for y in CROSSINGS
+                 if min(c, y+16)-max(a, y) >= 2]
+        paving(m, a, c, slots, lo, hi, bed, top, surface,
+               edge=ASPHALT if top > LANE else ND, pattern=CROSSINGS)
+
+    cursor = start
+    for centre in (-1219, -1053):
+        a, c = centre-59, centre+59
+        inlay(cursor, a, road, LANE)
+        for x0, x1 in ((-2112, lo), (hi, 1558 if centre == -1053 else 2112)):
+            t((x0, a, LANE), (x1, c, LANE+1), sides(ASPHALT, top=concrete))
+        if centre == -1053:
+            # A U-shaped stop line at the photograph point. The steel rails
+            # sit on top of this bed and remain visible across both arms.
+            for x0, x1, marks in (
+                    (1558, 1567, [(-1110, -995)]),
+                    # The two short corner strokes are separate stencils.
+                    (1567, 1570, []),
+                    (1570, 1627, [(-1110, -1103), (-1002, -995)]),
+                    (1627, 2112, [])):
+                paving(m, a, c, marks, x0, x1, LANE, LANE+1, concrete, edge=ASPHALT)
+        inlay(a, c, concrete, LANE+1)
+        for y in (centre-31, centre+31):
+            # One continuous rail head with a rolled shoulder. The four
+            # heads share a single worn height at the crossing. No second
+            # iron strip just below the polished face.
+            section = [(y-4, LANE+1), (y+4, LANE+1), (y+2, LANE+2), (y-2, LANE+2)]
+            m.detail.append(m.prism("yz", section, -2112, 2112, IRON, 32,
+                                    edge=(IRON, ND, IRON, STEEL)))
+        cursor = c
+    inlay(cursor, end, road, LANE)
+    m.finish()
 
 
 def perimeter(m):
@@ -53,7 +151,7 @@ def perimeter(m):
     b((-560, NORTH, -112), (560, NORTH+16, -16), SKY, 64)
     # The former tram circle has two surviving straight rails. Cars
     # approach the station along side lanes, leaving a pedestrian island.
-    b((WEST, SOUTH, -112), (EAST, NORTH, LANE), sides(top=Surface(ASPHALT, .34, .34)), 32)
+    tram_crossing(m)
     def pavement(x0, y0, x1, y1, mat=PAVERS):
         b((x0, y0, LANE), (x1, y1, WALK), sides(CURB, top=mat))
     pavement(-768, -941, 676, 752, Surface(SLABS, .28, .28))
@@ -68,26 +166,16 @@ def perimeter(m):
         pavement(a, 300, c, 607)
     for x in (-768, 665):
         m.trim((x, -941, WALK), (x+11, 606, WALK+1), GRANITE)
-    for y in (-1343, -943):
-        for a, c in ((-2088, -270), (270, 2088)):
-            m.trim((a, y, WALK), (c, y+12, WALK+1), GRANITE)
-    for i in range(2):
-        track = -1136+(i-.5)*166
-        m.trim((-2112, track-59, LANE), (2112, track+59, LANE+1),
-               sides(top=Surface("concrete/concretefloor038a", .19, .21)))
-        for y in (track-31, track+31):
-            m.trim((-2112, y-4, LANE+1), (2112, y+4, LANE+1.5), IRON)
-            m.trim((-2112, y-2, LANE+1.5), (2112, y+2, LANE+2), STEEL)
-    # Traces of the old zebra crossing. One end lands on the island.
-    # Paint follows the raised track bed, stopping either side of the steel rails.
-    for a, c, height in ((-1331, -1278, 0), (-1278, -1254, 1), (-1246, -1192, 1),
-                         (-1184, -1160, 1), (-1160, -1112, 0), (-1112, -1088, 1),
-                         (-1080, -1026, 1), (-1018, -994, 1), (-994, -941, 0)):
-        for i in range(11):
-            y = -1302+i*34
-            lo, hi = max(a, y), min(c, y+16)
-            if hi-lo >= 2:
-                m.trim((-51, lo, LANE-1), (82, hi, LANE+height+.25), sides(top=WHITE))
+    # The end plots precede the tram road. Provide a full-depth stone
+    # footing between the track bed and the first return of each pavement.
+    pavement(WEST, -994, -1696, -941)
+    pavement(1792, -994, EAST, -941)
+    for a, c in ((-2088, -270), (270, 2088)):
+        m.trim((a, -1343, WALK), (c, -1331, WALK+1), GRANITE)
+    for a, c in ((-1696, -1060), (-757, -270), (270, 665), (1060, 1792)):
+        m.trim((a, -941, WALK), (c, -929, WALK+1), GRANITE)
+    for a, c in ((-1708, -1696), (1792, 1804)):
+        m.trim((a, -994, WALK), (c, -941, WALK+1), GRANITE)
     m.finish()
 
 
@@ -302,8 +390,10 @@ def streets(m):
             gate.band(x-12, x+12, 0, 12, 0, 153, BASE)
         gate.band(-164, 164, 0, 19, 150, 166, STEEL)
         m.finish()
-    b((-2350, -983, WALK), (-1740, -951, 231), BRICK)
-    b((1822, -976, WALK), (2274, -946, 209), BRICK)
+    # A three-unit skin built onto the old tenement. The car barn and
+    # checkpoint already close the track ends. Backing walls here used
+    # to cut straight through both houses and their corner courses.
+    t((-2117, -983, WALK), (-1740, -980, 218), BRICK)
     b((-1006, 950, WALK), (-992, NORTH, 279), BRICK)
     b((992, 976, WALK), (1100, NORTH, 279), BRICK)
     b((-2400, 980, WALK), (-2180, NORTH, 315), BRICK)
@@ -315,7 +405,16 @@ def bridge(m):
     # A post-war flyover carried traffic away from the tram interchange.
     # The kerb, balusters and the lamp shelters expose the thickness of
     # its slab. The horizontal world mass also cuts the sight line above.
-    b((WEST, 117, 202), (EAST, 436, DECK), sides(BASE, top=Surface(ASPHALT, .31, .31)))
+    course = Surface(ASPHALT, .31, .31)
+    bed = DECK-3
+    b((WEST, 117, 202), (EAST, 436, bed), sides(BASE, top=ND))
+    # The lane dashes end before the checkpoint stop bar.
+    for y0, y1 in ((117, 274), (280, 436)):
+        t((WEST, y0, bed), (1511, y1, DECK), sides(BASE, top=course), 32)
+    dashes = [(i*153-31, i*153+31) for i in range(-10, 10)]
+    paving(m, WEST, 1511, dashes, 274, 280, bed, DECK, course, along_x=True)
+    paving(m, 117, 436, [(142, 411)], 1511, 1521, bed, DECK, course, edge=BASE)
+    t((1521, 117, bed), (EAST, 436, DECK), sides(BASE, top=course), 32)
     for y in (122, 424):
         t((WEST, y-11, 199), (EAST, y+10, 218), CONC, 32)
         t((WEST, y-11, 218), (EAST, y+10, 225), STEEL, 32)
@@ -343,8 +442,6 @@ def bridge(m):
         m.finish()
     control(m, DECK)
     ramp(m, DECK)
-    for i in range(-10, 11):
-        t((i*153-31, 274, DECK), (i*153+31, 280, DECK+.75), sides(top=WHITE))
     m.finish()
     # Both staircases rise from pedestrian refuges on the south side of
     # the viaduct. The side nearest the kiosk has a clear line to the door.

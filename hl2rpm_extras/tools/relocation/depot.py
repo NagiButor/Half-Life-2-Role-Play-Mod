@@ -225,7 +225,7 @@ def party_wall(m, lane):
     # The last three modest flats were built over a traction workshop.
     # High wired lights clear the moving body, only the gutter projects
     # into the swept envelope, above the overhead line.
-    b(-4, 348, -2, 5, 1, 26, RUBBLE)
+    b(-4, 348, 0, 5, 6, 26, RUBBLE)
     b(-3, 349, -1, 8, 26, 34, ASHLAR)
     for x in (70, 179, 288):
         b(x-46, x+46, 0, 3, 88, 188, e.front(fit("brick/brickwall014b")))
@@ -234,16 +234,17 @@ def party_wall(m, lane):
             b(u-1, u+1, 3, 6, 105, 170, IRON)
         b(x-38, x+38, 3, 6, 130, 133, IRON)
     for x in (15, 124, 233, 342):
-        b(x-6, x+6, -1, 7, 2, 266, BRICK)
+        b(x-6, x+6, 0, 7, 26, 266, BRICK)
         b(x-8, x+8, 1, 9, 213, 219, STONE)
     b(-4, 350, 0, 7, 195, 209, ASHLAR)
     b(-5, 351, 0, 10, 206, 210, STEEL)
     b(-4, 350, -6, 10, 266, 278, STONE)
     b(-4, 350, -7, 14, 273, 277, STEEL)
-    b(-14, 348, -4, 1, 278, 580, Surface(BT+"005a", .28, .28))
+    # The gable already has dressed plaster. Set the windows right into
+    # that wall and fix the feeder straps back to the same face.
     for left in (19, 219):
         for h in (304, 442):
-            b(left, left+114, 1, 4, h, h+138, e.front(fit(BT+"005d")))
+            b(left, left+114, -3, 4, h, h+138, e.front(fit(BT+"005d")))
             b(left+11, left+103, 4, 13, h+19, h+23, ASHLAR)
         b(left, left+114, -3, 4, 587, 652, e.front(fit(BT+"005e")))
     for h, d in ((580, 16), (652, 22)):
@@ -251,10 +252,10 @@ def party_wall(m, lane):
         b(-13, 358, -4, d+3, h+8, h+13, STEEL)
     # Vertical feeder clips. Terminate the cross wires above head level.
     for u in (154, 193):
-        b(u-4, u+4, 1, 17, 274, 553, ZINC)
+        b(u-4, u+4, -3, 17, 274, 553, ZINC)
         for top in (287, 406, 536):
             b(u-5, u+5, 3, 18, top, top+4, STEEL)
-        b(u-7, u+7, 0, 24, 278, 287, IRON)
+        b(u-7, u+7, -3, 24, 278, 287, IRON)
     # Mounted on the crown. Old insulators and oxide runs mark the
     # feeder above the north road.
     b(126, 219, 0, 48, 250, 258, IRON)

@@ -109,7 +109,7 @@ class Elevation:
         if height > 16:
             self.m.prop("props_rooftop/gutter_drain001", self.p(u, 18, height), yaw, solid=0)
 
-    def balcony(self, centre, floor, width=125):
+    def balcony(self, centre, floor, width=125, *, facing=0):
         lo, hi = centre-width/2, centre+width/2
         self.band(lo, hi, 0, 40, floor-8, floor, LIME)
         self.band(lo-1, hi+1, 38, 42, floor, floor+36,
@@ -118,7 +118,16 @@ class Elevation:
         for x in (lo, hi):
             self.band(x-2, x+2, 0, 38, floor+34, floor+39, STEEL)
             self.band(x-2, x+2, 36, 42, floor, floor+36, IRON)
-            self.band(x-6, x+6, 0, 22, floor-26, floor-8, STONE)
+        # The balcony bears inside the corner pier. A tapered stone shoe
+        # rests against the finished facing, clear of the next window.
+        for u in (lo+12, hi-12):
+            cross = [(facing, floor-32), (10, floor-32), (26, floor-14),
+                     (26, floor-8), (facing, floor-8)]
+            idx = 0 if self.x else 1
+            profile = [(self.p(u, v, z)[idx], self.xyz[2]+z) for v, z in cross]
+            mid = self.p(u, 0, 0)[1-idx]
+            self.m.detail.append(self.m.prism("xz" if self.x else "yz", profile,
+                                              mid-6, mid+6, STONE))
 
     def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=(),
                  shop_from=None, drain=None):
@@ -166,7 +175,7 @@ class Elevation:
                     mat = "012e"
                 b(lo, hi, 0, 4, base, base+138, self.front(bay(mat), BT+wall), 24)
                 if i in balcony and level < 3:
-                    self.balcony((lo+hi)/2, base+3)
+                    self.balcony((lo+hi)/2, base+3, facing=4)
                 if level == 1 and i not in balcony:
                     b(l, r, 3, 9, base+23, base+27, trim)
             b(lo, hi, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)

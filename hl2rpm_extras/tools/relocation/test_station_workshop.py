@@ -20,6 +20,36 @@ def buildings():
 
 
 class Workshop(unittest.TestCase):
+    def test_inlays_are_a_partition_not_an_overlay(self):
+        from unittest.mock import Mock
+        m = Mock()
+        for axis in (False, True):
+            m.trim.reset_mock()
+            square.paving(m, 2, 18, [(2, 5), (7, 9), (12, 18)],
+                          67, 88, -52, -47, "road", along_x=axis)
+            cells = [call.args for call in m.trim.call_args_list]
+            self.assertEqual([getattr(mat[0], "name", mat[0]) for a, b, mat, lm in cells],
+                             [square.PAINT, "road", square.PAINT, "road", square.PAINT])
+            prev = 2
+            for a, b, mat, lm in cells:
+                self.assertEqual((a[2], b[2]), (-52, -47))
+                self.assertEqual((a[int(axis)], b[int(axis)]), (67, 88))
+                self.assertEqual(a[int(not axis)], prev)
+                self.assertLess(prev, b[int(not axis)])
+                prev = b[int(not axis)]
+            self.assertEqual(prev, 18)
+        for spans in ([(5, 7), (6, 9)], [(6, 6)], [(-1, 4)], [(4, 19)]):
+            with self.assertRaises(ValueError):
+                square.paving(m, 0, 18, spans, 3, 4, 0, 3, "road")
+
+    def test_crossing_continues_across_the_track_bed(self):
+        finishes = [square.stop_line((-51, y0), (82, y1), square.CROSSINGS)
+                    for y0, y1 in ((-1166, -1160), (-1160, -1150))]
+        self.assertEqual(*finishes)
+        self.assertEqual(finishes[0].name, square.PAINT)
+        self.assertFalse(finishes[0].rotate)
+        self.assertTrue(square.stop_line((1511, 142), (1521, 411)).rotate)
+
     def test_envelope(self):
         # A second generation must make the same BSP/graph revision.
         with tempfile.TemporaryDirectory() as folder:

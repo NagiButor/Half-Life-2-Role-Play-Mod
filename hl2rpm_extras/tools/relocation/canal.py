@@ -77,15 +77,15 @@ def substation(m, lane, walk):
         t((lo-4, ARCH, 28), (hi+4, ARCH+7, 66), ASHLAR)
         t((lo-9, ARCH, 66), (hi+9, ARCH+16, 78), CORNICE)
         lo, hi = sorted((152*x, 180*x))
-        b((lo, -2156, lane), (hi, ARCH, walk+2), GRANITE)
+        b((lo, DOOR, lane), (hi, ARCH, walk+2), GRANITE)
     head(m, 0, ARCH, 180, -1, base=78, rise=66, width=18, outside=True, body=RUST)
     for i in range(12):
         p, q = (segment(0, 78, 180, 66, j, 12) for j in (i, i+1))
         m.detail.append(m.prism("xz", (p, q, (q[0], 168), (p[0], 168)),
                                 -2155, ARCH-22, CONC, 24))
-    t((-184, ARCH-22, 166), (184, ARCH, 169), RUST)
-    t((-251, ARCH-6, 168), (251, ARCH+11, 178), CORNICE)
-    t((-254, ARCH-6, 178), (254, ARCH+16, 185), STONE)
+    t((-180, ARCH-22, 166), (180, ARCH, 168), RUST)
+    t((-251, ARCH, 168), (251, ARCH+11, 178), CORNICE)
+    t((-254, ARCH, 178), (254, ARCH+16, 185), STONE)
     m.finish()
     # The end of this cell. A smaller, inset pedestrian exit and a closed
     # industrial roller shutter have distinct silhouettes.
@@ -104,7 +104,7 @@ def substation(m, lane, walk):
     m.finish()
     upper = Elevation(m, (0, ARCH, 0), "north")
     d = upper.band
-    d(-246, 246, -2, 5, 185, 326, RUST)
+    d(-246, 246, 0, 5, 185, 326, RUST)
     for u in (-231, -83, 83, 231):
         d(u-11, u+11, 0, 13, 185, 333, BRICK)
         d(u-16, u+16, 0, 18, 304, 319, CORNICE)

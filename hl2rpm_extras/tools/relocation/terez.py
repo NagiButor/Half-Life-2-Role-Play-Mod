@@ -7,7 +7,7 @@ visible from platform level as well as from the two pedestrian stairs.
 from architecture import CLIP, fit, sides
 from civic import enamel
 from facades import Elevation
-from railway import BASE, BRICK, CONC, IRON, NAVY, PUBLIC, STEEL, WARM, WHITE, ZINC
+from railway import BASE, BRICK, CONC, IRON, NAVY, PUBLIC, STEEL, WARM, ZINC
 
 CP = "props_combine/combine_"
 CAR = "props_vehicles/"
@@ -46,7 +46,7 @@ def control(m, h):
     # Nominal collision on the stock pieces leaves climbable slots at
     # the junction between the roof and the parapet.
     t((1812, 111, h), (1841, 441, h+451), CLIP)
-    t((1511, 142, h), (1521, 411, h+.25), sides(top=WHITE))
+    # The white line is inlaid in the wearing course (square.bridge).
     m.prop(CITY+"concrete_barrier001a", (1576, 217, h), 349)
     m.prop(CITY+"concrete_barrier001a", (1440, 348, h), 15)
     # Nose points towards the booth. Deliberately leave the vehicle
@@ -65,14 +65,16 @@ def ramp(m, h):
     m.prop(CITY+"concrete_barrier001a", (-1511, 190, h), 14)
     m.prop(CITY+"concrete_barrier001a", (-1519, 302, h), 354)
     # A second row of chain link above the cracked motorway barrier.
-    for y in (167, 272, 377):
-        t((-1683, y-53, h), (-1653, y+52, h+39), BASE)
-        t((-1687, y-53, h+39), (-1649, y+52, h+46), CONC)
-        t((-1673, y-51, h+45), (-1668, y+51, h+146), "metal/metalfence007a")
-    for y in (115, 220, 325, 430):
-        t((-1678, y-4, h+42), (-1663, y+4, h+164), STEEL)
-    for z in (55, 141):
-        t((-1669, 112, h+z), (-1664, 434, h+z+6), STEEL)
+    # The short end posts bear on the concrete cap. Terminate the run
+    # between the two side kerbs so the guardrail feet can stay intact.
+    t((-1683, 135, h), (-1653, 417, h+39), BASE)
+    t((-1687, 135, h+39), (-1649, 417, h+46), CONC)
+    for y in (139, 230, 322, 413):
+        t((-1678, y-4, h+46), (-1663, y+4, h+164), STEEL)
+    for a, c in ((143, 226), (234, 318), (326, 409)):
+        t((-1673, a, h+46), (-1668, c, h+146), "metal/metalfence007a")
+        for z in (55, 141):
+            t((-1668, a, h+z), (-1664, c, h+z+6), STEEL)
     t((-1676, 112, h), (-1664, 437, h+270), CLIP)
     t((-1662, 244, h+71), (-1656, 304, h+131),
       sides(IRON, east=fit("props/signstreet001a", 128, 128)))

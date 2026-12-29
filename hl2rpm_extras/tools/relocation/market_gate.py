@@ -1,7 +1,7 @@
 """The line was cut here first. Civil Protection occupies the old level crossing."""
-from architecture import Surface, fit, out, sides
+from architecture import Surface, fit, out
 from facades import BT, Elevation
-from railway import ASHLAR, BASE, BRICK, IRON, LIME, PUBLIC, RUBBLE, STEEL, STONE, WHITE
+from railway import ASHLAR, BASE, BRICK, IRON, LIME, PUBLIC, RUBBLE, STEEL, STONE
 
 ALIEN = "metal/metalcombine001"
 ARMOUR = "metal/metalcombine002"
@@ -77,7 +77,7 @@ def throat(m, lane):
     t((1918, -1567, lane), (2009, -1541, 43), BASE)
     # The cabling has been cut at the last transverse span. A lighter
     # steel jib holds a tracking eye just outside the guard's blind spot.
-    b((1893, -1261, lane), (1913, -1239, 169), ARMOUR)
+    b((1893, -1261, lane), (1913, -1239, 156), ARMOUR)
     t((1889, -1264, lane), (1916, -1236, 7), ALIEN)
     t((1772, -1261, 156), (1916, -1239, 170), ARMOUR)
     t((1768, -1264, 154), (1791, -1236, 175), ALIEN)
@@ -98,11 +98,7 @@ def throat(m, lane):
     # No story signal is sent just for stepping into the field of view.
     m.entity("rpm_signal", (1780, -1282, 145), targetname="tr_shutter")
     m.entity("rpm_signal", (1780, -1282, 121), targetname="tr_ruin")
-    # The waiting line spans one track. Leave both rails exposed.
-    for lo, hi in ((-1110, -1089), (-1079, -1027), (-1017, -995)):
-        t((1558, lo, lane+1), (1567, hi, lane+1.25), sides(top=WHITE))
-    for y in (-1110, -1002):
-        t((1567, y, lane+1), (1627, y+7, lane+1.25), sides(top=WHITE))
+    # The painted stopping line is part of the track bed in square.tram_crossing.
     # Chicane towards the checkpoint. The remaining path is visible in
     # both directions around the breach in the old pavement.
     m.prop("props_c17/concrete_barrier001a", (1673, -1061, lane+1), 7, skin=1)
@@ -118,23 +114,36 @@ def throat(m, lane):
 
 
 def tramway_returns(m, lane):
-    # Match the former corner flats facing the shed and occupation wall.
-    # The lower half of each blank fire wall shows the brick of the court.
-    e = Elevation(m, (1822, -976, lane), "south")
+    """Apricot corner house. The checkpoint eclipses the last two windows.
+
+    The loading shutter is bolted over the two former ground-floor lights.
+    Carry the same residential courses around the corner above the pivot.
+    Both setbacks are measured from the facade of the inhabited plot.
+    """
+    e = Elevation(m, (1840, -972, lane+6), "south")
     b = e.band
-    b(-3, 311, -2, 8, 0, 34, RUBBLE)
-    b(-3, 308, -2, 8, 201, 208, LIME)
-    b(-4, 311, -2, 13, 251, 262, STONE)
-    for i, u in enumerate((44, 126)):
-        b(u-32, u+32, 0, 5, 67, 178, e.front(fit("brick/brickwall031b")))
-        b(u-32, u+32, 5, 8, 67, 172, Surface("metal/metalwall001c", .14, .17, i*67, 5))
-        m.girder("xz", (1822+u-29, lane+80), (1822+u+29, lane+153), -989, -984, 5, STEEL)
-    for u in (2, 87, 168):
-        b(u-6, u+6, -2, 11, 25, 254, BRICK)
-    for u in (8, 151):
-        for j in range(3):
-            low = 304+j*138
-            b(u, u+129, -5, 4, low, low+138, e.front(fit(BT+"005d")))
-            b(u+13, u+115, 4, 10, low+20, low+24, LIME)
-    b(-4, 370, -6, 18, 718, 731, ASHLAR)
+    b(0, 198, 0, 4, 0, 255, BRICK)
+    b(0, 189, 4, 12, 0, 23, RUBBLE)
+    b(0, 189, 4, 14, 23, 28, LIME)
+    b(4, 188, 4, 16, 145, 156, LIME)
+    b(4, 188, 4, 19, 156, 161, STONE)
+    for i, u in enumerate((47, 132)):
+        b(u-32, u+32, 4, 9, 43, 144, e.front(fit("brick/brickwall031b")))
+        b(u-32, u+32, 9, 12, 43, 138, Surface("metal/metalwall001c", .14, .17, i*67, 5))
+        m.girder("xz", (1840+u-29, lane+64), (1840+u+29, lane+130), -989, -984, 5, STEEL)
+    for u in (7, 89, 175):
+        b(u-6, u+6, 4, 15, 28, 145, BRICK)
+        b(u-6, u+6, 4, 11, 161, 255, BRICK)
+    b(2, 194, 0, 16, 255, 263, STONE)
+    for i in range(3):
+        low = 298+i*138
+        for u in (8, 159):
+            b(u, u+139, 0, 4, low, low+138, e.front(fit(BT+"012c")))
+            b(u+13, u+126, 4, 10, low+20, low+24, LIME)
+    b(5, 314, 0, 15, 712, 719, LIME)
+    for u in (8, 159):
+        b(u, u+139, 0, 4, 719, 784, e.front(fit(BT+"012f", 512, 256)))
+    b(9, 312, 0, 18, 784, 792, LIME)
+    b(10, 312, 0, 24, 792, 799, STONE)
+    b(11, 312, 0, 26, 799, 803, STEEL)
     m.finish()
