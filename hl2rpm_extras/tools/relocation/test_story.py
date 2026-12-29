@@ -1303,6 +1303,126 @@ class Transfer(unittest.TestCase):
         self.assertNotIn("gw_mended", self.s.flags)
         self.report_at_station(20, 12)
 
+    def touch_scale(self, target):
+        self.s.map = west.INDUSTRIAL
+        # RPMLogic::NoteUse dispatches matching regular events in
+        # declaration order before asking about the first confirmation.
+        return [e.id for e in self.p.events if e.target == target and
+                e.on == "use" and self.fire(e.id)]
+
+    def weight_greetings(self, who):
+        return [n.id for n in self.npcs[who].nodes
+                if n.greeting and logic.eval_conds(n.greeting, self.s, who)]
+
+    def ledger_result(self, method, meal):
+        self.assertIn("sw_done", self.s.flags)
+        self.assertEqual({k for k in ("sw_fixed", "sw_sealed", "sw_piped") if k in self.s.flags},
+                         {"sw_"+method})
+        for key in ("sw_return", "sw_stamp", "sw_correct", "sw_self", "sw_there"):
+            self.assertFalse(self.fire(key, True), key)
+        before = self.s.items.copy()
+        for _ in range(2):
+            self.assertTrue(self.fire("sw_restore_"+method))
+            self.assertEqual(self.s.items, before)
+            self.assertEqual(self.touch_scale("gw_tare"), [])
+            self.assertEqual(self.touch_scale("sw_board"), [])
+        self.s.map = west.LANDING
+        self.choose(west.HANA, 0, meal)
+        self.assertFalse({30, 31, 32} & {x.next for x in self.replies(west.HANA, 0)})
+        self.assertEqual(self.s.items.get(west.SOUP, 0), before.get(west.SOUP, 0) + (meal != 31))
+
+    def test_bridge_starts_only_once_and_wages_survive_the_return(self):
+        self.assertEqual(self.touch_scale("gw_tare"), ["sw_new_head"])
+        self.assertEqual(self.touch_scale("gw_tare"), ["sw_empty"])
+        self.assertEqual(self.weight_greetings(west.SAVA), [20])
+        self.assertFalse(self.fire("sw_correct", True))
+        self.assertEqual(self.touch_scale("sw_board"), ["sw_copy"])
+        self.assertEqual(self.touch_scale("sw_board"), ["sw_already"])
+        self.assertEqual(self.s.items[west.TICKET], 1)
+        self.assertFalse(self.fire("sw_correct"))
+        self.assertTrue(self.fire("sw_correct", True))
+        self.assertEqual(self.weight_greetings(west.DENI), [19])
+        self.assertEqual(self.weight_greetings(west.SAVA), [15])
+        before = self.s.items.get("rpm_credits", 0)
+        self.choose(west.SAVA, 15, 17)
+        self.assertEqual(self.s.items["rpm_credits"], before+12)
+        self.assertNotIn(17, [o.next for o in self.replies(west.SAVA, 15)])
+        self.assertEqual(self.weight_greetings(west.SAVA), [19])
+        self.ledger_result("fixed", 31)
+
+    def test_both_workmen_can_be_absent(self):
+        self.s.dead.update((west.SAVA, west.DENI))
+        self.assertEqual(self.touch_scale("sw_reader"), ["sw_gate"])
+        self.assertEqual(self.touch_scale("sw_board"), ["sw_new_bill"])
+        self.assertEqual(self.s.quests[west.WEIGHT], ["active", 0])
+        self.assertEqual(self.touch_scale("sw_board"), ["sw_already"])
+        self.assertEqual(self.s.items[west.TICKET], 1)
+        self.assertFalse(self.fire("sw_stamp"))
+        self.assertTrue(self.fire("sw_stamp", True))
+        self.ledger_result("sealed", 30)
+
+    def start_at_the_worker(self):
+        self.s.map = west.INDUSTRIAL
+        self.choose(west.SAVA, 0, 11)
+        self.choose(west.SAVA, 11, 10)
+        self.assertEqual(self.s.quests[west.WEIGHT], ["active", 0])
+        self.assertEqual(self.touch_scale("sw_board"), ["sw_copy"])
+        self.assertEqual(self.weight_greetings(west.SAVA), [21])
+        self.assertEqual(self.weight_greetings(west.DENI), [10])
+        self.assertFalse(self.fire("sw_return", True))
+        self.assertEqual(self.touch_scale("sw_valve"), ["sw_cold"])
+
+    def send_engineer(self):
+        self.choose(west.DENI, 14, 16)
+        self.choose(west.DENI, 16, 17)
+        self.assertTrue(self.fire("sw_promise"))
+        self.assertEqual(self.weight_greetings(west.DENI), [18])
+        self.assertFalse(self.fire("sw_return"))
+        self.assertTrue(self.fire("sw_return", True))
+        self.assertTrue(self.fire("sw_warm"))
+        self.assertFalse(self.fire("sw_there"))
+        self.assertFalse(self.fire("sw_correct", True))
+        self.assertFalse(self.fire("sw_stamp", True))
+        self.assertEqual(self.weight_greetings(west.SAVA), [22])
+        self.assertEqual(self.weight_greetings(west.DENI), [23])
+
+    def test_the_wash_house_needs_water_and_somebody_to_vouch(self):
+        self.start_at_the_worker()
+        self.s.skills["speech"] = 39
+        self.assertEqual([o.next for o in self.replies(west.DENI, 14)], [15, -1])
+        self.s.flags.add("pw_house")
+        self.assertNotIn(17, [o.next for o in self.replies(west.DENI, 16)])
+        self.s.flags.add("gw_patch")
+        self.send_engineer()
+        self.s.npc_zones.add((west.DENI, "sw_head"))
+        self.assertFalse(self.fire("sw_there"))
+        self.s.post_seconds[west.DENI] = 1.2
+        self.assertTrue(self.fire("sw_there"))
+        self.assertEqual(self.weight_greetings(west.SAVA), [18])
+        self.assertEqual(self.weight_greetings(west.DENI), [21])
+        self.ledger_result("piped", 32)
+
+    def test_can_finish_without_waiting_for_a_blocked_engineer(self):
+        self.start_at_the_worker()
+        self.s.skills["speech"] = 40
+        self.s.flags.add("pw_house")
+        self.send_engineer()
+        self.s.dead.add(west.DENI)
+        self.assertEqual(self.touch_scale("gw_tare"), ["sw_self"])
+        self.assertEqual(self.weight_greetings(west.SAVA), [19])
+        self.ledger_result("piped", 32)
+
+    def test_loss_of_a_promised_engineer_leaves_the_other_choices(self):
+        self.start_at_the_worker()
+        self.s.flags.update(("pw_house", "gw_patch"))
+        self.choose(west.DENI, 16, 17)
+        self.s.dead.add(west.DENI)
+        self.assertFalse(self.fire("sw_return", True))
+        self.assertEqual(self.touch_scale("sw_valve"), ["sw_lost"])
+        self.assertTrue(self.fire("sw_stamp", True))
+        self.assertEqual(self.weight_greetings(west.SAVA), [16])
+        self.ledger_result("sealed", 30)
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

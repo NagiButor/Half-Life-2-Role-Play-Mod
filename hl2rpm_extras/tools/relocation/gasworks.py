@@ -14,8 +14,8 @@ clear of the shunting road. Only the laundry uses a separate interior.
 from __future__ import annotations
 
 from architecture import (District, BLACK, CLIP, ND, NPC_CLIP, SKY, Surface,
-                          fit, sides)
-from civic import enamel, rail, stairs
+                          TRIGGER, fit, out, sides)
+from civic import INVISIBLE, enamel, rail, stairs
 from doorways import portal
 from pump import main as pipe
 from railway import (BALLAST, BASE, BRICK, CONC, CURB, GRANITE, IRON, NAVY,
@@ -71,21 +71,33 @@ def strip(m, x, y, face, w, h, z, finish, thickness=4, lm=16):
         m.trim((a, y-w/2, z), (b, y+w/2, z+h), finish, lm)
 
 
-def mill_light(m, x, y, face, w=106, h=131, z=44, colour=FIRE, *, divided=True):
+def mill_light(m, x, y, face, w=106, h=131, z=44, colour=FIRE, *, divided=True, glazed=False):
     """Dark metal glazing, stone water table and a soldier course head."""
     def frame(u, size, low, high, d, mat):
         a, b = (x+u, y) if face in ("south", "north") else (x, y+u)
         strip(m, a, b, face, size, high-low, z+low, mat, d)
-    # A single uninterrupted face per light. Use the original dirty
-    # glass and paint the centre mullion with the same steel as the lintel.
-    frame(0, w, 0, h, 3, sides(IRON, **{face: Surface(PANES, .29, .29)}))
-    frame(0, w+24, -8, 0, 12, GRANITE)
+    # Two window systems. The older iron units on the coal side have
+    # stone jambs, putty bars and a projecting sill. The repaired bays
+    # use the narrower painted frames still in service in the city.
+    if glazed:
+        frame(0, w, 0, h, 2, IRON)
+        for s in (-1, 1):
+            pane = fit("glass/glasswindow010b" if s < 0 else "glass/glasswindow010c", 256, 512)
+            frame(s*w/4, w/2-2, 1, h-1, 3, sides(ND, **{face: pane}))
+    else:
+        bays = max(1, round(w/86))
+        rows = max(1, round(h/54))
+        glass = fit(PANES, 256, 128, bays, rows)
+        frame(0, w, 0, h, 3, sides(IRON, **{face: glass}))
+    frame(0, w+22, -7, 0, 12, GRANITE)
     frame(0, w+27, h, h+13, 9, colour)
     for d in (-1, 1):
         frame(d*(w+8)/2, 8, -1, h, 8, colour)
     if divided:
         frame(0, 4, 0, h, 7, STEEL)
-        frame(0, w, h*.64, h*.64+4, 6, STEEL)
+        if not glazed:
+            bar = round(h*2/3)
+            frame(0, w, bar, bar+4, 6, STEEL)
 
 
 def sky(m):
@@ -221,7 +233,7 @@ def check_gate(m):
             strip(m, end, y, facing, span, 30, 0, BASE, 13)
             strip(m, end, y, facing, span+4, 6, 30, GRANITE, 16)
         for y in (-2112, -1901, -1690, -1027, -851, -687):
-            mill_light(m, end, y, facing, 111, 134, 76, SOOT)
+            mill_light(m, end, y, facing, 111, 134, 76, SOOT, glazed=True)
         for y, d in ((-1540, 1), (-1170, -1)):
             strip(m, end, y-13*d, facing, 39, 204, 0, BRICK, 18)
             strip(m, end, y-13*d, facing, 47, 18, 144, GRANITE, 21)
@@ -327,9 +339,9 @@ def laundry(m):
         strip(m, 1088, y, face, 1300, 14, 158, SOOT, 15)
         strip(m, 1088, y, face, 1312, 6, 172, GRANITE, 18)
     for x in (539, 695, 1043, 1197, 1425, 1584):
-        mill_light(m, x, -776, "south", 102, 80, 65, CLAY)
+        mill_light(m, x, -776, "south", 102, 80, 65, CLAY, glazed=True)
     for x in (541, 712, 887, 1060, 1194, 1519, 1642):
-        mill_light(m, x, 488, "north", 86, 103, 61, BRICK)
+        mill_light(m, x, 488, "north", 86, 103, 61, BRICK, glazed=True)
     for x in (460, 756, 974, 1310, 1714):
         strip(m, x, -776, "south", 24, 168, 0, BRICK, 16)
     for x, side in ((448, "west"), (1728, "east")):
@@ -454,7 +466,8 @@ def boiler_bank(m):
     mass(m, (-851, -581, 0), (-303, 904, 466), DAMP)
     for z in (70, 272):
         for y in (-423, -143, 137, 417, 697):
-            mill_light(m, -303, y, "east", 146, 122, z, BRICK)
+            if (y, z) != (-143, 70):
+                mill_light(m, -303, y, "east", 146, 122, z, BRICK, glazed=z == 70)
     for y in (-565, -285, -5, 275, 555, 835):
         strip(m, -303, y, "east", 31, 473, 0, FIRE, 24)
     strip(m, -303, 162, "east", 1494, 23, 215, SOOT, 16)
@@ -470,6 +483,57 @@ def boiler_bank(m):
         mill_light(m, x, 1226, "south", 176, 169, 196, FIRE)
     for x in (1718, 2285):
         m.prop(WASTE+"coolingtank02", (x, 1648, 685), solid=0)
+    m.finish()
+
+
+def quench_bay(m):
+    """Two chutes and one empty iron tub beneath the retort house.
+
+    Chute two is bare. The floor track runs towards the crane, not
+    across the NPC lane at x=-111. The roof hangs from the brick piers.
+    """
+    t = m.trim
+    roof = [(-303, 187), (-148, 157), (-148, 163), (-303, 193)]
+    m.detail.append(m.prism("xz", roof, -307, 18, Surface(ROOF, .3, .26, align=True)))
+    t((-150, -309, 151), (-145, 20, 164), ZINC)
+    for y in (-285, -5):
+        t((-279, y-7, 97), (-275, y+7, 182), STEEL)
+        m.girder("xz", (-278, 176), (-149, 153), y-4, y+4, 8, IRON)
+        m.girder("xz", (-276, 106), (-179, 158), y-3, y+3, 6, STEEL)
+    for y in (-238, -145, -52):
+        m.girder("xz", (-302, 194), (-149, 164), y-1, y+1, 2, ZINC)
+    # The closed slide gates sit just above the trolley rims. Short
+    # sloping aprons and cheeks guide the drop away from the brickwork.
+    t((-301, -264, 0), (-275, -26, 48), SOOT)
+    t((-303, -265, 45), (-271, -25, 51), GRANITE)
+    for y in (-195, -95):
+        t((-303, y-36, 51), (-277, y+36, 117), IRON)
+        t((-277, y-28, 56), (-274, y+28, 106), STEEL)
+        t((-274, y-3, 85), (-271, y+3, 147), ZINC)
+        t((-277, y-34, 83), (-269, y+34, 88), IRON)
+        t((-279, y-13, 119), (-266, y+13, 130), NAVY)
+        m.girder("xz", (-275, 57), (-232, 47), y-27, y+27, 4, IRON)
+        for v in (y-27, y+25):
+            m.detail.append(m.prism("xz", [(-277, 55), (-232, 45), (-232, 54),
+                                           (-277, 73)], v, v+2, STEEL))
+        t((-240, y-33, 0), (-234, y+33, 5), IRON)
+    # Number two's track shows where the missing cart would park.
+    for y in (-114, -76):
+        t((-234, y-1, 0), (-149, y+1, 2), IRON)
+    drain = Surface("metal/metalgrate017a", fit=(128, 32), rotate=True)
+    t((-186, -252, 0), (-166, -38, 1), IRON)
+    for y in (-250, -197, -144, -91):
+        t((-184, y, 1), (-168, y+51, 1.5), sides(IRON, top=drain), 8)
+    # A knock-off tap passes over the wet side of the trough.
+    pipe(m, "x", -303, -203, -250, 93, 4, ZINC, (-277, -224))
+    t((-207, -254, 78), (-199, -246, 97), STEEL)
+    m.prop(JUNK+"metalbucket01a", (-205, -250, 9), -13, kind="physics", spawnflags=1)
+    m.prop(WASTE+"laundry_cart002", (-210, -194, 22), 4, kind="dynamic_override", solid=6)
+    m.entity("infodecal", (-211, -88, 0), texture="decals/decalstain010a")
+    m.entity("infodecal", (-197, -247, 0), texture="decals/decalstain009a")
+    m.entity("infodecal", (-143, -75, 0), texture="decals/decalstain003a")
+    m.prop(CITY+"light_industrialbell01_on", (-222, -144, 167), solid=0)
+    m.lamp((-222, -144, 138), WARM, 93, 243)
     m.finish()
 
 
@@ -511,7 +575,7 @@ def stores(m):
         m.girder("yz", (y-80, 39), (y+80, 201), 2245, 2254, 9, STEEL)
     for y in range(-1044, 1164, 268):
         strip(m, 2096, y-98, "west", 29, 409, 0, CLAY, 19)
-        mill_light(m, 2096, y, "west", 132, 185, 148, FIRE)
+        mill_light(m, 2096, y, "west", 132, 185, 148, FIRE, glazed=y > 0)
     for z in (116, 346, 412):
         strip(m, 2096, 31, "west", 2394, 19, z, BRICK, 24, 32)
     pipe(m, "y", -1160, 1150, 2062, 71, 14, ZINC, (-995, -613, -231, 161, 565, 967))
@@ -578,6 +642,127 @@ def steam(m):
     m.finish()
 
 
+def freight_control(m):
+    """Only the guards used the steel walk across the entrance.
+
+    The old hoist is cut off by a newer vehicle barrier. It leaves
+    a clear, low opening against the dark freight doors. The public
+    washhouse is the much lighter, taller corner on the left.
+    """
+    t = m.trim
+    # The weigh road passes under the occupied brick bridge. Lintels
+    # anchor in both wings and the balcony cantilevers off its face.
+    mass(m, (2118, -1536, 226), (E, -1164, 383), CLAY)
+    for z, h, mat in ((215, 11, IRON), (226, 9, GRANITE), (373, 24, BRICK),
+                      (397, 7, GRANITE)):
+        t((2100, -1548, z), (2267, -1155, z+h), mat)
+    for y in (-1543, -1157):
+        t((2083, y-18, 0), (2147, y+18, 380), FIRE)
+        t((2072, y-23, 0), (2154, y+23, 58), BASE)
+        t((2074, y-22, 58), (2150, y+22, 63), GRANITE)
+    for y in (-1461, -1239):
+        mill_light(m, 2118, y, "west", 83, 95, 260, SOOT, glazed=True)
+    strip(m, 2118, -1350, "west", 82, 114, 233, sides(IRON, west=fit(DOOR)), 3)
+    # The gate can be bolted from one side. Split the weathered light
+    # strip so that the door joint remains visible from the truck.
+    for y in (-1441, -1255):
+        t((2238, y-91, 121), (2253, y+91, 132), BAND)
+        t((2238, y-91, 12), (2253, y+91, 19), STEEL)
+        t((2239, y-5, 0), (2252, y+5, 223), STEEL)
+    t((2229, -1393, 84), (2254, -1304, 101), STEEL)
+    t((2225, -1361, 82), (2229, -1336, 107), NAVY)
+    m.entity("infodecal", (2252, -1500, 87), texture="decals/decalsigndanger001e")
+    # A light steel gallery on the clean side of the loading doors.
+    t((2040, -1522, 222), (2102, -1178, 232), PLATE)
+    for z in (229, 248, 270):
+        t((2039, -1525, z), (2043, -1176, z+3), NAVY)
+    for y in (-1522, -1413, -1292, -1178):
+        t((2038, y-2, 222), (2044, y+2, 273), NAVY)
+        t((2039, y-3, 213), (2118, y+3, 222), STEEL)
+        if y in (-1522, -1178):
+            m.girder("xz", (2047, 214), (2094, 152), y-3, y+3, 8, IRON)
+            t((2042, y-2, 270), (2117, y+2, 273), NAVY)
+    # Keep the relay mast visible above the westward steam lines.
+    t((2152, -1491, 383), (2188, -1455, 419), GRANITE)
+    t((2166, -1477, 417), (2174, -1469, 628), STEEL)
+    for z in (538, 583):
+        t((2166, -1544, z), (2174, -1401, z+6), STEEL)
+        for y in (-1539, -1410):
+            t((2168, y-2, z-13), (2172, y+2, z+19), IRON)
+    m.prop(WASTE+"speakercluster01a", (2153, -1473, 476), 180, solid=0)
+    t((2067, -1364, 214), (2079, -1341, 222), STEEL)
+    m.prop("props_combine/combinecamera001", (2058, -1353, 206), 180,
+           kind="dynamic_override", solid=0)
+    m.prop(CITY+"light_industrialbell01_on", (2140, -1455, 215), solid=0)
+    m.lamp((2140, -1455, 185), NEUTRAL, 247, 424)
+    # The booth sits on the south shoulder, its sightline to the gate
+    # is clear of the stopped lorry. The arm was lowered after it.
+    m.prop("props_combine/combine_booth_short01a", (2059, -1655, 0), 180)
+    t((1906, -1532, 0), (1944, -1490, 78), NAVY)
+    t((1902, -1536, 0), (1948, -1486, 9), IRON)
+    t((1901, -1537, 72), (1949, -1485, 82), ZINC)
+    arm = [m.brush((1919, -1517, 60), (1931, -1197, 69), WHITE)]
+    for y in range(-1471, -1196, 48):
+        arm.append(m.brush((1918, y, 59), (1932, y+22, 70), BAND))
+    m.entity("func_door_rotating", (1925, -1517, 64), targetname="sw_barrier",
+             children=arm, speed=42, distance=82, wait=-1, dmg=0, spawnflags=16+32+64+512)
+    t((1917, -1213, 0), (1933, -1200, 60), STEEL)
+    t((1913, -1218, 0), (1937, -1195, 16), BASE)
+    # A flat maintenance roof connected to the brick pier, separated
+    # from the pitched intake shed by a covered air gap.
+    t((2058, -1610, 377), (E, -1545, 388), GRANITE)
+    m.finish()
+
+
+def coal_bridge(m):
+    """The loading crane reaches from bay three to the haul lane.
+
+    Its hook hangs over the bed, not the footpath. Both sides of
+    the scales are walkable. Access along the north curb stays clear.
+    """
+    t = m.trim
+    # One forward-control flatbed. Its axle lines up with the weigh
+    # road, and the narrow tail points back towards the weigh hut.
+    m.prop("props_vehicles/truck001a", (1327, -1355, 60))
+    for y, side in ((-1682, 1), (-1209, -1)):
+        for x in (1145, 1417):
+            t((x-18, y-17, 0), (x+18, y+17, 28), BASE)
+            t((x-13, y-14, 28), (x+13, y+14, 33), IRON)
+            for dx in (-6, 6):
+                t((x+dx-2, y-7, 33), (x+dx+2, y+7, 224), STEEL)
+            t((x-7, y-2, 33), (x+7, y+2, 224), STEEL)
+            for z in (41, 65):
+                t((x-9, y-8, z), (x+9, y+8, z+8), BAND)
+            m.girder("yz", (y, 153), (y+side*68, 227), x-3, x+3, 7, STEEL)
+            m.girder("xz", (x, 178), (x+(44 if x < 1281 else -44), 224), y-4, y+4, 6, STEEL)
+        t((1123, y-12, 222), (1439, y+12, 238), IRON)
+        t((1121, y-14, 238), (1441, y+14, 243), ZINC)
+    # Cross-braced webs on twin beams. Keep the cable pulley supported
+    # by the track while it travels between the road and the south cart.
+    for x in (1217, 1345):
+        for z in (245, 282):
+            t((x-10, -1718, z), (x+10, -1177, z+6), NAVY)
+        for i in range(9):
+            y = -1718+i*60
+            l, h = (250, 283) if i % 2 else (283, 250)
+            m.girder("yz", (y, l), (y+60, h), x-3, x+3, 5, STEEL)
+        t((x-5, -1703, 243), (x+5, -1672, 247), IRON)
+        t((x-5, -1222, 243), (x+5, -1192, 247), IRON)
+    t((1204, -1381, 236), (1358, -1329, 247), STEEL)
+    t((1245, -1372, 224), (1317, -1338, 240), BAND)
+    m.prop("props_canal/winch02", (1281, -1355, 247), 90, solid=0)
+    m.prop(CITY+"pulleyhook01", (1281, -1355, 86), 35, solid=0)
+    m.prop(CITY+"light_industrialbell01_on", (1395, -1682, 222), solid=0)
+    m.lamp((1376, -1662, 190), NEUTRAL, 239, 486)
+    # The maintenance end of the trolley. Its greased cable drum stains
+    # the ground directly below the gearbox when parked here.
+    m.entity("infodecal", (1284, -1648, 1), texture="decals/decalstain006a")
+    m.entity("infodecal", (1420, -1332, 1), texture="decals/decalstain005a")
+    m.entity("infodecal", (546, -1387, 1), texture="decals/decaltiremark001a")
+    m.entity("infodecal", (1643, -1312, 1), texture="decals/decaltiremark001a")
+    m.finish()
+
+
 def receiving(m):
     # Steel guide and weigh head. Leave the walkway through the arch
     # and the window at the rear open. The toe of the scale is at y=-1242.
@@ -587,13 +772,67 @@ def receiving(m):
     t((-301, -1146, 37), (-212, -1084, 42), TIMBER)
     for x in (-288, -229):
         t((x-4, -1112, 41), (x+4, -1104, 89), STEEL)
-    t((-313, -1116, 62), (-199, -1101, 69), IRON)
-    t((-295, -1118, 64), (-224, -1115, 67), WHITE)
-    t((-287, -1122, 59), (-275, -1098, 72), ZINC)
-    m.prop("props_lab/clipboard", (-245, -1132, 43), -8, kind="dynamic_override", solid=0)
+    # The small calibration range is enlarged for the balance test.
+    # Only the deck moves the pointer. Walking the curb or reaching
+    # for a ticket from the desk leaves the empty reading exposed.
+    t((-312, -1122, 48), (-196, -1100, 89), NAVY)
+    t((-315, -1127, 89), (-193, -1097, 93), ZINC)
+    enamel(m, "gw_beam", (-254, -1124, 69), "south", 108, 27)
+    t((-312, -1126, 47), (-196, -1119, 55), STEEL)
+    # 0 / 80 / 160 kg. A first touch adds one division. Resetting the
+    # tare removes one permanently, including on return to this BSP.
+    t((-306, -1131, 43), (-202, -1123, 47), STEEL)
+    t((-309, -1134, 43), (-302, -1120, 53), IRON)
+    t((-206, -1134, 43), (-199, -1120, 53), IRON)
+    hand = [m.brush((-259, -1133, 46), (-249, -1127, 55), ZINC, 4),
+            m.brush((-258, -1134, 48), (-250, -1133, 54), BAND, 4),
+            m.brush((-255, -1130, 55), (-253, -1128, 67), IRON, 4)]
+    m.entity("func_movelinear", (-254, -1129, 56), children=hand, targetname="gw_needle",
+             movedir="0 0 0", startposition=.5, movedistance=80, speed=131, spawnflags=8,
+             disableshadows=1, disableshadowdepth=1)
+    m.entity("math_counter", (-258, -1081, 66), targetname="gw_balance",
+             min=0, max=2, startvalue=1, events=[out("OutValue", "gw_ratio", "InValue")])
+    m.entity("math_remap", (-258, -1081, 82), targetname="gw_ratio",
+             in1=0, in2=2, out1=0, out2=1, events=[out("OutValue", "gw_needle", "SetPosition")])
+    m.entity("trigger_multiple", (-284, -1363, 9), spawnflags=1, wait=.2,
+             targetname="gw_deck", children=[m.brush((-605, -1468, 2), (38, -1257, 13), TRIGGER)],
+             events=[out("OnStartTouchAll", "gw_balance", "Add", "1"),
+                     out("OnEndTouchAll", "gw_balance", "Subtract", "1")])
+    # The removable stop is on the near lip of the bed. Give it its
+    # own vertical travel, separate from the horizontal counterweight.
+    t((-254, -1148, 40), (-234, -1134, 44), IRON)
+    for u in (-252, -238):
+        t((u, -1149, 43), (u+3, -1139, 47), STEEL)
+    catch = [m.brush((-247, -1145, 35), (-241, -1139, 49), STEEL, 4),
+             m.brush((-250, -1151, 47), (-238, -1141, 51), BAND, 4),
+             m.brush((-246, -1140, 47), (-242, -1129, 50), IRON, 4)]
+    m.entity("func_movelinear", (-244, -1143, 45), targetname="sw_detent", children=catch,
+             startposition=0, movedir="-90 0 0", movedistance=10, speed=43,
+             spawnflags=8, disableshadows=1, disableshadowdepth=1)
+    m.entity("logic_relay", (-233, -1081, 66), targetname="gw_zero",
+             events=[out("OnTrigger", "sw_detent", "Open", "", 0, 1),
+                     out("OnTrigger", "gw_balance", "Subtract", "1", .15, 1)])
+    m.entity("func_button", (-254, -1136, 62), targetname="gw_tare", spawnflags=1025,
+             wait=.65, sounds=0, children=[m.brush((-311, -1153, 43), (-197, -1132, 87), INVISIBLE)])
+    # Narrow zinc rain hood carried on wall brackets. Keep both the
+    # laundry arrow and the view down the weighing road clear.
+    t((-384, -1177, 134), (-149, -1041, 142), ZINC)
+    t((-158, -1178, 131), (-148, -1040, 142), IRON)
+    for y in (-1155, -1056):
+        t((-382, y-4, 124), (-148, y+4, 134), STEEL)
+        m.girder("xz", (-376, 81), (-306, 128), y-4, y+4, 5, STEEL)
+    m.prop(CITY+"light_domelight02_on", (-258, -1148, 134), solid=0)
+    m.lamp((-258, -1159, 104), WARM, 82, 190)
     m.prop("props_silo/handtruck", (-338, -931, 0), -91, kind="dynamic_override")
     # It is the side of the office, not a free-floating waypoint.
-    enamel(m, "gw_clothes", (-361, -1060, 167), "east", 155, 37, thickness=24)
+    # The arrow faces the driver who has just turned north off the
+    # scales. Read the name of the scales from the returning footpath.
+    for u in (-342, -212):
+        t((u-3, -1172, 141), (u+3, -1166, 188), STEEL)
+    for v in (-1158, -1063):
+        t((-157, v-3, 141), (-151, v+3, 182), STEEL)
+    enamel(m, "gw_turn", (-277, -1176, 169), "south", 176, 39, thickness=5)
+    enamel(m, "gw_scale", (-146, -1111, 166), "east", 124, 30, thickness=6)
     enamel(m, "gw_west", (-363, -690, 144), "east", 125, 28, thickness=21)
     # Only the two pallets in the active bay have been moved into the
     # street. Leave an open apron along the crank and both other doors.
@@ -605,10 +844,216 @@ def receiving(m):
         m.prop("props_borealis/bluebarrel001", (x, y, 25), a, kind="physics", spawnflags=1)
     # The notice sits beside the unloading point away from the goods.
     m.entity("infodecal", (147, -1871, 93), texture="decals/decal_signfire001a")
-    m.entity("infodecal", (691, -777, 68), texture="decals/decal_posters001a")
+    m.entity("infodecal", (1510, -1871, 92), texture="decals/decal_posters001a")
     for x, y, a in ((1010, -989, -5), (1658, -998, 7)):
         m.prop(CITY+"concrete_barrier001a", (x, y, 0), a+90, kind="dynamic_override")
     m.finish()
+
+
+def load_ticket(m):
+    t = m.trim
+    # Blank blackboard on the crane upright with the one live docket.
+    # Clamp and pencil ledge are above the concrete foot of the jib.
+    for z in (37, 85):
+        t((1120, -1214, z), (1141, -1203, z+5), IRON)
+    t((1118, -1236, 33), (1123, -1182, 91), NAVY)
+    t((1111, -1238, 30), (1123, -1180, 34), TIMBER)
+    t((1116, -1233, 37), (1118, -1185, 85),
+      sides(STEEL, west=fit("city27/rail/gw_docket", 512, 512)), 8)
+    t((1114, -1215, 82), (1118, -1203, 88), ZINC)
+    m.entity("func_button", (1110, -1209, 63), targetname="sw_board", spawnflags=1025,
+             wait=.65, sounds=0, children=[m.brush((1102, -1236, 36), (1113, -1182, 91), INVISIBLE)])
+    # A matching plate bolted across the centre of the tailgate.
+    enamel(m, "gw_kerb", (1205, -1354, 52), "west", 52, 13, thickness=6)
+    # The loader's control faces the tailgate from the south beam.
+    t((1160, -1699, 31), (1189, -1664, 92), STEEL)
+    t((1161, -1665, 36), (1188, -1661, 87), NAVY)
+    t((1164, -1662, 49), (1166, -1659, 68), ZINC)
+    for z in (72, 76, 80):
+        t((1165, -1662, z), (1186, -1659, z+2), IRON)
+    # The gate unit is on a lower plinth. The reader faces the incoming
+    # driver, away from the narrow passage between the barrier and booth.
+    enamel(m, "gw_gate", (1900, -1511, 32), "west", 39, 11, thickness=7)
+    t((1898, -1525, 42), (1906, -1497, 72), "metal/metalcombine001")
+    m.prop("props_combine/combinebutton", (1897, -1511, 57), 180, kind="dynamic_override", solid=0)
+    m.entity("func_button", (1887, -1511, 55), targetname="sw_reader", spawnflags=1025,
+             wait=.65, sounds=0, children=[m.brush((1877, -1535, 24), (1892, -1487, 79), INVISIBLE)])
+    # One tub per lorry. Only the can in the gated lane is removed
+    # when the carbon is stamped for the house.
+    m.prop(WASTE+"laundry_cart002", (1766, -1732, 22), 0, kind="dynamic_override",
+           name="sw_tub", solid=6)
+    # The missing part of load 41 is still beside the barrier. A shovel
+    # sits against the receiving wall above the spill from the last load.
+    coal = Surface("nature/gravelfloor001a", .114, .114)
+    # A full bottom and a sloped top between the long lips of the
+    # steel cart. The ridge is set back from the edge by the shovel.
+    rim = [(1745, -1746, 35), (1787, -1746, 35), (1787, -1718, 35), (1745, -1718, 35)]
+    base = [(x, y, 31) for x, y, _ in rim]
+    a, b, c, d = rim
+    peak = (1761, -1736, 43)
+    crown = (1774, -1727, 42)
+    faces = [base, *[[base[i-1], base[i], rim[i], rim[i-1]] for i in range(4)],
+             [a, b, peak], [a, peak, d], [d, peak, crown], [d, crown, c],
+             [b, c, crown], [b, crown, peak]]
+    heap = [m.polyhedron(faces, [coal]*len(faces), 8)]
+    m.entity("func_brush", (1766, -1732, 37), targetname="sw_coke", children=heap, solidity=1,
+             rendercolor="70 68 67", disableshadows=1, disableshadowdepth=1)
+    m.prop(JUNK+"shovel01a", (1804, -1856, 33), angles=(-17, 90, 0), kind="physics",
+           name="sw_shovel", spawnflags=1)
+    m.entity("infodecal", (1766, -1702, 0), texture="decals/decalstain010a")
+    m.finish()
+
+
+def return_main(m):
+    """Connect the right-hand manifold and permit one real valve turn."""
+    t = m.trim
+    x, y, h = 346, 958, 93
+    # A horizontal takeoff from the tall riser. Orient the existing
+    # valve body towards the return pipe and add only the missing rim.
+    t((333, 958, 81), (359, 989, 106), IRON)
+    t((337, 954, 85), (355, 958, 101), ZINC)
+    axle = m.brush((343, 951, 90), (349, 960, 96), ZINC)
+    m.entity("func_door_rotating", (x, y, h), targetname="sw_spindle",
+             children=[axle], speed=115, wait=-1, distance=164, dmg=0,
+             spawnflags=8+16+32+128+512)
+    m.prop(PIPES+"valvewheel001", (x, y, h), angles=(90, -90, 0), kind="dynamic_override",
+           parentname="sw_spindle", solid=0, name="sw_handle")
+    m.entity("func_button", (x, y-24, h), targetname="sw_valve", spawnflags=1025, wait=.65,
+             sounds=0, children=[m.brush((328, 926, 75), (364, 944, 112), INVISIBLE)])
+    # The hasp reaches over one spoke. Leave the wheel, its boss
+    # and the other spokes readable, even with a prompt on screen.
+    strap = [m.brush((336, 944, 73), (340, 948, 96), STEEL, 4),
+             m.brush((336, 944, 71), (340, 971, 76), IRON, 4),
+             m.brush((336, 944, 94), (340, 964, 98), BAND, 4),
+             m.brush((337, 940, 88), (339, 946, 91), ZINC, 4)]
+    m.entity("func_brush", (338, 946, 87), targetname="sw_clasp", solidity=1, disableshadows=1,
+             disableshadowdepth=1, children=strap)
+    m.prop(WASTE+"prison_padlock001a", (338, 941.5, 86), -90, kind="dynamic_override",
+           solid=0, name="sw_padlock", disableshadows=1, disableshadowdepth=1)
+    for u in (311, 381):
+        t((u-2, 989, 39), (u+2, 993, 151), STEEL)
+        t((u-5, 986, 39), (u+5, 996, 49), IRON)
+    enamel(m, "gw_heating", (346, 983, 141), "south", 101, 24, thickness=7)
+    # The return from the wash house enters the clean end of the
+    # works. Its supply elbow is on the other side of the walkway.
+    pipe(m, "x", 330, 1082, 1004, 67, 6, ZINC, (385, 555, 748, 927, 1050))
+    for u in (413, 573, 753, 933):
+        t((u-6, 995, 39 if u == 413 else 0), (u+6, 1012, 62), STEEL)
+    t((1070, 991, 58), (1087, 1014, 202), IRON)
+    pipe(m, "y", 479, 1011, 1078, 194, 8, STEEL, (520, 707, 825, 971))
+    for u in (1067, 1089):
+        t((u-2, 763, 181), (u+2, 770, 226), STEEL)
+    t((1065, 763, 181), (1091, 770, 187), STEEL)
+    t((1068, 464, 182), (1089, 504, 205), IRON)
+    # Small relief nipple. At the normal interaction distance the jet
+    # must clear the spokes and stay below the illuminated enamel sign.
+    pipe(m, "x", 359, 370, 964, 99, 3, ZINC)
+    pipe(m, "x", 360, 364, 964, 99, 5, IRON)
+    m.entity("env_steam", (370, 964, 99), targetname="sw_vent", angles="-12 -10 0",
+             InitialState=0, Type=0, SpreadSpeed=6, Speed=72, StartSize=5,
+             EndSize=14, JetLength=48, Rate=43, rendercolor="154 206 249",
+             renderamt=219, RollSpeed=5)
+    m.finish()
+
+
+def load_actions(m):
+    """Keep the view, collision, I/O and persistent quest flags together."""
+    def relay(name, pos, *commands):
+        m.entity("logic_relay", pos, targetname="sw_"+name, spawnflags=2,
+                 events=[out("OnTrigger", *command) for command in commands])
+
+    def sound(name, pos, path):
+        m.entity("ambient_generic", pos, message=path, targetname="sw_"+name,
+                 health=6, radius=469, pitch=100, pitchstart=100, spawnflags=16+32)
+
+    sound("click", (-237, -1164, 69), "buttons/lever4.wav")
+    sound("stamp", (1872, -1512, 75), "buttons/combine_button3.wav")
+    sound("purge", (350, 944, 115), "ambient/gas/steam2.wav")
+    relay("unlock", (398, 942, 64), ("sw_clasp", "Disable"), ("sw_padlock", "Disable"))
+    relay("run_state", (398, 942, 80), ("sw_unlock", "Trigger"), ("sw_spindle", "Open"),
+          ("sw_valve", "Kill"), ("sw_board", "Kill"), ("sw_reader", "Kill"))
+    relay("run", (398, 942, 96), ("sw_run_state", "Trigger"), ("sw_purge", "PlaySound", "", .42),
+          ("sw_vent", "TurnOn", "", .48), ("sw_vent", "TurnOff", "", 2.17))
+    relay("clear_state", (-192, -1098, 67), ("gw_zero", "Trigger"),
+          ("sw_clasp", "Enable"), ("sw_padlock", "Enable"))
+    relay("press_state", (-192, -1098, 83), ("sw_run_state", "Trigger"), ("gw_zero", "Trigger"))
+    relay("stamp_it_state", (1865, -1520, 32), ("sw_barrier", "Open"),
+          ("sw_tub", "Kill"), ("sw_coke", "Kill"), ("sw_clasp", "Enable"), ("sw_padlock", "Enable"))
+    relay("stamp_it", (1865, -1520, 48), ("sw_stamp_it_state", "Trigger"), ("sw_stamp", "PlaySound"))
+    relay("clear", (-192, -1098, 99), ("sw_clear_state", "Trigger"), ("sw_click", "PlaySound"))
+    relay("press", (-192, -1098, 115), ("sw_press_state", "Trigger"), ("sw_click", "PlaySound"))
+    relay("spent", (-173, -1098, 99), ("gw_tare", "Kill"), ("sw_valve", "Kill"),
+          ("sw_board", "Kill"), ("sw_reader", "Kill"))
+
+
+def factor_office(m):
+    """The gatekeeper's cabin looks down on the newer Combine checkpoint.
+
+    The stair is inside the brick pier. Only its high narrow light, the
+    projecting office and the cable run to the reader are visible here.
+    The lintels line up with the steel gallery crossing the old doors.
+    """
+    t = m.trim
+    # Return the plinth around both flanks of the truck bay.
+    t((2055, -1872, 0), (2064, -1536, 39), BASE)
+    t((2051, -1872, 39), (2064, -1536, 44), GRANITE)
+    t((1834, -1872, 0), (2055, -1862, 37), BASE)
+    t((1834, -1872, 37), (2055, -1859, 43), GRANITE)
+    t((2045, -1872, 0), (2064, -1849, 373), CLAY)
+    t((2048, -1562, 0), (2064, -1536, 377), CLAY)
+    t((2049, -1872, 367), (2065, -1570, 382), GRANITE)
+    # The tall stair window and its return into the recess are visible
+    # from the lorry. The transom falls between the two floors.
+    mill_light(m, 2064, -1808, "west", 59, 188, 109, SOOT)
+    mill_light(m, 1946, -1872, "north", 131, 105, 119, SOOT)
+    t((1824, -1872, 231), (1844, -1858, 326), FIRE)
+    t((1834, -1873, 258), (2064, -1854, 273), GRANITE)
+    # Braced iron observation bay. The lower edge clears the original
+    # booth, the small canopy protects an otherwise exposed field desk.
+    t((2002, -1740, 195), (2064, -1559, 211), BASE)
+    t((2009, -1731, 211), (2064, -1568, 340), SOOT)
+    t((1998, -1741, 336), (2066, -1556, 346), NAVY)
+    t((1995, -1745, 346), (2066, -1552, 350), ZINC)
+    for y in (-1721, -1576):
+        t((2000, y-4, 203), (2010, y+4, 337), IRON)
+        m.girder("xz", (2057, 145), (2010, 195), y-5, y+5, 10, IRON)
+    mill_light(m, 2009, -1649, "west", 124, 69, 247, IRON, glazed=True)
+    mill_light(m, 2037, -1731, "south", 31, 69, 247, IRON, divided=False)
+    m.prop(CITY+"light_industrialbell01_on", (2026, -1641, 195), solid=0)
+    m.lamp((2000, -1640, 161), WARM, 157, 290)
+    # The ceramic pot and the separate metal enclosure have a conduit
+    # leading towards the booth and a trench across to the pedestal.
+    t((2049, -1789, 83), (2063, -1733, 91), STEEL)
+    t((2025, -1786, 80), (2054, -1736, 89), IRON)
+    m.girder("xz", (2062, 48), (2028, 81), -1748, -1742, 5, STEEL)
+    m.prop(CITY+"substation_transformer01d", (2042, -1759, 118), 180, solid=0)
+    t((2037, -1754, 145), (2041, -1750, 196), IRON)
+    t((1984, -1566, 0), (2054, -1556, 1.3), STEEL)
+    t((1924, -1566, 0), (1984, -1556, 1.3), STEEL)
+    t((1924, -1556, 0), (1934, -1530, 1.3), STEEL)
+    # Drain below the pitched roof. Two cast collars and a bent shoe
+    # carry the water past the plinth to an iron slot in the paving.
+    t((1703, -1861, 27), (1713, -1851, 315), ZINC)
+    for z in (64, 171, 275):
+        t((1700, -1872, z), (1716, -1849, z+5), IRON)
+    t((1701, -1872, 300), (1715, -1849, 315), IRON)
+    m.girder("yz", (-1856, 31), (-1836, 9), 1702, 1714, 11, ZINC)
+    t((1684, -1851, 0), (1731, -1816, 1), IRON)
+    for x in range(1689, 1730, 7):
+        t((x, -1849, 1), (x+2, -1819, 2), STEEL)
+    m.finish()
+    # Each mark belongs to a source of water, oil or abrasion. Avoid
+    # projecting across the moving platform, doors and the lamp clips.
+    for at, name in (((1634, -1872, 102), "decalstain012a"),
+                     ((1711, -1796, 0), "decalstain009a"),
+                     ((1948, -1872, 77), "decalstain011a"),
+                     ((2064, -1786, 62), "decalstain007a"),
+                     ((1994, -1775, 0), "decalstain003a"),
+                     ((1138, -1453, 0), "decaltiremark001a"),
+                     ((1337, -1406, 0), "decalstain006a"),
+                     ((901, -1699, 0), "decalstain007a"),
+                     ((374, -1178, 0), "decalstain010a")):
+        m.entity("infodecal", at, texture="decals/"+name)
 
 
 def electric(m):
@@ -636,7 +1081,7 @@ def electric(m):
     # Warm pools along the two walking routes, colder light around
     # the elevated stopcocks. The municipal standards face the road.
     for x, y, angle, u, v in ((-103, -1586, 0, -103, -1487),
-                               (1407, -1614, 0, 1407, -1516),
+                               (1546, -1668, 0, 1546, -1570),
                                (489, 796, 180, 489, 697),
                                (1942, 164, 90, 1843, 164)):
         m.prop(CITY+"lamppost03a_on", (x, y, 0), angle, solid=0)
@@ -655,8 +1100,8 @@ def services(m):
              _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
              _ambientHDR="-1 -1 -1 1", _lightscaleHDR=1, _AmbientScaleHDR=1, SunSpreadAngle=3)
     m.entity("env_tonemap_controller", (82, 132, 214), targetname="city_tone")
-    m.entity("env_fog_controller", (90, -244, 146), fogenable=1, fogstart=787, fogend=5130,
-             fogmaxdensity=.61, fogcolor="148 163 171", fogcolor2="197 189 163",
+    m.entity("env_fog_controller", (90, -244, 146), fogenable=1, fogstart=1278, fogend=6192,
+             fogmaxdensity=.47, fogcolor="148 163 171", fogcolor2="197 189 163",
              use_angles=1, angles="0 142 0", farz=7616, spawnflags=1)
     m.entity("env_soundscape", (-1014, -1347, 71), radius=523, soundscape="d1_trainstation.QuietCourtyard")
     m.entity("env_soundscape", (419, -1040, 72), radius=4320, soundscape="d1_trainstation.QuietCourtyard")
@@ -670,11 +1115,19 @@ def services(m):
     for y in (-1962, -1712, -1480, -1285, -1054, -813, -640):
         m.node(-933, y, 6)
     m.node(-1084, -1356, 6)
-    for x in (-812, -600, -393, -175, 102, 349, 633, 925, 1190, 1466, 1750, 1997, 2186):
+    for x in (-812, -600, -393, -175, 102, 349, 633, 925, 1114, 1553, 1778, 2052, 2186):
         m.node(x, -1354, 8)
-    for x in (-266, 16, 277, 531, 789, 1027, 1279, 1513, 1749, 1988):
+    # Avoid the lorry, its tail and the arm at the vehicle gate. The
+    # two strips meet on the south side, through the space by the booth.
+    for x in (1102, 1302, 1544, 1816):
+        m.node(x, -1478, 7)
+    for x in (1046, 1283, 1532):
+        m.node(x, -1240, 7)
+    m.node(1833, -1584, 5)
+    m.node(1967, -1565, 5)
+    for x in (-266, 16, 277, 531, 789, 1027, 1279, 1513, 1749):
         m.node(x, -1633, 6)
-    for x in (-114, 148, 392, 617, 888, 1158, 1390, 1628, 1888):
+    for x in (-72, 148, 392, 617, 888, 1158, 1390, 1628, 1888):
         m.node(x, -1082, 6)
     for x in (-248, -39, 165, 352, 547, 706, 865, 1108, 1353, 1571, 1813):
         m.node(x, -893, 6)
@@ -695,12 +1148,19 @@ def gasworks():
     railhead(m)
     process_floor(m)
     boiler_bank(m)
+    quench_bay(m)
     check_gate(m)
     laundry(m)
     tanks(m)
     steam(m)
     stores(m)
+    freight_control(m)
+    coal_bridge(m)
     receiving(m)
+    load_ticket(m)
+    return_main(m)
+    load_actions(m)
+    factor_office(m)
     electric(m)
     services(m)
     return m

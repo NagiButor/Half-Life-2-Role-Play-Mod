@@ -235,6 +235,70 @@
     "pcm": "a17ead6912054f4d",
     "text": "Protection team. Confirm the second identity. Hold both transfer records."
   },
+  "deni_000": {
+    "pcm": "a2d565ad1062a30f",
+    "text": "Watch your sleeves there. If that coupling goes, the steam'll go straight through them."
+  },
+  "deni_010": {
+    "pcm": "17ba7e4561396419",
+    "text": "Eighty kilos. One iron tub, full to the rim. That little bit keeps a whole stairwell warm."
+  },
+  "deni_011": {
+    "pcm": "0c2880c80dcbc642",
+    "text": "Canal Nine. My daughter sleeps in the kitchen up there. They lay two doors across the tables, once the bowls are washed."
+  },
+  "deni_012": {
+    "pcm": "9b1bedf6e0754330",
+    "text": "I know what they lose. My son works the points. He won't sit down with me any more."
+  },
+  "deni_013": {
+    "pcm": "6ed0e664bb6c914e",
+    "text": "Put the ticket through the reader by the barrier. The driver leaves the tub. You can tell the girl upstairs the heat's staying on."
+  },
+  "deni_014": {
+    "pcm": "bf25ce16e8439541",
+    "text": "See that pipe? It used to carry waste heat from the presses. All the way down to Nine."
+  },
+  "deni_015": {
+    "pcm": "ec6c0e022024f453",
+    "text": "I'd boil the return dry. We'll need water up the house riser before I can put any heat through."
+  },
+  "deni_016": {
+    "pcm": "74354bf5bfb29d22",
+    "text": "Nobody in the wash house will let me touch it. Last time we tried, the lid came off a copper."
+  },
+  "deni_017": {
+    "pcm": "2049f0ce37022bdd",
+    "text": "Right. Get the wheel on your right as you come up the steps. Hold it open and I'll go put the scale back."
+  },
+  "deni_018": {
+    "pcm": "d31aba024a09ccc3",
+    "text": "If you're going to do it, do it before I change my mind."
+  },
+  "deni_019": {
+    "pcm": "f536239070664b9a",
+    "text": "Go tell her the freight train's on time. That should keep her warm."
+  },
+  "deni_020": {
+    "pcm": "35c5da11abdd25a2",
+    "text": "They've taken a tub up there already. I saw her waving from the back."
+  },
+  "deni_021": {
+    "pcm": "6657323cd1239d70",
+    "text": "You can hear the presses through the radiator now. Just like when she was little."
+  },
+  "deni_022": {
+    "pcm": "2ba7b200b7f1a047",
+    "text": "Look under the crane. The driver left the sheet on the upright."
+  },
+  "deni_023": {
+    "pcm": "eb4ebd7855f33f65",
+    "text": "I'll take care of the scale. If you get there first, lift the brass stop."
+  },
+  "deni_999": {
+    "pcm": "90bc3ff8f210f039",
+    "text": "Easy on the steps. Those aren't dry."
+  },
   "detail_000": {
     "pcm": "059ec0f16e362f28",
     "text": "You. Hold it. Confirm the occupant of this room."
@@ -390,6 +454,18 @@
   "hana_025": {
     "pcm": "021abdd97c576cc9",
     "text": "Three tokens a bowl. Now that I don't have to pay somebody to fetch the water."
+  },
+  "hana_030": {
+    "pcm": "afa55d8f60b11fe8",
+    "text": "I put my apron on the rail. By the time I went back it was dry. Here. Take this upstairs."
+  },
+  "hana_031": {
+    "pcm": "64631b29a1a00bb3",
+    "text": "We broke up a desk for the stove. I kept the drawer. You can put your feet in it if you like."
+  },
+  "hana_032": {
+    "pcm": "38bfaef960a41373",
+    "text": "First the pipes rattled. Then I could smell the soap from the laundry. You had a hand in that, didn't you?"
   },
   "hana_999": {
     "pcm": "0f2dc73f25614f27",
@@ -966,6 +1042,66 @@
   "rosa_999": {
     "pcm": "2ff5ff9bcd7faf03",
     "text": "Yes?"
+  },
+  "sava_000": {
+    "pcm": "a5ac2131de0126e4",
+    "text": "Mind stepping off the plate? Thanks. Can you read me the number on there?"
+  },
+  "sava_010": {
+    "pcm": "2bfa77b4a5c74e3f",
+    "text": "Eighty kilos. No truck, no load. They stop at a ton on the dial and the railway gets nine twenty. Guess who pays for the rest."
+  },
+  "sava_011": {
+    "pcm": "8672c773b0e7cae6",
+    "text": "That's you. Get off. There. See where it stops?"
+  },
+  "sava_012": {
+    "pcm": "a88fb73101867c3d",
+    "text": "Our crew. Two days out of every pay packet. I'm tired of explaining that one at home."
+  },
+  "sava_013": {
+    "pcm": "2cf4537ce71cb663",
+    "text": "There's a board on the crane. Look at the back of the last ticket. Then ask the man up by the water tower."
+  },
+  "sava_014": {
+    "pcm": "51b2b9a9107e9e17",
+    "text": "Tare's painted on the lorry. They haven't run it across empty since they put that gate in."
+  },
+  "sava_015": {
+    "pcm": "2eb9aba4c9307e35",
+    "text": "Hold on. Someone's moved the stop. I can see the red zero from here."
+  },
+  "sava_016": {
+    "pcm": "38a90582f9b5ea20",
+    "text": "If that's your signature on the gate copy, I'd give the goods platform a miss for a while."
+  },
+  "sava_017": {
+    "pcm": "e07ab37f5743fe9b",
+    "text": "Go on. That's what they took off me last Friday."
+  },
+  "sava_018": {
+    "pcm": "b481f4ce26f31cc4",
+    "text": "Your friend at the valves came over and fixed it himself. Didn't know he had the key."
+  },
+  "sava_019": {
+    "pcm": "80dfbb172f21ee6c",
+    "text": "First full envelope in six weeks. I opened it twice."
+  },
+  "sava_020": {
+    "pcm": "a9068049a792744e",
+    "text": "I thought you said you'd have a look at that truck."
+  },
+  "sava_021": {
+    "pcm": "47606420aa2bfd17",
+    "text": "You can lift the stop right here. Or stamp the ticket on the gate reader, if you're happy to dock us another day."
+  },
+  "sava_022": {
+    "pcm": "7f49dd6716f92ff2",
+    "text": "Where's he going with that spanner? Oh. About time."
+  },
+  "sava_999": {
+    "pcm": "5e7f3ddc39e139a0",
+    "text": "Back for a second opinion?"
   },
   "tibor_000": {
     "pcm": "10c36aacfdcd0aa5",

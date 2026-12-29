@@ -8,6 +8,9 @@ transition tests.
 The [Window Three checks](window-three.md) cover the housing queue and the
 return of the worker while a reply is pending. See [the relief train](relief-train.md)
 for the Platform Four timetable, the wash house and the three outcomes.
+[Short Weight](short-weight.md) connects the weighbridge, the return pipe
+and the pumps at Canal Nine. The ten-map export now includes 22 actors,
+11 quests and 323 English dialogue scenes.
 
 ## Local build
 

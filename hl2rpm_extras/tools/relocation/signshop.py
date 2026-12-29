@@ -121,6 +121,50 @@ def number(n):
     return img
 
 
+def cargo_sheet():
+    """The gross and tare on the road copy disagree with the scale."""
+    ink = (35, 46, 50)
+    paper = (205, 199, 167)
+    img = Image.new("RGB", (512, 512), paper)
+    d = ImageDraw.Draw(img)
+    d.rectangle((9, 10, 502, 502), outline=ink, width=5)
+    d.rectangle((17, 19, 494, 127), fill=ink)
+    inscription(img, (46, 49, 298, 101), "LOAD", paper, gap=21)
+    inscription(img, (350, 37, 458, 107), "41", OCHRE)
+    for i, (field, value) in enumerate((("TARE", "3200"), ("GROSS", "4200"), ("NET", "1000"))):
+        y = 157+i*97
+        col = RED if i == 2 else ink
+        inscription(img, (44, y+12, 44+30*len(field), y+49), field, col, gap=4)
+        inscription(img, (248, y, 409, y+56), value, col, "consolab.ttf")
+        inscription(img, (427, y+22, 466, y+48), "kg", col)
+        d.line((34, y+74, 476, y+74), fill=ink, width=4)
+    inscription(img, (50, 447, 466, 481), "RAILWAY   /   COKE", ink, gap=18)
+    return img
+
+
+def tare_plate():
+    img = plate(512, 128, CHARCOAL, CREAM)
+    inscription(img, (34, 29, 479, 99), "TARE  3200 kg", CREAM, gap=9)
+    return img
+
+
+def balance():
+    """The light edge below each tick catches the travelling pointer."""
+    img = plate(512, 128, CREAM, CHARCOAL)
+    d = ImageDraw.Draw(img)
+    for n in range(17):
+        x = round(256+(n-8)*512*5/108)
+        wide = not n % 4
+        d.line((x, 68 if wide else 79, x, 103), fill=CHARCOAL, width=6 if wide else 3)
+        if not n % 4:
+            ink = RED if n == 0 else CHARCOAL
+            label = str(n*10)
+            half = 11*len(label)
+            inscription(img, (x-half, 23, x+half, 59), label, ink, gap=1)
+    inscription(img, (90, 35, 129, 56), "kg", CHARCOAL, gap=1)
+    return img
+
+
 def repair_ticket():
     """Paired counterfoils for the two racks in the wash house."""
     paper, ink = (209, 198, 163), (44, 49, 41)
@@ -397,6 +441,7 @@ def designs():
     yield "lower617", pointer("617", dark=True)
     yield "bunks", pointer("BUNKS", dark=True)
     yield "laundry", pointer("LAUNDRY", dark=True)
+    yield "gw_beam", balance()
     yield "gw_issue", pointer("ISSUE")
     yield "gw_dry", pointer("DRYING", "right", dark=True)
     yield "gw_linen", pointer("LINEN", dark=True)
@@ -410,7 +455,11 @@ def designs():
     yield "gw_exit", pointer("YARD")
     yield "gw_west", pointer("TRAINS", "left")
     yield "gw_turn", pointer("LAUNDRY", "right")
-    yield "gw_clothes", pointer("LAUNDRY", "left")
+    yield "gw_scale", pointer("SCALES", dark=True)
+    yield "gw_docket", cargo_sheet()
+    yield "gw_kerb", tare_plate()
+    yield "gw_gate", pointer("DISPATCH")
+    yield "gw_heating", pointer("RETURN", dark=True)
     yield "wash", pointer("WASH ROOM", dark=True)
     yield "porter", pointer("PORTER", dark=True)
     yield "return_tray", pointer("TRAYS", "down", dark=True)

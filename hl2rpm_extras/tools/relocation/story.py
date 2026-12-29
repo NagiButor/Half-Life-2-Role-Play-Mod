@@ -74,6 +74,10 @@ NELLI = "c27_nelli"
 BOOTS = "c27_lefts"
 PAIR = "c27_boots"
 BOOT_JOB = "c27_feet"
+SAVA = "c27_sava"
+DENI = "c27_deni"
+TICKET = "c27_weight_ticket"
+WEIGHT = "c27_weight"
 
 
 def en(text):
@@ -919,6 +923,14 @@ def dining_room(p):
         return choice(f"[{price} tokens] What can I get for these?", 14, needs=[*when, tokens(price)],
                       apply=[action("money", value=-price), give(SOUP), flag("ls_ate")])
 
+    def heat():
+        # Discuss the boiler independently of ration stamps, soup
+        # prices and who lives here. One extra bowl per warm outcome.
+        unasked = is_set("sw_kitchen", False)
+        return [choice("How's the heat upstairs?", node, needs=[unasked, is_set("sw_"+result)],
+                       apply=[flag("sw_kitchen")] + ([give(SOUP)] if node != 31 else []))
+                for result, node in (("sealed", 30), ("fixed", 31), ("piped", 32))]
+
     actor(p, HANA, "Hana", RESIDENTS, "humans/group01/female_02",
           [(LANDING, 12, (1024, 357, 5), 180, [])],
           [duty("ls_kitchen", "Serve the line", yaw=180)], [
@@ -926,7 +938,8 @@ def dining_room(p):
                    choice("Yes, of course.", 10), choice("I haven't got one.", 13),
                    choice("Have you got any water?", 20, needs=[is_set("pw_house", False)]),
                    choice("How's the pressure now?", 21, needs=[is_set("pw_house")]),
-                   choice("What time do you close?", 24), choice("I'm just looking.")),
+                   choice("What time do you close?", 24),
+                   *heat(), choice("I'm just looking.")),
               line(10, "Then let's see the stub.", redeem(), cart(),
                    choice("[Show expired ticket] I'm a little late.", 16,
                           needs=[carrying(PAY), action("expired", name="sq_collection")]),
@@ -953,6 +966,9 @@ def dining_room(p):
               line(23, "Very slowly. And no seconds."),
               line(24, "When the pot's empty. Post tickets go back at six in the morning. Blue ones keep."),
               line(25, "Three tokens a bowl. Now that I don't have to pay somebody to fetch the water."),
+              line(30, "I put my apron on the rail. By the time I went back it was dry. [short pause] Here. Take this upstairs."),
+              line(31, "We broke up a desk for the stove. I kept the drawer. You can put your feet in it if you like."),
+              line(32, "First the pipes rattled. Then I could smell the soap from the laundry. [short pause] You had a hand in that, didn't you?"),
           ], "Next, please.")
 
 
@@ -1757,6 +1773,8 @@ def make_project(game, *, create=True):
     from shift_scene import trains, boots
     trains(p)
     boots(p)
+    from short_weight import short_weight
+    short_weight(p)
     evening_mail(p)
     newsagent(p)
     foreman(p)

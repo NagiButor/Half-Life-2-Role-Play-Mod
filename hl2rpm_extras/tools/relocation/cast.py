@@ -13,7 +13,7 @@ import wave
 
 import numpy as np
 
-from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR, NELLI,
+from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR, NELLI, SAVA, DENI,
                    OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
@@ -23,7 +23,8 @@ TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
 CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
         OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
         KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
-        JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli"}
+        JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
+        SAVA: "sava", DENI: "deni"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -125,12 +126,28 @@ def double_ring():
     return match_level(y, .13, peak=.74)
 
 
+def respirator(x, hood):
+    """A close helmet and the heavier hood at the valve platform."""
+    # The diaphragm still carries the consonants. Leave a high band
+    # under the soft roll-off, with no radio key clicks or added noise.
+    n = len(x) + 4096
+    f = np.fft.rfftfreq(n, 1/RATE)
+    cutoff, resonance, bleed = (2600., 930., .19) if hood else (3600., 1260., .34)
+    response = bleed + (1-bleed) / np.sqrt(1+(f/cutoff)**8)
+    response *= 1 + .49*np.exp(-.5*((f-resonance)/295.)**2)
+    response *= 1 - .64*np.exp(-.5*(f/190.)**2)
+    y = np.fft.irfft(np.fft.rfft(np.pad(x, (2048, 2048))) * response, n=n)
+    return match_level(y[2048:-2048], .165)
+
+
 def mix(x, role, switches):
     x = x - np.mean(x)
     if role in switches:
         start, end = switches[role]
         silence = np.zeros(round(.028*RATE))
         return np.concatenate([start, silence, speaker(x, True), silence, end])
+    if role in ("sava", "deni"):
+        return respirator(x, role == "deni")
     if role == "handset":
         return telephone(x)
     if role == "pa":
@@ -231,6 +248,21 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "sava_000": ("G_righthandmotion", .24, 1.49),
+    "sava_010": ("g_left_openhand", 2.62, 4.54),
+    "sava_011": ("hg_headshake", .1, 1.08),
+    "sava_013": ("G_righthandmotion", .17, 1.55),
+    "sava_016": ("hg_headshake", 2.36, 3.68),
+    "sava_017": ("hg_nod_left", .16, 1.11),
+    "sava_019": ("G_shrug", 1.89, 3.18),
+    "deni_010": ("g_left_openhand", 1.42, 3.38),
+    "deni_012": ("hg_headshake", 3.27, 4.62),
+    "deni_014": ("G_righthandmotion", .04, 1.27),
+    "deni_016": ("hg_headshake", .18, 1.52),
+    "deni_017": ("hg_nod_right", .22, 1.18),
+    "deni_020": ("hg_nod_left", 1.75, 2.87),
+    "hana_030": ("g_left_openhand", 4.84, 6.49),
+    "hana_031": ("G_shrug", 3.22, 4.74),
     "judit_000": ("hg_nod_right", 1.1, 2.04),
     "judit_010": ("hg_headshake", 5.06, 6.17),
     "judit_013": ("hg_nod_left", .12, 1.12),
