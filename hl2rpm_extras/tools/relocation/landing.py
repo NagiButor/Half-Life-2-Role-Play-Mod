@@ -7,7 +7,8 @@ stair and from an iron return in the laundry yard.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, CLIP, ND, SKY, fit, fitted_panel, sides, out, wall
+from architecture import (District, Surface, CLIP, ND, SKY, fit, fitted_panel, sides, out, wall,
+                          SILL, window_cuts)
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation, SEAM
@@ -38,6 +39,12 @@ STONEWARE = "tile/tilefloor011a"
 IRONSTEP = "metal/metalfloor007a"
 CT = "building_template/courtyard_template"
 UP = 160
+
+HALL_WINDOWS = ((-577, -443, 38, 112), (-368, -232, 38, 112), (209, 334, 44, 114),
+                (515, 635, 44, 114), (880, 951, 44, 114), (1042, 1128, 69, 122))
+UPPER_WINDOWS = ((-571, -487, 208, 272), (-394, -310, 208, 272), (197, 277, 200, 274),
+                 (363, 443, 200, 274), (503, 583, 200, 274), (913, 985, 200, 274),
+                 (1060, 1132, 200, 274))
 
 
 def fixed(m, mdl, at, yaw=0, *, solid=6, **kwargs):
@@ -73,13 +80,9 @@ def north_wing(m):
     # for a cart. The right hand opening runs past the kitchen counter.
     court = sides(WASH, south=DRY)
     wall(m, "x", (-24, 0), -700, 1200, 0, 144, court,
-         [(-577, -443, 38, 112), (-368, -232, 38, 112), (-91, 91, 0, 132),
-          (209, 334, 44, 114), (515, 635, 44, 114), (700, 804, 0, 115),
-          (880, 951, 44, 114), (1042, 1128, 69, 122)])
+         window_cuts(HALL_WINDOWS, (-91, 91, 0, 132), (700, 804, 0, 115)))
     wall(m, "x", (-24, 0), -700, 1200, UP, 300, court,
-         [(-571, -487, 208, 272), (-394, -310, 208, 272), (-74, 50, UP, 275),
-          (197, 277, 200, 274), (363, 443, 200, 274), (503, 583, 200, 274),
-          (765, 815, UP, 269), (913, 985, 200, 274), (1060, 1132, 200, 274)])
+         window_cuts(UPPER_WINDOWS, (-74, 50, UP, 275), (759, 821, UP, 275)))
     # Porter, serving hall, scullery. Leave a 156 HU transverse route
     # behind the south row of windows so the block has no dead corridor.
     skirt = Surface(SKIRT, .28125, 144/512)
@@ -100,11 +103,11 @@ def north_wing(m):
     upper = Surface(SKIRT, .28125, 140/512, sy=UP*512/140)
     painted = sides(WASH, east=upper, west=upper)
     wall(m, "y", (162, 178), 0, 650, UP, 300, painted,
-         [(55, 160, UP, 274), (375, 425, UP, 269)])
+         [(55, 160, UP, 274), (370, 430, UP, 274)])
     wall(m, "x", (217, 233), 178, 636, UP, 300, WASH)
     wall(m, "y", (636, 654), 0, 650, UP, 300, OCHRE)
     wall(m, "x", (387, 403), 654, 1176, UP, 300, Surface(ROSE, .29, 140/512, sy=UP*512/140),
-         [(838, 932, UP, 272)])
+         [(828, 942, UP, 280)])
     wall(m, "y", (-255, -239), 0, 210, UP, 300, WASH,
          [(68, 148, UP, 265)])
     wall(m, "x", (192, 210), -676, -255, UP, 300, PLASTER)
@@ -162,7 +165,7 @@ def court(m):
             e.pipes(round(j*n/bays), highest-10)
         d(0, n, 2, 10, highest-23, highest-12, LIME)
         d(-4, n+4, 1, 18, highest-12, highest-6, CORNICE)
-        d(-7, n+7, -5, 21, highest-6, highest, ZINC)
+        d(0, n, 0, 21, highest-6, highest, ZINC)
         rear = 143 if face == "north" else 43
         e.pitch(-8, n+8, -rear, 13, highest, 66 if rear == 143 else 34,
                 58 if rear == 143 else 23, SEAM)
@@ -206,9 +209,9 @@ def flights(m):
     stairs(m, "x", -434, -254, 233, 368, 80, UP, 10, STAIR, 360, outer=True, overlap=7)
     rail(m, "x", -434, -254, 543, 4, 84, 4)
     rail(m, "x", -434, -254, 241, 84, UP+4, 4)
-    rail(m, "y", 228, 556, -650, 80, posts=5)
-    rail(m, "x", -649, -437, 226, 80, posts=3)
-    rail(m, "x", -649, -437, 558, 80, posts=3)
+    rail(m, "y", 226, 558, -650, 80, posts=5)
+    rail(m, "x", -650, -437, 226, 80, posts=3, shared_start=True)
+    rail(m, "x", -650, -437, 558, 80, posts=3, shared_start=True)
     rail(m, "y", 368, 578, -248, UP, posts=4)
     rail(m, "x", -669, -253, 580, UP, posts=6)
     rail(m, "x", -669, -249, 204, UP, posts=6)
@@ -221,7 +224,7 @@ def flights(m):
     m.finish()
     head(m, 0, -24, 91, 1, base=87, rise=31, width=10, outside=True, body=LIME)
     for x in (-96, 96):
-        t((x-5, -32, 0), (x+5, 0, 80), STONE)
+        t((x-6, -32, 0), (x+6, 2, 80), STONE)
         t((x-9, -34, 0), (x+9, 4, 12), GRANITE)
     m.finish()
 
@@ -250,22 +253,19 @@ def joinery(m):
     # the panes as brush entities so VBSP never seals a room with glass.
     glass = Surface("glass/glasswindow007a", .19, .19)
     panes = []
-    for l, r, a, z in ((-577, -443, 38, 112), (-368, -232, 38, 112),
-                        (209, 334, 44, 114), (515, 635, 44, 114), (880, 951, 44, 114),
-                        (1042, 1128, 69, 122), (-571, -487, 208, 272), (-394, -310, 208, 272),
-                        (197, 277, 200, 274), (363, 443, 200, 274), (503, 583, 200, 274),
-                        (913, 985, 200, 274), (1060, 1132, 200, 274)):
+    for l, r, a, z in (*HALL_WINDOWS, *UPPER_WINDOWS):
         panes.append(m.brush((l, -14, a), (r, -12, z), sides(ND, south=glass, north=glass)))
-        t((l-6, -31, a-5), (r+6, 5, a), LIME)
+        t((l-6, -31, a-SILL), (r+6, 5, a), LIME)
         for x in (l+1, (l+r)//2, r-1):
             t((x-2, -17, a), (x+2, -8, z), TRIM)
         for h in (z-17, a+2, z-2):
             t((l, -18, h-2), (r, -7, h+2), TRIM)
     m.entity("func_brush", children=panes, solidity=2, spawnflags=2)
-    for x in (163, 177):
-        for y in (370, 425):
-            t((x-5, y, UP), (x+5, y+5, 272), PINE)
-        t((x-5, 375, 269), (x+5, 425, 274), PINE)
+    # The hinge, door guides and resulting clear width stay unchanged.
+    # Continuous jambs cover the entire thickness of the wall.
+    for y in (370, 425):
+        t((158, y, UP), (182, y+5, 269), PINE)
+    t((158, 370, 269), (182, 430, 274), PINE)
     for x in (762, 818):
         t((x-3, -30, UP), (x+3, 4, 269), TRIM)
     t((759, -30, 269), (821, 4, 275), TRIM)
@@ -347,7 +347,7 @@ def lodge(m):
                         (159, 0, 52), (159, 209, 270), (159, 344, 650)) if z == 0 else (
                         (159, 0, 55), (159, 160, 370), (159, 430, 650)):
             t((x, a, z), (x+3, b, z+7), PINE)
-    for y in (63, 167, 395, 553):
+    for y in (63, 167, 395, 551):
         t((-165, y-3, 0), (-133, y+3, 119 if y < 190 else 130), PLASTER)
     for y in (250, 565):
         t((-138, y-5, 133), (162, y+5, 142), LIME)
@@ -549,7 +549,7 @@ def flat(m):
     loose(m, JUNK+"cardboard_box004a", (1139, 552, 191), 3)
     loose(m, CITY+"suitcase001a", (1103, 537, 171), 86)
     for x in (833, 937):
-        t((x-5, 384, UP), (x+5, 406, 274), PINE)
+        t((x-5, 384, UP), (x+5, 406, 272), PINE)
     t((828, 384, 272), (942, 406, 280), PINE)
     m.finish()
 
@@ -597,8 +597,8 @@ def drying_yard(m):
     for height in (320, 480):
         # Loggias shade the kitchen windows in the rear house.
         for u0, u1 in ((-730, -214), (137, 482)):
-            d.band(u0, u1, 2, 65, height-10, height, CONC, 24)
-            d.band(u0-2, u1+2, 60, 69, height-10, height, LIME, 24)
+            d.band(u0, u1, 2, 58, height-10, height, CONC, 24)
+            d.band(u0-2, u1+2, 58, 69, height-10, height, LIME, 24)
             rail(m, "x", -u1+3, -u0-3, -784, height, posts=7, color=IRON, wood=False)
             for a in (-u0-3, -u1+3):
                 rail(m, "y", -840, -785, a, height, color=IRON, wood=False)

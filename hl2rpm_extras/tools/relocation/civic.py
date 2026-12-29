@@ -38,14 +38,14 @@ def enamel(m, name, origin, face, width, height, back=False, thickness=2):
     m.trim(a, b, sides(IRON, **material), 8)
 
 
-def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True):
+def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True, *, shared_start=False):
     """Tubular guardrail. z and z2 are finished floor heights at the ends."""
     z2 = z if z2 is None else z2
     def point(u, v, h):
         return (u, v, h) if axis == "x" else (v, u, h)
     for off, size, mat in ((18, 2, color), (37, 3.5, TIMBER if wood else color)):
         m.girder(axis+"z", (u0, z+off), (u1, z2+off), at-size/2, at+size/2, size, mat)
-    for i in range(posts):
+    for i in range(int(shared_start), posts):
         u = u0+(u1-u0)*i/(posts-1)
         h = z+(z2-z)*i/(posts-1)
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)

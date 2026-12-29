@@ -23,6 +23,27 @@ class Geometry(unittest.TestCase):
         with self.assertRaises(KeyError):
             sides(under="typo")
 
+    def test_stone_replaces_the_plaster_at_every_window(self):
+        from architecture import SILL, window_cuts
+        import landing
+        import chemist
+        self.assertEqual(window_cuts([(10, 28, 17, 55)], (-5, 5, 0, 91)),
+                         [(-5, 5, 0, 91), (10, 28, 17-SILL, 55)])
+
+        for shell, windows, counter in (
+                (landing.north_wing, landing.HALL_WINDOWS+landing.UPPER_WINDOWS, ()),
+                (chemist.fabric, chemist.CASEMENT+chemist.FLATS, chemist.COUNTER)):
+            level = District()
+            shell(level)
+            for y, frames in ((-4, windows), (140, counter)):
+                for lo, hi, bottom, top in frames:
+                    # Check three samples across the light. A decorative
+                    # stone must never have a coincident structural face.
+                    for x in (lo+.5, (lo+hi)*.5, hi-.5):
+                        stops = [h for a, b, z, c, d, h in level._boxes
+                                 if a < x < c and b < y < d and z < bottom]
+                        self.assertEqual(max(stops), bottom-SILL, (x, y, bottom))
+
     def test_signed_faces_and_invalid_solids(self):
         level = District()
         level.prism("yz", ((0, 12), (0, 0), (24, 0)), -1, 1, "stone/rib")

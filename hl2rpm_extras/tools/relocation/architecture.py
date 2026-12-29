@@ -170,6 +170,20 @@ def out(event, target, command="Trigger", param="", delay=0, times=-1):
     return event, target, command, param, delay, times
 
 
+SILL = 5
+
+
+def window_cuts(windows, *passages):
+    """Include the stone below each glazed opening in the cut in the wall.
+
+    A sill sitting at the exact height of the surrounding plaster
+    produces two coplanar faces in the finished BSP. Leave room for its
+    full thickness, while keeping doors and arches at their own datum.
+    """
+    cuts = [(left, right, glass-SILL, head) for left, right, glass, head in windows]
+    return sorted(cuts+list(passages))
+
+
 def wall(m, axis, line, a, c, z0, z1, material, holes=()):
     """A load-bearing ribbon with non-overlapping doors or windows.
 

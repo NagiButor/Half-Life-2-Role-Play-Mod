@@ -1,7 +1,8 @@
 """Terez, west of the tram stop. The chemist and its courtyard flats."""
 from __future__ import annotations
 
-from architecture import District, Surface, fit, fitted_panel, sides, out, wall, ND, SKY, TRIGGER
+from architecture import (District, Surface, fit, fitted_panel, sides, out, wall, ND, SKY, TRIGGER,
+                          SILL, window_cuts)
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation
@@ -147,6 +148,7 @@ def street(face):
 
 # The street runs east to west. The gate leads to a courtyard at -4,
 # bypassing both the locked sales floor and the dispensing room.
+COUNTER = ((-383, -256, 42, 113),)
 CASEMENT = ((-167, -76, 43, 119), (-18, 86, 43, 119), (307, 396, 60, 126))
 FLATS = ((-386, -297, 199, 278), (-238, -150, 199, 278), (-99, -11, 199, 278),
          (44, 126, 199, 278), (180, 250, 199, 278), (315, 396, 199, 278))
@@ -168,13 +170,13 @@ def fabric(m):
     b((282, -8, 144), (416, 100, 160), sides(CONC, top=GRANITE, bottom=CEILING))
     back = sides(CHALK, north=WASH)
     wall(m, "x", (-8, 8), -416, 416, 0, 144, back,
-         [(-368, -280, 0, 108), *CASEMENT[:2], (154, 268, 0, 127), CASEMENT[-1]])
-    wall(m, "x", (-8, 8), -416, 416, 160, 304, back, FLATS)
+         window_cuts(CASEMENT, (-368, -280, 0, 128), (154, 268, 0, 127)))
+    wall(m, "x", (-8, 8), -416, 416, 160, 304, back, window_cuts(FLATS))
     wall(m, "y", (124, 144), 8, 352, 0, 144, sides(WASH, west=WET), [(196, 284, 0, 110)])
     wall(m, "y", (270, 282), 8, 352, 0, 144, WASH, [(18, 111, 0, 119)])
     wall(m, "y", (270, 282), 8, 352, 160, 304, WASH, [(18, 97, 160, 269)])
     # Back of the counter. The only opening facing customers is glazed.
-    wall(m, "x", (132, 148), -416, -224, 0, 144, WET, [(-383, -256, 42, 113)])
+    wall(m, "x", (132, 148), -416, -224, 0, 144, WET, window_cuts(COUNTER))
     wall(m, "y", (-240, -224), 8, 132, 0, 144, WET, [(31, 109, 0, 106)])
 
     # A short common gallery, one occupied flat and a condemned room.
@@ -197,7 +199,7 @@ def windows(m, openings, y):
     panes = []
     for a, b, z, h in openings:
         panes.append(m.brush((a, y-1, z), (b, y+1, h), sides(ND, south=PANE, north=PANE)))
-        m.trim((a-5, y-14, z-5), (b+5, y+11, z), LIME)
+        m.trim((a-5, y-14, z-SILL), (b+5, y+11, z), LIME)
         for x in (a+1, (a+b)//2, b-1):
             m.trim((x-2, y-4, z), (x+2, y+4, h), PINE)
         for v in (z+2, h-20, h-2):
@@ -209,12 +211,12 @@ def windows(m, openings, y):
 def arcade(m):
     t = m.trim
     windows(m, CASEMENT+FLATS, 0)
-    windows(m, [(-383, -256, 42, 113)], 140)
+    windows(m, COUNTER, 140)
     # Spring the three ribs above the line of a citizen's head. The
     # tapered imposts, lamp and passage all point to the same exit.
     for y in (-8, 126, 304):
         for a, b in ((144, 155), (267, 270)):
-            t((a, y, 0), (b, y+16, 95), ASHLAR)
+            t((a, y-1, 0), (b, y+17, 95), ASHLAR)
             t((a-2, y-2, 0), (b+2, y+18, 21), RUBBLE)
             t((a-2, y-3, 89), (b+2, y+19, 96), CORNICE)
         # Short segments leave actual sunlight between the ribs.
@@ -222,7 +224,7 @@ def arcade(m):
                (239, 119), (259, 108), (271, 94))
         for (a, z), (b, h) in zip(arc, arc[1:]):
             m.detail.append(m.prism("xz", [(a, z), (b, h), (b, 129), (a, 129)],
-                                    y, y+16, LIME))
+                                    y-1, y+17, LIME))
         if y > 0:
             t((144, y, 129), (270, y+16, 144), WASH)
         t((202, y-3, 117), (220, y+19, 130), ASHLAR)
@@ -240,7 +242,7 @@ def arcade(m):
     m.detail.append(m.prism("yz", [(100, 0), (230, 0), (230, 80)], 344, 348, STEEL))
     t((352, 101, 0), (416, 230, 74), WASH)
     rail(m, "x", 283, 350, 97, 160, posts=3)
-    t((282, 94, 143), (416, 100, 157), TRIM)
+    t((282, 94, 143), (416, 102, 157), TRIM)
     m.finish()
 
 
@@ -282,7 +284,7 @@ def yard(m):
             assert pos == n
             e.band(0, n, 2, 7, level, level+6, STONE, 32)
         e.band(0, n, 0, 13, 469, 480, CORNICE, 32)
-        e.band(0, n, -12, 16, 480, 486, ZINC, 32)
+        e.band(0, n, 0, 16, 480, 486, ZINC, 32)
         if facing == "south":
             e.pipes(118, 471)
             e.stack(268, -24, 471, 46, 28, 81)
@@ -366,7 +368,7 @@ def yard(m):
     # catches the gully and the first casement, but leaves the warmer
     # workbench and the far socket as the two bright points of the route.
     # Run the lighting conduit into the existing service canopy.
-    t((46, -336, 134), (200, -331, 138), IRON)
+    t((44, -336, 134), (200, -331, 138), IRON)
     for x in (54, 116, 176):
         t((x, -335, 132), (x+5, -329, 140), STEEL)
     t((185, -335, 134), (189, -294, 138), IRON)
@@ -466,10 +468,10 @@ def rooms(m):
         a, b, h = (29, 130, 269) if x > 0 else (34, 152, 266)
         for y in (a, b):
             t((x-3, y-4, 160), (x+3, y+4, h), OAK)
-        t((x-3, a-4, h), (x+3, b+4, h+7), OAK)
+        t((x-3, a-4, h-2), (x+3, b+4, h+7), OAK)
     for x in (-270, -190):
         t((x-4, 189, 160), (x+4, 213, 266), OAK)
-    t((-274, 189, 266), (-186, 213, 271), OAK)
+    t((-274, 189, 264), (-186, 213, 271), OAK)
     t((98, 183, 160), (169, 188, 273), PINE)
     t((106, 182, 160), (161, 183, 266), sides(IRON, south=fitted_panel("metal/metaldoor042a")))
     for x in (102, 166):
@@ -515,7 +517,7 @@ def shutters(m):
         m.entity("func_door", ((low+high)//2, 0, 54), targetname="rx_back", children=parts,
                  movedir=f"0 {direction} 0", lip=-3, speed=48, wait=-1, dmg=0,
                  spawnflags=0, **(dict(noise1="Doors.Move6", noise2="Doors.FullOpen6") if direction else {}))
-    t((-397, -26, 108), (-251, 1, 128), STEEL)
+    t((-397, -26, 108), (-251, 11, 128), STEEL)
     for x in (-371, -277):
         t((x-4, -12, 0), (x+4, -8, 108), IRON)
     enamel(m, "loading", (-324, -28, 118), "south", 67, 15)
