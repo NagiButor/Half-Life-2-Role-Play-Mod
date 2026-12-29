@@ -15,6 +15,7 @@ from doorways import platform, portal
 from postvan import mail_van
 from terez import control, ramp
 from underpass import courts
+from tram_gardens import gardens
 from canal import feed_wires, substation
 from chemist import street as chemist_front, receiving_case
 from repair import repair
@@ -489,7 +490,7 @@ def streets(m):
                         balcony=balconies, smoke=flues, shop_from=1 if shop else None,
                         # The two far bays meet the viaduct retaining
                         # walls. Drain into the open street at the other end.
-                        drain=19 if x in (-1748, 1688) else bays*width-19)
+                        drain=19 if x in (-1748, -1740, 1688) else bays*width-19)
         if shop:
             chemist_front(facade)
 
@@ -867,6 +868,7 @@ def station_square():
     dock(m)
     repair(m, WALK, LANE)
     interchange(m, WALK)
+    gardens(m, WALK)
     lines(m)
     motor_car(m)
     shed(m, LANE)

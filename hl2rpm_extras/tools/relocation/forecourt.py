@@ -9,6 +9,7 @@ from __future__ import annotations
 from architecture import SKY, Surface, fit, sides
 from facades import Elevation, FAMILIES, bay, BT, SEAM, TIN, COPPER
 from interchange import HUB, EDGE, PIERS
+from tram_gardens import silhouettes
 from railway import BASE, CONC, IRON, NAVY, SLABS, STEEL, WHITE, ZINC
 
 STEP = 1056
@@ -24,7 +25,7 @@ PARAPET = (-1508, -427, 637, 1572)
 PLOTS = (
     # street corner, outward normal, family, bays, floors, entrance,
     # bay in HU, building depth, occupied balconies and chimneys
-    ((-1740, -980), "east", "mustard", 7, 4, 2, 146, 410, (1, 5), (2, 5)),
+    ((-1740, -980), "east", "mustard", 7, 4, 2, 146, 410, (1, 3), (2, 5)),
     ((1640, 24), "west", "office", 4, 3, 2, 144, 416, (), (1,)),
     ((1840, -552), "west", "apricot", 3, 5, 1, 140, 340, (2,), (1,)),
     ((-270, -1560), "north", "limestone", 4, 5, 2, 152, 416, (1,), (1,)),
@@ -163,4 +164,5 @@ def seen_from_hall(m, entry):
     m.finish()
 
     island(m, offset)
+    silhouettes(m, WALK, offset, distant=True)
     background(m, offset)

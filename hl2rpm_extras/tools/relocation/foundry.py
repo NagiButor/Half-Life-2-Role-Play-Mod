@@ -26,6 +26,9 @@ SURFACES = {
     "enamel": ("models/props_c17/handrailmetal002a", "metal"),
     "newsprint": ("models/props_c17/paper01", "paper"),
     "dressing": ("metal/metalwall086a", "cloth"),
+    "union": ("props/paperposter003b", "paper"),
+    "herald": ("props/paperposter002b", "paper"),
+    "bird": ("props/paperposter001b", "paper"),
 }
 PROFILES = {
     "porch": ("metal", (480, 1100), True),
@@ -50,6 +53,7 @@ PROFILES = {
     "winding_gear": ("metal", (330, 595), False),
     "dressing_case": ("metal", (236, 395), False),
     "field_tray": ("metal", (246, 414), False),
+    "bill_column": ("metal", (532, 1410), True),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -77,7 +81,8 @@ def files(keys):
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
     exclusive = {"newsprint": ("sorting_frame", "field_tray"),
-                 "dressing": ("dressing_case", "field_tray")}
+                 "dressing": ("dressing_case", "field_tray"),
+                 "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):
             yield "materials/" + PREFIX + name + ".vmt"
@@ -96,9 +101,12 @@ def wrappers(game):
     folder.parent.mkdir(parents=True, exist_ok=True)
     for name, (tex, surface) in SURFACES.items():
         path_out = folder.with_name(folder.name+name+".vmt")
+        # The yellow sheet has a bright green ink channel in the original
+        # VTF. Age the paper here, without changing the shared HL2 poster.
+        tint = '    "$color2" "[0.63 0.61 0.56]"\n' if name == "union" else ""
         path_out.write_text(
             f'"VertexLitGeneric"\n{{\n    "$basetexture" "{tex}"\n'
-            f'    "$surfaceprop" "{surface}"\n}}\n',
+            f'{tint}    "$surfaceprop" "{surface}"\n}}\n',
             encoding="ascii", newline="\n")
 
 

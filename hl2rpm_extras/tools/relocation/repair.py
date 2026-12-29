@@ -12,6 +12,57 @@ CITY = "props_c17/"
 TOOLS = "props_junk/"
 
 
+def service_elevation(m, z, gutter):
+    """Repairs on the apron, boiler connection to the rear.
+
+    The gas feed and clerestory occupy the narrow lane that links the
+    tram shop with the electrical plant beneath the viaduct.
+    """
+    a = Elevation(m, (-1004, 37, z), "north")
+    b = a.band
+    # This strip was thinner than a player's hull once the plinth of
+    # the house was built. Keep the foot of the party wall solid and
+    # cover the construction joint on the two exposed ends.
+    b(698, 736, -332, 0, 0, 191, RUST, world=True)
+    b(698, 736, -332, -4, 191, 268, SHED, world=True)
+    b(698, 736, -332, 6, 268, 274, ZINC)
+    b(704, 732, -340, -332, 0, 188, RED)
+    b(709, 727, -343, -340, 0, 37, BASE)
+    # The first bay crosses the curb. The paving at its toe is lower.
+    b(0, 56, 0, 6, gutter-z, 0, BASE)
+    b(0, 736, 0, 7, 0, 18, BASE)
+    b(0, 736, 0, 10, 18, 23, ASHLAR)
+    # A single exposed row of steel and brick. The window atlas includes
+    # the arch, masonry and full reveal, so no second layer of bars.
+    for u in (82, 218, 498, 634):
+        b(u-65, u+65, 0, 4, 23, 153, a.front(fit("brick/brickwall034b")))
+        b(u-41, u+41, 4, 12, 37, 43, ASHLAR)
+    for u in (8, 150, 286, 430, 566, 705):
+        b(u-7, u+7, 0, 12, 23, 153, RUST)
+        b(u-9, u+9, 0, 15, 23, 34, BASE)
+        b(u-9, u+9, 0, 15, 142, 153, GRANITE)
+        b(u-8, u+8, 0, 11, 170, 190, RUST)
+    b(0, 736, 0, 14, 153, 166, RED)
+    b(0, 736, 0, 18, 166, 170, IRON)
+    b(-7, 736, -7, 16, 190, 196, ZINC)
+    b(6, 732, -4, 1, 197, 265, a.front(fit("metal/metalwall032g", repeats=6)))
+    b(-8, 698, -5, 17, 264, 273, IRON)
+    # The gas manifold stands at working height below its own hood.
+    m.prop(CITY+"gasmeter003a", a.p(352, 10.4, 74), 90, solid=0,
+           fademindist=764, fademaxdist=1178)
+    b(316, 398, 0, 3, 36, 116, IRON)
+    b(312, 403, 0, 20, 116, 121, ZINC)
+    b(310, 405, 18, 22, 113, 120, STEEL)
+    b(328, 388, 0, 12, 23, 32, BASE)
+    b(343, 371, 1, 8, 126, 149, STEEL)
+    m.prop(CITY+"light_cagelight01_on", a.p(357, 8, 141), 90, solid=0)
+    m.lamp(a.p(357, 42, 116), WARM, 41, 183)
+    # The yellow house and the old shed share a downstand flashing.
+    b(727, 736, 0, 12, 23, 152, STEEL)
+    b(727, 736, -4, 12, 196, 264, ZINC)
+    m.finish()
+
+
 def repair(m, z, gutter):
     # Street elevations are centred on the shutter. The wide apron before
     # it is kept clear all the way to the tram lines.
@@ -60,6 +111,7 @@ def repair(m, z, gutter):
     for u in (-188, 455):
         a.pipes(u, 262)
     m.finish()
+    service_elevation(m, z, gutter)
     # The repair bench projects beyond the track door so a messenger
     # can see it from the kerb even when the work lights are off.
     t = m.trim

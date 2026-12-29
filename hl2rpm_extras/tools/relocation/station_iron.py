@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
+COLOUR = {"bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
+          "dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
 
@@ -1195,6 +1196,60 @@ def field_tray(m):
         for x in (-13.65, 13.65):
             for z in (3.7, 30.8):
                 m.round((x, .1, z), (x, -.49, z), .8, X, TIN, 7)
+
+
+def bill_column(m):
+    """The tram company's old posting column, now requisitioned.
+
+    The three full sheets meet at the uprights. Share the actual wall
+    vertices between them so that the paper never fights a second opaque
+    layer at grazing angles. Each sheet is mapped in arc length.
+    """
+    q = m.lod
+    foot = (0, 0, 0)
+    if q == 3:
+        m.turn(foot, [(0, 32), (143, 32)], PLINTH, 12)
+        return
+    steps = (16, 9, 5)[q]
+    n = 3*steps
+    first = -5*pi/6
+    m.section("drum on a stone foot")
+    if q < 2:
+        m.turn(foot, [(-1, 35), (4.1, 35), (6.5, 32), (13.4, 32), (14.1, 30)],
+               PLINTH, n, first)
+        m.turn(foot, [(13, 32), (15, 33), (18, 33), (19.5, 29.7), (21, 29.7)],
+               EDGE, n, first)
+    else:
+        m.turn(foot, [(-1, 34), (20.5, 31)], PLINTH, n, first)
+    m.section("municipal sheets")
+    start = len(m.charts)
+    m.turn(foot, [(20, 29), (134, 29)], IRON, n, first)
+    for sheet, mat in enumerate(("union", "herald", "bird")):
+        for j in range(steps):
+            l = .003+.994*j/steps
+            r = .003+.994*(j+1)/steps
+            m.charts[start+sheet*steps+j] = (mat, [(l, .998), (r, .998),
+                                                   (r, .002), (l, .002)])
+    m.section("crown and cornice")
+    if q == 2:
+        m.turn(foot, [(133, 31), (144, 35), (154, 7)], ZINC, n, first)
+        return
+    m.turn(foot, [(133, 30), (135, 33), (138, 33), (139.4, 31), (142.5, 31),
+                  (145.5, 36.4), (147.7, 36.4)], IRON, n, first)
+    m.turn(foot, [(147.6, 36), (149.4, 32), (156.5, 8), (157, 4)], ZINC, n, first)
+    m.turn(foot, [(155, 7), (158, 7), (159, 4.5), (164, 4.5),
+                  (165, 6), (169, 6), (171, 3)], TIN, (18, 9)[q])
+    for angle in list(arc(3, first, first+2*pi))[:-1]:
+        x, y = 29*cos(angle), 29*sin(angle)
+        m.round((x, y, 19), (x, y, 135), 1.59, X, EDGE, 9)
+        for z in (20, 129):
+            m.turn((x, y, z), [(0, 2.68), (4, 2.68), (6, 1.74)], TIN, (10, 6)[q])
+    if q == 0:
+        m.section("pressed seams and studs")
+        for t in list(arc(12, first, first+2*pi))[:-1]:
+            u, v = cos(t), sin(t)
+            m.round((5*u, 5*v, 156.7), (35.6*u, 35.6*v, 148.44), .85, Z, TIN, 6)
+            m.round((30.6*u, 30.6*v, 141.1), (32*u, 32*v, 141.1), 1.38, Z, TIN, 7)
 
 
 

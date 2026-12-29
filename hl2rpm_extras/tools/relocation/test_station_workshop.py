@@ -79,13 +79,15 @@ class Workshop(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out:
             folder = Path(out)
             foundry.wrappers(folder)
-            for name in foundry.files(['apron']):
+            for name in foundry.files(['apron', 'bill_column']):
                 if not name.endswith('.vmt'):
                     continue
                 data = (folder/name).read_text().lower()
                 self.assertNotIn('$selfillum', data)
                 self.assertNotIn('unlitgeneric', data)
                 self.assertIn('$basetexture', data)
+                if name.endswith('west_union.vmt'):
+                    self.assertIn('$color2', data)
         for quality in ('draft', 'final'):
             flags = light_options(quality, ['fan87'])
             for flag in ('-StaticPropPolys', '-StaticPropLighting'):
@@ -290,6 +292,45 @@ class Workshop(unittest.TestCase):
         self.assertIn("models/props_citizen_tech/firetrap_buttonpad.mdl", geom)
         self.assertNotIn("props/doorbutton002a", geom)
         self.assertIn('"texture" "decals/decalsigndanger001c"', geom)
+
+    def test_tram_gardens_preserve_the_crossing_and_sight_lines(self):
+        import tram_gardens as g
+        from math import dist
+        from forecourt import WALK, STEP, seen_from_hall
+        m = District()
+        g.gardens(m, WALK)
+        square.initial_paths(m)
+        rear = District()
+        seen_from_hall(rear, STEP-1328)
+        near = "\n".join(m.entities)
+        far = "\n".join(rear.entities)
+        self.assertEqual(near.count(foundry.path("bill_column")), 1)
+        self.assertEqual(far.count(foundry.path("bill_column")), 1)
+        self.assertIn(foundry.PREFIX+"bill_column.phy", set(foundry.files(["bill_column"])))
+        self.assertIn(f'"origin" "{g.PAPER[0]} {g.PAPER[1]-1328} {WALK}"', far)
+        self.assertEqual(far.count("tree_deciduous_01a-lod"), 2)
+        self.assertEqual(near.count("handrail_64decoration001a"), 24)
+        self.assertNotIn("handrail_64decoration001a", far)
+        for bed in g.GARDENS:
+            # Every joint corresponds to a manufactured length of 64 HU.
+            for a, b in g.pairs(g.perimeter(bed, 0)):
+                length = dist(a, b)
+                self.assertAlmostEqual(length, g.RUN*round(length/g.RUN), delta=.2)
+            self.assertEqual(len(list(g.ironwork(bed))), 12)
+            for x, _ in g.perimeter(bed, -6):
+                self.assertGreater(abs(x), 200)
+        for x, y, h in m._nodes:
+            if h > 90:
+                continue
+            self.assertGreater(dist(g.PAPER, (x, y)), 53)
+            for bed in g.GARDENS:
+                corners = g.perimeter(bed, -6)
+                self.assertFalse(min(u for u, v in corners)-16 <= x <= max(u for u, v in corners)+16
+                                 and min(v for u, v in corners)-16 <= y <= max(v for u, v in corners)+16)
+        for x, y, yaw in g.SEATS:
+            self.assertFalse(any(abs(x-u) < (66 if yaw == -90 else 29) and
+                                 abs(y-v) < (29 if yaw == -90 else 66)
+                                 for u, v, h in m._nodes if h < 50))
 
     def test_passenger_deck_clearances(self):
         import west
