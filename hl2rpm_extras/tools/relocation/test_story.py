@@ -1041,6 +1041,107 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("rx_front"))
         self.assertTrue(self.fire("rx_front"))
 
+    def queue_watch(self):
+        self.choose(west.JUDIT, 0, 10)
+        self.choose(west.JUDIT, 10, 11)
+        self.choose(west.JUDIT, 11, 12)
+        self.assertFalse(self.fire("wq_watch"))
+        self.s.zone = "wq_line"
+        self.assertTrue(self.fire("wq_watch"))
+        self.assertFalse(self.fire("wq_find"))
+        self.s.npc_zones.add((west.JUDIT, "wq_back"))
+        self.assertFalse(self.fire("wq_home"))
+        self.s.npc_zones.clear()
+
+    def queue_return(self):
+        self.s.npc_zones.add((west.JUDIT, "wq_phone"))
+        self.assertTrue(self.fire("wq_take"))
+        self.assertFalse(self.fire("wq_home"))
+        self.s.npc_zones.clear()
+        self.s.npc_zones.add((west.JUDIT, "wq_back"))
+        self.assertTrue(self.fire("wq_home"))
+
+    def test_viktor_withdraws_offer_even_in_mid_conversation(self):
+        self.queue_watch()
+        for page in (10, 11, 12):
+            self.assertNotIn(19, [o.next for o in self.replies(west.VIKTOR, page)])
+        self.choose(west.VIKTOR, 10, 11)
+        self.queue_return()
+        for page in (10, 11, 12):
+            choices = [o.next for o in self.replies(west.VIKTOR, page)]
+            self.assertFalse(set(choices) & {11, 14, 15})
+            self.assertIn(-1, choices)
+            if page != 12:
+                self.assertIn(19, choices)
+        self.choose(west.VIKTOR, 11, 19)
+        self.assertNotIn("wq_sold", self.s.flags)
+        self.assertNotIn("wq_declined", self.s.flags)
+        self.assertNotIn("wq_done", self.s.flags)
+
+    def test_watch_both_legs_then_keep_place(self):
+        self.queue_watch()
+        self.assertFalse(self.fire("wq_left"))
+        self.assertNotIn(17, [o.next for o in self.replies(west.JUDIT, 21)])
+        self.queue_return()
+        self.assertTrue(self.fire("wq_kept"))
+        self.s.zone = ""
+        self.assertFalse(self.fire("wq_left"))
+        self.assertNotIn(14, [o.next for o in self.replies(west.VIKTOR, 11)])
+        self.choose(west.JUDIT, 21, 17)
+        self.assertNotIn(17, [o.next for o in self.replies(west.JUDIT, 21)])
+        self.assertIn("ws_relief", self.s.flags)
+        self.assertEqual(self.s.items[west.CALL_SLIP], 1)
+        self.assertTrue(self.fire("wq_gate"))
+        self.assertTrue(self.fire("wq_gate"))
+        self.assertEqual(self.s.items[west.CALL_SLIP], 1)
+
+    def test_fetch_the_card_without_taking_her_place(self):
+        self.assertTrue(self.fire("wq_closed"))
+        self.assertFalse(self.fire("wq_find"))
+        self.choose(west.JUDIT, 0, 11)
+        self.choose(west.JUDIT, 11, 13)
+        self.assertFalse(self.fire("wq_empty"))
+        self.assertTrue(self.fire("wq_find"))
+        self.assertTrue(self.fire("wq_empty"))
+        self.assertFalse(self.fire("wq_find"))
+        self.assertEqual(self.s.items[west.SHIFT_CARD], 1)
+        self.choose(west.JUDIT, 20, 14)
+        self.assertEqual(self.s.items[west.SHIFT_CARD], 0)
+        self.assertEqual(self.s.items[west.CALL_SLIP], 1)
+        self.assertNotIn(14, [o.next for o in self.replies(west.JUDIT, 20)])
+        self.assertNotIn(12, [o.next for o in self.replies(west.JUDIT, 11)])
+        self.assertNotIn("wq_go", self.s.flags)
+
+    def test_sell_a_place_once_even_if_dialog_reopens(self):
+        self.queue_watch()
+        amount = self.s.items.get("rpm_credits", 0)
+        self.choose(west.VIKTOR, 10, 11)
+        self.choose(west.VIKTOR, 11, 14)
+        self.assertEqual(self.s.items["rpm_credits"], amount + 6)
+        self.assertNotIn(14, [o.next for o in self.replies(west.VIKTOR, 11)])
+        self.queue_return()
+        self.assertFalse(self.fire("wq_kept"))
+        self.assertNotIn(17, [o.next for o in self.replies(west.JUDIT, 21)])
+        self.assertFalse(self.fire("wq_gate"))
+        self.assertIn("wq_sold", self.s.flags)
+        self.assertNotIn("ws_relief", self.s.flags)
+
+    def test_walk_off_does_not_cash_viktors_offer(self):
+        self.queue_watch()
+        self.s.zone = "ws_hall"
+        self.assertTrue(self.fire("wq_left"))
+        self.assertFalse(self.fire("wq_gone"))
+        self.assertIn("wq_lost", self.s.flags)
+        self.assertNotIn("wq_sold", self.s.flags)
+        self.queue_return()
+        self.assertFalse(self.fire("wq_kept"))
+
+    def test_level_transfer_during_watch(self):
+        self.queue_watch()
+        self.assertTrue(self.fire("wq_gone"))
+        self.assertNotIn(14, [o.next for o in self.replies(west.VIKTOR, 11)])
+        self.assertIn("wq_done", self.s.flags)
+
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]
         self.assertEqual(errors, [])

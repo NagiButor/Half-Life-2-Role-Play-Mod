@@ -13,7 +13,7 @@ import wave
 
 import numpy as np
 
-from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA,
+from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR,
                    OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
@@ -22,7 +22,8 @@ RATE = 44100
 TAKES = HERE.parents[1] / "art" / "relocation" / "voices" / "en"
 CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: "bela",
         OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
-        KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta"}
+        KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
+        JUDIT: "judit", VIKTOR: "viktor"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -230,6 +231,12 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "judit_000": ("hg_nod_right", 1.1, 2.04),
+    "judit_010": ("hg_headshake", 5.06, 6.17),
+    "judit_013": ("hg_nod_left", .12, 1.12),
+    "judit_015": ("hg_headshake", .2, 1.36),
+    "viktor_010": ("hg_headshake", .08, 1.25),
+    "viktor_014": ("hg_nod_left", 1.42, 2.34),
     "zora_000": ("hg_nod_right", 1.80, 2.65),
     "zora_010": ("hg_headshake", 4.70, 5.78),
     "zora_012": ("hg_nod_right", 2.45, 3.41),

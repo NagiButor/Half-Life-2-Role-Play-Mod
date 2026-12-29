@@ -62,6 +62,11 @@ BLUE = "c27_carbon"
 RESIDENTS = "c27_tenants"
 PORTERS = "c27_porters"
 CONTROL = "c27_control"
+JUDIT = "c27_judit"
+VIKTOR = "c27_viktor"
+SHIFT_CARD = "c27_timecard"
+CALL_SLIP = "c27_call"
+QUEUE = "c27_queue"
 
 
 def en(text):
@@ -1733,6 +1738,8 @@ def make_project(game, *, create=True):
     porter(p)
     officer(p)
     allocation(p)
+    from queue_scene import queue_scene
+    queue_scene(p)
     evening_mail(p)
     newsagent(p)
     foreman(p)

@@ -908,7 +908,7 @@ namespace DialogDefinitions
     }
 
     // Keep the original greeting, speech and entry actions running during a
-    // shift change. Only replace the reply buttons if the visible list changed.
+    // shift change or an NPC's arrival. Only send changes to the visible choices.
     static struct
     {
         bool active;
@@ -919,7 +919,7 @@ namespace DialogDefinitions
 
     static bool HasLiveConditions(const DSDialogNode *node)
     {
-        bool timed = false;
+        bool live = false;
         for (int i = 0; i < node->options.Count(); ++i)
         {
             KeyValues *conditions = node->options[i].pConds;
@@ -930,11 +930,13 @@ namespace DialogDefinitions
                 if (!Q_stricmp(type, "chance"))
                     return false;
                 if (!Q_stricmp(type, "expired") || !Q_stricmp(type, "time") ||
-                    !Q_stricmp(type, "day") || !Q_stricmp(type, "weather"))
-                    timed = true;
+                    !Q_stricmp(type, "day") || !Q_stricmp(type, "weather") ||
+                    !Q_stricmp(type, "flag") || !Q_stricmp(type, "alive") ||
+                    !Q_stricmp(type, "zone") || !Q_stricmp(type, "npc_zone"))
+                    live = true;
             }
         }
-        return timed;
+        return live;
     }
 
     static void WriteOptions(CUtlString &payload, CBasePlayer *pPlayer, CBaseEntity *pOwner,

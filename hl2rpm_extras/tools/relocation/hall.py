@@ -306,8 +306,16 @@ def waiting(m):
         m.prop(POST+"bench_indoor001a", (-531, y, 18.5), 0)
     # Keep the approach from the stairs to both receivers clear of solid props.
     m.prop(POST+"trashcan_indoor001b", (-168, -915, 20))
-    m.prop("props_c17/suitcase001a", (-519, -674, 9.7), 3, kind="physics",
-           name="ws_left_case", spawnflags=256)
+    # The bare cradle on the right is above Judit's luggage. The loose
+    # handle is wired to the phone stand. A player can search it without
+    # carrying the quest interaction away or obstructing the live phone.
+    fixed(m, "props_c17/suitcase001a", (-464, -1109, 10.3), 0, solid=0,
+          name="ws_left_case")
+    m.entity("func_button", (-464, -1109, 10), targetname="wq_bag",
+             spawnflags=1025, wait=.8, sounds=0,
+             children=[m.brush((-480, -1116, 0), (-448, -1102, 20), "tools/toolsinvisible")])
+    m.entity("ambient_generic", (-464, -1101, 18), targetname="wq_clasp", health=5, radius=365,
+             message="doors/door_latch1.wav", spawnflags=48)
     for x in (-205, -131):
         m.prop(POST+"bench_indoor001a", (x, -836, 18.5), 180 if x < -168 else 0)
     t((-187, -876, 0), (-148, -796, 12), RUBBLE)

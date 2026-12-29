@@ -375,6 +375,74 @@
     "pcm": "0be0fbbd3e964980",
     "text": "What is it now?"
   },
+  "judit_000": {
+    "pcm": "e35cd34142be35e0",
+    "text": "You saw me standing here, didn't you? He's already tried to get in front of me once."
+  },
+  "judit_010": {
+    "pcm": "8b90c627f233c0e8",
+    "text": "I'm on nights at the gasworks. They gave my bed to a man on days. Fine by me. Only now they want proof I work there."
+  },
+  "judit_011": {
+    "pcm": "dab501156e712be2",
+    "text": "My time card's in the little case by the phones. I put it down to make a call. Can you stand here a minute?"
+  },
+  "judit_012": {
+    "pcm": "20abf6065c529d36",
+    "text": "Right here, by the closed window. Number three. If he asks, you're behind me."
+  },
+  "judit_013": {
+    "pcm": "1572ecf5b1bbddbe",
+    "text": "By the phones, across the hall. The little brown case. Just the card, please."
+  },
+  "judit_014": {
+    "pcm": "11d39fce2936c8c2",
+    "text": "You've got it? You even closed the case. Here, have this. They're a pair of hands short on the wash floor."
+  },
+  "judit_015": {
+    "pcm": "f8b1c3eddcecf5bc",
+    "text": "He paid you for it? Was it enough for a bed? Because that's what it cost me."
+  },
+  "judit_016": {
+    "pcm": "d582b7baef5165ef",
+    "text": "You said you'd stay. Well, at least I've got my card."
+  },
+  "judit_017": {
+    "pcm": "f74dae6da74da174",
+    "text": "He let you stay? Well, now I owe you one. Here, this'll get you on the works train."
+  },
+  "judit_018": {
+    "pcm": "64a613d3489632f7",
+    "text": "Take it past control, out to the goods engine. Follow the track to the first van. Look for the yellow step."
+  },
+  "judit_019": {
+    "pcm": "393bd5e1269b45af",
+    "text": "Wait till you're standing by number three. Then I'll go."
+  },
+  "judit_020": {
+    "pcm": "0b90e8efd7445bdc",
+    "text": "Little brown case. On the floor, by the telephones."
+  },
+  "judit_021": {
+    "pcm": "f365589371b717f5",
+    "text": "I could sleep standing up. I probably will."
+  },
+  "judit_022": {
+    "pcm": "f693463775fe402c",
+    "text": "It's a spare call slip. Show it at the yellow step. Ask for the wash floor when you get there."
+  },
+  "judit_023": {
+    "pcm": "14b498e1a01c84b3",
+    "text": "Back already? They still making you wash your boots on the way out?"
+  },
+  "judit_024": {
+    "pcm": "187162ee78d31d9c",
+    "text": "Just coming back. Give me a second."
+  },
+  "judit_999": {
+    "pcm": "5f080e5ac54e0efb",
+    "text": "Yes?"
+  },
   "karel_000": {
     "pcm": "5db2905367642660",
     "text": "Watch your sleeve. That door's liable to take it off. You riding with us?"
@@ -830,6 +898,54 @@
   "tibor_999": {
     "pcm": "99a7c196e8559ed8",
     "text": "Have you got it?"
+  },
+  "viktor_000": {
+    "pcm": "a2da2fa7a6100022",
+    "text": "There's an end to this queue. You're standing at it."
+  },
+  "viktor_010": {
+    "pcm": "1d4e229f152a2905",
+    "text": "Oh, come on. She left. That makes me next, doesn't it?"
+  },
+  "viktor_011": {
+    "pcm": "ac0a715a46fb3e8e",
+    "text": "Six tokens. If she asks, I was here first."
+  },
+  "viktor_012": {
+    "pcm": "097621f390c9acc3",
+    "text": "They sealed my flat eleven months ago. This morning a man comes round to collect for the heating."
+  },
+  "viktor_013": {
+    "pcm": "028502e87bbb3cb3",
+    "text": "You didn't hear this from me. There's a man by the goods engine. He's always short of hands."
+  },
+  "viktor_014": {
+    "pcm": "6bea5bff29b694c2",
+    "text": "Keep your voice down. Six. Count them."
+  },
+  "viktor_015": {
+    "pcm": "8e9b6413f0d49ed4",
+    "text": "All right. You stand there. I'll be here when she comes back."
+  },
+  "viktor_016": {
+    "pcm": "cfe9f7f1f1890460",
+    "text": "I told her you walked off. What did you expect?"
+  },
+  "viktor_017": {
+    "pcm": "10781530b8dbfcae",
+    "text": "I got a receipt. For a flat I can't get into."
+  },
+  "viktor_018": {
+    "pcm": "6d1fc6909140b5d5",
+    "text": "You should've taken the six. She'd have done the same to you."
+  },
+  "viktor_019": {
+    "pcm": "4b0162287748a7ae",
+    "text": "Too late. There she is."
+  },
+  "viktor_999": {
+    "pcm": "1f2974dc7ddc33a3",
+    "text": "What is it?"
   },
   "ward_000": {
     "pcm": "60abbd34a8fbdb1a",

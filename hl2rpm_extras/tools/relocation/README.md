@@ -5,6 +5,9 @@ Python modules in this folder. The eight maps form the opening
 route and its side rooms. All were authored independently of the old
 transition tests.
 
+The [Window Three checks](window-three.md) cover the housing queue and the
+return of the worker while a reply is pending.
+
 ## Local build
 
 Use a throwaway game directory with the HL2, Episode One, Episode Two and

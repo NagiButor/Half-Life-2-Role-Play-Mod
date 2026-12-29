@@ -505,6 +505,10 @@ def paths(m):
     for y in (-644, -798, -915, -1062):
         for x in (-352, -80, 129, 354):
             m.node(x, y, 6)
+    # The little queue stands to the side of the customer at Window Two.
+    # Route around both column bases to the right-hand telephone.
+    for x, y in ((478, -923), (483, -1054), (252, -1040), (-245, -1045), (-466, -1058)):
+        m.node(x, y, 6)
     m.node(-498, -909, 6)
     m.node(-662, -904, 6)
     m.node(-781, -896, 6)
