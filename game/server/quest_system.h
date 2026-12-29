@@ -78,6 +78,7 @@ struct PlayerQuestState
 	QuestState state;
 	int stage;
 	int progress;
+	bool pendingStageHint = false;  // UI only, intentionally absent from saves
 };
 
 class CQuestSystem : public CAutoGameSystem, public CGameEventListener
@@ -127,7 +128,8 @@ public:
 
 private:
 	void EnterStage( CBasePlayer *player, const char *questId, int stage );
-	void SetObjectiveProgress( CBasePlayer *player, const QuestDef &def, const QuestObjDef &obj, int progress );
+	void SetObjectiveProgress( CBasePlayer *player, const QuestDef &def, const QuestObjDef &obj, int progress, bool initial = false );
+	void SendStageHint( CBasePlayer *player, const QuestDef &def, int stage ) const;
 	void ClearObjectives( const char *questId );
 	bool StageDone( const QuestDef &def, int stage ) const;
 	void AdvanceIfDone( CBasePlayer *player, const char *questId );

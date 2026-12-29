@@ -534,6 +534,7 @@ bool CQuestSystem::GrantQuest( CBasePlayer *player, const char *questId )
 	st->state = kQuestState_Active;
 	st->stage = 0;
 	st->progress = 0;
+	st->pendingStageHint = true;
 	ClearObjectives( questId );
 	NotifyQuestStateChanged( player, questId, kQuestState_Active );
 	CUtlString id = questId;		// the actions may change the quest list
@@ -639,6 +640,7 @@ bool CQuestSystem::SetQuestStage( CBasePlayer *player, const char *questId, int 
 
 	st->stage = stage;
 	st->progress = 0;
+	st->pendingStageHint = true;
 	CUtlString id = questId;
 	EnterStage( player, id, stage );
 	SendQuestLogToPlayer( player );
@@ -702,7 +704,7 @@ void CQuestSystem::ClearObjectives( const char *questId )
 	}
 }
 
-void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &def, const QuestObjDef &obj, int progress )
+void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &def, const QuestObjDef &obj, int progress, bool initial )
 {
 	int need = Max( 1, obj.count );
 	int was = ObjectiveProgress( def.id, obj.id );
@@ -710,12 +712,15 @@ void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &de
 	if ( progress == was )
 		return;
 	ObjSection()->SetInt( ObjKey( def.id, obj.id ), progress );
-	bool ru = RPMLogic::IsRussian();
-	const char *text = obj.text.IsEmpty() ? def.title.Get() : obj.text.Get();
-	if ( progress >= need )
-		SendToastToPlayer( player, "quest", CFmtStr( ru ? "Цель выполнена: %s" : "Objective complete: %s", text ), "" );
-	else if ( need > 1 && progress > was )
-		SendToastToPlayer( player, "quest", CFmtStr( "%s (%d/%d)", text, progress, need ), "" );
+	if ( !initial )
+	{
+		bool ru = RPMLogic::IsRussian();
+		const char *text = obj.text.IsEmpty() ? def.title.Get() : obj.text.Get();
+		if ( progress >= need )
+			SendToastToPlayer( player, "quest", CFmtStr( ru ? "Цель выполнена: %s" : "Objective complete: %s", text ), "" );
+		else if ( need > 1 && progress > was )
+			SendToastToPlayer( player, "quest", CFmtStr( "%s (%d/%d)", text, progress, need ), "" );
+	}
 	SendQuestLogToPlayer( player );
 }
 
@@ -767,19 +772,33 @@ void CQuestSystem::AdvanceIfDone( CBasePlayer *player, const char *questId )
 	m_iThinkDepth--;
 }
 
+// Only announce work which remains after entry actions and the first normal
+// poll. Reading committed progress avoids running random conditions twice.
+void CQuestSystem::SendStageHint( CBasePlayer *player, const QuestDef &def, int stage ) const
+{
+	const QuestStageDef *st = GetQuestStageDef( def, stage );
+	if ( !st )
+		return;
+	const char *text = stage > 0 && !st->objectives.Count() ? st->title.Get() : NULL;
+	for ( int o = 0; o < st->objectives.Count(); ++o )
+	{
+		const QuestObjDef &obj = st->objectives[o];
+		if ( obj.optional || ObjectiveProgress( def.id, obj.id ) >= Max( 1, obj.count ) )
+			continue;
+		text = obj.text.IsEmpty() ? st->title.Get() : obj.text.Get();
+		break;
+	}
+	if ( text && text[0] )
+		SendToastToPlayer( player, "quest", CFmtStr( RPMLogic::IsRussian() ? "Новая цель: %s" : "New objective: %s", text ), "" );
+}
+
 void CQuestSystem::EnterStage( CBasePlayer *player, const char *questId, int stage )
 {
 	const QuestDef *def = FindQuestDef( questId );
 	const QuestStageDef *st = def ? GetQuestStageDef( *def, stage ) : NULL;
 	if ( !st )
 		return;
-	bool ru = RPMLogic::IsRussian();
-	if ( stage > 0 || st->objectives.Count() )
-	{
-		const char *text = st->objectives.Count() && !st->objectives[0].text.IsEmpty() ? st->objectives[0].text.Get() : st->title.Get();
-		if ( text && text[0] )
-			SendToastToPlayer( player, "quest", CFmtStr( ru ? "Новая цель: %s" : "New objective: %s", text ), "" );
-	}
+
 	m_LastMarkers = "-";		// the markers of the new objectives at once
 	m_flNextMarkers = 0.0f;
 	RPMLogic::Ctx_t ctx;
@@ -844,6 +863,8 @@ void CQuestSystem::Think( CBasePlayer *player )
 			FailQuest( player, id, 0 );
 			continue;
 		}
+		const bool entering = data->quests[i].pendingStageHint;
+		data->quests[i].pendingStageHint = false;
 		const QuestStageDef *st = GetQuestStageDef( *def, data->quests[i].stage );
 		for ( int o = 0; st && o < st->objectives.Count(); ++o )
 		{
@@ -853,7 +874,7 @@ void CQuestSystem::Think( CBasePlayer *player )
 			if ( have >= need )
 				continue;
 			if ( !Q_stricmp( obj.type, "collect" ) )
-				SetObjectiveProgress( player, *def, obj, InventorySystem::CountItem( player, obj.item ) );
+				SetObjectiveProgress( player, *def, obj, InventorySystem::CountItem( player, obj.item ), entering );
 			else if ( !Q_stricmp( obj.type, "go" ) )
 			{
 				Vector pos;
@@ -861,11 +882,13 @@ void CQuestSystem::Think( CBasePlayer *player )
 				bool bThere = zone >= 0 ? RPMWorld::IsInZone( zone, player->GetAbsOrigin() ) :
 					( RPMLogic::TargetPos( obj.target, ctx, pos ) && ( pos - player->GetAbsOrigin() ).Length() <= obj.radius );
 				if ( bThere )
-					SetObjectiveProgress( player, *def, obj, need );
+					SetObjectiveProgress( player, *def, obj, need, entering );
 			}
 			else if ( !Q_stricmp( obj.type, "cond" ) && RPMLogic::Check( obj.pConds, ctx ) )
-				SetObjectiveProgress( player, *def, obj, need );
+				SetObjectiveProgress( player, *def, obj, need, entering );
 		}
+		if ( entering )
+			SendStageHint( player, *def, data->quests[i].stage );
 		AdvanceIfDone( player, id );
 	}
 	SendMarkers( player );
@@ -957,6 +980,7 @@ void CQuestSystem::DebugSetQuest( CBasePlayer *player, const char *questId, Ques
 	st->state = state;
 	st->stage = stage;
 	st->progress = 0;
+	st->pendingStageHint = false;
 	m_LastMarkers = "-";
 }
 
