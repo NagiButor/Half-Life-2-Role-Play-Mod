@@ -1,0 +1,180 @@
+"""Build West Station's authored castings via Blender, SMD and StudioMDL.
+
+The bpy interpreter is separate from the mapper's Python installation.
+Set CITY27_BLENDER_PYTHON to a Python with bpy (5.2 LTS) or set
+CITY27_BLENDER to the Blender executable. Rebuilds keep editable .blend,
+QC, body, collision and LOD sources under the map build directory.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+# Refer to the player's mounted materials. The wrappers let lit studio
+# geometry share a surface with the adjacent lightmapped world brushes.
+SURFACES = {
+    "cutstone": ("stone/stonewall050a", "concrete"),
+    "zinc": ("metal/metalroof002a", "metal"),
+    "tin": ("metal/metalwall077a", "metal"),
+    "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
+    "enamel": ("models/props_c17/handrailmetal002a", "metal"),
+}
+PROFILES = {
+    "porch": ("metal", (480, 1100), True),
+    "marquise": ("metal", (760, 1520), False),
+    "fan87": ("metal", (490, 960), False),
+    "fan112": ("metal", (490, 960), False),
+    "baluster": ("metal", (490, 1000), True),
+    "return_rail": ("metal", (490, 1080), True),
+    "latch": ("metal", (310, 700), False),
+    "lantern": ("concrete", (990, 1930), False),
+    "dormer": ("concrete", (940, 1720), False),
+    "loge": ("concrete", (900, 1700), False),
+    "apron": ("metal", (850, 1700), False),
+}
+HERE = Path(__file__).resolve().parent
+AUTHOR = HERE / "station_iron.py"
+PREFIX = "models/city27/west_"
+ROSE = "city27/west/smoke_glass"
+PARTS = (".mdl", ".vvd", ".dx90.vtx")
+
+
+def path(key):
+    if key not in PROFILES:
+        raise KeyError(key)
+    return PREFIX + key + ".mdl"
+
+
+def used(report):
+    return [key for key in PROFILES if path(key) in report["models"]]
+
+
+def files(keys):
+    if not keys:
+        return
+    if "apron" in keys:
+        yield "materials/"+ROSE+".vmt"
+    for key in keys:
+        for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
+            yield PREFIX + key + ext
+    for name in SURFACES:
+        yield "materials/" + PREFIX + name + ".vmt"
+
+
+def wrappers(game):
+    gable = game / ("materials/"+ROSE+".vmt")
+    gable.parent.mkdir(parents=True, exist_ok=True)
+    # The original gable is self-lit. A closed shed without a working
+    # light circuit should go dark at night, including its alpha panes.
+    gable.write_text(
+        '"LightmappedGeneric"\n{\n'
+        '    "$basetexture" "building_template/building_trainstation_window002e"\n'
+        '    "$surfaceprop" "glass"\n}\n', encoding="ascii", newline="\n")
+    folder = game / "materials" / PREFIX
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    for name, (tex, surface) in SURFACES.items():
+        path_out = folder.with_name(folder.name+name+".vmt")
+        path_out.write_text(
+            f'"VertexLitGeneric"\n{{\n    "$basetexture" "{tex}"\n'
+            f'    "$surfaceprop" "{surface}"\n}}\n',
+            encoding="ascii", newline="\n")
+
+
+def author_cmd(folder, keys):
+    argv = [str(folder.resolve()), *keys]
+    blender = os.getenv("CITY27_BLENDER")
+    if blender:
+        return [blender, "-b", "--factory-startup", "--python-exit-code", "2",
+                "--python", str(AUTHOR), "--", *argv]
+    return [os.getenv("CITY27_BLENDER_PYTHON", sys.executable), str(AUTHOR), *argv]
+
+
+def studio(folder, key, game, bindir, env):
+    surf, lods, solid = PROFILES[key]
+    root = "west_"+key
+    base = folder / root
+    qc = base.with_suffix(".qc")
+    collision = (f'$collisionmodel "{root}_phys.smd"\n'
+                 '{\n    $mass 200\n    $inertia 2\n}\n') if solid else ""
+    qc.write_text(
+        f'$modelname "city27/{root}.mdl"\n$staticprop\n$origin 0 0 0 -90\n'
+        f'$body "{key}" "{root}.smd"\n$cdmaterials "models/city27"\n'
+        f'$surfaceprop "{surf}"\n'
+        '$sequence "idle" "still.smd" fps 1\n'
+        + "".join(f'$lod {d}\n{{\n    replacemodel "{root}.smd" "{root}_{n}.smd"\n}}\n'
+                  for n, d in enumerate(lods, 1)) + collision,
+        encoding="ascii", newline="\n")
+    log = base.with_suffix(".log")
+    with log.open("wb") as dst:
+        p = subprocess.run([str(bindir/"studiomdl.exe"), "-game", str(game),
+                            "-nop4", str(qc.resolve())], cwd=folder, env=env,
+                           stdout=dst, stderr=subprocess.STDOUT)
+    data = log.read_text(errors="replace")
+    if p.returncode or "ERROR" in data or "too many" in data.lower():
+        raise RuntimeError(f"StudioMDL {key}\n{data[-1500:]}")
+    sums = set()
+    for ext, offset in zip(PARTS, (8, 8, 16)):
+        with (game/(PREFIX+key+ext)).open("rb") as stream:
+            stream.seek(offset)
+            sums.add(struct.unpack("<I", stream.read(4))[0])
+            if ext == ".vvd":
+                count, high, mid, low = struct.unpack("<4i", stream.read(16))
+                if count != 3 or not high > mid > low > 0:
+                    raise ValueError(f"Lost LOD in {key}: {count}, {high}, {mid}, {low}")
+    if solid:
+        with (game/(PREFIX+key+".phy")).open("rb") as stream:
+            size, _, solids, crc = struct.unpack("<4I", stream.read(16))
+        if size != 16 or solids != 1:
+            raise ValueError(f"Collision failure in {key}")
+        sums.add(crc)
+    if len(sums) != 1:
+        raise ValueError(f"MDL/VVD/VTX/PHY mismatch for {key}")
+    print(root, high, mid, low, "vertices", "hull" if solid else "detail", flush=True)
+
+
+def inspect_frontage(path, approach):
+    """Detect a solid proxy shadow across a daylight window or door."""
+    from statistics import median
+    from surface_check import Map
+
+    materials = {ROSE: "gable", "metal/metaldoor001a": "doors", "glass/glasswindow008a": "windows"}
+    groups = {k: [] for k in materials.values()}
+    bsp = Map(path)
+    for face in bsp.faces(hdr=True):
+        if face.mat not in materials or face.normal[1] > -.99:
+            continue
+        if not all(abs(x) <= 449 and abs(y-approach) < 9 for x, y, _ in face.verts):
+            continue
+        groups[materials[face.mat]].extend(bsp.irradiance(face.index))
+    report = {}
+    for label, samples in groups.items():
+        if not samples:
+            raise ValueError(f"No HDR samples at station {label}. Check the frontage material and position.")
+        report[label] = dict(luxels=len(samples), black=samples.count(0.), median=median(samples))
+        # This is a sun-facing daylight bake. Flag only catastrophic loss
+        # of irradiance. The corresponding in-game check is still required.
+        if report[label]["median"] < .25:
+            raise ValueError(f"Dark station {label}: {report[label]}. Check VRAD prop shadows.")
+    return report
+
+
+def build(folder, game, bindir, env, keys):
+    if not keys:
+        return
+    folder.mkdir(exist_ok=True, parents=True)
+    log = folder/"blender.log"
+    with log.open("wb") as dst:
+        p = subprocess.run(author_cmd(folder, keys), cwd=HERE, env=env,
+                           stdout=dst, stderr=subprocess.STDOUT)
+    if p.returncode or not (folder/"western.blend").is_file():
+        raise RuntimeError(log.read_text(errors="replace")[-1700:])
+    report = json.loads((folder/"cutlist.json").read_bytes())
+    wrappers(game)
+    for key in keys:
+        if not report[key][0] > report[key][1] > report[key][2] > 0:
+            raise ValueError(f"Check triangle counts for {key}")
+        studio(folder, key, game, bindir, env)

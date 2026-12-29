@@ -94,11 +94,10 @@ def arrow(img, at, direction, color):
 
 
 def title():
-    img = plate(1024, 256)
-    g = ImageDraw.Draw(img)
-    g.rectangle((34, 32, 214, 223), fill=OCHRE)
-    inscription(img, (51, 58, 196, 199), "27", CHARCOAL, gap=12)
-    inscription(img, (258, 68, 971, 189), "WEST STATION", gap=8)
+    """Surviving pre-war name board. The transfer office uses its own signs."""
+    ink = (219, 214, 192)
+    img = plate(1024, 256, (37, 51, 52), ink)
+    inscription(img, (92, 58, 932, 199), "WEST STATION", ink, gap=30, style="SemiBold")
     return img
 
 
@@ -238,6 +237,46 @@ def departure_board():
                     inscription(img, (x+dx, y+8, x+31-dx, y+48), char, ink, "consolab.ttf")
                 dr.line((x, y+30, x+31, y+30), (12, 12, 11), width=2)
     return img
+
+
+def press():
+    """The pre-war masthead is also the name Lev uses for the kiosk."""
+    field, ink = (188, 179, 145), (42, 43, 36)
+    img = Image.new("RGB", (1024, 128), field)
+    d = ImageDraw.Draw(img)
+    for y in (6, 11, 116, 121):
+        d.line((0, y, 1024, y), ink, width=2 if y in (6, 121) else 1)
+    inscription(img, (45, 21, 975, 105), "EVENING POST", ink, "timesbd.ttf", gap=5)
+    for x in (18, 1005):
+        for y in (24, 103):
+            d.ellipse((x-4, y-4, x+4, y+4), (103, 75, 51))
+            d.ellipse((x-3, y-3, x+3, y+3), (57, 54, 44))
+    return img
+
+
+def arrivals():
+    """A printed public order, fixed to the old station pillar.
+
+    The counter and the ruling on the passenger's copy use the same ink.
+    """
+    field, ink = (183, 182, 158), (30, 47, 53)
+    img = Image.new("RGB", (512, 768), field)
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, 511, 151), fill=ink)
+    inscription(img, (29, 37, 383, 72), "RELOCATION", field, gap=16)
+    inscription(img, (30, 86, 307, 109), "CITY   /   27", field, gap=24)
+    d.line((30, 201, 482, 201), ink, width=4)
+    inscription(img, (32, 226, 465, 288), "ARRIVALS", ink, gap=11)
+    inscription(img, (30, 325, 306, 355), "REPORT TO", ink)
+    inscription(img, (30, 380, 349, 439), "WINDOW", ink)
+    d.rectangle((371, 319, 483, 446), ink)
+    inscription(img, (394, 339, 458, 426), "2", field)
+    for y in (474, 480, 687):
+        d.line((30, y, 482, y), ink, width=3)
+    for i, text in enumerate(("One allocation per number.", "Present your stamped slip.")):
+        inscription(img, (32, 521+i*62, 480, 555+i*62), text, ink, "arial.ttf")
+    inscription(img, (31, 706, 260, 729), "WEST     /     02", ink, "consolab.ttf")
+    return img.resize((512, 1024), Image.Resampling.LANCZOS)
 
 
 def window_plate():
@@ -549,7 +588,8 @@ def designs():
     yield "hall", pointer("HALL", "left")
     yield "workshop", pointer("REPAIRS", dark=True)
     yield "workshop_turn", pointer("REPAIRS", "left", dark=True)
-    yield "paper", pointer("EVENING POST", dark=True)
+    yield "paper", press()
+    yield "arrivals", arrivals()
     yield "canal", pointer("CANAL 9")
     yield "works", service_number()
     yield "station", pointer("STATION")

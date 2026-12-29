@@ -1,0 +1,668 @@
+"""Author station joinery in Blender. One drawing unit is one Hammer unit.
+
+The profiles use their actual spring points and offsets from the wall,
+so the joinery fits the same masonry inside and out. Each member group
+is a separate editable Blender object. StudioMDL sees the triangulated
+Blender loops with per-corner normals and the first UV map.
+"""
+from __future__ import annotations
+
+import json
+from math import cos, sin, pi, radians, sqrt
+from pathlib import Path
+import sys
+
+import bpy
+import bmesh
+from mathutils import Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from foundry import SURFACES, PROFILES
+
+REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
+X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
+IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
+COLOUR = {IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
+          STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
+
+
+def arc(n, a=0, b=2*pi):
+    for j in range(n+1):
+        yield a+(b-a)*j/n
+
+
+def clip_rect(a, b, edge=0):
+    a, b = a/2, b/2
+    if not edge:
+        return [(-a, -b), (a, -b), (a, b), (-a, b)]
+    if edge >= min(a, b):
+        raise ValueError((a, b, edge))
+    return [(-a+edge, -b), (a-edge, -b), (a, -b+edge), (a, b-edge),
+            (a-edge, b), (-a+edge, b), (-a, b-edge), (-a, -b+edge)]
+
+
+def circle(r, n, angle=0):
+    return [(r*cos(angle+2*pi*i/n), r*sin(angle+2*pi*i/n)) for i in range(n)]
+
+
+def uv(mat, u, v, span_u, span_v):
+    # UV for the oxidised plate must stay on the unpainted part of the
+    # atlas. Its right quarter has white ladder stripes. Other maps tile.
+    if mat == IRON:
+        return .037 + .615*u/max(80., span_u), .041 + .908*v/max(120., span_v)
+    if mat == EDGE:
+        return v/70., .14+.67*u/max(17., span_u)
+    size = 128. if mat != ZINC else 99.
+    return u/size, v/size
+
+
+def curve(points, steps):
+    """Cubic Bezier with explicit tangents at the cast ends."""
+    p, q, r, s = map(Vector, points)
+    return [p*(1-t)**3 + q*(3*(1-t)**2*t) + r*(3*(1-t)*t**2) + s*t**3
+            for t in (i/steps for i in range(steps+1))]
+
+
+class Work:
+    def __init__(self, parent, name, quality):
+        self.lod, self.name = quality, name
+        self.objects = []
+        self.collection = bpy.data.collections.new(name)
+        parent.children.link(self.collection)
+        self.collection.hide_viewport = quality != 0
+        self.collection.hide_render = quality != 0
+        self.vertices, self.faces, self.charts = [], [], []
+        self.group = "fabric"
+
+    def section(self, name):
+        self.flush()
+        self.group = name
+
+    def flush(self):
+        if not self.faces:
+            return
+        label = self.name+"."+self.group
+        mesh = bpy.data.meshes.new(label)
+        mesh.from_pydata(self.vertices, [], self.faces)
+        if mesh.validate(verbose=False):
+            raise RuntimeError(f"Bad topology in {label}")
+        mats = sorted(set(k for k, _ in self.charts))
+        for key in mats:
+            mesh.materials.append(bpy.data.materials["west_"+key])
+        layer = mesh.uv_layers.new(name="Diffuse")
+        for poly, (key, coords) in zip(mesh.polygons, self.charts, strict=True):
+            poly.material_index = mats.index(key)
+            for loop, (u, v) in zip(poly.loop_indices, coords, strict=True):
+                layer.data[loop].uv = (u, 1.-v)
+        # Smooth only around rolled members. Casting shoulders, ribs and
+        # the outside of the cornice need distinct shading normals.
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        for f in bm.faces:
+            f.smooth = self.lod != 3
+        for e in bm.edges:
+            if not e.is_manifold:
+                raise ValueError(f"Open edge {label}")
+            e.smooth = e.calc_face_angle() < radians(46)
+        bm.to_mesh(mesh)
+        bm.free()
+        mesh.update()
+        ob = bpy.data.objects.new(label, mesh)
+        self.collection.objects.link(ob)
+        self.objects.append(ob)
+        self.vertices.clear()
+        self.faces.clear()
+        self.charts.clear()
+
+    def skin(self, rings, mat, *, closed=False):
+        size, start = len(rings[0]), len(self.vertices)
+        if size < 3 or len(rings) < 2:
+            raise ValueError("Need a closed section and at least two stations")
+        run = [0.]
+        for i, ring in enumerate(rings):
+            if len(ring) != size:
+                raise ValueError("Section count changed")
+            self.vertices.extend(tuple(p) for p in ring)
+            if i:
+                run.append(run[-1]+sum((a-b).length for a, b in zip(ring, rings[i-1]))/size)
+        if closed:
+            run.append(run[-1]+sum((a-b).length for a, b in zip(rings[0], rings[-1]))/size)
+        across = [0.]
+        for i in range(size):
+            across.append(across[-1]+sum((r[i]-r[(i+1) % size]).length for r in rings)/len(rings))
+        def tex(i, j):
+            return uv(mat, across[i], run[j], across[-1], run[-1])
+        for j in range(len(run)-1):
+            a, b = start+size*j, start+size*((j+1) % len(rings))
+            for i in range(size):
+                other = (i+1) % size
+                self.faces.append((a+i, a+other, b+other, b+i))
+                self.charts.append((mat, (tex(i, j), tex(i+1, j), tex(i+1, j+1), tex(i, j+1))))
+        if closed:
+            return
+        for j in (0, len(rings)-1):
+            pts = rings[j]
+            u = (pts[1]-pts[0]).normalized()
+            normal = u.cross(pts[2]-pts[0]).normalized()
+            v = normal.cross(u)
+            indices = list(range(size))
+            if not j:
+                indices.reverse()
+            xs, ys = [p.dot(u) for p in pts], [p.dot(v) for p in pts]
+            self.faces.append(tuple(start+size*j+i for i in indices))
+            self.charts.append((mat, [uv(mat, xs[i]-min(xs), ys[i]-min(ys),
+                                         max(xs)-min(xs), max(ys)-min(ys)) for i in indices]))
+
+    def sweep(self, path, profile, ref, mat=IRON, *, closed=False):
+        points = list(map(Vector, path))
+        rings = []
+        for j, p in enumerate(points):
+            a = points[j-1] if j or closed else p
+            b = points[(j+1) % len(points)] if j+1 < len(points) or closed else p
+            t = (b-a).normalized()
+            u = (ref-t*ref.dot(t)).normalized()
+            if u.length < .99:
+                raise ValueError(f"Section parallel to path in {self.name}.{self.group}")
+            v = t.cross(u)
+            rings.append([p+u*x+v*y for x, y in profile])
+        self.skin(rings, mat, closed=closed)
+
+    def beam(self, a, b, w, h, ref=Y, mat=IRON, edge=0):
+        self.sweep([a, b], clip_rect(w, h, edge if self.lod == 0 else 0), ref, mat)
+
+    def box(self, p, size, mat=IRON, edge=0):
+        x, y, z = p
+        w, d, h = size
+        self.beam((x, y, z-h/2), (x, y, z+h/2), w, d, X, mat, edge)
+
+    def round(self, a, b, r, ref=Y, mat=IRON, n=8):
+        self.sweep([a, b], circle(r, (n, 6, 5, 8)[self.lod]), ref, mat)
+
+    def turn(self, p, profile, mat=IRON, n=16, angle=0, axes=(X, Y, Z)):
+        u, v, up = axes
+        centre = Vector(p)
+        self.skin([[centre+up*z+u*x+v*y for x, y in circle(r, n, angle)] for z, r in profile], mat)
+
+    def hoop(self, p, radius, thickness, ref=Y, mat=IRON, n=20, *, depth=2):
+        horizontal = ref.cross(Z)
+        pts = [Vector(p)+horizontal*x+Z*y for x, y in circle(radius, n)]
+        self.sweep(pts, clip_rect(depth, thickness), ref, mat, closed=True)
+
+    def export(self, folder):
+        self.flush()
+        count = 0
+        with (folder/(self.name+".smd")).open("w", encoding="ascii", newline="\n") as out:
+            out.write(REST+"triangles\n")
+            for ob in self.objects:
+                mesh = ob.data
+                mesh.calc_loop_triangles()
+                layer = mesh.uv_layers[0].data
+                norms = [q.vector.copy() for q in mesh.corner_normals]
+                for tri in mesh.loop_triangles:
+                    if tri.area < 1e-6:
+                        raise ValueError(f"Degenerate triangle in {ob.name} at {tri.center}")
+                    out.write(mesh.materials[tri.material_index].name+"\n")
+                    for v, loop in zip(tri.vertices, tri.loops):
+                        normal = norms[loop]
+                        if tri.normal.dot(normal) < .08:
+                            raise ValueError(f"Bad normal in {ob.name} at {tri.center}")
+                        out.write("0 %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n" %
+                                  (*mesh.vertices[v].co, *normal, *layer[loop].uv))
+                    count += 1
+            # Physics is an independently authored convex hull.
+            out.write("end\n")
+        return count
+
+
+
+def porch(m):
+    """Shoe, fluted shaft, three cast brackets. Origin on floor at the axis."""
+    q = m.lod
+    if q == 3:
+        m.turn((0, 0, 0), [(0, 15.6), (20, 15.6), (175, 5.3), (185, 4.1)],
+               n=8, angle=pi/8)
+        return
+    m.section("stone shoe")
+    m.turn((0, 0, 0), ([(0, 16.25), (3, 16.25), (5, 14), (18, 14),
+                         (18.8, 15), (21.5, 15), (23, 12)]
+                        if q < 2 else [(0, 15), (21, 15), (23, 12)]),
+           STONE, 8, pi/8)
+    m.section("casting")
+    high = [(23, 11.7), (25, 11.7), (26, 10), (28, 9), (30, 8),
+            (46, 7.25), (49, 6), (51, 6), (52, 7), (54, 7),
+            (55, 5.6), (61, 5.3), (121, 4.5), (123, 5.1), (126, 5.1),
+            (127, 6.6), (130, 6.6), (131, 5.6), (168, 5.6), (170, 7),
+            (172, 7), (173, 8.3), (175, 8.3), (178, 10), (179, 11),
+            (181, 11)]
+    med = [high[i] for i in (0, 1, 4, 5, 9, 11, 12, 15, 17, 18, 23, 25)]
+    low = [(23, 10), (52, 6.4), (131, 5.2), (171, 5.8), (181, 11)]
+    m.turn((0, 0, 0), (high, med, low)[q], n=(20, 12, 8)[q])
+    m.box((0, 0, 183), (22.5, 22.5, 4), EDGE, 2)
+    if not q:
+        m.section("flutes")
+        for x, y in circle(1, 10):
+            m.round((x*5.2, y*5.2, 55), (x*4.5, y*4.5, 124), .68, n=6)
+        for x, y in circle(10.25, 4, pi/4):
+            m.turn((x, y, 25), [(0, 1), (1.1, 1), (1.4, .7)], EDGE, 6)
+    for number, d in enumerate((-X, X, Y), 1):
+        m.section(f"console {number}")
+        def p(u, z):
+            return d*u+Z*z
+        ref = Z.cross(d)
+        steps = (14, 9, 5)[q]
+        ribs = [p(59-52*cos(t), 129+52*sin(t)) for t in arc(steps, 0, pi/2)]
+        m.sweep(ribs, clip_rect(5.4, 4.2, .65 if q == 0 else 0), ref)
+        m.beam(p(6.6, 127), p(6.6, 179), 7, 4.8, ref, edge=.65)
+        m.beam(p(9, 182.8), p(65, 182.8), 9, 4.35, ref, edge=.65)
+        if q < 2:
+            m.hoop(p(17.2, 171.5), 8.25, 2.8, ref, EDGE, (18, 10)[q], depth=4)
+        if not q:
+            m.sweep(ribs, clip_rect(6.65, 1.2), ref, EDGE)
+            m.beam(p(8.1, 180.4), p(11.7, 177.3), 3, 4, ref)
+            for u, z in [(7.1, 132), (7.1, 152), (39, 182.6), (61, 182.6)]:
+                m.round(p(u, z)-ref*4.85, p(u, z)+ref*4.85, 1.08, Z, EDGE)
+
+
+def marquise(m):
+    """Glazed tile canopy and rolled gutter on an open web of I-joists."""
+    q = m.lod
+    # Elevation at the bottom of the sheet.
+    def h(v):
+        return 204+(v+232)*.105
+    m.section("rafters")
+    for y in (-203, -44):
+        z = h(y)-7
+        m.box((0, y, z-1), (486, 5, 12), IRON)
+        if q < 2:
+            m.box((0, y, z+6), (489, 12, 2), EDGE)
+            m.box((0, y, z-8), (489, 13, 2), EDGE)
+        if y == -203:
+            for x in (-159, 159):
+                m.box((x, y, (185+z-9)/2), (18, 18, z-194), IRON, 1.3)
+        else:
+            for x in (-159, 159):
+                m.beam((x, -52, z-9), (x, -24, z-24), 15, 8, X, IRON)
+                m.box((x, -29, z-6), (19, 9, 43), IRON)
+    # The transverse wall plate ties back to the masonry behind the cornice.
+    m.box((0, -15, 215), (489, 30, 17), EDGE, 1)
+    m.section("roof and seams")
+    m.beam((0, -232, h(-232)+1.6), (0, -26, h(-26)+1.6), 490, 3.2, X, TIN)
+    for x in (-242, -159, -80, 0, 80, 159, 242):
+        if q == 2 and x not in (-242, 242):
+            continue
+        m.beam((x, -233, h(-233)-3), (x, -27, h(-27)-3), 4, 6, X, IRON)
+        if q < 2:
+            m.beam((x, -233, h(-233)-7), (x, -27, h(-27)-7), 9, 2, X, EDGE)
+        if not q:
+            for offset in (0, 40):
+                if x+offset < 245:
+                    m.beam((x+offset, -232, h(-232)+4), (x+offset, -26, h(-26)+4), 1.5, 2, X, IRON)
+    # Under the edge of the roof is a shallow scallop moulding.
+    m.section("valance")
+    m.box((0, -231, 198), (501, 9, 18), IRON, 1.5)
+    m.box((0, -232, 208.7), (504, 14, 3.4), EDGE, 1.3)
+    m.box((0, -232, 187), (503, 11, 4), EDGE)
+    if q < 2:
+        m.round((-252, -239, 205), (252, -239, 205), 4, Z, EDGE, 12)
+        for s in (-1, 1):
+            x = s*246
+            m.beam((x, -233, h(-233)-2), (x, -28, h(-28)-2), 6, 15, X, IRON)
+            m.beam((x, -232, h(-232)+6), (x, -27, h(-27)+6), 11, 3, X, EDGE)
+            if q == 0:
+                for i in range(6):
+                    cx = s*(121+23*i)
+                    path = [(cx+11.5*cos(a), -231, 186-7.5*sin(a))
+                            for a in arc(8, 0, pi)]
+                    m.sweep(path, clip_rect(5, 2.4), Y, EDGE)
+    # Old enamel tablet fixed in front of the gutter.
+    m.section("name plate")
+    m.box((0, -244, 199), (222, 4, 37), IRON, 1.4)
+    if q < 2:
+        for z in (181.5, 216.5):
+            m.box((0, -246.5, z), (225, 5, 2), EDGE)
+        for x in (-110, 110):
+            m.box((x, -246.5, 199), (2, 5, 33), EDGE)
+        for x in (-89, 89):
+            m.box((x, -239, 195), (4, 8, 12))
+
+
+def fan(m, half):
+    """Fan and opening lights. The origin sits on the sill plane at z=0."""
+    q = m.lod
+    base, rise = 118, 48
+    m.section("transom")
+    m.box((0, -4.5, 116), (half*2, 8.4, 6), IRON, .8)
+    bays = ((-87, 87),) if half == 87 else ((-112, -57), (57, 112))
+    bottom = 49 if half == 87 else 32
+    for a, b in bays:
+        for x in (a+2, b-2):
+            m.box((x, -4, (113+bottom)/2), (4, 7, 113-bottom), IRON, .7)
+        count = 6 if half == 87 else 2
+        for i in range(1, count):
+            x = a+(b-a)*i/count
+            m.box((x, -3, (113+bottom)/2), (4.75 if not x else 2.65, 5, 113-bottom), IRON, .55)
+        if q < 2:
+            m.box(((a+b)/2, -3.45, 86), (b-a-7, 6.45, 3.5), IRON, .5)
+            m.box(((a+b)/2, -3.45, bottom+1.7), (b-a-7, 6.45, 3.4), IRON)
+        if not q:
+            for i in range(1, count):
+                x = a+(b-a)*i/count
+                m.box((x, -6.25, 86), (5.75, 2.1, 5.9), EDGE, .7)
+                m.round((x, -7.3, 86), (x, -7.9, 86), .9, Z, EDGE, 6)
+    m.section("fanlight")
+    # Keep the outer rail on all twelve chords of the stone opening.
+    rail = [(round(half*cos(t))-cos(t)*2.25, -4., base+round(rise*sin(t))-sin(t)*2.25)
+            for t in arc(12, 0, pi)]
+    m.sweep(rail, clip_rect(6, 4.9, .7 if not q else 0), Y, IRON)
+    n = (6, 6, 4)[q]
+    for t in list(arc(n, 0, pi))[1:-1]:
+        m.beam((13*cos(t), -3.5, 118+8*sin(t)),
+               ((half-3)*cos(t), -3.5, 118+(rise-3)*sin(t)),
+               4.5, 2.6, Y, edge=.5)
+    m.sweep([(14*cos(t), -4.3, 118+9*sin(t))
+             for t in arc((14, 10, 6)[q], 0, pi)], clip_rect(6, 3), Y)
+    if not q:
+        m.sweep([(.73*half*cos(t), -2.4, 118+30*sin(t)) for t in arc(20, 0, pi)],
+                clip_rect(2.4, 1.65), Y, EDGE)
+        m.turn((0, -8.7, 117), [(0, 3.8), (.8, 3.8), (1.65, 2.45),
+                                (2, 2.45)], EDGE, 14, axes=(X, Z, -Y))
+        for x in (-half+4, half-4):
+            m.box((x, -8.45, 116), (8.6, 1.8, 8), EDGE, .8)
+
+
+def baluster(m):
+    """One eight-picket bay. Closed ends meet over a paired standard."""
+    q = m.lod
+    if q == 3:
+        m.box((0, 0, 22), (192, 5, 44))
+        return
+    m.section("handrail")
+    m.beam((-96, 0, 42), (96, 0, 42), 5, 3.5, Y, EDGE, .89)
+    m.beam((-96, 0, 6.5), (96, 0, 6.5), 3, 3.2, Y)
+    for x in (-92, 0, 92):
+        profile = [(0, 3.5), (3.6, 3.5), (5, 2.5), (10, 2.5), (11, 1.8),
+                   (34, 1.8), (36, 2.6), (38, 2.6), (40.4, 2.2)]
+        if q:
+            profile = [(0, 3.2), (7, 2.25), (40.45, 2.0)]
+        m.turn((x, 0, 0), profile, IRON, (10, 7, 5)[q])
+        if q < 2:
+            m.turn((x, 0, 43.5), [(0, 2), (1.6, 2.4), (3.5, 1)], EDGE, 7)
+    m.section("pickets")
+    for side in (-1, 1):
+        for i in range(1, 5):
+            x = i*18.4*side
+            m.box((x, 0, 24), (1.95, 2.6, 33))
+        if q < 2:
+            for i in range(5):
+                x = (i+.5)*18.4*side
+                if not q:
+                    m.hoop((x, 0, 31.9), 7.85, 1.57, Y, IRON, 12, depth=1.7)
+                else:
+                    m.hoop((x, 0, 31.9), 7.9, 1.8, Y, IRON, 6, depth=1.7)
+
+
+def latch(m):
+    """Two bent steel bars, lock escutcheon and a foot plate on each leaf."""
+    q = m.lod
+    for x in (-6, 6):
+        m.section("pull left" if x < 0 else "pull right")
+        m.box((x, -.65, 51), (5.4, 1.3, 25), EDGE, .62)
+        path = [(x, -1, 43), (x, -4, 43), (x, -5.4, 44.5), (x, -5.4, 58),
+                (x, -4, 59.5), (x, -1, 59.5)]
+        m.sweep(path, circle(1.15, (10, 6, 4)[q]), X, IRON)
+        m.box((x*4, -.4, 7.25), (44.5, .8, 9.5), EDGE)
+        if q < 2:
+            for z in (43, 59.5):
+                m.turn((x, -1, z), [(0, 1.9), (.9, 1.9), (1.35, 1.15)],
+                       EDGE, 10 if not q else 6, axes=(X, Z, -Y))
+        if not q:
+            for z in (40.25, 62):
+                m.round((x, -1.24, z), (x, -1.58, z), .44, X, IRON, 6)
+            for u in (-20, 0, 20):
+                m.round((x*4+u, -.8, 8), (x*4+u, -1.14, 8), .65, X, IRON, 6)
+    if q == 0:
+        m.turn((6, 0, 35), [(0, 2.5), (1, 2.5), (1.5, 1.9)], EDGE, 10, axes=(X, Z, -Y))
+        m.box((6, -1.6, 35), (.5, .3, 2.62), IRON)
+
+
+def return_rail(m):
+    """The short flight from the promenade down to each street return."""
+    q = m.lod
+    if q == 3:
+        # One closed, sloped slab. No catch points between picks.
+        side = [(-3, 1), (102, -42), (115, -42), (115, 2),
+                (12, 46), (-3, 46)]
+        m.skin([[Vector((x, y, z)) for x, z in side] for y in (3.1, -3.1)], IRON)
+        return
+    m.section("end standards")
+    for x, z in ((0, 0), (112, -42)):
+        profile = [(0, 4.1), (5, 4.1), (7, 3), (12, 2.8), (13, 2),
+                   (35, 2), (37, 3), (41, 3), (46, 3), (49, 4), (51, 4), (54, 1.2)]
+        if q == 2:
+            profile = [(0, 3.3), (42, 2.5), (50, 3.4), (54, 1.2)]
+        m.turn((x, 0, z), profile, IRON, (12, 8, 5)[q])
+    m.section("handrail")
+    path = [(0, 0, 43), (5, 0, 43), (11, 0, 42.5),
+            (101, 0, 1.5), (107, 0, 1), (112, 0, 1)]
+    m.sweep(path, clip_rect(5.5, 4, .95 if not q else 0), Y, EDGE)
+    m.sweep([Vector(p)-Z*34 for p in path], clip_rect(3, 2.7), Y, IRON)
+    for x in (17, 30, 43, 56, 69, 82, 95):
+        h = 42.5-(x-11)*41/90
+        m.box((x, 0, h-17), (2.1, 2.75, 33))
+        if q < 2:
+            m.box((x, 0, h-12), (3.3, 4, 4.5), EDGE, .65)
+    if not q:
+        for x in (23.5, 36.5, 49.5, 62.5, 75.5, 88.5):
+            h = 42.5-(x-11)*41/90
+            m.hoop((x, 0, h-9), 5.4, 1.6, Y, IRON, 10, depth=2.3)
+
+
+def lantern(m):
+    """Octagonal belvedere, standing seams, finial and ventilators."""
+    q = m.lod
+    m.section("drum")
+    # The flat of the octagon follows the street, not the diagonal.
+    drum = [(0, 51), (8, 51), (15, 47), (18, 47), (20, 44),
+            (67, 44), (72, 48), (76, 48), (78, 51), (82, 51)]
+    if q == 2:
+        drum = [(0, 51), (16, 45), (69, 45), (82, 51)]
+    m.turn((0, 0, 0), drum, STONE, 8, pi/8)
+    # One dark ventilation opening per face. Light reveals the jambs
+    # and picks up the edge of the eyebrow above each louvre.
+    for x, y in circle(1, 8):
+        f = X*x+Y*y
+        d = Z.cross(f)
+        def p(u, v, z):
+            return d*u+f*v+Z*z
+        m.beam(p(0, 42, 21), p(0, 42, 62), 21, 2.75, d, IRON)
+        if q < 2:
+            for side in (-1, 1):
+                m.beam(p(side*12, 42, 20), p(side*12, 42, 60), 4, 6, d, STONE)
+            m.sweep([p(12*cos(t), 42, 59+7*sin(t)) for t in arc(6, 0, pi)],
+                    clip_rect(6, 4.2), f, STONE)
+            if q == 0:
+                for height in (27, 35, 43, 51):
+                    m.beam(p(-10, 44, height), p(10, 44, height), 3.4, 3.5, f, ZINC)
+    m.section("lead crown")
+    # Concave skirt with a convex, gently pointed cap above the break.
+    high = [(82, 54), (86, 54), (89, 51), (94, 48.3), (99, 47.3),
+            (104, 47.6), (110, 48), (119, 46.7), (128, 44.1), (137, 40.2),
+            (146, 34.8), (155, 27.5), (163, 18), (169, 9), (172, 6)]
+    medium = [high[k] for k in (0, 1, 3, 5, 6, 8, 10, 11, 13, 14)]
+    low = [high[k] for k in (0, 4, 7, 10, 14)]
+    m.turn((0, 0, 0), (high, medium, low)[q], ZINC, (24, 16, 8)[q], pi/8)
+    if q < 2:
+        for x, y in circle(1, 8, pi/8):
+            f = X*x+Y*y
+            m.sweep([f*r+Z*z for z, r in (high, medium)[q][1:]],
+                    clip_rect(3.6, 4.2), Z.cross(f), TIN)
+    m.section("finial")
+    top = [(172, 7.6), (175, 7.6), (176, 4), (180, 4), (183, 6.5),
+           (187, 7), (191, 5.7), (194, 2.65), (205, 2.3), (222, .5)]
+    m.turn((0, 0, 0), (top, top[::2]+[top[-1]], [top[0], top[7], top[-1]])[q],
+           IRON, (10, 8, 6)[q])
+
+
+def dormer(m):
+    """Stone cartouche with oculus to the clerks' attic."""
+    q = m.lod
+    m.section("shoulders")
+    m.box((0, 0, 5), (182, 47, 10), STONE, 2)
+    m.box((0, 1, 13), (177, 44, 6), ZINC)
+    m.box((0, 0, 28), (106, 38, 24), STONE, 3)
+    m.turn((0, 18, 40), [(0, 51), (38, 51)], STONE,
+           (28, 18, 12)[q], axes=(X, Z, -Y))
+    m.turn((0, -19, 49), [(0, 26), (2, 26)], IRON,
+           (20, 14, 10)[q], axes=(X, Z, -Y))
+    m.hoop((0, -22, 49), 26.7, 7, Y, STONE, (24, 16, 10)[q], depth=9)
+    m.sweep([(51*cos(t), -19, 40+51*sin(t)) for t in arc((18, 12, 7)[q], 0, pi)],
+            clip_rect(19, 8, 1.5 if not q else 0), Y, STONE)
+    for s in (-1, 1):
+        pts = curve([(s*85, -17, 20), (s*60, -17, 21),
+                     (s*65, -17, 55), (s*46, -17, 62)], (9, 6, 3)[q])
+        m.sweep(pts, clip_rect(18, 14), Y, STONE)
+        if q < 2:
+            m.hoop((s*78, -25, 25), 7.2, 4.8, Y, STONE, 10, depth=6)
+            for x in (0, 13*s):
+                if not x and s == 1:
+                    continue
+                half = sqrt(24**2-x*x)
+                m.beam((x, -22, 49-half), (x, -22, 49+half), 3, 2, Y, TIN)
+        if not q:
+            m.turn((s*78, -25, 25), [(0, 4), (5, 4)], STONE, 8, axes=(X, Z, -Y))
+    if not q:
+        m.beam((-24, -22.8, 49), (24, -22.8, 49), 3.7, 2, Y, TIN)
+        m.box((0, -23, 87), (13, 16, 21), STONE, 1.8)
+        m.turn((0, 0, 91), [(0, 9), (6, 9), (7, 6), (11, 6),
+                            (15, 9), (21, 9), (27, 4)], STONE, 12)
+
+
+def loge(m):
+    """The middle three bays of the vestibule pavilion share an open loggia."""
+    q = m.lod
+    m.section("arcade")
+    m.box((0, 3, 4), (190, 52, 8), STONE, 1.7)
+    m.box((0, 2, 113), (190, 53, 14), STONE, 1.5)
+    for x in (-93, -31, 31, 93):
+        n = (12, 9, 6)[q]
+        profile = [(8, 7.5), (13, 7.5), (17, 5.25), (21, 5), (69, 4),
+                   (71, 5.3), (73, 5.3), (77, 7.4)]
+        m.turn((x, -7, 0), profile if q < 2 else [(8, 6), (69, 4.4), (77, 7.4)], STONE, n)
+        m.box((x, -7, 79), (15, 16, 4), STONE, 1.5)
+        if not q:
+            m.turn((x, -7, 17), [(0, 5.25), (1, 6.35), (2.25, 5.45)], STONE, n)
+    for x in (-62, 0, 62):
+        m.sweep([(x+31*cos(t), -7, 80+29*sin(t)) for t in arc((12, 9, 6)[q], 0, pi)],
+                clip_rect(15, 11.6, 1.25 if not q else 0), Y, STONE)
+        if q < 2:
+            m.box((x, -14, 105), (9.5, 10, 14), STONE, .8)
+            m.sweep([(x+32*cos(t), -14.5, 80+30*sin(t)) for t in arc((12, 9)[q], 0, pi)],
+                    clip_rect(4, 4), Y, STONE)
+    m.section("balustrade")
+    m.box((0, -17, 40), (192, 11, 5), STONE, 1.7)
+    m.box((0, -17, 10), (193, 12, 4), STONE)
+    for x in (-93, -31, 31, 93):
+        m.box((x, -17, 24.75), (10, 11, 25.5), STONE, .9)
+    for u in (-62, 0, 62):
+        for dx in (-18, -6, 6, 18):
+            x = u+dx
+            if q < 2:
+                profile = [(12, 4.3), (15, 4.3), (17, 3), (19, 3.9), (22, 4.45),
+                           (25, 3.9), (31, 2.1), (34, 2.3), (35, 4.15), (38, 4.15)]
+                m.turn((x, -17, 0), profile if not q else profile[::2]+[profile[-1]], STONE, 8 if not q else 6)
+            else:
+                m.box((x, -17, 24.75), (6, 6.5, 25.5), STONE)
+
+
+def apron(m):
+    """West gable in front of the smoke glass. Coordinates from sill."""
+    q = m.lod
+    m.section("gable iron")
+    def height(x):
+        return 448-abs(x)*257/448
+    # Double angles below the eaves and pitched head.
+    for s in (-1, 1):
+        m.beam((0, -9, 446), (s*454, -9, 186), 20, 14, Y, IRON)
+        m.beam((0, -9, 456), (s*455, -9, 195), 26, 6, Y, ZINC)
+        if q < 2:
+            m.beam((0, -19.5, 440), (s*452, -19.5, 181), 4.6, 4, Y, EDGE)
+    m.box((0, -12, 5), (898, 22, 10), IRON)
+    m.box((0, -9, 191), (896, 18, 9), IRON)
+    for x in range(-392, 393, 112):
+        z = height(x)-6
+        m.box((x, -6, (z+10)/2), (9, 10.5, z-10), IRON)
+        if q < 2:
+            m.box((x, -12, (z+10)/2), (14, 3, z-10), EDGE)
+            for h in (16, 187):
+                m.box((x, -15, h), (19, 5, 13), IRON)
+    # The arch meets the angle at the top of the two short outer lights.
+    m.section("bowstring")
+    pts = [(448*cos(t), -16, 91+268*sin(t)) for t in arc((40, 28, 18)[q], 0, pi)]
+    m.sweep(pts, clip_rect(12, 11), Y, IRON)
+    if q < 2:
+        m.sweep([Vector(p)-Y*7 for p in pts], clip_rect(3, 15), Y, EDGE)
+        for x in range(-336, 337, 112):
+            h = 91+268*sqrt(1-(x/448)**2)
+            m.box((x, -4, (h+height(x))/2), (5, 6, height(x)-h), IRON)
+        if not q:
+            for x in range(-336, 337, 112):
+                for dx in (-55, 55):
+                    m.beam((x, -6, 191), (x+dx, -6, 145), 5, 4, Y, IRON)
+    m.section("station clock mount")
+    m.box((0, -13, 315), (10, 13, 248), IRON)
+    m.box((0, -18, 279), (7, 12, 133), IRON)
+    m.turn((0, -20, 222), [(0, 36), (9, 36)], EDGE, (36, 24, 14)[q], axes=(X, Z, -Y))
+    m.hoop((0, -30, 222), 35.6, 5.4, Y, IRON, (36, 24, 14)[q], depth=9)
+    if q < 2:
+        for s in (-1, 1):
+            m.beam((0, -18, 280), (s*55, -18, 192), 6, 4, Y, EDGE)
+
+
+def create(folder, keys):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.unit_settings.system = 'NONE'
+    scene.name = "Western | joinery schedule"
+    for name, (tex, _) in SURFACES.items():
+        mat = bpy.data.materials.new("west_"+name)
+        mat.diffuse_color = (*COLOUR[name], 1.)
+        mat["source_texture"] = tex
+    cuts = {}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder/"still.smd").write_text(REST, encoding="ascii", newline="\n")
+    for j, key in enumerate(keys):
+        draw = (lambda m: fan(m, int(key[3:]))) if key.startswith("fan") else globals()[key]
+        label = "west_"+key
+        collection = bpy.data.collections.new(key)
+        scene.collection.children.link(collection)
+        counts = []
+        for level, suffix in enumerate(("", "_1", "_2", "_phys")):
+            if level == 3 and not PROFILES[key][2]:
+                break
+            work = Work(collection, label+suffix, level)
+            draw(work)
+            counts.append(work.export(folder))
+            # Offset only the Blender layout. Models stay in the local space
+            # of their fixing points, also after exporting an individual mesh.
+            for ob in work.objects:
+                ob.location = (1024*(j % 3), 640*(j//3), 0)
+                ob["model_origin"] = tuple(ob.location)
+        cuts[key] = counts
+        print(key, counts, flush=True)
+    target = Vector((min(2, len(keys)-1)*512, (len(keys)-1)//3*320, 100))
+    for area in bpy.context.screen.areas:
+        if area.type == 'VIEW_3D':
+            sp = area.spaces.active
+            sp.region_3d.view_distance = 2450 if len(keys) > 1 else 510
+            sp.region_3d.view_location = target
+            sp.clip_end = 20000
+            sp.shading.color_type = 'MATERIAL'
+            sp.overlay.show_floor = False
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/"western.blend"), compress=True)
+    (folder/"cutlist.json").write_text(json.dumps(cuts, indent=2)+"\n", encoding="ascii")
+
+
+if __name__ == "__main__":
+    args = sys.argv[sys.argv.index("--")+1:] if "--" in sys.argv else sys.argv[1:]
+    create(Path(args[0]), args[1:] or list(PROFILES))

@@ -1,0 +1,109 @@
+"""Build and placement contracts shared by the two sides of West Station."""
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from architecture import CLIP, District
+from build_campaign import light_options
+import foundry
+import hall
+import square
+
+
+def buildings():
+    for build in (square.terminal, hall.street_front):
+        m = District()
+        build(m)
+        yield m
+
+
+class Workshop(unittest.TestCase):
+    def test_envelope(self):
+        # A second generation must make the same BSP/graph revision.
+        with tempfile.TemporaryDirectory() as folder:
+            for first, second in zip(buildings(), buildings()):
+                a, b = (Path(folder)/n for n in ('a.vmf', 'b.vmf'))
+                report = first.write(a)
+                self.assertEqual(report, second.write(b))
+                self.assertEqual(a.read_bytes(), b.read_bytes())
+                keys = foundry.used(report)
+                for shared in ('porch', 'marquise', 'latch', 'fan112', 'fan87', 'baluster'):
+                    self.assertIn(shared, keys)
+                # Don't install a dormant collision proxy for a decorative model.
+                pak = set(foundry.files(keys))
+                for key, (_, lod, blocks) in foundry.PROFILES.items():
+                    self.assertTrue(0 < lod[0] < lod[1])
+                    for part in foundry.PARTS:
+                        self.assertEqual(foundry.PREFIX+key+part in pak, key in keys)
+                    self.assertEqual(foundry.PREFIX+key+'.phy' in pak, key in keys and blocks)
+                self.assertEqual('materials/'+foundry.ROSE+'.vmt' in pak, 'apron' in keys)
+        self.assertEqual(list(foundry.files([])), [])
+        with self.assertRaises(KeyError):
+            foundry.path('unregistered')
+
+    def test_glazing_and_trim_are_lit(self):
+        with tempfile.TemporaryDirectory() as out:
+            folder = Path(out)
+            foundry.wrappers(folder)
+            for name in foundry.files(['apron']):
+                if not name.endswith('.vmt'):
+                    continue
+                data = (folder/name).read_text().lower()
+                self.assertNotIn('$selfillum', data)
+                self.assertNotIn('unlitgeneric', data)
+                self.assertIn('$basetexture', data)
+        for quality in ('draft', 'final'):
+            flags = light_options(quality, ['fan87'])
+            for flag in ('-StaticPropPolys', '-StaticPropLighting'):
+                self.assertIn(flag, flags)
+
+    def test_black_proxy_shadow_fails_gate(self):
+        from types import SimpleNamespace as Face
+        from surface_check import Map
+        mats = (foundry.ROSE, 'metal/metaldoor001a', 'glass/glasswindow008a')
+        sample = [Face(mat=tex, normal=(0, -1, 0), index=i, verts=[(0, square.STEP, 185)])
+                  for i, tex in enumerate(mats)]
+        with patch('surface_check.Map', spec=Map) as read:
+            m = read.return_value
+            m.faces.return_value = sample
+            m.irradiance.side_effect = lambda i: [0, 0, 1] if i == 2 else [1, 1, 1]
+            with self.assertRaisesRegex(ValueError, 'Dark station windows'):
+                foundry.inspect_frontage('ignored.bsp', square.STEP)
+            m.irradiance.side_effect = None
+            m.irradiance.return_value = [0, 1, 2]
+            report = foundry.inspect_frontage('ignored.bsp', square.STEP)
+            self.assertEqual(report['doors'], dict(luxels=3, black=1, median=1))
+            with self.assertRaisesRegex(ValueError, 'No HDR samples'):
+                foundry.inspect_frontage('ignored.bsp', square.STEP+16)
+
+    def test_doors_and_sidewalks(self):
+        for m, y, approach in zip(buildings(), (square.STEP, hall.FRONT), (-1, 1)):
+            def get(cls):
+                return [e for e in m.entities if '"classname" "'+cls+'"' in e]
+            self.assertEqual(len(get('func_button')), 1)
+            self.assertIn('ChangeLevel', get('func_button')[0])
+            self.assertEqual(len(get('trigger_changelevel')), 1)
+            arrival = get('info_target')[0]
+            self.assertIn(f'"origin" "0 {y+approach*118} 5"', arrival)
+            handle, = (e for e in get('prop_static') if foundry.path('latch') in e)
+            self.assertIn('"solid" "0"', handle)
+            self.assertIn(f'"origin" "0 {y} 0"', handle)
+        for side in (-1, 1):
+            m = District()
+            hall.street_steps(m, square.STEP, side)
+            m.finish()
+            geometry = '\n'.join(m.entities)
+            self.assertEqual(geometry.count(foundry.path('return_rail')), 2)
+            # One continuous player ramp per side. The southern edge
+            # and both rail bases are outside its clear width.
+            ramps = [s for s in geometry.split('solid\n') if CLIP in s]
+            self.assertEqual(len(ramps), 1)
+            pts = re.findall(r'\((-?\d+) (-?\d+) (-?\d+)\)', ramps[0])
+            self.assertIn((str(992*side), str(square.STEP-288), '0'), pts)
+            self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
+
+
+if __name__ == '__main__':
+    unittest.main()

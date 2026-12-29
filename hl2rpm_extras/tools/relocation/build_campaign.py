@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 
+import foundry
 import rail_sock
 import washline
 import tram412
@@ -18,7 +19,7 @@ from west import western_station
 from landing import landing_c
 from pump import pumping_station
 from nine import canal_nine
-from square import station_square
+from square import STEP, station_square
 from dispatch import dispatch
 from chemist import chemist
 from wash import wash_house
@@ -50,7 +51,7 @@ def pack_local(bsp, report, bindir, game, env):
     import io
     import struct
     import zipfile
-    files = {}
+    files = {rel: game / rel for rel in foundry.files(foundry.used(report))}
     for prop in LOCAL_PROPS:
         if prop.MODEL+".mdl" in report["models"]:
             files.update({rel: game / rel for rel in prop.FILES})
@@ -88,6 +89,18 @@ def pack_local(bsp, report, bindir, game, env):
     report["packed"] = sorted(files)
 
 
+def light_options(quality, castings):
+    if quality == "draft":
+        # Default VRAD shadows from solid proxy volumes turn the entire
+        # fanlight, door and gable black behind the open metalwork.
+        flags = ["-hdr", "-bounce", "2", "-fast"]
+        if castings:
+            flags += ["-StaticPropPolys", "-StaticPropLighting"]
+        return flags
+    return ["-both", "-bounce", "6", "-StaticPropLighting", "-StaticPropPolys",
+            "-textureshadows", "-final"]
+
+
 def compile_map(key, folder, sdk, game, quality, threads):
     folder.mkdir(parents=True, exist_ok=True)
     vmf = (folder / key).with_suffix(".vmf")
@@ -108,15 +121,15 @@ def compile_map(key, folder, sdk, game, quality, threads):
         raise ValueError("Provide the path to Source SDK Base 2013 Multiplayer")
     binpath = sdk / "bin/x64"
     env = dict(os.environ, VPROJECT=str(game))
+    castings = foundry.used(report)
+    foundry.build(folder / "west_castings", game, binpath, env, castings)
     for prop in LOCAL_PROPS:
         if prop.MODEL+".mdl" in report["models"]:
             prop.build(folder / Path(prop.MODEL).name, game, binpath, env)
     for tool, flags in (
         ("vbsp", []),
         ("vvis", ["-fast"] if quality == "draft" else []),
-        ("vrad", ["-hdr", "-bounce", "2", "-fast"] if quality == "draft" else
-         ["-both", "-bounce", "6", "-StaticPropLighting", "-StaticPropPolys",
-          "-textureshadows", "-final", "-game", str(game)]),
+        ("vrad", light_options(quality, castings)),
     ):
         exe = binpath / (tool + ".exe")
         if not exe.is_file():
@@ -138,6 +151,8 @@ def compile_map(key, folder, sdk, game, quality, threads):
             raise RuntimeError("No current BSP")
         if tool == "vbsp" and not vmf.with_suffix(".prt").is_file():
             raise RuntimeError("No portals. Check the pointfile before running visibility.")
+    if "apron" in castings:
+        report["frontage_hdr"] = foundry.inspect_frontage(bsp, STEP)
     pack_local(bsp, report, binpath, game, env)
     report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
     record.write_text(json.dumps(report, indent=2), encoding="utf-8")

@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import math
 
-from architecture import Surface, fit, out, sides, ND
-from civic import enamel, rail
+from architecture import Surface, fit, out, sides, ND, CLIP
+from civic import enamel
+from foundry import path as casting
 from doorways import portal
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
                      GRANITE, IRON, LIME, NAVY, NEUTRAL, PLASTER, POST,
@@ -34,7 +35,7 @@ def segment(cx, base, rx, rz, i, n):
 
 
 def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=12,
-         outside=False, body=ASHLAR):
+         outside=False, body=ASHLAR, dressed=False):
     """A segmental arch with a masonry spandrel and a pitched keystone.
 
     'right' is the signed depth into the masonry when seen from the room.
@@ -53,78 +54,124 @@ def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=1
         m.detail.append(m.prism("xz", (p, q, (q[0], base+rise+width+4),
                                         (p[0], base+rise+width+4)), *depth(0, 22), body))
         mat = STONE if i%2 else LIME
-        m.detail.append(m.prism("xz", (p, q, v, u), *depth(-9, 0), mat, 8))
+        if dressed:
+            # The yellow plaster contains a cornice at the tile boundary.
+            # Set out each arch stone inside the broad plain course instead.
+            top = max(z for _, z in (p, q, v, u))
+            left = min(right*x for x, _ in (p, q, v, u))
+            mat = Surface(STONE, .26, .26, sx=(19+61*(i % 3)-left/.26) % 512,
+                          sy=(108+top/.26) % 512)
+        m.detail.append(m.prism("xz", (p, q, v, u), *depth(-9, 0), mat, 8,
+                                edge=STONE if dressed else None))
     m.detail.append(m.prism("xz", ((axis-7, base+rise-3), (axis+7, base+rise-3),
                                     (axis+10, base+rise+width+5),
                                     (axis-10, base+rise+width+5)), *depth(-12, -9), STONE, 8))
     for x in (axis-inner-5, axis+inner+5):
         lo, hi = depth(-11, 3)
         t((x-width, lo, base-7), (x+width, hi, base), STONE)
-    if outside:
-        return
-    # The vertical bars stop at the springing line. Five radial bars
-    # carry the small panes over the top of each window.
-    lo, hi = depth(9, 15)
-    t((axis-inner, lo, base-5), (axis+inner, hi, base), STEEL)
-    # Miter the rim on the integer vertices of the stone arch. Keep
-    # each radial in its own plane behind the stop so VBSP cannot saw
-    # the adjacent sloping heads into near-zero faces.
-    stop = [segment(axis, base, inner-5, rise-5, i, stones) for i in range(stones+1)]
-    for i in range(stones):
-        m.detail.append(m.prism("xz", (stop[i], stop[i+1], rim[i+1], rim[i]),
-                                lo, hi, STEEL, 12))
-    lo, hi = depth(15, 20)
-    for i in range(2, stones, 2):
-        bottom = axis+(i-stones//2)*3
-        x, z = segment(axis, base, inner-3, rise-3, i, stones)
-        m.detail.append(m.prism("xz", ((bottom-2, base), (bottom+2, base),
-                                        (x+2, z), (x-2, z)), lo, hi, IRON, 12))
+    if not outside:
+        window(m, axis, inner, face, street=False)
+    m.finish()
+
+
+def window(m, axis, half, y, *, street):
+    """Two sides of the same opening. Keep the etched stock mullions under
+    the actual castings, with an uninterrupted piece of glass in the fan."""
+    # A passenger sees the porch through the hall window. Street side
+    # smoked glazing obscures the separate interior cell beyond the wall.
+    mat = "glass/glasswindow008a" if street else "glass/glasswindow006b"
+    side, sign = ("south", 1) if street else ("north", -1)
+    bottom = 49 if axis else 32
+    front = y-2 if street else y-22
+    def pane(a, b, lo, hi, u, v, sx, sy):
+        tex = Surface(mat, u, v, (sx-sign*(a if street else b)/u) % 512,
+                      (sy+hi/v) % (128 if street else 512))
+        m.trim((a, front-(0 if street else 2), lo), (b, front+(2 if street else 0), hi),
+               sides(**{side: tex}), 8)
+    x0, x1 = axis-half, axis+half
+    # The pitched heads use the middle of a pane on a different row.
+    pane(x0, x1, DATUM+2, 166, 2*half/50, 46/108, 71, 9 if street else 137)
+    m.trim((x0, front-(0 if street else 2), DATUM-4),
+           (x1, front+(2 if street else 0), DATUM+2), IRON, 8)
+    for a, b, n in ([(x0, x1, 6)] if axis else [(x0, -57, 2), (57, x1, 2)]):
+        pane(a, b, bottom, DATUM-4, (b-a)/(64*n), (DATUM-4-bottom)/(128 if street else 256), 0, 0)
+    m.prop(casting("fan"+str(half)), (axis, front, 0), 0 if street else 180, solid=0)
+
+
+def stone_flight(m, datum, left, right, *, side=0):
+    """Seven risers from the pavement. Datum is the top edge along Y,
+    or along X when side=+1 or -1. One texel grid follows the chamfer."""
+    stone = "stone/stonestair001a"
+    plane = "xz" if side else "yz"
+    run = side or -1
+    scale = -run*.25
+    for step in range(6):
+        back = datum+run*step*14
+        h = -6-step*6
+        lip = back+run*13
+        toe = back+run*14
+        # Surface.align puts the V axis along the inclined face.
+        top = Surface(stone, scale, scale, sy=(back/scale+3) % 128, rotate=bool(side))
+        chamfer = (h-run*lip)/math.sqrt(2)
+        slope = Surface(stone, scale, scale, sy=(chamfer/.25+55) % 128,
+                        align=True, rotate=bool(side))
+        front = Surface(stone, sy=((h-1)/.25+55+4*math.sqrt(2)) % 128)
+        section = [(toe, -48), (back, -48), (back, h), (lip, h), (toe, h-1)]
+        m.detail.append(m.prism(plane, section, left, right, ND, 8,
+                                edge=(front, ND, ND, top, slope)))
+    # This continuous face is only for player motion over the nosings.
+    foot = datum+run*84
+    m.detail.append(m.prism(plane, [(foot, -42), (datum, -5), (datum, 0), (foot, -36)],
+                            left+1, right-1, CLIP))
+
+
+def street_steps(m, y, sign):
+    """Turn the walk along the old elevation into either side street."""
+    x = 992*sign
+    stone_flight(m, x, y-289, y-164, side=sign)
+    # Side kerbs hold back the made ground. Splay their tops down to
+    # the street. The foot of the guard lands directly on the sidewalk.
+    for ya, yb in ((y-304, y-289), (y-164, y-149)):
+        section = [(x, -48), (x+sign*84, -48), (x+sign*84, -35), (x, 1)]
+        m.detail.append(m.prism("xz", section, ya, yb, STONE, 12))
+        m.prop(casting("return_rail"), (sign*986, (ya+yb)/2, 0), 0 if sign > 0 else 180)
+    a, b = sorted((sign*982, sign*992))
+    m.trim((a, y-322, -48), (b, y-304, 3), STONE)
     m.finish()
 
 
 def landing(m, y, *, view=False):
-    """Station forecourt. y is the plane of the main entrance.
-
-    The extended canopy cantilevers over the doors only. The glass to
-    either side still gets daylight. Its pair of columns frames the way
-    down to the wide middle stair.
-    """
+    """Same porch on both sides of the level change. Keep the flight clear."""
     b, t = m.structural, m.trim
-    b((-992, y-304, -48), (992, y-32, 0), sides(BASE, top=GRANITE))
+    nose = y-304
+    stone = "stone/stonestair001a"
+    # A continuous top datum meets the granite at the back of the flight.
+    # The south face of the landing is the last (seventh) visible riser.
+    riser = Surface(stone, sy=58)
+    b((-992, nose, -48), (992, y-32, 0),
+      sides(BASE, south=riser, west=riser, east=riser, top=GRANITE))
     for x in (-159, 159):
-        t((x-15, y-218, 0), (x+15, y-188, 20), RUBBLE)
-        t((x-10, y-213, 20), (x+10, y-193, 57), STEEL)
-        t((x-12, y-215, 57), (x+12, y-191, 62), IRON)
-        t((x-6, y-209, 62), (x+6, y-197, 180), IRON)
-        t((x-10, y-213, 177), (x+10, y-193, 190), STEEL)
-        m.girder("yz", (y-203, 137), (y-147, 189), x-3, x+3, 6, IRON)
-        for d in (-1, 1):
-            m.girder("xz", (x, 145), (x+d*47, 190), y-205, y-201, 5, IRON)
-    for offset in (-203, -44):
-        t((-243, y+offset-4, 188), (243, y+offset+4, 199), IRON)
-        t((-246, y+offset-6, 188), (246, y+offset+6, 191), STEEL)
-    for x in (-240, -160, -80, 0, 80, 160, 240):
-        m.girder("yz", (y-232, 201), (y-32, 222), x-3, x+3, 7, IRON)
-        if x < 240:
-            m.girder("yz", (y-230, 201), (y-32, 222), x+3, x+77, 3, ZINC)
-    t((-249, y-239, 192), (249, y-229, 207), STEEL)
+        m.prop(casting("porch"), (x, y-203, 0))
+    m.prop(casting("marquise"), (0, y, 0), solid=0)
+    m.prop("props_c17/light_domelight02_on", (0, y-92, 210), solid=0)
+    enamel(m, "west", (0, y-248, 199), "south", 216, 32, thickness=2)
     m.finish()
-    # Allow passengers to turn towards the kiosks at the foot of the
-    # stairs without having to step off a second kerb.
-    for step in range(6):
-        back = y-304-step*14
-        t((-189, back-14, -48), (189, back, -6-step*6), sides(CONC, top=CURB))
+    stone_flight(m, nose, -189, 189)
     for sign in (-1, 1):
         x0, x1 = sorted((sign*189, sign*214))
-        t((x0, y-397, -48), (x1, y-304, 1), ASHLAR)
+        t((x0, y-397, -48), (x1, nose, 1), STONE)
         t((x0-2, y-400, 1), (x1+2, y-297, 8), STONE)
         a, c = sorted((sign*214, sign*982))
-        t((a, y-322, -48), (c, y-298, 4), RUBBLE)
-        rail(m, "x", a+5, c-5, y-310, 4, posts=9, wood=False)
+        t((a, y-322, -48), (c, y-298, 1), RUBBLE)
+        t((a, y-324, 1), (c, y-296, 4), STONE)
+        for u in range(a+96, c, 192):
+            m.prop(casting("baluster"), (u, y-310, 4))
+        if not view:
+            street_steps(m, y, sign)
         m.finish()
     if view:
-        b((-992, y-944, -112), (992, y-304, -42), sides(top=SLABS))
-        b((-992, y-304, -112), (992, y-32, -48), ND)
+        b((-992, y-944, -112), (992, nose, -42), sides(top=SLABS))
+        b((-992, nose, -112), (992, y-32, -48), ND)
 
 
 def street_front(m):
@@ -140,31 +187,17 @@ def street_front(m):
         if cx:
             b((x0, y-32, 0), (x1, y, 45), RUBBLE)
             t((x0-15, y-34, 43), (x1+15, y+11, 49), STONE)
-            glass_base = 49
         else:
             b((-57, y-32, 0), (57, y-8, 118), STEEL)
-            glass_base = 4
             portal(m, "station", "westexit", "north", distance=118)
-            for x in (-57, 57):
-                t((x-5, y-19, 0), (x+5, y, DATUM), NAVY)
+            m.prop(casting("latch"), (0, y, 0), 180, solid=0)
             for a0, a1 in ((x0, -57), (57, x1)):
                 t((a0, y-18, 0), (a1, y-14, 32), NAVY)
-            for x in (-87, 87):
-                t((x-2, y-21, 32), (x+2, y-10, DATUM), IRON)
-        # Non-emissive stock glazing can follow the outdoor light.
-        t((x0, y-24, glass_base), (x1, y-22, 170),
-          sides(north=Surface(GLASS, .26, .27)))
-        for x in (x0, x1):
-            t((x-4, y-22, glass_base), (x+4, y-8, DATUM), STEEL)
-        if cx:
-            for x in (cx-44, cx, cx+44):
-                span = 4 if x == cx else 2
-                t((x-span, y-22, 49), (x+span, y-9, DATUM), IRON)
-            t((x0, y-21, 87), (x1, y-10, 90), STEEL)
+
         for x in (x0-5, x1+5):
             t((x-6, y, 0), (x+6, y+8, DATUM-7), LIME)
             t((x-9, y, 0), (x+9, y+13, 39), RUBBLE)
-        head(m, cx, y, half, -1)
+        head(m, cx, y, half, -1, body=STONE, dressed=True)
     b((a, y-32, 0), (960, y, 175), ASHLAR)
     for a, c in ((-559, -444), (-404, -188), (-148, 148), (188, 404), (444, 559)):
         t((a, y, 185), (c, y+8, 194), CORNICE)

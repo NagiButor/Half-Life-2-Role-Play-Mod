@@ -8,7 +8,8 @@ and the same Hammer lattice in the campaign atlas.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, fit, sides, SKY, CLIP
+from architecture import District, Surface, fit, sides, SKY, ND
+from foundry import path as casting, ROSE
 from civic import enamel, rail, stairs, skyline
 from doorways import platform, portal
 from postvan import mail_van
@@ -21,7 +22,7 @@ from depot import motor_car, shed
 from market_gate import throat, tramway_returns
 from tram412 import ORIGIN as CAR, PICKUP_Z
 from facades import Elevation, PITCH, SEAM, TIN, COPPER
-from hall import landing, head, DATUM, SIDE_AXIS
+from hall import landing, head, window, SIDE_AXIS
 from railway import (ASHLAR, BASE, BRICK, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
                      STEEL, STONE, TIMBER, WARM, WHITE)
@@ -88,111 +89,103 @@ def perimeter(m):
 
 
 def terminal(m):
-    """Glazed train shed between two pavilion roofs, on the street axis."""
-    b, t = m.structural, m.trim
+    """The public door, the taller train shed and the two booking pavilions."""
+    b = m.structural
     e = Elevation(m, (0, STEP, 0), "south")
-    # The plinth continues right under the station. Outside the double
-    # doors the passenger looks down the same stairs as through the glass.
     b((-992, STEP-32, LANE), (992, NORTH, 0), sides(BASE, top=GRANITE))
     b((-992, STEP+8, 0), (992, NORTH, 391), BRICK)
-    for lo, hi in ((-992, -57), (57, 992)):
-        e.band(lo, hi, -8, 0, 0, 194, ASHLAR, world=True)
-    e.band(-57, 57, -8, 0, 118, 194, ASHLAR, world=True)
+    for lo, hi in ((-448, -57), (57, 448)):
+        e.band(lo, hi, -8, 0, 0, 180, ASHLAR, world=True)
+    e.band(-57, 57, -8, 0, 118, 180, ASHLAR, world=True)
     portal(m, "square", "westexit", "south", distance=118)
+    m.prop(casting("latch"), (0, STEP, 0), solid=0)
     for axis, half in ((-SIDE_AXIS, 87), (0, 112), (SIDE_AXIS, 87)):
         x0, x1 = axis-half, axis+half
-        bottom = 49 if axis else 5
-        # The exterior faces carry the stock dark, dusty glazing. The
-        # travel plane covers the opaque central leaf.
-        glass = e.front(fit(STATION+"003a"), IRON)
         if axis:
-            e.band(x0-9, x1+9, 0, 19, 0, 44, RUBBLE)
+            e.band(x0-9, x1+9, 0, 19, 0, 43, RUBBLE)
             e.band(x0-14, x1+14, 0, 24, 43, 49, STONE)
-            e.band(x0, x1, 0, 2, 49, DATUM, glass)
         else:
             for a, c in ((-112, -57), (57, 112)):
                 e.band(a, c, 0, 4, 0, 32, NAVY)
-                e.band(a, c, 0, 2, 32, DATUM, glass)
-        e.band(x0, x1, 0, 2, DATUM, 167, glass)
-        e.band(x0, x1, 0, 7, DATUM-4, DATUM, IRON)
-        # Same geometry as the concourse seen from the other side.
-        head(m, axis, STEP-20, half, 1, outside=True)
+        window(m, axis, half, STEP, street=True)
+        head(m, axis, STEP-20, half, 1, outside=True, body=STONE, dressed=True)
         for x in (x0-7, x1+7):
-            e.band(x-7, x+7, 0, 26, 0, 115, LIME)
-            e.band(x-10, x+10, 1, 28, 0, 33, RUBBLE)
-        for dx in (-.5, 0, .5):
-            if not axis and not dx:
-                continue
-            x = axis+round(dx*half) if axis else (84 if dx > 0 else -84)
-            e.band(x-3, x+3, 2, 9, bottom, DATUM, IRON)
-        for off in (-.82, -.46, 0, .46, .82):
-            m.girder("xz", (axis, DATUM), (axis+round(half*off),
-                     DATUM+round(47*(1-off**2)**.5)), STEP-9, STEP-4, 3, IRON)
-    e.band(-992, 992, -8, 17, 180, 194, STONE)
-    e.band(-992, 992, -7, 26, 193, 199, LIME)
-    e.band(-445, 445, -8, 12, 198, 244, RUBBLE)
+            e.band(x-7, x+7, 0, 26, 33, 111, LIME)
+            e.band(x-10, x+10, 0, 28, 0, 33, RUBBLE)
+    # The housing notice is on the left pier, within reading distance.
+    # Opposite it the current administration has pasted a campaign sheet
+    # on the old masonry. Keep the old name of the railway overhead.
+    e.sign("arrivals", -168, 27, 76, 30, 45, 2)
+    e.band(154, 182, 25, 26, 55, 111, e.front(fit("props/paperposter003a", 256, 512)))
+    e.band(-448, 448, -8, 17, 180, 193, STONE)
+    e.band(-448, 448, -8, 26, 193, 199, LIME)
+    e.band(-448, 448, -8, 16, 199, 207, RUBBLE)
     for x in (-423, -168, 168, 423):
-        e.band(x-17, x+17, 0, 25, 0, 182, STONE)
-        e.band(x-26, x+26, 0, 32, 0, 28, RUBBLE)
-        e.band(x-23, x+23, 0, 31, 163, 182, LIME)
-    # The shed has one deep glass wall with continuous iron uprights.
-    # The central clock is on the same axis as the platform clock.
-    e.band(-449, 449, -8, 4, 244, 437, e.front(Surface(STATION+"003a", .28, .27), IRON))
-    for x in range(-448, 449, 56):
-        s = 6 if not x%112 else 3
-        e.band(x-s, x+s, 6, s*2+10, 240, 441, STEEL)
-    for z in (238, 317, 430):
-        e.band(-453, 453, 5, 24, z, z+9, IRON)
-    e.band(-213, 213, 10, 31, 210, 300, NAVY)
-    e.band(-218, 218, 8, 37, 292, 303, IRON)
-    e.sign("west", 0, 33, 254, 403, 78)
-    for s in (-1, 1):
-        poly = [(0, 434), (s*478, 434), (0, 571)]
-        m.detail.append(m.prism("xz", poly, STEP-10, NORTH,
-                                Surface(STATION+"003a", .29, .27), 32, edge=SEAM))
-        m.girder("xz", (0, 574), (s*473, 438), STEP-28, STEP-6, 17, IRON)
-        for x in (108, 216, 324):
-            e.band(s*x-4, s*x+4, 10, 23, 437, 562-x*.29, STEEL)
-        for x in (s*215, s*395):
-            m.prop(NINE+"light_cagelight01_on", (x, STEP-17, 225), -90, solid=0)
-    e.band(-19, 19, 9, 31, 300, 553, IRON)
-    m.prop(POST+"trainstation_clock001", (0, STEP-39, 429), -90, solid=0)
+        e.band(x-17, x+17, 0, 25, 28, 163, STONE)
+        e.band(x-24, x+24, 0, 32, 0, 28, RUBBLE)
+        e.band(x-23, x+23, 0, 31, 163, 180, LIME)
+    # The stock unbroken 1024 x 512 composition includes its own arch and
+    # the shoulders of two towers. Crop exactly to the spring of the bow.
+    glazed = Surface(ROSE, 896/912, 448/512, sx=512, sy=655*512/448)
+    e.band(-448, 448, -8, 4, 207, 398, e.front(glazed, IRON))
+    m.detail.append(m.prism("xz", [(-448, 398), (448, 398), (0, 655)],
+                            STEP-4, NORTH, glazed, 32, edge=(SEAM, ND, SEAM)))
+    m.prop(casting("apron"), (0, STEP-4, 207), solid=0)
+    m.prop(POST+"trainstation_clock001", (0, STEP-36, 429), -90, solid=0)
     m.finish()
     for sign in (-1, 1):
-        middle = sign*567
-        # Masonry towers project forward of the glazing. They stand
-        # between the low freight wing and the iron roof of the trainshed.
-        e.band(middle-119, middle+119, 0, 73, 0, 492, BRICK, world=True)
-        e.band(middle-119, middle+119, -243, 0, 391, 492, BRICK, world=True)
-        e.band(middle-119, middle+119, 73, 84, 0, 47, RUBBLE)
-        for dx in (-104, 104):
-            e.band(middle+dx-14, middle+dx+14, 73, 89, 44, 455, ASHLAR)
-        for level, code in enumerate(("002f", "002c", "002f")):
-            z = (49, 184, 318)[level]
-            e.band(middle-90, middle+90, 73, 77, z, z+129, e.front(fit(STATION+code)))
-        for z in (43, 173, 309, 452, 480):
-            e.band(middle-127, middle+127, -3, 97, z, z+9, STONE)
-        e.band(middle-135, middle+135, -245, 100, 489, 501, ASHLAR)
-        e.pitch(middle-139, middle+139, -244, 105, 501, 122, 104, SEAM)
-        e.band(middle-37, middle+37, -146, 6, 621, 633, STEEL)
-        for v in (-133, -10):
-            e.band(middle-4, middle+4, v-4, v+4, 633, 668, IRON)
-        # The smaller windows here look into the protected parcels desks.
-        left, right = sorted((sign*687, sign*992))
-        for x in (left+78, right-78):
-            e.band(x-74, x+74, 0, 5, 34, 170, e.front(fit(STATION+"002c")))
-            e.band(x-78, x+78, 0, 11, 26, 34, STONE)
-            e.band(x-74, x+74, -7, 0, 223, 357, e.front(fit(STATION+"002b")))
-        e.band(left, right, -12, 19, 367, 380, STONE)
-        e.pitch(left-2, right+2, -241, 18, 389, 69, 83, PITCH)
-        m.finish()
+        pavilion(m, e, sign)
     landing(m, STEP)
-    # A shallow continuous ramp underfoot allows the camera to settle.
-    m.detail.append(m.prism("yz", [(STEP-388, WALK), (STEP-304, -5),
-                                  (STEP-304, 0), (STEP-388, -36)], -188, 188, CLIP))
-    m.finish()
+
     m.lamp((0, STEP-76, 151), NEUTRAL, 130, 295)
-    m.prop(NINE+"light_domelight02_on", (0, STEP-92, 213), solid=0)
+
+
+def pavilion(m, e, sign):
+    """Recessed balcony flanked by the two stair turrets of each office."""
+    middle = sign*656
+    lo, hi = middle-208, middle+208
+    # Keep the returns structural. The windows are let into the masonry
+    # behind the arcade, so they stay visible through the loggia.
+    e.band(lo, hi, -256, -8, 391, 438, BRICK, world=True)
+    e.band(lo, hi, -8, 28, 0, 438, BRICK, world=True)
+    e.band(middle-104, middle+104, 28, 36, 0, 38, RUBBLE)
+    for dx in (-156, 156):
+        x = middle+dx
+        e.band(x-52, x+52, 28, 86, 0, 438, BRICK, world=True)
+        e.band(x-52, x+52, 86, 98, 0, 38, RUBBLE)
+        for i, (z, top) in enumerate(((46, 163), (187, 297), (321, 431))):
+            # Each single opening is a sash, not a tiled whole storey.
+            e.band(x-37, x+37, 86, 88, z, top,
+                   e.front(fit(STATION+("002d" if i == 1 else "002f")), STONE))
+            for u in (x-44, x+44):
+                e.band(u-7, u+7, 86, 96, z, top,
+                       Surface(LIME, .25, .30, sy=(61+top/.30) % 512))
+            e.band(x-52, x+52, 86, 101, z-8, z, STONE)
+            e.band(x-52, x+52, 86, 99, top, top+7, STONE)
+        m.prop(casting("lantern"), (x, STEP-43, 455), solid=0)
+    for z, top, face in ((46, 163, "002c"), (186, 300, "002e"), (321, 431, "002f")):
+        for x in (middle-51, middle+51):
+            e.band(x-51, x+51, 28, 31, z, top, e.front(fit(STATION+face), STONE))
+    e.band(middle-104, middle+104, 28, 46, 38, 46, STONE)
+    for z in (163, 297):
+        e.band(middle-104, middle+104, 28, 57, z, z+12, STONE)
+        e.band(middle-104, middle+104, 28, 62, z+12, z+17, LIME)
+    m.prop(casting("loge"), (middle, STEP-58, 180), solid=0)
+    e.band(lo-5, hi+5, -248, 101, 438, 450, STONE)
+    e.band(lo-7, hi+7, -251, 104, 450, 455, LIME)
+    # Leave the turret drums clear of the ridge. Rain drains behind them.
+    e.pitch(lo-3, hi+3, -249, -10, 455, 110, 97, SEAM)
+    e.pitch(middle-97, middle+97, -82, 67, 455, 72, 67, SEAM, end=63)
+    m.prop(casting("dormer"), (middle, STEP-64, 455), solid=0)
+    # Narrow wing over the former parcel office against the street return.
+    a, b = sorted((sign*864, sign*992))
+    e.band(a, b, -8, 0, 0, 391, BRICK, world=True)
+    for z, top in ((34, 167), (217, 355)):
+        e.band(a+6, b-6, 0, 5, z, top, e.front(fit(STATION+"002c"), STONE))
+        e.band(a+2, b-2, 0, 11, z-8, z, STONE)
+    e.band(a, b, 0, 19, 367, 380, STONE)
+    e.pitch(a, b, -241, 18, 391, 62, 49, PITCH)
+    m.finish()
 
 def streets(m):
     # Different frontage depths reveal the broken alignment of the old
@@ -219,9 +212,21 @@ def streets(m):
         shop = (x, y) == (-878, -1712)
         facade = Elevation(m, (x, y, WALK), face)
         facade.tenement(family, bays, floors, door=door, bay_width=width, depth=depth,
-                        balcony=balconies, smoke=flues, shop_from=1 if shop else None)
+                        balcony=balconies, smoke=flues, shop_from=1 if shop else None,
+                        # The two far bays meet the viaduct retaining
+                        # walls. Drain into the open street at the other end.
+                        drain=19 if x in (-1748, 1688) else bays*width-19)
         if shop:
             chemist_front(facade)
+
+    # The side flights expose both formerly blind party walls. The
+    # newer renders stop at the corner. Its ground-floor bill site
+    # predates the compulsory transfers posted at the public entrance.
+    east = Elevation(m, (-1554, 772, WALK), "east")
+    east.stair_return(168, 4, "office", southern=True, blind=True)
+    m.entity("infodecal", (-1553, 855, WALK+81), texture="decals/decal_posters001a")
+    west = Elevation(m, (1688, 984, WALK), "west")
+    west.stair_return(328, 4, "limestone", southern=True, bays=2)
 
     # Three one-bay returns visible at eye level from the tram pavement.
     # The delivery notice faces along the rails towards the old car.
@@ -237,8 +242,8 @@ def streets(m):
     for s in (-1, 1):
         a, c = sorted((s*2224, s*2400))
         for ay, by in ((-1664, 76), (470, 1242)):
-            b((a, ay, WALK), (c, by, 310), BRICK, 32)
-            t((a-5, ay-4, 301), (c, by+4, 320), ASHLAR)
+            b((a, ay, WALK), (c, by, 301), BRICK, 32)
+            t((max(WEST, a-5), ay-4, 301), (min(EAST, c+5), by+4, 320), ASHLAR)
         # Rail repair yard. Keep the loading bay out of the play space.
         a, c = sorted((s*1982, s*2010))
         b((a, 72, WALK), (c, 482, 202), BRICK)
@@ -254,7 +259,7 @@ def streets(m):
         m.finish()
     b((-2350, -983, WALK), (-1740, -951, 231), BRICK)
     b((1822, -976, WALK), (2274, -946, 209), BRICK)
-    b((-1006, 936, WALK), (-992, NORTH, 279), BRICK)
+    b((-1006, 950, WALK), (-992, NORTH, 279), BRICK)
     b((992, 976, WALK), (1100, NORTH, 279), BRICK)
     b((-2400, 980, WALK), (-2180, NORTH, 315), BRICK)
     substation(m, LANE, WALK)
@@ -358,7 +363,9 @@ def kiosk(m):
     for a, c in ((-87, -46), (46, 87)):
         b(a, c, -7, 1, 43, 97, e.front(fit(STATION+"003a"), PINE))
     for u in (-91, -46, 46, 91):
-        b(u-4, u+4, -13, 5, 0, 103, NAVY)
+        # Narrow the end stiles to clear the inside of the return wall.
+        half = 3 if abs(u) > 46 else 4
+        b(u-half, u+half, -13, 5, 0, 103, NAVY)
         b(u-6, u+6, -14, 8, 94, 104, IRON)
         b(u-6, u+6, -14, 7, 0, 8, STEEL)
     b(-99, 99, -12, 7, 97, 123, TIN)
@@ -367,14 +374,14 @@ def kiosk(m):
         b(-96-s, 96+s, -150-s, s+4, z, z+5, STEEL if z == 121 else COPPER)
     e.pitch(-119, 119, -173, 27, 131, 37, 77, COPPER)
     b(-45, 45, -102, -48, 167, 174, TIN)
-    e.sign("paper", 0, 11, 107, 145, 25, 5)
     # The awning projects farther than the till. Its paint was once
     # striped, like the border of the old newspaper sign.
-    m.girder("yz", (y+11, WALK+94), (y+52, WALK+86), x-92, x+92, 4, TIN)
+    m.girder("yz", (y+6, WALK+103), (y+52, WALK+95), x-92, x+92, 4, TIN)
     for sign in (-1, 1):
         u = x+sign*87
-        m.girder("yz", (y+3, WALK+69), (y+38, WALK+86), u-2, u+2, 3, IRON)
-    b(-91, 91, 48, 54, 80, 87, STEEL)
+        m.girder("yz", (y+3, WALK+69), (y+38, WALK+96), u-2, u+2, 3, IRON)
+    b(-94, 94, 49, 54, 83, 103, STEEL)
+    e.sign("paper", 0, 56, 93, 170, 18, 2)
     # The boards nearest the back wall take the mattress off the cold stone.
     b(41, 85, -134, -51, 0, 3, TIMBER)
     m.prop("props_c17/furnituremattress001a", (x-63, y-92, WALK+6.5), 90,
@@ -488,6 +495,11 @@ def lines(m):
 def initial_paths(m):
     for x in (-287, 0, 282):
         m.node(x, 918, 6)
+    for sign in (-1, 1):
+        for x, y, z in ((481, 850, 4), (727, 854, 4), (941, 831, 4),
+                        (1034, 825, -12), (1128, 824, WALK+4), (1324, 783, WALK+4),
+                        (1169, 604, WALK+4)):
+            m.node(sign*x, y, z)
     for y, z in ((791, 4), (711, -17), (628, WALK+5)):
         m.node(0, y, z)
     for x in (-508, -222, 76, 301, 557):

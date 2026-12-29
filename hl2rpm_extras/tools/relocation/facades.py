@@ -87,6 +87,28 @@ class Elevation:
             self.band(u-4, u+4, 0, 19, z, z+5, IRON, 32)
         self.band(u-4, u+4, 10, 20, 6, 64, IRON)
 
+    def rainwater(self, u, eave):
+        """Round stock pipe, with the shoe draining onto the pavement.
+
+        The pipe runs from the top of each section towards local -Z.
+        Its attachment plane is local Y=0, 4.25 HU behind the centre.
+        Keep the continuous shaft clear of the projecting string courses.
+        """
+        height = eave+84
+        count = height//128
+        yaw = (CARDINAL.index(self.face)+1)*90 % 360
+        while count:
+            step = 256 if count > 1 else 128
+            self.m.prop(f"props_rooftop/gutter_pipe_{step}", self.p(u, 18, height),
+                        yaw, solid=0)
+            # Fixing shoes connect to the wall at the pipe clips.
+            self.band(u-2, u+2, 2, 20, height-6, height-3, IRON, 16)
+            height -= step
+            count -= step//128
+        self.band(u-2, u+2, 2, 20, height+4, height+7, IRON, 16)
+        if height > 16:
+            self.m.prop("props_rooftop/gutter_drain001", self.p(u, 18, height), yaw, solid=0)
+
     def balcony(self, centre, floor, width=125):
         lo, hi = centre-width/2, centre+width/2
         self.band(lo, hi, 0, 40, floor-8, floor, LIME)
@@ -99,7 +121,7 @@ class Elevation:
             self.band(x-6, x+6, 0, 22, floor-26, floor-8, STONE)
 
     def tenement(self, code, bays, floors, *, door=1, depth=256, bay_width=152, balcony=(), smoke=(),
-                 shop_from=None):
+                 shop_from=None, drain=None):
         """One plot with a unique stair, service frontage and street number.
 
         The VMTs here are Valve's matched component sets, each has its
@@ -152,25 +174,31 @@ class Elevation:
             b(u-6, u+6, 2, 11, 28, 145, ASHLAR)
             b(u-6, u+6, 4, 9, 161, h-5, BT+wall)
             b(u-9, u+9, 0, 14, h-6, h, trim)
-        self.pipes(w-19, h+87)
+        if drain is not None:
+            self.rainwater(drain, h)
+        else:
+            self.pipes(w-19, h+87)
         slope = min(112, depth//2-9)
         self.pitch(-10, w+10, -depth-7, 24, h+91, slope*.82, slope, roof)
         for slot in smoke:
             self.stack((slot+.5)*pitch, -depth/2, h+95, width=42, height=slope+62)
         self.m.finish()
 
-    def stair_return(self, span, floors, code, *, blind=False, depth=None):
+    def stair_return(self, span, floors, code, *, blind=False, depth=None, southern=False, bays=1):
         """One exposed bay between the street line and a setback.
 
-        The outside arris is at u=0 on a west face, u=span on an east
-        face. Stop each course at the back of the existing front moulding.
+        When the street runs north of the plot the outside arris is at
+        u=0 on a west face, u=span on an east face. Reverse this for
+        the houses on the northern side of the station square.
         """
         if self.face not in ("east", "west") or span < 112:
             raise ValueError("street return must fit a stair bay")
         if depth is not None and (depth-span < 224 or floors < 5):
             raise ValueError("the two rear bays must clear the service roof")
         wall, foot, _, noble, windows, attic, _, trim = FAMILIES[code]
-        outside = self.face == "west"
+        outside = (self.face == "west") != southern
+        if bays not in (1, 2) or span < 112*bays:
+            raise ValueError("stair return too narrow")
         h = 160+138*(floors-1)
         b = self.band
 
@@ -182,7 +210,7 @@ class Elevation:
         # The basement and sill share the street datum. The back of the
         # stair by the old chemist has a blind foot for a notice case.
         if not blind:
-            b(5, span-5, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
+            b(5, span-5, 0, 4, 0, 145, self.front(bay(foot, nx=bays), BT+wall))
         turn(0, 10, 0, 23, RUBBLE)
         turn(0, 12, 23, 28, trim)
         turn(3, 12, 145, 156, trim)
@@ -194,10 +222,10 @@ class Elevation:
         for level in range(1, floors):
             z = 160+138*(level-1)
             b(5, span-5, 0, 4, z, z+138,
-              self.front(bay(noble if level == 1 else windows), BT+wall), 24)
+              self.front(bay(noble if level == 1 else windows, nx=bays), BT+wall), 24)
             if level == 1:
                 b(12, span-12, 4, 9, z+23, z+27, trim)
-        b(5, span-5, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
+        b(5, span-5, 0, 4, h+7, h+72, self.front(bay(attic, h=256, nx=bays), BT+wall), 32)
         if depth:
             # Above the substation roof the whole gable, including the
             # back rooms, is visible from below. Keep lower courses blind
@@ -213,6 +241,8 @@ class Elevation:
         b(pier-6, pier+6, 0, 9, 161, h-5, BT+wall)
         b(pier-8, pier+8, 0, 14, h-6, h, trim)
         # The east corner already drains through the lower yellow house.
-        if outside:
+        if southern:
+            self.rainwater(span-17 if outside else 17, h)
+        elif outside:
             self.pipes(span-17, h+87)
         self.m.finish()
