@@ -902,7 +902,7 @@ def house(p):
 def dining_room(p):
     p.items.append(rpgdata.ItemDef(id=SOUP, base="generic", category="food", name=en("Bean soup"),
                    desc=en("A little barley, a great many beans. Restores 20 health."), weight=.5, value=4,
-                   model="models/props_interiors/pot01a.mdl", stackable=True, heal=20))
+                   model="models/city27/mess_tin.mdl", stackable=True, heal=20))
     # Older saves can already have the chit but no departure written.
     # Never move the deadline forward on entry to the canteen.
     event(p, "sq_old_ticket", "when", action("deadline", name="sq_collection", value=6),

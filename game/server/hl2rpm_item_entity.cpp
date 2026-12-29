@@ -69,7 +69,7 @@ public:
 			for ( int i = 0; i < Max( 1, m_iCount ); i++ )
 				InventorySystem::AddItemToPlayer( pPlayer, id );
 		}
-		InventorySystem::NotifyPlayerPickup( pPlayer, id );
+		InventorySystem::NotifyPlayerPickup( pPlayer, id, Max( 1, m_iCount ) );
 		m_OnPlayerPickup.FireOutput( pActivator, this );
 		UTIL_Remove( this );
 	}
@@ -97,8 +97,49 @@ BEGIN_DATADESC( CRPMItem )
 	DEFINE_OUTPUT( m_OnPlayerPickup, "OnPlayerPickup" ),
 END_DATADESC()
 
-// A generic item from the inventory back into the world
-CBaseEntity *RPMItem_SpawnInWorld( const char *id, int count, const Vector &pos, const QAngle &ang )
+// Place loose RPG items only where their collision shape can actually
+// travel. Dropping at a thin door used to put it on the far side.
+static bool FindDropPoint( CBasePlayer *player, CBaseEntity *pickup, Vector &pos )
+{
+	Vector mins, maxs;
+	IPhysicsObject *body = pickup->VPhysicsGetObject();
+	if ( body && body->GetCollide() )
+		physcollision->CollideGetAABB( &mins, &maxs, body->GetCollide(), vec3_origin, pickup->GetAbsAngles() );
+	else
+	{
+		pickup->CollisionProp()->WorldSpaceAABB( &mins, &maxs );
+		mins -= pickup->GetAbsOrigin();
+		maxs -= pickup->GetAbsOrigin();
+	}
+
+	const Vector eye = player->EyePosition();
+	Vector fwd;
+	AngleVectors( player->EyeAngles(), &fwd );
+	CTraceFilterSkipTwoEntities filter( player, pickup, COLLISION_GROUP_NONE );
+	trace_t reach;
+	UTIL_TraceHull( eye, eye + fwd * 48.0f, mins, maxs, MASK_SOLID, &filter, &reach );
+	if ( reach.startsolid || reach.allsolid || reach.fraction < .25f )
+		return false;
+	pos = reach.endpos;
+	if ( reach.DidHit() )
+		pos -= fwd * .5f;
+
+	// Lower it onto a reachable floor or counter. Across an edge or on
+	// a steep incline release it from the hand and let gravity take over.
+	trace_t down;
+	UTIL_TraceHull( pos, pos - Vector( 0, 0, 72 ), mins, maxs, MASK_SOLID, &filter, &down );
+	if ( !down.startsolid && down.DidHit() && down.plane.normal.z > .94f )
+	{
+		const Vector rest = down.endpos + Vector( 0, 0, .25f );
+		trace_t sight;
+		UTIL_TraceLine( eye, rest + (mins + maxs) * .5f, MASK_SOLID, &filter, &sight );
+		if ( !sight.DidHit() )
+			pos = rest;
+	}
+	return true;
+}
+
+CBaseEntity *RPMItem_SpawnInWorld( CBasePlayer *player, const char *id, int count )
 {
 	CBaseEntity *pEnt = CreateEntityByName( "item_rpm" );
 	if ( !pEnt )
@@ -107,9 +148,18 @@ CBaseEntity *RPMItem_SpawnInWorld( const char *id, int count, const Vector &pos,
 	char sz[16];
 	Q_snprintf( sz, sizeof( sz ), "%d", Max( 1, count ) );
 	pEnt->KeyValue( "count", sz );
-	pEnt->SetAbsOrigin( pos );
-	pEnt->SetAbsAngles( ang );
-	DispatchSpawn( pEnt );
+	pEnt->SetAbsOrigin( player->EyePosition() );
+	pEnt->SetAbsAngles( QAngle( 0, player->EyeAngles().y, 0 ) );
+	if ( DispatchSpawn( pEnt ) < 0 )
+		return NULL;
+
+	Vector pos;
+	if ( !FindDropPoint( player, pEnt, pos ) )
+	{
+		UTIL_Remove( pEnt );
+		return NULL;
+	}
+	pEnt->Teleport( &pos, NULL, &vec3_origin );
 	return pEnt;
 }
 

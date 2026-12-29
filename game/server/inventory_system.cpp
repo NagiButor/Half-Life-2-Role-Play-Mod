@@ -18,7 +18,7 @@
 #include "hl2rpm_save_system.h"
 
 extern ConVar quest_reward_debug;
-CBaseEntity *RPMItem_SpawnInWorld( const char *id, int count, const Vector &pos, const QAngle &ang );
+CBaseEntity *RPMItem_SpawnInWorld( CBasePlayer *player, const char *id, int count );
 bool RPMItem_Use( CBasePlayer *pPlayer, const char *id );
 
 // Wrapper entity for dropped inventory ammo: stores an explicit bullet count
@@ -1037,7 +1037,7 @@ namespace InventorySystem
         if (!classname || !classname[0])
             return "(unknown)";
         // HL2RPM: the database name in the game's language
-        if (RPMItems::Find(classname))
+        if (RPMItems::Find(classname) || RPMItems::IsBuiltin(classname))
         {
             Q_strncpy(buf, RPMItems::Name(classname), sizeof(buf));
             return buf;
@@ -1453,7 +1453,32 @@ static void CC_Inventory_Drop(const CCommand &args)
     InventorySystem::InvItem poppedItem; // temporary
     bool hadEntry = true;
     bool entryIsWeapon = (Q_strnicmp(item, "weapon_", 7) == 0);
-    if (entryIsWeapon)
+    const bool generic = RPMItems::IsGeneric(item);
+    if (generic)
+    {
+        // A whole slot is represented by one world entity. If it cannot
+        // fit, keep the original slot, count and ordering unchanged.
+        hadEntry = false;
+        InventorySystem::PlayerInv *inv = InventorySystem::FindOrCreateInventory(pPlayer);
+        for (int j = inv->items.Count() - 1; j >= 0; --j)
+        {
+            if (Q_stricmp(inv->items[j].classname.Get(), item))
+                continue;
+            if (!RPMItem_SpawnInWorld(pPlayer, item, Max(1, inv->items[j].bullets)))
+            {
+                const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
+                engine->ClientCommand(pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"\"\n",
+                    ru ? "Нет места для предмета" : "No room to put this down");
+                InventorySystem::SendInventoryToPlayer(pPlayer);
+                return;
+            }
+            droppedBullets = inv->items[j].bullets;
+            inv->items.Remove(j);
+            hadEntry = true;
+            break;
+        }
+    }
+    else if (entryIsWeapon)
     {
         hadEntry = InventorySystem::PopInventoryEntry(pPlayer, item, poppedItem);
         if (hadEntry)
@@ -1480,8 +1505,19 @@ static void CC_Inventory_Drop(const CCommand &args)
         const char *friendlyName = InventorySystem::GetFriendlyItemName(item);
         if (!friendlyName || !friendlyName[0])
             friendlyName = item;
-        CUtlString msg = InventorySystem::EscapeForQuotedArg(UTIL_VarArgs("Removed: %s", friendlyName));
+        const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
+        const char *single = ru ? "Выброшено %s" : "Dropped %s";
+        const char *stack = ru ? "Выброшено %s (x%d)" : "Dropped %s (x%d)";
+        CUtlString msg = InventorySystem::EscapeForQuotedArg(
+            generic && droppedBullets > 1 ? UTIL_VarArgs(stack, friendlyName, droppedBullets)
+                                        : UTIL_VarArgs(single, friendlyName));
         engine->ClientCommand(pPlayer->edict(), UTIL_VarArgs("ui_toast \"inventory\" \"%s\" \"friends/message.wav\"", msg.Get()));
+    }
+
+    if (generic)
+    {
+        InventorySystem::SendInventoryToPlayer(pPlayer);
+        return;
     }
 
     // Spawn the entity back into the world in front of the player
@@ -1489,14 +1525,6 @@ static void CC_Inventory_Drop(const CCommand &args)
     AngleVectors(pPlayer->EyeAngles(), &forward);
     Vector spawnPos = pPlayer->EyePosition() + forward * 48.0f;
     QAngle ang = pPlayer->GetAbsAngles();
-
-    // HL2RPM: items of the database without an entity class of their own
-    if (RPMItems::IsGeneric(item))
-    {
-        RPMItem_SpawnInWorld(item, Max(1, droppedBullets), spawnPos, ang);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
-        return;
-    }
 
     // Create the entity by classname.
     // For weapons: use GiveNamedItem + Weapon_Drop for proper physics/placement.

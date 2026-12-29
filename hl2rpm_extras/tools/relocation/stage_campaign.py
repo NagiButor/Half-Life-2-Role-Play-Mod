@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -14,6 +15,7 @@ import struct
 import tempfile
 import sys
 
+import mess_tin
 from build_campaign import MAPS
 from doorways import atlas
 from light_campaign import Map, meridian, sha
@@ -247,6 +249,15 @@ def preview_profile(contents, renderers):
     return updated
 
 
+def compile_pickups(sdk, mod, folder):
+    """A portable item can be dropped outside its source map's pakfile."""
+    game = folder / "hl2rpm"
+    game.mkdir(parents=True)
+    (game / "gameinfo.txt").write_text(meridian.mount_game(mod), encoding="utf-8")
+    mess_tin.build(folder / "tin", game, sdk / "bin/x64", dict(os.environ, VPROJECT=str(game)))
+    return {Path(rel): game / rel for rel in mess_tin.FILES}
+
+
 def assemble(mod, sdk, stage, story, compiled, lit, out):
     if out.exists():
         raise FileExistsError(f"Use a new preview folder, existing saves are kept in {out}")
@@ -272,6 +283,7 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
             raise FileNotFoundError(f"Missing startup file in mod or Mapbase: {rel}")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
+        files.update(compile_pickups(sdk, mod, Path(tmp)/"objects"))
         candidate = Path(tmp) / "preview"
         game = candidate / "hl2rpm"
         for folder in ("save", "cfg", "screenshots"):

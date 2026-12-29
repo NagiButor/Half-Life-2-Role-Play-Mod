@@ -516,8 +516,9 @@ public:
 		Rect( 0, 0, sw, sh, Color( 0, 0, 0, (int)( 76 * open ) ) );
 		int x, y, w, h;
 		Layout( x, y, w, h );
-		// Clean HL2 HUD translucent rounded container
-		Plate( x, y, w, h, (int)( 148 * open ), Sc( 10 ) );
+		// Keep the journal legible in front of a sunlit wall. Leave the
+		// world outside the panel and the item model at their usual levels.
+		Plate( x, y, w, h, (int)( 218 * open ), Sc( 10 ) );
 		if ( open < 0.35f )
 			return;
 		float a = Ramp( m_flOpenTime, 0.16f, 0.05f );
