@@ -475,6 +475,54 @@
     "pcm": "a0883b959d9133ed",
     "text": "Civil Protection units. Investigate and report. Discrepancy at West Terminal."
   },
+  "ilka_000": {
+    "pcm": "35caf5748577e84d",
+    "text": "Excuse me. Can you see a pair of brown boots, over by the yellow house? Don't point."
+  },
+  "ilka_010": {
+    "pcm": "91a5f64b693162ef",
+    "text": "My brother. He was down in the pit, lifting cable. The wall came through and the gang went off without him."
+  },
+  "ilka_011": {
+    "pcm": "353b860856fb9835",
+    "text": "He's on a borrowed number. If they put a face to it, they'll have two men up against that wall."
+  },
+  "ilka_012": {
+    "pcm": "d21fcc8838a6907d",
+    "text": "Take the rail nearest the station. Right up to the barrier. When that thing takes your picture, he'll move."
+  },
+  "ilka_013": {
+    "pcm": "b6b9034fc562a6c7",
+    "text": "Tell him you're short a man on the railway. It helps if they know you at the yard."
+  },
+  "ilka_014": {
+    "pcm": "2cb4642996a267a2",
+    "text": "It'll follow you all the way to the corner. Mind, they'll keep a copy."
+  },
+  "ilka_015": {
+    "pcm": "6138433103ccd161",
+    "text": "The old six. Opposite the chemist. We used to take turns driving it."
+  },
+  "ilka_016": {
+    "pcm": "5ec3f8f414eb27fc",
+    "text": "He'll be out there till dark. He's been trying to fix that lamp for six years."
+  },
+  "ilka_017": {
+    "pcm": "e855c41a8a18fc6c",
+    "text": "Did you have to tell them? They'd have been home by now, both of them."
+  },
+  "ilka_018": {
+    "pcm": "4955560d83b2f6b1",
+    "text": "He got away. I saw what you did. Stay off my platform."
+  },
+  "ilka_019": {
+    "pcm": "18be4f932f2cc0ff",
+    "text": "Those boots. I put new soles on them on Sunday."
+  },
+  "ilka_999": {
+    "pcm": "45867f317f1767eb",
+    "text": "Yes?"
+  },
   "ivo_000": {
     "pcm": "3684cdcdaff8589e",
     "text": "Put the number under the grille. Fold it once, so they can't read it from the door."
@@ -847,6 +895,50 @@
     "pcm": "015d942e30509d4a",
     "text": "Parcels? Canal Nine. Stair C, red door. Two knocks. You haven't put my name in that book, have you?"
   },
+  "market_000": {
+    "pcm": "fadb8c1153602606",
+    "text": "Market access is suspended. Use the overpass."
+  },
+  "market_010": {
+    "pcm": "51fe77806775836b",
+    "text": "No crossing. Clear the line."
+  },
+  "market_011": {
+    "pcm": "d776a5a272bcf219",
+    "text": "Dispatch, suspend scan at Market. One worker cleared for West. Make it quick."
+  },
+  "market_012": {
+    "pcm": "9ad596486fbcf5d9",
+    "text": "Confirm. South side, brown work boots?"
+  },
+  "market_013": {
+    "pcm": "e90d06ec99c8c762",
+    "text": "You, behind the block. Step out. Hands in view."
+  },
+  "market_014": {
+    "pcm": "b4ab79d3125388ca",
+    "text": "Move along."
+  },
+  "market_015": {
+    "pcm": "2c1adcd95c284584",
+    "text": "Voluntary contribution logged. Get back on the pavement."
+  },
+  "market_016": {
+    "pcm": "3b5e12791ff20dbb",
+    "text": "Got a good picture of you, citizen. Get away from here."
+  },
+  "market_017": {
+    "pcm": "32ad870664978b4f",
+    "text": "Stay off the tracks."
+  },
+  "market_018": {
+    "pcm": "b78ca22bef55f4a5",
+    "text": "Dispatch, visual down at Market. Request service."
+  },
+  "market_999": {
+    "pcm": "defee1a3efedebd5",
+    "text": "Citizen."
+  },
   "mira_000": {
     "pcm": "a09bc20e7ddc57bc",
     "text": "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine."
@@ -1006,6 +1098,54 @@
   "oskar_999": {
     "pcm": "bac8288e3ae33c96",
     "text": "Still here, are you?"
+  },
+  "pali_000": {
+    "pcm": "6da7495c562cf100",
+    "text": "Stay low. I'm wearing another man's number. We get one picture together and you're in it too."
+  },
+  "pali_010": {
+    "pcm": "2257de7612e937ca",
+    "text": "Get it looking up the other rail. The one on the station side. I'll go on the flash."
+  },
+  "pali_011": {
+    "pcm": "b1e8cc681a8240ef",
+    "text": "Front platform of the red tram. Go round by the chemist. And watch that last step."
+  },
+  "pali_012": {
+    "pcm": "482e0e2e93095904",
+    "text": "Keep going. I know the way."
+  },
+  "pali_013": {
+    "pcm": "748d30b956540019",
+    "text": "Feel that? Whole car's resting on one little tooth. Here. I owe you half a shift."
+  },
+  "pali_014": {
+    "pcm": "0470003ed1b0916b",
+    "text": "See the little wheel, beside the handle? Pull it just an inch. You'll hear the pawl drop. Keep your thumb outside the rim."
+  },
+  "pali_015": {
+    "pcm": "d48f6457eb95fdc6",
+    "text": "Six. Still warm from the other fellow's pocket."
+  },
+  "pali_016": {
+    "pcm": "6a58c495be7878fd",
+    "text": "I'll split it with the fellow who lent me his coat."
+  },
+  "pali_017": {
+    "pcm": "d39fb3183a30299b",
+    "text": "One day I'll get the other lamp working."
+  },
+  "pali_018": {
+    "pcm": "3ffc9bfeb1b4b3a8",
+    "text": "They'll want the coat back. Tell him I tried."
+  },
+  "pali_019": {
+    "pcm": "0ae83b4838367ffe",
+    "text": "Get away from me."
+  },
+  "pali_999": {
+    "pcm": "addd24225279780e",
+    "text": "Go on."
   },
   "rosa_000": {
     "pcm": "788bc2aafc4a0d6d",

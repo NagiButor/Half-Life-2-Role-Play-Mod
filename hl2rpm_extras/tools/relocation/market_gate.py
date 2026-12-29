@@ -1,7 +1,7 @@
 """The line was cut here first. Civil Protection occupies the old level crossing."""
-from architecture import Surface, fit
+from architecture import Surface, fit, out, sides
 from facades import BT, Elevation
-from railway import ASHLAR, BASE, BRICK, IRON, LIME, PUBLIC, RUBBLE, STEEL, STONE
+from railway import ASHLAR, BASE, BRICK, IRON, LIME, PUBLIC, RUBBLE, STEEL, STONE, WHITE
 
 ALIEN = "metal/metalcombine001"
 ARMOUR = "metal/metalcombine002"
@@ -55,7 +55,18 @@ def throat(m, lane):
     t((1878, -1267, 151), (1904, -1233, 174), ALIEN)
     t((1772, -1258, 150), (1792, -1242, 155), STEEL)
     m.entity("npc_combine_camera", (1796, -1250, 148), targetname="sq_market_eye",
-             angles="0 180 0", spawnflags=0, innerradius=354, outerradius=719)
+             angles="0 180 0", spawnflags=32, checkpoint=1, innerradius=354, outerradius=719,
+             events=[out("OnPhotographPlayer", "tr_shutter"),
+                     out("OnDamaged", "tr_ruin", times=1)])
+    # This camera fires OnDamaged only for the shot that destroys it.
+    # No story signal is sent just for stepping into the field of view.
+    m.entity("rpm_signal", (1780, -1282, 145), targetname="tr_shutter")
+    m.entity("rpm_signal", (1780, -1282, 121), targetname="tr_ruin")
+    # The waiting line spans one track. Leave both rails exposed.
+    for lo, hi in ((-1110, -1089), (-1079, -1027), (-1017, -995)):
+        t((1558, lo, lane+1), (1567, hi, lane+1.25), sides(top=WHITE))
+    for y in (-1110, -1002):
+        t((1567, y, lane+1), (1627, y+7, lane+1.25), sides(top=WHITE))
     # Chicane towards the checkpoint. The remaining path is visible in
     # both directions around the breach in the old pavement.
     m.prop("props_c17/concrete_barrier001a", (1673, -1061, lane+1), 7, skin=1)

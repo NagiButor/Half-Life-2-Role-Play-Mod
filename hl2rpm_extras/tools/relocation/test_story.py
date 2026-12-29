@@ -9,6 +9,7 @@ import numpy as np
 
 import rail_sock
 import story as west
+import other_rail as rail
 from cast import BEATS, CAST, LANG, PA, TAKES, take_id
 from dlgedit import audio, logic, model, validate
 
@@ -1311,7 +1312,7 @@ class Transfer(unittest.TestCase):
         return [e.id for e in self.p.events if e.target == target and
                 e.on == "use" and self.fire(e.id)]
 
-    def weight_greetings(self, who):
+    def greeting_ids(self, who):
         return [n.id for n in self.npcs[who].nodes
                 if n.greeting and logic.eval_conds(n.greeting, self.s, who)]
 
@@ -1335,20 +1336,20 @@ class Transfer(unittest.TestCase):
     def test_bridge_starts_only_once_and_wages_survive_the_return(self):
         self.assertEqual(self.touch_scale("gw_tare"), ["sw_new_head"])
         self.assertEqual(self.touch_scale("gw_tare"), ["sw_empty"])
-        self.assertEqual(self.weight_greetings(west.SAVA), [20])
+        self.assertEqual(self.greeting_ids(west.SAVA), [20])
         self.assertFalse(self.fire("sw_correct", True))
         self.assertEqual(self.touch_scale("sw_board"), ["sw_copy"])
         self.assertEqual(self.touch_scale("sw_board"), ["sw_already"])
         self.assertEqual(self.s.items[west.TICKET], 1)
         self.assertFalse(self.fire("sw_correct"))
         self.assertTrue(self.fire("sw_correct", True))
-        self.assertEqual(self.weight_greetings(west.DENI), [19])
-        self.assertEqual(self.weight_greetings(west.SAVA), [15])
+        self.assertEqual(self.greeting_ids(west.DENI), [19])
+        self.assertEqual(self.greeting_ids(west.SAVA), [15])
         before = self.s.items.get("rpm_credits", 0)
         self.choose(west.SAVA, 15, 17)
         self.assertEqual(self.s.items["rpm_credits"], before+12)
         self.assertNotIn(17, [o.next for o in self.replies(west.SAVA, 15)])
-        self.assertEqual(self.weight_greetings(west.SAVA), [19])
+        self.assertEqual(self.greeting_ids(west.SAVA), [19])
         self.ledger_result("fixed", 31)
 
     def test_both_workmen_can_be_absent(self):
@@ -1368,8 +1369,8 @@ class Transfer(unittest.TestCase):
         self.choose(west.SAVA, 11, 10)
         self.assertEqual(self.s.quests[west.WEIGHT], ["active", 0])
         self.assertEqual(self.touch_scale("sw_board"), ["sw_copy"])
-        self.assertEqual(self.weight_greetings(west.SAVA), [21])
-        self.assertEqual(self.weight_greetings(west.DENI), [10])
+        self.assertEqual(self.greeting_ids(west.SAVA), [21])
+        self.assertEqual(self.greeting_ids(west.DENI), [10])
         self.assertFalse(self.fire("sw_return", True))
         self.assertEqual(self.touch_scale("sw_valve"), ["sw_cold"])
 
@@ -1377,15 +1378,15 @@ class Transfer(unittest.TestCase):
         self.choose(west.DENI, 14, 16)
         self.choose(west.DENI, 16, 17)
         self.assertTrue(self.fire("sw_promise"))
-        self.assertEqual(self.weight_greetings(west.DENI), [18])
+        self.assertEqual(self.greeting_ids(west.DENI), [18])
         self.assertFalse(self.fire("sw_return"))
         self.assertTrue(self.fire("sw_return", True))
         self.assertTrue(self.fire("sw_warm"))
         self.assertFalse(self.fire("sw_there"))
         self.assertFalse(self.fire("sw_correct", True))
         self.assertFalse(self.fire("sw_stamp", True))
-        self.assertEqual(self.weight_greetings(west.SAVA), [22])
-        self.assertEqual(self.weight_greetings(west.DENI), [23])
+        self.assertEqual(self.greeting_ids(west.SAVA), [22])
+        self.assertEqual(self.greeting_ids(west.DENI), [23])
 
     def test_the_wash_house_needs_water_and_somebody_to_vouch(self):
         self.start_at_the_worker()
@@ -1399,8 +1400,8 @@ class Transfer(unittest.TestCase):
         self.assertFalse(self.fire("sw_there"))
         self.s.post_seconds[west.DENI] = 1.2
         self.assertTrue(self.fire("sw_there"))
-        self.assertEqual(self.weight_greetings(west.SAVA), [18])
-        self.assertEqual(self.weight_greetings(west.DENI), [21])
+        self.assertEqual(self.greeting_ids(west.SAVA), [18])
+        self.assertEqual(self.greeting_ids(west.DENI), [21])
         self.ledger_result("piped", 32)
 
     def test_can_finish_without_waiting_for_a_blocked_engineer(self):
@@ -1410,7 +1411,7 @@ class Transfer(unittest.TestCase):
         self.send_engineer()
         self.s.dead.add(west.DENI)
         self.assertEqual(self.touch_scale("gw_tare"), ["sw_self"])
-        self.assertEqual(self.weight_greetings(west.SAVA), [19])
+        self.assertEqual(self.greeting_ids(west.SAVA), [19])
         self.ledger_result("piped", 32)
 
     def test_loss_of_a_promised_engineer_leaves_the_other_choices(self):
@@ -1421,8 +1422,222 @@ class Transfer(unittest.TestCase):
         self.assertFalse(self.fire("sw_return", True))
         self.assertEqual(self.touch_scale("sw_valve"), ["sw_lost"])
         self.assertTrue(self.fire("sw_stamp", True))
-        self.assertEqual(self.weight_greetings(west.SAVA), [16])
+        self.assertEqual(self.greeting_ids(west.SAVA), [16])
         self.ledger_result("sealed", 30)
+
+    def meet_fitter(self, direct=False):
+        self.s.map = west.SQUARE
+        if direct:
+            self.choose(rail.PALI, 0, 10)
+            self.choose(rail.PALI, 10, 11)
+        else:
+            self.choose(rail.ILKA, 0, 10)
+            self.choose(rail.ILKA, 10, 11)
+            self.choose(rail.ILKA, 11, 12)
+        self.assertIn("tr_open", self.s.flags)
+        self.assertEqual(self.s.quests[rail.JOB][0], "active")
+
+    def fitter_job(self):
+        return next(pkg.uid for pkg in self.npcs[rail.PALI].actor.packages
+                    if logic.eval_conds(pkg.conditions, self.s, rail.PALI))
+
+    def board(self):
+        for stop, package in (("kerb", "tr_cross"), ("step", "tr_board"), ("cab", "tr_check")):
+            self.assertEqual(self.fitter_job(), package)
+            self.s.npc_zones = {(rail.PALI, "tr_at_"+stop)}
+            self.s.post_seconds[rail.PALI] = .28
+            self.assertFalse(self.fire("tr_reach_"+stop))
+            self.assertEqual(self.greeting_ids(rail.PALI), [12])
+            self.s.post_seconds[rail.PALI] = .31
+            self.assertTrue(self.fire("tr_reach_"+stop))
+        self.assertEqual(self.greeting_ids(rail.PALI), [13])
+        self.assertTrue(self.fire("tr_cab_here"))
+
+    def test_shutter_needs_the_job_and_the_station_rail(self):
+        self.s.map = west.SQUARE
+        self.s.zone = "tr_north"
+        self.assertFalse(self.fire("tr_photo"))
+        self.meet_fitter()
+        self.assertEqual(self.fitter_job(), "tr_hide")
+        self.s.zone = ""
+        self.assertTrue(self.fire("tr_wrong"))
+        self.assertFalse(self.fire("tr_wrong"))
+        self.assertFalse(self.fire("tr_photo"))
+        self.assertEqual(self.fitter_job(), "tr_hide")
+        self.s.zone = "tr_north"
+        self.assertTrue(self.fire("tr_photo"))
+        self.assertEqual(self.s.faction_rep[west.CONTROL], -1)
+        self.assertFalse(self.fire("tr_photo"))
+        self.assertFalse(any(o.next >= 0 for o in self.replies(rail.POST, 10)))
+        self.assertTrue(self.fire("tr_damage"))
+        self.assertFalse(self.fire("tr_gap"))
+        self.assertFalse(self.fire("tr_resume"))
+        self.assertEqual(self.greeting_ids(rail.POST), [16])
+        self.assertEqual(self.fitter_job(), "tr_cross")
+        self.assertFalse(self.fire("tr_reach_cab"))
+
+    def test_rim_requires_a_lesson_in_the_cab_and_pays_once(self):
+        self.s.map = west.SQUARE
+        self.s.skills["repair"] = 32
+        self.s.zone = "tr_platform"
+        self.assertTrue(self.fire("tr_stuck"))
+        self.assertFalse(self.fire("tr_pull"))
+        self.assertTrue(self.fire("tr_damage"))
+        self.assertFalse(self.fire("tr_gap"))
+        self.meet_fitter(direct=True)
+        self.assertTrue(self.fire("tr_gap"))
+        self.assertTrue(self.fire("tr_out"))
+        self.assertFalse(self.fire("tr_photo"))
+        self.assertFalse(self.fire("tr_resume"))
+        self.board()
+        self.assertFalse(self.fire("tr_pull"))
+        self.s.npc_zones.clear()
+        self.assertEqual(self.greeting_ids(rail.PALI), [12])
+        self.assertEqual([o.next for o in self.replies(rail.PALI, 13) if o.next >= 0], [])
+        self.s.npc_zones.add((rail.PALI, "tr_at_cab"))
+        self.choose(rail.PALI, 13, 14)
+        self.assertEqual(self.fitter_job(), "tr_coach")
+        self.assertEqual(self.greeting_ids(rail.PALI), [14])
+        self.assertNotIn("tr_done", self.s.flags)
+        self.assertEqual(self.s.skills["repair"], 32)
+        self.assertFalse(self.fire("tr_reset"))
+        self.s.zone = "tr_north"
+        self.assertFalse(self.fire("tr_pull"))
+        self.s.zone = "tr_platform"
+        self.assertTrue(self.fire("tr_pull"))
+        self.assertEqual(self.s.skills["repair"], 35)
+        self.assertEqual(self.s.faction_rep[west.PORTERS], 1)
+        self.assertIn("tr_lesson", self.s.flags)
+        self.assertTrue(self.fire("tr_release_rim"))
+        self.assertFalse(self.fire("tr_after_you"))
+        self.s.zone = "tr_front"
+        self.assertFalse(self.fire("tr_after_you"))
+        self.assertEqual(self.fitter_job(), "tr_coach")
+        self.s.zone = ""
+        self.assertTrue(self.fire("tr_after_you"))
+        self.s.zone = "tr_front"
+        self.assertEqual(self.fitter_job(), "tr_shop")
+        self.assertTrue(self.fire("tr_put_away"))
+        self.assertEqual(self.greeting_ids(rail.ILKA), [16])
+        self.assertEqual(self.greeting_ids(rail.PALI), [17])
+        for _ in range(2):
+            self.assertTrue(self.fire("tr_reset"))
+            self.assertFalse(self.fire("tr_pull"))
+            self.assertEqual(self.s.skills["repair"], 35)
+        self.assertEqual([a["target"] for a in self.events["tr_reset"].actions], ["tr_spindle"])
+
+    def test_pass_uses_faction_standing_and_ends_at_the_kerb(self):
+        self.meet_fitter()
+        self.s.rep = 55
+        self.s.skills["speech"] = 29
+        self.s.faction_rep[west.PORTERS] = 2
+        self.assertNotIn(11, [o.next for o in self.replies(rail.POST, 10)])
+        self.s.faction_rep[west.PORTERS] = 3
+        self.choose(rail.POST, 10, 11)
+        self.assertTrue(self.fire("tr_shunt"))
+        self.assertFalse(self.fire("tr_resume"))
+        self.assertEqual(self.greeting_ids(rail.POST), [11])
+        self.s.zone = "tr_north"
+        self.assertFalse(self.fire("tr_photo"))
+        before = self.s.items.get("rpm_credits", 0)
+        self.board()
+        self.assertTrue(self.fire("tr_resume"))
+        self.assertFalse(self.fire("tr_shunt"))
+        self.assertEqual(self.greeting_ids(rail.POST), [17])
+        self.choose(rail.PALI, 13, 15)
+        self.assertNotIn(15, [o.next for o in self.replies(rail.PALI, 13)])
+        self.assertEqual(self.s.items["rpm_credits"], before+6)
+        self.assertFalse(self.fire("tr_pull"))
+        self.assertIn("tr_paid", self.s.flags)
+        self.s.zone = "tr_front"
+        self.assertEqual(self.fitter_job(), "tr_check")
+        self.assertFalse(self.fire("tr_after_you"))
+        self.s.zone = ""
+        self.assertTrue(self.fire("tr_after_you"))
+        self.assertEqual(self.fitter_job(), "tr_shop")
+        self.assertTrue(self.fire("tr_release_rim"))
+
+    def test_speech_permit_lapses_if_fitter_dies_before_crossing(self):
+        self.meet_fitter()
+        self.s.skills["speech"] = 30
+        self.choose(rail.POST, 10, 11)
+        self.s.dead.add(rail.PALI)
+        self.assertTrue(self.fire("tr_dead"))
+        self.assertTrue(self.fire("tr_resume"))
+        self.assertFalse(self.fire("tr_shunt"))
+        self.assertFalse(self.fire("tr_reach_kerb"))
+        self.assertEqual(self.greeting_ids(rail.ILKA), [19])
+
+    def report_fitter(self):
+        self.meet_fitter()
+        self.choose(rail.POST, 10, 12)
+        self.assertNotIn("tr_report", self.s.flags)
+        self.choose(rail.POST, 12, 14)
+        self.assertNotIn("tr_report", self.s.flags)
+        self.choose(rail.POST, 10, 12)
+        self.choose(rail.POST, 12, 13)
+        self.assertEqual(self.fitter_job(), "tr_dock")
+        self.assertEqual(self.greeting_ids(rail.POST), [13])
+        self.assertFalse(self.fire("tr_booked"))
+        self.assertFalse(self.fire("tr_escape"))
+        self.assertFalse(self.fire("tr_house"))
+        self.assertNotIn("tr_done", self.s.flags)
+        self.s.npc_zones.add((rail.PALI, "tr_detain"))
+        self.s.post_seconds[rail.PALI] = .6
+
+    def test_arrest_requires_two_survivors_and_removes_only_on_departure(self):
+        self.report_fitter()
+        before = self.s.items.get("rpm_credits", 0)
+        self.assertTrue(self.fire("tr_booked"))
+        self.assertEqual(self.s.items["rpm_credits"], before+8)
+        self.assertEqual(self.s.faction_rep[west.CONTROL], 2)
+        self.assertEqual(self.s.faction_rep[west.PORTERS], -2)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], -2)
+        self.assertEqual(self.greeting_ids(rail.ILKA), [17])
+        self.assertEqual(self.greeting_ids(rail.POST), [15])
+        ref, = (r for r in self.p.maps[west.SQUARE].refs if r.npc == rail.PALI)
+        self.assertTrue(logic.eval_conds(ref.conditions, self.s))
+        self.assertTrue(self.fire("tr_house"))
+        self.assertFalse(logic.eval_conds(ref.conditions, self.s))
+        self.assertFalse(self.fire("tr_booked"))
+        self.assertEqual(self.s.items["rpm_credits"], before+8)
+        self.assertFalse(self.fire("tr_escape"))
+
+    def test_lost_officer_cannot_pay_bounty(self):
+        self.report_fitter()
+        before = self.s.items.copy()
+        self.s.dead.add(rail.POST)
+        self.assertFalse(self.fire("tr_booked"))
+        self.assertTrue(self.fire("tr_escape"))
+        self.assertFalse(self.fire("tr_house"))
+        self.assertEqual(self.s.items, before)
+        self.assertEqual(self.fitter_job(), "tr_leave")
+        self.assertEqual(self.greeting_ids(rail.ILKA), [18])
+        self.assertEqual(self.greeting_ids(rail.PALI), [19])
+
+    def test_no_bounty_for_a_dead_man(self):
+        self.report_fitter()
+        self.s.dead.add(rail.PALI)
+        self.assertTrue(self.fire("tr_dead"))
+        self.assertFalse(self.fire("tr_booked"))
+        self.assertFalse(self.fire("tr_escape"))
+        self.assertFalse(self.fire("tr_house"))
+        self.assertEqual(self.greeting_ids(rail.ILKA), [19])
+        self.assertNotIn("tr_done", self.s.flags)
+
+    def test_declining_the_fee_is_exclusive_with_both_other_rewards(self):
+        self.meet_fitter()
+        self.s.zone = "tr_north"
+        self.assertTrue(self.fire("tr_photo"))
+        self.board()
+        before = self.s.items.copy()
+        self.choose(rail.PALI, 13, 16)
+        self.assertEqual(self.s.items, before)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], 2)
+        self.assertEqual(self.s.faction_rep[west.PORTERS], 1)
+        self.assertTrue({"tr_done", "tr_gift"} <= self.s.flags)
+        self.assertEqual([o.next for o in self.replies(rail.PALI, 13) if o.next >= 0], [])
+        self.assertFalse(self.fire("tr_pull"))
 
     def test_ck_validation(self):
         errors = [i.message for i in validate.validate(self.p, check_files=False) if i.severity == "error"]

@@ -9,8 +9,8 @@ The [Window Three checks](window-three.md) cover the housing queue and the
 return of the worker while a reply is pending. See [the relief train](relief-train.md)
 for the Platform Four timetable, the wash house and the three outcomes.
 [Short Weight](short-weight.md) connects the weighbridge, the return pipe
-and the pumps at Canal Nine. The ten-map export now includes 22 actors,
-11 quests and 323 English dialogue scenes.
+and the pumps at Canal Nine. The ten-map export now includes 25 actors,
+12 quests and 358 English dialogue scenes.
 
 ## Local build
 
@@ -201,6 +201,8 @@ after each crossing. Record the screen throughout the run.
 
 [The last tram](last-tram.md) covers the passenger shelter, the two entrances
 to car 412, the west depot and the checkpoint at the Market road.
+[The Other Rail](other-rail.md) covers the borrowed work number, the
+checkpoint camera and the brake lesson in the driver's cab.
 
 The hall and the square share an entrance axis. The local anchor is
 (0, -1152) in the hall and (0, 1056) outside. `subareas` represent

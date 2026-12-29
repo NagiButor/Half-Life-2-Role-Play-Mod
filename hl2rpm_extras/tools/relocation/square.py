@@ -437,7 +437,7 @@ def lines(m):
     def anchor(at, key, other, slack=17):
         m.entity("move_rope" if other else "keyframe_rope", at, targetname=key,
                  NextKey=other, Slack=slack, Subdiv=2, MoveSpeed=64, Dangling=0, Breakable=0,
-                 Type=0, RopeMaterial="cable/cable", Width=2, TextureScale=1,
+                 Type=0, RopeMaterial="cable/cable", Width=1, TextureScale=1,
                  PositionInterpolator=2, Collide=0, Barbed=0)
     for j, y in enumerate((-1219, -1053), start=1):
         anchor((-2090, y, 194), f"sq_shed_{j}", f"sq_w0_{j}", 0)
@@ -460,6 +460,19 @@ def lines(m):
                     other = "sq_shoe"
                 anchor((x-5, y, 194), f"sq_w{i}_{j}", other, 0 if other == "sq_shoe" else 8)
                 m.trim((x-7, y-6, 191), (x-3, y+6, 202), IRON)
+    # The old street lamps hang from the span poles, on the pavement
+    # side of each trolley wire. Leave a dark gap over the zebra.
+    for tag, x0, x1, x, y, tone, power in (
+            ("cab", -1937, -918, -1323, -1417, WARM, 98),
+            ("post", 413, 1522, 1250, -855, PUBLIC, 81)):
+        a, b, c = ("sq_lantern_"+tag+"_"+str(i) for i in range(3))
+        anchor((x0, y, 221), a, b, 2)
+        anchor((x, y, 177), b, c, 2)
+        anchor((x1, y, 221), c, "", 2)
+        m.trim((x-3, y-3, 159), (x+3, y+3, 182), IRON)
+        m.trim((x-5, y-5, 174), (x+5, y+5, 180), STEEL)
+        m.prop("props_c17/lamp_bell_on", (x, y, 159), solid=0)
+        m.lamp((x, y, 139), tone, power, 286)
     m.finish()
 
 

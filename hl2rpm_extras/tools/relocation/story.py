@@ -1775,6 +1775,8 @@ def make_project(game, *, create=True):
     boots(p)
     from short_weight import short_weight
     short_weight(p)
+    from other_rail import other_rail
+    other_rail(p)
     evening_mail(p)
     newsagent(p)
     foreman(p)

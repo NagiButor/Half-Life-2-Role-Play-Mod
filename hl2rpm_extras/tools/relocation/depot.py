@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from architecture import Surface, fit, sides
+from civic import INVISIBLE
 from facades import BT, COPPER, TIN, Elevation
 from railway import ASHLAR, BASE, BRICK, IRON, LIME, RUBBLE, STEEL, STONE, ZINC
 import tram412
@@ -42,8 +43,25 @@ def motor_car(m):
         for a in (-186, -148):
             glass(end, (a, -53), (a+27, -52), 78, 126)
         glass(end, (263, -29), (264, 29))
-    # The back half of the car still has one emergency lamp.
-    m.lamp((x-163, y, z+131), (236, 185, 107), 27, 172)
+    # The driver's removable hand wheel is on the east controller only.
+    # Use a non-solid spindle and keep the hand target over the console,
+    # well clear of the vestibule and of the driver's folding seat.
+    bx, by, bz = x+248, y-3, z+78
+    shaft = m.brush((bx-2, by-2, bz-3), (bx+2, by+2, bz+2), IRON)
+    m.entity("func_door_rotating", (bx, by, bz), targetname="tr_spindle",
+             children=[shaft], speed=54, wait=-1, distance=23, dmg=0,
+             spawnflags=8+16+32+512+4096)
+    m.prop("props_pipes/valvewheel002a", (bx, by, bz), kind="dynamic_override",
+           parentname="tr_spindle", solid=0, name="tr_handwheel")
+    m.entity("func_button", (bx, by, bz+7), targetname="tr_rim",
+             spawnflags=1025, wait=.66, sounds=0,
+             children=[m.brush((bx-10, by-10, bz+2), (bx+10, by+10, bz+12), INVISIBLE)])
+    m.entity("ambient_generic", (bx-15, by, bz+4), targetname="tr_pawl",
+             message="buttons/lever7.wav", health=7, radius=240, pitch=89,
+             pitchstart=89, spawnflags=16 | 32)
+    # Only the small lamps over the two step wells still work.
+    for end in (-1, 1):
+        m.lamp((x+end*163, y, z+128), (236, 185, 107), 25, 151)
     landing = sum(tram412.DOOR)//2
     for s in (-1, 1):
         for offset, ground in ((0, 44), (-108, 0)):
