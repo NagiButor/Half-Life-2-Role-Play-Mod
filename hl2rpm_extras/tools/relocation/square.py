@@ -179,6 +179,59 @@ def perimeter(m):
     m.finish()
 
 
+def parcel_office(m, sign):
+    """A glimpse through the two barred lights beyond the loggias.
+
+    Confiscated cases on the town side. The room overlooking the dispatch
+    platform has been taken over by the inspectors. Keep both rooms shallow,
+    behind fixed glass and entirely outside the public hall VIS area.
+    """
+    x = sign*928
+    rear = STEP+128
+    b, t = m.structural, m.trim
+    # The public hall ends at x=560. A full pier still separates the rooms.
+    a, c = sorted((560*sign, 876*sign))
+    b((a, STEP+8, 0), (c, NORTH, 202), sides(BRICK, **{"west" if sign > 0 else "east": ASHLAR}))
+    a, c = sorted((980*sign, 992*sign))
+    b((a, STEP+8, 0), (c, NORTH, 202), BRICK)
+    b((x-52, rear, 0), (x+52, NORTH, 202), BRICK)
+    b((x-52, STEP+8, 164), (x+52, rear, 202), sides(BRICK, bottom=CEILING))
+    wainscot = "metal/metalcombine002" if sign > 0 else NAVY
+    for d in (-51, 49):
+        t((x+d, STEP+8, 0), (x+d+2, rear, 45), wainscot)
+    t((x-49, rear-4, 0), (x+49, rear, 45), wainscot)
+    t((x-50, rear-6, 45), (x+50, rear, 48), IRON)
+    # Avoid drawing the small, fixed paperwork and baggage beyond the
+    # bridge. Physics-only props in a sealed display have no live bodies.
+    def exhibit(model, u, v, z, yaw=0, roll=0):
+        m.prop(model, (x+u, STEP+v, z), angles=(0, yaw, roll), solid=0,
+               kind="dynamic_override",
+               DisableBoneFollowers=1, fademindist=408, fademaxdist=657)
+
+    if sign < 0:
+        exhibit(NINE+"shelfunit01a", 0, 109, 0, 180)
+        # Heights are the five board tops of shelfunit01a. Put flat
+        # cases handle out, with the last case standing up on the rack.
+        for u, z, yaw in ((-17, 42.24, 3), (-18, 59.81, -2),
+                          (17, 59.81, 1), (13, 77.06, -4)):
+            exhibit(NINE+"suitcase001a", u, 105, z+6.09, yaw, 90)
+        exhibit(NINE+"suitcase001a", -5, 109, 102.98, -6)
+        exhibit(NINE+"furnituretable002a", -10, 51, 18.2, 90)
+        exhibit(NINE+"suitcase001a", -16, 49, 46.32, -12)
+        exhibit("props_lab/clipboard", 11, 53, 36.38, 22)
+    else:
+        # The new backboard and reader are bolted onto an old parcel desk.
+        t((x-48, rear-7, 48), (x+48, rear, 104), "metal/metalcombine001")
+        t((x-49, rear-9, 104), (x+49, rear, 108), STEEL)
+        exhibit(NINE+"furnituretable002a", -1, 41, 18.2, 90)
+        exhibit("props_combine/combine_smallmonitor001", 13, 40, 38.99, -106)
+        exhibit("props_lab/clipboard", -16, 34, 36.38, -13)
+        exhibit(NINE+"lockers001a", -19, 103, 35.5, -90)
+    m.prop(NINE+"light_domelight02_on", (x, STEP+62, 164), solid=0)
+    m.lamp((x+10, STEP+54, 131), WARM if sign < 0 else PUBLIC, 61, 201)
+    m.finish()
+
+
 def hall_view(m):
     """The first two bays seen from the street.
 
@@ -204,8 +257,7 @@ def hall_view(m):
         b((x-87, STEP, 0), (x+87, lip, 49), ASHLAR)
         a, c = sorted((448*s, 560*s))
         b((a, STEP+8, 0), (c, lip, 180), ASHLAR)
-        a, c = sorted((560*s, 992*s))
-        b((a, STEP+8, 0), (c, NORTH, 202), sides(BRICK, **{"west" if s > 0 else "east": ASHLAR}))
+        parcel_office(m, s)
         a, c = sorted((560*s, 576*s))
         b((a, NORTH, 0), (c, far+16, 202), ASHLAR)
     for a, c in ((-112, -57), (57, 112)):
@@ -327,15 +379,103 @@ def pavilion(m, e, sign):
     e.pitch(lo-3, hi+3, -249, -10, 455, 110, 97, SEAM)
     e.pitch(middle-97, middle+97, -82, 67, 455, 72, 67, SEAM, end=63)
     m.prop(casting("dormer"), (middle, STEP-64, 455), solid=0)
-    # Narrow wing over the former parcel office against the street return.
-    a, b = sorted((sign*864, sign*992))
-    e.band(a, b, -8, 0, 0, 391, BRICK, world=True)
-    for z, top in ((34, 167), (217, 355)):
-        e.band(a+6, b-6, 0, 5, z, top, e.front(fit(STATION+"002c"), STONE))
-        e.band(a+2, b-2, 0, 11, z-8, z, STONE)
-    e.band(a, b, 0, 19, 367, 380, STONE)
-    e.pitch(a, b, -241, 18, 391, 62, 49, PITCH)
+    # Two full-depth window reveals. The ground floor gives onto the
+    # baggage rooms. The former clerks' flat above is dark on both sides.
+    x = sign*928
+    a, c = x-64, x+64
+    for lo, top in ((0, 42), (166, 230), (354, 391)):
+        e.band(a, c, -8, 22, lo, top, BRICK, world=True)
+    for z in (42, 230):
+        for l, r in ((a, x-43), (x+43, c)):
+            e.band(l, r, -8, 22, z, z+124, BRICK, world=True)
+        head(m, x, STEP-22, 43, 1, base=z+66, rise=44, width=10,
+             outside=True, body=BRICK, dressed=True)
+        for j in (-48, 48):
+            e.band(x+j-5, x+j+5, 22, 32, z, z+59, STONE, 8)
+        # All three portions of the glass share exactly the stops of
+        # the wood casement. The turned grille sits in the outer rebate.
+        if z == 42:
+            e.band(x-43, x+43, 16, 22, z, z+66, "tools/toolsclip")
+            e.band(x-43, x+43, -2, 0, z+64, z+68, IRON)
+            for lo, hi, count in ((0, 40, 4), (40, 64, 4), (68, 110, 1)):
+                u, v = 86/(64*count), (hi-lo)/128
+                shift = 64 if count == 1 else 0
+                pane = Surface("glass/glasswindow008d", u, v,
+                               (shift-(x-43)/u) % 512, ((z+hi)/v) % 128)
+                e.band(x-43, x+43, -2, 0, z+lo, z+hi, e.front(pane), 8)
+            e.band(x-43, x+43, -8, 0, z+110, z+124, BRICK, world=True)
+        else:
+            e.band(x-43, x+43, -8, 0, z, z+124,
+                   e.front(fit("glass/glasswindow008a", 256, 128), BRICK), world=True)
+        e.band(x-57, x+57, 22, 38, z-7, z, STONE, 8)
+        e.band(x-54, x+54, 22, 34, z-11, z-7, LIME)
+        m.prop(casting("parcel_light"), (x, STEP, z), solid=0)
+    e.band(a, c, 22, 29, 0, 31, RUBBLE)
+    e.band(a, c, 22, 34, 180, 193, STONE)
+    e.band(a, c, 22, 38, 193, 199, LIME)
+    e.band(a, c, 22, 31, 367, 382, STONE)
+    e.band(a, c, 22, 37, 382, 391, LIME)
+    e.pitch(a, c, -241, 36, 391, 62, 49, PITCH)
     m.finish()
+
+def service_doors(m):
+    """The civil inspection room backs on to the old station service stair.
+
+    The sill of the barred window is at concourse level. The single steel
+    access leaf opens on the lower street between the parapet and the
+    apartment house, 42 units below it. Nothing projects onto the stairs.
+    """
+    # The western tenement ends at -994. Run up to that party wall and
+    # dress the brick return seen from across the steps. Leave one old
+    # bill pasted here, next to the confiscated cases.
+    m.structural((-994, 940, WALK), (-992, NORTH, 391), BRICK)
+    m.entity("infodecal", (-991, 983, 105), texture="decals/decalposter014b")
+    e = Elevation(m, (992, 976, WALK), "south")
+    b = e.band
+    # Stepped footings, deep door reveal, heavy lintel and pressed steel
+    # hood over the older enamel sign. The door jambs meet the threshold.
+    b(0, 108, -336, -16, 0, 433, BRICK, world=True)
+    for a, c in ((0, 24), (76, 108)):
+        b(a, c, -16, 0, 0, 103, BRICK, world=True)
+        b(a, c, 0, 8, 0, 26, RUBBLE)
+        b(a, c, 0, 11, 26, 31, STONE)
+    b(0, 108, -16, 0, 103, 433, BRICK, world=True)
+    b(24, 76, -16, 9, 0, 4, ASHLAR)
+    b(24, 76, -16, -11, 4, 103, e.front(fit("metal/metaldoor028b", 256, 512), IRON))
+    for u in (21, 79):
+        b(u-3, u+3, 0, 5, 31, 103, ASHLAR)
+        b(u-4, u+4, 0, 8, 99, 103, STONE)
+    b(14, 86, 0, 11, 103, 110, STONE)
+    b(22, 78, 0, 3, 112, 140, e.front(fit("props/sign_trainstation02", 128, 64), STEEL))
+    b(15, 85, 0, 15, 141, 144, SEAM)
+    # The reader is tied to the street door. Light only the little screen,
+    # never the whole of the stone facing or the old mechanical latch.
+    b(3, 17, 0, 6, 47, 70, "metal/metalcombine001")
+    b(4, 16, 6, 7, 56, 68, e.front(fit("props/combine_display01b", 256, 256), IRON))
+    b(4, 16, 6, 9, 49, 54, IRON)
+    e.rainwater(96, 338)
+    # The fire stair has fewer, narrower lights than the office.
+    for z in (170, 293):
+        b(17, 83, 0, 2, z, z+100, e.front(fit(STATION+"002b"), STONE))
+        for l, r in ((10, 17), (83, 90)):
+            b(l, r, 0, 9, z, z+100, STONE)
+        b(8, 92, 0, 13, z-7, z, LIME)
+        b(8, 92, 0, 11, z+100, z+107, STONE)
+    b(0, 108, 0, 9, 145, 156, STONE)
+    b(0, 108, 0, 13, 156, 161, LIME)
+    b(0, 108, 0, 12, 409, 424, STONE)
+    b(0, 108, 0, 17, 424, 433, LIME)
+    e.pitch(0, 108, -329, 16, 433, 54, 44, SEAM)
+    # Carry the coping and the plinth around the corners. The slightly
+    # shorter caps stop just outside the archivolt at y=1025.
+    for sign, start in ((-1, 940), (1, 976)):
+        for z, h, projection, mat in ((0, 31, 6, RUBBLE), (31, 4, 8, STONE),
+                                     (180, 13, 7, STONE), (193, 6, 10, LIME),
+                                     (367, 15, 7, STONE), (382, 9, 10, LIME)):
+            a, c = sorted((992*sign, (992-projection)*sign))
+            m.trim((a, start, z), (c, STEP-22, z+h), mat)
+    m.finish()
+
 
 def streets(m):
     # Different frontage depths reveal the broken alignment of the old
@@ -394,8 +534,7 @@ def streets(m):
     # checkpoint already close the track ends. Backing walls here used
     # to cut straight through both houses and their corner courses.
     t((-2117, -983, WALK), (-1740, -980, 218), BRICK)
-    b((-1006, 950, WALK), (-992, NORTH, 279), BRICK)
-    b((992, 976, WALK), (1100, NORTH, 279), BRICK)
+    service_doors(m)
     b((-2400, 980, WALK), (-2180, NORTH, 315), BRICK)
     substation(m, LANE, WALK)
 

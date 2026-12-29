@@ -916,6 +916,70 @@ def sorting_frame(m):
             m.box((x, 16.6, 1.7), (9, 1.5, 2.2), IRON, .29)
             m.box((x, 17.42, 1.68), (6.8, .18, 1.43), "newsprint")
 
+def parcel_light(m):
+    """Deep two-leaf sash and cast fan grille of the baggage office.
+
+    The glazing bar is let into the sill at z=0. Both ends return into
+    the 22-unit masonry reveal. Match the twelve chords of the brick
+    vault above it at *all* lods, including the little half-round bead.
+    """
+    q = m.lod
+    m.section("outer frame")
+    for x in (-41.4, 41.4):
+        m.box((x, -4.2, 33), (4.45, 8, 66), WOOD, .51)
+    for h in (2.2, 65.65):
+        m.box((0, -5.5, h), (86, 9.7, 4.4), WOOD, .74)
+    # Timber casements. The two halves close against the centre stop.
+    m.box((0, -4, 33), (5.4, 7.7, 59), WOOD, .38)
+    m.box((0, -5.3, 40.2), (81, 5.5, 3.4), WOOD, .33)
+    for x in (-21.5, 21.5):
+        m.box((x, -3.4, 33), (2.5, 5.9, 59), WOOD, .38)
+    m.section("radial grille")
+    def arch(r, y):
+        return [(round(43*cos(t))+r*cos(t), y, 66+round(44*sin(t))+r*sin(t))
+                for t in arc(12, 0, pi)]
+    m.sweep(arch(-1.4, -4.5), clip_rect(8, 4.6, .6 if not q else 0), Y, IRON)
+    m.sweep(arch(.12, -21), clip_rect(3.6, 3.8, .58 if not q else 0), Y, IRON)
+    for x in (-42.55, 42.55):
+        m.box((x, -20.97, 32.9), (3.25, 3.58, 66.6), IRON, .64)
+    # The archivolt slopes back to the crown of the fanlight.
+    m.sweep([(11*cos(t), -7, 67+11*sin(t))
+             for t in arc((16, 10, 6)[q], 0, pi)], clip_rect(5, 2.9), Y)
+    for t in list(arc(6, 0, pi))[1:-1]:
+        m.beam((11*cos(t), -7, 67+11*sin(t)), (41*cos(t), -6, 66+42*sin(t)),
+               4, 2.4, Y, edge=.45)
+    if q == 2:
+        return
+    m.section("latch and guards")
+    # Exterior cage still has the lock and stops from the parcel cages.
+    for z in (7, 57):
+        m.box((0, -17, z), (86, 2.7, 2.65), IRON, .52)
+    for x in (-32, -11, 11, 32):
+        m.round((x, -19, .14), (x, -19, 66), .97, X, IRON, 9)
+        if not q:
+            for z in (7, 57):
+                m.turn((x, -19, z-2.2), [(0, 1.25), (.83, 1.95),
+                                           (3.57, 1.95), (4.4, 1.24)], EDGE, 8)
+    m.box((0, -18, 66), (86, 5.6, 4.5), IRON, .45)
+    m.turn((0, -20.65, 66), [(0, 4.35), (1.3, 4.35), (2.2, 3.75), (2.9, 2.2)],
+           EDGE, (16, 8)[q], axes=(X, Z, -Y))
+    if q:
+        return
+    m.section("drip and ears")
+    # Pressed drip mould, following the outer radius of the jointed stone.
+    path = [(round(53*cos(t)), -31.2, 66+round(54*sin(t))) for t in arc(12, 0, pi)]
+    m.sweep(path, clip_rect(2.8, 3.3, .48), Y, STONE)
+    for side in (-1, 1):
+        x = side*48
+        m.turn((x, -32.8, 0), [(0, 4.2), (2, 4.2), (5, 3.1),
+                              (6, 2.6), (54, 2.6), (57, 3.9), (59, 3.9)], STONE, 12)
+        for z in (9, 54):
+            m.box((side*36, -8.2, z), (9, 1.5, 3.15), IRON, .27)
+            m.round((side*40, -9.45, z-2.03), (side*40, -9.45, z+2.03), 1.15, X, EDGE)
+    m.box((0, -9.44, 21), (5.22, 2.2, 9), IRON, .67)
+    m.round((0, -10, 23), (0, -13.8, 23), 1.4, X, EDGE, 8)
+    m.round((0, -13.55, 23), (7.43, -13.55, 22.5), .86, Z, EDGE, 8)
+
 
 def create(folder, keys):
     bpy.ops.wm.read_factory_settings(use_empty=True)

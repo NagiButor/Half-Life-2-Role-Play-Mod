@@ -167,6 +167,33 @@ class Workshop(unittest.TestCase):
             self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
 
 
+    def test_cases_face_the_street_and_flank_the_public_hall(self):
+        m = District()
+        square.terminal(m)
+        sashes = [e for e in m.entities if foundry.path("parcel_light") in e]
+        self.assertEqual(len(sashes), 4)
+        for x in (-928, 928):
+            y = square.STEP
+            for z in (42, 230):
+                self.assertEqual(sum(f'"origin" "{x} {y} {z}"' in s for s in sashes), 1)
+            # Solid stops at the transom. No transparent seam between
+            # the rectangular panes and the radial grille.
+            self.assertIn((x-43, y, 106, x+43, y+2, 110), m._boxes)
+            for a, b, lo, c, d, hi in m._boxes:
+                if b <= y+70 < d and a <= x < c:
+                    self.assertFalse(lo < 80 < hi, "blind parcel room")
+        rack, = [e for e in m.entities if '/shelfunit01a.mdl"' in e]
+        self.assertIn('"angles" "0 180 0"', rack)
+        self.assertIn('"origin" "-928 1165 0"', rack)
+        flat = [e for e in m.entities if '/suitcase001a.mdl"' in e
+                and re.search(r'"angles" "0 -?\d+ 90"', e)]
+        self.assertEqual(len(flat), 4)
+        for e in flat:
+            u, v, z = map(float, re.search(r'"origin" "([^"]+)"', e)[1].split())
+            self.assertLess(abs(u+928)+16.7, 37.78)
+            self.assertLess(v+11.2, 1165+7.5)
+            self.assertIn(round(z-6.09, 2), (42.24, 59.81, 77.06))
+
     def test_post_office_fixtures_and_night_route(self):
         m = District()
         square.kiosk(m)
