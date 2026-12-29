@@ -147,7 +147,7 @@ def railhead(m):
         t((x-3, S, -66), (x+3, N, -64), IRON, 32)
     for section in range(S+8, N-9, 26):
         t((-1282, section, -80), (-1182, section+9, -74), TIMBER, 32)
-    t((-1160, S, 0), (-1137, N, 2), CURB, 32)
+    t((-1160, -2152, 0), (-1137, 2016, 2), CURB, 32)
     t((-1107, -2071, 0), (-1101, -572, .5), BAND, 32)
     for mat, h in ((CLIP, 195), (NPC_CLIP, 196)):
         t((-1304, -2240, -80), (-1160, 2036, h), mat)
@@ -161,7 +161,7 @@ def railhead(m):
         b((-1304, wall-24, -80), (-1160, wall, 124), BLACK, 32)
         for a, c in ((-1516, -1304), (-1160, -917)):
             mass(m, (a, start, 0), (c, end, 317), SOOT, GRANITE)
-        t((-1528, start, 315), (-907, end, 333), GRANITE, 32)
+        t((-1528, start, 317), (-907, end, 333), GRANITE, 32)
     for y in (-2072, -566):
         for x in (-1152, -976, -792):
             t((x-5, y-5, 0), (x+5, y+5, 121), STEEL)
@@ -227,13 +227,17 @@ def check_gate(m):
     for end in (-768, -384):
         facing = "west" if end == -768 else "east"
         sign = -1 if facing == "west" else 1
-        strip(m, end, -1411, facing, 1683, 18, 280, GRANITE, 14)
-        strip(m, end, -1411, facing, 1683, 5, 271, SOOT, 9)
-        for y, span in ((-1890, 700), (-876, 588)):
-            strip(m, end, y, facing, span, 30, 0, BASE, 13)
-            strip(m, end, y, facing, span+4, 6, 30, GRANITE, 16)
+        # The east elevation returns against the stores at y=-1872.
+        # Cut both the drip mould and the plinth at that brick return.
+        start, stop = (-2252.5 if sign < 0 else -1872), -569.5
+        strip(m, end, (start+stop)/2, facing, stop-start, 18, 280, GRANITE, 14)
+        strip(m, end, (start+stop)/2, facing, stop-start, 5, 271, SOOT, 9)
+        for a, b in ((-2240 if sign < 0 else -1872, -1540), (-1170, -582)):
+            strip(m, end, (a+b)/2, facing, b-a, 30, 0, BASE, 13)
+            strip(m, end, (a+b)/2, facing, b-a, 6, 30, GRANITE, 16)
         for y in (-2112, -1901, -1690, -1027, -851, -687):
-            mill_light(m, end, y, facing, 111, 134, 76, SOOT, glazed=True)
+            if y-69 >= start:
+                mill_light(m, end, y, facing, 111, 134, 76, SOOT, glazed=True)
         for y, d in ((-1540, 1), (-1170, -1)):
             strip(m, end, y-13*d, facing, 39, 204, 0, BRICK, 18)
             strip(m, end, y-13*d, facing, 47, 18, 144, GRANITE, 21)
@@ -289,7 +293,7 @@ def indicator(m, x, y, z, face):
     mat = fit("city27/rail/shed_clock", 512, 512)
     strip(m, x, y, face, 123, 123, z-61.5, sides(NAVY, **{face: mat}), 11, 8)
     key = "gw_clock_"+face
-    for end, size, radius, layer in (("_h", 31, 3.5, 14), ("_m", 49, 2, 17)):
+    for end, size, radius, layer in (("_h", 31, 3.5, 15), ("_m", 49, 2, 21)):
         u, v = x+dx*layer, y+dy*layer
         m.entity("func_brush", (u, v, z), targetname=key+end, solidity=1, disableshadows=1,
                  disableshadowdepth=1,
@@ -408,7 +412,7 @@ def tanks(m):
         stack(m, x, y, 744, 807, 36, 36, NAVY)
         stack(m, x, y, 807, 851, 49, 4, ZINC)
         for h in (108, 274, 454, 567):
-            r = 125 if h > 400 else 107
+            r = 125 if h > 400 else 113 if h < 180 else 108
             stack(m, x, y, h, h+8, r, r, IRON)
         for dx in (-45, 45):
             t((x+dx-4, y-111, 28), (x+dx+4, y-104, 428), STEEL)
@@ -1007,7 +1011,7 @@ def factor_office(m):
     mill_light(m, 2064, -1808, "west", 59, 188, 109, SOOT)
     mill_light(m, 1946, -1872, "north", 131, 105, 119, SOOT)
     t((1824, -1872, 231), (1844, -1858, 326), FIRE)
-    t((1834, -1873, 258), (2064, -1854, 273), GRANITE)
+    t((1834, -1872, 258), (2064, -1854, 273), GRANITE)
     # Braced iron observation bay. The lower edge clears the original
     # booth, the small canopy protects an otherwise exposed field desk.
     t((2002, -1740, 195), (2064, -1559, 211), BASE)

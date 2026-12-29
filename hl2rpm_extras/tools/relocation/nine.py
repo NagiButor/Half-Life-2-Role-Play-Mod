@@ -29,7 +29,7 @@ MESH = "metal/metalgrate013a"
 TREAD = "metal/metalfloor007a"
 OXIDE = "metal/metalwall032a"
 LAMP = (236, 183, 112)
-BANK, LOW, WATER, BED = -48, -176, -240, -296
+BANK, LOW, WATER, BED = -48, -176, -236, -296
 EDGE, BANK_EDGE, END = 320, 480, 2496
 NORTH, SOUTH = 1840, -1808
 BRIDGE, PIPE = 440, -1440
@@ -42,7 +42,8 @@ def segment(sign, a, b):
 def basin(m):
     b, t = m.structural, m.trim
     # One coplanar water surface. Only the upper face is water and the
-    # bed continues under the lower landing blocks.
+    # bed continues under the lower landing blocks. The waterline falls
+    # halfway up a riser, never on any of the granite treads.
     b((-END, SOUTH, BED-48), (END, NORTH, BED), sides(top=Surface("nature/gravelfloor001a", .33, .33)), 32)
     b((-END, -EDGE, BED), (END, EDGE, WATER), sides(top="nature/water_riverbed02"), 32)
     b((-END-24, SOUTH-24, 1232), (END+24, NORTH+24, 1256), SKY, 64)
@@ -65,12 +66,13 @@ def basin(m):
             b((1432, lo, BANK-12), (1576, lo+10, BANK), surface, 24)
         lo, hi = segment(sign, EDGE-4, EDGE+13)
         t((-2096, lo, LOW-18), (2096, hi, LOW+1), GRANITE)
-        lo, hi = segment(sign, BANK_EDGE-5, BANK_EDGE+23)
+        lo, hi = segment(sign, BANK_EDGE-5, BANK_EDGE)
+        lip0, lip1 = segment(sign, BANK_EDGE-7, BANK_EDGE+25)
         # The coping follows the upper bank. A break over the intake
         # leaves head room for the lintel over its door.
         for x0, x1 in ([(-2152, 1432), (1576, 2152)] if sign > 0 else [(-2152, 2152)]):
             t((x0, lo, BANK-26), (x1, hi, BANK-9), ASHLAR)
-            t((x0, lo-2, BANK-9), (x1, hi+2, BANK+1.5), STONE)
+            t((x0, lip0, BANK-9), (x1, lip1, BANK+1.5), STONE)
         lo, hi = segment(sign, 472, 480)
         for x0, x1 in ([(-2120, 1432), (1576, 2120)] if sign > 0 else [(-2120, 2120)]):
             t((x0, lo, LOW), (x1, hi, LOW+21), BASE)
@@ -143,7 +145,7 @@ def footbridge(m):
         m.lamp((x, 409*side, -89), WARM, 58, 185)
     for side in (-1, 1):
         r = x + side*99
-        t((r-5, -491, BANK-2), (r+5, 491, BANK+4), IRON)
+        t((r-5, -491, BANK), (r+5, 491, BANK+4), IRON)
         t((r-3, -494, BANK+42), (r+3, 494, BANK+46), STEEL)
         t((r-2, -490, BANK+4), (r+2, 490, BANK+42), CLIP)
         for i in range(-4, 5):
@@ -185,7 +187,7 @@ def walks(m):
         for i in range(4):
             x = start+(end-start)*i/3
             z = LOW + 128*i/3
-            u, v = segment(bank, 380, 386)
+            u, v = segment(bank, 378, 386)
             t((x-2, u, z-3), (x+2, v, z+4), IRON)
         # The player hull is 72 high. Without this continuous return a
         # shoulder against the wall catches the underside of the coping
@@ -197,9 +199,14 @@ def walks(m):
         t((a, y0, BANK-11), (c, y1, BANK), sides(IRON, top=TREAD))
         for x in (a+9, c-9):
             t((x-3, y0, LOW), (x+3, y1, BANK-11), IRON)
-        rail(m, "x", a+2, c-2, bank*381, BANK, posts=2, wood=False)
-        r = a if end == c else c
-        rail(m, "y", y0+4, y1-4, r, BANK, wood=False)
+        # Continue the top rail from the last stair post and turn it
+        # around a single corner stanchion. The return clears the coping.
+        r = a+3 if end == c else c-3
+        # Bed the corner post on a shoe, outside the stair stringer.
+        u, v = segment(bank, 378, 386)
+        t((r-3, u, BANK-9), (r+3, v, BANK), IRON)
+        rail(m, "x", end, r, bank*381, BANK+4, wood=False, shared_start=True)
+        rail(m, "y", bank*381, bank*468, r, BANK+4, wood=False, shared_start=True)
         # The warm lamp is visible from the water, even looking back
         # from underneath the road arch.
         m.prop(CITY+"light_domelight02_on", ((a+c)/2, bank*430, BANK-11), solid=0)
@@ -257,14 +264,14 @@ def pipe_walk(m):
             collar = [(x+dx+u*1.2, h+v*1.2) for u, v in octagon]
             m.detail.append(m.prism("xz", collar, y-4, y+4, STEEL, 16))
     for bank in (-1, 1):
-        a, c = segment(bank, 303, 321)
+        a, c = segment(bank, 303, 323)
         t((x-106, a, BED), (x-60, c, LOW+48), IRON)
         t((x-110, a-1, LOW+48), (x-56, c+1, LOW+53), ZINC)
     for r in (-56, 56):
         t((x+r-4, 202, LOW-5), (x+r+4, 213, LOW+213), STEEL)
     t((x-66, 195, LOW+212), (x+66, 219, LOW+224), IRON)
     for r in (-45, 45):
-        t((x+r-2, 207, -81), (x+r+2, 211, LOW+212), ZINC)
+        t((x+r-2, 212, -81), (x+r+2, 216, LOW+212), ZINC)
     m.prop(CITY+"light_cagelight02_on", (x, 219, 47), 90, solid=0)
     m.lamp((x, 242, 26), LAMP, 83, 245)
     m.finish()
@@ -308,7 +315,7 @@ def converter(m):
     for i in range(12):
         p, q = (arch_point(0, 78, 180, 66, j, 12) for j in (i, i+1))
         m.detail.append(m.prism("xz", (p, q, (q[0], 168), (p[0], 168)), y+22, 1690, CONC, 24))
-    t((-316, y-14, 168), (316, y+5, 181), CORNICE)
+    t((-316, y-14, 168), (316, y, 181), CORNICE)
     t((-318, y-17, 181), (318, y+6, 190), STONE)
     t((-180, 1673, BANK), (54, 1690, 106), sides(IRON, south=fit("metal/metaldoor032a")))
     t((-180, 1667, 106), (57, 1690, 127), IRON)
@@ -335,7 +342,7 @@ def converter(m):
         e.band(x-10, x+10, 0, 12, 189, 344, BRICK)
         e.band(x-14, x+14, 0, 18, 322, 337, CORNICE)
     e.band(-318, 318, -5, 19, 337, 349, ASHLAR)
-    e.band(-321, 321, -5, 24, 349, 357, STONE)
+    e.band(-321, 321, 0, 24, 349, 357, STONE)
     e.pitch(-320, 320, -503, 22, 357, 108, 175, COPPER, end=143)
     for x in (-83, 83):
         t((x-6, 1435, 434), (x+6, 1446, 551), STEEL)
@@ -453,7 +460,7 @@ def headworks(m):
     side.band(-6, 537, 0, 25, 296, 320, CORNICE)
     side.pipes(14, 316)
     annex.pipes(19, 262)
-    t((369, 1172, 336), (639, 1201, 353), STONE)
+    t((369, 1172, 336), (639, 1199, 353), STONE)
     t((369, 1193, 353), (388, 1661, 360), STEEL)
     enamel(m, "works", (496, 1187, 153), "south", 156, 156, thickness=12)
     for x in (395, 596):
@@ -470,9 +477,9 @@ def headworks(m):
         t((x-22, 464, LOW), (x+22, 481, LOW+72), BRICK)
         m.prop("props_pipes/valve001", (x, 455, LOW+2), solid=0)
     for x in (1446, 1562):
-        t((x-13, 467, LOW), (x+13, 490, -60), ASHLAR)
-    t((1475, 473, -65), (1533, 489, -60), STEEL)
-    t((1430, 461, -60), (1579, 489, BANK+1), STONE)
+        t((x-13, 467, LOW), (x+13, 489, -60), ASHLAR)
+    t((1475, 473, -65), (1533, 488, -60), STEEL)
+    t((1430, 461, -60), (1579, 480, BANK+1), STONE)
     portal(m, "nine", "grille", "south", narrow=True, distance=92)
     enamel(m, "intake", (1756, 470, -106), "south", 105, 25, thickness=10)
     m.prop(CITY+"light_cagelight02_on", (1566, 466, -80), -90, solid=0)
@@ -524,6 +531,8 @@ def landing_front(m):
             for u in (c-52, c, c+52):
                 d(u-26, u+26, 5, 11, 32, 124,
                   e.front(fitted_panel("glass/glasswindow026a"), IRON))
+            for u in (c-26, c+26):
+                d(u-1.75, u+1.75, 11, 15, 32, 124, IRON)
             d(c-81, c+81, 5, 18, 124, 129, ZINC)
             for u in (c-83, c+83):
                 d(u-5, u+5, 4, 19, 32, 149, CORNICE)

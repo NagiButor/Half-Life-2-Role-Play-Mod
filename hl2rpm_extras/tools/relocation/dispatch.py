@@ -95,7 +95,7 @@ def roof(m):
             for x0, z0, x1, z1 in ((0, 269, 161, 321), (161, 268, 161, 321),
                                    (161, 266, 252, 297), (87, 294, 87, 341)):
                 m.girder("xz", (s*x0, z0), (s*x1, z1), y-3, y+3, 5, STEEL)
-            t((s*161-11, y-5, 260), (s*161+11, y+5, 274), TRIM)
+            t((s*161-11, y-5, 260), (s*161+11, y+5, 277), TRIM)
         m.finish()
         if i >= 2:
             # The alternating stagger spreads wear on a pantograph. The
@@ -153,8 +153,10 @@ def trench(m):
     stairs(m, "y", -700, -856, -26, 26, PIT, 0, 12, CHECKER, square_ends=True)
     for s in (-1, 1):
         u = s*31
-        t((u-2, -856, 0), (u+2, 252, 2), STEEL)
-        t((u-4, -856, -6), (u+4, 252, 0), IRON)
+        # The flanges stand a unit proud of the screed, including at
+        # both stair landings. The narrower rail bears on the flange.
+        t((u-2, -856, 1), (u+2, 252, 2), STEEL)
+        t((u-4, -856, -6), (u+4, 252, 1), IRON)
         v = 42*s
         for a, c in ((172, 252), (-130, -21), (-337, -257), (-657, -565), (-856, -748)):
             t((v-5, a, 0), (v+5, c, 1), YELLOW, 8)
@@ -329,7 +331,7 @@ def galleries(m):
     t((176, -605, 243), (284, -581, 251), TIMBER)
     for y in (-666, -834):
         t((59, y-4, 257), (360, y+4, 264), TIMBER)
-    t((48, -587, 247), (164, -582, 259), NAVY)
+    t((52, -587, 247), (164, -582, 259), NAVY)
     enamel(m, "records", (110, -577, 217), "north", 102, 24, thickness=10)
     m.finish()
 
@@ -344,7 +346,7 @@ def booth(m):
     b((176, 487, 0), (360, 503, 37), PATINA)
     b((176, 487, 95), (360, 503, 133), PATINA)
     b((157, 253, 133), (360, 515, 144), sides(NAVY, bottom=CEILING))
-    t((155, 253, 137), (160, 517, 146), STEEL)
+    t((155, 251, 137), (160, 517, 146), STEEL)
     for x in (181, 324):
         t((x-6, 482, 34), (x+6, 507, 100), NAVY)
     for x in (187, 318):
@@ -525,15 +527,16 @@ def shed_walls(m):
     """
     from pump import main
     t = m.trim
+    # Land the change in height at the masonry pier above the bank.
     for s, side, ends in ((1, "west", (-362, -127, 122, 256, 511, 620, 869, 1056)),
-                          (-1, "east", (-944, -877, -628, -400, -127, 122, 371, 620, 869, 1056))):
+                          (-1, "east", (-944, -877, -628, -376, -127, 122, 371, 620, 869, 1056))):
         def band(a, b, y0, y1, z0, z1, mat):
             x0, x1 = sorted((s*(360-a), s*(360-b)))
             t((x0, y0, z0), (x1, y1, z1), mat)
         for a, c in zip(ends, ends[1:]):
             if s == 1 and a == 256:
                 continue
-            z = 32 if s == -1 and -400 <= a < 620 else 0
+            z = 32 if s == -1 and -376 <= a < 620 else 0
             face = sides(BASE, **{side: fit("plaster/plasterwall022c", repeats=2 if c-a>180 else 1)})
             band(0, 3, a, c, z, z+124, face)
             band(2, 6, a, c, z, z+11, BASE)

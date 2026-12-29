@@ -90,12 +90,12 @@ def stairs_and_galleries(m):
     stairs(m, "x", 496, 272, 144, 240, LOW, 0, 16, decking=TREAD,
            handrail=138, outer=True)
     # No handrail across either landing. Thin safety mesh at ankle height.
-    for y0, y1 in ((-510, -370), (-224, 123)):
+    for y0, y1 in ((-510, -375), (-221, 123)):
         rail(m, "y", y0, y1, 266, 0, posts=4, wood=False)
         t((264, y0, 0), (268, y1, 7), STEEL)
     for y in (-375, -221):
-        rail(m, "x", 47, 264, y, 0, posts=3, wood=False)
-        t((46, y-2, 0), (266, y+2, 7), STEEL)
+        rail(m, "x", 266, 48, y, 0, posts=3, wood=False, shared_start=True)
+        t((46, y-2, 0), (264, y+2, 7), STEEL)
     # A short bridge makes an inspection walk along the rear manifold.
     m.structural((272, 290, -16), (840, 440, 0), sides(IRON, top=TREAD))
     for x in (291, 526, 775):
@@ -104,7 +104,7 @@ def stairs_and_galleries(m):
         t((x-18, 272, -31), (x+18, 308, -16), TRIM)
         m.girder("yz", (294, -68), (345, -16), x-5, x+5, 7, STEEL)
     t((272, 283, -15), (841, 290, 8), IRON)
-    rail(m, "x", 273, 829, 289, 0, posts=7, wood=False)
+    rail(m, "x", 275, 811, 286, 0, posts=7, wood=False)
     rail(m, "y", 258, 282, 266, 0, wood=False)
     # The paint marks survive at the step noses under grime.
     for x0, x1, y0, y1, z in ((35, 46, -349, -244, 0), (259, 270, 141, 243, 0),
@@ -117,10 +117,11 @@ def truss(m):
     # A continuous overhead runway, trolley and hoisting hook above
     # the idle set. The diagonals clear the glass on both roof slopes.
     t = m.trim
-    for y in (-464, -210, 67, 302):
+    bays = (-464, -196, 67, 302)  # Keep the pedestal clear of the stair guard.
+    for y in bays:
         for x in (218, 826):
             t((x-9, y-13, 0), (x+9, y+13, 342), STEEL)
-            t((x-13, y-17, 1), (x+13, y+17, 37), BASE)
+            t((x-13, y-17, -1), (x+13, y+17, 37), BASE)
             if x > 500 and y < 290:
                 t((x-9, y-13, LOW), (x+9, y+13, 0), STEEL)
                 t((x-15, y-16, LOW), (x+15, y+16, LOW+25), BASE)
@@ -135,7 +136,7 @@ def truss(m):
     for x in (360, 743):
         t((x-8, -521, 269), (x+8, 440, 290), TRIM)
         t((x-12, -521, 266), (x+12, 440, 270), YELLOW)
-        for y in (-468, -214, 63, 298):
+        for y in (center-4 for center in bays):
             t((x-14, y-10, 267), (x+14, y+16, 296), STEEL)
     # Bridge crane parks over the forward bearing of set two.
     for y in (-119, -75):
