@@ -76,6 +76,12 @@ class SimulatorDialog(QDialog):
                 wdg.editingFinished.connect(self.read_state)
             else:
                 wdg.valueChanged.connect(self.read_state)
+        self.f_rep = QLineEdit()
+        if ctx.project.factions:
+            self.f_rep.setPlaceholderText(ctx.project.factions[0].id + "=3")
+            self.f_rep.setToolTip(", ".join(f.id for f in ctx.project.factions))
+            self.f_rep.editingFinished.connect(self.read_state)
+            sf.addRow("Фракции", self.f_rep)
         ll.addLayout(sf)
         ll.addWidget(QLabel("Квесты:"))
         self.qt = QTableWidget(0, 3)
@@ -142,12 +148,14 @@ class SimulatorDialog(QDialog):
         st.skills = {k: v for k, v in skills.items() if k not in stat_ids and k != "level"}
         st.level = skills.get("level", 1)
         st.items = self._pairs(self.f_items.text())
+        st.faction_rep = {k: logic.faction_score(v) for k, v in self._pairs(self.f_rep.text()).items() if k}
         st.hour = self.f_hour.value()
 
     def write_state(self):
         st = self.sim.state
         self.f_flags.setText(", ".join(sorted(st.flags)))
         self.f_vars.setText(", ".join("%s=%d" % kv for kv in sorted(st.vars.items())))
+        self.f_rep.setText(", ".join("%s=%d" % kv for kv in sorted(st.faction_rep.items())))
         sk = dict(st.skills)
         sk.update(st.stats)
         if st.level != 1:

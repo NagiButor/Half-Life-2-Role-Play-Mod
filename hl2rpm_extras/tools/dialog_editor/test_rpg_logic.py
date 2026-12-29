@@ -5,6 +5,35 @@ from pathlib import Path
 import tempfile
 
 
+class FactionReputation(unittest.TestCase):
+    def test_local_and_global_conditions_are_independent(self):
+        state = logic.SimState()
+        project = model.Project()
+        def score(**kw):
+            return dict(type="rep", **kw)
+        def can_pass(faction=""):
+            return logic.eval_conds([score(faction=faction, op=">=", value=3)], state)
+        logic.run_actions([score(faction="tenants", value=3)], state, project)
+        self.assertTrue(can_pass("tenants"))
+        self.assertFalse(can_pass("rail"))
+        self.assertFalse(can_pass())
+        logic.run_actions([score(value=5)], state, project)
+        self.assertTrue(can_pass())
+        self.assertFalse(can_pass("rail"))
+        logic.run_actions([score(faction="rail", value=3), score(faction="tenants", value=-4)], state, project)
+        self.assertTrue(can_pass("rail"))
+        self.assertFalse(can_pass("tenants"))
+        self.assertEqual(state.rep, 5)
+
+    def test_limits_are_applied_on_each_change_like_the_server(self):
+        state = logic.SimState()
+        logic.run_actions([dict(type="rep", faction=tag, value=v)
+                           for tag, v in (("rail", 120), ("rail", -3), ("watch", -220), ("watch", 1))],
+                          state, model.Project())
+        self.assertEqual(state.faction_rep, {"rail": 97, "watch": -99})
+        self.assertEqual(state.rep, 0)
+
+
 class ReturnedContainers(unittest.TestCase):
     def setUp(self):
         from dlgedit.rpgdata import ItemDef

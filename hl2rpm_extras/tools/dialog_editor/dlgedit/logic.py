@@ -521,6 +521,11 @@ def read_actions(blk, langs=("english",)):
 
 
 # --- the simulator: checking conditions against hand-set values -----------------------------
+def faction_score(value):
+    """Same bounds as RPMChar::AddFactionRep. Global reputation is separate."""
+    return min(100, max(-100, int(value)))
+
+
 class SimState:
     """What the dialog simulator (F5) assumes about the game."""
 
@@ -533,6 +538,7 @@ class SimState:
         self.stats = {}
         self.level = 1
         self.rep = 0
+        self.faction_rep = {}
         self.hour = 12.0
         self.day = 0
         self.weather = "clear"
@@ -588,7 +594,8 @@ def eval_cond(c, s, self_npc=""):
     elif t == "level":
         r = _cmp(op, s.level, v)
     elif t == "rep":
-        r = _cmp(op, s.rep, v)
+        faction = c.get("faction")
+        r = _cmp(op, s.faction_rep.get(faction, 0) if faction else s.rep, v)
     elif t == "perk":
         r = c.get("name") in getattr(s, "perks", set())
     elif t == "created":
@@ -710,7 +717,12 @@ def run_actions(actions, s, project=None, self_npc=""):
             st = s.quests.setdefault(a.get("quest"), ["inactive", 0])
             st[0] = "failed"
         elif t == "rep":
-            s.rep += int(a.get("value", 0) or 0)
+            amount = int(a.get("value", 0) or 0)
+            faction = a.get("faction")
+            if faction:
+                s.faction_rep[faction] = faction_score(s.faction_rep.get(faction, 0) + amount)
+            else:
+                s.rep += amount
         elif t == "hostile":
             s.hostile.add(a.get("target") or self_npc)
         elif t == "kill":

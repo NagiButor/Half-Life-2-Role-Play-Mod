@@ -832,11 +832,11 @@ class Transfer(unittest.TestCase):
         self.assertFalse(self.fire("sq_pair"))
         self.s.arrivals.add((west.MIRA, west.SQUARE))
         self.assertTrue(self.fire("sq_pass"))
-        rep = self.s.rep
+        rep = self.s.faction_rep.get(west.RESIDENTS, 0)
         self.assertTrue(self.fire("sq_pair"))
         self.assertFalse(self.fire("sq_amend"))
         self.assertFalse(self.fire("sq_pair"))
-        self.assertEqual(self.s.rep, rep + 2)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], rep + 2)
         self.assertFalse(self.fire("sq_cross"))
         self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
         self.s.npc_zones.add((west.MIRA, "sq_rail"))
@@ -862,7 +862,8 @@ class Transfer(unittest.TestCase):
         self.s.arrivals.add((west.MIRA, west.SQUARE))
         self.assertTrue(self.fire("sq_pass"))
         self.assertTrue(self.fire("sq_amend"))
-        self.assertEqual(self.s.rep, 3)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], 3)
+        self.assertEqual(self.s.rep, 0)
         self.s.map = west.STATION
         self.s.npc_zones.add((west.MIRA, "ws_hall"))
         self.assertFalse(self.fire("ws_recall"))

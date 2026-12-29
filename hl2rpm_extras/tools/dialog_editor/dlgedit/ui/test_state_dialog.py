@@ -47,6 +47,10 @@ def state_kv(st):
         b = root.add(key)
         for k, v in sorted(st.get(key, {}).items()):
             b.add(k, str(int(v)))
+    if st.get("faction_rep"):
+        block = root.add("faction_rep")
+        for name, score in sorted(st["faction_rep"].items()):
+            block.add(name, str(logic.faction_score(score)))
     if st.get("level"):
         root.add("level", str(int(st["level"])))
     if st.get("rep") is not None and st.get("rep") != 0:
@@ -138,6 +142,11 @@ class TestStateDialog(QDialog):
         row.addWidget(self.rep)
         row.addStretch(1)
         f.addRow("Уровень:", row)
+        self.faction_rep = QLineEdit(_fmt(st.get("faction_rep", {})))
+        if p.factions or st.get("faction_rep"):
+            self.faction_rep.setPlaceholderText((p.factions[0].id if p.factions else "id") + "=3")
+            self.faction_rep.setToolTip(", ".join(x.id for x in p.factions))
+            f.addRow("Репутация у фракций", self.faction_rep)
         trow = QHBoxLayout()
         self.hour_on = QCheckBox()
         self.hour = QDoubleSpinBox()
@@ -180,6 +189,7 @@ class TestStateDialog(QDialog):
         st["items"] = _pairs(self.items.text())
         st["level"] = self.level.value()
         st["rep"] = self.rep.value()
+        st["faction_rep"] = {k: logic.faction_score(v) for k, v in _pairs(self.faction_rep.text()).items() if k}
         st["hour"] = round(self.hour.value(), 2) if self.hour_on.isChecked() else None
         st["weather"] = self.weather.currentData() or ""
         p.test_state = st

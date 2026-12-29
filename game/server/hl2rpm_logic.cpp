@@ -1419,6 +1419,13 @@ public:
 			RPMState::Section( "player" )->SetInt( "created", 1 );	// the test starts without the creation window
 		if ( pKV->FindKey( "rep" ) )
 			QuestSystem().AddReputation( pPlayer, pKV->GetInt( "rep" ) - QuestSystem().GetReputation( pPlayer ) );
+		// The CK supplies absolute scores. Loading the test fixture twice
+		// must not grant standing twice or change the global score.
+		for ( KeyValues *f = ( k = pKV->FindKey( "faction_rep" ) ) ? k->GetFirstValue() : NULL; f; f = f->GetNextValue() )
+		{
+			const int score = clamp( f->GetInt(), -100, 100 );
+			RPMChar::AddFactionRep( pPlayer, f->GetName(), score - RPMChar::FactionRep( f->GetName() ) );
+		}
 		for ( KeyValues *it = ( k = pKV->FindKey( "items" ) ) ? k->GetFirstValue() : NULL; it; it = it->GetNextValue() )
 		{
 			int n = it->GetInt();
