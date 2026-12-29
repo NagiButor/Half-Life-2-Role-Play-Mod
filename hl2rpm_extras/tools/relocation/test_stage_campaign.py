@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from story import make_project
-from stage_campaign import check_gestures, check_graph, assemble, menu_startup, check_routes, preview_profile
+from stage_campaign import stage_dialogue, check_gestures, check_graph, assemble, menu_startup, check_routes, preview_profile
 from doorways import atlas
 from world.meridian_cells import manifest
 
@@ -58,6 +58,48 @@ class GestureTest(unittest.TestCase):
         self.vcd.write_text(self.scene.replace("param", "param2"), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "Missing gesture parameter"):
             check_gestures(self.story, None)
+
+
+class StagedVoiceTest(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.wave = Path("sound/dialogs/c27_zora/english/33.wav")
+        self.scene = Path("scenes/dialogs/c27_zora/english/33.vcd")
+        self.files = {path: self.root / path for path in (self.wave, self.scene)}
+        for file in self.files.values():
+            file.parent.mkdir(parents=True)
+        self.files[self.wave].write_bytes(b"first take")
+        self.line = ('  event speak "dialogs\\c27_zora\\english\\33.wav"\n'
+                     '  {\n    time 0 4.2\n    param "dialogs\\c27_zora\\english\\33.wav"\n  }\n'
+                     '  event gesture "nod"\n  {\n    param "hg_nod_right"\n  }\n')
+        self.files[self.scene].write_text(self.line, encoding="utf-8")
+
+    def test_updated_pcm_gets_a_new_source_cache_entry(self):
+        def bake():
+            result = stage_dialogue(self.files, self.root/"release")
+            name, = [k for k in result if k.suffix == ".wav"]
+            self.assertIs(result[name], self.files[self.wave])
+            text = result[self.scene].read_text(encoding="utf-8")
+            self.assertEqual(text, self.line.replace("33.wav", name.name))
+            self.assertEqual(self.files[self.scene].read_text(encoding="utf-8"), self.line)
+            self.assertNotIn(self.wave, result)
+            return name
+        first = bake()
+        self.assertEqual(first, bake())
+        self.files[self.wave].write_bytes(b"later take")
+        self.assertNotEqual(first, bake())
+
+    def test_reject_missing_or_wrong_speech(self):
+        with self.assertRaisesRegex(ValueError, "Missing dialogue take"):
+            stage_dialogue({self.scene: self.files[self.scene]}, self.root/"release")
+        with self.assertRaisesRegex(ValueError, "No speaker scene"):
+            stage_dialogue({self.wave: self.files[self.wave]}, self.root/"release")
+        for wrong in (self.line.replace("33.wav", "34.wav"), self.line + self.line, ""):
+            self.files[self.scene].write_text(wrong, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Wrong speaker audio"):
+                stage_dialogue(self.files, self.root/"release")
 
 
 class PlaythroughTest(unittest.TestCase):

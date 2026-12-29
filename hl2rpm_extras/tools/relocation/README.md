@@ -275,6 +275,20 @@ contact, blend timing and hand clearance.
 No game textures, models, or Valve recordings are part of the voice
 bank. Reserve the mixed files for local testing with the game.
 
+When the WAV under an existing name changes, Source can keep playing
+the old first samples and stop at the previous duration. On a mixed
+recording of Zora at Window Two the replacement lost part of both
+“He did” and “again”. In the preview each scene now calls the WAV by
+its dialogue number plus a fingerprint of the final game sound file.
+Identical files keep their names. Script paths, dialogue IDs, the
+editor project and its editable WAV files stay unchanged.
+
+For an update check, play the older line and exit normally. Stage a
+fresh mix, keep the test installation's sound cache and reload the same
+save. Compare both ends of the actual mixer output with the new take.
+Check that Zora still gestures, the menu closes on its own, and asking
+about the box twice gives credit only once.
+
 ## Narrative checks
 
 * Give Mira your transfer slip, ask Ivo about the duplicate number

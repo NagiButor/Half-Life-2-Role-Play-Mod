@@ -249,6 +249,47 @@ def preview_profile(contents, renderers):
     return updated
 
 
+def stage_dialogue(files, folder):
+    """Give mixed takes stable names until their actual data changes.
+
+    Source may reuse both the head samples and the size from sound.cache
+    when a replacement uses the same path. Preserve the Creation Kit's
+    canonical source paths and the scene IDs referenced by scripts/saves.
+    """
+    result = dict(files)
+    for wave, source in files.items():
+        if wave.match("scenes/dialogs/c27_*/*/*.vcd"):
+            expected = Path("sound") / wave.relative_to("scenes").with_suffix(".wav")
+            if expected not in files:
+                raise ValueError(f"Missing dialogue take for {wave}")
+        if not wave.match("sound/dialogs/c27_*/*/*.wav"):
+            continue
+        relative = wave.relative_to("sound")
+        scene = Path("scenes") / relative.with_suffix(".vcd")
+        if scene not in files:
+            raise ValueError(f"No speaker scene for {wave}")
+        take = wave.with_name(f"{wave.stem}_{sha(source.read_bytes())[:16]}.wav")
+        if take in result:
+            raise ValueError(f"Ambiguous dialogue audio {take}")
+        # The display name and the param of a Creation Kit speak event
+        # contain the same WAV. Reject a stale or mismatched export.
+        before = relative.as_posix().replace("/", "\\")
+        after = take.relative_to("sound").as_posix().replace("/", "\\")
+        text = files[scene].read_text(encoding="utf-8")
+        event = re.compile(r'(?im)^([ \t]*event[ \t]+speak[ \t]+)"[^"]+"'
+                           r'(\s*\{[^{}]*?^\s*param[ \t]+)"([^"]+)"')
+        matches = list(event.finditer(text))
+        if len(matches) != 1 or matches[0][3].replace("/", "\\").lower() != before.lower():
+            raise ValueError(f"Wrong speaker audio for {scene}")
+        text = event.sub(lambda m: f'{m[1]}"{after}"{m[2]}"{after}"', text)
+        target = folder / scene
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        result[scene] = target
+        result[take] = result.pop(wave)
+    return result
+
+
 def compile_pickups(sdk, mod, folder):
     """A portable item can be dropped outside its source map's pakfile."""
     game = folder / "hl2rpm"
@@ -284,6 +325,7 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         files.update(compile_pickups(sdk, mod, Path(tmp)/"objects"))
+        files = stage_dialogue(files, Path(tmp) / "voices")
         candidate = Path(tmp) / "preview"
         game = candidate / "hl2rpm"
         for folder in ("save", "cfg", "screenshots"):
@@ -292,6 +334,8 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
             dst = game / key
             dst.parent.mkdir(parents=True, exist_ok=True)
             expected = source.read_bytes()
+            if key.match("sound/dialogs/c27_*/*/*.wav") and not key.stem.endswith("_" + sha(expected)[:16]):
+                raise ValueError(f"Dialogue take changed during staging: {key}")
             if key == Path("cfg/valve.rc"):
                 expected = menu_startup(expected)
                 dst.write_bytes(expected)
