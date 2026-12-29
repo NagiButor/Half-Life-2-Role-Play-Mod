@@ -371,6 +371,8 @@ def designs():
     yield "rx_rooms", pointer("ROOMS", dark=True)
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
+    yield "return_glass", pointer("EMPTIES", dark=True)
+    yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
     yield "ledger", ledger()
     yield "time", departure_board()

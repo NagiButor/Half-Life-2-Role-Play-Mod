@@ -70,6 +70,18 @@ class Doors(unittest.TestCase):
         self.assertNotIn('rx_inner,Open', one("rx_current"))
         self.assertIn('rx_inner,Open', one("rx_clear"))
 
+    def test_returns_window_is_reachable_and_separate_from_the_shop_door(self):
+        street = MAPS["c27_square"]()
+        street.finish()
+        for name, kind, at in (("rx_slot", "func_button", "-1635 -1675 3"),
+                               ("rx_deposit", "func_brush", "-1635 -1673 -23")):
+            matched = [e for e in street.entities if f'"targetname" "{name}"' in e]
+            self.assertEqual(len(matched), 1)
+            self.assertIn(f'"classname" "{kind}"', matched[0])
+            self.assertIn(f'"origin" "{at}"', matched[0])
+        self.assertTrue(any('"origin" "-1412 -1484 24"' in e and '"env_cubemap"' in e
+                            for e in street.entities))
+
     def test_registered_square(self):
         g = atlas()
         link = g["links"]["d_westexit"]

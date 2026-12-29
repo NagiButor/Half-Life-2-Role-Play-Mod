@@ -55,8 +55,8 @@ class Comparison(unittest.TestCase):
             self.assertEqual(len(set(switches)), 6)
             for switch in switches:
                 self.assertEqual(text.count(f'"targetname" "{switch}"'), 1)
-            # Include the west wall of the ticket hall and its payphone recess.
-            self.assertEqual(text.count('"classname" "env_cubemap"'), 16)
+            # Include the ticket hall phones and both outer tram lane approaches.
+            self.assertEqual(text.count('"classname" "env_cubemap"'), 18)
 
 
 if __name__ == "__main__":

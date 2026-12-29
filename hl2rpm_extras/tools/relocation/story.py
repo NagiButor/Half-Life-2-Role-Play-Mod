@@ -25,6 +25,7 @@ CHEMIST = "c27_chemist"
 LIDA = "c27_lida"
 BARTA = "c27_barta"
 CASE = "c27_case"
+GLASS = "c27_vial_empty"
 KAREL = "c27_karel"
 TIBOR = "c27_tibor"
 ROSA = "c27_rosa"
@@ -1455,6 +1456,35 @@ def laundress(p):
     rosa.actor.shared_vitals = True
 
 
+def returns_window(p):
+    """The empty container exists only after a dose actually restored health."""
+    p.items.append(rpgdata.ItemDef(id="item_healthvial", category="aid", name=en("Health vial"),
+                   desc=en("Restores 10 health. Keep the empty glass for the chemist."),
+                   model="models/healthvial.mdl", value=5, weight=.2, heal=10, return_item=GLASS))
+    p.items.append(rpgdata.ItemDef(id=GLASS, base="generic", category="misc", name=en("Empty vial"),
+                   desc=en("The chemist on West Station Square returns one token per vial. "
+                           "Look for the blue plate by the drawer."),
+                   model="models/props_junk/garbage_glassbottle001a.mdl",
+                   value=0, weight=.04, stackable=True))
+    open_now = [is_set("rx_clinic"), is_set("rx_dead", False), is_set("rx_seized", False)]
+    closed = [{**is_set("rx_clinic", False), "or": True}, {**is_set("rx_dead"), "or": True}, is_set("rx_seized")]
+    # Reset both states explicitly. A previously open drawer can be saved
+    # in the square when the case is seized inside the dispensary.
+    event(p, "rx_take_glass", "map_enter", fire("rx_slot", "Unlock"), fire("rx_deposit", "Enable"),
+          where=SQUARE, needs=open_now, once=False)
+    event(p, "rx_slot_shut", "map_enter", fire("rx_slot", "Lock"), fire("rx_deposit", "Disable"),
+          where=SQUARE, needs=closed, once=False)
+    event(p, "rx_slot_bolt", "use", journal("The drawer is bolted from inside."),
+          where=SQUARE, target="rx_slot", needs=closed, once=False)
+    # Use events run in declaration order. Test empty hands before
+    # consuming the last vial to avoid showing two messages per press.
+    event(p, "rx_slot_price", "use", journal("One token for an empty medicine vial."),
+          where=SQUARE, target="rx_slot", needs=[*open_now, carrying(GLASS, False)], once=False)
+    event(p, "rx_refund", "use", take(GLASS), fire("rx_glass_sound", "PlaySound"),
+          action("money", value=1), where=SQUARE, target="rx_slot",
+          needs=[*open_now, carrying(GLASS)], once=False)
+
+
 def under_counter(p):
     """Two entrances to safety, and a separate decision about the stock."""
     q = model.Quest(CASE)
@@ -1719,6 +1749,7 @@ def make_project(game, *, create=True):
     returns_counter(p)
     laundress(p)
     under_counter(p)
+    returns_window(p)
     upstairs_neighbour(p)
     dispensary(p)
     districts(p)

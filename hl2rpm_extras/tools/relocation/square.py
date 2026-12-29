@@ -507,7 +507,9 @@ def setting(m):
              use_angles=1, angles="0 142 0", farz=9520, spawnflags=1)
     m.entity("env_tonemap_controller", (86, 785, 298), targetname="city_tone")
     for x, y, z in ((0, 904, 64), (210, 218, 32), (-179, -481, 33),
-                    (80, -1204, 37), (42, 278, 299)):
+                    (80, -1204, 37), (42, 278, 299),
+                    # The tram lanes pass two recessed shop fronts.
+                    (-1412, -1484, 24), (1350, -1384, 24)):
         m.entity("env_cubemap", (x, y, z), cubemapsize=0)
     m.entity("env_soundscape", (-22, -494, 61), soundscape="d1_trainstation.Plaza", radius=4200)
     skyline(m, city_north=-2208)

@@ -29,6 +29,44 @@ GLASS = "storefront_template/storefront_template001a"
 SHADE = "metal/metalshutters001a"
 
 
+def glass_drawer(face):
+    """Return slot in the last shutter bay, below the old after-hours window."""
+    m, b = face.m, face.band
+    # The public door is 110 units to the left. Keep its approach and
+    # sight line free even when the player is using the drawer.
+    b(721, 793, 16, 40, 0, 6, ASHLAR)
+    b(724, 790, 16, 37, 6, 31, NAVY)
+    b(719, 795, 12, 43, 31, 35, STONE)
+    b(724, 790, 6, 22, 35, 78, OAK, 8)
+    for edge in (724, 783):
+        b(edge, edge+7, 22, 38, 35, 73, IRON)
+    b(721, 793, 18, 40, 73, 78, STEEL)
+    b(719, 795, 8, 43, 78, 81, ZINC)
+    b(731, 783, 22, 37, 55, 73, NAVY)
+    b(731, 783, 22, 29, 35, 55, IRON)
+    face.sign("return_glass", 757, 39, 65, 48, 12, 2)
+
+    def slab(lo, hi, material):
+        a, c = face.p(*lo), face.p(*hi)
+        return m.brush(tuple(map(min, a, c)), tuple(map(max, a, c)), material, 8)
+
+    # A sliding steel face and an iron bar pulled back by a spring.
+    m.entity("func_button", face.p(757, 37, 45), targetname="rx_slot", spawnflags=3072,
+             movedir="0 270 0", speed=38, wait=.43, lip=7, sounds=3,
+             children=[slab((732, 30, 36), (782, 40, 54), STEEL),
+                       slab((739, 40, 42), (775, 45, 48), IRON)])
+    # When Barta is seeing patients quietly he still leaves CLOSED on the
+    # main shutter. The price enamel on the cabinet is the private signal.
+    m.entity("func_brush", face.p(757, 39, 19), targetname="rx_deposit",
+             StartDisabled=1, solidity=1,
+             children=[slab((733, 37, 13), (781, 40, 25),
+                            sides(NAVY, north=fit("city27/rail/refund", 512, 128)))])
+    m.entity("ambient_generic", face.p(757, 47, 41), targetname="rx_glass_sound",
+             message="physics/glass/glass_bottle_impact_hard1.wav",
+             health=5, pitch=93, radius=245, spawnflags=48)
+    m.node(*face.p(757, 92, 6))
+
+
 def street(face):
     """A shared plinth with two approaches to different halves of the same building."""
     m, b = face.m, face.band
@@ -70,6 +108,7 @@ def street(face):
         b(u, v, 16, 19, 0, 26, IRON)
         b(u, v, 16, 20, 100, 109, STEEL)
     face.sign("closed", 560, 9, 61, 47, 13)
+    glass_drawer(face)
     # The old projecting pharmacy sign is readable along both rails.
     # Its crossbar and chains are attached to the mullion beside the flats.
     b(287, 293, 12, 72, 135, 139, IRON)

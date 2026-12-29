@@ -909,6 +909,33 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.events["rx_manual_up"].actions[0]["target"], "rx_manual")
         self.assertFalse(self.fire("rx_empty"))
 
+    def test_glass_drawer_follows_the_clinic_and_takes_one(self):
+        vial = self.p.item("item_healthvial")
+        self.assertEqual(vial.return_item, west.GLASS)
+        self.assertTrue(self.p.item(west.GLASS).stackable)
+        self.assertLess(vial.value, 6)
+        self.s.map = west.SQUARE
+        self.s.items[west.GLASS] = 2
+        self.assertTrue(self.fire("rx_slot_shut"))
+        self.assertFalse(self.fire("rx_refund"))
+        self.s.flags.add("rx_clinic")
+        self.assertFalse(self.fire("rx_slot_shut"))
+        self.assertTrue(self.fire("rx_take_glass"))
+        self.assertFalse(self.fire("rx_slot_price"))
+        self.assertTrue(self.fire("rx_refund"))
+        self.assertEqual(self.s.items[west.GLASS], 1)
+        self.assertEqual(self.s.items["rpm_credits"], 1)
+        for lost in ("rx_dead", "rx_seized"):
+            self.s.flags.add(lost)
+            self.assertTrue(self.fire("rx_slot_shut"))
+            self.assertFalse(self.fire("rx_take_glass"))
+            self.assertFalse(self.fire("rx_refund"))
+            self.s.flags.remove(lost)
+        self.assertTrue(self.fire("rx_refund"))
+        self.assertFalse(self.fire("rx_refund"))
+        self.assertTrue(self.fire("rx_slot_price"))
+        self.assertEqual(self.s.items["rpm_credits"], 2)
+
     def test_shop_can_be_cleared_first(self):
         self.s.map = west.CHEMIST
         self.assertFalse(self.fire("rx_risk"))

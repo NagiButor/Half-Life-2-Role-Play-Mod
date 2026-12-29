@@ -329,6 +329,12 @@ simulate an arrival but the game must verify the route and clearance.
 * Send the case to Window Two, or split it with Medicine 35. Visit Zora,
   then save and reload. A spare vial should stay in your inventory.
   Repeat in reverse order by dressing her hand before the rescue.
+* Leave Barta the case. Buy one dose for six tokens. Try it at full
+  health, then after taking damage. A successful use returns an empty
+  vial. Take it through the front door to the enamel drawer on the
+  right as you face the shop. Each empty is worth one token. Repeat the
+  interaction with empty hands and after loading. Trigger a subsequent
+  search and check that the price plate is gone and the drawer bolted.
 * Turn in the delivery book. Compare the contents of the dispensary
   with and without an advance warning via the kiosk. A late call
   cannot restore stock after a search. Check both return doors and
@@ -438,4 +444,5 @@ simulate an arrival but the game must verify the route and clearance.
 The above lists are regression routes. A successful compilation does
 not imply the complete routes have been played. See [the room
 check](canal-check.md) and [dispatch checks](dispatch-check.md) for the
-tested routes.
+tested routes. See [the dispensary checks](chemist-check.md) for the
+rescue, use of supplies and return through West Station Square.
