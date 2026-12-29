@@ -213,7 +213,9 @@ public:
 			hText = WrapHeight( F_TEXT, w2, line2 );
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
 		int bx = cx - boxW / 2;
-		Plate( bx, top, boxW, boxH, (int)( ( decision ? 212 : 108 ) * a ), Sc( 7 ) );
+		// The key and verb are pale yellow, often over a sunlit shirt or
+		// a metal wagon. Keep a dark backing for ordinary interactions too.
+		Plate( bx, top, boxW, boxH, (int)( ( decision ? 212 : 198 ) * a ), Sc( 7 ) );
 
 		int y = top + Sc( 12 );
 		int x = cx - w1 / 2;
