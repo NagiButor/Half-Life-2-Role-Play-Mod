@@ -7,7 +7,7 @@
 //   -> WeatherRender_Clouds (screen-space volumetric clouds, temporal)
 //   -> composite (sky shader draws atmosphere + clouds + moon/stars;
 //                 WeatherRender_PostOpaque: wet surfaces, puddles, height fog)
-//   -> translucents -> WeatherRender_Rain (GPU rain streaks)
+//   -> translucents -> WeatherRender_Rain (after resolve for TAA)
 //   -> volumetrics (WeatherRender_SunShafts: shadow-map raymarched sun rays)
 //
 //=============================================================================//
@@ -70,7 +70,8 @@ bool ReadDeferredMapFog( DeferredMapFog_t &out );
 bool WeatherRender_UsesMapFog();
 bool WeatherRender_CanFusePostOpaque();
 void WeatherRender_PostOpaque( const CViewSetup &view );
-void WeatherRender_Rain( const CViewSetup &view );
+bool WeatherRender_DeferRain();
+void WeatherRender_Rain( bool resolved );
 // where the sun (or the moon) is in the main view this frame (screen uv, y down) and its
 // direction; false when it is behind the camera or there is no weather
 bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir );

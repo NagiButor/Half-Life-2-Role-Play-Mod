@@ -23,8 +23,8 @@ public:
 
 	void			ResetCascadeDelay();
 
-	void			ViewDrawSceneDeferred( const CViewSetup &view, int nClearFlags, view_id_t viewID,
-										   bool bDrawViewModel );
+	bool			ViewDrawSceneDeferred( const CViewSetup &view, int nClearFlags, view_id_t viewID,
+										   bool bDrawViewModel, bool temporal );
 
 	void			ViewDrawGBuffer( const CViewSetup &view, bool &bDrew3dSkybox, SkyboxVisibility_t &nSkyboxVisible,
 									 bool bDrawViewModel );

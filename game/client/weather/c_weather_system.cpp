@@ -440,8 +440,9 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 			m_flSkyWeightFrom = s_Arrival.skyWeightFrom;
 			m_flWetness = s_Arrival.wet;
 			m_flPuddles = s_Arrival.puddles;
-			Msg( "[meridian] weather wet=%.3f puddles=%.3f blend=%.2f/%.2f wind=%.1f,%.1f\n",
-				m_flWetness, m_flPuddles, s_Arrival.elapsed, m_flBlendDuration, m_vecCloudOffset.x, m_vecCloudOffset.y );
+			Msg( "[meridian] weather wet=%.3f puddles=%.3f blend=%.2f/%.2f cloud_offset=%.1f,%.1f wind_yaw=%.1f\n",
+				m_flWetness, m_flPuddles, s_Arrival.elapsed, m_flBlendDuration,
+				m_vecCloudOffset.x, m_vecCloudOffset.y, m_flWindYaw );
 			return;
 		}
 		if ( s_WeatherCell.active )
@@ -1306,4 +1307,6 @@ CON_COMMAND( cl_weather_state, "Print the current weather parameters" )
 	Msg( "  fog: density %.3f falloff %.2f skycol %.2f volumetric %.2f\n", p.flFogDensity, p.flFogHeightFalloff, p.flFogSkyColor, p.flVolumetricDensity );
 	Msg( "  rain %.2f wet %.2f (target %.2f) puddles %.2f lightning %.2f/min wind %.2f exposure %.2f\n",
 		p.flRain, pSys->GetWetness(), p.flWetness, pSys->GetPuddles(), p.flLightning, p.flWind, pSys->GetSkyExposure() );
+	const Vector2D wind = pSys->GetWindDir();
+	Msg( "  wind direction (xy) %.3f %.3f\n", wind.x, wind.y );
 }

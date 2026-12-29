@@ -11,18 +11,36 @@
 #include "shaderlib/cshader.h"
 class weather_rain_ps30_Static_Index
 {
+	unsigned int m_nRESOLVED : 2;
+#ifdef _DEBUG
+	bool m_bRESOLVED : 1;
+#endif	// _DEBUG
 public:
+	void SetRESOLVED( int i )
+	{
+		Assert( i >= 0 && i <= 1 );
+		m_nRESOLVED = i;
+#ifdef _DEBUG
+		m_bRESOLVED = true;
+#endif	// _DEBUG
+	}
+
 	weather_rain_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
+		m_nRESOLVED = 0;
+#ifdef _DEBUG
+		m_bRESOLVED = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bRESOLVED );
+		return ( 1 * m_nRESOLVED ) + 0;
 	}
 };
 
-#define shaderStaticTest_weather_rain_ps30 1
+#define shaderStaticTest_weather_rain_ps30 psh_forgot_to_set_static_RESOLVED
 
 
 class weather_rain_ps30_Dynamic_Index

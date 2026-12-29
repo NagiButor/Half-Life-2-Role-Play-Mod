@@ -6,12 +6,19 @@
 //
 //=============================================================================//
 
+// STATIC: "RESOLVED" "0..1"
+
 #include "common_vs_fxc.h"
 
 const float4 g_vecCamera		: register( SHADER_SPECIFIC_CONST_0 );	// xyz eye, w time
 const float4 g_vecRain			: register( SHADER_SPECIFIC_CONST_1 );	// x drops enabled (0..1), y box width, z box height, w fall speed
 const float4 g_vecWind			: register( SHADER_SPECIFIC_CONST_2 );	// xy slant, z streak length (s), w drop width
 const float4 g_vecRainDisp		: register( SHADER_SPECIFIC_CONST_3 );	// xyz integrated world drift (no curtime gust whipping!)
+
+#if RESOLVED
+const float4 g_vCameraUV[4] : register( SHADER_SPECIFIC_CONST_4 );
+const float4 g_vRaster : register( SHADER_SPECIFIC_CONST_8 );
+#endif
 
 struct VS_INPUT
 {
@@ -25,6 +32,10 @@ struct VS_OUTPUT
 	float4 vProjPos		: POSITION;
 	float2 vCorner		: TEXCOORD0;
 	float3 vWorldPos	: TEXCOORD1;
+
+#if RESOLVED
+	float3 vDepth      : TEXCOORD3;
+#endif
 	float2 vFade		: TEXCOORD2;	// x alpha, y brightness
 };
 
@@ -39,7 +50,6 @@ VS_OUTPUT main( const VS_INPUT In )
 		return Out;
 	}
 
-	const float time = g_vecCamera.w;
 	const float3 boxSize = float3( g_vecRain.y, g_vecRain.y, g_vecRain.z );
 	const float speed = g_vecRain.w * In.vRandom.z;
 
@@ -57,20 +67,27 @@ VS_OUTPUT main( const VS_INPUT In )
 	float3 axis = normalize( vel );
 	float3 side = normalize( cross( axis, toCam ) + float3( 1e-4, 0, 0 ) );
 
-	// streak = motion blur of a falling drop; far drops get at least ~1 pixel wide
-	// and fade instead, so they don't shimmer
-	float width = g_vecWind.w * In.vRandom.y;
-	// Bound angular width and shutter length close to the camera. A
-	// droplet centimetres from the eye must not span the whole screen.
-	width = min( width, dist * 0.0042 );
-	float minWidth = dist * 0.00185;
-	float widthFade = saturate( width / max( minWidth, 1e-3 ) );
-	width = max( width, minWidth );
-	float len = min( speed * g_vecWind.z * In.vRandom.y + 2.6, dist * 0.060 );
+	// Cover the reconstruction kernel, not just the physical drop.
+	// A one-pixel quad with a narrow Gaussian samples as a row of dots.
+	float optical = min( g_vecWind.w * In.vRandom.y, dist * 0.0040 );
+	float width = max( optical * 1.5, dist * 0.00445 );
+	float widthFade = saturate( optical / max( 0.43 * width, 1e-3 ) );
+	float len = min( speed * g_vecWind.z * In.vRandom.y * 1.55 + 3.3, dist * 0.052 );
 
 	float3 pos = p + side * ( In.vCorner.x - 0.5 ) * width + axis * ( In.vCorner.y - 0.5 ) * len;
 
+#if RESOLVED
+	// Post AA has a different viewport from the G-buffer. Project a
+	// stable streak in display space and test its depth on this frame's
+	// jittered raster. Preserve forward distance through interpolation.
+	float4 wp = float4( pos, 1.0 );
+	float z = dot( g_vCameraUV[3], wp );
+	float2 uv = float2( dot( g_vCameraUV[0], wp ), dot( g_vCameraUV[1], wp ) ) - 0.5 * g_vRaster.xy * z;
+	Out.vProjPos = float4( ( uv - 0.5 * z ) * float2( 2.0, -2.0 ) - float2( 1.0, -1.0 ) * g_vCameraUV[2].xy * z, 0.5 * z, z );
+	Out.vDepth = float3( uv - g_vCameraUV[2].zw * g_vRaster.xy * z, z );
+#else
 	Out.vProjPos = mul( float4( pos, 1 ), cViewProj );
+#endif
 	Out.vCorner = In.vCorner;
 	Out.vWorldPos = pos;
 

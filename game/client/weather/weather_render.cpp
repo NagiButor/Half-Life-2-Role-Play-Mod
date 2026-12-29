@@ -252,6 +252,7 @@ static ConVar r_deferred_map_fog_gain( "r_deferred_map_fog_gain", "1", 0,
 	"Linear intensity of authored fog in the deferred scene", true, 0, true, 8 );
 static IMaterial *g_pMatPost = NULL;
 static IMaterial *g_pMatRain = NULL;
+static IMaterial *s_pRainResolved = NULL;
 static IMaterial *g_pMatSunShafts = NULL;
 static IMaterial *s_ShaftColumns = NULL;
 static IMaterial *s_ShaftPass[3] = {};
@@ -461,6 +462,7 @@ static void EnsureWeatherMaterials()
 	}
 	g_pMatPost = CreateWeatherMaterial( "__hl2rpm_weather_post", "WEATHER_POST" );
 	g_pMatRain = CreateWeatherMaterial( "__hl2rpm_weather_rain", "WEATHER_RAIN" );
+	s_pRainResolved = CreateWeatherMaterial( "__meridian_rain_resolved", "WEATHER_RAIN", "$resolved", 1 );
 	g_pMatSunShafts = CreateWeatherMaterial( "__hl2rpm_volume_sun", "VOLUME_SUN" );
 	s_ShaftColumns = CreateWeatherMaterial( "__meridian_volume_sun", "VOLUME_SUN", "$layered", 1 );
 	for ( int i = 0; i < ARRAYSIZE( s_ShaftPass ); ++i )
@@ -2180,12 +2182,27 @@ void WeatherRender_PrepareRain()
 		rc->LoadIdentity();
 		rc->Bind( g_pMatRain );
 		g_pRainMesh->Draw( 0, 6 );
+		// Precache both the hardware-depth path and the display-size
+		// pass here. A switch to TAA during a storm should not compile it.
+		if ( !IsErrorMaterial( s_pRainResolved ) && GetDefRT_Depth() && !GetDefRT_Depth()->IsError() )
+		{
+			rc->Bind( s_pRainResolved );
+			g_pRainMesh->Draw( 0, 6 );
+		}
 		rc->PopMatrix();
 	}
 	rc->PopRenderTargetAndViewport();
 }
 
-void WeatherRender_Rain( const CViewSetup &view )
+static ConVar r_weather_rain_resolved( "r_weather_rain_resolved", "1", FCVAR_CHEAT, "Keep moving drops out of temporal history" );
+
+bool WeatherRender_DeferRain()
+{
+	return r_weather_rain_resolved.GetBool() && WeatherRender_WantsRain() && g_bRainMapValid &&
+		!IsErrorMaterial( s_pRainResolved ) && GetDefRT_Depth() && !GetDefRT_Depth()->IsError();
+}
+
+void WeatherRender_Rain( bool resolved )
 {
 	if ( !WeatherRender_WantsRain() || !g_pMatRain )
 		return;
@@ -2206,7 +2223,7 @@ void WeatherRender_Rain( const CViewSetup &view )
 	pRenderContext->PushMatrix();
 	pRenderContext->LoadIdentity();
 
-	pRenderContext->Bind( g_pMatRain );
+	pRenderContext->Bind( resolved ? s_pRainResolved : g_pMatRain );
 	// Sorted by flOrder. Don't submit thousands of hidden quads in drizzle.
 	g_pRainMesh->Draw( 0, dropCount * 6 );
 
@@ -3443,6 +3460,7 @@ public:
 		}
 		g_bPhase3MatsInit = false;
 		if ( g_pMatRain ) { g_pMatRain->DecrementReferenceCount(); g_pMatRain = NULL; }
+		if ( s_pRainResolved ) { s_pRainResolved->DecrementReferenceCount(); s_pRainResolved = NULL; }
 		if ( g_pMatSunShafts ) { g_pMatSunShafts->DecrementReferenceCount(); g_pMatSunShafts = NULL; }
 		if ( s_ShaftColumns ) { s_ShaftColumns->DecrementReferenceCount(); s_ShaftColumns = NULL; }
 		for ( IMaterial *&pass : s_ShaftPass )

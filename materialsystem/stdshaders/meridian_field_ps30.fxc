@@ -1,0 +1,90 @@
+// Refractive energy panes on the barricades. Work in scene-linear
+// space. The destination already contains the fogged opaque world.
+// DYNAMIC: "HAS_LOCAL_CUBEMAP" "0..1"
+
+#include "common_ps_fxc.h"
+#include "common_deferred_fxc.h"
+#include "hl2rpm_ibl_fxc.h"
+
+sampler sNormal : register( s0 );
+sampler sTint   : register( s1 );
+sampler sScene  : register( s2 );
+sampler sDepth  : register( s3 );
+sampler sSky    : register( s4 );
+
+#if HAS_LOCAL_CUBEMAP
+#include "deferred_local_probe_fxc.h"
+samplerCUBE sLocalCube : register( s7 );
+samplerCUBE sLocalCubeB : register( s8 );
+samplerCUBE sPreviousCube : register( s9 );
+samplerCUBE sPreviousCubeB : register( s10 );
+const float4 g_probeOrigin : register( c48 );
+const float4 g_probeMin : register( c49 );
+const float4 g_probeMax : register( c50 );
+const float4 g_probeOptions : register( c51 );
+const float4 g_prevOrigin : register( c52 );
+const float4 g_prevMin : register( c53 );
+const float4 g_prevMax : register( c54 );
+const float4 g_prevOptions : register( c55 );
+#endif
+
+const float4 g_Eye    : register( c0 ); // w: optical depth per unit
+const float4 g_Screen : register( c1 ); // scene texel, refraction range, amount
+const float4 g_Light  : register( c2 ); // sky, probe exposure, night, sun
+const float4 g_Row0   : register( c3 );
+const float4 g_Row1   : register( c4 );
+const float4 g_Reflect: register( c5 );
+const float4 g_Filter : register( c6 );
+const float4 g_Model  : register( c7 );
+
+float4 main( float2 st : TEXCOORD0, float3 world : TEXCOORD1, float4 normalZ : TEXCOORD2,
+	float2 pixel : VPOS ) : COLOR
+{
+	float4 uv1 = float4( st, 0, 1 );
+	float2 uv = float2( dot( uv1, g_Row0 ), dot( uv1, g_Row1 ) );
+	float4 ripple = tex2D( sNormal, uv );
+	float2 slope = 2.0 * ripple.xy - 1.0;
+	float3 tint = saturate( 2.0 * g_Filter.rgb * tex2D( sTint, uv ).rgb );
+	float3 toEye = g_Eye.xyz - world;
+	float dist = max( length( toEye ), 0.01 );
+	float3 V = toEye / dist;
+	float3 N = normalize( normalZ.xyz );
+	N *= dot( N, V ) < 0.0 ? -1.0 : 1.0;
+	float3 R = reflect( -V, normalize( N + float3( slope * 0.15, 0 ) ) );
+	float f = 1.0 - saturate( dot( V, N ) );
+	float fresnel = 0.075 + 0.58 * f * f * f * f * f;
+	float3 env = SampleSkyIBL_Spec( sSky, R, 0.17 ) * smoothstep( -0.14, 0.28, R.z ) * g_Light.x;
+#if HAS_LOCAL_CUBEMAP
+	float4 local = LocalReflection( world, R, 0.17, 1.0, sLocalCube, sLocalCubeB,
+		g_probeOrigin, g_probeMin, g_probeMax, g_probeOptions, g_Light.y, 0.78 );
+	[branch] if ( g_prevMax.w > 0.001 )
+		local += LocalReflection( world, R, 0.17, 1.0, sPreviousCube, sPreviousCubeB,
+			g_prevOrigin, g_prevMin, g_prevMax, g_prevOptions, g_Light.y, 0.78 );
+	env = env * ( 1.0 - saturate( local.a ) ) + local.rgb;
+#endif
+
+	// Fade the distortion before the last scene copy. A surface in front
+	// of the pane (or beyond the screen edge) cannot refract through it.
+	float nearby = 1.0 - smoothstep( 0.42, 1.0, dist / max( 1.0, g_Screen.z ) );
+	float blend = 0.0;
+	float3 behind = 0.0;
+	[branch] if ( nearby > 0.0 )
+	{
+		float2 screen = ( pixel + 0.5 ) * g_Screen.xy;
+		float edge = saturate( min( min( screen.x, screen.y ), min( 1 - screen.x, 1 - screen.y ) ) * 30.0 );
+		float2 warped = screen + slope * g_Screen.w * nearby * edge * ripple.a;
+		warped = clamp( warped, g_Screen.xy, 1.0 - g_Screen.xy );
+		float depth = tex2Dlod( sDepth, float4( warped, 0, 0 ) ).x;
+		float valid = ( depth < 0.1 || depth > normalZ.w + 0.5 ) ? 1.0 : 0.0;
+		behind = tex2Dlod( sScene, float4( warped, 0, 0 ) ).rgb * lerp( 1.0, tint, 0.63 );
+		blend = nearby * valid * 0.79;
+	}
+
+	// Transmit the destination at distance. Attenuate only the panel's
+	// own contribution so mist is never tinted a second time.
+	float exposure = exp2( -dist * g_Eye.w ) * g_Model.a;
+	float3 reflected = env * fresnel * g_Reflect.rgb * ( 0.55 + 0.45 * ripple.a );
+	float3 field = tint * ( 0.004 + 0.014 * g_Light.w );
+	float alpha = lerp( 0.11, 1.0, blend );
+	return float4( ( behind * blend + reflected + field ) * exposure, alpha * exposure );
+}

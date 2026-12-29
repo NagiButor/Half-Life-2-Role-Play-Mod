@@ -2720,6 +2720,17 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		return true;
 	}
 
+	// The tinted panes in Combine booths and roadblocks normally sample
+	// the tone-mapped framebuffer. They need the linear scene behind them.
+	if ( V_stristr( pShaderName, "Refract" ) && pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+		&& V_stristr( pMat->GetName(), "models/props_combine/com_shield" )
+		&& LoadedTextureName( pMat, "$normalmap" ) && LoadedTextureName( pMat, "$refracttinttexture" ) )
+	{
+		ShaderReplaceReplMat( "DEFERRED_FIELD", pMat );
+		++matCount;
+		return true;
+	}
+
 	// HL2RPM: stock Sprite ($nosrgb 1) -> linear-HDR DEFERRED_SPRITE
 	if ( ReplaceSpriteMaterialShader( pMat ) )
 		return true;

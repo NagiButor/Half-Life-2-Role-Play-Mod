@@ -413,3 +413,165 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 			Draw( false );
 	}
 END_SHADER
+
+// Stationary model shields keep their scrolling normal and filter. Do
+// not request a stock full-frame LDR copy for these mixed opaque props.
+#include "materialsystem/deferred_field.h"
+#include "meridian_field_ps30.inc"
+
+BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( NORMALMAP, SHADER_PARAM_TYPE_TEXTURE, "", "Field normal" )
+		SHADER_PARAM( DUDVMAP, SHADER_PARAM_TYPE_TEXTURE, "", "Animation frames" )
+		SHADER_PARAM( BUMPFRAME, SHADER_PARAM_TYPE_INTEGER, "0", "Normal frame" )
+		SHADER_PARAM( BUMPTRANSFORM, SHADER_PARAM_TYPE_MATRIX, "center .5 .5 scale 1 1 rotate 0 translate 0 0", "Field scroll" )
+		SHADER_PARAM( REFRACTTINTTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "Transmission filter" )
+		SHADER_PARAM( REFRACTTINT, SHADER_PARAM_TYPE_COLOR, "[1 1 1]", "Filter gain" )
+		SHADER_PARAM( REFRACTAMOUNT, SHADER_PARAM_TYPE_FLOAT, "0.05", "Refraction strength" )
+		SHADER_PARAM( ENVMAPTINT, SHADER_PARAM_TYPE_COLOR, "[.3 .3 .3]", "Reflection gain" )
+		SHADER_PARAM( FIELDSCENE, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_scene_half", "Fogged HDR" )
+	END_SHADER_PARAMS
+
+	SHADER_INIT_PARAMS()
+	{
+		SET_FLAGS( MATERIAL_VAR_MODEL );
+		SET_FLAGS( MATERIAL_VAR_TRANSLUCENT );
+		SET_FLAGS( MATERIAL_VAR_NOCULL );
+		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
+		if ( !params[FIELDSCENE]->IsDefined() )
+			params[FIELDSCENE]->SetStringValue( "_rt_hl2rpm_scene_half" );
+		if ( !params[REFRACTTINT]->IsDefined() )
+			params[REFRACTTINT]->SetVecValue( 1, 1, 1 );
+	}
+
+	SHADER_FALLBACK
+	{
+		if ( !GetDeferredExt()->IsDeferredLightingEnabled() )
+			return "Refract";
+		return 0;
+	}
+
+	SHADER_INIT
+	{
+		LoadBumpMap( NORMALMAP );
+		if ( params[DUDVMAP]->IsDefined() )
+			LoadTexture( DUDVMAP );
+		LoadTexture( REFRACTTINTTEXTURE, TEXTUREFLAGS_SRGB );
+		LoadTexture( FIELDSCENE );
+	}
+
+	HL2RPM_EXTENDED_DRAW
+	{
+		// only where the scene gets its colors: no field in the G-buffer or the shadow maps
+		const int iStage = pShaderAPI ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE )
+			: DEFERRED_RENDER_STAGE_INVALID;
+		if ( pShaderShadow == NULL &&
+			iStage != DEFERRED_RENDER_STAGE_COMPOSITION &&
+			iStage != DEFERRED_RENDER_STAGE_FORWARD_ONLY &&
+			iStage != DEFERRED_RENDER_STAGE_INVALID )
+		{
+			Draw( false );
+			return;
+		}
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( false );
+			pShaderShadow->EnableCulling( false );
+			pShaderShadow->EnableBlending( true );
+			pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
+			for ( int i = 0; i <= 10; ++i )
+			{
+				if ( i == 5 || i == 6 )
+					continue;
+				pShaderShadow->EnableTexture( (Sampler_t)i, true );
+				pShaderShadow->EnableSRGBRead( (Sampler_t)i, i == 1 );
+			}
+			int dim[] = { 2 };
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED, 1, dim, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, 0 );
+			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_field_ps30 );
+			SET_STATIC_PIXEL_SHADER( meridian_field_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+
+			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 ? 1 : 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
+			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
+
+			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+			const bool bSkybox = GetDeferredExt()->GetZScale() > 1.5f;
+			static ConVarRef localCubemap( "r_deferred_ibl_local_cubemap" );
+			const deferredLocalProbe_t &probe = GetDeferredExt()->GetLocalProbe();
+			const bool bLocal = !bSkybox && !GetDeferredExt()->IsReflectionView() && localCubemap.GetBool()
+				&& probe.pA && !probe.pA->IsError();
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_field_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER_COMBO( HAS_LOCAL_CUBEMAP, bLocal ? 1 : 0 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_field_ps30 );
+
+			BindTexture( SHADER_SAMPLER0, NORMALMAP, BUMPFRAME );
+			BindTexture( SHADER_SAMPLER1, REFRACTTINTTEXTURE );
+			const float range = pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE );
+			ITexture *depth = GetDeferredExt()->GetTexture_Depth();
+			const bool refract = range > 0 && iStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY && !bSkybox &&
+				!GetDeferredExt()->IsReflectionView() && depth && !depth->IsError() &&
+				params[FIELDSCENE]->IsTexture() && !params[FIELDSCENE]->GetTextureValue()->IsError();
+			if ( refract )
+			{
+				BindTexture( SHADER_SAMPLER2, FIELDSCENE );
+				BindTexture( SHADER_SAMPLER3, depth );
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_BLACK );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER3, TEXTURE_BLACK );
+			}
+			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
+			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
+			if ( bSkyIBL )
+				BindTexture( SHADER_SAMPLER4, pSkyIBL );
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+			if ( bLocal )
+			{
+				const deferredProbeSample_t &from = probe.previous;
+				BindTexture( SHADER_SAMPLER7, probe.pA );
+				BindTexture( SHADER_SAMPLER8, probe.pB ? probe.pB : probe.pA );
+				BindTexture( SHADER_SAMPLER9, from.pA ? from.pA : probe.pA );
+				BindTexture( SHADER_SAMPLER10, from.pB ? from.pB : probe.pA );
+				CommitDeferredProbe( pShaderAPI, 48, probe, 0 );
+				CommitDeferredProbe( pShaderAPI, 52, from, 0 );
+			}
+			const float exposure = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.05f, 1.35f ) : 0.75f;
+
+			float vEye[4] = { 0, 0, 0, 0 };
+			pShaderAPI->GetWorldSpaceCameraPosition( vEye );
+			const float zScale[4] = { GetDeferredExt()->GetZScale(), 0, 0, 0 };
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, vEye );
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, GetDeferredExt()->GetForwardBase() );
+			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, zScale );
+			vEye[3] = w.bEnabled ? Max( 0.0f, w.vecFogParams.x + w.vecSkyHorizon.w ) * 0.001442695f : 0.0f;
+			const float screen[4] = { refract ? 1.0f / depth->GetActualWidth() : 0.0f,
+				refract ? 1.0f / depth->GetActualHeight() : 0.0f, refract ? range : 0.0f,
+				clamp( params[REFRACTAMOUNT]->GetFloatValue(), 0.0f, 0.08f ) };
+			const float night = w.bEnabled ? clamp( w.vecSunColor.w, 0.0f, 1.0f ) : 0.0f;
+			const float gain[4] = { bSkyIBL ? 1.0f : 0.0f, exposure * 0.65f, night, 1.0f - night };
+			pShaderAPI->SetPixelShaderConstant( 0, vEye, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 1, screen, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 2, gain, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 3, params[BUMPTRANSFORM]->GetMatrixValue().Base(), 2, true );
+			SetPixelShaderConstant( 5, ENVMAPTINT );
+			SetPixelShaderConstantGammaToLinear( 6, REFRACTTINT );
+			SetModulationPixelShaderDynamicState_LinearColorSpace( 7 );
+		}
+		Draw();
+	}
+END_SHADER

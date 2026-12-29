@@ -14,6 +14,7 @@ static ConVar r_weather_rain_alpha( "r_weather_rain_alpha", "0.40", 0, "Rain str
 
 BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( RESOLVED, SHADER_PARAM_TYPE_INTEGER, "0", "Draw rain onto the resolved view" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -33,25 +34,30 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 
 	SHADER_DRAW
 	{
+		const bool bResolved = params[RESOLVED]->GetIntValue() != 0;
 		SHADOW_STATE
 		{
 			pShaderShadow->SetDefaultState();
-			pShaderShadow->EnableDepthTest( true );
+			pShaderShadow->EnableDepthTest( !bResolved );
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableAlphaWrites( false );
 			pShaderShadow->EnableCulling( false );
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER0 );
+			if ( bResolved )
+				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 
 			int nTexCoordDims[2] = { 2, 4 };
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 2, nTexCoordDims, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( weather_rain_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( RESOLVED, bResolved );
 			SET_STATIC_VERTEX_SHADER( weather_rain_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( weather_rain_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( RESOLVED, bResolved );
 			SET_STATIC_PIXEL_SHADER( weather_rain_ps30 );
 
 			pShaderShadow->EnableSRGBWrite( true );
@@ -108,6 +114,14 @@ BEGIN_VS_SHADER( WEATHER_RAIN, "" )
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_1, vRain, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_2, vWind, 1, true );
 			pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, vDisp, 1, true );
+
+			if ( bResolved )
+			{
+				const taaData_t &taa = GetDeferredExt()->GetTAAData();
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_4, taa.matCurW2S.Base(), 4, true );
+				pShaderAPI->SetVertexShaderConstant( VERTEX_SHADER_SHADER_SPECIFIC_CONST_8, taa.vecParams1.Base(), 1, true );
+				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			}
 
 			// pixel constants
 			pShaderAPI->SetPixelShaderConstant( 0, w.matRainMap.Base(), 3, true );

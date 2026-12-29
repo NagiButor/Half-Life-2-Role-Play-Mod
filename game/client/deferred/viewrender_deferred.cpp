@@ -8,6 +8,7 @@
 #include "renderparm.h"
 #include "deferred/deferred_render_stage.h"
 #include "materialsystem/deferred_coverage.h"
+#include "materialsystem/deferred_field.h"
 #include "viewdebug.h"
 #include "glow_overlay.h"
 #include "c_effects.h"
@@ -2262,6 +2263,7 @@ enum StudioModelMatFlags_e
 	MODEL_MAT_IS_FORCE_OPAQUE      = ( 1 << 2 ),
 	MODEL_MAT_IS_IGNOREZ           = ( 1 << 3 ),
 	MODEL_MAT_ALL_EXPLICIT_CLOUD   = ( 1 << 4 ),
+	MODEL_MAT_HAS_FIELD            = ( 1 << 5 ),
 };
 
 static CUtlMap< const model_t *, uint8 > s_StudioModelMatCache( DefLessFunc( const model_t * ) );
@@ -2381,6 +2383,8 @@ static uint8 ClassifyStudioModelMaterials( const model_t *pModel, bool bAllowUnr
 					continue;
 				}
 			}
+			if ( bDeferred && !V_stricmp( pszShader, "DEFERRED_FIELD" ) )
+				uFlags |= MODEL_MAT_HAS_FIELD;
 			if ( bDeferred && !pMat->IsTranslucent() )
 			{
 				uFlags |= MODEL_MAT_HAS_OPAQUE_DEFERRED;
@@ -4311,6 +4315,35 @@ void CMainForwardViewDeferred::DrawHeldRopes()
 		EnableWorldFog();
 }
 
+static bool CopySceneToSceneHalf( const CViewSetup &view, bool bCommitAsSceneCopy );
+
+// Refract only nearby, visible panels. The existing half-size FP16 buffer
+// becomes available after opaque lighting, weather and water subviews.
+static bool PrepareFieldScene( const CViewSetup &view, CClientRenderablesList *list )
+{
+	if ( !list || !DeferredHDRScene_IsActive() || view.x || view.y || building_cubemaps.GetBool() )
+		return false;
+	const float range = 880.0f;
+	const int n = list->m_RenderGroupCounts[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
+	for ( int i = 0; i < n; ++i )
+	{
+		IClientRenderable *r = list->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ][i].m_pRenderable;
+		const model_t *model = r ? r->GetModel() : NULL;
+		if ( !model || !( ClassifyStudioModelMaterials( model ) & MODEL_MAT_HAS_FIELD ) )
+			continue;
+		Vector lo, hi;
+		r->GetRenderBoundsWorldspace( lo, hi );
+		if ( CalcSqrDistanceToAABB( lo, hi, view.origin ) >= range * range )
+			continue;
+		if ( !CopySceneToSceneHalf( view, false ) )
+			return false;
+		CMatRenderContextPtr rc( materials );
+		rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, range );
+		return true;
+	}
+	return false;
+}
+
 void CMainForwardViewDeferred::Draw()
 {
 	VPROF( "CMainForwardViewDeferred::Draw" );
@@ -4392,8 +4425,14 @@ void CMainForwardViewDeferred::Draw()
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
 	{
 		GPUPROF_SCOPE_IF( "tail_alpha", profile );
+		const bool field = m_bRenderablesListBuilt && !bEyeUnderWater && PrepareFieldScene( *this, m_pRenderablesList );
 		DrawTranslucentRenderables( false, false );
 		DrawNoZBufferTranslucentRenderables();
+		if ( field )
+		{
+			CMatRenderContextPtr rc( materials );
+			rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, 0.0f );
+		}
 	}
 	else
 	{
@@ -5422,7 +5461,7 @@ static bool CanCombineReflections( view_id_t id, const deferredLocalProbe_t &pro
 	return sky && !sky->IsError();
 }
 
-void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nClearFlags, view_id_t viewID, bool bDrawViewModel )
+bool CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nClearFlags, view_id_t viewID, bool bDrawViewModel, bool temporal )
 {
 	VPROF( "CViewRender::ViewDrawScene" );
 
@@ -5531,11 +5570,13 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 
 	// Weather sprites live in air. Test this view's eye, including spectator and
 	// third-person cameras, rather than the local player's water level.
+	const bool deferRain = !bSubmerged && temporal && WeatherRender_DeferRain();
 	if ( !bSubmerged )
 	{
 		DrawPrecipitation();
 		WeatherRender_Lightning( view );
-		WeatherRender_Rain( view );
+		if ( !deferRain )
+			WeatherRender_Rain( false );
 	}
 
 	// Make sure sound doesn't stutter
@@ -5559,6 +5600,7 @@ void CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 	// Set int rendering parameters back to defaults
 	CMatRenderContextPtr pRenderContext( materials );
 	pRenderContext->SetIntRenderingParameter( INT_RENDERPARM_ENABLE_FIXED_LIGHTING, 0 );
+	return deferRain;
 }
 
 void CDeferredViewRender::ViewDrawGBuffer( const CViewSetup &view, bool &bDrew3dSkybox, SkyboxVisibility_t &nSkyboxVisible,
@@ -8628,7 +8670,7 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		pRC->SetIntRenderingParameter( INT_RENDERPARM_DEFERRED_COVERAGE, coveragePhase );
 	}
 	DeferredMotion_Enable( bWantTAA );
-	ViewDrawSceneDeferred( worldView, nClearFlags, VIEW_MAIN, whatToDraw & RENDERVIEW_DRAWVIEWMODEL );
+	const bool deferRain = ViewDrawSceneDeferred( worldView, nClearFlags, VIEW_MAIN, whatToDraw & RENDERVIEW_DRAWVIEWMODEL, bWantTAA );
 	DeferredMotion_Enable( false );
 	if ( coveragePhase )
 	{
@@ -8826,6 +8868,14 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 		bRanSMAA = bSMAA && DeferredPostFX_DrawSMAA( postView, pDirectFXAASource );
 		if ( !bRanSMAA )
 			DrawDeferredFXAA( postView, bFXAA || bSMAA, pDirectFXAASource );
+	}
+
+	// The resolved HDR target is next frame's history. Draw on the
+	// display surface after the final AA pass, before overlays and HUD.
+	if ( deferRain && bTAARan )
+	{
+		GPUPROF_SCOPE( "rain" );
+		WeatherRender_Rain( true );
 	}
 
 	if ( bProfFrame && !saveRenderTarget && worldView.m_eStereoEye == STEREO_EYE_MONO && !building_cubemaps.GetBool() )

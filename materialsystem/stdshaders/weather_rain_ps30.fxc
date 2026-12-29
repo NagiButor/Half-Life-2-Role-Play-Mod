@@ -5,6 +5,8 @@
 //
 //=============================================================================//
 
+// STATIC: "RESOLVED" "0..1"
+
 #include "common_ps_fxc.h"
 
 sampler sRainMap				: register( s0 );	// hardware depth compare
@@ -16,10 +18,17 @@ const float4 g_vecSkyZenith		: register( c5 );
 const float4 g_vecLight			: register( c6 );	// rgb light color, w lightning flash
 const float4 g_vecAlpha			: register( c7 );	// x alpha scale
 
+#if RESOLVED
+sampler sSceneDepth : register( s1 );
+#endif
+
 struct PS_INPUT
 {
 	float2 vCorner		: TEXCOORD0;
 	float3 vWorldPos	: TEXCOORD1;
+#if RESOLVED
+	float3 vDepth      : TEXCOORD3;
+#endif
 	float2 vFade		: TEXCOORD2;
 };
 
@@ -33,12 +42,21 @@ float4 main( const PS_INPUT In ) : COLOR
 	float covered = saturate( ( 1.0 - max( edge.x, edge.y ) ) * 16.0 );
 	float exposed = tex2Dlod( sRainMap, float4( uvz.xy, uvz.z + g_vecRainMap.x * 0.12, 0.0 ) ).x;
 	float visibility = g_vecRainMap.w * covered * smoothstep( 0.42, 0.90, exposed );
+#if RESOLVED
+	float z = max( In.vDepth.z, 1e-3 );
+	float depth = tex2Dlod( sSceneDepth, float4( In.vDepth.xy / z, 0, 0 ) ).x;
+	// Zero denotes sky. Stop at opaque geometry including the viewmodel.
+	visibility *= depth <= 0.1 ? 1.0 : saturate( ( depth - z ) * 0.5 );
+#endif
 	clip( visibility - 0.01 );
 
-	// Phase 6: Fine, sharp, translucent refractive rain streaks (bright falling droplet head at along->1, tapered top tail at along->0)
-	float across = ( In.vCorner.x - 0.5 ) * 2.0;
-	float along = In.vCorner.y;
-	float profile = exp2( -across * across * ( 7.5 * 1.44269504 ) ) * smoothstep( 0.0, 0.45, along ) * smoothstep( 1.0, 0.80, along );
+	// Smooth the footprint across a pixel. Preserve the bright lower
+	// end, then taper both ends before the edge of the rasterized quad.
+	float across = In.vCorner.x * 2.0 - 1.0;
+	float along = saturate( In.vCorner.y );
+	float crossSection = saturate( 1.0 - across * across );
+	float profile = crossSection * crossSection * crossSection *
+		smoothstep( 0.0, 0.67, along ) * smoothstep( 0.0, 0.16, 1.0 - along );
 
 	float3 color = ( g_vecSkyHorizon.rgb * 0.62 + g_vecSkyZenith.rgb * 0.30 + g_vecLight.rgb * 0.08 ) * ( 0.65 + 0.55 * In.vFade.y );
 	color += float3( 0.78, 0.85, 1.0 ) * g_vecLight.w * 1.4;
