@@ -5,6 +5,40 @@ from pathlib import Path
 import tempfile
 
 
+class ReturnedContainers(unittest.TestCase):
+    def setUp(self):
+        from dlgedit.rpgdata import ItemDef
+        self.p = model.Project()
+        self.glass = ItemDef(id="used_glass", base="generic", category="misc", stackable=True)
+        self.dose = ItemDef(id="item_healthvial", category="aid", heal=10, return_item="used_glass")
+        self.p.items = [self.dose, self.glass]
+
+    def test_round_trip(self):
+        from dlgedit import rpg_export
+        self.assertFalse(validate.validate_logic(self.p))
+        self.assertNotIn("return_item", self.glass.to_dict())
+        self.assertEqual(self.dose.to_dict()["return_item"], "used_glass")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "scripts/rpg/items.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(rpg_export.items_kv(self.p)), encoding="utf-8")
+            copy = model.Project()
+            rpg_export.import_rpg(copy, tmp, [])
+            self.assertEqual(copy.item(self.dose.id).return_item, self.glass.id)
+            self.assertFalse(copy.item(self.glass.id).return_item)
+
+    def test_reject_invalid_payment(self):
+        for obj, field, value in ((self.dose, "return_item", self.dose.id),
+                                  (self.dose, "return_item", "missing"),
+                                  (self.dose, "heal", 0), (self.dose, "category", "weapon"),
+                                  (self.glass, "quest", True), (self.glass, "base", "currency"),
+                                  (self.glass, "heal", 10)):
+            old = getattr(obj, field)
+            setattr(obj, field, value)
+            self.assertIn("error", {p.severity for p in validate.validate_logic(self.p)}, (field, value))
+            setattr(obj, field, old)
+
+
 class ActorPosition(unittest.TestCase):
     def setUp(self):
         self.state = logic.SimState()

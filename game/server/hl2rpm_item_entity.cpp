@@ -8,6 +8,7 @@
 #include "cbase.h"
 #include "hl2rpm_items.h"
 #include "inventory_system.h"
+#include "KeyValues.h"
 #include "player.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -116,25 +117,51 @@ CBaseEntity *RPMItem_SpawnInWorld( const char *id, int count, const Vector &pos,
 // Returns true if the item was handled here (the caller only refreshes the inventory).
 bool RPMItem_Use( CBasePlayer *pPlayer, const char *id )
 {
+	if ( !pPlayer || !id || !id[0] )
+		return false;
 	const RPMItemDef_t *d = RPMItems::Find( id );
-	if ( !d || !pPlayer )
+	// Native kits/vials otherwise leave the inventory and spawn on the
+	// floor when the player cannot absorb them. Keep their difficulty
+	// settings and touch logic unless the campaign configures a return.
+	const char *empty = d && d->pKV ? d->pKV->GetString( "return_item", "" ) : "";
+	const bool databaseHeal = d && d->heal > 0 && ( d->base[0] || !Q_stricmp( d->category, "food" ) ||
+		( *empty && !Q_stricmp( d->category, "aid" ) ) );
+	const bool stockHeal = !Q_stricmp( id, "item_healthkit" ) || !Q_stricmp( id, "item_healthvial" );
+	if ( ( databaseHeal || stockHeal ) && pPlayer->GetHealth() >= pPlayer->GetMaxHealth() )
+	{
+		engine->ClientCommand( pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"\"\n",
+			!Q_stricmp( RPMItems::Language(), "russian" ) ? "Вы и так здоровы" : "You are already healthy" );
+		return true;
+	}
+	if ( !d )
 		return false;
 	if ( !Q_stricmp( d->base, "note" ) || !Q_stricmp( d->category, "note" ) )
 	{
 		engine->ClientCommand( pPlayer->edict(), "rpm_note_open \"%s\"\n", id );
 		return true;
 	}
-	if ( d->heal > 0 && ( d->base[0] || !Q_stricmp( d->category, "food" ) ) )
+	if ( databaseHeal )
 	{
-		if ( pPlayer->GetHealth() >= pPlayer->GetMaxHealth() )
+		const RPMItemDef_t *container = *empty ? RPMItems::Find( empty ) : NULL;
+		if ( *empty && ( !container || container == d || Q_stricmp( container->base, "generic" ) ||
+			container->heal != 0 || container->quest ) )
 		{
-			engine->ClientCommand( pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"\"\n",
-				!Q_stricmp( RPMItems::Language(), "russian" ) ? "Вы и так здоровы" : "You are already healthy" );
+			Warning( "Invalid return item '%s' for '%s'\n", empty, id );
 			return true;
 		}
-		if ( InventorySystem::RemoveItemFromPlayer( pPlayer, id ) == -1 )
+		// RemoveItemFromPlayer erases the entire slot, including any other portions.
+		if ( !pPlayer->IsAlive() || InventorySystem::TakeItems( pPlayer, id, 1 ) != 1 )
 			return true;
-		pPlayer->TakeHealth( d->heal, DMG_GENERIC );
+		if ( !pPlayer->TakeHealth( d->heal, DMG_GENERIC ) )
+		{
+			InventorySystem::AddItemToPlayer( pPlayer, id );
+			return true;
+		}
+		if ( container )
+		{
+			InventorySystem::AddItemToPlayer( pPlayer, container->id );
+			InventorySystem::NotifyPlayerReward( pPlayer, container->id, 1 );
+		}
 		pPlayer->EmitSound( "HealthVial.Touch" );
 		return true;
 	}

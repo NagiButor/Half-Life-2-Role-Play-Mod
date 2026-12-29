@@ -258,6 +258,17 @@ def item_page(insp, iid):
         hs = _num_spin(it.heal, 0, 1000)
         hs.valueChanged.connect(lambda v: (setattr(it, "heal", int(v)), ch()))
         f.addRow("Лечит:", hs)
+    if it.category in ("aid", "food") or it.return_item:
+        options = [("", "Без тары")]
+        for obj in p.items:
+            if obj is not it and obj.base == "generic" and not obj.quest and obj.heal == 0:
+                options.append((obj.id, obj.label(p.base_language, p.base_language) or obj.id))
+        if it.return_item not in dict(options):
+            options.append((it.return_item, it.return_item))
+        returned = combo(options, it.return_item)
+        returned.setToolTip("После успешного лечения игрок получает одну единицу выбранного предмета.")
+        returned.currentIndexChanged.connect(lambda _: (setattr(it, "return_item", returned.currentData()), ch()))
+        f.addRow("Пустая тара", returned)
     st = QCheckBox("Складывается в одну ячейку (деньги, расходники)")
     st.setChecked(it.stackable)
     st.toggled.connect(lambda v: (setattr(it, "stackable", bool(v)), ch()))

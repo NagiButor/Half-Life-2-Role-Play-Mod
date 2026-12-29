@@ -7,7 +7,7 @@ ITEM_FIELDS = [
     ("id", "str", ""), ("base", "str", ""), ("category", "str", "misc"),
     ("name", "text", None), ("desc", "text", None), ("text", "text", None),
     ("model", "str", ""), ("weight", "float", -1.0), ("value", "int", 0), ("heal", "int", 0),
-    ("stackable", "bool", False), ("quest", "bool", False),
+    ("return_item", "str", ""), ("stackable", "bool", False), ("quest", "bool", False),
     ("damage", "float", 0.0), ("fire_rate", "float", 0.0), ("clip", "int", 0), ("skill", "str", ""), ("skill_req", "int", 0),
     ("note", "str", ""),
 ]

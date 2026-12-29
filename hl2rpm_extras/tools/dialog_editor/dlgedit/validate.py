@@ -275,6 +275,15 @@ def validate_logic(p, mapindex=None):
     if mapindex is not None and getattr(mapindex, "maps", None):
         names |= {t.lower() for t in mapindex.targetnames()}
     items = {it.id.lower() for it in p.items}
+    for it in p.items:
+        if not it.return_item:
+            continue
+        empty = p.item(it.return_item)
+        if (it.category not in ("aid", "food") or it.heal <= 0 or it.base not in ("", "generic")
+                or empty is None or empty is it or empty.base != "generic" or empty.quest or empty.heal != 0):
+            out.append(Problem("error", "", ("logic",),
+                               f"Проверьте тару «{it.return_item}» для «{it.id}». Лечение может вернуть только "
+                               "обычный предмет без лечебного эффекта и квестовой отметки."))
     events = {e.id for e in p.events}
     departures = {id(a): e for e in p.events if e.on == "map_leave" for a in e.actions}
     for where, kind, lst in logic.iter_logic(p):
