@@ -19,7 +19,9 @@
 
 extern ConVar quest_reward_debug;
 CBaseEntity *RPMItem_SpawnInWorld( CBasePlayer *player, const char *id, int count );
-bool RPMItem_Use( CBasePlayer *pPlayer, const char *id );
+bool RPMItem_FindDropPoint( CBasePlayer *player, CBaseEntity *pickup, Vector &pos );
+static const char *GetModelForAmmoItem(const char *classname);
+bool RPMItem_Use( CBasePlayer *pPlayer, const char *id, int slot );
 
 // Wrapper entity for dropped inventory ammo: stores an explicit bullet count
 // and model so pickups always grant the stored amount instead of the
@@ -33,19 +35,13 @@ public:
     void Spawn( void )
     {
         Precache();
-        if ( m_pszModel && m_pszModel[0] )
-        {
-            SetModel( m_pszModel );
-        }
+        SetModel( GetModelForAmmoItem( m_szClassname ) );
         BaseClass::Spawn();
-        // Prefer using VPhysics so the dropped ammo behaves like a physical prop.
-        // If vphysics initialization fails for any reason, fall back to the
-        // simple fly-gravity behaviour used previously.
+        SetCollisionGroup( COLLISION_GROUP_WEAPON );
         SetMoveType( MOVETYPE_VPHYSICS );
         SetSolid( SOLID_VPHYSICS );
         if ( !VPhysicsInitNormal( SOLID_VPHYSICS, 0, false ) )
         {
-            // Fallback to previous behaviour
             SetMoveType( MOVETYPE_FLYGRAVITY );
             SetSolid( SOLID_BBOX );
         }
@@ -55,24 +51,9 @@ public:
 
     void Precache( void )
     {
-        if ( m_pszModel && m_pszModel[0] )
-            PrecacheModel( m_pszModel );
-    }
-
-    bool MyTouch( CBasePlayer *pPlayer )
-    {
-        if ( !pPlayer ) return false;
-        // Add to player's inventory rather than directly giving ammo so the
-        // inventory system remains authoritative.
-        if ( m_iBullets > 0 && m_szClassname[0] )
-        {
-            InventorySystem::AddItemToPlayerWithBullets(pPlayer, m_szClassname, m_iBullets);
-            // Notify the player client that they picked up this item
-            InventorySystem::NotifyPlayerPickup(pPlayer, m_szClassname);
-            DevMsg("Inventory: CInventoryDroppedAmmo added %d bullets of '%s' to player %s inventory\n", m_iBullets, m_szClassname, pPlayer->GetPlayerName());
-        }
-        UTIL_Remove( this );
-        return true;
+        const char *model = GetModelForAmmoItem( m_szClassname );
+        if ( *model )
+            PrecacheModel( model );
     }
 
     void Touch( CBaseEntity *pOther )
@@ -85,14 +66,21 @@ public:
 
     void Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value )
     {
-        CBasePlayer *pPlayer = ToBasePlayer( pActivator );
-        MyTouch( pPlayer );
+        CBasePlayer *player = ToBasePlayer( pActivator );
+        if ( !player || !player->IsAlive() || IsMarkedForDeletion() ||
+            m_iBullets <= 0 || !InventorySystem::IsAmmoItem( m_szClassname ) )
+            return;
+
+        const int count = m_iBullets;
+        m_iBullets = 0;
+        InventorySystem::AddItemToPlayerWithBullets( player, m_szClassname, count );
+        InventorySystem::NotifyPlayerPickup( player, m_szClassname, count );
+        UTIL_Remove( this );
     }
 
     int m_iBullets = 0;
     int m_iAmmoIndex = -1;
-    const char *m_pszModel = "";
-    char m_szClassname[64];
+    char m_szClassname[64] = {};
 };
 
 LINK_ENTITY_TO_CLASS( item_inventory_dropped_ammo, CInventoryDroppedAmmo );
@@ -107,14 +95,13 @@ END_DATADESC()
 // Helper: choose a model string for an ammo classname so wrapper looks correct
 static const char *GetModelForAmmoItem(const char *classname)
 {
-    if (!classname) return "";
-    if (!Q_stricmp(classname, "item_ammo_smg1") || !Q_stricmp(classname, "item_box_mrounds"))
+    const char *ammo = InventorySystem::GetAmmoTypeForItem(classname);
+    if (!ammo) return "";
+    if (!Q_stricmp(ammo, "SMG1"))
         return "models/items/boxmrounds.mdl";
-    if (!Q_stricmp(classname, "item_ammo_smg1_large") || !Q_stricmp(classname, "item_large_box_mrounds"))
-        return "models/items/boxmrounds.mdl";
-    if (!Q_stricmp(classname, "item_ammo_pistol") || !Q_stricmp(classname, "item_box_srounds"))
+    if (!Q_stricmp(ammo, "Pistol"))
         return "models/items/boxsrounds.mdl";
-    if (!Q_stricmp(classname, "item_ammo_ar2") || !Q_stricmp(classname, "item_box_lrounds"))
+    if (!Q_stricmp(ammo, "AR2"))
         return "models/items/combine_rifle_cartridge01.mdl";
     if (!Q_stricmp(classname, "item_ammo_357") )
         return "models/items/357ammo.mdl";
@@ -126,16 +113,17 @@ static const char *GetModelForAmmoItem(const char *classname)
         return "models/items/boxbuckshot.mdl";
     if (!Q_stricmp(classname, "item_rpg_round") || !Q_stricmp(classname, "item_ml_grenade"))
         return "models/weapons/w_missile_closed.mdl";
+    if (!Q_stricmp(ammo, "SMG1_Grenade"))
+        return "models/items/ar2_grenade.mdl";
+    if (!Q_stricmp(ammo, "AR2AltFire"))
+        return "models/items/combine_rifle_ammo01.mdl";
     return "";
 }
 
 // Server toggle: enable pickup into inventory via +use instead of default pickup
 ConVar sv_inventory_enable("sv_inventory_enable", "1", FCVAR_NOTIFY, "Enable picking up weapons/items into inventory via +use");
 
-// Toggle: when true, add dropped weapon magazine bullets into the dropper's
-// inventory as ammo items. Default is OFF to avoid accidentally moving
-// magazine rounds into inventory when players press G to drop weapons.
-ConVar sv_inventory_move_clip_to_inventory("sv_inventory_move_clip_to_inventory", "1", FCVAR_NONE, "When 1, moved dropped weapon clip bullets into player's inventory (legacy behavior)");
+ConVar sv_inventory_move_clip_to_inventory("sv_inventory_move_clip_to_inventory", "1", FCVAR_NONE, "Unload dropped magazines into the backpack. When off, rounds stay in the gun.");
 
 ConVar sv_inventory_weight_enable("sv_inventory_weight_enable", "1", FCVAR_NOTIFY, "Enable inventory weight/encumbrance system");
 ConVar sv_inventory_weight_max("sv_inventory_weight_max", "40.0", FCVAR_NOTIFY, "Max carry weight (kg)");
@@ -153,8 +141,7 @@ ConVar sv_inventory_weight_include_equipped_suit("sv_inventory_weight_include_eq
 namespace InventorySystem
 {
 
-    // Forward-declare index-based pop helper (definition below)
-    bool PopInventoryEntryAtIndex(CBasePlayer *pPlayer, int slotIndex, InvItem &outItem);
+
     static CUtlString EscapeForQuotedArg(const char *s);
 
     struct PlayerInv
@@ -197,75 +184,89 @@ namespace InventorySystem
         pKV->deleteThis();
     }
 
-    // Track information for dropped world entities so pickups can restore
-    // partial packs or weapon state.
-    struct DroppedEntityInfo
+    // Only pre-existing partial ammo packs need a side table. New packs save
+    // their count on the entity, just as weapons already save both magazines.
+    struct LegacyPack
     {
-        CBaseEntity *pEnt;
-        // For ammo packs
+        EHANDLE entity;
         int bullets;
-        // For weapons
-        bool isWeapon;
-        int weaponClip1;
-        int weaponClip2;
-        int reserveAmmoIndex;
-        int reserveAmmoCount;
     };
-    static CUtlVector<DroppedEntityInfo> g_DroppedAmmoMap;
+    static CUtlVector<LegacyPack> g_LegacyPacks;
 
     void ClearDroppedAmmoState()
     {
-        g_DroppedAmmoMap.RemoveAll();
+        g_LegacyPacks.RemoveAll();
     }
 
     void SaveDroppedAmmoState(ISave *pSave)
     {
-        int validCount = 0;
-        for (int i = 0; i < g_DroppedAmmoMap.Count(); ++i)
+        for (int i = g_LegacyPacks.Count() - 1; i >= 0; --i)
         {
-            if (g_DroppedAmmoMap[i].pEnt && !g_DroppedAmmoMap[i].pEnt->IsMarkedForDeletion())
-                ++validCount;
+            CBaseEntity *ent = g_LegacyPacks[i].entity.Get();
+            if (!ent || ent->IsMarkedForDeletion())
+                g_LegacyPacks.FastRemove(i);
         }
-        pSave->WriteInt(&validCount);
-        for (int i = 0; i < g_DroppedAmmoMap.Count(); ++i)
+        int count = g_LegacyPacks.Count();
+        pSave->WriteInt(&count);
+        for (int i = 0; i < count; ++i)
         {
-            const DroppedEntityInfo &e = g_DroppedAmmoMap[i];
-            if (!e.pEnt || e.pEnt->IsMarkedForDeletion())
-                continue;
-            CBaseEntity *pEnt = e.pEnt;
-            pSave->WriteEntityPtr(&pEnt);
-            pSave->WriteInt(&e.bullets);
-            pSave->WriteBool(&e.isWeapon);
-            pSave->WriteInt(&e.weaponClip1);
-            pSave->WriteInt(&e.weaponClip2);
-            pSave->WriteInt(&e.reserveAmmoIndex);
-            pSave->WriteInt(&e.reserveAmmoCount);
+            // Keep the original RPMDroppedAmmo layout for old saves.
+            CBaseEntity *ent = g_LegacyPacks[i].entity.Get();
+            bool isWeapon = false;
+            int zero = 0, none = -1;
+            pSave->WriteEntityPtr(&ent);
+            pSave->WriteInt(&g_LegacyPacks[i].bullets);
+            pSave->WriteBool(&isWeapon);
+            pSave->WriteInt(&zero);
+            pSave->WriteInt(&zero);
+            pSave->WriteInt(&none);
+            pSave->WriteInt(&zero);
         }
     }
 
     void RestoreDroppedAmmoState(IRestore *pRestore)
     {
-        g_DroppedAmmoMap.RemoveAll();
+        ClearDroppedAmmoState();
         int count = 0;
         pRestore->ReadInt(&count);
         if (count <= 0 || count > 4096)
             return;
         for (int i = 0; i < count; ++i)
         {
-            DroppedEntityInfo e;
-            e.pEnt = NULL;
-            pRestore->ReadEntityPtr(&e.pEnt);
-            pRestore->ReadInt(&e.bullets);
-            pRestore->ReadBool(&e.isWeapon);
-            pRestore->ReadInt(&e.weaponClip1);
-            pRestore->ReadInt(&e.weaponClip2);
-            pRestore->ReadInt(&e.reserveAmmoIndex);
-            pRestore->ReadInt(&e.reserveAmmoCount);
-            if (e.pEnt)
-                g_DroppedAmmoMap.AddToTail(e);
+            CBaseEntity *ent = NULL;
+            bool isWeapon = false;
+            int bullets = 0, primary = 0, secondary = 0, oldAmmo = -1, oldReserve = 0;
+            pRestore->ReadEntityPtr(&ent);
+            pRestore->ReadInt(&bullets);
+            pRestore->ReadBool(&isWeapon);
+            pRestore->ReadInt(&primary);
+            pRestore->ReadInt(&secondary);
+            pRestore->ReadInt(&oldAmmo);
+            pRestore->ReadInt(&oldReserve);
+            if (!ent || ent->IsMarkedForDeletion())
+                continue;
+            if (!isWeapon && bullets > 0 && IsAmmoItem(ent->GetClassname()))
+            {
+                LegacyPack &pack = g_LegacyPacks[g_LegacyPacks.AddToTail()];
+                pack.entity = ent;
+                pack.bullets = bullets;
+                continue;
+            }
+
+            // Old builds kept a second copy of an unloaded clip on the gun.
+            // Those saves have no unload bit. Apply their server policy once
+            // on import. Never copy back a previous owner's reserve.
+            CBaseCombatWeapon *gun = dynamic_cast<CBaseCombatWeapon *>(ent);
+            if (isWeapon && gun && !gun->GetOwner() && oldAmmo == gun->GetPrimaryAmmoType() &&
+                sv_inventory_move_clip_to_inventory.GetBool() && AmmoItemForIndex(oldAmmo))
+            {
+                if (gun->UsesClipsForAmmo1() && primary > 0)
+                    gun->m_iClip1 = 0;
+                if (gun->UsesClipsForAmmo2() && secondary > 0)
+                    gun->m_iClip2 = 0;
+            }
         }
     }
-
     // Forward-declare helper used below
     static PlayerInv *FindOrCreateInventory(CBasePlayer *pPlayer);
 
@@ -535,6 +536,32 @@ namespace InventorySystem
         return sv_inventory_weight_default_other.GetFloat();
     }
 
+    const char *GetLooseAmmo(CBaseEntity *entity, int &count)
+    {
+        if (!entity || entity->IsMarkedForDeletion())
+            return NULL;
+        CInventoryDroppedAmmo *pack = dynamic_cast<CInventoryDroppedAmmo *>(entity);
+        if (pack && pack->m_iBullets > 0)
+        {
+            count = pack->m_iBullets;
+            return pack->m_szClassname;
+        }
+
+        const char *name = entity->GetClassname();
+        if (!IsAmmoItem(name))
+            return NULL;
+        count = GetBulletsPerAmmoItem(name);
+        for (int i = 0; i < g_LegacyPacks.Count(); ++i)
+            if (g_LegacyPacks[i].entity.Get() == entity)
+                count = g_LegacyPacks[i].bullets;
+        return name;
+    }
+
+    float GetPickupWeightKg(const char *classname, int count)
+    {
+        return GetClassUnitWeightKg(classname, IsAmmoItem(classname)) * Max(1, count);
+    }
+
     float GetPlayerInventoryWeight(CBasePlayer *pPlayer)
     {
         if (!pPlayer)
@@ -749,14 +776,17 @@ namespace InventorySystem
         return n;
     }
 
-    int TakeItems(CBasePlayer *pPlayer, const char *itemName, int count)
+    int TakeItems(CBasePlayer *pPlayer, const char *itemName, int count, int slot)
     {
         if (!pPlayer || !itemName || !itemName[0] || count <= 0) return 0;
         PlayerInv *inv = FindOrCreateInventory(pPlayer);
         if (!inv) return 0;
         const bool stack = IsAmmoItem(itemName) || RPMItems::IsStackable(itemName);
         int taken = 0;
-        for (int i = inv->items.Count() - 1; i >= 0 && taken < count; --i)
+        if (slot >= 0 && !inv->items.IsValidIndex(slot))
+            return 0;
+        const int last = slot >= 0 ? slot : inv->items.Count() - 1;
+        for (int i = last; i >= Max(slot, 0) && taken < count; --i)
         {
             if (Q_stricmp(inv->items[i].classname.Get(), itemName))
                 continue;
@@ -803,29 +833,31 @@ namespace InventorySystem
         return -1;
     }
 
-    // Remove a matching inventory entry and return the full InvItem data.
-    // Returns true if an entry was removed and filled into outItem.
-    static bool PopInventoryEntry(CBasePlayer *pPlayer, const char *itemName, InvItem &outItem)
+    // Sorted menus send the original inventory slot, optionally with the
+    // displayed quantity and magazine. Reject a stale row without touching
+    // another item. Older scripts with only a classname still select the last.
+    static int CommandSlot(PlayerInv *inv, const CCommand &args)
     {
-        if (!pPlayer || !itemName || !itemName[0]) return false;
-        int idx = pPlayer->entindex();
-        for (int i = 0; i < g_PlayerInventories.Count(); ++i)
+        const char *item = args.Arg(1);
+        if (args.ArgC() < 3)
         {
-            if (g_PlayerInventories[i].entIndex != idx) continue;
-            for (int j = g_PlayerInventories[i].items.Count() - 1; j >= 0; --j)
-            {
-                if (!Q_stricmp(g_PlayerInventories[i].items[j].classname.Get(), itemName))
-                {
-                    outItem = g_PlayerInventories[i].items[j];
-                    g_PlayerInventories[i].items.Remove(j);
-                    // If it was ammo, sync ammo counts
-                    if (IsAmmoItem(itemName))
-                        SyncPlayerAmmoWithInventory(pPlayer);
-                    return true;
-                }
-            }
+            for (int i = inv->items.Count() - 1; i >= 0; --i)
+                if (!Q_stricmp(inv->items[i].classname.Get(), item))
+                    return i;
+            return -1;
         }
-        return false;
+        const int slot = atoi(args.Arg(2));
+        if (!inv->items.IsValidIndex(slot))
+            return -1;
+        const InvItem &entry = inv->items[slot];
+        if (Q_stricmp(entry.classname.Get(), item))
+            return -1;
+        if (args.ArgC() >= 4 && (IsAmmoItem(item) || RPMItems::IsStackable(item)) &&
+            entry.bullets != atoi(args.Arg(3)))
+            return -1;
+        if (args.ArgC() >= 5 && entry.weaponClip1 != atoi(args.Arg(4)))
+            return -1;
+        return slot;
     }
 
     // Helper to escape for quoted arg (small duplicate of dialog helper)
@@ -946,131 +978,88 @@ namespace InventorySystem
         return payload;
     }
 
-    int ConsumeDroppedAmmoForEntity(CBaseEntity *pEnt)
+    int ConsumeDroppedAmmoForEntity(CBaseEntity *entity)
     {
-        if (!pEnt) return 0;
-        // If this is our wrapper entity, return its stored bullets directly
-        CInventoryDroppedAmmo *pDrop = dynamic_cast<CInventoryDroppedAmmo*>(pEnt);
-        if (pDrop)
+        for (int i = 0; i < g_LegacyPacks.Count(); ++i)
         {
-            int b = pDrop->m_iBullets;
-            DevMsg("Inventory: ConsumeDroppedAmmoForEntity (wrapper) found %d bullets for ent %d\n", b, pEnt->entindex());
-            pDrop->m_iBullets = 0;
-            return b;
-        }
-        for (int i = 0; i < g_DroppedAmmoMap.Count(); ++i)
-        {
-            if (g_DroppedAmmoMap[i].pEnt == pEnt)
+            if (g_LegacyPacks[i].entity.Get() == entity)
             {
-                int bullets = g_DroppedAmmoMap[i].bullets;
-                DevMsg("Inventory: ConsumeDroppedAmmoForEntity found %d bullets for ent %d\n", bullets, pEnt->entindex());
-                g_DroppedAmmoMap.Remove(i);
+                int bullets = g_LegacyPacks[i].bullets;
+                g_LegacyPacks.FastRemove(i);
                 return bullets;
             }
         }
         return 0;
     }
 
-    void RecordDroppedWeapon(CBaseEntity *pEnt, int clip1, int clip2, int reserveAmmoIndex, int reserveAmmoCount)
+    // Each ammo type's first table entry is the normal-sized pack.
+    const char *AmmoItemForIndex(int index)
     {
-        if (!pEnt) return;
-        DroppedEntityInfo e;
-        e.pEnt = pEnt;
-        e.bullets = 0;
-        e.isWeapon = true;
-        e.weaponClip1 = clip1;
-        e.weaponClip2 = clip2;
-        e.reserveAmmoIndex = reserveAmmoIndex;
-        e.reserveAmmoCount = reserveAmmoCount;
-        g_DroppedAmmoMap.AddToTail(e);
-        DevMsg("Inventory: RecordDroppedWeapon stored ent %d clip1=%d clip2=%d reserveIndex=%d reserveCount=%d\n", pEnt->entindex(), clip1, clip2, reserveAmmoIndex, reserveAmmoCount);
+        if (index < 0)
+            return NULL;
+        const Ammo_t *ammo = GetAmmoDef()->GetAmmoOfIndex(index);
+        if (!ammo || !ammo->pName)
+            return NULL;
+        for (int i = 0; g_AmmoItemTable[i].classname; ++i)
+            if (!Q_stricmp(ammo->pName, g_AmmoItemTable[i].ammoType))
+                return g_AmmoItemTable[i].classname;
+        return NULL;
     }
 
-    // Helper: add the dropped weapon's magazine bullets into the dropper's
-    // inventory as an ammo item so magazine rounds are not lost when G-dropping.
-    void AddDroppedWeaponClipToInventory(CBasePlayer *pPlayer, int ammoIndex, int clipBullets)
+    static bool StoreRounds(CBasePlayer *player, int index, int bullets)
     {
-        // Respect server toggle: if disabled, do nothing here to keep
-        // magazine bullets with the world weapon instead of moving them
-        // to the player's inventory.
-        if (!sv_inventory_move_clip_to_inventory.GetBool())
-            return;
-        if (!pPlayer || clipBullets <= 0 || ammoIndex < 0)
+        const char *pack = AmmoItemForIndex(index);
+        if (!pack || bullets <= 0)
+            return false;
+        AddItemToPlayerWithBullets(player, pack, bullets);
+        return true;
+    }
+
+    void UnloadDroppedWeapon(CBasePlayer *player, CBaseCombatWeapon *weapon)
+    {
+        if (!player || !weapon || !sv_inventory_move_clip_to_inventory.GetBool())
             return;
 
-        // Map ammo index to a reasonable small ammo item classname.
-        const char *classname = NULL;
-        if (ammoIndex == GetAmmoDef()->Index("Pistol"))
-            classname = "item_ammo_pistol";
-        else if (ammoIndex == GetAmmoDef()->Index("SMG1"))
-            classname = "item_ammo_smg1";
-        else if (ammoIndex == GetAmmoDef()->Index("AR2"))
-            classname = "item_ammo_ar2";
-        else if (ammoIndex == GetAmmoDef()->Index("357"))
-            classname = "item_ammo_357";
-        else if (ammoIndex == GetAmmoDef()->Index("XBowBolt"))
-            classname = "item_ammo_crossbow";
-        else if (ammoIndex == GetAmmoDef()->Index("Buckshot"))
-            classname = "item_box_buckshot";
-        else if (ammoIndex == GetAmmoDef()->Index("RPG_Round"))
-            classname = "item_rpg_round";
-        else if (ammoIndex == GetAmmoDef()->Index("SMG1_Grenade"))
-            classname = "item_ammo_smg1_grenade";
-        else if (ammoIndex == GetAmmoDef()->Index("AR2AltFire"))
-            classname = "item_ammo_ar2_altfire";
+        if (weapon->UsesClipsForAmmo1() &&
+            StoreRounds(player, weapon->GetPrimaryAmmoType(), weapon->Clip1()))
+            weapon->m_iClip1 = 0;
+        if (weapon->UsesClipsForAmmo2() &&
+            StoreRounds(player, weapon->GetSecondaryAmmoType(), weapon->Clip2()))
+            weapon->m_iClip2 = 0;
+    }
 
-        if (!classname)
+    static int TakeMagazine(CBasePlayer *player, int index, int count, int capacity)
+    {
+        if (capacity <= 0 || count <= 0)
+            return 0;
+        // NPC loot and stock map weapons can carry more rounds than fit.
+        if (count > capacity && StoreRounds(player, index, count - capacity))
+            return capacity;
+        return count;
+    }
+
+    void TakeWorldWeapon(CBasePlayer *player, CBaseCombatWeapon *weapon)
+    {
+        const int primary = weapon->GetPrimaryAmmoType();
+        const int clip1 = TakeMagazine(player, primary, weapon->Clip1(), weapon->GetMaxClip1());
+        const int clip2 = TakeMagazine(player, weapon->GetSecondaryAmmoType(), weapon->Clip2(), weapon->GetMaxClip2());
+        int reserve = -1, rounds = 0;
+        if (!weapon->UsesClipsForAmmo1() && primary >= 0)
         {
-            DevMsg("Inventory: unknown ammo index %d; not adding dropped clip to inventory\n", ammoIndex);
-            return;
+            reserve = primary;
+            rounds = Max(0, weapon->GetPrimaryAmmoCount());
+            if (AmmoItemForIndex(primary))
+            {
+                StoreRounds(player, primary, rounds);
+                rounds = player->GetAmmoCount(primary);
+            }
         }
-
-        DevMsg("Inventory: adding dropped weapon clip to player %d as %s (%d bullets)\n", pPlayer->entindex(), classname, clipBullets);
-        AddItemToPlayerWithBullets(pPlayer, classname, clipBullets);
-        // Sync player's ammo counts so the HUD reflects inventory state
-        SyncPlayerAmmoWithInventory(pPlayer);
+        AddWeaponToPlayer(player, weapon->GetClassname(), clip1, clip2, reserve, rounds);
     }
 
     const char *GetFriendlyItemName(const char *classname)
     {
-        static char buf[256];
-        if (!classname || !classname[0])
-            return "(unknown)";
-        // HL2RPM: the database name in the game's language
-        if (RPMItems::Find(classname) || RPMItems::IsBuiltin(classname))
-        {
-            Q_strncpy(buf, RPMItems::Name(classname), sizeof(buf));
-            return buf;
-        }
-
-        // Weapons: strip "weapon_" and prettify
-        if (!Q_strnicmp(classname, "weapon_", 7))
-        {
-            const char *name = classname + 7;
-            Q_strncpy(buf, name, sizeof(buf) - 1);
-            buf[sizeof(buf) - 1] = '\0';
-            // Capitalize first letter
-            if (buf[0] >= 'a' && buf[0] <= 'z')
-                buf[0] = buf[0] - 'a' + 'A';
-            return buf;
-        }
-
-        // Items: strip "item_" and prettify
-        if (!Q_strnicmp(classname, "item_", 5))
-        {
-            const char *name = classname + 5;
-            Q_strncpy(buf, name, sizeof(buf) - 1);
-            buf[sizeof(buf) - 1] = '\0';
-            // Capitalize first letter
-            if (buf[0] >= 'a' && buf[0] <= 'z')
-                buf[0] = buf[0] - 'a' + 'A';
-            return buf;
-        }
-
-        // Default: return as-is
-        Q_strncpy(buf, classname, sizeof(buf) - 1);
-        buf[sizeof(buf) - 1] = '\0';
-        return buf;
+        return classname && classname[0] ? RPMItems::Name(classname) : "(unknown)";
     }
 
     void NotifyPlayerPickup(CBasePlayer *pPlayer, const char *itemName)
@@ -1247,10 +1236,9 @@ static void CC_Inventory_Use(const CCommand &args)
     if (args.ArgC() < 2) return;
     const char *item = args.Arg(1);
     CBasePlayer *pPlayer = UTIL_GetCommandClient();
-    if (!pPlayer) return;
-    
-    // HL2RPM: notes, food, medicine, keys, money of the item database
-    if (RPMItem_Use(pPlayer, item))
+    if (!pPlayer || !pPlayer->IsAlive()) return;
+    const int slot = InventorySystem::CommandSlot(InventorySystem::FindOrCreateInventory(pPlayer), args);
+    if (slot < 0 || RPMItem_Use(pPlayer, item, slot))
     {
         InventorySystem::SendInventoryToPlayer(pPlayer);
         return;
@@ -1267,35 +1255,13 @@ static void CC_Inventory_Use(const CCommand &args)
     }
     
     DevMsg("Inventory: player %s used item %s\n", pPlayer->GetPlayerName(), item);
-    // New behavior: 'Use' spawns the world entity (like dropping it) so the
-    // player can pick it up immediately as a world item (gives armor/ammo/etc.).
-    // Remove from inventory first, then spawn into the world. If removal fails
-    // the player doesn't actually have the item (desync/consumed), so abort.
-    // For weapons, prefer to pop the full inventory entry so we can restore
-    // stored clip/reserve state when giving the weapon back to the player.
+    const bool entryIsWeapon = !Q_strnicmp(item, "weapon_", 7);
     InventorySystem::InvItem poppedItem;
-    bool hadEntry = true;
-    bool entryIsWeapon = (Q_strnicmp(item, "weapon_", 7) == 0);
-    if (entryIsWeapon)
+    if (!InventorySystem::PopInventoryEntryAtIndex(pPlayer, slot, poppedItem))
     {
-        hadEntry = InventorySystem::PopInventoryEntry(pPlayer, item, poppedItem);
-        if (!hadEntry)
-        {
-            DevMsg("Inventory: use failed - player %s does not have item %s\n", pPlayer->GetPlayerName(), item);
-            InventorySystem::SendInventoryToPlayer(pPlayer);
-            return;
-        }
+        InventorySystem::SendInventoryToPlayer(pPlayer);
+        return;
     }
-    else
-    {
-        if (InventorySystem::RemoveItemFromPlayer(pPlayer, item) == -1)
-        {
-            DevMsg("Inventory: use failed - player %s does not have item %s\n", pPlayer->GetPlayerName(), item);
-            InventorySystem::SendInventoryToPlayer(pPlayer);
-            return;
-        }
-    }
-
 
     // HL2RPM: one weapon at a time - the one in the hands goes back into the inventory. What the player
     // carries in ammo doesn't change: a weapon comes with its magazine, not with its default ammo.
@@ -1324,21 +1290,25 @@ static void CC_Inventory_Use(const CCommand &args)
                 // (GiveNamedItem has normally equipped it by its touch: a second Weapon_Equip took a second slot)
                 if (pWeap->GetOwner() != pPlayer)
                     pPlayer->Weapon_Equip(pWeap);
-                // If we popped a stored inventory weapon entry, restore its clips
-                // and the player's reserve ammo that was recorded at drop time.
-                if (entryIsWeapon && poppedItem.classname.Get()[0])
+                // GiveNamedItem may add default ammunition. Only the stored
+                // magazine belongs to a clip-fed weapon. Reserve is shared.
+                if (entryIsWeapon)
                 {
-                    pWeap->m_iClip1 = poppedItem.weaponClip1;
-                    pWeap->m_iClip2 = poppedItem.weaponClip2;
-                    // (a new weapon without a magazine - a grenade - keeps what it came with)
-                    if (pWeap->UsesClipsForAmmo1() || poppedItem.reserveAmmoIndex >= 0)
+                    if (pWeap->UsesClipsForAmmo1())
+                        pWeap->m_iClip1 = poppedItem.weaponClip1;
+                    if (pWeap->UsesClipsForAmmo2())
+                        pWeap->m_iClip2 = poppedItem.weaponClip2;
+                    const int primary = pWeap->GetPrimaryAmmoType();
+                    for (int i = 0; i < MAX_AMMO_SLOTS; ++i)
+                        pPlayer->SetAmmoCount(ammoBefore[i], i);
+                    // The rocket stack belongs to the player even if the
+                    // launcher was a bare quest reward. A frag entry, on
+                    // the other hand, represents the grenades themselves.
+                    if (!pWeap->UsesClipsForAmmo1() && primary >= 0 && !InventorySystem::AmmoItemForIndex(primary))
                     {
-                        for (int i = 0; i < MAX_AMMO_SLOTS; ++i)
-                            pPlayer->SetAmmoCount(ammoBefore[i], i);
-                    }
-                    if (poppedItem.reserveAmmoIndex >= 0)
-                    {
-                        pPlayer->SetAmmoCount(poppedItem.reserveAmmoCount, poppedItem.reserveAmmoIndex);
+                        const int count = poppedItem.reserveAmmoIndex == primary
+                            ? poppedItem.reserveAmmoCount : pWeap->GetDefaultClip1();
+                        pPlayer->SetAmmoCount(Max(0, count), primary);
                     }
                 }
                 else
@@ -1391,6 +1361,11 @@ static void CC_Inventory_Use(const CCommand &args)
             }
         }
     }
+    else if (entryIsWeapon)
+    {
+        // A missing/failed weapon entity must not consume the stored gun.
+        InventorySystem::FindOrCreateInventory(pPlayer)->items.AddToTail(poppedItem);
+    }
     else
     {
         // Fallback: create a world entity and parent it to the player so it
@@ -1427,14 +1402,67 @@ static void CC_Inventory_Use(const CCommand &args)
 }
 static ConCommand inventory_use_cc("inventory_use", CC_Inventory_Use, "Use inventory item (server)", FCVAR_GAMEDLL | FCVAR_CLIENTCMD_CAN_EXECUTE);
 
+// Place the actual item before committing the inventory change. In particular,
+// never equip a second gun just to discard it: doing so can grant default
+// ammo, replace the active weapon or merge it with a gun of the same class.
+static CBaseEntity *SpawnInventoryDrop(CBasePlayer *player, const InventorySystem::InvItem &entry)
+{
+    const char *id = entry.classname.Get();
+    if (RPMItems::IsGeneric(id))
+        return RPMItem_SpawnInWorld(player, id, Max(1, entry.bullets));
+
+    const bool ammo = InventorySystem::IsAmmoItem(id);
+    if (ammo && (entry.bullets <= 0 || !*GetModelForAmmoItem(id)))
+        return NULL;
+    CBaseEntity *object = CreateEntityByName(ammo ? "item_inventory_dropped_ammo" : id);
+    if (!object)
+        return NULL;
+    if (ammo)
+    {
+        CInventoryDroppedAmmo *pack = static_cast<CInventoryDroppedAmmo *>(object);
+        pack->m_iBullets = entry.bullets;
+        pack->m_iAmmoIndex = GetAmmoDef()->Index(InventorySystem::GetAmmoTypeForItem(id));
+        Q_strncpy(pack->m_szClassname, id, sizeof(pack->m_szClassname));
+    }
+    object->AddSpawnFlags(SF_NORESPAWN);
+    object->SetAbsOrigin(player->EyePosition());
+    object->SetAbsAngles(QAngle(0, player->EyeAngles().y, 0));
+    if (DispatchSpawn(object) < 0)
+        return NULL;
+
+    object->SetTouch(NULL);
+    CBaseCombatWeapon *gun = dynamic_cast<CBaseCombatWeapon *>(object);
+    Vector pos;
+    if ((!gun && !ammo && !dynamic_cast<CItem *>(object)) ||
+        !RPMItem_FindDropPoint(player, object, pos))
+    {
+        UTIL_Remove(object);
+        return NULL;
+    }
+    if (gun)
+    {
+        if (gun->UsesClipsForAmmo1())
+            gun->m_iClip1 = entry.weaponClip1;
+        else if (InventorySystem::AmmoItemForIndex(gun->GetPrimaryAmmoType()))
+            gun->SetPrimaryAmmoCount(0);
+        else if (entry.reserveAmmoIndex >= 0 && entry.reserveAmmoIndex == gun->GetPrimaryAmmoType())
+            gun->SetPrimaryAmmoCount(entry.reserveAmmoCount);
+        if (gun->UsesClipsForAmmo2())
+            gun->m_iClip2 = entry.weaponClip2;
+        gun->SetRemoveable(false);
+    }
+    object->Teleport(&pos, NULL, &vec3_origin);
+    return object;
+}
+
 static void CC_Inventory_Drop(const CCommand &args)
 {
     if (args.ArgC() < 2) return;
     const char *item = args.Arg(1);
     CBasePlayer *pPlayer = UTIL_GetCommandClient();
-    if (!pPlayer) return;
+    if (!pPlayer || !pPlayer->IsAlive()) return;
 
-    // HL2RPM: quest items of the database stay with the player
+    // Quest items stay with the player.
     const RPMItemDef_t *pRpmDef = RPMItems::Find(item);
     if (pRpmDef && pRpmDef->quest)
     {
@@ -1444,63 +1472,46 @@ static void CC_Inventory_Drop(const CCommand &args)
         return;
     }
 
-    // Debug: dump player's inventory before removal so we can see stored bullets
-    InventorySystem::DebugDumpPlayerInventory(pPlayer);
-
-    // Remove from inventory; if the player doesn't actually have the item,
-    // abort the drop to avoid spawning a fresh world entity and duplicating.
-    int droppedBullets = 0;
-    InventorySystem::InvItem poppedItem; // temporary
-    bool hadEntry = true;
-    bool entryIsWeapon = (Q_strnicmp(item, "weapon_", 7) == 0);
-    const bool generic = RPMItems::IsGeneric(item);
-    if (generic)
+    InventorySystem::PlayerInv *inv = InventorySystem::FindOrCreateInventory(pPlayer);
+    const bool equipped = args.ArgC() >= 3 && !Q_stricmp(args.Arg(2), "equipped");
+    CBaseCombatWeapon *held = equipped ? RPMWeapons::Equipped(pPlayer) : NULL;
+    const int slot = equipped ? -1 : InventorySystem::CommandSlot(inv, args);
+    InventorySystem::InvItem entry;
+    if (equipped)
     {
-        // A whole slot is represented by one world entity. If it cannot
-        // fit, keep the original slot, count and ordering unchanged.
-        hadEntry = false;
-        InventorySystem::PlayerInv *inv = InventorySystem::FindOrCreateInventory(pPlayer);
-        for (int j = inv->items.Count() - 1; j >= 0; --j)
+        if (!RPMWeapons::Describe(pPlayer, held, entry) || Q_stricmp(item, entry.classname.Get()))
         {
-            if (Q_stricmp(inv->items[j].classname.Get(), item))
-                continue;
-            if (!RPMItem_SpawnInWorld(pPlayer, item, Max(1, inv->items[j].bullets)))
-            {
-                const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
-                engine->ClientCommand(pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"\"\n",
-                    ru ? "Нет места для предмета" : "No room to put this down");
-                InventorySystem::SendInventoryToPlayer(pPlayer);
-                return;
-            }
-            droppedBullets = inv->items[j].bullets;
-            inv->items.Remove(j);
-            hadEntry = true;
-            break;
+            InventorySystem::SendInventoryToPlayer(pPlayer);
+            return;
         }
     }
-    else if (entryIsWeapon)
-    {
-        hadEntry = InventorySystem::PopInventoryEntry(pPlayer, item, poppedItem);
-        if (hadEntry)
-        {
-            // weapon entries don't use bullets field for ammo packs
-            droppedBullets = 0;
-        }
-    }
+    else if (slot >= 0)
+        entry = inv->items[slot];
     else
     {
-        droppedBullets = InventorySystem::RemoveItemFromPlayer(pPlayer, item);
-        if (droppedBullets == -1) hadEntry = false;
-    }
-
-    DevMsg("Inventory: CC_Inventory_Drop: player %s removed item %s -> droppedBullets=%d (hadEntry=%d)\n", pPlayer->GetPlayerName(), item, droppedBullets, hadEntry ? 1 : 0);
-    if (!hadEntry)
-    {
-        DevMsg("Inventory: drop failed - player %s does not have item %s\n", pPlayer->GetPlayerName(), item);
         InventorySystem::SendInventoryToPlayer(pPlayer);
         return;
     }
 
+    CBaseEntity *object = SpawnInventoryDrop(pPlayer, entry);
+    if (!object)
+    {
+        const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
+        engine->ClientCommand(pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"\"\n",
+            ru ? "Нет места для предмета" : "No room to put this down");
+        InventorySystem::SendInventoryToPlayer(pPlayer);
+        return;
+    }
+    if (held)
+        RPMWeapons::Detach(pPlayer, held);
+    else
+        inv->items.Remove(slot);
+    if (InventorySystem::IsAmmoItem(item))
+        InventorySystem::SyncPlayerAmmoWithInventory(pPlayer);
+    if (object->IsBaseCombatWeapon())
+        InventorySystem::UnloadDroppedWeapon(pPlayer, static_cast<CBaseCombatWeapon *>(object));
+
+    const int droppedBullets = entry.bullets;
     {
         const char *friendlyName = InventorySystem::GetFriendlyItemName(item);
         if (!friendlyName || !friendlyName[0])
@@ -1509,320 +1520,30 @@ static void CC_Inventory_Drop(const CCommand &args)
         const char *single = ru ? "Выброшено %s" : "Dropped %s";
         const char *stack = ru ? "Выброшено %s (x%d)" : "Dropped %s (x%d)";
         CUtlString msg = InventorySystem::EscapeForQuotedArg(
-            generic && droppedBullets > 1 ? UTIL_VarArgs(stack, friendlyName, droppedBullets)
+            droppedBullets > 1 ? UTIL_VarArgs(stack, friendlyName, droppedBullets)
                                         : UTIL_VarArgs(single, friendlyName));
         engine->ClientCommand(pPlayer->edict(), UTIL_VarArgs("ui_toast \"inventory\" \"%s\" \"friends/message.wav\"", msg.Get()));
     }
 
-    if (generic)
-    {
-        InventorySystem::SendInventoryToPlayer(pPlayer);
-        return;
-    }
-
-    // Spawn the entity back into the world in front of the player
-    Vector forward;
-    AngleVectors(pPlayer->EyeAngles(), &forward);
-    Vector spawnPos = pPlayer->EyePosition() + forward * 48.0f;
-    QAngle ang = pPlayer->GetAbsAngles();
-
-    // Create the entity by classname.
-    // For weapons: use GiveNamedItem + Weapon_Drop for proper physics/placement.
-    // For items (item_*): directly create in world to avoid triggering item effects
-    // like health/armor auto-apply.
-    const char *itemClass = item;
-    bool isWeapon = (Q_strnicmp(itemClass, "weapon_", 7) == 0);
-    
-    if (isWeapon)
-    {
-        // HL2RPM: the weapon on the player has no part in this: nothing is put back, and it ends as it was
-        // (in the hands or away)
-        CBaseCombatWeapon *pWasActive = pPlayer->GetActiveWeapon();
-        const bool bWasAway = RPMWeapons::IsAway(pPlayer);
-        RPMWeapons::SetBusy(true);
-
-        // Weapon: give it, then drop it using normal weapon drop logic
-        CBaseEntity *pGiven = NULL;
-        if (poppedItem.classname.Get()[0])
-        {
-            // If we popped a stored weapon entry, give the weapon and apply stored clips
-            pGiven = pPlayer->GiveNamedItem(item);
-            if (pGiven && pGiven->IsBaseCombatWeapon())
-            {
-                CBaseCombatWeapon *pWeap = dynamic_cast<CBaseCombatWeapon*>(pGiven);
-                if (pWeap)
-                {
-                    // restore stored clip values onto the temporary given weapon
-                    pWeap->m_iClip1 = poppedItem.weaponClip1;
-                    pWeap->m_iClip2 = poppedItem.weaponClip2;
-                    if (poppedItem.reserveAmmoIndex >= 0)
-                    {
-                        pPlayer->SetAmmoCount(poppedItem.reserveAmmoCount, poppedItem.reserveAmmoIndex);
-                    }
-                }
-            }
-        }
-        else
-        {
-            pGiven = pPlayer->GiveNamedItem(item);
-        }
-        if (pGiven && pGiven->IsBaseCombatWeapon())
-        {
-            CBaseCombatWeapon *pWeap = dynamic_cast<CBaseCombatWeapon*>(pGiven);
-            if (pWeap)
-            {
-                // Record weapon state (clip and player's reserve for its ammo) BEFORE calling Weapon_Drop
-                InventorySystem::DroppedEntityInfo e;
-                e.pEnt = pWeap; e.bullets = 0; e.isWeapon = true;
-                e.weaponClip1 = pWeap->m_iClip1;
-                e.weaponClip2 = pWeap->m_iClip2;
-                int primType = pWeap->GetPrimaryAmmoType();
-                e.reserveAmmoIndex = primType;
-                e.reserveAmmoCount = (primType >= 0) ? pPlayer->GetAmmoCount(primType) : 0;
-                // Now drop the weapon so the world entity is created
-                pPlayer->Weapon_Drop(pWeap, NULL, &pPlayer->GetAbsVelocity());
-                pWeap->SetTouch(NULL);
-                pWeap->SetUse(NULL);
-
-                // After Weapon_Drop, the weapon instance should refer to the world entity.
-                e.pEnt = pWeap;
-                InventorySystem::g_DroppedAmmoMap.AddToTail(e);
-                // Legacy behavior: transfer the dropped weapon's magazine bullets
-                // into the player's inventory as ammo items so they are not lost.
-                // This is guarded by the server ConVar `sv_inventory_move_clip_to_inventory`.
-                if (sv_inventory_move_clip_to_inventory.GetBool())
-                {
-                    if (e.reserveAmmoIndex >= 0 && e.weaponClip1 > 0)
-                    {
-                        InventorySystem::AddDroppedWeaponClipToInventory(pPlayer, e.reserveAmmoIndex, e.weaponClip1);
-                    }
-                    if (e.reserveAmmoIndex >= 0 && e.weaponClip2 > 0)
-                    {
-                        // Secondary clip (if present) is treated the same way
-                        InventorySystem::AddDroppedWeaponClipToInventory(pPlayer, e.reserveAmmoIndex, e.weaponClip2);
-                    }
-                }
-                DevMsg("Inventory: recorded weapon drop for ent %d ('%s') clip1=%d clip2=%d reserveIndex=%d reserveCount=%d\n", pWeap->entindex(), pWeap->GetClassname() ? pWeap->GetClassname() : "(null)", e.weaponClip1, e.weaponClip2, e.reserveAmmoIndex, e.reserveAmmoCount);
-            }
-        }
-        else if (pGiven)
-        {
-            // Fallback: just place it in world without applying effects
-            pGiven->SetAbsOrigin(spawnPos);
-            pGiven->SetAbsVelocity(pPlayer->GetAbsVelocity());
-            pGiven->SetTouch(NULL);
-                pGiven->SetUse(NULL);
-        }
-        else
-        {
-            // Failed to give: create directly
-            CBaseEntity *pEnt = CBaseEntity::Create(item, spawnPos, ang);
-            if (pEnt)
-            {
-                pEnt->SetAbsVelocity(pPlayer->GetAbsVelocity());
-                pEnt->SetTouch(NULL);
-            }
-        }
-
-        RPMWeapons::SetBusy(false);
-        if (bWasAway)
-            RPMWeapons::PutAway(pPlayer);
-        else if (pWasActive && pPlayer->GetActiveWeapon() != pWasActive)
-            pPlayer->Weapon_Switch(pWasActive);
-    }
-    else
-    {
-        // Non-weapon item: directly spawn in world without GiveNamedItem
-        // to avoid triggering item effects (health kit healing, battery charging armor)
-        // If this is an ammo item with a specific stored count, spawn a
-        // controlled wrapper entity which will use the stored bullet count
-        // on pickup instead of the class-default amount.
-        if (droppedBullets > 0 && InventorySystem::IsAmmoItem(itemClass))
-        {
-            CBaseEntity *pWrap = CBaseEntity::Create("item_inventory_dropped_ammo", spawnPos, ang);
-            if (pWrap)
-            {
-                CInventoryDroppedAmmo *pDrop = dynamic_cast<CInventoryDroppedAmmo*>(pWrap);
-                if (pDrop)
-                {
-                    pDrop->m_iBullets = droppedBullets;
-                    Q_strncpy(pDrop->m_szClassname, itemClass ? itemClass : "", sizeof(pDrop->m_szClassname));
-                    const char *atype = InventorySystem::GetAmmoTypeForItem(itemClass);
-                    pDrop->m_iAmmoIndex = atype ? GetAmmoDef()->Index(atype) : -1;
-                    pDrop->m_pszModel = GetModelForAmmoItem(itemClass);
-                    pDrop->SetAbsVelocity(pPlayer->GetAbsVelocity());
-                    pDrop->SetAbsOrigin(spawnPos);
-                    pDrop->Spawn();
-                    DevMsg("Inventory: spawned inventory-dropped wrapper ent %d for '%s' with %d bullets\n", pDrop->entindex(), itemClass, droppedBullets);
-                    if (!Q_stricmp(itemClass, "item_box_buckshot"))
-                    {
-                        DevMsg("Inventory: buckshot wrapper created ent %d storing %d shells\n", pDrop->entindex(), droppedBullets);
-                    }
-                }
-                else
-                {
-                    // fallback: just create raw entity
-                    pWrap->SetAbsVelocity(pPlayer->GetAbsVelocity());
-                }
-            }
-        }
-        else
-        {
-            DevMsg("Inventory: spawning raw world entity for '%s' (droppedBullets=%d)\n", itemClass, droppedBullets);
-            CBaseEntity *pEnt = CBaseEntity::Create(item, spawnPos, ang);
-            if (pEnt)
-            {
-#if defined(SF_ITEM_NO_PLAYER_PICKUP)
-                if (Q_strnicmp(itemClass, "item_", 5) == 0)
-                    pEnt->AddSpawnFlags(SF_ITEM_NO_PLAYER_PICKUP);
-#endif
-                pEnt->SetAbsVelocity(pPlayer->GetAbsVelocity());
-                pEnt->SetTouch(NULL);
-                pEnt->SetUse(NULL);
-            }
-        }
-    }
-
-    // Update client
     InventorySystem::SendInventoryToPlayer(pPlayer);
 }
 static ConCommand inventory_drop_cc("inventory_drop", CC_Inventory_Drop, "Drop inventory item into world (server)", FCVAR_GAMEDLL | FCVAR_CLIENTCMD_CAN_EXECUTE);
 
-// Client requests server to pick up an entity into inventory
+// Keep the legacy command, using the same target and transfer as +use.
 static void CC_Inventory_Pickup(const CCommand &args)
 {
-    if (args.ArgC() < 2) return;
-    int entIndex = atoi(args.Arg(1));
-    CBasePlayer *pPlayer = UTIL_GetCommandClient();
-    if (!pPlayer) return;
-
-    CBaseEntity *pEnt = UTIL_EntityByIndex(entIndex);
-    if (!pEnt) return;
-
-    DevMsg("Inventory: CC_Inventory_Pickup called for ent %d (classname=%s) by player %s\n", entIndex, pEnt->GetClassname() ? pEnt->GetClassname() : "(null)", pPlayer->GetPlayerName());
-
-#if defined(SF_ITEM_NO_PLAYER_PICKUP)
-    // Prevent picking up items that were intentionally marked no-player-pickup
-    // (e.g., recently dropped inventory items). This avoids duplication exploits
-    // where dropped ammo/items could be immediately re-added as full packs.
-    if (pEnt->HasSpawnFlags(SF_ITEM_NO_PLAYER_PICKUP))
-    {
-        DevMsg("Inventory: pickup rejected for ent %d because SF_ITEM_NO_PLAYER_PICKUP set\n", entIndex);
+    CBasePlayer *player = UTIL_GetCommandClient();
+    if (!player || !player->IsAlive() || !sv_inventory_enable.GetBool() || args.ArgC() < 2)
         return;
-    }
-#endif
-
-    const char *classname = pEnt->GetClassname();
-    if (!classname) return;
-
-    // Only accept entities that look like weapons or items
-    if (Q_strnicmp(classname, "weapon_", 7) != 0 && Q_strnicmp(classname, "item_", 5) != 0)
-    {
+    CBaseEntity *ent = player->FindUseEntity();
+    if (!ent || ent->entindex() != atoi(args.Arg(1)) || ent->IsMarkedForDeletion() ||
+        ent->GetOwnerEntity() || ent->IsEffectActive(EF_NODRAW))
         return;
-    }
-
-    // First: if this is our dropped-wrapper entity, use its stored classname/bullets
-    CInventoryDroppedAmmo *pDrop = dynamic_cast<CInventoryDroppedAmmo*>(pEnt);
-    if (pDrop)
-    {
-        // Add stored bullets/class to player's inventory
-        if (pDrop->m_szClassname[0])
-        {
-            InventorySystem::AddItemToPlayerWithBullets(pPlayer, pDrop->m_szClassname, pDrop->m_iBullets);
-            // Notify the player about the pickup so client HUD shows message
-            InventorySystem::NotifyPlayerPickup(pPlayer, pDrop->m_szClassname);
-        }
-        UTIL_Remove(pEnt);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
+    if (!ent->IsBaseCombatWeapon() && !dynamic_cast<CItem *>(ent) &&
+        !FClassnameIs(ent, "item_inventory_dropped_ammo") && !FClassnameIs(ent, "item_rpm"))
         return;
-    }
-
-    // Next: check if we have a recorded dropped-entity entry (we store this for
-    // inventory-drop paths and some weapon drops). If found, restore stored data.
-    int foundIndex = -1;
-    for (int i = 0; i < InventorySystem::g_DroppedAmmoMap.Count(); ++i)
-    {
-        if (InventorySystem::g_DroppedAmmoMap[i].pEnt == pEnt)
-        {
-            foundIndex = i;
-            break;
-        }
-    }
-
-    if (foundIndex != -1)
-    {
-        InventorySystem::DroppedEntityInfo entInfo = InventorySystem::g_DroppedAmmoMap[foundIndex];
-        DevMsg("Inventory: picking up dropped ent %d for '%s' (isWeapon=%d)\n", entIndex, classname, entInfo.isWeapon ? 1 : 0);
-        if (entInfo.isWeapon && Q_strnicmp(classname, "weapon_", 7) == 0)
-        {
-            // Give the weapon to the player directly and restore its clips and
-            // the player's reserve ammo stored at drop time.
-            CBaseEntity *pGiven = pPlayer->GiveNamedItem(classname);
-            if (pGiven && pGiven->IsBaseCombatWeapon())
-            {
-                CBaseCombatWeapon *pWeap = dynamic_cast<CBaseCombatWeapon*>(pGiven);
-                if (pWeap)
-                {
-                    pWeap->m_iClip1 = entInfo.weaponClip1;
-                    pWeap->m_iClip2 = entInfo.weaponClip2;
-                    if (entInfo.reserveAmmoIndex >= 0)
-                    {
-                        pPlayer->SetAmmoCount(entInfo.reserveAmmoCount, entInfo.reserveAmmoIndex);
-                    }
-                    DevMsg("Inventory: restored weapon clips and reserve for player %d (clip1=%d clip2=%d reserveIndex=%d reserveCount=%d)\n", pPlayer->entindex(), entInfo.weaponClip1, entInfo.weaponClip2, entInfo.reserveAmmoIndex, entInfo.reserveAmmoCount);
-                }
-                // Notify player they picked up the weapon
-                InventorySystem::NotifyPlayerPickup(pPlayer, classname);
-            }
-        }
-        else
-        {
-            // Ammo pack or generic item: restore stored bullets into inventory
-            InventorySystem::AddItemToPlayerWithBullets(pPlayer, classname, entInfo.bullets);
-            // Notify the player about the pickup so client HUD shows message
-            InventorySystem::NotifyPlayerPickup(pPlayer, classname);
-        }
-
-        // remove map entry
-        InventorySystem::g_DroppedAmmoMap.Remove(foundIndex);
-        UTIL_Remove(pEnt);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
-        return;
-    }
-
-    // If this is a plain world weapon entity dropped via G (no recorded entry),
-    // try to copy its current clips into the given weapon when adding to the
-    // player's inventory so the magazine isn't lost.
-    if (!Q_strnicmp(classname, "weapon_", 7))
-    {
-        CBaseCombatWeapon *pWorldWeap = dynamic_cast<CBaseCombatWeapon*>(pEnt);
-        int clip1 = -1, clip2 = -1;
-        if (pWorldWeap)
-        {
-            clip1 = pWorldWeap->m_iClip1;
-            clip2 = pWorldWeap->m_iClip2;
-        }
-
-        // Add the weapon to the player's inventory, preserving clip counts
-        InventorySystem::AddWeaponToPlayer(pPlayer, classname, clip1 >= 0 ? clip1 : 0, clip2 >= 0 ? clip2 : 0, -1, 0);
-
-        // Notify player about the weapon pickup
-        InventorySystem::NotifyPlayerPickup(pPlayer, classname);
-
-        UTIL_Remove(pEnt);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
-        return;
-    }
-
-    // Default: add the class name to player's inventory
-    InventorySystem::AddItemToPlayer(pPlayer, classname);
-    UTIL_Remove(pEnt);
-
-    // Notify player about the pickup
-    InventorySystem::NotifyPlayerPickup(pPlayer, classname);
-
-    // Send updated inventory to the player
-    InventorySystem::SendInventoryToPlayer(pPlayer);
+    ent->Use(player, player, USE_TOGGLE, 0);
+    InventorySystem::SendInventoryToPlayer(player);
 }
 static ConCommand inventory_pickup_cc("inventory_pickup", CC_Inventory_Pickup, "Pick up world entity into inventory (server)", FCVAR_GAMEDLL | FCVAR_CLIENTCMD_CAN_EXECUTE);
 
@@ -1841,64 +1562,33 @@ static void CC_Inventory_Stack(const CCommand &args)
         return;
     }
 
-    InventorySystem::InvItem a;
-    InventorySystem::InvItem b;
-
-    // If client provided indices, use them to remove exact slots so we don't pop arbitrary entries
+    // A drag may refer to stale indices after an inventory refresh. Validate
+    // both ends before removing anything (including the item at the source).
+    InventorySystem::PlayerInv *inv = InventorySystem::FindOrCreateInventory(pPlayer);
+    int src = -1, dst = -1;
     if (args.ArgC() >= 4)
     {
-        int src = atoi(args.Arg(2));
-        int dst = atoi(args.Arg(3));
-        if (src == dst) return;
-        // Remove higher index first to avoid shifting
-        bool aok = false, bok = false;
-        if (src > dst)
-        {
-            aok = InventorySystem::PopInventoryEntryAtIndex(pPlayer, src, a);
-            bok = InventorySystem::PopInventoryEntryAtIndex(pPlayer, dst, b);
-        }
-        else
-        {
-            aok = InventorySystem::PopInventoryEntryAtIndex(pPlayer, dst, a);
-            bok = InventorySystem::PopInventoryEntryAtIndex(pPlayer, src, b);
-        }
-
-        if (aok && bok)
-        {
-            int total = a.bullets + b.bullets;
-            InventorySystem::AddItemToPlayerWithBullets(pPlayer, item, total);
-            InventorySystem::SyncPlayerAmmoWithInventory(pPlayer);
-            InventorySystem::SendInventoryToPlayer(pPlayer);
-            DevMsg("Inventory: stacked %s into %d bullets for player %s (indices %d,%d)\n", item, total, pPlayer->GetPlayerName(), src, dst);
-            return;
-        }
-        else
-        {
-            if (aok) InventorySystem::AddItemToPlayerWithBullets(pPlayer, a.classname.Get(), a.bullets);
-            if (bok) InventorySystem::AddItemToPlayerWithBullets(pPlayer, b.classname.Get(), b.bullets);
-            InventorySystem::SendInventoryToPlayer(pPlayer);
-            return;
-        }
-    }
-
-    // Fallback: pop by classname twice (legacy behavior)
-    bool hasA = InventorySystem::PopInventoryEntry(pPlayer, item, a);
-    bool hasB = InventorySystem::PopInventoryEntry(pPlayer, item, b);
-    if (hasA && hasB)
-    {
-        int total = a.bullets + b.bullets;
-        InventorySystem::AddItemToPlayerWithBullets(pPlayer, item, total);
-        InventorySystem::SyncPlayerAmmoWithInventory(pPlayer);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
-        DevMsg("Inventory: stacked %s into %d bullets for player %s\n", item, total, pPlayer->GetPlayerName());
+        src = atoi(args.Arg(2));
+        dst = atoi(args.Arg(3));
     }
     else
     {
-        // If we popped one or none, restore any popped entries
-        if (hasA) InventorySystem::AddItemToPlayerWithBullets(pPlayer, a.classname.Get(), a.bullets);
-        if (hasB) InventorySystem::AddItemToPlayerWithBullets(pPlayer, b.classname.Get(), b.bullets);
-        InventorySystem::SendInventoryToPlayer(pPlayer);
+        for (int i = inv->items.Count() - 1; i >= 0; --i)
+        {
+            if (Q_stricmp(inv->items[i].classname.Get(), item)) continue;
+            if (src < 0) src = i;
+            else { dst = i; break; }
+        }
     }
+    if (src != dst && inv->items.IsValidIndex(src) && inv->items.IsValidIndex(dst) &&
+        !Q_stricmp(inv->items[src].classname.Get(), item) &&
+        !Q_stricmp(inv->items[dst].classname.Get(), item))
+    {
+        inv->items[dst].bullets += inv->items[src].bullets;
+        inv->items.Remove(src);
+        InventorySystem::SyncPlayerAmmoWithInventory(pPlayer);
+    }
+    InventorySystem::SendInventoryToPlayer(pPlayer);
 }
 
     // Remove inventory entry at a specific slot index (server-side ordering must match serialization order)
@@ -2107,10 +1797,13 @@ static void CC_Inventory_Split(const CCommand &args)
 
         if (slotIndex < 0 || slotIndex >= InventorySystem::g_PlayerInventories[i].items.Count())
             return;
-
         InventorySystem::InvItem &src = InventorySystem::g_PlayerInventories[i].items[slotIndex];
-        if (src.isWeapon)
+        if (src.isWeapon || (args.ArgC() >= 4 && Q_stricmp(src.classname.Get(), args.Arg(3))) ||
+            (args.ArgC() >= 5 && src.bullets != atoi(args.Arg(4))))
+        {
+            InventorySystem::SendInventoryToPlayer(pPlayer);
             return;
+        }
         // HL2RPM: ammo and the stacks of the item database (tokens, bobby pins, rations)
         if (!InventorySystem::IsAmmoItem(src.classname.Get()) && !RPMItems::IsStackable(src.classname.Get()))
             return;

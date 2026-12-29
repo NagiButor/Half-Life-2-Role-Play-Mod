@@ -6,6 +6,7 @@
 #include "utlvector.h"
 
 class CBasePlayer;
+class CBaseCombatWeapon;
 
 namespace InventorySystem
 {
@@ -38,7 +39,7 @@ namespace InventorySystem
     int RemoveItemFromPlayer(CBasePlayer *pPlayer, const char *itemName);
     // HL2RPM: how many of an item the player has (stackables: the stack count) / take that many
     int CountItem(CBasePlayer *pPlayer, const char *itemName);
-    int TakeItems(CBasePlayer *pPlayer, const char *itemName, int count);
+    int TakeItems(CBasePlayer *pPlayer, const char *itemName, int count, int slot = -1);
 
     // Send the player's inventory to their client (opens the panel)
     void SendInventoryToPlayer(CBasePlayer *pPlayer);
@@ -51,6 +52,8 @@ namespace InventorySystem
 
     // Check if an item class name is an ammo type
     bool IsAmmoItem(const char *classname);
+    // Null if the ammo travels with the weapon instead of a separate pack.
+    const char *AmmoItemForIndex(int index);
 
     // Get the ammo type name (e.g., "Pistol", "SMG1") for an item class
     const char *GetAmmoTypeForItem(const char *classname);
@@ -84,13 +87,11 @@ namespace InventorySystem
     // the stored mapping. Returns 0 if no stored value was present.
     int ConsumeDroppedAmmoForEntity(CBaseEntity *pEnt);
 
-    // Record a dropped weapon entity along with its clip and reserve state
-    // so pickups can restore clips/reserve when the entity is picked up.
-    void RecordDroppedWeapon(CBaseEntity *pEnt, int clip1, int clip2, int reserveAmmoIndex, int reserveAmmoCount);
-
-    // Helper: add the dropped weapon's magazine bullets into the dropper's
-    // inventory as an ammo item so magazine rounds are not lost when G-dropping.
-    void AddDroppedWeaponClipToInventory(CBasePlayer *pPlayer, int ammoIndex, int clipBullets);
+    // The physical magazine is authoritative once a gun has left its owner.
+    void UnloadDroppedWeapon(CBasePlayer *player, CBaseCombatWeapon *weapon);
+    void TakeWorldWeapon(CBasePlayer *player, CBaseCombatWeapon *weapon);
+    const char *GetLooseAmmo(CBaseEntity *entity, int &count);
+    float GetPickupWeightKg(const char *classname, int count);
 
     void SetEquippedSuitClass(CBasePlayer *pPlayer, const char *suitClassname);
     const char *GetEquippedSuitClass(CBasePlayer *pPlayer);

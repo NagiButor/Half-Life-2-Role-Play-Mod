@@ -73,7 +73,7 @@ CON_COMMAND( rpm_suit_worn, "HL2RPM (server -> client): the suit worn" )
 	Q_strncpy( s_szWornSuit, args.ArgC() > 1 && args.Arg( 1 )[0] ? args.Arg( 1 ) : "item_suit", sizeof( s_szWornSuit ) );
 }
 
-enum MenuHot_t { H_TAB, H_SUB, H_ROW, H_USE, H_DROP, H_UNEQUIP, H_LEVELUP, H_CLOSE, H_TRACK, H_HOLSTER };
+enum MenuHot_t { H_TAB, H_SUB, H_ROW, H_USE, H_SPLIT, H_DROP, H_UNEQUIP, H_LEVELUP, H_CLOSE, H_TRACK, H_HOLSTER };
 
 static int SubCount( int tab )
 {
@@ -211,6 +211,8 @@ struct MenuRow_t
 	CUtlString label;
 	CUtlString value;
 	int count;
+	int slot, rounds, capacity;
+	float kg;
 	int kind;			// inventory: 0 item, 1 the worn suit; quests: index in the list
 	bool marker, markerOn, dim;
 };
@@ -411,6 +413,8 @@ public:
 					MenuRow_t &r = AddRow( pWeapon->GetName(), RPMItems::Name( pWeapon->GetName() ) );
 					r.kind = 2;
 					r.marker = true;
+					r.capacity = Max( 0, pWeapon->GetMaxClip1() );
+					r.rounds = Max( 0, pWeapon->Clip1() );
 					r.markerOn = true;
 					r.value = !Q_stricmp( active, pWeapon->GetName() ) ? TR( "in hands", "в руках" ) : TR( "put away", "убрано" );
 				}
@@ -431,24 +435,27 @@ public:
 					continue;
 				bool stack = InventoryClient_IsAmmo( cls ) || RPMItems::IsStackable( cls );
 				int n = stack && bExplicit ? Max( 1, count ) : 1;
+				// Keep each weapon and each distinct stack addressable after sorting.
+				// Only interchangeable single items can share a row.
 				MenuRow_t *r = NULL;
-				for ( int j = first; j < m_Rows.Count(); j++ )
-					if ( !Q_stricmp( m_Rows[j].id, cls ) )
-						r = &m_Rows[j];
+				const bool weapon = ItemCategory( cls ) == INV_WEAPONS;
+				if ( !weapon && !stack )
+					for ( int j = first; j < m_Rows.Count(); j++ )
+						if ( !Q_stricmp( m_Rows[j].id, cls ) )
+							r = &m_Rows[j];
 				if ( r )
-				{
 					r->count += n;
-					r->value.Format( "%.1f", atof( r->value ) + InventoryClient_EntryWeight( raw ) );
-					continue;
-				}
-				r = &AddRow( cls, RPMItems::Name( cls ) );
-				r->count = n;
-				r->value.Format( "%.1f", InventoryClient_EntryWeight( raw ) );
-				if ( ItemCategory( cls ) == INV_WEAPONS )
+				else
 				{
-					r->marker = true;
-					r->markerOn = !Q_stricmp( active, cls );
+					r = &AddRow( cls, RPMItems::Name( cls ) );
+					r->count = n;
+					r->slot = i;
+					r->marker = weapon;
+					if ( weapon )
+						InventoryClient_Magazine( cls, raw, r->rounds, r->capacity );
 				}
+				r->kg += InventoryClient_EntryWeight( raw );
+				r->value = InventoryClient_WeightLabel( r->kg );
 			}
 			// by name inside the list (the worn suit stays first)
 			for ( int i = first; i < m_Rows.Count(); i++ )
@@ -493,6 +500,9 @@ public:
 		r.label = label;
 		r.count = 1;
 		r.kind = 0;
+		r.slot = -1;
+		r.rounds = r.capacity = 0;
+		r.kg = 0.0f;
 		r.marker = r.markerOn = r.dim = false;
 		return r;
 	}
@@ -616,6 +626,8 @@ public:
 			if ( r.marker )
 				Marker( lx + Sc( 2 ), ty + th / 2 - Sc( 5 ), Sc( 10 ), r.markerOn, Fade( c, ra ) );
 			CUtlString label = r.label;
+			if ( r.capacity > 0 )
+				label.Append( CFmtStr( "  %d/%d", r.rounds, r.capacity ) );
 			if ( r.count > 1 )
 				label.Append( CFmtStr( " (%d)", r.count ) );
 			int valueW = r.value.Length() ? TextWidth( F_TEXT, r.value ) + Sc( 16 ) : 0;
@@ -842,8 +854,10 @@ public:
 		{
 			if ( r->count > 1 )
 				yy += CardLine( ix, yy, tw, TR( "Count", "Количество" ), CFmtStr( "%d", r->count ), p.accent, ca );
-			yy += CardLine( ix, yy, tw, TR( "Weight", "Вес" ), CFmtStr( TR( "%s kg", "%s кг" ), r->value.Get() ), p.accent, ca );
+			yy += CardLine( ix, yy, tw, TR( "Weight", "Вес" ), r->value.Get(), p.accent, ca );
 		}
+		if ( r->capacity > 0 )
+			yy += CardLine( ix, yy, tw, TR( "Magazine", "Магазин" ), CFmtStr( "%d / %d", r->rounds, r->capacity ), p.accent, ca );
 		if ( RPMItems::Value( r->id ) > 0 )
 			yy += CardLine( ix, yy, tw, TR( "Value", "Цена" ), CFmtStr( "%d", RPMItems::Value( r->id ) ), p.accent, ca );
 		// (the suits of HL2 are not in the database)
@@ -855,8 +869,7 @@ public:
 				yy += CardLine( ix, yy, tw, TR( "Damage", "Урон" ), CFmtStr( "%.0f", d->damage ), p.accent, ca );
 			if ( d->fireRate > 0 )
 				yy += CardLine( ix, yy, tw, TR( "Rate of fire", "Скорострельность" ), CFmtStr( TR( "%.1f / s", "%.1f / с" ), d->fireRate ), p.accent, ca );
-			if ( d->clip > 0 )
-				yy += CardLine( ix, yy, tw, TR( "Magazine", "Магазин" ), CFmtStr( "%d", d->clip ), p.accent, ca );
+
 			if ( d->skill[0] && yy < cy + ch - Sc( 90 ) )
 			{
 				int have = st->FindKey( "skills", true )->GetInt( d->skill );
@@ -884,7 +897,10 @@ public:
 		{
 			bool weapon = ItemCategory( r->id ) == INV_WEAPONS;
 			bool ammo = ItemCategory( r->id ) == INV_AMMO;
-			m_Hot.Button( ix, by, bw, Sc( 32 ), weapon ? TR( "Equip [E]", "Экипировать [E]" ) : TR( "Use [E]", "Использовать [E]" ), H_USE, 0, !ammo );
+			if ( ammo )
+				m_Hot.Button( ix, by, bw, Sc( 32 ), TR( "Split [X]", "Разделить [X]" ), H_SPLIT, 0, r->count > 1 );
+			else
+				m_Hot.Button( ix, by, bw, Sc( 32 ), weapon ? TR( "Equip [E]", "Экипировать [E]" ) : TR( "Use [E]", "Использовать [E]" ), H_USE );
 			m_Hot.Button( ix + bw + Sc( 20 ), by, bw, Sc( 32 ), TR( "Drop [R]", "Выбросить [R]" ), H_DROP, 0, !( d && d->quest ) );
 		}
 	}
@@ -982,8 +998,8 @@ public:
 		// keys
 		const char *keys = m_iTab == TAB_QUESTS ? TR( "Q / E - tabs    \xc2\xb7    \xe2\x86\x90 \xe2\x86\x92 - sections    \xc2\xb7    \xe2\x86\x91 \xe2\x86\x93 - list    \xc2\xb7    Enter - track    \xc2\xb7    Tab - close",
 			"Q / E — вкладки    ·    ← → — разделы    ·    ↑ ↓ — список    ·    Enter — отслеживать    ·    Tab — закрыть" )
-			: m_iTab == TAB_INV ? TR( "Q / E - tabs    \xc2\xb7    \xe2\x86\x90 \xe2\x86\x92 - sections    \xc2\xb7    E - use    \xc2\xb7    R - drop    \xc2\xb7    X - split    \xc2\xb7    Tab - close",
-			"Q / E — вкладки    ·    ← → — разделы    ·    E — использовать    ·    R — выбросить    ·    X — разделить    ·    Tab — закрыть" )
+			: m_iTab == TAB_INV ? TR( "Q - tabs    \xc2\xb7    \xe2\x86\x90 \xe2\x86\x92 - sections    \xc2\xb7    E - use    \xc2\xb7    R - drop    \xc2\xb7    X - split    \xc2\xb7    Tab - close",
+			"Q — вкладки    ·    ← → — разделы    ·    E — использовать    ·    R — выбросить    ·    X — разделить    ·    Tab — закрыть" )
 			: TR( "Q / E - tabs    \xc2\xb7    \xe2\x86\x90 \xe2\x86\x92 - sections    \xc2\xb7    \xe2\x86\x91 \xe2\x86\x93 - list    \xc2\xb7    Tab - close",
 				"Q / E — вкладки    ·    ← → — разделы    ·    ↑ ↓ — список    ·    Tab — закрыть" );
 		Text( F_SMALL, x + w / 2, y + h - Sc( 28 ), Fade( p.grey, a ), keys, false, 1 );
@@ -1050,21 +1066,11 @@ public:
 	void SplitSelected()
 	{
 		const MenuRow_t *r = Selected();
-		CVGuiInventoryPanel *inv = GetGlobalInventoryPanel();
-		if ( !r || !inv || m_iTab != TAB_INV || r->kind != 0 )
+		if ( !r || m_iTab != TAB_INV || r->kind != 0 || r->slot < 0 || r->count < 2 ||
+			!( InventoryClient_IsAmmo( r->id ) || RPMItems::IsStackable( r->id ) ) )
 			return;
-		for ( int i = 0; i < inv->GetItemList().Count(); i++ )
-		{
-			char cls[128];
-			int count = 1;
-			bool bExplicit = false;
-			InventoryClient_ParseEntry( inv->GetItemList()[i].Get(), cls, sizeof( cls ), count, bExplicit );
-			if ( Q_stricmp( cls, r->id ) || !bExplicit || count < 2 )
-				continue;
-			engine->ClientCmd( CFmtStr( "inventory_split %d %d\n", i, count / 2 ) );
-			Sound( SND_CLICK );
-			return;
-		}
+		engine->ClientCmd( CFmtStr( "inventory_split %d %d \"%s\" %d\n", r->slot, r->count / 2, r->id.Get(), r->count ) );
+		Sound( SND_CLICK );
 	}
 
 	void ItemCommand( const char *cmd )
@@ -1078,13 +1084,13 @@ public:
 			if ( !Q_stricmp( cmd, "inventory_use" ) )
 				engine->ClientCmd( "inventory_unequip_weapon\n" );
 			else
-				engine->ClientCmd( CFmtStr( "inventory_unequip_weapon; %s \"%s\"\n", cmd, r->id.Get() ) );
+				engine->ClientCmd( CFmtStr( "inventory_drop \"%s\" equipped\n", r->id.Get() ) );
 			Sound( SND_CLICK );
 			return;
 		}
 		if ( r->kind != 0 )
 			return;
-		engine->ClientCmd( CFmtStr( "%s \"%s\"\n", cmd, r->id.Get() ) );
+		engine->ClientCmd( CFmtStr( "%s \"%s\" %d %d %d\n", cmd, r->id.Get(), r->slot, r->count, r->rounds ) );
 		Sound( SND_CLICK );
 	}
 
@@ -1096,6 +1102,7 @@ public:
 		case H_SUB: SetSub( arg ); break;
 		case H_ROW: Select( arg ); Sound( SND_CLICK ); break;
 		case H_USE: ItemCommand( "inventory_use" ); break;
+		case H_SPLIT: SplitSelected(); break;
 		case H_DROP: ItemCommand( "inventory_drop" ); break;
 		case H_UNEQUIP: engine->ClientCmd( arg ? "inventory_unequip_weapon\n" : "inventory_unequip_suit\n" ); Sound( SND_CLICK ); break;
 		case H_HOLSTER: engine->ClientCmd( "rpm_holster\n" ); Sound( SND_CLICK ); break;

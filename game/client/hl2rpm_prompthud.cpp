@@ -170,7 +170,12 @@ public:
 		CUtlString line2 = s.name;
 		CUtlString weight;
 		if ( s.verb == PV_TAKE && s.weight > 0.0f )
-			weight.Format( TR( "%.1f kg", "%.1f кг" ), s.weight );
+		{
+			if ( s.weight < 0.1f )
+				weight.Format( TR( "%.0f g", "%.0f г" ), s.weight * 1000.0f );
+			else
+				weight.Format( TR( "%.1f kg", "%.1f кг" ), s.weight );
+		}
 		const bool decision = s.verb == PV_CONFIRM || s.verb == PV_BOARD;
 		CUtlString line3 = s.verb == PV_BOARD ? s.key : "";
 		bool bad = false;

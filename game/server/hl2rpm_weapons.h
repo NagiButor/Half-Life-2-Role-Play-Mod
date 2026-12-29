@@ -5,11 +5,14 @@
 
 class CBasePlayer;
 class CBaseCombatWeapon;
+namespace InventorySystem { struct InvItem; }
 
 namespace RPMWeapons
 {
 	CBaseCombatWeapon *Equipped( CBasePlayer *pPlayer );	// the weapon on the player, in the hands or away
 	bool IsAway( CBasePlayer *pPlayer );
+	bool Describe( CBasePlayer *player, CBaseCombatWeapon *weapon, InventorySystem::InvItem &entry );
+	void Detach( CBasePlayer *player, CBaseCombatWeapon *weapon );
 	void Stow( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon );		// back into the inventory, magazine and all
 	void StowAll( CBasePlayer *pPlayer, CBaseCombatWeapon *pKeep );
 	void TakeOut( CBasePlayer *pPlayer );

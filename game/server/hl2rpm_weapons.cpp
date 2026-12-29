@@ -20,6 +20,7 @@
 #include "basecombatweapon.h"
 #include "baseviewmodel.h"
 #include "in_buttons.h"
+#include "ammodef.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -60,20 +61,36 @@ namespace RPMWeapons
 		s_bBusy = bBusy;
 	}
 
+	bool Describe( CBasePlayer *player, CBaseCombatWeapon *weapon, InventorySystem::InvItem &entry )
+	{
+		if ( !player || !weapon || weapon->GetOwner() != player || weapon->IsMarkedForDeletion() )
+			return false;
+		entry.classname = weapon->GetClassname();
+		entry.bullets = 0;
+		entry.isWeapon = true;
+		entry.weaponClip1 = Max( weapon->Clip1(), 0 );
+		entry.weaponClip2 = Max( weapon->Clip2(), 0 );
+		entry.reserveAmmoIndex = weapon->UsesClipsForAmmo1() ? -1 : weapon->GetPrimaryAmmoType();
+		entry.reserveAmmoCount = entry.reserveAmmoIndex >= 0 ? player->GetAmmoCount( entry.reserveAmmoIndex ) : 0;
+		return true;
+	}
+
 	void Stow( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
 	{
-		if ( !pPlayer || !pWeapon || pWeapon->GetOwner() != pPlayer )
+		InventorySystem::InvItem entry;
+		if ( !Describe( pPlayer, pWeapon, entry ) )
 			return;
-		// a weapon without a magazine (grenades, the RPG) has its ammo on the player: it is written down
-		// so that equipping it again doesn't add the default amount once more
-		int iAmmo = -1, nAmmo = 0;
-		if ( !pWeapon->UsesClipsForAmmo1() && pWeapon->GetPrimaryAmmoType() >= 0 )
-		{
-			iAmmo = pWeapon->GetPrimaryAmmoType();
-			nAmmo = pPlayer->GetAmmoCount( iAmmo );
-		}
-		InventorySystem::AddWeaponToPlayer( pPlayer, pWeapon->GetClassname(), Max( pWeapon->m_iClip1.Get(), 0 ), Max( pWeapon->m_iClip2.Get(), 0 ), iAmmo, nAmmo );
+		InventorySystem::AddWeaponToPlayer( pPlayer, entry.classname.Get(), entry.weaponClip1, entry.weaponClip2,
+			entry.reserveAmmoIndex, entry.reserveAmmoCount );
+		Detach( pPlayer, pWeapon );
+	}
 
+	void Detach( CBasePlayer *pPlayer, CBaseCombatWeapon *pWeapon )
+	{
+		// This reserve moves with the grenades. RPG rounds have their own stack.
+		int ammo = pWeapon->GetPrimaryAmmoType();
+		if ( ammo >= 0 && ammo == GetAmmoDef()->Index( "Grenade" ) )
+			pPlayer->SetAmmoCount( 0, ammo );
 		const bool bActive = pPlayer->GetActiveWeapon() == pWeapon;
 		pPlayer->RemovePlayerItem( pWeapon );
 		UTIL_Remove( pWeapon );

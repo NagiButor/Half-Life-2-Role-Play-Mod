@@ -41,6 +41,7 @@ struct LootRow_t
 	int count;
 	int price;			// trade: price of one, -1 not for sale
 	float weight;
+	int rounds, capacity;
 };
 
 class CRPMLootWindow : public Panel
@@ -129,7 +130,7 @@ public:
 				int price = m_pData->IsTrade() && i < prices.Count() ? prices[i] : -1;
 				LootRow_t *r = NULL;
 				// identical things in one row (stacks stay apart: a click moves a whole stack)
-				if ( !stack )
+				if ( !stack && Q_strnicmp( cls, "weapon_", 7 ) )
 					for ( int j = 0; j < m_Rows[c].Count(); j++ )
 						if ( !Q_stricmp( m_Rows[c][j].cls, cls ) && m_Rows[c][j].price == price )
 							r = &m_Rows[c][j];
@@ -145,6 +146,7 @@ public:
 				r->count = n;
 				r->price = price;
 				r->weight = InventoryClient_EntryWeight( items[i].Get() );
+				InventoryClient_Magazine( cls, items[i].Get(), r->rounds, r->capacity );
 			}
 			m_iSel[c] = clamp( m_iSel[c], 0, Max( 0, m_Rows[c].Count() - 1 ) );
 		}
@@ -257,13 +259,15 @@ public:
 			int th = surface()->GetFontTall( Font( F_TEXT ) );
 			int ty = ry + ( RowH() - Sc( 8 ) - th ) / 2;
 			CUtlString label = RPMItems::Name( r.cls );
+			if ( r.capacity > 0 )
+				label.Append( CFmtStr( "  %d/%d", r.rounds, r.capacity ) );
 			if ( r.count > 1 )
 				label.Append( CFmtStr( " (%d)", r.count ) );
 			CUtlString value;
 			if ( trade )
 				value = r.price < 0 ? CUtlString( TR( "-", "—" ) ) : CUtlString( CFmtStr( "%d", r.price ) );
 			else
-				value.Format( "%.1f", r.weight );
+				value = InventoryClient_WeightLabel( r.weight );
 			int vw = TextWidth( F_TEXT, value ) + Sc( 16 );
 			Text( F_TEXT, cx + Sc( 8 ), ty, Fade( col, a ), label, sel, 0, cw - Sc( 16 ) - vw );
 			Text( F_TEXT, cx + cw - Sc( 8 ), ty, Fade( blocked && r.price >= 0 ? p.bad : col, a ), value, false, 2 );
@@ -299,7 +303,7 @@ public:
 		}
 		Spaced( F_SMALL, bx + Sc( 6 ), ty, Fade( p.accent, ca ), RPMItems::Name( r->cls ), Sc( 2 ), true );
 		CUtlString facts;
-		facts.Format( TR( "Weight %.1f kg", "Вес %.1f кг" ), r->count > 1 ? r->weight / r->count : r->weight );
+		facts.Format( TR( "Weight %s", "Вес %s" ), InventoryClient_WeightLabel( r->weight ).Get() );
 		if ( RPMItems::Value( r->cls ) > 0 )
 			facts.Append( CFmtStr( TR( "    \xc2\xb7    Value %d", "    ·    Цена %d" ), RPMItems::Value( r->cls ) ) );
 		if ( d && d->damage > 0 )

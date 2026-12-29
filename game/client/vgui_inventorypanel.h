@@ -127,6 +127,8 @@ void RPMToast_Saved(const char *text);
 // HL2RPM (M6): an inventory entry "<class>:<count>[:...]" for other windows
 void InventoryClient_ParseEntry(const char *raw, char *cls, int clsSize, int &count, bool &hasExplicitCount);
 float InventoryClient_EntryWeight(const char *raw);
+void InventoryClient_Magazine(const char *cls, const char *raw, int &rounds, int &capacity);
+CUtlString InventoryClient_WeightLabel(float kg);
 bool InventoryClient_IsAmmo(const char *cls);
 
 #endif // VGUI_INVENTORYPANEL_H

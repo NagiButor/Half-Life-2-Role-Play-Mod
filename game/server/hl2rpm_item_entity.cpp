@@ -99,7 +99,7 @@ END_DATADESC()
 
 // Place loose RPG items only where their collision shape can actually
 // travel. Dropping at a thin door used to put it on the far side.
-static bool FindDropPoint( CBasePlayer *player, CBaseEntity *pickup, Vector &pos )
+bool RPMItem_FindDropPoint( CBasePlayer *player, CBaseEntity *pickup, Vector &pos )
 {
 	Vector mins, maxs;
 	IPhysicsObject *body = pickup->VPhysicsGetObject();
@@ -154,7 +154,7 @@ CBaseEntity *RPMItem_SpawnInWorld( CBasePlayer *player, const char *id, int coun
 		return NULL;
 
 	Vector pos;
-	if ( !FindDropPoint( player, pEnt, pos ) )
+	if ( !RPMItem_FindDropPoint( player, pEnt, pos ) )
 	{
 		UTIL_Remove( pEnt );
 		return NULL;
@@ -165,7 +165,7 @@ CBaseEntity *RPMItem_SpawnInWorld( CBasePlayer *player, const char *id, int coun
 
 // "Use" from the inventory for items of the database: notes open, food and medicine heal.
 // Returns true if the item was handled here (the caller only refreshes the inventory).
-bool RPMItem_Use( CBasePlayer *pPlayer, const char *id )
+bool RPMItem_Use( CBasePlayer *pPlayer, const char *id, int slot )
 {
 	if ( !pPlayer || !id || !id[0] )
 		return false;
@@ -200,7 +200,7 @@ bool RPMItem_Use( CBasePlayer *pPlayer, const char *id )
 			return true;
 		}
 		// RemoveItemFromPlayer erases the entire slot, including any other portions.
-		if ( !pPlayer->IsAlive() || InventorySystem::TakeItems( pPlayer, id, 1 ) != 1 )
+		if ( !pPlayer->IsAlive() || InventorySystem::TakeItems( pPlayer, id, 1, slot ) != 1 )
 			return true;
 		if ( !pPlayer->TakeHealth( d->heal, DMG_GENERIC ) )
 		{

@@ -21,6 +21,7 @@
 #include "dialog_definitions.h"
 #include "hl2rpm_world.h"
 #include "hl2rpm_items.h"
+#include "inventory_system.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_prompt.h"
 #include "hl2rpm_rpg.h"
@@ -107,7 +108,7 @@ CBaseEntity *RPM_FindConversation( CBasePlayer *pPlayer, const Vector &eye, cons
 static bool IsLoosePickup( CBaseEntity *pEnt )
 {
 	return !pEnt->GetOwnerEntity() && ( pEnt->IsBaseCombatWeapon() ||
-		FClassnameIs( pEnt, "item_rpm" ) || dynamic_cast<CItem *>( pEnt ) );
+		FClassnameIs( pEnt, "item_rpm" ) || FClassnameIs( pEnt, "item_inventory_dropped_ammo" ) || dynamic_cast<CItem *>( pEnt ) );
 }
 
 bool RPM_CanUsePickup( CBasePlayer *pPlayer, CBaseEntity *pEnt, const Vector &eye, const Vector &forward, bool directHit )
@@ -226,6 +227,8 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 
 	int count = 1;
 	const char *pszItem = RPMItemEntity_GetItem( pEnt, count );
+	if ( !pszItem )
+		pszItem = InventorySystem::GetLooseAmmo( pEnt, count );
 	if ( !pszItem && ( !Q_strnicmp( pEnt->GetClassname(), "weapon_", 7 ) || !Q_strnicmp( pEnt->GetClassname(), "item_", 5 ) ) && !pEnt->GetOwnerEntity() )
 		pszItem = pEnt->GetClassname();
 	if ( pszItem )
@@ -241,8 +244,7 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 		}
 		p.verb = PV_TAKE;
 		p.name = RPMItems::Name( pszItem );
-		const RPMItemDef_t *d = RPMItems::Find( pszItem );
-		p.weight = d && d->weight > 0.0f ? d->weight * Max( 1, count ) : 0.0f;
+		p.weight = InventorySystem::GetPickupWeightKg( pszItem, count );
 		if ( count > 1 )
 			p.name.Append( CFmtStr( " (%d)", count ) );
 		return;

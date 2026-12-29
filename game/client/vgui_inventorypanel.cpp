@@ -17,6 +17,7 @@
 #include <KeyValues.h>
 #include "timecycle/env_timecycle.h"
 #include "hl2rpm_items.h"
+#include "weapon_parse.h"
 #include "hl2rpm_ui.h"
 #include "tier1/fmtstr.h"
 
@@ -2184,7 +2185,7 @@ void CVGuiInventoryPanel::OnCommand(const char *command)
                 char tmp[2] = {*p, '\0'}; esc.Append(tmp);
             }
             char cmdbuf[256];
-            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_use \"%s\"\n", esc.Get());
+            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_use \"%s\" %d\n", esc.Get(), idx);
             engine->ClientCmd(cmdbuf);
         }
         HideActions();
@@ -2234,7 +2235,7 @@ void CVGuiInventoryPanel::OnCommand(const char *command)
                 char tmp[2] = {*p, '\0'}; esc.Append(tmp);
             }
             char cmdbuf[256];
-            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_drop \"%s\"\n", esc.Get());
+            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_drop \"%s\" %d\n", esc.Get(), idx);
             engine->ClientCmd(cmdbuf);
         }
         HideActions();
@@ -2594,6 +2595,36 @@ static ConCommand ui_toast("ui_toast", __Cmd_UI_Toast, "UI toast notification (i
 void InventoryClient_ParseEntry(const char *raw, char *cls, int clsSize, int &count, bool &hasExplicitCount)
 {
     ExtractLootEntrySummary(raw, cls, clsSize, count, hasExplicitCount);
+}
+
+void InventoryClient_Magazine(const char *cls, const char *raw, int &rounds, int &capacity)
+{
+    rounds = capacity = 0;
+    if (Q_strnicmp(cls, "weapon_", 7))
+        return;
+    const char *p = strchr(raw, ':');
+    p = p ? strchr(p + 1, ':') : NULL;
+    if (p)
+        rounds = Max(0, atoi(p + 1));
+
+    // Only use precached weapon data when drawing the menu.
+    WEAPON_FILE_INFO_HANDLE handle = LookupWeaponInfoSlot(cls);
+    if (handle != GetInvalidWeaponInfoHandle())
+        capacity = Max(0, GetFileWeaponInfoFromHandle(handle)->iMaxClip1);
+    const RPMItemDef_t *d = RPMItems::Find(cls);
+    if (!capacity && d)
+        capacity = Max(0, d->clip);
+}
+
+CUtlString InventoryClient_WeightLabel(float kg)
+{
+    const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
+    CUtlString label;
+    if (kg > 0.0f && kg < 0.1f)
+        label.Format(ru ? "%.0f г" : "%.0f g", kg * 1000.0f);
+    else
+        label.Format(ru ? "%.1f кг" : "%.1f kg", kg);
+    return label;
 }
 
 float InventoryClient_EntryWeight(const char *raw)

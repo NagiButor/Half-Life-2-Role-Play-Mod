@@ -232,11 +232,18 @@ void CItem::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType
 		extern ConVar sv_inventory_enable;
 		if ( sv_inventory_enable.GetBool() )
 		{
-			InventorySystem::AddItemToPlayer(pPlayer, GetClassname());
-			UTIL_Remove(this);
-			
-			// Send pickup notification to the player
-			InventorySystem::NotifyPlayerPickup(pPlayer, GetClassname());
+			if ( IsMarkedForDeletion() || !pPlayer->IsAlive() || IsEffectActive( EF_NODRAW ) )
+				return;
+			int count = 1;
+			if ( InventorySystem::GetLooseAmmo( this, count ) )
+			{
+				InventorySystem::ConsumeDroppedAmmoForEntity( this );
+				InventorySystem::AddItemToPlayerWithBullets( pPlayer, GetClassname(), count );
+			}
+			else
+				InventorySystem::AddItemToPlayer( pPlayer, GetClassname() );
+			InventorySystem::NotifyPlayerPickup( pPlayer, GetClassname(), count );
+			UTIL_Remove( this );
 			return;
 		}
 

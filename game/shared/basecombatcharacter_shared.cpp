@@ -140,7 +140,7 @@ void CBaseCombatCharacter::RemoveAmmo( int iCount, int iAmmoIndex )
 	// directly decrementing the internal ammo array. This allows custom
 	// weapons and reload code to rely on `RemoveAmmo` while keeping
 	// InventorySystem in sync.
-	if ( IsPlayer() && sv_inventory_enable.GetBool() )
+	if ( IsPlayer() && sv_inventory_enable.GetBool() && InventorySystem::AmmoItemForIndex( iAmmoIndex ) )
 	{
 		CBasePlayer *pPlayer = static_cast<CBasePlayer*>(this);
 		const char *pName = GetAmmoDef()->GetAmmoOfIndex(iAmmoIndex)->pName;

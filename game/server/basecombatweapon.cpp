@@ -531,27 +531,6 @@ void CBaseCombatWeapon::FallInit( void )
 	}	
 
 	SetPickupTouch();
-    
-	// If this weapon was dropped by a player, record its clip/reserve state
-	// and optionally move the magazine bullets into the player's inventory
-	// so they are not lost. This handles the G-drop (drop key) path.
-	CBasePlayer *pOwner = ToBasePlayer( GetOwnerEntity() );
-	if ( pOwner )
-	{
-		int clip1 = m_iClip1;
-		int clip2 = m_iClip2;
-		int primType = GetPrimaryAmmoType();
-		int reserveCount = (primType >= 0) ? pOwner->GetAmmoCount( primType ) : 0;
-		InventorySystem::RecordDroppedWeapon( this, clip1, clip2, primType, reserveCount );
-		if ( sv_inventory_move_clip_to_inventory.GetBool() )
-		{
-			if ( primType >= 0 && clip1 > 0 )
-				InventorySystem::AddDroppedWeaponClipToInventory( pOwner, primType, clip1 );
-			if ( primType >= 0 && clip2 > 0 )
-				InventorySystem::AddDroppedWeaponClipToInventory( pOwner, primType, clip2 );
-		}
-	}
-
 	SetThink( &CBaseCombatWeapon::FallThink );
 
 	SetNextThink( gpGlobals->curtime + 0.1f );
@@ -748,14 +727,17 @@ void CBaseCombatWeapon::Use( CBaseEntity *pActivator, CBaseEntity *pCaller, USE_
 	
 	if ( pPlayer )
 	{
-		// If inventory pickup is enabled on server, add to player's inventory instead of physical pickup
 		if ( sv_inventory_enable.GetBool() )
 		{
-			InventorySystem::AddItemToPlayer(pPlayer, GetClassname());
+			if ( !pPlayer->IsAlive() || IsMarkedForDeletion() || GetOwner() || GetOwnerEntity() ||
+				HasSpawnFlags( SF_WEAPON_NO_PLAYER_PICKUP ) || IsEffectActive( EF_NODRAW ) )
+				return;
+
+			InventorySystem::TakeWorldWeapon( pPlayer, this );
+			m_OnPlayerUse.FireOutput( pActivator, pCaller );
+			OnPickedUp( pPlayer );
+			InventorySystem::NotifyPlayerPickup( pPlayer, GetClassname() );
 			UTIL_Remove( this );
-			
-			// Send pickup notification to the player
-			InventorySystem::NotifyPlayerPickup(pPlayer, GetClassname());
 			return;
 		}
 

@@ -1768,7 +1768,7 @@ void CVGuiLootPanel::OnCommand(const char *command)
             CUtlString esc;
             EscapeClassname(cls, esc);
             char cmdbuf[256];
-            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_drop \"%s\"\n", esc.Get());
+            Q_snprintf(cmdbuf, sizeof(cmdbuf), "inventory_drop \"%s\" %d\n", esc.Get(), idx);
             engine->ClientCmd(cmdbuf);
         }
         HideLeftActions();

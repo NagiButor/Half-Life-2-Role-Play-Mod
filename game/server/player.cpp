@@ -76,6 +76,7 @@
 #include "ai_speech.h"
 #include "dialogsystem_server.h"
 #include "hl2rpm_save_system.h"
+#include "inventory_system.h"
 #include "hl2rpm_stock_vo_filter.h"
 
 #if defined USES_ECON_ITEMS
@@ -7946,7 +7947,29 @@ void CBasePlayer::Weapon_Drop( CBaseCombatWeapon *pWeapon, const Vector *pvecTar
 		}
 	}
 
+	// Weapon managers may randomize NPC loot during Drop. Never apply that
+	// randomization to magazines the player paid for or partially fired.
+	const bool keepAmmo = sv_inventory_enable.GetBool() && pWeapon && pWeapon->GetOwner() == this;
+	const int primary = keepAmmo ? pWeapon->Clip1() : 0;
+	const int secondary = keepAmmo ? pWeapon->Clip2() : 0;
+	const int type = keepAmmo && !pWeapon->UsesClipsForAmmo1() ? pWeapon->GetPrimaryAmmoType() : -1;
+	const int loose = type >= 0 ? GetAmmoCount( type ) : 0;
 	BaseClass::Weapon_Drop( pWeapon, pvecTarget, pVelocity );
+	if ( keepAmmo && !pWeapon->GetOwner() && !pWeapon->IsMarkedForDeletion() )
+	{
+		pWeapon->m_iClip1 = primary;
+		pWeapon->m_iClip2 = secondary;
+		if ( type >= 0 )
+		{
+			// GiveDefaultAmmo leaves the original map pickup count on a
+			// launcher, even after firing. Keep the actual rockets in the bag.
+			const bool packed = InventorySystem::AmmoItemForIndex( type ) != NULL;
+			pWeapon->SetPrimaryAmmoCount( packed ? 0 : loose );
+			if ( !packed )
+				SetAmmoCount( 0, type );
+		}
+		InventorySystem::UnloadDroppedWeapon( this, pWeapon );
+	}
 
 	if ( bWasActiveWeapon )
 	{
