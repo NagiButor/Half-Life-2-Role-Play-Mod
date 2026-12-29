@@ -119,6 +119,7 @@ def import_world(project, game_dir, log):
         a.relation = blk.get("player_relation", "")
         a.health = int(blk.get("health", "0") or 0)
         a.essential = blk.get("essential", "0") not in ("0", "")
+        a.crime_role = blk.get("crime_role", "")
         a.shared_vitals = blk.get("shared_vitals", "0") not in ("0", "")
         a.commandable = blk.get("commandable", "0") not in ("0", "")
         a.models = [x for x in (blk.get("models") or "").split(";") if x]

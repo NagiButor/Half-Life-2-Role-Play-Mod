@@ -511,6 +511,8 @@ static KeyValues *VendorState(CBaseEntity *pNPC, KeyValues *pVendor, CBasePlayer
 	KeyValues *v = RPMState::Section("vendors")->FindKey(STRING(pNPC->GetEntityName()), true);
 	double now = RPMState::GameHours();
 	float restock = pVendor->GetFloat("restock_hours", 72.0f);
+	if (v->GetBool("closed"))
+		return v;
 	if (!v->GetInt("init") || (restock > 0.0f && now >= v->GetFloat("restock_at")))
 	{
 		CUtlString rolled;
@@ -526,6 +528,37 @@ static KeyValues *VendorState(CBaseEntity *pNPC, KeyValues *pVendor, CBasePlayer
 		v->SetInt("init", 1);
 	}
 	return v;
+}
+
+bool RPMTrade::CloseStall(CAI_BaseNPC *npc, CUtlString &loot)
+{
+	// Only named, mortal shopkeepers own their stock. Generic merchants
+	// on other maps can be respawning NPCs with shared vendor definitions.
+	KeyValues *vendor = VendorDef(npc);
+	if (!vendor)
+		return false;
+	const RPMNPCDef_t *def = RPMWorld::FindNPCDef(STRING(npc->GetEntityName()));
+	if (!def || def->crimeRole == RPM_CRIME_NONE)
+		return false;
+	KeyValues *state = VendorState(npc, vendor, UTIL_GetLocalPlayer());
+	if (state->GetBool("closed"))
+		return false;
+	CUtlVector<CUtlString> owned, stock;
+	ParseLootItems(npc->GetLootItems(), owned);
+	ParseLootItems(state->GetString("stock"), stock);
+	for (int i = 0; i < stock.Count(); ++i)
+		AddLootRawEntry(owned, stock[i].Get());
+	int money = state->GetInt("money");
+	if (money > 0)
+		AddLootRawEntry(owned, CFmtStr("%s:%d", TradeCurrency(vendor), money));
+	NormalizeLootItems(owned);
+	BuildLootItems(owned, loot);
+	state->SetBool("closed", true);
+	state->SetInt("money", 0);
+	state->SetString("stock", "");
+	if (RPMWorld::IsDebugEnabled())
+		Msg("[conduct] closed %s money=%d items=%d\n", STRING(npc->GetEntityName()), money, stock.Count());
+	return true;
 }
 
 // value of a loot / inventory entry: ammo by its bullets (value and weight of ammo are per bullet),
@@ -558,15 +591,23 @@ static bool TradesByOne(const char *cls)
 	return !InventorySystem::IsAmmoItem(cls) && RPMItems::IsStackable(cls);
 }
 
-static int BuyPrice(KeyValues *pVendor, const char *raw)
+// Apply the same personal rate to displayed and transacted prices. The
+// owner can extend a discount without making a buy/sell loop profitable.
+static float PersonalRate(CBaseEntity *pNPC)
+{
+	int trust = RPMConduct::Trust(STRING(pNPC->GetEntityName()));
+	return 1.0f - clamp(trust * .01f, -.15f, .2f);
+}
+
+static int BuyPrice(CBaseEntity *pNPC, KeyValues *pVendor, const char *raw)
 {
 	char cls[256]; int b; bool hb;
 	ParseEntry(raw, cls, sizeof(cls), b, hb);
 	int v = TradesByOne(cls) ? RPMItems::Value(cls) : EntryValue(cls, b, hb);
-	return v > 0 ? Max(1, (int)ceilf(v * pVendor->GetFloat("markup", 1.25f) * RPMChar::PriceScale(true))) : 0;
+	return v > 0 ? Max(1, (int)ceilf(v * pVendor->GetFloat("markup", 1.25f) * RPMChar::PriceScale(true) * PersonalRate(pNPC))) : 0;
 }
 
-static int SellPrice(KeyValues *pVendor, const char *raw)
+static int SellPrice(CBaseEntity *pNPC, KeyValues *pVendor, const char *raw)
 {
 	char cls[256]; int b; bool hb;
 	ParseEntry(raw, cls, sizeof(cls), b, hb);
@@ -577,7 +618,9 @@ static int SellPrice(KeyValues *pVendor, const char *raw)
 	int v = TradesByOne(cls) ? RPMItems::Value(cls) : EntryValue(cls, b, hb);
 	if (v <= 0)
 		return -1;
-	return Max(1, (int)floorf(v * Min(1.0f, pVendor->GetFloat("pays", 0.5f) * RPMChar::PriceScale(false))));
+	const float share = pVendor->GetFloat("pays", 0.5f) * RPMChar::PriceScale(false) / PersonalRate(pNPC);
+	const int offer = Max(1, (int)floorf(v * Min(1.0f, share)));
+	return Min(offer, Max(1, BuyPrice(pNPC, pVendor, raw) - 1));
 }
 
 static void TradeToast(CBasePlayer *pPlayer, const char *ru, const char *en, const char *snd)
@@ -589,7 +632,7 @@ static void TradeToast(CBasePlayer *pPlayer, const char *ru, const char *en, con
 static void SendTradeWindow(CBasePlayer *pPlayer, CBaseEntity *pNPC)
 {
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pPlayer || !pNPC || !pVendor)
+	if (!pPlayer || !pNPC || !pVendor || !RPMConduct::CanDeal(pNPC, pPlayer))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	int idx = pPlayer->entindex();
@@ -604,9 +647,9 @@ static void SendTradeWindow(CBasePlayer *pPlayer, CBaseEntity *pNPC)
 
 	CUtlString leftPrices, rightPrices;
 	for (int i = 0; i < leftItems.Count(); ++i)
-		leftPrices.Append(CFmtStr("%s%d", i ? ";" : "", SellPrice(pVendor, leftItems[i].Get())));
+		leftPrices.Append(CFmtStr("%s%d", i ? ";" : "", SellPrice(pNPC, pVendor, leftItems[i].Get())));
 	for (int i = 0; i < rightItems.Count(); ++i)
-		rightPrices.Append(CFmtStr("%s%d", i ? ";" : "", BuyPrice(pVendor, rightItems[i].Get())));
+		rightPrices.Append(CFmtStr("%s%d", i ? ";" : "", BuyPrice(pNPC, pVendor, rightItems[i].Get())));
 
 	const char *cur = TradeCurrency(pVendor);
 	CAI_BaseNPC *pAI = pNPC->MyNPCPointer();
@@ -654,7 +697,7 @@ static void Trade_Buy(CBasePlayer *pPlayer, int slot)
 {
 	CBaseEntity *pNPC = GetLootTargetForPlayer(pPlayer);
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pVendor)
+	if (!pVendor || !RPMConduct::CanDeal(pNPC, pPlayer, true))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	CUtlVector<CUtlString> items;
@@ -665,7 +708,7 @@ static void Trade_Buy(CBasePlayer *pPlayer, int slot)
 		return;
 	}
 	const char *cur = TradeCurrency(pVendor);
-	int price = BuyPrice(pVendor, items[slot].Get());
+	int price = BuyPrice(pNPC, pVendor, items[slot].Get());
 	if (InventorySystem::CountItem(pPlayer, cur) < price)
 	{
 		TradeToast(pPlayer, CFmtStr("Не хватает: %s %d", RPMItems::Name(cur), price), CFmtStr("Not enough %s: %d", RPMItems::Name(cur), price),
@@ -710,7 +753,7 @@ static void Trade_Sell(CBasePlayer *pPlayer, int slot)
 {
 	CBaseEntity *pNPC = GetLootTargetForPlayer(pPlayer);
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pVendor)
+	if (!pVendor || !RPMConduct::CanDeal(pNPC, pPlayer, true))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	CUtlVector<CUtlString> mine;
@@ -720,7 +763,7 @@ static void Trade_Sell(CBasePlayer *pPlayer, int slot)
 		SendTradeWindow(pPlayer, pNPC);
 		return;
 	}
-	int price = SellPrice(pVendor, mine[slot].Get());
+	int price = SellPrice(pNPC, pVendor, mine[slot].Get());
 	if (price < 0)
 	{
 		TradeToast(pPlayer, "Это не продаётся", "Can't sell this", "buttons/button10.wav");
@@ -819,6 +862,11 @@ bool RPMTrade::Open(CBasePlayer *pPlayer, CBaseEntity *pNPC)
 			Warning("RPMTrade: %s is not a vendor (no \"vendor\" block in scripts/npcs)\n", STRING(pNPC->GetEntityName()));
 		return false;
 	}
+	if (!RPMConduct::CanDeal(pNPC, pPlayer, true))
+		return false;
+	if (RPMWorld::IsDebugEnabled())
+		Msg("[conduct] stall %s trust=%d rate=%.2f\n", STRING(pNPC->GetEntityName()),
+			RPMConduct::Trust(STRING(pNPC->GetEntityName())), PersonalRate(pNPC));
 	s_hTradePlayer = pPlayer;
 	s_hTradeNPC = pNPC;
 	s_flTradeOpenAt = gpGlobals->curtime + 0.15f;

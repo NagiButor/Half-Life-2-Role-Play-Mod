@@ -89,8 +89,16 @@ struct RPMPackage_t
 	KeyValues	*pConds;		// "conditions" of the Creation Kit (RPMLogic, owned by POOL_WORLD)
 };
 
+enum RPMCrimeRole_t
+{
+	RPM_CRIME_NONE,		// existing SDK or unconfigured Creation Kit NPC
+	RPM_CRIME_CIVILIAN,
+	RPM_CRIME_GUARD
+};
+
 struct RPMNPCDef_t
 {
+	RPMCrimeRole_t crimeRole;
 	CUtlString	targetname;
 	CUtlString	classname;
 	CUtlString	model;

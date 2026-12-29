@@ -487,6 +487,10 @@ def validate_actor(p, npc, add):
     """AI packages and placements of an NPC (world part of the Creation Kit)."""
     from .worlddata import NPC_HAS_ROUTINE, PACKAGE_NAMES
     a = npc.actor
+    if a.crime_role not in ("", "civilian", "guard"):
+        add("error", npc, ("npc",), "неизвестная роль при нападении «%s»" % a.crime_role)
+    if a.crime_role and a.essential:
+        add("error", npc, ("npc",), "участник системы преступлений должен быть смертным")
     places = p.placements(npc.targetname)
     if a.packages and not NPC_HAS_ROUTINE.get(a.classname, True):
         add("warning", npc, ("npc",), "у класса %s нет распорядка в игре — пакеты не будут работать" % a.classname)

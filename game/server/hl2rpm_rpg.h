@@ -38,12 +38,25 @@ namespace RPMLoot
 	bool Resolve( const char *pszIn, CUtlString &out, CBasePlayer *pPlayer );
 }
 
+// Individual memories belong to the campaign, including when the actors are
+// in different map snapshots. Only named actors that opt in use this system.
+class CAI_BaseNPC;
+struct RPMNPCDef_t;
+namespace RPMConduct
+{
+	// Returns true when this actor handles the response instead of hate_on_dmg.
+	bool Damage( CAI_BaseNPC *victim, CBasePlayer *player, bool lostHealth );
+	bool ApplyMemory( CAI_BaseNPC *actor, CBasePlayer *player, const RPMNPCDef_t *def );
+	bool CanDeal( CBaseEntity *actor, CBasePlayer *player, bool notify = false );
+	bool CanContinue( const char *id, CBasePlayer *player );
+	int Trust( const char *id );
+}
+
 namespace RPMTheft
 {
 	// the owner of a container: an NPC (targetname) or a faction; what the prompt shows
 	const char *OwnerName( const char *pszOwner );
-	// the player took from an owned container: a witness (the owner or one of its faction who sees
-	// the player) says a "theft" bark and turns hostile; the faction loses reputation (rule rep_theft)
+	// The owner, a faction mate or a guard must be able to see the theft.
 	void OnTake( CBasePlayer *pPlayer, CBaseEntity *pContainer, const char *pszOwner );
 }
 
@@ -70,6 +83,8 @@ namespace RPMTrade
 	// list (loot string, may hold list:<id>), money, markup (price factor when the player buys),
 	// pays (share of the value the vendor pays), restock_hours, currency (item id, rpm_credits)
 	KeyValues *VendorDef( CBaseEntity *pNPC );
+	// Hand the remaining stock and cash to the existing server ragdoll once.
+	bool CloseStall( CAI_BaseNPC *npc, CUtlString &loot );
 	// opens the loot window in trade mode with this vendor (a moment later: after the dialog window closes)
 	bool Open( CBasePlayer *pPlayer, CBaseEntity *pNPC );
 }

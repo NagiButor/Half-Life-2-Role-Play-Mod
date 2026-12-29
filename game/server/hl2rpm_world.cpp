@@ -529,7 +529,10 @@ void CRPMWorldSystem::LoadDefinitions()
 		pDef->relation = ParseDisposition( pKV->GetString( "player_relation" ) );
 		pDef->skin = pKV->GetInt( "skin", 0 );
 		pDef->health = pKV->GetInt( "health", 0 );
-		pDef->essential = pKV->GetBool( "essential" );
+		const char *role = pKV->GetString( "crime_role" );
+		pDef->crimeRole = !Q_stricmp( role, "civilian" ) ? RPM_CRIME_CIVILIAN :
+			!Q_stricmp( role, "guard" ) ? RPM_CRIME_GUARD : RPM_CRIME_NONE;
+		pDef->essential = pDef->crimeRole == RPM_CRIME_NONE && pKV->GetBool( "essential" );
 		pDef->commandable = pKV->GetBool( "commandable" );
 		pDef->sharedVitals = pKV->GetBool( "shared_vitals" );
 		V_SplitString( pKV->GetString( "models" ), ";", pDef->models );
@@ -1276,7 +1279,9 @@ static void RememberVitals( CBaseEntity *actor, bool died )
 		return;
 	const char *id = actor->GetEntityName().ToCStr();
 	const RPMNPCDef_t *def = RPMWorld::FindNPCDef( id );
-	if ( !def || !def->sharedVitals )
+	// Single-map residents stay under map ownership. Only their permanent
+	// death must also bar a fresh spawn in an older map snapshot.
+	if ( !def || ( !def->sharedVitals && ( !died || def->crimeRole == RPM_CRIME_NONE ) ) )
 		return;
 	KeyValues *v = RPMState::Section( "actor_vitals" )->FindKey( id, true );
 	if ( v->GetBool( "dead" ) )
@@ -1305,7 +1310,8 @@ void RPMWorld::RememberTravellers()
 
 static KeyValues *ActorVitals( const RPMNPCDef_t *def )
 {
-	return def && def->sharedVitals ? RPMState::Section( "actor_vitals" )->FindKey( def->targetname.Get() ) : NULL;
+	return def && ( def->sharedVitals || def->crimeRole != RPM_CRIME_NONE ) ?
+		RPMState::Section( "actor_vitals" )->FindKey( def->targetname.Get() ) : NULL;
 }
 
 static void ApplyVitals( CBaseEntity *actor, KeyValues *v )
@@ -1384,10 +1390,10 @@ void RPMWorld::ReconcileTravellers( CBasePlayer *player )
 			continue;
 		const char *id = ref->GetString( "npc" );
 		const RPMNPCDef_t *def = FindNPCDef( id );
-		if ( !def || !def->sharedVitals )
-			continue;
 		KeyValues *v = ActorVitals( def );
 		const bool dead = v && v->GetBool( "dead" );
+		if ( !def || ( !def->sharedVitals && !dead ) )
+			continue;
 		CBaseEntity *actor = gEntList.FindEntityByName( NULL, id );
 		if ( actor && ( !actor->MyNPCPointer() || actor->FindContextByName( "rpmref" ) == -1 ||
 			Q_stricmp( actor->GetContextValue( "rpmref" ), ref->GetName() ) || actor->IsMarkedForDeletion() ) )
@@ -1780,7 +1786,7 @@ void CRPMWorldSystem::ApplyRelations( bool bForce )
 				}
 			}
 		}
-		if ( !pPlayer || pNPC->HasRPMPlayerRelation() )
+		if ( !pPlayer || RPMConduct::ApplyMemory( pNPC, pPlayer, pDef ) || pNPC->HasRPMPlayerRelation() )
 			continue;
 		int disp = pDef ? pDef->relation : -1;
 		if ( disp < 0 )
@@ -1934,12 +1940,15 @@ void CRPMWorldSystem::UpdateConfidence()
 		if ( !pNPC || !pNPC->IsAlive() || pNPC->GetEntityName() == NULL_STRING )
 			continue;
 		const RPMNPCDef_t *pDef = FindNPCDef( pNPC->GetEntityName().ToCStr() );
-		if ( !pDef || pDef->confidence < 0 || pDef->confidence > 2 )
+		if ( !pDef )
 			continue;
 		CBaseEntity *pEnemy = pNPC->GetEnemy();
 		if ( !pEnemy || !pEnemy->IsAlive() || pNPC->GetMaxHealth() <= 0 )
 			continue;
-		if ( pNPC->GetHealth() >= pNPC->GetMaxHealth() * s_flFleeBelow[pDef->confidence] )
+		const bool civilianFlight = pDef->crimeRole == RPM_CRIME_CIVILIAN &&
+			pEnemy->IsPlayer() && pNPC->IRelationType( pEnemy ) == D_FR;
+		if ( !civilianFlight && ( pDef->confidence < 0 || pDef->confidence > 2 ||
+			pNPC->GetHealth() >= pNPC->GetMaxHealth() * s_flFleeBelow[pDef->confidence] ) )
 			continue;
 		if ( pNPC->IRelationType( pEnemy ) != D_FR )
 		{

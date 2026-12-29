@@ -325,6 +325,172 @@ static bool PlayerHasItem( CBasePlayer *pPlayer, const char *item )
 //=============================================================================
 // Theft (New Vegas): the owner of a container is an NPC or a faction
 //=============================================================================
+namespace RPMConduct
+{
+	static const RPMNPCDef_t *Resident( CBaseEntity *actor )
+	{
+		if ( !actor || actor->GetEntityName() == NULL_STRING )
+			return NULL;
+		const RPMNPCDef_t *def = RPMWorld::FindNPCDef( STRING( actor->GetEntityName() ) );
+		return def && def->crimeRole != RPM_CRIME_NONE ? def : NULL;
+	}
+
+	int Trust( const char *id )
+	{
+		return id && id[0] ? clamp( RPMState::GetVar( CFmtStr( "trust.%s", id ) ), -100, 100 ) : 0;
+	}
+
+	static void LoseTrust( const char *id, int amount )
+	{
+		RPMState::SetVar( CFmtStr( "trust.%s", id ), Max( -100, Trust( id ) - amount ) );
+	}
+
+	static bool AvoidsPlayer( const RPMNPCDef_t *def )
+	{
+		const char *id = def->targetname.Get();
+		return RPMState::GetFlag( CFmtStr( "attacked.%s", id ) ) ||
+			RPMState::GetFlag( CFmtStr( "pursuing.%s", id ) ) || Trust( id ) <= -25 ||
+			( def->faction.Length() && RPMState::Section( "rep_hostile" )->GetInt( def->faction.Get() ) );
+	}
+
+	// Restore the relationship, never the current whereabouts of an unseen player.
+	bool ApplyMemory( CAI_BaseNPC *actor, CBasePlayer *player, const RPMNPCDef_t *def )
+	{
+		if ( !player || !def || def->crimeRole == RPM_CRIME_NONE || !AvoidsPlayer( def ) )
+			return false;
+		Disposition_t d = def->crimeRole == RPM_CRIME_GUARD ? D_HT : D_FR;
+		if ( actor->IRelationType( player ) != d )
+			actor->AddEntityRelationship( player, d, 105 );
+		actor->SetRPMPlayerRelation();
+		return true;
+	}
+
+	bool CanDeal( CBaseEntity *actor, CBasePlayer *player, bool notify )
+	{
+		if ( !actor || !player )
+			return false;
+		const RPMNPCDef_t *def = Resident( actor );
+		if ( !def )
+			return true;
+		CAI_BaseNPC *npc = actor->MyNPCPointer();
+		if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || npc->GetHealth() <= 0 )
+			return false;
+		const Disposition_t relation = npc->IRelationType( player );
+		if ( relation != D_HT && relation != D_FR && !AvoidsPlayer( def ) )
+			return true;
+		if ( notify )
+		{
+			const char *name = RPMWorld::GetNPCDisplayNameFor( actor );
+			RPMLogic::Toast( player, "rep", CFmtStr( !Q_stricmp( RPMItems::Language(), "russian" ) ?
+				"%s отказывается с вами говорить." : "%s refuses to speak to you.", name ), "" );
+		}
+		if ( RPMWorld::IsDebugEnabled() )
+			Msg( "[conduct] refused %s trust=%d\n", def->targetname.Get(), Trust( def->targetname.Get() ) );
+		return false;
+	}
+
+	bool CanContinue( const char *id, CBasePlayer *player )
+	{
+		// A radio or a scripted narrative dialog may have no physical speaker.
+		const RPMNPCDef_t *def = RPMWorld::FindNPCDef( id );
+		return !def || def->crimeRole == RPM_CRIME_NONE ||
+			CanDeal( gEntList.FindEntityByName( NULL, id ), player );
+	}
+
+	// Seeing a person through an open door doesn't give a view of the desk
+	// or victim behind the wall. Do both traces even at arm's length.
+	static bool Saw( CAI_BaseNPC *witness, CBasePlayer *player, CBaseEntity *target )
+	{
+		const Vector eye = witness->EyePosition();
+		if ( ( player->EyePosition() - eye ).LengthSqr() > 1200.0f * 1200.0f ||
+			 ( target->WorldSpaceCenter() - eye ).LengthSqr() > 1200.0f * 1200.0f )
+			return false;
+		if ( !witness->FInViewCone( player ) || !witness->FVisible( player ) )
+			return false;
+		return target == witness || ( witness->FInViewCone( target ) && witness->FVisible( target ) );
+	}
+
+	static void React( CAI_BaseNPC *actor, CBasePlayer *player, const RPMNPCDef_t *def )
+	{
+		if ( def->crimeRole == RPM_CRIME_GUARD )
+			RPMState::SetFlag( CFmtStr( "pursuing.%s", def->targetname.Get() ), true );
+		if ( !ApplyMemory( actor, player, def ) )
+			return;
+		actor->UpdateEnemyMemory( player, player->GetAbsOrigin() );
+		actor->SetEnemy( player, true );
+		actor->Wake( player );
+	}
+
+	bool Damage( CAI_BaseNPC *victim, CBasePlayer *player, bool lostHealth )
+	{
+		const RPMNPCDef_t *def = Resident( victim );
+		if ( !def || !player )
+			return false;
+		if ( !lostHealth )
+			return true;
+		const char *id = def->targetname.Get();
+		CFmtStr attacked( "attacked.%s", id );
+		const bool first = !RPMState::GetFlag( attacked );
+		// Do not retroactively classify the next shot as self-defence once
+		// an officer retaliates. An enemy who attacked first is different.
+		if ( first && victim->IRelationType( player ) == D_HT )
+			return true;
+		const bool lethal = victim->GetHealth() <= 0;
+		if ( first )
+		{
+			RPMState::SetFlag( attacked, true );
+			LoseTrust( id, 75 );
+		}
+		if ( !lethal && ( first || victim->GetEnemy() != player ) )
+			React( victim, player, def );
+
+		int seen = 0;
+		const int severity = lethal ? 2 : 1;
+		CAI_BaseNPC **actors = g_AI_Manager.AccessAIs();
+		for ( int i = 0; i < g_AI_Manager.NumAIs(); ++i )
+		{
+			CAI_BaseNPC *w = actors[i];
+			if ( !w || w == victim || !w->IsAlive() || w->GetHealth() <= 0 || w->IsMarkedForDeletion() )
+				continue;
+			const RPMNPCDef_t *observer = Resident( w );
+			if ( !observer )
+				continue;
+			const char *who = observer->targetname.Get();
+			CFmtStr key( "saw.%s.%s", who, id );
+			int previous = RPMState::GetVar( key );
+			if ( previous >= severity || !Saw( w, player, victim ) )
+				continue;
+			// Keep independent accounts. Repeated pellets or a later shot
+			// can upgrade a report but never charge for the same harm twice.
+			RPMState::SetVar( key, severity );
+			LoseTrust( who, ( lethal ? 55 : 30 ) - ( previous ? 30 : 0 ) );
+			React( w, player, observer );
+			++seen;
+			if ( RPMWorld::IsDebugEnabled() )
+				Msg( "[conduct] witness %s victim=%s severity=%d trust=%d\n", who, id, severity, Trust( who ) );
+		}
+		// A survivor remembers being hurt. Public standing requires a
+		// separate observer who can identify both people at this instant.
+		const char *faction = def->faction.Get();
+		if ( seen && faction[0] )
+		{
+			CFmtStr key( "reported.%s", id );
+			const int paid = RPMState::GetVar( key );
+			const int penalty = Max( 0, (int)RPMRPG::Rule( "rep_kill" ) );
+			const int cost = lethal ? penalty : penalty * 2 / 5;
+			if ( cost > paid )
+			{
+				RPMState::SetVar( key, cost );
+				RPMChar::AddFactionRep( player, faction, paid - cost );
+			}
+		}
+		if ( RPMWorld::IsDebugEnabled() )
+			Msg( "[conduct] %s %s hp=%d new_witnesses=%d trust=%d\n", lethal ? "killed" : "hurt", id,
+				victim->GetHealth(), seen, Trust( id ) );
+		return true;
+	}
+}
+
 namespace RPMTheft
 {
 	const char *OwnerName( const char *pszOwner )
@@ -355,7 +521,7 @@ namespace RPMTheft
 		// once per container in a few seconds (take all, several items in a row)
 		static EHANDLE s_hLast;
 		static float s_flLast = -100.0f;
-		if ( s_hLast.Get() == pContainer && gpGlobals->curtime - s_flLast < 5.0f )
+		if ( s_hLast.Get() == pContainer && gpGlobals->curtime >= s_flLast && gpGlobals->curtime - s_flLast < 5.0f )
 			return;
 		const char *pszFaction = OwnerFaction( pszOwner );
 		bool bSeen = false;
@@ -368,14 +534,22 @@ namespace RPMTheft
 			const bool bOwner = pNPC->GetEntityName() != NULL_STRING && !Q_stricmp( STRING( pNPC->GetEntityName() ), pszOwner );
 			const char *pszTag = pNPC->GetFactionTag();
 			const bool bFaction = pszFaction && pszFaction[0] && pszTag && pszTag[0] && !Q_stricmp( pszTag, pszFaction );
-			if ( !bOwner && !bFaction )
+			const RPMNPCDef_t *def = RPMConduct::Resident( pNPC );
+			if ( !bOwner && !bFaction && ( !def || def->crimeRole != RPM_CRIME_GUARD ) )
 				continue;
-			const float d = ( pNPC->EyePosition() - pPlayer->EyePosition() ).Length();
-			if ( d > 1200.0f || ( d > 150.0f && ( !pNPC->FInViewCone( pPlayer ) || !pNPC->FVisible( pPlayer ) ) ) )
+			if ( !RPMConduct::Saw( pNPC, pPlayer, pContainer ) )
 				continue;
 			bSeen = true;
 			RPMAudio::Bark( pNPC, "theft" );
-			pNPC->AddEntityRelationship( pPlayer, D_HT, 50 );
+			if ( def )
+			{
+				const char *who = def->targetname.Get();
+				RPMState::SetFlag( CFmtStr( "theft.%s", who ), true );
+				RPMConduct::LoseTrust( who, bOwner ? 35 : 15 );
+				RPMConduct::React( pNPC, pPlayer, def );
+			}
+			else
+				pNPC->AddEntityRelationship( pPlayer, D_HT, 50 );
 			DevMsg( "RPMTheft: %s saw the player steal from %s\n", pNPC->GetDebugName(), pContainer->GetDebugName() );
 		}
 		if ( !bSeen )

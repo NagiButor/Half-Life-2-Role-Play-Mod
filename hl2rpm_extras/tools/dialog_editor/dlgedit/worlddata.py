@@ -292,6 +292,7 @@ class Actor:
         self.essential = False
         self.commandable = False
         self.shared_vitals = False     # one named traveller across several map layers
+        self.crime_role = ""          # civilian or guard. Empty keeps legacy combat keyvalues
         self.hate_on_dmg = True
         self.spoil_on_dmg = False
         self.loot_items = []          # [[classname, amount], ...]
@@ -325,7 +326,7 @@ class Actor:
         return (self.classname == "npc_citizen" and not self.model and not self.weapon and not self.faction
                 and not self.relation and not self.packages and not self.essential and not self.health
                 and not self.loot_items and not self.keyvalues and not self.squad and not self.commandable and not self.shared_vitals
-                and not self.citizen_type and self.hate_on_dmg and not self.spoil_on_dmg and not self.skin
+                and not self.citizen_type and not self.crime_role and self.hate_on_dmg and not self.spoil_on_dmg and not self.skin
                 and not self.template and not self.is_template and not self.models and not self.weapons and not self.names and not self.names_female
                 and not self.skin_max and self.proficiency < 0 and self.aggression < 0 and self.confidence < 0 and not self.xp and not self.vendor
                 and self.yield_player < 0 and self.pickup_weapons < 0 and self.weapon_law < 0
@@ -333,7 +334,7 @@ class Actor:
 
     def to_dict(self):
         d = {"classname": self.classname}
-        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation"):
+        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation", "crime_role"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
         for k in ("skin", "health"):
@@ -380,7 +381,7 @@ class Actor:
         if not d:
             return a
         a.classname = d.get("classname", "npc_citizen")
-        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation"):
+        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation", "crime_role"):
             setattr(a, k, d.get(k, ""))
         a.skin = int(d.get("skin", 0))
         a.health = int(d.get("health", 0))
@@ -423,7 +424,7 @@ class Actor:
         base = t.actor.resolved(project, depth + 1)
         r = Actor.from_dict(self.to_dict())
         dflt = Actor()
-        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation", "skin", "health", "loot_items",
+        for k in ("model", "citizen_type", "weapon", "squad", "faction", "relation", "crime_role", "skin", "health", "loot_items",
                   "packages", "models", "weapons", "names", "names_female", "skin_max", "xp", "vendor",
                   "stock_speech", "bark_sets", "barks"):
             if not getattr(r, k):

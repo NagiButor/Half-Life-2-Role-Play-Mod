@@ -26,7 +26,7 @@ namespace DialogSystemServer
     // We keep the interface minimal: specify the NPC's entity_name, the dialog id (optional).
     void StartDialogForEntity(CBasePlayer *pPlayer, CBaseEntity *pNPC)
     {
-        if (!pPlayer || !pNPC) return;
+        if (!pPlayer || !pNPC || !RPMConduct::CanDeal(pNPC, pPlayer, true)) return;
 
         DIALOG_DEVMSG("DialogSystem: StartDialogForEntity player=%s ent=%s entindex=%d\n", pPlayer->GetPlayerName(), pNPC->GetEntityName().ToCStr(), pNPC->entindex());
         const char *ename = GetEntityNameString(pNPC);
@@ -60,7 +60,7 @@ namespace DialogSystemServer
         DIALOG_DEVMSG("DialogSystem: HandleDialogChoice player=%s node=%d option=%d entity=%s\n", pPlayer->GetPlayerName(), nodeId, optionIndex, entityName ? entityName : "(null)");
 
         // Find dialog for this entity and locate the option to determine next actions
-        if (!entityName || !entityName[0])
+        if (!entityName || !entityName[0] || !RPMConduct::CanContinue(entityName, pPlayer))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);
@@ -230,7 +230,7 @@ namespace DialogSystemServer
 
     void ContinueDialog(CBasePlayer *pPlayer, int nodeId, const char *entityName, int overrideAutoNextId, int overrideAutoClose)
     {
-        if (!pPlayer || !entityName || !entityName[0])
+        if (!pPlayer || !entityName || !entityName[0] || !RPMConduct::CanContinue(entityName, pPlayer))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);

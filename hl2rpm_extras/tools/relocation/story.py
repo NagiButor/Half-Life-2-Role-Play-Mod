@@ -115,6 +115,11 @@ def reputation(faction, n):
     return action("rep", faction=faction, value=n)
 
 
+def trust(who, delta):
+    """Personal standing, shared with the witness and pricing rules on the server."""
+    return action("var", name="trust."+who, op="add", value=delta)
+
+
 def fire(target, command, value="", delay=0):
     return action("fire", target=target, input=command, value=value, delay=delay)
 
@@ -186,6 +191,8 @@ def actor(p, tid, name, faction, mdl, positions, routine, lines, returning, *, p
     n.actor.classname = "npc_metropolice" if police else "npc_citizen"
     n.actor.model = "models/"+mdl+".mdl"
     n.actor.faction = faction
+    n.actor.crime_role = "guard" if police else "civilian"
+    n.actor.hate_on_dmg = False
     n.actor.packages = routine
     n.actor.stock_speech = "none"
     n.actor.yield_player = 0
@@ -698,7 +705,15 @@ def newsagent(p):
         return choice("The clerk mentioned a telephone.", 30,
                       needs=[is_set("ws_phone"), is_set("sq_ring", False),
                              is_set("ls_signal", False), is_set("ls_resolved", False)])
-    actor(p, LEV, "Lev", RESIDENTS, "humans/group01/male_07",
+    # No regular retail supply. A pair of ration parcels and two refills
+    # from the yard tap can change hands between deliveries. Do not shut
+    # down the rest of the correspondence when the counter is closed.
+    barter = choice("[Trade] Do you have anything put aside?",
+                    needs=[is_set("sq_grief", False), is_set("ls_admitted", False),
+                           is_set("sq_no_vendor", False),
+                           {**is_set("sq_listed", False), "or": True}, is_set("sq_alarm")])
+    barter.trade = True
+    seller = actor(p, LEV, "Lev", RESIDENTS, "humans/group01/male_07",
           [(SQUARE, 11, (-363, -279, -37), 90, [])], [
               duty("l_paper", "Keep the messages dry", yaw=90),
           ], [
@@ -725,13 +740,13 @@ def newsagent(p):
                    choice("Did Malin get there?", 35,
                           needs=[*escape_conditions(), is_set("ls_gone"), is_set("ls_safe", False)]),
                    choice("Will this satisfy the foreman?", 28, needs=[carrying(RECEIPT)]),
-                   choice("What kind of messages?", 20), room(), phone(), choice("Goodbye.")),
+                   choice("What kind of messages?", 20), room(), phone(), barter, choice("Goodbye.")),
               line(10, "Mira? She made it? [short pause] Oh, thank God. I owe you. Come round the side later, there's room on the floor.",
                    choice("She told me about the sock.", 14, needs=[is_set("ws_mira_sock")]),
                    room(invited=True),
                    choice("We had the same ticket.", needs=[is_set("ws_compared")]),
                    choice("Thank you, Lev.", needs=[is_set("ws_compared", False)]),
-                   apply=[flag("sq_told"), flag("sq_cot"), reputation(RESIDENTS, 1)]),
+                   apply=[flag("sq_told"), flag("sq_cot"), trust(LEV, 20), reputation(RESIDENTS, 1)]),
               line(11, "They kept her? Did she have her slip? [short pause] Wait. Let me write down which train.", choice("The one that came in at seven sixteen.", 12),
                    choice("I didn't see the platform."), apply=[flag("sq_held_told")]),
               line(12, "See the sock? Last winter I had a proper flag. They made me take it down.", apply=[flag("ws_sock")]),
@@ -747,7 +762,7 @@ def newsagent(p):
                    apply=[flag("sq_checked")]),
               line(22, "Let me have the back page. You still get your receipt, and the people on it get to sleep tonight.",
                    choice("[Leave the names] Just the receipt, then.", 23, needs=in_hand,
-                          apply=[take(BOOK), give(RECEIPT), flag("sq_found"), flag("sq_torn"),
+                          apply=[take(BOOK), give(RECEIPT), flag("sq_found"), flag("sq_torn"), trust(LEV, 15),
                                  reputation(RESIDENTS, 2)]),
                    choice("No. I'm keeping it.", 24)),
               line(23, "There. [short pause] He'll count the bags twice, but he never counts the pages.", choice("Who do I give this to?", 28), choice("Thank you.")),
@@ -760,7 +775,7 @@ def newsagent(p):
               line(30, "There's a phone on the wall by the mail office. Pick it up if it rings twice. Any more than that, let it ring.", apply=[flag("sq_ring")]),
               line(31, "You can sleep here. Take your boots off when you come in. I sleep under that shelf."),
               line(32, "At her door? [short pause] You stood at her door and gave them her name?",
-                   choice("Can you warn the others?", 33), choice("Forget I came."), apply=[flag("ls_admitted")]),
+                   choice("Can you warn the others?", 33), choice("Forget I came."), apply=[flag("ls_admitted"), trust(LEV, -20)]),
               line(33, "I'll get word to the others. [short pause] From now on, you leave the letters to me.",
                    apply=[flag("ls_others")]),
               line(34, "Good. I'll get her out through the laundry. There's a gate behind the boilers.",
@@ -777,6 +792,8 @@ def newsagent(p):
                    choice("Where can I find her?", 39), choice("I'll keep it.")),
               line(39, "Across the canal. Stair C. Follow the noise of the dryers."),
           ], "Any word?")
+    seller.actor.vendor = dict(list="rpm_ration:2;rpm_water:2", money=8, markup=1.5, pays=.5,
+                               restock_hours=48, currency="rpm_credits")
 
 
 def foreman(p):
@@ -934,6 +951,16 @@ def house(p):
 
 
 def dining_room(p):
+    # Both IDs were already handed out by the tap and the canteen.
+    # Keep old stacks useful when a save rolls forward.
+    p.items.append(rpgdata.ItemDef(id="rpm_ration", base="generic", category="food",
+                   name=en("Wrapped ration"), desc=en("Half a loaf wrapped in yesterday's paper. Restores 10 health."),
+                   weight=.26, value=3, model="models/props_junk/garbage_takeoutcarton001a.mdl",
+                   stackable=True, heal=10))
+    p.items.append(rpgdata.ItemDef(id="rpm_water", base="generic", category="food",
+                   name=en("Bottled water"), desc=en("Filled by hand at a street tap. Restores 5 health."),
+                   weight=.45, value=2, model="models/props_junk/garbage_plasticbottle001a.mdl",
+                   stackable=True, heal=5))
     p.items.append(rpgdata.ItemDef(id=SOUP, base="generic", category="food", name=en("Bean soup"),
                    desc=en("A little barley, a great many beans. Restores 20 health."), weight=.5, value=4,
                    model="models/city27/mess_tin.mdl", stackable=True, heal=20))
@@ -1054,7 +1081,7 @@ def two_knocks(p):
     p.quests.append(q)
     p.items.append(rpgdata.ItemDef(id=WIRE, base="generic", category="misc", name=en("Rewound relay"),
                    desc=en("One minute to each line. Fits the middle contactor on the pump switchboard."),
-                   weight=.3, value=4, model="models/props_lab/tpplug.mdl"))
+                   weight=.3, value=4, quest=True, model="models/props_lab/tpplug.mdl"))
     for clue in ("sq_found", "lg_answered", "pw_address", "ls_letter_found"):
         event(p, "ls_lead_"+clue, "when", flag("ls_signal"), action("quest_start", quest=LOOP),
               needs=[is_set(clue), is_set("ls_signal", False)])
@@ -1161,7 +1188,7 @@ def cold_tap(p):
     # before hearing Emil's explanation.
     p.items.append(rpgdata.ItemDef(id=PATCH, base="generic", category="misc", name=en("Timer pinion"),
                    desc=en("A six-tooth gear wrapped in oil paper. Fits the timer on the middle contactor."),
-                   weight=.1, value=2, model="models/props_wasteland/gear02.mdl"))
+                   weight=.1, value=2, quest=True, model="models/props_wasteland/gear02.mdl"))
     place(p, PUMP, 21, "item", (578, 324, -83), 0, name="pw_pinion", classname=PATCH,
           conditions=[is_set("pw_spare", False), is_set("pw_set", False)])
     event(p, "pw_spare", "when", flag("pw_spare"), where=PUMP, needs=[carrying(PATCH)])

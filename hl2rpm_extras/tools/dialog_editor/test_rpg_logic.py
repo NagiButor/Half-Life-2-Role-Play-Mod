@@ -176,6 +176,23 @@ class TravellingNPC(unittest.TestCase):
         self.assertNotIn("shared_vitals", self.actor.actor.to_dict())
         self.assertNotIn("shared_vitals", kv.dumps(world_export.npc_kv(self.p, self.actor)))
 
+    def test_witness_role_round_trip(self):
+        self.assertNotIn("crime_role", self.actor.actor.to_dict())
+        self.assertNotIn("crime_role", kv.dumps(world_export.npc_kv(self.p, self.actor)))
+        for role in ("guard", "civilian"):
+            self.actor.actor.crime_role = role
+            clone = model.NPC.from_dict(self.actor.to_dict())
+            self.assertEqual(clone.actor.crime_role, role)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "scripts" / "npcs" / "driver.txt"
+                path.parent.mkdir(parents=True)
+                path.write_text(kv.dumps(world_export.npc_kv(self.p, clone)), encoding="utf8")
+                result = model.Project()
+                world_import.import_world(result, folder, [])
+            self.assertEqual(result.npc("driver").actor.crime_role, role)
+        self.actor.actor.essential = True
+        self.assertTrue(any("смертным" in i.message for i in validate.validate(self.p, check_files=False)))
+
     def test_named_actor_definition_round_trip(self):
         self.actor.actor.shared_vitals = True
         clone = model.NPC.from_dict(self.actor.to_dict())

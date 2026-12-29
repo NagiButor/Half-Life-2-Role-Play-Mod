@@ -119,6 +119,7 @@ extern ConVar sk_healthkit;
 #include "gamestats.h"
 #include "dialog_definitions.h"
 #include "hl2rpm_world.h"
+#include "hl2rpm_rpg.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -631,6 +632,10 @@ void CAI_BaseNPC::Event_Killed( const CTakeDamageInfo &info )
 	SelectDeathPose( info );
 
 	m_lifeState = LIFE_DYING;
+
+	CUtlString goods;
+	if ( RPMTrade::CloseStall( this, goods ) )
+		m_iszLootItems = AllocPooledString( goods.Get() );
 
 	CleanupOnDeath( info.GetAttacker() );
 
@@ -1343,6 +1348,7 @@ bool CAI_BaseNPC::PassesDamageFilter( const CTakeDamageInfo &info )
 //-----------------------------------------------------------------------------
 int CAI_BaseNPC::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 {
+	const int healthBefore = m_iHealth;
 	Forget( bits_MEMORY_INCOVER );
 
 	if ( !BaseClass::OnTakeDamage_Alive( info ) )
@@ -1404,6 +1410,11 @@ int CAI_BaseNPC::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 	// -----------------------------------
 	//  Fire outputs
  	// -----------------------------------
+	// Apply after damage denial, integer health and scripted survival.
+	// Two pellets in one frame can injure and kill in separate calls.
+	CBasePlayer *responsible = ToBasePlayer( info.GetAttacker() );
+	const bool handledByResident = responsible && RPMConduct::Damage( this, responsible,
+		healthBefore > 0 && m_iHealth < healthBefore );
 	if ( m_flLastDamageTime != gpGlobals->curtime )
 	{
 		// only fire once per frame
@@ -1423,7 +1434,7 @@ int CAI_BaseNPC::OnTakeDamage_Alive( const CTakeDamageInfo &info )
 					ApplyGpcOffFaction( STRING( m_iszFactionTag ) );
 				}
 
-				if ( !m_bHatePlayerTriggered && m_bHatePlayerOnPlayerDamage )
+				if ( !handledByResident && !m_bHatePlayerTriggered && m_bHatePlayerOnPlayerDamage )
 				{
 					ApplyHatePlayer( ToBasePlayer( info.GetAttacker() ), false );
 				}

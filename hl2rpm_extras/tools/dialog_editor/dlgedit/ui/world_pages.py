@@ -414,6 +414,11 @@ def actor_tab(insp, npc):
                   "игрок враг, если фракция ему не друг")
     ag.currentIndexChanged.connect(lambda _: (setattr(a, "aggression", int(ag.currentData())), ch()))
     cf.addRow("Агрессия:", ag)
+    role = combo([("", "по правилам карты"), ("civilian", "житель"), ("guard", "охрана")], a.crime_role)
+    role.setToolTip("Именованный персонаж помнит нападавшего и увиденные преступления. "
+                    "Житель ищет укрытие, охрана вступает в бой. Заменяет старую реакцию на ранение.")
+    role.currentIndexChanged.connect(lambda _: (setattr(a, "crime_role", role.currentData()), ch()))
+    cf.addRow("При нападении", role)
     cn = combo([(-1, "по классу"), (0, "трус — убегает сразу"), (1, "осторожный — убегает при 50 % здоровья"),
                 (2, "обычный — убегает при 25 %"), (3, "храбрый — не убегает")], a.confidence)
     cn.setToolTip("Как в New Vegas: при каком здоровье NPC бросает бой и убегает от врага")

@@ -317,7 +317,8 @@ namespace RPMChar
 		for ( int i = 0; i < g_AI_Manager.NumAIs(); i++ )
 		{
 			CAI_BaseNPC *p = ppAIs[i];
-			if ( p && p->IsAlive() && !Q_stricmp( p->GetFactionTag(), faction ) )
+			if ( p && p->IsAlive() && !Q_stricmp( p->GetFactionTag(), faction ) &&
+				!RPMConduct::ApplyMemory( p, pPlayer, RPMWorld::FindNPCDef( p->GetEntityName().ToCStr() ) ) )
 				p->AcceptInput( "HatePlayer", pPlayer, pPlayer, variant_t(), 0 );
 		}
 	}
@@ -354,6 +355,10 @@ namespace RPMChar
 		const bool bEnemy = pNPC->IRelationType( pPlayer ) == D_HT;
 		const RPMNPCDef_t *pDef = RPMWorld::FindNPCDef( pVictim->GetEntityName().ToCStr() );
 		// experience for an enemy without its own (the NPC of the Creation Kit gets its "xp" in RPMLogic)
+		// Named residents are adjudicated at the point of impact. Never pay
+		// enemy XP for shooting someone who fought back after an assault.
+		if ( pDef && pDef->crimeRole != RPM_CRIME_NONE )
+			return;
 		if ( bEnemy && !( pDef && pDef->xp > 0 ) )
 			AddXP( pPlayer, (int)RPMRPG::Rule( "xp_kill" ) );
 		// killing a member of a faction that wasn't fighting the player costs reputation with it

@@ -54,6 +54,39 @@ class Transfer(unittest.TestCase):
     def talk(self, who):
         logic.run_actions(self.npcs[who].node(0).actions, self.s, self.p, who)
 
+    def test_residents_and_personal_standing(self):
+        for name, npc in self.npcs.items():
+            actor = npc.actor
+            self.assertFalse(actor.essential, name)
+            self.assertEqual(actor.crime_role, "guard" if actor.classname == "npc_metropolice" else "civilian", name)
+            self.assertFalse(actor.hate_on_dmg, name)
+        self.s.flags.update(("sq_arrived", "ws_compared"))
+        self.choose(west.LEV, 0, 10)
+        self.assertEqual(self.s.vars["trust."+west.LEV], 20)
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.add("ls_confirm")
+        self.choose(west.LEV, 0, 32)
+        self.assertEqual(self.s.vars["trust."+west.LEV], 0)
+
+    def test_ordinary_goods_and_kiosk_closure(self):
+        def can_buy():
+            return any(o.trade for o in self.replies(west.LEV, 0))
+        self.assertTrue(can_buy())
+        self.assertEqual(self.npcs[west.LEV].actor.vendor["list"], "rpm_ration:2;rpm_water:2")
+        for item in ("rpm_water", "rpm_ration"):
+            d = self.p.item(item)
+            self.assertTrue(d.stackable and d.heal > 0 and d.value > 0 and not d.quest)
+        for component in (west.WIRE, west.PATCH):
+            self.assertTrue(self.p.item(component).quest)
+        self.s.flags.add("sq_listed")
+        self.assertFalse(can_buy())
+        self.s.flags.add("sq_alarm")
+        self.assertTrue(can_buy())
+        for f in ("sq_grief", "sq_no_vendor", "ls_admitted"):
+            self.s.flags.add(f)
+            self.assertFalse(can_buy())
+            self.s.flags.remove(f)
+
     def test_transfer_roll(self):
         self.assertFalse(self.fire("ws_arrival"))
         self.assertEqual(self.s.items[west.SLIP], 1)

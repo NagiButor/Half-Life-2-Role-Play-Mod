@@ -1244,7 +1244,8 @@ namespace RPMLogic
 		if ( ctx.pPlayer && pVictim->MyNPCPointer() )
 		{
 			const RPMNPCDef_t *pDef = RPMWorld::FindNPCDef( pVictim->GetEntityName().ToCStr() );
-			if ( pDef && pDef->xp > 0 )
+			if ( pDef && pDef->xp > 0 && ( pDef->crimeRole == RPM_CRIME_NONE ||
+				!RPMState::GetFlag( CFmtStr( "attacked.%s", pDef->targetname.Get() ) ) ) )
 				AddXP( ctx.pPlayer, pDef->xp );
 		}
 		RPMChar::NoteKill( pVictim, pAttacker );		// experience for other enemies, reputation
