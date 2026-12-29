@@ -6,7 +6,7 @@ import unittest
 from itertools import count
 
 from build_campaign import MAPS
-from resident_benchmark import resident, translate, route, ROUTES, SHIFT
+from resident_benchmark import PROPERTY, resident, translate, route, ROUTES, SHIFT
 
 
 class Comparison(unittest.TestCase):
@@ -35,7 +35,8 @@ class Comparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"all.vmf"
             self.assertNotIn("c27_resident", MAPS)
-            report = resident().write(file)
+            joined = resident()
+            report = joined.write(file)
             text = file.read_text(encoding="ascii")
             ids = re.findall('"id" "([0-9]+)"', text)
             self.assertEqual(len(ids), len(set(ids)))
@@ -55,8 +56,19 @@ class Comparison(unittest.TestCase):
             self.assertEqual(len(set(switches)), 6)
             for switch in switches:
                 self.assertEqual(text.count(f'"targetname" "{switch}"'), 1)
-            # Include the ticket hall phones and both outer tram lane approaches.
-            self.assertEqual(text.count('"classname" "env_cubemap"'), 18)
+            # Compare actual translations against the individual maps. A
+            # duplicate probe can mask a missing one in a simple count.
+            def probes(level, shift=(0, 0, 0)):
+                for ent in level.entities:
+                    kv = dict(PROPERTY.findall(ent))
+                    if kv["classname"] == "env_cubemap":
+                        yield tuple(v+s for v, s in zip(map(float, kv["origin"].split()), shift))
+
+            expected = [pt for name, shift in SHIFT.items()
+                        for pt in probes(MAPS["c27_"+name](), shift)]
+            self.assertIn((381, -554, 18), expected)  # Shelter on West Station Square
+            self.assertEqual(len(set(expected)), len(expected))
+            self.assertCountEqual(probes(joined), expected)
 
 
 if __name__ == "__main__":

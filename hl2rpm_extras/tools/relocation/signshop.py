@@ -402,7 +402,65 @@ def chemist_board():
     return img
 
 
+def fleet():
+    # Separate porcelain letters survive the loss of municipal service.
+    field, ink = (43, 68, 64), (204, 201, 170)
+    img = plate(1024, 128, field, ink)
+    inscription(img, (50, 32, 974, 96), "MUNICIPAL   TRAMWAYS", ink, gap=13, style="SemiBold")
+    return img
+
+
+def tram_blind(destination):
+    img = plate(1024, 256, (34, 43, 42), (177, 169, 139))
+    g = ImageDraw.Draw(img)
+    # The old route number hasn't changed, but the sign was put back
+    # on its hooks with a rough red cross after the service closed.
+    g.rectangle((40, 30, 232, 226), fill=(183, 175, 151))
+    inscription(img, (79, 44, 194, 211), "6", CHARCOAL, style="SemiBold")
+    inscription(img, (266, 60, 961, 193), destination, CREAM, gap=8)
+    for off in (-1, 1):
+        g.line((58, 133-83*off, 211, 126+83*off), fill=(144, 53, 32), width=12)
+    return img
+
+
+def former_tram():
+    img = plate(1024, 512, (192, 185, 159), BLUE)
+    g = ImageDraw.Draw(img)
+    g.rectangle((28, 27, 996, 101), fill=BLUE)
+    inscription(img, (58, 41, 597, 89), "TRAMWAYS   /   6", CREAM, gap=9)
+    inscription(img, (709, 51, 965, 82), "WEEKDAYS", CREAM, gap=15)
+    entries = (("05", "16   29   42   55"), ("06", "08   21   34   47"),
+               ("07", "00   11   22   33   44   55"), ("08", "06   17   28   39   50"),
+               ("09", "01   16   31   46"), ("10", "01   16   31   46"))
+    for i, (hour, row) in enumerate(entries):
+        y = 118+60*i
+        g.line((40, y+50, 590, y+50), fill=(119, 120, 105), width=2)
+        inscription(img, (50, y+4, 101, y+43), hour, BLUE)
+        inscription(img, (144, y+8, 144+int(17*len(row)), y+40), row, CHARCOAL)
+    g.line((121, 113, 121, 473), fill=BLUE, width=3)
+    for y, stop in ((147, "WEST STN."), (273, "MARKET"), (411, "CANAL 9")):
+        if y != 411:
+            g.rectangle((656, y, 666, y+127), fill=BLUE)
+        g.ellipse((640, y-18, 681, y+21), fill=CREAM, outline=BLUE, width=8)
+        inscription(img, (705, y-19, 946, y+19), stop, BLUE)
+    # This paper strip sits over the old table. Keep the destination
+    # and the hand-marked pedestrian route visible after the withdrawal.
+    g.polygon(((32, 227), (595, 183), (596, 327), (46, 351)), fill=(158, 148, 118))
+    g.polygon(((32, 220), (592, 178), (603, 319), (41, 342)), fill=(216, 206, 174))
+    inscription(img, (78, 231, 565, 291), "NO SERVICE", RED, gap=12)
+    # A hand-drawn arrow at the bottom sends pedestrians west to
+    # the crossing. The last digit has to stay clear at a distance.
+    g.line(((932, 453), (893, 457), (788, 455), (720, 460)), fill=RED, width=9)
+    g.line(((765, 441), (716, 460), (768, 472)), fill=RED, width=9)
+    return img
+
+
 def designs():
+    yield "trams", fleet()
+    yield "feeder", pointer("FEEDER  2", dark=True)
+    yield "tram_stop", tram_blind("CANAL 9")
+    yield "tram_end", tram_blind("WEST STATION")
+    yield "tram_schedule", former_tram()
     yield "west", title()
     yield "baggage", pointer("BAGGAGE")
     yield "gallery", pointer("GALLERY", "up")

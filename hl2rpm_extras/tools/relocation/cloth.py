@@ -1,4 +1,4 @@
-"""Shared StudioMDL writer for fabric props and small inventory models."""
+"""Shared StudioMDL writer for local props and inventory models."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -15,7 +15,7 @@ def files(model, material):
     return [model+s for s in MODEL_FILES] + [material+s for s in (".vtf", ".vmt")]
 
 
-def cut(work, model, material, geometry, *, surface="cloth", mass=None, hull=None):
+def cut(work, model, material, geometry, *, surface="cloth", mass=None, hull=None, compound=False):
     name = Path(model).name
     work.mkdir(parents=True, exist_ok=True)
     rest = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
@@ -38,13 +38,14 @@ def cut(work, model, material, geometry, *, surface="cloth", mass=None, hull=Non
     (work / "still.smd").write_text(rest, encoding="ascii")
     qc = work / f"{name}.qc"
     collision = ""
-    if mass is not None or hull is not None:
+    if mass is not None or hull is not None or compound:
         if mass is None or mass <= 0 or hull is None:
-            raise ValueError("A loose pickup needs a mass and a convex hull")
+            raise ValueError("A physics model needs a mass and a collision mesh")
         write_mesh(f"{name}_hull.smd", hull)
+        option = "\n    $concave" if compound else ""
         collision = f'''$collisionmodel "{name}_hull.smd"
 {{
-    $mass {mass:g}
+    $mass {mass:g}{option}
     $inertia 2.5
     $damping 0.12
     $rotdamping 3
@@ -61,8 +62,9 @@ $sequence "idle" "still.smd" fps 1
     return qc
 
 
-def build(work, game, bindir, env, model, material, geometry, pattern, *, surface="cloth", mass=None, hull=None):
-    qc = cut(work, model, material, geometry, surface=surface, mass=mass, hull=hull)
+def build(work, game, bindir, env, model, material, geometry, pattern, *,
+          surface="cloth", mass=None, hull=None, compound=False):
+    qc = cut(work, model, material, geometry, surface=surface, mass=mass, hull=hull, compound=compound)
     fabric = game / material
     fabric.parent.mkdir(parents=True, exist_ok=True)
     write_vtf(str(fabric.with_suffix(".vtf")), pattern, 0x10, False)

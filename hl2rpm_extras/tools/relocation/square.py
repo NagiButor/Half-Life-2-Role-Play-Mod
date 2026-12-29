@@ -8,7 +8,7 @@ and the same Hammer lattice in the campaign atlas.
 """
 from __future__ import annotations
 
-from architecture import District, Surface, fit, sides, out, vec, ND, SKY, CLIP
+from architecture import District, Surface, fit, sides, SKY, CLIP
 from civic import enamel, rail, stairs, skyline
 from doorways import platform, portal
 from postvan import mail_van
@@ -16,12 +16,15 @@ from terez import control, ramp
 from canal import substation
 from chemist import street as chemist_front
 from repair import repair
-from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT
+from interchange import interchange
+from depot import motor_car, shed
+from market_gate import throat, tramway_returns
+from tram412 import ORIGIN as CAR, PICKUP_Z
+from facades import Elevation, PITCH, SEAM, TIN, COPPER
 from hall import landing, head, DATUM, SIDE_AXIS
-from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, CURB,
-                     GRANITE, IRON, LIME, NAVY, NEUTRAL, PLASTER, POST,
-                     PUBLIC, RUBBLE, SLABS, STATION, STEEL, STONE, TILES,
-                     TIMBER, WARM, WHITE, ZINC)
+from railway import (ASHLAR, BASE, BRICK, CONC, CURB, GRANITE, IRON, LIME,
+                     NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
+                     STEEL, STONE, TIMBER, WARM, WHITE)
 
 STEP = 1056
 WALK = -42
@@ -240,13 +243,6 @@ def streets(m):
         for x in (-140, 140):
             gate.band(x-12, x+12, 0, 12, 0, 153, BASE)
         gate.band(-164, 164, 0, 19, 150, 166, STEEL)
-        # A hoarding separates the former tram depot from the active line.
-        face = Elevation(m, (s*2126, -1172, WALK), "east" if s < 0 else "west")
-        face.band(-512, 512, -12, 0, -6, 160, BRICK, world=True)
-        face.band(-236, 236, 0, 6, -6, 140, face.front(Surface("metal/metalwall074a", .25, .25)))
-        face.band(-237, 237, 3, 10, 140, 162, STEEL)
-        for u in (-229, -77, 77, 229):
-            face.band(u-5, u+5, 4, 15, -6, 156, IRON)
         m.finish()
     b((-2350, -983, WALK), (-1740, -951, 231), BRICK)
     b((1822, -976, WALK), (2274, -946, 209), BRICK)
@@ -443,6 +439,8 @@ def lines(m):
                  NextKey=other, Slack=slack, Subdiv=2, MoveSpeed=64, Dangling=0, Breakable=0,
                  Type=0, RopeMaterial="cable/cable", Width=2, TextureScale=1,
                  PositionInterpolator=2, Collide=0, Barbed=0)
+    for j, y in enumerate((-1219, -1053), start=1):
+        anchor((-2090, y, 194), f"sq_shed_{j}", f"sq_w0_{j}", 0)
     for i, x in enumerate((-1932, -913, 418, 1527)):
         for sign in (-1, 1):
             y = -1136+sign*281
@@ -455,7 +453,12 @@ def lines(m):
             at = (x-5, y, 230 if j in (0, 3) else 199)
             anchor(at, key, f"sq_b{i}_{j+1}" if j != 3 else "", 6)
             if j in (1, 2):
-                anchor((x-5, y, 194), f"sq_w{i}_{j}", f"sq_w{i+1}_{j}" if i < 3 else "", 17)
+                other = f"sq_w{i+1}_{j}" if i < 3 else ""
+                # Hold the contact wire directly on the shoe under load.
+                if i == 0 and y == CAR[1]:
+                    anchor((CAR[0], y, CAR[2]+PICKUP_Z), "sq_shoe", other, 0)
+                    other = "sq_shoe"
+                anchor((x-5, y, 194), f"sq_w{i}_{j}", other, 0 if other == "sq_shoe" else 8)
                 m.trim((x-7, y-6, 191), (x-3, y+6, 202), IRON)
     m.finish()
 
@@ -467,9 +470,14 @@ def initial_paths(m):
         m.node(0, y, z)
     for x in (-508, -222, 76, 301, 557):
         for y in (550, 301, 72, -82, -548, -788):
-            if x == 557 and y == 301:
+            if (x == 557 and y == 301) or (x > 200 and y == -548):
                 continue
             m.node(x, y, WALK+5)
+    # The pedestrian lane, waiting bay and service door are on distinct
+    # sides of two glass panels and the shuttered fare office.
+    for x, y in ((209, -538), (378, -457), (374, -573), (378, -650),
+                 (459, -736), (624, -553), (639, -697)):
+        m.node(x, y, WALK+5)
     m.node(-365, -166, WALK+5)
     m.node(-547, -236, WALK+5)
     m.node(-542, -386, WALK+5)
@@ -506,7 +514,7 @@ def setting(m):
              fogmaxdensity=.65, fogcolor="153 174 186", fogcolor2="202 207 205",
              use_angles=1, angles="0 142 0", farz=9520, spawnflags=1)
     m.entity("env_tonemap_controller", (86, 785, 298), targetname="city_tone")
-    for x, y, z in ((0, 904, 64), (210, 218, 32), (-179, -481, 33),
+    for x, y, z in ((0, 904, 64), (210, 218, 32), (-179, -481, 33), (381, -554, 18),
                     (80, -1204, 37), (42, 278, 299),
                     # The tram lanes pass two recessed shop fronts.
                     (-1412, -1484, 24), (1350, -1384, 24)):
@@ -524,7 +532,12 @@ def station_square():
     kiosk(m)
     dock(m)
     repair(m, WALK, LANE)
+    interchange(m, WALK)
     lines(m)
+    motor_car(m)
+    shed(m, LANE)
+    throat(m, LANE)
+    tramway_returns(m, LANE)
     initial_paths(m)
     setting(m)
     return m

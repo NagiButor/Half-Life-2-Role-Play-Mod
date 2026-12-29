@@ -199,6 +199,9 @@ after each crossing. Record the screen throughout the run.
 
 ### The south doors
 
+[The last tram](last-tram.md) covers the passenger shelter, the two entrances
+to car 412, the west depot and the checkpoint at the Market road.
+
 The hall and the square share an entrance axis. The local anchor is
 (0, -1152) in the hall and (0, 1056) outside. `subareas` represent
 additional outdoor scenes on the street grid. They use the same

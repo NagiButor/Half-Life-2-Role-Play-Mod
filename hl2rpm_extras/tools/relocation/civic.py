@@ -10,7 +10,8 @@ RISER = "concrete/concretestair004a"
 SLAB = "concrete/concretefloor039a"
 INVISIBLE = "tools/toolsinvisible"
 PLATES = "city27/rail/"
-PROFILES = {"gw_jobs": (512, 256), "timetable_out": (512, 1024), "timetable_back": (512, 1024),
+PROFILES = {"trams": (1024, 128), "tram_schedule": (1024, 512), "tram_stop": (1024, 256), "tram_end": (1024, 256),
+            "gw_jobs": (512, 256), "timetable_out": (512, 1024), "timetable_back": (512, 1024),
             "chemist": (1024, 128), "extension": (512, 512), "circuit": (1024, 512), "works": (512, 512), "ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),
             **{f"platform{i}": (256, 256) for i in range(1, 5)}}
 
