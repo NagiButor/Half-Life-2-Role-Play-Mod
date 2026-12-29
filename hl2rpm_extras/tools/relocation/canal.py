@@ -19,7 +19,52 @@ AIR = "brick/brickwall014b"
 SHUTTER = "metal/metaldoor032a"
 
 
+def converter_lane(m, lane, walk):
+    """Two occupied stairwells face the cart entrance to the converter."""
+    left = Elevation(m, (-270, ARCH, walk), "east")
+    right = Elevation(m, (270, -1536, walk), "west")
+    left.stair_return(-1560-ARCH, 5, "limestone", depth=416)
+    right.stair_return(-1536-ARCH, 5, "ministry", depth=511, blind=True)
+    # The van lane is six units below the pavements. Bring both
+    # stone bases down to the road where the kerbs stop.
+    t = m.trim
+    t((-270, ARCH, lane), (-260, -1560, walk), GRANITE)
+    t((260, ARCH, lane), (270, -1536, walk), GRANITE)
+    # The feed crosses above the arch. The meter cabinet sits below
+    # the support, with the service conduit carried under the sill.
+    t((261, -1680, -12), (270, -1567, 91), RUST)
+    t((254, -1683, 86), (270, -1564, 93), STONE)
+    t((251, -1686, 93), (270, -1562, 96), ZINC)
+    m.prop("props_lab/powerbox01a", (249, -1597, 34), 180)
+    m.prop("props_lab/powerbox02b", (255, -1651, 21), 180)
+    t((250, -1599, 56), (254, -1595, 79), IRON)
+    t((250, -1652, 75), (254, -1598, 79), IRON)
+    t((250, -1653, 32), (254, -1649, 76), IRON)
+    for y in (-1638, -1612):
+        t((248, y-2, 73), (261, y+2, 81), STEEL)
+    for y in (-1597, -1651):
+        t((249, y-3, lane), (255, y+3, 12), IRON)
+    # The bracket has two feet separated vertically. Back them with a
+    # pier so the masonry, rather than the stair glass, takes the load.
+    t((264, -1556, 228), (270, -1540, 284), ASHLAR)
+    m.prop(CITY+"utilitypolemount01a", (228, -1548, 267), 90, solid=0)
+    m.finish()
+
+
+def feed_wires(m, pin):
+    """Ceramic tips on the roof and the three actual pins of the wall stay."""
+    for i, (x, tip) in enumerate(((-40, 216.3), (0, 229.7), (40, 243.2))):
+        a, b = f"sq_plant_{i}", f"sq_stay_{i}"
+        m.prop(CITY+"utilityconnecter006d", (x, -1903, 571), solid=0)
+        pin((x, -1903, 595), a, b, 4)
+        pin((tip, -1548, 298), b, "sq_traction" if i == 0 else "", 2)
+    # The outermost pin clears the cornice as the feeder turns out
+    # to the steel shoe of the existing tram span.
+    pin((413, -1417, 231), "sq_traction", "")
+
+
 def substation(m, lane, walk):
+    converter_lane(m, lane, walk)
     b, t = m.structural, m.trim
     # Two course stone springers. Only the flat slab and jambs are world
     # brushes. The sloping course inside the arch is outside VIS.
@@ -78,7 +123,7 @@ def substation(m, lane, walk):
         t((x-5, -1908, 436), (x+5, -1898, 556), IRON)
         for dz in (494, 539):
             t((x-21, -1914, dz), (x+21, -1892, dz+9), STEEL)
-        t((x-2, -1905, 554), (x+2, -1901, 611), IRON)
+        t((x-2, -1905, 546), (x+2, -1901, 611), IRON)
     for a, c in ((-82, -2), (-2, 82)):
         m.girder("xz", (a, 491), (c, 539), -1907, -1899, 5, STEEL)
         m.girder("xz", (a, 539), (c, 491), -1907, -1899, 5, STEEL)

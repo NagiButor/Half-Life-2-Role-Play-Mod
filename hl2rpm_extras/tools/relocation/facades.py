@@ -18,6 +18,17 @@ COPPER = "metal/metalroof003a"
 PARAPET = "brick/brickwall036a"
 
 
+# wall, raised ground floor, street door, first, middle,
+# attic (half storey), roof, trim
+FAMILIES = {
+    "mustard": ("005a", "005c", "005h", "005b", "005d", "005e", PITCH, STONE),
+    "limestone": ("002a", "002c", "002e", "002b", "002l", "002d", TIN, ASHLAR),
+    "apricot": ("012a", "012g", "012l", "012b", "012c", "012f", SEAM, LIME),
+    "ministry": ("004a", "004c", "002e", "004d", "004b", "004e", PITCH, LIME),
+    "office": ("014a", "014l", "014i", "014b", "014n", "014h", TIN, STONE),
+}
+
+
 def bay(code, w=512, h=512, nx=1):
     return fit(BT+code, w, h, repeats=nx)
 
@@ -94,16 +105,7 @@ class Elevation:
         The VMTs here are Valve's matched component sets, each has its
         own sill and cornice height. Preserve a single light direction.
         """
-        # wall, raised ground floor, street door, first, middle,
-        # attic (half storey), roof, trim
-        families = {
-            "mustard": ("005a", "005c", "005h", "005b", "005d", "005e", PITCH, STONE),
-            "limestone": ("002a", "002c", "002e", "002b", "002l", "002d", TIN, ASHLAR),
-            "apricot": ("012a", "012g", "012l", "012b", "012c", "012f", SEAM, LIME),
-            "ministry": ("004a", "004c", "002e", "004d", "004b", "004e", PITCH, LIME),
-            "office": ("014a", "014l", "014i", "014b", "014n", "014h", TIN, STONE),
-        }
-        wall, foot, entrance, noble, windows, attic, roof, trim = families[code]
+        wall, foot, entrance, noble, windows, attic, roof, trim = FAMILIES[code]
         if not 0 <= door < bays or floors < 2 or bays < 2:
             raise ValueError("invalid street plot")
         pitch = bay_width
@@ -155,4 +157,62 @@ class Elevation:
         self.pitch(-10, w+10, -depth-7, 24, h+91, slope*.82, slope, roof)
         for slot in smoke:
             self.stack((slot+.5)*pitch, -depth/2, h+95, width=42, height=slope+62)
+        self.m.finish()
+
+    def stair_return(self, span, floors, code, *, blind=False, depth=None):
+        """One exposed bay between the street line and a setback.
+
+        The outside arris is at u=0 on a west face, u=span on an east
+        face. Stop each course at the back of the existing front moulding.
+        """
+        if self.face not in ("east", "west") or span < 112:
+            raise ValueError("street return must fit a stair bay")
+        if depth is not None and (depth-span < 224 or floors < 5):
+            raise ValueError("the two rear bays must clear the service roof")
+        wall, foot, _, noble, windows, attic, _, trim = FAMILIES[code]
+        outside = self.face == "west"
+        h = 160+138*(floors-1)
+        b = self.band
+
+        def turn(joint, projection, lo, hi, finish):
+            length = depth if depth and lo >= h else span-4
+            a, c = (joint, length) if outside else (span-length, span-joint)
+            b(a, c, 0, projection, lo, hi, finish, 24)
+
+        # The basement and sill share the street datum. The back of the
+        # stair by the old chemist has a blind foot for a notice case.
+        if not blind:
+            b(5, span-5, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
+        turn(0, 10, 0, 23, RUBBLE)
+        turn(0, 12, 23, 28, trim)
+        turn(3, 12, 145, 156, trim)
+        turn(3, 17, 156, 161, STONE)
+        turn(3, 15, h, h+7, trim)
+        turn(3, 18, h+72, h+80, trim)
+        turn(5, 24, h+80, h+87, STONE)
+        turn(7, 26, h+87, h+91, STEEL)
+        for level in range(1, floors):
+            z = 160+138*(level-1)
+            b(5, span-5, 0, 4, z, z+138,
+              self.front(bay(noble if level == 1 else windows), BT+wall), 24)
+            if level == 1:
+                b(12, span-12, 4, 9, z+23, z+27, trim)
+        b(5, span-5, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
+        if depth:
+            # Above the substation roof the whole gable, including the
+            # back rooms, is visible from below. Keep lower courses blind
+            # behind the flashing. A 5th-floor window clears the ridge.
+            tail = depth-span
+            for j in range(2):
+                edge = span if outside else -tail
+                a, c = edge+j*tail//2+4, edge+(j+1)*tail//2-4
+                b(a, c, 0, 4, h-138, h, self.front(bay(windows), BT+wall), 32)
+                b(a, c, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
+        pier = 6 if outside else span-6
+        b(pier-6, pier+6, 0, 10, 28, 145, ASHLAR)
+        b(pier-6, pier+6, 0, 9, 161, h-5, BT+wall)
+        b(pier-8, pier+8, 0, 14, h-6, h, trim)
+        # The east corner already drains through the lower yellow house.
+        if outside:
+            self.pipes(span-17, h+87)
         self.m.finish()

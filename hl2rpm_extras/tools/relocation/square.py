@@ -13,8 +13,8 @@ from civic import enamel, rail, stairs, skyline
 from doorways import platform, portal
 from postvan import mail_van
 from terez import control, ramp
-from canal import substation
-from chemist import street as chemist_front
+from canal import feed_wires, substation
+from chemist import street as chemist_front, receiving_case
 from repair import repair
 from interchange import interchange
 from depot import motor_car, shed
@@ -222,6 +222,14 @@ def streets(m):
                         balcony=balconies, smoke=flues, shop_from=1 if shop else None)
         if shop:
             chemist_front(facade)
+
+    # Three one-bay returns visible at eye level from the tram pavement.
+    # The delivery notice faces along the rails towards the old car.
+    side = Elevation(m, (-878, -1560, WALK), "west")
+    side.stair_return(152, 5, "limestone", blind=True)
+    receiving_case(side)
+    Elevation(m, (1050, -1688, WALK), "east").stair_return(152, 5, "ministry")
+    Elevation(m, (1682, -1568, WALK), "west").stair_return(120, 4, "limestone")
 
     b, t = m.structural, m.trim
     # Retaining walls turn back beside the road cut and under the bridge.
@@ -460,6 +468,7 @@ def lines(m):
                     other = "sq_shoe"
                 anchor((x-5, y, 194), f"sq_w{i}_{j}", other, 0 if other == "sq_shoe" else 8)
                 m.trim((x-7, y-6, 191), (x-3, y+6, 202), IRON)
+    feed_wires(m, anchor)
     # The old street lamps hang from the span poles, on the pavement
     # side of each trolley wire. Leave a dark gap over the zebra.
     for tag, x0, x1, x, y, tone, power in (

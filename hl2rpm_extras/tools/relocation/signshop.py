@@ -402,6 +402,34 @@ def chemist_board():
     return img
 
 
+def chemist_deliveries():
+    """Old receiving instructions. A slip of packing paper updates the entrance."""
+    img = plate(1024, 512, PATINA, IVORY)
+    g = ImageDraw.Draw(img)
+    g.line((273, 53, 273, 451), fill=IVORY, width=4)
+    # The shop used to accept a delivery at the back of the yard.
+    # A pair of returnable bottles echoes the dispensing drawer.
+    for x, top, bottom, w in ((72, 113, 383, 90), (177, 203, 383, 56)):
+        mid, neck = x+w//2, w//5
+        shoulder = top+(bottom-top)//3
+        g.polygon(((mid-neck, top+23), (mid+neck, top+23),
+                   (mid+neck, shoulder-12), (x+w, shoulder+13),
+                   (x+w, bottom-5), (x+w-6, bottom), (x+6, bottom),
+                   (x, bottom-5), (x, shoulder+13), (mid-neck, shoulder-12)), IVORY)
+        g.rectangle((mid-neck-5, top, mid+neck+5, top+16), fill=IVORY)
+        g.rectangle((x+7, shoulder+34, x+w-7, bottom-29), fill=PATINA)
+    inscription(img, (336, 75, 951, 135), "D E L I V E R I E S", IVORY)
+    inscription(img, (322, 174, 964, 252), "COURTYARD", IVORY, family="georgiab.ttf")
+    g.line((329, 284, 951, 284), fill=IVORY, width=4)
+    g.polygon(((316, 329), (967, 304), (960, 430), (333, 444)), (27, 38, 36))
+    g.polygon(((312, 321), (960, 295), (954, 419), (326, 435)), (208, 193, 154))
+    for x, y in ((337, 336), (935, 313)):
+        g.ellipse((x-6, y-6, x+6, y+6), fill=CHARCOAL)
+    inscription(img, (377, 355, 585, 392), "through", CHARCOAL, family="courbd.ttf")
+    inscription(img, (615, 332, 907, 393), "ROOMS", RED, gap=11)
+    return img
+
+
 def fleet():
     # Separate porcelain letters survive the loss of municipal service.
     field, ink = (43, 68, 64), (204, 201, 170)
@@ -533,6 +561,7 @@ def designs():
     yield "pit", pointer("PIT", "down", dark=True)
     yield "extension", extension_card()
     yield "chemist", chemist_board()
+    yield "rx_yard", chemist_deliveries()
     yield "impound", impound()
     yield "one_patient", pointer("ONE AT A TIME")
     yield "volts", pointer("12 V", dark=True)

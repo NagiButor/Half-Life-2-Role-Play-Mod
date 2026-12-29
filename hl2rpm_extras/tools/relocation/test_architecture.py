@@ -51,6 +51,41 @@ class Geometry(unittest.TestCase):
                 check("test", log)
         check("test", "Setting up ray-trace acceleration structure... Done\n0 degenerate faces")
 
+    def test_traction_feed_clears_occupied_rooms_and_the_roof(self):
+        from square import station_square
+        level = station_square()
+        ropes = {}
+        for ent in level.entities:
+            kv = dict(re.findall(r'"(origin|NextKey|Slack|targetname|classname)"\s+"([^"]*)"', ent))
+            if kv.get("classname") in ("move_rope", "keyframe_rope"):
+                ropes[kv["targetname"]] = kv
+
+        def end(key):
+            return tuple(map(float, ropes[key]["origin"].split()))
+
+        # The cabinet faces the van lane. The outer pin turns the feeder
+        # towards the span beyond the building, keeping the centre clear.
+        for i in range(3):
+            start, turn = f"sq_plant_{i}", f"sq_stay_{i}"
+            self.assertEqual(ropes[start]["NextKey"], turn)
+            a, b = end(start), end(turn)
+            # Even a taut two-segment V can drop only this far from
+            # the chord, using the full length including spare cable.
+            length = math.dist(a, b)
+            slack = float(ropes[start]["Slack"])
+            sag = .5 * math.sqrt((length+slack)**2-length**2)
+            # Convert perpendicular distance to a vertical margin at
+            # fixed y. The roof pitch is linear between ridge and eave.
+            drop = sag*math.hypot(1, (b[2]-a[2])/(b[1]-a[1]))
+            for y, z in ((-1854, 459), (-1692, 346)):
+                t = (y-a[1])/(b[1]-a[1])
+                self.assertGreater(a[2]+t*(b[2]-a[2])-drop, z+8)
+        self.assertEqual(ropes["sq_stay_0"]["NextKey"], "sq_traction")
+        a, b = end("sq_stay_0"), end("sq_traction")
+        t = (260-a[0])/(b[0]-a[0])
+        self.assertGreater(a[1]+t*(b[1]-a[1]), -1524)
+        self.assertIn("city27/rail/rx_yard", level.materials)
+
     def test_station_is_repeatable_and_standalone(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"c27_station.vmf"

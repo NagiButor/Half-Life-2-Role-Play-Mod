@@ -67,6 +67,25 @@ def glass_drawer(face):
     m.node(*face.p(757, 92, 6))
 
 
+def receiving_case(face):
+    # Set into the blind wall across from the old tram car.
+    # It can be read straight on from the stop before choosing a door.
+    b = face.band
+    b(22, 123, 0, 5, 43, 99, TRIM)
+    b(21, 124, 0, 12, 98, 101, ZINC)
+    b(23, 122, 0, 9, 41, 44, IRON)
+    for u in (23, 116):
+        b(u, u+6, 0, 8, 44, 98, STEEL)
+    face.sign("rx_yard", 72, 8, 71, 86, 43, 3)
+    # The board is in the shadow of the recessed bay. Carry the same
+    # enamel lamp as the ROOMS door over the lip of the notice case.
+    b(65, 79, 0, 4, 113, 132, STEEL)
+    b(68, 76, 4, 45, 123, 127, IRON)
+    face.m.prop(CITY+"light_domelight02_on", face.p(72, 37, 123), solid=0)
+    face.m.lamp(face.p(72, 42, 103), WARM, 18, 122)
+    face.m.finish()
+
+
 def street(face):
     """A shared plinth with two approaches to different halves of the same building."""
     m, b = face.m, face.band
@@ -343,6 +362,19 @@ def yard(m):
     t((-66, -323, -4), (-42, -300, -2), IRON)
     for z in (118, 127):
         t((-409, -558, z), (42, -552, z+5), STEEL)
+    # Looking out of the arch, the lamp on the flue is on axis. Its pool
+    # catches the gully and the first casement, but leaves the warmer
+    # workbench and the far socket as the two bright points of the route.
+    # Run the lighting conduit into the existing service canopy.
+    t((46, -336, 134), (200, -331, 138), IRON)
+    for x in (54, 116, 176):
+        t((x, -335, 132), (x+5, -329, 140), STEEL)
+    t((185, -335, 134), (189, -294, 138), IRON)
+    t((185, -298, 134), (213, -294, 138), IRON)
+    t((209, -298, 119), (213, -294, 136), IRON)
+    t((203, -298, 111), (219, -294, 129), STEEL)
+    m.prop(CITY+"light_cagelight02_on", (211, -293, 120), 90, solid=0)
+    m.lamp((211, -268, 114), PUBLIC, 39, 223)
     m.prop(CITY+"light_cagelight02_on", (-126, -557, 97), 90, solid=0)
     m.lamp((-126, -532, 91), WARM, 91, 259)
     m.prop(CITY+"light_cagelight02_on", (-254, -9, 119), 270, solid=0)
@@ -671,7 +703,7 @@ def traces(m):
                     ((-248, 265, 161), "decalrug001a"),
                     ((-415, -443, 68), "decalgraffiti007a"),
                     ((-415, -146, 74), "decalgraffiti005a"),
-                    ((-66, -246, -3), "decalconcretedrain002a"),
+                    ((-66, -241, -3), "decalconcretedrain001a"),
                     ((174, -334, 71), "plaster017a"),
                     ((-132, -9, 163), "plaster015a"), ((-53, -9, 71), "plaster016a"),
                     ((-415, 266, 81), "decal_posters001a"), ((106, 9, 78), "plaster014a")):

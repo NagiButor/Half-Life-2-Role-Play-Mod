@@ -2,9 +2,25 @@
 
 These are observations on a local x64 build of the opening chapter. The
 test server adds movement controls and logging to the same game objects.
-The distributable DLLs do not contain the controller. The gameplay
+The distributable DLLs do not contain the controller. The original gameplay
 recordings used a 1440 × 810 window. They include loading and capture
 overhead and are unsuitable as performance runs.
+
+## Finding the delivery yard at night
+
+Replay from the square at 23:30, walk east to (-981, -1508), look at
+the return wall and enter through ROOMS. Follow the sign into the yard
+and walk up to the bench. Inspect the lettering from the street and
+check that the neighbouring windows stay dark.
+
+In two 1600 × 900 captures of the same view, the sign region (495, 323)
+to (935, 517) went from 72.85% to 12.59% of pixels below luma 12
+after adding the wall light. Median luma went from 3.2 to 26.7 on
+a 0–255 scale. These numbers describe the captured frames. Readability
+was also checked on the approach. The door took 3.45 seconds on this
+recorded run, with the clock still at 23:30 after arrival. The process
+working set went from about 694 to 751 MiB. Repeat without recording
+for performance comparisons.
 
 ## Two ways through
 
