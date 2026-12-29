@@ -580,7 +580,7 @@ def allocation(p):
               line(30, "You gave up your place. That's more than I'd have done. Try the kiosk across the square.", kiosk(), choice("I'll find it.")),
               line(31, "Canal Nine is on the far bank. You want the footbridge behind the pump house."),
               line(32, "The telephones? They cut the lines years ago. [short pause] There's one still rings sometimes. Don't ask me how.", apply=[flag("ws_phone")]),
-              line(33, "Look. [short pause] I can hold the stamp again. He sent the box over with the morning papers."),
+              line(33, "He did. Had the box wrapped in newspaper. [short pause] Look. I can hold the stamp again."),
               line(34, "He sent you, did he? [short pause] I told him I'd stop if it hurt. You can't stop. The queue goes round the corner."),
           ], "Yes, dear?")
 

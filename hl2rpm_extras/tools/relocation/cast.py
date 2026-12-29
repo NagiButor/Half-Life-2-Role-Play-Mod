@@ -305,7 +305,7 @@ BEATS = {
     "zora_012": ("hg_nod_right", 2.45, 3.41),
     "zora_013": ("hg_headshake", 2.07, 3.53),
     "zora_031": ("hg_nod_right", 2.21, 3.07),
-    "zora_033": ("hg_nod_right", 1.34, 2.21),
+    "zora_033": ("hg_nod_right", 0.10, 0.98),
     "zora_034": ("hg_headshake", 3.68, 4.83),
     # The pharmacist works between a tray and a grille. Do not let his
     # hands go through either side of the hatch when giving a warning.
