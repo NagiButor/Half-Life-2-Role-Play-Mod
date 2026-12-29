@@ -9,10 +9,11 @@ material system for one asynchronous texture at a time. The active and
 departing rooms take priority over the nearby list used for the next
 visibility check. The list changes with the actual clock and cloud cover.
 If just one member of a pair has arrived, use it and ramp the second
-contribution in over 120 ms. If neither is ready after a sudden clock or weather change, the
-same volume can keep the last real sample for less than 250 ms. A held
+contribution in over 120 ms. If neither is ready after a sudden clock or
+weather change, the same volume can keep the last real sample for less than 250 ms. A held
 sample cannot refresh this deadline. A new room starts with its own
-cache. A cold or expired cache falls back to the BSP and sky. There is no synchronous time-of-day lookup on a miss.
+cache. A cold or expired cache falls back to the BSP and sky. There is
+no synchronous time-of-day lookup on a miss.
 
 The cache holds at most sixteen references to those textures. With our
 bakes that is about 16 MiB of image data, excluding engine bookkeeping.
@@ -37,7 +38,7 @@ Compile `pcc_cycle_test.cpp` as C++17. It exercises 1,780,149 selections
 plus late arrivals, a single available endpoint, invalidation, expiry
 and backwards time. It does not simulate the material system.
 
-On the GTX 960M laptop, at 1600 x 900 with TAAU at 75%, run the same
+On the GTX 960M laptop, at 1920 × 1080 with TAAU at 75%, run the same
 rainy plaza route twice in separate processes. Log without video capture.
 Here are two runs on the same build before the 250 ms hold was added.
 The plaza then had the previous set of facade details.
