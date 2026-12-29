@@ -11,6 +11,7 @@
 #include "utlmap.h"
 #include "checksum_crc.h"
 #include "ai_basenpc.h"
+#include "hl2/npc_citizen17.h"
 #include "ai_pathfinder.h"
 #include "ai_waypoint.h"
 #include "ai_hint.h"
@@ -858,6 +859,16 @@ static void ApplyKeyBlock( CBaseEntity *pEnt, KeyValues *pKeys )
 		pEnt->KeyValue( pK->GetName(), pK->GetString() );
 }
 
+// Citizen spawn forces HL2's squad evaluation timer. Apply this after the
+// author's key block, before DispatchSpawn, including late travel arrivals.
+// A companion assigned by the author is distinct from a friendly resident.
+static bool HasCivilianRoutine( CBaseEntity *pEnt, const RPMNPCDef_t &def )
+{
+	return !def.commandable && FClassnameIs( pEnt, "npc_citizen" ) &&
+	       !pEnt->HasSpawnFlags( SF_CITIZEN_FOLLOW ) &&
+	       Q_stricmp( def.squad.Get(), PLAYER_SQUADNAME ) != 0;
+}
+
 // the entity of an NPC definition at a place
 static CBaseEntity *SpawnNPCFromDef( const RPMNPCDef_t &def, const Vector &origin, const QAngle &angles, const char *pszRefId )
 {
@@ -892,6 +903,8 @@ static CBaseEntity *SpawnNPCFromDef( const RPMNPCDef_t &def, const Vector &origi
 	if ( !def.faction.IsEmpty() )
 		pEnt->KeyValue( "ftag", def.faction );
 	ApplyKeyBlock( pEnt, def.pKeys );
+	if ( HasCivilianRoutine( pEnt, def ) )
+		pEnt->AddSpawnFlags( SF_CITIZEN_NOT_COMMANDABLE );
 	if ( DispatchSpawn( pEnt ) < 0 )
 		return NULL;
 	pEnt->Activate();
@@ -1752,11 +1765,20 @@ void CRPMWorldSystem::ApplyRelations( bool bForce )
 		if ( pDef )
 		{
 			pNPC->SetRPMEssential( pDef->essential );
-			// HL2 recruits every friendly citizen near the player into his squad: an NPC
-			// with a daily routine stays out of it unless its definition allows it
-			const int SF_CITIZEN_NOT_COMMANDABLE = ( 1 << 20 );
-			if ( !pDef->commandable && FClassnameIs( pNPC, "npc_citizen" ) && !pNPC->HasSpawnFlags( SF_CITIZEN_NOT_COMMANDABLE ) )
+			if ( HasCivilianRoutine( pNPC, *pDef ) )
+			{
 				pNPC->AddSpawnFlags( SF_CITIZEN_NOT_COMMANDABLE );
+				// A saved resident may already be following the player. Merely
+				// blocking future recruitment leaves their daily routine paused.
+				// Use the citizen path to clear the commanded goal and reinstate
+				// their own squad without moving or replacing the actor.
+				if ( pNPC->IsInPlayerSquad() )
+				{
+					CNPC_Citizen *citizen = dynamic_cast<CNPC_Citizen *>( pNPC );
+					if ( citizen )
+						citizen->RemoveFromPlayerSquad();
+				}
+			}
 		}
 		if ( !pPlayer || pNPC->HasRPMPlayerRelation() )
 			continue;
