@@ -77,6 +77,7 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("ws_evening_call"))
         self.assertFalse(self.fire("ws_evening_call"))
         self.choose(west.WARD, 0, 12)
+        self.check_counterfoil(None)
         self.assertNotIn(12, [o.next for o in self.replies(west.WARD, 0)])
         self.assertTrue(self.fire("ws_crossed"))
         self.assertFalse(self.fire("ws_unlisted"))
@@ -96,6 +97,54 @@ class Transfer(unittest.TestCase):
         self.assertEqual(self.s.items[west.PASS], 1)
         self.assertNotIn(20, [o.next for o in self.replies(west.IVO, 0)])
 
+    def check_counterfoil(self, expected, actions=None):
+        states = ("open", "issued", "amended")
+        available = [key for key in states if self.fire("ws_file_"+key)]
+        self.assertEqual(available, [expected] if expected else [])
+        if not expected:
+            return
+        event = self.events["ws_file_"+expected]
+        self.assertEqual((event.on, event.once, event.map), ("map_enter", False, west.STATION))
+        self.assertEqual(len(event.actions), 3)
+        self.assertEqual({(a["target"], a["input"]) for a in event.actions if a["type"] == "fire"},
+                         {("ws_copy_"+k, "Enable" if k == expected else "Disable") for k in states})
+        self.assertEqual(event.actions[-1]["input"], "Enable")
+        self.assertTrue(self.fire(event.id))
+        if actions is not None:
+            self.assertEqual([a for a in actions if a.get("target", "").startswith("ws_copy_")],
+                             event.actions)
+            self.assertEqual([a["input"] for a in actions if a.get("target") == "ws_stamp"],
+                             [] if expected == "open" else ["PlaySound"])
+
+    def test_counterfoil_restores_without_issuing_duplicate_items(self):
+        self.check_counterfoil(None)
+        valid = next(o for o in self.replies(west.WARD, 0) if o.next == 10)
+        self.choose(west.WARD, 0, 10)
+        self.check_counterfoil("open", valid.actions)
+        self.fire("ws_crossed")
+        self.fire("ws_allocation")
+        options = [o for n in self.npcs[west.ZORA].nodes for o in n.options if o.next == 10]
+        self.assertGreaterEqual(len(options), 3)
+        self.choose(west.ZORA, 0, 10)
+        for opt in options:
+            self.check_counterfoil("issued", opt.actions)
+        self.assertEqual((self.s.items[west.BUNK], self.s.items[west.STUB]), (1, 1))
+        self.s.map = west.SQUARE
+        self.check_counterfoil(None)
+
+    def test_housing_correction_keeps_the_amended_copy(self):
+        self.choose(west.WARD, 0, 10)
+        self.fire("ws_crossed")
+        self.fire("ws_allocation")
+        self.choose(west.ZORA, 0, 12)
+        self.choose(west.ZORA, 12, 13)
+        for n in self.npcs[west.ZORA].nodes:
+            for opt in n.options:
+                if opt.next == 13:
+                    self.check_counterfoil("amended", opt.actions)
+        self.assertNotIn(west.BUNK, self.s.items)
+        self.assertNotIn(west.STUB, self.s.items)
+
     def test_ordinary_berth(self):
         self.choose(west.WARD, 0, 10)
         self.assertTrue(self.fire("ws_crossed"))
@@ -109,6 +158,7 @@ class Transfer(unittest.TestCase):
         self.assertTrue(self.fire("ws_crossed"))
         self.assertTrue(self.fire("ws_unlisted"))
         self.assertFalse(self.fire("ws_slips"))
+        self.check_counterfoil(None)
         self.assertNotIn(10, [o.next for o in self.replies(west.WARD, 0)])
         self.assertNotIn(12, [o.next for o in self.replies(west.MIRA, 0)])
 

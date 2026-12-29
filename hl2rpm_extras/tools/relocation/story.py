@@ -468,10 +468,19 @@ def porter(p):
     place(p, LUGGAGE, 20, "item", (-182, -320, 41), 78, name="lg_counterfoil", classname=COPY)
 
 
+def housing_copy(state):
+    """Refresh the visible carbon at Window Two without replaying the transaction."""
+    copies = ("open", "issued", "amended")
+    if state not in copies:
+        raise ValueError(state)
+    return [fire("ws_copy_"+key, "Disable") for key in copies if key != state] + [
+        fire("ws_copy_"+state, "Enable")]
+
+
 def officer(p):
     valid = [is_set("ws_settled", False), carrying(SLIP)]
     normal = [take(SLIP), flag("ws_claimed"), flag("ws_cleared"), flag("ws_settled"),
-              fire("ws_control_gate", "Open")]
+              fire("ws_control_gate", "Open"), *housing_copy("open")]
     actor(p, WARD, "Civil Protection", CONTROL, "police",
           [(STATION, 12, (121, -380, 3), 90, [])],
           [duty("g_booth", "Inspect transfer slips", yaw=90)], [
@@ -527,16 +536,31 @@ def allocation(p):
     event(p, "ws_reopen", "map_enter", fire("ws_control_gate", "Open"), where=STATION,
           needs=[is_set("ws_amended")], once=False)
 
+    # The officer files the copy on receipt of a real slip. A mail chit
+    # or a walk past control leaves the slope bare. Re-entering a BSP can
+    # restore the visual record, never the stamp sound, items or reputation.
+    for state, condition in (("open", is_set("ws_allocated", False)),
+                             ("issued", is_set("ws_bunk")),
+                             ("amended", is_set("ws_amended"))):
+        event(p, "ws_file_"+state, "map_enter", *housing_copy(state), where=STATION,
+              needs=[is_set("ws_claimed"), condition], once=False)
+
     pending = [is_set("ws_through"), is_set("ws_claimed"), is_set("ws_allocated", False)]
     other = [*pending, action("alive", target=MIRA)]
+
+    def stamp(state):
+        return [*housing_copy(state), fire("ws_stamp", "PlaySound")]
+
     def keep():
         return choice("Put my name down.", 10, needs=pending,
-                      apply=[flag("ws_allocated"), flag("ws_bunk"), give(BUNK), give(STUB), flag("ws_meal")])
+                      apply=[flag("ws_allocated"), flag("ws_bunk"), give(BUNK), give(STUB),
+                             flag("ws_meal"), *stamp("issued")])
 
     def amend():
         return choice("[Give up the bed] Call the other passenger back. She can have it.", 13,
                       needs=other, apply=[flag("ws_allocated"), flag("ws_amended"), flag("ws_sock"),
-                                         fire("ws_control_gate", "Open"), reputation(CONTROL, -2)])
+                                         fire("ws_control_gate", "Open"), reputation(CONTROL, -2),
+                                         *stamp("amended")])
 
     def kiosk():
         return choice("Which kiosk?", 24, apply=[flag("ws_kiosk")])

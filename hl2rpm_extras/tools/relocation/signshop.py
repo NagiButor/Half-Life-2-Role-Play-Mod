@@ -249,6 +249,49 @@ def window_plate():
     return img
 
 
+def entry_card(status):
+    """Tear-off counterfoil on the Window Two writing slope, seen from the hall."""
+    img = Image.new("RGB", (512, 256), (209, 196, 155))
+    d = ImageDraw.Draw(img)
+    ruling = (124, 109, 83)
+    ink = (38, 50, 54)
+    number = (109, 46, 37)
+    d.rectangle((0, 0, 47, 255), (145, 163, 161))
+    for y in (51, 203):
+        d.ellipse((14, y-10, 33, y+9), (62, 62, 54), (221, 210, 181), width=2)
+    for y in range(2, 255, 9):
+        d.line((47, y, 47, y+5), (70, 73, 64), 2)
+    for y in (60, 65, 177, 217):
+        d.line((61, y, 496, y), ruling, 2)
+    for x in (285, 399):
+        d.line((x, 65, x, 177), ruling, 2)
+    mono = "consolab.ttf"
+    inscription(img, (66, 19, 266, 44), "WEST   /   02", ink, gap=11)
+    inscription(img, (330, 24, 490, 43), "HOUSING   27", ruling, mono)
+    inscription(img, (80, 82, 263, 161), "617", number, mono, gap=5)
+    inscription(img, (301, 80, 381, 94), "CANAL", ink, mono)
+    inscription(img, (323, 106, 363, 164), "9", ink, mono)
+    inscription(img, (413, 80, 485, 94), "STAIR", ink, mono)
+    inscription(img, (430, 107, 472, 164), "C", ink, mono)
+    inscription(img, (65, 189, 172, 206), "07.16", ink, mono, gap=10)
+    inscription(img, (68, 229, 192, 242), "FILE COPY", ruling, mono, gap=12)
+    if status:
+        # Imperfect rubber imprint with the same paper underneath.
+        mask = Image.new("L", (294, 86))
+        ImageDraw.Draw(mask).rectangle((2, 2, 291, 83), outline=224, width=6)
+        inscription(mask, (19, 18, 275, 69), status, 255, gap=5)
+        mask = mask.rotate(7 if status == "ISSUED" else -5,
+                           Image.Resampling.BICUBIC, expand=True)
+        dye = (34, 62, 81) if status == "ISSUED" else (141, 41, 32)
+        rng = np.random.default_rng(617)
+        wear = np.clip(rng.normal(.91, .23, (mask.height, mask.width)), 0, 1)
+        mask = Image.fromarray((np.asarray(mask)*wear).astype(np.uint8))
+        img.paste(dye, (197, 133, 197+mask.width, 133+mask.height), mask)
+    rng = np.random.default_rng(7216)
+    fg = np.asarray(img) + rng.normal(0, 4, (256, 512, 1))
+    return Image.fromarray(fg.clip(0, 255).astype(np.uint8))
+
+
 def ledger():
     """The cast-iron slot board above the seats has one new paper order."""
     img = plate(1024, 256)
@@ -571,6 +614,8 @@ def designs():
     yield "return_glass", pointer("EMPTIES", dark=True)
     yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
+    for state, mark in (("open", ""), ("issued", "ISSUED"), ("amended", "AMENDED")):
+        yield "entry_"+state, entry_card(mark)
     yield "ledger", ledger()
     yield "to_works", route_plate("GAS WORKS")
     yield "to_west", route_plate("WEST STN.")
@@ -588,7 +633,9 @@ def build(game, preview=None):
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
-        panel = aging(panel, key)
+        paper = key.startswith("entry_")
+        if not paper:
+            panel = aging(panel, key)
         if preview:
             panel.save(preview / (key + ".png"))
         # Hammer reduces shifts modulo the texture size. A clamped
@@ -597,7 +644,7 @@ def build(game, preview=None):
         path = f"{SERIES}/{key}"
         mat = ('"LightmappedGeneric"\n{\n'
                f'    "$basetexture" "{path}"\n'
-               '    "$surfaceprop" "metal"\n}\n')
+               '    "$surfaceprop" "' + ("paper" if paper else "metal") + '"\n}\n')
         (out / (key+".vmt")).write_text(mat, encoding="ascii", newline="\n")
 
 

@@ -185,6 +185,58 @@ def fixed(m, model, at, yaw=0, *, solid=6, **settings):
            disableshadows=int(not solid), **settings)
 
 
+def writing_slope(m):
+    """A carbon copy facing the passenger. Keep every part clear of the use trace."""
+    # A shallow wooden lectern with a retaining strip. The receipt variants
+    # share one footprint. Only the one picked by the housing clerk is drawn.
+    m.entity("func_brush", (556, -831, 45), solidity=1, disableshadows=1,
+             children=[
+                 m.prism("xz", ((547, 42), (565, 42), (565, 49), (547, 43)),
+                         -850, -812, TIMBER, 4, edge=[WOOD, ND, WOOD, NAVY]),
+                 m.brush((546, -850, 42), (547, -812, 44), STEEL, 4)])
+    for name in ("open", "issued", "amended"):
+        # Rotate local U onto -Y and run V down the inclined top, towards -X.
+        card = Surface("city27/rail/entry_"+name, fit=(512, 256), rotate=True)
+        m.entity("func_brush", (556, -831, 46.5), targetname="ws_copy_"+name,
+                 solidity=1, StartDisabled=1, disableshadows=1,
+                 children=[m.prism("xz", ((547, 43), (565, 49), (565, 50), (547, 44)),
+                                   -848, -814, WOOD, 4, edge=[WOOD, ND, WOOD, card])])
+    m.entity("ambient_generic", (564, -840, 55), targetname="ws_stamp",
+             message="physics/cardboard/cardboard_box_impact_hard4.wav",
+             pitch=113, pitchstart=113, health=5, radius=190, spawnflags=48)
+
+
+def records(m):
+    """The files pass from the active tray on the left to the terminal on the right."""
+    t = m.trim
+    for y in (-1004, -960, -716, -672):
+        m.prop("props_interiors/furniture_cabinetdrawer02a", (755, y, 39), 180)
+    # Back counter and scuff board, below the old station clock. Leave the
+    # plaster behind the clerk clear when viewed from the public side.
+    t((714, -921, 0), (764, -755, 37), GREEN)
+    t((710, -924, 37), (765, -752, 41), TIMBER)
+    t((764, -924, 0), (776, -752, 48), WOOD)
+    t((762, -924, 47), (776, -752, 50), TIMBER)
+    m.prop("props_trainstation/trainstation_clock001", (773.75, -907, 106), 180, solid=0)
+    fixed(m, "props_lab/filecabinet02", (733, -783, 56), 180)
+    t((715, -797, 71), (751, -769, 73), WOOD)
+    for j, file in enumerate(("blue", "graylabel01a", "redlabel", "graylabel01b", "greenlabel")):
+        fixed(m, "props_lab/binder"+file, (731, -791+j*4, 73), 180, solid=0)
+    # Metal in-tray with the loose sheets underneath the top shelf.
+    for y in (-826, -801):
+        t((717, y, 41), (749, y+1, 58), STEEL)
+    for z in (47, 57):
+        t((717, -825, z), (749, -801, z+1), STEEL)
+    fixed(m, "props_c17/paper01", (727, -809, 42.6), -5, solid=0)
+    fixed(m, "props_lab/monitor02", (742, -889, 41), 163, solid=0)
+    fixed(m, "props_c17/computer01_keyboard", (718, -882, 41), 168, solid=0)
+    fixed(m, "props_c17/chair_stool01a", (666, -894, 0), 194)
+    fixed(m, "props_c17/cashregister01a", (574, -719, 54.25), -86, solid=0)
+    fixed(m, "props_lab/desklamp01", (576, -863, 51), -166, solid=0)
+    fixed(m, "props_junk/garbage_coffeemug001a", (570, -808, 44.9), 113, solid=0)
+    writing_slope(m)
+
+
 def allocation(m):
     """The three original ticket windows converted to a single housing desk."""
     b, t = m.structural, m.trim
@@ -238,29 +290,12 @@ def allocation(m):
             m.lamp((506, y, 95), NEUTRAL, 56, 164)
             m.lamp((564, y-32, 75), WARM, 8, 110)
         m.finish()
-    # File drawers and the book for this shift. The lamp marks the
-    # occupied window from the other side of the hall.
-    for y in (-1004, -960, -716, -672):
-        m.prop("props_interiors/furniture_cabinetdrawer02a", (755, y, 39), 180)
-    t((714, -921, 0), (764, -755, 37), GREEN)
-    t((710, -924, 37), (765, -752, 41), TIMBER)
-    for start in (-901, -796):
-        fixed(m, "props_lab/filecabinet02", (732, start, 56), 180)
-        t((716, start-13, 71), (751, start+13, 73), WOOD)
-        for j, file in enumerate(("redlabel", "graylabel01a", "graylabel01b", "greenlabel")):
-            fixed(m, "props_lab/binder"+file, (731, start-7+j*4, 73), 180, solid=0)
-    fixed(m, "props_lab/monitor02", (740, -845, 41), 161, solid=0)
-    fixed(m, "props_c17/paper01", (720, -820, 43), 25, solid=0)
-    fixed(m, "props_c17/chair_stool01a", (665, -901, 0), 194)
-    fixed(m, "props_c17/cashregister01a", (574, -719, 55), -86, solid=0)
-    fixed(m, "props_lab/desklamp01", (576, -868, 51), -171, solid=0)
-    fixed(m, "props_c17/paper01", (574, -798, 44), 55, solid=0)
+    records(m)
     m.prop("props_c17/light_domelight02_on", (667, -828, 145), solid=0)
     m.lamp((676, -831, 108), WARM, 98, 241)
     # The serving aperture faces west. The low bounce from the glass
     # above the ledge reaches people waiting at the closed shutters too.
     m.lamp((448, -850, 78), (248, 221, 177), 46, 184)
-    m.prop("props_trainstation/trainstation_clock001", (770, -834, 110), 180, solid=0)
     m.node(612, -830, 6, zone="allocation_counter")
     m.node(657, -694, 6, zone="allocation_counter")
     m.node(657, -965, 6, zone="allocation_counter")

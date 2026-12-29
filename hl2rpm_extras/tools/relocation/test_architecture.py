@@ -86,6 +86,21 @@ class Geometry(unittest.TestCase):
         self.assertGreater(a[1]+t*(b[1]-a[1]), -1524)
         self.assertIn("city27/rail/rx_yard", level.materials)
 
+    def test_window_two_copies_face_the_passenger_and_leave_the_use_trace_open(self):
+        from hall import writing_slope
+        level = District()
+        writing_slope(level)
+        self.assertEqual(len(level.entities), 5)
+        brushes = [e for e in level.entities if '"classname" "func_brush"' in e]
+        self.assertEqual(len(brushes), 4)
+        self.assertTrue(all('"solidity" "1"' in e for e in brushes))
+        for name in ("open", "issued", "amended"):
+            copy, = (e for e in brushes if f'"targetname" "ws_copy_{name}"' in e)
+            self.assertIn('"StartDisabled" "1"', copy)
+            face, = re.findall(r'(?m)"material" "city27/rail/entry_'+name+r'"\s+"uaxis" "([^"]+)"', copy)
+            self.assertTrue(face.startswith("[0 -1 0 "), face)
+        self.assertEqual(sum('"targetname" "ws_stamp"' in e for e in level.entities), 1)
+
     def test_station_is_repeatable_and_standalone(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"c27_station.vmf"
