@@ -183,8 +183,11 @@ def deferred_route(positions, seconds=1.5):
     for slot, (hour, weather) in enumerate(PCC_STATES):
         steps.append(f"shot|sv_weather {weather} 0;sv_timecycle_set_time {hour};echo BENCH_light{slot}")
         for i, (x, y, z) in enumerate(points):
-            # Keep the player near the probe so server visibility includes local entities.
-            steps.append(f"shot|setpos {x} {y} {z-64};setang 0 0 0;"
+            # DeferredProbe_BeginFace sets the camera to the exact requested
+            # origin. Centre the noclip player near it for server visibility.
+            # A standing eye offset puts the hull through the floor at low
+            # probes, including the 55 and 58 unit ones in the wash house.
+            steps.append(f"shot|setpos {x} {y} {z-32};setang 0 0 0;"
                          f"r_deferred_capture_probe {x} {y} {z} {slot};echo BENCH_cube{slot}_{i}")
     return "\n".join(steps)+"\n"
 
