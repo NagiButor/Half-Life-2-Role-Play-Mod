@@ -1,0 +1,20 @@
+// West Square comparison. Use --seconds 8 --frames --story --fpgi --timed.
+// The stop is a real strafe. Check the positions in frames_*.csv before
+// accepting the samples. Other views use matching eye positions on both maps.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 7.60;r_deferred_pcc 2;setpos 133 -36 -39;setang 0 0 0
+shot|setpos 132 -36 -39;setang 0 0 0;cl_sidespeed 89;echo BENCH_idle
+shot|setpos 132 -36 -39;setang 0 0 0;+moveright;echo BENCH_shelter0
+|-moveright;getpos;setang 0 0 0
+shot|noclip;setpos -1036 -1423 -41;setang -4 157 0;echo BENCH_depot0
+shot,spin|setpos -1318 -1219 1;setang 0 62 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_spin_speed 18;echo BENCH_car0
+shot,spin|setpos 97 -1136 -47;setang -5 105 0;cl_weather_tour_spin_pitch -5;cl_weather_tour_spin_speed -22;echo BENCH_crossing0
+shot|setpos 1403 -1223 -46;setang -12 -2 0;echo BENCH_gate0
+shot,spin|setpos 1127 151 229;setang 16 -173 0;cl_weather_tour_spin_pitch 16;cl_weather_tour_spin_speed 16;echo BENCH_bridge0
+shot,spin|setpos 1127 151 229;setang 16 -173 0;cl_weather_tour_spin_pitch 16;cl_weather_tour_spin_speed 16;echo BENCH_bridge1
+shot|setpos 1403 -1223 -46;setang -12 -2 0;echo BENCH_gate1
+shot,spin|setpos 97 -1136 -47;setang -5 105 0;cl_weather_tour_spin_pitch -5;cl_weather_tour_spin_speed -22;echo BENCH_crossing1
+shot,spin|setpos -1318 -1219 1;setang 0 62 0;cl_weather_tour_spin_pitch 0;cl_weather_tour_spin_speed 18;echo BENCH_car1
+shot|setpos -1036 -1423 -41;setang -4 157 0;echo BENCH_depot1
+|noclip;setpos 132 -36 -39;setang 0 0 0
+shot|setpos 132 -36 -39;setang 0 0 0;cl_sidespeed 89;+moveright;echo BENCH_shelter1
+|-moveright;getpos
