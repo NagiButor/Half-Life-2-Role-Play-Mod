@@ -105,6 +105,32 @@ class Workshop(unittest.TestCase):
             self.assertIn((str(1076*side), str(square.STEP-165), '-36'), pts)
 
 
+    def test_passenger_deck_clearances(self):
+        import west
+        m = District()
+        west.ground(m)
+        west.rolling_stock(m)
+        west.checkpoint(m)
+        # The rail trench is exactly [-368, -224] and ends at -16.
+        plates = [(a, b, x, y) for a, b, low, x, y, z in m._boxes
+                  if low < 0 and z == 0 and a <= -295 < x and y > -16 and b < 172]
+        self.assertEqual(sorted(plates), [(-368, -16, -224, 56), (-368, 56, -224, 172)])
+        castings = [e for e in m.entities if '/handrail_64decoration001a.mdl"' in e]
+        self.assertEqual(len(castings), 5)
+        for e in castings:
+            x, y, z = map(float, re.search(r'"origin" "([^"]+)"', e)[1].split())
+            base = round(z-18.94)
+            self.assertAlmostEqual(z-18.94, base, places=2)
+            cap, = [(b, end) for a, b, lo, c, end, hi in m._boxes
+                    if a == x-2 and c == x+2 and lo == base+37 and hi == base+40]
+            self.assertLessEqual(cap[0], y-32.11)
+            self.assertGreaterEqual(cap[1], y+32.11)
+            if x < -295:
+                self.assertGreaterEqual(cap[0], 96)
+            if abs(x) == 63:
+                self.assertEqual(base, 1)
+                self.assertTrue(-283 <= cap[0] and cap[1] <= -150)
+
     def test_concourse_prop_mounts_and_queue(self):
         from collections import Counter
         m = District()

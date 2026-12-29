@@ -56,9 +56,20 @@ def ground(m):
         t((x-49, 49, -35), (x+49, 57, -23), TIMBER)
         m.prop(POST+"trackends01", (x, 61, -29), 180, solid=0)
         m.finish()
-    # A glazed green tile inlay marks the control line.
+    # The original dark transfer mosaic now carries paired white stops.
+    # Each mark replaces the tile beneath it, including in oblique views.
+    mosaic = Surface("tile/tilefloor010d", .25, .25, sy=-155*4)
     for x0, x1 in ((-543, -252), (-246, 246), (252, 543)):
-        t((x0, -283, 0), (x1, -155, 1), Surface("tile/tilefloor008a", .17, .17))
+        stops = (-248, -208, -168) if x0 == -246 else ()
+        edge = -283
+        for y in stops:
+            t((x0, edge, 0), (x1, y, 1), mosaic)
+            for a, c in ((x0, -45), (-25, 25), (45, x1)):
+                t((a, y, 0), (c, y+3, 1), mosaic)
+            for x in (-35, 35):
+                t((x-10, y, 0), (x+10, y+3, 1), WHITE)
+            edge = y+3
+        t((x0, edge, 0), (x1, -155, 1), mosaic)
         for y in (-288, -155):
             t((x0, y, 0), (x1, y+5, 1), STEEL)
     for x in (-249, 249):
@@ -158,8 +169,14 @@ def side_arcades(m):
                 (590, 616, 208, 224, IRON), (590, 616, 352, 372, IRON),
                 (594, 609, 224, 352, fit(STATION+"003a", repeats=2)),
             ):
-                if mid == -384 and z0 < 352:
-                    continue
+                if mid == -384:
+                    # Let the zinc stair roof bed against the end lintel.
+                    # The outer wing of this flange lies above the roof.
+                    if z0 < 352:
+                        continue
+                    a, c = pair(s, 600, r)
+                    t((a, y, 366), (c, y+256, z1), IRON)
+                    r = 600
                 a, c = pair(s, l, r)
                 t((a, y, z0), (c, y+256, z1), sides(**{front: mat}) if z0 == 224 else mat)
             for off in (0, 128):
@@ -378,6 +395,19 @@ def wayfinding(m):
     m.finish()
 
 
+def passenger_rail(m, x, start, end, floor, centres):
+    """Stock lobby castings support a continuous wooden handrail.
+
+    Each module spans 64.2 HU. Its foot lies at -18.94 and the centre of
+    the arched sockets is at +17. Keep a plain collision hull so none of
+    the luggage or the player's feet can catch on individual uprights.
+    """
+    for y in centres:
+        m.prop(POST+"handrail_64decoration001a", (x, y, floor+18.94), solid=0)
+    m.trim((x-1.5, start, floor), (x+1.5, end, floor+37), "tools/toolsclip")
+    m.trim((x-2, start, floor+37), (x+2, end, floor+40), TIMBER, 8)
+
+
 def checkpoint(m):
     # The security barrier cuts across all three historic archways. It
     # passes behind the stair entrance, leaving the upper gallery usable.
@@ -460,10 +490,7 @@ def checkpoint(m):
     # Both lines end short of the inspection windows. Leave room to turn
     # from the officer across to either gate, including room to pass an NPC.
     for x in (-63, 63):
-        rail(m, "y", -226, -125, x, 1, posts=3, color=STEEL, wood=False)
-    for y in (-236, -186, -136):
-        for s in (-1, 1):
-            t((s*35-10, y, 1), (s*35+10, y+3, 1.5), WHITE)
+        passenger_rail(m, x, -226, -151, 1, (-189,))
     m.finish()
 
 
@@ -583,17 +610,13 @@ def rolling_stock(m):
     # crowd lane but stops short of the two trackside inspection paths.
     for p in (x-55, x-3, x+52):
         t((p-4, 61, -26), (p+4, 171, -5), STEEL)
-    t((-372, 56, -7), (-220, 172, 0), "metal/metalfloor007a")
-    t((-374, -17, -8), (-218, 56, 0), STEEL)
-    for s in (-1, 1):
-        p = x+s*68
-        # The level concourse carries on to the left luggage entrance.
-        # Leave a full-width exit here, retain the return at the car end.
-        start = 105 if s < 0 else 2
-        for y in ((start, 163) if s < 0 else (start, 86, 163)):
-            t((p-2, y-2, 0), (p+2, y+2, 42), IRON)
-        for z in (21, 41):
-            t((p-2, start-2, z), (p+2, 166, z+3), STEEL)
+    # Both plates end at the trench walls. There is no patch of steel
+    # under the raised curb or coincident with the passenger paving.
+    t((-368, 56, -7), (-224, 172, 0), "metal/metalfloor007a")
+    t((-368, -16, -8), (-224, 56, 0), STEEL)
+    # The west exit under the baggage sign needs a full 99 HU return.
+    passenger_rail(m, x-68, 99, 168, 0, (133,))
+    passenger_rail(m, x+68, 2, 168, 0, (46, 124))
     m.finish()
 
     # The transit authority has locked the remaining coaches. This door
@@ -642,12 +665,12 @@ def viaduct(m):
     for a, c in [(-556, -397), (-192, -36), (36, 192), (397, 556)]:
         t((a, 1973, 38), (c, 1976, 145), "brick/brickwall034a")
     for z in (195, 208):
-        t((-960, 1944, z), (960, 1976, z+7), STONE)
-    t((-960, 1952, 215), (960, 1976, 228), ASHLAR)
+        t((-560, 1944, z), (560, 1976, z+7), STONE)
+    t((-560, 1952, 215), (560, 1976, 228), ASHLAR)
     for z in (238, 264):
-        t((-960, 1957, z), (960, 1960, z+3), IRON)
-    for x in range(-928, 955, 48):
-        t((x-1.5, 1956, 226), (x+1.5, 1961, 267), STEEL)
+        t((-560, 1957, z), (560, 1960, z+3), IRON)
+    for x in range(-528, 529, 48):
+        t((x-1.5, 1956, 228), (x+1.5, 1961, 267), STEEL)
     # Catenary ends at the shed entrance. Staggered support frames keep
     # the view out towards the marshaling yard clear along the aisle.
     for x in (-493, 493):
