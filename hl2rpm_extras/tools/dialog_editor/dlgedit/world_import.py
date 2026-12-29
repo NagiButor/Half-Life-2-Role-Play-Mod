@@ -211,6 +211,7 @@ def import_world(project, game_dir, log):
             r.terminal = b.get("terminal", "") or ""
             r.skin = int(b.get("skin", "0") or 0)
             r.physics = b.get("physics", "0") not in ("0", "")
+            r.add_to_saves = b.get("add_to_saves", "0") not in ("0", "")
             r.loot_items = _loot(b.get("loot_items", ""))
             r.display_name = _loc_texts(b, "loot_displayname", base)
             pts = b.block("points")

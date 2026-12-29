@@ -524,6 +524,7 @@ class Ref:
         self.terminal = ""           # terminal: id in the project's terminals (scripts/rpg/terminals.txt)
         self.skin = 0
         self.physics = False         # prop
+        self.add_to_saves = False    # introduce a new permanent fixture to previously visited cells
         self.loot_items = []         # container
         self.display_name = {}       # container
         self.points = []             # path
@@ -573,6 +574,8 @@ class Ref:
             d["skin"] = self.skin
         if self.physics:
             d["physics"] = True
+        if self.add_to_saves:
+            d["add_to_saves"] = True
         if self.loot_items:
             d["loot_items"] = [[a, int(b)] for a, b in self.loot_items]
         if self.display_name:
@@ -618,6 +621,7 @@ class Ref:
         r.seat_h = float(d.get("seat_h", -1.0))
         r.skin = int(d.get("skin", 0))
         r.physics = bool(d.get("physics", False))
+        r.add_to_saves = bool(d.get("add_to_saves", False))
         r.loot_items = [[x[0], int(x[1])] for x in d.get("loot_items", [])]
         r.display_name = dict(d.get("display_name", {}))
         r.points = [PathPoint.from_dict(x) for x in d.get("points", [])]

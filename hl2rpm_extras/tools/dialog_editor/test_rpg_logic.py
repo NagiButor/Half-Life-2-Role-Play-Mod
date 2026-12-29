@@ -216,6 +216,43 @@ class TravellingNPC(unittest.TestCase):
         self.assertTrue(any("общим здоровьем" in i.message for i in validate.validate(self.p, check_files=False)))
 
 
+class PermanentFixture(unittest.TestCase):
+    def test_new_container_round_trip(self):
+        p = model.Project()
+        layer = worlddata.MapLayer("street")
+        ref = worlddata.Ref(41, "container")
+        ref.name, ref.model = "parcel_case", "models/props_c17/briefcase001a.mdl"
+        layer.refs.append(ref)
+        self.assertNotIn("add_to_saves", ref.to_dict())
+        self.assertNotIn("add_to_saves", kv.dumps(world_export.layer_kv(p, layer)))
+        ref.add_to_saves = True
+        self.assertTrue(worlddata.Ref.from_dict(ref.to_dict()).add_to_saves)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scripts" / "world" / "street.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(world_export.layer_kv(p, layer)), encoding="utf8")
+            result = model.Project()
+            world_import.import_world(result, folder, [])
+        self.assertTrue(result.maps["street"].refs[0].add_to_saves)
+
+    def test_reject_pickups_conditional_or_unnamed_placements(self):
+        p = model.Project()
+        layer = worlddata.MapLayer("street")
+        ref = worlddata.Ref(42, "container")
+        ref.add_to_saves = True
+        layer.refs.append(ref)
+        with self.assertRaises(ValueError):
+            world_export.layer_kv(p, layer)
+        ref.name = "book"
+        ref.conditions = [dict(type="flag", name="earned")]
+        with self.assertRaises(ValueError):
+            world_export.layer_kv(p, layer)
+        ref.conditions.clear()
+        ref.type = "item"
+        with self.assertRaises(ValueError):
+            world_export.layer_kv(p, layer)
+
+
 class MapSignal(unittest.TestCase):
     def setUp(self):
         self.project = model.Project()

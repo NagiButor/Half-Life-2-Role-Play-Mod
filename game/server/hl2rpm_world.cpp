@@ -234,6 +234,7 @@ public:
 	CBaseEntity *SpawnRef( KeyValues *pRef, int &kind );
 	void UpdatePresence();
 	void RestoreNewResidents( CBasePlayer *player, bool retry );
+	void RestoreNewFixtures( CBasePlayer *player, bool retry );
 	void SpawnTransitions();
 	int RemoveLayerEntities();
 	void ApplyRelations( bool bForce );
@@ -269,6 +270,7 @@ public:
 	int m_iGeneration;
 	bool m_bSpawnLayer;
 	bool m_bWaitForPlacement = false;
+	bool m_bWaitForFixture = false;
 	float m_flNextTick;
 	float m_flNextCourage = 0.0f;
 	void UpdateZoneSoundscapes();
@@ -826,6 +828,7 @@ void CRPMWorldSystem::LevelInitPreEntity()
 	m_flNextTick = 0;
 	m_flNextPresence = 0;
 	m_bWaitForPlacement = false;
+	m_bWaitForFixture = false;
 	LoadDefinitions();
 	LoadNavFile( m_Nav );
 	CheckNavStamp( m_Nav );
@@ -1325,6 +1328,62 @@ static void ApplyVitals( CBaseEntity *actor, KeyValues *v )
 		Msg( "[travel] applied %s hp=%d/%d from %s\n", v->GetName(), actor->GetHealth(), cap, v->GetString( "source" ) );
 }
 
+// A named fixture can be commissioned after a slot has already visited
+// this map. Opt in at authoring time only for NEW, permanent placements.
+// A saved reference owns all later state, including deliberate removal.
+static bool IsNewFixture( KeyValues *ref )
+{
+	if ( !ref->GetBool( "add_to_saves" ) || !ref->GetString( "name" )[0] || ref->FindKey( "conditions" ) )
+		return false;
+	const char *kind = ref->GetString( "type" );
+	return !Q_stricmp( kind, "terminal" ) || !Q_stricmp( kind, "container" );
+}
+
+static bool FixtureSpaceClear( KeyValues *ref, CBasePlayer *player, bool retry )
+{
+	Vector origin, closest;
+	ParseVector( ref->GetString( "origin" ), origin );
+	player->CollisionProp()->CalcNearestPoint( origin, &closest );
+	// The reader is wall mounted, the case is on a bench. A standing
+	// human hull would touch the architecture at both of these points.
+	if ( closest.DistToSqr( origin ) < Square( 32.0f ) )
+		return false;
+	if ( retry && player->FInViewCone( origin ) && player->FVisible( origin ) )
+		return false;
+	return true;
+}
+
+void CRPMWorldSystem::RestoreNewFixtures( CBasePlayer *player, bool retry )
+{
+	m_bWaitForFixture = false;
+	KeyValues *refs = m_pLayer ? m_pLayer->FindKey( "refs" ) : NULL;
+	if ( !player || !refs || !rpm_world.GetBool() )
+		return;
+	KeyValues *presence = PresenceState();
+	for ( KeyValues *ref = refs->GetFirstTrueSubKey(); ref; ref = ref->GetNextTrueSubKey() )
+	{
+		if ( !IsNewFixture( ref ) )
+			continue;
+		const CUtlString key = PresenceKey( ref->GetName() );
+		if ( presence->FindKey( key ) )
+			continue;
+		const char *name = ref->GetString( "name" );
+		if ( gEntList.FindEntityByName( NULL, name ) )
+		{
+			presence->SetInt( key, 0 );
+			continue;
+		}
+		if ( !FixtureSpaceClear( ref, player, retry ) )
+		{
+			m_bWaitForFixture = true;
+			continue;
+		}
+		int kind;
+		if ( SpawnRef( ref, kind ) && rpm_logic_debug.GetBool() )
+			Msg( "[travel] introduced fixture %s on %s\n", name, STRING( gpGlobals->mapname ) );
+	}
+}
+
 // A slot can predate a new placement on this BSP. Only actors with a
 // durable identity opt in. Existing entities, wounds, deaths, journeys and
 // deliberate absences belong to the snapshot. Never replay SpawnLayer here:
@@ -1631,6 +1690,8 @@ CBaseEntity *CRPMWorldSystem::SpawnRef( KeyValues *pRef, int &kind )
 				return NULL;
 			pEnt->Activate();
 			TagLayerEntity( pEnt, pszId );
+			if ( IsNewFixture( pRef ) )
+				PresenceState()->SetInt( PresenceKey( pszId ), 0 );
 			kind = 2;
 			return pEnt;
 		}
@@ -1902,6 +1963,8 @@ void CRPMWorldSystem::FrameUpdatePostEntityThink()
 		m_flNextPresence = gpGlobals->curtime + 0.5f;
 		if ( m_bWaitForPlacement && pPlayer )
 			RestoreNewResidents( pPlayer, true );
+		if ( m_bWaitForFixture && pPlayer )
+			RestoreNewFixtures( pPlayer, true );
 		UpdatePresence();
 	}
 	if ( gpGlobals->curtime >= m_flNextCourage )
@@ -1921,6 +1984,7 @@ void RPMWorld::ReapplyPlayerRelationsOnRestore()
 	ResolveJourneys();
 	if ( HL2RPMSaveSystem()->IsRestoringSaveGame() )
 		g_RPMWorld.RestoreNewResidents( UTIL_GetLocalPlayer(), false );
+	g_RPMWorld.RestoreNewFixtures( UTIL_GetLocalPlayer(), false );
 	g_RPMWorld.ApplyRelations( true );
 	g_RPMWorld.m_nPlayerRelAI = g_AI_Manager.NumAIs();
 }
