@@ -67,6 +67,7 @@ PROFILES = {
     "vial_press": ("metal", (235, 430), False),
     "pocket_pull": ("metal", (184, 386), False),
     "skew_arch": ("concrete", (900, 2100), False),
+    "cable_chase": ("metal", (370, 735), False),
     "allotment_eaves": ("wood", (765, 1650), False),
     "seed_frame": ("metal", (460, 1210), False),
     "kitchen_canopy": ("metal", (337, 740), False),

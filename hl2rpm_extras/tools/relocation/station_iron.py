@@ -1833,6 +1833,44 @@ def allotment_eaves(m):
         m.turn((61, -36, 0), ((172, 4.6), (174, 4.6)), TIN, 8)
 
 
+def cable_chase(m):
+    """One 246 HU rack of the paired conduits in the old railway subway.
+
+    Local +Y is into the wall. The feet sit on Y=0. Each station carries
+    one union, so an installed row has a single socket over every joint.
+    The weight sits in two steel saddles with cast lugs and hex studs.
+    """
+    q = m.lod
+    run = (Y, Z, X)
+    m.section("draw_tubes")
+    for z, r, metal in ((6,3.25,TIN), (-6,2.25,IRON)):
+        m.round((-123 if q == 2 else -122.8,-8,z), (123 if q == 2 else 122.8,-8,z), r, mat=metal, n=12)
+        if q == 2:
+            continue
+        def socket(x, radius, length, finish):
+            w = .5*length
+            profile = [(-w,radius-.48),(-w+.6,radius),(w-.6,radius),(w,radius-.48)]
+            if q:
+                profile = [(-w,radius),(w,radius)]
+            m.turn((x,-8,z), profile, finish, (12,7)[q], axes=run)
+        socket(-122.9, r+1.08, 7.4, ZINC)
+        if not q:
+            socket(-119, r+.59, 2, TIN)
+            socket(-126.8, r+.59, 2, TIN)
+    m.section("brackets")
+    for x in (-86,37):
+        m.box((x,-.75,0), (5.2,1.5,28), IRON, .26)
+        if q == 2:
+            continue
+        for z, r in ((6,3.25),(-6,2.25)):
+            m.box((x,-4,z), (3,6,3.8), IRON)
+            m.round((x-1.6,-8,z), (x+1.6,-8,z), r+.58, mat=ZINC, n=12)
+        if not q:
+            for z in (-11,11):
+                m.turn((x,-1.41,z), ((0,1.07),(1.25,1.07),(1.38,.86)),
+                       TIN, 6, axes=(X,Z,-Y))
+
+
 def kitchen_canopy(m):
     """Riveted extraction canopy over the old free-standing gas range.
 
