@@ -12,7 +12,8 @@ struct Symbols
 	{
 		static const char *table[] = {
 			"", "CBaseEntity", "m_iName", "CBasePropDoor", "m_eDoorState",
-			"m_bLocked", "CPropDoorRotating", "m_angGoal", "m_angRotationOpenBack"
+			"m_bLocked", "CPropDoorRotating", "m_angGoal", "m_angRotationOpenBack",
+			"CBaseToggle", "m_toggle_state", "CBaseDoor"
 		};
 		return i < sizeof( table ) / sizeof( table[0] ) ? table[i] : "";
 	}
@@ -63,6 +64,42 @@ bool Read( const Bytes &b, RPMCheckpoint::Door &result )
 
 int main()
 {
+	using namespace RPMCheckpoint;
+	const int exact = FixtureScore( 8, 0, 0, 8, 0, 0, false, false );
+	assert( exact > FixtureScore( 8, 0, 0, 8, 0, 1, true, true ) );
+	assert( FixtureScore( 8, 0, 0, 8, 0, 3, true, true ) < 0 );
+	assert( FixtureScore( 8, 0, 0, 6, 2, -2, false, false ) >= 0 );
+	assert( FixtureScore( INT32_MIN, 0, 0, INT32_MAX, 0, 0, true, true ) < 0 );
+	assert( FixtureScore( 8, 0, 0, 8, 0, 0, true, false ) > exact );
+	Bytes fixture = Record( 0, 0, false );
+	const uint32_t baseSize = 8 + 8 + 3 + 8 + 9;
+	for ( uint32_t n = 0; n < baseSize; ++n )
+		assert( !ReadTargetName( fixture.data(), n, Symbols() ) );
+	assert( !strcmp( ReadTargetName( fixture.data(), baseSize, Symbols() ), "ls_malin" ) );
+	assert( FixtureScore( 0, 0, -71, 0, 0, -72, true, true, true ) < 0 );
+	assert( FixtureScore( 0, 0, -71, 0, 0, -71, true, true, true ) > 0 );
+	for ( int state : { 0, 1, 2, 3 } )
+	{
+		Bytes slide( fixture.begin(), fixture.begin() + baseSize );
+		Pair( slide, 9, 1 );
+		Pair( slide, 10, 4 );
+		Add( slide, &state, 4 );
+		Pair( slide, 11, 1 );
+		Pair( slide, 5, 1 );
+		slide.push_back( 1 );
+		Door d = {};
+		for ( uint32_t n = 0; n < slide.size(); ++n )
+			assert( !ReadSlider( slide.data(), n, Symbols(), d ) );
+		assert( ReadSlider( slide.data(), uint32_t( slide.size() ), Symbols(), d ) );
+		assert( d.state == state && d.locked && !strcmp( d.name, "ls_malin" ) );
+		assert( !Read( slide, d ) );
+		slide.back() = 2;
+		assert( !ReadSlider( slide.data(), uint32_t( slide.size() ), Symbols(), d ) );
+	}
+	fixture[baseSize-1] = 1;
+	assert( !ReadTargetName( fixture.data(), baseSize, Symbols() ) );
+	fixture[baseSize-1] = fixture[baseSize-2] = 0;
+	assert( !ReadTargetName( fixture.data(), baseSize, Symbols() ) );
 	RPMCheckpoint::Door d = {};
 	for ( int s = 0; s < 5; ++s )
 		for ( bool l : { false, true } )

@@ -191,7 +191,7 @@ private:
 	void ClearSessionDiskCache();
 
 	CBaseEntity *MatchInitialBSPEntity( const RPMEntityMatchKey_t &key, const CRPMStringSymbolTable &syms, CUtlVector<bool> &usedMask,
-		const RPMCheckpoint::Door *door = NULL, bool *rehung = NULL );
+		const RPMCheckpoint::Door *door = NULL, bool *rehung = NULL, const char *brushName = NULL );
 	static bool ShouldSkipMapEntityOnSave( CBaseEntity *pEnt );
 	static RPMDynamicSpawnTier_t ClassifyDynamicSpawnTier( CBaseEntity *pEnt );
 

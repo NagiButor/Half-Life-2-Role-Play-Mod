@@ -1220,6 +1220,8 @@ CHL2RPMRestoreAdapter::CHL2RPMRestoreAdapter( CUtlBuffer *pBuffer, const CRPMStr
 	  m_bUseLandmark( false ),
 	  m_vecLandmarkTarget( vec3_origin ),
 	  m_bPrecache( true ),
+	  m_bKeepHammerID( false ),
+	  m_bKeepBrushModel( false ),
 	  m_nLastRecordSize( 0 ),
 	  m_nLastRecordSymbol( 0 )
 {
@@ -1416,6 +1418,15 @@ int CHL2RPMRestoreAdapter::ReadFields( const char *pname, void *pBaseData, datam
 		const int payloadEndPos = payloadStartPos + recordBytes;
 
 		const char *pszFieldName = m_pSymbols ? m_pSymbols->GetString( fieldSym ) : "";
+		// CBaseEntity::Restore precaches the model immediately. Never let
+		// an old *N select another piece of the new BSP, even transiently.
+		if ( m_bKeepHammerID && !Q_strcmp( pszSavedClass, "CBaseEntity" ) &&
+			 ( !Q_strcmp( pszFieldName, "m_iHammerID" ) ||
+			   ( m_bKeepBrushModel && !Q_strcmp( pszFieldName, "m_ModelName" ) ) ) )
+		{
+			SetReadPos( payloadEndPos );
+			continue;
+		}
 		typedescription_t *pField = FindFieldDesc( pszFieldName, pFields, fieldcount, &cookie );
 		if ( pField && ( pField->flags & FTYPEDESC_SAVE ) &&
 			 !( pField->fieldType == FIELD_CUSTOM && HL2RPMSave_IsPhysicsPtrOps( pField->pSaveRestoreOps ) ) )

@@ -8,6 +8,7 @@
 #include "hl2rpm_save_system.h"
 #include "hl2rpm_door_checkpoint.h"
 #include "BasePropDoor.h"
+#include "doors.h"
 #include "hl2rpm_save_io.h"
 #include "tier0/threadtools.h"
 #include "hl2rpm_save_physics.h"
@@ -1803,11 +1804,32 @@ RPMDynamicSpawnTier_t CHL2RPMSaveSystem::ClassifyDynamicSpawnTier( CBaseEntity *
 	return RPM_SPAWNTIER_ANCHOR_ENV;
 }
 
+// A sliding shutter can move with its frame between revisions. Use the
+// *new* travel limits, owner and lock difficulty. Do not replay I/O or
+// sounds. A checkpoint taken in flight settles at the intended stop.
+static bool RestoreShiftedSlider( CBaseEntity *target, const RPMCheckpoint::Door &saved )
+{
+	CBaseDoor *shutter = dynamic_cast<CBaseDoor *>( target );
+	if ( !shutter || shutter->IsRotatingDoor() || shutter->GetMoveParent() ||
+		 !shutter->HasSpawnFlags( SF_DOOR_NO_AUTO_RETURN ) )
+		return false;
+	const bool open = saved.state == TS_AT_TOP || saved.state == TS_GOING_UP;
+	if ( !open && saved.state != TS_AT_BOTTOM && saved.state != TS_GOING_DOWN )
+		return false;
+	shutter->m_bLocked = saved.locked;
+	shutter->m_toggle_state = open ? TS_AT_TOP : TS_AT_BOTTOM;
+	shutter->SetToggleState( shutter->m_toggle_state );
+	shutter->UpdateAreaPortals( open );
+	if ( sv_rpm_save_debug.GetBool() )
+		Msg( "[hl2rpm_save] Refit shutter %s, open=%d locked=%d\n", saved.name, (int)open, (int)saved.locked );
+	return true;
+}
+
 CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 	const RPMEntityMatchKey_t &key,
 	const CRPMStringSymbolTable &syms,
 	CUtlVector<bool> &usedMask,
-	const RPMCheckpoint::Door *door, bool *rehung )
+	const RPMCheckpoint::Door *door, bool *rehung, const char *brushName )
 {
 	const char *pszClass = syms.GetString( key.classnameSym );
 	const char *pszModel = syms.GetString( key.initialModelSym );
@@ -1859,6 +1881,78 @@ CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 		if ( sv_rpm_save_debug.GetBool() )
 			Msg( "[hl2rpm_save] Rehung door %s, state=%d locked=%d\n", door->name, door->state, (int)door->locked );
 		return target;
+	}
+
+	// The City 27 tools renumber entities and inline brush models on a new
+	// compile. A reused Hammer ID may now identify an entirely different
+	// kitchen, bed, or trigger. Use initial placement, never the position
+	// of the object when saved (e.g. a chair the player carried upstairs).
+	if ( !Q_strnicmp( STRING( gpGlobals->mapname ), "c27_", 4 ) )
+	{
+		const bool brush = pszModel[0] == '*';
+		const bool slider = door && !Q_stricmp( pszClass, "func_door" );
+		const bool dressing = !Q_stricmp( pszClass, "prop_dynamic" ) || !Q_stricmp( pszClass, "prop_dynamic_override" );
+		int best = -1, bestScore = -1, named = -1, names = 0;
+		bool ambiguous = false;
+		for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
+		{
+			const InitialBSPEntry_t &cand = m_InitialBSPEntities[i];
+			if ( usedMask[i] || !cand.hEntity.Get() || Q_stricmp( cand.classname.Get(), pszClass ) )
+				continue;
+
+			const bool sameModel = !Q_stricmp( cand.initialModel.Get(), pszModel );
+			const bool sameID = key.hammerId && key.hammerId == cand.hammerId;
+			if ( brush )
+			{
+				if ( cand.initialModel.Get()[0] != '*' )
+					continue;
+				if ( brushName )
+				{
+					const string_t name = cand.hEntity->GetEntityName();
+					if ( name == NULL_STRING || Q_stricmp( STRING( name ), brushName ) )
+						continue;
+					++names;
+					named = i;
+				}
+				// An unnamed trigger at the origin has no spatial identity.
+				// Require the original indices before using a tombstone.
+				else if ( !key.qOriginX && !key.qOriginY && !key.qOriginZ && !( sameID && sameModel ) )
+					continue;
+			}
+			else if ( !sameModel )
+				continue;
+
+			// Preserve sub-unit placement edits on anonymous fixed dressing.
+			// Props the player can move still match at their original anchor.
+			const bool fixed = dressing && cand.hEntity->GetEntityName() == NULL_STRING &&
+				!cand.hEntity->GetMoveParent();
+			const int score = RPMCheckpoint::FixtureScore( key.qOriginX, key.qOriginY, key.qOriginZ,
+				cand.qOriginX, cand.qOriginY, cand.qOriginZ, sameID, i == key.spawnOrderIndex, fixed || slider );
+			if ( score < 0 )
+				continue;
+			if ( score > bestScore )
+			{
+				best = i;
+				bestScore = score;
+				ambiguous = false;
+			}
+			else if ( score == bestScore )
+				ambiguous = true;
+		}
+		if ( best < 0 && slider && rehung && names == 1 &&
+			 RestoreShiftedSlider( m_InitialBSPEntities[named].hEntity.Get(), *door ) )
+		{
+			*rehung = true;
+			usedMask[named] = true;
+			return m_InitialBSPEntities[named].hEntity.Get();
+		}
+		if ( best < 0 || ambiguous )
+			return NULL;
+		usedMask[best] = true;
+		const InitialBSPEntry_t &match = m_InitialBSPEntities[best];
+		if ( brush && sv_rpm_save_debug.GetBool() && Q_stricmp( pszModel, match.initialModel.Get() ) )
+			Msg( "[hl2rpm_save] Rebound brush %s %s %s -> %s\n", pszClass, brushName ? brushName : "", pszModel, match.initialModel.Get() );
+		return match.hEntity.Get();
 	}
 
 	// Pass 1: Exact HammerID + classname match
@@ -2349,6 +2443,8 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 	for ( int i = 0; i < usedBSP.Count(); ++i )
 		usedBSP[i] = false;
 
+	const bool city = !Q_strnicmp( STRING( gpGlobals->mapname ), "c27_", 4 );
+
 	// Stage 2: Apply BSP Tombstones (remove dead NPCs, looted items, broken props, fired triggers)
 	for ( int t = 0; t < tombstones.Count(); ++t )
 	{
@@ -2502,11 +2598,18 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 
 		if ( rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
 		{
-			RPMCheckpoint::Door door;
-			const bool namedDoor = !Q_stricmp( syms.GetString( mk.classnameSym ), "prop_door_rotating" ) &&
+			RPMCheckpoint::Door door = {};
+			const char *classname = syms.GetString( mk.classnameSym );
+			const bool swing = !Q_stricmp( classname, "prop_door_rotating" ) &&
 				RPMCheckpoint::ReadDoor( rec.pBlobPtr, rec.blobLen, syms, door );
+			const bool slider = city && !Q_stricmp( classname, "func_door" ) &&
+				RPMCheckpoint::ReadSlider( rec.pBlobPtr, rec.blobLen, syms, door );
+			const char *brushName = NULL;
+			if ( city && syms.GetString( mk.initialModelSym )[0] == '*' )
+				brushName = slider ? door.name : RPMCheckpoint::ReadTargetName( rec.pBlobPtr, rec.blobLen, syms );
+
 			bool rehung = false;
-			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP, namedDoor ? &door : NULL, &rehung );
+			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP, ( swing || slider ) ? &door : NULL, &rehung, brushName );
 			if ( rehung )
 				rec.pBlobPtr = NULL; // Keep the new map's geometry, I/O and motion data.
 		}
@@ -2531,6 +2634,9 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 		CUtlBuffer entBlob( rec.pBlobPtr, (int)rec.blobLen, CUtlBuffer::READ_ONLY );
 		CHL2RPMRestoreAdapter entRestore( &entBlob, &syms, &m_LastWorldRemap );
 		entRestore.SetTimeRebase( hdr.savedCurtime, gpGlobals->curtime, hdr.savedTickCount, gpGlobals->tickcount );
+		if ( city && rec.kind == RPM_ENTKIND_BSP_ORIGINAL )
+			entRestore.KeepMapIdentity( rec.pEnt->GetModelName() != NULL_STRING &&
+				STRING( rec.pEnt->GetModelName() )[0] == '*' );
 		rec.pEnt->Restore( entRestore );
 
 		// Ensure restored m_iEFlags never carries a stale EFL_KILLME bit without g_DeleteList

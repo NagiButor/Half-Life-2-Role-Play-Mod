@@ -194,6 +194,7 @@ public:
 	void SetTimeRebase( float flSavedCurtime, float flTargetCurtime, int nSavedTick, int nTargetTick );
 	void SetLandmarkOffset( bool bUseLandmark, const Vector &vecLandmarkTarget );
 	void SetPrecacheMode( bool bPrecache ) { m_bPrecache = bPrecache; }
+	void KeepMapIdentity( bool brush ) { m_bKeepHammerID = true; m_bKeepBrushModel = brush; }
 
 	// Extended size from most recent ReadHeader/SkipHeader (>64KB safe)
 	int GetLastRecordSize() const { return m_nLastRecordSize; }
@@ -265,6 +266,8 @@ private:
 	bool						m_bUseLandmark;
 	Vector						m_vecLandmarkTarget;
 	bool						m_bPrecache;
+	bool						m_bKeepHammerID;
+	bool						m_bKeepBrushModel;
 	int							m_nLastRecordSize;
 	uint32						m_nLastRecordSymbol;
 };
