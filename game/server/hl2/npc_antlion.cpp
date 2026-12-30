@@ -3697,7 +3697,8 @@ void CNPC_Antlion::BuildScheduleTestBits( void )
 		!IsCurSchedule(SCHED_ANTLION_BURROW_WAIT)			&&
 		!IsCurSchedule(SCHED_ANTLION_WAIT_FOR_UNBORROW_TRIGGER)&&
 		!IsCurSchedule(SCHED_ANTLION_WAIT_FOR_CLEAR_UNBORROW)&&
-		!IsCurSchedule(SCHED_ANTLION_WAIT_UNBORROW)			&&
+		// A BurrowAway issued by OnThumped must survive that same sound.
+		!IsCurSchedule(SCHED_ANTLION_BURROW_AWAY)			&&
 		!IsCurSchedule(SCHED_ANTLION_JUMP)					&&
 		!IsCurSchedule(SCHED_ANTLION_FLIP)					&&
 		!IsCurSchedule(SCHED_ANTLION_DISMOUNT_NPC)			&& 
