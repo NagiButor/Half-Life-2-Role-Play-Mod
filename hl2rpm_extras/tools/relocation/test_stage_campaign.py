@@ -230,6 +230,44 @@ class PlaythroughTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_streets(broken, atlas())
 
+    def test_rail_corridor_requires_real_departures_and_return_stops(self):
+        from copy import deepcopy
+        from street_routes import validate_streets
+        world = deepcopy(atlas())
+        banks = {"c27_station": {}, "c27_industrial": {}}
+        for tag in ("d_ride_works","d_ride_west"):
+            link = world["links"][tag]
+            lm = link["landmark"]
+            for key in (link["a"], link["b"]):
+                x,y = link["anchors"][key]
+                anchor = banks[world["cells"][key]["map"]][lm] = {
+                    "info_landmark": {"origin": f"{x} {y} 48"},
+                    "info_target": {"origin": f"{x} {y} 5"},
+                    "trigger_transition": {"model": "*2"}}
+                if key == link["a"]:
+                    anchor["trigger_changelevel"] = {
+                        "model": "*3", "map": world["cells"][link["b"]]["map"],
+                        "targetname": lm+"_travel", "spawnflags": "2"}
+        validate_streets(banks,world)
+        for end,part,change in (
+                ("station","trigger_changelevel",{"map": "c27_pump"}),
+                ("station","trigger_changelevel",{"spawnflags": "0"}),
+                ("station","trigger_changelevel",{"targetname": "wrong"}),
+                ("station","trigger_changelevel",{"model": "*2"}),
+                ("industrial","info_target",{"origin": "-1076 -1355 0"}),
+                ("industrial","info_landmark",{"origin": "436 1069 48"}),
+                ("industrial","trigger_changelevel",{"model": "*3"}),
+                ("industrial","trigger_transition",{"model": ""})):
+            with self.subTest(end=end, part=part, change=change), self.assertRaises(ValueError):
+                broken = deepcopy(banks)
+                broken["c27_"+end]["rpm_d_ride_works"].setdefault(part,{}).update(change)
+                validate_streets(broken,world)
+        for stops in banks.values():
+            del stops["rpm_d_ride_west"]
+        del world["links"]["d_ride_west"]
+        with self.assertRaisesRegex(ValueError,"Missing rail"):
+            validate_streets(banks,world)
+
     def test_only_complete_deferred_bakes_enable_timed_probes(self):
         base = (b"// r_deferred_pcc 1\r\nr_deferred_pcc_debug 0\r\n"
                 b"r_deferred_pcc 1 // local\r\nr_deferred_ibl_local_cubemap 1\r\n")
