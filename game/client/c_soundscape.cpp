@@ -10,6 +10,7 @@
 #include <KeyValues.h>
 #include "engine/IEngineSound.h"
 #include "filesystem.h"
+#include "soundscape_map_file.h"
 #include "SoundEmitterSystem/isoundemittersystembase.h"
 #include "soundchars.h"
 #include "view.h"
@@ -324,22 +325,8 @@ bool C_SoundscapeSystem::Init()
 {
 	m_loopingSoundId = 0;
 
-	const char *mapname = MapName();
-	const char *mapSoundscapeFilename = NULL;
-	if ( mapname && *mapname )
-	{
-		mapSoundscapeFilename = VarArgs( "scripts/soundscapes_%s.txt", mapname );
-	}
-
-#ifdef MAPBASE
-	if (filesystem->FileExists(VarArgs("maps/%s_soundscapes.txt", mapname)))
-	{
-		// A Mapbase-specific file exists. Load that instead.
-		// Any additional soundscape files, like the original scripts/soundscapes version,
-		// could be loaded through #include and/or #base.
-		mapSoundscapeFilename = VarArgs("maps/%s_soundscapes.txt", mapname);
-	}
-#endif
+	char mapScript[MAX_PATH];
+	const char *mapSoundscapeFilename = SoundscapeMapFile( filesystem, MapName(), mapScript );
 
 	KeyValues *manifest = new KeyValues( SOUNDSCAPE_MANIFEST_FILE );
 	if ( filesystem->LoadKeyValues( *manifest, IFileSystem::TYPE_SOUNDSCAPE, SOUNDSCAPE_MANIFEST_FILE, "GAME" ) )

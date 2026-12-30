@@ -10,6 +10,7 @@
 #include "soundscape.h"
 #include "KeyValues.h"
 #include "filesystem.h"
+#include "soundscape_map_file.h"
 #include "game.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
@@ -129,22 +130,8 @@ bool CSoundscapeSystem::Init()
 {
 	m_soundscapeCount = 0;
 
-	const char *mapname = STRING( gpGlobals->mapname );
-	const char *mapSoundscapeFilename = NULL;
-	if ( mapname && *mapname )
-	{
-		mapSoundscapeFilename = UTIL_VarArgs( "scripts/soundscapes_%s.txt", mapname );
-	}
-
-#ifdef MAPBASE
-	if (filesystem->FileExists(UTIL_VarArgs("maps/%s_soundscapes.txt", mapname)))
-	{
-		// A Mapbase-specific file exists. Load that instead.
-		// Any additional soundscape files, like the original scripts/soundscapes version,
-		// could be loaded through #include and/or #base.
-		mapSoundscapeFilename = UTIL_VarArgs("maps/%s_soundscapes.txt", mapname);
-	}
-#endif
+	char mapScript[MAX_PATH];
+	const char *mapSoundscapeFilename = SoundscapeMapFile( filesystem, STRING( gpGlobals->mapname ), mapScript );
 
 	KeyValues *manifest = new KeyValues( SOUNDSCAPE_MANIFEST_FILE );
 	if ( filesystem->LoadKeyValues( *manifest, IFileSystem::TYPE_SOUNDSCAPE, SOUNDSCAPE_MANIFEST_FILE, "GAME" ) )
