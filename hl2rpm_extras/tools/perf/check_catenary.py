@@ -1,6 +1,6 @@
 """Check wire coverage in paired r_drawropes on/off shots, not a whole-frame score.
 
-Use the 1080p 960m tours. Only frame-aligned areas with static scenery count.
+Use the 1080p 960m tours or the 720p chain mask fixture. Only frame-aligned areas with static scenery count.
 Motion, changing weather and intermittent artifacts still need visual review.
 """
 import argparse
@@ -42,6 +42,24 @@ def compare(line, background):
             "peak": round(float(np.percentile(diff, 99.8)), 2)}
 
 
+def links(image):
+    # cable/dx8chain has two opaque stripes in one 16-texel repeat.
+    # A solid tube and an entirely missing cable both lose this signal.
+    if image.shape != (720, 1280):
+        raise ValueError("Expected the original 720p cable image")
+    parts = {}
+    for name, start, end in (("wall", 40, 608), ("sky", 704, 1260)):
+        sample = image[341:379, start:end].mean(axis=0)
+        # The Forward sky has a strong gradient across the row.
+        sample -= np.convolve(np.pad(sample, 5, mode="edge"), np.ones(11)/11, mode="valid")
+        lo, hi = np.percentile(sample, [3, 97])
+        signed = sample - (lo+hi)*.5
+        mask = signed[np.abs(signed) > (hi-lo)*.1] > 0
+        parts[name] = {"contrast": round(float(hi-lo), 2),
+                       "edges": int((mask[:-1] != mask[1:]).sum())}
+    return parts
+
+
 def read(root):
     root = root.resolve()
     if not (root / "summary.json").is_file():
@@ -51,18 +69,29 @@ def read(root):
         root = reports[0].parent
     info = json.loads((root / "summary.json").read_text(encoding="utf-8"))
     name = info.get("map")
-    if name not in CASES:
+    chain = name == "rpm_lab_cable"
+    if not chain and name not in CASES:
         raise ValueError("Unsupported map")
-    tour, fov, *_ = CASES[name]
+    tour, fov = ("cable_lab", 90) if chain else CASES[name][:2]
+    mode = info.get("mode")
+    expected = [1280, 720] if chain else [1920, 1080]
+    internal = [960, 540] if chain else [1440, 810]
+    if mode == "forward" and chain:
+        internal = None
+    elif mode != "960m":
+        raise ValueError("Use 960m or the Forward comparison in the cable fixture")
     cfg = Path(__file__).with_name("meridian_" + tour + ".txt")
     labels = re.findall(r"\becho BENCH_(\w+)", cfg.read_text(encoding="utf-8"))
     paths = [(root / p.replace("\\", "/")).resolve() for p in info["images"]]
-    if (info.get("mode") != "960m" or info.get("fov_desired") != fov
-            or info.get("frame") != [1440, 810] or info.get("backbuffer") != [1920, 1080]
+    if (info.get("fov_desired") != fov
+            or info.get("frame") != internal or info.get("backbuffer") != expected
             or [s["label"] for s in info["steps"]] != labels
             or len(paths) != len(labels) or len(set(paths)) != len(labels)
             or not all(p.is_relative_to(root) and p.is_file() for p in paths)):
-        raise ValueError(f"Expected the complete 960m meridian_{tour} tour at FOV {fov}")
+        raise ValueError(f"Expected the complete {mode} meridian_{tour} tour at FOV {fov}")
+    if chain:
+        with Image.open(paths[labels.index("cutout")]) as image:
+            return name, links(np.asarray(image.convert("L")))
 
     def area(i):
         with Image.open(paths[i]) as image:
@@ -74,6 +103,10 @@ def read(root):
 
 
 def check(name, views):
+    if name == "rpm_lab_cable":
+        return [f"{key}: missing or distorted chain mask" for key in ("wall", "sky")
+                if key not in views or views[key]["contrast"] < 12
+                or not 90 <= views[key]["edges"] <= 118]
     _, _, minimum, normal, mist = CASES[name]
     errors = []
     for key, v in views.items():

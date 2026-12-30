@@ -1,0 +1,12 @@
+# rpm_lab_cable. Direction +X looks at the nearest chain. Camera is stationary.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 75;jpeg_quality 100;noclip;god;notarget;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;rope_wind_dist 0;r_drawropes 1;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;r_weather_fog 1;r_weather_rain 0;setpos 0 0 340;setang 0 0 0
+shot|setpos 0 0 340;setang 0 0 0;r_deferred_material_export;echo BENCH_links
+shot|setpos 0 0 340;setang 0 0 0;r_drawropes 0;echo BENCH_empty
+shot|setpos 96 0 403;setang 0 0 0;r_drawropes 1;echo BENCH_cutout
+shot|setpos 0 0 340;setang 0 180 0;echo BENCH_far
+shot|setpos 0 0 340;setang 0 180 0;sv_weather fog 0;echo BENCH_mist
+shot|setpos 0 0 340;setang 0 180 0;r_drawropes 0;echo BENCH_mistempty
+shot|setpos 0 0 340;setang 0 0 0;r_drawropes 1;echo BENCH_nearfog
+shot|setpos 0 0 340;setang 0 0 0;sv_weather rain 0;r_weather_rain 1;sv_timecycle_set_time 23;echo BENCH_rain
+shot|setpos 0 0 340;setang 0 180 0;echo BENCH_dark
+shot|setpos 0 0 340;setang 0 0 0;sv_timecycle_set_time 13;sv_weather clear 0;r_weather_rain 0;echo BENCH_return

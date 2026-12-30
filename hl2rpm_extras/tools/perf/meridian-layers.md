@@ -20,6 +20,20 @@ python "$perf/check_catenary.py" "$run/piazza" "$run/shore" "$run/wires"
 
 При сравнении проверьте также опоры и антенны на крышах, переход с неба на стену, диагонали тросов, листву и сетку на просвет. Смотрите полный кадр при ясной погоде, в густом тумане, в дождь и ночью. Ракурс `off` отключает только погодную дымку. На движущейся камере проверьте скачки яркости, двойные контуры и сохранение тонких деталей при [TAA и TAAU](temporal.md).
 
+## Маска цепи
+
+```powershell
+New-Item -ItemType Directory -Force "$run/maps" | Out-Null
+python "$perf/make_cable_lab.py" "$run/maps"
+& "$perf/compile_fixture.ps1" -Sdk $sdk -Game $mod -Vmf "$run/maps/rpm_lab_cable.vmf"
+$rope = @('rpm_lab_cable', '--width', '1280', '--height', '720', '--fov', '90', '--bsp', "$run/maps/rpm_lab_cable.bsp", '--tour', "$perf/meridian_cable_lab.txt")
+python "$perf/meridian.py" @rope @opts --out "$run/chain"
+python "$perf/meridian.py" @rope --mode forward --stage $stage --mod $mod --sdk $sdk --seconds 4 --out "$run/reference"
+python "$perf/check_catenary.py" "$run/chain" "$run/reference"
+```
+
+В ракурсе `cutout` штатная маска `dx8chain` должна читаться на стене и на фоне неба. Проверка убирает градиент фона и измеряет перепад яркости и число переходов через середину диапазона. Сравните с Forward. Для реальных крупных планов цепи нужны объёмные звенья. Ещё три материала на стенде проверяйте при движении и в ракурсах `far`, `mist`, `nearfog`, `rain` и `dark`.
+
 ## Луч, свечение, пар и дым
 
 ```powershell

@@ -35,6 +35,20 @@ class CatenaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cables.region(name, np.zeros((720, 1280)))
 
+    def test_chain_mask_on_gradient(self):
+        base = np.linspace(35, 177, 1280)
+        for period in (0, 6, 11, 22):
+            with self.subTest(period=period):
+                image = np.tile(base, (720, 1))
+                if period:
+                    image[342:381, np.arange(1280) % period < period // 2] -= 32
+                measures = cables.links(image)
+                self.assertEqual(not cables.check("rpm_lab_cable", measures), period == 11)
+                image[:, 704:] = 95
+                self.assertTrue(cables.check("rpm_lab_cable", cables.links(image)))
+        with self.assertRaises(ValueError):
+            cables.links(image[:, 128:])
+
     def test_read_real_tour_and_check_order(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
