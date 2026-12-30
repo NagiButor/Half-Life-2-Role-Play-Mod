@@ -1,6 +1,10 @@
 # Dialogs, Voice Acting & Lip-Sync Guide
 
-HL2RPM features a text-driven branching dialog engine (`game/server/dialog_definitions.cpp`, `dialogsystem_server.cpp`) with conditional player responses, deterministic Fallout-style skill/stat checks, quest/economy/world actions, automated runtime talk gestures, and full `.vcd` + RIFF `VDAT` facial lip-syncing.
+In the [opening district](gallery.md), Judit asks you to keep her place in the housing queue. You can also offer to fetch her time card. If you stay behind, the man waiting in line makes an offer that expires when she gets back.
+
+[![Judit Sipos asks you to watch her place. Three responses appear below her.](gallery/dialog.jpg)](gallery.md)
+
+The [Window Three play checks](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/blob/meridian/deferred/hl2rpm_extras/tools/relocation/window-three.md) show how the same conversation can change while the player is reading it. The underlying dialog system supports conditional replies, skill checks, gestures and recorded lines with lip-sync.
 
 ---
 

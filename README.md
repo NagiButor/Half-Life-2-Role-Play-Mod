@@ -1,34 +1,33 @@
 # Relocation: City 27
 
-A singleplayer Half-Life 2 RPG modification built on **Source SDK 2025 (TF2 Branch / Source SDK Base 2013 Multiplayer, x64, AppID `243750`)** + **Mapbase v8.0** (`episodic`, 64-bit `hl2_win64.exe`). This repository contains the 64-bit game DLL and shader source code (`sdk-2025-x64/src`), along with Hammer++ FGDs, localization, authoring tools, and documentation.
+A single-player RPG mod for **Half-Life 2**.
 
-> The legacy 32-bit Source SDK 2013 Singleplayer snapshot is preserved at tag [`pre-tf2-x64-win32`](../../tree/pre-tf2-x64-win32).  
-> Compiled binaries (`bin/x64/client.dll`, `server.dll`, `game_shader_dx9.dll`), maps, materials, models, and audio assets are distributed as pre-built archives in [Releases](../../releases).  
-> **Showcase video:** [Watch the demonstration on YouTube](https://www.youtube.com/watch?v=pT3lXgiAWKI)
+At West Station, Judit asks you to hold her place in the housing queue while she goes to the telephones. The man behind her offers you six tokens to let him through. She’s already on her way back.
 
-## Screenshots
+[![A passenger carriage and the works train flank the concourse beneath a sunlit iron roof.](docs/gallery/west-station.jpg)](docs/gallery.md)
 
-<p align="center">
-  <img src="hl2rpm_extras/art/readme/main_menu.jpg" width="49%" alt="RELOCλTION: City 27 — Archival Seven Hour War Broadcast Main Menu">
-  <img src="hl2rpm_extras/art/readme/pause_menu.jpg" width="49%" alt="Portal 2-style Desaturated Blurred In-Game Pause Menu">
-  <img src="hl2rpm_extras/art/readme/rain_wet.jpg" width="49%" alt="Dynamic rain, wet cobblestones, and mirror-sharp 2-tier SSR puddles">
-  <img src="hl2rpm_extras/art/readme/lightning_hdr.jpg" width="49%" alt="3-layer HDR branching lightning bolt against storm clouds">
-  <img src="hl2rpm_extras/art/readme/sunset_citadel.jpg" width="49%" alt="Volumetric golden sun shafts cutting across rooftops">
-  <img src="hl2rpm_extras/art/readme/night_lights.jpg" width="49%" alt="Silvery volumetric moonlight shafts over buildings at night">
-  <img src="hl2rpm_extras/art/readme/day_clouds.jpg" width="49%" alt="HL2-style Broken Overcast volumetric clouds and crepuscular rays">
-  <img src="hl2rpm_extras/art/readme/overcast_coastal.jpg" width="49%" alt="HL2-style Coastal Haze overcast weather preset">
-  <img src="hl2rpm_extras/art/readme/pbr_apc.jpg" width="49%" alt="Stock HL2 Combine APC with full metallic/roughness/normal PBR">
-  <img src="hl2rpm_extras/art/readme/pbr_dynamic_light.jpg" width="49%" alt="Combine APC under dynamic deferred spotlight and night moonbeams">
-  <img src="hl2rpm_extras/art/readme/pbr_jalopy.jpg" width="49%" alt="Stock HL2 EP2 Muscle Car V8 engine and Airboat PBR materials">
-  <img src="hl2rpm_extras/art/readme/pbr_materials_lamp.jpg" width="49%" alt="Rough wood vs metallic Combine steel PBR response in one spotlight">
+**[Walk through City 27 in screenshots](docs/gallery.md)** · [Campaign source](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/tree/meridian/deferred/hl2rpm_extras/tools/relocation) · [Modding guide](docs/README.md) · [Releases](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases)
+
+## Inside the opening district
+
+<p>
+<a href="docs/gallery/housing.jpg"><img src="docs/gallery/housing.jpg" alt="Judit and Viktor wait at the carved timber housing counter in the booking hall." width="49%"></a>
+<a href="docs/gallery/rain.jpg"><img src="docs/gallery/rain.jpg" alt="The station clock and twin turrets from beneath the flyover in the rain." width="49%"></a><br>
+<a href="docs/gallery/first-tram.jpg"><img src="docs/gallery/first-tram.jpg" alt="The red Canal 9 tram by a shuttered depot in the evening drizzle." width="49%"></a>
+<a href="docs/gallery/weighbridge.jpg"><img src="docs/gallery/weighbridge.jpg" alt="A lamp over the weighbridge illuminates the brick vault after dark." width="49%"></a>
 </p>
 
-## Key Features
+The current development build connects West Station, the square, Canal Nine and the gasworks. You can catch a shift train, slip into Records through the inspection trench or decide who gets the chemist’s last field case. The opening route spans ten maps, including interiors. The wider city and countryside are still in development.
 
-### Main Menu, Pause & Loading Experience
-- **Seven Hour War Archival Broadcast Main Menu** — native seamlessly looped 61s VP9 WebM (`media/hl2rpm_menu_bg.webm`, via `video_source2wrapper.dll` + 2-slot crossfade) skyline of burning City 27, live archival TV HUD (`REC / CH-04 INTL-FEED`, `T+06:57:12:00 → 07:00:00:00`, EM interference flashes), and a 168-second multi-layered emergency broadcast featuring a radio-filtered news anchor, distant Combine Overwatch announcements, HL2 Strider calls & warp-cannon blasts synced to skyline flashes, sirens, and EAS alerts.
-- **Portal 2-Style Pause Menu** — unified `RELOCλTION / CITY 27` branding and button styling over a smoothly blurred, desaturated greyscale view of the live 3D game world, with native `CONTINUE` / `SAVE` / `LOAD` screens backed by the custom 64-bit save system.
-- **Global Rotating Orange Lambda Loading Spinner** — replaces stock `"Loading..."` overlays across the entire game (startup after the extended Valve intro, map loads, save loads, and level transitions) with a real-time 32-frame segmented ring spinner.
+These screenshots come from [`meridian/deferred`](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/tree/meridian/deferred). The [published builds](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases) predate this campaign preview. Maps and assets require a separate content build.
+
+## Project overview
+
+Relocation runs on **Source SDK Base 2013 Multiplayer** (TF2 branch, x64, AppID `243750`) with **Mapbase v8.0**. This repository contains the game and shader sources, Hammer++ entity definitions, localization and authoring tools.
+
+### Menus and loading
+
+The development build uses the Relocation title screen, in-game pause view and a single orange lambda in the lower right during loading. Continue, Save and Load use the same x64 save system as level transitions.
 
 ### 64-Bit TF2 Branch Architecture & Custom Save System
 - **Native 64-Bit Engine Runtime (`hl2_win64.exe`, AppID `243750`)** — ported from 32-bit Source SDK 2013 SP to Source SDK 2025 TF2 Branch x64 (`VMaterialSystem082`, `ServerGameDLL012`, `VClient017`, `_SQ64` VScript, 64-bit `shaderapidx9` PS constant expansion `32 -> 224`, 64-bit deferred occlusion/worldlist hooks, and runtime fix for Valve's x64 `studiorender.dll` SWSKIN 4-vertex stride bug).
@@ -41,23 +40,14 @@ A singleplayer Half-Life 2 RPG modification built on **Source SDK 2025 (TF2 Bran
 - **World Layer & NPC Schedules** — daily AI behavior packages, map-to-map continuity for time of day, weather, inventory, and quests.
 - **HL2RPM Creation Kit** (`hl2rpm_extras/tools/dialog_editor`) — external Python / PySide6 / OpenGL editor for dialogs, quests, items, factions, voice generation, and world placement.
 
-Code: `game/server/dialog*`, `quest_system.*`, `inventory_system.*`, `loot_*`; UI: `game/client/hl2rpm_*`, `vgui_dialogpanel.*`, `vgui_inventorypanel.*`.
+### Meridian renderer
 
-### Custom Deferred PBR Renderer
-Built on top of Mapbase (light pre-pass architecture based on Biohazard90's deferred renderer), with live **Deferred / Forward** switching directly from Video Options:
+Meridian is the development branch’s deferred renderer for Source. It builds on the Mapbase light pre-pass and Biohazard90’s work for Alien Swarm.
 
-- **Cascaded Sun Shadows (CSM)** — 2–4 frustum-fitted cascades, 24-bit hardware depth, clean isotropic Gaussian HW PCF filtering (zero checkerboard/dither blocks), PCSS soft penumbras, smart sun-angle quantization to eliminate shadow crawling, and screen-space contact shadows.
-- **Deferred Dynamic Lights** — rock-steady shadowed point and spot lights (scalar SAT frustum culling and deterministic sorting, zero flickering) with distance-based shadow budgets, point/NPC shadow caching, light bounce, and automatic conversion of classic `light` / `light_spot` entities and muzzle-flash / explosion dlights.
-- **SSAO & Sky Visibility** — ambient occlusion and corner-safe sky/rain occlusion under roofs and overhangs (zero interior corner light leaks).
-- **Water & Reflective Glass** — planar reflections and refraction, depth transparency, foam, caustics, flowmap water (Portal 2 shaders/textures), and `func_reflective_glass`.
-- **Full PBR & Parallax Occlusion Mapping (POM)** — physically based Cook-Torrance GGX shading with dynamic prefiltered Sky IBL, automatic `_delit` / `_mrao` / DirectX `_normal` loading for 2,324+ converted stock Half-Life 2 / Episode 2 models and brush textures (characters, Combine units, APC, vehicles, weapons, props, masonry, wood, metal), plus automatic POM relief on masonry/tile/concrete surfaces.
-- **Anti-Aliasing & Post-Processing** — single-pass fused FXAA + edge-protected ring-free CAS, AgX filmic tonemapping, render scaling (`r_hl2rpm_renderscale`), eye adaptation, bloom with lens dirt, sun flare, color grading, depth of field (aiming & dialogs), atmospheric aerial perspective, and soft particles.
-
-### Dynamic Weather, Sky & Time of Day
-- **Procedural Atmosphere** — Hillaire LUT sky model with dynamic sun, moon, stars, and full 24-hour day/night cycle.
-- **Volumetric Clouds & Sun/Moon Light Shafts** — raymarched 3D clouds with temporal accumulation and ground cloud shadows, plus unified volumetric sunbeams and silvery night moonbeams across streets, rooftops, trees, and interiors.
-- **19 Weather Presets** — from clear skies to thunderstorms, fog, drizzle, snow, ash, and 5 classic Half-Life 2-style overcast variants (`overcast_c17`, `overcast_heavy`, `overcast_amber`, `overcast_coastal`, `overcast_broken`) with smooth automatic transitions.
-- **GPU Precipitation, Wetness & HDR Lightning** — rain, snow, and ash with roof-occlusion maps, impact splashes, wet porous surfaces, mirror-sharp 2-tier depth-pyramid SSR puddles, and 3-layer HDR branching lightning channels with 3-tier distance thunder.
+- Sunlight uses cascaded shadow maps. Local lights have a separate shadow budget. Baked lighting can supply indirect light indoors.
+- Materials can use normal, roughness, metalness and occlusion maps. The result depends on the material and the reflection probes available in the map.
+- Temporal anti-aliasing and upsampling use motion and depth history. FXAA and SMAA are available for comparison. Render scale changes the resolution of the 3D view independently of the HUD.
+- The sky, cloud cover and sun angle change over the day. Weather presets control rain, snow, fog and surface wetness. Roof visibility affects where precipitation reaches the ground.
 
 ### Developer & Debugging Tools
 - **In-Game Graphics / Effects Options** — quality presets and granular toggles.
@@ -109,23 +99,25 @@ Shaders are compiled individually using `ShaderCompile235`:
 ```powershell
 cd materialsystem\stdshaders
 ..\..\game\ShaderCompile235\bin\ShaderCompile.exe -ver 30 -shaderpath . lightingpass_global_ps30.fxc
-python check_shader_combos.py   # Must report: 0 mismatched
+python check_shader_combos.py ".\shaders\fxc"
 ```
 
-Copy compiled `.vcs` files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`.
+Check the last line for mismatches before installing shaders. Use the same source revision for both the shader DLL and the compiled `.vcs` files. Copy the shader files from `stdshaders\shaders\fxc` to `hl2rpm\shaders\fxc`.
 
-## Installing the Mod
+## Installing a published release
+
+These instructions apply to the older public archives. For the campaign shown in the [gallery](docs/gallery.md), see the [development tree](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/tree/meridian/deferred/hl2rpm_extras/tools/relocation).
 
 1. Install **Source SDK Base 2013 Multiplayer** (AppID `243750`, keep on the default **64-bit TF2 branch** so `hl2_win64.exe` is present) and **Half-Life 2** (the 20th Anniversary build includes Episode One and Episode Two) on Steam.
-2. From [Releases](../../releases), download and extract into `<Steam>\steamapps\sourcemods\`:
+2. From [Releases](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases), download and extract into `<Steam>\steamapps\sourcemods\`:
    - `hl2rpm-vX.Y.zip` → `sourcemods\hl2rpm\` *(required)*
    - `hl2rpm-mapbase-content-v7.2.zip` → `sourcemods\mapbase_*\` *(required if you don't already have Mapbase installed)*
    - `hl2rpm-pbr-pack-v0.7.zip` → merges into `sourcemods\hl2rpm\materials\pbr\` *(recommended — full 2,324-asset stock HL2/EP2 PBR texture pack)*
 3. Double-click **`Play_Relocation_City27.bat`** inside `sourcemods\hl2rpm\` (checks all prerequisites, auto-fixes `gameinfo.txt` if Half-Life 2 is on a different Steam drive, and launches `hl2_win64.exe`), **or** restart Steam and launch **Relocation: City 27** from your Library.
 
-For **Hammer++ (x64) mapping**, download the official **Source SDK Base 2013 Multiplayer** build from the [Hammer++ website](https://ficool2.github.io/HammerPlusPlus-Website/download.html), then download `hl2rpm-hammerpp-config-vX.Y.zip` (and `hl2rpm-mapsrc-vX.Y.zip`) from [Releases](../../releases) and run **`Install_HammerPP.bat`** for automatic 1-click path, FGD, and compile preset setup. Standalone FGDs are also provided in `hl2rpm-fgds-vX.Y.zip`.
+For **Hammer++ (x64) mapping**, download the official **Source SDK Base 2013 Multiplayer** build from the [Hammer++ website](https://ficool2.github.io/HammerPlusPlus-Website/download.html), then download `hl2rpm-hammerpp-config-vX.Y.zip` (and `hl2rpm-mapsrc-vX.Y.zip`) from [Releases](https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases) and run **`Install_HammerPP.bat`** for automatic 1-click path, FGD, and compile preset setup. Standalone FGDs are also provided in `hl2rpm-fgds-vX.Y.zip`.
 
-## Key Console Variables
+## Key console variables
 
 | ConVar | Purpose |
 |---|---|
@@ -133,7 +125,8 @@ For **Hammer++ (x64) mapping**, download the official **Source SDK Base 2013 Mul
 | `r_csm_quality` `0..5` | Cascaded sun shadow quality |
 | `r_csm_pcss` | Soft sun shadow penumbras |
 | `r_csm_sun_snap_deg` | Sun angle quantization step to prevent shadow crawling |
-| `r_deferred_aa` `0 / 1` | Anti-aliasing: Off / Fused FXAA |
+| `r_deferred_aa` | In `meridian/deferred`, 0 disables AA, 1 selects FXAA, 2 SMAA 1x, 3 TAA and 4 compact TAA. Older builds offer only 0 and 1. |
+| `r_deferred_taau` | Use temporal upsampling with a reduced render scale and temporal AA in the development build. |
 | `r_deferred_ssao`, `r_deferred_skyvis` | SSAO and sky visibility |
 | `r_deferred_contact_shadows` | Screen-space contact shadows |
 | `r_deferred_water_views` | Planar water reflections and refraction |
