@@ -11,6 +11,7 @@ from architecture import CLIP, ND, SKY, District
 from east_fields import (RAIL, SOUTH, WEST, EAST, GATE, CELL,
                          YARD, BED, ROAD, LANE, MILL, DITCH, POWER, ground)
 from east_gate import exclusion
+from crossing_house import cottage
 from east_basin import skyline
 from east_cuts import fracture, siding
 from east_woods import high_woods, windbreak
@@ -214,7 +215,7 @@ def approach(m,g):
                       (-12685,5114,1,27),(-12472,5084,2,34),(-12215,5168,1,341),
                       (-11982,6120,1,331),(-11793,6071,2,45),(-11572,6054,1,214),
                       (-11292,4960,2,58),(-10510,5414,2,273),(-10319,5522,2,46),
-                      (-9781,4544,1,324),(-8632,4894,2,206),(-7284,6481,2,42),
+                      (-10280,3927,1,324),(-8632,4894,2,206),(-7284,6481,2,42),
                       (-7132,6380,1,307),(-5742,6016,2,301),(-4889,4184,1,293)):
         stock(m,g,FIR+f"forestrock_cluster0{j}",x,y,yaw,22,27,distance=3524)
     # Trees on the shoulder give the first reveal of the hay fields and
@@ -227,7 +228,7 @@ def approach(m,g):
           (-9445,6186,82),(-9207,4491,242),(-8187,6649,222),(-7481,6772,336))
     clump("spruce",(-12754,4608,95),(-12985,6583,65),(-12485,6097,217),
           (-11677,6710,223),(-11401,5854,228),(-10766,4551,171),
-          (-10372,4292,133),(-10206,3902,27),(-9304,4152,148),(-8803,6104,53))
+          (-10372,4292,133),(-10206,3902,27),(-9019,3980,148),(-8803,6104,53))
     clump("sapling",(-12931,6357,71),(-12761,5124,322),(-12617,5221,42),
           (-12327,6032,211),(-12188,6236,137),(-11690,4541,50),(-11245,6041,66),
           (-10694,5618,201),(-10339,4601,310),(-9420,5736,130),(-8630,6152,45))
@@ -257,5 +258,6 @@ def east_road():
     fracture(m,g)
     siding(m,g)
     walking(m,g)
+    cottage(m,g)
     air(m,g)
     return m

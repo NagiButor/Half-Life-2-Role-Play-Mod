@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
+COLOUR = {"earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
+          "sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
           "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
           "armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
           "dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
@@ -1962,7 +1963,11 @@ def create(folder, keys):
     folder.mkdir(parents=True, exist_ok=True)
     (folder/"still.smd").write_text(REST, encoding="ascii", newline="\n")
     for j, key in enumerate(keys):
-        draw = (lambda m: fan(m, int(key[3:]))) if key.startswith("fan") else globals()[key]
+        if key.startswith("keeper_"):
+            import keeper_joinery
+            draw = getattr(keeper_joinery, key)
+        else:
+            draw = (lambda m: fan(m, int(key[3:]))) if key.startswith("fan") else globals()[key]
         label = "west_"+key
         collection = bpy.data.collections.new(key)
         scene.collection.children.link(collection)

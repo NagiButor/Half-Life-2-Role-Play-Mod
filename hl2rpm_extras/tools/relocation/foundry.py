@@ -21,6 +21,8 @@ SURFACES = {
     "socle": ("stone/stonewall050d", "concrete"),
     "sleeper": ("wood/woodwall043a", "wood"),
     "joinery": ("wood/woodwall050a", "wood"),
+    "earthenware": ("tile/tileroof004a", "tile"),
+    "keeper_brick": ("brick/brickwall003a", "concrete"),
     "walnut": ("models/props_c17/furniturecupboard001a", "wood"),
     "zinc": ("metal/metalroof002a", "metal"),
     "tin": ("metal/metalwall077a", "metal"),
@@ -73,6 +75,15 @@ PROFILES = {
     "kitchen_canopy": ("metal", (337, 740), False),
     "wash_trays": ("metal", (176, 375), False),
     "pump_lantern": ("metal", (1080, 2440), False),
+    "keeper_eaves": ("wood", (930, 2160), False),
+    "keeper_eye": ("concrete", (477, 1188), False),
+    "keeper_case": ("wood", (358, 1084), False),
+    "keeper_escape": ("wood", (358, 1084), False),
+    "keeper_door": ("wood", (358, 1084), False),
+    "keeper_elbow": ("metal", (270, 720), False),
+    "keeper_valve": ("metal", (238, 525), False),
+    "keeper_exchange": ("wood", (311, 750), False),
+    "keeper_leads": ("metal", (430, 1070), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -99,8 +110,13 @@ def files(keys):
     for key in keys:
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
-    exclusive = {"sleeper": ("seed_frame",), "joinery": ("allotment_eaves",),
-                 "newsprint": ("sorting_frame", "field_tray", "register_case"),
+    frames = ("keeper_door", "keeper_case", "keeper_escape")
+    woodwork = (*frames,"keeper_eaves")
+    exclusive = {"sleeper": ("seed_frame",*woodwork),
+                 "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",*woodwork),
+                 "earthenware": ("keeper_eye",*woodwork),
+                 "keeper_brick": frames,
+                 "newsprint": ("sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance"),
                  "dispatch": ("register_case",), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
