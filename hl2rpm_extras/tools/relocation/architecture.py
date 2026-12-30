@@ -223,7 +223,7 @@ class District(Level):
         self._nodes = set()
         self._node_zones = {}
 
-    def polyhedron(self, faces, materials, lightmap):
+    def polyhedron(self, faces, materials, lightmap, *, first_side=()):
         if len(faces) != len(materials):
             raise ValueError((len(faces), materials))
         verts = sorted({tuple(p) for f in faces for p in f})
@@ -247,10 +247,10 @@ class District(Level):
             keys = dict(id=next(self.ids), plane=f"({vec(a)}) ({vec(b)}) ({vec(c)})",
                         material=mat, uaxis=ua, vaxis=va, rotation=0,
                         lightmapscale=lightmap, smoothing_groups=0)
-            parts.append(section("side", keys))
+            parts.append(section("side", keys, () if parts else first_side))
         return section("solid", dict(id=next(self.ids)), parts)
 
-    def brush(self, lo, hi, material, lightmap=16):
+    def brush(self, lo, hi, material, lightmap=16, *, top_blocks=()):
         if any(a >= b for a, b in zip(lo, hi)):
             raise ValueError(f"invalid extents {lo} {hi}")
         x, y, z = lo
@@ -262,7 +262,7 @@ class District(Level):
             k = (i+1) % 4
             faces.append([floor[i], floor[k], roof[k], roof[i]])
         mats = material if isinstance(material, (tuple, list)) else [material]*6
-        return self.polyhedron(faces, mats, lightmap)
+        return self.polyhedron(faces, mats, lightmap, first_side=top_blocks)
 
     def prism(self, plane, coords, a, b, mat, lightmap=16, edge=None):
         """Extrude a convex cross section along the remaining axis."""
