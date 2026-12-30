@@ -1,0 +1,8 @@
+# d1_trainstation_02. Keep identical geometry and rain, change just the view creating the portal frusta.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 98; r_hl2rpm_gpuprof 1; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 12.45; sv_weather rain 0; cl_weather_set_wetness 1 1; r_weather_puddles 1; r_weather_puddle_planar 1; r_weather_puddle_reuse 0; r_worldlistcache 1; r_deferred_gbuffer_listcache 1; r_PortalTestEnts 1; setpos -2359 -4794 -3.5; setang -6 -45 0; mat_info
+shot|setang -6 -45 0; getpos; r_deferred_material_info com_shield; echo BENCH_portalRain
+shot|setang -6 -45 0; r_weather_puddle_planar 0; echo BENCH_portalNoMirror
+shot|setang -6 -45 0; r_weather_puddle_planar 1; r_deferred_gbuffer_listcache 0; echo BENCH_portalRebuild
+shot|setang -6 -45 0; r_deferred_gbuffer_listcache 1; echo BENCH_portalReuse
+shot|setang -6 -45 0; sv_weather clear 0; cl_weather_set_wetness 0 0; echo BENCH_portalSun
+shot|setang -6 -45 0; cl_weather_set_wetness 1 1; echo BENCH_portalWet

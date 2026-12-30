@@ -584,6 +584,23 @@ class StationTests(unittest.TestCase):
             with self.subTest(metric=metric), self.assertRaises(ValueError):
                 verify_station_metrics(bad)
 
+    def test_checkpoint(self):
+        from check_meridian import verify_checkpoint
+        text = (HERE / "meridian_checkpoint.txt").read_text(encoding="utf-8")
+        shots = [s for s in text.splitlines() if s.startswith("shot|")]
+        self.assertEqual(len(shots), 6)
+        self.assertTrue(all("setang -6 -45 0" in line for line in shots))
+        labels = [s.split("BENCH_")[-1] for s in shots]
+        samples = {key: dict(left=[83, 109, 104], right=[83, 109, 105],
+                             wall=[160, 166, 175]) for key in labels}
+        self.assertEqual(verify_checkpoint(samples)["checkpoint"], samples)
+        for key in labels:
+            for side in ("left", "right"):
+                for rgb in ([182, 187, 190], [0, 0, 0], [49, 81, 82]):
+                    bad = {**samples, key: {**samples[key], side: rgb}}
+                    with self.subTest(key=key, side=side, rgb=rgb), self.assertRaises(ValueError):
+                        verify_checkpoint(bad)
+
     def test_station_steps(self):
         script = (HERE / "meridian_station_check.txt").read_text(encoding="utf-8")
         rows = steps(prepare_route(script, False, False, 4))

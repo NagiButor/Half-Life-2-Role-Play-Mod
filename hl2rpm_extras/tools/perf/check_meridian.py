@@ -1362,6 +1362,37 @@ def check_hands(log):
     return dict(suit_samples=len(names), weapon="weapon_pistol")
 
 
+def measure_checkpoint(image):
+    from PIL import ImageStat
+
+    # 512x288, 4:3 base FOV 90. Avoid frame bars, the two side
+    # lights and the moving scanner. The upper wall is behind the glass.
+    def sample(rect):
+        return ImageStat.Stat(image.crop(rect)).median
+    return dict(left=sample((222, 125, 246, 132)),
+                right=sample((261, 125, 284, 132)),
+                wall=sample((228, 102, 246, 111)))
+
+
+def verify_checkpoint(samples):
+    # Disabling planar reflection or rebuilding the leaf list used to
+    # restore the panes. Compare the same camera with both controls.
+    for label, row in samples.items():
+        wall = row["wall"][1]
+        for side in ("left", "right"):
+            red, green, _ = row[side]
+            require(35 < green < 180 and green - red > 10 and wall - green > 26,
+                    f"{label} {side} pane is missing, unfiltered or obscured")
+    for label, other in (("portalRain", "portalNoMirror"),
+                         ("portalRain", "portalRebuild"),
+                         ("portalReuse", "portalRebuild"),
+                         ("portalWet", "portalSun")):
+        for side in ("left", "right"):
+            delta = abs(samples[label][side][1] - samples[other][side][1])
+            require(delta < 22, f"{label} {side} pane changed by {delta} vs {other}")
+    return dict(checkpoint=samples)
+
+
 def check(folder):
     from PIL import Image
     root = folder.resolve(strict=True)
@@ -1433,6 +1464,7 @@ def check(folder):
     if station:
         fixture = {'booth23clearref': 'meridian_shelter.txt',
                    'basenight': 'meridian_clock_cut.txt',
+                   'portalRain': 'meridian_checkpoint.txt',
                    'rain': 'meridian_station_windows.txt',
                    'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
@@ -1576,6 +1608,9 @@ def check(folder):
         return dict(map=level, **verify_corridor(measure_corridor(values)))
     if ravenholm:
         return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
+    if fixture == 'meridian_checkpoint.txt':
+        samples = {k: measure_checkpoint(im) for k, im in values.items()}
+        return dict(map=level, **verify_checkpoint(samples))
     if fixture == 'meridian_meter.txt':
         return dict(map=level, **verify_meter(measure_meter(values, log)))
     if fixture == 'meridian_station_flux.txt':

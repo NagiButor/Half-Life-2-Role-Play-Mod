@@ -340,6 +340,8 @@ private:
 		unsigned short		m_FirstShadow;	// The first shadow caster that cast on it
 		short m_Area;	// -1 if the renderable spans multiple areas.
 		signed char			m_TranslucencyCalculatedView;
+		bool				m_bInsideMainPortal;
+		unsigned int		m_nMainPortalTest;
 	};
 
 	// The leaf contains an index into a list of renderables
@@ -712,7 +714,8 @@ void CClientLeafSystem::PreRender()
 			if ( renderable.m_RenderGroup == RENDER_GROUP_OPAQUE_BRUSH )
 				UpdateBrushPose( handle, renderable.m_pRenderable );
 			renderable.m_Flags &= ~RENDER_FLAGS_HASCHANGED;
-			m_Renderables[handle].m_Area = GetRenderableArea( handle );
+			renderable.m_Area = GetRenderableArea( handle );
+			renderable.m_nMainPortalTest = 0;
 		}
 
 		m_DirtyRenderables.RemoveMultiple( 0, nDirty );
@@ -745,6 +748,7 @@ void CClientLeafSystem::NewRenderable( IClientRenderable* pRenderable, RenderGro
 	info.m_pRenderable = pRenderable;
 	info.m_RenderFrame = -1;
 	info.m_RenderFrame2 = -1;
+	info.m_nMainPortalTest = 0;
 	info.m_TranslucencyCalculated = -1;
 	info.m_TranslucencyCalculatedView = VIEW_ILLEGAL;
 	info.m_FirstShadow = m_ShadowsOnRenderable.InvalidIndex();
@@ -1251,6 +1255,7 @@ void CClientLeafSystem::AddRenderableToLeaves( ClientRenderHandle_t handle, int 
 		AddRenderableToLeaf( pLeaves[j], handle ); 
 	}
 	m_Renderables[handle].m_Area = GetRenderableArea( handle );
+	m_Renderables[handle].m_nMainPortalTest = 0;
 }
 
 
@@ -1666,8 +1671,27 @@ static RenderGroup_t DetectBucketedRenderGroup( RenderGroup_t group, float fDime
 // collects its renderables from the leaves in its frustum - CRendering3dView::BuildLeafListsOnly):
 // the area portal frustums the engine has are another view's - the main frustum test only
 static bool s_bNoPortalTestEnts = false;
-void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest )
+// The engine retains the area-portal frusta from its last BuildWorldLists.
+// A mirror, shadow view or 3D skybox may run between G-buffer and forward
+// draws. On a hit, the engine returns the old leaves without rebuilding
+// those frusta. Keep the main test with the renderable for this list only.
+static unsigned int s_nMainPortalTest = 0;
+static bool s_bRecordPortals = false;
+static bool s_bReusePortals = false;
+
+void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest, const IWorldRenderList *mainList )
 {
+	static int frame = -1;
+	static const IWorldRenderList *last = NULL;
+	s_bReusePortals = mainList && gpGlobals->framecount == frame && mainList == last;
+	s_bRecordPortals = mainList && !s_bReusePortals;
+	if ( s_bRecordPortals )
+	{
+		last = mainList;
+		frame = gpGlobals->framecount;
+		if ( ++s_nMainPortalTest == 0 )
+			++s_nMainPortalTest;
+	}
 	s_bNoPortalTestEnts = bNoTest;
 	s_bCompactDeferredLists = active && r_deferred_compact_lists.GetBool();
 }
@@ -1741,10 +1765,24 @@ void CClientLeafSystem::CollateRenderablesInLeaf( int leaf, int worldListLeafInd
 		Vector absMins, absMaxs;
 		CalcRenderableWorldSpaceAABB( renderable.m_pRenderable, absMins, absMaxs );
 		// If the renderable is inside an area, cull it using the frustum for that area.
-		if ( portalTestEnts && renderable.m_Area != -1 )
+		if ( portalTestEnts && renderable.m_Area != -1 && s_bReusePortals )
+		{
+			// A late addition or a moved object has no valid portal result.
+			// Use the restored camera frustum within the main list's PVS.
+			if ( renderable.m_nMainPortalTest == s_nMainPortalTest ?
+				!renderable.m_bInsideMainPortal : engine->CullBox( absMins, absMaxs ) )
+				continue;
+		}
+		else if ( portalTestEnts && renderable.m_Area != -1 )
 		{
 			VPROF( "r_PortalTestEnts" );
-			if ( !engine->DoesBoxTouchAreaFrustum( absMins, absMaxs, renderable.m_Area ) )
+			const bool inside = engine->DoesBoxTouchAreaFrustum( absMins, absMaxs, renderable.m_Area );
+			if ( s_bRecordPortals )
+			{
+				renderable.m_nMainPortalTest = s_nMainPortalTest;
+				renderable.m_bInsideMainPortal = inside;
+			}
+			if ( !inside )
 				continue;
 		}
 		else

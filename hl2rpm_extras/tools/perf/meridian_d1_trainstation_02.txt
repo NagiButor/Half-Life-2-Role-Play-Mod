@@ -5,3 +5,14 @@ shot|setpos -2877 -3189 16; setang -12 90 0; echo BENCH_d1_station
 shot|setpos -2877 -3189 16; setang -42 90 0; echo BENCH_d1_sky
 shot|sv_weather rain 0; cl_weather_set_wetness 1 1; setpos -2877 -3189 16; setang 11 90 0; echo BENCH_d1_rain
 shot|sv_weather clear 0; cl_weather_set_wetness 0 0; sv_timecycle_set_time 23; setpos -2877 -3189 16; setang -5 90 0; echo BENCH_d1_night
+shot|setpos -2311 -4840 -4; setang -8 -45 0; cl_soundscape_printdebuginfo current; echo BENCH_d1_shield_night
+shot|setpos -2241 -4906 26; setang -12 -45 0; r_deferred_material_info com_shield; echo BENCH_d1_pane_night
+shot|sv_timecycle_set_time 12.45; setpos -2241 -4906 26; setang -12 -45 0; echo BENCH_d1_pane
+shot|setpos -2311 -4840 -4; setang -8 -45 0; echo BENCH_d1_shield
+shot|setpos -2207 -4939 -3; setang -22 -42 0; echo BENCH_d1_shield_sky
+shot|setpos -1850 -842 -3; setang -12 90 0; echo BENCH_d1_shield_alley
+shot|setpos -2359 -4794 -4; setang -6 -45 0; echo BENCH_d1_checkpoint
+shot|cl_weather_set_wetness 1 1; r_weather_puddle_planar; r_worldlistcache; r_PortalTestEnts; echo BENCH_d1_checkpoint_wet
+shot|sv_weather rain 0; cl_weather_set_wetness 1 1; echo BENCH_d1_checkpoint_rain
+shot|setpos -2218 -4939 -4; setang -14 -57 0; echo BENCH_d1_checkpoint_rain_close
+shot|sv_weather clear 0; cl_weather_set_wetness 0 0; setpos -2359 -4794 -4; setang -6 -45 0; echo BENCH_d1_checkpoint_dry

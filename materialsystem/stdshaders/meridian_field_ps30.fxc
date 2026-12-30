@@ -68,16 +68,21 @@ float4 main( float2 st : TEXCOORD0, float3 world : TEXCOORD1, float4 normalZ : T
 	float nearby = 1.0 - smoothstep( 0.42, 1.0, dist / max( 1.0, g_Screen.z ) );
 	float blend = 0.0;
 	float3 behind = 0.0;
-	[branch] if ( nearby > 0.0 )
+	[branch] if ( g_Screen.z > 0.0 && nearby > 0.0 )
 	{
 		float2 screen = ( pixel + 0.5 ) * g_Screen.xy;
 		float edge = saturate( min( min( screen.x, screen.y ), min( 1 - screen.x, 1 - screen.y ) ) * 30.0 );
-		float2 warped = screen + slope * g_Screen.w * nearby * edge * ripple.a;
+		// Use equal pixel displacement on X and Y, including wide views.
+		float2 aspect = float2( g_Screen.x / g_Screen.y, 1.0 );
+		float2 warped = screen + slope * aspect * ( g_Screen.w * 0.74 ) * nearby * edge * ripple.a;
 		warped = clamp( warped, g_Screen.xy, 1.0 - g_Screen.xy );
 		float depth = tex2Dlod( sDepth, float4( warped, 0, 0 ) ).x;
 		float valid = ( depth < 0.1 || depth > normalZ.w + 0.5 ) ? 1.0 : 0.0;
-		behind = tex2Dlod( sScene, float4( warped, 0, 0 ) ).rgb * lerp( 1.0, tint, 0.63 );
-		blend = nearby * valid * 0.79;
+		// A post or a pedestrian crossing the warped ray must not punch
+		// an untinted hole in the pane. Fall back to the straight ray.
+		float2 sampleUV = lerp( screen, warped, valid );
+		behind = tex2Dlod( sScene, float4( sampleUV, 0, 0 ) ).rgb * tint;
+		blend = nearby;
 	}
 
 	// Transmit the destination at distance. Attenuate only the panel's
@@ -85,6 +90,6 @@ float4 main( float2 st : TEXCOORD0, float3 world : TEXCOORD1, float4 normalZ : T
 	float exposure = exp2( -dist * g_Eye.w ) * g_Model.a;
 	float3 reflected = env * fresnel * g_Reflect.rgb * ( 0.55 + 0.45 * ripple.a );
 	float3 field = tint * ( 0.004 + 0.014 * g_Light.w );
-	float alpha = lerp( 0.11, 1.0, blend );
+	float alpha = lerp( 0.30, 1.0, blend );
 	return float4( ( behind * blend + reflected + field ) * exposure, alpha * exposure );
 }

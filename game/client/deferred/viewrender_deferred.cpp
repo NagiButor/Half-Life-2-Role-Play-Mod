@@ -1546,7 +1546,7 @@ static ConVar r_deferred_shadow_worldlists( "r_deferred_shadow_worldlists", "1",
 static ConVar r_deferred_shadow_leaflists( "r_deferred_shadow_leaflists", "1", FCVAR_NONE,
 	"HL2RPM: shadow views drawing the world from the renderer's meshes collect their renderables from the leaves "
 	"in their frustum - no engine world lists, no visibility setup per lamp (0 = the engine's world lists)" );
-extern void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest );
+extern void ClientLeafSystem_SetDeferredPass( bool active, bool bNoTest, const IWorldRenderList *mainList );
 
 static bool ShadowLeafListsUsable( bool bOrtho )
 {
@@ -1622,9 +1622,13 @@ void CBaseWorldViewDeferred::DrawSetup( float waterHeight, int nSetupFlags, floa
 		// HL2RPM: what the walls of the map hide from this camera is left out of the lists (not
 		// in the shadow views: what the eye can't see still casts its shadow into view)
 		DeferredOcclusion_SetCollecting( !IsShadowMapView() && DeferredOcclusion_IsForView( origin, angles, fov, m_flAspectRatio ) );
-		ClientLeafSystem_SetDeferredPass( true, bLeafLists );
+		// A cached world list does not reinstall the area frusta. Pair the
+		// opaque and forward passes by the actual list, not the frame alone.
+		const bool mainList = bCacheLists && !bDrawReflection && !bShadowDepth &&
+			savedViewID == VIEW_MAIN && !m_pCustomVisibility;
+		ClientLeafSystem_SetDeferredPass( true, bLeafLists, mainList ? m_pWorldRenderList : NULL );
 		BuildRenderableRenderLists( bOptimized ? VIEW_SHADOW_DEPTH_TEXTURE : savedViewID );
-		ClientLeafSystem_SetDeferredPass( false, false );
+		ClientLeafSystem_SetDeferredPass( false, false, NULL );
 		DeferredOcclusion_SetCollecting( false );
 
 		// HL2RPM (Phase 6): ensure the local player cannot vanish from nearby shadow depth passes
@@ -2267,6 +2271,7 @@ enum StudioModelMatFlags_e
 };
 
 static CUtlMap< const model_t *, uint8 > s_StudioModelMatCache( DefLessFunc( const model_t * ) );
+static CUtlMap< const model_t *, uint8 > s_StudioPanelCache( DefLessFunc( const model_t * ) );
 static int s_iStudioModelMatCount = -1;
 static int s_iStudioModelMatReplaceGen = -1;
 
@@ -2294,6 +2299,7 @@ static bool IsReplaceableOpaqueStockShader( IMaterial *pMat, const char *pszShad
 void DeferredModelMatCache_Clear()
 {
 	s_StudioModelMatCache.RemoveAll();
+	s_StudioPanelCache.RemoveAll();
 	s_iStudioModelMatCount = materials ? materials->GetNumMaterials() : -1;
 	s_iStudioModelMatReplaceGen = DeferredMaterials_GetReplaceGeneration();
 }
@@ -4317,31 +4323,76 @@ void CMainForwardViewDeferred::DrawHeldRopes()
 
 static bool CopySceneToSceneHalf( const CViewSetup &view, bool bCommitAsSceneCopy );
 
+// Some static props have a complete MDL but zero material slots in
+// IVModelInfo on the MP branch. Preserve conservative flags in the other
+// passes. Reading texture names here avoids synchronizing the queued
+// studio renderer with GetMaterialList for every visible model.
+static bool HasFieldPanel( const model_t *model )
+{
+	const uint8 flags = ClassifyStudioModelMaterials( model );
+	if ( flags & MODEL_MAT_HAS_FIELD )
+		return true;
+	if ( !( flags & MODEL_MAT_HAS_NON_DEFERRED ) )
+		return false;
+
+	const unsigned short cached = s_StudioPanelCache.Find( model );
+	if ( cached != s_StudioPanelCache.InvalidIndex() )
+		return s_StudioPanelCache[cached] != 0;
+	const studiohdr_t *hdr = modelinfo->GetStudiomodel( model );
+	if ( !hdr || hdr->numtextures <= 0 )
+		return false;
+
+	bool found = false;
+	for ( int i = 0; i < hdr->numtextures && !found; ++i )
+	{
+		const char *name = hdr->pTexture( i )->pszName();
+		if ( V_strnicmp( V_UnqualifiedFileName( name ), "com_shield", 10 ) != 0 )
+			continue;
+		// The Combine texture also has unrelated namesakes in effects/.
+		for ( int j = 0; j < Max( hdr->numcdtextures, 1 ) && !found; ++j )
+		{
+			char path[MAX_PATH];
+			V_snprintf( path, sizeof( path ), "%s%s", hdr->numcdtextures ? hdr->pCdtexture( j ) : "", name );
+			V_FixSlashes( path, '/' );
+			found = V_stristr( path, "models/props_combine/com_shield" ) != NULL;
+		}
+	}
+	s_StudioPanelCache.Insert( model, found ? 1 : 0 );
+	return found;
+}
+
 // Refract only nearby, visible panels. The existing half-size FP16 buffer
 // becomes available after opaque lighting, weather and water subviews.
-static bool PrepareFieldScene( const CViewSetup &view, CClientRenderablesList *list )
+static bool HasVisibleField( const CViewSetup &view, CClientRenderablesList *list, float range )
 {
 	if ( !list || !DeferredHDRScene_IsActive() || view.x || view.y || building_cubemaps.GetBool() )
 		return false;
-	const float range = 880.0f;
 	const int n = list->m_RenderGroupCounts[ RENDER_GROUP_TRANSLUCENT_ENTITY ];
 	for ( int i = 0; i < n; ++i )
 	{
 		IClientRenderable *r = list->m_RenderGroups[ RENDER_GROUP_TRANSLUCENT_ENTITY ][i].m_pRenderable;
 		const model_t *model = r ? r->GetModel() : NULL;
-		if ( !model || !( ClassifyStudioModelMaterials( model ) & MODEL_MAT_HAS_FIELD ) )
+		if ( !model || !HasFieldPanel( model ) )
 			continue;
 		Vector lo, hi;
 		r->GetRenderBoundsWorldspace( lo, hi );
-		if ( CalcSqrDistanceToAABB( lo, hi, view.origin ) >= range * range )
-			continue;
-		if ( !CopySceneToSceneHalf( view, false ) )
-			return false;
-		CMatRenderContextPtr rc( materials );
-		rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, range );
-		return true;
+		if ( CalcSqrDistanceToAABB( lo, hi, view.origin ) < range * range )
+			return true;
 	}
 	return false;
+}
+
+static void ResolveViewAtmosphere( const CViewSetup &view, view_id_t viewID, bool bSubmerged, bool beforeRefraction )
+{
+	GPUPROF_SCOPE( "volumetrics" );
+	const bool bCanFuseVol = ( !beforeRefraction && viewID == VIEW_MAIN && !building_cubemaps.GetBool()
+		&& view.m_bDoBloomAndToneMapping && s_bHDRSceneActive
+		&& r_deferred_vol_fused.GetBool() && DeferredPostFX_IsActive()
+		&& !DeferredPostFX_WillDrawDoF()
+		&& !( GetLightingEditor() && GetLightingEditor()->IsEditorActive() ) );
+	const bool bVolRendered = GetLightingManager()->RenderVolumetrics( view, bCanFuseVol, bSubmerged );
+	if ( viewID == VIEW_MAIN )
+		s_bVolumetricsPendingForPostFX = ( bCanFuseVol && bVolRendered );
 }
 
 void CMainForwardViewDeferred::Draw()
@@ -4421,11 +4472,26 @@ void CMainForwardViewDeferred::Draw()
 		m_bFilterForwardOnlyOpaque = false;
 	}
 
+	// The shaft integral runs to opaque depth. Resolve it into the scene
+	// before refractors copy the background, so the back of the pane
+	// filters distant shafts instead of receiving them on its front.
+	// If a copy is needed, include the fallback shafts and local volumes
+	// too. On other views the postfx pass can still fold in that blend.
+	const float fieldRange = 880.0f;
+	const bool refract = ( m_DrawFlags & DF_DRAW_ENTITITES ) && m_bRenderablesListBuilt &&
+		!bEyeUnderWater && HasVisibleField( *this, m_pRenderablesList, fieldRange );
+	ResolveViewAtmosphere( *this, savedViewID, bEyeUnderWater, refract );
+
 	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
 	{
 		GPUPROF_SCOPE_IF( "tail_alpha", profile );
-		const bool field = m_bRenderablesListBuilt && !bEyeUnderWater && PrepareFieldScene( *this, m_pRenderablesList );
+		const bool field = refract && CopySceneToSceneHalf( *this, false );
+		if ( field )
+		{
+			CMatRenderContextPtr rc( materials );
+			rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, fieldRange );
+		}
 		DrawTranslucentRenderables( false, false );
 		DrawNoZBufferTranslucentRenderables();
 		if ( field )
@@ -5539,17 +5605,9 @@ bool CDeferredViewRender::ViewDrawSceneDeferred( const CViewSetup &view, int nCl
 	g_ShaderEditorSystem->UpdateSkymask( bDrew3dSkybox, view.x, view.y, view.width, view.height );
 	#endif
 
-	{
-		GPUPROF_SCOPE( "volumetrics" );
-		const bool bCanFuseVol = ( viewID == VIEW_MAIN && !building_cubemaps.GetBool()
-			&& view.m_bDoBloomAndToneMapping && s_bHDRSceneActive
-			&& r_deferred_vol_fused.GetBool() && DeferredPostFX_IsActive()
-			&& !DeferredPostFX_WillDrawDoF()
-			&& !( GetLightingEditor() && GetLightingEditor()->IsEditorActive() ) );
-		const bool bVolRendered = GetLightingManager()->RenderVolumetrics( view, bCanFuseVol, bSubmerged );
-		if ( viewID == VIEW_MAIN )
-			s_bVolumetricsPendingForPostFX = ( bCanFuseVol && bVolRendered );
-	}
+#if DEFCFG_DEFERRED_SHADING != 1
+	ResolveViewAtmosphere( view, viewID, bSubmerged, false );
+#endif
 
 	// other views (monitors, cubemaps...) must not sample this view's screen-space clouds
 	WeatherRender_SetCloudTextureValid( false );
