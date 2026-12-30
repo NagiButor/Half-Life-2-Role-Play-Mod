@@ -83,12 +83,14 @@ public:
 	C_SoundscapeSystem()
 	{
 		m_nRestoreFrame = -1;
+		m_forcedSoundscapeIndex = -1;
 	}
 
 	~C_SoundscapeSystem() {}
 
 	void OnStopAllSounds()
 	{
+		m_forcedSoundscapeIndex = -1;
 		m_params.ent.Set( NULL );
 		m_params.soundscapeIndex = -1;
 		m_loopingSounds.Purge();
@@ -143,18 +145,25 @@ public:
 	// Gets called each frame
 	virtual void Update( float frametime );
 
-	void PrintDebugInfo()
+	void PrintDebugInfo( bool currentOnly )
 	{
 		Msg( "\n------- CLIENT SOUNDSCAPES -------\n" );
-		for ( int i=0; i < m_soundscapes.Count(); i++ )
+		if ( !currentOnly )
 		{
-			Msg( "- %d: %s\n", i, m_soundscapes[i]->GetName() );
+			for ( int i=0; i < m_soundscapes.Count(); i++ )
+			{
+				Msg( "- %d: %s\n", i, m_soundscapes[i]->GetName() );
+			}
 		}
-		if ( m_forcedSoundscapeIndex )
+		// Zero is a valid forced scene. -1 means no override or no listener.
+		const char *forced = SoundscapeNameByIndex( m_forcedSoundscapeIndex );
+		if ( forced )
 		{
-			Msg( "- PLAYING DEBUG SOUNDSCAPE: %d [%s]\n", m_forcedSoundscapeIndex, SoundscapeNameByIndex(m_forcedSoundscapeIndex) );
+			Msg( "- PLAYING DEBUG SOUNDSCAPE: %d [%s]\n", m_forcedSoundscapeIndex, forced );
 		}
-		Msg( "- CURRENT SOUNDSCAPE: %d [%s]\n", m_params.soundscapeIndex.Get(), SoundscapeNameByIndex(m_params.soundscapeIndex) );
+		const int current = m_params.soundscapeIndex.Get();
+		const char *name = SoundscapeNameByIndex( current );
+		Msg( "- CURRENT SOUNDSCAPE: %d [%s]\n", current, name ? name : "<none>" );
 		Msg( "----------------------------------\n\n" );
 	}
 
@@ -392,12 +401,8 @@ KeyValues *C_SoundscapeSystem::SoundscapeByIndex( int index )
 
 const char *C_SoundscapeSystem::SoundscapeNameByIndex( int index )
 {
-	if ( index < m_soundscapes.Count() )
-	{
-		return m_soundscapes[index]->GetName();
-	}
-
-	return NULL;
+	KeyValues *scene = SoundscapeByIndex( index );
+	return scene ? scene->GetName() : NULL;
 }
 
 void C_SoundscapeSystem::Shutdown()
@@ -415,6 +420,7 @@ void C_SoundscapeSystem::Shutdown()
 	m_loopingSounds.RemoveAll();
 	m_randomSounds.RemoveAll();
 	m_soundscapes.RemoveAll();
+	m_forcedSoundscapeIndex = -1;
 	m_params.ent.Set( NULL );
 	m_params.soundscapeIndex = -1;
 
@@ -1343,7 +1349,7 @@ void C_SoundscapeSystem::UpdateRandomSounds( float gameTime )
 
 
 
-CON_COMMAND(cl_soundscape_printdebuginfo, "print soundscapes")
+CON_COMMAND(cl_soundscape_printdebuginfo, "Print soundscapes. Pass current to omit the registry." )
 {
-	g_SoundscapeSystem.PrintDebugInfo();
+	g_SoundscapeSystem.PrintDebugInfo( args.ArgC() == 2 && !Q_stricmp( args[1], "current" ) );
 }
