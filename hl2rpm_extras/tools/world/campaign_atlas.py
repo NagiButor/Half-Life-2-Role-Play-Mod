@@ -24,7 +24,7 @@ LIVE, STOP, TRAIN = "#00695D", "#A73E20", "#65518F"
 PLAN = {"city": "#D4E1E0", "belt": "#E2DBCB", "waste": "#E0E6D3"}
 LABEL = dict(station="Западный вокзал", square="Площадь", luggage="Багажное отделение",
              nine="Канал № 9", landing="Подъезд C", pump="Насосная", dispatch="Почта",
-             chemist="Аптека", industrial="Газовый завод", wash="Прачечная")
+             chemist="Аптека", industrial="Газовый завод", wash="Прачечная", road="Восточное шоссе")
 
 
 def read_graph(path, revision):
@@ -139,7 +139,7 @@ def districts(d, layout, world, graphs):
         x, y, x1, y1 = region["rect"]
         a, b = xy(x, y1), xy(x1, y)
         d.box((a[0]+2, a[1]+2), (b[0]-2, b[1]-2), PLAN[region["kind"]])
-        label = {"road": "Дорога к городу", "quarantine": "Карантин · Буда", "danube_flats": "Отмель Дуная",
+        label = {"road": "Шоссе", "quarantine": "Карантин · Буда", "danube_flats": "Отмель Дуная",
                  "apartments": "Жилой квартал", "airbase": "Аэродром", "fields": "Поля и совхоз"}.get(key, region["name"])
         d.text(a[0]+11, a[1]+24, label, 15 if b[0]-a[0] < 155 else 20, INK, True)
         d.text(a[0]+11, a[1]+47, f"{x1-x} × {y1-y} м", 15, MUTED)
@@ -165,64 +165,101 @@ def districts(d, layout, world, graphs):
     d.text(412, 1280, "Восток ↑     Юг →", 19, MUTED)
     d.text(712, 1280, "Размеры ячеек по плану", 19, MUTED)
 
-# This inset is topological. Keep one scale for every AIN so narrow
-# passages never look like an entire district.
-POSITIONS = dict(station=(1520, 298), luggage=(1920, 298),
-                 square=(1520, 506), chemist=(1920, 506),
-                 nine=(1520, 721), pump=(1920, 721),
-                 dispatch=(1520, 949), landing=(1920, 949),
-                 industrial=(1520, 1171), wash=(1920, 1171))
+# Plot station rooms at one common scale. The two large exterior cells
+# have another common metric scale and keep their true relative position.
+# Neither graph is stretched to fill a slot or clipped at a district edge.
+POSITIONS = dict(station=(1520,292), luggage=(1920,292),
+                 square=(1520,476), chemist=(1920,476),
+                 nine=(1520,680), pump=(1920,680),
+                 dispatch=(1520,888), landing=(1920,888),
+                 industrial=(1550,1130), wash=(1328,1130), road=(1820,1130))
+ROOM = .041
+OPEN = .00835
+BANKS = {"industrial","road"}
+
+
+def exterior_xy(world, key, point):
+    # Keep the paired outdoor anchors coincident, even on the older
+    # build where only the works were installed. Axis Y points up.
+    x,y = point
+    ox,oy = world["cells"][key]["origin"]
+    a,b = world["cells"]["industrial"]["origin"]
+    return 1550+OPEN*(x+ox-a), 1130-OPEN*(y+oy-b)
+
+
+def route_points(world, key, nodes):
+    if key in BANKS:
+        return [exterior_xy(world,key,p) for p in nodes]
+    x,y = POSITIONS[key]
+    (x0,x1),(y0,y1) = [(min(r),max(r)) for r in zip(*nodes)]
+    return [(x+ROOM*(px-.5*(x0+x1)), y-ROOM*(py-.5*(y0+y1))) for px,py in nodes]
 
 
 def network(d, layout, world, graphs, active):
-    if graphs.keys() != POSITIONS.keys():
+    if graphs.keys() not in (POSITIONS.keys(), POSITIONS.keys()-{"road"}):
         raise ValueError("Update the inset to show the maps in this build")
     interiors = {it["id"] for it in layout["interiors"]}
-    # The arches denote separate doors, not bidirectional street links.
     seen = {}
-    for key, edge in active.items():
+    for key,edge in active.items():
         if edge["kind"] == "ride":
             continue
-        a, b = edge["a"], edge["b"]
-        lane = seen.get((a, b), 0)
-        seen[a, b] = lane+1
-        x, y = POSITIONS[a]
-        u, v = POSITIONS[b]
+        a,b = edge["a"],edge["b"]
+        if {a,b} == BANKS:
+            continue
+        lane = seen.get((a,b),0)
+        seen[a,b] = lane+1
+        x,y = POSITIONS[a]
+        u,v = POSITIONS[b]
         if x == u:
-            d.line([(x-96, y+38), (x-120, y+62), (x-120, v-58), (x-93, v-31)], LIVE, 3)
+            d.line([(x-96,y+36),(x-120,y+60),(x-120,v-60),(x-93,v-33)], LIVE, 3)
         elif y == v:
             h = y-6+lane*13
-            d.line([(x+119, h), (u-113, h)], LIVE, 3)
+            begin,end = ((x+119,u-113) if x < u else (x-47,u+46))
+            d.line([(begin,h),(end,h)],LIVE,3)
         else:
-            d.line([(x+119, y+27+lane*13), (1722, y+27+lane*13),
-                    (1790, v-24+lane*13), (u-113, v-24+lane*13)], LIVE, 3)
+            d.line([(x+119,y+27+lane*13),(1722,y+27+lane*13),
+                    (1790,v-24+lane*13),(u-113,v-24+lane*13)],LIVE,3)
 
     if "d_ride_mail" in active:
-        d.track([(1398, 506), (1341, 506), (1341, 949), (1405, 949)])
-        d.line([(1393, 941), (1405, 949), (1393, 957)], TRAIN, 3)
-        d.text(1280, 907, "12 мин", 18, TRAIN, True, "mm")
-    if {"d_ride_works", "d_ride_west"} <= active.keys():
-        d.track([(1398, 298), (1208, 298), (1208, 1171), (1403, 1171)])
-        for y in (298, 1171):
-            d.line([(1387, y-8), (1399, y), (1387, y+8)], TRAIN, 3)
-        d.text(1263, 260, "17 мин", 20, TRAIN, True, "mm")
-        d.text(1287, 1133, "17 мин", 20, TRAIN, True, "mm")
+        d.track([(1398,476),(1341,476),(1341,888),(1405,888)])
+        d.line([(1393,880),(1405,888),(1393,896)],TRAIN,3)
+        d.text(1280,851,"12 мин",18,TRAIN,True,"mm")
+    if {"d_ride_works","d_ride_west"} <= active.keys():
+        d.track([(1398,292),(1208,292),(1208,1010),(1550,1010),(1550,1087)])
+        d.line([(1387,284),(1399,292),(1387,300)],TRAIN,3)
+        d.line([(1542,1075),(1550,1087),(1558,1075)],TRAIN,3)
+        d.text(1263,254,"17 мин",19,TRAIN,True,"mm")
+        d.text(1270,985,"17 мин",19,TRAIN,True,"mm")
 
-    scale = .045
-    for key, (nodes, edges) in graphs.items():
-        x, y = POSITIONS[key]
-        (x0, x1), (y0, y1) = [(min(r), max(r)) for r in zip(*nodes)]
-        points = [(x+scale*(px-.5*(x0+x1)), y-scale*(py-.5*(y0+y1))) for px, py in nodes]
+    for key,(nodes,edges) in graphs.items():
+        x,y = POSITIONS[key]
+        points = route_points(world,key,nodes)
         color = LIVE if key not in interiors else MUTED
-        for a, b in edges:
-            d.line([points[a], points[b]], "#7BA59F" if key not in interiors else "#9AABA9", 1)
+        for a,b in edges:
+            d.line([points[a],points[b]],"#7BA59F" if key not in interiors else "#9AABA9",1)
         for p in points:
-            d.disc(p, 2.15, color)
-        dx, dy = (round(s/world["hu_per_m"]) for s in (x1-x0, y1-y0))
-        d.text(x, y+86, LABEL[key], 22, color, True, "mm")
-        d.text(x, y+112, f"{dx} × {dy} м", 18, MUTED, False, "mm")
-    d.text(1185, 1274, "10 м", 18, INK)
-    d.line([(1185, 1246), (1185+world["hu_per_m"]*10*scale, 1246)], INK, 3)
+            d.disc(p,1.23 if key in BANKS else 2.0,color)
+        dx,dy = (round((max(s)-min(s))/world["hu_per_m"]) for s in zip(*nodes))
+        title = 1262 if key in BANKS or key == "wash" else y+75
+        d.text(x,title,LABEL[key],21,color,True,"mm")
+        d.text(x,title+25,f"{dx} × {dy} м",17,MUTED,False,"mm")
+    if "t12" in active:
+        edge = active["t12"]
+        pt = exterior_xy(world, edge["a"], edge["anchors"][edge["a"]])
+        d.disc(pt,6.8,PAPER)
+        d.disc(pt,4.5,LIVE)
+        x,y = pt
+        d.line([(x,y-9),(x,y-33)],MUTED,1)
+        d.text(x,y-48,"Под путями",16,MUTED,True,"mm")
+
+    for y,units,scale,label in ((1068,20,ROOM,"Улицы и дома"),(1199,100,OPEN,"Завод и шоссе")):
+        d.text(2096,y,label,17,MUTED,anchor="rm")
+        right = 2096
+        left = right-world["hu_per_m"]*units*scale
+        d.line([(left,y+18),(right,y+18)],INK,3)
+        for u in (left,right):
+            d.line([(u,y+12),(u,y+25)],INK,2)
+        d.text(left-12,y+17,f"{units} м",16,INK,True,"rm")
 
 
 def render(layout, game, fonts, path):
@@ -248,7 +285,7 @@ def render(layout, game, fonts, path):
     network(d, layout, world, graphs, active)
     d.line([(54, 1323), (2100, 1323)])
     d.text(54, 1351, "План из world_layout.json    /    Промежутки между ячейками не входят в районы.", 18, MUTED)
-    d.text(1185, 1351, "Размах сети NPC в метрах. Двойная линия означает два отдельных входа.", 18, MUTED)
+    d.text(1185, 1351, "Размеры показывают размах сети NPC. Две линии означают два отдельных входа.", 18, MUTED)
     d.save(path)
     print(len(graphs), "maps,", sum(len(n) for n, _ in graphs.values()), "nodes",
           len(active), "paired anchors:", *sorted(active))

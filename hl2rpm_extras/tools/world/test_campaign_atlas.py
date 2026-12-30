@@ -4,7 +4,7 @@ import struct
 import tempfile
 import unittest
 
-from campaign_atlas import index_build, landmarks, read_graph
+from campaign_atlas import OPEN, exterior_xy, index_build, landmarks, read_graph, route_points
 
 
 def ain(a=0, b=1, flags=1, revision=42):
@@ -22,6 +22,19 @@ def bsp(kind="info_landmark", repeat=1):
 
 
 class Atlas(unittest.TestCase):
+    def test_exterior_scale_preserves_crossing_between_different_local_frames(self):
+        world = {"cells": {"industrial": {"origin": (-34643,27557)},
+                           "road": {"origin": (-8398,27557)}}}
+        x,y = exterior_xy(world, "industrial", (11547,4987))
+        self.assertEqual((x,y), exterior_xy(world, "road", (-14698,4987)))
+        a,b = route_points(world, "road", [(-14698,4987),(-14698,10236)])
+        self.assertAlmostEqual(a[1]-b[1], 5249*OPEN)
+        self.assertEqual(a[0], b[0])
+        for key, corners in (("road", [(-14698,-14434),(14697,14435)]),
+                             ("industrial", [(-1410,-5184),(11547,9216)])):
+            for u,v in route_points(world,key,corners):
+                self.assertTrue(1490 < u < 1938 and 1006 < v < 1254)
+
     def test_graph_revision_hull_and_table_bounds(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)/"door.ain"
