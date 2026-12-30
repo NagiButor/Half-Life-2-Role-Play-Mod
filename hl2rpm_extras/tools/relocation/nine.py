@@ -25,7 +25,7 @@ RED = "brick/brickwall014a"
 SOOT = "brick/brickwall031a"
 CEMENT = "concrete/concretefloor011a"
 SETS = "brick/brickfloor001a"
-DRAIN = "concrete/concretefloor019a"
+DRAIN = "concrete/concretefloor038a"
 MESH = "metal/metalgrate013a"
 TREAD = "metal/metalfloor007a"
 OXIDE = "metal/metalwall032a"
@@ -56,7 +56,7 @@ def basin(m):
         lo, hi = segment(sign, EDGE, BANK_EDGE)
         b((-END, lo, BED), (END, hi, LOW), sides(BASE, top=SLABS), 24)
         lo, hi = segment(sign, BANK_EDGE, NORTH if sign > 0 else -SOUTH)
-        surface = sides(BRICK, top=Surface(SETS if sign < 0 else DRAIN, .31, .31))
+        surface = sides(BRICK, top=Surface(SETS,.31,.31) if sign < 0 else Surface(DRAIN,.43,.43))
         if sign < 0:
             b((-END, lo, BED), (END, hi, BANK), surface, 24)
         else:
@@ -657,6 +657,124 @@ def shed_roof(m, shed):
     m.finish()
 
 
+def bath_pavement(m):
+    """The corner points toward the station arch.
+
+    Both units use the original paired straight and quadrant paving.
+    The rotation turns the coloured border with the actual kerb, so
+    the radial joints meet the street at the sill, not in the road.
+    """
+    from math import cos, pi, sin
+    cx,cy = -320,1232
+    h = BANK+5.75
+    def slabs(piece):
+        return Surface("concrete/concretefloor028"+piece,.25,.25,
+                       sx=(4*cy)%512,sy=(4*cx)%512,rotate=True)
+    base = "concrete/concretefloor039b"
+    m.trim((-1232,cy-128,BANK),(cx,cy,h),sides(base,top=slabs("c")))
+    edge = [(cx,cy)]
+    for j in range(13):
+        a = pi*j/24
+        edge.append((round(cx+128*sin(a),3),round(cy-128*cos(a),3)))
+    m.detail.append(m.prism("xy",edge,BANK,h,slabs("d"),16,base))
+    m.trim((cx,cy,BANK),(cx+128,1270,h),sides(base,top=Surface(
+        "concrete/concretefloor028c",.25,.25,sx=(-4*cx)%512,sy=(4*cy)%512)))
+    apron = sides(base,top=Surface("concrete/concretefloor015a",.28,.28))
+    m.trim((-1232,cy,BANK),(cx,1299,h),apron)
+    m.trim((cx,1270,BANK),(-312,1299,h),apron)
+    # One bench for the queue under the old barred window. The clerk
+    # can still pass between the booth and the pavement.
+    m.prop(CITY+"bench01a",(-424,1250,h+19.44),-90,kind="dynamic_override")
+    m.prop(POST+"trashcan_indoor001b",(-1169,1245,h+20.03),160)
+    m.prop("props_junk/garbage128_composite001a",(-1137,1242,h+2.2),74,solid=0)
+    for x,y,mark in ((-1169,1245,6),(-775,1193,10),(-752,1095,8),(-285,879,6),
+                     (-166,865,5),(-172,901,8),(-609,936,9),(-596,1227,8)):
+        z = h if y>1104 else BANK
+        m.entity("infodecal",(x,y,z+.5),texture=f"decals/decalstain{mark:03d}a")
+    m.finish()
+
+
+def baths(m):
+    """Water board baths. The elevated arch is the old boiler hall.
+
+    Only the main shell is structural. Stone ribs coincide with the
+    boundaries of the five glazed bays. The steps under the doors face
+    the original municipal alignment, not the inspection booth.
+    """
+    face, left = 1299, -1232
+    e = Elevation(m, (left,face,BANK), "south")
+    d = e.band
+    red = Surface("plaster/plasterwall036a",.31,.31)
+    e.plinth(920,417,381,red,RED)
+    # Sample the continuous middle of the stucco. There is a painted
+    # belt and a crack across the top quarter of the stock sheet.
+    # Change courses only where a real moulding can cover the joint.
+    def field(a,b,offset):
+        plaster = Surface(red.name,fit=(2560,346),sx=offset,sy=149,period=(512,512))
+        d(0,920,0,4.5,a,b,e.front(plaster,red),16)
+    field(0,141,0)
+    field(147,206,213)
+    field(212,374,79)
+    for lo,hi in ((141,147),(206,212)):
+        d(0,920,0,8,lo,hi,"plaster/plasterwall003b")
+    d(0,920,0,7.5,374,380,"plaster/plasterwall003b")
+    e.pitch(1,919,-425,-2,381,122,174,TIN,end=156)
+    e.stack(592,-253,463,width=74,length=52,height=101)
+    m.prop("props_rooftop/antennaclusters01a",e.p(316,-209,502),17,solid=0)
+    m.finish()
+    for i in range(5):
+        u = 92+184*i
+        m.prop(path("quay_brow"),e.p(u,7,0),solid=0)
+        if i == 2:
+            continue
+        d(u-92,u+92,4,10.87,0,20,RUBBLE)
+        d(u-92,u+92,4,13.5,20,23.1,ASHLAR)
+        m.prop(path("quay_screen"),e.p(u,7,0),solid=0)
+        # Prevent a pedestrian or carried item sinking into the grille.
+        d(u-54,u+54,5,18.4,23.1,141,"tools/toolsinvisible",32)
+        if i == 1:
+            m.prop(path("quay_order"),e.p(u,20.6,0),solid=0)
+    # Piers in exposed stone. The cap hides the seam where adjacent
+    # sections of sheet metal have been folded over the same joint.
+    for i in range(6):
+        u = i*184
+        d(u-10.5,u+10.5,0,22,0,397,RUBBLE,24)
+        d(u-14,u+14,-1,28,0,31,STONE)
+        d(u-15,u+15,2,29.5,31,37,STONE)
+        d(u-13,u+13,2,28,377,387,ASHLAR)
+        d(u-16,u+16,-4,31,387,402,STONE)
+        d(u-13,u+13,-3,27,402,408,SEAM)
+        for side in (-1,1):
+            v = u+side*11.85
+            d(v-1.6,v+1.6,1,15.65,37,377,LIME,32)
+    m.finish()
+    # Blue doors raised above the former high-water mark. A single
+    # mechanical lock was fitted when the hall was taken out of service.
+    d(383,537,2,49,5.75,12.8,GRANITE)
+    d(408,512,2,8,12.8,118,e.front(fitted_panel("metal/metaldoor001a"),STEEL),8)
+    for x in (405,515):
+        d(x-5,x+5,3,17,12.8,145,"plaster/plasterwall003b")
+        d(x-8,x+8,1,21,12.8,29,STONE)
+    d(402,518,3,15,118,124,IRON)
+    d(408,512,4,7,124,143,e.front(fit("glass/glasswindow008a",512,128),IRON),8)
+    for x in (396,524):
+        d(x-2.5,x+2.5,76,84,137,165,STEEL)
+    m.prop(path("quay_type"),e.p(460,86.5,152),solid=0)
+    m.prop("props_combine/combine_lock01",e.p(460,12.7,59),-90,solid=0)
+    # A rain hood on steel angle brackets. Main bearing plate is clear
+    # of the fanlight and both straps land on masonry, never on glass.
+    for u in (398,522):
+        x = left+u
+        d(u-2,u+2,3,23,92,137,IRON)
+        d(u-3,u+3,11,77,136,140,IRON)
+        m.girder("yz",(face-22,BANK+96),(face-68,BANK+137),x-2,x+2,4,IRON)
+    d(386,534,10,80,140,144,COPPER)
+    d(385,535,78,81,135,145,STEEL)
+    m.prop(CITY+"light_domelight02_on",e.p(460,47,140),solid=0)
+    m.lamp(e.p(460,55,121),WARM,96,218)
+    m.finish()
+
+
 def flanks(m):
     """The lock gates join two raised streets at the limits of the reach."""
     b, t = m.structural, m.trim
@@ -666,7 +784,6 @@ def flanks(m):
         ((-1390, -1160, BANK), "north", "limestone", 5, 4, 166, 518, 2, (1, 3), (0, 1)),
         ((2194, -1043, BANK), "north", "ministry", 5, 4, 151, 638, 1, (1,), (2,)),
         ((-2228, 948, BANK), "south", "office", 6, 3, 166, 574, 3, (), (2,)),
-        ((-1232, 1299, BANK), "south", "mustard", 5, 4, 184, 417, 2, (0, 1), (2, 4)),
     ):
         Elevation(m, origin, face).tenement(family, count, height, door=door,
                                            depth=depth, bay_width=width,
@@ -799,8 +916,8 @@ def street(m):
     # boards follow the side of the booth. No free-standing blocks
     # in the approach from the bridge to the ticket inspector.
     m.prop("props_combine/combine_booth_short01a",(-652,1052,BANK+29.86),-90)
-    for x,y,yaw in ((-737,1000,-95),(-567,1000,-85)):
-        m.prop("props_combine/combine_barricade_med01a",(x,y,BANK+29.93),yaw)
+    for x in (-753,-551):
+        m.prop("props_combine/combine_barricade_med01a",(x,1018,BANK+29.93),-90)
     m.prop("props_vehicles/apc001",(-1675,738,BANK+47.54),95,kind="dynamic_override")
     # Timber wagon with the drawbar turned toward the closed loading bay.
     # The original axle and wheels set the datum for the saddle.
@@ -930,7 +1047,10 @@ def paths(m):
     for y in (1561, 1348, 1118, 892, 678):
         point(68, y)
     for x in (-1052, -793, -287, 315, 467):
-        point(x, 1010 if x not in (-1052, -793) else 1183)
+        if x in (-1052,-793):
+            point(x,1183,BANK+5.75)
+        else:
+            point(x,1010)
     for x in (-1921, -1662, -1433, -1160, -918, -695, -466, -234, 262, 434):
         point(x, 572)
     for x in (664, 814, 968, 1122, 1323, 1512, 1712, 1914):
@@ -1006,6 +1126,8 @@ def canal_nine():
     converter(m)
     headworks(m)
     landing_front(m)
+    baths(m)
+    bath_pavement(m)
     flanks(m)
     street(m)
     standpipe(m)

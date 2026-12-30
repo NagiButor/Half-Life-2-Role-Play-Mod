@@ -23,7 +23,9 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"rill": (.56,.76,.82), "bowser": (.58,.54,.45), "well_blue": (.049,.17,.309), "mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
+COLOUR = {"mandate": (.08,.25,.19),
+          "rose_plaster": (.42,.19,.14), "limewash": (.70,.67,.61), "bath_glass": (.15,.22,.25),
+          "rill": (.46,.63,.75), "bowser": (.58,.54,.45), "well_blue": (.049,.17,.309), "mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
           "earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
           "sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
           "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
@@ -1981,6 +1983,9 @@ def create(folder, keys):
         if key.startswith("quarry_"):
             import quarry_iron
             draw = getattr(quarry_iron, key)
+        elif key.startswith("quay_"):
+            import quay_joinery
+            draw = getattr(quay_joinery, key)
         elif key.startswith("water_"):
             import water_iron
             draw = getattr(water_iron, key)
