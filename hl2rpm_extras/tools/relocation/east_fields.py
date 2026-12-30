@@ -144,6 +144,29 @@ def shape(u, y):
     for px,py,h,w,b in PADS:
         if abs(px-x)<w+688 and abs(py-y)<b+688:
             grade(h,ramp(688,0,spot(x,y,px,py,w,b)))
+    # The ring road fails just before its central support. At either end,
+    # the old concrete deck disappears into a retained bank. The collapsed
+    # part and the wash below it have forced traffic off the paving.
+    if y > 12400:
+        u = x-SUMMIT
+        span = abs(u)
+        peg = ramp(12532,13228,y)
+        grade(261-10*min(1,span/746), peg*ramp(1660,1012,span))
+        wing = ramp(1028,1605,span) * ramp(2648,1778,span) * ramp(1200,194,abs(y-13554))
+        grade(495+47*sin(x/594),wing)
+        grade(248+22*sin(x/124)+46*cos(y/86-x/274),
+              ramp(13248,13572,y)*ramp(1162,366,span)*.41)
+        # Catch the skyline behind the fallen deck, including when the
+        # player comes around from either unpaved shoulder.
+        h = 502 + 86*sin(x/295) + 73*cos(x/473+y/240) + 38*cos(x/124)
+        grade(max(z,h),ramp(13625,14265,y)*ramp(2166,1184,span))
+    if x > 12352:
+        # The quarry freight pair occupies two parallel, level 70 HU
+        # gauges. Stop the track in steep banks beyond the last wagons.
+        d = abs(y+3936)
+        grade(138,ramp(1012,316,abs(x-13884))*ramp(2206,1416,d))
+        h = 489 + 82*sin(y/362) + 45*sin(y/119) + 72*cos(x/168-y/412)
+        grade(max(z,h),ramp(14064,14581,x)*ramp(2120,870,d))
     return x, y, z
 
 
@@ -177,6 +200,10 @@ def ground(m):
             a = max(a,ramp(258,62,distance(x,y,MILL))*.85)
         for px,py,_,w,b in SITES.values():
             a = max(a,.76*ramp(304,-44,spot(x,y,px,py,w,b)))
+        if y > 13580:
+            a = max(a, .67*ramp(13580,13930,y))
+        if x > 13000:
+            a = max(a, .96*ramp(438,159,abs(x-13884)))
         return max(margin,a)
 
     def quarry(x,y):
@@ -186,7 +213,7 @@ def ground(m):
         return (.73+.21*cos(y/186-x/424))*ramp(-10752,-12032,x)*ramp(2101,3153,abs(y-YARD))
 
     def finish(l,r,a,b):
-        if l == -256:
+        if l == -256 and a < 13824:
             return Surface(PAVING,.5,.5,sx=512), asphalt, 32
         mat = DUST+"_noprop"
         if r <= -10752 and (b <= 3328 or a >= 7168):

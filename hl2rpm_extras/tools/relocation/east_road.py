@@ -11,6 +11,8 @@ from architecture import CLIP, ND, SKY, District
 from east_fields import (RAIL, SOUTH, WEST, EAST, GATE, CELL,
                          YARD, BED, ROAD, LANE, MILL, DITCH, POWER, ground)
 from east_gate import exclusion
+from east_basin import skyline
+from east_cuts import fracture, siding
 from east_woods import high_woods, windbreak
 from rail_cut import abutment, rail_cut
 from railway import CONC, BASE
@@ -44,6 +46,7 @@ def city(m):
     m.prop(CP+"combine_citadel001b", p(round(-sx/16),round(-sy/16),918),
            94, solid=0, kind="dynamic_override", modelscale=.25,
            DisableBoneFollowers=1, disableshadows=1, disableselfshadowing=1)
+    skyline(m,-6212)
     # Residential silhouettes, transformer yard and stacks beyond the
     # railway. Keep a gap at the gate sightline below the tower.
     blocks = (("row_industrial_cluster",-1100,387,-10,90),
@@ -251,6 +254,8 @@ def east_road():
     exclusion(m,g)
     high_woods(m,g)
     windbreak(m,g)
+    fracture(m,g)
+    siding(m,g)
     walking(m,g)
     air(m,g)
     return m

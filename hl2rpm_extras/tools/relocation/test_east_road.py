@@ -6,6 +6,8 @@ import unittest
 from east_fields import (BED, DITCH, DUST, GATE, LANE, MILL, OUTLETS, PAVING,
                          RAIL, ROAD, SITES, YARD, ground)
 from architecture import District
+from east_basin import skyline
+from east_cuts import siding
 from east_gate import inspection, PIVOT, Y
 from east_road import line, walking
 from terrain import curve
@@ -79,6 +81,32 @@ class EasternRoad(unittest.TestCase):
             if -11660 < y < -11097:
                 self.assertGreater(abs(x-(GATE-111)),80)
 
+    def test_sky_room_stays_clear_of_camera_and_under_displacement_limit(self):
+        sky = skyline(District(), -6212)
+        with self.assertRaises(ValueError):
+            sky.height(0,0)
+        self.assertLess(sky.height(1180,0), -5500)
+        self.assertLess(self.g.count + sky.count, 1024)
+
+    def test_wagons_stay_on_both_gauges(self):
+        m = District()
+        siding(m,self.g)
+        trains = [e for e in elements(m) if "props_trainstation/" in e.get("model","")]
+        track = sorted(tuple(map(int,e["origin"].split())) for e in trains
+                       if "traintrack" in e["model"])
+        self.assertEqual(len(track),3)
+        x,y,z = track[1]
+        self.assertEqual(track,[(x,y+n,z) for n in (-1024,0,1024)])
+        intact = [e for e in trains if "boxcar" in e["model"] and "damaged" not in e["model"]]
+        self.assertEqual(len(intact),8)
+        for e in intact:
+            a,b,h = map(int,e["origin"].split())
+            self.assertEqual(abs(x-a),96)
+            self.assertEqual(h,z+(8 if a>x else 10))
+            for foot in (-35,35):
+                for off in (-128,128):
+                    self.assertAlmostEqual(self.g.height(a+foot,b+off),z-6,delta=.8)
+
     def test_matching_housings_and_power_spans(self):
         m = District()
         inspection(m)
@@ -89,6 +117,14 @@ class EasternRoad(unittest.TestCase):
         for key,x,y in (("es_vehicle",GATE,Y),("es_control_gate",GATE+320,Y+4)):
             self.assertEqual(gates[key]["classname"],"prop_dynamic")
             self.assertEqual(list(map(int,gates[key]["origin"].split())),[x,y,PIVOT])
+        eyes = [e for e in ents if e["classname"]=="npc_combine_camera"]
+        self.assertEqual(len(eyes),1)
+        eye = eyes[0]
+        self.assertEqual(eye["checkpoint"], "1")
+        u,v,h = map(int, eye["origin"].split())
+        self.assertLess(abs(u-(GATE+320)),28)
+        self.assertLess(math.hypot(u-GATE-320, v-Y), int(eye["innerradius"]))
+        self.assertGreater(h-PIVOT, 125)
         ropes = {e["targetname"]:e for e in ents if e["classname"].endswith("_rope")}
         links = [e["NextKey"] for e in ropes.values() if e.get("NextKey")]
         self.assertEqual(len(set(ropes)-set(links)),6)
