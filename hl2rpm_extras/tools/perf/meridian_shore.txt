@@ -1,0 +1,16 @@
+# d2_coast_05. Compare complete frames. Hidden lines are measurement controls only.
+|sv_cheats 1;cl_drawhud 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;notarget;god;noclip;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;r_deferred_pcc 2;jpeg_quality 100;cl_showfps 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;setpos -4168 -632 1125;setang -24 -170 0;mat_info;r_deferred_aa;r_deferred_taau;r_hl2rpm_renderscale;r_weather_fog 1;r_weather_rain 0;cl_weather_set_wetness 0 0;r_drawropes 1
+shot|setpos -4168 -632 1125;setang -24 -170 0;echo BENCH_base
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_drawropes 0;echo BENCH_empty
+shot|setpos -5507 -10893 753;setang -26 117 0;r_drawropes 1;echo BENCH_detail
+shot|setpos -3744 256 1094;setang -29 149 0;sv_weather clear 0;sv_timecycle_set_time 13;echo BENCH_street
+shot|setpos -4168 -632 1125;setang -24 -170 0;echo BENCH_dry
+shot|setpos -4168 -632 1125;setang -24 -170 0;sv_weather fog 0;echo BENCH_mist
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_drawropes 0;echo BENCH_mistempty
+shot|setpos -3744 256 1094;setang -29 149 0;r_drawropes 1;echo BENCH_under
+shot|setpos -5507 -10893 753;setang -26 117 0;echo BENCH_closeup
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_weather_fog 0;echo BENCH_off
+shot|setpos -4168 -632 1125;setang -24 -170 0;r_weather_fog 1;sv_weather rain 0;r_weather_rain 1;cl_weather_set_wetness 1 1;echo BENCH_rain
+shot|setpos -4168 -632 1125;setang -24 -170 0;sv_timecycle_set_time 23;echo BENCH_night
+shot|setpos -3744 256 1094;setang -29 149 0;sv_weather clear 0;r_weather_rain 0;cl_weather_set_wetness 0 0;echo BENCH_dark
+shot|setpos -4168 -632 1125;setang -24 -170 0;sv_weather partlycloudy 0;sv_timecycle_set_time 13;echo BENCH_return

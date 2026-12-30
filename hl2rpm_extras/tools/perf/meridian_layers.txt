@@ -1,0 +1,17 @@
+# rpm_lab_layers. Look at +X far, -X near, +Y smoke. Sky movement frozen.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 75; jpeg_quality 100; noclip; god; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather_auto 0; sv_weather fog 0; r_weather_rain 0; r_weather_cloud_wind_scale 0; cl_weather_cloud_phase 0 0 0; r_weather_fog 0; r_deferred_map_fog 0; r_weather_fog_fused 0; r_deferred_skybox_sunshadow 0; setpos 0 0 512; setang -10 0 0
+shot|setpos 0 0 512;setang -10 0 0;getpos;r_deferred_material_export;echo BENCH_faroff
+shot|setpos 0 0 512;setang -10 180 0;echo BENCH_nearoff
+shot|setpos 0 0 512;setang -6 90 0;echo BENCH_pcfoff
+shot|setpos 0 0 512;setang -6 90 0;r_weather_fog 1;echo BENCH_pcf
+shot|setpos 0 0 512;setang -10 180 0;echo BENCH_near
+shot|setpos 0 0 512;setang -10 0 0;echo BENCH_far
+shot|setpos 0 0 512;setang -10 0 0;ent_fire beam_* TurnOff;ent_fire spot_* HideSprite;ent_fire plume_* TurnOff;echo BENCH_nofx
+shot|setpos 0 0 512;setang -10 180 0;echo BENCH_nearbase
+shot|setpos 0 0 512;setang -10 180 0;r_weather_fog 0;echo BENCH_nearbaseoff
+shot|setpos 0 0 512;setang -10 0 0;echo BENCH_farbaseoff
+shot|setpos 0 0 512;setang -10 0 0;ent_fire beam_* TurnOn;ent_fire spot_* ShowSprite;ent_fire plume_* TurnOn;r_weather_fog 1;sv_weather clear 0;echo BENCH_clear
+shot|setpos 0 0 512;setang -10 0 0;sv_weather rain 0;cl_weather_set_wetness 1 1;echo BENCH_wet
+shot|setpos 0 0 512;setang -10 0 0;sv_timecycle_set_time 23;echo BENCH_night
+shot|setpos 0 0 512;setang -10 180 0;echo BENCH_midnight
+shot|setpos 0 0 512;setang -6 90 0;r_deferred_material_export;echo BENCH_pcfnight
