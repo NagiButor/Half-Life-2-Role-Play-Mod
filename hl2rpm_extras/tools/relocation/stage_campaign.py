@@ -377,7 +377,7 @@ if not exist "%~dp0hl2rpm\maps\c27_station.bsp" goto missing
 tasklist /fi "imagename eq hl2_win64.exe" /nh | find /i "hl2_win64.exe" >nul
 if not errorlevel 1 goto busy
 pushd "%SDK%" || goto missing
-start "" "%SDK%\hl2_win64.exe" -game "%~dp0hl2rpm" -novid -insecure -condebug +cl_cloud_settings 0 +sv_lan 1 +r_deferred 1 +r_forwardplus 0 +cl_rpm_language 2
+start "" "%SDK%\hl2_win64.exe" -game "%~dp0hl2rpm" -novid -insecure -condebug +cl_cloud_settings 0 +sv_lan 1 +r_deferred 1 +r_forwardplus 0 +cl_rpm_language 2 %*
 popd
 exit /b 0
 :busy
