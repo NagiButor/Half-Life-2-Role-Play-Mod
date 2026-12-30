@@ -35,7 +35,8 @@
 
 // Opaque surfaces with a bake need both irradiance and a material colour.
 // The top meta bit reassigns Albedo.a to chroma (R4 B4), Material.b to
-// inverse AO (6 bits) plus two low irradiance bits. A zero in Material.b
+// inverse AO (or lit fraction masked out by self illumination, 6 bits)
+// plus two low irradiance bits. A zero in Material.b
 // means a flat decal, with no extra occlusion. Transmissive surfaces and
 // all other layouts retain their original channel assignments.
 #define GBUF_FLAG_BAKED_COLOR 128.0f
@@ -184,6 +185,9 @@ float3 LinearToGBufSRGB( float3 c )
 //-----------------------------------------------------------------------------
 // RT3 alpha is preserved by both decal and rain passes. Share it between
 // self illumination (codes 0..95, 0..16) and VRAD (codes 96..255, 0..6.25).
+// A low code WITH GBUF_FLAG_BAKED_COLOR was previously unused. It
+// holds a second VRAD range for opaque lightmapped $selfillum materials.
+// This keeps weak masks in the lightmap pass without an extra render target.
 // Square-root coding preserves dark tones without another full-screen RT.
 float EncodeGBufferEmissive( float linearIntensity )
 {
@@ -202,7 +206,7 @@ float EncodeBakedIrradiance( float irradiance )
 }
 
 // Keep the same albedo/irradiance contract on studio, eye and brush passes.
-void StoreBakedLighting( float3 light, bool worldLightmap, bool useChroma, float flMaterialAO,
+void StoreBakedSurface( float3 light, bool worldLightmap, bool useChroma, float flMaterialAO, float selfMask,
 	inout float3 flAlbedoLinear, inout float aoOrTint, inout float flPackedMeta,
 	inout float transmission, inout float encodedLight )
 {
@@ -210,29 +214,49 @@ void StoreBakedLighting( float3 light, bool worldLightmap, bool useChroma, float
 	float lum = dot( light, float3( 0.2126f, 0.7152f, 0.0722f ) );
 	// Fade chroma only for nearly black luxels.
 	float3 tint = ( light + 0.002f ) / ( lum + 0.002f );
-	encodedLight = EncodeBakedIrradiance( lum );
 	const bool opaque = transmission < ( 0.5f / 255.0f );
-	const bool separate = opaque && useChroma;
+	// Reserve six bits for the unlit fraction. Fold cavity into the bake
+	// only when that fraction is representable. Codes 0..95 plus 2 bits
+	// give 381 distinct irradiance levels, including a true black.
+	const bool mixed = selfMask >= ( 0.5f / 63.0f );
+	const bool separate = opaque && ( useChroma || mixed );
+	encodedLight = mixed ? saturate( sqrt( lum * saturate( flMaterialAO ) ) * 0.4f ) * ( 95.0f / 255.0f )
+		: EncodeBakedIrradiance( lum );
 	if ( separate )
 	{
 		flPackedMeta += GBUF_FLAG_BAKED_COLOR * ( 1.0f / 255.0f );
-		aoOrTint = PackBakedColor( tint.rb );
+		aoOrTint = PackBakedColor( useChroma ? tint.rb : 1.0f.xx );
 	}
-	else
+	if ( !separate || !useChroma )
 		flAlbedoLinear *= clamp( tint, 0.42f, 1.68f );
 
 	if ( opaque && ( separate || worldLightmap ) )
 	{
 		const float high = encodedLight * 255.0f + 0.125f;
-		const float cavity = separate ? floor( saturate( 1.0f - flMaterialAO ) * 63.0f + 0.5f ) : 0.0f;
+		const float occlusion = mixed ? selfMask : 1.0f - flMaterialAO;
+		const float cavity = separate ? floor( saturate( occlusion ) * 63.0f + 0.5f ) : 0.0f;
 		transmission = ( 4.0f * cavity + floor( frac( high ) * 4.0f ) ) * ( 1.0f / 255.0f );
 		encodedLight = floor( high ) / 255.0f;
 	}
 }
 
-float DecodeBakedIrradiance( float encoded )
+void StoreBakedLighting( float3 light, bool worldLightmap, bool useChroma, float flMaterialAO,
+	inout float3 flAlbedoLinear, inout float aoOrTint, inout float flPackedMeta,
+	inout float transmission, inout float encodedLight )
 {
-	float x = ( encoded * 255.0f - 96.0f ) * ( 2.5f / 159.0f );
+	StoreBakedSurface( light, worldLightmap, useChroma, flMaterialAO, 0.0f,
+		flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight );
+}
+
+bool MixedBakedEmission( bool separate, float encoded )
+{
+	return separate && encoded < ( 95.5f / 255.0f );
+}
+
+float DecodeBakedIrradiance( float encoded, bool mixed )
+{
+	float x = mixed ? encoded * ( 2.5f * 255.0f / 95.0f )
+		: ( encoded * 255.0f - 96.0f ) * ( 2.5f / 159.0f );
 	return x * x;
 }
 

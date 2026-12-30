@@ -1777,14 +1777,15 @@ PS_OUTPUT main( const PS_INPUT In )
 	const bool separate = HasBakedColor( flNormalCtrl2.a );
 	const float flMaterialAO = GBufferAO( flNormalCtrl2.a, gbufA.a, gbufM.b );
 	const float flTransmission = separate ? 0.0f : gbufM.b;
-	const float flEmissive = DecodeGBufferEmissive( gbufM.a );
+	const bool mixed = MixedBakedEmission( separate, gbufM.a );
+	const float flEmissive = mixed ? 1.0f - flMaterialAO : DecodeGBufferEmissive( gbufM.a );
 
-	const bool bBaked = gbufM.a > ( 95.5f / 255.0f );
+	const bool bBaked = separate || gbufM.a > ( 95.5f / 255.0f );
 	const bool vertexLit = IsGBufferVertexLit( flNormalCtrl2.a );
 	const float residue = separate ? 0.25f * gbufM.b - BakedCavity( gbufM.b ) * ( 1.0f / 255.0f )
 		: ( gbufM.b < ( 3.5f / 255.0f ) ? 0.25f * gbufM.b : 0.0f );
 	const float3 bakedTint = separate ? UnpackBakedColor( gbufA.a ) : 1.0f.xxx;
-	const float sampleLight = DecodeBakedIrradiance( gbufM.a + residue ) * g_vecPBRWet.z;
+	const float sampleLight = DecodeBakedIrradiance( gbufM.a + residue, mixed ) * g_vecPBRWet.z;
 	// Bright local lights are included in the vertex stream at studio
 	// scale. Roll off only that stream, preserving shadow detail and
 	// the original response of lightmaps and static props.

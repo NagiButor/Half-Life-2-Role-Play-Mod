@@ -583,13 +583,16 @@ PS_OUTPUT main( const PS_INPUT In )
 	float encodedLight = EncodeGBufferEmissive( flEmissiveIntensity );
 	float transmission = saturate( g_vecSurfaceFlags.w );
 #if !MULTIBLEND
+	// A nonzero alpha is not a binary switch between lamps and VRAD.
+	// Only opaque brushes can reuse the transmission byte for both.
+	const bool canMix = g_vecBake.x < 1.5f && transmission < ( 0.5f / 255.0f ) && flEmissiveIntensity <= 1.0f;
 	[branch]
-	if ( g_vecBake.x > 0.5f && flEmissiveIntensity < 1e-4f )
+	if ( g_vecBake.x > 0.5f && ( flEmissiveIntensity < 1e-4f || canMix ) )
 	{
 		float3 light = In.vBaked;
 		if ( g_vecBake.x < 1.5f )
 			light = tex2D( sLightmap, In.vBaked.xy ).rgb * g_vecBake.y;
-		StoreBakedLighting( light, g_vecBake.x < 1.5f, g_vecBake.w > 0.5f, flMaterialAO,
+		StoreBakedSurface( light, g_vecBake.x < 1.5f, g_vecBake.w > 0.5f, flMaterialAO, flEmissiveIntensity,
 			flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight );
 	}
 #endif

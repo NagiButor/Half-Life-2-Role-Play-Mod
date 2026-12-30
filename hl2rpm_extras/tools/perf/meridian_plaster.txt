@@ -1,0 +1,11 @@
+# d1_trainstation_03. The plaster pilaster in front of the lift cage
+# carries a near-black self illumination mask. Retain both terms in the
+# same pixels. A global self illumination or lightmap bypass must fail.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 99; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 14.63; sv_weather partlycloudy 0; r_weather_cloud_wind_scale 0; cl_weather_set_wetness 0 0; setpos -5104 -4480 130; setang -7 -88 0; r_deferred_material_info plasterwall012a
+shot|setang -7 -88 0; echo BENCH_pilaster
+shot|r_deferred_baked_debug 3; echo BENCH_plasterLightmap
+shot|r_deferred_baked_debug 1; echo BENCH_plasterEnergy
+shot|r_deferred_baked_debug 0; r_deferred_surface_debug 7; echo BENCH_plasterMask
+shot|r_deferred_surface_debug 0; setang -3 -48 0; echo BENCH_pilasterRight
+shot|r_deferred_baked_debug 3; echo BENCH_plasterBack
+shot|r_deferred_baked_debug 0; setang -7 -88 0; echo BENCH_pilasterReturn

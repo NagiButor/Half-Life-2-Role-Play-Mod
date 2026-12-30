@@ -148,15 +148,20 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_Surface.x > 9.5f )
 		return float4( model == SHADINGMODEL_GLASS_FACADE, model == SHADINGMODEL_FOLIAGE, model == SHADINGMODEL_SKIN, 1 );
 	const bool separate = HasBakedColor( packedN.a );
+	const bool mixed = MixedBakedEmission( separate, material.a );
 	if ( g_Surface.x < 7.5f )
+	{
+		const float glow = mixed ? BakedCavity( material.b ) / 63.0f : DecodeGBufferEmissive( material.a );
 		return float4( material.g, separate || material.b <= ( 3.5f / 255.0f ) ? 0.0f : material.b,
-			sqrt( DecodeGBufferEmissive( material.a ) ) * 0.25f, 1 );
+			sqrt( glow ) * 0.25f, 1 );
+	}
 	const float3 hue = separate ? UnpackBakedColor( albedo.a ) : 1.0f.xxx;
 	if ( g_Surface.x < 8.5f )
 		return float4( separate ? 0.5f * hue : 0.0f.xxx, 1 );
 	const float residue = separate ? 0.25f * material.b - BakedCavity( material.b ) / 255.0f
 		: ( material.b < ( 3.5f / 255.0f ) ? 0.25f * material.b : 0.0f );
-	const float energy = material.a > ( 95.5f / 255.0f ) ? DecodeBakedIrradiance( material.a + residue ) : 0.0f;
+	const float energy = separate || material.a > ( 95.5f / 255.0f )
+		? DecodeBakedIrradiance( material.a + residue, mixed ) : 0.0f;
 	return float4( sqrt( saturate( hue * energy ) ), 1 );
 #elif PASS == 0
 	const float depth = tex2D( sDepth, In.vTexCoord ).x;

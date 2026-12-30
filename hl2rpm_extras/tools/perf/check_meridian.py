@@ -1362,6 +1362,59 @@ def check_hands(log):
     return dict(suit_samples=len(names), weapon="weapon_pistol")
 
 
+def measure_plaster(images):
+    """Lift on d1_trainstation_03. Sample actual shaded frames on both sides
+    of a camera turn. The debug pass can choose a different texture mip.
+    Include the near wall at the right edge where it still sees the mask.
+    """
+    from PIL import ImageChops, ImageStat
+
+    def portion(img, limit):
+        return sum(img.histogram()[limit:]) / (img.width * img.height)
+
+    def plaster(key, box):
+        sleeve = images[key].crop(box).convert("L")
+        stats = ImageStat.Stat(sleeve)
+        med = max(1, stats.median[0])
+        delta = ImageChops.difference(sleeve.crop((0, 0, sleeve.width, sleeve.height-1)),
+                                      sleeve.crop((0, 1, sleeve.width, sleeve.height)))
+        return {"median": med,
+                "dark": 1 - portion(sleeve, round(med * .68)),
+                "variation": stats.stddev[0] / max(stats.mean[0], 1),
+                "gradient": ImageStat.Stat(delta).mean[0] / med}
+
+    def covered(key):
+        red, green, _ = images[key].split()
+        return portion(ImageChops.subtract(green, red), 36)
+
+    front = (287, 196, 352, 449)
+    after_turn = (891, 257, 956, 518)
+    wall = (1810, 0, 1920, 450)
+    red, green, blue = images["plasterEnergy"].crop(wall).split()
+    missing = ImageChops.subtract(ImageChops.darker(red, blue), green)
+    mask = images["plasterMask"].crop(wall).getchannel("B")
+    return {"plaster": [plaster("pilaster", front), plaster("pilasterRight", after_turn),
+                        plaster("pilasterReturn", front)],
+            "baked": min(covered(k) for k in ("plasterLightmap", "plasterBack")),
+            "missing": portion(missing, 24),
+            "emitting": portion(mask, 11),
+            "irradiance": ImageStat.Stat(green).mean[0]}
+
+
+def verify_plaster(m):
+    require(m["baked"] > .999 and m["missing"] < .004,
+            "A partial self illumination mask displaced baked lighting")
+    require(.002 < m["emitting"] < .25 and 12 < m["irradiance"] < 145,
+            "Expected both emission and irradiance on the wall by the lift")
+    for sample in m["plaster"]:
+        require(27 < sample["median"] < 106, "Lost exposure on stair plaster")
+        require(sample["dark"] < .12 and .056 < sample["variation"] < .245,
+                "Dark islands on lift pilaster or missing surface detail")
+        require(.012 < sample["gradient"] < .072,
+                "Lift pilaster lost detail or has sharp holes in its lightmap")
+    return m
+
+
 def measure_cobbles(images):
     """Scan the street below the shield. Use actual 8-bit G-buffer diagnostics."""
     from PIL import ImageChops
@@ -1468,6 +1521,7 @@ def check(folder):
     fx = {("ep2_outland_06", "projector23v1"): "barrier",
           ("ep2_outland_07", "farm23v1"): "smoke"}.get((level, first))
     glazing = first.startswith("pane") and level in ("ep2_outland_06", "ep1_c17_02", "d3_c17_10b")
+    plaster = level == "d1_trainstation_03" and first == "pilaster"
     wire = level == 'ep2_outland_07' and first == 'wireSky'
     panels = level == 'ep2_outland_07' and first == 'openRoof'
     shafts = level == 'ep2_outland_07' and not fx and not wire and not panels
@@ -1489,7 +1543,7 @@ def check(folder):
     canopy = level == "rpm_lab_canopy"
     water_edge = level == "d1_canals_03" and first == "risingLip"
     metal = level == "d1_canals_03" and first == "rising"
-    inspect_images = (impacts or skylights or rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
+    inspect_images = (plaster or impacts or skylights or rooms or panels or water_edge or metal or canopy or rotation or steps_map or prison or aa_modes or flood or cavity or flare or bool(backdrop) or wire or paint or trail or perimeter
                       or station or ravenholm or corridor or shafts or tunnels or overlay or glazing or bool(fx))
     require(lights or inspect_images or level == 'ep2_outland_06', f'Unexpected scene {level}')
     require(meta['fov_desired'] == 90 and meta['width']*9 == meta['height']*16, 'Requires FOV 90 and 16:9')
@@ -1562,7 +1616,9 @@ def check(folder):
         fixture = "meridian_skylights.txt"
     if rooms:
         fixture = "meridian_window_rooms.txt"
-    if clock_cut or sheltered or steam or rotation or panels or rooms:
+    if plaster:
+        fixture = "meridian_plaster.txt"
+    if clock_cut or sheltered or steam or rotation or panels or rooms or plaster:
         require((meta["width"], meta["height"]) == (1920, 1080), f"{fixture} requires 1920x1080")
     route = steps((HERE / fixture).read_text(encoding='utf-8'))
     labels = [re.search(r'BENCH_(\w+)', cmd)[1] for flags, cmd in route if 'shot' in flags]
@@ -1592,7 +1648,7 @@ def check(folder):
                 values[label] = measure_shelter(image, label)
             elif clock_cut:
                 values[label] = measure_clock_cut(image)
-            elif cavity or wire or steps_map or panels or rooms or fixture == 'meridian_cobbles.txt':
+            elif plaster or cavity or wire or steps_map or panels or rooms or fixture == 'meridian_cobbles.txt':
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
@@ -1626,6 +1682,8 @@ def check(folder):
         return dict(map=level, **verify_moving_edge(measure_moving_edge(values, log)))
     if metal:
         return dict(map=level, **verify_canals_metal(measure_canals_metal(values, log)))
+    if plaster:
+        return dict(map=level, **verify_plaster(measure_plaster(values)))
     if steps_map:
         return dict(map=level, **verify_steps(measure_steps(values)))
     if canopy:
