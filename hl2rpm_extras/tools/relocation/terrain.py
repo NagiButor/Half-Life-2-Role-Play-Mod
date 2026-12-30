@@ -149,7 +149,10 @@ class Ground:
         for prev, cur in zip(sections, sections[1:]):
             east, west = edges(prev)
             end, far = edges(cur)
-            p = east, west, far, end
+            # Source varies V along corners 0 -> 1 and U along 0 -> 3.
+            # Run V up the left wheel and U across the axle. Starting
+            # on the right wheel turns the ruts across every panel.
+            p = west, far, end, east
             if any(footprint(p[k-2], p[k-1], p[k]) >= -.1 for k in range(4)):
                 raise ValueError(f"Twisted track near {prev}")
             # Integer origins keep the relative coords of a shared

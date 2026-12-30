@@ -61,9 +61,11 @@ class Terrain(unittest.TestCase):
             return tuple(u+v for u, v in zip(map(int, section["uv"+str(i)].split()),
                                               map(int, section["BasisOrigin"].split())))[:2]
 
-        self.assertEqual((xy(a, 0), xy(a, 1)), ((600, 343), (600, 407)))
-        self.assertEqual((xy(a, 3), xy(a, 2)), ((722, 350), (718, 410)))
-        self.assertEqual((xy(a, 3), xy(a, 2)), (xy(b, 0), xy(b, 1)))
+        # The long direction in the mounted road material is V. In
+        # an info_overlay this is 0 -> 1, even for a diagonal track.
+        self.assertEqual((xy(a, 0), xy(a, 3)), ((600, 407), (600, 343)))
+        self.assertEqual((xy(a, 1), xy(a, 2)), ((718, 410), (722, 350)))
+        self.assertEqual((xy(a, 1), xy(a, 2)), (xy(b, 0), xy(b, 3)))
         self.assertAlmostEqual(float(a["EndV"]) % 1, float(b["StartV"]), places=4)
         for i, seg in enumerate((a, b)):
             self.assertEqual(seg["classname"], "info_overlay")
