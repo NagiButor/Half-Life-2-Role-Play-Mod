@@ -24,9 +24,12 @@
 	"models/weapons/v_shotgun/vshotgun_albedo"  "-1 -1 -1 -1 0.58"
 	"models/weapons/v_irifle/v_irifle"          "-1 -1 -1 -1 0.38"
 
+	// The roughness is the scalar fallback. Retain a broad sheen on
+	// porous weathered clay without glazing the entire pitch at low sun.
+	"tile/tileroof"			"0.76 0 0.20"
+
 	// polished stone and glazed surfaces (their $surfaceprop says "concrete" or "tile")
 	"marble"				"0.22 0 1.3"
-	"tileroof"				"0.60 0 1.0"
 	"tilebreak"				"0.50 0 1.1"
 
 	// floors people walk on are worn smoother than walls

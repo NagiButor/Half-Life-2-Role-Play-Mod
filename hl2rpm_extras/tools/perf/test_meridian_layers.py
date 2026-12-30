@@ -72,6 +72,27 @@ class Layers(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(pbr.catalog_gaps(file))
 
+    def test_dry_roof_and_glazed_tile(self):
+        for name in ("tile/tileroof004a", "TILE\\TILEROOF003B", "models/roof/colmap-tileroof_1k"):
+            self.assertEqual(pbr.classify_category(name)[0], "roof_tile")
+        for name in ("metal/metalroof004a", "tile/tileroof004a_glass", "tile/tileroofvent", "tile/tilefloor001a"):
+            self.assertNotEqual(pbr.classify_category(name)[0], "roof_tile")
+        tex = pbr.np.full((64, 64, 4), [174, 94, 71, 255], dtype=pbr.np.uint8)
+        tex[::9, :, :3] = 43
+        roof = pbr.delight_and_generate_pbr(tex, "tile/tileroof004a")
+        tile = pbr.delight_and_generate_pbr(tex, "tile/tilewall001a")
+        for a, b in ((roof[0], tile[0]), (roof[1][..., 0], tile[1][..., 0]), (roof[2], tile[2])):
+            pbr.np.testing.assert_array_equal(a, b)
+        self.assertLess(pbr.np.median(tile[1][..., 1]), 0.35 * 255)
+        self.assertGreater(roof[1][0, 0, 1], roof[1][4, 0, 1])
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "test_mrao.vtf"
+            pbr.write_vtf(target, roof[1], is_srgb=False)
+            for mip in (64, 32, 8, 1):
+                packed = pbr.decode_vtf_bytes(target.read_bytes(), mip)[0]
+                self.assertGreater(packed[..., 1].min(), 0.61 * 255)
+                self.assertEqual(packed[..., 2].max(), 0)
+
     def test_preserve_partial_set(self):
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder)

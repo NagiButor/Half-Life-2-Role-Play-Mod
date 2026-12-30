@@ -496,6 +496,10 @@ def classify_category(mat_name):
         return "glass", is_model
     if any(k in low for k in ("marble", "porcelain")):
         return "marble", is_model
+    # Source's tileroof series is weathered clay, not glazed wall tile.
+    # Match the texture leaf, not a possible parent folder or a metal vent.
+    if re.fullmatch(r"(?:tileroof\d{3}[a-z]?|colmap-tileroof_\d+k)", leaf):
+        return "roof_tile", is_model
     if any(k in low for k in ("tile", "ceramic", "lino")):
         return "tile", is_model
     if any(k in low for k in ("oil_drum", "oildrum", "barrel", "canister", "dumpster", "locker", "fridge", "cabinet")):
@@ -565,7 +569,7 @@ def delight_and_generate_pbr(rgba_u8, mat_name, delit_override=None):
         "vehicle_metal": 0.34, "vehicle_tire": 0.28, "weapon": 0.32,
         "bare_metal": 0.36, "combine_metal": 0.36, "painted_metal": 0.38, "rusty_metal": 0.42,
         "glass": 0.12, "marble": 0.28, "tile": 0.38, "wood": 0.42, "wood_finished": 0.34,
-        "masonry_rough": 0.48, "facade": 0.38, "concrete": 0.46, "asphalt": 0.44,
+        "roof_tile": 0.38, "masonry_rough": 0.48, "facade": 0.38, "concrete": 0.46, "asphalt": 0.44,
         "ground": 0.40, "cloth": 0.36, "plastic": 0.32, "rubber": 0.32, "prop_default": 0.34,
     }
     delit_str = delit_map.get(cat, 0.36) if delit_override is None else delit_override
@@ -706,13 +710,19 @@ def delight_and_generate_pbr(rgba_u8, mat_name, delit_override=None):
         rough = np.clip(0.08 + local_tex * 0.16 + (1.0 - cavity) * 0.25, 0.06, 0.45)
         norm_str = 1.1
 
-    elif cat in ("marble", "tile"):
-        # Smooth glazed tile face vs matte recessed mortar/grout lines
+    elif cat in ("marble", "tile", "roof_tile"):
         cavity = np.clip(1.0 - np.clip(1.0 - local_ratio, 0.0, 1.0) * 0.68, 0.36, 1.0)
-        grout = np.clip((0.78 - cavity) * 3.8, 0.0, 1.0)
-        base_r = 0.20 if cat == "marble" else 0.24
-        rough = np.clip(base_r + grout * 0.64 + local_tex * 0.12, 0.14, 0.95)
-        norm_str = 2.6 if cat == "tile" else 1.7
+        if cat == "roof_tile":
+            # Broad, dry, non-metallic lobes on the exposed faces. The
+            # recessed overlaps collect dirt. Rain is a separate shader layer.
+            relief = np.clip((local_ratio - 1.0) * 0.18, -0.05, 0.06)
+            rough = np.clip(0.72 - relief + (1.0 - cavity) * 0.22 + local_tex * 0.10, 0.66, 0.94)
+        else:
+            # Glazed tile face vs matte recessed grout lines
+            grout = np.clip((0.78 - cavity) * 3.8, 0.0, 1.0)
+            base_r = 0.20 if cat == "marble" else 0.24
+            rough = np.clip(base_r + grout * 0.64 + local_tex * 0.12, 0.14, 0.95)
+        norm_str = 1.7 if cat == "marble" else 2.6
         norm_weights = (0.42, 0.40, 0.18)
 
     elif cat in ("wood", "wood_finished"):

@@ -34,6 +34,27 @@ python hl2rpm_extras/tools/pbr_convert.py --file path\to\my_wall.vtf --normal
 ```
 Key flags: `--mod <dir>`, `--out-dir <dir>`, `--delit <0..1>`, `--max-size 1024`, `--no-models`, `--jobs 6`, `--force`.
 
+#### Refreshing weathered roof tiles
+
+An older conversion treated the `tile/tileroof00*` clay sheets as glazed
+interior tile. To check the fix on an existing install, generate a fresh
+set in an empty folder with the game closed.
+
+```powershell
+python hl2rpm_extras/tools/pbr_convert.py tile/tileroof002a tile/tileroof003a tile/tileroof003b tile/tileroof004a tile/tileroof004b --out-dir roof-check
+```
+
+Back up the old generated masks, then install just the five
+`roof-check/tile/*_mrao.vtf` files under `materials/pbr/tile/`. Keep any
+hand-authored maps. The original colour, normal and weather response can
+stay in place. Update `scripts/hl2rpm_pbr.txt` for the dry surface finish.
+Check the same slope against the sun and from the side after restarting.
+
+When `r_deferred_material_info tileroof` reports an active MRAO texture, the
+G-buffer uses its green and blue channels for roughness and metalness.
+The printed scalars are fallbacks. The specular level still scales dielectric
+reflectance. Masking, filtering and weather can change the on-screen result.
+
 ### Option C: Explicit VMT Parameters (`LightmappedGeneric` / `VertexLitGeneric`)
 
 ```vdf
@@ -42,8 +63,8 @@ Key flags: `--mod <dir>`, `--out-dir <dir>`, `--delit <0..1>`, `--max-size 1024`
     "$basetexture"      "my_mod/combine_tile"
     "$bumpmap"          "my_mod/combine_tile_normal"
     "$mraotexture"      "my_mod/combine_tile_mrao"
-    "$pbr_roughness"    "0.28"    // 0.0 (mirror) .. 1.0 (matte); overrides auto/mrao scalar
-    "$pbr_metalness"    "0.10"    // 0.0 (dielectric) .. 1.0 (conductor)
+    "$pbr_roughness"    "0.28"    // scalar fallback when no MRAO is bound
+    "$pbr_metalness"    "0.10"    // scalar fallback, 0.0 (dielectric) .. 1.0 (conductor)
     "$pbr_specular"     "1.0"     // dielectric F0 scale (0..4; 1.0 = standard 4%)
     "$pom_heightmap"    "my_mod/combine_tile_height"  // optional grayscale height VTF
     "$pom_scale"        "0.020"   // relief depth in texture repeats
