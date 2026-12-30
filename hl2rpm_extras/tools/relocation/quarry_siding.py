@@ -143,7 +143,7 @@ def dispatch(m):
     fitting(YARD+"controlroom_storagecloset001b",11819,-2412,43.58,0,True)
     fitting(YARD+"controlroom_storagecloset001a",11819,-2466,43.58,0,True)
     fitting("props_lab/monitor02",12022,-2462,33.71,163,True)
-    fitting("props_lab/clipboard",12017,-2511,34.07,76)
+    fitting("props_lab/clipboard",12017,-2511,34.07,76,True)
     fitting(CITY+"tools_wrench01a",12024,-2543,34.1,8)
     m.prop(CITY+"light_cagelight01_off",(11896,-2600,702),-90,solid=0)
     m.prop(CITY+"light_cagelight02_off",(11800,-2551,712),0,solid=0)

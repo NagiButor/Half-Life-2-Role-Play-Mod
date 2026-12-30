@@ -16,6 +16,7 @@ import numpy as np
 from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR, NELLI, SAVA, DENI,
                    OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from other_rail import ILKA, PALI, POST
+from between_blows import EDA, FERENC
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -25,7 +26,8 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         OSKAR: "oskar", HANA: "hana", MALIN: "malin", CONSTABLE: "detail", EMIL: "emil",
         KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
         JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
-        SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market"}
+        SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
+        EDA: "eda", FERENC: "ferenc"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 
@@ -249,6 +251,22 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "eda_010": ("g_left_openhand", 1.22, 3.14),
+    "eda_011": ("hg_headshake", 3.63, 5.58),
+    "eda_013": ("g_display_left", .12, 1.68),
+    "eda_014": ("g_right_openhand", 3.81, 5.71),
+    "eda_016": ("g_left_openhand", 2.41, 4.60),
+    "eda_017": ("hg_nod_right", 2.12, 3.16),
+    "eda_019": ("hg_headshake", 3.92, 5.41),
+    "ferenc_000": ("G_lefthandmotion", .1, 1.39),
+    "ferenc_011": ("hg_headshake", .18, 1.81),
+    "ferenc_012": ("hg_nod_left", 2.39, 3.72),
+    "ferenc_013": ("G_righthandmotion", 1.78, 3.73),
+    "ferenc_014": ("hg_headshake", 2.64, 4.30),
+    "ferenc_018": ("G_righthandmotion", 2.57, 4.12),
+    "ferenc_020": ("hg_headshake", .19, 1.55),
+    "hana_050": ("g_display_left", .94, 2.78),
+    "hana_052": ("g_right_openhand", .17, 2.19),
     # Keep the fitter's arms clear of the handwheel and cab glazing.
     # Ilka glances down the street and warns us to avoid pointing.
     "ilka_000": ("hg_headshake", 5.13, 6.26),

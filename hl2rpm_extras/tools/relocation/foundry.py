@@ -87,6 +87,9 @@ PROFILES = {
     "quarry_standard": ("metal", (830, 2470), True),
     "quarry_hopper": ("metal", (1580, 3880), True),
     "quarry_head": ("metal", (1270, 3290), True),
+    "quarry_throat": ("metal", (713, 1710), True),
+    "quarry_mast": ("metal", (513, 1520), False),
+    "quarry_spur": ("metal", (248, 645), False),
     "keeper_eaves": ("wood", (930, 2160), False),
     "keeper_eye": ("concrete", (477, 1188), False),
     "keeper_case": ("wood", (358, 1084), False),
@@ -176,13 +179,18 @@ def author_cmd(folder, keys):
     return [os.getenv("CITY27_BLENDER_PYTHON", sys.executable), str(AUTHOR), *argv]
 
 
+# Interior clearance is part of the gameplay contract for these castings.
+COMPOUND_HULLS = {"quarry_throat": 4}
+
+
 def studio(folder, key, game, bindir, env):
     surf, lods, solid = PROFILES[key]
     root = "west_"+key
     base = folder / root
     qc = base.with_suffix(".qc")
+    pieces = "    $concave\n" if key in COMPOUND_HULLS else ""
     collision = (f'$collisionmodel "{root}_phys.smd"\n'
-                 '{\n    $mass 200\n    $inertia 2\n}\n') if solid else ""
+                 '{\n'+pieces+'    $mass 200\n    $inertia 2\n}\n') if solid else ""
     qc.write_text(
         f'$modelname "city27/{root}.mdl"\n$staticprop\n$origin 0 0 0 -90\n'
         f'$body "{key}" "{root}.smd"\n$cdmaterials "models/city27"\n'
@@ -199,6 +207,10 @@ def studio(folder, key, game, bindir, env):
     data = log.read_text(errors="replace")
     if p.returncode or "ERROR" in data or "too many" in data.lower():
         raise RuntimeError(f"StudioMDL {key}\n{data[-1500:]}")
+    if key in COMPOUND_HULLS:
+        expected = f"Model has {COMPOUND_HULLS[key]} convex sub-parts"
+        if expected not in data or "building single convex" in data:
+            raise RuntimeError(f"Bad collision in {key}: expected {expected}. See {log}")
     sums = set()
     for ext, offset in zip(PARTS, (8, 8, 16)):
         with (game/(PREFIX+key+ext)).open("rb") as stream:

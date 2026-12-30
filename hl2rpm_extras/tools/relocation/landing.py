@@ -421,6 +421,13 @@ def tariff(m):
         cover.append(m.brush((974, 289, a), (976, 303, b), ZINC, 4))
     m.entity("func_brush", (975, 305, 124), children=cover, solidity=1,
              disableshadows=1, disableshadowdepth=1)
+    # A carbon under the two screws at the token end. Never mask the
+    # sliding numerals or the serving hatch. The kitchen pins it up only
+    # when the player actually leaves the witness return here.
+    note = m.brush((973, 251, 87), (974, 273, 116),
+                   sides(ZINC, west=fit("city27/rail/vacancy_return")), 4)
+    m.entity("func_brush", (973.5, 262, 101.5), targetname="ls_return23", children=[note],
+             startdisabled=1, solidity=1, disableshadows=1, disableshadowdepth=1)
     strip = m.brush((976.5, 272, 113), (978.5, 336, 135),
                     sides(IRON, west=fit(shop+"strip", 512, 256)), 4)
     m.entity("func_movelinear", (977.5, 304, 124), targetname="ls_tariff", children=[strip],

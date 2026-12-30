@@ -88,6 +88,34 @@ class Quarry(unittest.TestCase):
         self.assertAlmostEqual(RUN,math.hypot(DX,DY))
         self.assertGreater(RUN/RISE,5.)
 
+    def test_civilian_exit_and_surface_logic(self):
+        import headway as pen
+        from foundry import COMPOUND_HULLS
+
+        m = District()
+        pen.attach(m)
+        self.assertEqual(COMPOUND_HULLS["quarry_throat"], 4)
+        things = list(entities(m))
+        ramp, = [e for e in things if e.get("model") == path("quarry_throat")]
+        self.assertEqual(int(ramp["solid"]), 6)
+        self.assertEqual(tuple(map(float, ramp["origin"].split())), pen.GATE)
+        field = [e for e in things if e.get("targetname") == pen.LOAD]
+        self.assertEqual(sorted(int(s["solidity"]) for s in field), [0, 1, 1])
+        self.assertTrue(all(s["classname"] == "func_brush" for s in field))
+        vmf = "\n".join(m.entities)
+        for item in ("hb_field,Disable", "hb_touch,Disable", "hb_grille,Kill",
+                     "hb_contact,StopSound", "hb_hum,StopSound"):
+            self.assertIn('"OnTrigger" "' + item + ',', vmf)
+        for name in pen.VERMIN:
+            sleeper, = [e for e in things if e.get("targetname") == name]
+            self.assertEqual(sleeper["startburrowed"], "1")
+            gate, = [e for e in things if e.get("targetname") == name + "_retreat"]
+            self.assertEqual(gate["StartDisabled"], "1")
+            for edge, dest in (("OnUnBurrowed", name + "_retreat,Enable"),
+                               ("OnThumped", name + "_retreat,Trigger"),
+                               ("OnTrigger", name + ",BurrowAway")):
+                self.assertIn('"' + edge + '" "' + dest + ',', vmf)
+
     def test_booth_walk(self):
         m=District()
         site.booth(m)

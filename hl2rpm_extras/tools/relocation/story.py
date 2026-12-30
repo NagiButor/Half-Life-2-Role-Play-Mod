@@ -1008,6 +1008,7 @@ def house(p):
 
 def dining_room(p):
     from seed_plot import found_fruit, kitchen, pantry, prices
+    from between_blows import canteen, kitchen_lines
     found_fruit(p)
     # Both IDs were already handed out by the tap and the canteen.
     # Keep old stacks useful when a save rolls forward.
@@ -1058,7 +1059,7 @@ def dining_room(p):
                    choice("Have you got any water?", 20, needs=[is_set("pw_house", False)]),
                    choice("How's the pressure now?", 21, needs=[is_set("pw_house")]),
                    choice("What time do you close?", 24),
-                   pantry(), *heat(), choice("I'm just looking.")),
+                   pantry(), *heat(), *canteen(), choice("I'm just looking.")),
               line(10, "Then let's see the stub.", redeem(), cart(),
                    choice("[Show expired ticket] I'm a little late.", 16,
                           needs=[carrying(PAY), action("expired", name="sq_collection")]),
@@ -1089,7 +1090,7 @@ def dining_room(p):
               line(30, "I put my apron on the rail. By the time I went back it was dry. [short pause] Here. Take this upstairs."),
               line(31, "We broke up a desk for the stove. I kept the drawer. You can put your feet in it if you like."),
               line(32, "First the pipes rattled. Then I could smell the soap from the laundry. [short pause] You had a hand in that, didn't you?"),
-              *kitchen(),
+              *kitchen(), *kitchen_lines(),
           ], "Next, please.")
 
 
@@ -1890,6 +1891,7 @@ def districts(p):
         (ROAD, 45, "es_field", "South meadows", (6400, 4734, -125), [7992, 6210, 1238]),
         (ROAD, 46, "es_drain", "Drainage walk", (-4656, -2970, -240), [3776, 8690, 1046]),
         (ROAD, 47, "es_coke", "Freight road", (-6678, 5632, -432), [13246, 5280, 1872]),
+        (ROAD, 48, "es_tip", "Quarry siding", (12600, -3370, 82), [3100, 2520, 1100]),
         (ROAD, 49, "es_outer", "East road", (0, 0, -512), [31036, 29236, 2816]),
         (CHEMIST, 42, "rx_sales", "Chemist", (-146, 180, -3), [540, 344, 141]),
         (CHEMIST, 43, "rx_upper", "Rooms above the chemist", (-73, 180, 158), [684, 344, 148]),
@@ -1948,6 +1950,8 @@ def make_project(game, *, create=True):
     short_weight(p)
     from other_rail import other_rail
     other_rail(p)
+    from between_blows import between_blows
+    between_blows(p)
     evening_mail(p)
     newsagent(p)
     foreman(p)

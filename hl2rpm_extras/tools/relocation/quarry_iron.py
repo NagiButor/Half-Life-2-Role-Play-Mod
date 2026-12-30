@@ -383,3 +383,156 @@ def quarry_tail(m):
         for d in (-1,1):
             m.beam((0,d*57,47),(24,d*57,55),8,5,Y,RED,.55)
         m.beam((0,0,56),(39,0,57),147,5,Y,STEEL,.45)
+
+
+def quarry_throat(m):
+    """Bolted gangway between the cut-down street barrier and the freight van.
+
+    The cast jambs lean back above the waist. The van has a square rear jamb
+    and its ribbed floor sits ten units above the ballast. Bridge both here.
+    The origin is on the centre line, directly under the electric screen.
+    """
+    def ramp(width, bottom):
+        m.skin([[Vector((x,y,h)) for y,h in
+                 ((-width,bottom),(width,bottom),(width,z),(-width,z))]
+                for x,z in ((-35,.8),(77.35,10))], IRON)
+
+    if m.lod == 3:
+        # Four disconnected convex pieces. A single convex hull would fill
+        # the doorway and strand the captive after the field drops.
+        ramp(47,-1)
+        for y in (-48,48):
+            m.box((36,y,58),(83,5,103))
+        m.box((43,0,112),(71,121,11))
+        return
+
+    m.section("toe plate and traction cleats")
+    ramp(47.6,-.55)
+    if m.lod < 2:
+        for a in (-1,1):
+            m.beam((-35,a*44,.8),(77,a*44,10),3.2,1.35,Y,STEEL,.28)
+        for k in range(2,14,1 if not m.lod else 2):
+            x = k*7.9-35
+            z = .8+9.2*(x+35)/112.35
+            m.beam((x,-41,z),(x,41,z),1.63,.69,X,EDGE,.18)
+    for sign in (-1,1):
+        m.section("returned steel cheek "+str(sign))
+        y = 46.6*sign
+        # Inner faces are set back from the stamped shield, leaving
+        # the old fastening lugs clear on the outside of each cheek.
+        section = [(-7,1),(77.5,1),(77.5,107),(7.8,107),(-7,70)]
+        # Survey the inside edge of the medium barrier, not its
+        # maximum extent. Its feet lean out, then return at the head.
+        jamb = [(-6,2),(1,2),(17,101),(17,106.6),(5,106.6),(-15.4,66),(-15.4,53)]
+        t = sign*50
+        m.skin([[Vector((x,k,z)) for x,z in jamb] for k in (t+3.9,t-3.9)],IRON)
+        # Close the 16 HU rebate between this cheek and the wider
+        # freight opening. A continuous end plate carries both straps.
+        m.box((75.9,54.65*sign,59.9),(4.1,17.3,119.6),EDGE,.34)
+        # X,Z cross section extruded in -Y.
+        m.skin([[Vector((x,t,z)) for x,z in section] for t in (y+1.1,y-1.1)],EDGE)
+        if m.lod < 2:
+            for x in (16,69):
+                m.beam((x,y,6),(x,y,106.5),5.6,5.6,X,IRON,.8)
+            m.beam((18,y,9),(67,y,103),5.1,3.9,Y,STEEL,.51)
+            if not m.lod:
+                # Luminous edges come from the standard field and its
+                # twin insulators. The frame itself is unpowered steel.
+                m.round((-3,y,5),(-3,y,69),2.8,Y,IRON,10)
+                for k in range(6):
+                    z = 15+k*10
+                    m.round((-3,y,z),(-3,y,z+3),3.3,Y,STEEL,9)
+                for x in (16,69):
+                    for z in (16,90,99):
+                        m.round((x,y-3.7,z),(x,y+3.7,z),1.43,Z,STEEL,6)
+    m.section("drip hood")
+    # A folded rain cover, with a hem and a drip clear of the door.
+    m.skin([[Vector((x,y,z)) for x,z in
+             ((7.5,106),(77.25,106),(77.25,120),(65,120),(12,113),(7.5,111))]
+            for y in (62,-62)],IRON)
+    if m.lod < 2:
+        for y in (-57,-31,0,31,57):
+            m.beam((10,y,112),(68,y,119.75),2.7,2.85,Y,STEEL,.34)
+        m.box((7,0,107.5),(3,125,4),EDGE,.39)
+        if not m.lod:
+            for sign in (-1,1):
+                for z in (30,85):
+                    m.box((73.2,54*sign,z),(2.1,16.6,14),IRON,.63)
+                    for rise in (-4,4):
+                        m.round((72.3,sign*56,z+rise),(70,sign*56,z+rise),1.68,Z,EDGE,6)
+
+
+def quarry_mast(m):
+    """Short cable riser clamped to the generator's rear bulkhead.
+
+    Pivot at the trailer axle datum. Move the feed up before crossing the
+    road so neither the service hatch nor the driver's sight line is cut.
+    """
+    a,b = -62,17
+    m.section("mount and pipe")
+    m.round((a,b,42),(a,b,156),1.83,Y,IRON,12)
+    if m.lod < 2:
+        for h in (45,61):
+            m.box((-62.9,b,h),(7.8,10,4.2),EDGE,.58)
+            if not m.lod:
+                for side in (-1,1):
+                    m.round((-66.5,b+3.3*side,h),(-68,b+3.3*side,h),1.16,Y,STEEL,6)
+    m.beam((a,b,144),(-25,b,71),2.55,2.55,Y,IRON,.3)
+    m.beam((a,b,145),(a,-17,64),2.75,2.75,X,IRON,.28)
+    m.section("porcelain strain insulator")
+    m.turn((a,b,153),[(0,2.3),(6,3.4),(13,2.44)],EDGE,10 if not m.lod else 6)
+    if m.lod < 2:
+        for height in (155,159,163):
+            m.turn((a,b,height),[(0,4.9),(1,4.9),(2.3,2.45)],STEEL,12 if not m.lod else 6)
+        m.round((a,b,166),(a,b,168),1.95,X,IRON)
+    if not m.lod:
+        # The smaller lead stays on the back face of the trailer.
+        m.sweep([(a-3,b,158),(a-3,b,112),(a-6,b,92),(a-6,b,53),(a,b,51)],
+                [(1,0),(.5,.87),(-.5,.87),(-1,0),(-.5,-.87),(.5,-.87)],Y,EDGE)
+
+
+def quarry_spur(m):
+    """Changeover links at the screen house. Back of the panel, at box centre.
+
+    Pairs are different heights as well as different colours. The red pair
+    crosses the top rail. The lower one leaves through the floor duct.
+    """
+    red, cold = RED, EDGE
+    m.section("folded board")
+    m.box((.61,0,0),(1.65,32,48),IRON,.22)
+    m.box((1.58,0,0),(.62,29,45),SHEET,.13)
+    for z in (-17,17):
+        m.box((2.13,0,z),(1.31,27.6,5.8),EDGE,.29)
+    if m.lod<2:
+        for y in (-14.8,14.8):
+            m.box((1.59,y,0),(2,1.28,47),IRON,.22)
+            for z in (-22,22):
+                m.round((2.3,y,z),(3.09,y,z),.76,Y,STEEL,6)
+        for d in (-1,1):
+            m.box((2,d*8,0),(2.7,2.8,12),IRON,.3)
+            m.round((3,d*8,0),(4,d*8,0),.97,Z,EDGE,6)
+
+    m.section("paired disconnects")
+    for side in (-1,1):
+        # Ducts pass through the wall above and below the board, not
+        # through the door frame or the lowest pane of the window band.
+        for c in (-1,1):
+            y = 4.3*c
+            tone = red if side>0 else cold
+            def pt(x,h):
+                return (x,y,h*side)
+            if not m.lod:
+                m.sweep([pt(8.8,10),pt(8.8,12.5),pt(8.7,14),pt(7.9,15.4),
+                         pt(6.7,16.2),pt(5,16.9),pt(4.1,17.6),pt(3.8,22),
+                         pt(3.8,25),pt(3.5,26.5),pt(2.7,27.3),pt(1.3,27.9),pt(0,28)],
+                        [(.81*cos(i*pi/4),.81*sin(i*pi/4)) for i in range(8)],Y,tone)
+                m.round(pt(-.6,28),pt(.78,28),1.74,Y,IRON)
+            else:
+                m.round(pt(8.7,10),pt(4,17.3),.86,Y,tone)
+                m.round(pt(4,17),pt(3,25),.83,Y,tone)
+            m.round(pt(2.6,17),pt(6.6,17),2.09,Y,STEEL,10)
+            if m.lod<2:
+                m.round(pt(6.4,17),pt(7.8,17),1.05,Y,IRON,6)
+                for h in (3.6,4.5):
+                    m.round(pt(h,17),pt(h+.41,17),2.31,Y,EDGE)
+                m.round(pt(8.8,11),pt(8.8,12.8),1.32,Y,STEEL)

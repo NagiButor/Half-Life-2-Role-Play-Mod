@@ -323,6 +323,66 @@
     "pcm": "17a70e932d23c624",
     "text": "Citizen. Answer."
   },
+  "eda_000": {
+    "pcm": "eea2e7446419703c",
+    "text": "Wait for the hammer. They can hear you in there."
+  },
+  "eda_010": {
+    "pcm": "3c561af90b86259f",
+    "text": "Two of them. Asked me to sign for my bedding. They'd folded it before they came to get me."
+  },
+  "eda_011": {
+    "pcm": "e29f1d3b3a53ead6",
+    "text": "Little box by the door. Up the ladder. Don't touch the trailer unless you can shoot."
+  },
+  "eda_012": {
+    "pcm": "445abd28f8098325",
+    "text": "Out of the way, please. I can make it."
+  },
+  "eda_013": {
+    "pcm": "494d341840717eed",
+    "text": "Look at my hands. Every time it hits the ground, they start up again."
+  },
+  "eda_014": {
+    "pcm": "908acde1b8b73f3e",
+    "text": "Twenty-three's mine. Hana keeps the roll behind the soup pot. Give it to her before they collect it."
+  },
+  "eda_015": {
+    "pcm": "86ef73ba96798526",
+    "text": "Up there in the glass house. I saw one of them climbing down with my lunch in his hand."
+  },
+  "eda_016": {
+    "pcm": "9293635db0c4e5c8",
+    "text": "Follow the ruts until you reach the paved road. Turn right, then left by the meadow. That'll take you to the gasworks."
+  },
+  "eda_017": {
+    "pcm": "3dbce20f45de61a0",
+    "text": "Hana's kept me on the roll? Good. I can go back when they change the watch."
+  },
+  "eda_018": {
+    "pcm": "c132f33130afcf0e",
+    "text": "Count the blows. See how far I get. Here, it's the clean one."
+  },
+  "eda_019": {
+    "pcm": "a65071c6e831e86b",
+    "text": "They read my number out on the line. Somebody signed the return. Go on, leave me be."
+  },
+  "eda_020": {
+    "pcm": "60c0e23068827f96",
+    "text": "Six one seven. That was your bed. Where are you going to sleep?"
+  },
+  "eda_021": {
+    "pcm": "d8a9a78ccff5c359",
+    "text": "It's quiet. Too quiet. Can you get that thing running again?"
+  },
+  "eda_022": {
+    "pcm": "160f7dcea35c44e8",
+    "text": "Same one on the trailer. Don't worry about me. It can't close the gate from here."
+  },
+  "eda_999": {
+    "pcm": "5fb35bbd875517a5",
+    "text": "Still here."
+  },
   "emil_000": {
     "pcm": "dc1943cf594a11e3",
     "text": "It's that knock again. Hear it? There's air in the line. Go down and bleed it."
@@ -394,6 +454,62 @@
   "emil_999": {
     "pcm": "1cdc12513b650016",
     "text": "I can hear you. Just."
+  },
+  "ferenc_000": {
+    "pcm": "9d1d2bc02432ef57",
+    "text": "Mind the wire. I get one spare a year."
+  },
+  "ferenc_010": {
+    "pcm": "c1498b228e8074b5",
+    "text": "That tick on the line. Quarry hammer. They've got a woman locked up beside it. Something about a bunk."
+  },
+  "ferenc_011": {
+    "pcm": "75b2d1b9f722d083",
+    "text": "You think I want the whole place crawling? I signed for that box."
+  },
+  "ferenc_012": {
+    "pcm": "f808b6a90701aedc",
+    "text": "My wife. We got separated at the depot. They said if I found an empty bed on my stair they'd put her in it."
+  },
+  "ferenc_013": {
+    "pcm": "0cde20ab3709e3dc",
+    "text": "Leave the red pair connected. Pull the lower two together. Box on your left as you go in."
+  },
+  "ferenc_014": {
+    "pcm": "c2f5c7e841b60461",
+    "text": "Lower pair. In the little box by the door. I didn't sell you that."
+  },
+  "ferenc_015": {
+    "pcm": "60b9a68a697083a8",
+    "text": "All right! The bottom two. Pull them both. Now get out."
+  },
+  "ferenc_016": {
+    "pcm": "6acbe53e7974cbcd",
+    "text": "She was in that box already. All I did was tell them she hadn't slept at home."
+  },
+  "ferenc_017": {
+    "pcm": "a389ad68817cc400",
+    "text": "Six one seven. Let me write that down. I'll send the correction. It's the lower pair in the box."
+  },
+  "ferenc_018": {
+    "pcm": "289542a29ad0ae7c",
+    "text": "She'll be in on the late train. Here. All I've got till next week."
+  },
+  "ferenc_019": {
+    "pcm": "8d2ddfbf5989051b",
+    "text": "My name on the canteen wall. Can't even go in there for water now."
+  },
+  "ferenc_020": {
+    "pcm": "f6b17862991584df",
+    "text": "I told you what you wanted. Leave me alone."
+  },
+  "ferenc_021": {
+    "pcm": "4818fd34defcf91c",
+    "text": "Turn right when you hit the tarmac. Then left, where the wheel marks go through the grass. Follow the belt."
+  },
+  "ferenc_999": {
+    "pcm": "00fccdb624e3f3e5",
+    "text": "Keep it down."
   },
   "hana_000": {
     "pcm": "93477887215d406b",
@@ -494,6 +610,26 @@
   "hana_046": {
     "pcm": "2d108501164c8ae1",
     "text": "They dug up the whole bed. Even took the little ones. What are they going to do with those?"
+  },
+  "hana_050": {
+    "pcm": "271575adf32f9c62",
+    "text": "I knew it. Look there. Monday, soup tin full to the rim. Tuesday the same. Let me pin that up."
+  },
+  "hana_051": {
+    "pcm": "3e2e384026ab226d",
+    "text": "Here's her supper. You have the other one. Go on, before I change my mind."
+  },
+  "hana_052": {
+    "pcm": "aa4409b769a0fd7f",
+    "text": "I'll put it right under the prices. There's a man comes here every day to read those."
+  },
+  "hana_053": {
+    "pcm": "3d5cb9e8322a7f64",
+    "text": "New name, same cup. She had a little flower on the side. I've put it away."
+  },
+  "hana_054": {
+    "pcm": "5280244363b4a75d",
+    "text": "She stitched it inside her coat. Made me check it twice on the stairs."
   },
   "hana_999": {
     "pcm": "0f2dc73f25614f27",

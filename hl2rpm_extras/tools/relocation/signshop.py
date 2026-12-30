@@ -460,6 +460,53 @@ PATINA = (39, 77, 69)
 IVORY = (218, 207, 169)
 
 
+def vacancy_return():
+    """The kitchen has pinned up its carbon, not another enamel sign.
+
+    Top corners are held by two flat tacks. At an oblique angle a person
+    in the soup queue should be able to pick out the number and surname.
+    """
+    w,h = 512,512
+    ink = (56,53,72)
+    buff = (218,211,182)
+    img = Image.new("RGB", (w,h), buff)
+    dr = ImageDraw.Draw(img)
+    for x in (34,478):
+        dr.ellipse((x-12,17,x+12,41),fill=(125,113,93))
+        dr.ellipse((x-11,14,x+11,36),fill=(60,58,55))
+        dr.arc((x-10,15,x+10,35),198,315,fill=CREAM,width=3)
+    def type_line(box,words,colour=ink):
+        inscription(img,box,words,colour,family="courbd.ttf")
+    type_line((83,34,330,56),"HOUSING / 27 W")
+    type_line((368,35,444,56),"C  3",RED)
+    dr.line((32,72,480,72),ink,4)
+    inscription(img,(36,90,466,138),"NIGHT RETURN",ink,gap=18)
+    for k in (156,254,336,432):
+        dr.line((33,k,479,k),ink,2)
+    dr.line((173,157,173,254),ink,2)
+    type_line((44,165,104,182),"BED")
+    type_line((49,195,147,242),"23",RED)
+    type_line((195,166,413,183),"ABSENCE REPORTED")
+    type_line((194,205,455,234),"MON  TUE  WED")
+    type_line((42,268,264,285),"WITNESS / LINE")
+    type_line((42,297,330,326),"F. VARGA")
+    # A pencilled oval circles the signatory, not the missing tenant.
+    dr.arc((21,288,365,346),167,503,fill=RED,width=4)
+    dr.arc((18,284,363,347),20,127,fill=RED,width=2)
+    type_line((42,359,208,376),"ALLOWANCE")
+    type_line((42,390,443,412),"1 ADJOINING BERTH")
+    type_line((42,453,262,469),"STAIR COPY  /  23")
+    # Fold across the horizontal rule, slight variations in the transfer
+    # of the carbon. Use fixed print defects across map rebuilds.
+    raster = np.asarray(img).astype(float)
+    raster[250:253] *= .89
+    raster[255:258] *= 1.06
+    raster[:,251:254] *= .96
+    raster[:,254:256] *= 1.04
+    grain = np.random.default_rng(2306).normal(0,3.6,(h,w,1))
+    return Image.fromarray(np.clip(raster+grain,0,255).astype(np.uint8))
+
+
 def meal_notice(which):
     """Residents' enamel tariff. Only the four-number strip can move."""
     if which == "strip":
@@ -695,6 +742,7 @@ def designs():
     yield "return_tray", pointer("TRAYS", "down", dark=True)
     for plate_name in ("soup", "tokens", "strip"):
         yield "meal_"+plate_name, meal_notice(plate_name)
+    yield "vacancy_return", vacancy_return()
     yield "mail", pointer("MAIL DEPOT")
     yield "dispatch", pointer("DISPATCH", dark=True)
     yield "returns", pointer("RETURNS")
@@ -740,7 +788,7 @@ def build(game, preview=None):
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
-        paper = key.startswith(("entry_", "garden_"))
+        paper = key.startswith(("entry_", "garden_")) or key == "vacancy_return"
         if not paper:
             panel = aging(panel, key)
         if preview:

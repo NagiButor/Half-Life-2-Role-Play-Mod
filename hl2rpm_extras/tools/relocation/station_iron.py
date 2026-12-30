@@ -17,7 +17,7 @@ import bmesh
 from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from foundry import SURFACES, PROFILES
+from foundry import SURFACES, PROFILES, COMPOUND_HULLS
 
 REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
@@ -212,19 +212,23 @@ class Work:
                 mesh = ob.data
                 mesh.calc_loop_triangles()
                 layer = mesh.uv_layers[0].data
+                # StudioMDL finds disconnected convex pieces by welded
+                # vertex index. UV seams or split normals in the collision
+                # SMD separate each face and force a single hull instead.
+                weld = self.lod == 3 and any(self.name == "west_"+k+"_phys" for k in COMPOUND_HULLS)
                 norms = [q.vector.copy() for q in mesh.corner_normals]
                 for tri in mesh.loop_triangles:
                     if tri.area < 1e-6:
                         raise ValueError(f"Degenerate triangle in {ob.name} at {tri.center}")
                     out.write(mesh.materials[tri.material_index].name+"\n")
                     for v, loop in zip(tri.vertices, tri.loops):
-                        normal = norms[loop]
+                        normal = mesh.vertices[v].normal if weld else norms[loop]
+                        texcoord = (0., 0.) if weld else layer[loop].uv
                         if tri.normal.dot(normal) < .08:
                             raise ValueError(f"Bad normal in {ob.name} at {tri.center}")
                         out.write("0 %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f\n" %
-                                  (*mesh.vertices[v].co, *normal, *layer[loop].uv))
+                                  (*mesh.vertices[v].co, *normal, *texcoord))
                     count += 1
-            # Physics is an independently authored convex hull.
             out.write("end\n")
         return count
 

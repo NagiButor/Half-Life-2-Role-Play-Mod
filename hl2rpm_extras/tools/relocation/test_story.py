@@ -14,7 +14,7 @@ from cast import BEATS, CAST, LANG, PA, TAKES, take_id
 from dlgedit import audio, logic, model, validate
 
 
-class Transfer(unittest.TestCase):
+class CampaignCase(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
@@ -54,6 +54,8 @@ class Transfer(unittest.TestCase):
     def talk(self, who):
         logic.run_actions(self.npcs[who].node(0).actions, self.s, self.p, who)
 
+
+class Transfer(CampaignCase):
     def pick_seed(self):
         from seed_plot import SEED
         self.s.map = west.INDUSTRIAL

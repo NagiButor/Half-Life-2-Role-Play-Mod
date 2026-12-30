@@ -12,6 +12,7 @@ from east_fields import (RAIL, SOUTH, WEST, EAST, GATE, CELL,
                          YARD, BED, ROAD, LANE, MILL, DITCH, POWER, ground)
 from east_gate import exclusion
 from quarry_siding import plant_works
+from headway import attach as impound
 from crossing_house import cottage
 from east_basin import skyline
 from east_cuts import fracture, scarp, siding
@@ -270,5 +271,6 @@ def east_road():
     plant_works(m,g)
     walking(m,g)
     cottage(m,g)
+    impound(m)
     air(m,g)
     return m
