@@ -43,6 +43,47 @@ class Terrain(unittest.TestCase):
             for a, b in zip(*pairs):
                 self.assertEqual(a.split()[-stride:], b.split()[:stride])
 
+    def test_tyre_print_follows_displaced_faces_and_carries_uv_over_the_turn(self):
+        m = District()
+        g = Ground(m, (-160, 0, 160), (-96, 96),
+                   lambda x, y: (x+725, y+375, 10), field, power=2)
+        paint = "overlays/road_dirt_01b"
+        path = [(600, 375, 0, -32), (720, 380, 2, -30), (833, 392, 4, -24)]
+        g.wear(m, path, paint, advance=95)
+        self.assertIn(paint, m.materials)
+        self.assertEqual(len(m.entities), 2)
+        a, b = (dict(re.findall(r'"([^"]+)" "([^"]+)"', e)) for e in m.entities)
+        ids = [re.search(r'side\s*\{\s*"id" "(\d+)"', brush)[1] for brush in m.solids]
+        self.assertEqual(a["sides"], ids[0])
+        self.assertEqual(b["sides"], " ".join(ids))
+
+        def xy(section, i):
+            return tuple(u+v for u, v in zip(map(int, section["uv"+str(i)].split()),
+                                              map(int, section["BasisOrigin"].split())))[:2]
+
+        self.assertEqual((xy(a, 0), xy(a, 1)), ((600, 343), (600, 407)))
+        self.assertEqual((xy(a, 3), xy(a, 2)), ((722, 350), (718, 410)))
+        self.assertEqual((xy(a, 3), xy(a, 2)), (xy(b, 0), xy(b, 1)))
+        self.assertAlmostEqual(float(a["EndV"]) % 1, float(b["StartV"]), places=4)
+        for i, seg in enumerate((a, b)):
+            self.assertEqual(seg["classname"], "info_overlay")
+            self.assertEqual(seg["origin"], seg["BasisOrigin"])
+            self.assertEqual(seg["origin"].split()[2], "13")
+            self.assertAlmostEqual(float(seg["EndV"])-float(seg["StartV"]),
+                                   math.dist(path[i][:2], path[i+1][:2])/95, places=4)
+
+    def test_reject_backwards_or_oversize_overlay(self):
+        m = District()
+        g = Ground(m, range(0, 1056, 16), (-48, 48),
+                   lambda x, y: (x, y, 0), field, power=2)
+        a, b, c = (2, 0, 0, -16), (1022, 0, 0, -16), (1037, 0, 0, -16)
+        for line, repeat in (([a], 1), ([a, b], 0), ([b, a], 1), ([a, c], 1)):
+            with self.assertRaises(ValueError):
+                g.wear(m, line, "overlays/road_dirt_01b", advance=repeat)
+        self.assertEqual(m.entities, [])
+        g.wear(m, [a, b], "overlays/road_dirt_01b")
+        self.assertEqual(len(re.search(r'"sides" "([^"]+)"', m.entities[0])[1].split()), 64)
+
     def test_preview_bakes_all_luxels_on_displacement_edges(self):
         from build_campaign import light_options
         m = District()

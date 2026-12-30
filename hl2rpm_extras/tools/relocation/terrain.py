@@ -86,6 +86,7 @@ class Ground:
             if not all(a < b for a, b in zip(marks, marks[1:])):
                 raise ValueError("Unordered survey marks")
         self.faces = defaultdict(list)
+        self.sheets = []
         self.count = 0
         self.min_z, self.max_z = math.inf, -math.inf
         seen = {}
@@ -122,9 +123,54 @@ class Ground:
                         raise ValueError(f"Terrain fold at {tri}")
                     self._index(tri)
                 info = displacement(power, (l, t, base), grid)
+                ids = []
                 m.solids.append(m.brush((l, t, base-8), (r, u, base), sides(top=mat),
-                                        lm, top_blocks=[info]))
+                                        lm, top_blocks=[info], side_ids=ids))
+                xs, ys, _ = zip(*(pt for row in grid for pt, _, _ in row))
+                self.sheets.append((ids[0], min(xs), min(ys), max(xs), max(ys)))
                 self.count += 1
+
+    def wear(self, m, sections, material, *, advance=300, fade=4160):
+        """Project a wheel track between surveyed cross sections.
+
+        Each mark is (world x, y, right X, right Y). The last two values
+        are a vector to the right-hand edge. Keep both ends of every seam
+        on the same world points and carry V over the join. Use actual
+        displaced bounds rather than the footprint of the flat solids.
+        """
+        if advance <= 0 or len(sections) < 2:
+            raise ValueError("A track requires a positive repeat and two cross sections")
+
+        def edges(mark):
+            x, y, u, v = mark
+            return (x+u, y+v), (x-u, y-v)
+
+        progress = 0
+        for prev, cur in zip(sections, sections[1:]):
+            east, west = edges(prev)
+            end, far = edges(cur)
+            p = east, west, far, end
+            if any(footprint(p[k-2], p[k-1], p[k]) >= -.1 for k in range(4)):
+                raise ValueError(f"Twisted track near {prev}")
+            # Integer origins keep the relative coords of a shared
+            # corner precise, even on the far side of a large map.
+            x, y = (round((a+b)*.5) for a,b in zip(prev[:2], cur[:2]))
+            at = self.point(x, y, 3)
+            xs, ys = zip(*p)
+            faces = [i for i,l,b,r,t in self.sheets if
+                     r >= min(xs) and t >= min(ys) and l <= max(xs) and b <= max(ys)]
+            if not 1 <= len(faces) <= 64:
+                raise ValueError(f"Split the overlay at {at} ({len(faces)} faces)")
+            m.materials.add(material)
+            repeat = math.dist(prev[:2], cur[:2])/advance
+            v0 = progress % 1
+            m.entity("info_overlay", at, material=material,
+                     sides=" ".join(map(str,faces)), RenderOrder=0, fademindist=fade,
+                     fademaxdist=round(fade*1.21), StartU=0, EndU=1,
+                     StartV=scalar(v0), EndV=scalar(v0+repeat),
+                     BasisNormal="0 0 1", BasisU="1 0 0", BasisV="0 1 0",
+                     BasisOrigin=vec(at), **{f"uv{j}": vec((u-x,v-y,0)) for j,(u,v) in enumerate(p)})
+            progress += repeat
 
     def _index(self, tri):
         xx, yy, _ = zip(*tri)
