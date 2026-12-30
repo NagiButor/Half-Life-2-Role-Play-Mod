@@ -1,0 +1,9 @@
+# d1_trainstation_03, 12 seconds per step, --frames. Keep the cost of
+# diagnostic modes and image writes out of the timing comparison.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 0; jpeg_quality 99; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 14.63; sv_weather partlycloudy 0; r_weather_cloud_wind_scale 0; cl_weather_set_wetness 0 0; setpos -5104 -4480 130; setang -7 -88 0; r_deferred_material_info plasterwall012a; cl_weather_tour_spin_speed 37; cl_weather_tour_spin_pitch 9
+shot|setang -7 -88 0; echo BENCH_pillarNormal
+shot|setang -3 -48 0; echo BENCH_pillarTurn
+shot,spin|setang -7 -88 0; echo BENCH_stairsSpin
+shot|setang -7 -88 0; echo BENCH_pillarBack
+shot|setpos -4941 -4642 259; setang 2 180 0; echo BENCH_gallery
+shot,spin|setpos -4704 -4782 259; setang 2 25 0; echo BENCH_gallerySpin
