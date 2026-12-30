@@ -1,0 +1,12 @@
+# d1_trainstation_02. Sun after rain. Same point, sky, waterline and exposure.
+# Both material channels and the rendered road are checked. An empty or
+# fully opaque puddle mask must not pass simply by having no sharp edge.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 100; jpeg_quality 99; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; sv_timecycle_set_time 12.45; sv_weather clear 0; r_weather_cloud_wind_scale 0; r_weather_puddles 1; r_weather_puddle_planar 1; r_weather_puddle_reuse 0; cl_weather_set_wetness 1 1; setpos -2359 -4794 -3.5; setang 12 -45 0
+shot|setang 12 -45 0; r_deferred_surface_debug 0; r_weather_puddle_planar 1; cl_weather_set_wetness 1 1; echo BENCH_stoneWet
+shot|setang 12 -45 0; r_deferred_surface_debug 0; r_weather_puddle_planar 0; cl_weather_set_wetness 1 1; echo BENCH_stoneFlat
+shot|setang 12 -45 0; r_deferred_surface_debug 0; r_weather_puddle_planar 1; cl_weather_set_wetness 1 1; echo BENCH_stoneBack
+shot|setang 12 -45 0; r_deferred_surface_debug 5; r_weather_puddle_planar 1; cl_weather_set_wetness 1 1; echo BENCH_stoneWater
+shot|setang 12 -45 0; r_deferred_surface_debug 3; r_weather_puddle_planar 1; cl_weather_set_wetness 1 1; echo BENCH_stoneRough
+shot|setang 12 -45 0; r_deferred_surface_debug 5; r_weather_puddle_planar 1; cl_weather_set_wetness 1 .56; echo BENCH_stoneHalf
+shot|setang 12 -45 0; r_deferred_surface_debug 5; r_weather_puddle_planar 1; cl_weather_set_wetness 1 0; echo BENCH_stoneFilm
+shot|setang 12 -45 0; r_deferred_surface_debug 0; r_weather_puddle_planar 1; cl_weather_set_wetness 0 0; echo BENCH_stoneDry

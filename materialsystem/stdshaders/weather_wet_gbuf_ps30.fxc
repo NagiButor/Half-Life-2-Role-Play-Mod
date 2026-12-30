@@ -127,7 +127,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( 0.035f, 0.04f, 0.055f, 1 );
 	if ( g_Surface.x < 1.5f ) return float4( albedo.rgb, 1 );
 	if ( g_Surface.x < 2.5f ) return float4( n * 0.5f + 0.5f, 1 );
-	if ( g_Surface.x < 3.5f ) return float4( material.r, max( packedN.b, 0.04f ), GBufferAO( packedN.a, albedo.a, material.b ), 1 );
+	if ( g_Surface.x < 3.5f ) return float4( material.r, SurfaceRoughness( packedN.b ), GBufferAO( packedN.a, albedo.a, material.b ), 1 );
 	if ( g_Surface.x < 4.5f )
 	{
 		// Projected rain visibility, independent of the material and wetness.
@@ -137,7 +137,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	if ( g_Surface.x < 5.5f )
 	{
 		const bool blocked = IsGBufferNoPuddle( packedN.a ) || model != SHADINGMODEL_DEFAULT || material.r >= 0.25f;
-		const float pool = saturate( ( 10.0f - packedN.b * 255.0f ) / 7.0f ) * smoothstep( 0.94f, 0.98f, n.z );
+		const float pool = RainPoolCoverage( packedN.b ) * smoothstep( 0.94f, 0.98f, n.z );
 		const float level = 1.0f - smoothstep( 2.5f, 6.5f, abs( world.z - g_Surface.y ) );
 		return blocked ? float4( 0.03f, 0.06f, 0.21f, 1 ) :
 			float4( pool * level * g_Surface.z, pool, 0, 1 );
@@ -226,7 +226,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float2 fineUV = float2( p.x * 2.8f - p.y * 1.9f, p.x * 1.9f + p.y * 2.8f );
 		const float rim = tex2Dlod( sWeatherMap, float4( fineUV + 0.17f, 0, 0 ) ).a;
 		const float level = 0.625f - 0.135f * fill;
-		const float softness = lerp( 0.072f, 0.145f, unresolved );
+		const float softness = lerp( 0.115f, 0.162f, unresolved );
 		const float water = basin * 0.14f + pool * 0.66f + lerp( rim, 0.5f, unresolved ) * 0.20f;
 		// A pool recedes into its low points at the edge of cover. Moving
 		// the fill threshold instead of clipping the pool leaves broken,
@@ -237,7 +237,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			float support = BasinSupport( worldPos, 7.0f + 19.0f * rim, ( pool - 0.48f ) * 1.70f );
 			float drained = saturate( ( 1.0f - support ) * 1.68f + 0.70f * slope );
 			float edge = level + 0.22f * drained + ( 1.0f - exposure ) * 0.126f;
-			puddle = smoothstep( edge, edge + softness, water ) * ( 1.0f - drained * ( 0.44f + 0.56f * drained ) )
+			puddle = saturate( ( water - edge ) / softness ) * ( 1.0f - drained * ( 0.44f + 0.56f * drained ) )
 				* smoothstep( 0.987f, 0.998f, vecFaceN.z ) * smoothstep( 0.22f, 0.92f, exposure )
 				* smoothstep( 0.06f, 0.57f, fill ) * ( 1.0f - unresolved * 0.79f )
 				* ( 1.0f - smoothstep( 950.0f, 1500.0f, depth ) );
@@ -262,7 +262,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float absorb = bNoPuddle ? flPorosity * saturate( ( origRough - 0.55f ) * 4.0f ) : 0.0f;
 	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet ) * ( 1.0f - flMetalness * 0.65f )
 		* ( 1.0f - 0.88f * absorb );
-	const float flBumpDamp = flWetSmooth * flPorosity * 0.45f * smoothstep( 0.35f, 0.75f, dot( N, vecFaceN ) );
+	const float flBumpDamp = flWetSmooth * flPorosity * 0.32f * smoothstep( 0.35f, 0.75f, dot( N, vecFaceN ) );
 	float3 Nw = normalize( lerp( N, vecFaceN, flBumpDamp ) );
 
 	// Normal flattening & lively raindrop concentric ripples in standing puddles (faded smoothly with distance to prevent aliasing)
@@ -275,18 +275,19 @@ float4 main( const PS_INPUT In ) : COLOR
 		if ( g_vecRain.x > 0.02f && flRippleDistFade > 0.01f )
 			up = RippleNormal( ( worldPos.xy + g_vecCellOrigin ) / 18.0f, g_vecRain.w, 0.078f * g_vecRain.x * flRippleDistFade,
 				1.0f - smoothstep( 100.0f, 245.0f, depth ) );
-		Nw = normalize( lerp( Nw, up, flPuddlePool ) );
+		Nw = normalize( lerp( Nw, up, smoothstep( 0.0f, 0.91f, puddle ) ) );
 	}
 
-	const float flMinWetRough = ( iShadingModel == SHADINGMODEL_CLOTH ) ? 0.65f : lerp( 0.25f, 0.36f, flPorosity );
+	const float flMinWetRough = ( iShadingModel == SHADINGMODEL_CLOTH ) ? 0.65f : lerp( 0.25f, 0.445f, flPorosity );
 	float newRough = lerp( origRough, min( origRough, flMinWetRough ), flWetSmooth * 0.78f );
 	// The original roughness already includes the dry normal variance.
 	// Flattening can only lower that variance. Filtering it a second time
 	// made a faint drizzle abruptly turn everything chalky. Reserve codes
 	// below the dry minimum (10/255) for actual pooled water.
-	newRough = lerp( newRough, 0.04f, flPuddlePool );
-	const float tag = saturate( ( flPuddlePool - 0.91f ) / 0.09f );
-	newRough = lerp( max( newRough, 0.04f ), 3.0f / 255.0f, tag );
+	const float edge = 0.235f;
+	const float film = lerp( newRough, WATER_EDGE_ROUGHNESS, smoothstep( 0.0f, edge, puddle ) );
+	const float coverage = smoothstep( edge, 0.99f, puddle );
+	newRough = ( puddle > edge ) ? ( WATER_LAST_CODE / 255.0f ) * ( 1.0f - coverage ) : film;
 
 	return float4( EncodeOctNormal( Nw ), newRough, flSrgbDarken );
 

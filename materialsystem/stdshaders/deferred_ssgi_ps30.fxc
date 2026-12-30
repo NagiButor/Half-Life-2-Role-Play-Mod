@@ -429,7 +429,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		clip( -1 );
 
 	const float3 N = DecodeOctNormal( nCtrl.rg );
-	const float flRough = clamp( nCtrl.b, 0.04f, 1.0f );
+	const float flRough = SurfaceRoughness( nCtrl.b );
 
 	// 4-tap depth+normal+spatial bilinear upsample from Quarter-Res denoised SSGI (with flat-region HW bilinear fast path!)
 	const float2 hTex = g_vecGI2.xy;

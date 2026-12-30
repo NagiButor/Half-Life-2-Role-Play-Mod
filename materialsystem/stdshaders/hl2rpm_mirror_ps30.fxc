@@ -267,7 +267,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Trace ALL non-planar reflective pixels (0 .. flMaxTier2): < flMinTier2 uses 0 cone jitter (sharp Tier-1 via sSSRRaw!),
 	// >= flMinTier2 adds roughness-scaled GGX jitter (denoised by PASS=1 into sSSRBlur). Keeps PASS=2 <= r19 on GM107!
 	const float4 vecNormalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
-	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
+	const float flRough = SurfaceRoughness( vecNormalCtrl.b );
 	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
 	const float flMaxTier2 = min( g_vecSSR.z, 0.22f );
 	if ( flRough >= flMaxTier2 )
@@ -285,8 +285,8 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	const float3 worldPos = g_vecViewOrigin + In.vecWorldRay * depth;
-	// Ground pixels >=90% covered by Planar Puddle reflection (incl. gentle raindrop ripples) skip Half-Res SSR
-	if ( g_vecPuddlePlanar.y >= 0.95f && !IsGBufferNoPuddle( vecNormalCtrl.a ) && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && vecNormalCtrl.b <= ( 3.5f / 255.0f ) && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
+	// Ground pixels fully covered by Planar Puddle reflection (incl. gentle raindrop ripples) skip Half-Res SSR
+	if ( g_vecPuddlePlanar.y >= 0.95f && !IsGBufferNoPuddle( vecNormalCtrl.a ) && iShadingModel == SHADINGMODEL_DEFAULT && N.z > 0.955f && vecNormalCtrl.b <= ( 0.5f / 255.0f ) && abs( worldPos.z - g_vecPuddlePlanar.x ) < 2.8f )
 		clip( -1 );
 
 	const float3 V = normalize( -In.vecWorldRay );
@@ -315,7 +315,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float4 hNormCtrl = tex2Dlod( sNormals, float4( hitUV, 0.0f, 0.0f ) );
 		const float3 hN = DecodeOctNormal( hNormCtrl.rg );
-		const float hRough = clamp( hNormCtrl.b, 0.04f, 1.0f );
+		const float hRough = SurfaceRoughness( hNormCtrl.b );
 		const float4 hAlb = tex2Dlod( sAlbedo, float4( hitUV, 0.0f, 0.0f ) );
 		const float4 hMat = tex2Dlod( sMaterial, float4( hitUV, 0.0f, 0.0f ) );
 		const float3 hF0 = lerp( ( hMat.g * 0.08f ).xxx, hAlb.rgb, hMat.r );
@@ -375,7 +375,7 @@ float4 main( const PS_INPUT In ) : COLOR
 {
 	// Client fast-clears _rt_hl2rpm_ssr_blur to (0,0,0,0) -> clip(-1) skips FP16 ROP writes on ~98% matte pixels!
 	const float4 normalCtrl = tex2Dlod( sNormals, float4( In.vTexCoord, 0.0f, 0.0f ) );
-	const float flRough = clamp( normalCtrl.b, 0.04f, 1.0f );
+	const float flRough = SurfaceRoughness( normalCtrl.b );
 	const float flMinTier2 = max( g_vecSSR.y - 0.04f, 0.06f );
 	const float flMaxTier2 = min( g_vecSSR.z, 0.22f );
 	if ( flRough < flMinTier2 || flRough >= flMaxTier2 )
@@ -415,7 +415,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 		const float dN = tex2Dlod( sDepthMip, float4( clamp( uvN * g_vecMip1SB.xy + g_vecMip1SB.zw, g_vecMip1Lim.xy, g_vecMip1Lim.zw ), 0.0f, 0.0f ) ).x;
 		const float4 nCtrlN = tex2Dlod( sNormals, float4( uvN, 0.0f, 0.0f ) );
-		const float rN = clamp( nCtrlN.b, 0.04f, 1.0f );
+		const float rN = SurfaceRoughness( nCtrlN.b );
 		if ( dN > 2.5f && rN >= flMinTier2 && rN < flMaxTier2 )
 		{
 			const float3 nN = DecodeOctNormal( nCtrlN.rg );
@@ -491,7 +491,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 N = DecodeOctNormal( vecNormalCtrl.rg );
 	// Wet micro-bump damping & Specular AA already execute in weather_wet_gbuf_ps30; keeping PASS=2 free of
 	// pre-clip ddx/ddy gradients preserves full GM107 warp occupancy (<= r20).
-	const float flRough = clamp( vecNormalCtrl.b, 0.04f, 1.0f );
+	const float flRough = SurfaceRoughness( vecNormalCtrl.b );
 
 	const float4 gbufA = tex2Dlod( sAlbedo, float4( In.vTexCoord, 0.0f, 0.0f ) ); // Linear Albedo + Material AO
 	const float3 flAlbedo = gbufA.rgb;
@@ -503,10 +503,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	// The water film stays on the surface when the dominant plane changes
 	// or when planar reflections are disabled on lower-end hardware.
 	// Standing water puddles use physically plausible water reflectance (IOR 1.33 -> F0 = 0.02..0.03)
-	// Codes 3..9 are emitted only by WEATHER_WET_GBUF. Polished indoor
+	// Codes 0..9 are emitted only by WEATHER_WET_GBUF. Polished indoor
 	// floors must never pick up the outdoor planar render target.
 	const float flPuddleMask = ( !bNoPuddle && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.25f )
-		? saturate( ( 10.0f - vecNormalCtrl.b * 255.0f ) / 7.0f ) * smoothstep( 0.94f, 0.98f, N.z )
+		? RainPoolCoverage( vecNormalCtrl.b ) * smoothstep( 0.94f, 0.98f, N.z )
 		: 0.0f;
 	const float flDielectricF0 = lerp( flBaseF0, 0.022f, flPuddleMask );
 

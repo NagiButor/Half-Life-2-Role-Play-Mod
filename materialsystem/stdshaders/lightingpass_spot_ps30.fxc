@@ -279,7 +279,7 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float4 gbufN = tex2D( sNormals, vecTexcoords );
 	const float3 flNormal = DecodeOctNormal( gbufN.rg );
-	const float flRoughness = clamp( gbufN.b, 0.04f, 1.0f );
+	const float flRoughness = SurfaceRoughness( gbufN.b );
 	int iShadingModel;
 	bool bHalfLambert, bLocalBody, bSkybox;
 	UnpackGBufferMeta( gbufN.a, iShadingModel, bHalfLambert, bLocalBody, bSkybox );

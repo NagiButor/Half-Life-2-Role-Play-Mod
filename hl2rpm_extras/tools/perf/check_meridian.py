@@ -1362,6 +1362,56 @@ def check_hands(log):
     return dict(suit_samples=len(names), weapon="weapon_pistol")
 
 
+def measure_cobbles(images):
+    """Scan the street below the shield. Use actual 8-bit G-buffer diagnostics."""
+    from PIL import ImageChops
+
+    w, h = images["stoneWet"].size
+    require((w, h) == (1280, 720), "Use 1280x720 for cobble rim gradients")
+    crop = (140, 435, 1140, 704)
+    def channel(key):
+        return images["stone"+key].crop(crop).getchannel("G")
+
+    mask = channel("Water")
+    rough = channel("Rough")
+    planes = {k: images["stone"+k].crop(crop).convert("L") for k in ("Flat", "Back", "Wet")}
+    delta = ImageChops.difference(planes["Back"], planes["Flat"])
+    drift = ImageChops.difference(planes["Back"], planes["Wet"])
+    n = mask.width * mask.height
+    def pct(k):
+        return round(100 * k / n, 3)
+
+    def average(image, lo, hi):
+        keys = mask.point(lambda v: 255 if lo <= v <= hi else 0)
+        hist = image.histogram(keys)
+        return round(sum(i*c for i,c in enumerate(hist))/max(1, sum(hist)), 2)
+
+    jumps = 0
+    for x, y in ((1, 0), (0, 1)):
+        a = mask.crop((x, y, mask.width, mask.height))
+        b = mask.crop((0, 0, mask.width-x, mask.height-y))
+        jumps += sum(ImageChops.difference(a, b).histogram()[154:])
+    hist = mask.histogram()
+    return dict(pool=pct(sum(hist[192:])), rim=pct(sum(hist[28:227])), jumps=jumps,
+                half=pct(sum(channel("Half").histogram()[192:])),
+                film=pct(sum(channel("Film").histogram()[192:])),
+                edge_roughness=average(rough, 66, 178), pool_roughness=average(rough, 246, 255),
+                reflection=average(delta, 230, 255), outside=average(delta, 0, 7),
+                repeat=average(drift, 230, 255))
+
+
+def verify_cobbles(m):
+    require(12 < m["pool"] < 64 and 1 < m["half"] < m["pool"]-2,
+            f"Missing or saturated waterline: {m}")
+    require(m["film"] < .5, "Wet cobbles acquired standing water with zero fill")
+    require(m["rim"] > 6 and m["jumps"] < 360, f"Hard cut between water and pavement: {m}")
+    require(m["pool_roughness"] + 13 < m["edge_roughness"] < 106,
+            f"Shallow water reflects as a polished mirror: {m}")
+    require(m["reflection"] > 8 and max(m["outside"], m["repeat"]) < m["reflection"] * .55,
+            f"Unstable or missing planar contribution: {m}")
+    return m
+
+
 def measure_checkpoint(image):
     from PIL import ImageStat
 
@@ -1465,6 +1515,7 @@ def check(folder):
         fixture = {'booth23clearref': 'meridian_shelter.txt',
                    'basenight': 'meridian_clock_cut.txt',
                    'portalRain': 'meridian_checkpoint.txt',
+                   'stoneWet': 'meridian_cobbles.txt',
                    'rain': 'meridian_station_windows.txt',
                    'lampMean': 'meridian_meter.txt',
                    'skyNight': 'meridian_station_gi.txt',
@@ -1541,7 +1592,7 @@ def check(folder):
                 values[label] = measure_shelter(image, label)
             elif clock_cut:
                 values[label] = measure_clock_cut(image)
-            elif cavity or wire or steps_map or panels or rooms:
+            elif cavity or wire or steps_map or panels or rooms or fixture == 'meridian_cobbles.txt':
                 values[label] = image
             elif inspect_images:
                 values[label] = image.resize((512, 288), Image.Resampling.BILINEAR)
@@ -1608,6 +1659,8 @@ def check(folder):
         return dict(map=level, **verify_corridor(measure_corridor(values)))
     if ravenholm:
         return dict(map=level, **verify_ravenholm(measure_ravenholm(values), log))
+    if fixture == 'meridian_cobbles.txt':
+        return dict(map=level, **verify_cobbles(measure_cobbles(values)))
     if fixture == 'meridian_checkpoint.txt':
         samples = {k: measure_checkpoint(im) for k, im in values.items()}
         return dict(map=level, **verify_checkpoint(samples))

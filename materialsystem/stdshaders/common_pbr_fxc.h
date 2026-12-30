@@ -75,6 +75,25 @@ float3 UnpackBakedColor( float alpha )
 	return float3( rb.x, g, rb.y );
 }
 
+// RT2.b is a perceptual roughness byte. Before rain all materials
+// start at 10 (0.04). Codes 9..0 represent the wet meniscus through
+// to full water. Both reflection coverage and the specular lobe must
+// cross the same interval. Clamping every intermediate code to 0.04
+// reflects sharp sky even where the planar view has almost no weight.
+static const float WATER_EDGE_ROUGHNESS = 0.31f;
+static const float WATER_LAST_CODE = 9.0f;
+
+float RainPoolCoverage( float b )
+{
+	return saturate( 1.0f - b * ( 255.0f / WATER_LAST_CODE ) );
+}
+
+float SurfaceRoughness( float b )
+{
+	const float water = 0.04f + b * ( ( WATER_EDGE_ROUGHNESS - 0.04f ) * 255.0f / WATER_LAST_CODE );
+	return ( b < ( WATER_LAST_CODE + 0.5f ) / 255.0f ) ? water : max( b, 0.04f );
+}
+
 float PackGBufferMetaEx( int iShadingModel, bool bHalfLambert, bool bLocalBody, bool bSkybox3D, bool bNoPuddle )
 {
 	float v = (float)iShadingModel

@@ -1600,7 +1600,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float4 flNormalCtrl2 = flNormalCtrl;
 #endif
 	const float3 flNormal = DecodeOctNormal( flNormalCtrl2.rg );
-	const float flRoughness = clamp( flNormalCtrl2.b, 0.04f, 1.0f );
+	const float flRoughness = SurfaceRoughness( flNormalCtrl2.b );
 	int iShadingModel;
 	bool half_lambert, bBody, bSkybox;
 	UnpackLightMeta( flNormalCtrl2.a, iShadingModel, half_lambert, bBody, bSkybox );
@@ -2119,7 +2119,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float occ = specAO * guard;
 		float3 response = F_env * energyComp;
 		const float pool = ( !IsGBufferNoPuddle( flNormalCtrl2.a ) && iShadingModel == SHADINGMODEL_DEFAULT && flMetalness < 0.25f )
-			? saturate( ( 10.0f - flNormalCtrl2.b * 255.0f ) / 7.0f ) * smoothstep( 0.94f, 0.98f, flNormal.z ) : 0.0f;
+			? RainPoolCoverage( flNormalCtrl2.b ) * smoothstep( 0.94f, 0.98f, flNormal.z ) : 0.0f;
 		[branch] if ( pool > 0.0f || iShadingModel == SHADINGMODEL_GLASS_FACADE )
 		{
 			float base = iShadingModel == SHADINGMODEL_GLASS_FACADE ? g_IBLScale.y : lerp( flDielectricF0, 0.022f, pool );
