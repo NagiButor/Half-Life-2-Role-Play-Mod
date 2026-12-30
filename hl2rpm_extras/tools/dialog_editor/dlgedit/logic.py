@@ -697,7 +697,11 @@ def run_actions(actions, s, project=None, self_npc=""):
                 due = now - now % 1440 + min(1439, int(hour * 60 + .5))
                 s.vars[name] = due if due > now else due + 1440
         elif t == "var":
-            cur = s.vars.get(a.get("name"), 0)
+            name = a.get("name") or ""
+            if name.lower().startswith("trust.") and name[6:].lower() in (k.lower() for k in s.dead):
+                lines[-1] += " (персонаж погиб, доверие без изменений)"
+                continue
+            cur = s.vars.get(name, 0)
             val = int(a.get("value", 0) or 0)
             s.vars[a.get("name")] = {"set": val, "add": cur + val, "sub": cur - val}.get(a.get("op", "set"), val)
         elif t == "quest_start":

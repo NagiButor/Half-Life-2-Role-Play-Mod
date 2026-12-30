@@ -1317,6 +1317,12 @@ static KeyValues *ActorVitals( const RPMNPCDef_t *def )
 		RPMState::Section( "actor_vitals" )->FindKey( def->targetname.Get() ) : NULL;
 }
 
+bool RPMWorld::IsRecordedDead( const char *id )
+{
+	KeyValues *v = id && *id ? ActorVitals( FindNPCDef( id ) ) : NULL;
+	return v && v->GetBool( "dead" );
+}
+
 static void ApplyVitals( CBaseEntity *actor, KeyValues *v )
 {
 	if ( !v || !actor->IsAlive() || v->GetBool( "dead" ) )

@@ -187,6 +187,7 @@ namespace RPMWorld
 	void	ReapplyPlayerRelationsOnRestore();
 	void	RememberTravellers();
 	void	NoteActorDeath( CBaseEntity *actor );
+	bool	IsRecordedDead( const char *id );
 	void	ReconcileTravellers( CBasePlayer *player );
 
 	// world clock (env_timecycle or the world clock of maps without it)

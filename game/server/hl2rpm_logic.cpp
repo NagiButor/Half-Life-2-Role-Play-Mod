@@ -699,13 +699,22 @@ namespace RPMLogic
 		}
 		else if ( !Q_stricmp( type, "var" ) )
 		{
+			// A later filing on another BSP can settle the quest, but cannot
+			// change a dead witness's opinion. Absence alone proves nothing.
+			const char *name = a->GetString( "name" );
+			if ( !Q_strnicmp( name, "trust.", 6 ) && RPMWorld::IsRecordedDead( name + 6 ) )
+			{
+				if ( rpm_logic_debug.GetBool() )
+					Msg( "[logic] retained %s after death\n", name );
+				return;
+			}
 			const char *op = a->GetString( "op", "set" );
-			int v = a->GetInt( "value" ), cur = RPMState::GetVar( a->GetString( "name" ) );
+			int v = a->GetInt( "value" ), cur = RPMState::GetVar( name );
 			if ( !Q_stricmp( op, "add" ) || !Q_strcmp( op, "+" ) )
 				v = cur + v;
 			else if ( !Q_stricmp( op, "sub" ) || !Q_strcmp( op, "-" ) )
 				v = cur - v;
-			RPMState::SetVar( a->GetString( "name" ), v );
+			RPMState::SetVar( name, v );
 		}
 		else if ( !Q_stricmp( type, "quest_start" ) )
 			QuestSystem().GrantQuest( pPlayer, pszQuest );

@@ -34,6 +34,18 @@ class FactionReputation(unittest.TestCase):
         self.assertEqual(state.rep, 0)
 
 
+class LastingTrust(unittest.TestCase):
+    def test_only_a_recorded_death_freezes_personal_standing(self):
+        s = logic.SimState()
+        s.dead.add("clerk")
+        s.vars["trust.clerk"] = -75
+        s.map = "adjoining_ward"
+        changes = [dict(type="var", name=k, op="add", value=20)
+                   for k in ("trust.clerk", "trust.away", "trust.Clerk", "tally.clerk")]
+        logic.run_actions(changes, s)
+        self.assertEqual(s.vars, {"trust.clerk": -75, "trust.away": 20, "tally.clerk": 20})
+
+
 class ReturnedContainers(unittest.TestCase):
     def setUp(self):
         from dlgedit.rpgdata import ItemDef
