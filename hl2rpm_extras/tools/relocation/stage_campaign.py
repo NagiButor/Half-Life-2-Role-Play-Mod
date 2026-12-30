@@ -18,6 +18,7 @@ import sys
 import mess_tin
 from build_campaign import MAPS
 from doorways import atlas
+from street_routes import check_crossings
 from light_campaign import Map, meridian, sha
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dialog_editor"))
@@ -180,12 +181,17 @@ def check_routes(maps, catalog):
                 fields.extend([("dx", str(dx)), ("dy", str(dy))])
                 if list(row.blocks()) or sorted((r.name, r.value) for r in row.values()) != sorted(fields):
                     raise ValueError(f"Stale service {row.name} on {name}")
-        # The tNN street connections are reserved on the district plan.
-        # Only d_ links are usable by players in the current campaign.
-        expected = sorted((r["landmark"], r["to"]) for r in cell["links"] if r["id"].startswith("d_"))
-        found = sorted((r.name, r.value) for r in links[0].values() if r.name.lower().startswith("rpm_d_"))
+        # Include an outdoor street when both of its banks ship. Future
+        # streets can stay reserved in the geographic catalogue, but may
+        # never replace either direction of an existing walking route.
+        streets = {r["landmark"] for r in cell["links"]
+                   if r["id"].startswith("t") and r["to"] in maps}
+        expected = sorted((r["landmark"], r["to"]) for r in cell["links"]
+                          if r["id"].startswith("d_") or r["landmark"] in streets)
+        found = sorted((r.name, r.value) for r in links[0].values()
+                       if r.name.lower().startswith("rpm_d_") or r.name.lower() in streets)
         if found != expected or any(target not in maps for _, target in expected):
-            raise ValueError(f"Stale or incomplete door links for {name}")
+            raise ValueError(f"Stale or incomplete route links for {name}")
 
 
 def collect(stage, story, compiled, lit):
@@ -220,6 +226,7 @@ def collect(stage, story, compiled, lit):
     check_routes(maps, cells)
     for name in sorted(maps):
         files.update(campaign_map(name, compiled, lit))
+    check_crossings({k: files[Path("maps") / (k+".bsp")] for k in maps}, atlas())
     files[Path("cfg/meridian_960m.cfg")] = meridian.HERE / "meridian_960m.cfg"
     return files
 

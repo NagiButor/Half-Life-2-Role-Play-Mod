@@ -193,6 +193,43 @@ class PlaythroughTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_routes(maps, broken)
 
+    def test_freight_cut_cannot_ship_with_one_way_or_redirected_landmarks(self):
+        maps = set(make_project(Path("hl2rpm")).maps)
+        catalog = manifest(atlas(), False)
+        check_routes(maps, catalog)
+        for destination in ("c27_road", "c27_industrial"):
+            entry = f'"rpm_t12" "{destination}"'
+            self.assertEqual(catalog.count(entry), 1)
+            with self.assertRaisesRegex(ValueError, destination):
+                check_routes(maps - {destination}, catalog)
+            for replacement in ("", entry+"\n"+entry, '"rpm_t12" "c27_station"'):
+                with self.assertRaises(ValueError):
+                    check_routes(maps, catalog.replace(entry, replacement))
+
+    def test_actual_outdoor_bsp_needs_both_touch_brushes_and_level_anchors(self):
+        from copy import deepcopy
+        from street_routes import validate_streets
+        banks = {}
+        for name,other,x in (("industrial","road",11547),("road","industrial",-14698)):
+            banks["c27_"+name] = {"rpm_t12": {
+                "trigger_changelevel": {"map": "c27_"+other, "model": "*14"},
+                "trigger_transition": {"model": "*13"},
+                "info_landmark": {"origin": f"{x} 4987 112"},
+            }}
+        validate_streets(banks, atlas())
+        with self.assertRaisesRegex(ValueError, "Unpaired"):
+            validate_streets({"c27_road": banks["c27_road"]}, atlas())
+        for key, what in (("info_landmark", {"origin":"11547 4987 111"}),
+                          ("info_landmark", {"origin":"11543 4987 112"}),
+                          ("info_landmark", {"origin":"11547 4987 nan"}),
+                          ("trigger_transition", {"model":"*14"}),
+                          ("trigger_changelevel", {"map":"c27_pump"}),
+                          ("trigger_changelevel", {"spawnflags":"2"})):
+            broken = deepcopy(banks)
+            broken["c27_industrial"]["rpm_t12"][key].update(what)
+            with self.assertRaises(ValueError):
+                validate_streets(broken, atlas())
+
     def test_only_complete_deferred_bakes_enable_timed_probes(self):
         base = (b"// r_deferred_pcc 1\r\nr_deferred_pcc_debug 0\r\n"
                 b"r_deferred_pcc 1 // local\r\nr_deferred_ibl_local_cubemap 1\r\n")

@@ -511,6 +511,11 @@ class Transfer(unittest.TestCase):
         self.assertEqual(place(west.LANDING, 990, 240, 5), "Canteen")
         self.assertEqual(place(west.NINE, 440, 0, -48), "Canal bridge")
         self.assertEqual(place(west.NINE, 440, 0, -264), "Canal Nine")
+        self.assertEqual(place(west.ROAD, -14777, 4987, 96), "Freight underpass")
+        self.assertEqual(place(west.ROAD, -147, 4147, 57), "Works junction")
+        self.assertEqual(place(west.ROAD, 510, -11520, 64), "East checkpoint")
+        self.assertEqual(place(west.ROAD, -4100, -1330, 7), "Drainage walk")
+        self.assertEqual(place(west.ROAD, 975, 9560, 361), "East road")
 
     def test_bunk_stub_unlock_and_return(self):
         self.test_accept_one_bunk_and_one_meal()

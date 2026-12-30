@@ -23,6 +23,7 @@ PUMP = "c27_pump"
 DISPATCH = "c27_dispatch"
 CHEMIST = "c27_chemist"
 INDUSTRIAL = "c27_industrial"
+ROAD = "c27_road"
 WASH = "c27_wash"
 LIDA = "c27_lida"
 BARTA = "c27_barta"
@@ -1882,6 +1883,14 @@ def districts(p):
         (INDUSTRIAL, 47, "gf_line", "Power line", (6572, -1477, -204), [7352, 3808, 843]),
         (INDUSTRIAL, 48, "gf_road", "Old coke road", (6790, 2117, -415), [8540, 13344, 1456]),
         (INDUSTRIAL, 49, "gw_yard", "Municipal gasworks", (0, 0, -512), [5408, 5010, 2056]),
+        (ROAD, 41, "es_cut", "Freight underpass", (-14343, 5272, 52), [2472, 2418, 525]),
+        (ROAD, 42, "es_clear", "Lineman's clearing", (-9614, 4664, 28), [1910, 1856, 730]),
+        (ROAD, 43, "es_fork", "Works junction", (-68, 4210, -151), [1986, 2060, 605]),
+        (ROAD, 44, "es_gate", "East checkpoint", (514, -11936, -52), [3320, 3480, 832]),
+        (ROAD, 45, "es_field", "South meadows", (6400, 4734, -125), [7992, 6210, 1238]),
+        (ROAD, 46, "es_drain", "Drainage walk", (-4656, -2970, -240), [3776, 8690, 1046]),
+        (ROAD, 47, "es_coke", "Freight road", (-6678, 5632, -432), [13246, 5280, 1872]),
+        (ROAD, 49, "es_outer", "East road", (0, 0, -512), [31036, 29236, 2816]),
         (CHEMIST, 42, "rx_sales", "Chemist", (-146, 180, -3), [540, 344, 141]),
         (CHEMIST, 43, "rx_upper", "Rooms above the chemist", (-73, 180, 158), [684, 344, 148]),
         (CHEMIST, 44, "rx_yard", "Boiler yard", (0, -283, -9), [832, 550, 280]),

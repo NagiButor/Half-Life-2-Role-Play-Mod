@@ -25,6 +25,7 @@ from dispatch import dispatch
 from chemist import chemist
 from wash import wash_house
 from gasworks import gasworks
+from east_road import east_road
 
 
 LOCAL_PROPS = (rail_sock, washline, tram412)
@@ -32,7 +33,8 @@ MAPS = {"c27_station": western_station, "c27_luggage": left_luggage,
         "c27_square": station_square, "c27_nine": canal_nine,
         "c27_pump": pumping_station, "c27_landing": landing_c,
         "c27_dispatch": dispatch, "c27_chemist": chemist,
-        "c27_wash": wash_house, "c27_industrial": gasworks}
+        "c27_wash": wash_house, "c27_industrial": gasworks,
+        "c27_road": east_road}
 
 
 def check(stage, stdout):
