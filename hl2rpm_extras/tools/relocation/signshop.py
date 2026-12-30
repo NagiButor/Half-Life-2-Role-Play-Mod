@@ -460,7 +460,19 @@ PATINA = (39, 77, 69)
 IVORY = (218, 207, 169)
 
 
-def impound():
+def seed_tag():
+    img = Image.new("RGB", (256,128), (202,185,143))
+    p = ImageDraw.Draw(img)
+    for n in range(2):
+        x = 18+219*n
+        p.ellipse((x-4,11,x+4,19), fill=(89,77,56))
+        p.line((x-2,12,x+2,14), fill=(163,155,146))
+    inscription(img, (99,13,162,69), "H.", CHARCOAL, "segoeprb.ttf")
+    inscription(img, (22,80,233,108), "Stair C", CHARCOAL, "segoeprb.ttf", gap=10)
+    return img
+
+
+def impound(description="MEDICAL SUPPLIES", number="C - 314"):
     """A duplicate of the inspection docket, fixed to the glass."""
     img = Image.new("RGB", (512, 512), (218, 208, 177))
     dr = ImageDraw.Draw(img)
@@ -468,12 +480,12 @@ def impound():
     dr.rectangle((29, 28, 482, 95), fill=CHARCOAL)
     inscription(img, (59, 45, 453, 76), "DISTRICT 27", CREAM, gap=48)
     inscription(img, (58, 132, 455, 185), "SEIZED", RED, gap=29)
-    inscription(img, (66, 214, 435, 239), "MEDICAL SUPPLIES", CHARCOAL, family="courbd.ttf")
+    inscription(img, (66, 214, 435, 239), description, CHARCOAL, family="courbd.ttf")
     for y in (282, 329, 376):
         dr.line((54, y, 457, y), fill=CHARCOAL, width=1)
     dr.ellipse((290, 312, 446, 452), outline=RED, width=10)
     inscription(img, (321, 356, 416, 403), "03", RED)
-    inscription(img, (55, 422, 240, 450), "C - 314", CHARCOAL, family="courbd.ttf")
+    inscription(img, (55, 422, 240, 450), number, CHARCOAL, family="courbd.ttf")
     return img
 
 
@@ -659,6 +671,8 @@ def designs():
     yield "chemist", chemist_board()
     yield "rx_yard", chemist_deliveries()
     yield "impound", impound()
+    yield "garden_hold", impound("SEED AND PRODUCE", "A - 096")
+    yield "garden_seed", seed_tag()
     yield "one_patient", pointer("ONE AT A TIME")
     yield "volts", pointer("12 V", dark=True)
     yield "rx_rooms", pointer("ROOMS", dark=True)
@@ -686,7 +700,7 @@ def build(game, preview=None):
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
-        paper = key.startswith("entry_")
+        paper = key.startswith(("entry_", "garden_"))
         if not paper:
             panel = aging(panel, key)
         if preview:

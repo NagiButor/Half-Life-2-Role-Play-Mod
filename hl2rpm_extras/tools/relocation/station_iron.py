@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
+COLOUR = {"sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
+          "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
           "armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
           "dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
@@ -1724,6 +1725,112 @@ def pump_lantern(m):
                    (222, 6), (226, 2.7), (252, 1)), IRON, 10)
     else:
         m.turn(c, ((197, 6), (215, 5), (246, 1.4)), IRON, 6)
+
+
+def seed_frame(m):
+    """Dismantled cold frame. Hoops and the old crank remain over one bed.
+
+    The raised soil and barrel have separate collision. There is no sheet
+    between the hoops. The operator winds the mat onto the ridge roller.
+    """
+    q = m.lod
+    m.section("sleepers")
+    for s in (-1, 1):
+        m.beam((-114, s*51, 9), (114, s*51, 9), 5, 17.8, Y, "sleeper", .8)
+        m.beam((s*106, -48.5, 9), (s*106, 48.5, 9), 5, 17.8, X, "sleeper", .65)
+
+    m.section("ribs")
+    for x in (-105, -54, -5, 52, 105):
+        if q == 2 and x in (-54, 52):
+            continue
+        if x != 52:
+            path = [(x, cos(a)*51, 30+sin(a)*43) for a in arc((12, 9, 6)[q], 0, pi)]
+            m.sweep([(x, 51, 16), *path, (x, -51, 16)],
+                    circle(1.2 if not q else 1.6, (6, 4, 4)[q]), X, TIN)
+        elif q < 2:
+            # Damaged end has been tied down to keep it out of the path.
+            m.sweep([(x, -51, 16), (x, -51, 26), (49, -46, 48),
+                     (44, -41, 56), (38, -18, 68), (35, 0, 73)],
+                    circle(1.25, 6 if not q else 4), X, TIN)
+        if q == 0:
+            for s in (-1, 1):
+                m.box((x, s*54, 10), (4, 1.8, 17), IRON)
+                for z in (5, 15):
+                    m.round((x, s*54, z), (x, s*55.7, z), .83, X, TIN, 6)
+    m.section("roller")
+    m.round((-117, 0, 75), (129, 0, 75), 2.1, Y, IRON)
+    m.turn((0, 0, 75), [(-100, 5), (-93, 7), (-42, 6), (64, 8),
+                        (83, 7), (98, 7)], "dressing", (10, 8, 5)[q], axes=(Y, Z, X))
+    if q != 2:
+        for x in (-80, 66):
+            m.round((x-1, 0, 75), (x+1, 0, 75), 8.45, Y, IRON)
+        m.sweep([(128, 0, 75), (129, 3, 75), (129, 5, 73),
+                 (129, 8, 65), (131, 8, 65), (139, 8, 65)], circle(1.45, 5), Y, TIN)
+        m.round((132, 8, 65), (142, 8, 65), 2.1, Y, WOOD)
+
+
+def allotment_eaves(m):
+    """Veranda, downspout and short flue of the railway allotment hut.
+
+    The two 2:3 pitches meet 164 HU above the floor. The original rafters
+    carry the apron roof added over the front stoop. Structural collision
+    is on the two slopes, posts, apron and walls in the map.
+    """
+    q = m.lod
+    m.section("bargeboards")
+    for s in (-1, 1):
+        for x in (-109, 109):
+            m.beam((x, 0, 166), (x, 93*s, 104), 4, 12, X, "joinery", .75)
+            if q == 0:
+                m.beam((x+s*.1, 0, 171), (x+s*.1, 95*s, 107.67), 6.5, 2, X, ZINC)
+            if s == 1 and q != 2:
+                # King post tenoned into the tie, paired braces behind it.
+                m.beam((x, -59, 121), (x, 59, 121), 4.25, 5, X, "joinery")
+                m.box((x, 0, 141), (4.75, 5, 35), "joinery")
+                for r in (-1, 1):
+                    m.beam((x, 0, 142), (x, r*30, 122), 3.5, 4, X, WOOD)
+                if q == 0:
+                    m.turn((x, 0, 102), ((0, 1), (3, 3), (6, 2), (12, 2.5),
+                                        (13, 4), (16, 4), (18, 3)), "joinery", 8)
+        m.beam((-112, 2*s, 171), (112, 2*s, 171), 5.75, 2, Vector((0, s*3, -2)), ZINC)
+    m.section("veranda")
+    m.beam((-106, 131, 89), (106, 131, 89), 6.5, 6, Y, "joinery")
+    for x in (-88, 88):
+        if q == 2:
+            m.box((x, 131, 43), (6, 6, 86), "joinery")
+        else:
+            m.turn((x, 131, 0), ((0, 5), (22, 5), (23, 4.2), (25, 4.8), (26, 4),
+                                 (54, 3), (55, 4), (57, 4), (58, 3), (69, 4), (71, 4.9),
+                                 (86, 4.9)), "joinery", 8 if q == 0 else 4, pi/4)
+            m.beam((x, 131, 66), (x*.73, 131, 87), 3, 5, Y, "joinery", .5)
+            m.beam((x, 131, 74), (x, 98, 100), 3, 4.5, X, "joinery", .4)
+    if q == 0:
+        for x in (-92, -46, 0, 46, 92):
+            m.beam((x, 72, 103), (x, 143, 90.3), 3, 4, X, WOOD, .35)
+
+    m.section("rain barrel")
+    m.beam((-105, 143.5, 90.5), (106, 143.5, 90.5), 4, 5, Y, "joinery")
+    if q < 2:
+        lip = [(4.5*cos(a), 4.5*sin(a)) for a in arc(7, pi, 2*pi)]
+        # U section is built as rolled strips. The outlet ends over the cask.
+        for (u, v), (i, j) in zip(lip, lip[1:]):
+            m.beam((-106, 150+(u+i)/2, 94+(v+j)/2),
+                   (106, 150+(u+i)/2, 92.7+(v+j)/2),
+                   2.09, .6, Vector((0, i-u, j-v)), TIN)
+        m.sweep([(92, 150, 89), (92, 150, 82), (92, 138, 75), (92, 133, 69),
+                 (92, 133, 51), (97, 133, 46), (112, 133, 46)],
+                circle(2.2, 8 if q == 0 else 5), Vector((1, -1, 0)), TIN)
+        if q == 0:
+            for t in (57, 66):
+                m.round((92, 133, t), (92, 133, t+1.3), 2.75, Y, ZINC)
+    m.section("woodstove")
+    m.turn((61, -36, 0), ((111, 4.95), (116, 4.95), (117, 4), (197, 4), (198, 5), (202, 5)), IRON, 10 if not q else 6)
+    m.turn((61, -36, 0), ((207, 9), (209, 9), (214, 1)), TIN, 10 if not q else 6)
+    if q < 2:
+        for d in (-1, 1):
+            m.box((61+d*4, -36, 205), (1, 2, 9), TIN)
+        m.turn((61, -36, 0), ((140, 11), (153, 6), (157, 6)), TIN, 10)
+        m.turn((61, -36, 0), ((172, 4.6), (174, 4.6)), TIN, 8)
 
 
 def create(folder, keys):

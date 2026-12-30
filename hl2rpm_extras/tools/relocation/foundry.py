@@ -19,6 +19,8 @@ import sys
 SURFACES = {
     "cutstone": ("stone/stonewall050a", "concrete"),
     "socle": ("stone/stonewall050d", "concrete"),
+    "sleeper": ("wood/woodwall043a", "wood"),
+    "joinery": ("wood/woodwall050a", "wood"),
     "walnut": ("models/props_c17/furniturecupboard001a", "wood"),
     "zinc": ("metal/metalroof002a", "metal"),
     "tin": ("metal/metalwall077a", "metal"),
@@ -65,6 +67,8 @@ PROFILES = {
     "vial_press": ("metal", (235, 430), False),
     "pocket_pull": ("metal", (184, 386), False),
     "skew_arch": ("concrete", (900, 2100), False),
+    "allotment_eaves": ("wood", (765, 1650), False),
+    "seed_frame": ("metal", (460, 1210), False),
     "pump_lantern": ("metal", (1080, 2440), False),
 }
 HERE = Path(__file__).resolve().parent
@@ -92,10 +96,11 @@ def files(keys):
     for key in keys:
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
-    exclusive = {"newsprint": ("sorting_frame", "field_tray", "register_case"),
+    exclusive = {"sleeper": ("seed_frame",), "joinery": ("allotment_eaves",),
+                 "newsprint": ("sorting_frame", "field_tray", "register_case"),
                  "wired": ("register_case", "remittance"),
                  "dispatch": ("register_case",), "shutter": ("remittance",),
-                 "dressing": ("dressing_case", "field_tray", "return_hatch"),
+                 "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame"),
                  "armour": ("register_arm",),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
