@@ -1,7 +1,17 @@
 {
   "version": 3,
   "world": "City-27",
-  "updated": "2026-12-29",
+  "updated": "2026-12-30",
+  "production": {
+    "brief": "freight-passage.md",
+    "first_motor_link": "t12",
+    "road_design": ["apc", "resistance_car", "on_foot"],
+    "first_drive_test": ["industrial", "road", "industrial"],
+    "require_before_expansion": ["parking_and_turning", "checkpoint_witness", "passenger_and_cargo_roundtrip", "close_up_art", "lod_and_frame_times"],
+    "skyline": ["citadel", "adjacent_districts", "inaccessible_blocks", "far_leafless_tree_cards"],
+    "roles": ["loyalist_dispatcher", "shift_worker", "informant", "civil_protection_patrol", "resistance_driver"],
+    "hazmat_zones": ["quarantine"]
+  },
   "frame": {
     "units": "m",
     "hu_per_m": 52.49,
@@ -319,7 +329,7 @@
     {"id": "t09", "a": "station", "b": "industrial", "type": "rail", "at": [-610, 250], "name": "Пути из депо, рабочий поезд через Стену"},
     {"id": "t10", "a": "plaza", "b": "road", "type": "gate", "at": [-150, 250], "name": "Восточные ворота Стены", "note": "Главный КПП между городом и пустошью."},
     {"id": "t11", "a": "industrial", "b": "outskirts", "type": "wild", "at": [-880, 520], "name": "Дыра в заборе промзоны"},
-    {"id": "t12", "a": "industrial", "b": "road", "type": "street", "at": [-440, 620], "name": "Подъездная дорога"},
+    {"id": "t12", "a": "industrial", "b": "road", "type": "street", "at": [-440, 620], "name": "Подъездная дорога", "note": "Пеший путь и первый маршрут для двух машин через сортировочный мост. Место для разворота и карман ожидания у каждого въезда."},
     {"id": "t13", "a": "road", "b": "kobanya", "type": "wild", "at": [120, 450], "name": "Под ж/д насыпью"},
     {"id": "t14", "a": "road", "b": "m0", "type": "street", "at": [-150, 800], "name": "Шоссе к развязке"},
     {"id": "t15", "a": "outskirts", "b": "north_hills", "type": "wild", "at": [-1160, 800], "name": "Лесная просека"},
