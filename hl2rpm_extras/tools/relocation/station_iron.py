@@ -23,7 +23,7 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
+COLOUR = {"rill": (.56,.76,.82), "bowser": (.58,.54,.45), "well_blue": (.049,.17,.309), "mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
           "earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
           "sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
           "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
@@ -59,6 +59,16 @@ def uv(mat, u, v, span_u, span_v):
         return .037 + .615*u/max(80., span_u), .041 + .908*v/max(120., span_v)
     if mat == EDGE:
         return v/70., .14+.67*u/max(17., span_u)
+    if mat == "rill":
+        return u/max(1.,span_u), -v/17.
+    if mat == "bowser":
+        # The riveted sheet occupies the left of the cooling tank atlas.
+        # Index around the circumference from the saddle, behind the sill.
+        return .022+.56*u/max(178.,span_u), .015+.908*v/max(129.,span_v)
+    if mat == "well_blue":
+        # Narrow, chipped panel of the blue door. Stay off its mortise,
+        # plate and black border. Map the high wear to the foot of a post.
+        return .084+.564*u/max(28.,span_u), .976-.80*v/max(41.,span_v)
     if mat == "newsprint":
         # Cut the covers from a used sheet. Edges stay on the narrow
         # columns of type, away from the two photographs.
@@ -1971,6 +1981,9 @@ def create(folder, keys):
         if key.startswith("quarry_"):
             import quarry_iron
             draw = getattr(quarry_iron, key)
+        elif key.startswith("water_"):
+            import water_iron
+            draw = getattr(water_iron, key)
         elif key.startswith("keeper_"):
             import keeper_joinery
             draw = getattr(keeper_joinery, key)

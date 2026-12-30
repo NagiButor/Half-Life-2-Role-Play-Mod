@@ -9,6 +9,7 @@ from __future__ import annotations
 from architecture import District, ND, SKY, CLIP, Surface, fit, fitted_panel, sides, out, vec
 from civic import rail, stairs, enamel, skyline
 from doorways import portal
+from foundry import path
 from hall import head, segment as arch_point
 from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT, bay
 from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, ZINC,
@@ -145,32 +146,27 @@ def footbridge(m):
         t((x-106, near, -71), (x+106, far, -63), TRIM)
         m.prop(CITY+"light_domelight02_on", (x, 406*side, -63), solid=0)
         m.lamp((x, 409*side, -89), WARM, 58, 185)
-    for side in (-1, 1):
-        r = x + side*99
-        t((r-5, -491, BANK), (r+5, 491, BANK+4), IRON)
-        t((r-3, -494, BANK+42), (r+3, 494, BANK+46), STEEL)
-        t((r-2, -490, BANK+4), (r+2, 490, BANK+42), CLIP)
-        for i in range(-4, 5):
-            y = i*122
-            t((r-3, y-3, BANK), (r+3, y+3, BANK+48), IRON)
-            if i == 4:
-                continue
-            for a, z in ((8, 41), (41, 8)):
-                m.girder("yz", (y, BANK+a), (y+122, BANK+z), r-1.6, r+1.6, 2.8, STEEL)
-        for y in (-485, 485):
-            t((r-12, y-12, BANK), (r+12, y+12, BANK+36), ASHLAR)
-            t((r-13, y-13, BANK+36), (r+13, y+13, BANK+40), STONE)
-            t((r-5, y-5, BANK+40), (r+5, y+5, BANK+54), IRON)
+    # Fourteen original 64-inch platform balustrades per side. The
+    # returns curl out past their last upright. Keep the two-unit gap
+    # between castings, the end scroll lands against a stone terminal.
+    for side in (-1,1):
+        r = x+side*99
+        t((r-5,-461,BANK),(r+5,461,BANK+4),IRON)
+        for panel in range(14):
+            m.prop(POST+"handrail_64decoration001a",(r,-429+66*panel,BANK+22.91),solid=0)
+        # The eye can see between the uprights. The player cannot go
+        # through them. The curb and terminal stay bullet-solid.
+        t((r-1.5,-461,BANK+4),(r+1.5,461,BANK+42.1),CLIP)
+        for y in (-473,473):
+            t((r-12,y-12,BANK),(r+12,y+12,BANK+36),ASHLAR)
+            t((r-13,y-13,BANK+36),(r+13,y+13,BANK+40),STONE)
+        y = side*473
+        m.prop(path("water_crook"),(r,y,BANK+40),180 if side>0 else 0,solid=0)
+        t((r-4,y-4,BANK+40),(r+4,y+4,104),CLIP)
+        m.prop(CITY+"light_industrialbell01_on",(x,y,140),solid=0)
+        m.lamp((x,y,111),PUBLIC,224,388)
         m.finish()
-    # The lamps on the bridge are high enough to read the rail at night.
-    for r, y in ((x+99, 485), (x-99, -485)):
-        t((r-2.5, y-2.5, 0), (r+2.5, y+2.5, 144), IRON)
-        a, c = sorted((x, r))
-        t((a-6, y-2, 140), (c+6, y+2, 145), STEEL)
-        m.girder("xz", (r, 98), ((x+r)/2, 143), y-2, y+2, 3.5, IRON)
-        m.prop(CITY+"light_industrialbell01_on", (x, y, 140), solid=0)
-        m.lamp((x, y, 111), PUBLIC, 224, 388)
-    m.finish()
+
 
 def guard(m, y, runs):
     for a, b in runs:
@@ -799,12 +795,20 @@ def street(m):
     m.prop("props_junk/garbage128_composite001b", (-1775, -988, BANK+1), 76, solid=0)
     m.prop(CITY+"bench01a", (-1616, -550, BANK+20), -90, kind="dynamic_override")
     m.prop(CITY+"bench01a", (1220, -550, BANK+20), -90, kind="dynamic_override")
-    # A municipal patrol has taken over the loading bays. Side plates
-    # are sunk to the same datum as their concrete bases.
-    for x, y, yaw in ((-1050, 851, -136), (-548, 894, 41)):
-        m.prop("props_combine/combine_barricade_med01a", (x, y, BANK+29), yaw)
-    m.prop("props_combine/combine_booth_short01a", (-846, 1087, BANK+29), -90)
-    m.prop("props_vehicles/apc001", (-1675, 738, BANK+46), 95, kind="dynamic_override")
+    # Civil Protection has requisitioned the water board's cart. The
+    # boards follow the side of the booth. No free-standing blocks
+    # in the approach from the bridge to the ticket inspector.
+    m.prop("props_combine/combine_booth_short01a",(-652,1052,BANK+29.86),-90)
+    for x,y,yaw in ((-737,1000,-95),(-567,1000,-85)):
+        m.prop("props_combine/combine_barricade_med01a",(x,y,BANK+29.93),yaw)
+    m.prop("props_vehicles/apc001",(-1675,738,BANK+47.54),95,kind="dynamic_override")
+    # Timber wagon with the drawbar turned toward the closed loading bay.
+    # The original axle and wheels set the datum for the saddle.
+    bed = (-293,872,BANK+44.81)
+    m.prop("props_vehicles/trailer002a",bed,180)
+    m.prop(path("water_cistern"),bed,180)
+    m.prop("props_junk/metalbucket01a",(-164,890,BANK+8.12),-15,
+           kind="physics",spawnflags=1)
     m.finish()
     # Tram feeders run to the pump station. The line across to the
     # houses uses the old insulators above the carriage shed.
@@ -839,52 +843,36 @@ def street(m):
 
 
 def standpipe(m):
-    # The first dry tap is outside, in sight of stair C. The empty jugs
-    # belong to a public wash stand converted into a filling point.
-    t = m.trim
-    x, y = -1092, -734
-
-    def block(a, c, p, q, h, k, mat):
-        t((x+a, y+p, BANK+h), (x+c, y+q, BANK+k), mat)
-
-    block(-114, 114, -98, 46, 0, 4, GRANITE)
-    block(-101, 101, -14, 11, 4, 112, TILES)
-    block(-108, 108, -20, 18, 109, 118, CORNICE)
-    block(-110, 110, -22, 21, 118, 122, ASHLAR)
-    block(-95, 95, -62, -14, 4, 15, BASE)
-    block(-86, 86, -57, -14, 15, 17, TREAD)
-    block(-93, 93, -65, -57, 14, 23, STONE)
-    for side in (-1, 1):
-        u = 92*side
-        block(u-5, u+5, -62, -12, 14, 23, STONE)
-        block(u-8, u+8, -25, 16, 23, 109, LIME)
-        u = 63*side
-        block(u-4, u+4, -24, -16, 17, 56, ZINC)
-        block(u-4, u+4, -37, -16, 50, 57, ZINC)
-        block(u-4, u+4, -37, -30, 45, 50, ZINC)
-    block(-5, 5, -24, -14, 17, 89, IRON)
-    block(-63, 63, -24, -16, 33, 39, IRON)
-    m.prop("props_pipes/valvewheel001", (x, y-24, BANK+61), angles=(90, -90, 0), solid=0)
-    enamel(m, "fill", (x, y-27, BANK+94), "south", 83, 20, thickness=6)
-    block(-113, 113, 11, 16, 28, 95, TIMBER)
-    m.entity("infodecal", (x-11, y+17, BANK+60), texture="decals/decal_posters001a")
-    m.prop("props_junk/metalbucket01a", (x-58, y-38, BANK+26), 2, kind="physics", spawnflags=1)
-    for u, v in ((-94, -73), (-74, -84)):
-        m.prop("props_junk/glassjug01", (x+u, y+v, BANK+5), kind="physics", spawnflags=1)
-    m.entity("func_button", (x, y-46, BANK+62), targetname="n9_tap", spawnflags=1025, wait=2, sounds=3,
-             children=[m.brush((x-23, y-51, BANK+43), (x+23, y-29, BANK+81),
-                               "tools/toolsinvisible")])
-    for u in (-63, 63):
-        m.entity("env_steam", (x+u, y-34, BANK+44), targetname="n9_stream", angles="89 270 0",
-                 InitialState=0, Type=0, SpreadSpeed=2, Speed=78, StartSize=1.4, EndSize=3,
-                 JetLength=28, Rate=42, rendercolor="164 182 196", renderamt=178, RollSpeed=0)
-    m.entity("ambient_generic", (x, y-35, BANK+35), targetname="n9_spill",
-             message="ambient/levels/canals/water_rivulet_loop2.wav", health=5, pitch=100,
-             pitchstart=100, radius=313, spawnflags=16)
-    m.entity("logic_relay", (x, y-77, BANK+56), targetname="n9_fill",
-             events=[out("OnTrigger", "n9_stream", "TurnOn"), out("OnTrigger", "n9_spill", "PlaySound"),
-                     out("OnTrigger", "n9_stream", "TurnOff", delay=2),
-                     out("OnTrigger", "n9_spill", "StopSound", delay=2)])
+    # A public column, not an industrial gate valve. The bore and its
+    # handle face the curb where people stop with the empty bottles.
+    x, y, z = -1092, -778, BANK
+    m.prop(path("water_pillar"),(x,y,z))
+    # A simple buried support for physics objects on the round-ended
+    # flagstone. The casting has its own convex collision.
+    invisible = "tools/toolsinvisible"
+    m.trim((x-43,y-29,z),(x+43,y+17,z+2.19),invisible)
+    m.prop("props_junk/metalbucket01a",(x-23,y-12,z+10.32),24,
+           kind="physics",spawnflags=1)
+    for u,v,angle in ((27,-9,50),(35,-17,78)):
+        m.prop("props_junk/glassjug01",(x+u,y+v,z+2.32),angle,kind="physics",spawnflags=1)
+    pivot = (x+6.14,y,z+38.4)
+    m.entity("func_rot_button",pivot,targetname="n9_tap",spawnflags=1024+64,
+             wait=1.46,sounds=3,distance=17,speed=72,dmg=0,
+             children=[m.brush((x-6,y-14,z+27),(x+13,y-4,z+48),invisible)])
+    m.prop(path("water_handle"),pivot,kind="dynamic_override",name="n9_lever",
+           solid=0,parentname="n9_tap")
+    m.prop(path("water_jet"),(x,y-14,z+30.43),kind="dynamic",name="n9_stream",
+           solid=0,disableshadows=1,DisableBoneFollowers=1,StartDisabled=1,DefaultAnim="idle",
+           rendermode=1,renderamt=112)
+    m.entity("ambient_generic",(x,y-14,z+4),targetname="n9_spill",
+             message="ambient/levels/canals/water_rivulet_loop2.wav",health=4,pitch=100,
+             pitchstart=100,radius=256,spawnflags=16)
+    m.entity("logic_relay",(x,y-36,z+31),targetname="n9_fill",
+             events=[out("OnTrigger","n9_stream","SetAnimation","pour",delay=.13),
+                     out("OnTrigger","n9_stream","TurnOn",delay=.15),
+                     out("OnTrigger","n9_spill","PlaySound",delay=.31),
+                     out("OnTrigger","n9_stream","TurnOff",delay=1.82),
+                     out("OnTrigger","n9_spill","StopSound",delay=1.92)])
     m.finish()
 
 

@@ -21,6 +21,9 @@ SURFACES = {
     "socle": ("stone/stonewall050d", "concrete"),
     "mill_red": ("metal/metalwall013a", "metal"),
     "roll_iron": ("metal/metalshutters001a", "metal"),
+    "well_blue": ("metal/metaldoor009a", "metal"),
+    "bowser": ("models/props_wasteland/coolingtank02_skin2", "metal"),
+    "rill": ("models/debug/debugwhite", "water"),
     "sleeper": ("wood/woodwall043a", "wood"),
     "joinery": ("wood/woodwall050a", "wood"),
     "earthenware": ("tile/tileroof004a", "tile"),
@@ -90,6 +93,11 @@ PROFILES = {
     "quarry_throat": ("metal", (713, 1710), True),
     "quarry_mast": ("metal", (513, 1520), False),
     "quarry_spur": ("metal", (248, 645), False),
+    "water_pillar": ("metal", (315, 899), True),
+    "water_handle": ("metal", (248, 599), False),
+    "water_jet": ("water", (174, 412), False),
+    "water_crook": ("metal", (641, 1380), False),
+    "water_cistern": ("metal", (701, 1810), True),
     "keeper_eaves": ("wood", (930, 2160), False),
     "keeper_eye": ("concrete", (477, 1188), False),
     "keeper_case": ("wood", (358, 1084), False),
@@ -129,6 +137,9 @@ def files(keys):
     woodwork = (*frames,"keeper_eaves")
     exclusive = {"mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
                  "roll_iron": ("quarry_span",),
+                 "well_blue": ("water_pillar","water_handle","water_cistern"),
+                 "bowser": ("water_cistern",),
+                 "rill": ("water_jet",),
                  "sleeper": ("seed_frame","quarry_roof",*woodwork),
                  "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
@@ -137,7 +148,7 @@ def files(keys):
                  "wired": ("register_case", "remittance"),
                  "dispatch": ("register_case",), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
-                 "armour": ("register_arm",),
+                 "armour": ("register_arm","water_pillar"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):
@@ -160,6 +171,17 @@ def wrappers(game):
         # The yellow sheet has a bright green ink channel in the original
         # VTF. Age the paper here, without changing the shared HL2 poster.
         tint = '    "$color2" "[0.63 0.61 0.56]"\n' if name == "union" else ""
+        if name == "rill":
+            # Light with the same local sources as the handle and drain.
+            # Scroll only the variation in the stream. Keep the water
+            # legible against both the shade and sunlit paving.
+            tint = ('    "$color2" "[0.46 0.63 0.75]"\n    "$translucent" "1"\n'
+                    '    "$alpha" ".69"\n    "$detail" "effects/splash2"\n'
+                    '    "$detailblendfactor" ".68"\n    "$detailscale" "1"\n'
+                    '    "Proxies"\n    {\n        "TextureScroll"\n        {\n'
+                    '            "texturescrollvar" "$detailtexturetransform"\n'
+                    '            "texturescrollrate" "1.52"\n'
+                    '            "texturescrollangle" "90"\n        }\n    }\n')
         if name == "wired":
             # A covered fanlight over a boarded-up room. Keep the wire
             # pattern in the putty without looking into the solid wall.
@@ -180,7 +202,7 @@ def author_cmd(folder, keys):
 
 
 # Interior clearance is part of the gameplay contract for these castings.
-COMPOUND_HULLS = {"quarry_throat": 4}
+COMPOUND_HULLS = {"quarry_throat": 4, "water_cistern": 2}
 
 
 def studio(folder, key, game, bindir, env):
@@ -191,11 +213,14 @@ def studio(folder, key, game, bindir, env):
     pieces = "    $concave\n" if key in COMPOUND_HULLS else ""
     collision = (f'$collisionmodel "{root}_phys.smd"\n'
                  '{\n'+pieces+'    $mass 200\n    $inertia 2\n}\n') if solid else ""
+    mode, anim = "$staticprop\n", '$sequence "idle" "still.smd" fps 1\n'
+    if key == "water_jet":
+        from water_jet import rig
+        mode, anim = rig(folder, root)
     qc.write_text(
-        f'$modelname "city27/{root}.mdl"\n$staticprop\n$origin 0 0 0 -90\n'
+        f'$modelname "city27/{root}.mdl"\n{mode}$origin 0 0 0 -90\n'
         f'$body "{key}" "{root}.smd"\n$cdmaterials "models/city27"\n'
-        f'$surfaceprop "{surf}"\n'
-        '$sequence "idle" "still.smd" fps 1\n'
+        f'$surfaceprop "{surf}"\n{anim}'
         + "".join(f'$lod {d}\n{{\n    replacemodel "{root}.smd" "{root}_{n}.smd"\n}}\n'
                   for n, d in enumerate(lods, 1)) + collision,
         encoding="ascii", newline="\n")
