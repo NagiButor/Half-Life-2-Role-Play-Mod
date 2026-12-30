@@ -108,6 +108,7 @@ class BetweenBlows(CampaignCase):
             for hook in ("hb_notice_when", "hb_notice_map_enter"):
                 notice, = self.events[hook].actions
                 self.assertEqual((notice["target"], notice["input"]), ("ls_return23", "Enable"))
+        self.assertNotIn("trust."+self.merchant,self.s.vars)
         self.assertEqual(self.s.items[story.SOUP],1)
         self.assertEqual(self.s.items[self.order],0)
         self.assertEqual(self.s.items["rpm_ration"],1)
@@ -133,6 +134,24 @@ class BetweenBlows(CampaignCase):
         self.assertNotIn(51,[o.next for o in self.replies(story.HANA,50)])
         self.assertGreater(self.s.vars["trust."+self.merchant],-25)
         self.assertFalse(any(o.trade for o in self.replies(self.merchant,0)))
+
+    def test_claim_after_a_death_can_conceal_it_but_cannot_spend_the_players_bed(self):
+        self.paper()
+        self.choose(self.merchant,0,12)
+        self.s.items[story.BUNK] = 1
+        self.s.dead.add(self.prisoner)
+        self.assertTrue(self.fire("hb_dead"))
+        for node in (0,12,16):
+            self.assertNotIn(17,[o.next for o in self.replies(self.merchant,node)])
+        self.assertNotIn(11,[o.next for o in self.replies(self.merchant,0)])
+        self.assertFalse(self.use(EXCHANGE))
+        self.assertEqual(self.use(EXCHANGE,True),["hb_omit"])
+        self.assertIn("hb_certified",self.s.flags)
+        self.assertEqual(self.s.items[story.BUNK],1)
+        self.assertEqual(self.s.items[self.order],0)
+        self.assertNotIn("trust."+self.prisoner,self.s.vars)
+        self.assertEqual(self.use(EXCHANGE,True),["hb_return_sent"])
+        self.assertEqual(self.s.faction_rep[story.CONTROL],2)
 
     def test_witness_can_trade_only_before_a_threat(self):
         self.choose(self.merchant,0,10)

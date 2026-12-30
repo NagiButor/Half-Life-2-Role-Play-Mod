@@ -238,11 +238,17 @@ def lineman(p):
     event(p,"hb_clerk","kill",flag("hb_no_clerk"),target=FERENC,where=ROAD)
     event(p,"hb_return_sent","use",journal("The return has already gone in."),where=ROAD,
           target=EXCHANGE,needs=[seen("done")],once=False)
-    event(p,"hb_invoice","confirm_use",*filed("certified"),trust(FERENC,20),trust(EDA,-20),
-          reputation(CONTROL,2),reputation(RESIDENTS,-2),
+    # The filing is still possible if she died on the way out. A false
+    # return then conceals a death. Never spend a bunk to save hers.
+    claim = [*filed("certified"),trust(FERENC,20),reputation(CONTROL,2),reputation(RESIDENTS,-2)]
+    event(p,"hb_invoice","confirm_use",*claim,trust(EDA,-20),
           journal("Bed 23 struck from the list. The witness allowance is approved."),
-          where=ROAD,target=EXCHANGE,needs=hand_in(),
+          where=ROAD,target=EXCHANGE,needs=[*hand_in(),absent("dead")],
           prompt="Confirm three nights absent? Eda will lose her bed.")
+    event(p,"hb_omit","confirm_use",*claim,
+          journal("Bed 23 struck from the list. The night return says nothing about Eda's death."),
+          where=ROAD,target=EXCHANGE,needs=[*hand_in(),seen("dead")],
+          prompt="File Eda as absent? Her death will stay off the record.")
     event(p,"hb_exchange","use",flag("hb_lead"),
           journal("Night returns. The matching circuit number is on the load sheet above the quarry."),
           where=ROAD,target=EXCHANGE,needs=[absent("copy")],once=False)
@@ -264,17 +270,17 @@ def lineman(p):
                       apply=[flag("hb_lead"),flag("hb_heard")])
     def advice():
         return choice("How do I disconnect the field?",11,
-                      needs=[seen("lead"),absent("free"),absent("code")],apply=[flag("hb_lead")])
+                      needs=[seen("lead"),absent("dead"),absent("free"),absent("code")],apply=[flag("hb_lead")])
     def offer():
         return choice("[Surrender bed 617] Take mine. Call off the claim.",17,
-                      needs=[*hand_in(),seen("heard"),carrying(BUNK),is_set("ls_key",False)],
+                      needs=[*hand_in(),seen("heard"),absent("dead"),carrying(BUNK),is_set("ls_key",False)],
                       apply=[*filed("swap"),take(BUNK),flag("hb_code"),trust(FERENC,30),
                              trust(EDA,20),reputation(RESIDENTS,2)])
     def credit():
         return choice("I confirmed the vacancy. Where's my cut?",18,
                       needs=[seen("certified"),absent("paid"),absent("threat")],
                       apply=[flag("hb_paid"),action("money",value=9)])
-    work = [absent("free"),absent("code")]
+    work = [absent("free"),absent("dead"),absent("code")]
     n = actor(p,FERENC,"Ferenc Varga",RESIDENTS,"humans/group01/male_05",
           [(ROAD,51,off,-64,[absent("no_clerk")])],
           [alarm,rest,duty("hb_counter","Mind the exchange",at=off,yaw=-64)],[

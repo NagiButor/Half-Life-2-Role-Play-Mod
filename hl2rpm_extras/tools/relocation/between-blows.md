@@ -52,6 +52,15 @@ which already counted an incident belongs to that playthrough.
   there was still a searchable body and no trader. Intelligence 7 with
   Repair 18 and the carbon isolated the field. Eda reached the track at
   40 health. Neither nest opened.
+* After the player took all three bottles, the body still held one vial,
+  two hairpins and twelve tokens on a reload and again after a round trip
+  to the gasworks. There was no new stock on the return.
+* In a separate save the player shot Eda as the field came down, reloaded
+  and collected the carbon. The exchange offered to hide her death on
+  the return. This spent the paper, completed the filing once and left
+  the rescue incomplete. A previous event file on the new server also
+  left her standing at -75. Repeat with the clerk dead and Eda alive to
+  check that a living witness still reacts.
 * With both loads down, the motor restart was repeated from the same
   save. The antlions finished burrowing after a real impact and Eda
   reached both checkpoints. Check the alarm outside the crate as well as
