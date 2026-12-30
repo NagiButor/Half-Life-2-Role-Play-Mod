@@ -44,6 +44,50 @@ class PairTests(unittest.TestCase):
         header = probe.HEADER.pack(1, side, i, frame, w, h, x, y, width, height, dx, dy, frame / 60.)
         return header + np.full((height, width, 4), .5, dtype="<f2").tobytes()
 
+    def test_custom_hdr_window_preserves_alignment(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            for side in (0, 1):
+                w, h = ((1920, 1080) if side else (1440, 810))
+                x, y, width, height = ((64, 80, 16, 20) if side else (48, 60, 12, 15))
+                data = probe.HEADER.pack(4, side, 0, 8, w, h, x, y, width, height, 0, 1/6, .2)
+                data += np.full((height, width, 4), .5, dtype="<f2").tobytes()
+                (folder / f"pair04_{side}.f16").write_bytes(data)
+            options = dict(display=(1920, 1080), window=(64, 80, 16, 20), count=1, check_phase=True)
+            size, values = probe.read_pair(folder, 4, **options)
+            self.assertEqual(size, (1440, 810))
+            self.assertEqual(values.shape, (3, 1, 20, 16))
+            np.testing.assert_allclose(values, .5)
+            for invalid in ({"window": (64, 80, 17, 20)}, {"window": (60, 80, 16, 20)},
+                            {"window": (1916, 80, 16, 20)}, {"count": 0}, {"count": 2},
+                            {"display": (1280, 720)}):
+                with self.assertRaises(ValueError):
+                    probe.read_pair(folder, 4, **{**options, **invalid})
+
+    def test_sky_wire_needs_steady_visible_resolve(self):
+        import check_sky_edge as edge
+        x = np.arange(400) + 748
+        y = np.rint(86 + .294 * (x - 890)).astype(int) - 32
+        fields = np.zeros((3, 48, 152, 400), dtype=np.float32)
+        fields[:2] = .43
+        for i in range(48):
+            delta = (i % 2) * ((x >= 900) & (x <= 948))
+            fields[0, i, y + delta, x-748] = .13
+            fields[1, i, y, x-748] = .13
+        self.assertEqual(edge.check(edge.measure(fields)), [])
+        for failure in ("rejected", "clipped", "hidden", "unaltered"):
+            broken = fields.copy()
+            if failure == "rejected":
+                broken[1] = broken[0]
+            elif failure == "clipped":
+                broken[2] = 65504
+            elif failure == "hidden":
+                broken[1] = .43
+            else:
+                broken[0] = broken[1]
+            with self.subTest(failure=failure):
+                self.assertTrue(edge.check(edge.measure(broken)))
+
     def test_bad_payload(self):
         raw = self.raw(0, 0, 12)
         for value in (raw[:10], raw[:-1], raw[:-2] + b"\x00\x7e", self.raw(0, 0, 12, np.inf)):

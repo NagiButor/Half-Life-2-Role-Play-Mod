@@ -20,16 +20,16 @@ WINDOW = (432, 160, 384, 256)
 FRAME_COUNT = 116
 
 
-def surface(stream, slot, side, index):
+def surface(stream, slot, side, index, *, display=OUTPUT, window=WINDOW):
     raw = stream.read(HEADER.size)
     if len(raw) != HEADER.size:
         raise ValueError(f"Missing sample {slot}/{side}/{index}")
     tag, which, i, frame, w, h, x, y, width, height, dx, dy, time = HEADER.unpack(raw)
     if (tag, which, i) != (slot, side, index) or frame < 0:
         raise ValueError("Wrong slot, side or frame order")
-    if (w, h) != OUTPUT and (side or (w, h) != (960, 540)):
+    if (w, h) != display and (side or (w, h) != tuple(3*v//4 for v in display)):
         raise ValueError("Unexpected surface resolution")
-    expected = tuple(v * w // OUTPUT[0] for v in WINDOW)
+    expected = tuple(v * w // display[0] for v in window)
     if (x, y, width, height) != expected:
         raise ValueError("Unexpected crop")
     if not np.isfinite([dx, dy, time]).all() or max(abs(dx), abs(dy)) > 1:
@@ -44,11 +44,11 @@ def surface(stream, slot, side, index):
     return (frame, dx, dy, time), (w, h), color
 
 
-def raster(axis, size, offset):
+def raster(axis, size, offset, *, display=OUTPUT, window=WINDOW):
     """Match the jittered nearest-tap address in the resolve shader."""
-    origin = WINDOW[axis]
-    centre = (np.arange(WINDOW[axis + 2]) + origin + .5) * size / OUTPUT[axis] - offset
-    return np.floor(centre).astype(np.int32) - origin * size // OUTPUT[axis]
+    origin = window[axis]
+    centre = (np.arange(window[axis + 2]) + origin + .5) * size / display[axis] - offset
+    return np.floor(centre).astype(np.int32) - origin * size // display[axis]
 
 
 def sample_offset(index):
@@ -64,14 +64,22 @@ def sample_offset(index):
     return radical_inverse(phase, 2) - .5, .5 - radical_inverse(phase, 3)
 
 
-def read_pair(folder, slot, *, check_phase=False):
+def read_pair(folder, slot, *, check_phase=False, display=OUTPUT, window=WINDOW, count=None):
+    count = FRAME_COUNT if count is None else count
+    x, y, w, h = window
+    if (display not in (OUTPUT, (1920, 1080)) or not 1 <= count <= 150
+            or not (0 < w <= 512 and 0 < h <= 320)
+            or min(x, y) < 0 or x+w > display[0] or y+h > display[1]
+            or any(v % 4 for v in window)):
+        raise ValueError("Invalid output crop or sample count")
+    view = dict(display=display, window=window)
     scene, output = (folder / f"pair{slot:02d}_{side}.f16" for side in range(2))
-    values = np.empty((3, FRAME_COUNT, WINDOW[3], WINDOW[2]), dtype=np.float32)
+    values = np.empty((3, count, h, w), dtype=np.float32)
     resolution, previous = None, None
     with scene.open("rb") as a, output.open("rb") as b:
-        for i in range(FRAME_COUNT):
-            src, size, color = surface(a, slot, 0, i)
-            dst, _, result = surface(b, slot, 1, i)
+        for i in range(count):
+            src, size, color = surface(a, slot, 0, i, **view)
+            dst, _, result = surface(b, slot, 1, i, **view)
             if src != dst or (previous is not None and src[0] != previous + 1):
                 raise ValueError("Mismatched frame, jitter or simulation time")
             if check_phase:
@@ -81,8 +89,8 @@ def read_pair(folder, slot, *, check_phase=False):
             if resolution and size != resolution:
                 raise ValueError("Scene size changed during the take")
             previous, resolution = src[0], size
-            x = raster(0, size[0], src[1]).clip(0, color.shape[1] - 1)
-            y = raster(1, size[1], src[2]).clip(0, color.shape[0] - 1)
+            x = raster(0, size[0], src[1], **view).clip(0, color.shape[1] - 1)
+            y = raster(1, size[1], src[2], **view).clip(0, color.shape[0] - 1)
             values[0, i] = (color[..., :3] @ LUMA)[y[:, None], x]
             values[1, i] = result[..., :3] @ LUMA
             values[2, i] = result[..., 3]

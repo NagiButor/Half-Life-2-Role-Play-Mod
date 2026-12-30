@@ -251,7 +251,9 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float dC = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
 #if DEPTH_ALPHA
-	float depthOut = min( dC, 65504.0f );
+	// A scaled sky camera can put a surface beyond FP16's finite
+	// depth range. Represent those rays as sky on the first frame too.
+	float depthOut = dC < 65504.0f ? dC : 0.0f;
 #else
 	const float depthOut = 1.0f;
 #endif
@@ -326,7 +328,19 @@ float4 main( const PS_INPUT In ) : COLOR
 		}
 #endif
 #if DEPTH_ALPHA
-		depthOut = min( bestDepth, 65504.0f );
+		// R32F scene depth may exceed the range of the signed FP16
+		// history alpha in a 3D skybox. Saturating only history makes
+		// static geometry fail every disocclusion test, including late
+		// colour over that geometry (e.g. a wire crossing a skyline).
+		// Classify after dilation so a nearer moving prop still wins.
+		// Infinite background taps share the sky's rotational reprojection.
+		const bool distantSky = bestDepth >= 65504.0f;
+		bestDepth = distantSky ? 0.0f : bestDepth;
+		coverageEdge = distantSky ? 0.0f : coverageEdge;
+#if COMPACT
+		silhouette = distantSky ? 0.0f : silhouette;
+#endif
+		depthOut = bestDepth;
 #if COMPACT
 		// Keep just the current phase's silhouette in the sign bit.
 		// Never propagate a remembered edge into a third frame.

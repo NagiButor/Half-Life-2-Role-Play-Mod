@@ -14,12 +14,16 @@ COMPILE_TIME_ASSERT( sizeof( Window ) == 52 );
 static int s_iSlot;
 static int s_iSample;
 static int s_iCount;
+// An optional crop is expressed in output pixels. Keep the legacy
+// 720p recording exact so paired pose tests stay comparable.
+static int s_x, s_y, s_width, s_height;
+static bool s_custom;
 
-CON_COMMAND_F( rpm_lab_pair, "Record an HDR pair sequence in a test mod. Arguments are slot and length.", FCVAR_CHEAT )
+CON_COMMAND_F( rpm_lab_pair, "QA only. Record paired HDR samples: slot count [x y width height].", FCVAR_CHEAT )
 {
-	if ( args.ArgC() != 3 || s_iSample < s_iCount )
+	if ( ( args.ArgC() != 3 && args.ArgC() != 7 ) || s_iSample < s_iCount )
 	{
-		Warning( "[taa-pair] Expected a free recorder and two arguments\n" );
+		Warning( "[taa-pair] Expected a free recorder and slot count [x y width height]\n" );
 		return;
 	}
 	const int slot = atoi( args[1] );
@@ -27,6 +31,18 @@ CON_COMMAND_F( rpm_lab_pair, "Record an HDR pair sequence in a test mod. Argumen
 	if ( slot < 1 || slot > 20 || count < 1 || count > 150 )
 	{
 		Warning( "[taa-pair] Use slots 1 to 20 and lengths 1 to 150\n" );
+		return;
+	}
+	s_custom = args.ArgC() == 7;
+	s_x = s_custom ? atoi( args[3] ) : 432;
+	s_y = s_custom ? atoi( args[4] ) : 160;
+	s_width = s_custom ? atoi( args[5] ) : 384;
+	s_height = s_custom ? atoi( args[6] ) : 256;
+	if ( s_x < 0 || s_x > 1920 || s_y < 0 || s_y > 1080 ||
+		s_width < 4 || s_width > 512 || s_height < 4 || s_height > 320 ||
+		( ( s_x | s_y | s_width | s_height ) & 3 ) != 0 )
+	{
+		Warning( "[taa-pair] Use multiples of four, up to 512 x 320 pixels\n" );
 		return;
 	}
 	g_pFullFileSystem->CreateDirHierarchy( "logs/meridian", "MOD_WRITE" );
@@ -81,12 +97,14 @@ static void Capture( IMatRenderContext *context, ITexture *scene, ITexture *resu
 	if ( s_iSample >= s_iCount )
 		return;
 	const int inW = scene->GetActualWidth(), inH = scene->GetActualHeight();
+	const int outW = result->GetActualWidth(), outH = result->GetActualHeight();
+	const bool display = ( outW == 1280 && outH == 720 ) || ( s_custom && outW == 1920 && outH == 1080 );
+	const bool scale = ( inW == outW && inH == outH ) || ( 4 * inW == 3 * outW && 4 * inH == 3 * outH );
 	if ( scene->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F ||
-		result->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F ||
-		result->GetActualWidth() != 1280 || result->GetActualHeight() != 720 ||
-		!( ( inW == 960 && inH == 540 ) || ( inW == 1280 && inH == 720 ) ) )
+		result->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F || !display || !scale ||
+		s_x + s_width > outW || s_y + s_height > outH )
 	{
-		Warning( "[taa-pair] Expected an HDR resolve from 960x540 or 1280x720 to 1280x720\n" );
+		Warning( "[taa-pair] Expected an in-bounds HDR crop at 720p or 1080p, 75%% or native\n" );
 		s_iCount = 0;
 		return;
 	}
@@ -96,7 +114,7 @@ static void Capture( IMatRenderContext *context, ITexture *scene, ITexture *resu
 		ITexture *tex = side ? result : scene;
 		const int w = tex->GetActualWidth(), h = tex->GetActualHeight();
 		Window sample = { s_iSlot, side, s_iSample, frame, w, h,
-			w * 432 / 1280, h * 160 / 720, w * 384 / 1280, h * 256 / 720,
+			w * s_x / outW, h * s_y / outH, w * s_width / outW, h * s_height / outH,
 			taa.matCurW2S[2][2], taa.matCurW2S[2][3], gpGlobals->curtime };
 		context->PushRenderTargetAndViewport( tex, 0, 0, w, h );
 		if ( ICallQueue *queue = context->GetCallQueue() )
