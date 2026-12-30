@@ -4,7 +4,7 @@ A 52-unit panel can be carried up the old stair and replaced separately.
 Full spans are batched in the model so the court needs few draw calls.
 The railings take their collision from continuous, non-rendering clips.
 """
-from architecture import CLIP, ND, SKY, Surface, sides
+from architecture import CARDINAL, CLIP, ND, SKY, Surface, fitted_panel, sides
 from foundry import path
 from railway import BRICK, CONC, IRON, LIME, STEEL, STONE, TIMBER, ZINC
 
@@ -169,3 +169,127 @@ def fanlight(m):
     # gallery side still covers the joint in the terrazzo.
     t((-66,-20,160),(42,-9,160.53),STEEL)
     m.finish()
+
+
+def room(e, index, level):
+    """What is behind each bay, seen clockwise from its left corner.
+
+    The rear wall has two heavy chimney breasts. The first floor serves
+    the two flats from the gallery, the next from paired covered landings,
+    and the attic has smaller curved balconies. No access through a pane.
+    """
+    face = e.face
+    if face == "north":
+        if index in (1, 9):
+            return "001a", None
+        if level == 0 and index in (4, 7):
+            return "001a", None  # boiler cupboards
+        if level == 1 and index == 5:
+            return "001a", None  # household notices
+        if index in (3, 7) and level:
+            return "001a", ("door" if level < 3 else "french")
+        if index in (4, 8):
+            return "001d", "frost"
+        if (level, index) in ((1, 6), (2, 2), (3, 0)):
+            return "001c", "blind"
+        if (level, index) in ((2, 6), (1, 0)):
+            return "001g", "single"  # old curtains
+        return "001c", "single"
+    if face == "east" and level == 0 and index in (1, 3):
+        return "002b", None  # gas service and the old painted message
+    if face == "east" and level == 2 and index == 2:
+        return "002k", "single"
+    narrow = (0, 3, 8) if face == "south" else (1, 3)
+    if index in narrow:
+        cover = ((face, level, index) in {("east", 1, 1), ("west", 2, 3),
+                                          ("west", 0, 1), ("south", 3, 8)})
+        return "002e", ("blind" if cover else "single")
+    if (face, level, index) in {("east", 2, 4), ("west", 0, 4), ("south", 3, 4)}:
+        return "002g", "paired"
+    if (face, level, index) in {("west", 3, 0), ("east", 1, 0), ("south", 2, 1)}:
+        return "002f", "paired"
+    return "002c", "paired"
+
+
+def kitchen(e, centre, floor):
+    """Closed service doors. The brick wall is the backstop. The stock
+    panel, glass and frame each have their own contact plane.
+    """
+    # 048b and 037a are see-through. These closed flats have no room
+    # behind the leaf. Use the solid door and crop the frosted upper
+    # pane of 026a, leaving the four divisions to the model.
+    leaf = "wood/wooddoor048a"
+    light = Surface("glass/glasswindow026a", sx=15, sy=27,
+                    fit=(98, 44), period=(128, 256))
+    # Work to whole Hammer units, centred on a shared jamb.
+    a, b = centre-25, centre+25
+    e.band(a, b, 2, 3, floor+4, floor+108, e.front(fitted_panel(leaf), TIMBER), 8)
+    e.band(a, b, 2, 3, floor+108, floor+132,
+           e.front(light, TIMBER), 8)
+    e.m.prop(path("gantry_door"), e.p(centre, 2.93, floor), 180, solid=0)
+
+
+def rain_stack(e, u, highest):
+    """Slip a cast shoe over the last joint, above a real outlet."""
+    m, at = e.m, e.p
+    yaw = (CARDINAL.index(e.face)+1)*90 % 360
+    z = highest-4
+    while z >= 256:
+        m.prop("props_rooftop/gutter_pipe_256", at(u, 11, z), yaw, solid=0)
+        for drop in (44, 181):
+            e.band(u-2, u+2, 2, 14, z-drop, z-drop+3, IRON)
+        z -= 256
+    if z >= 112:
+        z -= 96
+        m.prop(path("bank_shoe"), at(u, 11, z), yaw, solid=0)
+        for h in (z+7, z+75):
+            e.band(u-2, u+2, 2, 12, h-1, h+2, IRON)
+    if not 16 <= z <= 28:
+        raise ValueError(f"Missing downpipe section at {e.face} {u}")
+    m.prop("props_rooftop/gutter_drain001", at(u, 11, z), yaw, solid=0)
+
+
+def inhabited(e, n, bays, storeys, backing, base):
+    """One repeat per dwelling. Preserve the 160 HU vertical projection
+    at the short top floor and above the canteen, so the sills register.
+    """
+    m, at = e.m, e.p
+    yaw = (CARDINAL.index(e.face)+1)*90 % 360
+    highest = 788 if storeys == 5 else 632
+    lower = 324 if e.face == "south" else 0
+    edges = [round(j*n/bays) for j in range(bays+1)]
+    centres = [round((l+r)/2) for l,r in zip(edges, edges[1:])]
+    for level in range(lower//160, storeys):
+        h = level*160
+        a, z = max(h, lower), min(h+160, highest)
+        # Keep one datum even in the shorter storey under the eaves.
+        sill = h
+        gaps = []
+        for j, (l, r, c) in enumerate(zip(edges, edges[1:], centres)):
+            code, key = room(e, j, level)
+            surface = Surface("building_template/courtyard_template"+code,
+                              sy=(sill+160-z)*3.2, fit=(512, (z-a)*3.2), period=(512, 512))
+            e.band(l, r, 0, 2, a, z, e.front(surface, backing), 24)
+            if key == "door":
+                kitchen(e, c, h)
+                gaps.append((c-29, c+29))
+            elif key == "french":
+                m.prop(path("bank_balcony"), at(c, 5.8, h), yaw, solid=0)
+                m.prop(path("bank_casement"), at(c, 6.8, h), yaw, solid=0)
+            elif key:
+                m.prop(path("gantry_"+key), at((l+r)/2, 2.10, sill), yaw, solid=0)
+        if level:
+            x = 0
+            for start, end in gaps:
+                e.band(x, start, 2, 6, a+2, a+9, LIME, 32)
+                x = end
+            e.band(x, n, 2, 6, a+2, a+9, LIME, 32)
+    if e.face != "south":
+        e.band(0, n, 2, 8, 0, 25, base)
+    if e.face == "north":
+        # Double landings serve two pairs. The ends clear both flues.
+        for i in (3, 7):
+            m.prop(path("gantry_verandah"), at(edges[i+1], 2.1, 320), yaw, solid=0)
+    stacks = {"north": (edges[1], edges[-2]), "south": (207, 1635)}
+    for centre in stacks.get(e.face, (edges[2],)):
+        rain_stack(e, centre, highest)

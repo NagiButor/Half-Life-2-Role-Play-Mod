@@ -276,13 +276,13 @@ def gantry_light(m):
     m.section("box frame")
     for s in (-1,1):
         m.box((s*67,0,70),(6.18,12,140.36),OAK,.46)
-        m.box((s*70,-8,69),(9,5.5,144),PAINT,.77)
+        m.box((s*70,-8,69),(9,5.5,144),CASE,.77)
     m.box((0,0,2.5),(129,12,5),OAK,.55)
     m.box((0,0,95),(129,13,6),OAK,.65)
     m.box((0,0,137.7),(130,12,4.96),OAK,.54)
-    m.box((0,-8,141),(149,5,5),PAINT,.65)
+    m.beam((-74.5,-8,141),(74.5,-8,141),5,5,Y,CASE,.65)
     for x in (-32,0,32):
-        m.box((x,-.38,48),(5.72 if x else 4.42,10.4,87.5),PAINT,.61)
+        m.box((x,-.38,48),(5.72 if x else 4.42,10.4,87.5),CASE,.61)
         if not k:
             m.box((x,-6.05,48),(2.23,1.54,86.7),OAK,.38)
     if k<2:
@@ -290,7 +290,7 @@ def gantry_light(m):
         for x in (-48,-16,16,48):
             m.box((x,.32,57.6),(28,7,3.1),OAK,.52)
             for h in (8,89):
-                m.box((x,-3,h),(28.6,5,5.8),PAINT,.5)
+                m.beam((x-14.3,-3,h),(x+14.3,-3,h),5,5.8,Y,CASE,.5)
         for x in (-32,32):
             for z in (18,76):
                 m.round((x,-6,z),(x,-6,z+7),1.14,Y,METAL,8)
@@ -313,4 +313,189 @@ def gantry_light(m):
     if not k:
         for x in (-70,70):
             m.box((x,-10.96,11),(9.5,2.45,23),BLUE,.45)
-        m.box((0,-10.75,144),(157,7.36,3.24),OAK,.64)
+        m.beam((-78.5,-10.75,144),(78.5,-10.75,144),7.36,3.24,Y,OAK,.64)
+
+
+# Gallery joinery faces local -Y. Keep the glazing on the original
+# plaster tiles, with a real rebate in front of each painted edge.
+CASE, SHADE, MASONRY = "casein", "linden", "cutstone"
+
+
+def casing(m, centre, bottom, top, width, finish, reach=1.):
+    """A closed mitred section. The inner bead, flat and drip all turn
+    the corner in the same board. No end caps or intersecting jambs.
+    """
+    if m.lod == 0:
+        profile = ((-1.65, -.25), (3.9, -.25), (3.9, 1.91),
+                   (3.45, 2.85), (2.07, 2.85), (2.07, 2.34),
+                   (.2, 2.34), (.2, 3.61), (-.92, 3.61), (-1.65, 2.54))
+    elif m.lod == 1:
+        profile = ((-1.65, -.25), (3.9, -.25), (3.9, 2.32),
+                   (.65, 2.32), (.65, 3.36), (-1.65, 3.36))
+    else:
+        profile = ((-1.65, -.25), (3.9, -.25), (3.9, 2.71), (-1.65, 2.71))
+    corners = [(-1, bottom, -1), (-1, top, 1), (1, top, 1), (1, bottom, -1)]
+    m.skin([[Vector((centre+s*(width/2+u), -v*reach, z+d*u))
+             for u, v in profile] for s, z, d in corners], finish, closed=True)
+
+
+def ledge(m, centre, z, width):
+    m.section("sloping drip")
+    if not m.lod:
+        path = ((.43, -7.2), (.43, .95), (-10.5, .04), (-11.8, -.86),
+                (-11.8, -4.3), (-10.4, -4.3), (-10.4, -3.4),
+                (-9.55, -3.4), (-9.55, -4.96), (-7.19, -4.96),
+                (-6.45, -6.14), (-6.45, -7.2))
+    elif m.lod == 1:
+        path = ((.43, -7.2), (.43, .95), (-11.8, -.65), (-11.8, -4.7),
+                (-6.45, -4.7), (-6.45, -7.2))
+    else:
+        path = ((.43, -7.2), (.43, .95), (-11.8, -.65), (-11.8, -5.9))
+    m.sweep(((centre-width/2, 0, z), (centre+width/2, 0, z)), path, Y, MASONRY)
+
+
+def sash(m, width, *, blind=False):
+    k = m.lod
+    m.section("rebated casing")
+    casing(m, 0, 49.9, 133.7, width, CASE)
+    ledge(m, 0, 45.7, width+15.4)
+    m.section("top hung light")
+    # Put the grain along the rails. Their ends die inside the putty.
+    stop = width/2-1.35
+    m.beam((-stop, -1.38, 107.5), (stop, -1.38, 107.5), 3.1, 3.65, Y, CASE, .42)
+    if width > 80:
+        m.beam((0, -1.89, 51.2), (0, -1.89, 132.4), 4.05, 4.11, Y, CASE, .49)
+    if not k:
+        m.beam((-stop, -3.17, 106.63), (stop, -3.17, 106.63), 1.15, 1.73, Y, CASE, .24)
+        for side in (-1, 1):
+            x = side * (width/2-.36)
+            for z in (60, 89):
+                m.round((x, -3.86, z), (x, -3.86, z+6), .83, X, METAL, 7)
+    if blind:
+        m.section("broken roller")
+        # The right strap caught above the last slat.
+        m.beam((-stop-5, -4.51, 135), (stop+5, -4.51, 135), 9.48, 10., Y, SHADE, 1.34)
+        if k == 2:
+            m.box((0, -4.7, 110), (width, 1.53, 44), SHADE)
+        else:
+            for j in range(10):
+                h = 128.5-j*4.14
+                m.beam((-stop, -5.08, h-j*.32), (stop, -5.08, h), 1.73, 3.83, Y, SHADE, .34)
+            for side in (-1, 1):
+                x = side * width*.34
+                m.beam((x, -4.25, 89+side*1.42), (x, -4.25, 131), 1., 1.08, Y, METAL)
+
+
+def gantry_paired(m):
+    sash(m, 98.4)
+
+
+def gantry_single(m):
+    sash(m, 51.2)
+
+
+def gantry_blind(m):
+    sash(m, 51.2, blind=True)
+
+
+def gantry_frost(m):
+    """Two openings in a 176 HU bay. The WC light has its own high sill."""
+    m.section("kitchen")
+    casing(m, -29.56, 49.9, 133.7, 50.2, CASE)
+    m.beam((-53.4, -1.67, 107.5), (-5.6, -1.67, 107.5), 3.42, 3.72, Y, CASE, .42)
+    ledge(m, -29.56, 45.7, 67.3)
+    m.section("high light")
+    casing(m, 42.10, 80.06, 133.7, 19.04, CASE)
+    ledge(m, 42.10, 76.06, 34.32)
+    if m.lod < 2:
+        m.beam((34.1, -1.67, 118), (50.1, -1.67, 118), 3.42, 2.95, Y, CASE, .31)
+    if not m.lod:
+        m.round((40.28, -2.8, 81), (40.28, -5.7, 81), .71, X, METAL, 6)
+        m.round((40.28, -5.7, 81), (44.47, -5.7, 81), .71, Y, METAL, 6)
+
+
+def gantry_door(m):
+    """Framework for the closed tenement doors. The leaf and the
+    transom glass are fitted to the opening in the lightmapped wall.
+    """
+    m.section("door case")
+    casing(m, 0, 4.7, 132, 50.7, SHADE, 2.08)
+    m.beam((-24.1, -3.19, 108), (24.1, -3.19, 108), 6.3, 5.35, Y, SHADE, .73)
+    for x in (-11.7, 0, 11.7):
+        m.beam((x, -2.52, 110.57), (x, -2.52, 130.46), 3.4, 1.29, Y, SHADE, .31)
+    m.box((0, -5.63, 1.92), (61.3, 12.6, 3.76), MASONRY, .64)
+    if m.lod < 2:
+        m.section("draught strip")
+        m.beam((-32, -5.1, 136.8), (32, -5.1, 136.8), 10.86, 3.98, Y, CASE, .75)
+        for side in (-1, 1):
+            m.box((side*26.8, -3.3, 10.87), (6.78, 8.2, 14.5), SHADE, .53)
+    if not m.lod:
+        m.section("lever and keyhole")
+        # The fitted 048a escutcheon occupies texels 182..208, 299..362
+        # within the 3,67 : 221,509 crop on the 50 x 104 HU leaf.
+        x, z = 19.04, 46.0
+        m.box((x, -.68, z), (6.83, 1.43, 16.0), METAL, .43)
+        m.round((x, -1.24, z+4), (x, -2.25, z+4), 1.81, X, METAL, 9)
+        m.round((x, -2.11, z+4), (x, -6.48, z+4), .81, X, METAL, 7)
+        m.round((x, -6.46, z+4), (x-8.24, -6.46, z+4), .97, Y, METAL, 8)
+        m.round((x, -1.22, z-3.39), (x, -2.03, z-3.39), 1.19, X, METAL, 8)
+        for z in (16, 94):
+            m.round((-23.74, -4.86, z), (-23.74, -4.86, z+6), .91, X, METAL, 7)
+
+
+def gantry_verandah(m):
+    """A shared landing cantilevered across two kitchen bays.
+
+    The fabricator reused the gallery's uprights on a much shallower
+    rolled edge. The handrail curves around both outer corners.
+    """
+    k = m.lod
+    n = (8, 5, 3)[k]
+    m.section("rolled parapet")
+    def rim(radius):
+        pts = [(-147-radius, .19)]
+        for side in (-1, 1):
+            for i in range(n+1):
+                a = (.5*pi) * (i/n if side < 0 else 1-i/n)
+                pts.append((side*(147+radius*cos(a)), -45-radius*sin(a)))
+        pts.append((147+radius, .19))
+        return pts
+    def mould(profile, finish):
+        # Path from the left jamb to the right jamb. The perimeter
+        # profiles below use depth relative to the outside nose.
+        m.sweep([(x, y, 0) for x, y in rim(16)], profile, Z, finish)
+    bottom = [(r, z) for r, z in ((16,-10), (18,-7.7), (18,-2), (16,0))]
+    if k:
+        bottom = [(17,-10), (17,0)]
+    m.skin([[Vector((x, y, z)) for x,y in rim(r)] for r,z in bottom], MASONRY)
+    mould(((37,-.5), (38,-1.8), (41,-1.8), (42,-.4),
+           (42,1.31), (37,1.31)) if not k else ((37,-1.6), (41.5,-1.6), (41.5,1.6), (37,1.6)), BLUE)
+    mould(((4,-1), (6,-1), (6,1), (4,1)), METAL)
+    m.section("square standards")
+    for s in (-1, 1):
+        for y in (-4,-23,-44):
+            x = 163*s
+            m.beam((x,y,0),(x,y,39),2.7,2.7,X,BLUE)
+        if k<2:
+            for i in (1,2):
+                a = i*pi/6
+                m.beam((s*(147+16*cos(a)),-45-16*sin(a),4),
+                       (s*(147+16*cos(a)),-45-16*sin(a),38),1.8,1.8,X,BLUE)
+    for i in range(25):
+        if k == 2 and i%2:
+            continue
+        post = i%4 == 0
+        x = (i-12)*12.23
+        w = 3.28 if post else 1.75
+        m.beam((x,-61,0 if post else 5),(x,-61,38.8),w,w,X,BLUE)
+        if post and not k:
+            m.turn((x,-61,0),[(.01,2.4),(7,2.24),(8.4,2.91),(10.8,1.8)],METAL,8)
+        if not post and i%2 and k<2:
+            m.hoop((x+6.1,-61,28),5.65,1.15,Y,METAL,10 if not k else 7,depth=1.27)
+    m.section("curved corbels")
+    for x in (-147,0,147):
+        m.beam((x,.5,-12),(x,-55,-12),7,5,X,BLUE,.76)
+        m.beam((x,-2,-12),(x,-2,-36),7,5,X,BLUE,.78)
+        if k<2:
+            path = [(x,-3-46*(i/n),-34+20*(1-(1-i/n)**2)) for i in range(n+1)]
+            m.sweep(path,rect(3.15,3.04),X,METAL)

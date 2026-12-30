@@ -38,6 +38,8 @@ SURFACES = {
     "rill": ("models/debug/debugwhite", "water"),
     "sleeper": ("wood/woodwall043a", "wood"),
     "joinery": ("wood/woodwall050a", "wood"),
+    "casein": ("wood/woodwall050a", "wood"),
+    "linden": ("wood/woodwall050a", "wood"),
     "earthenware": ("tile/tileroof004a", "tile"),
     "keeper_brick": ("brick/brickwall003a", "concrete"),
     "walnut": ("models/props_c17/furniturecupboard001a", "wood"),
@@ -125,6 +127,12 @@ PROFILES = {
     "gantry_knee": ("metal", (293, 739), False),
     "gantry_fan": ("wood", (409, 806), False),
     "gantry_light": ("wood", (433, 889), False),
+    "gantry_single": ("wood", (251, 631), False),
+    "gantry_paired": ("wood", (302, 716), False),
+    "gantry_frost": ("wood", (312, 709), False),
+    "gantry_blind": ("wood", (418, 842), False),
+    "gantry_door": ("wood", (340, 724), False),
+    "gantry_verandah": ("metal", (461, 1024), False),
     "gantry_flight": ("metal", (385, 833), False),
     "gantry_long": ("metal", (431, 903), False),
     "gantry_short": ("metal", (398, 810), False),
@@ -182,6 +190,9 @@ def files(keys):
     exclusive = {"mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
                  "roll_iron": ("quarry_span",),
                  "well_blue": ("water_pillar","water_handle","water_cistern"),
+                 "casein": ("gantry_light","gantry_single","gantry_paired",
+                            "gantry_frost","gantry_blind","gantry_door"),
+                 "linden": ("gantry_blind","gantry_door"),
                  "mandate": ("quay_order",),
                  "ticking": ("drying_cot","drying_towels"),
                  "homespun": ("drying_cot","drying_towels"),
@@ -239,6 +250,8 @@ def wrappers(game):
                     '            "texturescrollvar" "$detailtexturetransform"\n'
                     '            "texturescrollrate" "1.52"\n'
                     '            "texturescrollangle" "90"\n        }\n    }\n')
+        if name == "linden":
+            tint = '    "$color2" "[0.26 0.45 0.39]"\n'
         if name == "wired":
             # A covered fanlight over a boarded-up room. Keep the wire
             # pattern in the putty without looking into the solid wall.

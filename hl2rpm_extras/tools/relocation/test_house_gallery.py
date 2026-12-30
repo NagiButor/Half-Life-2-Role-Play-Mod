@@ -1,4 +1,4 @@
-"""Checks for the street visible through the two canteen windows."""
+"""The canteen views and inhabited gallery of the canal tenement."""
 import re
 import unittest
 from unittest.mock import MagicMock
@@ -66,6 +66,74 @@ class Windows(unittest.TestCase):
                 self.assertNotIn("targetname", keys)
         self.assertLessEqual(kinds, {"func_detail", "prop_static", "prop_dynamic_override",
                                      "light", "env_fog_controller"})
+
+
+class Inhabited(unittest.TestCase):
+    def setUp(self):
+        from landing import court
+        m = District()
+        court(m)
+        self.items = [dict(re.findall(r'"(\w+)" "([^"]*)"', obj)) for obj in m.entities]
+        self.scene = m
+
+    def origins(self, name):
+        from foundry import path
+        return [tuple(map(float, e["origin"].split())) for e in self.items
+                if e.get("model") == path(name)]
+
+    def test_closed_kitchens_do_not_show_the_backing_plaster(self):
+        faces = "\n".join(self.scene.detail + self.scene.entities).lower()
+        for material in ("wood/wooddoor048a", "glass/glasswindow026a"):
+            self.assertEqual(faces.count('"material" "'+material+'"'), 4)
+        for material in ("wood/wooddoor048b", "glass/glasswindow037a"):
+            self.assertNotIn(material, faces)
+
+    def test_every_verandah_has_a_landing_door(self):
+        doors = self.origins("gantry_door")
+        ledges = self.origins("gantry_verandah")
+        self.assertEqual((len(doors), len(ledges)), (4, 2))
+        for x, y, z in ledges:
+            hits = [(u, v) for u, v, w in doors
+                    if abs(u-x) < 115 and abs(v-y) < 2 and w == z]
+            self.assertEqual(len(hits), 1)
+        # Attic rails enclose the paired leaves, independently of the
+        # stepped gap between the ground and first floors.
+        self.assertEqual(sorted(self.origins("bank_balcony")),
+                         sorted((x, y-1, z) for x,y,z in self.origins("bank_casement")))
+        self.assertEqual(len(self.origins("bank_balcony")), 2)
+
+    def test_chimney_breasts_and_billboard_have_blank_tiles(self):
+        for label in ("frost", "single", "blind", "paired"):
+            for x, y, z in self.origins("gantry_"+label):
+                if not -845 < y < -843:
+                    continue
+                for stack in (-530, 885):
+                    self.assertGreater(abs(x-stack), 90)
+                if z == 160:
+                    self.assertGreater(abs(x-172), 126)
+
+    def test_trim_has_no_floating_collision(self):
+        from foundry import files, PREFIX, used
+        joinery = ["gantry_"+k for k in ("paired", "single", "frost", "blind",
+                                         "door", "verandah")]
+        report = used({"models": self.scene.props})
+        self.assertLessEqual(set(joinery), set(report))
+        packed = set(files(report))
+        for name in ("linden", "casein", "cutstone"):
+            self.assertIn("materials/"+PREFIX+name+".vmt", packed)
+        for ent in self.items:
+            if any(k+".mdl" in ent.get("model", "") for k in joinery):
+                self.assertEqual((ent["classname"], ent["solid"]), ("prop_static", "0"))
+        # Both pipes on the canteen facade run clear of the windows.
+        from landing import HALL_WINDOWS, UPPER_WINDOWS
+        rear = [tuple(map(float, e["origin"].split())) for e in self.items
+                if "gutter_drain" in e.get("model", "")]
+        self.assertEqual(len(rear), 6)
+        for x, y, z in rear:
+            self.assertIn(z, (16, 20))
+            if y == -35:
+                for lo, hi, *_ in HALL_WINDOWS + UPPER_WINDOWS:
+                    self.assertTrue(x+6 < lo or x-6 > hi)
 
 
 if __name__ == "__main__":

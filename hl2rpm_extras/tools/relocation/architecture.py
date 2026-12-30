@@ -92,6 +92,7 @@ PANEL_RECTS = {
     "metal/metaldoor028b":          (256, 512,     0,  64, 224, 512),
     "metal/metaldoor042a":          (256, 512,     0,  64, 224, 512),
     "wood/wooddoor038a":           (256, 512,     0,  64, 224, 512),
+    "wood/wooddoor048a":           (256, 512,     0,  64, 224, 512),
 }
 
 

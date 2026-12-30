@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"ticking": (.67,.57,.39), "homespun": (.16,.19,.36), "workcoat": (.04,.11,.18),
+COLOUR = {"casein": (.7,.68,.61), "linden": (.17,.32,.26),
+          "ticking": (.67,.57,.39), "homespun": (.16,.19,.36), "workcoat": (.04,.11,.18),
           "bottle_glass": (.088,.15,.09), "pressed_tin": (.45,.09,.04),
           "mandate": (.08,.25,.19),
           "pest_render": (.58,.52,.37), "pest_glass": (.13,.11,.10), "verdigris": (.16,.35,.34),
@@ -60,6 +61,10 @@ def circle(r, n, angle=0):
 def uv(mat, u, v, span_u, span_v):
     # UV for the oxidised plate must stay on the unpainted part of the
     # atlas. Its right quarter has white ladder stripes. Other maps tile.
+    if mat in ("casein", "linden"):
+        # A single board between mortar-dark cracks in woodwall050a.
+        # Travel along the grain even on a bent or horizontal rail.
+        return .231+.056*u/max(23.,span_u), .134+v/90.
     if mat == "workcoat":
         return .124+.071*u/max(span_u,14),.469-.083*v/max(span_v,14)
     if mat == "ticking":

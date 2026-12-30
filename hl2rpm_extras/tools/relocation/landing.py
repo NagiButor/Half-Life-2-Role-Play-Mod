@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from architecture import (District, Surface, CLIP, ND, SKY, fit, fitted_panel, sides, out, wall,
                           SILL, window_cuts)
-from civic import enamel, rail, stairs
+from civic import enamel, stairs
 from doorways import portal
-from house_gallery import arcade, fanlight, handrails, light_well
+from house_gallery import arcade, fanlight, handrails, inhabited, light_well
 from canteen_view import openings, street_view
 from facades import Elevation, SEAM
 from foundry import path
@@ -40,7 +40,6 @@ CHESS = "tile/tilefloor001a"
 BACKSPLASH = "tile/tilewall009g"
 STONEWARE = "tile/tilefloor011a"
 IRONSTEP = "metal/metalfloor007a"
-CT = "building_template/courtyard_template"
 UP = 160
 
 HALL_WINDOWS = ((-577, -443, 38, 112), (-368, -232, 38, 112), (209, 334, 44, 114),
@@ -154,38 +153,20 @@ def court(m):
 
     # North has a full attic. The street wing presents five storeys
     # to the canal. The rear flats stop at four and share a tin roof.
-    for face, start, n, bays, storeys, pattern in (
-            ("east", (-621, -846, 0), 822, 5, 4, "002"),
-            ("west", (1140, -24, 0), 822, 5, 4, "002"),
-            ("north", (1140, -846, 0), 1761, 10, 4, "001"),
-            ("south", (-621, -24, 0), 1761, 10, 5, "002")):
+    for face, start, n, bays, storeys in (
+            ("east", (-621, -846, 0), 822, 5, 4),
+            ("west", (1140, -24, 0), 822, 5, 4),
+            ("north", (1140, -846, 0), 1761, 10, 4),
+            ("south", (-621, -24, 0), 1761, 10, 5)):
         e = Elevation(m, start, face)
         d = e.band
         highest = 788 if storeys == 5 else 632
-        lower = 324 if face == "south" else 0
-        for level in range(lower//160, storeys):
-            a, z = max(level*160, lower), min(level*160+160, highest)
-            for j in range(bays):
-                l, r = round(j*n/bays), round((j+1)*n/bays)
-                code = "c"
-                if pattern == "002" and ((face == "south" and j in (0, 3, 8))
-                                         or (face != "south" and j in (1, 3))):
-                    code = "e"
-                if face == "north" and j in (1, 5, 8):
-                    code = "d"
-                if face == "north" and level == 0 and j in (4, 6):
-                    code = "a"
-                if face == "east" and level == 2 and j == 2:
-                    code = "k"
-                d(l, r, 0, 2, a, z, e.front(fit(CT+pattern+code), DRY), 24)
-            d(0, n, 2, 6, a+2, a+9, LIME, 32)
-        if face != "south":
-            d(0, n, 2, 8, 0, 25, BASE)
-        for j in ([1, bays-1] if bays == 10 else [2]):
-            e.pipes(round(j*n/bays), highest-10)
-        d(0, n, 2, 10, highest-23, highest-12, LIME)
-        d(-4, n+4, 1, 18, highest-12, highest-6, CORNICE)
-        d(0, n, 0, 21, highest-6, highest, ZINC)
+        inhabited(e, n, bays, storeys, DRY, BASE)
+        # A thin rolled cornice fits in the 10 HU above the attic
+        # casements. Never pull a whole row out of texture alignment.
+        d(0, n, 2, 10, highest-10, highest-6, LIME)
+        d(-4, n+4, 1, 18, highest-6, highest-3, CORNICE)
+        d(0, n, 0, 21, highest-3, highest, ZINC)
         rear = 143 if face == "north" else 43
         e.pitch(-8, n+8, -rear, 13, highest, 66 if rear == 143 else 34,
                 58 if rear == 143 else 23, SEAM)
@@ -725,7 +706,6 @@ def drying_yard(m):
 
     # A closed service door, a lift and the old boiler stack mark
     # the far side. The steel bands tie the annexe to the house.
-    d = Elevation(m, (0, -846, 0), "north")
     for side in (-1, 1):
         x = 255*side+18
         t((x-34, -841, 0), (x+34, -820, 6), GRANITE)
@@ -741,16 +721,7 @@ def drying_yard(m):
         t((x-22, -850, 632), (x+22, -821, 729), BRICK)
         t((x-26, -855, 729), (x+26, -816, 737), STONE)
         t((x-20, -850, 737), (x+20, -820, 741), IRON)
-    for height in (320, 480):
-        # Loggias shade the kitchen windows in the rear house.
-        for u0, u1 in ((-730, -214), (137, 482)):
-            d.band(u0, u1, 2, 58, height-10, height, CONC, 24)
-            d.band(u0-2, u1+2, 58, 69, height-10, height, LIME, 24)
-            rail(m, "x", -u1+3, -u0-3, -784, height, posts=7, color=IRON, wood=False)
-            for a in (-u0-3, -u1+3):
-                rail(m, "y", -840, -785, a, height, color=IRON, wood=False)
-            for u in range(u0+15, u1, 108):
-                d.band(u-6, u+6, 2, 51, height-21, height-10, STONE)
+
     for x in (743, -244):
         m.prop("props_rooftop/antenna03a", (x, -910, 770), 97, solid=0)
     m.prop("props_rooftop/chimneypipe_cluster02a", (-648, -247, 708), 0, solid=0)
@@ -784,9 +755,9 @@ def wear(m):
     for pt, tex in (((1, 565, 1), "decalrug005a"), ((748, 564, 1), "decalrug005a"),
                     ((111, 649, 74), "decal_posters001a"), ((434, 562, 84), "decal_posters003a"),
                     ((-549, 649, 118), "decal_signfire002a"), ((-94, 649, 236), "decal_posters005a"),
-                    ((-287, -25, 67), "decalgraffiti005a"), ((-620, -626, 59), "decalgraffiti007a"),
+                    ((-287, -25, 67), "decalgraffiti005a"), ((-618, -626, 59), "decalgraffiti007a"),
                     ((-182, -25, 216), "decal_posters002a"), ((378, -25, 53), "decalconcretedrain002a"),
-                    ((273, -845, 220), "decal_posters001a"), ((798, 236, 161), "decalrug001a"),
+                    ((172, -843, 220), "decal_posters001a"), ((798, 236, 161), "decalrug001a"),
                     ((869, 522, 161), "decalrug003a"), ((977, 386, 238), "decal_posters001a")):
         m.entity("infodecal", pt, texture="decals/"+tex)
 
