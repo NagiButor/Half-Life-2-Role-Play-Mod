@@ -12,7 +12,7 @@ from architecture import Surface
 from doorways import atlas
 from rail_cut import survey
 from terrain import Ground, curve, ramp
-from wayside import CUTTING
+from wayside import CUTTING, SCREENINGS
 
 RAIL, YARD, BED = survey("road")
 CELL = atlas()["cells"]["road"]
@@ -160,13 +160,29 @@ def shape(u, y):
         # player comes around from either unpaved shoulder.
         h = 502 + 86*sin(x/295) + 73*cos(x/473+y/240) + 38*cos(x/124)
         grade(max(z,h),ramp(13625,14265,y)*ramp(2166,1184,span))
+    if x > 11000 and -5810 < y < -1270:
+        # Carved ledge for the ladder and its lower dismount. Preserve
+        # the steep ground immediately behind the former screen house.
+        grade(352,ramp(314,-26,spot(x,y,11854,-2725,207,173)))
+        # The freight stack and portable generating plant sit level.
+        # Lose the spoil apron into the old slopes before the fence.
+        grade(138,ramp(553,0,spot(x,y,13158,-4094,526,419)))
+        # Two unequal spoil tips. The haul road passes through the saddle,
+        # clear of both. Do not lift the track bed or bury the trestles.
+        for a,b,r,d,h in ((11950,-1921,750,536,226),(12841,-4952,490,421,144)):
+            t = hypot((x-a)/r,(y-b)/d)
+            grade(z+h*(.94+.06*sin(x/40+y/72)),ramp(1,.18,t))
     if x > 12352:
         # The quarry freight pair occupies two parallel, level 70 HU
         # gauges. Stop the track in steep banks beyond the last wagons.
         d = abs(y+3936)
         grade(138,ramp(1012,316,abs(x-13884))*ramp(2206,1416,d))
         h = 489 + 82*sin(y/362) + 45*sin(y/119) + 72*cos(x/168-y/412)
-        grade(max(z,h),ramp(14064,14581,x)*ramp(2120,870,d))
+        # Blasting has left short shelves and a V between the two cuts.
+        # Preserve both the siding and the narrow track inspection walk.
+        cut = (58*sin(y/90+x/166) + 25*sin(y/57-x/72)
+               - 117*exp(-((y+4401)/176)**2) + 97*exp(-((y+2741)/264)**2))
+        grade(max(z,h+cut),ramp(14108,14581,x)*ramp(2120,870,d))
     return x, y, z
 
 
@@ -212,9 +228,30 @@ def ground(m):
             return 0
         return (.73+.21*cos(y/186-x/424))*ramp(-10752,-12032,x)*ramp(2101,3153,abs(y-YARD))
 
+    def spoil(x,y):
+        # A once broad apron has grassed over in narrow tongues. Keep
+        # the sleeper beds, loader and actual tyre lines largely bare.
+        if x <= 10240 or y in (-5888,-1536):
+            return 0
+        d = distance(x,y,MILL)
+        edge = ramp(10240,11100,x)*ramp(-5888,-5401,y)*ramp(-1536,-2200,y)
+        apron = ramp(1129,441,d)*ramp(11130,12640,x)
+        wear = .81+.095*sin(x/153-y/137)+.092*cos(x/88+y/56)
+        shed = ramp(487,-57,spot(x,y,11917,-2520,197,183))
+        tip = ramp(638,165,hypot(x-12841,y+4952))
+        track = ramp(596,105,abs(x-13884))
+        # The south bank stays dark beneath the upright rock faces,
+        # with small fans of washed stone trailing down to the track.
+        shale = ramp(14124,14440,x)*ramp(14652,14349,x)
+        track = max(track,shale*(.74+.18*cos(y/61-x/79)))
+        return edge*max(.96*track,(.24+.66*ramp(280,56,d))*wear,
+                        apron*wear,tip*1.14,.81*shed)
+
     def finish(l,r,a,b):
         if l == -256 and a < 13824:
             return Surface(PAVING,.5,.5,sx=512), asphalt, 32
+        if l >= 10240 and a >= -5888 and b <= -1536:
+            return Surface(SCREENINGS,.315,.315),spoil,40
         mat = DUST+"_noprop"
         if r <= -10752 and (b <= 3328 or a >= 7168):
             return Surface(CUTTING,.315,.315), quarry, 64
@@ -232,6 +269,8 @@ def ground(m):
             mat = DUST
         # Avoid an alpha discontinuity on the border of the rock face.
         def dirt(x,y):
+            if x >= 10240 and -5888 <= y <= -1536:
+                return 0
             if x <= -10752 and (y <= 3328 or y >= 7168):
                 return 0
             return brush(x,y)

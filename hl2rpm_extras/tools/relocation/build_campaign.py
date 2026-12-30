@@ -56,6 +56,11 @@ def pack_local(bsp, report, bindir, game, env):
     import zipfile
     files = {rel: game / rel for rel in foundry.files(foundry.used(report))}
     files.update({rel: game / rel for rel in wayside.surfaces(report)})
+    # Both client and server append this map's soundscape file to their
+    # shared index. Bundle the script, never copy mounted game audio.
+    soundscapes = Path(__file__).resolve().parent / "soundscapes" / (bsp.stem+".txt")
+    if soundscapes.is_file():
+        files[f"scripts/soundscapes_{bsp.stem}.txt"] = soundscapes
     for prop in LOCAL_PROPS:
         if prop.MODEL+".mdl" in report["models"]:
             files.update({rel: game / rel for rel in prop.FILES})

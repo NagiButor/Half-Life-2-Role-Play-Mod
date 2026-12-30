@@ -1,0 +1,81 @@
+// The belt is out of service. Only the wind and loose metal should carry
+// up to the cabin. Position 0 is the drum housing, 1 is the hopper baffle.
+"c27.siding"
+{
+    "dsp" "1"
+
+    "playsoundscape"
+    {
+        "name" "ep2_forest.util_windgusts"
+        "volume" "0.46"
+    }
+
+    "playsoundscape"
+    {
+        "name" "ep2_forest.util_birds"
+        "volume" "0.22"
+    }
+
+    "playlooping"
+    {
+        "volume" "0.13"
+        "pitch" "98"
+        "wave" "ambient/wind/wind_rooftop1.wav"
+    }
+
+    "playrandom"
+    {
+        "time" "12,29"
+        "volume" "0.20,0.31"
+        "pitch" "90,99"
+        "position" "0"
+        "soundlevel" "SNDLVL_85dB"
+        "rndwave"
+        {
+            "wave" "ambient/materials/metal_rattle2.wav"
+            "wave" "ambient/materials/metal_rattle1.wav"
+            "wave" "ambient/materials/metal_rattle4.wav"
+        }
+    }
+
+    "playrandom"
+    {
+        "time" "24,47"
+        "volume" "0.23,0.35"
+        "pitch" "87,96"
+        "position" "1"
+        "soundlevel" "SNDLVL_85dB"
+        "rndwave"
+        {
+            "wave" "ambient/materials/metal_stress1.wav"
+            "wave" "ambient/materials/metal_stress4.wav"
+        }
+    }
+}
+
+// Broken lower sashes. Keep the yard audible and move the close sound
+// overhead, to position 2 on the strip of corrugated roofing.
+"c27.screen_house"
+{
+    "dsp" "1"
+
+    "playsoundscape"
+    {
+        "name" "c27.siding"
+        "volume" "0.58"
+    }
+
+    "playrandom"
+    {
+        "time" "8,25"
+        "volume" "0.08,0.15"
+        "pitch" "92,104"
+        "position" "2"
+        "soundlevel" "SNDLVL_70dB"
+        "rndwave"
+        {
+            "wave" "ambient/materials/creak5.wav"
+            "wave" "ambient/materials/metal_rattle3.wav"
+        }
+    }
+}

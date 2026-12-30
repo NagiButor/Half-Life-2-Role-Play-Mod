@@ -19,6 +19,8 @@ import sys
 SURFACES = {
     "cutstone": ("stone/stonewall050a", "concrete"),
     "socle": ("stone/stonewall050d", "concrete"),
+    "mill_red": ("metal/metalwall013a", "metal"),
+    "roll_iron": ("metal/metalshutters001a", "metal"),
     "sleeper": ("wood/woodwall043a", "wood"),
     "joinery": ("wood/woodwall050a", "wood"),
     "earthenware": ("tile/tileroof004a", "tile"),
@@ -75,6 +77,16 @@ PROFILES = {
     "kitchen_canopy": ("metal", (337, 740), False),
     "wash_trays": ("metal", (176, 375), False),
     "pump_lantern": ("metal", (1080, 2440), False),
+    "quarry_roof": ("metal", (1030, 2700), False),
+    "quarry_deck": ("metal", (774, 1610), False),
+    "quarry_tail": ("metal", (881, 2150), False),
+    "quarry_sash": ("metal", (584, 1490), False),
+    "quarry_span": ("metal", (1480, 3620), True),
+    "quarry_bent_low": ("metal", (910, 2070), False),
+    "quarry_bent_high": ("metal", (1150, 2820), False),
+    "quarry_standard": ("metal", (830, 2470), True),
+    "quarry_hopper": ("metal", (1580, 3880), True),
+    "quarry_head": ("metal", (1270, 3290), True),
     "keeper_eaves": ("wood", (930, 2160), False),
     "keeper_eye": ("concrete", (477, 1188), False),
     "keeper_case": ("wood", (358, 1084), False),
@@ -112,7 +124,9 @@ def files(keys):
             yield PREFIX + key + ext
     frames = ("keeper_door", "keeper_case", "keeper_escape")
     woodwork = (*frames,"keeper_eaves")
-    exclusive = {"sleeper": ("seed_frame",*woodwork),
+    exclusive = {"mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
+                 "roll_iron": ("quarry_span",),
+                 "sleeper": ("seed_frame","quarry_roof",*woodwork),
                  "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,

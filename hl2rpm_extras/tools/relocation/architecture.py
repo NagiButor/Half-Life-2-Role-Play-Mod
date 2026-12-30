@@ -312,6 +312,10 @@ class District(Level):
     def entity(self, name, origin=None, *, children=(), events=(), **kwargs):
         if events:
             children = [*children, outputs(*events)]
+        # A cable end has no successor. Writing an empty target explicitly
+        # makes Hammer flag it as a broken link in Check for Problems.
+        if name in ("keyframe_rope", "move_rope") and kwargs.get("NextKey") == "":
+            del kwargs["NextKey"]
         pos = list(map(scalar, origin)) if origin is not None else None
         super().entity(name, pos, children=children, **kwargs)
 

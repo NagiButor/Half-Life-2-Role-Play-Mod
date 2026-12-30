@@ -53,6 +53,24 @@ class EasternRoad(unittest.TestCase):
                 for b in (-d+80,d-80):
                     self.assertAlmostEqual(self.g.height(x+a,y+b), z, delta=1)
 
+    def test_screen_and_trestle_foundations(self):
+        from quarry_siding import LADDER
+        from quarry_drawing import BAY_LEG, SPANS, seat, station
+        # Only the bottom rung and its dismount need a flat landing.
+        for x in (LADDER[0]-16,LADDER[0],LADDER[0]+16):
+            for y in (LADDER[1],-2741):
+                self.assertAlmostEqual(self.g.height(x,y),LADDER[2]-2,delta=.5)
+        self.assertGreater(self.g.height(12012,-2698),346)
+        for j,h in SPANS:
+            for side in (-1,1):
+                x,y,z=seat(j,h,side)
+                base=int(self.g.height(x,y))-54
+                for a in (-23,0,23):
+                    for b in (-24,0,24):
+                        u,v,_=station(j,a,side*BAY_LEG+b)
+                        self.assertLess(base,self.g.height(u,v)-4)
+                        self.assertLess(self.g.height(u,v),z-2)
+
     def test_physical_grade_on_main_and_two_alternative_paths(self):
         for route,begin,end,swap,limit in ((ROAD,-12384,13240,True,.12),
                                              (LANE,RAIL,-20,False,.18),
@@ -126,7 +144,8 @@ class EasternRoad(unittest.TestCase):
         self.assertLess(math.hypot(u-GATE-320, v-Y), int(eye["innerradius"]))
         self.assertGreater(h-PIVOT, 125)
         ropes = {e["targetname"]:e for e in ents if e["classname"].endswith("_rope")}
-        links = [e["NextKey"] for e in ropes.values() if e.get("NextKey")]
+        self.assertFalse(any(e.get("NextKey") == "" for e in ropes.values()))
+        links = [e["NextKey"] for e in ropes.values() if "NextKey" in e]
         self.assertEqual(len(set(ropes)-set(links)),6)
         self.assertEqual(len(links),len(set(links)))
         self.assertLessEqual(set(links),set(ropes))

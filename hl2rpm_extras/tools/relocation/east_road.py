@@ -11,9 +11,10 @@ from architecture import CLIP, ND, SKY, District
 from east_fields import (RAIL, SOUTH, WEST, EAST, GATE, CELL,
                          YARD, BED, ROAD, LANE, MILL, DITCH, POWER, ground)
 from east_gate import exclusion
+from quarry_siding import plant_works
 from crossing_house import cottage
 from east_basin import skyline
-from east_cuts import fracture, siding
+from east_cuts import fracture, scarp, siding
 from east_woods import high_woods, windbreak
 from rail_cut import abutment, rail_cut
 from railway import CONC, BASE
@@ -141,6 +142,14 @@ def lane_wear(m, g):
         w = (151+6*cos(x/505))/hypot(1,slope)
         sections.append((x,curve(x,LANE),w*slope,-w))
     g.wear(m, sections, "overlays/road_dirt_01b", advance=311, fade=4224)
+    # Both ruts stay on the grade. They die into the cinders in front of
+    # the broken wagon, leaving the rail and stock clear of projections.
+    tracks = []
+    for x in (*range(338,13261,348),13489):
+        slope = (curve(x+3,MILL)-curve(x-3,MILL))/6
+        w = (139+9*sin(x/641))/hypot(1,slope)
+        tracks.append((x,curve(x,MILL),w*slope,-w))
+    g.wear(m,tracks,"overlays/road_dirt_01b",advance=316,fade=4096)
 
 
 def walking(m,g):
@@ -257,6 +266,8 @@ def east_road():
     windbreak(m,g)
     fracture(m,g)
     siding(m,g)
+    scarp(m,g)
+    plant_works(m,g)
     walking(m,g)
     cottage(m,g)
     air(m,g)

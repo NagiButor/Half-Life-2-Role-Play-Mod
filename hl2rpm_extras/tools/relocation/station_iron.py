@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
+COLOUR = {"mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
+          "earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
           "sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
           "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
           "armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
@@ -1963,7 +1964,10 @@ def create(folder, keys):
     folder.mkdir(parents=True, exist_ok=True)
     (folder/"still.smd").write_text(REST, encoding="ascii", newline="\n")
     for j, key in enumerate(keys):
-        if key.startswith("keeper_"):
+        if key.startswith("quarry_"):
+            import quarry_iron
+            draw = getattr(quarry_iron, key)
+        elif key.startswith("keeper_"):
             import keeper_joinery
             draw = getattr(keeper_joinery, key)
         else:

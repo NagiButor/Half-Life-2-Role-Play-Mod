@@ -13,7 +13,16 @@ from math import atan2, cos, degrees, radians, sin
 
 SLAG = "city27/land/cinder_track"
 CUTTING = "city27/land/shale"
+SCREENINGS = "city27/land/screenings"
 WRAPPERS = {
+    SCREENINGS: ('"WorldVertexTransition"\n{\n'
+                 '    "$basetexture" "nature/forest_grass_01"\n'
+                 '    "$basetexture2" "nature/gravelfloor004a"\n'
+                 '    "$surfaceprop" "grass"\n'
+                 '    "$surfaceprop2" "gravel"\n'
+                 '    "$blendmodulatetexture" "nature/blendtexture01"\n'
+                 '    "%tooltexture" "nature/gravelfloor004a"\n'
+                 '}\n'),
     CUTTING: ('"WorldVertexTransition"\n{\n'
               '    "$basetexture" "nature/forest_grass_01"\n'
               '    "$basetexture2" "nature/forest_rock_01"\n'
