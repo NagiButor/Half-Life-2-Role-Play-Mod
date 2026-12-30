@@ -64,6 +64,8 @@ PROFILES = {
     "return_hatch": ("metal", (320, 582), False),
     "vial_press": ("metal", (235, 430), False),
     "pocket_pull": ("metal", (184, 386), False),
+    "skew_arch": ("concrete", (900, 2100), False),
+    "pump_lantern": ("metal", (1080, 2440), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"

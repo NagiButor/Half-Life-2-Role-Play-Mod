@@ -1602,6 +1602,130 @@ def pocket_pull(m):
 
 
 
+def skew_arch(m):
+    """Masonry ring of the rail cut, 320 clear, spring 152, rise 64.
+
+    Looking down the freight lane, y=0 is the plane of the abutment.
+    Brick infill and the intrados are solid in the BSP. The visible stones
+    are individually splayed and seated, never a solid collision hull
+    across the open lane.
+    """
+    q = m.lod
+    half_angle = radians(43.60281897)  # atan2(160, 168), radius 232
+    m.section("springing blocks")
+    for s in (-1, 1):
+        x = s * 175
+        m.box((x, -6, 18), (31.5, 12.5, 36), PLINTH, 1.6)
+        m.box((x, -6.1, 39.5), (31.2, 12.7, 7), STONE, 1.1)
+        if q == 2:
+            m.box((x, -3.5, 92), (30, 7.5, 98), PLINTH)
+        else:
+            for i in range(4):
+                m.box((x+s*(i % 2), -4.0, 55.25 + i*24.5),
+                      (30 + 2*(i % 2), 8.5, 24.48), PLINTH, .83)
+        m.box((x, -8, 146.5), (36, 16.5, 11), STONE, .92)
+        if not q:
+            m.box((x, -8.5, 141.3), (37.5, 17.6, 2.16), PLINTH, .26)
+
+    m.section("voussoirs")
+    # The side of the first stone sits in the bearing at the spring.
+    # Radial joints separate the wedges up to the keystone.
+    count = (19, 19, 9)[q]
+    def stone(i, lift, depth, mat):
+        a0 = (2*i/count - 1) * half_angle
+        a1 = (2*(i+1)/count - 1) * half_angle
+        def ring(y, inset):
+            # Counterclockwise in XZ gives a normal along -Y.
+            def edge(theta, r):
+                return Vector((r*sin(theta), y, r*cos(theta)-16))
+            d = inset / 232
+            return [edge(a0+d, 230+inset), edge(a1-d, 230+inset),
+                    edge(a1-d, 254+lift-inset), edge(a0+d, 254+lift-inset)]
+        layers = [ring(.4, 0)]
+        if not q:
+            layers.append(ring(-depth+1.1, 0))
+        layers.append(ring(-depth, .84 if not q else 0))
+        m.skin(layers, mat)
+    for i in range(count):
+        key = i == count // 2
+        stone(i, 8 if key else 0, 17 if key else 9.5 + i % 2*.62, STONE if key else PLINTH)
+    m.section("drip course")
+    def path(r, y):
+        return [(r*sin(a), y, r*cos(a)-16) for a in arc(count, -half_angle, half_angle)]
+    m.sweep(path(255, -5.75), clip_rect(12, 4.6, .7 if not q else 0), Y, STONE)
+    if q == 2:
+        return
+    for s in (-1, 1):
+        # The outer stones land on a haunch above the straight jamb.
+        m.box((s*169.2, -3.7, 158), (18.8, 7.9, 13), PLINTH, .58)
+    m.sweep(path(232, -6.8), clip_rect(14, 3.7, .56 if not q else 0), Y, IRON)
+    if q:
+        return
+    m.section("iron ties")
+    for s in (-1, 1):
+        x = s*174
+        m.box((x, -4.2, 210), (12, 9, 21), IRON, 1.1)
+        m.round((x, -8, 210), (x, -14, 210), 3.65, Z, TIN, 6)
+        for z in (203, 217):
+            m.round((x, -8.5, z), (x, -10.1, z), 1.13, Z, TIN, 6)
+
+
+def pump_lantern(m):
+    """Hipped zinc roof with a louvred exhaust turret on the old outfall.
+
+    The masonry octagon is 332 across the flats. The model origin sits on
+    its top. The projecting gutter and the iron shoes sit below the copper
+    ribs. The cap is a silhouette from the power line across the basin.
+    """
+    q = m.lod
+    c = (0, 0, 0)
+    angle = pi/8
+
+    def bell(profile, mat):
+        m.turn(c, profile, mat, n=8, angle=angle)
+
+    m.section("bearing")
+    if q != 2:
+        bell(((-7, 181), (-3, 184), (0, 185), (4, 188)), STONE)
+    bell(((1, 190), (6, 202), (11, 202)), IRON)
+    if q == 0:
+        bell(((7, 201), (11, 207), (15, 207), (16, 203)), TIN)
+    m.section("standing seams")
+    bell(((11, 201), (21, 187), (83, 61), (95, 54)), ZINC)
+    if q != 2:
+        for i in range(8):
+            a = angle+i*pi/4
+            n = Vector((cos(a), sin(a), 0))
+            tangent = Z.cross(n)
+            m.sweep([n*r + Z*z for r, z in ((202, 12), (187, 21), (61, 83), (54, 96))],
+                    clip_rect(3, 4, .65 if q == 0 else 0), tangent, TIN)
+            if q == 0:
+                r = i*pi/4
+                n = Vector((cos(r), sin(r), 0))
+                tangent = Z.cross(n)
+                for x in (-51, 0, 51):
+                    e = n*166 + tangent*x
+                    m.sweep([e+Z*(-24), e+n*4-Z*15, e+n*15+Z*3],
+                            clip_rect(6, 9, 1), tangent, IRON)
+    m.section("ventilator")
+    bell(((88, 55), (93, 62), (99, 62)), IRON)
+    bell(((99, 46), (144, 46)), EDGE)
+    if q != 2:
+        for z in range(99, 141, 6 if q == 0 else 10):
+            bell(((z, 52), (z+1, 52), (z+5, 46)), TIN)
+        for i in range(8):
+            a = angle+i*pi/4
+            n = Vector((cos(a), sin(a), 0))
+            m.beam(n*51+Z*95, n*51+Z*145, 5, 6, Z.cross(n), IRON, 1)
+    bell(((142, 57), (147, 65), (150, 65)), IRON)
+    bell(((150, 65), (160, 41), (193, 12), (198, 8)), ZINC)
+    if q == 0:
+        m.turn(c, ((196, 9), (204, 8), (210, 4), (216, 7),
+                   (222, 6), (226, 2.7), (252, 1)), IRON, 10)
+    else:
+        m.turn(c, ((197, 6), (215, 5), (246, 1.4)), IRON, 6)
+
+
 def create(folder, keys):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
