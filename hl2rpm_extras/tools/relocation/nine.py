@@ -761,6 +761,10 @@ def baths(m):
         d(x-2.5,x+2.5,76,84,137,165,STEEL)
     m.prop(path("quay_type"),e.p(460,86.5,152),solid=0)
     m.prop("props_combine/combine_lock01",e.p(460,12.7,59),-90,solid=0)
+    m.prop(path("quay_tag"),e.p(461,23.5,52),angles=(0,0,-4),solid=0)
+    m.entity("func_button",e.p(460,15,59),targetname="n9_seal",spawnflags=1025,
+             wait=.92,sounds=0,children=[m.brush(e.p(448,22,42),e.p(472,8,76),
+                                                "tools/toolsinvisible")])
     # A rain hood on steel angle brackets. Main bearing plate is clear
     # of the fanlight and both straps land on masonry, never on glass.
     for u in (398,522):
@@ -924,9 +928,26 @@ def street(m):
     bed = (-293,872,BANK+44.81)
     m.prop("props_vehicles/trailer002a",bed,180)
     m.prop(path("water_cistern"),bed,180)
-    m.prop("props_junk/metalbucket01a",(-164,890,BANK+8.12),-15,
+    m.prop("props_junk/metalbucket01a",(-167,890,BANK+8.12),-15,
            kind="physics",spawnflags=1)
     m.finish()
+    # Both handles draw from the same metered header. The release is
+    # recorded by the story, never by the button's unconditional outputs.
+    m.entity("func_button",(-166,872,-1),targetname="n9_cart",spawnflags=1025,
+             sounds=3,wait=1.84,children=[m.brush((-176,846,-14),(-156,898,12),
+                                                 "tools/toolsinvisible")])
+    water_stream(m,(-167,890,bed[2]-11.24),BANK+.42,"n9_pour","n9_tail","n9_drip")
+    # A dormant child is hidden until the resident actually exists.
+    # Never attach to a global target during VBSP activation: actors
+    # are spawned by the campaign after the BSP has loaded.
+    m.prop(path("quay_jar"),(-222,860,45),kind="dynamic_override",solid=0,
+           name="n9_jar",StartDisabled=1,DisableBoneFollowers=1,disableshadows=1)
+    m.entity("logic_relay",(-232,848,55),targetname="n9_grip",events=[
+        out("OnTrigger","n9_jar","SetParent","c27_lajos"),
+        out("OnTrigger","n9_jar","SetParentAttachment","anim_attachment_RH",delay=.031),
+        out("OnTrigger","n9_jar","SetLocalAngles","-86 0 -3",delay=.067),
+        out("OnTrigger","n9_jar","SetLocalOrigin","3.34 0.88 0.43",delay=.067),
+        out("OnTrigger","n9_jar","Enable",delay=.11)])
     # Tram feeders run to the pump station. The line across to the
     # houses uses the old insulators above the carriage shed.
     def sag(name, points, slack):
@@ -978,19 +999,27 @@ def standpipe(m):
              children=[m.brush((x-6,y-14,z+27),(x+13,y-4,z+48),invisible)])
     m.prop(path("water_handle"),pivot,kind="dynamic_override",name="n9_lever",
            solid=0,parentname="n9_tap")
-    m.prop(path("water_jet"),(x,y-14,z+30.43),kind="dynamic",name="n9_stream",
+    water_stream(m,(x,y-14,z+30.43),z+2.82,"n9_fill","n9_stream","n9_spill")
+    m.finish()
+
+
+def water_stream(m,spout,bed,relay,stream,sound):
+    # The water comes from the nozzle, not the player's view. Only
+    # trigger the relay after the campaign has granted the draw.
+    from water_jet import LENGTH
+    x,y,z = spout
+    m.prop(path("water_jet"),spout,kind="dynamic",name=stream,
            solid=0,disableshadows=1,DisableBoneFollowers=1,StartDisabled=1,DefaultAnim="idle",
-           rendermode=1,renderamt=112)
-    m.entity("ambient_generic",(x,y-14,z+4),targetname="n9_spill",
+           rendermode=1,renderamt=112,modelscale=round((z-bed)/LENGTH,4))
+    m.entity("ambient_generic",(x,y,bed+1.18),targetname=sound,
              message="ambient/levels/canals/water_rivulet_loop2.wav",health=4,pitch=100,
              pitchstart=100,radius=256,spawnflags=16)
-    m.entity("logic_relay",(x,y-36,z+31),targetname="n9_fill",
-             events=[out("OnTrigger","n9_stream","SetAnimation","pour",delay=.13),
-                     out("OnTrigger","n9_stream","TurnOn",delay=.15),
-                     out("OnTrigger","n9_spill","PlaySound",delay=.31),
-                     out("OnTrigger","n9_stream","TurnOff",delay=1.82),
-                     out("OnTrigger","n9_spill","StopSound",delay=1.92)])
-    m.finish()
+    m.entity("logic_relay",(x,y-22,z+.57),targetname=relay,
+             events=[out("OnTrigger",stream,"SetAnimation","pour",delay=.13),
+                     out("OnTrigger",stream,"TurnOn",delay=.15),
+                     out("OnTrigger",sound,"PlaySound",delay=.31),
+                     out("OnTrigger",stream,"TurnOff",delay=1.82),
+                     out("OnTrigger",sound,"StopSound",delay=1.92)])
 
 
 def moorings(m):
@@ -1058,6 +1087,14 @@ def paths(m):
     for x, y in ((-382, 1097), (-677, 761), (-868, 748), (-1111, 804),
                  (-1367, 795), (-1931, 799), (324, 833), (545, 1055), (555, 793)):
         point(x, y)
+    # The approach to the second standpipe is from the clear street,
+    # not between the tank and the axle. The night inspection goes
+    # around the shield and reaches the padlock from the raised walk.
+    for x,y in ((-99,827),(-133,998),(-467,937),(-496,880),(-502,762),
+                (-294,730),(-889,989),(356,622),(-663,-1229)):
+        point(x,y)
+    for x,y in ((-377,1161),(-560,1175),(-947,1147)):
+        point(x,y,BANK+5.75)
     # Upper and lower crossings. No path uses the water bed. The dry
     # pipe walk remains optional while the grille is shut.
     for y in (-566, -347, -162, 22, 233, 408):

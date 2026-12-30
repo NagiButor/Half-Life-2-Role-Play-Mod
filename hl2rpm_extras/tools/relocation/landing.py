@@ -556,24 +556,83 @@ def upstairs(m):
         t((x-6, 207, 183), (x+6, 217, 246), PINE)
         for z in (230, 236):
             t((x-1, 201, z), (x+1, 207, z+2), IRON)
-    # The hot pipe is interrupted just above the row of basins. The
-    # residents have set out cans for as long as the riser is dry.
-    for x in (-338, -427, -516):
-        fixed(m, CITY+"furnituresink001a", (x, 178, 183), 270)
-        t((x-9, 189, 171), (x-6, 192, 240), ZINC)
-        t((x-9, 182, 214), (x-6, 189, 217), ZINC)
-    for y in (154, 170):
-        t((-671, y-2, 276), (-294, y+2, 280), ZINC)
-    for y in (43, 105):
-        fixed(m, CITY+"furnituretoilet001a", (-654, y, 207))
-    for y in (73, 137):
-        t((-676, y-2, 169), (-600, y+2, 250), PINE)
-        t((-606, y-3, 160), (-600, y+3, 251), PINE)
-    loose(m, JUNK+"metalbucket01a", (-370, 168, 168), -1)
-    loose(m, JUNK+"metalbucket01a", (-398, 155, 168), 61)
-    enamel(m, "wash", (-233, 108, 278), "east", 82, 16, thickness=6)
+    washroom(m)
     m.entity("infodecal", (305, 471, UP+1), texture="decals/decalrug004a")
     m.entity("infodecal", (635, 353, UP+80), texture="decals/decal_posters006a")
+    m.finish()
+
+
+def washroom(m):
+    """The cubicles are behind a tiled screen. A 53 unit aisle between
+    the screen and the windows stays open with both beds made up."""
+    t = m.trim
+    pan = Surface(BACKSPLASH, .1875, .1875, sy=UP/.1875)
+    planks = Surface("wood/woodwall050a", .238, .231)
+    # The two old WCs face away from the washroom door. Pull their wall
+    # forward to hide the waste stack and meet the back of the cisterns.
+    t((-676, 52, UP), (-668, 192, 256), sides(WASH,east=pan))
+    for y in (87,155):
+        fixed(m, CITY+"furnituretoilet001a", (-655.5, y, 206.86))
+    for y in (53,121):
+        t((-668,y-1.42,170),(-614,y+1.42,247),planks)
+        t((-614,y-1.86,UP),(-610,y+1.86,249),TRIM)
+        t((-668,y-1.73,247),(-614,y+1.73,249),TRIM)
+    # A return to the stair enclosure. Only the solid wall above the
+    # gallery seals the stair. The short screen casts its own shadow.
+    t((-557,92,UP),(-551,192,256),pan,12)
+    t((-558,91,256),(-550,192,259),LIME)
+    t((-556,90,UP),(-552,92,256),TRIM)
+    t((-668,190,UP),(-557,192,256),pan)
+    # Each tap stands clear of its branch pipe. One run of glazed tile
+    # continues around the risers beside the door.
+    t((-551,190,UP),(-255,192,256),pan,12)
+    t((-551,189,256),(-255,192,259),LIME)
+    t((-258,148,UP),(-255,190,256),pan)
+    t((-259,148,256),(-255,189,259),LIME)
+    for x in (-338,-427,-516):
+        m.prop(CITY+"furnituresink001a",(x,179.5,182.34),270)
+    m.prop(path("drying_supply"),(-427,190,UP),solid=0)
+    # A projecting shelf between the basins. It carries the two cups
+    # without touching either downfeed or the porcelain below.
+    t((-485,179,209),(-447,190,211),TIMBER)
+    for x in (-480,-452):
+        brace = [(188,201),(188,203),(182,209),(180,209)]
+        m.detail.append(m.prism("yz",brace,x-1,x+1,IRON,4))
+        t((x-1,188,201),(x+1,190,209),IRON)
+    loose(m,JUNK+"garbage_coffeemug001a",(-455,185,214),-9)
+    loose(m,JUNK+"garbage_coffeemug001a",(-474,184,214),61)
+    loose(m, JUNK+"metalbucket01a", (-370, 168, 168), -1)
+    loose(m, JUNK+"metalbucket01a", (-398, 155, 168), 61)
+    # The hinge and ironwork are gone. Keep the deep painted casing.
+    for y in (68,145):
+        t((-258,y,UP),(-236,y+3,262),TRIM)
+    t((-258,68,262),(-236,148,265),TRIM)
+    for a,b in ((-676,-557),(-551,-258)):
+        t((a,0,UP),(b,2,UP+6),TIMBER)
+    enamel(m,"wash",(-233,108,278),"east",82,16,thickness=6)
+    m.finish()
+
+    # The day shift sleeps behind the pulley window, the other berth
+    # is a mattress stowed on the floor. Shoes face the washbasins.
+    m.prop(path("drying_cot"),(-350,23,UP))
+    fixed(m, CITY+"furnituremattress001a",(-511,25,163.24),90)
+    m.prop(path("drying_airer"),(-440,0,227),180,solid=0)
+    m.prop(path("drying_towels"),(-440,0,227),180,solid=0)
+    fixed(m, path("drying_jacket"),(-551,124,233),90,solid=0,name="ls_dry",
+          DisableBoneFollowers=1,disableshadows=1)
+    for x,y,yaw in ((-464,43,111),(-453,36,91),(-423,28,64),(-414,23,62)):
+        fixed(m,JUNK+"shoe001a",(x,y,164.92),yaw,name="ls_dry",solid=0)
+    fixed(m,path("quay_jar"),(-436,39,163.22),88,solid=0,name="ls_dutyjar",
+          StartDisabled=1,DisableBoneFollowers=1,disableshadows=1)
+    # The other rack is beside the entrance. It fills up on the day
+    # the Civil Protection unit starts checking names at the bridge.
+    m.prop(path("drying_airer"),(-255,34,227),270,solid=0)
+    fixed(m,path("drying_towels"),(-255,34,227),270,solid=0,name="ls_indoors",
+          StartDisabled=1,DisableBoneFollowers=1,disableshadows=1)
+    m.prop(CITY+"light_cagelight02_on",(-676,29,249),0,solid=0)
+    m.lamp((-642,38,243),WARM,43,168)
+    m.entity("env_cubemap",(-441,86,210),cubemapsize=0)
+    m.entity("infodecal",(-327,125,UP+1),texture="decals/decalrug005a")
     m.finish()
 
 
@@ -657,7 +716,10 @@ def drying_yard(m):
         t((-258, y-4, UP), (-250, y+4, 304), IRON)
         t((-260, y-6, 280), (-248, y+6, 295), ZINC)
         t((-261, y-6, 182), (-247, y+6, 189), STEEL)
-    m.prop("city27/washline", (-254, -182, 288), 270, solid=0)
+    fixed(m,"city27/washline",(-254,-182,288),270,solid=0,name="ls_line",
+          DisableBoneFollowers=1,disableshadows=1)
+    fixed(m,path("drying_return"),(-254,-182,288),270,solid=0,name="ls_return",
+          StartDisabled=1,DisableBoneFollowers=1,disableshadows=1)
     fixed(m, LAUNDRY+"laundry_basket001", (-363, -154, 184))
     loose(m, JUNK+"metalbucket01a", (-403, -153, 168))
 
@@ -752,7 +814,7 @@ def signals(m):
     # The residents collect the first water. The baskets appear under
     # the sinks only once the block is back on the main.
     for x in (-428, -521):
-        fixed(m, JUNK+"plasticbucket001a", (x, 141, 166), 27, name="ls_buckets",
+        fixed(m, JUNK+"plasticbucket001a", (x, 141, 166.23), 27, name="ls_buckets",
               StartDisabled=1, solid=0)
 
 def lighting(m):
@@ -771,11 +833,11 @@ def lighting(m):
             (-418, 109, 144, PUBLIC, 95, 300), (312, 463, 144, WARM, 224, 331),
             (283, 108, 144, NEUTRAL, 107, 250), (550, 434, 144, WARM, 149, 324),
             (938, 416, 144, WARM, 111, 280), (728, 128, 144, NEUTRAL, 112, 283),
-            (-517, 405, 300, WARM, 326, 476), (-418, 98, 300, NEUTRAL, 132, 300),
+            (-517, 405, 300, WARM, 326, 476), (-412, 98, 300, WARM, 111, 287),
             (-91, 457, 300, WARM, 133, 354), (48, 138, 300, WARM, 145, 330),
             (411, 392, 300, NEUTRAL, 204, 396), (345, 125, 300, WARM, 128, 355),
             (882, 229, 300, WARM, 165, 392), (912, 529, 300, PUBLIC, 194, 363)):
-        m.prop(CITY+"lamp_bell_on", (x, y, h-17), 0, solid=0)
+        m.prop(CITY+"lamp_bell_on", (x, y, h-16.57), 0, solid=0)
         m.lamp((x, y, h-39), c, power, radius)
     for y, c, power in ((273, PUBLIC, 94), (515, NEUTRAL, 69)):
         m.prop(HOUSE+"lights_florescent01a", (1090, y, 140.625), solid=0)
@@ -800,7 +862,7 @@ def routes(m):
                  (717, -531)):
         m.node(x, y, 6)
     for x, y in ((-185, 301), (-28, 452), (92, 400), (59, 278), (-21, 108), (-169, 103),
-                 (-390, 108), (-549, 109), (236, 105), (465, 111),
+                 (-390, 108), (-509, 111), (-521, 68), (-580, 52), (-581, 148), (236, 105), (465, 111),
                  (-3, -103), (-257, -89), (-542, -102), (-545, -339), (-543, -535),
                  (-532, -776), (-303, -776), (-80, -776), (150, -776), (388, -776),
                  (613, -776), (894, -681), (1074, -771), (1060, -552), (1066, -317),

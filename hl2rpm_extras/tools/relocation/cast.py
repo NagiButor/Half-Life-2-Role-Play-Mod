@@ -17,6 +17,7 @@ from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR,
                    OSKAR, HANA, MALIN, CONSTABLE, EMIL, KAREL, TIBOR, ROSA, LIDA, BARTA, make_project)
 from other_rail import ILKA, PALI, POST
 from between_blows import EDA, FERENC
+from second_draw import LAJOS, METER
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -27,9 +28,10 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
         JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
         SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
-        EDA: "eda", FERENC: "ferenc"}
+        EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
+MASKED = ("ward","detail","market","meter")
 
 
 def samples(data):
@@ -213,7 +215,8 @@ def take_id(role, key):
 def generate(p, game, hl2, bank=TAKES):
     manifest = json.loads((bank / "lines.json").read_text(encoding="utf-8"))
     clicks = squelches(hl2)
-    clicks["detail"] = clicks["market"] = clicks["ward"]
+    for role in MASKED:
+        clicks[role] = clicks["ward"]
 
     def write(tag, role, rel, words=None):
         path = bank / (tag + ".wav")
@@ -251,6 +254,17 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "lajos_000": ("G_lefthandmotion", .09, 1.57),
+    "lajos_010": ("hg_headshake", 5.19, 7.01),
+    "lajos_011": ("hg_headshake", .92, 2.12),
+    "lajos_012": ("hg_nod_left", .76, 1.65),
+    "lajos_013": ("hg_nod_right", 1.34, 2.66),
+    "lajos_016": ("G_lefthandmotion", 3.48, 4.64),
+    "lajos_019": ("G_lefthandmotion", .17, 1.69),
+    "lajos_020": ("hg_headshake", .88, 2.33),
+    "lajos_023": ("hg_nod_right", 1.35, 2.49),
+    "oskar_026": ("hg_nod_left", 4.12, 5.81),
+    "oskar_027": ("hg_headshake", 2.27, 3.75),
     "eda_010": ("g_left_openhand", 1.22, 3.14),
     "eda_011": ("hg_headshake", 3.63, 5.58),
     "eda_013": ("g_display_left", .12, 1.68),
@@ -395,7 +409,7 @@ def direct_scene(path, tag, duration):
     text = path.read_text(encoding="utf-8")
     start = text.index('\n  channel "facial"')
     close = text.index("\n}\n", start)
-    keep = '' if tag.startswith(("ward_", "detail_", "market_")) else text[start:close].split('\n  channel "Gesture"')[0]
+    keep = '' if tag.partition("_")[0] in MASKED else text[start:close].split('\n  channel "Gesture"')[0]
     if tag in BEATS:
         seq, a, b = BEATS[tag]
         if not 0 <= a < b <= duration:

@@ -213,3 +213,84 @@ def quay_order(m):
         m.round((x-25,y,z),(x+25,y,z),1.06,Y,SEAL,8)
     for x in (-19,19):
         m.box((x,-3.7,134),(2.86,10.8,3.1),IRON,.38)
+
+
+def quay_tag(m):
+    """An inventory seal wired through the requisition lock.
+
+    The insignia is the lower left print on the yellow street bill.
+    The two numerals are separate pressed strokes on the brass face.
+    """
+    k = m.lod
+    m.section("water account")
+    stamp(m,[(-6.94,-2.6),(-6.36,-3.18),(6.36,-3.18),(6.94,-2.6),
+             (6.94,2.6),(6.36,3.18),(-6.36,3.18),(-6.94,2.6)],.27,-.19,IRON)
+    def foil(a,b,u,v,du,dv):
+        stamp(m,[(a,-2.62),(b,-2.62),(b,2.62),(a,2.62)],-.11,-.28,"dispatch",
+              lambda x,z: (u+du*(x-a)/(b-a),v+dv*(2.62-z)/5.24))
+    foil(-6.39,-1.25,.115,.701,.461,.238)
+    foil(-1.25,6.39,.065,.024,.776,.263)
+    if k == 2:
+        return
+    for x in (-6.59,6.59):
+        m.round((x,-.04,0),(x,-.386,0),.184,X,CAP,8)
+    m.section("register thirty six")
+    count = (9,6)[k]
+    def stroke(points):
+        m.sweep([(x,-.33,z) for x,z in points],rect(.156,.463),Y,"armour")
+    def lobe(x,z,rx,rz,a,b,n):
+        return [(x+rx*cos(t),z+rz*sin(t)) for t in (a+(b-a)*j/n for j in range(n+1))]
+    stroke([(-.38,1.31),*lobe(.576,.94,.914,.878,.736*pi,-.5*pi,count)])
+    stroke([(.498,.06),*lobe(.57,-.92,1.014,.982,.454*pi,-.87*pi,count)])
+    loop = [(x,-.33,z) for x,z in lobe(4.22,-.798,1.061,1.076,0.,2*pi,2*count)[:-1]]
+    m.sweep(loop,rect(.156,.463),Y,"armour",closed=True)
+    stroke([(3.16,-.798),(3.21,.41),(3.34,1.1),(3.69,1.63),(4.39,1.9),(5.12,1.67)])
+    m.section("lead wire and eyelets")
+    for x in (-2.66,2.66):
+        m.sweep([(x,.064,2.6),(x,.04,4.21),(x*.84,.21,4.76),(x*.36,7.3,6.34)],
+                [(cos(t)*.119,sin(t)*.119) for t in
+                 (i*2*pi/(7-2*k) for i in range(7-2*k))],X,SEAL)
+    if k == 0:
+        m.round((-1.98,2.48,5.26),(1.98,2.48,5.26),.44,Y,CAP,11)
+        for h in (-2.85,2.85):
+            m.box((0,-.192,h),(12.76,.084,.148),SEAL)
+
+
+def quay_jar(m):
+    """A small preserving jar. Six game units high at actual size.
+
+    The neck fits inside the hand; the wider glass shoulder starts below
+    the thumb. Cut a weathered green label and a red screw cap from the
+    ordinary household materials rather than the laboratory jar atlas.
+    """
+    k = m.lod
+    n = (24,14,8)[k]
+    m.section("old kitchen glass")
+    profile = [
+        [(-3.19,1.72),(-3.13,1.91),(-2.98,2.02),(-2.76,2.025),(-2.67,1.975),
+         (.62,1.975),(.74,2.02),(.92,1.98),(1.08,1.84),(1.41,1.55),
+         (1.67,1.445),(2.02,1.415),(2.31,1.46),(2.62,1.44)],
+        [(-3.19,1.78),(-2.96,2),(.88,2),(1.38,1.57),(1.71,1.42),(2.62,1.43)],
+        [(-3.19,1.94),(.94,1.94),(1.61,1.48),(2.62,1.48)]
+    ][k]
+    glass, lid = "bottle_glass", "pressed_tin"
+    m.turn((0,0,0),profile,glass,n,pi*.57)
+    def label(h):
+        return .286+.672*(.88-min(.88,max(-2.98,h)))/3.86
+    for j in range(len(profile)-1):
+        a,b = label(profile[j][0]),label(profile[j+1][0])
+        if a==b:
+            a,b = .051,.258
+        for i in range(n):
+            l,r = .013+.59*i/n,.013+.59*(i+1)/n
+            m.charts[j*n+i]=(glass,[(l,a),(r,a),(r,b),(l,b)])
+    if not k:
+        m.turn((0,0,1.88),[(-.088,1.44),(0,1.56),(.103,1.45)],glass,n)
+    m.section("screw lid")
+    rims = [[(2.31,1.56),(2.35,1.69),(2.45,1.7),(2.52,1.59),
+             (2.97,1.59),(3.08,1.53),(3.12,1.38),(3.095,1.26)],
+            [(2.31,1.65),(2.95,1.63),(3.12,1.40)],
+            [(2.31,1.6),(3.12,1.6)]][k]
+    m.turn((0,0,0),rims,lid,n)
+    for j,(mat,uv) in enumerate(m.charts):
+        m.charts[j]=(mat,[(.011+2.75*u,.248+3*v) for u,v in uv])

@@ -843,6 +843,70 @@
     "pcm": "b5289fee7d95b491",
     "text": "Mind the step."
   },
+  "lajos_000": {
+    "pcm": "1a9b05a3ca29ca6d",
+    "text": "Thirty-six showers in there. Now I carry water across the bridge in a jam jar."
+  },
+  "lajos_010": {
+    "pcm": "8809bcfa5899b3b3",
+    "text": "Two women sleeping in the drying room on Stair C. One on nights, one on days. One coat between them."
+  },
+  "lajos_011": {
+    "pcm": "e75aea6e5d98e6ec",
+    "text": "He counts doors. Not people. Used to come round at two in the morning and try the lock on the baths."
+  },
+  "lajos_012": {
+    "pcm": "c6f875cbd1ed4cb3",
+    "text": "Steady. Good. Keep the bottle. I'll put in a word with the porter."
+  },
+  "lajos_013": {
+    "pcm": "24dbf56e33ffa859",
+    "text": "The blue one? That's mine. I put that in. You should see what comes out the first minute."
+  },
+  "lajos_014": {
+    "pcm": "723768b982b45b3c",
+    "text": "Get it up to the first landing and I'll do the rest."
+  },
+  "lajos_015": {
+    "pcm": "238f0f0d9def1bbb",
+    "text": "Keep it down. Nobody on that side of the canal is supposed to know."
+  },
+  "lajos_016": {
+    "pcm": "9e0243a49d290756",
+    "text": "I get caught with that seal broken, they'll be asking who it's for. You open it."
+  },
+  "lajos_017": {
+    "pcm": "be63394786a15d58",
+    "text": "Mind the lid. It doesn't fit."
+  },
+  "lajos_018": {
+    "pcm": "224c09ce1421a1e0",
+    "text": "Both of them asleep when I got here. I left it between the shoes."
+  },
+  "lajos_019": {
+    "pcm": "f39c4e62929dcd04",
+    "text": "Go on, walk across. Let's see if they ask you for your papers."
+  },
+  "lajos_020": {
+    "pcm": "b91583753255fee9",
+    "text": "It was a mistake telling you where they sleep."
+  },
+  "lajos_021": {
+    "pcm": "6f9ec184e31d940c",
+    "text": "They'll hear the pipes long before I get there."
+  },
+  "lajos_022": {
+    "pcm": "4078c20aea502099",
+    "text": "She came down in her socks to see if it was true."
+  },
+  "lajos_023": {
+    "pcm": "a681698123bdc042",
+    "text": "Go slow. There. Keep the bottle. I'll let myself in round the back."
+  },
+  "lajos_999": {
+    "pcm": "2c725cbb18937f1f",
+    "text": "Easy with that."
+  },
   "lev_000": {
     "pcm": "79796e5ecae89088",
     "text": "What, the paper? You're about six years late. Just messages now."
@@ -1103,6 +1167,58 @@
     "pcm": "defee1a3efedebd5",
     "text": "Citizen."
   },
+  "meter_000": {
+    "pcm": "d6783a0c49884bca",
+    "text": "One container per address. Show me the back of your tag."
+  },
+  "meter_010": {
+    "pcm": "a1a5f6a5414f840e",
+    "text": "Stair C drew at six. Any more than that, I need a second address."
+  },
+  "meter_011": {
+    "pcm": "00846c04ca9490c9",
+    "text": "Thirty-six. Facilities. One unit. Open the tap."
+  },
+  "meter_012": {
+    "pcm": "68a80c488629e599",
+    "text": "Defective cap. Dispose of it. Go ahead."
+  },
+  "meter_013": {
+    "pcm": "2923e36352192d70",
+    "text": "Your assistance is noted. One fill, at the cart."
+  },
+  "meter_014": {
+    "pcm": "5dbf7e6999815c4c",
+    "text": "Leave those on the ledge. Help yourself."
+  },
+  "meter_015": {
+    "pcm": "af557f74c78c0889",
+    "text": "At the back of the trailer. Turn the little blue handle."
+  },
+  "meter_016": {
+    "pcm": "d167b452b8ad77ac",
+    "text": "Step away from the vehicle."
+  },
+  "meter_020": {
+    "pcm": "a6baad511e201819",
+    "text": "Location. Be specific."
+  },
+  "meter_021": {
+    "pcm": "86492f6b052daad3",
+    "text": "Control, log a housing violation at Charlie. I'll cover the crossing."
+  },
+  "meter_022": {
+    "pcm": "030aaf084fd42e7a",
+    "text": "Use the cart and move on."
+  },
+  "meter_023": {
+    "pcm": "9b877079f62ef6e4",
+    "text": "Keep moving, citizen."
+  },
+  "meter_999": {
+    "pcm": "1318fa0834457c2e",
+    "text": "Hold it up."
+  },
   "mira_000": {
     "pcm": "a09bc20e7ddc57bc",
     "text": "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine."
@@ -1258,6 +1374,14 @@
   "oskar_024": {
     "pcm": "f738b4bf5c12deeb",
     "text": "Wet footprints all the way down to the laundry. She got out."
+  },
+  "oskar_026": {
+    "pcm": "1c566f2b23d9ede5",
+    "text": "Lajos? He left a clean sheet for you. Don't get used to that. Lower bunk, by the door."
+  },
+  "oskar_027": {
+    "pcm": "25898db26b59c532",
+    "text": "We've had to bring the washing in. They count the shirts. Did you know that?"
   },
   "oskar_999": {
     "pcm": "bac8288e3ae33c96",

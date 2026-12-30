@@ -932,6 +932,7 @@ def journal(text):
 
 
 def house(p):
+    from second_draw import METER, porter_offer
     # The locker is not restocked. The note is an optional way to
     # hear about the signal without taking a job at the depot or pumps.
     p.items.append(rpgdata.ItemDef(id="c27_fold", base="note", category="note", name=en("A letter on a tide table"),
@@ -979,6 +980,9 @@ def house(p):
                    choice("The taps are running. About that bed...", 13,
                           needs=[is_set("pw_house"), is_set("ls_key", False), carrying(BUNK, False)],
                           apply=open_room()),
+                   porter_offer(),
+                   choice("They've posted a unit on the bridge.", 27, needs=[is_set("ld_watch"),
+                          action("alive",target=METER)]),
                    choice("Where do I sleep again?", 10, needs=[is_set("ls_key")]),
                    choice("Who's up on the landing?", 21,
                           needs=[is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_clear", False)]),
@@ -1003,11 +1007,14 @@ def house(p):
               line(22, "Then you don't need me. And you certainly haven't been asking me questions."),
               line(23, "They asked me for the spare key. [short pause] Funny time to ask. On their way out."),
               line(24, "Wet footprints all the way down to the laundry. [short pause] She got out."),
+              line(26, "Lajos? He left a clean sheet for you. [short pause] Don't get used to that. Lower bunk, by the door."),
+              line(27, "We've had to bring the washing in. [short pause] They count the shirts. Did you know that?"),
           ], "Still here, are you?")
 
 
 def dining_room(p):
     from seed_plot import found_fruit, kitchen, pantry, prices
+    from second_draw import EMPTY
     from between_blows import canteen, kitchen_lines
     found_fruit(p)
     # Both IDs were already handed out by the tap and the canteen.
@@ -1019,7 +1026,7 @@ def dining_room(p):
     p.items.append(rpgdata.ItemDef(id="rpm_water", base="generic", category="food",
                    name=en("Bottled water"), desc=en("Filled by hand at a street tap. Restores 5 health."),
                    weight=.45, value=2, model="models/props_junk/garbage_plasticbottle001a.mdl",
-                   stackable=True, heal=5))
+                   stackable=True, heal=5, return_item=EMPTY))
     p.items.append(rpgdata.ItemDef(id=SOUP, base="generic", category="food", name=en("Bean soup"),
                    desc=en("A little barley, a great many beans. Restores 20 health."), weight=.5, value=4,
                    model="models/city27/mess_tin.mdl", stackable=True, heal=20))
@@ -1961,6 +1968,8 @@ def make_project(game, *, create=True):
     two_knocks(p)
     inspection(p)
     relay_repair(p)
+    from second_draw import second_draw
+    second_draw(p)
     cold_tap(p)
     mechanic(p)
     morning_run(p)

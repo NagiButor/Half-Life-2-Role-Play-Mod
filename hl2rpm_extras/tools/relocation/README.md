@@ -10,8 +10,9 @@ return of the worker while a reply is pending. See [the relief train](relief-tra
 for the Platform Four timetable, the wash house and the three outcomes.
 [Short Weight](short-weight.md) connects the weighbridge, the return pipe
 and the pumps at Canal Nine. [Between Blows](between-blows.md) runs
-from the road back to Stair C. The export has 27 actors, 13 quests
-and 401 English dialogue scenes.
+from the road back to Stair C. [One per Address](one-per-address.md)
+follows an unregistered household and the water cart across the bridge.
+The export has 29 actors, 14 quests and 432 English dialogue scenes.
 
 ## Local build
 
@@ -448,6 +449,19 @@ simulate an arrival but the game must verify the route and clearance.
   at the plate and ask Lev where Malin went. After a positive
   identification only the other households can still be warned.
   Save and restore on both paths. See [the play checks](canal-check.md).
+
+### One per Address
+
+* Ask Lajos who needs water, leave the conversation and check the journal.
+  Hearing him out only reveals the address. Accept, visit Oskar without
+  a bottle and return. Lajos should still be waiting at the cart.
+* Get a second draw and follow him to Stair C. Check the floor between
+  the shoes upstairs. Return through either door, save and reload. There
+  should be one jar in the house and none in his hand.
+* Repeat from the first conversation and give the address to the unit.
+  Compare the line across the courtyard and the two racks in the washroom
+  after the officer takes the bridge. Check Oskar's reply before and
+  after killing the officer. See [the route notes](one-per-address.md).
 
 ### Cold Tap
 
