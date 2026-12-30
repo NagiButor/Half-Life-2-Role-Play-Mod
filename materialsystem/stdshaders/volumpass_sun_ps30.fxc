@@ -128,9 +128,14 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	const float k = g_vecFog.y * 0.001;
 	const float nightFactor = saturate( g_vecParams.w );
-	// Keep clear nights crisp and transparent; weather mist/fog/rain naturally elevates g_vecFog.w & g_vecFog.x
-	const float volStrength = max( g_vecFog.w, lerp( 0.24, 0.14, nightFactor ) );
-	const float sigma0 = ( 0.00022 + g_vecFog.x * 0.00075 ) * volStrength;
+	// Height fog and range fog already veil the skyline. In daytime the
+	// shaft pass only supplies single scattering around sunlit openings.
+	// Preserve the denser column of air under cover (see enclosedSigma).
+	// Retain the moon response under the separate night exposure curve.
+	const float volStrength = max( g_vecFog.w, 0.14 );
+	const float airSigma = lerp( 0.000050, 0.000220, nightFactor );
+	const float mistSigma = lerp( 0.000350, 0.000750, nightFactor );
+	const float sigma0 = ( airSigma + g_vecFog.x * mistSigma ) * volStrength;
 
 	// HL2RPM: hoist affine world->cascade (with atlas UVTransform + depth bias pre-baked!) and world->rainmap projections
 	const float4 ro4 = float4( g_vecViewOrigin, 1.0 );
@@ -150,6 +155,11 @@ float4 main( const PS_INPUT In ) : COLOR
 			g_vecUVTransform[c].xy + g_vecUVTransform[c].zw * 0.997 );
 	}
 #if HAS_DUST
+	// The outdoor veil is much weaker in daylight. Replace that missing
+	// density locally only where the roof test succeeds. The cap follows
+	// the indoor control all the way down to zero, including weather fades.
+	const float referenceAir = ( 0.000220 + g_vecFog.x * 0.000750 ) * max( g_vecFog.w, lerp( 0.24, 0.14, nightFactor ) );
+	const float enclosedSigma = g_vecDust.y + clamp( referenceAir - sigma0, 0.0, g_vecDust.y * ( 1.0 / 3.0 ) );
 	const float3 rainStart = float3( dot( g_matRainMap[0], ro4 ), dot( g_matRainMap[1], ro4 ), dot( g_matRainMap[2], ro4 ) );
 	const float3 rainStep = float3( dot( g_matRainMap[0].xyz, rd ), dot( g_matRainMap[1].xyz, rd ), dot( g_matRainMap[2].xyz, rd ) );
 #endif
@@ -230,7 +240,17 @@ float4 main( const PS_INPUT In ) : COLOR
 			covered = 1.0 - tex2Dlod( sRainDepth, float4( ruvz.xy, ruvz.z - g_vecDust.x, 0 ) ).x;
 		// Only the roof and weather affect indoor extinction. A time-driven
 		// sine here made the beam pulse even with a stationary sun.
-		sigmaDust = g_vecDust.y * covered;
+		// Keep the extra roof term out of the first arm's length. A short
+		// lit segment immediately in front of the eye would otherwise
+		// put the same veil on every dark surface behind it. Evaluate
+		// at the centre of the interval so the fade itself never jitters.
+#if SLICED
+		const float midPoint = start + visible * frac( u );
+#else
+		const float midPoint = dist * ( f0 + f1 ) * 0.5;
+#endif
+		const float developed = saturate( midPoint * ( 1.0 / 192.0 ) - 0.125 );
+		sigmaDust = enclosedSigma * covered * developed;
 #endif
 		// Select the tightest CSM cascade covering this march sample (atlas UVTransform, bias, and tile bounds pre-baked!)
 		float lit = 1.0;

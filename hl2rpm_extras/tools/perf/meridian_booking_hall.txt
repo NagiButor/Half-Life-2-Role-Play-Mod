@@ -1,0 +1,8 @@
+# c27_station, 1920x1080, FOV 90. Run in both forward and 960m modes.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 100;jpeg_quality 99;noclip;notarget;god;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 14.63;sv_weather partlycloudy 0;r_weather_cloud_wind_scale 0;cl_weather_set_wetness 0 0
+shot|setpos 1 -284 5;setang -8 -90 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_screen178
+shot|setpos 309 -1061 1;setang -12 -93 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_glass178
+shot|setpos -57 -921 1;setang -9 1 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_piers178
+shot|setpos 12 -1059 1;setang -21 -90 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_latch178
+shot|setpos 424 -842 1;setang -2 0 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_service178
+shot|setpos -355 -1052 1;setang -6 -90 0;r_deferred_baked_gain 1.78;r_deferred_bake_info;echo BENCH_cross178

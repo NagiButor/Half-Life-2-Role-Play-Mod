@@ -1889,7 +1889,14 @@ PS_OUTPUT main( const PS_INPUT In )
 		retained = lerp( retained, outdoorLamp, g_vecGIApply.y * outdoor );
 		float3 localLight = bakedTint * ( retained * ( 1.0f - g_LampOrigin.w ) * lamps );
 		float indirect = min( baked, lampBound + g_vecPBRWet.z * g_DayEmitters.w );
-		float3 skyLit = bakedTint * lerp( baked, indirect, g_DayEmitters.z );
+		// The open-sky calibration (1.78) overdrives covered plaster.
+		// Keep the dark toe and ease into the roofed response (~1.14)
+		// with the same visibility used to blend the two lighting paths.
+		// Only scale the baked daylight, including the fraction removed
+		// at glass. Lamp energy, live window fill and probes stay linear.
+		const float room = ( 1.0f - outdoor ) * saturate( ( baked - 0.010f ) * 25.0f );
+		const float roomGain = 1.0f - 0.36f * room;
+		float3 skyLit = bakedTint * roomGain * lerp( baked, indirect, g_DayEmitters.z );
 		float3 indoorLight = skyLit * g_LampOrigin.w + ( 0.035f * skyAccess ) * ambientIrr;
 		// Use the detail in the original luxels. No added light on a zero
 		// luxel, no duplication of a powered lamp or daylight pane, no
@@ -1930,7 +1937,7 @@ PS_OUTPUT main( const PS_INPUT In )
 				( g_ModelLight.w * ( 0.86f + 0.14f * saturate( sunVis ) ) );
 			ambientIrr = max( ambientIrr, ambientLeaf * bakedTint );
 		}
-		ambientIrr = lerp( ambientIrr, bakedTint * ( baked - shadowedBake ), g_vecGIApply.x );
+		ambientIrr = lerp( ambientIrr, bakedTint * ( roomGain * ( baked - shadowedBake ) ), g_vecGIApply.x );
 	}
 
 	// Time-varying diffuse fill in the shade. Keep the original local
