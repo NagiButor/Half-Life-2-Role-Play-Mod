@@ -1,6 +1,20 @@
 # Dynamic Weather, Volumetric Sky & 24-Hour Timecycle
 
-HL2RPM features a physically based procedural atmosphere (Hillaire sky-view LUT), raymarched 3D volumetric clouds, sun & moon light shafts, roof-occluded GPU rain/snow/ash, mirror-sharp 2-tier SSR puddles, 3-layer HDR branching lightning, **19 weather presets**, and continuous cross-level time/weather persistence.
+The sky and weather controls in Meridian share the campaign clock. In this development shot of West Station, rain falls across the exposed steps while the camera is under the flyover.
+
+[![The station clock and twin turrets from beneath the flyover in the rain.](gallery/rain.jpg)](gallery.md)
+
+To reproduce the light and wet ground in a local test on `c27_square`, set the following in the developer console. The last command needs cheats enabled on the local server.
+
+```text
+sv_weather_auto 0
+sv_timecycle_set_speed 0
+sv_timecycle_set_time 13.31
+sv_weather rain 0
+cl_weather_set_wetness 1 1
+```
+
+Record your previous settings first. Restore them when you finish, including the clock speed. [See the district at other times of day](gallery.md).
 
 ---
 

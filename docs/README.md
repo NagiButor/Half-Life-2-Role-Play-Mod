@@ -1,8 +1,10 @@
 # HL2RPM Modding & Content Creation Guide
 
-Welcome to the official modding documentation for **Relocation: City 27**, built on **Source SDK 2013 Multiplayer — TF2 Branch (2025 x64 Update)** and **Mapbase v8.0**.
+Relocation uses Source SDK Base 2013 Multiplayer on the x64 TF2 branch with Mapbase. The examples here cover the files behind the characters, quests and environments in the [City 27 gallery](gallery.md).
 
-Almost every RPG, world, rendering, and weather system in HL2RPM is **data-driven**: you can author branching voiced dialogs, multi-stage quests, custom items, locked containers, 3D terminals, factions, daily NPC schedules, Deferred PBR materials, dynamic lighting, and weather presets without writing a single line of C++.
+[![A Civil Protection officer watches the exit below the departures board.](gallery/control.jpg)](gallery.md)
+
+For an NPC who changes their mind during a conversation, start with [dialogs](dialogs-and-voice.md), then connect the choices to [world events](quests-events-and-factions.md). To build the space around them, see [Hammer++ and the Creation Kit](creation-kit.md).
 
 ---
 
