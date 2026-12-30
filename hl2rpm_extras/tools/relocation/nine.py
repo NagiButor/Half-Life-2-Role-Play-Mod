@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from architecture import District, ND, SKY, CLIP, Surface, fit, fitted_panel, sides, out, vec
 from civic import rail, stairs, enamel, skyline
-from doorways import portal
+from doorways import atlas, portal
 from foundry import path
 from hall import head, segment as arch_point
 from facades import Elevation, PITCH, SEAM, TIN, COPPER, BT, bay
@@ -485,114 +485,350 @@ def headworks(m):
     m.finish()
 
 
-def landing_front(m):
-    # Eleven 3.58 m bays, a pair of shallow projecting end pavilions
-    # and a sheltered communal canteen spanning the eastern shopfront.
-    # Every stair occupies a full bay. The leased rooms are above C.
-    west, east, y = -1390, 678, -1402
-    e = Elevation(m, (0, y, BANK), "north")
-    d = e.band
-    stucco = BT+"027a"
-    d(-east, -west, -371, 0, 0, 763, stucco, 32, world=True)
-    for u0, u1 in ((-east, -302), (1014, -west)):
-        d(u0, u1, 0, 8, 160, 765, stucco, 32)
-    for i in range(11):
-        c = 1296-188*i
-        a, h = c-94, c+94
-        depth = 8 if i in (0, 1, 9, 10) else 0
-        if i == 0:
-            d(a, h, 0, 5, 0, 157, e.front(bay("027i"), LIME))
-            # B is condemned. The door is visibly timbered up.
-            for z, dz in ((28, 18), (67, -32), (91, -18)):
-                m.girder("xz", (-c-67, BANK+z), (-c+64, BANK+z+dz),
-                         y+6, y+12, 10, TIMBER)
-            e.sign("stairb", c, 12, 139, 87, 18, 8)
-            e.sign("closed", c, 17, 79, 82, 17, 9)
-        elif i in (4, 8):
-            # Portals align with the column grid. Their own enamel
-            # plates sit 137 HU above the pavement.
-            for side in (-1, 1):
-                u0, u1 = sorted((c+59*side, c+94*side))
-                d(u0, u1, 0, 17, 0, 153, ASHLAR)
-                d(u0-3, u1+3, 0, 24, 0, 29, RUBBLE)
-                d(u0+8, u1-8, 17, 26, 29, 132, LIME)
-                d(u0+4, u1-4, 17, 34, 132, 145, CORNICE)
-            d(c-59, c+59, 0, 3, 118, 153, LIME)
-            portal(m, "nine", "stairc" if i == 4 else "canteen", "north",
-                   label="stairc" if i == 4 else "cant")
-        elif i in (6, 7, 9):
-            # Frosted street panes. Lower transoms follow the seating
-            # height and the facade continues past the side of the door.
-            d(a, h, 0, 5, 0, 150, ASHLAR)
-            d(a, h, 5, 16, 0, 27, RUBBLE)
-            d(a-2, h+2, 5, 20, 27, 32, STONE)
-            for u in (c-52, c, c+52):
-                d(u-26, u+26, 5, 11, 32, 124,
-                  e.front(fitted_panel("glass/glasswindow026a"), IRON))
-            for u in (c-26, c+26):
-                d(u-1.75, u+1.75, 11, 15, 32, 124, IRON)
-            d(c-81, c+81, 5, 18, 124, 129, ZINC)
-            for u in (c-83, c+83):
-                d(u-5, u+5, 4, 19, 32, 149, CORNICE)
-            m.prop(CITY+"awning001a", (-c, y+27, BANK+127), 90, solid=0)
-        else:
-            d(a, h, 0, 6, 0, 152, e.front(bay("027b"), LIME))
-            d(a, h, 6, 14, 0, 25, RUBBLE)
-            d(a, h, 6, 18, 25, 31, ASHLAR)
-            # Bars below habitation level on the intake-facing shops.
-            for u in (c-48, c+48):
-                d(u-31, u+31, 6, 9, 38, 53, e.front(fit(MESH, 256, 256), STEEL))
-        for j, z in enumerate((164, 301, 438, 575)):
-            texture = "027c" if j == 0 else ("027b" if j == 1 else "027n")
-            d(a, h, depth, depth+5, z, z+137, e.front(bay(texture), stucco), 24)
-            if i in (0, 4, 8, 10) and j in (0, 1):
-                e.balcony(c, z+6, 162)
-            elif j <= 2:
-                for u in (c-49, c+49):
-                    d(u-36, u+36, depth+4, depth+12, z+19, z+23, LIME)
-        d(a, h, depth, depth+6, 712, 750, e.front(bay("027k", h=128), stucco))
-        if i % 2 == 0:
-            m.finish()
+FOOTWAY = BANK + 5
 
-    for c in (1380, 1019, 451, -114, -308, -669):
-        d(c-7, c+7, 2, 16, 164, 712, stucco)
-        d(c-10, c+10, 4, 22, 682, 712, CORNICE)
-        for z in (164, 298, 435, 572):
-            d(c-9, c+9, 0, 20, z, z+8, ASHLAR)
-    for a, c in ((-693, -295), (-295, 1009), (1009, 1404)):
-        off = 7 if a != -295 else 0
-        d(a, c, -3, 20+off, 149, 159, CORNICE)
-        d(a, c, -3, 27+off, 159, 164, STONE)
-        d(a, c, 0, 17+off, 706, 713, STONE)
-        d(a, c, -2, 23+off, 749, 758, CORNICE)
-        d(a, c, -2, 29+off, 758, 766, ASHLAR)
-        d(a, c, -2, 33+off, 766, 770, STEEL)
-    for c in (-649, -100, 438, 1031):
-        e.pipes(c, 765)
-    e.pitch(-692, 1404, -385, 34, 770, 121, 137, PITCH)
-    for a in (-682, 1011):
-        e.pitch(a, a+386, -306, 40, 770, 169, 129, COPPER, end=128)
-        d(a+85, a+302, -242, -111, 885, 909, SEAM)
-    for c in (-291, 521, 690, 1242):
-        e.stack(c, -162, 871, 48, 57, 120)
-    m.prop("props_rooftop/antenna02a", (-492, -1594, 955), 47, solid=0)
-    # Cantilever over C. Two diagonal strap brackets, no post where a
-    # handcart would turn. Canteen had its awnings but lost the middle one.
-    for x in (-544, 208):
-        for u in (x-80, x+80):
-            m.girder("yz", (y+19, 48), (y+91, 102), u-2, u+2, 5, IRON)
-            m.trim((u-4, y+9, 99), (u+4, y+98, 104), IRON)
-        m.trim((x-93, y+5, 104), (x+93, y+102, 110), COPPER if x < 0 else SEAM)
-        m.trim((x-94, y+98, 98), (x+94, y+103, 109), STEEL)
-        m.prop(CITY+"light_domelight02_on", (x, y+64, 104), solid=0)
-        m.lamp((x, y+65, 80), WARM if x > 0 else NEUTRAL, 146, 251)
-    # The delivery hatch has a line of containers from the soup round.
-    # The carter uses the cross passage rather than the public balcony.
-    m.prop(WASTE+"laundry_cart001", (-166, -1335, BANK+20), -7, kind="physics", spawnflags=1)
-    m.prop("props_junk/bicycle01a", (-707, -1343, BANK+22), angles=(0, -3, 7), solid=6, kind="physics", spawnflags=1)
-    m.prop(CITY+"bench01a", (-932, -1349, BANK+20), 90, kind="dynamic_override")
-    m.prop(CITY+"suitcase001a", (-984, -1349, BANK+10), -12, kind="physics", spawnflags=1)
-    m.prop(CITY+"bench01a", (407, -1349, BANK+20), 90, kind="dynamic_override")
+
+def residents_walk(m):
+    """Old pavement along the canal tenement. The cut-down kerbs put
+    the walking lines for the postern and meal queue in different bays.
+    At the east end the kerb turns in toward the former carriage yard.
+    """
+    from math import cos, pi, sin
+    t=m.trim
+    edge="concrete/concretefloor039b"
+    flag=Surface("concrete/concretefloor015a",.265625,.265625,sx=16,sy=134)
+    upper=sides(edge,top=flag)
+    # Keep the texture axes in world space. The two returns share the
+    # joint under the heel of the radius. Do not project onto the road.
+    t((-1389,-1397,BANK),(554,-1227,FOOTWAY),upper)
+    t((554,-1397,BANK),(677,-1298,FOOTWAY),upper)
+    def rim(t_):
+        return (round(554+cos(t_)*123,3),round(-1298+sin(t_)*123,3))
+    arc=[rim(i*pi/24) for i in range(13)]
+    m.detail.append(m.prism("xy",[(554,-1298),*arc],BANK,FOOTWAY,flag,16,edge))
+    # One course of stone turns the corner. Its sides do not run
+    # through either the paving or the old delivery rail.
+    outer=[(round(554+cos(i*pi/24)*134,3),round(-1298+sin(i*pi/24)*134,3)) for i in range(13)]
+    for i in range(12):
+        m.detail.append(m.prism("xy",[arc[i],outer[i],outer[i+1],arc[i+1]],BANK,FOOTWAY+.5,CURB))
+    t((677,-1342,BANK),(688,-1298,FOOTWAY+.5),CURB)
+    for a,b in ((-1389,-645),(-441,109),(312,554)):
+        t((a,-1227,BANK),(b,-1175,FOOTWAY),upper)
+        t((a,-1175,BANK),(b,-1164,FOOTWAY+.5),CURB)
+    for a,b in ((-645,-441),(109,312)):
+        run=[(-1227,BANK),(-1164,BANK),(-1227,FOOTWAY)]
+        m.detail.append(m.prism("yz",run,a,b,edge,16,[edge,edge,flag]))
+    m.finish()
+    # An earlier tenant left a case by the end of the bench. The
+    # laundry cart stands by the food window, away from both door arcs.
+    m.prop(WASTE+"laundry_cart001",(-166,-1330,FOOTWAY+19.65),-7,kind="physics",spawnflags=1)
+    m.prop("props_junk/bicycle01a",(-707,-1358,FOOTWAY+22.1),angles=(0,-3,7),
+           solid=6,kind="physics",spawnflags=1)
+    for x in (-931,412):
+        m.prop(CITY+"bench01a",(x,-1355,FOOTWAY+19.45),90,kind="dynamic_override")
+    m.prop(CITY+"suitcase001a",(-978,-1328,FOOTWAY+10.04),-12,kind="physics",spawnflags=1)
+    m.prop(POST+"trashcan_indoor001b",(483,-1350,FOOTWAY+20.02),-17)
+    m.prop("props_junk/garbage_bag001a",(494,-1328,FOOTWAY+5.27),28,kind="physics",spawnflags=1)
+    for x,y,mark in ((-917,-1296,"decalstain008a"),(-1300,-1340,"trashdecal02a"),
+                     (-699,-1339,"decalstain006a"),(-175,-1310,"decalstain005a"),
+                     (478,-1334,"trashdecal01a"),(15,-1332,"decalstain009a")):
+        m.entity("infodecal",(x,y,FOOTWAY+.47),texture="decals/"+mark)
+    for x,y in ((-1578,-818),(-817,-818),(-118,-808),(1283,-827)):
+        m.entity("infodecal",(x,y,BANK+.42),texture="decals/leaves_ground02")
+
+
+def shop_flag(m,e,at,height,span,mark):
+    """A double-sided blade readable along the kerb from the bridge.
+    Bolts through the pilaster, not a flat sign pasted over the glass.
+    """
+    z=BANK+height
+    x,y,_=e.p(at,0,0)
+    tip=y+span+48
+    m.trim((x-4,y+15,z+span/2-12),(x+4,y+29,z+span/2+12),IRON)
+    m.trim((x-2,y+29,z+span/2+5),(x+2,tip+5,z+span/2+9),STEEL)
+    m.girder("yz",(y+29,z+span/2-8),(y+43,z+span/2+5),x-1.6,x+1.6,3,IRON)
+    for dy in (y+53,tip-5):
+        m.trim((x-1.32,dy-1,z+span/2),(x+1.32,dy+1,z+span/2+5),IRON)
+    if mark=="baltic":
+        sign=fit("props/sign_cafe01a",256,256)
+        m.trim((x-2,y+48,z-span/2),(x+2,tip,z+span/2),sides(IRON,east=sign,west=sign),8)
+    else:
+        enamel(m,mark,(x+2,(tip+y+48)/2,z),"east",span,span,back=True,thickness=4)
+
+
+def crossing_gates(m,e,c,public):
+    d=e.band
+    # Deep stone pilasters on both sides of the former carriage door.
+    for side in (-1,1):
+        a,b=sorted((c+59*side,c+94*side))
+        d(a,b,0,17,0,149,ASHLAR)
+        d(a,b,17,24,0,29,RUBBLE)
+        d(a+2,b-2,17,25,29,35,CORNICE)
+        d(a+8,b-8,17,26,35,132,LIME)
+        d(a+4,b-4,17,34,132,145,CORNICE)
+    d(c-59,c+59,0,3,118,149,LIME)
+    portal(m,"nine","canteen" if public else "stairc","north",
+           label="bank_counter" if public else "bank_address")
+    if public:
+        # The projecting balcony keeps rain off the queue. The striped
+        # blinds stop on the two adjacent shop windows, never the sign.
+        e.sign("bank_meals",c+76,27.2,73,17.5,35,1.2)
+        m.prop(CITY+"light_domelight02_on",e.p(c,24,149),solid=0)
+        m.lamp(e.p(c,34,121),WARM,54,161)
+    else:
+        m.prop(path("bank_marquee"),e.p(c,0,0),180,solid=0)
+        m.prop(CITY+"light_domelight02_on",e.p(c,51,143.8),solid=0)
+        m.lamp(e.p(c,52,119),NEUTRAL,72,179)
+        shop_flag(m,e,c+76,97,29,"bank_c")
+    m.finish()
+
+
+def closed_stair(m,e,c):
+    """No handle or working reader. Old jambs, a new lock and a posting."""
+    d=e.band
+    d(c-94,c+94,0,5,0,149,e.front(bay("027i"),LIME))
+    d(c-53,c+53,5,9,4,110,e.front(fitted_panel("metal/metaldoor005a"),STEEL))
+    for s in (-1,1):
+        u=c+s*57
+        d(u-4,u+4,5,16,0,114,STONE)
+        d(u-7,u+7,4,19,0,27,RUBBLE)
+    d(c-62,c+62,5,15,110,118,CORNICE)
+    d(c-66,c+66,5,19,118,122,LIME)
+    for z,dz in ((24,7),(91,-6)):
+        m.girder("xz",(-c-56,BANK+z),(-c+56,BANK+z+dz),-1386,-1381,9,TIMBER)
+    # The Combine reader grips the two leaves. Leave both the
+    # hinge and the registration order clear of the nailed timber.
+    m.prop("props_combine/combine_lock01",e.p(c,13.7,59),90,solid=0)
+    e.sign("bank_seal",c+27,9.74,60,20,30,.75)
+    e.sign("bank_b",c-73,8,85,19,19,3.5)
+    d(c+64,c+90,5,5.77,31,83,e.front(fit("props/paperposter003a",256,512),TIMBER))
+
+
+def street_rooms(m,e):
+    """Across the kerb the two cafe windows share a view into the
+    first part of the mess hall. Only the glass and what is visible
+    behind it live on this side of the transition. Playable services,
+    actors and movable items belong to c27_landing.
+    """
+    d=e.band
+    doors=atlas()["links"]["d_canteen"]["anchors"]
+    dx,dy=(a-b for a,b in zip(doors["nine"],doors["landing"]))
+    def dining(x,y,h):
+        return x+dx,y+dy,h+FOOTWAY
+    def fixed(model,at,yaw=0):
+        m.prop(model,at,yaw,kind="dynamic_override",solid=0,
+               DisableBoneFollowers=1,disableshadows=1,fademindist=812,fademaxdist=1196)
+    def band(x0,x1,y0,y1,z0,z1,mat):
+        m.trim(dining(x0,y0,z0),dining(x1,y1,z1),mat)
+    paint="plaster/plasterwall017a"
+    plaster=Surface("plaster/plasterwall024b",.28125,140/512,sy=FOOTWAY*512/140)
+    milk=Surface("tile/tilewall006a",.1875,.1875,sy=FOOTWAY/.1875)
+    tile=Surface("tile/tilefloor010a",.25,.25,sx=(-dx*4)%512,sy=(dy*4)%512)
+    stucco=BT+"027a"
+    # Keep the old structural volume above the first floor, including
+    # the common wall behind the door. A single room runs behind it.
+    d(-678,1390,-371,0,149,763,stucco,32,world=True)
+    d(-678,1390,-396,-384,0,149,sides(stucco,north=plaster),16,world=True)
+    for a,b in ((-1390,-111),(632,678)):
+        d(-b,-a,-384,0,0,149,sides(stucco,east=plaster,west=plaster),16,world=True)
+    d(-632,111,-384,0,0,5,sides(ASHLAR,top=tile),16,world=True)
+    d(-632,111,-384,0,145,149,sides(ASHLAR,bottom=paint),16,world=True)
+    for a,b in ((-111,-58),(98,318),(474,632)):
+        d(-b,-a,-14,0,5,145,sides(stucco,south=paint),16,world=True)
+    for x in (20,396):
+        left,right=-x-78,-x+78
+        d(left,right,-14,0,5,30,ASHLAR,16,world=True)
+        d(left,right,-14,0,124,145,paint,16,world=True)
+        d(left,right,-14,5,30,32,STEEL)
+        # This stock material is two-sided. A second translucent face
+        # at the back would darken the pane and reflect the street twice.
+        glass=Surface("glass/glasswindowbreak070a",.31,.31)
+        panel=m.brush((x-78,-1396,BANK+32),(x+78,-1394.5,BANK+124),
+                      sides(ND,north=glass))
+        m.entity("func_brush",children=[panel],solidity=2,spawnflags=2)
+        for u in (-x-76,-x-26,-x+26,-x+76):
+            d(u-1.74,u+1.74,1,14,32,124,IRON)
+        d(left,right,-1,16,99,102,STEEL)
+        d(left,right,-1,15,32,35,IRON)
+        d(left,right,-1,15,120,124,IRON)
+    # The tables, benches, queue rail and tray opening keep their
+    # measured offsets from the door on both maps.
+    for y in (540,316):
+        fixed(WASTE+"cafeteria_table001a",dining(550,y,15.375))
+        for x in (511,589):
+            fixed(WASTE+"cafeteria_bench001a",dining(x,y,9.65))
+    fixed("props_junk/garbage_coffeemug001a",dining(562,551,33.75),9)
+    m.prop(path("wash_trays"),dining(550,522,30.7),7,solid=0)
+    fixed("props_junk/garbage_milkcarton002a",dining(541,264,39.3),28)
+    fixed("props_interiors/pot02a",dining(560,298,33.9),29)
+    band(433,436,247,616,0,67,milk)
+    band(433,438,247,616,67,70,STONE)
+    band(434,437,359,427,73,113,sides(IRON,east=fit("glass/glasswindow008a",512,128)))
+    band(433,439,355,433,70,73,TIMBER)
+    band(434,435,456,506,71,131,sides(ND,east=fit("props/paperposter002b",256,512)))
+    # The continuation of the staff passage falls into shadow. The
+    # back of the aisle is dark behind the blue double doors.
+    band(694,800,246,248,0,108,sides(IRON,north=fitted_panel("metal/metaldoor001a")))
+    band(687,807,246,251,108,113,STEEL)
+    band(524,574,246,247,45,110,sides(ND,north=fit("props/paperposter002b",256,512)))
+    fixed(CITY+"furnitureradiator001a",dining(852,254,18.21),90)
+    m.prop("props_silo/handrail_singlespan_128",dining(824,506,0),solid=0)
+    # Staff return. A short side wall masks the view of the cold
+    # cabinet. The pass lets the daylight into the scullery.
+    band(981,997,246,526,0,40,milk)
+    band(981,997,246,526,111,140,paint)
+    band(981,997,526,616,0,94,milk)
+    band(981,997,526,616,96,140,paint)
+    for a,b in ((526,568),(604,616)):
+        band(979,999,a,b,94,96,STONE)
+    band(981,997,568,604,94,96,milk)
+    band(980,981,568,604,42,114,sides(IRON,west=fit("props/paperposter003a",256,512)))
+    band(969,1004,246,526,40,43,STEEL)
+    band(974,1001,246,526,102,111,STEEL)
+    for v in (450,523):
+        band(974,1001,v-3,v+3,43,102,IRON)
+    m.prop(path("wash_trays"),dining(989,487,43),solid=0)
+    for v in (467,509):
+        fixed("props_junk/garbage_coffeemug001a",dining(987,v,46),v)
+    fixed(CITY+"metalpot001a",dining(989,268,49.875),106)
+    m.prop(WASTE+"kitchen_fridge001a",dining(1144,570,0),180,solid=0)
+    m.prop(WASTE+"kitchen_stove001a",dining(1150,368,0),180,solid=0)
+    fixed(CITY+"metalpot001a",dining(1145,354,47.79),33)
+    # The daylight over the table is much weaker than the lamp
+    # behind the counter. Leave a break between the two pools.
+    for x,y,hue,power,radius in ((550,434,WARM,73,265),(938,416,NEUTRAL,62,208)):
+        m.prop(CITY+"lamp_bell_on",dining(x,y,123.43),solid=0)
+        m.lamp(dining(x,y,101),hue,power,radius)
+    m.entity("env_cubemap",(181,-1198,26),cubemapsize=0)
+    m.finish()
+
+
+def bank_pipes(m,e,u):
+    """The three rolled lengths land on the cast shoe 23 HU up.
+    Start underneath the zinc cap so there is no pipe above the hip.
+    """
+    for z,h in ((759,256),(503,256),(247,128)):
+        m.prop(f"props_rooftop/gutter_pipe_{h}",e.p(u,18,z),180,solid=0)
+        e.band(u-2,u+2,4,20,z-6,z-3,IRON)
+    for h in (30,98,119):
+        e.band(u-2,u+2,4,20,h-2,h+2,IRON)
+    m.prop(path("bank_shoe"),e.p(u,18,23),180,solid=0)
+    m.prop("props_rooftop/gutter_drain001",e.p(u,18,23),180,solid=0)
+
+
+def shop_bay(m,e,c,i):
+    d=e.band
+    if i==6:
+        # Fit each blind only up to the steel rebate. A split of the
+        # same glass sheet under the mullion leaves a visible UV break.
+        d(c-94,c+94,0,5,0,149,ASHLAR)
+        for u in (c-52,c,c+52):
+            l=u-(26 if u==c-52 else 24.25)
+            r=u+(26 if u==c+52 else 24.25)
+            d(l,r,5,11,32,124,e.front(fitted_panel("glass/glasswindow026a"),IRON))
+        for u in (c-26,c+26):
+            d(u-1.75,u+1.75,5,16,32,124,IRON)
+    else:
+        for u in (c-86,c+86):
+            d(u-8,u+8,0,5,0,149,ASHLAR)
+        d(c-78,c+78,0,5,0,30,ASHLAR)
+        d(c-78,c+78,0,5,124,149,ASHLAR)
+    d(c-94,c+94,5,16,0,27,RUBBLE)
+    d(c-94,c+94,5,20,27,32,STONE)
+    d(c-81,c+81,5,18,124,129,ZINC)
+    for u in (c-83,c+83):
+        d(u-5,u+5,4,19,32,149,CORNICE)
+    if i!=6:
+        m.prop(CITY+"awning001a",e.p(c,24,127),90,solid=0)
+    else:
+        # The rear of the serving counter is screened to the street.
+        # Its canvas and frame went to the house. Rust lines remain.
+        for u in (c-61,c+61):
+            d(u-2,u+2,4,17,128,148,IRON)
+        d(c-23,c+23,11,11.84,37,104,
+          e.front(fit("props/paperposter003b",256,512),STEEL))
+        d(c+30,c+74,11,11.76,39,103,
+          e.front(fit("props/paperposter003a",256,512),STEEL))
+    if i==9:
+        shop_flag(m,e,c-83,105,48,"baltic")
+    m.finish()
+
+
+def landing_front(m):
+    """Tenement datum. Two oriels flank C. The western end looks down
+    the waterway. The eastern service block lost its turret above the
+    ridge of the tram shed. Do not dress the blocked party walls.
+    """
+    west,east,y=-1390,678,-1402
+    e=Elevation(m,(0,y,BANK),"north")
+    d=e.band
+    stucco=BT+"027a"
+    street_rooms(m,e)
+    for u0,u1 in ((-east,-302),(1014,-west)):
+        d(u0,u1,0,8,160,765,stucco,32)
+    for i in range(11):
+        c=1296-188*i
+        a,h=c-94,c+94
+        depth=8 if i in (0,1,9,10) else 0
+        if i==0:
+            closed_stair(m,e,c)
+        elif i in (4,8):
+            crossing_gates(m,e,c,i==8)
+        elif i in (6,7,9):
+            shop_bay(m,e,c,i)
+        else:
+            d(a,h,0,6,0,149,e.front(bay("027b"),LIME))
+            d(a,h,6,14,0,25,RUBBLE)
+            d(a,h,6,18,25,31,ASHLAR)
+            for u in (c-47,c+47):
+                d(u-32,u+32,6,16,31,35,STONE)
+                m.prop(path("bank_grille"),e.p(u,6,36),180,solid=0)
+        if i in (3,5):
+            # No second set of windows behind the shallow bow.
+            d(a,h,0,5,164,575,Surface(stucco,.322,.322),24)
+            m.prop(path("bank_oriel"),e.p(c,5,164),180,solid=0)
+        for j,z in enumerate((164,301,438,575)):
+            if i in (3,5) and j<3:
+                continue
+            if ((i in (0,4,8) and j<2) or (i in (1,9,10) and j==0)
+                    or (i==4 and j==2)):
+                d(a,h,depth,depth+5,z,z+137,Surface(stucco,.322,.322),24)
+                m.prop(path("bank_balcony"),e.p(c,depth+4,z+1),180,solid=0)
+                m.prop(path("bank_casement"),e.p(c,depth+5,z+1),180,solid=0)
+                continue
+            texture="027c" if j==0 else ("027b" if j==1 else "027n")
+            d(a,h,depth,depth+5,z,z+137,e.front(bay(texture),stucco),24)
+            if j<3:
+                for u in (c-49,c+49):
+                    d(u-36,u+36,depth+4,depth+12,z+19,z+23,LIME)
+        d(a,h,depth,depth+6,712,750,e.front(bay("027k",h=128),stucco))
+        if i%2==0:
+            m.finish()
+    # The upper cornice steps forward at the pavilions. Stop short
+    # of the sweeps at the ends of each bowed balcony.
+    for c in (1380,1019,451,-114,-308,-669):
+        d(c-7,c+7,2,16,164,712,stucco)
+        d(c-10,c+10,4,22,682,712,CORNICE)
+        for z in (164,298,435,572):
+            d(c-9,c+9,0,20,z,z+8,ASHLAR)
+    for a,c in ((-693,-295),(-295,1009),(1009,1404)):
+        off=7 if a!=-295 else 0
+        d(a,c,-3,20+off,149,159,CORNICE)
+        d(a,c,-3,27+off,159,164,STONE)
+        d(a,c,0,17+off,706,713,STONE)
+        d(a,c,-2,23+off,749,758,CORNICE)
+        d(a,c,-2,29+off,758,766,ASHLAR)
+        d(a,c,-2,33+off,766,770,STEEL)
+    for c in (-647,-87,993):
+        bank_pipes(m,e,c)
+    e.pitch(-692,1404,-385,34,770,121,137,PITCH)
+    e.pitch(-682,-296,-306,40,770,169,129,COPPER,end=128)
+    d(-597,-380,-242,-111,885,909,SEAM)
+    m.prop(path("bank_lantern"),e.p(1296,-45,830),180,solid=0)
+    for c in (-291,521,690,1134):
+        e.stack(c,-162,871,48,57,120)
+    m.prop("props_rooftop/antenna02a",(-492,-1594,955),47,solid=0)
+    residents_walk(m)
     m.finish()
 
 
@@ -779,6 +1015,50 @@ def baths(m):
     m.finish()
 
 
+def service_return(m,wall):
+    """Chimney wall beside the closed stair. A twin intake fills the
+    bottom of the old coal hatch. The two service risers terminate in
+    the masonry, away from the window surround and from the rain pipe.
+    """
+    d=wall.band
+    # A broad patch of old brick remains where the render came off.
+    # Keep the brick axes continuous around all four sides of the hatch.
+    red=Surface("brick/brickwall014a",.205,.205)
+    d(5,239,0,9,0,29,RUBBLE)
+    d(5,239,0,7,29,54,red,8)
+    d(5,239,0,7,86,144,red,8)
+    for a,b in ((5,37),(69,72),(104,239)):
+        d(a,b,0,7,54,86,red,8)
+    for u in (53,88):
+        # Back flange x=0. The vanes project a further 7.6 HU.
+        d(u-16,u+16,0,4,54,86,SOOT)
+        m.prop("props_silo/wall_vent",wall.p(u,4,70),solid=0)
+    d(26,115,7,17,48,54,CORNICE)
+    for u in (33,70.5,108):
+        d(u-4,u+4,7,13,54,86,STEEL)
+    d(28,113,7,15,86,92,STEEL)
+    d(25,116,7,18,92,98,LIME)
+    m.prop(CITY+"gasmeter003a",wall.p(159,13.56,80),solid=0)
+    m.entity("infodecal",wall.p(67,7.4,111),texture="decals/wallstain01a")
+    m.entity("infodecal",wall.p(184,7.4,77),texture="decals/wallstain01a")
+    for a,b,lip,z,h,mat in ((5,239,14,29,33,STONE),(4,242,12,144,156,ASHLAR),
+                            (2,242,17,156,161,STONE),(2,242,15,574,581,ASHLAR),
+                            (2,242,18,646,654,ASHLAR),(2,242,24,654,661,STONE),
+                            (2,242,26,661,665,STEEL)):
+        d(a,b,0,lip,z,h,mat)
+    # Turn the side lights on the same floor lines as the front.
+    # The cornice and roof already exist along the adjoining street.
+    for u in (58,167):
+        for j,base in enumerate((161,299,437)):
+            d(u-53,u+53,0,4,base,base+137,
+              wall.front(bay("002b" if not j else "002l"),ASHLAR))
+            d(u-44,u+44,4,14,base+18,base+22,LIME)
+        d(u-53,u+53,0,4,581,646,wall.front(bay("002d",h=256),ASHLAR))
+    wall.rainwater(222,579)
+    m.entity("infodecal",(-1346,-1180,FOOTWAY+.39),texture="decals/decalstain007a")
+    m.finish()
+
+
 def flanks(m):
     """The lock gates join two raised streets at the limits of the reach."""
     b, t = m.structural, m.trim
@@ -794,8 +1074,8 @@ def flanks(m):
                                            balcony=decks, smoke=vents)
     # Window returns on the three exposed party walls. These are service
     # stairs and side entrances: narrow glazing and plated basement vents.
+    service_return(m,Elevation(m,(-1390,-1402,BANK),"east"))
     for x, y, face, span, floors in ((-1232, 948, "east", 350, 3),
-                                     (-1390, -1402, "east", 242, 4),
                                      (1439, -1043, "west", 309, 4)):
         wall = Elevation(m, (x, y, BANK), face)
         d = wall.band
@@ -892,13 +1172,46 @@ def flanks(m):
     m.finish()
 
 
+def stripped_estate(m):
+    """The rolling gear of the estate went to the mail yard. Set its
+    sills and cross members onto four hollow blocks on their sides.
+    Keep all four fixed. A movable support would leave a floating hull.
+    """
+    from math import cos, radians, sin
+    x,y=-1683,-952
+    yaw=171
+    s,c=sin(radians(yaw)),cos(radians(yaw))
+    m.prop("props_vehicles/car002b",(x,y,BANK+30.17),yaw)
+    for a,b,turn in ((-45,26,-4),(-47,-25,4),(45,25,-7),(44,-26,3)):
+        p=(x+c*a-s*b,y+s*a+c*b,BANK+5.04)
+        m.prop("props_junk/cinderblock01a",p,angles=(0,yaw+turn,90),
+               kind="dynamic_override",solid=0,DisableBoneFollowers=1,
+               fademindist=869,fademaxdist=1331)
+    m.entity("infodecal",(x,y,BANK+.37),texture="decals/decalstain006a")
+    m.prop("props_junk/garbage128_composite001b",(-1783,-992,BANK+2.7),76,solid=0)
+
+
+def tree_pits(m):
+    """Shade at the embankment. Worn crossing and cartway left bare.
+    No solid or collision on weeds growing in the gravel.
+    """
+    for x,y,model,angle in ((-1588,-720,"bush2",163),(-1538,-775,"grass_cluster01",7),
+                            (-751,-781,"grass_cluster01a",33),(-804,-754,"ferns03",157),
+                            (-119,-716,"bush2",77),(-72,-762,"ferns02",19),
+                            (1224,-775,"grass3",121),(1259,-720,"grass_cluster01",6),
+                            (1795,-728,"bush2",48),(1739,-772,"grass3",147)):
+        m.prop("props_foliage/"+model,(x,y,BANK+2.86),angle,solid=0,
+               disableshadows=1,fademindist=936,fademaxdist=1470)
+    for x,y in ((-1537,-707),(-820,-722),(-67,-694),(1786,-817)):
+        m.entity("infodecal",(x,y,BANK+.45),texture="decals/leaves_ground01")
+
+
 def street(m):
     t = m.trim
-    # The side used by residents has an old double kerb and pollarded
-    # trees. Two broad breaks face the footbridge and stair C.
-    for x0, x1 in ((-2090, -658), (-425, 259), (625, 2022)):
-        for y in (-1180, -868):
-            t((x0, y-7, BANK-.5), (x1, y+7, BANK+1), CURB)
+    # The carriageway runs between the pavement and the pollarded
+    # trees. Drop the old median kerb where people cross the road.
+    for x0,x1 in ((-2090,-658),(-425,259),(625,2022)):
+        t((x0,-875,BANK-.5),(x1,-861,BANK+1),CURB)
     for x, model, angle in ((-1560, "01a", 54), (-776, "03a", -93),
                             (-102, "01a", 194), (1244, "01a", 21),
                             (1768, "03a", 138)):
@@ -909,11 +1222,11 @@ def street(m):
         for v in (y-58, y+58):
             t((x-54, v-4, BANK), (x+54, v+4, BANK+7), GRANITE)
         m.prop("props_foliage/tree_deciduous_"+model, (x, y, BANK+2), angle)
-    # Parked on the dead side, outside the truck gates. Keep the centre
-    # exercise yard clear of props so it can take the relocation queue.
-    m.prop("props_vehicles/truck001a", (782, -1062, BANK+60), 88)
-    m.prop("props_vehicles/car002b", (-1683, -952, BANK+20), 171)
-    m.prop("props_junk/garbage128_composite001b", (-1775, -988, BANK+1), 76, solid=0)
+    tree_pits(m)
+    # The abandoned mail van faces the water with the sliding door
+    # towards the depot. Leave the centre bay free for deliveries.
+    m.prop("props_vehicles/van001a_nodoor",(782,-1062,BANK+34.15),88)
+    stripped_estate(m)
     m.prop(CITY+"bench01a", (-1616, -550, BANK+20), -90, kind="dynamic_override")
     m.prop(CITY+"bench01a", (1220, -550, BANK+20), -90, kind="dynamic_override")
     # Civil Protection has requisitioned the water board's cart. The
@@ -940,7 +1253,9 @@ def street(m):
     # A dormant child is hidden until the resident actually exists.
     # Never attach to a global target during VBSP activation: actors
     # are spawned by the campaign after the BSP has loaded.
-    m.prop(path("quay_jar"),(-222,860,45),kind="dynamic_override",solid=0,
+    # The jar has no prop_data. A normal prop_dynamic exposes both
+    # StartDisabled and Enable in Hammer as well as at runtime.
+    m.prop(path("quay_jar"),(-222,860,45),kind="dynamic",solid=0,
            name="n9_jar",StartDisabled=1,DisableBoneFollowers=1,disableshadows=1)
     m.entity("logic_relay",(-232,848,55),targetname="n9_grip",events=[
         out("OnTrigger","n9_jar","SetParent","c27_lajos"),
@@ -1125,7 +1440,7 @@ def paths(m):
     for x in (-1930, -1483, -1258, -1003, -787, -544, -299, -93, 209, 416, 667, 914, 1102, 1327):
         point(x, -1079)
     for x in (-1264, -993, -721, -544, -348, -73, 208, 420, 653, 878, 1058, 1321):
-        point(x, -1246 if x < 770 else -1211)
+        point(x,-1246 if x<770 else -1211,FOOTWAY if x<650 else BANK)
 
 
 def canal_sun(m):

@@ -11,6 +11,7 @@ SLAB = "concrete/concretefloor039a"
 INVISIBLE = "tools/toolsinvisible"
 PLATES = "city27/rail/"
 PROFILES = {"paper": (1024, 128), "arrivals": (512, 1024),
+            "bank_c": (256, 256), "bank_b": (256, 256), "bank_seal": (256, 512), "bank_meals": (256, 512),
             "trams": (1024, 128), "tram_schedule": (1024, 512), "tram_stop": (1024, 256), "tram_end": (1024, 256),
             "gw_jobs": (512, 256), "timetable_out": (512, 1024), "timetable_back": (512, 1024),
             "chemist": (1024, 128), "rx_yard": (1024, 512), "extension": (512, 512), "circuit": (1024, 512), "works": (512, 512), "ledger": (1024, 256), "west": (1024, 256), "time": (1024, 512),

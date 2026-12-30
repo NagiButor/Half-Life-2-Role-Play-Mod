@@ -673,7 +673,67 @@ def former_tram():
     return img
 
 
+def bank_letters():
+    """Three generations remain on the same street. Stair letters came
+    with the house. The Baltic surrendered the serving counter later.
+    The posting on B came after the order to account for every bed.
+    """
+    for key,letter in (("bank_c","C"),("bank_b","B")):
+        face=plate(256,256,(28,52,65),CREAM)
+        inscription(face,(72,47,181,162),letter,CREAM,family="georgiab.ttf")
+        ImageDraw.Draw(face).line((44,181,212,181),CREAM,2)
+        inscription(face,(63,195,193,216),"STAIR",CREAM,gap=71)
+        yield key,face
+    face=plate(512,128,(28,52,65),CREAM)
+    d=ImageDraw.Draw(face)
+    d.line((373,14,373,113),CREAM,2)
+    inscription(face,(40,36,335,87),"STAIR",CREAM,gap=49)
+    inscription(face,(405,25,463,99),"C",CREAM,family="georgiab.ttf")
+    yield "bank_address",face
+
+    # The second sign occupies an old painted fascia. Those who can
+    # produce a blue stub know to queue at the smaller counter inside.
+    face=plate(512,128,(51,69,55),IVORY)
+    inscription(face,(44,33,469,95),"CANTEEN",IVORY,gap=24)
+    yield "bank_counter",face
+    face=Image.new("RGB",(256,512),(216,206,174))
+    d=ImageDraw.Draw(face)
+    d.rectangle((11,13,243,496),outline=CHARCOAL,width=2)
+    d.rectangle((12,14,242,74),fill=CHARCOAL)
+    inscription(face,(27,31,227,55),"CITY  27",CREAM,gap=55)
+    inscription(face,(34,100,220,134),"MEALS",CHARCOAL,gap=36)
+    inscription(face,(30,163,226,181),"ONE PER STUB",CHARCOAL)
+    d.line((20,202,236,202),CHARCOAL,3)
+    d.rectangle((37,226,217,283),fill=(62,89,109))
+    for x in range(39,217,12):
+        d.line((x,264,x+5,264),CREAM,1)
+    inscription(face,(72,235,183,256),"BLUE",CREAM,gap=71)
+    inscription(face,(27,305,228,324),"SURRENDER",CHARCOAL)
+    inscription(face,(27,341,228,360),"AT THE HATCH",CHARCOAL)
+    d.line((25,383,228,383),CHARCOAL,2)
+    inscription(face,(25,414,221,442),"KEEP IN LINE",RED,gap=7)
+    inscription(face,(35,462,186,478),"ISSUE    9/C",CHARCOAL,family="courbd.ttf")
+    yield "bank_meals",face
+
+    # The order and the seal are separate. The paper has no blank
+    # field a player could plausibly use as a working control.
+    face=Image.new("RGB",(256,384),(205,194,162))
+    d=ImageDraw.Draw(face)
+    d.rectangle((12,13,243,370),outline=CHARCOAL,width=3)
+    d.rectangle((13,14,241,66),fill=CHARCOAL)
+    inscription(face,(32,29,223,49),"CIVIL PROTECTION",CREAM,gap=7)
+    inscription(face,(22,91,233,132),"VACATED",RED,gap=5)
+    d.line((25,148,229,148),RED,3)
+    for y,text in enumerate(("RESIDENTS OF B","REPORT TO PORTER","AT STAIR C","BRING PAPERS")):
+        inscription(face,(25,175+26*y,25+12*len(text),191+26*y),text,CHARCOAL,family="courbd.ttf")
+    d.ellipse((151,269,229,347),outline=RED,width=5)
+    inscription(face,(170,297,210,319),"09",RED)
+    inscription(face,(27,327,136,343),"27 / IX B",CHARCOAL,family="courbd.ttf")
+    yield "bank_seal",face.resize((256,512),Image.Resampling.LANCZOS)
+
+
 def designs():
+    yield from bank_letters()
     yield "trams", fleet()
     yield "feeder", pointer("FEEDER  2", dark=True)
     yield "tram_stop", tram_blind("CANAL 9")
@@ -788,7 +848,7 @@ def build(game, preview=None):
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
-        paper = key.startswith(("entry_", "garden_")) or key == "vacancy_return"
+        paper = key.startswith(("entry_", "garden_")) or key in ("vacancy_return","bank_seal","bank_meals")
         if not paper:
             panel = aging(panel, key)
         if preview:
