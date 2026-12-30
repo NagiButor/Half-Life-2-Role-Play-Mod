@@ -157,6 +157,18 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float correction = clamp( needed - meter.x, 0.0, 1.16 );
 		target += correction * g_vecMeter.x * saturate( coverage * 5.0 );
 	}
+	// A wide doorway can show sunlit paving across a dark foreground.
+	// Use the three existing coverage estimates. Ignore small practical
+	// lights and leave the authored map response in charge at full weight.
+	if ( g_vecMeter.x < 1.0 && g_vecMeter.z > 0.01 )
+	{
+		const float area = dot( meter.yzw, float3( 0.16, 0.52, 0.32 ) );
+		const float wide = smoothstep( 0.032, 0.165, area );
+		const float key = log2( max( g_vecMeter.y, 0.0001 ) ) * 0.69314718;
+		const float required = key - 0.33 / g_vecMeter.z;
+		const float lift = clamp( required - target, 0.0, 1.06 );
+		target += lift * wide * ( 1.0 - g_vecMeter.x );
+	}
 	return float4( target, 0, 0, 1 );
 #else
 	// Self-healing NaN/Inf protection on 1x1 persistent luminance RT (a single NaN can never latch screen black!)
@@ -166,7 +178,15 @@ float4 main( const PS_INPUT In ) : COLOR
 	const bool bPrevValid = ( prev.r >= -8.0 && prev.r <= 4.0 ) && ( prev.b >= 0.0 && prev.b <= 1.0 );
 	const float prevR = bPrevValid ? prev.r : cur;
 	const float prevB = bPrevValid ? prev.b : 0.0;
-	const float rate = ( cur > prevR ) ? g_vecLum.x : g_vecLum.y;
+	// The previous green channel holds last frame's instantaneous meter.
+	// Require the rise to persist across two samples. Only accelerate a
+	// large increase. A single flash keeps the ordinary response.
+	const float prior = ( prev.g >= -8.0 && prev.g <= 4.0 ) ? prev.g : prevR;
+	const float rise = smoothstep( 0.30, 1.10, min( prior, cur ) - prevR );
+	const float keep = 1.0 - g_vecLum.x;
+	const float keep2 = keep * keep;
+	const float fast = 1.0 - keep2 * keep2;
+	const float rate = ( cur > prevR ) ? lerp( g_vecLum.x, fast, rise ) : g_vecLum.y;
 	const float v = ( g_vecLum.z > 0.5 || !bPrevValid ) ? cur : lerp( prevR, cur, rate );
 	const float sun = saturate( SunVisibility() );
 	const float sunSeen = ( g_vecLum.z > 0.5 || !bPrevValid ) ? sun : lerp( prevB, sun, g_vecLum.w );

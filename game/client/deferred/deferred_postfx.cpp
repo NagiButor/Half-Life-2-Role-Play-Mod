@@ -506,10 +506,12 @@ void InitPostFXRTs()
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
 	g_tex_LumAvg.Init( materials->CreateNamedRenderTargetTextureEx2( "_rt_hl2rpm_lumavg", 1, 1,
 		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
+	// Only the two one-pixel accumulators require FP32. With a half-float
+	// history the smaller log-space updates round away at high frame rates.
 	g_tex_Lum[0].Init( materials->CreateNamedRenderTargetTextureEx2( kLumRTNames[0], 1, 1,
-		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
+		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA32323232F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
 	g_tex_Lum[1].Init( materials->CreateNamedRenderTargetTextureEx2( kLumRTNames[1], 1, 1,
-		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
+		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA32323232F, MATERIAL_RT_DEPTH_NONE, flags | TEXTUREFLAGS_POINTSAMPLE, 0 ) );
 
 	// bloom levels: 1, 3, 5 in A, 2, 4 in B (a level is read while the next one is written).
 	// HL2RPM: allocate A and B tightly for their packed mip rects instead of full-res RGBA16F
@@ -835,21 +837,6 @@ bool DeferredPostFX_OwnsBloom()
 //-----------------------------------------------------------------------------
 // Debug readback of the adapted luminance (a stall - only while asked for)
 //-----------------------------------------------------------------------------
-static float HalfToFloat( unsigned short h )
-{
-	const int s = ( h >> 15 ) & 1;
-	const int e = ( h >> 10 ) & 31;
-	const int m = h & 1023;
-	float f;
-	if ( e == 0 )
-		f = m / 1024.0f * powf( 2.0f, -14.0f );
-	else if ( e == 31 )
-		f = 65504.0f;
-	else
-		f = ( 1.0f + m / 1024.0f ) * powf( 2.0f, (float)( e - 15 ) );
-	return s ? -f : f;
-}
-
 // ReadPixels must run on the hardware context. In a queued frame it can
 // force a mid-frame drain while more work (including a jpeg command) is
 // still being submitted. Never retain a pointer to the game thread's stack.
@@ -859,11 +846,11 @@ static void ReadAdaptation( Vector4D p )
 	if ( pRenderContext->GetCallQueue() )
 		return;
 
-	unsigned short buf[4] = {};
-	pRenderContext->ReadPixels( 0, 0, 1, 1, (unsigned char *)buf, IMAGE_FORMAT_RGBA16161616F );
+	float buf[4] = {};
+	pRenderContext->ReadPixels( 0, 0, 1, 1, (unsigned char *)buf, IMAGE_FORMAT_RGBA32323232F );
 
-	const float flAdapted = HalfToFloat( buf[0] );
-	const float flCurrent = HalfToFloat( buf[1] );
+	const float flAdapted = buf[0];
+	const float flCurrent = buf[1];
 	const float flExposure = clamp( powf( p.x / Max( expf( flAdapted ), 1e-4f ), p.y ), p.z, p.w );
 	Msg( "[postfx] luminance now %.4f, adapted %.4f -> exposure %.2f\n", expf( flCurrent ), expf( flAdapted ), flExposure );
 }
