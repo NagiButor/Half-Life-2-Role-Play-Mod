@@ -1525,6 +1525,7 @@ private:
 	char m_szMapName[cchMapNameMost];		// trigger_changelevel only:  next map
 	char m_szLandmarkName[cchMapNameMost];		// trigger_changelevel only:  landmark on next map
 	bool m_bTouched;
+	float m_flRetryStreetExit;
 
 	// Outputs
 	COutputEvent m_OnChangeLevel;
@@ -1622,6 +1623,7 @@ void CChangeLevel::Spawn( void )
 void CChangeLevel::Activate( void )
 {
 	BaseClass::Activate();
+	m_flRetryStreetExit = 0;
 
 	if ( gpGlobals->eLoadType == MapLoad_NewGame )
 	{
@@ -1842,6 +1844,16 @@ void CChangeLevel::ChangeLevelNow( CBaseEntity *pActivator, int expectedArrival 
 #endif
 			}
 		}
+	}
+
+	// A partial district install must not fire outputs or send NPCs out of
+	// transition. Avoid opening the catalogue every tick while standing here.
+	if ( m_flRetryStreetExit > gpGlobals->curtime )
+		return;
+	if ( !HL2RPMSaveSystem()->CheckStreetExit( m_szMapName, m_szLandmarkName ) )
+	{
+		m_flRetryStreetExit = gpGlobals->curtime + 3.0f;
+		return;
 	}
 
 	// HL2RPM: Mark touched only after validation succeeds so a rejected call never permanently bricks the trigger.

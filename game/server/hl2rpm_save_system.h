@@ -70,6 +70,7 @@ public:
 	void ResetSessionForNewGame();
 
 	// Deterministic level transition (replaces broken engine changelevel2 / .HL1)
+	bool CheckStreetExit( const char *nextMap, const char *landmark ) const;
 	bool BeginLevelTransition( const char *pszNextMap, const char *pszLandmarkName, CBaseEntity *pChangeLevelTrigger = NULL, int expectedArrival = 0 );
 
 	// Runtime gameplay decal recording (blood splatters, bullet impacts, scorch marks, triggered decals)

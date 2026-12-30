@@ -1194,6 +1194,35 @@ static bool IsInteriorLink( const char *landmark )
 	return landmark && !Q_strnicmp( landmark, "rpm_d_", 6 );
 }
 
+// Walking routes use continuous landmark coordinates. Unlike room
+// doors, they have no _entry offset. Keep stock HL2 transitions intact.
+static bool IsStreetLink( const char *name )
+{
+	return name && !Q_strnicmp( name, "rpm_t", 5 ) && name[5] >= '0' && name[5] <= '9';
+}
+
+static bool StreetExitReady( const char *destination, const char *landmark, bool reciprocal )
+{
+	if ( reciprocal && engine->IsMapValid( CFmtStr( "maps/%s.bsp", destination ) ) )
+		return true;
+
+	Warning( "[meridian] Closed route %s to %s (%s)\n", landmark, destination,
+		reciprocal ? "missing or invalid map" : "missing reciprocal link" );
+	return false;
+}
+
+bool CHL2RPMSaveSystem::CheckStreetExit( const char *nextMap, const char *landmark ) const
+{
+	if ( !IsStreetLink( landmark ) )
+		return true;
+
+	MeridianCell cell;
+	char destination[64];
+	NormalizeBareMapName( nextMap, destination, sizeof( destination ) );
+	return StreetExitReady( destination, landmark,
+		cell.Load( STRING( gpGlobals->mapname ), landmark, destination ) );
+}
+
 static CBaseEntity *InteriorEntry( const char *landmark )
 {
 	CFmtStr name( "%s_entry", landmark );
@@ -3982,6 +4011,10 @@ bool CHL2RPMSaveSystem::BeginLevelTransition( const char *pszNextMap, const char
 	MeridianCell cell;
 	MeridianService service;
 	const bool linked = cell.Load( szCurBare, pszLandmarkName, szNextBare, &service );
+	// Also cover direct changelevel2 requests that never touch a trigger.
+	if ( IsStreetLink( pszLandmarkName ) && !StreetExitReady( szNextBare, pszLandmarkName, linked ) )
+		return false;
+
 	const bool interior = IsInteriorLink( pszLandmarkName );
 	if ( interior )
 	{
