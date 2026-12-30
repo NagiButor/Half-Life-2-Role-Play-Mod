@@ -149,19 +149,29 @@ class Workshop(unittest.TestCase):
             # BSP entity blocks have no nested VMF solid/side keys.
             entities.append(e.split("solid\n")[0]+"\n}\n")
         self.assertEqual(count, 3)
-        data = [b"".join(e.encode() for e in entities), bytes(24*12)]
+        data = b"".join(e.encode() for e in entities)
         bsp = MagicMock(spec=Map)
-        bsp.read.side_effect = lambda i: data[0 if i == 0 else 1]
+        bsp.read.return_value = data
         areas = [(0, 0), (3, 0), (3, 3)]
-        portals = [(i+1, other, i*4, 4, 0) for other in (2, 1) for i in range(3)]
-        bsp.rows.side_effect = lambda i, fmt: iter(areas if i == 20 else portals)
-        self.assertEqual(foundry.inspect_arcade(bsp)["areas"], [1, 2])
+        portals = [(i+1, other, (j*3+i)*4, 4, 0)
+                   for j, other in enumerate((2, 1)) for i in range(3)]
+        points = [(x, square.STEP+depth, z)
+                  for left, right, depth, base in ((-381, -207, 13, 49), (-112, 112, 19, 32),
+                                                   (207, 381, 25, 49))
+                  for x, z in ((left, base), (left, 180), (right, 180), (right, base))]*2
+        bsp.rows.side_effect = lambda i, fmt: iter({20: areas, 21: portals, 41: points}[i])
+        self.assertEqual(foundry.inspect_arcade(bsp, square.STEP)["areas"], [1, 2])
+        # One wrong return winding can expose the other two bays.
+        points[-1], saved = points[0], points[-1]
+        with self.assertRaisesRegex(ValueError, "Incorrect portal cut"):
+            foundry.inspect_arcade(bsp, square.STEP)
+        points[-1] = saved
         portals[-1] = (3, 1, 0, 0, 0)
         with self.assertRaisesRegex(ValueError, "Bad opening"):
-            foundry.inspect_arcade(bsp)
+            foundry.inspect_arcade(bsp, square.STEP)
         portals[-1] = (17, 1, 0, 4, 0)
         with self.assertRaisesRegex(ValueError, "Unsealed"):
-            foundry.inspect_arcade(bsp)
+            foundry.inspect_arcade(bsp, square.STEP)
 
     def test_black_proxy_shadow_fails_gate(self):
         from types import SimpleNamespace as Face

@@ -169,13 +169,17 @@ def compile_map(key, folder, sdk, game, quality, threads):
             # Show where clipping collapsed a polygon while we still have
             # the source face IDs. VRAD only gives a count after baking.
             from surface_check import Map, slivers
-            collapsed = slivers(Map(bsp).faces())
+            compiled = Map(bsp)
+            collapsed = slivers(compiled.faces())
             if collapsed:
                 raise RuntimeError(f"{key}: {len(collapsed)} collapsed windings. Check brush joints: {collapsed[:8]}")
+            if key == "c27_landing":
+                from canteen_view import inspect_canteen
+                report["canteen_visibility"] = inspect_canteen(compiled)
+            if "apron" in castings:
+                report["booking_hall_visibility"] = foundry.inspect_arcade(compiled, STEP)
     if "apron" in castings:
         report["frontage_hdr"] = foundry.inspect_frontage(bsp, STEP)
-        from surface_check import Map
-        report["booking_hall_visibility"] = foundry.inspect_arcade(Map(bsp))
     pack_local(bsp, report, binpath, game, env)
     report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
     record.write_text(json.dumps(report, indent=2), encoding="utf-8")

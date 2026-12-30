@@ -106,7 +106,10 @@ def window(m, axis, half, y, *, street):
                          sides(south=opaque), 16)
         m.entity("func_brush", targetname=target, solidity=1, disableshadows=1,
                  children=[screen])
-        aperture = m.brush((x0, y+17, bottom), (x1, y+19, 180), "tools/toolsareaportal")
+        # Leave the three cuts on different planes within the reveal.
+        # VBSP combines coplanar windings between the same two areas.
+        depth = y + (13 if axis < 0 else 25 if axis > 0 else 19)
+        aperture = m.brush((x0, depth, bottom), (x1, depth+2, 180), "tools/toolsareaportal")
         m.entity("func_areaportalwindow", target=target, PortalVersion=1,
                  FadeStartDist=352, FadeDist=832, TranslucencyLimit=0, children=[aperture])
 

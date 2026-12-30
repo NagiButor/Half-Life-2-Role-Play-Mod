@@ -11,6 +11,8 @@ from architecture import (District, Surface, CLIP, ND, SKY, fit, fitted_panel, s
                           SILL, window_cuts)
 from civic import enamel, rail, stairs
 from doorways import portal
+from house_gallery import arcade, fanlight, handrails, light_well
+from canteen_view import openings, street_view
 from facades import Elevation, SEAM
 from foundry import path
 from hall import head
@@ -73,27 +75,28 @@ def north_wing(m):
     # 144 clear at grade. A rectangular stairwell punches the slab.
     for x0, x1, y0, y1, mat in (
         (-700, -254, -24, 210, STONEWARE), (-700, -254, 574, 674, SLABS),
-        (-700, -676, 210, 574, SLABS), (-254, 162, -24, 674, STONEWARE),
+        (-254, 162, -24, 674, STONEWARE),
         (162, 636, -24, 674, BOARD), (636, 1200, -24, 674, TIMBER),
     ):
         b((x0, y0, 144), (x1, y1, UP), sides(CONC, top=mat, bottom=CEILING))
     b((-700, -24, 300), (1200, 674, 324), sides(BRICK, bottom=CEILING))
-    b((-700, 0, 0), (-676, 650, 300), PLASTER)
+    upper = Surface(SKIRT, .28125, 140/512, sy=UP*512/140)
+    light_well(m, PLASTER, WASH, upper)
     glaze = Surface(BACKSPLASH, .1875, .1875)
     b((1176, 0, 0), (1200, 650, 96), sides(WASH, west=glaze))
     b((1176, 0, 96), (1200, 650, 300), WASH)
     # 10 HU between the return and both movable leaves.
     b((-700, 650, 0), (433, 674, 144), WASH)
-    b((433, 650, 0), (1200, 674, 96), sides(WASH, south=glaze))
-    b((433, 650, 96), (1200, 674, 144), WASH)
-    b((-700, 650, UP), (1200, 674, 300), OCHRE)
+    openings(m,WASH,glaze)
+    b((-700, 650, UP), (162, 674, 300), sides(WASH, south=upper))
+    b((162, 650, UP), (1200, 674, 300), OCHRE)
 
     # Two cross-passages to the courtyard. The first was wide enough
     # for a cart. The right hand opening runs past the kitchen counter.
     court = sides(WASH, south=DRY)
     wall(m, "x", (-24, 0), -700, 1200, 0, 144, court,
          window_cuts(HALL_WINDOWS, (-91, 91, 0, 132), (700, 804, 0, 115)))
-    wall(m, "x", (-24, 0), -700, 1200, UP, 300, court,
+    wall(m, "x", (-24, 0), -700, 1200, UP, 300, sides(WASH, south=DRY, north=upper),
          window_cuts(UPPER_WINDOWS, (-74, 50, UP, 275), (759, 821, UP, 275)))
     # Porter, serving hall, scullery. Leave a 156 HU transverse route
     # behind the south row of windows so the block has no dead corridor.
@@ -112,13 +115,12 @@ def north_wing(m):
         wall(m, "y", (411, 433), 0, 650, lo, hi,
              sides(WASH, east=glaze) if lo == 0 else WASH,
              [(52, 209, lo, min(119, hi)), (352, 432, max(lo, 67), min(117, hi))])
-        wall(m, "y", (981, 997), 0, 650, lo, hi,
+        wall(m, "y", (981, 997), 0, 616, lo, hi,
              sides(milk, east=glaze) if lo == 0 else WASH,
              [(73, 166, lo, min(109, hi)), (228, 526, max(lo, 40), min(111, hi))])
 
     # Residents above the hall. Rooms open inwards so the gallery and
     # the staircase stay clear during a conversation at either door.
-    upper = Surface(SKIRT, .28125, 140/512, sy=UP*512/140)
     painted = sides(WASH, east=upper, west=upper)
     wall(m, "y", (162, 178), 0, 650, UP, 300, painted,
          [(55, 160, UP, 274), (370, 430, UP, 274)])
@@ -128,7 +130,7 @@ def north_wing(m):
          [(828, 942, UP, 280)])
     wall(m, "y", (-255, -239), 0, 210, UP, 300, WASH,
          [(68, 148, UP, 265)])
-    wall(m, "x", (192, 210), -676, -255, UP, 300, PLASTER)
+    wall(m, "x", (192, 210), -676, -255, UP, 300, sides(PLASTER, north=upper))
     portal(m, "landing", "stairc", "south", label="towpath")
     portal(m, "landing", "canteen", "south", label="towpath")
     m.entity("info_player_start", (0, 524, 6), angles="0 270 0")
@@ -197,21 +199,8 @@ def court(m):
                            (1000, 1140, -720, -184), (-621, 1140, -846, -720),
                            (799, 1000, -720, -615)):
         b((x0, y0, 145), (x1, y1, UP), sides(CONC, bottom=WASH, top=Surface(SLABS, .22, .22)))
-    stairs(m, "y", -295, -615, 840, 978, 0, UP, 20, decking=IRONSTEP, handrail=848, outer=True, overlap=7, square_ends=True)
-    rail(m, "y", -295, -615, 970, 4, UP+4, posts=5, color=IRON, wood=False)
-    for axis, u, v, at, posts in (("x", -478, 995, -178, 12), ("y", -714, -178, -490, 5),
-                                   ("x", -486, 795, -726, 10), ("y", -726, -621, 805, 2),
-                                   ("y", -608, -178, 1006, 4)):
-        rail(m, axis, u, v, at, UP, posts=posts, color=IRON)
-    for x, y in ((-489, -720), (-489, -450), (-489, -175), (-255, -175), (128, -175),
-                 (383, -175), (665, -175), (998, -175), (1005, -435), (1005, -721),
-                 (808, -720), (529, -720), (183, -720), (-195, -720)):
-        t = m.trim
-        t((x-12, y-12, 0), (x+12, y+12, 19), BASE)
-        t((x-8, y-8, 19), (x+8, y+8, 26), STEEL)
-        t((x-5, y-5, 26), (x+5, y+5, 132), IRON)
-        t((x-9, y-9, 132), (x+9, y+9, 138), STEEL)
-        t((x-15, y-15, 138), (x+15, y+15, 145), IRON)
+    stairs(m, "y", -295, -615, 840, 978, 0, UP, 20, decking=IRONSTEP, outer=True, overlap=7, square_ends=True)
+    arcade(m)
     for y, x0, x1 in ((-175, -609, 1130), (-720, -609, 1130), (-622, 803, 1130)):
         m.trim((x0, y-4, 136), (x1, y+4, 145), STEEL)
     for x in (-489, 1005):
@@ -223,16 +212,9 @@ def flights(m):
     # Half landing. The inside balustrades run past each other at
     # different heights so there is no exposed slot above the first run.
     m.structural((-655, 222, 63), (-434, 562, 80), sides(CONC, top=STONEWARE))
-    stairs(m, "x", -254, -434, 416, 551, 0, 80, 10, STAIR, 424, outer=True, overlap=7)
-    stairs(m, "x", -434, -254, 233, 368, 80, UP, 10, STAIR, 360, outer=True, overlap=7)
-    rail(m, "x", -434, -254, 543, 4, 84, 4)
-    rail(m, "x", -434, -254, 241, 84, UP+4, 4)
-    rail(m, "y", 226, 558, -650, 80, posts=5)
-    rail(m, "x", -650, -437, 226, 80, posts=3, shared_start=True)
-    rail(m, "x", -650, -437, 558, 80, posts=3, shared_start=True)
-    rail(m, "y", 368, 578, -248, UP, posts=4)
-    rail(m, "x", -669, -253, 580, UP, posts=6)
-    rail(m, "x", -669, -249, 204, UP, posts=6)
+    stairs(m, "x", -254, -434, 416, 551, 0, 80, 10, STAIR, outer=True, overlap=7)
+    stairs(m, "x", -434, -254, 233, 368, 80, UP, 10, STAIR, outer=True, overlap=7)
+    handrails(m)
     # A solid newel under the balustrade. It is too narrow to have a
     # walkable floor between both flights.
     t((-434, 380, 0), (-254, 404, 85), PLASTER)
@@ -269,10 +251,11 @@ def joinery(m):
     t = m.trim
     # One thin pane per opening with a painted frame either side. Keep
     # the panes as brush entities so VBSP never seals a room with glass.
-    glass = Surface("glass/glasswindow007a", .19, .19)
+    fanlight(m)
+    glass = Surface("glass/glasswindowbreak070a", .23, .23)
     panes = []
     for l, r, a, z in (*HALL_WINDOWS, *UPPER_WINDOWS):
-        panes.append(m.brush((l, -14, a), (r, -12, z), sides(ND, south=glass, north=glass)))
+        panes.append(m.brush((l, -14, a), (r, -12, z), sides(ND, north=glass)))
         t((l-6, -31, a-SILL), (r+6, 5, a), LIME)
         for x in (l+1, (l+r)//2, r-1):
             t((x-2, -17, a), (x+2, -8, z), TRIM)
@@ -394,8 +377,25 @@ def lodge(m):
     loose(m, JUNK+"cardboard_box001a", (-200, 619, 72), 2)
     for x in (-467, -401, -335):
         m.prop(LAB+"lockers", (x, 637, UP), 270)
+    # The house number repeats at the stairs so that it is visible
+    # on the return from the wash room. Scuffed pine follows the wall,
+    # keeping the shoes and cases clear of the swing of the doors.
+    enamel(m, "bank_c", (-226, 646, 231), "south", 36, 36, thickness=4)
+    t((-676, 648, UP), (159, 650, UP+7), PINE)
+    t((-676, 646, 288), (162, 650, 293), LIME)
+    t((-676, 643, 293), (162, 650, 300), TRIM)
+    for x0,x1 in ((-238,-78),(54,162)):
+        t((x0, 0, UP), (x1, 3, UP+7), PINE)
+    t((-238, 0, 289), (162, 5, 296), LIME)
+    # At the gallery entrance the residents use the two
+    # window returns for their pot plants.
+    for x,y,angle in ((707,-48,241), (663,-54,277), (-518,-52,247)):
+        fixed(m, JUNK+"terracotta01", (x,y,159.92), angle)
+        m.prop("props_foliage/ferns03", (x,y,171), angle, solid=0,
+               disableshadows=1, fademindist=761, fademaxdist=1162)
     fixed(m, CITY+"bench01a", (27, 628, UP+20), 270)
     fixed(m, CITY+"furnitureradiator001a", (149, 524, UP+19), 180)
+    m.finish()
 
 def tariff(m):
     """One captive strip behind a window in the serving hatch.
@@ -473,12 +473,12 @@ def canteen(m):
       sides(IRON, west=fit("props/paperposter003a", 256, 512)), 8)
     for x0, x1, spans in (
             (433, 435, ((0, 52), (209, 352), (432, 648))),
-            (979, 981, ((0, 73), (166, 228), (526, 568), (604, 648))),
-            (997, 999, ((0, 73), (166, 228), (526, 648))),
+            (979, 981, ((0, 73), (166, 228), (526, 568), (604, 616))),
+            (997, 999, ((0, 73), (166, 228), (526, 616))),
             (1174, 1176, ((0, 648),))):
         for left, right in spans:
             t((x0, left, 94), (x1, right, 96), STONE)
-    for a, b in ((433, 981), (997, 1176)):
+    for a, b in ((433, 480), (648, 856), (1024, 1176)):
         t((a, 648, 94), (b, 650, 96), STONE)
     m.entity("infodecal", (915, 487, 1), texture="overlays/rationpapers03")
     m.finish()
@@ -783,7 +783,7 @@ def wear(m):
     # the silhouette of the stair free of competing detail.
     for pt, tex in (((1, 565, 1), "decalrug005a"), ((748, 564, 1), "decalrug005a"),
                     ((111, 649, 74), "decal_posters001a"), ((434, 562, 84), "decal_posters003a"),
-                    ((-549, 649, 118), "decal_signfire002a"), ((-463, 649, 212), "decal_posters005a"),
+                    ((-549, 649, 118), "decal_signfire002a"), ((-94, 649, 236), "decal_posters005a"),
                     ((-287, -25, 67), "decalgraffiti005a"), ((-620, -626, 59), "decalgraffiti007a"),
                     ((-182, -25, 216), "decal_posters002a"), ((378, -25, 53), "decalconcretedrain002a"),
                     ((273, -845, 220), "decal_posters001a"), ((798, 236, 161), "decalrug001a"),
@@ -828,13 +828,14 @@ def lighting(m):
     for at in ((0, 325, 66), (-514, 318, 147), (728, 349, 42), (149, -480, 69),
                (808, -95, 226), (-43, 341, 224), (398, 374, 214), (904, 299, 212)):
         m.entity("env_cubemap", at, cubemapsize=0)
+    opal = (234, 230, 215)
     for x, y, h, c, power, radius in (
-            (-33, 482, 144, WARM, 205, 346), (-30, 158, 144, WARM, 147, 294),
-            (-418, 109, 144, PUBLIC, 95, 300), (312, 463, 144, WARM, 224, 331),
-            (283, 108, 144, NEUTRAL, 107, 250), (550, 434, 144, WARM, 149, 324),
-            (938, 416, 144, WARM, 111, 280), (728, 128, 144, NEUTRAL, 112, 283),
-            (-517, 405, 300, WARM, 326, 476), (-412, 98, 300, WARM, 111, 287),
-            (-91, 457, 300, WARM, 133, 354), (48, 138, 300, WARM, 145, 330),
+            (-33, 482, 144, opal, 143, 327), (-30, 158, 144, WARM, 114, 277),
+            (-418, 109, 144, PUBLIC, 95, 300), (312, 463, 144, WARM, 148, 287),
+            (283, 108, 144, NEUTRAL, 107, 250), (550, 434, 144, WARM, 83, 267),
+            (938, 416, 144, NEUTRAL, 75, 236), (728, 128, 144, NEUTRAL, 112, 283),
+            (-517, 405, 300, opal, 141, 346), (-412, 98, 300, opal, 85, 267),
+            (-91, 457, 300, WARM, 76, 287), (48, 138, 300, opal, 86, 238),
             (411, 392, 300, NEUTRAL, 204, 396), (345, 125, 300, WARM, 128, 355),
             (882, 229, 300, WARM, 165, 392), (912, 529, 300, PUBLIC, 194, 363)):
         m.prop(CITY+"lamp_bell_on", (x, y, h-16.57), 0, solid=0)
@@ -884,6 +885,7 @@ def routes(m):
 def landing_c():
     m = District("sky_day01_04")
     north_wing(m)
+    street_view(m)
     court(m)
     flights(m)
     joinery(m)

@@ -121,6 +121,19 @@ PROFILES = {
     "bank_grille": ("metal", (318, 877), False),
     "bank_casement": ("wood", (524, 1229), False),
     "bank_shoe": ("metal", (315, 839), False),
+    "gantry_column": ("metal", (398, 1038), False),
+    "gantry_knee": ("metal", (293, 739), False),
+    "gantry_fan": ("wood", (409, 806), False),
+    "gantry_light": ("wood", (433, 889), False),
+    "gantry_flight": ("metal", (385, 833), False),
+    "gantry_long": ("metal", (431, 903), False),
+    "gantry_short": ("metal", (398, 810), False),
+    "gantry_return": ("metal", (338, 741), False),
+    "gantry_turn": ("metal", (381, 779), False),
+    "gantry_outside": ("metal", (438, 943), False),
+    "gantry_well": ("metal", (327, 785), False),
+    "gantry_half": ("metal", (320, 749), False),
+    "gantry_end": ("metal", (320, 749), False),
     "drying_cot": ("metal", (253, 571), True),
     "drying_jacket": ("cloth", (192, 509), False),
     "drying_airer": ("metal", (174, 475), False),
@@ -185,7 +198,7 @@ def files(keys):
                  "rill": ("water_jet",),
                  "sleeper": ("seed_frame","quarry_roof",*woodwork),
                  "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",
-                             "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement",*woodwork),
+                             "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
                  "newsprint": ("sorting_frame", "field_tray", "register_case", "keeper_exchange"),
@@ -300,7 +313,7 @@ def studio(folder, key, game, bindir, env):
     print(root, high, mid, low, "vertices", "hull" if solid else "detail", flush=True)
 
 
-def inspect_arcade(bsp):
+def inspect_arcade(bsp, step):
     """The closed panels must really isolate one room from the street.
 
     VBSP removes the portal brush models. Match the three numbered controls
@@ -327,26 +340,47 @@ def inspect_arcade(bsp):
             raise ValueError(f"Invalid fade or portal number for {name}")
         windows[number] = side
 
+    reveals = {"west": (-381, -207, 49, 180), "centre": (-112, 112, 32, 180),
+               "east": (207, 381, 49, 180)}
+    return inspect_openings(bsp, windows, reveals, step+10, step+32)
+
+
+def inspect_openings(bsp, windows, reveals, front, back):
+    """Check the actual portal cut in both directions, not just area IDs.
+
+    VBSP can give adjacent windows valid controls and disjoint area
+    records but the same convex hull across all of the masonry.
+    """
     areas = list(bsp.rows(20, "2i"))
     portals = list(bsp.rows(21, "4Hi"))
-    points = len(bsp.read(41)) // 12
+    points = list(bsp.rows(41, "3f"))
     pairs = {number: [] for number in windows}
     for area, (count, offset) in enumerate(areas):
         for number, other, start, size, plane in portals[offset:offset+count]:
             if number not in pairs:
                 continue
             if (area == other or not 0 < other < len(areas) or not area
-                    or size < 3 or start+size > points):
+                    or size < 3 or start+size > len(points)):
                 raise ValueError(f"Bad opening for {windows[number]}")
-            pairs[number].append((area, other))
-    rooms = set()
+            pairs[number].append((area, other, points[start:start+size]))
+    rooms, planes = set(), {}
     for num, edges in pairs.items():
-        if len(edges) != 2 or edges[0] != edges[1][::-1]:
-            raise ValueError(f"Unsealed window at {windows[num]}")
-        rooms.update(edges[0])
+        name = windows[num]
+        if len(edges) != 2 or edges[0][:2] != edges[1][:2][::-1]:
+            raise ValueError(f"Unsealed window at {name}")
+        rooms.update(edges[0][:2])
+        left, right, bottom, top = reveals[name]
+        for _, _, winding in edges:
+            y = winding[0][1]
+            corners = {(x, y, z) for x in (left, right) for z in (bottom, top)}
+            if (len(winding) != 4 or set(winding) != corners or not front < y < back
+                    or planes.setdefault(name, y) != y):
+                raise ValueError(f"Incorrect portal cut at {name}: {winding}")
     if len(rooms) != 2:
-        raise ValueError("The three windows do not serve the same two areas")
-    return {"areas": sorted(rooms), "panels": list(windows.values())}
+        raise ValueError("The windows do not serve the same two areas")
+    if set(planes) != set(reveals) or len(set(planes.values())) != len(windows):
+        raise ValueError("Missing or coplanar window cuts")
+    return {"areas": sorted(rooms), "panels": list(windows.values()), "depths": planes}
 
 
 def inspect_frontage(path, approach):

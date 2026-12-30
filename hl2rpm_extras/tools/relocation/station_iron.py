@@ -1995,6 +1995,9 @@ def create(folder, keys):
         elif key.startswith("drying_"):
             import drying
             draw = getattr(drying, key)
+        elif key.startswith("gantry_"):
+            import gallery_iron
+            draw = getattr(gallery_iron, key)
         elif key.startswith("bank_"):
             import bank_cast
             draw = getattr(bank_cast, key)

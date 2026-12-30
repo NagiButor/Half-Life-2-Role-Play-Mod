@@ -1,0 +1,316 @@
+"""Joinery and ironwork of the occupied gallery house on the canal.
+
+The survey datum is the finished floor. The supports and the stair
+run are independent of the thin player collision already in the VMF.
+The working stair is plain. The upper corridor still has its original
+painted uprights and the little brass plates that took the lanterns.
+"""
+from math import cos, pi, sin
+
+from mathutils import Vector
+from quay_joinery import rect
+
+X,Y,Z=Vector((1,0,0)),Vector((0,1,0)),Vector((0,0,1))
+METAL,BLUE,OAK,PAINT,PLATE="oxidised","enamel","walnut","joinery","tin"
+
+
+def gantry_column(m):
+    """Cast, tapering support underneath the gallery beams at z=136."""
+    k=m.lod
+    m.section("plinth and bell")
+    m.box((0,0,2),(21,21,4),METAL,1.1)
+    m.box((0,0,18),(15,15,28),BLUE,1.75)
+    if not k:
+        for j in range(4):
+            f=(X,Y,-X,-Y)[j]
+            r=Z.cross(f)
+            p=f*7.4+Z*17.8
+            m.beam(p-Z*11.4,p+Z*11.4,1.34,9.,f,METAL,.54)
+            m.beam(p-Z*9.8+f*.52,p+Z*9.8+f*.52,1.38,6.5,f,BLUE,.55)
+            m.turn(p,[(.9,1.84),(2,1.84),(2.58,1.17)],PLATE,8,axes=(r,Z,f))
+    m.box((0,0,33),(18,18,4),METAL,.78)
+    profile=[(35,8.4),(37,8.4),(39,6.25),(41,7.39),(43,7.11),(46,5.6),
+             (47,5.8),(48,5.8),(49,4.92),(112,4.05),(113,5.2),(114,5.2),
+             (115,4.59),(121,6.7),(124,7.1),(125,8.34),(127,8.34),(128,7.26),(131,8.75)]
+    if k:
+        profile=[(35,8.4),(39,6.3),(42,7.1),(49,4.8),(113,4.),(131,8.75)]
+    if k==2:
+        profile=[(35,8.4),(45,5.2),(117,4.5),(131,8.75)]
+    m.turn((0,0,0),profile,BLUE,(16,10,6)[k])
+    if k==0:
+        m.section("reeds")
+        for j in range(12):
+            v=X*cos(pi*j/6)+Y*sin(pi*j/6)
+            m.round(v*4.85+Z*49,v*4.1+Z*112,.405,Z.cross(v),BLUE,5)
+    m.box((0,0,133.5),(19,19,5),METAL,.95)
+
+
+def gantry_knee(m):
+    """A separate spandrel for each arm of a T or corner. Fix the
+    cleat to the side of the shaft and the rib under the rolled beam.
+    """
+    k=m.lod
+    m.section("backplate")
+    m.box((5.5,0,115),(3.1,5.4,32),METAL,.58)
+    m.box((37,0,134.6),(54,6,2.8),METAL,.5)
+    m.section("rib")
+    n=(15,8,4)[k]
+    path=[(6+55*(1-cos(a*pi/(2*n))),0,99+35*sin(a*pi/(2*n))) for a in range(n+1)]
+    m.sweep(path,rect(3,3),Y,BLUE)
+    if k==2:
+        return
+    for x,z,r in ((15.7,126.4,7.05),(29,130.01,3.44)):
+        m.hoop((x,0,z),r,1.52,Y,METAL,16 if k==0 else 9,depth=2.31)
+    if not k:
+        for x,z in ((6,102),(6,114),(6,129),(41,134),(59,134)):
+            m.round((x,-3.86,z),(x,3.86,z),1.06,X,PLATE,6)
+        m.round((15.7,-2.21,126.4),(15.7,2.21,126.4),2.26,X,PLATE)
+        for j in range(4):
+            a=j*pi*.5
+            m.beam((15.7,0,126.4),(15.7+6.9*cos(a),0,126.4+6.9*sin(a)),1.6,1.1,Y,BLUE)
+
+
+def standard(m,pt,finial=True,*,slope=0.):
+    """The pitch line runs through the nosings, not the back of
+    each tread. Shorten the spindle above its shoe by half a rise.
+    """
+    k=m.lod
+    a=Vector(pt)
+    profile=[(0,3.15),(3,3.15),(5,2.26),(8,2.26),(9,1.6),(29,1.49),
+             (31,2.28),(32,2.28),(34,2.02),(36.5,2.53)]
+    if k:
+        profile=[(0,3.07),(7,1.87),(32,1.51),(36.5,2.43)]
+    m.turn(a,[(z-slope if z>9 else z,r) for z,r in profile],BLUE,(8,6,5)[k])
+    if finial and k<2:
+        m.turn(a-Z*slope,[(38,2.4),(40.31,2.4),(41.26,1.83),(43.14,2.96),(45.19,2.47),
+                          (46.28,.86)] if not k else [(38,2.53),(43,2.89),(46,1.2)],METAL,8 if not k else 6)
+
+
+def hand(m,p,q):
+    m.beam(p+Z*37.37,q+Z*37.37,5,3.67,Y,OAK,.94)
+    if m.lod<2:
+        m.beam(p+Z*35.28,q+Z*35.28,3.21,1.17,Y,METAL)
+
+
+def rising(m,steps,run):
+    """Both return flights finish at the same rail height as the level
+    panels. A short horizontal tail meets the pitch at each end.
+    """
+    k=m.lod
+    length,rise=steps*run,steps*8
+    m.section("nosing rail")
+    for z,w,h,mat in ((37.37,5,3.67,OAK),(35.28,3.21,1.17,METAL)):
+        if k==2 and mat==METAL:
+            continue
+        a,b=w/2,h/2
+        edge=.85 if not k and mat==OAK else 0.
+        profile=[(-a,-b),(a,-b),(a,b),(-a,b)] if not edge else [
+            (-a+edge,-b),(a-edge,-b),(a,-b+edge),(a,b-edge),
+            (a-edge,b),(-a+edge,b),(-a,b-edge),(-a,-b+edge)]
+        path=[(0,0,z),(2,0,z),(length-2,0,rise+z),(length,0,rise+z)]
+        m.sweep(path,profile,Y,mat)
+    m.beam((run*.5,0,13.55),(length-run*.5,0,rise+5.55),2.6,2.32,Y,BLUE)
+    def height(x):
+        return rise*(x-2)/(length-4)
+    for j in range(steps):
+        p=X*(run*(j+.5))+Z*(8+8*j)
+        drop=p.z-height(p.x)
+        if j in (0,steps-1):
+            standard(m,p,slope=drop)
+            continue
+        if k<2 or j%2:
+            m.beam(p,p+Z*(36.6-drop),1.92,1.92,X,BLUE)
+        if k<2:
+            m.turn(p,[(0,2.2),(2,2.2),(4,1.14)],METAL,6)
+            m.turn(p,[(16,1.2),(18,2.32),(20,1.2)],METAL,6)
+        if not k:
+            mid=p+X*(run/2)
+            m.beam(mid+Z*9.55,mid+Z*(36.6+height(mid.x)-mid.z),1.23,1.33,X,BLUE)
+    if k<2:
+        for x,z in ((run*.5,16),(length-run*.5,rise+8)):
+            m.round((x,-3.03,z),(x,3.03,z),1.83,X,PLATE,6)
+
+
+def gantry_flight(m):
+    rising(m,10,18)
+
+
+def gantry_outside(m):
+    rising(m,20,16)
+
+
+def gantry_turn(m):
+    """A collared cast corner with a domed oak cap. It encloses
+    the two rail ends, including the end grain and both arrises.
+    """
+    k=m.lod
+    m.section("corner plinth")
+    m.box((0,0,2.4),(13.6,13.6,5.2),METAL,1.15)
+    m.box((0,0,6.4),(11.7,11.7,3.2),BLUE,.85)
+    m.box((0,0,20.5),(10.25,10.25,25.6),BLUE,1.36)
+    m.box((0,0,33),(12,12,3.3),METAL,.76)
+    m.box((0,0,37.45),(11.5,11.5,6),OAK,1.14)
+    if k<2:
+        m.turn((0,0,0),[(40.38,5.4),(41.75,5.1),(43.25,3.5),(43.7,.87)],OAK,12 if not k else 6)
+    if not k:
+        for i in range(4):
+            f=(X,Y,-X,-Y)[i]
+            a=f*5.04+Z*19.7
+            m.beam(a-Z*8,a+Z*8,.76,4.25,f,METAL,.27)
+            m.round(a+f*.31,a+f*1.04,1.09,Z,PLATE,8)
+
+
+def traverse(m,length):
+    """Rolled rings between rods. Narrow gates have two instead of four."""
+    k=m.lod
+    m.section("shoe and capping")
+    p,q=Vector((0,0,0)),X*length
+    hand(m,p,q)
+    m.beam(p+Z*4.72,q+Z*4.72,2.63,2.45,Y,BLUE)
+    count=max(1,length//52)
+    for j in range(count):
+        standard(m,X*(j*52+3.3),finial=False)
+    standard(m,X*(length-3.3),finial=False)
+    m.section("rings")
+    divisions=2 if length < 35 else 4
+    for j in range(count):
+        x=j*52
+        a=x+3.3
+        b=length-3.3 if j==count-1 else x+55.3
+        for i in range(1,divisions):
+            if k==2 and i%2:
+                continue
+            px=a+(b-a)*i/divisions
+            m.beam((px,0,5.84),(px,0,35.6),1.55,1.55,X,METAL)
+            if not k and i==divisions//2:
+                m.turn((px,0,0),[(9,1.17),(10,2.23),(14,1.06),(22,1.03),(24,1.85),(25,.94)],BLUE,6)
+        if k:
+            continue
+        for i in range(divisions):
+            px=a+(b-a)*(i+.5)/divisions
+            r=(b-a)/(2*divisions)-.58
+            m.hoop((px,0,35.13-r),r,1.22,Y,METAL,10,depth=1.47)
+
+
+def gantry_well(m):
+    traverse(m,64)
+
+
+def gantry_end(m):
+    traverse(m,44)
+
+
+def gantry_half(m):
+    traverse(m,26)
+
+
+def gantry_long(m):
+    traverse(m,208)
+
+
+def gantry_short(m):
+    traverse(m,104)
+
+
+def gantry_return(m):
+    traverse(m,52)
+
+
+def gantry_fan(m):
+    """Perforated fan and the deep return at the stair door. In the
+    jamb plane 124 x 115 gives 108 x 86 of unobstructed passage. The
+    pane behind the fan and the two collision jambs live in the VMF.
+    """
+    k=m.lod
+    m.section("oak passage")
+    for s in (-1,1):
+        x=s*58
+        m.box((x,0,57.5),(8,24,115),OAK,.6)
+        for f in (-1,1):
+            m.box((s*61.5,f*13.25,47),(14,3.15,94),PAINT,.45)
+            m.box((s*61.5,f*15.5,8),(16,2.21,16),BLUE,.6)
+            m.box((s*61.5,f*15.5,86),(16,2.21,5),OAK,.57)
+            m.box((s*61.5,f*14.52,101),(14,2.74,27),PAINT,.6)
+            if k<2:
+                for dx in (-4.34,4.34):
+                    m.round((s*61.5+dx,f*14.92,16),(s*61.5+dx,f*14.92,84),1.2,X,OAK,8)
+                m.box((s*61.5,f*15.45,52),(5,1.66,57),OAK,.38)
+                m.box((s*61.5,f*16.08,101),(10,1.33,18),BLUE,.42)
+            if k==0:
+                ax=Y*f
+                m.turn((s*61.5,f*16.49,101),[(0,4.72),(1.57,4.63),(2.22,3.45),
+                                            (2.12,3.03),(3.32,1.52)],PLATE,16,axes=(X,-Z*f,ax))
+    for f in (-1,1):
+        m.box((0,f*13.81,116),(138,4.27,6),OAK,.68)
+        m.box((0,f*15.93,120.2),(143,7,3.23),PAINT,.8)
+        if not k:
+            m.box((0,f*16,122.19),(145,8.42,1.24),BLUE,.38)
+    m.box((0,0,88),(108,12,4.4),OAK,.68)
+    m.section("elliptical head")
+    n=(30,18,12)[k]
+    curve=[(54*cos(pi*i/n),89+22.35*sin(pi*i/n)) for i in range(n+1)]
+    # Looking along +Y the spandrel runs clockwise. The aperture
+    # keeps the same spring when the curved edge is simplified.
+    outline=[(-54,115),(54,115),*curve]
+    m.skin([[Vector((x,y,z)) for x,z in outline] for y in (-3.66,3.66)],PAINT)
+    m.sweep([(x,0,z) for x,z in curve],rect(9.6,3.64),Y,OAK)
+    for i in range(1,8):
+        a=pi*i/8
+        m.beam((10*cos(a),0,89+6*sin(a)),(53.65*cos(a),0,89+22.1*sin(a)),
+               3.25,1.76,Y,BLUE,.25)
+    m.sweep([(10.61*cos(pi*i/12),0,89+6.33*sin(pi*i/12)) for i in range(13)],
+            rect(5.2,2.01),Y,BLUE)
+    if k<2:
+        m.sweep([(x*.72,0,89+.72*(z-89)) for x,z in curve],rect(2.5,1.4),Y,METAL)
+    if k==0:
+        for f in (-1,1):
+            m.turn((0,f*5.96,88.3),[(0,2.73),(1.1,2.73),(2.18,1.46)],PLATE,12,
+                   axes=(X,-Z*f,Y*f))
+
+
+def gantry_light(m):
+    """140 x 140 stair window, model origin in the sill. The central
+    pair opens inward. The side lights and the lunette are fixed.
+    """
+    k=m.lod
+    m.section("box frame")
+    for s in (-1,1):
+        m.box((s*67,0,70),(6.18,12,140.36),OAK,.46)
+        m.box((s*70,-8,69),(9,5.5,144),PAINT,.77)
+    m.box((0,0,2.5),(129,12,5),OAK,.55)
+    m.box((0,0,95),(129,13,6),OAK,.65)
+    m.box((0,0,137.7),(130,12,4.96),OAK,.54)
+    m.box((0,-8,141),(149,5,5),PAINT,.65)
+    for x in (-32,0,32):
+        m.box((x,-.38,48),(5.72 if x else 4.42,10.4,87.5),PAINT,.61)
+        if not k:
+            m.box((x,-6.05,48),(2.23,1.54,86.7),OAK,.38)
+    if k<2:
+        m.section("lights")
+        for x in (-48,-16,16,48):
+            m.box((x,.32,57.6),(28,7,3.1),OAK,.52)
+            for h in (8,89):
+                m.box((x,-3,h),(28.6,5,5.8),PAINT,.5)
+        for x in (-32,32):
+            for z in (18,76):
+                m.round((x,-6,z),(x,-6,z+7),1.14,Y,METAL,8)
+        for x in (-2.91,2.91):
+            m.box((x,-6,49),(2.82,1.4,9.5),METAL,.48)
+            m.round((x,-6,52),(x,-9,52),.83,X,PLATE,8)
+            m.round((x,-9,52),(x,-9,46),.83,X,PLATE,8)
+    m.section("transom")
+    n=(22,14,10)[k]
+    arch=[(64.2*cos(pi*i/n),99+35.2*sin(pi*i/n)) for i in range(n+1)]
+    m.skin([[Vector((x,y,z)) for x,z in [(-64,137),(64,137),*arch]]
+            for y in (-4.6,4.6)],PAINT)
+    m.sweep([(x,-.32,z) for x,z in arch],rect(10.8,4.3),Y,OAK)
+    # Radiating muntins pick up the fanlight at the gallery door.
+    for j in range(1,6):
+        a=pi*j/6
+        m.beam((12*cos(a),0,98+7*sin(a)),(63.8*cos(a),0,99+34.8*sin(a)),
+               4.9,2.06,Y,PAINT,.48)
+    m.sweep([(12*cos(pi*i/12),0,98+7*sin(pi*i/12)) for i in range(13)],rect(7,2.35),Y,OAK)
+    if not k:
+        for x in (-70,70):
+            m.box((x,-10.96,11),(9.5,2.45,23),BLUE,.45)
+        m.box((0,-10.75,144),(157,7.36,3.24),OAK,.64)
