@@ -13,7 +13,7 @@ struct Symbols
 		static const char *table[] = {
 			"", "CBaseEntity", "m_iName", "CBasePropDoor", "m_eDoorState",
 			"m_bLocked", "CPropDoorRotating", "m_angGoal", "m_angRotationOpenBack",
-			"CBaseToggle", "m_toggle_state", "CBaseDoor"
+			"CBaseToggle", "m_toggle_state", "CBaseDoor", "m_vecPosition2"
 		};
 		return i < sizeof( table ) / sizeof( table[0] ) ? table[i] : "";
 	}
@@ -81,7 +81,10 @@ int main()
 	for ( int state : { 0, 1, 2, 3 } )
 	{
 		Bytes slide( fixture.begin(), fixture.begin() + baseSize );
-		Pair( slide, 9, 1 );
+		Pair( slide, 9, 2 );
+		const float end[] = { -264.f, -253.f, 7.f };
+		Pair( slide, 12, sizeof( end ) );
+		Add( slide, end, sizeof( end ) );
 		Pair( slide, 10, 4 );
 		Add( slide, &state, 4 );
 		Pair( slide, 11, 1 );
@@ -92,6 +95,7 @@ int main()
 			assert( !ReadSlider( slide.data(), n, Symbols(), d ) );
 		assert( ReadSlider( slide.data(), uint32_t( slide.size() ), Symbols(), d ) );
 		assert( d.state == state && d.locked && !strcmp( d.name, "ls_malin" ) );
+		assert( d.haveEnd && !memcmp( d.slideEnd, end, sizeof( end ) ) );
 		assert( !Read( slide, d ) );
 		slide.back() = 2;
 		assert( !ReadSlider( slide.data(), uint32_t( slide.size() ), Symbols(), d ) );

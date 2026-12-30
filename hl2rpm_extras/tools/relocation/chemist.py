@@ -6,6 +6,7 @@ from architecture import (District, Surface, fit, fitted_panel, sides, out, wall
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation
+from foundry import path as casting
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CORNICE, GRANITE, IRON,
                      LIME, NAVY, NEUTRAL, PUBLIC, RUBBLE, SLABS,
                      STEEL, STONE, TIMBER, TRIM, WARM, WHITE, ZINC)
@@ -38,24 +39,26 @@ def glass_drawer(face):
     b(721, 793, 16, 40, 0, 6, ASHLAR)
     b(724, 790, 16, 37, 6, 31, NAVY)
     b(719, 795, 12, 43, 31, 35, STONE)
-    b(724, 790, 6, 22, 35, 78, OAK, 8)
-    for edge in (724, 783):
-        b(edge, edge+7, 22, 38, 35, 73, IRON)
-    b(721, 793, 18, 40, 73, 78, STEEL)
-    b(719, 795, 8, 43, 78, 81, ZINC)
-    b(731, 783, 22, 37, 55, 73, NAVY)
-    b(731, 783, 22, 29, 35, 55, IRON)
+    # Solid mounting board. Let the casing wrap around it instead of
+    # drawing a second backing plate through the front of the hatch.
+    b(724, 790, 6, 22, 35, 74, OAK, 8)
+    m.entity("info_lighting", face.p(757, 53, 59), targetname="rx_case_light")
+    m.prop(casting("return_hatch"), face.p(757, 0, 0), solid=0, lightingorigin="rx_case_light")
     face.sign("return_glass", 757, 39, 65, 48, 12, 2)
 
     def slab(lo, hi, material):
         a, c = face.p(*lo), face.p(*hi)
         return m.brush(tuple(map(min, a, c)), tuple(map(max, a, c)), material, 8)
 
-    # A sliding steel face and an iron bar pulled back by a spring.
+    # The original 8 HU of travel and the use target remain on the
+    # brush. Fit the visible pull to its front. It slides in with the
+    # drawer and never becomes a second use target.
     m.entity("func_button", face.p(757, 37, 45), targetname="rx_slot", spawnflags=3072,
              movedir="0 270 0", speed=38, wait=.43, lip=7, sounds=3,
-             children=[slab((732, 30, 36), (782, 40, 54), STEEL),
-                       slab((739, 40, 42), (775, 45, 48), IRON)])
+             children=[slab((732, 30, 36), (782, 40, 54), ND),
+                       slab((739, 40, 42), (775, 45, 48), ND)])
+    m.prop(casting("vial_press"), face.p(757, 40, 45), solid=0,
+           kind="dynamic_override", parentname="rx_slot", DisableBoneFollowers=1)
     # When Barta is seeing patients quietly he still leaves CLOSED on the
     # main shutter. The price enamel on the cabinet is the private signal.
     m.entity("func_brush", face.p(757, 39, 19), targetname="rx_deposit",

@@ -164,7 +164,10 @@ class Elevation:
                         b(x-3, x+3, 0, 18, 111 if sealed_door else 106, 119, IRON)
                     b(l-2, r+2, 0, 26, 0, 5, ASHLAR)
                 else:
-                    b(lo, hi, 0, 4, 0, 145, self.front(bay(foot), BT+wall))
+                    # The two former postal windows have their own reveals
+                    # and sashes. Leave plain stone behind their arches.
+                    lower = wall if sealed_door and abs(i-door) == 1 else foot
+                    b(lo, hi, 0, 4, 0, 145, self.front(bay(lower), BT+wall))
                     b(lo, hi, 4, 10, 0, 23, RUBBLE)
                     b(lo, hi, 4, 12, 23, 28, trim)
             # Stepped plaster resists a strong directional sun without
@@ -183,8 +186,11 @@ class Elevation:
                     b(l, r, 3, 9, base+23, base+27, trim)
             b(lo, hi, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
         for u in (7, w-7):
-            b(u-6, u+6, 2, 11, 28, 145, ASHLAR)
-            b(u-6, u+6, 4, 9, 161, h-5, BT+wall)
+            # Finish at the arris. A one-unit reveal between two
+            # independent dressings reads as a crack from the street.
+            a, c = (0, 13) if u == 7 else (w-13, w)
+            b(a, c, 0, 11, 28, 145, ASHLAR)
+            b(a, c, 0, 9, 161, h-6, BT+wall)
             b(u-9, u+9, 0, 14, h-6, h, trim)
         if drain is not None:
             self.rainwater(drain, h)
@@ -214,10 +220,22 @@ class Elevation:
         h = 160+138*(floors-1)
         b = self.band
 
-        def turn(joint, projection, lo, hi, finish):
+        def nose(back, front, end, projection, lo, hi, finish):
+            # Cut the exposed return through 45 degrees. The front band
+            # ends exactly at 'end' and this profile fills the outside
+            # corner without leaving two strips of bare wall between.
+            bevel = min(4, projection-end-1)
+            shape = [(back, end), (back, projection), (front-bevel, projection),
+                     (front, projection-bevel), (front, end)]
+            rim = [self.p(-t if outside else span+t, v, 0)[:2] for t, v in shape]
+            z = self.xyz[2]
+            self.m.detail.append(self.m.prism("xy", rim, z+lo, z+hi, finish, 16))
+
+        def turn(joint, projection, lo, hi, finish, end=0):
             length = depth if depth and lo >= h else span-4
             a, c = (joint, length) if outside else (span-length, span-joint)
             b(a, c, 0, projection, lo, hi, finish, 24)
+            nose(-joint, projection, end, projection, lo, hi, finish)
 
         # The basement and sill share the street datum. The back of the
         # stair by the old chemist has a blind foot for a notice case.
@@ -225,12 +243,12 @@ class Elevation:
             b(5, span-5, 0, 4, 0, 145, self.front(bay(foot, nx=bays), BT+wall))
         turn(0, 10, 0, 23, RUBBLE)
         turn(0, 12, 23, 28, trim)
-        turn(3, 12, 145, 156, trim)
-        turn(3, 17, 156, 161, STONE)
-        turn(3, 15, h, h+7, trim)
-        turn(3, 18, h+72, h+80, trim)
-        turn(5, 24, h+80, h+87, STONE)
-        turn(7, 26, h+87, h+91, STEEL)
+        turn(3, 12, 145, 156, trim, 3)
+        turn(3, 17, 156, 161, STONE, 4)
+        turn(3, 15, h, h+7, trim, 4)
+        turn(3, 18, h+72, h+80, trim, 8)
+        turn(5, 24, h+80, h+87, STONE, 9)
+        turn(7, 26, h+87, h+91, STEEL, 11)
         for level in range(1, floors):
             z = 160+138*(level-1)
             b(5, span-5, 0, 4, z, z+138,
@@ -248,10 +266,11 @@ class Elevation:
                 a, c = edge+j*tail//2+4, edge+(j+1)*tail//2-4
                 b(a, c, 0, 4, h-138, h, self.front(bay(windows), BT+wall), 32)
                 b(a, c, 0, 4, h+7, h+72, self.front(bay(attic, h=256), BT+wall), 32)
-        pier = 6 if outside else span-6
-        b(pier-6, pier+6, 0, 10, 28, 145, ASHLAR)
-        b(pier-6, pier+6, 0, 9, 161, h-5, BT+wall)
-        b(pier-8, pier+8, 0, 14, h-6, h, trim)
+        nose(-12, 11, 0, 10, 28, 145, ASHLAR)
+        nose(-12, 9, 0, 9, 161, h-6, BT+wall)
+        pier = 7 if outside else span-7
+        b(pier-7, pier+7, 0, 14, h-6, h, trim)
+        nose(0, 14, 2, 14, h-6, h, trim)
         # The east corner already drains through the lower yellow house.
         if southern:
             self.rainwater(span-17 if outside else 17, h)

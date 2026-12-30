@@ -26,6 +26,8 @@ struct Door
 	const char *name;
 	int state;
 	bool locked, backward;
+	float slideEnd[3];
+	bool haveEnd;
 };
 
 enum class Inspect { Name, Swing, Slide };
@@ -72,6 +74,11 @@ bool ReadFixture( const void *bytes, uint32_t size, const Symbols &symbols, Door
 			{
 				memcpy( &door.state, p, len );
 				haveState = true;
+			}
+			if ( slider && motion && !strcmp( key, "m_vecPosition2" ) && len == sizeof( door.slideEnd ) )
+			{
+				memcpy( door.slideEnd, p, len );
+				door.haveEnd = true;
 			}
 			if ( latch && !strcmp( key, "m_bLocked" ) && len == 1 && *p <= 1 )
 			{

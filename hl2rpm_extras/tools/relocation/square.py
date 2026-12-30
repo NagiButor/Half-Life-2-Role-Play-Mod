@@ -505,7 +505,14 @@ def streets(m):
     west = Elevation(m, (1688, 984, WALK), "west")
     west.stair_return(328, 4, "limestone", southern=True, bays=2)
 
-    # Three one-bay returns visible at eye level from the tram pavement.
+    # The last house steps forward again at the stop. Turn its own
+    # gutter and ashlar around the setback, clear of the chemist's
+    # downpipe. The old bill site ends where the outer quoin starts.
+    end_house = Elevation(m, (-1748, -1712, WALK), "east")
+    end_house.stair_return(142, 4, "office", blind=True)
+    m.entity("infodecal", end_house.p(65, 1, 77), texture="decals/decal_posters003a")
+
+    # One-bay returns visible at eye level from the tram pavement.
     # The delivery notice faces along the rails towards the old car.
     side = Elevation(m, (-878, -1560, WALK), "west")
     side.stair_return(152, 5, "limestone", blind=True)
@@ -636,12 +643,16 @@ def kiosk(m):
     door = [m.brush((x+97, y-125, WALK+2), (x+101, y-55, WALK+96), board)]
     for z in (4, 91):
         door.append(m.brush((x+101, y-125, WALK+z), (x+103, y-55, WALK+z+3), STEEL))
-    door.append(m.brush((x+101, y-117, WALK+34), (x+105, y-114, WALK+48), IRON))
+    # Leave the trailing stile accessible inside the stand. The leaf
+    # slides 54 units, leaving a 51-unit clear passage. Both grips
+    # stay clear of the jambs throughout the stroke.
     m.entity("func_door", (x+99, y-90, WALK+49), targetname="sq_news_door",
-             children=door, speed=75, lip=-2, wait=-1, dmg=0, movedir="0 90 0",
+             children=door, speed=75, lip=16, wait=-1, dmg=0, movedir="0 90 0",
              spawnflags=32+256+2048+65536, locked_sound=2,
              rpm_lock_level=25, rpm_lock_owner="c27_lev",
              noise1="doors/wood_move1.wav", noise2="doors/wood_stop1.wav")
+    m.prop(casting("pocket_pull"), (x+99, y-117, WALK+44), solid=0,
+           kind="dynamic_override", parentname="sq_news_door", DisableBoneFollowers=1)
     b(-87, 87, -11, 0, 0, 39, SEAM, world=True)
     b(-87, 87, -20, 15, 39, 43, TIMBER)
     b(-87, 87, 13, 17, 39, 42, STEEL)

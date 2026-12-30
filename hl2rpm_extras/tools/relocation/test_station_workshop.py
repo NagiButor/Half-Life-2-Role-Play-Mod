@@ -61,6 +61,33 @@ class Workshop(unittest.TestCase):
         self.assertFalse(finishes[0].rotate)
         self.assertTrue(square.stop_line((1511, 142), (1521, 411)).rotate)
 
+    def test_exchange_survey_from_both_sides_of_the_glass(self):
+        from forecourt import PLOTS, WALK
+        from labour_exchange import AXIS, DEPTH, FRONT, exchange
+        plot, = [plot for plot in PLOTS if plot[0] == FRONT]
+        _, side, family, count, _, centre, pitch, *_ = plot
+        self.assertEqual((side, family, count, centre), ("north", "ministry", 5, 2))
+        self.assertEqual(AXIS, FRONT[0]-(centre+.5)*pitch)
+        for distance in (0, 1376):
+            m = District()
+            exchange(m, WALK, distance, distant=bool(distance))
+            for hand, model in ((1, "remittance"), (-1, "register_case")):
+                ent, = [e for e in m.entities if foundry.path(model) in e]
+                self.assertIn('"classname" "prop_static"', ent)
+                self.assertIn(f'"origin" "{AXIS+hand*pitch} {DEPTH+distance+4} {WALK}"', ent)
+                self.assertIn(f'"solid" "{0 if distance else 6}"', ent)
+                self.assertTrue(foundry.PROFILES[model][2])
+            self.assertNotIn("prop_terminal", "".join(m.entities))
+            if distance:
+                self.assertFalse(m._boxes)
+                self.assertFalse(any("move_rope" in e for e in m.entities))
+
+        for key, vmt in (("remittance", "shutter"), ("register_case", "dispatch"),
+                         ("register_case", "newsprint")):
+            wrapper = "materials/"+foundry.PREFIX+vmt+".vmt"
+            self.assertIn(wrapper, foundry.files([key]))
+            self.assertNotIn(wrapper, foundry.files(["register_arm"]))
+
     def test_envelope(self):
         # A second generation must make the same BSP/graph revision.
         with tempfile.TemporaryDirectory() as folder:
@@ -81,7 +108,7 @@ class Workshop(unittest.TestCase):
                     self.assertEqual(foundry.PREFIX+key+'.phy' in pak, key in keys and blocks)
                 self.assertEqual('materials/'+foundry.ROSE+'.vmt' in pak, 'apron' in keys)
                 self.assertEqual('materials/'+foundry.PREFIX+'dressing.vmt' in pak,
-                                 'dressing_case' in keys)
+                                 bool({'dressing_case', 'field_tray', 'return_hatch'} & set(keys)))
         self.assertEqual(list(foundry.files([])), [])
         with self.assertRaises(KeyError):
             foundry.path('unregistered')
@@ -209,6 +236,32 @@ class Workshop(unittest.TestCase):
             self.assertLess(v+11.2, 1165+7.5)
             self.assertIn(round(z-6.09, 2), (42.24, 59.81, 77.06))
 
+    def test_chemist_return_has_one_moving_target(self):
+        from chemist import glass_drawer
+        from facades import Elevation
+        m = District()
+        glass_drawer(Elevation(m, (-878, -1712, square.WALK), "north"))
+        case, = [e for e in m.entities if foundry.path("return_hatch") in e]
+        self.assertIn('"classname" "prop_static"', case)
+        self.assertIn('"origin" "-1635 -1712 -42"', case)
+        self.assertIn('"lightingorigin" "rx_case_light"', case)
+        pull, = [e for e in m.entities if '"parentname" "rx_slot"' in e]
+        self.assertIn(foundry.path("vial_press"), pull)
+        self.assertIn('"origin" "-1635 -1672 3"', pull)
+        self.assertIn('"solid" "0"', pull)
+        button, = [e for e in m.entities if '"classname" "func_button"' in e]
+        self.assertIn('"targetname" "rx_slot"', button)
+        self.assertIn('"origin" "-1635 -1675 3"', button)
+        self.assertIn('"movedir" "0 270 0"', button)
+        self.assertIn('"lip" "7"', button)
+        self.assertEqual(button.count('solid\n'), 2)
+        faces = re.findall(r'"material" "([^"]+)"', button)
+        self.assertEqual(len(faces), 12)
+        self.assertEqual(set(f.lower() for f in faces), {"tools/toolsnodraw"})
+        price, = [e for e in m.entities if '"targetname" "rx_deposit"' in e]
+        self.assertIn('"StartDisabled" "1"', price)
+        self.assertIn("city27/rail/refund", price)
+
     def test_post_office_fixtures_and_night_route(self):
         m = District()
         square.kiosk(m)
@@ -241,7 +294,17 @@ class Workshop(unittest.TestCase):
         # towards the street, leaving the sleeping space unobstructed.
         door, = [e for e in m.entities if '"targetname" "sq_news_door"' in e]
         self.assertIn('"movedir" "0 90 0"', door)
-        self.assertIn('"lip" "-2"', door)
+        slide = 70 - int(re.search(r'"lip" "(-?\d+)"', door)[1])
+        self.assertGreaterEqual(slide-3, 48)
+        pull, = [e for e in m.entities if foundry.path("pocket_pull") in e]
+        self.assertIn('"parentname" "sq_news_door"', pull)
+        self.assertIn('"solid" "0"', pull)
+        pivot, start, h = map(float, re.search(r'"origin" "([^"]+)"', pull)[1].split())
+        self.assertEqual((pivot-x, h-floor), (99, 44))
+        # Full inside escutcheon must stay within the opening. The
+        # closed and open positions each leave room for fingers.
+        self.assertGreater(start-y-2.33, -122+2)
+        self.assertLess(start-y+slide+2.33, -58-2)
 
     def test_bridge_posts_and_clear_stair_width(self):
         # The mounting points used in the Blender model are relative to

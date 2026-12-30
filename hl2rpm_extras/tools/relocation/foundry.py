@@ -27,6 +27,9 @@ SURFACES = {
     "newsprint": ("models/props_c17/paper01", "paper"),
     "dressing": ("metal/metalwall086a", "cloth"),
     "armour": ("metal/metalcombine002", "metal"),
+    "wired": ("glass/glasswindow007a", "glass"),
+    "shutter": ("metal/metalshutters001a", "metal"),
+    "dispatch": ("props/paperposter005a", "paper"),
     "union": ("props/paperposter003b", "paper"),
     "herald": ("props/paperposter002b", "paper"),
     "bird": ("props/paperposter001b", "paper"),
@@ -56,6 +59,11 @@ PROFILES = {
     "field_tray": ("metal", (246, 414), False),
     "bill_column": ("metal", (532, 1410), True),
     "register_arm": ("metal", (550, 1360), False),
+    "remittance": ("concrete", (421, 1024), True),
+    "register_case": ("concrete", (421, 1024), True),
+    "return_hatch": ("metal", (320, 582), False),
+    "vial_press": ("metal", (235, 430), False),
+    "pocket_pull": ("metal", (184, 386), False),
 }
 HERE = Path(__file__).resolve().parent
 AUTHOR = HERE / "station_iron.py"
@@ -82,8 +90,10 @@ def files(keys):
     for key in keys:
         for ext in PARTS + ((".phy",) if PROFILES[key][2] else ()):
             yield PREFIX + key + ext
-    exclusive = {"newsprint": ("sorting_frame", "field_tray"),
-                 "dressing": ("dressing_case", "field_tray"),
+    exclusive = {"newsprint": ("sorting_frame", "field_tray", "register_case"),
+                 "wired": ("register_case", "remittance"),
+                 "dispatch": ("register_case",), "shutter": ("remittance",),
+                 "dressing": ("dressing_case", "field_tray", "return_hatch"),
                  "armour": ("register_arm",),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
@@ -107,6 +117,10 @@ def wrappers(game):
         # The yellow sheet has a bright green ink channel in the original
         # VTF. Age the paper here, without changing the shared HL2 poster.
         tint = '    "$color2" "[0.63 0.61 0.56]"\n' if name == "union" else ""
+        if name == "wired":
+            # A covered fanlight over a boarded-up room. Keep the wire
+            # pattern in the putty without looking into the solid wall.
+            tint = '    "$color2" "[0.48 0.52 0.58]"\n'
         path_out.write_text(
             f'"VertexLitGeneric"\n{{\n    "$basetexture" "{tex}"\n'
             f'{tint}    "$surfaceprop" "{surface}"\n}}\n',

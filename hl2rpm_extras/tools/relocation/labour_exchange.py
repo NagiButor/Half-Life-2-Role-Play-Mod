@@ -25,6 +25,8 @@ def screen(level):
 def exchange(m, level, offset=0, *, distant=False):
     x, y, z = AXIS, DEPTH+offset, level
     m.prop(casting("register_arm"), (x, y, z), solid=0)
+    for dx, key in ((156, "remittance"), (-156, "register_case")):
+        m.prop(casting(key), (x+dx, y+4, z), solid=0 if distant else 6)
     # The front of the stock bay faces +X. Its pivot is left of the
     # display, not at the centre of the mechanical housing.
     m.prop(MONITOR, (x+21, y+82, z+276), 90, kind="dynamic_override", solid=0,

@@ -484,6 +484,19 @@ def chemist_board():
     return img
 
 
+def vial_slot():
+    """Pair the return hatch with the old bottle mark on the yard board."""
+    img = plate(512, 128, PATINA, IVORY)
+    g = ImageDraw.Draw(img)
+    g.line((95, 21, 95, 107), fill=IVORY, width=2)
+    g.rectangle((41, 23, 67, 28), fill=IVORY)
+    g.polygon(((45, 32), (63, 32), (63, 48), (74, 58), (74, 99),
+               (70, 103), (38, 103), (34, 99), (34, 58), (45, 48)), fill=IVORY)
+    g.rectangle((39, 64, 69, 91), fill=PATINA)
+    inscription(img, (121, 39, 478, 90), "EMPTY VIALS", IVORY, family="georgiab.ttf", gap=18)
+    return img
+
+
 def chemist_deliveries():
     """Old receiving instructions. A slip of packing paper updates the entrance."""
     img = plate(1024, 512, PATINA, IVORY)
@@ -651,7 +664,7 @@ def designs():
     yield "rx_rooms", pointer("ROOMS", dark=True)
     yield "phones", pointer("TELEPHONE")
     yield "closed", pointer("CLOSED", dark=True)
-    yield "return_glass", pointer("EMPTIES", dark=True)
+    yield "return_glass", vial_slot()
     yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
     for state, mark in (("open", ""), ("issued", "ISSUED"), ("amended", "AMENDED")):

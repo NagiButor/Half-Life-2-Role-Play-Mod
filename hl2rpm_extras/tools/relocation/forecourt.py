@@ -31,7 +31,7 @@ PLOTS = (
     ((1840, -552), "west", "apricot", 3, 5, 1, 140, 340, (2,), (1,)),
     ((-270, -1560), "north", "limestone", 4, 5, 2, 152, 416, (1,), (1,)),
     ((-878, -1712), "north", "apricot", 6, 3, 1, 145, 370, (0, 3), (2, 4)),
-    ((-1748, -1570), "north", "office", 4, 4, 0, 146, 412, (), (0,)),
+    ((-1748, -1570), "north", "office", 4, 4, 1, 146, 412, (), (0,)),
     ((1050, -1536), "north", "ministry", 5, 5, 2, 156, 511, (), (0, 4)),
     ((1682, -1688), "north", "mustard", 4, 4, 2, 158, 381, (2,), (0, 3)),
     ((2354, -1568), "north", "limestone", 4, 4, 1, 168, 464, (0, 3), (1, 2)),
@@ -71,12 +71,16 @@ def background(m, offset):
             if lo < hi:
                 surf = bay(pattern, width, height, hi-lo)
                 e.band(lo*pitch, hi*pitch, 0, 4, bottom, top, e.front(surf, BT+wall), 40)
-        strip(0, door, 0, 145, foot)
         if (x, y) == OFFICE:
+            strip(0, door-1, 0, 145, foot)
+            strip(door-1, door, 0, 145, wall)
             e.band(door*pitch, (door+1)*pitch, 0, 4, 0, 145, "metal/metalcombine001", 32)
+            strip(door+1, door+2, 0, 145, wall)
+            strip(door+2, n, 0, 145, foot)
         else:
+            strip(0, door, 0, 145, foot)
             strip(door, door+1, 0, 145, entrance)
-        strip(door+1, n, 0, 145, foot)
+            strip(door+1, n, 0, 145, foot)
         e.band(0, w, 0, 16, 145, 160, trim, 40)
         strip(0, n, 160, 298, first)
         if floors > 2:

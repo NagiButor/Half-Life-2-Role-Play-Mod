@@ -1897,7 +1897,7 @@ CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 		for ( int i = 0; i < m_InitialBSPEntities.Count(); ++i )
 		{
 			const InitialBSPEntry_t &cand = m_InitialBSPEntities[i];
-			if ( usedMask[i] || !cand.hEntity.Get() || Q_stricmp( cand.classname.Get(), pszClass ) )
+			if ( !cand.hEntity.Get() || Q_stricmp( cand.classname.Get(), pszClass ) )
 				continue;
 
 			const bool sameModel = !Q_stricmp( cand.initialModel.Get(), pszModel );
@@ -1922,6 +1922,21 @@ CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 			else if ( !sameModel )
 				continue;
 
+			// Count all names before checking usage. Consuming one leaf of
+			// a double door cannot make its partner a unique shifted target.
+			if ( usedMask[i] )
+				continue;
+			if ( slider && door->haveEnd )
+			{
+				// A stop may move while the closed position remains fixed.
+				// Replaying the old destination can bury the handle in a wall.
+				CBaseDoor *shutter = dynamic_cast<CBaseDoor *>( cand.hEntity.Get() );
+				if ( shutter && shutter->HasSpawnFlags( SF_DOOR_NO_AUTO_RETURN ) &&
+					 !shutter->GetMoveParent() && !VectorsAreEqual( shutter->m_vecPosition2,
+						Vector( door->slideEnd[0], door->slideEnd[1], door->slideEnd[2] ), 0.01f ) )
+					continue;
+			}
+
 			// Preserve sub-unit placement edits on anonymous fixed dressing.
 			// Props the player can move still match at their original anchor.
 			const bool fixed = dressing && cand.hEntity->GetEntityName() == NULL_STRING &&
@@ -1939,7 +1954,7 @@ CBaseEntity *CHL2RPMSaveSystem::MatchInitialBSPEntity(
 			else if ( score == bestScore )
 				ambiguous = true;
 		}
-		if ( best < 0 && slider && rehung && names == 1 &&
+		if ( best < 0 && slider && rehung && names == 1 && !usedMask[named] &&
 			 RestoreShiftedSlider( m_InitialBSPEntities[named].hEntity.Get(), *door ) )
 		{
 			*rehung = true;

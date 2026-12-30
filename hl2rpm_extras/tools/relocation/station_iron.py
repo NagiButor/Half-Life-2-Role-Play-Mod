@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
+COLOUR = {"wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
+          "armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
           "dressing": (.72, .706, .63), "newsprint": (.69, .645, .554), PLINTH: (.22, .21, .19), WOOD: (.20, .085, .042),
           IRON: (.10, .082, .072), EDGE: (.076, .103, .14),
           STONE: (.58, .47, .35), ZINC: (.136, .18, .21), TIN: (.16, .24, .24)}
@@ -1321,6 +1322,283 @@ def register_arm(m):
             for h in (16, 26, 74):
                 m.round((s*58, 24, h), (s*58, 28.2, h), 1.4, Z, TIN, 7)
         m.box((0, 38, 104.6), (89, 6, 2.7), TIN, .84)
+
+def remittance(m):
+    """The original pay counter has been closed since the post took over."""
+    exchange_window(m, notices=False)
+
+
+def register_case(m):
+    """Shift sheets now occupy the second window of the same office."""
+    exchange_window(m, notices=True)
+
+
+def exchange_window(m, *, notices):
+    # At street level +X points left as seen from the pavement. The
+    # origin is on the plaster, four inches beyond the survey line.
+    q = m.lod
+    angle = .9272952180016122  # 3:4:5 spring. R60, clear width 96, rise 24.
+    def course(rad, a):
+        return rad*sin(a), 56+rad*cos(a)
+
+    def panel(loop, back, face, material, uv_face=None):
+        # Clockwise in x,z for an outward normal of +Y. Preserve one UV
+        # island across the entire infill, including the arched head.
+        m.skin([[Vector((x, y, z)) for x, z in loop] for y in (back, face)], material)
+        if uv_face:
+            m.charts[-1] = (material, [uv_face(x, z) for x, z in loop])
+
+    if q == 3:
+        # One convex studiomdl hull. Follow the projecting sill and the
+        # spring line instead of colliding with the air over the ledge.
+        panel([(-58, 30), (-58, 94), (-28, 123), (28, 123),
+               (58, 94), (58, 30)], .5, 14.5, STONE)
+        return
+    m.section("stone surround")
+    m.box((0, 8, 33), (124, 17, 7), STONE, 1.3)
+    if q < 2:
+        m.box((0, 9, 37), (128, 19, 2.2), PLINTH, .66)
+        m.box((0, 6, 28.9), (117, 12.6, 2.2), PLINTH, .7)
+    for s in (-1, 1):
+        # One buried jamb and a relieved face joint at each stone.
+        m.box((s*53, 4.1, 65), (10.5, 9, 58), STONE)
+        if q < 2:
+            for j in range(3):
+                m.box((s*53.4, 8.8, 46.6+17*j), (11.3, 5.1, 16.64), STONE, .67)
+        m.box((s*53.3, 6.6, 94.5), (16.1, 14.8, 6.2), STONE, 1.3)
+    # The arch is sprung from the jambs, not a texture floating over a
+    # rectangular lintel. Rays through the centre set every bed joint.
+    def segment(a, b, n, profile, mat):
+        m.skin([[Vector((x, y, z)) for y, r in profile for x, z in [course(r, t)]]
+                for t in arc(n, a, b)], mat)
+    segment(-angle, angle, (21, 14, 7)[q],
+            [(-.42, 59.4), (8.4, 59.4), (8.4, 70), (-.42, 70)], STONE)
+    if q < 2:
+        for j in range(7):
+            a = angle*(2*j/7-1)
+            b = angle*((2*j+2)/7-1)
+            v, crown, intrados = (16.4, 76, 55) if j == 3 else (12, 70.12, 59.14)
+            bevel = .88
+            profile = [(7, intrados), (v-bevel, intrados), (v, intrados+bevel),
+                       (v, crown-bevel), (v-bevel, crown), (7, crown)]
+            segment(a+.0023, b-.0023, 3 if not q else 2, profile, STONE)
+        segment(-angle, angle, 21 if not q else 14,
+                [(1, 69.1), (8.69, 69.1), (10, 71.8), (8.84, 72.7), (1, 72.7)], PLINTH)
+    # Project the visible face of every dressed stone into the middle
+    # course of the quarry sheet. Its outer border contains the joints
+    # between blocks. Let the masonry itself form the bed and head joints.
+    # Assign per loop so a mitred edge never stretches onto the return.
+    for j, (mat, _) in enumerate(m.charts):
+        pts = [Vector(m.vertices[i]) for i in m.faces[j]]
+        a, b, c = pts[:3]
+        n = (b-a).cross(c-a).normalized()
+        horizontal = abs(n.z) > max(abs(n.x), abs(n.y))
+        side = abs(n.x) > max(abs(n.z), abs(n.y))
+        high = min(p.z for p in pts) > 86
+        # The sill has its own granite strip. Use a slice clear of the
+        # mortar at both the front and back edges of the slab.
+        if mat == PLINTH:
+            du, dv = .46, .101
+        else:
+            du = .392 if notices else .432
+            dv = .21 if high else .157
+        coords = []
+        for x, y, z in pts:
+            s = y if side else -x
+            t = y if horizontal else ((133 if high else 97)-z)
+            if mat == PLINTH:
+                coords.append((du+s/154., dv+(y if horizontal else (139-z if high else 43-z))/163.))
+            else:
+                coords.append((du+s/181., dv+t/188.))
+        m.charts[j] = (mat, coords)
+    m.section("segmental fanlight")
+    back = [(-48.64, 36), *(course(60.68, a) for a in arc((21, 14, 7)[q], -angle, angle)), (48.64, 36)]
+    panel(back, -.25, 2.3, "wired", lambda x, z: ((66-x)/128., (162-z)/128.))
+    segment(-angle, angle, (21, 14, 7)[q],
+            [(2.1, 55.7), (7.5, 55.7), (7.5, 59.9), (2.1, 59.9)], WOOD)
+    m.box((0, 5.9, 90.61), (96, 7.9, 5.5), WOOD, .82)
+    for s in (-1, 1):
+        m.box((s*45.7, 5.3, 63.3), (5.3, 6.4, 51.9), WOOD, 1.1)
+    if q < 2:
+        # Fan spokes meet the inside of the arched sash at R56.
+        for a in arc(4, -.75, .75):
+            x, z = course(57.1, a)
+            m.beam((x*.09, 4.66, 92.2), (x, 4.66, z), 3.87, 1.65, Y, IRON)
+        for r in ((6.7, 4.9) if not q else (6.7,)):
+            m.round((0, 5.2, 92), (0, 14-r*.89, 92), r, Z, IRON if r > 6 else TIN, 12)
+    def rectangle(left, right, base, head, a, b, tex, rect=(.003, .004, .997, .995), rake=0):
+        # Top left is on the wearer's right (+X) at this elevation.
+        u0, v0, u1, v1 = rect
+        pts = [(left, base), (left, head), (right, head+rake), (right, base+rake)]
+        panel(pts, a, b, tex)
+        m.charts[-1] = (tex, [(u1, v1), (u1, v0), (u0, v0), (u0, v1)])
+
+    if notices:
+        m.section("unclaimed pay and register")
+        rectangle(-44, 44, 38, 89, 2.03, 3.95, WOOD, (.013, .08, .234, .54))
+        # The schedule and overwritten notices are separately pinned into
+        # the centre case. Keep edges on the unprinted strips of paper.
+        rectangle(19.4, 40.4, 42, 84, 3.79, 4.55, "dispatch", rake=-.58)
+        rectangle(-10.8, 12.3, 59, 84.3, 3.84, 4.61, "newsprint", (.015, .276, .349, .762), .25)
+        rectangle(-39.1, -16.9, 47.4, 81.8, 3.77, 4.52, "newsprint", (.715, .111, .974, .804), -1.3)
+        if q < 2:
+            rectangle(-6, 11, 42.5, 57.7, 3.8, 4.68, "newsprint", (.438, .54, .89, .938), -.71)
+            rectangle(-26, -17.5, 43.1, 49, 4.1, 5.06, "newsprint", (.05, .78, .216, .95), -.24)
+        m.section("locked frames")
+        for pos in (15.8, -13.54):
+            m.box((pos, 6, 63.3), (2.51, 6.74, 50.73), WOOD, .52)
+        for side in (-1, 1):
+            m.box((41.89*side, 6.5, 63.3), (2.1, 5.2, 50.63), IRON, .63)
+        for h in (40, 86.5):
+            m.box((0, 6.44, h), (85, 6.86, 3.1), WOOD, .36)
+        if q == 0:
+            for x, z in [(37.7, 81.4), (21.35, 81.8), (-18.3, 78.6),
+                         (-36.9, 80), (-2, 56.6), (.33, 82.5), (-23, 47.72)]:
+                m.round((x, 3.89, z), (x, 5.44, z), .49, Z, IRON)
+            # Two hinges and the latch on the right.
+            for z in (48, 77):
+                m.box((42, 9.3, z), (5.8, 1.31, 4.21), IRON, .41)
+                m.round((43, 10.21, z-3), (43, 10.21, z+3), .91, Y, TIN)
+            m.box((-42, 9.47, 62), (5, 1.2, 7.75), IRON)
+            m.round((-42, 9.63, 62.5), (-42, 10.95, 62.5), 1.26, Z, EDGE, 10)
+        return
+    m.section("cash shutter")
+    rectangle(-44, 44, 38, 89, 1.94, 3.96, "shutter", (.049, .08, .973, .68))
+    # The original inspection grille stops either side of the document
+    # opening. Only the folded steel flap is flush with the shutter.
+    m.box((0, 5, 48), (29.8, 2.8, 17.8), EDGE, .78)
+    m.box((0, 6.76, 46), (25.1, 1.2, 11.2), IRON)
+    m.beam((-16, 8.7, 56.64), (16, 8.7, 56.64), 9.5, 2.84, Y, TIN, .73)
+    if q < 2:
+        m.box((0, 7.46, 45.5), (22, 1, 3.8), EDGE)
+        m.beam((-11.3, 8.26, 47.3), (11.3, 8.26, 47.3), 2.3, 1.52, Y, TIN)
+        for side in (-1, 1):
+            m.box((side*13.69, 7.33, 47), (3, 6.04, 16.4), IRON, .6)
+    m.section("pay grille")
+    for i in range(-5, 6):
+        if q == 2 and not i % 2:
+            continue
+        u, z = i*7.6, (57 if abs(i) <= 2 else 38)
+        m.round((u, 9.98, z), (u, 9.98, 89.5), .96, Y, IRON)
+        if not q:
+            m.turn((u, 9.98, 0), [(73, 1.18), (74.5, 1.87), (76.7, 1.87), (78.2, 1.18)], TIN, 8)
+    m.box((0, 10.72, 58), (94, 2.75, 3.02), IRON, .55)
+    if q < 2:
+        m.box((0, 8.57, 75.6), (94.5, 1.72, 2.76), IRON, .44)
+        m.beam((-33, 13.1, 39.54), (33, 13.1, 39.54), 13.2, 2.19, Y, TIN, .62)
+
+
+def return_hatch(m):
+    """The chemist's street-side case with a rolled sheet-metal hood.
+
+    All depths are measured from the shutter plane. The timber backing,
+    stone shelf and body behind the price enamel are solid in Hammer.
+    The button only occupies the sliding opening below the green enamel.
+    """
+    q = m.lod
+    m.section("hood and rolled lip")
+    n = (22, 12, 7)[q]
+    # R78, with a shallow fall to the ends. Form the arched front apron
+    # first, then bend a continuous drip rail around the canopy edge.
+    profile = [(76*sin(t), 11+76*cos(t)) for t in arc(n, -.49, .49)]
+    apron = [(-35.63, 74), *profile, (35.63, 74)]
+    m.skin([[Vector((x, y, z)) for x, z in apron] for y in (6.4, 39.7)], EDGE)
+    m.skin([[Vector((r*sin(t), y, 11+r*cos(t)))
+             for y, r in [(5.6, 75.7), (45, 75.7), (45, 78), (5.6, 78)]]
+            for t in arc(n, -.53, .53)], ZINC)
+    m.box((0, 30.3, 74.6), (72, 21, 3.06), IRON, .81)
+    if q < 2:
+        m.sweep([(78*sin(t), 44.81, 11+78*cos(t)) for t in arc(n, -.53, .53)],
+                circle(.95, 8 if not q else 5), Y, TIN)
+        m.round((0, 38.1, 81), (0, 41.2, 81), 5.22, Z, IRON, 16)
+        # The old enamel mark is part of the casting, above the return
+        # plate. Half the size of a projecting street sign.
+        m.box((0, 41.22, 81), (2.14, 1.04, 7.73), "dressing", .27)
+        for x in (-2.41, 2.41):
+            m.box((x, 41.14, 81), (2.68, .95, 2.14), "dressing", .25)
+    m.section("paired posts")
+    for s in (-1, 1):
+        x = s*29.78
+        m.box((x, 28.7, 54.2), (7.3, 15, 38.6), EDGE, 1.3)
+        if q < 2:
+            outline = [(34.7, 3.75), (38, 3.75), (39, 3.16), (40, 3.14),
+                       (42.1, 2.31), (67, 2.31), (69.7, 3.3), (72, 3.92), (74.4, 3.92)]
+            m.turn((x, 36.1, 0), outline, IRON, 12 if not q else 6)
+            if not q:
+                for z in (41, 68):
+                    m.turn((x, 36.1, z), [(-.9, 2.9), (-.37, 3.56),
+                            (.37, 3.56), (.9, 2.9)], TIN, 10)
+                for z in (38.2, 71.3):
+                    m.round((x, 38.1, z), (x, 40.41, z), .71, X, TIN)
+    # Recesses beside the travelling steel tray. Do not draw a duplicate
+    # face behind the enamel, especially at the lower detail levels.
+    m.box((0, 29.48, 65.1), (53.6, 15.92, 19.8), EDGE, .76)
+    m.box((0, 31.39, 55.85), (53, 18.72, 1.72), IRON, .43)
+    m.box((0, 23.29, 44.8), (52.72, 4.8, 20.2), IRON)
+    if q < 2:
+        m.section("chute guides")
+        for x in (-25.74, 25.74):
+            m.box((x, 32, 45.1), (1.16, 16.3, 19.62), TIN, .46)
+        m.box((0, 38.8, 35.34), (51.21, 9, 1.01), TIN, .24)
+        m.round((-29, 43.18, 33.4), (29, 43.18, 33.4), 1.09, Z, IRON, 10)
+        m.section("base moulding")
+        for h in (9.15, 28.16):
+            m.box((0, 37.24, h), (64.2, 2.61, 1.93), EDGE, .46)
+        for x in (-29, 29):
+            m.box((x, 37.53, 18.64), (3.73, 2.11, 17.72), IRON, .91)
+
+
+def vial_press(m):
+    """Midpoint of the original sliding face, parented to rx_slot."""
+    q = m.lod
+    m.section("spring drawer")
+    m.box((0, -5.91, 0), (49.8, 9.97, 17.3), EDGE, .76)
+    # The rolled face fits inside the guide channel even at full travel.
+    rings = []
+    for y, w, h in ((-2.32, 49.94, 17.77), (-.71, 49.94, 17.77), (0, 48.56, 16.22)):
+        rings.append([Vector((x, y, -z)) for x, z in clip_rect(w, h, 1.31 if q < 2 else 0)])
+    m.skin(rings, IRON)
+    m.section("bow pull")
+    if q == 2:
+        m.round((-14.6, 1.34, 0), (14.6, 1.34, 0), 2.2, Z, TIN)
+        return
+    grip = [(-16, .36, .5), (-16, 2.1, .5), (-15.15, 4.21, .5),
+            (-13.22, 5.23, .5), (-10.92, 5.44, .5), (10.92, 5.44, .5),
+            (13.22, 5.23, .5), (15.15, 4.21, .5), (16, 2.1, .5), (16, .36, .5)]
+    m.sweep(grip, circle(1.47, 10 if not q else 6), Z, TIN)
+    for x in (-16, 16):
+        m.round((x, -.45, .5), (x, 1.54, .5), 3.18, Z, EDGE, 12)
+    if q == 0:
+        for x in (-22.11, 22.11):
+            for z in (-5.69, 5.69):
+                m.round((x, -.33, z), (x, .67, z), .72, Z, TIN)
+        # Polished portion at the centre, dark collars at the ends.
+        m.round((-10.81, 5.44, .5), (10.81, 5.44, .5), 1.77, Z, WOOD, 12)
+        for x in (-10.78, 10.78):
+            m.round((x-.73, 5.44, .5), (x+.73, 5.44, .5), 2.02, Z, IRON, 12)
+
+
+def pocket_pull(m):
+    """The pair of grips shares two through-bolts in a four-unit door."""
+    q = m.lod
+    for side in (-1, 1):
+        m.section("inside" if side < 0 else "street")
+        m.box((side*2.39, 0, 0), (1.06, 4.66, 20.8), EDGE, .51)
+        if q == 2:
+            m.box((side*3.52, 0, 0), (2.1, 2.54, 14), IRON)
+            continue
+        grip = [(side*x, 0, z) for x, z in (
+            (2.54, -6.65), (4.09, -6.65), (5.23, -6.19), (5.89, -5.35),
+            (6.05, -4.13), (6.05, 4.13), (5.89, 5.35), (5.23, 6.19),
+            (4.09, 6.65), (2.54, 6.65))]
+        m.sweep(grip, circle(1.02, 10 if not q else 6), Y, IRON)
+        if not q:
+            for z in (-6.65, 6.65):
+                m.round((side*2.77, 0, z), (side*3.72, 0, z), 1.89, Y, TIN, 12)
+            for z in (-9.15, 9.15):
+                m.round((side*2.74, 0, z), (side*3.19, 0, z), .54, Y, IRON, 6)
+            m.round((side*6.05, 0, -4.27), (side*6.05, 0, 4.27), 1.19, Y, WOOD, 12)
+
 
 
 
