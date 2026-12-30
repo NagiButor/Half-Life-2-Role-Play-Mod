@@ -85,6 +85,45 @@ class MotionTests(unittest.TestCase):
             self.assertFalse((game/"scripts/hl2rpm_pbr.txt").exists())
             self.assertFalse((game/"scripts/vscripts").exists())
 
+    def test_story_ui_language_is_a_single_matching_setting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / "cfg/config.cfg"
+            self.assertEqual(meridian.story_language(root, ""), "")
+            cfg.parent.mkdir()
+            cfg.write_text('cl_rpm_language "1"\nbind E +use\ncl_rpm_language 2\necho unrelated\n')
+            self.assertEqual(meridian.story_language(root, ""), "cl_rpm_language 2\n")
+            self.assertEqual(meridian.story_language(root, "cl_rpm_language 0\n"), "")
+            cfg.write_text('cl_rpm_language "2";echo unrelated\n// cl_rpm_language 2\n')
+            self.assertEqual(meridian.story_language(root, ""), "")
+
+    def test_dialogue_tours_follow_the_packaged_take(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            def file(name, data=b"audio"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                return path
+            bell = "sound/city27/west/bell.wav"
+            file(bell)
+            file("sound/dialogs/c27_mara/english/3.wav")
+            file("sound/city27/west/notes.txt")
+            file("sound/ambient/yard/noise.wav")
+            self.assertEqual(meridian.story_audio(root, False), {bell: root / bell})
+            with self.assertRaisesRegex(ValueError, "No City"):
+                meridian.story_audio(root, True)
+            name = "scenes/dialogs/c27_mara/english/3.vcd"
+            take = "dialogs/c27_mara/english/3_28d3fe2329c6a354.wav"
+            file(name, ('    event speak "' + take.replace("/", "\\") + '"').encode())
+            with self.assertRaisesRegex(ValueError, "Missing dialogue"):
+                meridian.story_audio(root, True)
+            file("sound/" + take)
+            self.assertEqual(set(meridian.story_audio(root, True)), {bell, name, "sound/" + take})
+            file(name, b'event speak "dialogs/c27_teo/english/3.wav"')
+            with self.assertRaisesRegex(ValueError, "Unexpected"):
+                meridian.story_audio(root, True)
+
 
 if __name__ == "__main__":
     unittest.main()

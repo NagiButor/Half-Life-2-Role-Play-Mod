@@ -67,7 +67,44 @@ def renderer_files(game: Path, manifest: Path | None = None) -> dict[str, str]:
     return actual
 
 
-def stage_story(source: Path, game: Path, name: str) -> dict[str, str]:
+def story_language(source: Path, profile: str) -> str:
+    """Mirror a preview's explicit language before world creation. Never run its config."""
+    cfg = source / "cfg/config.cfg"
+    if not cfg.is_file() or re.search(r"(?im)^[ \t]*cl_rpm_language[ \t]", profile):
+        return ""
+    values = re.findall(r'(?im)^[ \t]*cl_rpm_language[ \t]+(?:"([012])"|([012]))[ \t]*$',
+                        cfg.read_text(encoding="utf-8-sig", errors="replace"))
+    return f"cl_rpm_language {''.join(values[-1])}\n" if values else ""
+
+
+def story_audio(source: Path, voices: bool) -> dict[str, Path]:
+    """Map sounds can play without opening a conversation. Keep them in every story tour."""
+    audio = {}
+    for path in sorted((source / "sound/city27").glob("*/*.wav")):
+        if path.is_file() and re.fullmatch(r"[\w-]+/[\w-]+\.wav", path.relative_to(source / "sound/city27").as_posix()):
+            audio[path.relative_to(source).as_posix()] = path
+    if voices:
+        # A packaged take carries a digest in its filename. The scene still
+        # has the author's original ID, which is also the savegame reference.
+        scenes = sorted((source / "scenes/dialogs").glob("c27_*/*/*.vcd"))
+        if not scenes:
+            raise ValueError("No City 27 dialogue scenes in --story")
+        for scene in scenes:
+            rel = scene.relative_to(source / "scenes").as_posix()
+            script = scene.read_text(encoding="utf-8-sig").replace("\\", "/")
+            takes = re.findall(r'(?im)^\s*event\s+speak\s+"([^"]+)"', script)
+            base = re.escape(rel[:-4])
+            if len(takes) != 1 or not re.fullmatch(base + r"(?:_[0-9a-f]{16})?\.wav", takes[0]):
+                raise ValueError(f"Unexpected dialogue take in {rel}")
+            key = "sound/" + takes[0]
+            if not (source / key).is_file():
+                raise ValueError(f"Missing dialogue take {key}")
+            audio["scenes/" + rel] = scene
+            audio[key] = source / key
+    return audio
+
+
+def stage_story(source: Path, game: Path, name: str, *, voices: bool = False) -> dict[str, str]:
     """Include exported actors and quest state in an otherwise isolated tour."""
     required = {"rpg/rpg.txt", "rpg/events.txt", "world/factions.txt", f"world/{name}.txt"}
     root = source / "scripts"
@@ -78,12 +115,14 @@ def stage_story(source: Path, game: Path, name: str) -> dict[str, str]:
                 tables[f"{folder}/{path.name}"] = path
     if missing := required - tables.keys():
         raise ValueError(f"Missing story tables in {root}: {', '.join(sorted(missing))}")
+    files = {"scripts/" + rel: path for rel, path in tables.items()}
+    files.update(story_audio(source, voices))
     copied = {}
-    for rel, path in tables.items():
-        dest = game / "scripts" / rel
+    for rel, path in files.items():
+        dest = game / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
-        copied["scripts/" + rel] = hashlib.sha256(dest.read_bytes()).hexdigest()
+        copied[rel] = hashlib.sha256(dest.read_bytes()).hexdigest()
     return copied
 
 
@@ -499,6 +538,8 @@ def run(opts):
         raise ValueError("Use --fpgi on Deferred or Forward+ tours")
     if opts.timed and (not opts.fpgi or opts.bake or mode.startswith("forward")):
         raise ValueError("Use --timed with --fpgi on a Deferred tour")
+    if opts.story_voices and not opts.story:
+        raise ValueError("--story-voices requires --story")
     if opts.story and opts.bake:
         raise ValueError("Do not include dynamic actors in a static lighting bake")
     if opts.bake and mode.startswith("forward"):
@@ -540,6 +581,8 @@ def run(opts):
             raise ValueError("--materials needs a separate Deferred tour without --frames or --bake")
         route += "|r_deferred_probe_info; r_deferred_material_export\n"
     cfg = profile(mode, opts.settings, opts.scale) + f"fov_desired {opts.fov}\n"
+    if opts.story:
+        cfg += story_language(opts.story, cfg)
     if opts.lightmaps:
         if opts.frames or opts.bake:
             raise ValueError("--lightmaps needs an image or timing tour without frame tracing")
@@ -576,7 +619,7 @@ def run(opts):
     if not manifest and opts.stage and (stage / "files.json").is_file():
         manifest = stage / "files.json"
     if opts.story:
-        tables = stage_story(opts.story, game, name)
+        tables = stage_story(opts.story, game, name, voices=opts.story_voices)
         (root / "story.json").write_text(json.dumps(tables, indent=2, sort_keys=True), encoding="utf-8")
     renderer = renderer_files(game, manifest)
     (root / "renderer.json").write_text(json.dumps(renderer, indent=2, sort_keys=True), encoding="utf-8")
@@ -725,7 +768,9 @@ def arguments(argv=None):
     ap.add_argument("--sdk", type=Path, help="MP SDK directory, defaults to this Steam library")
     ap.add_argument("--stage", type=Path, help="Use DLLs, shaders and localization from a staged build")
     ap.add_argument("--story", type=Path,
-                    help="Load the exported hl2rpm directory's NPC, dialogue, RPG and world tables")
+                    help="Load NPC, dialogue, RPG and world tables and map sounds from a story export")
+    ap.add_argument("--story-voices", action="store_true",
+                    help="Include dialogue VCDs and matched voice takes for conversations in a --story tour")
     ap.add_argument("--renderer-manifest", type=Path,
                     help="Check renderer files against a previous renderer.json or package files.json")
     ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
