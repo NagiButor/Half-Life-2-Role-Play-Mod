@@ -320,8 +320,19 @@ namespace RPMLogic
 			return pPlayer && pPlayer->IsSuitEquipped() == ( c->GetInt( "value", 1 ) != 0 );
 		if ( !Q_stricmp( type, "alive" ) )
 		{
-			CBaseEntity *pEnt = FindTarget( c->GetString( "target" ), ctx );
-			return pEnt && pEnt->IsAlive();
+			const char *id = c->GetString( "target" );
+			const RPMNPCDef_t *def = RPMWorld::FindNPCDef( id );
+			// Unique campaign residents keep their life state outside their
+			// owning map. A stored death wins even if an older map still has
+			// a body or a live reference pending reconciliation. Use npc_zone
+			// or near to require actual presence on this BSP.
+			const bool tracked = def && ( def->sharedVitals || def->crimeRole != RPM_CRIME_NONE );
+			if ( tracked && RPMWorld::IsRecordedDead( id ) )
+				return false;
+			CBaseEntity *pEnt = FindTarget( id, ctx );
+			// Preserve local lookups for !self, !player, Hammer names, and
+			// repeating definitions without a permanent death record.
+			return pEnt ? pEnt->IsAlive() : tracked;
 		}
 		if ( !Q_stricmp( type, "hostile" ) )
 		{

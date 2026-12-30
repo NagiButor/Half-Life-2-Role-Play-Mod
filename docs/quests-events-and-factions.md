@@ -261,7 +261,8 @@ Used in dialog options, quests (`fail_conditions`, `cond` objectives), terminal 
 | `created` | *(none)* | True if character creation was completed. |
 | `health` | `op`, `value` | Compares player health percentage (`0..100`). |
 | `suit` | `value` (def `1`) | Checks whether player is wearing a suit (`1`/`0`). |
-| `alive` | `target` | True if `target` exists and is alive. |
+| `alive` | `target` | A campaign NPC with shared vitals or a crime role counts as alive across maps until death. A recorded death takes priority over an old map snapshot. For local entities and special targets the entity must be present and alive. |
+| `npc_zone` | `target`, `name`, `at_post` (seconds, default `0`) | The living NPC must physically occupy the named zone on this map. A positive `at_post` also requires the routine to have held its post for that long. |
 | `hostile` | `target` | True if NPC `target` is hostile (`D_HT`) toward the player. |
 | `near` | `target`, `value` (def `256`) | True if player is within `value` units of entity/zone `target`. |
 | `zone` | `name` | True if player is inside World Layer zone `name`. |
