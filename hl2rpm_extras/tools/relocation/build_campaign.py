@@ -11,6 +11,7 @@ import subprocess
 import time
 
 import foundry
+import wayside
 import rail_sock
 import washline
 import tram412
@@ -52,6 +53,7 @@ def pack_local(bsp, report, bindir, game, env):
     import struct
     import zipfile
     files = {rel: game / rel for rel in foundry.files(foundry.used(report))}
+    files.update({rel: game / rel for rel in wayside.surfaces(report)})
     for prop in LOCAL_PROPS:
         if prop.MODEL+".mdl" in report["models"]:
             files.update({rel: game / rel for rel in prop.FILES})
@@ -89,11 +91,15 @@ def pack_local(bsp, report, bindir, game, env):
     report["packed"] = sorted(files)
 
 
-def light_options(quality, castings):
+def light_options(quality, castings, displacements=0):
     if quality == "draft":
         # Default VRAD shadows from solid proxy volumes turn the entire
         # fanlight, door and gable black behind the open metalwork.
-        flags = ["-hdr", "-bounce", "2", "-fast"]
+        # VRAD -fast leaves a black last row and column of luxels on
+        # each displacement, even where two level, sunlit tiles meet.
+        flags = ["-hdr", "-bounce", "2"]
+        if not displacements:
+            flags += ["-fast"]
         if castings:
             flags += ["-StaticPropPolys", "-StaticPropLighting"]
         return flags
@@ -122,6 +128,7 @@ def compile_map(key, folder, sdk, game, quality, threads):
     binpath = sdk / "bin/x64"
     env = dict(os.environ, VPROJECT=str(game))
     castings = foundry.used(report)
+    wayside.install(report, game)
     foundry.build(folder / "west_castings", game, binpath, env, castings)
     for prop in LOCAL_PROPS:
         if prop.MODEL+".mdl" in report["models"]:
@@ -129,7 +136,7 @@ def compile_map(key, folder, sdk, game, quality, threads):
     for tool, flags in (
         ("vbsp", []),
         ("vvis", ["-fast"] if quality == "draft" else []),
-        ("vrad", light_options(quality, castings)),
+        ("vrad", light_options(quality, castings, report["displacements"])),
     ):
         exe = binpath / (tool + ".exe")
         if not exe.is_file():

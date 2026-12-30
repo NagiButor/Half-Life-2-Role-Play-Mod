@@ -2,6 +2,8 @@
 import math
 import re
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from architecture import District
 from terrain import Ground, curve
@@ -40,6 +42,19 @@ class Terrain(unittest.TestCase):
             self.assertEqual([len(rows) for rows in pairs], [9, 9])
             for a, b in zip(*pairs):
                 self.assertEqual(a.split()[-stride:], b.split()[:stride])
+
+    def test_preview_bakes_all_luxels_on_displacement_edges(self):
+        from build_campaign import light_options
+        m = District()
+        Ground(m, (-768, 0, 768), (-512, 512), plane, field, base=-224)
+        with TemporaryDirectory() as tmp:
+            n = m.write(Path(tmp) / "verge.vmf")["displacements"]
+        self.assertEqual(n, 2)
+        self.assertIn("-fast", light_options("draft", [], 0))
+        for quality in ("draft", "final"):
+            flags = light_options(quality, ["bridge"], n)
+            self.assertNotIn("-fast", flags)
+            self.assertIn("-StaticPropLighting", flags)
 
     def test_props_follow_source_diagonals(self):
         # The peak sits on both first-row diagonals.

@@ -353,5 +353,5 @@ class District(Level):
         super().write(path, revision=revision)
         return {"revision": revision, "world": len(self.solids), "detail": self.detail_count, "entities": len(self.entities),
                 "static": self.static_count, "other_props": self.dynamic_count, "nodes": len(self._nodes),
-                "node_zones": self._node_zones,
+                "node_zones": self._node_zones, "displacements": payload.count("\tdispinfo\n"),
                 "materials": sorted(self.materials), "models": sorted(self.props)}
