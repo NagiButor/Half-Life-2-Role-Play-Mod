@@ -34,7 +34,7 @@ struct ProbeCache_t
 	StreamSlot_t slots[FPLUS_PCC_TOD_SLOTS];
 	PCCCycle::Arrival arrival;
 	PCCCycle::RecentPair recent;
-	bool bBuilt;
+	int bspFormats;
 	bool bTried;
 	float skyFraction;
 	ITexture *texture;
@@ -227,7 +227,7 @@ bool ReadResident( int index, PCCCycle::Pair pair, ITexture **a, ITexture **b, f
 
 ITexture *GetBSPTexture( const ForwardPlus_PCCProbe_t &p, ProbeCache_t &cache )
 {
-	if ( cache.bTried || !cache.bBuilt )
+	if ( cache.bTried || !cache.bspFormats )
 		return cache.texture;
 	cache.bTried = true;
 	char map[MAX_PATH];
@@ -235,11 +235,11 @@ ITexture *GetBSPTexture( const ForwardPlus_PCCProbe_t &p, ProbeCache_t &cache )
 	const bool hdr = g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_NONE;
 	for ( int i = 0; i < 2; ++i )
 	{
-		char name[MAX_PATH], path[MAX_PATH];
-		V_snprintf( name, sizeof( name ), "maps/%s/c%d_%d_%d%s", map, p.ix, p.iy, p.iz, ( hdr != ( i != 0 ) ) ? ".hdr" : "" );
-		V_snprintf( path, sizeof( path ), "materials/%s.vtf", name );
-		if ( !filesystem->FileExists( path, "GAME" ) )
+		const bool useHDR = i ? !hdr : hdr;
+		if ( !( cache.bspFormats & ( useHDR ? DEFERRED_PROBE_HDR : DEFERRED_PROBE_LDR ) ) )
 			continue;
+		char name[MAX_PATH];
+		V_snprintf( name, sizeof( name ), "maps/%s/c%d_%d_%d%s", map, p.ix, p.iy, p.iz, useHDR ? ".hdr" : "" );
 		ITexture *tex = materials->FindTexture( name, TEXTURE_GROUP_CUBE_MAP, false );
 		if ( !tex || tex->IsError() || !tex->IsCubeMap() )
 			continue;
@@ -295,7 +295,7 @@ int ChooseProbe( const Vector &eye, int mode )
 	{
 		const ForwardPlus_PCCProbe_t *p = ForwardPlus_GetPCCProbe( i );
 		if ( !p || ( !( mode == 2 && p->bHasToDCubemaps ) &&
-			( !s_Cache[i].bBuilt || ( s_Cache[i].bTried && !s_Cache[i].texture ) ) ) )
+			( !s_Cache[i].bspFormats || ( s_Cache[i].bTried && !s_Cache[i].texture ) ) ) )
 			continue;
 		float score = eye.DistToSqr( p->vecOrigin );
 		if ( score > 2048.0f * 2048.0f )
@@ -452,7 +452,7 @@ deferredLocalProbe_t DeferredSelectLocalProbe( const Vector &eye )
 		{
 			const ForwardPlus_PCCProbe_t *p = ForwardPlus_GetPCCProbe( i );
 			s_Cache[i] = ProbeCache_t();
-			s_Cache[i].bBuilt = p && DeferredHasMapProbe( p->ix, p->iy, p->iz );
+			s_Cache[i].bspFormats = p ? DeferredMapProbeFormats( p->ix, p->iy, p->iz ) : 0;
 			s_Cache[i].skyFraction = -1.0f;
 		}
 		int windows = 0;

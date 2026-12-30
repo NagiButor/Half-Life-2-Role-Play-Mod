@@ -32,6 +32,25 @@ the blocking path on the same client. Restart the map and application
 between timed runs, because the material system can reuse loaded files.
 
 
+## BSP fallback during map development
+
+VBSP packages a copy of the sky under each cubemap name before the first
+capture. On map load the Deferred client compares the mounted VTFs with
+the map's corresponding `cubemapdefault`, once for LDR and once for HDR.
+A matching copy cannot supply a room reflection. The other format can
+still be used. Keep real captures even when they have the same byte count
+as the default. With neither format available the renderer uses its sky
+and room lighting until a time-of-day pair is available.
+
+For a regression check compare the map-load count and
+`r_deferred_probe_info` with the BSP's packed textures. In the road
+draft all 13 pairs were byte-identical to the defaults. The x64 run
+reported 0/13 local probes and `source=none`. On the same client
+`d3_c17_05` retained 145/145. The booth at (1918, -4418, 128) selected
+`maps/d3_c17_05/c1648_-4392_168.hdr`. A production road with its own
+captures should retain its probes. Leave the box projections and the
+streamed time-of-day path enabled for this test.
+
 ## Verification
 
 Compile `pcc_cycle_test.cpp` as C++17. It exercises 1,780,149 selections

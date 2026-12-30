@@ -37,6 +37,11 @@ deferredLocalProbe_t DeferredSelectLocalProbe( const Vector &eye );
 class IMaterial;
 bool DeferredBindFacadeVolume( IMaterial *material );
 void DeferredReleaseLocalProbes();
-bool DeferredHasMapProbe( int x, int y, int z );
+enum DeferredProbeFormat_t
+{
+	DEFERRED_PROBE_LDR = 1,
+	DEFERRED_PROBE_HDR = 2
+};
+int DeferredMapProbeFormats( int x, int y, int z );
 
 #endif

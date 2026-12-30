@@ -538,25 +538,68 @@ static bool ReadBspLumpSafe( FileHandle_t hFile, unsigned int nFileSize, const d
 
 // FindFirstEx misses files inside a mounted BSP pak on the x64 branch.
 // LUMP_CUBEMAPS is a list of candidate origins, not proof that a bake exists.
-static CUtlVector<dcubemapsample_t> s_MapProbes;
+struct MapProbe_t
+{
+	dcubemapsample_t sample;
+	int formats;
+};
+static CUtlVector<MapProbe_t> s_MapProbes;
 static char s_szProbeMap[MAX_PATH];
 
-bool DeferredHasMapProbe( int x, int y, int z )
+int DeferredMapProbeFormats( int x, int y, int z )
 {
 	for ( int i = 0; i < s_MapProbes.Count(); ++i )
 	{
-		const int *p = s_MapProbes[i].origin;
+		const int *p = s_MapProbes[i].sample.origin;
 		if ( p[0] == x && p[1] == y && p[2] == z )
-			return true;
+			return s_MapProbes[i].formats;
 	}
-	return false;
+	return 0;
 }
 
-static bool ProbePath( const dcubemapsample_t &sample, char *out, int size, bool hdr )
+// VBSP writes copies of cubemapdefault into the very filenames that
+// buildcubemaps will eventually replace. A reflected static sky at the
+// room origin gives a hard horizon on metal, even indoors. Test the
+// mounted data once on map load, keeping HDR and LDR independent.
+// Real bakes can have the same dimensions and format as the default.
+static void LoadProbeDefault( bool hdr, CUtlVector<byte> &fallback )
 {
-	V_snprintf( out, size, "materials/maps/%s/c%d_%d_%d%s.vtf", s_szProbeMap,
+	char path[MAX_PATH];
+	V_snprintf( path, sizeof( path ), "materials/maps/%s/cubemapdefault%s.vtf",
+		s_szProbeMap, hdr ? ".hdr" : "" );
+	FileHandle_t file = filesystem->Open( path, "rb", "GAME" );
+	if ( !file )
+		return;
+	const unsigned int bytes = filesystem->Size( file );
+	// Bound scratch space even for custom maps with very large textures.
+	if ( bytes >= 64 && bytes <= 2 * 1024 * 1024 )
+	{
+		fallback.SetCount( (int)bytes );
+		if ( filesystem->Read( fallback.Base(), fallback.Count(), file ) != fallback.Count() )
+			fallback.Purge();
+	}
+	filesystem->Close( file );
+}
+
+static bool ProbeIsLocal( const dcubemapsample_t &sample, bool hdr,
+	const CUtlVector<byte> &fallback, CUtlVector<byte> &scratch )
+{
+	char path[MAX_PATH];
+	V_snprintf( path, sizeof( path ), "materials/maps/%s/c%d_%d_%d%s.vtf", s_szProbeMap,
 		sample.origin[0], sample.origin[1], sample.origin[2], hdr ? ".hdr" : "" );
-	return filesystem->FileExists( out, "GAME" );
+	FileHandle_t file = filesystem->Open( path, "rb", "GAME" );
+	if ( !file )
+		return false;
+	const unsigned int bytes = filesystem->Size( file );
+	bool local = bytes >= 64;
+	if ( local && bytes == (unsigned int)fallback.Count() )
+	{
+		scratch.SetCount( fallback.Count() );
+		local = filesystem->Read( scratch.Base(), scratch.Count(), file ) == scratch.Count()
+			&& V_memcmp( scratch.Base(), fallback.Base(), scratch.Count() ) != 0;
+	}
+	filesystem->Close( file );
+	return local;
 }
 
 static bool s_bMapLightmaps = false;
@@ -981,11 +1024,20 @@ static void DetectMapLighting()
 				&& ReadBspLumpSafe( file, size, header, LUMP_CUBEMAPS, samples ) )
 			{
 				nCandidates = samples.Count();
+				CUtlVector<byte> hdrDefault, ldrDefault, scratch;
+				LoadProbeDefault( true, hdrDefault );
+				LoadProbeDefault( false, ldrDefault );
 				for ( int i = 0; i < samples.Count(); ++i )
 				{
-					char path[MAX_PATH];
-					if ( ProbePath( samples[i], path, sizeof( path ), true ) || ProbePath( samples[i], path, sizeof( path ), false ) )
-						s_MapProbes.AddToTail( samples[i] );
+					MapProbe_t probe;
+					probe.sample = samples[i];
+					probe.formats = 0;
+					if ( ProbeIsLocal( probe.sample, true, hdrDefault, scratch ) )
+						probe.formats |= DEFERRED_PROBE_HDR;
+					if ( ProbeIsLocal( probe.sample, false, ldrDefault, scratch ) )
+						probe.formats |= DEFERRED_PROBE_LDR;
+					if ( probe.formats )
+						s_MapProbes.AddToTail( probe );
 				}
 			}
 
