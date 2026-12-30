@@ -2140,19 +2140,13 @@ static void ComputePCCOBBFromAABB( const Vector &vecBoxMin, const Vector &vecBox
 	obb3[0] = 0.0f; obb3[1] = 0.0f; obb3[2] = invZ; obb3[3] = -vecBoxMin.z * invZ;
 }
 
-bool ForwardPlus_ParseMapCubemap( const char *pszEnvmap, int &outX, int &outY, int &outZ )
+// FirstMaterial includes handles from unmounted BSPs. Querying a shader
+// variable on one of them tries to load a patch VMT from the old pak.
+// Check both the owning material and its texture, allowing shared art.
+static bool IsCurrentProbeAsset( const char *path )
 {
-	if ( !pszEnvmap || !*pszEnvmap )
+	if ( !path || !*path )
 		return false;
-
-	const char *pName = V_UnqualifiedFileName( pszEnvmap );
-	if ( !pName || ( pName[0] != 'c' && pName[0] != 'C' ) )
-		return false;
-
-	// FirstMaterial walks the material system, including cached materials
-	// from the last BSP. Reject other maps before room traces or VTF loads.
-	// Retain standalone custom textures without a map-qualified path.
-	const char *path = pszEnvmap;
 	if ( !V_strnicmp( path, "materials", 9 ) && ( path[9] == '/' || path[9] == '\\' ) )
 		path += 10;
 	if ( !V_strnicmp( path, "maps", 4 ) && ( path[4] == '/' || path[4] == '\\' ) )
@@ -2163,6 +2157,17 @@ bool ForwardPlus_ParseMapCubemap( const char *pszEnvmap, int &outX, int &outY, i
 			( path[len] != '/' && path[len] != '\\' ) )
 			return false;
 	}
+	return true;
+}
+
+bool ForwardPlus_ParseMapCubemap( const char *pszEnvmap, int &outX, int &outY, int &outZ )
+{
+	if ( !IsCurrentProbeAsset( pszEnvmap ) )
+		return false;
+
+	const char *pName = V_UnqualifiedFileName( pszEnvmap );
+	if ( !pName || ( pName[0] != 'c' && pName[0] != 'C' ) )
+		return false;
 
 	const char *p = pName + 1;
 	char *pEnd = NULL;
@@ -2418,7 +2423,8 @@ void ForwardPlus_SyncPCCProbesFromMap()
 		for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
 		{
 			IMaterial *pMat = materials->GetMaterial( h );
-			if ( !pMat || IsErrorMaterial( pMat ) )
+			if ( !pMat || !pMat->IsPrecached() || !IsCurrentProbeAsset( pMat->GetName() ) ||
+				IsErrorMaterial( pMat ) )
 				continue;
 			bool bFound = false;
 			IMaterialVar *pVar = pMat->FindVar( "$envmap", &bFound, false );

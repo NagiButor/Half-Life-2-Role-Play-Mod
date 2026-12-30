@@ -33,6 +33,23 @@ class TestShelter(unittest.TestCase):
 
 
 class TestHandoffs(unittest.TestCase):
+    def test_unmounted_map_patch_is_not_reloaded_even_with_correct_counts(self):
+        draft = ("[deferred] c27_road: VRAD hybrid, 0 of 17 cubemap probes have textures\n"
+                 "Synced 17 env_cubemap probes (0 have baked ToD cubemaps).\n")
+        trip = draft + draft.replace("road", "industrial")
+        self.assertEqual(check_handoffs(trip, mounts_only=True), ["c27_road", "c27_industrial"])
+        with self.assertRaisesRegex(ValueError, "baked"):
+            check_handoffs(trip)
+        with self.assertRaisesRegex(ValueError, "registered"):
+            check_handoffs(trip.replace("Synced 17", "Synced 19"), mounts_only=True)
+        for path in ("maps/c27_road/effects/combineshield/comshieldwall_11908_-2493_665",
+                     r"Materials\Maps\C27_ROAD\Glass\StoreFront"):
+            error = f"CMaterial::PrecacheVars: error loading vmt file for {path}\n"
+            for draft_only in (True, False):
+                with self.subTest(path=path, draft_only=draft_only), self.assertRaisesRegex(
+                        ValueError, "Missing BSP material"):
+                    check_handoffs(trip+error, mounts_only=draft_only)
+
     def test_detect_stale_coordinate_and_queued_texture(self):
         a = ("[deferred] c27_square: VRAD hybrid, 5 of 5 cubemap probes have textures\n"
              "Synced 5 env_cubemap probes (5 have baked ToD cubemaps).\n"

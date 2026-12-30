@@ -5896,7 +5896,7 @@ static void GetMapWaterTargets( bool &bAnyReflect, bool &bAnyRefract )
 		for ( MaterialHandle_t h = materials->FirstMaterial(); h != materials->InvalidMaterial(); h = materials->NextMaterial( h ) )
 		{
 			IMaterial *pMat = materials->GetMaterial( h );
-			if ( !pMat || pMat->IsErrorMaterial() || !pMat->IsPrecached() )
+			if ( !pMat || !pMat->IsPrecached() || pMat->IsErrorMaterial() )
 				continue;
 			const char *pszShader = pMat->GetShaderName();
 			if ( !pszShader || !V_stristr( pszShader, "Water" ) )
