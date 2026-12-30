@@ -254,8 +254,13 @@ class Simulator:
         if o.server_sequence:
             self.events.append("запуск на карте: %s → BeginSequence" % o.server_sequence)
         if o.trade:
-            self.events.append("окно торговли (диалог закрыт)")
             self.spoken = True
+            self._sync_in()
+            vendor = self.npc.actor.resolved(self.p).vendor
+            if vendor and logic.eval_conds(vendor.get("conditions", []), self.state, self.npc.targetname):
+                self.events.append("окно торговли (диалог закрыт)")
+            else:
+                self.events.append("торговля недоступна (диалог закрыт)")
             self.current = None
             return None
 

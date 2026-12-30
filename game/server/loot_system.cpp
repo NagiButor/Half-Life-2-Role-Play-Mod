@@ -9,6 +9,7 @@
 #include "hl2rpm_rpg.h"
 #include "hl2rpm_items.h"
 #include "hl2rpm_world.h"
+#include "hl2rpm_logic.h"
 #include "ai_basenpc.h"
 #include "tier1/fmtstr.h"
 #include <stdarg.h>
@@ -530,6 +531,18 @@ static KeyValues *VendorState(CBaseEntity *pNPC, KeyValues *pVendor, CBasePlayer
 	return v;
 }
 
+// A delayed click must never turn into an ordinary loot operation on a
+// living shopkeeper. Drop the target together with the trade mode.
+static void EndTrade(CBasePlayer *player, CBaseEntity *npc)
+{
+	if (!IsTrading(player) || GetLootTargetForPlayer(player) != npc)
+		return;
+	int index = player->entindex();
+	s_LootTargets[index] = NULL;
+	s_bLootTrade[index] = false;
+	engine->ClientCommand(player->edict(), "loot_open_end_local\n");
+}
+
 bool RPMTrade::CloseStall(CAI_BaseNPC *npc, CUtlString &loot)
 {
 	// Only named, mortal shopkeepers own their stock. Generic merchants
@@ -540,7 +553,9 @@ bool RPMTrade::CloseStall(CAI_BaseNPC *npc, CUtlString &loot)
 	const RPMNPCDef_t *def = RPMWorld::FindNPCDef(STRING(npc->GetEntityName()));
 	if (!def || def->crimeRole == RPM_CRIME_NONE)
 		return false;
-	KeyValues *state = VendorState(npc, vendor, UTIL_GetLocalPlayer());
+	CBasePlayer *player = UTIL_GetLocalPlayer();
+	EndTrade(player, npc);
+	KeyValues *state = VendorState(npc, vendor, player);
 	if (state->GetBool("closed"))
 		return false;
 	CUtlVector<CUtlString> owned, stock;
@@ -629,10 +644,33 @@ static void TradeToast(CBasePlayer *pPlayer, const char *ru, const char *en, con
 	engine->ClientCommand(pPlayer->edict(), "ui_toast \"inventory\" \"%s\" \"%s\"\n", bRu ? ru : en, snd);
 }
 
+// Being willing to speak and extending credit or selling supplies are
+// separate decisions. Recheck after the dialog closes and on each order.
+// Never gate the dead owner's loot or initialize vendor stock here.
+static bool CanTradeNow(CBasePlayer *pPlayer, CBaseEntity *pNPC, KeyValues *pVendor, bool notify)
+{
+	if (!pVendor || !RPMConduct::CanDeal(pNPC, pPlayer, notify))
+	{
+		EndTrade(pPlayer, pNPC);
+		return false;
+	}
+	RPMLogic::Ctx_t ctx;
+	ctx.pPlayer = pPlayer;
+	ctx.pSelf = pNPC;
+	if (RPMLogic::Check(pVendor->FindKey("conditions"), ctx))
+		return true;
+	EndTrade(pPlayer, pNPC);
+	if (notify)
+		TradeToast(pPlayer, "Торговец отказывается от сделки.", "The trader refuses the deal.", "");
+	if (RPMWorld::IsDebugEnabled())
+		Msg("[conduct] stall closed %s\n", STRING(pNPC->GetEntityName()));
+	return false;
+}
+
 static void SendTradeWindow(CBasePlayer *pPlayer, CBaseEntity *pNPC)
 {
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pPlayer || !pNPC || !pVendor || !RPMConduct::CanDeal(pNPC, pPlayer))
+	if (!CanTradeNow(pPlayer, pNPC, pVendor, false))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	int idx = pPlayer->entindex();
@@ -697,7 +735,7 @@ static void Trade_Buy(CBasePlayer *pPlayer, int slot)
 {
 	CBaseEntity *pNPC = GetLootTargetForPlayer(pPlayer);
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pVendor || !RPMConduct::CanDeal(pNPC, pPlayer, true))
+	if (!CanTradeNow(pPlayer, pNPC, pVendor, true))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	CUtlVector<CUtlString> items;
@@ -753,7 +791,7 @@ static void Trade_Sell(CBasePlayer *pPlayer, int slot)
 {
 	CBaseEntity *pNPC = GetLootTargetForPlayer(pPlayer);
 	KeyValues *pVendor = RPMTrade::VendorDef(pNPC);
-	if (!pVendor || !RPMConduct::CanDeal(pNPC, pPlayer, true))
+	if (!CanTradeNow(pPlayer, pNPC, pVendor, true))
 		return;
 	KeyValues *v = VendorState(pNPC, pVendor, pPlayer);
 	CUtlVector<CUtlString> mine;
@@ -856,13 +894,14 @@ static CRPMTradeSystem g_RPMTradeSystem;
 
 bool RPMTrade::Open(CBasePlayer *pPlayer, CBaseEntity *pNPC)
 {
-	if (!pPlayer || !pNPC || !VendorDef(pNPC))
+	KeyValues *pVendor = VendorDef(pNPC);
+	if (!pPlayer || !pNPC || !pVendor)
 	{
 		if (pNPC)
 			Warning("RPMTrade: %s is not a vendor (no \"vendor\" block in scripts/npcs)\n", STRING(pNPC->GetEntityName()));
 		return false;
 	}
-	if (!RPMConduct::CanDeal(pNPC, pPlayer, true))
+	if (!CanTradeNow(pPlayer, pNPC, pVendor, true))
 		return false;
 	if (RPMWorld::IsDebugEnabled())
 		Msg("[conduct] stall %s trust=%d rate=%.2f\n", STRING(pNPC->GetEntityName()),

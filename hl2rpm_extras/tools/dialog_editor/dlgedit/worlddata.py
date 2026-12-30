@@ -314,7 +314,7 @@ class Actor:
         self.yield_player = -1        # 0 stands its ground, 1 steps out of the player's way (HL2)
         self.pickup_weapons = -1      # 0 never, 1 picks weapons up from the floor (HL2), 2 only in the player's squad
         self.weapon_law = -1          # 0 not concerned, 1 civilian (may not carry weapons), 2 enforcer: warns, 3 enforcer: fires at once
-        self.vendor = None            # trade: {"list", "money", "markup", "pays", "restock_hours", "currency"} or None
+        self.vendor = None            # trade: {"list", "money", "markup", "pays", "restock_hours", "currency", optional "conditions"} or None
         self.stock_speech = ""        # HL2 lines: "" (combat only) / all / combat / none
         self.bark_sets = []           # shared bark sets (project.bark_sets ids)
         self.barks = []               # sounddata.Bark

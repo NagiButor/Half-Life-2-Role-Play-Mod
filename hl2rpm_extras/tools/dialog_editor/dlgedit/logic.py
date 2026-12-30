@@ -760,6 +760,8 @@ def iter_logic(project):
                 yield (w, "cond", getattr(o, "conditions", []))
                 yield (w, "action", getattr(o, "actions", []))
                 yield (w, "action", getattr(o, "fail_actions", []))
+        if npc.actor.vendor:
+            yield ("%s торговля" % npc.targetname, "cond", npc.actor.vendor.get("conditions", []))
         for pi, pk in enumerate(npc.actor.packages):
             yield ("%s пакет %d" % (npc.targetname, pi + 1), "cond", getattr(pk, "conditions", []))
         for b in getattr(npc.actor, "barks", []):

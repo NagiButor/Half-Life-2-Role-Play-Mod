@@ -135,6 +135,9 @@ def import_world(project, game_dir, log):
         vb = blk.block("vendor")
         if vb is not None:
             a.vendor = {c.name.lower(): c.value for c in vb.values()}
+            checks = logic.read_conds(vb.block("conditions"), project.languages)
+            if checks:
+                a.vendor["conditions"] = checks
         nb = blk.block("names")
         if nb is not None:
             for x in nb.blocks():

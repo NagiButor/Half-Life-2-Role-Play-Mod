@@ -166,6 +166,51 @@ class Deadlines(unittest.TestCase):
             self.assertTrue(any("задайте срок" in i.message for i in validate.validate(p, check_files=False)))
 
 
+class VendorAccess(unittest.TestCase):
+    def setUp(self):
+        self.p = model.Project()
+        self.npc = model.NPC("grocer")
+        self.p.npcs.append(self.npc)
+        self.npc.actor.vendor = dict(list="rpm_water:3", money=12)
+        self.checks = [{"type": "flag", "name": "picket", "not": True}]
+
+    def test_save_reload_and_export(self):
+        old = world_export.npc_kv(self.p, self.npc)
+        self.assertIsNone(old.block("vendor").block("conditions"))
+        self.npc.actor.vendor["conditions"] = self.checks
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scripts/npcs/grocer.txt"
+            path.parent.mkdir(parents=True)
+            clone = model.NPC.from_dict(self.npc.to_dict())
+            path.write_text(kv.dumps(world_export.npc_kv(self.p, clone)), encoding="utf-8")
+            result = model.Project()
+            world_import.import_world(result, folder, [])
+        v = result.npc("grocer").actor.vendor
+        self.assertEqual(v["conditions"], self.checks)
+        self.assertEqual(int(v["money"]), 12)
+        self.assertEqual(v["list"], "rpm_water:3")
+        v["conditions"].append({"type": "missing_condition"})
+        self.assertTrue(any(i.severity == "error" and "grocer" in i.message
+                            for i in validate.validate_logic(result)))
+
+    def test_checks_run_after_actions_even_for_an_unguarded_option(self):
+        node = model.Node(0)
+        self.npc.nodes.append(node)
+        opt = model.Option()
+        opt.text = {"english": "What is for sale?"}
+        opt.trade = True
+        node.options = [opt]
+        node.end = False
+        self.npc.actor.vendor["conditions"] = self.checks
+        for close in (False, True):
+            opt.actions = [dict(type="flag", name="picket", value=1)] if close else []
+            sim = simulate.Simulator(self.p, self.npc, "english")
+            self.assertEqual(sim.start().node_id, 0)
+            self.assertIsNone(sim.choose(0))
+            self.assertTrue(sim.spoken)
+            self.assertEqual("торговля недоступна" in sim.events[-1], close)
+
+
 class TravellingNPC(unittest.TestCase):
     def setUp(self):
         self.p = model.Project()

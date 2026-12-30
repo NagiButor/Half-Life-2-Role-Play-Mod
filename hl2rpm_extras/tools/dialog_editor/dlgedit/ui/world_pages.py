@@ -514,6 +514,25 @@ def actor_tab(insp, npc):
     cur = combo([(c, c) for c in curs], vd.get("currency", curs[0]), editable=True)
     cur.currentTextChanged.connect(lambda t: vset("currency", t.strip()))
     vf.addRow("Валюта:", cur)
+    # Keep the edit buffer across temporary off/on switches, like prices.
+    trade_checks = list(vd.get("conditions", []))
+
+    def sync_trade_checks():
+        if a.vendor is None:
+            return
+        if trade_checks:
+            a.vendor["conditions"] = trade_checks
+        else:
+            a.vendor.pop("conditions", None)
+
+    def changed_trade_checks():
+        sync_trade_checks()
+        ch()
+
+    access = LogicList(ctx, trade_checks, self_label="этот торговец", max_height=115)
+    access.changed.connect(changed_trade_checks)
+    vf.addRow(QLabel("Условия торговли при открытии и каждой сделке"))
+    vf.addRow(access)
     gl.addWidget(vbox)
     vbox.setVisible(a.vendor is not None)
 
@@ -521,6 +540,7 @@ def actor_tab(insp, npc):
         if on and a.vendor is None:
             a.vendor = {"list": goods.currentText().strip(), "money": money.value(), "markup": round(mk.value(), 2),
                         "pays": round(pays.value() / 100.0, 2), "restock_hours": rs.value(), "currency": cur.currentText().strip()}
+            sync_trade_checks()
         elif not on:
             a.vendor = None
         vbox.setVisible(bool(on))

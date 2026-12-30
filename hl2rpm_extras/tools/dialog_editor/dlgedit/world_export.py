@@ -197,7 +197,9 @@ def npc_kv(project, npc, bark_media=None):
         for k in ("list", "money", "markup", "pays", "restock_hours", "currency"):
             if a.vendor.get(k) not in (None, ""):
                 vb.add(k, str(a.vendor[k]))
-        vb.inline = True
+        checks = a.vendor.get("conditions")
+        logic.write_conds(vb, "conditions", checks, project)
+        vb.inline = not checks
     keys = r.add("keyvalues")
     if a.classname == "npc_citizen" and a.citizen_type:
         keys.add("citizentype", a.citizen_type)
