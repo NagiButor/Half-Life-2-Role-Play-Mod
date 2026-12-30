@@ -3761,6 +3761,13 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 	// sharp in the rain behind a street fading into it.
 	BuildRenderableRenderLists( ( m_bGBufferPass && !r_deferred_gbuffer_translucent_models.GetBool() ) ? VIEW_SHADOW_DEPTH_TEXTURE : iSkyBoxViewID );
 
+	// Tag both halves of the sky camera, even at 1:1. A numeric Z
+	// scale alone cannot separate such a camera from the main view.
+	{
+		CMatRenderContextPtr pRC( materials );
+		pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE, skyScale );
+	}
+
 #if DEFCFG_DEFERRED_SHADING == 1
 	if ( m_bGBufferPass )
 	{
@@ -3910,12 +3917,7 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 			}
 			bWroteSky3dZ = true;
 		}
-		// This state travels through the material queue with the water
-		// draws. A scaled sky camera sees the same sea as the main view.
-		{
-			CMatRenderContextPtr pRC( materials );
-			pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE, skyScale );
-		}
+
 		if ( bMaskSky3d )
 		{
 			// Pass A: depth-tested 3D skybox forward/translucent geometry — strictly behind main-world geometry ((stencil & 0x04) == 0)
@@ -4019,7 +4021,6 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 		{
 			CMatRenderContextPtr pRC( materials );
 			pRC->Flush( false );
-			pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE, 0.0f );
 		}
 
 		if ( bMaskSky3d )
@@ -4050,6 +4051,11 @@ void CSkyboxViewDeferred::DrawInternal( view_id_t iSkyBoxViewID, ITexture *pRend
 		DrawNoZBufferTranslucentRenderables();
 	}
 #endif
+
+	{
+		CMatRenderContextPtr pRC( materials );
+		pRC->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE, 0.0f );
+	}
 
 	if ( !m_bGBufferPass )
 	{

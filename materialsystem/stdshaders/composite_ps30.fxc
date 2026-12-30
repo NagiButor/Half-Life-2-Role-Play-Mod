@@ -22,6 +22,40 @@
 #include "hl2rpm_pom_fxc.h"
 #include "meridian_caustics_fxc.h"
 
+#if TRANSLUCENT && !REFLECTVIEW && PIXELFOGTYPE == 0
+// The light-table sampler is free outside the planar reflection pass.
+// Mirrored layout of WEATHER_POST at c128, above the reflection constants.
+#define MERIDIAN_SURFACE_AIR 1
+#include "hl2rpm_sky_fxc.h"
+sampler sSkyView : register( s3 );
+const float4 g_AirView : register( c128 ); // x = sky-camera scale, y = exempt from range fog
+const float4 g_vecFog           : register( c130 );
+const float4 g_vecFogColor      : register( c131 );
+const float4 g_vecSkyZenith     : register( c132 );
+const float4 g_vecSkyHorizon    : register( c133 );
+const float4 g_vecLightDir      : register( c134 );
+const float4 g_vecLightColor    : register( c135 );
+const float4 g_vecFlags         : register( c140 );
+const float4 g_vecFogPre        : register( c141 );
+const float4 g_vecAerialParams  : register( c146 );
+const float4 g_vecAerialCtrl    : register( c147 );
+const float4 g_Panorama : register( c161 );
+const float4 g_vecSkyAtmo0      : register( c148 );
+const float4 g_vecSkyAtmo1      : register( c149 );
+const float4 g_vecSkyAtmo2      : register( c150 );
+const float4 g_vecSkyAtmo3      : register( c151 );
+const float4 g_vecSkyAtmo4      : register( c152 );
+const float4 g_vecSkyAtmo5      : register( c153 );
+const float4 g_vecSkyAtmo6      : register( c154 );
+const float4 g_vecSkyAtmo7      : register( c155 );
+const float4 g_MapColor : register( c162 );
+const float4 g_MapSky : register( c163 );
+const float4 g_MapSpans : register( c164 );
+const float4 g_MapMix : register( c165 );
+#include "meridian_fog_fxc.h"
+#include "meridian_atmosphere_fxc.h"
+#endif
+
 sampler sAlbedo							: register( s0 );
 sampler sLightAccum						: register( s2 ); // SceneCopy (Linear FP16 HDR) when available
 sampler sMainDepth						: register( s11 );
@@ -362,8 +396,24 @@ PS_OUTPUT main( const PS_INPUT In )
 	}
 
 #if PIXELFOGTYPE == 0
-	const float fogAmt = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecOrigin, In.vWorldPos, 0 ) );
-	Out.vColor_0.xyz = lerp( Out.vColor_0.xyz, g_LinearFogColor, fogAmt * fogAmt );
+#if TRANSLUCENT && !REFLECTVIEW
+	[branch]
+	if ( g_AirView.x > 0.0f )
+	{
+		// Use the surface's own depth. Under a cable the depth texture
+		// contains the sky or a building, and sometimes the main world.
+		float3 toPoint = ( In.vWorldPos - g_vecOrigin ) * g_AirView.x;
+		float dist = length( toPoint );
+		float3 rd = toPoint / max( dist, 1e-3f );
+		float4 layer = MeridianAtmosphere( rd, dist, toPoint.z, true, 1.0f, g_AirView.y > 0.5f );
+		Out.vColor_0.rgb = Out.vColor_0.rgb * layer.a + layer.rgb;
+	}
+	else
+#endif
+	{
+		const float fogAmt = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecOrigin, In.vWorldPos, 0 ) );
+		Out.vColor_0.xyz = lerp( Out.vColor_0.xyz, g_LinearFogColor.rgb, fogAmt * fogAmt );
+	}
 #else
 	// Underwater refraction view: write sqrt(depth / 1024) to alpha + animated dual-layer caustics
 	const float flDepthUnder = saturate( ( g_vecFogParams.y - In.vWorldPos.z - 2.0f ) * ( 1.0f / 1024.0f ) );

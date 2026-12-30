@@ -2117,20 +2117,12 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	{
 		msg->SetInt( "$translucent", 1 );
 
-		// HL2RPM: the translucent top of the Citadel (Combine_Citadel001b, its cables): a blended
-		// model material falls back to VertexLitGeneric, lit by the light baked into the skybox -
-		// a bluish strip by day next to the deferred-lit opaque part, and the time-of-day scale
-		// of the forward materials turned it into a black band at night. Composited by the
-		// deferred model shader instead, it is lit like the sky behind it.
-		if ( pszMatname && V_stristr( pszMatname, "props_combine/" ) && V_stristr( pszMatname, "citadel" ) )
-			msg->SetInt( "$deferredtranslucent", 1 );
-		// HL2RPM: glass of models (the windshield of the APC, bottles, windows of vehicles): blended
-		// with a cubemap. The forward fallback lights it with the lighting baked into the map and
-		// mirrors the cubemap - the default one on a map without cubemaps: a white or greenish
-		// "fullbright" pane in the rain and at night. Composited by the deferred model shader it is
-		// lit by the light behind it and mirrors the light around it.
-		else if ( !bSelfillum && !V_stricmp( szNewShadername, "DEFERRED_MODEL" ) && msg->FindKey( "$envmap" )
-			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		// A studio mesh can mix opaque panels with an alpha fade, cables
+		// or glazing. Keep those surfaces on the same time-of-day light.
+		// Never turn additive sprites or HUD/decal materials into glass.
+		if ( !bSelfillum && !bDecal && !V_stricmp( szNewShadername, "DEFERRED_MODEL" )
+			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ )
+			&& ( msg->FindKey( "$envmap" ) || pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) ) )
 			msg->SetInt( "$deferredtranslucent", 1 );
 	}
 
@@ -2164,9 +2156,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) )
 		msg->SetInt( "$normalmapalphaenvmapmask", 1 );
 
-	// HL2RPM: $nofog was lost with the flags as well. The skybox Citadel's materials are
-	// $nofog (only its translucent top fades into the sky): the composite fogged the whole
-	// tower into a flat sky-colored silhouette.
+	// Preserve authored range fog separately from dynamic air scattering.
 	if ( pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) )
 	{
 		msg->SetInt( "$nofog", 1 );

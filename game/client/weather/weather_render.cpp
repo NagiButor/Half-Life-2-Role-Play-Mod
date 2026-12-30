@@ -2045,6 +2045,10 @@ bool WeatherRender_CanFusePostOpaque()
 {
 	if ( WeatherRender_UsesMapFog() )
 		return false;
+	// The reflection resolve has no spare sampler for a roof-height
+	// field. Near doorways use the dedicated pass on the same frame.
+	if ( DeferredGI_GetCameraSky() < 0.565f )
+		return false;
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys || !pSys->IsActive() )
 		return false;

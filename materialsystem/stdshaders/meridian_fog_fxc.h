@@ -3,6 +3,14 @@
 // overlapping fog models cannot brighten the same pixel twice.
 #ifndef MERIDIAN_FOG_FXC_H
 #define MERIDIAN_FOG_FXC_H
+// The scale has already been applied to dist. A close sky model
+// (bridge, hillside, etc.) must not inherit a 4000 HU minimum path.
+float MeridianAirDistance( float dist, bool sky )
+{
+	return sky ? min( dist, 4000.0f ) + 14000.0f *
+		( 1.0f - exp2( -max( dist - 4000.0f, 0.0f ) * ( 1.44269504f / 42000.0f ) ) ) : dist;
+}
+
 float4 MeridianRangeFog( float dist, bool sky )
 {
 	const float4 color = sky ? g_MapSky : g_MapColor;

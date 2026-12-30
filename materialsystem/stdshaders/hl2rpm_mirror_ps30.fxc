@@ -127,11 +127,7 @@ void EvalFusedWeatherFog( float3 vecWorldRay, float depth, bool bSkybox, float f
 
 	const float3 toPoint = vecWorldRay * depth;
 	const float dist = length( toPoint );
-	// Compress 16x 3D skybox depth smoothly beyond 4000u and cap downward height-fog blowup so distant mountain slopes
-	// stay crisp atmospheric silhouettes behind sky3d trees instead of washing out to 98.5% flat white sky!
-	const float dFog = bSkybox
-		? ( 4000.0f + 14000.0f * ( 1.0f - exp2( -max( dist - 4000.0f, 0.0f ) * ( 1.44269504f / 42000.0f ) ) ) )
-		: dist;
+	const float dFog = MeridianAirDistance( dist, bSkybox );
 	[branch]
 	if ( ( g_vecFog.x <= 0.001f && dFog <= g_vecAerialParams.z )
 		|| ( g_vecFog.x <= 0.20f && dFog <= min( 80.0f, g_vecAerialParams.z ) ) )
@@ -479,8 +475,9 @@ float4 main( const PS_INPUT In ) : COLOR
 			float3 skyFogCol;
 			float skyFogA;
 			EvalFusedWeatherFog( In.vecWorldRay, depth, true, 1.0f, skyFogCol, skyFogA );
-			const float4 layer = MeridianBlendFog( float4( skyFogCol * skyFogA, 1.0f - skyFogA ),
-				length( In.vecWorldRay ) * depth, true );
+			const float4 weather = float4( skyFogCol * skyFogA, 1.0f - skyFogA );
+			const float4 layer = IsGBufferRestricted( vecNormalCtrl.a ) ? weather :
+				MeridianBlendFog( weather, length( In.vecWorldRay ) * depth, true );
 			clip( ( 1.0f - layer.a ) - 1e-5f );
 			return layer;
 		}

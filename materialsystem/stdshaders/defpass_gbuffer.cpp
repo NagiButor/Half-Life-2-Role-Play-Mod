@@ -23,10 +23,6 @@ EXPOSE_SINGLE_INTERFACE_GLOBALVAR( CDeferredPoseMotion, IDeferredPoseMotion, DEF
 
 static CCommandBufferBuilder< CFixedCommandStorageBuffer< 2048 > > tmpBuf;
 
-// HL2RPM: see the skybox mark in DrawPassGBuffer
-static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0,
-	"1 = the 3D skybox looks up the sun's shadow maps like the map (they hold the map's casters, not the skybox's)" );
-
 // Set once by the client after validating the BSP lighting lumps.
 ConVar mat_hl2rpm_baked_active( "mat_hl2rpm_baked_active", "0", FCVAR_HIDDEN,
 	"Current level uses VRAD lightmaps and static prop lighting" );
@@ -731,7 +727,8 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 		vPos[3] = 0.0f;
 		const float flZScale = GetDeferredExt()->GetZScale();
 		const int iLocalBody = pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_LOCAL_BODY );
-		const bool bMark = flZScale > 1.5f && !r_deferred_skybox_sunshadow.GetBool();
+		const bool bMark = flZScale > 1.5f ||
+			pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE ) > 0.0f;
 		const bool bBody = !bMark && ( iLocalBody == 1 );
 		const bool bViewmodel = !bMark && ( iLocalBody == 2 );
 		const bool wrap = bModel && IS_FLAG_SET( MATERIAL_VAR_HALFLAMBERT ) && r_deferred_baked_wrap.GetBool();
@@ -787,7 +784,10 @@ void DrawPassGBuffer( const defParms_gBuffer &info, CBaseVSShader *pShader, IMat
 				bBody ? 1.0f : 0.0f,
 				( bIsDecal && r_deferred_overlay_debug.GetInt() ) ? (float)( r_deferred_overlay_debug.GetInt() + 1 ) :
 					( r_deferred_debug_lighting_only.GetBool() ? 1.0f : 0.0f ),
-				bIsDecal ? (float)bDecalUseAlpha : (float)noPuddle
+				// Roofs in the 3D sky cannot collect water. On that layer the
+				// coverage bit records exemption from the authored range fog.
+				bIsDecal ? (float)bDecalUseAlpha : bMark ?
+					( IS_FLAG_SET( MATERIAL_VAR_NOFOG ) ? 1.0f : 0.0f ) : (float)noPuddle
 			};
 			pShaderAPI->SetPixelShaderConstant( 3, flPassMarks, 1, true );
 		}

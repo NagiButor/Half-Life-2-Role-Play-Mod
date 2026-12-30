@@ -67,6 +67,9 @@ static ConVar r_deferred_baked_sky( "r_deferred_baked_sky", "0.85", 0,
 	"Preserve diffuse occlusion and colour from legacy VRAD when relighting outdoors", true, 0.0f, true, 1.0f );
 static ConVar r_deferred_baked_sun_filter( "r_deferred_baked_sun_filter", "1", 0,
 	"Separate bright direct sunlight from the fixed lamp term on legacy VRAD maps", true, 0.0f, true, 1.0f );
+// Selecting map shadow casters must never change the G-buffer layer.
+static ConVar r_deferred_skybox_sunshadow( "r_deferred_skybox_sunshadow", "0", 0,
+	"1 = the 3D skybox looks up the sun's shadow maps like the map (they hold the map's casters, not the skybox's)" );
 static ConVar r_deferred_window_bounce( "r_deferred_window_bounce", "1", 0,
 	"Diffuse skylight scattered from emissive daylight panes", true, 0.0f, true, 2.0f );
 static ConVar r_deferred_baked_debug( "r_deferred_baked_debug", "0", 0,
@@ -444,7 +447,8 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 1, ambh.Base(), 1, true );
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 2, MakeHalfAmbient( ambl, ambh ).Base(), 1, true );
 
-			float flCSMColorize[4] = { r_csm_color.GetBool() ? 1.0f : 0.0f, 0, 0, 0 };
+			float flCSMColorize[4] = { r_csm_color.GetBool() ? 1.0f : 0.0f,
+				r_deferred_skybox_sunshadow.GetBool() ? 1.0f : 0.0f, 0, 0 };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 3, flCSMColorize, 1, true );
 
 			// HL2RPM: moving cloud shadows

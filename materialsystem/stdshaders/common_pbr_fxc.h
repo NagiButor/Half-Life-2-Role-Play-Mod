@@ -31,6 +31,8 @@
 // and both sub-luxel bits remain available in material.b.
 #define GBUF_FLAG_VERTEX_LIT      16.0f
 #define GBUF_FLAG_SKYBOX3D        32.0f
+// In the 3D sky (no puddles, vertex bake or player), this bit
+// carries MATERIAL_VAR_NOFOG for the BSP range fog controller.
 #define GBUF_FLAG_NO_PUDDLE       64.0f
 
 // Opaque surfaces with a bake need both irradiance and a material colour.

@@ -63,7 +63,8 @@ const float4 g_vecHalfDims					: register( c90 ); // x=wHalf, y=hHalf, z=0.5/wFu
 const float3 g_light_diffuse				: register( c58 );
 const float3 g_light_ambient_high			: register( c59 );
 const float3 g_light_ambient_low_half		: register( c60 );
-const float g_flCSMColorize				: register( c61 );
+const float2 g_CascadeOptions : register( c61 ); // x debug tint, y sample map shadows on sky props
+#define g_flCSMColorize g_CascadeOptions.x
 
 // ---- HL2RPM weather: moving cloud shadows ----
 const float4 g_vecCloud0					: register( c62 );	// coverage, density, type, darkness
@@ -983,7 +984,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	int iShadingModel;
 	bool half_lambert, bBody, bSkybox;
 	UnpackGBufferMeta( n00.a, iShadingModel, half_lambert, bBody, bSkybox );
-	if ( bSkybox )
+	if ( bSkybox && g_CascadeOptions.y < 0.5f )
 	{
 		Out.vColor_0 = float4( 1.0f, cloudVis, 1.0f, 1.0f );
 		return Out;
@@ -1237,7 +1238,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float2 uvSnap = ( floor( In.vTexCoord * g_vecHalfDims.xy ) + 0.5f ) * g_vecProjAlpha.zw;
 		const float4 mSnap = tex2Dlod( sMaskTex, float4( saturate( uvSnap ), 0, 0 ) );
 		#if HAS_SHADOW
-		if ( !bSkybox && flDepth < DEPTH_RECONSTRUCTION_LIMIT )
+		if ( ( !bSkybox || g_CascadeOptions.y > 0.5f ) && flDepth < DEPTH_RECONSTRUCTION_LIMIT )
 		{
 			const float shadowMult = ( mSnap.r > 0.5f ) ? 1.0f : 0.0f;
 			const int csmCascadeIndex = ( mSnap.b > 0.94f ) ? -1 : (int)clamp( floor( mSnap.b * 4.0f ), 0.0f, 3.0f );
@@ -1375,7 +1376,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		const bool bDoShadowTest = ( ( sunVis * needsSun ) > 0.0f );
 	#endif
 		[branch]
-		if ( !bSkybox && flDepth < DEPTH_RECONSTRUCTION_LIMIT && bDoShadowTest )
+		if ( ( !bSkybox || g_CascadeOptions.y > 0.5f ) && flDepth < DEPTH_RECONSTRUCTION_LIMIT && bDoShadowTest )
 		{
 			const float3 worldPos = g_vecViewOrigin + ( bViewmodel ? normalize( In.vecWorldRay ) * 12.0f : vecRayPos );
 
@@ -2143,6 +2144,19 @@ PS_OUTPUT main( const PS_INPUT In )
 
 	const float3 vecEmissive = flAlbedo * flEmissive;
 
+	// A sun glint on kilometre-scale scenery must not turn a coarse
+	// silhouette into a light source. Compress just the directional
+	// specular peak against local reflected light, before bloom and
+	// atmospheric scattering. Sky, viewmodel and world exposure stay put.
+	[branch]
+	if ( bSkybox )
+	{
+		const float3 Y = float3( 0.2126f, 0.7152f, 0.0722f );
+		const float d = flDepth * length( In.vecWorldRay );
+		const float limit = 0.0001f + 1.65f * max( dot( directDiffuse + ambDiffuse + ambSpec, Y ), 0.0f );
+		const float peak = max( dot( directSpec, Y ), 0.0f );
+		directSpec *= limit * rcp( limit + smoothstep( 4096.0f, 32768.0f, d ) * peak );
+	}
 	float3 finalColor = directDiffuse + ambDiffuse + directSpec + ambSpec + vecEmissive;
 #if DEBUG_MODE
 	if ( g_vecPBRWet.w > 0.5f )

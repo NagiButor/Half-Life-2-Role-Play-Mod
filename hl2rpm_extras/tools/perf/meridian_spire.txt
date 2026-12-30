@@ -1,0 +1,17 @@
+# d1_trainstation_02, FOV 76, 16:9. Renders off, fused and restored states in sequence.
+# The elevated probe isolates the material boundary. The canopy and plaza cameras are pedestrian views.
+|sv_cheats 1; cl_drawhud 0; r_drawviewmodel 0; cl_showfps 0; mat_vsync 0; fps_max 0; jpeg_quality 99; r_hl2rpm_gpuprof 0; noclip; notarget; god; sv_weather_auto 0; sv_timecycle_set_speed 0; r_weather_cloud_wind_scale 0; cl_weather_cloud_phase 0 0 0; r_weather_rain 0; cl_weather_set_wetness 0 0; r_weather_fog 1; r_deferred_skyvis 1; r_weather_fog_fused 0; r_deferred_map_fog 1; mat_info; sv_weather clear 0; sv_timecycle_set_time 13; setpos -2400 -4700 840; setang -37 7 0
+shot|setpos -2400 -4700 840; setang -37 7 0; echo BENCH_key
+shot|setpos -2400 -4700 840; setang -37 7 0; sv_weather rain 0; echo BENCH_rain
+shot|setpos -2400 -4700 840; setang -37 7 0; sv_weather fog 0; echo BENCH_mist
+shot|setpos -2400 -4700 840; setang -37 7 0; r_weather_fog_fused 1; echo BENCH_fused
+shot|setpos -2400 -4700 840; setang -37 7 0; r_weather_fog_fused 0; sv_weather clear 0; sv_timecycle_set_time 23; echo BENCH_night
+shot|setpos -3040 -2335 65; setang -17 5 0; sv_weather fog 0; sv_timecycle_set_time 13; echo BENCH_facade
+shot|setpos -3040 -2335 65; setang -17 5 0; r_weather_fog 0; echo BENCH_noair
+shot|setpos -3040 -2335 65; setang -17 5 0; sv_weather rain 0; r_weather_fog 1; echo BENCH_porch
+shot|setpos -3040 -2335 65; setang -31 5 0; echo BENCH_street
+shot|setpos -2430 -2595 1; setang -32 5 0; sv_weather clear 0; echo BENCH_crossing
+shot|setpos -2302 -4798 229; setang -20 7 0; echo BENCH_pane
+shot|setpos -4112 -846 64; setang 8 4 0; sv_weather fog 0; echo BENCH_inside
+shot|setpos -4112 -846 64; setang 8 4 0; r_weather_fog 0; echo BENCH_insidebare
+shot|setpos -2400 -4700 840; setang -37 7 0; sv_weather clear 0; r_weather_fog 1; cl_weather_set_wetness 0 0; echo BENCH_return
