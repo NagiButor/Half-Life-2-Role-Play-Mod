@@ -27,6 +27,7 @@ SURFACES = {
     "bottle_glass": ("models/props_junk/glassbottle01a", "glass"),
     "pressed_tin": ("models/props_junk/popcan02a", "metal"),
     "mandate": ("props/paperposter003a", "paper"),
+    "menders": ("models/city27/west_menders", "paper"),
     "rose_plaster": ("plaster/plasterwall036a", "plaster"),
     "limewash": ("plaster/plasterwall003b", "plaster"),
     "bath_glass": ("glass/glasswindow032a", "glass"),
@@ -132,6 +133,9 @@ PROFILES = {
     "gantry_frost": ("wood", (312, 709), False),
     "gantry_blind": ("wood", (418, 842), False),
     "gantry_door": ("wood", (340, 724), False),
+    "gantry_hooks": ("wood", (180, 457), False),
+    "gantry_letters": ("metal", (190, 423), False),
+    "gantry_copy": ("paper", (210, 400), False),
     "gantry_verandah": ("metal", (461, 1024), False),
     "gantry_flight": ("metal", (385, 833), False),
     "gantry_long": ("metal", (431, 903), False),
@@ -189,11 +193,11 @@ def files(keys):
     woodwork = (*frames,"keeper_eaves")
     exclusive = {"mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
                  "roll_iron": ("quarry_span",),
-                 "well_blue": ("water_pillar","water_handle","water_cistern"),
+                 "well_blue": ("water_pillar","water_handle","water_cistern","gantry_letters"),
                  "casein": ("gantry_light","gantry_single","gantry_paired",
-                            "gantry_frost","gantry_blind","gantry_door"),
+                            "gantry_frost","gantry_blind","gantry_door","gantry_letters","gantry_copy"),
                  "linden": ("gantry_blind","gantry_door"),
-                 "mandate": ("quay_order",),
+                 "mandate": ("quay_order",), "menders": ("gantry_copy","gantry_hooks"),
                  "ticking": ("drying_cot","drying_towels"),
                  "homespun": ("drying_cot","drying_towels"),
                  "workcoat": ("drying_jacket",),
@@ -209,7 +213,7 @@ def files(keys):
                  "rill": ("water_jet",),
                  "sleeper": ("seed_frame","quarry_roof",*woodwork),
                  "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",
-                             "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light",*woodwork),
+                             "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
                  "newsprint": ("sorting_frame", "field_tray", "register_case", "keeper_exchange"),
@@ -221,6 +225,8 @@ def files(keys):
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):
             yield "materials/" + PREFIX + name + ".vmt"
+            if name == "menders":
+                yield "materials/" + PREFIX + name + ".vtf"
 
 
 def wrappers(game):
@@ -434,6 +440,10 @@ def build(folder, game, bindir, env, keys):
         raise RuntimeError(log.read_text(errors="replace")[-1700:])
     report = json.loads((folder/"cutlist.json").read_bytes())
     wrappers(game)
+    if "gantry_copy" in keys or "gantry_hooks" in keys:
+        from signshop import alterations_cards, np, write_vtf
+        sheets = np.array(alterations_cards().convert("RGBA"))
+        write_vtf(str(game / ("materials/"+PREFIX+"menders.vtf")), sheets, 0x10, False)
     for key in keys:
         if not report[key][0] > report[key][1] > report[key][2] > 0:
             raise ValueError(f"Check triangle counts for {key}")

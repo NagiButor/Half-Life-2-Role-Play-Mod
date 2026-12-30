@@ -165,9 +165,8 @@ def fanlight(m):
     glass=m.brush((-66,-19,246),(42,-18,275),
                   sides(ND,north=Surface("glass/glasswindowbreak070a",.18,.18)))
     m.entity("func_brush",children=[glass],solidity=2,spawnflags=2)
-    # The sill has worn away across the middle. A flush strip on the
-    # gallery side still covers the joint in the terrazzo.
-    t((-66,-20,160),(42,-9,160.53),STEEL)
+    # Keep the stoneware continuous under the arch. A raised metal
+    # strip obstructs a standing hull stepping up under the low header.
     m.finish()
 
 

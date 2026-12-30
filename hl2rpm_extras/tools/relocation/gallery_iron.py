@@ -499,3 +499,99 @@ def gantry_verandah(m):
         if k<2:
             path = [(x,-3-46*(i/n),-34+20*(1-(1-i/n)**2)) for i in range(n+1)]
             m.sweep(path,rect(3.15,3.04),X,METAL)
+
+
+def gantry_letters(m):
+    """Pressed metal returns box. Slot under the rain hood, lower
+    inspection door on two knuckles. Fitted to the wall at Y=0.
+    """
+    m.section("works return")
+    # A rolled reveal on three sides and a single fall to the hood.
+    m.box((0, -2.71, 0), (16.44, 5.5, 21.2), BLUE, .73)
+    m.beam((0, -.45, 12.32), (0, -7.61, 10.14), 18.42, .56, X, PLATE, .13)
+    m.box((0, -7.51, 9.72), (18.42, .45, .9), PLATE)
+    m.box((0, -.78, 11.34), (16.53, 1.41, 2.26), PLATE)
+    m.box((0, -5.66, -2.43), (15.23, .56, 14.52), "well_blue", .21)
+    # The intake sits back from the projecting cover.
+    m.box((0, -5.67, 6.51), (12.39, .52, 2.32), METAL)
+    m.beam((-6.72, -6.28, 7.78), (6.72, -6.28, 7.78), 1.97, .5, Y, PLATE)
+    if m.lod == 2:
+        return
+    m.section("piano hinge")
+    for z in (-8.56, 1.91):
+        m.round((-7.49, -5.96, z), (-7.49, -5.96, z+1.73), .5, X, PLATE, 7)
+    m.round((5.59, -5.89, -2), (5.59, -6.52, -2), 1.05, X, PLATE, 10)
+    if not m.lod:
+        m.round((5.59, -6.43, -2), (5.59, -6.72, -2), .66, X, METAL, 8)
+        m.box((5.57, -6.72, -2), (.19, .13, .97), PLATE)
+        for x in (-6.25, 6.25):
+            m.round((x, -5.92, -8.37), (x, -6.16, -8.37), .29, X, PLATE, 6)
+    # Old tenant card behind rolled zinc. The tenant names have been
+    # painted out, leaving the blue civilian collection stripe.
+    m.box((-.62, -6.07, 1.91), (9.86, .42, 3.12), PLATE, .12)
+    m.box((-.62, -6.29, 1.91), (8.73, .19, 2.18), CASE)
+    m.box((-4.11, -6.41, 1.91), (1.52, .12, 2.12), BLUE)
+
+
+def gantry_hooks(m):
+    """Board at the menders' door. A work card, the shears, a spare
+    peg for a counterfoil. The card itself is the stock lab clipboard.
+    """
+    m.section("hooks")
+    m.box((0, -.97, -1.37), (43.12, 2, 21.86), PAINT, .41)
+    m.box((0, -2.24, 8.55), (44.1, 4.52, 1.86), OAK, .37)
+    for x in (-13.5, 0, 13.5):
+        m.round((x, -1.86, 5.66), (x, -4.18, 5.66), .37, X, METAL, 7)
+        if m.lod < 2:
+            m.round((x, -4.09, 5.66), (x, -4.16, 6.7), .39, X, METAL, 7)
+    card(m, -13.5, -3.28, 5.66, copy=False)
+    # Spring clip over the top of the work sheet. Lift this tongue
+    # to find the sketch of the catch in the absence of the day worker.
+    if m.lod < 2:
+        m.box((-13.5, -3.39, 5.39), (5.38, .61, 1.56), PLATE, .14)
+        m.round((-16.62, -3.56, 6.11), (-10.38, -3.56, 6.11), .38, Y, METAL, 7)
+    if m.lod == 2:
+        return
+    m.section("tailor shears")
+    # Two handles, offset blades passing at a pin. Scissors hang on
+    # the middle peg, below the drip and clear of either paper.
+    for side in (-1, 1):
+        y = -2.93 + side*.258
+        x = 1.59 + 1.85*side
+        n = 16 if not m.lod else 9
+        ring = [(x+1.76*cos(2*pi*i/n), y, 3.95+1.98*sin(2*pi*i/n))
+                for i in range(n)]
+        m.sweep(ring,rect(.53,.51),Y,METAL,closed=True)
+        m.beam((x, y, 2.06), (1.59, y, .24), .48, .73, Y, METAL, .11)
+        m.beam((1.59, y, .24), (1.59-1.41*side, y, -8.49),
+               .47, .88, Y, PLATE, .09)
+    m.round((1.59, -2.2, .24), (1.59, -3.7, .24), .51, X, METAL, 7)
+    if not m.lod:
+        for x in (-19.62, 19.62):
+            for z in (6.23, -10.11):
+                m.round((x, -1.88, z), (x, -2.25, z), .38, X, PLATE, 6)
+
+
+def gantry_copy(m):
+    """A copy hung by the punched edge, with the free corner curling
+    forward. Local zero is the hook, not the centre of the paper.
+    """
+    card(m, 0, 0, 0, copy=True)
+
+
+def card(m, cx, cy, cz, *, copy):
+    m.section("counterfoil" if copy else "shifts")
+    n = (9, 5, 2)[m.lod]
+    rows = []
+    for i in range(n+1):
+        t = i/n
+        y = .21-.48*sin(pi*t)-1.1*t**5
+        z = .75-14.92*t
+        rows.append([Vector((cx+x-.52*t, cy+y+d, cz+z+.024*x)) for x,d in
+                     ((-4.81,-.063),(-4.81,.063),(4.81,.063),(4.81,-.063))])
+    j = len(m.charts)
+    m.skin(rows, CASE)
+    for i in range(n):
+        a,b = .02+.96*i/n,.02+.96*(i+1)/n
+        u = .506 if copy else .006
+        m.charts[j+4*i+3] = ("menders",[(u+.488,a),(u,a),(u,b),(u+.488,b)])

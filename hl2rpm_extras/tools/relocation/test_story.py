@@ -11,6 +11,7 @@ import rail_sock
 import story as west
 import other_rail as rail
 from cast import BEATS, CAST, LANG, PA, TAKES, take_id
+from seam_allowance import AGNES, MARTA
 from dlgedit import audio, logic, model, validate
 
 
@@ -576,7 +577,7 @@ class Transfer(CampaignCase):
         self.assertTrue(self.fire("ls_lock"))
         self.assertFalse(self.fire("ls_reply"))
         self.assertFalse(self.fire("ls_evacuated"))
-        common = {west.HANA, west.OSKAR, west.ROSA}
+        common = {west.HANA, west.OSKAR, west.ROSA, AGNES, MARTA}
         self.assertEqual(self.landing_at_door(), common | {west.CONSTABLE})
         self.s.map = west.SQUARE
         self.choose(west.LEV, 0, 25)
@@ -612,7 +613,7 @@ class Transfer(CampaignCase):
             if alarm:
                 self.s.flags.update(("sq_alarm", "ls_gone"))
             self.assertFalse(self.fire("ls_evacuated"))
-            self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, west.ROSA})
+            self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, west.ROSA, AGNES, MARTA})
             self.assertNotIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
             self.assertNotIn(35, [o.next for o in self.replies(west.LEV, 0)])
 
@@ -629,7 +630,8 @@ class Transfer(CampaignCase):
         self.assertNotIn(34, [o.next for o in self.replies(west.LEV, 0)])
         self.s.map = west.LANDING
         self.assertIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
-        self.assertEqual(self.landing_at_door(), {west.HANA, west.OSKAR, west.ROSA, "ls_letter"})
+        self.assertEqual(self.landing_at_door(),
+                         {west.HANA, west.OSKAR, west.ROSA, AGNES, MARTA, "ls_letter"})
         self.assertTrue(self.fire("ls_evacuated"))
         self.s.map = west.SQUARE
         self.choose(west.LEV, 0, 35)

@@ -460,6 +460,61 @@ PATINA = (39, 77, 69)
 IVORY = (218, 207, 169)
 
 
+def alterations_cards():
+    """Two sheets hanging either side of the shears. The public rota
+    and the clerk's carbon are different halves of one 512px atlas.
+    """
+    sheets = Image.new("RGB", (512, 512))
+    ink = (42, 43, 53)
+    purple = (65, 54, 85)
+    for copy in (False, True):
+        paper = Image.new("RGB", (256,512), (183,181,171) if copy else (201,194,160))
+        dr = ImageDraw.Draw(paper)
+        def type_at(box, words, colour=ink):
+            inscription(paper, box, words, colour, family="courbd.ttf")
+        dr.ellipse((120,17,136,33), fill=(94,78,61))
+        dr.ellipse((121,19,135,33), fill=(51,50,46))
+        type_at((22,44,157,64), "MARKET POST" if copy else "STAIR   C")
+        type_at((186,44,234,64), "27 W")
+        dr.line((18,79,237,79),ink,4)
+        if copy:
+            inscription(paper,(20,94,232,130),"ISSUE",purple,gap=32)
+            type_at((22,161,73,180),"NO.")
+            type_at((98,143,229,189),"114",purple)
+            dr.line((18,208,236,208), purple, 2)
+            type_at((24,229,207,249),"OCCUPANCY",purple)
+            type_at((24,267,221,288),"CONFIRMED",purple)
+            dr.line((19,307,236,307),purple,2)
+            type_at((24,330,225,354),"1   PARCEL",purple)
+            # The clerk's double impression crossing the signature.
+            dr.ellipse((34,362,139,465),outline=RED,width=4)
+            dr.arc((40,369,144,465),201,472,RED,2)
+            type_at((56,393,116,435),"CP",RED)
+            dr.line([(155,441),(183,379),(180,421),(211,377),(199,429),(228,415)],
+                    purple,4,joint="curve")
+            type_at((159,464,227,478),"COPY")
+        else:
+            inscription(paper,(20,94,235,133),"WORK",gap=56,ink=BLUE)
+            for y, shift, when, name in ((155,"DAY","05.30","AGNES"),(268,"NIGHT","17.30","MARTA")):
+                dr.line((19,y,236,y),ink,2)
+                type_at((24,y+14,96,y+33),shift)
+                type_at((158,y+14,229,y+33),when)
+                type_at((25,y+52,221,y+91),name,BLUE)
+            dr.line((19,383,236,383),ink,2)
+            type_at((24,396,216,413),"RETURNS BOX")
+            type_at((35,425,143,470),"114",RED)
+            dr.arc((18,414,157,488),155,502,RED,width=3)
+        raster = np.asarray(paper, dtype=np.float32)
+        raster[251:255] *= .83
+        raster[255:258] *= 1.08
+        rng = np.random.default_rng(114+int(copy))
+        raster += rng.normal(0,4.7,(512,256,1))
+        raster *= np.interp(np.arange(512), [0,37,349,473,511],
+                            [.87,1,.99,.95,.8])[:,None,None]
+        sheets.paste(Image.fromarray(np.clip(raster,0,255).astype(np.uint8)), (256*int(copy),0))
+    return sheets
+
+
 def vacancy_return():
     """The kitchen has pinned up its carbon, not another enamel sign.
 

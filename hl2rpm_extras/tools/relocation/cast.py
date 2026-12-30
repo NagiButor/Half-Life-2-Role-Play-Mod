@@ -18,6 +18,7 @@ from story import (HERE, IVO, MIRA, WARD, ZORA, LEV, BELA, JUDIT, VIKTOR, ANDOR,
 from other_rail import ILKA, PALI, POST
 from between_blows import EDA, FERENC
 from second_draw import LAJOS, METER
+from seam_allowance import AGNES, MARTA
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -28,7 +29,8 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         KAREL: "karel", TIBOR: "tibor", ROSA: "rosa", LIDA: "lida", BARTA: "barta",
         JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
         SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
-        EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter"}
+        EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter",
+        AGNES: "agnes", MARTA: "marta"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
 LANG = "english"
 MASKED = ("ward","detail","market","meter")

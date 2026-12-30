@@ -1,4 +1,56 @@
 {
+  "agnes_000": {
+    "pcm": "5cb558b5a324072a",
+    "text": "Hold that up to the light. See those little holes? That's where the old number was."
+  },
+  "agnes_001": {
+    "pcm": "cfb12202eabae200",
+    "text": "A train comes in. We cut the tabs off, empty the pockets and sew them shut."
+  },
+  "agnes_002": {
+    "pcm": "e36e51e9f873bb9d",
+    "text": "I wrote that. Marta was supposed to send the stamp back. She sent the whole page. Squeeze the ends of the slot, you'll see."
+  },
+  "agnes_010": {
+    "pcm": "5ce742d5494c02f6",
+    "text": "You want the name on the night shift, by the shears."
+  },
+  "agnes_011": {
+    "pcm": "fea288b61d9d31ad",
+    "text": "Other green door. Put your thumbs at either end of the slot and press together."
+  },
+  "agnes_014": {
+    "pcm": "dc4ee0cc60f9cea3",
+    "text": "A parcel? She said the canteen let her take the ends home."
+  },
+  "agnes_015": {
+    "pcm": "01c08cb9b229d680",
+    "text": "We used to leave notes under the clip. That's how she showed me the catch."
+  },
+  "agnes_016": {
+    "pcm": "1fd0848847e51471",
+    "text": "I'll keep it out of the post. Do the same for me. Fold your receipt on the brass edge of the boxes at the kiosk. Leave the names inside."
+  },
+  "agnes_017": {
+    "pcm": "2de4d077551d1687",
+    "text": "I keep looking up when I hear somebody coming along the boards."
+  },
+  "agnes_018": {
+    "pcm": "38777cb219de82db",
+    "text": "I've had three people come up here and ask me to read it to them."
+  },
+  "agnes_019": {
+    "pcm": "567389868dfd81a3",
+    "text": "There hasn't been any bread to take home since you came."
+  },
+  "agnes_020": {
+    "pcm": "1bcd1ee1d91ff87f",
+    "text": "I have it somewhere safe."
+  },
+  "agnes_999": {
+    "pcm": "394103a0a8cdf7bf",
+    "text": "Mind the points."
+  },
   "andor_000": {
     "pcm": "df3716f3f664ff0e",
     "text": "If that's your train, you're standing on the wrong side. This one's for the gasworks."
@@ -1011,6 +1063,14 @@
     "pcm": "dddc8b59e8da2e20",
     "text": "Across the canal. Stair C. Follow the noise of the dryers."
   },
+  "lev_040": {
+    "pcm": "b33fed0b430977f3",
+    "text": "Give it here. I'll get word to the people on the list before the next collection."
+  },
+  "lev_041": {
+    "pcm": "e099b95ad67d1714",
+    "text": "If you need somewhere else to sleep tonight, try the side door."
+  },
   "lev_999": {
     "pcm": "e6367221358c0e72",
     "text": "Any word?"
@@ -1166,6 +1226,74 @@
   "market_999": {
     "pcm": "defee1a3efedebd5",
     "text": "Citizen."
+  },
+  "marta_000": {
+    "pcm": "272c27101b6dd8dd",
+    "text": "Oh, I know what you're going to ask. No, he doesn't get his own coat back."
+  },
+  "marta_001": {
+    "pcm": "7024a4f12f946f88",
+    "text": "One coat between us. There's a comb in the lining. Whoever finds it gets to use it first."
+  },
+  "marta_010": {
+    "pcm": "269a10f65643d119",
+    "text": "They asked if she still lived there. I said yes. Would you have said no?"
+  },
+  "marta_011": {
+    "pcm": "f2dcbdde5c9e8e87",
+    "text": "It's by the other green door. Squeeze both ends of the slot. Go on, have a look."
+  },
+  "marta_012": {
+    "pcm": "7a6be4feea43c75c",
+    "text": "Two days we had nothing. I told them what they wanted. And when they came up the stairs I didn't make a sound."
+  },
+  "marta_013": {
+    "pcm": "b0df457a3036e64e",
+    "text": "The kiosk has brass boxes. Fold the page over the edge. Hide the names in the one without a number. Just send back the stamp."
+  },
+  "marta_014": {
+    "pcm": "de1401d9054d188a",
+    "text": "Here. Try not to drop any."
+  },
+  "marta_015": {
+    "pcm": "13f1e650a57bec38",
+    "text": "It's still there. People cross to the other side when they see me coming."
+  },
+  "marta_016": {
+    "pcm": "cb8b4233aad2c1be",
+    "text": "You've had your share."
+  },
+  "marta_017": {
+    "pcm": "68a6348abaea9fe1",
+    "text": "Keep the pins. We save the straight ones."
+  },
+  "marta_018": {
+    "pcm": "54d3f9073e930212",
+    "text": "Bend them too far and they'll snap."
+  },
+  "marta_019": {
+    "pcm": "fb45d629cb08933a",
+    "text": "Did it work? With the boxes, I mean."
+  },
+  "marta_020": {
+    "pcm": "9a6380913a9ab438",
+    "text": "She hasn't asked me where the food came from. She used to ask every night."
+  },
+  "marta_021": {
+    "pcm": "e8129127ec3d54f6",
+    "text": "I heard. I still leave the comb in the lining."
+  },
+  "marta_022": {
+    "pcm": "48ec91777bf8cb09",
+    "text": "They stopped putting the extra one in."
+  },
+  "marta_023": {
+    "pcm": "c425d36b236e8873",
+    "text": "I wish I'd told her myself."
+  },
+  "marta_999": {
+    "pcm": "e0dcf9dbf54886ce",
+    "text": "What is it?"
   },
   "meter_000": {
     "pcm": "d6783a0c49884bca",

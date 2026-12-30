@@ -276,6 +276,33 @@ def joinery(m):
              children=[m.brush((848, -34, 210), (860, -26, 226), ND)])
     m.finish()
 
+def returns(m):
+    """Two doors under the long gallery. Old menders' tally board to
+    the west, the district's enamel return box on the east flat.
+    The wall and the doors themselves remain solid and unbroken.
+    """
+    for key, model, x, z, w, h, depth in (
+            ("board", "hooks", -242, 222, 22, 13, 6),
+            ("box", "letters", 581, 213, 10, 13, 9)):
+        m.prop(path("gantry_"+model), (x, -843.95, z), 180, solid=0)
+        # Each clerk changed a bulb independently. The older warm fitting
+        # lights the shears. The returns box is used after dark. Keep both
+        # close to the paper, below the balcony braces and off the glass.
+        m.prop(CITY+"light_cagelight02_on", (x, -843.96, 261), 90, solid=0)
+        m.lamp((x, -822, 251), WARM if key == "board" else NEUTRAL, 33, 160)
+        front = -844+depth
+        m.entity("func_button", (x, front-1, z), targetname="hm_"+key,
+                 wait=.85, spawnflags=1025, sounds=0, speed=6,
+                 children=[m.brush((x-w, front-2, z-h), (x+w, front, z+h), ND)],
+                 events=[out("OnPressed","hm_"+key+"_sound","PlaySound")])
+        sound = "wood/wood_box_impact_soft2" if key == "board" else "metal/metal_box_impact_soft1"
+        m.entity("ambient_generic", (x, front+2, z), targetname="hm_"+key+"_sound",
+                 message="physics/"+sound+".wav", health=6, pitch=115 if key=="board" else 134,
+                 pitchstart=115 if key=="board" else 134, radius=240, spawnflags=16 | 32)
+    fixed(m, path("gantry_copy"), (-255.5,-840.64,227.66), 180, solid=0,
+          name="hm_copy", StartDisabled=1, DisableBoneFollowers=1, disableshadows=1)
+
+
 def commons(m):
     t = m.trim
     for x0, y0, x1, y1 in ((-126, -594, 57, -585), (-126, -438, 57, -429),
@@ -845,6 +872,13 @@ def routes(m):
                     (905, -341, 18), (905, -433, 72), (905, -532, 120),
                     (905, -609, 160)):
         m.node(x, y, h+6)
+    # There was a single shared link through the 108 HU opening. When
+    # both shifts met, a temporary obstruction sent one of them down to
+    # the yard and back up the opposite flight. Allow a clear line either
+    # side of the fanlight centre, well inside the two jamb clips.
+    for x in (-38, 14):
+        for y in (-62, 44):
+            m.node(x, y, UP+6)
     # Keep a straight link either side of the door. Door state is
     # checked at run time. Angled traces cut the jamb and can leave
     # the whole room disconnected.
@@ -860,6 +894,7 @@ def landing_c():
     court(m)
     flights(m)
     joinery(m)
+    returns(m)
     commons(m)
     lodge(m)
     canteen(m)

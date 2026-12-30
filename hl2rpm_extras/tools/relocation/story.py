@@ -106,8 +106,8 @@ def carrying(item, yes=True):
     return dict(type="item", item=item, op=">=" if yes else "==", value=int(yes))
 
 
-def give(item):
-    return action("give", item=item, count=1)
+def give(item, count=1):
+    return action("give", item=item, count=count)
 
 
 def take(item):
@@ -711,17 +711,19 @@ def loose_page(p, in_hand):
     event(p, "sq_lip", "use", journal("Old brass boxes. The lip is worn sharp along one edge."),
           needs=[carrying(BOOK, False), is_set("sq_torn", False), is_set("sq_paid", False)], **at)
     event(p, "sq_match", "use", journal("[Intelligence 6] A scrap of chalk on the edge. You need a matching receipt."),
-          needs=[*in_hand, carrying(COUNTERFOIL, False), action("stat", name="int", op="<", value=6)],
+          needs=[*in_hand, carrying(COUNTERFOIL, False), is_set("hm_edge", False),
+                 action("stat", name="int", op="<", value=6)],
           once=False, **at)
     event(p, "sq_split", "confirm_use", take(BOOK), give(RECEIPT), flag("sq_found"),
           flag("sq_checked"), flag("sq_torn"), flag("sq_self_cut"),
           journal("Only the stamped receipt goes back. The addresses are in the unclaimed mail."),
-          needs=[*in_hand, {**carrying(COUNTERFOIL), "or": True},
+          needs=[*in_hand, {**carrying(COUNTERFOIL), "or": True}, {**is_set("hm_edge"), "or": True},
                  action("stat", name="int", op=">=", value=6)],
           prompt="Tear off the names and slip them into the unclaimed mail?", **at)
 
 
 def newsagent(p):
+    from seam_allowance import kiosk_option, kiosk_warning
     # Lockpicking gives physical access only. Losing permission to stay
     # must not slam the door on a player already inside.
     guest = [is_set("sq_cot"), is_set("attacked."+LEV, False),
@@ -778,7 +780,7 @@ def newsagent(p):
                    choice("Who are you waiting for?", 13, needs=[*fresh, is_set("sq_arrived", False),
                                                                  is_set("ws_mira_held", False)]),
                    choice("I'm sorry. It's about Mira.", 15, needs=[is_set("sq_lost"), is_set("sq_grief", False)]),
-                   show(),
+                   show(), kiosk_option(),
                    choice("Bela took the receipt.", 26, needs=[is_set("sq_spared"), is_set("sq_thanked", False)]),
                    choice("I gave the whole book to Bela.", 25, needs=[*warn, is_set("ls_bluff", False)]),
                    choice("I gave them Malin's name.", 32, needs=[is_set("ls_confirm"), is_set("ls_admitted", False)]),
@@ -837,6 +839,8 @@ def newsagent(p):
               line(38, "They've got the page with my handwriting. Who do you suppose picks up the mail here now?",
                    choice("Where can I find her?", 39), choice("I'll keep it.")),
               line(39, "Across the canal. Stair C. Follow the noise of the dryers."),
+              kiosk_warning(),
+              line(41, "If you need somewhere else to sleep tonight, try the side door."),
           ], "Any word?")
     seller.actor.vendor = dict(list="rpm_ration:2;rpm_water:2", money=8, markup=1.5, pays=.5,
                                restock_hours=48, currency="rpm_credits")
@@ -1970,6 +1974,8 @@ def make_project(game, *, create=True):
     relay_repair(p)
     from second_draw import second_draw
     second_draw(p)
+    from seam_allowance import seam_allowance
+    seam_allowance(p)
     cold_tap(p)
     mechanic(p)
     morning_run(p)

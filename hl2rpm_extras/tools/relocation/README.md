@@ -12,7 +12,9 @@ for the Platform Four timetable, the wash house and the three outcomes.
 and the pumps at Canal Nine. [Between Blows](between-blows.md) runs
 from the road back to Stair C. [One per Address](one-per-address.md)
 follows an unregistered household and the water cart across the bridge.
-The export has 29 actors, 14 quests and 432 English dialogue scenes.
+[Seam Allowance](seam-allowance.md) links the two menders on Stair C
+to the housing register. The export has 31 actors, 15 quests and
+464 English dialogue scenes.
 
 ## Local build
 
@@ -462,6 +464,14 @@ simulate an arrival but the game must verify the route and clearance.
   Compare the line across the courtyard and the two racks in the washroom
   after the officer takes the bridge. Check Oskar's reply before and
   after killing the officer. See [the route notes](one-per-address.md).
+
+### Seam Allowance
+
+* Watch the clerks trade places at 17.30. Collect order 114 at the blue
+  returns box. Compare what happens to the clerk, the board and your
+  standing with the tenants when you pin it up or keep it quiet.
+* Repeat without either clerk and try the clip beneath the card. See
+  [Seam Allowance](seam-allowance.md) for the five decisions and checks.
 
 ### Cold Tap
 
