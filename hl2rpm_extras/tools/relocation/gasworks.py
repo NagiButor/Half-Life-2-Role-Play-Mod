@@ -17,6 +17,7 @@ from architecture import (District, BLACK, CLIP, ND, NPC_CLIP, SKY, Surface,
                           TRIGGER, fit, fitted_panel, out, sides)
 from civic import INVISIBLE, enamel, rail, stairs
 from doorways import portal
+from freight_fields import freight_fields
 from pump import main as pipe
 from railway import (BALLAST, BASE, BRICK, CONC, CURB, GRANITE, IRON, NAVY,
                      NEUTRAL, POST, RAIL, SLABS, STEEL, TIMBER, TRIM,
@@ -104,30 +105,29 @@ def sky(m):
     # The near city is part of the BSP. Distant stacks are full models
     # authored at 1:16, with their own sealed, inexpensive VIS cluster.
     b = m.structural
-    b((W-24, S-24, 1496), (E+24, N+24, 1520), SKY, 64)
-    for a, c in ((W-24, W), (E, E+24)):
-        b((a, S-24, -128), (c, N+24, 1496), SKY, 64)
+    b((W-24, S-24, 1496), (E, N+24, 1520), SKY, 64)
+    b((W-24, S-24, -128), (W, N+24, 1496), SKY, 64)
     for a, c in ((S-24, S), (N, N+24)):
         b((W, a, -128), (E, c, 1496), SKY, 64)
     sx, sy, sz = 4224, 0, -1664
     def p(x, y, z):
         return sx+x, sy+y, sz+z
     for a, c in ((-56, -48), (308, 316)):
-        b(p(-708, -708, a), p(708, 708, c), SKY, 64)
-    for a, c in ((-708, -700), (700, 708)):
-        b(p(a, -708, -48), p(c, 708, 308), SKY, 64)
-        b(p(-700, a, -48), p(700, c, 308), SKY, 64)
+        b(p(-1152, -1152, a), p(1152, 1152, c), SKY, 64)
+    for a, c in ((-1152, -1144), (1144, 1152)):
+        b(p(a, -1152, -48), p(c, 1152, 308), SKY, 64)
+        b(p(-1144, a, -48), p(1144, c, 308), SKY, 64)
     m.entity("sky_camera", p(0, 0, 0), scale=16, fogenable=1, fogblend=1,
              fogcolor="148 163 171", fogcolor2="197 189 163", use_angles=1,
              angles="0 142 0", fogstart=1700, fogend=10700, fogmaxdensity=.92)
     for name, x, y, z, angle in (
             ("row_industrial_cluster", -448, 153, -4, 90),
-            ("row_industrial_cluster", 282, 421, -10, 180),
+            ("row_industrial_cluster", 345, 862, -8, 180),
             ("row_hill_cluster", -128, 428, -6, 180),
             ("row_res_1", -221, -312, -5, 0),
-            ("row_corner_1", 93, -311, -3, 0),
-            ("row_upscale", 340, -308, -4, 0),
-            ("row_res_2", 315, -114, 0, 90),
+            ("row_corner_1", 61, -382, -4, 0),
+            ("row_upscale", 234, -658, -5, 0),
+            ("row_res_2", 924, -115, -7, 90),
             ("project_building03_skybox", -394, -263, -11, 32)):
         m.prop("props_buildings/"+name, p(x, y, z), angle, solid=0,
                disableshadows=1, disableselfshadowing=1)
@@ -571,12 +571,7 @@ def stores(m):
     mass(m, (2064, S, 0), (E, -1536, 377), FIRE)
     mass(m, (2096, -1164, 0), (E, 1226, 423), SOOT)
     mass(m, (1834, S, 0), (2064, -1872, 273), DAMP)
-    mass(m, (2272, -1536, 0), (E, -1164, 227), IRON)
-    for y in (-1441, -1255):
-        t((2253, y-92, 0), (2272, y+92, 227), NAVY)
-        for z in (31, 201):
-            t((2242, y-92, z), (2253, y+92, z+9), STEEL)
-        m.girder("yz", (y-80, 39), (y+80, 201), 2245, 2254, 9, STEEL)
+    field_gate(m)
     for y in range(-1044, 1164, 268):
         strip(m, 2096, y-98, "west", 29, 409, 0, CLAY, 19)
         mill_light(m, 2096, y, "west", 132, 185, 148, FIRE, glazed=y > 0)
@@ -656,7 +651,7 @@ def freight_control(m):
     t = m.trim
     # The weigh road passes under the occupied brick bridge. Lintels
     # anchor in both wings and the balcony cantilevers off its face.
-    mass(m, (2118, -1536, 226), (E, -1164, 383), CLAY)
+    m.structural((2118, -1536, 226), (E, -1164, 383), sides(CLAY, top=ROOF, bottom=GRIT), 24)
     for z, h, mat in ((215, 11, IRON), (226, 9, GRANITE), (373, 24, BRICK),
                       (397, 7, GRANITE)):
         t((2100, -1548, z), (2267, -1155, z+h), mat)
@@ -667,15 +662,7 @@ def freight_control(m):
     for y in (-1461, -1239):
         mill_light(m, 2118, y, "west", 83, 95, 260, SOOT, glazed=True)
     strip(m, 2118, -1350, "west", 82, 114, 233, sides(IRON, west=fitted_panel(DOOR)), 3)
-    # The gate can be bolted from one side. Split the weathered light
-    # strip so that the door joint remains visible from the truck.
-    for y in (-1441, -1255):
-        t((2238, y-91, 121), (2253, y+91, 132), BAND)
-        t((2238, y-91, 12), (2253, y+91, 19), STEEL)
-        t((2239, y-5, 0), (2252, y+5, 223), STEEL)
-    t((2229, -1393, 84), (2254, -1304, 101), STEEL)
-    t((2225, -1361, 82), (2229, -1336, 107), NAVY)
-    m.entity("infodecal", (2252, -1500, 87), texture="decals/decalsigndanger001e")
+    m.entity("infodecal", (2241, -1535, 95), texture="decals/decalsigndanger001e")
     # A light steel gallery on the clean side of the loading doors.
     t((2040, -1522, 222), (2102, -1178, 232), PLATE)
     for z in (229, 248, 270):
@@ -714,7 +701,66 @@ def freight_control(m):
     t((1913, -1218, 0), (1937, -1195, 16), BASE)
     # A flat maintenance roof connected to the brick pier, separated
     # from the pitched intake shed by a covered air gap.
-    t((2058, -1610, 377), (E, -1545, 388), GRANITE)
+    t((2058, -1610, 377), (E-10, -1545, 388), GRANITE)
+    m.finish()
+
+
+
+def field_gate(m):
+    """The weighbridge still works after the east loading bay was barred.
+
+    Leave an 88 HU wicket on the axis of the entrance. The side leaves
+    run away from the pedestrian path only when customs accepts the load.
+    Their runners are out on the exterior wall, clear of the arm.
+    """
+    t = m.trim
+    b = m.brush
+    for low, high, yaw in ((-1536, -1394, -90), (-1306, -1164, 90)):
+        panel = [b((2516, low, 3), (2523, high, 208), NAVY)]
+        for y in (low, high-9):
+            panel.append(b((2514, y, 3), (2525, y+9, 212), STEEL))
+        for z in (8, 190):
+            panel.append(b((2513, low, z), (2526, high, z+9), IRON))
+        panel.append(b((2514, low+9, 87), (2525, high-9, 98), BAND))
+        m.entity("func_door", targetname="sw_freight", children=panel,
+                 speed=47, movedir=f"0 {yaw} 0", lip=4, wait=-1, dmg=0, spawnflags=32)
+    # Steel strip at the sill hides the change from concrete to gravel.
+    t((2474, -1536, 0), (2526, -1164, 3), IRON)
+    # The truck leaves hang outside the jamb. Rebate the posts and lintel
+    # across this gap or a ribbon of direct sun cuts across the inside face.
+    for y in (-1536, -1181):
+        t((2474, y, 3), (E+12, y+17, 212), STEEL)
+        t((2470, y, 3), (2474, y+17, 210), IRON)
+    t((2466, -1536, 212), (E, -1164, 226), IRON)
+    t((E, -1696, 212), (2533, -1004, 222), STEEL)
+    t((E, -1536, 222), (E+12, -1164, 226), STEEL)
+    t((2509, -1536, 201), (2513, -1164, 212), STEEL)
+    for y in (-1683, -1547, -1153, -1017):
+        t((E, y-5, 222), (2535, y+5, 249), IRON)
+    for y in (-1462, -1350, -1238):
+        mill_light(m, E, y, "east", 73, 89, 266, FIRE, glazed=True)
+    strip(m, E, -1350, "east", 372, 14, 373, GRANITE, 19, 24)
+    # An old red-brick wall, newer high boiler house and boiler galleries
+    # with mismatched panes. Follow the existing roof changes at both ends.
+    for lo, hi, top, brick, count in ((S, -1536, 377, SOOT, 3),
+                                      (-1164, 1226, 423, FIRE, 9),
+                                      (1226, N, 484, SOOT, 4)):
+        span = hi-lo
+        centre = (lo+hi)/2
+        strip(m, E, centre, "east", span, 45, -11, BASE, 10, 24)
+        strip(m, E, centre, "east", span, 18, top-18, BRICK, 15, 24)
+        t((E-10, lo, top), (E+19, hi, top+6), GRANITE, 24)
+        for n in range(count):
+            y = round(lo+(n+.5)*span/count)
+            if (n == 0 and lo == -1164) or (n == count-1 and hi == -1536):
+                continue
+            mill_light(m, E, y, "east", 147, 157, top-239, brick, glazed=lo < 0)
+            strip(m, E, round(y-span/count/2)+12, "east", 23, top-52, 34, brick, 16, 24)
+    # Clearance lights on the return side, just above the roller stop.
+    # The drawbar is on the plant side, no duplicate switch.
+    for y in (-1573, -1127):
+        m.prop(CITY+"light_cagelight01_on", (E+2, y, 258), 0, solid=0)
+        m.lamp((E+40, y, 255), WARM, 145, 334)
     m.finish()
 
 
@@ -981,7 +1027,7 @@ def load_actions(m):
     relay("clear_state", (-192, -1098, 67), ("gw_zero", "Trigger"),
           ("sw_clasp", "Enable"), ("sw_padlock", "Enable"))
     relay("press_state", (-192, -1098, 83), ("sw_run_state", "Trigger"), ("gw_zero", "Trigger"))
-    relay("stamp_it_state", (1865, -1520, 32), ("sw_barrier", "Open"),
+    relay("stamp_it_state", (1865, -1520, 32), ("sw_barrier", "Open"), ("sw_freight", "Open"),
           ("sw_tub", "Kill"), ("sw_coke", "Kill"), ("sw_clasp", "Enable"), ("sw_padlock", "Enable"))
     relay("stamp_it", (1865, -1520, 48), ("sw_stamp_it_state", "Trigger"), ("sw_stamp", "PlaySound"))
     relay("clear", (-192, -1098, 99), ("sw_clear_state", "Trigger"), ("sw_click", "PlaySound"))
@@ -1104,9 +1150,9 @@ def services(m):
              _light="255 226 181 552", _ambient="170 196 231 137", _lightHDR="-1 -1 -1 1",
              _ambientHDR="-1 -1 -1 1", _lightscaleHDR=1, _AmbientScaleHDR=1, SunSpreadAngle=3)
     m.entity("env_tonemap_controller", (82, 132, 214), targetname="city_tone")
-    m.entity("env_fog_controller", (90, -244, 146), fogenable=1, fogstart=1278, fogend=6192,
-             fogmaxdensity=.47, fogcolor="148 163 171", fogcolor2="197 189 163",
-             use_angles=1, angles="0 142 0", farz=7616, spawnflags=1)
+    m.entity("env_fog_controller", (90, -244, 146), fogenable=1, fogstart=1488, fogend=11008,
+             fogmaxdensity=.81, fogcolor="148 163 171", fogcolor2="197 189 163",
+             use_angles=1, angles="0 142 0", farz=15104, spawnflags=1)
     m.entity("env_soundscape", (-1014, -1347, 71), radius=523, soundscape="d1_trainstation.QuietCourtyard")
     m.entity("env_soundscape", (419, -1040, 72), radius=4320, soundscape="d1_trainstation.QuietCourtyard")
     m.entity("ambient_generic", (-214, 47, 112), health=5, radius=1200, pitch=87, pitchstart=87,
@@ -1167,4 +1213,5 @@ def gasworks():
     factor_office(m)
     electric(m)
     services(m)
+    freight_fields(m, S, N)
     return m
