@@ -1833,6 +1833,84 @@ def allotment_eaves(m):
         m.turn((61, -36, 0), ((172, 4.6), (174, 4.6)), TIN, 8)
 
 
+def kitchen_canopy(m):
+    """Riveted extraction canopy over the old free-standing gas range.
+
+    The datum is the back wall, 98 units above the tiled floor. The
+    transition is folded from a single sheet. Its round takeoff lines
+    up with a service opening in the joists.
+    """
+    q = m.lod
+    m.section("folded_skirt")
+    def flange(z, depth, width, reach):
+        return [Vector((u-reach, v, z))
+                for u, v in clip_rect(depth, width, 2.2 if q < 2 else 0)]
+    profile = [flange(0, 55, 79, 28), flange(5.5, 55, 79, 28),
+               flange(22, 25, 29, 19)]
+    m.skin(profile, TIN)
+    m.turn((-19, 0, 0), ((22, 10), (46, 10)), ZINC, (18, 10, 6)[q])
+    if q == 2:
+        return
+    m.section("angle_iron")
+    # Hem, two suspension rods with sleeves, and the duct spigot.
+    m.skin([flange(z, 56, 80, 28.2) for z in (1, 2.3)], EDGE)
+    for v in (-36, 36):
+        m.round((-51,v,5.6), (-51,v,46), .65, X, IRON, 8)
+        if not q:
+            for z in (6, 43):
+                m.turn((-51,v,0), ((z,1.4), (z+2.5,1.4)), TIN, 7)
+    for z in (22.2, 42):
+        m.turn((-19,0,0), ((z,10.7), (z+1.4,10.7)), EDGE, (18,10)[q])
+    m.section("baffles")
+    m.box((-27,0,-.35), (43, 65, .75), IRON)
+    if not q:
+        for x in range(-45, -6, 4):
+            m.beam((x,-32.5,-1), (x,32.5,-1), 1.2, 1.4, X, TIN)
+        for y in (-21, 21):
+            m.beam((-55.85,y,5.35), (-31.7, y*.66,22.25), 1.2, .7, Y, ZINC)
+        for y in range(-35, 36, 7):
+            m.round((-55.55,y,4.2), (-56.23,y,4.2), .52, Y, IRON, 6)
+
+
+def wash_trays(m):
+    """A short stack of pressed trays and tin bowls, for the return end."""
+    q = m.lod
+    m.section("rolled_rims")
+    def rim(z, inc):
+        pts = []
+        for j, (x, y) in enumerate(((5.6,8),(-5.6,8),(-5.6,-8),(5.6,-8))):
+            for a in arc((3,1,1)[q], j*pi/2, (j+1)*pi/2):
+                pts.append(Vector((x+inc*cos(a),y+inc*sin(a),z)))
+        return pts
+    profile = [rim(0, .79)]
+    if q < 2:
+        for z in (.76, 1.55, 2.34):
+            profile.extend((rim(z,1.87), rim(z+.21,1.86), rim(z+.26,1.47)))
+    profile.extend((rim(3.16, 1.94), rim(3.42,1.9), rim(3.46,1.49), rim(2.81,.71)))
+    m.skin(profile, TIN)
+    m.section("blue_lips")
+    for y, count in ((-4.4,4),(4.4,2)):
+        h = 2.81
+        shape = [(h,2.4)]
+        for i in range(count):
+            h += 2.85 if i == 0 else 1.19
+            if i == count-1 or q == 0:
+                shape.extend(((h-.5,3.53),(h-.19,3.72),(h,3.72)))
+            if i < count-1 and q == 0:
+                shape.append((h+.04,3.19))
+        shape.extend(((h+.025,3.32),(h-2.42,2.15)))
+        m.turn((1.05,y,0), shape, "dressing", (14,8,6)[q])
+        if q < 2:
+            m.sweep([(1.05+x,y+v,h-.14) for x,v in circle(3.71, (14,8)[q])],
+                    clip_rect(.25, .12), Z, EDGE, closed=True)
+    if not q:
+        # Two spoons set down against the returned bowls.
+        for x,y in ((-3.58,1.2), (-5.35,-1.2)):
+            m.beam((x-.16,-5+y,2.96), (x,1.6+y,3.16), .65, .27, X, EDGE, .08)
+            m.turn((x,2.7+y,0), ((2.92,.44),(3.31,1.13),(3.41,1.08),(3.16,.46)),
+                   EDGE, 9, axes=(X*.65,Y*1.31,Z))
+
+
 def create(folder, keys):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene

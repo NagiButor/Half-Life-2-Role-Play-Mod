@@ -69,6 +69,8 @@ PROFILES = {
     "skew_arch": ("concrete", (900, 2100), False),
     "allotment_eaves": ("wood", (765, 1650), False),
     "seed_frame": ("metal", (460, 1210), False),
+    "kitchen_canopy": ("metal", (337, 740), False),
+    "wash_trays": ("metal", (176, 375), False),
     "pump_lantern": ("metal", (1080, 2440), False),
 }
 HERE = Path(__file__).resolve().parent
@@ -100,7 +102,7 @@ def files(keys):
                  "newsprint": ("sorting_frame", "field_tray", "register_case"),
                  "wired": ("register_case", "remittance"),
                  "dispatch": ("register_case",), "shutter": ("remittance",),
-                 "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame"),
+                 "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
                  "armour": ("register_arm",),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
