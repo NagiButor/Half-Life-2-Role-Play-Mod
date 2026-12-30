@@ -73,6 +73,22 @@ class Transfer(unittest.TestCase):
         self.choose(west.HANA, 10, 14)
         self.assertEqual(self.s.items["rpm_credits"], 0)
 
+    def test_canteen_strip_tracks_public_tariff_and_private_discount(self):
+        self.s.map = west.LANDING
+        for water, swept, deal, posted, charged in (
+                (0, 0, 0, 5, 5), (0, 0, 1, 5, 4), (1, 0, 1, 3, 2),
+                (1, 0, 0, 3, 3), (0, 1, 0, 6, 6), (1, 1, 0, 4, 4)):
+            for key, active in (("pw_house", water), ("gf_seized", swept), ("gf_deal", deal)):
+                (self.s.flags.add if active else self.s.flags.discard)(key)
+            for revisit in range(2):
+                rates = [e for tag, e in self.events.items() if tag.startswith("ls_price_")
+                         and self.fire(tag)]
+                self.assertEqual(len(rates), 1)
+                self.assertEqual(rates[0].on, "map_enter")
+                self.assertEqual(rates[0].actions, [
+                    west.fire("ls_tariff", "SetPosition", f"{(posted-3)/3:.6f}")])
+            self.buy_bowl(charged)
+
     def test_seed_without_a_cook_or_a_guard(self):
         from seed_plot import SEED, STEW
         self.s.dead.update((west.HANA, west.WARD))

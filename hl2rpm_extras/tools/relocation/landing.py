@@ -12,6 +12,7 @@ from architecture import (District, Surface, CLIP, ND, SKY, fit, fitted_panel, s
 from civic import enamel, rail, stairs
 from doorways import portal
 from facades import Elevation, SEAM
+from foundry import path
 from hall import head
 from railway import (BASE, BRICK, CEILING, CONC, CORNICE, GRANITE, IRON, LIME, NAVY,
                      NEUTRAL, PLASTER, PUBLIC, RUBBLE, SLABS, STEEL, STONE, TIMBER,
@@ -34,7 +35,7 @@ MOTTLE = "plaster/plasterwall007a"
 MILK = "tile/tilewall006a"
 GREEN = "tile/tilefloor008a"
 CHESS = "tile/tilefloor001a"
-HEX = "tile/tilefloor018a"
+BACKSPLASH = "tile/tilewall009g"
 STONEWARE = "tile/tilefloor011a"
 IRONSTEP = "metal/metalfloor007a"
 CT = "building_template/courtyard_template"
@@ -59,8 +60,15 @@ def north_wing(m):
     b = m.structural
     # The tiled part of the arcade is on the centre line of the gate.
     for x0, x1, floor in ((-700, -160, SLABS), (-160, 162, STONEWARE),
-                          (162, 411, BOARD), (411, 981, HEX), (981, 1200, GREEN)):
+                          (162, 411, BOARD), (981, 1200, GREEN)):
         b((x0, -24, -32), (x1, 674, 0), sides(top=Surface(floor, .21, .21)))
+    # Sixteen-unit modules on one grid. Keep the border a single tile
+    # wide where residents cut through from the quay to the yard.
+    for x0, x1, variant, unit in ((411, 672, "a", .25), (672, 688, "d", .125),
+                                  (688, 816, "c", .125), (816, 832, "d", .125),
+                                  (832, 981, "a", .25)):
+        tile = Surface("tile/tilefloor010"+variant, unit, unit)
+        b((x0, -24, -32), (x1, 674, 0), sides(top=tile))
 
     # 144 clear at grade. A rectangular stairwell punches the slab.
     for x0, x1, y0, y1, mat in (
@@ -71,9 +79,13 @@ def north_wing(m):
         b((x0, y0, 144), (x1, y1, UP), sides(CONC, top=mat, bottom=CEILING))
     b((-700, -24, 300), (1200, 674, 324), sides(BRICK, bottom=CEILING))
     b((-700, 0, 0), (-676, 650, 300), PLASTER)
-    b((1176, 0, 0), (1200, 650, 300), WASH)
+    glaze = Surface(BACKSPLASH, .1875, .1875)
+    b((1176, 0, 0), (1200, 650, 96), sides(WASH, west=glaze))
+    b((1176, 0, 96), (1200, 650, 300), WASH)
     # 10 HU between the return and both movable leaves.
-    b((-700, 650, 0), (1200, 674, 144), WASH)
+    b((-700, 650, 0), (433, 674, 144), WASH)
+    b((433, 650, 0), (1200, 674, 96), sides(WASH, south=glaze))
+    b((433, 650, 96), (1200, 674, 144), WASH)
     b((-700, 650, UP), (1200, 674, 300), OCHRE)
 
     # Two cross-passages to the courtyard. The first was wide enough
@@ -92,11 +104,17 @@ def north_wing(m):
     wall(m, "y", (162, 182), 0, 650, 0, 144, painted,
          [(52, 209, 0, 119), (270, 344, 0, 106), (401, 559, 42, 107)])
     wall(m, "x", (224, 244), 182, 411, 0, 144, WASH, [(238, 336, 44, 107)])
-    wall(m, "y", (411, 433), 0, 650, 0, 144, sides(WASH, east=MILK),
-         [(52, 209, 0, 119), (352, 432, 67, 117)])
     wall(m, "x", (192, 210), -676, -160, 0, 144, PLASTER)
-    wall(m, "y", (981, 997), 0, 650, 0, 144, MILK,
-         [(73, 166, 0, 109), (228, 526, 40, 111)])
+    # Split the two perforated walls through the pass and staff door.
+    # Retain plaster on the lodge face across the same plane.
+    milk = Surface(MILK, .1875, .1875)
+    for lo, hi in ((0, 96), (96, 144)):
+        wall(m, "y", (411, 433), 0, 650, lo, hi,
+             sides(WASH, east=glaze) if lo == 0 else WASH,
+             [(52, 209, lo, min(119, hi)), (352, 432, max(lo, 67), min(117, hi))])
+        wall(m, "y", (981, 997), 0, 650, lo, hi,
+             sides(milk, east=glaze) if lo == 0 else WASH,
+             [(73, 166, lo, min(109, hi)), (228, 526, max(lo, 40), min(111, hi))])
 
     # Residents above the hall. Rooms open inwards so the gallery and
     # the staircase stay clear during a conversation at either door.
@@ -302,7 +320,7 @@ def commons(m):
     t((-117, -585, 0), (48, -438, 9), "nature/dirtfloor001a")
     m.prop("props_foliage/tree_deciduous_01a", (-32, -511, 8), 17)
     t((151, 391, 40), (191, 569, 44), TIMBER)
-    t((969, 214, 39), (1004, 540, 43), STEEL)
+    t((969, 228, 40), (1004, 526, 43), STEEL)
     enamel(m, "porter", (155, 478, 124), "west", 105, 22, thickness=7)
     enamel(m, "gallery", (-133, 320, 79), "east", 96, 22, thickness=5)
     enamel(m, "cant", (751, -35, 128), "south", 84, 18, thickness=11)
@@ -379,57 +397,117 @@ def lodge(m):
     fixed(m, CITY+"bench01a", (27, 628, UP+20), 270)
     fixed(m, CITY+"furnitureradiator001a", (149, 524, UP+19), 180)
 
+def tariff(m):
+    """One captive strip behind a window in the serving hatch.
+
+    The public face is west. From the queue the numbers run from high
+    to low Y in steps of 16. At rest the 5 is centred over y=296. There
+    is room for the full travel behind both fixed plates, with a gap
+    between the strip and the face. Do not stack four coplanar skins.
+    """
+    t = m.trim
+    shop = "city27/rail/meal_"
+    t((979, 236, 113), (981, 374, 135), IRON)
+    for u, v in ((236, 238), (372, 374)):
+        t((976, u, 113), (979, v, 135), ZINC)
+    # Do not merge the cover into the world. Otherwise VRAD exposes
+    # only the initial numeral when it bakes the moving strip, leaving
+    # every other number in permanent shadow after the first change.
+    cover = []
+    for u, v, key in ((236, 289, "tokens"), (303, 374, "soup")):
+        cover.append(m.brush((974, u, 113), (976, v, 135),
+                             sides(IRON, west=fit(shop+key, 512, 256)), 4))
+    for a, b in ((113, 116), (132, 135)):
+        cover.append(m.brush((974, 289, a), (976, 303, b), ZINC, 4))
+    m.entity("func_brush", (975, 305, 124), children=cover, solidity=1,
+             disableshadows=1, disableshadowdepth=1)
+    strip = m.brush((976.5, 272, 113), (978.5, 336, 135),
+                    sides(IRON, west=fit(shop+"strip", 512, 256)), 4)
+    m.entity("func_movelinear", (977.5, 304, 124), targetname="ls_tariff", children=[strip],
+             startposition=.666667, movedir="0 90 0", movedistance=48, speed=75,
+             spawnflags=8, disableshadows=1, disableshadowdepth=1)
+    m.finish()
+
+
 def canteen(m):
     t = m.trim
     # Allocate the left of the hall to people eating and leave the
     # centre aisle in line with the rear door for those cutting through.
     # A low rail has one break for collecting the pot and one at trays.
     for y in (540, 316):
-        fixed(m, LAUNDRY+"cafeteria_table001a", (550, y, 16))
+        fixed(m, LAUNDRY+"cafeteria_table001a", (550, y, 15.375))
         for x in (511, 589):
-            fixed(m, LAUNDRY+"cafeteria_bench001a", (x, y, 10))
-    loose(m, JUNK+"garbage_newspaper001a", (548, 573, 34), 9)
-    loose(m, JUNK+"garbage_coffeemug001a", (562, 551, 35), 9)
-    loose(m, JUNK+"garbage_milkcarton002a", (541, 264, 41), 28)
-    loose(m, HOUSE+"pot02a", (560, 298, 35), 29)
-    loose(m, JUNK+"garbage_metalcan002a", (556, 319, 37), 6)
-    for a, b in ((162, 277), (443, 544)):
-        t((817, a-4, 0), (831, b+4, 4), BASE)
-        rail(m, "y", a, b, 824, 4, posts=3, wood=False)
-    for y in (223, 450, 528):
-        t((968, y-4, 42), (1002, y+4, 111), IRON)
-    t((981, 228, 97), (996, 526, 111), STEEL)
+            fixed(m, LAUNDRY+"cafeteria_bench001a", (x, y, 9.65))
+    loose(m, JUNK+"garbage_newspaper001a", (548, 573, 32.4), 9)
+    loose(m, JUNK+"garbage_coffeemug001a", (562, 551, 33.75), 9)
+    m.prop(path("wash_trays"), (550, 522, 30.7), 7, solid=0)
+    loose(m, JUNK+"garbage_milkcarton002a", (541, 264, 39.3), 28)
+    loose(m, HOUSE+"pot02a", (560, 298, 33.9), 29)
+    loose(m, JUNK+"garbage_metalcan002a", (556, 319, 34.6), 6)
+    for y in (208, 506):
+        m.prop("props_silo/handrail_singlespan_128", (824, y, 0))
+    # Keep the jambs inside the opening and the tray rails clear of
+    # the slab. Carry the underside brackets out to both rail feet.
+    for y in (231, 450, 523):
+        t((974, y-3, 43), (1001, y+3, 102), IRON)
+    t((974, 228, 102), (1001, 526, 111), STEEL)
     for y in (298, 304, 415, 421):
-        t((982, y-1, 43), (985, y+1, 97), IRON)
-    for x in (962, 967):
-        t((x-2, 231, 41), (x+2, 532, 44), ZINC)
-    for y in (239, 390, 522):
-        t((959, y-3, 34), (981, y+3, 37), STEEL)
-        t((959, y-3, 37), (964, y+3, 41), STEEL)
-    enamel(m, "return_tray", (975, 492, 119), "west", 69, 17, thickness=6)
-    enamel(m, "staff", (976, 119, 123), "west", 85, 19, thickness=5)
+        t((982, y-1, 43), (985, y+1, 102), IRON)
+    for x in (960, 965):
+        t((x-1.5, 231, 41), (x+1.5, 522, 44), ZINC)
+    for y in (237, 390, 518):
+        t((958, y-3, 34), (981, y+3, 37), STEEL)
+        t((958, y-3, 37), (967, y+3, 41), STEEL)
+    enamel(m, "return_tray", (978, 492, 124), "west", 69, 17, thickness=3)
+    enamel(m, "staff", (978, 119, 124), "west", 85, 19, thickness=3)
+    # The Civil Protection notice is visible from the public side of
+    # the return, opposite the layers of household ads by the tables.
+    t((980, 568, 42), (981, 604, 114),
+      sides(IRON, west=fit("props/paperposter003a", 256, 512)), 8)
+    for x0, x1, spans in (
+            (433, 435, ((0, 52), (209, 352), (432, 648))),
+            (979, 981, ((0, 73), (166, 228), (526, 568), (604, 648))),
+            (997, 999, ((0, 73), (166, 228), (526, 648))),
+            (1174, 1176, ((0, 648),))):
+        for left, right in spans:
+            t((x0, left, 94), (x1, right, 96), STONE)
+    for a, b in ((433, 981), (997, 1176)):
+        t((a, 648, 94), (b, 650, 96), STONE)
+    m.entity("infodecal", (915, 487, 1), texture="overlays/rationpapers03")
     m.finish()
+
+    tariff(m)
 
     # Kettle, two pots on the hot side, stack of returned tin cups on
     # the cold side. Keep the two clear staff paths along the scullery.
     m.prop(LAUNDRY+"kitchen_fridge001a", (1144, 600, 0), 180)
     m.prop(LAUNDRY+"kitchen_stove001a", (1150, 368, 0), 180)
     fixed(m, LAUNDRY+"kitchen_shelf002a", (1153, 193, 0), 180)
-    fixed(m, LAUNDRY+"kitchen_counter001a", (1139, 297, 20), 180)
-    fixed(m, LAUNDRY+"kitchen_counter001b", (1139, 449, 20), 180)
-    fixed(m, LAUNDRY+"kitchen_shelf001a", (1093, 24, 0), 0)
-    fixed(m, HOUSE+"sinkkitchen01a", (1155, 514, 19), 180)
-    loose(m, CITY+"metalpot001a", (1144, 355, 54), 33)
-    loose(m, CITY+"metalpot002a", (1148, 386, 49), -96)
-    loose(m, HOUSE+"pot01a", (1129, 300, 46), 100)
+    fixed(m, LAUNDRY+"kitchen_counter001a", (1139, 302.5, 20), 180)
+    fixed(m, LAUNDRY+"kitchen_counter001b", (1139, 431.25, 20), 180)
+    # Preserve the window to the yard and the path to the staff door.
+    # The issue rack has three actual shelf tops at 12, 35.85 and 75.
+    fixed(m, LAUNDRY+"kitchen_shelf001a", (1158, 40, 0), 180)
+    for y in (23, 29, 35):
+        fixed(m, JUNK+"garbage_metalcan001a", (1151, y, 39.65), 9, solid=0)
+    fixed(m, JUNK+"garbage_glassbottle003a", (1152, 54, 44), 23, solid=0)
+    fixed(m, CITY+"metalpot001a", (1158, 29, 82), 72, solid=0)
+    fixed(m, HOUSE+"pot01a", (1153, 52, 80.15), 106, solid=0)
+    fixed(m, HOUSE+"sinkkitchen01a", (1155, 514, 17.875), 180)
+    # The boiling rings are 40.9 high, the adjacent griddle is at
+    # 46.95. Use their separate heights, not the bounding box of both.
+    loose(m, CITY+"metalpot001a", (1145, 354, 47.79), 33)
+    loose(m, CITY+"metalpot002a", (1148, 386, 48.45), -96)
+    loose(m, HOUSE+"pot01a", (1129, 300, 45.06), 100)
     loose(m, JUNK+"garbage_milkcarton001a", (1130, 282, 48), -20)
-    loose(m, JUNK+"cardboard_box002a", (1144, 95, 12), 2)
-    for y in (469, 483, 497):
+    loose(m, JUNK+"cardboard_box002a", (1136, 101, 12.1), -8)
+    for y in (467, 509):
         loose(m, JUNK+"garbage_coffeemug001a", (987, y, 46), y)
-    fixed(m, CITY+"metalpot001a", (989, 268, 50), 106)
-    t((1116, 328, 99), (1176, 408, 106), STEEL)
-    t((1129, 339, 106), (1176, 397, 117), ZINC)
-    t((1140, 354, 117), (1175, 385, 144), STEEL)
+    fixed(m, CITY+"metalpot001a", (989, 268, 49.875), 106)
+    fixed(m, LAB+"clipboard", (988, 316, 43.1), 7, solid=0)
+    m.prop(path("wash_trays"), (989, 487, 43), solid=0)
+    m.prop(path("kitchen_canopy"), (1176, 368, 98), solid=0)
+    m.prop(CITY+"gasmeter001a", (1168.5, 141, 46), 180)
     fixed(m, CITY+"furnitureradiator001a", (532, 11, 19), 90)
     fixed(m, CITY+"furnitureradiator001a", (912, 12, 19), 90)
     m.finish()
@@ -684,15 +762,17 @@ def lighting(m):
     for x, y, h, c, power, radius in (
             (-33, 482, 144, WARM, 205, 346), (-30, 158, 144, WARM, 147, 294),
             (-418, 109, 144, PUBLIC, 95, 300), (312, 463, 144, WARM, 224, 331),
-            (283, 108, 144, NEUTRAL, 107, 250), (593, 467, 144, WARM, 248, 438),
-            (832, 467, 144, WARM, 215, 369), (660, 158, 144, WARM, 185, 313),
-            (1090, 258, 144, PUBLIC, 112, 335), (1090, 524, 144, NEUTRAL, 88, 300),
+            (283, 108, 144, NEUTRAL, 107, 250), (550, 434, 144, WARM, 149, 324),
+            (938, 416, 144, WARM, 111, 280), (728, 128, 144, NEUTRAL, 112, 283),
             (-517, 405, 300, WARM, 326, 476), (-418, 98, 300, NEUTRAL, 132, 300),
             (-91, 457, 300, WARM, 133, 354), (48, 138, 300, WARM, 145, 330),
             (411, 392, 300, NEUTRAL, 204, 396), (345, 125, 300, WARM, 128, 355),
             (882, 229, 300, WARM, 165, 392), (912, 529, 300, PUBLIC, 194, 363)):
         m.prop(CITY+"lamp_bell_on", (x, y, h-17), 0, solid=0)
         m.lamp((x, y, h-39), c, power, radius)
+    for y, c, power in ((273, PUBLIC, 94), (515, NEUTRAL, 69)):
+        m.prop(HOUSE+"lights_florescent01a", (1090, y, 140.625), solid=0)
+        m.lamp((1090, y, 121), c, power, 282)
     for x, y, yaw in ((-155, -26, 270), (657, -26, 270), (753, -843, 90),
                       (-221, -843, 90), (1135, -318, 180)):
         m.prop(CITY+"light_cagelight02_on", (x, y, 116), yaw, solid=0)

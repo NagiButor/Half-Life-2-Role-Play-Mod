@@ -460,6 +460,42 @@ PATINA = (39, 77, 69)
 IVORY = (218, 207, 169)
 
 
+def meal_notice(which):
+    """Residents' enamel tariff. Only the four-number strip can move."""
+    if which == "strip":
+        img = Image.new("RGB", (512, 256), (217, 202, 163))
+        for i, digit in enumerate("3456"):
+            left = 128*i
+            inscription(img, (left+28, 54, left+100, 202), digit, (108, 42, 26))
+        return img
+    if which == "soup":
+        img = plate(512, 256, PATINA, IVORY)
+        inscription(img, (43, 42, 466, 127), "BEAN SOUP", IVORY, gap=4)
+        d = ImageDraw.Draw(img)
+        d.line((42, 151, 468, 151), IVORY, 2)
+        inscription(img, (65, 171, 444, 210), "BLUE STUB  OR", IVORY, gap=20)
+    elif which == "tokens":
+        img = plate(512, 256, PATINA, IVORY)
+        inscription(img, (51, 78, 458, 173), "TOKENS", IVORY)
+    else:
+        raise ValueError(which)
+    return img
+
+
+def bend_marker(left):
+    """Older traffic enamel under the rails. Readable even through dirty glass."""
+    plate_face = plate(512, 256, (37, 43, 43), (167, 144, 95))
+    g = ImageDraw.Draw(plate_face)
+    for x in (51, 189, 327):
+        g.polygon([(x, 127), (x+69, 35), (x+128, 35), (x+62, 127),
+                   (x+128, 220), (x+69, 220)], (225, 182, 94))
+    # Spalled enamel and a few scratches left by a high load.
+    for x, y, w in ((47, 136, 41), (100, 81, 19), (257, 66, 14),
+                    (421, 208, 48), (217, 214, 41), (95, 213, 115)):
+        g.line((x,y,x+w,y-3), fill=(85, 70, 54), width=2)
+    return plate_face if left else plate_face.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+
 def seed_tag():
     img = Image.new("RGB", (256,128), (202,185,143))
     p = ImageDraw.Draw(img)
@@ -657,6 +693,8 @@ def designs():
     yield "wash", pointer("WASH ROOM", dark=True)
     yield "porter", pointer("PORTER", dark=True)
     yield "return_tray", pointer("TRAYS", "down", dark=True)
+    for plate_name in ("soup", "tokens", "strip"):
+        yield "meal_"+plate_name, meal_notice(plate_name)
     yield "mail", pointer("MAIL DEPOT")
     yield "dispatch", pointer("DISPATCH", dark=True)
     yield "returns", pointer("RETURNS")
@@ -671,6 +709,8 @@ def designs():
     yield "chemist", chemist_board()
     yield "rx_yard", chemist_deliveries()
     yield "impound", impound()
+    yield "bend_left", bend_marker(True)
+    yield "bend_right", bend_marker(False)
     yield "garden_hold", impound("SEED AND PRODUCE", "A - 096")
     yield "garden_seed", seed_tag()
     yield "one_patient", pointer("ONE AT A TIME")

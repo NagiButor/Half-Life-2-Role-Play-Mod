@@ -4,7 +4,7 @@ The marked fruit is the only evidence. It can be cooked without either
 NPC, turned over to its owner, traded or given to Control. The patrol
 takes the remaining crop on the next shift, out of sight of the player.
 """
-from story import (INDUSTRIAL, HANA, CONTROL, RESIDENTS, SOUP, is_set,
+from story import (INDUSTRIAL, LANDING, HANA, CONTROL, RESIDENTS, SOUP, is_set,
                    carrying, action, choice, en, event, fire, flag, give,
                    journal, line, reputation, rpgdata, take, trust)
 
@@ -62,6 +62,13 @@ def found_fruit(p):
           needs=[is_set("gf_report"), action("expired", name="gf_sweep")])
     event(p, "gf_seal", "map_enter", fire("gf_confiscate", "Trigger"),
           needs=[is_set("gf_seized")], once=False, **at)
+    # Evaluate after the patrol has checked the overnight deadline.
+    # Water can only be diverted at the pump. Both changes are in
+    # effect by the time the player comes back through the quay door.
+    for cost, _, tests in tariff():
+        event(p, f"ls_price_{cost}", "map_enter",
+              fire("ls_tariff", "SetPosition", f"{(cost-3)/3:.6f}"),
+              where=LANDING, needs=tests, once=False)
 
 
 def inform():
@@ -85,15 +92,24 @@ def pantry():
     return choice("[Show the pumpkin] Is that your H?", 40, needs=available())
 
 
+def tariff():
+    # A private promise at the window never changes the posted rate.
+    for water in (False, True):
+        for seized in (False, True):
+            charge = (3 if water else 5) + int(seized)
+            yield charge, seized, [is_set("pw_house", water), is_set("gf_seized", seized)]
+
+
 def prices(buy):
-    # Every meal is paid from the current price, including after the
-    # pump is repaired. A price deal cannot coexist with confiscation.
-    return [buy(5 - 2*int(wet) + delta, [is_set("pw_house", wet), *conditions])
-            for wet in (False, True)
-            for delta, conditions in (
-                (0, [is_set("gf_deal", False), is_set("gf_seized", False)]),
-                (-1, [is_set("gf_deal")]),
-                (1, [is_set("gf_seized")]))]
+    result = []
+    for cost, seized, tests in tariff():
+        if seized:
+            result.append(buy(cost, tests))
+        else:
+            for deal in (False, True):
+                result.append(buy(cost-int(deal), [*tests, is_set("gf_deal", deal)]))
+    return result
+
 
 
 def kitchen():
