@@ -1847,7 +1847,13 @@ void CRPMWorldSystem::ApplyRelations( bool bForce )
 				}
 			}
 		}
-		if ( !pPlayer || RPMConduct::ApplyMemory( pNPC, pPlayer, pDef ) || pNPC->HasRPMPlayerRelation() )
+		// A threat can change trust on the last line. The price and service
+		// checks see that change immediately, but a routine relationship
+		// refresh must not send the speaker running mid-sentence. Damage
+		// and witnessed incidents still react directly through RPMConduct.
+		if ( !pPlayer || ( !bForce && RPMLogic::IsDialogPartner( pNPC ) ) )
+			continue;
+		if ( RPMConduct::ApplyMemory( pNPC, pPlayer, pDef ) || pNPC->HasRPMPlayerRelation() )
 			continue;
 		int disp = pDef ? pDef->relation : -1;
 		if ( disp < 0 )

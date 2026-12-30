@@ -54,13 +54,27 @@ namespace DialogSystemServer
         }
     }
 
+    // A final reply can itself end access to services. Acknowledge
+    // Continue or a stale option by dismissing that speaker's panel,
+    // without advancing a node or running any further choice effects.
+    static bool CanReply(CBasePlayer *player, const char *name)
+    {
+        if (!player || !name || !name[0])
+            return false;
+        if (RPMConduct::CanContinue(name, player))
+            return true;
+        if (RPMLogic::IsDialogPartner(gEntList.FindEntityByName(NULL, name)))
+            engine->ClientCommand(player->edict(), "dialog_open_end\n");
+        return false;
+    }
+
     void HandleDialogChoice(CBasePlayer *pPlayer, int nodeId, int optionIndex, const char *entityName)
     {
         if (!pPlayer) return;
         DIALOG_DEVMSG("DialogSystem: HandleDialogChoice player=%s node=%d option=%d entity=%s\n", pPlayer->GetPlayerName(), nodeId, optionIndex, entityName ? entityName : "(null)");
 
         // Find dialog for this entity and locate the option to determine next actions
-        if (!entityName || !entityName[0] || !RPMConduct::CanContinue(entityName, pPlayer))
+        if (!CanReply(pPlayer, entityName))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);
@@ -230,7 +244,7 @@ namespace DialogSystemServer
 
     void ContinueDialog(CBasePlayer *pPlayer, int nodeId, const char *entityName, int overrideAutoNextId, int overrideAutoClose)
     {
-        if (!pPlayer || !entityName || !entityName[0] || !RPMConduct::CanContinue(entityName, pPlayer))
+        if (!CanReply(pPlayer, entityName))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);

@@ -462,6 +462,7 @@ namespace RPMLogic
 	static CUtlVector<Pending_t> s_Pending;
 	static bool s_bDialogOpen = false;
 	static EHANDLE s_hDialogNPC;
+	static bool s_bResidentDialog = false;
 	static float s_flDialogOpenSince = 0.0f;
 
 	static bool NeedsClosedDialog( const char *type )
@@ -881,6 +882,9 @@ namespace RPMLogic
 		if ( !s_bDialogOpen )
 			s_flDialogOpenSince = gpGlobals->curtime;
 		s_hDialogNPC = pSpeaker;
+		const RPMNPCDef_t *resident = pSpeaker && pSpeaker->MyNPCPointer()
+			? RPMWorld::FindNPCDef( pSpeaker->GetEntityName().ToCStr() ) : NULL;
+		s_bResidentDialog = resident && resident->crimeRole != RPM_CRIME_NONE;
 		s_bDialogOpen = true;
 	}
 
@@ -1005,7 +1009,7 @@ namespace RPMLogic
 	void DialogClosed( CBasePlayer *pPlayer )
 	{
 		bool bWasOpen = s_bDialogOpen;
-		s_bDialogOpen = false;
+		s_bDialogOpen = s_bResidentDialog = false;
 		RunPending( false );
 		if ( bWasOpen && s_hDialogNPC.Get() )
 			RPMAudio::NoteDialogEnd( s_hDialogNPC.Get() );		// "farewell" barks
@@ -1541,6 +1545,23 @@ public:
 		CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 		if ( !pPlayer || !pPlayer->IsAlive() )
 			return;
+		// A physical speaker can be hurt, killed or removed while the UI
+		// waits for input. Check the live AI state, not a reputation change
+		// in a choice whose last voiced reply is still playing. Leave radio
+		// calls and other scripted conversations alone.
+		if ( s_bDialogOpen && s_bResidentDialog )
+		{
+			CBaseEntity *speaker = s_hDialogNPC.Get();
+			CAI_BaseNPC *npc = speaker ? speaker->MyNPCPointer() : NULL;
+			if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() ||
+				npc->GetEnemy() == pPlayer || npc->IRelationType( pPlayer ) == D_FR ||
+				npc->IRelationType( pPlayer ) == D_HT )
+			{
+				engine->ClientCommand( pPlayer->edict(), "dialog_open_end\n" );
+				s_hDialogNPC = NULL; // No friendly farewell during flight.
+				DialogClosed( pPlayer );
+			}
+		}
 		if ( rpm_test_state.GetString()[0] && gpGlobals->curtime > 1.0f )
 		{
 			ApplyTestState( pPlayer );
