@@ -54,6 +54,118 @@ class Transfer(unittest.TestCase):
     def talk(self, who):
         logic.run_actions(self.npcs[who].node(0).actions, self.s, self.p, who)
 
+    def pick_seed(self):
+        from seed_plot import SEED
+        self.s.map = west.INDUSTRIAL
+        self.assertTrue(self.fire("gf_hot"))
+        self.assertFalse(self.fire("gf_pick"))
+        self.assertTrue(self.fire("gf_pick", True))
+        self.assertFalse(self.fire("gf_pick", True))
+        self.assertTrue(self.fire("gf_taken"))
+        self.assertTrue(self.fire("gf_taken"))
+        self.assertEqual(self.s.items[SEED], 1)
+
+    def buy_bowl(self, cost):
+        self.s.map = west.LANDING
+        self.s.items["rpm_credits"] = cost-1
+        self.assertNotIn(14, [o.next for o in self.replies(west.HANA, 10)])
+        self.s.items["rpm_credits"] = cost
+        self.choose(west.HANA, 10, 14)
+        self.assertEqual(self.s.items["rpm_credits"], 0)
+
+    def test_seed_without_a_cook_or_a_guard(self):
+        from seed_plot import SEED, STEW
+        self.s.dead.update((west.HANA, west.WARD))
+        self.pick_seed()
+        self.assertFalse(self.fire("gf_hot"))
+        self.assertFalse(self.fire("gf_ash"))
+        self.assertFalse(self.fire("gf_empty"))
+        self.s.items[SEED] = 0
+        self.assertTrue(self.fire("gf_empty"))
+        self.s.items[SEED] = 1
+        self.assertFalse(self.fire("gf_roast"))
+        self.assertTrue(self.fire("gf_roast", True))
+        self.assertTrue(self.fire("gf_taken"))
+        self.assertFalse(self.fire("gf_roast", True))
+        self.assertTrue(self.fire("gf_ash"))
+        self.assertTrue(self.fire("gf_ash"))
+        self.assertFalse(self.fire("gf_empty"))
+        self.assertEqual(self.s.items[STEW], 2)
+        self.assertEqual(self.s.items[SEED], 0)
+        self.assertFalse(self.fire("gf_shift"))
+
+    def test_seed_barter_does_not_cancel_repair_discount(self):
+        self.pick_seed()
+        self.s.map = west.LANDING
+        self.choose(west.HANA, 0, 40)
+        self.s.skills["barter"] = 29
+        self.assertNotIn(42, [o.next for o in self.replies(west.HANA, 40)])
+        self.s.skills["barter"] = 30
+        self.choose(west.HANA, 40, 44)
+        self.choose(west.HANA, 44, 42)
+        self.assertNotIn(40, [o.next for o in self.replies(west.HANA, 0)])
+        self.assertNotIn(30, [o.next for o in self.replies(west.WARD, 14)])
+        self.buy_bowl(4)
+        self.s.flags.add("pw_house")
+        self.buy_bowl(2)
+
+    def test_seed_threat_loses_canteen_and_does_not_pay_twice(self):
+        self.pick_seed()
+        self.s.map = west.LANDING
+        self.s.stats["str"] = 5
+        self.assertNotIn(43, [o.next for o in self.replies(west.HANA, 44)])
+        self.s.stats["str"] = 6
+        self.s.items["rpm_credits"] = 0
+        self.choose(west.HANA, 40, 43)
+        self.assertEqual(self.s.items["rpm_credits"], 7)
+        self.assertEqual(self.s.vars["trust."+west.HANA], -40)
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], -3)
+        self.assertEqual([n.id for n in self.npcs[west.HANA].nodes
+                          if n.greeting and logic.eval_conds(n.greeting, self.s)], [45])
+        self.assertEqual(self.replies(west.HANA, 45), [])
+        self.assertNotIn(43, [o.next for o in self.replies(west.HANA, 44)])
+
+    def test_duplicate_seed_cannot_collect_another_reward(self):
+        from seed_plot import SEED
+        self.pick_seed()
+        self.s.map = west.LANDING
+        self.choose(west.HANA, 0, 40)
+        self.choose(west.HANA, 40, 41)
+        self.assertEqual(self.s.vars["trust."+west.HANA], 15)
+        self.assertEqual(self.s.items[west.SOUP], 1)
+        self.s.items[SEED] = 1
+        self.s.map = west.INDUSTRIAL
+        self.assertFalse(self.fire("gf_roast", True))
+        self.assertTrue(self.fire("gf_ash"))
+        self.assertNotIn(30, [o.next for o in self.replies(west.WARD, 0)])
+
+    def test_seed_report_waits_for_shift_after_midnight(self):
+        self.pick_seed()
+        self.s.map = west.STATION
+        self.s.day, self.s.hour = 3, 21.
+        self.choose(west.WARD, 14, 30)
+        self.choose(west.WARD, 30, 21)
+        self.assertNotIn("gf_report", self.s.flags)
+        self.choose(west.WARD, 0, 30)
+        self.choose(west.WARD, 30, 31)
+        self.assertEqual(self.s.faction_rep[west.CONTROL], 2)
+        self.assertNotIn("trust."+west.HANA, self.s.vars)
+        self.assertEqual(self.s.items["rpm_ration"], 1)
+        self.s.dead.add(west.WARD)
+        self.s.day, self.s.hour = 4, 4.99
+        self.s.map = west.INDUSTRIAL
+        self.assertFalse(self.fire("gf_shift"))
+        self.assertFalse(self.fire("gf_seal"))
+        self.s.hour = 5.
+        self.assertTrue(self.fire("gf_shift"))
+        self.assertTrue(self.fire("gf_seal"))
+        self.assertFalse(self.fire("gf_shift"))
+        self.assertTrue(self.fire("gf_seal"))
+        self.assertEqual(self.s.items["rpm_ration"], 1)
+        self.buy_bowl(6)
+        self.s.flags.add("pw_house")
+        self.buy_bowl(4)
+
     def test_residents_and_personal_standing(self):
         for name, npc in self.npcs.items():
             actor = npc.actor

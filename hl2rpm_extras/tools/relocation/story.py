@@ -486,6 +486,7 @@ def housing_copy(state):
 
 
 def officer(p):
+    from seed_plot import control, inform
     valid = [is_set("ws_settled", False), carrying(SLIP)]
     normal = [take(SLIP), flag("ws_claimed"), flag("ws_cleared"), flag("ws_settled"),
               fire("ws_control_gate", "Open"), *housing_copy("open")]
@@ -502,7 +503,7 @@ def officer(p):
                                  fire("ws_parcel_gate", "Open"), reputation(PORTERS, 1)]),
                    choice("I don't have a ticket.", 13,
                           needs=[carrying(SLIP, False), carrying(PASS, False), is_set("ws_settled", False)]),
-                   choice("Which way is the street?", 14, needs=[is_set("ws_settled")]),
+                   inform(), choice("Which way is the street?", 14, needs=[is_set("ws_settled")]),
                    choice("One moment.")),
               line(10, "Six one seven. Confirmed. Take the centre gate. Keep moving."),
               line(11, "Identify the other passenger.",
@@ -512,10 +513,12 @@ def officer(p):
                    choice("My mistake. I read it upside down.", 21)),
               line(12, "Work detail. Use the side gate. Report at the loading steps."),
               line(13, "No paper, no allocation. Try the baggage desk."),
-              line(14, "Through the hall. Keep to the marked exits.", greeting=[is_set("ws_cleared")]),
+              line(14, "Through the hall. Keep to the marked exits.", inform(), choice("Understood."),
+                   greeting=[is_set("ws_cleared")]),
               line(20, "Copy. You can go. [short pause] Dispatch, we have a second six one seven.",
                    apply=[fire("ws_discrepancy", "PlaySound", delay=6.5)]),
               line(21, "Step away from the window."),
+              *control(),
           ], "Papers.", police=True)
 
 
@@ -1003,6 +1006,8 @@ def house(p):
 
 
 def dining_room(p):
+    from seed_plot import found_fruit, kitchen, pantry, prices
+    found_fruit(p)
     # Both IDs were already handed out by the tap and the canteen.
     # Keep old stacks useful when a save rolls forward.
     p.items.append(rpgdata.ItemDef(id="rpm_ration", base="generic", category="food",
@@ -1052,11 +1057,11 @@ def dining_room(p):
                    choice("Have you got any water?", 20, needs=[is_set("pw_house", False)]),
                    choice("How's the pressure now?", 21, needs=[is_set("pw_house")]),
                    choice("What time do you close?", 24),
-                   *heat(), choice("I'm just looking.")),
+                   pantry(), *heat(), choice("I'm just looking.")),
               line(10, "Then let's see the stub.", redeem(), cart(),
                    choice("[Show expired ticket] I'm a little late.", 16,
                           needs=[carrying(PAY), action("expired", name="sq_collection")]),
-                   buy(5, [is_set("pw_house", False)]), buy(3, [is_set("pw_house")]),
+                   *prices(buy),
                    choice("I'll come back.")),
               line(11, "Careful. Hottest bit's the tin. [short pause] Funny, I don't see that spoon of yours. Here. Bring it back."),
               line(12, "So that's where that cart got to. I saved you the thick bit at the bottom."),
@@ -1074,7 +1079,8 @@ def dining_room(p):
                    choice("Who runs the pump?", 22, needs=[is_set("pw_set", False)], apply=[flag("pw_asked")]),
                    choice("How are you cooking?", 23), choice("I'll let you work.")),
               line(21, "Try the tap outside. Stand back when you open it. I got soaked.",
-                   choice("Do we get a discount?", 25), choice("Never mind.")),
+                   choice("Do we get a discount?", 25, needs=[is_set("gf_deal", False), is_set("gf_seized", False)]),
+                   choice("Never mind.")),
               line(22, "Emil. Thin man, looks like he lives in there. Other side of the canal."),
               line(23, "Very slowly. And no seconds."),
               line(24, "When the pot's empty. Post tickets go back at six in the morning. Blue ones keep."),
@@ -1082,6 +1088,7 @@ def dining_room(p):
               line(30, "I put my apron on the rail. By the time I went back it was dry. [short pause] Here. Take this upstairs."),
               line(31, "We broke up a desk for the stove. I kept the drawer. You can put your feet in it if you like."),
               line(32, "First the pipes rattled. Then I could smell the soap from the laundry. [short pause] You had a hand in that, didn't you?"),
+              *kitchen(),
           ], "Next, please.")
 
 
@@ -1869,6 +1876,11 @@ def districts(p):
         (INDUSTRIAL, 41, "gw_stop", "Works platform", (-1064, -1248, -96), [256, 2156, 320]),
         (INDUSTRIAL, 42, "gw_weigh", "Weighing yard", (230, -1128, -12), [2403, 1234, 296]),
         (INDUSTRIAL, 43, "gw_tower", "Water tower", (542, 1184, -64), [1164, 894, 864]),
+        (INDUSTRIAL, 44, "gf_house", "Railway gardens", (8185, -595, -86), [925, 848, 471]),
+        (INDUSTRIAL, 45, "gf_top", "Settling pond", (5560, 3655, -280), [3040, 3450, 905]),
+        (INDUSTRIAL, 46, "gf_rail", "Sorting tracks", (10772, 4607, 45), [2352, 2176, 435]),
+        (INDUSTRIAL, 47, "gf_line", "Power line", (6572, -1477, -204), [7352, 3808, 843]),
+        (INDUSTRIAL, 48, "gf_road", "Old coke road", (6790, 2117, -415), [8540, 13344, 1456]),
         (INDUSTRIAL, 49, "gw_yard", "Municipal gasworks", (0, 0, -512), [5408, 5010, 2056]),
         (CHEMIST, 42, "rx_sales", "Chemist", (-146, 180, -3), [540, 344, 141]),
         (CHEMIST, 43, "rx_upper", "Rooms above the chemist", (-73, 180, 158), [684, 344, 148]),

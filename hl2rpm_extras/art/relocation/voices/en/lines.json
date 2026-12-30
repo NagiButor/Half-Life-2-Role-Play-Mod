@@ -467,6 +467,34 @@
     "pcm": "38bfaef960a41373",
     "text": "First the pipes rattled. Then I could smell the soap from the laundry. You had a hand in that, didn't you?"
   },
+  "hana_040": {
+    "pcm": "9e3f4f97d557cf73",
+    "text": "Under the counter. Quick. Who else knows about the garden?"
+  },
+  "hana_041": {
+    "pcm": "15295994a933f887",
+    "text": "Here, eat this while it's hot. I've got to get those seeds out before I put the pot on."
+  },
+  "hana_042": {
+    "pcm": "f767c079ce6c17cd",
+    "text": "One token off every bowl. Next time, put it in a sack, for God's sake."
+  },
+  "hana_043": {
+    "pcm": "6bce2890c08626cf",
+    "text": "Seven. That's all there is. Now get out of my kitchen."
+  },
+  "hana_044": {
+    "pcm": "26f80c14318b90e5",
+    "text": "See the notch by the stalk? That's the one we keep for seed."
+  },
+  "hana_045": {
+    "pcm": "1b6e315a79436be3",
+    "text": "I told you. Get out."
+  },
+  "hana_046": {
+    "pcm": "2d108501164c8ae1",
+    "text": "They dug up the whole bed. Even took the little ones. What are they going to do with those?"
+  },
   "hana_999": {
     "pcm": "0f2dc73f25614f27",
     "text": "Next, please."
@@ -1370,6 +1398,14 @@
   "ward_021": {
     "pcm": "3df6ad7347d0fd4b",
     "text": "Step away from the window."
+  },
+  "ward_030": {
+    "pcm": "e4737b9d555a7057",
+    "text": "Give me the location."
+  },
+  "ward_031": {
+    "pcm": "207dc276cbb76ff2",
+    "text": "Dispatch. Unregistered cultivation. East of the gas works. Credit one ration."
   },
   "ward_999": {
     "pcm": "144611907060cd74",
