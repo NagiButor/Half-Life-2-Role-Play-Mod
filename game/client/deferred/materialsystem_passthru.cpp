@@ -1155,6 +1155,31 @@ static const char *LoadedTextureName( IMaterial *mat, const char *name )
 	return t && !t->IsError() ? t->GetName() : NULL;
 }
 
+// Only for the filtered console inspection. The scalars alone can be
+// misleading on converted materials. Report the low-res VTF data separately
+// from the final, view-dependent G-buffer and keep the TSV schema stable.
+static void PrintPackedPreview( IMaterial *mat, const char *key, int layer )
+{
+	IMaterialVar *v = LoadedVariable( mat, key );
+	ITexture *t = v && v->IsTexture() ? v->GetTextureValue() : NULL;
+	if ( !t || t->IsError() )
+		return;
+	float sum[3] = {};
+	for ( int y = 0; y < 4; ++y )
+		for ( int x = 0; x < 4; ++x )
+		{
+			float sample[3] = {};
+			t->GetLowResColorSample( ( x + 0.5f ) / 4.0f, ( y + 0.5f ) / 4.0f, sample );
+			for ( int c = 0; c < 3; ++c )
+				sum[c] += sample[c];
+		}
+	if ( sum[0] + sum[1] + sum[2] > 0.0f )
+		Msg( "[pbr] layer%d VTF thumbnail AO~%.2f rough~%.2f metal~%.2f (before weather and filtering)\n",
+			layer, sum[0] / 16.0f, sum[1] / 16.0f, sum[2] / 16.0f );
+	else
+		Msg( "[pbr] layer%d black or missing VTF thumbnail\n", layer );
+}
+
 static float MaterialScalar( IMaterial *mat, const char *name )
 {
 	IMaterialVar *v = LoadedVariable( mat, name );
@@ -1475,18 +1500,22 @@ static void PrintDeferredMaterials( const char *filter, IMaterial *only = NULL, 
 				brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f, coat );
 			continue;
 		}
-		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s rough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d coating=%.3f\n",
-			name, shader, mrao ? mrao : "-", nrm ? nrm : "-", hd ? hd : "-",
+		Msg( "[pbr] %s | %s | MRAO=%s normal=%s HD=%s %srough=%.2f metal=%.2f spec=%.2f selfillum=%d proxy=%d UV=%d noPuddle=%d glass=%d daylight=%d legacyMetal=%d coating=%.3f\n",
+			name, shader, mrao ? mrao : "-", nrm ? nrm : "-", hd ? hd : "-", mrao ? "fallback " : "",
 			MaterialScalar( mat, "$pbr_roughness" ), MaterialScalar( mat, "$pbr_metalness" ),
 			MaterialScalar( mat, "$pbr_specular" ), glow, mat->HasProxy(), transform, noPuddle, max( 0, (int)MaterialScalar( mat, "$pbr_glassmask" ) ),
 			brush && MaterialScalar( mat, "$pbr_daylight" ) > 0.5f,
 			brush && MaterialScalar( mat, "$pbr_generated_metal" ) > 0.5f, coat );
+		if ( mrao )
+			PrintPackedPreview( mat, "$mraotexture", 1 );
 		if ( inputs.base2 )
 		{
 			const char *nrm2 = LoadedTextureName( mat, "$bumpmap2" );
 			const char *hd2 = LoadedTextureName( mat, "$hdtexture2" );
 			Msg( "[pbr] layer2=%s MRAO=%s normal=%s HD=%s roughFallback=%.2f\n", inputs.base2,
 				inputs.mrao2 ? inputs.mrao2 : "-", nrm2 ? nrm2 : "-", hd2 ? hd2 : "-", rough2 );
+			if ( inputs.mrao2 )
+				PrintPackedPreview( mat, "$mraotexture2", 2 );
 		}
 		const char *mask = LoadedTextureName( mat, "$bumpmask" );
 		if ( mask && LoadedTextureName( mat, "$bumpmap2" ) )
@@ -1936,7 +1965,8 @@ static bool DrainsWater( const char *name )
 	// Match these leaves exactly. Sandstone, sandbags and dirt roads can retain water.
 	const char *leaf = V_UnqualifiedFileName( name );
 	if ( !V_stricmp( name, "sand" ) || !V_stricmp( name, "antlionsand" )
-		|| !V_stricmp( leaf, "dirtfloor006a" ) || !V_stricmp( leaf, "forest_dirt_04" ) )
+		|| !V_stricmp( leaf, "dirtfloor006a" ) || !V_stricmp( leaf, "forest_dirt_02" )
+		|| !V_stricmp( leaf, "forest_dirt_04" ) )
 		return true;
 	static const char *const porous[] = {
 		"grass", "foliage", "leaves", "forest_floor", "pine_needles",

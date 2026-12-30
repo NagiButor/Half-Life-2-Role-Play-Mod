@@ -53,7 +53,17 @@ Check the same slope against the sun and from the side after restarting.
 When `r_deferred_material_info tileroof` reports an active MRAO texture, the
 G-buffer uses its green and blue channels for roughness and metalness.
 The printed scalars are fallbacks. The specular level still scales dielectric
-reflectance. Masking, filtering and weather can change the on-screen result.
+reflectance. The separate VTF thumbnail line estimates AO, roughness and
+metalness from 16 samples of each packed layer. It runs only for filtered
+console inspection. Masking, blending, filtering and weather can change
+the on-screen result.
+
+For a wet ground test, use a local cheats-enabled session. Compare
+`cl_weather_set_wetness 1 0` (saturated ground) and
+`cl_weather_set_wetness 1 1` (standing water) under the same low sun.
+Forest litter and grass stay rough. A paved patch can retain water. Run
+`cl_weather_set_wetness 0 0` to return to the dry control. The simulation
+continues to evolve after each command.
 
 ### Option C: Explicit VMT Parameters (`LightmappedGeneric` / `VertexLitGeneric`)
 

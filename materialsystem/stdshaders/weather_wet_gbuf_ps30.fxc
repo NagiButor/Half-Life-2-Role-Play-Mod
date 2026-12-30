@@ -255,9 +255,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Convert linear multiplier to sRGB multiplier (kept >= 0.45 so alpha==0.0 sentinel stays unambiguous on FP16 & RGBA8)
 	const float flSrgbDarken = clamp( pow( saturate( flLinearDarken ), 1.0f / 2.2f ), 0.45f, 1.0f );
 
-	// Damp lower roughness on damp porous concrete/gravel (min 0.36 vs 0.25 bare paint/metal) & soften micro-bump normal
-	// toward geometric face normal as moisture fills pores, preventing faceted cool-sky sparkle glitter inside shadows.
-	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet ) * ( 1.0f - flMetalness * 0.65f );
+	// A draining surface can still get dark after rain. On a rough,
+	// absorbent receiver most water sits between the grains or blades.
+	// Preserve its broad lobe and relief instead of forming a uniform
+	// smooth film even when the standing-water channel is zero.
+	const float absorb = bNoPuddle ? flPorosity * saturate( ( origRough - 0.55f ) * 4.0f ) : 0.0f;
+	const float flWetSmooth = smoothstep( 0.20f, 0.90f, wet ) * ( 1.0f - flMetalness * 0.65f )
+		* ( 1.0f - 0.88f * absorb );
 	const float flBumpDamp = flWetSmooth * flPorosity * 0.45f * smoothstep( 0.35f, 0.75f, dot( N, vecFaceN ) );
 	float3 Nw = normalize( lerp( N, vecFaceN, flBumpDamp ) );
 
