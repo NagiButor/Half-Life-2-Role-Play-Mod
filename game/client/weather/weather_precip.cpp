@@ -1535,6 +1535,8 @@ CWeatherPrecipitation::CWeatherPrecipitation()
 	m_bPrecached = false;
 }
 
+static void PrecacheWeatherLayers();
+
 void CWeatherPrecipitation::LevelInit()
 {
 	s_flNextPrecipLight = -FLT_MAX;
@@ -1542,7 +1544,6 @@ void CWeatherPrecipitation::LevelInit()
 	SkyCache_Clear();
 	RoofCache_Clear();
 	ImpactQueues_Clear();
-	m_bPrecached = false;
 
 	s_PrecipAvailable = RegisteredLayers();
 	if ( !s_PrecipAvailable )
@@ -1558,6 +1559,9 @@ void CWeatherPrecipitation::LevelInit()
 	}
 	if ( !WeatherPrecip_HasRain() )
 		Warning( "Weather: default rain will use GPU streaks until the PCF is available\n" );
+	m_bPrecached = WeatherPrecip_Enabled();
+	if ( m_bPrecached )
+		PrecacheWeatherLayers();
 	for ( int i = 0; i < MAX_PRECIP_LAYERS; i++ )
 		m_flDensity[i] = 0.0f;
 }
@@ -1586,12 +1590,13 @@ void CWeatherPrecipitation::StopLayer( int iLayer )
 	}
 }
 
-// Particle materials can initially have only their variables loaded.
-// The level sweep predates the first local shower. Touch the texture on
-// the main thread and wait for a resident material before converting it.
-static bool ReadyWeatherMaterial( CParticleCollection *layer )
+// A PCF can have registered definitions with only the material variables
+// resident. Resolve the texture on the main thread before replacing a shader.
+static bool ReadyWeatherMaterial( CParticleSystemDefinition *layer )
 {
-	IMaterial *mat = layer->m_pDef->GetMaterial();
+	if ( !layer )
+		return false;
+	IMaterial *mat = layer->GetMaterial();
 	if ( !mat || mat->IsErrorMaterial() )
 		return false;
 	const bool resident = mat->IsPrecached();
@@ -1604,6 +1609,32 @@ static bool ReadyWeatherMaterial( CParticleCollection *layer )
 		Msg( "[precip-material] layer=%s cached=%d changed=%d shader=%s\n",
 			layer->GetName(), (int)resident, (int)changed, mat->GetShaderName() );
 	return true;
+}
+
+// Load materials under the map's loading screen. The first shower used
+// to force a render queue flush for every new material, including mist
+// and splashes. Do not create a live effect or simulate during level init.
+static void PrecacheWeatherLayers()
+{
+	for ( const PrecipLayer_t &layer : s_PrecipLayers )
+	{
+		if ( !( s_PrecipAvailable & ( 1u << layer.iKind ) ) )
+			continue;
+		PrecacheParticleSystem( layer.pszSystem );
+		CParticleSystemDefinition *parent = g_pParticleSystemMgr->FindParticleSystem( layer.pszSystem );
+		if ( !parent )
+			continue;
+		ReadyWeatherMaterial( parent );
+		// The weather PCF's child systems are one level deep. Support
+		// both DMX references and children specified by name.
+		for ( int i = 0; i < parent->m_Children.Count(); ++i )
+		{
+			const ParticleChildrenInfo_t &child = parent->m_Children[i];
+			ReadyWeatherMaterial( child.m_bUseNameBasedLookup ?
+				g_pParticleSystemMgr->FindParticleSystem( child.m_Name.Get() ) :
+				g_pParticleSystemMgr->FindParticleSystem( child.m_Id ) );
+		}
+	}
 }
 
 static bool IsSpraySheet( const char *name )
@@ -1824,9 +1855,8 @@ void CWeatherPrecipitation::Update( bool bActive, const WeatherPrecipInput_t &in
 		{
 			if ( !m_bPrecached )
 			{
-				for ( int j = 0; j < nLayers; j++ )
-					if ( s_PrecipAvailable & ( 1u << s_PrecipLayers[j].iKind ) )
-						PrecacheParticleSystem( s_PrecipLayers[j].pszSystem );
+				// The player can enable PCF effects after entering a map.
+				PrecacheWeatherLayers();
 				m_bPrecached = true;
 			}
 
@@ -1853,13 +1883,14 @@ void CWeatherPrecipitation::Update( bool bActive, const WeatherPrecipInput_t &in
 		CNewParticleEffect *pEffect = m_pLayers[i].GetObject();
 		if ( !m_bMaterialReady[i] )
 		{
-			bool ready = ReadyWeatherMaterial( pEffect );
+			// Recheck on first use for device restores and late loads.
+			bool ready = ReadyWeatherMaterial( pEffect->m_pDef );
 			for ( CParticleCollection *child = pEffect->m_Children.m_pHead; child; child = child->m_pNext )
 			{
 				if ( !child->IsValid() || !child->GetName() )
 					continue;
 				if ( rain )
-					ready &= ReadyWeatherMaterial( child );
+					ready &= ReadyWeatherMaterial( child->m_pDef );
 			}
 			m_bMaterialReady[i] = ready;
 		}
