@@ -9,6 +9,8 @@
 //=============================================================================//
 
 // STATIC:		"VERTEXCOLOR"			"0..1"
+// STATIC:      "BRUSH_PANE"            "0..2"
+// SKIP: $BRUSH_PANE && ($VERTEXCOLOR || $SKINNING || $MORPHING)
 
 // DYNAMIC:		"COMPRESSED_VERTS"		"0..1"
 // DYNAMIC:		"SKINNING"				"0..1"
@@ -30,6 +32,11 @@ const float3 g_vecOrigin					: register( SHADER_SPECIFIC_CONST_0 );
 const float3 g_vecForward					: register( SHADER_SPECIFIC_CONST_1 );
 const float g_flDepthScale					: register( SHADER_SPECIFIC_CONST_2 );
 
+#if BRUSH_PANE
+const float4 g_EdgeTransform[2] : register( SHADER_SPECIFIC_CONST_3 );
+const float4 g_DetailTransform[2] : register( SHADER_SPECIFIC_CONST_5 );
+#endif
+
 const float3 cMorphTargetTextureDim			: register( SHADER_SPECIFIC_CONST_10 );
 const float4 cMorphSubrect					: register( SHADER_SPECIFIC_CONST_11 );
 sampler2D morphSampler						: register( s0 );
@@ -42,6 +49,9 @@ struct VS_INPUT
 	float4 vNormal				: NORMAL;
 	float4 vColor				: COLOR0;
 	float4 vTexCoord0			: TEXCOORD0;
+#if BRUSH_PANE
+	float4 vLightmap : TEXCOORD1;
+#endif
 	float4 vTexCoord2			: TEXCOORD2;
 
 	float3 vPosFlex				: POSITION1;
@@ -66,7 +76,9 @@ VS_OUTPUT main( const VS_INPUT In )
 	float3 vNormal;
 	DecompressVertex_Normal( In.vNormal, vNormal );
 
-#if !MORPHING
+#if BRUSH_PANE
+	// Both kinds of brush vertices have lightmap UVs and no flex.
+#elif !MORPHING
 	// Guard against NaN/Inf/uninitialized Stream 2 flex spikes (matches gbuffer_vs30 & composite_vs30)
 	float3 vPosFlexSafe = ( abs( In.vPosFlex ) < 6.0f ) ? In.vPosFlex : float3( 0.0f, 0.0f, 0.0f );
 	float3 vNormFlexSafe = ( abs( In.vNormalFlex ) < 6.0f ) ? In.vNormalFlex : float3( 0.0f, 0.0f, 0.0f );
@@ -88,7 +100,18 @@ VS_OUTPUT main( const VS_INPUT In )
 	Out.vTexCoord = In.vTexCoord0.xy;
 	Out.vWorldPos = worldPos;
 	Out.vWorldNormal_Depth = float4( worldNormal, DecalDepth( worldPos, g_vecOrigin, g_vecForward, g_flDepthScale ) );
-#if VERTEXCOLOR
+#if BRUSH_PANE
+	// The original face and C_BreakableSurface both supply UV1.
+	// UV0 becomes the edge mask after breaking. Preserve UV2 for
+	// the continuous dirt and reflectivity over the original face.
+	float4 corner = float4( In.vTexCoord0.xy, 0, 1 );
+	Out.vTexCoord = float2( dot( corner, g_EdgeTransform[0] ), dot( corner, g_EdgeTransform[1] ) );
+	Out.vColor = float4( 0, 0, In.vLightmap.xy );
+#if BRUSH_PANE == 2
+	float4 face = float4( In.vTexCoord2.xy, 0, 1 );
+	Out.vColor.xy = float2( dot( face, g_DetailTransform[0] ), dot( face, g_DetailTransform[1] ) );
+#endif
+#elif VERTEXCOLOR
 	Out.vColor = In.vColor;
 #else
 	Out.vColor = 1.0f;

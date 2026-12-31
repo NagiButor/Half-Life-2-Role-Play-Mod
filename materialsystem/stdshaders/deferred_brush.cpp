@@ -386,6 +386,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL, 1, dims, 0 );
 			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, false );
+			SET_STATIC_VERTEX_SHADER_COMBO( BRUSH_PANE, 0 );
 			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			DECLARE_STATIC_PIXEL_SHADER( meridian_facade_ps30 );
 			SET_STATIC_PIXEL_SHADER( meridian_facade_ps30 );

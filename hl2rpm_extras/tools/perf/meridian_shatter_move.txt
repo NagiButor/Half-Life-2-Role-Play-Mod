@@ -1,0 +1,8 @@
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_step 2.6;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;r_weather_fog 1;setpos 9833 1362 -242;setang 0 89 0
+shot|setpos 9760 1661 -232;setang 0 90 0;getpos;echo BENCH_tohit
+shot,spin|setang 0 90 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 0;ent_fire func_breakable_surf Shatter "0.47 0.5 11" 0.72;startmovie mdn_hit tga;echo BENCH_hit
+shot|endmovie;setpos 9760 1661 -232;setang 0 70 0;getpos;echo BENCH_todrift
+shot,spin|setang 0 70 0;cl_weather_tour_spin_speed 17;cl_weather_tour_spin_pitch 0;startmovie mdn_drift tga;echo BENCH_drift
+shot|endmovie;sv_weather fog 0;setpos 9757 1865 -232;setang 0 -72 0;getpos;echo BENCH_toexit
+shot,spin|setang 0 -72 0;cl_weather_tour_spin_speed -14;cl_weather_tour_spin_pitch 0;startmovie mdn_exit tga;echo BENCH_exit
+shot|endmovie;r_deferred_material_export;echo BENCH_end

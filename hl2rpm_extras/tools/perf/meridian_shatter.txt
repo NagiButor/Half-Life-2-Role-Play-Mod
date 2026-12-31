@@ -1,0 +1,24 @@
+# Disposable d3_c17_06a run at 1920x1080 and FOV 90. Breaks three panes.
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 75;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;sv_timecycle_set_time 13;r_weather_fog 1;setpos 3461 -1034 -326;setang -6 -166 0
+shot|setpos 3461 -1034 -326;setang -6 -166 0;r_deferred_material_export;r_deferred_material_info glasswindowbreak;getpos;echo BENCH_platform
+shot|setpos 2907 -1172 -287;setang -7 14 0;getpos;echo BENCH_pane
+shot|setpos 3087 -1127 -326;setang -26 -166 0;getpos;echo BENCH_reverse
+shot|setpos 3310 -778 -326;setang -5 -136 0;getpos;echo BENCH_side
+shot|setpos 3020 -1579 -286;setang -2 96 0;getpos;echo BENCH_along
+shot|setpos 3490 -681 -326;setang -6 -140 0;getpos;echo BENCH_front
+shot|setpos 3461 -1034 -326;setang -6 -166 0;ent_fire walkway_glass_3 Shatter "0.47 0.5 7";getpos;echo BENCH_broke
+shot|setpos 2907 -1172 -287;setang -7 14 0;r_deferred_material_export;r_deferred_material_info glasswindowbreak;getpos;echo BENCH_splinter
+shot|setpos 3087 -1127 -326;setang -26 -166 0;getpos;echo BENCH_shards
+shot|setpos 3310 -778 -326;setang -5 -136 0;getpos;echo BENCH_sidehole
+shot|setpos 3020 -1579 -286;setang -2 96 0;getpos;echo BENCH_shaft
+shot|setpos 3490 -681 -326;setang -6 -140 0;getpos;echo BENCH_fronthole
+shot|setpos 3461 -1034 -326;setang -6 -166 0;ent_fire walkway_glass_1 Shatter "0.27 0.62 4";ent_fire walkway_glass_5 Shatter "0.62 0.42 10";getpos;echo BENCH_multiple
+shot|setpos 3461 -1034 -326;setang -6 -166 0;r_weather_fog 0;getpos;echo BENCH_nofog
+shot|setpos 3461 -1034 -326;setang -6 -166 0;sv_weather fog 0;r_weather_fog 1;getpos;echo BENCH_grey
+shot|setpos 2907 -1172 -287;setang -7 14 0;getpos;echo BENCH_mist
+shot|setpos 2992 -1558 -286;setang -6 14 0;getpos;echo BENCH_mistleft
+shot|setpos 3461 -1034 -326;setang -6 -166 0;sv_weather clear 0;sv_timecycle_set_time 23;getpos;echo BENCH_lamps
+shot|setpos 2907 -1172 -287;setang -7 14 0;getpos;echo BENCH_dark
+shot|setpos 3087 -1127 -326;setang -26 -166 0;getpos;echo BENCH_dim
+shot|setpos 3461 -1034 -326;setang -6 -166 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 13;getpos;echo BENCH_wet
+shot|setpos 2907 -1172 -287;setang -7 14 0;getpos;echo BENCH_wetclose

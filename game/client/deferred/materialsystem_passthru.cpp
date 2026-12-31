@@ -178,6 +178,12 @@ static bool IsGlassMaterial( IMaterial *pMat, const char *pszShader )
 	static ConVarRef r_deferred_glass( "r_deferred_glass" );
 	if ( !r_deferred_glass.IsValid() || !r_deferred_glass.GetBool() )
 		return false;
+	// Broken panes submit dynamic quads. Only the world-glass proxy
+	// contract has the edge mask in UV0 and continuous UVs in UV2.
+	if ( V_stristr( pszShader, "ShatteredGlass" ) )
+		return pMat->HasProxy() && pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
+			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) && !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
 	if ( !V_stristr( pszShader, "LightmappedGeneric" ) && !V_stristr( pszShader, "VertexLitGeneric" ) )
 		return false;
 	if ( !pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) || pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
@@ -2190,6 +2196,22 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		}
 	}
 
+	if ( !V_stricmp( szNewShadername, "DEFERRED_GLASS" ) && pszOldShadername && V_stristr( pszOldShadername, "ShatteredGlass" ) )
+	{
+		// Rebuild the real proxy, including BSP Patch -> include materials.
+		// C_BreakableSurface rebinds the edge of each cell in $basetexture.
+		CopyMaterialProxies( pMat, msg );
+		if ( !msg->FindKey( "Proxies/BreakableSurface" ) || !msg->FindKey( "$detail" ) )
+			return;
+		msg->SetInt( "$glass_shattered", 1 );
+		msg->SetInt( "$translucent", 1 );
+		msg->SetInt( "$nocull", pMat->IsTwoSided() );
+		msg->SetInt( "$nofog", pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) );
+		pMat->SetShaderAndParams( msg );
+		pMat->RefreshPreservingMaterialVars();
+		return;
+	}
+
 	if ( !V_stricmp( szNewShadername, "DEFERRED_UNLITTWOTEXTURE" ) )
 	{
 		// The two blend modes have different coverage. A wall with
@@ -3134,6 +3156,8 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 	if ( IsGlassMaterial( pMat, pShaderName ) )
 	{
 		ShaderReplaceReplMat( "DEFERRED_GLASS", pMat );
+		if ( !pMat->GetShaderName() || V_stricmp( pMat->GetShaderName(), "DEFERRED_GLASS" ) )
+			return false;
 		matCount++;
 		return true;
 	}

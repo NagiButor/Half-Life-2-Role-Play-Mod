@@ -18,6 +18,8 @@
 //=============================================================================//
 
 // STATIC:		"VERTEXALPHA"			"0..1"
+// STATIC:      "BROKEN_PANE"           "0..1"
+// SKIP: $BROKEN_PANE && $VERTEXALPHA
 
 // DYNAMIC:		"PIXELFOGTYPE"			"0..1"
 
@@ -33,6 +35,11 @@
 #include "meridian_surface_air_fxc.h"
 #endif
 
+#if BROKEN_PANE
+sampler sCracked : register( s13 );
+sampler sReflectivity : register( s14 );
+#endif
+sampler sPaneBake : register( s15 );
 sampler sBase						: register( s0 );	// the dirt, the tint and the frames of the pane (alpha: how much it covers)
 sampler sShadowDepth				: register( s1 );	// the sun's cascades (hardware compare)
 sampler sRainDepth					: register( s2 );	// the top-down rain map (hardware compare): a roof above?
@@ -72,7 +79,7 @@ const float4 g_vecGlass				: register( c62 );	// x roughness, y reflectance from
 const float4 g_vecFogParams			: register( c63 );
 const float4 g_PanematRainMap[3]		: register( c64 );	// rows of world -> rain map texture (c64 - c66)
 const float4 g_vecRain				: register( c67 );	// x "covered" margin (rain map depth units), y 1 = rain map valid, z what a pane under a roof mirrors (of the sky), w debug
-const float4 g_vecGlass2			: register( c68 );	// x scale of the sun's glint, y the opacity from which the texture is a frame (not glass), z the sky's light for the dirt (scale)
+const float4 g_vecGlass2			: register( c68 );	// x scale of the sun's glint, y the opacity from which the texture is a frame (not glass), z daylight, w lightmap scale (0 for model glass)
 const float4 g_matToScreen[4]		: register( c69 );	// world -> screen texture coordinates of the main view (c69 - c72)
 const float4 g_vecForward			: register( c73 );	// xyz the main view's forward (its G-buffer depth is along it), w 1 = trace reflections in the scene
 const float4 g_vecSSR				: register( c74 );	// x steps, y strength, z thickness scale, w first step
@@ -126,15 +133,26 @@ float3 SkyMirrored( float3 R, float flRoughness )
 
 float4 main( const PS_INPUT In ) : COLOR
 {
+#if BROKEN_PANE
+	// The edge mask describes geometry. Its alpha gates the whole
+	// premultiplied result, including highlights and aerial perspective.
+	const float coverage = tex2D( sBase, In.vTexCoord ).a;
+	const float4 tex = tex2D( sCracked, In.vColor.xy );
+	const float mask = tex2D( sReflectivity, In.vColor.xy ).r;
+#else
 	const float4 tex = tex2D( sBase, In.vTexCoord );
-	float flAlpha = tex.a;
+	const float mask = 1.0f;
 #if VERTEXALPHA
-	flAlpha *= In.vColor.a;
+	const float coverage = In.vColor.a;
+#else
+	const float coverage = 1.0f;
 #endif
+#endif
+	const float flAlpha = tex.a;
 	// the dirt on the glass: a part of the stock opacity; the frames painted into the texture
 	// (opaque) stay what they are
 	const float flFrame = smoothstep( g_vecGlass2.y - 0.15f, g_vecGlass2.y, flAlpha );
-	const float flDirt = saturate( lerp( flAlpha * g_vecGlass.w, flAlpha, flFrame ) );
+	float flDirt = saturate( lerp( flAlpha * g_vecGlass.w, flAlpha, flFrame ) );
 
 	const float3 V = normalize( g_vecEye - In.vWorldPos );
 	float3 N = normalize( In.vWorldNormal_Depth.xyz );
@@ -154,7 +172,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 vecRoom = ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
 	float3 vecEnv = lerp( vecRoom, SkyMirrored( R, flRoughness ), flOpen );
 	const float2 vecEnvBRDF = EnvBRDFApprox( saturate( dot( N, V ) ), flRoughness );
-	const float flFresnel = saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
+	const float flFresnel = mask * saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
 
 #if HAS_LOCAL_CUBEMAP
 	// The room in a reflection extends beyond the visible screen.
@@ -203,12 +221,28 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float omVH2 = omVH * omVH;
 	const float flGlintF = g_vecGlass.y + ( 1.0f - g_vecGlass.y ) * ( omVH2 * omVH2 * omVH );
 	const float flGlint = EvaluateGGXLobe( NdotH, NdotV, saturate( flSunN ), max( flRoughness, 0.03f ), 0.0f, 0.0f )
-		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x;
+		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x * mask;
 	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_PanevecLightColor.rgb * flGlint;
 
 	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
-	const float3 vecAround = lerp( vecRoom, ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb + g_vecGround.rgb ) * ( 0.333f * g_vecGlass2.z ), flOpen );
-	const float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
+	float3 vecAround = lerp( vecRoom, ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb + g_vecGround.rgb ) * 0.333f, flOpen );
+	float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
+	[branch] if ( g_vecGlass2.w > 0.0f )
+	{
+		// Dust on indoor panes sees the same local VRAD lamps as the wall.
+		// The daylight part of the atlas cannot be added on top of a live
+		// sun. Blend it out on the street and at a dark window.
+		const float3 bake = tex2Dlod( sPaneBake, float4( In.vColor.zw, 0, 0 ) ).rgb * g_vecGlass2.w;
+		// A black lightmap does not mean that no indirect light reaches
+		// the pane. Old VRAD builds often leave the unlit side of thin
+		// brush glass empty. Keep the live sky contribution there.
+		const float intensity = max( bake.r, max( bake.g, bake.b ) );
+		const float shelter = ( 1.0f - flOpen ) * smoothstep( 0.012f, 0.105f, intensity );
+		const float roomLamp = saturate( ( intensity - 0.10f ) * 2.0f );
+		vecAround = lerp( vecAround, bake * lerp( g_vecGlass2.z, 1.0f, roomLamp ), shelter );
+		flDirtSunN *= 1.0f - shelter;
+		flDirt = lerp( flDirt, flAlpha, shelter * saturate( 2.0f * g_vecGlass.w ) );
+	}
 	const float3 vecDirt = tex.rgb * ( g_PanevecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
 
 	float4 result;
@@ -220,7 +254,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	{
 		const float3 vecDebug = ( g_vecRain.w < 1.5f ) ? float3( 1.0f - flOpen, flOpen, 0.0f )
 			: ( ( g_vecRain.w < 2.5f ) ? flSun.xxx : flFresnel.xxx );
-		return float4( vecDebug, 1.0f );
+		return float4( vecDebug, 1.0f ) * coverage;
 	}
 
 #if PIXELFOGTYPE == 0
@@ -240,5 +274,5 @@ float4 main( const PS_INPUT In ) : COLOR
 	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
 #endif
 
-	return result;
+	return result * coverage;
 }

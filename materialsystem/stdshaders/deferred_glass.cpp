@@ -44,6 +44,10 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		SHADER_PARAM( GLASS_F0, SHADER_PARAM_TYPE_FLOAT, "0.08", "reflectance from the front (a pane: two surfaces of 4 %)" )
 		SHADER_PARAM( GLASS_DIRT, SHADER_PARAM_TYPE_FLOAT, "-1", "how much of the texture's opacity is dirt on the pane (-1 = r_deferred_glass_dirt)" )
 		SHADER_PARAM( GLASS_MODEL, SHADER_PARAM_TYPE_BOOL, "0", "the material of a model (its stock shader was VertexLitGeneric)" )
+		SHADER_PARAM( GLASS_SHATTERED, SHADER_PARAM_TYPE_BOOL, "0", "BreakableSurface with separate edge and face UVs" )
+		SHADER_PARAM( DETAIL, SHADER_PARAM_TYPE_TEXTURE, "", "Continuous cracked pane" )
+		SHADER_PARAM( DETAILSCALE, SHADER_PARAM_TYPE_FLOAT, "1", "Crack texture scale" )
+		SHADER_PARAM( ENVMAPMASK, SHADER_PARAM_TYPE_TEXTURE, "", "Local reflectance of cracked glass" )
 		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "the sky-view LUT of the procedural sky" )
 		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
@@ -53,10 +57,20 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		SET_FLAGS( MATERIAL_VAR_TRANSLUCENT );
 		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 		if ( params[ GLASS_MODEL ]->IsDefined() && params[ GLASS_MODEL ]->GetIntValue() != 0 )
+		{
 			SET_FLAGS( MATERIAL_VAR_MODEL );
+		}
+		else
+		{
+			SET_FLAGS2( MATERIAL_VAR2_LIGHTING_LIGHTMAP );
+		}
 		SET_FLAGS2( MATERIAL_VAR2_SUPPORTS_HW_SKINNING );
 		if ( !params[ GLASS_ROUGHNESS ]->IsDefined() )
 			params[ GLASS_ROUGHNESS ]->SetFloatValue( -1.0f );
+		if ( !params[GLASS_SHATTERED]->IsDefined() )
+			params[GLASS_SHATTERED]->SetIntValue( 0 );
+		if ( !params[DETAILSCALE]->IsDefined() )
+			params[DETAILSCALE]->SetFloatValue( 1.0f );
 		if ( !params[ GLASS_F0 ]->IsDefined() )
 			params[ GLASS_F0 ]->SetFloatValue( 0.08f );
 		if ( !params[ GLASS_DIRT ]->IsDefined() )
@@ -69,13 +83,23 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 	SHADER_FALLBACK
 	{
 		if ( !GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			if ( params[GLASS_SHATTERED]->GetIntValue() )
+				return "ShatteredGlass";
 			return ( params[ GLASS_MODEL ]->IsDefined() && params[ GLASS_MODEL ]->GetIntValue() != 0 ) ? "VertexLitGeneric" : "LightmappedGeneric";
+		}
 		return 0;
 	}
 
 	SHADER_INIT
 	{
 		LoadTexture( BASETEXTURE );
+		if ( params[GLASS_SHATTERED]->GetIntValue() )
+		{
+			LoadTexture( DETAIL );
+			if ( params[ENVMAPMASK]->IsDefined() )
+				LoadTexture( ENVMAPMASK );
+		}
 		if ( params[ SKYVIEWLUT ]->IsDefined() )
 			LoadTexture( SKYVIEWLUT );
 		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
@@ -96,7 +120,9 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			return;
 		}
 
-		const bool bVertexAlpha = IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) && IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
+		const bool broken = params[GLASS_SHATTERED]->GetIntValue() != 0;
+		const bool bVertexAlpha = !broken && IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) && IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
+		const bool brush = !IS_FLAG_SET( MATERIAL_VAR_MODEL ) && !bVertexAlpha;
 
 		SHADOW_STATE
 		{
@@ -126,24 +152,38 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
 			EnableMeridianSurfaceAir( pShaderShadow );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER15, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
 			for ( int i = SHADER_SAMPLER7; i <= SHADER_SAMPLER10; ++i )
 			{
 				pShaderShadow->EnableTexture( (Sampler_t)i, true );
 				pShaderShadow->EnableSRGBRead( (Sampler_t)i, false );
 			}
 
-			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED;
+			if ( broken )
+			{
+				pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, DEFCFG_USE_SRGB_CONVERSION != 0 );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
+			}
+
+			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL;
+			if ( !broken )
+				flags |= VERTEX_FORMAT_COMPRESSED;
 			if ( bVertexAlpha )
 				flags |= VERTEX_COLOR;
-			int pTexCoordDim[3] = { 2, 0, 3 };
-			pShaderShadow->VertexShaderVertexFormat( flags, 1, pTexCoordDim, 0 );
+			int pTexCoordDim[3] = { 2, 2, 2 };
+			pShaderShadow->VertexShaderVertexFormat( flags, broken ? 3 : ( brush ? 2 : 1 ), pTexCoordDim, 0 );
 
 			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, bVertexAlpha );
+			SET_STATIC_VERTEX_SHADER_COMBO( BRUSH_PANE, broken ? 2 : ( brush ? 1 : 0 ) );
 			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXALPHA, bVertexAlpha );
+			SET_STATIC_PIXEL_SHADER_COMBO( BROKEN_PANE, broken );
 			SET_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 
 			DefaultFog();
@@ -154,7 +194,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 			DECLARE_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( COMPRESSED_VERTS, (int)vertexCompression );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, pShaderAPI->GetCurrentNumBones() > 0 ? 1 : 0 );
+			SET_DYNAMIC_VERTEX_SHADER_COMBO( SKINNING, !brush && pShaderAPI->GetCurrentNumBones() > 0 ? 1 : 0 );
 			SET_DYNAMIC_VERTEX_SHADER_COMBO( MORPHING, 0 );
 			SET_DYNAMIC_VERTEX_SHADER( deferred_decal_vs30 );
 
@@ -181,6 +221,17 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			SET_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
 
 			BindTexture( SHADER_SAMPLER0, BASETEXTURE, FRAME );
+			if ( brush )
+				SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_3, BASETEXTURETRANSFORM );
+			if ( broken )
+			{
+				SetVertexShaderTextureScale( VERTEX_SHADER_SHADER_SPECIFIC_CONST_5, DETAILSCALE );
+				BindTexture( SHADER_SAMPLER13, DETAIL );
+				if ( params[ENVMAPMASK]->IsTexture() )
+					BindTexture( SHADER_SAMPLER14, ENVMAPMASK );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_WHITE );
+			}
 			ITexture *pShadowTex = GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 );
 			if ( pShadowTex != NULL )
 				BindTexture( SHADER_SAMPLER1, pShadowTex );
@@ -252,7 +303,15 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			const float c67[4] = { w.vecRainMapParams.x, bRainMap ? 1.0f : 0.0f, r_deferred_glass_room.GetFloat(),
 				(float)r_deferred_glass_debug.GetInt() };
 			pShaderAPI->SetPixelShaderConstant( 67, c67, 1, true );
-			const float c68[4] = { r_deferred_glass_glint.GetFloat(), r_deferred_glass_frame.GetFloat(), 1.0f, 0.0f };
+			static ConVarRef baked( "mat_hl2rpm_baked_active" );
+			static ConVarRef gain( "r_deferred_baked_gain" );
+			const bool atlas = brush && baked.GetBool() && !bSkybox;
+			pShaderAPI->BindStandardTexture( SHADER_SAMPLER15, atlas ? TEXTURE_LIGHTMAP : TEXTURE_BLACK );
+			const deferredBakeField_t &field = GetDeferredExt()->GetBakeField();
+			const float sky = clamp( w.vecSkyZenith.w, 0.03f, 1.0f );
+			const float daylight = w.bEnabled && field.origin.w > 0.0f ? Lerp( field.authored, sky * sqrtf( sky ), 1.0f ) : 1.0f;
+			const float c68[4] = { r_deferred_glass_glint.GetFloat(), r_deferred_glass_frame.GetFloat(),
+				daylight, atlas ? gain.GetFloat() * pShaderAPI->GetLightMapScaleFactor() : 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 68, c68, 1, true );
 
 			// HL2RPM (Phase 3): Unified Depth-Pyramid SSR + Dynamic Prefiltered Sky IBL
@@ -358,6 +417,7 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL, 1, dims, 0 );
 			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( BRUSH_PANE, 0 );
 			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			DECLARE_STATIC_PIXEL_SHADER( meridian_window_ps30 );
 			SET_STATIC_PIXEL_SHADER_COMBO( DEPTHPASS, depth );
@@ -518,6 +578,7 @@ BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL | VERTEX_FORMAT_COMPRESSED, 1, dim, 0 );
 			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( VERTEXCOLOR, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( BRUSH_PANE, 0 );
 			SET_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
 			DECLARE_STATIC_PIXEL_SHADER( meridian_field_ps30 );
 			SET_STATIC_PIXEL_SHADER( meridian_field_ps30 );

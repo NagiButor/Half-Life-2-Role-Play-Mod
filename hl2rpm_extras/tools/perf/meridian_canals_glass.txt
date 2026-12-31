@@ -1,0 +1,25 @@
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 75;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;r_weather_fog 1;setpos 9840 1520 -256;setang -5 90 0
+shot|setpos 9840 1520 -256;setang -5 90 0;r_deferred_material_export;getpos;echo BENCH_street
+shot|setpos 9760 1661 -232;setang 0 90 0;getpos;echo BENCH_near
+shot|setpos 9757 1865 -232;setang 0 -88 0;getpos;echo BENCH_inside
+shot|setpos 9840 1618 -242;setang -2 90 0;getpos;echo BENCH_between
+shot|setpos 9910 1670 -239;setang -1 147 0;getpos;echo BENCH_oblique
+shot|setpos 10009 1524 -256;setang -4 126 0;getpos;echo BENCH_distant
+shot|setpos 11052 1855 -256;setang -4 180 0;getpos;echo BENCH_second
+shot|setpos 9840 1520 -256;setang -5 90 0;ent_fire func_breakable_surf Shatter "0.47 0.5 11";getpos;echo BENCH_hit
+shot|setpos 9760 1661 -232;setang 0 90 0;r_deferred_material_export;r_deferred_material_info glasswindowbreak;getpos;echo BENCH_edge
+shot|setpos 9757 1865 -232;setang 0 -88 0;getpos;echo BENCH_inner
+shot|setpos 9840 1618 -242;setang -2 90 0;getpos;echo BENCH_both
+shot|setpos 9910 1670 -239;setang -1 147 0;getpos;echo BENCH_skew
+shot|setpos 10009 1524 -256;setang -4 126 0;getpos;echo BENCH_far
+shot|setpos 11052 1855 -256;setang -4 180 0;getpos;echo BENCH_side
+shot|setpos 9840 1520 -256;setang -5 90 0;sv_weather fog 0;getpos;echo BENCH_grey
+shot|setpos 10009 1524 -256;setang -4 126 0;getpos;echo BENCH_farfog
+shot|setpos 9757 1865 -232;setang 0 -88 0;getpos;echo BENCH_insidefog
+shot|setpos 9840 1520 -256;setang -5 90 0;r_weather_fog 0;getpos;echo BENCH_nofog
+shot|setpos 9840 1520 -256;setang -5 90 0;r_weather_fog 1;sv_weather clear 0;sv_timecycle_set_time 23;getpos;echo BENCH_night
+shot|setpos 9760 1661 -232;setang 0 90 0;getpos;echo BENCH_nearby
+shot|setpos 9757 1865 -232;setang 0 -88 0;getpos;echo BENCH_inroom
+shot|setpos 9840 1520 -256;setang -5 90 0;sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_rain
+shot|setpos 9760 1661 -232;setang 0 90 0;getpos;echo BENCH_drop
+shot|setpos 9760 1661 -232;setang 0 90 0;sv_weather clear 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_dry
