@@ -19,9 +19,6 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 		// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
 		float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dFog ), 1.0f, g_vecFogPre.y );
 		tauHeight = g_vecFogPre.x * dFog * shape * nearFogClear;
-#if !CAMERA_OUTDOOR
-		tauHeight *= lerp( g_vecFogPre.z, 1.0f, outdoorMask );
-#endif
 	}
 
 	float tauAerial = 0.0f;
@@ -35,10 +32,17 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 		float kadz = clamp( ka * dzFog, -2.0f, 8.0f );
 		float shapeA = ( abs( kadz ) > 1e-4f ) ? ( 1.0f - exp2( -kadz * 1.44269504f ) ) / kadz : 1.0f;
 		tauAerial = ( g_vecAerialParams.x * 0.001f ) * dEff * shapeA;
-#if !CAMERA_OUTDOOR
-		tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
-#endif
 	}
+
+#if !CAMERA_OUTDOOR
+	// Mix optical depths. Only the covered part of the ray receives
+	// the indoor extinction floor and the indoor scattering colour.
+	// Weighting both by the open fraction made a longer ray into a
+	// doorway brighter at the entrance than at the back wall.
+	float openTau = ( tauHeight + tauAerial ) * outdoorMask;
+	tauHeight *= lerp( g_vecFogPre.z, 1.0f, outdoorMask );
+	tauAerial *= lerp( g_vecAerialCtrl.w, 1.0f, outdoorMask );
+#endif
 
 	float tauTotal = tauHeight + tauAerial;
 	float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
@@ -123,8 +127,7 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 		float3 fogColor = lerp( heightColor, aerialColor, wAerial );
 		fogColor = g_Panorama.w > 0.0 ? g_Panorama.xyz * 1.45 : fogColor;
 #if !CAMERA_OUTDOOR
-		// Never inject blazing outdoor sky brightness into a dimly lit indoor room during heavy fog
-		fogColor *= lerp( 0.16f, 1.0f, outdoorMask );
+		fogColor *= lerp( 0.16f, 1.0f, saturate( openTau / max( tauTotal, 1e-6f ) ) );
 #endif
 
 		result.rgb = fogColor * fog;

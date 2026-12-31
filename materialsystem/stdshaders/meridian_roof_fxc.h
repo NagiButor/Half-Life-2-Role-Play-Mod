@@ -21,6 +21,8 @@ float MeridianRoofVisibility( float3 origin, float3 toPoint, float cam )
 		float clear = smoothstep( -22.0f, 36.0f, ( roof - p.z ) * g_Roof.w );
 		open += lerp( 1.0f, clear, weight );
 	}
-	return lerp( smoothstep( 0.04f, 0.86f, open * 0.25f ), 1.0f, cam );
+	// Preserve path length. A second smoothstep here would also
+	// suppress a short stretch of street viewed through a passage.
+	return lerp( open * 0.25f, 1.0f, cam );
 }
 #endif

@@ -1,10 +1,11 @@
-"""Numerical regression checks for the two live atmospheric tours."""
+"""Numerical regression checks for the live atmospheric tours."""
 import unittest
 
 import numpy as np
 
 import check_air_lab as lab
 import compare_spire as spire
+import meridian_threshold as threshold
 
 
 class AirTest(unittest.TestCase):
@@ -32,6 +33,29 @@ class AirTest(unittest.TestCase):
         failures = lab.check(lab.measure(views))
         self.assertIn("near differs between layers", failures)
         self.assertIn("casters changed extinction", failures)
+
+    def test_threshold_path_requires_retrace(self):
+        def stamp(y, pitch=0):
+            return f"setpos -1856.000 {y} 64.00;setang {pitch} -90.000 0.000"
+        path = "\n".join((stamp(-270), stamp(-541), stamp(-291), stamp(-270), stamp(-355, 2)))
+        self.assertEqual(threshold.validate_path(path)[:4], [-270., -541., -291., -270.])
+        pos, ang = stamp(-270).split(";")
+        threaded = path.replace(stamp(-270), f"{ang}\n{pos};BENCH_begin")
+        self.assertEqual(threshold.validate_path(threaded), threshold.validate_path(path))
+        with self.assertRaises(ValueError):
+            threshold.validate_path(path.replace("-270", "-742"))
+        with self.assertRaises(ValueError):
+            threshold.validate_path(path.replace("-90.000", "39.995"))
+        with self.assertRaises(ValueError):
+            threshold.validate_path(path.rsplit("\n", 1)[0])
+
+    def test_threshold_band_ignores_force_field(self):
+        for w, h in ((1920, 1080), (1280, 720)):
+            frame = np.full((h, w), 80, dtype=np.uint8)
+            frame[:, w*42//100:] = 250
+            np.testing.assert_allclose(threshold.band(frame), 80)
+        with self.assertRaises(ValueError):
+            threshold.band(np.zeros((480, 640)))
 
     def test_no_sky_or_flat_view(self):
         views = self.panels()
