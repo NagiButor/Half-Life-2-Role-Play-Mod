@@ -1,0 +1,29 @@
+// Additive world sheets project light onto a scene that already contains
+// scattering. Attenuate only their contribution at the sheet's own depth.
+// DYNAMIC: "PIXELFOGTYPE" "0..1"
+#include "common_ps_fxc.h"
+#include "shader_constant_register_map.h"
+#if PIXELFOGTYPE == 0
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+#endif
+
+sampler sPanel : register( s0 );
+sampler sDetail : register( s1 );
+const float4 g_Tint : register( c1 );
+const float4 g_Fog : register( PSREG_FOG_PARAMS );
+const float3 g_Eye : register( PSREG_EYEPOS_SPEC_EXPONENT );
+
+float4 main( float4 uv : TEXCOORD0, float4 worldZ : TEXCOORD1 ) : COLOR
+{
+	float4 value = tex2D( sPanel, uv.xy ) * tex2D( sDetail, uv.zw ) * g_Tint;
+#if PIXELFOGTYPE == 0
+	[branch] if ( g_AirView.x != 0.0f )
+	{
+		value.rgb *= MeridianSurfaceLayer( g_Eye, worldZ.xyz ).w;
+		return FinalOutput( value, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_LINEAR );
+	}
+#endif
+	float fog = CalcPixelFogFactor( PIXELFOGTYPE, g_Fog, g_Eye, worldZ.xyz, worldZ.w );
+	return FinalOutput( value, fog, PIXELFOGTYPE, TONEMAP_SCALE_LINEAR );
+}

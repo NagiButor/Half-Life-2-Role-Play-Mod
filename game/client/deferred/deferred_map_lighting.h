@@ -15,6 +15,7 @@ float DeferredDaylightBeam( IClientRenderable *renderable );
 struct dworldlight_t;
 bool DeferredIsWindowEmitter( const dworldlight_t &light );
 float DeferredLampCoverage( const Vector &p );
+float DeferredBakedFlameShare( const Vector &position );
 bool DeferredBakedParticleCoverage( const Vector &p, float &fixed );
 void DeferredUpdatePlumeLight( const Vector &p, Vector &light );
 float DeferredWindowProbeFraction( const Vector &p );

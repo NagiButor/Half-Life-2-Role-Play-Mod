@@ -978,8 +978,102 @@ float DeferredDaylightBeam( IClientRenderable *renderable )
 	return 1.0f;
 }
 
+// A compiled point source close to a persistent, start-on fire often
+// carries that flame's steady light in the BSP. Match only warm omnidirectional
+// lights. A lamp behind a partition or at an unrelated prop must stay separate.
+struct BakedFlame_t
+{
+	Vector origin;
+	float share;
+};
+static CUtlVector<BakedFlame_t> s_BakedFlames;
+
+static void CollectBakedFlames( const char *entities, const CUtlVector<dworldlight_t> &lights )
+{
+	if ( !Q_strstr( entities, "\"env_fire\"" ) )
+		return;
+	CUtlVector<int> warm;
+	for ( int i = 0; i < lights.Count(); ++i )
+	{
+		const dworldlight_t &l = lights[i];
+		if ( l.type != emit_point || l.style || !l.origin.IsValid() || !l.intensity.IsValid() )
+			continue;
+		const Vector &rgb = l.intensity;
+		if ( rgb.x > 0.0f && rgb.y > 0.045f * rgb.x && rgb.y < 0.70f * rgb.x
+			&& rgb.z >= 0.0f && rgb.z < 0.24f * rgb.x )
+			warm.AddToTail( i );
+	}
+	if ( warm.Count() == 0 )
+		return;
+
+	char token[MAPKEY_MAXLENGTH];
+	for ( const char *p = entities; p; p = MapEntity_SkipToNextEntity( p, token ) )
+	{
+		p = MapEntity_ParseToken( p, token );
+		if ( !p || token[0] != '{' )
+			break;
+		if ( !MapEntity_ExtractValue( p, "classname", token ) || V_stricmp( token, "env_fire" ) ||
+			!MapEntity_ExtractValue( p, "spawnflags", token ) || !( V_atoi( token ) & 4 ) || // SF_FIRE_START_ON
+			!MapEntity_ExtractValue( p, "origin", token ) )
+			continue;
+		BakedFlame_t fire;
+		fire.origin.Init();
+		UTIL_StringToVector( fire.origin.Base(), token );
+		if ( !fire.origin.IsValid() )
+			continue;
+		const float height = MapEntity_ExtractValue( p, "firesize", token ) ?
+			clamp( V_atof( token ), 24.0f, 160.0f ) : 64.0f;
+		const float width = 10.0f + height * 0.24f;
+		fire.share = 0.0f;
+		for ( int i = 0; i < warm.Count(); ++i )
+		{
+			const dworldlight_t &l = lights[warm[i]];
+			const Vector delta = l.origin - fire.origin;
+			if ( delta.Length2DSqr() > width * width || delta.z < -10.0f || delta.z > 12.0f + height * 0.68f )
+				continue;
+			// VRAD stores intensity before distance falloff. Compare
+			// irradiance at a common 100 HU, not raw light entity values.
+			const float attn = l.constant_attn + 100 * l.linear_attn + 10000 * l.quadratic_attn;
+			if ( !IsFinite( attn ) || attn <= 0.0f )
+				continue;
+			float share = SimpleSplineRemapValClamped( l.intensity.x / attn, 0.012f, 0.1f, 0.0f, 1.0f );
+			if ( l.radius > 0.0f )
+				share *= clamp( l.radius / height, 0.0f, 1.0f );
+			if ( share <= fire.share )
+				continue;
+			if ( enginetrace )
+			{
+				CTraceFilterWorldOnly world;
+				trace_t tr;
+				UTIL_TraceLine( l.origin, fire.origin + Vector( 0, 0, 6 ), MASK_OPAQUE, &world, &tr );
+				if ( tr.startsolid || tr.fraction < 1.0f )
+					continue;
+			}
+			fire.share = share;
+		}
+		if ( fire.share > 0.0f )
+			s_BakedFlames.AddToTail( fire );
+	}
+}
+
+float DeferredBakedFlameShare( const Vector &position )
+{
+	if ( !s_bMapLightmaps )
+		return 0.0f;
+	float share = 0.0f;
+	for ( int i = 0; i < s_BakedFlames.Count(); ++i )
+	{
+		// The server drops an env_fire onto the surface below its origin.
+		const Vector d = position - s_BakedFlames[i].origin;
+		if ( d.Length2DSqr() <= 12.0f * 12.0f && d.z >= -64.0f && d.z <= 16.0f )
+			share = Max( share, s_BakedFlames[i].share );
+	}
+	return share;
+}
+
 static void DetectMapLighting()
 {
+	s_BakedFlames.Purge();
 	const char *mapEntities = engine->GetMapEntitiesString();
 	s_bHasWindowPortals = mapEntities && V_stristr( mapEntities, "\"func_areaportalwindow\"" );
 	s_DaylightPanes.Purge();
@@ -1074,6 +1168,7 @@ static void DetectMapLighting()
 						const bool converted = V_stristr( entities.Base(), "\"light_environment\"" ) &&
 							!V_stristr( entities.Base(), "\"light_deferred_global\"" );
 						DeferredBuildBakeField( lights.Base(), lights.Count(), windows.Base(), windows.Count(), converted );
+						CollectBakedFlames( entities.Base(), lights );
 					}
 				}
 			}
@@ -1942,6 +2037,18 @@ static void CopyMaterialProxies( IMaterial *mat, KeyValues *out )
 			proxies = source->FindKey( "Proxies" );
 		if ( proxies && proxies->GetFirstSubKey() )
 		{
+			// UnlitTwoTexture proxy chains use private scalar variables
+			// (player distance, flicker limits, frame offsets). They are
+			// absent from the shader parameter list on some BSP patches.
+			if ( !V_stricmp( out->GetName(), "DEFERRED_UNLITTWOTEXTURE" ) )
+			{
+				for ( KeyValues *v = source->GetFirstValue(); v; v = v->GetNextValue() )
+				{
+					const char *name = v->GetName();
+					if ( name[0] == '$' && !out->FindKey( name ) )
+						out->AddSubKey( v->MakeCopy() );
+				}
+			}
 			out->AddSubKey( proxies->MakeCopy() );
 			return;
 		}
@@ -2081,6 +2188,24 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 					msg->SetString( pVarName, pVar->GetMaterialValue()->GetName() );
 				break;
 		}
+	}
+
+	if ( !V_stricmp( szNewShadername, "DEFERRED_UNLITTWOTEXTURE" ) )
+	{
+		// The two blend modes have different coverage. A wall with
+		// $translucent uses SRC_ALPHA, a scrolling strip can use ONE.
+		CopyMaterialProxies( pMat, msg );
+		if ( pMat->HasProxy() && !msg->FindKey( "Proxies" ) )
+			return;
+		msg->SetInt( "$additive", 1 );
+		msg->SetInt( "$translucent", pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) );
+		msg->SetInt( "$nofog", pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) );
+		msg->SetInt( "$model", pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) );
+		msg->SetInt( "$nocull", pMat->IsTwoSided() );
+		msg->SetInt( "$vertexcolor", pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR ) );
+		pMat->SetShaderAndParams( msg );
+		pMat->RefreshPreservingMaterialVars();
+		return;
 	}
 
 	const bool bAlphaBlending = pMat->IsTranslucent() || pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT );
@@ -2939,6 +3064,29 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		return true;
 	}
 
+	// Known additive world sheets, including cubemap-patched brushes.
+	// Do not take over screen overlays, first-person weapons, cloaking,
+	// opaque monitors or authored framebuffer readers.
+	if ( V_stristr( pShaderName, "UnlitTwoTexture" )
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) && !pMat->IsAlphaTested()
+		&& !pMat->NeedsPowerOfTwoFrameBufferTexture( false ) && !pMat->NeedsFullFrameBufferTexture( false )
+		&& LoadedTextureName( pMat, "$basetexture" ) && LoadedTextureName( pMat, "$texture2" ) )
+	{
+		const char *name = pMat->GetName();
+		if ( V_stristr( name, "effects/combineshield/" ) || V_stristr( name, "effects/com_shield" )
+			|| V_stristr( name, "/combine_fenceglow" ) || V_stristr( name, "effects/bluelaser" )
+			|| V_stristr( name, "effects/fogcards/" ) || V_stristr( name, "nature/cloud" )
+			|| V_stristr( name, "models/effects/vol_lightmask" ) || V_stristr( name, "models/props_lab/projector_beam" ) )
+		{
+			ShaderReplaceReplMat( "DEFERRED_UNLITTWOTEXTURE", pMat );
+			if ( V_stricmp( pMat->GetShaderName(), "DEFERRED_UNLITTWOTEXTURE" ) )
+				return false;
+			matCount++;
+			return true;
+		}
+	}
+
 	// HL2RPM: Combine / prop UnlitTwoTexture displays (e.g. combine_intmonitor001_disp with $mod2x 1):
 	// stock UnlitTwoTexture writes un-linearized 2x sRGB directly into linear FP16 _rt_hl2rpm_scene,
 	// blowing all 5 monitor screens out to blinding milky white! Route non-translucent model screens
@@ -3237,6 +3385,7 @@ public:
 		DeferredReleaseLocalProbes();
 		DeferredReleaseBakeField();
 		s_DaylightPanes.Purge();
+		s_BakedFlames.Purge();
 		s_MapProbes.Purge();
 		s_bMapLightmaps = false;
 		s_bMapRequestedLightmaps = false;

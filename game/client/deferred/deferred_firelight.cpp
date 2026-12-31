@@ -25,6 +25,7 @@
 #include "particles_new.h"
 #include "deferred/deferred_shared_common.h"
 #include "deferred/deferred_firelight.h"
+#include "deferred/deferred_map_lighting.h"
 #include "tier1/fmtstr.h"
 
 #include "tier0/memdbgon.h"
@@ -102,6 +103,8 @@ struct FireLight_t
 	float flLightSize;
 	float flLightLevel;
 	bool bContained; // a pilot flame inside its housing
+	float flBakedShare;
+	float flFireHeight; // env_fire size class in HU, zero for other PCF systems
 };
 
 static CUtlVector< FireLight_t > s_Fires;
@@ -140,6 +143,7 @@ void DeferredFireLights_AddFlash( const Vector &vecOrigin, float flScale )
 	f.pEffect = NULL;
 	f.pLight = NULL;
 	f.kind = FIREKIND_EXPLOSION;
+	f.flBakedShare = f.flFireHeight = 0.0f;
 	f.flSeed = RandomFloat( 0.0f, 100.0f );
 	f.flBorn = gpGlobals->curtime;
 	f.flEffectTime = 0.0f;
@@ -229,6 +233,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 			f.pEffect = pEffect;
 			f.pLight = NULL;
 			f.kind = kind;
+			f.flBakedShare = f.flFireHeight = 0.0f;
 			f.flSeed = RandomFloat( 0.0f, 100.0f );
 			f.flBorn = flNow;
 			f.flPeakParticles = 0.0f;
@@ -256,6 +261,31 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 
 		// where the flames are and how big: the bounds of the particles (smoothed - they jump as
 		// particles are born and die)
+		// C_FireSmoke chooses one of four named effects by fire height.
+		// Bounds include travelling smoke and change when simulation is
+		// culled. Anchor these lights to the burner instead. A matched
+		// VRAD fire only needs a local, animated contribution.
+		const char *effect = pEffect->GetEffectName();
+		if ( kind == FIREKIND_FIRE && !V_strnicmp( effect, "env_fire_", 9 ) && DeferredMapUsesLightmaps() )
+		{
+			const char *size = effect + 9;
+			const float height = !V_strnicmp( size, "tiny", 4 ) ? 28.0f :
+				!V_strnicmp( size, "small", 5 ) ? 54.0f :
+				!V_strnicmp( size, "medium", 6 ) ? 90.0f :
+				!V_strnicmp( size, "large", 5 ) ? 128.0f : 0.0f;
+			if ( height > 0 )
+			{
+				const Vector &origin = pEffect->GetControlPointAtCurrentTime( 0 );
+				const Vector center = origin + Vector( 0, 0, height * 0.22f );
+				if ( f.flFireHeight != height || center.DistToSqr( f.vecPos ) > 0.01f )
+					f.flBakedShare = DeferredBakedFlameShare( origin );
+				f.flFireHeight = height;
+				f.vecPos = center;
+				f.flSize = height * Lerp( f.flBakedShare, 0.61f, 0.29f );
+				continue;
+			}
+		}
+
 		Vector vecMin, vecMax;
 		pEffect->GetBounds( &vecMin, &vecMax );
 		const Vector vecCP = pEffect->GetControlPointAtCurrentTime( 0 );
@@ -286,6 +316,12 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		}
 		flAge = Max( flAge, 0.0f );
 		f.flStrength = FireLevel( f, flAge );
+		if ( f.flFireHeight > 0 )
+		{
+			// Preserve flicker on nearby walls and dynamic props. Avoid
+			// adding the entire steady key a second time on the lightmap.
+			f.flStrength *= Lerp( f.flBakedShare, 0.54f, 0.076f );
+		}
 		f.vecLightOrigin = f.vecPos;
 		f.flLightSize = f.flSize;
 		f.flLightLevel = f.flStrength;
@@ -384,7 +420,7 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 		l->flFalloffPower = 1.8f;
 		// A flechette's impact radius is 128 units at the normal scale.
 		const float radius = f.bContained ? 24.0f : impact ?
-			ImpactRadius( f.flLightSize ) : clamp( flRadius, 96.0f, 1400.0f );
+			ImpactRadius( f.flLightSize ) : clamp( flRadius, f.flFireHeight > 0 ? 40.0f : 96.0f, 1400.0f );
 		if ( f.bContained )
 			l->col_diffuse *= 0.24f;
 		if ( IsBurst( f.kind ) )
@@ -449,10 +485,10 @@ void DeferredFireLights_Update( const Vector &vecViewOrigin )
 
 		if ( r_deferred_firelights_debug.GetBool() )
 		{
-			Msg( "[firelight] %s %s pos %.0f %.0f %.0f size %.0f r %.0f level %.2f%s%s age %.3f rgb %.2f %.2f %.2f\n",
+			Msg( "[firelight] %s %s pos %.0f %.0f %.0f size %.0f r %.0f level %.2f%s%s age %.3f rgb %.2f %.2f %.2f vrad %.3f height %.0f\n",
 				f.pEffect ? f.pEffect->GetEffectName() : "te_explosion", bExplosion ? "(explosion)" : impact ? "(impact)" : "", XYZ( l->pos ),
 				f.flSize, l->flRadius, flLevel, ( l->iFlags & DEFLIGHT_SHADOW_ENABLED ) ? " shadow" : "",
-				f.iEntity >= 0 ? CFmtStr( " ent %d", f.iEntity ).Access() : "", flAge, XYZ( l->col_diffuse ) );
+				f.iEntity >= 0 ? CFmtStr( " ent %d", f.iEntity ).Access() : "", flAge, XYZ( l->col_diffuse ), f.flBakedShare, f.flFireHeight );
 		}
 	}
 	// the ones out of the choice now have no light
