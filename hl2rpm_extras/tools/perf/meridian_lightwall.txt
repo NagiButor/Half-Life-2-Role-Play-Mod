@@ -1,0 +1,24 @@
+# d3_c17_12b at 90 degrees. The camera faces warm light bouncing onto plaster next to a fire.
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 75;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;sv_timecycle_set_time 13;r_deferred_aa_info 1;setpos -5880 456 605;setang -9 46 0;r_deferred_firelights 0;r_deferred_dlights 0;r_weather_fog 0;r_weather_sunshafts 0;r_deferred_aa 4;sv_timecycle_set_time 13
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_material_export;getpos;echo BENCH_base
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 8;getpos;echo BENCH_surface8
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 9;getpos;echo BENCH_surface9
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 3;getpos;echo BENCH_surface3
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 1;getpos;echo BENCH_surface1
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 0;getpos;echo BENCH_show
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 0;getpos;echo BENCH_aaoff
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 1;getpos;echo BENCH_fxaa
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 2;getpos;echo BENCH_smaa
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 3;getpos;echo BENCH_fine
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 4;r_deferred_motion 0;getpos;echo BENCH_fixed
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_surface_debug 8;getpos;echo BENCH_detail
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_motion 1;r_deferred_surface_debug 0;getpos;echo BENCH_moving
+shot|setpos -5880 456 605;setang -9 46 0;sv_timecycle_set_time 23;getpos;echo BENCH_night
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 0;getpos;echo BENCH_nightbare
+shot|setpos -5880 456 605;setang -9 46 0;r_deferred_aa 4;r_deferred_firelights 1;r_deferred_dlights 1;r_weather_fog 1;r_weather_sunshafts 1;getpos;echo BENCH_lit
+shot|setpos -5880 456 605;setang -9 46 0;sv_timecycle_set_time 13;sv_weather fog 0;getpos;echo BENCH_fog
+shot|setpos -5880 456 605;setang -9 46 0;sv_weather rain 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_wet
+shot|setpos -5880 456 605;setang -9 46 0;sv_weather clear 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_reset
+shot|setpos -5968 472 605;setang 0 31 0;getpos;echo BENCH_turn
+shot|setpos -5880 456 605;setang -9 46 0;sv_timecycle_set_time 13;r_deferred_baked_dynamic 0.8;r_deferred_baked_sun_filter 1;r_deferred_baked_lamp_limit 1;r_deferred_aa 4;r_deferred_firelights 1;r_deferred_dlights 1;r_weather_fog 1;r_weather_sunshafts 1;echo BENCH_wall
+shot|setpos -6204 112 188;setang -18 12 0;getpos;echo BENCH_glass

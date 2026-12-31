@@ -163,6 +163,8 @@ static ConVar r_deferred_taau( "r_deferred_taau", "1", FCVAR_ARCHIVE,
 static ConVar r_deferred_motion( "r_deferred_motion", "1", FCVAR_ARCHIVE,
 	"Per-object temporal reprojection for moving deferred entities", true, 0, true, 1, OnRenderScaleChanged );
 static bool g_bScreenRTsMotion = false;
+static bool g_bWideMaterials = false;
+bool DeferredObjectMotion_IsActive() { return g_bScreenRTsMotion; }
 static bool g_bScreenRTsSMAA = false;
 static bool g_bScreenRTsTemporal = false;
 static bool g_bScreenRTsTAAU = false;
@@ -489,7 +491,11 @@ void InitDeferredRTs( bool bInitial )
 	materials->GetBackBufferDimensions( iBackW, iBackH );
 	const bool temporal = r_deferred_aa.GetInt() >= 3 && iBackW > 0 && iBackH > 0
 		&& g_pMaterialSystemHardwareConfig->GetHDRType() != HDR_TYPE_FLOAT;
-	const bool objectMotion = temporal && g_bHDRScene && r_deferred_motion.GetBool() && SupportsObjectMotion();
+	// Baked wall colours must survive switching between no AA, FXAA,
+	// SMAA and the temporal modes. Motion is a separate consumer of
+	// the same low bits, only on objects with an actual motion record.
+	const bool wideMaterials = g_bHDRScene && SupportsObjectMotion();
+	const bool objectMotion = temporal && wideMaterials && r_deferred_motion.GetBool();
 	const bool upsampleHistory = temporal && g_bRenderScaled && g_bHDRScene && r_deferred_taau.GetBool();
 	// A mode change at a fixed resolution should not replace the scene,
 	// shadow caches, luminance or weather buffers. Native LDR is an
@@ -502,7 +508,7 @@ void InitDeferredRTs( bool bInitial )
 	const bool bScreenRTs = backChanged || bScaleModeChanged || g_iFrameW != g_iScreenRTsW || g_iFrameH != g_iScreenRTsH;
 	const bool sceneChanged = bScreenRTs || g_bHDRScene != g_bScreenRTsHDR || wantScene != haveScene;
 	const bool historyChanged = sceneChanged || temporal != g_bScreenRTsTemporal || upsampleHistory != g_bScreenRTsTAAU;
-	const bool motionChanged = bScreenRTs || objectMotion != g_bScreenRTsMotion;
+	const bool materialChanged = bScreenRTs || wideMaterials != g_bWideMaterials;
 	const bool smaaChanged = backChanged || smaa != g_bScreenRTsSMAA;
 	if ( !bInitial && bScreenRTs )
 		DevMsg( "[deferred] screen render targets rebuilt for %d x %d (backbuffer %d x %d, scaled %d, hdr %d)\n",
@@ -528,12 +534,13 @@ const ImageFormat fmt_gbuffer0 =
 #endif
 
 #if DEFCFG_DEFERRED_SHADING == 1
-	// HL2RPM (Phase 2): 4x 32-bit MRT Full Deferred PBR G-Buffer (100% D3D9 compliant bit-depths):
+	// Full deferred PBR. Three 32-bit render targets plus material data.
 	// RT0 = Albedo sRGB + AO (RGBA8888), RT1 = Linear Depth (R32F),
 	// RT2 = OctNormal.rg + Roughness.b + Meta.a (RGBA8888),
-	// RT3 = Metalness.r + F0.g + Transmission.b + Emissive.a (RGBA8888).
+	// RT3 = Metalness.r + F0.g + Transmission.b + Emissive.a, with
+	// sub-byte tint or motion on adapters supporting mixed target sizes.
 	const ImageFormat fmt_gbuffer2 = IMAGE_FORMAT_RGBA8888;
-	const ImageFormat fmt_gbuffer3 = objectMotion ? IMAGE_FORMAT_RGBA16161616 : IMAGE_FORMAT_RGBA8888;
+	const ImageFormat fmt_gbuffer3 = wideMaterials ? IMAGE_FORMAT_RGBA16161616 : IMAGE_FORMAT_RGBA8888;
 #endif
 	const ImageFormat fmt_gbuffer1 = IMAGE_FORMAT_R32F;
 	const ImageFormat fmt_lightAccum =
@@ -623,7 +630,7 @@ const ImageFormat fmt_gbuffer0 =
 	if ( smaaChanged && !smaa )
 		DeferredPostFX_SetSMAAInputs( NULL, NULL );
 #if DEFCFG_LIGHTCTRL_PACKING && DEFCFG_DEFERRED_SHADING == 1
-	if ( motionChanged && !bInitial )
+	if ( materialChanged && !bInitial )
 		g_tex_Specular.Shutdown();
 #endif
 	// Native LDR bypasses the scene targets without changing the G-buffer.
@@ -720,7 +727,7 @@ const ImageFormat fmt_gbuffer0 =
 			g_tex_TAADepthPrev.Init( CreateFrameSizedRT( "_rt_hl2rpm_taa_depth_prev", 1, IMAGE_FORMAT_R32F, MATERIAL_RT_DEPTH_NONE,
 				TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE | TEXTUREFLAGS_RENDERTARGET ) );
 	}
-	if ( historyChanged || motionChanged )
+	if ( historyChanged || materialChanged || objectMotion != g_bScreenRTsMotion )
 		DeferredPostFX_ResetTAA();
 
 	if ( smaaChanged && smaa )
@@ -742,13 +749,13 @@ const ImageFormat fmt_gbuffer0 =
 			postFlags, 0 ) );
 	}
 #if DEFCFG_LIGHTCTRL_PACKING && DEFCFG_DEFERRED_SHADING == 1
-	if ( motionChanged )
+	if ( materialChanged )
 	{
 		g_tex_Specular.Init( CreateFrameSizedRT( DEFRTNAME_GBUFFER3, 1,
 			fmt_gbuffer3,
 			MATERIAL_RT_DEPTH_NONE,
 			gbufferFlags ) );
-		if ( objectMotion && g_tex_Specular.IsValid() )
+		if ( wideMaterials && g_tex_Specular.IsValid() )
 			Msg( "[taa] material motion format %d (requested %d)\n", (int)g_tex_Specular->GetImageFormat(), (int)fmt_gbuffer3 );
 	}
 #endif
@@ -756,6 +763,7 @@ const ImageFormat fmt_gbuffer0 =
 	g_bScreenRTsTemporal = temporal;
 	g_bScreenRTsTAAU = upsampleHistory;
 	g_bScreenRTsMotion = objectMotion;
+	g_bWideMaterials = wideMaterials;
 	g_bScreenRTsSMAA = smaa;
 	s_ResizeTimes.scene = Plat_FloatTime();
 

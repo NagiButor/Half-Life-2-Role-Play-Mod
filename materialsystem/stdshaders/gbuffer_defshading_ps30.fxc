@@ -579,6 +579,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		flPackedMeta += ( GBUF_FLAG_VERTEX_LIT - GBUF_FLAG_NO_PUDDLE ) * ( 1.0f / 255.0f );
 #endif
 
+	float2 tintDetail = -1.0f;
 	float aoOrTint = saturate( flMaterialAO );
 	float encodedLight = EncodeGBufferEmissive( flEmissiveIntensity );
 	float transmission = saturate( g_vecSurfaceFlags.w );
@@ -593,7 +594,7 @@ PS_OUTPUT main( const PS_INPUT In )
 		if ( g_vecBake.x < 1.5f )
 			light = tex2D( sLightmap, In.vBaked.xy ).rgb * g_vecBake.y;
 		StoreBakedSurface( light, g_vecBake.x < 1.5f, g_vecBake.w > 0.5f, flMaterialAO, flEmissiveIntensity,
-			flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight );
+			flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight, tintDetail );
 	}
 #endif
 	Out.vColor_0 = float4( LinearToGBufSRGB( flAlbedoLinear ), aoOrTint );
@@ -607,6 +608,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	float4 material = floor( saturate( Out.vColor_3 ) * 255.0f + 0.5f );
 	Out.vColor_3 = material / 255.0f;
 #if !MULTIBLEND
+	// Quantize the square root of the chroma ratio, using exact neutral
+	// at 64. Stay below half a material step on either RT format.
+	float2 fine = 1.0f + min( floor( 63.0f * sqrt( max( tintDetail, 0.0f ) ) + 0.5f ), 126.0f );
+	float3 towards = material.rgb < 128.0f ? 1.0f : -1.0f;
+	Out.vColor_3.rgb += tintDetail.x >= 0.0f ? towards * float3( fine, 48 ) / 65535.0f : 0.0f;
 	[branch] if ( g_vecSampling.w > 0.5f )
 	{
 		float4 p = float4( In.worldPoint, 1 );

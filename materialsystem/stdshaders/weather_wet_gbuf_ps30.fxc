@@ -155,7 +155,7 @@ float4 main( const PS_INPUT In ) : COLOR
 		return float4( material.g, separate || material.b <= ( 3.5f / 255.0f ) ? 0.0f : material.b,
 			sqrt( glow ) * 0.25f, 1 );
 	}
-	const float3 hue = separate ? UnpackBakedColor( albedo.a ) : 1.0f.xxx;
+	const float3 hue = separate ? ReadBakedTint( albedo.a, material ) : 1.0f.xxx;
 	if ( g_Surface.x < 8.5f )
 		return float4( separate ? 0.5f * hue : 0.0f.xxx, 1 );
 	const float residue = separate ? 0.25f * material.b - BakedCavity( material.b ) / 255.0f

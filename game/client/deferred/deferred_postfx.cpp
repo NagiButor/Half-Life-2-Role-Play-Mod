@@ -197,7 +197,7 @@ static DeferredObjectPose s_Poses[MAX_EDICTS];
 
 void DeferredMotion_Enable( bool enabled )
 {
-	s_bMotionEnabled = enabled && GetDefRT_Specular() &&
+	s_bMotionEnabled = enabled && DeferredObjectMotion_IsActive() && GetDefRT_Specular() &&
 		GetDefRT_Specular()->GetImageFormat() == IMAGE_FORMAT_RGBA16161616;
 	// Disabling object capture ends the draw scope. Keep its count until
 	// the resolve later in the same frame.

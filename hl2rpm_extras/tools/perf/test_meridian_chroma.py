@@ -1,4 +1,4 @@
-"""Numerical checks for the single-byte baked-light chroma in the G-buffer."""
+"""Numerical checks for both material formats and baked-light chroma."""
 
 from pathlib import Path
 import math
@@ -59,6 +59,56 @@ class BakedChroma(unittest.TestCase):
         seq = [encode(i / 500, i / 500) for i in range(5001)]
         self.assertEqual((seq[0], seq[-1]), (0, 255))
         self.assertEqual(seq, sorted(seq))
+
+
+def fine_chroma(x):
+    return 1 + min(126, math.floor(63 * math.sqrt(max(0, x)) + .5))
+
+
+def tagged(byte, code):
+    return byte * 257 + (code if byte < 128 else -code)
+
+
+def remainder(word):
+    return abs(word - (word + 128) // 257 * 257)
+
+
+class MaterialDetail(unittest.TestCase):
+    def test_no_material_byte_changed(self):
+        for byte in range(256):
+            for code in range(128):
+                x = tagged(byte, code)
+                self.assertTrue(0 <= x <= 65535)
+                self.assertEqual(round(x / 257), byte)
+                self.assertEqual(remainder(x), code)
+
+    def test_static_side_data_is_not_motion(self):
+        for blue in range(256):
+            b = tagged(blue, 48)
+            self.assertEqual(math.floor((b / 257) / 4 + .125), blue // 4)
+            self.assertEqual(remainder(b), 48)
+            for alpha in range(256):
+                a = tagged(alpha, 0)
+                self.assertNotIn(remainder(a), (8, 16))
+
+    def test_object_vector_does_not_replace_tint(self):
+        # Blue can equal the static signature. Alpha disambiguates it.
+        for byte in range(256):
+            for kind in (8, 16):
+                self.assertFalse(remainder(tagged(byte, 48)) == 48 and
+                                 remainder(tagged(byte, kind)) == 0)
+            self.assertNotEqual(remainder(tagged(byte, 0)), 48)
+
+    def test_warm_irradiance_gradient(self):
+        # Ratios across a lit plaster wall in d3_c17_12b.
+        samples = [.1 + i * .0005 for i in range(271)]
+        fine = [((fine_chroma(b) - 1) / 63) ** 2 for b in samples]
+        fallback = [decode(encode(1.73, b))[2] for b in samples]
+        self.assertEqual(fine, sorted(fine))
+        self.assertEqual(fine_chroma(1), 64)
+        self.assertGreaterEqual(len(set(fine)), 10)
+        self.assertLess(max(abs(x - y) for x, y in zip(fine, samples)), .008)
+        self.assertGreater(max(abs(x - y) for x, y in zip(fallback, samples)), .1)
 
 
 if __name__ == "__main__":

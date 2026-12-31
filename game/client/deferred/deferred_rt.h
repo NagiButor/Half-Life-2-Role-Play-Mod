@@ -17,6 +17,7 @@ int DeferredAA_GetLastMode( int &historyWidth, int &historyHeight );
 // and at <1.0x render scale, then resolves to the backbuffer via AgX/ACES tonemapping.
 bool DeferredRenderScale_IsActive();
 bool DeferredHDRScene_IsActive();
+bool DeferredObjectMotion_IsActive();
 void DeferredRenderScale_GetFrameSize( int &w, int &h );	// the 3D frame (the back buffer when not scaled)
 float DeferredRenderScale_GetScale();						// frame width / back buffer width (1 when not scaled)
 ITexture *GetDefRT_Scene();									// the 3D scene RT (RGBA16F HDR, scaled or temporal LDR), else NULL

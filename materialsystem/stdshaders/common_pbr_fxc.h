@@ -78,6 +78,20 @@ float3 UnpackBakedColor( float alpha )
 	return float3( rb.x, g, rb.y );
 }
 
+// Static surfaces have no object vector. When the material target is
+// RGBA16 UNORM, use sub-byte red and green for a finer baked tint.
+// Alpha keeps the zero motion tag, blue identifies untouched data.
+// An 8-bit target, a blended decal or motion all retain the 4:4 code.
+float3 ReadBakedTint( float base, float4 material )
+{
+	float4 detail = abs( material * 65535.0f - floor( material * 255.0f + 0.5f ) * 257.0f );
+	bool fine = abs( detail.b - 48.0f ) < 0.5f && detail.a < 0.5f;
+	float2 v = ( detail.rg - 1.0f ) * ( 1.0f / 63.0f );
+	float2 rb = v * v;
+	float g = ( 1.0f - dot( rb, float2( 0.2126f, 0.0722f ) ) ) * ( 1.0f / 0.7152f );
+	return fine ? float3( rb.x, max( 0.0f, g ), rb.y ) : UnpackBakedColor( base );
+}
+
 // RT2.b is a perceptual roughness byte. Before rain all materials
 // start at 10 (0.04). Codes 9..0 represent the wet meniscus through
 // to full water. Both reflection coverage and the specular lobe must
@@ -210,7 +224,7 @@ float EncodeBakedIrradiance( float irradiance )
 // Keep the same albedo/irradiance contract on studio, eye and brush passes.
 void StoreBakedSurface( float3 light, bool worldLightmap, bool useChroma, float flMaterialAO, float selfMask,
 	inout float3 flAlbedoLinear, inout float aoOrTint, inout float flPackedMeta,
-	inout float transmission, inout float encodedLight )
+	inout float transmission, inout float encodedLight, out float2 tintDetail )
 {
 	light = max( light, 0.0f );
 	float lum = dot( light, float3( 0.2126f, 0.7152f, 0.0722f ) );
@@ -222,6 +236,7 @@ void StoreBakedSurface( float3 light, bool worldLightmap, bool useChroma, float 
 	// give 381 distinct irradiance levels, including a true black.
 	const bool mixed = selfMask >= ( 0.5f / 63.0f );
 	const bool separate = opaque && ( useChroma || mixed );
+	tintDetail = worldLightmap && opaque && useChroma ? tint.rb : -1.0f;
 	encodedLight = mixed ? saturate( sqrt( lum * saturate( flMaterialAO ) ) * 0.4f ) * ( 95.0f / 255.0f )
 		: EncodeBakedIrradiance( lum );
 	if ( separate )
@@ -246,8 +261,9 @@ void StoreBakedLighting( float3 light, bool worldLightmap, bool useChroma, float
 	inout float3 flAlbedoLinear, inout float aoOrTint, inout float flPackedMeta,
 	inout float transmission, inout float encodedLight )
 {
+	float2 unusedTint;
 	StoreBakedSurface( light, worldLightmap, useChroma, flMaterialAO, 0.0f,
-		flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight );
+		flAlbedoLinear, aoOrTint, flPackedMeta, transmission, encodedLight, unusedTint );
 }
 
 bool MixedBakedEmission( bool separate, float encoded )
