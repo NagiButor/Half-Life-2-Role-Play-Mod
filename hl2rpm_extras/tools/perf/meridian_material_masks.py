@@ -1,8 +1,8 @@
 """Checkpoint cubemap checks for meridian_material_masks.txt.
 
-The upper right wall panel is metalcombine001. The camera is at the
-checkpoint and crosses several other env_cubemap volumes in the stride
-sequence. Compare the stride images in motion as well. These tests
+The upper right wall panel is metalcombine001. The companion tour
+meridian_material_stride.txt crosses other env_cubemap volumes on the
+way out of the checkpoint. Inspect those images in motion as well. These tests
 characterize one view of one material on d1_trainstation_02.
 """
 import argparse

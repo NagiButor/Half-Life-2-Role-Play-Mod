@@ -20,26 +20,6 @@ shot|setpos -1860 -450 0;setang 0 -40 0;r_deferred_surface_reflection 0;r_deferr
 shot|setpos -1860 -450 0;setang 0 -40 0;r_deferred_surface_reflection 1;r_deferred_facade_debug 1;r_deferred_probe_info;getpos;echo BENCH_backwallcube
 shot|setpos -1860 -450 0;setang 0 -40 0;r_deferred_facade_debug 3;r_deferred_probe_info;getpos;echo BENCH_backwallmask
 shot|setpos -1860 -450 0;setang 0 -40 0;r_deferred_facade_debug 0;r_deferred_probe_info;getpos;echo BENCH_backwallon
-shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 1;r_deferred_probe_info;getpos;echo BENCH_exitreal
-shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 0;r_deferred_probe_info;getpos;echo BENCH_exitoff
-shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 1;r_deferred_facade_debug 1;r_deferred_probe_info;getpos;echo BENCH_exitcube
-shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_facade_debug 3;r_deferred_probe_info;getpos;echo BENCH_exitmask
-shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_facade_debug 0;r_deferred_probe_info;getpos;echo BENCH_exiton
-shot|r_deferred_probe_info;setpos -1856 -330 0;setang -1 -95 0;getpos;echo BENCH_stride330
-shot|r_deferred_probe_info;setpos -1856 -382 0;setang -1 -95 0;getpos;echo BENCH_stride382
-shot|r_deferred_probe_info;setpos -1856 -396 0;setang -1 -95 0;getpos;echo BENCH_stride396
-shot|r_deferred_probe_info;setpos -1856 -410 0;setang -1 -95 0;getpos;echo BENCH_stride410
-shot|r_deferred_probe_info;setpos -1856 -430 0;setang -1 -95 0;getpos;echo BENCH_stride430
-shot|r_deferred_probe_info;setpos -1856 -460 0;setang -1 -95 0;getpos;echo BENCH_stride460
-shot|r_deferred_probe_info;setpos -1856 -480 0;setang -1 -95 0;getpos;echo BENCH_stride480
-shot|r_deferred_probe_info;setpos -1856 -492 0;setang -1 -95 0;getpos;echo BENCH_stride492
-shot|r_deferred_probe_info;setpos -1856 -507 0;setang -1 -95 0;getpos;echo BENCH_stride507
-shot|r_deferred_probe_info;setpos -1856 -530 0;setang -1 -95 0;getpos;echo BENCH_stride530
-shot|r_deferred_probe_info;setpos -1856 -548 0;setang -1 -95 0;getpos;echo BENCH_stride548
-shot|r_deferred_probe_info;setpos -1856 -560 0;setang -1 -95 0;getpos;echo BENCH_stride560
-shot|r_deferred_probe_info;setpos -1856 -582 0;setang -1 -95 0;getpos;echo BENCH_stride582
-shot|r_deferred_probe_info;setpos -1856 -622 0;setang -1 -95 0;getpos;echo BENCH_stride622
-shot|r_deferred_probe_info;setpos -1856 -690 0;setang -1 -95 0;getpos;echo BENCH_stride690
 shot|setpos -1856 -480 0;setang 2 -90 0;sv_timecycle_set_time 23;r_deferred_surface_reflection 1;r_deferred_probe_info;getpos;echo BENCH_shiftNight
 shot|setpos -1856 -480 0;setang 2 -90 0;r_deferred_surface_reflection 0;r_deferred_probe_info;getpos;echo BENCH_nightOff
 shot|setpos -1856 -480 0;setang 2 -90 0;sv_timecycle_set_time 9.2;r_deferred_surface_reflection 1;r_deferred_probe_info;getpos;echo BENCH_restore

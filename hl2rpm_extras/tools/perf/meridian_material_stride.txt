@@ -1,0 +1,23 @@
+# d1_trainstation_02, FOV 90. Walk out of the checkpoint. See meridian_material_masks.txt for the inner panel.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_weather_rain 0;cl_weather_precip 0;cl_weather_tour_step 1.69;r_precip_cull_debug 0;cl_weather_precip_slant 0.03 -0.12;setpos -1856 -270 0;setang 2 -90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull;r_weather_glass_log 1;r_precip_cull_debug 0
+shot|r_deferred_probe_info;setpos -1856 -395 0;setang 2 -90 0;cl_weather_tour_step 1.74;sv_weather clear 0;sv_timecycle_set_time 9.2;cl_weather_set_wetness 0 0;r_weather_rain 0;cl_weather_precip 0;r_weather_glass_log 0;r_deferred_reflections;r_deferred_pcc;r_deferred_ibl_local_cubemap;r_deferred_reflections_strength;r_deferred_skyvis_log 0;getpos;echo BENCH_entrance
+shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 1;r_deferred_probe_info;getpos;echo BENCH_exitreal
+shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 0;r_deferred_probe_info;getpos;echo BENCH_exitoff
+shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_surface_reflection 1;r_deferred_facade_debug 1;r_deferred_probe_info;getpos;echo BENCH_exitcube
+shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_facade_debug 3;r_deferred_probe_info;getpos;echo BENCH_exitmask
+shot|setpos -1856 -542 0;setang 2 -90 0;r_deferred_facade_debug 0;r_deferred_probe_info;getpos;echo BENCH_exiton
+shot|r_deferred_probe_info;setpos -1856 -330 0;setang -1 -95 0;getpos;echo BENCH_stride330
+shot|r_deferred_probe_info;setpos -1856 -382 0;setang -1 -95 0;getpos;echo BENCH_stride382
+shot|r_deferred_probe_info;setpos -1856 -396 0;setang -1 -95 0;getpos;echo BENCH_stride396
+shot|r_deferred_probe_info;setpos -1856 -410 0;setang -1 -95 0;getpos;echo BENCH_stride410
+shot|r_deferred_probe_info;setpos -1856 -430 0;setang -1 -95 0;getpos;echo BENCH_stride430
+shot|r_deferred_probe_info;setpos -1856 -460 0;setang -1 -95 0;getpos;echo BENCH_stride460
+shot|r_deferred_probe_info;setpos -1856 -480 0;setang -1 -95 0;getpos;echo BENCH_stride480
+shot|r_deferred_probe_info;setpos -1856 -492 0;setang -1 -95 0;getpos;echo BENCH_stride492
+shot|r_deferred_probe_info;setpos -1856 -507 0;setang -1 -95 0;getpos;echo BENCH_stride507
+shot|r_deferred_probe_info;setpos -1856 -530 0;setang -1 -95 0;getpos;echo BENCH_stride530
+shot|r_deferred_probe_info;setpos -1856 -548 0;setang -1 -95 0;getpos;echo BENCH_stride548
+shot|r_deferred_probe_info;setpos -1856 -560 0;setang -1 -95 0;getpos;echo BENCH_stride560
+shot|r_deferred_probe_info;setpos -1856 -582 0;setang -1 -95 0;getpos;echo BENCH_stride582
+shot|r_deferred_probe_info;setpos -1856 -622 0;setang -1 -95 0;getpos;echo BENCH_stride622
+shot|r_deferred_probe_info;setpos -1856 -690 0;setang -1 -95 0;getpos;echo BENCH_stride690
