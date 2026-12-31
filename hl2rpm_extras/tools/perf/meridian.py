@@ -567,6 +567,11 @@ def run(opts):
         HERE / "meridian_temporal.txt", HERE / "meridian_temporal_pose.txt",
         HERE / "meridian_pose_reference.txt")
     paired = opts.tour and opts.tour.resolve() == HERE / "meridian_taa_probe.txt"
+    if opts.probe_rain:
+        if not paired:
+            raise ValueError("--probe-rain needs --tour meridian_taa_probe.txt")
+        from meridian_taa_probe import rain_route
+        route = rain_route(route)
     if temporal or paired:
         route = temporal_route(route, mode, opts.scale, opts.width, opts.height, opts.fov, name,
                                not (opts.timing_only or opts.materials or opts.lightmaps),
@@ -697,7 +702,7 @@ def run(opts):
     check_output_size(log, info)
     if paired:
         from meridian_taa_probe import assess_run
-        info["taa_probe"] = assess_run(game, log, mode)
+        info["taa_probe"] = assess_run(game, log, mode, rain=opts.probe_rain)
         del info["steps"]
     if opts.frames:
         csvs = sorted((game / "logs/meridian").glob("frames_*.csv"))
@@ -777,6 +782,8 @@ def arguments(argv=None):
     ap.add_argument("--mode", default="960m", choices=MODES)
     ap.add_argument("--hdr-level", type=int, choices=(0, 1, 2), help="Override mat_hdr_level before map load")
     ap.add_argument("--settings", type=Path, help="Trusted cfg to load before applying the selected preset")
+    ap.add_argument("--probe-rain", action="store_true",
+                    help="Repeat meridian_taa_probe.txt with live PCF rain and overcast HDR limits")
     ap.add_argument("--tour", type=Path, help="Trusted local devtour file, defaults to meridian_<map>.txt")
     ap.add_argument("--out", type=Path, default=Path.cwd() / "meridian_tests")
     ap.add_argument("--seconds", type=int, default=11, help="Dwell time per tour step (default 11 s)")

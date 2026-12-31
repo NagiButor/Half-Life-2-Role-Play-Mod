@@ -6,6 +6,7 @@ It does not record the HUD, the desktop, or a second playthrough.
 """
 import argparse
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -110,14 +111,38 @@ def history_z(depth):
     """Decode each tap independently, including mixed moving and static edges."""
     distance = np.abs(np.asarray(depth, dtype=np.float32))
     distance[(depth < 0) & (depth > -2)] *= 32768
+    # Airborne sprites have no previous opaque surface at this tap.
+    # Keep the shader's invalid-neighbour distance out of the actor band.
+    distance[depth == -2.25] = 1e6
     return distance
 
 
-def bands(current, depth):
+def rain_route(route):
+    """Change the weather in the same four gesture takes."""
+    setup = "sv_weather partlycloudy 0;"
+    if route.count(setup) != 1:
+        raise ValueError("Expected one weather preset in the gesture fixture")
+    return route.replace(setup, "sv_weather rain 0;cl_weather_precip_slant -0.04 -0.2;"
+                         "r_weather_rain 1;r_precip_cull_debug 1;cl_weather_set_wetness 0.85 0.52;")
+
+
+def rain_population(log, slot):
+    start = log.partition(f"BENCH_pair{slot}")[2]
+    block, end, _ = start.partition(f"[taa-pair] submitted {FRAME_COUNT} frames for slot {slot}")
+    hits = [int(x) for x in re.findall(r"layer=hl2rpm_rain [^\r\n]*?active=(\d+)", block)]
+    if not end or not hits or min(hits) == 0:
+        raise RuntimeError(f"Missing live rain during gesture {slot}")
+    return dict(samples=len(hits), minimum=min(hits), maximum=max(hits))
+
+
+def bands(current, depth, *, rain=False):
     distance = history_z(depth)
     near = (distance > 60) & (distance < 192)
-    actor = near & (current < .16)
-    bright = current > .34
+    # In the rain capture the median sky is ~.26 in linear light.
+    # The sleeve's 90th percentile is ~.025. Keep a gap between
+    # the bands and use the same limits for both shader revisions.
+    actor = near & (current < (.035 if rain else .16))
+    bright = current > (.12 if rain else .34)
     valid = np.zeros_like(bright)
     valid[12:105, 10:188, 19:-19] = True
     uncovered = bright & recently(actor) & valid
@@ -132,11 +157,15 @@ def bands(current, depth):
     }
 
 
-def measure(current, result, depth):
+def measure(current, result, depth, *, rain=False):
     if current.shape != result.shape or current.shape != depth.shape or current.ndim != 3:
         raise ValueError("Mismatched capture dimensions")
+    return masked_scores(current, result, bands(current, depth, rain=rain))
+
+
+def masked_scores(current, result, masks):
     report = {}
-    for name, mask in bands(current, depth).items():
+    for name, mask in masks.items():
         count = int(mask.sum())
         if count < 1000:
             raise ValueError(f"Not enough {name} samples for a moving foreground")
@@ -155,7 +184,38 @@ def measure(current, result, depth):
     return report
 
 
-def assess_run(root, log, mode):
+def compare_registered(before, after, *, rain=False):
+    """Choose comparable foreground and background samples in each of two passes.
+
+    PCF particles need not follow identical trajectories. Keep the pixels
+    classified into the same band, and report how much was discarded.
+    """
+    if any(a.shape != before[0].shape or a.ndim != 3 for a in (*before, *after)):
+        raise ValueError("Mismatched capture dimensions")
+    old = bands(before[0], before[2], rain=rain)
+    new = bands(after[0], after[2], rain=rain)
+    common = {name: mask & new[name] for name, mask in old.items()}
+    first = masked_scores(*before[:2], common)
+    second = masked_scores(*after[:2], common)
+    return {key: dict(union=int((old[key] | new[key]).sum()),
+                      before=first[key], after=second[key]) for key in common}
+
+
+def matched_pair(reference, run, slot, rain):
+    if reference.resolve() == run.resolve():
+        raise ValueError("Need two distinct recordings")
+    a, before = read_pair(reference / "logs/meridian", slot, check_phase=True)
+    b, after = read_pair(run / "logs/meridian", slot, check_phase=True)
+    if a != b:
+        raise ValueError("Cannot compare different render scales")
+    if rain:
+        for root in (reference, run):
+            rain_population((root / "console.log").read_text(encoding="latin-1"), slot)
+    return dict(reference=str(reference), run=str(run), slot=slot, resolution=a,
+                frames=FRAME_COUNT, **compare_registered(before, after, rain=rain))
+
+
+def assess_run(root, log, mode, *, rain=False):
     poses = [row for row in log.splitlines() if row.startswith("Pose probe cheer1 index ")]
     if len(poses) != 4 or len(set(poses)) != 1:
         raise RuntimeError("Expected four matching arm sequences")
@@ -167,7 +227,10 @@ def assess_run(root, log, mode):
         size, values = read_pair(root / "logs/meridian", slot, check_phase=True)
         if size != (OUTPUT if mode == "native" else (960, 540)):
             raise RuntimeError("Unexpected TAA input size")
-        reports[label] = dict(resolution=size, frames=FRAME_COUNT, halton_start=1, **measure(*values))
+        reports[label] = dict(resolution=size, frames=FRAME_COUNT, halton_start=1,
+                              **measure(*values, rain=rain))
+        if rain:
+            reports[label]["live_rain"] = rain_population(log, slot)
         del values
     return reports
 
@@ -176,12 +239,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path, nargs="+", help="Fresh isolated hl2rpm game folder")
     parser.add_argument("--slots", type=int, nargs="+", choices=range(1, 5), default=[1, 2, 3, 4])
+    parser.add_argument("--rain", action="store_true", help="Read a --probe-rain take")
+    parser.add_argument("--reference", type=Path, help="Compare against a recording with the same phase")
     args = parser.parse_args()
     for root in args.run:
         for slot in args.slots:
+            if args.reference:
+                print(json.dumps(matched_pair(args.reference, root, slot, args.rain)))
+                continue
             size, values = read_pair(root / "logs/meridian", slot)
             print(json.dumps(dict(run=str(root), slot=slot, resolution=size,
-                                  frames=FRAME_COUNT, **measure(*values))))
+                                  frames=FRAME_COUNT, **measure(*values, rain=args.rain))))
             del values
 
 

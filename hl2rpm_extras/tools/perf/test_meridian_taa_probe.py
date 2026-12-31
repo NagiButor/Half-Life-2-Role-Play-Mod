@@ -16,6 +16,10 @@ class PairTests(unittest.TestCase):
         np.testing.assert_array_equal(probe.history_z(sample), [[0, 124, 151, 1.625],
                                                                 [65504, 2.5, 2.5, 8192]])
 
+    def test_transient_sprite_is_not_a_hand_or_a_wire(self):
+        sample = np.array([[-2.25, -2.5, 2.25, -1.75]], dtype=np.float16)
+        np.testing.assert_array_equal(probe.history_z(sample), [[1e6, 2.5, 2.25, 57344]])
+
     def test_motion_payload_keeps_all_256_material_levels(self):
         # Mirror the UNORM16 path. Alpha uses 0/8/16 for static, rigid or
         # skeletal motion. RGB steps range from 1 to 127 per component.
@@ -148,6 +152,22 @@ class PairTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 probe.assess_run(root, log, "native")
 
+    def test_gesture_rain_requires_real_live_layer_in_that_take(self):
+        route = probe.rain_route("sv_weather partlycloudy 0;r_deferred_aa 4;")
+        self.assertIn("sv_weather rain 0;", route)
+        self.assertTrue(route.endswith("r_deferred_aa 4;"))
+        with self.assertRaises(ValueError):
+            probe.rain_route(route)
+        prefix = "BENCH_pair1\n"
+        sample = "[precip-live] frame=87 layer=hl2rpm_rain cp3=0.70 active=984\n"
+        end = "[taa-pair] submitted 116 frames for slot 1\n"
+        self.assertEqual(probe.rain_population(prefix + sample + end, 1)["minimum"], 984)
+        for log in (prefix + end + sample, sample + prefix + end,
+                    prefix + sample.replace("984", "0") + end,
+                    prefix + sample.replace("_rain ", "_rain_storm ") + end):
+            with self.assertRaisesRegex(RuntimeError, "live rain"):
+                probe.rain_population(log, 1)
+
     def test_neither_edge_leaks_into_the_other_band(self):
         body = np.zeros((72, 88, 190), dtype=bool)
         for i in range(len(body)):
@@ -157,6 +177,23 @@ class PairTests(unittest.TestCase):
         near = probe.expand(body, 1)
         depth = np.where(near, -125 / 32768., 0.)
         masks = probe.bands(current, depth)
+        wet = np.where(body, .025, .26)
+        self.assertFalse(probe.bands(wet, depth)["exposed"].any())
+        changed = wet.copy()
+        changed[18:24] = .08  # Unclassified glare in only the second take.
+        trial = changed.copy()
+        trial[18:24] = .9
+        before = (wet, wet, depth)
+        after = (changed, trial, depth)
+        for pair in probe.compare_registered(before, after, rain=True).values():
+            self.assertLess(pair["before"]["samples"], pair["union"])
+            self.assertEqual(pair["before"], pair["after"])
+        with self.assertRaises(ValueError):
+            probe.compare_registered(before, after, rain=False)
+        with self.assertRaises(ValueError):
+            probe.compare_registered(before, (changed[:-1], trial, depth), rain=True)
+        for key, band in probe.bands(wet, depth, rain=True).items():
+            np.testing.assert_array_equal(masks[key], band)
         self.assertFalse(np.any(np.sum(list(masks.values()), axis=0) > 1))
         for z in (depth, np.where(near, -125., 0.), np.where(near, 125., 0.)):
             self.assertEqual(probe.measure(current, current, z)["exposed"]["percent"], 0)

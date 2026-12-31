@@ -1,0 +1,7 @@
+# d1_trainstation_02, FOV 90, 1280x720, --timing-only. One continuous 60 Hz recording.
+# Turn for 120 fixed simulation steps at 21 degrees per second. Hold exactly the final angle.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_step 2.20;sv_noclipspeed .34;sv_noclipaccelerate 12;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull;cl_weather_precip 1
+shot|setpos -3040 -2335 65;setang -7 -16 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_preflakes
+shot,spin|setang -7 -16 0;cl_weather_tour_step 2;cl_weather_tour_spin_speed 21;cl_weather_tour_spin_pitch -7;cl_weather_state;startmovie mdn_panstop tga;echo BENCH_pan
+shot,spin|setang -7 26 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -7;cl_weather_state;getpos;echo BENCH_hold
+shot|endmovie;getpos;cl_weather_precip 1;sv_weather clear 0;r_deferred_material_export;echo BENCH_done

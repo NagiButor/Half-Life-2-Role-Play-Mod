@@ -3202,6 +3202,16 @@ static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 		return FORWARD_BAKED;
 	if ( !V_stricmp( shader, "DEFERRED_UNLIT_FX" ) && !V_strnicmp( name, "particle/smokesprites_", 22 ) )
 		return FORWARD_AEROSOL;
+	// The ice sheet has its own sky and local-light response in
+	// meridian_smokecard. Its texture lives in the smoke directory.
+	// A second aerosol scale would also attenuate nearby lamps.
+	if ( !V_stricmp( shader, "DEFERRED_SPRITECARD" ) )
+	{
+		bool found = false;
+		IMaterialVar *flake = mat->FindVar( "$weatherflake", &found, false );
+		if ( found && flake && flake->GetIntValue() )
+			return FORWARD_BAKED;
+	}
 	if ( !V_stristr( shader, "SpriteCard" ) && !V_stristr( shader, "UnlitGeneric" )
 		&& !V_stristr( shader, "SDK_Sprite" ) )
 		return FORWARD_BAKED;

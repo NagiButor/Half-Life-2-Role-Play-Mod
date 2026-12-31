@@ -64,11 +64,17 @@ struct PS_INPUT
 };
 
 // Alpha encodes static edges as -z and moving surfaces as -z/32768.
+// A separate transient has no reusable depth. Its tag lies in the
+// gap between moving surfaces (-2,0) and world geometry (<= -2.5).
+static const float PARTICLE_HISTORY = -2.25f;
 // Neighbourhood checks must unpack each tap before comparing depths.
 // A block may contain both signs and several different surfaces.
 float4 UnpackHistoryDepth( float4 raw )
 {
-	return abs( raw ) * ( ( raw < 0.0f && raw > -2.0f ) ? 32768.0f : 1.0f );
+	// A transient neighbour must never validate a disocclusion,
+	// including on a surface very close to the near plane.
+	float4 depth = abs( raw ) * ( ( raw < 0.0f && raw > -2.0f ) ? 32768.0f : 1.0f );
+	return raw == PARTICLE_HISTORY ? 1.0e6f : depth;
 }
 
 // Reproject and test the same surface on both frames. Snap alpha
@@ -206,20 +212,25 @@ float3 SampleHistoryCatmullRom( float2 uv, float2 texel )
 	const float2 texPos12 = ( texPos1 + offset12 ) * texel;
 
 	float3 result = 0.0f;
-	result += tex2Dlod( sHistory, float4( texPos12.x, texPos0.y,  0.0f, 0.0f ) ).rgb * ( w12.x * w0.y  );
-	result += tex2Dlod( sHistory, float4( texPos0.x,  texPos12.y, 0.0f, 0.0f ) ).rgb * ( w0.x  * w12.y );
+	const float3 above = tex2Dlod( sHistory, float4( texPos12.x, texPos0.y,  0.0f, 0.0f ) ).rgb;
+	result += above * ( w12.x * w0.y  );
+	const float3 leftTap = tex2Dlod( sHistory, float4( texPos0.x,  texPos12.y, 0.0f, 0.0f ) ).rgb;
+	result += leftTap * ( w0.x  * w12.y );
 	const float3 central = tex2Dlod( sHistory, float4( texPos12.xy, 0.0f, 0.0f ) ).rgb;
 	result += central * ( w12.x * w12.y );
-	result += tex2Dlod( sHistory, float4( texPos3.x,  texPos12.y, 0.0f, 0.0f ) ).rgb * ( w3.x  * w12.y );
-	result += tex2Dlod( sHistory, float4( texPos12.x, texPos3.y,  0.0f, 0.0f ) ).rgb * ( w12.x * w3.y  );
+	const float3 rightTap = tex2Dlod( sHistory, float4( texPos3.x,  texPos12.y, 0.0f, 0.0f ) ).rgb;
+	result += rightTap * ( w3.x  * w12.y );
+	const float3 below = tex2Dlod( sHistory, float4( texPos12.x, texPos3.y,  0.0f, 0.0f ) ).rgb;
+	result += below * ( w12.x * w3.y  );
 
 	float3 cubic = result / ( 1.0f - outer.x * outer.y );
 #if COMPACT
-	// Bound the negative cubic lobes where a very dark silhouette
-	// crosses HDR sky. Retain the cubic response on textured surfaces.
-	float span = abs( TAALuma( cubic - central ) ) / ( TAALuma( central ) + 0.004f );
-	float limit = saturate( ( span - 0.17f ) * 3.0f );
-	cubic = lerp( cubic, central, 0.62f * limit );
+	// Bound the reconstruction to colours present in its five taps.
+	// Negative lobes can otherwise keep lifting a stationary sky sample
+	// beside a swaying branch, even with no new highlight in the scene.
+	const float3 lo = min( central, min( min( above, below ), min( leftTap, rightTap ) ) );
+	const float3 hi = max( central, max( max( above, below ), max( leftTap, rightTap ) ) );
+	cubic = clamp( cubic, lo, hi );
 #endif
 	return SanitizeColor( cubic );
 }
@@ -270,14 +281,17 @@ float4 main( const PS_INPUT In ) : COLOR
 	float depthOut = dC < 65504.0f ? dC : 0.0f;
 #endif
 
-	// First frame / teleport / RT reset: seed history cleanly with current frame
+	const bool bIsViewmodel = ( dC > 0.1f && dC < 2.5f );
+#if DEPTH_ALPHA
+	const bool transient = reactive > 0.15f && !bIsViewmodel;
+	if ( transient ) depthOut = PARTICLE_HISTORY;
+#endif
+	// Seed with the current colour on a cut, retaining the particle tag.
 	[branch]
 	if ( g_vecTAAParams0.z < 0.5f )
 		return float4( curM_lin, depthOut );
 
-	// 1. Depth-Dilated Closest Depth (center + 4 diagonal corners):
-	//    Ensures foreground silhouettes (pipes, railings, poles) own their motion vector cleanly!
-	const bool bIsViewmodel = ( dC > 0.1f && dC < 2.5f );
+	// Dilate foreground motion over thin silhouettes.
 
 #if COMPACT && REPROJECT == 0
 	const bool inMotionBounds = all( uv >= g_vecMotionBounds.xy ) && all( uv <= g_vecMotionBounds.zw );
@@ -440,6 +454,11 @@ float4 main( const PS_INPUT In ) : COLOR
 		velocity = curUV - prevXY / max( prevExpectedZ, 1e-4f );
 	}
 
+#if DEPTH_ALPHA
+	// A flake crossing a stationary edge cannot inherit its subpixel
+	// lifetime. Discard this sample on the following frame as well.
+	if ( transient ) depthOut = PARTICLE_HISTORY;
+#endif
 	const float2 historyUV = displayUV - velocity;
 	// The history textures clamp at the edges. Keep valid border pixels
 	// at every resolution, and reject rays leaving the previous viewport.
@@ -484,10 +503,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float signedZ = tex2Dlod( sHistory, float4( centreUV, 0, 0 ) ).a;
 	const bool wasMoving = signedZ < 0.0f && signedZ > -2.0f;
 	const float pz0 = abs( signedZ ) * ( wasMoving ? 32768.0f : 1.0f );
+	const bool wasTransient = signedZ == PARTICLE_HISTORY;
 #else
 	const float pz0 = HistoryZ( historyUV );
+	const bool wasTransient = false;
 #endif
-	const bool wasWeapon = pz0 > 0.1f && pz0 < 2.5f;
+	const bool wasWeapon = pz0 > 0.1f && pz0 < 2.5f && !wasTransient;
 	// Pure rotation has no parallax. Do not release a static wire
 	// just because the camera turned or the jitter sequence changed.
 	const bool oldNear = pz0 >= 2.5f && ( bIsSky || prevExpectedZ - pz0 > zTol );
@@ -509,7 +530,7 @@ float4 main( const PS_INPUT In ) : COLOR
 #else
 	const bool limbEdge = false;
 #endif
-	const bool released = limbEdge || wasWeapon != bIsViewmodel || ( oldNear && ( wasMoving || translated ) );
+	const bool released = wasTransient || limbEdge || wasWeapon != bIsViewmodel || ( oldNear && ( wasMoving || translated ) );
 	if ( !released && !bIsViewmodel && !bIsSky )
 	{
 #if DEPTH_ALPHA
@@ -643,7 +664,7 @@ float4 main( const PS_INPUT In ) : COLOR
 			float3 test = RGBToYCoCg( ToWorkingSpace( prior ) );
 			float contrast = max( maxBox.x - minBox.x, 0.04f );
 			float agree = saturate( 1.0f - abs( test.x - fresh.x ) * 2.1f / contrast );
-			float valid = abs( pz0 - prevExpectedZ ) <= zTol ? 0.45f : 0.0f;
+			float valid = !wasTransient && abs( pz0 - prevExpectedZ ) <= zTol ? 0.45f : 0.0f;
 			fresh = lerp( fresh, clamp( test, minBox, maxBox ), agree * valid );
 		}
 		else
@@ -655,6 +676,9 @@ float4 main( const PS_INPUT In ) : COLOR
 		// The first subpixel sample is usually either wire or sky. Start
 		// with a local area estimate so its phase cannot persist for seconds.
 		fresh = seedEdge ? lerp( fresh, m1, 0.42f ) : fresh;
+		// The cross can still see the particle on the adjacent sample.
+		// Do not seed a long-lived silhouette with that particle.
+		fresh = wasTransient && !transient ? cMC : fresh;
 #else
 		float3 fresh = lerp( cMC, m1, 0.28f );
 #endif

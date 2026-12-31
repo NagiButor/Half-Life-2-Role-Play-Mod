@@ -1,0 +1,21 @@
+# d1_trainstation_02, FOV 90. Run at 1920x1080 with both --mode 960m and --mode native.
+# Keep the same shutter and weather. The AA switch alone does not change the scene scale.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull;cl_weather_tour_step 2.8;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_precip_slant -0.04 -0.20;cl_weather_precip 1;r_deferred_aa;r_hl2rpm_renderscale
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 0;cl_weather_state;echo BENCH_skyOff
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 1;cl_weather_state;echo BENCH_skyStart
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 1;cl_weather_state;echo BENCH_skyx1
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 0;cl_weather_state;echo BENCH_skyEnd
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 0;cl_weather_state;echo BENCH_skyDry
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 1;cl_weather_state;echo BENCH_ice
+shot|setpos -3040 -2335 65;setang -7 5 0;r_weather_precip_lamps 0;cl_weather_state;echo BENCH_nobulb
+shot|setpos -3040 -2335 65;setang -7 5 0;r_weather_precip_lamps 0;cl_weather_state;echo BENCH_unlit
+shot|setpos -3040 -2335 65;setang -7 5 0;r_weather_precip_lamps 1;cl_weather_state;echo BENCH_still
+shot|setpos -3040 -2335 65;setang -7 5 0;r_deferred_aa 3;cl_weather_state;echo BENCH_native
+shot|setpos -3040 -2335 65;setang -7 5 0;r_deferred_aa 3;cl_weather_state;echo BENCH_native1
+shot|setpos -3040 -2335 65;setang -7 5 0;r_deferred_aa 4;r_deferred_surface_reflection 1;r_deferred_facade_detail 1;cl_weather_state;echo BENCH_return
+shot|setpos -3040 -2335 65;setang -7 5 0;r_drawparticles 0;cl_weather_state;echo BENCH_nodraw
+shot|setpos -3040 -2335 65;setang -7 5 0;r_drawparticles 0;cl_weather_state;echo BENCH_nodraw2
+shot|setpos -3040 -2335 65;setang -7 5 0;r_drawparticles 1;cl_weather_state;echo BENCH_draw
+shot|setpos -3040 -2335 65;setang -7 5 0;r_drawparticles 1;cl_weather_state;echo BENCH_draw2
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 0;cl_weather_state;echo BENCH_disable
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_precip 0;cl_weather_state;echo BENCH_disabled

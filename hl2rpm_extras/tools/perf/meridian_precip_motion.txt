@@ -15,6 +15,8 @@ shot|endmovie;setpos -3040 -2335 65;setang -7 5 0;sv_timecycle_set_time 13;sv_we
 shot,spin|setang -7 5 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -7;cl_weather_state;startmovie mdn_ash tga;echo BENCH_ash
 shot|endmovie;setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 13;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_preice
 shot,spin|setang 10 90 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 10;cl_weather_state;startmovie mdn_ice tga;echo BENCH_ice
+shot|endmovie;setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_prenightice
+shot,spin|setang 10 90 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 10;cl_weather_state;startmovie mdn_nightice tga;echo BENCH_nightice
 shot|endmovie;setpos -3040 -2335 65;setang -7 -16 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_preflakes
 shot,spin|setang -7 -16 0;cl_weather_tour_spin_speed 16;cl_weather_tour_spin_pitch -7;cl_weather_state;startmovie mdn_flakes tga;echo BENCH_flakes
 shot|endmovie;setpos -3040 -2335 65;setang -7 5 0;sv_timecycle_set_time 13;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_premelt
