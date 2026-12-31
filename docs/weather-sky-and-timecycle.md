@@ -53,7 +53,7 @@ Both `env_timecycle` and `env_weather` are auto-spawned by `light_deferred_globa
 | `3` | `overcast` | Overcast | Yes | `2.0–6.0` | Classic City 17 grey cloud lid |
 | `4` | `fog` | Fog | Yes (AM ×2.5) | `1.0–3.0` | Low cloud deck + dense ground fog |
 | `5` | `drizzle` | Drizzle | Yes | `1.0–3.0` | Overcast with light rain and mist |
-| `6` | `rain` | Rain | Yes | `1.0–3.0` | Steady rain, wet surfaces & mirror SSR puddles |
+| `6` | `rain` | Rain | Yes | `1.0–3.0` | Steady rain, a wet sheen and gradual pooling on exposed level ground |
 | `7` | `thunderstorm` | Thunderstorm | Yes (PM ×1.8) | `0.5–1.5` | Heavy downpour, dark storm clouds, 3-layer HDR lightning & thunder |
 | `8` | `misty` | Misty | Yes (AM ×3.0) | `1.0–3.0` | Soft morning haze with dramatic volumetric sun shafts |
 | `9` | `snow` | Snowfall | **Manual only** | `1.0–3.0` | Falling snow under bright grey sky |
@@ -91,17 +91,35 @@ Press **`F1`** in-game (or run `r_deferred_timecycle_editor`) to open the live n
 | `sv_weather_transition_seconds` (`60`) | Default automatic blend duration (real seconds) |
 | `sv_weather_min_seconds` (`90`) | Minimum real seconds between automatic weather changes |
 
-### Client Effects & Diagnostics
+### Rain, snow and ash in Meridian
+
+Under **Options → Effects**, Low, Medium and High select the mod's particle rain. **Original density** keeps the particle system's original emission scale. **Simple rain** uses a separate mesh and skips the splash emitters. The weather controller blends between drizzle, rain and thunderstorms. Snow and ash have their own emitters. The Rain setting controls falling rain. Wind, surface wetness and the time it takes puddles to drain are separate from that setting.
+
+On the [960M profile](../hl2rpm_extras/tools/perf/meridian_960m.cfg), surface wetness and puddles are on. Screen-space reflections and extra planar puddle views are off. The sky can still reflect in standing water. To watch a street dry, let the rain run and then select clear weather without setting a wetness override.
+
+If you see wet pavement with almost no rain, check `cl_weather_state` outdoors after the weather settles. In the normal particle mode look for `rain PCF enabled 1 mesh active 0 ready 1` and a nonzero rain amount. Walk under a roof and look back out. The exterior should stay wet and drops should continue outside. A sealed room can stop the emitters completely. For maps with glass roofs, compare the dry floor against the adjacent open ground. Sunlight can pass through the glass.
+
+The client loads `particles/hl2rpm_weather.pcf` from the mounted game. The [asset checker](../hl2rpm_extras/tools/check_weather_pcf.py) verifies the local graph and materials. Use its `--create-missing` option only when the file is absent and the original Mapbase content is installed. See the [capture and collision tests](../hl2rpm_extras/tools/perf/meridian-precip.md) for reproducible checks.
+
+### Client effects and diagnostics
+
+The table gives engine defaults. A graphics profile or a saved setting can override them.
+
 | Command / ConVar | Default | Description |
 |---|---|---|
 | `cl_weather_lightning [0\|1\|2]` | — | Fire a live HDR lightning strike (`0`=close, `1`=mid, `2`=far; set angle via `cl_weather_lightning_yaw <deg>`) |
 | `cl_weather_set_wetness <0..1> [puddles 0..1]` | — | Instant wetness & puddle override (`sv_cheats 1`) |
 | `cl_weather_state` | — | Print current blended weather parameters, wetness, puddles & exposure |
 | `r_weather_clouds` | `2` | Volumetric clouds quality (`0`=off, `1`=low, `2`=med, `3`=high) |
-| `r_weather_sunshafts` | `2` | Unified sun & moon volumetric light shafts (`0..3`) |
+| `r_weather_sunshafts` | `2` | Sun and moon light shafts from `0` (off) to `3` (high). The 960M profile uses `1`. |
+| `r_weather_sunshafts_dust` | `0.00023` | Density of the air scattering light indoors. This value controls the light beams. |
 | `r_weather_fog_aerial` | `1.0` | Atmospheric aerial perspective haze strength (`0..3`) |
-| `r_weather_ssr` / `r_weather_ssr_puddles` | `1` / `1.0` | Mirror SSR rain puddles (`r_weather_wetness 1` required) |
-| `r_weather_rain_density` / `r_weather_motes` | `1.0` / `1` | Rain particle density & sunlit floating dust motes |
+| `r_weather_wetness` / `r_weather_puddles` | `1` / `1` | Wet surfaces and standing water. Puddles require wet surfaces. |
+| `r_weather_ssr` / `r_weather_ssr_puddles` | `1` / `1.0` | Screen-space reflection quality and strength in puddles. Use `0` for off, `1` for normal rays or `2` for longer rays. |
+| `r_weather_rain` | `1` | `0` off, `1` particle rain with a mesh fallback for missing definitions, `2` original particle density, `3` mesh only. |
+| `r_weather_rain_density` | `1.0` | Low, Medium and High set `0.5`, `1` and `1.5`. Mode `2` ignores this multiplier. |
+| `cl_weather_precip` / `cl_weather_precip_density` | `1` / `1.0` | Master particle switch and density multiplier for rain, snow and ash. |
+| `cl_weather_storm_density_scale` | `0.78` | Extra multiplier for the thunderstorm emitter. |
 | `r_weather_debug_view` | `0` | `1` = roof occlusion map (red=exposed, blue=sheltered), `2` = orthographic rainmap |
 
 ---
