@@ -410,7 +410,8 @@ bool DeferredBindFacadeVolume( IMaterial *mat )
 	if ( !portal )
 	{
 		IMaterialVar *glass = Var( "$pbr_glassmask" );
-		if ( !glass || !glass->GetIntValue() )
+		IMaterialVar *mask = Var( "$facade_mask" );
+		if ( ( !glass || !glass->GetIntValue() ) && ( !mask || mask->GetIntValue() == 0 ) )
 			return false;
 	}
 	IMaterialVar *env = Var( "$envmap" );

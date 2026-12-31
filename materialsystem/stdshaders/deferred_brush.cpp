@@ -1,6 +1,7 @@
 
 #include "deferred_includes.h"
 #include "hl2rpm_pbr.h"
+#include "meridian_surface_air.h"
 #include "deferred_decal_vs30.inc"
 #include "meridian_facade_ps30.inc"
 #include "meridian_fade_vs30.inc"
@@ -10,10 +11,12 @@
 
 
 extern ConVar r_deferred_pbr, r_deferred_glass_facades;
+static ConVar r_deferred_surface_reflection( "r_deferred_surface_reflection", "1", 0,
+	"Source mask and BSP reflection detail on metal brushes", true, 0, true, 3 );
 static ConVar r_deferred_facade_detail( "r_deferred_facade_detail", "1", 0,
 	"Opaque windows: amount of the BSP reflection assigned to that surface", true, 0, true, 6 );
 static ConVar r_deferred_facade_debug( "r_deferred_facade_debug", "0", FCVAR_CHEAT,
-	"Window probes: 1 incident radiance, 2 box projection (green) vs raw (blue)", true, 0, true, 2 );
+	"Surface probe diagnostics: 1 capture, 2 box coverage, 3 reflection mask", true, 0, true, 3 );
 
 BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 	BEGIN_SHADER_PARAMS
@@ -92,6 +95,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		SHADER_PARAM( HDTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "a higher resolution $basetexture (sampled with the same coordinates)" )
 		SHADER_PARAM( HDTEXTURE2, SHADER_PARAM_TYPE_TEXTURE, "", "a higher resolution $basetexture2" )
 		SHADER_PARAM( PBR_TRANSMISSION, SHADER_PARAM_TYPE_FLOAT, "0", "0 .. 1: how much light shines through (grass, cloth)" )
+		SHADER_PARAM( FACADE_MASK, SHADER_PARAM_TYPE_INTEGER, "0", "Source reflection mask resolved at load" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Weather sky" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Sky access" )
 		SHADER_PARAM( FACADE_CENTER, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP env_cubemap position" )
 		SHADER_PARAM( FACADE_MIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, minimum" )
 		SHADER_PARAM( FACADE_MAX, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, maximum" )
@@ -339,6 +345,15 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		defParms_composite parms_composite;
 		SetupParmsComposite( parms_composite );
 		InitPassComposite( parms_composite, this, params );
+		const int metal = bDrawToGBuffer && !PARM_SET( PBR_GLASSMASK ) ? AuthoredMetalMask( params ) : 0;
+		params[FACADE_MASK]->SetIntValue( metal );
+		if ( PARM_SET( PBR_GLASSMASK ) || metal )
+		{
+			params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+			params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+			LoadTexture( SKYVIEWLUT );
+			LoadTexture( ROOFMAP );
+		}
 	}
 
 	SHADER_FALLBACK
@@ -362,10 +377,34 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		return 0;
 	}
 
-	// Optional detail on opaque, painted panes. This uses the existing world
-	// list in the forward tail of the main view. Depth equality and the material
-	// ID reject hidden fragments and window frames. All other draws skip it.
-	void DrawFacade( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI )
+	// Reuse the forward world list. Only submit the surface with the
+	// same depth and G-buffer material class as the opaque pass.
+	// The engine can assign a different BSP capture to each face of
+	// one brush. The camera's probe still supplies the broad lobe.
+	// Only request an extra highlight if the original VMT supplies
+	// both a mask and a reflective finish. Never infer a mask from
+	// the mere presence of an alpha channel on a converted texture.
+	int AuthoredMetalMask( IMaterialVar **params )
+	{
+		if ( !PARM_TEX( ENVMAP ) || PARM_SET( MULTIBLEND ) || PARM_SET( DETAILPROP ) ||
+			PARM_TEX( BASETEXTURE2 ) || IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) ||
+			!PARM_DEFINED( PBR_METALNESS ) || PARM_FLOAT( PBR_METALNESS ) < 0.10f )
+			return 0;
+		ITexture *env = params[ENVMAP]->GetTextureValue();
+		if ( !env || !env->IsCubeMap() || env->IsError() || V_strnicmp( env->GetName(), "maps/", 5 ) )
+			return 0;
+		if ( PARM_TEX( ENVMAPMASK ) )
+			return 1;
+		if ( ( IS_FLAG_SET( MATERIAL_VAR_NORMALMAPALPHAENVMAPMASK ) || PARM_SET( NORMALMAPALPHAENVMAPMASK ) )
+			&& PARM_TEX( BUMPMAP ) )
+			return 2;
+		if ( ( IS_FLAG_SET( MATERIAL_VAR_BASEALPHAENVMAPMASK ) || PARM_SET( BASEALPHAENVMAPMASK ) )
+			&& !IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) && PARM_TEX( BASETEXTURE ) )
+			return 3;
+		return 0;
+	}
+
+	void DrawFacade( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI, int mask )
 	{
 		if ( pShaderShadow )
 		{
@@ -382,6 +421,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
+			EnableMeridianSurfaceAir( pShaderShadow );
 			int dims[] = { 2 };
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION | VERTEX_NORMAL, 1, dims, 0 );
 			DECLARE_STATIC_VERTEX_SHADER( deferred_decal_vs30 );
@@ -399,9 +441,13 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			static ConVarRef ssr( "r_deferred_reflections" ), reflect( "r_deferred_reflections_strength" );
 			static ConVarRef f0( "r_deferred_reflections_glass_f0" );
 			const bool projected = corr.IsValid() && corr.GetInt() > 0;
-			const float amount = r_deferred_facade_detail.GetFloat() * reflect.GetFloat();
+			const bool metal = mask != 0;
+			const deferredLocalProbe_t &local = GetDeferredExt()->GetLocalProbe();
+			const float timed = ( local.timed ? local.maxs.w : 0.0f ) + ( local.previous.timed ? local.previous.maxs.w : 0.0f );
+			const float amount = ( metal ? r_deferred_surface_reflection : r_deferred_facade_detail ).GetFloat()
+				* reflect.GetFloat() * clamp( 1.0f - timed, 0.0f, 1.0f );
 			ITexture *tex = PARM_TEX( ENVMAP ) ? params[ENVMAP]->GetTextureValue() : NULL;
-			if ( !tex || tex->IsError() || !tex->IsCubeMap() || !r_deferred_pbr.GetBool() || !r_deferred_glass_facades.GetBool()
+			if ( !tex || tex->IsError() || !tex->IsCubeMap() || !r_deferred_pbr.GetBool() || ( !metal && !r_deferred_glass_facades.GetBool() )
 				|| !enabled.GetBool() || amount <= 0 || pccDebug.GetBool() || debug.GetBool()
 				|| GetDeferredExt()->GetZScale() > 1.5f || V_strnicmp( tex->GetName(), "maps/", 5 ) )
 			{
@@ -429,7 +475,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			const bool ldr = tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616F &&
 				tex->GetImageFormat() != IMAGE_FORMAT_RGBA16161616 && tex->GetImageFormat() != IMAGE_FORMAT_RGBA32323232F;
 			const float mip = clamp( logf( (float)Max( 2, tex->GetActualWidth() ) ) * 1.442695f - 1.0f, 1.0f, 8.0f );
-			float c[7][4] = {};
+			float c[11][4] = {};
 			pShaderAPI->GetWorldSpaceCameraPosition( c[0] );
 			c[0][3] = amount;
 			c[1][0] = 1.0f / Max( 1, normals->GetActualWidth() );
@@ -449,7 +495,33 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			c[6][1] = ssr.GetBool() ? 0.65f : 1.0f;
 			c[6][2] = f0.GetFloat();
 			c[6][3] = 5000.0f;
-			pShaderAPI->SetPixelShaderConstant( 0, c[0], 7, true );
+			c[7][0] = (float)mask;
+			c[7][1] = clamp( PARM_FLOAT( ENVMAPCONTRAST ), 0.0f, 1.0f );
+			c[7][2] = clamp( PARM_FLOAT( ENVMAPSATURATION ), 0.0f, 2.0f );
+			c[7][3] = metal ? clamp( PARM_FLOAT( PBR_METALNESS ), 0.0f, 1.0f ) : 0.0f;
+			c[8][0] = c[9][1] = 1.0f;
+			if ( metal )
+			{
+				const int maskParam = mask == 1 ? (int)ENVMAPMASK : mask == 2 ? (int)BUMPMAP : (int)BASETEXTURE;
+				BindTexture( SHADER_SAMPLER2, maskParam );
+				int xf = mask == 2 ? (int)BUMPTRANSFORM : (int)BASETEXTURETRANSFORM;
+				if ( !PARM_DEFINED( xf ) || params[xf]->MatrixIsIdentity() )
+					xf = BASETEXTURETRANSFORM;
+				if ( PARM_DEFINED( xf ) && params[xf]->GetType() == MATERIAL_VAR_TYPE_MATRIX )
+					memcpy( c[8], params[xf]->GetMatrixValue().Base(), sizeof( float ) * 8 );
+			}
+			else
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER2, TEXTURE_WHITE );
+			BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				PARM_TEX( SKYVIEWLUT ) ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+				PARM_TEX( ROOFMAP ) ? params[ROOFMAP]->GetTextureValue() : NULL,
+				SHADER_SAMPLER12, metal );
+			// The broad IBL pass follows the eye. Subtract its contribution
+			// only where it actually samples this surface's cubemap.
+			c[10][0] = ( !local.timed && local.pA == tex ? local.maxs.w : 0.0f )
+				+ ( !local.previous.timed && local.previous.pA == tex ? local.previous.maxs.w : 0.0f );
+			c[10][2] = exposure;
+			pShaderAPI->SetPixelShaderConstant( 0, c[0], 11, true );
 		}
 		Draw();
 	}
@@ -578,10 +650,12 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		else
 			Draw( false );
 
-		if ( !fade && PARM_SET( PBR_GLASSMASK ) && !bTranslucent && !bIsDecal )
+		const bool facade = PARM_SET( PBR_GLASSMASK );
+		const int metal = params[FACADE_MASK]->GetIntValue();
+		if ( !fade && ( facade || metal ) && !bTranslucent && !bIsDecal )
 		{
 			if ( pShaderShadow || iDeferredRenderStage == DEFERRED_RENDER_STAGE_FORWARD_ONLY )
-				DrawFacade( params, pShaderShadow, pShaderAPI );
+				DrawFacade( params, pShaderShadow, pShaderAPI, metal );
 			else
 				Draw( false );
 		}
