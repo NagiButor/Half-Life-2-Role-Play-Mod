@@ -3,7 +3,7 @@
 #include "deferred_albedo.h"
 #include "hl2rpm_pbr.h"
 #include "lighting_helper.h"
-#include "meridian_atmosphere.h"
+#include "meridian_surface_air.h"
 
 #include "composite_vs30.inc"
 #include "composite_ps30.inc"
@@ -106,6 +106,11 @@ void InitPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 	{
 		params[info.iSkyViewLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
 		pShader->LoadTexture( info.iSkyViewLUT );
+		if ( PARM_VALID( info.iRoofMap ) )
+		{
+			params[info.iRoofMap]->SetStringValue( "_rt_hl2rpm_skyvis" );
+			pShader->LoadTexture( info.iRoofMap );
+		}
 	}
 
 	if ( PARM_VALID( info.iAlbedoHD ) && PARM_DEFINED( info.iAlbedoHD ) )
@@ -739,27 +744,13 @@ void DrawPassComposite( const defParms_composite &info, CBaseVSShader *pShader, 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER1, TEXTURE_WHITE );
 		}
 
-		// Sky models are drawn after the opaque weather pass. Their
-		// material alpha controls coverage only, never extinction.
+		// Both main-world and sky models blend after the opaque weather pass.
+		// Extinction acts on the radiance at the material, never its coverage.
 		if ( bTranslucent && !bReflectView )
 		{
-			const float scale = pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_SKY_SCALE );
-			const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
-			static ConVarRef useWeather( "r_deferred_translucent_weather_fog" );
-			static ConVarRef mapFog( "r_deferred_map_fog" );
-			const bool sky = scale > 0.0f && bModel && weather.bEnabled
-				&& ( !useWeather.IsValid() || useWeather.GetBool() )
-				&& ( !mapFog.IsValid() || mapFog.GetInt() != 2 )
-				&& ( weather.vecFogParams.x > 0.0f || weather.vecSkyHorizon.w > 0.0f );
-			const float control[4] = { sky ? scale : 0.0f, IS_FLAG_SET( MATERIAL_VAR_NOFOG ) ? 1.0f : 0.0f, 0, 0 };
-			pShaderAPI->SetPixelShaderConstant( 128, control, 1, false );
-			if ( sky )
-			{
-				const bool lut = reflGlobalLight.bEnabled && PARM_VALID( info.iSkyViewLUT ) && PARM_TEX( info.iSkyViewLUT );
-				if ( lut )
-					pShader->BindTexture( SHADER_SAMPLER3, info.iSkyViewLUT );
-				SetMeridianAtmosphere( pShaderAPI, 128, lut, false );
-			}
+			BindMeridianSurfaceAir( pShader, pShaderAPI, bModel && !bIsDecal, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				PARM_VALID( info.iSkyViewLUT ) && PARM_TEX( info.iSkyViewLUT ) ? params[info.iSkyViewLUT]->GetTextureValue() : NULL,
+				PARM_VALID( info.iRoofMap ) && PARM_TEX( info.iRoofMap ) ? params[info.iRoofMap]->GetTextureValue() : NULL );
 		}
 
 		// HL2RPM: the fog distance is measured from the camera of the view being drawn.

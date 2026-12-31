@@ -9,6 +9,7 @@
 #include "deferred/deferred_sky_art.h"
 #include "filesystem.h"
 #include "weather/weather_render.h"
+#include "materialsystem/meridian_particle_grid.h"
 #include "weather/c_weather_system.h"
 #include "deferred/deferred_ssao.h"
 #include "deferred/deferred_gi.h"
@@ -150,6 +151,8 @@ static CloudCacheState_t s_CloudCache;
 
 static CTextureReference g_tex_RainDepth;
 static CTextureReference g_tex_RainDummy;
+static CTextureReference s_ParticleAir;
+static int s_nDenseSmokeFrame = -8;
 static bool g_bCloudHistoryValid = false;
 static bool g_bHavePrevViewProj = false;
 
@@ -185,6 +188,12 @@ void InitWeatherRTs()
 	// Drop temporal cloud history whenever cloud render targets are (re)allocated on mode change
 	g_bCloudHistoryValid = false;
 	g_bHavePrevViewProj = false;
+
+	s_nDenseSmokeFrame = -8;
+	s_ParticleAir.Shutdown();
+	s_ParticleAir.Init( materials->CreateNamedRenderTargetTextureEx2(
+		MERIDIAN_AIR_TEXTURE, MERIDIAN_AIR_WIDTH, MERIDIAN_AIR_HEIGHT,
+		RT_SIZE_NO_CHANGE, IMAGE_FORMAT_RGBA16161616F, MATERIAL_RT_DEPTH_NONE, cloudFlags, 0 ) );
 
 	g_tex_RainDepth.Init( materials->CreateNamedRenderTargetTextureEx2(
 		"_rt_hl2rpm_rainmap",
@@ -251,6 +260,7 @@ static ConVar r_deferred_panorama_sky( "r_deferred_panorama_sky", "0.75", 0, "Op
 static ConVar r_deferred_map_fog_gain( "r_deferred_map_fog_gain", "1", 0,
 	"Linear intensity of authored fog in the deferred scene", true, 0, true, 8 );
 static IMaterial *g_pMatPost = NULL;
+static IMaterial *s_pParticleAir = NULL;
 static IMaterial *g_pMatRain = NULL;
 static IMaterial *s_pRainResolved = NULL;
 static IMaterial *g_pMatSunShafts = NULL;
@@ -461,6 +471,7 @@ static void EnsureWeatherMaterials()
 		if ( s_pCloudProject ) { s_pCloudProject->IncrementReferenceCount(); s_pCloudProject->Refresh(); }
 	}
 	g_pMatPost = CreateWeatherMaterial( "__hl2rpm_weather_post", "WEATHER_POST" );
+	s_pParticleAir = CreateWeatherMaterial( "__meridian_particle_air", "MERIDIAN_PARTICLE_AIR" );
 	g_pMatRain = CreateWeatherMaterial( "__hl2rpm_weather_rain", "WEATHER_RAIN" );
 	s_pRainResolved = CreateWeatherMaterial( "__meridian_rain_resolved", "WEATHER_RAIN", "$resolved", 1 );
 	g_pMatSunShafts = CreateWeatherMaterial( "__hl2rpm_volume_sun", "VOLUME_SUN" );
@@ -977,8 +988,11 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	// Keep moving weather, but recover the level's authored aerial
 	// perspective while the clock and preset agree with light_environment.
 	// Read the active controller each view, including trigger transitions.
+	// Preserve authored camera volumes and overrides for draws after WEATHER_POST.
+	const bool mapOnly = WeatherRender_UsesMapFog();
+	data.vecMapFog[3].z = mapOnly ? 1.0f : 0.0f;
 	if ( r_deferred_map_fog.GetInt() == 1 && r_weather_fog.GetBool() && flSkyW > 0.001f
-		&& !WeatherRender_UsesMapFog() && ReadDeferredMapFog( s_MapFog ) )
+		&& !mapOnly && ReadDeferredMapFog( s_MapFog ) )
 	{
 		const float gain = r_deferred_map_fog_gain.GetFloat();
 		// A short shared cutoff on outdoor geometry and its scaled terrain
@@ -2061,6 +2075,38 @@ bool WeatherRender_CanFusePostOpaque()
 // ---------------------------------------------------------------------------
 // Height fog & aerial perspective, applied to the lit opaque scene
 // ---------------------------------------------------------------------------
+// High-overdraw smoke asks for the grid for the next view. Only the
+// demand signal survives a frame, never the contents of the texture.
+static ConVar r_deferred_particle_air( "r_deferred_particle_air", "1", FCVAR_CHEAT,
+	"Atmospheric evaluation for smoke: 0 exact per fragment, 1 adaptive, 2 force grid", true, 0, true, 2 );
+
+void WeatherRender_NotifySmoke()
+{
+	s_nDenseSmokeFrame = gpGlobals->framecount;
+}
+
+bool WeatherRender_ParticleAir( const CViewSetup &view )
+{
+	const int age = gpGlobals->framecount - s_nDenseSmokeFrame;
+	const int policy = r_deferred_particle_air.GetInt();
+	if ( !policy || ( policy == 1 && ( age < 0 || age > 2 ) ) || CurrentViewID() != VIEW_MAIN
+		|| view.m_bOrtho || !GetWeatherSystem()->IsActive() || !r_weather_fog.GetBool()
+		|| WeatherRender_UsesMapFog() || r_weather_debug_view.GetInt()
+		|| !s_pParticleAir || s_pParticleAir->IsErrorMaterial() )
+		return false;
+	ITexture *grid = s_ParticleAir;
+	if ( !grid || grid->IsError() || grid->GetActualWidth() != MERIDIAN_AIR_WIDTH
+		|| grid->GetActualHeight() != MERIDIAN_AIR_HEIGHT )
+		return false;
+
+	GPUPROF_SCOPE( "particle_air" );
+	CMatRenderContextPtr rc( materials );
+	rc->PushRenderTargetAndViewport( grid, 0, 0, MERIDIAN_AIR_WIDTH, MERIDIAN_AIR_HEIGHT );
+	DrawLightPassFullscreen( s_pParticleAir, MERIDIAN_AIR_WIDTH, MERIDIAN_AIR_HEIGHT );
+	rc->PopRenderTargetAndViewport();
+	return true;
+}
+
 void WeatherRender_PostOpaque( const CViewSetup &view )
 {
 	if ( WeatherRender_UsesMapFog() && r_weather_debug_view.GetInt() == 0 )
@@ -2867,6 +2913,8 @@ static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 	if ( !V_strnicmp( name, "particle/particle_smokegrenade", 30 )
 		|| !V_strnicmp( name, "particle/smokestack", 19 ) )
 		return FORWARD_BAKED;
+	if ( !V_stricmp( shader, "DEFERRED_UNLIT_FX" ) && !V_strnicmp( name, "particle/smokesprites_", 22 ) )
+		return FORWARD_AEROSOL;
 	if ( !V_stristr( shader, "SpriteCard" ) && !V_stristr( shader, "UnlitGeneric" )
 		&& !V_stristr( shader, "SDK_Sprite" ) )
 		return FORWARD_BAKED;
@@ -3113,7 +3161,8 @@ static void ScanForwardMaterials()
 				V_stristr( pszShader, "SpriteCard" ) ? "$overbrightfactor" :
 				V_stristr( pszShader, "SDK_Sprite" ) ? "$hdrcolorscale" :
 				pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) ? "$color2" : "$color";
-			AddForwardVar( pMat, var, &known, deferredModel, response );
+			AddForwardVar( pMat, var, &known, deferredModel ||
+				!V_stricmp( pszShader, "DEFERRED_UNLIT_FX" ) || !V_stricmp( pszShader, "DEFERRED_SPRITECARD" ), response );
 		}
 		else if ( V_stristr( pszShader, "Water" ) )
 		{
@@ -3424,6 +3473,8 @@ public:
 		if ( g_pMatCloudResolveChecker ) { g_pMatCloudResolveChecker->DecrementReferenceCount(); g_pMatCloudResolveChecker = NULL; }
 		if ( g_pMatMapFog ) { g_pMatMapFog->DecrementReferenceCount(); g_pMatMapFog = NULL; }
 		if ( g_pMatPost ) { g_pMatPost->DecrementReferenceCount(); g_pMatPost = NULL; }
+		if ( s_pParticleAir ) { s_pParticleAir->DecrementReferenceCount(); s_pParticleAir = NULL; }
+		s_nDenseSmokeFrame = -8;
 		for ( int i = 0; i < ARRAYSIZE( g_pMatWetGBuf ); ++i )
 		{
 			if ( g_pMatWetGBuf[i] ) { g_pMatWetGBuf[i]->DecrementReferenceCount(); g_pMatWetGBuf[i] = NULL; }
@@ -3488,6 +3539,7 @@ public:
 		g_tex_CloudRaw.Shutdown();
 		g_tex_RainDepth.Shutdown();
 		g_tex_RainDummy.Shutdown();
+		s_ParticleAir.Shutdown();
 	}
 };
 static CWeatherRenderSystem g_WeatherRenderSystem;

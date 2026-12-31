@@ -10,6 +10,7 @@
 #include "particles_simple.h"
 #include "filesystem.h"
 #include "weather/weather_precip.h"
+#include "deferred/deferred_map_lighting.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -65,7 +66,9 @@ public:
 
 private:
 
-	void QueueLightParametersInRenderer();
+	void QueueLightParametersInRenderer( float dt = 0.0f );
+	CWeatherPlumeRamp m_Lighting;
+	bool m_bPlume, m_bUseRamp;
 
 
 //Stuff from the datatable
@@ -163,6 +166,7 @@ END_RECV_TABLE()
 // ------------------------------------------------------------------------- //
 C_SmokeStack::C_SmokeStack()
 {
+	m_bPlume = m_bUseRamp = false;
 	m_pParticleMgr = NULL;
 	m_MaterialHandle[0] = INVALID_MATERIAL_HANDLE;
 	m_iMaterialModel = -1;
@@ -280,6 +284,8 @@ void C_SmokeStack::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 	if( pMaterial )
 	{
 		m_Renderer.Init( pParticleMgr, pMaterial );
+		// Do not reinterpret custom additive fire or a sequence of sprites.
+		m_bPlume = !V_stricmp( pMaterial->GetName(), "particle/smokestack" );
 	}
 	
 	QueueLightParametersInRenderer();
@@ -375,7 +381,7 @@ void C_SmokeStack::Update(float fTimeDelta)
 		m_TwistMat[1][1] =  cos(flTwist);
 	}
 
-	QueueLightParametersInRenderer();
+	QueueLightParametersInRenderer( fTimeDelta );
 }
 
 
@@ -385,15 +391,42 @@ void C_SmokeStack::StartRender( VMatrix &effectMatrix )
 }
 
 
-void C_SmokeStack::QueueLightParametersInRenderer()
+void C_SmokeStack::QueueLightParametersInRenderer( float dt )
 {
 	const float flWeatherScale = clamp( WeatherPrecip_GetParticleLightScale( GetAbsOrigin() ), 0.0f, 1.0f );
 	CParticleLightInfo ambient = m_AmbientLight;
 	CParticleLightInfo dir = m_DirLight;
-	ambient.m_vColor *= flWeatherScale;
-	dir.m_vColor *= flWeatherScale;
+	float fixed;
+	m_bUseRamp = m_bPlume && DeferredMapUsesLightmaps() &&
+		DeferredBakedParticleCoverage( GetAbsOrigin(), fixed ) && m_Speed > 0 && m_JetLength > 0;
+	if ( m_bUseRamp )
+	{
+		// Each env_particlelight is a separate lamp. It remains on at
+		// night and is added by the sphere renderer after the ramp.
+		Vector up;
+		AngleVectors( GetAbsAngles(), NULL, NULL, &up );
+		Vector path = up * m_JetLength;
+#ifdef HL2_EPISODIC
+		path += m_vWind * ( m_JetLength / m_Speed );
+#endif
+		const Vector tint( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
+		m_Lighting.Update( GetAbsOrigin(), path, tint, dt, entindex() );
+	}
+	else
+	{
+		ambient.m_vColor *= flWeatherScale;
+		dir.m_vColor *= flWeatherScale;
+	}
 
-	m_Renderer.SetBaseColor( Vector( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f ) );
+	// Ambient and directional lamps are additional terms. The base
+	// render colour is itself daylight, including on maps with no
+	// env_particlelight entities. Keep this out of the alpha ramp.
+	Vector base( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
+	if ( !m_bUseRamp )
+	{
+		WeatherPrecip_RelightParticle( GetAbsOrigin(), base );
+		m_Renderer.SetBaseColor( base );
+	}
 	m_Renderer.SetAmbientLight( ambient );
 	m_Renderer.SetDirectionalLight( dir );
 	m_flAlphaScale = (float)m_clrRender->a;
@@ -417,6 +450,8 @@ void C_SmokeStack::RenderParticles( CParticleRenderIterator *pIterator )
 		if( tLifetime > 0.5f )
 			alpha *= alpha;
 
+		if ( m_bUseRamp )
+			m_Renderer.SetBaseColor( m_Lighting.Color( tLifetime, pParticle->m_Pos ) );
 		m_Renderer.RenderParticle(
 			pIterator->GetParticleDraw(),
 			pParticle->m_Pos,

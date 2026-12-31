@@ -2117,12 +2117,19 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	{
 		msg->SetInt( "$translucent", 1 );
 
-		// A studio mesh can mix opaque panels with an alpha fade, cables
-		// or glazing. Keep those surfaces on the same time-of-day light.
-		// Never turn additive sprites or HUD/decal materials into glass.
+		// A mesh does not need an envmap to be part of the scene. Plain
+		// translucent studio materials (railings, aerials, painted panes)
+		// otherwise fall through to stock VertexLitGeneric, after weather.
+		// Keep special effects, proxies and framebuffer readers on their
+		// original paths. Preserve coverage instead of forcing alpha test.
+		const bool plainMesh = pszMatname && !V_strnicmp( pszMatname, "models/", 7 )
+			&& msg->FindKey( "$basetexture" ) && !pMat->HasProxy()
+			&& !pMat->NeedsPowerOfTwoFrameBufferTexture( false )
+			&& !pMat->NeedsFullFrameBufferTexture( false )
+			&& !V_stristr( pszMatname, "/effects/" ) && !V_stristr( pszMatname, "/weapons/v_" );
 		if ( !bSelfillum && !bDecal && !V_stricmp( szNewShadername, "DEFERRED_MODEL" )
 			&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ )
-			&& ( msg->FindKey( "$envmap" ) || pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) ) )
+			&& ( plainMesh || msg->FindKey( "$envmap" ) || pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) ) )
 			msg->SetInt( "$deferredtranslucent", 1 );
 	}
 
@@ -2490,7 +2497,7 @@ IMaterial* CDeferredMaterialSystem::CreateMaterial( const char* pMaterialName, K
 static ConVar r_deferred_material_replace( "r_deferred_material_replace", "1", 0, "Dev: replace stock shaders by the deferred ones (0 = off, for crash hunting)" );
 static ConVar r_deferred_decal_replace( "r_deferred_decal_replace", "1", 0, "Blood and bullet holes (DecalModulate) get the deferred decal shader: their own normal, gloss and reflection (takes effect as materials load)" );
 static ConVar r_deferred_sprite_replace( "r_deferred_sprite_replace", "1", FCVAR_ARCHIVE, "HL2RPM: replace stock Sprite shader ($nosrgb 1) with linear-HDR DEFERRED_SPRITE" );
-static ConVar r_deferred_unlitfx_replace( "r_deferred_unlitfx_replace", "1", FCVAR_ARCHIVE, "HL2RPM: replace 3D additive/$ignorez UnlitGeneric FX materials with linear-HDR DEFERRED_UNLIT_FX (viewmodel depth occlusion)" );
+static ConVar r_deferred_unlitfx_replace( "r_deferred_unlitfx_replace", "1", FCVAR_ARCHIVE, "HL2RPM: use linear HDR, weather and depth for additive effects, glows and supported diffuse particles" );
 // (read at map load, when the materials are replaced)
 ConVar r_deferred_detail_sprites( "r_deferred_detail_sprites", "1", 0, "Detail sprites (grass) lit by the deferred lights: sun shadows, lamps (takes effect on map load)" );
 
@@ -2603,6 +2610,59 @@ static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
 	return true;
 }
 
+// A SpriteCard is a packed PCF billboard. A generic quad fallback would
+// lose frame UVs or the second animated mask. Opt in only diffuse smoke
+// with the SDK screen-aligned sheet format. Keep splines, ramps, additive
+// fire, colour extraction, model particles and proxies on their own shaders.
+static bool ReplaceSmokeSheet( IMaterial *mat )
+{
+	if ( !r_deferred_unlitfx_replace.GetBool() || mat->HasProxy() ||
+		mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) || mat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) ||
+		mat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) || mat->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) )
+		return false;
+
+	const char *name = mat->GetName();
+	if ( V_strnicmp( name, "particle/", 9 ) != 0 || !V_stristr( name, "smoke" ) )
+		return false;
+	const char *base = LoadedTextureName( mat, "$basetexture" );
+	if ( !base || LoadedTextureName( mat, "$ramptexture" ) || LoadedTextureName( mat, "$basetexture2" ) )
+		return false;
+	static const char *const special[] = { "$orientation", "$splinetype", "$addself", "$addbasetexture2",
+		"$addoverblend", "$extractgreenalpha" };
+	for ( const char *key : special )
+		if ( MaterialScalar( mat, key ) > 0.0f )
+			return false;
+
+	KeyValues *msg = new KeyValues( "DEFERRED_SPRITECARD" );
+	msg->SetString( "$basetexture", base );
+	msg->SetInt( "$vertexalpha", 1 );
+	msg->SetInt( "$vertexcolor", 1 );
+	msg->SetInt( "$nocull", 1 );
+	msg->SetInt( "$translucent", 1 );
+	if ( mat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) )
+		msg->SetInt( "$nofog", 1 );
+	static const char *const sheet[] = {
+		"$dualsequence", "$sequence_blend_mode", "$zoomanimateseq2",
+		"$maxlumframeblend1", "$maxlumframeblend2", "$blendframes",
+		"$depthblend", "$depthblendscale", "$minsize", "$maxsize",
+		"$startfadesize", "$endfadesize", "$maxdistance", "$farfadeinterval", "$overbrightfactor"
+	};
+	for ( const char *key : sheet )
+	{
+		IMaterialVar *var = LoadedVariable( mat, key );
+		if ( !var )
+			continue;
+		if ( var->GetType() == MATERIAL_VAR_TYPE_INT )
+			msg->SetInt( key, var->GetIntValue() );
+		else if ( var->GetType() == MATERIAL_VAR_TYPE_FLOAT )
+			msg->SetFloat( key, var->GetFloatValue() );
+	}
+	mat->SetShaderAndParams( msg );
+	mat->RefreshPreservingMaterialVars();
+	msg->deleteThis();
+	return true;
+}
+
 // HL2RPM: replace 3D additive / $ignorez UnlitGeneric FX materials under effects/ and sprites/
 // (Crossbow reload FX_ElectricSpark yellowflare_noz, Stunstick light_glow02_add_noz, player
 // muzzleflashes muzzleflash*_noz & combinemuzzle*_noz, sparks, tesla glows, etc.) with
@@ -2616,7 +2676,8 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 	const char *pShaderName = pMat->GetShaderName();
 	if ( !pShaderName )
 		return false;
-	if ( V_stricmp( pShaderName, "UnlitGeneric" ) != 0
+	const bool sphere = !V_stricmp( pShaderName, "ParticleSphere_DX9" ) || !V_stricmp( pShaderName, "ParticleSphere" );
+	if ( !sphere && V_stricmp( pShaderName, "UnlitGeneric" ) != 0
 		&& V_stricmp( pShaderName, "UnlitGeneric_DX9" ) != 0
 		&& V_stricmp( pShaderName, "UnlitGeneric_DX8" ) != 0
 		&& V_stricmp( pShaderName, "SDK_UnlitGeneric" ) != 0 )
@@ -2634,12 +2695,24 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 		|| ( V_strnicmp( pszRel, "sprites/", 8 ) == 0 );
 	const bool bMidRange = V_stristr( pszRel, "nature/mountainrange_" ) && V_stristr( pszRel, "mid_pan_" );
 	const bool bPanorama = bMidRange || V_stristr( pszRel, "nature/mountainrange_far_" );
-	if ( ( !bFxFolder && !bPanorama ) || Is2DHudSpriteOrEffect( pszRel ) )
+	// Keep arbitrary material proxies, composite particles and screen fog
+	// on their own paths. ParticleSphereProxy provides eye-space lighting.
+	const bool smoke = !sphere && !V_strnicmp( pszRel, "particle/", 9 ) && !pMat->HasProxy()
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		&& ( !V_strnicmp( pszRel, "particle/particle_smokegrenade", 30 ) ||
+			 !V_strnicmp( pszRel, "particle/smokesprites_", 22 ) )
+		&& !LoadedTextureName( pMat, "$bumpmap" );
+	const char *billow = sphere ? LoadedTextureName( pMat, "$bumpmap" ) : NULL;
+	if ( sphere && ( !billow || V_stricmp( pszRel, "particle/smokestack" ) ) )
+		return false;
+	if ( ( !bFxFolder && !bPanorama && !smoke && !sphere ) || Is2DHudSpriteOrEffect( pszRel ) )
 		return false;
 
 	const bool bAdditive = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
 	const bool bIgnoreZ = pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ );
-	if ( !bAdditive && !bIgnoreZ )
+	if ( !bAdditive && !bIgnoreZ && !smoke && !sphere )
 		return false;
 
 	// Never touch model/decal/alphatest/envmap/detail materials
@@ -2718,6 +2791,24 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 		}
 	};
 
+	if ( smoke || sphere )
+	{
+		msg->SetInt( "$aerosol", sphere ? 2 : 1 );
+		msg->SetInt( "$vertexalpha", 1 );
+		msg->SetInt( "$vertexcolor", 1 );
+		msg->SetInt( "$translucent", 1 );
+		if ( sphere )
+		{
+			msg->SetString( "$basetexture", billow );
+			msg->SetInt( "$usingpixelshader", 1 );
+			msg->FindKey( "Proxies", true )->FindKey( "ParticleSphereProxy", true );
+		}
+		else
+		{
+			CopyVar( "$depthblend" );
+			CopyVar( "$depthblendscale" );
+		}
+	}
 	CopyVar( "$basetexturetransform" );
 	CopyVar( "$hdrcolorscale" );
 	if ( bPanorama )
@@ -2802,6 +2893,9 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		++matCount;
 		return true;
 	}
+
+	if ( !V_stricmp( pShaderName, "SpriteCard" ) )
+		return ReplaceSmokeSheet( pMat );
 
 	// HL2RPM: stock Sprite ($nosrgb 1) -> linear-HDR DEFERRED_SPRITE
 	if ( ReplaceSpriteMaterialShader( pMat ) )

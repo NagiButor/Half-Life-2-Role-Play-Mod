@@ -430,6 +430,50 @@ bool DeferredBakedParticleCoverage( const Vector &p, float &fixed )
 	return true;
 }
 
+// A stationary emitter caches the irradiance on its axis. The static
+// sky key must follow the same sun as the wall behind the jet. Evaluate
+// visibility at the ramp points on the client update, never per particle
+// or during a draw. Glass and grates transmit the key.
+static bool PlumeSeesSun( const Vector &p, const Vector &dir )
+{
+	if ( dir.z <= 0.0f )
+		return false;
+	CTraceFilterWorldAndPropsOnly filter;
+	trace_t tr;
+	UTIL_TraceLine( p, p + dir * MAX_TRACE_LENGTH, MASK_OPAQUE, &filter, &tr );
+	return !tr.startsolid && ( tr.fraction >= 1.0f || ( tr.surface.flags & ( SURF_SKY | SURF_SKY2D ) ) );
+}
+
+void DeferredUpdatePlumeLight( const Vector &p, Vector &light )
+{
+	const C_WeatherSystem *sky = GetWeatherSystem();
+	const MapDaylight &ref = s_Daylight;
+	float fixed;
+	if ( !sky || !sky->IsActive() || !DeferredBakedParticleCoverage( p, fixed )
+		|| fixed > 0.999f || s_BakedDirection.z <= 0.0f || s_BakedSun < 0.18f
+		|| !r_deferred_baked_profile.GetInt() || r_deferred_map_light.GetFloat() <= 0.0f )
+		return;
+
+	const Vector dir = sky->GetSunDir();
+	const bool oldKey = PlumeSeesSun( p, s_BakedDirection );
+	const bool liveKey = ref.blend > 0.0f && PlumeSeesSun( p, dir );
+	if ( !oldKey && !liveKey )
+		return;
+
+	// The unobstructed jet in rpm_lab_layers receives about one third
+	// of the VRAD key through GetLightForPoint. Limit this estimate by the local
+	// sky-light floor and keep the measured lamp contribution intact.
+	// The particle manager subsequently applies its display-space gain.
+	// Compensate the live key here so the cloud cover is not applied twice.
+	const float gain = clamp( sky->GetParticleLightScale(), 0.1f, 1.0f );
+	const float live = liveKey ? ref.blend / ( 3.0f * gain ) : 0.0f;
+	for ( int c = 0; c < 3; ++c )
+	{
+		const float old = oldKey ? Min( ref.sun[c] / 3.0f, Max( 0.0f, light[c] - 0.45f * ref.sky[c] ) ) : 0.0f;
+		light[c] += ( 1.0f - fixed ) * ( live * ref.matchedSun[c] - old );
+	}
+}
+
 // Legacy probe files combine lamp and window bounce in the same SH
 // layer. Estimate the window share once, on upload. The two volume
 // grids use different origins and spacings. Keep probes outside the

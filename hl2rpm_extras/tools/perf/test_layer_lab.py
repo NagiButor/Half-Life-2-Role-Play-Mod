@@ -16,13 +16,19 @@ class LayerTests(unittest.TestCase):
         self.frames = {label: np.full((720, 1280), 32, np.uint8) for label in lab.STEPS}
         levels = {
             "nearoff": (32, 29, 45, 102), "faroff": (26, 18, 25, 96),
-            "near": (12, 8, 6, 40), "far": (5, 3, 7, 5),
+            "near": (12, 8, 15, 40), "far": (5, 3, 4, 5),
             "night": (62, 19, 9, 37), "midnight": (68, 23, 5, 32)
         }
         for shot, offsets in levels.items():
             for rect, amount in zip(lab.REGIONS.values(), offsets):
                 x0, y0, x1, y1 = rect
                 self.frames[shot][y0:y1, x0:x1] += amount
+
+        for base in ("nightbase", "midbase"):
+            for key in ("steam", "stack"):
+                x, y, u, v = lab.REGIONS[key]
+                self.frames[base][y:v, x:(x+u)//2] = 57
+                self.frames[base][y:v, (x+u)//2:u] = 18
 
     def errors(self):
         return lab.check(lab.measure(self.frames))
@@ -33,6 +39,20 @@ class LayerTests(unittest.TestCase):
         self.frames["far"][y:v, x:u] = 25
         self.assertEqual(lab.measure(self.frames)["far"]["steam"], 7)
 
+    def test_emitter_can_be_darker_than_the_wall(self):
+        x, y, u, v = lab.REGIONS["stack"]
+        patch = self.frames["midnight"][y:v, x:u]
+        patch.fill(22)
+        self.assertEqual(self.errors(), [])
+        patch.fill(0)
+        self.assertTrue(self.errors())
+        patch[:] = self.frames["midbase"][y:v, x:u] + 7
+        self.assertTrue(self.errors())
+
+    def test_missing_control(self):
+        self.frames["midbase"].fill(32)
+        self.assertTrue(self.errors())
+
     def test_protect_real_signal(self):
         for name, shot in (("beam", "far"), ("sprite", "nearoff"),
                            ("stack", "midnight"), ("steam", "faroff")):
@@ -40,7 +60,9 @@ class LayerTests(unittest.TestCase):
                 x, y, u, v = lab.REGIONS[name]
                 region = self.frames[shot][y:v, x:u]
                 old = region.copy()
-                region.fill(32)
+                base = {"nearoff": "nearbaseoff", "faroff": "farbaseoff",
+                        "midnight": "midbase", "far": "nofx"}[shot]
+                region[:] = self.frames[base][y:v, x:u]
                 self.assertTrue(self.errors())
                 region[:] = old
 
@@ -84,6 +106,10 @@ class LayerTests(unittest.TestCase):
             text = output.read_text(encoding="ascii")
             for name in ("env_beam", "env_sprite", "env_smokestack", "env_steam"):
                 self.assertEqual(text.count(f'"classname" "{name}"'), 2)
+            for name, angle in (("env_smokestack", "0 0 0"), ("env_steam", "-90 0 0")):
+                for entity in text.split("entity\n"):
+                    if f'"classname" "{name}"' in entity:
+                        self.assertIn(f'"angles" "{angle}"', entity)
             for width in (10, 40):
                 self.assertIn(f'"BoltWidth" "{width}"', text)
 

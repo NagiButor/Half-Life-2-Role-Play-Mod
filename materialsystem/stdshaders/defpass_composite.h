@@ -14,6 +14,7 @@ struct defParms_composite
 
 	// textures
 	int iSkyViewLUT;
+	int iRoofMap;
 	int iAlbedo;
 	int iAlbedo2;
 	// HL2RPM: a higher resolution version of the base texture(s) the client found in materials/hd -

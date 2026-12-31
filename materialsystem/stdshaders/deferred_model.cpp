@@ -46,6 +46,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		// falling back to VertexLitGeneric (materialsystem_passthru.cpp sets it)
 		SHADER_PARAM( DEFERREDTRANSLUCENT, SHADER_PARAM_TYPE_BOOL, "0", "" )
 		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Atmospheric in-scattering" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 
 		// HL2RPM (PBR, hl2rpm_pbr.h): what the material may say, and what the stock material says
 		SHADER_PARAM( PBR_ROUGHNESS, SHADER_PARAM_TYPE_FLOAT, "-1", "0 (a mirror) .. 1 (matte); not set = by what the material is made of" )
@@ -129,6 +130,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 	{
 		p.bModel = true;
 		p.iSkyViewLUT = SKYVIEWLUT;
+		p.iRoofMap = ROOFMAP;
 		p.iAlbedo = BASETEXTURE;
 		p.iAlbedoHD = HDTEXTURE;
 

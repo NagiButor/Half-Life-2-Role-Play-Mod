@@ -1,4 +1,5 @@
 // DYNAMIC: "WRITE_DEPTH_TO_DESTALPHA" "0..1"
+#include "meridian_layer_height_fxc.h"
 
 //========= HL2RPM ============================================================//
 // Procedural sky: Hillaire-style atmosphere (sky-view LUT) + dynamic weather:
@@ -487,11 +488,10 @@ float4 main( const PS_INPUT In ) : COLOR
 		float tauSkyHeight = 0.0;
 		if ( g_wFog.x > 0.0 )
 		{
-			// Ground height fog hugs the horizon (0..10 deg) and cleanly clears overhead storm clouds!
-			float kH = max( g_wFog.y, 0.05 );
-			float camAtten = exp( -0.096 * kH );
-			float pathH = ( 1.0 / max( kH * zUp, 0.015 ) ) * exp( -zUp * 11.0 );
-			tauSkyHeight = g_wFog.x * camAtten * pathH;
+			// The horizon is the end of the same air column as visible surfaces.
+			// Weather anchors the layer 96 HU below the camera.
+			float camAtten = exp( -0.096 * MeridianLayerFalloff( g_wFog.y ) );
+			tauSkyHeight = g_wFog.x * camAtten * MeridianLayerToSky( g_wFog.y, zUp );
 		}
 
 		float tauSkyAerial = 0.0;

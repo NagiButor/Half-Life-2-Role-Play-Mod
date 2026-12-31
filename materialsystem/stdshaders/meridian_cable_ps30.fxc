@@ -1,0 +1,49 @@
+// World-space spline colour in the late forward pass only. The legacy
+// SDK_Cable path still handles depth-only draws and the Forward renderer.
+#include "common_ps_fxc.h"
+#define MERIDIAN_CABLE 1
+#define PIXELSHADER
+#include "common_splinerope_fxc.h"
+#include "meridian_surface_air_fxc.h"
+
+sampler BaseTextureSampler : register( s0 );
+sampler NormalSampler : register( s1 );
+float4 g_FogParams : register( c0 );
+float3 g_EyePos : register( c1 );
+float4 g_Cable : register( c2 ); // height fog, base texture contributes coverage
+
+float4 main( PS_INPUT i ) : COLOR
+{
+	float4 color = tex2D( BaseTextureSampler, i.texCoord.xy );
+	// Half Lambert along +Z is the packed normal's blue channel.
+	float l = tex2D( NormalSampler, i.texCoord.xy ).b;
+	float3 tint = i.argbcolor.rgb * l;
+	color.rgb *= tint * tint;
+
+	// Integrate the real cable across one pixel normal to its centreline.
+	// Two edges matter here. The near edge alone makes distant wires
+	// converge to a half-opaque strip even at zero physical diameter.
+	float u = i.texCoord.x;
+	float2 grad = float2( ddx( u ), ddy( u ) );
+	float invPixel = rsqrt( max( dot( grad, grad ), 1e-8f ) );
+	float d = abs( u - 0.5f );
+	float r = 0.5f * i.widthRatio;
+	float coverage = saturate( ( r - d ) * invPixel + 0.5f ) - saturate( ( -r - d ) * invPixel + 0.5f );
+	color.a = coverage * i.argbcolor.a * ( g_Cable.y > 0.5f ? color.a : 1.0f );
+	clip( color.a - 0.003f );
+
+	float3 pos = i.worldPos_projPosZ.xyz;
+	float z = i.worldPos_projPosZ.w;
+	[branch] if ( g_Cable.x > 0.5f )
+	{
+		float f = CalcPixelFogFactor( PIXEL_FOG_TYPE_HEIGHT, g_FogParams, g_EyePos, pos, z );
+		return FinalOutput( color, f, PIXEL_FOG_TYPE_HEIGHT, TONEMAP_SCALE_LINEAR );
+	}
+	[branch] if ( g_AirView.x == 0.0f )
+	{
+		float f = CalcPixelFogFactor( PIXEL_FOG_TYPE_RANGE, g_FogParams, g_EyePos, pos, z );
+		return FinalOutput( color, f, PIXEL_FOG_TYPE_RANGE, TONEMAP_SCALE_LINEAR );
+	}
+	color.rgb = MeridianSurfaceAir( color.rgb * LINEAR_LIGHT_SCALE, g_EyePos, pos );
+	return FinalOutput( color, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+}

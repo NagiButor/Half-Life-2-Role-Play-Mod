@@ -17,6 +17,7 @@
 #include "deferred_includes.h"
 #include "deferred_local_probe.h"
 #include "hl2rpm_pbr.h"
+#include "meridian_surface_air.h"
 
 #include "deferred_decal_vs30.inc"
 #include "deferred_glass_ps30.inc"
@@ -44,6 +45,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		SHADER_PARAM( GLASS_DIRT, SHADER_PARAM_TYPE_FLOAT, "-1", "how much of the texture's opacity is dirt on the pane (-1 = r_deferred_glass_dirt)" )
 		SHADER_PARAM( GLASS_MODEL, SHADER_PARAM_TYPE_BOOL, "0", "the material of a model (its stock shader was VertexLitGeneric)" )
 		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "the sky-view LUT of the procedural sky" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -76,6 +78,8 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 		LoadTexture( BASETEXTURE );
 		if ( params[ SKYVIEWLUT ]->IsDefined() )
 			LoadTexture( SKYVIEWLUT );
+		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+		LoadTexture( ROOFMAP );
 	}
 
 	HL2RPM_EXTENDED_DRAW
@@ -121,6 +125,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+			EnableMeridianSurfaceAir( pShaderShadow );
 			for ( int i = SHADER_SAMPLER7; i <= SHADER_SAMPLER10; ++i )
 			{
 				pShaderShadow->EnableTexture( (Sampler_t)i, true );
@@ -235,6 +240,9 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			const float c62[4] = { clamp( flRoughness, 0.0f, 1.0f ), params[ GLASS_F0 ]->GetFloatValue(), r_deferred_glass_reflect.GetFloat(), flDirt };
 			pShaderAPI->SetPixelShaderConstant( 62, c62, 1, true );
 			pShaderAPI->SetPixelShaderFogParams( 63 );
+			BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+				params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12 );
 
 			// the rain map: is there a roof above (24 units of margin, as the motes take)
 			pShaderAPI->SetPixelShaderConstant( 64, w.matRainMap.Base(), 3, true );
@@ -302,6 +310,8 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 		SHADER_PARAM( FACADE_CENTER, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP env_cubemap position" )
 		SHADER_PARAM( FACADE_MIN, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, minimum" )
 		SHADER_PARAM( FACADE_MAX, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "BSP probe bounds, maximum" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -320,6 +330,10 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 	SHADER_INIT
 	{
 		LoadCubeMap( ENVMAP );
+		params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+		LoadTexture( SKYVIEWLUT );
+		LoadTexture( ROOFMAP );
 	}
 
 	void DrawWindow( IMaterialVar **params, IShaderShadow *pShaderShadow,
@@ -337,6 +351,7 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 			{
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
+				EnableMeridianSurfaceAir( pShaderShadow );
 				EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 			}
 			int dims[] = { 2 };
@@ -378,6 +393,9 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 				}
 				pShaderAPI->SetPixelShaderConstant( 1, eye, 1, true );
 				pShaderAPI->SetPixelShaderConstant( 2, fog, 1, true );
+				BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+					params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+					params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12 );
 
 				static ConVarRef pcc( "r_deferred_pcc", true );
 				float box[3][4] = {};
@@ -430,6 +448,8 @@ BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
 		SHADER_PARAM( REFRACTAMOUNT, SHADER_PARAM_TYPE_FLOAT, "0.05", "Refraction strength" )
 		SHADER_PARAM( ENVMAPTINT, SHADER_PARAM_TYPE_COLOR, "[.3 .3 .3]", "Reflection gain" )
 		SHADER_PARAM( FIELDSCENE, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_scene_half", "Fogged HDR" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -458,6 +478,10 @@ BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
 			LoadTexture( DUDVMAP );
 		LoadTexture( REFRACTTINTTEXTURE, TEXTUREFLAGS_SRGB );
 		LoadTexture( FIELDSCENE );
+		params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+		LoadTexture( SKYVIEWLUT );
+		LoadTexture( ROOFMAP );
 	}
 
 	HL2RPM_EXTENDED_DRAW
@@ -482,6 +506,7 @@ BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
 			pShaderShadow->EnableBlending( true );
 			pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 			pShaderShadow->EnableSRGBWrite( DEFCFG_USE_SRGB_CONVERSION != 0 );
+			EnableMeridianSurfaceAir( pShaderShadow );
 			for ( int i = 0; i <= 10; ++i )
 			{
 				if ( i == 5 || i == 6 )
@@ -567,6 +592,9 @@ BEGIN_VS_SHADER( DEFERRED_FIELD, "" )
 			pShaderAPI->SetPixelShaderConstant( 0, vEye, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, screen, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 2, gain, 1, true );
+			BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+				params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12 );
 			pShaderAPI->SetPixelShaderConstant( 3, params[BUMPTRANSFORM]->GetMatrixValue().Base(), 2, true );
 			SetPixelShaderConstant( 5, ENVMAPTINT );
 			SetPixelShaderConstantGammaToLinear( 6, REFRACTTINT );

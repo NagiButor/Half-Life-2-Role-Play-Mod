@@ -17,6 +17,7 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "meridian_surface_air.h"
 #include "cpp_shader_constant_register_map.h"
 
 #include "hl2rpm_unlitfx_vs30.inc"
@@ -39,9 +40,18 @@ static ConVar r_deferred_unlitfx_vm_feather( "r_deferred_unlitfx_vm_feather", "0
 BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( AEROSOL, SHADER_PARAM_TYPE_INTEGER, "0", "1 diffuse particle, 2 directional billow" )
+		SHADER_PARAM( USINGPIXELSHADER, SHADER_PARAM_TYPE_BOOL, "0", "Per-pixel ParticleSphere lighting" )
+		SHADER_PARAM( LIGHT_POSITION, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "ParticleSphereProxy light, eye space" )
+		SHADER_PARAM( LIGHT_COLOR, SHADER_PARAM_TYPE_VEC3, "[0 0 0]", "ParticleSphereProxy colour times intensity" )
+		SHADER_PARAM( DEPTHBLEND, SHADER_PARAM_TYPE_INTEGER, "0", "Fade particles intersecting world geometry" )
+		SHADER_PARAM( DEPTHBLENDSCALE, SHADER_PARAM_TYPE_FLOAT, "24", "Width of the intersection fade in HU" )
 		SHADER_PARAM( PANORAMAGAIN, SHADER_PARAM_TYPE_FLOAT, "0", "Mountain card HDR scale" )
 		SHADER_PARAM( MIDRANGE, SHADER_PARAM_TYPE_BOOL, "0", "Foreground ridge with authored transparency" )
 		SHADER_PARAM( HDRCOLORSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "hdr color scale" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
+		SHADER_PARAM( PARTICLEGRID, SHADER_PARAM_TYPE_TEXTURE, MERIDIAN_AIR_TEXTURE, "Current-view air for dense smoke" )
 	END_SHADER_PARAMS
 
 	SHADER_FALLBACK
@@ -59,13 +69,29 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 		if ( !params[HDRCOLORSCALE]->IsDefined() )
 			params[HDRCOLORSCALE]->SetFloatValue( 1.0f );
 
+		if ( !params[AEROSOL]->IsDefined() )
+			params[AEROSOL]->SetIntValue( 0 );
+		if ( !params[DEPTHBLEND]->IsDefined() )
+			params[DEPTHBLEND]->SetIntValue( 0 );
+		if ( !params[DEPTHBLENDSCALE]->IsDefined() )
+			params[DEPTHBLENDSCALE]->SetFloatValue( 24.0f );
+		if ( !params[LIGHT_POSITION]->IsDefined() )
+			params[LIGHT_POSITION]->SetVecValue( 0.0f, 0.0f, 0.0f );
+		if ( !params[LIGHT_COLOR]->IsDefined() )
+			params[LIGHT_COLOR]->SetVecValue( 0.0f, 0.0f, 0.0f );
 		SET_FLAGS( MATERIAL_VAR_NO_DEBUG_OVERRIDE );
 	}
 
 	SHADER_INIT
 	{
 		if ( params[BASETEXTURE]->IsDefined() )
-			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
+			LoadTexture( BASETEXTURE, params[AEROSOL]->GetIntValue() == 2 ? 0 : TEXTUREFLAGS_SRGB );
+		params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+		LoadTexture( SKYVIEWLUT );
+		LoadTexture( ROOFMAP );
+		params[PARTICLEGRID]->SetStringValue( MERIDIAN_AIR_TEXTURE );
+		LoadTexture( PARTICLEGRID );
 	}
 
 	HL2RPM_EXTENDED_DRAW
@@ -115,9 +141,12 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			}
 
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
-			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, params[AEROSOL]->GetIntValue() != 2 );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+			EnableMeridianSurfaceAir( pShaderShadow );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
+			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
 			pShaderShadow->EnableSRGBWrite( true );
 
 			unsigned int flags = VERTEX_POSITION;
@@ -224,6 +253,10 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 				}
 			}
 			pShaderAPI->SetPixelShaderConstant( 32, panorama, 1, true );
+			BindMeridianSurfaceAir( this, pShaderAPI, panorama[3] == 0.0f, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+				params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12, bAdditive, true );
+			BindMeridianParticleGrid( this, pShaderAPI, params[PARTICLEGRID]->IsTexture() ? params[PARTICLEGRID]->GetTextureValue() : NULL );
 
 			pShaderAPI->SetPixelShaderConstant( 0, vCol, 1 );
 
@@ -268,6 +301,23 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			}
 			const float vInvVP[4] = { 1.0f / (float)vw, 1.0f / (float)vh, 0.0f, 0.0f };
 			pShaderAPI->SetPixelShaderConstant( 4, vInvVP, 1 );
+
+			static ConVarRef softParticles( "r_deferred_soft_particles" );
+			static ConVarRef softScale( "r_deferred_soft_particles_scale" );
+			const int mode = params[AEROSOL]->GetIntValue();
+			const bool soft = mode && bOccludeVM &&
+				( params[DEPTHBLEND]->GetIntValue() || ( softParticles.IsValid() && softParticles.GetBool() ) );
+			const float span = params[DEPTHBLEND]->GetIntValue() || !softScale.IsValid() ?
+				params[DEPTHBLENDSCALE]->GetFloatValue() : softScale.GetFloat();
+			const float aerosol[4] = { soft ? 1.0f / Max( span, 0.01f ) : 0.0f, mode == 2 ? 1.0f : 0.0f, 0, 0 };
+			pShaderAPI->SetPixelShaderConstant( 5, aerosol, 1 );
+			if ( mode == 2 )
+			{
+				const float *pos = params[LIGHT_POSITION]->GetVecValue();
+				const float *rgb = params[LIGHT_COLOR]->GetVecValue();
+				const float light[8] = { pos[0], pos[1], pos[2], 0, rgb[0], rgb[1], rgb[2], 0 };
+				pShaderAPI->SetPixelShaderConstant( 6, light, 2 );
+			}
 		}
 
 		Draw();

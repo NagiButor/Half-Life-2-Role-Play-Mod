@@ -17,6 +17,10 @@
 
 #include "common_ps_fxc.h"
 #include "shader_constant_register_map.h"
+#if PIXELFOGTYPE == 0
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+#endif
 
 const float4 g_Color					: register( c0 );
 const float4 g_HDRColorScale			: register( c1 );
@@ -104,6 +108,15 @@ float4 main( PS_INPUT i ) : COLOR
 			}
 		}
 	}
+
+#if PIXELFOGTYPE == 0
+	// Orthographic HUD sprites have w = 1, even on the same material.
+	[branch] if ( g_AirView.x != 0.0f && i.baseTexCoord_projW.z > 1.5f )
+	{
+		sample.rgb = MeridianEffectAir( sample.rgb * LINEAR_LIGHT_SCALE, ( i.vScreenPos + 0.5f ) * g_InvViewport.xy, i.baseTexCoord_projW.z );
+		return FinalOutput( sample, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+	}
+#endif
 
 	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_EyePos_SpecExponent.xyz,
 		i.worldPos_projPosZ.xyz, i.worldPos_projPosZ.w );

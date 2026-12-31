@@ -1,0 +1,3 @@
+// The SDK spline with a one-pixel filter border at native render resolution.
+#define MERIDIAN_CABLE 1
+#include "SDK_splinerope_vs20.fxc"

@@ -6,7 +6,11 @@
 
 const float4x3 cModelView			: register(SHADER_SPECIFIC_CONST_0);
 const float4x4 cProj				: register(SHADER_SPECIFIC_CONST_3);
+#if MERIDIAN_CABLE
+const float2 g_LineSize : register(SHADER_SPECIFIC_CONST_7); // minimum width, one pixel (both NDC)
+#else
 const float g_MinPixelSize        : register(SHADER_SPECIFIC_CONST_7);
+#endif
 
 struct VS_INPUT
 {
@@ -30,6 +34,9 @@ struct VS_INPUT
 VS_OUTPUT main( const VS_INPUT v )
 {
 	VS_OUTPUT o;
+#if MERIDIAN_CABLE
+	o.widthRatio = 1.0f;
+#endif
 
 	// posrad.xyz is worldspace position and posrad.w is worldspace diameter.
 	float4 posrad =	CatmullRomSpline( P0, P1, P2, P3, v.vParms.x );
@@ -50,6 +57,16 @@ VS_OUTPUT main( const VS_INPUT v )
 		{
 			float projectedDiameterInPixels = abs( ( projPos1.x / projPos1.w ) - ( projPos2.x / projPos2.w ) );
 
+#if MERIDIAN_CABLE
+			// The temporal resolve weakens isolated subpixel strokes.
+			// Below a pixel, roll off by the square root of the projected
+			// width. It still reaches zero at infinity. The outer pixel is
+			// a filter border, never a second opaque pixel of wire.
+			float stroke = max( projectedDiameterInPixels, sqrt( projectedDiameterInPixels * g_LineSize.y ) );
+			float raster = max( g_LineSize.x, stroke + g_LineSize.y );
+			posrad.w *= raster / max( projectedDiameterInPixels, 1e-6f );
+			o.widthRatio = saturate( stroke / max( raster, 1e-6f ) );
+#else
 			// Compare the distance between the two points to the minimum allowed to keep from skipping pixels and causing aliasing.
 			if ( projectedDiameterInPixels < g_MinPixelSize )
 			{
@@ -57,6 +74,7 @@ VS_OUTPUT main( const VS_INPUT v )
 				float safeProjDiam = max( projectedDiameterInPixels, 1e-4f );
 				posrad.w *= ( g_MinPixelSize / safeProjDiam );
 			}
+#endif
 		}
 	}
 

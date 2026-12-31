@@ -500,6 +500,8 @@ BEGIN_VS_SHADER( LIGHTING_GLOBAL, "" )
 			const float flEnv = r_deferred_pbr_env.GetFloat();
 			float flPBR[4] = { r_deferred_pbr_sun.GetFloat(), 0.45f * flEnv, 1.15f * flEnv, r_deferred_pbr_sun_roughness.GetFloat() };
 			pShaderAPI->SetPixelShaderConstant( CSM_PSREG_LIGHTDATA + 20, flPBR, 1, true );
+			const float nightKey[4] = { w.bEnabled ? clamp( w.vecMoonDir.w, 0.0f, 1.0f ) : 0.0f, 0, 0, 0 };
+			pShaderAPI->SetPixelShaderConstant( 118, nightKey, 1, false );
 
 			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
 			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );

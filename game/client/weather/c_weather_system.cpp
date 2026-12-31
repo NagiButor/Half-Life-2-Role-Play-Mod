@@ -754,10 +754,93 @@ float WeatherPrecip_GetParticleLightScale( const Vector &vecPos )
 	return SampleParticleLight( vecPos, NULL );
 }
 
+void WeatherPrecip_EncodeParticleLight( Vector &light )
+{
+	if ( !GetDeferredManager() || !GetDeferredManager()->IsDeferredRenderingEnabled() )
+		return;
+
+	// hl2rpm_unlitfx_vs30 decodes RGB using pow(v, 2.2). GetLightForPoint
+	// already returned linear values. Encode only when building the ramp,
+	// ahead of the weather gain and the map author's display-space tint.
+	for ( int i = 0; i < 3; ++i )
+		light[i] = powf( Max( light[i], 0.0f ), 1.0f / 2.2f );
+}
+
 void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light )
 {
 	const float scale = SampleParticleLight( vecPos, &light );
 	light *= clamp( scale, 0.0f, 1.0f );
+}
+
+void CWeatherPlumeRamp::Update( const Vector &origin, const Vector &path, const Vector &tint,
+	float dt, int entity, bool emissive, bool diffuse )
+{
+	const bool stationary = m_bReady && VectorsAreEqual( origin, m_Origin, 0.1f )
+		&& VectorsAreEqual( path, m_Path, 0.1f ) && tint == m_Tint
+		&& m_bEmissive == emissive && m_bDiffuse == diffuse;
+	const bool updateSun = !emissive && diffuse && DeferredMapUsesLightmaps();
+	const float now = gpGlobals->curtime;
+	if ( !stationary || ( updateSun && ( now >= m_flNextSample || now < m_flNextSample - 0.25f ) ) )
+	{
+		m_bReady = true;
+		m_Origin = origin;
+		m_Path = path;
+		m_Tint = tint;
+		m_bEmissive = emissive;
+		m_bDiffuse = diffuse;
+		// Spread the visibility traces of neighbouring emitters across ticks.
+		m_flNextSample = now + 0.18f + ( entity & 7 ) * 0.009f;
+		for ( int i = 0; i < COUNT; ++i )
+		{
+			const Vector point = origin + path * ( (float)i / ( COUNT - 1 ) );
+			if ( !stationary )
+				m_Bake[i] = engine->GetLightForPoint( point, false );
+			Vector light = m_Bake[i];
+			if ( emissive )
+			{
+				for ( int channel = 0; channel < 3; ++channel )
+					light[channel] = clamp( light[channel] + tint[channel], 0.0f, 1.0f );
+			}
+			else
+			{
+				if ( updateSun )
+					DeferredUpdatePlumeLight( point, light );
+				// Preserve the stock peak normalization, but keep incident
+				// irradiance separate from the artist's display-space tint.
+				const Vector colored = light * tint;
+				const float peak = Max( colored.x, Max( colored.y, colored.z ) );
+				if ( peak > 1.0f )
+					light /= peak;
+				if ( diffuse )
+					WeatherPrecip_EncodeParticleLight( light );
+			}
+			m_Target[i] = light;
+			if ( !stationary )
+				m_Color[i] = light;
+		}
+	}
+	if ( stationary && updateSun )
+	{
+		const float mix = 1.0f - expf( -9.0f * Max( 0.0f, dt ) );
+		for ( int i = 0; i < COUNT; ++i )
+			m_Color[i] = Lerp( mix, m_Color[i], m_Target[i] );
+	}
+}
+
+Vector CWeatherPlumeRamp::Color( float life, const Vector &pos ) const
+{
+	if ( !m_bReady )
+		return vec3_origin;
+	const float t = clamp( life, 0.0f, 1.0f ) * ( COUNT - 1 );
+	const int i = Min( (int)t, COUNT - 2 );
+	Vector result = Lerp( t - i, m_Color[i], m_Color[i+1] );
+	if ( !m_bEmissive )
+	{
+		if ( m_bDiffuse )
+			WeatherPrecip_RelightParticle( pos, result );
+		result *= m_Tint;
+	}
+	return result;
 }
 
 CON_COMMAND_F( cl_weather_particle_light, "Inspect baked particle lighting at x y z.", FCVAR_CHEAT )
@@ -772,9 +855,18 @@ CON_COMMAND_F( cl_weather_particle_light, "Inspect baked particle lighting at x 
 		return;
 	float fixed = -1.0f;
 	const bool field = DeferredBakedParticleCoverage( p, fixed );
-	Msg( "[particle-light] xyz=%.1f,%.1f,%.1f sky=%d field=%d fixed=%.3f outdoor=%.3f gain=%.3f\n",
+	const Vector baked = engine->GetLightForPoint( p, false );
+	const Vector ambient = engine->GetLightForPointFast( p, false );
+	Vector lit = baked;
+	DeferredUpdatePlumeLight( p, lit );
+	const Vector retargeted = lit;
+	WeatherPrecip_EncodeParticleLight( lit );
+	WeatherPrecip_RelightParticle( p, lit );
+	Msg( "[particle-light] xyz=%.1f,%.1f,%.1f sky=%d field=%d fixed=%.3f outdoor=%.3f gain=%.3f "
+		"point=%.3f,%.3f,%.3f fast=%.3f,%.3f,%.3f key=%.3f,%.3f,%.3f vertex=%.3f,%.3f,%.3f\n",
 		XYZ( p ), (int)WeatherPrecip_IsOpenSky( p + Vector( 0, 0, 16 ) ), (int)field,
-		fixed, GetWeatherSystem()->GetParticleLightScale(), WeatherPrecip_GetParticleLightScale( p ) );
+		fixed, GetWeatherSystem()->GetParticleLightScale(), WeatherPrecip_GetParticleLightScale( p ),
+		XYZ( baked ), XYZ( ambient ), XYZ( retargeted ), XYZ( lit ) );
 }
 
 // ---------------------------------------------------------------------------

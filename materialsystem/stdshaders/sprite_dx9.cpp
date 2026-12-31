@@ -17,6 +17,7 @@
 //=============================================================================//
 
 #include "deferred_includes.h"
+#include "meridian_surface_air.h"
 #include <string.h>
 #include "const.h"
 #include "cpp_shader_constant_register_map.h"
@@ -55,6 +56,8 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		SHADER_PARAM( IGNOREVERTEXCOLORS, SHADER_PARAM_TYPE_BOOL, "1", "ignore vertex colors" )
 		SHADER_PARAM( NOSRGB, SHADER_PARAM_TYPE_BOOL, "0", "do not operate in srgb space" )
 		SHADER_PARAM( HDRCOLORSCALE, SHADER_PARAM_TYPE_FLOAT, "1.0", "hdr color scale" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
 
 	SHADER_FALLBACK
@@ -122,6 +125,13 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 	{
 		if ( params[BASETEXTURE]->IsDefined() )
 			LoadTexture( BASETEXTURE, TEXTUREFLAGS_SRGB );
+		if ( GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled() )
+		{
+			params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+			params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+			LoadTexture( SKYVIEWLUT );
+			LoadTexture( ROOFMAP );
+		}
 	}
 
 #define SHADER_USE_VERTEX_COLOR		1
@@ -135,6 +145,7 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 		pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 		pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+		EnableMeridianSurfaceAir( pShaderShadow );
 		// On RGBA16F (_rt_hl2rpm_scene), D3D9 ignores SRGBWRITEENABLE so writes stay linear.
 		// On 8-bit targets (reflections / LDR fallback), D3D9 encodes linear -> sRGB.
 		pShaderShadow->EnableSRGBWrite( true );
@@ -170,6 +181,11 @@ BEGIN_VS_SHADER( SDK_Sprite_DX9, "HL2RPM Linear-HDR Sprite_DX9" )
 		const bool bOccludeVM = GetDeferredExt() && pDepth && !pDepth->IsError() && !GetDeferredExt()->IsReflectionView();
 		const int nRenderMode = s_ppParams[SPRITERENDERMODE]->GetIntValue();
 		const bool bIsWorldGlowHalo = ( nRenderMode == kRenderGlow || nRenderMode == kRenderWorldGlow );
+		const bool additive = bIsWorldGlowHalo || bAttenuateRGB ||
+			nRenderMode == kRenderTransAdd || nRenderMode == kRenderTransAddFrameBlend;
+		BindMeridianSurfaceAir( this, pShaderAPI, true, ( s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_NOFOG ) != 0,
+			s_ppParams[SKYVIEWLUT]->IsTexture() ? s_ppParams[SKYVIEWLUT]->GetTextureValue() : NULL,
+			s_ppParams[ROOFMAP]->IsTexture() ? s_ppParams[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12, additive, true );
 		const bool bOccludeWorldNoZ = bOccludeVM && !bIsWorldGlowHalo && ( ( s_ppParams[FLAGS]->GetIntValue() & MATERIAL_VAR_IGNOREZ ) != 0 );
 		const float flFeather = Max( r_deferred_sprite_vm_feather.GetFloat(), 0.05f );
 		const float vVMDepthCtrl[4] = {

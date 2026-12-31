@@ -9,6 +9,7 @@
 #include "deferred/deferred_render_stage.h"
 #include "materialsystem/deferred_coverage.h"
 #include "materialsystem/deferred_field.h"
+#include "materialsystem/meridian_particle_grid.h"
 #include "viewdebug.h"
 #include "glow_overlay.h"
 #include "c_effects.h"
@@ -4493,17 +4494,21 @@ void CMainForwardViewDeferred::Draw()
 	{
 		GPUPROF_SCOPE_IF( "tail_alpha", profile );
 		const bool field = refract && CopySceneToSceneHalf( *this, false );
-		if ( field )
+		const bool grid = savedViewID == VIEW_MAIN && !bEyeUnderWater
+			&& r_deferred_translucent_weather_fog.GetBool() && WeatherRender_ParticleAir( *this );
+		if ( field || grid )
 		{
 			CMatRenderContextPtr rc( materials );
-			rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, fieldRange );
+			if ( field ) rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, fieldRange );
+			if ( grid ) rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_MERIDIAN_PARTICLE_AIR, 1.0f );
 		}
 		DrawTranslucentRenderables( false, false );
 		DrawNoZBufferTranslucentRenderables();
-		if ( field )
+		if ( field || grid )
 		{
 			CMatRenderContextPtr rc( materials );
-			rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, 0.0f );
+			if ( grid ) rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_MERIDIAN_PARTICLE_AIR, 0.0f );
+			if ( field ) rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_DEFERRED_FIELD_RANGE, 0.0f );
 		}
 	}
 	else

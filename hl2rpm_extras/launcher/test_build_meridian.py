@@ -52,6 +52,9 @@ class RuntimePackageTests(unittest.TestCase):
             self.assertEqual(build.target(name), result)
         names = [build.target(name)[1].lower() for name in build.PROGRAMS]
         self.assertEqual(len(names), len(set(names)))
+        self.assertTrue({"meridian_cable_vs30", "meridian_cable_ps30", "hl2rpm_sprite_ps30",
+                         "meridian_field_ps30", "procsky_atmo_ps30", "meridian_smokecard_vs30",
+                         "meridian_smokecard_ps30", "meridian_particle_air_ps30"}.issubset(names))
         self.assertTrue({"hl2rpm_lum_ps30", "hl2rpm_bloom_ps30",
                          "hl2rpm_postfx_ps30"}.issubset(names))
 

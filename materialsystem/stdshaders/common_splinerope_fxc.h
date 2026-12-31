@@ -13,6 +13,9 @@ struct VS_OUTPUT
 	float2 texCoord				: TEXCOORD0;
 	float4 worldPos_projPosZ	: TEXCOORD1;	
 	float4 argbcolor			: COLOR;
+#if MERIDIAN_CABLE
+	float widthRatio : TEXCOORD2;
+#endif
 
 #ifndef PIXELSHADER
 	#if !defined( _X360 ) && !defined( SHADER_MODEL_VS_3_0 )

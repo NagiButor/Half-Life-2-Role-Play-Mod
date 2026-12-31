@@ -36,6 +36,13 @@ def build():
         for j, tex in enumerate(("dev/reflectivity_10", "dev/reflectivity_70")):
             panel(512, -96 + 96*j, 96*j, 20, 176, tex, 4)
 
+        # Both emitters cross a two-tone card. A plume in shade can
+        # legitimately have exactly the same luminance as one surface.
+        # Place the seam on the ray through the middle of each column.
+        for c in (-284, 284):
+            panel(646, c-72, c, -80, 210, "dev/reflectivity_10")
+            panel(646, c, c+72, -80, 210, "dev/reflectivity_70")
+
         # The same stock additive beam has the same angular width in both banks.
         for end, y in (("a", -475), ("b", 475)):
             world.entity("info_target", pos(512, y, 216), targetname=f"{tag}_{end}")
@@ -56,8 +63,10 @@ def build():
             more = dict(Type=0, RollSpeed=0) if y > 0 else dict(
                 BaseSpread=6*scale, Twist=0, Roll=0, WindAngle=0, WindSpeed=0,
                 SmokeMaterial="particle/smokestack.vmt")
+            # C_SteamJet uses local forward, C_SmokeStack local up.
+            angles = "-90 0 0" if cls == "env_steam" else "0 0 0"
             world.entity(cls, pos(512, y, -46), targetname=f"plume_{tag}_{cls}",
-                         InitialState=1, angles="-90 0 0", StartSize=32*scale, EndSize=50*scale,
+                         InitialState=1, angles=angles, StartSize=32*scale, EndSize=50*scale,
                          JetLength=192*scale, SpreadSpeed=2*scale, Speed=110*scale,
                          Rate=32, rendercolor="240 230 215", renderamt=230, **more)
     # One stock PCF with depth blending, independent sky behind it.

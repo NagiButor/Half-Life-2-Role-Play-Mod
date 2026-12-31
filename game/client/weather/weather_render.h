@@ -70,6 +70,8 @@ bool ReadDeferredMapFog( DeferredMapFog_t &out );
 bool WeatherRender_UsesMapFog();
 bool WeatherRender_CanFusePostOpaque();
 void WeatherRender_PostOpaque( const CViewSetup &view );
+void WeatherRender_NotifySmoke();
+bool WeatherRender_ParticleAir( const CViewSetup &view );
 bool WeatherRender_DeferRain();
 void WeatherRender_Rain( bool resolved );
 // where the sun (or the moon) is in the main view this frame (screen uv, y down) and its

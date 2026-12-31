@@ -1,0 +1,8 @@
+// STATIC: "PAIR" "0..1"
+// Keep the SDK particle sheet layout, rotation, yaw, size/fade rules,
+// per-frame UVs and the second sequence zoom on PCF background plumes.
+#define DUALSEQUENCE PAIR
+#define ZOOM_ANIMATE_SEQ2 PAIR
+#define EXTRACTGREENALPHA 0
+#define USE_INSTANCING 0
+#include "spritecard_vsxx.fxc"

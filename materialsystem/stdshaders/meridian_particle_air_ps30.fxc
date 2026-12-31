@@ -1,0 +1,19 @@
+// Store linear scatter and transmission, never lit scene colour.
+// No dependence on opaque depth, post-exposure or the previous frame.
+#include "common_ps_fxc.h"
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+#include "meridian_particle_air_fxc.h"
+
+float4 main( float2 pixel : VPOS ) : COLOR
+{
+	float2 tile = floor( ( pixel + 0.25f ) / g_ParticleAirGrid.xy );
+	float2 uv = ( pixel - tile * g_ParticleAirGrid.xy ) / ( g_ParticleAirGrid.xy - 1.0f );
+	float index = dot( tile, float2( 1, 8 ) );
+	if ( index < 0.5f || g_AirView.x >= 0.0f )
+		return float4( 0, 0, 0, 1 );
+	float depth = 64.0f * ( exp2( index * 0.25f ) - 1.0f );
+	float2 xy = ( uv - 0.5f ) * float2( 2, -2 );
+	float3 ray = g_EffectCenter + g_EffectRight * xy.x + g_EffectUp * xy.y;
+	return MeridianSurfaceLayer( g_EffectEye, g_EffectEye + ray * depth );
+}

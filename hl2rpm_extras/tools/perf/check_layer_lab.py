@@ -20,7 +20,7 @@ REGIONS = {
     "sprite": (632, 190, 648, 204),
     "beam": (375, 239, 902, 262),
     "steam": (402, 325, 456, 423),
-    "stack": (830, 456, 891, 503),
+    "stack": (824, 325, 878, 423),
 }
 
 
@@ -55,6 +55,21 @@ def sample(view, region):
     return view[y:y1, x:x1].astype(np.float32)
 
 
+def check_card(on, off, key):
+    """Measure the visibility of a plume and of the seam through it."""
+    a, b = sample(on, key), sample(off, key)
+    # Skip the central seam and any ringing from the upscaler.
+    def halves(pixels):
+        return pixels[:, :20].mean(), pixels[:, -20:].mean()
+    left, right = halves(a)
+    high, low = sorted(halves(b), reverse=True)
+    return dict(signal=round(float(np.abs(a - b).mean()), 2),
+                background=round(float(high - low), 2),
+                low=round(float(low), 2), high=round(float(high), 2),
+                residual=round(float(abs(left - right)), 2),
+                level=round(float(a.mean()), 2))
+
+
 def measure(views):
     # Subtract before taking the absolute value: smoke may be lighter
     # or darker than its background. Use the brightest scanline of the
@@ -68,9 +83,11 @@ def measure(views):
             signal = diff.mean(axis=1).max() if key == "beam" else np.abs(diff).mean()
             values[key] = round(float(signal), 2)
         results[name] = values
-    for name in ("night", "midnight"):
-        values = {key: round(float(sample(views[name], key).mean()), 2) for key in REGIONS}
-        values["wall"] = round(float(views[name][315:345, 740:773].mean()), 2)
+    for name, base in (("night", "nightbase"), ("midnight", "midbase")):
+        values = {key: check_card(views[name], views[base], key) for key in ("stack", "steam")}
+        for key in ("beam", "sprite"):
+            signal = sample(views[name], key) - sample(views[base], key)
+            values[key] = round(float(signal.mean()), 2)
         results[name] = values
     return results
 
@@ -87,14 +104,30 @@ def check(results):
             failures.append(f"{key} is missing or has inconsistent attenuation")
     if results["far"]["steam"] > 16 or results["far"]["stack"] > 18:
         failures.append("Distant particles stand out in dense fog")
-    if results["near"]["stack"] < 12 or results["far"]["stack"] >= results["near"]["stack"]:
-        failures.append("Stack depth response is not visible")
+    # Each emitter has its own incident light and local background.
+    # Compare fogged contrast with that bank in still air.
+    for key in ("steam", "stack"):
+        near = results["near"][key]
+        far = results["far"][key]
+        near_ratio = near / max(results["nearoff"][key], 1)
+        far_ratio = far / max(results["faroff"][key], 1)
+        if not (0.65 < far < near and 0.09 < near_ratio < 0.85 and far_ratio < near_ratio * 0.75):
+            failures.append(f"{key} depth response is not visible")
     for bank in ("night", "midnight"):
         v = results[bank]
-        if not 7 < v["stack"] - v["wall"] < 78:
-            failures.append(f"Unlit smoke missing or overbright in {bank}")
+        for key in ("steam", "stack"):
+            m = v[key]
+            # Light smoke in shade can darken the bright half and leave
+            # the dark half unchanged. Require coverage, preserve shading,
+            # and reject both a black cutout and a self-lit white patch.
+            if m["background"] < 12:
+                failures.append(f"Missing two-tone control for {key} in {bank}")
+            if m["signal"] < 4 or m["residual"] > 0.6 * m["background"]:
+                failures.append(f"Missing {key} in {bank}")
+            if not 0.55 * m["low"] < m["level"] < m["high"] + 18:
+                failures.append(f"{key} is black or overbright in {bank}")
         for key in ("beam", "sprite"):
-            if v[key] - v["wall"] < 9:
+            if v[key] < 9:
                 failures.append(f"Emitter {key} missing in {bank}")
     return failures
 

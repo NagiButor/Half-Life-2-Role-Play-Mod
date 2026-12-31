@@ -24,6 +24,8 @@ PanelDepth main( float4 normalDepth : TEXCOORD2 )
 }
 #else
 #include "meridian_window_fxc.h"
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
 
 samplerCUBE sRoom : register( s0 );
 const float4 g_Modulation : register( c0 );
@@ -51,7 +53,13 @@ float4 main( float3 world : TEXCOORD1 ) : COLOR0
 	float lum = dot( room, float3( 0.2126f, 0.7152f, 0.0722f ) );
 	room = room * rsqrt( max( lum, 0.0008f ) ) * 0.72f + 0.023f;
 	room *= lerp( 1.0f, float3( 0.78f, 0.93f, 1.14f ), g_Max.w ) * g_Modulation.rgb;
-	float fog = min( g_Fog.w, 1.0f - exp2( -length( ray ) * g_Eye.w ) );
-	return float4( lerp( room, g_Fog.rgb, fog ), g_Modulation.a >= 0.996f ? 1.0f : g_Modulation.a );
+	[branch] if ( g_AirView.x != 0.0f )
+		room = MeridianSurfaceAir( room, g_Eye.xyz, world );
+	else
+	{
+		float fog = min( g_Fog.w, 1.0f - exp2( -length( ray ) * g_Eye.w ) );
+		room = lerp( room, g_Fog.rgb, fog );
+	}
+	return float4( room, g_Modulation.a >= 0.996f ? 1.0f : g_Modulation.a );
 }
 #endif

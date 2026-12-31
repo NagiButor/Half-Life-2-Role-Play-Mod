@@ -9,6 +9,7 @@
 #include "smoke_fog_overlay.h"
 #include "engine/IEngineTrace.h"
 #include "weather/weather_precip.h"
+#include "weather/weather_render.h"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -492,6 +493,9 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 	if ( m_CurrentDensity == 0 )
 		return;
 
+	// Request the cache only for significant overdraw. Sparse distant
+	// plumes keep exact integration and require no extra pass.
+	float coverage = 0.0f;
 	const SmokeGrenadeParticle *pParticle = (const SmokeGrenadeParticle*)pIterator->GetFirst();
 	while ( pParticle )
 	{
@@ -503,7 +507,11 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 		// Apply the precalculated fade alpha from world geometry.
 		alpha *= pParticle->m_FadeAlpha;
 		
-		// TODO: optimize this whole routine!
+		if ( alpha <= 0.0f )
+		{
+			pParticle = (const SmokeGrenadeParticle*)pIterator->GetNext( 1.0f );
+			continue;
+		}
 		Vector color = m_MinColor + (m_MaxColor - m_MinColor) * (pParticle->m_ColorInterp / 255.1f);
 		if ( IsEmissive() )
 		{
@@ -530,6 +538,10 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 		// If we're reducing particle cost, only render sufficiently opaque particles 
 		if ( ( alpha > 0.05f ) || !mat_reduceparticles.GetBool() )
 		{
+			const float z = -tRenderPos.z;
+			if ( z > 10.0f && fabsf( tRenderPos.x ) < 1.5f * z + m_ParticleRadius
+				&& fabsf( tRenderPos.y ) < z + m_ParticleRadius )
+				coverage += m_ParticleRadius * m_ParticleRadius / ( z * z );
 			RenderParticle_ColorSizeAngle(
 				pIterator->GetParticleDraw(),
 				tRenderPos,
@@ -542,6 +554,8 @@ void C_FuncSmokeVolume::RenderParticles( CParticleRenderIterator *pIterator )
 
 		pParticle = (const SmokeGrenadeParticle*)pIterator->GetNext( sortKey );
 	}
+	if ( coverage > 0.50f )
+		WeatherRender_NotifySmoke();
 }
 
 

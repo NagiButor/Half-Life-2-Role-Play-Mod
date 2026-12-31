@@ -15,3 +15,5 @@ shot|setpos 0 0 512;setang -10 0 0;sv_weather rain 0;cl_weather_set_wetness 1 1;
 shot|setpos 0 0 512;setang -10 0 0;sv_timecycle_set_time 23;echo BENCH_night
 shot|setpos 0 0 512;setang -10 180 0;echo BENCH_midnight
 shot|setpos 0 0 512;setang -6 90 0;r_deferred_material_export;echo BENCH_pcfnight
+shot|setpos 0 0 512;setang -10 180 0;ent_fire plume_* TurnOff;ent_fire beam_* TurnOff;ent_fire spot_* HideSprite;echo BENCH_midbase
+shot|setpos 0 0 512;setang -10 0 0;echo BENCH_nightbase

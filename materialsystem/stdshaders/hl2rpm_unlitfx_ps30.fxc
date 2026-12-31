@@ -17,8 +17,13 @@
 #include "common_ps_fxc.h"
 #include "shader_constant_register_map.h"
 #include "meridian_foothills_fxc.h"
+#if PIXELFOGTYPE == 0
+#define MERIDIAN_SAMPLE_GRID 1
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+#endif
 
-const float4 g_Panorama : register( c32 );
+const float4 g_CardPanorama : register( c32 );
 const float4 g_HorizonPlane : register( c33 );
 const float4 g_Color					: register( c0 );
 const float4 g_HDRColorScale			: register( c1 );
@@ -34,12 +39,16 @@ const float4 g_InvViewport				: register( c4 );
 const float4 g_FogParams				: register( PSREG_FOG_PARAMS );
 const float4 g_EyePos_SpecExponent		: register( PSREG_EYEPOS_SPEC_EXPONENT );
 
+const float2 g_Aerosol : register( c5 ); // inverse depth feather, normal/opacity texture
+const float3 g_BillowPos : register( c6 );
+const float3 g_BillowColor : register( c7 );
 sampler TexSampler						: register( s0 );
 sampler DepthSampler					: register( s1 );
 
 struct PS_INPUT
 {
-	float3 baseTexCoord_projW	: TEXCOORD0;
+	float4 baseTexCoord_projW	: TEXCOORD0;
+	float4 airTiles : TEXCOORD3;
 	float4 color				: TEXCOORD2;
 	float4 worldPos_projPosZ	: TEXCOORD7;
 	float2 vScreenPos			: VPOS;
@@ -48,19 +57,56 @@ struct PS_INPUT
 float4 main( PS_INPUT i ) : COLOR
 {
 	float4 sample = tex2D( TexSampler, i.baseTexCoord_projW.xy );
+#if VERTEXCOLOR && PIXELFOGTYPE == 0
+	[branch] if ( g_ParticleAirGrid.x > 0 && g_AirView.x < 0 && g_Aerosol.x > 0 && g_Aerosol.y < 0.5f
+		&& ( g_AirView.y < 0.5f || g_MapMix.x <= 0 ) && i.baseTexCoord_projW.z > 1.5f && i.baseTexCoord_projW.z < 13700.0f )
+	{
+		float viewZ = i.baseTexCoord_projW.z;
+		float2 uv = ( i.vScreenPos + 0.5f ) * g_InvViewport.xy;
+		float depth = tex2Dlod( DepthSampler, float4( uv, 0, 0 ) ).r;
+		float vis = depth < 2.5f ? ( ( depth - 0.5f ) / 0.03f + g_VMDepthCtrl.y - viewZ ) * g_VMDepthCtrl.z :
+			( depth - viewZ ) * g_Aerosol.x;
+		sample *= i.color * g_Color;
+		sample.a *= depth > 0.1f ? saturate( vis ) : 1.0f;
+		[branch] if ( sample.a <= 0.0f )
+			return 0.0f;
+		float2 p = ( uv * ( g_ParticleAirGrid.xy - 1.0f ) + 0.5f ) * g_ParticleAirGrid.zw;
+		float4 a = tex2Dlod( sParticleGrid, float4( p + i.airTiles.xy, 0, 0 ) );
+		float4 b = tex2Dlod( sParticleGrid, float4( p + i.airTiles.zw, 0, 0 ) );
+		float4 air = lerp( a, b, i.baseTexCoord_projW.w );
+#if HDRENABLED
+		sample.rgb *= g_HDRColorScale.x;
+#endif
+		sample.rgb = sample.rgb * ( LINEAR_LIGHT_SCALE * air.w ) + air.rgb;
+		return FinalOutput( sample, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+	}
+#endif
 
+	float3 billowNormal = sample.rgb;
+	float3 billowTint = 1.0f;
 #if VERTEXCOLOR
+	billowTint = i.color.rgb;
 	sample *= i.color;
 #endif
 
+	[branch] if ( g_Aerosol.y > 0.5f )
+	{
+		// ParticleSphereProxy delivers the light in the same eye space
+		// as these CPU-generated quads. The texture is linear normal + alpha.
+		float3 L = g_BillowPos - i.worldPos_projPosZ.xyz;
+		float invD2 = rcp( max( dot( L, L ), 0.001f ) );
+		float3 N = billowNormal * 2.0f - 1.0f;
+		float nl = saturate( dot( N, L ) * sqrt( invD2 ) );
+		sample.rgb = billowTint + g_BillowColor * ( nl * invD2 );
+	}
 	sample *= g_Color;
 	// A backdrop is already clipped to the sky by the sky3D draw. Its
 	// coordinates are in the miniature world and cannot be compared with
 	// the depth of a first-person sprite.
-	[branch] if ( g_Panorama.w < 0 )
-		return float4( sample.rgb * ( -g_Panorama.w ) + g_Panorama.rgb, sample.a );
+	[branch] if ( g_CardPanorama.w < 0 )
+		return float4( sample.rgb * ( -g_CardPanorama.w ) + g_CardPanorama.rgb, sample.a );
 
-	[branch] if ( g_Panorama.w > 0 )
+	[branch] if ( g_CardPanorama.w > 0 )
 	{
 		// These strips have an integral V at the bottom, with a 10-23%
 		// fade intended to reveal the dark stock sky. Replace that part
@@ -68,8 +114,8 @@ float4 main( PS_INPUT i ) : COLOR
 		float height = frac( 0.02 - i.baseTexCoord_projW.y ) - 0.02;
 		float cover = 1.0 - smoothstep( 0.237, 0.269, height );
 		float3 ray = normalize( i.worldPos_projPosZ.xyz - g_EyePos_SpecExponent.xyz );
-		float3 valley = MeridianValley( ray, g_HorizonPlane.w, g_Panorama );
-		float3 colour = lerp( sample.rgb * g_Panorama.w + g_Panorama.rgb, valley, cover * ( 1.0 - sample.a ) );
+		float3 valley = MeridianValley( ray, g_HorizonPlane.w, g_CardPanorama );
+		float3 colour = lerp( sample.rgb * g_CardPanorama.w + g_CardPanorama.rgb, valley, cover * ( 1.0 - sample.a ) );
 		return float4( colour, max( sample.a, cover * smoothstep( 0.0, 0.012, height ) ) );
 	}
 
@@ -103,6 +149,10 @@ float4 main( PS_INPUT i ) : COLOR
 				const float flVMDepth = ( sceneDepth - 0.5f ) * ( 1.0f / 0.03f );
 				flVis = saturate( ( ( flVMDepth + g_VMDepthCtrl.y ) - flFragDepth ) * g_VMDepthCtrl.z );
 			}
+			else if ( g_Aerosol.x > 0.0f )
+			{
+				flVis = saturate( ( sceneDepth - flFragDepth ) * g_Aerosol.x );
+			}
 			else if ( g_VMDepthCtrl.x > 1.5f )
 			{
 				flVis = saturate( ( ( sceneDepth + 1.5f ) - flFragDepth ) * ( 1.0f / 2.5f ) );
@@ -119,6 +169,16 @@ float4 main( PS_INPUT i ) : COLOR
 		}
 	}
 
+#if PIXELFOGTYPE == 0
+	// Orthographic HUD sprites have w = 1, even on the same material.
+	[branch] if ( g_Aerosol.x > 0.0f && sample.a <= 0.0f )
+		return 0.0f;
+	[branch] if ( g_AirView.x != 0.0f && i.baseTexCoord_projW.z > 1.5f )
+	{
+		sample.rgb = MeridianEffectAir( sample.rgb * LINEAR_LIGHT_SCALE, ( i.vScreenPos + 0.5f ) * g_InvViewport.xy, i.baseTexCoord_projW.z );
+		return FinalOutput( sample, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
+	}
+#endif
 	float fogFactor = CalcPixelFogFactor( PIXELFOGTYPE, g_FogParams, g_EyePos_SpecExponent.xyz,
 		i.worldPos_projPosZ.xyz, i.worldPos_projPosZ.w );
 

@@ -61,7 +61,28 @@ bool WeatherPrecip_TraceOpenSky( const Vector &vecPos );
 // Scale baked particle lighting with daylight. In deferred VRAD mode
 // retain the contribution from nearby lamps, even outside a building.
 float WeatherPrecip_GetParticleLightScale( const Vector &vecPos );
+// Convert a linear BSP sample for use as a vertex colour in deferred FX.
+// Skip for authored colours or light already encoded by LinearToTexture.
+void WeatherPrecip_EncodeParticleLight( Vector &light );
 // Pass irradiance before the authored render colour, never an emission.
 void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light );
+
+// Five points along the jet. The update owns BSP/visibility queries.
+// Drawing only interpolates the cached, smoothed incident light.
+class CWeatherPlumeRamp
+{
+public:
+	CWeatherPlumeRamp() : m_bReady( false ), m_flNextSample( 0.0f ) {}
+	void Update( const Vector &origin, const Vector &path, const Vector &tint, float dt, int entity,
+		bool emissive = false, bool diffuse = true );
+	Vector Color( float life, const Vector &pos ) const;
+
+private:
+	enum { COUNT = 5 };
+	bool m_bReady, m_bEmissive, m_bDiffuse;
+	float m_flNextSample;
+	Vector m_Origin, m_Path, m_Tint;
+	Vector m_Bake[COUNT], m_Target[COUNT], m_Color[COUNT];
+};
 
 #endif // WEATHER_PRECIP_H

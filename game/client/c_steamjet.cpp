@@ -19,7 +19,6 @@
 #define	STEAM_NORMAL	0
 #define	STEAM_HEATWAVE	1
 
-#define STEAMJET_NUMRAMPS			5
 #define SF_EMISSIVE					0x00000001
 
 
@@ -88,19 +87,12 @@ public:
 
 private:
 
-	void			UpdateLightingRamp();
+	void			UpdateLightingRamp( float dt = 0.0f );
 
 private:
 
-	// Stored the last time it updates the lighting ramp, so it can cache the values.
-	Vector			m_vLastRampUpdatePos;
-	QAngle			m_vLastRampUpdateAngles;
-
-	float			m_Lifetime;		// Calculated from m_JetLength / m_Speed;
-
-	// We sample the world to get these colors and ramp the particles.
-	Vector			m_Ramps[STEAMJET_NUMRAMPS];
-	Vector			m_RampTint;
+	float			m_Lifetime;		// Calculated from m_JetLength / m_Speed
+	CWeatherPlumeRamp m_Lighting;
 
 	CParticleMgr		*m_pParticleMgr;
 	PMaterialHandle	m_MaterialHandle;
@@ -152,8 +144,6 @@ C_SteamJet::C_SteamJet()
 	m_bFaceLeft = false;
 	m_ParticleEffect.SetAlwaysSimulate( false ); // Don't simulate outside the PVS or frustum.
 
-	m_vLastRampUpdatePos.Init( 1e24, 1e24, 1e24 );
-	m_vLastRampUpdateAngles.Init( 1e24, 1e24, 1e24 );
 }
 
 
@@ -177,8 +167,8 @@ void C_SteamJet::OnDataChanged(DataUpdateType_t updateType)
 		Start(ParticleMgr(), NULL);
 	}
 
-	// Recalulate lifetime in case length or speed changed.
-	m_Lifetime = m_JetLength / m_Speed;
+	// Inputs can change the length or the tint without moving the nozzle.
+	m_Lifetime = ( m_Speed > 0.0f ) ? Max( m_JetLength / m_Speed, 0.0f ) : 0.0f;
 	m_ParticleEffect.SetParticleCullRadius( MAX(m_StartSize, m_EndSize) );
 }
 
@@ -205,7 +195,7 @@ void C_SteamJet::Start(CParticleMgr *pParticleMgr, IPrototypeArgAccess *pArgs)
 	}
 
 	m_ParticleSpawn.Init(m_Rate);
-	m_Lifetime = m_JetLength / m_Speed;
+	m_Lifetime = ( m_Speed > 0.0f ) ? Max( m_JetLength / m_Speed, 0.0f ) : 0.0f;
 	m_pParticleMgr = pParticleMgr;
 
 	UpdateLightingRamp();
@@ -272,7 +262,7 @@ void C_SteamJet::Update(float fTimeDelta)
 		return;
 	}
 
-	if( m_bEmit )
+	if( m_bEmit && m_Lifetime > 0.0f )
 	{
 		// Add new particles.
 		int nToEmit = 0;
@@ -293,12 +283,21 @@ void C_SteamJet::Update(float fTimeDelta)
 				right = temp;
 			}
 
-			// EVIL: Ideally, we could tell the renderer our OBB, and let it build a big box that encloses
-			// the entity with its parent so it doesn't have to setup its parent's bones here.
-			Vector vEndPoint = GetAbsOrigin() + forward * m_Speed;
+			// Speed is in units per second. Include the whole lifetime and
+			// both lateral velocity components, even for a long slow plume.
+			// CParticleEffectBinding already adds the billboard radius.
+			const Vector start = GetAbsOrigin();
+			const Vector end = start + forward * ( m_Speed * m_Lifetime );
 			Vector vMin, vMax;
-			VectorMin( GetAbsOrigin(), vEndPoint, vMin );
-			VectorMax( GetAbsOrigin(), vEndPoint, vMax );
+			VectorMin( start, end, vMin );
+			VectorMax( start, end, vMax );
+			for ( int axis = 0; axis < 3; ++axis )
+			{
+				const float spread = ( fabsf( right[axis] ) + fabsf( up[axis] ) ) *
+					fabsf( m_SpreadSpeed ) * m_Lifetime;
+				vMin[axis] -= spread;
+				vMax[axis] += spread;
+			}
 			m_ParticleEffect.SetBBox( vMin, vMax );
 
 			if ( m_ParticleEffect.WasDrawnPrevFrame() )
@@ -326,9 +325,10 @@ void C_SteamJet::Update(float fTimeDelta)
 					}
 				}
 			}
+		}
 
-			UpdateLightingRamp();
-		}	
+		if ( m_ParticleEffect.WasDrawnPrevFrame() )
+			UpdateLightingRamp( fTimeDelta );
 	}
 }
 
@@ -399,18 +399,7 @@ void C_SteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 		float sortKey = tPos.z;
 
 		float lifetimeT = pParticle->m_Lifetime / (pParticle->m_DieTime + 0.001);
-		float fRamp = lifetimeT * (STEAMJET_NUMRAMPS-1);
-		int iRamp = (int)fRamp;
-		float fraction = fRamp - iRamp;
-		
-		Vector vRampColor = m_Ramps[iRamp] + (m_Ramps[iRamp+1] - m_Ramps[iRamp]) * fraction;
-
-		if ( !IsEmissive() )
-		{
-			if ( m_nType != STEAM_HEATWAVE )
-				WeatherPrecip_RelightParticle( pParticle->m_Pos, vRampColor );
-			vRampColor *= m_RampTint;
-		}
+		Vector vRampColor = m_Lighting.Color( lifetimeT, pParticle->m_Pos );
 
 		vRampColor[0] = MIN( 1.0f, vRampColor[0] );
 		vRampColor[1] = MIN( 1.0f, vRampColor[1] );
@@ -471,61 +460,15 @@ void C_SteamJet::SimulateParticles( CParticleSimulateIterator *pIterator )
 }
 
 
-void C_SteamJet::UpdateLightingRamp()
+void C_SteamJet::UpdateLightingRamp( float dt )
 {
-	if( VectorsAreEqual( m_vLastRampUpdatePos, GetAbsOrigin(), 0.1 ) && 
-		QAnglesAreEqual( m_vLastRampUpdateAngles, GetAbsAngles(), 0.1 ) )
-	{
-		return;
-	}
-
-	m_vLastRampUpdatePos = GetAbsOrigin();
-	m_vLastRampUpdateAngles = GetAbsAngles();
-
-	// Sample the world lighting where we think the particles will be.
-	Vector forward, right, up;
-	AngleVectors(GetAbsAngles(), &forward, &right, &up);
-
+	Vector forward, right;
+	AngleVectors( GetAbsAngles(), &forward, &right, NULL );
 	// Legacy env_steamjet entities faced left instead of forward.
-	if (m_bFaceLeft)
-	{
-		Vector temp = forward;
-		forward = -right;
-		right = temp;
-	}
-
-	Vector startPos = GetAbsOrigin();
-	Vector endPos = GetAbsOrigin() + forward * (m_Speed * m_Lifetime);
-
-	m_RampTint.Init( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
-	for(int iRamp=0; iRamp < STEAMJET_NUMRAMPS; iRamp++)
-	{
-		float t = (float)iRamp / (STEAMJET_NUMRAMPS-1);
-		Vector vTestPos = startPos + (endPos - startPos) * t;
-		
-		Vector *pRamp = &m_Ramps[iRamp];
-		*pRamp = WorldGetLightForPoint(vTestPos, false);
-		
-		if ( IsEmissive() )
-		{
-			pRamp->x += (m_clrRender->r/255.0f);
-			pRamp->y += (m_clrRender->g/255.0f);
-			pRamp->z += (m_clrRender->b/255.0f);
-
-			pRamp->x = clamp( pRamp->x, 0.0f, 1.0f );
-			pRamp->y = clamp( pRamp->y, 0.0f, 1.0f );
-			pRamp->z = clamp( pRamp->z, 0.0f, 1.0f );
-		}
-
-		// Keep the legacy peak normalization while storing the incident
-		// light separately from the colour selected by the level author.
-		const Vector colored = IsEmissive() ? *pRamp : ( *pRamp * m_RampTint );
-		const float maxVal = MAX( colored.x, MAX( colored.y, colored.z ) );
-		if(maxVal > 1)
-		{
-			*pRamp = *pRamp / maxVal;
-		}
-	}
+	const Vector axis = m_bFaceLeft ? -right : forward;
+	const Vector tint( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
+	m_Lighting.Update( GetAbsOrigin(), axis * ( m_Speed * m_Lifetime ), tint,
+		dt, entindex(), IsEmissive(), m_nType == STEAM_NORMAL );
 }
 
 

@@ -107,6 +107,7 @@ const float4 g_LampScale : register( c95 );
 const float4 g_ViewBounce : register( c112 );  // local diffuse irradiance on viewmodels
 const float4 g_ViewLobe : register( c113 );    // first moment, scaled by anisotropy
 const float4 g_CoverSky : register( c117 ); // rgb diffuse sky correction, w maximum contributing bake
+const float g_NightKey : register( c118 );  // continuous day/night blend, not sun colour
 const float4 g_ModelLight : register( c116 ); // sky bounce, Half-Lambert, skin tint, foliage diffuse
 const float4 g_NativeSun : register( c115 ); // blocked share, diffuse floor, direct luminance, lamp bounce
 const float4 g_BakedSky : register( c114 ); // sky occlusion weight, IBL tint, reciprocal sky level, GI weight
@@ -2156,6 +2157,20 @@ PS_OUTPUT main( const PS_INPUT In )
 		const float limit = 0.0001f + 1.65f * max( dot( directDiffuse + ambDiffuse + ambSpec, Y ), 0.0f );
 		const float peak = max( dot( directSpec, Y ), 0.0f );
 		directSpec *= limit * rcp( limit + smoothstep( 4096.0f, 32768.0f, d ) * peak );
+	}
+	// A remote, nearly edge-on roof can reflect the moon as a solid
+	// white patch over a whole facade. Roll off just the excess over
+	// locally reflected light. Leave diffuse, emission, near wet
+	// surfaces and the sun unchanged. Sky models use the guard above.
+	[branch] if ( !bSkybox && !bBody && g_NightKey > 0.001f && flDepth > 300.0f )
+	{
+		const float3 Y = float3( 0.2126f, 0.7152f, 0.0722f );
+		const float d = flDepth * length( In.vecWorldRay );
+		const float onset = 0.0004f + 1.35f * max( dot( directDiffuse + ambDiffuse + ambSpec, Y ), 0.0f );
+		const float peak = max( dot( directSpec, Y ), 0.0f );
+		const float tail = max( peak - onset, 0.0f );
+		const float x = g_NightKey * smoothstep( 512.0f, 2688.0f, d ) * tail;
+		directSpec *= 1.0f - ( tail / max( peak, 1e-5f ) ) * ( x / ( onset + x ) );
 	}
 	float3 finalColor = directDiffuse + ambDiffuse + directSpec + ambSpec + vecEmissive;
 #if DEBUG_MODE

@@ -28,6 +28,10 @@
 #include "common_deferred_fxc.h"
 #include "hl2rpm_ibl_fxc.h"
 #include "hl2rpm_ssr_fxc.h"
+#if PIXELFOGTYPE == 0
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+#endif
 
 sampler sBase						: register( s0 );	// the dirt, the tint and the frames of the pane (alpha: how much it covers)
 sampler sShadowDepth				: register( s1 );	// the sun's cascades (hardware compare)
@@ -54,19 +58,19 @@ const float4 g_prevOptions : register( c55 );
 #endif
 
 const float3 g_vecEye				: register( c0 );
-const float3 g_vecLightDir			: register( c1 );	// direction to the sun (the moon at night)
+const float3 g_PanevecLightDir			: register( c1 );	// direction to the sun (the moon at night)
 
 // the first three cascades of the sun (UV transforms moved to c77..c79 to avoid engine-reserved c28!)
 const float4x3 g_matOrtho[3]		: register( c2 );
 const float4 g_vecUVTransform[3]	: register( c77 );
 
-const float4 g_vecLightColor		: register( c58 );	// rgb the sun's light, w 1 = look up its shadow (0: the 3D skybox - unshadowed)
-const float4 g_vecSkyZenith			: register( c59 );	// rgb the light of the sky straight above, w how open the place is without a rain map
-const float4 g_vecSkyHorizon		: register( c60 );	// rgb the light of the sky at the horizon
+const float4 g_PanevecLightColor		: register( c58 );	// rgb the sun's light, w 1 = look up its shadow (0: the 3D skybox - unshadowed)
+const float4 g_PanevecSkyZenith			: register( c59 );	// rgb the light of the sky straight above, w how open the place is without a rain map
+const float4 g_PanevecSkyHorizon		: register( c60 );	// rgb the light of the sky at the horizon
 const float4 g_vecGround			: register( c61 );	// rgb the ground mirrored below the horizon
 const float4 g_vecGlass				: register( c62 );	// x roughness, y reflectance from the front (F0), z scale of the reflection, w how much of the texture's opacity is dirt
 const float4 g_vecFogParams			: register( c63 );
-const float4 g_matRainMap[3]		: register( c64 );	// rows of world -> rain map texture (c64 - c66)
+const float4 g_PanematRainMap[3]		: register( c64 );	// rows of world -> rain map texture (c64 - c66)
 const float4 g_vecRain				: register( c67 );	// x "covered" margin (rain map depth units), y 1 = rain map valid, z what a pane under a roof mirrors (of the sky), w debug
 const float4 g_vecGlass2			: register( c68 );	// x scale of the sun's glint, y the opacity from which the texture is a frame (not glass), z the sky's light for the dirt (scale)
 const float4 g_matToScreen[4]		: register( c69 );	// world -> screen texture coordinates of the main view (c69 - c72)
@@ -104,7 +108,7 @@ float SunShadow( float3 p )
 float Covered( float3 p )
 {
 	const float4 wp = float4( p, 1.0f );
-	const float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );
+	const float3 uvz = float3( dot( g_PanematRainMap[0], wp ), dot( g_PanematRainMap[1], wp ), dot( g_PanematRainMap[2], wp ) );
 	if ( any( uvz.xy < 0.0f ) || any( uvz.xy > 1.0f ) )
 		return 0.0f;
 	return 1.0f - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecRain.x, 0 ) ).x;
@@ -115,7 +119,7 @@ float3 SkyMirrored( float3 R, float flRoughness )
 {
 	if ( g_vecIBLFlags.x > 0.5f )
 		return SampleSkyIBL_Spec( sSkyIBL, R, flRoughness );
-	const float3 vecSky = lerp( g_vecSkyHorizon.rgb, g_vecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
+	const float3 vecSky = lerp( g_PanevecSkyHorizon.rgb, g_PanevecSkyZenith.rgb, sqrt( saturate( R.z ) ) );
 	const float flSoft = 0.04f + flRoughness * 0.5f;
 	return lerp( g_vecGround.rgb, vecSky, smoothstep( -flSoft, flSoft, R.z ) );
 }
@@ -141,13 +145,13 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// outdoors: nothing above the point in front of the pane - on the side of the eye. A window
 	// seen from the street mirrors the sky, the same window seen from inside the room mirrors the room.
-	float flOpen = g_vecSkyZenith.w;
+	float flOpen = g_PanevecSkyZenith.w;
 	[branch]
 	if ( g_vecRain.y > 0.5f )
 		flOpen = 1.0f - Covered( In.vWorldPos + N * 24.0f );
 
 	// what it mirrors (Unified Prefiltered Sky IBL + Hierarchical Depth-Pyramid SSR)
-	const float3 vecRoom = ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
+	const float3 vecRoom = ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
 	float3 vecEnv = lerp( vecRoom, SkyMirrored( R, flRoughness ), flOpen );
 	const float2 vecEnvBRDF = EnvBRDFApprox( saturate( dot( N, V ) ), flRoughness );
 	const float flFresnel = saturate( g_vecGlass.y * vecEnvBRDF.x + vecEnvBRDF.y );
@@ -185,12 +189,12 @@ float4 main( const PS_INPUT In ) : COLOR
 #endif
 
 	// the sun: its glint (GGX, the growth toward glancing angles included) in the shadow of the cascades
-	const float flSunN = dot( N, g_vecLightDir );
+	const float flSunN = dot( N, g_PanevecLightDir );
 	float flSun = 1.0f;
 	[branch]
-	if ( g_vecLightColor.w > 0.5f )
-		flSun = SunShadow( In.vWorldPos + g_vecLightDir * 2.0f );
-	const float3 Hraw = V + g_vecLightDir;
+	if ( g_PanevecLightColor.w > 0.5f )
+		flSun = SunShadow( In.vWorldPos + g_PanevecLightDir * 2.0f );
+	const float3 Hraw = V + g_PanevecLightDir;
 	const float3 H = Hraw * rsqrt( max( dot( Hraw, Hraw ), 1e-8f ) );
 	const float NdotH = saturate( dot( N, H ) );
 	const float NdotV = max( dot( N, V ), 1e-3f );
@@ -200,12 +204,12 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float flGlintF = g_vecGlass.y + ( 1.0f - g_vecGlass.y ) * ( omVH2 * omVH2 * omVH );
 	const float flGlint = EvaluateGGXLobe( NdotH, NdotV, saturate( flSunN ), max( flRoughness, 0.03f ), 0.0f, 0.0f )
 		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x;
-	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_vecLightColor.rgb * flGlint;
+	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_PanevecLightColor.rgb * flGlint;
 
 	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
-	const float3 vecAround = lerp( vecRoom, ( g_vecSkyZenith.rgb + g_vecSkyHorizon.rgb + g_vecGround.rgb ) * ( 0.333f * g_vecGlass2.z ), flOpen );
+	const float3 vecAround = lerp( vecRoom, ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb + g_vecGround.rgb ) * ( 0.333f * g_vecGlass2.z ), flOpen );
 	const float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
-	const float3 vecDirt = tex.rgb * ( g_vecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
+	const float3 vecDirt = tex.rgb * ( g_PanevecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
 
 	float4 result;
 	result.rgb = vecDirt * flDirt + vecReflect * ( 1.0f - flDirt );
@@ -220,10 +224,17 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 #if PIXELFOGTYPE == 0
-	// (squared like the composite's fog; premultiplied: the fog takes the share the pane covers)
-	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
-	flFog *= flFog;
-	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
+	// Premultiplied glass: the background already passed through air.
+	[branch] if ( g_AirView.x != 0.0f )
+	{
+		float4 layer = MeridianSurfaceLayer( g_vecEye, In.vWorldPos );
+		result.rgb = result.rgb * layer.a + layer.rgb * result.a;
+	}
+	else
+	{
+		float fog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
+		result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, fog * fog );
+	}
 #else
 	float flFog = saturate( CalcPixelFogFactor( PIXELFOGTYPE, g_vecFogParams, g_vecEye, In.vWorldPos, 0 ) );
 	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );

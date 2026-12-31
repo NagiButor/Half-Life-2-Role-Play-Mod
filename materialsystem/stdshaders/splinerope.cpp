@@ -4,10 +4,13 @@
 #include "IDeferredExt.h"
 #include "renderparm.h"
 #include "convar.h"
+#include "meridian_surface_air.h"
 
 #include "SDK_splinerope_ps20.inc"
 #include "SDK_splinerope_ps20b.inc"
 #include "SDK_splinerope_vs20.inc"
+#include "meridian_cable_vs30.inc"
+#include "meridian_cable_ps30.inc"
 
 // memdbgon must be the last include file in a .cpp file!!!
 #include "tier0/memdbgon.h"
@@ -21,6 +24,9 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 		SHADER_PARAM( SHADERSRGBREAD360, SHADER_PARAM_TYPE_BOOL, "0", "Simulate srgb read in shader code")
 		SHADER_PARAM( SHADOWDEPTH, SHADER_PARAM_TYPE_INTEGER, "0", "writing to a shadow depth buffer" )
 		SHADER_PARAM( BUMPMAP, SHADER_PARAM_TYPE_TEXTURE, "cable/cablenormalmap", "normal map" )
+		SHADER_PARAM( SURFACEAIR, SHADER_PARAM_TYPE_BOOL, "0", "SM3 colour pass snapshot" )
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Filtered outdoor column heights" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -45,6 +51,18 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 		SET_FLAGS2( MATERIAL_VAR2_LIGHTING_VERTEX_LIT );
 		LoadTexture( BASETEXTURE );
 		LoadBumpMap( BUMPMAP );
+		// Freeze the shader choice across shadow-state and dynamic-state calls.
+		const bool air = !params[SHADOWDEPTH]->GetIntValue() && !IsX360()
+			&& g_pHardwareConfig->SupportsShaderModel_3_0()
+			&& GetDeferredExt() && GetDeferredExt()->IsDeferredLightingEnabled();
+		params[SURFACEAIR]->SetIntValue( air ? 1 : 0 );
+		if ( air )
+		{
+			params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+			params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+			LoadTexture( SKYVIEWLUT );
+			LoadTexture( ROOFMAP );
+		}
 	}
 
 	SHADER_DRAW
@@ -61,6 +79,7 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 		}
 		bool bShaderSrgbRead = ( IsX360() && params[SHADERSRGBREAD360]->GetIntValue() );
 		bool bShadowDepth = ( params[SHADOWDEPTH]->GetIntValue() != 0 );
+		const bool air = params[SURFACEAIR]->GetIntValue() != 0;
 
 #ifdef MAPBASE
 		BlendType_t nBlendType = EvaluateBlendRequirements( BASETEXTURE, true );
@@ -96,8 +115,17 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 				pShaderShadow->EnableAlphaTest( IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) );
 #endif
 
-				// We need to write to dest alpha for depth feathering.
-				pShaderShadow->EnableAlphaWrites( bFullyOpaque );
+				// Screen coverage is source alpha. Keep the scene alpha intact.
+				if ( air )
+				{
+					// A chain has a cutout texture. Its filtered alpha and
+					// the analytic line coverage multiply in the shader.
+					// A second threshold would discard thin links entirely.
+					pShaderShadow->EnableAlphaTest( false );
+					pShaderShadow->EnableBlending( true );
+					pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+				}
+				pShaderShadow->EnableAlphaWrites( bFullyOpaque && !air );
 
 				// base texture
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
@@ -122,22 +150,36 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 			int numTexCoords = 4;
 			pShaderShadow->VertexShaderVertexFormat( flags, numTexCoords, s_TexCoordSize, 0 );
 
-			DECLARE_STATIC_VERTEX_SHADER( sdk_splinerope_vs20 );
-			SET_STATIC_VERTEX_SHADER( sdk_splinerope_vs20 );
-
-			if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
+			if ( air )
 			{
-				DECLARE_STATIC_PIXEL_SHADER( sdk_splinerope_ps20b );
-				SET_STATIC_PIXEL_SHADER_COMBO( SHADER_SRGB_READ, bShaderSrgbRead );
-				SET_STATIC_PIXEL_SHADER_COMBO( SHADOWDEPTH, bShadowDepth );
-				SET_STATIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER3, false );
+				pShaderShadow->EnableTexture( SHADER_SAMPLER11, true );
+				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER11, false );
+				DECLARE_STATIC_VERTEX_SHADER( meridian_cable_vs30 );
+				SET_STATIC_VERTEX_SHADER( meridian_cable_vs30 );
+				DECLARE_STATIC_PIXEL_SHADER( meridian_cable_ps30 );
+				SET_STATIC_PIXEL_SHADER( meridian_cable_ps30 );
 			}
 			else
 			{
-				DECLARE_STATIC_PIXEL_SHADER( sdk_splinerope_ps20 );
-				SET_STATIC_PIXEL_SHADER_COMBO( SHADER_SRGB_READ, bShaderSrgbRead );
-				SET_STATIC_PIXEL_SHADER_COMBO( SHADOWDEPTH, bShadowDepth );
-				SET_STATIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+				DECLARE_STATIC_VERTEX_SHADER( sdk_splinerope_vs20 );
+				SET_STATIC_VERTEX_SHADER( sdk_splinerope_vs20 );
+
+				if( g_pHardwareConfig->SupportsPixelShaders_2_b() )
+				{
+					DECLARE_STATIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+					SET_STATIC_PIXEL_SHADER_COMBO( SHADER_SRGB_READ, bShaderSrgbRead );
+					SET_STATIC_PIXEL_SHADER_COMBO( SHADOWDEPTH, bShadowDepth );
+					SET_STATIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+				}
+				else
+				{
+					DECLARE_STATIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+					SET_STATIC_PIXEL_SHADER_COMBO( SHADER_SRGB_READ, bShaderSrgbRead );
+					SET_STATIC_PIXEL_SHADER_COMBO( SHADOWDEPTH, bShadowDepth );
+					SET_STATIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+				}
 			}
 		}
 		DYNAMIC_STATE
@@ -151,7 +193,12 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 			pShaderAPI->GetViewports( &viewport, 1 );
 
 			float c7[4]={ 0.0f, 0.0f, 0.0f, 0.0f };
-			if ( !g_pHardwareConfig->IsAAEnabled() )
+			if ( air )
+			{
+				c7[1] = 2.0f / ( float )Max( viewport.m_nWidth, 1 );
+				c7[0] = c7[1] * Max( rope_min_pixel_diameter.GetFloat(), 1.0f );
+			}
+			else if ( !g_pHardwareConfig->IsAAEnabled() )
 			{
 				float flMinPixelDiameter = 2.0f * rope_min_pixel_diameter.GetFloat() / ( float )Max( viewport.m_nWidth, 1 );
 				c7[0]= c7[1] = c7[2] = c7[3] = flMinPixelDiameter;
@@ -174,25 +221,43 @@ BEGIN_VS_SHADER( SDK_Cable_DX9, "Help for SplineRope" )
 				pShaderAPI->SetPixelShaderConstant( 1, vEyePos, 1 );
 			}
 
-			DECLARE_DYNAMIC_VERTEX_SHADER( sdk_splinerope_vs20 );
-			SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
-			SET_DYNAMIC_VERTEX_SHADER( sdk_splinerope_vs20 );
-
-			if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
+			if ( air )
 			{
-				DECLARE_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20b );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, bFullyOpaque && pShaderAPI->ShouldWriteDepthToDestAlpha() );
-				//SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-				SET_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+				const float controls[4] = { (float)pShaderAPI->GetPixelFogCombo(),
+					( IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) || IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) )
+						? 1.0f : 0.0f, 0, 0 };
+				pShaderAPI->SetPixelShaderConstant( 2, controls, 1, false );
+				BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+					params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+					params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL );
+				DECLARE_DYNAMIC_VERTEX_SHADER( meridian_cable_vs30 );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetPixelFogCombo() );
+				SET_DYNAMIC_VERTEX_SHADER( meridian_cable_vs30 );
+				DECLARE_DYNAMIC_PIXEL_SHADER( meridian_cable_ps30 );
+				SET_DYNAMIC_PIXEL_SHADER( meridian_cable_ps30 );
 			}
 			else
 			{
-				DECLARE_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20 );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, 0 );
-				//SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
-				SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
-				SET_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+				DECLARE_DYNAMIC_VERTEX_SHADER( sdk_splinerope_vs20 );
+				SET_DYNAMIC_VERTEX_SHADER_COMBO( DOWATERFOG, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
+				SET_DYNAMIC_VERTEX_SHADER( sdk_splinerope_vs20 );
+
+				if ( g_pHardwareConfig->SupportsPixelShaders_2_b() )
+				{
+					DECLARE_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, bFullyOpaque && pShaderAPI->ShouldWriteDepthToDestAlpha() );
+					//SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20b );
+				}
+				else
+				{
+					DECLARE_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( WRITE_DEPTH_TO_DESTALPHA, 0 );
+					//SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetSceneFogMode() == MATERIAL_FOG_LINEAR_BELOW_FOG_Z );
+					SET_DYNAMIC_PIXEL_SHADER_COMBO( PIXELFOGTYPE, pShaderAPI->GetPixelFogCombo() );
+					SET_DYNAMIC_PIXEL_SHADER( sdk_splinerope_ps20 );
+				}
 			}
 		}
 		Draw( );

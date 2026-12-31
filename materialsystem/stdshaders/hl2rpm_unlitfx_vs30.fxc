@@ -30,7 +30,8 @@ struct VS_OUTPUT
 {
 	float4 projPos				: POSITION;
 	float  fog					: FOG;
-	float3 baseTexCoord_projW	: TEXCOORD0;
+	float4 baseTexCoord_projW	: TEXCOORD0;
+	float4 airTiles : TEXCOORD3;
 	float4 color				: TEXCOORD2;
 	float4 worldPos_projPosZ	: TEXCOORD7;
 };
@@ -58,10 +59,16 @@ VS_OUTPUT main( const VS_INPUT v )
 	o.color = vCol;
 
 	const float4 tc = float4( v.vTexCoord0.xy, 0.0f, 1.0f );
-	o.baseTexCoord_projW = float3(
+	// All four vertices of a screen-aligned smoke card share view Z.
+	float phase = 4.0f * log2( 1 + max( flProjW, 0.0f ) / 64.0f );
+	float lo = min( floor( phase ), 30.0f );
+	float2 layer = float2( lo, lo + 1 ) * 0.125f;
+	float2 y = floor( layer );
+	o.airTiles = float4( layer.x - y.x, y.x * 0.25f, layer.y - y.y, y.y * 0.25f );
+	o.baseTexCoord_projW = float4(
 		dot( tc, cBaseTexCoordTransform[0] ),
 		dot( tc, cBaseTexCoordTransform[1] ),
-		flProjW );
+		flProjW, saturate( phase - lo ) );
 
 	return o;
 }

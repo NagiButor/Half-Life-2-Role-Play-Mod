@@ -2,6 +2,7 @@
 // are in main-world units, also when drawing a scaled 3D sky camera.
 #ifndef MERIDIAN_ATMOSPHERE_FXC_H
 #define MERIDIAN_ATMOSPHERE_FXC_H
+#include "meridian_layer_height_fxc.h"
 
 float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybox, float outdoorMask, bool noRangeFog )
 {
@@ -12,8 +13,8 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 	float tauHeight = 0.0f;
 	if ( g_vecFog.x > 0.0f )
 	{
-		float k = max( g_vecFog.y * 0.001f, 1e-6f );
-		float kdz = clamp( k * dzFog, -4.0f, 12.0f );
+		float k = MeridianLayerFalloff( g_vecFog.y ) * 0.001f;
+		float kdz = max( k * dzFog, -4.0f );
 		float shape = ( abs( kdz ) > 1e-4f ) ? ( 1.0f - exp2( -kdz * 1.44269504f ) ) / kdz : 1.0f;
 		// Smooth near-distance ramp keeps immediate foreground (0..180u) crystal clear unless dense fog
 		float nearFogClear = lerp( smoothstep( 80.0f, 420.0f, dFog ), 1.0f, g_vecFogPre.y );

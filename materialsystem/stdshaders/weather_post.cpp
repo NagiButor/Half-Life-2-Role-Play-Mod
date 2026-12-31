@@ -12,6 +12,7 @@
 #include "weather_post_ps30.inc"
 
 #include "meridian_atmosphere.h"
+#include "meridian_surface_air.h"
 
 BEGIN_VS_SHADER( WEATHER_POST, "" )
 	BEGIN_SHADER_PARAMS
@@ -170,6 +171,62 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			}
 		}
 
+		Draw();
+	}
+END_SHADER
+
+#include "meridian_particle_air_ps30.inc"
+BEGIN_VS_SHADER( MERIDIAN_PARTICLE_AIR, "View-dependent scattering for overlapping billboards" )
+	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky view" )
+		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Outdoor column heights" )
+	END_SHADER_PARAMS
+	SHADER_INIT_PARAMS()
+	{
+		params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
+		params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
+	}
+	SHADER_INIT
+	{
+		LoadTexture( SKYVIEWLUT );
+		LoadTexture( ROOFMAP );
+	}
+	SHADER_FALLBACK
+	{
+		return 0;
+	}
+	HL2RPM_EXTENDED_DRAW
+	{
+		SHADOW_STATE
+		{
+			pShaderShadow->SetDefaultState();
+			pShaderShadow->EnableDepthTest( false );
+			pShaderShadow->EnableDepthWrites( false );
+			pShaderShadow->EnableAlphaWrites( true );
+			pShaderShadow->EnableBlending( false );
+			pShaderShadow->EnableSRGBWrite( false );
+			EnableMeridianSurfaceAir( pShaderShadow );
+			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 1, NULL, 0 );
+			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
+			SET_STATIC_VERTEX_SHADER_COMBO( SENDWORLDPOS, 0 );
+			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
+			DECLARE_STATIC_PIXEL_SHADER( meridian_particle_air_ps30 );
+			SET_STATIC_PIXEL_SHADER( meridian_particle_air_ps30 );
+		}
+		DYNAMIC_STATE
+		{
+			pShaderAPI->SetDefaultState();
+			DECLARE_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			SET_DYNAMIC_VERTEX_SHADER( defconstruct_vs30 );
+			DECLARE_DYNAMIC_PIXEL_SHADER( meridian_particle_air_ps30 );
+			SET_DYNAMIC_PIXEL_SHADER( meridian_particle_air_ps30 );
+			CommitBaseDeferredConstants_Frustum( pShaderAPI, VERTEX_SHADER_SHADER_SPECIFIC_CONST_0 );
+			BindMeridianSurfaceAir( this, pShaderAPI, true, false,
+				params[SKYVIEWLUT]->GetTextureValue(), params[ROOFMAP]->GetTextureValue(),
+				SHADER_SAMPLER12, false, true );
+			SetMeridianParticleDimensions( pShaderAPI, true );
+		}
 		Draw();
 	}
 END_SHADER
