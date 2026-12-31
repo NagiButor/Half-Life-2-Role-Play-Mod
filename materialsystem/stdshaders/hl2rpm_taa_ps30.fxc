@@ -53,7 +53,7 @@ const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera uni
 const float4 g_vecTAAParams0     : register( c11 ); // x = static alpha, y = variance gamma, z = historyValid, w = isHDR
 const float4 g_vecTAAParams1     : register( c12 ); // xy = 1/w, 1/h, z = disocclusion rel tol, w = debug mode
 
-const float2 g_DepthProject : register( c15 ); // zFar / (zFar - zNear), zNear
+const float3 g_DepthProject : register( c15 ); // zFar / (zFar - zNear), zNear, live PCF trails
 const float4 g_vecMotionBounds : register( c14 ); // min.xy, max.xy in scene UV
 const float4 g_vecFrameSize : register( c13 ); // scene pixels.xy, history pixels.zw
 
@@ -778,6 +778,14 @@ float4 main( const PS_INPUT In ) : COLOR
 		float highlight = 0.28f / ( 1.0f + TAALuma( curM_lin ) );
 		current.x += gate * clamp( detail, -0.14f * cMC.x, min( 0.18f * cMC.x, highlight ) );
 	}
+#endif
+#if DEPTH_ALPHA
+	// The opaque motion vector cannot follow the falling particle. Apply
+	// the correction after reconstruction (its jittered weight can go to
+	// zero). Require both live PCF trails and a local change in colour.
+	// A clear frame or stable haze keeps its original accumulation.
+	const float change = saturate( 35.0f * abs( cMC.x - histYCoCgRaw.x ) - 0.085f );
+	alpha = max( alpha, 0.90f * reactive * change * g_DepthProject.z );
 #endif
 	const float3 resolvedYCoCg = lerp( histYCoCg, current, saturate( alpha ) );
 	const float3 resolvedLin = FromWorkingSpace( YCoCgToRGB( resolvedYCoCg ) );

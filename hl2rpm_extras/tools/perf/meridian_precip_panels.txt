@@ -1,0 +1,14 @@
+|sv_cheats 1;god;notarget;ai_disable;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;noclip;mat_vsync 0;fps_max 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_set_wetness 1 1;r_weather_cloud_wind_scale 0;r_precip_cull_debug 1;cl_weather_tour_step 2.66;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -2;r_precip_follow_cover 1;cl_weather_set_wetness 0 0;sv_weather snow 0;setpos -257 -80 32;setang -2 14 0;cl_weather_state
+shot,spin|setang -2 14 0;sv_weather snow 0;ent_fire canopy Open;echo BENCH_preice
+shot,spin|setang -2 14 0;r_deferred_material_export;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;echo BENCH_exposedice
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;ent_fire canopy Close;echo BENCH_closeice
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;echo BENCH_holdice
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;echo BENCH_closedice
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;echo BENCH_steadyice
+shot,spin|setang -2 14 0;sv_weather thunderstorm 0;ent_fire canopy Open;echo BENCH_prewet
+shot,spin|setang -2 14 0;r_deferred_material_export;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;echo BENCH_exposedwet
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;ent_fire canopy Close;echo BENCH_closewet
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;echo BENCH_holdwet
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;cl_weather_precip_track 56 0 204 2.45;echo BENCH_closedwet
+shot,spin|setang -2 14 0;cl_weather_precip_probe 56 0 144;cl_weather_precip_probe 56 394 144;echo BENCH_steadywet
+shot,spin|setang -2 14 0;sv_weather clear 0;echo BENCH_complete

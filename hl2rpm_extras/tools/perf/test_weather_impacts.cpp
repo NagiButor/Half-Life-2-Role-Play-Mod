@@ -46,5 +46,18 @@ int main()
 		}
 	}
 	assert( splashes > 42000 );
+
+	// Captured on a retractable glass panel at 60 Hz. A new snowflake
+	// first appeared just above z=204 but inside Source's trace skin.
+	const float skin = 1.0f / 32.0f, roof = 204.0f + skin;
+	assert( PrecipBirthCovered( 204.00453f, roof ) );
+	assert( PrecipBirthCovered( 203.12320f, roof ) );
+	assert( !PrecipBirthCovered( 204.1f, roof ) );
+	assert( PrecipStrikesCover( 204.00453f, 203.12320f, roof, skin ) );
+	assert( PrecipStrikesCover( 204.0f, 203.0f, roof, skin ) );
+	assert( PrecipStrikesCover( 252.0f, 195.0f, roof, skin ) );
+	assert( !PrecipStrikesCover( 203.99f, 202.0f, roof, skin ) );
+	assert( !PrecipStrikesCover( 204.0f, 204.01f, roof, skin ) );
+	assert( !PrecipStrikesCover( 214.0f, 205.0f, roof, skin ) );
 	return 0;
 }

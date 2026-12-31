@@ -1,0 +1,15 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -354 0 1;setang -1 0 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setang -1 0 0;sv_weather rain 0;echo BENCH_rwet;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_rinside;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 116 0;echo BENCH_raway;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 180 0;echo BENCH_rreverse;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 285 0;echo BENCH_rturn;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_rback;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_rmeasure;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;sv_weather snow 0;echo BENCH_swet;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_sinside;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 116 0;echo BENCH_saway;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 180 0;echo BENCH_sreverse;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 285 0;echo BENCH_sturn;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_sback;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos
+shot|setang -1 0 0;echo BENCH_smeasure;cl_weather_state;cl_weather_precip_probe -172 0 162;cl_weather_precip_probe 116 0 162;getpos

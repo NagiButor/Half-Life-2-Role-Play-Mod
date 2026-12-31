@@ -1,0 +1,75 @@
+// HL2RPM - world-space PCF trails (render_sprite_trail in hl2rpm_weather.pcf).
+// Preserve the normal and droplet footprint authored for particle/warp_rain.
+// Refract a linear, current-view opaque image and blend straight-alpha light.
+// The Source trail renderer owns the quad, direction, width, length and fade.
+#include "common_ps_fxc.h"
+#define MERIDIAN_SURFACE_LUT s12
+#define MERIDIAN_SAMPLE_GRID 1
+#include "meridian_surface_air_fxc.h"
+#include "meridian_precip_light_fxc.h"
+
+sampler sNormal : register( s0 );
+sampler sOpaqueZ : register( s1 );
+sampler sScene : register( s2 );
+sampler sCover : register( s3 );
+const float4 g_Viewport : register( c0 ); // inverse size, near refraction, opacity
+const float4 g_Overcast : register( c1 );
+const float4 g_SunFlash : register( c2 );
+const float4 g_ProjectedRoof[3] : register( c3 );
+const float4 g_RoofParams : register( c6 ); // bias, valid
+
+struct PS_IN
+{
+	float4 trail : TEXCOORD0;
+	float4 tint : TEXCOORD2;
+	float2 pixel : VPOS;
+};
+
+float4 main( PS_IN i ) : COLOR
+{
+	float2 uv = ( i.pixel + 0.5f ) * g_Viewport.xy;
+	float z = max( 1.0f, i.trail.z );
+	// The streak is often 1-2 pixels wide. A derivative picked along the
+	// short axis would use the average of the whole normal even lengthwise.
+	float4 drop = tex2Dlod( sNormal, float4( saturate( i.trail.xy ), 0, 1 ) );
+	float alpha = saturate( drop.a * i.tint.a * g_Viewport.w );
+	alpha *= smoothstep( 19.0f, 64.0f, z );
+	float depth = tex2Dlod( sOpaqueZ, float4( uv, 0, 0 ) ).x;
+	float front = depth < 2.5f ? ( depth - 0.5f ) / 0.03f - z : depth - z;
+	alpha *= depth <= 0.1f ? 1.0f : saturate( front * 0.4f );
+	[branch] if ( g_RoofParams.y > 0.0f )
+	{
+		// CPU particle streams may be in eye space. Reconstruct from
+		// this view's frustum rather than assuming a model transform.
+		float2 xy = ( uv - 0.5f ) * float2( 2, -2 );
+		float3 ray = g_EffectCenter + g_EffectRight * xy.x + g_EffectUp * xy.y;
+		float4 wp = float4( g_EffectEye + ray * z, 1.0f );
+		float3 c = float3( dot( g_ProjectedRoof[0], wp ), dot( g_ProjectedRoof[1], wp ), dot( g_ProjectedRoof[2], wp ) );
+		float exposed = tex2Dlod( sCover, float4( c.xy, c.z + g_RoofParams.x * 0.12f, 0 ) ).x;
+		float2 edge = abs( c.xy * 2.0f - 1.0f );
+		alpha *= lerp( 1.0f, smoothstep( 0.38f, 0.88f, exposed ), saturate( ( 1.0f - max( edge.x, edge.y ) ) * 16.0f ) );
+	}
+	[branch] if ( alpha < 0.001f )
+		return 0.0f;
+
+	float3 n = drop.rgb * 2.0f - 1.0f;
+	float edge = saturate( 1.0f - n.z );
+	float3 incident = g_Overcast.rgb * ( 0.85f + 0.65f * edge + 0.4f * n.y ) + g_SunFlash.rgb * ( 0.05f + 0.32f * edge );
+	incident += g_SunFlash.w * float3( 0.85f, 0.9f, 1.0f );
+	incident += PrecipLamp( uv, z ) * ( 0.48f + 0.75f * edge );
+	float3 light = incident * lerp( 1.0f, i.tint.rgb, 0.60f );
+	[branch] if ( g_AirView.x != 0.0f )
+		light = MeridianEffectAir( light, uv, z );
+
+	// Transmitted light is already fogged. Don't draw foreground models
+	// onto the surface of a drop or use an image from a previous frame.
+	[branch] if ( g_Viewport.z > 0 && z < 320.0f )
+	{
+		float2 displaced = uv + n.xy * g_Viewport.xy * ( g_Viewport.z * min( 3.0f, 256.0f / z ) );
+		float other = tex2Dlod( sOpaqueZ, float4( displaced, 0, 0 ) ).x;
+		float3 color = tex2Dlod( sScene, float4( displaced, 0, 0 ) ).rgb;
+		float transmit = ( other < 0.1f || other > z ) ? saturate( ( 320.0f - z ) / 190.0f ) : 0.0f;
+		light = lerp( light, color, 0.56f * transmit );
+	}
+	return float4( light, alpha );
+}

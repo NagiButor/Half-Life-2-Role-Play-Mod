@@ -184,7 +184,7 @@ static const GfxChoice_t s_DeferredRainChoices[] =
 {
 	{ "#HL2RPM_Gfx_Off", 0 },
 	{ "#HL2RPM_Gfx_Rain_Low", 0.5f }, { "#HL2RPM_Gfx_Rain_Medium", 1.0f }, { "#HL2RPM_Gfx_Rain_High", 1.5f },
-	{ "#HL2RPM_Gfx_Rain_Particles", 2.0f },
+	{ "#HL2RPM_Gfx_Rain_Particles", 2.0f }, { "#HL2RPM_Gfx_Rain_Mesh", 3.0f },
 };
 static const GfxChoice_t s_SSRChoices[] =
 {
@@ -964,7 +964,7 @@ enum FxDefSetting_e
 	FXD_CLOUDS,			// r_weather_clouds 0..3
 	FXD_SHAFTS,				// r_weather_sunshafts 0..3
 	FXD_ATMO_FOG,			// r_weather_fog 0/1
-	FXD_RAIN,				// off, GPU density 0.5/1/1.5, PCF with splashes
+	FXD_RAIN,				// off, scaled PCF, unscaled PCF, GPU fallback
 	FXD_WETNESS,			// r_weather_wetness 0/1
 	FXD_PUDDLES,
 	FXD_SSR,				// __hl2rpm_ssr (r_deferred_reflections + r_weather_ssr + r_deferred_glass_ssr)
@@ -1700,8 +1700,11 @@ void CHL2RPMGraphicsPage::LoadFromConVars()
 		else if ( !Q_stricmp( pszName, "__hl2rpm_rain" ) )
 		{
 			ConVarRef rain( "r_weather_rain" ), density( "r_weather_rain_density" );
+			ConVarRef precip( "cl_weather_precip" ), scale( "cl_weather_precip_density" );
+			const bool disabled = ( precip.IsValid() && !precip.GetBool() ) || ( scale.IsValid() && scale.GetFloat() <= 0.0f );
 			const int mode = rain.IsValid() ? rain.GetInt() : 0;
-			flValue = mode == 1 && density.IsValid() ? clamp( density.GetFloat(), 0.5f, 1.5f ) : (float)mode;
+			flValue = disabled && mode != 3 ? 0.0f : mode == 1 && density.IsValid() ?
+				clamp( density.GetFloat(), 0.5f, 1.5f ) : (float)mode;
 		}
 		else if ( !Q_stricmp( pszName, "__hl2rpm_water" ) )
 		{
@@ -2182,13 +2185,16 @@ void CHL2RPMGraphicsPage::OnApplyChanges()
 		if ( !Q_stricmp( pszName, "__hl2rpm_rain" ) )
 		{
 			ConVarRef rain( "r_weather_rain" ), density( "r_weather_rain_density" );
-			const int mode = flValue <= 0.0f ? 0 : ( flValue >= 2.0f ? 2 : 1 );
+			const int mode = flValue <= 0.0f ? 0 : flValue < 2.0f ? 1 : (int)flValue;
 			if ( rain.IsValid() ) rain.SetValue( mode );
 			if ( mode == 1 && density.IsValid() ) density.SetValue( flValue );
-			if ( mode == 2 )
+			// Only an explicit selection or a profile can turn particles
+			// back on. Reading this page preserves manual cvar overrides.
+			if ( mode == 1 || mode == 2 )
 			{
-				ConVarRef precip( "cl_weather_precip" );
+				ConVarRef precip( "cl_weather_precip" ), scale( "cl_weather_precip_density" );
 				if ( precip.IsValid() ) precip.SetValue( 1 );
+				if ( scale.IsValid() && scale.GetFloat() <= 0.0f ) scale.SetValue( 1.0f );
 			}
 			continue;
 		}

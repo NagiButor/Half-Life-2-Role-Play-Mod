@@ -2763,18 +2763,36 @@ static bool ReplaceSpriteMaterialShader( IMaterial *pMat )
 // fire, colour extraction, model particles and proxies on their own shaders.
 static bool ReplaceSmokeSheet( IMaterial *mat )
 {
+	// The snow is a lit flake with an opacity texture. In linear HDR
+	// additive white remained luminous against a night sky. Only opt in
+	// this sheet. Sparks, flares and other additive smoke keep their path.
+	const bool snow = !V_stricmp( mat->GetName(), "particle/smoke1/smoke1_snow" );
+	// Fine ground spray uses an additive, dual-sequence VistaSmoke
+	// sheet. Its second sequence, zoom and near fade must all survive.
+	const bool plume = !V_stricmp( mat->GetName(), "particle/vistasmokev1_add_nearcull_nodepth" ) &&
+		mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) && MaterialScalar( mat, "$dualsequence" ) > 0.0f;
 	if ( !r_deferred_unlitfx_replace.GetBool() || mat->HasProxy() ||
-		mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) || mat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) ||
+		( !snow && !plume && mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) ) || mat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) ||
 		mat->GetMaterialVarFlag( MATERIAL_VAR_MODEL ) || mat->GetMaterialVarFlag( MATERIAL_VAR_ALPHATEST ) )
 		return false;
 
 	const char *name = mat->GetName();
-	if ( V_strnicmp( name, "particle/", 9 ) != 0 || !V_stristr( name, "smoke" ) )
+	const bool spray = !V_stricmp( name, "particle/spray1/spray1_addself" );
+	if ( V_strnicmp( name, "particle/", 9 ) != 0 || ( !spray && !V_stristr( name, "smoke" ) ) )
 		return false;
 	const char *base = LoadedTextureName( mat, "$basetexture" );
 	if ( !base || LoadedTextureName( mat, "$ramptexture" ) || LoadedTextureName( mat, "$basetexture2" ) )
 		return false;
-	static const char *const special[] = { "$orientation", "$splinetype", "$addself", "$addbasetexture2",
+	const float addSelf = MaterialScalar( mat, "$addself" );
+	if ( spray )
+	{
+		if ( ( V_stricmp( base, "particle/spray1/spray1" ) && V_stricmp( base, "particle/spray1/spray1.vtf" ) ) ||
+			addSelf <= 0.0f || MaterialScalar( mat, "$dualsequence" ) > 0.0f )
+			return false;
+	}
+	else if ( addSelf > 0.0f )
+		return false;
+	static const char *const special[] = { "$orientation", "$splinetype", "$addbasetexture2",
 		"$addoverblend", "$extractgreenalpha" };
 	for ( const char *key : special )
 		if ( MaterialScalar( mat, key ) > 0.0f )
@@ -2803,6 +2821,18 @@ static bool ReplaceSmokeSheet( IMaterial *mat )
 			msg->SetInt( key, var->GetIntValue() );
 		else if ( var->GetType() == MATERIAL_VAR_TYPE_FLOAT )
 			msg->SetFloat( key, var->GetFloatValue() );
+	}
+	if ( plume )
+		msg->SetInt( "$additive", 1 );
+	if ( spray )
+		msg->SetFloat( "$addself", addSelf );
+	if ( snow )
+		msg->SetInt( "$weatherflake", 1 );
+	if ( snow || spray || !V_stricmp( name, "particle/smoke1/smoke1_ash" ) )
+	{
+		msg->SetInt( "$additive", 0 );
+		msg->SetInt( "$depthblend", 1 );
+		msg->SetFloat( "$depthblendscale", 2.0f );
 	}
 	mat->SetShaderAndParams( msg );
 	mat->RefreshPreservingMaterialVars();
@@ -2844,6 +2874,9 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 	const bool bPanorama = bMidRange || V_stristr( pszRel, "nature/mountainrange_far_" );
 	// Keep arbitrary material proxies, composite particles and screen fog
 	// on their own paths. ParticleSphereProxy provides eye-space lighting.
+	const bool veil = !sphere && !V_stricmp( pszRel, "particle/smoke1/smoke1_additive" ) &&
+		!pMat->HasProxy() && pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) &&
+		pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR ) && pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXALPHA );
 	const bool smoke = !sphere && !V_strnicmp( pszRel, "particle/", 9 ) && !pMat->HasProxy()
 		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
 		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_VERTEXCOLOR )
@@ -2854,7 +2887,7 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 	const char *billow = sphere ? LoadedTextureName( pMat, "$bumpmap" ) : NULL;
 	if ( sphere && ( !billow || V_stricmp( pszRel, "particle/smokestack" ) ) )
 		return false;
-	if ( ( !bFxFolder && !bPanorama && !smoke && !sphere ) || Is2DHudSpriteOrEffect( pszRel ) )
+	if ( ( !bFxFolder && !bPanorama && !smoke && !sphere && !veil ) || Is2DHudSpriteOrEffect( pszRel ) )
 		return false;
 
 	const bool bAdditive = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
@@ -2938,7 +2971,7 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 		}
 	};
 
-	if ( smoke || sphere )
+	if ( smoke || sphere || veil )
 	{
 		msg->SetInt( "$aerosol", sphere ? 2 : 1 );
 		msg->SetInt( "$vertexalpha", 1 );
@@ -2952,8 +2985,16 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 		}
 		else
 		{
-			CopyVar( "$depthblend" );
-			CopyVar( "$depthblendscale" );
+			if ( veil )
+			{
+				msg->SetInt( "$depthblend", 1 );
+				msg->SetFloat( "$depthblendscale", 48.0f );
+			}
+			else
+			{
+				CopyVar( "$depthblend" );
+				CopyVar( "$depthblendscale" );
+			}
 		}
 	}
 	CopyVar( "$basetexturetransform" );
@@ -3026,6 +3067,28 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		|| !V_stricmp( pShaderName, "Water_DX90" ) || !V_stricmp( pShaderName, "Water" ) ) )
 	{
 		ShaderReplaceReplMat( "SDK_Water", pMat );
+		++matCount;
+		return true;
+	}
+
+	// This is the original PCF render_sprite_trail. Avoid additive sampling
+	// from the LDR framebuffer in the HDR forward tail. Other refractors
+	// (inside and outside the particle library) keep their own contracts.
+	if ( V_stristr( pShaderName, "Refract" ) && !V_stricmp( pMat->GetName(), "particle/warp_rain" ) )
+	{
+		const char *normal = LoadedTextureName( pMat, "$normalmap" );
+		if ( !normal || pMat->HasProxy() || V_stricmp( normal, "particle/warp_rain_normal" ) )
+			return false;
+		KeyValues *kv = new KeyValues( "DEFERRED_PCFRAIN" );
+		kv->SetString( "$normalmap", normal );
+		kv->SetFloat( "$refractamount", MaterialScalar( pMat, "$refractamount" ) );
+		kv->SetInt( "$vertexcolor", 1 );
+		kv->SetInt( "$vertexalpha", 1 );
+		kv->SetInt( "$translucent", 1 );
+		kv->SetInt( "$nocull", 1 );
+		pMat->SetShaderAndParams( kv );
+		pMat->RefreshPreservingMaterialVars();
+		kv->deleteThis();
 		++matCount;
 		return true;
 	}

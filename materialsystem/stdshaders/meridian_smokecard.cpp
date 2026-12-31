@@ -3,6 +3,7 @@
 #include "deferred_includes.h"
 #include "meridian_surface_air.h"
 #include "meridian_particle_history.h"
+#include "meridian_precip_light.h"
 #include "cpp_shader_constant_register_map.h"
 #include "meridian_smokecard_vs30.inc"
 #include "meridian_smokecard_ps30.inc"
@@ -25,6 +26,8 @@ BEGIN_VS_SHADER( DEFERRED_SPRITECARD, "Meridian smoke sheets" )
 		SHADER_PARAM( MAXDISTANCE, SHADER_PARAM_TYPE_FLOAT, "100000", "Far cull in HU" )
 		SHADER_PARAM( FARFADEINTERVAL, SHADER_PARAM_TYPE_FLOAT, "400", "Width of the far fade" )
 		SHADER_PARAM( OVERBRIGHTFACTOR, SHADER_PARAM_TYPE_FLOAT, "1", "Linear light multiplier" )
+		SHADER_PARAM( WEATHERFLAKE, SHADER_PARAM_TYPE_INTEGER, "0", "Diffuse ice on a weather sheet" )
+		SHADER_PARAM( ADDSELF, SHADER_PARAM_TYPE_FLOAT, "0", "Strength of spray highlights" )
 		SHADER_PARAM( SKYVIEWLUT, SHADER_PARAM_TYPE_TEXTURE, DEFRTNAME_SKY_SKYVIEW_LUT, "Sky-view LUT" )
 		SHADER_PARAM( ROOFMAP, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis", "Outdoor column heights" )
 		SHADER_PARAM( PARTICLEGRID, SHADER_PARAM_TYPE_TEXTURE, MERIDIAN_AIR_TEXTURE, "Current-view air for dense smoke" )
@@ -38,6 +41,8 @@ BEGIN_VS_SHADER( DEFERRED_SPRITECARD, "Meridian smoke sheets" )
 	SHADER_INIT_PARAMS()
 	{
 		SET_FLAGS2( MATERIAL_VAR2_IS_SPRITECARD );
+		if ( !params[WEATHERFLAKE]->IsDefined() ) params[WEATHERFLAKE]->SetIntValue( 0 );
+		if ( !params[ADDSELF]->IsDefined() ) params[ADDSELF]->SetFloatValue( 0.0f );
 		SET_FLAGS( MATERIAL_VAR_TRANSLUCENT );
 		if ( !params[DUALSEQUENCE]->IsDefined() ) params[DUALSEQUENCE]->SetIntValue( 0 );
 		if ( !params[SEQUENCE_BLEND_MODE]->IsDefined() ) params[SEQUENCE_BLEND_MODE]->SetIntValue( 0 );
@@ -85,14 +90,16 @@ BEGIN_VS_SHADER( DEFERRED_SPRITECARD, "Meridian smoke sheets" )
 			pShaderShadow->EnableDepthWrites( false );
 			pShaderShadow->EnableCulling( false );
 			pShaderShadow->EnableBlending( true );
-			pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
-			MarkParticleHistory( pShaderShadow, false );
+			const bool additive = IS_FLAG_SET( MATERIAL_VAR_ADDITIVE );
+			pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, additive ? SHADER_BLEND_ONE : SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			MarkParticleHistory( pShaderShadow, additive );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
 			pShaderShadow->EnableSRGBWrite( true );
 			EnableMeridianSurfaceAir( pShaderShadow );
+			EnableMeridianPrecipLight( pShaderShadow );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER13, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER13, false );
 			int coords[8] = { 4, 4, 4, 2, 4, 4, 4, 4 };
@@ -148,11 +155,34 @@ BEGIN_VS_SHADER( DEFERRED_SPRITECARD, "Meridian smoke sheets" )
 				params[BLENDFRAMES]->GetIntValue() ? 1.0f : 0.0f, valid ? 1.0f : 0.0f,
 				1.0f / Max( vp.m_nWidth, 1 ), 1.0f / Max( vp.m_nHeight, 1 ), 0, 0,
 				params[MAXLUMFRAMEBLEND1]->GetFloatValue(), params[MAXLUMFRAMEBLEND2]->GetFloatValue(),
-				params[SEQUENCE_BLEND_MODE]->GetFloatValue(), 0 };
+				params[SEQUENCE_BLEND_MODE]->GetFloatValue(), params[ADDSELF]->GetFloatValue() };
 			pShaderAPI->SetPixelShaderConstant( 0, pixel, 3 );
+			float ice[4] = {};
+			const bool flake = params[WEATHERFLAKE]->GetIntValue() != 0;
+			if ( ( flake || params[ADDSELF]->GetFloatValue() > 0.0f ) && GetDeferredExt() )
+			{
+				// A flake is suspended in the open, lit from both sides by
+				// the overcast sky. A sample on the street under it can be
+				// in deep shade. Keep nearby lamp light from the PCF tint.
+				const weatherData_t &w = GetDeferredExt()->GetWeatherData();
+				// Keep the glints visible in indirect light. Compress the
+				// darker end of the sky response once per draw, keeping
+				// black at zero and retaining the colour of a night sky.
+				if ( w.bEnabled )
+				{
+					for ( int k = 0; k < 3; ++k )
+					{
+						const float sky = Max( 0.0f, 0.6f * w.vecSkyHorizon[k] + 0.4f * w.vecSkyZenith[k] );
+						ice[k] = Max( sky, 0.85f * sqrtf( sky ) ) + w.vecLightning.w;
+					}
+				}
+				ice[3] = flake ? 1.0f : 0.0f;
+			}
+			pShaderAPI->SetPixelShaderConstant( 3, ice, 1 );
+			BindMeridianPrecipLight( this, pShaderAPI, !pair && ( flake || params[ADDSELF]->GetFloatValue() > 0.0f ) );
 			BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
 				params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
-				params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12, false, true );
+				params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12, IS_FLAG_SET( MATERIAL_VAR_ADDITIVE ), true );
 			BindMeridianParticleGrid( this, pShaderAPI, params[PARTICLEGRID]->IsTexture() ? params[PARTICLEGRID]->GetTextureValue() : NULL );
 		}
 		Draw();

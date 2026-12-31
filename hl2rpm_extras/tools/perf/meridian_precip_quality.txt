@@ -1,0 +1,14 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather rain 0;cl_weather_set_wetness 0.85 0.54;echo BENCH_auto
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_state;r_deferred_material_export;echo BENCH_steady
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 0;echo BENCH_stop
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 3;r_weather_rain_density 1;echo BENCH_simple
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 1;r_weather_rain_density 0.5;echo BENCH_lite
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain_density 1;echo BENCH_medium
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain_density 1.5;echo BENCH_heavy
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 2;r_weather_rain_density 1;echo BENCH_original
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_precip 0;echo BENCH_disable
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_precip 1;r_weather_rain 1;echo BENCH_again
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather thunderstorm 0;echo BENCH_storm
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 0;echo BENCH_stormoff
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather clear 0;r_weather_rain 1;cl_weather_set_wetness 0 0;echo BENCH_out

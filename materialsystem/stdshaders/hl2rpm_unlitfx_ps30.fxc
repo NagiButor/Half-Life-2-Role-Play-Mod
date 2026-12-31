@@ -77,7 +77,9 @@ float4 main( PS_INPUT i ) : COLOR
 #if HDRENABLED
 		sample.rgb *= g_HDRColorScale.x;
 #endif
-		sample.rgb = sample.rgb * ( LINEAR_LIGHT_SCALE * air.w ) + air.rgb;
+		// Only straight-alpha cards obscure the background. An additive
+		// veil transmits its own light without adding the air a second time.
+		sample.rgb = sample.rgb * ( LINEAR_LIGHT_SCALE * air.w ) + ( g_AirView.z > 0.5f ? 0.0f : air.rgb );
 		return FinalOutput( sample, 0, PIXEL_FOG_TYPE_NONE, TONEMAP_SCALE_NONE );
 	}
 #endif

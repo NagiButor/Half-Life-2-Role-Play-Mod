@@ -43,6 +43,7 @@ public:
 	virtual void LevelShutdownPreEntity();
 	virtual void Shutdown();
 	virtual void Update( float frametime );
+	void FinishParticleSimulation() { m_Precip.FinishSimulation(); }
 
 	// state
 	bool IsActive() const { return m_bActive; }
@@ -181,6 +182,7 @@ private:
 	// audio / exposure
 	float m_flSkyExposure;
 	float m_flOuterExposure;
+	Vector2D m_vecPrecipFocus;
 	mutable float m_flParticleLightScale;
 	mutable Vector m_vecParticleSkyColor;
 	mutable float m_flEnvLightScale;

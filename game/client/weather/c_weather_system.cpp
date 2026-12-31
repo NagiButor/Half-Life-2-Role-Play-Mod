@@ -7,7 +7,9 @@
 #include "cbase.h"
 #include "weather/c_weather_system.h"
 #include "weather/weather_render.h"
+#include "weather/weather_surface.h"
 #include "deferred/deferred_map_lighting.h"
+#include "deferred/deferred_rt.h"
 #include "weather/env_weather.h"
 #include "timecycle/env_timecycle.h"
 #include "deferred/deferred_shared_common.h"
@@ -28,6 +30,29 @@ static C_WeatherSystem g_WeatherSystem;
 // Level changes reset curtime and reload network entities. The simulator
 // survives, including m_From, the advected wind and cloud evolution phase.
 static MeridianCell s_WeatherCell;
+static bool s_bFixedSlant;
+static Vector2D s_FixedSlant;
+
+// Compare temporal filters at the same projected streak angle. Never
+// change the server's direction or the saved weather for this test.
+CON_COMMAND_F( cl_weather_precip_slant, "Pin the local fall direction for captures (x y or auto)", FCVAR_CHEAT )
+{
+	if ( args.ArgC() == 2 && !V_stricmp( args[1], "auto" ) )
+	{
+		s_bFixedSlant = false;
+		return;
+	}
+	float x, y;
+	char tail;
+	if ( args.ArgC() != 3 || sscanf( args[1], "%f%c", &x, &tail ) != 1 ||
+		sscanf( args[2], "%f%c", &y, &tail ) != 1 || !IsFinite( x ) || !IsFinite( y ) || x*x + y*y > 0.25f )
+	{
+		Msg( "cl_weather_precip_slant auto | x y (maximum length 0.5)\n" );
+		return;
+	}
+	s_FixedSlant.Init( x, y );
+	s_bFixedSlant = true;
+}
 static struct
 {
 	bool valid;
@@ -190,6 +215,7 @@ C_WeatherSystem::C_WeatherSystem() : CAutoGameSystemPerFrame( "C_WeatherSystem" 
 
 	m_flSkyExposure = 1.0f;
 	m_flOuterExposure = 1.0f;
+	m_vecPrecipFocus.Init();
 	m_flParticleLightScale = 1.0f;
 	m_vecParticleSkyColor.Init( 1, 1, 1 );
 	m_flEnvLightScale = 1.0f;
@@ -218,6 +244,7 @@ void C_WeatherSystem::LevelInitPreEntity()
 
 void C_WeatherSystem::LevelInitPostEntity()
 {
+	s_bFixedSlant = false;
 	s_WeatherCell.Load( engine->GetLevelName() );
 	m_vecLastViewSun.Init();
 	m_iLastSerial = -1;
@@ -459,7 +486,7 @@ void C_WeatherSystem::UpdateTargetFromEntity()
 		m_flSkyWeightFrom = m_flSkyWeightCurrent = m_flSkyWeightTo;
 		m_flBlendDuration = 0.0f;
 		m_flWetness = m_To.flWetness;
-		m_flPuddles = SmoothStep01( ( m_To.flWetness - 0.5f ) * 2.0f );
+		m_flPuddles = WeatherSurface::PoolTarget( m_To.flWetness );
 		if ( bFirst )
 		{
 			m_flWindYaw = pWeather->GetWindYaw();
@@ -945,25 +972,10 @@ void C_WeatherSystem::UpdateWind( float dt )
 // ---------------------------------------------------------------------------
 void C_WeatherSystem::UpdateWetness( float dt )
 {
-	const float flRain = m_Current.flRain;
-	if ( flRain > 0.02f )
-	{
-		m_flWetness = Min( 1.0f, m_flWetness + dt * ( 0.015f + 0.06f * flRain ) );
-		if ( m_flWetness > 0.5f )
-			// A receding shower must not instantly drain a puddle.
-			m_flPuddles = Max( m_flPuddles, Min( flRain, m_flPuddles + dt * 0.02f * flRain ) );
-	}
-	else
-	{
-		// sunshine dries faster than a grey day
-		const float flDry = 0.0025f + 0.006f * Clamp( m_Current.flSunIntensity, 0.0f, 1.0f );
-		m_flWetness = Max( 0.0f, m_flWetness - dt * flDry );
-		m_flPuddles = Max( 0.0f, m_flPuddles - dt * flDry * 0.5f );
-	}
-
-	// damp air (fog, mist) keeps surfaces slightly wet
-	m_flWetness = Max( m_flWetness, Min( m_Current.flWetness, 0.3f ) * ( 1.0f - m_Current.flRain ) );
-	m_flPuddles = Min( m_flPuddles, m_flWetness );
+	// Evaporation follows the actual sun. A clear night dries slowly.
+	const float daylight = SmoothStep01( ( m_flSunAltitude + 2.0f ) / 12.0f );
+	WeatherSurface::Advance( dt, m_Current.flRain, m_Current.flWetness,
+		m_Current.flSunIntensity * daylight, m_flWetness, m_flPuddles );
 }
 
 // ---------------------------------------------------------------------------
@@ -1196,9 +1208,11 @@ CON_COMMAND( cl_weather_lightning, "Trigger a lightning strike: cl_weather_light
 // How much of the sky is open around the camera (rain audio, precipitation)
 // ---------------------------------------------------------------------------
 
-// Open sky above a point near the camera. The point is pulled back in front of
-// walls so it stays in the camera's space (a wall doesn't make a room outdoors).
-static bool IsOpenSkyNear( const Vector &vecEye, float flOffsetX, float flOffsetY )
+// A roof protects the listener, but cannot turn off the weather on the
+// pavement across a doorway. Test visual access separately. Only the
+// horizontal query can see through a pane. The vertical precipitation ray
+// must still hit skylights and rolling doors.
+static bool IsOpenSkyNear( const Vector &vecEye, float flOffsetX, float flOffsetY, Vector2D *visible = NULL )
 {
 	Vector vecTarget = vecEye + Vector( flOffsetX, flOffsetY, 0.0f );
 	const float flLen = sqrtf( flOffsetX * flOffsetX + flOffsetY * flOffsetY );
@@ -1206,11 +1220,16 @@ static bool IsOpenSkyNear( const Vector &vecEye, float flOffsetX, float flOffset
 	{
 		trace_t tr;
 		CTraceFilterWorldOnly filter;
-		UTIL_TraceLine( vecEye, vecTarget, MASK_SOLID_BRUSHONLY, &filter, &tr );
+		const int mask = visible ? ( MASK_SOLID_BRUSHONLY & ~( CONTENTS_WINDOW | CONTENTS_GRATE ) ) : MASK_SOLID_BRUSHONLY;
+		UTIL_TraceLine( vecEye, vecTarget, mask, &filter, &tr );
 		if ( tr.fraction < 1.0f )
 			vecTarget = vecEye + ( vecTarget - vecEye ) * Max( 0.0f, tr.fraction - 16.0f / flLen );
 	}
-	return WeatherPrecip_TraceOpenSky( vecTarget );
+	if ( !WeatherPrecip_TraceOpenSky( vecTarget ) )
+		return false;
+	if ( visible )
+		*visible += vecTarget.AsVector2D() - vecEye.AsVector2D();
+	return true;
 }
 
 void C_WeatherSystem::UpdateSkyExposure( float dt )
@@ -1223,25 +1242,65 @@ void C_WeatherSystem::UpdateSkyExposure( float dt )
 
 	// around the camera
 	static const Vector2D s_Inner[] = { Vector2D( 0, 0 ), Vector2D( 120, 0 ), Vector2D( -120, 0 ), Vector2D( 0, 120 ), Vector2D( 0, -120 ) };
-	int nOpen = 0;
-	for ( int i = 0; i < ARRAYSIZE( s_Inner ); i++ )
+	const bool bSkyAbove = IsOpenSkyNear( vecEye, 0, 0 );
+	int nOpen = bSkyAbove ? 1 : 0;
+	for ( int i = 1; i < ARRAYSIZE( s_Inner ); i++ )
 	{
 		if ( IsOpenSkyNear( vecEye, s_Inner[i].x, s_Inner[i].y ) )
 			nOpen++;
 	}
 	m_flSkyExposure = Approach( nOpen / (float)ARRAYSIZE( s_Inner ), m_flSkyExposure, 0.5f );
 
-	// a ring further out: rain seen through doors, windows, from under a roof
+	// Focus the outdoor cylinder beyond an opening rather than spending
+	// the densely sampled centre of the disc on an interior ceiling.
 	const int nRing = 8;
 	int nOpenRing = 0;
+	Vector2D visible( 0, 0 );
 	for ( int i = 0; i < nRing; i++ )
 	{
 		float s, c;
 		SinCos( i * ( 2.0f * M_PI_F / nRing ), &s, &c );
-		if ( IsOpenSkyNear( vecEye, c * 300.0f, s * 300.0f ) )
+		if ( IsOpenSkyNear( vecEye, c * 300.0f, s * 300.0f, &visible ) )
 			nOpenRing++;
 	}
-	m_flOuterExposure = Approach( nOpenRing / (float)nRing, m_flOuterExposure, 0.5f );
+	// The far ring is world-aligned. A quick turn in a deep room
+	// must not empty an already visible street and restart the weather
+	// as the viewer turns back. Only search when a wet or snowy sky is
+	// hidden from every near sample.
+	if ( !nOpen && !nOpenRing && ( m_Current.flRain > 0 || m_Current.flSnow > 0 || m_Current.flAsh > 0 ) )
+	{
+		const int nFar = 16;
+		for ( int i = 0; i < nFar; ++i )
+		{
+			float s, c;
+			SinCos( i * ( 2.0f * M_PI_F / nFar ), &s, &c );
+			if ( IsOpenSkyNear( vecEye, c * 512.0f, s * 512.0f, &visible ) )
+				nOpenRing++;
+		}
+		// A slit narrower than the sample spacing may be visible only
+		// along the line of sight. Re-test the previous bearing first.
+		if ( !nOpenRing )
+		{
+			Vector2D axis = m_vecPrecipFocus;
+			if ( Vector2DNormalize( axis ) > 0.01f && IsOpenSkyNear( vecEye, axis.x * 512.0f, axis.y * 512.0f, &visible ) )
+				nOpenRing++;
+			if ( !nOpenRing )
+			{
+				axis = MainViewForward().AsVector2D();
+				if ( Vector2DNormalize( axis ) > 0.01f && IsOpenSkyNear( vecEye, axis.x * 512.0f, axis.y * 512.0f, &visible ) )
+					nOpenRing++;
+			}
+		}
+	}
+	m_vecPrecipFocus.Init();
+	if ( !bSkyAbove && nOpenRing )
+	{
+		visible /= (float)nOpenRing;
+		// Less displacement at the lip of the shelter. Only new drops
+		// use this origin, never move existing particles with the camera.
+		m_vecPrecipFocus = visible * ( nOpen == 0 ? 0.84f : 0.38f );
+	}
+	m_flOuterExposure = Approach( Min( nOpenRing, nRing ) / (float)nRing, m_flOuterExposure, 0.5f );
 }
 
 // ---------------------------------------------------------------------------
@@ -1306,10 +1365,15 @@ void C_WeatherSystem::StopAudio()
 // ---------------------------------------------------------------------------
 Vector2D C_WeatherSystem::GetRainSlant() const
 {
-	// drops fall at ~9 m/s, the wind pushes them sideways
+	if ( s_bFixedSlant )
+		return s_FixedSlant;
+	// The horizontal component scales with the fall speed.
 	const float flSlant = Clamp( m_Current.flWind, 0.0f, 1.0f ) * ( 0.15f + 0.35f * m_flGust );
 	return m_vecWindDir * flSlant;
 }
+
+static ConVar r_weather_trail_width( "r_weather_trail_width", "1.1", FCVAR_CHEAT,
+	"Rain streak reconstruction width in internal pixels, 0 for authored radius", true, 0, true, 2.5f );
 
 void C_WeatherSystem::UpdatePrecipitation()
 {
@@ -1320,14 +1384,24 @@ void C_WeatherSystem::UpdatePrecipitation()
 	const bool deferred = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
 	const bool particleRain = !deferred || WeatherRender_UseParticleRain();
 	in.flRain = particleRain ? m_Current.flRain : 0.0f;
+	in.flRainScale = deferred ? WeatherRender_ParticleRainScale() : 1.0f;
+	in.flTrailFootprint = 0.0f;
+	if ( deferred && particleRain && in.flRain > 0.0f )
+	{
+		int width, height;
+		DeferredRenderScale_GetFrameSize( width, height );
+		// Source's player FOV is expressed at a 4:3 reference aspect.
+		C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+		const float fov = player ? clamp( (float)player->GetFOV(), 10.0f, 150.0f ) : 90.0f;
+		if ( height >= 64 )
+			in.flTrailFootprint = r_weather_trail_width.GetFloat() * 1.5f * tanf( DEG2RAD( 0.5f * fov ) ) / height;
+	}
 	in.flSnow = m_Current.flSnow;
 	in.flAsh = m_Current.flAsh;
 	in.flInnerExposure = m_flSkyExposure;
 	in.flOuterExposure = Max( m_flOuterExposure, m_flSkyExposure );
+	in.vecFocus = m_vecPrecipFocus;
 	in.vecSlant = GetRainSlant();
-	// snow and ash drift much more than they fall
-	if ( in.flSnow + in.flAsh > in.flRain )
-		in.vecSlant *= 2.0f;
 
 	m_Precip.Update( particleRain || in.flSnow > 0 || in.flAsh > 0, in );
 }
@@ -1415,6 +1489,10 @@ CON_COMMAND( cl_weather_state, "Print the current weather parameters" )
 	Msg( "  fog: density %.3f falloff %.2f skycol %.2f volumetric %.2f\n", p.flFogDensity, p.flFogHeightFalloff, p.flFogSkyColor, p.flVolumetricDensity );
 	Msg( "  rain %.2f wet %.2f (target %.2f) puddles %.2f lightning %.2f/min wind %.2f exposure %.2f\n",
 		p.flRain, pSys->GetWetness(), p.flWetness, pSys->GetPuddles(), p.flLightning, p.flWind, pSys->GetSkyExposure() );
+	const bool deferred = GetDeferredManager() && GetDeferredManager()->IsDeferredRenderingEnabled();
+	const bool particles = WeatherPrecip_Enabled() && ( !deferred || WeatherRender_UseParticleRain() );
+	Msg( "  precipitation rain PCF enabled %d mesh active %d ready %d snow %.2f ash %.2f\n",
+		(int)particles, (int)( deferred && WeatherRender_WantsRain() ), (int)WeatherPrecip_HasRain(), p.flSnow, p.flAsh );
 	const Vector2D wind = pSys->GetWindDir();
 	Msg( "  wind direction (xy) %.3f %.3f\n", wind.x, wind.y );
 }

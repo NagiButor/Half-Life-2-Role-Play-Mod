@@ -1,0 +1,14 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather thunderstorm 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 2;setpos 192 0 1;setang 2 180 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos 138 0 1;setang -1 180 0;sv_timecycle_set_time 13;r_precip_follow_cover 0;echo BENCH_street0;cl_weather_state;getpos
+shot|setpos 138 0 1;setang -1 180 0;sv_timecycle_set_time 13;r_precip_follow_cover 1;echo BENCH_street1;cl_weather_state;getpos
+shot|setpos -192 0 1;setang -1 0 0;sv_timecycle_set_time 13;r_precip_follow_cover 0;echo BENCH_glass0;cl_weather_state;getpos
+shot|setpos -192 0 1;setang -1 0 0;sv_timecycle_set_time 13;r_precip_follow_cover 1;echo BENCH_glass1;cl_weather_state;getpos
+shot|setpos -192 -512 1;setang -1 0 0;sv_timecycle_set_time 13;r_precip_follow_cover 0;echo BENCH_arch0;cl_weather_state;getpos
+shot|setpos -192 -512 1;setang -1 0 0;sv_timecycle_set_time 13;r_precip_follow_cover 1;echo BENCH_arch1;cl_weather_state;getpos
+shot|setpos -192 -512 1;setang -1 0 0;sv_timecycle_set_time 23;r_precip_follow_cover 0;echo BENCH_dark0;cl_weather_state;getpos
+shot|setpos -192 -512 1;setang -1 0 0;sv_timecycle_set_time 23;r_precip_follow_cover 1;echo BENCH_dark1;cl_weather_state;getpos
+shot|setpos -192 0 1;setang -1 0 0;sv_timecycle_set_time 23;r_precip_follow_cover 0;echo BENCH_closed0;cl_weather_state;getpos
+shot|setpos -192 0 1;setang -1 0 0;sv_timecycle_set_time 23;r_precip_follow_cover 1;echo BENCH_closed1;cl_weather_state;getpos
+shot|setpos 138 0 1;setang -1 180 0;sv_timecycle_set_time 23;r_precip_follow_cover 0;echo BENCH_outside0;cl_weather_state;getpos
+shot|setpos 138 0 1;setang -1 180 0;sv_timecycle_set_time 23;r_precip_follow_cover 1;echo BENCH_outside1;cl_weather_state;getpos
+shot|sv_weather clear 0;setang -1 180 0;echo BENCH_done

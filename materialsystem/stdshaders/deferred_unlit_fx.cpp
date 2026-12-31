@@ -127,6 +127,8 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 					pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE );
 				else
 					pShaderShadow->BlendFunc( SHADER_BLEND_ONE, SHADER_BLEND_ONE );
+				if ( params[AEROSOL]->GetIntValue() != 0 )
+					MarkParticleHistory( pShaderShadow, true );
 				FogToBlack();
 			}
 			else if ( bTranslucent || bVertexAlpha )
@@ -271,11 +273,14 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			}
 
 			const bool bHDRScene = GetDeferredExt() && GetDeferredExt()->IsHDRSceneActive() && !GetDeferredExt()->IsReflectionView();
+			// A diffuse veil is already tinted and nearly transparent.
+			// Never apply the hot spark response to its alpha or colour.
+			const bool veil = bAdditive && params[AEROSOL]->GetIntValue() != 0;
 			const float vFxCtrl[4] = {
-				( bAdditive && bHasAlphaBlend ) ? 1.0f : 0.0f,
+				( bAdditive && bHasAlphaBlend && !veil ) ? 1.0f : 0.0f,
 				bHDRScene ? 1.0f : 0.0f,
 				r_deferred_unlitfx_hdr_alpha_exp.GetFloat(),
-				bAdditive ? r_deferred_unlitfx_hdr_gain.GetFloat() : 1.0f
+				bAdditive && !veil ? r_deferred_unlitfx_hdr_gain.GetFloat() : 1.0f
 			};
 			pShaderAPI->SetPixelShaderConstant( 2, vFxCtrl, 1 );
 

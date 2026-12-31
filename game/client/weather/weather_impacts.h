@@ -3,6 +3,19 @@
 
 #include <algorithm>
 
+// A brush trace stops one collision epsilon in front of its plane.
+// Reject births in that skin. A moving panel can also catch a live
+// particle that was inside the skin, but not one already below it.
+inline bool PrecipBirthCovered( float z, float top )
+{
+	return z <= top;
+}
+
+inline bool PrecipStrikesCover( float fromZ, float toZ, float top, float epsilon )
+{
+	return toZ <= top && fromZ > toZ && fromZ >= top - epsilon;
+}
+
 // A high drop can be emitted before one that lands at our feet.
 // Both operators use the parent collection clock, including paused
 // frames. A missed splash expires instead of catching up in a burst.

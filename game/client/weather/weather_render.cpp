@@ -9,6 +9,9 @@
 #include "deferred/deferred_sky_art.h"
 #include "filesystem.h"
 #include "weather/weather_render.h"
+#include "weather/weather_glass.h"
+#include "vtf/vtf.h"
+#include "pixelwriter.h"
 #include "materialsystem/meridian_particle_grid.h"
 #include "weather/c_weather_system.h"
 #include "deferred/deferred_ssao.h"
@@ -51,8 +54,8 @@ static ConVar r_weather_clouds_res_div( "r_weather_clouds_res_div", "0", FCVAR_A
 static ConVar r_weather_sunshafts( "r_weather_sunshafts", "2", FCVAR_ARCHIVE,
 	"Volumetric sun light shafts: 0 = off, 1 = low, 2 = medium, 3 = high", true, 0, true, 3 );
 static ConVar r_weather_rain( "r_weather_rain", "1", FCVAR_ARCHIVE,
-	"Deferred rain: 0 no falling drops, 1 depth-tested GPU streaks, 2 particle rain with impact splashes",
-	true, 0, true, 2 );
+	"Deferred rain: 0 off, 1 PCF at profile density (GPU fallback if missing), 2 original PCF, 3 GPU streaks",
+	true, 0, true, 3 );
 static ConVar r_weather_rain_density( "r_weather_rain_density", "1.0", FCVAR_ARCHIVE, "Rain drop count multiplier", true, 0.1f, true, 2.0f );
 // Reserve a third of the mesh for High. At full rain Medium must
 // still emit fewer drops than High. Draw count and VS cutoff must agree.
@@ -103,15 +106,37 @@ int WeatherRender_GetSunShaftQuality()
 	return r_weather_sunshafts.GetInt();
 }
 
+static bool UseRainMesh()
+{
+	// The shipped profiles (including old config.cfg files) request 1.
+	// Keep one owner. GPU streaks are an explicit compatibility option or
+	// a fallback if the rain definitions could not be mounted.
+	const int mode = r_weather_rain.GetInt();
+	return mode == 3 || ( mode == 1 && !WeatherPrecip_HasRain() );
+}
+
 bool WeatherRender_UseParticleRain()
 {
-	return r_weather_rain.GetInt() == 2;
+	return r_weather_rain.GetInt() != 0 && !UseRainMesh();
+}
+
+float WeatherRender_ParticleRainScale()
+{
+	// CP3 is a survival probability. Leave room for High at peak
+	// rainfall. Mode 2 retains the original unscaled particle setting.
+	return r_weather_rain.GetInt() == 2 ? 1.0f : r_weather_rain_density.GetFloat() * 0.8f;
 }
 
 bool WeatherRender_WantsRain()
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
-	return r_weather_rain.GetInt() == 1 && pSys->IsActive() && pSys->GetParams().flRain > 0.005f;
+	return UseRainMesh() && pSys->IsActive() && pSys->GetParams().flRain > 0.005f;
+}
+
+bool WeatherRender_NeedsDropScene()
+{
+	static ConVarRef refraction( "r_weather_particle_refraction", true );
+	return WeatherPrecip_HasLiveTrails() && refraction.IsValid() && refraction.GetBool();
 }
 
 bool WeatherRender_WantsRainMap()
@@ -120,7 +145,8 @@ bool WeatherRender_WantsRainMap()
 	if ( !pSys->IsActive() )
 		return false;
 	// also the sky visibility of the ambient light (deferred_ssao.cpp) reads it
-	return WeatherRender_WantsRain() || ( r_weather_wetness.GetBool() && pSys->GetWetness() > 0.005f ) || DeferredSSAO_WantsSkyVisibility();
+	return WeatherRender_WantsRain() || WeatherPrecip_HasLiveTrails() ||
+		( r_weather_wetness.GetBool() && pSys->GetWetness() > 0.005f ) || DeferredSSAO_WantsSkyVisibility();
 }
 
 // ---------------------------------------------------------------------------
@@ -707,6 +733,265 @@ void WeatherRender_SetSkyLight( const lightData_Global_t &light )
 
 static void UpdateForwardMaterials( float flScale );
 
+// A skylight transmits sun and ambient light but a closed one still
+// shelters the floor. Never add these faces to the opaque rain/sky map.
+// Inline BSP faces are kept local until the entity has received its pose.
+namespace RainGlass
+{
+	struct Triangle
+	{
+		Vector pos[3];
+		int next;
+	};
+	struct Pose
+	{
+		matrix3x4_t transform;
+		int first;
+	};
+	static CUtlVector<Triangle> triangles;
+	static CUtlVector<int> heads;
+	static CUtlVector<Pose> poses, previous;
+	static bool dirty = true, active;
+	static int cellX, cellY;
+	static float projection[4];
+	static ConVar logGlass( "r_weather_glass_log", "0", FCVAR_CHEAT,
+		"Report changes in the precipitation-only window height field." );
+
+	enum { RES = 512 };
+	class Field : public ITextureRegenerator
+	{
+	public:
+		CUtlVector<float> heights;
+
+		virtual void RegenerateTextureBits( ITexture *, IVTFTexture *vtf, Rect_t * )
+		{
+			// Two bytes encode half-unit steps across the whole BSP range.
+			// A separate validity byte leaves even the minimum Z usable.
+			if ( heights.Count() != RES * RES || vtf->Width() != RES || vtf->Height() != RES )
+				return;
+			CPixelWriter out;
+			out.SetPixelMemory( vtf->Format(), vtf->ImageData( 0, 0, 0 ), vtf->RowSizeInBytes( 0 ) );
+			for ( int y = 0; y < RES; ++y )
+			{
+				out.Seek( 0, y );
+				const float *row = heights.Base() + y * RES;
+				for ( int x = 0; x < RES; ++x )
+				{
+					if ( row[x] < -16384.0f )
+						out.WritePixel( 0, 0, 0, 255 );
+					else
+					{
+						const int h = Min( 65535, (int)( row[x] * 2 + 32768.5f ) );
+						out.WritePixel( h >> 8, h & 255, 255, 255 );
+					}
+				}
+			}
+		}
+		virtual void Release() {}
+	};
+	static Field field;
+	static CTextureReference heightTexture;
+
+	static bool Upload()
+	{
+		if ( !heightTexture.IsValid() )
+		{
+			ITexture *t = materials->CreateProceduralTexture( "__meridian_glass_shelter",
+				TEXTURE_GROUP_OTHER, RES, RES, IMAGE_FORMAT_RGBA8888,
+				TEXTUREFLAGS_NOMIP | TEXTUREFLAGS_NOLOD | TEXTUREFLAGS_PROCEDURAL |
+				TEXTUREFLAGS_CLAMPS | TEXTUREFLAGS_CLAMPT | TEXTUREFLAGS_POINTSAMPLE );
+			if ( !t )
+				return false;
+			const bool ok = !t->IsError();
+			if ( ok )
+			{
+				t->SetTextureRegenerator( &field );
+				heightTexture.Init( t );
+			}
+			t->DecrementReferenceCount();
+			if ( !ok )
+				return false;
+		}
+		heightTexture->Download();
+		return heightTexture->GetActualWidth() == RES && heightTexture->GetActualHeight() == RES;
+	}
+
+	static void Bind( IMaterial *m )
+	{
+		if ( !m || m->IsErrorMaterial() )
+			return;
+		bool found = false;
+		IMaterialVar *params = m->FindVar( "$glassprojection", &found, false );
+		if ( !found )
+			return;
+		if ( active )
+		{
+			IMaterialVar *tex = m->FindVar( "$glassheight", &found, false );
+			if ( found )
+				tex->SetTextureValue( heightTexture );
+		}
+		params->SetVecValue( projection, 4 );
+	}
+
+	static bool PosesChanged()
+	{
+		poses.RemoveAll();
+		if ( heads.Count() && heads[0] >= 0 )
+		{
+			Pose &base = poses[poses.AddToTail()];
+			SetIdentityMatrix( base.transform );
+			base.first = heads[0];
+		}
+		if ( heads.Count() > 1 )
+		{
+			const int end = cl_entitylist->GetHighestEntityIndex();
+			for ( int i = 1; i <= end; ++i )
+			{
+				C_BaseEntity *ent = cl_entitylist->GetBaseEntity( i );
+				if ( !ent || ent->IsDormant() || !ent->IsSolid() || !ent->GetModel() ||
+					!ent->IsBrushModel() || ent->IsSolidFlagSet( FSOLID_TRIGGER | FSOLID_VOLUME_CONTENTS ) )
+					continue;
+				const char *name = modelinfo->GetModelName( ent->GetModel() );
+				const int n = name && name[0] == '*' ? V_atoi( name + 1 ) : -1;
+				if ( n <= 0 || n >= heads.Count() || heads[n] < 0 )
+					continue;
+				Pose &p = poses[poses.AddToTail()];
+				p.first = heads[n];
+				MatrixCopy( ent->RenderableToWorldTransform(), p.transform );
+				if ( logGlass.GetBool() && dirty )
+				{
+					const matrix3x4_t &cached = p.transform;
+					Msg( "[GlassOwner] *%d ent %d at %.1f %.1f %.1f cached axes %.2f %.2f %.2f head %d\n",
+						n, i, p.transform[0][3], p.transform[1][3], p.transform[2][3],
+						cached[0][0], cached[1][1], cached[2][2], p.first );
+				}
+			}
+		}
+		if ( previous.Count() != poses.Count() )
+			return true;
+		FOR_EACH_VEC( poses, i )
+			if ( previous[i].first != poses[i].first ||
+				memcmp( &previous[i].transform, &poses[i].transform, sizeof( matrix3x4_t ) ) )
+				return true;
+		return false;
+	}
+
+	static bool Raster( int x, int y )
+	{
+		// Pool and individual ripple detail ends at 1500 HU. Keep a
+		// fixed world grid on large maps and tighten it around small
+		// roofs, without drifting a fraction of a texel as the eye moves.
+		static CUtlVector<Triangle> visible;
+		visible.RemoveAll();
+		Vector lo( FLT_MAX, FLT_MAX, FLT_MAX ), hi( -FLT_MAX, -FLT_MAX, -FLT_MAX );
+		FOR_EACH_VEC( poses, i )
+		{
+			const Pose &p = poses[i];
+			for ( int j = p.first; j >= 0; j = triangles[j].next )
+			{
+				Triangle surface;
+				for ( int k = 0; k < 3; ++k )
+					VectorTransform( triangles[j].pos[k], p.transform, surface.pos[k] );
+				const Vector *v = surface.pos;
+				const float area = ( v[1].x - v[0].x ) * ( v[2].y - v[0].y ) -
+					( v[1].y - v[0].y ) * ( v[2].x - v[0].x );
+				if ( fabsf( area ) < 0.001f )
+					continue;
+				Vector a = v[0], b = v[0];
+				AddPointToBounds( v[1], a, b );
+				AddPointToBounds( v[2], a, b );
+				if ( a.x > x + 3840 || b.x < x - 3840 || a.y > y + 3840 || b.y < y - 3840 )
+					continue;
+				AddPointToBounds( a, lo, hi );
+				AddPointToBounds( b, lo, hi );
+				surface.next = -1;
+				visible.AddToTail( surface );
+			}
+		}
+		if ( !visible.Count() )
+		{
+			if ( logGlass.GetBool() )
+				Msg( "[GlassShelter] No projected faces in cell %d %d\n", x, y );
+			return false;
+		}
+
+		int step = 1;
+		while ( step < 16 && Max( hi.x - lo.x, hi.y - lo.y ) + 4 * step > RES * step )
+			step *= 2;
+		const float inv = 1.0f / step;
+		projection[0] = step == 16 ? x - 4096.0f : floorf( lo.x * inv - 1 ) * step;
+		projection[1] = step == 16 ? y - 4096.0f : floorf( lo.y * inv - 1 ) * step;
+		projection[2] = inv / RES;
+		field.heights.SetCount( RES * RES );
+		for ( int j = 0; j < RES * RES; ++j )
+			field.heights[j] = -32768.0f;
+		bool written = false;
+		FOR_EACH_VEC( visible, i )
+		{
+			Vertex v[3];
+			for ( int k = 0; k < 3; ++k )
+			{
+				const Vector &pos = visible[i].pos[k];
+				v[k].x = ( pos.x - projection[0] ) * inv;
+				v[k].y = ( pos.y - projection[1] ) * inv;
+				v[k].z = pos.z;
+			}
+			written |= Rasterize( field.heights.Base(), RES, v[0], v[1], v[2] );
+		}
+		return written && Upload();
+	}
+
+	static void Update( const CViewSetup &view, C_WeatherSystem *weather )
+	{
+		if ( !WeatherRender_WantsRain() && !r_deferred_surface_debug.GetInt() && !r_weather_debug_view.GetInt() &&
+			( !r_weather_wetness.GetBool() || weather->GetWetness() <= 0.005f ) )
+			return;
+		const int x = 256 * (int)floorf( view.origin.x / 256 + 0.5f );
+		const int y = 256 * (int)floorf( view.origin.y / 256 + 0.5f );
+		const bool moved = PosesChanged();
+		if ( !dirty && !moved && ( !poses.Count() || ( x == cellX && y == cellY ) ) )
+			return;
+		active = poses.Count() && Raster( x, y );
+		projection[3] = active ? 1.0f : 0.0f;
+		Bind( g_pMatWetGBuf[0] );
+		Bind( g_pMatWetGBuf[3] );
+		Bind( g_pMatPost );
+		Bind( g_pMatRain );
+		Bind( s_pRainResolved );
+		if ( logGlass.GetBool() )
+			Msg( "[GlassShelter] %d faces %d owners, active %d, min %.1f %.1f extent %.0f\n",
+				triangles.Count(), poses.Count(), (int)active, projection[0], projection[1],
+				active ? 1.0f / projection[2] : 0.0f );
+		cellX = x;
+		cellY = y;
+		dirty = false;
+		poses.Swap( previous );
+	}
+}
+
+void WeatherRender_ClearGlassShelters()
+{
+	RainGlass::triangles.Purge();
+	RainGlass::heads.Purge();
+	RainGlass::poses.Purge();
+	RainGlass::previous.Purge();
+	RainGlass::dirty = true;
+}
+
+void WeatherRender_AddGlassShelter( int model, const Vector &a, const Vector &b, const Vector &c )
+{
+	using namespace RainGlass;
+	while ( heads.Count() <= model )
+		heads.AddToTail( -1 );
+	const int n = triangles.AddToTail();
+	triangles[n].pos[0] = a;
+	triangles[n].pos[1] = b;
+	triangles[n].pos[2] = c;
+	triangles[n].next = heads[model];
+	heads[model] = n;
+	dirty = true;
+}
+
 void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t &light )
 {
 	s_flMapFogWeight = 0.0f;
@@ -722,6 +1007,7 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	}
 
 	EnsureWeatherMaterials();
+	RainGlass::Update( view, pSys );
 	UpdateForwardMaterials( pSys->GetEnvLightScale() );
 
 	const WeatherParams_t &p = pSys->GetParams();
@@ -767,7 +1053,8 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	// w carries flFogSkyColor (unused by sky LUT, read by weather_post without ABI change).
 	const float flSkyLight = WeatherRender_GetSkyLightIlluminance();
 	data.vecSkyLight.Init( flSkyLight, flSkyLight, flSkyLight, Clamp( p.flFogSkyColor, 0.0f, 1.0f ) );
-	data.vecDebug.Init( (float)r_weather_debug_view.GetInt(), 0.0f, 0.0f, 0.0f );
+	// Pack the live-trail bit into the unused second channel of the queued view.
+	data.vecDebug.Init( (float)r_weather_debug_view.GetInt(), WeatherPrecip_HasLiveTrails() ? 1.0f : 0.0f, 0.0f, 0.0f );
 	data.vecSkyLightDir = s_vecSkyLightDir;
 	data.vecSkyLightDiff = s_vecSkyLightDiff;
 
@@ -2218,7 +2505,7 @@ void WeatherRender_PrepareRain()
 	if ( !scratch || scratch->IsError() || scratch->GetActualWidth() < 8 || scratch->GetActualHeight() < 8 )
 		return;
 	s_bRainReady = true;
-	const bool meshRain = r_weather_rain.GetInt() == 1;
+	const bool meshRain = UseRainMesh();
 	if ( meshRain )
 		BuildRainMesh();
 	CMatRenderContextPtr rc( materials );
@@ -3265,6 +3552,7 @@ static void ScanForwardMaterials()
 // mat_reloadallmaterials & co / device reset: RTs come back empty and variables are as files say again
 void WeatherRender_OnMaterialsRestored()
 {
+	RainGlass::dirty = true;
 	s_nShaftFrame = -1;
 	s_bRainReady = false;
 	s_CloudCache.valid = false;
@@ -3462,6 +3750,13 @@ public:
 		RestoreForwardMaterials();
 		DeferredSkyArt_Shutdown();
 		DestroyRainMesh();
+		WeatherRender_ClearGlassShelters();
+		if ( RainGlass::heightTexture.IsValid() )
+		{
+			RainGlass::heightTexture->SetTextureRegenerator( NULL );
+			RainGlass::heightTexture.Shutdown();
+		}
+		RainGlass::field.heights.Purge();
 		s_bRainReady = false;
 		if ( g_pMatClouds ) { g_pMatClouds->DecrementReferenceCount(); g_pMatClouds = NULL; }
 		if ( s_pCloudBake ) { s_pCloudBake->DecrementReferenceCount(); s_pCloudBake = NULL; }

@@ -268,6 +268,7 @@ static bool ReadLump( FileHandle_t hFile, const dheader_t &header, int iLump, CU
 
 static void DestroyWorldMeshes()
 {
+	WeatherRender_ClearGlassShelters();
 	if ( s_Meshes.Count() > 0 || s_ShadowHullMeshes.Count() > 0 )
 	{
 		CMatRenderContextPtr pRenderContext( materials );
@@ -592,7 +593,7 @@ struct WMVec3d_t
 };
 
 static void BuildWatertightBrushShadowHulls(
-	const dmodel_t &world,
+	const CUtlVector< dmodel_t > &models,
 	const CUtlVector< dnode_t > &nodes,
 	const CUtlVector< unsigned short > &leafFirstBrush,
 	const CUtlVector< unsigned short > &leafNumBrushes,
@@ -616,38 +617,43 @@ static void BuildWatertightBrushShadowHulls(
 	if ( brushes.Count() == 0 || brushsides.Count() == 0 || leafbrushes.Count() == 0 || leafFirstBrush.Count() == 0 )
 		return;
 
-	// Collect ONLY dmodels[0] (static worldspawn + func_detail) brushes by walking world.headnode
-	// so dynamic brush entities (func_door, func_brush, func_breakable, triggers) are NEVER baked static!
-	CUtlVector< unsigned char > brushSeen;
-	brushSeen.SetCount( brushes.Count() );
-	memset( brushSeen.Base(), 0, brushSeen.Count() );
-
+	// Walk each model once. Only worldspawn contributes permanent
+	// opaque shadows. Keep window solids local to their owning brush
+	// model so a moving or broken panel does not leave stale shelter.
+	CUtlVector< int > owners, nodeOwner;
+	owners.SetCount( brushes.Count() );
+	nodeOwner.SetCount( nodes.Count() );
+	memset( owners.Base(), 0xff, owners.Count() * sizeof( int ) );
+	if ( nodeOwner.Count() )
+		memset( nodeOwner.Base(), 0xff, nodeOwner.Count() * sizeof( int ) );
 	CUtlVector< int > nodeStack;
-	nodeStack.AddToTail( world.headnode );
-	const int nLeafCount = leafFirstBrush.Count();
-	while ( nodeStack.Count() > 0 )
+	for ( int m = 0; m < models.Count(); ++m )
 	{
-		const int iNode = nodeStack.Tail();
-		nodeStack.Remove( nodeStack.Count() - 1 );
-		if ( iNode < 0 )
+		nodeStack.AddToTail( models[m].headnode );
+		while ( nodeStack.Count() > 0 )
 		{
-			const int iLeaf = -( iNode + 1 );
-			if ( iLeaf >= 0 && iLeaf < nLeafCount )
+			const int index = nodeStack.Tail();
+			nodeStack.Remove( nodeStack.Count() - 1 );
+			if ( index < 0 )
 			{
-				const int iFirst = (int)leafFirstBrush[ iLeaf ];
-				const int iEnd = Min( iFirst + (int)leafNumBrushes[ iLeaf ], leafbrushes.Count() );
-				for ( int k = iFirst; k < iEnd; k++ )
+				const int leaf = ~index;
+				if ( leaf >= leafFirstBrush.Count() || leaf >= leafNumBrushes.Count() )
+					continue;
+				const int first = leafFirstBrush[leaf];
+				const int end = Min( first + (int)leafNumBrushes[leaf], leafbrushes.Count() );
+				for ( int k = first; k < end; ++k )
 				{
-					const int iBrush = (int)leafbrushes[ k ];
-					if ( iBrush >= 0 && iBrush < brushes.Count() )
-						brushSeen[ iBrush ] = 1;
+					const int brush = leafbrushes[k];
+					if ( brush < owners.Count() && owners[brush] < 0 )
+						owners[brush] = m;
 				}
 			}
-		}
-		else if ( iNode < nodes.Count() )
-		{
-			nodeStack.AddToTail( nodes[ iNode ].children[0] );
-			nodeStack.AddToTail( nodes[ iNode ].children[1] );
+			else if ( index < nodes.Count() && nodeOwner[index] < 0 )
+			{
+				nodeOwner[index] = m;
+				nodeStack.AddToTail( nodes[index].children[0] );
+				nodeStack.AddToTail( nodes[index].children[1] );
+			}
 		}
 	}
 
@@ -658,18 +664,19 @@ static void BuildWatertightBrushShadowHulls(
 
 	for ( int iBrush = 0; iBrush < brushes.Count(); iBrush++ )
 	{
-		if ( !brushSeen[ iBrush ] )
+		if ( owners[iBrush] < 0 )
 			continue;
 
 		const dbrush_t &br = brushes[ iBrush ];
 		if ( br.numsides < 4 || br.firstside < 0 || br.firstside + br.numsides > brushsides.Count() )
 			continue;
 
-		// Match VRAD opaque solid casters: keep CONTENTS_SOLID | CONTENTS_OPAQUE (incl. TOOLSBLOCKLIGHT),
-		// reject glass/grate/translucent/water/clips/triggers/areaportals!
-		if ( ( br.contents & ( CONTENTS_SOLID | CONTENTS_OPAQUE ) ) == 0 )
-			continue;
-		if ( ( br.contents & ( CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_TRANSLUCENT ) ) != 0 )
+		// Glass shelters water but transmits skylight. Grates, trigger
+		// volumes, player clips and water surfaces remain permeable.
+		const bool glass = ( br.contents & CONTENTS_WINDOW ) != 0 &&
+			!( br.contents & ( CONTENTS_GRATE | CONTENTS_WATER | CONTENTS_SLIME | CONTENTS_PLAYERCLIP ) );
+		if ( !glass && ( owners[iBrush] != 0 || !( br.contents & ( CONTENTS_SOLID | CONTENTS_OPAQUE ) ) ||
+			( br.contents & ( CONTENTS_WINDOW | CONTENTS_GRATE | CONTENTS_TRANSLUCENT ) ) ) )
 			continue;
 
 		geomSides.RemoveAll();
@@ -683,6 +690,8 @@ static void BuildWatertightBrushShadowHulls(
 			if ( bs.bevel != 0 || bs.planenum >= planes.Count() )
 				continue;
 			geomSides.AddToTail( br.firstside + s );
+			if ( glass )
+				continue;
 
 			if ( bs.texinfo < 0 || bs.texinfo >= texinfos.Count() )
 				continue;
@@ -731,7 +740,7 @@ static void BuildWatertightBrushShadowHulls(
 			}
 		}
 
-		if ( geomSides.Count() < 4 || bHasAlphaOrTransSide || ( !bHasOpaqueVisibleSide && !bIsBlockLight ) )
+		if ( geomSides.Count() < 4 || ( !glass && ( bHasAlphaOrTransSide || ( !bHasOpaqueVisibleSide && !bIsBlockLight ) ) ) )
 			continue;
 
 		bool bEmittedBrush = false;
@@ -881,6 +890,15 @@ static void BuildWatertightBrushShadowHulls(
 			if ( vecCross.LengthSqr() < 0.04f )
 				continue;
 
+			if ( glass )
+			{
+				// Rotation may make a local side face upward later.
+				if ( owners[iBrush] != 0 || vecN.z > 0.001f )
+					for ( int k = 1; k < nClean - 1; ++k )
+						WeatherRender_AddGlassShelter( owners[iBrush], verts[0].vecPos,
+							verts[k].vecPos, verts[k + 1].vecPos );
+				continue;
+			}
 			WMBatch_t *pBatch = GetBatch( hullBatches, hullLookup, GROUP_OPAQUE, vecCenter, nClean );
 			const int iBase = pBatch->verts.Count();
 			pBatch->verts.AddMultipleToTail( nClean, verts );
@@ -1501,7 +1519,7 @@ static bool BuildWorldMeshes()
 	CUtlMap< uint64, int, int > hullLookup( DefLessFunc( uint64 ) );
 	int nHullBrushes = 0, nHullFaces = 0;
 	BuildWatertightBrushShadowHulls(
-		world, nodes, leafFirstBrush, leafNumBrushes, leafbrushes,
+		models, nodes, leafFirstBrush, leafNumBrushes, leafbrushes,
 		brushes, brushsides, planes, texinfos, texdatas, stringTable, stringData,
 		texdataGroup, hullBatches, hullLookup, nHullBrushes, nHullFaces );
 

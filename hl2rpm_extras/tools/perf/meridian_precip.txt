@@ -1,0 +1,26 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_state;r_deferred_material_export;getpos;echo BENCH_clear
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather drizzle 0;getpos;echo BENCH_drizzle
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather rain 0;cl_weather_set_wetness 0.85 0.54;getpos;echo BENCH_rain
+shot|setpos -2877 -3189 16;setang -16 90 0;cl_weather_state;r_deferred_material_export;getpos;echo BENCH_look
+shot|setpos -2877 -3189 16;setang 40 90 0;getpos;echo BENCH_splash
+shot|setpos -1856 -270 0;setang 2 -90 0;getpos;echo BENCH_cover
+shot|setpos -1856 -218 0;setang 40 -90 0;getpos;echo BENCH_roof
+shot|setpos -4304 -224 -63;setang 0 -90 0;cl_weather_state;getpos;echo BENCH_inside
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather thunderstorm 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_storm
+shot|setpos -1856 -442 0;setang 6 -90 0;cl_weather_state;r_deferred_material_export;getpos;echo BENCH_mist
+shot|setpos -2877 -3189 16;setang 40 90 0;getpos;echo BENCH_ground
+shot|setpos -2311 -4840 -4;setang -8 -45 0;getpos;echo BENCH_field
+shot|setpos -2877 -3189 16;setang -16 90 0;getpos;echo BENCH_sky
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;getpos;echo BENCH_black
+shot|setpos -3040 -2335 65;setang -7 5 0;sv_weather rain 0;getpos;echo BENCH_night
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_dark
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 13;sv_weather snow 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_snow
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_state;getpos;echo BENCH_flakes
+shot|setpos -1856 -270 0;setang 2 -90 0;getpos;echo BENCH_snowroof
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;getpos;echo BENCH_snowdark
+shot|setpos -2311 -4840 -4;setang -8 -45 0;getpos;echo BENCH_snowgate
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 13;sv_weather ash 0;getpos;echo BENCH_ash
+shot|setpos -3040 -2335 65;setang -7 5 0;cl_weather_state;r_deferred_material_export;getpos;echo BENCH_cinders
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather clear 0;cl_weather_set_wetness 0 0;getpos;echo BENCH_clearagain
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_state;getpos;echo BENCH_clearend

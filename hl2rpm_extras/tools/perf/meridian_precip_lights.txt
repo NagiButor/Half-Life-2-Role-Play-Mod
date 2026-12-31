@@ -1,0 +1,18 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_step 1.5;sv_noclipspeed .34;sv_noclipaccelerate 12;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos -2311 -4840 -4;setang -8 -45 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;r_weather_precip_lamps 0;r_weather_precip_lamps;getpos;echo BENCH_precrystal0
+shot,spin|setang -8 -45 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -8;cl_weather_state;startmovie mdn_crystal0 tga;echo BENCH_crystal0
+shot|endmovie;setpos -2311 -4840 -4;setang -8 -45 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;r_weather_precip_lamps 1;r_weather_precip_lamps;getpos;echo BENCH_precrystal1
+shot,spin|setang -8 -45 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -8;cl_weather_state;startmovie mdn_crystal1 tga;echo BENCH_crystal1
+shot|endmovie;setpos -2311 -4840 -4;setang -8 -45 0;sv_timecycle_set_time 23;sv_weather rain 0;cl_weather_set_wetness 0.85 0.54;r_weather_precip_lamps 0;r_weather_precip_lamps;getpos;echo BENCH_predrops0
+shot,spin|setang -8 -45 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -8;cl_weather_state;startmovie mdn_drops0 tga;echo BENCH_drops0
+shot|endmovie;setpos -2311 -4840 -4;setang -8 -45 0;sv_timecycle_set_time 23;sv_weather rain 0;cl_weather_set_wetness 0.85 0.54;r_weather_precip_lamps 1;r_weather_precip_lamps;getpos;echo BENCH_predrops1
+shot,spin|setang -8 -45 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch -8;cl_weather_state;startmovie mdn_drops1 tga;echo BENCH_drops1
+shot|endmovie;setpos -2290 -4820 -4;setang 26 -22 0;sv_timecycle_set_time 23;sv_weather thunderstorm 0;cl_weather_set_wetness 1 1;r_weather_precip_lamps 0;r_weather_precip_lamps;getpos;echo BENCH_prespray0
+shot,spin|setang 26 -22 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 26;cl_weather_state;startmovie mdn_spray0 tga;echo BENCH_spray0
+shot|endmovie;setpos -2290 -4820 -4;setang 26 -22 0;sv_timecycle_set_time 23;sv_weather thunderstorm 0;cl_weather_set_wetness 1 1;r_weather_precip_lamps 1;r_weather_precip_lamps;getpos;echo BENCH_prespray1
+shot,spin|setang 26 -22 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 26;cl_weather_state;startmovie mdn_spray1 tga;echo BENCH_spray1
+shot|endmovie;setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;r_weather_precip_lamps 0;r_weather_precip_lamps;getpos;echo BENCH_preroad0
+shot,spin|setang 10 90 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 10;cl_weather_state;startmovie mdn_road0 tga;echo BENCH_road0
+shot|endmovie;setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;r_weather_precip_lamps 1;r_weather_precip_lamps;getpos;echo BENCH_preroad1
+shot,spin|setang 10 90 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 10;cl_weather_state;startmovie mdn_road1 tga;echo BENCH_road1
+shot|endmovie;getpos;sv_weather clear 0;r_deferred_material_export;echo BENCH_done

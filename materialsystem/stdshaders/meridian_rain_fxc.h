@@ -1,5 +1,6 @@
 #ifndef MERIDIAN_RAIN_FXC_H
 #define MERIDIAN_RAIN_FXC_H
+#include "meridian_glass_shelter_fxc.h"
 
 // Receiver normals control the rain shadow bias. Reconstruct the
 // geometric face before applying normal maps or ripple distortion.
@@ -18,7 +19,7 @@ float RainExposure( float3 worldPos, float3 face, float depth )
 {
 	// A missing depth map is not proof of an open sky. Never expose
 	// interiors when the map is reset, re-centred or out of range.
-	if ( g_vecRainMap.w < 0.5f )
+	if ( g_vecRainMap.w < 0.5f || BelowGlass( worldPos ) )
 		return 0.0f;
 	float4 wp = float4( worldPos + face * 0.8f, 1.0f );
 	float3 uvz = float3( dot( g_matRainMap[0], wp ), dot( g_matRainMap[1], wp ), dot( g_matRainMap[2], wp ) );

@@ -1,0 +1,19 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 0;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather clear 0;echo BENCH_dry
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather drizzle 0;echo BENCH_light
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather rain 0;echo BENCH_base
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_particle_refraction 0;echo BENCH_alpha
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_particle_refraction 1;echo BENCH_reset
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather thunderstorm 0;echo BENCH_storm
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;echo BENCH_night
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_state;echo BENCH_steady
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain_density .5;echo BENCH_thin
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain_density 1;r_weather_rain 2;echo BENCH_native
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 3;echo BENCH_fallback
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 0;echo BENCH_drymesh
+shot|setpos -2877 -3189 16;setang 10 90 0;r_weather_rain 1;echo BENCH_resume
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather snow 0;echo BENCH_snow
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 13;echo BENCH_flakes
+shot|setpos -2877 -3189 16;setang 10 90 0;cl_weather_state;echo BENCH_stabilize
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather ash 0;echo BENCH_ash
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather clear 0;echo BENCH_clear

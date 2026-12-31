@@ -10,6 +10,7 @@
 
 #include "defconstruct_vs30.inc"
 #include "weather_post_ps30.inc"
+#include "meridian_glass_shelter.h"
 
 #include "meridian_atmosphere.h"
 #include "meridian_surface_air.h"
@@ -22,6 +23,7 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 		SHADER_PARAM( MAPCOLOR, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "World fog radiance + cap" )
 		SHADER_PARAM( MAPSKY, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "3D sky fog radiance + cap" )
 		SHADER_PARAM( MAPSPANS, SHADER_PARAM_TYPE_VEC4, "[0 0 0 0]", "World/sky fog intervals" )
+		MERIDIAN_GLASS_PARAMS
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -62,6 +64,7 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true );	// HL2RPM: half-res SSAO + SkyVisibility (indoor fog mask)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
+			MERIDIAN_GLASS_SHADOW_STATE();
 
 			// result = src.rgb + dest * src.a
 			EnableAlphaBlending( SHADER_BLEND_ONE, SHADER_BLEND_SRC_ALPHA );
@@ -117,6 +120,8 @@ BEGIN_VS_SHADER( WEATHER_POST, "" )
 			// Always bind sNormals so CAMERA_OUTDOOR == 1 can detect 16x 3D skybox pixels beyond 4000u (0 reads <= 4000u)
 			BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			if ( bDebug )
+				MERIDIAN_GLASS_BIND();
 			if ( bDebug && GetDeferredExt()->GetTexture_RainMap() )
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_RainMap() );
 			else

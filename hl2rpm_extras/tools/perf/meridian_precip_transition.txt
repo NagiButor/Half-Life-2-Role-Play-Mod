@@ -1,0 +1,24 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_precip_cull_debug 1;setpos -2877 -3189 16;setang 10 90 0;r_weather_rain;r_weather_rain_density;cl_weather_precip;cl_weather_precip_density;r_precip_cull
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_dry;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather drizzle 4;getpos;echo BENCH_first;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_light;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather rain 5;getpos;echo BENCH_start;cl_weather_state
+shot|setpos -2877 -3189 16;setang 40 90 0;getpos;echo BENCH_paving;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_moderate;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather thunderstorm 6;getpos;echo BENCH_rise;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_open;cl_weather_state
+shot|setpos -2877 -3189 16;setang 40 90 0;getpos;echo BENCH_peak;cl_weather_state
+shot|setpos -1856 -218 0;setang 40 -90 0;getpos;echo BENCH_under;cl_weather_state
+shot|setpos -1856 -442 0;setang 6 -90 0;getpos;echo BENCH_out;cl_weather_state
+shot|setpos -4304 -224 -63;setang 0 -90 0;getpos;echo BENCH_indoor;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_back;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 18;getpos;echo BENCH_evening;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 23;getpos;echo BENCH_night;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather rain 6;getpos;echo BENCH_wash;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_fading;cl_weather_state
+shot|setpos -3040 -2335 65;setang -7 5 0;sv_weather snow 6;getpos;echo BENCH_mist;cl_weather_state
+shot|setpos -3040 -2335 65;setang -7 5 0;getpos;echo BENCH_ice;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_timecycle_set_time 9;getpos;echo BENCH_fallen;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;sv_weather clear 6;getpos;echo BENCH_square;cl_weather_state
+shot|setpos -2877 -3189 16;setang 10 90 0;getpos;echo BENCH_drying;cl_weather_state
+shot|setpos -2877 -3189 16;setang 40 90 0;getpos;echo BENCH_last;cl_weather_state

@@ -341,7 +341,9 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 				{
 					const float nearZ = GetDeferredExt()->GetZDistNear();
 					const float farZ = Max( GetDeferredExt()->GetZDistFar(), nearZ + 1.0f );
-					const float projection[4] = { farZ / ( farZ - nearZ ), nearZ, 0, 0 };
+					const weatherData_t &weather = GetDeferredExt()->GetWeatherData();
+					const float projection[4] = { farZ / ( farZ - nearZ ), nearZ,
+						weather.bEnabled ? weather.vecDebug.y : 0.0f, 0 };
 					pShaderAPI->SetPixelShaderConstant( 15, projection, 1, true );
 					// c12 contains the TAA sampling grid. Keep standard fog constants separate.
 					pShaderAPI->SetPixelShaderFogParams( 16 );

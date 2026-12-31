@@ -9,6 +9,8 @@
 
 #include "common_ps_fxc.h"
 
+#include "meridian_glass_shelter_fxc.h"
+
 sampler sRainMap				: register( s0 );	// hardware depth compare
 
 const float4 g_matRainMap[3]	: register( c0 );
@@ -49,6 +51,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	visibility *= depth <= 0.1 ? 1.0 : saturate( ( depth - z ) * 0.5 );
 #endif
 	clip( visibility - 0.01 );
+	clip( BelowGlass( In.vWorldPos ) ? -1.0f : 1.0f );
 
 	// Smooth the footprint across a pixel. Preserve the bright lower
 	// end, then taper both ends before the edge of the rasterized quad.

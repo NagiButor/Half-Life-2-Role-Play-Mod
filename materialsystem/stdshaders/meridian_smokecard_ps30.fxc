@@ -3,12 +3,14 @@
 #define MERIDIAN_SAMPLE_GRID 1
 #define MERIDIAN_SURFACE_LUT s12
 #include "meridian_surface_air_fxc.h"
+#include "meridian_precip_light_fxc.h"
 
 sampler sSheet : register( s0 );
 sampler sDepth : register( s1 );
 const float4 g_Sheet : register( c0 ); // brightness, inverse feather, blend frames, depth available
 const float2 g_Texel : register( c1 );
-const float3 g_Sequence : register( c2 ); // maximum luminance x 2, blend mode
+const float4 g_Sequence : register( c2 ); // max luminance x 2, blend mode, AddSelf
+const float4 g_Ice : register( c3 ); // incident light, weather flake
 
 struct SheetInput
 {
@@ -45,7 +47,27 @@ float4 main( SheetInput i ) : COLOR
 	else
 		color.rgb = lerp( color.rgb, seq.rgb, g_Sequence.z < 1.5f ? 1.0f : seq.a );
 #endif
-	color *= i.tint;
+#if !PAIR
+	[branch] if ( g_Ice.w > 0.0f )
+	{
+		// The source sheet is translucent smoke. Keep the six animated
+		// silhouettes, but shade their cores as high-albedo ice. This
+		// needs to happen before the atmosphere, never as additive glow.
+		color.rgb = lerp( 0.72f, 1.0f, color.rgb ) * max( i.tint.rgb, g_Ice.rgb );
+		color.a = i.tint.a * saturate( color.a * 1.55f );
+	}
+	else
+#endif
+	{
+		color *= i.tint;
+		// Our state uses SRC_ALPHA. Account for the AddSelf term
+		// before blending, leaving opacity and depth fade unmodified.
+		// The small facets in the spray also reflect the open sky.
+		// Tint and opacity still come from the animated particle.
+		float gain = g_Sequence.w * g_Sheet.x * i.tint.a;
+		color.rgb *= 1.0f + gain;
+		color.rgb += g_Ice.rgb * gain * 0.35f * color.a;
+	}
 	float viewZ = i.screenPos.w;
 	float2 uv = ( i.pixel + 0.5f ) * g_Texel;
 	[branch] if ( g_Sheet.w > 0.5f )
@@ -60,6 +82,15 @@ float4 main( SheetInput i ) : COLOR
 	}
 	[branch] if ( color.a < 0.003f )
 		return 0.0f;
+#if !PAIR
+	// Strongest at an exposed lamp. Smoke, ash and the sky camera
+	// do not opt in. Apply before the atmosphere for consistent depth.
+	[branch] if ( g_PrecipOrigin.w > 0.0f )
+	{
+		float glint = PrecipLamp( uv, viewZ );
+		color.rgb += glint * ( g_Ice.w > 0.0f ? 0.72f : 0.24f );
+	}
+#endif
 	color.rgb *= g_Sheet.x;
 	[branch] if ( g_AirView.x != 0.0f && viewZ > 1.5f )
 	{

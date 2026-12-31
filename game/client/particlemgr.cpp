@@ -31,7 +31,7 @@
 #endif
 #include "tier0/icommandline.h"
 // memdbgon must be the last include file in a .cpp file!!!
-#include "weather/weather_precip.h"
+#include "weather/c_weather_system.h"
 
 #include "tier0/memdbgon.h"
 
@@ -1873,6 +1873,10 @@ void CParticleMgr::UpdateNewEffects( float flTimeDelta )
 			}
 		}
 	}
+
+	// All particle jobs have joined. Resolve rain and snow against
+	// the current roofs before submitting these positions for drawing.
+	GetWeatherSystem()->FinishParticleSimulation();
 
 	// now, run non-reentrant part for updating changes
 	for( int i=0; i<nCount; i++)

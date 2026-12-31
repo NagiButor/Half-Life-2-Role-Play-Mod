@@ -20,13 +20,21 @@
 
 #include "particles_new.h"
 
+bool WeatherPrecip_HasRain();
+bool WeatherPrecip_HasLiveTrails();
+bool WeatherPrecip_Enabled();
+void WeatherPrecip_CoverChanged( const Vector &mins, const Vector &maxs );
+
 struct WeatherPrecipInput_t
 {
+	float flTrailFootprint;	// world-space filter width per unit of view distance
+	float flRainScale;		// adjust rain density after selecting the authored layer
 	float flRain;			// 0..1 (drizzle ~0.25, rain ~0.75, storm 1)
 	float flSnow;			// 0..1
 	float flAsh;			// 0..1
 	float flInnerExposure;	// 0..1 open sky right around the camera
 	float flOuterExposure;	// 0..1 open sky on a ring around the camera
+	Vector2D vecFocus;		// horizontal offset to visible outdoor precipitation
 	Vector2D vecSlant;		// horizontal drift per unit of fall (wind)
 };
 
@@ -40,13 +48,17 @@ public:
 
 	// bActive false: stop emitting (particles in flight finish their fall)
 	void Update( bool bActive, const WeatherPrecipInput_t &in );
+	void FinishSimulation();
 
 private:
 	void StopLayer( int iLayer );
+	void ReportProbes();
 
 	enum { MAX_PRECIP_LAYERS = 16 };
 	CSmartPtr<CNewParticleEffect> m_pLayers[MAX_PRECIP_LAYERS];
 	float m_flDensity[MAX_PRECIP_LAYERS];
+	float m_flLastProcessed[MAX_PRECIP_LAYERS];
+	bool m_bMaterialReady[MAX_PRECIP_LAYERS];
 	bool m_bPrecached;
 };
 

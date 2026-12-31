@@ -1,0 +1,17 @@
+|sv_cheats 1;god;notarget;ai_disable;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;noclip;mat_vsync 0;fps_max 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 13;sv_weather rain 0;cl_weather_set_wetness 1 1;r_weather_cloud_wind_scale 0;r_precip_cull_debug 1;r_deferred_skyvis_log 1;r_weather_glass_log 1;r_weather_rain 0;setpos -253 -66 38;setang 19 12 0;cl_weather_state
+shot|setpos -253 -66 38;setang 19 12 0;ent_fire canopy Close;r_deferred_surface_debug 0;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_shutstreet
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 4;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_shutexposure
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 5;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_shutpools
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 6;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_shutsky
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 0;r_weather_wetness 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_shutdry
+shot|setpos -253 -66 38;setang 19 12 0;ent_fire canopy Open;r_deferred_surface_debug 0;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_openstreet
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 4;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_openexposure
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 5;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_openpools
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 6;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_opensky
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 0;r_weather_wetness 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_opendry
+shot|setpos -253 -66 38;setang 19 12 0;ent_fire canopy Close;r_deferred_surface_debug 0;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_returnstreet
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 4;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_returnexposure
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 5;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_returnpools
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 6;r_weather_wetness 1;cl_weather_set_wetness 1 1;getpos;echo BENCH_returnsky
+shot|setpos -253 -66 38;setang 19 12 0;r_deferred_surface_debug 0;r_weather_wetness 0;cl_weather_set_wetness 1 1;getpos;echo BENCH_returndry
+shot|setpos -253 -66 38;setang 19 12 0;r_weather_wetness 1;sv_weather clear 0;cl_weather_set_wetness 0 0;echo BENCH_done

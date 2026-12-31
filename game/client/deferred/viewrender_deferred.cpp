@@ -4486,7 +4486,8 @@ void CMainForwardViewDeferred::Draw()
 	// too. On other views the postfx pass can still fold in that blend.
 	const float fieldRange = 880.0f;
 	const bool refract = ( m_DrawFlags & DF_DRAW_ENTITITES ) && m_bRenderablesListBuilt &&
-		!bEyeUnderWater && HasVisibleField( *this, m_pRenderablesList, fieldRange );
+		!bEyeUnderWater && ( HasVisibleField( *this, m_pRenderablesList, fieldRange ) ||
+			( savedViewID == VIEW_MAIN && WeatherRender_NeedsDropScene() ) );
 	ResolveViewAtmosphere( *this, savedViewID, bEyeUnderWater, refract );
 
 	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals

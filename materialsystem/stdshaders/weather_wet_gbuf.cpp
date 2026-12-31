@@ -12,6 +12,7 @@
 
 #include "defconstruct_vs30.inc"
 #include "weather_wet_gbuf_ps30.inc"
+#include "meridian_glass_shelter.h"
 
 #include "tier0/memdbgon.h"
 
@@ -19,6 +20,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0=compute to scratch, 1=write normals, 2=darken albedo, 3=inspect" )
 		SHADER_PARAM( SCRATCHTEX, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_scene", "scratch RT" )
+		MERIDIAN_GLASS_PARAMS
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -59,6 +61,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 				pShaderShadow->EnableAlphaWrites( true );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, false );
+				MERIDIAN_GLASS_SHADOW_STATE();
 				pShaderShadow->EnableTexture( SHADER_SAMPLER2, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER2, false );
 				pShaderShadow->EnableTexture( SHADER_SAMPLER3, true );
@@ -116,6 +119,7 @@ BEGIN_VS_SHADER( WEATHER_WET_GBUF, "" )
 
 				BindTexture( SHADER_SAMPLER0, GetDeferredExt()->GetTexture_Normals() );
 				BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+				MERIDIAN_GLASS_BIND();
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Material() );
 
 				if ( GetDeferredExt()->GetTexture_RainMap() )

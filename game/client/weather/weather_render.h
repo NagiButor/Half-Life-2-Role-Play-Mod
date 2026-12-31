@@ -37,12 +37,18 @@ int GetWeatherRainMapResolution();
 // quality (driven by the graphics settings)
 int WeatherRender_GetCloudQuality();	// 0 off .. 3 high
 int WeatherRender_GetSunShaftQuality();	// 0 off .. 3 high
+// Top surfaces of world and inline model window brushes, in model space.
+void WeatherRender_ClearGlassShelters();
+void WeatherRender_AddGlassShelter( int model, const Vector &a, const Vector &b, const Vector &c );
+
 bool WeatherRender_UseParticleRain();
+float WeatherRender_ParticleRainScale();
 void WeatherRender_RelightSmoke( const Vector &pos, Vector &color );
 float WeatherRender_TunnelGlow();
 void WeatherRender_SetBrushPlateLighting( bool entities );
 bool WeatherRender_WantsRain();
 bool WeatherRender_WantsRainMap();
+bool WeatherRender_NeedsDropScene();
 // illuminance of the light the sky LUT is built for (untinted sun, or the moon at night)
 float WeatherRender_GetSkyLightIlluminance();
 

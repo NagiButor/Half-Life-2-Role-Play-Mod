@@ -14,6 +14,7 @@ meridian_smokecard_ps30.fxc
 meridian_dual_vs30.fxc
 meridian_dual_ps30.fxc
 meridian_particle_air_ps30.fxc
+meridian_raindrop_ps30.fxc
 
 deferred_eyes_composite_ps30.fxc
 deferred_teeth_composite_ps30.fxc
