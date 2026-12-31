@@ -8961,10 +8961,13 @@ void CDeferredViewRender::RenderView( const CViewSetup &view, int nClearFlags, i
 			nextReport = gpGlobals->realtime + 1.0f;
 			ITexture *history = GetDefRT_TAAHist( 0 );
 			ITexture *spec = GetDefRT_Specular();
-			Msg( "[aa] requested=%d active=%d frame=%dx%d history=%dx%d depth=%d motion16=%d\n",
+			const bool material16 = spec && spec->GetImageFormat() == IMAGE_FORMAT_RGBA16161616;
+			// HDR wall tint also uses these bits when object motion is off.
+			const bool motion16 = bTAARan && material16 && DeferredObjectMotion_IsActive();
+			Msg( "[aa] requested=%d active=%d frame=%dx%d history=%dx%d depth=%d motion16=%d material16=%d\n",
 				r_deferred_aa.GetInt(), s_nResolvedAA, worldView.width, worldView.height,
 				history ? history->GetActualWidth() : 0, history ? history->GetActualHeight() : 0,
-				GetDefRT_TAADepthPrev() ? 1 : 0, spec && spec->GetImageFormat() == IMAGE_FORMAT_RGBA16161616 ? 1 : 0 );
+				GetDefRT_TAADepthPrev() ? 1 : 0, motion16 ? 1 : 0, material16 ? 1 : 0 );
 			Msg( "[aa-cache] hist=%d%d depth=%d smaa=%d%d\n",
 				materials->IsTextureLoaded( "_rt_hl2rpm_taa_hist0" ), materials->IsTextureLoaded( "_rt_hl2rpm_taa_hist1" ),
 				materials->IsTextureLoaded( "_rt_hl2rpm_taa_depth_prev" ), materials->IsTextureLoaded( "_rt_hl2rpm_smaa_edges" ),

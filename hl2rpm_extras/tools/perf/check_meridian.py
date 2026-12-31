@@ -1276,7 +1276,7 @@ def verify_flood(m):
 
 
 def aa_layout(mode, scale, hdr, motion, upsample, width, height):
-    """Actual input, history, extra depth and motion storage in this mode."""
+    """Input, history, extra depth and use of the object vector channel."""
     temporal = mode >= 3
     frame = (int(width * scale + .5) & ~1, int(height * scale + .5) & ~1)
     history = (width, height) if hdr and upsample else frame
@@ -1291,6 +1291,11 @@ def verify_aa_cache(block, tag, mode, hdr):
     expected = ("11" if mode >= 3 else "00", str(int(mode >= 3 and not hdr)),
                 "11" if mode == 2 else "00")
     require(readings[-1] == expected, f"{tag} expected AA textures {expected}, got {readings[-1]}")
+    # Older captures only recorded motion16. On the mixed-MRT 960M
+    # fixture HDR retains material precision independently of that switch.
+    if "material16=" in block:
+        wide = re.findall(r"^\[aa\] .*? material16=([01])\s*$", block, re.M)
+        require(wide and int(wide[-1]) == int(bool(hdr)), f"{tag} wrong HDR material precision")
 
 
 def measure_aa_modes(images, log, route, width, height):

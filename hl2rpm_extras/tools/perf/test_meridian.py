@@ -751,6 +751,19 @@ class AtmosphereChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_aa_cache(log, "retained", mode, 1)
 
+    def test_hdr_wall_tint_does_not_depend_on_object_motion(self):
+        from check_meridian import verify_aa_cache
+        for mode, hist, smaa in ((0, "00", "00"), (2, "00", "11"), (4, "11", "00")):
+            block = (f"[aa] requested={mode} active={mode} motion16=0 material16=1\n"
+                     f"[aa-cache] hist={hist} depth=0 smaa={smaa}")
+            verify_aa_cache(block, "wide", mode, 1)
+            with self.assertRaises(ValueError):
+                verify_aa_cache(block.replace("material16=1", "material16=0"), "narrow", mode, 1)
+        ldr = "[aa] active=3 motion16=0 material16=0\n[aa-cache] hist=11 depth=1 smaa=00"
+        verify_aa_cache(ldr, "ldr", 3, 0)
+        with self.assertRaises(ValueError):
+            verify_aa_cache(ldr.replace("material16=0", "material16=1"), "ldr16", 3, 0)
+
     def test_temporal_history_tracks_the_actual_mode(self):
         from check_meridian import aa_layout
         for mode in (0, 1, 2):

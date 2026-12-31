@@ -756,7 +756,7 @@ const ImageFormat fmt_gbuffer0 =
 			MATERIAL_RT_DEPTH_NONE,
 			gbufferFlags ) );
 		if ( wideMaterials && g_tex_Specular.IsValid() )
-			Msg( "[taa] material motion format %d (requested %d)\n", (int)g_tex_Specular->GetImageFormat(), (int)fmt_gbuffer3 );
+			Msg( "[deferred] HDR material format %d (requested %d)\n", (int)g_tex_Specular->GetImageFormat(), (int)fmt_gbuffer3 );
 	}
 #endif
 	g_bScreenRTsHDR = g_bHDRScene;
