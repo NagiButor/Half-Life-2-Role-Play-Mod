@@ -1155,6 +1155,10 @@ void C_BaseEntity::Clear( void )
 	model = NULL;
 	m_vecAbsOrigin.Init();
 	m_angAbsRotation.Init();
+	// Clear resets the transform-dirty flag below. An unparented
+	// brush at (0,0,0) may never receive a different origin or
+	// rotation, so its cached local axes must already span the world.
+	SetIdentityMatrix( m_rgflCoordinateFrame );
 	m_vecVelocity.Init();
 	ClearFlags();
 	m_vecViewOffset.Init();
