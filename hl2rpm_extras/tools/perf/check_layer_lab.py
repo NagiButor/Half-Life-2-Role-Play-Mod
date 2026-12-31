@@ -11,7 +11,8 @@ from pathlib import Path
 import re
 
 import numpy as np
-from PIL import Image
+
+from meridian_fixture import read_fixture
 
 TOUR = Path(__file__).with_name("meridian_layers.txt")
 STEPS = tuple(re.findall(r"\becho BENCH_(\w+)", TOUR.read_text(encoding="utf-8")))
@@ -25,29 +26,7 @@ REGIONS = {
 
 
 def load(root):
-    root = root.resolve()
-    if not (root / "summary.json").exists():
-        reports = list(root.glob("*/summary.json"))
-        if len(reports) != 1:
-            raise ValueError("Point to a single meridian.py run")
-        root = reports[0].parent
-    info = json.loads((root / "summary.json").read_text(encoding="utf-8"))
-    if (info.get("map") != "rpm_lab_layers" or info.get("fov_desired") != 90
-            or info.get("mode") != "960m" or info.get("backbuffer") != [1280, 720]
-            or info.get("frame") != [960, 540]
-            or tuple(s["label"] for s in info["steps"]) != STEPS
-            or len(info["images"]) != len(STEPS) or len(set(info["images"])) != len(STEPS)):
-        raise ValueError("Expected a 1280 x 720 960m meridian_layers run at FOV 90")
-    views = {}
-    for name, path in zip(STEPS, info["images"]):
-        image = (root / path.replace("\\", "/")).resolve()
-        if not image.is_relative_to(root):
-            raise ValueError("Image outside the run")
-        with Image.open(image) as src:
-            if src.size != (1280, 720):
-                raise ValueError("Unexpected capture dimensions")
-            views[name] = np.asarray(src.convert("L"), dtype=np.float32)
-    return views
+    return read_fixture(root, "rpm_lab_layers", STEPS)
 
 
 def sample(view, region):

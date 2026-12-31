@@ -1,0 +1,14 @@
+# rpm_lab_heat. Set --seconds 5 so all three-second jets clear before the reference shots.
+|sv_cheats 1; cl_drawhud 0; cl_showfps 0; r_drawviewmodel 0; mat_vsync 0; fps_max 75; jpeg_quality 100; noclip; god; sv_timecycle_set_speed 0; sv_timecycle_set_time 13; sv_weather_auto 0; sv_weather fog 0; r_weather_rain 0; r_weather_cloud_wind_scale 0; cl_weather_cloud_phase 0 0 0; r_weather_fog 0; r_deferred_map_fog 0; r_weather_fog_fused 0; r_deferred_skybox_sunshadow 0; setpos 0 0 512; setang 0 0 0
+shot|setpos 0 0 512;setang 0 0 0;r_deferred_material_export;getpos;echo BENCH_far
+shot|setpos 0 0 512;setang 0 180 0;getpos;echo BENCH_near
+shot|setpos 0 0 512;setang 0 180 0;getpos;echo BENCH_repeat
+shot|setpos 0 0 512;setang 0 180 0;ent_fire test_* TurnOff;echo BENCH_dry
+shot|setpos 0 0 512;setang 0 0 0;getpos;echo BENCH_faroff
+shot|setpos 0 0 512;setang 0 0 0;r_weather_fog 1;echo BENCH_mistbase
+shot|setpos 0 0 512;setang 0 0 0;ent_fire test_* TurnOn;echo BENCH_mist
+shot|setpos 0 0 512;setang 0 180 0;getpos;echo BENCH_mistnear
+shot|setpos 0 0 512;setang 0 180 0;sv_timecycle_set_time 23;sv_weather clear 0;echo BENCH_nightnear
+shot|setpos 0 0 512;setang 0 0 0;getpos;echo BENCH_night
+shot|setpos 0 0 512;setang 0 0 0;ent_fire test_* TurnOff;echo BENCH_nightoff
+shot|setpos 0 0 512;setang 0 180 0;getpos;echo BENCH_nightdry

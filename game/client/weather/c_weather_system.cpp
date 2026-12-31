@@ -773,11 +773,13 @@ void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light )
 }
 
 void CWeatherPlumeRamp::Update( const Vector &origin, const Vector &path, const Vector &tint,
-	float dt, int entity, bool emissive, bool diffuse )
+	float dt, int entity, Lighting mode )
 {
+	const bool emissive = mode == PLUME_EMISSIVE;
+	const bool diffuse = mode == PLUME_STEAM || mode == PLUME_SPHERE;
 	const bool stationary = m_bReady && VectorsAreEqual( origin, m_Origin, 0.1f )
 		&& VectorsAreEqual( path, m_Path, 0.1f ) && tint == m_Tint
-		&& m_bEmissive == emissive && m_bDiffuse == diffuse;
+		&& m_Lighting == mode;
 	const bool updateSun = !emissive && diffuse && DeferredMapUsesLightmaps();
 	const float now = gpGlobals->curtime;
 	if ( !stationary || ( updateSun && ( now >= m_flNextSample || now < m_flNextSample - 0.25f ) ) )
@@ -786,8 +788,7 @@ void CWeatherPlumeRamp::Update( const Vector &origin, const Vector &path, const 
 		m_Origin = origin;
 		m_Path = path;
 		m_Tint = tint;
-		m_bEmissive = emissive;
-		m_bDiffuse = diffuse;
+		m_Lighting = mode;
 		// Spread the visibility traces of neighbouring emitters across ticks.
 		m_flNextSample = now + 0.18f + ( entity & 7 ) * 0.009f;
 		for ( int i = 0; i < COUNT; ++i )
@@ -805,6 +806,21 @@ void CWeatherPlumeRamp::Update( const Vector &origin, const Vector &path, const 
 			{
 				if ( updateSun )
 					DeferredUpdatePlumeLight( point, light );
+				// ParticleSphere uses rendercolor as the ambient colour of
+				// a scattering medium. A single dark, orange BSP sample must
+				// not tint a pale authored plume twice. Recover its ambient
+				// colour under a fixed lamp. No light means no fill, and
+				// the air in open shade still follows the current sun.
+				float fixed;
+				if ( mode == PLUME_SPHERE && DeferredBakedParticleCoverage( point, fixed ) && fixed > 0 )
+				{
+					const float key = Max( 0.0f, Max( light.x, Max( light.y, light.z ) ) );
+					// Half fill at middle grey. The stacks were authored for
+					// gamma-space blending. A low-alpha stack against near-black
+					// walls has much higher contrast in the linear target.
+					const float fill = fixed * ( key / ( key + 0.18f ) ) * Max( 1.0f - key, 0.0f );
+					light += Vector( fill, fill, fill );
+				}
 				// Preserve the stock peak normalization, but keep incident
 				// irradiance separate from the artist's display-space tint.
 				const Vector colored = light * tint;
@@ -834,9 +850,9 @@ Vector CWeatherPlumeRamp::Color( float life, const Vector &pos ) const
 	const float t = clamp( life, 0.0f, 1.0f ) * ( COUNT - 1 );
 	const int i = Min( (int)t, COUNT - 2 );
 	Vector result = Lerp( t - i, m_Color[i], m_Color[i+1] );
-	if ( !m_bEmissive )
+	if ( m_Lighting != PLUME_EMISSIVE )
 	{
-		if ( m_bDiffuse )
+		if ( m_Lighting == PLUME_STEAM || m_Lighting == PLUME_SPHERE )
 			WeatherPrecip_RelightParticle( pos, result );
 		result *= m_Tint;
 	}

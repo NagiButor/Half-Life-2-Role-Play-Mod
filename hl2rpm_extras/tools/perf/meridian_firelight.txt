@@ -1,0 +1,24 @@
+# d3_c17_06a. Allow smoke to clear before sampling the background.
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 75;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 23;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;setpos 2876 4575 -358;setang 2 182 0
+shot|setpos 2876 4575 -358;setang 2 182 0;r_deferred_material_export;cl_weather_particle_light 2728 4568 -290;getpos;echo BENCH_warm
+shot|setpos 2876 4575 -358;setang 2 182 0;getpos;echo BENCH_main
+shot|setpos 2788 4294 -352;setang 3 190 0;getpos;echo BENCH_pipe
+shot|setpos 2912 5812 -354;setang 5 55 0;getpos;echo BENCH_lip
+shot|setpos 2788 4294 -352;setang 3 190 0;ent_fire env_smokestack TurnOff;getpos;echo BENCH_coast
+shot|setpos 2876 4575 -358;setang 2 182 0;getpos;echo BENCH_fade
+shot|setpos 2876 4575 -358;setang 2 182 0;getpos;echo BENCH_mainoff
+shot|setpos 2788 4294 -352;setang 3 190 0;getpos;echo BENCH_pipeoff
+shot|setpos 2912 5812 -354;setang 5 55 0;getpos;echo BENCH_lipoff
+shot|setpos 2876 4575 -358;setang 2 182 0;ent_fire env_smokestack TurnOn;getpos;echo BENCH_start
+shot|setpos 2876 4575 -358;setang 2 182 0;getpos;echo BENCH_again
+shot|setpos 2840 4290 -348;setang 1 90 0;r_deferred_firelights_debug 1;getpos;echo BENCH_hallwarm
+shot|setpos 2840 4290 -348;setang 1 90 0;r_deferred_firelights_debug 0;sv_timecycle_set_time 13;getpos;echo BENCH_dayhall
+shot|setpos 2879 4570 -348;setang 6 179 0;getpos;echo BENCH_dayside
+shot|setpos 2788 4990 -348;setang 6 -70 0;getpos;echo BENCH_dayshade
+shot|setpos 2884 5714 -348;setang 6 65 0;getpos;echo BENCH_daylip
+shot|setpos 2788 4990 -348;setang 6 -70 0;sv_timecycle_set_time 23;getpos;echo BENCH_nightshade
+shot|setpos 2840 4290 -348;setang 1 90 0;getpos;echo BENCH_nighthall
+shot|setpos 2840 4290 -348;setang 0 64 0;getpos;echo BENCH_facing
+shot|setpos 2840 4290 -348;setang 4 126 0;getpos;echo BENCH_oblique
+shot|setpos 2840 4290 -348;setang 1 90 0;getpos;echo BENCH_hallback
+shot|setpos 2840 4290 -348;setang 1 90 0;r_deferred_firelights 0;getpos;echo BENCH_hallnofire

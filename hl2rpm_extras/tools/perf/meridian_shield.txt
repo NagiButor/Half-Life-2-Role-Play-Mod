@@ -1,0 +1,23 @@
+# d2_coast_05. Each block includes a disabled and a re-enabled wall.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 75;jpeg_quality 100;god;notarget;noclip;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;rope_wind_dist 0;r_drawropes 1;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;r_weather_fog 1;r_weather_rain 0;setpos -4848 -1518 1088;setang -5 90 0
+shot|setpos -4848 -1518 1088;setang -5 90 0;r_deferred_material_export;getpos;echo BENCH_daymain
+shot|setpos -4848 -1334 1088;setang -4 90 0;getpos;echo BENCH_daynear
+shot|setpos -4848 -1012 1088;setang -5 -90 0;getpos;echo BENCH_dayreverse
+shot|setpos -4848 -1964 1088;setang -3 90 0;getpos;echo BENCH_dayaway
+shot|setpos -4568 -1402 1088;setang -9 144 0;getpos;echo BENCH_dayedge
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Disable;echo BENCH_dayoff
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Enable;echo BENCH_dayagain
+shot|setpos -4848 -1518 1088;setang -5 90 0;sv_weather fog 0;getpos;echo BENCH_fogmain
+shot|setpos -4848 -1334 1088;setang -4 90 0;getpos;echo BENCH_fognear
+shot|setpos -4848 -1012 1088;setang -5 -90 0;getpos;echo BENCH_fogreverse
+shot|setpos -4848 -1964 1088;setang -3 90 0;getpos;echo BENCH_fogaway
+shot|setpos -4568 -1402 1088;setang -9 144 0;getpos;echo BENCH_fogedge
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Disable;echo BENCH_fogoff
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Enable;echo BENCH_fogagain
+shot|setpos -4848 -1518 1088;setang -5 90 0;sv_timecycle_set_time 23;sv_weather clear 0;getpos;echo BENCH_nightmain
+shot|setpos -4848 -1334 1088;setang -4 90 0;getpos;echo BENCH_nightnear
+shot|setpos -4848 -1012 1088;setang -5 -90 0;getpos;echo BENCH_nightreverse
+shot|setpos -4848 -1964 1088;setang -3 90 0;getpos;echo BENCH_nightaway
+shot|setpos -4568 -1402 1088;setang -9 144 0;getpos;echo BENCH_nightedge
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Disable;echo BENCH_nightoff
+shot|setpos -4848 -1518 1088;setang -5 90 0;ent_fire brush_combineshieldwall1 Enable;echo BENCH_nightagain

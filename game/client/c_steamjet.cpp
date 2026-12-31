@@ -43,8 +43,8 @@ public:
 		float			m_flRollDelta;
 		float			m_Lifetime;
 		float			m_DieTime;
-		unsigned char	m_uchStartSize;
-		unsigned char	m_uchEndSize;
+		float			m_flStartSize;
+		float			m_flEndSize;
 	};
 
 	int IsEmissive( void ) { return ( m_spawnflags & SF_EMISSIVE ); }
@@ -317,8 +317,8 @@ void C_SteamJet::Update(float fTimeDelta)
 						pParticle->m_Lifetime	= 0;
 						pParticle->m_DieTime	= m_Lifetime;
 
-						pParticle->m_uchStartSize	= m_StartSize;
-						pParticle->m_uchEndSize		= m_EndSize;
+						pParticle->m_flStartSize = Max( 0.0f, m_StartSize );
+						pParticle->m_flEndSize = Max( 0.0f, m_EndSize );
 
 						pParticle->m_flRoll = random->RandomFloat( 0, 360 );
 						pParticle->m_flRollDelta = random->RandomFloat( -m_flRollSpeed, m_flRollSpeed );
@@ -333,10 +333,10 @@ void C_SteamJet::Update(float fTimeDelta)
 }
 
 
-// Render a quad on the screen where you pass in color and size.
-// Normal is random and "flutters"
-inline void RenderParticle_ColorSizePerturbNormal(
-	ParticleDraw* pDraw,									
+// The fisheye normal map drives refraction. These quads are in eye space.
+// Leave their geometry deterministic across passes and paused frames.
+static inline void RenderHeatParticle(
+	ParticleDraw *pDraw,
 	const Vector &pos,
 	const Vector &color,
 	const float alpha,
@@ -357,10 +357,8 @@ inline void RenderParticle_ColorSizePerturbNormal(
 	ubColor[2] = (unsigned char)RoundFloatToInt( color.z * 254.9f );
 	ubColor[3] = (unsigned char)RoundFloatToInt( alpha * 254.9f );
 
-	Vector vNorm;
-	
-	vNorm.Random( -1.0f, 1.0f );
-	
+	const Vector vNorm( 0, 0, 1 );
+
 	// Add the 4 corner vertices.
 	pBuilder->Position3f( pos.x-size, pos.y-size, pos.z );
 	pBuilder->Color4ubv( ubColor );
@@ -398,23 +396,26 @@ void C_SteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 		TransformParticle(m_pParticleMgr->GetModelView(), pParticle->m_Pos, tPos);
 		float sortKey = tPos.z;
 
-		float lifetimeT = pParticle->m_Lifetime / (pParticle->m_DieTime + 0.001);
+		// A jet lives JetLength / Speed seconds. Extrapolating in seconds
+		// inverted shrinking quads and escaped the emitter's culling bounds.
+		const float lifetimeT = clamp( pParticle->m_Lifetime / pParticle->m_DieTime, 0.0f, 1.0f );
+		const float size = Lerp( lifetimeT, pParticle->m_flStartSize, pParticle->m_flEndSize );
 		Vector vRampColor = m_Lighting.Color( lifetimeT, pParticle->m_Pos );
 
 		vRampColor[0] = MIN( 1.0f, vRampColor[0] );
 		vRampColor[1] = MIN( 1.0f, vRampColor[1] );
 		vRampColor[2] = MIN( 1.0f, vRampColor[2] );
 
-		float sinLifetime = sin(pParticle->m_Lifetime * 3.14159f / pParticle->m_DieTime);
+		const float sinLifetime = sinf( lifetimeT * M_PI_F );
 
 		if ( m_nType == STEAM_HEATWAVE )
 		{
-			RenderParticle_ColorSizePerturbNormal(
+			RenderHeatParticle(
 				pIterator->GetParticleDraw(),
 				tPos,
 				vRampColor,
 				sinLifetime * (m_clrRender->a/255.0f),
-				FLerp(m_StartSize, m_EndSize, pParticle->m_Lifetime));
+				size );
 		}
 		else
 		{
@@ -423,7 +424,7 @@ void C_SteamJet::RenderParticles( CParticleRenderIterator *pIterator )
 				tPos,
 				vRampColor,
 				sinLifetime * (m_clrRender->a/255.0f),
-				FLerp(pParticle->m_uchStartSize, pParticle->m_uchEndSize, pParticle->m_Lifetime),
+				size,
 				pParticle->m_flRoll );
 		}
 
@@ -468,7 +469,8 @@ void C_SteamJet::UpdateLightingRamp( float dt )
 	const Vector axis = m_bFaceLeft ? -right : forward;
 	const Vector tint( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
 	m_Lighting.Update( GetAbsOrigin(), axis * ( m_Speed * m_Lifetime ), tint,
-		dt, entindex(), IsEmissive(), m_nType == STEAM_NORMAL );
+		dt, entindex(), IsEmissive() ? CWeatherPlumeRamp::PLUME_EMISSIVE :
+		m_nType == STEAM_NORMAL ? CWeatherPlumeRamp::PLUME_STEAM : CWeatherPlumeRamp::PLUME_LEGACY );
 }
 
 

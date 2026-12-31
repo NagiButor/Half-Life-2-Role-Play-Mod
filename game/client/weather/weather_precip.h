@@ -72,14 +72,16 @@ void WeatherPrecip_RelightParticle( const Vector &vecPos, Vector &light );
 class CWeatherPlumeRamp
 {
 public:
-	CWeatherPlumeRamp() : m_bReady( false ), m_flNextSample( 0.0f ) {}
+	enum Lighting { PLUME_STEAM, PLUME_SPHERE, PLUME_EMISSIVE, PLUME_LEGACY };
+	CWeatherPlumeRamp() : m_bReady( false ), m_Lighting( PLUME_STEAM ), m_flNextSample( 0.0f ) {}
 	void Update( const Vector &origin, const Vector &path, const Vector &tint, float dt, int entity,
-		bool emissive = false, bool diffuse = true );
+		Lighting mode );
 	Vector Color( float life, const Vector &pos ) const;
 
 private:
 	enum { COUNT = 5 };
-	bool m_bReady, m_bEmissive, m_bDiffuse;
+	bool m_bReady;
+	Lighting m_Lighting;
 	float m_flNextSample;
 	Vector m_Origin, m_Path, m_Tint;
 	Vector m_Bake[COUNT], m_Target[COUNT], m_Color[COUNT];

@@ -410,7 +410,7 @@ void C_SmokeStack::QueueLightParametersInRenderer( float dt )
 		path += m_vWind * ( m_JetLength / m_Speed );
 #endif
 		const Vector tint( m_clrRender->r / 255.0f, m_clrRender->g / 255.0f, m_clrRender->b / 255.0f );
-		m_Lighting.Update( GetAbsOrigin(), path, tint, dt, entindex() );
+		m_Lighting.Update( GetAbsOrigin(), path, tint, dt, entindex(), CWeatherPlumeRamp::PLUME_SPHERE );
 	}
 	else
 	{

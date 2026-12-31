@@ -48,6 +48,21 @@ python "$perf/check_layer_lab.py" "$run/layers"
 
 Кадры `pcfoff`, `pcf`, `pcfnight`, `clear`, `wet` предназначены для осмотра. Числовая проверка двух рядов не покрывает все варианты материалов из PCF. Сверяйте фактически загруженные шейдеры в `hl2rpm/logs/meridian/separate.tsv`. Дополнительно выполните [проверку камер неба](meridian-atmosphere.md).
 
+## Размер струй и пределы рефракции
+
+```powershell
+python "$perf/make_heat_lab.py" "$run/maps"
+& "$perf/compile_fixture.ps1" -Sdk $sdk -Game $mod -Vmf "$run/maps/rpm_lab_heat.vmf"
+python "$perf/meridian.py" rpm_lab_heat --mode 960m --stage $stage --mod $mod --sdk $sdk --seconds 5 --width 1280 --height 720 --fov 90 --out "$run/heat" --bsp "$run/maps/rpm_lab_heat.bsp" --tour "$perf/meridian_heat.txt"
+python "$perf/check_heat_lab.py" "$run/heat"
+python "$perf/meridian.py" d3_c17_06a @opts --fov 90 --out "$run/fire" --tour "$perf/meridian_firelight.txt"
+python "$perf/meridian.py" d2_coast_05 @opts --fov 90 --out "$run/shield" --tour "$perf/meridian_shield.txt"
+```
+
+Две первые струи на каждом ряду искажают полосатый фон. Слева струя расширяется, рядом сужается. Справа повторяется та же пара с обычным паром. Частица живёт три секунды. Пауза перед съёмкой фона должна быть длиннее. Сравниваются видимость эффекта, область за геометрическим пределом размера частицы, перекрытие передней рейкой и изменение контраста с туманом. При другом разрешении или FOV числовая проверка откажется читать кадры.
+
+В тоннеле `d3_c17_06a` сравните потолок у огня, силуэт колеса и дым до и после остановки источников. На `d2_coast_05` следите за границей щита у рамы и сигналом сбоку днём, ночью и в тумане. Проверяйте слои и при движении. Снимки с отключённым эффектом нужны для вычитания фона.
+
 ## Какие проходы проверять вместе
 
 Включайте и выключайте один эффект на том же ракурсе, сохраняя небо, время и экспозицию. Пары кадров не заменяют проход в движении.
