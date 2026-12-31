@@ -239,6 +239,8 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 			pShaderShadow->EnableAlphaWrites( true );
 			pShaderShadow->EnableSRGBWrite( false );
 
+			if ( iPass == 0 )
+				DefaultFog(); // Same dest-alpha range as LIGHTING_GLOBAL.
 			const int nSamplers = ( iPass == 0 ) ? 6 : 1;
 			for ( int i = 0; i < nSamplers; i++ )
 			{
@@ -335,6 +337,15 @@ BEGIN_VS_SHADER( HL2RPM_TAA, "" )
 					floorf( 1.0f / taa.vecParams1.x + 0.5f ), floorf( 1.0f / taa.vecParams1.y + 0.5f ),
 					floorf( 1.0f / taa.matCurW2S[2][0] + 0.5f ), floorf( 1.0f / taa.matCurW2S[2][1] + 0.5f ) };
 				pShaderAPI->SetPixelShaderConstant( 13, size, 1, true );
+				if ( alphaDepth )
+				{
+					const float nearZ = GetDeferredExt()->GetZDistNear();
+					const float farZ = Max( GetDeferredExt()->GetZDistFar(), nearZ + 1.0f );
+					const float projection[4] = { farZ / ( farZ - nearZ ), nearZ, 0, 0 };
+					pShaderAPI->SetPixelShaderConstant( 15, projection, 1, true );
+					// c12 contains the TAA sampling grid. Keep standard fog constants separate.
+					pShaderAPI->SetPixelShaderFogParams( 16 );
+				}
 				if ( compact && reproject == 0 )
 				{
 					const Vector lo = pShaderAPI->GetVectorRenderingParameter( VECTOR_RENDERPARM_MOTION_MIN );

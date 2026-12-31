@@ -1,0 +1,14 @@
+# ep2_outland_07 at 90 degrees. Disposable QA instance only, removes smokevolume_start for the last shots.
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 75;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 23;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;sv_timecycle_set_time 13;sv_weather partlycloudy 0;sv_timecycle_set_time 13;setpos -3055 -12267 615;setang -5 165 0;r_deferred_aa 4
+shot|setpos -3055 -12267 615;setang -5 165 0;r_deferred_material_export;getpos;echo BENCH_field
+shot|setpos -3055 -12267 615;setang -5 165 0;r_deferred_taa_debug 5;getpos;echo BENCH_haze
+shot|setpos -3055 -12267 615;setang -5 165 0;r_weather_fog 0;r_weather_sunshafts 0;getpos;echo BENCH_gauge
+shot|setpos -3055 -12267 615;setang -5 -120 0;r_deferred_taa_debug 5;getpos;echo BENCH_trunk
+shot|setpos -5954 -12984 490;setang -5 -164 0;r_deferred_taa_debug 5;getpos;echo BENCH_farm
+shot|setpos -3055 -12267 615;setang -5 165 0;r_weather_fog 1;r_weather_sunshafts 1;getpos;echo BENCH_inside
+shot|setpos -3055 -12267 615;setang -5 165 0;ent_fire smokevolume_start Kill;getpos;echo BENCH_off
+shot|setpos -3055 -12267 615;setang -5 -120 0;r_deferred_taa_debug 5;getpos;echo BENCH_barbs
+shot|setpos -3055 -12267 615;setang -5 165 0;r_deferred_taa_debug 0;getpos;echo BENCH_clean
+shot|setpos -3055 -12267 615;setang -5 165 0;sv_weather rain 0; r_deferred_taa_debug 5;getpos;echo BENCH_photo
+shot|setpos -3055 -12267 615;setang -5 -120 0;sv_weather clear 0;sv_timecycle_set_time 22; r_deferred_taa_debug 5;getpos;echo BENCH_night
+shot|setpos -3055 -12267 615;setang -5 -120 0;sv_timecycle_set_time 13; r_deferred_taa_debug 0;getpos;echo BENCH_level

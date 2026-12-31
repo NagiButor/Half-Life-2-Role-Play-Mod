@@ -53,6 +53,7 @@ const float4 g_vecPrevCamFwd     : register( c10 ); // xyz = previous camera uni
 const float4 g_vecTAAParams0     : register( c11 ); // x = static alpha, y = variance gamma, z = historyValid, w = isHDR
 const float4 g_vecTAAParams1     : register( c12 ); // xy = 1/w, 1/h, z = disocclusion rel tol, w = debug mode
 
+const float2 g_DepthProject : register( c15 ); // zFar / (zFar - zNear), zNear
 const float4 g_vecMotionBounds : register( c14 ); // min.xy, max.xy in scene UV
 const float4 g_vecFrameSize : register( c13 ); // scene pixels.xy, history pixels.zw
 
@@ -247,15 +248,26 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float3 dRayDx = ddx( In.vecWorldRay );
 	const float3 dRayDy = ddy( In.vecWorldRay );
 
-	const float3 curM_lin = SanitizeColor( tex2Dlod( sScene, float4( uv, 0.0f, 0.0f ) ).rgb );
-
+	const float4 scene = tex2Dlod( sScene, float4( uv, 0.0f, 0.0f ) );
+	const float3 curM_lin = SanitizeColor( scene.rgb );
 	const float dC = tex2Dlod( sDepth, float4( uv, 0.0f, 0.0f ) ).x;
-#if DEPTH_ALPHA
+#if !DEPTH_ALPHA
+	const float reactive = 0.0f;
+	const float coverage = 0.0f;
+	const float depthOut = 1.0f;
+#else
+	// Reconstruct the original scene alpha from the opaque depth at
+	// this exact tap. The sky was cleared to one. The viewmodel has a
+	// separate depth encoding and never inherits a smoke response.
+	float original = saturate( SoftParticleDepth( ( dC - g_DepthProject.y ) * g_DepthProject.x ) );
+	original = dC < 0.1f ? 1.0f : original;
+	// Alpha has lost the accumulated particle weights. Ignore
+	// half float rounding and diffuse mist before reducing history.
+	const float coverage = saturate( original - scene.a );
+	const float reactive = saturate( ( coverage - 0.014f ) * 36.0f );
 	// A scaled sky camera can put a surface beyond FP16's finite
 	// depth range. Represent those rays as sky on the first frame too.
 	float depthOut = dC < 65504.0f ? dC : 0.0f;
-#else
-	const float depthOut = 1.0f;
 #endif
 
 	// First frame / teleport / RT reset: seed history cleanly with current frame
@@ -433,6 +445,8 @@ float4 main( const PS_INPUT In ) : COLOR
 	// at every resolution, and reject rays leaving the previous viewport.
 	const bool bInBounds = bProjValid && all( historyUV >= 0.0f ) && all( historyUV <= 1.0f );
 
+	[branch] if ( g_vecTAAParams1.w > 4.5f )
+		return float4( reactive, coverage, 0, depthOut );
 	[branch] if ( g_vecTAAParams1.w > 3.5f )
 		return float4( moving && inMotionBounds ? 1.0f : 0.0f, inMotionBounds ? 0.5f : 0.0f,
 			moving && !inMotionBounds ? 0.35f : 0.0f, depthOut );
@@ -648,7 +662,13 @@ float4 main( const PS_INPUT In ) : COLOR
 	}
 
 	const float motionT = saturate( speedPx * ( moving ? 0.035f : 0.14f ) );
-	const float strictT = max( motionT, disocc );
+	// Smoke has no opaque velocity of its own. A wheel, fence or
+	// window behind the plume can be stationary while the colour above
+	// it changes. Tighten only the local history bounds there.
+	// The large margin used to bridge missing wire samples should
+	// contract before a plume becomes opaque in front of a dark edge.
+	coverageEdge *= saturate( 1.0f - 3.25f * reactive );
+	const float strictT = max( max( motionT, disocc ), reactive );
 
 	// Static edges use full 3x3 AABB so 16-sample Halton supersampling builds smooth sub-pixel gradients
 	// without clipping away the silhouette blend; motion/disocclusion/viewmodel smoothly tighten to Salvi variance box!
@@ -724,6 +744,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float steady = saturate( 1.0f - speedPx * 8.0f ) * g_vecPrevCamPos.w * ( 1.0f - disocc );
 	if ( !bIsViewmodel )
 		alpha *= 1.0f - steady * ( 0.36f + 0.38f * coverageEdge );
+	alpha = max( alpha, 0.23f * reactive );
 
 #if DEPTH_ALPHA
 	if ( upsample )

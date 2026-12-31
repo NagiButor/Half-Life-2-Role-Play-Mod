@@ -177,7 +177,7 @@ static ConVar r_deferred_taa_jitter( "r_deferred_taa_jitter", "1.0", FCVAR_ARCHI
 static ConVar r_deferred_taa_disocc( "r_deferred_taa_disocc", "0.04", FCVAR_ARCHIVE,
 	"TAA relative depth mismatch threshold for disocclusion / moving-object rejection", true, 0.005f, true, 0.25f );
 static ConVar r_deferred_taa_debug( "r_deferred_taa_debug", "0", 0,
-	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask, 3 = rigid object coverage, 4 = rigid depth region (green) and motion outside (blue)", true, 0.0f, true, 4.0f );
+	"TAA debug overlay: 0 = off, 1 = motion vectors, 2 = disocclusion rejection mask, 3 = rigid object coverage, 4 = rigid depth region (green) and motion outside (blue), 5 = reactive smoke coverage", true, 0.0f, true, 5.0f );
 
 // History is indexed by network slot and guarded by handle serial, model
 // and frame. Never borrow a pose from another instance or a reflection.

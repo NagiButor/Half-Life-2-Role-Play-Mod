@@ -1,0 +1,12 @@
+# d3_c17_06a, FOV 90. Host step fixed to 1/60 s. Measure real FPS without movie recording.
+|sv_cheats 1;noclip;god;notarget;ai_disable;cl_drawhud 0;r_drawviewmodel 0;cl_showfps 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;cl_weather_tour_step 2.2;r_shadowrendertotexture 0;jpeg_quality 100;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 23;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;setpos 2876 4575 -358;setang 2 182 0;r_deferred_aa 4
+shot|host_framerate 60;setpos 2876 4575 -358;setang 2 182 0;r_deferred_taa_debug 0;echo BENCH_init0
+shot,spin|setang 2 182 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 2;startmovie mdn_smoke tga;echo BENCH_smoke
+shot|endmovie;setang 2 174 0;echo BENCH_init1
+shot,spin|setang 2 174 0;cl_weather_tour_spin_speed 9;cl_weather_tour_spin_pitch 2;startmovie mdn_drift tga;echo BENCH_drift
+shot|endmovie;setang 2 182 0;r_deferred_aa 3;echo BENCH_init2
+shot,spin|setang 2 182 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 2;startmovie mdn_fine tga;echo BENCH_fine
+shot|endmovie;setang 2 182 0;r_deferred_aa 0;echo BENCH_init3
+shot,spin|setang 2 182 0;cl_weather_tour_spin_speed 0;cl_weather_tour_spin_pitch 2;startmovie mdn_zero tga;echo BENCH_zero
+shot|endmovie;setang 2 182 0;r_deferred_aa 4;ent_fire env_smokestack TurnOff;echo BENCH_off
+shot|setang 2 182 0;echo BENCH_dry

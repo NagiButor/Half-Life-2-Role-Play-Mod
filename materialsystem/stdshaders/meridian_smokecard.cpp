@@ -2,6 +2,7 @@
 // the sheet, simulation, clipping bounds, and the four/eight UV streams.
 #include "deferred_includes.h"
 #include "meridian_surface_air.h"
+#include "meridian_particle_history.h"
 #include "cpp_shader_constant_register_map.h"
 #include "meridian_smokecard_vs30.inc"
 #include "meridian_smokecard_ps30.inc"
@@ -82,10 +83,10 @@ BEGIN_VS_SHADER( DEFERRED_SPRITECARD, "Meridian smoke sheets" )
 		SHADOW_STATE
 		{
 			pShaderShadow->EnableDepthWrites( false );
-			pShaderShadow->EnableAlphaWrites( false );
 			pShaderShadow->EnableCulling( false );
 			pShaderShadow->EnableBlending( true );
 			pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+			MarkParticleHistory( pShaderShadow, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );

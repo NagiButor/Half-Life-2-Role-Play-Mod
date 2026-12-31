@@ -18,6 +18,7 @@
 
 #include "deferred_includes.h"
 #include "meridian_surface_air.h"
+#include "meridian_particle_history.h"
 #include "cpp_shader_constant_register_map.h"
 
 #include "hl2rpm_unlitfx_vs30.inc"
@@ -132,6 +133,8 @@ BEGIN_VS_SHADER( DEFERRED_UNLIT_FX, "HL2RPM Linear-HDR 3D Unlit FX" )
 			{
 				pShaderShadow->EnableBlending( true );
 				pShaderShadow->BlendFunc( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
+				if ( params[AEROSOL]->GetIntValue() != 0 )
+					MarkParticleHistory( pShaderShadow, params[AEROSOL]->GetIntValue() == 1 );
 				FogToFogColor();
 			}
 			else
