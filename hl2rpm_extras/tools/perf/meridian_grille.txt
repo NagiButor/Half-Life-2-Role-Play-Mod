@@ -1,0 +1,28 @@
+# d1_trainstation_02, 1920x1080, 960m, FOV 90. All views at eye height.
+# "control" hides translucent world faces only for the difference mask.
+# "fogbase" disables atmospheric attenuation of late draws for comparison.
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_step 1.84;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 0;r_weather_fog 1;r_deferred_translucent_weather_fog 1;r_deferred_list_materials metalfence;r_deferred_material_export;mat_hl2rpm_baked_active;r_deferred_aa;r_hl2rpm_renderscale;setpos -3040 -2335 65;setang -7 26 0;cl_weather_precip 0;r_deferred_aa 4
+shot|setpos -3040 -2335 65;setang -7 26 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;r_drawtranslucentworld 1;r_drawropes 1;cl_weather_state;r_deferred_light_response metalfence;r_deferred_list_materials metalfence;echo BENCH_dark
+shot|setpos -2748 -2256 0;setang 0 25 0;getpos;echo BENCH_darkeye
+shot|setpos -2546 -2096 0;setang 2 11 0;r_deferred_material_here;echo BENCH_darkgate
+shot|setpos -2276 -2120 0;setang 8 28 0;r_deferred_material_here;echo BENCH_darknear
+shot|setpos -2592 -1844 0;setang 5 -3 0;getpos;echo BENCH_darkline
+shot|setpos -3040 -2335 65;setang -7 26 0;r_drawtranslucentworld 0;echo BENCH_darkcontrol
+shot|setpos -3040 -2335 65;setang -7 26 0;sv_timecycle_set_time 13;sv_weather fog 0;cl_weather_set_wetness 0 0;r_drawtranslucentworld 1;r_drawropes 1;cl_weather_state;r_deferred_light_response metalfence;r_deferred_list_materials metalfence;echo BENCH_fog
+shot|setpos -2748 -2256 0;setang 0 25 0;getpos;echo BENCH_fogeye
+shot|setpos -2546 -2096 0;setang 2 11 0;r_deferred_material_here;echo BENCH_foggate
+shot|setpos -2276 -2120 0;setang 8 28 0;r_deferred_material_here;echo BENCH_fognear
+shot|setpos -2592 -1844 0;setang 5 -3 0;getpos;echo BENCH_fogline
+shot|setpos -3040 -2335 65;setang -7 26 0;r_drawtranslucentworld 0;echo BENCH_fogcontrol
+shot|setpos -3040 -2335 65;setang -7 26 0;sv_timecycle_set_time 13;sv_weather clear 0;cl_weather_set_wetness 0 0;r_drawtranslucentworld 1;r_drawropes 1;cl_weather_state;r_deferred_light_response metalfence;r_deferred_list_materials metalfence;echo BENCH_clear
+shot|setpos -2748 -2256 0;setang 0 25 0;getpos;echo BENCH_cleareye
+shot|setpos -2546 -2096 0;setang 2 11 0;r_deferred_material_here;echo BENCH_cleargate
+shot|setpos -2276 -2120 0;setang 8 28 0;r_deferred_material_here;echo BENCH_clearnear
+shot|setpos -2592 -1844 0;setang 5 -3 0;getpos;echo BENCH_clearline
+shot|setpos -3040 -2335 65;setang -7 26 0;r_drawtranslucentworld 0;echo BENCH_clearcontrol
+shot|setpos -3040 -2335 65;setang -7 26 0;r_drawtranslucentworld 1;sv_weather fog 0;r_deferred_translucent_weather_fog 0;echo BENCH_fogbase
+shot|setpos -3040 -2335 65;setang -7 26 0;r_deferred_translucent_weather_fog 1;echo BENCH_fogmain
+shot|setpos -3040 -2335 65;setang -7 26 0;r_drawropes 0;echo BENCH_norope
+shot|setpos -2748 -2256 0;setang 0 25 0;r_drawropes 1;sv_weather rain 0;cl_weather_precip 1;r_weather_rain 1;cl_weather_set_wetness 1 1;echo BENCH_rain
+shot|setpos -2546 -2096 0;setang 2 11 0;getpos;echo BENCH_wet
+shot|setpos -3040 -2335 65;setang -7 26 0;sv_timecycle_set_time 23;sv_weather snow 0;cl_weather_set_wetness 0 0;echo BENCH_snow

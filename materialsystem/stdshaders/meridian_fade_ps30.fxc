@@ -1,11 +1,17 @@
-// Use the base image and the map's light for a fading brush. There is no
-// specular surface here. Alpha on an opaque texture may be a material mask.
+// Fading opaque and blended world geometry share a vertex layout. Only
+// use material alpha on a blended sheet. Opaque alpha can be a gloss mask.
+#include "common_ps_fxc.h"
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+
 sampler2D sBase : register( s0 );
 sampler2D sLightmap : register( s1 );
 const float4 g_Tint : register( c0 );
 const float4 g_Eye : register( c1 );
 const float4 g_Fog : register( c2 );
 const float4 g_Light : register( c3 );
+const float4 g_Sheet : register( c4 ); // base coverage, water fog, no fog
+const float4 g_SourceFog : register( c5 );
 
 float4 main( float4 uv : TEXCOORD0, float3 world : TEXCOORD1 ) : COLOR
 {
@@ -13,6 +19,33 @@ float4 main( float4 uv : TEXCOORD0, float3 world : TEXCOORD1 ) : COLOR
 	clip( base.a - g_Light.w );
 	float3 baked = tex2D( sLightmap, uv.zw ).rgb * g_Light.x;
 	float3 color = base.rgb * lerp( g_Light.zzz, baked, g_Light.y ) * g_Tint.rgb;
-	float fog = min( g_Fog.w, 1.0f - exp2( -length( g_Eye.xyz - world ) * g_Eye.w ) );
-	return float4( lerp( color, g_Fog.rgb, fog ), g_Tint.a >= 0.996f ? 1.0f : g_Tint.a );
+	// The depth behind an opening belongs to the street, not to the
+	// wire in front of it. Apply air to radiance before alpha blending.
+	[branch] if ( g_AirView.x != 0.0f )
+		color = MeridianSurfaceAir( color, g_Eye.xyz, world );
+	else if ( g_Sheet.x > 0.5f )
+	{
+		// Source owns water fog and reflection views. The height and
+		// radial variants both reconstruct their factors in world space.
+		if ( g_Sheet.z < 0.5f )
+		{
+			if ( g_Sheet.y > 0.5f )
+			{
+				float f = CalcPixelFogFactor( PIXEL_FOG_TYPE_HEIGHT, g_SourceFog, g_Eye.xyz, world, 0 );
+				color = BlendPixelFog( color, f, g_LinearFogColor.rgb, PIXEL_FOG_TYPE_HEIGHT );
+			}
+			else
+			{
+				float f = CalcPixelFogFactor( PIXEL_FOG_TYPE_RANGE, g_SourceFog, g_Eye.xyz, world, 0 );
+				color = BlendPixelFog( color, f, g_LinearFogColor.rgb, PIXEL_FOG_TYPE_RANGE );
+			}
+		}
+	}
+	else
+	{
+		float fog = min( g_Fog.w, 1.0f - exp2( -length( g_Eye.xyz - world ) * g_Eye.w ) );
+		color = lerp( color, g_Fog.rgb, fog );
+	}
+	float coverage = g_Sheet.x > 0.5f ? base.a : 1.0f;
+	return float4( color, coverage * ( g_Tint.a >= 0.996f ? 1.0f : g_Tint.a ) );
 }

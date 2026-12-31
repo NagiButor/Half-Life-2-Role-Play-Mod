@@ -347,7 +347,10 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 		InitPassComposite( parms_composite, this, params );
 		const int metal = bDrawToGBuffer && !PARM_SET( PBR_GLASSMASK ) ? AuthoredMetalMask( params ) : 0;
 		params[FACADE_MASK]->SetIntValue( metal );
-		if ( PARM_SET( PBR_GLASSMASK ) || metal )
+		// In full deferred mode DrawToGBuffer() also returns true on
+		// translucent materials. Key the air inputs off real coverage.
+		const bool sheet = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) && !IS_FLAG_SET( MATERIAL_VAR_DECAL );
+		if ( PARM_SET( PBR_GLASSMASK ) || metal || sheet )
 		{
 			params[SKYVIEWLUT]->SetStringValue( DEFRTNAME_SKY_SKYVIEW_LUT );
 			params[ROOFMAP]->SetStringValue( "_rt_hl2rpm_skyvis" );
@@ -371,10 +374,22 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 		// World overlays are drawn while the compact decal MRT is bound.
 		// LightmappedGeneric there wrote an already-lit image into albedo.
-		if ( bTranslucent && !bIsDecal )
-			return "LightmappedGeneric";
+		if ( !bTranslucent || bIsDecal )
+			return 0;
 
-		return 0;
+		// Plain lightmapped sheets (railings, grates, distant silhouettes)
+		// have fractional coverage. Their depth is absent from the G-buffer.
+		// Keep the authored shader for tools, extra layers and effects.
+		if ( !PARM_DEFINED( BASETEXTURE ) || PARM_DEFINED( BASETEXTURE2 ) || PARM_DEFINED( DETAIL ) ||
+			PARM_DEFINED( ENVMAP ) || PARM_DEFINED( BUMPMAP ) || PARM_SET( MULTIBLEND ) ||
+			PARM_SET( DETAILPROP ) || IS_FLAG_SET( MATERIAL_VAR_ADDITIVE ) ||
+			IS_FLAG_SET( MATERIAL_VAR_SELFILLUM ) || IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) ||
+			IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) || IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA ) ||
+			IS_FLAG_SET( MATERIAL_VAR_MODEL ) || IS_FLAG_SET( MATERIAL_VAR_IGNOREZ ) ||
+			IS_FLAG_SET( MATERIAL_VAR_NO_DRAW ) )
+			return "LightmappedGeneric";
+		IMaterial *mat = params[BASETEXTURE]->GetOwningMaterial();
+		return mat && !V_strnicmp( mat->GetName(), "tools/", 6 ) ? "LightmappedGeneric" : 0;
 	}
 
 	// Reuse the forward world list. Only submit the surface with the
@@ -544,6 +559,9 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER1, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, true );
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER1, g_pHardwareConfig->GetHDRType() == HDR_TYPE_NONE );
+			EnableMeridianSurfaceAir( pShaderShadow );
+			if ( IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT ) && !IS_FLAG_SET( MATERIAL_VAR_NOFOG ) )
+				FogToFogColor();
 			pShaderShadow->VertexShaderVertexFormat( VERTEX_POSITION, 2, NULL, 0 );
 			DECLARE_STATIC_VERTEX_SHADER( meridian_fade_vs30 );
 			SET_STATIC_VERTEX_SHADER( meridian_fade_vs30 );
@@ -563,9 +581,10 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			SetVertexShaderTextureTransform( VERTEX_SHADER_SHADER_SPECIFIC_CONST_0, BASETEXTURETRANSFORM );
 			SetModulationPixelShaderDynamicState_LinearColorSpace( 0 );
 			const weatherData_t &w = GetDeferredExt()->GetWeatherData();
-			float c[3][4] = {};
+			const bool sheet = IS_FLAG_SET( MATERIAL_VAR_TRANSLUCENT );
+			float c[4][4] = {};
 			pShaderAPI->GetWorldSpaceCameraPosition( c[0] );
-			if ( w.bEnabled )
+			if ( !sheet && w.bEnabled )
 			{
 				c[0][3] = Max( w.vecFogParams.x, 0.0f ) * 0.001442695f;
 				for ( int i = 0; i < 4; ++i )
@@ -573,10 +592,19 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 			}
 			c[2][0] = pShaderAPI->GetLightMapScaleFactor();
 			c[2][1] = baked.GetBool() ? 1.0f : 0.0f;
-			c[2][2] = w.bEnabled ? clamp( w.vecSkyZenith.w, 0.04f, 1.15f ) : 1.0f;
+			// Sheets already receive the forward time response in $color.
+			c[2][2] = !sheet && w.bEnabled ? clamp( w.vecSkyZenith.w, 0.04f, 1.15f ) : 1.0f;
 			if ( IS_FLAG_SET( MATERIAL_VAR_ALPHATEST ) )
 				c[2][3] = PARM_DEFINED( ALPHATESTREFERENCE ) ? params[ALPHATESTREFERENCE]->GetFloatValue() : 0.5f;
-			pShaderAPI->SetPixelShaderConstant( 1, c[0], 3, true );
+			c[3][0] = sheet ? 1.0f : 0.0f;
+			c[3][1] = (float)pShaderAPI->GetPixelFogCombo();
+			c[3][2] = IS_FLAG_SET( MATERIAL_VAR_NOFOG ) ? 1.0f : 0.0f;
+			pShaderAPI->SetPixelShaderFogParams( 5 );
+			pShaderAPI->SetPixelShaderConstant( 1, c[0], 4, true );
+			BindMeridianSurfaceAir( this, pShaderAPI, sheet, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
+				PARM_TEX( SKYVIEWLUT ) ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
+				PARM_TEX( ROOFMAP ) ? params[ROOFMAP]->GetTextureValue() : NULL,
+				SHADER_SAMPLER12 );
 		}
 		Draw();
 	}
@@ -630,7 +658,7 @@ BEGIN_VS_SHADER( DEFERRED_BRUSH, "" )
 
 		// Reuse the composition snapshot for the alpha-modulated variant.
 		// The opaque variant is used only in water and glass subviews.
-		const bool fade = !bTranslucent && !bIsDecal && IsAlphaModulating() && PARM_TEX( BASETEXTURE )
+		const bool fade = !bIsDecal && ( bTranslucent || IsAlphaModulating() ) && PARM_TEX( BASETEXTURE )
 			&& !PARM_SET( MULTIBLEND ) && !PARM_SET( DETAILPROP );
 		if ( fade )
 		{
