@@ -115,7 +115,8 @@ class DMX:
     # ------------------------------------------------------------------ read
     @classmethod
     def load(cls, path):
-        data = open(path, "rb").read()
+        with open(path, "rb") as source:
+            data = source.read()
         r = _R(data)
         header = r.cstr()
         ver = int(header.split("binary ")[1].split(" ")[0])
