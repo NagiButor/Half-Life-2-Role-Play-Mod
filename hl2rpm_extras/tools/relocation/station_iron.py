@@ -1492,6 +1492,100 @@ def requisition(m):
             m.charts[k] = ("transfer", [(a,c), (b,c), (b,d), (a,d)])
 
 
+def coach_rail(m):
+    """One side of the commuter coach, drawn about x=-24 on its floor.
+
+    The seats stop 29 units from centre. Keep the bases inside that line
+    and the aisle clear for a 32-unit hull. Only the four floor uprights
+    meet a standing player. Separate convexes keep the gaps passable.
+    """
+    q = m.lod
+    posts = (-190, -63, 63, 190)
+    if q == 3:
+        for y in posts:
+            m.box((-1, y, 45), (2.2, 2.2, 90))
+        return
+
+    n = (10, 7, 5)[q]
+    m.section("returned_tube")
+    # The ends turn up into the roof at both vestibules. Keep the main
+    # straight in one UV run, including the two tangent bends.
+    path = [(1.5, -281, 134.25), (1.5, -281, 115)]
+    bend = [(1.5, -274-7*cos(a), 108-7*sin(a))
+            for a in arc((5, 3, 1)[q], 0, pi/2)]
+    path.extend(bend)
+    path.extend([(x, -y, z) for x, y, z in reversed(path)])
+    m.sweep(path, circle(.91, n), X, EDGE)
+
+    m.section("stanchions")
+    for y in posts:
+        # Kick inwards above the sitting passengers' shoulders.
+        stem = [(-1, y, -.12), (-1, y, 83), (-.81, y, 84.5),
+                (1.32, y, 90.3), (1.5, y, 91.5), (1.5, y, 100.92)]
+        m.sweep(stem, circle(.97, n), Y, EDGE)
+        if q < 2:
+            m.turn((-1, y, 0), ((-.25, 2.45), (.45, 2.45), (.87, 1.62),
+                                 (2.3, 1.35), (2.5, 1.15)), IRON, n)
+            m.turn((1.5, y, 0), ((97.4, 1.09), (98.1, 1.43), (100.91, 1.43)), IRON, n)
+            m.round((1.5, y-2.25, 101), (1.5, y+2.25, 101), 1.49, X, IRON, 10)
+        if q == 0:
+            for s in (-1, 1):
+                m.round((-1, y+s*1.91, .38), (-1, y+s*1.91, .78), .28, X, TIN, 6)
+            m.round((-1, y, 42), (-1, y, 69), 1.08, Y, TIN, 12)
+
+    m.section("ceiling_saddles")
+    for y in (-125, 125):
+        m.round((1.5, y, 101.1), (1.5, y, 134.25), .76, X, EDGE, 8)
+        if q < 2:
+            m.round((1.5, y-1.75, 101), (1.5, y+1.75, 101), 1.36, X, IRON)
+    if q < 2:
+        for y in (-281, -125, 125, 281):
+            m.turn((1.5, y, 0), ((130.6, 1.15), (132.5, 1.46),
+                                 (133.3, 2.64), (134.25, 2.64)), EDGE, n)
+
+    m.section("suspended_handholds")
+    # Standee pockets beside the seat ends. One anchor has lost its
+    # wooden handle. The two sides are installed facing one another.
+    for y in (-243, -151, -26, 25, 148, 236):
+        if q < 2:
+            m.round((1.5, y-1.2, 101), (1.5, y+1.2, 101), 1.38, X, IRON)
+        if y == -151:
+            continue
+        m.beam((1.5, y, 100.5), (1.5, y, 87.8), .42, 1.58, X, IRON)
+        if q == 0:
+            m.box((1.5, y, 89.1), (.82, 1.95, 2.35), TIN, .18)
+            m.round((.95, y, 89.3), (2.05, y, 89.3), .34, Y, IRON, 6)
+        grip = [(-3.52, 80), (-4.12, 80.54), (-4.13, 81.46),
+                (-1.12, 87.67), (0, 88.1), (1.12, 87.67),
+                (4.13, 81.46), (4.12, 80.54), (3.52, 80)]
+        if q:
+            grip = [(-4, 80), (-4, 81.4), (-.83, 88), (.83, 88), (4, 81.4), (4, 80)]
+        m.sweep([(1.5, y+d, z) for d, z in grip],
+                circle(.55, (7, 5, 4)[q]), X, EDGE, closed=True)
+        if q < 2:
+            m.round((1.5, y-3.4, 80), (1.5, y+3.4, 80), .77, X, WOOD)
+
+
+def coach_socket(m):
+    """Fluted metal pendant above the 18-unit stock dome. Origin at the rim."""
+    q = m.lod
+    n = (16, 10, 6)[q]
+    m.section("ceiling_rose")
+    if q == 2:
+        profile = ((-.23, 9.35), (3.35, 2), (23, 2), (24.3, 4.7))
+    else:
+        profile = ((-.23, 9.35), (1.31, 9.35), (1.56, 8.93), (3.18, 4.4),
+                   (3.42, 2.06), (4.3, 2.06), (4.65, 1.48), (20.3, 1.48),
+                   (20.81, 2.3), (22.45, 4.73), (24.3, 4.73))
+    m.turn((0, 0, 0), profile, EDGE, n)
+    if not q:
+        for z in (5.32, 19.85):
+            m.turn((0, 0, z), ((-.38, 1.51), (-.2, 1.87), (.2, 1.87),
+                               (.38, 1.51)), TIN, 12)
+        for x, y in circle(9.22, 4, pi/4):
+            m.round((x, y, .52), (1.04*x, 1.04*y, .52), .36, Z, IRON, 6)
+
+
 def shed_standard(m):
     """Riveted iron shoe under the stock 568-HU train-shed truss.
 

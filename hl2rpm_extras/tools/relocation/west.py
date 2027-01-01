@@ -613,12 +613,13 @@ def rolling_stock(m):
                            solid=0, fademindist=800, fademaxdist=1152)
         if i == 0:
             t((x-58, y+314, 0), (x+58, y+320, 122), inv)
-            t((x-58, y-320, 121), (x+58, y+320, 131), inv)
-            # Handrails and brackets on both sides leave a full-width aisle.
+            # The rolling stock's inner skin is at +134, above the end
+            # door lintel. Anchor the lamps and rails to the skin.
+            t((x-58, y-314, 134), (x+58, y+314, 136), inv)
             for s in (-1, 1):
-                m.prop(POST+"traincar_bars001", (x+s*24, y, -2),
-                       180 if s > 0 else 0, solid=0)
+                m.prop(casting("coach_rail"), (x+s*24, y, 0), 180 if s > 0 else 0, solid=6)
             for u in (-168, 123):
+                m.prop(casting("coach_socket"), (x, y+u, 110), solid=0)
                 m.prop("props_c17/light_domelight02_on", (x, y+u, 110), 0, solid=0)
                 m.lamp((x, y+u, 86), (176, 222, 199), 47, 158)
             m.prop("props_c17/suitcase001a", (x-43, y+184, 104), 96, kind="dynamic_override", solid=0)
