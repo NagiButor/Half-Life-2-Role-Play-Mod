@@ -10,6 +10,7 @@ Requires Shapely 2 and numpy. No game or texture mounts needed.
 from __future__ import annotations
 
 from argparse import ArgumentParser
+from hashlib import sha256
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
@@ -301,7 +302,11 @@ def panel_bleed(faces):
 
 
 def report(path, hdr=True, gap=.26):
-    bsp = Map(path)
+    return report_map(Map(path), hdr, gap)
+
+
+def report_map(bsp, hdr, gap):
+    path = bsp.path
     faces = list(bsp.faces(hdr))
     issues = audit(faces, gap)
     counts = Counter(c["kind"] for c in issues)
@@ -311,20 +316,50 @@ def report(path, hdr=True, gap=.26):
         counts["sliver"] = len(collapsed)
     if panels:
         counts["panel_margin"] = len(panels)
-    print(path.name, len(faces), "faces", dict(counts), flush=True)
-    return dict(map=path.stem, faces=len(faces), counts=counts, candidates=issues, panels=panels, slivers=collapsed)
+    mode = "hdr" if hdr else "ldr"
+    lump = 58 if hdr and bsp.read(58) else 7
+    print(path.name, mode, f"lump {lump}", len(faces), "faces", dict(counts), flush=True)
+    return dict(map=path.stem, mode=mode, face_lump=lump, bsp_sha256=sha256(bsp.data).hexdigest(),
+                faces=len(faces), counts=counts, candidates=issues, panels=panels, slivers=collapsed)
+
+
+def audit_files(entries, out, *, both=False, ldr=False, gap=.26):
+    """The same BSP can have two distinct face lists or a shared lump."""
+    if not isfinite(gap) or gap < 0:
+        raise ValueError("The plane tolerance must be finite and non-negative")
+    jobs = {}
+    for entry in entries:
+        files = sorted(entry.glob("c27_*.bsp")) if entry.is_dir() else [entry]
+        if not files:
+            raise ValueError(f"No City 27 maps in {entry}")
+        for path in files:
+            key = path.stem.casefold()
+            if key in jobs:
+                raise ValueError(f"Two inputs would overwrite {key}.json")
+            jobs[key] = path
+    if not jobs:
+        raise ValueError("No maps to check")
+    reports = []
+    for path in jobs.values():
+        bsp = Map(path)
+        for hdr in ((True, False) if both else (not ldr,)):
+            result = report_map(bsp, hdr, gap)
+            folder = out / result["mode"] if both else out
+            folder.mkdir(exist_ok=True, parents=True)
+            dest = folder / (path.stem+".json")
+            dest.write_text(json.dumps(result, ensure_ascii=False, indent=1)+"\n", encoding="utf-8")
+            reports.append(dest)
+    return reports
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("maps", type=Path, nargs="+")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--ldr", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--ldr", action="store_true")
+    modes.add_argument("--both", action="store_true",
+                       help="Check HDR and LDR against the same bytes and write into hdr/ and ldr/")
     parser.add_argument("--gap", type=float, default=.26)
     args = parser.parse_args()
-    args.out.mkdir(exist_ok=True, parents=True)
-    for entry in args.maps:
-        for path in (sorted(entry.glob("c27_*.bsp")) if entry.is_dir() else [entry]):
-            result = report(path, not args.ldr, args.gap)
-            (args.out / (path.stem+".json")).write_text(
-                json.dumps(result, ensure_ascii=False, indent=1)+"\n", encoding="utf-8")
+    audit_files(args.maps, args.out, both=args.both, ldr=args.ldr, gap=args.gap)

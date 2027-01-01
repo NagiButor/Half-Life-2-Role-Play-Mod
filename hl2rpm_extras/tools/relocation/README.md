@@ -14,9 +14,10 @@ from the road back to Stair C. [One per Address](one-per-address.md)
 follows an unregistered household and the water cart across the bridge.
 [Seam Allowance](seam-allowance.md) links the two menders on Stair C
 to the housing register. [Next of Kin](next-of-kin.md) follows a seized
-suitcase from the platform to a choice at Lev's kiosk. The export has
-35 actors, 16 quests and 526 English scenes, including three lines
-passersby can hear on the platform.
+suitcase from the platform to a choice at Lev's kiosk. The export has 39 actors, 16 quests and
+526 English scenes for the 35 voiced roles. Three of these lines
+can be overheard on the platform. The three residents at the issue
+window and the officer on the stairs have silent roles.
 
 ## Local build
 
@@ -37,8 +38,9 @@ python "$tools/build_campaign.py" c27_station c27_luggage c27_square c27_nine c2
 The compiler stops on invalid geometry or models. It embeds the local
 enamel artwork in each BSP and reads it back for verification. Mount the
 eleven BSPs in `maps`, the matching server DLL and the generated catalog
-`scripts/meridian_cells.txt` together. Avoid testing a save made with
-other revisions of the maps or scripts.
+`scripts/meridian_cells.txt` together. Keep a fresh-game run separate
+from save migration tests. Use copies of previous saves for migration,
+including a return to a district visited before the update.
 
 ## Lighting the checkpoint
 
@@ -186,6 +188,31 @@ English voices and the Meridian 960M settings. Its own `chapter1.cfg`
 selects the station. Other installations keep their current starting map.
 The output references local game files and is for playtesting on this PC.
 
+### Review the geometry that will ship
+
+The winding test in the compile step only catches slivers. For a full
+surface review install Shapely 2 and NumPy and run both passes on the
+lit maps in the **assembled** preview. Use a new report folder for each
+candidate.
+
+```powershell
+python "$tools/surface_check.py" "$preview/hl2rpm/maps" --both --out "$out/review"
+```
+
+Check the BSP digest in each JSON against `content.sha256`. A shared
+list of faces is recorded as lump 7 in both reports. Where the compiler
+supplies separate faces, the HDR report uses lump 58. Inspect the listed
+positions for overlap, near-coplanar faces, UV discontinuities, panel
+edges and collapsed polygons. Keep the reports even for an intentional
+overlap. At Window Three the open, issued and amended sheets are three
+brushes in one location. Only one can be visible. Verify each choice and
+reload with the revised sheet in view.
+
+The checker cannot see studio meshes, displacement surfaces or motion.
+Walk the routes at eye height, look along seams, operate the doors, sit
+beside the occupants and repeat at dusk. Compare the same views before
+and after a change.
+
 ### Promote a tested campaign to Steam
 
 Record the SHA-256 of `content.sha256` when approving the local playthrough.
@@ -324,6 +351,26 @@ The overpass has two routes up. Walk both ways, test each stair at
 walking and running speeds and compare the view from the top with
 the station landing. The masonry, vehicle bay and routes
 beyond the arcades still need an art and play pass.
+
+### The issue window under the viaduct
+
+* Arrive between 06:00 and 18:00. Otmar and Piroska each pick up a
+  parcel. Klara's card is rejected. Check that the barrier is solid,
+  that one person at a time can use the reader and that the third
+  resident can reach the seat beside the tree.
+* Offer Klara a blue meal stub and cancel, then confirm. Her second
+  trip to the reader costs the player the canteen meal. Wait for her
+  to clear the rail before asking how to separate the stamp.
+* In a separate save, lose the first customer before the reader
+  releases his parcel. Revisit the district. His place should stay
+  empty and the two other customers should be able to finish.
+* Try the after-hours slot with a meal stub, then with the benefit
+  for cooperation, then with both the benefit and positive standing
+  with Control. Only the last combination can exchange a stub after
+  18:00. Leave the prompt before confirming to check cancellation.
+* Inspect the [dressmaker's case](../../../docs/items-loot-trade-and-lockpicking.md#animated-storage-in-city-27)
+  by the south bench. A saved receipt and the exposed compartment in
+  the case must agree after leaving and returning.
 
 ## English campaign
 

@@ -92,7 +92,9 @@ $msb = "<VS2022>\MSBuild\Current\Bin\MSBuild.exe"
 & $msb "materialsystem\stdshaders\game_shader_dx9_episodic.vcxproj" /p:Configuration=Release /p:Platform=x64 /m
 ```
 
-PostBuild automatically copies compiled x64 DLLs and PDBs into `<Steam>\steamapps\sourcemods\hl2rpm\bin\x64`.
+The projects' default PostBuild events copy individual DLLs and symbols into the configured Steam folder. **For a campaign build**, use `/p:PostBuildEventUseInBuild=false` and point `OutDir` at a separate staging folder on all three calls. This keeps the installed game playable while the new binaries and content are being checked.
+
+Follow the [campaign build and Steam handoff](hl2rpm_extras/tools/relocation/README.md#local-campaign-preview) for the maps, lighting, item models, scripts, scenes and voice files. After promoting the tested package, start Relocation from the Steam Library, choose New Game and verify the loaded modules and West Station against the release manifest.
 
 Shaders are compiled individually using `ShaderCompile235`:
 

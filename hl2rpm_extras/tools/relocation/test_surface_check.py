@@ -1,4 +1,6 @@
 """Small, measured cases for the BSP and geometry review utilities."""
+from hashlib import sha256
+import json
 import math
 from pathlib import Path
 import struct
@@ -6,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from importlib.util import find_spec
 
-from surface_check import Face, Map, audit, slivers
+from surface_check import Face, Map, audit, audit_files, slivers
 
 
 class BakedSamples(unittest.TestCase):
@@ -42,6 +44,50 @@ class BakedSamples(unittest.TestCase):
             file.write_bytes(data)
             with self.assertRaisesRegex(ValueError, "invalid or compressed"):
                 Map(file)
+
+
+    def test_cannot_confuse_two_revisions(self):
+        with TemporaryDirectory() as d:
+            base = Path(d)
+            name = "c27_station.bsp"
+            with self.assertRaisesRegex(ValueError, "overwrite"):
+                audit_files([base/name, base/"other"/name.upper()], base/"reports")
+            with self.assertRaisesRegex(ValueError, "No City"):
+                audit_files([base], base/"reports")
+            for gap in (float("nan"), -1):
+                with self.assertRaisesRegex(ValueError, "tolerance"):
+                    audit_files([base/name], base/"reports", gap=gap)
+            self.assertFalse((base/"reports").exists())
+
+
+@unittest.skipUnless(find_spec("shapely"), "Run with the map audit interpreter (Shapely 2)")
+class PackagedMaps(unittest.TestCase):
+    def test_report_tracks_exact_bytes_and_real_lump(self):
+        with TemporaryDirectory() as d:
+            base = Path(d)
+            data = bytearray(1036)
+            struct.pack_into("<4si", data, 0, b"VBSP", 20)
+            source = base/"c27_parcels.bsp"
+            source.write_bytes(data)
+            p, q = audit_files([base], base/"maps", both=True)
+            a, b = (json.loads(path.read_text()) for path in (p, q))
+            self.assertEqual((p.parent.name, q.parent.name), ("hdr", "ldr"))
+            self.assertEqual((a["face_lump"], b["face_lump"]), (7, 7))
+            self.assertEqual(a["bsp_sha256"], b["bsp_sha256"])
+            self.assertEqual(a["bsp_sha256"], sha256(data).hexdigest())
+            # An unused HDR face record suffices to give the map two streams.
+            struct.pack_into("<ii", data, 8+58*16, len(data), 56)
+            data.extend(bytes(56))
+            source.write_bytes(data)
+            p, q = audit_files([base], base/"maps", both=True)
+            new = json.loads(p.read_text())
+            self.assertEqual(new["face_lump"], 58)
+            self.assertNotEqual(a["bsp_sha256"], new["bsp_sha256"])
+            self.assertEqual(new["bsp_sha256"], sha256(data).hexdigest())
+            self.assertEqual(json.loads(q.read_text())["face_lump"], 7)
+            # The original single-mode command keeps its flat output layout.
+            x, = audit_files([source], base/"flat", ldr=True)
+            self.assertEqual(x, base/"flat"/"c27_parcels.json")
 
 
 @unittest.skipUnless(find_spec("shapely"), "Run with the map audit interpreter (Shapely 2)")
