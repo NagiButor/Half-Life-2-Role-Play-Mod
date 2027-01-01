@@ -42,6 +42,7 @@
 #include "bspfile.h"
 #include "mapentities_shared.h"
 #include "filesystem.h"
+#include "hl2rpm_map_inputs.h"
 #include "vtf/vtf.h"
 #include "bitmap/imageformat.h"
 #include "tier1/utlbuffer.h"
@@ -860,7 +861,7 @@ static bool LoadFPGIFromDisk( const char *pszMapName )
 
 	char szPath[MAX_PATH];
 	Q_snprintf( szPath, sizeof( szPath ), "maps/fpgi/%s.fpgi", pszMapName );
-	FileHandle_t fh = g_pFullFileSystem->Open( szPath, "rb", "GAME" );
+	FileHandle_t fh = g_pFullFileSystem->Open( szPath, "rb", RPMMapInputPathID() );
 	if ( !fh )
 		return false;
 
@@ -2346,7 +2347,7 @@ static void RefreshProbeToDAvailability( PCCProbeRuntime_t &pr )
 	{
 		char szDisk[MAX_PATH];
 		BuildToDCubemapRelPath( pr.info, k, NULL, 0, szDisk, sizeof( szDisk ) );
-		if ( g_pFullFileSystem->FileExists( szDisk, "GAME" ) )
+		if ( g_pFullFileSystem->FileExists( szDisk, RPMMapInputPathID() ) )
 			++nPresent;
 	}
 	pr.info.bHasToDCubemaps = ( nPresent == FPLUS_PCC_TOD_SLOTS );
@@ -2503,7 +2504,7 @@ static ITexture *GetOrLoadProbeSlotTexture( PCCProbeRuntime_t &pr, int iSlot )
 
 	char szTexName[MAX_PATH], szDisk[MAX_PATH];
 	BuildToDCubemapRelPath( pr.info, iSlot, szTexName, sizeof( szTexName ), szDisk, sizeof( szDisk ) );
-	if ( !g_pFullFileSystem || !g_pFullFileSystem->FileExists( szDisk, "GAME" ) )
+	if ( !g_pFullFileSystem || !g_pFullFileSystem->FileExists( szDisk, RPMMapInputPathID() ) )
 		return NULL;
 
 	// A 128^2 FP16 cube is over 1 MiB. In Deferred the fullscreen

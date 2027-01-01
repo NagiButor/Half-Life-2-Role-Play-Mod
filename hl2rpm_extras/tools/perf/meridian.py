@@ -628,7 +628,8 @@ def run(opts):
         (root / "story.json").write_text(json.dumps(tables, indent=2, sort_keys=True), encoding="utf-8")
     renderer = renderer_files(game, manifest)
     (root / "renderer.json").write_text(json.dumps(renderer, indent=2, sort_keys=True), encoding="utf-8")
-    if opts.bsp or stage != mod and bsp.parent.parent == stage:
+    local_map = bool(opts.bsp or (stage != mod and bsp.parent.parent == stage))
+    if local_map:
         shutil.copy2(bsp, game / "maps" / bsp.name)
     cache = Path("maps/fpgi") / f"{name}.fpgi"
     supplied = opts.fpgi
@@ -651,6 +652,12 @@ def run(opts):
         shutil.copy2(HERE / script, scripts)
     args = [str(exe), "-game", str(game), "-window", "-noborder", "-w", str(opts.width),
             "-h", str(opts.height), "-novid", "-nojoy", "-nomouse", "-insecure", "-nopause", "-condebug", "-conclearlog"]
+    if local_map:
+        # GAME also contains the installed campaign. Its newgame script can
+        # pause the clock at character creation, breaking all five probe slots.
+        # Keep generated map data and newgame.txt local to this run. --story,
+        # --timed and --fpgi still stage their explicit inputs above.
+        args.append("-meridianlocalmap")
     if mode.startswith("forward"):
         args.append("-nodeferred")
     options = dict(r_deferred=int(not mode.startswith("forward")), r_forwardplus=int(mode == "forwardplus"),
@@ -778,7 +785,8 @@ def arguments(argv=None):
                     help="Include dialogue VCDs and matched voice takes for conversations in a --story tour")
     ap.add_argument("--renderer-manifest", type=Path,
                     help="Check renderer files against a previous renderer.json or package files.json")
-    ap.add_argument("--bsp", type=Path, help="Load a local BSP instead of the installed map")
+    ap.add_argument("--bsp", type=Path, help="Run a private BSP. Supply matching --fpgi, --timed and "
+                    "--story to include lighting caches or campaign scripts.")
     ap.add_argument("--mode", default="960m", choices=MODES)
     ap.add_argument("--hdr-level", type=int, choices=(0, 1, 2), help="Override mat_hdr_level before map load")
     ap.add_argument("--settings", type=Path, help="Trusted cfg to load before applying the selected preset")

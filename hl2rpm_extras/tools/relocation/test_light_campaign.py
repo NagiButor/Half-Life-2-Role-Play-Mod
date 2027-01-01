@@ -73,6 +73,21 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 light.check_deferred_captures("\n".join(bad), points)
 
+    def test_isolated_bake_rejects_inherited_map_files_and_paused_clock(self):
+        import light_campaign as light
+        sync = "[HL2RPM Forward+ PCC] Synced 6 env_cubemap probes (6 have baked ToD cubemaps)."
+        clean = sync.replace("(6 have", "(0 have")
+        shots = "\n".join(f"[pcc-bake] saved 1 2 3 slot {n} samples 9" for n in range(5))
+        light.check_deferred_captures(clean + "\n" + shots, [(1, 2, 3)])
+        with self.assertRaisesRegex(ValueError, "pre-existing"):
+            light.check_deferred_captures(sync + "\n" + shots, [(1, 2, 3)])
+        with self.assertRaisesRegex(ValueError, "pre-existing"):
+            check_log(clean + "\n" + sync, 0, 6)
+        with self.assertRaisesRegex(ValueError, "GI cache"):
+            light.check_bake_sources("[GI] BSP identity mismatch for 'maps/fpgi/c27_station.fpgi'")
+        with self.assertRaisesRegex(ValueError, "clock"):
+            light.check_deferred_captures("[pcc-bake] Wrong time for slot 0.", [(1, 2, 3)])
+
     def test_published_slots_come_from_the_current_capture(self):
         import light_campaign as light
         from unittest.mock import patch

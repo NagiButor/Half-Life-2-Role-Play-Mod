@@ -10,6 +10,7 @@
 #include "hl2rpm_rpg.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_audio.h"
+#include "hl2rpm_map_inputs.h"
 #include "hl2rpm_world.h"
 #include "inventory_system.h"
 #include "player.h"
@@ -461,7 +462,7 @@ static float s_flNewGameAt = 0.0f;
 static void ApplyNewGame( CBasePlayer *pPlayer )
 {
 	KeyValues *ng = new KeyValues( "NewGame" );
-	if ( !ng->LoadFromFile( filesystem, "scripts/rpg/newgame.txt", "GAME" ) )
+	if ( !ng->LoadFromFile( filesystem, "scripts/rpg/newgame.txt", RPMMapInputPathID() ) )
 	{
 		ng->deleteThis();
 		return;

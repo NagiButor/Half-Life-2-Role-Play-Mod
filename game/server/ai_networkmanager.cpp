@@ -25,6 +25,7 @@
 #include "ndebugoverlay.h"
 #include "ai_hint.h"
 #include "tier0/icommandline.h"
+#include "hl2rpm_map_inputs.h"
 #ifdef MAPBASE
 #include "gameinterface.h"
 #endif
@@ -539,7 +540,7 @@ void CAI_NetworkManager::LoadNetworkGraph( void )
 	
 
 
-	if ( !bHaveAIN && !filesystem->ReadFile( szNrpFilename, "game", buf ) )
+	if ( !bHaveAIN && !filesystem->ReadFile( szNrpFilename, RPMMapInputPathID(), buf ) )
 	{
 		DevWarning( 2, "Couldn't read %s!\n", szNrpFilename );
 		return;

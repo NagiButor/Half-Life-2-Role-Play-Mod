@@ -147,7 +147,18 @@ shot|mat_hdr_level;echo BENCH_done
 """
 
 
+def check_bake_sources(log):
+    """A new bake must start without a previous release's lighting."""
+    startup = log.partition("[pcc-bake] saved ")[0]
+    if re.search(r"env_cubemap probes \([1-9]\d* have baked ToD cubemaps\)", startup):
+        raise ValueError("Found pre-existing time-of-day cubemaps during static capture. "
+                         "Use a current client and server with -meridianlocalmap support.")
+    if "[GI] BSP identity mismatch" in startup:
+        raise ValueError("Found a GI cache for another BSP revision during static capture")
+
+
 def check_log(log, level, count):
+    check_bake_sources(log)
     settings = re.findall(r'"mat_hdr_level" = "(\d+)"', log)
     if not settings or set(settings) != {str(level)}:
         raise ValueError(f"Expected mat_hdr_level {level}, got {settings}")
@@ -193,6 +204,10 @@ def deferred_route(positions, seconds=1.5):
 
 
 def check_deferred_captures(log, positions):
+    check_bake_sources(log)
+    if "[pcc-bake] Wrong time for slot" in log:
+        raise ValueError("Probe clock did not reach the requested hour. Check for a paused "
+                         "character creation screen and the preview's scripts/rpg/newgame.txt.")
     found = [tuple(map(int, m)) for m in re.findall(
         r"\[pcc-bake\] saved (-?\d+) (-?\d+) (-?\d+) slot (\d+) samples (\d+)", log)]
     expected = [(*p, k, 9) for k in range(len(PCC_STATES)) for p in positions]
@@ -293,6 +308,7 @@ def light_map(bsp, folder, mod, stage, sdk, *, gi=True, timed=False, deferred_pr
         # Probe records include the size and header of the *packed* BSP.
         # Never bake before the engine has finished updating the archive.
         run = launch("--bake", "--mode", "960m", "--hdr-level", "2")
+        check_bake_sources((run / "hl2rpm/console.log").read_text("latin1"))
         cache = run / "hl2rpm/maps/fpgi" / (name + ".fpgi")
         report["gi"] = dict(run=run.name, sha256=sha(cache.read_bytes()),
                             grid=meridian.check_fpgi(cache, current.path))

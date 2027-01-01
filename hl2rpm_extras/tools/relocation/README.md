@@ -110,7 +110,21 @@ noon. Each face uses the middle 384 × 384 pixels of a 640 × 480
 view. It averages 3 × 3 linear samples per texel before GGX filtering.
 The resulting 128 px FP16 files use about 5.8 MiB per probe on disk.
 
-This run needs the matching client DLL. It uses a private map folder,
+Use matching client and server DLLs. When a tour copies a private BSP,
+`meridian.py` passes `-meridianlocalmap` to Source. That run reads the NPC
+graph, GI grid, timed reflection sets and `scripts/rpg/newgame.txt` from
+its own game folder. An installed copy of the same map can otherwise
+supply older caches or pause the probe clock at character creation.
+Shared materials, models and sounds remain mounted. Normal Steam launches
+keep the game's usual search paths. To test a private BSP with its saved
+lighting and story, pass the matching `--fpgi`, `--timed` and `--story` inputs.
+
+Check the first `[HL2RPM Forward+ PCC]` lines during a fresh bake. No
+probe should have a time-of-day set yet. If an old set appears, check
+the staging DLLs and private game root before retrying. Verify the new
+AI graph against the BSP revision and node counts with `campaign_map`.
+
+The capture uses a private map folder,
 synchronous rendering, no player model or local reflections, and a
 high-quality cloud sweep. Its timing includes graphics readback and
 disk writes. Use a separate play run for performance figures. The tool
