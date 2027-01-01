@@ -54,6 +54,12 @@ namespace DialogSystemServer
         }
     }
 
+    static void EndScreen(CBasePlayer *player)
+    {
+        DialogDefinitions::RetireScreen();
+        engine->ClientCommand(player->edict(), "dialog_open_end\n");
+    }
+
     // A final reply can itself end access to services. Acknowledge
     // Continue or a stale option by dismissing that speaker's panel,
     // without advancing a node or running any further choice effects.
@@ -64,7 +70,7 @@ namespace DialogSystemServer
         if (RPMConduct::CanContinue(name, player))
             return true;
         if (RPMLogic::IsDialogPartner(gEntList.FindEntityByName(NULL, name)))
-            engine->ClientCommand(player->edict(), "dialog_open_end\n");
+            EndScreen(player);
         return false;
     }
 
@@ -73,8 +79,11 @@ namespace DialogSystemServer
         if (!pPlayer) return;
         DIALOG_DEVMSG("DialogSystem: HandleDialogChoice player=%s node=%d option=%d entity=%s\n", pPlayer->GetPlayerName(), nodeId, optionIndex, entityName ? entityName : "(null)");
 
-        // Find dialog for this entity and locate the option to determine next actions
-        if (!CanReply(pPlayer, entityName))
+        // Ignore a delayed button from a closed conversation, another
+        // speaker, a superseded line or an option hidden by a live update.
+        // Still check current world conditions below before any effects.
+        if (!DialogDefinitions::IsOfferedReply(entityName, nodeId, optionIndex) ||
+            !CanReply(pPlayer, entityName))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);
@@ -141,7 +150,7 @@ namespace DialogSystemServer
                 else
                 {
                     DialogDefinitions::MarkEntitySpoken(entityName);
-                    engine->ClientCommand(pPlayer->edict(), "dialog_open_end\n");
+                    EndScreen(pPlayer);
                 }
                 return;
             }
@@ -190,7 +199,7 @@ namespace DialogSystemServer
         if (opt.trade)
         {
             DialogDefinitions::MarkEntitySpoken(entityName);
-            engine->ClientCommand(pPlayer->edict(), "dialog_open_end\n");
+            EndScreen(pPlayer);
             RPMTrade::Open(pPlayer, gEntList.FindEntityByName(NULL, entityName));
             return;
         }
@@ -239,12 +248,14 @@ namespace DialogSystemServer
             return;
         }
         if (opt.flags & 1)
-            engine->ClientCommand(pPlayer->edict(), "dialog_open_end\n");
+            EndScreen(pPlayer);
     }
 
-    void ContinueDialog(CBasePlayer *pPlayer, int nodeId, const char *entityName, int overrideAutoNextId, int overrideAutoClose)
+    void ContinueDialog(CBasePlayer *pPlayer, int nodeId, const char *entityName)
     {
-        if (!CanReply(pPlayer, entityName))
+        int effectiveAutoNextId, effectiveAutoClose;
+        if (!DialogDefinitions::GetLastScreenTransition(entityName, nodeId, effectiveAutoNextId, effectiveAutoClose) ||
+            !CanReply(pPlayer, entityName))
             return;
 
         const DialogDefinitions::DSDialog *dlg = DialogDefinitions::FindDialogForEntity(entityName);
@@ -263,17 +274,6 @@ namespace DialogSystemServer
         if (!pNode)
             return;
 
-        int effectiveAutoNextId = (overrideAutoNextId != INT_MIN) ? overrideAutoNextId : pNode->autoNextId;
-        bool effectiveAutoClose = (overrideAutoClose >= 0) ? (overrideAutoClose != 0) : pNode->autoClose;
-        int lastNext, lastClose;
-        if (overrideAutoNextId == INT_MIN && DialogDefinitions::GetLastScreenTransition(entityName, nodeId, lastNext, lastClose))
-        {
-            // the screen on the client is the one we sent last: continue the way it was told to,
-            // not with the node's own keys (a returning line shows node 0 with node 2's options next)
-            effectiveAutoNextId = lastNext;
-            effectiveAutoClose = lastClose != 0;
-        }
-
         if (effectiveAutoNextId != -1)
         {
             int entIndex = -1;
@@ -286,7 +286,7 @@ namespace DialogSystemServer
         if (effectiveAutoClose)
         {
             DialogDefinitions::MarkEntitySpoken(entityName);
-            engine->ClientCommand(pPlayer->edict(), "dialog_open_end\n");
+            EndScreen(pPlayer);
         }
     }
 }
@@ -331,19 +331,14 @@ static void CC_Dialog_Continue(const CCommand &args)
         return;
     int nodeId = atoi(args.Arg(1));
     const char *entityName = args.Arg(2);
-    int overrideAutoNextId = INT_MIN;
-    int overrideAutoClose = -1;
-    if (args.ArgC() >= 5)
-    {
-        overrideAutoNextId = atoi(args.Arg(3));
-        overrideAutoClose = atoi(args.Arg(4));
-    }
+    // Legacy clients echo the transition as two extra arguments. The
+    // server already recorded the actual (possibly forced) transition.
 
     CBasePlayer *pPlayer = UTIL_GetCommandClient();
     if (!pPlayer)
         return;
 
-    DialogSystemServer::ContinueDialog(pPlayer, nodeId, entityName, overrideAutoNextId, overrideAutoClose);
+    DialogSystemServer::ContinueDialog(pPlayer, nodeId, entityName);
 }
 
 static ConCommand dialog_continue_cc("dialog_continue", CC_Dialog_Continue, "Continue dialog (server)", FCVAR_GAMEDLL | FCVAR_CLIENTCMD_CAN_EXECUTE);

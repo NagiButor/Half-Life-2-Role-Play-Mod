@@ -89,6 +89,8 @@ namespace DialogDefinitions
     // (forced by the caller: returning visit, after a quest turn-in...). The client used to send them back
     // only when the line ended by itself - a click to skip the line lost them and the window hung.
     bool GetLastScreenTransition(const char *entityName, int nodeId, int &autoNextId, int &autoClose);
+    bool IsOfferedReply(const char *entityName, int nodeId, int index);
+    void RetireScreen();
     // HL2RPM: display name of a dialog NPC in the current dialog language, NULL if its file has none
     const char *GetDisplayNameForEntity(const char *entityName);
     // HL2RPM: language the dialogs are loaded in (dialog_language, else cl_language / Steam, else english)

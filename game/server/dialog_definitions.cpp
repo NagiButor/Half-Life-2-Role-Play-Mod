@@ -897,10 +897,11 @@ namespace DialogDefinitions
         int autoNextId;
         int autoClose;
     } s_LastScreen = { "", INT_MIN, -1, 0 };
+    static CUtlVector<int> s_OfferedReplies;
 
     bool GetLastScreenTransition(const char *entityName, int nodeId, int &autoNextId, int &autoClose)
     {
-        if (!entityName || s_LastScreen.nodeId != nodeId || Q_stricmp(s_LastScreen.entity, entityName) != 0)
+        if (!RPMLogic::IsDialogOpen() || !entityName || s_LastScreen.nodeId != nodeId || Q_stricmp(s_LastScreen.entity, entityName) != 0)
             return false;
         autoNextId = s_LastScreen.autoNextId;
         autoClose = s_LastScreen.autoClose;
@@ -916,6 +917,23 @@ namespace DialogDefinitions
         EHANDLE speaker;
         CUtlString shown;
     } s_TimedReplies;
+
+    bool IsOfferedReply(const char *entityName, int nodeId, int index)
+    {
+        int next, close;
+        return GetLastScreenTransition(entityName, nodeId, next, close) &&
+            s_OfferedReplies.IsValidIndex(s_OfferedReplies.Find(index));
+    }
+
+    // A second click may already be queued while dialog_open_end travels
+    // to VGUI. Leave the actual close and its deferred actions to dialog_closed.
+    void RetireScreen()
+    {
+        s_TimedReplies.active = false;
+        s_OfferedReplies.RemoveAll();
+        s_LastScreen.entity[0] = '\0';
+        s_LastScreen.nodeId = INT_MIN;
+    }
 
     static bool HasLiveConditions(const DSDialogNode *node)
     {
@@ -942,6 +960,7 @@ namespace DialogDefinitions
     static void WriteOptions(CUtlString &payload, CBasePlayer *pPlayer, CBaseEntity *pOwner,
                              const DSDialog *dialog, const DSDialogNode *node)
     {
+        s_OfferedReplies.RemoveAll();
         if (node->options.Count() > 0)
         {
             bool firstOpt = true;
@@ -997,9 +1016,11 @@ namespace DialogDefinitions
                 if (!firstOpt) payload.Append(";");
                 firstOpt = false;
                 char tmp[640];
-                int sendFlags = opt.flags;
-                if (opt.completeQuestId[0] || opt.pCheck)
-                    sendFlags &= ~1;		// the server decides where it goes (after_*, a failed check)
+                // Let the server close even ordinary terminal replies. The
+                // client otherwise sends dialog_closed before dialog_choose.
+                const int sendFlags = opt.flags & ~1;
+                if (!(extraFlags & 2))
+                    s_OfferedReplies.AddToTail(optIndex);
                 Q_snprintf(tmp, sizeof(tmp), "%d~%s%s~%d~%d", optIndex, label, optText, opt.nextId, sendFlags | extraFlags);
                 payload.Append(tmp);
             }
@@ -1296,6 +1317,7 @@ namespace DialogDefinitions
         payload.Append(pendingSpoil ? "1" : "0");
         payload.Append("|");
         s_TimedReplies.active = false;
+        s_OfferedReplies.RemoveAll();
         if (!suppressOptions && node->options.Count() > 0)
         {
             CUtlString choices;
