@@ -5344,6 +5344,20 @@ public:
 	char					m_szInstanceFilename[ CChoreoScene::MAX_SCENE_FILENAME ];
 	bool					m_bIsBackground;
 
+	// Creation Kit dialogue belongs to an open conversation. Its recipient
+	// filter and local VCD disappear with the panel, while choices, NPC
+	// standing and quest actions are already stored in the RPG state.
+	bool IsDialogPlayback() const
+	{
+		return m_bHadOwner && !m_bIsBackground &&
+			( !Q_strnicmp( m_szInstanceFilename, "scenes/dialogs/", 15 ) ||
+			  !Q_strnicmp( m_szInstanceFilename, "scenes\\dialogs\\", 15 ) );
+	}
+	virtual int ObjectCaps()
+	{
+		return BaseClass::ObjectCaps() | ( IsDialogPlayback() ? FCAP_DONT_SAVE : 0 );
+	}
+
 	virtual void			StartPlayback( void );
 	virtual void			DoThink( float frametime );
 	virtual CBaseFlex		*FindNamedActor( const char *name );
@@ -5908,6 +5922,13 @@ bool CInstancedSceneEntity::PassThrough( CBaseFlex *actor )
 //-----------------------------------------------------------------------------
 void CInstancedSceneEntity::OnRestore()
 {
+	// Older checkpoints saved the live server companion of the dialog.
+	// Do not replay it during map restoration, before !player exists.
+	if ( IsDialogPlayback() )
+	{
+		UTIL_Remove( this );
+		return;
+	}
 	if ( m_bHadOwner && !m_hOwner )
 	{
 		// probably just came back from a level transition
