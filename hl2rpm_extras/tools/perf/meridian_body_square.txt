@@ -1,0 +1,29 @@
+|sv_cheats 1;jpeg_quality 98;mat_vsync 0;fps_max 400;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 8.44;rpm_char_create_apply "Lena" "str=4;per=7;end=5;cha=7;int=6;agi=6;lck=5" "speech;medicine;lockpick" "";rpm_char_open close
+|cl_rpm_tp 0;cl_rpm_markers 0;cl_drawhud 0;cl_rpm_fps 0;cl_rpm_subtitles 0;cl_showfps 0;r_drawviewmodel 0;cl_playermodel_legs_override;fps_max 90;cl_rpm_tp;getpos;r_deferred_aa;r_deferred_taau;cl_weather_tour_step 1.3
+|setpos 0 774 5;setang 7 -89 0;toggle_view;cl_rpm_tp;getpos;cl_weather_tour_step .99
+|setpos 0 774 5;setang 7 -89 0;r_deferred_taa_debug 3;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Shoulder_3;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 774 5;setang 7 -89 0;r_deferred_taa_debug 4;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Shoulder_4;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 774 5;setang 7 -89 0;r_deferred_taa_debug 2;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Shoulder_2;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 774 5;setang 7 -89 0;r_deferred_taa_debug 0;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Shoulder_0;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 874 5;setang 6 -89 0;toggle_view;cl_rpm_tp;getpos;cl_weather_tour_step .99
+|setpos 0 874 5;setang 6 -89 0;r_deferred_taa_debug 3;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Clear_3;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 874 5;setang 6 -89 0;r_deferred_taa_debug 4;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Clear_4;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 874 5;setang 6 -89 0;r_deferred_taa_debug 2;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Clear_2;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|setpos 0 874 5;setang 6 -89 0;r_deferred_taa_debug 0;getpos;cl_weather_tour_step .9
+shot|echo MOTION_Clear_0;host_framerate 60;+walk;+forward;getpos;cl_weather_tour_step 1.25;echo keep_setang
+|-forward;-walk;host_framerate 0;getpos;cl_weather_tour_step .94;echo keep_setang
+|r_deferred_taa_debug 0;cl_rpm_tp 0;getpos;echo keep_setang

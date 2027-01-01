@@ -347,6 +347,19 @@ bool DeferredMotion_PushObject( IClientRenderable *renderable )
 	IClientUnknown *unknown = renderable->GetIClientUnknown();
 	C_BaseEntity *ent = unknown ? unknown->GetBaseEntity() : NULL;
 	if ( !ent || ent->entindex() <= 0 || ent->entindex() >= MAX_EDICTS ) return false;
+#ifdef MAPBASE
+	// In a first-person view DrawModel either hides this body or tags
+	// the legs with DeferredSetLocalBody. defpass_gbuffer suppresses
+	// object and joint vectors for that draw. Including its eye-level
+	// bounds would force full-screen depth dilation on every step.
+	C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+	if ( ent == player )
+	{
+		if ( player->InFirstPersonView() && player->InPerspectiveView() &&
+			 ( player->DrawingLegs() || !player->ShouldDrawThisPlayer() ) )
+			return false;
+	}
+#endif
 	const model_t *model = renderable->GetModel();
 	if ( !model ) return false;
 
