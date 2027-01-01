@@ -408,6 +408,15 @@ int CAI_RPMRoutineBehavior::ScheduleUseHint( CAI_Hint *pHint, float flMaxTime )
 {
 	if ( !pHint )
 		return SCHED_RPM_FAILED;
+	// A named package bypasses FindFreeMarker. ForceActBusy would still
+	// enable its automatic search after a failed lock, potentially sending
+	// the actor to unrelated furniture while the player is in this seat.
+	if ( pHint->IsLocked() && pHint->User() != GetOuter() )
+	{
+		m_hBusyHint = NULL;
+		m_nState = RS_START;
+		return ScheduleStand( 2.0f, false, 0 );
+	}
 	const char *pszAnim = STRING( pHint->HintActivityName() );
 	CAI_ActBusyBehavior *pActBusy = GetActBusy();
 	if ( !pszAnim[0] || !pActBusy || !pActBusy->CanPlayActBusy( pszAnim ) || m_nFailures >= 3 )
@@ -835,6 +844,19 @@ void CAI_RPMRoutineBehavior::GetDebugText( char *psz, int n )
 	Q_snprintf( psz, n, "%s: %s [%s] %s%s%s%s%s", GetOuter()->GetEntityName().ToCStr(), pPkg->name.Get(),
 		RPMWorld::PackageTypeName( pPkg->type ), ( m_nState >= 0 && m_nState < ARRAYSIZE( s_pszStates ) ) ? s_pszStates[m_nState] : "?",
 		m_bDelegated ? " actbusy" : "", pszHint[0] ? " @" : "", pszHint, BlockedByOtherAI() ? CFmtStr( " (blocked: %s)", BlockedReason() ).Access() : "" );
+}
+
+// A reserved marker is not evidence of arrival. The approach, entry
+// animation, interruptions and release must all remain silent.
+bool CAI_RPMRoutineBehavior::UsingMarker( const char *name )
+{
+	CAI_Hint *hint = dynamic_cast<CAI_Hint *>( m_hBusyHint.Get() );
+	if ( !m_bDelegated || m_bStopRequested || !hint || hint->User() != GetOuter() ||
+		Q_stricmp( STRING( hint->GetEntityName() ), name ) )
+		return false;
+	CAI_ActBusyBehavior *busy = GetActBusy();
+	return busy && busy->IsInsideActBusy() && !GetOuter()->GetEnemy() &&
+		( hint->GetAbsOrigin() - GetAbsOrigin() ).LengthSqr() < 40.0f * 40.0f;
 }
 
 // A crossing pedestrian and a guard in the middle of turning both

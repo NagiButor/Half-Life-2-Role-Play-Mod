@@ -317,6 +317,7 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 		return false;
 	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 	BarkNPC_t *st = BarkState( pNPC );
+	const bool cued = !Q_stricmp( pszEvent, "custom" ) && pszValue && pszValue[0];
 	const bool bUrgent = !Q_stricmp( pszEvent, "hurt" ) || !Q_stricmp( pszEvent, "combat" ) || !Q_stricmp( pszEvent, "ally_death" ) || !Q_stricmp( pszEvent, "theft" ) || !Q_stricmp( pszEvent, "weapon_law" );
 	if ( gpGlobals->curtime < st->flBusyUntil || gpGlobals->curtime - st->flLastBark < ( bUrgent ? 2.0f : 6.0f ) )
 		return false;
@@ -342,7 +343,8 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 		if ( Q_stricmp( k->GetString( "event" ), pszEvent ) )
 			continue;
 		const char *v = k->GetString( "value" );
-		if ( v[0] && !ListHas( v, pszValue ) )
+		// A generic custom reaction cannot satisfy a specific spoken cue.
+		if ( ( cued && !v[0] ) || ( v[0] && !ListHas( v, pszValue ) ) )
 			continue;
 		CFmtStr key( "%d.%s", pNPC->entindex(), k->GetName() );
 		int c = s_Cooldowns.Find( key );
@@ -402,13 +404,15 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 			dur = CBaseEntity::GetSoundDuration( snd, STRING( pNPC->GetModelName() ) );
 		}
 	}
+	if ( cued && dur <= 0.0f )
+		return false;
 	if ( dur <= 0.0f )
 		dur = clamp( Utf8Chars( text ) / 16.0f, 2.0f, 7.0f );
 	RPMTalkGesture_OnLine( pNPC, text, dur, choreo );
 	st->flLastBark = gpGlobals->curtime;
 	st->flBusyUntil = gpGlobals->curtime + dur;
 	if ( pSem )
-		pSem->Acquire( dur + rpm_bark_gap.GetFloat(), pNPC );
+		pSem->Acquire( dur + ( cued ? 0.45f : rpm_bark_gap.GetFloat() ), pNPC );
 	{
 		const char *said = pick->GetString( "text" );
 		int i = s_SaidTexts.Find( said );

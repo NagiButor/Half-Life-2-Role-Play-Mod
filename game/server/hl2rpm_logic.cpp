@@ -363,10 +363,12 @@ namespace RPMLogic
 			if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || !RPMWorld::IsInZone( z, npc->GetAbsOrigin() ) )
 				return false;
 			const float atPost = c->GetFloat( "at_post", 0.0f );
-			if ( atPost <= 0.0f )
+			const char *marker = c->GetString( "at_marker" );
+			if ( atPost <= 0.0f && !marker[0] )
 				return true;
 			CAI_RPMRoutineBehavior *routine = NULL;
-			return npc->GetBehavior( &routine ) && routine && routine->AtPostFor( atPost );
+			return npc->GetBehavior( &routine ) && routine && ( !marker[0] || routine->UsingMarker( marker ) ) &&
+				( atPost <= 0.0f || routine->AtPostFor( atPost ) );
 		}
 		if ( !Q_stricmp( type, "talked" ) )
 			return DialogDefinitions::IsEntitySpoken( c->GetString( "target" ) );
@@ -663,6 +665,12 @@ namespace RPMLogic
 			Msg( "[logic] %s %s: %d targets\n", type, op, ents.Count() );
 	}
 
+	static bool Speak( KeyValues *action, const Ctx_t &ctx )
+	{
+		return RPMAudio::Bark( FindTarget( action->GetString( "target" ), ctx ),
+			action->GetString( "value", "custom" ), action->GetString( "cue" ) );
+	}
+
 	static void RunOne( KeyValues *a, const Ctx_t &ctx )
 	{
 		const char *type = a->GetString( "type" );
@@ -875,7 +883,7 @@ namespace RPMLogic
 		else if ( !Q_stricmp( type, "stinger" ) )
 			RPMAudio::Stinger( a->GetString( "value" ) );
 		else if ( !Q_stricmp( type, "bark" ) )
-			RPMAudio::Bark( FindTarget( a->GetString( "target" ), ctx ), a->GetString( "value", "custom" ), "" );
+			Speak( a, ctx );
 		else
 			Warning( "RPMLogic: unknown action '%s'\n", type );
 	}
@@ -1519,12 +1527,27 @@ public:
 			KeyValues *pFired = RPMState::Section( "events" );
 			if ( e->GetBool( "once" ) && pFired->GetInt( id, 0 ) > 0 )
 				continue;
+			KeyValues *pActions = e->FindKey( "actions" );
+			KeyValues *first = pActions ? pActions->GetFirstTrueSubKey() : NULL;
+			float flDelay = e->GetFloat( "delay", 0.0f );
+			// An immediate, single named bark is a turn in an overheard
+			// exchange. Until it starts, no subsequent condition may count
+			// this turn as heard. Retry with fresh participants and distance
+			// checks, never through a timer holding a stale actor or listener.
+			const bool speech = first && !first->GetNextTrueSubKey() && flDelay <= 0.0f &&
+				first->GetFloat( "delay" ) <= 0.0f && !Q_stricmp( first->GetString( "type" ), "bark" ) &&
+				first->GetString( "cue" )[0];
+			if ( speech && ( s_bDialogOpen || !Speak( first, ctx ) ) )
+			{
+				pWas->SetInt( id, 0 );
+				continue;
+			}
 			pFired->SetInt( id, pFired->GetInt( id, 0 ) + 1 );
 			if ( rpm_logic_debug.GetBool() )
 				Msg( "[logic] event %s (when)\n", id );
-			KeyValues *pActions = e->FindKey( "actions" );
-			float flDelay = e->GetFloat( "delay", 0.0f );
-			for ( KeyValues *a = pActions ? pActions->GetFirstTrueSubKey() : NULL; a && flDelay > 0.0f; a = a->GetNextTrueSubKey() )
+			if ( speech )
+				continue;
+			for ( KeyValues *a = first; a && flDelay > 0.0f; a = a->GetNextTrueSubKey() )
 				Queue( a, ctx, flDelay + a->GetFloat( "delay", 0.0f ), false );
 			if ( flDelay <= 0.0f )
 				Run( pActions, ctx );

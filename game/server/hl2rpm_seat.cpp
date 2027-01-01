@@ -196,7 +196,9 @@ static CAI_Hint *FindSeat( CBasePlayer *pPlayer )
 			pBest = h;
 		}
 	}
-	return pBest;
+	// Resolve the intended place first. Aiming at somebody else's seat
+	// must not offer an occupied chair or snap to the one beside it.
+	return pBest && pBest->IsLocked() && pBest->User() != pPlayer ? NULL : pBest;
 }
 
 //-----------------------------------------------------------------------------

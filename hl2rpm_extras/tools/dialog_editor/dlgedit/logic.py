@@ -53,7 +53,8 @@ COND_TYPES = [
     ("map", "Карта", [("value", "map", "Карта", "")]),
     ("zone", "Игрок в зоне", [("name", "zone", "Зона", "")]),
     ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", ""),
-                                    ("at_post", "float", "Стоит на посту, с (0 — достаточно войти)", 0.0)]),
+                                    ("at_post", "float", "Стоит на посту, с (0 — достаточно войти)", 0.0),
+                                    ("at_marker", "str", "Использует маркер (имя)", "")]),
     ("near", "Игрок рядом с", [("target", "target", "Что", ""), ("value", "int", "Ближе, ед.", 256)]),
     ("arrived", "NPC дошёл до перехода", [("target", "npc", "NPC", "")]),
     ("alive", "NPC жив", [("target", "npc", "NPC", "")]),
@@ -86,7 +87,8 @@ ACTION_TYPES = [
     ("sound", "Звук", [("value", "sound", "Звук (путь .wav или имя)", "")]),
     ("music", "Сменить музыку", [("value", "music", "Треки (пусто — обычная музыка)", "")]),
     ("stinger", "Музыкальная вставка (стингер)", [("value", "stinger", "Трек", "")]),
-    ("bark", "Фраза NPC", [("target", "npc", "NPC (пусто — этот)", ""), ("value", "barkevent", "Какая фраза (событие)", "custom")]),
+    ("bark", "Фраза NPC", [("target", "npc", "NPC (пусто — этот)", ""), ("value", "barkevent", "Какая фраза (событие)", "custom"),
+                         ("cue", "str", "Значение события (для конкретной реплики)", "")]),
     ("teleport", "Перенести игрока", [("target", "target", "К чему", "")]),
     ("dialog", "Начать диалог", [("target", "npc", "NPC", "")]),
     ("trade", "Открыть торговлю", [("target", "npc", "NPC (пусто — этот)", "")]),
@@ -254,6 +256,8 @@ def describe_cond(c, project=None, lang="russian"):
         s = "%s в зоне %s" % (c.get("target") or "этот NPC", c.get("name") or "?")
         if float(c.get("at_post") or 0) > 0:
             s += ", на посту %s с" % c["at_post"]
+        if c.get("at_marker"):
+            s += ", использует " + c["at_marker"]
     elif t == "near":
         s = "игрок ближе %s ед. к %s" % (v, c.get("target") or "?")
     elif t == "arrived":
@@ -331,6 +335,8 @@ def describe_action(a, project=None, lang="russian"):
         from .sounddata import BARK_EVENT_NAMES
         ev = a.get("value") or "custom"
         s = "%s: фраза «%s»" % (a.get("target") or "NPC", BARK_EVENT_NAMES.get(ev, ev).lower())
+        if a.get("cue"):
+            s += " (" + a["cue"] + ")"
     elif t == "teleport":
         s = "перенести игрока к %s" % (a.get("target") or "?")
     elif t == "depart":
@@ -551,6 +557,7 @@ class SimState:
         self.zone = ""
         self.arrivals = set()    # (actor, map), supplied once the route has been walked
         self.npc_zones = set()   # (actor, zone), possibly several per actor
+        self.active_markers = {}  # actor -> physically occupied marker, excluding approach/exit
         self.post_seconds = {}   # stationary time facing the assigned post, per actor
         self.health = 100
         self.suit = False
@@ -619,6 +626,8 @@ def eval_cond(c, s, self_npc=""):
         r = actor not in s.dead and (actor, c.get("name")) in s.npc_zones
         if r and float(c.get("at_post") or 0) > 0:
             r = s.post_seconds.get(actor, 0.) >= float(c["at_post"])
+        if r and c.get("at_marker"):
+            r = s.active_markers.get(actor) == c["at_marker"]
     elif t == "arrived":
         actor = c.get("target")
         r = actor not in s.dead and (actor, s.map) in s.arrivals

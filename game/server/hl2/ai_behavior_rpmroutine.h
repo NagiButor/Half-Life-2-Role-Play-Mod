@@ -40,6 +40,7 @@ public:
 	void			GetDebugText( char *psz, int n );
 	void			OnSaveSystemRestore();
 	bool			AtPostFor( float seconds );
+	bool			UsingMarker( const char *name );
 
 	enum
 	{
