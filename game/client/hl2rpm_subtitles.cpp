@@ -43,7 +43,9 @@ static void AddSubtitle( const wchar_t *name, const wchar_t *text, float seconds
 	RPMSubtitle_t s;
 	Q_wcsncpy( s.name, name, sizeof( s.name ) );
 	Q_wcsncpy( s.text, text, sizeof( s.text ) );
-	s.start = gpGlobals->realtime;
+	// Spoken scenes run on the game timeline. Wall time keeps advancing
+	// during pauses and during a slow fixed-frame recording.
+	s.start = gpGlobals->curtime;
 	s.end = s.start + clamp( seconds, 1.5f, 20.0f );
 	// the same speaker replaces his previous line
 	for ( int i = s_Subtitles.Count() - 1; i >= 0; i-- )
@@ -131,9 +133,9 @@ bool CHudRPMSubtitles::ShouldDraw()
 	// not over the windows: the dialog is in the same place at the bottom, the others cover the screen
 	if ( HL2RPM_IsDialogOpen() || RPMLoot_IsOpen() || RPMMenu_IsOpen() || RPMTerminal_IsOpen() || RPMLockpick_IsOpen() )
 		return false;
-	const float now = gpGlobals->realtime;
+	const float now = gpGlobals->curtime;
 	for ( int i = s_Subtitles.Count() - 1; i >= 0; i-- )
-		if ( now > s_Subtitles[i].end + 0.6f )
+		if ( now > s_Subtitles[i].end + 0.6f || now < s_Subtitles[i].start - 1.0f )
 			s_Subtitles.Remove( i );
 	return s_Subtitles.Count() > 0;
 }
@@ -181,7 +183,7 @@ void CHudRPMSubtitles::Paint()
 	int sw, sh;
 	surface()->GetScreenSize( sw, sh );
 	SetBounds( 0, 0, sw, sh );
-	const float now = gpGlobals->realtime;
+	const float now = gpGlobals->curtime;
 	const int maxW = (int)( sw * 0.56f );
 	const int lineH = surface()->GetFontTall( m_hText ) + 2;
 	int y = (int)( sh * 0.80f );
