@@ -15,6 +15,7 @@ import meridian_deploy as deploy
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path[:0] = [str(TOOLS / "perf"), str(TOOLS / "dialog_editor")]
 from meridian import check_fpgi, mount_game
+from dlgedit import kv
 from dlgedit.world.vpk import VPK
 
 # Map order is immaterial. A missing district, even one not used by the first
@@ -39,8 +40,8 @@ TILE_POLICY = "materials/pbr/tile/managed.sha256"
 ASSET = re.compile(
     r"shaders/fxc/[A-Za-z0-9_]+\.vcs|maps/c27_\w+\.bsp|maps/fpgi/c27_\w+\.fpgi|maps/graphs/c27_\w+\.ain|"
     r"materials/maps/c27_\w+/fplus_tod/c-?\d+_-?\d+_-?\d+_t[0-4]\.vtf|"
-    r"scripts/(?:dialogs|npcs|world)/c27_\w+\.txt|scenes/dialogs/c27_\w+/english/(?:\d+|returning)\.vcd|"
-    r"sound/dialogs/c27_\w+/english/(?:\d+|returning)_[a-f0-9]{16}\.wav|"
+    r"scripts/(?:dialogs|npcs|world)/c27_\w+\.txt|scenes/dialogs/c27_\w+/english/(?:\d+|returning|bark_\w+)\.vcd|"
+    r"sound/dialogs/c27_\w+/english/(?:\d+|returning|bark_\w+)_[a-f0-9]{16}\.wav|"
     r"models/city27/\w+\.(?:mdl|vvd|dx90\.vtx|phy)|materials/models/city27/\w+\.(?:vtf|vmt)|"
     r"sound/city27/\w+/\w+\.wav", re.ASCII)
 MANIFEST = re.compile(r"([a-f0-9]{64})  hl2rpm/(.+)")
@@ -147,7 +148,7 @@ def check_content(stage: Path, files: dict[str, str]):
             raise ValueError(f"Incomplete reflection time set: {name}")
 
     scenes = [n for n in files if n.endswith(".vcd")]
-    waves = set()
+    waves, ambient = set(), {}
     actors = {Path(n).stem for n in files if n.startswith("scripts/npcs/")}
     if not actors or actors != {Path(n).stem for n in files if n.startswith("scripts/dialogs/")}:
         raise ValueError("Missing NPC or dialogue definitions")
@@ -161,6 +162,20 @@ def check_content(stage: Path, files: dict[str, str]):
         if (sound not in files or sound != "sound/" + scene[7:-4] + "_" + files[sound][:16] + ".wav"):
             raise ValueError(f"Incorrect voice take: {scene}")
         waves.add(sound)
+        if Path(scene).stem.startswith("bark_"):
+            ambient[scene[:-4]] = params[0]
+    for actor in actors:
+        npc = kv.parse_file(stage / f"scripts/npcs/{actor}.txt").block("NPC")
+        barks = npc.block("barks") if npc else None
+        for bark in barks.blocks() if barks else ():
+            cue = bark.get("choreo", "").replace("\\", "/")
+            if not cue:
+                continue
+            if (cue != f"scenes/dialogs/{actor}/english/bark_{bark.name}" or
+                    ambient.pop(cue, None) != bark.get("sound", "").replace("\\", "/")):
+                raise ValueError(f"Incorrect ambient voice: {actor}/{bark.name}")
+    if ambient:
+        raise ValueError("Unreferenced ambient scene: " + min(ambient))
     if (not scenes or waves != {n for n in files if n.startswith("sound/dialogs/")}
             or actors != {n.split("/")[2] for n in scenes}):
         raise ValueError("Unpaired voices or scenes")

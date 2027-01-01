@@ -91,6 +91,20 @@ class StagedVoiceTest(unittest.TestCase):
         self.files[self.wave].write_bytes(b"later take")
         self.assertNotEqual(first, bake())
 
+    def test_ambient_sound_and_scene_share_the_versioned_take(self):
+        npc = Path("scripts/npcs/c27_zora.txt")
+        source = self.files[npc] = self.root/npc
+        source.parent.mkdir(parents=True)
+        original = '\t"sound" "dialogs/c27_zora/english/33.wav"\n\t"sound" "ambient/other.wav"\n'
+        source.write_text(original, encoding="utf-8")
+        result = stage_dialogue(self.files, self.root/"release")
+        take, = [k for k in result if k.suffix == ".wav"]
+        self.assertEqual(result[npc].read_text(), original.replace("33.wav", take.name))
+        self.assertEqual(source.read_text(), original)
+        source.write_text(original.replace("33.wav", "34.wav"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Missing fallback"):
+            stage_dialogue(self.files, self.root/"release")
+
     def test_reject_missing_or_wrong_speech(self):
         with self.assertRaisesRegex(ValueError, "Missing dialogue take"):
             stage_dialogue({self.scene: self.files[self.scene]}, self.root/"release")

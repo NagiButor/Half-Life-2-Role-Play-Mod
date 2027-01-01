@@ -314,6 +314,7 @@ def stage_dialogue(files, folder):
     canonical source paths and the scene IDs referenced by scripts/saves.
     """
     result = dict(files)
+    renamed = {}
     for wave, source in files.items():
         if wave.match("scenes/dialogs/c27_*/*/*.vcd"):
             expected = Path("sound") / wave.relative_to("scenes").with_suffix(".wav")
@@ -344,6 +345,26 @@ def stage_dialogue(files, folder):
         target.write_text(text, encoding="utf-8", newline="\n")
         result[scene] = target
         result[take] = result.pop(wave)
+        renamed[relative.as_posix()] = take.relative_to("sound").as_posix()
+
+    # Ambient speech has a second consumer: if the scene cannot be
+    # played, the NPC uses the raw sound on its own. Keep the editor
+    # input intact, and update that path in the release copy as well.
+    def fallback(match):
+        cue = match[2].replace("\\", "/")
+        if cue not in renamed:
+            raise ValueError(f"Missing fallback dialogue take for {cue}")
+        return f'{match[1]}"{renamed[cue]}"'
+
+    reference = re.compile(r'(?im)^([ \t]*"sound(?:_\w+)?"[ \t]+)"(dialogs[/\\][^"\n]+\.wav)"')
+    for script, source in files.items():
+        if script.match("scripts/npcs/c27_*.txt"):
+            text, count = reference.subn(fallback, source.read_text(encoding="utf-8"))
+            if count:
+                target = folder / script
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8", newline="\n")
+                result[script] = target
     return result
 
 

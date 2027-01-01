@@ -100,6 +100,25 @@ class Campaign(unittest.TestCase):
         self.sha = city.deploy.digest(self.manifest)
         return name
 
+    def test_ambient_line_uses_matching_scene_and_versioned_fallback(self):
+        key = "dialogs/c27_visitor/english/bark_wait"
+        voice = key + "_" + city.hashlib.sha256(b"nearby").hexdigest()[:16] + ".wav"
+        npc = self.stage / "scripts/npcs/c27_visitor.txt"
+        script = ('"NPC" { "barks" { "wait" { "choreo" "scenes/' + key +
+                  '" "sound" "' + voice + '" } } }')
+        files = city.read_package(self.package, self.sha)
+        put(npc, script.encode())
+        for name, text in (("scenes/"+key+".vcd", f'param "{voice}"\n'.encode()),
+                           ("sound/"+voice, b"nearby")):
+            dest = city.asset(self.stage, name)
+            put(dest, text)
+            files[name] = city.deploy.digest(dest)
+        city.check_content(self.stage, files)
+        for wrong in (script.replace(voice, key+".wav"), script.replace("bark_wait", "bark_other"), '"NPC" {}'):
+            put(npc, wrong.encode())
+            with self.assertRaisesRegex(ValueError, "ambient"):
+                city.check_content(self.stage, files)
+
     def test_existing_converter_tiles_roundtrip(self):
         name = self.add_tiles()
         self.install()
