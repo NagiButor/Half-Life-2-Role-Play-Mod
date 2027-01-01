@@ -16,6 +16,29 @@ def point(prop):
     return tuple(float(v) for v in prop['origin'].split())
 
 
+class EndGlazing(unittest.TestCase):
+    @staticmethod
+    def frame(width=600, track_clearance=276):
+        from types import SimpleNamespace
+
+        def sheet(y, x0, x1, low):
+            return SimpleNamespace(model="world", normal=(0, 1 if y < 0 else -1, 0),
+                                   verts=[(x0, y, low), (x1, y, low),
+                                          (x1, y, 604), (x0, y, 604)])
+
+        # Far walls on the same sightline cannot hide a missing flashing.
+        return SimpleNamespace(faces=lambda: [
+            sheet(-512, -600, width, 224), sheet(-576, -600, 600, 224),
+            sheet(1536, -600, 600, track_clearance)])
+
+    def test_shed_needs_its_own_closure_and_open_tracks(self):
+        self.assertEqual(west.inspect_shed(self.frame())["track_openings"], 2)
+        with self.assertRaisesRegex(ValueError, "Daylight gap"):
+            west.inspect_shed(self.frame(width=560))
+        with self.assertRaisesRegex(ValueError, "Train entrance"):
+            west.inspect_shed(self.frame(track_clearance=0))
+
+
 class Commuter(unittest.TestCase):
     def setUp(self):
         self.m = District()

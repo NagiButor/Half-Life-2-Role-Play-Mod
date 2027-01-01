@@ -267,11 +267,63 @@ def end_glass(m, y, bottom, north):
             ], y-2, y+2, surface, 32, ND))
             x = (i+1)*112*s
             t((x-5, y-8, bottom), (x+5, y+8, height(x)), IRON, 24)
-        m.girder("xz", (s*558, 373), (0, 589), y-9, y+9, 14, STEEL)
+        # Close the end of the shed at the same pitch as the roof. The old
+        # rake dropped too steeply, leaving a line of sky below the zinc.
+        m.girder("xz", (s*560, 378), (0, 591), y-9, y+9, 16, STEEL)
+        # The last mullion ends at 560. The return wall is at 600. Seat
+        # the flashing on the ticket roof, or on the cap of the open end
+        # post over the tracks. Keep it behind the cast ironwork and clear
+        # of the gallery's public and staff stair landings.
+        if north and s < 0:
+            # The escape stair's stone return already fills the outer
+            # 24 units up to its coping. Cut around it on both axes.
+            t((-576, y-7, 224), (-560, y, 326), sides(IRON, top=ND, bottom=ND, west=ND))
+            t((-600, y-7, 326), (-560, y, 369), sides(IRON, top=ND, bottom=ND))
+        else:
+            a, c = pair(s, 560, 600)
+            back = y-7 if north else y
+            t((a, back, 224 if north else 276), (c, back+7, 369),
+              sides(IRON, top=ND, bottom=ND if north else IRON))
     t((-6, y-9, bottom), (6, y+9, 589), IRON)
     t((-560, y-8, 357), (560, y+8, 366), IRON)
     t((-560, y-9, bottom-15), (560, y+9, bottom), IRON)
     m.finish()
+
+
+def inspect_shed(bsp):
+    """Check the interior faces of the as-built gables from the platform.
+
+    A sealed sky hull can still hide a missing sheet at the eaves. Sample
+    only the end frames, looking parallel to the rails. A pillar further
+    along the shed must not be able to hide a gap at the end.
+    """
+    faces = [f for f in bsp.faces() if f.model == "world" and abs(f.normal[1]) > .999]
+
+    def covers(f, x, z):
+        # The BSP windings are convex. Accept either vertex order at a cut.
+        poly = f.verts
+        turns = [(q[0]-p[0])*(z-p[2]) - (q[2]-p[2])*(x-p[0])
+                 for p, q in zip(poly, poly[1:]+poly[:1])]
+        return max(turns) <= .01 or min(turns) >= -.01
+
+    checks = 0
+    for y, inside in ((-512, 1), (1536, -1)):
+        frame = [f for f in faces if inside*f.normal[1] > .999
+                 and abs(f.verts[0][1]-y) < 16]
+        for s in (-1, 1):
+            # Include both sides of the escape stair's stone return.
+            low = 225 if y == -512 else 277
+            test = [(x+.5, z+.5) for x in range(562, 600, 4)
+                    for z in range(low, 369, 5)]
+            test += [(x, 590-x*216/568+h) for x in range(12, 556, 8)
+                     for h in (1, 5.5)]
+            for x, z in test:
+                if not any(covers(f, x*s, z) for f in frame):
+                    raise ValueError(f"Daylight gap at train shed end x={s*x}, y={y}, z={z:.2f}")
+                checks += 1
+        if y > 0 and any(covers(f, 295, 96) or covers(f, -295, 96) for f in frame):
+            raise ValueError("Train entrance blocked below the north gable")
+    return {"end_samples": checks, "track_openings": 2}
 
 
 def concourse(m):

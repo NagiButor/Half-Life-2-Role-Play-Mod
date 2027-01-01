@@ -16,7 +16,7 @@ import rail_sock
 import washline
 import tram412
 from luggage import left_luggage
-from west import western_station
+from west import inspect_shed, western_station
 from landing import landing_c
 from pump import pumping_station
 from nine import canal_nine
@@ -214,6 +214,8 @@ def compile_map(key, folder, sdk, game, quality, threads):
             collapsed = slivers(compiled.faces())
             if collapsed:
                 raise RuntimeError(f"{key}: {len(collapsed)} collapsed windings. Check brush joints: {collapsed[:8]}")
+            if key == "c27_station":
+                report["shed_closure"] = inspect_shed(compiled)
             if key == "c27_landing":
                 from canteen_view import inspect_canteen
                 report["canteen_visibility"] = inspect_canteen(compiled)
