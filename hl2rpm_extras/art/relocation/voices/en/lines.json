@@ -283,6 +283,10 @@
     "pcm": "0a82f7abbbe7d2b0",
     "text": "What is it?"
   },
+  "claimant": {
+    "pcm": "4c11534e4e7c2893",
+    "text": "Attention, passengers. Will the owner of the black case on platform four please report to Control. Have your papers ready."
+  },
   "confirm": {
     "pcm": "a17ead6912054f4d",
     "text": "Protection team. Confirm the second identity. Hold both transfer records."
@@ -507,6 +511,86 @@
     "pcm": "1cdc12513b650016",
     "text": "I can hear you. Just."
   },
+  "eszter_000": {
+    "pcm": "d03cb960c5261b0e",
+    "text": "Please, just a minute. Did anyone get off after you? That's my husband's case on the trolley."
+  },
+  "eszter_010": {
+    "pcm": "36ff7485a10fa10d",
+    "text": "The old handle used to cut his fingers. I sewed a piece of my belt round it."
+  },
+  "eszter_011": {
+    "pcm": "9d2ed2046cd6f16b",
+    "text": "There's a man over there asking people for their names. Mine's Eszter. Just between us."
+  },
+  "eszter_012": {
+    "pcm": "a5c464b5e1b4455d",
+    "text": "And I nearly went over there. I'll wait by the baggage doors."
+  },
+  "eszter_013": {
+    "pcm": "ad832db6069162e5",
+    "text": "You'd better let me go first. Then we don't have to know each other."
+  },
+  "eszter_014": {
+    "pcm": "e1e9ec4ab2495a7c",
+    "text": "All right. If he comes back, you never saw me."
+  },
+  "eszter_015": {
+    "pcm": "72a73bce8ee830d8",
+    "text": "What did you do that for? Get away from me."
+  },
+  "eszter_016": {
+    "pcm": "851aa93f7a6d9dca",
+    "text": "I know the way. Give me a minute."
+  },
+  "eszter_017": {
+    "pcm": "39aa9d5dfc90a3c3",
+    "text": "They've got my name. How did they get my name?"
+  },
+  "eszter_018": {
+    "pcm": "9c1e7f3b9366c394",
+    "text": "He said I'd only have to sign for it. Now he won't let me go."
+  },
+  "eszter_019": {
+    "pcm": "9b4d89c44eac6537",
+    "text": "The man at the newspaper kiosk still puts messages in the window. Do you think he'd put one up for me?"
+  },
+  "eszter_020": {
+    "pcm": "2c771088db55d09a",
+    "text": "Two cups. Just those two words. He'll know I'm here."
+  },
+  "eszter_021": {
+    "pcm": "53ea695ba2c69799",
+    "text": "If he ever comes looking, at least he'll know where to start."
+  },
+  "eszter_022": {
+    "pcm": "6d4cc4b2e90442e6",
+    "text": "The little green kiosk, across the square. Ask for Lev."
+  },
+  "eszter_023": {
+    "pcm": "e85411e7704c83af",
+    "text": "I can see the whole train from here. I'll stay until it goes."
+  },
+  "eszter_024": {
+    "pcm": "264c31efd5a622a7",
+    "text": "You needn't wait with me."
+  },
+  "eszter_025": {
+    "pcm": "bf5391a5c4aadbdc",
+    "text": "All that for a place on a train. Leave me alone."
+  },
+  "eszter_026": {
+    "pcm": "ecc41837ddc1230f",
+    "text": "Not here. Wait till we're round the other side."
+  },
+  "eszter_027": {
+    "pcm": "80801814e898ef36",
+    "text": "I can walk on my own."
+  },
+  "eszter_999": {
+    "pcm": "00c4bc6996d22049",
+    "text": "Did you see him?"
+  },
   "ferenc_000": {
     "pcm": "9d1d2bc02432ef57",
     "text": "Mind the wire. I get one spare a year."
@@ -686,6 +770,78 @@
   "hana_999": {
     "pcm": "0f2dc73f25614f27",
     "text": "Next, please."
+  },
+  "havas_000": {
+    "pcm": "cd321c93b4a1bab3",
+    "text": "You see that case? If anybody comes asking for it, I'd like a word with them."
+  },
+  "havas_010": {
+    "pcm": "5d29c530299d12c0",
+    "text": "I represent the block. I get the end room, the one with its own tap. They like a man who keeps his eyes open."
+  },
+  "havas_011": {
+    "pcm": "be684af8fe4f727e",
+    "text": "A seat on the works train. I get a little extra on my card. No queue for either of us."
+  },
+  "havas_012": {
+    "pcm": "0bc5f42bec71d0db",
+    "text": "Eszter. You wait here. I'll tell the officer."
+  },
+  "havas_013": {
+    "pcm": "e253de0c722a0bee",
+    "text": "Let me see. They do, usually. Best leave this one blank."
+  },
+  "havas_014": {
+    "pcm": "60f546da231d3af3",
+    "text": "That's a day's pay. Very well. We never spoke."
+  },
+  "havas_015": {
+    "pcm": "b967ef989398494c",
+    "text": "There's no need for that. Look. I've crossed it out."
+  },
+  "havas_016": {
+    "pcm": "d86498d713d7bb9a",
+    "text": "Give me a moment. I need to see the unit."
+  },
+  "havas_017": {
+    "pcm": "96cd08fb5d9ddc30",
+    "text": "Quiet. They're calling her."
+  },
+  "havas_018": {
+    "pcm": "c6991fd3033f1a99",
+    "text": "Platform four. They'll wave you on. Here, you can have the spare."
+  },
+  "havas_019": {
+    "pcm": "19fb9a8a8a71b97a",
+    "text": "Don't show them both halves together."
+  },
+  "havas_020": {
+    "pcm": "877d2ba65211ef6c",
+    "text": "My copy's missing. Whose idea was it to leave this out here?"
+  },
+  "havas_021": {
+    "pcm": "5ed87cab058e2811",
+    "text": "Nobody asked. Isn't that what we agreed?"
+  },
+  "havas_022": {
+    "pcm": "27e0ddeec4aef3a0",
+    "text": "The works train's just there. First van behind the engine."
+  },
+  "havas_023": {
+    "pcm": "43e93d58e5f41c9d",
+    "text": "They'll want an account of this."
+  },
+  "havas_024": {
+    "pcm": "2c5a2c0f67073abc",
+    "text": "She was right here. Who told her?"
+  },
+  "havas_025": {
+    "pcm": "82b2a8ed86ea10b8",
+    "text": "I don't get a supplement for a body."
+  },
+  "havas_999": {
+    "pcm": "98ad3545507bbf5e",
+    "text": "Yes?"
   },
   "hold": {
     "pcm": "a0883b959d9133ed",
@@ -1070,6 +1226,14 @@
   "lev_041": {
     "pcm": "e099b95ad67d1714",
     "text": "If you need somewhere else to sleep tonight, try the side door."
+  },
+  "lev_042": {
+    "pcm": "b1effee168b2ce80",
+    "text": "Two cups. That's the third time she's left that message. I'll put it up by the tram times. Here. Something for the walk."
+  },
+  "lev_043": {
+    "pcm": "e06a4e34a69db352",
+    "text": "And now you want to stand here reading people's names? I'll take messages. The rest goes back under the counter."
   },
   "lev_999": {
     "pcm": "e6367221358c0e72",

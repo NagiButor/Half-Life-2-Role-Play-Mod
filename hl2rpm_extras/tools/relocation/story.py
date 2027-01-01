@@ -724,6 +724,7 @@ def loose_page(p, in_hand):
 
 def newsagent(p):
     from seam_allowance import kiosk_option, kiosk_warning
+    from kin_scene import kiosk_choices, kiosk_lines
     # Lockpicking gives physical access only. Losing permission to stay
     # must not slam the door on a player already inside.
     guest = [is_set("sq_cot"), is_set("attacked."+LEV, False),
@@ -758,7 +759,7 @@ def newsagent(p):
     # down the rest of the correspondence when the counter is closed.
     barter = choice("[Trade] Do you have anything put aside?",
                     needs=[is_set("sq_grief", False), is_set("ls_admitted", False),
-                           is_set("sq_no_vendor", False),
+                           is_set("sq_no_vendor", False), is_set("kin_confessed", False),
                            {**is_set("sq_listed", False), "or": True}, is_set("sq_alarm")])
     barter.trade = True
     seller = actor(p, LEV, "Lev", RESIDENTS, "humans/group01/male_07",
@@ -774,13 +775,13 @@ def newsagent(p):
                           needs=[*arrived, is_set("ws_compared")]),
                    choice("There's a woman from the morning train by your rail.", 10,
                           needs=[*arrived, is_set("ws_compared", False)]),
-                   choice("They held a woman back at the station.", 11,
+                   choice("They stopped the woman with the other transfer slip.", 11,
                           needs=[*fresh, is_set("sq_held_told", False), is_set("ws_mira_held"),
                                  is_set("ws_amended", False)]),
                    choice("Who are you waiting for?", 13, needs=[*fresh, is_set("sq_arrived", False),
                                                                  is_set("ws_mira_held", False)]),
                    choice("I'm sorry. It's about Mira.", 15, needs=[is_set("sq_lost"), is_set("sq_grief", False)]),
-                   show(), kiosk_option(),
+                   show(), kiosk_option(), *kiosk_choices(),
                    choice("Bela took the receipt.", 26, needs=[is_set("sq_spared"), is_set("sq_thanked", False)]),
                    choice("I gave the whole book to Bela.", 25, needs=[*warn, is_set("ls_bluff", False)]),
                    choice("I gave them Malin's name.", 32, needs=[is_set("ls_confirm"), is_set("ls_admitted", False)]),
@@ -839,7 +840,7 @@ def newsagent(p):
               line(38, "They've got the page with my handwriting. Who do you suppose picks up the mail here now?",
                    choice("Where can I find her?", 39), choice("I'll keep it.")),
               line(39, "Across the canal. Stair C. Follow the noise of the dryers."),
-              kiosk_warning(),
+              kiosk_warning(), *kiosk_lines(),
               line(41, "If you need somewhere else to sleep tonight, try the side door."),
           ], "Any word?")
     seller.actor.vendor = dict(list="rpm_ration:2;rpm_water:2", money=8, markup=1.5, pays=.5,
@@ -1954,6 +1955,8 @@ def make_project(game, *, create=True):
     allocation(p)
     from queue_scene import queue_scene
     queue_scene(p)
+    from kin_scene import next_of_kin
+    next_of_kin(p)
     from shift_scene import trains, boots
     trains(p)
     boots(p)

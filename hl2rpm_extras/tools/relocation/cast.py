@@ -19,6 +19,7 @@ from other_rail import ILKA, PALI, POST
 from between_blows import EDA, FERENC
 from second_draw import LAJOS, METER
 from seam_allowance import AGNES, MARTA
+from kin_scene import ESZTER, HAVAS
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -30,8 +31,8 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
         SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
         EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter",
-        AGNES: "agnes", MARTA: "marta"}
-PA = {"arrival": "pa", "work": "pa", "hold": "dispatch"}
+        AGNES: "agnes", MARTA: "marta", ESZTER: "eszter", HAVAS: "havas"}
+PA = {"arrival": "pa", "work": "pa", "hold": "dispatch", "claimant": "pa"}
 LANG = "english"
 MASKED = ("ward","detail","market","meter")
 
@@ -256,6 +257,33 @@ def generate(p, game, hl2, bank=TAKES):
 # Deliberate accents in seconds, checked against the model's own gesture
 # library. Unlisted lines rely on lip, eye and head movement alone.
 BEATS = {
+    "eszter_000": ("g_Clutch_Chainlink_HandtoChest", 3.67, 5.28),
+    "eszter_010": ("hg_headshake", .68, 1.87),
+    "eszter_011": ("hg_nod_left", 3.15, 3.99),
+    "eszter_012": ("hg_headshake", .29, 1.69),
+    "eszter_014": ("hg_nod_right", .11, .87),
+    "eszter_015": ("hg_headshake", 1.86, 3.06),
+    "eszter_016": ("hg_nod_right", .12, .97),
+    "eszter_017": ("hg_headshake", 1.52, 2.84),
+    "eszter_018": ("hg_headshake", 2.65, 3.72),
+    "eszter_019": ("hg_nod_left", .36, 1.94),
+    "eszter_020": ("hg_nod_left", 2.49, 3.52),
+    "eszter_022": ("G_puncuate", .12, 1.52),
+    "eszter_025": ("hg_headshake", .14, 1.67),
+    "eszter_026": ("hg_headshake", .08, .96),
+    "havas_000": ("G_lefthandmotion", .09, 1.44),
+    "havas_010": ("hg_nod_right", 5.83, 7.22),
+    "havas_011": ("hg_headshake", 4.78, 6.14),
+    "havas_012": ("hg_nod_left", .23, 1.12),
+    "havas_013": ("hg_nod_left", 1.17, 2.26),
+    "havas_014": ("hg_headshake", 2.66, 3.81),
+    "havas_015": ("hg_headshake", .08, 1.43),
+    "havas_018": ("G_lefthandmotion", 3.16, 4.72),
+    "havas_019": ("hg_headshake", .12, 1.21),
+    "havas_020": ("G_shrug", 2.32, 3.76),
+    "havas_022": ("G_lefthandmotion", .37, 1.96),
+    "lev_042": ("hg_nod_right", 3.61, 4.79),
+    "lev_043": ("hg_headshake", .74, 2.52),
     "lajos_000": ("G_lefthandmotion", .09, 1.57),
     "lajos_010": ("hg_headshake", 5.19, 7.01),
     "lajos_011": ("hg_headshake", .92, 2.12),

@@ -547,6 +547,10 @@ def paths(m):
             xs += [152]
         for x in xs:
             m.node(x, y, 8)
+    # Havas makes his report on the open side of the booth. Keep
+    # both stops off the queue and clear of the clerk's sight line.
+    for x, y in ((204, -286), (117, -296), (381, -191), (444, 154), (-472, 57)):
+        m.node(x, y, 8)
     m.node(-302, 57, 8)
     m.node(-412, 45, 8)
     for x in (-478, -119, 119, 481):
@@ -737,6 +741,7 @@ def public_address(m):
         ("ws_pa", "arrival", (-165, -344, 158), 1114),
         ("ws_pa_work", "work", (-501, 174, 140), 594),
         ("ws_discrepancy", "hold", (97, -377, 79), 440),
+        ("ws_kin_pa", "claimant", (-165, -344, 158), 1114),
     ):
         m.entity("ambient_generic", at, targetname=name, health=8, radius=radius,
                  message="city27/west/"+track+".wav", spawnflags=48)
