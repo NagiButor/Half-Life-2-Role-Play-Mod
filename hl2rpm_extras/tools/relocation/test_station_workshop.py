@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from architecture import CLIP, District
-from build_campaign import light_options
+from build_campaign import light_options, check_prop_lighting
 import foundry
 import hall
 import square
@@ -128,8 +128,30 @@ class Workshop(unittest.TestCase):
                     self.assertIn('$color2', data)
         for quality in ('draft', 'final'):
             flags = light_options(quality, ['fan87'])
+            self.assertNotIn("-fast", flags)
             for flag in ('-StaticPropPolys', '-StaticPropLighting'):
                 self.assertIn(flag, flags)
+
+    def test_vertex_streams_survive_packing(self):
+        import io
+        import struct
+        import zipfile
+
+        self.assertNotIn("-fast", light_options("draft", [], static_count=1))
+        header = struct.pack("<6I16x", 2, 0, 4, 4, 1, 1)
+        black = header + struct.pack("<3I16x4x", 0, 1, 68)
+        with zipfile.ZipFile(io.BytesIO(), "w") as pak:
+            with self.assertRaisesRegex(ValueError, "sp_hdr_0"):
+                check_prop_lighting(pak, 1, "draft")
+            pak.writestr("sp_hdr_0.vhv", black)
+            self.assertEqual(check_prop_lighting(pak, 1, "draft"), {"hdr": 1})
+            with self.assertRaisesRegex(ValueError, "sp_0.vhv"):
+                check_prop_lighting(pak, 1, "final")
+            pak.writestr("sp_0.vhv", black)
+            self.assertEqual(check_prop_lighting(pak, 1, "final"), {"hdr": 1, "ldr": 1})
+            pak.writestr("sp_hdr_1.vhv", header + struct.pack("<3I16x4x", 0, 1, 72))
+            with self.assertRaisesRegex(ValueError, "range"):
+                check_prop_lighting(pak, 2, "draft")
 
     def test_window_visibility(self):
         from surface_check import Map

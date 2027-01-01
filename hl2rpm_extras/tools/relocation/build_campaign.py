@@ -49,11 +49,54 @@ def check(stage, stdout):
         raise RuntimeError(stage + " failed\n" + "\n".join(errors[:30]))
 
 
-def pack_local(bsp, report, bindir, game, env):
-    """Include only the campaign artwork and models used here."""
+def bsp_assets(path):
+    """Read the v20 pak lump even if other lumps follow the zip."""
     import io
     import struct
     import zipfile
+    with path.open("rb") as src:
+        src.seek(8 + 40*16)
+        start, length = struct.unpack("<ii", src.read(8))
+        if start <= 0 or length <= 0:
+            raise ValueError(f"{path.name}: missing pak lump")
+        src.seek(start)
+        return zipfile.ZipFile(io.BytesIO(src.read(length)))
+
+
+def check_prop_lighting(pak, static_count, quality):
+    """Guard the actual data consumed by the runtime, after BSPZIP."""
+    import struct
+    layers = ("hdr", "ldr") if quality == "final" else ("hdr",)
+    for layer in layers:
+        prefix = "sp_hdr_" if layer == "hdr" else "sp_"
+        for index in range(static_count):
+            key = f"{prefix}{index}.vhv"
+            try:
+                data = pak.read(key)
+            except KeyError as e:
+                raise ValueError(f"Missing {key}. Check VRAD -StaticPropLighting and remove -fast.") from e
+            # public/materialsystem/hardwareverts.h, x64 PC. A valid
+            # stream can be completely black. Check structure, not hue.
+            size = len(data)
+            if size < 40:
+                raise ValueError(f"Truncated {key}")
+            version, _, _, stride, count, meshes = struct.unpack_from("<6I", data)
+            start = 40 + 28*meshes
+            if version != 2 or not stride or not count or not meshes or start + stride*count > size:
+                raise ValueError(f"Invalid vertex lighting header in {key}")
+            total = 0
+            for i in range(meshes):
+                _, n, p = struct.unpack_from("<3I", data, 40 + i*28)
+                if n and (p < start or p + stride*n > size):
+                    raise ValueError(f"Invalid vertex lighting range in {key} mesh {i}")
+                total += n
+            if total != count:
+                raise ValueError(f"Invalid vertex count in {key}")
+    return {layer: static_count for layer in layers}
+
+
+def pack_local(bsp, report, bindir, game, env):
+    """Include only the campaign artwork and models used here."""
     files = {rel: game / rel for rel in foundry.files(foundry.used(report))}
     files.update({rel: game / rel for rel in wayside.surfaces(report)})
     # Both client and server append this map's soundscape file to their
@@ -85,12 +128,7 @@ def pack_local(bsp, report, bindir, game, env):
         subprocess.run([str(bindir / "bspzip.exe"), "-addlist", str(bsp), str(manifest), str(tmp)],
                        cwd=bindir, env=env, stdout=sink, stderr=subprocess.STDOUT, check=True)
     # BSP v20. BSPZIP can exit successfully after skipping a bad filename.
-    with tmp.open("rb") as src:
-        src.seek(8+40*16)
-        start, length = struct.unpack("<ii", src.read(8))
-        src.seek(start)
-        archive = io.BytesIO(src.read(length))
-    with zipfile.ZipFile(archive) as pak:
+    with bsp_assets(tmp) as pak:
         for key, path in files.items():
             if pak.read(key) != path.read_bytes():
                 raise ValueError(f"Packing failed for {key}")
@@ -98,17 +136,20 @@ def pack_local(bsp, report, bindir, game, env):
     report["packed"] = sorted(files)
 
 
-def light_options(quality, castings, displacements=0):
+def light_options(quality, castings, displacements=0, static_count=0):
     if quality == "draft":
         # Default VRAD shadows from solid proxy volumes turn the entire
         # fanlight, door and gable black behind the open metalwork.
         # VRAD -fast leaves a black last row and column of luxels on
         # each displacement, even where two level, sunlit tiles meet.
         flags = ["-hdr", "-bounce", "2"]
-        if not displacements:
-            flags += ["-fast"]
-        if castings:
+        # On this branch -fast also skips all static prop lighting,
+        # even with -StaticPropLighting. Pitched roofs then leave the
+        # shaded side of trains almost black in both renderers.
+        if castings or static_count:
             flags += ["-StaticPropPolys", "-StaticPropLighting"]
+        elif not displacements:
+            flags += ["-fast"]
         return flags
     return ["-both", "-bounce", "6", "-StaticPropLighting", "-StaticPropPolys",
             "-textureshadows", "-final"]
@@ -143,7 +184,7 @@ def compile_map(key, folder, sdk, game, quality, threads):
     for tool, flags in (
         ("vbsp", []),
         ("vvis", ["-fast"] if quality == "draft" else []),
-        ("vrad", light_options(quality, castings, report["displacements"])),
+        ("vrad", light_options(quality, castings, report["displacements"], report["static"])),
     ):
         exe = binpath / (tool + ".exe")
         if not exe.is_file():
@@ -181,6 +222,9 @@ def compile_map(key, folder, sdk, game, quality, threads):
     if "apron" in castings:
         report["frontage_hdr"] = foundry.inspect_frontage(bsp, STEP)
     pack_local(bsp, report, binpath, game, env)
+    if report["static"]:
+        with bsp_assets(bsp) as pak:
+            report["static_lighting"] = check_prop_lighting(pak, report["static"], quality)
     report["sha256_bsp"] = hashlib.sha256(bsp.read_bytes()).hexdigest()
     record.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"{bsp.name}  {bsp.stat().st_size/1048576:.1f} MiB  {time.monotonic()-start:.1f} s")
