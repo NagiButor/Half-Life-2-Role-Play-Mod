@@ -298,6 +298,12 @@ def arrival(p):
     event(p, "ws_honour", "when", flag("ws_mira_safe"), reputation(RESIDENTS, 2),
           needs=[is_set("ws_through"), is_set("ws_given"), is_set("ws_reported", False),
                  action("npc_zone", name="ws_hall", target=MIRA)], where=STATION)
+    # A transfer, a denunciation and a correction are three separate deeds.
+    # Observe their durable flags once, including on an older city save. Never
+    # overwrite a witness penalty or grant trust on each return to the station.
+    for deed, delta in (("ws_given", 18), ("ws_reported", -20), ("ws_amended", 12)):
+        event(p, deed+"_standing", "when", trust(MIRA, delta),
+              needs=[is_set(deed), action("alive", target=MIRA)])
     event(p, "ws_left_behind", "when", flag("ws_mira_held"),
           needs=[is_set("ws_through"), is_set("ws_given", False)])
     event(p, "ws_evening_call", "map_enter", fire("ws_pa_work", "PlaySound", delay=2.5),
@@ -362,7 +368,7 @@ def passenger(p):
 
     def handover():
         return choice("Here. Give them my half as well. I'll find my own way out.", 12,
-                      needs=[carrying(SLIP), is_set("ws_settled", False)],
+                      needs=[carrying(SLIP), is_set("ws_settled", False), is_set("ws_given", False)],
                       apply=[take(SLIP), flag("ws_given"), reputation(RESIDENTS, 2)])
     # Face disembarking passengers from the hall side of the aisle. The
     # east railing ends at y=2. Leave enough room to turn for the benches,
@@ -417,12 +423,20 @@ def passenger(p):
                    greeting=[is_set("ws_mira_held"), is_set("ws_reported", False), is_set("ws_amended", False)]),
               line(20, "I told him that was my good sock. [short pause] Have you found somewhere to stay?",
                    choice("No. The bed was yours.", 21, needs=[carrying(BUNK, False), is_set("sq_cot", False)]),
-                   choice("[Show book] Do you know these people?", 22, needs=[carrying(BOOK)]),
+                   choice("[Show book] Do you know these people?", 22,
+                          needs=[carrying(BOOK), is_set("sq_paid", False), is_set("sq_torn", False)]),
                    choice("Any news from Canal Nine?", 23, needs=[is_set("sq_listed")]),
                    choice("How are you doing?", 24), choice("See you, Mira."),
                    greeting=[outside, is_set("sq_arrived")], apply=[flag("ws_sock"), flag("ws_mira_sock")]),
               line(21, "We could put you up behind the kiosk. Ask Lev. He owes you as much as I do."),
-              line(22, "Don't show that to anybody in uniform. I know three of those names.", apply=[flag("sq_warned")]),
+              line(22, "Don't show that to anybody in uniform. I know three of those names.",
+                   choice("I need the stamp. Show me where I can fold the page.",
+                          needs=[carrying(BOOK), is_set("sq_paid", False), is_set("sq_torn", False),
+                                 is_set("sq_crease", False), action("alive", target=MIRA),
+                                 action("var", name="trust."+MIRA, op=">=", value=12)],
+                          apply=[flag("sq_crease"), journal("Mira folds a corner under the stamp. "
+                                 "The crease fits the brass lip on the letter boxes inside the kiosk.")]),
+                   choice("I'll keep it out of sight."), apply=[flag("sq_warned")]),
               line(23, "They're putting a man on the landing at Canal Nine. Somebody gave them a list."),
               line(24, "I thought I'd be back on the train by now. [short pause] Thank you."),
           ], "Is the line moving yet?")
@@ -724,13 +738,14 @@ def loose_page(p, in_hand):
     event(p, "sq_lip", "use", journal("Old brass boxes. The lip is worn sharp along one edge."),
           needs=[carrying(BOOK, False), is_set("sq_torn", False), is_set("sq_paid", False)], **at)
     event(p, "sq_match", "use", journal("[Intelligence 6] A scrap of chalk on the edge. You need a matching receipt."),
-          needs=[*in_hand, carrying(COUNTERFOIL, False), is_set("hm_edge", False),
+          needs=[*in_hand, carrying(COUNTERFOIL, False), is_set("hm_edge", False), is_set("sq_crease", False),
                  action("stat", name="int", op="<", value=6)],
           once=False, **at)
     event(p, "sq_split", "confirm_use", take(BOOK), give(RECEIPT), flag("sq_found"),
           flag("sq_checked"), flag("sq_torn"), flag("sq_self_cut"),
           journal("Only the stamped receipt goes back. The addresses are in the unclaimed mail."),
           needs=[*in_hand, {**carrying(COUNTERFOIL), "or": True}, {**is_set("hm_edge"), "or": True},
+                 {**is_set("sq_crease"), "or": True},
                  action("stat", name="int", op=">=", value=6)],
           prompt="Tear off the names and slip them into the unclaimed mail?", **at)
 

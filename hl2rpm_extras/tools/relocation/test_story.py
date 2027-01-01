@@ -218,6 +218,77 @@ class Transfer(CampaignCase):
             self.assertFalse(can_buy())
             self.s.flags.remove(f)
 
+    def crease(self):
+        return [o for o in self.replies(west.MIRA, 22) if o.actions]
+
+    def test_trust_keeps_the_players_choice_at_the_counter(self):
+        self.choose(west.MIRA, 0, 12)
+        self.assertTrue(self.fire("ws_given_standing"))
+        self.assertEqual(self.s.vars["trust."+west.MIRA], 18)
+        self.s.items[west.SLIP] = 1  # another copy must not buy her help again
+        self.assertNotIn(12, [o.next for o in self.replies(west.MIRA, 0)])
+        self.fire("ws_crossed")
+        self.s.map = west.SQUARE
+        self.s.flags.add("sq_arrived")
+        self.s.stats["int"] = 3
+        self.s.items[west.BOOK] = 1
+        self.assertFalse(self.fire("ws_given_standing"))
+        self.assertTrue(self.fire("sq_match"))
+        self.choose(west.MIRA, 20, 22)
+        self.assertFalse(self.fire("sq_split", True))
+        favor, = self.crease()
+        logic.run_actions(favor.actions, self.s, self.p, west.MIRA)
+        self.assertFalse(self.crease())
+        self.assertIn("sq_crease", self.s.flags)
+        self.assertFalse(self.fire("sq_match"))
+        self.assertFalse(self.fire("sq_split"))
+        self.assertEqual(self.s.items[west.BOOK], 1)
+        self.assertNotIn("sq_checked", self.s.flags)
+        # Nothing on the counter depends on either sibling remaining alive.
+        self.s.dead.update((west.MIRA, west.LEV))
+        self.assertTrue(self.fire("sq_stand_closed"))
+        self.assertTrue(self.fire("sq_split", True))
+        self.assertFalse(self.fire("sq_split", True))
+        self.assertEqual(self.s.items[west.RECEIPT], 1)
+        self.assertEqual(self.s.items[west.BOOK], 0)
+        self.assertNotIn(22, [o.next for o in self.replies(west.MIRA, 20)])
+        self.choose(west.BELA, 0, 22)
+        self.choose(west.BELA, 22, 27)
+        self.assertIn("sq_spared", self.s.flags)
+        self.assertNotIn("sq_listed", self.s.flags)
+        self.assertEqual(self.s.items[west.PAY], 1)
+
+    def test_legacy_deeds_do_not_erase_a_witness_penalty(self):
+        key = "trust."+west.MIRA
+        self.s.vars[key] = -30
+        self.s.map = west.SQUARE
+        self.s.flags.update(("ws_given", "ws_mira_safe", "sq_arrived"))
+        self.s.items[west.BOOK] = 1
+        self.assertTrue(self.fire("ws_given_standing"))
+        self.assertFalse(self.fire("ws_given_standing"))
+        self.assertEqual(self.s.vars[key], -12)
+        self.assertFalse(self.crease())
+        self.s.dead.add(west.MIRA)
+        self.s.flags.add("ws_amended")
+        self.assertFalse(self.fire("ws_amended_standing"))
+
+    def test_report_then_correction_does_not_buy_a_confidence(self):
+        self.talk(west.MIRA)
+        self.choose(west.WARD, 0, 11)
+        self.choose(west.WARD, 11, 20)
+        self.assertTrue(self.fire("ws_reported_standing"))
+        self.assertFalse(self.fire("ws_given_standing"))
+        self.assertEqual(self.s.vars["trust."+west.MIRA], -20)
+        self.s.flags.add("ws_amended")
+        self.assertTrue(self.fire("ws_amended_standing"))
+        self.assertFalse(self.fire("ws_amended_standing"))
+        self.assertEqual(self.s.vars["trust."+west.MIRA], -8)
+        self.s.map = west.SQUARE
+        self.s.items[west.BOOK] = 1
+        self.assertFalse(self.crease())
+        self.s.stats["int"] = 6
+        self.assertTrue(self.fire("sq_split", True))
+
     def test_transfer_roll(self):
         self.assertFalse(self.fire("ws_arrival"))
         self.assertEqual(self.s.items[west.SLIP], 1)
