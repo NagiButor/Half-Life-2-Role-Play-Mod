@@ -18,6 +18,7 @@
 sampler sDepthMip					: register( s0 ); // Full depth when sliced, otherwise the depth pyramid
 sampler sShadowDepth				: register( s1 );	// CSM atlas, hardware compare
 sampler sWeatherMap					: register( s2 );
+sampler sOpenDisk                   : register( s4 ); // Published 512 HU sky aperture
 sampler sRainDepth					: register( s3 );	// HL2RPM: rain map hardware depth (compare)
 
 const float3 g_vecViewOrigin		: register( c0 );
@@ -36,6 +37,7 @@ const float4 g_vecParams			: register( c63 );	// steps, max distance, frame, nig
 const float4 g_vecCloudSpace		: register( c64 );	// x cloud space meters per unit
 const float4 g_matRainMap[3]		: register( c65 );	// HL2RPM: rows of world -> rain map texture (c65 - c67)
 const float4 g_vecDust				: register( c68 );	// x "covered" margin (rain map depth units), y indoor dust (extinction per unit), z rain map valid, w debug
+const float4 g_vecDisk              : register( c70 ); // previous sky map offset xyz, depth range or zero
 const float4 g_vecDepthMipInfo		: register( c69 );	// (wHalf, hHalf, atlasW, atlasH)
 
 struct PS_INPUT
@@ -146,7 +148,10 @@ float4 main( const PS_INPUT In ) : COLOR
 	// Preserve the denser column of air under cover (see enclosedSigma).
 	// Retain the moon response under the separate night exposure curve.
 	const float volStrength = max( g_vecFog.w, 0.14 );
-	const float airSigma = lerp( 0.000050, 0.000220, nightFactor );
+	// Exterior haze and the sun's forward lobe are already present in
+	// MeridianAtmosphere. The clear-air floor of the shaft pass must
+	// represent shadow detail, not another layer of aerial perspective.
+	const float airSigma = lerp( 0.000008, 0.000220, nightFactor );
 	const float mistSigma = lerp( 0.000350, 0.000750, nightFactor );
 	const float sigma0 = ( airSigma + g_vecFog.x * mistSigma ) * volStrength;
 
@@ -263,7 +268,21 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float midPoint = dist * ( f0 + f1 ) * 0.5;
 #endif
 		const float developed = saturate( midPoint * ( 1.0 / 192.0 ) - 0.125 );
-		sigmaDust = enclosedSigma * covered * developed;
+		// Rain cover alone cannot distinguish a bridge from a closed
+		// room. Measure side openings around this point, not around the
+		// viewer. The lower envelope must reach the sample floor to count
+		// a gap outside the wall (e.g. above a tunnel) as an opening.
+		float room = 1.0;
+		[branch] if ( covered > 0.0 && g_vecDisk.w > 0.0 )
+		{
+			float3 cell = ruvz + g_vecDisk.xyz;
+			float4 disk = tex2Dlod( sOpenDisk, float4( cell.xy, 0, 0 ) );
+			float below = ( cell.z - disk.w ) * g_vecDisk.w;
+			float side = disk.y * saturate( 1.5 - below * ( 1.0 / 48.0 ) );
+			float2 edge = saturate( ( 0.5 - abs( cell.xy - 0.5 ) ) * 32.0 );
+			room -= 0.94 * smoothstep( 0.10, 0.46, side ) * min( edge.x, edge.y );
+		}
+		sigmaDust = enclosedSigma * covered * developed * room;
 #endif
 		// Select the tightest CSM cascade covering this march sample (atlas UVTransform, bias, and tile bounds pre-baked!)
 		float lit = 1.0;

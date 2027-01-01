@@ -50,14 +50,17 @@ static float GetRainMapDepthRangeSun( const weatherData_t &w )
 BEGIN_VS_SHADER( VOLUME_SUN, "" )
 	BEGIN_SHADER_PARAMS
 		SHADER_PARAM( LAYERED, SHADER_PARAM_TYPE_INTEGER, "0", "Accumulate a column of illuminated air" )
+		SHADER_PARAM( SKYVISMAPWIDE, SHADER_PARAM_TYPE_TEXTURE, "_rt_hl2rpm_skyvis_wide", "Open sky around covered air" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
 	{
+		params[SKYVISMAPWIDE]->SetStringValue( "_rt_hl2rpm_skyvis_wide" );
 	}
 
 	SHADER_INIT
 	{
+		LoadTexture( SKYVISMAPWIDE );
 	}
 
 	SHADER_FALLBACK
@@ -81,6 +84,7 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			pShaderShadow->EnableTexture( SHADER_SAMPLER2, true ); // weather map
 			pShaderShadow->EnableTexture( SHADER_SAMPLER3, true ); // rain map depth (indoor dust)
 			pShaderShadow->SetShadowDepthFiltering( SHADER_SAMPLER3 );
+			pShaderShadow->EnableTexture( SHADER_SAMPLER4, true );
 			pShaderShadow->EnableSRGBWrite( false ); // Linear FP16 into _rt_VolumAccum_0
 
 			// adds to whatever point/spot volumetrics are already in the buffer
@@ -175,7 +179,29 @@ BEGIN_VS_SHADER( VOLUME_SUN, "" )
 			// (covered = something more than 24 units above the point, in the map's depth units)
 			float flDust[4] = { 24.0f / GetRainMapDepthRangeSun( w ) + w.vecRainMapParams.x, r_weather_sunshafts_dust.GetFloat() * flDustScale,
 				bRainMap ? 1.0f : 0.0f, (float)r_weather_sunshafts_debug.GetInt() };
+			// Only the published disk is complete during a staggered sky
+			// update. Match its old projection, just as in deferred_ssao.
+			const ssaoData_t &ao = GetDeferredExt()->GetSSAOData();
+			const bool wide = bHasDust && ao.bEnabled && ao.vecApply.x > 0.5f &&
+				params[SKYVISMAPWIDE]->IsTexture() && !params[SKYVISMAPWIDE]->GetTextureValue()->IsError();
+			float disk[4] = {};
+			if ( wide )
+			{
+				BindTexture( SHADER_SAMPLER4, SKYVISMAPWIDE );
+				disk[0] = ao.vecSkyOffset.x;
+				disk[1] = ao.vecSkyOffset.y;
+				disk[2] = ao.vecSkyOffset.z;
+				disk[3] = GetRainMapDepthRangeSun( w );
+			}
+			else
+			{
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+				// If SkyVis is off, use the existing smoothed hemisphere
+				// estimate. A rain map alone counts every porch as a room.
+				flDust[1] *= 1.0f - 0.94f * SimpleSplineRemapValClamped( flCameraSky, 0.10f, 0.56f, 0.0f, 1.0f );
+			}
 			pShaderAPI->SetPixelShaderConstant( 68, flDust, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 70, disk, 1, true );
 		}
 
 		Draw();

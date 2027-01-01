@@ -1,0 +1,9 @@
+# Static shaft contribution. ep2_outland_07. Run at 1920x1080 with the 960m profile.
+|sv_cheats 1;notarget;god;noclip;fps_max 400;cl_rpm_fps 0;cl_rpm_markers 0;cl_drawhud 0;r_drawviewmodel 0;cl_weather_debug 0;r_weather_cloud_wind_scale 0;cl_showfps 0;rpm_char_open close;sv_weather_auto 0;sv_timecycle_set_speed 0;mat_vsync 0;jpeg_quality 99
+|sv_weather partlycloudy 0;sv_timecycle_set_time 13;cl_weather_cloud_phase 0 0 0;r_weather_sunshafts_depth 1;r_weather_sunshafts_dust 0.00023;r_deferred_skyvis 1;r_hl2rpm_exposure 1;r_hl2rpm_exposure_bias 1
+|setpos -10054 -9667 192;setang 0 0 0;r_weather_sunshafts 1;getpos
+shot|setpos -10054 -9667 192;setang 0 0 0;getpos;echo BENCH_hayloft0_on
+shot|setpos -10054 -9667 192;setang 0 0 0;r_weather_sunshafts 0;getpos;echo BENCH_hayloft0_off
+|setpos -10054 -9667 192;setang -12 36 0;r_weather_sunshafts 1;getpos
+shot|setpos -10054 -9667 192;setang -12 36 0;getpos;echo BENCH_hayloft1_on
+shot|setpos -10054 -9667 192;setang -12 36 0;r_weather_sunshafts 0;getpos;echo BENCH_hayloft1_off
