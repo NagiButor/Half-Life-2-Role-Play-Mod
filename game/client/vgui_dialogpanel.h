@@ -25,6 +25,7 @@ public:
     void SetAutoAdvance(int autoNextId, bool autoClose);
     void SetPayloadFlags(bool autoFaceNPC, bool pendingSpoil);
     void SetSpeakerName(const char *name);
+    bool SpeakerEyes(Vector &eyes) const;
     void SetLine(const char *line);
     // choreo: scene name (.vcd), extraSequence: optional sequence/gesture to play locally on actor
     void SetChoreo(const char *choreo, const char *extraSequence = NULL);
@@ -88,6 +89,8 @@ private:
     float m_autoFaceStartTime;
     float m_autoFaceDuration;
     bool m_autoFaceConsumed;
+    bool m_bPortraitFramed = false;
+    void KeepSpeakerInFrame();
     bool m_bPaintCalled;
     CHandle<C_SceneEntity> m_hSceneEntity;
     // Time in seconds a delay requested by user/server before showing options

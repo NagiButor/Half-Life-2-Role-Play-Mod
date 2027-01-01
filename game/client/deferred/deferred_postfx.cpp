@@ -890,6 +890,7 @@ static void PrintAdaptation( const postfxData_t &data )
 // and use the full display grid only for the final silhouette and composite.
 //-----------------------------------------------------------------------------
 extern bool HL2RPM_IsDialogOpen();	// vgui_dialogpanel.cpp
+extern bool HL2RPM_DialogEyes( Vector &eyes );
 
 bool DeferredPostFX_WillDrawDoF()
 {
@@ -959,9 +960,25 @@ bool DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene, ITexture *p
 	// 1 / distance: the lens moves evenly through the near range)
 	Vector vecForward;
 	AngleVectors( view.angles, &vecForward );
-	trace_t tr;
-	UTIL_TraceLine( view.origin, view.origin + vecForward * 8192.0f, MASK_SHOT, pPlayer, COLLISION_GROUP_NONE, &tr );
-	const float flTarget = clamp( tr.fraction * 8192.0f, 24.0f, 8192.0f );
+	// The crosshair can fall into the gap above a seated actor's shoulder.
+	// Use axial depth just like the G-buffer. Keep normal autofocus when
+	// looking away, zooming without a speaker or talking to an intercom.
+	float flTarget = 0.0f;
+	Vector eyes;
+	if ( HL2RPM_DialogEyes( eyes ) )
+	{
+		const Vector toEyes = eyes - view.origin;
+		const float axial = DotProduct( vecForward, toEyes );
+		if ( axial > 0.0f && axial * axial > 0.86f * toEyes.LengthSqr() )
+			flTarget = axial;
+	}
+	if ( flTarget <= 0.0f )
+	{
+		trace_t tr;
+		UTIL_TraceLine( view.origin, view.origin + vecForward * 8192.0f, MASK_SHOT, pPlayer, COLLISION_GROUP_NONE, &tr );
+		flTarget = tr.fraction * 8192.0f;
+	}
+	flTarget = clamp( flTarget, 24.0f, 8192.0f );
 	const float flRate = 1.0f - expf( -flDt / r_hl2rpm_dof_focus_time.GetFloat() );
 	s_flDoFFocus = 1.0f / Lerp( flRate, 1.0f / s_flDoFFocus, 1.0f / flTarget );
 

@@ -269,6 +269,7 @@ void CVGuiDialogPanel::OnThink()
     BaseClass::OnThink();
     if (!IsVisible())
         return;
+    KeepSpeakerInFrame();
     if (m_flOptionsTime <= 0.0f && m_bOptionsRevealed && m_Options.Count())
         m_flOptionsTime = gpGlobals->realtime;
     int hl = HighlightedOption();
@@ -292,9 +293,81 @@ void CVGuiDialogPanel::SetAutoAdvance(int autoNextId, bool autoClose)
     m_autoClose = autoClose;
 }
 
+// Busy, crouched and leaning actors keep a standing collision hull.
+// Use the rendered eyes for both framing and the portrait lens.
+bool CVGuiDialogPanel::SpeakerEyes(Vector &eyes) const
+{
+    if (m_entityEntIndex <= 0)
+        return false;
+    C_BaseEntity *actor = cl_entitylist->GetEnt(m_entityEntIndex);
+    if (!actor || actor->IsDormant())
+        return false;
+    C_BaseAnimating *model = actor->GetBaseAnimating();
+    if (!model || !model->GetModel())
+        return false;
+
+    C_BaseAnimating::AutoAllowBoneAccess access(true, false);
+    int index = model->LookupAttachment("eyes");
+    return index > 0 && model->GetAttachment(index, eyes) && eyes.IsValid()
+        && eyes.DistToSqr(actor->WorldSpaceCenter()) < Square(128.0f);
+}
+
+void CVGuiDialogPanel::KeepSpeakerInFrame()
+{
+    if (!m_bPortraitFramed || m_autoFaceActive || !gpGlobals)
+        return;
+    C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+    if (!player || !player->IsAlive() || player->IsInAVehicle())
+        return;
+
+    // Give manual input and scripted camera changes precedence. Never
+    // pull the player back after looking away from the conversation.
+    QAngle view;
+    engine->GetViewAngles(view);
+    if (fabsf(AngleDiffDeg(view.x, m_autoFaceTargetAngles.x)) > 0.35f ||
+        fabsf(AngleDiffDeg(view.y, m_autoFaceTargetAngles.y)) > 0.35f)
+    {
+        m_bPortraitFramed = false;
+        return;
+    }
+
+    float dt = clamp(gpGlobals->curtime - m_autoFaceLastFrameTime, 0.0f, 0.05f);
+    m_autoFaceLastFrameTime = gpGlobals->curtime;
+    Vector eyes;
+    if (dt <= 0.0f || !SpeakerEyes(eyes))
+        return;
+
+    // A seated passenger leans forward to rest on their knees and
+    // rocks back again. Pan only outside a wide vertical safe area.
+    // Breathing, glances and conversational gestures stay off the camera.
+    QAngle look;
+    VectorAngles(eyes - player->EyePosition(), look);
+    float error = AngleDiffDeg(look.x, view.x);
+    float shift = error - clamp(error, -15.0f, -3.0f);
+    if (fabsf(shift) < 0.05f || fabsf(shift) > 32.0f)
+        return;
+    float step = clamp(shift * (1.0f - expf(-9.0f * dt)), -22.0f * dt, 22.0f * dt);
+    view.x = clamp(AngleNormalize180(view.x) + step, -85.0f, 85.0f);
+    m_autoFaceTargetAngles = view;
+    engine->SetViewAngles(view);
+}
+
+static Vector DialogTarget(const CVGuiDialogPanel &panel, C_BasePlayer *player, C_BaseEntity *actor)
+{
+    Vector eyes;
+    if (!panel.SpeakerEyes(eyes))
+        return actor->WorldSpaceCenter() + Vector(0, 0, 21.0f);
+    // Leave the face in the upper half, clear of the responses below.
+    const float distance = (eyes - player->EyePosition()).Length2D();
+    eyes.z -= clamp(distance * 0.116f, 3.0f, 11.0f);
+    return eyes;
+}
+
 void CVGuiDialogPanel::SetPayloadFlags(bool autoFaceNPC, bool pendingSpoil)
 {
     m_autoFaceNPC = autoFaceNPC;
+    if (!autoFaceNPC)
+        m_bPortraitFramed = false;
     m_pendingSpoil = pendingSpoil;
     if (m_autoFaceNPC && !m_autoFaceConsumed && !m_autoFaceActive)
     {
@@ -314,7 +387,7 @@ void CVGuiDialogPanel::SetPayloadFlags(bool autoFaceNPC, bool pendingSpoil)
             C_BaseEntity *pEnt = cl_entitylist->GetEnt(m_entityEntIndex);
             if (pLocal && pEnt)
             {
-                Vector targetPos = pEnt->WorldSpaceCenter() + Vector(0, 0, 21.0f);
+                Vector targetPos = DialogTarget(*this, pLocal, pEnt);
                 Vector dir = targetPos - pLocal->EyePosition();
                 QAngle targetAng;
                 VectorAngles(dir, targetAng);
@@ -422,6 +495,7 @@ void CVGuiDialogPanel::BeginDialog(const char *entityName, int entIndex)
     if (!continuing)
     {
         m_autoFaceActive = false;
+        m_bPortraitFramed = false;
         m_autoFaceEndsAt = 0.0f;
         m_autoFaceLastFrameTime = -1.0f;
         m_autoFaceStartAngles.Init();
@@ -741,7 +815,7 @@ void CVGuiDialogPanel::OnTick()
                     QAngle targetAng = m_autoFaceTargetAngles;
                     if (targetAng.x == 0.0f && targetAng.y == 0.0f && targetAng.z == 0.0f)
                     {
-                        Vector targetPos = pEnt->WorldSpaceCenter() + Vector(0, 0, 21.0f);
+                        Vector targetPos = DialogTarget(*this, pLocal, pEnt);
                         Vector dir = targetPos - pLocal->EyePosition();
                         VectorAngles(dir, targetAng);
                     }
@@ -764,7 +838,9 @@ void CVGuiDialogPanel::OnTick()
                         QAngle finalAng = targetAng;
                         finalAng.z = 0.0f;
                         engine->SetViewAngles(finalAng);
+                        m_autoFaceTargetAngles = finalAng;
                         m_autoFaceActive = false;
+                        m_bPortraitFramed = m_autoFaceNPC;
                     }
                 }
             }
@@ -1349,4 +1425,9 @@ static ConCommand dialog_key("dialog_key", __Cmd_Dialog_Key, "HL2RPM: press a ke
 bool HL2RPM_IsDialogOpen()
 {
     return s_pDialogPanel != nullptr && s_pDialogPanel->IsVisible();
+}
+
+bool HL2RPM_DialogEyes(Vector &eyes)
+{
+    return HL2RPM_IsDialogOpen() && s_pDialogPanel->SpeakerEyes(eyes);
 }
