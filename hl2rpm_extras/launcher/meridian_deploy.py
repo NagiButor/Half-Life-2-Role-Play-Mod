@@ -90,27 +90,34 @@ def atomic_copy(src: Path, dst: Path, expected: str):
         tmp.unlink(missing_ok=True)
 
 
-def read_manifest(folder: Path, filename: str) -> dict:
+def read_manifest(folder: Path, filename: str, *, path=safe_path) -> dict:
     entries = json.loads((folder/filename).read_text(encoding="utf-8"))
     keys = [n.lower() for n in entries]
     if not entries or len(set(keys)) != len(keys):
         raise ValueError(f"Empty or ambiguous manifest {folder}")
     for name in entries:
-        safe_path(folder, name)
+        path(folder, name)
     return entries
 
 
 def install(stage: Path, mod: Path, backup: Path, apply=False):
-    validate_game(mod)
-    if backup.exists() or backup.is_relative_to(mod) or backup.is_relative_to(stage):
-        raise ValueError("Choose a new backup directory outside the mod and the package")
     files = read_manifest(stage, "files.json")
+    return install_manifest(stage, mod, backup, files, apply)
+
+
+def install_manifest(stage: Path, mod: Path, backup: Path, files: dict, apply=False,
+                     *, path=safe_path, post_check=None):
+    """Commit a validated runtime file set. Keep the same path policy on rollback."""
+    validate_game(mod)
+    if (backup.exists() or backup.is_relative_to(mod) or backup.is_relative_to(stage)
+            or stage.is_relative_to(mod) or mod.is_relative_to(stage)):
+        raise ValueError("Choose a new backup directory outside the mod and the package")
     if not all(f"bin/x64/{name}.dll" in files for name in DLLS):
         raise ValueError("The 3 x64 DLLs must come from the same build")
     changes = {}
     for name, new in files.items():
-        src = safe_path(stage, name)
-        dst = safe_path(mod, name)
+        src = path(stage, name)
+        dst = path(mod, name)
         if not src.is_file() or not src.stat().st_size or digest(src) != new:
             raise ValueError(f"Incomplete or changed package file: {name}")
         if name.endswith(".dll"):
@@ -125,33 +132,36 @@ def install(stage: Path, mod: Path, backup: Path, apply=False):
     backup.mkdir(parents=True)
     for name, item in changes.items():
         if item["old"]:
-            atomic_copy(safe_path(mod, name), safe_path(backup, name), item["old"])
+            atomic_copy(path(mod, name), path(backup, name), item["old"])
     (backup/"backup.json").write_text(json.dumps(changes, indent=2), encoding="utf-8")
     print(f"Rollback files in {backup}")
+    validate_game(mod)
     try:
         for name, item in changes.items():
-            dst = safe_path(mod, name)
+            dst = path(mod, name)
             if fingerprint(dst) != item["old"]:
                 raise RuntimeError(f"File changed during installation: {dst}")
-            atomic_copy(safe_path(stage, name), dst, item["new"])
+            atomic_copy(path(stage, name), dst, item["new"])
         for name, new in files.items():
-            if fingerprint(safe_path(mod, name)) != new:
+            if fingerprint(path(mod, name)) != new:
                 raise RuntimeError(f"Post-install check failed: {name}")
+        if post_check is not None:
+            post_check()
     except BaseException:
-        restore(backup, mod, True)
+        restore(backup, mod, True, path=path)
         raise
     return changes
 
-def restore(backup: Path, mod: Path, apply=False):
+def restore(backup: Path, mod: Path, apply=False, *, path=safe_path):
     validate_game(mod)
-    changes = read_manifest(backup, "backup.json")
+    changes = read_manifest(backup, "backup.json", path=path)
     rollback = []
     protected = []
     for name, item in changes.items():
         before = item["old"]
-        if before is not None and digest(safe_path(backup, name)) != before:
+        if before is not None and digest(path(backup, name)) != before:
             raise ValueError(f"Damaged backup: {name}")
-        state = fingerprint(safe_path(mod, name))
+        state = fingerprint(path(mod, name))
         if state == before:
             continue
         if state != item["new"]:
@@ -163,14 +173,14 @@ def restore(backup: Path, mod: Path, apply=False):
     print(f"{len(rollback)} changes to undo")
     if apply:
         for name in reversed(rollback):
-            dst = safe_path(mod, name)
+            dst = path(mod, name)
             if fingerprint(dst) != changes[name]["new"]:
                 raise RuntimeError(f"File changed during restore: {dst}")
             before = changes[name]["old"]
             if before is None:
                 dst.unlink()
             else:
-                atomic_copy(safe_path(backup, name), dst, before)
+                atomic_copy(path(backup, name), dst, before)
             if fingerprint(dst) != before:
                 raise RuntimeError(f"Post-restore check failed for {name}")
     return rollback

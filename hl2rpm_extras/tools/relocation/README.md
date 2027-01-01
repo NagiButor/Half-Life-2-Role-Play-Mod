@@ -170,6 +170,49 @@ English voices and the Meridian 960M settings. Its own `chapter1.cfg`
 selects the station. Other installations keep their current starting map.
 The output references local game files and is for playtesting on this PC.
 
+### Promote a tested campaign to Steam
+
+Record the SHA-256 of `content.sha256` when approving the local playthrough.
+Keep the package and the matching SDK checkout. The installed mod must
+already have the base game, Mapbase, weather particles and original search
+paths used to build the preview. Close Source before changing any files.
+Run from the SDK source root in PowerShell. Choose a fresh rollback folder
+outside both directories. The first install command is a dry run.
+
+```powershell
+$release = 'hl2rpm_extras/launcher/city27_release.py'
+$approval = (Get-FileHash -LiteralPath "$preview/content.sha256" -Algorithm SHA256).Hash
+$rollback = "$out/rollback-$(Get-Date -Format yyyyMMdd-HHmmss)"
+$build = @('--mod', $mod, '--package', $preview, '--sha256', $approval)
+python $release install @build --backup $rollback
+if ($LASTEXITCODE) { throw 'Release preflight failed' }
+python $release install @build --backup $rollback --apply
+if ($LASTEXITCODE) { throw 'Release failed. Inspect the rollback folder' }
+python $release verify @build
+```
+
+Use the **approved** digest for subsequent verification. Keep it with
+the local test record. The preview's absolute mounts, local controls,
+autoexec, saves, captures and logs stay out of Steam. The installer checks
+the shader set, x64 binaries, map companions, voice pairs and custom
+overrides. It changes only the known chapter command and removes the
+obsolete background-map startup command from the base startup script.
+The 960M profile is available but existing preferences take precedence.
+
+For each release, launch **Relocation: City 27** from Steam without options.
+Check loaded paths and SHA-256 values of client, server and game_shader_dx9
+in the running hl2_win64 process. Use New Game, choose a difficulty, create
+a character, walk out of the coach and check a dialogue and return trip.
+Retest a save in a disposable copy of the save directory. Record the game
+map, mounted search paths and renderer. Recheck hashes after quitting.
+An isolated benchmark alone cannot prove which build Steam uses.
+
+To undo, run `python $release restore --mod $mod --backup $rollback` and
+inspect the proposed change count before adding `--apply`. Restore refuses
+to overwrite subsequently edited assets. Retain the rollback directories
+and undo successive releases newest first. Never restore a previous BSP
+under an active game or load a test save across incompatible map revisions.
+
 The tool checks the VMF build identity, reflection data, GI grid and
 AIN v37 graph. Node connections must support a standing human and allow
 ground movement. Hammer node IDs identify the intended public routes and

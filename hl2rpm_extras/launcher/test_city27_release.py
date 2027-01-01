@@ -1,0 +1,167 @@
+"""Exercise campaign install/restore on a disposable synthetic Source mod."""
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import city27_release as city
+
+
+def put(dst, data):
+    dst.parent.mkdir(exist_ok=True, parents=True)
+    dst.write_bytes(data)
+
+
+class Campaign(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.mod = root / "live"
+        self.package = root / "approved"
+        self.stage = self.package / "hl2rpm"
+        self.backup = root / "rollback"
+        self.manifest = self.package / "content.sha256"
+        for mocked in (patch("meridian_deploy.subprocess.check_output", return_value=b""),
+                       patch.object(city, "DISTRICTS", ["station"]),
+                       patch.object(city, "shaders", return_value={"shaders/fxc/one.vcs"}),
+                       patch.object(city, "BASE", {}),
+                       patch.object(city, "check_fpgi")):
+            mocked.start()
+            self.addCleanup(mocked.stop)
+        setup = {
+            "cfg/config.cfg": b"bind f5 jpeg",
+            "cfg/autoexec.cfg": b"personal stuff",
+            "cfg/valve.rc": b"exec autoexec.cfg\nstartupmenu\n",
+            "cfg/chapter1.cfg": b"map gm_c17map",
+            "bin/x64/client.dll": b"old",
+            "save/slot1.rpmsav": b"progress",
+            "save/_session/test.sav": b"areas",
+            "gameinfo.txt": (b'game+mod+addon "|gameinfo_path|custom/*"\n'
+                             b'game+mod+mod_write+default_write_path "|gameinfo_path|."\n'
+                             b'gamebin "|gameinfo_path|bin"\n'),
+        }
+        self.original = setup
+        for key, data in setup.items():
+            put(self.mod / key, data)
+        for key in city.REQUIRED | city.KEEP | city.shaders():
+            put(self.stage / key, b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0\x64\x86")
+        put(self.stage / "gameinfo.txt", city.mount_game(self.mod).encode())
+        put(self.stage / "cfg/valve.rc", b"exec autoexec.cfg\n")
+        put(self.stage / "cfg/chapter1.cfg", b"map c27_station\n")
+        put(self.stage / "scripts/rpg/newgame.txt", b'"map" "c27_station"\n"create" "1"')
+        put(self.stage / "maps/c27_station.bsp", b"VBSP" + bytes(1028) + struct.pack("<i", 9))
+        put(self.stage / "maps/graphs/c27_station.ain", struct.pack("<iii", 37, 9, 20))
+        put(self.stage / "maps/fpgi/c27_station.fpgi", b"probe")
+        put(self.stage / "scripts/world/c27_station.txt", b"state")
+        for i in range(5):
+            put(self.stage / f"materials/maps/c27_station/fplus_tod/c-32_2_50_t{i}.vtf", b"capture")
+        for folder in ("dialogs", "npcs"):
+            put(self.stage / f"scripts/{folder}/c27_visitor.txt", b"visitor")
+        self.voice = "dialogs/c27_visitor/english/returning"
+        tag = city.hashlib.sha256(b"audio").hexdigest()[:16]
+        sound = f"{self.voice}_{tag}.wav"
+        put(self.stage / "sound" / sound, b"audio")
+        put(self.stage / "scenes" / (self.voice + ".vcd"), f'param "{sound}"\n'.encode())
+        self.sign()
+        # No loose QA content or locally generated private CFG may be published.
+        put(self.stage / "cfg/config.cfg", b"do not install")
+        put(self.stage / "save/slot1.rpmsav", b"temporary run")
+
+    def sign(self):
+        rows = [f"{city.deploy.digest(p)}  hl2rpm/{p.relative_to(self.stage).as_posix()}\n"
+                for p in self.stage.rglob("*") if p.is_file()]
+        self.manifest.write_bytes("".join(sorted(rows)).encode())
+        self.sha = city.deploy.digest(self.manifest)
+
+    def install(self, apply=True):
+        return city.release(self.package, self.sha, self.mod, self.backup, apply)
+
+    def restore(self):
+        return city.deploy.restore(self.backup, self.mod, True, path=city.asset)
+
+    def assert_original(self):
+        self.assertEqual({p.relative_to(self.mod).as_posix(): p.read_bytes()
+                          for p in self.mod.rglob("*") if p.is_file()}, self.original)
+
+    def test_roundtrip(self):
+        self.install(False)
+        self.assertFalse(self.backup.exists())
+        self.assert_original()
+        self.install()
+        for key in ("cfg/config.cfg", "cfg/autoexec.cfg", "gameinfo.txt",
+                    "save/slot1.rpmsav", "save/_session/test.sav"):
+            self.assertEqual((self.mod / key).read_bytes(), self.original[key])
+        self.assertEqual((self.mod / "cfg/chapter1.cfg").read_bytes(), b"map c27_station\n")
+        self.assertNotIn(b"startupmenu", (self.mod / "cfg/valve.rc").read_bytes())
+        city.release(self.package, self.sha, self.mod)
+        self.assertFalse(city.release(self.package, self.sha, self.mod, self.backup.parent / "second", True))
+        self.restore()
+        self.assert_original()
+
+    def test_rejects_edit_after_install(self):
+        self.install()
+        put(self.mod / "cfg/chapter1.cfg", b"map other")
+        with self.assertRaises(ValueError):
+            city.release(self.package, self.sha, self.mod)
+        with self.assertRaises(RuntimeError):
+            self.restore()
+        self.assertEqual((self.mod / "cfg/chapter1.cfg").read_bytes(), b"map other")
+
+    def test_manifest_paths_and_approval(self):
+        for name in ("cfg/config.cfg", "cfg/autoexec.cfg", "gameinfo.txt", "save/x.sav", "cfg/../cfg/valve.rc",
+                     "maps/c27_station.bsp:side", "/maps/c27_station.bsp", r"maps\c27_station.bsp",
+                     "scripts/unknown.cfg", "models/city27/../asset.mdl", "bin/x64/tool.dll"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                city.asset(self.mod, name)
+        original = self.manifest.read_bytes()
+        self.manifest.write_bytes(original + original.splitlines()[0] + b"\n")
+        with self.assertRaisesRegex(ValueError, "playtested"):
+            self.install()
+        self.sha = city.deploy.digest(self.manifest)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.install()
+        self.assert_original()
+
+    def test_incomplete_release(self):
+        original = self.manifest.read_bytes()
+        for item in (b"bin/x64/server.dll", b"shaders/fxc/one.vcs", b"maps/c27_station.bsp",
+                     b"maps/graphs/c27_station.ain", b"_t3.vtf", b"returning.vcd", b".wav"):
+            self.manifest.write_bytes(b"".join(row for row in original.splitlines(True) if item not in row))
+            self.sha = city.deploy.digest(self.manifest)
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                self.install()
+            self.assertFalse(self.backup.exists())
+        self.assert_original()
+
+    def test_mounts_custom_and_personal_commands(self):
+        f = self.mod / "custom/old/maps/c27_station.bsp"
+        put(f, b"old")
+        with self.assertRaisesRegex(ValueError, "overrides"):
+            self.install()
+        f.unlink()
+        for key in ("cfg/valve.rc", "cfg/chapter1.cfg", "gameinfo.txt"):
+            p = self.mod / key
+            p.write_bytes(self.original[key] + b"\ncustom\n")
+            with self.assertRaises(ValueError):
+                self.install()
+            self.assertFalse(self.backup.exists())
+            p.write_bytes(self.original[key])
+        self.assert_original()
+
+    def test_postcheck_rollback(self):
+        real = city.check_mounts
+
+        def stale(*args):
+            real(*args)
+            if (self.mod / "maps/c27_station.bsp").exists():
+                raise RuntimeError("late conflict")
+        with patch.object(city, "check_mounts", side_effect=stale):
+            with self.assertRaisesRegex(RuntimeError, "late conflict"):
+                self.install()
+        self.assert_original()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,7 +26,10 @@ Releases:       https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases
    - Low-end / legacy GPU fallback: run in terminal:
        Play_Relocation_City27.bat -Forward
 
-4. Included maps (New Game opens gm_c17map automatically):
+4. In the City 27 campaign build, New Game opens West Station
+   (c27_station). The base v0.9 archive alone still starts on gm_c17map.
+   A Git checkout or a local preview does not update Steam's files.
+   The original test maps remain available via the console.
    - gm_c17map    (large City 17 urban map)
    - canyon_loop  (driving loop for Jalopy dual deferred headlights & GTA orbit camera)
    - test_2026    (minimal vehicle/lighting test map)
@@ -73,7 +76,10 @@ Releases:       https://github.com/NagiButor/Half-Life-2-Role-Play-Mod/releases
    - Только проверка установки: 'Check_Install.bat'.
    - Запуск в обычном Forward-рендере: Play_Relocation_City27.bat -Forward
 
-4. Карты («Новая игра» сразу открывает gm_c17map):
+4. В сборке с кампанией «Новая игра» открывает Западный вокзал
+   (c27_station). В базовом архиве v0.9 стартовой остаётся gm_c17map.
+   Обновление исходников или отдельной тестовой сборки не меняет
+   установку Steam. Прежние тестовые карты доступны через консоль.
    - gm_c17map    (большая карта Сити 17)
    - canyon_loop  (трасса для машины с фарами и GTA-камерой)
    - test_2026    (небольшая тестовая карта)
