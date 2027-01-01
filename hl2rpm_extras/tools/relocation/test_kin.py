@@ -72,6 +72,92 @@ class NextOfKin(CampaignCase):
         self.assertIn("kin_done", self.s.flags)
         self.assertNotIn("gw_listed", self.s.flags)
 
+    def test_condition_marker_survives_game_export_and_editor_import(self):
+        from dlgedit import exporter, importer, kv
+
+        def round_trip():
+            doc = kv.parse(kv.dumps(exporter.Exporter(self.p).quests_kv()))
+            return importer._read_quest(doc.block("Quests").block(KIN), ["english"], "english", "")
+
+        exported = round_trip()
+        self.assertEqual([o.target for o in exported.stages[0].objectives], ["kin_list", ESZTER])
+        for stage in exported.stages[1:]:
+            obj, = stage.objectives
+            self.assertTrue(obj.marker)
+            self.assertEqual((obj.type, obj.target), ("cond", ESZTER))
+            self.assertEqual(obj.conditions[0]["name"], "kin_done")
+        # Toggling the marker off must keep the anchor editable.
+        self.p.quest(KIN).stages[1].objectives[0].marker = False
+        hidden = round_trip().stages[1].objectives[0]
+        self.assertEqual(hidden.target, ESZTER)
+        self.assertFalse(hidden.marker)
+
+    def test_outcomes_round_trip_and_match_only_fired_events(self):
+        from dlgedit import exporter, importer, kv, model
+        doc = kv.parse(kv.dumps(exporter.Exporter(self.p).quests_kv()))
+        written = importer._read_quest(doc.block("Quests").block(KIN), ["english"], "english", "")
+        saved = model.Quest.from_dict(written.to_dict())
+        self.assertEqual(saved.outcomes, self.p.quest(KIN).outcomes)
+        self.detained()
+        seen = lambda: [key for key, text in saved.outcomes if key in self.s.events]
+        self.assertEqual(seen(), ["kin_detained"])
+        self.s.dead.add(WARD)
+        self.arrive(ESZTER, "shelter")
+        self.assertTrue(self.fire("kin_unheld"))
+        self.assertEqual(seen(), ["kin_detained", "kin_unheld"])
+
+    def test_journal_rejects_dangling_duplicate_or_blank_entries(self):
+        from dlgedit import validate
+        q = self.p.quest(KIN)
+        good = list(q.outcomes)
+        for row in (("missing_event", good[0][1]), good[0], ("kin_death", west.en(" "))):
+            q.outcomes = good + [row]
+            self.assertTrue(any(i.severity == "error" and "итог задания" in i.message
+                                for i in validate.validate(self.p, check_files=False)))
+
+    def test_warning_before_introductions_only_tracks_the_woman(self):
+        self.s.flags.add("kin_whisper")
+        self.choose(ESZTER, 0, 14)
+        self.assertFalse(self.fire("kin_to_baggage"))
+        self.assertTrue(self.fire("kin_start"))
+        self.assertTrue(self.fire("kin_to_baggage"))
+        self.assertFalse(self.fire("kin_to_baggage"))
+        self.assertEqual(self.s.quests[KIN], ["active", 1])
+        quest = next(q for q in self.p.quests if q.id == KIN)
+        self.assertEqual([x.target for x in quest.stages[1].objectives], [ESZTER])
+        self.assertNotIn("kin_confided", self.s.flags)
+        self.rescue()
+        self.assertFalse(self.fire("kin_to_booth"))
+
+    def test_guard_dies_after_call_before_handover(self):
+        self.report()
+        self.assertTrue(self.fire("kin_to_booth"))
+        self.assertEqual(self.s.quests[KIN], ["active", 2])
+        self.s.dead.add(WARD)
+        self.assertTrue(self.fire("kin_empty_booth"))
+        self.assertEqual(self.s.quests[KIN], ["active", 3])
+        self.assertFalse(self.fire("kin_to_baggage"))
+        self.choose(ESZTER, 0, 16)
+        self.assertTrue(self.fire("kin_to_baggage"))
+        self.assertEqual(self.s.quests[KIN], ["active", 1])
+        self.rescue()
+        self.assertFalse(self.fire("kin_detained"))
+
+    def test_warning_does_not_protect_passenger_or_restart_failed_job(self):
+        self.start()
+        self.assertFalse(self.fire("kin_to_baggage"))
+        self.assertTrue(self.fire("kin_read"))
+        self.choose(ESZTER, 0, 12)
+        self.assertTrue(self.fire("kin_to_baggage"))
+        self.s.dead.add(ESZTER)
+        self.assertTrue(self.fire("kin_death"))
+        self.assertTrue(self.fire("kin_fail"))
+        self.arrive(ESZTER, "shelter")
+        self.assertFalse(self.fire("kin_clear"))
+        self.assertFalse(self.fire("kin_empty_booth"))
+        self.assertFalse(self.fire("kin_start"))
+        self.assertEqual(self.s.quests[KIN], ["failed", 1])
+
     def test_station_upgrade_has_one_placement_per_new_resident(self):
         refs = self.p.maps[west.STATION].refs
         for who in (ESZTER, HAVAS):

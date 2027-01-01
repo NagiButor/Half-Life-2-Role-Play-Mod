@@ -273,6 +273,13 @@ def arrival(p):
     ]
     s.final = True
     q.stages = [s]
+    q.outcomes = [
+        ("ws_crossed", en("I reached the ticket hall.")),
+        ("ws_unlisted", en("I got past Control without registering my slip.")),
+        ("ws_left_behind", en("I went through without giving Mira my half of the slip.")),
+        ("ws_honour", en("Mira made it through the gate with both slips.")),
+        ("ws_recall", en("The allocation was corrected. Mira made it through.")),
+    ]
     q.xp = 35
     p.quests.append(q)
     event(p, "ws_arrival", "map_enter", give(SLIP), action("quest_start", quest=QUEST),

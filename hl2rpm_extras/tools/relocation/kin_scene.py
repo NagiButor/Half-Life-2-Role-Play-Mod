@@ -70,7 +70,35 @@ def next_of_kin(p):
              ESZTER, checks=[yes("done")]),
     ]
     s.final = True
-    q.stages = [s]
+    # Keep stage zero and its objective IDs for existing journals. The
+    # same passenger can head for either door. Follow her, not the trolley.
+    def follow(title, description, key, goal):
+        step = model.Stage()
+        step.title, step.desc, step.final = en(title), en(description), True
+        step.objectives = [task(key, goal, "cond", ESZTER, checks=[yes("done")])]
+        return step
+
+    q.stages = [
+        s,
+        follow("Around the train", "She's leaving the case behind. The baggage office is across the track.",
+               "shelter", "Make sure the passenger reaches the blue baggage doors."),
+        follow("Called by name", "Control called Eszter over the loudspeaker. The booth is by the main gate.",
+               "booth", "See what happens to Eszter at Control."),
+        follow("An empty booth", "The officer is dead. Eszter may still be waiting for instructions.",
+               "officer", "Find Eszter and tell her to leave the platform."),
+    ]
+    # Event receipts survive map changes and predate this journal. A
+    # correction later in the day must not erase an earlier betrayal.
+    q.outcomes = [
+        ("kin_clear", en("I warned the passenger. She made it to the blue baggage doors without claiming the case.")),
+        ("kin_retracted", en("I gave Havas her name, then got her away from the train before he could collect.")),
+        ("kin_detained", en("I gave Havas her name. Control detained Eszter and put me on the works train roll.")),
+        ("kin_detained_listed", en("I gave Havas her name. Control detained Eszter. I was already on the works train roll.")),
+        ("kin_returns", en("The claim was voided. Eszter got out. She knows who reported her.")),
+        ("kin_strike", en("I lost my place on the works train.")),
+        ("kin_unheld", en("The officer died and Eszter left the booth. She saw who reported her.")),
+        ("kin_fail", en("The passenger died. Her husband's case is still at the station.")),
+    ]
     q.xp = 15
     p.quests.append(q)
 
@@ -117,6 +145,10 @@ def next_of_kin(p):
           needs=[yes("sheet"), no("clerk_id")])
     event(p, "kin_start", "when", mark("open"), action("quest_start", quest=KIN),
           needs=[yes("asked"), no("open"), no("lost"), living(ESZTER)])
+    # A warning can both start this quest and decide the route in the
+    # same update. Only entering the destination actually ends the job.
+    event(p, "kin_to_baggage", "when", action("quest_stage", quest=KIN, value=1),
+          needs=[*pending(), yes("open"), yes("away")])
     event(p, "kin_death", "kill", mark("lost"), target=ESZTER)
     event(p, "kin_fail", "when", mark("failed"), action("quest_fail", quest=KIN),
           journal("The passenger died. Her husband's case is still at the station."),
@@ -137,6 +169,10 @@ def next_of_kin(p):
           where=STATION, needs=[*pending(), yes("named"), no("away"), no("broken"),
                                 yes("signed"), living(HAVAS), living(WARD),
                                 at(HAVAS, "report", 3.), at(WARD, "officer")])
+    event(p, "kin_to_booth", "when", action("quest_stage", quest=KIN, value=2),
+          needs=[*pending(), yes("open"), yes("called"), no("away"), living(WARD)])
+    event(p, "kin_empty_booth", "when", action("quest_stage", quest=KIN, value=3),
+          needs=[*pending(), yes("open"), yes("called"), no("away"), dead(WARD)])
     # Distrust is personal. Do not cross the resident panic threshold
     # (-25) just by speaking, or she will flee the unit instead of waiting.
     # Witnessed threats and assaults still use the normal conduct system.

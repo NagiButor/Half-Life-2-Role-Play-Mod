@@ -322,6 +322,7 @@ namespace DialogDefinitions
             def.pOnComplete = RPMLogic::Keep(pQuestKV->FindKey("on_complete"), RPMLogic::POOL_QUESTS);
             def.pOnFail = RPMLogic::Keep(pQuestKV->FindKey("on_fail"), RPMLogic::POOL_QUESTS);
             def.pFailConds = RPMLogic::Keep(pQuestKV->FindKey("fail_conditions"), RPMLogic::POOL_QUESTS);
+            def.pOutcomes = RPMLogic::Keep(pQuestKV->FindKey("outcomes"), RPMLogic::POOL_QUESTS);
 
             const char *killTargets = pQuestKV->GetString("kill_targets", "");
             if ( killTargets && killTargets[0] )

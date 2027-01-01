@@ -79,8 +79,9 @@ class ObjectiveDialog(QDialog):
         if t == "collect":
             self.item = _Combo(choices(self.ctx, "item"), self.o.item, editable=True)
             self.f2.addRow("Предмет:", self.item)
+        if t in ("collect", "cond"):
             self.target = _Combo(choices(self.ctx, "target"), self.o.target, editable=True)
-            self.target.setToolTip("Где лежит — для маркера (необязательно)")
+            self.target.setToolTip("Необязательная цель для указателя. На выполнение задания не влияет.")
             self.f2.addRow("Маркер у:", self.target)
         if t in ("kill", "collect"):
             self.count = QSpinBox()

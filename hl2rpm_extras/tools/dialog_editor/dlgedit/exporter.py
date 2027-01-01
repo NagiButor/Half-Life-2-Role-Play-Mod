@@ -268,6 +268,10 @@ class Exporter:
         self._texts(qb, "title", q.title)
         self._texts(qb, "desc", q.desc)
         qb.add("min_rep", str(q.min_rep))
+        if q.outcomes:
+            outcomes = qb.add("outcomes")
+            for event, text in q.outcomes:
+                self._texts(outcomes.add(event), "text", text)
         if q.fail_on_kill:
             qb.add("fail_on_kill_targets", ";".join(q.fail_on_kill))
             qb.add("fail_rep_penalty", str(q.fail_rep_penalty))
@@ -287,7 +291,7 @@ class Exporter:
                     x = ob.add(o.id)
                     x.add("type", o.type)
                     self._texts(x, "text", o.text)
-                    if o.target and o.type in ("kill", "talk", "go", "use", "collect"):
+                    if o.target and o.type in ("kill", "talk", "go", "use", "collect", "cond"):
                         x.add("target", o.target)
                     if o.item and o.type == "collect":
                         x.add("item", o.item)

@@ -189,6 +189,9 @@ def _read_quest(qkv, langs, base, owner):
     q.title = _loc(qkv, "title", langs, base)
     q.desc = _loc(qkv, "desc", langs, base)
     q.min_rep = _int(qkv.get("min_rep", "0"), 0)
+    outcomes = qkv.block("outcomes")
+    if outcomes:
+        q.outcomes = [(e.name, _loc(e, "text", langs, base)) for e in outcomes.blocks()]
     q.fail_on_kill = _split_targets(qkv.get("fail_on_kill", "")) + _split_targets(qkv.get("fail_on_kill_targets", ""))
     q.fail_rep_penalty = _int(qkv.get("fail_rep_penalty", "0"), 0)
     sb = qkv.block("stages")

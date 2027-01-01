@@ -335,7 +335,7 @@ namespace RPMChar
 		const int applied = after - before;
 		const char *repSound = ( applied > 0 ) ? "hl2rpm/ui/quest_completed_or_good_karma.wav"
 			: ( applied < 0 ) ? "hl2rpm/ui/relations_ruined_or_bad_karma.wav" : "";
-		RPMLogic::Toast( pPlayer, "rep", CFmtStr( IsRussian() ? "Репутация: %s %+d" : "Reputation: %s %+d", name, applied ), repSound );
+		RPMLogic::Toast( pPlayer, "standing", CFmtStr( "%s %+d", name, applied ), repSound );
 		const int hostile = (int)RPMRPG::Rule( "rep_hostile" );
 		if ( before > hostile && after <= hostile && pPlayer )
 		{

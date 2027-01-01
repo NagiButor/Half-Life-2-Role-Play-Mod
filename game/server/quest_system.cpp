@@ -100,6 +100,7 @@ static void CopyQuestDef( QuestDef &dst, const QuestDef &src )
 	dst.pOnComplete = src.pOnComplete;
 	dst.pOnFail = src.pOnFail;
 	dst.pFailConds = src.pFailConds;
+	dst.pOutcomes = src.pOutcomes;
 
 	dst.rewards.RemoveAll();
 	for ( int i = 0; i < src.rewards.Count(); ++i )
@@ -704,6 +705,14 @@ void CQuestSystem::ClearObjectives( const char *questId )
 	}
 }
 
+// Called for a valid stage after its required objectives are complete.
+static int NextStageIndex( const QuestDef &def, int index )
+{
+	const QuestStageDef &stage = def.stages[index];
+	const int next = stage.next >= 0 ? stage.next : index + 1;
+	return stage.final || next >= def.stages.Count() ? -1 : next;
+}
+
 void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &def, const QuestObjDef &obj, int progress, bool initial )
 {
 	int need = Max( 1, obj.count );
@@ -714,10 +723,17 @@ void CQuestSystem::SetObjectiveProgress( CBasePlayer *player, const QuestDef &de
 	ObjSection()->SetInt( ObjKey( def.id, obj.id ), progress );
 	if ( !initial )
 	{
-		bool ru = RPMLogic::IsRussian();
 		const char *text = obj.text.IsEmpty() ? def.title.Get() : obj.text.Get();
 		if ( progress >= need )
-			SendToastToPlayer( player, "quest", CFmtStr( ru ? "Цель выполнена: %s" : "Objective complete: %s", text ), "" );
+		{
+			// Completing the last required objective also sends the quest
+			// result. Keep optional goals and intermediate steps visible.
+			const PlayerQuestState *st = FindPlayerQuest( player, def.id );
+			const bool completesQuest = !obj.optional && st && st->state == kQuestState_Active &&
+				StageDone( def, st->stage ) && NextStageIndex( def, st->stage ) < 0;
+			if ( !completesQuest )
+				SendToastToPlayer( player, "objective_done", text, "" );
+		}
 		else if ( need > 1 && progress > was )
 			SendToastToPlayer( player, "quest", CFmtStr( "%s (%d/%d)", text, progress, need ), "" );
 	}
@@ -762,10 +778,9 @@ void CQuestSystem::AdvanceIfDone( CBasePlayer *player, const char *questId )
 	if ( !st || !def || st->state != kQuestState_Active || !StageDone( *def, st->stage ) )
 		return;
 	m_iThinkDepth++;
-	const QuestStageDef &stage = def->stages[st->stage];
-	int next = stage.next >= 0 ? stage.next : st->stage + 1;
+	const int next = NextStageIndex( *def, st->stage );
 	CUtlString id = questId;
-	if ( stage.final || next >= def->stages.Count() )
+	if ( next < 0 )
 		CompleteQuest( player, id );
 	else
 		SetQuestStage( player, id, next );
@@ -789,7 +804,7 @@ void CQuestSystem::SendStageHint( CBasePlayer *player, const QuestDef &def, int 
 		break;
 	}
 	if ( text && text[0] )
-		SendToastToPlayer( player, "quest", CFmtStr( RPMLogic::IsRussian() ? "Новая цель: %s" : "New objective: %s", text ), "" );
+		SendToastToPlayer( player, "objective_new", text, "" );
 }
 
 void CQuestSystem::EnterStage( CBasePlayer *player, const char *questId, int stage )
@@ -1029,23 +1044,27 @@ void CQuestSystem::SendQuestLogToPlayer( CBasePlayer *player ) const
 					stageDesc.Append( RPMLogic::IsRussian() ? " (необязательно)" : " (optional)" );
 			}
 		}
-		if ( st.state == kQuestState_Completed && def->stages.Count() > 0 )
+		if ( ( st.state == kQuestState_Completed || st.state == kQuestState_Failed ) && def->pOutcomes )
 		{
-			stageTitle = "Done: ";
-			for ( int s = 0; s < def->stages.Count(); ++s )
+			// Stages are branches, not a transcript. Match actual event
+			// receipts, including consequences reached after the job ended.
+			// Older saves already carry them. Without a match, keep only
+			// the last known stage instead of revealing other routes.
+			KeyValues *fired = RPMState::Section( "events" );
+			CUtlString result;
+			for ( KeyValues *entry = def->pOutcomes->GetFirstTrueSubKey(); entry; entry = entry->GetNextTrueSubKey() )
 			{
-				if ( s > 0 ) stageTitle.Append( " -> " );
-				const char *t = def->stages[s].title.Length() > 0 ? def->stages[s].title.Get() : def->title.Get();
-				stageTitle.Append( t ? t : "" );
+				if ( fired->GetInt( entry->GetName(), 0 ) <= 0 )
+					continue;
+				const char *text = RPMLogic::Localized( entry, "text" );
+				if ( !text[0] )
+					continue;
+				if ( !result.IsEmpty() )
+					result.Append( "\n" );
+				result.Append( text );
 			}
-
-			stageDesc.Clear();
-			for ( int s = 0; s < def->stages.Count(); ++s )
-			{
-				if ( s > 0 ) stageDesc.Append( "\n" );
-				const char *d = def->stages[s].description.Get();
-				stageDesc.Append( d ? d : "" );
-			}
+			if ( !result.IsEmpty() )
+				stageDesc = result;
 		}
 
 		// HL2RPM: a user message holds 255 bytes - the titles are cut, the description goes in parts
@@ -1133,11 +1152,10 @@ void CQuestSystem::NotifyQuestStateChanged( CBasePlayer *player, const char *que
 		return;
 
 	const char *sound = "";
-	const char *prefix = "";
-	const bool ru = RPMLogic::IsRussian();
+	const char *kind = "quest";
 	if ( newState == kQuestState_Active )
 	{
-		prefix = ru ? "Новое задание: " : "Quest started: ";
+		kind = "quest_start";
 		// An in-world voice can trigger this outside a dialogue panel.
 		// Keep the reward sound for completion. Campaigns can provide a
 		// short start cue in their own game folder.
@@ -1146,19 +1164,16 @@ void CQuestSystem::NotifyQuestStateChanged( CBasePlayer *player, const char *que
 	}
 	else if ( newState == kQuestState_Completed )
 	{
-		prefix = ru ? "Задание выполнено: " : "Quest completed: ";
+		kind = "quest_done";
 		sound = "hl2rpm/ui/quest_completed_or_good_karma.wav";
 	}
 	else if ( newState == kQuestState_Failed )
 	{
-		prefix = ru ? "Задание провалено: " : "Quest failed: ";
+		kind = "quest_fail";
 		sound = "hl2rpm/ui/relations_ruined_or_bad_karma.wav";
 	}
 
-	char msg[512];
-	Q_snprintf( msg, sizeof( msg ), "%s%s", prefix, def->title.Get() );
-
-	RPMLogic::Toast( player, "quest", msg, sound );
+	RPMLogic::Toast( player, kind, def->title.Get(), sound );
 }
 
 CQuestSystem &QuestSystem()

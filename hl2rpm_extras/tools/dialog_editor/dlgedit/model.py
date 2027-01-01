@@ -599,6 +599,7 @@ class Quest:
         self.on_complete = []    # actions
         self.on_fail = []
         self.fail_conditions = []    # true while active -> the quest fails
+        self.outcomes = []           # (event ID, localized journal entry), in reading order
         self.note = ""
 
     def all_objectives(self):
@@ -620,6 +621,8 @@ class Quest:
         for k in ("on_complete", "on_fail", "fail_conditions"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
+        if self.outcomes:
+            d["outcomes"] = [[event, text] for event, text in self.outcomes]
         if self.fail_on_kill:
             d["fail_on_kill"] = self.fail_on_kill
         if self.fail_rep_penalty:
@@ -643,6 +646,7 @@ class Quest:
         q.on_complete = list(d.get("on_complete", []))
         q.on_fail = list(d.get("on_fail", []))
         q.fail_conditions = list(d.get("fail_conditions", []))
+        q.outcomes = [(event, _texts_from(text)) for event, text in d.get("outcomes", [])]
         q.note = d.get("note", "")
         return q
 

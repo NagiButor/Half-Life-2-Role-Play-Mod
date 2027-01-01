@@ -2327,6 +2327,16 @@ public:
     {
         if (!category || !category[0])
             return "";
+        if (!Q_stricmp(category, "quest_start"))
+            return ru ? "Новое задание" : "Quest started";
+        if (!Q_stricmp(category, "quest_done"))
+            return ru ? "Задание выполнено" : "Quest completed";
+        if (!Q_stricmp(category, "quest_fail"))
+            return ru ? "Задание провалено" : "Quest failed";
+        if (!Q_stricmp(category, "objective_new"))
+            return ru ? "Новая цель" : "New objective";
+        if (!Q_stricmp(category, "objective_done"))
+            return ru ? "Цель выполнена" : "Objective complete";
         if (!Q_stricmp(category, "quest"))
             return ru ? "Задание" : "Quest";
         if (!Q_stricmp(category, "xp") || !Q_stricmp(category, "experience"))
@@ -2337,7 +2347,8 @@ public:
             return ru ? "Локация" : "Location";
         if (!Q_stricmp(category, "perk"))
             return ru ? "Перк" : "Perk";
-        if (!Q_stricmp(category, "rep") || !Q_stricmp(category, "reputation") || !Q_stricmp(category, "faction"))
+        if (!Q_stricmp(category, "standing") || !Q_stricmp(category, "rep") ||
+            !Q_stricmp(category, "reputation") || !Q_stricmp(category, "faction"))
             return ru ? "Репутация" : "Reputation";
         if (!Q_stricmp(category, "inventory") || !Q_stricmp(category, "item"))
             return ru ? "Инвентарь" : "Inventory";
@@ -2360,7 +2371,9 @@ public:
         const bool ru = !Q_stricmp(RPMItems::Language(), "russian");
         const char *msgIn = message ? message : "";
         ToastEntry e;
-        e.showTime = RPMTerminal_IsOpen() ? -1.0f : gpGlobals->realtime;
+        e.arrived = gpGlobals->realtime;
+        e.showTime = -1.0f;
+        e.changes = 0;
         // "PICKUP|<item>|<count>", "REWARD|<item>|<count>"
         if (!Q_strnicmp(msgIn, "REWARD|", 7) || !Q_strnicmp(msgIn, "PICKUP|", 7))
         {
@@ -2378,6 +2391,36 @@ public:
         {
             e.text = msgIn;
             e.kind = KindName(category, ru);
+            if (category && !Q_stricmp(category, "standing"))
+                e.changes = Standing;
+            else if (category && !Q_stricmp(category, "xp"))
+                e.changes = Experience;
+        }
+
+        // Reputation and XP from a single outcome often arrive either
+        // side of a journal update. Never fold enemy/wanted warnings.
+        int slot = -1;
+        if (e.changes)
+        {
+            for (int i = m_Entries.Count() - 1; i >= 0; --i)
+            {
+                const ToastEntry &prev = m_Entries[i];
+                const float delay = e.arrived - prev.arrived;
+                if (delay < 0 || delay > 0.35f)
+                    break;
+                if (!prev.changes)
+                    continue;
+                if ((prev.changes & e.changes & Experience) || prev.text.Length() + e.text.Length() > 216)
+                    break;
+                e.text = CFmtStr("%s   /   %s", prev.text.Get(), e.text.Get()).Access();
+                e.changes |= prev.changes;
+                if (e.changes == (Standing | Experience))
+                    e.kind = ru ? "Репутация и опыт" : "Reputation and XP";
+                e.arrived = prev.arrived;
+                e.showTime = prev.showTime;
+                slot = i;
+                break;
+            }
         }
         // long enough to read it (UTF-8 characters, ~12 per second)
         int chars = 0;
@@ -2386,8 +2429,12 @@ public:
                 chars++;
         e.duration = clamp(chars / 12.0f + (e.kind.Length() ? 0.5f : 0.0f), 2.5f, 6.0f);
 
-        m_Entries.AddToTail(e);
-        while (m_Entries.Count() > 5)
+        if (slot >= 0)
+            m_Entries[slot] = e;
+        else
+            m_Entries.AddToTail(e);
+        // Bound the backlog in case of a runaway map script.
+        while (m_Entries.Count() > 16)
             m_Entries.Remove(0);
 
         if (soundName && soundName[0])
@@ -2415,17 +2462,17 @@ public:
         // after leaving it. Older alerts can still expire while we read.
         if (RPMTerminal_IsOpen())
             return;
-        for (int i = 0; i < m_Entries.Count(); ++i)
-            if (m_Entries[i].showTime < 0.0f)
-                m_Entries[i].showTime = now;
         if (m_SaveStart < 0.0)
             m_SaveStart = Plat_FloatTime();
         const float saveAge = m_SaveText.Length() ? (float)(Plat_FloatTime() - m_SaveStart) : 0.0f;
         if (m_SaveText.Length() && saveAge >= 2.6f)
             m_SaveText = "";
         for (int i = m_Entries.Count() - 1; i >= 0; --i)
-            if (now - m_Entries[i].showTime > m_Entries[i].duration)
+        {
+            const ToastEntry &e = m_Entries[i];
+            if (now < e.arrived || (e.showTime >= 0.0f && now - e.showTime > e.duration))
                 m_Entries.Remove(i);
+        }
         if (!m_Entries.Count() && !m_SaveText.Length())
         {
             SetVisible(false);
@@ -2435,9 +2482,12 @@ public:
         const Palette_t &p = Pal();
         const int hSmall = surface()->GetFontTall(Font(F_SMALL)), hText = surface()->GetFontTall(Font(F_TEXT));
         int y = Sc(32);
-        for (int i = 0; i < m_Entries.Count(); ++i)
+        // Only start the reading time once the card actually has space.
+        for (int i = 0; i < Min(2, m_Entries.Count()); ++i)
         {
-            const ToastEntry &e = m_Entries[i];
+            ToastEntry &e = m_Entries[i];
+            if (e.showTime < 0.0f)
+                e.showTime = now;
             float t = now - e.showTime;
             float in = Ramp(e.showTime, 0.2f);
             float out = clamp((e.duration - t) / 0.3f, 0.0f, 1.0f);
@@ -2510,10 +2560,13 @@ private:
     CUtlString m_SaveText;
     double m_SaveStart = 0.0;
 
+    enum { Standing = 1, Experience = 2 };
     struct ToastEntry
     {
         CUtlString text;
         CUtlString kind;
+        int changes;
+        float arrived;
         float showTime;
         float duration;
     };

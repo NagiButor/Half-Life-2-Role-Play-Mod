@@ -51,7 +51,7 @@ struct QuestRewardDef
 
 struct QuestDef
 {
-	QuestDef() : minReputation( 0 ), killCount( 0 ), failOnKillRepPenalty( 0 ), xp( 0 ), pOnComplete( NULL ), pOnFail( NULL ), pFailConds( NULL ) {}
+	QuestDef() : minReputation( 0 ), killCount( 0 ), failOnKillRepPenalty( 0 ), xp( 0 ), pOnComplete( NULL ), pOnFail( NULL ), pFailConds( NULL ), pOutcomes( NULL ) {}
 	CUtlString id;
 	CUtlString title;
 	CUtlString description;
@@ -70,6 +70,7 @@ struct QuestDef
 	KeyValues *pOnComplete;
 	KeyValues *pOnFail;
 	KeyValues *pFailConds;
+	KeyValues *pOutcomes;	// final journal entries keyed by events recorded in RPMState
 };
 
 struct PlayerQuestState

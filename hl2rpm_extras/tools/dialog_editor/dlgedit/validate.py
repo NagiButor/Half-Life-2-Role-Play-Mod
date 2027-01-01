@@ -186,12 +186,20 @@ def validate(project, mapindex=None, check_files=True):
             if x.get("type") == "quest_start" and x.get("quest"):
                 used.add(x["quest"])
     qseen = set()
+    event_ids = {e.id for e in p.events}
     kill_names = set(mapindex.targetnames()) if (mapindex is not None and mapindex.maps) else None
     for q in p.quests:
         w = ("quest", q.id)
         if q.id in qseen:
             out.append(Problem("error", q.owner, w, "квест «%s» описан дважды" % q.id))
         qseen.add(q.id)
+        outcomes = set()
+        for event, text in q.outcomes:
+            if event not in event_ids or event in outcomes or not text.get(p.base_language, "").strip():
+                out.append(Problem("error", q.owner, w,
+                                   "Проверьте итог задания «%s» для события «%s». Нужны уникальное событие и текст." %
+                                   (q.id, event)))
+            outcomes.add(event)
         if any(c in q.id for c in ' "|;~:'):
             out.append(Problem("error", q.owner, w, "id квеста «%s»: без пробелов и : ; | ~" % q.id))
         if q.id not in used:
