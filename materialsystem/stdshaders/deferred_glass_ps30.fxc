@@ -18,8 +18,9 @@
 //=============================================================================//
 
 // STATIC:		"VERTEXALPHA"			"0..1"
-// STATIC:      "BROKEN_PANE"           "0..1"
+// STATIC:      "BROKEN_PANE"           "0..2"
 // SKIP: $BROKEN_PANE && $VERTEXALPHA
+// SKIP: ($BROKEN_PANE == 2) && ($PIXELFOGTYPE || $HAS_LOCAL_CUBEMAP || $HAS_SSR)
 
 // DYNAMIC:		"PIXELFOGTYPE"			"0..1"
 
@@ -33,6 +34,17 @@
 #if PIXELFOGTYPE == 0
 #define MERIDIAN_SURFACE_LUT s12
 #include "meridian_surface_air_fxc.h"
+// A broken pane consumes s13/s14 for its damage masks. Use the
+// screen reflection slots in the non-SSR draw (including its optional
+// scatter-only draw when there are no free D3D9 samplers).
+#if !BROKEN_PANE || !HAS_SSR
+#if BROKEN_PANE
+#define MERIDIAN_SHAFT_NEAR s3
+#define MERIDIAN_SHAFT_FAR s4
+#endif
+#define MERIDIAN_SURFACE_SHAFT 1
+#include "meridian_shaft_ranges.h"
+#endif
 #endif
 
 #if BROKEN_PANE
@@ -43,8 +55,10 @@ sampler sPaneBake : register( s15 );
 sampler sBase						: register( s0 );	// the dirt, the tint and the frames of the pane (alpha: how much it covers)
 sampler sShadowDepth				: register( s1 );	// the sun's cascades (hardware compare)
 sampler sRainDepth					: register( s2 );	// the top-down rain map (hardware compare): a roof above?
+#if HAS_SSR
 sampler sDepth						: register( s3 );	// the G-buffer depth of the main view
 sampler sScene						: register( s4 );	// linear FP16 HDR opaque scene copy
+#endif
 sampler sSkyIBL						: register( s5 );	// 256x128 FP16 Dynamic Prefiltered Sky IBL atlas
 sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
 
@@ -249,6 +263,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	result.rgb = vecDirt * flDirt + vecReflect * ( 1.0f - flDirt );
 	result.a = saturate( flDirt + flFresnel * g_vecGlass.z * ( 1.0f - flDirt ) );
 
+#if BROKEN_PANE == 2 && MERIDIAN_SURFACE_SHAFT
+	// The normal pass already wrote the background, hole and reflections.
+	// Zero source alpha makes this draw additive. A hole adds no light.
+	return float4( coverage * result.a * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) ), 0 );
+#else
 	// r_deferred_glass_debug: 1 outdoors (green) / under a roof (red), 2 the sun on it, 3 the reflectance
 	if ( g_vecRain.w > 0.5f )
 	{
@@ -274,5 +293,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	result.rgb = lerp( result.rgb, g_LinearFogColor * result.a, flFog );
 #endif
 
+#if MERIDIAN_SURFACE_SHAFT
+	// The background already contains the entire column. Restore only
+	// the part of the near column removed by ONE_MINUS_SRC_ALPHA.
+	result.rgb += result.a * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) );
+#endif
 	return result * coverage;
+#endif
 }

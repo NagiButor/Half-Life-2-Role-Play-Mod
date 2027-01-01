@@ -6,12 +6,23 @@
 
 #include "deferred_includes.h"
 #include "materialsystem/deferred_coverage.h"
+#include "meridian_surface_shaft.h"
 
 #include "defconstruct_vs30.inc"
 #include "volumpass_sun_ps30.inc"
 #include "meridian_shaft_ps30.inc"
 
 static ConVar r_weather_sunshafts_distance( "r_weather_sunshafts_distance", "3500", FCVAR_ARCHIVE, "How far the sun shafts are raymarched (units)" );
+void MeridianShaftRadiance( float *colour, float fade )
+{
+	const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
+	const float night = clamp( GetDeferredExt()->GetWeatherData().vecMoonDir.w, 0.0f, 1.0f );
+	colour[0] = light.diff.x * fade * ( 1.0f - 0.22f * night );
+	colour[1] = light.diff.y * fade * ( 1.0f - 0.10f * night );
+	colour[2] = light.diff.z * fade * ( 1.0f + 0.20f * night );
+	colour[3] = 1.0f / clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f );
+}
+
 // HL2RPM: dust in the air under roofs (the rain map knows them): the sun through a window draws a
 // visible beam in a dark room; outdoors only the weather's haze
 static ConVar r_weather_sunshafts_dust( "r_weather_sunshafts_dust", "0.00023", FCVAR_ARCHIVE,
@@ -227,11 +238,9 @@ BEGIN_VS_SHADER( MERIDIAN_SHAFT, "" )
 			if ( resolve )
 			{
 				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_Depth() );
-				const lightData_Global_t &light = GetDeferredExt()->GetLightData_Global();
-				const float night = clamp( GetDeferredExt()->GetWeatherData().vecMoonDir.w, 0.0f, 1.0f );
-				const float colour[4] = { light.diff.x * ( 1.0f - 0.22f * night ),
-					light.diff.y * ( 1.0f - 0.10f * night ), light.diff.z * ( 1.0f + 0.20f * night ), 0 };
-				scale[0] = 1.0f / clamp( r_weather_sunshafts_distance.GetFloat(), 500.0f, 12000.0f );
+				float colour[4];
+				MeridianShaftRadiance( colour, 1.0f );
+				scale[0] = colour[3];
 				pShaderAPI->SetPixelShaderConstant( 1, colour, 1, true );
 			}
 			else

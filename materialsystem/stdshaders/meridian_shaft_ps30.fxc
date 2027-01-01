@@ -26,15 +26,7 @@ float4 main( const PS_IN i ) : COLOR
 	// The weapon uses a compressed depth range. Only open sky sees
 	// the complete column. Nearer surfaces receive partial intervals.
 	float fraction = ( depth <= 0.1 ) ? 1.0 : saturate( depth * length( i.ray ) * g_vecParams.x );
-	float4 invSize = exp2( -SHAFT_LOG_STRIDE * float4( 0, 1, 2, 3 ) ) / SHAFT_FIRST;
-	float distance = ( fraction + SHAFT_FIRST * SHAFT_INV_GROWTH );
-	float4 a = saturate( distance * invSize - SHAFT_INV_GROWTH );
-	float4 b = saturate( distance * ( invSize * exp2( -4 * SHAFT_LOG_STRIDE ) ) - SHAFT_INV_GROWTH );
-	float4 nearField = tex2Dlod( sNear, float4( i.uv, 0, 0 ) );
-	float4 farField = tex2Dlod( sFar, float4( i.uv, 0, 0 ) );
-	float3 light = ( dot( a, nearField ) + dot( b, farField ) ) * g_vecRadiance;
-	float lum = dot( light, float3( 0.2126, 0.7152, 0.0722 ) );
-	return float4( light / ( 1.0 + 0.32 * lum ), 0 );
+	return float4( MeridianShaftIntegral( sNear, sFar, i.uv, fraction, g_vecRadiance ), 0 );
 }
 #else
 struct ShaftPair

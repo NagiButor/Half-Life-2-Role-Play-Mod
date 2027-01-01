@@ -62,6 +62,19 @@ float PhaseHG( float g, float cosTheta )
 	return ( 1.0 - g * g ) / ( denom * sqrt( denom ) ) * ( 1.0 / ( 4.0 * 3.14159265 ) );
 }
 
+// A low directional sun lights almost the whole path under a long roof.
+// Its aureole is already present in the sky. Roll off the narrow forward
+// peak here, before multiplying by the filtered shadow integral. Preserve
+// side lighting, the high-sun response and the moon's exposure curve.
+float RoofPhase( float cosTheta, float night )
+{
+	float phase = 0.55 * PhaseHG( 0.25, cosTheta ) + 0.45 * PhaseHG( 0.52, cosTheta );
+	float excess = max( phase - 0.050, 0.0 );
+	float elevation = smoothstep( 0.06, 0.67, g_vecLightDir.z );
+	float day = phase - excess + excess * rcp( 1.0 + excess * ( 18.0 - 16.0 * elevation ) );
+	return lerp( day * ( 0.72 + 0.28 * elevation ), phase, night );
+}
+
 // The weather pass already supplies the air colour and solar aureole.
 // Compress only the forward lobe of the additional, shadowed daylight.
 // Keep a positive slope through the centre. Window shafts from indoor
@@ -184,7 +197,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float4 front = 0;
 	float4 back = 0;
 	const float cosTheta = dot( rd, g_vecLightDir );
-	const float phaseDust = 0.55 * PhaseHG( 0.25, cosTheta ) + 0.45 * PhaseHG( 0.52, cosTheta );
+	const float phaseDust = RoofPhase( cosTheta, nightFactor );
 	const float2 air = AtmosphericPhase( cosTheta, nightFactor );
 	const float invSubsteps = 8.0 * invSteps;
 	float trans = 1.0;
@@ -325,7 +338,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float cosTheta = dot( rd, g_vecLightDir );
 	// HL2RPM: preserve directional Mie scattering over BOTH sky and solid geometry so volumetric
 	// sun and moon shafts carve visibly across streets, facades, bridges, trees, and windows everywhere.
-	const float phaseDust = 0.55 * PhaseHG( 0.25, cosTheta ) + 0.45 * PhaseHG( 0.52, cosTheta );
+	const float phaseDust = RoofPhase( cosTheta, nightFactor );
 	const float2 air = AtmosphericPhase( cosTheta, nightFactor );
 	const float distRamp = smoothstep( 45.0, 320.0, dist );
 	// Blend into the sky response at the far end of the column.

@@ -18,6 +18,7 @@
 #include "deferred_local_probe.h"
 #include "hl2rpm_pbr.h"
 #include "meridian_surface_air.h"
+#include "meridian_surface_shaft.h"
 
 #include "deferred_decal_vs30.inc"
 #include "deferred_glass_ps30.inc"
@@ -108,6 +109,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 	HL2RPM_EXTENDED_DRAW
 	{
+		const bool broken = params[GLASS_SHATTERED]->GetIntValue() != 0;
 		// only where the scene gets its colors: nothing of a pane in the G-buffer or the shadow maps
 		const int iStage = pShaderAPI ? pShaderAPI->GetIntRenderingParameter( INT_RENDERPARM_DEFERRED_RENDER_STAGE )
 			: DEFERRED_RENDER_STAGE_INVALID;
@@ -117,10 +119,26 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			iStage != DEFERRED_RENDER_STAGE_INVALID )
 		{
 			Draw( false );
+			if ( broken ) Draw( false );
 			return;
 		}
 
-		const bool broken = params[GLASS_SHATTERED]->GetIntValue() != 0;
+		const bool refill = DrawPane( params, pShaderShadow, pShaderAPI, vertexCompression, broken, false );
+		if ( broken )
+		{
+			// Only a shattered pane with live reflections occupies all 16
+			// texture stages. The low-end path draws it in one pass.
+			if ( pShaderShadow || refill )
+				DrawPane( params, pShaderShadow, pShaderAPI, vertexCompression, true, true );
+			else
+				Draw( false );
+		}
+	}
+
+	bool DrawPane( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI,
+		VertexCompressionType_t vertexCompression, bool broken, bool scatterOnly )
+	{
+		bool refill = false;
 		const bool bVertexAlpha = !broken && IS_FLAG_SET( MATERIAL_VAR_VERTEXCOLOR ) && IS_FLAG_SET( MATERIAL_VAR_VERTEXALPHA );
 		const bool brush = !IS_FLAG_SET( MATERIAL_VAR_MODEL ) && !bVertexAlpha;
 
@@ -167,6 +185,8 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER14, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER14, false );
 			}
+			else
+				EnableMeridianFrontShaft( pShaderShadow );
 
 			unsigned int flags = VERTEX_POSITION | VERTEX_NORMAL;
 			if ( !broken )
@@ -183,7 +203,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 			DECLARE_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXALPHA, bVertexAlpha );
-			SET_STATIC_PIXEL_SHADER_COMBO( BROKEN_PANE, broken );
+			SET_STATIC_PIXEL_SHADER_COMBO( BROKEN_PANE, scatterOnly ? 2 : ( broken ? 1 : 0 ) );
 			SET_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 
 			DefaultFog();
@@ -207,11 +227,13 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			const bool bHaveDepthMip = ( pDepthMip != NULL && !pDepthMip->IsError() );
 			ITexture *pSceneCopy = GetDeferredExt()->IsHDRSceneActive() ? GetDeferredExt()->GetTexture_SceneCopy() : NULL;
 			const bool bHaveSceneCopy = ( pSceneCopy != NULL && !pSceneCopy->IsError() );
-			const bool bSSR = r_deferred_glass_ssr.GetBool() && bHaveDepthMip && bHaveSceneCopy && !bSkybox && !GetDeferredExt()->IsReflectionView();
+			const bool bSSR = !scatterOnly && r_deferred_glass_ssr.GetBool() && bHaveDepthMip && bHaveSceneCopy && !bSkybox && !GetDeferredExt()->IsReflectionView();
+			refill = broken && bSSR && !pShaderAPI->GetPixelFogCombo() && !r_deferred_glass_debug.GetBool()
+				&& pShaderAPI->GetFloatRenderingParameter( FLOAT_RENDERPARM_MERIDIAN_SHAFT_FADE ) > 0.0f;
 
 			static ConVarRef localCubemap( "r_deferred_ibl_local_cubemap" );
 			const deferredLocalProbe_t &probe = GetDeferredExt()->GetLocalProbe();
-			const bool bLocal = !bSkybox && !GetDeferredExt()->IsReflectionView() && localCubemap.GetBool()
+			const bool bLocal = !scatterOnly && !bSkybox && !GetDeferredExt()->IsReflectionView() && localCubemap.GetBool()
 				&& probe.pA && !probe.pA->IsError();
 
 			DECLARE_DYNAMIC_PIXEL_SHADER( deferred_glass_ps30 );
@@ -232,6 +254,8 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 				else
 					pShaderAPI->BindStandardTexture( SHADER_SAMPLER14, TEXTURE_WHITE );
 			}
+			else
+				BindMeridianFrontShaft( this, pShaderAPI );
 			ITexture *pShadowTex = GetDeferredExt()->GetTexture_ShadowDepth_Ortho( 0 );
 			if ( pShadowTex != NULL )
 				BindTexture( SHADER_SAMPLER1, pShadowTex );
@@ -315,11 +339,16 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderAPI->SetPixelShaderConstant( 68, c68, 1, true );
 
 			// HL2RPM (Phase 3): Unified Depth-Pyramid SSR + Dynamic Prefiltered Sky IBL
-			BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
-			if ( bSSR )
-				BindTexture( SHADER_SAMPLER4, pSceneCopy );
+			if ( broken && !bSSR )
+				BindMeridianFrontShaft( this, pShaderAPI, SHADER_SAMPLER3, SHADER_SAMPLER4 );
 			else
-				pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+			{
+				BindTexture( SHADER_SAMPLER3, GetDeferredExt()->GetTexture_Depth() );
+				if ( bSSR )
+					BindTexture( SHADER_SAMPLER4, pSceneCopy );
+				else
+					pShaderAPI->BindStandardTexture( SHADER_SAMPLER4, TEXTURE_BLACK );
+			}
 
 			ITexture *pSkyIBL = GetDeferredExt()->GetTexture_SkyIBL();
 			const bool bSkyIBL = ( pSkyIBL != NULL && !pSkyIBL->IsError() );
@@ -357,6 +386,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderAPI->SetPixelShaderConstant( 76, c76, 1, true );
 		}
 		Draw();
+		return refill;
 	}
 END_SHADER
 
@@ -411,6 +441,7 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 				pShaderShadow->EnableTexture( SHADER_SAMPLER0, true );
 				pShaderShadow->EnableSRGBRead( SHADER_SAMPLER0, false );
 				EnableMeridianSurfaceAir( pShaderShadow );
+				EnableMeridianFrontShaft( pShaderShadow );
 				EnableAlphaBlending( SHADER_BLEND_SRC_ALPHA, SHADER_BLEND_ONE_MINUS_SRC_ALPHA );
 			}
 			int dims[] = { 2 };
@@ -453,6 +484,7 @@ BEGIN_VS_SHADER( DEFERRED_WINDOWPORTAL, "" )
 				}
 				pShaderAPI->SetPixelShaderConstant( 1, eye, 1, true );
 				pShaderAPI->SetPixelShaderConstant( 2, fog, 1, true );
+				BindMeridianFrontShaft( this, pShaderAPI );
 				BindMeridianSurfaceAir( this, pShaderAPI, true, IS_FLAG_SET( MATERIAL_VAR_NOFOG ),
 					params[SKYVIEWLUT]->IsTexture() ? params[SKYVIEWLUT]->GetTextureValue() : NULL,
 					params[ROOFMAP]->IsTexture() ? params[ROOFMAP]->GetTextureValue() : NULL, SHADER_SAMPLER12 );

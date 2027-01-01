@@ -2953,7 +2953,7 @@ static bool DrawShaftLayers( IMatRenderContext *rc, const CViewSetup &view, int 
 	return true;
 }
 
-bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget )
+bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget, float &shaftFade )
 {
 	C_WeatherSystem *pSys = GetWeatherSystem();
 	if ( !pSys->IsActive() || r_weather_sunshafts.GetInt() <= 0 || !g_pMatSunShafts || !pTarget )
@@ -3000,6 +3000,10 @@ bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool cl
 	}
 	CMatRenderContextPtr pRenderContext( materials );
 	const bool layered = DrawShaftLayers( pRenderContext, view, w, h );
+	// The columns contain unit radiance. Translucents sample them after
+	// restoring the global light, so keep its per-view fade with the draw.
+	if ( layered )
+		shaftFade = bScaleGlobalLight ? flNightFade : 1.0f;
 	const bool rays = s_bGodRaysVisible && r_weather_godrays.GetBool() && g_pMatGodRays && !g_pMatGodRays->IsErrorMaterial();
 	if ( !layered || rays )
 	{

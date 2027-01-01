@@ -2570,8 +2570,9 @@ void CLightingManager::RenderLights( const CViewSetup& view, CDeferredViewRender
 	}
 }
 
-bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlend, bool bSubmerged )
+bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlend, bool bSubmerged, float &shaftFade )
 {
+	shaftFade = 0.0f;
 	ITexture* pVolumBuffer0 = GetDefRT_VolumetricsBuffer( 0 );
 	ITexture* pVolumBuffer1 = GetDefRT_VolumetricsBuffer( 1 );
 
@@ -2617,7 +2618,7 @@ bool CLightingManager::RenderVolumetrics( const CViewSetup& view, bool bSkipBlen
 	{
 		GPUPROF_SCOPE( "vol_sun" );
 		// Depth-layered sunlight has already been resolved into the scene.
-		bSunShafts = WeatherRender_SunShafts( view, pVolumBuffer0, !m_bDrawVolumetrics );
+		bSunShafts = WeatherRender_SunShafts( view, pVolumBuffer0, !m_bDrawVolumetrics, shaftFade );
 		if ( !m_bDrawVolumetrics && !bSunShafts )
 			return false;
 	}

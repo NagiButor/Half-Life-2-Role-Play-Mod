@@ -1,5 +1,6 @@
 // ALL SKIP STATEMENTS THAT AFFECT THIS SHADER!!!
 // $BROKEN_PANE && $VERTEXALPHA
+// ($BROKEN_PANE == 2) && ($PIXELFOGTYPE || $HAS_LOCAL_CUBEMAP || $HAS_SSR)
 // defined $HDRTYPE && defined $HDRENABLED && !$HDRTYPE && $HDRENABLED
 // defined $PIXELFOGTYPE && defined $WRITEWATERFOGTODESTALPHA && ( $PIXELFOGTYPE != 1 ) && $WRITEWATERFOGTODESTALPHA
 // defined $LIGHTING_PREVIEW && defined $HDRTYPE && $LIGHTING_PREVIEW && $HDRTYPE != 0
@@ -34,7 +35,7 @@ public:
 
 	void SetBROKEN_PANE( int i )
 	{
-		Assert( i >= 0 && i <= 1 );
+		Assert( i >= 0 && i <= 2 );
 		m_nBROKEN_PANE = i;
 #ifdef _DEBUG
 		m_bBROKEN_PANE = true;

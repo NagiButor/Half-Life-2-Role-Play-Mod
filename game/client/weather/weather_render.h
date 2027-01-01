@@ -88,7 +88,8 @@ bool WeatherRender_GetSunScreenPos( Vector2D &vecScreen, Vector &vecDir );
 Vector2D WeatherRender_GetSunScreenScale();
 void WeatherRender_Lightning( const CViewSetup &view );	// visible channel of a strike
 // True if the shared RGB volume buffer received light and still needs blending.
-bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget );
+// A valid depth integral can coexist with an empty legacy volume buffer.
+bool WeatherRender_SunShafts( const CViewSetup &view, ITexture *pTarget, bool clearTarget, float &shaftFade );
 bool WeatherRender_IsGodRaysVisible();
 float WeatherRender_GetSunShaftNightFade( const CViewSetup &view );
 void WeatherRender_SetCommittedGlobalLight( const lightData_Global_t &light );

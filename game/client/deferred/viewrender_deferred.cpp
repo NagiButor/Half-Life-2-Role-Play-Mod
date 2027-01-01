@@ -4389,7 +4389,7 @@ static bool HasVisibleField( const CViewSetup &view, CClientRenderablesList *lis
 	return false;
 }
 
-static void ResolveViewAtmosphere( const CViewSetup &view, view_id_t viewID, bool bSubmerged, bool beforeRefraction )
+static float ResolveViewAtmosphere( const CViewSetup &view, view_id_t viewID, bool bSubmerged, bool beforeRefraction )
 {
 	GPUPROF_SCOPE( "volumetrics" );
 	const bool bCanFuseVol = ( !beforeRefraction && viewID == VIEW_MAIN && !building_cubemaps.GetBool()
@@ -4397,9 +4397,11 @@ static void ResolveViewAtmosphere( const CViewSetup &view, view_id_t viewID, boo
 		&& r_deferred_vol_fused.GetBool() && DeferredPostFX_IsActive()
 		&& !DeferredPostFX_WillDrawDoF()
 		&& !( GetLightingEditor() && GetLightingEditor()->IsEditorActive() ) );
-	const bool bVolRendered = GetLightingManager()->RenderVolumetrics( view, bCanFuseVol, bSubmerged );
+	float shaftFade;
+	const bool bVolRendered = GetLightingManager()->RenderVolumetrics( view, bCanFuseVol, bSubmerged, shaftFade );
 	if ( viewID == VIEW_MAIN )
 		s_bVolumetricsPendingForPostFX = ( bCanFuseVol && bVolRendered );
+	return viewID == VIEW_MAIN && !building_cubemaps.GetBool() ? shaftFade : 0.0f;
 }
 
 void CMainForwardViewDeferred::Draw()
@@ -4488,7 +4490,12 @@ void CMainForwardViewDeferred::Draw()
 	const bool refract = ( m_DrawFlags & DF_DRAW_ENTITITES ) && m_bRenderablesListBuilt &&
 		!bEyeUnderWater && ( HasVisibleField( *this, m_pRenderablesList, fieldRange ) ||
 			( savedViewID == VIEW_MAIN && WeatherRender_NeedsDropScene() ) );
-	ResolveViewAtmosphere( *this, savedViewID, bEyeUnderWater, refract );
+	const float shaftFade = ResolveViewAtmosphere( *this, savedViewID, bEyeUnderWater, refract );
+	if ( shaftFade > 0.0f )
+	{
+		CMatRenderContextPtr rc( materials );
+		rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_MERIDIAN_SHAFT_FADE, shaftFade );
+	}
 
 	// Draw all forward translucents: DEFERRED_GLASS, $deferredtranslucent models, particles, glass decals
 	if ( m_DrawFlags & DF_DRAW_ENTITITES )
@@ -4515,6 +4522,11 @@ void CMainForwardViewDeferred::Draw()
 	else
 	{
 		DrawTranslucentWorldInLeaves( false );
+	}
+	if ( shaftFade > 0.0f )
+	{
+		CMatRenderContextPtr rc( materials );
+		rc->SetFloatRenderingParameter( FLOAT_RENDERPARM_MERIDIAN_SHAFT_FADE, 0.0f );
 	}
 
 	if ( bSuppressDetail )

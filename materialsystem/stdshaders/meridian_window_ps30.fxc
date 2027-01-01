@@ -26,6 +26,8 @@ PanelDepth main( float4 normalDepth : TEXCOORD2 )
 #include "meridian_window_fxc.h"
 #define MERIDIAN_SURFACE_LUT s12
 #include "meridian_surface_air_fxc.h"
+#define MERIDIAN_SURFACE_SHAFT 1
+#include "meridian_shaft_ranges.h"
 
 samplerCUBE sRoom : register( s0 );
 const float4 g_Modulation : register( c0 );
@@ -38,7 +40,7 @@ const float4 g_Max : register( c5 );     // w = night
 
 // A window shows the continuation of the view ray into the hidden room.
 // Any Fresnel reflection belongs to the separate pane in front of it.
-float4 main( float3 world : TEXCOORD1 ) : COLOR0
+float4 main( float3 world : TEXCOORD1, float2 pixel : VPOS ) : COLOR0
 {
 	float3 ray = world - g_Eye.xyz;
 	float3 viewRay = ray * rsqrt( max( dot( ray, ray ), 0.0001f ) );
@@ -60,6 +62,8 @@ float4 main( float3 world : TEXCOORD1 ) : COLOR0
 		float fog = min( g_Fog.w, 1.0f - exp2( -length( ray ) * g_Eye.w ) );
 		room = lerp( room, g_Fog.rgb, fog );
 	}
+	// Straight alpha blends the front column with the same column behind.
+	room += MeridianFrontShaft( pixel, length( ray ) );
 	return float4( room, g_Modulation.a >= 0.996f ? 1.0f : g_Modulation.a );
 }
 #endif
