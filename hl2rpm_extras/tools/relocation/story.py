@@ -783,6 +783,12 @@ def newsagent(p):
     # shelter. An amended record must allow one correction, never two rewards.
     arrived = [is_set("sq_arrived"), is_set("sq_lost", False),
                {**is_set("sq_told", False), "or": True}, is_set("sq_cot", False)]
+    # A first meeting can happen in the hall or at the rail. Keep direct
+    # evidence from old saves, but the sock on its own is also Lev's rumour.
+    knows_mira = [{**is_set("ws_compared"), "or": True},
+                  {**is_set("ws_mira_sock"), "or": True}, action("talked", target=MIRA)]
+    stranger = [is_set("ws_compared", False), is_set("ws_mira_sock", False),
+                action("talked", target=MIRA, **{"not": True})]
     in_hand = [carrying(BOOK), is_set("sq_torn", False), is_set("sq_paid", False)]
     loose_page(p, in_hand)
     warn = [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_confirm", False),
@@ -815,9 +821,9 @@ def newsagent(p):
                    choice("[Show letter] Can you still get this to Rosa?", 38,
                           needs=[*letter_in_hand(), is_set("sq_listed")]),
                    choice("Mira got off the train. She's right outside.", 10,
-                          needs=[*arrived, is_set("ws_compared")]),
+                          needs=[*arrived, *knows_mira]),
                    choice("There's a woman from the morning train by your rail.", 10,
-                          needs=[*arrived, is_set("ws_compared", False)]),
+                          needs=[*arrived, *stranger]),
                    choice("They stopped the woman with the other transfer slip.", 11,
                           needs=[*fresh, is_set("sq_held_told", False), is_set("ws_mira_held"),
                                  is_set("ws_amended", False)]),

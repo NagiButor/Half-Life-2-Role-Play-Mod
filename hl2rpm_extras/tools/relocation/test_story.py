@@ -1315,6 +1315,33 @@ class Transfer(CampaignCase):
         self.assertNotIn("ticket", self.replies(west.LEV, 10)[-1].text["english"])
         self.assertIn("sq_cot", self.s.flags)
 
+    def test_meet_at_rail_after_surrendering_duplicate(self):
+        self.s.map = west.SQUARE
+        self.s.flags.update(("sq_arrived", "ws_amended", "ws_tally_filed", "ws_sock"))
+        def arrived():
+            reply, = [o for o in self.replies(west.LEV, 0) if o.next == 10]
+            return reply.text["english"]
+        self.assertNotIn("Mira", arrived())  # the rumour or the sheet alone is insufficient
+        logic.run_actions(self.npcs[west.MIRA].node(20).actions, self.s, self.p, west.MIRA)
+        self.assertIn("Mira", arrived())  # access even when the old spoken set is missing
+        self.s.talked.add(west.MIRA)
+        self.assertIn("Mira", arrived())
+        self.choose(west.LEV, 0, 10)
+        self.assertNotIn("ws_compared", self.s.flags)
+        self.assertNotIn("ticket", self.replies(west.LEV, 10)[-1].text["english"])
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_mira_in_hall_shares_name_but_not_sock_or_ticket(self):
+        self.s.map = west.SQUARE
+        self.s.talked.add(west.MIRA)
+        self.assertNotIn(10, [o.next for o in self.replies(west.LEV, 0)])
+        self.s.flags.add("sq_arrived")
+        option, = [o for o in self.replies(west.LEV, 0) if o.next == 10]
+        self.assertIn("Mira", option.text["english"])
+        self.choose(west.LEV, 0, 10)
+        self.assertEqual([o.next for o in self.replies(west.LEV, 10)], [31, -1])
+        self.assertNotIn("ticket", self.replies(west.LEV, 10)[-1].text["english"])
+
     def test_mira_is_the_source_not_her_brother_or_the_handover(self):
         self.talk(west.MIRA)
         self.choose(west.MIRA, 0, 12)
