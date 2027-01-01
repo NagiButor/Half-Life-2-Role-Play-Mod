@@ -67,7 +67,9 @@ CBaseEntity *RPM_FindConversation( CBasePlayer *pPlayer, const Vector &eye, cons
 		return NULL;
 
 	const float reach = PLAYER_USE_RADIUS + 24.0f;
-	const float minDot = 0.9563f; // 17 degrees
+	// At arm's length, allow aiming just outside the shoulder. The
+	// 24-unit miss limit below narrows the cone across a counter.
+	const float minDot = 0.92388f; // 22.5 degrees
 	float best = 1.0f;
 	CBaseEntity *pBest = NULL;
 	for ( CEntitySphereQuery nearNPC( eye, reach, FL_NPC ); nearNPC.GetCurrentEntity(); nearNPC.NextEntity() )
@@ -111,8 +113,13 @@ static bool IsLoosePickup( CBaseEntity *pEnt )
 		FClassnameIs( pEnt, "item_rpm" ) || FClassnameIs( pEnt, "item_inventory_dropped_ammo" ) || dynamic_cast<CItem *>( pEnt ) );
 }
 
-bool RPM_CanUsePickup( CBasePlayer *pPlayer, CBaseEntity *pEnt, const Vector &eye, const Vector &forward, bool directHit )
+bool RPM_CanUseTarget( CBasePlayer *pPlayer, CBaseEntity *pEnt, const Vector &eye, const Vector &forward, bool directHit )
 {
+	// A hull sweep can start inside the bounds of a bystander behind
+	// the camera. Reserve assisted dialogue for RPM_FindConversation,
+	// which checks facing and a clear line of sight to the speaker.
+	if ( !directHit && pEnt->IsNPC() && CanTalkTo( pPlayer, pEnt ) )
+		return false;
 	if ( !IsLoosePickup( pEnt ) )
 		return true;
 	if ( pEnt->IsEffectActive( EF_NODRAW ) )

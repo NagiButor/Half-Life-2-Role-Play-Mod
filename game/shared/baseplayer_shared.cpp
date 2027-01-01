@@ -1081,7 +1081,7 @@ extern ScriptHook_t g_Hook_FindUseEntity;
 #endif
 
 #ifndef CLIENT_DLL
-extern bool RPM_CanUsePickup( CBasePlayer *, CBaseEntity *, const Vector &, const Vector &, bool directHit );
+extern bool RPM_CanUseTarget( CBasePlayer *, CBaseEntity *, const Vector &, const Vector &, bool directHit );
 #endif
 
 CBaseEntity *CBasePlayer::FindUseEntity()
@@ -1152,7 +1152,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 			if ( dist < PLAYER_USE_RADIUS )
 			{
 #ifndef CLIENT_DLL
-				if ( !RPM_CanUsePickup( this, pObject, searchCenter, forward, i == 0 && !tr.startsolid && !tr.allsolid ) )
+				if ( !RPM_CanUseTarget( this, pObject, searchCenter, forward, i == 0 && !tr.startsolid && !tr.allsolid ) )
 					continue;
 
 				if ( sv_debug_player_use.GetBool() )
@@ -1248,7 +1248,7 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 		if ( dist < nearestDist )
 		{
 #ifndef CLIENT_DLL
-			if ( !RPM_CanUsePickup( this, pObject, searchCenter, forward, false ) )
+			if ( !RPM_CanUseTarget( this, pObject, searchCenter, forward, false ) )
 				continue;
 #endif
 			// Since this has purely been a radius search to this point, we now
@@ -1274,8 +1274,10 @@ CBaseEntity *CBasePlayer::FindUseEntity()
 
 		if ( trAllies.m_pEnt && IsUseableEntity( trAllies.m_pEnt, 0 ) && trAllies.m_pEnt->MyNPCPointer() && trAllies.m_pEnt->MyNPCPointer()->IsPlayerAlly( this ) )
 		{
-			// This is an NPC, take it!
-			pNearest = trAllies.m_pEnt;
+			// Keep stock ally orders through railings. Authored dialogue
+			// still needs a visible speaker, including at a service window.
+			if ( RPM_CanUseTarget( this, trAllies.m_pEnt, searchCenter, forward, false ) )
+				pNearest = trAllies.m_pEnt;
 		}
 	}
 

@@ -9627,9 +9627,11 @@ CBaseEntity *CBasePlayer::DoubleCheckUseNPC( CBaseEntity *pNPC, const Vector &ve
 {
 	trace_t tr;
 
-	UTIL_TraceLine( vecSrc, vecSrc + vecDir * 1024, MASK_SHOT, this, COLLISION_GROUP_NONE, &tr );
+	// A hitbox behind a nearby ally must still be within USE range.
+	UTIL_TraceLine( vecSrc, vecSrc + vecDir * PLAYER_USE_RADIUS, MASK_SHOT, this, COLLISION_GROUP_NONE, &tr );
 
-	if( tr.m_pEnt != NULL && tr.m_pEnt->MyNPCPointer() && tr.m_pEnt != pNPC )
+	if( !tr.startsolid && !tr.allsolid && tr.m_pEnt != NULL && tr.m_pEnt->MyNPCPointer() &&
+		tr.m_pEnt != pNPC && IsUseableEntity( tr.m_pEnt, 0 ) )
 	{
 		// Player is selecting a different NPC through some negative space
 		// in the first NPC's hitboxes (between legs, over shoulder, etc).
