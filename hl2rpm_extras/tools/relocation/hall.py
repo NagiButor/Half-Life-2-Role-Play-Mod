@@ -394,9 +394,9 @@ def waiting(m):
     # the parcels door, plus a direct route to the foot of the stair.
     for y in (-637, -745):
         m.prop(POST+"bench_indoor001a", (-531, y, 18.5), 0)
-    # A player leaving the phones cuts diagonally past the south end.
-    # Keep the bin at the far end between the seats and the north pier.
-    m.prop(POST+"trashcan_indoor001b", (-168, -749, 20))
+    # Keep the second lectern clear. The bin backs against the left
+    # pier instead of occupying the stance at the north end.
+    m.prop(POST+"trashcan_indoor001b", (-213, -701, 20))
     # The bare cradle on the right is above Judit's luggage. The loose
     # handle is wired to the phone stand. A player can search it without
     # carrying the quest interaction away or obstructing the live phone.
@@ -409,10 +409,8 @@ def waiting(m):
              message="doors/door_latch1.wav", spawnflags=48)
     for x in (-205, -131):
         m.prop(POST+"bench_indoor001a", (x, -836, 18.5), 180 if x < -168 else 0)
-    t((-187, -876, 0), (-148, -796, 12), RUBBLE)
-    t((-192, -883, 12), (-144, -789, 42), WOOD)
-    t((-195, -886, 42), (-141, -786, 46), TIMBER)
-    fixed(m, "props_c17/paper01", (-160, -808, 48), 32, solid=0)
+    from hall_desk import island
+    island(m, FRONT+316)
     # The room has not been refitted since transfers took over the old
     # ticket desk. The route board is being used for civic notices.
     t((-558, -803, 58), (-550, -587, 130), WOOD)

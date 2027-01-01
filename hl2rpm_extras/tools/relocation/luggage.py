@@ -9,6 +9,7 @@ from __future__ import annotations
 from architecture import District, Surface, SKY, TRIGGER, ND, fit, sides, out
 from civic import enamel, rail
 from doorways import portal
+from foundry import path as casting
 from west import (ASHLAR, STONE, BRICK, BASE, CEILING, CONC, IRON, NEUTRAL,
                   NAVY, PLASTER, PUBLIC, STEEL, TIMBER, WARM, ZINC, WHITE)
 
@@ -198,7 +199,12 @@ def arrivals(m):
     # the floor by the passengers is a real movable object.
     for x in (383, 579):
         m.prop(STATION+"bench_indoor001a", (x, 385, 18.5), -90)
-    m.prop(BOUND+"furnitureradiator001a", (480, 399, 21), -90, kind="dynamic_override")
+    # The same cast radiator as on the half-landing. Set its feet
+    # on the terrazzo. The pipe plates land on y=414 (tile) and y=412
+    # (skirting) respectively. Only the radiator itself blocks movement.
+    origin = (480, 402, 18.25)
+    fixed(m, BOUND+"furnitureradiator001a", origin, -90)
+    m.prop(casting("heating_return"), origin, solid=0, fademindist=680, fademaxdist=960)
     m.prop(JUNK+"trashbin01a", (687, 385, 20), kind="dynamic_override")
     m.prop(BOUND+"suitcase001a", (405, 346, 11), -8, kind="physics",
            name="lg_left_case", spawnflags=256)

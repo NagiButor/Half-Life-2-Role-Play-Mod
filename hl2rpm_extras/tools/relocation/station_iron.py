@@ -23,7 +23,8 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"weighbill": (.7, .66, .52),
+COLOUR = {"slips": (.39, .46, .54),
+          "weighbill": (.7, .66, .52),
           "transfer": (.028, .163, .124), "casein": (.7,.68,.61), "linden": (.17,.32,.26),
           "ticking": (.67,.57,.39), "homespun": (.16,.19,.36), "workcoat": (.04,.11,.18),
           "bottle_glass": (.088,.15,.09), "pressed_tin": (.45,.09,.04),
@@ -2396,6 +2397,9 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key == "writing_desk":
+            import hall_desk
+            draw = hall_desk.writing_desk
         elif key in ("dial_hour", "dial_minute"):
             import station_clock
             draw = getattr(station_clock, key)

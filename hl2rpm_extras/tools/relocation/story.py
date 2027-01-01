@@ -259,7 +259,28 @@ def task(key, text, kind, target="", *, optional=False, checks=()):
     return obj
 
 
+def desk_evidence(p):
+    """The carbon bears two ranges, not the identity of the second passenger."""
+    press, blank = "ws_blotter", "ws_routing"
+    event(p, "ws_layout", "use", flag("ws_form_read"),
+          journal("Window Two. One bed per number. The last two boxes are car and transfer number."),
+          where=STATION, target=blank, once=False)
+    event(p, "ws_faint", "use",
+          journal("Two rows on the carbon. The headings have rubbed off. There are blanks at the other end."),
+          where=STATION, target=press, once=False,
+          needs=[is_set("ws_form_read", False), action("stat", name="int", op="<", value=6),
+                 is_set("ws_imprint", False), is_set("ws_seen_tally", False)])
+    # Reading again, or returning with a clean form, must leave only a
+    # single evidence flag. The mail job still requires the office original.
+    event(p, "ws_compare_forms", "use", flag("ws_imprint"),
+          journal("07.16    Car one ends at 617. Car two starts at 617. They issued it twice."),
+          where=STATION, target=press, once=False,
+          needs=[{**is_set("ws_form_read"), "or": True}, {**is_set("ws_imprint"), "or": True},
+                 {**is_set("ws_seen_tally"), "or": True}, action("stat", name="int", op=">=", value=6)])
+
+
 def arrival(p):
+    desk_evidence(p)
     q = model.Quest(QUEST)
     q.title = en("One Bed Short")
     q.desc = en("My slip entitles me to a bunk and a meal in City 27. I have to get past the checkpoint.")
@@ -470,7 +491,8 @@ def porter(p):
           [duty("i_clerk", "Claims window", yaw=0)], [
               line(0, "Put the number under the grille. Fold it once, so they can't read it from the door.",
                    choice("Two of us got six one seven.", 10,
-                          needs=[*asking, {**is_set("ws_compared"), "or": True}, is_set("ws_seen_tally")]),
+                          needs=[*asking, {**is_set("ws_compared"), "or": True},
+                                 {**is_set("ws_seen_tally"), "or": True}, is_set("ws_imprint")]),
                    choice("Have you got any work?", 20, needs=asking),
                    sign(),
                    choice("Where did you say the sheet was?", 11,
@@ -610,7 +632,8 @@ def allocation(p):
         # A car number proves duplication. It doesn't identify the woman to
         # Control, issue a second bunk or put an unregistered passenger on file.
         return choice("[Surrender slip] Car one ends at 617. Give the bed to whoever has the other slip.", 13,
-                      needs=[is_set("ws_seen_tally"), is_set("ws_through"), is_set("ws_unlisted"),
+                      needs=[{**is_set("ws_seen_tally"), "or": True}, is_set("ws_imprint"),
+                             is_set("ws_through"), is_set("ws_unlisted"),
                              is_set("ws_claimed", False), is_set("ws_allocated", False),
                              is_set("ws_given", False), is_set("ws_amended", False), carrying(SLIP), action("alive", target=MIRA)],
                       apply=[take(SLIP), flag("ws_tally_filed"), *correct()])

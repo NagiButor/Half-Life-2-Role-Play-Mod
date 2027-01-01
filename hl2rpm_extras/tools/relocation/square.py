@@ -282,6 +282,8 @@ def hall_view(m):
     arcade(m, STEP, reveal=32)
     for x in (-205, -131):
         m.prop(POST+"bench_indoor001a", (x, STEP+316, 18.5), 180 if x < -168 else 0, solid=0)
+    from hall_desk import island
+    island(m, STEP+316, outside=True)
     # Profile of the old board and the three shutter surrounds is legible
     # at grazing angles. Do not duplicate the phone or the housing register.
     t((-560, STEP+349, 58), (-550, STEP+565, 130), IRON)

@@ -403,6 +403,52 @@ class Transfer(CampaignCase):
         self.assertIn("ws_sent", self.s.flags)
         self.assertEqual(self.s.quests[west.BLUE], ["active", 0])
 
+    def test_clean_form_decodes_the_pressure_marks_without_naming_mira(self):
+        self.s.stats["int"] = 3
+        self.assertTrue(self.fire("ws_faint"))
+        self.assertFalse(self.fire("ws_compare_forms"))
+        self.assertNotIn("ws_imprint", self.s.flags)
+        self.assertTrue(self.fire("ws_layout"))
+        self.assertNotIn("ws_imprint", self.s.flags)
+        self.assertFalse(self.fire("ws_faint"))
+        self.assertTrue(self.fire("ws_compare_forms"))
+        self.assertTrue(self.fire("ws_compare_forms"))
+        self.assertFalse({"ws_compared", "ws_seen_tally", "ws_reported", "ws_given"} & self.s.flags)
+        self.assertNotIn(11, [o.next for o in self.replies(west.WARD, 0)])
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+        self.assertEqual(self.s.items[west.SLIP], 1)
+        self.s.map = west.LUGGAGE
+        self.assertFalse(self.fire("ws_layout"))
+        self.assertFalse(self.fire("ws_compare_forms"))
+        self.choose(west.IVO, 0, 10)
+        self.assertNotIn(west.COPY, self.s.items)
+        self.assertNotIn("ws_working", self.s.flags)
+
+    def test_reading_the_impression_respects_mortality_and_single_issue(self):
+        self.s.stats["int"] = 6
+        self.fire("ws_crossed")
+        self.fire("ws_unlisted")
+        self.assertFalse(self.fire("ws_faint"))
+        self.assertTrue(self.fire("ws_compare_forms"))
+        self.assertNotIn("ws_seen_tally", self.s.flags)
+        self.assertNotIn("ws_form_read", self.s.flags)
+        self.s.stats["int"] = 5
+        self.assertFalse(self.fire("ws_faint"))
+        self.assertTrue(self.fire("ws_compare_forms"))
+        self.s.dead.add(west.MIRA)
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+        self.s.dead.clear()
+        self.choose(west.ZORA, 0, 21)
+        self.choose(west.ZORA, 21, 13)
+        self.check_counterfoil("amended")
+        self.assertEqual(self.s.items[west.SLIP], 0)
+        self.assertNotIn(west.BUNK, self.s.items)
+        self.assertNotIn(west.STUB, self.s.items)
+        self.assertFalse(self.fire("ws_recall"))
+        self.fire("ws_layout")
+        self.fire("ws_read_tally")
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+
     def test_desk_can_correct_an_unpunched_ticket_only_once(self):
         self.assertTrue(self.fire("ws_crossed"))
         self.assertTrue(self.fire("ws_unlisted"))

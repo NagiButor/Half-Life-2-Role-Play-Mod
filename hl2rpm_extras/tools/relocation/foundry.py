@@ -28,6 +28,7 @@ SURFACES = {
     "pressed_tin": ("models/props_junk/popcan02a", "metal"),
     "mandate": ("props/paperposter003a", "paper"),
     "menders": ("models/city27/west_menders", "paper"),
+    "slips": ("models/city27/west_slips", "paper"),
     "weighbill": ("models/city27/west_weighbill", "paper"),
     "rose_plaster": ("plaster/plasterwall036a", "plaster"),
     "limewash": ("plaster/plasterwall003b", "plaster"),
@@ -98,6 +99,7 @@ PROFILES = {
     "service_rail": ("metal", (227, 524), True),
     "dial_hour": ("metal", (284, 642), False),
     "dial_minute": ("metal", (284, 642), False),
+    "writing_desk": ("wood", (186, 474), True),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),
@@ -216,6 +218,7 @@ def files(keys):
                             "gantry_frost","gantry_blind","gantry_door","gantry_letters","gantry_copy"),
                  "linden": ("gantry_blind","gantry_door"),
                  "mandate": ("quay_order",), "menders": ("gantry_copy","gantry_hooks"),
+                 "slips": ("writing_desk",),
                  "ticking": ("drying_cot","drying_towels"),
                  "homespun": ("drying_cot","drying_towels"),
                  "workcoat": ("drying_jacket",),
@@ -243,6 +246,8 @@ def files(keys):
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     if "parcel_scale" in keys or "claim_tag" in keys:
         yield "materials/"+PREFIX+"weighbill.vtf"
+    if "writing_desk" in keys:
+        yield "materials/"+PREFIX+"slips.vtf"
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):
             yield "materials/" + PREFIX + name + ".vmt"
@@ -465,6 +470,10 @@ def build(folder, game, bindir, env, keys):
         from signshop import weighbill, np, write_vtf
         sheets = np.array(weighbill().convert("RGBA"))
         write_vtf(str(game / ("materials/"+PREFIX+"weighbill.vtf")), sheets, 0x10, False)
+    if "writing_desk" in keys:
+        from signshop import counter_pads, np, write_vtf
+        sheets = np.array(counter_pads().convert("RGBA"))
+        write_vtf(str(game / ("materials/"+PREFIX+"slips.vtf")), sheets, 0x10, False)
     if "gantry_copy" in keys or "gantry_hooks" in keys:
         from signshop import alterations_cards, np, write_vtf
         sheets = np.array(alterations_cards().convert("RGBA"))

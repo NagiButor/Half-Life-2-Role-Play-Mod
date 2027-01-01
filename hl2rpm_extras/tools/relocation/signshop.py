@@ -385,6 +385,67 @@ def coach_tally():
     return Image.fromarray(fg.clip(0, 255).astype(np.uint8))
 
 
+def counter_pads():
+    """A reused carbon from the inbound train and a fresh housing form."""
+    rng = np.random.default_rng(1761)
+    sheet = Image.new("RGB", (1024,512), (222,211,177))
+    d = ImageDraw.Draw(sheet)
+    mono = "consolab.ttf"
+    blue = (43,65,86)
+    sepia = (116,84,65)
+    # Fields on the loose sheet must line up with the district board
+    # hanging above the waiting room benches.
+    d.rectangle((533,17,1004,497),outline=sepia,width=2)
+    d.rectangle((545,30,632,110),fill=blue)
+    inscription(sheet,(558,42,619,97),"27",(229,222,194),gap=8)
+    inscription(sheet,(656,37,959,75),"HOUSING",blue,gap=15)
+    inscription(sheet,(658,89,902,104),"WEST  /  WINDOW 2",sepia,mono)
+    for i,text in enumerate(("SURNAME", "LAST DISTRICT", "TRAIN / CAR", "TRANSFER NO.")):
+        y = 128+i*56
+        inscription(sheet,(553,y,553+len(text)*11,y+16),text,sepia,mono)
+        d.line((550,y+42,985,y+42),blue,2)
+    d.rectangle((546,363,988,481),blue)
+    inscription(sheet,(564,381,959,416),"ONE BED PER NUMBER",CREAM,gap=6)
+    inscription(sheet,(562,439,896,460),"SURRENDER SPARE SLIPS",CREAM,mono)
+    # A used duplicating sheet. The last two numbers are broken at the
+    # fold where a clerk tore the leaves off the pad. Earlier pressure
+    # marks run slightly out of register with the top sheet.
+    dye = (47,64,83)
+    d.polygon([(20,14),(486,14),(496,41),(496,489),(450,495),(23,494)],dye)
+    mask = Image.new("L",(512,512))
+    m = ImageDraw.Draw(mask)
+    inscription(mask,(43,48,311,79),"WEST    /    07.16",196,mono)
+    inscription(mask,(374,43,467,74),"27",167)
+    for y in (112,118,173,249,323,396):
+        m.line((38,y,477,y),154,width=2)
+    for x in (138,316):
+        m.line((x,118,x,396),152,width=2)
+    for x,text in ((49,"CAR"),(169,"FROM"),(347,"THRU")):
+        inscription(mask,(x,134,x+len(text)*21,156),text,206,mono)
+    for i,values in enumerate((("1","550","617"),("2","617","720"))):
+        y = 187+i*74
+        for j,(x,txt) in enumerate(zip((76,165,339),values)):
+            inscription(mask,(x,y,x+38*len(txt),y+48),txt,197 if j else 217,mono)
+    inscription(mask,(52,431,346,455),"OFFICE COPY",189,mono,gap=10)
+    chalk = np.asarray(mask, dtype=float)
+    chalk += np.roll(chalk, (18,-7), axis=(0,1))*.18
+    yy,xx = np.indices(chalk.shape)
+    chalk *= np.clip(rng.normal(.74,.29,xx.shape),.16,1.)
+    # Ink is spent along the header. The handwritten rows press harder
+    # into the carbon than the preprinted column titles.
+    chalk *= 1.-.94*np.exp(-((yy+xx*.008-147.)/18.)**4)
+    strikes = rng.normal(.68,.28,(1,512))
+    chalk *= np.where((yy>172)&(yy<324), np.clip(strikes+.12,.48,1.), 1.)
+    chalk *= 1.-.87*np.exp(-((xx*.21-yy+204)/8.)**2)
+    chalk *= 1.-.64*np.exp(-((xx-260)/6.)**2)
+    # A soft pressure crease in the carbon rather than a second ink colour.
+    shade = np.exp(-((xx-260)/2.)**2)*36+np.exp(-((xx*.21-yy+204)/2.7)**2)*30
+    sheet.paste((198,186,165), (0,0,512,512),
+                Image.fromarray(np.clip(chalk+shade,0,255).astype(np.uint8)))
+    grain = rng.normal(0,5,(512,1024,1))
+    return Image.fromarray(np.clip(np.asarray(sheet)+grain,0,255).astype(np.uint8))
+
+
 def entry_card(status):
     """Tear-off counterfoil on the Window Two writing slope, seen from the hall."""
     img = Image.new("RGB", (512, 256), (209, 196, 155))
