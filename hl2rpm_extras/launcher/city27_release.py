@@ -123,6 +123,64 @@ def previous_tiles(stage: Path, files: dict[str, str]) -> dict[str, str]:
     return previous
 
 
+def check_container(stage: Path, files: dict[str, str], model: str):
+    """Physical story props are loose so their state can outlive a district."""
+    stem = model.removesuffix(".mdl")
+    if not re.fullmatch(r"models/city27/[a-z0-9_]+\.mdl", model):
+        raise ValueError(f"Invalid container path {model}")
+    parts = {stem + s for s in (".mdl", ".vvd", ".dx90.vtx", ".phy")}
+    material = f"materials/{stem}.vmt"
+    missing = (parts | {material}) - files.keys()
+    if missing:
+        raise ValueError(f"Missing container files {sorted(missing)}")
+    mdl = (stage / model).read_bytes()
+    if len(mdl) < 240 or mdl[:4] != b"IDST" or struct.unpack_from("<I", mdl, 76)[0] != len(mdl):
+        raise ValueError(f"Invalid container MDL {model}")
+    checksum, = struct.unpack_from("<I", mdl, 8)
+    for ext, pos in ((".vvd", 8), (".dx90.vtx", 16), (".phy", 12)):
+        with (stage / (stem + ext)).open("rb") as stream:
+            data = stream.read(20)
+        if (len(data) < 20 or struct.unpack_from("<I", data, pos)[0] != checksum
+                or ext == ".vvd" and data[:4] != b"IDSV"
+                or ext == ".phy" and not struct.unpack_from("<I", data, 8)[0]):
+            raise ValueError(f"Mismatched container {stem}{ext}")
+    # Local mstudioseqdesc_t records on the TF2 branch. The script events
+    # live on the sequences, so a rigid fallback would also lose the sound.
+    count, offset = struct.unpack_from("<II", mdl, 188)
+    if offset + count * 212 > len(mdl):
+        raise ValueError(f"Truncated sequences in {model}")
+    seq = set()
+    for i in range(count):
+        record = offset + i * 212
+        start = record + struct.unpack_from("<i", mdl, record + 4)[0]
+        if not 0 <= start < len(mdl):
+            raise ValueError(f"Bad sequence name in {model}")
+        seq.add(mdl[start:start+64].split(b"\0", 1)[0])
+    if not {b"loot_open", b"loot_close"} <= seq:
+        raise ValueError(f"Missing lid movement on {model}")
+    surface = kv.parse_file(stage / material).block("VertexLitGeneric")
+    if not surface or not surface.get("$basetexture"):
+        raise ValueError(f"Missing container material on {model}")
+    for field in ("$basetexture", "$bumpmap"):
+        texture = surface.get(field)
+        if texture and f"materials/{texture}.vtf" not in files:
+            raise ValueError(f"Missing container texture {texture}")
+
+
+def check_world_refs(stage: Path, files: dict[str, str], name: str, actors: set[str]):
+    layer = kv.parse_file(stage / f"scripts/world/{name}.txt").block("World")
+    refs = layer.block("refs") if layer else None
+    if refs is None:
+        raise ValueError(f"Missing world references on {name}")
+    for ref in refs.blocks():
+        if ref.get("type") == "npc" and ref.get("npc") not in actors:
+            raise ValueError(f"Missing NPC {ref.get('npc')} on {name} at ref {ref.name}")
+        if ref.get("type") == "container":
+            model = ref.get("model", "").replace("\\", "/").lower()
+            if model.startswith("models/city27/"):
+                check_container(stage, files, model)
+
+
 def check_content(stage: Path, files: dict[str, str]):
     profile = (stage / "scripts/rpg/newgame.txt").read_text(encoding="utf-8-sig")
     if (not re.search(r'"map"\s+"c27_station"', profile)
@@ -150,6 +208,8 @@ def check_content(stage: Path, files: dict[str, str]):
     scenes = [n for n in files if n.endswith(".vcd")]
     waves, ambient = set(), {}
     actors = {Path(n).stem for n in files if n.startswith("scripts/npcs/")}
+    for name in maps:
+        check_world_refs(stage, files, name, actors)
     scripts = {a: kv.parse_file(stage / f"scripts/npcs/{a}.txt").block("NPC") for a in actors}
     speakers = set()
     for actor, npc in scripts.items():

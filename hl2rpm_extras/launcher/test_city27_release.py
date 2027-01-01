@@ -54,7 +54,8 @@ class Campaign(unittest.TestCase):
         put(self.stage / "maps/c27_station.bsp", b"VBSP" + bytes(1028) + struct.pack("<i", 9))
         put(self.stage / "maps/graphs/c27_station.ain", struct.pack("<iii", 37, 9, 20))
         put(self.stage / "maps/fpgi/c27_station.fpgi", b"probe")
-        put(self.stage / "scripts/world/c27_station.txt", b"state")
+        put(self.stage / "scripts/world/c27_station.txt",
+            b'"World" { "refs" { "1" { "type" "npc" "npc" "c27_visitor" } } }')
         for i in range(5):
             put(self.stage / f"materials/maps/c27_station/fplus_tod/c-32_2_50_t{i}.vtf", b"capture")
         put(self.stage / "scripts/dialogs/c27_visitor.txt", b"visitor")
@@ -138,6 +139,47 @@ class Campaign(unittest.TestCase):
             city.check_content(self.stage, broken)
         with self.assertRaisesRegex(ValueError, "dialogue"):
             city.check_content(self.stage, {**files, "scripts/dialogs/c27_porter.txt": "extra"})
+
+    def test_unresolved_world_ref_is_rejected_before_copy(self):
+        path = self.stage / "scripts/world/c27_station.txt"
+        put(path, b'"World" { "refs" { "75" { "type" "npc" "npc" "c27_porter" } } }')
+        files = city.read_package(self.package, self.sha)
+        with self.assertRaisesRegex(ValueError, "c27_porter.*c27_station.*75"):
+            city.check_content(self.stage, files)
+        self.assertEqual((self.mod / "bin/x64/client.dll").read_bytes(), b"old")
+
+    def test_incomplete_model_cannot_replace_a_saved_case(self):
+        files = city.read_package(self.package, self.sha)
+        put(self.stage / "scripts/world/c27_station.txt",
+            b'"World" { "refs" { "61" { "type" "container" "model" "models/city27/case.mdl" } } }')
+        with self.assertRaisesRegex(ValueError, "Missing container files"):
+            city.check_content(self.stage, files)
+        stem = "models/city27/case"
+        mdl = bytearray(736)
+        mdl[:4] = b"IDST"
+        struct.pack_into("<I", mdl, 76, len(mdl))
+        struct.pack_into("<II", mdl, 188, 2, 240)
+        for i, label in enumerate((b"loot_open", b"loot_close")):
+            at = 664 + i * 16
+            struct.pack_into("<i", mdl, 244+i*212, at-240-i*212)
+            mdl[at:at+len(label)] = label
+        color = "materials/"+stem
+        parts = {stem+".mdl": mdl, stem+".vvd": b"IDSV"+bytes(16), stem+".dx90.vtx": bytes(20),
+                 stem+".phy": struct.pack("<5I", 16,0,1,0,0),
+                 color+".vmt": b'"VertexLitGeneric" { "$basetexture" "models/city27/case" }',
+                 color+".vtf": b"texture"}
+        for name, data in parts.items():
+            put(self.stage / name, data)
+            files[name] = city.deploy.digest(self.stage / name)
+        city.check_content(self.stage, files)
+        with self.assertRaisesRegex(ValueError, "Missing container texture"):
+            city.check_content(self.stage, {k:v for k,v in files.items() if k != color+".vtf"})
+        put(self.stage / (stem+".mdl"), mdl.replace(b"loot_open", b"case_idle"))
+        with self.assertRaisesRegex(ValueError, "Missing lid"):
+            city.check_content(self.stage, files)
+        put(self.stage / (stem+".phy"), struct.pack("<5I", 16,0,1,1,0))
+        with self.assertRaisesRegex(ValueError, "Mismatched"):
+            city.check_content(self.stage, files)
 
     def test_existing_converter_tiles_roundtrip(self):
         name = self.add_tiles()
