@@ -1,0 +1,22 @@
+// Direct3D 9 on Windows writes linear colour into the deferred scene.
+// VolumeClouds computes the coverage and includes the engine's light scale.
+// Keep that path in one place. The charged core and bolts are separate FX.
+#define CONVERT_TO_SRGB 0
+#define main AccumulateCloudLayers
+#include "volume_clouds_ps2x.fxc"
+#undef main
+
+#define MERIDIAN_SURFACE_LUT s12
+#include "meridian_surface_air_fxc.h"
+const float4 g_ShellViewport : register( c32 );
+
+float4 main( PS_INPUT i, float viewDepth : TEXCOORD3, float2 pixel : VPOS ) : COLOR0
+{
+	float4 shell = AccumulateCloudLayers( i );
+	[branch] if ( g_AirView.x != 0.0f && viewDepth > 0.0f && shell.a > 0.0f )
+	{
+		float2 uv = ( pixel + 0.5f - g_ShellViewport.zw ) * g_ShellViewport.xy;
+		shell.rgb = MeridianEffectAir( shell.rgb, uv, viewDepth );
+	}
+	return shell;
+}

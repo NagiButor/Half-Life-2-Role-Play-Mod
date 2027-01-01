@@ -1,0 +1,12 @@
+// Keep the model's skinning and the three rotating tangent frames identical
+// to VolumeClouds. Preserve view-forward distance across rasterization.
+#define main RotateCloudLayers
+#include "volume_clouds_vs20.fxc"
+#undef main
+
+VS_OUTPUT main( const VS_INPUT i, out float viewDepth : TEXCOORD3 )
+{
+	VS_OUTPUT layers = RotateCloudLayers( i );
+	viewDepth = layers.vProjPosition.w;
+	return layers;
+}

@@ -3531,11 +3531,6 @@ static void ScanForwardMaterials()
 				AddForwardVar( pMat, "$color", &known, true );
 			}
 		}
-		else if ( V_stristr( pszShader, "VolumeClouds" ) )
-		{
-			// 3D skybox Combine superportal cloud rings ($model 1 $nofog 1): modulate via $color2.
-			AddForwardVar( pMat, "$color2", &known );
-		}
 		else if ( V_stristr( pszShader, "UnlitGeneric" ) )
 		{
 			// Dim passive 3D skybox mountain, horizon, distant Citadel, and cloud backdrop cards during

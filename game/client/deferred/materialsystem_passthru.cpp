@@ -3160,6 +3160,38 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 	if ( !pShaderName || V_strnicmp( pShaderName, "DEFERRED_", 9 ) == 0 )
 		return false;
 
+	// VolumeClouds blends an opaque-depth-free model over the sky. Its
+	// shader ignores $color2 and fog, so neither a material multiplier
+	// nor the weather pass can apply the air at the cloud surface.
+	if ( ( !V_stricmp( pShaderName, "VolumeClouds_DX9" ) || !V_stricmp( pShaderName, "VolumeClouds" ) )
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) )
+	{
+		const char *inner = LoadedTextureName( pMat, "$basetexture" );
+		const char *middle = LoadedTextureName( pMat, "$basetexture2" );
+		const char *outer = LoadedTextureName( pMat, "$basetexture3" );
+		if ( !inner || !middle || !outer )
+			return false;
+		KeyValuesAD msg( "DEFERRED_SHELL" );
+		msg->SetString( "$basetexture", inner );
+		msg->SetString( "$basetexture2", middle );
+		msg->SetString( "$basetexture3", outer );
+		msg->SetFloat( "$time", MaterialScalar( pMat, "$time" ) );
+		msg->SetInt( "$model", 1 );
+		msg->SetInt( "$translucent", 1 );
+		msg->SetInt( "$nofog", pMat->GetMaterialVarFlag( MATERIAL_VAR_NOFOG ) );
+		msg->SetInt( "$nocull", pMat->IsTwoSided() );
+		CopyMaterialProxies( pMat, msg );
+		if ( pMat->HasProxy() && !msg->FindKey( "Proxies" ) )
+			return false;
+		pMat->SetShaderAndParams( msg );
+		pMat->RefreshPreservingMaterialVars();
+		++matCount;
+		return true;
+	}
+
 	// Valve BSP materials resolve to Water_DX9_HDR, not SDK_Water.
 	// The stock shader decodes integer HDR and cannot read the deferred
 	// refraction depth. Restrict the redirect to Source's standard water.

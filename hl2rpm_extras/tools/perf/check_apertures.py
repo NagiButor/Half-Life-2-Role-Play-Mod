@@ -61,13 +61,37 @@ def shutter(views):
     return values
 
 
+def shell(views):
+    # Keep the core, translucent ring and unobstructed sky separate.
+    # Moving texture layers and bolts make a single-pixel test unreliable.
+    result = {}
+    for view in ("mistHill", "distantControl", "mistReturn", "clearHill", "rainHill", "nightHill"):
+        image = views[view]
+        sky = float(np.median(image[242:403, 932:1006]))
+        dark = float(np.percentile(image[305:393, 487:857], 7))
+        core = float(np.percentile(image[344:378, 642:729], 92))
+        result[view] = {"contrast": round(sky - dark, 2), "light": round(core - sky, 2)}
+    control = result["distantControl"]
+    if control["contrast"] < 48 or control["light"] < 25:
+        raise ValueError("Missing sky model or failed atmospheric bypass control")
+    for key in ("mistHill", "mistReturn"):
+        if not (-4 < result[key]["contrast"] < .38 * control["contrast"] and result[key]["light"] > 5):
+            raise ValueError("High-contrast shell or lost electric core in fog")
+    if not 8 < result["rainHill"]["contrast"] < result["clearHill"]["contrast"] < control["contrast"]:
+        raise ValueError("Shell failed to follow visibility across rain and clear air")
+    if min(result[key]["light"] for key in ("clearHill", "rainHill", "nightHill")) < 20:
+        raise ValueError("Lost the luminous centre of the portal")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stairs", type=Path)
     parser.add_argument("garage", type=Path)
     args = parser.parse_args()
-    print(json.dumps({"panels": panels(samples(args.stairs, "d1_trainstation_03", "plate")),
-                      "shutter": shutter(samples(args.garage, "ep2_outland_06", "shutter"))}, indent=2))
+    stairs = samples(args.stairs, "d1_trainstation_03", "plate")
+    garage = samples(args.garage, "ep2_outland_06", "shutter")
+    print(json.dumps({"panels": panels(stairs), "shutter": shutter(garage), "shell": shell(garage)}, indent=2))
 
 
 if __name__ == "__main__":
