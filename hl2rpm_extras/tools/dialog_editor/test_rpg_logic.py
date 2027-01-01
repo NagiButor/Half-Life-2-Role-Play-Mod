@@ -274,6 +274,30 @@ class TravellingNPC(unittest.TestCase):
 
 
 class PermanentFixture(unittest.TestCase):
+    def test_bench_marker_is_explicit_and_permanent(self):
+        p = model.Project()
+        layer = worlddata.MapLayer("square")
+        ref = worlddata.Ref(70, "marker", (-579,234,-42))
+        ref.kind, ref.anim, ref.seat_h = "sit", "rpm_sit_chair", 16.
+        layer.refs.append(ref)
+        self.assertNotIn("add_to_saves", kv.dumps(world_export.layer_kv(p, layer)))
+        ref.add_to_saves = True
+        with self.assertRaises(ValueError):
+            world_export.layer_kv(p, layer)
+        ref.name = "rank"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scripts" / "world" / "square.txt"
+            path.parent.mkdir(parents=True)
+            path.write_text(kv.dumps(world_export.layer_kv(p, layer)), encoding="utf8")
+            result = model.Project()
+            world_import.import_world(result, folder, [])
+        marker, = result.maps["square"].refs
+        self.assertEqual((marker.name,marker.kind,marker.seat_h,marker.add_to_saves),
+                         ("rank","sit",16.,True))
+        ref.conditions = [dict(type="flag",name="unlock")]
+        with self.assertRaises(ValueError):
+            world_export.layer_kv(p, layer)
+
     def test_new_container_round_trip(self):
         p = model.Project()
         layer = worlddata.MapLayer("street")

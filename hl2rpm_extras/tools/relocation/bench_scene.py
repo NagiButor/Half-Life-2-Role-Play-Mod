@@ -29,7 +29,7 @@ def seats(p):
     # on each side and the two farther benches are also usable by the player.
     def seat(i, name, x, y, height=16.7):
         return place(p, STATION, i, "marker", (x, y, .125), 180 if x < 0 else 0,
-                     name=name, kind="sit", anim="rpm_sit_chair", seat_h=height)
+                     name=name, kind="sit", anim="rpm_sit_chair", seat_h=height, add_to_saves=True)
     west = seat(41, WEST, -49.5, 307)
     east = seat(42, EAST, 49.5, 304)
     seat(43, "ws_wait_w", -49.5, 268)

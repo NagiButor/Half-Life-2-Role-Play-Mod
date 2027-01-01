@@ -313,8 +313,8 @@ def layer_kv(project, layer):
         if ref.skin:
             b.add("skin", str(ref.skin))
         if ref.add_to_saves:
-            if ref.type not in ("container", "terminal") or not ref.name or ref.conditions:
-                raise ValueError(f"Ref {ref.id} needs a permanent named terminal or container")
+            if ref.type not in ("container", "terminal", "marker") or not ref.name or ref.conditions:
+                raise ValueError(f"Ref {ref.id} needs a permanent named terminal, container or marker")
             b.add("add_to_saves", "1")
         if ref.keyvalues:
             k = b.add("keyvalues")

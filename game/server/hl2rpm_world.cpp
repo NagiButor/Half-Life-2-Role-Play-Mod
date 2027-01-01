@@ -1365,7 +1365,7 @@ static bool IsNewFixture( KeyValues *ref )
 	if ( !ref->GetBool( "add_to_saves" ) || !ref->GetString( "name" )[0] || ref->FindKey( "conditions" ) )
 		return false;
 	const char *kind = ref->GetString( "type" );
-	return !Q_stricmp( kind, "terminal" ) || !Q_stricmp( kind, "container" );
+	return !Q_stricmp( kind, "terminal" ) || !Q_stricmp( kind, "container" ) || !Q_stricmp( kind, "marker" );
 }
 
 static bool FixtureSpaceClear( KeyValues *ref, CBasePlayer *player, bool retry )
@@ -1402,7 +1402,10 @@ void CRPMWorldSystem::RestoreNewFixtures( CBasePlayer *player, bool retry )
 			presence->SetInt( key, 0 );
 			continue;
 		}
-		if ( !FixtureSpaceClear( ref, player, retry ) )
+		// A work position is an invisible ai_hint. Deferring it while a
+		// resident is in view can leave their first use_marker without
+		// a goal. It takes no hull space and the seat still checks locks.
+		if ( Q_stricmp( ref->GetString( "type" ), "marker" ) && !FixtureSpaceClear( ref, player, retry ) )
 		{
 			m_bWaitForFixture = true;
 			continue;
@@ -1603,7 +1606,11 @@ CBaseEntity *CRPMWorldSystem::SpawnRef( KeyValues *pRef, int &kind )
 			const RPMMarker_t *pMarker = FindMarker( szName );
 			CAI_Hint *pHint = pMarker ? SpawnMarker( *pMarker, origin, angles.y, pszId ) : NULL;
 			if ( pHint )
+			{
 				kind = 1;
+				if ( IsNewFixture( pRef ) )
+					PresenceState()->SetInt( PresenceKey( pszId ), 0 );
+			}
 			return pHint;
 		}
 		else if ( !Q_stricmp( pszType, "zone" ) )
