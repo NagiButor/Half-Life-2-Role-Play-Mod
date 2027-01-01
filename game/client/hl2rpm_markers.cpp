@@ -24,6 +24,8 @@
 
 using namespace vgui;
 
+extern bool HL2RPM_IsDialogOpen();
+
 ConVar cl_rpm_markers( "cl_rpm_markers", "1", FCVAR_ARCHIVE, "HL2RPM: markers of quest objectives on the HUD" );
 
 struct RPMHudMarker_t
@@ -101,7 +103,8 @@ void CHudRPMMarkers::ApplySchemeSettings( IScheme *pScheme )
 
 bool CHudRPMMarkers::ShouldDraw()
 {
-	return cl_rpm_markers.GetBool() && s_HudMarkers.Count() > 0 && engine->IsInGame() && CHudElement::ShouldDraw();
+	return cl_rpm_markers.GetBool() && s_HudMarkers.Count() > 0 && engine->IsInGame()
+		&& !HL2RPM_IsDialogOpen() && CHudElement::ShouldDraw();
 }
 
 void CHudRPMMarkers::DrawDiamond( int x, int y, int r, Color c, bool bFill )

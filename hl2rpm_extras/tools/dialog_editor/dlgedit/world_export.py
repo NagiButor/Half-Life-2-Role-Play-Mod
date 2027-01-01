@@ -156,6 +156,11 @@ def npc_kv(project, npc, bark_media=None):
     if a.commandable:
         r.add("commandable", "1")
     _texts(r, "display_name", names, base)
+    if npc.name_flag or npc.intro_name:
+        if not npc.name_flag.strip() or not any(s.strip() for s in npc.intro_name.values()):
+            raise ValueError(f"{npc.targetname}: an introductory name needs a label and a flag")
+        _texts(r, "intro_name", npc.intro_name, base)
+        r.add("name_flag", npc.name_flag.strip())
     if a.models:
         r.add("models", ";".join(a.models))
     if a.weapons:

@@ -378,6 +378,8 @@ class NPC:
     def __init__(self, targetname="npc"):
         self.targetname = targetname
         self.display_name = {}
+        self.intro_name = {}
+        self.name_flag = ""
         self.start_node = 0
         self.auto_face_npc = True
         self.returning = Returning()
@@ -412,6 +414,8 @@ class NPC:
         return {
             "targetname": self.targetname,
             "display_name": self.display_name,
+            **({"intro_name": self.intro_name, "name_flag": self.name_flag}
+               if self.intro_name or self.name_flag else {}),
             "start_node": self.start_node,
             "auto_face_npc": self.auto_face_npc,
             "returning": self.returning.to_dict(),
@@ -425,6 +429,8 @@ class NPC:
     def from_dict(d):
         n = NPC(d.get("targetname", "npc"))
         n.display_name = _texts_from(d.get("display_name"))
+        n.intro_name = _texts_from(d.get("intro_name"))
+        n.name_flag = str(d.get("name_flag") or "")
         n.start_node = int(d.get("start_node", 0))
         n.auto_face_npc = bool(d.get("auto_face_npc", True))
         n.returning = Returning.from_dict(d.get("returning"))

@@ -78,6 +78,7 @@ static const char *VerbName( int verb )
 	case PV_CLOSE_DOOR: return TR( "Close", "Закрыть" );
 	case PV_TAKE: return TR( "Take", "Взять" );
 	case PV_USE: return TR( "Use", "Использовать" );
+	case PV_READ: return TR( "Read", "Прочесть" );
 	case PV_CONFIRM: return TR( "Confirm", "Подтвердить" );
 	case PV_BOARD: return TR( "Board train", "Сесть в поезд" );
 	case PV_SIT: return TR( "Sit", "Сесть" );
@@ -152,6 +153,7 @@ public:
 		int sw, sh;
 		GetSize( sw, sh );
 		const bool talk = s.verb == PV_TALK;
+		const bool document = s.verb == PV_READ;
 
 		// the key bound to +use
 		const char *bind = engine->Key_LookupBinding( "+use" );
@@ -208,7 +210,7 @@ public:
 		int w2 = line2.Length() ? TextWidth( F_TEXT, line2 ) + ( weight.Length() ? TextWidth( F_SMALL, weight ) + Sc( 14 ) : 0 ) : 0;
 		int w3 = line3.Length() ? TextWidth( F_SMALL, line3 ) : 0;
 		const int maxText = Max( 1, sw - Sc( 96 ) );
-		const bool wrap = ( decision || talk ) && w2 > maxText;
+		const bool wrap = ( decision || talk || document ) && w2 > maxText;
 		if ( wrap )
 			w2 = maxText;
 		int boxW = Max( w1, Max( w2, w3 ) ) + Sc( 36 );
@@ -216,11 +218,11 @@ public:
 		if ( wrap )
 			hText = WrapHeight( F_TEXT, w2, line2 );
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
-		// Talk can stay active when the player looks down at a counter.
-		// Keep a single steady anchor clear of the speaker's face and
-		// the work surface. Other prompts stay near the item being used.
-		const int cx = talk ? Min( sw / 2 + Sc( 148 ) + boxW / 2, sw - Sc( 24 ) - boxW / 2 ) : sw / 2;
-		const int top = talk ? Max( Sc( 16 ), sh / 3 - boxH / 2 ) : sh / 2 + Sc( 46 );
+		// Leave the crosshair and any text printed below it unobstructed.
+		// Side labels stay still as a person moves or a page comes closer.
+		const bool side = talk || document;
+		const int cx = side ? Min( sw / 2 + Sc( 148 ) + boxW / 2, sw - Sc( 24 ) - boxW / 2 ) : sw / 2;
+		const int top = side ? Max( Sc( 16 ), sh / ( talk ? 3 : 2 ) - boxH / 2 ) : sh / 2 + Sc( 46 );
 		const int bx = cx - boxW / 2;
 		// The key and verb are pale yellow, often over a sunlit shirt or
 		// a metal wagon. Keep a dark backing for ordinary interactions too.

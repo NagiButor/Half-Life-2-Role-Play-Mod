@@ -26,6 +26,7 @@ extern void RPMTalkGesture_OnLine( CBaseEntity *pSpeaker, const char *pszText, f
 #include "quest_system.h"
 #include "hl2rpm_logic.h"
 #include "hl2rpm_rpg.h"
+#include "hl2rpm_world.h"
 #include "tier1/fmtstr.h"
 #endif
 #ifndef NO_STEAM
@@ -736,12 +737,23 @@ namespace DialogDefinitions
         return g_DialogByEntity[idx];
     }
 
+    // The same label belongs on the prompt, the portrait, the loot
+    // panel and any subtitles. Do not change the underlying dialog ID.
+    static const char *SpeakerName(const DSDialog *dialog)
+    {
+        if (!dialog)
+            return NULL;
+#if defined( GAME_DLL )
+        const char *intro = RPMWorld::GetNPCIntroName(dialog->entityName.Get());
+        if (intro[0])
+            return intro;
+#endif
+        return dialog->displayName.Length() > 0 ? dialog->displayName.Get() : NULL;
+    }
+
     const char *GetDisplayNameForEntity(const char *entityName)
     {
-        const DSDialog *pDialog = FindDialogForEntity(entityName);
-        if (!pDialog || pDialog->displayName.Length() <= 0)
-            return NULL;
-        return pDialog->displayName.Get();
+        return SpeakerName(FindDialogForEntity(entityName));
     }
 
     static void SendClientCommandSafe(CBasePlayer *pPlayer, const char *fmt, ...)
@@ -1188,8 +1200,8 @@ namespace DialogDefinitions
             displayName = pNPC->GetLootDisplayName();
 #endif
         // HL2RPM: the name from the dialog file (in the dialog language) wins over Hammer's loot_displayname
-        if (dialog->displayName.Length() > 0)
-            displayName = dialog->displayName.Get();
+        if (const char *speaker = SpeakerName(dialog))
+            displayName = speaker;
         if (displayName) payload.Append(displayName);
         payload.Append("|");
         char nodebuf[32];

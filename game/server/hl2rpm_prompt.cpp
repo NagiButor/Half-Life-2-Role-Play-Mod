@@ -269,7 +269,18 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	{
 		if ( FClassnameIs( pEnt, "func_button" ) || FClassnameIs( pEnt, "func_rot_button" ) || FClassnameIs( pEnt, "momentary_rot_button" )
 			|| FClassnameIs( pEnt, "func_door" ) || FClassnameIs( pEnt, "func_door_rotating" ) )
-			p.verb = PV_USE;
+		{
+			// Maps can label a paper, without adding a second use target
+			// or changing FindUseEntity's visibility and reach checks.
+			const char *title = pEnt->GetContextValue( "rpm_document" );
+			if ( title && title[0] )
+			{
+				p.verb = PV_READ;
+				p.name = title;
+			}
+			else
+				p.verb = PV_USE;
+		}
 	}
 }
 

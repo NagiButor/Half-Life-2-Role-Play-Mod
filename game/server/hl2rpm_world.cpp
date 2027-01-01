@@ -389,9 +389,28 @@ int RPMWorld::NPCWeaponLaw( CAI_BaseNPC *pNPC )
 	return 0;
 }
 
+// Resolve at presentation time. A new fact or loading a different save
+// can change the label while the entity and dialog definition stay live.
+static const char *IntroName( const RPMNPCDef_t *pDef )
+{
+	if ( !pDef || !pDef->pNames )
+		return "";
+	const char *pszFlag = pDef->pNames->GetString( "name_flag", "" );
+	return pszFlag[0] && !RPMState::GetFlag( pszFlag )
+		? LocalizedString( pDef->pNames, "intro_name" ) : "";
+}
+
+const char *RPMWorld::GetNPCIntroName( const char *pszTargetname )
+{
+	return IntroName( FindNPCDef( pszTargetname ) );
+}
+
 const char *RPMWorld::GetNPCDisplayName( const char *pszTargetname )
 {
 	const RPMNPCDef_t *pDef = FindNPCDef( pszTargetname );
+	const char *pszIntro = IntroName( pDef );
+	if ( pszIntro[0] )
+		return pszIntro;
 	return pDef ? LocalizedString( pDef->pNames, "display_name" ) : "";
 }
 
@@ -414,6 +433,9 @@ const char *RPMWorld::GetNPCDisplayNameFor( CBaseEntity *pEnt )
 	const RPMNPCDef_t *pDef = FindNPCDef( pEnt->GetEntityName().ToCStr() );
 	if ( !pDef )
 		return "";
+	const char *pszIntro = IntroName( pDef );
+	if ( pszIntro[0] )
+		return pszIntro;
 	const char *pszIdx = pEnt->GetContextValue( "rpmname" );
 	if ( pszIdx && pszIdx[0] && pDef->pNameList )
 	{
@@ -582,7 +604,8 @@ void CRPMWorldSystem::LoadDefinitions()
 		pDef->pNames = new KeyValues( "names" );
 		for ( KeyValues *pV = pKV->GetFirstValue(); pV; pV = pV->GetNextValue() )
 		{
-			if ( !Q_strnicmp( pV->GetName(), "display_name", 12 ) )
+			if ( !Q_strnicmp( pV->GetName(), "display_name", 12 ) ||
+				 !Q_strnicmp( pV->GetName(), "intro_name", 10 ) || !Q_stricmp( pV->GetName(), "name_flag" ) )
 				pDef->pNames->SetString( pV->GetName(), pV->GetString() );
 		}
 		KeyValues *pPackages = pKV->FindKey( "packages" );

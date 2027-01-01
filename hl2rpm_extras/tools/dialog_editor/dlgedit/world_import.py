@@ -143,6 +143,8 @@ def import_world(project, game_dir, log):
             for x in nb.blocks():
                 n = {c.name.lower(): c.value for c in x.values() if c.name.lower() != "female"}
                 (a.names_female if x.get("female") == "1" else a.names).append(n)
+        npc.intro_name = _loc_texts(blk, "intro_name", base)
+        npc.name_flag = blk.get("name_flag", "") or ""
         names = _loc_texts(blk, "display_name", base)
         for k, v in names.items():
             npc.display_name.setdefault(k, v)

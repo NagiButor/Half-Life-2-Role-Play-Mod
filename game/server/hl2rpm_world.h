@@ -168,6 +168,8 @@ namespace RPMWorld
 	const RPMPath_t		*FindPath( const char *pszName );
 	// "<key>_<language>" (the game's dialog language) or "<key>" of an NPC definition / a layer reference
 	const char	*GetNPCDisplayName( const char *pszTargetname );
+	// Empty once introduced, or for definitions with no name restriction.
+	const char	*GetNPCIntroName( const char *pszTargetname );
 	// the name of this NPC (a random name of a template if one was picked at spawn)
 	const char	*GetNPCDisplayNameFor( CBaseEntity *pEnt );
 	// spawn an NPC of a definition (spawn points, events); NULL if there is no such definition
