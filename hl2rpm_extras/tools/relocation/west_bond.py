@@ -62,14 +62,16 @@ def impounded_cart(m):
     # the station return lane where it could obstruct NPCs or a save.
     fixed(m, "props_junk/pushcart01a", (528, 65, 34), 90)
     fixed(m, "props_junk/cardboard_box001a", (528, 52, 29), 90)
-    fixed(m, "props_c17/suitcase001a", (531, 76, 27), -3)
+    case = (531, 76, 27)
+    fixed(m, "props_c17/suitcase001a", case, -3)
+    m.prop(casting("claim_tag"), case, -3, solid=0, fademindist=400, fademaxdist=550)
     fixed(m, "props_c17/briefcase001a", (521, 89, 25.65), 5)
     fixed(m, "props_junk/cardboard_box004a", (537, 49, 45), -8, solid=0)
     fixed(m, "props_lab/clipboard", (518, 55, 41), -74, solid=0)
     # The paper is on the near corner of the sealed carton. Do not
     # intercept Use on the cases or block the route to the cashier.
     m.entity("func_button", (518, 55, 42), targetname="kin_list", spawnflags=1025,
-             wait=.75, sounds=0, children=[
+             responsecontext="rpm_document:Claim register", wait=.75, sounds=0, children=[
                  m.brush((509, 48, 41), (527, 62, 44), "tools/toolsinvisible")])
     # A single set of folded ration slips at the old wicket. The official
     # now works across the tracks. The dirt stays on the turning circle.

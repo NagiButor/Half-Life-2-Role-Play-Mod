@@ -28,6 +28,7 @@ SURFACES = {
     "pressed_tin": ("models/props_junk/popcan02a", "metal"),
     "mandate": ("props/paperposter003a", "paper"),
     "menders": ("models/city27/west_menders", "paper"),
+    "weighbill": ("models/city27/west_weighbill", "paper"),
     "rose_plaster": ("plaster/plasterwall036a", "plaster"),
     "limewash": ("plaster/plasterwall003b", "plaster"),
     "bath_glass": ("glass/glasswindow032a", "glass"),
@@ -88,6 +89,8 @@ PROFILES = {
     "register_case": ("concrete", (421, 1024), True),
     "bonded": ("concrete", (440, 990), True),
     "coach_rail": ("metal", (379, 726), True),
+    "parcel_scale": ("metal", (315, 753), True),
+    "claim_tag": ("paper", (129, 285), False),
     "coach_socket": ("metal", (238, 505), False),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
@@ -225,12 +228,15 @@ def files(keys):
                              "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
-                 "newsprint": ("sorting_frame", "field_tray", "register_case", "keeper_exchange"),
+                 "weighbill": ("parcel_scale", "claim_tag"),
+                 "newsprint": ("claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
                  "dispatch": ("register_case","quay_tag"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
                  "armour": ("register_arm","water_pillar","quay_tag","validator"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
+    if "parcel_scale" in keys or "claim_tag" in keys:
+        yield "materials/"+PREFIX+"weighbill.vtf"
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):
             yield "materials/" + PREFIX + name + ".vmt"
@@ -287,7 +293,7 @@ def author_cmd(folder, keys):
 
 
 # Interior clearance is part of the gameplay contract for these castings.
-COMPOUND_HULLS = {"coach_rail": 4, "quarry_throat": 4, "water_cistern": 2}
+COMPOUND_HULLS = {"parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4, "water_cistern": 2}
 
 
 def studio(folder, key, game, bindir, env):
@@ -449,6 +455,10 @@ def build(folder, game, bindir, env, keys):
         raise RuntimeError(log.read_text(errors="replace")[-1700:])
     report = json.loads((folder/"cutlist.json").read_bytes())
     wrappers(game)
+    if "parcel_scale" in keys or "claim_tag" in keys:
+        from signshop import weighbill, np, write_vtf
+        sheets = np.array(weighbill().convert("RGBA"))
+        write_vtf(str(game / ("materials/"+PREFIX+"weighbill.vtf")), sheets, 0x10, False)
     if "gantry_copy" in keys or "gantry_hooks" in keys:
         from signshop import alterations_cards, np, write_vtf
         sheets = np.array(alterations_cards().convert("RGBA"))

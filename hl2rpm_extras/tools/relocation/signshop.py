@@ -120,6 +120,50 @@ def number(n):
     return img
 
 
+def weighbill():
+    """Graduations for the clock scale and the retained rail copy."""
+    from math import cos, radians, sin
+    ink, vellum, carbon = (44, 46, 39), (205, 196, 163), (54, 73, 90)
+    img = Image.new("RGB", (1024, 512), (213, 206, 181))
+    d = ImageDraw.Draw(img)
+    for r, w in ((243, 6), (231, 2), (190, 2)):
+        d.ellipse((256-r, 256-r, 256+r, 256+r), outline=ink, width=w)
+
+    def hand(k, reach):
+        a = radians(-138 + k*2.76)
+        return round(256+reach*sin(a)), round(256-reach*cos(a))
+    for i in range(101):
+        length = 188 if i % 5 == 0 else 206
+        d.line([hand(i, 225), hand(i, length)], ink, 5 if i % 5 == 0 else 3)
+        if i % 10 == 0:
+            x, y = hand(i, 154)
+            w = 12*len(str(i))
+            inscription(img, (x-w, y-16, x+w, y+16), str(i), ink, "consolab.ttf")
+    inscription(img, (230, 153, 282, 184), "kg", ink)
+    inscription(img, (185, 325, 327, 344), "100 x 1 kg", ink, gap=10)
+    inscription(img, (222, 436, 290, 448), "No. 0846", carbon)
+    d.polygon([hand(0, 218), (276, 251), (303, 205), (304, 228), (262, 277)], fill=RED)
+    d.ellipse((230, 230, 282, 282), fill=ink)
+    d.ellipse((242, 242, 270, 270), fill=OCHRE)
+    # The check number and time must also be legible in an oblique
+    # view at the normal use distance. No floating text over the scale.
+    d.rectangle((512, 0, 1023, 511), fill=vellum)
+    d.rectangle((574, 37, 962, 470), outline=carbon, width=3)
+    d.rectangle((578, 68, 958, 116), fill=carbon)
+    inscription(img, (616, 80, 920, 104), "WEST    /    LUGGAGE", vellum, gap=5)
+    inscription(img, (593, 145, 938, 216), "W-081", ink, "consolab.ttf", gap=9)
+    d.line((575, 235, 960, 235), carbon, 3)
+    inscription(img, (599, 249, 726, 286), "05.40", carbon, "consolab.ttf")
+    inscription(img, (812, 249, 934, 286), "9 kg", carbon, "consolab.ttf")
+    d.rectangle((597, 304, 936, 380), outline=RED, width=6)
+    inscription(img, (612, 323, 921, 362), "UNCLAIMED", RED, gap=3)
+    inscription(img, (597, 420, 724, 443), "SIGNED", carbon)
+    inscription(img, (765, 405, 934, 447), "HAVAS", ink, "consolab.ttf")
+    for y in range(53, 485, 24):
+        d.ellipse((561, y, 566, y+5), fill=(129, 113, 90))
+    return aging(img, "east-copy")
+
+
 def cargo_sheet():
     """The gross and tare on the road copy disagree with the scale."""
     ink = (35, 46, 50)

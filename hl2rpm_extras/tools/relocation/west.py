@@ -40,10 +40,16 @@ def ground(m):
         b((a, -16, -112), (c, 2272, 0), sides(BASE, top=SLABS))
         a, c = pair(s, 224, 368)
         b((a, -16, -112), (c, 2272, -80), sides(top=Surface(BALLAST, .21, .21)))
+        # Keep a hard, worn light edge in the sun as well as the shade.
+        # The pale band replaces the inner 4 HU of the coping. It ends
+        # before the piers, well past the last usable length of track.
+        for start, end, mat in ((201, 205, WHITE), (205, 224, CURB),
+                                (368, 387, CURB), (387, 391, WHITE)):
+            l, r = pair(s, start, end)
+            t((l, -16, 0), (r, 1946, 2), mat)
         for start, end in ((201, 224), (368, 391)):
             l, r = pair(s, start, end)
-            t((l, -16, 0), (r, 2240, 2), CURB)
-        # The 2 HU raised edge is an aid to reading the drop.
+            t((l, 1946, 0), (r, 2240, 2), CURB)
         x = s*296
         for rail in (-32, 32):
             u = x+rail
@@ -186,6 +192,13 @@ def side_arcades(m):
                     a, c = pair(s, 600, r)
                     t((a, y, 366), (c, y+256, z1), IRON)
                     r = 600
+                elif z0 == 208:
+                    # This angle sits on the zinc roof at +214. A full
+                    # rectangle leaves two 16 by 6 coplanar end faces
+                    # visible from the inspection path at y=1536.
+                    a, c = pair(s, 600, r)
+                    t((a, y, 214), (c, y+256, z1), IRON)
+                    r = 600
                 a, c = pair(s, l, r)
                 t((a, y, z0), (c, y+256, z1), sides(**{front: mat}) if z0 == 224 else mat)
             for off in (0, 128):
@@ -221,8 +234,18 @@ def side_arcades(m):
         t((a, -512, 188), (c, 1536, 200), RUBBLE)
         a, c = pair(s, 560, 605)
         t((a, -521, 369), (c, 1545, 380), IRON)
-        a, c = pair(s, 560, 960)
+        # The two lattice poles stand outside the last bay. Keep their
+        # shoes clear of the ashlar piers and the retaining wall.
+        a, c = pair(s, 622, 960)
         b((a, 1536, 0), (c, 1976, 252), BRICK)
+        a, c = pair(s, 609, 622)
+        for z0, z1, mat in ((0, 32, RUBBLE), (32, 35, STONE), (238, 252, ASHLAR)):
+            t((a, 1536, z0), (c, 1976, z1), mat)
+        for y in (1588, 1880):
+            a, c = pair(s, 603, 622)
+            t((a, y-17, 35), (c, y+17, 224), ASHLAR)
+            a, c = pair(s, 600, 622)
+            t((a, y-20, 224), (c, y+20, 238), STONE)
         m.finish()
 
 
@@ -556,6 +579,8 @@ def paths(m):
     for x in (-478, -119, 119, 481):
         for y in (127, 323, 578, 831, 1070, 1306, 1471):
             m.node(x, y, 6)
+    for x, y in ((0, 395), (-79, 490), (0, 567), (0, 938), (0, 1188)):
+        m.node(x, y, 6)
     for x in (-345, 0, 342):
         m.node(x, -554, 6)
     for y in (-644, -798, -915, -1062):
@@ -665,50 +690,94 @@ def rolling_stock(m):
     relief_train(m, "station")
     for x in (-167, 167):
         m.prop(POST+"light_signal001a", (x, 1610, 96), 180)
-    # Benches face the two tracks. The break aligns with the front of
-    # the second carriage and is kept free for the evening mail crew.
-    for y in (290, 676, 1082):
+    waiting_island(m)
+
+
+def waiting_island(m):
+    """The public side faces the arriving train, dispatch faces the mail.
+
+    Keep both long lanes and the sightline from the leading door to
+    Control. Leave a transverse path on either side of the weigh point.
+    Only the staff end of the platform is still used for sorting.
+    """
+    # Clock and reset plinth. Backrests point inward. No narrow false
+    # path between seats for players to get stuck in or NPCs to route to.
+    m.prop(POST+"clock01", (0, 231, 67.56), -90)
+    for y in (292, 752):
         for s in (-1, 1):
-            m.prop(POST+"benchoutdoor01a", (s*25, y, 11.4), 0 if s > 0 else 180)
+            m.prop(POST+"bench_indoor001a", (s*17, y, 18.5), 0 if s > 0 else 180)
+    # The city's requisitioned posting column carries the same sheets
+    # that are displayed at the tram stop. Worn side to the incoming lane.
+    m.prop(casting("bill_column"), (0, 650, 0), -29)
+    m.prop(POST+"trashcan_indoor001b", (0, 821, 20), 96)
+    m.entity("infodecal", (-21, 846, 1), texture="overlays/rationpapers01")
+
+    # Pivot faces west. The inclined sheet sits behind the leading
+    # edge of the weighing bed. Only the sheet responds to Use.
+    m.prop(casting("parcel_scale"), (-14, 490, 0), -90)
+    m.entity("func_button", (-14, 490, 42), targetname="kin_scales", spawnflags=1025,
+             responsecontext="rpm_document:Weigh ticket", wait=.8, sounds=0, children=[
+                 m.brush((-20, 481, 34), (-9, 499, 51), "tools/toolsinvisible")])
+    m.entity("infodecal", (-54, 484, 1), texture="decals/decalstain006a")
+    # Leave clearance under the station pendant. No bench or cart sits
+    # in the loading gap at the joint between coaches one and two.
+    m.prop(POST+"benchoutdoor01a", (17, 1090, 11.4), 0)
+    # The railway cart has prop_data and a separate convex chassis.
+    m.prop("props_junk/pushcart01a", (-31, 1084, 34), 86, kind="dynamic_override",
+           solid=6, fademindist=1344, fademaxdist=1568)
+    m.finish()
 
 
 def viaduct(m):
-    # Paired bores under the road take the rear cars out of sight. The
-    # parapet follows the road, with a lower bridge inspection catwalk.
+    """Two working bores in the same rail corridor as the tram approach."""
     b, t = m.structural, m.trim
     b((-960, 2240, -80), (960, 2272, 332), BLACK, 32)
     for a, c in ((-960, -378), (-214, 214), (378, 960)):
         b((a, 1976, 0), (c, 2240, 215), RUBBLE, 32)
-        t((a, 1968, 0), (c, 1976, 26), ASHLAR)
-    b((-960, 1976, 178), (960, 2240, 215), BASE, 32)
     for x in (-296, 296):
-        for i in (-1, 1):
-            u = x+91*i
-            t((u-9, 1952, 0), (u+9, 1976, 179), IRON)
-            u = x+80*i
-            # Spandrels below the concrete pier cap.
-            m.detail.append(m.prism("xz", [(u, 146), (u, 178), (u-26*i, 178)],
-                                    1964, 2050, RUBBLE))
-        t((x-108, 1952, 178), (x+108, 1976, 191), STEEL)
-    for a, c in [(-556, -397), (-192, -36), (36, 192), (397, 556)]:
-        t((a, 1973, 38), (c, 1976, 145), "brick/brickwall034a")
-    for z in (195, 208):
-        t((-560, 1944, z), (560, 1976, z+7), STONE)
-    t((-560, 1952, 215), (560, 1976, 228), ASHLAR)
-    for z in (238, 264):
-        t((-560, 1957, z), (560, 1960, z+3), IRON)
-    for x in range(-528, 529, 48):
-        t((x-1.5, 1956, 228), (x+1.5, 1961, 267), STEEL)
-    # Catenary ends at the shed entrance. Staggered support frames keep
-    # the view out towards the marshaling yard clear along the aisle.
-    for x in (-493, 493):
-        m.prop(POST+"pole_384connection001a", (x, 1744, 192), 180 if x > 0 else 0)
-    t((-496, 1740, 314), (496, 1748, 323), IRON)
+        # Follow the riveted half-ellipse on West's standard iron bridge.
+        # The tightest corner of the coach roof clears the web by 34 HU.
+        rim = [(x+round(82*math.cos(i*math.pi/12)), 130+round(48*math.sin(i*math.pi/12)))
+               for i in range(13)]
+        for a, c in zip(rim, rim[1:]):
+            m.detail.append(m.prism("xz", [a, c, (c[0], 196), (a[0], 196)],
+                                    1976, 2240, BRICK, 16))
+        b((x-82, 1976, 196), (x+82, 2240, 215), BASE, 32)
+        m.prop(casting("viaduct_bow"), (x, 1976, 0), solid=0)
+        for s in (-1, 1):
+            a, c = pair(s, 82, 105)
+            t((x+a, 1964, 0), (x+c, 1976, 131), CLIP)
+        # Mount the working light on the inside return, away from the
+        # travel envelope and under the parapet, clear of the top bolts.
+        m.prop("props_silo/floodlight", (x, 1954, 214), -90, solid=0)
+        m.lamp((x, 1923, 184), (229, 201, 154), 84, 235)
+        m.finish()
+    # Louvered intakes at the back of the platforms feed the service
+    # rooms under the street. The masonry courses stop at the iron posts.
+    for left, right, intake in ((-622, -401, -498), (-191, 191, 0), (401, 622, 498)):
+        t((left, 1966, 0), (right, 1976, 14), ASHLAR)
+        t((left, 1970, 14), (right, 1976, 184), BRICK)
+        m.prop(casting("bridge_vent"), (intake, 1970, 0), solid=0)
+        t((intake-29, 1958, 14), (intake+29, 1970, 174), CLIP)
+    t((-622, 1954, 207), (622, 1976, 215), STONE)
+    t((-622, 1952, 215), (622, 1976, 228), ASHLAR)
+    m.prop("props_wasteland/bridge_railing", (-10, 1963, 228), solid=0)
     for s in (-1, 1):
-        m.girder("xz", (s*488, 252), (s*401, 318), 1741, 1747, 6, STEEL)
-        p = s*296
-        t((p-3, 1741, 269), (p+3, 1747, 318), IRON)
-        t((p-15, 1740, 266), (p+15, 1748, 273), STEEL)
+        a, c = pair(s, 612, 652)
+        t((a, 1948, 252), (c, 1976, 281), RUBBLE)
+        t((a-2, 1946, 281), (c+2, 1978, 286), STONE)
+    # Cable_1152 has attachment pairs at z=-61 and +60. These are 121
+    # units apart, like the cleats on both faces of pole_448connection002b.
+    # A short strap across the two ears bears each eye of the cable.
+    for s in (-1, 1):
+        x = 579*s
+        t((x-19, 1714, 0), (x+19, 1774, 28), RUBBLE)
+        t((x-21, 1712, 28), (x+21, 1776, 32), STONE)
+        m.prop(POST+"pole_448connection002b", (x, 1744, 256))
+        for z in (273, 394):
+            a, c = pair(s, 574, 585)
+            t((a, 1724, z-6), (c, 1764, z+6), IRON)
+    m.prop(POST+"cable_1152connection001b", (0, 1744, 334), solid=0)
     m.finish()
 
 
