@@ -1,0 +1,14 @@
+# c27_station, 1920x1080, FOV 90, 960m. Use a private new game.
+# At the clock end the ironwork painted onto the window and the opaque
+# supporting frame are at nearly the same distance from the camera.
+|sv_cheats 1;mat_vsync 0;fps_max 0;jpeg_quality 98;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 7.52;rpm_char_create_apply "Lena" "str=4;per=7;end=5;cha=7;int=6;agi=6;lck=5" "speech;medicine;lockpick" "";rpm_char_open close
+|cl_drawhud 0;cl_rpm_markers 0;cl_rpm_subtitles 0;r_drawviewmodel 0;cl_showfps 0;r_weather_godrays 0;r_weather_sunshafts 1;r_weather_sunshafts_depth 1;r_weather_sunshafts_distance 3500;r_weather_sunshafts_dust 0.00023;r_deferred_glass_debug 0;setpos -295 63.41 2;setang 0 -90 0
+shot|setpos -295 63.41 2;setang 0 -90 0;getpos;cl_weather_state;echo BENCH_settle
+shot|setang 0 -90 0;getpos;cl_weather_state;echo BENCH_lit
+shot|setang 0 -90 0;r_deferred_glass_debug 1;echo BENCH_cover
+shot|setang 0 -90 0;r_deferred_glass_debug 0;r_weather_sunshafts 0;echo BENCH_off
+shot|setang 0 -90 0;r_weather_sunshafts 1;echo BENCH_return
+shot|setang 0 -90 0;r_weather_sunshafts 0;echo BENCH_clear
+shot|setpos -487 155 1;setang -10 -69 0;sv_timecycle_set_time 7.28;r_weather_sunshafts 1;echo BENCH_ticket
+shot|setpos -487 155 1;setang -10 -69 0;r_weather_sunshafts 3;echo BENCH_ticket_high
+shot|setpos -487 155 1;setang -10 -69 0;sv_timecycle_set_time 1.5;echo BENCH_ticket_night
