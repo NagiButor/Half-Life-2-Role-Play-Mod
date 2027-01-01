@@ -57,8 +57,8 @@ class Campaign(unittest.TestCase):
         put(self.stage / "scripts/world/c27_station.txt", b"state")
         for i in range(5):
             put(self.stage / f"materials/maps/c27_station/fplus_tod/c-32_2_50_t{i}.vtf", b"capture")
-        for folder in ("dialogs", "npcs"):
-            put(self.stage / f"scripts/{folder}/c27_visitor.txt", b"visitor")
+        put(self.stage / "scripts/dialogs/c27_visitor.txt", b"visitor")
+        put(self.stage / "scripts/npcs/c27_visitor.txt", b'"NPC" { "targetname" "c27_visitor" }')
         self.voice = "dialogs/c27_visitor/english/returning"
         tag = city.hashlib.sha256(b"audio").hexdigest()[:16]
         sound = f"{self.voice}_{tag}.wav"
@@ -104,7 +104,7 @@ class Campaign(unittest.TestCase):
         key = "dialogs/c27_visitor/english/bark_wait"
         voice = key + "_" + city.hashlib.sha256(b"nearby").hexdigest()[:16] + ".wav"
         npc = self.stage / "scripts/npcs/c27_visitor.txt"
-        script = ('"NPC" { "barks" { "wait" { "choreo" "scenes/' + key +
+        script = ('"NPC" { "targetname" "c27_visitor" "barks" { "wait" { "choreo" "scenes/' + key +
                   '" "sound" "' + voice + '" } } }')
         files = city.read_package(self.package, self.sha)
         put(npc, script.encode())
@@ -114,10 +114,30 @@ class Campaign(unittest.TestCase):
             put(dest, text)
             files[name] = city.deploy.digest(dest)
         city.check_content(self.stage, files)
-        for wrong in (script.replace(voice, key+".wav"), script.replace("bark_wait", "bark_other"), '"NPC" {}'):
+        for wrong in (script.replace(voice, key+".wav"), script.replace("bark_wait", "bark_other"), '"NPC" { "targetname" "c27_visitor" }'):
             put(npc, wrong.encode())
             with self.assertRaisesRegex(ValueError, "ambient"):
                 city.check_content(self.stage, files)
+
+    def test_wordless_actor_does_not_hide_missing_speech(self):
+        files = city.read_package(self.package, self.sha)
+        key = "scripts/npcs/c27_porter.txt"
+        role = b'"NPC" { "targetname" "c27_porter" "stock_speech" "none" "silent_role" "1" }'
+        put(self.stage / key, role)
+        files[key] = city.deploy.digest(self.stage / key)
+        city.check_content(self.stage, files)
+        for bad in (role.replace(b'silent_role', b'role'), role.replace(b'none', b'all'),
+                    role.replace(b'c27_porter', b'c27_other'), role.replace(b'}', b'"bark_sets" "wait" }')):
+            put(self.stage / key, bad)
+            with self.assertRaises(ValueError):
+                city.check_content(self.stage, files)
+        put(self.stage / key, role)
+        broken = files.copy()
+        del broken["scripts/dialogs/c27_visitor.txt"]
+        with self.assertRaisesRegex(ValueError, "dialogue"):
+            city.check_content(self.stage, broken)
+        with self.assertRaisesRegex(ValueError, "dialogue"):
+            city.check_content(self.stage, {**files, "scripts/dialogs/c27_porter.txt": "extra"})
 
     def test_existing_converter_tiles_roundtrip(self):
         name = self.add_tiles()

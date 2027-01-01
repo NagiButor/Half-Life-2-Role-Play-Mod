@@ -193,6 +193,10 @@ def npc_kv(project, npc, bark_media=None):
             x.inline = True
     if a.stock_speech:
         r.add("stock_speech", a.stock_speech)
+    # Positive export metadata lets packaging distinguish a deliberately
+    # wordless role from an actor whose dialogue file was lost in staging.
+    if a.stock_speech == "none" and not (npc.has_dialog() or a.barks or a.bark_sets):
+        r.add("silent_role", "1")
     if a.bark_sets:
         r.add("bark_sets", ";".join(a.bark_sets))
     if a.barks:

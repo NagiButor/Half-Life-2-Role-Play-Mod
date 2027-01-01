@@ -150,13 +150,23 @@ def check_content(stage: Path, files: dict[str, str]):
     scenes = [n for n in files if n.endswith(".vcd")]
     waves, ambient = set(), {}
     actors = {Path(n).stem for n in files if n.startswith("scripts/npcs/")}
-    if not actors or actors != {Path(n).stem for n in files if n.startswith("scripts/dialogs/")}:
+    scripts = {a: kv.parse_file(stage / f"scripts/npcs/{a}.txt").block("NPC") for a in actors}
+    speakers = set()
+    for actor, npc in scripts.items():
+        if not npc or npc.get("targetname") != actor:
+            raise ValueError(f"Invalid actor definition: {actor}")
+        if npc.get("silent_role") == "1":
+            if npc.get("stock_speech") != "none" or npc.block("barks") or npc.get("bark_sets"):
+                raise ValueError(f"Conflicting silent role: {actor}")
+        else:
+            speakers.add(actor)
+    if not speakers or speakers != {Path(n).stem for n in files if n.startswith("scripts/dialogs/")}:
         raise ValueError("Missing NPC or dialogue definitions")
     for scene in scenes:
         event = (stage / scene).read_text(encoding="utf-8-sig").replace("\\", "/")
         params = re.findall(r'^\s*param\s+"(dialogs/[^"]+\.wav)"', event, re.M)
         actor = scene.split("/")[2]
-        if len(params) != 1 or actor not in actors:
+        if len(params) != 1 or actor not in speakers:
             raise ValueError(f"Missing actor or voice: {scene}")
         sound = "sound/" + params[0]
         if (sound not in files or sound != "sound/" + scene[7:-4] + "_" + files[sound][:16] + ".wav"):
@@ -164,9 +174,8 @@ def check_content(stage: Path, files: dict[str, str]):
         waves.add(sound)
         if Path(scene).stem.startswith("bark_"):
             ambient[scene[:-4]] = params[0]
-    for actor in actors:
-        npc = kv.parse_file(stage / f"scripts/npcs/{actor}.txt").block("NPC")
-        barks = npc.block("barks") if npc else None
+    for actor in speakers:
+        barks = scripts[actor].block("barks")
         for bark in barks.blocks() if barks else ():
             cue = bark.get("choreo", "").replace("\\", "/")
             if not cue:
@@ -177,9 +186,9 @@ def check_content(stage: Path, files: dict[str, str]):
     if ambient:
         raise ValueError("Unreferenced ambient scene: " + min(ambient))
     if (not scenes or waves != {n for n in files if n.startswith("sound/dialogs/")}
-            or actors != {n.split("/")[2] for n in scenes}):
+            or speakers != {n.split("/")[2] for n in scenes}):
         raise ValueError("Unpaired voices or scenes")
-    print(f"Checked {len(maps)} districts, {len(actors)} actors and {len(scenes)} spoken lines")
+    print(f"Checked {len(maps)} districts, {len(actors)} actors, {len(speakers)} speakers and {len(scenes)} spoken lines")
 
 
 def check_custom(mod: Path, names):
