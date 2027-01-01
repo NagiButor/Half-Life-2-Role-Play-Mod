@@ -32,7 +32,7 @@ def claim_tag(m):
             (-16.16, 7.34, 4.68, .259), (-16.55, 4.71, 4.68, .455),
             (-16.81, 2.71, 4.68, .579)]
     if q == 2:
-        rows = [rows[i] for i in (0, 1, 3, 4, 5, 6)]
+        rows = [rows[i] for i in (0, 1, 2, 4, 5, 6)]
     first = len(m.charts)
     rings = []
     for i, (x, z, w, _) in enumerate(rows):
@@ -43,7 +43,13 @@ def claim_tag(m):
     m.skin(rings, "newsprint")
     for i, (_, _, _, t) in enumerate(rows[:-1]):
         v = rows[i+1][3]
-        m.charts[first+4*i] = ("weighbill", [(.95, t), (.55, t), (.55, v), (.95, v)])
+        if i == 1:
+            # 72 x 51 texels on 9.36 x 6.65 units. Stretching the thin
+            # heading of the receipt across the lid deforms the letters.
+            chart = [(u/1024, y/512) for u, y in ((86, 11), (14, 11), (14, 62), (86, 62))]
+        else:
+            chart = [(.95, t), (.55, t), (.55, v), (.95, v)]
+        m.charts[first+4*i] = ("weighbill", chart)
     if q < 2:
         m.round((-7.4, .48, 8.1), (-7.4, .48, 8.28), .51, X, TIN)
         m.sweep([(-7.4, .48, 8.25), (-4.46, .41, 8.66), (-3.24, -.17, 8.86),

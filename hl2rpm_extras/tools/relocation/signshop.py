@@ -145,6 +145,15 @@ def weighbill():
     d.polygon([hand(0, 218), (276, 251), (303, 205), (304, 228), (262, 277)], fill=RED)
     d.ellipse((230, 230, 282, 282), fill=ink)
     d.ellipse((242, 242, 270, 270), fill=OCHRE)
+    # Counterfoil over the case lid, in the margin beyond the round
+    # dial. Keep both the heading and the coloured routing band legible.
+    d.rectangle((9, 6, 90, 65), fill=vellum)
+    d.rectangle((16, 7, 83, 65), outline=carbon, width=1)
+    d.rectangle((18, 16, 81, 42), fill=carbon)
+    inscription(img, (23, 21, 77, 38), "WEST", vellum, gap=12)
+    d.line((20, 51, 36, 51), RED, 3)
+    d.line((64, 51, 79, 51), RED, 3)
+    inscription(img, (42, 45, 58, 57), "27", ink, "consolab.ttf")
     # The check number and time must also be legible in an oblique
     # view at the normal use distance. No floating text over the scale.
     d.rectangle((512, 0, 1023, 511), fill=vellum)
