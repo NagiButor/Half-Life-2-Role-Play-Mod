@@ -280,18 +280,18 @@ class District(Level):
         sides_ = edge if isinstance(edge, (tuple, list)) else [edge or mat]*len(edges)
         return self.polyhedron([*caps, *edges], [mat, mat, *sides_], lightmap)
 
-    def structural(self, lo, hi, material, lm=16):
-        self._place(lo, hi, material, lm, True)
+    def structural(self, lo, hi, material, lm=16, *, side_ids=None):
+        self._place(lo, hi, material, lm, True, side_ids)
 
     def trim(self, lo, hi, material, lm=16):
         self._place(lo, hi, material, lm, False)
 
-    def _place(self, lo, hi, mat, lm, structural):
+    def _place(self, lo, hi, mat, lm, structural, side_ids=None):
         key = (*lo, *hi)
         if key in self._boxes:
             raise ValueError(f"duplicate brush {key}")
         self._boxes.add(key)
-        solid = self.brush(lo, hi, mat, lm)
+        solid = self.brush(lo, hi, mat, lm, side_ids=side_ids)
         (self.solids if structural else self.detail).append(solid)
 
     def finish(self):

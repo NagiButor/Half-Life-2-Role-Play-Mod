@@ -1,0 +1,254 @@
+"""The cards, the active issue arm, the lost place and the meal exchange."""
+from pathlib import Path
+import tempfile
+import unittest
+
+import story
+from dlgedit import logic
+from issue_shift import BACK, BEAT, BLOCK, KLARA, MOUTH, OTMAR, PIROSKA, RAIL, QUEUE as LINE
+from terez_bays import BENCHES, QUEUES, SPRING, coping, seat_positions, station_setts
+from viaduct_cast import CROWN, HALF_SPAN, HEEL, QUEUE, soffit
+
+
+class Underpass(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as temp:
+            cls.project = story.make_project(Path(temp))
+        cls.events = {e.id:e for e in cls.project.events}
+        cls.actors = {a.targetname:a for a in cls.project.npcs}
+
+    def setUp(self):
+        self.state = logic.SimState()
+        self.state.map = story.SQUARE
+        self.state.hour = 8.4
+
+    def run_event(self, name, *, accept=False):
+        e = self.events[name]
+        s = self.state
+        if e.once and name in s.events or e.map and e.map != s.map:
+            return False
+        if e.on == "confirm_use" and not accept:
+            return False
+        if not logic.eval_conds(e.conditions,s):
+            return False
+        s.events.add(name)
+        logic.run_actions(e.actions,s,self.project)
+        return True
+
+    def present(self, who, time):
+        self.state.npc_zones = {(who,MOUTH),(who,"sq_front_row")}
+        self.state.post_seconds[who] = time
+
+    def behind(self, who):
+        self.state.npc_zones = {(who,BACK)}
+        self.state.post_seconds[who] = .5
+
+    def test_queue_is_local_and_releases_one_customer(self):
+        s = self.state
+        self.assertFalse(self.run_event("ir_open_day"))
+        s.zone = RAIL
+        self.assertTrue(self.run_event("ir_open_day"))
+        self.present(PIROSKA,6.)
+        self.assertFalse(self.run_event("ir_lodger_pack"))
+        self.present(OTMAR,.1)
+        self.assertFalse(self.run_event("ir_coat_pack"))
+        self.present(OTMAR,.8)
+        self.assertTrue(self.run_event("ir_coat_pack"))
+        self.assertFalse(self.run_event("ir_coat_pack"))
+        self.assertFalse(self.run_event("ir_coat_leave"))
+        self.present(OTMAR,3.2)
+        self.assertTrue(self.run_event("ir_coat_step"))
+        self.assertFalse(self.run_event("ir_coat_leave"))
+        self.present(PIROSKA,1.4)
+        self.assertFalse(self.run_event("ir_lodger_pack"))
+        self.behind(OTMAR)
+        self.assertTrue(self.run_event("ir_coat_leave"))
+        self.assertFalse(self.run_event("ir_lodger_pack"))
+        self.present(PIROSKA,1.4)
+        self.assertTrue(self.run_event("ir_lodger_pack"))
+
+    def test_no_waiting_spot_can_trigger_the_arm(self):
+        mouth = next(r for r in self.project.maps[story.SQUARE].refs if r.name == MOUTH)
+        self.assertEqual(tuple(mouth.pos[:2]),LINE[0][:2])
+        for position in LINE[1:]:
+            # Even a citizen stopping one guard tolerance short is outside.
+            self.assertGreater(abs(position[0]-mouth.pos[0]),mouth.size[0]/2+24)
+        for a,b in zip(LINE,LINE[1:]):
+            self.assertGreater(a[0]-b[0],32)
+
+    def test_dead_porter_cannot_collect_or_block_the_next_customer(self):
+        self.state.flags.add("ir_calls")
+        self.present(OTMAR,3.)
+        self.state.dead.add(OTMAR)
+        self.assertTrue(self.run_event("ir_coat_lost"))
+        self.assertFalse(self.run_event("ir_coat_pack"))
+        self.present(PIROSKA,1.2)
+        self.assertTrue(self.run_event("ir_lodger_pack"))
+        for who in (KLARA,OTMAR,PIROSKA,BEAT):
+            actor = self.actors[who]
+            self.assertFalse(actor.actor.essential)
+            self.assertTrue(actor.actor.shared_vitals)
+            self.assertFalse(actor.has_dialog())
+            self.assertEqual(actor.actor.crime_role,"guard" if who == BEAT else "civilian")
+
+    def test_one_stamped_stub_buys_one_meal(self):
+        s = self.state
+        s.items[story.STUB] = 1
+        self.present(PIROSKA,.4)
+        self.assertTrue(self.run_event("ir_in_use"))
+        self.assertFalse(self.run_event("ir_day",accept=True))
+        s.npc_zones.clear()
+        self.assertFalse(self.run_event("ir_day"))
+        self.assertTrue(self.run_event("ir_day",accept=True))
+        self.assertFalse(self.run_event("ir_day",accept=True))
+        self.assertEqual(s.items.get(story.STUB,0),0)
+        self.assertEqual(s.items[BLOCK],1)
+        s.flags.add("ir_card")
+        self.assertFalse(self.run_event("ir_help",accept=True))
+
+    def test_extra_hours_require_both_a_report_and_current_standing(self):
+        s = self.state
+        s.items[story.STUB] = 1
+        s.hour = 18.
+        self.assertFalse(self.run_event("ir_day",accept=True))
+        self.assertTrue(self.run_event("ir_closed"))
+        s.faction_rep[story.CONTROL] = 4
+        self.assertFalse(self.run_event("ir_priority",accept=True))
+        s.flags.add("tr_benefit")
+        s.faction_rep[story.CONTROL] = -1
+        s.hour = 4.8
+        self.assertFalse(self.run_event("ir_priority",accept=True))
+        s.faction_rep[story.CONTROL] = 1
+        self.assertFalse(self.run_event("ir_closed"))
+        self.assertTrue(self.run_event("ir_priority",accept=True))
+        self.assertFalse(self.run_event("ir_priority",accept=True))
+
+    def test_another_way_to_learn_the_filing_trick(self):
+        s = self.state
+        s.stats["int"] = 3
+        s.items.update({story.STUB:1,story.BOOK:1})
+        s.flags.update(("ir_calls","ir_coat","ir_lodger"))
+        self.assertFalse(self.run_event("ir_help",accept=True))
+        self.present(KLARA,2.)
+        self.assertTrue(self.run_event("ir_refused"))
+        self.assertFalse(self.run_event("ir_help",accept=True))
+        self.behind(KLARA)
+        self.assertTrue(self.run_event("ir_card_leave"))
+        s.npc_zones.clear()
+        self.assertFalse(self.run_event("ir_help"))
+        self.assertTrue(self.run_event("ir_help",accept=True))
+        self.assertEqual(s.vars["trust."+KLARA],14)
+        self.assertFalse(self.run_event("ir_day",accept=True))
+        self.assertFalse(self.run_event("ir_stamp"))
+        self.present(KLARA,3.)
+        s.hour = 19.
+        self.assertFalse(self.run_event("ir_stamp"))
+        s.hour = 6.
+        self.assertTrue(self.run_event("ir_stamp"))
+        s.hour = 18.01
+        self.assertFalse(self.run_event("ir_fold"))
+        self.assertTrue(self.run_event("ir_permitted"))
+        self.assertFalse(self.run_event("ir_success"))
+        self.behind(KLARA)
+        self.assertTrue(self.run_event("ir_success"))
+        self.assertFalse(self.run_event("ir_success"))
+        self.assertEqual(s.faction_rep[story.RESIDENTS],1)
+        self.assertFalse(self.run_event("sq_split",accept=True))
+        self.assertTrue(self.run_event("ir_fold"))
+        self.assertTrue(self.run_event("sq_split",accept=True))
+        self.assertFalse(self.run_event("sq_split",accept=True))
+        self.assertEqual(s.items[story.RECEIPT],1)
+        self.assertNotIn("sq_crease",s.flags)
+        self.assertNotIn("hm_edge",s.flags)
+
+    def test_shift_end_reserves_the_tray_for_the_last_person(self):
+        s = self.state
+        s.flags.update(("ir_calls","tr_benefit"))
+        s.items[story.STUB] = 1
+        s.faction_rep[story.CONTROL] = 3
+        s.hour = 17.9999
+        self.present(OTMAR,.4)
+        self.assertTrue(self.run_event("ir_coat_pack"))
+        s.hour = 18.
+        self.present(OTMAR,2.8)
+        self.assertTrue(self.run_event("ir_in_use"))
+        self.assertFalse(self.run_event("ir_priority",accept=True))
+        self.assertEqual(s.items[story.STUB],1)
+        self.assertTrue(self.run_event("ir_coat_step"))
+        self.behind(OTMAR)
+        self.assertTrue(self.run_event("ir_coat_leave"))
+        self.assertTrue(self.run_event("ir_priority",accept=True))
+
+    def test_no_replacement_card_from_a_dead_person(self):
+        s = self.state
+        s.flags.add("ir_card")
+        s.items[story.STUB] = 1
+        s.dead.add(KLARA)
+        self.assertFalse(self.run_event("ir_help",accept=True))
+        self.assertEqual(s.items[story.STUB],1)
+        s.flags.update(("ir_shared","ir_packed","ir_accept"))
+        self.assertFalse(self.run_event("ir_success"))
+        self.assertFalse(self.run_event("ir_fold"))
+
+    def test_walking_hull_clears_the_bin_at_the_plane_trees(self):
+        from terez_bays import TREE_WALK, LITTER_BIN
+        bx,by = LITTER_BIN
+        self.assertGreater(TREE_WALK[0][1],by)
+        self.assertLess(TREE_WALK[-1][1],by)
+        for (x,y),(xx,yy) in zip(TREE_WALK,TREE_WALK[1:]):
+            self.assertGreater(y,yy)
+            # 16 HU on the actor, 17.1 HU on the bin, 8 HU for steering.
+            self.assertLess(max(x,xx)+16+17.1+8,bx)
+
+    def test_sit_pose_and_standing_hull_clear_both_benches(self):
+        poses = list(seat_positions())
+        self.assertEqual(len(poses),4)
+        self.assertEqual({r.name for r in self.project.maps[story.SQUARE].refs
+                          if r.type=="marker" and r.add_to_saves},
+                         {"sq_rank_"+name for name,_,_ in poses})
+        for x,y,yaw in BENCHES:
+            seats = [(a-x,b-y) if yaw==0 else (y-b,a-x)
+                     for _,(a,b),heading in poses if heading==yaw]
+            self.assertEqual(len(seats),2)
+            self.assertGreater(abs(seats[1][1]-seats[0][1]),32)
+            for front,across in seats:
+                self.assertGreater(front-16,11.56)
+                self.assertLess(abs(front-24)+5,10.4)
+                self.assertLess(abs(across)+16,48.93)
+
+    def test_terminus_and_overpass_share_one_paving_grid(self):
+        from architecture import District, axes
+        from forecourt import STEP, seen_from_hall
+        for offset in (-2208,-1328):
+            m = District()
+            seen_from_hall(m,STEP+offset)
+            tile = station_setts(offset)
+            self.assertEqual((-offset/tile.v+tile.sy)%512,0)
+            material,u,v = axes(tile,(0,0,1),())
+            # Side strips next to the landing used to have another scale.
+            floors = [part for solid in m.solids for part in solid.split("side")
+                      if '"material" "'+material+'"' in part]
+            self.assertGreaterEqual(len(floors),4)
+            for part in floors:
+                self.assertIn('"uaxis" "'+u+'"',part)
+                self.assertIn('"vaxis" "'+v+'"',part)
+
+    def test_dispenser_is_a_labelled_control_not_a_readable_document(self):
+        from architecture import District
+        from terez_bays import SLOT, issue
+        m = District()
+        issue(m,-42)
+        panel, = [entity for entity in m.entities if '"targetname" "'+SLOT+'"' in entity]
+        self.assertIn('"classname" "func_button"',panel)
+        self.assertIn('"responsecontext" "rpm_control:Ration dispenser"',panel)
+        self.assertNotIn("rpm_document:",panel)
+
+    def test_crown_and_bay_dimensions(self):
+        self.assertEqual(2*HALF_SPAN,SPRING[1]-SPRING[0])
+        self.assertEqual(soffit(0),HEEL)
+        self.assertEqual(soffit(HALF_SPAN),CROWN)
+        self.assertGreater(HEEL+42,96)
+        self.assertGreater(QUEUES[1][1]-QUEUES[0][1],2*32)
+        self.assertGreater(390-(QUEUES[0][0]+QUEUE/2),2*32)
+        self.assertEqual(len(coping((0,0),0)),8)

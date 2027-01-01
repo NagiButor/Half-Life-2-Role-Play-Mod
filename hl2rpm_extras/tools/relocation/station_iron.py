@@ -2397,6 +2397,9 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
+            import viaduct_cast
+            draw = getattr(viaduct_cast, key)
         elif key == "writing_desk":
             import hall_desk
             draw = hall_desk.writing_desk

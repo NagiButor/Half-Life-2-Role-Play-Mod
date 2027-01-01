@@ -6,12 +6,12 @@ south view contains no shops, AI, moving doors, route triggers or loot.
 """
 from __future__ import annotations
 
-from architecture import SKY, Surface, fit, sides
+from architecture import SKY, fit, sides
 from facades import Elevation, FAMILIES, bay, BT, SEAM, TIN, COPPER
 from interchange import HUB, EDGE, PIERS
 from tram_gardens import silhouettes
 from labour_exchange import FRONT as OFFICE, exchange
-from railway import BASE, CONC, IRON, NAVY, SLABS, STEEL, WHITE, ZINC
+from railway import BASE, CONC, IRON, NAVY, STEEL, WHITE, ZINC
 
 STEP = 1056
 WALK = -42
@@ -20,7 +20,7 @@ DECK = 228
 WEST, EAST, SOUTH, NORTH = -2400, 2400, -2272, 1312
 NEWS = -363, -235
 SUPPORTS = (-1824, -1260, -676, 484, 1328, 1810)
-LAMPS = (-1022, -196, 284, 735, 1514)
+LAMPS = (-1022, -495, -196, 284, 735, 1514)
 VIADUCT_STAIRS = (-673, 1127)
 PARAPET = (-1508, -427, 637, 1572)
 PLOTS = (
@@ -127,8 +127,10 @@ def seen_from_hall(m, entry):
     b, t = m.structural, m.trim
     offset = entry-STEP
     front_y = entry-304
-    paving = sides(top=Surface(SLABS, .28, .28))
-    b((WEST, SOUTH+offset, -112), (EAST, front_y, WALK), paving, 40)
+    from terez_bays import iron, station_setts, walk
+    paving = sides(top=station_setts(offset))
+    walk(m, WALK, -112, offset, distant=True)
+    iron(m, WALK, offset, distant=True)
     for a, c in ((WEST, -992), (992, EAST)):
         b((a, front_y, -112), (c, entry-32, WALK), paving, 40)
 

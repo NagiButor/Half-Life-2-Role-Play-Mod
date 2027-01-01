@@ -157,7 +157,8 @@ def perimeter(m):
     tram_crossing(m)
     def pavement(x0, y0, x1, y1, mat=PAVERS):
         b((x0, y0, LANE), (x1, y1, WALK), sides(CURB, top=mat))
-    pavement(-768, -941, 676, 752, Surface(SLABS, .28, .28))
+    from terez_bays import walk
+    walk(m, WALK, LANE)
     for a, c in ((WEST, -1060), (1060, EAST)):
         pavement(a, -941, c, NORTH)
     for a, c in ((WEST, -270), (270, EAST)):
@@ -608,7 +609,7 @@ def bridge(m):
         flyover_steps(m, x)
     for x in LAMPS:
         m.prop(NINE+"light_industrialbell01_on", (x, 277, 202), solid=0)
-        m.lamp((x, 277, 137), WARM if x < 500 else PUBLIC, 132, 292)
+        m.lamp((x, 277, 137), WARM if x < 500 else PUBLIC, 144 if x == -495 else 132, 292)
     for x in PARAPET:
         m.prop(NINE+"lamppost03a_off", (x, 413, DECK), 180, solid=0)
     m.finish()
@@ -825,11 +826,16 @@ def initial_paths(m):
             m.node(sign*x, y, z)
     for y, z in ((791, 4), (711, -17), (628, WALK+5)):
         m.node(0, y, z)
+    from terez_bays import TREE_WALK
     for x in (-508, -222, 76, 301, 557):
         for y in (550, 301, 72, -82, -548, -788):
-            if (x == 557 and y == 301) or (x > 200 and y == -548):
+            if ((x == 557 and y == 301) or (x > 200 and y == -548)
+                    or (x == 301 and y == 301)):
+                # The issue lane has its own links and a turning space
+                # clear of the two ends of the metal railing.
                 continue
-            m.node(x, y, WALK+5)
+            px,py = TREE_WALK[0] if (x,y)==(301,-82) else (x,y)
+            m.node(px, py, WALK+5)
     # The pedestrian lane, waiting bay and service door are on distinct
     # sides of two glass panels and the shuttered fare office.
     for x, y in ((209, -538), (378, -457), (374, -573), (378, -650),
@@ -839,7 +845,7 @@ def initial_paths(m):
     m.node(-547, -236, WALK+5)
     m.node(-542, -386, WALK+5)
     for y in (-233, -432):
-        for x in (-91, 248, 553):
+        for x in (-91, TREE_WALK[2][0], 553):
             m.node(x, y, WALK+5)
     m.node(591, 425, WALK+5)
     m.node(703, 168, LANE+6)
@@ -886,6 +892,8 @@ def station_square():
     streets(m)
     terminal(m)
     bridge(m)
+    from terez_bays import arcade as cab_rank
+    cab_rank(m, WALK)
     kiosk(m)
     dock(m)
     repair(m, WALK, LANE)

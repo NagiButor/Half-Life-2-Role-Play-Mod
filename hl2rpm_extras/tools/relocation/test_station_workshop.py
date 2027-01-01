@@ -108,7 +108,7 @@ class Workshop(unittest.TestCase):
                     self.assertEqual(foundry.PREFIX+key+'.phy' in pak, key in keys and blocks)
                 self.assertEqual('materials/'+foundry.ROSE+'.vmt' in pak, 'apron' in keys)
                 self.assertEqual('materials/'+foundry.PREFIX+'dressing.vmt' in pak,
-                                 bool({'dressing_case', 'field_tray', 'return_hatch'} & set(keys)))
+                                 bool({'dressing_case', 'field_tray', 'return_hatch', 'issue_standard'} & set(keys)))
         self.assertEqual(list(foundry.files([])), [])
         with self.assertRaises(KeyError):
             foundry.path('unregistered')
@@ -414,7 +414,9 @@ class Workshop(unittest.TestCase):
         self.assertEqual(far.count(foundry.path("bill_column")), 1)
         self.assertIn(foundry.PREFIX+"bill_column.phy", set(foundry.files(["bill_column"])))
         self.assertIn(f'"origin" "{g.PAPER[0]} {g.PAPER[1]-1328} {WALK}"', far)
-        self.assertEqual(far.count("tree_deciduous_01a-lod"), 2)
+        # The two tram gardens and the new tree beside the west taxi rank.
+        self.assertEqual(far.count("tree_deciduous_01a-lod"), 3)
+        self.assertIn(f'"origin" "-378 {601-1328} {WALK+9.55}"', far)
         self.assertEqual(near.count("handrail_64decoration001a"), 24)
         self.assertNotIn("handrail_64decoration001a", far)
         for bed in g.GARDENS:

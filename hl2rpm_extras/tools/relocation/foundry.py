@@ -100,6 +100,10 @@ PROFILES = {
     "dial_hour": ("metal", (284, 642), False),
     "dial_minute": ("metal", (284, 642), False),
     "writing_desk": ("wood", (186, 474), True),
+    "bearing_girder": ("metal", (665, 1280), False),
+    "issue_barrier": ("metal", (412, 1146), True),
+    "issue_plate": ("metal", (395, 855), False),
+    "issue_standard": ("cloth", (512, 1250), False),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),
@@ -240,9 +244,9 @@ def files(keys):
                  "weighbill": ("parcel_scale", "claim_tag"),
                  "newsprint": ("claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
-                 "dispatch": ("register_case","quay_tag"), "shutter": ("remittance",),
-                 "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
-                 "armour": ("register_arm","water_pillar","quay_tag","validator"),
+                 "dispatch": ("register_case","quay_tag","issue_standard"), "shutter": ("remittance",),
+                 "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
+                 "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     if "parcel_scale" in keys or "claim_tag" in keys:
         yield "materials/"+PREFIX+"weighbill.vtf"

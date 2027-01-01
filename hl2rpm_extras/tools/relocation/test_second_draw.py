@@ -306,8 +306,11 @@ class Addresses(CampaignCase):
                 self.assertEqual(piece.get("StartDisabled","0"),str(int(hidden)))
 
     def test_guard_mix_and_usable_surfaces(self):
-        self.assertEqual({cast.CAST[n.targetname] for n in self.p.npcs
-                          if n.actor.classname=="npc_metropolice"},set(cast.MASKED))
+        guards = [n for n in self.p.npcs if n.actor.classname=="npc_metropolice"]
+        self.assertEqual({cast.CAST[n.targetname] for n in guards if list(cast.voiced_lines(n))},
+                         set(cast.MASKED))
+        self.assertEqual({n.targetname for n in guards if not list(cast.voiced_lines(n))},
+                         {"c27_viaduct"})
         m=nine.canal_nine()
         tagged={r["targetname"]:r for r in records(m) if "targetname" in r}
         for target in ("n9_cart","n9_seal"):

@@ -277,16 +277,18 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 		if ( FClassnameIs( pEnt, "func_button" ) || FClassnameIs( pEnt, "func_rot_button" ) || FClassnameIs( pEnt, "momentary_rot_button" )
 			|| FClassnameIs( pEnt, "func_door" ) || FClassnameIs( pEnt, "func_door_rotating" ) )
 		{
-			// Maps can label a paper, without adding a second use target
-			// or changing FindUseEntity's visibility and reach checks.
-			const char *title = pEnt->GetContextValue( "rpm_document" );
-			if ( title && title[0] )
+			// A control can carry a label without becoming a readable
+			// paper. Keep reach and visibility on the physical use target.
+			const char *control = pEnt->GetContextValue( "rpm_control" );
+			const char *paper = pEnt->GetContextValue( "rpm_document" );
+			p.verb = PV_USE;
+			if ( control && control[0] )
+				p.name = control;
+			else if ( paper && paper[0] )
 			{
 				p.verb = PV_READ;
-				p.name = title;
+				p.name = paper;
 			}
-			else
-				p.verb = PV_USE;
 		}
 	}
 }

@@ -777,6 +777,7 @@ def loose_page(p, in_hand):
           needs=[carrying(BOOK, False), is_set("sq_torn", False), is_set("sq_paid", False)], **at)
     event(p, "sq_match", "use", journal("[Intelligence 6] A scrap of chalk on the edge. You need a matching receipt."),
           needs=[*in_hand, carrying(COUNTERFOIL, False), is_set("hm_edge", False), is_set("sq_crease", False),
+                 is_set("ir_edge", False),
                  action("stat", name="int", op="<", value=6)],
           once=False, **at)
     event(p, "sq_split", "confirm_use", take(BOOK), give(RECEIPT), flag("sq_found"),
@@ -784,6 +785,7 @@ def loose_page(p, in_hand):
           journal("Only the stamped receipt goes back. The addresses are in the unclaimed mail."),
           needs=[*in_hand, {**carrying(COUNTERFOIL), "or": True}, {**is_set("hm_edge"), "or": True},
                  {**is_set("sq_crease"), "or": True},
+                 {**is_set("ir_edge"), "or": True},
                  action("stat", name="int", op=">=", value=6)],
           prompt="Tear off the names and slip them into the unclaimed mail?", **at)
 
@@ -2045,6 +2047,8 @@ def make_project(game, *, create=True):
     foreman(p)
     house(p)
     dining_room(p)
+    from issue_shift import issue_shift
+    issue_shift(p)
     party_line(p)
     two_knocks(p)
     inspection(p)

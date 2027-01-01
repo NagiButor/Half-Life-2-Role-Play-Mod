@@ -242,9 +242,11 @@ def generate(p, game, hl2, bank=TAKES):
             raise ValueError(f"Invalid mix for {tag}")
 
     for n in p.npcs:
-        role = CAST[n.targetname]
         for key, text, voices, _ in voiced_lines(n):
             if text.get(LANG):
+                # Routine-only residents have no lines to cast. An uncast
+                # actor with actual dialogue still fails at the first take.
+                role = CAST[n.targetname]
                 voice = model.Voice()
                 voice.wav = model.canonical_wav(n.targetname, LANG, key)
                 write(take_id(role, key), role, voice.wav, text[LANG])
