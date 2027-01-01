@@ -60,6 +60,8 @@ namespace RPMLogic
 	void NoteMapLeave( CBasePlayer *pPlayer, const char *pszNextMap, CBaseEntity *pEntry );
 	void NoteKill( CBaseEntity *pVictim, CBaseEntity *pAttacker );
 	void NoteUse( CBasePlayer *pPlayer, CBaseEntity *pUsed );
+	// A short action on a resident with no dialogue. Never arms a confirmation.
+	const char *ResidentAction( CBasePlayer *pPlayer, CBaseEntity *pUsed );
 	bool PendingUsePrompt( CBasePlayer *pPlayer, CBaseEntity *pUsed, const char *&choice, const char *&detail );
 	void NoteTalk( CBasePlayer *pPlayer, CBaseEntity *pNPC );
 	void NoteQuest( CBasePlayer *pPlayer, const char *pszQuest, const char *pszWhat, int iStage );	// quest_start / quest_stage / quest_complete / quest_fail

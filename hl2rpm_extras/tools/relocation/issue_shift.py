@@ -163,10 +163,12 @@ def issue_shift(p):
     # surrendered, the slip belongs to Klara through closing time.
     needs = [is_set("ir_card"),living(KLARA),free(KLARA),is_set("ir_shared",False)]
     event(p,"ir_hole","use",journal("The punch went through two cards. She keeps trying to fit the corners together."),
-          where=SQUARE,target=KLARA,needs=[*needs,carrying(STUB,False)],once=False)
+          where=SQUARE,target=KLARA,needs=[*needs,carrying(STUB,False)],once=False,
+          npc_action="Inspect card")
     event(p,"ir_help","confirm_use",take(STUB),flag("ir_shared"),trust(KLARA,14),
           journal("She puts your blue stub over the cut corner."),
           target=KLARA,where=SQUARE,needs=[*needs,carrying(STUB)],
+          npc_action="Offer blue stub",
           prompt="Give Klara your blue stub? It costs your meal at Canal Nine.")
     waiting = [is_set("ir_shared"),is_set("ir_accept",False),living(KLARA)]
     event(p,"ir_stamp","when",fire(RELEASE,"Trigger"),flag("ir_packed"),
@@ -178,7 +180,8 @@ def issue_shift(p):
                               action("npc_zone",name=BACK,target=KLARA,at_post=.2)])
     event(p,"ir_fold","use",flag("ir_edge"),
           journal("Klara folds the ticket over a brass edge. The stamp comes off clean. The name stays with her."),
-          target=KLARA,where=SQUARE,needs=[living(KLARA),free(KLARA),is_set("ir_accept")])
+          target=KLARA,where=SQUARE,needs=[living(KLARA),free(KLARA),is_set("ir_accept")],
+          npc_action="Check stamp")
 
     p.items.append(rpgdata.ItemDef(id=BLOCK,base="generic",category="food",
                    name=en("Sealed ration"),desc=en("West Station. Dry and nearly tasteless. Restores 12 health."),

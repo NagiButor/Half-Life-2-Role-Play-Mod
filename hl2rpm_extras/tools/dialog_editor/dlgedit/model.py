@@ -658,6 +658,7 @@ class Event:
         self.id = eid
         self.on = "when"
         self.prompt = {}
+        self.npc_action = {}
         self.target = ""
         self.value = ""
         self.map = ""
@@ -671,6 +672,8 @@ class Event:
         d = {"id": self.id, "on": self.on, "once": self.once}
         if self.prompt:
             d["prompt"] = dict(self.prompt)
+        if self.npc_action:
+            d["npc_action"] = dict(self.npc_action)
         for k in ("target", "value", "map", "note"):
             if getattr(self, k):
                 d[k] = getattr(self, k)
@@ -687,6 +690,7 @@ class Event:
         e = Event(d.get("id", "event"))
         e.on = d.get("on", "when")
         e.prompt = dict(d.get("prompt") or {})
+        e.npc_action = dict(d.get("npc_action") or {})
         e.target = d.get("target", "")
         e.value = str(d.get("value", ""))
         e.map = d.get("map", "")

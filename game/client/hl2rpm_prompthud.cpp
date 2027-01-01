@@ -152,7 +152,7 @@ public:
 		float a = Alpha();
 		int sw, sh;
 		GetSize( sw, sh );
-		const bool talk = s.verb == PV_TALK;
+		const bool resident = s.verb == PV_TALK || s.verb == PV_NPC_ACTION;
 		const bool document = s.verb == PV_READ;
 
 		// the key bound to +use
@@ -164,7 +164,8 @@ public:
 		const bool steal = ( s.flags & 8 ) != 0;
 		const bool lockedDoor = ( s.verb == PV_OPEN_DOOR || s.verb == PV_CLOSE_DOOR ) &&
 		                        s.flags == 1 && s.level <= 0 && !s.key[0];
-		const char *verb = lockedDoor ? TR( "Locked", "Заперто" ) :
+		const char *verb = s.verb == PV_NPC_ACTION && s.key[0] ? s.key :
+		                   lockedDoor ? TR( "Locked", "Заперто" ) :
 		                   steal ? TR( "Steal", "Украсть" ) : VerbName( s.verb );
 
 		// lines: verb / name (+ weight) / lock or empty
@@ -210,7 +211,7 @@ public:
 		int w2 = line2.Length() ? TextWidth( F_TEXT, line2 ) + ( weight.Length() ? TextWidth( F_SMALL, weight ) + Sc( 14 ) : 0 ) : 0;
 		int w3 = line3.Length() ? TextWidth( F_SMALL, line3 ) : 0;
 		const int maxText = Max( 1, sw - Sc( 96 ) );
-		const bool wrap = ( decision || talk || document ) && w2 > maxText;
+		const bool wrap = ( decision || resident || document ) && w2 > maxText;
 		if ( wrap )
 			w2 = maxText;
 		int boxW = Max( w1, Max( w2, w3 ) ) + Sc( 36 );
@@ -220,9 +221,9 @@ public:
 		int boxH = Sc( 12 ) + hTab + ( line2.Length() ? Sc( 4 ) + hText : 0 ) + ( line3.Length() ? Sc( 4 ) + hSmall : 0 ) + Sc( 12 );
 		// Leave the crosshair and any text printed below it unobstructed.
 		// Side labels stay still as a person moves or a page comes closer.
-		const bool side = talk || document;
+		const bool side = resident || document;
 		const int cx = side ? Min( sw / 2 + Sc( 148 ) + boxW / 2, sw - Sc( 24 ) - boxW / 2 ) : sw / 2;
-		const int top = side ? Max( Sc( 16 ), sh / ( talk ? 3 : 2 ) - boxH / 2 ) : sh / 2 + Sc( 46 );
+		const int top = side ? Max( Sc( 16 ), sh / ( resident ? 3 : 2 ) - boxH / 2 ) : sh / 2 + Sc( 46 );
 		const int bx = cx - boxW / 2;
 		// The key and verb are pale yellow, often over a sunlit shirt or
 		// a metal wagon. Keep a dark backing for ordinary interactions too.

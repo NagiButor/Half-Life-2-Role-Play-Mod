@@ -44,6 +44,55 @@ class Underpass(unittest.TestCase):
         self.state.npc_zones = {(who,BACK)}
         self.state.post_seconds[who] = .5
 
+    def test_resident_action_is_separate_from_the_consent_text(self):
+        from dlgedit.exporter import Exporter
+        from dlgedit.model import Event
+        kv = Exporter(self.project).events_kv()
+        for name, label in (("ir_hole","Inspect card"), ("ir_help","Offer blue stub"), ("ir_fold","Check stamp")):
+            e = Event.from_dict(self.events[name].to_dict())
+            self.assertEqual(e.npc_action, story.en(label))
+            self.assertEqual(kv.block(name).get("target"),KLARA)
+            self.assertEqual(kv.block(name).get("npc_action"),label)
+            self.assertEqual(kv.block(name).has("prompt"), name == "ir_help")
+        self.assertIn("costs your meal", kv.block("ir_help").get("prompt"))
+        self.assertFalse(kv.block("ir_day").has("npc_action"))
+        self.assertFalse(Event.from_dict({"id":"old"}).npc_action)
+
+    def test_actor_action_eligibility_before_and_after_payment(self):
+        s = self.state
+        def actions():
+            return [e.id for e in self.events.values()
+                    if e.npc_action and e.target == KLARA and e.map == s.map
+                    and (not e.once or e.id not in s.events) and logic.eval_conds(e.conditions,s)]
+        self.assertEqual(actions(),[])
+        s.flags.add("ir_card")
+        self.assertEqual(actions(),["ir_hole"])
+        s.items[story.STUB] = 1
+        self.assertEqual(actions(),["ir_help"])
+        self.assertFalse(self.run_event("ir_help"))
+        self.assertEqual(actions(),["ir_help"])
+        self.assertTrue(self.run_event("ir_help",accept=True))
+        self.assertEqual(actions(),[])
+        s.flags.add("ir_accept")
+        self.assertEqual(actions(),["ir_fold"])
+        self.assertTrue(self.run_event("ir_fold"))
+        self.assertEqual(actions(),[])
+
+    def test_invalid_resident_actions_fail_authoring_checks(self):
+        from copy import copy
+        from dlgedit.model import Event
+        from dlgedit.validate import validate_logic
+        p = copy(self.project)
+        for target, title, conditions in ((OTMAR,"a"*23,[]), (story.ZORA,"Offer",[]),
+                                          (KLARA,"Offer",[story.action("chance",value=50)]),
+                                          ("*","Offer",[]), (KLARA,"Offer\nagain",[])):
+            with self.subTest(target=target, title=title, conditions=conditions):
+                e = Event("bad_cue")
+                e.on, e.target, e.npc_action, e.conditions = "use", target, story.en(title), conditions
+                e.actions = [story.flag("dummy")]
+                p.events = [*self.project.events,e]
+                self.assertTrue(any(x.severity == "error" and e.id in x.message for x in validate_logic(p)))
+
     def test_queue_is_local_and_releases_one_customer(self):
         s = self.state
         self.assertFalse(self.run_event("ir_open_day"))

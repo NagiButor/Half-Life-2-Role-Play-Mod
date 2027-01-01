@@ -1052,14 +1052,34 @@ namespace RPMLogic
 	// events: scripts/rpg/events.txt
 	//-------------------------------------------------------------------------
 	static KeyValues *s_pEvents = NULL;
+	static CUtlVector<KeyValues *> s_ResidentActions;
+
+	// Sampling an interaction ten times a second must not roll the
+	// game's RNG. Random events are only evaluated on real presses.
+	static bool CanPreviewAction( KeyValues *e )
+	{
+		const char *on = e->GetString( "on" );
+		if ( ( Q_stricmp( on, "use" ) && Q_stricmp( on, "confirm_use" ) ) ||
+			!e->GetString( "npc_action" )[0] || !e->GetString( "target" )[0] )
+			return false;
+		KeyValues *conditions = e->FindKey( "conditions" );
+		for ( KeyValues *c = conditions ? conditions->GetFirstTrueSubKey() : NULL; c; c = c->GetNextTrueSubKey() )
+			if ( !Q_stricmp( c->GetString( "type" ), "chance" ) )
+				return false;
+		return true;
+	}
 
 	void ReloadEvents()
 	{
+		s_ResidentActions.RemoveAll();
 		if ( s_pEvents )
 			s_pEvents->deleteThis();
 		s_pEvents = new KeyValues( "Events" );
 		if ( !s_pEvents->LoadFromFile( filesystem, "scripts/rpg/events.txt", "MOD" ) )
 			s_pEvents->Clear();
+		for ( KeyValues *e = s_pEvents->GetFirstTrueSubKey(); e; e = e->GetNextTrueSubKey() )
+			if ( CanPreviewAction( e ) )
+				s_ResidentActions.AddToTail( e );
 	}
 
 	// Only an immediate, standalone boarding action can offer a trip. No
@@ -1100,12 +1120,15 @@ namespace RPMLogic
 		}
 	};
 
+	static KeyValues *FindResidentAction( CBasePlayer *pPlayer, CBaseEntity *pUsed );
+
 	// A warning is local to the player and the prop in front of them. Never
 	// serialize permission to commit a choice: the warning itself is transient.
 	struct UsePrompt_t
 	{
 		EHANDLE player, object;
 		CUtlString event, choice, detail;
+		bool resident;
 		Boarding_t ride;
 		Vector origin, look;
 		float posted;
@@ -1113,6 +1136,7 @@ namespace RPMLogic
 		void Reset()
 		{
 			event.Clear();
+			resident = false;
 			player = NULL;
 			object = NULL;
 			ride = Boarding_t();
@@ -1127,6 +1151,14 @@ namespace RPMLogic
 				return false;
 			if ( ride.arrival && ( !ride.train.Get() || Boarding_t::Now() >= ride.departure ) )
 				return false;
+			if ( resident )
+			{
+				// A different item, disposition or quest result can change
+				// which gesture the next press would perform.
+				KeyValues *pending = FindResidentAction( p, object.Get() );
+				if ( !pending || Q_stricmp( event.Get(), pending->GetName() ) )
+					return false;
+			}
 			Vector forward;
 			p->EyeVectors( &forward );
 			return DotProduct( forward, look ) > 0.5f;
@@ -1161,6 +1193,7 @@ namespace RPMLogic
 			player = p;
 			object = ent;
 			event = e->GetName();
+			resident = CanPreviewAction( e );
 			ride = offer;
 			origin = p->GetAbsOrigin();
 			p->EyeVectors( &look );
@@ -1181,6 +1214,62 @@ namespace RPMLogic
 		return true;
 	}
 
+	// Same map, target, once-only state, disposition and conditions at
+	// hover and use. Only Fire may change state or schedule actions.
+	static bool EventMatches( KeyValues *e, KeyValues *pFired, CBaseEntity *pTargetEnt,
+		const char *pszTarget, int iValue, const Ctx_t &ctx )
+	{
+		const char *pszMap = e->GetString( "map" );
+		if ( pszMap[0] && !AnyPatternMatches( pszMap, STRING( gpGlobals->mapname ) ) )
+			return false;
+		const char *pszWant = e->GetString( "target" );
+		if ( pszWant[0] )
+		{
+			if ( pTargetEnt ? !NameMatches( pszWant, pTargetEnt ) : !AnyPatternMatches( pszWant, pszTarget ) )
+				return false;
+		}
+		const char *pszValue = e->GetString( "value" );
+		if ( pszValue[0] && iValue != INT_MIN && atoi( pszValue ) != iValue )
+			return false;
+		const char *id = e->GetName();
+		if ( e->GetBool( "once" ) && pFired->GetInt( id, 0 ) > 0 )
+			return false;
+		if ( e->GetString( "npc_action" )[0] )
+		{
+			CAI_BaseNPC *npc = pTargetEnt ? pTargetEnt->MyNPCPointer() : NULL;
+			if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || !ctx.pPlayer ||
+				!RPMConduct::CanDeal( pTargetEnt, ctx.pPlayer ) )
+				return false;
+			const Disposition_t relation = npc->IRelationType( ctx.pPlayer );
+			if ( relation == D_HT || relation == D_FR )
+				return false;
+		}
+		return Check( e->FindKey( "conditions" ), ctx );
+	}
+
+	static KeyValues *FindResidentAction( CBasePlayer *pPlayer, CBaseEntity *pUsed )
+	{
+		if ( !pPlayer || !pUsed || !pUsed->IsNPC() || !s_ResidentActions.Count() )
+			return NULL;
+		Ctx_t ctx;
+		ctx.pPlayer = pPlayer;
+		ctx.pSelf = pUsed;
+		KeyValues *fired = RPMState::Section( "events" );
+		FOR_EACH_VEC( s_ResidentActions, i )
+		{
+			KeyValues *e = s_ResidentActions[i];
+			if ( EventMatches( e, fired, pUsed, NULL, INT_MIN, ctx ) )
+				return e;
+		}
+		return NULL;
+	}
+
+	const char *ResidentAction( CBasePlayer *pPlayer, CBaseEntity *pUsed )
+	{
+		const char *label = Localized( FindResidentAction( pPlayer, pUsed ), "npc_action" );
+		return Q_strlen( label ) <= 56 ? label : "";
+	}
+
 	static void Fire( const char *pszOn, CBaseEntity *pTargetEnt, const char *pszTarget, int iValue, const Ctx_t &ctx, bool confirmUse = false )
 	{
 		if ( !s_pEvents )
@@ -1190,23 +1279,9 @@ namespace RPMLogic
 		{
 			if ( Q_stricmp( e->GetString( "on" ), pszOn ) )
 				continue;
-			const char *pszMap = e->GetString( "map" );
-			if ( pszMap[0] && !AnyPatternMatches( pszMap, STRING( gpGlobals->mapname ) ) )
-				continue;
-			const char *pszWant = e->GetString( "target" );
-			if ( pszWant[0] )
-			{
-				if ( pTargetEnt ? !NameMatches( pszWant, pTargetEnt ) : !AnyPatternMatches( pszWant, pszTarget ) )
-					continue;
-			}
-			const char *pszValue = e->GetString( "value" );
-			if ( pszValue[0] && iValue != INT_MIN && atoi( pszValue ) != iValue )
+			if ( !EventMatches( e, pFired, pTargetEnt, pszTarget, iValue, ctx ) )
 				continue;
 			const char *id = e->GetName();
-			if ( e->GetBool( "once" ) && pFired->GetInt( id, 0 ) > 0 )
-				continue;
-			if ( !Check( e->FindKey( "conditions" ), ctx ) )
-				continue;
 			// Only the first eligible confirmation may consume this press.
 			// The event count and delayed actions start on acceptance.
 			KeyValues *pActions = e->FindKey( "actions" );

@@ -158,10 +158,22 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	if ( !pEnt )
 		return;
 
-	// a living NPC with a dialog that is not hostile: talk
+	// Normal conversations retain priority. A silent resident may have
+	// a physical action on the same entity found by the actual USE trace.
 	if ( pEnt->IsNPC() )
 	{
-		if ( !CanTalkTo( pPlayer, pEnt ) || !RPMConduct::CanDeal( pEnt, pPlayer ) )
+		if ( !CanTalkTo( pPlayer, pEnt ) )
+		{
+			const char *action = RPMLogic::ResidentAction( pPlayer, pEnt );
+			if ( action && action[0] )
+			{
+				p.verb = PV_NPC_ACTION;
+				p.key = action;
+				p.name = RPMWorld::GetNPCDisplayNameFor( pEnt );
+			}
+			return;
+		}
+		if ( !RPMConduct::CanDeal( pEnt, pPlayer ) )
 			return;
 		const char *tn = STRING( pEnt->GetEntityName() );
 		p.verb = PV_TALK;

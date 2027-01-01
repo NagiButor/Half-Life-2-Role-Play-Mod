@@ -348,6 +348,15 @@ def validate_logic(p, mapindex=None):
             out.append(Problem("error", "", w, "событие «%s»: задания «%s» нет в проекте" % (e.id, e.target)))
         if e.on == "signal" and not e.target.strip():
             out.append(Problem("error", "", w, f"для «{e.id}» укажите имя rpm_signal"))
+        if e.on in ("use", "confirm_use") and any(e.npc_action.values()):
+            resident = p.npc(e.target)
+            if not resident or resident.has_dialog():
+                out.append(Problem("error", "", w, f"Для «{e.id}» нужен один житель без диалога"))
+            if any(c.get("type") == "chance" for c in e.conditions):
+                out.append(Problem("error", "", w, f"Для «{e.id}» уберите случайность из условий подсказки"))
+            if any(t and (not t.strip() or len(t) > 22 or len(t.encode("utf-8")) > 56 or not t.isprintable())
+                   for t in e.npc_action.values()):
+                out.append(Problem("error", "", w, f"Сократите действие «{e.id}» до 22 знаков и 56 байт в одной строке"))
         if e.on == "confirm_use":
             if not e.target.strip() or not any(t.strip() for t in e.prompt.values()):
                 out.append(Problem("error", "", w, "для подтверждения «%s» укажите объект и предупреждение" % e.id))

@@ -149,7 +149,7 @@ def line(i, words, *options, apply=(), greeting=()):
     return n
 
 
-def event(p, key, on, *actions, where="", target="", needs=(), once=True, prompt=""):
+def event(p, key, on, *actions, where="", target="", needs=(), once=True, prompt="", npc_action=""):
     e = model.Event(key)
     e.on = on
     e.map = where
@@ -157,6 +157,8 @@ def event(p, key, on, *actions, where="", target="", needs=(), once=True, prompt
     e.once = once
     if prompt:
         e.prompt = en(prompt)
+    if npc_action:
+        e.npc_action = en(npc_action)
     e.conditions = list(needs)
     e.actions = list(actions)
     p.events.append(e)

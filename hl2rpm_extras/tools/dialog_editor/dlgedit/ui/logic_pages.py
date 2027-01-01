@@ -211,14 +211,25 @@ def event_page(insp, e):
         insp.rebuild_soon()
     on.currentIndexChanged.connect(set_on)
     f.addRow("Когда:", on)
+    def show_action():
+        if e.on not in ("use", "confirm_use"):
+            return False
+        npc = p.npc(e.target)
+        # Keep an authored label accessible if the target changes, so
+        # invalid text can be removed without going back to the old NPC.
+        return any(e.npc_action.values()) or (npc is not None and not npc.has_dialog())
+
     tid, label, tkind, vlabel = logic.EVENT_BY_ID.get(e.on, ("", "", "", ""))
     if tkind:
         tc = _Combo(choices(ctx, tkind), e.target, editable=True)
         tc.setToolTip("Пусто — любой. Имена через ;, * — любые символы (zombie*)")
 
         def set_t(*_):
+            was_visible = show_action()
             e.target = tc.value()
             changed()
+            if was_visible != show_action():
+                insp.rebuild_soon()
         tc.currentIndexChanged.connect(set_t)
         tc.lineEdit().editingFinished.connect(set_t)
         f.addRow({"zone": "Зона:", "npc": "NPC:", "target": "Объект (targetname):", "quest": "Задание:"}.get(tkind, "Что:"), tc)
@@ -266,6 +277,15 @@ def event_page(insp, e):
     row.addStretch(1)
     f.addRow("", row)
     lay.addLayout(f)
+    if show_action():
+        g, gl = _group("Действие у персонажа без диалога")
+        cue = LangTexts(ctx, e.npc_action, None, multiline=False, byte_limit=56,
+                        placeholder="Например, предложить талон")
+        cue.changed.connect(lambda: changed())
+        gl.addWidget(cue)
+        gl.addWidget(hint("Для предметов оставьте поле пустым. Укажите одного жителя. "
+                          "Подсказка видна, пока доступны действие и контакт с этим жителем."))
+        lay.addWidget(g)
     if e.on == "confirm_use":
         g, gl = _group("Предупреждение при первом нажатии")
         pt = LangTexts(ctx, e.prompt, None, multiline=False, byte_limit=172,
