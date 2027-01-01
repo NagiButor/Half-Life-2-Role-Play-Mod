@@ -92,6 +92,8 @@ PROFILES = {
     "parcel_scale": ("metal", (315, 753), True),
     "claim_tag": ("paper", (129, 285), False),
     "coach_socket": ("metal", (238, 505), False),
+    "heating_return": ("metal", (192, 434), False),
+    "duty_board": ("wood", (205, 454), False),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),

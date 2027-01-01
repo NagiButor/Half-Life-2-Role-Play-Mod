@@ -52,8 +52,11 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True, *, sha
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
-def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6, square_ends=False, riser=RISER):
+def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6,
+           square_ends=False, flush_stringer=False, riser=RISER):
     """Flight with a continuous stringer and player clip over the nosings."""
+    if flush_stringer and not square_ends:
+        raise ValueError("Flush stringers need a vertical end cut")
     if count < 2 or z0 >= z1 or (z1-z0)/count > 8 or abs(end-start)/count < 10:
         raise ValueError("Unsafe stair dimensions")
     def point(u, v, h):
@@ -77,7 +80,10 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
             # Keep the flange flush with the lower corner of each riser
             # instead of shaving a diagonal sliver off every tread.
             fractional = not rise.is_integer()
-            length, cap = (6, 0) if fractional else (5, 5)
+            length = 6 if fractional else 5
+            # The public return is open to both landings. A raised lip
+            # here would leave the end sticking up through the floor.
+            cap = 0 if fractional or flush_stringer else 5
             for i in range(0, count, length):
                 j = min(count, i+length)
                 a, h = start+run*i, z0+rise*i

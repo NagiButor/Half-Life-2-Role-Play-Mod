@@ -389,6 +389,55 @@ class Transfer(CampaignCase):
         self.assertFalse(self.fire("ws_unlisted"))
         self.assertFalse(self.fire("ws_honour"))
 
+    def test_car_returns_are_evidence_but_do_not_identify_the_passenger(self):
+        self.assertTrue(self.fire("ws_read_tally"))
+        self.assertTrue(self.fire("ws_read_tally"))
+        self.assertNotIn("ws_compared", self.s.flags)
+        self.assertNotIn(11, [o.next for o in self.replies(west.WARD, 0)])
+        self.s.map = west.LUGGAGE
+        self.assertFalse(self.fire("ws_read_tally"))
+        self.choose(west.IVO, 0, 10)
+        self.assertNotIn("ws_sent", self.s.flags)
+        self.choose(west.IVO, 10, 20)
+        self.choose(west.IVO, 20, 11)
+        self.assertIn("ws_sent", self.s.flags)
+        self.assertEqual(self.s.quests[west.BLUE], ["active", 0])
+
+    def test_desk_can_correct_an_unpunched_ticket_only_once(self):
+        self.assertTrue(self.fire("ws_crossed"))
+        self.assertTrue(self.fire("ws_unlisted"))
+        self.assertTrue(self.fire("ws_left_behind"))
+        self.choose(west.ZORA, 0, 21)
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+        self.assertTrue(self.fire("ws_read_tally"))
+        self.choose(west.ZORA, 0, 21)
+        self.choose(west.ZORA, 21, 13)
+        self.assertTrue({"ws_allocated", "ws_amended", "ws_tally_filed"} <= self.s.flags)
+        self.assertFalse(self.s.flags.intersection({"ws_bunk", "ws_meal", "ws_claimed", "ws_cleared"}))
+        self.assertEqual(self.s.items[west.SLIP], 0)
+        self.assertNotIn(west.BUNK, self.s.items)
+        self.assertNotIn(west.STUB, self.s.items)
+        self.assertFalse(self.fire("ws_allocation"))
+        self.assertFalse(self.fire("ws_recall"))
+        self.s.npc_zones.add((west.MIRA, "ws_hall"))
+        self.assertTrue(self.fire("ws_recall"))
+        self.assertTrue(self.fire("ws_amended_standing"))
+        self.assertEqual(self.s.vars["trust."+west.MIRA], 12)
+        self.check_counterfoil("amended")
+        self.s.items[west.SLIP] = 1
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+        self.assertFalse(self.fire("ws_recall"))
+
+    def test_tally_cannot_recall_an_absent_passenger(self):
+        self.fire("ws_read_tally")
+        self.fire("ws_crossed")
+        self.fire("ws_unlisted")
+        self.s.dead.add(west.MIRA)
+        self.assertNotIn(13, [o.next for o in self.replies(west.ZORA, 21)])
+        self.assertIn(23, [o.next for o in self.replies(west.ZORA, 21)])
+        self.assertNotIn("ws_mira_safe", self.s.flags)
+        self.check_counterfoil(None)
+
     def test_gallery_cannot_claim_twice(self):
         self.assertTrue(self.fire("ws_crossed"))
         self.assertTrue(self.fire("ws_unlisted"))

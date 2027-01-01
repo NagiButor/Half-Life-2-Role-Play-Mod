@@ -341,6 +341,50 @@ def window_plate():
     return img
 
 
+def coach_tally():
+    """Upper platform counter, same 07.16 transfer as Window Two.
+
+    A running range rather than a note spelling out the solution. The
+    mistake is where one clerk ended and another started the next pad.
+    """
+    img = Image.new("RGB", (512, 512), (207, 197, 167))
+    d = ImageDraw.Draw(img)
+    carbon = (41, 54, 75)
+    ruling = (121, 125, 116)
+    mono = "consolab.ttf"
+    # File holes clear the spring clip at the top of the board.
+    d.rectangle((0, 0, 35, 511), (161, 174, 161))
+    d.line((39, 0, 39, 512), (143, 57, 47), 2)
+    for y in (67, 251, 435):
+        d.ellipse((9, y-8, 24, y+8), (67, 56, 44), (216, 208, 188), 2)
+    inscription(img, (57, 43, 329, 70), "TRANSFER  /  02", BLUE, gap=14)
+    inscription(img, (383, 49, 485, 69), "07.16", carbon, mono)
+    inscription(img, (59, 93, 257, 109), "WEST STATION", BLUE, gap=34, style="SemiBold")
+    inscription(img, (366, 92, 487, 109), "C27   /   R6", ruling, mono)
+    for y in (125, 129, 171, 242, 313, 384):
+        d.line((52, y, 490, y), ruling, 2)
+    for x in (53, 176, 331, 489):
+        d.line((x, 129, x, 384), ruling, 2)
+    for x, width, title in ((76, 74, "CAR"), (208, 87, "FIRST"), (371, 76, "LAST")):
+        inscription(img, (x, 142, x+width, 159), title, BLUE, gap=26)
+    for i, first in enumerate((614, 617, 621)):
+        y = 188 + 71*i
+        last = (617, 620, 624)[i]
+        for x, val in ((84, f"0{i+1}"), (212, first), (370, last)):
+            inscription(img, (x, y, x+(56 if x < 160 else 83), y+36), str(val), carbon, mono)
+    # Two separate grease-pencil marks, left-to-right across the change of car.
+    for x, y in ((370, 188), (211, 259)):
+        d.arc((x-15, y-8, x+101, y+43), 31, 378, RED, 4)
+    inscription(img, (57, 401, 338, 422), "REPORT DUPLICATES", RED, gap=22)
+    inscription(img, (57, 436, 212, 453), "TO CONTROL", RED, gap=22)
+    d.line((259, 468, 484, 468), ruling, 2)
+    d.line([(281, 469), (329, 429), (314, 470), (339, 451), (348, 468),
+            (380, 434), (364, 479), (401, 449), (426, 453)], carbon, 3)
+    rng = np.random.default_rng(61702)
+    fg = np.asarray(img) + rng.normal(0., 4., (512, 512, 1))
+    return Image.fromarray(fg.clip(0, 255).astype(np.uint8))
+
+
 def entry_card(status):
     """Tear-off counterfoil on the Window Two writing slope, seen from the hall."""
     img = Image.new("RGB", (512, 256), (209, 196, 155))
@@ -938,6 +982,7 @@ def designs():
     yield "return_glass", vial_slot()
     yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
+    yield "entry_tally", coach_tally()
     for state, mark in (("open", ""), ("issued", "ISSUED"), ("amended", "AMENDED")):
         yield "entry_"+state, entry_card(mark)
     yield "ledger", ledger()

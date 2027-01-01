@@ -278,6 +278,7 @@ def arrival(p):
         ("ws_unlisted", en("I got past Control without registering my slip.")),
         ("ws_left_behind", en("I went through without giving Mira my half of the slip.")),
         ("ws_honour", en("Mira made it through the gate with both slips.")),
+        ("ws_read_tally", en("Cars one and two both carried number 617. The list is above the checkpoint.")),
         ("ws_recall", en("The allocation was corrected. Mira made it through.")),
     ]
     q.xp = 35
@@ -286,6 +287,9 @@ def arrival(p):
           where=STATION)
     place(p, STATION, 30, "zone", (0, -916, 0), name="ws_hall", size=[1116, 445, 156],
           display_name=en("Ticket hall"))
+    event(p, "ws_read_tally", "use", flag("ws_seen_tally"),
+          journal("07.16   Car one ends at 617. Car two starts at 617. Both slips are genuine."),
+          where=STATION, target="ws_tally", once=False)
     event(p, "ws_crossed", "zone_enter", flag("ws_through"), flag("ws_settled"), where=STATION, target="ws_hall")
     # Reaching the hall unregistered leaves the main gate closed but does
     # not block exploration. Its slip cannot be cashed in again later.
@@ -466,7 +470,7 @@ def porter(p):
           [duty("i_clerk", "Claims window", yaw=0)], [
               line(0, "Put the number under the grille. Fold it once, so they can't read it from the door.",
                    choice("Two of us got six one seven.", 10,
-                          needs=[*asking, is_set("ws_compared")]),
+                          needs=[*asking, {**is_set("ws_compared"), "or": True}, is_set("ws_seen_tally")]),
                    choice("Have you got any work?", 20, needs=asking),
                    sign(),
                    choice("Where did you say the sheet was?", 11,
@@ -575,14 +579,13 @@ def allocation(p):
     event(p, "ws_reopen", "map_enter", fire("ws_control_gate", "Open"), where=STATION,
           needs=[is_set("ws_amended")], once=False)
 
-    # The officer files the copy on receipt of a real slip. A mail chit
-    # or a walk past control leaves the slope bare. Re-entering a BSP can
-    # restore the visual record, never the stamp sound, items or reputation.
-    for state, condition in (("open", is_set("ws_allocated", False)),
-                             ("issued", is_set("ws_bunk")),
-                             ("amended", is_set("ws_amended"))):
+    # The desk can file a correction for the other passenger even if
+    # Control never registered the player. Re-entry restores only the paper.
+    for state, conditions in (("open", [is_set("ws_claimed"), is_set("ws_allocated", False)]),
+                              ("issued", [is_set("ws_claimed"), is_set("ws_bunk")]),
+                              ("amended", [is_set("ws_amended")])):
         event(p, "ws_file_"+state, "map_enter", *housing_copy(state), where=STATION,
-              needs=[is_set("ws_claimed"), condition], once=False)
+              needs=conditions, once=False)
 
     pending = [is_set("ws_through"), is_set("ws_claimed"), is_set("ws_allocated", False)]
     other = [*pending, action("alive", target=MIRA)]
@@ -595,11 +598,22 @@ def allocation(p):
                       apply=[flag("ws_allocated"), flag("ws_bunk"), give(BUNK), give(STUB),
                              flag("ws_meal"), *stamp("issued")])
 
+    def correct():
+        return [flag("ws_allocated"), flag("ws_amended"), fire("ws_control_gate", "Open"),
+                reputation(CONTROL, -2), *stamp("amended")]
+
     def amend():
         return choice("[Give up the bed] Call the other passenger back. She can have it.", 13,
-                      needs=other, apply=[flag("ws_allocated"), flag("ws_amended"),
-                                         fire("ws_control_gate", "Open"), reputation(CONTROL, -2),
-                                         *stamp("amended")])
+                      needs=other, apply=correct())
+
+    def tally():
+        # A car number proves duplication. It doesn't identify the woman to
+        # Control, issue a second bunk or put an unregistered passenger on file.
+        return choice("[Surrender slip] Car one ends at 617. Give the bed to whoever has the other slip.", 13,
+                      needs=[is_set("ws_seen_tally"), is_set("ws_through"), is_set("ws_unlisted"),
+                             is_set("ws_claimed", False), is_set("ws_allocated", False),
+                             is_set("ws_given", False), is_set("ws_amended", False), carrying(SLIP), action("alive", target=MIRA)],
+                      apply=[take(SLIP), flag("ws_tally_filed"), *correct()])
 
     def kiosk():
         return choice("Which kiosk?", 24, apply=[flag("ws_kiosk")])
@@ -636,7 +650,8 @@ def allocation(p):
               line(14, "Six one seven? Control rang about that. Two people, one bed. I can put you down, but I can't put you both down.", choice("So what happens if I sign?", 15), keep(), amend(), choice("Hold the page.")),
               line(15, "If I put your name here, the one behind you is going back. Think a minute.", keep(), amend(), choice("Don't close the book yet.")),
               line(20, "That's a work chit. They'll feed you at the loading steps, under the bridge. Don't lose it."),
-              line(21, "There's no punch mark. You came down the back stairs, didn't you? [short pause] Put that away.", choice("Then what do I do?", 23), choice("You never saw me.")),
+              line(21, "There's no punch mark. You came down the back stairs, didn't you? [short pause] Put that away.",
+                   tally(), choice("Then what do I do?", 23), choice("You never saw me.")),
               line(22, "Chemist's been shut all week. My hand's twice the size it ought to be. [short pause] Take this. It'll get you a hot meal."),
               line(23, "Nothing in the book for you. Ask at the kiosk. The man there sometimes needs a hand taking down the shutters.", kiosk(), choice("I'll manage.")),
               line(24, "Across the square. Green roof, next to the iron steps. He used to print the evening paper in there."),

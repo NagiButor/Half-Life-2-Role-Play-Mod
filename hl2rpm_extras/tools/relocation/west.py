@@ -18,7 +18,7 @@ from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, Z
                      NAVY, WHITE, GRANITE, SLABS, TILES, CONC, BASE, CMU, PLASTER,
                      CEILING, TRIM, TIMBER, BALLAST, RAIL, CURB, STATION, GLAZING,
                      FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
-from hall import CAPSTONE, HALL_TILE, FRONT, street_front, ticket_hall
+from hall import CAPSTONE, HALL_TILE, FRONT, fixed, street_front, ticket_hall
 from forecourt import seal
 from west_bond import bonded_store, impounded_cart, old_claims
 from foundry import path as casting
@@ -214,7 +214,9 @@ def side_arcades(m):
                 # Keep collision on the brush frame under the model.
                 m.prop(casting("platform_sash"), (s*592, mid, 40),
                        90 if s > 0 else -90, solid=0)
-                a, c = pair(s, 588, 600)
+                # The rounded foot projects 7 HU towards the platform. Leave
+                # a three-unit drip beyond it, even on the nearest LOD.
+                a, c = pair(s, 582, 600)
                 t((a, mid-98, 31), (c, mid+98, 40), STONE, 8)
                 a, c = pair(s, 592, 600)
                 t((a, y, 0), (c, y+256, 31), RUBBLE, 8)
@@ -357,13 +359,14 @@ def concourse(m):
         t((x-17, -517, 0), (x+17, -477, 19), RUBBLE)
     # The balcony projects far enough to look down into the inspection lanes.
     t((-558, -512, 181), (558, -376, 194), IRON)
-    t((-558, -512, 194), (558, -384, 202), "metal/metalfloor007a")
-    t((-558, -388, 194), (558, -376, 207), STEEL)
-    for x in range(-512, 513, 128):
-        t((x-2, -387, 205), (x+2, -383, 241), IRON)
-    for z in (221, 238):
-        t((-552, -387, z), (552, -383, z+3), IRON)
-    t((-553, -388, 241), (553, -382, 245), TIMBER)
+    t((-558, -512, 194), (558, -386, 202), "metal/metalfloor007a")
+    t((-558, -386, 194), (558, -376, 202), STEEL)
+    # Seven station castings fit between the ends of the two stairs.
+    # The full toe plate continues onto the landings. The handrail stays
+    # behind the split-flap board and clears the front of the stair return.
+    t((-672, -398, 202), (672, -386, 205), STEEL, 8)
+    for x in range(-576, 577, 192):
+        m.prop(casting("baluster"), (x, -392, 205))
     # Low headroom over the gallery continues the iron grid.
     for x in (-416, -160, 160, 416):
         t((x-6, -518, 224), (x+6, -506, 306), STEEL)
@@ -375,6 +378,63 @@ def concourse(m):
     m.finish()
 
 
+def landing_window(m):
+    """Two steel lights over the low roof, centred on the staff stair.
+
+    The west gable overlooks the zinc roof of the platform offices. Keep
+    the depth of both reveals and leave the full width of the landing
+    between the radiator and the stair. The top panes light the stair
+    through the opening in the opposite wall.
+    """
+    b, t = m.structural, m.trim
+    b((-960, -270, 200), (-600, -246, 240), PLASTER)
+    b((-960, -270, 344), (-600, -246, 348), PLASTER)
+    for a, c in ((-960, -872), (-664, -600)):
+        b((a, -270, 240), (c, -246, 344), PLASTER)
+    t((-872, -270, 240), (-664, -246, 244), STONE)
+    t((-880, -281, 240), (-656, -270, 244), STONE)
+    t((-872, -270, 340), (-664, -246, 344), IRON)
+    # The 32 panes on each side retain their iron returns at grazing angles.
+    for x in (-820, -716):
+        for a, c in ((x-52, x-48), (x+48, x+52)):
+            t((a, -270, 244), (c, -246, 340), STEEL)
+        t((x-48, -255, 244), (x+48, -253, 340),
+          sides(south=fit(GLAZING), north=fit(GLAZING)), 8)
+        t((x-2, -266, 244), (x+2, -255, 340), IRON)
+        for a, c in ((x-48, x-2), (x+2, x+48)):
+            t((a, -264, 290), (c, -255, 294), IRON)
+    for x in (-820, -716):
+        origin = (x, -286, 220.25)
+        fixed(m, "props_c17/furnitureradiator001a", origin, -90)
+        m.prop(casting("heating_return"), origin, solid=0, fademindist=680, fademaxdist=960)
+    # The stone skirting follows the room around the corner under the sill.
+    for z, height, depth, mat in ((202, 8, 6, STONE), (210, 30, 4, RUBBLE)):
+        t((-960, -270-depth, z), (-622, -270, z+height), mat)
+        t((-960, -496, z), (-960+depth, -270-depth, z+height), mat)
+        t((-622-depth, -386, z), (-622, -270-depth, z+height), mat)
+    t((-960, -496, 240), (-952, -278, 244), CORNICE)
+    t((-960, -278, 240), (-880, -270, 244), CORNICE)
+    t((-656, -278, 240), (-622, -270, 244), CORNICE)
+    t((-630, -386, 240), (-622, -278, 244), CORNICE)
+    m.finish()
+    from west_duty import office
+    office(m)
+
+
+def staff_string(m):
+    """Stone below the rail follows the line of the flight, not each tread."""
+    for a, c, d, e in ((-832, -828, -828, -826), (-704, -700, -706, -704)):
+        line = [(-846, 0), (-534, 202), (-534, 238), (-846, 36)]
+        m.detail.append(m.prism("yz", line, a, c, RUBBLE))
+        # The return of the hand-height cap is clear of the stair's iron.
+        m.detail.append(m.prism("yz", [(-846, 36), (-534, 238), (-534, 242),
+                                       (-846, 40)], min(a, d), max(c, e), STONE))
+        for y0, y1, z in ((-848, -846, 0), (-534, -512, 202)):
+            m.trim((a, y0, z), (c, y1, z+36), RUBBLE)
+            m.trim((min(a, d), y0, z+36), (max(c, e), y1, z+40), STONE)
+    m.finish()
+
+
 def gallery_stairs(m):
     """Separate public steps and former staff escape stair west of control."""
     t, b = m.trim, m.structural
@@ -383,34 +443,51 @@ def gallery_stairs(m):
         # two-storey return. The narrow rail reveals the stairs behind it.
         a, c = pair(sign, 558, 664)
         t((a, -496, 190), (c, -386, 202), sides(IRON, top="metal/metalfloor007a"))
-        rail(m, "x", a+2, c-2, -388, 202, posts=3)
+        if sign > 0:
+            t((664, -405, 190), (672, -386, 202), IRON)
         a, c = pair(sign, 600, 960)
         b((a, -512, 348), (c, -254, 366), sides(ZINC, bottom=CEILING))
-        b((a, -270, 200), (c, -246, 348), PLASTER)
-        if sign > 0:
+        if sign < 0:
+            landing_window(m)
+        else:
+            b((a, -270, 200), (c, -246, 348), PLASTER)
             b((a, -512, 200), (c, -496, 348), PLASTER)
         a, c = pair(sign, 600, 622)
         b((a, -386, 200), (c, -270, 348), PLASTER)
         b((a, -496, 310), (c, -386, 348), ASHLAR)
         m.finish()
     # Public stair, a 104 HU half-landing and a slightly shallower return flight.
-    stairs(m, "x", 676, 832, -398, -295, 0, 104, 13, handrail=-389)
+    stairs(m, "x", 676, 832, -398, -295, 0, 104, 13, handrail=-389,
+           square_ends=True, flush_stringer=True)
     b((832, -496, 0), (960, -270, 104), sides(PLASTER, top=TILES))
-    stairs(m, "x", 832, 664, -494, -414, 104, 202, 14, handrail=-423)
+    stairs(m, "x", 832, 664, -494, -414, 104, 202, 14, handrail=-423,
+           square_ends=True, flush_stringer=True)
     b((673, -496, 0), (832, -411, 95), PLASTER)
     t((666, -496, 93), (832, -409, 98), STEEL)
-    t((674, -294, 0), (831, -273, 106), ASHLAR)
-    t((674, -295, 106), (832, -272, 112), STONE)
+    t((674, -291, 0), (832, -270, 106), ASHLAR)
+    # One splayed edge, bedded on the masonry. A four-unit horizontal
+    # underside here lost all its light near the bottom of the stair.
+    m.detail.append(m.prism("yz", [(-291, 106), (-295, 110), (-295, 112),
+                                   (-270, 112), (-270, 106)], 674, 832, STONE, 4))
+    # Wrap the tiled half-landing into the return flight, keeping the
+    # yellow civic notice on the unlined brick above the handrail.
+    for z, height, depth, mat in ((104, 9, 6, STONE), (113, 29, 4, RUBBLE),
+                                  (142, 5, 7, STONE)):
+        t((960-depth, -496, z), (960, -270, z+height), mat)
+        t((832, -496, z), (960-depth, -496+depth, z+height), mat)
+        t((832, -270-depth, z), (960-depth, -270, z+height), mat)
     m.prop("props_c17/light_domelight02_on", (800, -378, 330), solid=0)
     m.lamp((801, -370, 295), NEUTRAL, 202, 306)
     # Posted for passengers rounding the landing, clear of the stringer.
-    m.entity("infodecal", (959, -342, 181), texture="decals/decalposter014d")
+    m.entity("infodecal", (959, -342, 222), texture="decals/decalposter014d")
     m.lamp((691, -357, 142), WARM, 85, 239)
-    # Previous loading desk under the landing. This window looks onto
-    # the public platform. A blank return separates it from the stair.
-    t((-956, -496, 0), (-626, -270, 143), PLASTER)
-    t((-956, -496, 143), (-642, -270, 202), sides(ZINC, top=TILES))
-    t((-643, -496, 143), (-624, -270, 190), PLASTER)
+    # Back of the old loading desk. The two returns meet the brick and
+    # the front of the landing without an open slot along the floor.
+    t((-960, -496, 0), (-624, -270, 143), PLASTER)
+    t((-960, -496, 143), (-664, -270, 202), sides(ZINC, top=TILES))
+    t((-664, -386, 143), (-624, -270, 190), ZINC)
+    t((-664, -386, 190), (-622, -270, 202), sides(ZINC, top=TILES))
+    t((-664, -496, 143), (-624, -386, 190), PLASTER)
     # A door on the mezzanine leads to the evacuation stair. The lower
     # landing opens to the ticket hall behind the inspection booths.
     b((-960, -1152, 0), (-600, -964, 340), BRICK)
@@ -422,7 +499,8 @@ def gallery_stairs(m):
     b((-700, -848, 0), (-600, -512, 324), PLASTER)
     b((-600, -964, 202), (-576, -512, 326), ASHLAR)
     t((-832, -534, 183), (-700, -496, 202), sides(IRON, top=TILES))
-    stairs(m, "y", -846, -534, -828, -704, 0, 202, 26, handrail=-714)
+    stairs(m, "y", -846, -534, -828, -704, 0, 202, 26, handrail=-714, square_ends=True)
+    staff_string(m)
     # Refuge landing. A small directions plate is on axis from above,
     # out of sight from the platforms.
     t((-832, -964, 0), (-600, -959, 37), RUBBLE)
@@ -436,10 +514,10 @@ def gallery_stairs(m):
         t((-574, y-6, 0), (-548, y+6, 141), STONE)
     t((-570, -959, 133), (-548, -836, 146), ASHLAR)
     m.prop("props_c17/light_domelight02_on", (-771, -419, 330), solid=0)
-    m.lamp((-773, -419, 301), NEUTRAL, 167, 265)
+    m.lamp((-773, -419, 301), PUBLIC, 86, 251)
     for y in (-604, -885):
         m.prop("props_c17/light_domelight02_on", (-764, y, 306), solid=0)
-        m.lamp((-764, y, 265 if y == -604 else 176), WARM, 182, 303)
+        m.lamp((-764, y, 265 if y == -604 else 176), WARM, 109 if y == -604 else 129, 289)
     m.finish()
 
 
@@ -451,7 +529,7 @@ def wayfinding(m):
         t((x-113, -371, 205), (x+113, -349, 315), NAVY)
         t((x-116, -374, 314), (x+116, -339, 320), IRON)
         for u in (x-103, x+103):
-            t((u-3, -395, 184), (u+3, -350, 214), IRON)
+            t((u-3, -376, 184), (u+3, -350, 205), IRON)
         enamel(m, "time", (x, -346, 260), "north", 214, 103, thickness=3)
         m.lamp((x, -286, 270), NEUTRAL, 85, 155)
     # The two centre faces are for boarding passengers. The outer plates
@@ -695,6 +773,18 @@ def rolling_stock(m):
             t((x-58, y-314, 134), (x+58, y+314, 136), inv)
             for s in (-1, 1):
                 m.prop(casting("coach_rail"), (x+s*24, y, 0), 180 if s > 0 else 0, solid=6)
+                # The seat faces are 29 HU off centre, but the posts stand
+                # proud at 23.9. Blend only this lip for the walking hull.
+                # Keep both the space between seats and their physics hulls.
+                for offset in (-190, -63, 63, 190):
+                    edge = [(x+s*u, y+offset+v) for u, v in (
+                        (30, -36), (23, -4), (23, 4), (30, 36))]
+                    m.detail.append(m.prism("xy", edge, 0, 75, CLIP))
+                # Lead the passenger from the last seat into the 56 HU door
+                # from either side. The moving leaf keeps its own obstruction.
+                lead = [(x+s*u, v) for u, v in (
+                    (35, 142), (30, 142), (27, 165), (27, 181), (30, 224), (35, 224))]
+                m.detail.append(m.prism("xy", lead, 0, 92, CLIP))
             for u in (-168, 123):
                 m.prop(casting("coach_socket"), (x, y+u, 110), solid=0)
                 m.prop("props_c17/light_domelight02_on", (x, y+u, 110), 0, solid=0)

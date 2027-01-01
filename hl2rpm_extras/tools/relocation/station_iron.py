@@ -2396,6 +2396,12 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key == "duty_board":
+            import west_duty
+            draw = west_duty.duty_board
+        elif key == "heating_return":
+            import west_heating
+            draw = west_heating.heating_return
         elif key.startswith("drying_"):
             import drying
             draw = getattr(drying, key)

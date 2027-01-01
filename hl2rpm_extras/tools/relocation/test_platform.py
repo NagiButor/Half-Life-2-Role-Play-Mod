@@ -39,10 +39,104 @@ class EndGlazing(unittest.TestCase):
             west.inspect_shed(self.frame(track_clearance=0))
 
 
+class Gallery(unittest.TestCase):
+    def setUp(self):
+        self.m = District()
+        west.concourse(self.m)
+        west.gallery_stairs(self.m)
+        west.wayfinding(self.m)
+
+    def test_only_the_slip_at_eye_level_can_be_read(self):
+        board, = fittings(self.m, foundry.path("duty_board"))
+        x, y, z = point(board)
+        self.assertEqual(board["solid"], "0")
+        paper, = (e for e in self.m.entities if '"targetname" "ws_tally"' in e)
+        self.assertIn('"classname" "func_button"', paper)
+        self.assertIn('"spawnflags" "1025"', paper)
+        self.assertIn('"responsecontext" "rpm_document:', paper)
+        self.assertEqual(paper.lower().count('"material" "city27/rail/entry_tally"'), 1)
+        u, v, w = point(dict(re.findall(r'"(\w+)" "([^"]*)"', paper)))
+        self.assertEqual((v, w), (y, z))
+        self.assertGreater(u-x, 1.96)  # finished board
+        self.assertLess(u-x, 3.28)  # spring
+        # Actual standing position in front of the desk, under the use limit.
+        self.assertLess(((u+898)**2 + (v+379)**2 + (w-266)**2)**.5, 80)
+
+    def test_radiator_tails_share_the_body_and_fade(self):
+        stoves = sorted(fittings(self.m, "furnitureradiator001a"), key=point)
+        tails = sorted(fittings(self.m, foundry.path("heating_return")), key=point)
+        self.assertEqual(len(stoves), 2)
+        self.assertEqual(len(tails), len(stoves))
+        for body, tail in zip(stoves, tails):
+            self.assertEqual(body["angles"], "0 -90 0")
+            self.assertEqual(tail["angles"], "0 0 0")
+            self.assertEqual((body["solid"], tail["solid"]), ("6", "0"))
+            for attr in ("origin", "fademindist", "fademaxdist"):
+                self.assertEqual(body[attr], tail[attr])
+            x, y, z = point(tail)
+            for dz, wall in ((13.79, 12), (-13.69, 10)):
+                self.assertTrue(any(a < x-39.95 < b and c == y+wall and low < z+dz < high
+                                    for a, c, low, b, _, high in self.m._boxes))
+
+    def test_rail_on_both_returns(self):
+        m = self.m
+        bays = sorted(fittings(m, foundry.path('baluster')), key=point)
+        self.assertTrue(bays)
+        self.assertIn(foundry.PREFIX+'baluster.phy', foundry.files(['baluster']))
+        edges = []
+        for panel in bays:
+            self.assertEqual(panel['classname'], 'prop_static')
+            self.assertEqual(panel['solid'], '6')
+            self.assertEqual(panel['angles'], '0 0 0')
+            x, y, z = point(panel)
+            edges.append((x-96, x+96))
+            for offset in (-92, 0, 92):
+                # All three circular feet sit entirely on the toe plate.
+                self.assertTrue(any(a <= x+offset-3.5 and x+offset+3.5 <= b
+                                    and c <= y-3.5 and y+3.5 <= d and top == z
+                                    for a, c, _, b, d, top in m._boxes))
+            for a, c, base, b, d, top in m._boxes:
+                if top <= z or base >= z+47 or b <= x-96 or a >= x+96:
+                    continue
+                self.assertTrue(d <= y-3.5 or c >= y+3.5, (point(panel), a, c, base))
+        for (_, left), (right, _) in zip(edges, edges[1:]):
+            self.assertEqual(left, right)
+        self.assertLessEqual(edges[0][0], -664)
+        self.assertGreaterEqual(edges[-1][1], 664)
+
+
 class Commuter(unittest.TestCase):
     def setUp(self):
         self.m = District()
         west.rolling_stock(self.m)
+
+    def test_posts_and_door_have_lead_ins_for_an_off_centre_walker(self):
+        from unittest.mock import patch
+        m = District()
+        with patch.object(m, "prism", wraps=m.prism) as swept:
+            west.rolling_stock(m)
+        car = min(map(point, fittings(m, "passengercar001")), key=lambda p: p[1])
+        x, y = car[0]+1, car[1]
+        # At least 7 HU of lateral play either side of a standing player.
+        # No straight lips facing passengers walking in either direction.
+        guides = [c.args[1] for c in swept.call_args_list
+                  if c.args[0] == "xy" and c.args[4] == west.CLIP and c.args[2] == 0]
+        self.assertEqual(len(guides), 10)
+        for hand in (-1, 1):
+            side = [[(hand*(u-x), v) for u, v in poly] for poly in guides
+                    if hand*(poly[0][0]-x) > 0]
+            for centre in [y-190, y-63, y+63, y+190, y-320]:
+                ring, = (p for p in side if min(v for _, v in p) < centre < max(v for _, v in p))
+                lip = min(d for d, _ in ring)
+                self.assertGreaterEqual(lip, 16+7)
+                # Cover the upright or jamb with the inner edge, not the ramp.
+                self.assertLess(lip, 28 if centre == y-320 else 23.9)
+                self.assertLess(min(v for d, v in ring if d == lip), centre)
+                self.assertGreater(max(v for d, v in ring if d == lip), centre)
+                for sign in (-1, 1):
+                    reach = max(sign*(v-centre) for d, v in ring if d == lip)
+                    self.assertTrue(any(d > lip and sign*(v-centre)-reach >= 4*(d-lip)
+                                        for d, v in ring))
 
     def test_grab_rail_does_not_close_the_aisle(self):
         m = self.m
