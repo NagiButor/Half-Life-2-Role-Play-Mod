@@ -135,6 +135,11 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	float vTop = saturate( vis.x * g_vecRainMap.x );
 	vTop = lerp( vTop, 1.0f, saturate( ( vis.z - uvz.z ) * g_vecSky.y * g_vecSky.z ) );
 
+	// Compare openings against the 512-unit footprint even directly
+	// below a skylight. A narrow gap in a high roof may fill the entire
+	// near disk without opening up the hemisphere seen by the floor.
+	float4 visWide = tex2Dlod( sSkyMapWide, float4( skyUV, 0.0f, 0.0f ) );
+	visWide.zw -= g_vecSkyOffset.z;
 	float vCover = 0.0f;
 	[branch]
 	if ( cover > 0.001f || g_vecSky.x > 2.5f )
@@ -151,8 +156,6 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 		[branch]
 		if ( wideBlend > 0.001f )
 		{
-			float4 visWide = tex2Dlod( sSkyMapWide, float4( skyUV, 0.0f, 0.0f ) );
-			visWide.zw -= g_vecSkyOffset.z;
 			const float flVisWide = smoothstep( 0.28f, 0.82f, visWide.y );
 			const float vLowWide = flVisWide
 				* saturate( 1.0f - ( ( uvz.z - visWide.w ) * g_vecSky.y - 24.0f ) / 24.0f )
@@ -221,6 +224,17 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	// With no overhead discontinuity openLow equals zero. In that
 	// case the top disk is the actual ground (or we are under a slab).
 	v = lerp( v, diffuse, ground * validLow );
+	// A height filtered across a clerestory is inside the building.
+	// Select the lower disk there, and on the open side use the top
+	// disk only when the top really is the floor. Blend the evidence
+	// on the receiving level so the roof edge cannot light up a rim.
+	const float2 dzWide = ( uvz.z - visWide.zw ) * g_vecSky.y;
+	const float upper = 1.0f - smoothstep( 3.0f, 18.0f, abs( dzWide.x ) );
+	const float lower = 1.0f - smoothstep( 24.0f, 88.0f, abs( dzWide.y ) );
+	const float wide = saturate( lerp( visWide.y, visWide.x, upper ) );
+	const float level = smoothstep( 0.74f, 0.94f, normal.z );
+	const float skyLobe = wide * ( 0.30f + 0.70f * wide );
+	v = lerp( v, min( v, skyLobe ), max( upper, lower ) * level );
 	if ( g_vecSky.x > 1.5f )
 		return ( g_vecSky.x > 3.5f ) ? cover : ( ( g_vecSky.x > 2.5f ) ? vCover : vis.x );
 

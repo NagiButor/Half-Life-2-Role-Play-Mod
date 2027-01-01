@@ -93,6 +93,30 @@ class Layers(unittest.TestCase):
                 self.assertGreater(packed[..., 1].min(), 0.61 * 255)
                 self.assertEqual(packed[..., 2].max(), 0)
 
+    def test_walked_tiles_keep_grout_and_diffuse_detail(self):
+        for name in ("tile/tilefloor010d", "TILE\\TILEFLOOR013A", "tile/tilefloor001"):
+            self.assertEqual(pbr.classify_category(name), ("floor_tile", False))
+        for name in ("models/tiles/tilefloor001a", "tile/tilewall013a", "tile/tileroof003b",
+                     "tile/tilefloor010d_glass", "tile/tilefloor013a_normal", "tilefloor010a/door"):
+            self.assertNotEqual(pbr.classify_category(name)[0], "floor_tile")
+        source = pbr.np.full((64, 64, 4), [167, 131, 94, 255], dtype=pbr.np.uint8)
+        source[::12, :, :3] = 46
+        floor = pbr.delight_and_generate_pbr(source, "tile/tilefloor013a")
+        wall = pbr.delight_and_generate_pbr(source, "tile/tilewall013a")
+        for i in (0, 2):
+            pbr.np.testing.assert_array_equal(floor[i], wall[i])
+        for channel in (0, 2, 3):
+            pbr.np.testing.assert_array_equal(floor[1][..., channel], wall[1][..., channel])
+        self.assertGreater(floor[1][0, 0, 1], floor[1][5, 0, 1])
+        self.assertLess(pbr.np.median(floor[1][..., 1]), 0.63 * 255)
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "tile_mrao.vtf"
+            pbr.write_vtf(target, floor[1], is_srgb=False)
+            for mip in (64, 32, 8, 1):
+                packed = pbr.decode_vtf_bytes(target.read_bytes(), mip)[0]
+                self.assertGreater(packed[..., 1].min(), 0.42 * 255)
+                self.assertEqual(packed[..., 2].max(), 0)
+
     def test_preserve_partial_set(self):
         with tempfile.TemporaryDirectory() as folder:
             dest = Path(folder)

@@ -1,0 +1,14 @@
+# c27_station. Use a clean QA directory, 1920 x 1080, FOV 90, 960M profile.
+# Keep the dry / rain / dry night triplet at the same eye position.
+|sv_cheats 1;jpeg_quality 98;mat_vsync 0;fps_max 400;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather partlycloudy 0;sv_timecycle_set_time 8.25;rpm_char_create_apply "Lena" "str=4;per=7;end=5;cha=7;int=6;agi=6;lck=5" "speech;medicine;lockpick" "";rpm_char_open close
+|r_deferred;r_forwardplus;mat_info;cl_weather_state;rpm_world_dump;r_deferred_aa;r_hl2rpm_renderscale;fov_desired;r_csm_quality;r_deferred_pcc;r_deferred_gi_quality;r_deferred_reflections;r_weather_clouds;r_weather_sunshafts;r_weather_ssr;r_hl2rpm_tonemap;mat_queue_mode;r_deferred_ssao;r_deferred_baked_lighting;r_hl2rpm_gpuprof 0
+|sv_timecycle_set_time 7.30;cl_drawhud 0;r_drawviewmodel 0;cl_rpm_fps 0;setang 0 -90 0;cl_weather_set_wetness 0 0;cl_weather_tour_step 2.6
+shot|setpos -30 28 5;setang 0 -90 0;echo BENCH_day
+shot|setpos -413 -600 6;setang 11 -65 0;echo BENCH_steps
+shot|setpos 215 -94 6;setang 29 -78 0;echo BENCH_grout
+shot|setpos -328 107 5;setang 0 -62 0;echo BENCH_platform
+shot|setpos -30 28 5;setang 0 -90 0;sv_weather rain 0;cl_weather_set_wetness 1 1;sv_timecycle_set_time 10;echo BENCH_rain
+shot|setpos -413 -600 6;setang 11 -65 0;echo BENCH_wet_steps
+shot|setpos -30 28 5;setang 0 -90 0;sv_weather fair 0;cl_weather_set_wetness 0 0;sv_timecycle_set_time 23;echo BENCH_night
+shot|setpos -413 -600 6;setang 11 -65 0;echo BENCH_night_steps
+|getpos;rpm_world_dump
