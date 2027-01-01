@@ -915,6 +915,34 @@
     "pcm": "45867f317f1767eb",
     "text": "Yes?"
   },
+  "irma_000": {
+    "pcm": "7a4b972b987a175c",
+    "text": "They painted over the numbers. I can still tell you which hook was yours."
+  },
+  "irma_010": {
+    "pcm": "e74ef707e6bd9980",
+    "text": "We used to have a little room under the clock. Just big enough for two coats and a kettle. I left my good coat in there."
+  },
+  "irma_011": {
+    "pcm": "93fe806f7190fe80",
+    "text": "Otto's my son. We get ten minutes together if he takes the long way round with the bags."
+  },
+  "irma_012": {
+    "pcm": "f41dd26bc293ab6e",
+    "text": "I keep saving him a place."
+  },
+  "irma_013": {
+    "pcm": "aa08edaedf473813",
+    "text": "She got away? Oh, good. I won't ask where."
+  },
+  "irma_999": {
+    "pcm": "aec5a1c52c9b23e1",
+    "text": "Go on, I'm listening."
+  },
+  "irma_bark_window": {
+    "pcm": "59fe27e3beb7b370",
+    "text": "By the steps. She keeps looking at that black case."
+  },
   "ivo_000": {
     "pcm": "3684cdcdaff8589e",
     "text": "Put the number under the grille. Fold it once, so they can't read it from the door."
@@ -1698,6 +1726,38 @@
   "oskar_999": {
     "pcm": "bac8288e3ae33c96",
     "text": "Still here, are you?"
+  },
+  "otto_000": {
+    "pcm": "b421c678552342cc",
+    "text": "I'm on my break. Please don't tell the foreman."
+  },
+  "otto_010": {
+    "pcm": "41ecb711e7580066",
+    "text": "Irma. She worked the cloakroom here for thirty years. They still bring her their coats."
+  },
+  "otto_011": {
+    "pcm": "8cb7b91337a6b9ac",
+    "text": "All that for a bit more on his card. Don't tell him you heard it from me."
+  },
+  "otto_012": {
+    "pcm": "cb3d159e8a9d78d6",
+    "text": "No reason to take the long way round anymore."
+  },
+  "otto_013": {
+    "pcm": "5260d111eb0f8b89",
+    "text": "You got her out. Here. You look like you could use a hot meal."
+  },
+  "otto_999": {
+    "pcm": "22c5834006709096",
+    "text": "Can I help you?"
+  },
+  "otto_bark_check": {
+    "pcm": "2750aeeb3649fe6c",
+    "text": "Ma. Don't turn round. Is she still there?"
+  },
+  "otto_bark_price": {
+    "pcm": "417f4310609d302c",
+    "text": "Havas gets an extra ration for a name. They'll take her if she claims that case."
   },
   "pali_000": {
     "pcm": "6da7495c562cf100",

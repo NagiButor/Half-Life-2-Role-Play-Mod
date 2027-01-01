@@ -1959,6 +1959,8 @@ def make_project(game, *, create=True):
     queue_scene(p)
     from kin_scene import next_of_kin
     next_of_kin(p)
+    from bench_scene import bench_scene
+    bench_scene(p)
     from shift_scene import trains, boots
     trains(p)
     boots(p)

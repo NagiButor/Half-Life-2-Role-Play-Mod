@@ -15,7 +15,8 @@ follows an unregistered household and the water cart across the bridge.
 [Seam Allowance](seam-allowance.md) links the two menders on Stair C
 to the housing register. [Next of Kin](next-of-kin.md) follows a seized
 suitcase from the platform to a choice at Lev's kiosk. The export has
-33 actors, 16 quests and 504 English dialogue scenes.
+35 actors, 16 quests and 526 English scenes, including three lines
+passersby can hear on the platform.
 
 ## Local build
 

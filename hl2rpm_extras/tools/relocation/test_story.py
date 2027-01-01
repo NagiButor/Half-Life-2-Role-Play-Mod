@@ -10,7 +10,7 @@ import numpy as np
 import rail_sock
 import story as west
 import other_rail as rail
-from cast import BEATS, CAST, LANG, PA, TAKES, take_id
+from cast import BEATS, CAST, LANG, PA, TAKES, take_id, voiced_lines
 from seam_allowance import AGNES, MARTA
 from dlgedit import audio, logic, model, validate
 
@@ -2166,7 +2166,7 @@ class Transfer(CampaignCase):
         manifest = json.loads((TAKES / "lines.json").read_text(encoding="utf-8"))
         tags = set(PA)
         for npc in self.p.npcs:
-            for k, txt, _, _ in model.iter_voiced_texts(npc):
+            for k, txt, _, _ in voiced_lines(npc):
                 if not txt.get(LANG):
                     continue
                 tag = take_id(CAST[npc.targetname], k)

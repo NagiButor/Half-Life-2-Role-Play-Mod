@@ -36,10 +36,39 @@ The offer of a seat on the works train is local City 27 fiction.
    check the failed task, each witness and the absence of a second
    Eszter on return. Killing a character cannot reset the quest.
 
+## A seat by the clock
+
+At 07.16, turn back along the platform after leaving the coach. The
+former cloakroom attendant watches the train. Her son sits on the other
+side of the bench, facing the man who handles claims. Their conversation
+starts within earshot when both are sitting and the people they discuss
+are still in view of their respective seats. The player may sit beside
+them. The press of Use on a speaker still opens a regular conversation.
+
+1. Walk past the scales during the exchange, leave after the first line
+   and save outside earshot. Return after loading. The next speaker
+   should pick up the thread. Neither the locked seat of an approaching
+   NPC nor an empty bench is enough. During a conversation with the
+   player, the next line waits. If a speaker is killed, it never starts.
+2. Hear the final line first. Check that Havas is now identified. Neither
+   W-081 document should be marked as read. Warn the passenger without
+   introducing yourself or visiting the cart. A report or a crossed-out
+   claim takes precedence. Talking about the tip cannot overturn a
+   detention at Control.
+3. Visit the porter while she is on her way and again after she makes
+   it to baggage. Only the second visit can earn the blue meal stub.
+   Save with his reply on screen. Reload, ask again, then try to redeem
+   it in the dining room. Expect one stub, one meal and one trust change.
+4. At 08.00 watch him stand up, pass the scales and walk to the baggage
+   cart. Keep a different save at 10.20. Sit in his place before the
+   tea break. He should wait until the seat is free. The second bench
+   and the wooden seat beside the cart have their own interactions.
+
 ## Upgrade and restore
 
 Load a pre-incident station save with an existing choice about Mira.
-Check one Eszter and one Havas with `rpm_world_dump`. The migration uses
+Check for one each of Eszter, Havas, Irma and Otto with `rpm_world_dump`.
+The migration uses
 the existing resident ledger and does not replay the placement layer.
 If the player occupies a new spawn point, move away and look elsewhere.
 Save again, cross to the kiosk and come back. Check people by name, the
@@ -47,6 +76,7 @@ single physical case, the slip, any wounds, deaths, tokens and the
 actual contents of the kiosk. Loading during speech should keep its
 applied effects and leave the old conversation closed.
 
-For fast checks run `python -m unittest test_kin` here. The simulator
+For fast checks run `python -m unittest test_kin test_bench_scene` here.
+The simulator
 advances the arrival conditions explicitly. It cannot detect a blocked
 path, a missing Use trace or a conversation that has already closed.

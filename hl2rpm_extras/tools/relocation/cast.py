@@ -20,6 +20,8 @@ from between_blows import EDA, FERENC
 from second_draw import LAJOS, METER
 from seam_allowance import AGNES, MARTA
 from kin_scene import ESZTER, HAVAS
+from bench_scene import IRMA, OTTO
+from dlgedit.sounddata import bark_media_key
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
 
@@ -31,7 +33,8 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         JUDIT: "judit", VIKTOR: "viktor", ANDOR: "andor", NELLI: "nelli",
         SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
         EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter",
-        AGNES: "agnes", MARTA: "marta", ESZTER: "eszter", HAVAS: "havas"}
+        AGNES: "agnes", MARTA: "marta", ESZTER: "eszter", HAVAS: "havas",
+        IRMA: "irma", OTTO: "otto"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch", "claimant": "pa"}
 LANG = "english"
 MASKED = ("ward","detail","market","meter")
@@ -215,6 +218,12 @@ def take_id(role, key):
     return role + "_" + ("999" if key == "returning" else key.zfill(3))
 
 
+def voiced_lines(npc):
+    yield from model.iter_voiced_texts(npc)
+    for bark in npc.actor.barks:
+        yield bark_media_key(bark.id), bark.text, bark.voices, ("bark", bark.id)
+
+
 def generate(p, game, hl2, bank=TAKES):
     manifest = json.loads((bank / "lines.json").read_text(encoding="utf-8"))
     clicks = squelches(hl2)
@@ -234,7 +243,7 @@ def generate(p, game, hl2, bank=TAKES):
 
     for n in p.npcs:
         role = CAST[n.targetname]
-        for key, text, voices, _ in model.iter_voiced_texts(n):
+        for key, text, voices, _ in voiced_lines(n):
             if text.get(LANG):
                 voice = model.Voice()
                 voice.wav = model.canonical_wav(n.targetname, LANG, key)
@@ -454,6 +463,10 @@ def direct_scene(path, tag, duration):
       sequenceduration {b-a:.6f}
     }}
   }}"""
+    if "_bark_" in tag:
+        # Overheard lines belong to the people on the platform. Retain the
+        # expression and lip track without turning the actor to the player.
+        start = text.index('\n  channel "look at"')
     path.write_text(text[:start] + keep + text[close:], encoding="utf-8", newline="\n")
 
 
@@ -479,7 +492,7 @@ def export(output, hl2, create=True, voice=True):
         raise ValueError("\n".join(report.errors))
     if voice:
         for n in p.npcs:
-            for key, text, voices, _ in model.iter_voiced_texts(n):
+            for key, text, voices, _ in voiced_lines(n):
                 if not text.get(LANG):
                     continue
                 v = voices[LANG]
