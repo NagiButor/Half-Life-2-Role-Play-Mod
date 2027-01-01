@@ -14,6 +14,15 @@ class IClientRenderable;
 float DeferredDaylightBeam( IClientRenderable *renderable );
 struct dworldlight_t;
 bool DeferredIsWindowEmitter( const dworldlight_t &light );
+
+// Bitmask of the opaque draw lists that can safely dim a white backing
+// panel with the sky. A mixture of fixtures and windows leaves a bit clear.
+enum DeferredDaylightList_t
+{
+	DEFERRED_PLATE_WORLD = 1,
+	DEFERRED_PLATE_BRUSH = 2
+};
+int DeferredDaylightPlateMask( const char *name );
 float DeferredLampCoverage( const Vector &p );
 float DeferredBakedFlameShare( const Vector &position );
 bool DeferredBakedParticleCoverage( const Vector &p, float &fixed );

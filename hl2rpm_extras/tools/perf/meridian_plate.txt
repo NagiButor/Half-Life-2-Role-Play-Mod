@@ -1,0 +1,13 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;sv_noclipspeed .34;sv_noclipaccelerate 12;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 0;r_weather_fog 1;setpos -3536 -4744 260;setang 1 0 0;mat_info;cl_weather_precip 0;r_weather_rain 0;r_deferred;r_deferred_aa;r_hl2rpm_renderscale;r_3dsky;cl_weather_tour_step 1.78
+shot|setpos -3536 -4744 260;setang 1 0 0;sv_weather clear 0;sv_timecycle_set_time 12;cl_weather_set_wetness 0 0;r_deferred_light_response lights/white;r_deferred_list_materials lights/white;cl_weather_state;getpos;echo BENCH_frontDay
+shot|setpos -3464 -4808 193;setang -26 119 0;getpos;echo BENCH_stairDay
+shot|setpos -5056 -4640 246;setang -7 180 0;getpos;echo BENCH_sideDay
+shot|setpos -3806 -4605 257;setang -10 -13 0;getpos;echo BENCH_tubeDay
+shot|setpos -3536 -4744 260;setang 1 0 0;sv_weather fair 0;sv_timecycle_set_time 23;cl_weather_set_wetness 0 0;r_deferred_light_response lights/white;r_deferred_list_materials lights/white;cl_weather_state;getpos;echo BENCH_frontNight
+shot|setpos -3464 -4808 193;setang -26 119 0;getpos;echo BENCH_stairNight
+shot|setpos -5056 -4640 246;setang -7 180 0;getpos;echo BENCH_sideNight
+shot|setpos -3806 -4605 257;setang -10 -13 0;getpos;echo BENCH_tubeNight
+shot|setpos -3536 -4744 260;setang 1 0 0;sv_weather rain 0;sv_timecycle_set_time 8;cl_weather_set_wetness 0 0;r_deferred_light_response lights/white;r_deferred_list_materials lights/white;cl_weather_state;getpos;echo BENCH_frontRain
+shot|setpos -3806 -4605 257;setang -10 -13 0;getpos;echo BENCH_tubeRain
+shot|setpos -3536 -4744 260;setang 1 0 0;sv_weather clear 0;sv_timecycle_set_time 13;cl_weather_set_wetness 0 0;r_deferred_light_response lights/white;r_deferred_list_materials lights/white;cl_weather_state;getpos;echo BENCH_frontBack
+shot|setpos -3806 -4605 257;setang -10 -13 0;getpos;echo BENCH_tubeBack

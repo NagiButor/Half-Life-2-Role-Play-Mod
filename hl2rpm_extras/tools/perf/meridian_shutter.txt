@@ -1,0 +1,27 @@
+|sv_cheats 1;cl_drawhud 0;cl_showfps 0;r_drawviewmodel 0;mat_vsync 0;fps_max 0;host_framerate 60;cl_weather_tour_spin_fps 60;sv_noclipspeed .49;sv_noclipaccelerate 12;jpeg_quality 100;noclip;notarget;god;ai_disable;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_weather clear 0;sv_timecycle_set_time 13;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;cl_weather_set_wetness 0 0;r_precip_cull_debug 0;r_weather_fog 1;setpos 4128 256 961;setang -5 -178 0;mat_info;cl_weather_tour_step 1.78
+|r_deferred;r_deferred_aa;r_hl2rpm_renderscale;r_3dsky;r_deferred_list_materials toolsblack;r_deferred_list_materials citadelcloud;r_deferred_list_materials mountains_skybox;r_deferred_translucent_weather_fog 1
+|sv_weather fog 0;sv_timecycle_set_time 13;cl_weather_precip 0;r_weather_rain 0;cl_weather_set_wetness 0 0;setpos 4128 256 961;setang -5 -178 0
+shot|setpos 4128 256 961;setang -5 -178 0;cl_weather_state;echo BENCH_mistHill
+shot|r_deferred_translucent_weather_fog 0;setpos 4128 256 961;setang -5 -178 0;echo BENCH_distantControl
+shot|r_deferred_translucent_weather_fog 1;setpos 4128 256 961;setang -5 -178 0;echo BENCH_mistReturn
+shot|setpos 580 1096 848;setang 1 180 0;getpos;echo BENCH_mistClosed
+shot|setpos 450 1096 848;setang 1 180 0;getpos;echo BENCH_mistFade
+shot|setpos 68 1096 848;setang 1 180 0;getpos;echo BENCH_mistOpen
+shot|sv_weather clear 0;sv_timecycle_set_time 13;cl_weather_precip 0;r_weather_rain 0;cl_weather_set_wetness 0 0;setpos 4128 256 961;setang -5 -178 0;cl_weather_state;echo BENCH_clearHill
+shot|setpos 580 1096 848;setang 1 180 0;getpos;echo BENCH_clearClosed
+shot|setpos 450 1096 848;setang 1 180 0;getpos;echo BENCH_clearFade
+shot|setpos 68 1096 848;setang 1 180 0;getpos;echo BENCH_clearOpen
+shot|sv_weather rain 0;sv_timecycle_set_time 14;cl_weather_precip 1;r_weather_rain 1;cl_weather_set_wetness 1 1;setpos 4128 256 961;setang -5 -178 0;cl_weather_state;echo BENCH_rainHill
+shot|setpos 580 1096 848;setang 1 180 0;getpos;echo BENCH_rainClosed
+shot|setpos 450 1096 848;setang 1 180 0;getpos;echo BENCH_rainFade
+shot|setpos 68 1096 848;setang 1 180 0;getpos;echo BENCH_rainOpen
+shot|sv_weather clear 0;sv_timecycle_set_time 1;cl_weather_precip 0;r_weather_rain 0;cl_weather_set_wetness 0 0;setpos 4128 256 961;setang -5 -178 0;cl_weather_state;echo BENCH_nightHill
+shot|setpos 580 1096 848;setang 1 180 0;getpos;echo BENCH_nightClosed
+shot|setpos 450 1096 848;setang 1 180 0;getpos;echo BENCH_nightFade
+shot|setpos 68 1096 848;setang 1 180 0;getpos;echo BENCH_nightOpen
+|sv_weather fog 0;sv_timecycle_set_time 13;setpos 839 1096 848;setang 1 180 0
+shot|setang 1 180 0;+forward;echo BENCH_approach
+shot|setang 1 180 0;getpos;echo BENCH_under
+shot|setang 1 180 0;-forward;+back;getpos;echo BENCH_reverse
+shot|setang 1 180 0;getpos;echo BENCH_exit
+|-back;setang 1 180 0;getpos

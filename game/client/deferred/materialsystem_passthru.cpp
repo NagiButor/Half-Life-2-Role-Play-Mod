@@ -753,6 +753,47 @@ struct DaylightPane_t
 
 static CUtlVector<DaylightPane_t> s_DaylightPanes;
 
+// The same light texture can be a sunlit opening on a world face
+// and a powered lamp on an independent brush. Resolve each draw list
+// only if every use there is backed by a real opening.
+struct DaylightMaterialUse_t
+{
+	int panes, other;
+};
+static CUtlDict<DaylightMaterialUse_t, int> s_DaylightMaterials;
+
+int DeferredDaylightPlateMask( const char *name )
+{
+	if ( !name || !s_bMapLightmaps || !s_DaylightMaterials.Count() )
+		return 0;
+	const int i = s_DaylightMaterials.Find( name );
+	if ( i == s_DaylightMaterials.InvalidIndex() )
+		return 0;
+	const DaylightMaterialUse_t &uses = s_DaylightMaterials[i];
+	return uses.panes & ~uses.other;
+}
+
+struct WindowLightFace_t
+{
+	DaylightPane_t pane;
+	int model, original, material;
+
+	// VBSP splits a single opening at BSP and lightmap boundaries.
+	// Compare its complete outline with the glass, keeping neighbouring
+	// lamps and different instances of a brush separate.
+	bool Join( const WindowLightFace_t &part )
+	{
+		if ( original < 0 || original != part.original || model != part.model || material != part.material
+			|| DotProduct( pane.normal, part.pane.normal ) < 0.99999f
+			|| fabsf( pane.distance - part.pane.distance ) > 0.125f )
+			return false;
+		AddPointToBounds( part.pane.mins, pane.mins, pane.maxs );
+		AddPointToBounds( part.pane.maxs, pane.mins, pane.maxs );
+		pane.area += part.pane.area;
+		return true;
+	}
+};
+
 static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dheader_t &header,
 	const CUtlVector<char> &names, const char *entities )
 {
@@ -782,7 +823,9 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 		|| !ReadBspLumpSafe( file, size, header, LUMP_SURFEDGES, surfedges ) )
 		return;
 
-	CUtlVector<DaylightPane_t> openings, helpers;
+	CUtlVector<DaylightPane_t> openings;
+	CUtlVector<WindowLightFace_t> helpers;
+	bool complete = true;
 	CUtlVector<DaylightFace_t> daylight;
 	daylight.SetCount( info.Count() );
 	for ( int i = 0; i < info.Count(); ++i )
@@ -822,14 +865,22 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 		const dmodel_t &model = models[m];
 		if ( model.numfaces < 0 || model.numfaces > faceBudget || model.firstface < 0 ||
 			model.firstface > faces.Count() - model.numfaces )
+		{
+			complete = false;
 			continue;
+		}
 		faceBudget -= model.numfaces;
 		for ( int j = 0; j < model.numfaces; ++j )
 		{
 			const dface_t &f = faces[model.firstface + j];
-			if ( !daylight.IsValidIndex( f.texinfo ) || !daylight[f.texinfo] || f.numedges < 3 ||
-				f.firstedge < 0 || f.firstedge > surfedges.Count() - f.numedges || f.numedges > edgeBudget )
+			if ( !daylight.IsValidIndex( f.texinfo ) || !daylight[f.texinfo] )
 				continue;
+			if ( f.numedges < 3 || f.firstedge < 0 || f.firstedge > surfedges.Count() - f.numedges ||
+				f.numedges > edgeBudget )
+			{
+				complete = false;
+				continue;
+			}
 			edgeBudget -= f.numedges;
 			DaylightPane_t pane;
 			ClearBounds( pane.mins, pane.maxs );
@@ -857,10 +908,16 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 				prev = pos;
 			}
 			if ( !valid || !normal.IsValid() )
+			{
+				complete = false;
 				continue;
+			}
 			pane.area = VectorNormalize( normal ) * 0.5f;
 			if ( !IsFinite( pane.area ) || pane.area < 0.01f || pane.area > 1e8f )
+			{
+				complete = false;
 				continue;
+			}
 			pane.normal = normal;
 			pane.distance = DotProduct( normal, start );
 			const DaylightFace_t kind = daylight[f.texinfo];
@@ -869,23 +926,58 @@ static void CollectDaylightPanes( FileHandle_t file, unsigned int size, const dh
 				continue;
 			if ( ( kind == DAY_SELFILLUM || pane.roof ) && s_DaylightPanes.Count() < 2048 )
 				s_DaylightPanes.AddToTail( pane );
-			CUtlVector<DaylightPane_t> &dest = kind == DAY_EMITTER ? helpers : openings;
-			if ( dest.Count() < 2048 )
-				dest.AddToTail( pane );
+			if ( kind == DAY_EMITTER )
+			{
+				const int data = info[f.texinfo].texdata;
+				const int offset = table[texdata[data].nameStringTableID];
+				WindowLightFace_t part = { pane, m, f.origFace, offset };
+				int k = helpers.Count();
+				while ( k > 0 && !helpers[k - 1].Join( part ) )
+					--k;
+				if ( k == 0 )
+				{
+					if ( helpers.Count() < 2048 )
+						helpers.AddToTail( part );
+					else
+						complete = false;
+				}
+			}
+			else if ( openings.Count() < 2048 )
+				openings.AddToTail( pane );
 		}
 	}
 
 	// Keep the actual emitter position for tracing. A window on the
 	// outside of a thick wall would otherwise start in solid.
 	const int direct = s_DaylightPanes.Count();
-	for ( int k = 0; k < helpers.Count() && s_DaylightPanes.Count() < 2048; ++k )
+	for ( int k = 0; k < helpers.Count(); ++k )
 	{
+		const WindowLightFace_t &part = helpers[k];
+		bool matched = false;
 		for ( int j = 0; j < openings.Count(); ++j )
 		{
-			if ( !helpers[k].FitsOpening( openings[j] ) )
+			if ( !part.pane.FitsOpening( openings[j] ) )
 				continue;
-			s_DaylightPanes.AddToTail( helpers[k] );
+			matched = true;
+			if ( s_DaylightPanes.Count() < 2048 )
+				s_DaylightPanes.AddToTail( part.pane );
 			break;
+		}
+		if ( complete )
+		{
+			const char *name = names.Base() + part.material;
+			int i = s_DaylightMaterials.Find( name );
+			if ( i == s_DaylightMaterials.InvalidIndex() )
+			{
+				const DaylightMaterialUse_t empty = {};
+				i = s_DaylightMaterials.Insert( name, empty );
+			}
+			DaylightMaterialUse_t &uses = s_DaylightMaterials[i];
+			const int list = part.model ? DEFERRED_PLATE_BRUSH : DEFERRED_PLATE_WORLD;
+			if ( matched )
+				uses.panes |= list;
+			else
+				uses.other |= list;
 		}
 	}
 	if ( s_DaylightPanes.Count() > direct )
@@ -1083,6 +1175,7 @@ static void DetectMapLighting()
 	const char *mapEntities = engine->GetMapEntitiesString();
 	s_bHasWindowPortals = mapEntities && V_stristr( mapEntities, "\"func_areaportalwindow\"" );
 	s_DaylightPanes.Purge();
+	s_DaylightMaterials.Purge();
 	bool hasDaylight = false, hasOpening = false, hasHelper = false;
 	s_bMapWater = false;
 	s_bMountainPanorama = false;
@@ -2872,6 +2965,15 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 		|| ( V_strnicmp( pszRel, "sprites/", 8 ) == 0 );
 	const bool bMidRange = V_stristr( pszRel, "nature/mountainrange_" ) && V_stristr( pszRel, "mid_pan_" );
 	const bool bPanorama = bMidRange || V_stristr( pszRel, "nature/mountainrange_far_" );
+	// Painted sky cutouts have no depth of their own in the G-buffer.
+	// Unlike the panorama strips these cards have a placement in the
+	// 3D sky. Use the projected depth of the card at the sky camera scale.
+	const bool bSkyCutout = !sphere && !V_strnicmp( pszRel, "nature/", 7 )
+		&& V_stristr( pszRel, "skybox" ) && !pMat->HasProxy()
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT )
+		&& pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_SELFILLUM );
 	// Keep arbitrary material proxies, composite particles and screen fog
 	// on their own paths. ParticleSphereProxy provides eye-space lighting.
 	const bool veil = !sphere && !V_stricmp( pszRel, "particle/smoke1/smoke1_additive" ) &&
@@ -2887,7 +2989,7 @@ static bool ReplaceUnlitFXMaterialShader( IMaterial *pMat )
 	const char *billow = sphere ? LoadedTextureName( pMat, "$bumpmap" ) : NULL;
 	if ( sphere && ( !billow || V_stricmp( pszRel, "particle/smokestack" ) ) )
 		return false;
-	if ( ( !bFxFolder && !bPanorama && !smoke && !sphere && !veil ) || Is2DHudSpriteOrEffect( pszRel ) )
+	if ( ( !bFxFolder && !bPanorama && !bSkyCutout && !smoke && !sphere && !veil ) || Is2DHudSpriteOrEffect( pszRel ) )
 		return false;
 
 	const bool bAdditive = pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE );
@@ -3199,6 +3301,32 @@ static bool ReplaceMaterialShader( IMaterial *pMat )
 		return true;
 	}
 
+	// A closed areaportal can put an opaque black brush in front of
+	// the hidden room. The source is intentionally black. It still needs
+	// depth for air, shafts and history, even with %compileNoLight.
+	if ( s_bHasWindowPortals && V_stristr( pShaderName, "UnlitGeneric" )
+		&& !V_stricmp( pMat->GetName(), "tools/toolsblack" )
+		&& !pMat->HasProxy() && !pMat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) && !pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL )
+		&& !pMat->GetMaterialVarFlag( MATERIAL_VAR_TRANSLUCENT ) && !pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+	{
+		const char *base = LoadedTextureName( pMat, "$basetexture" );
+		if ( base && !V_stricmp( base, "tools/toolsblack" ) )
+		{
+			KeyValues *msg = new KeyValues( "DEFERRED_BRUSH" );
+			msg->SetString( "$basetexture", base );
+			msg->SetInt( "$pbr_nopuddle", 1 );
+			msg->SetFloat( "$pbr_roughness", 1.0f );
+			msg->SetFloat( "$pbr_metalness", 0.0f );
+			msg->SetFloat( "$pbr_specular", 0.0f );
+			pMat->SetShaderAndParams( msg );
+			pMat->RefreshPreservingMaterialVars();
+			msg->deleteThis();
+			matCount++;
+			return true;
+		}
+	}
+
 	// HL2RPM: blended panes of glass as glass (see IsGlassMaterial)
 	// Use the depth-aware pass only on compiled room proxy materials.
 	// Keep authored imposter shaders and unbuilt/missing probes intact.
@@ -3472,6 +3600,7 @@ public:
 		DeferredReleaseLocalProbes();
 		DeferredReleaseBakeField();
 		s_DaylightPanes.Purge();
+		s_DaylightMaterials.Purge();
 		s_BakedFlames.Purge();
 		s_MapProbes.Purge();
 		s_bMapLightmaps = false;

@@ -3120,20 +3120,36 @@ enum ForwardLight_t
 	FORWARD_BACKDROP,
 	FORWARD_SKY_PLATE,
 	FORWARD_WORLD_SKY_PLATE,
+	FORWARD_BRUSH_SKY_PLATE,
 };
 
-static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection", "backdrop", "sky_plate", "sky_plate_world" };
+static const char *const s_ForwardLightNames[] = { "baked", "scatter", "field", "perimeter", "projection", "backdrop", "sky_plate", "sky_plate_world", "sky_plate_brush" };
 static ForwardLight_t ClassifyForwardLight( IMaterial *mat, const char *shader )
 {
 	const char *name = mat->GetName();
 	if ( !name || !name[0] )
 		return FORWARD_BAKED;
+	if ( !V_stricmp( shader, "DEFERRED_UNLIT_FX" ) && !V_strnicmp( name, "nature/", 7 )
+		&& V_stristr( name, "skybox" ) && mat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ )
+		&& !mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
+		return FORWARD_BACKDROP;
 	// Legacy set dressing can be a flat plate embedded in the BSP, not
 	// part of the skybox. Some plates even have $selfillum to mimic a
 	// daytime opening. Restrict this to scenery; the adjacent blue_light,
 	// portal vortex and the Citadel's effects are real light sources.
 	if ( V_stristr( shader, "UnlitGeneric" ) && !mat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) )
 	{
+		if ( !mat->IsTranslucent() && !mat->HasProxy() && !mat->GetMaterialVarFlag( MATERIAL_VAR_MODEL )
+			&& !mat->GetMaterialVarFlag( MATERIAL_VAR_DECAL ) )
+		{
+			const int panes = DeferredDaylightPlateMask( name );
+			if ( panes == ( DEFERRED_PLATE_WORLD | DEFERRED_PLATE_BRUSH ) )
+				return FORWARD_SKY_PLATE;
+			if ( panes == DEFERRED_PLATE_WORLD )
+				return FORWARD_WORLD_SKY_PLATE;
+			if ( panes == DEFERRED_PLATE_BRUSH )
+				return FORWARD_BRUSH_SKY_PLATE;
+		}
 		static const char *const scenery[] = {
 			"nature/clifftrees_cardboard05a",
 			"nature/tree_card_clump", "nature/forest_fog01",
@@ -3251,8 +3267,8 @@ static int s_nForwardMatCount = -1;
 static int s_nForwardPrecached = -1;
 static float s_flForwardScale = 1.0f;
 static Vector s_vSmokeTint( 1, 1, 1 );
-static int s_iWorldPlate = -1;
-static Vector s_vWorldPlateGain( 1, 1, 1 );
+static CUtlVectorFixedGrowable<int, 8> s_SplitPlates;
+static Vector s_vPlateGain( 1, 1, 1 );
 static float s_flTunnelGlow = 1.0f;
 
 float WeatherRender_TunnelGlow()
@@ -3372,18 +3388,19 @@ static void AddForwardVar( IMaterial *pMat, const char *pszVar, const CUtlVector
 
 static bool s_bForwardVarsDirtyQueued = false;
 
-// The stock world and movable brush renderer bind the same material.
-// Keep the lamp white only for the separate entity list. Both writes
-// are queued in order on the same material context as the draws.
+// A white backing and an artificial light may share one material.
+// Queue the gain only around the list that contains the openings.
 void WeatherRender_SetBrushPlateLighting( bool entities )
 {
-	if ( s_iWorldPlate < 0 )
-		return;
-	const ForwardMatVar_t &v = s_ForwardVars[s_iWorldPlate];
-	if ( IMaterialVar *var = FindForwardVar( v.pMat, v.pszVar ) )
+	for ( int i = 0; i < s_SplitPlates.Count(); ++i )
 	{
-		WriteLightVar( var, v, entities ? Vector( 1, 1, 1 ) : s_vWorldPlateGain );
-		s_bForwardVarsDirtyQueued = true;
+		const ForwardMatVar_t &v = s_ForwardVars[s_SplitPlates[i]];
+		if ( IMaterialVar *var = FindForwardVar( v.pMat, v.pszVar ) )
+		{
+			const bool pane = entities == ( v.response == FORWARD_BRUSH_SKY_PLATE );
+			WriteLightVar( var, v, pane ? s_vPlateGain : Vector( 1, 1, 1 ) );
+			s_bForwardVarsDirtyQueued = true;
+		}
 	}
 }
 
@@ -3408,7 +3425,7 @@ static void RestoreForwardMaterials()
 		s_bForwardVarsDirtyQueued = false;
 		materials->Unlock( hLock );
 	}
-	s_iWorldPlate = -1;
+	s_SplitPlates.RemoveAll();
 	s_ForwardVars.RemoveAll();
 	s_nForwardMatCount = -1;
 	s_nForwardPrecached = -1;
@@ -3431,7 +3448,7 @@ static void ScanForwardMaterials()
 			s_bForwardVarsDirtyQueued = true;
 		}
 	}
-	s_iWorldPlate = -1;
+	s_SplitPlates.RemoveAll();
 	s_ForwardVars.RemoveAll();
 
 	int nPrecached = 0;
@@ -3491,9 +3508,8 @@ static void ScanForwardMaterials()
 		}
 		else if ( pMat->IsTranslucent() && V_stricmp( pszShader, "DEFERRED_BRUSH" ) == 0 )
 		{
-			// Translucent SDK_LightmappedGeneric cards rewritten to DEFERRED_BRUSH (e.g. nature/trees_skybox01,
-			// nature/mountains_skybox01a, nature/mountain001, effects/citadel_destroyed_card_06) fall back to forward
-			// LightmappedGeneric at draw time; dim them alongside other forward translucent materials.
+			// Blended brushes get their air in the material pass. Scale their
+			// baked lighting once, with the other forward translucent surfaces.
 			const char *pszName = pMat->GetName();
 			const bool bIsDecal = pMat->GetMaterialVarFlag( MATERIAL_VAR_DECAL );
 			const bool bIsSkyboxCard = pszName && ( V_stristr( pszName, "citadel_destroyed_card" )
@@ -3683,6 +3699,8 @@ static void UpdateForwardMaterials( float flScale )
 	static ConVarRef mat_hl2rpm_map_cubemaps( "mat_hl2rpm_map_cubemaps" );
 	const float flGammaEnv = ( mat_hl2rpm_map_cubemaps.IsValid() && !mat_hl2rpm_map_cubemaps.GetBool() )
 		? flGamma * powf( 0.2f, 1.0f / 2.2f ) : flGamma;
+	s_SplitPlates.RemoveAll();
+	s_vPlateGain = skyPlate;
 	for ( int i = 0; i < s_ForwardVars.Count(); i++ )
 	{
 		const ForwardMatVar_t &v = s_ForwardVars[i];
@@ -3693,11 +3711,11 @@ static void UpdateForwardMaterials( float flScale )
 		{
 			const float value = v.response == FORWARD_FIELD ? wall :
 				v.response == FORWARD_BARRIER ? perimeter : screen;
-			if ( v.response == FORWARD_WORLD_SKY_PLATE )
+			if ( v.response == FORWARD_WORLD_SKY_PLATE || v.response == FORWARD_BRUSH_SKY_PLATE )
 			{
-				s_iWorldPlate = active ? i : -1;
-				s_vWorldPlateGain = skyPlate;
-				WriteLightVar( pVar, v, skyPlate );
+				if ( active )
+					s_SplitPlates.AddToTail( i );
+				WriteLightVar( pVar, v, v.response == FORWARD_WORLD_SKY_PLATE ? skyPlate : Vector( 1, 1, 1 ) );
 			}
 			else if ( v.response == FORWARD_SKY_PLATE || v.response == FORWARD_BACKDROP )
 				WriteLightVar( pVar, v, v.response == FORWARD_SKY_PLATE ? skyPlate : backdrop );
