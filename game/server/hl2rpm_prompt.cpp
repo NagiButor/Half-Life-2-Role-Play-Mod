@@ -177,11 +177,15 @@ static void Describe( CBasePlayer *pPlayer, CBaseEntity *pEnt, RPMPrompt_t &p )
 	bool bCorpse = false, bEmpty = false;
 	if ( RPMLoot_DescribeTarget( pEnt, pszName, bCorpse, bEmpty ) )
 	{
-		p.verb = bCorpse ? PV_SEARCH : PV_OPEN;
+		CPropLootContainer *pBox = dynamic_cast<CPropLootContainer *>( pEnt );
+		// Use is unavailable during a stroke. A saved open container
+		// is searchable without a second "open" gesture.
+		if ( pBox && pBox->IsLidBusy() )
+			return;
+		p.verb = ( bCorpse || ( pBox && pBox->IsLidRaised() ) ) ? PV_SEARCH : PV_OPEN;
 		p.name = pszName;
 		if ( bEmpty )
 			p.flags |= 2;
-		CPropLootContainer *pBox = dynamic_cast<CPropLootContainer *>( pEnt );
 		if ( pBox && pBox->IsLootLocked() )
 		{
 			p.flags |= 1;

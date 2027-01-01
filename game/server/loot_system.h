@@ -7,5 +7,7 @@
 class CRagdollProp;
 
 void OpenLootForPlayer(CBasePlayer *pPlayer, CBaseEntity *pLootEnt);
+bool IsCurrentLootTarget(CBasePlayer *player, CBaseEntity *target);
+void ReleaseLootWindow(CBasePlayer *player, CBaseEntity *target, int id);
 
 #endif // LOOT_SYSTEM_H

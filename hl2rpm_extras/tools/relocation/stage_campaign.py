@@ -16,6 +16,7 @@ import tempfile
 import sys
 
 import mess_tin
+import tailor_case
 from build_campaign import MAPS
 from doorways import atlas
 from street_routes import check_crossings
@@ -374,7 +375,8 @@ def compile_pickups(sdk, mod, folder):
     game.mkdir(parents=True)
     (game / "gameinfo.txt").write_text(meridian.mount_game(mod), encoding="utf-8")
     mess_tin.build(folder / "tin", game, sdk / "bin/x64", dict(os.environ, VPROJECT=str(game)))
-    return {Path(rel): game / rel for rel in mess_tin.FILES}
+    tailor_case.build(folder / "case", game, sdk / "bin/x64", dict(os.environ, VPROJECT=str(game)))
+    return {Path(rel): game / rel for rel in (*mess_tin.FILES, *tailor_case.FILES)}
 
 
 def assemble(mod, sdk, stage, story, compiled, lit, out):

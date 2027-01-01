@@ -56,7 +56,9 @@ static CBaseEntity *GetLootTargetForPlayer(CBasePlayer *pPlayer)
 	int idx = pPlayer->entindex();
 	if (idx <= 0 || idx > MAX_PLAYERS)
 		return NULL;
-	return s_LootTargets[idx].Get();
+	CBaseEntity *target = s_LootTargets[idx].Get();
+	CPropLootContainer *box = dynamic_cast<CPropLootContainer *>(target);
+	return box && !box->CanTransfer(pPlayer) ? NULL : target;
 }
 
 static CRagdollProp *AsLootRagdoll(CBaseEntity *pEnt)
@@ -483,6 +485,42 @@ static void RestoreInventoryEntry(CBasePlayer *pPlayer, const InventorySystem::I
 //=============================================================================
 static bool s_bLootTrade[MAX_PLAYERS + 1];
 
+bool IsCurrentLootTarget(CBasePlayer *player, CBaseEntity *target)
+{
+	const int idx = player ? player->entindex() : -1;
+	return idx > 0 && idx <= MAX_PLAYERS && s_LootTargets[idx].Get() == target;
+}
+
+void ReleaseLootWindow(CBasePlayer *player, CBaseEntity *target, int id)
+{
+	if (!IsCurrentLootTarget(player, target))
+		return;
+	const int idx = player->entindex();
+	s_LootTargets[idx] = NULL;
+	s_bLootTrade[idx] = false;
+	if (player->IsConnected())
+	{
+		CSingleUserRecipientFilter user(player);
+		user.MakeReliable();
+		UserMessageBegin(user, "Inventory_Update");
+		WRITE_BYTE(kInventoryUpdate_LootClosed);
+		WRITE_LONG(id);
+		MessageEnd();
+	}
+}
+
+CON_COMMAND_F(loot_lid_leave, "Close the active physical container", FCVAR_GAMEDLL | FCVAR_CLIENTCMD_CAN_EXECUTE)
+{
+	CBasePlayer *player = UTIL_GetCommandClient();
+	const int idx = player ? player->entindex() : -1;
+	if (args.ArgC() != 2 || idx < 1 || idx > MAX_PLAYERS || s_bLootTrade[idx])
+		return;
+	CPropLootContainer *box = dynamic_cast<CPropLootContainer *>(s_LootTargets[idx].Get());
+	if (box)
+		box->CloseWindow(player, atoi(args[1]));
+}
+
+
 static bool IsTrading(CBasePlayer *pPlayer)
 {
 	int idx = pPlayer ? pPlayer->entindex() : 0;
@@ -598,6 +636,43 @@ static void ParseEntry(const char *raw, char *cls, int clsSize, int &bullets, bo
 {
 	bool isWeapon; int c1, c2, ri, rc;
 	ExtractLootEntryFull(raw, cls, clsSize, bullets, hasBullets, isWeapon, c1, c2, ri, rc);
+}
+
+// An optional two-state supply_<item> bodygroup mirrors the inventory:
+// blank first, visible second. Use the same parser as the loot panel.
+// Model visibility never creates inventory, including on a restored save.
+void CPropLootContainer::UpdateSupplies()
+{
+	if (!GetModel())
+		return;
+	const int n = GetNumBodyGroups();
+	for (int i = 0; i < n; ++i)
+	{
+		const char *name = GetBodygroupName(i);
+		if (!name || Q_strnicmp(name, "supply_", 7) || !name[7] || GetBodygroupCount(i) != 2)
+			continue;
+		CUtlVector<CUtlString> items;
+		ParseLootItems(GetLootItems(), items);
+		bool present = false;
+		for (int j = 0; j < items.Count(); ++j)
+		{
+			char cls[256];
+			int count;
+			bool hasCount;
+			ParseEntry(items[j].Get(), cls, sizeof(cls), count, hasCount);
+			if (!Q_stricmp(cls, name + 7))
+			{
+				present = true;
+				break;
+			}
+		}
+		if (GetBodygroup(i) != int(present))
+		{
+			SetBodygroup(i, int(present));
+			if (sv_loot_debug.GetBool())
+				Msg("[lid] %s %s=%d\n", GetDebugName(), name, int(present));
+		}
+	}
 }
 
 // what the player pays for a vendor's entry / gets for his own (-1: the vendor doesn't take it)
@@ -879,7 +954,10 @@ public:
 	{
 		s_flTradeOpenAt = -1.0f;
 		for (int i = 0; i <= MAX_PLAYERS; ++i)
+		{
 			s_bLootTrade[i] = false;
+			s_LootTargets[i] = NULL;
+		}
 	}
 	virtual void FrameUpdatePostEntityThink()
 	{
@@ -1054,8 +1132,11 @@ static void CC_Loot_TakeSlot(const CCommand &args)
 
 void OpenLootForPlayer(CBasePlayer *pPlayer, CBaseEntity *pLootEnt)
 {
-    if (!pPlayer || !pLootEnt)
-        return;
+	if (!pPlayer || !pLootEnt)
+		return;
+	CPropLootContainer *box = dynamic_cast<CPropLootContainer *>(pLootEnt);
+	if (box && !box->CanTransfer(pPlayer))
+		return;
 
 	// HL2RPM: loot lists ("list:<id>") are rolled the first time the loot is opened
 	{
@@ -1099,6 +1180,8 @@ void OpenLootForPlayer(CBasePlayer *pPlayer, CBaseEntity *pLootEnt)
 	WRITE_STRING(displayName ? displayName : "");
 	WRITE_STRING(soundOpen ? soundOpen : "");
 	WRITE_STRING(soundClose ? soundClose : "");
+	if (box && box->WindowId())
+		WRITE_LONG(box->WindowId());
 	MessageEnd();
 
 	for (int i = 0; i < leftItems.Count(); ++i)

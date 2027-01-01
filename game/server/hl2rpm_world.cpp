@@ -4,6 +4,7 @@
 #include "cbase.h"
 #include "hl2rpm_world.h"
 #include "hl2rpm_items.h"
+#include "loot_container.h"
 #include "filesystem.h"
 #include "KeyValues.h"
 #include "utlbuffer.h"
@@ -1393,6 +1394,17 @@ void CRPMWorldSystem::RestoreNewFixtures( CBasePlayer *player, bool retry )
 	{
 		if ( !IsNewFixture( ref ) )
 			continue;
+		// Explicit, origin-preserving upgrades only. Matching a model alone
+		// would also change other boxes or a mapper's copy on the same BSP.
+		const char *oldModel = ref->GetString( "keyvalues/loot_previous_model" );
+		if ( !retry && oldModel[0] && !Q_stricmp( ref->GetString( "type" ), "container" ) )
+		{
+			CBaseEntity *ent = gEntList.FindEntityByName( NULL, ref->GetString( "name" ) );
+			CPropLootContainer *box = dynamic_cast<CPropLootContainer *>( ent );
+			const char *id = box ? box->GetContextValue( "rpmref" ) : NULL;
+			if ( id && !Q_stricmp( id, ref->GetName() ) )
+				box->UpgradeShell( oldModel, ref->GetString( "model" ) );
+		}
 		const CUtlString key = PresenceKey( ref->GetName() );
 		if ( presence->FindKey( key ) )
 			continue;

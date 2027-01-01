@@ -23,6 +23,12 @@ public:
     void SetTrade(bool bTrade, int playerMoney, int vendorMoney, const char *currency, const char *leftPrices, const char *rightPrices);
     void SetItems(const CUtlVector<CUtlString> &leftItems, const CUtlVector<CUtlString> &rightItems);
     void EndLoot();
+    // Lid animations carry world-space sounds. A late inventory refresh
+    // for a dismissed window must not grab the mouse again.
+    bool SetLidWindow(int id);
+    bool HasLid() const { return m_nLidWindow != 0; }
+    bool LeaveLid();
+    void LidClosed(int id);
 
     // HL2RPM (M6): the data for the loot / trade window of the new look (hl2rpm_lootwin.cpp);
     // while it is open this panel stays hidden and counts as visible for everyone else
@@ -114,6 +120,7 @@ private:
     CUtlString m_DisplayName;
     CUtlString m_SoundOpen;
     CUtlString m_SoundClose;
+    int m_nLidWindow, m_nLastLid;
 
     bool m_bTrade;
     int m_nPlayerMoney;

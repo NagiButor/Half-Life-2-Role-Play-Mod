@@ -161,6 +161,18 @@ Hot-reloaded automatically (root key `"LootLists"`):
 2. **`func_loot_container`** (SolidClass brush trigger):
    - Keyvalues: `loot_displayname`, `loot_items`, `loot_sound_open`, `loot_sound_close`, `owner`.
 
+### Animated storage in City 27
+
+The dressmaker's case at the west end of the bench in Terez is the working example. It has one persistent identity, `sq_alterations` (reference 61). A collected receipt stays in the player's inventory or wherever the player left it. Returning to the Square does not refill the case.
+
+* Author a non-looping `loot_open` and `loot_close` on the same `prop_loot_container`. Frame zero is the previous pose's end. Keep the tray as the solid base. Leave clearance behind the hinge and above the open lid. Give each clasp enough time to move clear before lifting the lid.
+* Put the sounds on the model's animation events. West Parcels uses event 1004 at release and on re-engagement. Both VGUI windows suppress their generic sounds while viewing an animated prop.
+* A two-choice body group called `supply_<item_id>` can show a physical item. Choice 0 is blank and 1 contains its mesh. The inventory controls visibility. Removing or replacing `c27_alterations` changes the little numbered counterfoil in the left compartment.
+* To upgrade a **world-layer** placement already in a save, preserve its ID, name and origin, mark it `add_to_saves` and set `keyvalues/loot_previous_model` to its former exact model. The server changes only that placement's shell. Ownership, items, lock and restock time survive. Brush volumes and ordinary rigid props retain their previous behavior.
+* Use the campaign build to generate the assets. The Blender source is [case_work.py](../hl2rpm_extras/tools/relocation/case_work.py). [tailor_case.py](../hl2rpm_extras/tools/relocation/tailor_case.py) writes the skin, skeleton, sequences, collision and LOD settings. Save the workshop folder to edit the generated `.blend`, SMDs and QC.
+
+**Playtest** the lid while standing and crouched. Open with Use, take the counterfoil, put it back and close. Check that the prompt disappears during each stroke. Save partway through and while open, reload and look inside before pressing Use. An interrupted stroke settles to its destination. A raised lid can be searched immediately. Each inspection needs a fresh server session. Walk out of reach, lock the box or close the window and check that a late transfer cannot move anything. Repeat after a change of district. Use `sv_loot_debug 1` in a private development run to follow pose, window and item changes.
+
 ### Corpse Looting
 Set `loot_items` and `loot_displayname` on any Hammer NPC (`base_vizzys.fgd`) or inside `"keyvalues"` in `scripts/npcs/<npc>.txt`. On death, both automatically transfer to the spawned ragdoll (`prop_ragdoll`), which the player can search with **`E`**. Pre-placed static `prop_ragdoll` corpses support the same two keys.
 

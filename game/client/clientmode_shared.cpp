@@ -301,6 +301,7 @@ static CUtlString s_PendingLootDisplayName;
 static CUtlString s_PendingLootSoundOpen;
 static CUtlString s_PendingLootSoundClose;
 static bool s_bIgnoreLootUpdate = false;
+static int s_nPendingLid = 0;
 static bool s_bPendingTrade = false;
 static int s_nPendingTradeMoney[2];
 static CUtlString s_PendingTradeCurrency, s_PendingTradeLeft, s_PendingTradeRight;
@@ -363,6 +364,7 @@ static void __MsgFunc_Inventory_Update( bf_read &msg )
 			s_PendingLootDisplayName = displayName;
 			s_PendingLootSoundOpen = soundOpen;
 			s_PendingLootSoundClose = soundClose;
+			s_nPendingLid = msg.GetNumBitsLeft() >= 32 ? msg.ReadLong() : 0;
 			s_bPendingTrade = false;
 
 			s_bIgnoreLootUpdate = false;
@@ -401,12 +403,22 @@ static void __MsgFunc_Inventory_Update( bf_read &msg )
 				s_PendingLootRightItems.AddToTail( CUtlString( item ) );
 			break;
 		}
+		case kInventoryUpdate_LootClosed:
+		{
+			const int id = msg.ReadLong();
+			CVGuiLootPanel *panel = GetGlobalLootPanel();
+			if ( panel )
+				panel->LidClosed( id );
+			break;
+		}
 		case kInventoryUpdate_LootEnd:
 		{
+			if ( s_bIgnoreLootUpdate && s_nPendingLid )
+				engine->ServerCmd( CFmtStr( "loot_lid_leave %d\n", s_nPendingLid ) );
 			if ( !s_bIgnoreLootUpdate )
 			{
 				CVGuiLootPanel *panel = GetGlobalLootPanel();
-				if ( panel )
+				if ( panel && panel->SetLidWindow( s_nPendingLid ) )
 				{
 					panel->SetTrade( s_bPendingTrade, s_nPendingTradeMoney[0], s_nPendingTradeMoney[1], s_PendingTradeCurrency.Get(),
 						s_PendingTradeLeft.Get(), s_PendingTradeRight.Get() );
@@ -629,7 +641,12 @@ bool ClientModeShared::CreateMove( float flInputSampleTime, CUserCmd *cmd )
 		cmd->forwardmove = 0.0f;
 		cmd->sidemove = 0.0f;
 		cmd->upmove = 0.0f;
-		cmd->buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_DUCK | IN_SPEED );
+		cmd->buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP | IN_SPEED
+			| IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE );
+		// Both loot windows capture the keyboard. Don't stand up over
+		// cover when a popup takes focus or the player releases Ctrl.
+		if ( pPlayer->GetFlags() & FL_DUCKING )
+			cmd->buttons |= IN_DUCK;
 	}
 
 	return bRet;

@@ -1,5 +1,6 @@
 #include "cbase.h"
 #include "vgui_lootpanel.h"
+#include "tier1/fmtstr.h"
 #include "vgui_inventorypanel.h"
 #include <vgui_controls/Panel.h>
 #include <vgui/IInput.h>
@@ -470,6 +471,7 @@ CVGuiLootPanel::CVGuiLootPanel(Panel *parent) : BaseClass(parent, "LootPanel")
     m_DisplayName = "";
     m_SoundOpen = "";
     m_SoundClose = "";
+    m_nLidWindow = m_nLastLid = 0;
     m_bTrade = false;
     m_nPlayerMoney = m_nVendorMoney = 0;
 
@@ -563,7 +565,7 @@ void CVGuiLootPanel::BeginLoot()
     vgui::ivgui()->AddTickSignal(GetVPanel());
     InvalidateLayout(true); Repaint();
     DebugAuto("BeginLoot");
-    if (!wasVisible)
+    if (!wasVisible && !HasLid())
     {
         const char *snd = m_SoundOpen.Get()[0] ? m_SoundOpen.Get() : "npc\\combine_soldier\\zipline_hitground2.wav";
         PlayLocalUISound(snd, CHAN_LOOT_PANEL, 0.25f);
@@ -1488,6 +1490,39 @@ void CVGuiLootPanel::SetItems(const CUtlVector<CUtlString> &leftItems, const CUt
     BeginLoot();
 }
 
+bool CVGuiLootPanel::SetLidWindow(int id)
+{
+    if (id && id == m_nLastLid)
+        return false;
+    m_nLidWindow = id;
+    return true;
+}
+
+bool CVGuiLootPanel::LeaveLid()
+{
+    if (!m_nLidWindow)
+        return false;
+    if (m_nLidWindow > 0)
+    {
+        m_nLastLid = m_nLidWindow;
+        if (engine->IsInGame())
+            engine->ServerCmd(CFmtStr("loot_lid_leave %d\n", m_nLidWindow));
+    }
+    m_nLidWindow = 0;
+    return true;
+}
+
+void CVGuiLootPanel::LidClosed(int id)
+{
+    if (id == m_nLastLid)
+        m_nLastLid = 0;
+    if (id > 0 && id == m_nLidWindow)
+    {
+        m_nLidWindow = -1; // Server already released it. No echo or UI sound.
+        EndLoot();
+    }
+}
+
 void CVGuiLootPanel::EndLoot()
 {
     if (RPMLoot_IsOpen())
@@ -1505,7 +1540,7 @@ void CVGuiLootPanel::EndLoot()
     engine->ClientCmd_Unrestricted("gameui_allowescapetoshow\n");
     SetKeyBoardInputEnabled(false);
     SetMouseInputEnabled(false);
-    if (wasVisible)
+    if (!LeaveLid() && wasVisible)
     {
         const char *snd = m_SoundClose.Get()[0] ? m_SoundClose.Get() : "npc\\combine_soldier\\zipline_hitground1.wav";
         PlayLocalUISound(snd, CHAN_LOOT_PANEL, 0.25f);

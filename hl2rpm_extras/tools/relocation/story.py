@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "dialog_editor"))
 from dlgedit import model, rpgchar, rpgdata
 from dlgedit.worlddata import Faction, MapLayer, Package, Ref
+import tailor_case
 
 STATION = "c27_station"
 LUGGAGE = "c27_luggage"
@@ -768,9 +769,11 @@ def loose_page(p, in_hand):
                            "Leave the names with the old letters."),
                    weight=0., value=0, model="models/props_c17/paper01.mdl"))
     # At the western end of the bench beside the tree guard, outside
-    # the footpath. A physical container, no owner and no restock timer.
+    # the footpath. Keep the same reference and the original shell name
+    # for saves that already hold a partly emptied, unowned case.
     place(p, SQUARE, 61, "container", (-477, -772, -33.4), -7, name="sq_alterations", add_to_saves=True,
-          model="models/props_c17/briefcase001a.mdl", display_name=en("Dressmaker's case"),
+          model=tailor_case.ROOT+".mdl", display_name=en("Dressmaker's case"),
+          keyvalues={"loot_previous_model": tailor_case.PREVIOUS},
           loot_items=[[PIN, 2], [COUNTERFOIL, 1]])
     at = dict(where=SQUARE, target="sq_letter_boxes")
     event(p, "sq_lip", "use", journal("Old brass boxes. The lip is worn sharp along one edge."),

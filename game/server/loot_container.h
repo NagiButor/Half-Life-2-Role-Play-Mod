@@ -67,16 +67,40 @@ public:
 	void Use(CBaseEntity *pActivator, CBaseEntity *pCaller, USE_TYPE useType, float value);
 
 	const char *GetLootItems() const { return STRING(m_strLootItems); }
-	void SetLootItems(const char *items) { m_strLootItems = (items && items[0]) ? AllocPooledString(items) : NULL_STRING; }
+	void SetLootItems(const char *items);
 	const char *GetLootDisplayName() const;
 	const char *GetLootSoundOpen() const { return STRING(m_strLootSoundOpen); }
 	const char *GetLootSoundClose() const { return STRING(m_strLootSoundClose); }
 	const char *GetLootOwner() const { return STRING(m_strLootOwner); }
 
+	// Optional loot_open/loot_close sequences are a contract with the model.
+	// Only the pose and the items are saved. A VGUI session belongs to one
+	// live player and cannot survive a map change or a reload.
+	void OnRestore() OVERRIDE;
+	void UpdateOnRemove() OVERRIDE;
+	void UpgradeShell(const char *oldModel, const char *newModel);
+	bool CanTransfer(CBasePlayer *player);
+	bool IsLidRaised() const { return m_iLid == LID_RAISED; }
+	bool IsLidBusy() const { return m_iLid == LID_OPENING || m_iLid == LID_CLOSING || m_iWindow != 0; }
+	int WindowId() const { return m_iWindow; }
+	void CloseWindow(CBasePlayer *player, int id);
+
 	void InputLock(inputdata_t &inputdata);
 	void InputUnlock(inputdata_t &inputdata);
 
 private:
+	enum LidState { LID_SHUT, LID_OPENING, LID_RAISED, LID_CLOSING };
+	int m_iLid;
+	int m_iWindow;
+	CHandle<CBasePlayer> m_hReader;
+	bool UsesLid();
+	bool WithinReach(CBasePlayer *player) const;
+	void LidThink();
+	void UpdateSupplies();
+	void ShutLid();
+	void ShowContents(CBasePlayer *player);
+	void ReleaseWindow();
+
 	string_t m_strLootItems;
 	string_t m_strLootDisplayName;
 	string_t m_strLootSoundOpen;

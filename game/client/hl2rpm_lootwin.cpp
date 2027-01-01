@@ -89,7 +89,8 @@ public:
 			m_iSel[0] = m_iSel[1] = 0;
 			m_iScroll[0] = m_iScroll[1] = 0;
 			const char *snd = pData->GetSoundOpen();
-			surface()->PlaySound( snd[0] ? snd : "npc/combine_soldier/zipline_hitground2.wav" );
+			if ( !pData->HasLid() )
+				surface()->PlaySound( snd[0] ? snd : "npc/combine_soldier/zipline_hitground2.wav" );
 		}
 		BuildRows();
 		// the side that was emptied: go to the other one
@@ -106,7 +107,8 @@ public:
 		SetMouseInputEnabled( false );
 		engine->ClientCmd_Unrestricted( "gameui_allowescapetoshow\n" );
 		const char *snd = m_pData ? m_pData->GetSoundClose() : "";
-		surface()->PlaySound( snd[0] ? snd : "npc/combine_soldier/zipline_hitground1.wav" );
+		if ( !m_pData || !m_pData->LeaveLid() )
+			surface()->PlaySound( snd[0] ? snd : "npc/combine_soldier/zipline_hitground1.wav" );
 	}
 
 	//---------------------------------------------------------------------
