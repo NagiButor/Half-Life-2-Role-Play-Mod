@@ -146,6 +146,11 @@ def next_of_kin(p):
           where=STATION, needs=[*pending(), yes("away"), yes("named"), at(ESZTER, "shelter")])
     passenger(p)
     representative(p)
+    # These two placements postdate the shipped station. RestoreNewResidents
+    # uses the durable identity to add a missing resident once, respecting
+    # wounded actors, recorded deaths and saves inside a spawn hull.
+    for resident in (ESZTER, HAVAS):
+        p.npc(resident).actor.shared_vitals = True
 
 
 def passenger(p):

@@ -72,6 +72,12 @@ class NextOfKin(CampaignCase):
         self.assertIn("kin_done", self.s.flags)
         self.assertNotIn("gw_listed", self.s.flags)
 
+    def test_station_upgrade_has_one_placement_per_new_resident(self):
+        refs = self.p.maps[west.STATION].refs
+        for who in (ESZTER, HAVAS):
+            self.assertTrue(self.npcs[who].actor.shared_vitals)
+            self.assertEqual(sum(r.type == "npc" and r.npc == who for r in refs), 1)
+
     def test_confession_closes_trade_only_when_lev_learns(self):
         self.detained()
         n = self.s.items.get(west.STUB, 0)

@@ -13,8 +13,9 @@ and the pumps at Canal Nine. [Between Blows](between-blows.md) runs
 from the road back to Stair C. [One per Address](one-per-address.md)
 follows an unregistered household and the water cart across the bridge.
 [Seam Allowance](seam-allowance.md) links the two menders on Stair C
-to the housing register. The export has 31 actors, 15 quests and
-464 English dialogue scenes.
+to the housing register. [Next of Kin](next-of-kin.md) follows a seized
+suitcase from the platform to a choice at Lev's kiosk. The export has
+33 actors, 16 quests and 504 English dialogue scenes.
 
 ## Local build
 
