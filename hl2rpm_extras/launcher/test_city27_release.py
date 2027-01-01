@@ -85,6 +85,53 @@ class Campaign(unittest.TestCase):
         self.assertEqual({p.relative_to(self.mod).as_posix(): p.read_bytes()
                           for p in self.mod.rglob("*") if p.is_file()}, self.original)
 
+    def add_tiles(self):
+        name = "materials/pbr/tile/tilefloor010d_mrao.vtf"
+        self.original[name] = b"previous"
+        put(self.mod / name, self.original[name])
+        put(self.stage / name, b"candidate")
+        before = city.deploy.digest(self.mod / name)
+        put(self.stage / city.TILE_POLICY, f"{before}  {name}\n".encode("ascii"))
+        # Sign only the extra preview assets. The fixture includes local
+        # controls and a temporary save created after initial staging.
+        extra = "".join(f"{city.deploy.digest(self.stage / k)}  hl2rpm/{k}\n"
+                        for k in (name, city.TILE_POLICY))
+        self.manifest.write_bytes(self.manifest.read_bytes() + extra.encode("ascii"))
+        self.sha = city.deploy.digest(self.manifest)
+        return name
+
+    def test_existing_converter_tiles_roundtrip(self):
+        name = self.add_tiles()
+        self.install()
+        self.assertEqual((self.mod / name).read_bytes(), b"candidate")
+        self.assertFalse((self.mod / city.TILE_POLICY).exists())
+        city.release(self.package, self.sha, self.mod)
+        self.assertFalse(city.release(self.package, self.sha, self.mod, self.backup.parent / "second", True))
+        self.restore()
+        self.assert_original()
+
+    def test_floor_edit_after_staging_prevents_install(self):
+        name = self.add_tiles()
+        put(self.mod / name, b"artist edit")
+        self.original[name] = b"artist edit"
+        with self.assertRaisesRegex(ValueError, "Installed material changed"):
+            self.install()
+        self.assertFalse(self.backup.exists())
+        self.assert_original()
+
+    def test_no_unmanaged_pbr_replacement(self):
+        name = self.add_tiles()
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            city.previous_tiles(self.stage, {name: city.deploy.digest(self.stage / name)})
+        put(self.stage / city.TILE_POLICY, b"")
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            self.install()
+        for bad in ("materials/pbr/tile/tilewall010d_mrao.vtf", "materials/pbr/tile/tilefloor010d_nm.vtf",
+                    "materials/pbr/tile/tilefloor010d_mrao.vmt", city.TILE_POLICY):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                city.asset(self.mod, bad)
+        self.assert_original()
+
     def test_roundtrip(self):
         self.install(False)
         self.assertFalse(self.backup.exists())

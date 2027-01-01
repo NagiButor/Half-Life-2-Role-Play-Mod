@@ -289,6 +289,41 @@ class PlaythroughTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview_profile(base + b"r_weather_puddle_planar 0\n", ["deferred"])
 
+    def test_floor_upgrade_requires_exact_generated_predecessor(self):
+        import numpy as np
+        import pbr_convert as pbr
+        from stage_campaign import stage_floor_tiles
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = root / "mod"
+            tiles = Path("materials/pbr/tile")
+            (mod / tiles).mkdir(parents=True)
+            source = mod / "materials/tile"
+            source.mkdir()
+            old = tiles / "tilefloor010d_mrao.vtf"
+            custom = tiles / "tilefloor012a_mrao.vtf"
+            rgba = np.full((64, 64, 4), [112, 127, 141, 255], np.uint8)
+            rgba[::8, :, :3] = 48
+            for k in ("tilefloor010d", "tilefloor012a"):
+                pbr.write_vtf(source / (k + ".vtf"), rgba)
+            decoded = pbr.decode_vtf_bytes((source / "tilefloor010d.vtf").read_bytes())[0]
+            original = pbr.delight_and_generate_pbr(decoded, "tile/tilewall010d")[1]
+            pbr.write_vtf(mod / old, original, is_srgb=False)
+            (mod / custom).write_bytes(b"hand painted")
+            before = (mod / old).read_bytes()
+            with patch("stage_campaign.GameFS", sources=[]):
+                updated = stage_floor_tiles(mod, root / "sdk", root / "new")
+                self.assertEqual((mod / old).read_bytes(), before)
+                self.assertEqual((mod / custom).read_bytes(), b"hand painted")
+                self.assertEqual(set(updated), {old, tiles / "managed.sha256"})
+                second = updated[old].read_bytes()
+                self.assertNotEqual(second, before)
+                (mod / old).write_bytes(second)
+                repeated = stage_floor_tiles(mod, root / "sdk", root / "repeat")
+                self.assertEqual({k: f.read_bytes() for k, f in updated.items()},
+                                 {k: f.read_bytes() for k, f in repeated.items()})
+
     def test_keep_previous_save_tree(self):
         with tempfile.TemporaryDirectory() as root:
             folder = Path(root)

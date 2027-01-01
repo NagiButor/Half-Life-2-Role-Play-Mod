@@ -536,9 +536,12 @@ def classify_category(mat_name):
     return ("prop_default" if is_model else "concrete"), is_model
 
 
-def delight_and_generate_pbr(rgba_u8, mat_name, delit_override=None):
+def delight_and_generate_pbr(rgba_u8, mat_name, delit_override=None, *, legacy_floor=False):
     """Category-aware PBR synthesizer -> (delit_rgba_u8, mrao_rgba_u8, normal_rgba_u8)."""
     cat, is_model = classify_category(mat_name)
+    # Reproduce the previous generator when checking a locally installed map.
+    if legacy_floor and cat == "floor_tile":
+        cat = "tile"
     wrap = not is_model
 
     h, w = rgba_u8.shape[:2]

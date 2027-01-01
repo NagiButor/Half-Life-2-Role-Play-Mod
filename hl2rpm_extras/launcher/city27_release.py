@@ -34,6 +34,8 @@ REQUIRED = {
     *(f"sound/hl2rpm/ui/{name}.wav" for name in ("area_discovered", "quest_completed_or_good_karma",
                                                  "quest_started", "relations_ruined_or_bad_karma")),
 }
+FLOOR_TILE = re.compile(r"materials/pbr/tile/tilefloor[0-9]{3}[a-z]?_mrao\.vtf")
+TILE_POLICY = "materials/pbr/tile/managed.sha256"
 ASSET = re.compile(
     r"shaders/fxc/[A-Za-z0-9_]+\.vcs|maps/c27_\w+\.bsp|maps/fpgi/c27_\w+\.fpgi|maps/graphs/c27_\w+\.ain|"
     r"materials/maps/c27_\w+/fplus_tod/c-?\d+_-?\d+_-?\d+_t[0-4]\.vtf|"
@@ -63,7 +65,7 @@ def regular(root: Path, name: str) -> Path:
 
 
 def asset(root: Path, name: str) -> Path:
-    if name not in REQUIRED and not ASSET.fullmatch(name):
+    if name not in REQUIRED and not ASSET.fullmatch(name) and not FLOOR_TILE.fullmatch(name):
         raise ValueError(f"Not a deployable City 27 asset: {name!r}")
     return regular(root, name)
 
@@ -89,7 +91,7 @@ def read_package(package: Path, expected: str) -> dict[str, str]:
             raise ValueError(f"Malformed or duplicate manifest entry: {line!r}")
         sha, name = match.groups()
         seen.add(name.lower())
-        if name not in KEEP:
+        if name not in KEEP and name != TILE_POLICY:
             asset(package / "hl2rpm", name)
         files[name] = sha
     required = REQUIRED | KEEP | shaders() | {f"maps/c27_{n}.bsp" for n in DISTRICTS}
@@ -97,6 +99,27 @@ def read_package(package: Path, expected: str) -> dict[str, str]:
     if missing:
         raise ValueError("Incomplete campaign: " + ", ".join(sorted(missing)[:10]))
     return files
+
+
+def previous_tiles(stage: Path, files: dict[str, str]) -> dict[str, str]:
+    """The test manifest authenticates this list, but it is not game content."""
+    names = {name for name in files if FLOOR_TILE.fullmatch(name)}
+    if not names and TILE_POLICY not in files:
+        return {}
+    if not names or TILE_POLICY not in files:
+        raise ValueError("Missing floor texture or predecessor list")
+    raw = regular(stage, TILE_POLICY).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != files[TILE_POLICY]:
+        raise ValueError("Floor texture predecessor list changed")
+    previous = {}
+    for line in raw.decode("ascii").splitlines():
+        digest, _, name = line.partition("  ")
+        if name not in names or name in previous or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid floor texture predecessor")
+        previous[name] = digest
+    if names != previous.keys():
+        raise ValueError("Incomplete floor texture predecessor list")
+    return previous
 
 
 def check_content(stage: Path, files: dict[str, str]):
@@ -189,7 +212,8 @@ def release(package: Path, expected: str, mod: Path, backup: Path | None = None,
     stage = package / "hl2rpm"
     check_mounts(stage, mod, files)
     check_content(stage, files)
-    runtime = {k: v for k, v in files.items() if k not in KEEP}
+    previous = previous_tiles(stage, files)
+    runtime = {k: v for k, v in files.items() if k not in KEEP and k != TILE_POLICY}
     if backup is None:
         if apply:
             raise ValueError("Missing backup directory")
@@ -212,7 +236,7 @@ def release(package: Path, expected: str, mod: Path, backup: Path | None = None,
     # again during the transaction, with automatic guarded rollback on failure.
     for name in ("cfg/valve.rc", "cfg/chapter1.cfg"):
         runtime[name] = runtime.pop(name)
-    return deploy.install_manifest(stage, mod, backup, runtime, apply, path=asset,
+    return deploy.install_manifest(stage, mod, backup, runtime, apply, path=asset, previous=previous,
                                    post_check=lambda: check_mounts(stage, mod, files))
 
 

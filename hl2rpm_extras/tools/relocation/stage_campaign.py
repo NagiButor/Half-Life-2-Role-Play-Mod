@@ -256,6 +256,56 @@ def preview_profile(contents, renderers):
     return updated
 
 
+def stage_floor_tiles(mod, sdk, folder):
+    """Refresh only existing converter output. Never infer ownership from a filename.
+
+    Rebuild the old roughness from the same local source and with the same
+    compressor. A different source texture, custom pack or hand edit must
+    survive publication. Bind the expected predecessor to the preview so
+    a later edit in the live mod also prevents replacement.
+    """
+    directory = Path("materials/pbr/tile")
+    targets = sorted(p for p in (mod / directory).glob("tilefloor*_mrao.vtf")
+                     if re.fullmatch(r"tilefloor\d{3}[a-z]?_mrao\.vtf", p.name, re.ASCII))
+    if not targets:
+        return {}
+    import pbr_convert as pbr
+    assets = pbr.AssetSource(str(mod), "", str(sdk.parent))
+    fs = GameFS(mod, sdk)
+    files, previous = {}, []
+    folder.mkdir(parents=True)
+    try:
+        for installed in targets:
+            stem = installed.stem.removesuffix("_mrao")
+            texture = f"tile/{stem}"
+            original = pbr.find_source_vtf_bytes(texture, assets)[0] or fs.read(f"materials/{texture}.vtf")
+            if not original:
+                print(f"Preserving {installed.name}, no local source")
+                continue
+            rgba = pbr.decode_vtf_bytes(original, 1024)[0]
+            expected = folder / ("previous_" + installed.name)
+            updated = folder / installed.name
+            for old, path in ((True, expected), (False, updated)):
+                packed = pbr.delight_and_generate_pbr(rgba, texture, legacy_floor=old)[1]
+                pbr.write_vtf(path, packed, is_srgb=False, with_alpha=False)
+            digest = sha(expected.read_bytes())
+            if sha(installed.read_bytes()) not in (digest, sha(updated.read_bytes())):
+                print(f"Preserving custom floor texture {installed.name}")
+                continue
+            key = directory / installed.name
+            previous.append(f"{digest}  {key.as_posix()}\n")
+            files[key] = updated
+    finally:
+        for kind, source in fs.sources:
+            if kind == "vpk":
+                source.close()
+    if previous:
+        policy = folder / "managed.sha256"
+        policy.write_text("".join(previous), encoding="ascii", newline="\n")
+        files[directory / policy.name] = policy
+    return files
+
+
 def stage_dialogue(files, folder):
     """Give mixed takes stable names until their actual data changes.
 
@@ -332,6 +382,7 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         files.update(compile_pickups(sdk, mod, Path(tmp)/"objects"))
+        files.update(stage_floor_tiles(mod, sdk, Path(tmp) / "tiles"))
         files = stage_dialogue(files, Path(tmp) / "voices")
         candidate = Path(tmp) / "preview"
         game = candidate / "hl2rpm"

@@ -106,7 +106,7 @@ def install(stage: Path, mod: Path, backup: Path, apply=False):
 
 
 def install_manifest(stage: Path, mod: Path, backup: Path, files: dict, apply=False,
-                     *, path=safe_path, post_check=None):
+                     *, path=safe_path, post_check=None, previous=None):
     """Commit a validated runtime file set. Keep the same path policy on rollback."""
     validate_game(mod)
     if (backup.exists() or backup.is_relative_to(mod) or backup.is_relative_to(stage)
@@ -124,6 +124,8 @@ def install_manifest(stage: Path, mod: Path, backup: Path, files: dict, apply=Fa
             check64(src)
         before = fingerprint(dst)
         if before != new:
+            if previous is not None and name in previous and before != previous[name]:
+                raise ValueError(f"Installed material changed since staging: {name}")
             changes[name] = dict(old=before, new=new)
     adds = sum(item["old"] is None for item in changes.values())
     print(f"{len(files)} files verified, {len(changes)-adds} updates, {adds} additions")
