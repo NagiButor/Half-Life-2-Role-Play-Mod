@@ -357,8 +357,12 @@ def passenger(p):
         return choice("Here. Give them my half as well. I'll find my own way out.", 12,
                       needs=[carrying(SLIP), is_set("ws_settled", False)],
                       apply=[take(SLIP), flag("ws_given"), reputation(RESIDENTS, 2)])
+    # Face disembarking passengers from the hall side of the aisle. The
+    # east railing ends at y=2. Leave enough room to turn for the benches,
+    # even while the woman from the other platform crosses to baggage.
+    waiting = (-225, -121, 4)
     actor(p, MIRA, "Mira", RESIDENTS, "humans/group01/female_04",
-          [(STATION, 10, (-218, -68, 4), 143, [is_set("sq_passed", False), is_set("sq_arrived", False)]),
+          [(STATION, 10, waiting, 129, [is_set("sq_passed", False), is_set("sq_arrived", False)]),
            (SQUARE, 10, (35, 1004, 4), -90, [{**reached, "or": True}, is_set("sq_arrived"),
                                             is_set("sq_lost", False)])], [
               duty("m_paper", "Look for Lev by the customer rail", at=(-505, -193, -38), yaw=46, needs=[outside]),
@@ -373,7 +377,7 @@ def passenger(p):
                    needs=[is_set("ws_reported")]),
               duty("m_return", "Wait for the return train", at=(-461, 319, 4), yaw=-14,
                    needs=[is_set("ws_mira_held")]),
-              duty("m_train", "Check the next passenger", yaw=143),
+              duty("m_train", "Check the next passenger", at=waiting, yaw=129),
           ], [
               line(0, "Hey, can I see the number on your slip? Six one seven? I thought so. Look at mine.",
                    choice("Suppose I go first?", 10, needs=[carrying(SLIP), is_set("ws_settled", False)]),
