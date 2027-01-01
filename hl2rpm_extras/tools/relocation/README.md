@@ -223,6 +223,25 @@ Retest a save in a disposable copy of the save directory. Record the game
 map, mounted search paths and renderer. Recheck hashes after quitting.
 An isolated benchmark alone cannot prove which build Steam uses.
 
+A read-only check records the paths of the three loaded DLLs, hashes
+their files and checks their timestamps against the start of the process.
+Run the first command in the main menu. Keep `$menu` in the same shell.
+Run the second check after New Game has loaded West Station.
+
+```powershell
+$probe = 'hl2rpm_extras/launcher/city27_running.py'
+$menu = python $probe @build | ConvertFrom-Json
+if ($LASTEXITCODE -or !$menu.pid) { throw 'Menu check failed' }
+
+python $probe @build --pid $menu.pid --expect-map c27_station
+if ($LASTEXITCODE) { throw 'Station check failed' }
+```
+
+The map check reads the latest level sign-on in `demoheader.tmp` and
+hashes the installed BSP. Repeat with `c27_square` on the street. A sign-on
+can survive a disconnect. Confirm the scene in the game and check the
+search paths separately. Keep the JSON local as it contains install paths.
+
 To undo, run `python $release restore --mod $mod --backup $rollback` and
 inspect the proposed change count before adding `--apply`. Restore refuses
 to overwrite subsequently edited assets. Retain the rollback directories
