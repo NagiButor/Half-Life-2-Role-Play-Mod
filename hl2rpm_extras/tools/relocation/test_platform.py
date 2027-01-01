@@ -59,8 +59,10 @@ class Gallery(unittest.TestCase):
         self.assertEqual((v, w), (y, z))
         self.assertGreater(u-x, 1.96)  # finished board
         self.assertLess(u-x, 3.28)  # spring
-        # Actual standing position in front of the desk, under the use limit.
-        self.assertLess(((u+898)**2 + (v+379)**2 + (w-266)**2)**.5, 80)
+        # Walking west at y=-375 stops the standing hull against the desk.
+        # Use the measured eye position, outside the collision mesh.
+        eye = (-894.625, -375, 266.03125)
+        self.assertLess(sum((a-b)**2 for a, b in zip((u, v, w), eye)), 80**2)
 
     def test_radiator_tails_share_the_body_and_fade(self):
         stoves = sorted(fittings(self.m, "furnitureradiator001a"), key=point)
