@@ -11,18 +11,36 @@
 #include "shaderlib/cshader.h"
 class hl2rpm_dof_ps30_Static_Index
 {
+	unsigned int m_nPASS : 3;
+#ifdef _DEBUG
+	bool m_bPASS : 1;
+#endif	// _DEBUG
 public:
+	void SetPASS( int i )
+	{
+		Assert( i >= 0 && i <= 3 );
+		m_nPASS = i;
+#ifdef _DEBUG
+		m_bPASS = true;
+#endif	// _DEBUG
+	}
+
 	hl2rpm_dof_ps30_Static_Index( IShaderShadow* pShaderShadow, IMaterialVar** params )
 	{
+		m_nPASS = 0;
+#ifdef _DEBUG
+		m_bPASS = false;
+#endif	// _DEBUG
 	}
 
 	int GetIndex() const
 	{
-		return 0;
+		Assert( m_bPASS );
+		return ( 1 * m_nPASS ) + 0;
 	}
 };
 
-#define shaderStaticTest_hl2rpm_dof_ps30 1
+#define shaderStaticTest_hl2rpm_dof_ps30 psh_forgot_to_set_static_PASS
 
 
 class hl2rpm_dof_ps30_Dynamic_Index

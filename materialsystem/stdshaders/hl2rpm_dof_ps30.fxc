@@ -1,124 +1,135 @@
 //========= HL2RPM ============================================================//
 //
-// Flicker-free Linear FP16 HDR Bokeh Depth of Field (deferred_postfx.cpp):
-//   - Thin-lens Circle of Confusion: coc = C * ( 1 / focus - 1 / depth ) px
-//   - 22-tap 2-ring concentric bokeh disk (6 inner + 16 outer) with static
-//     spatial IGN rotation (ZERO temporal shimmer without TAA!)
-//   - Linear FP16 HDR energy-preserving bokeh weighting: out-of-focus bright
-//     lamps/highlights form crisp circular bokeh orbs instead of dull grey blobs
-//   - Foreground protection: a tap contributes only if its own CoC reaches here
+// Foreground-preserving, post-reconstruction depth of field.
+//   0: direct gather for LDR, view subrects, debug and missing scratch targets
+//   1: linear radiance and coverage at half the internal scene resolution
+//   2: filled aperture in the same grid
+//   3: composite at display resolution, guided by the current depth footprint
 //
 //=============================================================================//
+
+// STATIC: "PASS" "0..3"
 
 #include "common_ps_fxc.h"
 #include "hl2rpm_post_common.h"
 
-sampler sFrame				: register( s0 );	// linear FP16 HDR frame (or fallback LDR)
-sampler sDepth				: register( s1 );	// G-buffer linear depth
+sampler sFrame : register( s0 );
+sampler sDepth : register( s1 );
+#if PASS == 3
+sampler sDisk : register( s2 );
+#endif
 
-const float4 g_vecTexel		: register( c0 );	// xy 1 / texture size, zw texture size
-const float4 g_vecDoF		: register( c1 );	// x circle scale C (px * units), y 1 / focus distance, z max radius (px), w debug
-const float4 g_vecDoF2		: register( c2 );	// x unused (static spatial IGN), y 1 = linear FP16 HDR input
+const float4 g_frame    : register( c0 ); // xy display texel, zw display dimensions
+const float4 g_lens     : register( c1 ); // scale, 1 / focus, max radius in display pixels, debug
+const float4 g_raster   : register( c2 ); // xy depth texel, zw display -> jittered depth offset (UV)
+const float4 g_reduced  : register( c3 ); // xy reduced texel, z HDR, w reciprocal far radius
 
 struct PS_INPUT
 {
-	float2 vTexCoord			: TEXCOORD0;
-	float3 vecWorldRay			: TEXCOORD1;
-	float2 vScreenPos			: VPOS;
+	float2 vTexCoord : TEXCOORD0;
 };
 
-// 22-tap concentric 2-ring bokeh kernel (6 inner at r = 0.45, 16 outer at r = 0.92):
-// xy = offset on unit disk, z = normalized radius
-#define DOF_TAPS 22
-static const float3 g_dofDisk[DOF_TAPS] =
+float Radius( float2 depthUV )
 {
-	// Inner ring (6 taps, r = 0.45)
-	float3( +0.450000f, +0.000000f, 0.45f ),
-	float3( +0.225000f, +0.389711f, 0.45f ),
-	float3( -0.225000f, +0.389711f, 0.45f ),
-	float3( -0.450000f, +0.000000f, 0.45f ),
-	float3( -0.225000f, -0.389711f, 0.45f ),
-	float3( +0.225000f, -0.389711f, 0.45f ),
-	// Outer ring (16 taps, r = 0.92, offset by 11.25 deg)
-	float3( +0.902323f, +0.179483f, 0.92f ),
-	float3( +0.764952f, +0.511125f, 0.92f ),
-	float3( +0.511125f, +0.764952f, 0.92f ),
-	float3( +0.179483f, +0.902323f, 0.92f ),
-	float3( -0.179483f, +0.902323f, 0.92f ),
-	float3( -0.511125f, +0.764952f, 0.92f ),
-	float3( -0.764952f, +0.511125f, 0.92f ),
-	float3( -0.902323f, +0.179483f, 0.92f ),
-	float3( -0.902323f, -0.179483f, 0.92f ),
-	float3( -0.764952f, -0.511125f, 0.92f ),
-	float3( -0.511125f, -0.764952f, 0.92f ),
-	float3( -0.179483f, -0.902323f, 0.92f ),
-	float3( +0.179483f, -0.902323f, 0.92f ),
-	float3( +0.511125f, -0.764952f, 0.92f ),
-	float3( +0.764952f, -0.511125f, 0.92f ),
-	float3( +0.902323f, -0.179483f, 0.92f ),
-};
-
-float CircleOfConfusion( float depth )
-{
-	// Sky (< 0.1): infinitely far; viewmodel ([0.25, 2.4]): always sharp
-	if ( depth >= 0.1 && depth < 2.5 )
-		return 0.0;
-	const float invDepth = ( depth > 0.1 ) ? 1.0 / depth : 0.0;
-	return min( g_vecDoF.x * max( g_vecDoF.y - invDepth, 0.0 ), g_vecDoF.z );
+	float depth = tex2Dlod( sDepth, float4( depthUV, 0, 0 ) ).x;
+	// Sky is at infinity. The reserved viewmodel depth interval stays in focus.
+	float invZ = ( depth >= 0.1 ) ? rcp( max( 0.1, depth ) ) : 0.0;
+	float r = min( g_lens.x * max( 0.0, g_lens.y - invZ ), g_lens.z );
+	return ( depth >= 0.1 && depth < 2.5 ) ? 0.0 : r;
 }
+
+#if PASS == 0 || PASS == 2
+// Golden-angle spiral, uniform in area. No per-pixel rotation: the input
+// already passed through TAA and noise here would survive into the final image.
+static const float2 kAperture[18] =
+{
+	float2( 0.226455, 0.000000 ),
+	float2( -0.236147, 0.216330 ),
+	float2( 0.034291, -0.390730 ),
+	float2( 0.275569, 0.359430 ),
+	float2( -0.498629, -0.088200 ),
+	float2( 0.468031, -0.297723 ),
+	float2( -0.155541, 0.578603 ),
+	float2( -0.295217, -0.568422 ),
+	float2( 0.638143, 0.233049 ),
+	float2( -0.661938, 0.273238 ),
+	float2( 0.318337, -0.680268 ),
+	float2( 0.234778, 0.748508 ),
+	float2( -0.706442, -0.409398 ),
+	float2( 0.827555, -0.181936 ),
+	float2( -0.504422, 0.717488 ),
+	float2( -0.116408, -0.898311 ),
+	float2( 0.713952, 0.601720 ),
+	float2( -0.959948, 0.039697 )
+};
+#endif
+
+#if PASS == 1
+float4 Prefilter( float2 uv )
+{
+	float radius = Radius( uv + g_raster.zw );
+	float w = saturate( radius * g_reduced.w );
+	float3 c = PostSanitizeHDR( tex2Dlod( sFrame, float4( uv, 0, 0 ) ).rgb, 64.0 );
+	return float4( c * w, w );
+}
+#endif
 
 float4 main( const PS_INPUT In ) : COLOR
 {
-	const float2 uv = In.vTexCoord;
-	const float4 centerTap = tex2Dlod( sFrame, float4( uv, 0, 0 ) );
-	const float3 center = centerTap.rgb;
-	const float coc = CircleOfConfusion( tex2Dlod( sDepth, float4( uv, 0, 0 ) ).x );
+	float2 uv = In.vTexCoord;
+	float2 depthUV = uv + g_raster.zw;
 
-	if ( g_vecDoF.w > 0.5 )
-	{
-		const float lum = dot( saturate( center ), float3( 0.299, 0.587, 0.114 ) );
-		return float4( lerp( lum.xxx * 0.6, float3( 1.0, 0.3, 0.1 ), saturate( coc / max( g_vecDoF.z, 1.0 ) ) ), centerTap.a );
-	}
-
-	[branch]
-	if ( coc < 0.5 )
-		return centerTap;
-
-	// Static spatial IGN rotation (NO frame counter -> zero temporal flicker without TAA)
-	const float noise = frac( 52.9829189 * frac( dot( In.vScreenPos, float2( 0.06711056, 0.00583715 ) ) ) );
-	float s0, c0;
-	sincos( noise * 6.28318531, s0, c0 );
-	const float2 rotX = float2( c0, -s0 );
-	const float2 rotY = float2( s0, c0 );
-	const float2 cocTexel = coc * g_vecTexel.xy;
-	const bool bHDR = ( g_vecDoF2.y > 0.5 );
-
-	const float3 safeCenter = bHDR ? PostSanitizeHDR( center, 64.0 ) : PostDecodeInput( center, 0.0 );
-	// Energy-conserving area-weighted bokeh gather (linear FP16 HDR already preserves highlight energy physically
-	// without artificial 3x luma inflation that surged bloom & darkened auto-exposure during zoom/dialogs!)
-	float3 sum = safeCenter;
-	float wsum = 1.0;
-
+#if PASS == 1
+	// Reject the in-focus subject before bilinear filtering. Store premultiplied
+	// radiance, including zero support, all the way through the aperture pass.
+	float2 d = 0.25 * g_reduced.xy;
+	return 0.25 * ( Prefilter( uv + d ) + Prefilter( uv - d )
+		+ Prefilter( uv + float2( -d.x, d.y ) ) + Prefilter( uv + float2( d.x, -d.y ) ) );
+#elif PASS == 2
+	float2 extent = g_frame.xy * Radius( depthUV );
+	float4 sum = tex2Dlod( sFrame, float4( uv, 0, 0 ) );
 	[unroll]
-	for ( int i = 0; i < DOF_TAPS; i++ )
+	for ( int i = 0; i < 18; ++i )
+		sum += tex2Dlod( sFrame, float4( uv + kAperture[i] * extent, 0, 0 ) );
+	return sum * ( 1.0 / 19.0 );
+#elif PASS == 3
+	float4 original = tex2Dlod( sFrame, float4( uv, 0, 0 ) );
+	// Filter the focus mask, never depth itself. Interpolating raw depth creates
+	// a fake background between a face and the window behind it during motion.
+	float2 p = depthUV / g_raster.xy - 0.5;
+	float2 f = frac( p );
+	float2 lo = depthUV - f * g_raster.xy;
+	float2 hi = lo + g_raster.xy;
+	float4 r = float4( Radius( lo ), Radius( float2( hi.x, lo.y ) ),
+					   Radius( float2( lo.x, hi.y ) ), Radius( hi ) );
+	float4 mask = smoothstep( 0.5, 2.5, r );
+	float2 row = lerp( mask.xz, mask.yw, f.x );
+	float amount = lerp( row.x, row.y, f.y );
+	float4 disk = tex2Dlod( sDisk, float4( uv, 0, 0 ) );
+	float3 blurred = disk.rgb / max( disk.a, 1e-4 );
+	return float4( lerp( original.rgb, blurred, amount * saturate( disk.a * 12.0 ) ), original.a );
+#else
+	float4 original = tex2Dlod( sFrame, float4( uv, 0, 0 ) );
+	float r = Radius( depthUV );
+	if ( g_lens.w > 0.5 )
 	{
-		const float3 tap = g_dofDisk[i];
-		const float r = tap.z * coc;
-		const float2 tuv = saturate( uv + float2( dot( tap.xy, rotX ), dot( tap.xy, rotY ) ) * cocTexel );
-
-		const float3 sRaw = tex2Dlod( sFrame, float4( tuv, 0, 0 ) ).rgb;
-		const float3 s = bHDR ? PostSanitizeHDR( sRaw, 64.0 ) : PostDecodeInput( sRaw, 0.0 );
-		const float tcoc = CircleOfConfusion( tex2Dlod( sDepth, float4( tuv, 0, 0 ) ).x );
-
-		// Strictly reject sharp foreground & viewmodel (tcoc == 0) so weapons/pillars never bleed colored halos onto background!
-		float w = ( tcoc > 0.15 ) ? saturate( tcoc - r + 0.5 ) : 0.0;
-		const float ringAreaW = ( i < 6 ) ? 1.65 : 1.0;
-		w *= ringAreaW;
-		sum += s * w;
-		wsum += w;
+		float lum = dot( saturate( original.rgb ), float3( 0.299, 0.587, 0.114 ) );
+		return float4( lerp( lum.xxx * 0.6, float3( 1.0, 0.3, 0.1 ), saturate( r / max( g_lens.z, 1.0 ) ) ), original.a );
 	}
-
-	// Smoothly blend out of crisp focus across coc 0.5..1.5px (eliminates hard depth-contour step!)
-	const float3 blurredLin = lerp( safeCenter, sum / max( wsum, 1e-4 ), smoothstep( 0.5, 1.5, coc ) );
-	return float4( bHDR ? blurredLin : PostLinearToSRGB( blurredLin ), centerTap.a );
+	[branch]
+	if ( r < 0.5 )
+		return original;
+	float3 sharp = min( PostDecodeInput( original.rgb, g_reduced.z ), 64.0 );
+	float4 sum = float4( sharp, 1.0 );
+	[unroll]
+	for ( int i = 0; i < 18; ++i )
+	{
+		float2 d = kAperture[i] * r * g_frame.xy;
+		float w = saturate( Radius( depthUV + d ) - length( kAperture[i] ) * r + 0.5 );
+		float3 c = tex2Dlod( sFrame, float4( uv + d, 0, 0 ) ).rgb;
+		sum += float4( min( PostDecodeInput( c, g_reduced.z ), 64.0 ), 1.0 ) * w;
+	}
+	float3 result = lerp( sharp, sum.rgb / sum.a, smoothstep( 0.5, 1.5, r ) );
+	return float4( g_reduced.z > 0.5 ? result : PostLinearToSRGB( result ), original.a );
+#endif
 }

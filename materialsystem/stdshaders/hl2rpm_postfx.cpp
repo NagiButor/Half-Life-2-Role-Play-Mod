@@ -491,6 +491,7 @@ END_SHADER
 
 BEGIN_VS_SHADER( HL2RPM_DOF, "" )
 	BEGIN_SHADER_PARAMS
+		SHADER_PARAM( PASS, SHADER_PARAM_TYPE_INTEGER, "0", "0 = single, 1 = prefilter, 2 = disk, 3 = resolve" )
 	END_SHADER_PARAMS
 
 	SHADER_INIT_PARAMS()
@@ -508,9 +509,11 @@ BEGIN_VS_SHADER( HL2RPM_DOF, "" )
 
 	SHADER_DRAW
 	{
+		const int iPass = params[PASS]->GetIntValue();
 		SHADOW_STATE
 		{
-			SetupPostShadowState( pShaderShadow, 2 );
+			SetupPostShadowState( pShaderShadow, iPass == 3 ? 3 : 2 );
+			pShaderShadow->EnableAlphaWrites( iPass == 1 || iPass == 2 );
 
 			DECLARE_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 			SET_STATIC_VERTEX_SHADER_COMBO( USEWORLDTRANSFORM, 0 );
@@ -518,6 +521,7 @@ BEGIN_VS_SHADER( HL2RPM_DOF, "" )
 			SET_STATIC_VERTEX_SHADER( defconstruct_vs30 );
 
 			DECLARE_STATIC_PIXEL_SHADER( hl2rpm_dof_ps30 );
+			SET_STATIC_PIXEL_SHADER_COMBO( PASS, iPass );
 			SET_STATIC_PIXEL_SHADER( hl2rpm_dof_ps30 );
 		}
 		DYNAMIC_STATE
@@ -534,12 +538,14 @@ BEGIN_VS_SHADER( HL2RPM_DOF, "" )
 
 			pShaderAPI->BindStandardTexture( SHADER_SAMPLER0, TEXTURE_FRAME_BUFFER_FULL_TEXTURE_0 );
 			BindTexture( SHADER_SAMPLER1, GetDeferredExt()->GetTexture_Depth() );
+			if ( iPass == 3 )
+				BindTexture( SHADER_SAMPLER2, GetDeferredExt()->GetTexture_SSRBlur() );
 
 			const float c0[4] = { data.vecFrameTexel.x, data.vecFrameTexel.y, data.vecFrameTexel.z, data.vecFrameTexel.w };
 			pShaderAPI->SetPixelShaderConstant( 0, c0, 1, true );
 			pShaderAPI->SetPixelShaderConstant( 1, data.vecDoF.Base(), 1, true );
-			const float c2[4] = { data.vecLens.w, data.vecHDR.x, 0.0f, 0.0f };
-			pShaderAPI->SetPixelShaderConstant( 2, c2, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 2, data.vecLens.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 3, data.vecLevelTexel[0].Base(), 1, true );
 		}
 
 		Draw();

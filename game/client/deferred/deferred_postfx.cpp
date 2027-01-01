@@ -149,7 +149,8 @@ static IMaterial *g_pMatBloomPreHalf[2][2] = { { NULL, NULL }, { NULL, NULL } };
 static IMaterial *g_pMatBloomDown[ POSTFX_LEVELS ];
 static IMaterial *g_pMatBloomUp[ POSTFX_LEVELS ];
 static IMaterial *g_pMatFinal[2][3] = {};			// [curLumSlot][fuseVol]
-static IMaterial *g_pMatDoF = NULL;
+enum DoFPass { DOF_SINGLE, DOF_PREFILTER, DOF_DISK, DOF_RESOLVE, DOF_PASS_COUNT };
+static IMaterial *g_pMatDoF[DOF_PASS_COUNT] = {};
 static IMaterial *g_pMatHDRBlit = NULL;
 static IMaterial *g_pMatSMAAEdge = NULL;
 static IMaterial *g_pMatSMAAWeight = NULL;
@@ -704,7 +705,12 @@ static bool EnsureMaterials()
 			}
 		}
 
-		g_pMatDoF = MakeMaterial( "__hl2rpm_dof", new KeyValues( "HL2RPM_DOF" ) );
+		for ( int pass = 0; pass < DOF_PASS_COUNT; ++pass )
+		{
+			KeyValues *pKV = new KeyValues( "HL2RPM_DOF" );
+			pKV->SetInt( "$pass", pass );
+			g_pMatDoF[pass] = MakeMaterial( VarArgs( "__hl2rpm_dof_%d", pass ), pKV );
+		}
 		g_pMatHDRBlit = MakeMaterial( "__hl2rpm_hdrblit", new KeyValues( "HL2RPM_HDRBLIT" ) );
 	}
 
@@ -771,7 +777,14 @@ void DeferredPostFX_Shutdown()
 		if ( g_bMaterialsTried && g_pMatBloomDown[k] ) { g_pMatBloomDown[k]->DecrementReferenceCount(); g_pMatBloomDown[k] = NULL; }
 		if ( g_bMaterialsTried && g_pMatBloomUp[k] ) { g_pMatBloomUp[k]->DecrementReferenceCount(); g_pMatBloomUp[k] = NULL; }
 	}
-	if ( g_pMatDoF ) { g_pMatDoF->DecrementReferenceCount(); g_pMatDoF = NULL; }
+	for ( int pass = 0; pass < DOF_PASS_COUNT; ++pass )
+	{
+		if ( g_pMatDoF[pass] )
+		{
+			g_pMatDoF[pass]->DecrementReferenceCount();
+			g_pMatDoF[pass] = NULL;
+		}
+	}
 	if ( g_pMatHDRBlit ) { g_pMatHDRBlit->DecrementReferenceCount(); g_pMatHDRBlit = NULL; }
 	if ( g_pMatSMAAEdge ) { g_pMatSMAAEdge->DecrementReferenceCount(); g_pMatSMAAEdge = NULL; }
 	if ( g_pMatSMAAWeight ) { g_pMatSMAAWeight->DecrementReferenceCount(); g_pMatSMAAWeight = NULL; }
@@ -872,12 +885,9 @@ static void PrintAdaptation( const postfxData_t &data )
 }
 
 //-----------------------------------------------------------------------------
-// Depth of field (hl2rpm_dof_ps30). Before the anti-aliasing: TAA evens out the
-// noise of its gather. The focus follows what is in the middle of the screen (a
-// trace); the blur is the circle of confusion of a real lens with the current
-// field of view: next to nothing at the normal one, shallow when zoomed in (a long
-// lens). In a dialog the lens "opens up" - a portrait of the NPC. Only what lies
-// beyond the focus is blurred: the weapon and whatever is in front stay sharp.
+// Portrait / zoom lens. The resolved colour is unjittered. Depth is still
+// on the internal raster grid. Keep both histories out of our scratch passes
+// and use the full display grid only for the final silhouette and composite.
 //-----------------------------------------------------------------------------
 extern bool HL2RPM_IsDialogOpen();	// vgui_dialogpanel.cpp
 
@@ -907,7 +917,7 @@ bool DeferredPostFX_WillDrawDoF()
 bool DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene, ITexture *pResolved )
 {
 	const int iMode = r_hl2rpm_dof.GetInt();
-	if ( iMode <= 0 || !IsPostFXActive() || !EnsureMaterials() || !IsOk( g_pMatDoF ) )
+	if ( iMode <= 0 || !IsPostFXActive() || !EnsureMaterials() || !IsOk( g_pMatDoF[DOF_SINGLE] ) )
 	{
 		s_flDoFDialog = 0.0f;
 		return false;
@@ -965,7 +975,25 @@ bool DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene, ITexture *p
 	postfxData_t data;
 	data.vecFrameTexel.Init( 1.0f / fbw, 1.0f / fbh, (float)fbw, (float)fbh );
 	data.vecDoF.Init( flScale, 1.0f / s_flDoFFocus, r_hl2rpm_dof_max.GetFloat() * vh / 900.0f, bDebug ? 1.0f : 0.0f );
-	data.vecLens.Init( 0.0f, 0.0f, 0.0f, 0.0f );
+	// After the last scene refraction and SSR consumer, both of these FP16
+	// targets are free. Their contents aren't persisted across frames.
+	ITexture *pHalf = GetDefRT_SceneHalf();
+	ITexture *pDisk = GetDefRT_SSRBlur();
+	ITexture *pDepth = GetDefRT_Depth();
+	const bool canReduce = bHDRScene && !bDebug && vx == 0 && vy == 0 && vw == fbw && vh == fbh
+		&& pHalf && pDisk && !pDisk->IsError() && pHalf != pDisk && pHalf != pFrame && pDisk != pFrame
+		&& pHalf->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F && pDisk->GetImageFormat() == IMAGE_FORMAT_RGBA16161616F
+		&& pHalf->GetActualWidth() == pDisk->GetActualWidth() && pHalf->GetActualHeight() == pDisk->GetActualHeight()
+		&& IsOk( g_pMatDoF[DOF_PREFILTER] ) && IsOk( g_pMatDoF[DOF_DISK] ) && IsOk( g_pMatDoF[DOF_RESOLVE] );
+	const int hw = canReduce ? pHalf->GetActualWidth() : fbw;
+	const int hh = canReduce ? pHalf->GetActualHeight() : fbh;
+	// Same projection convention as DeferredPostFX_DrawTAA. Here the offset
+	// is in UV, so TAAU must not multiply it by the display pixel count.
+	const bool jittered = pResolved && view.m_bOffCenter;
+	data.vecLens.Init( 1.0f / pDepth->GetActualWidth(), 1.0f / pDepth->GetActualHeight(),
+		jittered ? -view.m_flOffCenterLeft : 0.0f, jittered ? view.m_flOffCenterBottom : 0.0f );
+	data.vecLevelTexel[0].Init( 1.0f / hw, 1.0f / hh, bHDRScene ? 1.0f : 0.0f,
+		1.0f / Max( 1.0f, Min( data.vecDoF.z, flScale / s_flDoFFocus ) ) );
 	data.vecHDR.Init( bHDRScene ? 1.0f : 0.0f, (float)r_hl2rpm_tonemap.GetInt(), r_hl2rpm_exposure_bias.GetFloat(), 0.0f );
 	QUEUE_FIRE( CommitPostFXData, data );
 
@@ -992,7 +1020,21 @@ bool DeferredPostFX_DrawDoF( const CViewSetup &view, bool bHDRScene, ITexture *p
 	// (the shader binds "the frame buffer copy": make it this copy - whatever refracted last
 	// (a weapon, a particle) may have left the slot pointing at _rt_PowerOfTwoFB)
 	pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
-	pRenderContext->DrawScreenSpaceRectangle( g_pMatDoF, vx, vy, vw, vh,
+	if ( canReduce )
+	{
+		pRenderContext->PushRenderTargetAndViewport( pHalf, 0, 0, hw, hh );
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatDoF[DOF_PREFILTER], 0, 0, hw, hh,
+			0, 0, fbw - 1, fbh - 1, fbw, fbh );
+		pRenderContext->PopRenderTargetAndViewport();
+
+		pRenderContext->SetFrameBufferCopyTexture( pHalf, 0 );
+		pRenderContext->PushRenderTargetAndViewport( pDisk, 0, 0, hw, hh );
+		pRenderContext->DrawScreenSpaceRectangle( g_pMatDoF[DOF_DISK], 0, 0, hw, hh,
+			0, 0, hw - 1, hh - 1, hw, hh );
+		pRenderContext->PopRenderTargetAndViewport();
+		pRenderContext->SetFrameBufferCopyTexture( pFrame, 0 );
+	}
+	pRenderContext->DrawScreenSpaceRectangle( g_pMatDoF[canReduce ? DOF_RESOLVE : DOF_SINGLE], vx, vy, vw, vh,
 		vx, vy, vx + vw - 1, vy + vh - 1, fbw, fbh );
 	pRenderContext->SetFrameBufferCopyTexture( pSaved, 0 );
 	return true;
