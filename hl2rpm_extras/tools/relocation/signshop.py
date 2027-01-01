@@ -610,13 +610,13 @@ def seed_tag():
     return img
 
 
-def impound(description="MEDICAL SUPPLIES", number="C - 314"):
+def impound(description="MEDICAL SUPPLIES", number="C - 314", *, office="DISTRICT 27"):
     """A duplicate of the inspection docket, fixed to the glass."""
     img = Image.new("RGB", (512, 512), (218, 208, 177))
     dr = ImageDraw.Draw(img)
     dr.rectangle((28, 27, 483, 484), outline=CHARCOAL, width=5)
     dr.rectangle((29, 28, 482, 95), fill=CHARCOAL)
-    inscription(img, (59, 45, 453, 76), "DISTRICT 27", CREAM, gap=48)
+    inscription(img, (59, 45, 453, 76), office, CREAM, gap=48)
     inscription(img, (58, 132, 455, 185), "SEIZED", RED, gap=29)
     inscription(img, (66, 214, 435, 239), description, CHARCOAL, family="courbd.ttf")
     for y in (282, 329, 376):
@@ -872,6 +872,7 @@ def designs():
     yield "chemist", chemist_board()
     yield "rx_yard", chemist_deliveries()
     yield "impound", impound()
+    yield "bond", impound("PERSONAL EFFECTS", "W - 081", office="CIVIL PROTECTION")
     yield "bend_left", bend_marker(True)
     yield "bend_right", bend_marker(False)
     yield "garden_hold", impound("SEED AND PRODUCE", "A - 096")
@@ -903,7 +904,7 @@ def build(game, preview=None):
     if preview:
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
-        paper = key.startswith(("entry_", "garden_")) or key in ("vacancy_return","bank_seal","bank_meals")
+        paper = key.startswith(("entry_", "garden_")) or key in ("vacancy_return","bank_seal","bank_meals","bond")
         if not paper:
             panel = aging(panel, key)
         if preview:

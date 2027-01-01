@@ -57,6 +57,7 @@ SURFACES = {
     "union": ("props/paperposter003b", "paper"),
     "herald": ("props/paperposter002b", "paper"),
     "bird": ("props/paperposter001b", "paper"),
+    "transfer": ("props/paperposter003a", "paper"),
 }
 PROFILES = {
     "porch": ("metal", (480, 1100), True),
@@ -85,6 +86,11 @@ PROFILES = {
     "register_arm": ("metal", (550, 1360), False),
     "remittance": ("concrete", (421, 1024), True),
     "register_case": ("concrete", (421, 1024), True),
+    "bonded": ("concrete", (440, 990), True),
+    "platform_sash": ("metal", (430, 910), False),
+    "shed_standard": ("concrete", (412, 984), True),
+    "requisition": ("metal", (630, 1420), False),
+    "validator": ("metal", (435, 914), True),
     "return_hatch": ("metal", (320, 582), False),
     "vial_press": ("metal", (235, 430), False),
     "pocket_pull": ("metal", (184, 386), False),
@@ -191,7 +197,8 @@ def files(keys):
             yield PREFIX + key + ext
     frames = ("keeper_door", "keeper_case", "keeper_escape")
     woodwork = (*frames,"keeper_eaves")
-    exclusive = {"mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
+    exclusive = {"transfer": ("requisition",),
+                 "mill_red": tuple(k for k in PROFILES if k.startswith("quarry_")),
                  "roll_iron": ("quarry_span",),
                  "well_blue": ("water_pillar","water_handle","water_cistern","gantry_letters"),
                  "casein": ("gantry_light","gantry_single","gantry_paired",
@@ -217,10 +224,10 @@ def files(keys):
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
                  "newsprint": ("sorting_frame", "field_tray", "register_case", "keeper_exchange"),
-                 "wired": ("register_case", "remittance"),
+                 "wired": ("register_case", "remittance", "bonded"),
                  "dispatch": ("register_case","quay_tag"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays"),
-                 "armour": ("register_arm","water_pillar","quay_tag"),
+                 "armour": ("register_arm","water_pillar","quay_tag","validator"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     for name in SURFACES:
         if name not in exclusive or any(owner in keys for owner in exclusive[name]):

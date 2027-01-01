@@ -20,6 +20,8 @@ from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, Z
                      FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
 from hall import CAPSTONE, HALL_TILE, FRONT, street_front, ticket_hall
 from forecourt import seal
+from west_bond import bonded_store, impounded_cart, old_claims
+from foundry import path as casting
 
 
 def pair(sign, a, b):
@@ -97,7 +99,8 @@ def outside(m):
 def iron_and_glass(m):
     # The iron half-ribs seat at z=114. Their outer upper corners are
     # (±568,374) and their apex is (0,590). The end sections are open
-    # to daylight, with rows of opaque weathering and glazed rooflights.
+    # to daylight. A pair of glazed lights either side of the ridge
+    # illuminates the concourse. Opaque wings shelter the carriages.
     b, t = m.structural, m.trim
     for y in range(-512, 1537, 256):
         for s in (-1, 1):
@@ -106,9 +109,7 @@ def iron_and_glass(m):
                    0 if s < 0 else 180, solid=0)
             # Iron shoes are stepped, with the post continuing to the
             # spring line of the lateral arches.
-            t((x-19, y-20, 0), (x+19, y+20, 12), RUBBLE)
-            t((x-16, y-17, 12), (x+16, y+17, 98), ASHLAR)
-            t((x-18, y-19, 98), (x+18, y+19, 114), STONE)
+            m.prop(casting("shed_standard"), (x, y, 0))
             t((x-11, y-10, 114), (x+11, y+10, 268), IRON)
             t((x-14, y-14, 260), (x+14, y+14, 276), STEEL)
             if y not in (-512, 1536):
@@ -121,27 +122,34 @@ def iron_and_glass(m):
     for s in (-1, 1):
         a, c = pair(s, 563, 573)
         t((a, -530, 297), (c, 1552, 310), IRON)
-        for length in (120, 256, 392, 524):
+        for length in (40, 160, 280, 432):
             x = s * length
             hi = pitch(x)
             t((x-4, -522, hi-10), (x+4, 1546, hi+14), IRON)
-        for x0, x1, finish in [(0, 120, ZINC), (120, 524, GLAZING), (524, 590, ZINC)]:
+        for x0, x1, finish in [(9, 40, ZINC), (40, 280, GLAZING), (280, 590, ZINC)]:
             l, r = pair(s, x0, x1)
             lo, hi = pitch(l)+6, pitch(r)+6
             sky_panel = finish == GLAZING
-            surf = Surface(finish, .25, .25, align=True)
+            # The sloping light measures 257 by 2048. Two complete
+            # industrial lights fit its width and meet at the central
+            # purlin. Sixteen rows meet the eight 256-unit roof bays.
+            surf = (fit(finish, repeats=2, vtiles=16) if sky_panel else
+                    Surface(finish, .25, .25, align=True))
             coords = [(l, lo), (r, hi), (r, hi+5), (l, lo+5)]
             # A glazing surface is only shaded once. Side faces terminate
             # in opaque purlins. Glass never seals the hull.
-            edges = [ND, surf, ND, ND if sky_panel else surf]
-            solid = m.prism("xz", coords, -521, 1545, ND, 32, edges)
+            pan = Surface("metal/metalroof002a", .25, .25, align=True)
+            edges = [ND, surf, ND, ND if sky_panel else pan]
+            solid = m.prism("xz", coords, -512, 1536, ND, 32, edges)
             m.detail.append(solid)
         m.finish()
-    t((-11, -530, 599), (11, 1552, 612), STEEL)
+    # The ridge flange bears on the joint of the original half-trusses.
+    t((-11, -530, 588), (11, 1552, 612), STEEL)
     for y in (-256, 256, 768, 1280):
         # Tension rods along alternate ribs with a hanger at midspan.
         t((-561, y-2, 349), (561, y+2, 353), IRON, 32)
-        t((-2, y-2, 353), (2, y+2, 442), IRON, 32)
+        # The bottom chord of ceiling_truss001a is at 480 here.
+        t((-2, y-2, 353), (2, y+2, 481), IRON, 32)
     m.finish()
 
 
@@ -155,9 +163,10 @@ def side_arcades(m):
         # Interrupt the lower wall only for the platform services entrances.
         stair_edge = -315 if s > 0 else -336
         for y0, y1 in [(-512, -432), (stair_edge, 66), (190, 1536)]:
-            b((a, y0, 0), (c, y1, 200), ASHLAR)
-        for y0, y1 in [(-432, stair_edge), (66, 190)]:
-            b((a, y0, 128), (c, y1, 200), ASHLAR)
+            b((a, y0, 0), (c, y1, 128), ASHLAR)
+        # One continuous course beneath the high lights. Tiling the
+        # dado a second time put the plinth over the door heads.
+        b((a, -512, 128), (c, 1536, 200), STONE)
         # Arcade offices have an inner return wall behind each door.
         a, c = pair(s, 624, 960)
         for y0, y1 in ((-512, -496), (-270, -246), (20, 36), (224, 248), (1520, 1536)):
@@ -188,10 +197,14 @@ def side_arcades(m):
                 a, c = pair(s, 592, 600)
                 t((a, mid-90, 40), (c, mid+90, 169),
                   sides(RUBBLE, **{front: fit(STATION+"002f")}))
+                # Give the ironwork a real return at oblique angles.
+                # Keep collision on the brush frame under the model.
+                m.prop(casting("platform_sash"), (s*592, mid, 40),
+                       90 if s > 0 else -90, solid=0)
                 a, c = pair(s, 588, 600)
-                t((a, mid-98, 31), (c, mid+98, 40), STONE)
-                a, c = pair(s, 588, 600)
-                t((a, y, 0), (c, y+256, 19), RUBBLE)
+                t((a, mid-98, 31), (c, mid+98, 40), STONE, 8)
+                a, c = pair(s, 592, 600)
+                t((a, y, 0), (c, y+256, 31), RUBBLE, 8)
             elif mid == 128 and s < 0:
                 b((-640, 66, 0), (-624, 190, 128), BRICK)
                 for a, c in ((66, 71), (185, 190)):
@@ -200,8 +213,7 @@ def side_arcades(m):
                 portal(m, "station", "baggage", "east", distance=125)
                 m.lamp((-516, 125, 104), WARM, 65, 202)
             elif mid == 128:
-                a, c = pair(s, 627, 636)
-                t((a, mid-64, 0), (c, mid+64, 129), NAVY)
+                bonded_store(m)
             m.finish()
         a, c = pair(s, 586, 600)
         t((a, -512, 173), (c, 1536, 188), STONE)
@@ -220,7 +232,8 @@ def end_glass(m, y, bottom, north):
     # sections where the glass has been broken.
     face = "north" if north else "south"
     t = m.trim
-    surface = Surface(GLAZING, .22, .22)
+    # Centre a mullion on each 112-unit bay.
+    surface = Surface(GLAZING, 112/512, 112/512, sy=319*512/112)
     for s in (-1, 1):
         for i in range(5):
             l, r = pair(s, i*112, (i+1)*112)
@@ -315,6 +328,8 @@ def gallery_stairs(m):
     t((674, -295, 106), (832, -272, 112), STONE)
     m.prop("props_c17/light_domelight02_on", (800, -378, 330), solid=0)
     m.lamp((801, -370, 295), NEUTRAL, 202, 306)
+    # Posted for passengers rounding the landing, clear of the stringer.
+    m.entity("infodecal", (959, -342, 181), texture="decals/decalposter014d")
     m.lamp((691, -357, 142), WARM, 85, 239)
     # Previous loading desk under the landing. This window looks onto
     # the public platform. A blank return separates it from the stair.
@@ -371,17 +386,7 @@ def wayfinding(m):
         for u in (-14, 14):
             t((x+u-1, 253, z+23), (x+u+1, 255, 351), IRON)
         enamel(m, "platform"+str(n), (x, 256, z), "north", 49, 49, back=True, thickness=4)
-    # Open arrivals arch opposite the baggage office.
-    t((-600, -435, 112), (-574, -333, 148), ASHLAR)
-    t((-600, -435, 0), (-573, -333, 44), RUBBLE)
-    t((-600, -439, 44), (-555, -329, 50), TIMBER)
-    t((-605, -439, 50), (-561, -429, 122), IRON)
-    t((-605, -339, 50), (-561, -329, 122), IRON)
-    enamel(m, "counter", (-571, -384, 130), "east", 94, 22, thickness=3)
-    for y in (-418, -400, -380, -362, -347):
-        t((-586, y-1, 66), (-584, y+1, 114), STEEL)
-    t((-587, -432, 66), (-583, -334, 69), STEEL)
-    m.lamp((-546, -376, 106), NEUTRAL, 56, 141)
+    old_claims(m)
     enamel(m, "gallery", (581, -384, 150), "west", 119, 31, thickness=20)
     enamel(m, "baggage", (-581, 128, 150), "east", 152, 36, thickness=20)
     enamel(m, "staff", (-759, -492, 325), "north", 108, 22, thickness=4)
@@ -427,7 +432,7 @@ def checkpoint(m):
             t((u-5, -463, 0), (u+5, -440, 151), steel)
             t((u-9, -467, 0), (u+9, -436, 31), cheek)
         t((a, -454, 93), (c, -448, 96), STEEL)
-    for a, c in ((-560, -425), (-265, -150), (179, 356), (379, 556)):
+    for a, c in ((-560, -425), (-265, -158), (179, 356), (379, 556)):
         panel(a, c)
     t((355, -465, 0), (380, -441, 137), steel)
     t((-596, -463, 0), (-568, -442, 146), steel)
@@ -440,12 +445,12 @@ def checkpoint(m):
     for x in (-414, -276):
         t((x-7, -472, 0), (x+7, -443, 142), STEEL)
     t((-424, -473, 119), (-265, -433, 143), steel)
-    enamel(m, "staff", (-345, -431, 131), "north", 93, 20)
+    enamel(m, "parcels", (-345, -431, 131), "north", 80, 18)
     m.entity("func_door", (-345, -466, 59),
              children=[m.brush((-407, -471, 0), (-283, -461, 119), "tools/toolsinvisible")],
              targetname="ws_parcel_gate", movedir="0 180 0", lip=-4,
              speed=107, wait=-1, dmg=0, spawnflags=0, noise1="Doors.Move6", noise2="Doors.FullOpen6")
-    m.prop("props_c17/gate_door02a", (-345, -468, 63), 90, solid=0, kind="dynamic_override",
+    m.prop("props_c17/gate_door02a", (-345, -468, 64), 90, solid=0, kind="dynamic_override",
            name="ws_parcel_leaf", DisableBoneFollowers=1)
     m.entity("logic_auto", (-315, -418, 77),
              events=[out("OnNewGame", "ws_parcel_leaf", "SetParent", "ws_parcel_gate", .1, 1)])
@@ -454,17 +459,28 @@ def checkpoint(m):
     # central wicket, with a clear passage of 98 HU when it is retracted.
     m.prop(gate+"combine_booth_short01a", (123, -350, 1), -90)
     t((54, -459, 0), (176, -427, 128), steel)
-    t((-149, -460, 0), (-61, -388, 123), steel)
-    t((-155, -462, 119), (-59, -377, 129), cheek)
-    t((-151, -388, 39), (-60, -365, 49), IRON)
-    t((-152, -387, 99), (-56, -354, 113), cheek)
-    t((-146, -383, 51), (-72, -379, 89), "metal/metalcombine001")
+    t((-158, -469, 0), (-59, -460, 129), steel)
+    # Seat the reader against a tapered enclosure outside the 98 HU lane.
+    m.prop(casting("validator"), (-106, -423, 0))
+    # Punched halves around the reader. The main break in the queue
+    # remains clear from the wicket to the platform edge.
+    m.entity("infodecal", (-111, -369, 1), texture="overlays/rationpapers01")
     for u in (-54, 54):
         t((u-5, -475, 0), (u+5, -414, 139), cheek)
-        m.prop(gate+"combine_barricade_bracket01b", (u, -411, 89), 90, solid=0)
     t((-174, -477, 129), (181, -413, 152), steel)
     t((-88, -444, 152), (91, -399, 167), cheek)
-    enamel(m, "inspection", (0, -403, 137), "north", 121, 31, thickness=12)
+    # The passenger board belongs in front of the reader hood. Its
+    # original deep reveal hid the arrow from the train door.
+    for x in (-43, 43):
+        t((x-2, -413, 144), (x+2, -365, 151), IRON)
+    enamel(m, "inspection", (0, -360, 139), "north", 121, 30, thickness=5)
+    # An administrative order is hung from the gallery, facing arrivals.
+    # The split-flap board on the other side is still a railway fixture.
+    m.prop(casting("requisition"), (-253, -356, 147), solid=0)
+    t((-173, -391, 144), (-157, -371, 178), IRON)
+    t((-174, -393, 171), (-156, -382, 186), STEEL)
+    m.prop("props_wasteland/speakercluster01a", (-165, -357, 158), 90, solid=0)
+    m.lamp((-258, -261, 266), NEUTRAL, 89, 184)
     solids = [m.brush((-50, -452, 1), (50, -443, 24), cheek),
               m.brush((-50, -452, 102), (50, -443, 125), cheek),
               m.brush((-50, -448, 24), (50, -446, 102), sides(north=wire, south=wire))]
@@ -472,19 +488,26 @@ def checkpoint(m):
         solids.append(m.brush((u-4, -454, 22), (u+4, -442, 104), steel))
     m.entity("func_door", (0, -447, 63), children=solids, targetname="ws_control_gate",
              movedir="0 0 0", lip=-7, speed=127, wait=-1, dmg=0, spawnflags=0,
+             events=[out("OnOpen", "ws_reader", "Skin", "0"),
+                     out("OnClose", "ws_reader", "Skin", "1")],
              noise1="Doors.Move7", noise2="Doors.FullClose7")
-    # The release behind the desk remains accessible on a return trip.
-    t((-98, -369, 30), (-80, -350, 40), steel)
-    t((-94, -354, 0), (-84, -342, 34), cheek)
-    m.prop(gate+"combine_interface001a", (-89, -346, 0), 89, solid=6)
+    # The complete console includes a floor stand. Wake the screen
+    # only on a real release, including releases on a return to the station.
+    m.prop(gate+"combine_interface001", (-106, -355, 0), 90, kind="dynamic_override",
+           name="ws_reader", skin=1, DisableBoneFollowers=1)
     m.prop(gate+"combine_light001a", (122, -373, 127), 90, solid=0)
     m.lamp((125, -293, 98), (169, 212, 246), 71, 205)
     m.lamp((164, -340, 105), PUBLIC, 15, 105)
-    m.lamp((-88, -310, 91), PUBLIC, 74, 164)
+    m.lamp((-88, -310, 91), PUBLIC, 104, 198)
+    # Light the inspection face below the name of the old station.
+    # The two batten fittings sit on the angled metal cheeks.
+    for x in (-54, 54):
+        m.prop(gate+"combine_light002a", (x, -407, 75), 90, solid=0)
+    m.lamp((0, -344, 83), (143, 211, 225), 144, 222)
     m.prop("props_c17/light_domelight02_on", (0, -488, 181), solid=0)
     m.lamp((0, -495, 123), WARM, 145, 243)
-    m.lamp((-345, -417, 96), PUBLIC, 86, 157)
-    m.prop("props_c17/light_domelight02_on", (-345, -420, 163), 0, solid=0)
+    m.lamp((-345, -390, 106), PUBLIC, 102, 189)
+    m.prop("props_c17/light_domelight02_on", (-345, -402, 181), 0, solid=0)
     m.finish()
 
     # Both lines end short of the inspection windows. Leave room to turn
@@ -593,9 +616,9 @@ def rolling_stock(m):
                        180 if s > 0 else 0, solid=0)
             for u in (-168, 123):
                 m.prop("props_c17/light_domelight02_on", (x, y+u, 110), 0, solid=0)
-                m.lamp((x, y+u, 86), (246, 223, 179), 78, 185)
-            m.prop("props_c17/suitcase001a", (x-43, y+184, 104), 102, kind="dynamic_override", solid=0)
-            m.prop("props_c17/suitcase001a", (x+42, y-83, 106), 90, kind="dynamic_override", solid=0)
+                m.lamp((x, y+u, 86), (176, 222, 199), 47, 158)
+            m.prop("props_c17/suitcase001a", (x-43, y+184, 104), 96, kind="dynamic_override", solid=0)
+            m.prop("props_c17/suitcase001a", (x+42, y-83, 104), 90, kind="dynamic_override", solid=0)
         if i != 2:
             m.prop(POST+"passengercardoor001", (x, y+318, 56), 0, solid=0,
                    kind="dynamic_override", DisableBoneFollowers=1)
@@ -641,7 +664,7 @@ def rolling_stock(m):
     # the second carriage and is kept free for the evening mail crew.
     for y in (290, 676, 1082):
         for s in (-1, 1):
-            m.prop(POST+"benchoutdoor01a", (s*25, y, 12), 0 if s > 0 else 180)
+            m.prop(POST+"benchoutdoor01a", (s*25, y, 11.4), 0 if s > 0 else 180)
 
 
 def viaduct(m):
@@ -699,7 +722,7 @@ def clock_end(m):
     m.detail.append(m.prism("xz", ring, y-24, y-4, IRON))
     m.prop(POST+"trainstation_clock001", (x, y+1, z), 90, kind="dynamic_override",
            modelscale=2.0, DisableBoneFollowers=1, disableshadows=1, solid=0)
-    m.lamp((0, -406, z+9), (251, 211, 153), 135, 185)
+    m.lamp((0, -421, z+5), (221, 210, 179), 29, 142)
     # An enamel fascia below separates the mezzanine from the control.
     t((-132, -383, 161), (132, -371, 211), NAVY)
     t((-137, -384, 158), (137, -368, 164), IRON)
@@ -711,7 +734,7 @@ def public_address(m):
     # One signal for the first passenger on the end platform. The other
     # speaker is inside control and only plays after a report is filed.
     for name, track, at, radius in (
-        ("ws_pa", "arrival", (-261, 8, 132), 837),
+        ("ws_pa", "arrival", (-165, -344, 158), 1114),
         ("ws_pa_work", "work", (-501, 174, 140), 594),
         ("ws_discrepancy", "hold", (97, -377, 79), 440),
     ):
@@ -729,13 +752,17 @@ def station_lighting(m):
     for y in (24, 598, 1178):
         m.prop(POST+"light_256ceilingmounted001a", (0, y, 373), solid=0,
                kind="dynamic_override", modelscale=.72, DisableBoneFollowers=1)
-        m.lamp((0, y, 211), (255, 204, 140), 271, 415)
+        m.lamp((0, y, 211), (233, 219, 193), 148, 373)
     for side in (-1, 1):
         for y in (-256, 256, 768, 1280):
-            m.prop(POST+"column_light001a", (side*538, y, 137),
-                   90 if side == 1 else -90, solid=0)
-            if side < 0 or y < 512:
-                m.lamp((side*497, y, 163), (247, 218, 171), 155, 321)
+            # Use the version without a second public-address horn.
+            # The feed descends 22 HU behind the origin to the steel
+            # face at 557. The controller sits in the stone collar.
+            powered = side < 0 or y < 512
+            m.prop(POST+"column_light001b", (side*535, y, 137),
+                   90 if side == 1 else -90, solid=0, skin=int(powered))
+            if powered:
+                m.lamp((side*497, y, 163), (241, 220, 186), 110, 309)
     m.entity("env_soundscape", (3, -235, 88), radius=2860,
              soundscape="d1_trainstation.Platform")
     m.entity("env_soundscape", (0, -803, 76), radius=466, soundscape="d1_trainstation.Turnstyle")
@@ -763,6 +790,7 @@ def western_station(*, include_skyline=True):
     ground(m)
     iron_and_glass(m)
     side_arcades(m)
+    impounded_cart(m)
     concourse(m)
     ticket_hall(m)
     rolling_stock(m)

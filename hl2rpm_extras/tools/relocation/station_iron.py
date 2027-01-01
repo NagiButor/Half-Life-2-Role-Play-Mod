@@ -23,7 +23,7 @@ REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"casein": (.7,.68,.61), "linden": (.17,.32,.26),
+COLOUR = {"transfer": (.028, .163, .124), "casein": (.7,.68,.61), "linden": (.17,.32,.26),
           "ticking": (.67,.57,.39), "homespun": (.16,.19,.36), "workcoat": (.04,.11,.18),
           "bottle_glass": (.088,.15,.09), "pressed_tin": (.45,.09,.04),
           "mandate": (.08,.25,.19), "menders": (.73,.704,.619),
@@ -1366,7 +1366,276 @@ def register_case(m):
     exchange_window(m, notices=True)
 
 
-def exchange_window(m, *, notices):
+def validator(m):
+    """Armoured transfer desk, between the main gatepost and the fixed grille.
+
+    Local +Y is the platform. The slopes leave the rear of the standard
+    terminal clear. The hood carries a bank of three recessed optical heads
+    and its return supports the light over the officer's document table.
+    """
+    q = m.lod
+    steel = "armour"
+
+    def shell(stations, mat):
+        # The head and plinth are folded plate, with the seam on the back.
+        rings = []
+        for z, width, front, back, chamfer in stations:
+            rings.append([Vector((x, y+(front+back)*.5, z))
+                          for x, y in clip_rect(width, front-back, chamfer)])
+        m.skin(rings, mat)
+
+    if q == 3:
+        shell([(0, 86, 36, -37, 6), (127, 86, 36, -37, 6)], steel)
+        return
+
+    m.section("anchored skirt")
+    shell([(0, 87, 38, -37, 6), (9, 87, 38, -37, 6),
+           (18, 82, 33, -36, 6)], TIN)
+    shell([(17, 80, 32, -35, 6), (46, 80, 32, -35, 6),
+           (64, 84, 35, -37, 8), (105, 84, 35, -37, 8),
+           (118, 81, 32, -36, 5)], steel)
+    m.section("visor")
+    shell([(102, 85, 37, -35, 7), (109, 88, 56, -37, 10),
+           (117, 88, 56, -37, 10), (129, 82, 35, -35, 7)], TIN)
+    shell([(108, 87, 54, -36, 9), (109, 89, 57, -37, 9),
+           (112, 89, 57, -37, 9), (113, 87, 54, -36, 9)], steel)
+    # One pressed flange with two folded cheeks, tilted towards the
+    # arriving passenger. Leave 9 units over the tall stock display.
+    def folded(p, a, b, mat):
+        m.skin([[Vector((x, y, z)) for x, z in p] for y in (a, b)], mat)
+
+    folded([(-33, 97), (33, 97), (33, 88), (23, 72), (-23, 72), (-33, 88)], 34, 37, TIN)
+    folded([(-27, 93), (27, 93), (27, 89), (19, 77), (-19, 77), (-27, 89)], 36, 38, steel)
+    for s in (-1, 1):
+        path = [(s*41, -25, 13), (s*41, -11, 48),
+                (s*43, 11, 80), (s*43, 29, 106)]
+        m.sweep(path, clip_rect(5, 14, 1.3), X, TIN)
+    if q == 2:
+        return
+
+    m.section("optical carriage")
+    for x, r in ((-13, 3.4), (0, 6.6), (13, 3.4)):
+        m.turn((x, 38, 85), [(-.8, r+1.4), (1.3, r+1.4), (2.7, r+.35)],
+               TIN, (16, 8)[q], axes=(X, -Z, Y))
+        m.round((x, 40.6, 85), (x, 41.1, 85), r*.88, Z, EDGE, 12)
+        if q == 0:
+            m.round((x, 41, 85), (x, 41.3, 85), r*.59, Z, steel, 12)
+    # Side access for maintenance. The vent louvers are rolled over the
+    # edge of the pressing on the staff side, under the exhaust elbow.
+    m.section("exhaust")
+    m.box((-41.7, -15, 85), (2.4, 24, 28), TIN, 1)
+    m.box((-43, -15, 85), (1, 20, 23), steel)
+    if q == 0:
+        for j in range(5):
+            m.beam((-44.2, -24, 77+4*j), (-44.2, -6, 77+4*j),
+                   3.3, 1.3, (X+Z*.48).normalized(), EDGE, .4)
+    for s in (-1, 1):
+        m.beam((s*29, 38, 100), (s*29, 51, 107), 4, 4, X, EDGE, .55)
+        if q == 0:
+            for z in (76, 91):
+                m.round((s*38.5, 26, z), (s*43.5, 26, z), 1.4, Z, TIN, 8)
+    # The service conduit goes under the raised metal lip of the reader.
+    m.section("power lead")
+    m.sweep([(10, 32, 68), (10, 41, 66), (13, 46, 62),
+             (19, 47, 55), (21, 46, 42), (21, 45, 38)], circle(1.12, 7), X, EDGE)
+    m.round((10, 33, 68), (10, 37, 68), 3.75, Z, TIN, 12)
+
+
+def requisition(m):
+    """A weighted allocation banner fixed to the iron gallery.
+
+    The new clamp jaws straddle the old fascia at y=-20. The sheet
+    faces +Y and has one continuous, unmirrored print on the public side.
+    """
+    q = m.lod
+    m.section("balcony clamps")
+    for x in (-49, 49):
+        m.beam((x, -15.5, 26), (x, -15.5, 202), 5, 5, Y, IRON, .9)
+        m.beam((x, -19, 197), (x, 3, 197), 6, 6, X, TIN, .7)
+        m.beam((x, -16, 162), (x, -.8, 196), 3.8, 3.8, X, IRON, .6)
+        m.box((x, -17.95, 43), (13.5, 5.5, 24), EDGE, .7)
+        if q < 2:
+            for z in (33.5, 51.5):
+                m.box((x, -13.1, z), (14, 4.7, 3.5), TIN)
+                if q == 0:
+                    for u in (-4.55, 4.55):
+                        m.round((x+u, -11.2, z), (x+u, -9.6, z), 1.21, Z, EDGE, 6)
+            m.box((x, -.08, 195), (5.1, 8.1, 10.4), EDGE, 1.1)
+
+    m.section("roller and hem")
+    for z, r in ((193, 2.64), (.5, 1.6)):
+        m.round((-53, 0, z), (53, 0, z), r, Y, TIN, 10)
+        if q < 2:
+            for s in (-1, 1):
+                m.round((s*52, 0, z), (s*54, 0, z), r+1.1, Y, EDGE, 10)
+
+    # The free length bows between the two rollers. Make the back the
+    # return of the very same section so there are no coplanar sheets.
+    m.section("transfer authority")
+    nx, nz = ((24, 14), (14, 8), (8, 4))[q]
+    rings = []
+    for j in range(nz+1):
+        h = j/nz
+        def point(i, side):
+            u = i/nx
+            wrinkle = sin(2*pi*(2.8*u+.21*h)) + .43*sin(2*pi*(5.2*u-.36*h))
+            y = sin(pi*h)*(2.45 + 1.46*wrinkle) + side*.35
+            return Vector((45.8-91.6*u, y, 1+191*h))
+        rings.append([point(i, 1) for i in range(nx+1)] +
+                     [point(i, -1) for i in range(nx, -1, -1)])
+    m.skin(rings, TIN)
+    for j in range(nz):
+        for i in range(nx):
+            k = j*2*(nx+1)+i
+            a, b = .004+.992*i/nx, .004+.992*(i+1)/nx
+            c, d = .998-.996*j/nz, .998-.996*(j+1)/nz
+            m.charts[k] = ("transfer", [(a,c), (b,c), (b,d), (a,d)])
+
+
+def shed_standard(m):
+    """Riveted iron shoe under the stock 568-HU train-shed truss.
+
+    Every bearing has a 38 by 40 footing. The truss and its T section
+    start at 114. Keep a flat bed there, with room for a return angle
+    and the four nuts clear of the post. No seam below a brush overhang.
+    """
+    q = m.lod
+
+    def course(points, mat):
+        rings = [[Vector((x, y, z)) for x, y in clip_rect(2*w, 2*h, cut)]
+                 for z, w, h, cut in points]
+        m.skin(rings, mat)
+
+    if q == 3:
+        # One convex hull allows navigation to graze either shoulder.
+        # A flange, rivet or nut must never catch a passenger.
+        course([(0, 18.7, 19.7, 4), (16, 18.7, 19.7, 4),
+                (114, 15, 15, 4)], PLINTH)
+        return
+
+    m.section("wheel curb")
+    if q == 0:
+        base = [(0, 19, 20, 4), (4, 19, 20, 4), (5.7, 17.5, 18.5, 3.6),
+                (15.3, 17.5, 18.5, 3.6), (17, 16, 17, 3.5)]
+    else:
+        base = [(0, 19, 20, 4), (15.5, 17.75, 18.75, 4), (17, 16, 17, 3.5)]
+    course(base, PLINTH)
+    m.section("stone pedestal")
+    stem = [(17, 16, 17, 3.5), (38.3, 15.32, 16.32, 3.5)]
+    if not q:
+        stem[1:1] = [(18.2, 17, 18, 3.6), (20.8, 17, 18, 3.6),
+                     (22.4, 15.4, 16.4, 3.5), (36.2, 15.4, 16.4, 3.5)]
+    stem += [(40.8, 17.26, 17.26, 3.5), (43, 17.26, 17.26, 3.5),
+             (44.25, 16, 16, 3.5)]
+    course(stem if q != 2 else [(17, 16, 17, 4), (44.25, 16, 16, 4)], STONE)
+    m.section("octagonal casting")
+    course([(44.25, 15.6, 15.6, 2.27), (47.1, 15.6, 15.6, 2.27)], IRON)
+    barrel = [(47.1, 14.68), (51, 14.68), (55, 12.64),
+              (94.38, 11.61), (98.25, 12.75), (102.75, 12.75),
+              (108, 15.51)]
+    if not q:
+        barrel[3:3] = [(55.5, 12.95), (56.8, 12.95), (57.5, 12.58), (78, 12.04)]
+        barrel[-3:-3] = [(94.88, 12.27), (96.03, 12.27)]
+    if q == 2:
+        barrel = [(47.1, 14.68), (55, 12.64), (96, 11.72), (108, 15.51)]
+    m.turn((0, 0, 0), barrel, IRON, 8, pi/8)
+    m.section("truss seat")
+    cap = [(108, 15, 15, 3), (110.5, 16.72, 16.72, 3.1), (114, 16.72, 16.72, 3.1)]
+    course(cap, IRON)
+    if q == 0:
+        m.section("stiffeners")
+        for a in (0, pi/2, pi, 3*pi/2):
+            c, s = cos(a), sin(a)
+            m.beam((c*11.6, s*11.6, 57.25), (c*10.7, s*10.7, 94.53),
+                   2.18, 2.85, Vector((c, s, 0)), IRON, .5)
+        m.section("holding down bolts")
+        for x in (-13.0, 13.0):
+            for y in (-12.2, 12.2):
+                m.turn((x, y, 47.1), [(0, 1.65), (1.22, 1.65), (1.39, 1.44),
+                                       (1.4, .91), (2.38, .91)], IRON, 6)
+                m.turn((x, y, 114), [(0, 1.51), (1.5, 1.51), (1.73, 1.26)], IRON, 6)
+
+
+def platform_sash(m):
+    """Exposed frame of the paired 180 x 129 HU platform lights.
+
+    The stock panel supplies the backing and glass. Its alpha mask gives
+    the position of each pane in a 512 square. Work from the face inwards
+    so one template can face either platform without swapping the bays.
+    """
+    q = m.lod
+    # Local +Y points towards the passenger. The original sill is level
+    # with z=0. Each spring is at row 182, each transom at row 255.
+    def along(u):
+        return (256-u)*180/512
+
+    def above(v):
+        return (512-v)*129/512
+
+    spring = above(182)
+    m.section("paired lights")
+    for u in (135.5, 376.5):
+        mid = along(u)
+        run, rise = 93*180/512, 93*129/512
+        samples = (18, 11, 7)[q]
+        path = [(mid+run*cos(a), .62, spring+rise*sin(a))
+                for a in arc(samples, 0, pi)]
+        # Roll the iron bead continuously around the springing. Between
+        # the lips keep all of the glazing, especially the thin end panes.
+        m.sweep([(mid+run, .62, -.09), *path, (mid-run, .62, -.09)],
+                clip_rect(2.26, 2.45, .34 if not q else 0), Y, IRON)
+        m.beam((mid-run, 1, above(255)), (mid+run, 1, above(255)),
+               2.53, 2.52, Y, IRON, .24)
+        if q < 2:
+            for offset in (-37.7, 37.7):
+                x = along(u+offset)
+                # Terminate inside the rolled arch. The outer edges of
+                # the sash end on the horizontal return of the stone sill.
+                top = spring+rise*(1-(offset/93)**2)**.5
+                m.beam((x, .48, -.09), (x, .48, top), 2.06, 4.68, Y, IRON, .29)
+    m.section("column and impost")
+    # Two different courses. The painted console behind the shaft is
+    # at rows 233..260, below the feet of the archivolts. Break the
+    # shaft here with a returned course tied into the transom.
+    rail = above(255)
+    profile = [(0, 7.69), (5.38, 7.69), (7.81, 5.18),
+               (rail-5, 5.18), (rail-1, 7.34), (rail+4.8, 7.34),
+               (rail+6, 5.83), (spring-5.9, 5.83),
+               (spring-4, 6.97), (spring+1, 6.97), (spring+2, 7.93)]
+    if not q:
+        profile[-3:-3] = [(spring-5.52, 6.28), (spring-4.54, 6.28)]
+        profile[4:4] = [(rail-3.8, 6.34), (rail-3.11, 6.34)]
+        profile[2:2] = [(6.05, 6.27), (6.24, 6.9), (7.01, 6.9)]
+    m.turn((0, -.68, 0), profile, STONE, (14, 9, 7)[q])
+    m.box((0, 1.37, spring+2.91), (17.51, 7.88, 2.37), STONE, .47)
+    m.box((0, 2.47, rail+1.75), (16.93, 6.61, 6.88), STONE, .48)
+    if not q:
+        # Quirk and projecting fillet, round the corners in plan.
+        for dz in (-1.17, 4.21):
+            m.box((0, 3.46, rail+dz), (17.29, 7.68, 1.4), STONE, .52)
+    if q < 2:
+        m.section("drips")
+        # Return the outside ends into the wall on matching stone
+        # springers. The backs of the castings bed into the template.
+        for sign in (-1, 1):
+            m.box((sign*82.67, 1.92, spring+2.35),
+                  (9.36, 5.55, 3.59), STONE, .54)
+            m.box((sign*82.67, .86, spring-1.28),
+                  (7.76, 4.31, 3.98), STONE, .37)
+        for u in (135.5, 376.5):
+            # The two weatherings die against the central abacus without
+            # colliding with one another. No full arch across a doorway.
+            path = [(along(u)+39.50*cos(a), 1.5, spring+29.4*sin(a))
+                    for a in arc((19, 11)[q], .12, pi-.12)]
+            m.sweep(path, clip_rect(4.31, 4.56, .75 if not q else 0), Y, STONE)
+
+
+def bonded(m):
+    """Property pending collection. Look through the grille into the actual store."""
+    exchange_window(m, notices=False, barred=True)
+
+
+def exchange_window(m, *, notices, barred=False):
     # At street level +X points left as seen from the pavement. The
     # origin is on the plaster, four inches beyond the survey line.
     q = m.lod
@@ -1390,7 +1659,9 @@ def exchange_window(m, *, notices):
     m.section("stone surround")
     m.box((0, 8, 33), (124, 17, 7), STONE, 1.3)
     if q < 2:
-        m.box((0, 9, 37), (128, 19, 2.2), PLINTH, .66)
+        # A single worn writing slab. Reserve rubble for the receding
+        # drip underneath it, not a course of bricks on the desk.
+        m.box((0, 9, 37), (128, 19, 2.2), STONE if barred else PLINTH, .66)
         m.box((0, 6, 28.9), (117, 12.6, 2.2), PLINTH, .7)
     for s in (-1, 1):
         # One buried jamb and a relieved face joint at each stone.
@@ -1439,13 +1710,19 @@ def exchange_window(m, *, notices):
         for x, y, z in pts:
             s = y if side else -x
             t = y if horizontal else ((133 if high else 97)-z)
-            if mat == PLINTH:
+            if barred and mat == STONE and max(p.z for p in pts) < 39:
+                # One UV island across the coping, including the bevel.
+                # Fold the outer edge down along the same texels.
+                v = 112 + 3.15*(y+38.1-z)
+                coords.append((.5+s/210., v/512.))
+            elif mat == PLINTH:
                 coords.append((du+s/154., dv+(y if horizontal else (139-z if high else 43-z))/163.))
             else:
                 coords.append((du+s/181., dv+t/188.))
         m.charts[j] = (mat, coords)
     m.section("segmental fanlight")
-    back = [(-48.64, 36), *(course(60.68, a) for a in arc((21, 14, 7)[q], -angle, angle)), (48.64, 36)]
+    bottom = 90 if barred else 36
+    back = [(-48.64, bottom), *(course(60.68, a) for a in arc((21, 14, 7)[q], -angle, angle)), (48.64, bottom)]
     panel(back, -.25, 2.3, "wired", lambda x, z: ((66-x)/128., (162-z)/128.))
     segment(-angle, angle, (21, 14, 7)[q],
             [(2.1, 55.7), (7.5, 55.7), (7.5, 59.9), (2.1, 59.9)], WOOD)
@@ -1466,6 +1743,30 @@ def exchange_window(m, *, notices):
         panel(pts, a, b, tex)
         m.charts[-1] = (tex, [(u1, v1), (u1, v0), (u0, v0), (u0, v1)])
 
+    if barred:
+        # Both bolts sit inside the sash. The aperture is 86 by 51 HU.
+        # The gap between adjacent bars cannot accept a player's hull.
+        # Preserve the spacing through both LOD changes, dropping collars
+        # and reducing the profile before removing any vertical member.
+        m.section("baggage grille")
+        for i in range(-4, 5):
+            x = i*9.54
+            if q == 2:
+                m.box((x, 5.78, 63.14), (1.80, 1.80, 50.5), IRON)
+            else:
+                m.round((x, 5.78, 37.89), (x, 5.78, 88.38), .92, Y, IRON)
+            if q == 0:
+                for h in (47.5, 78.1):
+                    m.turn((x, 5.78, h), [(-3, .89), (-1.85, 1.42), (1.85, 1.42), (3, .89)], TIN, 8)
+        for h in (47.5, 78.1):
+            m.beam((-44.1, 4.15, h), (44.1, 4.15, h), 2.41, 2.9, Y, EDGE, .36)
+        if q < 2:
+            # The collection slot has been capped from inside. The lip
+            # of the old writing ledge is worn away below the catch.
+            m.beam((-43.4, 4, 39.2), (43.4, 4, 39.2), 10, 3.12, Y, WOOD, .62)
+            m.beam((-24, 11.6, 38.67), (24, 11.6, 38.67), 9.6, 1.8, Y, EDGE, .29)
+            m.box((0, 2.7, 43.4), (32.4, 2.3, 8.95), TIN, .34)
+        return
     if notices:
         m.section("unclaimed pay and register")
         rectangle(-44, 44, 38, 89, 2.03, 3.95, WOOD, (.013, .08, .234, .54))
