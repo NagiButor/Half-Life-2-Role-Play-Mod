@@ -13,7 +13,8 @@ import sys
 import meridian_deploy as deploy
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
-sys.path[:0] = [str(TOOLS / "perf"), str(TOOLS / "dialog_editor")]
+sys.path[:0] = [str(TOOLS / "perf"), str(TOOLS / "dialog_editor"), str(TOOLS / "anims")]
+import parcel_release
 from meridian import check_fpgi, mount_game
 from dlgedit import kv
 from dlgedit.world.vpk import VPK
@@ -66,7 +67,8 @@ def regular(root: Path, name: str) -> Path:
 
 
 def asset(root: Path, name: str) -> Path:
-    if name not in REQUIRED and not ASSET.fullmatch(name) and not FLOOR_TILE.fullmatch(name):
+    if (name not in REQUIRED and name not in parcel_release.ASSETS
+            and not ASSET.fullmatch(name) and not FLOOR_TILE.fullmatch(name)):
         raise ValueError(f"Not a deployable City 27 asset: {name!r}")
     return regular(root, name)
 
@@ -92,7 +94,7 @@ def read_package(package: Path, expected: str) -> dict[str, str]:
             raise ValueError(f"Malformed or duplicate manifest entry: {line!r}")
         sha, name = match.groups()
         seen.add(name.lower())
-        if name not in KEEP and name != TILE_POLICY:
+        if name not in KEEP and name not in (TILE_POLICY, parcel_release.POLICY):
             asset(package / "hl2rpm", name)
         files[name] = sha
     required = REQUIRED | KEEP | shaders() | {f"maps/c27_{n}.bsp" for n in DISTRICTS}
@@ -288,7 +290,8 @@ def check_mounts(stage: Path, mod: Path, files):
         raise ValueError("Preview was built for different mounts. Regenerate it for this mod.")
     if deploy.fingerprint(regular(mod, "cfg/autoexec.cfg")) != files["cfg/autoexec.cfg"]:
         print("Preserving a local autoexec.cfg that differs from the playtest")
-    check_custom(mod, files.keys() | BASE.keys())
+    mounted = parcel_release.MOUNT if parcel_release.POLICY in files else set()
+    check_custom(mod, files.keys() | BASE.keys() | mounted)
 
 
 def release(package: Path, expected: str, mod: Path, backup: Path | None = None, apply=False):
@@ -297,7 +300,8 @@ def release(package: Path, expected: str, mod: Path, backup: Path | None = None,
     check_mounts(stage, mod, files)
     check_content(stage, files)
     previous = previous_tiles(stage, files)
-    runtime = {k: v for k, v in files.items() if k not in KEEP and k != TILE_POLICY}
+    previous.update(parcel_release.check(stage, mod, files, regular))
+    runtime = {k: v for k, v in files.items() if k not in KEEP and k not in (TILE_POLICY, parcel_release.POLICY)}
     if backup is None:
         if apply:
             raise ValueError("Missing backup directory")
@@ -320,8 +324,12 @@ def release(package: Path, expected: str, mod: Path, backup: Path | None = None,
     # again during the transaction, with automatic guarded rollback on failure.
     for name in ("cfg/valve.rc", "cfg/chapter1.cfg"):
         runtime[name] = runtime.pop(name)
+    def post_check():
+        check_mounts(stage, mod, files)
+        parcel_release.check(stage, mod, files, regular)
+
     return deploy.install_manifest(stage, mod, backup, runtime, apply, path=asset, previous=previous,
-                                   post_check=lambda: check_mounts(stage, mod, files))
+                                   post_check=post_check)
 
 
 def main():

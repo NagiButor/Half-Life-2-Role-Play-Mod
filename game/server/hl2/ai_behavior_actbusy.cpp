@@ -406,6 +406,40 @@ void CAI_ActBusyBehavior::Enable( CAI_ActBusyGoal *pGoal, float flRange, bool bV
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
+// The ration is a real weapon bone-merged to the citizen's right hand.
+// Keep it equipped. Substitute only our chair triplet, and only for a rig
+// that actually supplies the matching sequence (older model packs may not).
+static int RPMParcelChair( CAI_BaseNPC *actor, const char *requested )
+{
+	CBaseCombatWeapon *held = actor->GetActiveWeapon();
+	if ( !held || !FClassnameIs( held, "weapon_citizenpackage" ) )
+		return ACTIVITY_NOT_AVAILABLE;
+
+	static const char *const chair[][2] = {
+		{ "rpm_sit_chair_enter", "rpm_parcel_chair_enter" },
+		{ "rpm_sit_chair_idle",  "rpm_parcel_chair_idle"  },
+		{ "rpm_sit_chair_exit",  "rpm_parcel_chair_exit"  }
+	};
+	for ( int i = 0; i < ARRAYSIZE( chair ); ++i )
+	{
+		if ( Q_stricmp( requested, chair[i][0] ) )
+			continue;
+		const int index = actor->LookupSequence( chair[i][1] );
+		if ( ai_debug_actbusy.GetInt() == 4 )
+			Msg( "[actbusy] %s carrying ration %s -> %d\n", actor->GetDebugName(), chair[i][1], index );
+		return index;
+	}
+	return ACTIVITY_NOT_AVAILABLE;
+}
+
+// Blended movement fades in frame zero of the arrival sequence *before*
+// PlayAnimForActBusy takes over. Resolve the exact same grip on approach.
+static int RPMArrivalSequence( CAI_BaseNPC *actor, string_t name )
+{
+	const int parcel = RPMParcelChair( actor, STRING( name ) );
+	return parcel > ACTIVITY_NOT_AVAILABLE ? parcel : actor->LookupSequence( STRING( name ) );
+}
+
 void CAI_ActBusyBehavior::OnRestore()
 {
 	if ( m_bEnabled && m_hActBusyGoal != NULL && IsCombatActBusy() )
@@ -414,6 +448,20 @@ void CAI_ActBusyBehavior::OnRestore()
 	}
 
 	BaseClass::OnRestore();
+
+	// Older saves can already be midway through a sitting gesture. A
+	// looping busy task need never start again, so upgrade it in place.
+	CAI_BaseNPC *actor = GetOuter();
+	if ( actor && actor->GetActiveWeapon() && actor->GetSequence() >= 0 )
+	{
+		const int index = RPMParcelChair( actor, actor->GetSequenceName( actor->GetSequence() ) );
+		if ( index > ACTIVITY_NOT_AVAILABLE )
+		{
+			const float phase = actor->SequenceLoops() ? 0.0f : actor->GetCycle();
+			actor->SetSequenceById( index );
+			actor->SetCycle( phase );
+		}
+	}
 }
 
 //-----------------------------------------------------------------------------
@@ -1844,12 +1892,13 @@ void CAI_ActBusyBehavior::PlaySoundForActBusy( busyanimparts_t AnimPart )
 // the current neighbours also handles arrivals during a later shift.
 static void RPMStaggerChairIdle( CAI_BaseNPC *pActor, CAI_Hint *pHint )
 {
-	static const char *idle = "rpm_sit_chair_idle";
+	const char *idle = pActor->GetSequenceName( pActor->GetSequence() );
 	if ( !pHint || !RPMWorld::FindMarker( STRING( pHint->GetEntityName() ) ) ||
-		!pActor->SequenceLoops() || Q_stricmp( pActor->GetSequenceName( pActor->GetSequence() ), idle ) )
+		!pActor->SequenceLoops() ||
+		( Q_stricmp( idle, "rpm_sit_chair_idle" ) && Q_stricmp( idle, "rpm_parcel_chair_idle" ) ) )
 		return;
 
-	// These thirds of the 51.5 s clip are all feet down, hands on lap.
+	// Both clips have planted feet and a neutral grip at each third.
 	// No body offsets or playback rate changes to leak into stand-up.
 	const float starts[] = { 0.0f, 1.0f / 3.0f, 2.0f / 3.0f };
 	float gap[ARRAYSIZE( starts )] = { 1.0f, 1.0f, 1.0f };
@@ -1891,7 +1940,12 @@ bool CAI_ActBusyBehavior::PlayAnimForActBusy( busyanimparts_t AnimPart )
 	// Try and play the sequence first
 	if ( pBusyAnim->iszSequences[AnimPart] != NULL_STRING )
 	{
-		GetOuter()->SetSequenceByName( (char*)STRING(pBusyAnim->iszSequences[AnimPart]) );
+		const char *requested = STRING( pBusyAnim->iszSequences[AnimPart] );
+		const int parcel = RPMParcelChair( GetOuter(), requested );
+		if ( parcel > ACTIVITY_NOT_AVAILABLE )
+			GetOuter()->SetSequenceById( parcel );
+		else
+			GetOuter()->SetSequenceByName( requested );
 		GetOuter()->SetIdealActivity( ACT_DO_NOT_DISTURB );
 		return true;
 	}
@@ -2221,7 +2275,7 @@ void CAI_ActBusyBehavior::StartTask( const Task_t *pTask )
 					// Try and play the sequence first
 					if ( pBusyAnim->iszSequences[BA_BUSY] != NULL_STRING )
 					{
-						GetNavigator()->SetArrivalSequence( GetOuter()->LookupSequence( STRING(pBusyAnim->iszSequences[BA_BUSY]) ) );
+						GetNavigator()->SetArrivalSequence( RPMArrivalSequence( GetOuter(), pBusyAnim->iszSequences[BA_BUSY] ) );
 					}
 					else if ( pBusyAnim->iActivities[BA_BUSY] != ACT_INVALID )
 					{
@@ -2234,7 +2288,7 @@ void CAI_ActBusyBehavior::StartTask( const Task_t *pTask )
 					// Robin: Set the arrival sequence / activity to be the entry animation.
 					if ( pBusyAnim->iszSequences[BA_ENTRY] != NULL_STRING )
 					{
-						GetNavigator()->SetArrivalSequence( GetOuter()->LookupSequence( STRING(pBusyAnim->iszSequences[BA_ENTRY]) ) );
+						GetNavigator()->SetArrivalSequence( RPMArrivalSequence( GetOuter(), pBusyAnim->iszSequences[BA_ENTRY] ) );
 					}
 					else if ( pBusyAnim->iActivities[BA_ENTRY] != ACT_INVALID )
 					{

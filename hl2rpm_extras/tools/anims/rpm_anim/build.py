@@ -58,10 +58,10 @@ class Cached:
         self.name = name
 
 
-def write_library(skel, seqs, rig):
+def write_library(skel, seqs, rig, *, destination=None):
     """SMDs + QC of the library; returns (QC path, pose parameters). Sequences given as Cached
     reuse what an earlier build wrote (meta/<name>.json + their SMDs)."""
-    src, mdl = library_paths(skel)
+    src, mdl = destination if destination is not None else library_paths(skel)
     meta_dir = os.path.join(src, "meta")
     os.makedirs(meta_dir, exist_ok=True)
     smd.write_reference(os.path.join(src, "ref.smd"), rig)
@@ -122,7 +122,7 @@ def write_hook(skel, pose_params=None):
     pose_params = pose_params or {}
     info = SKELETONS[skel]
     shared = info["shared"]
-    src, lib = library_paths(skel)
+    src, _ = library_paths(skel)
     fs = R.game_fs()
     base = os.path.basename(shared)[:-4]
     copy_rel = "models/hl2rpm/anims/mb_%s.mdl" % base
@@ -139,6 +139,20 @@ def write_hook(skel, pose_params=None):
     if not os.path.exists(copy_abs) or open(copy_abs, "rb").read() != data:
         with open(copy_abs, "wb") as f:
             f.write(data)
+    extras = []
+    addon = "city27/rpm_%s_parcel.mdl" % skel
+    if skel in ("female", "male") and os.path.isfile(os.path.join(MOD, "models", addon)):
+        extras.append(addon)
+    return write_hook_qc(skel, src, pose_params, extras)
+
+
+def write_hook_qc(skel, src, pose_params, extras=()):
+    """Write the thin wrapper without touching the game or its shared library."""
+    info = SKELETONS[skel]
+    shared = info["shared"]
+    base = os.path.basename(shared)[:-4]
+    copy_rel = "models/hl2rpm/anims/mb_%s.mdl" % base
+    _, lib = library_paths(skel)
     hook_dir = os.path.join(src, "hook")
     os.makedirs(hook_dir, exist_ok=True)
     rig = R.Rig.from_model(info["rig"])
@@ -149,6 +163,7 @@ def write_hook(skel, pose_params=None):
           % (shared, copy_rel), '$modelname "%s"' % shared[len("models/"):], '$origin 0 0 0 -90',
           '$body "ref" "ref.smd"',
           '$includemodel "%s"' % copy_rel[len("models/"):], '$includemodel "%s"' % lib] + \
+         ['$includemodel "%s"' % model for model in extras] + \
          ['$poseparameter "%s" %g %g' % (k, lo, hi) for k, (lo, hi) in sorted(pose_params.items())] + [
           '$sequence "rpm_%s_hook" "stub.smd" fps 30' % skel]
     path = os.path.join(hook_dir, base + ".qc")

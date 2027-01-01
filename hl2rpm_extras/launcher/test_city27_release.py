@@ -101,6 +101,91 @@ class Campaign(unittest.TestCase):
         self.sha = city.deploy.digest(self.manifest)
         return name
 
+    def add_citizen_hooks(self):
+        pack = city.parcel_release
+
+        def model(root, key, names, includes, crc):
+            data = bytearray(1520)
+            struct.pack_into("<4sii", data, 0, b"IDST", 48, crc)
+            struct.pack_into("<ii", data, 188, len(names), 400)
+            struct.pack_into("<ii", data, 336, len(includes), 352)
+
+            def field(base, offset, text):
+                struct.pack_into("<i", data, base + offset, len(data) - base)
+                data.extend(text.encode("ascii") + b"\0")
+            for i, name in enumerate(includes):
+                field(352 + i * 8, 4, name)
+            for i, name in enumerate(names):
+                field(400 + i * 212, 4, name)
+            struct.pack_into("<I", data, 76, len(data))
+            put(root / (key + ".mdl"), data)
+            put(root / (key + ".vvd"), b"IDSV" + bytes(4) + data[8:12])
+            put(root / (key + ".dx90.vtx"), bytes(16) + data[8:12])
+
+        for name in pack.MOUNT:
+            put(self.mod / name, b"existing animations")
+        for rig in pack.RIGS:
+            hook, addon = pack.HOOK[rig], pack.ADDON[rig]
+            model(self.mod, hook, [f"rpm_{rig}_hook"], pack.BASE[rig], 111)
+            model(self.stage, hook, [f"rpm_{rig}_hook"], [*pack.BASE[rig], addon + ".mdl"], 222)
+            model(self.stage, addon, [s for s, _ in pack.SEQUENCES], [], 333)
+        pack.bind_mount(self.mod, self.stage)
+        for key in pack.ASSETS | pack.MOUNT:
+            if (self.mod / key).exists():
+                self.original[key] = (self.mod / key).read_bytes()
+        extra = "".join(f"{city.deploy.digest(self.stage / k)}  hl2rpm/{k}\n"
+                        for k in sorted(pack.ASSETS | {pack.POLICY}))
+        self.manifest.write_bytes(self.manifest.read_bytes() + extra.encode("ascii"))
+        self.sha = city.deploy.digest(self.manifest)
+
+    def test_stage_replaces_only_shared_citizen_wrappers_and_rolls_back(self):
+        self.add_citizen_hooks()
+        pack = city.parcel_release
+        self.install()
+        city.release(self.package, self.sha, self.mod)
+        self.assertFalse((self.mod / pack.POLICY).exists())
+        for key in pack.MOUNT:
+            self.assertEqual((self.mod / key).read_bytes(), self.original[key])
+        # A subsequent pack can be built against the newly installed chain.
+        pack.bind_mount(self.mod, self.package / "subsequent")
+        self.restore()
+        self.assert_original()
+
+    def test_unmatched_citizen_model_and_mass_replacements_are_rejected(self):
+        self.add_citizen_hooks()
+        pack = city.parcel_release
+        with self.assertRaises(ValueError):
+            city.asset(self.mod, "models/humans/group01/female_01.mdl")
+        with self.assertRaises(ValueError):
+            city.asset(self.mod, "models/police_animations.mdl")
+        files = city.read_package(self.package, self.sha)
+        for name in (pack.POLICY, pack.ADDON["male"] + ".vvd", pack.HOOK["female"] + ".mdl"):
+            with self.assertRaisesRegex(ValueError, "Incomplete citizen"):
+                pack.check(self.stage, self.mod, {k: v for k, v in files.items() if k != name}, city.regular)
+        key = pack.HOOK["female"] + ".dx90.vtx"
+        put(self.stage / key, bytes(20))
+        files[key] = city.deploy.digest(self.stage / key)
+        with self.assertRaisesRegex(ValueError, "Mixed animation"):
+            pack.check(self.stage, self.mod, files, city.regular)
+        self.assert_original()
+
+    def test_changed_or_new_local_animation_stops_publish(self):
+        self.add_citizen_hooks()
+        pack = city.parcel_release
+        for name in (pack.HOOK["male"] + ".mdl", pack.ADDON["male"] + ".vvd", pack.BASE["female"][0]):
+            with self.subTest(name=name):
+                dest = self.mod / name
+                put(dest, b"local edit")
+                with self.assertRaises(ValueError):
+                    self.install()
+                self.assertFalse(self.backup.exists())
+                self.assertEqual(dest.read_bytes(), b"local edit")
+                if name in self.original:
+                    put(dest, self.original[name])
+                else:
+                    dest.unlink()
+        self.assert_original()
+
     def test_ambient_line_uses_matching_scene_and_versioned_fallback(self):
         key = "dialogs/c27_visitor/english/bark_wait"
         voice = key + "_" + city.hashlib.sha256(b"nearby").hexdigest()[:16] + ".wav"

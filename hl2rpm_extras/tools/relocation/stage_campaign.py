@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import subprocess
 import tempfile
 import sys
 
@@ -369,6 +370,23 @@ def stage_dialogue(files, folder):
     return result
 
 
+def compile_citizen_motion(sdk, mod, folder):
+    """The shared civilian wrappers belong to the complete campaign, never a BSP."""
+    anims = Path(__file__).resolve().parents[1] / "anims"
+    sys.path.insert(0, str(anims))
+    import parcel_release
+    python = os.environ.get("CITY27_BLENDER_PYTHON") or sys.executable
+    # Build outside the live mod. Resolve game files in a separate interpreter
+    # so cached rigs from other SDK mounts cannot enter the new animation set.
+    subprocess.run([python, str(Path(parcel_release.__file__).with_name("build_parcel.py")),
+                    "--mod", str(mod), "--sdk", str(sdk), "--out", str(folder)], check=True)
+    game = folder / "hl2rpm"
+    policy = folder / parcel_release.POLICY
+    files = {Path(name): game / name for name in parcel_release.ASSETS}
+    files[Path(parcel_release.POLICY)] = policy
+    return files
+
+
 def compile_pickups(sdk, mod, folder):
     """A portable item can be dropped outside its source map's pakfile."""
     game = folder / "hl2rpm"
@@ -405,6 +423,7 @@ def assemble(mod, sdk, stage, story, compiled, lit, out):
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         files.update(compile_pickups(sdk, mod, Path(tmp)/"objects"))
+        files.update(compile_citizen_motion(sdk, mod, Path(tmp)/"citizens"))
         files.update(stage_floor_tiles(mod, sdk, Path(tmp) / "tiles"))
         files = stage_dialogue(files, Path(tmp) / "voices")
         candidate = Path(tmp) / "preview"
