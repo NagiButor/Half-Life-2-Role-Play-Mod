@@ -1839,6 +1839,46 @@ void CAI_ActBusyBehavior::PlaySoundForActBusy( busyanimparts_t AnimPart )
 	}
 }
 
+// sit_chair.idle returns to the entry pose three times in its loop.
+// Start a new sitter at the least crowded of those resting poses. Checking
+// the current neighbours also handles arrivals during a later shift.
+static void RPMStaggerChairIdle( CAI_BaseNPC *pActor, CAI_Hint *pHint )
+{
+	static const char *idle = "rpm_sit_chair_idle";
+	if ( !pHint || !RPMWorld::FindMarker( STRING( pHint->GetEntityName() ) ) ||
+		!pActor->SequenceLoops() || Q_stricmp( pActor->GetSequenceName( pActor->GetSequence() ), idle ) )
+		return;
+
+	// These thirds of the 51.5 s clip are all feet down, hands on lap.
+	// No body offsets or playback rate changes to leak into stand-up.
+	const float starts[] = { 0.0f, 1.0f / 3.0f, 2.0f / 3.0f };
+	float gap[ARRAYSIZE( starts )] = { 1.0f, 1.0f, 1.0f };
+	for ( CEntitySphereQuery nearSeat( pActor->GetAbsOrigin(), 248.0f, FL_NPC );
+		  nearSeat.GetCurrentEntity(); nearSeat.NextEntity() )
+	{
+		CAI_BaseNPC *pOther = nearSeat.GetCurrentEntity()->MyNPCPointer();
+		if ( !pOther || pOther == pActor || !pOther->IsAlive() ||
+			Q_stricmp( pOther->GetSequenceName( pOther->GetSequence() ), idle ) )
+			continue;
+
+		for ( int i = 0; i < ARRAYSIZE( starts ); ++i )
+		{
+			const float diff = fabsf( pOther->GetCycle() - starts[i] );
+			gap[i] = Min( gap[i], Min( diff, 1.0f - diff ) );
+		}
+	}
+
+	int best = 0;
+	for ( int i = 1; i < ARRAYSIZE( starts ); ++i )
+		if ( gap[i] > gap[best] )
+			best = i;
+
+	pActor->SetCycle( starts[best] );
+	if ( ai_debug_actbusy.GetInt() == 4 )
+		Msg( "[actbusy] %s at %s starts seated idle %.3f (%.2fs)\n", pActor->GetDebugName(),
+			 STRING( pHint->GetEntityName() ), starts[best], pActor->SequenceDuration() );
+}
+
 //-----------------------------------------------------------------------------
 // Purpose: Play a sequence or activity for the current actbusy
 //-----------------------------------------------------------------------------
@@ -1933,8 +1973,8 @@ void CAI_ActBusyBehavior::StartTask( const Task_t *pTask )
 				return;
 			}
 
-			// Have we just started using this node?
-			if ( !m_bBusy )
+			const bool justArrived = !m_bBusy;
+			if ( justArrived )
 			{
 				m_bBusy = true;
 
@@ -1977,7 +2017,8 @@ void CAI_ActBusyBehavior::StartTask( const Task_t *pTask )
 			}
 
 			// Start playing the act busy
-			PlayAnimForActBusy( BA_BUSY );
+			if ( PlayAnimForActBusy( BA_BUSY ) && justArrived )
+				RPMStaggerChairIdle( GetOuter(), GetHintNode() );
 			PlaySoundForActBusy( BA_BUSY );
 
 			// Now that we're busy, we don't need to be forced anymore
