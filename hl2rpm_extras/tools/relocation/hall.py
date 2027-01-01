@@ -261,7 +261,8 @@ def records(m):
     t((710, -924, 37), (765, -752, 41), TIMBER)
     t((764, -924, 0), (776, -752, 48), WOOD)
     t((762, -924, 47), (776, -752, 50), TIMBER)
-    m.prop("props_trainstation/trainstation_clock001", (773.75, -907, 106), 180, solid=0)
+    from station_clock import clock
+    clock(m, "ws_housing", (773.75, -907, 106), 180)
     fixed(m, "props_lab/filecabinet02", (733, -783, 56), 180)
     t((715, -797, 71), (751, -769, 73), WOOD)
     for j, file in enumerate(("blue", "graylabel01a", "redlabel", "graylabel01b", "greenlabel")):

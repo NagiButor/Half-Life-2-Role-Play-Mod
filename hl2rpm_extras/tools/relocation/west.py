@@ -950,8 +950,8 @@ def clock_end(m):
     ring = [(round(72*math.cos(i*math.pi/12)), z+round(72*math.sin(i*math.pi/12)))
             for i in range(24)]
     m.detail.append(m.prism("xz", ring, y-24, y-4, IRON))
-    m.prop(POST+"trainstation_clock001", (x, y+1, z), 90, kind="dynamic_override",
-           modelscale=2.0, DisableBoneFollowers=1, disableshadows=1, solid=0)
+    from station_clock import clock
+    clock(m, "ws_terminus", (x, y+1, z), 90, scale=2)
     m.lamp((0, -421, z+5), (221, 210, 179), 29, 142)
     # An enamel fascia below separates the mezzanine from the control.
     t((-132, -383, 161), (132, -371, 211), NAVY)

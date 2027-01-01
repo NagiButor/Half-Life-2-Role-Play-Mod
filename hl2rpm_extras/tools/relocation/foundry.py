@@ -96,6 +96,8 @@ PROFILES = {
     "duty_board": ("wood", (205, 454), False),
     "stair_loop": ("metal", (310, 690), True),
     "service_rail": ("metal", (227, 524), True),
+    "dial_hour": ("metal", (284, 642), False),
+    "dial_minute": ("metal", (284, 642), False),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),

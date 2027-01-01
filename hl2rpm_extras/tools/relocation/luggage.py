@@ -209,7 +209,8 @@ def arrivals(m):
     m.prop(BOUND+"lockers001a", (432, -57, 36), 90, kind="dynamic_override")
     m.prop(BOUND+"lockers001a", (482, -57, 36), 90, kind="dynamic_override")
     m.prop(STATION+"bench_indoor001a", (575, -41, 18.5), 90)
-    m.prop(STATION+"trainstation_clock001", (484, 412, 117), -90, solid=0)
+    from station_clock import clock
+    clock(m, "ll_arrivals", (484, 412, 117), -90)
     for y in (128, 328):
         t((479, y-1, 132), (481, y+1, 192), IRON)
         m.prop(BOUND+"lamp_bell_on", (480, y, 127), solid=0)

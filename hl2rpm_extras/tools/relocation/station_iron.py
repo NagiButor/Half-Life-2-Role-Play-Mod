@@ -810,7 +810,7 @@ def teller(m):
             m.hoop((-4, t, 100), 5.9, 1.5, X, IRON, (16, 8)[q], depth=3.5)
             m.round((-4, t, 106), (-4, t, 108), .95, X, IRON)
         if not q:
-            m.turn((-6, 0, 79), [(0, 3.25), (.6, 3.25), (1.1, 2.2), (1.3, 1.35)],
+            m.turn((-6, 0, 79.64), [(0, 2.92), (.6, 2.92), (1.1, 2.2), (1.3, 1.35)],
                    EDGE, 12, axes=(Z, Y, -X))
     m.box((-6.5, 0, 103), (13, 9, 10), WOOD, .89)
 
@@ -2396,6 +2396,9 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key in ("dial_hour", "dial_minute"):
+            import station_clock
+            draw = getattr(station_clock, key)
         elif key in ("stair_loop", "service_rail"):
             import west_stairs
             draw = getattr(west_stairs, key)

@@ -336,7 +336,8 @@ def terminal(m):
     m.detail.append(m.prism("xz", [(-448, 398), (448, 398), (0, 655)],
                             STEP-4, NORTH, glazed, 32, edge=(SEAM, ND, SEAM)))
     m.prop(casting("apron"), (0, STEP-4, 207), solid=0)
-    m.prop(POST+"trainstation_clock001", (0, STEP-36, 429), -90, solid=0)
+    from station_clock import clock
+    clock(m, "sq_terminus", (0, STEP-36, 429), -90)
     m.finish()
     for sign in (-1, 1):
         pavilion(m, e, sign)
