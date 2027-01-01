@@ -72,7 +72,7 @@ namespace RPMLogic
 	const char *Localized( KeyValues *pKV, const char *pszKey );		// key_<dialog language>, else key
 	// a target by name: targetname, name of a layer object, zone, "!player", "!self"
 	CBaseEntity *FindTarget( const char *pszName, const Ctx_t &ctx );
-	bool TargetPos( const char *pszName, const Ctx_t &ctx, Vector &pos );
+	bool TargetPos( const char *pszName, const Ctx_t &ctx, Vector &pos, CBaseEntity **ppTarget = NULL );
 	// "name;name2;zomb*" against the targetname or the classname
 	bool NameMatches( const char *pszPatterns, CBaseEntity *pEnt );
 }

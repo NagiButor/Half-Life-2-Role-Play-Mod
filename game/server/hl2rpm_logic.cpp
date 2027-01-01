@@ -202,8 +202,10 @@ namespace RPMLogic
 		return pBest;
 	}
 
-	bool TargetPos( const char *pszName, const Ctx_t &ctx, Vector &pos )
+	bool TargetPos( const char *pszName, const Ctx_t &ctx, Vector &pos, CBaseEntity **ppTarget )
 	{
+		if ( ppTarget )
+			*ppTarget = NULL;
 		int zone = RPMWorld::FindZone( pszName );
 		if ( zone >= 0 )
 		{
@@ -214,6 +216,8 @@ namespace RPMLogic
 		if ( !pEnt )
 			return false;
 		pos = pEnt->WorldSpaceCenter();
+		if ( ppTarget )
+			*ppTarget = pEnt;
 		return true;
 	}
 

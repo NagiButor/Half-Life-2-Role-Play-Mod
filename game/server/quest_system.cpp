@@ -945,6 +945,7 @@ void CQuestSystem::SendMarkers( CBasePlayer *player )
 		{
 			const QuestObjDef &obj = st->objectives[o];
 			Vector pos;
+			CBaseEntity *target = NULL;
 			if ( !obj.marker || obj.target.IsEmpty() || ObjectiveProgress( def->id, obj.id ) >= Max( 1, obj.count ) )
 				continue;
 			if ( !Q_stricmp( obj.type, "kill" ) )
@@ -966,8 +967,9 @@ void CQuestSystem::SendMarkers( CBasePlayer *player )
 				if ( !pBest )
 					continue;
 				pos = pBest->WorldSpaceCenter();
+				target = pBest;
 			}
-			else if ( !RPMLogic::TargetPos( obj.target, ctx, pos ) )
+			else if ( !RPMLogic::TargetPos( obj.target, ctx, pos, &target ) )
 				continue;
 			char label[128];
 			Q_strncpy( label, obj.text.IsEmpty() ? def->title.Get() : obj.text.Get(), sizeof( label ) );
@@ -976,7 +978,18 @@ void CQuestSystem::SendMarkers( CBasePlayer *player )
 					*c = ' ';
 			if ( !out.IsEmpty() )
 				out.Append( ";" );
-			out.Append( CFmtStr( "%.0f %.0f %.0f~%s", pos.x, pos.y, pos.z + 12.0f, label ) );
+			// Same entry and serial as SendProxy_EHandleToInt. Keep a world
+			// position for clients outside this NPC's PVS and for old HUDs.
+			if ( target && target->MyNPCPointer() && target->IsAlive() && target->edict() )
+			{
+				const CBaseHandle &h = target->GetRefEHandle();
+				const int serial = h.GetSerialNumber() & ( ( 1 << NUM_NETWORKED_EHANDLE_SERIAL_NUMBER_BITS ) - 1 );
+				const int handle = h.GetEntryIndex() | ( serial << MAX_EDICT_BITS );
+				pos.z = target->GetAbsOrigin().z + target->CollisionProp()->OBBMaxs().z + 8.0f;
+				out.Append( CFmtStr( "%.0f %.0f %.0f %d~%s", pos.x, pos.y, pos.z, handle, label ) );
+			}
+			else
+				out.Append( CFmtStr( "%.0f %.0f %.0f~%s", pos.x, pos.y, pos.z + 12.0f, label ) );
 		}
 	}
 	if ( out == m_LastMarkers )

@@ -14,7 +14,6 @@
 #include "cdll_util.h"
 #include <vgui_controls/Panel.h>
 #include <vgui/ISurface.h>
-#include <vgui/ILocalize.h>
 #include <vgui/IScheme.h>
 #include "hl2rpm_ui.h"
 #include "hl2rpm_items.h"
@@ -25,17 +24,21 @@
 using namespace vgui;
 
 extern bool HL2RPM_IsDialogOpen();
+extern bool RPMMenu_IsOpen();
+extern bool RPMLoot_IsOpen();
+extern bool RPMLockpick_IsOpen();
 
 ConVar cl_rpm_markers( "cl_rpm_markers", "1", FCVAR_ARCHIVE, "HL2RPM: markers of quest objectives on the HUD" );
 
 struct RPMHudMarker_t
 {
 	Vector pos;
-	wchar_t label[128];
+	EHANDLE actor;
+	char label[128];
 };
 static CUtlVector<RPMHudMarker_t> s_HudMarkers;
 
-CON_COMMAND( rpm_markers, "HL2RPM (server -> client): \"x y z~text;...\" - targets of the quest objectives" )
+CON_COMMAND( rpm_markers, "HL2RPM (server -> client): \"x y z [handle]~text;...\" - targets of the quest objectives" )
 {
 	s_HudMarkers.RemoveAll();
 	if ( args.ArgC() < 2 )
@@ -48,9 +51,20 @@ CON_COMMAND( rpm_markers, "HL2RPM (server -> client): \"x y z~text;...\" - targe
 		char *tilde = Q_strstr( parts[i], "~" );
 		if ( tilde )
 			*tilde = 0;
-		if ( sscanf( parts[i], "%f %f %f", &m.pos.x, &m.pos.y, &m.pos.z ) != 3 )
+		int handle = INVALID_NETWORKED_EHANDLE_VALUE;
+		if ( sscanf( parts[i], "%f %f %f %d", &m.pos.x, &m.pos.y, &m.pos.z, &handle ) < 3 || !m.pos.IsValid() )
 			continue;
-		g_pVGuiLocalize->ConvertANSIToUnicode( tilde ? tilde + 1 : "", m.label, sizeof( m.label ) );
+		if ( handle > 0 && handle < INVALID_NETWORKED_EHANDLE_VALUE && ( handle & ( MAX_EDICTS - 1 ) ) )
+		{
+			m.actor.Init( handle & ( MAX_EDICTS - 1 ), handle >> MAX_EDICT_BITS );
+			bool duplicate = false;
+			for ( int j = 0; j < s_HudMarkers.Count(); ++j )
+				if ( s_HudMarkers[j].actor.ToInt() == m.actor.ToInt() )
+					duplicate = true;
+			if ( duplicate )
+				continue;
+		}
+		Q_strncpy( m.label, tilde ? tilde + 1 : "", sizeof( m.label ) );
 		s_HudMarkers.AddToTail( m );
 	}
 }
@@ -104,7 +118,8 @@ void CHudRPMMarkers::ApplySchemeSettings( IScheme *pScheme )
 bool CHudRPMMarkers::ShouldDraw()
 {
 	return cl_rpm_markers.GetBool() && s_HudMarkers.Count() > 0 && engine->IsInGame()
-		&& !HL2RPM_IsDialogOpen() && CHudElement::ShouldDraw();
+		&& !HL2RPM_IsDialogOpen() && !RPMMenu_IsOpen() && !RPMLoot_IsOpen() && !RPMLockpick_IsOpen()
+		&& CHudElement::ShouldDraw();
 }
 
 void CHudRPMMarkers::DrawDiamond( int x, int y, int r, Color c, bool bFill )
@@ -151,14 +166,32 @@ void CHudRPMMarkers::Paint()
 	const Color amber( pal.accent.r(), pal.accent.g(), pal.accent.b(), (int)( 235 * pulse ) );
 	const Color shadow( 0, 0, 0, 150 );
 	const int margin = YRES( 28 );
+	const int r = YRES( 5 );
+	const char *caption = NULL;
+	int labelX = 0, labelY = 0;
+	float best = 1.0f;
 
 	for ( int i = 0; i < s_HudMarkers.Count(); i++ )
 	{
 		const RPMHudMarker_t &m = s_HudMarkers[i];
-		Vector d = m.pos - eye;
-		float dist = d.Length();
+		Vector point = m.pos;
+		Vector focus = point;
+		const bool npc = m.actor.IsValid();
+		C_BaseEntity *actor = m.actor.Get();
+		if ( actor && actor->IsNPC() && !actor->IsDormant() )
+		{
+			if ( !actor->IsAlive() )
+				continue;
+			// Follow the interpolated body each frame rather than stepping between
+			// server snapshots. Keep the whole marker above the head.
+			focus = actor->WorldSpaceCenter();
+			point = focus;
+			point.z = actor->GetAbsOrigin().z + actor->CollisionProp()->OBBMaxs().z + 8.0f;
+		}
+		const Vector d = point - eye;
+		const float dist = ( focus - eye ).Length();
 		int x = 0, y = 0;
-		bool bOn = DotProduct( d, fwd ) > 0.0f && GetVectorInScreenSpace( m.pos, x, y ) &&
+		bool bOn = DotProduct( d, fwd ) > 0.0f && GetVectorInScreenSpace( point, x, y ) &&
 			x >= margin && x <= sw - margin && y >= margin && y <= sh - margin;
 		if ( !bOn )
 		{
@@ -181,7 +214,9 @@ void CHudRPMMarkers::Paint()
 			DrawArrow( x, y, dx, dy, amber );
 			continue;
 		}
-		const int r = YRES( 6 );
+		// At speaking distance the use prompt identifies the person.
+		if ( npc && dist < 86.0f )
+			continue;
 		DrawDiamond( x + 1, y + 1, r + 1, shadow, true );
 		DrawDiamond( x, y, r, Color( pal.accent.r(), pal.accent.g(), pal.accent.b(), 90 ), true );
 		DrawDiamond( x, y, r, amber, false );
@@ -193,22 +228,39 @@ void CHudRPMMarkers::Paint()
 		surface()->GetTextSize( m_hFont, wsz, tw, th );
 		surface()->DrawSetTextFont( m_hFont );
 		surface()->DrawSetTextColor( shadow );
-		surface()->DrawSetTextPos( x - tw / 2 + 1, y + r + 3 );
+		const int distanceY = npc ? y - r - th - 2 : y + r + 2;
+		surface()->DrawSetTextPos( x - tw / 2 + 1, distanceY + 1 );
 		surface()->DrawPrintText( wsz, wcslen( wsz ) );
 		surface()->DrawSetTextColor( Color( pal.text.r(), pal.text.g(), pal.text.b(), 230 ) );
-		surface()->DrawSetTextPos( x - tw / 2, y + r + 2 );
+		surface()->DrawSetTextPos( x - tw / 2, distanceY );
 		surface()->DrawPrintText( wsz, wcslen( wsz ) );
 
-		// the objective's text when the player looks at the marker
-		if ( m.label[0] && abs( x - sw / 2 ) < sw / 10 && abs( y - sh / 2 ) < sh / 8 )
+		// Keep a single caption. Aiming at a face or chest counts, even when
+		// the marker is well above the crosshair.
+		int fx, fy;
+		if ( m.label[0] && GetVectorInScreenSpace( focus, fx, fy ) )
 		{
-			surface()->GetTextSize( m_hFont, m.label, tw, th );
-			surface()->DrawSetTextColor( shadow );
-			surface()->DrawSetTextPos( x - tw / 2 + 1, y - r - th - 1 );
-			surface()->DrawPrintText( m.label, wcslen( m.label ) );
-			surface()->DrawSetTextColor( Color( pal.accent.r(), pal.accent.g(), pal.accent.b(), 240 ) );
-			surface()->DrawSetTextPos( x - tw / 2, y - r - th - 2 );
-			surface()->DrawPrintText( m.label, wcslen( m.label ) );
+			const float dx = ( fx - sw / 2 ) / ( sw * 0.10f );
+			const float dy = ( clamp( sh / 2, MIN( y, fy ), MAX( y, fy ) ) - sh / 2 ) / ( sh * 0.125f );
+			const float score = dx * dx + dy * dy;
+			if ( score < best )
+			{
+				best = score;
+				labelX = x;
+				labelY = ( npc ? distanceY : y - r ) - YRES( 4 );
+				caption = m.label;
+			}
 		}
+	}
+	if ( caption )
+	{
+		const int w = MIN( sw / 3, RPMUI::TextWidth( RPMUI::F_SMALL, caption ) );
+		const int h = RPMUI::LineHeight( RPMUI::F_SMALL, 0 );
+		const int pad = YRES( 3 );
+		if ( labelY < h + 2 * pad )
+			return;
+		labelX = clamp( labelX, w / 2 + margin, sw - w / 2 - margin );
+		RPMUI::Plate( labelX - w / 2 - 2 * pad, labelY - h - 2 * pad, w + 4 * pad, h + 2 * pad, 195, pad );
+		RPMUI::Text( RPMUI::F_SMALL, labelX, labelY - h - pad, pal.accent, caption, false, 1, w );
 	}
 }
