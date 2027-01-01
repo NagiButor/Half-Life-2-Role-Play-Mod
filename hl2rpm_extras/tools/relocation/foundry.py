@@ -94,6 +94,8 @@ PROFILES = {
     "coach_socket": ("metal", (238, 505), False),
     "heating_return": ("metal", (192, 434), False),
     "duty_board": ("wood", (205, 454), False),
+    "stair_loop": ("metal", (310, 690), True),
+    "service_rail": ("metal", (227, 524), True),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),
@@ -295,7 +297,7 @@ def author_cmd(folder, keys):
 
 
 # Interior clearance is part of the gameplay contract for these castings.
-COMPOUND_HULLS = {"parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4, "water_cistern": 2}
+COMPOUND_HULLS = {"stair_loop": 3, "parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4, "water_cistern": 2}
 
 
 def studio(folder, key, game, bindir, env):

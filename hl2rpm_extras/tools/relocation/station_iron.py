@@ -2396,6 +2396,9 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key in ("stair_loop", "service_rail"):
+            import west_stairs
+            draw = getattr(west_stairs, key)
         elif key == "duty_board":
             import west_duty
             draw = west_duty.duty_board

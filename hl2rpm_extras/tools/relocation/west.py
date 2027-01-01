@@ -24,6 +24,9 @@ from west_bond import bonded_store, impounded_cart, old_claims
 from foundry import path as casting
 
 
+GALLERY_DOOR = (-432, -295)
+
+
 def pair(sign, a, b):
     return (a, b) if sign == 1 else (-b, -a)
 
@@ -167,8 +170,8 @@ def side_arcades(m):
         b((a, -254, 200), (c, 1536, 214), sides(ZINC, bottom=CEILING))
         a, c = pair(s, 600, 624)
         # Interrupt the lower wall only for the platform services entrances.
-        stair_edge = -315 if s > 0 else -336
-        for y0, y1 in [(-512, -432), (stair_edge, 66), (190, 1536)]:
+        start, end = GALLERY_DOOR if s > 0 else (-432, -336)
+        for y0, y1 in [(-512, start), (end, 66), (190, 1536)]:
             b((a, y0, 0), (c, y1, 128), ASHLAR)
         # One continuous course beneath the high lights. Tiling the
         # dado a second time put the plinth over the door heads.
@@ -457,25 +460,34 @@ def gallery_stairs(m):
         b((a, -496, 310), (c, -386, 348), ASHLAR)
         m.finish()
     # Public stair, a 104 HU half-landing and a slightly shallower return flight.
-    stairs(m, "x", 676, 832, -398, -295, 0, 104, 13, handrail=-389,
-           square_ends=True, flush_stringer=True)
+    stairs(m, "x", 676, 832, -398, -276, 0, 104, 13,
+           square_ends=True, flush_stringer=True, sheet="concrete/concretestair005a")
     b((832, -496, 0), (960, -270, 104), sides(PLASTER, top=TILES))
-    stairs(m, "x", 832, 664, -494, -414, 104, 202, 14, handrail=-423,
-           square_ends=True, flush_stringer=True)
+    stairs(m, "x", 832, 664, -490, -414, 104, 202, 14,
+           square_ends=True, flush_stringer=True, sheet="concrete/concretestair005a")
+    m.prop(casting("stair_loop"), (676, -389, 0), solid=6)
     b((673, -496, 0), (832, -411, 95), PLASTER)
     t((666, -496, 93), (832, -409, 98), STEEL)
-    t((674, -291, 0), (832, -270, 106), ASHLAR)
-    # One splayed edge, bedded on the masonry. A four-unit horizontal
-    # underside here lost all its light near the bottom of the stair.
-    m.detail.append(m.prism("yz", [(-291, 106), (-295, 110), (-295, 112),
-                                   (-270, 112), (-270, 106)], 674, 832, STONE, 4))
     # Wrap the tiled half-landing into the return flight, keeping the
     # yellow civic notice on the unlined brick above the handrail.
     for z, height, depth, mat in ((104, 9, 6, STONE), (113, 29, 4, RUBBLE),
                                   (142, 5, 7, STONE)):
         t((960-depth, -496, z), (960, -270, z+height), mat)
         t((832, -496, z), (960-depth, -496+depth, z+height), mat)
+        # Carry the same courses from the landing up to the gallery.
+        # The six-unit plinth finishes flush with the outer stringer.
+        h = z+98
+        line = [(664, h), (832, z), (832, z+height), (664, h+height)]
+        m.detail.append(m.prism("xz", line, -496, -496+depth, mat, 8))
+        t((600, -496, h), (664, -496+depth, h+height), mat, 8)
         t((832, -270-depth, z), (960-depth, -270, z+height), mat)
+        # The first flight extends to the plaster. Return its plinth
+        # into the entry recess, level at the door and raked thereafter.
+        h = z-104
+        line = [(676, h), (832, z), (832, z+height), (676, h+height)]
+        m.detail.append(m.prism("xz", line, -270-depth, -270, mat, 8))
+        t((624, -270-depth, h), (676, -270, h+height), mat, 8)
+        t((624, GALLERY_DOOR[1], h), (624+depth, -270-depth, h+height), mat, 8)
     m.prop("props_c17/light_domelight02_on", (800, -378, 330), solid=0)
     m.lamp((801, -370, 295), NEUTRAL, 202, 306)
     # Posted for passengers rounding the landing, clear of the stringer.
@@ -499,7 +511,9 @@ def gallery_stairs(m):
     b((-700, -848, 0), (-600, -512, 324), PLASTER)
     b((-600, -964, 202), (-576, -512, 326), ASHLAR)
     t((-832, -534, 183), (-700, -496, 202), sides(IRON, top=TILES))
-    stairs(m, "y", -846, -534, -828, -704, 0, 202, 26, handrail=-714, square_ends=True)
+    stairs(m, "y", -846, -534, -828, -704, 0, 202, 26,
+           square_ends=True, sheet="concrete/concretestair001a")
+    m.prop(casting("service_rail"), (-714, -846, 0), 90, solid=6)
     staff_string(m)
     # Refuge landing. A small directions plate is on axis from above,
     # out of sight from the platforms.
@@ -540,7 +554,7 @@ def wayfinding(m):
             t((x+u-1, 253, z+23), (x+u+1, 255, 351), IRON)
         enamel(m, "platform"+str(n), (x, 256, z), "north", 49, 49, back=True, thickness=4)
     old_claims(m)
-    enamel(m, "gallery", (581, -384, 150), "west", 119, 31, thickness=20)
+    enamel(m, "gallery", (581, sum(GALLERY_DOOR)/2, 150), "west", 119, 31, thickness=19)
     enamel(m, "baggage", (-581, 128, 150), "east", 152, 36, thickness=20)
     enamel(m, "staff", (-759, -492, 325), "north", 108, 22, thickness=4)
     # The smaller works plate is hung at the foot of the departure aisle.

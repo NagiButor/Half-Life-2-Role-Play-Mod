@@ -52,8 +52,27 @@ def rail(m, axis, u0, u1, at, z, z2=None, posts=2, color=IRON, wood=True, *, sha
         m.trim(point(u-1.25, at-1.25, h-7), point(u+1.25, at+1.25, h+36), color)
 
 
+def stair_finish(sheet, axis, nosing, run, top, centre, slab=SLAB):
+    """Register a 512 x 128 HL2 stair atlas across each nosing.
+
+    Rows 0..47 cover the tread. The lip at 48..55 wraps down onto the
+    riser. Keep it on the leading edge even on a return flight. Leave
+    the sides and underside plain.
+    """
+    from architecture import Surface
+    forward = 1 if run > 0 else -1
+    front = (("west", "east") if axis == "x" else ("south", "north"))[run < 0]
+    cross = forward*(-1 if axis == "x" else 1)
+    u = (256-cross*centre*4) % 512
+    pitch = abs(run)/48
+    tread = Surface(sheet, .25*forward, pitch*forward, u,
+                    (48+forward*nosing/pitch) % 128, rotate=axis == "x")
+    face = Surface(sheet, .25, .25, u, (48+top*4) % 128)
+    return sides(slab, top=tread, **{front: face})
+
+
 def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handrail=None, outer=False, *, overlap=6,
-           square_ends=False, flush_stringer=False, riser=RISER):
+           square_ends=False, flush_stringer=False, riser=RISER, sheet=None):
     """Flight with a continuous stringer and player clip over the nosings."""
     if flush_stringer and not square_ends:
         raise ValueError("Flush stringers need a vertical end cut")
@@ -66,7 +85,9 @@ def stairs(m, axis, start, end, left, right, z0, z1, count, decking=SLAB, handra
     for i in range(count):
         a, b = sorted((start+i*run, start+(i+1)*run))
         z = z0+i*rise
-        m.trim(point(a, left, z-overlap), point(b, right, z+rise), sides(riser, top=decking), 8)
+        surfaces = (stair_finish(sheet, axis, start+i*run, run, z+rise, (left+right)/2, decking)
+                    if sheet else sides(riser, top=decking))
+        m.trim(point(a, left, z-overlap), point(b, right, z+rise), surfaces, 8)
     plane = axis + "z"
     m.detail.append(m.prism(plane, [(start, z0-15), (end, z1-15),
                                     (end, z1-6), (start, z0-6)], left, right, STEEL))
