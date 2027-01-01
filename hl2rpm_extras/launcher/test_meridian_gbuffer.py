@@ -75,7 +75,8 @@ class DeferredPacking(unittest.TestCase):
         readers = set()
         for path in SHADERS.glob("*.fxc"):
             if re.search(r'\b(?:UnpackGBufferMeta|IsGBufferSkybox3D|IsGBufferNoPuddle|'
-                         r'GBufferAO|StoreBakedLighting|PackBakedColor|SampleSkyIBL_Spec)\s*\(', shader(path.name)):
+                         r'GBufferAO|StoreBakedLighting|StoreBakedSurface|ReadBakedTint|'
+                         r'PackBakedColor|SampleSkyIBL_Spec)\s*\(', shader(path.name)):
                 readers.add(path.stem)
         self.assertIn("lightingpass_global_ps30", readers)
         self.assertIn("gbuffer_defshading_ps30", readers)
@@ -89,17 +90,24 @@ class DeferredPacking(unittest.TestCase):
         self.assertIn("DeferredModelLighting(", shader("SDK_eyes_vs20.fxc"))
         self.assertIn("DeferredModelLighting(", shader("gbuffer_vs30.fxc"))
         self.assertIn("GBUF_FLAG_VERTEX_LIT - GBUF_FLAG_NO_PUDDLE", eyes)
-        for source in (eyes, shader("gbuffer_defshading_ps30.fxc")):
-            self.assertIn("StoreBakedLighting(", source)
+        self.assertIn("StoreBakedLighting( i.vertAtten", eyes)
+        common = shader("common_pbr_fxc.h")
+        wrapper = common.split("void StoreBakedLighting(", 1)[1].split("}", 1)[0]
+        self.assertIn("StoreBakedSurface( light, worldLightmap, useChroma, flMaterialAO, 0.0f,", wrapper)
+        surface = shader("gbuffer_defshading_ps30.fxc")
+        self.assertRegex(surface, r"StoreBakedSurface\( light, [^\n]*flMaterialAO, flEmissiveIntensity,")
 
     def test_material_readers_decode_both_layouts(self):
+        tint = shader("common_pbr_fxc.h").split("float3 ReadBakedTint(", 1)[1].split("}", 1)[0]
+        self.assertIn("detail.a < 0.5f", tint)
+        self.assertIn(": UnpackBakedColor( base )", tint)
         for name in ("lightingpass_global", "lightingpass_point", "lightingpass_spot",
                      "deferred_ssgi", "weather_wet_gbuf", "hl2rpm_mirror"):
             src = shader(name + "_ps30.fxc")
             self.assertIn("GBufferAO(", src, name)
             for line in src.splitlines():
                 if re.search(r"\b(?:gbufA|hAlb|albedo)\.a\b", line):
-                    self.assertRegex(line, r'GBufferAO\(|UnpackBakedColor\(')
+                    self.assertRegex(line, r'GBufferAO\(|UnpackBakedColor\(|ReadBakedTint\(')
 
 
 if __name__ == "__main__":

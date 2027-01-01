@@ -15,13 +15,14 @@ def read(path):
 
 
 class MaterialMotion(unittest.TestCase):
-    def test_all_material_bytes_survive_rigid_motion(self):
+    def test_all_material_bytes_survive_rigid_and_joint_motion(self):
         # XYZ use seven bits in the rounding interval of each UNORM8
-        # material component. W carries an 8-code tag in that interval.
+        # material component. W tags rigid motion (8) and joint motion (16).
         producer = read(SHADERS / "gbuffer_defshading_ps30.fxc")
         consumer = read(SHADERS / "hl2rpm_taa_ps30.fxc")
-        self.assertIn("material * 257.0f + side * float4( q, 8.0f )", producer)
-        self.assertIn("code.w - 8.0f", consumer)
+        self.assertIn("material * 257.0f + side * float4( q, 8.0f * g_vecSampling.w )", producer)
+        self.assertIn("jointMotion = abs( code.w - 16.0f ) < 0.75f", consumer)
+        self.assertIn("jointMotion || abs( code.w - 8.0f ) < 0.75f", consumer)
         for byte in range(256):
             side = 1 if byte < 128 else -1
             for code in range(128):
@@ -30,7 +31,7 @@ class MaterialMotion(unittest.TestCase):
                 rounded = floor(raw * 255 + 0.5)
                 self.assertEqual(rounded, byte)
                 self.assertEqual(abs(raw * 65535 - rounded * 257), code)
-                if code == 8:
+                if code in (8, 16):
                     self.assertLess(abs(255 * raw - byte), 0.125)
 
     def test_both_directions_and_zero(self):
