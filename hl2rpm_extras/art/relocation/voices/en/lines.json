@@ -587,6 +587,18 @@
     "pcm": "80801814e898ef36",
     "text": "I can walk on my own."
   },
+  "eszter_028": {
+    "pcm": "ac55d0545a941dd4",
+    "text": "My name's Eszter. There's a man at the newspaper kiosk. Would you leave a message for me?"
+  },
+  "eszter_029": {
+    "pcm": "fd76032ada561eef",
+    "text": "Five forty? We were stopped out in the fields. He was sitting right next to me."
+  },
+  "eszter_030": {
+    "pcm": "3d89bef566d9f49e",
+    "text": "They let me go. You still gave them my name."
+  },
   "eszter_999": {
     "pcm": "00c4bc6996d22049",
     "text": "Did you see him?"
@@ -838,6 +850,14 @@
   "havas_025": {
     "pcm": "82b2a8ed86ea10b8",
     "text": "I don't get a supplement for a body."
+  },
+  "havas_026": {
+    "pcm": "3ff243b58b6a13e1",
+    "text": "Keep your voice down. All right. No one came forward. That's what I put, isn't it?"
+  },
+  "havas_027": {
+    "pcm": "6edc17149fd04291",
+    "text": "He took my card. Do you know how long I waited for that room?"
   },
   "havas_999": {
     "pcm": "98ad3545507bbf5e",
@@ -1958,6 +1978,14 @@
   "ward_031": {
     "pcm": "207dc276cbb76ff2",
     "text": "Dispatch. Unregistered cultivation. East of the gas works. Credit one ration."
+  },
+  "ward_032": {
+    "pcm": "72f3669d36edd085",
+    "text": "Five forty. Void the claim. Citizen, move along. Representative. Turn in your card."
+  },
+  "ward_033": {
+    "pcm": "78fd1f77559654a5",
+    "text": "Record amended. Release the claimant. Move along."
   },
   "ward_999": {
     "pcm": "144611907060cd74",

@@ -202,6 +202,139 @@ class NextOfKin(CampaignCase):
         self.assertFalse(self.fire("kin_endorse"))
         self.rescue()
 
+    def test_disclosures_follow_the_line_or_the_records(self):
+        from pathlib import Path
+        from dlgedit import model, world_export, world_import, kv
+        who = self.npcs[ESZTER]
+        self.assertEqual(who.intro_name, west.en("Passenger"))
+        self.assertNotIn(who.name_flag, self.s.flags)
+        self.talk(ESZTER)
+        self.choose(ESZTER, 0, 10)
+        self.assertNotIn(who.name_flag, self.s.flags)
+        self.choose(ESZTER, 10, 11)
+        self.assertIn(who.name_flag, self.s.flags)
+        self.assertNotIn(self.npcs[HAVAS].name_flag, self.s.flags)
+        self.fire("kin_weigh")
+        self.assertIn(self.npcs[HAVAS].name_flag, self.s.flags)
+        stage = Path(self.folder.name)
+        (stage/"scripts/npcs").mkdir(parents=True, exist_ok=True)
+        intro = dict(who.intro_name, russian="Пассажирка")
+        who.intro_name = intro
+        restored = model.NPC.from_dict(who.to_dict())
+        data = world_export.npc_kv(self.p, restored)
+        (stage/"scripts/npcs/passenger.txt").write_text(kv.dumps(data), encoding="utf8")
+        clean = model.Project()
+        clean.settings.base_language = "english"
+        world_import.import_world(clean, str(stage), [])
+        self.assertEqual(clean.npc(ESZTER).intro_name, intro)
+        self.assertEqual(clean.npc(ESZTER).name_flag, who.name_flag)
+        self.assertEqual(clean.npc(ESZTER).display_name, who.display_name)
+        restored.name_flag = ""
+        with self.assertRaisesRegex(ValueError, "introductory name"):
+            world_export.npc_kv(self.p, restored)
+
+    def test_compare_both_records_before_ever_meeting_her(self):
+        self.assertTrue(self.fire("kin_weigh"))
+        self.assertTrue(self.fire("kin_weigh"))
+        self.assertNotIn(26, self.choices(HAVAS))
+        self.assertNotIn(29, self.choices(ESZTER))
+        self.assertTrue(self.fire("kin_read"))
+        self.assertIn(26, self.choices(HAVAS))
+        self.assertIn(29, self.choices(ESZTER))
+        self.assertNotIn(12, self.choices(HAVAS))
+        self.choose(HAVAS, 0, 26)
+        self.assertNotIn(26, self.choices(HAVAS))
+        self.assertNotIn("kin_lifted", self.s.flags)
+        self.assertEqual(self.s.vars["trust."+HAVAS], -14)
+        self.choose(ESZTER, 0, 13)
+        self.assertFalse(self.fire("kin_introduced"))
+        self.rescue()
+        from dlgedit import logic
+        self.assertTrue(logic.eval_conds(self.npcs[ESZTER].node(28).greeting, self.s, ESZTER))
+        self.assertFalse(logic.eval_conds(self.npcs[ESZTER].node(19).greeting, self.s, ESZTER))
+        self.assertNotIn("kin_named", self.s.flags)
+
+    def test_compare_in_reverse_then_warn_her(self):
+        self.assertTrue(self.fire("kin_read"))
+        self.assertNotIn(26, self.choices(HAVAS))
+        self.assertTrue(self.fire("kin_weigh"))
+        self.choose(ESZTER, 0, 29)
+        self.assertNotIn(29, self.choices(ESZTER))
+        self.choose(ESZTER, 29, 12)
+        self.assertNotIn(26, self.choices(HAVAS))
+        self.rescue()
+
+    def appeal(self, node=0, to=32):
+        self.assertTrue(self.fire("kin_counter"))
+        self.assertNotIn(to, self.choices(WARD))
+        self.assertTrue(self.fire("kin_weigh"))
+        self.arrive(ESZTER, "held", .14)
+        self.assertNotIn(to, self.choices(WARD))
+        self.arrive(ESZTER, "held")
+        self.arrive(WARD, "report", 1.)
+        self.assertNotIn(to, [o.next for o in self.replies(WARD, node)])
+        self.arrive(WARD, "officer", 0.)  # Turns to face the speaker during dialogue.
+        self.choose(WARD, node, to)
+        self.arrive(WARD, "officer")
+        self.assertNotIn(32, self.choices(WARD))
+        self.assertNotIn(33, self.choices(WARD))
+        self.assertFalse(self.fire("kin_counter"))
+        self.assertTrue(self.fire("kin_voided"))
+        self.assertIn("kin_held", self.s.flags)
+        self.assertEqual(self.s.vars["trust."+ESZTER], -20)
+        self.assertNotIn(19, [o.next for o in self.replies(HAVAS, 18)])
+        self.assertFalse(self.fire("kin_returns"))
+        self.arrive(ESZTER, "shelter")
+        self.assertTrue(self.fire("kin_returns"))
+        self.assertFalse(self.fire("kin_returns"))
+        self.assertFalse(self.fire("kin_clear"))
+        self.assertNotIn("kin_safe", self.s.flags)
+        self.assertIn("kin_released", self.s.flags)
+
+    def test_void_claim_preserves_betrayal_and_costs_only_its_reward(self):
+        self.detained()
+        self.appeal()
+        self.assertEqual(self.s.vars["trust."+HAVAS], -20)
+        self.assertTrue(self.fire("kin_strike"))
+        self.assertFalse(self.fire("kin_strike"))
+        self.assertNotIn("gw_listed", self.s.flags)
+        self.arrive(HAVAS, "report", .8)
+        self.assertFalse(self.fire("kin_card"))
+        self.arrive(HAVAS, "report", 2.6)
+        self.assertTrue(self.fire("kin_card"))
+        self.assertFalse(self.fire("kin_card"))
+        self.assertEqual(self.s.faction_rep[west.RESIDENTS], -1)
+        self.assertEqual(self.s.faction_rep[west.CONTROL], -1)
+
+    def test_appeal_after_clearance_keeps_preexisting_rail_privileges(self):
+        self.s.flags.update({"gw_listed", "ws_cleared"})
+        self.report()
+        self.arrive(ESZTER, "held")
+        self.assertFalse(self.fire("kin_detained"))
+        self.assertTrue(self.fire("kin_detained_listed"))
+        self.assertFalse(self.fire("kin_detained"))
+        self.appeal(node=14)
+        self.assertFalse(self.fire("kin_strike"))
+        self.assertIn("gw_listed", self.s.flags)
+
+    def test_appeal_valid_on_written_evidence_when_informant_dead(self):
+        self.detained()
+        self.s.dead.add(HAVAS)
+        self.appeal(to=33)
+        self.assertFalse(self.fire("kin_card"))
+        self.assertIn(HAVAS, self.s.dead)
+
+    def test_cannot_appeal_after_either_party_dies(self):
+        self.detained()
+        self.fire("kin_weigh")
+        self.fire("kin_counter")
+        for who in (ESZTER, WARD):
+            self.s.dead.add(who)
+            self.assertNotIn(32, self.choices(WARD))
+            self.assertNotIn(33, self.choices(WARD))
+            self.assertFalse(self.fire("kin_returns"))
+            self.s.dead.remove(who)
+
     def test_pay_supplement_once(self):
         self.start()
         self.choose(HAVAS, 0, 11)
@@ -235,7 +368,8 @@ class NextOfKin(CampaignCase):
         self.s.skills["speech"] = 35
         self.choose(HAVAS, 0, 13)
         self.assertFalse(self.fire("kin_read"))
-        self.assertTrue(self.fire("kin_blank"))
+        self.assertFalse(self.fire("kin_blank"))
+        self.assertTrue(self.fire("kin_void"))
         self.assertNotIn(12, self.choices(ESZTER))
         self.choose(ESZTER, 0, 13)
         self.rescue()
@@ -265,5 +399,7 @@ class NextOfKin(CampaignCase):
         self.assertTrue(self.fire("kin_draw", True))
         self.assertFalse(self.fire("kin_draw", True))
         self.assertIn("kin_lifted", self.s.flags)
+        self.assertTrue(self.fire("kin_blank"))
+        self.assertFalse(self.fire("kin_void"))
         self.choose(ESZTER, 0, 13)
         self.rescue()

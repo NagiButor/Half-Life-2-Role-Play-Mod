@@ -488,6 +488,7 @@ def housing_copy(state):
 
 def officer(p):
     from seed_plot import control, inform
+    from kin_scene import challenge, challenge_lines
     valid = [is_set("ws_settled", False), carrying(SLIP)]
     normal = [take(SLIP), flag("ws_claimed"), flag("ws_cleared"), flag("ws_settled"),
               fire("ws_control_gate", "Open"), *housing_copy("open")]
@@ -505,6 +506,7 @@ def officer(p):
                    choice("I don't have a ticket.", 13,
                           needs=[carrying(SLIP, False), carrying(PASS, False), is_set("ws_settled", False)]),
                    inform(), choice("Which way is the street?", 14, needs=[is_set("ws_settled")]),
+                   *challenge(),
                    choice("One moment.")),
               line(10, "Six one seven. Confirmed. Take the centre gate. Keep moving."),
               line(11, "Identify the other passenger.",
@@ -514,12 +516,12 @@ def officer(p):
                    choice("My mistake. I read it upside down.", 21)),
               line(12, "Work detail. Use the side gate. Report at the loading steps."),
               line(13, "No paper, no allocation. Try the baggage desk."),
-              line(14, "Through the hall. Keep to the marked exits.", inform(), choice("Understood."),
+              line(14, "Through the hall. Keep to the marked exits.", inform(), *challenge(), choice("Understood."),
                    greeting=[is_set("ws_cleared")]),
               line(20, "Copy. You can go. [short pause] Dispatch, we have a second six one seven.",
                    apply=[fire("ws_discrepancy", "PlaySound", delay=6.5)]),
               line(21, "Step away from the window."),
-              *control(),
+              *control(), *challenge_lines(),
           ], "Papers.", police=True)
 
 
