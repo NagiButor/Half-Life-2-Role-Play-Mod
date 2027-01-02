@@ -475,12 +475,12 @@ def latch(m):
         m.box((x, -.65, 51), (5.4, 1.3, 25), EDGE, .62)
         path = [(x, -1, 43), (x, -4, 43), (x, -5.4, 44.5), (x, -5.4, 58),
                 (x, -4, 59.5), (x, -1, 59.5)]
-        m.sweep(path, circle(1.15, (10, 6, 4)[q]), X, IRON)
+        m.sweep(path, circle(1.15, (10, 6, 4)[q]), X, "ferrule")
         m.box((x*4, -.4, 7.25), (44.5, .8, 9.5), EDGE)
         if q < 2:
             for z in (43, 59.5):
                 m.turn((x, -1, z), [(0, 1.9), (.9, 1.9), (1.35, 1.15)],
-                       EDGE, 10 if not q else 6, axes=(X, Z, -Y))
+                       "ferrule", 10 if not q else 6, axes=(X, Z, -Y))
         if not q:
             for z in (40.25, 62):
                 m.round((x, -1.24, z), (x, -1.58, z), .44, X, IRON, 6)

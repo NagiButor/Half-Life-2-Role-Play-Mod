@@ -25,7 +25,8 @@ from depot import motor_car, shed
 from market_gate import throat, tramway_returns
 from tram412 import ORIGIN as CAR, PICKUP_Z
 from facades import Elevation, PITCH, SEAM, TIN
-from hall import landing, head, window, arcade, SIDE_AXIS, HALL_TILE, WOOD
+from hall import (landing, head, window, arcade, SIDE_AXIS, WOOD,
+                  entrance_floor, hall_floor)
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
                      STEEL, STONE, TIMBER, WARM)
@@ -246,8 +247,8 @@ def hall_view(m):
     b, t = m.structural, m.trim
     lip, far = STEP+32, STEP+600
     b((-992, STEP-32, LANE), (992, STEP, 0), sides(BASE, top=GRANITE))
-    b((-992, STEP, LANE), (992, NORTH, 0), sides(BASE, top=HALL_TILE))
-    b((-560, NORTH, -16), (560, far+16, 0), sides(BASE, top=HALL_TILE))
+    entrance_floor(m, STEP, STEP, NORTH, LANE, BASE)
+    b((-560, NORTH, -16), (560, far+16, 0), sides(BASE, top=hall_floor(STEP)))
     b((-992, STEP+8, 202), (992, NORTH, 391), sides(BRICK, bottom=CEILING))
     b((-576, NORTH, 202), (576, far+16, 218), sides(BRICK, bottom=CEILING))
     # Splayed window openings are detailed in front of a rectangular seal.

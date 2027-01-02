@@ -56,6 +56,65 @@ class BookingOffice(unittest.TestCase):
             m = District()
             rail_office.control(m,0,137,kind)
             self.assertIn("props/sign_trainstation"+code,m.materials)
+            self.assertEqual(m._boxes, {(-16,-1,129,16,0,145)})
+
+    def test_old_exit_and_platform_signs_do_not_obscure_the_fanlight(self):
+        for entry, reveal in ((hall.FRONT, 0), (square.STEP, 32)):
+            m = District()
+            hall.arcade(m, entry, reveal=reveal)
+            span, = fixtures(m, "west_booking_span")
+            self.assertEqual(span[0], (0,entry+168,132))
+            self.assertEqual(span[1]["solid"], "0")
+            self.assertNotIn("city27/rail/platforms", m.materials)
+            self.assertEqual("props/sign_trainstation03" in m.materials, not reveal)
+            if not reveal:
+                self.assertIn((-184,entry+19,72,-152,entry+20,88), m._boxes)
+
+    def test_exit_radiators_face_the_room_and_reach_the_wall(self):
+        m = District()
+        hall.waiting(m)
+        radiators = dict(fixtures(m, "furnitureradiator001a"))
+        fittings = dict(fixtures(m, "west_heating_return"))
+        self.assertEqual(len(fittings), 2)
+        self.assertEqual(set(fittings), set(radiators))
+        for (x,y,z), pipe in fittings.items():
+            self.assertEqual((abs(x), y, z), (hall.SIDE_AXIS,hall.FRONT+12,18.25))
+            self.assertEqual(pipe["solid"], "0")
+            self.assertEqual(float(pipe["angles"].split()[1]), 180)
+            self.assertEqual(float(radiators[x,y,z]["angles"].split()[1]), 90)
+            self.assertIn((x-83,y-12,0,x+83,y-10,8),m._boxes)
+
+    def test_scraper_and_recess_match_between_maps_without_a_raised_lip(self):
+        from architecture import ND
+        layouts = []
+        for y, start, end, base in ((hall.FRONT,-1184,-512,-112),
+                                    (square.STEP,square.STEP,square.NORTH,square.LANE)):
+            m = District()
+            hall.entrance_floor(m,y,start,end,base,ND)
+            tile = hall.hall_floor(y)
+            self.assertEqual((tile.sy-y/tile.v) % 512,0)
+            self.assertTrue({"props/rubberfloor004a", "metal/metalgrate017a"} <= m.materials)
+            paving = set()
+            for a,b,c,d,e,f in m._boxes:
+                self.assertLessEqual(f,0)
+                if f or c != -8:
+                    continue
+                self.assertTrue(-96 <= a < d <= 96 and y+32 <= b < e <= y+160)
+                for l,r,o,p in paving:
+                    self.assertTrue(d<=l or a>=o or e-y<=r or b-y>=p)
+                paving.add((a,b-y,d,e-y))
+            self.assertEqual(sum((d-a)*(e-b) for a,b,d,e in paving),192*128)
+            self.assertIn((-992,start,base,992,y+32,0),m._boxes)
+            layouts.append(paving)
+        self.assertEqual(*layouts)
+
+    def test_portal_flood_is_a_build_failure_even_with_a_zero_exit_code(self):
+        from build_campaign import check
+        for line in ("Areaportal leak ! File: c27_square.lin",
+                     "Brush 16148: areaportal brush doesn't touch two areas"):
+            with self.assertRaisesRegex(RuntimeError, "vbsp failed"):
+                check("vbsp", line)
+        check("vbsp","Area portals: 3")
 
     def test_canopy_name_attaches_to_the_same_lip_indoors_and_out(self):
         for y in (hall.FRONT, square.STEP):

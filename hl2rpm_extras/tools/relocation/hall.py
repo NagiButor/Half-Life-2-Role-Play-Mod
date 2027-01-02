@@ -29,6 +29,57 @@ WOOD = "wood/woodfloor007a"
 ARCHIVE = "plaster/plasterwall017a"
 
 
+def hall_floor(entry):
+    # One 32 HU joint at each side of the opening on both maps.
+    return Surface(HALL_TILE, sy=(entry*4) % 512)
+
+
+def entrance_floor(m, entry, start, end, base, backing):
+    """The rebuilt stone surround sits flush with the old tile field.
+
+    The solid slab continues beneath the insert. The narrow shoe scraper
+    and the rubber mat meet in a steel rebate. A loose sheet on top of
+    the floor would shimmer on the walk back from the booking windows.
+    """
+    if not (start <= entry and entry+160 < end and base < -8):
+        raise ValueError("entry outside the floor slab")
+    tile = sides(backing, top=hall_floor(entry))
+    def slab(a, b, y0, y1):
+        m.structural((a,y0,base), (b,y1,0), tile)
+    # The outdoor wall reaches 32 HU into the hall. Keep the whole
+    # reveal on world geometry so there is no path under the portal
+    # windows through the detail floor. Use the same offset indoors.
+    entry += 32
+    slab(-992,992,start,entry)
+    slab(-992,-96,entry,entry+128)
+    slab(96,992,entry,entry+128)
+    slab(-992,992,entry+128,end)
+    m.structural((-96,entry,base), (96,entry+128,-8), backing)
+
+    def inlay(a, b, lo, hi, finish):
+        m.trim((a,entry+lo,-8), (b,entry+hi,0), sides(top=finish), 8)
+
+    def course(a, b, lo, hi, finish):
+        for left,right in ((a,b),(-b,-a)):
+            inlay(left,right,lo,hi,finish)
+
+    def paving(name):
+        return Surface("tile/tilefloor010"+name, .125, .125, sy=entry*8 % 512)
+    dark, light = paving("d"), paving("c")
+    course(80,96,0,128,dark)
+    inlay(-80,80,112,128,dark)
+    course(48,80,0,80,light)
+    inlay(-80,80,80,112,light)
+    # The slotted iron stock texture is one 32 by 8 HU casting.
+    inlay(-48,48,0,8,GRANITE)
+    inlay(-48,48,8,16,fit("metal/metalgrate017a",128,32,repeats=3))
+    course(46,48,16,80,STEEL)
+    for y in (16,78):
+        inlay(-46,46,y,y+2,STEEL)
+    inlay(-46,46,18,78,Surface("props/rubberfloor004a",.125,.125,sy=entry*8 % 512))
+    m.finish()
+
+
 def segment(cx, base, rx, rz, i, n):
     """Integer setting out for the voussoirs, mullions and radial bars."""
     a = i * math.pi/n
@@ -423,13 +474,15 @@ def waiting(m):
     # ticket desk. The route board is being used for civic notices.
     t((-558, -803, 58), (-550, -587, 130), WOOD)
     enamel(m, "ledger", (-547, -696, 95), "east", 202, 62, thickness=4)
-    for x in (-294, 294):
-        fixed(m, "props_c17/furnitureradiator001a", (x, -1135, 18.25), 90)
-        # Pipes enter the wall below the sill, on both sides of the fins.
-        for off in (-31, 31):
-            t((x+off-2, -1152, 25), (x+off+2, -1130, 29), STEEL)
-            t((x+off-2, -1135, 4), (x+off+2, -1131, 25), IRON)
-        t((x-32, -1135, 5), (x+32, -1131, 8), IRON)
+    # The return is the same casting as the one on the stair. Turn
+    # the complete assembly back into the hall. Its lower ferrule lands
+    # on the two-unit skirting and the upper one clears the sill.
+    for x in (-SIDE_AXIS, SIDE_AXIS):
+        origin = (x, FRONT+12, 18.25)
+        fixed(m, "props_c17/furnitureradiator001a", origin, 90)
+        m.prop(casting("heating_return"), origin, 180, solid=0,
+               fademindist=680, fademaxdist=960)
+        t((x-83, FRONT, 0), (x+83, FRONT+2, 8), STONE)
     m.finish()
 
 
@@ -462,15 +515,13 @@ def arcade(m, entry, *, reveal=0):
             t((a, y-10, 188), (c, y+10, 202), STONE)
             t((a, y-14, 182), (c, y+14, 188), CORNICE)
         m.finish()
-    # One directional plate per approach. No outbound lettering is
-    # visible through the windows to a passenger still in the street.
-    for x in (-53, 53):
-        t((x-1, near-1, 153.5), (x+1, near+2, 182), STEEL)
+    # Preserve the single sightline to the gates. The arriving
+    # passenger already sees TRAINS over the inner opening, so there
+    # is no second fingerboard in front of it. The exit plate is on
+    # the stone return beside the door at the height of a standing eye.
+    m.prop(casting("booking_span"), (0,near,132), solid=0)
     if not reveal:
-        rail_office.control(m, near+3, 137, "plaza")
-    else:
-        t((-68.5, near-3, 120.5), (68.5, near+3, 153.5), NAVY)
-    enamel(m, "platforms", (0, near-5, 137), "south", 137, 33, thickness=2)
+        rail_office.control(m, inner+20, 80, "plaza", x=-168)
     y = entry+318
     for x in (-294, 0, 294):
         t((x-5, y-4, 178), (x+5, y+4, 202), STEEL)

@@ -141,3 +141,78 @@ def booking_name(m):
                 pts += block[1:] if pts else block
             m.sweep(pts, clip_rect(1.84, 2.93, .24 if not q else 0), Y, face)
         left += w+gap
+
+
+def booking_span(m):
+    """Cast elliptical tie over the first bay, on two flat pier beds.
+
+    The centre is 132 above the walking surface. The abaci start to
+    broaden at +32 and the soffit is at +50. The two spandrel wheels
+    and the front bead clear the longitudinal stock brackets.
+    """
+    from math import sqrt
+    from station_iron import circle
+    lod = m.lod
+    steps = (48, 28, 18)[lod]
+
+    def rise(x):
+        return -32+64*sqrt(max(0., 1-(x/151.)**2))
+
+    def rib(y):
+        return [(151*cos(i*pi/steps),y,-32+64*sin(i*pi/steps))
+                for i in range(steps+1)]
+
+    m.section("tie beam and spring shoes")
+    m.beam((-148,0,47), (148,0,47), 10, 6, Y, EDGE, .65)
+    m.sweep(rib(0), clip_rect(6.8,5.8,.64 if not lod else 0), Y, IRON)
+    for s in (-1,1):
+        m.box((s*153, 0,-5), (4,14,60), EDGE, .6)
+        m.box((s*149.5,0,-33), (11,16,5), IRON, .65)
+        m.beam((s*149,0,23), (s*143,0,45), 7, 6, Y, EDGE, .55)
+        # The eyes are held between the curved and straight flanges.
+        for u in (73,112,135):
+            m.beam((s*u,0,rise(u)+1.25),(s*u,0,44.4),5,3.6,Y,EDGE,.5)
+        if lod < 2:
+            for x,r in ((91,10.35),(123.5,8.2)):
+                # The iron rings are tangent to the top flange.
+                m.hoop((s*x,0,44-r-.95),r,2.4,Y,IRON,18 if not lod else 12,depth=4)
+            m.sweep([(s*x,0,z) for x,z in
+                     ((152,-13),(145,-6),(137,6),(129,15),
+                      (126,21),(123.5,26.7))],
+                    clip_rect(3.5,3.2), Y, EDGE)
+            # Draw the fork into the heel of the ring. The springing
+            # post and the angled strut share a pinned joint.
+            m.round((s*135,-3.2,8.25), (s*135,3.2,8.25), 2.17, X, IRON, 10)
+        if not lod:
+            for y in (-4.2,4.2):
+                for u in (73,112,135):
+                    m.round((s*u,0,rise(u)+1),(s*u,y,rise(u)+1),1.18,
+                            X,"ferrule",8)
+
+    m.section("riveted arris")
+    if lod < 2:
+        for y in (-3.32,3.32):
+            m.sweep(rib(y), circle(.94,6 if not lod else 4),Y,EDGE)
+        m.box((0,0,37.5),(14,8.25,20), EDGE, .38)
+
+    # Railway wheel and paired wings, relief only on the platform side.
+    # The projecting hub and the end cover are flush at viewing distance.
+    m.section("winged wheel")
+    if lod < 2:
+        n=22 if not lod else 12
+        m.hoop((0,5.2,37),8.8,2.,Y,IRON,n,depth=3.1)
+        m.turn((0,3.85,37),[(0,4.2),(2.,4.2),(2.4,3.4),(3.8,2.8)],
+               "ferrule", 12 if not lod else 8, axes=(X,-Z,Y))
+        for i in range(4):
+            x,z=8.5*cos(i*pi/4),8.5*sin(i*pi/4)
+            m.beam((-x,5.4,37-z),(x,5.4,37+z),1.6,1.25,Y,IRON)
+        for side in (-1,1):
+            for row in range(3 if not lod else 2):
+                path=[(side*x,5.28,z) for x,z in ((8,38-row*3.15),
+                       (16,38-row*3.15),(30-row*2,41.6-row*3.15),
+                       (53-row*8,43.6-row*3.15))]
+                # The rolled lip catches the light at grazing angles.
+                m.sweep(path,clip_rect(1.65,2.24,.42 if not lod else 0),Y,"ferrule")
+                if not lod:
+                    m.sweep([(x,5.8,z-1) for x,_,z in path],
+                            circle(.42,5),Y,IRON)

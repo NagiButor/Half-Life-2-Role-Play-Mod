@@ -43,6 +43,7 @@ def check(stage, stdout):
     for s in stdout.splitlines():
         if re.search(r"(?i)\*+\s*leaked|^error[!: ]|^fatal|brush \d+.*(?:degenerate|no visible|no volume|outside)|"
                      r"\b[1-9]\d* degenerate faces|material .*not found|couldn.t find material|missing material|can't load .*mdl|"
+                     r"areaportal leak\b|areaportal brush doesn.t touch two areas|"
                      r"empty brush|^findportal|^portalflow.*error|too many (?:t-junction|planes|brushes)|"
                      r"static prop .*outside|model .*must be used on|is not allowed to be used as a static prop", s):
             errors.append(s.strip())

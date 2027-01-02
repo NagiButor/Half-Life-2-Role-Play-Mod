@@ -18,7 +18,7 @@ from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, Z
                      NAVY, WHITE, GRANITE, SLABS, TILES, CONC, BASE, CMU, PLASTER,
                      CEILING, TRIM, TIMBER, BALLAST, RAIL, CURB, STATION, GLAZING,
                      FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
-from hall import CAPSTONE, HALL_TILE, FRONT, fixed, street_front, ticket_hall
+from hall import CAPSTONE, FRONT, entrance_floor, fixed, street_front, ticket_hall
 from forecourt import seal
 from west_bond import bonded_store, impounded_cart, old_claims
 from foundry import path as casting
@@ -35,7 +35,7 @@ def ground(m):
     # Brick substructure and rail trenches are structural. Coping, rails,
     # sleepers and kerbs do not create visleaves.
     b, t = m.structural, m.trim
-    b((-992, -1184, -112), (992, -512, 0), sides(top=HALL_TILE))
+    entrance_floor(m, FRONT, -1184, -512, -112, ND)
     b((-992, -512, -112), (992, -16, 0), sides(top=SLABS, north=CONC))
     b((-224, -16, -112), (224, 2272, 0), sides(top=GRANITE, west=BASE, east=BASE))
     for s in (-1, 1):
@@ -636,12 +636,10 @@ def checkpoint(m):
         t((u-5, -475, 0), (u+5, -414, 139), cheek)
     t((-174, -477, 129), (181, -413, 152), steel)
     t((-88, -444, 152), (91, -399, 167), cheek)
-    # The passenger board belongs in front of the reader hood. Its
-    # original deep reveal hid the arrow from the train door.
-    for x in (-43, 43):
-        t((x-2, -413, 144), (x+2, -365, 151), IRON)
+    # A small stock enamel on the face of the steel lintel. The reader
+    # and the booth lamp already identify this gate from the platform.
     from rail_office import control
-    control(m, -360, 139, "security")
+    control(m, -412, 139, "security")
     # An administrative order is hung from the gallery, facing arrivals.
     # The split-flap board on the other side is still a railway fixture.
     m.prop(casting("requisition"), (-253, -356, 147), solid=0)

@@ -6,16 +6,11 @@ from foundry import path as casting
 from railway import IRON, NEUTRAL, WARM, STEEL
 
 
-def control(m, y, z, kind):
-    """Keep the stock wayfinding legible on the shallow steel housings."""
-    number, w, h, depth = {"security": ("02", 116, 31, 5),
-                           "plaza": ("03", 137, 33, 6)}[kind]
-    # The letters occupy the middle strip of the 128 by 64 texture.
-    # Retain their aspect and crop only the blank metal at top and foot.
-    strip = round(128*h/w)
-    face = Surface("props/sign_trainstation"+number, sy=(64-strip)/2, fit=(128,strip),
-                   period=(128,64))
-    m.trim((-w/2,y-depth,z-h/2), (w/2,y,z+h/2), sides(IRON,north=face), 8)
+def control(m, y, z, kind, *, x=0):
+    """The two service plates in d1_trainstation_01 are 32 by 16 by 1."""
+    number = {"security": "02", "plaza": "03"}[kind]
+    face = fit("props/sign_trainstation"+number, 128, 64)
+    m.trim((x-16,y-1,z-8), (x+16,y,z+8), sides(IRON,north=face), 4)
 
 
 def signs(m, centre):
