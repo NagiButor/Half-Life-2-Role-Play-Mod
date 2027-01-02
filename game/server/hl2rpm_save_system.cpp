@@ -2448,6 +2448,25 @@ static bool SpawnSavedVehicle( CPropVehicle *car, const void *data, int length, 
 	return true;
 }
 
+// A momentary control comes to rest on load. Its throw, parent, cord,
+// collision and output connections belong to this BSP. Replaying old
+// datamaps can silently detach a lever or fire obsolete I/O. Keep the
+// persistent ID remap, quest state, carried items and all ordinary doors.
+static bool MapOwnsMomentaryMotion( CBaseEntity *entity )
+{
+#ifdef MAPBASE
+	if ( !entity || entity->GetEntityName() == NULL_STRING ||
+		!entity->HasContext( "rpm_motion", "momentary" ) )
+		return false;
+	const char *classname = entity->GetClassname();
+	return FStrEq( classname, "func_button" ) || FStrEq( classname, "func_door_rotating" ) ||
+		FStrEq( classname, "prop_dynamic" ) || FStrEq( classname, "prop_dynamic_override" ) ||
+		FStrEq( classname, "move_rope" ) || FStrEq( classname, "keyframe_rope" );
+#else
+	return false;
+#endif
+}
+
 bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 {
 	const int baseOffset = inBuf.TellGet();
@@ -2654,7 +2673,7 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 
 			bool rehung = false;
 			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP, ( swing || slider ) ? &door : NULL, &rehung, brushName );
-			if ( rehung )
+			if ( rehung || ( city && MapOwnsMomentaryMotion( rec.pEnt ) ) )
 				rec.pBlobPtr = NULL; // Keep the new map's geometry, I/O and motion data.
 		}
 

@@ -1197,7 +1197,18 @@ def dining_room(p):
           ], "Next, please.")
 
 
+def unfulfilled(checks):
+    """Complement of a conjunction of flag checks, in engine OR order."""
+    if not checks or any(c["type"] != "flag" or c.get("or") for c in checks):
+        raise ValueError("expected a nonempty list of required flags")
+    missed = [is_set(c["name"], bool(c.get("not"))) for c in checks]
+    for c in missed[:-1]:
+        c["or"] = True
+    return missed
+
+
 def party_line(p):
+    import cradle
     # Lev describes the signal. The address comes from the caller, never
     # from hearing Lev's hint. People who double back after control can
     # also find the live line without meeting him. Nothing on this route
@@ -1217,23 +1228,30 @@ def party_line(p):
     event(p, "lg_ringing", "zone_enter", flag("lg_rang"), fire("lg_bell", "PlaySound"),
           journal("[Telephone rings twice]"), where=LUGGAGE, target="lg_exchange",
           needs=available, once=False)
-    event(p, "lg_dead_line", "use", journal("No dial tone. Two wires run up to the clock conduit."),
+    # Put the physical fallback first. An answered call changes the
+    # conditions for subsequent presses, never its own closing time.
+    receive = [*available, is_set("lg_rang")]
+    event(p, "lg_quiet", "use", *cradle.raise_handset("lg_handset", cradle.DEAD),
+          where=LUGGAGE, target="lg_phone", needs=unfulfilled(receive), once=False)
+    event(p, "lg_dead_line", "use",
+          journal("No dial tone. Two wires run up to the clock conduit."),
           where=LUGGAGE, target="lg_phone", needs=[is_set("ws_through", False)])
     from luggage import LINE_WORDS
     captions = [fire(f"lg_words{i}", "Display", delay=t)
                 for i, (t, _, _) in enumerate(LINE_WORDS)]
     event(p, "lg_receive", "use", flag("lg_answered"), fire("lg_bell", "StopSound"),
-          fire("lg_handset", "Disable"), fire("lg_line", "PlaySound"), *captions,
-          fire("lg_handset", "Enable", delay=8.15), where=LUGGAGE, target="lg_phone",
-          needs=[*available, is_set("lg_rang")])
+          *cradle.raise_handset("lg_handset", cradle.CALL), fire("lg_line", "PlaySound"), *captions,
+          where=LUGGAGE, target="lg_phone",
+          needs=receive)
     # Do not leave the hook bare if a transition interrupts the sound.
-    event(p, "lg_hook", "map_enter", fire("lg_handset", "Enable"),
+    event(p, "lg_hook", "map_enter", *cradle.put_back("lg_handset", "lg_phone"),
           where=LUGGAGE, needs=[is_set("lg_answered")], once=False)
 
 
 def exchange_line(p, available):
     """A maintenance pair on the same circuit as the luggage office."""
     from luggage import LINE_WORDS
+    import cradle
     from wire_court import JACK, LEVER, PHONE
 
     test = dict(where=SQUARE, target=JACK)
@@ -1244,6 +1262,7 @@ def exchange_line(p, available):
     repair = action("skill", name="repair", op=">=", value=30)
     trace = action("stat", name="int", op=">=", value=6)
     event(p, "sq_cut_pair", "use", flag("sq_wires_seen"),
+          *cradle.raise_handset("sq_hook", cradle.DEAD),
           journal("The dial is dead. One wire still runs to the switch between the phones."),
           needs=open_pair, once=False, **call)
     event(p, "sq_test_leads", "use", flag("sq_wires_seen"),
@@ -1252,29 +1271,37 @@ def exchange_line(p, available):
           once=False, **test)
     # In the server a press evaluates events in order. Ring only after the
     # bridge has closed. Re-testing a connected circuit cannot restart a call.
-    event(p, "sq_patch", "use", flag("sq_patched"), fire(LEVER, "SetAnimation", "Down"),
+    latched = fire(JACK, "AddOutput", "spawnflags 1")
+    event(p, "sq_patch", "use", flag("sq_patched"), fire(LEVER, "SetAnimation", "Down"), latched,
           fire("sq_pair_click", "PlaySound", delay=.31),
           journal("The clock pair fits the right-hand set."),
           needs=[*open_pair, {**hint, "or": True}, {**repair, "or": True}, trace], **test)
     event(p, "sq_test_ring", "use", fire("sq_pair_bell", "PlaySound", delay=.4),
           needs=[connected, *available], **test)
+    # A connected phone with no caller can still be picked up. Keep it
+    # on the hook for a pending decision until the player confirms.
+    warning = [*inspection_conditions(), is_set("ls_lost", False), is_set("ls_confirm", False)]
+    for key, signal, checks in (("sq_no_caller", False, available), ("sq_no_reply", True, warning)):
+        event(p, key, "use", *cradle.raise_handset("sq_hook", cradle.DEAD),
+              needs=[connected, is_set("ls_signal", signal), *unfulfilled(checks)], once=False, **call)
     event(p, "sq_test_receive", "use", flag("lg_answered"), flag("sq_pair_heard"),
           fire("sq_pair_bell", "StopSound"), fire("sq_pair_bell", "StopSound", delay=.46),
-          fire("sq_hook", "Disable"),
-          fire("sq_pair_line", "PlaySound"),
+          *cradle.raise_handset("sq_hook", cradle.CALL), fire("sq_pair_line", "PlaySound"),
           *(fire(f"sq_pair_word{i}", "Display", delay=t) for i,(t,_,_) in enumerate(LINE_WORDS)),
-          fire("sq_hook", "Enable", delay=8.15), needs=[connected, *available], **call)
+          needs=[connected, *available], **call)
 
     # Calling the address in the surrendered book buys time for one household.
     # Lev can still warn the other addresses. Do not set the district alarm,
     # restore confiscated medicine or undo a patrol's completed inspection.
     event(p, "sq_call_malin", "confirm_use", flag("sq_wire_alarm"),
-          fire("sq_hook", "Disable"), fire("sq_hook", "Enable", delay=3.4),
+          *cradle.raise_handset("sq_hook", cradle.WARNING),
+          fire("sq_hook_tap", "PlaySound", delay=2.54),
+          fire("sq_hook_tap", "PlaySound", delay=2.82),
           journal("You tell her about the book. Two taps on the mouthpiece. She hangs up."),
           prompt="Call Stair C and warn Malin that Civil Protection has her address?",
-          needs=[connected, is_set("ls_signal"), *inspection_conditions(),
-                 is_set("ls_lost", False), is_set("ls_confirm", False)], **call)
-    event(p, "sq_test_hook", "map_enter", fire("sq_hook", "Enable"), fire(LEVER, "SetAnimation", "idleDown"),
+          needs=[connected, is_set("ls_signal"), *warning], **call)
+    event(p, "sq_test_hook", "map_enter", *cradle.put_back("sq_hook", PHONE), latched,
+          fire(LEVER, "SetAnimation", "idleDown"),
           where=SQUARE, needs=[connected], once=False)
 
 

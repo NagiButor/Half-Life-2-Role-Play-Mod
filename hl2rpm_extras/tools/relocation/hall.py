@@ -430,13 +430,13 @@ def waiting(m):
         base = (x, -1128, 36.25)
         m.prop(POST+"payphone001a", base, 90)
         if x == -511:
-            # The offset to the cradle is already in the handset mesh.
-            fixed(m, POST+"payphone_reciever001a", base, 90, solid=0, name="ws_receiver")
+            from cradle import receiver, DEAD, MOTION
+            receiver(m,base,90,"ws_receiver","ws_payphone")
             m.entity("func_button", (x, -1116, 51), targetname="ws_payphone",
-                     spawnflags=1025, sounds=0, wait=1.4,
+                     spawnflags=1025, sounds=0, wait=1.6, ResponseContext=MOTION+",rpm_control:Telephone",
                      children=[m.brush((x-10, -1119, 34), (x+10, -1115, 68), "tools/toolsinvisible")],
-                     events=[out("OnPressed", "ws_receiver", "Disable"),
-                             out("OnPressed", "ws_receiver", "Enable", delay=1.1)])
+                     events=[out("OnPressed", "ws_receiver_lift", "Open"),
+                             out("OnPressed", "ws_receiver_lift", "Close", delay=DEAD)])
     # Low reading light under the directory shelf. The projecting stone
     # pier ends at x=-443 and the sign above has its own line of sight.
     t((-540, -1152, 82), (-446, -1102, 86), TIMBER)

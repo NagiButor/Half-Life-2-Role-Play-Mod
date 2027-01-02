@@ -16,7 +16,6 @@ BAYS = (151,265,379,493)
 MASONRY = "brick/brickwall003a"
 ENAMEL = "brick/brickwall038c"
 CABINET = "props_trainstation/payphone001a"
-HANDSET = "props_trainstation/payphone_reciever001a"
 JACK = "sq_test_pair"
 PHONE = "sq_trunk"
 ORIGIN = 645
@@ -223,7 +222,8 @@ def booths(e):
     casting(e,"shelter",645,-6,111,"calls")
     for u in (610,CALL):
         m.prop(CABINET,p(u,HOOK[1],HOOK[2]),270)
-    m.prop(HANDSET,p(*HOOK),270,kind="dynamic_override",solid=0,name="sq_hook")
+    from cradle import receiver, MOTION
+    receiver(m,p(*HOOK),270,"sq_hook",PHONE,taps=True)
     # The lever's +X axis faces the street. The stem clears the backing
     # in both stops. The projecting lower contact is clear of the dial.
     m.prop("props_mining/switch01",p(ORIGIN,-6.88,57),270,kind="dynamic",name=LEVER,
@@ -235,7 +235,8 @@ def booths(e):
     # The use volumes sit just beyond the lever and receiver, clear
     # of the factory payphone collision. No button on the stripped set.
     for u,v,z,w,h,name in ((CALL,14,51,11,17,PHONE),(*TEST,9,14,JACK)):
-        m.entity("func_button",p(u,v,z),targetname=name,spawnflags=1025,
+        control = MOTION+",rpm_control:Telephone" if name == PHONE else "rpm_control:Line switch"
+        m.entity("func_button",p(u,v,z),targetname=name,spawnflags=1025,ResponseContext=control,
                  sounds=0,wait=.72,children=[m.brush(p(u-w,v+1,z-h),p(u+w,v-2,z+h),
                                                   "tools/toolsinvisible")])
     for tag,radius,level in (("bell",373,7),("line",215,9)):

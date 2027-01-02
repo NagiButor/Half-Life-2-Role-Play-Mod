@@ -303,9 +303,10 @@ def parcels_line(m):
     for u in (-105, -25, 67, 159):
         t((u-1, -72, 143), (u+1, -68, 149), STEEL)
     m.prop(STATION+"payphone001a", at, 90)
-    m.prop(STATION+"payphone_reciever001a", at, 90, solid=0, kind="dynamic_override",
-           name="lg_handset")
+    from cradle import receiver, MOTION
+    receiver(m, at, 90, "lg_handset", "lg_phone")
     m.entity("func_button", (x, -48, 51), targetname="lg_phone", spawnflags=1025,
+             ResponseContext=MOTION+",rpm_control:Telephone",
              sounds=0, wait=.6, children=[m.brush((x-11, -51, 34), (x+11, -47, 68),
                                                   "tools/toolsinvisible")])
     for tag, radius, volume in (("bell", 642, 8), ("line", 292, 10)):
