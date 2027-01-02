@@ -6,6 +6,7 @@ runs along the houses, stopping short of the maintenance lane and the
 street crossing. Keep their crowns in the view from the booking hall.
 """
 from math import atan2, degrees, dist
+import cab_post
 
 from architecture import Surface
 from foundry import path as casting
@@ -13,7 +14,7 @@ from railway import ASHLAR, GRANITE
 
 CIVIC = "props_trainstation/"
 TREE = "props_foliage/tree_deciduous_"
-PAPER = (-188, -665)
+PAPER = cab_post.CENTRE
 WESTERN = (-444, -665)
 GARDENS = (WESTERN, (1376, -548))
 # The rail segments have two posts of their own, just over 64 units
@@ -53,8 +54,10 @@ def ironwork(centre):
 
 
 def silhouettes(m, level, offset=0, *, distant=False):
-    m.prop(casting("bill_column"), (PAPER[0], PAPER[1]+offset, level), 19,
+    m.prop(casting("cab_column"), (PAPER[0], PAPER[1]+offset, level), cab_post.YAW,
            solid=0 if distant else 6)
+    if not distant:
+        cab_post.front(m, level, offset)
     for x, y, form, angle in CROWNS:
         # Root flares sit below the soil. The low detail proxy already
         # provided by the game is enough for the first view through glass.

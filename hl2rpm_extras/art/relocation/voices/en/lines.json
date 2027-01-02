@@ -987,6 +987,62 @@
     "pcm": "0be0fbbd3e964980",
     "text": "What is it now?"
   },
+  "jan_000": {
+    "pcm": "823ce94698e054c8",
+    "text": "The blue cloth? Mum sent it in her last letter. So she'd know which one was me."
+  },
+  "jan_010": {
+    "pcm": "0151e4b70383ee11",
+    "text": "Ilona Farkas. She works at the laundry. I put a note up round the back of the paper stand."
+  },
+  "jan_011": {
+    "pcm": "5a201138ccbdf0bb",
+    "text": "She can't be dead. I got that letter last week."
+  },
+  "jan_012": {
+    "pcm": "a0abfd47c569d571",
+    "text": "February. The date's on the back of the envelope. I didn't look."
+  },
+  "jan_013": {
+    "pcm": "7a48b87494769ad8",
+    "text": "Would you ask her to come over? I'll be by the old cab rank."
+  },
+  "jan_014": {
+    "pcm": "3c1a200cf5473cff",
+    "text": "Don't tell them they missed a name. Last time, they stopped the whole floor's meals."
+  },
+  "jan_015": {
+    "pcm": "ca279e30ecc296c6",
+    "text": "She'd have wanted the night shift to have it."
+  },
+  "jan_020": {
+    "pcm": "75f3beb0042d5776",
+    "text": "They want the name of everyone who slept in that room."
+  },
+  "jan_021": {
+    "pcm": "bfa95e49f6134628",
+    "text": "I've got a shift in the morning. She showed me how to work the pedal."
+  },
+  "jan_022": {
+    "pcm": "0955c5572bbbdc56",
+    "text": "I'm going to put my name down for the press. Do you think they'll mind?"
+  },
+  "jan_023": {
+    "pcm": "62393bd25e482bb6",
+    "text": "I saw you take that from her."
+  },
+  "jan_024": {
+    "pcm": "ef6159caa9903554",
+    "text": "Piroska too? Who's left at the laundry?"
+  },
+  "jan_999": {
+    "pcm": "b1852658a4300445",
+    "text": "Have you heard anything?"
+  },
+  "jan_bark_apron": {
+    "pcm": "394430b9ed87bee8",
+    "text": "You worked with her. Why didn't she come?"
+  },
   "judit_000": {
     "pcm": "e35cd34142be35e0",
     "text": "You saw me standing here, didn't you? He's already tried to get in front of me once."
@@ -1806,6 +1862,66 @@
   "pali_999": {
     "pcm": "addd24225279780e",
     "text": "Go on."
+  },
+  "piroska_000": {
+    "pcm": "f90897e52675bd36",
+    "text": "Watch the steps for me. I'm looking for a man with a strip of blue cloth tied to his case."
+  },
+  "piroska_010": {
+    "pcm": "041841d3f2df58dd",
+    "text": "Jan Farkas. His mother worked the press next to mine. We shared a pair of gloves."
+  },
+  "piroska_011": {
+    "pcm": "9287a817df49ef36",
+    "text": "Ilona died in February. They gave away her room. They didn't stop the meals."
+  },
+  "piroska_012": {
+    "pcm": "273a69bd22532617",
+    "text": "I wrote three times. Each time they sent it back with a different number on it."
+  },
+  "piroska_013": {
+    "pcm": "cfe3c55c1d8b968e",
+    "text": "I can take him her packet. Get him to wait by the bench. I'll come when I'm through here."
+  },
+  "piroska_014": {
+    "pcm": "2cd6305572bfa14e",
+    "text": "Don't say his name at the window. They've got a microphone under the lip."
+  },
+  "piroska_015": {
+    "pcm": "2051f2bbe89198f6",
+    "text": "I'll put it aside for the night shift. They get the water when we're done with it."
+  },
+  "piroska_016": {
+    "pcm": "a1e0c7cd09905b01",
+    "text": "You told him? Thank you. I couldn't start that letter again."
+  },
+  "piroska_017": {
+    "pcm": "254e56e241ab4d8d",
+    "text": "That's his writing. Same way he used to sign the laundry book."
+  },
+  "piroska_018": {
+    "pcm": "247e415bff8c14e3",
+    "text": "Her son was on that train. And now he's gone too."
+  },
+  "piroska_019": {
+    "pcm": "60291c771a899897",
+    "text": "They sent the card back. Now the light stays red."
+  },
+  "piroska_020": {
+    "pcm": "c2ffb40945220694",
+    "text": "He'll have to take the left glove. That's the one she always wore."
+  },
+  "piroska_021": {
+    "pcm": "0e7373078153963f",
+    "text": "I'll meet him at the bench. Keep the patrol out of it."
+  },
+  "piroska_999": {
+    "pcm": "1cd5e029c65a76c3",
+    "text": "Keep your voice down."
+  },
+  "piroska_bark_press": {
+    "pcm": "320c6e551f57ffd4",
+    "text": "Here. Eat first. I'll tell you about your mother."
   },
   "rosa_000": {
     "pcm": "788bc2aafc4a0d6d",

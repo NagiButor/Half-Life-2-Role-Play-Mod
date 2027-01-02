@@ -163,7 +163,8 @@ class Underpass(unittest.TestCase):
             actor = self.actors[who]
             self.assertFalse(actor.actor.essential)
             self.assertTrue(actor.actor.shared_vitals)
-            self.assertFalse(actor.has_dialog())
+            # The press operator can be approached about the laundry card.
+            self.assertEqual(actor.has_dialog(),who == PIROSKA)
             self.assertEqual(actor.actor.crime_role,"guard" if who == BEAT else "civilian")
 
     def test_one_stamped_stub_buys_one_meal(self):

@@ -223,7 +223,11 @@ public:
 		// Side labels stay still as a person moves or a page comes closer.
 		const bool side = resident || document;
 		const int cx = side ? Min( sw / 2 + Sc( 148 ) + boxW / 2, sw - Sc( 24 ) - boxW / 2 ) : sw / 2;
-		const int top = side ? Max( Sc( 16 ), sh / ( resident ? 3 : 2 ) - boxH / 2 ) : sh / 2 + Sc( 46 );
+		// The surface next to a note often carries another legible notice.
+		// Keep its text clear too, independently of the camera's distance.
+		const int anchorY = document ? sh * 3 / 4 : sh / 3;
+		const int top = side ? Max( Sc( 16 ), Min( anchorY - boxH / 2, sh - Sc( 16 ) - boxH ) )
+		                     : sh / 2 + Sc( 46 );
 		const int bx = cx - boxW / 2;
 		// The key and verb are pale yellow, often over a sunlit shirt or
 		// a metal wagon. Keep a dark backing for ordinary interactions too.

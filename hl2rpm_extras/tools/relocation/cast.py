@@ -21,6 +21,7 @@ from second_draw import LAJOS, METER
 from seam_allowance import AGNES, MARTA
 from kin_scene import ESZTER, HAVAS
 from bench_scene import IRMA, OTTO
+from blue_check import JAN, PIROSKA
 from dlgedit.sounddata import bark_media_key
 from dlgedit import audio, exporter, model, validate
 from dlgedit.world.vpk import VPK
@@ -34,7 +35,7 @@ CAST = {MIRA: "mira", IVO: "ivo", WARD: "ward", ZORA: "zora", LEV: "lev", BELA: 
         SAVA: "sava", DENI: "deni", ILKA: "ilka", PALI: "pali", POST: "market",
         EDA: "eda", FERENC: "ferenc", LAJOS: "lajos", METER: "meter",
         AGNES: "agnes", MARTA: "marta", ESZTER: "eszter", HAVAS: "havas",
-        IRMA: "irma", OTTO: "otto"}
+        IRMA: "irma", OTTO: "otto", JAN: "jan", PIROSKA: "piroska"}
 PA = {"arrival": "pa", "work": "pa", "hold": "dispatch", "claimant": "pa"}
 LANG = "english"
 MASKED = ("ward","detail","market","meter")

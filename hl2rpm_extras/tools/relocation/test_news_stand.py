@@ -58,6 +58,21 @@ class EveningPost(unittest.TestCase):
             self.assertEqual(sum(foundry.path("news_board") in e for e in m.entities),
                              int(not offset))
 
+    def test_jan_can_be_read_at_the_crease_but_not_from_the_adjacent_posters(self):
+        from unittest.mock import Mock
+        from cab_post import back, REPLY
+        m=Mock()
+        back(m,(0,0,0))
+        (lo,hi,_),_=m.brush.call_args
+        self.assertEqual(m.entity.call_args.kwargs["targetname"],REPLY)
+        self.assertGreater(lo[0],-10.3)
+        self.assertLess(hi[0],7.55)
+        for x in (-9.85,3.74):
+            for z in (48.2,73.6):
+                self.assertTrue(lo[0]<=x<=hi[0] and lo[2]<=z<=hi[2],(lo,hi))
+        self.assertLess(lo[1],-159)
+        self.assertGreater(hi[1],-159)
+
     def test_lev_is_visible_above_the_counter(self):
         m = District()
         kiosk(m)

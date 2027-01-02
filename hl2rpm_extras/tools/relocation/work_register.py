@@ -58,11 +58,11 @@ def exchange_register(p, offer, permit):
         "or an unregistered occupant qualifies the bearer for one blue meal stub. "
         "Collect at this window. Present the stub at the canteen on Canal Nine."),
           needs=[is_set("tr_benefit", False)])
-    # A single entitlement across both neighbourhoods. Two reports,
+    # A single entitlement across all neighbourhoods. Two reports,
     # or reloading a previous cell after collecting, never buy two meals.
     entry("6", "Collect blue meal stub", needs=[
         is_set("tr_benefit", False), standing(">=", 1), {**is_set("tr_held"), "or": True},
-        is_set("ls_confirm")], actions=[flag("tr_benefit"), give(STUB)],
+        {**is_set("ls_confirm"),"or":True}, is_set("bc_filed")], actions=[flag("tr_benefit"), give(STUB)],
           result="Issued. Collect your portion at Stair C.")
     entry("7", "Supplement issued", document=(
         "COLLECTED   /   West\n\nFurther reports will be filed without a second allowance."),
@@ -96,3 +96,5 @@ def exchange_register(p, offer, permit):
     entry("12", "Cart 3  /  received", needs=[is_set("sq_filed")], document=(
         "PUMP HOUSE   /   FOUR SACKS\n\nSignature verified. Rations released to the regular crew. "
         "Bearer allowance withheld."))
+    from blue_check import register
+    register(entry)

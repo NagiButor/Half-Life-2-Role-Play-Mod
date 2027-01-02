@@ -324,7 +324,17 @@ def validate_logic(p, mapindex=None):
             if t == "event" and x.get("name") and x["name"] not in events:
                 out.append(Problem("warning", "", ("logic",), "%s: события «%s» нет во вкладке «Логика»" % (where, x["name"])))
             tgt = x.get("target")
-            if t in ("depart", "arrived") and (tgt or "").lower() not in npcs:
+            if t == "bark" and x.get("listener"):
+                listener = x["listener"].lower()
+                if listener not in npcs or listener == (tgt or "").lower():
+                    out.append(Problem("error", "", ("logic",), f"{where} — нужен другой собеседник"))
+            if t in ("npc_parcel", "pass_parcel"):
+                recipient = (x.get("recipient") or "").lower()
+                if recipient and (recipient not in npcs or recipient == (tgt or "").lower()):
+                    out.append(Problem("error", "", ("logic",), f"{where} — нужен другой живой получатель пайка"))
+                if x.get("delay"):
+                    out.append(Problem("error", "", ("logic",), f"{where} — передача из рук выполняется без задержки"))
+            if t in ("depart", "arrived", "threaten", "npc_parcel", "pass_parcel") and (tgt or "").lower() not in npcs:
                 out.append(Problem("error", "", ("logic",), f"{where} — нужен конкретный NPC"))
             if t == "depart":
                 e = departures.get(id(x))

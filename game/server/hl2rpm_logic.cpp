@@ -17,6 +17,7 @@
 #include "inventory_system.h"
 #include "player.h"
 #include "ai_basenpc.h"
+#include "basecombatweapon.h"
 #include "hl2/ai_behavior_rpmroutine.h"
 #include "eventqueue.h"
 #include "world.h"
@@ -253,6 +254,49 @@ namespace RPMLogic
 		return CurrentWeather();
 	}
 
+	// The ration is the same entity that AE_CITIZEN_GET_PACKAGE put
+	// into the worker's hands. Dropping it would destroy it, and playing
+	// takepackage again on the recipient would create another copy.
+	static bool Parcel( KeyValues *spec, const Ctx_t &ctx, bool commit )
+	{
+		CBaseEntity *from = FindTarget( spec->GetString( "target" ), ctx );
+		CAI_BaseNPC *giver = from ? from->MyNPCPointer() : NULL;
+		if ( !giver || !giver->IsAlive() || giver->IsMarkedForDeletion() )
+			return false;
+		CBaseCombatWeapon *parcel = giver->GetActiveWeapon();
+		if ( !parcel || !FClassnameIs( parcel, "weapon_citizenpackage" ) ||
+			parcel->IsMarkedForDeletion() || parcel->GetOwner() != giver )
+			return false;
+		const char *name = spec->GetString( "recipient" );
+		CAI_BaseNPC *receiver = NULL;
+		if ( name[0] )
+		{
+			CBaseEntity *to = FindTarget( name, ctx );
+			receiver = to ? to->MyNPCPointer() : NULL;
+			if ( !receiver || giver == receiver || !receiver->IsAlive() ||
+				receiver->IsMarkedForDeletion() || receiver->GetActiveWeapon() ||
+				receiver->Weapon_OwnsThisType( "weapon_citizenpackage" ) ||
+				giver->GetAbsOrigin().DistToSqr( receiver->GetAbsOrigin() ) > Square( 90.0f ) ||
+				!giver->FVisible( receiver ) )
+				return false;
+		}
+		if ( !commit )
+			return true;
+		if ( !giver->Weapon_Detach( parcel ) )
+			return false;
+		if ( receiver )
+		{
+			parcel->SetName( AllocPooledString( CFmtStr( "%s_weapon", STRING( receiver->GetEntityName() ) ) ) );
+			receiver->Weapon_Equip( parcel );
+		}
+		else
+			UTIL_Remove( parcel );
+		if ( rpm_logic_debug.GetBool() )
+			Msg( "[parcel] #%d %s -> %s\n", parcel->entindex(), STRING( giver->GetEntityName() ),
+				receiver ? STRING( receiver->GetEntityName() ) : "collected" );
+		return true;
+	}
+
 	static bool CheckRaw( KeyValues *c, const Ctx_t &ctx )
 	{
 		const char *type = c->GetString( "type" );
@@ -357,6 +401,8 @@ namespace RPMLogic
 		}
 		if ( !Q_stricmp( type, "arrived" ) )
 			return RPMWorld::ReachedDoor( c->GetString( "target" ) );
+		if ( !Q_stricmp( type, "npc_parcel" ) )
+			return Parcel( c, ctx, false );
 		if ( !Q_stricmp( type, "npc_zone" ) )
 		{
 			const int z = RPMWorld::FindZone( c->GetString( "name" ) );
@@ -365,6 +411,8 @@ namespace RPMLogic
 			CBaseEntity *pActor = FindTarget( c->GetString( "target" ), ctx );
 			CAI_BaseNPC *npc = pActor ? pActor->MyNPCPointer() : NULL;
 			if ( !npc || !npc->IsAlive() || npc->IsMarkedForDeletion() || !RPMWorld::IsInZone( z, npc->GetAbsOrigin() ) )
+				return false;
+			if ( c->GetBool( "quiet" ) && RPMAudio::LineRemaining( npc ) > 0.0f )
 				return false;
 			const float atPost = c->GetFloat( "at_post", 0.0f );
 			const char *marker = c->GetString( "at_marker" );
@@ -671,11 +719,35 @@ namespace RPMLogic
 
 	static bool Speak( KeyValues *action, const Ctx_t &ctx )
 	{
-		return RPMAudio::Bark( FindTarget( action->GetString( "target" ), ctx ),
-			action->GetString( "value", "custom" ), action->GetString( "cue" ) );
+		CBaseEntity *speaker = FindTarget( action->GetString( "target" ), ctx );
+		const char *partner = action->GetString( "listener" );
+		CAI_BaseNPC *a = speaker ? speaker->MyNPCPointer() : NULL;
+		CAI_BaseNPC *b = NULL;
+		if ( partner[0] )
+		{
+			CBaseEntity *listener = FindTarget( partner, ctx );
+			b = listener ? listener->MyNPCPointer() : NULL;
+			if ( !a || !b || a == b || !b->IsAlive() || b->IsMarkedForDeletion() ||
+				a->GetAbsOrigin().DistToSqr( b->GetAbsOrigin() ) > Square( 240.0f ) || !a->FVisible( b ) )
+				return false;
+		}
+		if ( !RPMAudio::Bark( speaker, action->GetString( "value", "custom" ), action->GetString( "cue" ) ) )
+			return false;
+
+		// A passer-by overhearing two people is not their addressee.
+		// Eye contact lasts only for the actual cue, including a short
+		// pause before the answer, without taking over either schedule.
+		if ( b )
+		{
+			const float seconds = RPMAudio::LineRemaining( speaker ) + 0.65f;
+			a->AddLookTarget( b, 1.0f, seconds, 0.12f );
+			b->AddLookTarget( a, 1.0f, seconds, 0.12f );
+		}
+		return true;
 	}
 
-	static void RunOne( KeyValues *a, const Ctx_t &ctx )
+	// A rejected exchange must not leave a reward or completion flag.
+	static bool RunOne( KeyValues *a, const Ctx_t &ctx )
 	{
 		const char *type = a->GetString( "type" );
 		CBasePlayer *pPlayer = Player( ctx );
@@ -690,6 +762,10 @@ namespace RPMLogic
 			if ( ctx.pszNextMap && ctx.pOther )
 				RPMWorld::BeginWalk( a->GetString( "target" ), ctx.pszNextMap, ctx.pOther->GetAbsOrigin(), a->GetFloat( "value", 72.0f ) );
 		}
+		else if ( !Q_stricmp( type, "pass_parcel" ) )
+			return Parcel( a, ctx, true );
+		else if ( !Q_stricmp( type, "threaten" ) )
+			return RPMConduct::Threaten( FindTarget( a->GetString( "target" ), ctx ), pPlayer );
 		else if ( !Q_stricmp( type, "give" ) )
 			GiveItems( pPlayer, a->GetString( "item" ), a->GetInt( "count", 1 ) );
 		else if ( !Q_stricmp( type, "take" ) )
@@ -729,7 +805,7 @@ namespace RPMLogic
 			{
 				if ( rpm_logic_debug.GetBool() )
 					Msg( "[logic] retained %s after death\n", name );
-				return;
+				return true;
 			}
 			const char *op = a->GetString( "op", "set" );
 			int v = a->GetInt( "value" ), cur = RPMState::GetVar( name );
@@ -890,6 +966,7 @@ namespace RPMLogic
 			Speak( a, ctx );
 		else
 			Warning( "RPMLogic: unknown action '%s'\n", type );
+		return true;
 	}
 
 	void Run( KeyValues *pActions, const Ctx_t &ctx )
@@ -904,8 +981,8 @@ namespace RPMLogic
 			bool bAfter = s_bDialogOpen && ( transfer || NeedsClosedDialog( type ) );
 			if ( flDelay > 0.0f || bAfter )
 				Queue( a, ctx, flDelay, bAfter );
-			else
-				RunOne( a, ctx );
+			else if ( !RunOne( a, ctx ) )
+				break;
 		}
 	}
 

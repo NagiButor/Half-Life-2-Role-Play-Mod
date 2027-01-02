@@ -178,7 +178,7 @@ def boots(p):
     event(p, "gw_outside", "map_enter", fire("rpm_d_linen_use", "Unlock"),
           where=INDUSTRIAL, needs=[patched], once=False)
     event(p, "gw_shut", "use", journal("Linen deliveries. Ask at the south counter."),
-          where=INDUSTRIAL, needs=[is_set("gw_patch", False)], target="rpm_d_linen_use", once=False)
+          where=INDUSTRIAL, needs=[is_set("gw_patch", False), is_set("bc_sent",False)], target="rpm_d_linen_use", once=False)
 
     actor(p, NELLI, "Nelli", RESIDENTS, "humans/group02/female_06",
           [(WASH, 11, (-36, -278, 4), -112, [])], [

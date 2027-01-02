@@ -15,6 +15,7 @@
 //=============================================================================//
 #include "cbase.h"
 #include "ai_basenpc.h"
+#include "basecombatweapon.h"
 #include "choreoscene.h"
 #include "choreoevent.h"
 #include "hl2rpm_rpgdefs.h"
@@ -91,6 +92,10 @@ namespace
 	bool CanGesture( CAI_BaseNPC *pNPC )
 	{
 		if ( !pNPC || !pNPC->IsAlive() || pNPC->GetState() == NPC_STATE_COMBAT || pNPC->GetState() == NPC_STATE_DEAD )
+			return false;
+		// Stock package poses already constrain both hands to the parcel.
+		CBaseCombatWeapon *held = pNPC->GetActiveWeapon();
+		if ( held && FClassnameIs( held, "weapon_citizenpackage" ) )
 			return false;
 		// lying on a bed / the ground: the hands are under the head or on the belly
 		const char *seq = pNPC->GetSequenceName( pNPC->GetSequence() );

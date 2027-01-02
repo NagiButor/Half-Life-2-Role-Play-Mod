@@ -128,6 +128,14 @@ def issue_shift(p):
                         needs=[is_set(started),is_set(finished,False)])
         clear = action("npc_zone",name=BACK,target=who,at_post=.2)
         turns = [egress(done+"_away",leaving,done),hand]
+        if who == PIROSKA:
+            # A packet already on the tray belongs to this handover.
+            # Never take it back or replay it after a late report.
+            cancel = duty("bc_cancel","Present the withdrawn card",at=QUEUE[0],yaw=0,
+                          needs=[*post,*ahead(i),is_set("bc_filed"),
+                                 is_set(done+"_served",False),is_set(done,False)])
+            cancel.arrival_gesture="give"
+            turns.insert(1,cancel)
         # Nobody waits inside the sensor. A long wait at the previous
         # post must never count towards the time facing the mechanism.
         turns.append(duty(done+"_light", "Wait for the light", at=QUEUE[i+1], yaw=0,
@@ -139,6 +147,10 @@ def issue_shift(p):
                               needs=[*post,*ahead(count),is_set(done,False)]))
         if i < 2:
             ready = [*post,*ahead(i),living(who),is_set(done,False)]
+            if who == PIROSKA:
+                event(p,"bc_refuse","when",fire(RETURN,"Trigger"),flag("bc_refused"),flag(leaving),
+                      where=SQUARE,needs=[*ready,is_set("bc_filed"),is_set(done+"_served",False),at(who,1.42)])
+                ready.append(is_set("bc_filed",False))
             event(p,done+"_pack","when",fire(RELEASE,"Trigger"),flag(done+"_served"),
                   where=SQUARE,needs=[*ready,at(who,.38)])
             event(p,done+"_step","when",flag(leaving),where=SQUARE,

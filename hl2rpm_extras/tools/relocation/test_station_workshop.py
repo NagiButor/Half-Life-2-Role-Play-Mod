@@ -410,9 +410,9 @@ class Workshop(unittest.TestCase):
         seen_from_hall(rear, STEP-1328)
         near = "\n".join(m.entities)
         far = "\n".join(rear.entities)
-        self.assertEqual(near.count(foundry.path("bill_column")), 1)
-        self.assertEqual(far.count(foundry.path("bill_column")), 1)
-        self.assertIn(foundry.PREFIX+"bill_column.phy", set(foundry.files(["bill_column"])))
+        self.assertEqual(near.count(foundry.path("cab_column")), 1)
+        self.assertEqual(far.count(foundry.path("cab_column")), 1)
+        self.assertIn(foundry.PREFIX+"cab_column.phy", set(foundry.files(["cab_column"])))
         self.assertIn(f'"origin" "{g.PAPER[0]} {g.PAPER[1]-1328} {WALK}"', far)
         # The two tram gardens and the new tree beside the west taxi rank.
         self.assertEqual(far.count("tree_deciduous_01a-lod"), 3)

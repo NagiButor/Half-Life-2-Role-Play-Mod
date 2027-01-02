@@ -2142,6 +2142,8 @@ def make_project(game, *, create=True):
     dining_room(p)
     from issue_shift import issue_shift
     issue_shift(p)
+    from blue_check import blue_check
+    blue_check(p)
     party_line(p)
     two_knocks(p)
     inspection(p)

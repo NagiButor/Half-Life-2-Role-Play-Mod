@@ -63,6 +63,8 @@ def counter(m, where, *, distant=False):
         b(46,70,-153,-152,39,87,
           sides(IRON,south=fit("props/paperposter001b",256,512)),8)
         m.prop(casting("news_board"),(x,y-155,z+65),0,solid=0)
+        from cab_post import back
+        back(m,where)
         for h in (42,86):
             b(-72,45,-156,-152,h,h+2,STEEL,8)
         for u in (-73,44):

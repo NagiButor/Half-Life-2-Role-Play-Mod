@@ -46,6 +46,7 @@ namespace RPMConduct
 {
 	// Returns true when this actor handles the response instead of hate_on_dmg.
 	bool Damage( CAI_BaseNPC *victim, CBasePlayer *player, bool lostHealth );
+	bool Threaten( CBaseEntity *target, CBasePlayer *player );
 	bool ApplyMemory( CAI_BaseNPC *actor, CBasePlayer *player, const RPMNPCDef_t *def );
 	bool CanDeal( CBaseEntity *actor, CBasePlayer *player, bool notify = false );
 	bool CanContinue( const char *id, CBasePlayer *player );

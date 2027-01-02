@@ -74,6 +74,8 @@ SURFACES = {
     "union": ("props/paperposter003b", "paper"),
     "herald": ("props/paperposter002b", "paper"),
     "bird": ("props/paperposter001b", "paper"),
+    "paste": ("props/paperposter008a", "paper"),
+    "cab_note": ("models/city27/west_cab_note", "paper"),
     "transfer": ("props/paperposter003a", "paper"),
 }
 PROFILES = {
@@ -111,6 +113,7 @@ PROFILES = {
     "dressing_case": ("metal", (236, 395), False),
     "field_tray": ("metal", (246, 414), False),
     "bill_column": ("metal", (532, 1410), True),
+    "cab_column": ("metal", (574, 1476), True),
     "register_arm": ("metal", (550, 1360), False),
     "remittance": ("concrete", (421, 1024), True),
     "register_case": ("concrete", (421, 1024), True),
@@ -134,6 +137,7 @@ PROFILES = {
     "issue_cradle": ("metal", (486, 1132), False),
     "notice_frame": ("metal", (812, 1610), False),
     "cab_garden": ("concrete", (454, 1068), True),
+    "blue_tie": ("cloth", (440, 628), False),
     "switch_lights": ("glass", (810, 1780), False),
     "switch_steps": ("glass", (772, 1640), False),
     "switch_dial": ("concrete", (675, 1380), False),
@@ -271,7 +275,7 @@ def files(keys):
                  "mandate": ("quay_order",), "menders": ("gantry_copy","gantry_hooks"),
                  "slips": ("writing_desk",),
                  "ticking": ("studio_sashes","drying_cot","drying_towels"),
-                 "homespun": ("drying_cot","drying_towels"),
+                 "homespun": ("drying_cot","drying_towels","blue_tie"),
                  "workcoat": ("drying_jacket",),
                  "bottle_glass": ("quay_jar",), "pressed_tin": ("quay_jar",),
                  "rose_plaster": ("studio_wings","quay_brow",),
@@ -300,10 +304,11 @@ def files(keys):
                  "weighbill": ("parcel_scale", "claim_tag"),
                  "newsprint": ("studio_case","claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
-                 "dispatch": ("register_case","quay_tag","issue_standard","news_display"), "shutter": ("remittance",),
+                 "dispatch": ("register_case","quay_tag","issue_standard","news_display","cab_column"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
                  "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate","issue_cradle","notice_frame"),
-                 "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column","notice_frame")}
+                 "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column","notice_frame","cab_column"),
+                 "paste": ("cab_column",), "cab_note": ("cab_column",)}
     for code in PANELS:
         exclusive["signal_"+code] = ("issue_screen",)
         if "issue_screen" in keys:
@@ -312,6 +317,8 @@ def files(keys):
         yield "materials/"+PREFIX+"weighbill.vtf"
     if "news_display" in keys or "news_board" in keys:
         yield "materials/"+PREFIX+"press_notes.vtf"
+    if "cab_column" in keys:
+        yield "materials/"+PREFIX+"cab_note.vtf"
     if "writing_desk" in keys:
         yield "materials/"+PREFIX+"slips.vtf"
     for name in SURFACES:
@@ -569,6 +576,11 @@ def build(folder, game, bindir, env, keys):
         from signshop import inscription, np, write_vtf
         sheets = np.array(postal_atlas(inscription).convert("RGBA"))
         write_vtf(str(game / ("materials/"+PREFIX+"press_notes.vtf")), sheets, 0x10, False)
+    if "cab_column" in keys:
+        from cab_post import handbill
+        from signshop import np, write_vtf
+        image = np.array(handbill().convert("RGBA"))
+        write_vtf(str(game / ("materials/"+PREFIX+"cab_note.vtf")), image, 0x10, False)
     if "issue_screen" in keys:
         from issue_raster import raster
         from signshop import write_vtf

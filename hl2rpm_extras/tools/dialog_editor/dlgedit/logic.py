@@ -54,7 +54,10 @@ COND_TYPES = [
     ("zone", "Игрок в зоне", [("name", "zone", "Зона", "")]),
     ("npc_zone", "Живой NPC в зоне", [("target", "npc", "NPC (пусто — этот)", ""), ("name", "zone", "Зона", ""),
                                     ("at_post", "float", "Стоит на посту, с (0 — достаточно войти)", 0.0),
-                                    ("at_marker", "str", "Использует маркер (имя)", "")]),
+                                    ("at_marker", "str", "Использует маркер (имя)", ""),
+                                    ("quiet", "bool", "Дождаться конца реплики", 0)]),
+    ("npc_parcel", "Паёк в руках, можно передать", [("target", "npc", "Кто держит", ""),
+                                          ("recipient", "npc", "Кому (пусто — забрать)", "")]),
     ("near", "Игрок рядом с", [("target", "target", "Что", ""), ("value", "int", "Ближе, ед.", 256)]),
     ("arrived", "NPC дошёл до перехода", [("target", "npc", "NPC", "")]),
     ("alive", "NPC жив", [("target", "npc", "NPC", "")]),
@@ -69,6 +72,9 @@ COND_TYPES = [
 ACTION_TYPES = [
     ("give", "Дать предмет", [("item", "item", "Предмет", ""), ("count", "int", "Сколько", 1)]),
     ("take", "Забрать предмет", [("item", "item", "Предмет", ""), ("count", "int", "Сколько", 1)]),
+    ("pass_parcel", "Передать паёк из рук", [("target", "npc", "Кто держит", ""),
+                                          ("recipient", "npc", "Кому (пусто — забрать)", "")]),
+    ("threaten", "Угроза при личной встрече", [("target", "npc", "Кому угрожают", "")]),
     ("money", "Деньги ±", [("value", "int", "Жетонов (− забрать)", 10)]),
     ("xp", "Опыт", [("value", "int", "Очков", 25)]),
     ("flag", "Флаг", [("name", "flag", "Флаг", ""), ("value", "bool", "Поставить (снять — без галки)", 1)]),
@@ -88,7 +94,8 @@ ACTION_TYPES = [
     ("music", "Сменить музыку", [("value", "music", "Треки (пусто — обычная музыка)", "")]),
     ("stinger", "Музыкальная вставка (стингер)", [("value", "stinger", "Трек", "")]),
     ("bark", "Фраза NPC", [("target", "npc", "NPC (пусто — этот)", ""), ("value", "barkevent", "Какая фраза (событие)", "custom"),
-                         ("cue", "str", "Значение события (для конкретной реплики)", "")]),
+                         ("cue", "str", "Значение события (для конкретной реплики)", ""),
+                         ("listener", "npc", "Собеседник в пределах видимости", "")]),
     ("teleport", "Перенести игрока", [("target", "target", "К чему", "")]),
     ("dialog", "Начать диалог", [("target", "npc", "NPC", "")]),
     ("trade", "Открыть торговлю", [("target", "npc", "NPC (пусто — этот)", "")]),
@@ -259,6 +266,12 @@ def describe_cond(c, project=None, lang="russian"):
             s += ", на посту %s с" % c["at_post"]
         if c.get("at_marker"):
             s += ", использует " + c["at_marker"]
+        if c.get("quiet"):
+            s += ", после реплики"
+    elif t == "npc_parcel":
+        s = "паёк в руках у %s" % (c.get("target") or "?")
+        if c.get("recipient"):
+            s += ", может получить " + c["recipient"]
     elif t == "near":
         s = "игрок ближе %s ед. к %s" % (v, c.get("target") or "?")
     elif t == "arrived":
@@ -311,6 +324,12 @@ def describe_action(a, project=None, lang="russian"):
         s = "выполнить задание %s" % _qname(project, a.get("quest"), lang)
     elif t == "quest_fail":
         s = "провалить задание %s" % _qname(project, a.get("quest"), lang)
+    elif t == "pass_parcel":
+        s = "забрать паёк у %s" % (a.get("target") or "?")
+        if a.get("recipient"):
+            s += ", передать " + a["recipient"]
+    elif t == "threaten":
+        s = "угрожать " + (a.get("target") or "?")
     elif t == "rep":
         s = ("репутация %s %+d" % (a.get("faction"), int(float(a.get("value", 0) or 0)))) if a.get("faction") \
             else "репутация %+d" % int(float(a.get("value", 0) or 0))
@@ -338,6 +357,8 @@ def describe_action(a, project=None, lang="russian"):
         s = "%s: фраза «%s»" % (a.get("target") or "NPC", BARK_EVENT_NAMES.get(ev, ev).lower())
         if a.get("cue"):
             s += " (" + a["cue"] + ")"
+        if a.get("listener"):
+            s += ", обращается к " + a["listener"]
     elif t == "teleport":
         s = "перенести игрока к %s" % (a.get("target") or "?")
     elif t == "depart":
@@ -559,6 +580,8 @@ class SimState:
         self.arrivals = set()    # (actor, map), supplied once the route has been walked
         self.npc_zones = set()   # (actor, zone), possibly several per actor
         self.active_markers = {}  # actor -> physically occupied marker, excluding approach/exit
+        self.parcels = set()         # current holders of a physical issue packet
+        self.speaking = set()        # an unfinished local voice cue
         self.post_seconds = {}   # stationary time facing the assigned post, per actor
         self.health = 100
         self.suit = False
@@ -627,11 +650,18 @@ def eval_cond(c, s, self_npc=""):
         r = actor not in s.dead and (actor, c.get("name")) in s.npc_zones
         if r and float(c.get("at_post") or 0) > 0:
             r = s.post_seconds.get(actor, 0.) >= float(c["at_post"])
+        if c.get("quiet") and actor in s.speaking:
+            r = False
         if r and c.get("at_marker"):
             r = s.active_markers.get(actor) == c["at_marker"]
     elif t == "arrived":
         actor = c.get("target")
         r = actor not in s.dead and (actor, s.map) in s.arrivals
+    elif t == "npc_parcel":
+        giver, receiver = c.get("target"), c.get("recipient")
+        r = giver in s.parcels and giver not in s.dead
+        if receiver:
+            r = r and receiver not in s.dead and receiver not in s.parcels
     elif t == "near":
         r = True
     elif t == "alive":
@@ -694,6 +724,22 @@ def run_actions(actions, s, project=None, self_npc=""):
             s.items[a.get("item")] = s.items.get(a.get("item"), 0) + int(a.get("count", 1) or 1)
         elif t == "take":
             s.items[a.get("item")] = max(0, s.items.get(a.get("item"), 0) - int(a.get("count", 1) or 1))
+        elif t == "pass_parcel":
+            if not eval_cond({**a, "type":"npc_parcel"}, s, self_npc):
+                break
+            s.parcels.remove(a["target"])
+            if a.get("recipient"):
+                s.parcels.add(a["recipient"])
+        elif t == "threaten":
+            # The simulator can model the face-to-face consequence only.
+            # Third-party testimony requires live positions and sight traces.
+            target = a.get("target")
+            if target and target not in s.dead and "threatened."+target not in s.flags:
+                s.flags.add("threatened."+target)
+                key = "trust."+target
+                s.vars[key] = max(-100, min(100, s.vars.get(key, 0)) - 45)
+            else:
+                break
         elif t == "money":
             s.items["rpm_credits"] = max(0, s.items.get("rpm_credits", 0) + int(a.get("value", 0) or 0))
         elif t == "xp":

@@ -25,6 +25,7 @@ X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
 COLOUR = {**{"signal_"+name: rgb for name, rgb in zip(issue_display.PANELS,issue_display.COLOUR)},
+          "paste": (.64,.60,.49), "cab_note": (.81,.71,.48),
           "slips": (.39, .46, .54),
           "booking_oak": (.16,.076,.046), "ferrule": (.48,.31,.126),
           "opal": (.97,.84,.68), "porcelain": (.83,.78,.62),
@@ -1258,7 +1259,7 @@ def field_tray(m):
                 m.round((x, .1, z), (x, -.49, z), .8, X, TIN, 7)
 
 
-def bill_column(m):
+def bill_column(m, *, street=False):
     """The tram company's old posting column, now requisitioned.
 
     The three full sheets meet at the uprights. Share the actual wall
@@ -1284,12 +1285,16 @@ def bill_column(m):
     m.section("municipal sheets")
     start = len(m.charts)
     m.turn(foot, [(20, 29), (134, 29)], IRON, n, first)
-    for sheet, mat in enumerate(("union", "herald", "bird")):
+    import cab_post
+    stock = cab_post.BILL if street else ("union", "herald", "bird")
+    for sheet, mat in enumerate(stock):
         for j in range(steps):
             l = .003+.994*j/steps
             r = .003+.994*(j+1)/steps
             m.charts[start+sheet*steps+j] = (mat, [(l, .998), (r, .998),
                                                    (r, .002), (l, .002)])
+    if street:
+        cab_post.skin(m,steps,first)
     m.section("crown and cornice")
     if q == 2:
         m.turn(foot, [(133, 31), (144, 35), (154, 7)], ZINC, n, first)
@@ -2435,6 +2440,10 @@ def create(folder, keys):
         elif key.startswith("studio_"):
             import studio_cast
             draw = getattr(studio_cast, key)
+        elif key=="blue_tie":
+            from rank_garden import apron_knot as draw
+        elif key=="cab_column":
+            draw = lambda m: bill_column(m, street=True)
         elif key=="cab_garden":
             from rank_garden import cab_garden as draw
         elif key=="notice_frame":

@@ -433,6 +433,55 @@ namespace RPMConduct
 		actor->Wake( player );
 	}
 
+	// A threat made face to face is not damage. Keep this account
+	// independent: no fake bullet, no self-defence exemption on a later
+	// attack, and no remote witnesses merely because they share a faction.
+	bool Threaten( CBaseEntity *target, CBasePlayer *player )
+	{
+		const RPMNPCDef_t *def = Resident( target );
+		CAI_BaseNPC *victim = def ? target->MyNPCPointer() : NULL;
+		if ( !player || !victim || !victim->IsAlive() || victim->GetHealth() <= 0 ||
+			victim->IsMarkedForDeletion() || !player->IsAlive() ||
+			( player->EyePosition() - victim->EyePosition() ).LengthSqr() > 192.0f * 192.0f ||
+			!player->FVisible( victim ) )
+			return false;
+
+		const char *id = def->targetname.Get();
+		CFmtStr act( "threatened.%s", id );
+		if ( RPMState::GetFlag( act ) )
+			return false;
+		RPMState::SetFlag( act, true );
+		LoseTrust( id, 45 );
+		React( victim, player, def );
+		int seen = 0;
+		CAI_BaseNPC **actors = g_AI_Manager.AccessAIs();
+		for ( int i = 0; i < g_AI_Manager.NumAIs(); ++i )
+		{
+			CAI_BaseNPC *w = actors[i];
+			if ( !w || w == victim || !w->IsAlive() || w->GetHealth() <= 0 || w->IsMarkedForDeletion() )
+				continue;
+			// Reading a threat takes both a view of the exchange and
+			// earshot. Apply the tighter limit before either visibility trace.
+			if ( ( w->EyePosition() - player->EyePosition() ).LengthSqr() > 256.0f * 256.0f )
+				continue;
+			const RPMNPCDef_t *observer = Resident( w );
+			if ( !observer || !Saw( w, player, victim ) )
+				continue;
+			const char *who = observer->targetname.Get();
+			RPMState::SetFlag( CFmtStr( "heard_threat.%s.%s", who, id ), true );
+			LoseTrust( who, 15 );
+			React( w, player, observer );
+			++seen;
+			if ( RPMWorld::IsDebugEnabled() )
+				Msg( "[conduct] heard %s victim=%s trust=%d\n", who, id, Trust( who ) );
+		}
+		if ( seen && def->faction.Length() )
+			RPMChar::AddFactionRep( player, def->faction.Get(), -Max( 0, (int)RPMRPG::Rule( "rep_theft" ) ) );
+		if ( RPMWorld::IsDebugEnabled() )
+			Msg( "[conduct] threatened %s witnesses=%d trust=%d\n", id, seen, Trust( id ) );
+		return true;
+	}
+
 	bool Damage( CAI_BaseNPC *victim, CBasePlayer *player, bool lostHealth )
 	{
 		const RPMNPCDef_t *def = Resident( victim );

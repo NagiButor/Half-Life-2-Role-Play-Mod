@@ -311,13 +311,26 @@ static const char *SpeakerName( CBaseEntity *pNPC )
 	return pAI ? pAI->GetLootDisplayName() : "";
 }
 
+float RPMAudio::LineRemaining( CBaseEntity *pNPC )
+{
+	for ( int i = 0; i < s_BarkNPCs.Count(); ++i )
+		if ( s_BarkNPCs[i].hNPC.Get() == pNPC )
+			return MAX( 0.0f, s_BarkNPCs[i].flBusyUntil - gpGlobals->curtime );
+	return 0.0f;
+}
+
 bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszValue )
 {
-	if ( !rpm_barks.GetBool() || !pNPC || !pNPC->IsAlive() )
+	if ( !pNPC || !pNPC->IsAlive() )
+		return false;
+	// With barks muted, keep authored conversations in order as timed
+	// subtitles. A disabled ambient sound must not block a witnessed task.
+	const bool cued = !Q_stricmp( pszEvent, "custom" ) && pszValue && pszValue[0];
+	const bool muted = !rpm_barks.GetBool();
+	if ( muted && !cued )
 		return false;
 	CBasePlayer *pPlayer = UTIL_GetLocalPlayer();
 	BarkNPC_t *st = BarkState( pNPC );
-	const bool cued = !Q_stricmp( pszEvent, "custom" ) && pszValue && pszValue[0];
 	const bool bUrgent = !Q_stricmp( pszEvent, "hurt" ) || !Q_stricmp( pszEvent, "combat" ) || !Q_stricmp( pszEvent, "ally_death" ) || !Q_stricmp( pszEvent, "theft" ) || !Q_stricmp( pszEvent, "weapon_law" );
 	if ( gpGlobals->curtime < st->flBusyUntil || gpGlobals->curtime - st->flLastBark < ( bUrgent ? 2.0f : 6.0f ) )
 		return false;
@@ -380,8 +393,8 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 	const char *text = LocKey( pick, "text" );
 	if ( !text[0] )
 		text = pick->GetString( "text" );
-	const char *snd = LocKey( pick, "sound" );
-	const char *choreo = LocKey( pick, "choreo" );
+	const char *snd = muted ? "" : LocKey( pick, "sound" );
+	const char *choreo = muted ? "" : LocKey( pick, "choreo" );
 	CBaseFlex *pFlexActor = dynamic_cast<CBaseFlex *>( pNPC );
 	float dur = 0.0f;
 	if ( choreo[0] && pFlexActor )
@@ -404,7 +417,7 @@ bool RPMAudio::Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszVal
 			dur = CBaseEntity::GetSoundDuration( snd, STRING( pNPC->GetModelName() ) );
 		}
 	}
-	if ( cued && dur <= 0.0f )
+	if ( cued && dur <= 0.0f && !( muted && text[0] ) )
 		return false;
 	if ( dur <= 0.0f )
 		dur = clamp( Utf8Chars( text ) / 16.0f, 2.0f, 7.0f );

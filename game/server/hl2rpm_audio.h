@@ -25,6 +25,7 @@ namespace RPMAudio
 	void NoteDeath( CBaseEntity *pVictim, CBaseEntity *pAttacker );		// "ally_death" barks
 	void NoteDialogEnd( CBaseEntity *pNPC );							// "farewell" barks
 	void NotePackage( CBaseEntity *pNPC, const char *pszPackage );		// "package" barks
+	float LineRemaining( CBaseEntity *pNPC );
 	bool Bark( CBaseEntity *pNPC, const char *pszEvent, const char *pszValue = "" );	// say a line of that event now
 	// say a line that is not a bark of the Creation Kit (built-in lines: the weapon ban): sound + subtitle
 	bool Say( CBaseEntity *pNPC, const char *pszText, const char *pszSound, bool bForce = false );	// bForce: over a line it is saying
