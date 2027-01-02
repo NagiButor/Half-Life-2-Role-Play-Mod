@@ -92,7 +92,7 @@ continues to evolve after each command.
 | `$mraotexture` | Brush & Model | `""` | Packed linear map (`R`=AO, `G`=Roughness, `B`=Metalness) |
 | `$pbr_shadingmodel` | Brush & Model | `-1` (auto) | `0` Default, `1` Foliage, `2` Skin, `3` Cloth, `4` Eye, `5` GlassFacade |
 | `$pbr_transmission` | Brush & Model | `0` | `0.0..1.0` backlit transmission (auto on foliage/cloth) |
-| `$pbr_glassmask` | Brush | `0` | Marks masked building facade glass panes |
+| `$pbr_glassmask` | Brush & Model | `0` | Opaque panes. `1` selects by roughness, `2` uses inverted base alpha, `3` bump alpha, `4` the red channel of the envmap mask, `5` a uniform pane |
 | `$hdtexture` / `$hdtexture2` | Brush & Model | `""` | High-res or delit albedo using original `$basetexture` UV scale |
 | `$treesway` | Model | `0` | `0` off, `1` trunk lean, `2` trunk+branches/leaves, `-1` opt out of auto-sway |
 | `$litface` | Brush & Model | `0` | Two-sided lighting wrap |
@@ -100,6 +100,12 @@ continues to evolve after each command.
 | `$pom_scale` | Brush | auto | Relief depth in texture repeats (auto-scaled by surface keyword) |
 | `$glass_roughness`, `$glass_f0`, `$glass_dirt` | Glass | `0.05` / `0.08` / `0.3` | Translucent `DEFERRED_GLASS` parameters |
 | `$decalnormal`, `$decal_gloss`, `$decal_f0`, `$decal_wet`, `$decal_relief` | Decal | `0.3` / `0.03` | Deferred PBR decal parameters |
+
+### Opaque window reflections
+
+Meridian can identify a separate pane on a studio model using the glass surface property and an environment map. Keep masked parts, animated materials, cutouts and lights on their own materials. The automatic uniform pane rule skips those cases. Use `r_deferred_material_info` with the material name to inspect the active mask. The glass toggle is `r_deferred_glass_facades`.
+
+The combined global light and the separate mirror pass use the same sky visibility for reflections. The VRAD enclosure estimate still limits diffuse skylight under cover. To check both paths at West Station, run the `meridian_atelier.txt` tour on `c27_square` with the 960m profile at 1920×1080, FOV 90. Run `meridian_atelier.py` on the resulting directory. It reads the probe switches and compares the three panes against one another across passes, a mask control, the sky and the adjacent rail. Inspect the rain and evening shots for changes in the surroundings.
 
 ### Global Material Override Tables (`scripts/`)
 - **`scripts/hl2rpm_pbr.txt`** (first matching substring in material name wins; `-1` keeps auto-value; reload live with **`r_deferred_pbr_reload`**):

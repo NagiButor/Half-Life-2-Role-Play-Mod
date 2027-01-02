@@ -1442,7 +1442,7 @@ static void InspectMaterial( IMaterial *mat, DeferredInspection &out )
 	if ( inputs.phong ) ++out.phong;
 	if ( inputs.multi ) ++out.multi;
 	if ( inputs.height ) ++out.height;
-	if ( brush && MaterialScalar( mat, "$pbr_glassmask" ) > 0 )
+	if ( MaterialScalar( mat, "$pbr_glassmask" ) > 0 )
 	{
 		static ConVarRef glass( "r_deferred_glass_facades", true );
 		out.glass = (int)MaterialScalar( mat, "$pbr_glassmask" );
@@ -2561,7 +2561,17 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 	// Keep the original pane mask independent of the roughness source. Auto-generated
 	// MRAO and phong are mutually exclusive in the G-buffer. Baking a second gloss
 	// texture lost the mask on most facades and made the toggle load-order dependent.
-	if ( bDeferredBrush && !bDecal && !bAlphaBlending && !bAlphaTesting && !bLiquid && pszMatname
+	// The same pane can be compiled into a brush or a studio sash.
+	// Use the existing G-buffer mask on opaque physical glass only.
+	// A reflective model may be coated metal, a screen or a mixed
+	// atlas. Env_cubemap may already resolve to a named map texture.
+	const bool paneModel = bDeferredModel && !bSelfillum && !pMat->HasProxy() &&
+		!pMat->GetMaterialVarFlag( MATERIAL_VAR_ADDITIVE ) && !pMat->GetMaterialVarFlag( MATERIAL_VAR_IGNOREZ ) &&
+		!msg->GetInt( "$treesway", 0 ) && !msg->GetInt( "$phong", 0 ) &&
+		!msg->GetString( "$envmapmask", "" )[0] && !msg->GetInt( "$basealphaenvmapmask", 0 ) &&
+		!msg->GetInt( "$normalmapalphaenvmapmask", 0 ) &&
+		msg->GetInt( "$pbr_shadingmodel", -1 ) < 0 && msg->FindKey( "$basetexture" );
+	if ( ( bDeferredBrush || paneModel ) && !bDecal && !bAlphaBlending && !bAlphaTesting && !bLiquid && pszMatname
 		&& msg->FindKey( "$envmap" ) && !msg->FindKey( "$pbr_glassmask" ) && !msg->GetInt( "$multiblend", 0 ) )
 	{
 		bool found = false;
@@ -2569,7 +2579,7 @@ static void ShaderReplaceReplMat( const char *szNewShadername, IMaterial *pMat, 
 		const bool glass = found && prop && V_stristr( prop->GetStringValue(), "glass" ) != NULL;
 		const bool facade = V_stristr( pszMatname, "building_template" ) || V_stristr( pszMatname, "courtyard_template" )
 			|| V_stristr( pszMatname, "storefront_template" ) || V_stristr( pszMatname, "trainstation_window" );
-		if ( glass || facade )
+		if ( bDeferredBrush ? ( glass || facade ) : ( glass && !V_stricmp( prop->GetStringValue(), "glass" ) ) )
 		{
 			int source = 0;
 			if ( msg->GetString( "$envmapmask", "" )[0] )

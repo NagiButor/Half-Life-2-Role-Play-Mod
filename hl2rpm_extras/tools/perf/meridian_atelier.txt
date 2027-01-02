@@ -1,0 +1,16 @@
+# c27_square. The glazed north light above the atelier, 960m, FOV 90, 1920x1080.
+# Hold the sky still. Check that the actual render path changed in the log.
+|sv_cheats 1;mat_vsync 0;fps_max 0;cl_showfps 0;jpeg_quality 98;sv_weather_auto 0;sv_timecycle_set_speed 0;sv_timecycle_set_time 8.55;sv_weather clear 0;r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;rpm_char_open close
+|cl_drawhud 0;r_drawviewmodel 0;cl_rpm_fps 0;cl_rpm_subtitles 0;cl_rpm_markers 0;cl_weather_debug 0;r_deferred_baked_lighting 1;r_deferred_probe_trace 1;r_deferred_material_info west_north_light;r_deferred_ibl_local_cubemap 0;r_deferred_glass_facades 1;r_deferred_ibl_fused 0;r_deferred_pbr 1;r_deferred_reflections 0;r_weather_fog_fused 0;r_deferred_env_probe 0;r_deferred_gi_quality 0;r_deferred_pcc 2;setpos 1367 -1310 -39;setang -38 -90 0;getpos
+shot|setpos 1367 -1310 -39;setang -38 -90 0;cl_weather_state;getpos;echo BENCH_warm
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_fused 1;getpos;echo BENCH_combined
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_fused 0;getpos;echo BENCH_separate
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_fused 1;r_deferred_glass_facades 0;getpos;echo BENCH_plain
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_glass_facades 1;getpos;echo BENCH_restore
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_local_cubemap 1;getpos;echo BENCH_blend
+shot|setpos 1367 -1310 -39;setang -38 -90 0;cl_weather_state;getpos;echo BENCH_projected
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_fused 0;getpos;echo BENCH_mirror
+shot|setpos 1367 -1310 -39;setang -38 -90 0;r_deferred_ibl_fused 1;sv_timecycle_set_time 17.4;getpos;echo BENCH_late
+shot|setpos 1367 -1310 -39;setang -38 -90 0;sv_weather rain 0;getpos;echo BENCH_rain
+shot|setpos 1367 -1310 -39;setang -38 -90 0;sv_timecycle_set_time 22.3;sv_weather clear 0;r_deferred_ibl_local_cubemap 0;getpos;echo BENCH_dusk
+shot|setpos 1367 -1310 -39;setang -38 -90 0;cl_weather_state;getpos;echo BENCH_night

@@ -1800,6 +1800,11 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float skyAccess = ( bBaked && !bSkybox && flDepth >= 2.5f )
 		? lerp( 1.0f, smoothstep( 0.0f, 0.12f, baked * g_BakedSky.z ), g_DayEmitters.z )
 		: 1.0f;
+	// Match the mirror pass. Dark baked diffuse can suppress bounce
+	// under a roof, but it is not a second visibility measurement
+	// along a reflected ray. Use the same sky sample and room fallback
+	// for both resolves, before attenuating diffuse irradiance.
+	const float visibleSky = aoSky.y;
 	aoSky.y *= skyAccess;
 	float outdoor = smoothstep( 0.06f, 0.86f, aoSky.y );
 	float lamps = 0.0f;
@@ -2081,7 +2086,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	const float3 R = reflect( -vecV, flNormal );
 	const float specAO = ComputeSpecularOcclusion( NdotV, flTotalAO, flRoughness );
 #if FUSED_IBL
-	const float sky = flDepth < 2.5f ? max( aoSky.y, g_IBLRoom.w ) : aoSky.y;
+	const float sky = flDepth < 2.5f ? max( visibleSky, g_IBLRoom.w ) : visibleSky;
 	float3 envSky = 0.0f;
 	[branch] if ( sky > 0.0001f )
 		envSky = SampleSkyIBL_Spec( sSkyIBL, R, flRoughness );
@@ -2108,7 +2113,7 @@ PS_OUTPUT main( const PS_INPUT In )
 	// SSGI, four-cube cross-fades and reflections in other views.
 	else
 	{
-		const float3 indoor = g_IBLRoom.rgb * ( 0.85f + R.z * 0.30f ) * skyAccess;
+		const float3 indoor = g_IBLRoom.rgb * ( 0.85f + R.z * 0.30f );
 		float3 env = lerp( indoor, envSky, sky > 0.0001f ? sky : 0.0f );
 		[branch] if ( g_IBLScale.w > 0.5f )
 		{

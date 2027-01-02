@@ -78,6 +78,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		// HL2RPM (Phase 2): packed PBR map (R=AO, G=Roughness, B=Metalness) & ShadingModel override
 		SHADER_PARAM( MRAOTEXTURE, SHADER_PARAM_TYPE_TEXTURE, "", "packed PBR map: R=AO, G=Roughness, B=Metalness" )
 		SHADER_PARAM( PBR_AGEDPAINT, SHADER_PARAM_TYPE_FLOAT, "0", "0..1: weathered paint response on packed model surfaces" )
+		SHADER_PARAM( PBR_GLASSMASK, SHADER_PARAM_TYPE_INTEGER, "0", "Opaque panes: 0 off, 1 roughness, 2 inverted base alpha, 3 bump alpha, 4 envmap mask red, 5 uniform" )
 		SHADER_PARAM( PBR_SHADINGMODEL, SHADER_PARAM_TYPE_INTEGER, "-1", "G-Buffer shading model ID (-1=auto, 0=Default, 1=Foliage, 2=Skin, 3=Cloth, 4=Eye, 5=GlassFacade)" )
 
 	END_SHADER_PARAMS
@@ -102,6 +103,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		p.iSpecular = PBR_SPECULAR;
 		p.iTransmission = PBR_TRANSMISSION;
 		p.iShadingModel = PBR_SHADINGMODEL;
+		p.iGlassMask = PBR_GLASSMASK;
 		p.iBaseAlphaEnvmapMask = BASEALPHAENVMAPMASK;
 		p.iBaseAlphaPhongMask = BASEMAPALPHAPHONGMASK;
 
@@ -157,6 +159,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 		p.iSpecular = PBR_SPECULAR;
 		p.iTreeSway = TREESWAY;
 		p.iTransmission = PBR_TRANSMISSION;
+		p.iGlassMask = PBR_GLASSMASK;
 
 		p.iSelfIllumTint = SELFILLUMTINT;
 		p.iSelfIllumMaskInEnvmapAlpha = SELFILLUM_ENVMAPMASK_ALPHA;
@@ -331,6 +334,7 @@ BEGIN_VS_SHADER( DEFERRED_MODEL, "" )
 			pbr.iGlossMask = PBR_GLOSSMASK;
 			pbr.iGloss = PHONG_EXP;
 			pbr.iShadingModel = PBR_SHADINGMODEL;
+			pbr.iGlassMask = PBR_GLASSMASK;
 			pbr.iTransmission = PBR_TRANSMISSION;
 			pbr.iSurfaceProp = SURFACEPROP;
 			pbr.iBumpmap = BUMPMAP;
