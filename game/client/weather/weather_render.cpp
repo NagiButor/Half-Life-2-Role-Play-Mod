@@ -1278,7 +1278,7 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 	// Preserve authored camera volumes and overrides for draws after WEATHER_POST.
 	const bool mapOnly = WeatherRender_UsesMapFog();
 	data.vecMapFog[3].z = mapOnly ? 1.0f : 0.0f;
-	if ( r_deferred_map_fog.GetInt() == 1 && r_weather_fog.GetBool() && flSkyW > 0.001f
+	if ( r_deferred_map_fog.GetInt() == 1 && r_weather_fog.GetBool()
 		&& !mapOnly && ReadDeferredMapFog( s_MapFog ) )
 	{
 		const float gain = r_deferred_map_fog_gain.GetFloat();
@@ -1302,7 +1302,17 @@ void WeatherRender_CommitFrame( const CViewSetup &view, const lightData_Global_t
 			data.vecMapFog[1][i] = s_MapFog.sky[i] * ( i < 3 ? gain : 1.0f );
 			data.vecMapFog[2][i] = s_MapFog.spans[i];
 		}
-		data.vecMapFog[3].Init( world, sky, 0, 0 );
+		// Weather replaces outdoor range fog away from the authored hour.
+		// Under a roof the outdoor scattering term fades to zero, but a
+		// long sightline can still cross the level's active fog volume.
+		// Reserve that portion of the range layer for covered rays only.
+		// Never restore a noon-coloured silhouette on a night approach.
+		const float exposure = clamp( pSys->GetEnvLightScale(), 0.0f, 1.0f );
+		// Keep the covered part below open-sky exposure. A 0.60 share
+		// matches the curved and straight approaches on the stock coast.
+		const float covered = s_MapFog.color[3] > 0.0f && s_MapFog.spans[1] > 0.0f && !panorama
+			? 0.60f * r_deferred_map_fog_match.GetFloat() * exposure * ( 1.0f - pSys->GetNightFactor() ) : 0.0f;
+		data.vecMapFog[3].Init( world, sky, 0, Max( covered - world, 0.0f ) );
 		s_flMapFogWeight = world;
 		if ( panorama )
 		{

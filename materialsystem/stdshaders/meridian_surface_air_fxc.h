@@ -45,8 +45,11 @@ float4 MeridianSurfaceLayer( float3 origin, float3 pos )
 	bool sky = g_AirView.x > 0.0f;
 	float3 toPoint = ( pos - origin ) * abs( g_AirView.x );
 	float dist = length( toPoint );
-	[branch] if ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
-		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
+	// Match the post pass when a BSP starts its range before the
+	// weather near ramp. Only covered rays need the roof lookup.
+	const bool range = !sky && g_AirView.y < 0.5f && g_MapMix.w > 0.0f && dist * g_MapSpans.y > g_MapSpans.x;
+	[branch] if ( !range && ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
+		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) ) )
 		return g_AirView.y > 0.5f ? float4( 0, 0, 0, 1 ) :
 			MeridianBlendFog( float4( 0, 0, 0, 1 ), dist, sky );
 	float mask = 1.0f;
@@ -78,7 +81,7 @@ float3 MeridianEffectAir( float3 color, float2 uv, float viewZ )
 	// Only use current-view samples. Above the last layer, inside a
 	// sky camera, or with different material fog flags, integrate exactly.
 	[branch] if ( g_ParticleAirGrid.x > 0.0f && g_AirView.x < 0.0f && viewZ < 13700.0f
-		&& ( g_AirView.y < 0.5f || g_MapMix.x <= 0.0f ) )
+		&& ( g_AirView.y < 0.5f || g_MapMix.x + g_MapMix.w <= 0.0f ) )
 	{
 		float4 grid = MeridianParticleLayer( uv, viewZ );
 		return color * grid.a + ( g_AirView.z > 0.5f ? 0.0f : grid.rgb );

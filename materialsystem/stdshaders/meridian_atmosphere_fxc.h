@@ -128,7 +128,14 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 		result.rgb = fogColor * fog;
 		result.a = 1.0f - fog;
 	}
+#if CAMERA_OUTDOOR
 	result = noRangeFog ? result : MeridianBlendFog( result, dist, bSkybox );
+#else
+	// A distant wall beyond a stone tunnel is still inside the BSP
+	// range controller. Exchange optical layers once along the ray.
+	const float rangeMix = bSkybox ? g_MapMix.y : g_MapMix.x + g_MapMix.w * ( 1.0f - outdoorMask );
+	result = noRangeFog ? result : lerp( result, MeridianRangeFog( dist, bSkybox ), rangeMix );
+#endif
 #if !MERIDIAN_SURFACE_AIR
 	// Discard only in the fullscreen pass, after both contributions.
 	clip( 0.9985f - result.a );

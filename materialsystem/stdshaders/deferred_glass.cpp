@@ -119,20 +119,17 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			iStage != DEFERRED_RENDER_STAGE_INVALID )
 		{
 			Draw( false );
-			if ( broken ) Draw( false );
+			Draw( false ); // reserved second snapshot, only drawn for live SSR
 			return;
 		}
 
 		const bool refill = DrawPane( params, pShaderShadow, pShaderAPI, vertexCompression, broken, false );
-		if ( broken )
-		{
-			// Only a shattered pane with live reflections occupies all 16
-			// texture stages. The low-end path draws it in one pass.
-			if ( pShaderShadow || refill )
-				DrawPane( params, pShaderShadow, pShaderAPI, vertexCompression, true, true );
-			else
-				Draw( false );
-		}
+		// Live SSR uses the same sampler as the lamp field. Its optional
+		// additive draw also carries the near shaft on shattered glass.
+		if ( pShaderShadow || refill )
+			DrawPane( params, pShaderShadow, pShaderAPI, vertexCompression, broken, true );
+		else
+			Draw( false );
 	}
 
 	bool DrawPane( IMaterialVar **params, IShaderShadow *pShaderShadow, IShaderDynamicAPI *pShaderAPI,
@@ -167,7 +164,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER4, false );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER5, true ); // _rt_hl2rpm_sky_ibl (FP16)
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER5, false );
-			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // _rt_hl2rpm_depth_mip (R32F)
+			pShaderShadow->EnableTexture( SHADER_SAMPLER6, true ); // SSR depth pyramid or baked lamp field
 			pShaderShadow->EnableSRGBRead( SHADER_SAMPLER6, false );
 			EnableMeridianSurfaceAir( pShaderShadow );
 			pShaderShadow->EnableTexture( SHADER_SAMPLER15, true );
@@ -203,7 +200,7 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 
 			DECLARE_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 			SET_STATIC_PIXEL_SHADER_COMBO( VERTEXALPHA, bVertexAlpha );
-			SET_STATIC_PIXEL_SHADER_COMBO( BROKEN_PANE, scatterOnly ? 2 : ( broken ? 1 : 0 ) );
+			SET_STATIC_PIXEL_SHADER_COMBO( BROKEN_PANE, broken ? ( scatterOnly ? 2 : 1 ) : 0 );
 			SET_STATIC_PIXEL_SHADER( deferred_glass_ps30 );
 
 			DefaultFog();
@@ -357,10 +354,27 @@ BEGIN_VS_SHADER( DEFERRED_GLASS, "" )
 			else
 				pShaderAPI->BindStandardTexture( SHADER_SAMPLER5, TEXTURE_BLACK );
 
-			if ( bHaveDepthMip )
+			// The atlas on a fixed interior, a split bake or an authored
+			// night map is already local light. Only mixed daylight maps
+			// need to separate the sun from the surrounding lamps.
+			const float mixed = atlas && w.bEnabled && field.origin.w > 0.0f && field.scale.w >= 0.0f
+				? clamp( ( field.origin.w - 0.15f ) / 0.30f, 0.0f, 1.0f ) * ( 1.0f - field.authored ) : 0.0f;
+			const bool sampleLamp = mixed > 0.0f && field.texture && !field.texture->IsError();
+			if ( bSSR )
+			{
 				BindTexture( SHADER_SAMPLER6, pDepthMip );
+				refill |= sampleLamp && !r_deferred_glass_debug.GetBool();
+			}
+			else if ( sampleLamp )
+				BindTexture( SHADER_SAMPLER6, field.texture );
 			else
-				BindTexture( SHADER_SAMPLER6, GetDeferredExt()->GetTexture_Depth() );
+				pShaderAPI->BindStandardTexture( SHADER_SAMPLER6, TEXTURE_BLACK );
+			const float c80[4] = { field.origin.x, field.origin.y, field.origin.z, mixed };
+			const float c82[4] = { gain.GetFloat(), sampleLamp ? 1.0f : 0.0f,
+				field.daylight ? 1.0f : 0.0f, scatterOnly ? 1.0f : 0.0f };
+			pShaderAPI->SetPixelShaderConstant( 80, c80, 1, true );
+			pShaderAPI->SetPixelShaderConstant( 81, field.scale.Base(), 1, true );
+			pShaderAPI->SetPixelShaderConstant( 82, c82, 1, true );
 
 			pShaderAPI->SetPixelShaderConstant( 69, GetDeferredExt()->GetMainViewToScreenTexBase(), 4, true );
 			const float *pFwd = GetDeferredExt()->GetForwardBase();

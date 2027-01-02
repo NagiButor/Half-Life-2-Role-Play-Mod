@@ -145,7 +145,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float2 authored = saturate( dist * g_MapSpans.yw - g_MapSpans.xz );
 	if ( ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
 		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
-		&& dot( authored * authored, g_MapMix.xy ) < 0.0015f )
+		&& dot( authored * authored, float2( g_MapMix.x + g_MapMix.w, g_MapMix.y ) ) < 0.0015f )
 		clip( -1.0f );
 
 	float3 rd = toPoint / max( dist, 1e-3f );

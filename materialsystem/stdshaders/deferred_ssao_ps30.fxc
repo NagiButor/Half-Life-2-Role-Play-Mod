@@ -233,10 +233,28 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 	const float2 dzWide = ( uvz.z - visWide.zw ) * g_vecSky.y;
 	const float upper = 1.0f - smoothstep( 3.0f, 18.0f, abs( dzWide.x ) );
 	const float lower = 1.0f - smoothstep( 24.0f, 88.0f, abs( dzWide.y ) );
-	const float wide = saturate( lerp( visWide.y, visWide.x, upper ) );
+	// A wide disk over a ledge can reach a much lower floor. At the
+	// mouth of a tunnel bilinear filtering also puts the top between the
+	// road and the roof. Do not throw away the entire wide lobe in this
+	// gap, or sample the valley to illuminate the road. Use the upper
+	// lobe projected down onto the receiver over the near disk radius.
+	const float bridge = saturate( -dzWide.y / 24.0f ) * ( 1.0f - lower );
+	const float gap = max( 0.0f, dzWide.x - 3.0f );
+	const float shelf = bridge * ( 1.0f - smoothstep( 144.0f, 216.0f, abs( dzWide.x ) ) );
+	const float wide = saturate( lerp( visWide.y, visWide.x, max( upper, bridge ) ) )
+		* ( 1.0f - 0.207f * saturate( gap / 128.0f ) * bridge );
 	const float level = smoothstep( 0.74f, 0.94f, normal.z );
 	const float skyLobe = wide * ( 0.30f + 0.70f * wide );
-	v = lerp( v, min( v, skyLobe ), max( upper, lower ) * level );
+	v = lerp( v, min( v, skyLobe ), max( max( upper, lower ), shelf ) * level );
+	// The open area seen by an elevated receiver exceeds a single
+	// top-down column. If the filtered surface is well below us, a
+	// distant roof bar cannot occlude the entire diffuse hemisphere.
+	const float raised = smoothstep( 64.0f, 134.0f, -dz.x );
+	const float highGap = smoothstep( 40.0f, 78.0f, below );
+	const float rim = saturate( 2.0f - 3.0f * abs( normal.z ) );
+	const float exposed = raised * highGap * rim;
+	v = lerp( v, max( v, aperture ), exposed );
+
 	if ( g_vecSky.x > 1.5f )
 		return ( g_vecSky.x > 3.5f ) ? cover : ( ( g_vecSky.x > 2.5f ) ? vCover : vis.x );
 

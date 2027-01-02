@@ -20,7 +20,7 @@
 // STATIC:		"VERTEXALPHA"			"0..1"
 // STATIC:      "BROKEN_PANE"           "0..2"
 // SKIP: $BROKEN_PANE && $VERTEXALPHA
-// SKIP: ($BROKEN_PANE == 2) && ($PIXELFOGTYPE || $HAS_LOCAL_CUBEMAP || $HAS_SSR)
+// SKIP: ($BROKEN_PANE == 2) && ($HAS_LOCAL_CUBEMAP || $HAS_SSR)
 
 // DYNAMIC:		"PIXELFOGTYPE"			"0..1"
 
@@ -60,7 +60,14 @@ sampler sDepth						: register( s3 );	// the G-buffer depth of the main view
 sampler sScene						: register( s4 );	// linear FP16 HDR opaque scene copy
 #endif
 sampler sSkyIBL						: register( s5 );	// 256x128 FP16 Dynamic Prefiltered Sky IBL atlas
-sampler sDepthMip					: register( s6 );	// Depth Pyramid atlas (R32F)
+#if HAS_SSR
+sampler sDepthMip : register( s6 );
+#else
+sampler sPaneField : register( s6 );
+#endif
+const float4 g_PaneOrigin : register( c80 ); // xyz field, w mixed sunlight bake
+const float4 g_PaneScale : register( c81 );
+const float4 g_PaneLamp : register( c82 ); // gain, has field, RGB layers, additive pass
 
 #if HAS_LOCAL_CUBEMAP
 #include "deferred_local_probe_fxc.h"
@@ -126,13 +133,24 @@ float SunShadow( float3 p )
 }
 
 // something above the point in the top-down rain map (1 = under a roof)
-float Covered( float3 p )
+float Covered( float3 p, float3 normal )
 {
 	const float4 wp = float4( p, 1.0f );
 	const float3 uvz = float3( dot( g_PanematRainMap[0], wp ), dot( g_PanematRainMap[1], wp ), dot( g_PanematRainMap[2], wp ) );
 	if ( any( uvz.xy < 0.0f ) || any( uvz.xy > 1.0f ) )
 		return 0.0f;
-	return 1.0f - tex2Dlod( sRainDepth, float4( uvz.xy, uvz.z - g_vecRain.x, 0 ) ).x;
+	// Project a narrow fan on the side of the glass seen by the eye.
+	// Use the median to reject an isolated overhead rib or pinhole.
+	// A continuous roof edge survives if either neighbour agrees with it.
+	const float2 lateral = float2( normal.y, -normal.x ) * 11.0f;
+	const float2 u = g_PanematRainMap[0].xy, v = g_PanematRainMap[1].xy;
+	const float2 du = float2( dot( u, lateral ), dot( v, lateral ) );
+	const float2 ends = uvz.xy + float2( dot( u, normal.xy ), dot( v, normal.xy ) ) * 5.0f;
+	const float z = uvz.z - g_vecRain.x;
+	const float a = tex2Dlod( sRainDepth, float4( saturate( ends - du ), z, 0 ) ).x;
+	const float b = tex2Dlod( sRainDepth, float4( saturate( ends + du ), z, 0 ) ).x;
+	const float mid = tex2Dlod( sRainDepth, float4( uvz.xy, z, 0 ) ).x;
+	return 1.0f - smoothstep( 0.18f, 0.82f, clamp( mid, min( a, b ), max( a, b ) ) );
 }
 
 // Unified Prefiltered Sky IBL lookup (or hemisphere fallback when SkyIBL is unavailable)
@@ -144,6 +162,28 @@ float3 SkyMirrored( float3 R, float flRoughness )
 	const float flSoft = 0.04f + flRoughness * 0.5f;
 	return lerp( g_vecGround.rgb, vecSky, smoothstep( -flSoft, flSoft, R.z ) );
 }
+
+#if !HAS_SSR
+// Same two height encodings as the opaque lighting pass. The volume
+// limits local irradiance. The brush luxels still carry colour and occlusion.
+float2 PaneLamp( float3 p, float3 n )
+{
+	float3 grid = clamp( ( p - g_PaneOrigin.xyz ) * g_PaneScale.xyz
+		+ n * g_PaneScale.w, 0.0f, float3( 127.0f, 127.0f, 31.0f ) );
+	float z = floor( grid.z );
+	float2 cell = ( grid.xy + 0.5f ) * float2( 1.0f / 1024.0f, 1.0f / 512.0f );
+	float2 uv = cell + float2( frac( z * .125f ), floor( z * .125f ) * .25f );
+	float4 a = tex2Dlod( sPaneField, float4( uv, 0, 0 ) );
+	float2 lamp = lerp( a.rb, a.ga, grid.z - z );
+	[branch] if ( g_PaneLamp.z > 0.5f )
+	{
+		float next = min( z + 1.0f, 31.0f );
+		uv = cell + float2( frac( next * .125f ), floor( next * .125f ) * .25f );
+		lamp = lerp( a.rg, tex2Dlod( sPaneField, float4( uv, 0, 0 ) ).rg, grid.z - z );
+	}
+	return float2( lamp.x, 4.0f * lamp.y * lamp.y );
+}
+#endif
 
 float4 main( const PS_INPUT In ) : COLOR
 {
@@ -174,7 +214,7 @@ float4 main( const PS_INPUT In ) : COLOR
 	float flOpen = g_PanevecSkyZenith.w;
 	[branch]
 	if ( g_vecRain.y > 0.5f )
-		flOpen = 1.0f - Covered( In.vWorldPos + N * 24.0f );
+		flOpen = 1.0f - Covered( In.vWorldPos + N * 24.0f, N );
 
 	// what it mirrors (Unified Prefiltered Sky IBL + Hierarchical Depth-Pyramid SSR)
 	const float3 vecRoom = ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb ) * ( 0.5f * g_vecRain.z );
@@ -240,6 +280,7 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
 	float3 vecAround = lerp( vecRoom, ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb + g_vecGround.rgb ) * 0.333f, flOpen );
+	float3 localDirt = 0.0f;
 	float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
 	[branch] if ( g_vecGlass2.w > 0.0f )
 	{
@@ -252,12 +293,30 @@ float4 main( const PS_INPUT In ) : COLOR
 		// brush glass empty. Keep the live sky contribution there.
 		const float intensity = max( bake.r, max( bake.g, bake.b ) );
 		const float shelter = ( 1.0f - flOpen ) * smoothstep( 0.012f, 0.105f, intensity );
-		const float roomLamp = saturate( ( intensity - 0.10f ) * 2.0f );
-		// The lightmap stores irradiance on a wall. Keep colour and low light
-		// from the room, but roll off the concentrated daylight peaks
-		// on the thin deposit. Opaque mullions still use the full atlas.
+		// A sun patch behind a painted frame can be brighter than any
+		// of the lamps. Bound old daylight on mixed maps and let only
+		// the part explained by nearby lamps survive at night.
+		const float mixed = g_PaneOrigin.w;
 		const float scatter = rcp( 1.0f + ( 1.0f - flFrame ) * max( intensity - 0.16f, 0.0f ) * 2.0f );
-		vecAround = lerp( vecAround, bake * ( scatter * lerp( g_vecGlass2.z, 1.0f, roomLamp ) ), shelter );
+		const float shoulder = max( 0.02f, g_PaneLamp.x * 0.19f );
+		const float diffuse = shoulder / max( shoulder, intensity );
+		const float daylight = diffuse * g_vecGlass2.z;
+		// The sky still lights the vertical return. Retain its hue when the
+		// baked sun has gone, without keeping the sun's silhouette alive.
+		const float dim = 1.0f - g_vecGlass2.z;
+		const float3 ambient = ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb )
+			* ( 0.15f * dim * flFrame * mixed );
+		vecAround = lerp( vecAround, bake * lerp( scatter, daylight, mixed ) + ambient, shelter );
+#if !HAS_SSR
+		[branch] if ( g_PaneLamp.y > 0.5f )
+		{
+			const float2 lamp = PaneLamp( In.vWorldPos, N );
+			const float bound = g_PaneLamp.x * ( 0.037f + 1.5f * lamp.y );
+			const float held = min( intensity, bound ) / max( intensity, 0.001f );
+			const float extra = max( 0.0f, held - daylight ) * lamp.x;
+			localDirt = bake * ( mixed * extra * scatter * shelter );
+		}
+#endif
 		flDirtSunN *= 1.0f - shelter;
 	}
 	const float3 vecDirt = tex.rgb * ( g_PanevecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
@@ -266,11 +325,11 @@ float4 main( const PS_INPUT In ) : COLOR
 	result.rgb = vecDirt * flDirt + vecReflect * ( 1.0f - flDirt );
 	result.a = saturate( flDirt + flFresnel * g_vecGlass.z * ( 1.0f - flDirt ) );
 
-#if BROKEN_PANE == 2 && MERIDIAN_SURFACE_SHAFT
-	// The normal pass already wrote the background, hole and reflections.
-	// Zero source alpha makes this draw additive. A hole adds no light.
-	return float4( coverage * result.a * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) ), 0 );
-#else
+#if !HAS_SSR
+	const float3 localColour = tex.rgb * flDirt * localDirt;
+	const float opacity = result.a;
+	result = ( g_PaneLamp.w > 0.5f ) ? float4( localColour, 0 ) : result + float4( localColour, 0 );
+#endif
 	// r_deferred_glass_debug: 1 outdoors (green) / under a roof (red), 2 the sun on it, 3 the reflectance
 	if ( g_vecRain.w > 0.5f )
 	{
@@ -299,8 +358,11 @@ float4 main( const PS_INPUT In ) : COLOR
 #if MERIDIAN_SURFACE_SHAFT
 	// The background already contains the entire column. Restore only
 	// the part of the near column removed by ONE_MINUS_SRC_ALPHA.
-	result.rgb += result.a * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) );
+	#if BROKEN_PANE == 2
+		result.rgb += opacity * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) );
+	#else
+		result.rgb += result.a * MeridianFrontShaft( In.vScreenPos, length( In.vWorldPos - g_vecEye ) );
+	#endif
 #endif
 	return result * coverage;
-#endif
 }
