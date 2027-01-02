@@ -447,7 +447,7 @@ def counter_pads():
 
 
 def entry_card(status):
-    """Tear-off counterfoil on the Window Two writing slope, seen from the hall."""
+    """Carbon copy in the Window Two validator, seen from the hall."""
     img = Image.new("RGB", (512, 256), (209, 196, 155))
     d = ImageDraw.Draw(img)
     ruling = (124, 109, 83)
@@ -1044,8 +1044,6 @@ def designs():
     yield "refund", pointer("1 TOKEN")
     yield "registry", window_plate()
     yield "entry_tally", coach_tally()
-    for state, mark in (("open", ""), ("issued", "ISSUED"), ("amended", "AMENDED")):
-        yield "entry_"+state, entry_card(mark)
     yield "ledger", ledger()
     yield "to_works", route_plate("GAS WORKS")
     yield "to_west", route_plate("WEST STN.")

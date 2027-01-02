@@ -146,20 +146,17 @@ class Geometry(unittest.TestCase):
         self.assertGreater(a[1]+t*(b[1]-a[1]), -1524)
         self.assertIn("city27/rail/rx_yard", level.materials)
 
-    def test_window_two_copies_face_the_passenger_and_leave_the_use_trace_open(self):
-        from hall import writing_slope
+    def test_window_two_shows_just_one_card_and_keeps_the_use_trace_open(self):
+        from hall import counter_press
         level = District()
-        writing_slope(level)
-        self.assertEqual(len(level.entities), 5)
-        brushes = [e for e in level.entities if '"classname" "func_brush"' in e]
-        self.assertEqual(len(brushes), 4)
-        self.assertTrue(all('"solidity" "1"' in e for e in brushes))
-        for name in ("open", "issued", "amended"):
-            copy, = (e for e in brushes if f'"targetname" "ws_copy_{name}"' in e)
-            self.assertIn('"StartDisabled" "1"', copy)
-            face, = re.findall(r'(?m)"material" "city27/rail/entry_'+name+r'"\s+"uaxis" "([^"]+)"', copy)
-            self.assertTrue(face.startswith("[0 -1 0 "), face)
-        self.assertEqual(sum('"targetname" "ws_stamp"' in e for e in level.entities), 1)
+        counter_press(level)
+        press, = level.entities
+        for field in ('"classname" "prop_dynamic"', '"model" "models/city27/file_press.mdl"',
+                      '"targetname" "ws_press"', '"body" "0"', '"solid" "0"',
+                      '"origin" "554 -832 42"', '"angles" "0 -90 0"', '"DefaultAnim" "idle"',
+                      '"OnUser1" "!self,SetBodyGroup,2,0,-1"', '"OnUser2" "!self,SetBodyGroup,3,0,-1"'):
+            self.assertIn(field, press)
+        self.assertEqual(press.count("SetBodyGroup"), 2)
 
     def test_station_is_repeatable_and_standalone(self):
         with tempfile.TemporaryDirectory() as tmp:

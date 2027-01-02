@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE.parent / "dialog_editor"))
 from dlgedit import model, rpgchar, rpgdata
 from dlgedit.worlddata import Faction, MapLayer, Package, Ref
 import tailor_case
+import file_press
 
 STATION = "c27_station"
 LUGGAGE = "c27_luggage"
@@ -533,11 +534,8 @@ def porter(p):
 
 def housing_copy(state):
     """Refresh the visible carbon at Window Two without replaying the transaction."""
-    copies = ("open", "issued", "amended")
-    if state not in copies:
-        raise ValueError(state)
-    return [fire("ws_copy_"+key, "Disable") for key in copies if key != state] + [
-        fire("ws_copy_"+state, "Enable")]
+    group = file_press.FORMS.index(state) + 1
+    return [flag("ws_press_live"), fire("ws_press", "SetBodyGroup", str(group))]
 
 
 def officer(p):
@@ -611,12 +609,17 @@ def allocation(p):
                               ("amended", [is_set("ws_amended")])):
         event(p, "ws_file_"+state, "map_enter", *housing_copy(state), where=STATION,
               needs=conditions, once=False)
+        # Loading a full .rpmsav does not fire map_enter. Old saves have
+        # the booking flags but no saved press. Rebind the new prop once.
+        # A current save, even mid-stroke, keeps its own animation and card.
+        event(p, "ws_bind_"+state, "when", *housing_copy(state), where=STATION,
+              needs=[is_set("ws_press_live", False), *conditions])
 
     pending = [is_set("ws_through"), is_set("ws_claimed"), is_set("ws_allocated", False)]
     other = [*pending, action("alive", target=MIRA)]
 
     def stamp(state):
-        return [*housing_copy(state), fire("ws_stamp", "PlaySound")]
+        return [flag("ws_press_live"), fire("ws_press", "SetAnimation", state)]
 
     def keep():
         return choice("Put my name down.", 10, needs=pending,

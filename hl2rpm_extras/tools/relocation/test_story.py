@@ -340,16 +340,32 @@ class Transfer(CampaignCase):
             return
         event = self.events["ws_file_"+expected]
         self.assertEqual((event.on, event.once, event.map), ("map_enter", False, west.STATION))
-        self.assertEqual(len(event.actions), 3)
-        self.assertEqual({(a["target"], a["input"]) for a in event.actions if a["type"] == "fire"},
-                         {("ws_copy_"+k, "Enable" if k == expected else "Disable") for k in states})
-        self.assertEqual(event.actions[-1]["input"], "Enable")
+        body = str(states.index(expected)+1)
+        self.assertEqual(event.actions, [west.flag("ws_press_live"),
+                                         west.fire("ws_press", "SetBodyGroup", body)])
         self.assertTrue(self.fire(event.id))
         if actions is not None:
-            self.assertEqual([a for a in actions if a.get("target", "").startswith("ws_copy_")],
-                             event.actions)
-            self.assertEqual([a["input"] for a in actions if a.get("target") == "ws_stamp"],
-                             [] if expected == "open" else ["PlaySound"])
+            press = [a for a in actions if a.get("target") == "ws_press"]
+            if expected == "open":
+                self.assertEqual(press, event.actions[1:])
+            else:
+                self.assertEqual(press, [west.fire("ws_press", "SetAnimation", expected)])
+
+    def test_migrate_counterfoil_from_older_station_save(self):
+        for state, flags in (("open", ("ws_claimed",)),
+                             ("issued", ("ws_claimed", "ws_bunk", "ws_allocated")),
+                             ("amended", ("ws_amended", "ws_allocated"))):
+            with self.subTest(state=state):
+                self.s = logic.SimState()
+                self.s.map = west.STATION
+                self.s.flags.update(flags)
+                self.assertEqual([f for f in west.file_press.FORMS if self.fire("ws_bind_"+f)], [state])
+                self.assertEqual(set(self.s.flags), {*flags, "ws_press_live"})
+                self.assertFalse(self.s.items)
+                self.assertEqual(self.events["ws_bind_"+state].actions,
+                                 self.events["ws_file_"+state].actions)
+                self.s.events.clear()
+                self.assertFalse(self.fire("ws_bind_"+state))
 
     def test_counterfoil_restores_without_issuing_duplicate_items(self):
         self.check_counterfoil(None)

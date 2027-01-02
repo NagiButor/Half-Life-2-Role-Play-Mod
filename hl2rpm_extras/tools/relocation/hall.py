@@ -229,32 +229,28 @@ def fixed(m, model, at, yaw=0, *, solid=6, **settings):
            disableshadows=int(not solid), **settings)
 
 
-def writing_slope(m):
-    """A carbon copy facing the passenger. Keep every part clear of the use trace."""
-    # A shallow wooden lectern with a retaining strip. The receipt variants
-    # share one footprint. Only the one picked by the housing clerk is drawn.
-    m.entity("func_brush", (556, -831, 45), solidity=1, disableshadows=1,
-             children=[
-                 m.prism("xz", ((547, 42), (565, 42), (565, 49), (547, 43)),
-                         -850, -812, TIMBER, 4, edge=[WOOD, ND, WOOD, NAVY]),
-                 m.brush((546, -850, 42), (547, -812, 44), STEEL, 4)])
-    for name in ("open", "issued", "amended"):
-        # Rotate local U onto -Y and run V down the inclined top, towards -X.
-        card = Surface("city27/rail/entry_"+name, fit=(512, 256), rotate=True)
-        m.entity("func_brush", (556, -831, 46.5), targetname="ws_copy_"+name,
-                 solidity=1, StartDisabled=1, disableshadows=1,
-                 children=[m.prism("xz", ((547, 43), (565, 49), (565, 50), (547, 44)),
-                                   -848, -814, WOOD, 4, edge=[WOOD, ND, WOOD, card])])
-    m.entity("ambient_generic", (564, -840, 55), targetname="ws_stamp",
-             message="physics/cardboard/cardboard_box_impact_hard4.wav",
-             pitch=113, pitchstart=113, health=5, radius=190, spawnflags=48)
+def counter_press(m):
+    """Keep the use ray to Zora above the plunger. The desk blocks the hull."""
+    import file_press
+    # The animation issues the input exactly at bottom dead centre. Only
+    # the paper changes. Restoring a save must never play either sequence.
+    m.prop(file_press.MODEL+".mdl", (554, -832, 42), -90, kind="dynamic",
+           solid=0, name="ws_press", DefaultAnim="idle", DisableBoneFollowers=1,
+           body=0, fademindist=920, fademaxdist=1120, events=[
+               out("OnUser1", "!self", "SetBodyGroup", 2),
+               out("OnUser2", "!self", "SetBodyGroup", 3)])
 
 
 def records(m):
     """The files pass from the active tray on the left to the terminal on the right."""
     t = m.trim
-    for y in (-1004, -960, -716, -672):
-        m.prop("props_interiors/furniture_cabinetdrawer02a", (755, y, 39), 180)
+    # The disused window keeps the old clothes cupboard. Indexes and
+    # active transfers have moved to the cabinet and the sorter behind Zora.
+    m.prop("props_interiors/furniture_cabinetdrawer02a", (758, -689, 39.25), 180)
+    for y in (-977, -951):
+        fixed(m, "props_wasteland/controlroom_filecabinet002a", (758, y, 35.25), 180)
+    fixed(m, "props_wasteland/controlroom_filecabinet001a", (756, -951, 84.42), 180)
+    m.prop(casting("sorting_frame"), (775.5, -820, 87), 90, solid=0)
     # Back counter and scuff board, below the old station clock. Leave the
     # plaster behind the clerk clear when viewed from the public side.
     t((714, -921, 0), (764, -755, 37), GREEN)
@@ -279,7 +275,7 @@ def records(m):
     fixed(m, "props_c17/cashregister01a", (574, -719, 54.25), -86, solid=0)
     fixed(m, "props_lab/desklamp01", (576, -863, 51), -166, solid=0)
     fixed(m, "props_junk/garbage_coffeemug001a", (570, -808, 44.9), 113, solid=0)
-    writing_slope(m)
+    counter_press(m)
 
 
 def service_ledge(m, a, b, front, back):
@@ -313,7 +309,7 @@ def allocation(m):
     m.entity("infodecal", (560, -1091, 97), texture="decals/decalposter014a")
     t((546, -1049, 0), (560, -615, 6), IRON)
     # Retreat eight units in the centre for the clerk's hull. The height
-    # and position also set the inclination of the working carbon copy.
+    # and position leave room for the full stroke of the validator.
     service_ledge(m, -1053, -864, 537, 588)
     service_ledge(m, -864, -800, 545, 580)
     service_ledge(m, -800, -611, 537, 588)
