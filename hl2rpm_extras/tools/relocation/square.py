@@ -489,12 +489,16 @@ def service_doors(m):
 
 def streets(m):
     from daylight import LOT, house
+    import tram_hotel
     # Different frontage depths reveal the broken alignment of the old
     # street against the concrete bridge. The ground-floor arcade runs
     # towards the canal, between the ministry and the boarding house.
     for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in PLOTS:
         shop = (x, y) == (-878, -1712)
         facade = Elevation(m, (x, y, WALK), face)
+        if (x,y) == tram_hotel.LOT:
+            tram_hotel.hotel(facade)
+            continue
         if (x,y) == LOT:
             house(facade)
             continue
@@ -503,7 +507,7 @@ def streets(m):
                         sealed_door=(x, y) == OFFICE,
                         # The two far bays meet the viaduct retaining
                         # walls. Drain into the open street at the other end.
-                        drain=19 if x in (-1748, -1740, 1688) else bays*width-19)
+                        drain=19 if x in (-1748, 1688) else bays*width-19)
         if shop:
             chemist_front(facade)
 
@@ -567,21 +571,78 @@ def flyover_steps(m, x):
     m.finish()
 
 
+# The expansion joints are centred over two piers, never on a stair.
+JOINTS = ((-1265, -1255), (478, 490))
+DRAINS = ((-1324, -1280), (-796, -752), (418, 462), (1257, 1301))
+
+
+def roadbed(m):
+    """Two lanes cast in one slab. Partition the wearing course around
+    the bearings, paint and drains instead of stacking surfaces.
+    """
+    bed = DECK-3
+    # The 033a field spans 512 texels. Its far edges meet the
+    # asphalt ends of the two 256-texel shoulders. The opposite ends
+    # of those sheets depict rust and grit. Keep their wrap seam
+    # inside the kerbs and away from the road, including mip filtering.
+    def lane(suffix, datum, span, pixels, inset):
+        u = span / pixels
+        return Surface("concrete/concretefloor033"+suffix, u, .30,
+                       (datum/u + inset) % (512 if suffix == "a" else 256), 0, rotate=True)
+    south = lane("b", 206, 71, 248, 4)
+    road = lane("a", 346, 140, 512, 0)
+    north = lane("c", 346, 71, 248, -4)
+    steel = Surface(STEEL, .23, .23, rotate=True)
+    rubber = Surface(IRON, .33, .33, rotate=True)
+    grille = fit("metal/metalgrate017a", 128, 32)
+
+    def skin(x0, x1, y0, y1, tex, edge=ND):
+        m.trim((x0, y0, bed), (x1, y1, DECK), sides(edge, top=tex), 32)
+
+    def stretch(x0, x1):
+        marks = []
+        for i in range(-10, 10):
+            a, c = max(x0, i*153-31), min(x1, i*153+31)
+            if a < c:
+                marks.append((a, c))
+        for y0, y1 in ((206, 274), (280, 346)):
+            skin(x0, x1, y0, y1, road)
+        paving(m, x0, x1, marks, 274, 280, bed, DECK, road, along_x=True)
+        skin(x0, x1, 117, 135, BASE, BASE)
+        skin(x0, x1, 417, 436, BASE, BASE)
+        for lo, hi, y, tex in ((135, 206, 136, south), (346, 417, 405, north)):
+            left = x0
+            for a, c in DRAINS:
+                if x0 <= a < c <= x1:
+                    skin(left, a, lo, hi, tex, BASE)
+                    skin(a, c, lo, y, tex, BASE)
+                    skin(a, c, y, y+11, grille)
+                    skin(a, c, y+11, hi, tex, BASE)
+                    left = c
+            skin(left, x1, lo, hi, tex, BASE)
+    x = WEST
+    for lo, hi in JOINTS:
+        stretch(x, lo)
+        for a, b, mat in ((lo, lo+3, steel), (lo+3, hi-3, rubber), (hi-3, hi, steel)):
+            skin(a, b, 117, 436, mat, BASE)
+        x = hi
+    stretch(x, 1511)
+    skin(1511, 1521, 117, 135, BASE, BASE)
+    skin(1511, 1521, 135, 143, south, BASE)
+    skin(1511, 1521, 143, 408, stop_line((1511, 143), (1521, 408)))
+    skin(1511, 1521, 408, 417, north, BASE)
+    skin(1511, 1521, 417, 436, BASE, BASE)
+    stretch(1521, EAST)
+    m.finish()
+
+
 def bridge(m):
     b, t = m.structural, m.trim
     # A post-war flyover carried traffic away from the tram interchange.
     # The kerb, balusters and the lamp shelters expose the thickness of
     # its slab. The horizontal world mass also cuts the sight line above.
-    course = Surface(ASPHALT, .31, .31)
-    bed = DECK-3
-    b((WEST, 117, 202), (EAST, 436, bed), sides(BASE, top=ND))
-    # The lane dashes end before the checkpoint stop bar.
-    for y0, y1 in ((117, 274), (280, 436)):
-        t((WEST, y0, bed), (1511, y1, DECK), sides(BASE, top=course), 32)
-    dashes = [(i*153-31, i*153+31) for i in range(-10, 10)]
-    paving(m, WEST, 1511, dashes, 274, 280, bed, DECK, course, along_x=True)
-    paving(m, 117, 436, [(142, 411)], 1511, 1521, bed, DECK, course, edge=BASE)
-    t((1521, 117, bed), (EAST, 436, DECK), sides(BASE, top=course), 32)
+    b((WEST, 117, 202), (EAST, 436, DECK-3), sides(BASE, top=ND))
+    roadbed(m)
     for y in (122, 424):
         t((WEST, y-11, 199), (EAST, y+10, 218), CONC, 32)
         t((WEST, y-11, 218), (EAST, y+10, 225), STEEL, 32)

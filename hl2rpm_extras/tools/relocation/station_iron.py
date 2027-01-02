@@ -2422,6 +2422,9 @@ def create(folder, keys):
         elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
             import viaduct_cast
             draw = getattr(viaduct_cast, key)
+        elif key.startswith("hotel_"):
+            import hotel_cast
+            draw = getattr(hotel_cast, key)
         elif key.startswith("studio_"):
             import studio_cast
             draw = getattr(studio_cast, key)

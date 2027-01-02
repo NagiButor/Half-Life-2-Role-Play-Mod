@@ -59,9 +59,13 @@ def background(m, offset):
     """Match the window/door and roof lines. Batch the upper-floor lights
     by storey, using the same facade atlas as the close-range version."""
     from daylight import LOT, house
+    import tram_hotel
     for (x, y), face, family, n, floors, door, pitch, depth, balconies, smoke in PLOTS:
         wall, foot, entrance, first, light, attic, roof, trim = FAMILIES[family]
         e = Elevation(m, (x, y+offset, WALK), face)
+        if (x,y) == tram_hotel.LOT:
+            tram_hotel.hotel(e,distant=True)
+            continue
         if (x,y) == LOT:
             house(e,distant=True)
             continue

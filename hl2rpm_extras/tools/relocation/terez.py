@@ -47,8 +47,8 @@ def control(m, h):
     # the junction between the roof and the parapet.
     t((1812, 111, h), (1841, 441, h+451), CLIP)
     # The white line is inlaid in the wearing course (square.bridge).
-    m.prop(CITY+"concrete_barrier001a", (1576, 217, h), 349)
-    m.prop(CITY+"concrete_barrier001a", (1440, 348, h), 15)
+    m.prop(CITY+"concrete_barrier001a", (1576, 217, h), 349, skin=1)
+    m.prop(CITY+"concrete_barrier001a", (1440, 348, h), 15, skin=1)
     # Nose points towards the booth. Deliberately leave the vehicle
     # access beyond it open, with a graded continuation in the 3D sky.
     m.prop(CAR+"apc001", (2093, 305, h+47), 270, solid=0, kind="dynamic_override")
@@ -62,8 +62,8 @@ def ramp(m, h):
     m.prop(CAR+"truck003a", (-2134, 335, h+57), 174)
     m.prop(CAR+"car004b", (-1871, 301, h+22), 25)
     m.prop(CAR+"car002b", (-2201, 178, h+21), 352)
-    m.prop(CITY+"concrete_barrier001a", (-1511, 190, h), 14)
-    m.prop(CITY+"concrete_barrier001a", (-1519, 302, h), 354)
+    m.prop(CITY+"concrete_barrier001a", (-1511, 190, h), 14, skin=1)
+    m.prop(CITY+"concrete_barrier001a", (-1519, 302, h), 354, skin=1)
     # A second row of chain link above the cracked motorway barrier.
     # The short end posts bear on the concrete cap. Terminate the run
     # between the two side kerbs so the guardrail feet can stay intact.
