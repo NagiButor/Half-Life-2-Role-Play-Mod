@@ -94,11 +94,8 @@ def arrow(img, at, direction, color):
 
 
 def title():
-    """Surviving pre-war name board. The transfer office uses its own signs."""
-    ink = (219, 214, 192)
-    img = plate(1024, 256, (37, 51, 52), ink)
-    inscription(img, (92, 58, 932, 199), "WEST STATION", ink, gap=30, style="SemiBold")
-    return img
+    from booking_paint import stone_name
+    return stone_name(inscription)
 
 
 def pointer(text, direction=None, dark=False):
@@ -330,15 +327,6 @@ def arrivals():
         inscription(img, (32, 521+i*62, 480, 555+i*62), text, ink, "arial.ttf")
     inscription(img, (31, 706, 260, 729), "WEST     /     02", ink, "consolab.ttf")
     return img.resize((512, 1024), Image.Resampling.LANCZOS)
-
-
-def window_plate():
-    img = plate(512, 128)
-    g = ImageDraw.Draw(img)
-    g.rectangle((26, 22, 101, 105), fill=OCHRE)
-    inscription(img, (41, 34, 84, 93), "2", CHARCOAL)
-    inscription(img, (130, 36, 475, 92), "HOUSING", gap=14)
-    return img
 
 
 def coach_tally():
@@ -1042,7 +1030,8 @@ def designs():
     yield "closed", pointer("CLOSED", dark=True)
     yield "return_glass", vial_slot()
     yield "refund", pointer("1 TOKEN")
-    yield "registry", window_plate()
+    from booking_paint import shop
+    yield from shop(inscription)
     yield "entry_tally", coach_tally()
     yield "ledger", ledger()
     yield "to_works", route_plate("GAS WORKS")
@@ -1062,7 +1051,9 @@ def build(game, preview=None):
         preview.mkdir(parents=True, exist_ok=True)
     for key, panel in designs():
         paper = key.startswith(("entry_", "garden_")) or key in ("vacancy_return","bank_seal","bank_meals","bond")
-        if not paper:
+        paper = paper or key == "shift_return"
+        wood = key.startswith(("deck_", "cash_"))
+        if not (paper or wood):
             panel = aging(panel, key)
         if preview:
             panel.save(preview / (key + ".png"))
@@ -1072,7 +1063,7 @@ def build(game, preview=None):
         path = f"{SERIES}/{key}"
         mat = ('"LightmappedGeneric"\n{\n'
                f'    "$basetexture" "{path}"\n'
-               '    "$surfaceprop" "' + ("paper" if paper else "metal") + '"\n}\n')
+               '    "$surfaceprop" "' + ("paper" if paper else "wood" if wood else "concrete" if key == "west" else "metal") + '"\n}\n')
         (out / (key+".vmt")).write_text(mat, encoding="ascii", newline="\n")
 
 

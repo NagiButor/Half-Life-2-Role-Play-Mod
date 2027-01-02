@@ -46,6 +46,10 @@ SURFACES = {
     "earthenware": ("tile/tileroof004a", "tile"),
     "keeper_brick": ("brick/brickwall003a", "concrete"),
     "walnut": ("models/props_c17/furniturecupboard001a", "wood"),
+    "booking_oak": ("models/props_c17/furniturecupboard001a", "wood"),
+    "ferrule": ("metal/metalwall086a", "metal"),
+    "opal": ("models/props_c17/lamppost03a_glow", "glass"),
+    "porcelain": ("metal/metalwall086a", "metal"),
     "zinc": ("metal/metalroof002a", "metal"),
     "tin": ("metal/metalwall077a", "metal"),
     "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
@@ -75,6 +79,9 @@ PROFILES = {
     "apron": ("metal", (850, 1700), False),
     "pier": ("concrete", (420, 830), True),
     "jamb": ("wood", (330, 710), False),
+    "booking_lamp": ("metal", (360, 690), True),
+    "booking_cap": ("metal", (340, 645), True),
+    "booking_name": ("metal", (815, 1560), False),
     "teller": ("wood", (460, 905), False),
     "bridge_rail": ("metal", (585, 1340), False),
     "sorting_frame": ("wood", (285, 495), False),
@@ -241,6 +248,9 @@ def files(keys):
                              "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
+                 "booking_oak": ("jamb", "teller"),
+                 "ferrule": ("jamb", "teller", "booking_lamp", "booking_cap"),
+                 "opal": ("booking_lamp",), "porcelain": ("booking_name",),
                  "weighbill": ("parcel_scale", "claim_tag"),
                  "newsprint": ("claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
@@ -275,6 +285,14 @@ def wrappers(game):
         # The yellow sheet has a bright green ink channel in the original
         # VTF. Age the paper here, without changing the shared HL2 poster.
         tint = '    "$color2" "[0.63 0.61 0.56]"\n' if name == "union" else ""
+        if name == "booking_oak":
+            tint = '    "$color2" "[0.57 0.68 0.77]"\n'
+        if name == "ferrule":
+            tint = '    "$color2" "[0.83 0.57 0.25]"\n    "$phong" "1"\n    "$phongexponent" "26"\n'
+        if name == "opal":
+            tint = '    "$selfillum" "1"\n    "$selfillumtint" "[0.49 0.405 0.286]"\n'
+        if name == "porcelain":
+            tint = '    "$color2" "[1 0.94 0.78]"\n'
         if name == "rill":
             # Light with the same local sources as the handle and drain.
             # Scroll only the variation in the stream. Keep the water

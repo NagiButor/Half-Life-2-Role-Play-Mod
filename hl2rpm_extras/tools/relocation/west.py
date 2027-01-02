@@ -640,7 +640,8 @@ def checkpoint(m):
     # original deep reveal hid the arrow from the train door.
     for x in (-43, 43):
         t((x-2, -413, 144), (x+2, -365, 151), IRON)
-    enamel(m, "inspection", (0, -360, 139), "north", 121, 30, thickness=5)
+    from rail_office import control
+    control(m, -360, 139, "security")
     # An administrative order is hung from the gallery, facing arrivals.
     # The split-flap board on the other side is still a railway fixture.
     m.prop(casting("requisition"), (-253, -356, 147), solid=0)

@@ -112,12 +112,12 @@ def platen(m):
     plate(m, a, b, LIFT+.143, 11.49, 4.4, .47, .22, "pad")
     plate(m, a, b, LIFT+.59, 11.88, 4.77, .64, .44, "nickel")
     plate(m, a, b, LIFT+1.16, 9.45, 4.32, .76, .44, "gloss")
-    m.round(bed(a, b, LIFT+1.8), bed(a, b, LIFT+7.7), 1.045, X, "nickel", 16)
+    m.round(bed(a, b, LIFT+1.8), bed(a, b, LIFT+7.71), 1.045, X, "nickel", 16)
     # The red witness moves with the shaft, disappearing into its sleeve.
-    m.round(bed(a, b, LIFT+5.75), bed(a, b, LIFT+6.43), 1.105, X, "witness", 16)
-    m.round(bed(a, b, LIFT+6.42), bed(a, b, LIFT+7.69), 1.49, X, "tyre", 16)
+    m.round(bed(a, b, LIFT+5.75), bed(a, b, LIFT+7.17), 1.105, X, "witness", 16)
+    m.round(bed(a, b, LIFT+7.23), bed(a, b, LIFT+7.7), 1.49, X, "tyre", 16)
     if not m.lod:
-        m.round(bed(a, b, LIFT+7.67), bed(a, b, LIFT+7.87), 1.31, X, "gloss", 16)
+        m.round(bed(a, b, LIFT+7.68), bed(a, b, LIFT+7.87), 1.31, X, "gloss", 16)
 
 
 def rolls(m):

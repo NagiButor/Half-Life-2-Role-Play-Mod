@@ -296,8 +296,9 @@ def hall_view(m):
         m.prop(casting("jamb"), (560, STEP+offset, 0), solid=0)
     for offset in (184, 320, 456):
         m.prop(casting("teller"), (560, STEP+offset, 0), solid=0)
-    enamel(m, "registry", (544, STEP+320, 126), "west", 104, 24, thickness=3)
-    m.lamp((506, STEP+320, 95), NEUTRAL, 48, 164)
+    from rail_office import line, signs
+    signs(m, STEP+320)
+    line(m, STEP+320, outside=True)
     m.finish()
 
 

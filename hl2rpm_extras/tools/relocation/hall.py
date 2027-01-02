@@ -10,6 +10,7 @@ import math
 
 from architecture import Surface, fit, out, sides, ND, CLIP
 from civic import enamel
+import rail_office
 from foundry import path as casting
 from forecourt import seen_from_hall
 from doorways import portal
@@ -20,13 +21,11 @@ from railway import (ASHLAR, BASE, BRICK, CEILING, CORNICE, GRANITE, IRON, LIME,
 FRONT = -1152
 SIDE_AXIS = 294
 DATUM = 118
-SHUTTER = "metal/metaldoor032a"
 # The ashlar dado occupies one full 128 HU course, the moulded crown
 # ends at the soffit. Keep the floor joints on the same 32 HU module.
 CAPSTONE = Surface(CORNICE, sy=202*4 % 512)
 HALL_TILE = "tile/tilefloor013a"
 WOOD = "wood/woodfloor007a"
-GREEN = "plaster/plasterwall017a"
 ARCHIVE = "plaster/plasterwall017a"
 
 
@@ -170,7 +169,7 @@ def landing(m, y, *, view=False):
         m.prop(casting("porch"), (x, y-203, 0))
     m.prop(casting("marquise"), (0, y, 0), solid=0)
     m.prop("props_c17/light_domelight02_on", (0, y-92, 210), solid=0)
-    enamel(m, "west", (0, y-248, 199), "south", 216, 32, thickness=2)
+    m.prop(casting("booking_name"), (0, y-246, 199), solid=0)
     m.finish()
     stone_flight(m, nose, -189, 189)
     for sign in (-1, 1):
@@ -246,33 +245,50 @@ def records(m):
     t = m.trim
     # The disused window keeps the old clothes cupboard. Indexes and
     # active transfers have moved to the cabinet and the sorter behind Zora.
-    m.prop("props_interiors/furniture_cabinetdrawer02a", (758, -689, 39.25), 180)
+    m.prop("props_interiors/furniture_cabinetdrawer02a", (758, -682, 39.02), 180)
     for y in (-977, -951):
         fixed(m, "props_wasteland/controlroom_filecabinet002a", (758, y, 35.25), 180)
     fixed(m, "props_wasteland/controlroom_filecabinet001a", (756, -951, 84.42), 180)
     m.prop(casting("sorting_frame"), (775.5, -820, 87), 90, solid=0)
-    # Back counter and scuff board, below the old station clock. Leave the
-    # plaster behind the clerk clear when viewed from the public side.
-    t((714, -921, 0), (764, -755, 37), GREEN)
-    t((710, -924, 37), (765, -752, 41), TIMBER)
-    t((764, -924, 0), (776, -752, 48), WOOD)
-    t((762, -924, 47), (776, -752, 50), TIMBER)
+    # The broad terminal desk was carried in through the old office door.
+    # Actual desk top z=33.38 and rear x=773.03. The kneehole stays open.
+    fixed(m, "props_wasteland/controlroom_desk001a", (753, -849, 16.62), 180)
     from station_clock import clock
     clock(m, "ws_housing", (773.75, -907, 106), 180)
-    fixed(m, "props_lab/filecabinet02", (733, -783, 56), 180)
-    t((715, -797, 71), (751, -769, 73), WOOD)
+    fixed(m, "props_lab/filecabinet02", (751, -794, 48.41), 180)
     for j, file in enumerate(("blue", "graylabel01a", "redlabel", "graylabel01b", "greenlabel")):
-        fixed(m, "props_lab/binder"+file, (731, -791+j*4, 73), 180, solid=0)
-    # Metal in-tray with the loose sheets underneath the top shelf.
-    for y in (-826, -801):
-        t((717, y, 41), (749, y+1, 58), STEEL)
-    for z in (47, 57):
-        t((717, -825, z), (749, -801, z+1), STEEL)
-    fixed(m, "props_c17/paper01", (727, -809, 42.6), -5, solid=0)
-    fixed(m, "props_lab/monitor02", (742, -889, 41), 163, solid=0)
-    fixed(m, "props_c17/computer01_keyboard", (718, -882, 41), 168, solid=0)
-    fixed(m, "props_c17/chair_stool01a", (666, -894, 0), 194)
-    fixed(m, "props_c17/cashregister01a", (574, -719, 54.25), -86, solid=0)
+        fixed(m, "props_lab/binder"+file, (750, -802+j*3.97, 63.71), 180, solid=0)
+    # The papers on the desk are still waiting for a pigeonhole. The
+    # same register is also kept at the sorting office across the tracks.
+    for y in (-832, -807):
+        t((736, y, 33.4), (768, y+1, 50), STEEL)
+    for z in (39, 49):
+        t((736, -831, z), (768, -807, z+1), STEEL)
+    fixed(m, "props_c17/paper01", (748, -817, 34.96), -5, solid=0)
+    fixed(m, "props_lab/clipboard", (742, -852, 33.5), 169, solid=0)
+    fixed(m, "props_lab/monitor02", (758, -892, 33.5), 172, solid=0)
+    fixed(m, "props_c17/computer01_keyboard", (739, -889, 33.43), 176, solid=0)
+    fixed(m, "props_c17/chair_stool01a", (704, -882, 0), 194)
+    # Filing and allocations share a fused supply. The wire leaves the
+    # metal enclosure below the clock and goes behind the CRT.
+    m.prop("props_lab/powerbox02d", (770.5, -927, 58), 180, solid=0)
+    m.entity("move_rope", (768, -927, 53), targetname="ws_crt",
+             NextKey="ws_crt_rear", Slack=6, Type=0, Width=.81, Subdiv=2,
+             RopeMaterial="cable/cable", Collide=0)
+    m.entity("keyframe_rope", (766, -896, 45), targetname="ws_crt_rear",
+             Type=0, Width=.81, RopeMaterial="cable/cable")
+    m.finish()
+    # A faded Civil Protection handbill on the public-facing return.
+    # Keep the drawers, mail rack and indicator clock readable.
+    t((775, -762, 32), (776, -710, 136),
+      sides(WOOD, west=fit("props/paperposter002b",256,512)), 8)
+    fixed(m, "props_junk/cardboard_box001a", (751, -752, 12), 174, solid=0)
+    fixed(m, "props_c17/paper01", (754, -755, 25.58), 83, solid=0)
+    # Payment desk, superseded by the transfers counter. The register
+    # faces the clerk side of the masked bay. The loose stack is where
+    # applications were filled out, clear of the shutter and stiles.
+    fixed(m, "props_c17/cashregister01a", (576, -711, 54.46), -89, solid=0)
+    fixed(m, "props_c17/paper01", (547, -737, 43.57), -81, solid=0)
     fixed(m, "props_lab/desklamp01", (576, -863, 51), -166, solid=0)
     fixed(m, "props_junk/garbage_coffeemug001a", (570, -808, 44.9), 113, solid=0)
     counter_press(m)
@@ -280,12 +296,18 @@ def records(m):
 
 def service_ledge(m, a, b, front, back):
     """One board datum for the centre writing desk and both raised wings."""
-    grain = Surface(WOOD, .25, .25, sx=79, sy=17)
+    board = "open" if front == 545 else "left" if a == -800 else "right"
+    oak = "city27/rail/deck_"+board
+    # Hammer orients top faces along +X. The timber and the writing wear
+    # run the length of the desk, from north to south.
+    top = Surface(oak, fit=(1024,256), rotate=True)
+    grain = Surface(oak, sy=212, fit=(1024,37), period=(1024,256))
+    end = Surface(oak, sx=159, sy=189, fit=(211,45), period=(1024,256))
     # The worn front rolls over a narrow black strip at the knee.
     section = [(front+1, 37), (back, 37), (back, 42), (front+2, 42),
                (front, 41), (front, 38)]
-    m.detail.append(m.prism("xz", section, a, b, WOOD, 4,
-                            edge=[STEEL, WOOD, WOOD, grain, WOOD, STEEL]))
+    m.detail.append(m.prism("xz", section, a, b, end, 4,
+                            edge=[STEEL, grain, top, STEEL, grain, STEEL]))
 
 
 def allocation(m):
@@ -304,8 +326,7 @@ def allocation(m):
         a, c = max(-1044, centre-14), min(-620, centre+14)
         b((560, a, 42), (580, c, 108), WOOD)
         m.prop(casting("jamb"), (560, centre, 0), solid=0)
-    # The circular occupation mark faces the line for closed Window 3.
-    # The two plates over the open counter still use railway enamel.
+    # A municipal poster still faces the queue at the closed shutter.
     m.entity("infodecal", (560, -1091, 97), texture="decals/decalposter014a")
     t((546, -1049, 0), (560, -615, 6), IRON)
     # Retreat eight units in the centre for the clerk's hull. The height
@@ -328,26 +349,17 @@ def allocation(m):
                 return Surface(glazing, (hi-lo)/63, 66/128, (a+64*(i-1)) % 512, 108*128/66)
             t((560, lo, 42), (562, hi, 108),
               sides(IRON, west=pane(hi*63/(hi-lo)), east=pane(-lo*63/(hi-lo))), 8)
-        if i != 2:
-            # Roller shutters slide in the same tracks as the speaking
-            # grilles. Do not leave a thin strip of light below the rail.
-            t((560, y-32, 42), (563, y+32, 108),
-              sides(IRON, west=fit(SHUTTER), east=fit(SHUTTER)), 8)
-            t((551, y-28, 42), (560, y+28, 46), IRON)
-            enamel(m, "closed", (558, y, 62), "west", 47, 12, thickness=2)
-            enamel(m, f"platform{i}", (544, y, 125), "west", 22, 22, thickness=3)
-        else:
-            enamel(m, "registry", (544, y, 126), "west", 104, 24, thickness=3)
-            m.prop("props_c17/light_cagelight02_on", (547, y, 106), 180, solid=0)
-            m.lamp((506, y, 95), NEUTRAL, 48, 164)
-            m.lamp((564, y-32, 75), WARM, 8, 110)
         m.finish()
+    rail_office.signs(m, -832)
+    rail_office.shutters(m, -832)
+    rail_office.line(m, -832)
+    m.finish()
     records(m)
     m.prop("props_c17/light_domelight02_on", (667, -828, 145), solid=0)
-    m.lamp((676, -831, 108), (255, 221, 180), 78, 241)
+    m.lamp((676, -831, 108), (233, 227, 207), 60, 225)
     # The serving aperture faces west. The low bounce from the glass
     # above the ledge reaches people waiting at the closed shutters too.
-    m.lamp((448, -850, 78), (242, 226, 196), 32, 184)
+    m.lamp((448, -850, 78), (230, 220, 199), 14, 161)
     m.node(612, -830, 6, zone="allocation_counter")
     m.node(657, -694, 6, zone="allocation_counter")
     m.node(657, -965, 6, zone="allocation_counter")
@@ -455,7 +467,7 @@ def arcade(m, entry, *, reveal=0):
     for x in (-53, 53):
         t((x-1, near-1, 153.5), (x+1, near+2, 182), STEEL)
     if not reveal:
-        enamel(m, "exit", (0, near+3, 137), "north", 137, 33, thickness=6)
+        rail_office.control(m, near+3, 137, "plaza")
     else:
         t((-68.5, near-3, 120.5), (68.5, near+3, 153.5), NAVY)
     enamel(m, "platforms", (0, near-5, 137), "south", 137, 33, thickness=2)
