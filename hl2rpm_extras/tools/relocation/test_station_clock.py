@@ -5,7 +5,7 @@ import unittest
 
 from architecture import District
 import foundry
-import hall
+import hall_roof
 import luggage
 import square
 import station_clock as dial
@@ -17,7 +17,8 @@ class PlatformClocks(unittest.TestCase):
     def test_all_visible_faces_use_the_world_clock(self):
         for make, name, yaw, scale in (
             (west.clock_end, "ws_terminus", 90, 2),
-            (hall.records, "ws_housing", 180, 1),
+            (lambda m: hall_roof.clock_pair(m, -834), "booking_arrivals", 90, 1),
+            (lambda m: hall_roof.clock_pair(m, -834), "booking_departures", -90, 1),
             (square.terminal, "sq_terminus", -90, 1),
             (luggage.arrivals, "ll_arrivals", -90, 1),
         ):
@@ -25,8 +26,12 @@ class PlatformClocks(unittest.TestCase):
                 m = District()
                 make(m)
                 records = [dict(re.findall(r'"(\w+)" "([^"]*)"', e)) for e in m.entities]
-                face, = [r for r in records if dial.DIAL in r.get("model", "")]
                 clock, = [r for r in records if r.get("targetname") == name]
+                # The street view also contains both sides of the hall
+                # clock. Associate each controller with its own axle.
+                axle = tuple(map(float, clock["origin"].split()))
+                face, = [r for r in records if dial.DIAL in r.get("model", "") and
+                         math.isclose(math.dist(axle, map(float, r["origin"].split())), 4*scale)]
                 self.assertEqual(clock["classname"], "rpm_wall_clock")
                 self.assertEqual(float(face.get("modelscale", 1)), scale)
                 self.assertEqual((float(face["angles"].split()[1])-yaw) % 360, 0)

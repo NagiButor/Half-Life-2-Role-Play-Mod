@@ -216,3 +216,286 @@ def booking_span(m):
                 if not lod:
                     m.sweep([(x,5.8,z-1) for x,_,z in path],
                             circle(.42,5),Y,IRON)
+
+def booking_exchange(m):
+    """Pair of public phones below the last working reading light.
+
+    Local Y faces out into the room. The paired cabinets stand 24 units
+    from the ashlar. Mortises behind them still take the obsolete oak
+    console. The lead above the arch runs to the sorting room.
+    """
+    from station_iron import ZINC, circle
+    q = m.lod
+    oak = "booking_oak"
+    brass = "ferrule"
+    m.section("curved sounding board and folded rim")
+    n = (10, 5, 2)[q]
+    edge = []
+    for side in (1, -1):
+        a = 0 if side == 1 else pi/2
+        edge.extend([(side*33+9*cos(a+pi*i/(2*n)), 39+9*sin(a+pi*i/(2*n)))
+                     for i in range(n+1)])
+    plan = [(-42,0), (42,0), *edge]
+    # The pendant's stem seats on the flat underside.
+    m.skin([[Vector((x,y,z)) for x,y in plan] for z in (82,85.5)],oak)
+    lip = [(42,0,83.3), *((x,y,83.3) for x,y in edge), (-42,0,83.3)]
+    m.sweep(lip,clip_rect(6,1.9,.4 if not q else 0),Z,IRON)
+    if q<2:
+        m.sweep([(x,y,z+1.6) for x,y,z in lip],circle(1.17,7 if not q else 4),Z,brass)
+    m.section("cheek brackets")
+    for s in (-1,1):
+        u = 38*s
+        m.box((u,1.6,62),(5.2,3.2,40),IRON,.5)
+        m.beam((u,2,80.1),(u,40,80.1),3.35,4,X,IRON,.44)
+        # Tangency to the shoe and the soffit, separate from the case
+        # opening below the damaged set.
+        r = (15,8,3)[q]
+        path=[(u,37-33*cos(a*pi/(2*r)),47+32*sin(a*pi/(2*r))) for a in range(r+1)]
+        m.sweep(path,clip_rect(2.6,3.5,.35 if not q else 0),X,IRON)
+        if q<2:
+            m.hoop((u,10,73),5.35,1.68,X,IRON,14 if not q else 9,depth=2.5)
+            m.turn((u,1.6,41),[(0,1.5),(2,2.8),(5,2.25),(6,1.7)],brass,8)
+        # 9.59 units from the payphone pivot to the wall mounting face.
+        u=24*s
+        m.box((u,2.4,52.5),(22,4.8,47),oak,.7)
+        for h in (35,67):
+            m.box((u,9.58,h),(12,9.8,5),IRON,.38)
+        if not q:
+            for h in (32,73):
+                for off in (-8,8):
+                    m.turn((u+off,4.7,h),[(0,1.28),(.48,1.22),(.84,.72)],brass,7,axes=(X,-Z,Y))
+    m.section("boarding to the parcels conduit")
+    # One cast junction box. A pair of fused drops survives but the
+    # cut jumper stops above the directory card.
+    m.box((-32,3.1,111),(16,6.2,21),IRON,1.)
+    m.box((-32,6.8,111),(14.9,1.5,19),ZINC,.6)
+    m.sweep([(-40,4,114),(-59,4,114),(-63,5,114),(-66,8,114),
+             (-67,12,114),(-67,31,114),(-67,35,116),(-67,37,120),
+             (-67,37,128),(-66,37,131),(-61.5,37,135),(-61.5,37,152),
+             (-62.5,38,155),(-66,41,157),(-67,46,158),
+             (-67,246,158),(-67,251,158),(-69,255,158),(-73,256,158)],
+            circle(1.14,(9,6,4)[q]),Vector((.46,.85,.52)).normalized(),IRON)
+    if q == 2:
+        return
+    for v in (61,151,231):
+        m.box((-72,v,158),(2,4.2,12),IRON)
+        m.box((-69,v,158),(4.4,3.8,4.3),ZINC,.3)
+        m.round((-67,v-1.9,158),(-67,v+1.9,158),1.69,X,ZINC)
+    for h in (108,182):
+        m.round((-67,h-1.6,158),(-67,h+1.6,158),1.37,X,ZINC)
+    m.sweep([(-36,4,101),(-36,4,94),(-33,4,91),(-27,4,91),(-24,4,88),
+             (-24,4,79),(-24,6,77),(-24,10,77),(-24,13,74),(-24,14.6,68)],
+            circle(.86,7 if not q else 5),Vector((1,1,0)).normalized(),IRON)
+    m.sweep([(-28,3.9,101),(-28,3.9,98),(-26,3.9,96),(-23,3.9,95),
+             (20,3.9,95),(23,3.9,93),(24,3.9,90),(24,3.9,80),
+             (24,6,77),(24,10,77),(24,13,74),(24,14.5,68)],
+            circle(.83,7 if not q else 5),Vector((1,1,0)).normalized(),IRON)
+    m.box((0,1.7,95),(3.2,3.5,8),ZINC,.26)
+    if not q:
+        for u in (-37,-27):
+            for h in (104,118):
+                m.turn((u,7.38,h),[(0,1),(.6,.97),(.8,.64)],brass,6,axes=(X,-Z,Y))
+        # Two spare porcelain buttons, one connection severed.
+        for u in (-12,12):
+            m.turn((u,0,71),[(0,1.4),(.97,1.7),(1.4,1.21),(2.1,1.39),
+                             (2.94,1.05)],"porcelain",9,axes=(X,-Z,Y))
+        m.sweep([(12,2.8,71),(12,3.8,68),(11,4,66),(9,4,65),
+                 (8,4,63)],circle(.46,5),Y,IRON)
+
+def booking_lantern(m):
+    """Z=0 is the soffit of the 288 by 264 hall opening.
+
+    The four diagonal ribs collect the corners of the plaster hood. An
+    ellipse of rolled angles bears the glazing bars. The old central
+    vent is blind now, with the clock fed through its bottom flange.
+    """
+    from station_iron import STONE, ZINC, circle
+    q = m.lod
+    n = (64, 32, 16)[q]
+    brass = "ferrule"
+    # Start at a diagonal rib so the UV closure falls under the casting.
+    angles = [pi/4 + i*2*pi/n for i in range(n)]
+    def point(a, w, d, z, rect=0):
+        c,s = cos(a), sin(a)
+        k = 1+rect*(1/max(abs(c),abs(s))-1)
+        return Vector((w*k*c,d*k*s,z))
+    def ring(profile, mat=IRON):
+        m.skin([[point(a,*p) for p in profile] for a in angles], mat, closed=True)
+
+    m.section("plaster hood and spring course")
+    # The flat external back is hidden in the roof curb. The lowest
+    # return projects below the joint with the rectangular ceiling.
+    if not q:
+        soffit = [(143,131,1,1),(140,128,2,1),(140,128,8,1),
+                  (139,127,10,.98),(138,126,13,.96),(137,125,16,.92),
+                  (135,123,23,.80),(131,119,30,.61),(126,114,36,.36),
+                  (121,109,40,.11),(118,106,42),(116,104,46)]
+    else:
+        soffit = [(143,131,1,1),(140,128,9,1),(135,123,23,.8),
+                  (126,114,36,.36),(116,104,46)]
+    ring([*soffit, (116,104,51),(144.4,132.4,51,1),(144.4,132.4,1,1)],"limewash")
+    ring([(146,134,-2,1),(142,130,-2,1),(140,128,0,1),(140,128,3,1),
+          (144,132,3,1),(146,134,-.3,1)],STONE)
+    m.section("elliptical spring and lantern curb")
+    ring([(111,99,43),(111,99,48),(114,102,51),(114,102,74),
+          (110,98,77),(110,98,83),(113,101,86),(116,104,88),
+          (120,108,88),(120,108,45)])
+    if q<2:
+        ring([(109,97,44.5),(107,95,46),(109,97,47.5),(111.2,99.2,47.5),
+              (111.2,99.2,44.5)],brass)
+        ring([(113,101,61),(112,100,62),(112,100,68),(114.3,102.3,69),
+              (114.3,102.3,61)],ZINC)
+    for i in range(8):
+        a = i*pi/4
+        across = Vector((-sin(a), cos(a), 0))
+        # The lower braces meet the four piers and four girder centres.
+        pts = [point(a, 141,129,.4,1),point(a,138,126,9,1),
+               point(a,132,120,22,.78),point(a,124,112,34,.36),
+               point(a,116,104,40),point(a,112,100,46)]
+        m.sweep(pts,clip_rect(6.1 if i%2 else 4.1,5.3,.68 if not q else 0),across,STONE)
+        start = point(a,112,100,48)
+        m.beam(start,start+Z*30,6.3,4.8,across,IRON,.5)
+        if not q:
+            m.round(start-Z*1.4,start+Z*2.2,4.7,X,brass)
+            m.round(start+Z*25,start+Z*29,4.7,X,brass)
+
+    m.section("rolled glazing bars")
+    # Each ring crosses the webs just below the single pane in the VMF.
+    # The leading of a radial roof terminates on the inner angle instead
+    # of forming sixteen pointed shards at the pendant.
+    for radius in ((.48,.78) if q<2 else (.78,)):
+        w,d = 111*radius,99*radius
+        ring([(w-1,d-1,84.5),(w+1,d+1,84.5),(w+1,d+1,88),(w-1,d-1,88)])
+    for i in range(16):
+        a = i*pi/8
+        across = Vector((-sin(a),cos(a),0))
+        outer = point(a,114,102,86)
+        m.beam(point(a,15,15,86),outer, 1.96 if i%2 else 3.2,4,across)
+        if i%2==0:
+            rail = [point(a,111,99,74),point(a,104,92,75),
+                    point(a,88,78,79),point(a,64,57,82),point(a,16,16,83)]
+            m.sweep(rail,clip_rect(2.8,3.4),across)
+            if q<2:
+                for r in (.78,.94):
+                    u = point(a,111*r,99*r,80 if r<.9 else 77)
+                    m.round(u,u+Z*(85-u.z),1.05,X,IRON,6)
+    m.section("vent cap and conduit drop")
+    m.turn((0,0,0),[(71,11),(73,15),(75,15),(77,18),(79,18),(79.8,17),
+                    (87,17),(88,15)],IRON,n//2)
+    m.turn((0,0,0),[(65,3),(67,5.6),(69,6.4),(71,9),(72,9)],brass,n//2)
+    m.section("double sided hall clock")
+    # Both stock clock bodies are four units deep. Their closed backs
+    # meet opposite faces of the cast drum, leaving the hands clear.
+    # Two broad straps brace the crown where the chain used to hang.
+    centre = Vector((0,0,-15))
+    ncase = (48,32,24)[q]
+    m.turn(centre, [(-3.32,33.2),(-2.5,34),(2.5,34),(3.32,33.2)],
+           IRON,ncase,axes=(X,-Z,Y))
+    for s in (-1,1):
+        m.hoop(centre+Y*(4.61*s),32.55,2.5,Y,IRON,ncase,depth=3.16)
+        if q<2:
+            m.hoop(centre+Y*(6.2*s),32.62,.94,Y,brass,ncase,depth=.69)
+        m.beam((0,0,49),(19*s,0,12),3.8,3.25,Y,IRON,.46)
+        m.turn((19*s,0,11.5), [(-4,2.15),(-2.3,2.65),(2.3,2.65),(4,2.15)],
+               brass,(10,8,6)[q],axes=(X,-Z,Y))
+    m.turn((0,0,0),[(17,5.8),(21,5.8),(24,3.5),(28,2.3),
+                    (60,2.3),(63,3.2),(66,3.2)],IRON,(14,9,6)[q])
+    if q<2:
+        for z in (21,47,60):
+            m.round((0,0,z),(0,0,z+2.8),3.94,X,brass,9)
+        # The clock circuit branches from the old vent cap.
+        m.sweep([(4,0,69),(5.4,0,66),(5.2,0,58),(2.5,0,49),
+                 (3.5,0,38),(3,0,27),(2,0,22)],circle(.52,5),Y,IRON)
+    if not q:
+        for i in range(8):
+            a = i*pi/4
+            s = point(a,12,12,72)
+            m.round(s,s+Z*2,1.12,X,brass,6)
+
+
+def booking_gate(m):
+    """Old parcels gate mechanically pinned open after the inspection line moved.
+
+    Looking from the hall, each of the two leaves stacks against a
+    55.5 HU half reveal. Local -Y faces the customer. The trolley
+    runs inside a slotted guide. There is no solid across the floor.
+    """
+    from station_iron import circle
+    q = m.lod
+    brass = "ferrule"
+    if q == 3:
+        # The origin lies in empty space. Keep these three convexes
+        # separate or players and AI will hit an invisible wall.
+        for side in (-1,1):
+            m.box((side*50.25,-.65,63.9), (10.5,6.2,127.8))
+        m.box((0,0,130.5),(111,5.3,5))
+        return
+    m.section("slotted overhead channel")
+    if q<2:
+        m.box((0,0,132.41),(111,5.4,1.18),IRON,.18)
+        for side in (-1,1):
+            m.box((0,side*2.39,129.86),(111,.62,3.92),IRON,.12)
+            m.box((0,side*1.56,127.57),(111,2.28,.66),EDGE,.12)
+        for x in (-52,-26,0,26,52):
+            m.box((x,-2.91,130.19),(3.8,.42,4.8),IRON,.14)
+            if not q:
+                for z in (129.06,131.37):
+                    m.round((x,-3.12,z),(x,-3.56,z),.52,X,EDGE,6)
+    else:
+        m.box((0,0,130.2),(111,5.4,5.6))
+    # A low, bevelled fold-over guide. Porters can still roll a loaded
+    # trolley through the central aisle.
+    if q<2:
+        m.sweep([(-55.5,0,.02),(55.5,0,.02)],
+                [(-2.8,0),(2.8,0),(1.2,.6),(-1.2,.6)],Y,EDGE)
+        m.box((0,0,.81),(111,.72,.38),IRON,.08)
+    for s in (-1,1):
+        m.section("held leaf" if s<0 else "lock leaf")
+        lead = s*46.28
+        m.box((s*54.94,0,64.36),(1.12,4.18,126.22),IRON,.17)
+        m.box((lead,0,64.1),(2.48,3.36,125.7),IRON,.31)
+        if q==2:
+            for i in range(4):
+                m.box((s*(48.04+i*1.92),0,64.1),(1.33,1.83,125.7),IRON)
+            m.box((lead,-2.13,59),(2.96,1.03,14),brass)
+            continue
+        # Six sliding uprights per leaf, two rows of crossing straps
+        # either side of their pivot line. Pins face the public side.
+        uprights = [s*(53.81-i*1.14) for i in range(6)]
+        for x in uprights:
+            m.box((x,0,64.1),(.65,1.46,125.7),IRON,.115)
+        for z in (24,63,102):
+            for i in range(4):
+                a,b = uprights[i],uprights[i+2]
+                y = -1.34 if i%2 else -.94
+                if i%2:
+                    a,b = b,a
+                m.beam((a,y,z-13),(b,y,z+13),.36,.79,Y,EDGE)
+            if not q:
+                for k in (1,2,3):
+                    x=(uprights[k]+uprights[k+1])*.5
+                    m.turn((x,-1.73,z+(6.5 if k%2 else -6.5)),
+                           [(-.12,.6),(.21,.55)],brass,7,axes=(X,-Z,Y))
+            m.box((lead,-1.94,z+12),(2.96,.52,3.3),EDGE,.17)
+        m.section("overhead carriage")
+        for x in (lead, s*52):
+            m.box((x,0,127.84),(1.42,.72,2.56),IRON)
+            m.turn((x,0,129.79),[(-1.79,1.86),(1.79,1.86)],EDGE,10,axes=(X,-Z,Y))
+        m.section("weathered furniture")
+        m.box((lead,-2.11,59),(2.9,.86,14.45),IRON,.31)
+        # The active leaf carries a bent pull and cylinder. Its opposite
+        # carries a plainer vertical keeper and the parked leaf bolt.
+        if s>0:
+            m.sweep([(lead,-2.4,54),(lead,-4.15,54),(lead,-5.06,55),
+                     (lead,-5.06,62),(lead,-4.15,63),(lead,-2.4,63)],
+                    circle(.52,9 if not q else 6),X,brass)
+            m.turn((lead,-2.65,50.8),[(-.51,1.21),(.12,1.21),(.42,.85)],
+                   brass,9,axes=(X,-Z,Y))
+            if not q:
+                m.box((lead,-3.1,50.8),(.26,.16,.95),IRON)
+        else:
+            for z in (9,14):
+                m.box((lead,-2.26,z),(2.38,1.16,1.66),EDGE,.17)
+            m.round((lead,-2.92,.7),(lead,-2.92,18.6),.42,X,brass,7)
+            m.round((lead,-2.92,18.5),(lead,-4.9,18.5),.42,X,brass,7)
+            m.box((lead,-2.79,58.94),(1.1,.51,10.2),EDGE)

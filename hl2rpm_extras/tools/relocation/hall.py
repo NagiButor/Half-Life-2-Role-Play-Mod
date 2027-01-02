@@ -11,6 +11,7 @@ import math
 from architecture import Surface, fit, out, sides, ND, CLIP
 from civic import enamel
 import rail_office
+import hall_roof
 from foundry import path as casting
 from forecourt import seen_from_hall
 from doorways import portal
@@ -86,8 +87,29 @@ def segment(cx, base, rx, rz, i, n):
     return cx-round(rx*math.cos(a)), base+round(rz*math.sin(a))
 
 
+def batter(m, back, low, high, mat):
+    """Three dressed bevels on a pier, returning square against the wall.
+
+    Stations are (z, centre, half width, front). Keep each exposed face
+    separate from the buried bearing. A single 16 HU lightmap across a
+    flat lip can put every sample inside the masonry beneath it.
+    """
+    if (low[0] >= high[0] or min(low[2], high[2]) <= 0
+            or (low[3]-back)*(high[3]-back) <= 0):
+        raise ValueError("inverted pier or return")
+    def course(z, x, half, y):
+        return [(x-half, back, z), (x+half, back, z),
+                (x+half, y, z), (x-half, y, z)]
+    a, b = course(*low), course(*high)
+    flanks = [[a[i], a[i+1], b[i+1], b[i]] for i in (1, 2, -1)]
+    hidden = [a, b, [a[0], a[1], b[1], b[0]]]
+    # Keep the grain running along the edge, even on the sloped sections.
+    bevel = Surface(mat, align=True)
+    m.detail.append(m.polyhedron(hidden+flanks, [ND,ND,mat]+[bevel]*3, 4))
+
+
 def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=12,
-         outside=False, body=ASHLAR, dressed=False):
+         outside=False, body=ASHLAR, dressed=False, bearing=None):
     """A segmental arch with a masonry spandrel and a pitched keystone.
 
     'right' is the signed depth into the masonry when seen from the room.
@@ -115,9 +137,19 @@ def head(m, axis, face, inner, right, *, base=DATUM, rise=48, width=10, stones=1
     m.detail.append(m.prism("xz", ((axis-7, base+rise-3), (axis+7, base+rise-3),
                                     (axis+10, base+rise+width+5),
                                     (axis-10, base+rise+width+5)), *depth(-12, -9), STONE, 8))
-    for x in (axis-inner-5, axis+inner+5):
-        lo, hi = depth(-11, 3)
-        t((x-width, lo, base-7), (x+width, hi, base), STONE)
+    for sign in (-1, 1):
+        x = axis+sign*(inner+5)
+        if bearing is None:
+            lo, hi = depth(-11, 3)
+            t((x-width, lo, base-7), (x+width, hi, base), STONE)
+            continue
+        back, offset, half, projection = bearing
+        neck = axis+sign*(inner+offset)
+        nose = face-11*right
+        batter(m, back, (base-7, neck, half, back-projection*right),
+               (base-3, x, width, nose), STONE)
+        lo, hi = sorted((back, nose))
+        t((x-width, lo, base-3), (x+width, hi, base), sides(STONE, bottom=ND), 4)
     if not outside:
         window(m, axis, inner, face, street=False)
     m.finish()
@@ -262,8 +294,9 @@ def street_front(m):
 
         for x in (x0-5, x1+5):
             t((x-6, y, 39), (x+6, y+8, DATUM-7), STONE)
-            t((x-9, y, 0), (x+9, y+13, 39), RUBBLE)
-        head(m, cx, y, half, -1, body=STONE, dressed=True)
+            t((x-9, y, 0), (x+9, y+13, 35), sides(RUBBLE, top=ND))
+            batter(m, y, (35,x,9,y+13), (39,x,6,y+8), STONE)
+        head(m, cx, y, half, -1, body=STONE, dressed=True, bearing=(y,5,6,8))
     b((a, y-32, 0), (960, y, 180), STONE)
     for a, c in ((-559, -444), (-404, -188), (-148, 148), (188, 404), (444, 559)):
         t((a, y, 185), (c, y+8, 194), CORNICE)
@@ -304,8 +337,6 @@ def records(m):
     # The broad terminal desk was carried in through the old office door.
     # Actual desk top z=33.38 and rear x=773.03. The kneehole stays open.
     fixed(m, "props_wasteland/controlroom_desk001a", (753, -849, 16.62), 180)
-    from station_clock import clock
-    clock(m, "ws_housing", (773.75, -907, 106), 180)
     fixed(m, "props_lab/filecabinet02", (751, -794, 48.41), 180)
     for j, file in enumerate(("blue", "graylabel01a", "redlabel", "graylabel01b", "greenlabel")):
         fixed(m, "props_lab/binder"+file, (750, -802+j*3.97, 63.71), 180, solid=0)
@@ -321,10 +352,10 @@ def records(m):
     fixed(m, "props_c17/computer01_keyboard", (739, -889, 33.43), 176, solid=0)
     fixed(m, "props_c17/chair_stool01a", (704, -882, 0), 194)
     # Filing and allocations share a fused supply. The wire leaves the
-    # metal enclosure below the clock and goes behind the CRT.
+    # metal enclosure above the desk and goes behind the CRT.
     m.prop("props_lab/powerbox02d", (770.5, -927, 58), 180, solid=0)
     m.entity("move_rope", (768, -927, 53), targetname="ws_crt",
-             NextKey="ws_crt_rear", Slack=6, Type=0, Width=.81, Subdiv=2,
+             NextKey="ws_crt_rear", Slack=106, Type=0, Width=.81, Subdiv=2,
              RopeMaterial="cable/cable", Collide=0)
     m.entity("keyframe_rope", (766, -896, 45), targetname="ws_crt_rear",
              Type=0, Width=.81, RopeMaterial="cable/cable")
@@ -425,6 +456,12 @@ def waiting(m):
         t((-560, start, 38), (-552, end, 44), CORNICE)
         t((-560, start, 0), (-553, end, 8), STONE)
         t((-560, start, 139), (-552, end, 151), STONE)
+    # Civil Protection uses the side of the public call point for
+    # reporting. One remaining poster on a stripped bill board.
+    t((-560,-1084,46), (-558,-981,136),
+      sides(TIMBER,east=fit("props/paperposter008a")), 8)
+    t((-558,-1041,50), (-557.5,-1001,130),
+      sides(east=fit("props/paperposter001b",256,512)), 8)
     # Street phones. Only the first retains a handset.
     for x in (-511, -463):
         base = (x, -1128, 36.25)
@@ -437,18 +474,14 @@ def waiting(m):
                      children=[m.brush((x-10, -1119, 34), (x+10, -1115, 68), "tools/toolsinvisible")],
                      events=[out("OnPressed", "ws_receiver_lift", "Open"),
                              out("OnPressed", "ws_receiver_lift", "Close", delay=DEAD)])
-    # Low reading light under the directory shelf. The projecting stone
-    # pier ends at x=-443 and the sign above has its own line of sight.
-    t((-540, -1152, 82), (-446, -1102, 86), TIMBER)
-    t((-540, -1105, 80), (-446, -1101, 86), IRON)
-    for x in (-538, -452):
-        t((x, -1152, 56), (x+4, -1148, 82), IRON)
-        m.detail.append(m.prism("yz", [(-1148, 59), (-1148, 82), (-1111, 82)], x, x+4, STEEL))
-    m.prop("props_c17/light_domelight02_on", (-488, -1115, 82), solid=0)
-    m.lamp((-488, -1107, 68), NEUTRAL, 23, 123)
+    # Both coin sets say Phone already. At eye level the lit directory
+    # and the cut lead on the left tell the two instruments apart.
+    m.prop(casting("booking_exchange"), (-487, FRONT, 0), solid=0,
+           fademindist=849, fademaxdist=1160)
+    m.prop("props_c17/light_domelight02_on", (-487, -1118, 82), solid=0)
+    m.lamp((-487, -1115, 70), NEUTRAL, 13, 121)
     t((-500, -1152, 42), (-474, -1149, 62), IRON)
     enamel(m, "extension", (-487, -1148, 52), "north", 24, 18, thickness=1)
-    enamel(m, "phones", (-489, -1148, 107), "north", 84, 19, thickness=4)
     # Back-to-back seats form an island. Leave 96 HU for the line to
     # the parcels door, plus a direct route to the foot of the stair.
     for y in (-637, -745):
@@ -493,6 +526,14 @@ def ticket_hall(m):
     arcade(m, FRONT)
 
 
+def platform_guide(m, entry):
+    """Suspended over the inner wicket, visible from both sides of the glass."""
+    y = entry+618
+    enamel(m, "platforms", (0, y, 168), "south", 156, 32, thickness=6)
+    for x in (-60, 60):
+        m.trim((x-2, y, 184), (x+2, y+5, 202), IRON)
+
+
 def arcade(m, entry, *, reveal=0):
     """Shared roof loads and lamp positions, measured from the door leaf.
 
@@ -509,8 +550,10 @@ def arcade(m, entry, *, reveal=0):
             m.prop(POST+"ceiling_arch001a", (x, y+side*(13+48), 131), yaw, solid=0)
         t((x-20, inner, 184), (x+20, entry+600, 202), STONE)
         t((x-19, inner, 23), (x+19, inner+19, 164), STONE)
-        t((x-23, inner, 0), (x+23, inner+23, 23), RUBBLE)
-        t((x-24, inner, 164), (x+24, inner+24, 184), STONE)
+        t((x-23, inner, 0), (x+23, inner+23, 19), sides(RUBBLE, top=ND))
+        batter(m, inner, (19,x,23,inner+23), (23,x,19,inner+19), STONE)
+        batter(m, inner, (164,x,19,inner+19), (170,x,24,inner+24), STONE)
+        t((x-24, inner, 170), (x+24, inner+24, 184), sides(STONE, bottom=ND))
     for y in (far, near):
         for a, c in ((-560, -444), (-404, -188), (-148, 148), (188, 404), (444, 560)):
             t((a, y-10, 188), (c, y+10, 202), STONE)
@@ -523,14 +566,12 @@ def arcade(m, entry, *, reveal=0):
     m.prop(casting("booking_span"), (0,near,132), solid=0)
     if not reveal:
         rail_office.control(m, inner+20, 80, "plaza", x=-168)
-    y = entry+318
-    for x in (-294, 0, 294):
+    y = entry+hall_roof.AXIS
+    hall_roof.lantern(m, entry)
+    for x in (-294, 294):
         t((x-5, y-4, 178), (x+5, y+4, 202), STEEL)
         m.prop("props_c17/light_industrialbell01_on", (x, y, 178), solid=0)
-        if x:
-            m.lamp((x, y, 129), (255, 210, 160), 140, 288)
-        else:
-            m.lamp((0, y, 129), NEUTRAL, 106, 251)
+        m.lamp((x, y, 129), (255, 210, 160), 140, 288)
     for x in (-293, 293):
         m.prop("props_c17/light_domelight02_on", (x, entry+539, 202), solid=0)
         m.lamp((x, entry+534, 155), WARM, 95, 246)

@@ -18,6 +18,7 @@ from railway import (STONE, ASHLAR, RUBBLE, CORNICE, LIME, BRICK, IRON, STEEL, Z
                      NAVY, WHITE, GRANITE, SLABS, TILES, CONC, BASE, CMU, PLASTER,
                      CEILING, TRIM, TIMBER, BALLAST, RAIL, CURB, STATION, GLAZING,
                      FANLIGHT, POST, IRONWORK, WARM, NEUTRAL, PUBLIC)
+import hall_roof
 from hall import CAPSTONE, FRONT, entrance_floor, fixed, street_front, ticket_hall
 from forecourt import seal
 from west_bond import bonded_store, impounded_cart, old_claims
@@ -334,7 +335,8 @@ def inspect_shed(bsp):
 def concourse(m):
     b, t = m.structural, m.trim
     # Ticket hall below the former railway directors' gallery.
-    b((-600, -1152, 202), (960, -512, 224), sides(ZINC, bottom=CEILING))
+    hall_roof.slab(m, FRONT, (-600, FRONT), (960, -512), 224, ZINC)
+    hall_roof.curb(m, FRONT)
     for s in (-1, 1):
         a, c = pair(s, 560, 600)
         if s < 0:
@@ -524,15 +526,21 @@ def gallery_stairs(m):
     enamel(m, "hall", (-766, -957, 84), "north", 90, 22, thickness=4)
     portal(m, "station", "sorting", "east", narrow=True, label="parcels", distance=121)
     # Flank the service opening in heavier stone than the public doors.
-    for y in (-836, -959):
-        t((-574, y-6, 0), (-548, y+6, 141), STONE)
-    t((-570, -959, 133), (-548, -836, 146), ASHLAR)
+    parcel_jamb(m)
     m.prop("props_c17/light_domelight02_on", (-771, -419, 330), solid=0)
     m.lamp((-773, -419, 301), PUBLIC, 86, 251)
     for y in (-604, -885):
         m.prop("props_c17/light_domelight02_on", (-764, y, 306), solid=0)
         m.lamp((-764, y, 265 if y == -604 else 176), WARM, 109 if y == -604 else 129, 289)
     m.finish()
+
+
+def parcel_jamb(m):
+    """The parcels passage is permanently open behind the checkpoint."""
+    for y in (-836, -959):
+        m.trim((-574, y-6, 0), (-548, y+6, 133), STONE, 8)
+    m.trim((-574, -965, 133), (-548, -830, 146), ASHLAR, 8)
+    m.prop(casting("booking_gate"), (-555, -897.5, 0), 90, solid=6)
 
 
 def wayfinding(m):
@@ -561,9 +569,8 @@ def wayfinding(m):
     for x in (425, 521):
         t((x-1, 253, 150), (x+1, 255, 351), IRON)
     enamel(m, "to_works", (473, 252, 138), "south", 112, 27, back=True, thickness=4)
-    enamel(m, "platforms", (0, -534, 168), "south", 156, 32, thickness=6)
-    for x in (-60, 60):
-        t((x-2, -534, 184), (x+2, -529, 202), IRON)
+    from hall import platform_guide
+    platform_guide(m, FRONT)
     m.finish()
 
 

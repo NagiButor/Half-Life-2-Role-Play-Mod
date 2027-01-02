@@ -91,6 +91,9 @@ PROFILES = {
     "booking_cap": ("metal", (340, 645), True),
     "booking_name": ("metal", (815, 1560), False),
     "booking_span": ("metal", (627, 1180), False),
+    "booking_exchange": ("wood", (391, 728), False),
+    "booking_lantern": ("metal", (588, 1024), False),
+    "booking_gate": ("metal", (320, 718), True),
     "news_roof": ("metal", (770, 1670), True),
     "news_name": ("metal", (811, 1630), False),
     "news_display": ("metal", (580, 1260), False),
@@ -267,7 +270,7 @@ def files(keys):
                  "workcoat": ("drying_jacket",),
                  "bottle_glass": ("quay_jar",), "pressed_tin": ("quay_jar",),
                  "rose_plaster": ("studio_wings","quay_brow",),
-                 "limewash": ("switch_lights","switch_steps","switch_dial","hotel_bow","hotel_lights","hotel_service","studio_roof","studio_wings","studio_attic","quay_brow","quay_screen","quay_type","bank_oriel",
+                 "limewash": ("booking_lantern","switch_lights","switch_steps","switch_dial","hotel_bow","hotel_lights","hotel_service","studio_roof","studio_wings","studio_attic","quay_brow","quay_screen","quay_type","bank_oriel",
                               "bank_lantern","bank_balcony","bank_casement"),
                  "bath_glass": ("studio_roof","quay_brow","quay_screen","bank_marquee"),
                  "pest_render": ("hotel_bow","bank_oriel","bank_lantern"),
@@ -283,9 +286,9 @@ def files(keys):
                              "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
-                 "booking_oak": ("jamb", "teller"),
-                 "ferrule": ("switch_shelter","latch","booking_span","jamb", "teller", "booking_lamp", "booking_cap"),
-                 "opal": ("booking_lamp",), "porcelain": ("switch_crown","switch_shelter","booking_name"),
+                 "booking_oak": ("jamb", "teller", "booking_exchange"),
+                 "ferrule": ("booking_gate","booking_lantern","booking_exchange","switch_shelter","latch","booking_span","jamb", "teller", "booking_lamp", "booking_cap"),
+                 "opal": ("booking_lamp",), "porcelain": ("switch_crown","switch_shelter","booking_name","booking_exchange"),
                  "press_cream": ("news_roof", "news_display"), "press_red": ("news_name",),
                  "press_page": ("news_display",),
                  "press_notes": ("news_display", "news_board"),
@@ -378,7 +381,7 @@ def author_cmd(folder, keys):
 
 
 # Interior clearance is part of the gameplay contract for these castings.
-COMPOUND_HULLS = {"stair_loop": 3, "parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4,
+COMPOUND_HULLS = {"booking_gate": 3, "stair_loop": 3, "parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4,
                   "cab_garden": 2, "water_cistern": 2}
 
 

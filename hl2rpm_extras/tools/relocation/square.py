@@ -25,7 +25,8 @@ from depot import motor_car, shed
 from market_gate import throat, tramway_returns
 from tram412 import ORIGIN as CAR, PICKUP_Z
 from facades import Elevation, PITCH, SEAM, TIN
-from hall import (landing, head, window, arcade, SIDE_AXIS, WOOD,
+import hall_roof
+from hall import (landing, head, batter, window, arcade, SIDE_AXIS, WOOD,
                   entrance_floor, hall_floor)
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
@@ -151,7 +152,7 @@ def perimeter(m):
     # boundary. The rest of the sky remains tight to the street.
     for a, c in ((WEST, -560), (560, EAST)):
         b((a, NORTH, -112), (c, NORTH+16, 1272), SKY, 64)
-    b((-560, NORTH, 218), (560, NORTH+16, 1272), SKY, 64)
+    hall_roof.rear_sky(m, NORTH, 1272)
     b((-560, NORTH, -112), (560, NORTH+16, -16), SKY, 64)
     # The former tram circle has two surviving straight rails. Cars
     # approach the station along side lanes, leaving a pedestrian island.
@@ -237,6 +238,54 @@ def parcel_office(m, sign):
     m.finish()
 
 
+def wicket_view(m, rear):
+    """Only the permanent parts of the checkpoint, in the view from the street.
+
+    Keep the old wall openings and the gap in the inspection lane on
+    their true axes. The shutters, reader, staff and movable wickets
+    belong to the station BSP. The gallery cuts off sight above 181.
+    """
+    from hall import CAPSTONE, platform_guide
+    masonry, t = m.structural, m.trim
+    bay = STEP+600
+    gate = STEP+697
+    steel = "metal/metalcombine002"
+    cheek = "metal/metalcombine001"
+    wire = Surface("metal/metalfence007a", .21, .21)
+    for a,b in ((-560,-458),(-270,-174),(174,270),(458,560)):
+        masonry((a,bay,0), (b,bay+40,128), ASHLAR)
+        masonry((a,bay,128), (b,bay+40,202), CAPSTONE)
+    for a,b in ((-458,-270),(270,458)):
+        masonry((a,bay,145), (b,bay+40,202), STONE)
+    masonry((-560,bay+40,181),(560,STEP+776,202),IRON)
+    masonry((-560,rear,0), (560,rear+16,202), sides(ASHLAR,south=BASE))
+    # The return of the inspection gate. Its opening is 98 HU wide.
+    platform_guide(m, STEP)
+    for x in (-130,130):
+        t((x-14,bay+40,19), (x+14,bay+72,181), IRON)
+        t((x-17,bay+35,0), (x+17,bay+75,19), RUBBLE)
+    for a,b in ((-158,-59),(59,176)):
+        t((a,gate-14,0), (b,gate+16,129), steel)
+    for x in (-54,54):
+        t((x-5,gate-20,0), (x+5,gate+28,129), cheek)
+        m.prop("props_combine/combine_light002a", (x,gate+32,75), 90, solid=0)
+    t((-174,gate-22,129), (181,gate+31,152), steel)
+    for a,b in ((-560,-425),(-425,-265),(-265,-158),(179,356),(379,556)):
+        t((a,gate-4,0), (b,gate+12,25), steel)
+        t((a,gate,25), (b,gate+3,126), sides(south=wire), 16)
+        t((a,gate-6,126), (b,gate+12,133), steel)
+    for x in (-425,-265,179,356,379):
+        t((x-5,gate-8,0), (x+5,gate-6,142), cheek)
+    t((356,gate-6,0), (379,gate+12,133), cheek)
+    # A shallow lit return behind the mesh conveys the track side of
+    # the gallery without a second set of tracks or an unsealed sky.
+    for x in (-345,0,348):
+        m.prop(NINE+"light_domelight02_on", (x,gate+53,181), solid=0)
+        m.lamp((x,gate+65,116), PUBLIC, 124, 232)
+    m.lamp((0,gate-41,127), WARM, 106, 226)
+    m.finish()
+
+
 def hall_view(m):
     """The first two bays seen from the street.
 
@@ -245,12 +294,13 @@ def hall_view(m):
     No scripts, actors, AI nodes, loose objects or extra surface controls.
     """
     b, t = m.structural, m.trim
-    lip, far = STEP+32, STEP+600
+    lip, far = STEP+32, STEP+838
     b((-992, STEP-32, LANE), (992, STEP, 0), sides(BASE, top=GRANITE))
     entrance_floor(m, STEP, STEP, NORTH, LANE, BASE)
     b((-560, NORTH, -16), (560, far+16, 0), sides(BASE, top=hall_floor(STEP)))
-    b((-992, STEP+8, 202), (992, NORTH, 391), sides(BRICK, bottom=CEILING))
-    b((-576, NORTH, 202), (576, far+16, 218), sides(BRICK, bottom=CEILING))
+    hall_roof.slab(m, STEP, (-992, STEP+8), (992, NORTH), 391, BRICK)
+    hall_roof.slab(m, STEP, (-576, NORTH), (576, far+16), 218, BRICK)
+    hall_roof.curb(m, STEP, boundary=NORTH)
     # Splayed window openings are detailed in front of a rectangular seal.
     # The blue leaves and jambs divide the centre after the VIS cut.
     b((-448, STEP, 180), (448, STEP+8, 202), ASHLAR)
@@ -269,18 +319,7 @@ def hall_view(m):
         b((a, STEP, 0), (c, lip, 32), ASHLAR)
     b((-57, STEP+8, 0), (57, lip, 32), ASHLAR)
     t((-57, STEP+10, 32), (57, lip, 118), STEEL)
-    b((-560, far, 0), (560, far+16, 202), ASHLAR)
-    # The security screen marks the limit of the view into the station.
-    # The leaves here stay behind the screen throughout all story states.
-    for x, half in ((-364, 94), (0, 174), (364, 94)):
-        t((x-half, far-4, 0), (x+half, far, 145),
-          sides(IRON, south=fit("metal/metalwall077a", repeats=2)), 32)
-        t((x-half, far-12, 0), (x+half, far-9, 130),
-          sides(south=Surface("metal/metalfence007a", .21, .21)), 32)
-        t((x-half-4, far-16, 130), (x+half+4, far-4, 147), STEEL)
-        for j in (-half, half):
-            t((x+j-5, far-17, 0), (x+j+5, far-4, 130), STEEL)
-    m.finish()
+    wicket_view(m, far)
     arcade(m, STEP, reveal=32)
     for x in (-205, -131):
         m.prop(POST+"bench_indoor001a", (x, STEP+316, 18.5), 180 if x < -168 else 0, solid=0)
@@ -318,10 +357,12 @@ def terminal(m):
             for a, c in ((-112, -57), (57, 112)):
                 e.band(a, c, 0, 4, 0, 32, NAVY)
         window(m, axis, half, STEP, street=True)
-        head(m, axis, STEP-20, half, 1, outside=True, body=STONE, dressed=True)
+        head(m, axis, STEP-20, half, 1, outside=True, body=STONE,
+             dressed=True, bearing=(STEP,7,7,26))
         for x in (x0-7, x1+7):
             e.band(x-7, x+7, 0, 26, 33, 111, LIME)
-            e.band(x-10, x+10, 0, 28, 0, 33, RUBBLE)
+            e.band(x-10, x+10, 0, 28, 0, 29, sides(RUBBLE, top=ND))
+            batter(m, STEP, (29,x,10,STEP-28), (33,x,7,STEP-26), STONE)
     # The housing notice is on the left pier, within reading distance.
     # Opposite it the current administration has pasted a campaign sheet
     # on the old masonry. Keep the old name of the railway overhead.
@@ -332,8 +373,13 @@ def terminal(m):
     e.band(-448, 448, 0, 16, 199, 207, RUBBLE)
     for x in (-423, -168, 168, 423):
         e.band(x-17, x+17, 0, 25, 28, 163, STONE)
-        e.band(x-24, x+24, 0, 32, 0, 28, RUBBLE)
-        e.band(x-23, x+23, 0, 31, 163, 180, LIME)
+        # Return the two inner bases to the adjacent jambs. Both meet
+        # at x=±190, with no intersecting pad or hidden light samples.
+        half = 22 if abs(x)==168 else 25
+        e.band(x-half, x+half, 0, 32, 0, 21, sides(RUBBLE, top=ND))
+        batter(m, STEP, (21,x,half,STEP-32), (28,x,17,STEP-25), STONE)
+        batter(m, STEP, (163,x,17,STEP-25), (169,x,23,STEP-31), STONE)
+        e.band(x-23, x+23, 0, 31, 169, 180, sides(LIME, bottom=ND), 8)
     # The stock unbroken 1024 x 512 composition includes its own arch and
     # the shoulders of two towers. Crop exactly to the spring of the bow.
     glazed = Surface(ROSE, 896/912, 448/512, sx=512, sy=655*512/448)
@@ -400,7 +446,7 @@ def pavilion(m, e, sign):
         for l, r in ((a, x-43), (x+43, c)):
             e.band(l, r, -8, 22, z, z+124, BRICK, world=True)
         head(m, x, STEP-22, 43, 1, base=z+66, rise=44, width=10,
-             outside=True, body=BRICK, dressed=True)
+             outside=True, body=BRICK, dressed=True, bearing=(STEP-22,5,5,10))
         for j in (-48, 48):
             e.band(x+j-5, x+j+5, 22, 32, z, z+59, STONE, 8)
         # All three portions of the glass share exactly the stops of
