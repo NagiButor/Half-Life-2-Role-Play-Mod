@@ -488,12 +488,16 @@ def service_doors(m):
 
 
 def streets(m):
+    from daylight import LOT, house
     # Different frontage depths reveal the broken alignment of the old
     # street against the concrete bridge. The ground-floor arcade runs
     # towards the canal, between the ministry and the boarding house.
     for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in PLOTS:
         shop = (x, y) == (-878, -1712)
         facade = Elevation(m, (x, y, WALK), face)
+        if (x,y) == LOT:
+            house(facade)
+            continue
         facade.tenement(family, bays, floors, door=door, bay_width=width, depth=depth,
                         balcony=balconies, smoke=flues, shop_from=1 if shop else None,
                         sealed_door=(x, y) == OFFICE,

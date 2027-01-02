@@ -32,6 +32,7 @@ SURFACES = {
     "weighbill": ("models/city27/west_weighbill", "paper"),
     "rose_plaster": ("plaster/plasterwall036a", "plaster"),
     "limewash": ("plaster/plasterwall003b", "plaster"),
+    "north_light": ("glass/glasswindow037c", "glass"),
     "bath_glass": ("glass/glasswindow032a", "glass"),
     "pest_render": ("plaster/plasterwall005a", "plaster"),
     "pest_glass": ("glass/glasswindow037a", "glass"),
@@ -124,6 +125,12 @@ PROFILES = {
     "issue_standard": ("cloth", (512, 1250), False),
     "notice_frame": ("metal", (812, 1610), False),
     "cab_garden": ("concrete", (454, 1068), True),
+    "studio_sashes": ("glass", (866, 1720), False),
+    "studio_wings": ("plaster", (730, 1610), False),
+    "studio_attic": ("concrete", (825, 1605), False),
+    "studio_roof": ("metal", (823, 1900), False),
+    "studio_door": ("wood", (471, 1150), False),
+    "studio_case": ("wood", (354, 816), False),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),
@@ -240,26 +247,27 @@ def files(keys):
                  "well_blue": ("water_pillar","water_handle","water_cistern","gantry_letters"),
                  "casein": ("gantry_light","gantry_single","gantry_paired",
                             "gantry_frost","gantry_blind","gantry_door","gantry_letters","gantry_copy"),
-                 "linden": ("gantry_blind","gantry_door"),
+                 "linden": ("studio_sashes","studio_case","gantry_blind","gantry_door"),
                  "mandate": ("quay_order",), "menders": ("gantry_copy","gantry_hooks"),
                  "slips": ("writing_desk",),
-                 "ticking": ("drying_cot","drying_towels"),
+                 "ticking": ("studio_sashes","drying_cot","drying_towels"),
                  "homespun": ("drying_cot","drying_towels"),
                  "workcoat": ("drying_jacket",),
                  "bottle_glass": ("quay_jar",), "pressed_tin": ("quay_jar",),
-                 "rose_plaster": ("quay_brow",),
-                 "limewash": ("quay_brow","quay_screen","quay_type","bank_oriel",
+                 "rose_plaster": ("studio_wings","quay_brow",),
+                 "limewash": ("studio_roof","studio_wings","studio_attic","quay_brow","quay_screen","quay_type","bank_oriel",
                               "bank_lantern","bank_balcony","bank_casement"),
-                 "bath_glass": ("quay_brow","quay_screen","bank_marquee"),
+                 "bath_glass": ("studio_roof","quay_brow","quay_screen","bank_marquee"),
                  "pest_render": ("bank_oriel","bank_lantern"),
-                 "pest_glass": ("bank_oriel","bank_lantern","bank_casement"),
-                 "verdigris": ("bank_oriel","bank_lantern","bank_marquee"),
+                 "north_light": ("studio_sashes",),
+                 "pest_glass": ("studio_roof","studio_wings","studio_attic","studio_door","bank_oriel","bank_lantern","bank_casement"),
+                 "verdigris": ("studio_wings","studio_sashes","studio_roof","bank_oriel","bank_lantern","bank_marquee"),
                  "bowser": ("water_cistern",),
                  "rill": ("water_jet",),
                  "aggregate": ("cab_garden",), "potting": ("cab_garden",),
                  "cab_oak": ("cab_garden",),
                  "sleeper": ("seed_frame","quarry_roof",*woodwork),
-                 "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",
+                 "joinery": ("studio_roof","studio_wings","studio_attic","allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",
                              "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
                  "earthenware": ("keeper_eye",*woodwork),
                  "keeper_brick": frames,
@@ -270,7 +278,7 @@ def files(keys):
                  "press_page": ("news_display",),
                  "press_notes": ("news_display", "news_board"),
                  "weighbill": ("parcel_scale", "claim_tag"),
-                 "newsprint": ("claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
+                 "newsprint": ("studio_case","claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
                  "dispatch": ("register_case","quay_tag","issue_standard","news_display"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
@@ -330,6 +338,12 @@ def wrappers(game):
                     '            "texturescrollvar" "$detailtexturetransform"\n'
                     '            "texturescrollrate" "1.52"\n'
                     '            "texturescrollangle" "90"\n        }\n    }\n')
+        if name == "north_light":
+            # The glazed box sees the sky over the tram tracks. It is
+            # not a lamp and does not share the flat sash VMT upstairs.
+            tint = ('    "$envmap" "env_cubemap"\n'
+                    '    "$envmaptint" "[0.14 0.18 0.21]"\n'
+                    '    "$envmapfresnel" "1"\n')
         if name == "linden":
             tint = '    "$color2" "[0.26 0.45 0.39]"\n'
         if name == "wired":

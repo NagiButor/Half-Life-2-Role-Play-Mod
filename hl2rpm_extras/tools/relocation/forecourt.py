@@ -58,9 +58,13 @@ def seal(m, entry):
 def background(m, offset):
     """Match the window/door and roof lines. Batch the upper-floor lights
     by storey, using the same facade atlas as the close-range version."""
+    from daylight import LOT, house
     for (x, y), face, family, n, floors, door, pitch, depth, balconies, smoke in PLOTS:
         wall, foot, entrance, first, light, attic, roof, trim = FAMILIES[family]
         e = Elevation(m, (x, y+offset, WALK), face)
+        if (x,y) == LOT:
+            house(e,distant=True)
+            continue
         w, h = n*pitch, 160+(floors-1)*138
         # Short returns, angled roofs and end walls close off the otherwise
         # empty view between plots. The north side is behind the passenger.

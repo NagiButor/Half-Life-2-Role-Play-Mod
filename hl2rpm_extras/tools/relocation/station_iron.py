@@ -34,6 +34,7 @@ COLOUR = {"slips": (.39, .46, .54),
           "bottle_glass": (.088,.15,.09), "pressed_tin": (.45,.09,.04),
           "mandate": (.08,.25,.19), "menders": (.73,.704,.619),
           "pest_render": (.58,.52,.37), "pest_glass": (.13,.11,.10), "verdigris": (.16,.35,.34),
+          "north_light": (.19,.23,.25),
           "rose_plaster": (.42,.19,.14), "limewash": (.70,.67,.61), "bath_glass": (.15,.22,.25),
           "rill": (.46,.63,.75), "bowser": (.58,.54,.45), "well_blue": (.049,.17,.309), "mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
           "earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
@@ -2421,6 +2422,9 @@ def create(folder, keys):
         elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
             import viaduct_cast
             draw = getattr(viaduct_cast, key)
+        elif key.startswith("studio_"):
+            import studio_cast
+            draw = getattr(studio_cast, key)
         elif key=="cab_garden":
             from rank_garden import cab_garden as draw
         elif key=="notice_frame":
