@@ -3418,6 +3418,24 @@ ConVar r_drawothermodels( "r_drawothermodels", "1", FCVAR_CHEAT, "0=Off, 1=Norma
 int C_BaseAnimating::DrawModel( int flags )
 {
 	VPROF_BUDGET( "C_BaseAnimating::DrawModel", VPROF_BUDGETGROUP_MODEL_RENDERING );
+	// Obstacle avoidance can put the first-person eye inside a citizen.
+	// Suppress only that view, including carried props. EF_NODRAW belongs
+	// to the entity, and must survive unchanged across idle/PVS changes.
+	if ( flags & STUDIO_RENDER )
+	{
+		C_BaseEntity *carrier = GetMoveParent();
+		C_AI_BaseNPC *actor = IsNPC() ? MyNPCPointer() : ( carrier ? carrier->MyNPCPointer() : NULL );
+		if ( actor && actor->ShouldAvoidObstacle() && actor->IsAlive() &&
+			( CurrentViewID() == VIEW_MAIN || CurrentViewID() == VIEW_DEFERRED_GBUFFER ) )
+		{
+			C_BasePlayer *player = C_BasePlayer::GetLocalPlayer();
+			if ( player && !player->IsObserver() && !player->IsInAVehicle() &&
+				player->GetMoveType() != MOVETYPE_NOCLIP && player->GetMoveType() != MOVETYPE_NONE &&
+				actor->CollisionProp()->IsPointInBounds( CurrentViewOrigin() ) )
+				return 0;
+		}
+	}
+
 	// HL2RPM: Exclude dynamic vehicles (and attached parts), NPCs, players, and ragdolls from the
 	// coarse top-down rain/SkyVisibility occlusion map (4x4u/texel). Otherwise they stamp jagged dark
 	// world-aligned squares underneath themselves (and leave ghost patches when driving away);

@@ -396,14 +396,11 @@ void C_BaseHLPlayer::PerformClientSideObstacleAvoidance( float flFrameTime, CUse
 
 		float objectradius = 0.5f * sqrt( objSize.x * objSize.x + objSize.y * objSize.y );
 
-		//Don't run this code if the NPC is not moving UNLESS we are in stuck inside of them.
+		// Steering may miss this actor on the very next command (idle,
+		// out of range, vehicle or observer). Never set a networked
+		// visibility flag here. The camera handles overlaps at draw time.
 		if ( !obj->IsMoving() && flDist > objectradius )
-			  continue;
-
-		if ( flDist > objectradius && obj->IsEffectActive( EF_NODRAW ) )
-		{
-			obj->RemoveEffects( EF_NODRAW );
-		}
+			continue;
 
 		Vector vecNPCVelocity;
 		obj->EstimateAbsVelocity( vecNPCVelocity );
@@ -481,11 +478,6 @@ void C_BaseHLPlayer::PerformClientSideObstacleAvoidance( float flFrameTime, CUse
 				fwd = currentdir.Dot( -vecNPCForward );
 				rt = rightdir.Dot( -vecNPCForward );
 
-				if ( flDist < objectradius )
-				{
-					obj->AddEffects( EF_NODRAW );
-				}
-
 				//Msg( "PUSH AWAY FACE fwd=%f, rt=%f\n", fwd, rt );
 
 				foundResult = true;
@@ -500,11 +492,6 @@ void C_BaseHLPlayer::PerformClientSideObstacleAvoidance( float flFrameTime, CUse
 			{
 				fwd = currentdir.Dot( vMoveDir );
 				rt = rightdir.Dot( vMoveDir );
-
-				if ( flDist < objectradius )
-				{
-					obj->AddEffects( EF_NODRAW );
-				}
 
 				//Msg( "PUSH ALONG fwd=%f, rt=%f\n", fwd, rt );
 
@@ -531,11 +518,6 @@ void C_BaseHLPlayer::PerformClientSideObstacleAvoidance( float flFrameTime, CUse
 			Vector vTestPosition = GetAbsOrigin() - vMoveDir * radius * 2;
 			fwd = currentdir.Dot( -vMoveDir );
 			rt = rightdir.Dot( -vMoveDir );
-
-			if ( flDist < objectradius )
-			{
-				obj->AddEffects( EF_NODRAW );
-			}
 
 			//Msg( "PUSH THROUGH fwd=%f, rt=%f\n", fwd, rt );
 
