@@ -41,26 +41,66 @@ def station_setts(offset):
     return Surface(SLABS, .25, .25, sy=(4*offset) % 512)
 
 
-def walk(m, level, bottom, offset=0, *, distant=False):
-    """A run of three flags between stone drains, cut into the pavement."""
-    width = 768 if not distant else 2400
-    y0 = (-941 if not distant else -2272) + offset
-    y1 = 752 + offset
-    # Sixteen setts or four flags per 128. The change in scale occurs
-    # at an expansion joint. None of the faces overlap the pavement.
+def flagstones(offset=0, *, distant=False):
+    """Survey in square coordinates. Translate only after setting out the cuts.
+
+    The old cab rank retains setts outside the walking line. Large flags
+    run out from the steps and give way to the patched slab under Terez.
+    The bookstall and the tram landing have separate service aprons.
+    """
     setts = station_setts(offset)
-    phase = setts.sy
-    flags = Surface("concrete/concretefloor016a", .25, .25, sy=(64+phase) % 512)
-    granite = Surface(GRANITE, .25, .25, sy=phase)
-    edge = "concrete/concretefloor039b"
+    def stone(name):
+        return Surface(name,.25,.25,sy=setts.sy)
+    flags = stone("concrete/concretefloor016a")
+    edging = stone(GRANITE)
+    old = stone("brick/brickfloor001a")
+    tar = stone("concrete/concretefloor026a")
+    pad = stone("concrete/concretefloor023a")
+    x0, x1, back = (-2400,2400,-2272) if distant else (-768,676,-941)
+
+    def course(y0,y1,*bands):
+        end=x0
+        for x,mat in bands:
+            yield end,x,y0+offset,y1+offset,mat
+            end=x
+
+    # Four flags on either side of the passage through the doors. The
+    # soldier course at the drip line takes the two stone gully covers.
+    yield from course(448,752,(-144,setts),(-128,edging),(128,flags),
+                      (144,edging),(x1,setts))
+    yield from course(432,448,(x1,edging))
+    # The public queue was cut into the cab road on a later repair. The
+    # parallel seams align with the face of the former ticket barrier.
+    yield from course(128,432,(-128,tar),(-112,edging),(112,flags),
+                      (128,edging),(448,pad),(464,edging),(x1,tar))
+    yield from course(112,128,(x1,edging))
+    # Cross the underpass from either curb. Paving runs uninterrupted
+    # between the two kiosks. The brick area is under the news awning,
+    # with a straight kerb between its downpipe and the stair landing.
+    for y0,y1,west in (
+            (-544,-528,((-576,setts),(-152,edging))),
+            (-528,-96,((-576,setts),(-560,edging),(-168,old),(-152,edging))),
+            (-96,-80,((-576,setts),(-152,edging))),
+            (-80,112,())):
+        yield from course(y0,y1,*west,(-112,setts),(-96,edging),
+                          (96,flags),(112,edging),(x1,setts))
+    yield from course(-704,-544,(-112,setts),(-96,edging),(96,flags),(112,edging),(x1,setts))
+    # The stop was repaved when the westbound line closed. Align its
+    # edge with the pedestrian crossing, inside the carriageway kerb.
+    yield from course(-720,-704,(x1,edging))
+    yield from course(back,-720,(-256,setts),(-240,edging),(240,pad),
+                      (256,edging),(x1,setts))
+
+
+def walk(m, level, bottom, offset=0, *, distant=False):
+    """Partition the ground. No added walking surface on top of a solid."""
     paving = []
-    for lo,hi,finish in ((-width, -40, setts), (-40, -32, granite),
-                         (-32, 64, flags), (64, 72, granite),
-                         (72, 2400 if distant else 676, setts)):
+    for lo,hi,y0,y1,finish in flagstones(offset,distant=distant):
         ids = []
-        m.structural((lo,y0,bottom), (hi,y1,level), sides(edge, top=finish),
+        m.structural((lo,y0,bottom), (hi,y1,level),
+                     sides("concrete/concretefloor039b", top=finish),
                      40 if distant else 16, side_ids=ids)
-        paving.append((lo,hi,ids[0]))
+        paving.append((lo,hi,y0,y1,ids[0]))
     if not distant:
         sweepings(m, level, paving)
 
@@ -72,7 +112,9 @@ def sweepings(m, level, paving):
         uv = [((i*w*co-j*h*si)*.5, (i*w*si+j*h*co)*.5, 0)
               for i,j in ((-1,-1),(-1,1),(1,1),(1,-1))]
         radius = max(p[0] for p in uv)
-        faces = [str(side) for a,b,side in paving if x+radius>a and x-radius<b]
+        depth = max(p[1] for p in uv)
+        faces = [str(side) for a,b,c,d,side in paving
+                 if x+radius>a and x-radius<b and y+depth>c and y-depth<d]
         assert faces
         material = "decals/"+name
         at = (x,y,level+2)
@@ -103,6 +145,13 @@ def sweepings(m, level, paving):
     patch("decalstain007a", 359, 268, 109, 94, 71)
     patch("trashdecal01a", 297, -128, 116, 94, 31)
     patch("trashdecal04a", -590, 247, 111, 162, 7)
+    # The rear bench catches waste paper. A small cast-iron inspection
+    # cover is let into the apron at the supply end of the bookstall.
+    patch("trashdecal05a", -420,-444, 67,93, 26)
+    patch("decalmetalgrate022a", -194,-473,32,32)
+    patch("decalstain007a", -365,-192, 81,99, -9)
+    patch("decalmetalgrate014a", -153, 105, 26,26)
+    patch("decalmetalgrate014a", 138, 105, 26,26)
 
 
 def coping(centre, inset):

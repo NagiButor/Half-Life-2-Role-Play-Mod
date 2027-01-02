@@ -7,7 +7,7 @@ south view contains no shops, AI, moving doors, route triggers or loot.
 from __future__ import annotations
 
 from architecture import SKY, fit, sides
-from facades import Elevation, FAMILIES, bay, BT, SEAM, TIN, COPPER
+from facades import Elevation, FAMILIES, bay, BT
 from interchange import HUB, EDGE, PIERS
 from tram_gardens import silhouettes
 from labour_exchange import FRONT as OFFICE, exchange
@@ -98,18 +98,8 @@ def island(m, offset):
     """The newspaper stand and the fare office flank the distant arch."""
     t = m.trim
     x, y = NEWS[0], NEWS[1]+offset
-    stand = Elevation(m, (x, y, WALK), "north")
-    b = stand.band
-    b(-96, 96, -148, 0, 0, 121, SEAM, 32)
-    b(-96, 96, 0, 5, 0, 43, NAVY, 32)
-    b(-85, 85, 0, 2, 43, 97, stand.front(fit("building_template/building_trainstation_template003a"), IRON), 32)
-    b(-93, 93, 0, 46, 39, 44, STEEL, 32)
-    b(-119, 119, -173, 27, 121, 131, COPPER, 32)
-    stand.pitch(-119, 119, -173, 27, 131, 37, 77, COPPER)
-    b(-45, 45, -102, -48, 167, 174, TIN, 32)
-    m.girder("yz", (y+6, WALK+103), (y+52, WALK+95), x-92, x+92, 4, TIN)
-    stand.sign("paper", 0, 56, 93, 170, 18, 4)
-    m.finish()
+    from news_stand import counter
+    counter(m,(x,y,WALK),distant=True)
     x, y = HUB
     contour = [(x+dx, y+dy+offset) for dx, dy in EDGE]
     for lo, hi, surf in ((121, 132, WHITE), (132, 136, NAVY)):

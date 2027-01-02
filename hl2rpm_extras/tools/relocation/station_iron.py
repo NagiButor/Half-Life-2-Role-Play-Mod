@@ -26,6 +26,8 @@ PLINTH, WOOD = "socle", "walnut"
 COLOUR = {"slips": (.39, .46, .54),
           "booking_oak": (.16,.076,.046), "ferrule": (.48,.31,.126),
           "opal": (.97,.84,.68), "porcelain": (.83,.78,.62),
+          "press_notes": (.72,.69,.58),
+          "press_page": (.75,.71,.64), "press_cream": (.74,.71,.63), "press_red": (.65,.24,.13),
           "weighbill": (.7, .66, .52),
           "transfer": (.028, .163, .124), "casein": (.7,.68,.61), "linden": (.17,.32,.26),
           "ticking": (.67,.57,.39), "homespun": (.16,.19,.36), "workcoat": (.04,.11,.18),
@@ -93,6 +95,10 @@ def uv(mat, u, v, span_u, span_v):
         # Cut the covers from a used sheet. Edges stay on the narrow
         # columns of type, away from the two photographs.
         return .054+.60*u/max(46., span_u), .331+.31*v/max(13., span_v)
+    if mat == "press_cream":
+        return .075+.85*u/max(243.,span_u), .06+.86*v/max(118.,span_v)
+    if mat == "press_red":
+        return .12+.73*u/max(54.,span_u), .17+.69*v/max(48.,span_v)
     if mat == "opal":
         return .30+.40*u/max(1.,span_u), .28+.44*v/max(1.,span_v)
     if mat in ("porcelain", "ferrule"):
@@ -2412,6 +2418,9 @@ def create(folder, keys):
         elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
             import viaduct_cast
             draw = getattr(viaduct_cast, key)
+        elif key.startswith("news_"):
+            import evening_post
+            draw = getattr(evening_post, key)
         elif key.startswith("booking_"):
             import booking_iron
             draw = getattr(booking_iron, key)

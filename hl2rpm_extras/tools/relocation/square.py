@@ -24,7 +24,7 @@ from interchange import interchange
 from depot import motor_car, shed
 from market_gate import throat, tramway_returns
 from tram412 import ORIGIN as CAR, PICKUP_Z
-from facades import Elevation, PITCH, SEAM, TIN, COPPER
+from facades import Elevation, PITCH, SEAM, TIN
 from hall import landing, head, window, arcade, SIDE_AXIS, HALL_TILE, WOOD
 from railway import (ASHLAR, BASE, BRICK, CEILING, CONC, CURB, GRANITE, IRON, LIME,
                      NAVY, NEUTRAL, POST, PUBLIC, RUBBLE, SLABS, STATION,
@@ -617,30 +617,24 @@ def bridge(m):
 
 NEWS_STAND = (NEWS[0], NEWS[1]-44, WALK+5)
 OLD_METAL = "metal/metalwall077a"
-PINE = "wood/woodwall009a"
-
-
 def kiosk(m):
     """Messages waiting for people without an address to give the postman."""
     x, y = NEWS
     e = Elevation(m, (x, y, WALK), "north")
-    b, t = e.band, m.trim
-    # The public counter faces the station.
-    b(-96, 96, -152, -143, 0, 121,
-      sides(PINE, north=Surface("wood/woodwall016a", .2, .24, sy=24)), world=True)
-    b(87, 96, -143, 0, 0, 121, TIN, world=True)
-    b(85, 98, -146, 4, 0, 13, IRON)
+    from news_stand import counter
+    counter(m,(x,y,WALK))
+    b = e.band
     # The east wall faces the tram shelter. A pocket door opens sideways,
     # leaving floor space between the sleeping mat and the service hatch.
-    for a, c in ((-143, -126), (-54, 0)):
-        b(-96, -87, a, c, 13, 121, TIN, world=True)
+    for a, c in ((-143, -126), (-54, -38)):
+        b(-96, -87, a, c, 13, 116, TIN, world=True)
         b(-96, -87, a, c, 0, 13, IRON, world=True)
-    b(-96, -87, -122, -58, 94, 121, TIN, world=True)
+    b(-96, -87, -122, -58, 94, 116, TIN, world=True)
     for d in (-126, -58):
-        b(-96, -87, d, d+4, 0, 121, NAVY, world=True)
+        b(-96, -87, d, d+4, 0, 116, NAVY, world=True)
     # Rebate the shutter into the two jambs. On the track it passes
     # clear of the frame with three units of cover on either edge.
-    b(-102, -96, -127, 19, 96, 101, STEEL)
+    b(-102, -96, -127, 4, 96, 101, STEEL)
     b(-98, -87, -122, -58, 0, 2, IRON)
     b(-97, -96, -126, -122, 2, 96, NAVY)
     b(-97, -96, -58, -54, 2, 96, NAVY)
@@ -658,38 +652,16 @@ def kiosk(m):
              noise1="doors/wood_move1.wav", noise2="doors/wood_stop1.wav")
     m.prop(casting("pocket_pull"), (x+99, y-117, WALK+44), solid=0,
            kind="dynamic_override", parentname="sq_news_door", DisableBoneFollowers=1)
-    b(-87, 87, -11, 0, 0, 39, SEAM, world=True)
-    b(-87, 87, -20, 15, 39, 43, TIMBER)
-    b(-87, 87, 13, 17, 39, 42, STEEL)
-    for a, c in ((-87, -46), (46, 87)):
-        b(a, c, -7, 1, 43, 97, e.front(fit(STATION+"003a"), PINE))
-    for u in (-91, -46, 46, 91):
-        # Narrow the end stiles to clear the inside of the return wall.
-        half = 3 if abs(u) > 46 else 4
-        b(u-half, u+half, -13, 5, 0, 103, NAVY)
-        b(u-6, u+6, -14, 8, 94, 104, IRON)
-        b(u-6, u+6, -14, 7, 0, 8, STEEL)
-    b(-99, 99, -12, 7, 97, 123, TIN)
-    b(-96, 96, -146, 4, 116, 127, PINE, world=True)
-    for z, s in ((117, 15), (121, 20), (126, 23)):
-        b(-96-s, 96+s, -150-s, s+4, z, z+5, STEEL if z == 121 else COPPER)
-    e.pitch(-119, 119, -173, 27, 131, 37, 77, COPPER)
-    b(-45, 45, -102, -48, 167, 174, TIN)
-    # The awning projects farther than the till. Its paint was once
-    # striped, like the border of the old newspaper sign.
-    m.girder("yz", (y+6, WALK+103), (y+52, WALK+95), x-92, x+92, 4, TIN)
-    for sign in (-1, 1):
-        u = x+sign*87
-        m.girder("yz", (y+3, WALK+69), (y+38, WALK+96), u-2, u+2, 3, IRON)
-    b(-94, 94, 49, 54, 83, 103, STEEL)
-    e.sign("paper", 0, 56, 93, 170, 18, 2)
     # The boards nearest the back wall take the mattress off the cold stone.
     b(41, 85, -134, -51, 0, 3, TIMBER)
     m.prop("props_c17/furnituremattress001a", (x-63, y-92, WALK+6.2), 0,
            kind="dynamic_override", solid=0, DisableBoneFollowers=1)
     # Worn sorting stand. The old locked boxes still take official post.
     # Letters without an address stay within Lev's reach in the open rack.
-    b(-39, 39, -143, -123, 39, 43, TIMBER)
+    # The shelves are sawn from long boards. Align the grain with their
+    # span, including the narrow front edges above and below the boxes.
+    shelf = Surface(WOOD,.18,.19,rotate=True)
+    b(-39, 39, -143, -123, 39, 43, shelf)
     for a in (-37, 33):
         b(a, a+4, -143, -124, 0, 39, IRON)
     m.prop(casting("sorting_frame"), (x, y-143, WALK+43), solid=0,
@@ -700,12 +672,12 @@ def kiosk(m):
                     e.front(fit("props/mailboxwood01a", 512, 128), TIMBER), 8)
     m.entity("func_button", (x, y-135, WALK+84), targetname="sq_letter_boxes",
              children=[boxes], spawnflags=1025, wait=.4, sounds=3)
-    b(-38, 38, -143, -125, 93, 95, TIMBER)
+    b(-38, 38, -143, -125, 93, 95, shelf)
     # Two little wall cabinets flank the case, not one shelf running
     # through the locked boxes or across the customer's pillow.
-    b(-86, -39, -143, -126, 55, 58, TIMBER)
-    b(-86, -39, -143, -126, 79, 82, TIMBER)
-    b(39, 86, -143, -126, 75, 78, TIMBER)
+    b(-86, -39, -143, -126, 55, 58, shelf)
+    b(-86, -39, -143, -126, 79, 82, shelf)
+    b(39, 86, -143, -126, 75, 78, shelf)
     for u in (-81, -44, 44, 81):
         z = 75 if u > 0 else 55
         b(u-1, u+1, -143, -141, z-12, z, IRON)

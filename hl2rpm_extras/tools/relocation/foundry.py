@@ -50,6 +50,10 @@ SURFACES = {
     "ferrule": ("metal/metalwall086a", "metal"),
     "opal": ("models/props_c17/lamppost03a_glow", "glass"),
     "porcelain": ("metal/metalwall086a", "metal"),
+    "press_cream": ("metal/metalwall086a", "metal"),
+    "press_red": ("metal/metalwall013a", "metal"),
+    "press_page": ("models/props_c17/paper01", "paper"),
+    "press_notes": ("models/city27/west_press_notes", "paper"),
     "zinc": ("metal/metalroof002a", "metal"),
     "tin": ("metal/metalwall077a", "metal"),
     "oxidised": ("models/props_trainstation/trainstation_ornament001", "metal"),
@@ -82,6 +86,10 @@ PROFILES = {
     "booking_lamp": ("metal", (360, 690), True),
     "booking_cap": ("metal", (340, 645), True),
     "booking_name": ("metal", (815, 1560), False),
+    "news_roof": ("metal", (770, 1670), True),
+    "news_name": ("metal", (811, 1630), False),
+    "news_display": ("metal", (580, 1260), False),
+    "news_board": ("wood", (490, 1000), False),
     "teller": ("wood", (460, 905), False),
     "bridge_rail": ("metal", (585, 1340), False),
     "sorting_frame": ("wood", (285, 495), False),
@@ -251,15 +259,20 @@ def files(keys):
                  "booking_oak": ("jamb", "teller"),
                  "ferrule": ("jamb", "teller", "booking_lamp", "booking_cap"),
                  "opal": ("booking_lamp",), "porcelain": ("booking_name",),
+                 "press_cream": ("news_roof", "news_display"), "press_red": ("news_name",),
+                 "press_page": ("news_display",),
+                 "press_notes": ("news_display", "news_board"),
                  "weighbill": ("parcel_scale", "claim_tag"),
                  "newsprint": ("claim_tag", "parcel_scale", "sorting_frame", "field_tray", "register_case", "keeper_exchange"),
                  "wired": ("register_case", "remittance", "bonded"),
-                 "dispatch": ("register_case","quay_tag","issue_standard"), "shutter": ("remittance",),
+                 "dispatch": ("register_case","quay_tag","issue_standard","news_display"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
                  "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
     if "parcel_scale" in keys or "claim_tag" in keys:
         yield "materials/"+PREFIX+"weighbill.vtf"
+    if "news_display" in keys or "news_board" in keys:
+        yield "materials/"+PREFIX+"press_notes.vtf"
     if "writing_desk" in keys:
         yield "materials/"+PREFIX+"slips.vtf"
     for name in SURFACES:
@@ -291,6 +304,12 @@ def wrappers(game):
             tint = '    "$color2" "[0.83 0.57 0.25]"\n    "$phong" "1"\n    "$phongexponent" "26"\n'
         if name == "opal":
             tint = '    "$selfillum" "1"\n    "$selfillumtint" "[0.49 0.405 0.286]"\n'
+        if name == "press_red":
+            tint = '    "$color2" "[1 0.68 0.47]"\n'
+        if name == "press_page":
+            tint = '    "$color2" "[0.74 0.72 0.64]"\n'
+        if name == "press_cream":
+            tint = '    "$color2" "[0.86 0.85 0.73]"\n'
         if name == "porcelain":
             tint = '    "$color2" "[1 0.94 0.78]"\n'
         if name == "rill":
@@ -492,6 +511,11 @@ def build(folder, game, bindir, env, keys):
         from signshop import weighbill, np, write_vtf
         sheets = np.array(weighbill().convert("RGBA"))
         write_vtf(str(game / ("materials/"+PREFIX+"weighbill.vtf")), sheets, 0x10, False)
+    if "news_display" in keys or "news_board" in keys:
+        from postal_paper import postal_atlas
+        from signshop import inscription, np, write_vtf
+        sheets = np.array(postal_atlas(inscription).convert("RGBA"))
+        write_vtf(str(game / ("materials/"+PREFIX+"press_notes.vtf")), sheets, 0x10, False)
     if "writing_desk" in keys:
         from signshop import counter_pads, np, write_vtf
         sheets = np.array(counter_pads().convert("RGBA"))
