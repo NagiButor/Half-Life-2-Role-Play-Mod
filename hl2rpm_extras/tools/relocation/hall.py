@@ -456,16 +456,17 @@ def waiting(m):
     # Keep the second lectern clear. The bin backs against the left
     # pier instead of occupying the stance at the north end.
     m.prop(POST+"trashcan_indoor001b", (-213, -701, 20))
-    # The bare cradle on the right is above Judit's luggage. The loose
-    # handle is wired to the phone stand. A player can search it without
-    # carrying the quest interaction away or obstructing the live phone.
-    fixed(m, "props_c17/suitcase001a", (-464, -1109, 10.3), 0, solid=0,
-          name="ws_left_case")
-    m.entity("func_button", (-464, -1109, 10), targetname="wq_bag",
-             spawnflags=1025, wait=.8, sounds=0,
-             children=[m.brush((-480, -1116, 0), (-448, -1102, 20), "tools/toolsinvisible")])
-    m.entity("ambient_generic", (-464, -1101, 18), targetname="wq_clasp", health=5, radius=365,
-             message="doors/door_latch1.wav", spawnflags=48)
+    import shift_case
+    # The catches face into the room. A complete opening clears the
+    # telephone column. Only the tray, beneath the hinge, blocks use.
+    base = (-464, -1103, -shift_case.frame.Z0*shift_case.SCALE)
+    m.prop(shift_case.MODEL+".mdl", base, 180, solid=0, kind="dynamic",
+           name="ws_left_case", DefaultAnim="idle", body=1, DisableBoneFollowers=1,
+           fademindist=1010, fademaxdist=1280,
+           events=[out("OnUser1", "!self", "SetBodyGroup", 0)])
+    m.entity("func_button", (-464, -1103, 5), targetname="wq_bag",
+             spawnflags=shift_case.USABLE, wait=shift_case.RESET, sounds=0,
+             children=[m.brush((-478, -1112, 0), (-450, -1094, 10), "tools/toolsinvisible")])
     for x in (-205, -131):
         m.prop(POST+"bench_indoor001a", (x, -836, 18.5), 180 if x < -168 else 0)
     from hall_desk import island

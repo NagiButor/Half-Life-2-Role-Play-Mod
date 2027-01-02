@@ -76,10 +76,26 @@ def uv(which, u, v):
     return ((x+(r-x)*u)/1024, (y+(b-y)*v)/1024)
 
 
-def cloth():
-    import numpy as np
-    from PIL import Image, ImageDraw
+def parcel_label(fabric):
+    from PIL import ImageDraw
     from signshop import inscription, RED, CHARCOAL
+    pen = ImageDraw.Draw(fabric)
+    pen.rounded_rectangle((415,797,656,929),8,outline=RED,width=4)
+    pen.line((420,848,650,848),fill=RED,width=2)
+    inscription(fabric,(438,812,633,836),"WEST PARCELS",RED)
+    inscription(fabric,(483,858,587,918),"114",CHARCOAL,family="courbd.ttf")
+    inscription(fabric,(704,808,980,840),"ALTERATIONS",CHARCOAL)
+    pen.line((696,855,997,855),fill=RED,width=3)
+    for i in range(3):
+        pen.line((698,894+38*i,993,894+38*i),fill=(91,107,110),width=2)
+    inscription(fabric,(717,864,862,890),"2 COATS",CHARCOAL,family="cour.ttf")
+    pen.ellipse((878,872,982,972),outline=RED,width=6)
+    inscription(fabric,(895,906,965,940),"114",RED)
+
+
+def cloth(palette=PALETTE, label=parcel_label):
+    import numpy as np
+    from PIL import Image
     rng = np.random.default_rng(270114)
     y,x = np.mgrid[:1024,:1024].astype(np.float32)
     def grain(n):
@@ -88,14 +104,14 @@ def cloth():
     cells,noise = grain(275),grain(1024)
     raised = np.clip(.95-cells**2,0,1)
     grainmap = .042*noise + .084*cells + .11*grain(43) + .093*grain(14) + .064*grain(7)
-    rgb = np.full((1024,1024,3),PALETTE["hide"],np.float32)
+    rgb = np.full((1024,1024,3),palette["hide"],np.float32)
     relief = np.zeros_like(x)
     rough = np.full_like(x,.16)
     for k,(a,t,r,b) in PATCHES.items():
         if k in ("hide","lining"):
             continue
         s = np.s_[max(0,t-6):b+7,max(0,a-6):r+7]
-        rgb[s] = PALETTE[k]
+        rgb[s] = palette[k]
         if k == "lid":
             edge = np.minimum(np.minimum(x-a,r-x),np.minimum(y-t,b-y))
             wear = np.clip(1.-edge/39.+.5*grainmap,0,1)
@@ -120,18 +136,7 @@ def cloth():
             rgb[s] = np.clip(rgb[s]+np.minimum(0,cells[s]*2.7-22*grain(15)[s])[...,None],0,255)
             relief[s] = noise[s]*.039
     fabric = Image.fromarray(rgb.clip(0,255).astype('uint8'))
-    pen = ImageDraw.Draw(fabric)
-    pen.rounded_rectangle((415,797,656,929),8,outline=RED,width=4)
-    pen.line((420,848,650,848),fill=RED,width=2)
-    inscription(fabric,(438,812,633,836),"WEST PARCELS",RED)
-    inscription(fabric,(483,858,587,918),"114",CHARCOAL,family="courbd.ttf")
-    inscription(fabric,(704,808,980,840),"ALTERATIONS",CHARCOAL)
-    pen.line((696,855,997,855),fill=RED,width=3)
-    for i in range(3):
-        pen.line((698,894+38*i,993,894+38*i),fill=(91,107,110),width=2)
-    inscription(fabric,(717,864,862,890),"2 COATS",CHARCOAL,family="cour.ttf")
-    pen.ellipse((878,872,982,972),outline=RED,width=6)
-    inscription(fabric,(895,906,965,940),"114",RED)
+    label(fabric)
     rgb = np.asarray(fabric)*(1.+grainmap[...,None]*np.where(y[...,None]<633,1.,.61))
     dy,dx = np.gradient(relief)
     normals = np.stack((-dx,dy,np.ones_like(dx)),axis=2)
@@ -143,13 +148,14 @@ def cloth():
     return base,normal
 
 
-def studio_text():
+def studio_text(*, name="tailor_case", body="supply_"+ITEM, scale=1., extra="", lod=(238,561)):
     # 1004 is SCRIPT_EVENT_SOUND in scriptevent.h. It travels with the
     # sequence and fires on the server, at the catch, not when VGUI opens.
-    core = f"""$modelname "city27/tailor_case.mdl"
-$origin 0 0 0 -90
+    factor = f"$scale {scale:g}\n" if scale != 1. else ""
+    core = f"""$modelname "city27/{name}.mdl"
+{factor}$origin 0 0 0 -90
 $body "chassis" "case.smd"
-$bodygroup "supply_{ITEM}"
+$bodygroup "{body}"
 {{
     blank
     studio "{TAG}.smd"
@@ -166,7 +172,8 @@ $sequence "loot_close" "lower.smd" {{
     {{ event 1004 19 "DoorHandles.Locked1" }}
 }}
 """
-    for i,d in enumerate((238,561),1):
+    core += extra
+    for i,d in enumerate(lod,1):
         core += f'$lod {d}\n{{\n    replacemodel "case.smd" "case_{i}.smd"\n'
         # Leave the small ticket present at all LODs. Removing a model
         # from a blank/visible bodygroup breaks this branch's VTX builder.
@@ -175,13 +182,20 @@ $sequence "loot_close" "lower.smd" {{
 
 
 def build(work, game, bindir, env):
+    bake(work, game, bindir, env, root=ROOT, script="case_work.py", qc_text=studio_text(),
+         body="supply_"+ITEM, fabric=cloth)
+
+
+def bake(work, game, bindir, env, *, root, script, qc_text, body, fabric, cycle=()):
+    """Compile the shared hinged frame with its own material and contents."""
+    name = Path(root).name
     from signshop import write_vtf
     work.mkdir(parents=True,exist_ok=True)
-    material = game/("materials/"+ROOT)
+    material = game/("materials/"+root)
     material.parent.mkdir(parents=True,exist_ok=True)
-    (game/ROOT).parent.mkdir(parents=True,exist_ok=True)
+    (game/root).parent.mkdir(parents=True,exist_ok=True)
     cmd = author_cmd(work, [])
-    cmd[cmd.index(str(AUTHOR))] = str(Path(__file__).with_name("case_work.py").resolve())
+    cmd[cmd.index(str(AUTHOR))] = str(Path(__file__).with_name(script).resolve())
     with (work/"blender.log").open("wb") as log:
         ret = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
     if ret.returncode:
@@ -189,21 +203,23 @@ def build(work, game, bindir, env):
     counts = json.loads((work/"cutlist.json").read_bytes())
     if not counts["case"] > counts["case_1"] > counts["case_2"] > 0:
         raise ValueError(f"Bad case LOD {counts}")
-    print("tailor_case",counts,"triangles",flush=True)
-    base, normal = cloth()
+    print(name,counts,"triangles",flush=True)
+    base, normal = fabric()
     write_vtf(str(material)+".vtf",base,0x10,False)
     write_vtf(str(material)+"_normal.vtf",normal,0x80,True)
     material.with_suffix(".vmt").write_text(
         '"VertexLitGeneric"\n{\n'
-        f'    "$basetexture" "{ROOT}"\n    "$bumpmap" "{ROOT}_normal"\n'
+        f'    "$basetexture" "{root}"\n    "$bumpmap" "{root}_normal"\n'
         '    "$phong" "1"\n    "$phongexponent" "18"\n    "$phongboost" "0.6"\n'
         '    "$phongfresnelranges" "[.16 .48 .72]"\n    "$surfaceprop" "wood"\n}\n',
         encoding="ascii",newline="\n")
-    for name,frames,closing in (("rest",[0],False),("raise",range(FRAMES+1),False),
+    for stem,frames,closing in (("rest",[0],False),("raise",range(FRAMES+1),False),
                                 ("lower",range(FRAMES+1),True)):
-        (work/(name+".smd")).write_text(skeleton(frames,closing),encoding="ascii",newline="\n")
-    qc = work/"tailor_case.qc"
-    qc.write_text(studio_text(),encoding="ascii",newline="\n")
+        (work/(stem+".smd")).write_text(skeleton(frames,closing),encoding="ascii",newline="\n")
+    if cycle:
+        (work/"inspect.smd").write_text(skeleton(cycle),encoding="ascii",newline="\n")
+    qc = work/(name+".qc")
+    qc.write_text(qc_text,encoding="ascii",newline="\n")
     log = work/"studio.log"
     with log.open("wb") as dst:
         code = subprocess.run([str(bindir/"studiomdl.exe"),"-game",str(game),"-nop4",str(qc.resolve())],
@@ -213,7 +229,7 @@ def build(work, game, bindir, env):
         raise RuntimeError(text[-1594:])
     checks = set()
     for ext,index in zip((*PARTS,".phy"),(8,8,16,12),strict=True):
-        data = (game/(ROOT+ext)).read_bytes()
+        data = (game/(root+ext)).read_bytes()
         checks.add(struct.unpack_from("<I",data,index)[0])
         if ext == ".vvd":
             n,a,b,c = struct.unpack_from("<4i",data,12)
@@ -221,7 +237,7 @@ def build(work, game, bindir, env):
                 raise ValueError("Lost one of the case LODs")
         if ext == ".phy" and struct.unpack_from("<i",data,8)[0] != 1:
             raise ValueError("Missing tray collision")
-        if ext == ".mdl" and any(k+b"\x00" not in data for k in (b"loot_open",b"loot_close",b"supply_c27_alterations")):
+        if ext == ".mdl" and any(k+b"\x00" not in data for k in (b"loot_open",b"loot_close",body.encode("ascii"))):
             raise ValueError("Sequence or counterfoil body group missing")
     if len(checks)!=1:
         raise ValueError("Case MDL/VVD/VTX/PHY mismatch")

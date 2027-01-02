@@ -57,15 +57,36 @@ def queue_scene(p):
     pending = is_set("wq_done", False)
     own_run = is_set("wq_fetch")
 
+    from shift_case import FIXED, RESET, USABLE
+    closed = is_set("wq_open",False)
+
+    def tray(flags, delay=0):
+        # A locked button still advertises Use over the time card.
+        return fire("wq_bag","AddOutput",f"spawnflags {flags}",delay=delay)
+
+    def inspect(take_card):
+        # The sequence drives both catches and hides the paper during
+        # the hold. Commit ownership on use so a save cannot copy it.
+        return (flag("wq_open"), tray(FIXED),
+                fire("ws_left_case","SetAnimation","fetch" if take_card else "check"),
+                tray(USABLE, RESET), action("flag",name="wq_open",value=0,delay=RESET))
+
+    event(p, "wq_ready", "map_enter", tray(USABLE), where=STATION, needs=[closed], once=False)
+    event(p, "wq_put_away", "map_leave", tray(USABLE), action("flag",name="wq_open",value=0),
+          where=STATION, needs=[is_set("wq_open")], once=False)
+    event(p, "wq_papers", "map_enter", fire("ws_left_case","SetBodyGroup","0"),
+          where=STATION, needs=[{**got,"or":True}, is_set("wq_picked")], once=False)
+
     def forfeit():
         return [flag("wq_lost"), flag("wq_done")]
 
     event(p, "wq_watch", "when", flag("wq_go"), journal("Stay by the shutter marked 3 until Judit gets back."),
           where=STATION, needs=[*waiting, action("zone", name="wq_line"), action("alive", target=JUDIT)])
-    event(p, "wq_take", "when", flag("wq_got"), fire("wq_clasp", "PlaySound"),
-          where=STATION, needs=[walking, action("npc_zone", name="wq_phone", target=JUDIT)])
+    event(p, "wq_take", "when", flag("wq_got"), *inspect(True),
+          where=STATION, needs=[walking, closed, is_set("wq_got",False),
+                                action("npc_zone", name="wq_phone", target=JUDIT, at_post=.24)])
     event(p, "wq_home", "when", flag("wq_return"), where=STATION,
-          needs=[got, action("npc_zone", name="wq_back", target=JUDIT)])
+          needs=[got, closed, action("npc_zone", name="wq_back", target=JUDIT)])
     event(p, "wq_kept", "when", journal("Judit is back. Speak to her by Window Three."),
           where=STATION, needs=[back, safe])
     # Reloading a save while guarding must not count as leaving. A real
@@ -74,16 +95,16 @@ def queue_scene(p):
           where=STATION, needs=[*open_turn, action("zone", name="wq_line", **{"not": True})])
     event(p, "wq_gone", "map_leave", *forfeit(), where=STATION, needs=open_turn)
     # Test the empty case before handing over the card on the same use.
-    event(p, "wq_empty", "use", journal("A pair of wool socks. Nothing else."),
-          where=STATION, target="wq_bag", needs=[own_run, is_set("wq_picked")], once=False)
-    event(p, "wq_find", "use", give(SHIFT_CARD), flag("wq_picked"), fire("wq_clasp", "PlaySound"),
+    event(p, "wq_empty", "use", *inspect(False), journal("A pair of wool socks. Nothing else."),
+          where=STATION, target="wq_bag", needs=[own_run, closed, is_set("wq_picked")], once=False)
+    event(p, "wq_find", "use", give(SHIFT_CARD), flag("wq_picked"), *inspect(True),
           journal("The card is punched for three nights. Take it back to Judit."),
-          where=STATION, target="wq_bag", needs=[own_run, pending, action("alive", target=JUDIT)])
-    event(p, "wq_closed", "use", journal("J. Sipos. The clasp is held shut with wire."),
+          where=STATION, target="wq_bag", needs=[own_run, pending, closed, is_set("wq_picked",False), action("alive", target=JUDIT)])
+    event(p, "wq_closed", "use", journal("J. Sipos. Both clasps are down."),
           where=STATION, target="wq_bag", needs=[is_set("wq_fetch", False), is_set("wq_got", False)],
           once=False)
-    event(p, "wq_spent", "use", journal("A pair of wool socks. Nothing else."),
-          where=STATION, target="wq_bag", needs=[got], once=False)
+    event(p, "wq_spent", "use", *inspect(False), journal("A pair of wool socks. Nothing else."),
+          where=STATION, target="wq_bag", needs=[got,closed], once=False)
 
     def accept(route):
         return [flag("wq_start"), flag(route), action("quest_start", quest=QUEUE)]
@@ -100,8 +121,9 @@ def queue_scene(p):
 
     actor(p, JUDIT, "Judit Sipos", RESIDENTS, "humans/group02/female_02",
           [(STATION, 14, (486, -913, 4), 178, [])], [
-              duty("jq_call", "Collect the time card", at=(-464, -1058, 4), yaw=-90,
-                   needs=[walking, is_set("wq_got", False)]),
+              duty("jq_call", "Collect the time card", at=(-464, -1068, 4), yaw=-90,
+                   needs=[walking, is_set("wq_return", False),
+                          {**is_set("wq_got", False),"or":True}, is_set("wq_open")]),
               duty("jq_back", "Come back past the pillars", at=(438, -914, 4), yaw=-27,
                    needs=[got, is_set("wq_return", False)]),
               duty("jq_wait", "Go to the back of the queue", at=(316, -928, 4), yaw=8, needs=[lost]),

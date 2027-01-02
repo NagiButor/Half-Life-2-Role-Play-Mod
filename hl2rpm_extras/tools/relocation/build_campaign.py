@@ -16,6 +16,7 @@ import rail_sock
 import washline
 import tram412
 import file_press
+import shift_case
 from luggage import left_luggage
 from west import inspect_shed, western_station
 from landing import landing_c
@@ -29,7 +30,7 @@ from gasworks import gasworks
 from east_road import east_road
 
 
-LOCAL_PROPS = (rail_sock, washline, tram412, file_press)
+LOCAL_PROPS = (rail_sock, washline, tram412, file_press, shift_case)
 MAPS = {"c27_station": western_station, "c27_luggage": left_luggage,
         "c27_square": station_square, "c27_nine": canal_nine,
         "c27_pump": pumping_station, "c27_landing": landing_c,

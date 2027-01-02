@@ -1786,6 +1786,8 @@ class Transfer(CampaignCase):
 
     def queue_return(self):
         self.s.npc_zones.add((west.JUDIT, "wq_phone"))
+        self.assertFalse(self.fire("wq_take"))
+        self.s.post_seconds[west.JUDIT] = .3
         self.assertTrue(self.fire("wq_take"))
         self.assertFalse(self.fire("wq_home"))
         self.s.npc_zones.clear()
@@ -1825,6 +1827,41 @@ class Transfer(CampaignCase):
         self.assertTrue(self.fire("wq_gate"))
         self.assertTrue(self.fire("wq_gate"))
         self.assertEqual(self.s.items[west.CALL_SLIP], 1)
+
+    def test_luggage_after_reload_and_early_departure(self):
+        import shift_case
+        self.assertFalse(self.fire("wq_papers"))
+        self.choose(west.JUDIT,0,11)
+        self.choose(west.JUDIT,11,13)
+        for key,seq in (("wq_find","fetch"), ("wq_take","fetch"),
+                        ("wq_empty","check"), ("wq_spent","check")):
+            run = self.events[key].actions
+            self.assertIn(west.fire("ws_left_case","SetAnimation",seq),run)
+            self.assertIn(west.fire("wq_bag","AddOutput","spawnflags 1"),run)
+            self.assertIn(west.fire("wq_bag","AddOutput","spawnflags 1025",delay=shift_case.RESET),run)
+            self.assertIn(west.action("flag",name="wq_open",value=0,delay=shift_case.RESET),run)
+        for key in ("wq_put_away","wq_ready"):
+            self.assertIn(west.fire("wq_bag","AddOutput","spawnflags 1025"),self.events[key].actions)
+        self.assertTrue(self.fire("wq_find"))
+        self.s.flags.add("wq_open")
+        self.assertFalse(self.fire("wq_empty"))
+        self.assertTrue(self.fire("wq_put_away"))
+        for _ in range(2):
+            self.assertTrue(self.fire("wq_papers"))
+            self.assertFalse(self.fire("wq_find"))
+            self.assertTrue(self.fire("wq_empty"))
+        self.assertEqual(self.s.items[west.SHIFT_CARD],1)
+        self.assertEqual(self.events["wq_papers"].actions,
+                         [west.fire("ws_left_case","SetBodyGroup","0")])
+
+    def test_the_returning_owner_leaves_an_empty_case(self):
+        self.queue_watch()
+        self.assertFalse(self.fire("wq_papers"))
+        self.queue_return()
+        self.assertTrue(self.fire("wq_papers"))
+        self.assertTrue(self.fire("wq_spent"))
+        self.assertFalse(self.fire("wq_find"))
+        self.assertFalse(self.s.items.get(west.SHIFT_CARD,0))
 
     def test_fetch_the_card_without_taking_her_place(self):
         self.assertTrue(self.fire("wq_closed"))

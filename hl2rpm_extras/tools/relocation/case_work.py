@@ -88,7 +88,7 @@ def foot(m):
             m.beam((1.76*s,-8.23,1.71),(1.94*s,-8.23,1.71),.91,.725,Y,"brass",.2)
 
 
-def seam(m):
+def seam(m, documents=True):
     m.section("cover.gusset")
     frame(m,[(0,SEAM+.09),(0,6.62),(.22,6.86),(.54,6.86),(.54,SEAM+.09)],"hide")
     frame(m,[(-.09,SEAM+.019),(-.09,SEAM+.38),(.61,SEAM+.38),(.61,SEAM+.019)],"binding")
@@ -116,7 +116,7 @@ def seam(m):
         m.section("cover.pocket")
         plate(m,(0,2.95,5.82),8.77,2.54,.47,.48,"lining",1)
         m.box((0,.53,5.84),(17.53,.29,.34),"binding",.07)
-        for i in (-1,1):
+        for i in ((-1,1) if documents else ()):
             plate(m,(-6.+i*1.15,-.62,5.97),.89,2.62,.14,.104,"chalk" if i==1 else "hem",1)
         for x in (2.3,4.88):
             m.box((x,-.94,5.895),(.57,6.87,.24),"binding",.065)
@@ -172,7 +172,7 @@ def ticket(m):
     plate(m,(-5.48,-.82,2.661),3.53,2.36,.086,.077,"docket",1)
 
 
-def export(m,folder,axes):
+def export(m,folder,axes,material):
     m.flush()
     out=[skeleton([0])+"triangles"]
     count=0
@@ -189,7 +189,7 @@ def export(m,folder,axes):
         for tri in mesh.loop_triangles:
             if tri.area < 1.e-6:
                 raise ValueError(f"Degenerate triangle {obj.name} at {tri.center}")
-            out.append("tailor_case")
+            out.append(material)
             for v,loop in zip(tri.vertices, tri.loops):
                 co = mesh.vertices[v].co
                 normal = corner[loop]
@@ -204,13 +204,15 @@ def export(m,folder,axes):
     return count
 
 
-def create(folder):
+def create(folder, *, name="tailor_case", title="West parcels | 114", palette=PALETTE,
+           contents=spools, docket=ticket, documents=True):
+    material = name
     bpy.ops.wm.read_factory_settings(use_empty=True)
     shop.uv=cut
     scene = bpy.context.scene
-    scene.name="West parcels | 114"
-    for name,rgb in PALETTE.items():
-        mat=bpy.data.materials.new("west_"+name)
+    scene.name=title
+    for key,rgb in palette.items():
+        mat=bpy.data.materials.new("west_"+key)
         mat.diffuse_color=(*(c/255 for c in rgb),1.)
     axes=[]
     for name,parent,pos in BONES:
@@ -226,13 +228,13 @@ def create(folder):
     for i,tag in enumerate(("case","case_1","case_2","base","ticket")):
         m=Work(scene.collection,tag,0 if i==4 else i)
         if i==4:
-            ticket(m)
+            docket(m)
         else:
             foot(m)
             if i!=3:
-                seam(m)
-                spools(m)
-        counts[tag]=export(m,folder,axes)
+                seam(m,documents)
+                contents(m)
+        counts[tag]=export(m,folder,axes,material)
     scene.frame_start,scene.frame_end=1,FRAMES*2+31
     scene.render.fps=FPS
     for n,hub in enumerate(axes[1:],1):
@@ -251,7 +253,7 @@ def create(folder):
             view.shading.color_type='MATERIAL'
             view.overlay.show_floor=False
     bpy.context.preferences.filepaths.save_version=0
-    bpy.ops.wm.save_as_mainfile(filepath=str(folder/"tailor_case.blend"),compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/(material+".blend")),compress=True)
     (folder/"cutlist.json").write_text(json.dumps(counts,indent=2)+"\n",encoding="ascii")
 
 
