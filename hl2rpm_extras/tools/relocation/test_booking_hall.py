@@ -91,6 +91,19 @@ class BookingHall(unittest.TestCase):
         self.assertNotIn("ws_control_gate",view)
         self.assertTrue(any("platforms" in key for key in m.materials))
 
+    def test_return_finishes_at_stone_not_at_world_seam(self):
+        m = District()
+        west.landing_finish(m)
+        courses = sorted(m._boxes, key=lambda b:b[2])
+        self.assertEqual([(b[2],b[5]) for b in courses],
+                         [(0,37),(37,42),(42,116),(116,122)])
+        casing = District()
+        west.parcel_jamb(casing)
+        pier = min(casing._boxes, key=lambda b:(b[1],b[2]))
+        for b in courses:
+            self.assertEqual(b[3], pier[0])
+            self.assertTrue(pier[1] < b[1] < b[4] < pier[4])
+
     def test_parcel_arch_lands_on_both_piers(self):
         m = District()
         west.parcel_jamb(m)

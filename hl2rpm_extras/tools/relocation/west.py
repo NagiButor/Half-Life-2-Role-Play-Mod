@@ -340,11 +340,11 @@ def concourse(m):
     for s in (-1, 1):
         a, c = pair(s, 560, 600)
         if s < 0:
-            b((a, -1152, 0), (c, -958, 128), ASHLAR)
-            b((a, -1152, 128), (c, -958, 202), CAPSTONE)
-            b((a, -837, 0), (c, -512, 128), ASHLAR)
-            b((a, -837, 128), (c, -512, 202), CAPSTONE)
-            b((a, -958, 135), (c, -837, 202), CAPSTONE)
+            b((a, -1152, 0), (c, -964, 128), sides(ASHLAR, north=BRICK))
+            b((a, -1152, 128), (c, -964, 202), sides(CAPSTONE, north=BRICK))
+            b((a, -837, 0), (c, -512, 128), sides(ASHLAR, south=PLASTER))
+            b((a, -837, 128), (c, -512, 202), sides(CAPSTONE, south=PLASTER))
+            b((a, -964, 135), (c, -837, 202), CAPSTONE)
 
         for start, stop in ((174, 270), (458, 560)):
             a, c = pair(s, start, stop)
@@ -519,10 +519,10 @@ def gallery_stairs(m):
     staff_string(m)
     # Refuge landing. A small directions plate is on axis from above,
     # out of sight from the platforms.
-    t((-832, -964, 0), (-600, -959, 37), RUBBLE)
-    t((-832, -964, 37), (-600, -957, 42), STONE)
-    t((-832, -964, 42), (-600, -961, 116), PLASTER)
-    t((-832, -964, 116), (-600, -958, 122), TIMBER)
+    # Carry the landing to the stone return. The old wall projected six
+    # units past the stair brickwork and left half a course of the hall's
+    # moulding in the middle of the plaster when seen from the queue.
+    landing_finish(m)
     enamel(m, "hall", (-766, -957, 84), "north", 90, 22, thickness=4)
     portal(m, "station", "sorting", "east", narrow=True, label="parcels", distance=121)
     # Flank the service opening in heavier stone than the public doors.
@@ -533,6 +533,14 @@ def gallery_stairs(m):
         m.prop("props_c17/light_domelight02_on", (-764, y, 306), solid=0)
         m.lamp((-764, y, 265 if y == -604 else 176), WARM, 109 if y == -604 else 129, 289)
     m.finish()
+
+
+def landing_finish(m):
+    """The near portal casing starts at x=-574. Leave the nosing exposed."""
+    m.trim((-832, -964, 0), (-574, -959, 37), RUBBLE)
+    m.trim((-832, -964, 37), (-574, -957, 42), STONE)
+    m.trim((-832, -964, 42), (-574, -961, 116), PLASTER)
+    m.trim((-832, -964, 116), (-574, -958, 122), TIMBER)
 
 
 def parcel_jamb(m):
