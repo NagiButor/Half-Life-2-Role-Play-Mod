@@ -62,7 +62,10 @@ VS_OUTPUT main( const VS_INPUT v )
 			// Below a pixel, roll off by the square root of the projected
 			// width. It still reaches zero at infinity. The outer pixel is
 			// a filter border, never a second opaque pixel of wire.
-			float stroke = max( projectedDiameterInPixels, sqrt( projectedDiameterInPixels * g_LineSize.y ) );
+			// The late colour pass blends in linear HDR before temporal resolve.
+			// Moderately widen only unresolved pairs of edges. A vanishing
+			// diameter must still have zero energy beyond the fog plane.
+			float stroke = max( projectedDiameterInPixels, 1.32f * sqrt( projectedDiameterInPixels * g_LineSize.y ) );
 			float raster = max( g_LineSize.x, stroke + g_LineSize.y );
 			posrad.w *= raster / max( projectedDiameterInPixels, 1e-6f );
 			o.widthRatio = saturate( stroke / max( raster, 1e-6f ) );
