@@ -19,6 +19,8 @@ HAND = "sq_issue_arm"
 SLIDE = "sq_issue_pack"
 RELEASE = "sq_issue_release"
 SLOT = "sq_issue_slot"
+CALL = "sq_issue_call"
+HORN = (425.25,270,121)
 QUEUES = ((225, 219), (225, 319))
 PLANTINGS = ((-378, 601, "01a", 225), (439, -84, "03a", 80))
 SPRING = (-644, 452)
@@ -138,6 +140,8 @@ def sweepings(m, level, paving):
     # and along the downwind edge of the second tree. Keep the path open.
     patch("leaves_ground01", -423, 516, 138, 104, 28)
     patch("leaves_ground02", 513, -116, 139, 91, 72)
+    patch("leaves_ground02", -459, 29, 116, 97, -32)
+    patch("trashdecal04a", -335, -11, 96, 71, -17, 1)
     patch("trashdecal04a", -524, 477, 114, 97, -11, 1)
     # Empty wrappers have caught in the foot of the queue barrier.
     # People have worn a darker patch in front of the slot.
@@ -186,6 +190,8 @@ def plots(m, level):
 
 
 def iron(m, level, offset=0, *, distant=False):
+    from rank_garden import install
+    install(m,level,offset,distant=distant)
     # Two leaves of the same girder meet flush at the crown.
     assert SPRING[0] + 2*HALF_SPAN == SPRING[1]
     for x,ang in zip(SPRING,(0,180)):
@@ -231,6 +237,17 @@ def issue(m, level):
              responsecontext="rpm_control:Ration dispenser", sounds=0, wait=2.,
              children=[m.brush((390,249,h-21),(411,291,h+16),"tools/toolsinvisible")])
     m.lamp((366,268,level+97), (133,190,222),60,184)
+    # The queue starts moving on the first call. The tannoy is mounted
+    # under the cap, well above the arm, clear of the metal drip hood.
+    # Its solid back is let into the splayed concrete bearing at the top.
+    m.detail.append(m.prism("xz",[(439,110),(452,110),(452,118),
+                                 (440.4,134),(439,134)],262,278,"metal/metalcombine002"))
+    m.trim((438,267,level+138),(440.25,273,110),"metal/metalwall074a")
+    m.finish()
+    m.prop("props_wasteland/speakercluster01a",HORN,180,solid=0)
+    m.entity("ambient_generic",(HORN[0]-10,HORN[1],HORN[2]),targetname=CALL,
+             message="buttons/combine_button1.wav",health=8,spawnflags=48,
+             radius=981,pitch=93,pitchstart=93)
 
 
 def arcade(m, level):
@@ -249,6 +266,9 @@ def arcade(m, level):
     m.lamp((-622,254,94), (245,186,120), 44, 162)
     m.entity("infodecal", (-643,264,64), texture="decals/decal_posters005a")
     m.entity("infodecal", (492,199,58), texture="decals/decal_posters003a")
+    # Leave a direct line on both sides of the old cab-rank island.
+    for x,y in ((-399,149),(-342,-45),(-443,-48)):
+        m.node(x,y,level+5)
     # Crossing space at BOTH ends. The mail-office pier, the kiosk,
     # and the steps can all be reached without walking down the queue.
     for x,y in ((368,268),(302,268),(234,268),(168,268),(348,371),

@@ -345,6 +345,8 @@ def terminal(m):
     m.finish()
     for sign in (-1, 1):
         pavilion(m, e, sign)
+    from requisition import east_office
+    east_office(m,STEP)
     landing(m, STEP)
 
     m.lamp((0, STEP-76, 151), NEUTRAL, 130, 295)

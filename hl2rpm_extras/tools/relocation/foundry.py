@@ -39,6 +39,9 @@ SURFACES = {
     "well_blue": ("metal/metaldoor009a", "metal"),
     "bowser": ("models/props_wasteland/coolingtank02_skin2", "metal"),
     "rill": ("models/debug/debugwhite", "water"),
+    "aggregate": ("concrete/concretewall001a", "concrete"),
+    "potting": ("nature/dirtfloor009c", "dirt"),
+    "cab_oak": ("wood/woodwall043a", "wood"),
     "sleeper": ("wood/woodwall043a", "wood"),
     "joinery": ("wood/woodwall050a", "wood"),
     "casein": ("wood/woodwall050a", "wood"),
@@ -119,6 +122,8 @@ PROFILES = {
     "issue_barrier": ("metal", (412, 1146), True),
     "issue_plate": ("metal", (395, 855), False),
     "issue_standard": ("cloth", (512, 1250), False),
+    "notice_frame": ("metal", (812, 1610), False),
+    "cab_garden": ("concrete", (454, 1068), True),
     "platform_sash": ("metal", (430, 910), False),
     "shed_standard": ("concrete", (412, 984), True),
     "requisition": ("metal", (630, 1420), False),
@@ -251,6 +256,8 @@ def files(keys):
                  "verdigris": ("bank_oriel","bank_lantern","bank_marquee"),
                  "bowser": ("water_cistern",),
                  "rill": ("water_jet",),
+                 "aggregate": ("cab_garden",), "potting": ("cab_garden",),
+                 "cab_oak": ("cab_garden",),
                  "sleeper": ("seed_frame","quarry_roof",*woodwork),
                  "joinery": ("allotment_eaves","keeper_eye","keeper_valve","keeper_exchange",
                              "quay_brow","quay_screen","bank_oriel","bank_lantern","bank_casement","gantry_fan","gantry_light","gantry_hooks",*woodwork),
@@ -267,8 +274,8 @@ def files(keys):
                  "wired": ("register_case", "remittance", "bonded"),
                  "dispatch": ("register_case","quay_tag","issue_standard","news_display"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
-                 "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate"),
-                 "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column",)}
+                 "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate","notice_frame"),
+                 "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column","notice_frame")}
     if "parcel_scale" in keys or "claim_tag" in keys:
         yield "materials/"+PREFIX+"weighbill.vtf"
     if "news_display" in keys or "news_board" in keys:
@@ -345,7 +352,8 @@ def author_cmd(folder, keys):
 
 
 # Interior clearance is part of the gameplay contract for these castings.
-COMPOUND_HULLS = {"stair_loop": 3, "parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4, "water_cistern": 2}
+COMPOUND_HULLS = {"stair_loop": 3, "parcel_scale": 3, "coach_rail": 4, "quarry_throat": 4,
+                  "cab_garden": 2, "water_cistern": 2}
 
 
 def studio(folder, key, game, bindir, env):

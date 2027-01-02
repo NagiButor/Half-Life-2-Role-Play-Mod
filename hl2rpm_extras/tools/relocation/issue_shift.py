@@ -9,7 +9,7 @@ from bench_scene import rest, work
 from story import (CONTROL, PORTERS, RESIDENTS, SQUARE, STUB, action, actor,
                    carrying, duty, en, event, fire, flag, give, is_set, journal,
                    place, reputation, rpgdata, take, trust)
-from terez_bays import RELEASE, SLOT, seat_positions
+from terez_bays import CALL, RELEASE, SLOT, seat_positions
 
 OTMAR = "c27_otmar"
 PIROSKA = "c27_piroska"
@@ -64,6 +64,12 @@ def issue_shift(p):
         seats[key] = place(p,SQUARE,70+i,"marker",(*origin,-41.875),yaw,
                            name="sq_rank_"+key,kind="sit",anim="rpm_sit_chair",
                            seat_h=16.,add_to_saves=True)
+    from rank_garden import SEATS
+    for i,at in enumerate(SEATS):
+        key = ("news","step")[i]
+        seats[key] = place(p,SQUARE,83+i,"marker",(*at,-41.875),-90,
+                           name="sq_rank_"+key,kind="sit",anim="rpm_sit_chair",
+                           seat_h=16.,add_to_saves=True)
     watch(p)
     place(p,SQUARE,79,"zone",(373,278,-48),name=MOUTH,size=[64,79,110],
           display_name=en("Issue window"))
@@ -77,7 +83,11 @@ def issue_shift(p):
               (PIROSKA,"Piroska Lakatos",RESIDENTS,"group01/female_07","ir_lodger"),
               (KLARA,"Klara Nemeth",RESIDENTS,"group01/female_01","ir_card"))
     by = action("zone",name=RAIL)
-    event(p,"ir_open_day","when",flag("ir_calls"),where=SQUARE,needs=[by,HOURS])
+    # The same one-shot event releases the line and sounds the horn.
+    # No second call on a saved visit or when no living customer remains.
+    waiting_here = [{**living(row[0]),"or":i+1<len(people)} for i,row in enumerate(people)]
+    event(p,"ir_open_day","when",flag("ir_calls"),fire(CALL,"PlaySound"),
+          where=SQUARE,needs=[by,HOURS,is_set("ir_calls",False),*waiting_here])
     post = [is_set("ir_calls"),HOURS]
 
     def at(who, seconds):
@@ -141,7 +151,8 @@ def issue_shift(p):
                       duty("ir_cover","Get out of the wind",at=(584,265,-41),yaw=110)]
         elif i == 1:
             duties = [work("ir_notice","Check the notices near the post",(-574,316,-41),-148,6.,5.),
-                      work("ir_stand","Wait behind the customer rail",(-281,-151,-41),-131,11.,6.),
+                      work("ir_stand","Wait behind the customer rail",(-281,-151,-41),-131,11.,2.),
+                      rest(seats["news"],"ir_delivery","Watch for a delivery at the letter drop",13.,4.),
                       rest(seats["shelter"],"ir_sit","Wait for the evening shift",17.,13.)]
         else:
             second = duty("ir_retry","Try the replacement stub",at=QUEUE[0],yaw=0,

@@ -37,6 +37,7 @@ COLOUR = {"slips": (.39, .46, .54),
           "rose_plaster": (.42,.19,.14), "limewash": (.70,.67,.61), "bath_glass": (.15,.22,.25),
           "rill": (.46,.63,.75), "bowser": (.58,.54,.45), "well_blue": (.049,.17,.309), "mill_red": (.354,.088,.059), "roll_iron": (.37,.37,.34),
           "earthenware": (.51,.15,.071), "keeper_brick": (.33,.108,.072),
+          "aggregate": (.57,.56,.53), "potting": (.25,.19,.1), "cab_oak": (.39,.27,.14),
           "sleeper": (.28, .18, .09), "joinery": (.66, .61, .51),
           "wired": (.12, .13, .16), "shutter": (.32, .30, .26), "dispatch": (.75, .56, .21),
           "armour": (.12, .17, .23), "bird": (.28, .19, .12), "herald": (.46, .54, .61), "union": (.65, .67, .21),
@@ -71,6 +72,8 @@ def uv(mat, u, v, span_u, span_v):
         # A single board between mortar-dark cracks in woodwall050a.
         # Travel along the grain even on a bent or horizontal rail.
         return .231+.056*u/max(23.,span_u), .134+v/90.
+    if mat == "cab_oak":
+        return .291+.041*u/max(18.,span_u), .087+v/119.
     if mat == "workcoat":
         return .124+.071*u/max(span_u,14),.469-.083*v/max(span_v,14)
     if mat == "ticking":
@@ -2418,6 +2421,10 @@ def create(folder, keys):
         elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
             import viaduct_cast
             draw = getattr(viaduct_cast, key)
+        elif key=="cab_garden":
+            from rank_garden import cab_garden as draw
+        elif key=="notice_frame":
+            from requisition import notice_frame as draw
         elif key.startswith("news_"):
             import evening_post
             draw = getattr(evening_post, key)

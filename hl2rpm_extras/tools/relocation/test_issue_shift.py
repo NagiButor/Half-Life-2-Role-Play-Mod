@@ -117,6 +117,31 @@ class Underpass(unittest.TestCase):
         self.present(PIROSKA,1.4)
         self.assertTrue(self.run_event("ir_lodger_pack"))
 
+    def test_shift_call_is_local_daytime_and_has_a_customer(self):
+        from architecture import District
+        from terez_bays import CALL, HORN, issue
+        s = self.state
+        s.zone = RAIL
+        s.hour = 23.
+        self.assertFalse(self.run_event("ir_open_day"))
+        s.hour = 9.
+        s.flags.add("ir_calls")
+        self.assertFalse(self.run_event("ir_open_day"))
+        s.flags.clear()
+        s.dead.update([OTMAR,PIROSKA,KLARA])
+        self.assertFalse(self.run_event("ir_open_day"))
+        s.dead.remove(KLARA)
+        self.assertTrue(self.run_event("ir_open_day"))
+        self.assertTrue("ir_calls" in s.flags)
+        self.assertFalse(self.run_event("ir_open_day"))
+        self.assertIn(story.fire(CALL,"PlaySound"),self.events["ir_open_day"].actions)
+        m = District()
+        issue(m,-42)
+        src, = [e for e in m.entities if '"targetname" "'+CALL+'"' in e]
+        self.assertIn('"classname" "ambient_generic"',src)
+        self.assertIn('"spawnflags" "48"',src)
+        self.assertIn('"origin" "%g %g %g"' % (HORN[0]-10,HORN[1],HORN[2]), src)
+
     def test_no_waiting_spot_can_trigger_the_arm(self):
         mouth = next(r for r in self.project.maps[story.SQUARE].refs if r.name == MOUTH)
         self.assertEqual(tuple(mouth.pos[:2]),LINE[0][:2])
@@ -255,7 +280,8 @@ class Underpass(unittest.TestCase):
         self.assertEqual(len(poses),4)
         self.assertEqual({r.name for r in self.project.maps[story.SQUARE].refs
                           if r.type=="marker" and r.add_to_saves},
-                         {"sq_rank_"+name for name,_,_ in poses})
+                         {"sq_rank_"+name for name,_,_ in poses} |
+                         {"sq_rank_news","sq_rank_step"})
         for x,y,yaw in BENCHES:
             seats = [(a-x,b-y) if yaw==0 else (y-b,a-x)
                      for _,(a,b),heading in poses if heading==yaw]
@@ -265,6 +291,40 @@ class Underpass(unittest.TestCase):
                 self.assertGreater(front-16,11.56)
                 self.assertLess(abs(front-24)+5,10.4)
                 self.assertLess(abs(across)+16,48.93)
+
+    def test_cab_furniture_matches_seat_hull_and_actor_paths(self):
+        from rank_garden import ORIGIN, SEATS, rim
+        from architecture import District
+        from foundry import path
+        from terez_bays import iron
+        from forecourt import STEP, WALK
+        markers = [r for r in self.project.maps[story.SQUARE].refs
+                   if r.name in {"sq_rank_news","sq_rank_step"}]
+        self.assertEqual(len(markers),2)
+        cx,cy = ORIGIN
+        self.assertGreater(SEATS[1][0]-SEATS[0][0],32)
+        for marker,(x,y) in zip(markers,SEATS):
+            self.assertEqual(tuple(marker.pos[:2]),(x,y))
+            self.assertEqual(marker.angles[1],-90)
+            self.assertEqual(marker.seat_h,16.)
+            # The standing hull is clear of the lip. The animated hips
+            # sit 24 units behind the feet, inside the middle plank.
+            self.assertLess(y+16,cy-61.22)
+            self.assertTrue(cy-58. <= y+24 <= cy-46.)
+            self.assertTrue(cx-31+16 < x < cx+59-16)
+        for n in (7,9,12,22):
+            for x,y,r,u,v in rim(n):
+                xx,yy=cx+x+(r+.65)*u,cy+y+(r+.65)*v
+                # Guards at either kerb connect the two bisecting
+                # walkways. Preserve their 16-unit hull and room to steer.
+                self.assertTrue(-508+32<xx<-222-32)
+                self.assertTrue(-82+32<yy<112)
+        for offset in (0,-1152-STEP):
+            m = District()
+            iron(m,WALK,offset,distant=bool(offset))
+            obj, = [e for e in m.entities if path("cab_garden") in e]
+            self.assertIn(f'"origin" "{cx} {cy+offset} {WALK}"',obj)
+            self.assertIn(f'"solid" "{0 if offset else 6}"',obj)
 
     def test_terminus_and_overpass_share_one_paving_grid(self):
         from architecture import District, axes
