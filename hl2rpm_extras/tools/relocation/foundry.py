@@ -14,9 +14,12 @@ import struct
 import subprocess
 import sys
 
+from issue_display import PANELS
+
 # Refer to the player's mounted materials. The wrappers let lit studio
 # geometry share a surface with the adjacent lightmapped world brushes.
 SURFACES = {
+    **{"signal_"+code: ("models/city27/west_signal_"+code, "glass") for code in PANELS},
     "cutstone": ("stone/stonewall050a", "concrete"),
     "socle": ("stone/stonewall050d", "concrete"),
     "mill_red": ("metal/metalwall013a", "metal"),
@@ -127,6 +130,8 @@ PROFILES = {
     "issue_barrier": ("metal", (412, 1146), True),
     "issue_plate": ("metal", (395, 855), False),
     "issue_standard": ("cloth", (512, 1250), False),
+    "issue_screen": ("glass", (486, 1132), False),
+    "issue_cradle": ("metal", (486, 1132), False),
     "notice_frame": ("metal", (812, 1610), False),
     "cab_garden": ("concrete", (454, 1068), True),
     "switch_lights": ("glass", (810, 1780), False),
@@ -297,8 +302,12 @@ def files(keys):
                  "wired": ("register_case", "remittance", "bonded"),
                  "dispatch": ("register_case","quay_tag","issue_standard","news_display"), "shutter": ("remittance",),
                  "dressing": ("dressing_case", "field_tray", "return_hatch", "seed_frame", "wash_trays", "issue_standard"),
-                 "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate","notice_frame"),
+                 "armour": ("register_arm","water_pillar","quay_tag","validator","issue_plate","issue_cradle","notice_frame"),
                  "union": ("bill_column",), "herald": ("bill_column",), "bird": ("bill_column","notice_frame")}
+    for code in PANELS:
+        exclusive["signal_"+code] = ("issue_screen",)
+        if "issue_screen" in keys:
+            yield "materials/"+PREFIX+"signal_"+code+".vtf"
     if "parcel_scale" in keys or "claim_tag" in keys:
         yield "materials/"+PREFIX+"weighbill.vtf"
     if "news_display" in keys or "news_board" in keys:
@@ -334,6 +343,9 @@ def wrappers(game):
             tint = '    "$color2" "[0.83 0.57 0.25]"\n    "$phong" "1"\n    "$phongexponent" "26"\n'
         if name == "opal":
             tint = '    "$selfillum" "1"\n    "$selfillumtint" "[0.49 0.405 0.286]"\n'
+        if name.startswith("signal_"):
+            tint = ('    "$selfillum" "1"\n'
+                    '    "$selfillumtint" "[0.71 0.79 0.83]"\n')
         if name == "press_red":
             tint = '    "$color2" "[1 0.68 0.47]"\n'
         if name == "press_page":
@@ -397,6 +409,10 @@ def studio(folder, key, game, bindir, env):
     if key == "water_jet":
         from water_jet import rig
         mode, anim = rig(folder, root)
+    if key == "issue_screen":
+        from issue_raster import texturegroup
+        mode = ""
+        anim += texturegroup()
     qc.write_text(
         f'$modelname "city27/{root}.mdl"\n{mode}$origin 0 0 0 -90\n'
         f'$body "{key}" "{root}.smd"\n$cdmaterials "models/city27"\n'
@@ -553,6 +569,12 @@ def build(folder, game, bindir, env, keys):
         from signshop import inscription, np, write_vtf
         sheets = np.array(postal_atlas(inscription).convert("RGBA"))
         write_vtf(str(game / ("materials/"+PREFIX+"press_notes.vtf")), sheets, 0x10, False)
+    if "issue_screen" in keys:
+        from issue_raster import raster
+        from signshop import write_vtf
+        for code in PANELS:
+            target = game / ("materials/"+PREFIX+"signal_"+code+".vtf")
+            write_vtf(str(target), raster(code), 0x10, True)
     if "writing_desk" in keys:
         from signshop import counter_pads, np, write_vtf
         sheets = np.array(counter_pads().convert("RGBA"))

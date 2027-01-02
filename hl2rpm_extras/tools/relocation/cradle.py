@@ -5,10 +5,9 @@ cabinet. Roll about a point behind the hook so both ends of the
 receiver come clear, the earpiece rises and the mouthpiece comes forward.
 Only the cabinet collides. The cord moves with the lower end of the grip.
 """
-from architecture import out
+from architecture import MOMENTARY as MOTION, out
 
 HANDSET = "props_trainstation/payphone_reciever001a"
-MOTION = "rpm_motion:momentary"
 STROKE = 22
 SPEED = 78
 DEAD = 1.16

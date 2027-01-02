@@ -1457,6 +1457,7 @@ public:
 		s_UsePrompt.Reset();
 		ReloadEvents();
 		m_bNewGame = ( gpGlobals->eLoadType == MapLoad_NewGame );
+		m_bBindConditions = ( gpGlobals->eLoadType != MapLoad_Background );
 		m_bMapEnter = ( gpGlobals->eLoadType != MapLoad_LoadGame && gpGlobals->eLoadType != MapLoad_Background );
 		m_bZonesKnown = false;
 		m_flNextTick = 0;
@@ -1587,12 +1588,21 @@ public:
 	{
 		if ( !s_pEvents )
 			return;
+		// A momentary indicator is built at rest even on a full save load.
+		// Only explicitly idempotent events may apply an already true
+		// condition again. Never replay ordinary quest edges or map_enter.
+		const bool restoring = HL2RPMSaveSystem()->HasPendingRestore();
+		const bool bind = m_bBindConditions && !restoring;
+		if ( bind )
+			m_bBindConditions = false;
 		KeyValues *pWas = RPMState::Section( "when" );
 		Ctx_t ctx;
 		ctx.pPlayer = pPlayer;
 		for ( KeyValues *e = s_pEvents->GetFirstTrueSubKey(); e; e = e->GetNextTrueSubKey() )
 		{
-			if ( Q_stricmp( e->GetString( "on" ), "when" ) )
+			const char *on = e->GetString( "on" );
+			const bool sync = !Q_stricmp( on, "when_loaded" );
+			if ( sync ? restoring : Q_stricmp( on, "when" ) != 0 )
 				continue;
 			const char *pszMap = e->GetString( "map" );
 			if ( pszMap[0] && !AnyPatternMatches( pszMap, STRING( gpGlobals->mapname ) ) )
@@ -1600,7 +1610,7 @@ public:
 			bool bNow = Check( e->FindKey( "conditions" ), ctx );
 			bool bWas = pWas->GetInt( e->GetName(), 0 ) != 0;
 			pWas->SetInt( e->GetName(), bNow ? 1 : 0 );
-			if ( !bNow || bWas )
+			if ( !bNow || ( bWas && !( bind && sync ) ) )
 				continue;
 			const char *id = e->GetName();
 			KeyValues *pFired = RPMState::Section( "events" );
@@ -1623,7 +1633,7 @@ public:
 			}
 			pFired->SetInt( id, pFired->GetInt( id, 0 ) + 1 );
 			if ( rpm_logic_debug.GetBool() )
-				Msg( "[logic] event %s (when)\n", id );
+				Msg( "[logic] event %s (%s)\n", id, on );
 			if ( speech )
 				continue;
 			for ( KeyValues *a = first; a && flDelay > 0.0f; a = a->GetNextTrueSubKey() )
@@ -1706,6 +1716,7 @@ public:
 
 	bool m_bNewGame = false;
 	bool m_bMapEnter = false;
+	bool m_bBindConditions = false;
 	bool m_bZonesKnown = false;
 	float m_flNextTick = 0;
 	float m_flLastHours = -1;

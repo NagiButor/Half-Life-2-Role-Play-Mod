@@ -6,11 +6,12 @@ porter bench faces the issue point across the walk. The mail cart can
 still run up a separate ramp east of the pier.
 """
 from math import atan2, cos, degrees, radians, sin
-from architecture import Surface, sides, out, vec
+from architecture import MOMENTARY, Surface, sides, out, vec
 from foundry import path as casting
 from railway import ASHLAR, BASE, GRANITE, SLABS, POST
 from tram_gardens import LOAM, TREE, pairs
 from viaduct_cast import HALF_SPAN
+import issue_display
 
 # West face of the post office pier. The moving arm of the dispenser
 # faces west. Its pivot is offset from the machine's centre line.
@@ -192,6 +193,7 @@ def plots(m, level):
 def iron(m, level, offset=0, *, distant=False):
     from rank_garden import install
     install(m,level,offset,distant=distant)
+    issue_display.install(m,offset,distant=distant)
     # Two leaves of the same girder meet flush at the crown.
     assert SPRING[0] + 2*HALF_SPAN == SPRING[1]
     for x,ang in zip(SPRING,(0,180)):
@@ -217,9 +219,11 @@ def issue(m, level):
     m.trim((417,227,level+34),(438,314,level+132),"tools/toolsclip")
     m.finish()
     m.prop("props_combine/combine_dispenser", (x,y,h), 180, name=HAND, kind="dynamic",
-           solid=0, DefaultAnim="idle", RandomAnimation=0, DisableBoneFollowers=1)
+           solid=0, DefaultAnim="idle", RandomAnimation=0, DisableBoneFollowers=1,
+           ResponseContext=MOMENTARY)
     m.prop("weapons/w_package",(x-11.2,y-23.6,h-8.),180,kind="dynamic",solid=0,
-           name=SLIDE,StartDisabled=1,parentname=HAND,DisableBoneFollowers=1)
+           name=SLIDE,StartDisabled=1,parentname=HAND,DisableBoneFollowers=1,
+           ResponseContext=MOMENTARY)
     m.entity("logic_auto",(x-22,y,h+40),spawnflags=1,
              events=[out("OnMapSpawn",SLIDE,"SetParentAttachment","package_attachment")])
     m.entity("ambient_generic",(x-15,y-2,h+6),targetname="sq_issue_return",
@@ -230,11 +234,12 @@ def issue(m, level):
              message="ambient/machines/combine_terminal_idle4.wav",
              health=9,spawnflags=48,radius=513,pitch=100,pitchstart=100)
     m.entity("logic_relay",(x-23,y,h+29),targetname=RELEASE,spawnflags=0,
+             ResponseContext=MOMENTARY,
              events=[out("OnTrigger",HAND,"SetAnimation","dispense_package"),
                      out("OnTrigger",SLIDE,"TurnOn"),out("OnTrigger",s,"PlaySound"),
-                     out("OnTrigger",SLIDE,"TurnOff",delay=1.48)])
+                     out("OnTrigger",SLIDE,"TurnOff",delay=1.48)]+issue_display.pulse("packet"))
     m.entity("func_button", (398,270,h-6),targetname=SLOT,spawnflags=1025,
-             responsecontext="rpm_control:Ration dispenser", sounds=0, wait=2.,
+             ResponseContext="rpm_control:Ration dispenser,"+MOMENTARY, sounds=0, wait=2.,
              children=[m.brush((390,249,h-21),(411,291,h+16),"tools/toolsinvisible")])
     m.lamp((366,268,level+97), (133,190,222),60,184)
     # The queue starts moving on the first call. The tannoy is mounted

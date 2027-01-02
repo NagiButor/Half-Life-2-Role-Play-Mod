@@ -156,6 +156,12 @@ def axes(material, n, face):
     return t.name, axis(u, t.u, t.sx, fw, pu), axis(v, t.v, t.sy, fh, pv)
 
 
+# Named, spring-return controls use the current map's motion and I/O
+# when a City 27 checkpoint is restored. Never put this on a latch,
+# inventory container, quest switch or the persistent state of a door.
+MOMENTARY = "rpm_motion:momentary"
+
+
 def outputs(*events):
     """Connections is a multi-map. Repeated OnTrigger etc. must survive."""
     rows = ["connections", "{"]

@@ -2452,6 +2452,9 @@ static bool SpawnSavedVehicle( CPropVehicle *car, const void *data, int length, 
 // collision and output connections belong to this BSP. Replaying old
 // datamaps can silently detach a lever or fire obsolete I/O. Keep the
 // persistent ID remap, quest state, carried items and all ordinary doors.
+// A transient relay also serializes its output list and refire latch.
+// Only marked controls are rebuilt. Persistent puzzle relays and branches
+// must retain their saved values.
 static bool MapOwnsMomentaryMotion( CBaseEntity *entity )
 {
 #ifdef MAPBASE
@@ -2461,7 +2464,8 @@ static bool MapOwnsMomentaryMotion( CBaseEntity *entity )
 	const char *classname = entity->GetClassname();
 	return FStrEq( classname, "func_button" ) || FStrEq( classname, "func_door_rotating" ) ||
 		FStrEq( classname, "prop_dynamic" ) || FStrEq( classname, "prop_dynamic_override" ) ||
-		FStrEq( classname, "move_rope" ) || FStrEq( classname, "keyframe_rope" );
+		FStrEq( classname, "move_rope" ) || FStrEq( classname, "keyframe_rope" ) ||
+		FStrEq( classname, "logic_relay" ) || FStrEq( classname, "logic_branch" );
 #else
 	return false;
 #endif
@@ -2673,7 +2677,11 @@ bool CHL2RPMSaveSystem::RestoreMapState( CUtlBuffer &inBuf )
 
 			bool rehung = false;
 			rec.pEnt = MatchInitialBSPEntity( mk, syms, usedBSP, ( swing || slider ) ? &door : NULL, &rehung, brushName );
-			if ( rehung || ( city && MapOwnsMomentaryMotion( rec.pEnt ) ) )
+			const bool momentary = city && MapOwnsMomentaryMotion( rec.pEnt );
+			if ( momentary && sv_rpm_save_debug.GetBool() )
+				Msg( "[hl2rpm_save] Using map controls for %s %s\n", rec.pEnt->GetClassname(),
+					STRING( rec.pEnt->GetEntityName() ) );
+			if ( rehung || momentary )
 				rec.pBlobPtr = NULL; // Keep the new map's geometry, I/O and motion data.
 		}
 

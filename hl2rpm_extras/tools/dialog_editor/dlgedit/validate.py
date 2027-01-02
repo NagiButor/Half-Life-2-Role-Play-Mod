@@ -360,7 +360,7 @@ def validate_logic(p, mapindex=None):
         if e.on == "confirm_use":
             if not e.target.strip() or not any(t.strip() for t in e.prompt.values()):
                 out.append(Problem("error", "", w, "для подтверждения «%s» укажите объект и предупреждение" % e.id))
-        if e.on == "when" and not e.conditions:
+        if e.on in ("when", "when_loaded") and not e.conditions:
             out.append(Problem("warning", "", w, "событие «%s» «когда условия верны» без условий — сработает сразу" % e.id))
     seen = set()
     for g in p.globals:

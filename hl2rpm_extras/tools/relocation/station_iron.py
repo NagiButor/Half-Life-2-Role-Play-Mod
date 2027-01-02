@@ -18,12 +18,14 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from foundry import SURFACES, PROFILES, COMPOUND_HULLS
+import issue_display
 
 REST = 'version 1\nnodes\n0 "root" -1\nend\nskeleton\ntime 0\n0 0 0 0 0 0 0\nend\n'
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 IRON, EDGE, STONE, ZINC, TIN = "oxidised", "enamel", "cutstone", "zinc", "tin"
 PLINTH, WOOD = "socle", "walnut"
-COLOUR = {"slips": (.39, .46, .54),
+COLOUR = {**{"signal_"+name: rgb for name, rgb in zip(issue_display.PANELS,issue_display.COLOUR)},
+          "slips": (.39, .46, .54),
           "booking_oak": (.16,.076,.046), "ferrule": (.48,.31,.126),
           "opal": (.97,.84,.68), "porcelain": (.83,.78,.62),
           "press_notes": (.72,.69,.58),
@@ -2419,6 +2421,8 @@ def create(folder, keys):
         elif key in ("parcel_scale", "claim_tag"):
             import west_scale
             draw = getattr(west_scale, key)
+        elif key in ("issue_screen", "issue_cradle"):
+            draw = getattr(issue_display, key)
         elif key in ("bearing_girder", "issue_plate", "issue_barrier", "issue_standard"):
             import viaduct_cast
             draw = getattr(viaduct_cast, key)

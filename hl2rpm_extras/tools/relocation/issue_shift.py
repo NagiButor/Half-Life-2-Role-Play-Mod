@@ -6,10 +6,11 @@ can intervene, go to the canteen, or exchange their own stub here.
 """
 from dlgedit.worlddata import Package, PathPoint
 from bench_scene import rest, work
-from story import (CONTROL, PORTERS, RESIDENTS, SQUARE, STUB, action, actor,
+from story import (CONTROL, PORTERS, RESIDENTS, SQUARE, STATION, STUB, action, actor,
                    carrying, duty, en, event, fire, flag, give, is_set, journal,
                    place, reputation, rpgdata, take, trust)
 from terez_bays import CALL, RELEASE, SLOT, seat_positions
+from issue_display import POLL, RETURN, SHIFT
 
 OTMAR = "c27_otmar"
 PIROSKA = "c27_piroska"
@@ -71,6 +72,14 @@ def issue_shift(p):
                            name="sq_rank_"+key,kind="sit",anim="rpm_sit_chair",
                            seat_h=16.,add_to_saves=True)
     watch(p)
+    # Each map has a view of the same monitor. The time edge can
+    # occur during travel or while a save is being restored. Reapply
+    # the schedule on entry without replaying a sale or a refusal.
+    for cell in (STATION, SQUARE):
+        for label, clock, value in (("public",HOURS,"0"), ("priority",AFTER,"1")):
+            event(p, f"ir_{cell}_{label}_clock", "when_loaded",
+                  fire(SHIFT, "SetValue", value), fire(POLL,"Trigger",delay=.05),
+                  where=cell, needs=[clock], once=False)
     place(p,SQUARE,79,"zone",(373,278,-48),name=MOUTH,size=[64,79,110],
           display_name=en("Issue window"))
     place(p,SQUARE,80,"zone",(60,316,-48),name=RAIL,size=[1042,776,175],
@@ -137,7 +146,7 @@ def issue_shift(p):
         else:
             # The returned card has one corner clipped away. Klara
             # carries it to the bench visible from the back of the line.
-            event(p,"ir_refused","when",fire("sq_issue_return","PlaySound"),flag(leaving),
+            event(p,"ir_refused","when",fire(RETURN,"Trigger"),flag(leaving),
                   where=SQUARE,needs=[*post,*ahead(i),living(who),at(who,1.42)])
         event(p,done+"_leave","when",flag(done),where=SQUARE,
               needs=[is_set(leaving),is_set(done,False),living(who),clear])
@@ -205,7 +214,8 @@ def issue_shift(p):
     event(p,"ir_in_use","use",journal("One card at a time."),
           needs=[{**action("npc_zone",target=person[0],name="sq_front_row"),
                   "or":i+1<len(people)} for i,person in enumerate(people)],**at_slot)
-    event(p,"ir_closed","use",journal("06.00 — 18.00. After hours, supplementary issue only."),
+    event(p,"ir_closed","use",fire(RETURN,"Trigger"),
+          journal("06.00 — 18.00. After hours, supplementary issue only."),
           needs=[AFTER,*open_slot,{**is_set("tr_benefit",False),"or":True},
                  action("rep",faction=CONTROL,op="<",value=1)],**at_slot)
     event(p,"ir_empty","use",journal("One sealed packet per blue meal stub."),

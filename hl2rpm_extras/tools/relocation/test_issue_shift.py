@@ -343,6 +343,84 @@ class Underpass(unittest.TestCase):
                 self.assertIn('"uaxis" "'+u+'"',part)
                 self.assertIn('"vaxis" "'+v+'"',part)
 
+    def test_signal_reads_the_local_shift_on_entry_and_at_both_edges(self):
+        from issue_display import POLL, SHIFT
+        for cell in (story.SQUARE, story.STATION):
+            self.state.map = cell
+            for hour in (5.99, 6., 17.99, 18., 23.99, 0., 6.):
+                self.state.hour = hour
+                with self.subTest(map=cell, hour=hour):
+                    active = [self.events[k] for mode in ("public","priority")
+                              if self.run_event(k := f"ir_{cell}_{mode}_clock")]
+                    e, = active
+                    self.assertEqual(e.on,"when_loaded")
+                    self.assertFalse(e.once)
+                    value = "0" if 6. <= hour < 18. else "1"
+                    self.assertEqual(e.actions, [story.fire(SHIFT,"SetValue",value),
+                                                 story.fire(POLL,"Trigger",delay=.05)])
+        self.assertFalse(self.state.items)
+        self.assertNotIn("ir_calls",self.state.flags)
+        # Rebinding UI on load may never consume an item, advance a
+        # customer's turn or replay a pulse saved in mid-transaction.
+        self.assertEqual({k for k,e in self.events.items()
+                          if k.startswith("ir_") and e.on == "when_loaded"},
+                         {f"ir_{cell}_{mode}_clock" for cell in (story.SQUARE,story.STATION)
+                          for mode in ("public","priority")})
+
+    def test_reader_only_signals_a_transaction_at_the_mechanism(self):
+        from issue_display import RETURN
+        from terez_bays import RELEASE
+        for key in ("ir_closed","ir_refused"):
+            actions = self.events[key].actions
+            self.assertIn(story.fire(RETURN,"Trigger"),actions)
+            self.assertNotIn(story.fire(RELEASE,"Trigger"),actions)
+        for key in ("ir_stamp","ir_day","ir_priority"):
+            self.assertIn(story.fire(RELEASE,"Trigger"),self.events[key].actions)
+        for key in ("ir_empty","ir_no_card","ir_in_use","ir_help","ir_permitted"):
+            actions = self.events[key].actions
+            self.assertNotIn(story.fire(RETURN,"Trigger"),actions)
+            self.assertNotIn(story.fire(RELEASE,"Trigger"),actions)
+
+    def test_arrivals_and_street_see_one_register_in_the_same_place(self):
+        from architecture import District, out
+        from forecourt import STEP
+        from foundry import path
+        from issue_display import CENTRE, POLL, RESET, RETURN, SIGNAL, SHIFT, install, pulse, skin
+        x, y, z = CENTRE
+        for dy in (0, -1152-STEP):
+            m = District()
+            install(m,dy,distant=bool(dy))
+            face, = [e for e in m.entities if path("issue_screen") in e]
+            self.assertIn(f'"origin" "{x} {y+dy} {z}"',face)
+            self.assertIn('"targetname" "'+SIGNAL+'"',face)
+            self.assertIn('"solid" "0"',face)
+            self.assertIn('"classname" "prop_dynamic_override"',face)
+            for name in (SHIFT, POLL, RESET, RETURN):
+                self.assertEqual(sum('"targetname" "'+name+'"' in e for e in m.entities),
+                                 int(name in (SHIFT, POLL) or dy == 0))
+        for code in ("packet","reject"):
+            self.assertEqual(pulse(code),[out("OnTrigger",POLL,"Disable"),
+                                          out("OnTrigger",RESET,"CancelPending"),
+                                          out("OnTrigger",SIGNAL,"Skin",skin(code)),
+                                          out("OnTrigger",RESET,"Trigger",delay=.04)])
+
+    def test_ration_skins_match_the_studio_order_and_pack_only_with_the_face(self):
+        from foundry import PREFIX, files
+        from issue_display import PANELS, skin
+        from issue_raster import PROMPT, texturegroup
+        self.assertEqual(PROMPT,{"packet":"TAKE PACK", "reject":"TAKE CARD"})
+        models = set(files(["issue_screen"]))
+        bracket = set(files(["issue_cradle"]))
+        self.assertEqual(PANELS, ("public","priority","packet","reject"))
+        for code in PANELS:
+            base = PREFIX+"signal_"+code
+            row = texturegroup().splitlines()[2+int(skin(code))]
+            self.assertEqual(row.strip(),'{ "'+Path(base).name+'" }')
+            for suffix in (".vmt",".vtf"):
+                entry = "materials/"+base+suffix
+                self.assertIn(entry,models)
+                self.assertNotIn(entry,bracket)
+
     def test_dispenser_is_a_labelled_control_not_a_readable_document(self):
         from architecture import District
         from terez_bays import SLOT, issue
@@ -350,8 +428,24 @@ class Underpass(unittest.TestCase):
         issue(m,-42)
         panel, = [entity for entity in m.entities if '"targetname" "'+SLOT+'"' in entity]
         self.assertIn('"classname" "func_button"',panel)
-        self.assertIn('"responsecontext" "rpm_control:Ration dispenser"',panel)
+        self.assertIn('"ResponseContext" "rpm_control:Ration dispenser,',panel)
         self.assertNotIn("rpm_document:",panel)
+
+    def test_transient_outputs_do_not_survive_a_rebuilt_dispenser(self):
+        import re
+        from architecture import District, MOMENTARY
+        from issue_display import POLL, RESET, RETURN, SHIFT, SIGNAL, install
+        from terez_bays import HAND, SLIDE, RELEASE, SLOT, issue
+        m = District()
+        issue(m,-42)
+        install(m)
+        entities = [dict(re.findall(r'"([^"]+)" "([^"]*)"',e)) for e in m.entities]
+        controls = {e["targetname"] for e in entities
+                    if MOMENTARY in e.get("ResponseContext","").split(",")}
+        self.assertEqual(controls,{HAND, SLIDE, RELEASE, SLOT, SIGNAL, POLL, RESET, RETURN, SHIFT})
+        # The irreversible debit, gift and delivery live in RPG state.
+        self.assertFalse(any(e.get("classname") == "logic_auto" and
+                             MOMENTARY in e.get("ResponseContext","") for e in entities))
 
     def test_crown_and_bay_dimensions(self):
         self.assertEqual(2*HALF_SPAN,SPRING[1]-SPRING[0])
