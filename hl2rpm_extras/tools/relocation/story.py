@@ -752,7 +752,13 @@ def evening_mail(p):
 def escape_conditions():
     # Old saves may have both sq_alarm and ls_confirm. The patrol has
     # already taken the name in that case. Nobody can undo that visit.
-    return [is_set("sq_listed"), is_set("sq_alarm"), is_set("ls_confirm", False), is_set("ls_lost", False)]
+    return [is_set("sq_listed"), {**is_set("sq_alarm"), "or": True}, is_set("sq_wire_alarm"),
+            is_set("ls_confirm", False), is_set("ls_lost", False)]
+
+
+def inspection_conditions():
+    return [is_set("sq_listed"), is_set("sq_alarm", False), is_set("sq_wire_alarm", False),
+            is_set("ls_clear", False)]
 
 
 def loose_page(p, in_hand):
@@ -871,6 +877,9 @@ def newsagent(p):
                    choice("Did Malin get there?", 35,
                           needs=[*escape_conditions(), is_set("ls_gone"), is_set("ls_safe", False)]),
                    choice("Will this satisfy the foreman?", 28, needs=[carrying(RECEIPT)]),
+                   choice("Both phones under the bell are dead. How do parcels get through?", 30,
+                          needs=[is_set("sq_wires_seen"), is_set("sq_ring", False), is_set("sq_patched", False),
+                                 {**is_set("ws_phone", False), "or": True}, is_set("ls_signal")]),
                    choice("What kind of messages?", 20), room(), phone(), barter, choice("Goodbye.")),
               line(10, "Mira? She made it? [short pause] Oh, thank God. I owe you. Come round the side later, there's room on the floor.",
                    choice("She told me about the sock.", 14, needs=[is_set("ws_mira_sock")]),
@@ -1072,7 +1081,7 @@ def house(p):
                           action("alive",target=METER)]),
                    choice("Where do I sleep again?", 10, needs=[is_set("ls_key")]),
                    choice("Who's up on the landing?", 21,
-                          needs=[is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_clear", False)]),
+                          needs=inspection_conditions()),
                    choice("What did the patrol want?", 23, needs=[is_set("ls_confirm")]),
                    choice("Did you see Malin leave?", 24, needs=escape_conditions()),
                    choice("Does Malin live here?", 20, needs=[is_set("sq_found"), is_set("sq_listed", False)]),
@@ -1204,6 +1213,7 @@ def party_line(p):
     available = [is_set("ws_through"), is_set("ls_signal", False),
                  is_set("sq_listed", False), is_set("ls_resolved", False),
                  is_set("ls_lost", False), is_set("lg_answered", False)]
+    exchange_line(p, available)
     event(p, "lg_ringing", "zone_enter", flag("lg_rang"), fire("lg_bell", "PlaySound"),
           journal("[Telephone rings twice]"), where=LUGGAGE, target="lg_exchange",
           needs=available, once=False)
@@ -1219,6 +1229,53 @@ def party_line(p):
     # Do not leave the hook bare if a transition interrupts the sound.
     event(p, "lg_hook", "map_enter", fire("lg_handset", "Enable"),
           where=LUGGAGE, needs=[is_set("lg_answered")], once=False)
+
+
+def exchange_line(p, available):
+    """A maintenance pair on the same circuit as the luggage office."""
+    from luggage import LINE_WORDS
+    from wire_court import JACK, LEVER, PHONE
+
+    test = dict(where=SQUARE, target=JACK)
+    call = dict(where=SQUARE, target=PHONE)
+    open_pair = [is_set("sq_patched", False)]
+    connected = is_set("sq_patched")
+    hint = is_set("sq_ring")
+    repair = action("skill", name="repair", op=">=", value=30)
+    trace = action("stat", name="int", op=">=", value=6)
+    event(p, "sq_cut_pair", "use", flag("sq_wires_seen"),
+          journal("The dial is dead. One wire still runs to the switch between the phones."),
+          needs=open_pair, once=False, **call)
+    event(p, "sq_test_leads", "use", flag("sq_wires_seen"),
+          journal("Two wires still tick. Repair 30, Intelligence 6, or learn the signal for parcels."),
+          needs=[*open_pair, is_set("sq_ring", False), {**repair, "op": "<"}, {**trace, "op": "<"}],
+          once=False, **test)
+    # In the server a press evaluates events in order. Ring only after the
+    # bridge has closed. Re-testing a connected circuit cannot restart a call.
+    event(p, "sq_patch", "use", flag("sq_patched"), fire(LEVER, "SetAnimation", "Down"),
+          fire("sq_pair_click", "PlaySound", delay=.31),
+          journal("The clock pair fits the right-hand set."),
+          needs=[*open_pair, {**hint, "or": True}, {**repair, "or": True}, trace], **test)
+    event(p, "sq_test_ring", "use", fire("sq_pair_bell", "PlaySound", delay=.4),
+          needs=[connected, *available], **test)
+    event(p, "sq_test_receive", "use", flag("lg_answered"), flag("sq_pair_heard"),
+          fire("sq_pair_bell", "StopSound"), fire("sq_pair_bell", "StopSound", delay=.46),
+          fire("sq_hook", "Disable"),
+          fire("sq_pair_line", "PlaySound"),
+          *(fire(f"sq_pair_word{i}", "Display", delay=t) for i,(t,_,_) in enumerate(LINE_WORDS)),
+          fire("sq_hook", "Enable", delay=8.15), needs=[connected, *available], **call)
+
+    # Calling the address in the surrendered book buys time for one household.
+    # Lev can still warn the other addresses. Do not set the district alarm,
+    # restore confiscated medicine or undo a patrol's completed inspection.
+    event(p, "sq_call_malin", "confirm_use", flag("sq_wire_alarm"),
+          fire("sq_hook", "Disable"), fire("sq_hook", "Enable", delay=3.4),
+          journal("You tell her about the book. Two taps on the mouthpiece. She hangs up."),
+          prompt="Call Stair C and warn Malin that Civil Protection has her address?",
+          needs=[connected, is_set("ls_signal"), *inspection_conditions(),
+                 is_set("ls_lost", False), is_set("ls_confirm", False)], **call)
+    event(p, "sq_test_hook", "map_enter", fire("sq_hook", "Enable"), fire(LEVER, "SetAnimation", "idleDown"),
+          where=SQUARE, needs=[connected], once=False)
 
 
 def two_knocks(p):
@@ -1254,7 +1311,10 @@ def two_knocks(p):
           model="models/props_c17/paper01.mdl", conditions=escape_conditions())
     event(p, "ls_evacuated", "use", journal("An envelope is wedged in the door.  L. called. Gone to my brother's."),
           flag("ls_resolved"), flag("ls_gone"), where=LANDING, target="ls_call",
-          needs=escape_conditions())
+          needs=[*escape_conditions(), is_set("sq_wire_alarm", False)])
+    event(p, "ls_wire_evacuated", "use", journal("A note in the jamb.  Heard you. Took the laundry stairs. Going to my brother's."),
+          flag("ls_resolved"), flag("ls_gone"), where=LANDING, target="ls_call",
+          needs=[*escape_conditions(), is_set("sq_wire_alarm")])
     event(p, "ls_outcome", "when", flag("ls_resolved"), needs=[is_set("ls_clear")])
     event(p, "ls_quiet", "kill", flag("ls_clear"), flag("ls_resolved"), target=CONSTABLE)
     event(p, "ls_end", "kill", flag("ls_resolved"), flag("ls_lost"), target=MALIN)
@@ -1263,11 +1323,9 @@ def two_knocks(p):
 
 
 def inspection(p):
-    # The book was handed in intact. Warning Lev before returning to
-    # Canal Nine makes the difference between a visit and an empty room.
+    # The patrol only finds an occupied address if neither warning got through.
     actor(p, CONSTABLE, "Civil Protection", CONTROL, "police",
-          [(LANDING, 14, (676, -90, 164), 178,
-            [is_set("sq_listed"), is_set("sq_alarm", False), is_set("ls_clear", False)])],
+          [(LANDING, 14, (676, -90, 164), 178, inspection_conditions())],
           [duty("ls_search", "Check the address", yaw=178)], [
               line(0, "You. Hold it. Confirm the occupant of this room.",
                    choice("[Speech 30] She moved to the yard. Check the shift roll.", 10,

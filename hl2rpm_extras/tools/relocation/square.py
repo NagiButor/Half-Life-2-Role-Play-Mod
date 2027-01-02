@@ -490,12 +490,16 @@ def service_doors(m):
 def streets(m):
     from daylight import LOT, house
     import tram_hotel
+    import wire_court
     # Different frontage depths reveal the broken alignment of the old
     # street against the concrete bridge. The ground-floor arcade runs
     # towards the canal, between the ministry and the boarding house.
     for (x, y), face, family, bays, floors, door, width, depth, balconies, flues in PLOTS:
         shop = (x, y) == (-878, -1712)
         facade = Elevation(m, (x, y, WALK), face)
+        if (x,y) == wire_court.LOT:
+            wire_court.exchange(facade)
+            continue
         if (x,y) == tram_hotel.LOT:
             tram_hotel.hotel(facade)
             continue
@@ -511,12 +515,7 @@ def streets(m):
         if shop:
             chemist_front(facade)
 
-    # The side flights expose both formerly blind party walls. The
-    # newer renders stop at the corner. Its ground-floor bill site
-    # predates the compulsory transfers posted at the public entrance.
-    east = Elevation(m, (-1554, 772, WALK), "east")
-    east.stair_return(168, 4, "office", southern=True, blind=True)
-    m.entity("infodecal", (-1553, 855, WALK+81), texture="decals/decal_posters001a")
+    # The opposite side flight exposes the party wall at the end of the row.
     west = Elevation(m, (1688, 984, WALK), "west")
     west.stair_return(328, 4, "limestone", southern=True, bays=2)
 

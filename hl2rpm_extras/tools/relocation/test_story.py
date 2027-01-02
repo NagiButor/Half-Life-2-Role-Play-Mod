@@ -1118,6 +1118,142 @@ class Transfer(CampaignCase):
         self.assertTrue(self.fire("lg_receive"))
         self.assertTrue(self.fire("ls_lead_lg_answered"))
 
+    def connect_square_phone(self):
+        self.s.map = west.SQUARE
+        self.s.flags.add("ws_through")
+        self.s.stats["int"] = 5
+        self.s.skills["repair"] = 30
+        self.assertFalse(self.fire("sq_test_receive"))
+        self.assertTrue(self.fire("sq_patch"))
+
+    def test_dead_phone_allows_asking_about_the_signal(self):
+        self.s.map = west.SQUARE
+        self.s.flags.add("ws_through")
+        self.s.stats["int"] = 4
+        self.s.skills["repair"] = 14
+        self.assertNotIn(30, [o.next for o in self.replies(west.LEV, 0)])
+        self.assertTrue(self.fire("sq_cut_pair"))
+        self.assertEqual(self.choose(west.LEV, 0, 30), 30)
+        self.assertFalse(self.fire("sq_test_leads"))
+        self.assertTrue(self.fire("sq_patch"))
+        self.assertTrue(self.fire("sq_test_ring"))
+        self.assertTrue(self.fire("sq_test_receive"))
+        self.assertNotIn(30, [o.next for o in self.replies(west.LEV, 0)])
+
+    def test_lever_is_restored_without_a_second_click_or_call(self):
+        from wire_court import LEVER
+        stages = [(a.get("target"), a.get("value")) for a in self.events["sq_patch"].actions]
+        self.assertIn((LEVER, "Down"), stages)
+        self.assertIn(("sq_pair_click", ""), stages)
+        self.connect_square_phone()
+        self.assertTrue(self.fire("sq_test_hook"))
+        restore = [a for a in self.events["sq_test_hook"].actions if a.get("target") == LEVER]
+        self.assertEqual([a["value"] for a in restore], ["idleDown"])
+        self.assertNotIn("sq_pair_click", [a.get("target") for a in self.events["sq_test_hook"].actions])
+
+    def test_cut_wires_can_be_traced_three_ways(self):
+        self.s.map = west.SQUARE
+        self.s.stats["int"] = 5
+        self.s.skills["repair"] = 29
+        self.assertTrue(self.fire("sq_cut_pair"))
+        self.assertTrue(self.fire("sq_test_leads"))
+        self.assertFalse(self.fire("sq_patch"))
+        for route in ("int", "repair", "hint"):
+            with self.subTest(route=route):
+                self.s.stats["int"] = 5 + int(route == "int")
+                self.s.skills["repair"] = 29 + int(route == "repair")
+                if route == "hint":
+                    self.s.flags.add("sq_ring")
+                self.assertFalse(self.fire("sq_test_leads"))
+                self.assertTrue(self.fire("sq_patch"))
+                self.assertFalse(self.fire("sq_cut_pair"))
+                self.assertFalse(self.fire("sq_patch"))
+                self.assertFalse(self.fire("sq_test_ring"))
+                self.assertFalse(self.fire("sq_test_receive"))
+                self.s.flags.remove("sq_patched")
+                self.s.events.remove("sq_patch")
+
+    def test_first_receiver_on_either_side_owns_the_only_call(self):
+        self.connect_square_phone()
+        self.assertTrue(self.fire("sq_test_ring"))
+        self.assertFalse(self.fire("sq_test_ring"))
+        self.assertNotIn("ls_signal", self.s.flags)
+        self.assertTrue(self.fire("sq_test_receive"))
+        self.assertTrue({"lg_answered", "sq_pair_heard"} <= self.s.flags)
+        self.s.map = west.LUGGAGE
+        self.s.flags.add("lg_rang")
+        self.assertFalse(self.fire("lg_ringing"))
+        self.assertFalse(self.fire("lg_receive"))
+        self.assertTrue(self.fire("ls_lead_lg_answered"))
+        self.assertEqual(self.s.quests[west.LOOP], ["active", 0])
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("sq_test_hook"))
+        self.assertFalse(self.fire("sq_test_receive"))
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_reply"))
+
+    def test_call_taken_in_sorting_office_never_repeats_outside(self):
+        self.connect_square_phone()
+        self.s.map = west.LUGGAGE
+        self.assertTrue(self.fire("lg_ringing"))
+        self.assertTrue(self.fire("lg_receive"))
+        self.s.map = west.SQUARE
+        self.assertFalse(self.fire("sq_test_ring"))
+        self.assertFalse(self.fire("sq_test_receive"))
+        self.assertNotIn("sq_pair_heard", self.s.flags)
+
+    def test_warning_is_personal_and_requires_an_answer(self):
+        self.deliver_book()
+        self.s.map = west.SQUARE
+        self.assertTrue(self.fire("sq_stand_closed"))
+        self.assertFalse(self.fire("sq_call_malin", confirmed=True))
+        self.connect_square_phone()
+        self.assertFalse(self.fire("sq_test_ring"))
+        self.assertFalse(self.fire("sq_call_malin"))
+        self.assertNotIn("sq_wire_alarm", self.s.flags)
+        self.assertTrue(self.fire("sq_call_malin", confirmed=True))
+        self.assertFalse(self.fire("sq_call_malin", confirmed=True))
+        self.assertNotIn("sq_alarm", self.s.flags)
+        self.s.map = west.CHEMIST
+        self.assertFalse(self.fire("rx_hide"))
+        self.assertTrue(self.fire("rx_search"))
+        self.s.map = west.LANDING
+        self.assertIn("ls_letter", self.landing_at_door())
+        self.assertFalse({west.MALIN, west.CONSTABLE} & self.landing_at_door())
+        self.assertNotIn(21, [o.next for o in self.replies(west.OSKAR, 0)])
+        self.assertIn(24, [o.next for o in self.replies(west.OSKAR, 0)])
+        self.assertFalse(self.fire("ls_evacuated"))
+        self.assertTrue(self.fire("ls_wire_evacuated"))
+        self.assertTrue({"ls_gone", "ls_resolved"} <= self.s.flags)
+
+    def test_newsstand_can_warn_the_rest_after_a_private_call(self):
+        self.deliver_book()
+        self.connect_square_phone()
+        self.assertTrue(self.fire("sq_call_malin", confirmed=True))
+        self.choose(west.LEV, 0, 25)
+        self.s.map = west.CHEMIST
+        self.assertTrue(self.fire("rx_hide"))
+        self.assertFalse(self.fire("rx_search"))
+        self.s.map = west.LANDING
+        self.assertFalse(self.fire("ls_evacuated"))
+        self.assertTrue(self.fire("ls_wire_evacuated"))
+        self.s.map = west.SQUARE
+        self.choose(west.LEV, 0, 35)
+        self.assertIn("ls_safe", self.s.flags)
+
+    def test_switch_does_not_undo_a_death_or_completed_patrol(self):
+        self.deliver_book()
+        self.connect_square_phone()
+        for flag in ("ls_lost", "ls_confirm", "ls_clear", "sq_alarm"):
+            self.s.flags.add(flag)
+            self.assertFalse(self.fire("sq_call_malin", confirmed=True), flag)
+            self.s.flags.remove(flag)
+        self.s.map = west.LANDING
+        self.assertTrue(self.fire("ls_end"))
+        self.s.flags.add("sq_wire_alarm")
+        self.assertFalse(self.fire("ls_wire_evacuated"))
+        self.assertNotIn("ls_letter", self.landing_at_door())
+
     def test_pickup_subtitles_and_bell_match_the_phone(self):
         import cast
         from luggage import LINE_WORDS, left_luggage

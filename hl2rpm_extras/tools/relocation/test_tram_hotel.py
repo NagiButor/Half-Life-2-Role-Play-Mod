@@ -81,7 +81,7 @@ class Hotel(unittest.TestCase):
     def test_lock_is_seated_at_the_meeting_stiles(self):
         clamp,=mounts(self.scene,"models/props_combine/combine_lock01.mdl")
         x,y=hotel.LOT
-        self.assertEqual(clamp,(x+5,y+hotel.CENTRE,WALK+57,270))
+        self.assertEqual(clamp,(x+7,y+hotel.CENTRE,WALK+57,270))
         lock,=[p for p in self.scene.entities if "combine_lock01.mdl" in p]
         self.assertIn('"lightingorigin" "hotel_lock"',lock)
         self.assertIn((x,y+352,WALK+5,x+5,y+416,WALK+113),self.scene._boxes)

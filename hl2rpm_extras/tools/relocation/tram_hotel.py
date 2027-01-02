@@ -71,7 +71,7 @@ def street(e):
     # canopy begins 49 units away from the last pier.
     for lo,hi in ((0,28),(112,140),(228,244),(314,334),(434,455),(532,548),(641,DIVIDE)):
         b(lo,hi,0,15,0,26,RUBBLE)
-        b(lo,hi,0,12,26,109,ASHLAR)
+        b(lo,hi,0,12,26,109,e.dado(26,109))
         b(lo,hi,0,14,109,139,STONE)
     b(334,434,0,22,0,5,GRANITE)
     # The paired doors predate the street closures. Use the centre
@@ -80,16 +80,14 @@ def street(e):
                  fit=(254,444),period=(512,512))
     b(352,416,0,5,5,113,e.front(leaf,IRON))
     for lo,hi in ((334,352),(416,434)):
-        b(lo,hi,0,9,5,113,ASHLAR)
+        b(lo,hi,0,9,5,113,e.dado(5,113))
         b(lo+3,hi-3,9,11,12,102,RUBBLE)
     b(334,434,0,6,113,139,e.front(fit(pane+"d"),IRON))
     b(334,434,6,14,113,117,STEEL)
-    # The lock straddles the meeting stiles, its bar sunk into the
-    # doors, as on the entrance stock around Station Plaza.
-    # Sample the portico outside the lock. Its model origin is
-    # recessed into the timber and cannot provide a valid light sample.
+    # Keep the upper plate and lens outside the meeting stiles. Only
+    # the rear bracket penetrates the door. Sample the portico.
     m.entity("info_lighting",e.p(384,46,64),targetname="hotel_lock")
-    m.prop("props_combine/combine_lock01",e.p(384,5,57),270,solid=0,
+    m.prop("props_combine/combine_lock01",e.p(384,7,57),270,solid=0,
            lightingorigin="hotel_lock",fademindist=785,fademaxdist=1069)
     # A single official sheet was pasted across the old booking pane.
     # Put it on the pane, clear of the transom and frame.
@@ -148,12 +146,12 @@ def hotel(e, *, distant=False):
         b(u-31,u+31,5,12,629,634,ASHLAR)
         b(u-31,u+31,5,12,591,596,ASHLAR)
     cast(e,"shutters",839,5,436,"hotel_yard")
-    b(0,13,5,12,160,430,ASHLAR,24)
-    b(0,13,5,12,442,CROWN,ASHLAR,24)
+    b(0,13,5,12,160,430,STONE,24)
+    b(0,13,5,12,442,CROWN,STONE,24)
     for u,v in ((646,662),(1009,WIDTH)):
-        b(u,v,5,13,284,430,ASHLAR,24)
-        b(u,v,5,13,442,574,ASHLAR,24)
-    b(646,DIVIDE,0,13,156,276,ASHLAR,24)
+        b(u,v,5,13,284,430,STONE,24)
+        b(u,v,5,13,442,574,STONE,24)
+    b(646,DIVIDE,0,13,156,276,STONE,24)
     b(646,WIDTH,5,13,276,284,STONE)
     m.entity("info_lighting",e.p(851,72,465),targetname="hotel_yard")
     # The roof was repaired in two campaigns. A blind party wall and

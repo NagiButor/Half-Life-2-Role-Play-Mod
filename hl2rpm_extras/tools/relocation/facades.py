@@ -53,6 +53,21 @@ class Elevation:
         fn = self.m.structural if world else self.m.trim
         fn(tuple(map(min, *edge)), tuple(map(max, *edge)), mat, lm)
 
+    def dado(self, bottom, top):
+        """Place the cut stone course relative to the sill, also on returns.
+
+        The 512-square sheet has a moulding near row 300 and a black
+        weathered toe. A repeating world projection puts the toe halfway
+        up a pier wherever the pavement drops below Z=0. Leave the last
+        84 texels to the separate rubble base. The UVs in the horizontal
+        plane stay at the same scale as neighbouring masonry.
+        """
+        if not 0 < top-bottom <= 128:
+            raise ValueError("use unbanded stone above a single storey")
+        scale = max(.25, (top-bottom)/416)
+        offset = (428+(self.xyz[2]+bottom)/scale) % 512
+        return sides(Surface(ASHLAR, v=scale, sy=offset), top=STONE, bottom=STONE)
+
     def sign(self, name, u, v, z, width, height, d=3):
         enamel(self.m, name, self.p(u, v, z), self.face, width, height, thickness=d)
 
