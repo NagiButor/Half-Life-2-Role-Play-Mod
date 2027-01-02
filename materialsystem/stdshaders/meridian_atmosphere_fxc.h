@@ -48,14 +48,9 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 	float fog = ( 1.0f - exp2( -tauTotal * 1.44269504f ) ) * g_vecFogColor.a;
 	if ( bSkybox )
 		fog = min( fog, lerp( 0.58f, 0.90f, saturate( g_vecFog.x * 1.35f ) ) * g_vecFogColor.a );
-	// Skip sub-0.4-LSB FP16 ROP blend RMW on immediate foreground pixels
-#if MERIDIAN_SURFACE_AIR
-	// A clear line of sight must not discard the underlying surface.
-	if ( fog < 0.0015f )
-		return result;
-#else
-	clip( fog - 0.0015f );
-#endif
+	// A covered ray can cross the map's fog plane even when the weather
+	// contribution is zero. Skip the sky lookup, not the authored layer.
+	[branch] if ( fog >= 0.0015f )
 	{
 		float dirGate = smoothstep( 700.0f, 2800.0f, dist );
 
@@ -133,6 +128,11 @@ float4 MeridianAtmosphere( float3 rd, float dist, float pointHeight, bool bSkybo
 		result.rgb = fogColor * fog;
 		result.a = 1.0f - fog;
 	}
-	return noRangeFog ? result : MeridianBlendFog( result, dist, bSkybox );
+	result = noRangeFog ? result : MeridianBlendFog( result, dist, bSkybox );
+#if !MERIDIAN_SURFACE_AIR
+	// Discard only in the fullscreen pass, after both contributions.
+	clip( 0.9985f - result.a );
+#endif
+	return result;
 }
 #endif

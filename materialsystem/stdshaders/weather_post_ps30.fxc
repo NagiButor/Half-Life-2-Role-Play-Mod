@@ -137,9 +137,15 @@ float4 main( const PS_INPUT In ) : COLOR
 
 	float3 toPoint = In.vecWorldRay * depth;
 	float dist = length( toPoint );
-	// Early-out BEFORE reading 16.6 MB sNormals on close foreground pixels where both height fog and aerial haze are 0!
-	if ( g_vecFlags.x <= 0.5f || ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
+	// Keep the depth-only rejection for clear foreground pixels. Some
+	// maps start their range fog inside the weather near ramp. Do not
+	// assume the world and a scaled sky camera use the same near plane.
+	if ( g_vecFlags.x <= 0.5f )
+		clip( -1.0f );
+	const float2 authored = saturate( dist * g_MapSpans.yw - g_MapSpans.xz );
+	if ( ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
 		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
+		&& dot( authored * authored, g_MapMix.xy ) < 0.0015f )
 		clip( -1.0f );
 
 	float3 rd = toPoint / max( dist, 1e-3f );

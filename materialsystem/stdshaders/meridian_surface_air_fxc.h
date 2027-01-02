@@ -47,7 +47,8 @@ float4 MeridianSurfaceLayer( float3 origin, float3 pos )
 	float dist = length( toPoint );
 	[branch] if ( ( g_vecFog.x <= 0.001f && dist <= g_vecAerialParams.z )
 		|| ( g_vecFog.x <= 0.20f && dist <= min( 80.0f, g_vecAerialParams.z ) ) )
-		return float4( 0, 0, 0, 1 );
+		return g_AirView.y > 0.5f ? float4( 0, 0, 0, 1 ) :
+			MeridianBlendFog( float4( 0, 0, 0, 1 ), dist, sky );
 	float mask = 1.0f;
 	[branch] if ( !sky && g_vecAerialCtrl.x < 0.565f )
 	{
