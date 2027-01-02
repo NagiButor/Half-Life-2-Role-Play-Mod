@@ -162,12 +162,6 @@ float4 main( const PS_INPUT In ) : COLOR
 	const float coverage = 1.0f;
 #endif
 #endif
-	const float flAlpha = tex.a;
-	// the dirt on the glass: a part of the stock opacity; the frames painted into the texture
-	// (opaque) stay what they are
-	const float flFrame = smoothstep( g_vecGlass2.y - 0.15f, g_vecGlass2.y, flAlpha );
-	float flDirt = saturate( lerp( flAlpha * g_vecGlass.w, flAlpha, flFrame ) );
-
 	const float3 V = normalize( g_vecEye - In.vWorldPos );
 	float3 N = normalize( In.vWorldNormal_Depth.xyz );
 	// (a pane is seen from both sides)
@@ -238,6 +232,12 @@ float4 main( const PS_INPUT In ) : COLOR
 		* flGlintF * saturate( flSunN ) * flSun * g_vecGlass2.x * mask;
 	const float3 vecReflect = vecEnv * ( flFresnel * g_vecGlass.z ) + g_PanevecLightColor.rgb * flGlint;
 
+	const float flAlpha = tex.a;
+	// The coating and painted frame determine opacity independently
+	// of the irradiance from lamps or direct sun on the pane.
+	const float flFrame = smoothstep( g_vecGlass2.y - 0.15f, g_vecGlass2.y, flAlpha );
+	const float flDirt = saturate( lerp( flAlpha * g_vecGlass.w, flAlpha, flFrame ) );
+
 	// the dirt & frames: thin dirt is lightly backlit through glass, opaque painted frames are strictly front-lit!
 	float3 vecAround = lerp( vecRoom, ( g_PanevecSkyZenith.rgb + g_PanevecSkyHorizon.rgb + g_vecGround.rgb ) * 0.333f, flOpen );
 	float flDirtSunN = lerp( abs( flSunN ) * 0.65f, saturate( flSunN ), flFrame );
@@ -253,9 +253,12 @@ float4 main( const PS_INPUT In ) : COLOR
 		const float intensity = max( bake.r, max( bake.g, bake.b ) );
 		const float shelter = ( 1.0f - flOpen ) * smoothstep( 0.012f, 0.105f, intensity );
 		const float roomLamp = saturate( ( intensity - 0.10f ) * 2.0f );
-		vecAround = lerp( vecAround, bake * lerp( g_vecGlass2.z, 1.0f, roomLamp ), shelter );
+		// The lightmap stores irradiance on a wall. Keep colour and low light
+		// from the room, but roll off the concentrated daylight peaks
+		// on the thin deposit. Opaque mullions still use the full atlas.
+		const float scatter = rcp( 1.0f + ( 1.0f - flFrame ) * max( intensity - 0.16f, 0.0f ) * 2.0f );
+		vecAround = lerp( vecAround, bake * ( scatter * lerp( g_vecGlass2.z, 1.0f, roomLamp ) ), shelter );
 		flDirtSunN *= 1.0f - shelter;
-		flDirt = lerp( flDirt, flAlpha, shelter * saturate( 2.0f * g_vecGlass.w ) );
 	}
 	const float3 vecDirt = tex.rgb * ( g_PanevecLightColor.rgb * ( flDirtSunN * flSun ) + vecAround );
 

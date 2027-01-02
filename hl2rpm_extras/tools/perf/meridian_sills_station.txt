@@ -1,0 +1,25 @@
+# c27_station. Unmodified 960m profile, 1920 x 1080, FOV 90, wait at least 1.4 s per step.
+|sv_cheats 1;cl_drawhud 0;cl_rpm_subtitles 0;cl_rpm_markers 0;cl_rpm_fps 0;cl_weather_debug 0;cl_showfps 0;r_drawviewmodel 0;fov_desired 90;mat_vsync 0;fps_max 144;jpeg_quality 98;sv_weather_auto 0;sv_timecycle_set_speed 0;rpm_char_open close
+|r_weather_cloud_wind_scale 0;cl_weather_cloud_phase 0 0 0;r_deferred_baked_lighting 1;r_deferred_aa;r_deferred_taau;r_hl2rpm_renderscale;r_deferred_ssao;r_deferred_glass_debug 0;r_deferred_material_info glasswindow008d
+|sv_weather clear 0;sv_timecycle_set_time 8.55;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_clearA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_clearB
+|sv_weather clear 0;sv_timecycle_set_time 12.4;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_dayA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_dayB
+|sv_weather rain 0;sv_timecycle_set_time 14.2;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_wetA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_wetB
+|sv_weather fog 0;sv_timecycle_set_time 16.3;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_fogA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_fogB
+|sv_weather clear 0;sv_timecycle_set_time 22.4;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_nightA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_nightB
+|sv_weather clear 0;sv_timecycle_set_time 8.55;setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;cl_weather_state;getpos;echo SILL_returnA
+shot|setpos 0 -831 2;setang 0 -90 0;getpos;echo SILL_returnB
+|setpos 0 -1069 2;setang 6 -90 0;getpos
+shot|setpos 0 -1069 2;setang 6 -90 0;r_deferred_glass_debug 1;getpos;echo SILL_view1
+shot|setpos 0 -1069 2;setang 6 -90 0;r_deferred_glass_debug 2;getpos;echo SILL_view2
+shot|setpos 0 -1069 2;setang 6 -90 0;r_deferred_glass_debug 0;getpos;echo SILL_view0

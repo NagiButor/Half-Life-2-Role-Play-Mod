@@ -66,7 +66,9 @@ float SkyVisibility( float3 worldPos, float3 normal, float3 bentNormal )
 {
 	// Sample on the air side of the wall. Use a consistent direction across
 	// bevels: bending the lookup back through a sloped soffit exposes its top.
-	const float flHorizBias = max( 8.0f, g_vecRainMap.z * 2.0f );
+	// Keep the near sample on the outward side of the surface,
+	// close enough to stay underneath a shallow drip edge.
+	const float flHorizBias = max( 4.0f, g_vecRainMap.z ) * ( normal.z < 0.7f ? 0.55f : 2.0f );
 	const float2 rawBiasXY = ( normal.z < 0.7f ) ? normal.xy : ( bentNormal.xy * 1.8f );
 	const float rawBiasLen = length( rawBiasXY );
 	const float2 pushXY = ( rawBiasLen > 0.05f ) ? ( rawBiasXY / max( rawBiasLen, 1.0f ) * flHorizBias ) : float2( 0.0f, 0.0f );

@@ -107,6 +107,19 @@ Meridian can identify a separate pane on a studio model using the glass surface 
 
 The combined global light and the separate mirror pass use the same sky visibility for reflections. The VRAD enclosure estimate still limits diffuse skylight under cover. To check both paths at West Station, run the `meridian_atelier.txt` tour on `c27_square` with the 960m profile at 1920×1080, FOV 90. Run `meridian_atelier.py` on the resulting directory. It reads the probe switches and compares the three panes against one another across passes, a mask control, the sky and the adjacent rail. Inspect the rain and evening shots for changes in the surroundings.
 
+### Translucent windows and shallow ledges
+
+On a lightmapped `DEFERRED_GLASS` surface the texture alpha and `$glass_dirt` control coverage. Baked light illuminates the coating. The contribution rolls off at high irradiance to keep the view through the pane legible near bright lamps. Painted frames retain full lightmap response. On vertical masonry the nearest sky visibility lookup stays just over half an atlas texel outside the wall. A wider bias can move this lookup past a projecting sill, lighting a stripe even in rain. Upward-facing surfaces retain the wider footprint.
+
+Use the tours in `hl2rpm_extras/tools/perf` to compare two shader builds against the same BSP. Load the hall with the outer doors shut or the telephone court in the square. At 1920×1080, FOV 90, start each tour with a clean screenshot directory, console logging and the `meridian_960m` profile. Run `meridian_sills_station.txt` or `meridian_sills_square.txt` with at least 1.4 seconds per step. Keep the log, the 15 JPEGs and the corresponding map together.
+
+```console
+python meridian_sills.py station before/hl2rpm after/hl2rpm
+python meridian_sills.py square before/hl2rpm after/hl2rpm
+```
+
+For runs that mount one shared BSP from a search path, pass its path with `--bsp`. The comparison checks pose, weather, shader path and map identity. It measures contrast behind the left sidelight, brightness along the stone course below the barred window and a solid region nearby. Inspect both viewpoints in motion as well. The short stationary timings in the report do not measure traversal performance.
+
 ### Global Material Override Tables (`scripts/`)
 - **`scripts/hl2rpm_pbr.txt`** (first matching substring in material name wins; `-1` keeps auto-value; reload live with **`r_deferred_pbr_reload`**):
   ```vdf
